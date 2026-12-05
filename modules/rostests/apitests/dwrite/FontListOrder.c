@@ -1,3 +1,9 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ranked DirectWrite font list entries and index boundaries
+ */
+
 #define COBJMACROS
 #define CONST_VTABLE
 #define WIDL_C_INLINE_WRAPPERS
@@ -5,13 +11,78 @@
 #include <initguid.h>
 #include <dwrite_3.h>
 
+static void check_ranked_entry(IDWriteFontList *list, IDWriteFontList1 *list1, UINT32 index)
+{
+    IDWriteFontFaceReference *reference = NULL;
+    IDWriteFontFace3 *face = NULL;
+    IDWriteFont3 *font1 = NULL;
+    IDWriteFont *font = NULL;
+    HRESULT hr;
+
+    hr = IDWriteFontList_GetFont(list, index, &font);
+    ok(hr == S_OK && font, "GetFont(%u) returned %#lx, font %p.\n", index, hr, font);
+    if (!font)
+        return;
+
+    hr = IDWriteFontList1_GetFont(list1, index, &font1);
+    ok(hr == S_OK && font1, "IDWriteFontList1::GetFont(%u) returned %#lx, font %p.\n", index, hr, font1);
+    if (font1)
+    {
+        ok(IDWriteFont3_GetWeight(font1) == IDWriteFont_GetWeight(font), "Font %u has a different weight.\n", index);
+        ok(IDWriteFont3_GetStretch(font1) == IDWriteFont_GetStretch(font), "Font %u has a different stretch.\n", index);
+        ok(IDWriteFont3_GetStyle(font1) == IDWriteFont_GetStyle(font), "Font %u has a different style.\n", index);
+        ok(IDWriteFont3_GetSimulations(font1) == IDWriteFont_GetSimulations(font),
+                "Font %u has different simulations.\n", index);
+        IDWriteFont3_Release(font1);
+    }
+
+    ok(IDWriteFontList1_GetFontLocality(list1, index) == DWRITE_LOCALITY_LOCAL, "Font %u is not local.\n", index);
+    hr = IDWriteFontList1_GetFontFaceReference(list1, index, &reference);
+    ok(hr == S_OK && reference, "GetFontFaceReference(%u) returned %#lx, reference %p.\n", index, hr, reference);
+    if (reference)
+    {
+        hr = IDWriteFontFaceReference_CreateFontFace(reference, &face);
+        ok(hr == S_OK && face, "CreateFontFace for font %u returned %#lx, face %p.\n", index, hr, face);
+        if (face)
+        {
+            ok(IDWriteFontFace3_GetWeight(face) == IDWriteFont_GetWeight(font),
+                    "The face for font %u has a different weight.\n", index);
+            ok(IDWriteFontFace3_GetStretch(face) == IDWriteFont_GetStretch(font),
+                    "The face for font %u has a different stretch.\n", index);
+            if (!(IDWriteFont_GetSimulations(font) & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                ok(IDWriteFontFace3_GetStyle(face) == IDWriteFont_GetStyle(font),
+                        "The face for font %u has a different style.\n", index);
+            ok(IDWriteFontFace3_GetSimulations(face) == IDWriteFont_GetSimulations(font),
+                    "The face for font %u has different simulations.\n", index);
+            IDWriteFontFace3_Release(face);
+        }
+        IDWriteFontFaceReference_Release(reference);
+    }
+    IDWriteFont_Release(font);
+}
+
+static void check_outside_ranked_list(IDWriteFontList *list, IDWriteFontList1 *list1, UINT32 index)
+{
+    IDWriteFontFaceReference *reference = (void *)0xdeadbeef;
+    IDWriteFont3 *font1 = (void *)0xdeadbeef;
+    IDWriteFont *font = (void *)0xdeadbeef;
+    HRESULT hr;
+
+    hr = IDWriteFontList_GetFont(list, index, &font);
+    ok(hr == E_FAIL && !font, "GetFont(%u) returned %#lx, font %p.\n", index, hr, font);
+    hr = IDWriteFontList1_GetFont(list1, index, &font1);
+    ok(hr == E_FAIL && !font1, "IDWriteFontList1::GetFont(%u) returned %#lx, font %p.\n", index, hr, font1);
+    hr = IDWriteFontList1_GetFontFaceReference(list1, index, &reference);
+    ok(hr == E_FAIL && !reference, "GetFontFaceReference(%u) returned %#lx, reference %p.\n", index, hr, reference);
+    ok(IDWriteFontList1_GetFontLocality(list1, index) == DWRITE_LOCALITY_REMOTE, "Index %u is not remote.\n", index);
+}
+
 static void check_ranked_font(IDWriteFontFamily *family, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style)
 {
     IDWriteFont *first = NULL, *ranked = NULL;
-    IDWriteFont3 *ranked1 = NULL;
     IDWriteFontList *list = NULL;
     IDWriteFontList1 *list1 = NULL;
-    UINT32 count;
+    UINT32 count, i;
     HRESULT hr;
 
     hr = IDWriteFontFamily_GetFirstMatchingFont(family, weight, DWRITE_FONT_STRETCH_NORMAL, style, &first);
@@ -36,16 +107,13 @@ static void check_ranked_font(IDWriteFontFamily *family, DWRITE_FONT_WEIGHT weig
         if (ranked)
         {
             ok(IDWriteFont_GetWeight(ranked) == IDWriteFont_GetWeight(first),
-               "Ranked weight %u differs from first match %u for request %u.\n",
-               IDWriteFont_GetWeight(ranked), IDWriteFont_GetWeight(first), weight);
+                    "Ranked weight %u differs from first match %u for request %u.\n",
+                    IDWriteFont_GetWeight(ranked), IDWriteFont_GetWeight(first), weight);
             ok(IDWriteFont_GetStyle(ranked) == IDWriteFont_GetStyle(first),
-               "Ranked style %u differs from first match %u for request %u.\n",
-               IDWriteFont_GetStyle(ranked), IDWriteFont_GetStyle(first), style);
+                    "Ranked style %u differs from first match %u for request %u.\n",
+                    IDWriteFont_GetStyle(ranked), IDWriteFont_GetStyle(first), style);
             IDWriteFont_Release(ranked);
         }
-        ranked = (void *)0xdeadbeef;
-        hr = IDWriteFontList_GetFont(list, count, &ranked);
-        ok(hr == E_FAIL && !ranked, "GetFont beyond the ranked list returned %#lx, font %p.\n", hr, ranked);
 
         hr = IDWriteFontList_QueryInterface(list, &IID_IDWriteFontList1, (void **)&list1);
         if (hr == E_NOINTERFACE)
@@ -54,50 +122,12 @@ static void check_ranked_font(IDWriteFontFamily *family, DWRITE_FONT_WEIGHT weig
             ok(hr == S_OK && list1, "QueryInterface returned %#lx, list %p.\n", hr, list1);
         if (list1)
         {
-            IDWriteFontFaceReference *reference;
-            IDWriteFontFace3 *face;
+            for (i = 0; i < count; ++i)
+                check_ranked_entry(list, list1, i);
 
-            ok(IDWriteFontList1_GetFontLocality(list1, 0) == DWRITE_LOCALITY_LOCAL,
-               "The first ranked font is not local.\n");
-            ok(IDWriteFontList1_GetFontLocality(list1, count - 1) == DWRITE_LOCALITY_LOCAL,
-               "The last ranked font is not local.\n");
-            ok(IDWriteFontList1_GetFontLocality(list1, count) == DWRITE_LOCALITY_REMOTE,
-               "The first index beyond the ranked list is local.\n");
-            ok(IDWriteFontList1_GetFontLocality(list1, count + 1) == DWRITE_LOCALITY_REMOTE,
-               "The second index beyond the ranked list is local.\n");
-            hr = IDWriteFontList1_GetFont(list1, 0, &ranked1);
-            ok(hr == S_OK && ranked1, "IDWriteFontList1_GetFont returned %#lx, font %p.\n", hr, ranked1);
-            if (ranked1)
-            {
-                ok(IDWriteFont3_GetWeight(ranked1) == IDWriteFont_GetWeight(first),
-                   "Ranked weight %u differs from first match %u for request %u.\n",
-                   IDWriteFont3_GetWeight(ranked1), IDWriteFont_GetWeight(first), weight);
-                ok(IDWriteFont3_GetStyle(ranked1) == IDWriteFont_GetStyle(first),
-                   "Ranked style %u differs from first match %u for request %u.\n",
-                   IDWriteFont3_GetStyle(ranked1), IDWriteFont_GetStyle(first), style);
-                IDWriteFont3_Release(ranked1);
-            }
-            reference = (void *)0xdeadbeef;
-            hr = IDWriteFontList1_GetFontFaceReference(list1, count, &reference);
-            ok(hr == E_FAIL && !reference, "GetFontFaceReference beyond the list returned %#lx, reference %p.\n",
-               hr, reference);
-            hr = IDWriteFontList1_GetFontFaceReference(list1, 0, &reference);
-            ok(hr == S_OK && reference, "Getting the first ranked face reference returned %#lx, pointer %p.\n",
-               hr, reference);
-            if (hr == S_OK && reference)
-            {
-                hr = IDWriteFontFaceReference_CreateFontFace(reference, &face);
-                ok(hr == S_OK && face, "Creating the first ranked face returned %#lx, pointer %p.\n", hr, face);
-                if (hr == S_OK && face)
-                {
-                    ok(IDWriteFontFace3_GetWeight(face) == IDWriteFont_GetWeight(first),
-                       "The first ranked face has a different weight.\n");
-                    ok(IDWriteFontFace3_GetStyle(face) == IDWriteFont_GetStyle(first),
-                       "The first ranked face has a different style.\n");
-                    IDWriteFontFace3_Release(face);
-                }
-                IDWriteFontFaceReference_Release(reference);
-            }
+            check_outside_ranked_list(list, list1, count);
+            check_outside_ranked_list(list, list1, count + 1);
+            check_outside_ranked_list(list, list1, ~0u);
             IDWriteFontList1_Release(list1);
         }
     }
@@ -139,6 +169,8 @@ START_TEST(FontListOrder)
                 continue;
             check_ranked_font(family, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL);
             check_ranked_font(family, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_NORMAL);
+            check_ranked_font(family, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_ITALIC);
+            check_ranked_font(family, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_STYLE_ITALIC);
             IDWriteFontFamily_Release(family);
         }
         IDWriteFontCollection_Release(collection);
