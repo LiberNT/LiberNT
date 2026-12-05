@@ -252,10 +252,12 @@ protected:
 
         SetPropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME, (HANDLE)1);
 
-        m_SmallIcon = CreateGlyphIcon(L"settings_20_regular", GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
-                                      m_Theme.Colors().Accent);
-        m_BigIcon = CreateGlyphIcon(L"settings_24_regular", GetSystemMetricsForDpi(SM_CXICON, m_Theme.Dpi()),
-                                    m_Theme.Colors().Accent);
+        m_SmallIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
+                                        GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
+                                        GetSystemMetricsForDpi(SM_CYSMICON, m_Theme.Dpi()), 0);
+        m_BigIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
+                                      GetSystemMetricsForDpi(SM_CXICON, m_Theme.Dpi()),
+                                      GetSystemMetricsForDpi(SM_CYICON, m_Theme.Dpi()), 0);
         SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)m_SmallIcon);
         SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, (LPARAM)m_BigIcon);
 
