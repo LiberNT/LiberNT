@@ -26,6 +26,7 @@
 #include "d3dumddi.h"
 #include "dxva2api.h"
 #include <libernt/dxva_surface_fence.h>
+#include <libernt/drivers/directx/umd_adapter.h>
 
 #include "decoder.h"
 #include "wine/debug.h"
@@ -776,6 +777,67 @@ static void dxva2_umd_runtime_cleanup(struct dxva2_umd_runtime *runtime)
     runtime->kmt_adapter = 0;
 }
 
+static HRESULT dxva2_status_to_hresult(NTSTATUS status)
+{
+    return status >= 0 ? S_OK : HRESULT_FROM_NT(status);
+}
+
+static HRESULT APIENTRY dxva2_umd_query_adapter_info(HANDLE adapter, const D3DDDICB_QUERYADAPTERINFO *info)
+{
+    D3DKMT_QUERYADAPTERINFO query;
+
+    if (!adapter || (ULONG_PTR)adapter > MAXDWORD || !info)
+        return E_INVALIDARG;
+    memset(&query, 0, sizeof(query));
+    query.hAdapter = (D3DKMT_HANDLE)(ULONG_PTR)adapter;
+    query.Type = KMTQAITYPE_UMDRIVERPRIVATE;
+    query.pPrivateDriverData = info->pPrivateDriverData;
+    query.PrivateDriverDataSize = info->PrivateDriverDataSize;
+    return dxva2_status_to_hresult(D3DKMTQueryAdapterInfo(&query));
+}
+
+static HRESULT APIENTRY dxva2_umd_query_adapter_info2(HANDLE adapter, const D3DDDICB_QUERYADAPTERINFO2 *info)
+{
+    return RosUmdQueryAdapterInfo2(adapter, info, D3DKMTQueryAdapterInfo);
+}
+
+static HRESULT APIENTRY dxva2_umd_get_multisample_method_list(HANDLE adapter,
+        D3DDDICB_GETMULTISAMPLEMETHODLIST *list)
+{
+    D3DKMT_GETMULTISAMPLEMETHODLIST query;
+    D3DKMT_MULTISAMPLEMETHOD *methods = NULL;
+    NTSTATUS status;
+    UINT i;
+
+    if (!adapter || (ULONG_PTR)adapter > MAXDWORD || !list)
+        return E_INVALIDARG;
+    if (list->pMethodList && list->MethodCount &&
+            !(methods = calloc(list->MethodCount, sizeof(*methods))))
+        return E_OUTOFMEMORY;
+
+    memset(&query, 0, sizeof(query));
+    query.hAdapter = (D3DKMT_HANDLE)(ULONG_PTR)adapter;
+    query.VidPnSourceId = list->VidPnSourceId;
+    query.Width = list->Width;
+    query.Height = list->Height;
+    query.Format = list->Format;
+    query.pMethodList = methods;
+    query.MethodCount = methods ? list->MethodCount : 0;
+    status = D3DKMTGetMultisampleMethodList(&query);
+    if (status >= 0 && methods)
+    {
+        for (i = 0; i < query.MethodCount && i < list->MethodCount; ++i)
+        {
+            list->pMethodList[i].NumSamples = methods[i].NumSamples;
+            list->pMethodList[i].NumQualityLevels = methods[i].NumQualityLevels;
+        }
+    }
+    if (status >= 0 || status == STATUS_BUFFER_TOO_SMALL)
+        list->MethodCount = query.MethodCount;
+    free(methods);
+    return dxva2_status_to_hresult(status);
+}
+
 static HRESULT dxva2_umd_runtime_init(IDirect3DDevice9 *device, struct dxva2_umd_runtime *runtime)
 {
     PFN_D3DUMDRT_CREATE_DEVICE_CALLBACKS create_callbacks;
@@ -785,7 +847,7 @@ static HRESULT dxva2_umd_runtime_init(IDirect3DDevice9 *device, struct dxva2_umd
     D3DKMT_QUERYADAPTERINFO query_adapter;
     D3DKMT_UMDFILENAMEINFO umd_filename;
     D3DKMT_CREATEDEVICE create_kmt_device;
-    D3DDDI_ADAPTERCALLBACKS adapter_callbacks;
+    ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks;
     D3DDDI_DEVICECALLBACKS device_callbacks;
     D3DDDIARG_OPENADAPTER open_umd;
     D3DDDIARG_CREATEDEVICE create_umd_device;
@@ -879,11 +941,14 @@ static HRESULT dxva2_umd_runtime_init(IDirect3DDevice9 *device, struct dxva2_umd
     }
 
     memset(&adapter_callbacks, 0, sizeof(adapter_callbacks));
+    adapter_callbacks.pfnQueryAdapterInfoCb = dxva2_umd_query_adapter_info;
+    adapter_callbacks.pfnGetMultisampleMethodListCb = dxva2_umd_get_multisample_method_list;
+    adapter_callbacks.pfnQueryAdapterInfoCb2 = dxva2_umd_query_adapter_info2;
     memset(&open_umd, 0, sizeof(open_umd));
     open_umd.hAdapter = (HANDLE)(ULONG_PTR)runtime->kmt_adapter;
     open_umd.Interface = D3D_UMD_INTERFACE_VERSION;
     open_umd.Version = D3D_UMD_INTERFACE_VERSION;
-    open_umd.pAdapterCallbacks = &adapter_callbacks;
+    open_umd.pAdapterCallbacks = (const D3DDDI_ADAPTERCALLBACKS *)&adapter_callbacks;
     open_umd.pAdapterFuncs = &runtime->adapter_funcs;
     if (FAILED(hr = open_umd_adapter(&open_umd)))
         goto failed;
@@ -928,15 +993,18 @@ static HRESULT dxva2_umd_get_caps(struct dxva2_umd_runtime *runtime, D3DDDICAPS_
     return runtime->adapter_funcs.pfnGetCaps(runtime->umd_adapter, &caps);
 }
 
+C_ASSERT(FIELD_OFFSET(D3DDDIARG_CREATERESOURCE2, Rotation) == FIELD_OFFSET(D3DDDIARG_CREATERESOURCE, Rotation));
+
 static HRESULT dxva2_umd_create_resource(struct dxva2_umd_runtime *runtime, D3DDDIFORMAT format,
         UINT width, UINT height, D3DDDI_POOL pool, D3DDDI_RESOURCEFLAGS flags,
         void *runtime_cookie, HANDLE *resource)
 {
     D3DDDI_SURFACEINFO surface;
-    D3DDDIARG_CREATERESOURCE create;
+    D3DDDIARG_CREATERESOURCE2 create;
     HRESULT hr;
 
-    if (!runtime || !runtime->umd_device || !runtime->device_funcs.pfnCreateResource ||
+    if (!runtime || !runtime->umd_device ||
+            (!runtime->device_funcs.pfnCreateResource2 && !runtime->device_funcs.pfnCreateResource) ||
             !width || !height || !runtime_cookie || !resource)
         return E_INVALIDARG;
     *resource = NULL;
@@ -956,7 +1024,11 @@ static HRESULT dxva2_umd_create_resource(struct dxva2_umd_runtime *runtime, D3DD
     create.hResource = runtime_cookie;
     create.Flags = flags;
     create.Rotation = D3DDDI_ROTATION_IDENTITY;
-    if (SUCCEEDED(hr = runtime->device_funcs.pfnCreateResource(runtime->umd_device, &create)))
+    if (runtime->device_funcs.pfnCreateResource2)
+        hr = runtime->device_funcs.pfnCreateResource2(runtime->umd_device, &create);
+    else
+        hr = runtime->device_funcs.pfnCreateResource(runtime->umd_device, (D3DDDIARG_CREATERESOURCE *)&create);
+    if (SUCCEEDED(hr))
         *resource = create.hResource;
     return hr;
 }
@@ -1864,7 +1936,7 @@ HRESULT dxva2_decoder_create(IDirectXVideoDecoderService *service, IDirect3DDevi
     IDirect3DDevice9_AddRef(device);
     if (FAILED(hr = dxva2_umd_runtime_init(device, &decoder->runtime)))
         goto failed;
-    if (!decoder->runtime.device_funcs.pfnCreateResource ||
+    if ((!decoder->runtime.device_funcs.pfnCreateResource2 && !decoder->runtime.device_funcs.pfnCreateResource) ||
             !decoder->runtime.device_funcs.pfnDestroyResource ||
             !decoder->runtime.device_funcs.pfnLock || !decoder->runtime.device_funcs.pfnUnlock ||
             !decoder->runtime.device_funcs.pfnCreateDecodeDevice ||
