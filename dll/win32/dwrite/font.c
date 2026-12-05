@@ -503,6 +503,7 @@ struct dwrite_fontset_entry
     DWRITE_FONT_FACE_TYPE face_type;
     unsigned int face_index;
     unsigned int simulations;
+    DWRITE_FONT_SOURCE_TYPE source_type;
     DWRITE_FONT_AXIS_VALUE *axis_values;
     unsigned int axis_value_count;
     struct dwrite_var_axis *axes;
@@ -8548,9 +8549,11 @@ static HRESULT WINAPI dwritefontset1_CreateFontFace(IDWriteFontSet3 *iface, UINT
 
 static DWRITE_LOCALITY WINAPI dwritefontset1_GetFontLocality(IDWriteFontSet3 *iface, UINT32 index)
 {
-    FIXME("%p, %u.\n", iface, index);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
 
-    return DWRITE_LOCALITY_LOCAL;
+    TRACE("%p, %u.\n", iface, index);
+
+    return index < set->count ? DWRITE_LOCALITY_LOCAL : DWRITE_LOCALITY_REMOTE;
 }
 
 static HANDLE WINAPI dwritefontset2_GetExpirationEvent(IDWriteFontSet3 *iface)
@@ -8562,23 +8565,32 @@ static HANDLE WINAPI dwritefontset2_GetExpirationEvent(IDWriteFontSet3 *iface)
 
 static DWRITE_FONT_SOURCE_TYPE WINAPI dwritefontset3_GetFontSourceType(IDWriteFontSet3 *iface, UINT32 index)
 {
-    FIXME("%p, %u.\n", iface, index);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
 
-    return DWRITE_FONT_SOURCE_TYPE_UNKNOWN;
+    TRACE("%p, %u.\n", iface, index);
+
+    return index < set->count ? set->entries[index]->source_type : DWRITE_FONT_SOURCE_TYPE_UNKNOWN;
 }
 
 static UINT32 WINAPI dwritefontset3_GetFontSourceNameLength(IDWriteFontSet3 *iface, UINT32 index)
 {
-    FIXME("%p, %u.\n", iface, index);
+    TRACE("%p, %u.\n", iface, index);
 
     return 0;
 }
 
 static HRESULT WINAPI dwritefontset3_GetFontSourceName(IDWriteFontSet3 *iface, UINT32 index, WCHAR *buffer, UINT32 buffer_size)
 {
-    FIXME("%p, %u, %p, %u.\n", iface, index, buffer, buffer_size);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
 
-    return E_NOTIMPL;
+    TRACE("%p, %u, %p, %u.\n", iface, index, buffer, buffer_size);
+
+    if (!buffer_size)
+        return E_NOT_SUFFICIENT_BUFFER;
+    if (!buffer)
+        return E_INVALIDARG;
+    buffer[0] = 0;
+    return index < set->count ? S_OK : E_INVALIDARG;
 }
 
 static const IDWriteFontSet3Vtbl fontsetvtbl =
@@ -8871,6 +8883,8 @@ static HRESULT fontset_builder_add_entry(struct dwrite_fontset_builder *builder,
         return hr;
     }
 
+    if (builder->is_system)
+        entry->source_type = DWRITE_FONT_SOURCE_TYPE_PER_MACHINE;
     entry->axis_values = desc->axis_values;
     entry->axis_value_count = desc->axis_value_count;
     builder->entries[builder->count++] = entry;

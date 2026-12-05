@@ -970,6 +970,48 @@ done:
             IDWriteFontFile_Release(files[i]);
 }
 
+static void check_font_set_source(IDWriteFontSet3 *set, UINT32 index, DWRITE_FONT_SOURCE_TYPE type, BOOL valid)
+{
+    WCHAR name[2] = {0xcccc, 0xcccc};
+    DWRITE_LOCALITY locality = IDWriteFontSet3_GetFontLocality(set, index);
+    HRESULT hr;
+
+    ok(locality == (valid ? DWRITE_LOCALITY_LOCAL : DWRITE_LOCALITY_REMOTE),
+       "Index %u has locality %u.\n", index, locality);
+    ok(IDWriteFontSet3_GetFontSourceType(set, index) == type, "Index %u has a different source type.\n", index);
+    ok(IDWriteFontSet3_GetFontSourceNameLength(set, index) == 0, "Index %u has a source name.\n", index);
+    hr = IDWriteFontSet3_GetFontSourceName(set, index, name, 0);
+    ok(hr == E_NOT_SUFFICIENT_BUFFER && name[0] == 0xcccc, "Empty buffer returned %#lx and %#x.\n", hr, name[0]);
+    hr = IDWriteFontSet3_GetFontSourceName(set, index, name, ARRAYSIZE(name));
+    ok(hr == (valid ? S_OK : E_INVALIDARG) && !name[0] && name[1] == 0xcccc,
+       "Name for index %u returned %#lx and %#x, %#x.\n", index, hr, name[0], name[1]);
+}
+
+static void test_system_font_set_source(IDWriteFactory7 *factory)
+{
+    IDWriteFontSet2 *base;
+    IDWriteFontSet3 *set;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_GetSystemFontSet(factory, FALSE, &base);
+    ok(hr == S_OK, "Getting local system font set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontSet2_QueryInterface(base, &IID_IDWriteFontSet3, (void **)&set);
+    ok(hr == S_OK, "Querying system font set returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        UINT32 count = IDWriteFontSet3_GetFontCount(set);
+
+        ok(count > 0, "System font set is empty.\n");
+        if (count)
+            check_font_set_source(set, 0, DWRITE_FONT_SOURCE_TYPE_PER_MACHINE, TRUE);
+        check_font_set_source(set, count, DWRITE_FONT_SOURCE_TYPE_UNKNOWN, FALSE);
+        IDWriteFontSet3_Release(set);
+    }
+    IDWriteFontSet2_Release(base);
+}
+
 static void test_explicit_font_set_builder(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const DWRITE_FONT_PROPERTY props[] =
@@ -1069,6 +1111,19 @@ static void test_explicit_font_set_builder(IDWriteFactory7 *factory, const WCHAR
     ok(hr == S_OK, "Querying aggregated font set returned %#lx.\n", hr);
     if (FAILED(hr))
         goto done;
+
+    {
+        IDWriteFontSet3 *source_set;
+
+        hr = IDWriteFontSet1_QueryInterface(set, &IID_IDWriteFontSet3, (void **)&source_set);
+        ok(hr == S_OK, "Querying custom font set source returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            check_font_set_source(source_set, 0, DWRITE_FONT_SOURCE_TYPE_UNKNOWN, TRUE);
+            check_font_set_source(source_set, 2, DWRITE_FONT_SOURCE_TYPE_UNKNOWN, FALSE);
+            IDWriteFontSet3_Release(source_set);
+        }
+    }
 
     ok(IDWriteFontSet1_GetFontCount(set) == 2, "Unexpected number of appended entries.\n");
     check_font_set_ranges(set, 0, bounds, ARRAYSIZE(bounds), FALSE);
@@ -1313,6 +1368,7 @@ START_TEST(FontAxisMetadata)
         test_font_set_selected_axes(factory, directory);
         test_font_set_lookup(factory, directory);
         test_explicit_font_set_builder(factory, directory);
+        test_system_font_set_source(factory);
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_STAT_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
