@@ -34,6 +34,7 @@
 #include "winternl.h"
 
 #include "winemm.h"
+#include "devmap.h"
 #include "resource.h"
 
 #include "ole2.h"
@@ -620,31 +621,19 @@ static HRESULT WINAPI notif_OnDeviceRemoved(IMMNotificationClient *iface,
     return S_OK;
 }
 
+static const WCHAR *mmdevice_id(const void *entry)
+{
+    return ((const WINMM_MMDevice *)entry)->dev_id;
+}
+
 static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
         const WCHAR *default_id)
 {
-    WINMM_MMDevice *prev;
-    UINT i;
+    if(WINMM_DevMapSetDefault((void **)*map, count, default_id, mmdevice_id))
+        return S_OK;
 
-    prev = (*map)[0];
-    for(i = 0; i < count; ++i){
-        WINMM_MMDevice *tmp;
-
-        if(!wcscmp((*map)[i]->dev_id, default_id)){
-            (*map)[0] = (*map)[i];
-            (*map)[i] = prev;
-
-            return S_OK;
-        }
-
-        tmp = (*map)[i];
-        (*map)[i] = prev;
-        prev = tmp;
-    }
-
-    WARN("Couldn't find new default device! Rearranged map for no reason.\n");
-    (*map)[0] = prev;
-
+    if(count && default_id)
+        WARN("Couldn't find new default device! Rearranged map for no reason.\n");
     return S_FALSE;
 }
 
@@ -792,6 +781,9 @@ static IMMNotificationClient g_notif = { &g_notif_vtbl };
 
 static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **context)
 {
+    WINMM_MMDevice *out_mmdevices = NULL, *in_mmdevices = NULL;
+    WINMM_MMDevice **out_map = NULL, **in_map = NULL;
+    UINT out_count = 0, in_count = 0, out_voicecom_id = -1, in_voicecom_id = -1;
     HRESULT hr, init_hr;
 
     init_hr = CoInitialize(NULL);
@@ -805,20 +797,28 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
     if(FAILED(hr))
         goto exit;
 
-    hr = WINMM_EnumDevices(&g_out_mmdevices, &g_out_map, &g_outmmdevices_count, &g_out_voicecom_id,
+    hr = WINMM_EnumDevices(&out_mmdevices, &out_map, &out_count, &out_voicecom_id,
             eRender, g_devenum);
-    if(FAILED(hr)){
-        g_outmmdevices_count = 0;
-        g_inmmdevices_count = 0;
+    if(FAILED(hr))
         goto exit;
-    }
 
-    hr = WINMM_EnumDevices(&g_in_mmdevices, &g_in_map, &g_inmmdevices_count, &g_in_voicecom_id,
+    hr = WINMM_EnumDevices(&in_mmdevices, &in_map, &in_count, &in_voicecom_id,
             eCapture, g_devenum);
-    if(FAILED(hr)){
-        g_inmmdevices_count = 0;
-        goto exit;
+    if(FAILED(hr))
+        in_count = 0;
+
+    EnterCriticalSection(&g_devthread_lock);
+    g_out_mmdevices = out_mmdevices;
+    g_out_map = out_map;
+    g_out_voicecom_id = out_voicecom_id;
+    g_outmmdevices_count = out_count;
+    if(SUCCEEDED(hr)){
+        g_in_mmdevices = in_mmdevices;
+        g_in_map = in_map;
+        g_in_voicecom_id = in_voicecom_id;
+        g_inmmdevices_count = in_count;
     }
+    LeaveCriticalSection(&g_devthread_lock);
 
 exit:
     if(FAILED(hr) && g_devenum){
