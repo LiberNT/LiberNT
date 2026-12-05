@@ -404,20 +404,203 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
     } cases[] =
     {
         {L"en-US", 0x0409, L"0409:00000409"},
+        {L"en-AU", 0x0c09, L"0c09:00000409"},
+        {L"en-CA", 0x1009, L"1009:00000409"},
+        {L"en-GB", 0x0809, L"0809:00000809"},
+        {L"en-IE", 0x1809, L"1809:00001809"},
+        {L"en-NZ", 0x1409, L"1409:00001409"},
         {L"fr-FR", 0x040c, L"040c:0000040c"},
         {L"fr-CA", 0x0c0c, L"0c0c:00001009;1009:00001009"},
         {L"fr-CH", 0x100c, L"100c:0000100c;0807:00000807"},
         {L"fr-CM", 0x2c0c, L"2c0c:0000040c"},
+        {L"fr-LU", 0x140c, L"140c:0000100C;140c:0000040c"},
+        {L"fr-MC", 0x180c, L"180c:0000040c"},
+        {L"fr-RE", 0x200c, L"200c:0000040c"},
+        {L"fr-CD", 0x240c, L"240c:0000040c"},
+        {L"fr-SN", 0x280c, L"280c:0000040c"},
+        {L"fr-CI", 0x300c, L"300c:0000040c"},
+        {L"fr-ML", 0x340c, L"340c:0000040c"},
+        {L"fr-MA", 0x380c, L"380c:0000040c"},
+        {L"fr-HT", 0x3c0c, L"3c0c:0000040c"},
+        {L"fr-DZ", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-TN", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-BF", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-BJ", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-NE", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-TG", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-GA", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-CG", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-GN", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-GP", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-MQ", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-YT", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-PF", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-NC", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"de-DE", 0x0407, L"0407:00000407"},
+        {L"fi-FI", 0x040b, L"040b:0000040b"},
+        {L"es-ES", 0x0c0a, L"0c0a:0000040a"},
+        {L"pl-PL", 0x0415, L"0415:00000415"},
+        {L"da-DK", 0x0406, L"0406:00000406;0409:00000406"},
+        {L"it-IT", 0x0410, L"0410:00000410"},
+        {L"sv-SE", 0x041d, L"041d:0000041d"},
+        {L"de-CH", 0x0807, L"0807:00000807;100C:0000100C"},
+        {L"de-AT", 0x0c07, L"0c07:00000407"},
+        {L"cs-CZ", 0x0405, L"0405:00000405"},
+        {L"sk-SK", 0x041b, L"041b:0000041b"},
+        {L"hu-HU", 0x040e, L"040e:0000040e"},
+        {L"pt-BR", 0x0416, L"0416:00000416"},
+        {L"pt-PT", 0x0816, L"0816:00000816"},
+        {L"tr-TR", 0x041f, L"041f:0000041f"},
+        {L"el-GR", 0x0408, L"0408:00000408;0409:00000409"},
+        {L"ro-RO", 0x0418, L"0418:00010418"},
+        {L"uk-UA", 0x0422, L"0422:00020422;0409:00000409"},
+        {L"nb-NO", 0x0414, L"0414:00000414"},
+        {L"fo-FO", 0x0438, L"0438:00000406"},
+        {L"kl-GL", 0x046f, L"046f:00000406"},
+        {L"nn-NO", 0x0814, L"0814:00000414"},
+        {L"sv-FI", 0x081d, L"081d:0000041d"},
+        {L"se-FI", 0x0c3b, L"0c3b:0001083b"},
+        {L"se-NO", 0x043b, L"043b:0000043b"},
+        {L"se-SE", 0x083b, L"083b:0000083b"},
+        {L"sma-NO", 0x183b, L"183b:0000043b"},
+        {L"sma-SE", 0x1c3b, L"1c3b:0000083b"},
+        {L"smj-NO", 0x103b, L"103b:0000043b"},
+        {L"smj-SE", 0x143b, L"143b:0000083b"},
+        {L"smn-FI", 0x243b, L"243b:0001083b"},
+        {L"sms-FI", 0x203b, L"203b:0001083b"},
+        {L"is-IS", 0x040f, L"040f:0000040f"},
+        {L"sl-SI", 0x0424, L"0424:00000424"},
+        {L"hr-HR", 0x041a, L"041a:0000041a"},
+        {L"et-EE", 0x0425, L"0425:00000425"},
+        {L"es-MX", 0x080a, L"080a:0000080a"},
+        {L"ru-RU", 0x0419, L"0419:00000419;0409:00000409"},
+        {L"bg-BG", 0x0402, L"0402:00030402;0409:00020409"},
+        {L"sq-AL", 0x041c, L"041c:0000041c"},
+        {L"be-BY", 0x0423, L"0423:00000423;0409:00000409;0419:00000419"},
+        {L"lt-LT", 0x0427, L"0427:00010427"},
+        {L"nl-NL", 0x0413, L"0413:00020409"},
+        {L"nl-BE", 0x0813, L"0813:00000813"},
+        {L"lb-LU", 0x046e, L"046e:0000046e"},
+        {L"de-LI", 0x1407, L"1407:00000807"},
+        {L"de-LU", 0x1007, L"1007:00000407"},
+        {L"de-BE", LOCALE_CUSTOM_UNSPECIFIED, L"080c:0000080c"},
+        {L"it-CH", 0x0810, L"0810:0000100c;0810:00000410"},
+        {L"it-SM", LOCALE_CUSTOM_UNSPECIFIED, L"0410:00000410"},
+        {L"rm-CH", 0x0417, L"0417:00000807"},
+        {L"gsw-CH", LOCALE_CUSTOM_UNSPECIFIED, L"0807:00000807"},
+        {L"gsw-FR", 0x0484, L"0484:0000040c"},
+        {L"gsw-LI", LOCALE_CUSTOM_UNSPECIFIED, L"0807:00000807"},
+        {L"nl-SR", LOCALE_CUSTOM_UNSPECIFIED, L"0409:00020409"},
+        {L"nl-AW", LOCALE_CUSTOM_UNSPECIFIED, L"0409:00020409"},
+        {L"nl-CW", LOCALE_CUSTOM_UNSPECIFIED, L"0409:00020409"},
+        {L"nl-SX", LOCALE_CUSTOM_UNSPECIFIED, L"0409:00020409"},
+        {L"nl-BQ", LOCALE_CUSTOM_UNSPECIFIED, L"0409:00020409"},
+        {L"fy-NL", 0x0462, L"0462:00020409"},
+        {L"fr-BE", 0x080c, L"080c:0000080c"},
+        {L"ar-SA", 0x0401, L"0401:00000401;0409:00000409"},
+        {L"th-TH", 0x041e, L"041e:0000041e;0409:00000409"},
+        {L"es-AR", 0x2c0a, L"2c0a:0000080a"},
+        {L"es-CL", 0x340a, L"340a:0000080a"},
+        {L"es-CO", 0x240a, L"240a:0000080a"},
+        {L"es-PE", 0x280a, L"280a:0000080a"},
+        {L"es-UY", 0x380a, L"380a:0000080a"},
+        {L"es-EC", 0x300a, L"300a:0000080a"},
+        {L"es-VE", 0x200a, L"200a:0000080a"},
+        {L"es-BO", 0x400a, L"400a:0000080a"},
+        {L"es-PY", 0x3c0a, L"3c0a:0000080a"},
+        {L"es-GT", 0x100a, L"100a:0000080a"},
+        {L"es-CR", 0x140a, L"140a:0000080a"},
+        {L"es-PA", 0x180a, L"180a:0000080a"},
+        {L"es-HN", 0x480a, L"480a:0000080a"},
+        {L"es-SV", 0x440a, L"440a:0000080a"},
+        {L"es-NI", 0x4c0a, L"4c0a:0000080a"},
+        {L"es-DO", 0x1c0a, L"1c0a:0000080a"},
+        {L"chr-Cher-US", 0x045c, L"045c:0000045c;045c:0001045c;0409:00000409"},
+        {L"iu-Cans-CA", 0x045d, L"045d:0001045d;1009:00000409"},
+        {L"iu-Latn-CA", 0x085d, L"085d:0000085d;1009:00000409"},
+        {L"haw-US", 0x0475, L"0475:00000475;0409:00000409"},
+        {L"quz-BO", 0x046b, L"046b:0000080a"},
+        {L"quz-EC", 0x086b, L"086b:0000080a"},
+        {L"quz-PE", 0x0c6b, L"0c6b:0000080a"},
+        {L"quc-Latn-GT", 0x0486, L"0486:0000080a"},
+        {L"arn-CL", 0x047a, L"047a:0000080a"},
+        {L"moh-CA", 0x047c, L"047c:00000409"},
+        {L"ca-ES", 0x0403, L"0403:0000040a"},
+        {L"ca-ES-valencia", 0x0803, L"0803:0000040a"},
+        {L"ca-AD", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"ca-FR", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"ca-IT", LOCALE_CUSTOM_UNSPECIFIED, L"0410:00000410"},
+        {L"eu-ES", 0x042d, L"042d:0000040a"},
+        {L"gl-ES", 0x0456, L"0456:0000040a"},
+        {L"ast-ES", LOCALE_CUSTOM_UNSPECIFIED, L"040a:0000040a"},
+        {L"oc-FR", 0x0482, L"0482:0000040c"},
+        {L"co-FR", 0x0483, L"0483:0000040c"},
+        {L"es-CU", 0x5c0a, L"080a:0000080a"},
+        {L"es-GQ", LOCALE_CUSTOM_UNSPECIFIED, L"080a:0000080a"},
+        {L"es-PR", 0x500a, L"500a:0000080a"},
+        {L"es-US", 0x540a, L"540a:0000080a;0409:00000409"},
+        {L"es-419", 0x580a, L"580a:0000080a"},
+        {L"pt-AO", LOCALE_CUSTOM_UNSPECIFIED, L"0816:00000816"},
+        {L"pt-CV", LOCALE_CUSTOM_UNSPECIFIED, L"0816:00000816"},
+        {L"pt-GW", LOCALE_CUSTOM_UNSPECIFIED, L"0816:00000816"},
+        {L"pt-MO", LOCALE_CUSTOM_UNSPECIFIED, L"0816:00000816"},
+        {L"pt-MZ", LOCALE_CUSTOM_UNSPECIFIED, L"0816:00000816"},
+        {L"pt-ST", LOCALE_CUSTOM_UNSPECIFIED, L"0816:00000816"},
+        {L"pt-TL", LOCALE_CUSTOM_UNSPECIFIED, L"0816:00000816"},
+        {L"lv-LV", 0x0426, L"0426:00020426"},
+        {L"mk-MK", 0x042f, L"042f:0001042f;0409:00000409"},
+        {L"ka-GE", 0x0437, L"0437:00010437;0409:00000409"},
+        {L"hy-AM", 0x042b, L"042b:0002042b;042b:0003042b;0419:00000419"},
+        {L"fa-IR", 0x0429, L"0429:00000429;0429:00050429;0409:00000409"},
+        {L"az-Latn-AZ", 0x042c, L"042c:0000042c;082c:0000082c;0409:00000409"},
+        {L"az-Cyrl-AZ", 0x082c, L"082c:0000082c;042c:0000042c;0409:00000409"},
+        {L"kk-KZ", 0x043f, L"043f:0000043f;0409:00000409"},
+        {L"uz-Latn-UZ", 0x0443, L"0443:00000409"},
+        {L"uz-Cyrl-UZ", 0x0843, L"0843:00000843;0443:00000409"},
+        {L"tt-RU", 0x0444, L"0444:00010444;0409:00000409;0419:00000419"},
+        {L"ky-KG", 0x0440, L"0440:00000440;0409:00000409"},
+        {L"mn-MN", 0x0450, L"0450:00000450;0409:00000409"},
+        {L"tg-Cyrl-TJ", 0x0428, L"0428:00000428;0409:00000409"},
+        {L"tk-TM", 0x0442, L"0442:00000442;0409:00000409"},
+        {L"ba-RU", 0x046d, L"046d:0000046d;0419:00000419;0409:00000409"},
+        {L"sah-RU", 0x0485, L"0485:00000485;0419:00000419;0409:00000409"},
+        {L"bs-Latn-BA", 0x141a, L"141a:0000041a"},
+        {L"bs-Cyrl-BA", 0x201a, L"201a:0000201a;141a:0000041a"},
+        {L"hr-BA", 0x101a, L"101a:0000041a"},
+        {L"sr-Latn-BA", 0x181a, L"181a:0000081a"},
+        {L"sr-Cyrl-BA", 0x1c1a, L"1c1a:00000c1a;0409:00000409"},
+        {L"sr-Latn-ME", 0x2c1a, L"2c1a:0000081a"},
+        {L"sr-Cyrl-ME", 0x301a, L"301a:00000c1a;0409:00020409"},
+        {L"sr-Latn-RS", 0x241a, L"241a:0000081a"},
+        {L"sr-Cyrl-RS", 0x281a, L"281a:00000c1a;0409:00020409"},
+        {L"ar-AE", 0x3801, L"3801:00000401;0409:00000409"},
+        {L"ar-BH", 0x3c01, L"3c01:00000401;0409:00000409"},
+        {L"ar-DZ", 0x1401, L"1401:00020401;040c:0000040c"},
+        {L"ar-EG", 0x0c01, L"0c01:00000401;0409:00000409"},
+        {L"ar-IQ", 0x0801, L"0801:00000401;0409:00000409"},
+        {L"ar-JO", 0x2c01, L"2c01:00000401;0409:00000409"},
+        {L"ar-KW", 0x3401, L"3401:00000401;0409:00000409"},
+        {L"ar-LB", 0x3001, L"3001:00000401;0409:00000409"},
+        {L"ar-LY", 0x1001, L"1001:00000401;0409:00000409"},
+        {L"ar-MA", 0x1801, L"1801:00020401;040c:0000040c"},
+        {L"ar-OM", 0x2001, L"2001:00000401;0409:00000409"},
+        {L"ar-QA", 0x4001, L"4001:00000401;0409:00000409"},
+        {L"ar-SY", 0x2801, L"2801:00000401;0409:00000409"},
+        {L"ar-TN", 0x1c01, L"1c01:00020401;040c:0000040c"},
+        {L"ar-YE", 0x2401, L"2401:00000401;0409:00000409"},
     };
     const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
     unsigned int i;
 
     for (i = 0; i < ARRAYSIZE(cases); ++i)
     {
-        WCHAR buffer[32];
+        WCHAR buffer[64];
         int expected = lstrlenW(cases[i].profiles) + 1;
         int ret;
         DWORD error;
+
+        if (!get_locale_info_ex && cases[i].lcid == LOCALE_CUSTOM_UNSPECIFIED)
+            continue;
 
         ret = get_locale_info_ex ? get_locale_info_ex(cases[i].name, LOCALE_SKEYBOARDSTOINSTALL, NULL, 0)
                                  : GetLocaleInfoW(cases[i].lcid, LOCALE_SKEYBOARDSTOINSTALL, NULL, 0);
@@ -450,4 +633,73 @@ START_TEST(GetLocaleKeyboardProfiles)
         Test_GetLocaleKeyboardProfiles(get_locale_info_ex);
     else
         skip("GetLocaleInfoEx not found in kernel32.dll\n");
+}
+
+START_TEST(GetCherokeeLatinLocaleInfo)
+{
+    const struct
+    {
+        const WCHAR *Name;
+        const WCHAR *Parent;
+        const WCHAR *Region;
+        DWORD Neutral;
+    } Cases[] =
+    {
+        {L"chr-Latn", L"chr", L"ZZ", 1},
+        {L"chr-Latn-US", L"chr-Latn", L"US", 0},
+    };
+    unsigned int i, j;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        const struct
+        {
+            LCTYPE Type;
+            const WCHAR *Expected;
+        } Fields[] =
+        {
+            {LOCALE_SNAME, Cases[i].Name},
+            {LOCALE_SPARENT, Cases[i].Parent},
+            {LOCALE_SSCRIPTS, L"Latn;"},
+            {LOCALE_SISO3166CTRYNAME, Cases[i].Region},
+            {LOCALE_SSHORTDATE, L"M/d/yyyy"},
+            {LOCALE_SLONGDATE, L"dddd, MMMM dd,yyyy"},
+            {LOCALE_SKEYBOARDSTOINSTALL, L"045c:0000045c;045c:0001045c;0409:00000409"},
+        };
+        WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
+        LCID Lcid;
+        DWORD Number;
+        INT Length;
+
+        ok(IsValidLocaleName(Cases[i].Name), "%ls was rejected\n", Cases[i].Name);
+        Lcid = LocaleNameToLCID(Cases[i].Name, 0);
+        ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
+        Lcid = LocaleNameToLCID(Cases[i].Name, LOCALE_ALLOW_NEUTRAL_NAMES);
+        ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
+
+        for (j = 0; j < ARRAYSIZE(Fields); ++j)
+        {
+            Name[0] = 0;
+            Length = GetLocaleInfoEx(Cases[i].Name, Fields[j].Type, Name, ARRAYSIZE(Name));
+            ok(Length == lstrlenW(Fields[j].Expected) + 1 && !lstrcmpiW(Name, Fields[j].Expected),
+               "%ls returned %d, %ls for field %#lx, expected %ls\n",
+               Cases[i].Name, Length, Name, Fields[j].Type, Fields[j].Expected);
+        }
+
+        Number = 0xdeadbeef;
+        Length = GetLocaleInfoEx(Cases[i].Name, LOCALE_IDEFAULTLANGUAGE | LOCALE_RETURN_NUMBER,
+                                 (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Length == 2 && Number == 0x045c,
+           "%ls returned %d, %#lx for the default language\n", Cases[i].Name, Length, Number);
+        Number = 0xdeadbeef;
+        Length = GetLocaleInfoEx(Cases[i].Name, LOCALE_INEUTRAL | LOCALE_RETURN_NUMBER,
+                                 (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Length == 2 && Number == Cases[i].Neutral,
+           "%ls returned %d, %lu for neutrality\n", Cases[i].Name, Length, Number);
+
+        Name[0] = 0;
+        Length = ResolveLocaleName(Cases[i].Name, Name, ARRAYSIZE(Name));
+        ok(Length == 12 && !lstrcmpW(Name, L"chr-Cher-US"),
+           "%ls resolved to %d, %ls\n", Cases[i].Name, Length, Name);
+    }
 }
