@@ -2830,7 +2830,7 @@ static HRESULT WINAPI dwritefontlist_GetFont(IDWriteFontList2 *iface, UINT32 ind
     if (index >= fontlist->font_count)
         return E_INVALIDARG;
 
-    return create_font(fontlist->family, fontlist->family->data->fonts[index], (IDWriteFont3 **)font);
+    return create_font(fontlist->family, fontlist->fonts[index], (IDWriteFont3 **)font);
 }
 
 static DWRITE_LOCALITY WINAPI dwritefontlist1_GetFontLocality(IDWriteFontList2 *iface, UINT32 index)
