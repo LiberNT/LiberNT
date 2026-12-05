@@ -61,6 +61,7 @@ list(APPEND SOURCE
     SHAppBarMessage.cpp
     SHChangeNotify.cpp
     SHChangeNotifyLocalized.cpp
+    SHChangeNotifyWatch.cpp
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp
