@@ -4991,7 +4991,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_E
                                                                 DWORD flags, LONG_PTR param, BOOL unicode )
 {
     WCHAR name[10], value[10], descr[80];
-    DWORD name_len, value_len, type, index = 0;
+    DWORD name_len, value_len, type, group_flags, index = 0;
     HKEY key;
     LGRPID id;
 
@@ -5025,7 +5025,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_E
 
         id = wcstoul( name, NULL, 16 );
 
-        if (!(flags & LGRPID_SUPPORTED) && !wcstoul( value, NULL, 10 )) continue;
+        group_flags = wcstoul( value, NULL, 10 ) ? LGRPID_INSTALLED : LGRPID_SUPPORTED;
+        if (flags == LGRPID_INSTALLED && group_flags != LGRPID_INSTALLED) continue;
         if (!LoadStringW( kernelbase_handle, id, descr, ARRAY_SIZE(descr) )) descr[0] = 0;
         TRACE( "%p: %lu %s %s %lx %Ix\n", proc, id, debugstr_w(name), debugstr_w(descr), flags, param );
         if (!unicode)
@@ -5033,9 +5034,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_E
             char nameA[10], descrA[80];
             WideCharToMultiByte( CP_ACP, 0, name, -1, nameA, sizeof(nameA), NULL, NULL );
             WideCharToMultiByte( CP_ACP, 0, descr, -1, descrA, sizeof(descrA), NULL, NULL );
-            if (!((LANGUAGEGROUP_ENUMPROCA)proc)( id, nameA, descrA, flags, param )) break;
+            if (!((LANGUAGEGROUP_ENUMPROCA)proc)( id, nameA, descrA, group_flags, param )) break;
         }
-        else if (!proc( id, name, descr, flags, param )) break;
+        else if (!proc( id, name, descr, group_flags, param )) break;
     }
     RegCloseKey( key );
     return TRUE;
