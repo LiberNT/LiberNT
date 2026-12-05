@@ -7385,10 +7385,22 @@ ftGdiGetTextMetricsW(
                 FillTM(&ptmwi->TextMetric, FontGDI, pOS2, pHori, (Error ? NULL : &Win), TRUE);
                 if (EMUBOLD_NEEDED(FontGDI->OriginalWeight, plf->lfWeight))
                 {
+                    LONG lBoldWidth = 1;
+
                     if (!FT_IS_SCALABLE(Face))
+                    {
+                        FT_WinFNT_HeaderRec WinFNT;
+                        LONG ScaleX = 1, ScaleY = 1;
+
+                        /* A scaled raster font widens its average and maximum widths by the scale */
+                        if (!FT_Get_WinFNT_Header(Face, &WinFNT))
+                            IntGetRasterFontScale(&WinFNT, FontGDI->lfHeight, FontGDI->lfWidth, &ScaleX, &ScaleY);
+                        ASSERT(ScaleX >= 1);
+                        lBoldWidth = ScaleX;
                         ptmwi->TextMetric.tmOverhang++;
-                    ptmwi->TextMetric.tmAveCharWidth++;
-                    ptmwi->TextMetric.tmMaxCharWidth++;
+                    }
+                    ptmwi->TextMetric.tmAveCharWidth += lBoldWidth;
+                    ptmwi->TextMetric.tmMaxCharWidth += lBoldWidth;
                 }
                 IntFontTMToLogical(&Scale, &ptmwi->TextMetric);
                 IntFillTMDiff(&ptmwi->Diff, &ptmwi->TextMetric, Face, pOS2);
