@@ -972,6 +972,20 @@ static BOOL validate_texture2d_desc(const D3D11_TEXTURE2D_DESC *desc, D3D_FEATUR
         WARN("Sharing is not available below feature level 10_0.\n");
         return FALSE;
     }
+
+    if ((desc->MiscFlags & D3D11_RESOURCE_MISC_SHARED) && (desc->MiscFlags & D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
+    {
+        WARN("D3D11_RESOURCE_MISC_SHARED used with D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX.\n");
+        return FALSE;
+    }
+
+    if ((desc->MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE)
+            && !(desc->MiscFlags & (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)))
+    {
+        WARN("D3D11_RESOURCE_MISC_SHARED_NTHANDLE used without D3D11_RESOURCE_MISC_SHARED "
+                "or D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX.\n");
+        return FALSE;
+    }
 #endif
 
     return TRUE;
