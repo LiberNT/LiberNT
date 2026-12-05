@@ -96,6 +96,25 @@ static BOOL make_font_path(WCHAR *path, UINT32 capacity, const WCHAR *directory,
     return TRUE;
 }
 
+static void check_resource_buffer_sizes(IDWriteFontResource *resource)
+{
+    DWRITE_FONT_AXIS_VALUE values[17];
+    DWRITE_FONT_AXIS_RANGE ranges[ARRAYSIZE(values)];
+    UINT32 count = IDWriteFontResource_GetFontAxisCount(resource);
+    HRESULT hr;
+
+    if (!count || count >= ARRAYSIZE(values))
+        return;
+    hr = IDWriteFontResource_GetDefaultFontAxisValues(resource, values, count - 1);
+    ok(hr == E_NOT_SUFFICIENT_BUFFER, "GetDefaultFontAxisValues with a small buffer returned %#lx.\n", hr);
+    hr = IDWriteFontResource_GetFontAxisRanges(resource, ranges, count - 1);
+    ok(hr == E_NOT_SUFFICIENT_BUFFER, "GetFontAxisRanges with a small buffer returned %#lx.\n", hr);
+    hr = IDWriteFontResource_GetDefaultFontAxisValues(resource, values, count + 1);
+    ok(hr == DWRITE_E_CACHEFORMAT, "GetDefaultFontAxisValues with a large buffer returned %#lx.\n", hr);
+    hr = IDWriteFontResource_GetFontAxisRanges(resource, ranges, count + 1);
+    ok(hr == DWRITE_E_CACHEFORMAT, "GetFontAxisRanges with a large buffer returned %#lx.\n", hr);
+}
+
 static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const WCHAR *filename,
                        FLOAT weight, FLOAT italic, FLOAT slant, BOOL variable, BOOL multiple)
 {
@@ -123,6 +142,7 @@ static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const W
             check_variable_axes(resource, multiple);
         else
             check_fixed_axes(resource, weight, italic, slant);
+        check_resource_buffer_sizes(resource);
         IDWriteFontResource_Release(resource);
     }
     IDWriteFontFile_Release(file);
