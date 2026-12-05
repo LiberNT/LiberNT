@@ -18,8 +18,8 @@ typedef struct _READY_CONTEXT
     ULONG TargetCpu;
     LONGLONG Frequency;
     volatile LONG DpcStarted;
-    LONGLONG DpcEnd;
-    LONGLONG WakeTime;
+    volatile LONG Woken;
+    LONG DpcSawWake;
     ULONG WakeCpu;
     NTSTATUS IdealStatus;
 } READY_CONTEXT, *PREADY_CONTEXT;
@@ -40,9 +40,9 @@ BusyDpc(
 
     Deadline = KeQueryPerformanceCounter(NULL).QuadPart + Context->Frequency * READY_DPC_MS / 1000;
     InterlockedExchange(&Context->DpcStarted, 1);
-    while (KeQueryPerformanceCounter(NULL).QuadPart < Deadline)
+    while (!ReadAcquire(&Context->Woken) && KeQueryPerformanceCounter(NULL).QuadPart < Deadline)
         YieldProcessor();
-    Context->DpcEnd = KeQueryPerformanceCounter(NULL).QuadPart;
+    Context->DpcSawWake = ReadAcquire(&Context->Woken);
 }
 
 static VOID NTAPI
@@ -55,8 +55,8 @@ WaiterThread(
     Context->IdealStatus = ZwSetInformationThread(NtCurrentThread(), ThreadIdealProcessor, &Ideal, sizeof(Ideal));
     KeSetEvent(&Context->Ready, IO_NO_INCREMENT, FALSE);
     KeWaitForSingleObject(&Context->Wake, Executive, KernelMode, FALSE, NULL);
-    Context->WakeTime = KeQueryPerformanceCounter(NULL).QuadPart;
     Context->WakeCpu = KeGetCurrentProcessorNumberEx(NULL);
+    InterlockedExchange(&Context->Woken, 1);
 }
 
 START_TEST(KeDpcReadyThread)
@@ -64,7 +64,7 @@ START_TEST(KeDpcReadyThread)
     READY_CONTEXT Context;
     LARGE_INTEGER Frequency, Delay;
     PKTHREAD Thread;
-    LONGLONG SetTime, Deadline;
+    LONGLONG Deadline;
     BOOLEAN Started;
     ULONG Pass;
 
@@ -98,7 +98,6 @@ START_TEST(KeDpcReadyThread)
         {
             YieldProcessor();
         }
-        SetTime = KeQueryPerformanceCounter(NULL).QuadPart;
         KeSetEvent(&Context.Wake, IO_NO_INCREMENT, FALSE);
         KmtFinishThread(Thread, NULL);
         KeFlushQueuedDpcs();
@@ -106,9 +105,7 @@ START_TEST(KeDpcReadyThread)
         ok_bool_true(Started, "busy DPC started");
         ok(NT_SUCCESS(Context.IdealStatus), "ThreadIdealProcessor returned 0x%lx\n", Context.IdealStatus);
         ok(Context.WakeCpu != Context.TargetCpu, "Thread woke on processor %lu, which was running a DPC\n", Context.WakeCpu);
-        ok(Context.WakeTime < Context.DpcEnd, "Thread waited for the DPC on its ideal processor\n");
-        trace("READY_DPC pass=%lu wake_cpu=%lu latency_ms=%I64d\n",
-              Pass, Context.WakeCpu, (Context.WakeTime - SetTime) * 1000 / Context.Frequency);
+        ok(Context.DpcSawWake != 0, "Thread waited for the DPC on its ideal processor\n");
     }
     KeRevertToUserAffinityThread();
 }
