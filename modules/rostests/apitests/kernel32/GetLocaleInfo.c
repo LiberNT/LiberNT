@@ -448,6 +448,114 @@ START_TEST(DefaultLocaleNameBuffers)
     }
 }
 
+static UINT SystemLocaleCalls;
+
+static BOOL CALLBACK StopSystemLocaleA(LPSTR Name)
+{
+    ++SystemLocaleCalls;
+    ok_eq_int(lstrlenA(Name), 8);
+    return FALSE;
+}
+
+static BOOL CALLBACK StopSystemLocaleW(LPWSTR Name)
+{
+    ++SystemLocaleCalls;
+    ok_eq_int(lstrlenW(Name), 8);
+    return FALSE;
+}
+
+static BOOL CALLBACK StopSystemLocaleEx(LPWSTR Name, DWORD Flags, LPARAM Param)
+{
+    ++SystemLocaleCalls;
+    ok(!!Name, "Expected a locale name\n");
+    ok(Param == (LPARAM)&SystemLocaleCalls, "Unexpected callback parameter %p\n", (void *)Param);
+    return FALSE;
+}
+
+START_TEST(SystemLocaleEnumerationFlags)
+{
+    static const DWORD InvalidLegacyFlags[] =
+    {
+        LCID_INSTALLED | LCID_SUPPORTED,
+        LCID_INSTALLED | LCID_SUPPORTED | LCID_ALTERNATE_SORTS,
+        0x80000000,
+        LCID_SUPPORTED | 0x80000000
+    };
+    static const DWORD ValidLegacyFlags[] =
+    {
+        0, LCID_INSTALLED, LCID_SUPPORTED, LCID_ALTERNATE_SORTS,
+        LCID_INSTALLED | LCID_ALTERNATE_SORTS, LCID_SUPPORTED | LCID_ALTERNATE_SORTS
+    };
+    static const DWORD InvalidNameFlags[] = {LOCALE_REPLACEMENT, 0x80000000, LOCALE_WINDOWS | 0x80000000};
+    static const DWORD ValidNameFlags[] =
+    {
+        LOCALE_ALL, LOCALE_WINDOWS, LOCALE_ALTERNATE_SORTS, LOCALE_NEUTRALDATA, LOCALE_SPECIFICDATA,
+        LOCALE_NEUTRALDATA | LOCALE_SPECIFICDATA
+    };
+    BOOL Result;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(InvalidLegacyFlags); ++i)
+    {
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesA(StopSystemLocaleA, InvalidLegacyFlags[i]);
+        ok_eq_int(Result, FALSE);
+        ok_err(ERROR_INVALID_FLAGS);
+        ok_eq_int(SystemLocaleCalls, 0);
+
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesW(StopSystemLocaleW, InvalidLegacyFlags[i]);
+        ok_eq_int(Result, FALSE);
+        ok_err(ERROR_INVALID_FLAGS);
+        ok_eq_int(SystemLocaleCalls, 0);
+    }
+
+    for (i = 0; i < ARRAYSIZE(ValidLegacyFlags); ++i)
+    {
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesA(StopSystemLocaleA, ValidLegacyFlags[i]);
+        ok_eq_int(Result, TRUE);
+        ok_err(0xdeadbeef);
+        ok_eq_int(SystemLocaleCalls, 1);
+
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesW(StopSystemLocaleW, ValidLegacyFlags[i]);
+        ok_eq_int(Result, TRUE);
+        ok_err(0xdeadbeef);
+        ok_eq_int(SystemLocaleCalls, 1);
+    }
+
+    for (i = 0; i < ARRAYSIZE(InvalidNameFlags); ++i)
+    {
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesEx(StopSystemLocaleEx, InvalidNameFlags[i], (LPARAM)&SystemLocaleCalls, NULL);
+        ok_eq_int(Result, FALSE);
+        ok_err(ERROR_INVALID_FLAGS);
+        ok_eq_int(SystemLocaleCalls, 0);
+    }
+
+    for (i = 0; i < ARRAYSIZE(ValidNameFlags); ++i)
+    {
+        SystemLocaleCalls = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesEx(StopSystemLocaleEx, ValidNameFlags[i], (LPARAM)&SystemLocaleCalls, NULL);
+        ok_eq_int(Result, TRUE);
+        ok_err(0xdeadbeef);
+        ok_eq_int(SystemLocaleCalls, 1);
+    }
+
+    SystemLocaleCalls = 0;
+    SetLastError(0xdeadbeef);
+    Result = EnumSystemLocalesEx(StopSystemLocaleEx, LOCALE_REPLACEMENT, (LPARAM)&SystemLocaleCalls, &SystemLocaleCalls);
+    ok_eq_int(Result, FALSE);
+    ok_err(ERROR_INVALID_PARAMETER);
+    ok_eq_int(SystemLocaleCalls, 0);
+}
+
 static void Test_SetLocaleInfoVisible(void)
 {
     WCHAR saved[16], value[16];
