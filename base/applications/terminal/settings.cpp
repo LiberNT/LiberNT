@@ -201,6 +201,24 @@ bool FileExistsInSystem(const wchar_t *name)
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
+std::wstring FindInstalledPowerShell()
+{
+    PWSTR directory = NULL;
+    HRESULT result = SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, NULL, &directory);
+    std::wstring executable;
+
+    if (SUCCEEDED(result) && directory)
+        executable = std::wstring(directory) + L"\\PowerShell\\7\\pwsh.exe";
+    CoTaskMemFree(directory);
+    if (executable.empty())
+        return {};
+
+    DWORD attributes = GetFileAttributesW(executable.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return {};
+    return executable;
+}
+
 const wchar_t *CursorName(Vt::CursorShape shape)
 {
     switch (shape)
@@ -476,10 +494,10 @@ static void CreateParentDirectories(const std::wstring &path)
     }
 }
 
-Settings
-Load(std::wstring *error)
+static Settings
+LoadSettingsFile(const Settings &defaults, std::wstring *error)
 {
-    Settings defaults = Defaults(), settings;
+    Settings settings;
     std::wstring path = FilePath();
     std::string text;
     Json::Value root;
@@ -591,6 +609,27 @@ Load(std::wstring *error)
             }
         }
     }
+    return settings;
+}
+
+void
+MergePowerShellProfile(Settings &settings, const Profile &base, const std::wstring &executable)
+{
+    if (executable.empty() || executable.find(L'%') != std::wstring::npos || settings.FindProfile(L"PowerShell"))
+        return;
+
+    Profile powershell = base;
+    powershell.Name = L"PowerShell";
+    powershell.CommandLine = L"\"" + executable + L"\"";
+    settings.Profiles.push_back(powershell);
+}
+
+Settings
+Load(std::wstring *error)
+{
+    const Settings defaults = Defaults();
+    Settings settings = LoadSettingsFile(defaults, error);
+    MergePowerShellProfile(settings, defaults.Profiles.front(), FindInstalledPowerShell());
     return settings;
 }
 
