@@ -7496,16 +7496,17 @@ GetFontPenalty(const LOGFONTW *               LogFont,
     {
         BOOL Found = FALSE;
 
+        /* A face name holds at most LF_FACESIZE - 1 characters, so longer names match on that much */
         /* localized family name */
         if (!Found)
         {
-            Found = (_wcsicmp(LogFont->lfFaceName, ActualNameW) == 0);
+            Found = (_wcsnicmp(LogFont->lfFaceName, ActualNameW, LF_FACESIZE - 1) == 0);
         }
         /* localized full name */
         if (!Found)
         {
             ActualNameW = (WCHAR*)((ULONG_PTR)Otm + (ULONG_PTR)Otm->otmpFaceName);
-            Found = (_wcsicmp(LogFont->lfFaceName, ActualNameW) == 0);
+            Found = (_wcsnicmp(LogFont->lfFaceName, ActualNameW, LF_FACESIZE - 1) == 0);
         }
         if (!Found)
         {
