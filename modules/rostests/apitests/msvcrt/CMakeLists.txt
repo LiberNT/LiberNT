@@ -133,6 +133,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/secure_printf.c
     ../crt/secure_vprintf.c
     ../crt/secure_streamprintf.c
+    ../crt/secure_consoleprintf.c
     ../crt/secure_scanf.c
     ../crt/secure_path.c
     ../crt/secure_file.c
