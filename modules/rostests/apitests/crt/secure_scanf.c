@@ -4245,6 +4245,68 @@ test_width_conversion_classes(void)
 }
 
 static void
+test_length_secure_boundary_edges(void)
+{
+    enum { K_INT, K_STR, K_SET };
+    static const struct { const char *name; const char *input; unsigned int length; const char *format; int kind; int nret; int nerr; int nx; int ncount; unsigned nch; unsigned nd[4]; int wret; int werr; int wx; int wcount; unsigned wch; unsigned wd[4]; } cases[] = {
+        { "int-digit-len1", "123x", 1, "%d%n%c", K_INT, 1, 0, 1, 1, 0x5a, {0x5a,0x5a,0x5a,0x5a}, 1, 0, 1, 1, 0x5a, {0x5a,0x5a,0x5a,0x5a} },
+        { "int-digit-len2", "123x", 2, "%d%n%c", K_INT, 1, 0, 12, 2, 0x5a, {0x5a,0x5a,0x5a,0x5a}, 1, 0, 12, 2, 0x5a, {0x5a,0x5a,0x5a,0x5a} },
+        { "int-digit-exact", "123x", 3, "%d%n%c", K_INT, 1, 0, 123, 3, 0x5a, {0x5a,0x5a,0x5a,0x5a}, 1, 0, 123, 3, 0x5a, {0x5a,0x5a,0x5a,0x5a} },
+        { "int-digit-next", "123x", 4, "%d%n%c", K_INT, 2, 0, 123, 3, 0x78, {0x5a,0x5a,0x5a,0x5a}, 2, 0, 123, 3, 0x78, {0x5a,0x5a,0x5a,0x5a} },
+        { "int-lead-exact", " 123x", 4, "%d%n%c", K_INT, 1, 0, 123, 4, 0x5a, {0x5a,0x5a,0x5a,0x5a}, 1, 0, 123, 4, 0x5a, {0x5a,0x5a,0x5a,0x5a} },
+        { "int-lead-next", " 123x", 5, "%d%n%c", K_INT, 2, 0, 123, 4, 0x78, {0x5a,0x5a,0x5a,0x5a}, 2, 0, 123, 4, 0x78, {0x5a,0x5a,0x5a,0x5a} },
+        { "str-token-len2", "abc x", 2, "%s%n%c", K_STR, 1, 0, 7, 2, 0x5a, {0x61,0x62,0x0,0x5a}, 1, 0, 7, 2, 0x5a, {0x61,0x62,0x0,0x5a} },
+        { "str-token-exact", "abc x", 3, "%s%n%c", K_STR, 1, 0, 7, 3, 0x5a, {0x61,0x62,0x63,0x0}, 1, 0, 7, 3, 0x5a, {0x61,0x62,0x63,0x0} },
+        { "str-token-delim", "abc x", 4, "%s%n%c", K_STR, 2, 0, 7, 3, 0x20, {0x61,0x62,0x63,0x0}, 2, 0, 7, 3, 0x20, {0x61,0x62,0x63,0x0} },
+        { "str-lead-exact", " abc x", 4, "%s%n%c", K_STR, 1, 0, 7, 4, 0x5a, {0x61,0x62,0x63,0x0}, 1, 0, 7, 4, 0x5a, {0x61,0x62,0x63,0x0} },
+        { "str-lead-delim", " abc x", 5, "%s%n%c", K_STR, 2, 0, 7, 4, 0x20, {0x61,0x62,0x63,0x0}, 2, 0, 7, 4, 0x20, {0x61,0x62,0x63,0x0} },
+        { "str-width-exact", "ab x", 2, "%2s%n%c", K_STR, 1, 0, 7, 2, 0x5a, {0x61,0x62,0x0,0x5a}, 1, 0, 7, 2, 0x5a, {0x61,0x62,0x0,0x5a} },
+        { "str-width-delim", "ab x", 3, "%2s%n%c", K_STR, 2, 0, 7, 2, 0x20, {0x61,0x62,0x0,0x5a}, 2, 0, 7, 2, 0x20, {0x61,0x62,0x0,0x5a} },
+        { "set-token-len1", "abx", 1, "%[abc]%n%c", K_SET, 1, 0, 7, 1, 0x5a, {0x61,0x0,0x5a,0x5a}, 1, 0, 7, 1, 0x5a, {0x61,0x0,0x5a,0x5a} },
+        { "set-token-exact", "abx", 2, "%[abc]%n%c", K_SET, 1, 0, 7, 2, 0x5a, {0x61,0x62,0x0,0x5a}, 1, 0, 7, 2, 0x5a, {0x61,0x62,0x0,0x5a} },
+        { "set-token-next", "abx", 3, "%[abc]%n%c", K_SET, 2, 0, 7, 2, 0x78, {0x61,0x62,0x0,0x5a}, 2, 0, 7, 2, 0x78, {0x61,0x62,0x0,0x5a} },
+        { "set-width-exact", "abx", 1, "%1[abc]%n%c", K_SET, 1, 0, 7, 1, 0x5a, {0x61,0x0,0x5a,0x5a}, 1, 0, 7, 1, 0x5a, {0x61,0x0,0x5a,0x5a} },
+        { "set-width-next", "abx", 2, "%1[abc]%n%c", K_SET, 2, 0, 7, 1, 0x62, {0x61,0x0,0x5a,0x5a}, 2, 0, 7, 1, 0x62, {0x61,0x0,0x5a,0x5a} },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        wchar_t winput[64], wformat[64], wd[16], wch;
+        int r, e, x, count, k;
+        char d[16], ch;
+        memset(d, 'Z', sizeof(d)); x = 7; count = -7; ch = 'Z'; errno = 0;
+        if (cases[i].kind == K_INT)
+            r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, &x, &count, &ch, 1u);
+        else
+            r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, d, 8u, &count, &ch, 1u);
+        e = errno;
+        ok(r == cases[i].nret && e == cases[i].nerr && x == cases[i].nx && count == cases[i].ncount,
+           "n-lsb-%s ret=%d errno=%d x=%08x count=%d\n", cases[i].name, r, e, x, count);
+        ok((unsigned char)ch == cases[i].nch && (unsigned char)d[0] == cases[i].nd[0] &&
+           (unsigned char)d[1] == cases[i].nd[1] && (unsigned char)d[2] == cases[i].nd[2] &&
+           (unsigned char)d[3] == cases[i].nd[3],
+           "n-lsb-%s outputs ch=%02x d=%02x,%02x,%02x,%02x\n", cases[i].name, (unsigned char)ch,
+           (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3]);
+        for (k = 0; k < (int)cases[i].length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        for (k = 0; k < 16; k++) wd[k] = L'Z';
+        x = 7; count = -7; wch = L'Z'; errno = 0;
+        if (cases[i].kind == K_INT)
+            r = psnwscanf_s(winput, cases[i].length, wformat, &x, &count, &wch, 1u);
+        else
+            r = psnwscanf_s(winput, cases[i].length, wformat, wd, 8u, &count, &wch, 1u);
+        e = errno;
+        ok(r == cases[i].wret && e == cases[i].werr && x == cases[i].wx && count == cases[i].wcount,
+           "w-lsb-%s ret=%d errno=%d x=%08x count=%d\n", cases[i].name, r, e, x, count);
+        ok((unsigned)wch == cases[i].wch && (unsigned)wd[0] == cases[i].wd[0] &&
+           (unsigned)wd[1] == cases[i].wd[1] && (unsigned)wd[2] == cases[i].wd[2] &&
+           (unsigned)wd[3] == cases[i].wd[3],
+           "w-lsb-%s outputs ch=%04x d=%04x,%04x,%04x,%04x\n", cases[i].name, (unsigned)wch,
+           (unsigned)wd[0], (unsigned)wd[1], (unsigned)wd[2], (unsigned)wd[3]);
+    }
+}
+static void
 test_suppressed_nonzero_literal_edges(void)
 {
     enum { ARGS_CH, ARGS_XCH };
@@ -5351,6 +5413,7 @@ START_TEST(secure_scanf)
     test_format_end_edges();
     test_zero_width_control_edges();
     test_width_conversion_classes();
+    test_length_secure_boundary_edges();
     test_suppressed_nonzero_literal_edges();
     test_nonzero_count_prefix_edges();
     test_bounded_nul_control_edges();
