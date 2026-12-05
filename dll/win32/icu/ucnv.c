@@ -1040,10 +1040,15 @@ const char * U_EXPORT2 u_errorName(UErrorCode Code)
         "U_UNSUPPORTED_ERROR"
     };
 
-    if (Code == U_USING_DEFAULT_WARNING)
-        return "U_USING_DEFAULT_WARNING";
-    if (Code == U_AMBIGUOUS_ALIAS_WARNING)
-        return "U_AMBIGUOUS_ALIAS_WARNING";
+    static const char *const Warnings[] =
+    {
+        "U_USING_FALLBACK_WARNING", "U_USING_DEFAULT_WARNING", "U_SAFECLONE_ALLOCATED_WARNING",
+        "U_STATE_OLD_WARNING", "U_STRING_NOT_TERMINATED_WARNING", "U_SORT_KEY_TOO_SHORT_WARNING",
+        "U_AMBIGUOUS_ALIAS_WARNING", "U_DIFFERENT_UCA_VERSION", "U_PLUGIN_CHANGED_LEVEL_WARNING"
+    };
+
+    if (Code >= U_USING_FALLBACK_WARNING && Code < U_USING_FALLBACK_WARNING + (int32_t)ARRAYSIZE(Warnings))
+        return Warnings[Code - U_USING_FALLBACK_WARNING];
     if (Code >= U_ZERO_ERROR && Code < (int32_t)ARRAYSIZE(Errors))
         return Errors[Code];
     return "[BOGUS UErrorCode]";

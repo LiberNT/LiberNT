@@ -25,6 +25,7 @@ typedef int8_t UBool;
 
 typedef enum UErrorCode
 {
+    U_USING_FALLBACK_WARNING = -128,
     U_USING_DEFAULT_WARNING = -127,
     U_AMBIGUOUS_ALIAS_WARNING = -122,
     U_ZERO_ERROR = 0,
