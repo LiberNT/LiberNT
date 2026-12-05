@@ -273,6 +273,7 @@ struct localizedpair {
 struct localizedstrings
 {
     IDWriteLocalizedStrings IDWriteLocalizedStrings_iface;
+    IDWriteStringList IDWriteStringList_iface;
     LONG refcount;
 
     struct localizedpair *data;
@@ -287,11 +288,20 @@ static inline struct localizedstrings *impl_from_IDWriteLocalizedStrings(IDWrite
 
 static HRESULT WINAPI localizedstrings_QueryInterface(IDWriteLocalizedStrings *iface, REFIID riid, void **obj)
 {
+    struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
+
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
 
     if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDWriteLocalizedStrings))
     {
         *obj = iface;
+        IDWriteLocalizedStrings_AddRef(iface);
+        return S_OK;
+    }
+
+    if (strings->IDWriteStringList_iface.lpVtbl && IsEqualIID(riid, &IID_IDWriteStringList))
+    {
+        *obj = &strings->IDWriteStringList_iface;
         IDWriteLocalizedStrings_AddRef(iface);
         return S_OK;
     }
@@ -608,6 +618,166 @@ BOOL localizedstrings_contains(IDWriteLocalizedStrings *iface, const WCHAR *str)
     }
 
     return FALSE;
+}
+
+static IDWriteLocalizedStrings *localizedstrings_from_stringlist(IDWriteStringList *iface)
+{
+    struct localizedstrings *strings = CONTAINING_RECORD(iface, struct localizedstrings, IDWriteStringList_iface);
+    return &strings->IDWriteLocalizedStrings_iface;
+}
+
+static HRESULT WINAPI stringlist_QueryInterface(IDWriteStringList *iface, REFIID riid, void **object)
+{
+    return IDWriteLocalizedStrings_QueryInterface(localizedstrings_from_stringlist(iface), riid, object);
+}
+
+static ULONG WINAPI stringlist_AddRef(IDWriteStringList *iface)
+{
+    return IDWriteLocalizedStrings_AddRef(localizedstrings_from_stringlist(iface));
+}
+
+static ULONG WINAPI stringlist_Release(IDWriteStringList *iface)
+{
+    return IDWriteLocalizedStrings_Release(localizedstrings_from_stringlist(iface));
+}
+
+static UINT32 WINAPI stringlist_GetCount(IDWriteStringList *iface)
+{
+    return IDWriteLocalizedStrings_GetCount(localizedstrings_from_stringlist(iface));
+}
+
+static HRESULT WINAPI stringlist_GetLocaleNameLength(IDWriteStringList *iface, UINT32 index, UINT32 *length)
+{
+    return IDWriteLocalizedStrings_GetLocaleNameLength(localizedstrings_from_stringlist(iface), index, length);
+}
+
+static HRESULT WINAPI stringlist_GetLocaleName(IDWriteStringList *iface, UINT32 index, WCHAR *name, UINT32 size)
+{
+    if (!size)
+        return E_NOT_SUFFICIENT_BUFFER;
+    if (!name)
+        return E_INVALIDARG;
+    return IDWriteLocalizedStrings_GetLocaleName(localizedstrings_from_stringlist(iface), index, name, size);
+}
+
+static HRESULT WINAPI stringlist_GetStringLength(IDWriteStringList *iface, UINT32 index, UINT32 *length)
+{
+    return IDWriteLocalizedStrings_GetStringLength(localizedstrings_from_stringlist(iface), index, length);
+}
+
+static HRESULT WINAPI stringlist_GetString(IDWriteStringList *iface, UINT32 index, WCHAR *text, UINT32 size)
+{
+    if (!size)
+        return E_NOT_SUFFICIENT_BUFFER;
+    if (!text)
+        return E_INVALIDARG;
+    return IDWriteLocalizedStrings_GetString(localizedstrings_from_stringlist(iface), index, text, size);
+}
+
+static const IDWriteStringListVtbl stringlist_vtbl =
+{
+    stringlist_QueryInterface,
+    stringlist_AddRef,
+    stringlist_Release,
+    stringlist_GetCount,
+    stringlist_GetLocaleNameLength,
+    stringlist_GetLocaleName,
+    stringlist_GetStringLength,
+    stringlist_GetString,
+};
+
+HRESULT create_font_property_list(IDWriteStringList **ret)
+{
+    IDWriteLocalizedStrings *iface;
+    struct localizedstrings *strings;
+    HRESULT hr;
+
+    *ret = NULL;
+    if (FAILED(hr = create_localizedstrings(&iface)))
+        return hr;
+
+    strings = impl_from_IDWriteLocalizedStrings(iface);
+    strings->IDWriteStringList_iface.lpVtbl = &stringlist_vtbl;
+    *ret = &strings->IDWriteStringList_iface;
+    return S_OK;
+}
+
+static const struct localizedpair *find_font_property_locale(const struct localizedstrings *strings,
+        const WCHAR *locale, size_t length)
+{
+    size_t i, language;
+
+    if (!length)
+        return NULL;
+
+    for (i = 0; i < strings->count; ++i)
+    {
+        if (wcslen(strings->data[i].locale) == length && !wcsnicmp(strings->data[i].locale, locale, length))
+            return &strings->data[i];
+    }
+
+    for (language = 0; language < length && locale[language] != '-'; ++language) {}
+    for (i = 0; i < strings->count; ++i)
+    {
+        const WCHAR *candidate = strings->data[i].locale;
+        if (!wcsnicmp(candidate, locale, language) && (!candidate[language] || candidate[language] == '-'))
+            return &strings->data[i];
+    }
+    return NULL;
+}
+
+static const struct localizedpair *choose_font_property_locale(const struct localizedstrings *strings,
+        const WCHAR *preferred)
+{
+    const struct localizedpair *pair;
+    const WCHAR *end;
+    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
+    int length;
+
+    while (*preferred)
+    {
+        end = preferred + wcscspn(preferred, L";,");
+        if ((pair = find_font_property_locale(strings, preferred, end - preferred)))
+            return pair;
+        preferred = *end ? end + 1 : end;
+    }
+    length = GetUserDefaultLocaleName(locale, ARRAY_SIZE(locale));
+    if (length > 1 && (pair = find_font_property_locale(strings, locale, length - 1)))
+        return pair;
+    if ((pair = find_font_property_locale(strings, L"en-us", 5)))
+        return pair;
+    return &strings->data[0];
+}
+
+HRESULT font_property_list_add_strings(IDWriteStringList *iface, IDWriteLocalizedStrings *properties,
+        const WCHAR *preferred_locales)
+{
+    struct localizedstrings *target = impl_from_IDWriteLocalizedStrings(localizedstrings_from_stringlist(iface));
+    const struct localizedstrings *source = impl_from_IDWriteLocalizedStrings(properties);
+    const struct localizedpair *entries = source->data;
+    size_t i, j, count = source->count;
+    HRESULT hr;
+
+    if (!count)
+        return S_OK;
+    if (preferred_locales)
+    {
+        entries = choose_font_property_locale(source, preferred_locales);
+        count = 1;
+    }
+
+    for (i = 0; i < count; ++i)
+    {
+        for (j = 0; j < target->count; ++j)
+        {
+            if ((preferred_locales || !wcsicmp(target->data[j].locale, entries[i].locale)) &&
+                    !wcsicmp(target->data[j].string, entries[i].string))
+                break;
+        }
+        if (j == target->count && FAILED(hr = append_localizedstring(target, entries[i].locale, entries[i].string)))
+            return hr;
+    }
+    return S_OK;
 }
 
 struct collectionloader

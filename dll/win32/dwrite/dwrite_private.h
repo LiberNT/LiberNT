@@ -336,6 +336,9 @@ extern void    set_en_localizedstring(IDWriteLocalizedStrings*,const WCHAR*);
 extern void    sort_localizedstrings(IDWriteLocalizedStrings*);
 extern unsigned int get_localizedstrings_count(IDWriteLocalizedStrings *strings);
 extern BOOL localizedstrings_contains(IDWriteLocalizedStrings *strings, const WCHAR *str);
+extern HRESULT create_font_property_list(IDWriteStringList **list);
+extern HRESULT font_property_list_add_strings(IDWriteStringList *list, IDWriteLocalizedStrings *strings,
+        const WCHAR *preferred_locales);
 extern HRESULT get_system_fontcollection(IDWriteFactory7 *factory, DWRITE_FONT_FAMILY_MODEL family_model,
         IDWriteFontCollection **collection);
 extern HRESULT get_eudc_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 **collection);
