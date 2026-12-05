@@ -454,6 +454,94 @@ static void Test_ShellWindowOnPrivateStation(void)
     CloseWindowStation(Station);
 }
 
+static HDESK CloseRaceDesk;
+static volatile LONG CloseRaceStop;
+static volatile LONG CloseRaceCloses;
+
+static DWORD WINAPI CloseRaceCloser(PVOID Parameter)
+{
+    if (Parameter && !GetDesktopWindow())
+        return 2;
+    while (!InterlockedCompareExchange(&CloseRaceStop, 0, 0))
+    {
+        if (CloseHandle(CloseRaceDesk))
+            return 1;
+        InterlockedIncrement(&CloseRaceCloses);
+    }
+    return 0;
+}
+
+static DWORD WINAPI CloseRaceGuiThread(PVOID Parameter)
+{
+    UNREFERENCED_PARAMETER(Parameter);
+    return GetDesktopWindow() != NULL;
+}
+
+/* Closing the desktop handle a process started on fails, and races new threads that attach to it */
+static void Test_CloseThreadDesktop(void)
+{
+    HANDLE Closer[2], Thread;
+    DWORD Flags, Wait, ExitCode, Error;
+    UINT Index, Started = 0, Which;
+    BOOL Closed;
+
+    CloseRaceDesk = GetThreadDesktop(GetCurrentThreadId());
+    ok(CloseRaceDesk != NULL, "GetThreadDesktop failed with %lu\n", GetLastError());
+    if (!CloseRaceDesk)
+        return;
+
+    ok(GetHandleInformation(CloseRaceDesk, &Flags), "GetHandleInformation failed with %lu\n", GetLastError());
+    ok(Flags == 0, "thread desktop handle flags %#lx\n", Flags);
+
+    SetLastError(0xdeadbeef);
+    Closed = CloseHandle(CloseRaceDesk);
+    Error = GetLastError();
+    ok(!Closed, "CloseHandle closed the thread desktop handle\n");
+    ok(Error == ERROR_INVALID_HANDLE, "CloseHandle error %lu\n", Error);
+    if (Closed)
+        return;
+
+    CloseRaceStop = 0;
+    CloseRaceCloses = 0;
+    for (Which = 0; Which < 2; Which++)
+    {
+        Closer[Which] = CreateThread(NULL, 0, CloseRaceCloser, UlongToPtr(Which), 0, NULL);
+        ok(Closer[Which] != NULL, "CreateThread failed with %lu\n", GetLastError());
+        if (!Closer[Which])
+            return;
+    }
+
+    for (Index = 0; Index < 300; Index++)
+    {
+        Thread = CreateThread(NULL, 0, CloseRaceGuiThread, NULL, 0, NULL);
+        if (!Thread)
+            break;
+        Started++;
+        Wait = WaitForSingleObject(Thread, 5000);
+        ok(Wait == WAIT_OBJECT_0, "thread %u attaching to the desktop never returned (wait %lu)\n", Index, Wait);
+        if (Wait != WAIT_OBJECT_0)
+            return;
+        GetExitCodeThread(Thread, &ExitCode);
+        ok(ExitCode == 1, "thread %u got no desktop window\n", Index);
+        CloseHandle(Thread);
+    }
+    ok(Started == 300, "only %u threads started\n", Started);
+
+    InterlockedExchange(&CloseRaceStop, 1);
+    for (Which = 0; Which < 2; Which++)
+    {
+        Wait = WaitForSingleObject(Closer[Which], 5000);
+        ok(Wait == WAIT_OBJECT_0, "closing thread %u never returned (wait %lu)\n", Which, Wait);
+        if (Wait != WAIT_OBJECT_0)
+            return;
+        GetExitCodeThread(Closer[Which], &ExitCode);
+        ok(ExitCode == 0, "closing thread %u: exit code %lu, the thread desktop handle was closed\n", Which, ExitCode);
+        CloseHandle(Closer[Which]);
+    }
+    ok(CloseRaceCloses != 0, "the closing threads never tried\n");
+    ok(GetHandleInformation(CloseRaceDesk, &Flags), "the thread desktop handle is gone: %lu\n", GetLastError());
+}
+
 START_TEST(desktop)
 {
     char **test_argv;
@@ -476,4 +564,5 @@ START_TEST(desktop)
     Test_InitialDesktop(test_argv[0]);
     Test_OpenInputDesktop();
     Test_References();
+    Test_CloseThreadDesktop();
 }

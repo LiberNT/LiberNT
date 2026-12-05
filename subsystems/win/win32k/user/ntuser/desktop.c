@@ -332,6 +332,27 @@ IntDesktopObjectDelete(
     return STATUS_SUCCESS;
 }
 
+/* Guards hdeskStartup, ptiList and pti->hdesk for the desktop OkayToClose callout, which runs with the handle entry locked */
+static EX_PUSH_LOCK gDesktopHandleLock;
+
+VOID
+FASTCALL
+IntLockDesktopHandles(VOID)
+{
+    ASSERT(UserIsEnteredExclusive());
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&gDesktopHandleLock);
+}
+
+VOID
+FASTCALL
+IntUnlockDesktopHandles(VOID)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ExReleasePushLockExclusive(&gDesktopHandleLock);
+    KeLeaveCriticalRegion();
+}
+
 static BOOL
 IntIsDesktopHandleInUse(_In_ PPROCESSINFO ppi, _In_ HDESK hDesktop)
 {
@@ -341,6 +362,7 @@ IntIsDesktopHandleInUse(_In_ PPROCESSINFO ppi, _In_ HDESK hDesktop)
         return TRUE;
     for (pti = ppi->ptiList; pti != NULL; pti = pti->ptiSibling)
     {
+        ASSERT(pti->ppi == ppi);
         if (pti->hdesk == hDesktop)
             return TRUE;
     }
@@ -353,18 +375,21 @@ IntDesktopOkToClose(
     _In_ PVOID Parameters)
 {
     PWIN32_OKAYTOCLOSEMETHOD_PARAMETERS OkToCloseParameters = Parameters;
-    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+    PPROCESSINFO ppi;
     BOOL InUse;
 
-    if (pti == NULL)
-    {
-        /* This happens when we leak desktop handles */
-        return STATUS_SUCCESS;
-    }
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(OkToCloseParameters->Process != NULL);
 
-    UserEnterShared();
-    InUse = IntIsDesktopHandleInUse(pti->ppi, OkToCloseParameters->Handle);
-    UserLeave();
+    ppi = PsGetProcessWin32Process(OkToCloseParameters->Process);
+    if (ppi == NULL)
+        return STATUS_SUCCESS;
+
+    KeEnterCriticalRegion();
+    ExfAcquirePushLockShared(&gDesktopHandleLock);
+    InUse = IntIsDesktopHandleInUse(ppi, OkToCloseParameters->Handle);
+    ExfReleasePushLockShared(&gDesktopHandleLock);
+    KeLeaveCriticalRegion();
     return InUse ? STATUS_ACCESS_DENIED : STATUS_SUCCESS;
 }
 
@@ -3729,7 +3754,9 @@ IntSetThreadDesktop(IN HDESK hDesktop,
 
         if (pti->rpdesk == pdesk)
         {
+            IntLockDesktopHandles();
             pti->hdesk = hDesktop;
+            IntUnlockDesktopHandles();
             ObDereferenceObject(pdesk);
             return TRUE;
         }
@@ -3805,7 +3832,9 @@ IntSetThreadDesktop(IN HDESK hDesktop,
             pti->ppi->peProcess, pti->ppi->peProcess->ImageFileName);
 
         ObReferenceObject(pdesk);
+        IntLockDesktopHandles();
         pti->ppi->hdeskStartup = hDesktop;
+        IntUnlockDesktopHandles();
         pti->ppi->rpdeskStartup = pdesk;
     }
 
@@ -3835,7 +3864,9 @@ IntSetThreadDesktop(IN HDESK hDesktop,
     if (pdesk != NULL)
     {
         pti->rpdesk = pdesk;
+        IntLockDesktopHandles();
         pti->hdesk = hDesktop;
+        IntUnlockDesktopHandles();
         pti->pDeskInfo = pti->rpdesk->pDeskInfo;
         pti->pcti = pctiNew;
 
@@ -3859,7 +3890,9 @@ IntSetThreadDesktop(IN HDESK hDesktop,
     else
     {
         pti->rpdesk = NULL;
+        IntLockDesktopHandles();
         pti->hdesk = NULL;
+        IntUnlockDesktopHandles();
         pti->pDeskInfo = NULL;
         pti->pcti = &pti->cti; // Always point inside so there will be no crash when posting or sending msg's!
         pci->ulClientDelta = 0;
