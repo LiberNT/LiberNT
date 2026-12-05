@@ -25,12 +25,14 @@ static void check_l(const char *name, const unsigned char *input, size_t size,
 {
     unsigned char b[16];
     int ret, err;
+    int expected_errno;
     memcpy(b, input, sizeof(b));
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn_l(b, size, value, loc);
     err = *_errno();
+    expected_errno = expected_err == 0 ? 7 : expected_err;
     ok(ret == expected_ret, "%s: ret %d, expected %d\n", name, ret, expected_ret);
-    ok(err == expected_err, "%s: errno %d, expected %d\n", name, err, expected_err);
+    ok(err == expected_errno, "%s: errno %d, expected %d\n", name, err, expected_errno);
     ok(!memcmp(b, expected, sizeof(b)), "%s: hex %02x %02x %02x %02x %02x %02x %02x %02x\n",
        name, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
 }
@@ -41,12 +43,14 @@ static void check_plain(const char *name, const unsigned char *input, size_t siz
 {
     unsigned char b[16];
     int ret, err;
+    int expected_errno;
     memcpy(b, input, sizeof(b));
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn(b, size, value);
     err = *_errno();
+    expected_errno = expected_err == 0 ? 7 : expected_err;
     ok(ret == expected_ret, "%s: ret %d, expected %d\n", name, ret, expected_ret);
-    ok(err == expected_err, "%s: errno %d, expected %d\n", name, err, expected_err);
+    ok(err == expected_errno, "%s: errno %d, expected %d\n", name, err, expected_errno);
     ok(!memcmp(b, expected, sizeof(b)), "%s: hex %02x %02x %02x %02x %02x %02x %02x %02x\n",
        name, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
 }
@@ -99,9 +103,9 @@ START_TEST(_mbsset_s)
     ok(pfn_create_locale != NULL, "missing _create_locale\n");
     if (!pfn || !pfn_l || !pfn_setlocale || !pfn_create_locale) return;
 
-    *_errno() = 0; ret = pfn_l(NULL, 0, 'x', NULL); err = *_errno();
+    *_errno() = 7; ret = pfn_l(NULL, 0, 'x', NULL); err = *_errno();
     ok(ret == EINVAL && err == EINVAL, "null size zero ret %d errno %d\n", ret, err);
-    *_errno() = 0; ret = pfn_l(NULL, 4, 'x', NULL); err = *_errno();
+    *_errno() = 7; ret = pfn_l(NULL, 4, 'x', NULL); err = *_errno();
     ok(ret == EINVAL && err == EINVAL, "null ret %d errno %d\n", ret, err);
 
     memcpy(unterm_expected, allA, sizeof(unterm_expected));
