@@ -165,6 +165,55 @@ static void check_axis_names(IDWriteFontResource *resource, BOOL variable, BOOL 
     }
 }
 
+static void check_axis_value_names(IDWriteFontResource *resource, BOOL variable, BOOL multiple)
+{
+    static const UINT32 multiple_counts[] = {19, 9, 1, 9, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0};
+    UINT32 count = IDWriteFontResource_GetFontAxisCount(resource), i;
+    UINT32 weight_axis = multiple ? 1 : 0;
+    DWRITE_FONT_AXIS_RANGE range;
+    IDWriteLocalizedStrings *names = NULL;
+    WCHAR text[32];
+    UINT32 index;
+    BOOL exists;
+    HRESULT hr;
+
+    for (i = 0; i < count; ++i)
+    {
+        UINT32 expected = 0;
+        UINT32 values = IDWriteFontResource_GetAxisValueNameCount(resource, i);
+
+        if (variable)
+            expected = multiple ? (i < ARRAYSIZE(multiple_counts) ? multiple_counts[i] : 0) : (i == 0 ? 6 : 0);
+        ok(values == expected, "Axis %u has %u named values, expected %u.\n", i, values, expected);
+    }
+    if (!variable || count <= weight_axis)
+        return;
+
+    hr = IDWriteFontResource_GetAxisValueNames(resource, weight_axis, 0, &range, &names);
+    ok(hr == S_OK, "GetAxisValueNames returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        FLOAT expected = multiple ? 100.0f : 200.0f;
+        ok(range.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT, "Got axis tag %#x.\n", range.axisTag);
+        ok(range.minValue == expected && range.maxValue == expected, "Got range %f to %f, expected %f.\n",
+           range.minValue, range.maxValue, expected);
+    }
+    ok(!!names, "Expected a localized string list for the named weight.\n");
+    if (names)
+    {
+        hr = IDWriteLocalizedStrings_FindLocaleName(names, L"en-us", &index, &exists);
+        ok(hr == S_OK && exists, "English weight name is missing, hr %#lx.\n", hr);
+        if (SUCCEEDED(hr) && exists)
+        {
+            hr = IDWriteLocalizedStrings_GetString(names, index, text, ARRAYSIZE(text));
+            ok(hr == S_OK, "GetString returned %#lx for the named weight.\n", hr);
+            if (SUCCEEDED(hr))
+                ok(!lstrcmpW(text, multiple ? L"Thin" : L"ExtraLight"), "Got weight name %ls.\n", text);
+        }
+        IDWriteLocalizedStrings_Release(names);
+    }
+}
+
 static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDWriteFontResource *resource,
                             DWRITE_FONT_SIMULATIONS simulations)
 {
@@ -239,6 +288,7 @@ static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const s
         else
             check_fixed_axes(resource, fixture->weight, fixture->italic, fixture->slant);
         check_axis_names(resource, fixture->variable, fixture->multiple);
+        check_axis_value_names(resource, fixture->variable, fixture->multiple);
         check_resource_buffer_sizes(resource);
         check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_NONE);
         check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE);
