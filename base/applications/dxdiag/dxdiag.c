@@ -219,6 +219,7 @@ InitializeDxDiagDialog(HWND hwndDlg)
 
     /* initialize the tab ctrl */
     InitializeTabCtrl(hwndDlg, pContext);
+    EnableWindow(GetDlgItem(hwndDlg, IDC_BUTTON_SAVE_INFO), TRUE);
 
     /* load application icon */
     hIcon = LoadImageW(hInst, MAKEINTRESOURCEW(IDI_APPICON), IMAGE_ICON, 16, 16, 0);
@@ -251,9 +252,8 @@ DxDiagWndProc(HWND hwndDlg, UINT message, WPARAM wParam, LPARAM lParam)
         case WM_COMMAND:
             if (LOWORD(wParam) == IDC_BUTTON_SAVE_INFO)
             {
-               //TODO
-               /* handle save information */
-               return TRUE;
+                SaveDiagnosticReport(hwndDlg);
+                return TRUE;
             }
 
             if (LOWORD(wParam) == IDC_BUTTON_NEXT)
