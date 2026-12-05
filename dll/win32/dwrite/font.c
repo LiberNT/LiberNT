@@ -7644,14 +7644,21 @@ HRESULT create_font_resource(IDWriteFactory7 *factory, IDWriteFontFile *file, UI
     resource->factory = factory;
     IDWriteFactory7_AddRef(resource->factory);
 
-    get_filestream_from_file(file, &stream_desc.stream);
+    if (FAILED(hr = get_filestream_from_file(file, &stream_desc.stream)))
+    {
+        dwritefontresource_Release(&resource->IDWriteFontResource_iface);
+        return hr;
+    }
     stream_desc.face_type = face_type;
     stream_desc.face_index = face_index;
 
-    opentype_get_font_var_axis(&stream_desc, &resource->axis, &resource->axis_count);
-
-    if (stream_desc.stream)
-        IDWriteFontFileStream_Release(stream_desc.stream);
+    hr = opentype_get_font_var_axis(&stream_desc, &resource->axis, &resource->axis_count);
+    IDWriteFontFileStream_Release(stream_desc.stream);
+    if (FAILED(hr))
+    {
+        dwritefontresource_Release(&resource->IDWriteFontResource_iface);
+        return hr;
+    }
 
     *ret = &resource->IDWriteFontResource_iface;
 
