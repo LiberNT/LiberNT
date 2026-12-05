@@ -21,10 +21,10 @@ typedef float (__cdecl *PROUNDF)(float);
 
 static const char *const Names[] = { "trunc", "round", "rint", "nearbyint" };
 
-/* On x86 a result returns through st(0): loading a signaling NaN there quiets it and raises invalid */
-static void ReturnedThroughX87(unsigned long long *Bits, unsigned int *Status)
+/* Outside amd64 round and roundf quiet a signaling NaN like the other functions, and on x86 the st(0) return quiets it anyway */
+static void SignalingNanResult(unsigned long long *Bits, unsigned int *Status)
 {
-#ifdef _M_IX86
+#ifndef _M_AMD64
     if ((*Bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
         (*Bits & 0x000fffffffffffffULL) != 0 &&
         (*Bits & 0x0008000000000000ULL) == 0)
@@ -38,9 +38,9 @@ static void ReturnedThroughX87(unsigned long long *Bits, unsigned int *Status)
 #endif
 }
 
-static void ReturnedThroughX87F(unsigned int *Bits, unsigned int *Status)
+static void SignalingNanResultF(unsigned int *Bits, unsigned int *Status)
 {
-#ifdef _M_IX86
+#ifndef _M_AMD64
     if ((*Bits & 0x7f800000U) == 0x7f800000U && (*Bits & 0x007fffffU) != 0 && (*Bits & 0x00400000U) == 0)
     {
         *Bits |= 0x00400000U;
@@ -140,7 +140,7 @@ START_TEST(rounding_status)
             double Input, Result;
             int Error;
 
-            ReturnedThroughX87(&Expected, &ExpectedStatus);
+            SignalingNanResult(&Expected, &ExpectedStatus);
             memcpy(&Input, &Cases[Index].Input, sizeof(Input));
             errno = -1;
             _clearfp();
@@ -166,7 +166,7 @@ START_TEST(rounding_status)
             float Input, Result;
             int Error;
 
-            ReturnedThroughX87F(&Expected, &ExpectedStatus);
+            SignalingNanResultF(&Expected, &ExpectedStatus);
             memcpy(&Input, &CasesF[Index].Input, sizeof(Input));
             errno = -1;
             _clearfp();

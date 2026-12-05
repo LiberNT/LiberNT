@@ -47,6 +47,7 @@ KMT_TESTFUNC Test_IoDeviceTree;
 KMT_TESTFUNC Test_IoDriverDatabase;
 KMT_TESTFUNC Test_IoDriverKey;
 KMT_TESTFUNC Test_IoErrorLogRecord;
+KMT_TESTFUNC Test_EtwWriteIrql;
 KMT_TESTFUNC Test_IoInterfaceOrder;
 KMT_TESTFUNC Test_IoMessageRestart;
 KMT_TESTFUNC Test_IoRemovalPolicy;
@@ -159,6 +160,7 @@ const KMT_TEST TestList[] =
     { "-IoDriverDatabase",            Test_IoDriverDatabase },
     { "-IoDriverKey",                 Test_IoDriverKey },
     { "IoErrorLogRecord",             Test_IoErrorLogRecord },
+    { "EtwWriteIrql",                 Test_EtwWriteIrql },
     { "-IoInterfaceOrder",            Test_IoInterfaceOrder },
     { "-IoMessageRestart",            Test_IoMessageRestart },
     { "-IoRemovalPolicy",             Test_IoRemovalPolicy },

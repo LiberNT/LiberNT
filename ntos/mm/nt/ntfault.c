@@ -451,6 +451,13 @@ MmDbgCopyProcessMemory(
             RootFrame = MiSpaceOfProcess(Process)->RootFrame;
             Foreign = TRUE;
         }
+        else if (Process != NULL && MmIsSessionAddress((PVOID)(ULONG_PTR)Address))
+        {
+            RootFrame = MiDbgSessionRootFrame(Process);
+            if (RootFrame == 0)
+                return STATUS_UNSUCCESSFUL;
+            Foreign = TRUE;
+        }
 
         if (!MiPtTranslateRoot(Arch, RootFrame, Address, &Physical, &Leaf))
             return STATUS_UNSUCCESSFUL;

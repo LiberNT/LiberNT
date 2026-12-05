@@ -22,6 +22,8 @@ float __cdecl roundf(float x)
     mag = u.i & 0x7fffffffU;
     e = mag >> 23;
 
+    if (mag > 0x7f800000U)
+        return x + x;
     if (e >= 0x96)           /* |x| >= 2^23: already integral; also Inf/NaN */
         return x;
     if (e <= 0x7d)           /* |x| < 0.5 */
