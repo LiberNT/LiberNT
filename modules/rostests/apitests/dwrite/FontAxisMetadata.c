@@ -41,7 +41,49 @@ static void check_fixed_axes(IDWriteFontResource *resource, FLOAT weight, FLOAT 
         ok(ranges[i].axisTag == standard_axes[i], "Range %u has tag %#x.\n", i, ranges[i].axisTag);
         ok(ranges[i].minValue == values[i].value && ranges[i].maxValue == values[i].value,
            "Range %u is %f to %f for static value %f.\n", i, ranges[i].minValue, ranges[i].maxValue, values[i].value);
+        ok(IDWriteFontResource_GetFontAxisAttributes(resource, i) == DWRITE_FONT_AXIS_ATTRIBUTES_NONE,
+           "Static axis %u has attributes %#x.\n", i, IDWriteFontResource_GetFontAxisAttributes(resource, i));
     }
+}
+
+static void check_variable_axes(IDWriteFontResource *resource, BOOL multiple)
+{
+    DWRITE_FONT_AXIS_VALUE values[16];
+    DWRITE_FONT_AXIS_RANGE ranges[ARRAYSIZE(values)];
+    UINT32 count = IDWriteFontResource_GetFontAxisCount(resource);
+    unsigned int i, variable_axes = 0, hidden_axes = 0;
+    HRESULT hr;
+
+    ok(count == (multiple ? 14 : 4), "Expected %u axes, got %u.\n", multiple ? 14 : 4, count);
+    if (!count || count > ARRAYSIZE(values))
+        return;
+    hr = IDWriteFontResource_GetDefaultFontAxisValues(resource, values, count);
+    ok(hr == S_OK, "GetDefaultFontAxisValues returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontResource_GetFontAxisRanges(resource, ranges, count);
+    ok(hr == S_OK, "GetFontAxisRanges returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    for (i = 0; i < count; ++i)
+    {
+        DWRITE_FONT_AXIS_ATTRIBUTES attributes = IDWriteFontResource_GetFontAxisAttributes(resource, i);
+        BOOL varies = ranges[i].minValue < ranges[i].maxValue;
+        ok(values[i].axisTag == ranges[i].axisTag, "Axis %u has inconsistent tags.\n", i);
+        ok(values[i].value >= ranges[i].minValue && values[i].value <= ranges[i].maxValue,
+           "Default %f falls outside axis %u range %f to %f.\n",
+           values[i].value, i, ranges[i].minValue, ranges[i].maxValue);
+        ok(!!(attributes & DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE) == varies,
+           "Axis %#x has attributes %#x for range %f to %f.\n",
+           values[i].axisTag, attributes, ranges[i].minValue, ranges[i].maxValue);
+        variable_axes += !!(attributes & DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE);
+        hidden_axes += !!(attributes & DWRITE_FONT_AXIS_ATTRIBUTES_HIDDEN);
+    }
+    ok(variable_axes == (multiple ? 13 : 1), "Got %u variable axes.\n", variable_axes);
+    ok(hidden_axes == (multiple ? 8 : 0), "Got %u hidden axes.\n", hidden_axes);
+    if (!multiple && count == ARRAYSIZE(standard_axes))
+        for (i = 0; i < count; ++i)
+            ok(values[i].axisTag == standard_axes[i], "Axis %u has tag %#x.\n", i, values[i].axisTag);
 }
 
 static BOOL make_font_path(WCHAR *path, UINT32 capacity, const WCHAR *directory, const WCHAR *file)
@@ -54,8 +96,8 @@ static BOOL make_font_path(WCHAR *path, UINT32 capacity, const WCHAR *directory,
     return TRUE;
 }
 
-static void check_fixed_font(IDWriteFactory7 *factory, const WCHAR *directory, const WCHAR *filename,
-                             FLOAT weight, FLOAT italic, FLOAT slant)
+static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const WCHAR *filename,
+                       FLOAT weight, FLOAT italic, FLOAT slant, BOOL variable, BOOL multiple)
 {
     WCHAR path[MAX_PATH];
     IDWriteFontResource *resource;
@@ -64,7 +106,7 @@ static void check_fixed_font(IDWriteFactory7 *factory, const WCHAR *directory, c
 
     if (!make_font_path(path, ARRAYSIZE(path), directory, filename))
     {
-        skip("Static font path is too long.\n");
+        skip("Font path is too long.\n");
         return;
     }
     hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
@@ -75,7 +117,10 @@ static void check_fixed_font(IDWriteFactory7 *factory, const WCHAR *directory, c
     ok(hr == S_OK, "CreateFontResource returned %#lx for %ls.\n", hr, filename);
     if (SUCCEEDED(hr))
     {
-        check_fixed_axes(resource, weight, italic, slant);
+        if (variable)
+            check_variable_axes(resource, multiple);
+        else
+            check_fixed_axes(resource, weight, italic, slant);
         IDWriteFontResource_Release(resource);
     }
     IDWriteFontFile_Release(file);
@@ -101,9 +146,11 @@ START_TEST(FontAxisMetadata)
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
     {
-        check_fixed_font(factory, directory, L"STATIC.TTF", 400.0f, 0.0f, 0.0f);
-        check_fixed_font(factory, directory, L"BOLD.TTF", 700.0f, 0.0f, 0.0f);
-        check_fixed_font(factory, directory, L"ITALIC.TTF", 400.0f, 1.0f, -10.0f);
+        check_font(factory, directory, L"STATIC.TTF", 400.0f, 0.0f, 0.0f, FALSE, FALSE);
+        check_font(factory, directory, L"BOLD.TTF", 700.0f, 0.0f, 0.0f, FALSE, FALSE);
+        check_font(factory, directory, L"ITALIC.TTF", 400.0f, 1.0f, -10.0f, FALSE, FALSE);
+        check_font(factory, directory, L"VAR.TTF", 0.0f, 0.0f, 0.0f, TRUE, TRUE);
+        check_font(factory, directory, L"SINGLE.TTF", 0.0f, 0.0f, 0.0f, TRUE, FALSE);
     }
     else
     {
@@ -111,7 +158,7 @@ START_TEST(FontAxisMetadata)
         if (length && length + ARRAYSIZE(L"\\Fonts") <= ARRAYSIZE(directory))
         {
             lstrcatW(directory, L"\\Fonts");
-            check_fixed_font(factory, directory, L"tahoma.ttf", 400.0f, 0.0f, 0.0f);
+            check_font(factory, directory, L"tahoma.ttf", 400.0f, 0.0f, 0.0f, FALSE, FALSE);
         }
     }
     IDWriteFactory7_Release(factory);
