@@ -7209,6 +7209,13 @@ GetFontPenalty(const LOGFONTW *               LogFont,
 
     ActualNameW = (WCHAR*)((ULONG_PTR)Otm + (ULONG_PTR)Otm->otmpFamilyName);
 
+    if ((LogFont->lfFaceName[0] == L'@') != (ActualNameW[0] == L'@'))
+    {
+        /* FIXME: the weight of a vertical face mismatch is not documented; it counts as a face name mismatch */
+        /* Requested a vertical face and the candidate is horizontal, or the other way round. */
+        GOT_PENALTY("VerticalFace", 10000);
+    }
+
     if (LogFont->lfFaceName[0] != UNICODE_NULL)
     {
         BOOL Found = FALSE;
