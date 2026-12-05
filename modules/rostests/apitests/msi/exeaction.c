@@ -103,6 +103,7 @@ static void test_run(const PCWSTR *actions, PCWSTR kind, UINT expected)
     }
     r = MsiInstallProductW(PackagePath, L"");
     ok(r == expected, "MsiInstallProductW returned %u\n", r);
+    /* TODO: the install lasting as long as a slow custom action needs a non-timing check */
     DeleteFileW(PackagePath);
     winetest_pop_context();
 }
