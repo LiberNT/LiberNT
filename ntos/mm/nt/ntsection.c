@@ -377,6 +377,44 @@ MiReferenceDataControlArea(
     return Control;
 }
 
+NTSTATUS
+NTAPI
+SeGetCachedSigningLevel(
+    _In_ PFILE_OBJECT FileObject,
+    _Out_ PULONG Flags,
+    _Out_ PSE_SIGNING_LEVEL SigningLevel,
+    _Out_opt_ PUCHAR Thumbprint,
+    _Inout_opt_ PULONG ThumbprintSize,
+    _Out_opt_ PULONG ThumbprintAlgorithm)
+{
+    PSECTION_OBJECT_POINTERS Pointers;
+    PMI_RWLOCK ControlLock;
+    PMI_CONTROL_AREA Control;
+    LONG SigningState;
+
+    PAGED_CODE();
+
+    if (FileObject == NULL || Flags == NULL || SigningLevel == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Pointers = FileObject->SectionObjectPointer;
+    if (Pointers == NULL || Thumbprint != NULL || ThumbprintSize != NULL || ThumbprintAlgorithm != NULL)
+        return STATUS_NOT_FOUND;
+
+    ControlLock = MiControlLockFor(Pointers);
+    MI_RW_ACQUIRE_SHARED(ControlLock);
+    Control = Pointers->ImageSectionObject;
+    SigningState = Control != NULL ? ReadAcquire(&Control->SigningState) : MiImageSigningUnknown;
+    MI_RW_RELEASE_SHARED(ControlLock);
+
+    if (SigningState != MiImageSigningBuildCatalog && SigningState != MiImageSigningObservedBuildCatalog)
+        return STATUS_NOT_FOUND;
+
+    *Flags = 0x100;
+    *SigningLevel = SE_SIGNING_LEVEL_WINDOWS;
+    return STATUS_SUCCESS;
+}
+
 static
 PMI_CONTROL_AREA
 MiAllocateControlArea(
@@ -2089,6 +2127,10 @@ MiCreateSectionWithMode(
             {
                 MiDereferenceControlArea(Control);
                 Status = STATUS_SECTION_TOO_BIG;
+            }
+            else if (!(AllocationAttributes & SEC_NOCACHE))
+            {
+                MiCacheImageBuildCatalog(File, &Control->SigningState);
             }
         }
     }
