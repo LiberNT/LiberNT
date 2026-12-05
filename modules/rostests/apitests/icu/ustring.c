@@ -449,18 +449,19 @@ static void TestConverterOptions(void)
 
 typedef int8_t (__cdecl *PFN_UCNV_CHAR_SIZE)(const UConverter *);
 typedef int (__cdecl *PFN_UCNV_TYPE)(const UConverter *);
+typedef int8_t (__cdecl *PFN_UCNV_FIXED)(const UConverter *, int32_t *);
 
 static void TestConverterTraits(HMODULE Icu, HMODULE Forward)
 {
     static const struct
     {
         const char *Name;
-        int MaxSize, Type;
+        int MaxSize, Type, Fixed;
     } Cases[] =
     {
-        {"UTF-8", 3, 4}, {"US-ASCII", 1, 26}, {"ISO-8859-1", 1, 3}, {"ISO-8859-2", 1, 0},
-        {"windows-1252", 1, 0}, {"windows-874", 1, 0}, {"IBM437", 1, 0}, {"macintosh", 1, 0},
-        {"Shift_JIS", 2, 2}, {"GBK", 2, 2}, {"windows-949", 2, 2}, {"Big5", 2, 2},
+        {"UTF-8", 3, 4, 0}, {"US-ASCII", 1, 26, 1}, {"ISO-8859-1", 1, 3, 0}, {"ISO-8859-2", 1, 0, 1},
+        {"windows-1252", 1, 0, 1}, {"windows-874", 1, 0, 1}, {"IBM437", 1, 0, 1}, {"macintosh", 1, 0, 1},
+        {"Shift_JIS", 2, 2, 0}, {"GBK", 2, 2, 0}, {"windows-949", 2, 2, 0}, {"Big5", 2, 2, 0},
     };
     PFN_UCNV_CHAR_SIZE Min = Icu ? (PFN_UCNV_CHAR_SIZE)GetProcAddress(Icu, "ucnv_getMinCharSize") : NULL;
     FARPROC ForwardMin = Forward ? GetProcAddress(Forward, "ucnv_getMinCharSize") : NULL;
@@ -468,9 +469,12 @@ static void TestConverterTraits(HMODULE Icu, HMODULE Forward)
 
     PFN_UCNV_TYPE Type = Icu ? (PFN_UCNV_TYPE)GetProcAddress(Icu, "ucnv_getType") : NULL;
     FARPROC ForwardType = Forward ? GetProcAddress(Forward, "ucnv_getType") : NULL;
+    PFN_UCNV_FIXED Fixed = Icu ? (PFN_UCNV_FIXED)GetProcAddress(Icu, "ucnv_isFixedWidth") : NULL;
+    FARPROC ForwardFixed = Forward ? GetProcAddress(Forward, "ucnv_isFixedWidth") : NULL;
 
     ok(Min && (FARPROC)Min == ForwardMin, "Expected the ucnv_getMinCharSize forwarder\n");
     ok(Type && (FARPROC)Type == ForwardType, "Expected the ucnv_getType forwarder\n");
+    ok(Fixed && (FARPROC)Fixed == ForwardFixed, "Expected the ucnv_isFixedWidth forwarder\n");
     for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
     {
         int32_t Status = 0;
@@ -483,6 +487,14 @@ static void TestConverterTraits(HMODULE Icu, HMODULE Forward)
         ok(MinSize == 1, "%s smallest unit is %d bytes\n", Cases[Index].Name, MinSize);
         ok(MaxSize == Cases[Index].MaxSize, "%s largest unit is %d bytes\n", Cases[Index].Name, MaxSize);
         ok(Kind == Cases[Index].Type, "%s converter type is %d\n", Cases[Index].Name, Kind);
+        Status = 0;
+        int ConstantWidth = Fixed && Converter ? Fixed(Converter, &Status) : -1;
+        ok(ConstantWidth == Cases[Index].Fixed && Status == 0,
+           "%s fixed width returned %d with status %d\n", Cases[Index].Name, ConstantWidth, Status);
+        Status = 15;
+        ConstantWidth = Fixed && Converter ? Fixed(Converter, &Status) : -1;
+        ok(ConstantWidth == 0 && Status == 15, "%s changed a prior failure, fixed width %d, status %d\n",
+           Cases[Index].Name, ConstantWidth, Status);
         if (Converter && pucnv_close) pucnv_close(Converter);
     }
 }
