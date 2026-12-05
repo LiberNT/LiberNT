@@ -28,6 +28,9 @@
 #include "wingdi.h"
 #include "winuser.h"
 #include "winnls.h"
+#ifdef __REACTOS__
+#include "winreg.h"
+#endif
 
 #include "wine/test.h"
 
@@ -5637,6 +5640,26 @@ static WCHAR *prepend_at(WCHAR *family)
     return family;
 }
 
+#ifdef __REACTOS__
+/* A family name listed under FontSubstitutes stands for another font, so its name table carries another name */
+static BOOL is_font_substitute(const char *family)
+{
+    char value[LF_FACESIZE];
+    DWORD size = sizeof(value);
+    HKEY key;
+    LONG ret;
+
+    if (family[0] == '@')
+        family++;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes",
+                      0, KEY_READ, &key))
+        return FALSE;
+    ret = RegQueryValueExA(key, family, NULL, NULL, (BYTE *)value, &size);
+    RegCloseKey(key);
+    return ret == ERROR_SUCCESS;
+}
+#endif
+
 static void test_fullname2_helper(const char *Family)
 {
     char *FamilyName, *FaceName, *StyleName, *otmStr;
@@ -5651,6 +5674,14 @@ static void test_fullname2_helper(const char *Family)
     OUTLINETEXTMETRICA *otm;
     BOOL want_vertical, get_vertical;
     want_vertical = ( Family[0] == '@' );
+
+#ifdef __REACTOS__
+    if (is_font_substitute(Family))
+    {
+        skip("%s is a font substitute, not an installed font\n", Family);
+        return;
+    }
+#endif
 
     hdc = CreateCompatibleDC(0);
     ok(hdc != NULL, "CreateCompatibleDC failed\n");
