@@ -604,6 +604,82 @@ START_TEST(SystemLocaleInvariantEnumeration)
     }
 }
 
+typedef struct
+{
+    WCHAR Expected[LOCALE_NAME_MAX_LENGTH];
+    UINT Calls;
+    BOOL Found;
+} UI_LANGUAGE_ENUM_CONTEXT;
+
+static BOOL CALLBACK FindUILanguageA(LPSTR Name, LONG_PTR Param)
+{
+    UI_LANGUAGE_ENUM_CONTEXT *Context = (UI_LANGUAGE_ENUM_CONTEXT *)Param;
+    WCHAR WideName[LOCALE_NAME_MAX_LENGTH];
+    DWORD Error = GetLastError();
+    INT Length;
+
+    ++Context->Calls;
+    Length = MultiByteToWideChar(CP_ACP, 0, Name, -1, WideName, ARRAYSIZE(WideName));
+    ok(Length > 0, "Could not convert UI language %s\n", Name);
+    Context->Found = Length > 0 && !lstrcmpiW(WideName, Context->Expected);
+    SetLastError(Error);
+    return !Context->Found;
+}
+
+static BOOL CALLBACK FindUILanguageW(LPWSTR Name, LONG_PTR Param)
+{
+    UI_LANGUAGE_ENUM_CONTEXT *Context = (UI_LANGUAGE_ENUM_CONTEXT *)Param;
+    DWORD Error = GetLastError();
+
+    ++Context->Calls;
+    Context->Found = !lstrcmpiW(Name, Context->Expected);
+    SetLastError(Error);
+    return !Context->Found;
+}
+
+START_TEST(InstalledUILanguageEnumeration)
+{
+    static const DWORD Flags[] = {0, MUI_LANGUAGE_ID, MUI_LANGUAGE_NAME, MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME, 0x80000000};
+    UI_LANGUAGE_ENUM_CONTEXT Context;
+    LANGID Language = GetSystemDefaultUILanguage();
+    UINT i;
+    BOOL Valid, Result;
+
+    for (i = 0; i < ARRAYSIZE(Flags); ++i)
+    {
+        Valid = i < 3;
+        if (Flags[i] == MUI_LANGUAGE_NAME)
+        {
+            INT Length = LCIDToLocaleName(MAKELCID(Language, SORT_DEFAULT), Context.Expected,
+                                          ARRAYSIZE(Context.Expected), LOCALE_ALLOW_NEUTRAL_NAMES);
+            ok(Length > 1, "Could not find name for installed UI language %04x\n", Language);
+            if (Length <= 1) continue;
+        }
+        else
+        {
+            swprintf(Context.Expected, ARRAYSIZE(Context.Expected), L"%04x", (UINT)Language);
+        }
+
+        Context.Calls = 0;
+        Context.Found = FALSE;
+        SetLastError(0xdeadbeef);
+        Result = EnumUILanguagesA(FindUILanguageA, Flags[i], (LONG_PTR)&Context);
+        ok_eq_int(Result, Valid);
+        ok_err(Valid ? 0xdeadbeef : ERROR_INVALID_FLAGS);
+        ok_eq_int(Context.Calls > 0, Valid);
+        ok_eq_int(Context.Found, Valid);
+
+        Context.Calls = 0;
+        Context.Found = FALSE;
+        SetLastError(0xdeadbeef);
+        Result = EnumUILanguagesW(FindUILanguageW, Flags[i], (LONG_PTR)&Context);
+        ok_eq_int(Result, Valid);
+        ok_err(Valid ? 0xdeadbeef : ERROR_INVALID_FLAGS);
+        ok_eq_int(Context.Calls > 0, Valid);
+        ok_eq_int(Context.Found, Valid);
+    }
+}
+
 static void Test_SetLocaleInfoVisible(void)
 {
     WCHAR saved[16], value[16];
