@@ -2865,7 +2865,8 @@ HRESULT opentype_get_variation_name(const struct file_stream_desc *desc, DWRITE_
         const DWRITE_FONT_AXIS_VALUE *coordinates, unsigned int coordinate_count, IDWriteLocalizedStrings **names)
 {
     const BOOL postscript = property == DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME;
-    const BOOL family = postscript || property == DWRITE_FONT_PROPERTY_ID_FULL_NAME;
+    const BOOL wss_family = property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME;
+    const BOOL family = postscript || wss_family || property == DWRITE_FONT_PROPERTY_ID_FULL_NAME;
     const BOOL wss = property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME;
     struct dwrite_fonttable stat, name = {0};
     struct stat_name_axis *axes = NULL;
@@ -2931,7 +2932,8 @@ HRESULT opentype_get_variation_name(const struct file_stream_desc *desc, DWRITE_
     }
     for (i = 0; i < axis_count; ++i)
     {
-        if (!axes[i].rank || (axes[i].choice.flags & STAT_AXIS_VALUE_ELIDABLE) || (wss && !axes[i].wss))
+        if (!axes[i].rank || (axes[i].choice.flags & STAT_AXIS_VALUE_ELIDABLE) ||
+                (wss && !axes[i].wss) || (wss_family && axes[i].wss))
             continue;
         if (SUCCEEDED(opentype_get_font_strings_from_id(&name, axes[i].choice.name_id, &parts[used])))
             ++used;
