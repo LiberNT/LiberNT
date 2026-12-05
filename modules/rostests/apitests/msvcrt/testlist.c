@@ -130,6 +130,7 @@ extern void func_secure_vprintf(void);
 extern void func_secure_streamprintf(void);
 extern void func_secure_consoleprintf(void);
 extern void func_secure_scanf(void);
+extern void func_secure_consoleinput(void);
 extern void func_secure_path(void);
 extern void func_secure_file(void);
 extern void func_secure_time(void);
@@ -347,6 +348,7 @@ const struct test winetest_testlist[] =
     { "secure_streamprintf", func_secure_streamprintf },
     { "secure_consoleprintf", func_secure_consoleprintf },
     { "secure_scanf", func_secure_scanf },
+    { "secure_consoleinput", func_secure_consoleinput },
     { "secure_path", func_secure_path },
     { "secure_file", func_secure_file },
     { "secure_time", func_secure_time },
