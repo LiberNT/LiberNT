@@ -673,6 +673,107 @@ static const NLS_LOCALE_DATA *get_locale_by_name( const WCHAR *name, LCID *lcid 
 }
 
 
+static const NLS_LOCALE_DATA *find_parent_locale( const WCHAR *name, LCID *lcid )
+{
+    const NLS_LOCALE_DATA *locale;
+    WCHAR candidate[LOCALE_NAME_MAX_LENGTH], *end;
+
+    lstrcpynW( candidate, name, ARRAY_SIZE(candidate) );
+    end = candidate + lstrlenW( candidate );
+    while (end > candidate)
+    {
+        --end;
+        if (*end != '-' && *end != '_') continue;
+        if (end == candidate) break;
+        *end = 0;
+        if ((locale = get_locale_by_name( candidate, lcid ))) return locale;
+    }
+    return NULL;
+}
+
+
+struct locale_subtag
+{
+    unsigned int length;
+    BOOL letters, digits;
+};
+
+static BOOL read_locale_subtag( const WCHAR **cursor, struct locale_subtag *subtag )
+{
+    const WCHAR *start = *cursor, *p = start;
+
+    subtag->letters = subtag->digits = TRUE;
+    while (*p && *p != '-' && *p != '_')
+    {
+        WCHAR lower = *p | 0x20;
+        BOOL letter = lower >= 'a' && lower <= 'z';
+        BOOL digit = *p >= '0' && *p <= '9';
+
+        if (p - start == 8 || (!letter && !digit)) return FALSE;
+        subtag->letters &= letter;
+        subtag->digits &= digit;
+        ++p;
+    }
+    *cursor = p;
+    subtag->length = p - start;
+    return p != start;
+}
+
+static BOOL valid_locale_extension( const WCHAR *separator )
+{
+    struct locale_subtag subtag;
+
+    do
+    {
+        ++separator;
+        if (!read_locale_subtag( &separator, &subtag )) return FALSE;
+    } while (*separator);
+    return TRUE;
+}
+
+static BOOL valid_enumerated_locale_name( const WCHAR *name )
+{
+    const WCHAR *cursor = name;
+    struct locale_subtag subtag;
+    WCHAR separator;
+
+    if (wcsnlen( name, LOCALE_NAME_MAX_LENGTH ) == LOCALE_NAME_MAX_LENGTH ||
+        !read_locale_subtag( &cursor, &subtag ) || !subtag.letters || subtag.length > 3)
+        return FALSE;
+    if (subtag.length == 1) return *cursor && valid_locale_extension( cursor );
+    if (!*cursor) return TRUE;
+
+    separator = *cursor++;
+    if (!read_locale_subtag( &cursor, &subtag )) return FALSE;
+    if (subtag.length == 4 && subtag.letters && separator == '-')
+    {
+        if (!*cursor) return TRUE;
+        separator = *cursor++;
+        if (!read_locale_subtag( &cursor, &subtag )) return FALSE;
+    }
+    if ((subtag.length == 2 && subtag.letters) || (subtag.length == 3 && subtag.digits))
+    {
+        if (!*cursor) return TRUE;
+        separator = *cursor++;
+        if (!read_locale_subtag( &cursor, &subtag )) return FALSE;
+    }
+    if (separator == '_' && !*cursor) return TRUE;
+    return subtag.length == 1 && subtag.letters && *cursor && valid_locale_extension( cursor );
+}
+
+static const NLS_LOCALE_DATA *get_locale_for_enumeration( const WCHAR *name )
+{
+    LCID lcid;
+    const NLS_LOCALE_DATA *specific, *locale = get_locale_by_name( name, &lcid );
+
+    if (locale || !name || !valid_enumerated_locale_name( name )) return locale;
+    if (!(locale = find_parent_locale( name, &lcid ))) return get_locale_by_name( LOCALE_NAME_INVARIANT, &lcid );
+    if (!locale->inotneutral && (specific = get_locale_by_name( locale_strings + locale->ssortlocale + 1, &lcid )))
+        return specific;
+    return locale;
+}
+
+
 static const struct sortguid *get_language_sort( const WCHAR *name )
 {
     const NLS_LOCALE_LCNAME_INDEX *entry;
@@ -5162,13 +5263,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExW( CALINFO_ENUMPROCEXW proc, LCI
 BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExEx( CALINFO_ENUMPROCEXEX proc, LPCWSTR locale, CALID id,
                                                     LPCWSTR reserved, CALTYPE type, LPARAM lparam )
 {
-    LCID lcid;
     if (reserved)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
-    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, get_locale_by_name( locale, &lcid ),
+    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, get_locale_for_enumeration( locale ),
                                       id, type, TRUE, TRUE, TRUE, lparam );
 }
 
@@ -5199,8 +5299,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsExW( DATEFMT_ENUMPROCEXW proc, LCID
 BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsExEx( DATEFMT_ENUMPROCEXEX proc, const WCHAR *locale,
                                                    DWORD flags, LPARAM lparam )
 {
-    LCID lcid;
-    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, get_locale_by_name( locale, &lcid ),
+    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, get_locale_for_enumeration( locale ),
                                      flags, TRUE, TRUE, TRUE, lparam );
 }
 
@@ -5425,8 +5524,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumTimeFormatsW( TIMEFMT_ENUMPROCW proc, LCID lci
 BOOL WINAPI DECLSPEC_HOTPATCH EnumTimeFormatsEx( TIMEFMT_ENUMPROCEX proc, const WCHAR *locale,
                                                  DWORD flags, LPARAM lparam )
 {
-    LCID lcid;
-    return Internal_EnumTimeFormats( (TIMEFMT_ENUMPROCW)proc, get_locale_by_name( locale, &lcid ),
+    return Internal_EnumTimeFormats( (TIMEFMT_ENUMPROCW)proc, get_locale_for_enumeration( locale ),
                                      flags, TRUE, TRUE, lparam );
 }
 
@@ -7608,21 +7706,12 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
     if (!locale)
     {
         static const WCHAR valid[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        WCHAR *p, tmp[LOCALE_NAME_MAX_LENGTH];
-
-        if (wcsspn( name, valid ) < wcslen( name ))
+        if (name[wcsspn( name, valid )])
         {
             SetLastError( ERROR_INVALID_PARAMETER );
             return 0;
         }
-        lstrcpynW( tmp, name, LOCALE_NAME_MAX_LENGTH );
-        while (!locale)
-        {
-            for (p = tmp + wcslen(tmp) - 1; p >= tmp; p--) if (*p == '-' || *p == '_') break;
-            if (p <= tmp) break;
-            *p = 0;
-            locale = get_locale_by_name( tmp, &lcid );
-        }
+        locale = find_parent_locale( name, &lcid );
     }
 
 #ifdef __REACTOS__
