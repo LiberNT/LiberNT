@@ -346,12 +346,37 @@ static void check_reference_file_info(IDWriteFontFaceReference *reference, const
     ok(IDWriteFontFaceReference_GetLocality(reference) == DWRITE_LOCALITY_LOCAL, "%s font is not local.\n", name);
 }
 
+static void check_local_font_download_requests(IDWriteFontFaceReference *reference, IDWriteFontDownloadQueue *queue,
+        UINT16 glyph, UINT64 size)
+{
+    static const WCHAR letter = L'A';
+    UINT64 generation = IDWriteFontDownloadQueue_GetGenerationCount(queue);
+    HRESULT hr;
+
+    ok(IDWriteFontDownloadQueue_IsEmpty(queue), "The download queue was not initially empty.\n");
+    hr = IDWriteFontFaceReference_EnqueueFontDownloadRequest(reference);
+    ok(hr == S_OK, "Enqueuing the local font returned %#lx.\n", hr);
+    hr = IDWriteFontFaceReference_EnqueueCharacterDownloadRequest(reference, &letter, 1);
+    ok(hr == S_OK, "Enqueuing the local character returned %#lx.\n", hr);
+    hr = IDWriteFontFaceReference_EnqueueGlyphDownloadRequest(reference, &glyph, 1);
+    ok(hr == S_OK, "Enqueuing the local glyph returned %#lx.\n", hr);
+    hr = IDWriteFontFaceReference_EnqueueFileFragmentDownloadRequest(reference, 0, 16);
+    ok(hr == S_OK, "Enqueuing the first local fragment returned %#lx.\n", hr);
+    hr = IDWriteFontFaceReference_EnqueueFileFragmentDownloadRequest(reference, size - 16, 16);
+    ok(hr == S_OK, "Enqueuing the last local fragment returned %#lx.\n", hr);
+    ok(IDWriteFontDownloadQueue_IsEmpty(queue), "The local requests reached the download queue.\n");
+    ok(IDWriteFontDownloadQueue_GetGenerationCount(queue) == generation, "The local requests changed the queue generation.\n");
+}
+
 static void check_font_reference_file_info(IDWriteFactory7 *factory, IDWriteFontFile *file,
         const char *source, UINT64 size, const FILETIME *write_time)
 {
+    const UINT32 letter = 'A';
+    IDWriteFontDownloadQueue *queue;
     IDWriteFontFaceReference *embedded;
     IDWriteFontFaceReference1 *reference;
     IDWriteFontFace5 *face;
+    UINT16 glyph;
     HRESULT hr;
 
     hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
@@ -360,18 +385,32 @@ static void check_font_reference_file_info(IDWriteFactory7 *factory, IDWriteFont
         return;
     check_reference_file_info((IDWriteFontFaceReference *)reference, source, size, write_time);
     hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
-    IDWriteFontFaceReference1_Release(reference);
     ok(hr == S_OK, "Creating the %s face returned %#lx.\n", source, hr);
     if (FAILED(hr))
-        return;
+        goto done;
     hr = IDWriteFontFace5_GetFontFaceReference(face, &embedded);
-    IDWriteFontFace5_Release(face);
     ok(hr == S_OK, "Getting the reference from the %s face returned %#lx.\n", source, hr);
     if (SUCCEEDED(hr))
     {
         check_reference_file_info(embedded, source, size, write_time);
+        hr = IDWriteFontFace5_GetGlyphIndices(face, &letter, 1, &glyph);
+        ok(hr == S_OK && glyph, "Getting the %s glyph returned %#lx.\n", source, hr);
+        if (SUCCEEDED(hr) && glyph && size >= 16)
+        {
+            hr = IDWriteFactory7_GetFontDownloadQueue(factory, &queue);
+            ok(hr == S_OK, "Getting the download queue returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                check_local_font_download_requests((IDWriteFontFaceReference *)reference, queue, glyph, size);
+                check_local_font_download_requests(embedded, queue, glyph, size);
+                IDWriteFontDownloadQueue_Release(queue);
+            }
+        }
         IDWriteFontFaceReference_Release(embedded);
     }
+    IDWriteFontFace5_Release(face);
+done:
+    IDWriteFontFaceReference1_Release(reference);
 }
 
 static void test_font_reference_file_info(IDWriteFactory7 *factory, const WCHAR *directory)

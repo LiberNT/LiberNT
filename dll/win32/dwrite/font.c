@@ -2450,33 +2450,33 @@ static DWRITE_LOCALITY WINAPI dwritefontface_reference_GetLocality(IDWriteFontFa
 
 static HRESULT WINAPI dwritefontface_reference_EnqueueFontDownloadRequest(IDWriteFontFaceReference *iface)
 {
-    FIXME("%p.\n", iface);
+    TRACE("%p.\n", iface);
 
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontface_reference_EnqueueCharacterDownloadRequest(IDWriteFontFaceReference *iface,
         WCHAR const *chars, UINT32 count)
 {
-    FIXME("%p, %s, %u.\n", iface, debugstr_wn(chars, count), count);
+    TRACE("%p, %p, %u.\n", iface, chars, count);
 
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontface_reference_EnqueueGlyphDownloadRequest(IDWriteFontFaceReference *iface,
         UINT16 const *glyphs, UINT32 count)
 {
-    FIXME("%p, %p, %u.\n", iface, glyphs, count);
+    TRACE("%p, %p, %u.\n", iface, glyphs, count);
 
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontface_reference_EnqueueFileFragmentDownloadRequest(IDWriteFontFaceReference *iface,
         UINT64 offset, UINT64 size)
 {
-    FIXME("%p, 0x%s, 0x%s.\n", iface, wine_dbgstr_longlong(offset), wine_dbgstr_longlong(size));
+    TRACE("%p, 0x%s, 0x%s.\n", iface, wine_dbgstr_longlong(offset), wine_dbgstr_longlong(size));
 
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static const IDWriteFontFaceReferenceVtbl dwritefontface_reference_vtbl =
@@ -7660,33 +7660,33 @@ static DWRITE_LOCALITY WINAPI fontfacereference_GetLocality(IDWriteFontFaceRefer
 
 static HRESULT WINAPI fontfacereference_EnqueueFontDownloadRequest(IDWriteFontFaceReference1 *iface)
 {
-    FIXME("%p.\n", iface);
+    TRACE("%p.\n", iface);
 
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static HRESULT WINAPI fontfacereference_EnqueueCharacterDownloadRequest(IDWriteFontFaceReference1 *iface,
         WCHAR const *chars, UINT32 count)
 {
-    FIXME("%p, %s, %u.\n", iface, debugstr_wn(chars, count), count);
+    TRACE("%p, %p, %u.\n", iface, chars, count);
 
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static HRESULT WINAPI fontfacereference_EnqueueGlyphDownloadRequest(IDWriteFontFaceReference1 *iface,
         UINT16 const *glyphs, UINT32 count)
 {
-    FIXME("%p, %p, %u.\n", iface, glyphs, count);
+    TRACE("%p, %p, %u.\n", iface, glyphs, count);
 
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static HRESULT WINAPI fontfacereference_EnqueueFileFragmentDownloadRequest(IDWriteFontFaceReference1 *iface,
         UINT64 offset, UINT64 size)
 {
-    FIXME("%p, 0x%s, 0x%s.\n", iface, wine_dbgstr_longlong(offset), wine_dbgstr_longlong(size));
+    TRACE("%p, 0x%s, 0x%s.\n", iface, wine_dbgstr_longlong(offset), wine_dbgstr_longlong(size));
 
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static HRESULT WINAPI fontfacereference1_CreateFontFace(IDWriteFontFaceReference1 *iface, IDWriteFontFace5 **fontface)
