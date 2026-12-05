@@ -1267,6 +1267,7 @@
 @ stdcall RtlRemoveVectoredContinueHandler(ptr)
 @ stdcall RtlRemoveVectoredExceptionHandler(ptr)
 @ stdcall -stub -version=0x600+ RtlReportException(long long long)
+@ stdcall -version=0x601+ RtlReportSilentProcessExit(ptr long)
 @ stdcall -stub -version=0x600+ RtlResetMemoryBlockLookaside(long)
 @ stdcall -stub -version=0x600+ RtlResetMemoryZone(long)
 @ stdcall -version=0x600+ RtlResetNtUserPfn()
