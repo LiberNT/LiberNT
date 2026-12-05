@@ -1250,10 +1250,14 @@ HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct lis
         IDWriteFontFile *file;
 
         if (face->index != desc->index || face->simulations != desc->simulations ||
-                face->fontset_entry != desc->fontset_entry || face->axis_value_count != desc->axis_value_count)
+                face->fontset_entry != desc->fontset_entry || face->axis_value_count != desc->axis_value_count ||
+                face->reference_axis_value_count != desc->reference_axis_value_count)
             continue;
         if (desc->axis_value_count && memcmp(face->axis_values, desc->axis_values,
                 desc->axis_value_count * sizeof(*desc->axis_values)))
+            continue;
+        if (desc->reference_axis_value_count && memcmp(face->reference_axis_values, desc->reference_axis_values,
+                desc->reference_axis_value_count * sizeof(*desc->reference_axis_values)))
             continue;
 
         hr = IDWriteFontFace5_GetFiles(cached->fontface, &count, &file);
@@ -1357,6 +1361,11 @@ HRESULT factory_create_fontface(struct fontface_desc *desc, IDWriteFontFace5 **f
     normalized.stream = desc->stream;
     normalized.axis_values = axis_values;
     normalized.axis_value_count = axis_value_count;
+    if (!desc->fontset_entry)
+    {
+        normalized.reference_axis_values = desc->axis_values;
+        normalized.reference_axis_value_count = desc->axis_value_count;
+    }
     hr = factory_get_cached_fontface(&normalized, &fontfaces, &IID_IDWriteFontFace5, (void **)fontface);
     if (hr == S_FALSE)
         hr = create_fontface(&normalized, fontfaces, fontface);
