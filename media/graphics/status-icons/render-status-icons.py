@@ -17,6 +17,7 @@ SIZES = (16, 20, 24, 32, 40, 48)
 ICONS = (
     ("waiting", "clock_20_regular", (0x8A, 0x8A, 0x8A)),
     ("download", "arrow_download_20_regular", (0x00, 0x5F, 0xB8)),
+    ("installing", "arrow_sync_20_regular", (0x00, 0x5F, 0xB8)),
     ("done", "checkmark_circle_20_filled", (0x0F, 0x7B, 0x0F)),
     ("failed", "error_circle_20_filled", (0xC4, 0x2B, 0x1C)),
 )

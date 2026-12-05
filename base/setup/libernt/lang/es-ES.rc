@@ -274,7 +274,6 @@ BEGIN
     IDS_PKGQ_INSTALLED "Installed"
     IDS_PKGQ_FAILED "Could not install"
     IDS_PKGQ_CANCELLED "Skipped"
-    IDS_PKGQ_TITLE "Installing components"
     IDS_PKGQ_SUMMARY "%lu of %lu installed"
     IDS_PKGQ_ACTIVE "%lu in progress"
     IDS_OOBE_FINISHTITLE "Preparando LiberNT"

@@ -2261,13 +2261,13 @@ private:
             IDS_QUEUE_QUEUED, IDS_QUEUE_DOWNLOADING, IDS_QUEUE_DOWNLOADED, IDS_QUEUE_INSTALLING,
             IDS_QUEUE_INSTALLED, IDS_QUEUE_FAILED, IDS_QUEUE_CANCELLED };
         static const UINT StateIcon[PkgqStateCount] = {
-            IDI_PKGQ_WAITING, IDI_PKGQ_DOWNLOAD, IDI_PKGQ_WAITING, 0, IDI_PKGQ_DONE, IDI_PKGQ_FAILED,
-            IDI_PKGQ_WAITING };
+            IDI_PKGQ_WAITING, IDI_PKGQ_DOWNLOAD, IDI_PKGQ_WAITING, IDI_PKGQ_INSTALLING, IDI_PKGQ_DONE,
+            IDI_PKGQ_FAILED, IDI_PKGQ_WAITING };
         HWND page = m_Pages[PageInstall];
         HWND item = GetDlgItem(page, IDC_PROGRESS_ITEM), total = GetDlgItem(page, IDC_PROGRESS_TOTAL);
         HWND count = GetDlgItem(page, IDC_PROGRESS_COUNT), table;
         RECT bar, client, area;
-        int iconSize = GetSystemMetrics(SM_CYSMICON) >= 24 ? 40 : 20;
+        int iconSize = GetSystemMetrics(SM_CXSMICON);
 
         HideInstallTable();
         for (int i = 0; i < PkgqStateCount; i++)
@@ -2279,13 +2279,11 @@ private:
                                                         iconSize, iconSize, LR_DEFAULTCOLOR);
         }
         m_TableText[PkgqStateCount] = LoadText(IDS_QUEUE_PERCENT);
-        m_TableText[PkgqStateCount + 1] = LoadText(IDS_QUEUE_TITLE);
-        m_TableText[PkgqStateCount + 2] = LoadText(IDS_QUEUE_SUMMARY);
-        m_TableText[PkgqStateCount + 3] = LoadText(IDS_QUEUE_ACTIVE);
+        m_TableText[PkgqStateCount + 1] = LoadText(IDS_QUEUE_SUMMARY);
+        m_TableText[PkgqStateCount + 2] = LoadText(IDS_QUEUE_ACTIVE);
         m_ViewText.PercentFormat = m_TableText[PkgqStateCount].c_str();
-        m_ViewText.Title = m_TableText[PkgqStateCount + 1].c_str();
-        m_ViewText.SummaryFormat = m_TableText[PkgqStateCount + 2].c_str();
-        m_ViewText.ActiveFormat = m_TableText[PkgqStateCount + 3].c_str();
+        m_ViewText.SummaryFormat = m_TableText[PkgqStateCount + 1].c_str();
+        m_ViewText.ActiveFormat = m_TableText[PkgqStateCount + 2].c_str();
 
         /* The list has its own summary and overall bar; the page's step lines stay above it */
         GetWindowRect(item, &bar);

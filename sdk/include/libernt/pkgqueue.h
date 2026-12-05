@@ -141,13 +141,12 @@ VOID
 PkgqDestroy(
     _In_opt_ PPKGQ_QUEUE Queue);
 
-/* A list of the queue's packages: a summary with the overall progress, then one row per package
- * with its status icon, name, status line and, while it works, its own progress. */
+/* A list of the queue's packages: a summary line with the overall progress, then one line per package
+ * with its status icon, name and status and, while it works, its own progress bar. */
 #define WC_PKGQLISTW L"LiberNT.PackageList"
 
 typedef struct _PKGQ_VIEW_TEXT
 {
-    PCWSTR Title;
     PCWSTR SummaryFormat;   /* "%lu of %lu installed" */
     PCWSTR ActiveFormat;    /* "%lu in progress", appended to the summary while work runs */
     PCWSTR PercentFormat;   /* "Downloading %lu%%" */

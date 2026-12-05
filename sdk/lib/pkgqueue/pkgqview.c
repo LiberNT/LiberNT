@@ -1,14 +1,13 @@
 /*
  * PROJECT:     LiberNT package queue
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     List of the queue's packages with a summary and one row per package
+ * PURPOSE:     List of the queue's packages with a summary line and one line per package
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include <windows.h>
 #include <commctrl.h>
 #include <strsafe.h>
-#include <math.h>
 #include <assert.h>
 #include <libernt/pkgqueue.h>
 
@@ -30,9 +29,6 @@ typedef struct _PKGQ_LIST
     HWND Window;
     PKGQ_VIEW_TEXT Text;
     HFONT Font;
-    HFONT Bold;
-    HFONT Heading;
-    BOOL OwnFonts;
     PPKGQ_ROW Rows;
     int Count;
     int Capacity;
@@ -40,12 +36,12 @@ typedef struct _PKGQ_LIST
     int Phase;
     BOOL Animating;
     int Line;
-    int HeadingLine;
     int Pad;
     int RowHeight;
+    int BarHeight;
+    int BarGap;
     int HeaderHeight;
     int IconSize;
-    int BarHeight;
 } PKGQ_LIST, *PPKGQ_LIST;
 
 static PPKGQ_LIST
@@ -89,6 +85,13 @@ PkgqAnimated(
 }
 
 static BOOLEAN
+PkgqHasBar(
+    _In_ PKGQ_STATE State)
+{
+    return State == PkgqDownloading || State == PkgqInstalling;
+}
+
+static BOOLEAN
 PkgqWorking(
     _In_ PKGQ_STATE State)
 {
@@ -113,59 +116,37 @@ PkgqListMeasure(
     Old = SelectObject(Dc, List->Font);
     GetTextMetricsW(Dc, &Metrics);
     List->Line = Metrics.tmHeight;
-    SelectObject(Dc, List->Heading);
-    GetTextMetricsW(Dc, &Metrics);
-    List->HeadingLine = Metrics.tmHeight;
     SelectObject(Dc, Old);
     ReleaseDC(List->Window, Dc);
 
+    List->IconSize = GetSystemMetrics(SM_CXSMICON);
     List->Pad = max(6, List->Line / 2);
-    List->BarHeight = max(3, List->Line / 4);
-    List->IconSize = List->Line >= 24 ? 40 : 20;
-    List->RowHeight = 2 * List->Line + List->BarHeight + 2 * List->Pad;
-    List->HeaderHeight = List->HeadingLine + List->Line + List->BarHeight + 3 * List->Pad;
+    List->BarHeight = max(2, List->Line / 7);
+    List->BarGap = max(2, List->Line / 6);
+    List->RowHeight = max(List->Line, List->IconSize) + List->Pad;
+    List->HeaderHeight = List->Line + List->BarGap + List->BarHeight + List->Pad;
 }
 
-static VOID
-PkgqListFonts(
-    _Inout_ PPKGQ_LIST List,
-    _In_opt_ HFONT Font)
+static int
+PkgqListRowHeight(
+    _In_ PPKGQ_LIST List,
+    _In_ int Item)
 {
-    LOGFONTW Face;
-    HFONT Bold, Heading;
-
-    if (List->OwnFonts)
-    {
-        DeleteObject(List->Bold);
-        DeleteObject(List->Heading);
-    }
-    List->Font = Font ? Font : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-    List->Bold = List->Heading = List->Font;
-    List->OwnFonts = FALSE;
-    if (!GetObjectW(List->Font, sizeof(Face), &Face))
-        return;
-    Face.lfWeight = FW_SEMIBOLD;
-    Bold = CreateFontIndirectW(&Face);
-    Face.lfHeight = Face.lfHeight * 4 / 3;
-    Heading = CreateFontIndirectW(&Face);
-    if (!Bold || !Heading)
-    {
-        if (Bold)
-            DeleteObject(Bold);
-        if (Heading)
-            DeleteObject(Heading);
-        return;
-    }
-    List->Bold = Bold;
-    List->Heading = Heading;
-    List->OwnFonts = TRUE;
+    if (PkgqHasBar(List->Rows[Item].State))
+        return List->RowHeight + List->BarGap + List->BarHeight;
+    return List->RowHeight;
 }
 
 static int
 PkgqListContent(
     _In_ PPKGQ_LIST List)
 {
-    return List->HeaderHeight + List->Count * List->RowHeight + List->Pad;
+    int Height = List->HeaderHeight + List->Pad;
+    int Item;
+
+    for (Item = 0; Item < List->Count; Item++)
+        Height += PkgqListRowHeight(List, Item);
+    return Height;
 }
 
 static VOID
@@ -174,15 +155,16 @@ PkgqListUpdateScroll(
 {
     SCROLLINFO Info = { sizeof(Info) };
     RECT Client;
+    int Content = PkgqListContent(List);
     int Limit;
 
     GetClientRect(List->Window, &Client);
-    Limit = max(0, PkgqListContent(List) - (Client.bottom - Client.top));
+    Limit = max(0, Content - (Client.bottom - Client.top));
     if (List->Scroll > Limit)
         List->Scroll = Limit;
     Info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
     Info.nMin = 0;
-    Info.nMax = PkgqListContent(List) - 1;
+    Info.nMax = Content - 1;
     Info.nPage = (UINT)(Client.bottom - Client.top);
     Info.nPos = List->Scroll;
     SetScrollInfo(List->Window, SB_VERT, &Info, TRUE);
@@ -212,9 +194,14 @@ PkgqListRowRect(
     _In_ int Item,
     _Out_ RECT *Rect)
 {
+    int Above;
+
+    assert(Item >= 0 && Item < List->Count);
     GetClientRect(List->Window, Rect);
-    Rect->top = List->HeaderHeight + Item * List->RowHeight - List->Scroll;
-    Rect->bottom = Rect->top + List->RowHeight;
+    Rect->top = List->HeaderHeight - List->Scroll;
+    for (Above = 0; Above < Item; Above++)
+        Rect->top += PkgqListRowHeight(List, Above);
+    Rect->bottom = Rect->top + PkgqListRowHeight(List, Item);
 }
 
 /* Brings the row that starts working into view, unless it already is. */
@@ -249,12 +236,12 @@ PkgqDrawBar(
     PkgqFill(Dc, Track, TrackColor);
     if (Moving)
     {
-        /* A pill a third of the track wide slides across it */
-        int Pill = max(8, Width / 3);
-        int Start = MulDiv(Width + Pill, Phase, PKGQ_PHASES) - Pill;
+        /* A segment a quarter of the track wide slides across it */
+        int Segment = max(8, Width / 4);
+        int Start = MulDiv(Width + Segment, Phase, PKGQ_PHASES) - Segment;
 
         Bar.left = Track->left + max(0, Start);
-        Bar.right = Track->left + min(Width, Start + Pill);
+        Bar.right = Track->left + min(Width, Start + Segment);
         if (Bar.right > Bar.left)
             PkgqFill(Dc, &Bar, Fill);
         return;
@@ -267,54 +254,15 @@ PkgqDrawBar(
 }
 
 static VOID
-PkgqDrawRing(
-    _In_ HDC Dc,
-    _In_ int X,
-    _In_ int Y,
-    _In_ int Size,
-    _In_ COLORREF Track,
-    _In_ COLORREF Fill,
-    _In_ int Phase)
-{
-    int Width = max(2, Size / 10);
-    int Radius = (Size - Width) / 2;
-    int Cx = X + Size / 2, Cy = Y + Size / 2;
-    double Angle = 6.283185307179586 * Phase / PKGQ_PHASES;
-    HPEN Pen;
-    HGDIOBJ OldPen, OldBrush;
-
-    OldBrush = SelectObject(Dc, GetStockObject(NULL_BRUSH));
-    Pen = CreatePen(PS_SOLID, Width, Track);
-    OldPen = SelectObject(Dc, Pen);
-    Ellipse(Dc, Cx - Radius, Cy - Radius, Cx + Radius, Cy + Radius);
-    SelectObject(Dc, OldPen);
-    DeleteObject(Pen);
-    Pen = CreatePen(PS_SOLID, Width, Fill);
-    OldPen = SelectObject(Dc, Pen);
-    /* A quarter of the ring turns clockwise */
-    Arc(Dc, Cx - Radius, Cy - Radius, Cx + Radius, Cy + Radius,
-        Cx + (int)(2 * Radius * cos(-Angle + 1.5707963267948966)),
-        Cy - (int)(2 * Radius * sin(-Angle + 1.5707963267948966)),
-        Cx + (int)(2 * Radius * cos(-Angle)),
-        Cy - (int)(2 * Radius * sin(-Angle)));
-    SelectObject(Dc, OldPen);
-    DeleteObject(Pen);
-    SelectObject(Dc, OldBrush);
-}
-
-static VOID
 PkgqDrawText(
     _In_ HDC Dc,
-    _In_ HFONT Font,
     _In_ COLORREF Color,
     _In_ PCWSTR Text,
-    _Inout_ RECT *Rect)
+    _Inout_ RECT *Rect,
+    _In_ UINT Align)
 {
-    HGDIOBJ Old = SelectObject(Dc, Font);
-
     SetTextColor(Dc, Color);
-    DrawTextW(Dc, Text, -1, Rect, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_END_ELLIPSIS | DT_NOPREFIX);
-    SelectObject(Dc, Old);
+    DrawTextW(Dc, Text, -1, Rect, DT_SINGLELINE | DT_TOP | DT_END_ELLIPSIS | DT_NOPREFIX | Align);
 }
 
 static VOID
@@ -344,6 +292,7 @@ PkgqListSummary(
             Units += Row->Percent;
     }
     *Progress = List->Count ? Units / (ULONG)(2 * List->Count) : 0;
+    assert(*Progress <= 100);
     Text[0] = UNICODE_NULL;
     if (List->Text.SummaryFormat)
         StringCchPrintfW(Text, cchText, List->Text.SummaryFormat, Installed, (ULONG)List->Count);
@@ -357,26 +306,36 @@ PkgqListSummary(
     }
 }
 
+/* The list sits on its parent's background, as the page's own controls do. */
+static COLORREF
+PkgqListBackground(
+    _In_ PPKGQ_LIST List,
+    _In_ HDC Dc)
+{
+    HBRUSH Brush = (HBRUSH)SendMessageW(GetParent(List->Window), WM_CTLCOLORSTATIC, (WPARAM)Dc,
+                                        (LPARAM)List->Window);
+    LOGBRUSH Info;
+
+    if (Brush && GetObjectW(Brush, sizeof(Info), &Info) == sizeof(Info) && Info.lbStyle == BS_SOLID)
+        return Info.lbColor;
+    return GetSysColor(COLOR_3DFACE);
+}
+
 static VOID
 PkgqListPaint(
     _In_ PPKGQ_LIST List,
     _In_ HDC Target,
     _In_ const RECT *Update)
 {
-    COLORREF Back = GetSysColor(COLOR_WINDOW);
-    COLORREF Ink = GetSysColor(COLOR_WINDOWTEXT);
-    COLORREF Accent = GetSysColor(COLOR_HIGHLIGHT);
-    COLORREF Secondary = PkgqBlend(Ink, Back, 150);
-    COLORREF Track = PkgqBlend(Accent, Back, 40);
-    COLORREF Divider = PkgqBlend(Ink, Back, 24);
+    COLORREF Back, Ink, Accent, Secondary, Track;
     COLORREF Error = RGB(196, 43, 28);
-    RECT Client, Rect, Header;
+    RECT Client, Rect;
     WCHAR Line[256];
     ULONG Progress;
     HBITMAP Bitmap;
-    HGDIOBJ OldBitmap;
+    HGDIOBJ OldBitmap, OldFont;
     HDC Dc;
-    int Item, Left;
+    int Item, Left, Right;
 
     GetClientRect(List->Window, &Client);
     Dc = CreateCompatibleDC(Target);
@@ -388,82 +347,85 @@ PkgqListPaint(
         return;
     }
     OldBitmap = SelectObject(Dc, Bitmap);
+    Back = PkgqListBackground(List, Dc);
+    Ink = GetSysColor(COLOR_BTNTEXT);
+    Accent = GetSysColor(COLOR_HIGHLIGHT);
+    Secondary = PkgqBlend(Ink, Back, 160);
+    Track = PkgqBlend(Ink, Back, 28);
     PkgqFill(Dc, &Client, Back);
     SetBkMode(Dc, TRANSPARENT);
-    Left = Client.left + List->Pad + List->IconSize + List->Pad;
+    OldFont = SelectObject(Dc, List->Font);
+    Left = Client.left + List->IconSize + List->Pad;
+    Right = Client.right - 2;
 
     for (Item = 0; Item < List->Count; Item++)
     {
         const PKGQ_ROW *Row = &List->Rows[Item];
-        COLORREF TitleColor = Row->State == PkgqQueued ? Secondary : Ink;
         PCWSTR Status = Row->Detail ? Row->Detail : List->Text.State[Row->State];
+        COLORREF StatusColor = Secondary;
         RECT Text, Bar;
-        int IconY;
+        SIZE Extent = { 0, 0 };
+        int Top;
 
         PkgqListRowRect(List, Item, &Rect);
         if (Rect.bottom <= List->HeaderHeight || Rect.top >= Client.bottom)
             continue;
+        Top = Rect.top + (List->RowHeight - max(List->Line, List->IconSize)) / 2;
 
-        IconY = Rect.top + List->Pad + (List->Line - List->IconSize) / 2 + 1;
-        if (Row->State == PkgqInstalling)
-            PkgqDrawRing(Dc, Client.left + List->Pad, IconY, List->IconSize, Track, Accent, List->Phase);
-        else if (List->Text.Icons[Row->State])
-            DrawIconEx(Dc, Client.left + List->Pad, IconY, List->Text.Icons[Row->State], List->IconSize,
-                       List->IconSize, 0, NULL, DI_NORMAL);
-
-        Text.left = Left;
-        Text.right = Client.right - List->Pad;
-        Text.top = Rect.top + List->Pad;
-        Text.bottom = Text.top + List->Line;
-        PkgqDrawText(Dc, List->Bold, TitleColor, Row->Title, &Text);
+        if (List->Text.Icons[Row->State])
+            DrawIconEx(Dc, Client.left, Top + (List->Line - List->IconSize) / 2 + 1, List->Text.Icons[Row->State],
+                       List->IconSize, List->IconSize, 0, NULL, DI_NORMAL);
 
         if (!Row->Detail && Row->State == PkgqDownloading && Row->Percent <= 100 && List->Text.PercentFormat)
         {
             StringCchPrintfW(Line, ARRAYSIZE(Line), List->Text.PercentFormat, Row->Percent);
             Status = Line;
         }
-        OffsetRect(&Text, 0, List->Line);
-        if (Status)
-            PkgqDrawText(Dc, List->Font, Row->State == PkgqFailed ? Error : Secondary, Status, &Text);
+        if (Row->State == PkgqFailed)
+            StatusColor = Error;
+        else if (PkgqHasBar(Row->State))
+            StatusColor = Accent;
 
-        if (Row->State == PkgqDownloading || Row->State == PkgqInstalling)
+        Text.left = Left;
+        Text.right = Right;
+        Text.top = Top;
+        Text.bottom = Top + List->Line;
+        if (Status)
+        {
+            GetTextExtentPoint32W(Dc, Status, (int)wcslen(Status), &Extent);
+            PkgqDrawText(Dc, StatusColor, Status, &Text, DT_RIGHT);
+        }
+        Text.right = max(Text.left, Right - Extent.cx - List->Pad);
+        PkgqDrawText(Dc, Row->State == PkgqQueued ? Secondary : Ink, Row->Title, &Text, DT_LEFT);
+
+        if (PkgqHasBar(Row->State))
         {
             Bar.left = Left;
-            Bar.right = Client.right - List->Pad;
-            Bar.top = Text.bottom + List->Pad / 2;
+            Bar.right = Right;
+            Bar.top = Text.bottom + List->BarGap;
             Bar.bottom = Bar.top + List->BarHeight;
             PkgqDrawBar(Dc, &Bar, Track, Accent, Row->Percent, List->Phase,
                         PkgqAnimated(Row->State, Row->Percent));
         }
-
-        if (Item + 1 < List->Count)
-        {
-            RECT Rule = { Left, Rect.bottom - 1, Client.right - List->Pad, Rect.bottom };
-
-            PkgqFill(Dc, &Rule, Divider);
-        }
     }
 
     /* The summary stays on top while the rows scroll under it */
-    Header = Client;
-    Header.bottom = List->HeaderHeight;
-    PkgqFill(Dc, &Header, Back);
-    Rect.left = Client.left + List->Pad;
-    Rect.right = Client.right - List->Pad;
-    Rect.top = List->Pad / 2;
-    Rect.bottom = Rect.top + List->HeadingLine;
-    if (List->Text.Title)
-        PkgqDrawText(Dc, List->Heading, Ink, List->Text.Title, &Rect);
+    Rect = Client;
+    Rect.bottom = List->HeaderHeight;
+    PkgqFill(Dc, &Rect, Back);
     PkgqListSummary(List, Line, ARRAYSIZE(Line), &Progress);
-    Rect.top = Rect.bottom;
-    Rect.bottom = Rect.top + List->Line;
-    PkgqDrawText(Dc, List->Font, Secondary, Line, &Rect);
-    Rect.top = Rect.bottom + List->Pad / 2 + 2;
+    Rect.left = Client.left;
+    Rect.right = Right;
+    Rect.top = 0;
+    Rect.bottom = List->Line;
+    PkgqDrawText(Dc, Secondary, Line, &Rect, DT_LEFT);
+    Rect.top = Rect.bottom + List->BarGap;
     Rect.bottom = Rect.top + List->BarHeight;
     PkgqDrawBar(Dc, &Rect, Track, Accent, Progress, 0, FALSE);
 
     BitBlt(Target, Update->left, Update->top, Update->right - Update->left, Update->bottom - Update->top,
            Dc, Update->left, Update->top, SRCCOPY);
+    SelectObject(Dc, OldFont);
     SelectObject(Dc, OldBitmap);
     DeleteObject(Bitmap);
     DeleteDC(Dc);
@@ -501,11 +463,6 @@ PkgqListFree(
         HeapFree(GetProcessHeap(), 0, List->Rows[Item].Detail);
     }
     HeapFree(GetProcessHeap(), 0, List->Rows);
-    if (List->OwnFonts)
-    {
-        DeleteObject(List->Bold);
-        DeleteObject(List->Heading);
-    }
     HeapFree(GetProcessHeap(), 0, List);
 }
 
@@ -534,7 +491,7 @@ PkgqListProc(
             if (Create->lpCreateParams)
                 List->Text = *(const PKGQ_VIEW_TEXT *)Create->lpCreateParams;
             SetWindowLongPtrW(Window, 0, (LONG_PTR)List);
-            PkgqListFonts(List, NULL);
+            List->Font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
             break;
         }
 
@@ -544,7 +501,7 @@ PkgqListProc(
             return 0;
 
         case WM_SETFONT:
-            PkgqListFonts(List, (HFONT)WParam);
+            List->Font = WParam ? (HFONT)WParam : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
             PkgqListMeasure(List);
             PkgqListUpdateScroll(List);
             if (LOWORD(LParam))
@@ -603,8 +560,8 @@ PkgqListProc(
             GetScrollInfo(Window, SB_VERT, &Info);
             switch (LOWORD(WParam))
             {
-                case SB_LINEUP: Position -= List->RowHeight / 2; break;
-                case SB_LINEDOWN: Position += List->RowHeight / 2; break;
+                case SB_LINEUP: Position -= List->RowHeight; break;
+                case SB_LINEDOWN: Position += List->RowHeight; break;
                 case SB_PAGEUP: Position -= (int)Info.nPage; break;
                 case SB_PAGEDOWN: Position += (int)Info.nPage; break;
                 case SB_THUMBTRACK:
@@ -738,23 +695,32 @@ PkgqViewSetState(
     PPKGQ_LIST List = PkgqListGet(View);
     PPKGQ_ROW Row;
     RECT Rect;
-    BOOLEAN Started;
+    BOOLEAN Started, Resized;
 
     assert(State < PkgqStateCount);
     if (!List || Item < 0 || Item >= List->Count)
         return;
     Row = &List->Rows[Item];
     Started = Row->State != State && State == PkgqDownloading;
+    Resized = PkgqHasBar(Row->State) != PkgqHasBar(State);
     Row->State = State;
     Row->Percent = Percent;
     HeapFree(GetProcessHeap(), 0, Row->Detail);
     Row->Detail = PkgqDuplicate(Detail);
 
-    PkgqListRowRect(List, Item, &Rect);
-    InvalidateRect(View, &Rect, FALSE);
-    GetClientRect(View, &Rect);
-    Rect.bottom = List->HeaderHeight;
-    InvalidateRect(View, &Rect, FALSE);
+    if (Resized)
+    {
+        PkgqListUpdateScroll(List);
+        InvalidateRect(View, NULL, FALSE);
+    }
+    else
+    {
+        PkgqListRowRect(List, Item, &Rect);
+        InvalidateRect(View, &Rect, FALSE);
+        GetClientRect(View, &Rect);
+        Rect.bottom = List->HeaderHeight;
+        InvalidateRect(View, &Rect, FALSE);
+    }
     if (Started)
         PkgqListReveal(List, Item);
     PkgqListAnimate(List);

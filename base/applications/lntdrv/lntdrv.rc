@@ -21,6 +21,7 @@ IDI_PKGQ_WAITING  ICON "../../../media/graphics/status-icons/status_waiting.ico"
 IDI_PKGQ_DOWNLOAD ICON "../../../media/graphics/status-icons/status_download.ico"
 IDI_PKGQ_DONE     ICON "../../../media/graphics/status-icons/status_done.ico"
 IDI_PKGQ_FAILED   ICON "../../../media/graphics/status-icons/status_failed.ico"
+IDI_PKGQ_INSTALLING ICON "../../../media/graphics/status-icons/status_installing.ico"
 IDB_WATERMARK BITMAP "../../setup/libernt/res/watermark.bmp"
 
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "lntdrv.exe.manifest"
