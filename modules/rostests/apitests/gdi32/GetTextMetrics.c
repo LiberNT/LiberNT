@@ -262,6 +262,41 @@ static HANDLE InstallResourceFont(LPCWSTR ResourceName)
     return AddFontMemResourceEx(LockResource(LoadResource(hMod, hRsrc)), SizeofResource(hMod, hRsrc), NULL, &Count);
 }
 
+static void Test_TrueTypeFlagFollowsSelectedFont(void)
+{
+    static const char *faces[] =
+    {
+        "Courier", "FixedSys", "Helv", "MS Sans Serif", "MS Serif", "System", "Terminal", "Tms Rmn"
+    };
+    HDC hDC = CreateCompatibleDC(NULL);
+    size_t i;
+
+    for (i = 0; i < _countof(faces); ++i)
+    {
+        LOGFONTA lf;
+        TEXTMETRICA tm;
+        HFONT hFont;
+        HGDIOBJ hFontOld;
+        DWORD cbData;
+        BOOL bRet;
+
+        ZeroMemory(&lf, sizeof(lf));
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lstrcpyA(lf.lfFaceName, faces[i]);
+        hFont = CreateFontIndirectA(&lf);
+        ok(hFont != NULL, "%s: CreateFontIndirectA failed\n", faces[i]);
+        hFontOld = SelectObject(hDC, hFont);
+        cbData = GetFontData(hDC, 0, 0, NULL, 0);
+        bRet = GetTextMetricsA(hDC, &tm);
+        ok(bRet, "%s: GetTextMetricsA failed\n", faces[i]);
+        ok(!!(tm.tmPitchAndFamily & TMPF_TRUETYPE) == (cbData != GDI_ERROR),
+           "%s: tmPitchAndFamily %02x, font data size %lu\n", faces[i], tm.tmPitchAndFamily, cbData);
+        SelectObject(hDC, hFontOld);
+        DeleteObject(hFont);
+    }
+    DeleteDC(hDC);
+}
+
 START_TEST(GetTextMetrics)
 {
     size_t i, k;
@@ -390,4 +425,6 @@ START_TEST(GetTextMetrics)
 
     if (hTestFont)
         RemoveFontMemResourceEx(hTestFont);
+
+    Test_TrueTypeFlagFollowsSelectedFont();
 }
