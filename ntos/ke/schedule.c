@@ -689,6 +689,13 @@ KiReadyThread(
  *
  * Entered with the PRCB lock held.
  */
+_Requires_lock_held_(Prcb->PrcbLock)
+static
+PKTHREAD
+KiStealReadyThread(
+    _Inout_ PKPRCB Prcb,
+    _In_ KPRIORITY MinimumPriority);
+
 PKTHREAD
 FASTCALL
 KiSelectNextThread(
@@ -697,6 +704,25 @@ KiSelectNextThread(
     PKTHREAD Thread;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+
+    /* A thread queued elsewhere that outranks everything queued here runs here first */
+    if (Prcb->ReadySummary != 0)
+    {
+        LONG Highest;
+
+        BitScanReverse((PULONG)&Highest, Prcb->ReadySummary);
+        if (Highest < HIGH_PRIORITY)
+        {
+            Thread = KiStealReadyThread(Prcb, Highest + 1);
+            if (Thread != NULL)
+            {
+                ASSERT(Thread->State == Standby);
+                ASSERT(Thread->NextProcessor == Prcb->Number);
+                KiMarkProcessorBusy(Prcb);
+                return Thread;
+            }
+        }
+    }
 
     Thread = KiSelectReadyThread(0, Prcb);
     if (Thread != NULL)
