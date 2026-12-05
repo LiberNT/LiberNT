@@ -23,6 +23,9 @@
 
 #define COBJMACROS
 #include "d3d10.h"
+#ifdef __REACTOS__
+#include "../graphics_fallback.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d10core);
 
@@ -59,6 +62,11 @@ HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
             FreeLibrary(d3d11);
         if (hr != DXGI_ERROR_UNSUPPORTED)
             return hr;
+        if (graphics_api_fallback_disabled())
+        {
+            WARN("The wined3d fallback is disabled by DISABLE_GRAPHICS_API_FALLBACK.\n");
+            return DXGI_ERROR_UNSUPPORTED;
+        }
     }
 #endif
 
