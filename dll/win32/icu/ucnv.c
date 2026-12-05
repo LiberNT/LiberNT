@@ -30,7 +30,7 @@ typedef struct _ICU_CODEPAGE
 static const ICU_CODEPAGE IcuCodePages[] =
 {
     { "UTF-8", CP_UTF8, "UTF-8", "UTF-8", "unicode-1-1-utf-8\0" },
-    { "US-ASCII", 20127, "US-ASCII", "US-ASCII", "ascii\0ansi_x3.4-1968\0iso646-us\0us\0csascii\0" },
+    { "US-ASCII", 20127, "US-ASCII", "ANSI_X3.4-1968", "ascii\0ansi_x3.4-1968\0iso646-us\0us\0csascii\0" },
     { "ISO-8859-1", 28591, "ISO-8859-1", "ISO_8859-1:1987", "latin1\0l1\0iso_8859-1:1987\0csisolatin1\0" },
     { "ISO-8859-2", 28592, "ISO-8859-2", "ISO_8859-2:1987", "latin2\0l2\0iso_8859-2:1987\0csisolatin2\0" },
     { "ISO-8859-3", 28593, "ISO-8859-3", "ISO_8859-3:1988", "latin3\0l3\0iso_8859-3:1988\0csisolatin3\0" },
