@@ -2395,6 +2395,239 @@ static void test_system_font_set_source(IDWriteFactory7 *factory)
     IDWriteFontSet2_Release(base);
 }
 
+static BOOL same_font_set(IUnknown *left, IUnknown *right)
+{
+    IUnknown *left_identity = NULL, *right_identity = NULL;
+    BOOL same;
+    HRESULT hr;
+
+    hr = IUnknown_QueryInterface(left, &IID_IUnknown, (void **)&left_identity);
+    ok(hr == S_OK, "Getting the first font set identity returned %#lx.\n", hr);
+    hr = IUnknown_QueryInterface(right, &IID_IUnknown, (void **)&right_identity);
+    ok(hr == S_OK, "Getting the second font set identity returned %#lx.\n", hr);
+    same = left_identity && left_identity == right_identity;
+    if (right_identity)
+        IUnknown_Release(right_identity);
+    if (left_identity)
+        IUnknown_Release(left_identity);
+    return same;
+}
+
+static void check_system_collection_set(IDWriteFactory7 *factory, DWRITE_FONT_FAMILY_MODEL model,
+        IDWriteFontSet1 *system_set, UINT32 count)
+{
+    IDWriteFontCollection3 *collection;
+    IDWriteFontSet1 *set;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_GetSystemFontCollection(factory, FALSE, model, &collection);
+    ok(hr == S_OK, "Getting the system collection for model %u returned %#lx.\n", model, hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontCollection3_GetFontSet(collection, &set);
+    ok(hr == S_OK, "Getting the collection font set returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(!same_font_set((IUnknown *)set, (IUnknown *)system_set), "The collection uses the same system set.\n");
+        ok(IDWriteFontSet1_GetFontCount(set) == count, "The collection set did not retain %u entries.\n", count);
+        IDWriteFontSet1_Release(set);
+    }
+    IDWriteFontCollection3_Release(collection);
+}
+
+enum system_font_set_kind
+{
+    SYSTEM_SET_LOCAL,
+    SYSTEM_SET_LEGACY,
+    SYSTEM_SET_DOWNLOADABLE,
+    SYSTEM_SET_COUNT,
+};
+
+static HRESULT get_system_set(IDWriteFactory7 *factory, enum system_font_set_kind kind,
+        BOOL use_latest_factory, IDWriteFontSet1 **set)
+{
+    HRESULT hr;
+
+    if (kind == SYSTEM_SET_LEGACY)
+    {
+        IDWriteFontSet *legacy;
+
+        hr = IDWriteFactory3_GetSystemFontSet((IDWriteFactory3 *)factory, &legacy);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteFontSet_QueryInterface(legacy, &IID_IDWriteFontSet1, (void **)set);
+            IDWriteFontSet_Release(legacy);
+        }
+        return hr;
+    }
+    if (use_latest_factory)
+    {
+        IDWriteFontSet2 *latest;
+
+        hr = IDWriteFactory7_GetSystemFontSet(factory, kind == SYSTEM_SET_DOWNLOADABLE, &latest);
+        if (SUCCEEDED(hr))
+            *set = (IDWriteFontSet1 *)latest;
+        return hr;
+    }
+    return IDWriteFactory6_GetSystemFontSet((IDWriteFactory6 *)factory, kind == SYSTEM_SET_DOWNLOADABLE, set);
+}
+
+static void test_system_font_set_lifetime(IDWriteFactory7 *shared)
+{
+    static const enum system_font_set_kind isolated_kind[SYSTEM_SET_COUNT] =
+    {
+        SYSTEM_SET_LOCAL, SYSTEM_SET_LEGACY, SYSTEM_SET_LEGACY,
+    };
+    IDWriteFontSet1 *sets[SYSTEM_SET_COUNT] = {0}, *aliases[SYSTEM_SET_COUNT] = {0}, *other = NULL;
+    UINT32 expected[SYSTEM_SET_COUNT], other_count, before, after;
+    IDWriteFontFaceReference1 *reference;
+    IDWriteFactory7 *factory;
+    unsigned int i, j;
+    HRESULT hr;
+
+    hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory7, (IUnknown **)&factory);
+    ok(hr == S_OK, "Creating the isolated factory returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = get_system_set(shared, SYSTEM_SET_LOCAL, FALSE, &other);
+    ok(hr == S_OK, "Getting the shared system set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    other_count = IDWriteFontSet1_GetFontCount(other);
+    for (i = 0; i < SYSTEM_SET_COUNT; ++i)
+    {
+        hr = get_system_set(factory, i, FALSE, &sets[i]);
+        ok(hr == S_OK, "Getting system set %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+        hr = get_system_set(factory, i, TRUE, &aliases[i]);
+        ok(hr == S_OK, "Getting the alias for system set %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+        ok(same_font_set((IUnknown *)sets[i], (IUnknown *)aliases[i]),
+                "Repeated queries for system set %u returned different objects.\n", i);
+        for (j = 0; j < i; ++j)
+            ok(same_font_set((IUnknown *)sets[i], (IUnknown *)sets[j]) == (isolated_kind[i] == isolated_kind[j]),
+                    "Isolated system sets %u and %u have unexpected identity.\n", i, j);
+        expected[i] = IDWriteFontSet1_GetFontCount(sets[i]);
+        ok(expected[i] > 0, "System set %u is empty.\n", i);
+    }
+    ok(!same_font_set((IUnknown *)sets[SYSTEM_SET_LOCAL], (IUnknown *)other),
+            "The isolated factory returned the shared system set.\n");
+    for (i = 0; i < SYSTEM_SET_COUNT; ++i)
+    {
+        IDWriteFontSet1 *snapshot;
+
+        before = expected[i];
+        hr = IDWriteFontSet1_GetFirstFontResources(sets[i], &snapshot);
+        ok(hr == S_OK, "Getting the first resources of system set %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+        after = IDWriteFontSet1_GetFontCount(sets[i]);
+        ok(after <= before, "System set %u grew from %u to %u.\n", i, before, after);
+        trace("System set %u selected %u first resources from %u fonts.\n", i, after, before);
+        ok(!same_font_set((IUnknown *)sets[i], (IUnknown *)snapshot), "The result aliases system set %u.\n", i);
+        ok(IDWriteFontSet1_GetFontCount(snapshot) == before, "The result lost its original %u entries.\n", before);
+        IDWriteFontSet1_Release(snapshot);
+        for (j = 0; j < SYSTEM_SET_COUNT; ++j)
+        {
+            if (isolated_kind[i] == isolated_kind[j])
+                expected[j] = after;
+            ok(IDWriteFontSet1_GetFontCount(aliases[j]) == expected[j],
+                    "The alias for system set %u did not retain %u entries after selecting from %u.\n", j, expected[j], i);
+        }
+        if (i == SYSTEM_SET_LOCAL)
+            check_system_collection_set(factory, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, sets[i], before);
+    }
+    ok(IDWriteFontSet1_GetFontCount(other) == other_count, "The shared set changed from %u entries.\n", other_count);
+    for (i = 0; i < SYSTEM_SET_COUNT; ++i)
+    {
+        IDWriteFontSet1_Release(aliases[i]);
+        aliases[i] = NULL;
+        IDWriteFontSet1_Release(sets[i]);
+        sets[i] = NULL;
+    }
+    for (i = 0; i < SYSTEM_SET_COUNT; ++i)
+    {
+        hr = get_system_set(factory, i, TRUE, &sets[i]);
+        ok(hr == S_OK, "Reacquiring system set %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+        ok(IDWriteFontSet1_GetFontCount(sets[i]) == expected[i],
+                "The reacquired system set %u did not retain %u entries.\n", i, expected[i]);
+    }
+
+    IDWriteFactory7_Release(factory);
+    factory = NULL;
+    hr = IDWriteFontSet1_GetFontFaceReference(sets[SYSTEM_SET_LOCAL], 0, &reference);
+    ok(hr == S_OK, "Getting a font reference after releasing the factory returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+        IDWriteFontFaceReference1_Release(reference);
+
+done:
+    for (i = 0; i < SYSTEM_SET_COUNT; ++i)
+    {
+        if (sets[i])
+            IDWriteFontSet1_Release(sets[i]);
+        if (aliases[i])
+            IDWriteFontSet1_Release(aliases[i]);
+    }
+    if (other)
+        IDWriteFontSet1_Release(other);
+    if (factory)
+        IDWriteFactory7_Release(factory);
+}
+
+static void test_system_font_set_late_view(void)
+{
+    unsigned int legacy_first;
+
+    for (legacy_first = 0; legacy_first < 2; ++legacy_first)
+    {
+        IDWriteFontSet1 *first = NULL, *second = NULL, *snapshot;
+        UINT32 original, compact, expected;
+        IDWriteFactory7 *factory;
+        ULONG refcount;
+        HRESULT hr;
+
+        hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory7, (IUnknown **)&factory);
+        ok(hr == S_OK, "Creating a fresh factory returned %#lx.\n", hr);
+        if (FAILED(hr))
+            continue;
+
+        hr = get_system_set(factory, legacy_first ? SYSTEM_SET_LEGACY : SYSTEM_SET_LOCAL, FALSE, &first);
+        ok(hr == S_OK, "Getting the first system view returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            original = IDWriteFontSet1_GetFontCount(first);
+            hr = IDWriteFontSet1_GetFirstFontResources(first, &snapshot);
+            ok(hr == S_OK, "Selecting the first resources returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                compact = IDWriteFontSet1_GetFontCount(first);
+                expected = legacy_first ? compact : original;
+                IDWriteFontSet1_Release(snapshot);
+                check_system_collection_set(factory, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, first, expected);
+                check_system_collection_set(factory, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, first, expected);
+                hr = get_system_set(factory, legacy_first ? SYSTEM_SET_LOCAL : SYSTEM_SET_LEGACY, FALSE, &second);
+                ok(hr == S_OK, "Getting the second system view returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    ok(!same_font_set((IUnknown *)first, (IUnknown *)second), "The system views share identity.\n");
+                    ok(IDWriteFontSet1_GetFontCount(second) == expected,
+                            "The second system view has %u fonts, expected %u with legacy first %u.\n",
+                            IDWriteFontSet1_GetFontCount(second), expected, legacy_first);
+                    IDWriteFontSet1_Release(second);
+                }
+            }
+            IDWriteFontSet1_Release(first);
+        }
+        refcount = IDWriteFactory7_Release(factory);
+        ok(!refcount, "Releasing the factory left %lu references.\n", refcount);
+    }
+}
+
 static void check_font_property_inventory(IDWriteFontSet1 *set)
 {
     static const WCHAR *const preferred[] = {L"", L"fr-fr", L"zz-ZZ;fr-fr", L"zz-ZZ,fr-fr"};
@@ -2850,5 +3083,7 @@ START_TEST(FontAxisMetadata)
             check_stat_fixture(factory, directory, &stat_fixtures[i]);
         test_font_set_compound_names(factory, directory);
     }
+    test_system_font_set_lifetime(factory);
+    test_system_font_set_late_view();
     IDWriteFactory7_Release(factory);
 }
