@@ -8751,48 +8751,131 @@ done:
 }
 
 
-DWORD
-FASTCALL
-ftGdiGetKerningPairs( PFONTGDI Font,
-                      DWORD cPairs,
-                      LPKERNINGPAIR pKerningPair)
+static USHORT
+IntKernWord(_In_reads_bytes_(Size) const UCHAR *Kern, _In_ ULONG Size, _In_ ULONG Offset)
 {
+    ASSERT(Offset + 2 <= Size);
+    return (USHORT)((Kern[Offset] << 8) | Kern[Offset + 1]);
+}
+
+/* Scale a kerning amount in font units to the realized size, rounding away from zero */
+static INT
+IntScaleKernAmount(_In_ SHORT Value, _In_ ULONG Ppem, _In_ ULONG UnitsPerEm)
+{
+    LONGLONG Amount = (LONGLONG)Value * Ppem;
+
+    ASSERT(UnitsPerEm != 0);
+    if (Amount < 0)
+        Amount -= UnitsPerEm / 2 + Ppem;
+    else if (Amount > 0)
+        Amount += UnitsPerEm / 2 + Ppem;
+    return (INT)(Amount / (LONGLONG)UnitsPerEm);
+}
+
+/* Walk the format 0 subtables of a version 0 'kern' table, filling at most cPairs pairs and counting all */
+static DWORD
+IntParseKernTable(
+    _In_reads_bytes_(Size) const UCHAR *Kern,
+    _In_ ULONG Size,
+    _In_reads_(NumGlyphs) const USHORT *GlyphToChar,
+    _In_ ULONG NumGlyphs,
+    _In_ ULONG Ppem,
+    _In_ ULONG UnitsPerEm,
+    _In_ DWORD cPairs,
+    _Out_writes_opt_(cPairs) LPKERNINGPAIR pKerningPair)
+{
+    ULONG Offset = 4, NumTables, Table;
     DWORD Count = 0;
-    INT i = 0;
-    FT_Face face = Font->SharedFace->Face;
 
-    if (FT_HAS_KERNING(face) && face->charmap->encoding == FT_ENCODING_UNICODE)
+    if (Size < 4 || IntKernWord(Kern, Size, 0) != 0)
+        return 0;
+    NumTables = IntKernWord(Kern, Size, 2);
+
+    for (Table = 0; Table < NumTables && Offset + 6 <= Size; Table++)
     {
-        FT_UInt previous_index = 0, glyph_index = 0;
-        FT_ULong char_code, char_previous;
-        FT_Vector delta;
+        ULONG Length = IntKernWord(Kern, Size, Offset + 2);
+        ULONG Format = IntKernWord(Kern, Size, Offset + 4) >> 8;
+        ULONG NumPairs, Pair;
 
-        char_previous = char_code = FT_Get_First_Char(face, &glyph_index);
-
-        IntLockFreeType();
-
-        while (glyph_index)
+        if (Length < 6 || Offset + Length > Size)
+            break;
+        if (Format == 0 && Length >= 14)
         {
-            if (previous_index && glyph_index)
+            NumPairs = min((ULONG)IntKernWord(Kern, Size, Offset + 6), (Length - 14) / 6);
+            for (Pair = 0; Pair < NumPairs; Pair++)
             {
-                FT_Get_Kerning(face, previous_index, glyph_index, FT_KERNING_DEFAULT, &delta);
+                ULONG Entry = Offset + 14 + Pair * 6;
 
-                if (pKerningPair && cPairs)
+                if (pKerningPair && Count < cPairs)
                 {
-                    pKerningPair[i].wFirst      = char_previous;
-                    pKerningPair[i].wSecond     = char_code;
-                    pKerningPair[i].iKernAmount = delta.x;
-                    i++;
-                    if (i == cPairs) break;
+                    USHORT Left = IntKernWord(Kern, Size, Entry);
+                    USHORT Right = IntKernWord(Kern, Size, Entry + 2);
+
+                    pKerningPair[Count].wFirst = (Left < NumGlyphs) ? GlyphToChar[Left] : 0;
+                    pKerningPair[Count].wSecond = (Right < NumGlyphs) ? GlyphToChar[Right] : 0;
+                    pKerningPair[Count].iKernAmount =
+                        IntScaleKernAmount((SHORT)IntKernWord(Kern, Size, Entry + 4), Ppem, UnitsPerEm);
                 }
                 Count++;
             }
-            previous_index = glyph_index;
-            char_previous = char_code;
-            char_code = FT_Get_Next_Char(face, char_code, &glyph_index);
         }
-        IntUnLockFreeType();
+        Offset += Length;
     }
+    return Count;
+}
+
+/* Returns the number of kerning pairs of the realized font and fills at most cPairs of them */
+DWORD
+FASTCALL
+ftGdiGetKerningPairs(
+    _In_ PFONTGDI Font,
+    _In_ const LOGFONTW *LogFont,
+    _In_ DWORD cPairs,
+    _Out_writes_opt_(cPairs) LPKERNINGPAIR pKerningPair)
+{
+    FT_Face Face = Font->SharedFace->Face;
+    FT_ULong Size = 0, CharCode;
+    FT_UInt GlyphIndex;
+    PUCHAR Kern = NULL;
+    PUSHORT GlyphToChar = NULL;
+    ULONG NumGlyphs, Ppem;
+    DWORD Count = 0;
+
+    ASSERT(LogFont);
+
+    IntLockFreeType();
+    if (FT_IS_SFNT(Face) && Face->units_per_EM &&
+        Face->num_glyphs > 0 && Face->num_glyphs <= 0x10000 &&
+        !FT_Load_Sfnt_Table(Face, TTAG_kern, 0, NULL, &Size) && Size >= 4 && Size <= MAXLONG &&
+        !IntRequestFontSize(Font, LogFont->lfWidth, LogFont->lfHeight))
+    {
+        NumGlyphs = (ULONG)Face->num_glyphs;
+        Ppem = Face->size->metrics.y_ppem;
+        Kern = ExAllocatePoolWithTag(PagedPool, Size, TAG_FONT);
+        GlyphToChar = ExAllocatePoolZero(PagedPool, NumGlyphs * sizeof(USHORT), TAG_FONT);
+        if (Kern && GlyphToChar && !FT_Load_Sfnt_Table(Face, TTAG_kern, 0, Kern, &Size))
+        {
+            /* Each glyph stands for the first character that maps to it */
+            if (Face->charmap && Face->charmap->encoding == FT_ENCODING_UNICODE)
+            {
+                CharCode = FT_Get_First_Char(Face, &GlyphIndex);
+                while (GlyphIndex && CharCode <= 0xFFFF)
+                {
+                    if (GlyphIndex < NumGlyphs && !GlyphToChar[GlyphIndex])
+                        GlyphToChar[GlyphIndex] = (USHORT)CharCode;
+                    CharCode = FT_Get_Next_Char(Face, CharCode, &GlyphIndex);
+                }
+            }
+            Count = IntParseKernTable(Kern, (ULONG)Size, GlyphToChar, NumGlyphs, Ppem,
+                                      Face->units_per_EM, cPairs, pKerningPair);
+        }
+    }
+    IntUnLockFreeType();
+
+    if (GlyphToChar)
+        ExFreePoolWithTag(GlyphToChar, TAG_FONT);
+    if (Kern)
+        ExFreePoolWithTag(Kern, TAG_FONT);
     return Count;
 }
 

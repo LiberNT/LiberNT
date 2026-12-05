@@ -83,14 +83,15 @@ GreGetKerningPairs(
 
   FontGDI = ObjToGDI(TextObj->Font, FONT);
 
-  Count = ftGdiGetKerningPairs(FontGDI,0,NULL);
+  Count = ftGdiGetKerningPairs(FontGDI, &TextObj->logfont.elfEnumLogfontEx.elfLogFont, 0, NULL);
 
   if ( Count && krnpair )
   {
-     if (Count > NumPairs)
+     /* A buffer smaller than the pair list gets its first pairs */
+     Count = min(Count, NumPairs);
+     if (!Count)
      {
         TEXTOBJ_UnlockText(TextObj);
-        EngSetLastError(ERROR_INSUFFICIENT_BUFFER);
         return 0;
      }
      pKP = ExAllocatePoolWithTag(PagedPool, Count * sizeof(KERNINGPAIR), GDITAG_TEXT);
@@ -100,7 +101,7 @@ GreGetKerningPairs(
         EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
      }
-     ftGdiGetKerningPairs(FontGDI,Count,pKP);
+     Count = min(Count, ftGdiGetKerningPairs(FontGDI, &TextObj->logfont.elfEnumLogfontEx.elfLogFont, Count, pKP));
 
      RtlCopyMemory(krnpair, pKP, Count * sizeof(KERNINGPAIR));
 
@@ -1098,14 +1099,15 @@ NtGdiGetKerningPairs(
 
   FontGDI = ObjToGDI(TextObj->Font, FONT);
 
-  Count = ftGdiGetKerningPairs(FontGDI,0,NULL);
+  Count = ftGdiGetKerningPairs(FontGDI, &TextObj->logfont.elfEnumLogfontEx.elfLogFont, 0, NULL);
 
   if ( Count && krnpair )
   {
-     if (Count > NumPairs)
+     /* A buffer smaller than the pair list gets its first pairs */
+     Count = min(Count, NumPairs);
+     if (!Count)
      {
         TEXTOBJ_UnlockText(TextObj);
-        EngSetLastError(ERROR_INSUFFICIENT_BUFFER);
         return 0;
      }
      pKP = ExAllocatePoolWithTag(PagedPool, Count * sizeof(KERNINGPAIR), GDITAG_TEXT);
@@ -1115,7 +1117,7 @@ NtGdiGetKerningPairs(
         EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
      }
-     ftGdiGetKerningPairs(FontGDI,Count,pKP);
+     Count = min(Count, ftGdiGetKerningPairs(FontGDI, &TextObj->logfont.elfEnumLogfontEx.elfLogFont, Count, pKP));
      _SEH2_TRY
      {
         ProbeForWrite(krnpair, Count * sizeof(KERNINGPAIR), 1);
