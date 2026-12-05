@@ -302,6 +302,7 @@ static void CheckUnspecifiedLocaleName(LPCWSTR Expected)
 START_TEST(SyntheticLocaleContext)
 {
     WCHAR User[LOCALE_NAME_MAX_LENGTH] = {0};
+    WCHAR Alias[LOCALE_NAME_MAX_LENGTH];
     WCHAR Format[128] = {0};
     LCID Lcid;
     BOOL Valid;
@@ -317,9 +318,25 @@ START_TEST(SyntheticLocaleContext)
     CheckUnspecifiedLocaleName(L"en-XA");
 
     SetLastError(0xdeadbeef);
+    Lcid = LocaleNameToLCID(L"ZZ_zz", 0);
+    ok_err(ERROR_INVALID_PARAMETER);
+    ok_eq_hex(Lcid, 0);
+    SetLastError(0xdeadbeef);
+    Valid = IsValidLocaleName(L"zz_ZZ");
+    ok_err(0xdeadbeef);
+    ok(!Valid, "IsValidLocaleName accepted an unregistered alias\n");
+    SetLastError(0xdeadbeef);
+    ok_eq_int(GetLocaleInfoEx(L"zz_ZZ", LOCALE_SNAME, Alias, ARRAYSIZE(Alias)), 0);
+    ok_err(ERROR_INVALID_PARAMETER);
+
+    SetLastError(0xdeadbeef);
     Valid = IsValidLocaleName(L"zz-ZZ");
     ok_err(0xdeadbeef);
     ok(Valid, "IsValidLocaleName rejected zz-ZZ\n");
+    SetLastError(0xdeadbeef);
+    Lcid = LocaleNameToLCID(L"zz_ZZ", 0);
+    ok_err(0xdeadbeef);
+    ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
     CheckSyntheticLocaleInfo(L"ZZ_zz", LOCALE_SNAME, L"zz-ZZ");
     CheckSyntheticLocaleInfo(L"zz-ZZ", LOCALE_SPARENT, L"zz");
     CheckSyntheticLocaleInfo(L"en-US-x-fabricam", LOCALE_SPARENT, L"en-US");

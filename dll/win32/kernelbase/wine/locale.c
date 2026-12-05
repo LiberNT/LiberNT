@@ -320,8 +320,16 @@ struct synthetic_locale
     WCHAR parent[LOCALE_NAME_MAX_LENGTH];
 };
 
+struct synthetic_locale_entry
+{
+    struct synthetic_locale locale;
+    const NLS_LOCALE_DATA *data;
+    struct synthetic_locale_entry *next;
+};
+
 static void *volatile custom_locale;
 static struct synthetic_locale custom_synthetic_locale;
+static struct synthetic_locale_entry *synthetic_locales;
 
 static CPTABLEINFO codepages[128];
 static unsigned int nb_codepages;
@@ -782,12 +790,24 @@ static BOOL parse_locale_name( const WCHAR *name, struct locale_name_parts *part
     return subtag.length == 1 && subtag.letters && *cursor && valid_locale_extension( cursor );
 }
 
+static const struct synthetic_locale_entry *find_cached_synthetic_locale( const WCHAR *name )
+{
+    const struct synthetic_locale_entry *entry;
+
+    for (entry = synthetic_locales; entry; entry = entry->next)
+        if (!wcscmp( name, entry->locale.name )) return entry;
+    return NULL;
+}
+
 static const NLS_LOCALE_DATA *get_synthetic_locale( const WCHAR *name, struct synthetic_locale *synthetic )
 {
     struct locale_name_parts parts = {0};
+    const struct synthetic_locale_entry *cached;
+    struct synthetic_locale_entry *entry;
     const NLS_LOCALE_DATA *locale, *specific;
     const WCHAR *p;
     WCHAR *out = synthetic->name;
+    BOOL alias = FALSE;
     SIZE_T parent_length;
     LCID lcid;
 
@@ -797,7 +817,11 @@ static const NLS_LOCALE_DATA *get_synthetic_locale( const WCHAR *name, struct sy
         WCHAR ch = *p;
         BOOL uppercase = p == parts.script || (parts.region && p >= parts.region && p < parts.region + 2);
 
-        if (ch == '_' && p != parts.sort) ch = '-';
+        if (ch == '_' && p != parts.sort)
+        {
+            ch = '-';
+            alias = TRUE;
+        }
         if (uppercase && ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
         else if (!uppercase && ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
         *out++ = ch;
@@ -807,10 +831,38 @@ static const NLS_LOCALE_DATA *get_synthetic_locale( const WCHAR *name, struct sy
     memcpy( synthetic->parent, synthetic->name, parent_length * sizeof(WCHAR) );
     synthetic->parent[parent_length] = 0;
 
+    RtlEnterCriticalSection( &locale_section );
+    cached = find_cached_synthetic_locale( synthetic->name );
+    RtlLeaveCriticalSection( &locale_section );
+    if (cached)
+    {
+        *synthetic = cached->locale;
+        return cached->data;
+    }
+    if (alias) return NULL;
+
     if (!(locale = find_parent_locale( synthetic->name, &lcid )))
-        return get_locale_by_name( LOCALE_NAME_INVARIANT, &lcid );
+        locale = get_locale_by_name( LOCALE_NAME_INVARIANT, &lcid );
+    if (!locale) return NULL;
     if (!locale->inotneutral && (specific = get_locale_by_name( locale_strings + locale->ssortlocale + 1, &lcid )))
-        return specific;
+        locale = specific;
+    if (!(entry = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*entry) ))) return NULL;
+    entry->locale = *synthetic;
+    entry->data = locale;
+    RtlEnterCriticalSection( &locale_section );
+    cached = find_cached_synthetic_locale( synthetic->name );
+    if (!cached)
+    {
+        entry->next = synthetic_locales;
+        synthetic_locales = entry;
+    }
+    RtlLeaveCriticalSection( &locale_section );
+    if (cached)
+    {
+        RtlFreeHeap( GetProcessHeap(), 0, entry );
+        *synthetic = cached->locale;
+        return cached->data;
+    }
     return locale;
 }
 
