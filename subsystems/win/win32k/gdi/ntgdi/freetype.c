@@ -7465,8 +7465,19 @@ ftGdiGetCharWidthInfo(
         Hori = FT_Get_Sfnt_Table(Face, FT_SFNT_HHEA);
         if (Hori)
         {
-            Info->lMinA = (SHORT)((FT_MulFix(Hori->min_Left_Side_Bearing, Face->size->metrics.x_scale) + 32) >> 6);
-            Info->lMinC = (SHORT)((FT_MulFix(Hori->min_Right_Side_Bearing, Face->size->metrics.x_scale) + 32) >> 6);
+            FT_Pos MinA = FT_MulFix(Hori->min_Left_Side_Bearing, Face->size->metrics.x_scale);
+            FT_Pos MinC = FT_MulFix(Hori->min_Right_Side_Bearing, Face->size->metrics.x_scale);
+
+            if (FontGDI->RequestItalic && !FontGDI->OriginalItalic)
+            {
+                /* FIXME: the shear of the italic simulation is measured between 0.3388 and 0.3411, not known exactly */
+                const FT_Fixed Shear = 0x5700;
+
+                MinA -= FT_MulFix(FT_MulFix(labs(Hori->Descender), Face->size->metrics.y_scale), Shear);
+                MinC -= FT_MulFix(FT_MulFix(labs(Hori->Ascender), Face->size->metrics.y_scale), Shear);
+            }
+            Info->lMinA = (SHORT)((MinA + 32) >> 6);
+            Info->lMinC = (SHORT)((MinC + 32) >> 6);
         }
     }
     IntUnLockFreeType();
