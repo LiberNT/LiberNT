@@ -129,9 +129,9 @@ void U_EXPORT2 UCNV_FROM_U_CALLBACK_STOP(const void *Context, UConverterFromUnic
                                         const UChar *CodeUnits, int32_t Length, UChar32 CodePoint,
                                         UConverterCallbackReason Reason, UErrorCode *Err);
 
-static char IcuReadAliasChar(const char **Name, BOOL *PreviousDigit)
+static char IcuReadAliasChar(const char **Name, BOOL *PreviousDigit, char Terminator)
 {
-    while (**Name)
+    while (**Name && **Name != Terminator)
     {
         char Character = **Name;
 
@@ -160,8 +160,8 @@ int U_EXPORT2 ucnv_compareNames(const char *Left, const char *Right)
 
     do
     {
-        LeftChar = IcuReadAliasChar(&Left, &LeftDigit);
-        RightChar = IcuReadAliasChar(&Right, &RightDigit);
+        LeftChar = IcuReadAliasChar(&Left, &LeftDigit, 0);
+        RightChar = IcuReadAliasChar(&Right, &RightDigit, 0);
         if (LeftChar != RightChar)
             return LeftChar - RightChar;
     } while (LeftChar);
@@ -169,13 +169,13 @@ int U_EXPORT2 ucnv_compareNames(const char *Left, const char *Right)
     return 0;
 }
 
-static BOOL IcuNormalizeName(const char *Name, char *Buffer)
+static BOOL IcuNormalizeName(const char *Name, char *Buffer, char Terminator)
 {
     size_t Length = 0;
     BOOL PreviousDigit = FALSE;
     char Character;
 
-    while ((Character = IcuReadAliasChar(&Name, &PreviousDigit)) != 0)
+    while ((Character = IcuReadAliasChar(&Name, &PreviousDigit, Terminator)) != 0)
     {
         if (Length + 1 >= ICU_NAME_MAX)
             return FALSE;
@@ -189,7 +189,7 @@ static BOOL IcuNameMatches(const char *Normalized, const char *Candidate)
 {
     char Buffer[ICU_NAME_MAX];
 
-    return Candidate && IcuNormalizeName(Candidate, Buffer) && !strcmp(Normalized, Buffer);
+    return Candidate && IcuNormalizeName(Candidate, Buffer, 0) && !strcmp(Normalized, Buffer);
 }
 
 static const ICU_CODEPAGE *IcuFindByNumber(UINT CodePage)
@@ -204,14 +204,14 @@ static const ICU_CODEPAGE *IcuFindByNumber(UINT CodePage)
     return NULL;
 }
 
-static const ICU_CODEPAGE *IcuFindCodePage(const char *Name)
+static const ICU_CODEPAGE *IcuFindCodePage(const char *Name, char Terminator)
 {
     static const char *const Prefixes[] = { "cp", "windows", "ibm", "ms", "" };
     char Normalized[ICU_NAME_MAX];
     const char *Alias;
     int32_t i;
 
-    if (!IcuNormalizeName(Name, Normalized) || !Normalized[0])
+    if (!IcuNormalizeName(Name, Normalized, Terminator) || !Normalized[0])
         return NULL;
 
     for (i = 0; i < IcuAvailableCount; i++)
@@ -741,13 +741,13 @@ UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
     if (!Err || U_FAILURE(*Err))
         return NULL;
 
-    if (Name && !*Name)
+    if (Name && (!*Name || *Name == ','))
     {
         *Err = U_ILLEGAL_ARGUMENT_ERROR;
         return NULL;
     }
 
-    Info = Name ? IcuFindCodePage(Name) : IcuFindByNumber(GetACP());
+    Info = Name ? IcuFindCodePage(Name, ',') : IcuFindByNumber(GetACP());
     if (!Info)
     {
         *Err = U_FILE_ACCESS_ERROR;
@@ -818,8 +818,8 @@ const char * U_EXPORT2 ucnv_getStandardName(const char *Name, const char *Standa
         return NULL;
     }
 
-    Info = IcuFindCodePage(Name);
-    if (!Info || !IcuNormalizeName(Standard, Normalized))
+    Info = IcuFindCodePage(Name, 0);
+    if (!Info || !IcuNormalizeName(Standard, Normalized, 0))
         return NULL;
     if (!strcmp(Normalized, "mime"))
         return Info->Mime;
