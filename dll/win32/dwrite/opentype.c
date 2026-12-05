@@ -7228,6 +7228,7 @@ HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, s
     {
         tag = records[i].tag;
         entry = opentype_font_var_get_axis(*axis, &count, stat_count, tag);
+        entry->is_variation_axis = TRUE;
         entry->name_id = GET_BE_WORD(records[i].nameid);
         entry->default_value = GET_BE_FIXED(records[i].default_value);
         entry->min_value = GET_BE_FIXED(records[i].min_value);
