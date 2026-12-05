@@ -10117,7 +10117,8 @@ static HRESULT WINAPI dwritefontsetbuilder2_AddFont(IDWriteFontSetBuilder2 *ifac
     TRACE("%p, %p, %u, %#x, %p, %u, %p, %u, %p, %u.\n", iface, file, face_index, simulations, axis_values,
             num_values, axis_ranges, num_ranges, props, num_properties);
 
-    if (!file || (num_values && !axis_values) || (num_ranges && !axis_ranges) || (num_properties && !props))
+    if (!file || (simulations & ~(DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE)) ||
+            (num_values && !axis_values) || (num_ranges && !axis_ranges) || (num_properties && !props))
         return E_INVALIDARG;
     if (FAILED(hr = IDWriteFontFile_Analyze(file, &supported, &file_type, &desc.face_type, &face_count)))
         return hr;
@@ -10126,7 +10127,6 @@ static HRESULT WINAPI dwritefontsetbuilder2_AddFont(IDWriteFontSetBuilder2 *ifac
 
     desc.file = file;
     desc.face_index = face_index;
-    desc.simulations = simulations;
     desc.axis_value_count = num_values;
     desc.axis_ranges = axis_ranges;
     desc.axis_range_count = num_ranges;
