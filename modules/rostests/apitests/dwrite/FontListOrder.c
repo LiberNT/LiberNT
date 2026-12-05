@@ -8,7 +8,9 @@
 static void check_ranked_font(IDWriteFontFamily *family, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style)
 {
     IDWriteFont *first = NULL, *ranked = NULL;
+    IDWriteFont3 *ranked1 = NULL;
     IDWriteFontList *list = NULL;
+    IDWriteFontList1 *list1 = NULL;
     UINT32 count;
     HRESULT hr;
 
@@ -42,6 +44,27 @@ static void check_ranked_font(IDWriteFontFamily *family, DWRITE_FONT_WEIGHT weig
             IDWriteFont_Release(ranked);
         }
 
+        hr = IDWriteFontList_QueryInterface(list, &IID_IDWriteFontList1, (void **)&list1);
+        if (hr == E_NOINTERFACE)
+            skip("IDWriteFontList1 is unavailable.\n");
+        else
+            ok(hr == S_OK && list1, "QueryInterface returned %#lx, list %p.\n", hr, list1);
+        if (list1)
+        {
+            hr = IDWriteFontList1_GetFont(list1, 0, &ranked1);
+            ok(hr == S_OK && ranked1, "IDWriteFontList1_GetFont returned %#lx, font %p.\n", hr, ranked1);
+            if (ranked1)
+            {
+                ok(IDWriteFont3_GetWeight(ranked1) == IDWriteFont_GetWeight(first),
+                   "Ranked weight %u differs from first match %u for request %u.\n",
+                   IDWriteFont3_GetWeight(ranked1), IDWriteFont_GetWeight(first), weight);
+                ok(IDWriteFont3_GetStyle(ranked1) == IDWriteFont_GetStyle(first),
+                   "Ranked style %u differs from first match %u for request %u.\n",
+                   IDWriteFont3_GetStyle(ranked1), IDWriteFont_GetStyle(first), style);
+                IDWriteFont3_Release(ranked1);
+            }
+            IDWriteFontList1_Release(list1);
+        }
     }
     IDWriteFontList_Release(list);
     IDWriteFont_Release(first);
