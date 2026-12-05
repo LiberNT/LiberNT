@@ -8557,6 +8557,59 @@ static HRESULT fontset_find_entry(const struct dwrite_fontset *set, const struct
     return S_OK;
 }
 
+static HRESULT fontset_find_reference(const struct dwrite_fontset *set, const struct dwrite_fontfacereference *ref,
+        UINT32 *index, BOOL *exists)
+{
+    const DWRITE_FONT_AXIS_VALUE *values = ref->axis_values;
+    struct dwrite_var_axis *file_axes = NULL;
+    unsigned int file_axis_count = 0, i, j;
+    BOOL read_file_axes = FALSE;
+
+    *index = ~0u;
+    *exists = FALSE;
+    for (i = 0; i < set->count; ++i)
+    {
+        const struct dwrite_fontset_entry *entry = set->entries[i];
+
+        if (entry->simulations != ref->simulations || entry->face_index != ref->index ||
+                !fontset_is_same_fontfile(entry->file, ref->file))
+            continue;
+
+        if (entry->axes)
+        {
+            if (entry->axis_value_count != ref->axis_values_count ||
+                    (ref->axis_values_count && memcmp(entry->axis_values, values,
+                    ref->axis_values_count * sizeof(*values))))
+                continue;
+        }
+        else
+        {
+            if (!read_file_axes)
+            {
+                read_file_axes = TRUE;
+                if (FAILED(fontset_get_file_axes(entry, &file_axes, &file_axis_count)))
+                    file_axis_count = 0;
+            }
+            if (!file_axes || file_axis_count != ref->axis_values_count)
+                continue;
+            for (j = 0; j < file_axis_count; ++j)
+            {
+                if (file_axes[j].tag != values[j].axisTag ||
+                        fontset_entry_axis_value(entry, &file_axes[j]) != values[j].value)
+                    break;
+            }
+            if (j != file_axis_count)
+                continue;
+        }
+
+        *index = i;
+        *exists = TRUE;
+        break;
+    }
+    free(file_axes);
+    return S_OK;
+}
+
 static HRESULT WINAPI dwritefontset_FindFontFaceReference(IDWriteFontSet4 *iface,
         IDWriteFontFaceReference *reference, UINT32 *index, BOOL *exists)
 {
@@ -8569,6 +8622,8 @@ static HRESULT WINAPI dwritefontset_FindFontFaceReference(IDWriteFontSet4 *iface
 
     if (ref)
     {
+        if (!ref->fontset_entry)
+            return fontset_find_reference(set, ref, index, exists);
         entry = ref->fontset_entry;
         simulations = ref->simulations;
     }
