@@ -4864,7 +4864,11 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
     return hr;
 }
 
-static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collection, const struct fontface_desc *desc)
+static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collection, const struct fontface_desc *desc
+#ifdef __REACTOS__
+        , IDWriteLocalizedStrings *family_names
+#endif
+        )
 {
     struct dwrite_font_data *font_data;
     WCHAR familyW[255];
@@ -4873,6 +4877,17 @@ static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collectio
 
     if (FAILED(hr = init_font_data(desc, collection->family_model, &font_data)))
         return hr;
+
+#ifdef __REACTOS__
+    /* A family name given to a font set entry wins over the one in the file */
+    if (family_names)
+    {
+        IDWriteLocalizedStrings_AddRef(family_names);
+        if (font_data->family_names)
+            IDWriteLocalizedStrings_Release(font_data->family_names);
+        font_data->family_names = family_names;
+    }
+#endif
 
     fontstrings_get_en_string(font_data->family_names, familyW, ARRAY_SIZE(familyW));
 
@@ -4955,7 +4970,16 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
         desc.simulations = entry->simulations;
         desc.font_data = NULL;
 
+#ifdef __REACTOS__
+        hr = collection_add_font_entry(collection, &desc,
+                (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE &&
+                 entry->props[DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME] &&
+                 entry->props[DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME] != (void *)0x1) ?
+                entry->props[DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME] : NULL);
+        if (FAILED(hr))
+#else
         if (FAILED(hr = collection_add_font_entry(collection, &desc)))
+#endif
             WARN("Failed to add font collection element, hr %#lx.\n", hr);
 
         IDWriteFontFileStream_Release(stream);
@@ -8389,9 +8413,48 @@ static HRESULT fontset_builder_add_file(struct dwrite_fontset_builder *builder, 
 static HRESULT WINAPI dwritefontsetbuilder_AddFontFaceReference_(IDWriteFontSetBuilder2 *iface,
         IDWriteFontFaceReference *ref, DWRITE_FONT_PROPERTY const *props, UINT32 prop_count)
 {
+#ifdef __REACTOS__
+    struct dwrite_fontset_builder *builder = impl_from_IDWriteFontSetBuilder2(iface);
+    struct dwrite_fontset_entry *entry;
+    UINT32 i;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p, %u.\n", iface, ref, props, prop_count);
+
+    if (prop_count && !props)
+        return E_INVALIDARG;
+    for (i = 0; i < prop_count; ++i)
+    {
+        if (props[i].propertyId == DWRITE_FONT_PROPERTY_ID_NONE ||
+            props[i].propertyId > DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME || !props[i].propertyValue)
+            return E_INVALIDARG;
+    }
+
+    if (FAILED(hr = IDWriteFontSetBuilder2_AddFontFaceReference(iface, ref)))
+        return hr;
+
+    /* Explicit properties take the place of the ones the file would give */
+    entry = builder->entries[builder->count - 1];
+    for (i = 0; i < prop_count; ++i)
+    {
+        IDWriteLocalizedStrings *value = entry->props[props[i].propertyId];
+
+        if (!value || value == MISSING_SET_PROP)
+        {
+            if (FAILED(hr = create_localizedstrings(&value)))
+                return hr;
+            entry->props[props[i].propertyId] = value;
+        }
+        if (FAILED(hr = add_localizedstring(value, props[i].localeName ? props[i].localeName : L"",
+                props[i].propertyValue)))
+            return hr;
+    }
+    return S_OK;
+#else
     FIXME("%p, %p, %p, %u.\n", iface, ref, props, prop_count);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI dwritefontsetbuilder_AddFontFaceReference(IDWriteFontSetBuilder2 *iface,
