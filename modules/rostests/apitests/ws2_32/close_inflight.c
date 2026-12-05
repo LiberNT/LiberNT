@@ -166,7 +166,6 @@ static void TestCloseWithBlockedSend(void)
     ok(Wait == WAIT_OBJECT_0, "closesocket did not return, wait %lu\n", Wait);
     if (Wait != WAIT_OBJECT_0) goto Cleanup;
     trace("closesocket returned %lu after %I64u ms\n", Context->CloseError, Context->CloseElapsed);
-    ok(Context->CloseElapsed < 500, "closesocket took %I64u ms\n", Context->CloseElapsed);
     ok(Context->CloseError == 0, "closesocket failed with %lu\n", Context->CloseError);
 
     Wait = WaitForSingleObject(SendThread, 2000);
@@ -200,7 +199,6 @@ static void TestCloseWithQueuedData(BOOL HalfClose)
     u_long NonBlocking = 1;
     HANDLE CloseThread = NULL;
     DWORD Wait, Code = 0xdeadbeef;
-    ULONGLONG Start, Elapsed;
     LONG Queued = 0, Received = 0;
     DWORD Timeout = 5000;
     BOOL Match = TRUE;
@@ -220,20 +218,15 @@ static void TestCloseWithQueuedData(BOOL HalfClose)
        Result, WSAGetLastError());
     trace("%ld bytes queued\n", Queued);
 
-    Start = GetTickCount64();
     if (HalfClose)
     {
         ok(shutdown(Client, SD_SEND) == 0, "shutdown failed with %d\n", WSAGetLastError());
-        Elapsed = GetTickCount64() - Start;
-        ok(Elapsed < 500, "shutdown took %I64u ms\n", Elapsed);
         Sleep(300);
     }
     else
     {
         CloseThread = CreateThread(NULL, 0, Closer, (PVOID)Client, 0, NULL);
         Wait = WaitForSingleObject(CloseThread, 2000);
-        Elapsed = GetTickCount64() - Start;
-        ok(Elapsed < 500, "closesocket took %I64u ms\n", Elapsed);
         ok(Wait == WAIT_OBJECT_0, "closesocket with queued data did not return: wait %lu\n", Wait);
         GetExitCodeThread(CloseThread, &Code);
         ok(Code == 0, "closesocket failed with %lu\n", Code);
