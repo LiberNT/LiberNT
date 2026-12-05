@@ -3,3 +3,4 @@ add_executable(dwrite_apitest BidiLevels.c FontFallbackLocale.c FontFallbackSour
 set_module_type(dwrite_apitest win32cui)
 add_importlibs(dwrite_apitest dwrite user32 msvcrt kernel32)
 add_rostests_file(TARGET dwrite_apitest)
+target_sources(dwrite_apitest PRIVATE FontAxisMetadata.c)
