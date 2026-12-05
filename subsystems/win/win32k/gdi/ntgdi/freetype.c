@@ -3463,6 +3463,105 @@ static BOOL face_has_symbol_charmap(FT_Face ft_face)
 }
 
 #ifdef __REACTOS__
+static USHORT
+IntCmapWord(_In_reads_bytes_(Size) const UCHAR *Cmap, _In_ ULONG Size, _In_ ULONG Offset)
+{
+    ASSERT(Offset + 2 <= Size);
+    return (USHORT)((Cmap[Offset] << 8) | Cmap[Offset + 1]);
+}
+
+/* The range of a format 0 or 4 Microsoft subtable spans its segments, codes mapped to glyph 0 included */
+static BOOL
+IntGetCmapSubtableRange(
+    _In_reads_bytes_(Size) const UCHAR *Cmap,
+    _In_ ULONG Size,
+    _Out_ PULONG pFirst,
+    _Out_ PULONG pLast)
+{
+    ULONG NumTables, i, Offset = 0, Format, SegCountX2, First = MAXULONG, Last = 0;
+
+    if (Size < 4)
+        return FALSE;
+    NumTables = IntCmapWord(Cmap, Size, 2);
+    if (4 + NumTables * 8 > Size)
+        return FALSE;
+    for (i = 0; i < NumTables; i++)
+    {
+        ULONG Record = 4 + i * 8;
+        USHORT PlatformId = IntCmapWord(Cmap, Size, Record);
+        USHORT EncodingId = IntCmapWord(Cmap, Size, Record + 2);
+        ULONG SubOffset = ((ULONG)IntCmapWord(Cmap, Size, Record + 4) << 16) | IntCmapWord(Cmap, Size, Record + 6);
+
+        if (PlatformId == 3 && EncodingId == 1)
+        {
+            Offset = SubOffset;
+            break;
+        }
+        if (PlatformId == 3 && EncodingId == 0 && !Offset)
+            Offset = SubOffset;
+    }
+    if (!Offset || Offset > Size - 2)
+        return FALSE;
+
+    Format = IntCmapWord(Cmap, Size, Offset);
+    if (Format == 0)
+    {
+        if (Offset + 6 + 256 > Size)
+            return FALSE;
+        for (i = 0; i < 256; i++)
+        {
+            if (!Cmap[Offset + 6 + i])
+                continue;
+            if (First == MAXULONG)
+                First = i;
+            Last = i;
+        }
+    }
+    else if (Format == 4)
+    {
+        if (Offset + 14 > Size)
+            return FALSE;
+        SegCountX2 = IntCmapWord(Cmap, Size, Offset + 6) & ~1u;
+        if (Offset + 16 + 2 * SegCountX2 > Size)
+            return FALSE;
+        for (i = 0; i < SegCountX2; i += 2)
+        {
+            ULONG Start = IntCmapWord(Cmap, Size, Offset + 16 + SegCountX2 + i);
+            ULONG End = IntCmapWord(Cmap, Size, Offset + 14 + i);
+
+            if (Start > 0xFFFE)
+                break;
+            if (First == MAXULONG)
+                First = Start;
+            Last = min(End, 0xFFFE);
+        }
+    }
+    if (First == MAXULONG)
+        return FALSE;
+
+    *pFirst = First;
+    *pLast = Last;
+    return TRUE;
+}
+
+static BOOL
+IntGetCmapTableRange(_In_ FT_Face Face, _Out_ PULONG pFirst, _Out_ PULONG pLast)
+{
+    FT_ULong Size = 0;
+    PUCHAR Cmap;
+    BOOL bRet;
+
+    if (FT_Load_Sfnt_Table(Face, TTAG_cmap, 0, NULL, &Size) || Size < 4 || Size > MAXLONG)
+        return FALSE;
+    Cmap = ExAllocatePoolWithTag(PagedPool, Size, TAG_FONT);
+    if (!Cmap)
+        return FALSE;
+    bRet = !FT_Load_Sfnt_Table(Face, TTAG_cmap, 0, Cmap, &Size) &&
+           IntGetCmapSubtableRange(Cmap, (ULONG)Size, pFirst, pLast);
+    ExFreePoolWithTag(Cmap, TAG_FONT);
+    return bRet;
+}
+
 /* Get the first and last character of the face's cmap within the BMP,
    which is what Windows reports in the TEXTMETRICW char range, rather
    than the (often inaccurate) OS/2 table fields. Cached per face. */
@@ -3472,11 +3571,22 @@ IntGetCmapRange(PSHARED_FACE SharedFace)
     FT_Face Face = SharedFace->Face;
     FT_ULong CharCode, NextCode;
     FT_UInt GlyphIndex;
+    ULONG First, Last;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
     if (SharedFace->CmapCached)
         return;
+
+    if (IntGetCmapTableRange(Face, &First, &Last))
+    {
+        ASSERT(First <= Last);
+        ASSERT(Last <= 0xFFFE);
+        SharedFace->CmapFirst = First;
+        SharedFace->CmapLast = Last;
+        SharedFace->CmapCached = TRUE;
+        return;
+    }
 
     CharCode = FT_Get_First_Char(Face, &GlyphIndex);
     SharedFace->CmapFirst = (ULONG)min(CharCode, 0xFFFF);
