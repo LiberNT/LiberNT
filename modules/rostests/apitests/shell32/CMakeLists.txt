@@ -60,6 +60,7 @@ list(APPEND SOURCE
     SearchFolder.cpp
     SHAppBarMessage.cpp
     SHChangeNotify.cpp
+    SHChangeNotifyLocalized.cpp
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp
