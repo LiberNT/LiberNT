@@ -2445,7 +2445,12 @@ static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cl
         hr = IDWriteInlineObject_GetMetrics(layout->format.trimmingsign, &sign_metrics);
         if (SUCCEEDED(hr))
         {
+#ifdef __REACTOS__
+            /* The first cluster of a line stays even when it and the sign do not fit */
+            while (cluster_count > 1)
+#else
             while (cluster_count)
+#endif
             {
                 if (trimmed_width + sign_metrics.width <= layout->metrics.layoutWidth)
                     break;
@@ -2457,7 +2462,11 @@ static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cl
                 }
                 else /* DWRITE_TRIMMING_GRANULARITY_WORD */
                 {
+#ifdef __REACTOS__
+                    while (cluster_count > 1)
+#else
                     while (cluster_count)
+#endif
                     {
                         --cluster_count;
                         trimmed_width -= layout->clustermetrics[first_cluster + cluster_count].width;
@@ -4587,10 +4596,12 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
 #ifdef __REACTOS__
         /* An inline object run's origin is already the top of the object; a trimming sign sits on the line */
         metrics->top = run->trimming ? run->origin.y - run->line->baseline : run->origin.y;
+        /* A trimming sign stands for trimmed text, so it is as tall as its line */
+        metrics->height = run->trimming ? run->line->height : 0.0f;
 #else
         metrics->top = run->origin.y - run->line->baseline;
-#endif
         metrics->height = 0.0f;
+#endif
         metrics->width = run->width;
         metrics->bidiLevel = run->bidi_level;
         metrics->isText = run->trimming;
