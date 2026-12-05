@@ -3505,14 +3505,24 @@ static void test_WSAStringToAddressA(void)
 
     len = sizeof(sockaddr6);
 
+#ifdef __REACTOS__
+    /* A failing parse still writes up to len bytes, so the buffer has to hold them */
+    ret = WSAStringToAddressA( address7 + 1, AF_INET6, NULL, (SOCKADDR*)&sockaddr6, &len );
+#else
     ret = WSAStringToAddressA( address7 + 1, AF_INET6, NULL, (SOCKADDR*)&sockaddr, &len );
+#endif
     GLE = WSAGetLastError();
     ok( (ret == SOCKET_ERROR && GLE == WSAEINVAL),
         "WSAStringToAddressW() should have failed with %d\n", GLE );
 
     len = sizeof(sockaddr6);
 
+#ifdef __REACTOS__
+    /* A failing parse still writes up to len bytes, so the buffer has to hold them */
+    ret = WSAStringToAddressA( address8 + 1, AF_INET6, NULL, (SOCKADDR*)&sockaddr6, &len );
+#else
     ret = WSAStringToAddressA( address8 + 1, AF_INET6, NULL, (SOCKADDR*)&sockaddr, &len );
+#endif
     GLE = WSAGetLastError();
     ok( (ret == SOCKET_ERROR && GLE == WSAEINVAL),
         "WSAStringToAddressW() should have failed with %d\n", GLE );
@@ -3643,14 +3653,24 @@ static void test_WSAStringToAddressW(void)
 
     len = sizeof(sockaddr6);
 
+#ifdef __REACTOS__
+    /* A failing parse still writes up to len bytes, so the buffer has to hold them */
+    ret = WSAStringToAddressW( address7 + 1, AF_INET6, NULL, (SOCKADDR*)&sockaddr6, &len );
+#else
     ret = WSAStringToAddressW( address7 + 1, AF_INET6, NULL, (SOCKADDR*)&sockaddr, &len );
+#endif
     GLE = WSAGetLastError();
     ok( (ret == SOCKET_ERROR && GLE == WSAEINVAL),
         "WSAStringToAddressW() should have failed with %d\n", GLE );
 
     len = sizeof(sockaddr6);
 
+#ifdef __REACTOS__
+    /* A failing parse still writes up to len bytes, so the buffer has to hold them */
+    ret = WSAStringToAddressW( address8 + 1, AF_INET6, NULL, (SOCKADDR*)&sockaddr6, &len );
+#else
     ret = WSAStringToAddressW( address8 + 1, AF_INET6, NULL, (SOCKADDR*)&sockaddr, &len );
+#endif
     GLE = WSAGetLastError();
     ok( (ret == SOCKET_ERROR && GLE == WSAEINVAL),
         "WSAStringToAddressW() should have failed with %d\n", GLE );
