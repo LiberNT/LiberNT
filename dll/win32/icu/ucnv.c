@@ -254,8 +254,10 @@ static const ICU_CODEPAGE *IcuFindCodePage(const char *Name, char Terminator, UE
         return NULL;
 
     Info = IcuFindNormalizedCodePage(Normalized);
-    if (Info && Info->CodePage >= 1250 && Info->CodePage <= 1258 &&
-        IcuNameMatches(Normalized, Info->Name))
+    if (Info && ((Info->CodePage >= 1250 && Info->CodePage <= 1258 &&
+                 IcuNameMatches(Normalized, Info->Name)) ||
+                 (Info->CodePage == 932 &&
+                  (IcuNameMatches(Normalized, Info->Name) || !strcmp(Normalized, "cp932")))))
         *Err = U_AMBIGUOUS_ALIAS_WARNING;
     return Info;
 }
