@@ -733,6 +733,67 @@ START_TEST(LanguageGroupStatus)
     ok_eq_int(LanguageGroupCalls, 1);
 }
 
+typedef struct
+{
+    LGRPID Group;
+    UINT Calls;
+    UINT Matches;
+    LCID Last;
+} GROUP_LOCALE_CONTEXT;
+
+static BOOL CALLBACK StopGroupLocaleA(LGRPID Group, LCID Locale, LPSTR Number, LONG_PTR Param)
+{
+    GROUP_LOCALE_CONTEXT *Context = (GROUP_LOCALE_CONTEXT *)Param;
+
+    ++Context->Calls;
+    if (Group == Context->Group && lstrlenA(Number) == 8) ++Context->Matches;
+    Context->Last = Locale;
+    return FALSE;
+}
+
+static BOOL CALLBACK StopGroupLocaleW(LGRPID Group, LCID Locale, LPWSTR Number, LONG_PTR Param)
+{
+    GROUP_LOCALE_CONTEXT *Context = (GROUP_LOCALE_CONTEXT *)Param;
+
+    ++Context->Calls;
+    if (Group == Context->Group && lstrlenW(Number) == 8) ++Context->Matches;
+    Context->Last = Locale;
+    return FALSE;
+}
+
+START_TEST(LanguageGroupLocaleCallbackStop)
+{
+    const LCID HungarianTechnical = MAKELCID(MAKELANGID(LANG_HUNGARIAN, SUBLANG_DEFAULT), 1);
+    GROUP_LOCALE_CONTEXT Context;
+    BOOL Result;
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_CENTRAL_EUROPE};
+    Result = EnumLanguageGroupLocalesA(StopGroupLocaleA, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 2);
+    ok_eq_int(Context.Matches, 2);
+    ok_eq_hex(Context.Last, HungarianTechnical);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_CENTRAL_EUROPE};
+    Result = EnumLanguageGroupLocalesW(StopGroupLocaleW, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 2);
+    ok_eq_int(Context.Matches, 2);
+    ok_eq_hex(Context.Last, HungarianTechnical);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_CYRILLIC};
+    Result = EnumLanguageGroupLocalesA(StopGroupLocaleA, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 1);
+    ok_eq_int(Context.Matches, 1);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_CYRILLIC};
+    Result = EnumLanguageGroupLocalesW(StopGroupLocaleW, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 1);
+    ok_eq_int(Context.Matches, 1);
+}
+
 static void Test_SetLocaleInfoVisible(void)
 {
     WCHAR saved[16], value[16];
