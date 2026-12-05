@@ -245,3 +245,42 @@ START_TEST(converter)
 
     FreeLibrary(Icu);
 }
+
+typedef const char *(__cdecl *PFN_U_ERROR_NAME)(int32_t);
+
+static void CheckStatusName(PFN_U_ERROR_NAME ErrorName, int32_t Status, const char *Expected)
+{
+    const char *Result = ErrorName ? ErrorName(Status) : NULL;
+    ok(Result && !strcmp(Result, Expected), "Status %d named %s, expected %s\n",
+       Status, Result ? Result : "(null)", Expected);
+}
+
+static void TestWarningNames(PFN_U_ERROR_NAME ErrorName)
+{
+    static const char *const Names[] =
+    {
+        "U_USING_FALLBACK_WARNING", "U_USING_DEFAULT_WARNING", "U_SAFECLONE_ALLOCATED_WARNING",
+        "U_STATE_OLD_WARNING", "U_STRING_NOT_TERMINATED_WARNING", "U_SORT_KEY_TOO_SHORT_WARNING",
+        "U_AMBIGUOUS_ALIAS_WARNING", "U_DIFFERENT_UCA_VERSION", "U_PLUGIN_CHANGED_LEVEL_WARNING"
+    };
+
+    CheckStatusName(ErrorName, -129, "[BOGUS UErrorCode]");
+    for (int32_t Index = 0; Index < (int32_t)ARRAYSIZE(Names); ++Index)
+        CheckStatusName(ErrorName, -128 + Index, Names[Index]);
+    CheckStatusName(ErrorName, -119, "[BOGUS UErrorCode]");
+}
+
+START_TEST(converter_metadata)
+{
+    HMODULE Icu = LoadLibraryA("icu.dll");
+    HMODULE Forward = LoadLibraryA("icuuc.dll");
+    PFN_U_ERROR_NAME ErrorName = Icu ? (PFN_U_ERROR_NAME)GetProcAddress(Icu, "u_errorName") : NULL;
+    FARPROC ForwardName = Forward ? GetProcAddress(Forward, "u_errorName") : NULL;
+
+    ok(Icu != NULL, "LoadLibrary(icu.dll) failed\n");
+    ok(Forward != NULL, "LoadLibrary(icuuc.dll) failed\n");
+    ok(ErrorName != NULL && (FARPROC)ErrorName == ForwardName, "Expected the u_errorName forwarder\n");
+    TestWarningNames(ErrorName);
+    if (Forward) FreeLibrary(Forward);
+    if (Icu) FreeLibrary(Icu);
+}
