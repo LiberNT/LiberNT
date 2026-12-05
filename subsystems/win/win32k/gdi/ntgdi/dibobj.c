@@ -546,6 +546,51 @@ done:
     return Mask;
 }
 
+/* An oversized stretch extent fails only when its span, added with 32-bit wraparound, reaches the clip bounds */
+static
+BOOL
+IntStretchSpanReaches(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _In_ LONG lOrigin,
+    _In_ LONG lClipStart,
+    _In_ LONG lClipEnd)
+{
+    LONG lFirst = (LONG)((ULONG)lStart + (ULONG)lOrigin);
+    LONG lLast = (LONG)((ULONG)lFirst + (ULONG)lExtent);
+    LONG lTemp;
+
+    if (lLast < lFirst)
+    {
+        lTemp = (LONG)((ULONG)lFirst + 1);
+        lFirst = (LONG)((ULONG)lLast + 1);
+        lLast = lTemp;
+    }
+    return (lFirst < lLast) && (lFirst < lClipEnd) && (lLast > lClipStart);
+}
+
+/* A source span is used when its wrapped width stays below the stretch limit and it overlaps the source */
+static
+BOOL
+IntStretchSourceSpanValid(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _In_ LONG lSize)
+{
+    LONG lFirst = lStart;
+    LONG lLast = (LONG)((ULONG)lStart + (ULONG)lExtent);
+    LONG lTemp;
+
+    if (lLast < lFirst)
+    {
+        lTemp = (LONG)((ULONG)lFirst + 1);
+        lFirst = (LONG)((ULONG)lLast + 1);
+        lLast = lTemp;
+    }
+    return ((LONG)((ULONG)lLast - (ULONG)lFirst) <= MAX_STRETCH_EXTENT) &&
+           (lFirst < lLast) && (lFirst < lSize) && (lLast > 0);
+}
+
 /* RLE8 bits copied unstretched into a 1 bpp destination keep the low bit of each index; only index 0 is translated */
 static
 HBITMAP
@@ -1706,6 +1751,8 @@ NtGdiStretchDIBitsInternal(
     EXLATEOBJ exloMono;
     BOOL bRleMask = FALSE;
     BOOL bRle8Unstretched = FALSE;
+    BOOL bHugeDst;
+    BOOL bNoDraw;
     POINTL ptlMask;
     PPALETTE ppalDIB = 0;
     EXLATEOBJ exlo;
@@ -1778,25 +1825,27 @@ NtGdiStretchDIBitsInternal(
         return 0;
     }
 
-    if (pbmiSafe->bmiHeader.biHeight == LONG_MIN ||
-        xSrc < MIN_COORD || xSrc > MAX_COORD || ySrc < MIN_COORD || ySrc > MAX_COORD ||
-        cxSrc < -MAX_STRETCH_EXTENT || cxSrc > MAX_STRETCH_EXTENT ||
-        cySrc < -MAX_STRETCH_EXTENT || cySrc > MAX_STRETCH_EXTENT ||
-        cxDst < -MAX_STRETCH_EXTENT || cxDst > MAX_STRETCH_EXTENT ||
-        cyDst < -MAX_STRETCH_EXTENT || cyDst > MAX_STRETCH_EXTENT)
+    if (pbmiSafe->bmiHeader.biHeight == LONG_MIN)
     {
         ExFreePoolWithTag(pbmiSafe, 'imBG');
         return 0;
     }
 
-    if (((cxSrc < 0) && (((xSrc + cxSrc) < 0) ||
-                         (xSrc > pbmiSafe->bmiHeader.biWidth))) ||
-        ((cySrc < 0) && (((ySrc + cySrc) < 0) ||
-                         (ySrc > abs(pbmiSafe->bmiHeader.biHeight)))))
+    /* The vertical source span is counted from the last scan line, whatever the DIB orientation */
+    if (!IntStretchSourceSpanValid(xSrc, cxSrc, pbmiSafe->bmiHeader.biWidth) ||
+        !IntStretchSourceSpanValid((LONG)((ULONG)abs(pbmiSafe->bmiHeader.biHeight) - (ULONG)ySrc - (ULONG)cySrc),
+                                   cySrc, abs(pbmiSafe->bmiHeader.biHeight)))
     {
         ExFreePoolWithTag(pbmiSafe, 'imBG');
         return 0;
     }
+
+    /* Accepted spans the blit cannot address draw nothing */
+    bNoDraw = xSrc < MIN_COORD || xSrc > MAX_COORD || ySrc < MIN_COORD || ySrc > MAX_COORD ||
+              cxSrc < -MAX_STRETCH_EXTENT || cxSrc > MAX_STRETCH_EXTENT ||
+              cySrc < -MAX_STRETCH_EXTENT || cySrc > MAX_STRETCH_EXTENT ||
+              ((cxSrc < 0) && (((xSrc + cxSrc) < 0) || (xSrc > pbmiSafe->bmiHeader.biWidth))) ||
+              ((cySrc < 0) && (((ySrc + cySrc) < 0) || (ySrc > abs(pbmiSafe->bmiHeader.biHeight))));
 
     if (!(pdc = DC_LockDc(hdc)))
     {
@@ -1826,7 +1875,31 @@ NtGdiStretchDIBitsInternal(
         ExFreePoolWithTag(pbmiSafe, 'imBG');
         return LinesCopied;
     }
+
+    bHugeDst = cxDst < -MAX_STRETCH_EXTENT || cxDst > MAX_STRETCH_EXTENT ||
+               cyDst < -MAX_STRETCH_EXTENT || cyDst > MAX_STRETCH_EXTENT;
+    if (bHugeDst)
+    {
+        /* FIXME: the span rule is measured with the identity mapping only */
+        if (pdc->fs & DC_DIRTY_RAO)
+            CLIPPING_UpdateGCRegion(pdc);
+        if (IntStretchSpanReaches(xDst, cxDst, pdc->ptlDCOrig.x,
+                                  pdc->co.rclBounds.left, pdc->co.rclBounds.right) &&
+            IntStretchSpanReaches(yDst, cyDst, pdc->ptlDCOrig.y,
+                                  pdc->co.rclBounds.top, pdc->co.rclBounds.bottom))
+        {
+            LinesCopied = 0;
+        }
+        DC_UnlockDc(pdc);
+        ExFreePoolWithTag(pbmiSafe, 'imBG');
+        return LinesCopied;
+    }
     DC_UnlockDc(pdc);
+    if (bNoDraw)
+    {
+        ExFreePoolWithTag(pbmiSafe, 'imBG');
+        return LinesCopied;
+    }
 
     if (pjInit && (cjMaxBits > 0))
     {
