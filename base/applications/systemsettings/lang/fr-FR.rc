@@ -399,6 +399,8 @@ BEGIN
     IDS_COMBINE_BUTTONS_DESC "Regrouper les fenêtres d'une même application sous un seul bouton"
     IDS_SHOW_DESKTOP_CORNER "Bouton Afficher le bureau"
     IDS_SHOW_DESKTOP_CORNER_DESC "Sélectionner l'extrémité de la barre des tâches pour afficher le bureau"
+    IDS_START_CENTER "Centrer le menu Démarrer"
+    IDS_START_CENTER_DESC "Ouvrir le menu Démarrer au milieu de l'écran plutôt qu'au bord gauche"
     IDS_SYSTEM_TRAY "Zone de notification"
     IDS_SHOW_SECONDS "Afficher les secondes dans l'horloge"
     IDS_HIDE_INACTIVE_ICONS "Masquer les icônes inactives"

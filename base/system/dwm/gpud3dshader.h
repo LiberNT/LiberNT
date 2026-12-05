@@ -2,6 +2,8 @@
  * SPDX-FileCopyrightText: 2026 Ahmed ARIF <arif193@gmail.com>
  */
 
+#include "material.h"
+
 /* Coordinates and shared textures use top-down D3D window space. */
 static const char DwmD3dShaderSource[] =
     "cbuffer State : register(b0) {\n"
@@ -57,7 +59,8 @@ static const char DwmD3dShaderSource[] =
     "  float3 base = backdrop.Sample(linearClamp,extentUV((screen-captureRect.xy)/captureRect.zw)).rgb;\n"
     "  float luma=dot(base,float3(77,151,28)/256);\n"
     "  base=saturate(luma+(base-luma)*extra.y);\n"
-    "  return saturate(c+(base-key)*(1-extra.x)*weight);\n"
+    "  base=" DWM_MATERIAL_GLASS_EXPRESSION("float3") ";\n"
+    "  return saturate(c+(base-brush.rgb)*(1-extra.x)*weight);\n"
     "}\n"
     "float4 WindowPS(Vertex v) : SV_Target {\n"
     "  float2 p = v.uv * sourceSize.xy; float coverage = 1;\n"
@@ -80,6 +83,10 @@ static const char DwmD3dShaderSource[] =
     "    }\n"
     "  }\n"
     "  float alpha = sourceSize.z*coverage;\n"
+    "  float rim = 0; float2 rimBend = 0;\n"
+    DWM_MATERIAL_RIM_SOURCE("float2", "float4", "sourceSize.xy", "sourceSize.w",
+                            "flags.x != 0 && flags.y != 0 && flags.z == 0",
+                            "float4(rectangle.x>0,rectangle.y>0,rectangle.z<targetSize.x,rectangle.w<targetSize.y)")
     "  bool outsideClient = !inRect(p, clientRect);\n"
     "  if (frameKey.w != 0) {\n"
     "    float r = sourceSize.w, width = r > 0 && frameClient.x > r ? r : frameClient.x;\n"
@@ -96,12 +103,13 @@ static const char DwmD3dShaderSource[] =
     "        content = false;\n"
     "      }\n"
     "      float3 c = content ? s.rgb : f;\n"
-    "      if (flags.x != 0) c = materialColor(c, v.position.xy);\n"
-    "      float3 o = content ? c : saturate(s.rgb + c*(1-s.a));\n"
+    "      if (flags.x != 0) c = materialColor(c, v.position.xy+rimBend);\n"
+    "      float3 o = saturate((content ? c : saturate(s.rgb + c*(1-s.a)))+rim);\n"
     "      return float4(extra.w != 0 ? o*alpha : o, alpha);\n"
     "    }\n"
     "  }\n"
-    "  if (flags.x != 0 && (flags.y != 0 || outsideClient)) s.rgb = materialColor(s.rgb, v.position.xy);\n"
+    "  if (flags.x != 0 && (flags.y != 0 || outsideClient)) s.rgb = materialColor(s.rgb, v.position.xy+rimBend);\n"
+    "  s.rgb = saturate(s.rgb+rim);\n"
     "  return float4(extra.w != 0 ? s.rgb*sourceSize.z*coverage : s.rgb, alpha*(flags.z != 0 ? s.a : 1));\n"
     "}\n"
     "float4 filterTap(float2 uv) { return source.Sample(linearClamp,clamp(uv,sampleOrigin.zw,sampleExtent.zw)); }\n"

@@ -1682,6 +1682,8 @@ public:
         LoadText(IDS_SHUTDOWN_RESTART, Restart, _countof(Restart));
         AppendMenuW(Menu, MF_STRING, WLX_SAS_ACTION_SHUTDOWN_POWER_OFF, ShutDown);
         AppendMenuW(Menu, MF_STRING, WLX_SAS_ACTION_SHUTDOWN_REBOOT, Restart);
+        ShellFrame::SetMenuGlyph(Menu, WLX_SAS_ACTION_SHUTDOWN_POWER_OFF, FALSE, L"power_20_regular");
+        ShellFrame::SetMenuGlyph(Menu, WLX_SAS_ACTION_SHUTDOWN_REBOOT, FALSE, L"arrow_counterclockwise_16_regular");
         SetForegroundWindow(Window);
         Command = TrackPopupMenuEx(Menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_BOTTOMALIGN, Power.right,
                                    Power.top - S(8), Window, NULL);

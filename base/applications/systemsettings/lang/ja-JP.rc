@@ -399,6 +399,8 @@ BEGIN
     IDS_COMBINE_BUTTONS_DESC "同じアプリのウィンドウを 1 つのボタンにまとめます"
     IDS_SHOW_DESKTOP_CORNER "デスクトップの表示ボタン"
     IDS_SHOW_DESKTOP_CORNER_DESC "タスク バーの端の隅を選択してデスクトップを表示します"
+    IDS_START_CENTER "スタート メニューを中央に表示"
+    IDS_START_CENTER_DESC "スタート メニューを画面の左端ではなく中央に開きます"
     IDS_SYSTEM_TRAY "システム トレイ"
     IDS_SHOW_SECONDS "時計に秒を表示する"
     IDS_HIDE_INACTIVE_ICONS "非アクティブなアイコンを隠す"

@@ -739,10 +739,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Komente"
     IDS_SHV_COLUMN_LOCATION "Vendnodhje"
     IDS_SHV_COLUMN_MODEL "Modeli"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Pajisjet dhe disqet (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Vendndodhjet e sistemit (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Pajisjet dhe disqet"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Vendndodhjet e sistemit"
     IDS_COMPUTER_FREE_SPACE "%s të lira nga %s"
-    IDS_COMPUTER_FOLDERS "Dosjet (%u)"
+    IDS_COMPUTER_FOLDERS "Dosjet"
 
     /* special folders */
     IDS_DESKTOP "Desktop"

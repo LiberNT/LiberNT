@@ -14,6 +14,15 @@ IDI_SPIDER ICON "spider.ico"
 
 #include <libernt/manifest_exe.rc>
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_GAME_NEW, "play_16_regular\0",
+    IDM_GAME_DECK, "image_16_regular\0",
+    IDM_GAME_EXIT, "arrow_exit_20_regular\0",
+    IDM_HELP_CONTENTS, "question_circle_16_regular\0",
+    IDM_HELP_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

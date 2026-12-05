@@ -21,6 +21,15 @@ IDB_ROOT_IMAGE  BITMAP  "resources/root.bmp"
 IDB_TOOLBAR     BITMAP  "resources/toolbar.bmp"
 
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_EXIT, "arrow_exit_20_regular\0",
+    IDM_SCAN_HARDWARE, "arrow_sync_20_regular\0",
+    IDM_ADD_HARDWARE, "add_16_regular\0",
+    IDM_SHOWHIDDEN, "eye_16_regular\0",
+    IDM_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

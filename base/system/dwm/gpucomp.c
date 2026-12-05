@@ -996,7 +996,7 @@ typedef struct _DWM_GPU_MATERIAL_PROGRAM
     GLint Opacity, Alpha, Radius, Saturation;
     GLint Size, ClientMin, ClientMax;
     GLint CaptureOrigin, CaptureSize, Brush, Colorization, Key;
-    GLint Buttons, FrameKey, FrameClient, FrameButtons;
+    GLint Buttons, FrameKey, FrameClient, FrameButtons, Edges;
 } DWM_GPU_MATERIAL_PROGRAM;
 static DWM_GPU_MATERIAL_PROGRAM g_materialPrograms[2];
 
@@ -2581,6 +2581,7 @@ DwmGpuComposeBuildMaterial(DWM_GPU_MATERIAL_PROGRAM *Shader, BOOL Interior)
         MAT_CACHE(Backdrop);
         MAT_CACHE(Glass);
         MAT_CACHE(Whole);
+        MAT_CACHE(Edges);
         MAT_CACHE(PixelAlpha);
         MAT_CACHE(Premultiplied);
         MAT_CACHE(UseKey);
@@ -2614,6 +2615,7 @@ DwmGpuMaterialParts(const DWM_WIN *Window, LONGLONG Left, LONGLONG Top,
 {
     RECT Bounds, Inner;
     ULONG Radius = min(Window->CornerRadius, (ULONG)min(Window->cx / 2, Window->cy / 2));
+    ULONG Lens = Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW ? DWM_MATERIAL_LENS_WIDTH : 0;
     LONGLONG InsetX, InsetY;
 
     if (!DwmGpuDamageBounds(&Bounds, g_composeWidth, g_composeHeight, Left, Top, Left + Width, Top + Height))
@@ -2627,8 +2629,8 @@ DwmGpuMaterialParts(const DWM_WIN *Window, LONGLONG Left, LONGLONG Top,
     Parts[0] = Bounds;
     if (Radius == 0)
         return 1;
-    InsetX = ((LONGLONG)(Radius + 1) * Width + Window->cx - 1) / Window->cx;
-    InsetY = ((LONGLONG)(Radius + 1) * Height + Window->cy - 1) / Window->cy;
+    InsetX = ((LONGLONG)(Radius + Lens + 1) * Width + Window->cx - 1) / Window->cx;
+    InsetY = ((LONGLONG)(Radius + Lens + 1) * Height + Window->cy - 1) / Window->cy;
     if (!DwmGpuDamageBounds(&Inner, g_composeWidth, g_composeHeight,
                             Left + InsetX, Top + InsetY, Left + Width - InsetX, Top + Height - InsetY))
         return 1;
@@ -2761,6 +2763,8 @@ DwmGpuComposeMaterial(const DWM_WIN *Window, GLuint Texture, BOOL Frame,
             pglUniform1i(Shader->Backdrop, 1);
             pglUniform1i(Shader->Glass, Glass);
             pglUniform1i(Shader->Whole, Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW);
+            pglUniform4f(Shader->Edges, Left > 0, Top > 0, Left + Width < g_composeWidth,
+                          Top + Height < g_composeHeight);
             pglUniform1i(Shader->PixelAlpha, !!((Window->BlurFlags & DWM_BLUR_ENABLE) || (Window->LayerFlags & DWM_WINDOW_PREMULTIPLIED_ALPHA)));
             pglUniform1i(Shader->Premultiplied, !!(Window->LayerFlags & DWM_WINDOW_PREMULTIPLIED_ALPHA));
             pglUniform1i(Shader->UseKey, !!(Window->LayerFlags & DWM_LWA_COLORKEY));

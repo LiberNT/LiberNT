@@ -43,6 +43,7 @@ TODO:
 #include <vssym32.h>
 #include <shdispid.h>
 #include <libernt/dwmsettings.h>
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -229,6 +230,24 @@ struct MenuCleanup
         }
     }
 };
+
+static LPCWSTR GetSortColumnGlyph(IShellFolder2 *pFolder, HRESULT FoldCol)
+{
+    SHCOLUMNID scid;
+
+    if (pFolder && SUCCEEDED(FoldCol) && SUCCEEDED(pFolder->MapColumnToSCID(FoldCol, &scid)) &&
+        scid.fmtid == FMTID_Storage)
+    {
+        switch (scid.pid)
+        {
+            case PID_STG_NAME: return L"text_case_title_16_regular";
+            case PID_STG_SIZE: return L"hard_drive_16_regular";
+            case PID_STG_STORAGETYPE: return L"document_16_regular";
+            case PID_STG_WRITETIME: return L"calendar_clock_16_regular";
+        }
+    }
+    return L"arrow_sort_down_lines_16_regular";
+}
 
 static BOOL AppendMenuItem(HMENU hMenu, UINT MF, UINT Id, LPCWSTR String, SIZE_T Data = 0)
 {
@@ -458,7 +477,7 @@ private:
     void ClearComputerTiles();
     void ArrangeComputerView();
     INT ComputerItemFromPoint(POINT point);
-    void DrawComputerHeader(HDC hdc, const RECT &rect, UINT id, UINT count);
+    void DrawComputerHeader(HDC hdc, const RECT &rect, UINT id);
     void DrawComputerItem(NMLVCUSTOMDRAW *pDraw);
     BOOL IsDesktop() const { return m_FolderSettings.fFlags & FWF_DESKTOP; }
 
@@ -1306,25 +1325,17 @@ INT CDefView::ComputerItemFromPoint(POINT point)
     return -1;
 }
 
-void CDefView::DrawComputerHeader(HDC hdc, const RECT &rect, UINT id, UINT count)
+void CDefView::DrawComputerHeader(HDC hdc, const RECT &rect, UINT id)
 {
     if (IsRectEmpty(&rect))
         return;
 
-    WCHAR format[80], text[96];
-    if (!LoadStringW(shell32_hInstance, id, format, _countof(format)))
+    WCHAR text[96];
+    if (!LoadStringW(shell32_hInstance, id, text, _countof(text)))
         return;
-    StringCchPrintfW(text, _countof(text), format, count);
 
     HFONT font = (HFONT)m_ListView.SendMessage(WM_GETFONT);
-    LOGFONTW logFont;
-    HFONT headingFont = NULL;
-    if (font && ::GetObjectW(font, sizeof(logFont), &logFont))
-    {
-        logFont.lfWeight = FW_SEMIBOLD;
-        headingFont = CreateFontIndirectW(&logFont);
-    }
-    HGDIOBJ oldFont = headingFont ? SelectObject(hdc, headingFont) : NULL;
+    HGDIOBJ oldFont = font ? SelectObject(hdc, font) : NULL;
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, ExplorerContentTextColor());
 
@@ -1343,8 +1354,6 @@ void CDefView::DrawComputerHeader(HDC hdc, const RECT &rect, UINT id, UINT count
 
     if (oldFont)
         SelectObject(hdc, oldFont);
-    if (headingFont)
-        DeleteObject(headingFont);
 }
 
 const CDefView::COMPUTER_TILE *CDefView::GetComputerTile(PCUITEMID_CHILD pidl, INT iconSize)
@@ -1473,26 +1482,18 @@ void CDefView::DrawComputerItem(NMLVCUSTOMDRAW *pDraw)
             barRect.right -= padding;
             const COLORREF viewColor = ComputerViewBackgroundColor();
             const BOOL darkView = GetRValue(viewColor) + GetGValue(viewColor) + GetBValue(viewColor) < (128 * 3);
-            HBRUSH borderBrush = CreateSolidBrush(darkView ? RGB(145, 145, 145) : RGB(112, 112, 112));
-            HBRUSH remainingBrush = CreateSolidBrush(darkView ? RGB(68, 68, 68) : RGB(226, 226, 226));
-            FrameRect(pDraw->nmcd.hdc, &barRect, borderBrush);
-            InflateRect(&barRect, -1, -1);
+            HBRUSH remainingBrush = CreateSolidBrush(RGB(227, 228, 231));
             FillRect(pDraw->nmcd.hdc, &barRect, remainingBrush);
 
             const ULONGLONG usedBytes = totalBytes.QuadPart - min(totalBytes.QuadPart, freeBytes.QuadPart);
             RECT usedRect = barRect;
             usedRect.right = usedRect.left + (INT)((usedBytes * (barRect.right - barRect.left)) / totalBytes.QuadPart);
             const BOOL lowSpace = freeBytes.QuadPart <= totalBytes.QuadPart / 10;
-            HBRUSH usedBrush = CreateSolidBrush(lowSpace ? RGB(203, 52, 52) : RGB(42, 130, 218));
+            HBRUSH usedBrush = CreateSolidBrush(lowSpace ? RGB(203, 52, 52) :
+                                                darkView ? RGB(84, 167, 212) : RGB(42, 130, 218));
             FillRect(pDraw->nmcd.hdc, &usedRect, usedBrush);
-            if (usedRect.right > barRect.left && usedRect.right < barRect.right)
-            {
-                RECT boundaryRect = { usedRect.right, barRect.top, usedRect.right + 1, barRect.bottom };
-                FillRect(pDraw->nmcd.hdc, &boundaryRect, borderBrush);
-            }
             DeleteObject(usedBrush);
             DeleteObject(remainingBrush);
-            DeleteObject(borderBrush);
 
             WCHAR freeText[32], totalText[32], format[80], capacityText[128];
             StrFormatByteSizeW(freeBytes.QuadPart, freeText, _countof(freeText));
@@ -2114,6 +2115,8 @@ void CDefView::ColumnListChanged()
         DBG_UNREFERENCED_LOCAL_VARIABLE(foldCol);
         AppendMenuItem(m_hMenuArrangeModes, MF_STRING,
                        DVIDM_ARRANGESORT_FIRST + listCol, lvc.pszText, listCol);
+        ShellFrame::SetMenuGlyph(m_hMenuArrangeModes, DVIDM_ARRANGESORT_FIRST + listCol, FALSE,
+                                 GetSortColumnGlyph(m_pSF2Parent, foldCol));
     }
 
     ListView_RedrawItems(m_ListView.m_hWnd, 0, 0x7fffffff);
@@ -3225,6 +3228,8 @@ HRESULT CDefView::FillArrangeAsMenu(HMENU hmenuArrange)
         forceMerge = true;
         ListView_GetColumn(m_ListView.m_hWnd, m_sortInfo.ListColumn, &lvc);
         AppendMenuItem(m_hMenuArrangeModes, MF_STRING, currentSortId, lvc.pszText, m_sortInfo.ListColumn);
+        ShellFrame::SetMenuGlyph(m_hMenuArrangeModes, currentSortId, FALSE,
+                                 GetSortColumnGlyph(m_pSF2Parent, MapListColumnToFolderColumn(m_sortInfo.ListColumn)));
     }
 
     // Prepend the sort-by items unless they are aleady there
@@ -3257,6 +3262,8 @@ HRESULT CDefView::FillArrangeAsMenu(HMENU hmenuArrange)
         else
             CheckMenuItem(hmenuArrange, FCIDM_SHVIEW_ALIGNTOGRID, MF_UNCHECKED);
     }
+    ShellFrame::SetMenuGlyph(hmenuArrange, FCIDM_SHVIEW_AUTOARRANGE, FALSE, L"arrow_autofit_width_20_regular");
+    ShellFrame::SetMenuGlyph(hmenuArrange, FCIDM_SHVIEW_ALIGNTOGRID, FALSE, L"border_all_16_regular");
 
     return S_OK;
 }
@@ -4022,17 +4029,6 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                         return CDRF_SKIPDEFAULT;
                     }
 
-                    UINT folderCount = 0, driveCount = 0, locationCount = 0;
-                    for (INT i = 0; i < m_ListView.GetItemCount(); ++i)
-                    {
-                        PCUITEMID_CHILD pidl = _PidlByItem(i);
-                        if (IsComputerFolderItem(pidl))
-                            ++folderCount;
-                        else if (IsComputerDeviceItem(pidl))
-                            ++driveCount;
-                        else
-                            ++locationCount;
-                    }
                     RECT foldersHeader = m_ComputerFoldersHeader;
                     RECT drivesHeader = m_ComputerDrivesHeader;
                     RECT locationsHeader = m_ComputerLocationsHeader;
@@ -4041,9 +4037,9 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                     OffsetRect(&foldersHeader, -scrollX, -scrollY);
                     OffsetRect(&drivesHeader, -scrollX, -scrollY);
                     OffsetRect(&locationsHeader, -scrollX, -scrollY);
-                    DrawComputerHeader(pDraw->nmcd.hdc, foldersHeader, IDS_COMPUTER_FOLDERS, folderCount);
-                    DrawComputerHeader(pDraw->nmcd.hdc, drivesHeader, IDS_COMPUTER_DEVICES_AND_DRIVES, driveCount);
-                    DrawComputerHeader(pDraw->nmcd.hdc, locationsHeader, IDS_COMPUTER_SYSTEM_LOCATIONS, locationCount);
+                    DrawComputerHeader(pDraw->nmcd.hdc, foldersHeader, IDS_COMPUTER_FOLDERS);
+                    DrawComputerHeader(pDraw->nmcd.hdc, drivesHeader, IDS_COMPUTER_DEVICES_AND_DRIVES);
+                    DrawComputerHeader(pDraw->nmcd.hdc, locationsHeader, IDS_COMPUTER_SYSTEM_LOCATIONS);
                     return CDRF_NOTIFYITEMDRAW;
                 }
                 if (pDraw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT)

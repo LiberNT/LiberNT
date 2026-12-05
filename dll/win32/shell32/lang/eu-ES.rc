@@ -739,10 +739,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Azalpenak"
     IDS_SHV_COLUMN_LOCATION "Kokalekua"
     IDS_SHV_COLUMN_MODEL "Eredu"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Gailuak eta unitateak (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Sistemaren kokalekuak (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Gailuak eta unitateak"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Sistemaren kokalekuak"
     IDS_COMPUTER_FREE_SPACE "%s libre, guztira %s"
-    IDS_COMPUTER_FOLDERS "Karpetak (%u)"
+    IDS_COMPUTER_FOLDERS "Karpetak"
 
     /* special folders */
     IDS_DESKTOP "Mahaigaina"

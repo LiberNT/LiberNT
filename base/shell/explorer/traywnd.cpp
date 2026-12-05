@@ -9,6 +9,7 @@
 
 #include "precomp.h"
 #include <math.h>
+#include <menuglyphs.h>
 #include <commoncontrols.h>
 #include <cfgmgr32.h>
 #include <regstr.h>
@@ -4859,6 +4860,15 @@ public:
 
         Shell_MergeMenus(hPopup, hMenuBase, indexMenu, idCmdFirst, idCmdLast, MM_SUBMENUSHAVEIDS | MM_ADDSEPARATOR);
         ::DestroyMenu(hMenuBase);
+        ShellFrame::SetMenuGlyph(hPopup, idCmdFirst + ID_SHELL_CMD_ADJUST_DAT, FALSE, L"calendar_clock_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, idCmdFirst + ID_SHELL_CMD_CASCADE_WND, FALSE, L"window_multiple_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, idCmdFirst + ID_SHELL_CMD_TILE_WND_H, FALSE, L"layout_row_two_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, idCmdFirst + ID_SHELL_CMD_TILE_WND_V, FALSE, L"layout_column_two_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, idCmdFirst + ID_SHELL_CMD_SHOW_DESKTOP, FALSE, L"desktop_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, idCmdFirst + ID_SHELL_CMD_RESTORE_ALL, FALSE, L"desktop_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, idCmdFirst + ID_SHELL_CMD_UNDO_ACTION, FALSE, L"arrow_undo_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, idCmdFirst + ID_SHELL_CMD_OPEN_TASKMGR, FALSE, L"desktop_pulse_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, idCmdFirst + ID_SHELL_CMD_PROPERTIES, FALSE, L"settings_16_regular");
 
         return S_OK;
     }

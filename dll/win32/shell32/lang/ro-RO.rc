@@ -740,10 +740,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Comentarii"
     IDS_SHV_COLUMN_LOCATION "Locaţie"
     IDS_SHV_COLUMN_MODEL "Model"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Dispozitive și unități (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Locații de sistem (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Dispozitive și unități"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Locații de sistem"
     IDS_COMPUTER_FREE_SPACE "%s liberi din %s"
-    IDS_COMPUTER_FOLDERS "Foldere (%u)"
+    IDS_COMPUTER_FOLDERS "Foldere"
 
     /* special folders */
     IDS_DESKTOP "Desktop"

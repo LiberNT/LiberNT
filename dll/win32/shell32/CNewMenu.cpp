@@ -22,6 +22,7 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -342,7 +343,7 @@ CNewMenu::LoadAllItems()
     return (m_pItems != NULL);
 }
 
-static HBITMAP
+HBITMAP
 CreateMenuItemBitmap(HICON hIcon)
 {
     const INT cx = GetSystemMetrics(SM_CXSMICON), cy = GetSystemMetrics(SM_CYSMICON);
@@ -768,6 +769,7 @@ CNewMenu::QueryContextMenu(HMENU hMenu,
 
     if (!InsertMenuItemW(hMenu, indexMenu, TRUE, &mii))
         return E_FAIL;
+    ShellFrame::SetMenuGlyph(hMenu, min(indexMenu, (UINT)GetMenuItemCount(hMenu) - 1), TRUE, L"add_circle_16_regular");
 
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_idCmdLast - idCmdFirst + 1);
 }

@@ -15,6 +15,13 @@ BEGIN
     VK_F5, IDM_REFRESH, VIRTKEY
 END
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_EXIT, "arrow_exit_20_regular\0",
+    IDM_REFRESH, "arrow_clockwise_16_regular\0",
+    IDM_ABOUT, "info_16_regular\0"
+END
+
 #pragma code_page(65001)
 
 #ifdef LANGUAGE_EN_US

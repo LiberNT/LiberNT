@@ -399,6 +399,8 @@ BEGIN
     IDS_COMBINE_BUTTONS_DESC "将同一应用的窗口分组到一个按钮中"
     IDS_SHOW_DESKTOP_CORNER "显示桌面按钮"
     IDS_SHOW_DESKTOP_CORNER_DESC "选择任务栏的最远角以显示桌面"
+    IDS_START_CENTER "将“开始”菜单居中"
+    IDS_START_CENTER_DESC "在屏幕中央而不是左侧打开“开始”菜单"
     IDS_SYSTEM_TRAY "系统托盘"
     IDS_SHOW_SECONDS "在时钟中显示秒数"
     IDS_HIDE_INACTIVE_ICONS "隐藏不活动的图标"

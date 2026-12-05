@@ -199,13 +199,10 @@ DwmSweepViews(void)
 #define DWM_SHADOW_ACTIVE_OFFSET_NUMERATOR_96   32
 #define DWM_SHADOW_INACTIVE_OFFSET_NUMERATOR_96 18
 #define DWM_SHADOW_OFFSET_DENOMINATOR_96        3
-#define DWM_SHADOW_ACTIVE_WIDE_OPACITY  280
-#define DWM_SHADOW_ACTIVE_TIGHT_OPACITY 220
-#define DWM_SHADOW_INACTIVE_WIDE_OPACITY 190
+#define DWM_SHADOW_ACTIVE_WIDE_OPACITY  420
+#define DWM_SHADOW_ACTIVE_TIGHT_OPACITY 330
+#define DWM_SHADOW_INACTIVE_WIDE_OPACITY 260
 #define DWM_SHADOW_INACTIVE_TIGHT_OPACITY 150
-#define DWM_SHADOW_DARK_ACTIVE_WIDE_OPACITY 560
-#define DWM_SHADOW_DARK_ACTIVE_TIGHT_OPACITY 550
-#define DWM_SHADOW_DARK_INACTIVE_OPACITY 370
 #define DWM_SHADOW_WEIGHT_SCALE         1048576.0
 
 typedef struct _DWM_SHADOW_KERNEL
@@ -525,6 +522,7 @@ DwmMaterialFinish(ULONG Pixel, LONG x, LONG y)
     LONG Luma = (Red * 77 + Green * 151 + Blue * 28) >> 8;
     LONG Noise = (LONG)g_noiseTile[((y & 63) << 6) | (x & 63)] -
                  DWM_MATERIAL_NOISE;
+
 
     Red = Luma + (Red - Luma) * (100 + DWM_MATERIAL_SATURATION) / 100 + Noise;
     Green = Luma + (Green - Luma) * (100 + DWM_MATERIAL_SATURATION) / 100 + Noise;
@@ -1752,6 +1750,19 @@ DwmChannelDistance(ULONG a, ULONG b)
 }
 
 static ULONG
+DwmGlassPixel(ULONG Under)
+{
+    ULONG Red = (Under >> 16) & 0xFFu, Green = (Under >> 8) & 0xFFu, Blue = Under & 0xFFu;
+    ULONG Tint = DWM_MATERIAL_COLOR_BALANCE * 256 / 100 +
+                 ((DWM_MATERIAL_AFTERGLOW_BALANCE * 256 / 100 * ((Red * 77 + Green * 151 + Blue * 28) >> 8)) >> 8);
+
+    Red = (Red * (DWM_MATERIAL_BLUR_BALANCE * 256 / 100) + DWM_MATERIAL_GLASS_RED * Tint) >> 8;
+    Green = (Green * (DWM_MATERIAL_BLUR_BALANCE * 256 / 100) + DWM_MATERIAL_GLASS_GREEN * Tint) >> 8;
+    Blue = (Blue * (DWM_MATERIAL_BLUR_BALANCE * 256 / 100) + DWM_MATERIAL_GLASS_BLUE * Tint) >> 8;
+    return (min(Red, 255u) << 16) | (min(Green, 255u) << 8) | min(Blue, 255u);
+}
+
+static ULONG
 DwmMaterialWeight(ULONG Color, ULONG Key)
 {
     ULONG Weight = 255, Shift;
@@ -2602,7 +2613,7 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
     ULONG wideOpacity, tightOpacity, windowAlpha = 255;
     const DWM_SHADOW_KERNEL *tightKernel;
     LONG verticalOffset;
-    BOOL active, dark;
+    BOOL active;
 
     if (g_shadowWide.Prefix == NULL ||
         g_shadowActiveTight.Prefix == NULL ||
@@ -2669,23 +2680,9 @@ DwmBlendShadow(ULONG *comp, LONG scrW, LONG scrH,
         return TRUE;
 
     active = (w->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
-    dark = (w->LayerFlags & DWM_WINDOW_DARK) != 0;
     tightKernel = active ? &g_shadowActiveTight : &g_shadowInactiveTight;
     verticalOffset = active ? g_shadowActiveOffset : g_shadowInactiveOffset;
-    if (dark)
-    {
-        if (active)
-        {
-            wideOpacity = DWM_SHADOW_DARK_ACTIVE_WIDE_OPACITY;
-            tightOpacity = DWM_SHADOW_DARK_ACTIVE_TIGHT_OPACITY;
-        }
-        else
-        {
-            wideOpacity = DWM_SHADOW_DARK_INACTIVE_OPACITY;
-            tightOpacity = 0;
-        }
-    }
-    else if (active)
+    if (active)
     {
         wideOpacity = DWM_SHADOW_ACTIVE_WIDE_OPACITY;
         tightOpacity = DWM_SHADOW_ACTIVE_TIGHT_OPACITY;
@@ -2800,7 +2797,7 @@ DwmBlendConstantGlass(ULONG * __restrict Dest,
 
     for (Index = 0; Index < Count; ++Index)
     {
-        ULONG Under = Base[Index];
+        ULONG Under = DwmGlassPixel(Base[Index]);
         LONG R = Red + DwmDivideChannel255(
             ((LONG)((Under >> 16) & 255) - KeyRed) * Shift);
         LONG G = Green + DwmDivideChannel255(
@@ -2825,7 +2822,7 @@ DwmBlendGlassSpan(ULONG * __restrict Dest, const ULONG * __restrict Base,
 
     for (Index = 0; Index < Count; ++Index)
     {
-        ULONG Color = Source[Index], Under = Base[Index];
+        ULONG Color = Source[Index], Under = DwmGlassPixel(Base[Index]);
         ULONG Near = DwmChannelDistance(Color, BackdropKey);
         ULONG Other = DwmChannelDistance(Color, ColorizationKey);
         ULONG Key = Other < Near ? ColorizationKey : BackdropKey;
@@ -2833,6 +2830,7 @@ DwmBlendGlassSpan(ULONG * __restrict Dest, const ULONG * __restrict Base,
         LONG Red, Green, Blue;
 
         Weight = DwmMaterialWeight(Color, Key);
+        Key = BackdropKey;
         Shift = (255u - Opacity) * Weight / 255u;
         Red = ((Color >> 16) & 255) + DwmDivideChannel255(
             ((LONG)((Under >> 16) & 255) -
@@ -2880,6 +2878,8 @@ DwmFrameMaterial(ULONG Source, ULONG Under, const DWM_WIN *Window,
     if (Weight == 0)
         return Source;
 
+    Under = DwmGlassPixel(Under);
+    Key = BackdropKey;
     Shift = (255u - Window->BackdropOpacity) * Weight / 255u;
     Red = (LONG)((Source >> 16) & 0xFFu) +
           ((LONG)((Under >> 16) & 0xFFu) - (LONG)((Key >> 16) & 0xFFu)) * (LONG)Shift / 255;
@@ -2893,13 +2893,52 @@ DwmFrameMaterial(ULONG Source, ULONG Under, const DWM_WIN *Window,
     return ((ULONG)Red << 16) | ((ULONG)Green << 8) | (ULONG)Blue;
 }
 
+#define DWM_RIM_LEFT    0x01u
+#define DWM_RIM_TOP     0x02u
+#define DWM_RIM_RIGHT   0x04u
+#define DWM_RIM_BOTTOM  0x08u
+#define DWM_RIM_ENABLED 0x10u
+
+/* TODO: bend the backdrop inward along the edge as the GPU material does */
+static LONG
+DwmRimLight(const DWM_WIN *Window, LONG X, LONG Row, ULONG Edges)
+{
+    const float Exposed[4] =
+    {
+        (Edges & DWM_RIM_LEFT) ? 1.0f : 0.0f, (Edges & DWM_RIM_TOP) ? 1.0f : 0.0f,
+        (Edges & DWM_RIM_RIGHT) ? 1.0f : 0.0f, (Edges & DWM_RIM_BOTTOM) ? 1.0f : 0.0f
+    };
+    LONG Radius = (LONG)min(Window->CornerRadius, (ULONG)min(Window->cx / 2, Window->cy / 2));
+    LONG Reach = Radius + DWM_MATERIAL_RIM_REACH;
+
+    if (!((X < Reach && (Edges & DWM_RIM_LEFT)) || (Row < Reach && (Edges & DWM_RIM_TOP)) ||
+          (X >= Window->cx - Reach && (Edges & DWM_RIM_RIGHT)) ||
+          (Row >= Window->cy - Reach && (Edges & DWM_RIM_BOTTOM))))
+        return 0;
+    return (LONG)floorf(DwmMaterialRimLight(X + 0.5f, Row + 0.5f, (float)Window->cx, (float)Window->cy,
+                                              (float)Radius, Exposed) + 0.5f);
+}
+
+static ULONG
+DwmRimPixel(ULONG Pixel, LONG Light)
+{
+    LONG Red = (LONG)((Pixel >> 16) & 0xFFu) + Light;
+    LONG Green = (LONG)((Pixel >> 8) & 0xFFu) + Light;
+    LONG Blue = (LONG)(Pixel & 0xFFu) + Light;
+
+    if (Red < 0) Red = 0; else if (Red > 255) Red = 255;
+    if (Green < 0) Green = 0; else if (Green > 255) Green = 255;
+    if (Blue < 0) Blue = 0; else if (Blue > 255) Blue = 255;
+    return (Pixel & 0xFF000000u) | ((ULONG)Red << 16) | ((ULONG)Green << 8) | (ULONG)Blue;
+}
+
 static void
 DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
                   const ULONG *Wallpaper, LONG Count, LONG SourceX, LONG Row,
                   const DWM_WIN *Window,
                   BOOL UseBackdrop, ULONG BackdropKey, ULONG ColorizationKey,
                   ULONG Frame, const ULONG *const *Buttons, ULONG WindowAlpha,
-                  const ULONG *Edge, LONG EdgeInset)
+                  const ULONG *Edge, LONG EdgeInset, ULONG RimEdges)
 {
     LONG Index;
     ULONG Button;
@@ -2952,6 +2991,13 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
             if (Blue > 255) Blue = 255;
             Out = (Red << 16) | (Green << 8) | Blue;
         }
+        if (RimEdges & DWM_RIM_ENABLED)
+        {
+            LONG Rim = DwmRimLight(Window, X, Row, RimEdges);
+
+            if (Rim != 0)
+                Out = DwmRimPixel(Out, Rim);
+        }
 
         if (Window->CornerRadius != 0)
             Coverage = Coverage * DwmCornerAlpha(X, Row, Window->cx, Window->cy,
@@ -3001,6 +3047,7 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
     BOOL edgeLeft, edgeTop, edgeRight, edgeBottom;
     const ULONG *edgeLine = NULL;
     LONG edgeLines;
+    ULONG rimEdges = 0;
 
     if (w->cx <= 0 || w->cy <= 0 ||
         (ULONG)w->cx > ((ULONG)-1) / sizeof(ULONG) ||
@@ -3031,6 +3078,9 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
     edgeTop = wy > 0;
     edgeRight = right < g_W;
     edgeBottom = bottom < g_H;
+    if (useEdge)
+        rimEdges = DWM_RIM_ENABLED | (edgeLeft ? DWM_RIM_LEFT : 0) | (edgeTop ? DWM_RIM_TOP : 0) |
+                   (edgeRight ? DWM_RIM_RIGHT : 0) | (edgeBottom ? DWM_RIM_BOTTOM : 0);
     if (useBackdrop)
     {
         ULONG c = w->BackdropColor;
@@ -3166,8 +3216,8 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
             if (useCorner && (r < Radius || r >= w->cy - Radius))
                 Inset = Radius;
             /* The scalar path still handles rounded coverage and the
-             * one-pixel material rim. Interior runs have full coverage. */
-            if (useEdge && Inset < 1) Inset = 1;
+             * material rim. Interior runs have full coverage. */
+            if (useEdge) Inset += DWM_MATERIAL_RIM_REACH;
             if (glassStart < Inset - srcx0) glassStart = Inset - srcx0;
             if (glassEnd > w->cx - Inset - srcx0)
                 glassEnd = w->cx - Inset - srcx0;
@@ -3176,7 +3226,9 @@ DwmBlitWindow(ULONG *comp, LONG scrW,
                 if (glassStart < directStart) glassStart = directStart;
                 if (glassEnd > directEnd) glassEnd = directEnd;
             }
-            if (topEdge == NULL && (!useEdge || (r > 0 && r < w->cy - 1)))
+            if (topEdge == NULL &&
+                (!useEdge || (r >= Radius + DWM_MATERIAL_RIM_REACH &&
+                              r < w->cy - Radius - DWM_MATERIAL_RIM_REACH)))
                 glassRun = TRUE;
         }
 
@@ -3222,7 +3274,7 @@ next_segment:
                         }
                         Weight = DwmMaterialWeight(Color, Key);
                         DwmBlendConstantGlass(dstrow + x, baserow + x,
-                                             End - x, Color, Key,
+                                             End - x, Color, backdropKey,
                                              w->BackdropOpacity, Weight);
                         if (g_frameStats)
                         {
@@ -3251,7 +3303,8 @@ next_segment:
             ULONG s = srcrow[x], d, pixelAlpha = 255, sourceScale = 255, cornerAlpha = 255;
             LONG sourceX = srcx0 + x;
             BOOL materialPixel = FALSE;
-            ULONG materialWeight = 0, materialKey = 0, edge = 0;
+            ULONG materialWeight = 0, materialKey = 0;
+            LONG edge = 0;
 
             if (useCorner)
             {
@@ -3262,21 +3315,7 @@ next_segment:
             if (topEdge != NULL && sourceX >= cornerRows && sourceX < w->cx - cornerRows)
                 s = DwmClientTopEdgePixel(topEdge, w, sourceX, r);
             if (useEdge)
-            {
-                ULONG inner;
-
-                if ((sourceX == 0 && edgeLeft) || (r == 0 && edgeTop) ||
-                    (sourceX == w->cx - 1 && edgeRight) ||
-                    (r == w->cy - 1 && edgeBottom))
-                    inner = 0;
-                else if (useCorner)
-                    inner = DwmCornerAlpha(sourceX - 1, r - 1,
-                                           w->cx - 2, w->cy - 2,
-                                           w->CornerRadius - 1);
-                else
-                    inner = 255;
-                edge = cornerAlpha > inner ? cornerAlpha - inner : 0;
-            }
+                edge = DwmRimLight(w, sourceX, r, rimEdges);
 
             if (useKey && (s & 0x00FFFFFFu) == key)
                 continue;
@@ -3332,33 +3371,24 @@ next_segment:
             else if (materialWeight != 0)
             {
                 ULONG Shift = (255u - w->BackdropOpacity) * materialWeight / 255u;
+                ULONG glass = DwmGlassPixel(d);
                 LONG sr = (LONG)((s >> 16) & 0xFFu);
                 LONG sg = (LONG)((s >> 8) & 0xFFu);
                 LONG sb = (LONG)(s & 0xFFu);
 
-                sr += ((LONG)((d >> 16) & 0xFFu) -
-                       (LONG)((materialKey >> 16) & 0xFFu)) * (LONG)Shift / 255;
-                sg += ((LONG)((d >> 8) & 0xFFu) -
-                       (LONG)((materialKey >> 8) & 0xFFu)) * (LONG)Shift / 255;
-                sb += ((LONG)(d & 0xFFu) -
-                       (LONG)(materialKey & 0xFFu)) * (LONG)Shift / 255;
+                sr += ((LONG)((glass >> 16) & 0xFFu) -
+                       (LONG)((backdropKey >> 16) & 0xFFu)) * (LONG)Shift / 255;
+                sg += ((LONG)((glass >> 8) & 0xFFu) -
+                       (LONG)((backdropKey >> 8) & 0xFFu)) * (LONG)Shift / 255;
+                sb += ((LONG)(glass & 0xFFu) -
+                       (LONG)(backdropKey & 0xFFu)) * (LONG)Shift / 255;
                 if (sr < 0) sr = 0; else if (sr > 255) sr = 255;
                 if (sg < 0) sg = 0; else if (sg > 255) sg = 255;
                 if (sb < 0) sb = 0; else if (sb > 255) sb = 255;
                 s = ((ULONG)sr << 16) | ((ULONG)sg << 8) | (ULONG)sb;
             }
-            if (edge != 0 && (!useBackdrop || materialPixel))
-            {
-                ULONG lift = DWM_MATERIAL_EDGE_LIGHT * edge / 255u;
-                ULONG sr = ((s >> 16) & 0xFFu) + lift;
-                ULONG sg = ((s >> 8) & 0xFFu) + lift;
-                ULONG sb = (s & 0xFFu) + lift;
-
-                if (sr > 255) sr = 255;
-                if (sg > 255) sg = 255;
-                if (sb > 255) sb = 255;
-                s = (sr << 16) | (sg << 8) | sb;
-            }
+            if (edge != 0)
+                s = DwmRimPixel(s, edge);
             if (useAlpha)
             {
                 pixelAlpha = pixelAlpha * a / 255u;
@@ -3397,7 +3427,7 @@ next_segment:
                               bandEnd[band] - bandStart[band], srcx0 + bandStart[band], r,
                               w, useBackdrop,
                               backdropKey, colorizationKey, frameKey,
-                              frameButtons, frameAlpha, topEdge, cornerRows);
+                              frameButtons, frameAlpha, topEdge, cornerRows, rimEdges);
             x = bandEnd[band];
             band++;
             goto next_segment;
@@ -3960,7 +3990,7 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                         DwmBlendConstantGlass(
                             dstrow + x,
                             (backdropBase != NULL ? backdropBase + (SIZE_T)y * scrW : dstrow) + x,
-                            End - x, s, Key, matOpacity, Weight);
+                            End - x, s, matKey, matOpacity, Weight);
                         x = End - 1;
                         continue;
                     }
@@ -3972,13 +4002,13 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                     LONG sg = (LONG)((s >> 8) & 0xFFu);
                     LONG sb = (LONG)(s & 0xFFu);
 
-                    d = backdropBase != NULL ? backdropBase[(SIZE_T)y * scrW + x] : dstrow[x];
+                    d = DwmGlassPixel(backdropBase != NULL ? backdropBase[(SIZE_T)y * scrW + x] : dstrow[x]);
                     sr += DwmDivideChannel255(((LONG)((d >> 16) & 0xFFu) -
-                                               (LONG)((Key >> 16) & 0xFFu)) * (LONG)Shift);
+                                               (LONG)((matKey >> 16) & 0xFFu)) * (LONG)Shift);
                     sg += DwmDivideChannel255(((LONG)((d >> 8) & 0xFFu) -
-                                               (LONG)((Key >> 8) & 0xFFu)) * (LONG)Shift);
+                                               (LONG)((matKey >> 8) & 0xFFu)) * (LONG)Shift);
                     sb += DwmDivideChannel255(((LONG)(d & 0xFFu) -
-                                               (LONG)(Key & 0xFFu)) * (LONG)Shift);
+                                               (LONG)(matKey & 0xFFu)) * (LONG)Shift);
                     if (sr < 0) sr = 0; else if (sr > 255) sr = 255;
                     if (sg < 0) sg = 0; else if (sg > 255) sg = 255;
                     if (sb < 0) sb = 0; else if (sb > 255) sb = 255;

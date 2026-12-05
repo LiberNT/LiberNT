@@ -53,10 +53,18 @@ GetBandPalette(BandPalette *palette)
     palette->GlyphDisabled = BlendColor(window, text, 84);
     palette->Body = window;
     palette->PanelLine = window;
-    if (IsDarkColor(window) ||
-        (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
-         (contrast.dwFlags & HCF_HIGHCONTRASTON)))
+    palette->GlyphAccent = palette->Glyph;
+    palette->GlyphAccentDisabled = palette->GlyphDisabled;
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON))
         return;
+    palette->GlyphAccent = AccentFromPalette(IsDarkColor(window));
+    palette->GlyphAccentDisabled = BlendColor(window, palette->GlyphAccent, 84);
+    if (IsDarkColor(window))
+    {
+        palette->Box = BlendColor(palette->Band, text, 15);
+        return;
+    }
     palette->Band = palette->BandShade = palette->Command = palette->CommandBottom = palette->Body = base;
     palette->BandLine = palette->BandBottom = BlendColor(base, black, 0x14);
     palette->Box = BlendColor(base, RGB(255, 255, 255), 0xB3);
@@ -150,7 +158,8 @@ FillGlyph(Gdiplus::Graphics &graphics, LPCWSTR name, const RECT &button, int siz
 {
     float left = (float)((button.left + button.right - size) / 2), top = (float)((button.top + button.bottom - size) / 2);
 
-    FillIcon(graphics, name, Gdiplus::RectF(left, top, (float)size, (float)size), color);
+    /* The one-pixel strokes of these icons are centred on the grid lines; half a pixel puts them on whole pixels */
+    FillIcon(graphics, name, Gdiplus::RectF(left + 0.5f, top + 0.5f, (float)size, (float)size), color);
 }
 
 TabBand::TabBand() :
@@ -539,6 +548,8 @@ TabBand::Paint(HDC dc)
                 TabOutline(edgePath, left, top + 0.5f, right, bottom + 1.0f, radius, foot, FALSE);
                 graphics.FillPath(&fill, &fillPath);
                 graphics.DrawPath(&border, &edgePath);
+                graphics.DrawLine(&border, 0.0f, (float)height - 0.5f, left - foot / 2.0f, (float)height - 0.5f);
+                graphics.DrawLine(&border, right + foot / 2.0f, (float)height - 0.5f, (float)width, (float)height - 0.5f);
             }
             else if (hot)
             {
@@ -582,11 +593,7 @@ TabBand::Paint(HDC dc)
                                                       (float)(close.bottom - close.top)), (float)Scale(4));
                     graphics.FillPath(&fill, &path);
                 }
-                InflateRect(&glyph, -Scale(4), -Scale(4));
-                FillIcon(graphics, L"dismiss_16_regular",
-                         Gdiplus::RectF((float)glyph.left, (float)glyph.top, (float)(glyph.right - glyph.left),
-                                        (float)(glyph.bottom - glyph.top)),
-                         selected ? selectedGlyph : strip);
+                FillGlyph(graphics, L"dismiss_16_regular", glyph, Scale(16), selected ? selectedGlyph : strip);
             }
         }
     }

@@ -739,10 +739,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Comments"
     IDS_SHV_COLUMN_LOCATION "Location"
     IDS_SHV_COLUMN_MODEL "Model"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "장치 및 드라이브 (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "시스템 위치 (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "장치 및 드라이브"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "시스템 위치"
     IDS_COMPUTER_FREE_SPACE "%s 사용 가능, 전체 %s"
-    IDS_COMPUTER_FOLDERS "폴더 (%u)"
+    IDS_COMPUTER_FOLDERS "폴더"
 
     /* special folders */
     IDS_DESKTOP "바탕 화면"

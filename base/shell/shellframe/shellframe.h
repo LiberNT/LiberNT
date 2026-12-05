@@ -12,6 +12,7 @@
 #include <dwmapi.h>
 #include <commctrl.h>
 #include <gdiplus.h>
+#include "menuglyphs.h"
 
 #ifndef SHELLFRAME_CUSTOM_CAPTION_BUTTONS
 #define SHELLFRAME_CUSTOM_CAPTION_BUTTONS 0
@@ -128,7 +129,17 @@ private:
 BOOL Startup();
 void Shutdown();
 Gdiplus::GraphicsPath *IconPath(LPCWSTR name, float *viewBox);
+/* Figures are sub-paths of the glyph's path data, by position; Area is in view box units */
+struct GlyphTone
+{
+    UINT Figures;
+    BOOL Round;
+    float Area[2][4];
+};
+
 HICON CreateGlyphIcon(LPCWSTR name, int size, COLORREF color);
+HICON CreateGlyphIcon(LPCWSTR name, int size, COLORREF color, COLORREF accent, const GlyphTone *tone);
+COLORREF AccentFromPalette(BOOL dark);
 void FillRoundSmooth(HDC hdc, const RECT &rc, float radius, COLORREF color);
 void FillRoundGlass(HDC hdc, const RECT &rc, float radius, COLORREF color, BYTE opacity);
 void FillIcon(Gdiplus::Graphics &graphics, LPCWSTR name, const Gdiplus::RectF &rc, COLORREF color);
@@ -256,6 +267,8 @@ struct BandPalette
     COLORREF Window;
     COLORREF Body;
     COLORREF PanelLine;
+    COLORREF GlyphAccent;
+    COLORREF GlyphAccentDisabled;
 };
 
 void GetBandPalette(BandPalette *palette);

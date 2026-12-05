@@ -732,10 +732,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Poznámky" //Comments
     IDS_SHV_COLUMN_LOCATION "Location"
     IDS_SHV_COLUMN_MODEL "Model"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Zariadenia a jednotky (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Systémové umiestnenia (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Zariadenia a jednotky"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Systémové umiestnenia"
     IDS_COMPUTER_FREE_SPACE "%s voľných z %s"
-    IDS_COMPUTER_FOLDERS "Priečinky (%u)"
+    IDS_COMPUTER_FOLDERS "Priečinky"
 
     /* special folders */
     IDS_DESKTOP "Pracovná plocha"

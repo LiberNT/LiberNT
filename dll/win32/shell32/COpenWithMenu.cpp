@@ -21,6 +21,7 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -1374,6 +1375,7 @@ VOID COpenWithMenu::AddChooseProgramItem()
     mii.cch = wcslen(wszBuf);
 
     InsertMenuItemW(m_hSubMenu, -1, TRUE, &mii);
+    ShellFrame::SetMenuGlyph(m_hSubMenu, m_idCmdLast, FALSE, L"apps_16_regular");
 }
 
 VOID COpenWithMenu::AddApp(PVOID pApp)
@@ -1480,6 +1482,7 @@ HRESULT WINAPI COpenWithMenu::QueryContextMenu(
 
     if (!InsertMenuItemW(hMenu, indexMenu, TRUE, &mii))
         return E_FAIL;
+    ShellFrame::SetMenuVerbGlyph(hMenu, min(indexMenu, (UINT)GetMenuItemCount(hMenu) - 1), TRUE, L"openas");
 
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, cIds);
 }

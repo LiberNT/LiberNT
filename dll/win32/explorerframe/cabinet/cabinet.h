@@ -173,6 +173,8 @@ private:
     void ClearPreview();
     void UpdatePreview();
     void PlacePanes();
+    void PlaceStatusParts();
+    void PaintDropButton(NMTBCUSTOMDRAW *draw, const CabinetPalette &palette);
     void ShowPreviewMessage(UINT id);
     BOOL ShowPreviewHandler(IShellItem *item, PCWSTR path);
     BOOL ShowPreviewThumbnail(IShellItem *item);
@@ -194,7 +196,7 @@ private:
     BOOL ClientCaption();
     int TabStripHeight() const { return Scale(40); }
     int AddressBottom() const { return TabStripHeight() + Scale(48); }
-    int CommandBottom() const { return AddressBottom() + Scale(55); }
+    int CommandBottom() const { return AddressBottom() + Scale(48); }
 
     HWND m_hwnd;
     CabinetTab m_Tabs[CABINET_MAX_TABS];

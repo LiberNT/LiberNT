@@ -399,6 +399,8 @@ BEGIN
     IDS_COMBINE_BUTTONS_DESC "Group windows of the same app into one button"
     IDS_SHOW_DESKTOP_CORNER "Show desktop button"
     IDS_SHOW_DESKTOP_CORNER_DESC "Select the far corner of the taskbar to show the desktop"
+    IDS_START_CENTER "Centre the Start menu"
+    IDS_START_CENTER_DESC "Open the Start menu in the middle of the screen instead of at the left edge"
     IDS_SYSTEM_TRAY "System tray"
     IDS_SHOW_SECONDS "Show seconds in the clock"
     IDS_HIDE_INACTIVE_ICONS "Hide inactive icons"

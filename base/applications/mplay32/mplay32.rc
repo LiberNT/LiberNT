@@ -25,6 +25,20 @@ IDB_PAUSEICON BITMAP "resources/pause.bmp"
 
 #include <libernt/manifest_exe.rc>
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_OPEN_FILE, "folder_open_16_regular\0",
+    IDM_CLOSE_FILE, "dismiss_16_regular\0",
+    IDM_EXIT, "arrow_exit_20_regular\0",
+    IDC_PLAY, "play_16_regular\0",
+    IDC_STOP, "stop_16_regular\0",
+    IDM_REPEAT, "arrow_sync_20_regular\0",
+    IDM_SWITCHVIEW, "window_16_regular\0",
+    IDM_DEVPROPS, "wrench_16_regular\0",
+    IDM_VOLUMECTL, "speaker_2_20_regular\0",
+    IDM_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

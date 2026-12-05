@@ -20,6 +20,16 @@ CLPFILE_ICON ICON "res/clpfile.ico"
 
 #include <libernt/manifest_exe.rc>
 
+MENUGLYPHS RCDATA
+BEGIN
+    CMD_OPEN, "folder_open_16_regular\0",
+    CMD_SAVE_AS, "save_edit_20_regular\0",
+    CMD_EXIT, "arrow_exit_20_regular\0",
+    CMD_DELETE, "delete_16_regular\0",
+    CMD_HELP, "question_circle_16_regular\0",
+    CMD_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

@@ -8,6 +8,7 @@
 
 #include "uxthemep.h"
 #include <libernt/colorscheme.h>
+#include <menuglyphs.h>
 
 USERAPIHOOK g_user32ApiHook;
 BYTE gabDWPmessages[UAHOWP_MAX_SIZE];
@@ -697,6 +698,11 @@ ThemePostWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR
             ThemeDwmRepaintCaptionButtons(hWnd);
             return 0;
         }
+        case WM_INITMENUPOPUP:
+        {
+            ShellFrameSetWindowMenuGlyphs(hWnd, (HMENU)wParam, HIWORD(lParam));
+            return 0;
+        }
         case WM_NCDESTROY:
         {
             UXTHEME_DestroyDialogBrush(hWnd);
@@ -1074,6 +1080,7 @@ ThemeInitApiHook(UAPIHK State, PUSERAPIHOOK puah)
     UAH_HOOK_MESSAGE(puah->DefWndProcArray, WM_PRINTCLIENT);
 
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_CREATE);
+    UAH_HOOK_MESSAGE(puah->WndProcArray, WM_INITMENUPOPUP);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_SETTINGCHANGE);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_DRAWITEM);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_MEASUREITEM);

@@ -732,10 +732,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Забележки"
     IDS_SHV_COLUMN_LOCATION "Място"
     IDS_SHV_COLUMN_MODEL "Модел"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Устройства и дискове (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Системни местоположения (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Устройства и дискове"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Системни местоположения"
     IDS_COMPUTER_FREE_SPACE "%s свободни от %s"
-    IDS_COMPUTER_FOLDERS "Папки (%u)"
+    IDS_COMPUTER_FOLDERS "Папки"
 
     /* special folders */
     IDS_DESKTOP "Работна площ"

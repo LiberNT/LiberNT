@@ -1104,6 +1104,11 @@ TermView::ShowContextMenu(POINT screen)
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, IDM_FIND, LoadStr(IDS_FIND).c_str());
     AppendMenuW(menu, MF_STRING, IDM_CLEAR_BUFFER, LoadStr(IDS_CLEAR_BUFFER).c_str());
+    ShellFrame::SetMenuGlyph(menu, IDM_COPY, FALSE, L"copy_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_PASTE, FALSE, L"clipboard_paste_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_SELECT_ALL, FALSE, L"select_all_on_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_FIND, FALSE, L"search_16_regular");
+    ShellFrame::SetMenuGlyph(menu, IDM_CLEAR_BUFFER, FALSE, L"eraser_20_regular");
     command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screen.x, screen.y, 0, m_hwnd, NULL);
     DestroyMenu(menu);
     switch (command)
