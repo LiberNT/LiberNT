@@ -627,6 +627,45 @@ static void check_font_set_property_selection(IDWriteFontSet1 *set)
     }
 }
 
+static void check_font_set_faces(IDWriteFontSet1 *set, UINT32 index, UINT32 count, HRESULT expected_hr)
+{
+    IDWriteFontFaceReference1 *reference = (void *)0xdeadbeef;
+    IDWriteFontFace5 *face = (void *)0xdeadbeef;
+    DWRITE_FONT_AXIS_VALUE reference_axes[14] = {{0}}, face_axes[14] = {{0}};
+    unsigned int i;
+    HRESULT hr, ref_axes_hr = E_FAIL;
+
+    hr = IDWriteFontSet1_GetFontFaceReference(set, index, &reference);
+    ok(hr == expected_hr, "Font set reference %u returned %#lx, expected %#lx.\n", index, hr, expected_hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(IDWriteFontFaceReference1_GetFontFaceIndex(reference) == 0, "Unexpected face index for entry %u.\n", index);
+        ok(IDWriteFontFaceReference1_GetFontAxisValueCount(reference) == count, "Unexpected reference axes for %u.\n", index);
+        ref_axes_hr = IDWriteFontFaceReference1_GetFontAxisValues(reference, reference_axes, count);
+        ok(ref_axes_hr == S_OK, "Reference axis values for %u returned %#lx.\n", index, ref_axes_hr);
+        IDWriteFontFaceReference1_Release(reference);
+    }
+    else
+        ok(!reference, "Failed reference selection %u returned %p.\n", index, reference);
+
+    hr = IDWriteFontSet1_CreateFontFace(set, index, &face);
+    ok(hr == expected_hr, "Creating face for %u returned %#lx, expected %#lx.\n", index, hr, expected_hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(IDWriteFontFace5_GetIndex(face) == 0, "Unexpected created face index for %u.\n", index);
+        ok(IDWriteFontFace5_GetFontAxisValueCount(face) == count, "Unexpected face axes for %u.\n", index);
+        hr = IDWriteFontFace5_GetFontAxisValues(face, face_axes, count);
+        ok(hr == S_OK, "Face axis values for %u returned %#lx.\n", index, hr);
+        if (SUCCEEDED(hr) && SUCCEEDED(ref_axes_hr))
+            for (i = 0; i < count; ++i)
+                ok(reference_axes[i].axisTag == face_axes[i].axisTag && reference_axes[i].value == face_axes[i].value,
+                   "Entry %u axis %u differs between reference and face.\n", index, i);
+        IDWriteFontFace5_Release(face);
+    }
+    else
+        ok(!face, "Failed face creation %u returned %p.\n", index, face);
+}
+
 static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
@@ -728,6 +767,9 @@ static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *director
                     check_font_set_ranges(set, ~0u, combined, ARRAYSIZE(combined), FALSE);
                     check_font_set_selection(set);
                     check_font_set_property_selection(set);
+                    check_font_set_faces(set, 0, ARRAYSIZE(regular), S_OK);
+                    check_font_set_faces(set, 3, ARRAYSIZE(variable), S_OK);
+                    check_font_set_faces(set, 4, 0, E_INVALIDARG);
                     IDWriteFontSet1_Release(set);
                 }
                 IDWriteFontSet_Release(base);
