@@ -7986,20 +7986,124 @@ static HRESULT WINAPI dwritefontset1_GetFilteredFontIndices(IDWriteFontSet3 *ifa
     return E_NOTIMPL;
 }
 
+static HRESULT fontset_get_entry_axes(const struct dwrite_fontset_entry *entry,
+        struct dwrite_var_axis **axes, unsigned int *count)
+{
+    struct file_stream_desc desc;
+    HRESULT hr;
+
+    if (FAILED(hr = get_filestream_from_file(entry->file, &desc.stream)))
+        return hr;
+    desc.face_type = entry->face_type;
+    desc.face_index = entry->face_index;
+    hr = opentype_get_font_var_axis(&desc, axes, count);
+    IDWriteFontFileStream_Release(desc.stream);
+    return hr;
+}
+
+static HRESULT fontset_prepare_axis_ranges(DWRITE_FONT_AXIS_RANGE *ranges, UINT32 capacity, UINT32 *count)
+{
+    size_t bytes = (size_t)capacity * sizeof(*ranges);
+
+    if (!count || (capacity && !ranges) || bytes / sizeof(*ranges) != capacity)
+        return E_INVALIDARG;
+
+    *count = 0;
+    if (bytes)
+        memset(ranges, 0, bytes);
+    return S_OK;
+}
+
 static HRESULT WINAPI dwritefontset1_GetFontAxisRanges_(IDWriteFontSet3 *iface, UINT32 font_index,
         DWRITE_FONT_AXIS_RANGE *axis_ranges, UINT32 num_ranges, UINT32 *actual_num_ranges)
 {
-    FIXME("%p, %u, %p, %u, %p.\n", iface, font_index, axis_ranges, num_ranges, actual_num_ranges);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
+    struct dwrite_var_axis *axes;
+    unsigned int count, i;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %u, %p, %u, %p.\n", iface, font_index, axis_ranges, num_ranges, actual_num_ranges);
+
+    if (FAILED(hr = fontset_prepare_axis_ranges(axis_ranges, num_ranges, actual_num_ranges)))
+        return hr;
+    if (font_index >= set->count)
+        return E_FAIL;
+    if (FAILED(hr = fontset_get_entry_axes(set->entries[font_index], &axes, &count)))
+        return hr;
+
+    *actual_num_ranges = count;
+    for (i = 0; i < min(count, num_ranges); ++i)
+    {
+        axis_ranges[i].axisTag = axes[i].tag;
+        axis_ranges[i].minValue = axes[i].min_value;
+        axis_ranges[i].maxValue = axes[i].max_value;
+    }
+    free(axes);
+    return num_ranges < count ? E_NOT_SUFFICIENT_BUFFER : S_OK;
+}
+
+static HRESULT fontset_add_axis_range(DWRITE_FONT_AXIS_RANGE **ranges, size_t *count, size_t *capacity,
+        const struct dwrite_var_axis *axis)
+{
+    DWRITE_FONT_AXIS_RANGE *range;
+    size_t i;
+
+    for (i = 0; i < *count; ++i)
+    {
+        range = &(*ranges)[i];
+        if (range->axisTag == axis->tag)
+        {
+            range->minValue = min(range->minValue, axis->min_value);
+            range->maxValue = max(range->maxValue, axis->max_value);
+            return S_OK;
+        }
+    }
+
+    if (*count == ~0u || !dwrite_array_reserve((void **)ranges, capacity, *count + 1, sizeof(**ranges)))
+        return E_OUTOFMEMORY;
+    range = &(*ranges)[(*count)++];
+    range->axisTag = axis->tag;
+    range->minValue = axis->min_value;
+    range->maxValue = axis->max_value;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontset1_GetFontAxisRanges(IDWriteFontSet3 *iface, DWRITE_FONT_AXIS_RANGE *axis_ranges,
         UINT32 num_ranges, UINT32 *actual_num_ranges)
 {
-    FIXME("%p, %p, %u, %p.\n", iface, axis_ranges, num_ranges, actual_num_ranges);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
+    size_t count = 0, capacity = 0;
+    DWRITE_FONT_AXIS_RANGE *ranges = NULL;
+    unsigned int i, j, axis_count;
+    struct dwrite_var_axis *axes;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p, %u, %p.\n", iface, axis_ranges, num_ranges, actual_num_ranges);
+
+    if (FAILED(hr = fontset_prepare_axis_ranges(axis_ranges, num_ranges, actual_num_ranges)))
+        return hr;
+
+    for (i = 0; i < set->count; ++i)
+    {
+        if (FAILED(hr = fontset_get_entry_axes(set->entries[i], &axes, &axis_count)))
+            break;
+        for (j = 0; j < axis_count; ++j)
+            if (FAILED(hr = fontset_add_axis_range(&ranges, &count, &capacity, &axes[j])))
+                break;
+        free(axes);
+        if (FAILED(hr))
+            break;
+    }
+    if (SUCCEEDED(hr))
+    {
+        *actual_num_ranges = count;
+        if (count && num_ranges)
+            memcpy(axis_ranges, ranges, min(count, num_ranges) * sizeof(*axis_ranges));
+        if (num_ranges < count)
+            hr = E_NOT_SUFFICIENT_BUFFER;
+    }
+    free(ranges);
+    return hr;
 }
 
 static HRESULT WINAPI dwritefontset1_GetFontFaceReference(IDWriteFontSet3 *iface, UINT32 index,
