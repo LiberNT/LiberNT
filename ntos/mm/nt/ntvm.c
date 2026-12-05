@@ -1188,7 +1188,8 @@ MiQueryImageInformation(
             Image.ImagePartialMap = (MappedPages < ImagePages) ? 1 : 0;
             Image.ImageNotExecutable = Vad->NoExecuteImage;
             Image.ImageExtensionPresent = Vad->CfgScp;
-            /* TODO: ImageSigningLevel needs code integrity signing levels; it reports 0 */
+            if (!Vad->NoExecuteImage)
+                Image.ImageSigningLevel = MiGetImageCatalogLevel(Control);
         }
         MI_RW_RELEASE_SHARED(&Space->Lock);
     }
