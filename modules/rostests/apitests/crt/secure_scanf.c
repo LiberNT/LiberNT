@@ -4129,7 +4129,7 @@ test_zero_width_control_edges(void)
 }
 
 static void
-test_zero_width_conversion_classes(void)
+test_width_conversion_classes(void)
 {
     enum { ZW_COUNT, ZW_COUNT_AFTER, ZW_CHAR, ZW_STRING, ZW_LITERAL };
     static const struct { const char *name; const char *input; const char *format; int kind; int nret; int wret; int nerr; int werr; int ncount; int wcount; int nx; int wx; unsigned nch; unsigned wch; unsigned nd0; unsigned wd0; unsigned nd1; unsigned wd1; } cases[] = {
@@ -4181,6 +4181,22 @@ test_zero_width_conversion_classes(void)
         { "spct-space", " ", "%*0%%c", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
         { "sn-empty", "", "%*0n", ZW_LITERAL, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
         { "sn-x", "x", "%*0n%c", ZW_LITERAL, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "n1-empty", "", "%1n", ZW_COUNT, 0, 0, 0, 0, 0, 0, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "n1-x", "x", "%1n%c", ZW_COUNT, 1, 1, 0, 0, 0, 0, 7, 7, 0x78, 0x78, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "n5-x", "x", "%5n%c", ZW_COUNT, 1, 1, 0, 0, 0, 0, 7, 7, 0x78, 0x78, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "n1-afterdigit", "7x", "%d%1n%c", ZW_COUNT_AFTER, 2, 2, 0, 0, 1, 1, 7, 7, 0x78, 0x78, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "pct1-empty", "", "%1%", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "pct1-match", "%x", "%1%%c", ZW_LITERAL, 1, 1, 0, 0, -7, -7, 7, 7, 0x78, 0x78, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "pct5-match", "%x", "%5%%c", ZW_LITERAL, 1, 1, 0, 0, -7, -7, 7, 7, 0x78, 0x78, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "pct1-miss", "x", "%1%%c", ZW_LITERAL, 0, 0, 22, 22, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "pct1-space", " ", "%1%%c", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "q1-empty", "", "%1q", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "q1-match", "qx", "%1q%c", ZW_LITERAL, 1, 1, 0, 0, -7, -7, 7, 7, 0x78, 0x78, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "q5-match", "qx", "%5q%c", ZW_LITERAL, 1, 1, 0, 0, -7, -7, 7, 7, 0x78, 0x78, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "q1-miss", "x", "%1q%c", ZW_LITERAL, 0, 0, 22, 22, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "q1-space-match", " qx", "%1q%c", ZW_LITERAL, 1, 1, 0, 0, -7, -7, 7, 7, 0x78, 0x78, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "inc1-empty", "", "%1", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "inc1-x", "x", "%1", ZW_LITERAL, 0, 0, 22, 22, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
     };
     unsigned int i;
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -5157,7 +5173,7 @@ START_TEST(secure_scanf)
     test_suppression_boundaries();
     test_format_end_edges();
     test_zero_width_control_edges();
-    test_zero_width_conversion_classes();
+    test_width_conversion_classes();
     test_character_classes();
     test_width_overflow();
     test_integer_overflow_boundaries();
