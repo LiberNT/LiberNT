@@ -3373,17 +3373,13 @@ static const WCHAR *reactos_family_substitute(const WCHAR *name)
 {
     static const struct { const WCHAR *from; const WCHAR *to; } map[] =
     {
-        { L"Segoe UI", L"Selawik" },
-        { L"Segoe UI Light", L"Selawik Light" },
-        { L"Segoe UI Semilight", L"Selawik Semilight" },
-        { L"Segoe UI Semibold", L"Selawik Semibold" },
-        { L"Segoe UI Variable", L"Selawik" },
-        { L"Segoe UI Variable Text", L"Selawik" },
-        { L"Segoe UI Variable Display", L"Selawik" },
-        { L"Segoe UI Variable Small", L"Selawik" },
+        { L"Segoe UI Variable", L"Segoe UI" },
+        { L"Segoe UI Variable Text", L"Segoe UI" },
+        { L"Segoe UI Variable Display", L"Segoe UI" },
+        { L"Segoe UI Variable Small", L"Segoe UI" },
         { L"Segoe Fluent Icons", L"Segoe MDL2 Assets" },
         { L"Segoe UI Symbol", L"Segoe MDL2 Assets" },
-        { L"Calibri", L"Selawik" },
+        { L"Calibri", L"Segoe UI" },
         { L"Cambria", L"Georgia" },
         { L"Consolas", L"Lucida Console" },
         { L"Cascadia Code", L"Lucida Console" },
@@ -3396,6 +3392,19 @@ static const WCHAR *reactos_family_substitute(const WCHAR *name)
         if (!wcsicmp(name, map[i].from)) return map[i].to;
     }
     return NULL;
+}
+
+static void reactos_rename_family(WCHAR *familyW, UINT32 size)
+{
+    static const WCHAR selawik[] = L"Selawik";
+    static const WCHAR segoe_ui[] = L"Segoe UI";
+    WCHAR renamed[255];
+
+    if (wcsnicmp(familyW, selawik, ARRAY_SIZE(selawik) - 1) || (familyW[7] && familyW[7] != ' '))
+        return;
+
+    swprintf(renamed, ARRAY_SIZE(renamed), L"%s%s", segoe_ui, familyW + ARRAY_SIZE(selawik) - 1);
+    lstrcpynW(familyW, renamed, size);
 }
 #endif
 
@@ -4458,6 +4467,17 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
         set_en_localizedstring(data->family_names, familyW);
         set_en_localizedstring(data->names, faceW);
     }
+
+#ifdef __REACTOS__
+    {
+        WCHAR renamed[255];
+
+        lstrcpynW(renamed, familyW, ARRAY_SIZE(renamed));
+        reactos_rename_family(renamed, ARRAY_SIZE(renamed));
+        if (wcscmp(renamed, familyW))
+            set_en_localizedstring(data->family_names, renamed);
+    }
+#endif
 
     init_font_prop_vec(data->weight, data->stretch, data->style, &data->propvec);
 
