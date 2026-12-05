@@ -7153,8 +7153,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
 
     if (Byte != TM->tmCharSet)
     {
-        if ((Byte != DEFAULT_CHARSET && Byte != ANSI_CHARSET) ||
-            (Byte == ANSI_CHARSET && TM->tmCharSet == SYMBOL_CHARSET))
+        if (Byte != DEFAULT_CHARSET)
         {
             /* CharSet Penalty 65000 */
             /* Requested charset does not match the candidate's. */
