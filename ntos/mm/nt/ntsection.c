@@ -3135,6 +3135,70 @@ NtOpenSection(
 }
 
 static
+VOID
+MiNotifyUserImageMap(
+    _In_ PMI_SECTION_OBJECT Section,
+    _In_ PEPROCESS Process,
+    _In_ PVOID BaseAddress,
+    _In_ SIZE_T ViewSize)
+{
+    POBJECT_NAME_INFORMATION Name = NULL;
+    IMAGE_INFO_EX Info = {0};
+
+    PAGED_CODE();
+
+    if (ReadULongNoFence(&PspLoadImageNotifyRoutineCount) == 0 || !Section->Control->Image ||
+        (Section->AllocationAttributes & SEC_NOCACHE) ||
+        Section->Control->FileObject == NULL)
+        return;
+
+    Info.Size = sizeof(Info);
+    Info.FileObject = Section->Control->FileObject;
+    Info.ImageInfo.ImageAddressingMode = IMAGE_ADDRESSING_MODE_32BIT;
+    Info.ImageInfo.ExtendedInfoPresent = TRUE;
+    Info.ImageInfo.ImageBase = BaseAddress;
+    Info.ImageInfo.ImageSize = ViewSize ? ViewSize : Section->Control->ImageSize;
+    Info.ImageInfo.ImagePartialMap = Info.ImageInfo.ImageSize < Section->Control->ImageSize;
+    MmGetFileNameForSection(Section, &Name);
+    KeEnterCriticalRegion();
+    PspRunLoadImageNotifyRoutines(Name ? &Name->Name : NULL, Process->UniqueProcessId, &Info.ImageInfo);
+    KeLeaveCriticalRegion();
+    if (Name != NULL)
+        ExFreePool(Name);
+}
+
+VOID
+MmRecordStartupDll(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Wow64,
+    _In_ PVOID BaseAddress,
+    _In_ SIZE_T ViewSize)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    ULONG Index = Wow64 ? 1 : 0;
+
+    Native->StartupDlls[Index].Base = BaseAddress;
+    Native->StartupDlls[Index].Size = ViewSize;
+}
+
+VOID
+MmNotifyStartupImages(_In_ PEPROCESS Process)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (!Native || !Process->SectionObject || !Process->SectionBaseAddress ||
+        ReadULongNoFence(&PspLoadImageNotifyRoutineCount) == 0)
+        return;
+    MiNotifyUserImageMap(Process->SectionObject, Process, Process->SectionBaseAddress, 0);
+    if (Native->StartupDlls[0].Base)
+        MiNotifyUserImageMap(PspSystemDllSection, Process, Native->StartupDlls[0].Base,
+                             Native->StartupDlls[0].Size);
+    if (Native->StartupDlls[1].Base)
+        MiNotifyUserImageMap(PspWow64SystemDllSection, Process, Native->StartupDlls[1].Base,
+                             Native->StartupDlls[1].Size);
+}
+
+static
 NTSTATUS
 MiMapViewOfSectionNt(
     _In_ HANDLE SectionHandle,
@@ -3294,9 +3358,11 @@ MiMapViewOfSectionNt(
             Status = STATUS_IMAGE_MACHINE_TYPE_MISMATCH;
         }
 
-        if (NT_SUCCESS(Status) && Section->Control->Image && (Process == PsGetCurrentProcess()))
+        if (NT_SUCCESS(Status) && Section->Control->Image)
         {
-            DbgkMapViewOfSection(Section, SafeBase, SafeOffset.LowPart, SafeSize);
+            MiNotifyUserImageMap(Section, Process, SafeBase, SafeSize);
+            if (Process == PsGetCurrentProcess())
+                DbgkMapViewOfSection(Section, SafeBase, SafeOffset.LowPart, SafeSize);
         }
     }
 
