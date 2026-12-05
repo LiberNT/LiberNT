@@ -2096,6 +2096,14 @@ static void InternetLockRequestFile_test(void)
 
     ret = HttpSendRequestA(req.request, NULL, 0, NULL, 0);
     ok(ret, "HttpSendRequest failed: %lu\n", GetLastError());
+#ifdef __REACTOS__
+    if (!ret)
+    {
+        skip("The request failed, so there is no file to lock\n");
+        close_request(&req);
+        return;
+    }
+#endif
 
     size = sizeof(file_name);
     ret = InternetQueryOptionA(req.request, INTERNET_OPTION_DATAFILE_NAME, file_name, &size);
