@@ -2713,7 +2713,7 @@ HRESULT get_fontsig_from_fontface(IDWriteFontFace *iface, FONTSIGNATURE *fontsig
     return S_OK;
 }
 
-static HRESULT create_font(struct dwrite_fontfamily *family, UINT32 index, IDWriteFont3 **font)
+static HRESULT create_font(struct dwrite_fontfamily *family, struct dwrite_font_data *data, IDWriteFont3 **font)
 {
     struct dwrite_font *object;
 
@@ -2726,7 +2726,7 @@ static HRESULT create_font(struct dwrite_fontfamily *family, UINT32 index, IDWri
     object->refcount = 1;
     object->family = family;
     IDWriteFontFamily2_AddRef(&family->IDWriteFontFamily2_iface);
-    object->data = family->data->fonts[index];
+    object->data = data;
     object->style = object->data->style;
     addref_font_data(object->data);
 
@@ -2830,7 +2830,7 @@ static HRESULT WINAPI dwritefontlist_GetFont(IDWriteFontList2 *iface, UINT32 ind
     if (index >= fontlist->font_count)
         return E_INVALIDARG;
 
-    return create_font(fontlist->family, index, (IDWriteFont3 **)font);
+    return create_font(fontlist->family, fontlist->family->data->fonts[index], (IDWriteFont3 **)font);
 }
 
 static DWRITE_LOCALITY WINAPI dwritefontlist1_GetFontLocality(IDWriteFontList2 *iface, UINT32 index)
@@ -2851,7 +2851,7 @@ static HRESULT fontlist_get_font(const struct dwrite_fontlist *fontlist, unsigne
     if (index >= fontlist->font_count)
         return E_FAIL;
 
-    return create_font(fontlist->family, index, font);
+    return create_font(fontlist->family, fontlist->family->data->fonts[index], font);
 }
 
 static HRESULT WINAPI dwritefontlist1_GetFont(IDWriteFontList2 *iface, UINT32 index, IDWriteFont3 **font)
@@ -2998,7 +2998,7 @@ static HRESULT WINAPI dwritefontfamily_GetFont(IDWriteFontFamily2 *iface, UINT32
     if (index >= family->data->count)
         return E_INVALIDARG;
 
-    return create_font(family, index, (IDWriteFont3 **)font);
+    return create_font(family, family->data->fonts[index], (IDWriteFont3 **)font);
 }
 
 static HRESULT WINAPI dwritefontfamily_GetFamilyNames(IDWriteFontFamily2 *iface, IDWriteLocalizedStrings **names)
@@ -3075,7 +3075,7 @@ static HRESULT WINAPI dwritefontfamily_GetFirstMatchingFont(IDWriteFontFamily2 *
             match = i;
     }
 
-    return create_font(family, match, (IDWriteFont3 **)font);
+    return create_font(family, family->data->fonts[match], (IDWriteFont3 **)font);
 }
 
 typedef BOOL (*matching_filter_func)(const struct dwrite_font_data*);
@@ -3188,7 +3188,7 @@ static HRESULT WINAPI dwritefontfamily1_GetFont(IDWriteFontFamily2 *iface, UINT3
     if (index >= family->data->count)
         return E_FAIL;
 
-    return create_font(family, index, font);
+    return create_font(family, family->data->fonts[index], font);
 }
 
 static HRESULT WINAPI dwritefontfamily1_GetFontFaceReference(IDWriteFontFamily2 *iface, UINT32 index,
@@ -3567,7 +3567,7 @@ static HRESULT WINAPI dwritefontcollection_GetFontFromFontFace(IDWriteFontCollec
     if (FAILED(hr))
         return hr;
 
-    hr = create_font(family, j, (IDWriteFont3 **)font);
+    hr = create_font(family, family->data->fonts[j], (IDWriteFont3 **)font);
     IDWriteFontFamily2_Release(&family->IDWriteFontFamily2_iface);
     return hr;
 }
