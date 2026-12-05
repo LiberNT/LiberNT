@@ -471,20 +471,11 @@ HRESULT create_localizedstrings(IDWriteLocalizedStrings **strings)
     return S_OK;
 }
 
-HRESULT add_localizedstring(IDWriteLocalizedStrings *iface, const WCHAR *locale, const WCHAR *string)
+static HRESULT append_localizedstring(struct localizedstrings *strings, const WCHAR *locale, const WCHAR *string)
 {
-    struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
-    size_t i, count = strings->count;
+    size_t count = strings->count;
 
-    /* Make sure there's no duplicates, unless it's empty. This is used by dlng/slng entries of 'meta' table. */
-    if (*locale)
-    {
-        for (i = 0; i < count; i++)
-            if (!wcsicmp(strings->data[i].locale, locale))
-                return S_OK;
-    }
-
-    if (!dwrite_array_reserve((void **)&strings->data, &strings->size, strings->count + 1, sizeof(*strings->data)))
+    if (!dwrite_array_reserve((void **)&strings->data, &strings->size, count + 1, sizeof(*strings->data)))
         return E_OUTOFMEMORY;
 
     strings->data[count].locale = wcsdup(locale);
@@ -496,9 +487,41 @@ HRESULT add_localizedstring(IDWriteLocalizedStrings *iface, const WCHAR *locale,
         return E_OUTOFMEMORY;
     }
     wcslwr(strings->data[count].locale);
-
     strings->count++;
 
+    return S_OK;
+}
+
+HRESULT add_localizedstring(IDWriteLocalizedStrings *iface, const WCHAR *locale, const WCHAR *string)
+{
+    struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
+    size_t i;
+
+    /* Make sure there's no duplicates, unless it's empty. This is used by dlng/slng entries of 'meta' table. */
+    if (*locale)
+    {
+        for (i = 0; i < strings->count; i++)
+            if (!wcsicmp(strings->data[i].locale, locale))
+                return S_OK;
+    }
+
+    return append_localizedstring(strings, locale, string);
+}
+
+HRESULT add_localizedstring_sorted(IDWriteLocalizedStrings *iface, const WCHAR *locale, const WCHAR *string)
+{
+    struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
+    size_t index, last = strings->count;
+    struct localizedpair pair;
+    HRESULT hr;
+
+    if (FAILED(hr = append_localizedstring(strings, locale, string)))
+        return hr;
+
+    pair = strings->data[last];
+    for (index = last; index && wcscmp(strings->data[index - 1].locale, pair.locale) > 0; --index)
+        strings->data[index] = strings->data[index - 1];
+    strings->data[index] = pair;
     return S_OK;
 }
 
