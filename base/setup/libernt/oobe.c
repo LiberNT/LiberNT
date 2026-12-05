@@ -13,6 +13,7 @@
 #include <ntsam.h>
 #include <userenv.h>
 
+#include <libernt/pkgqueue.h>
 #include "oobe.h"
 #include "resource.h"
 
@@ -642,7 +643,6 @@ FinishThread(
     PSETUPDATA pSetupData = &SetupData;
     HRESULT hrCom;
     DWORD Error;
-    ULONG Index;
 
     SetSetupLanguage(pSetupData->DefaultLanguage);
     if (ComponentsOnly)
@@ -681,11 +681,9 @@ FinishThread(
 Components:
     PostMessageW(Context->hwndDlg, PM_APPLY_DONE, 0, 0);
     hrCom = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    for (Index = 0; Index < OobeAppCount; Index++)
-    {
-        if (OobeApps[Index].Selected)
-            InstallOobeApp(&OobeApps[Index], &Context->Progress);
-    }
+    Error = InstallOobeApps(OobeApps, OobeAppCount, FALSE, Context->hwndDlg);
+    if (Error != ERROR_SUCCESS)
+        DPRINT1("The components could not be queued, error %lu\n", Error);
     if (SUCCEEDED(hrCom))
         CoUninitialize();
 
@@ -730,6 +728,71 @@ ReportFinish(
     }
 }
 
+/* Replaces the single progress bar by the package list: one row per chosen component, in queue order. */
+static HWND
+ShowComponentTable(
+    _In_ HWND hwndDlg)
+{
+    static const UINT StateText[PkgqStateCount] =
+    {
+        IDS_PKGQ_QUEUED, IDS_PKGQ_DOWNLOADING, IDS_PKGQ_DOWNLOADED, IDS_PKGQ_INSTALLING,
+        IDS_PKGQ_INSTALLED, IDS_PKGQ_FAILED, IDS_PKGQ_CANCELLED
+    };
+    static const UINT StateIcon[PkgqStateCount] =
+    {
+        IDI_PKGQ_WAITING, IDI_PKGQ_DOWNLOAD, IDI_PKGQ_WAITING, IDI_PKGQ_INSTALLING, IDI_PKGQ_DONE, IDI_PKGQ_FAILED,
+        IDI_PKGQ_WAITING
+    };
+    static WCHAR Strings[PkgqStateCount + 3][64];
+    static PKGQ_VIEW_TEXT Text;
+    HWND hwndBar = GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS);
+    HWND hwndList;
+    RECT Bar, Page, Area;
+    ULONG Index;
+    int IconSize;
+
+    if (!hwndBar)
+        return NULL;
+    for (Index = 0; Index < OobeAppCount && !OobeApps[Index].Selected; Index++)
+        ;
+    if (Index == OobeAppCount)
+        return NULL;
+
+    IconSize = GetSystemMetrics(SM_CXSMICON);
+    for (Index = 0; Index < PkgqStateCount; Index++)
+    {
+        LoadStringW(SetupData.hInstance, StateText[Index], Strings[Index], ARRAYSIZE(Strings[Index]));
+        Text.State[Index] = Strings[Index];
+        if (StateIcon[Index] && !Text.Icons[Index])
+            Text.Icons[Index] = (HICON)LoadImageW(SetupData.hInstance, MAKEINTRESOURCEW(StateIcon[Index]), IMAGE_ICON,
+                                                  IconSize, IconSize, LR_DEFAULTCOLOR);
+    }
+    LoadStringW(SetupData.hInstance, IDS_PKGQ_PERCENT, Strings[PkgqStateCount], ARRAYSIZE(Strings[0]));
+    LoadStringW(SetupData.hInstance, IDS_PKGQ_SUMMARY, Strings[PkgqStateCount + 1], ARRAYSIZE(Strings[0]));
+    LoadStringW(SetupData.hInstance, IDS_PKGQ_ACTIVE, Strings[PkgqStateCount + 2], ARRAYSIZE(Strings[0]));
+    Text.PercentFormat = Strings[PkgqStateCount];
+    Text.SummaryFormat = Strings[PkgqStateCount + 1];
+    Text.ActiveFormat = Strings[PkgqStateCount + 2];
+
+    GetWindowRect(hwndBar, &Bar);
+    MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&Bar, 2);
+    GetClientRect(hwndDlg, &Page);
+    ShowWindow(hwndBar, SW_HIDE);
+    ShowWindow(GetDlgItem(hwndDlg, IDC_ITEM), SW_HIDE);
+    ShowWindow(GetDlgItem(hwndDlg, IDC_ACTIVITY), SW_HIDE);
+    SetRect(&Area, Bar.left, Page.top, Bar.right, Page.bottom);
+    hwndList = PkgqViewCreate(hwndDlg, IDC_COMPONENTTABLE, &Area, &Text,
+                              (HFONT)SendMessageW(hwndDlg, WM_GETFONT, 0, 0));
+    if (!hwndList)
+        return NULL;
+    for (Index = 0; Index < OobeAppCount; Index++)
+    {
+        if (OobeApps[Index].Selected)
+            PkgqViewAddItem(hwndList, OobeApps[Index].Name);
+    }
+    return hwndList;
+}
+
 static INT_PTR
 CALLBACK
 FinishPageProc(
@@ -769,7 +832,23 @@ FinishPageProc(
 
         case PM_APPLY_DONE:
             KillTimer(hwndDlg, 1);
+            ShowComponentTable(hwndDlg);
             return TRUE;
+
+        case PM_COMPONENT_CHANGED:
+        {
+            HWND hwndList = GetDlgItem(hwndDlg, IDC_COMPONENTTABLE);
+
+            if (hwndList)
+            {
+                ULONG Percent = HIWORD(lParam);
+
+                PkgqViewSetState(hwndList, (int)wParam, (PKGQ_STATE)LOWORD(lParam),
+                                 Percent == 0xFFFF ? (ULONG)-1 : Percent, NULL);
+            }
+            return TRUE;
+        }
+
 
         case WM_TIMER:
             KillTimer(hwndDlg, 1);
@@ -998,18 +1077,16 @@ UpgradeInstalledCopy(VOID)
 static VOID
 InstallUnattendedComponents(VOID)
 {
-    OOBE_PROGRESS Progress = { NULL, NULL, NULL };
     POOBE_APP Apps;
-    ULONG Count, Index;
+    ULONG Count;
+    DWORD Error;
     HRESULT hrCom;
 
     Count = LoadOobeApps(&Apps, FALSE);
     hrCom = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    for (Index = 0; Index < Count; Index++)
-    {
-        if (Apps[Index].Unattended)
-            InstallOobeApp(&Apps[Index], &Progress);
-    }
+    Error = InstallOobeApps(Apps, Count, TRUE, NULL);
+    if (Error != ERROR_SUCCESS)
+        DPRINT1("The unattended components could not be queued, error %lu\n", Error);
     if (SUCCEEDED(hrCom))
         CoUninitialize();
     if (Apps)
