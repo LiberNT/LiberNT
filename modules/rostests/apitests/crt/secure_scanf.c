@@ -4129,6 +4129,80 @@ test_zero_width_control_edges(void)
 }
 
 static void
+test_zero_width_conversion_classes(void)
+{
+    enum { ZW_COUNT, ZW_COUNT_AFTER, ZW_CHAR, ZW_STRING, ZW_LITERAL };
+    static const struct { const char *name; const char *input; const char *format; int kind; int nret; int wret; int nerr; int werr; int ncount; int wcount; int nx; int wx; unsigned nch; unsigned wch; unsigned nd0; unsigned wd0; unsigned nd1; unsigned wd1; } cases[] = {
+        { "n-empty", "", "%0n", ZW_COUNT, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "n-x", "x", "%0n%c", ZW_COUNT, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "n-space", " ", "%0n%c", ZW_COUNT, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "n-afterdigit", "7x", "%d%0n%c", ZW_COUNT_AFTER, 1, 1, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "c-empty", "", "%0c", ZW_CHAR, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "c-space", " ", "%0c%c", ZW_CHAR, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "c-x", "x", "%0c%c", ZW_CHAR, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "s-empty", "", "%0s", ZW_STRING, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "s-space", " ", "%0s%c", ZW_STRING, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "s-x", "x", "%0s%c", ZW_STRING, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "set-empty", "", "%0[a]", ZW_STRING, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "set-space", " ", "%0[a]%c", ZW_STRING, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "set-a", "a", "%0[a]%c", ZW_STRING, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "setinv-space", " ", "%0[^a]%c", ZW_STRING, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "pct-empty", "", "%0%", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "pct-space", " ", "%0%%c", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "pct-match", "%x", "%0%%c", ZW_LITERAL, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "q-empty", "", "%0q", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "q-space", " ", "%0q%c", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "q-leadmatch", " qx", "%0q%c", ZW_LITERAL, 0, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "incomplete-empty", "", "%0", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+        { "incomplete-space", " ", "%0", ZW_LITERAL, -1, 0, 0, 0, -7, -7, 7, 7, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        wchar_t winput[64], wformat[64], wd[16], wch;
+        unsigned int length = strlen(cases[i].input);
+        int r, e, count, x, k;
+        char d[16], ch;
+        memset(d, 'Z', sizeof(d)); count = -7; x = 7; ch = 'Z'; errno = 0;
+        if (cases[i].kind == ZW_COUNT)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, &count, &ch, 1u);
+        else if (cases[i].kind == ZW_COUNT_AFTER)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, &x, &count, &ch, 1u);
+        else if (cases[i].kind == ZW_CHAR)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, d, 1u, &ch, 1u);
+        else if (cases[i].kind == ZW_STRING)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, d, 8u, &ch, 1u);
+        else
+            r = psnscanf_s(cases[i].input, length, cases[i].format, &ch, 1u);
+        e = errno;
+        ok(r == cases[i].nret && e == cases[i].nerr && count == cases[i].ncount && x == cases[i].nx,
+           "n-zw-%s ret=%d errno=%d count=%d x=%08x\n", cases[i].name, r, e, count, x);
+        ok((unsigned char)ch == cases[i].nch && (unsigned char)d[0] == cases[i].nd0 && (unsigned char)d[1] == cases[i].nd1,
+           "n-zw-%s outputs ch=%02x d=%02x,%02x\n", cases[i].name, (unsigned char)ch, (unsigned char)d[0], (unsigned char)d[1]);
+        for (k = 0; k < length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        for (k = 0; k < 16; k++) wd[k] = L'Z';
+        count = -7; x = 7; wch = L'Z'; errno = 0;
+        if (cases[i].kind == ZW_COUNT)
+            r = psnwscanf_s(winput, length, wformat, &count, &wch, 1u);
+        else if (cases[i].kind == ZW_COUNT_AFTER)
+            r = psnwscanf_s(winput, length, wformat, &x, &count, &wch, 1u);
+        else if (cases[i].kind == ZW_CHAR)
+            r = psnwscanf_s(winput, length, wformat, wd, 1u, &wch, 1u);
+        else if (cases[i].kind == ZW_STRING)
+            r = psnwscanf_s(winput, length, wformat, wd, 8u, &wch, 1u);
+        else
+            r = psnwscanf_s(winput, length, wformat, &wch, 1u);
+        e = errno;
+        ok(r == cases[i].wret && e == cases[i].werr && count == cases[i].wcount && x == cases[i].wx,
+           "w-zw-%s ret=%d errno=%d count=%d x=%08x\n", cases[i].name, r, e, count, x);
+        ok((unsigned)wch == cases[i].wch && (unsigned)wd[0] == cases[i].wd0 && (unsigned)wd[1] == cases[i].wd1,
+           "w-zw-%s outputs ch=%04x d=%04x,%04x\n", cases[i].name, (unsigned)wch, (unsigned)wd[0], (unsigned)wd[1]);
+    }
+}
+
+static void
 test_character_classes(void)
 {
     static const struct { const char *name; wchar_t first; wchar_t second; int ret; int count; int x; unsigned ch; } num_cases[] = {
@@ -5057,6 +5131,7 @@ START_TEST(secure_scanf)
     test_suppression_boundaries();
     test_format_end_edges();
     test_zero_width_control_edges();
+    test_zero_width_conversion_classes();
     test_character_classes();
     test_width_overflow();
     test_integer_overflow_boundaries();
