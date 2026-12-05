@@ -812,6 +812,22 @@ UConverterType U_EXPORT2 ucnv_getType(const UConverter *Cnv)
     }
 }
 
+UBool U_EXPORT2 ucnv_isFixedWidth(const UConverter *Cnv, UErrorCode *Err)
+{
+    UConverterType Type;
+
+    if (!Err || U_FAILURE(*Err))
+        return FALSE;
+    if (!Cnv)
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return FALSE;
+    }
+
+    Type = ucnv_getType(Cnv);
+    return Type == UCNV_SBCS || Type == UCNV_US_ASCII;
+}
+
 const char * U_EXPORT2 ucnv_getName(const UConverter *Cnv, UErrorCode *Err)
 {
     if (!Err || U_FAILURE(*Err))
