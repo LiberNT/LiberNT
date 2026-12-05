@@ -9717,7 +9717,7 @@ static BOOL IntGetFontDefaultChar(_In_ FT_Face Face, _Out_ PWCHAR pDefChar)
         error = FT_Get_WinFNT_Header(Face, &WinFNT);
         IntUnLockFreeType();
         if (!error)
-            *pDefChar = WinFNT.default_char;
+            *pDefChar = WinFNT.default_char + WinFNT.first_char;
         return !error;
     }
 
