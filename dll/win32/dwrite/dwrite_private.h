@@ -576,6 +576,8 @@ extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsi
 extern BOOL opentype_has_kerning_pairs(struct dwrite_fontface *fontface);
 extern HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, struct dwrite_var_axis **axis,
         unsigned int *axis_count);
+extern HRESULT opentype_get_variation_name(const struct file_stream_desc *desc, DWRITE_FONT_PROPERTY_ID property,
+        const DWRITE_FONT_AXIS_VALUE *coordinates, unsigned int coordinate_count, IDWriteLocalizedStrings **names);
 extern void opentype_get_font_instances(const struct file_stream_desc *desc, struct dwrite_font_instances *instances);
 extern void opentype_get_font_instance_values(const struct dwrite_font_instances *instances, unsigned int index,
         DWRITE_FONT_AXIS_VALUE *values);
@@ -584,9 +586,7 @@ extern HRESULT opentype_get_font_axis_names(const struct file_stream_desc *desc,
 extern unsigned int opentype_get_font_axis_value_count(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag);
 extern HRESULT opentype_get_font_axis_value_names(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag,
         unsigned int index, DWRITE_FONT_AXIS_RANGE *range, IDWriteLocalizedStrings **names);
-#ifdef __REACTOS__
 extern BOOL opentype_has_font_variations(const struct file_stream_desc *stream_desc);
-#endif
 extern bool opentype_is_whitespace(unsigned int codepoint);
 
 struct dwrite_colorglyph {

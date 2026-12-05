@@ -555,6 +555,8 @@ struct dwrite_fontset_builder
 
 static HRESULT fontset_create_from_font_data(IDWriteFactory7 *factory, struct dwrite_font_data **fonts,
         unsigned int count, IDWriteFontSet1 **ret);
+static IDWriteLocalizedStrings *fontset_entry_get_property(struct dwrite_fontset_entry *entry,
+        DWRITE_FONT_PROPERTY_ID property);
 
 static struct dwrite_fontset_entry * addref_fontset_entry(struct dwrite_fontset_entry *entry)
 {
@@ -4625,8 +4627,17 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
 
     if (desc->fontset_entry && desc->fontset_entry->named_instance)
     {
+        IDWriteLocalizedStrings *names;
+
         data->fontset_entry = addref_fontset_entry(desc->fontset_entry);
         data->simulations = desc->simulations;
+        if ((names = fontset_entry_get_property(desc->fontset_entry, family_model == DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC ?
+                DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME : DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME)))
+        {
+            if (data->names)
+                IDWriteLocalizedStrings_Release(data->names);
+            data->names = names;
+        }
         for (i = 0; i < data->fontset_entry->axis_value_count; ++i)
         {
             const DWRITE_FONT_AXIS_VALUE *axis = &data->fontset_entry->axis_values[i];
@@ -8003,6 +8014,14 @@ static IDWriteLocalizedStrings * fontset_entry_get_property(struct dwrite_fontse
     stream_desc.face_type = entry->face_type;
     stream_desc.face_index = entry->face_index;
 
+    if (entry->axis_value_count && (property == DWRITE_FONT_PROPERTY_ID_FULL_NAME ||
+            property == DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME ||
+            property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME ||
+            property == DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME) &&
+            SUCCEEDED(opentype_get_variation_name(&stream_desc, property,
+                entry->axis_values, entry->axis_value_count, &value)))
+        goto done;
+
     if (property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME)
         opentype_get_font_familyname(&stream_desc, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, &value);
     else if (property == DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME)
@@ -8079,6 +8098,7 @@ static IDWriteLocalizedStrings * fontset_entry_get_property(struct dwrite_fontse
     else
         WARN("Unsupported property %u.\n", property);
 
+done:
     if (stream_desc.stream)
         IDWriteFontFileStream_Release(stream_desc.stream);
 

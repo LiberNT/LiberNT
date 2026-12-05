@@ -48,6 +48,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 #define MS_KERN_TAG DWRITE_MAKE_OPENTYPE_TAG('k','e','r','n')
 #define MS_FVAR_TAG DWRITE_MAKE_OPENTYPE_TAG('f','v','a','r')
 #define MS_STAT_TAG DWRITE_MAKE_OPENTYPE_TAG('S','T','A','T')
+#define STAT_AXIS_VALUE_ELIDABLE 0x2
+#define VARIATION_POSTSCRIPT_PREFIX_NAME_ID 25
 
 /* 'sbix' formats */
 #define MS_PNG__TAG DWRITE_MAKE_OPENTYPE_TAG('p','n','g',' ')
@@ -1343,6 +1345,7 @@ struct stat_axis_value_info
     float maximum;
     unsigned int name_id;
     unsigned int table_index;
+    unsigned int flags;
 };
 
 static const void *table_read_ensure(const struct dwrite_fonttable *table, unsigned int offset, unsigned int size)
@@ -2753,6 +2756,7 @@ static void opentype_read_stat_axis_value(const struct stat_axis_value *value, u
 {
     info->name_id = GET_BE_WORD(value->name_id);
     info->table_index = index;
+    info->flags = GET_BE_WORD(value->flags);
     info->nominal = GET_BE_FIXED(value->nominal);
     if (GET_BE_WORD(value->format) == 2)
     {
@@ -2761,6 +2765,281 @@ static void opentype_read_stat_axis_value(const struct stat_axis_value *value, u
     }
     else
         info->minimum = info->maximum = info->nominal;
+}
+
+struct stat_name_axis
+{
+    struct stat_axis_value_info choice;
+    unsigned int ordering;
+    unsigned int index;
+    unsigned int rank;
+    float coordinate;
+    BOOL wss;
+    BOOL compound;
+};
+
+static int __cdecl stat_name_axis_compare(const void *left, const void *right)
+{
+    const struct stat_name_axis *a = left, *b = right;
+
+    return a->ordering != b->ordering ? (int)a->ordering - (int)b->ordering : (int)a->index - (int)b->index;
+}
+
+static void opentype_match_stat_compound(const struct dwrite_fonttable *stat, unsigned int offset,
+        struct stat_name_axis *axes, unsigned int axis_count)
+{
+    unsigned int count = table_read_be_word(stat, offset + 2);
+    unsigned int first = axis_count, i, index;
+    BOOL wss = FALSE;
+
+    if (!count || !table_read_ensure(stat, offset, 8 + 6 * count))
+        return;
+    for (i = 0; i < count; ++i)
+    {
+        index = table_read_be_word(stat, offset + 8 + i * 6);
+        if (index >= axis_count || axes[index].compound ||
+                axes[index].coordinate != table_read_be_fixed(stat, offset + 10 + i * 6))
+            return;
+        if (first == axis_count || axes[index].ordering < axes[first].ordering)
+            first = index;
+        wss |= axes[index].wss;
+    }
+    for (i = 0; i < count; ++i)
+    {
+        index = table_read_be_word(stat, offset + 8 + i * 6);
+        axes[index].compound = TRUE;
+        axes[index].rank = 0;
+    }
+    axes[first].wss = wss;
+    axes[first].rank = 4;
+    axes[first].choice.name_id = table_read_be_word(stat, offset + 6);
+    axes[first].choice.flags = table_read_be_word(stat, offset + 4);
+}
+
+static void opentype_select_stat_labels(const struct dwrite_fonttable *stat, const struct stat_header *header,
+        struct stat_name_axis *axes, unsigned int axis_count)
+{
+    unsigned int i, index, rank, offset = GET_BE_DWORD(header->values_offset);
+    unsigned int count = GET_BE_WORD(header->value_count);
+    const WORD *offsets = opentype_get_stat_value_offsets(stat, header);
+    const struct stat_axis_value *value;
+    struct stat_axis_value_info info;
+    struct stat_name_axis *axis;
+    float distance, previous;
+
+    if (!offsets)
+        return;
+    for (i = 0; i < count; ++i)
+    {
+        unsigned int relative = GET_BE_WORD(offsets[i]);
+
+        if (relative > stat->size - offset)
+            continue;
+        if (table_read_be_word(stat, offset + relative) == 4)
+        {
+            if (table_read_ensure(stat, offset + relative, 8))
+                opentype_match_stat_compound(stat, offset + relative, axes, axis_count);
+            continue;
+        }
+        if (!(value = opentype_get_stat_axis_value(stat, offset, relative)))
+            continue;
+        index = GET_BE_WORD(value->axis_index);
+        if (index >= axis_count || axes[index].compound)
+            continue;
+        axis = &axes[index];
+        opentype_read_stat_axis_value(value, i, &info);
+        distance = max(axis->coordinate, info.nominal) - min(axis->coordinate, info.nominal);
+        previous = max(axis->coordinate, axis->choice.nominal) - min(axis->coordinate, axis->choice.nominal);
+        if (!distance)
+            rank = 3;
+        else if (axis->coordinate >= info.minimum && axis->coordinate <= info.maximum)
+            rank = 2;
+        else
+            rank = 1;
+        if (rank > axis->rank || (rank == axis->rank &&
+                (distance < previous || (distance == previous && info.nominal > axis->choice.nominal))))
+        {
+            axis->choice = info;
+            axis->rank = rank;
+        }
+    }
+}
+
+static HRESULT opentype_join_localized_names(IDWriteLocalizedStrings **parts, unsigned int count,
+        const WCHAR *locale, BOOL postscript, IDWriteLocalizedStrings *names)
+{
+    UINT32 i, index, length;
+    BOOL exists;
+    size_t used = 0;
+    HRESULT hr;
+    WCHAR *buffer;
+    UINT32 *indices;
+
+    if (!(indices = calloc(count, sizeof(*indices))))
+        return E_OUTOFMEMORY;
+    for (i = 0; i < count; ++i)
+    {
+        IDWriteLocalizedStrings_FindLocaleName(parts[i], locale, &index, &exists);
+        if (!exists)
+            IDWriteLocalizedStrings_FindLocaleName(parts[i], L"en-us", &index, &exists);
+        indices[i] = exists ? index : 0;
+        IDWriteLocalizedStrings_GetStringLength(parts[i], indices[i], &length);
+        if (length >= SIZE_MAX / sizeof(*buffer) - used)
+        {
+            free(indices);
+            return E_OUTOFMEMORY;
+        }
+        used += length + 1;
+    }
+    if (!(buffer = calloc(used, sizeof(*buffer))))
+    {
+        free(indices);
+        return E_OUTOFMEMORY;
+    }
+
+    used = 0;
+    for (i = 0; i < count; ++i)
+    {
+        WCHAR *in, *out;
+
+        if (used)
+            buffer[used++] = postscript ? '-' : ' ';
+        IDWriteLocalizedStrings_GetStringLength(parts[i], indices[i], &length);
+        IDWriteLocalizedStrings_GetString(parts[i], indices[i], buffer + used, length + 1);
+        if (postscript)
+        {
+            for (in = out = buffer + used; *in; ++in)
+            {
+                if (*in > ' ' && *in <= '~' && !wcschr(L"[](){}<>/%", *in))
+                    *out++ = *in;
+            }
+            *out = 0;
+        }
+        used += wcslen(buffer + used);
+    }
+    hr = add_localizedstring_sorted(names, locale, buffer);
+    free(buffer);
+    free(indices);
+    return hr;
+}
+
+HRESULT opentype_get_variation_name(const struct file_stream_desc *desc, DWRITE_FONT_PROPERTY_ID property,
+        const DWRITE_FONT_AXIS_VALUE *coordinates, unsigned int coordinate_count, IDWriteLocalizedStrings **names)
+{
+    const BOOL postscript = property == DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME;
+    const BOOL family = postscript || property == DWRITE_FONT_PROPERTY_ID_FULL_NAME;
+    const BOOL wss = property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME;
+    struct dwrite_fonttable stat, name = {0};
+    struct stat_name_axis *axes = NULL;
+    const struct stat_header *header;
+    IDWriteLocalizedStrings **parts = NULL;
+    struct dwrite_var_axis *font_axes = NULL;
+    unsigned int axis_count, font_axis_count, used = 0, i, j;
+    HRESULT hr = E_FAIL;
+
+    *names = NULL;
+    if (!opentype_has_font_variations(desc))
+        return E_FAIL;
+    opentype_get_font_table(desc, MS_STAT_TAG, &stat);
+    if (!(header = opentype_get_stat_header(&stat)))
+        goto done;
+    axis_count = GET_BE_WORD(header->axis_count);
+    if (FAILED(hr = opentype_get_font_var_axis(desc, &font_axes, &font_axis_count)))
+        goto done;
+    if (!(axes = calloc(axis_count, sizeof(*axes))) || !(parts = calloc(axis_count + 1, sizeof(*parts))))
+    {
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+    for (i = 0; i < font_axis_count; ++i)
+    {
+        const struct dwrite_var_axis *axis = &font_axes[i];
+        struct stat_name_axis *label;
+
+        if (axis->table_index >= axis_count)
+            continue;
+        label = &axes[axis->table_index];
+        label->index = axis->table_index;
+        label->ordering = axis->ordering;
+        label->wss = axis->tag == DWRITE_FONT_AXIS_TAG_WEIGHT || axis->tag == DWRITE_FONT_AXIS_TAG_WIDTH ||
+                axis->tag == DWRITE_FONT_AXIS_TAG_SLANT || axis->tag == DWRITE_FONT_AXIS_TAG_ITALIC;
+        label->coordinate = axis->default_value;
+        for (j = 0; j < coordinate_count; ++j)
+        {
+            if (coordinates[j].axisTag != axis->tag)
+                continue;
+            if (coordinates[j].value < axis->min_value)
+                label->coordinate = axis->min_value;
+            else if (coordinates[j].value > axis->max_value)
+                label->coordinate = axis->max_value;
+            else if (coordinates[j].value >= axis->min_value && coordinates[j].value <= axis->max_value)
+                label->coordinate = coordinates[j].value;
+            break;
+        }
+    }
+    opentype_select_stat_labels(&stat, header, axes, axis_count);
+    qsort(axes, axis_count, sizeof(*axes), stat_name_axis_compare);
+
+    if (FAILED(hr = opentype_get_font_table(desc, MS_NAME_TAG, &name)))
+        goto done;
+    if (family)
+    {
+        if (!postscript || FAILED(opentype_get_font_strings_from_id(&name, VARIATION_POSTSCRIPT_PREFIX_NAME_ID,
+                &parts[used])))
+            hr = opentype_get_font_familyname(desc, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &parts[used]);
+        if (FAILED(hr) || !parts[used])
+            goto done;
+        ++used;
+    }
+    for (i = 0; i < axis_count; ++i)
+    {
+        if (!axes[i].rank || (axes[i].choice.flags & STAT_AXIS_VALUE_ELIDABLE) || (wss && !axes[i].wss))
+            continue;
+        if (SUCCEEDED(opentype_get_font_strings_from_id(&name, axes[i].choice.name_id, &parts[used])))
+            ++used;
+    }
+    if (!used)
+    {
+        unsigned int fallback = GET_BE_WORD(header->minor_version) ?
+                table_read_be_word(&stat, sizeof(*header)) : 2;
+
+        hr = opentype_get_font_strings_from_id(&name, fallback, names);
+        goto done;
+    }
+
+    if (FAILED(hr = create_localizedstrings(names)))
+        goto done;
+    for (i = 0; i < used; ++i)
+    {
+        for (j = 0; j < get_localizedstrings_count(parts[i]); ++j)
+        {
+            WCHAR locale[LOCALE_NAME_MAX_LENGTH];
+            UINT32 index;
+            BOOL exists;
+
+            if (FAILED(IDWriteLocalizedStrings_GetLocaleName(parts[i], j, locale, ARRAY_SIZE(locale))))
+                continue;
+            IDWriteLocalizedStrings_FindLocaleName(*names, locale, &index, &exists);
+            if (!exists && FAILED(hr = opentype_join_localized_names(parts, used, locale, postscript, *names)))
+            {
+                IDWriteLocalizedStrings_Release(*names);
+                *names = NULL;
+                goto done;
+            }
+        }
+    }
+
+done:
+    for (i = 0; i < used; ++i)
+        IDWriteLocalizedStrings_Release(parts[i]);
+    if (stat.context)
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, stat.context);
+    if (name.context)
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, name.context);
+    free(font_axes);
+    free(axes);
+    free(parts);
+    return hr;
 }
 
 static unsigned int opentype_get_stat_axis_values(const struct dwrite_fonttable *stat,
@@ -7140,7 +7419,6 @@ static void opentype_font_var_add_static_axis(struct dwrite_var_axis *axes, unsi
         axis->min_value = axis->max_value = axis->default_value = value;
 }
 
-#ifdef __REACTOS__
 BOOL opentype_has_font_variations(const struct file_stream_desc *stream_desc)
 {
     const struct fvar_header *header;
@@ -7160,7 +7438,6 @@ BOOL opentype_has_font_variations(const struct file_stream_desc *stream_desc)
     return ret;
 }
 
-#endif
 void opentype_get_font_instances(const struct file_stream_desc *desc, struct dwrite_font_instances *instances)
 {
     unsigned int axes_offset, axis_count, axis_size, count, instance_size, offset;
