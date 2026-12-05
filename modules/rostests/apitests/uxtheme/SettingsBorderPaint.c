@@ -9,7 +9,7 @@
 #include <windows.h>
 #include <dwmapi.h>
 
-#define EDGE_COUNT 3
+#define EDGE_COUNT 5
 #define CHANNEL_COUNT 3
 #define SAMPLE_COUNT 66
 
@@ -53,6 +53,11 @@ static BOOL ReadBands(RECT rect, struct Bands *bands)
             {
                 x = rect.right - 200 + position * 12;
                 y = rect.bottom - offset - 1;
+            }
+            else if (edge >= 3)
+            {
+                x = edge == 3 ? rect.left + offset + 1 : rect.right - offset - 2;
+                y = rect.top + 8 + position;
             }
             COLORREF value = GetPixel(screen, x, y);
             if (value == CLR_INVALID)
@@ -138,7 +143,7 @@ START_TEST(SettingsBorderPaint)
         }
     }
 
-    static const char *edges[EDGE_COUNT] = {"left", "right", "bottom"};
+    static const char *edges[EDGE_COUNT] = {"left", "right", "bottom", "upper left", "upper right"};
     for (UINT edge = 0; edge < EDGE_COUNT; ++edge)
         for (UINT channel = 0; channel < CHANNEL_COUNT; ++channel)
             if (bands[0].Median[edge][channel] >= 128)
