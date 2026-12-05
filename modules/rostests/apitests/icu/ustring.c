@@ -416,6 +416,37 @@ static void TestStandardConverterLabels(HMODULE Icu)
     }
 }
 
+static void TestConverterOptions(void)
+{
+    static const struct
+    {
+        const char *Input, *Name;
+        int32_t Status;
+    } Cases[] =
+    {
+        {"UTF-8", "UTF-8", 0}, {"UTF-8,ignored=1", "UTF-8", 0},
+        {"UTF-8,locale=ja", "UTF-8", 0}, {"UTF-8,version=1", "UTF-8", 0},
+        {"UTF-8,swaplfnl", "UTF-8", 0}, {"utf8,", "UTF-8", 0},
+        {"utf8,,x", "UTF-8", 0}, {"u*T@f08,locale=fr", "UTF-8", 0},
+        {"ISO-8859-1", "ISO-8859-1", 0}, {"ISO-8859-1,version=1", "ISO-8859-1", 0},
+        {",locale=en", NULL, 1},
+    };
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        int32_t Status = 0, NameStatus = 0;
+        UConverter *Converter = pucnv_open ? pucnv_open(Cases[Index].Input, &Status) : NULL;
+        const char *Name = Converter && pucnv_getName ? pucnv_getName(Converter, &NameStatus) : NULL;
+
+        ok(!!Converter == !!Cases[Index].Name && Status == Cases[Index].Status,
+           "Opening %s returned %p, status %d\n", Cases[Index].Input, Converter, Status);
+        ok(Cases[Index].Name ? Name && !strcmp(Name, Cases[Index].Name) && NameStatus == 0 : Name == NULL,
+           "Converter name for %s was %s, name status %d\n",
+           Cases[Index].Input, Name ? Name : "(null)", NameStatus);
+        if (Converter && pucnv_close) pucnv_close(Converter);
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -435,6 +466,7 @@ START_TEST(converter_metadata)
     TestFuzzyConverterAlias(Icu);
     TestDefaultConverter(Icu, Forward);
     TestStandardConverterLabels(Icu);
+    TestConverterOptions();
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }
