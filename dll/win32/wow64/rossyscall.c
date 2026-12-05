@@ -480,6 +480,16 @@ static void put_pfn_array( ULONG *pfns32, const ULONG_PTR *pfns, ULONG_PTR count
     for (i = 0; i < count; i++) pfns32[i] = (ULONG)pfns[i];
 }
 
+NTSYSAPI NTSTATUS WINAPI NtCompareSigningLevels( UCHAR, UCHAR );
+
+NTSTATUS WINAPI wow64_NtCompareSigningLevels( UINT *args )
+{
+    UCHAR first = get_ulong( &args );
+    UCHAR second = get_ulong( &args );
+
+    return NtCompareSigningLevels( first, second );
+}
+
 /**********************************************************************
  *           wow64_NtAccessCheckByType
  */

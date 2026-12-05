@@ -85,6 +85,13 @@ __kernel_entry
 NTSYSCALLAPI
 NTSTATUS
 NTAPI
+NtCompareSigningLevels(
+    _In_ SE_SIGNING_LEVEL FirstSigningLevel,
+    _In_ SE_SIGNING_LEVEL SecondSigningLevel);
+
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
 NtAccessCheck(
     _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
     _In_ HANDLE ClientToken,

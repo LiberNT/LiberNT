@@ -75,6 +75,7 @@ extern void func_NtAllocateVirtualMemory(void);
 extern void func_NtApphelpCacheControl(void);
 extern void func_NtCompareTokens(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
+extern void func_NtCompareSigningLevels(void);
 extern void func_NtContinue(void);
 #endif
 extern void func_NtConvertAuxiliaryCounter(void);
@@ -392,6 +393,7 @@ const struct test winetest_testlist[] =
     { "NtApphelpCacheControl",          func_NtApphelpCacheControl },
     { "NtCompareTokens",                func_NtCompareTokens },
 #if defined(_M_IX86) || defined(_M_AMD64)
+    { "NtCompareSigningLevels",         func_NtCompareSigningLevels },
     { "NtContinue",                     func_NtContinue },
 #endif
     { "NtConvertAuxiliaryCounter",      func_NtConvertAuxiliaryCounter },
