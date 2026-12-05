@@ -288,6 +288,36 @@ static void TestStandardErrorNames(PFN_U_ERROR_NAME ErrorName)
     CheckStatusName(ErrorName, 33, "[BOGUS UErrorCode]");
 }
 
+typedef int (__cdecl *PFN_UCNV_COMPARE_NAMES)(const char *, const char *);
+
+static void TestCompareConverterNames(HMODULE Icu, HMODULE Forward)
+{
+    static const struct
+    {
+        const char *Left, *Right;
+        int Order;
+    } Cases[] =
+    {
+        {"utf8", "UTF-8", 0}, {"u*T@f08", "UTF 8", 0}, {"utf09", "utf8", 1},
+        {"utf8", "utf09", -1}, {"CP01252", "cp1252", 0}, {"a005b00", "a5b0", 0},
+        {"A-001B", "a1b", 0}, {"x", "x0", -1}, {"x00", "x0", 0}, {"", "", 0}, {"a", "b", -1},
+        {"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzA",
+         "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzB", -1}
+    };
+    PFN_UCNV_COMPARE_NAMES Compare = Icu ? (PFN_UCNV_COMPARE_NAMES)GetProcAddress(Icu, "ucnv_compareNames") : NULL;
+    FARPROC ForwardCompare = Forward ? GetProcAddress(Forward, "ucnv_compareNames") : NULL;
+
+    ok(Compare != NULL && (FARPROC)Compare == ForwardCompare, "Expected the ucnv_compareNames forwarder\n");
+    for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        int Result = Compare ? Compare(Cases[Index].Left, Cases[Index].Right) : 0;
+
+        ok(Compare && (Result > 0) - (Result < 0) == Cases[Index].Order,
+           "Comparison of %s and %s returned %d, expected sign %d\n",
+           Cases[Index].Left, Cases[Index].Right, Result, Cases[Index].Order);
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -300,6 +330,7 @@ START_TEST(converter_metadata)
     ok(ErrorName != NULL && (FARPROC)ErrorName == ForwardName, "Expected the u_errorName forwarder\n");
     TestWarningNames(ErrorName);
     TestStandardErrorNames(ErrorName);
+    TestCompareConverterNames(Icu, Forward);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }

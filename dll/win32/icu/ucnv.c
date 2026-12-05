@@ -129,6 +129,56 @@ void U_EXPORT2 UCNV_FROM_U_CALLBACK_STOP(const void *Context, UConverterFromUnic
                                         const UChar *CodeUnits, int32_t Length, UChar32 CodePoint,
                                         UConverterCallbackReason Reason, UErrorCode *Err);
 
+static char IcuReadNameChar(const char **Name)
+{
+    while (**Name)
+    {
+        char Character = **Name;
+
+        ++(*Name);
+        if (Character >= 'A' && Character <= 'Z')
+            return Character + ('a' - 'A');
+        if ((Character >= 'a' && Character <= 'z') ||
+            (Character >= '0' && Character <= '9'))
+            return Character;
+    }
+    return 0;
+}
+
+static char IcuReadAliasChar(const char **Name, BOOL *PreviousDigit)
+{
+    char Character = IcuReadNameChar(Name);
+
+    while (Character == '0' && !*PreviousDigit)
+    {
+        const char *Next = *Name;
+        char Following = IcuReadNameChar(&Next);
+
+        if (Following < '0' || Following > '9')
+            break;
+        *Name = Next;
+        Character = Following;
+    }
+    *PreviousDigit = Character >= '0' && Character <= '9';
+    return Character;
+}
+
+int U_EXPORT2 ucnv_compareNames(const char *Left, const char *Right)
+{
+    BOOL LeftDigit = FALSE, RightDigit = FALSE;
+    char LeftChar, RightChar;
+
+    do
+    {
+        LeftChar = IcuReadAliasChar(&Left, &LeftDigit);
+        RightChar = IcuReadAliasChar(&Right, &RightDigit);
+        if (LeftChar != RightChar)
+            return LeftChar - RightChar;
+    } while (LeftChar);
+
+    return 0;
+}
+
 static BOOL IcuNormalizeName(const char *Name, char *Buffer)
 {
     size_t Length = 0;
