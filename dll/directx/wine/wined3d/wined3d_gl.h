@@ -925,6 +925,9 @@ bool wined3d_device_gl_create_bo(struct wined3d_device_gl *device_gl,
 void wined3d_device_gl_create_primary_opengl_context_cs(void *object);
 void wined3d_device_gl_delete_opengl_contexts_cs(void *object);
 HDC wined3d_device_gl_get_backup_dc(struct wined3d_device_gl *device_gl);
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+void wined3d_gl_use_software_icd(HWND window);
+#endif
 GLbitfield wined3d_device_gl_get_memory_type_flags(unsigned int memory_type_idx);
 GLenum wined3d_device_gl_get_memory_type_binding(unsigned int memory_type_idx);
 

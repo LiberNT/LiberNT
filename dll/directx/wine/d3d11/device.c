@@ -5067,6 +5067,9 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFormatSupport(ID3D11Device5 *
 
     if (format == DXGI_FORMAT_UNKNOWN)
     {
+        *format_support = 0;
+        if (device->state->feature_level < D3D_FEATURE_LEVEL_10_0)
+            return E_FAIL;
         *format_support = D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
         return S_OK;
     }

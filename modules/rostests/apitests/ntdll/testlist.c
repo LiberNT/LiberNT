@@ -269,6 +269,7 @@ extern void func_RtlSecondsSince1980ToTime(void);
 extern void func_RtlReAllocateHeap(void);
 extern void func_RtlSRWLock(void);
 extern void func_RtlRemovePrivileges(void);
+extern void func_RtlReportSilentProcessExit(void);
 extern void func_RtlUnhandledExceptionFilter(void);
 extern void func_RtlInitUTF8String(void);
 extern void func_RtlPrefixUnicodeString(void);
@@ -587,6 +588,7 @@ const struct test winetest_testlist[] =
     { "RtlReAllocateHeap",              func_RtlReAllocateHeap },
     { "RtlSRWLock",                     func_RtlSRWLock },
     { "RtlRemovePrivileges",            func_RtlRemovePrivileges },
+    { "RtlReportSilentProcessExit",     func_RtlReportSilentProcessExit },
     { "RtlUnhandledExceptionFilter",    func_RtlUnhandledExceptionFilter },
     { "RtlUnicodeStringToAnsiSize",     func_RtlxUnicodeStringToAnsiSize }, /* For some reason, starting test name with Rtlx hides it */
     { "RtlInitUTF8String",             func_RtlInitUTF8String },

@@ -16,6 +16,7 @@ typedef unsigned char BOOLEAN;
 typedef char CHAR, *PCHAR, *PSTR, *PCH;
 typedef const char *PCCH;
 typedef void VOID, *PVOID, *HANDLE;
+typedef unsigned char BOOLEAN;
 
 #define TRUE 1
 #define FALSE 0
@@ -35,6 +36,9 @@ typedef struct _CONTEXT
 #define STATUS_ASSERTION_FAILURE ((NTSTATUS)0xC0000420)
 #define ZwCurrentProcess() ((HANDLE)(intptr_t)-1)
 #define ZwCurrentThread() ((HANDLE)(intptr_t)-2)
+
+#define DPFLTR_ERROR_LEVEL 0
+#define DPFLTR_DEFAULT_ID 101
 
 ULONG DbgPrint(const char *Format, ...);
 ULONG DbgPrintEx(ULONG ComponentId, ULONG Level, const char *Format, ...);

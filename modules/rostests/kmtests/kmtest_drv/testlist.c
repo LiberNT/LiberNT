@@ -42,6 +42,7 @@ KMT_TESTFUNC Test_DxgkAdapterCaps;
 KMT_TESTFUNC Test_DxgkNodeAffinity;
 KMT_TESTFUNC Test_DxgkNodeStatistics;
 KMT_TESTFUNC Test_DxgkTdrPolicy;
+KMT_TESTFUNC Test_DxgkSharedPower;
 KMT_TESTFUNC Test_DxgkFenceConcurrency;
 KMT_TESTFUNC Test_DxgkGpuFaultPolicy;
 KMT_TESTFUNC Test_DxgkKeyedMutex;
@@ -607,6 +608,7 @@ const KMT_TEST TestList[] =
     { "DxgkTdrPolicy",                      Test_DxgkTdrPolicy },
     { "DxgkFenceConcurrency",               Test_DxgkFenceConcurrency },
     { "DxgkGpuFaultPolicy",                 Test_DxgkGpuFaultPolicy },
+    { "DxgkSharedPower",                    Test_DxgkSharedPower },
     { "DxgkKeyedMutex",                     Test_DxgkKeyedMutex },
     { "DxgkCoreConcurrency",                Test_DxgkCoreConcurrency },
     { "DxgkContextSync",                   Test_DxgkContextSync },

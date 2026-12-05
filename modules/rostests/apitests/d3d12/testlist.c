@@ -61,6 +61,9 @@ extern void func_uav(void);
 extern void func_uavclear(void);
 extern void func_versions(void);
 extern void func_viewdesc(void);
+extern void func_viewdesc_srv(void);
+extern void func_viewdesc_uav(void);
+extern void func_viewdesc_targets(void);
 extern void func_video(void);
 extern void func_viewinst(void);
 extern void func_vrs(void);
@@ -120,6 +123,9 @@ const struct test winetest_testlist[] =
     { "uavclear", func_uavclear },
     { "versions", func_versions },
     { "viewdesc", func_viewdesc },
+    { "viewdesc_srv", func_viewdesc_srv },
+    { "viewdesc_uav", func_viewdesc_uav },
+    { "viewdesc_targets", func_viewdesc_targets },
     { "video", func_video },
     { "viewinst", func_viewinst },
     { "vrs", func_vrs },

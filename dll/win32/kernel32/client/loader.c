@@ -963,8 +963,7 @@ BOOLEAN
 WINAPI
 BasepGetModuleHandleExW(BOOLEAN NoLock, DWORD dwPublicFlags, LPCWSTR lpwModuleName, HMODULE *phModule)
 {
-    ULONG_PTR Cookie;
-    NTSTATUS Status = STATUS_SUCCESS, Status2;
+    NTSTATUS Status = STATUS_SUCCESS;
     HANDLE hModule = NULL;
     UNICODE_STRING ModuleNameU;
     DWORD dwValid;
@@ -974,21 +973,7 @@ BasepGetModuleHandleExW(BOOLEAN NoLock, DWORD dwPublicFlags, LPCWSTR lpwModuleNa
     dwValid = BasepGetModuleHandleExParameterValidation(dwPublicFlags, lpwModuleName, phModule);
     ASSERT(dwValid == BASEP_GET_MODULE_HANDLE_EX_PARAMETER_VALIDATION_CONTINUE);
 
-    if (dwPublicFlags & GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT)
-        NoLock = TRUE;
-
-    /* Acquire lock if necessary */
-    if (!NoLock)
-    {
-        Status = LdrLockLoaderLock(0, NULL, &Cookie);
-        if (!NT_SUCCESS(Status))
-        {
-            /* Fail */
-            BaseSetLastNTError(Status);
-            if (phModule) *phModule = NULL;
-            return NT_SUCCESS(Status);
-        }
-    }
+    UNREFERENCED_PARAMETER(NoLock);
 
     if (!(dwPublicFlags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS))
     {
@@ -1039,13 +1024,6 @@ quickie:
     /* Set last error in case of failure */
     if (!NT_SUCCESS(Status))
         BaseSetLastNTError(Status);
-
-    /* Unlock loader lock if it was acquired */
-    if (!NoLock)
-    {
-        Status2 = LdrUnlockLoaderLock(0, Cookie);
-        ASSERT(NT_SUCCESS(Status2));
-    }
 
     /* Set the module handle to the caller */
     if (phModule) *phModule = hModule;

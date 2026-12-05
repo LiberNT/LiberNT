@@ -139,6 +139,9 @@ IntHideDesktop(PDESKTOP Desktop);
 BOOL IntSetThreadDesktop(IN HDESK hDesktop,
                          IN BOOL FreeOnFailure);
 
+VOID FASTCALL IntLockDesktopHandles(VOID);
+VOID FASTCALL IntUnlockDesktopHandles(VOID);
+
 NTSTATUS
 FASTCALL
 IntResolveDesktop(

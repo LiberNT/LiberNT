@@ -83,6 +83,7 @@ list(APPEND SOURCE
     RetainedDCResize.c
     WindowRegionDC.c
     GetIconInfo.c
+    GetKeyboardLayoutName.c
     GetKeyState.c
     GetMessageTime.c
     GetPeekMessage.c

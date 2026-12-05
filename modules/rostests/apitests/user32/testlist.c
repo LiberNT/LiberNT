@@ -84,6 +84,7 @@ extern void func_MdiCreateDelivery(void);
 extern void func_RetainedDCResize(void);
 extern void func_WindowRegionDC(void);
 extern void func_GetIconInfo(void);
+extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_GetMessageTime(void);
 extern void func_GetPeekMessage(void);
@@ -282,6 +283,7 @@ const struct test winetest_testlist[] =
     { "RetainedDCResize", func_RetainedDCResize },
     { "WindowRegionDC", func_WindowRegionDC },
     { "GetIconInfo", func_GetIconInfo },
+    { "GetKeyboardLayoutName", func_GetKeyboardLayoutName },
     { "GetKeyState", func_GetKeyState },
     { "GetMessageTime", func_GetMessageTime },
     { "GetPeekMessage", func_GetPeekMessage },

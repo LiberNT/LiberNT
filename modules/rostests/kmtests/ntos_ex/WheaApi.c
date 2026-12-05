@@ -15,7 +15,6 @@ static LONG Uninitialized;
 
 static
 NTSTATUS
-NTAPI
 TestInitialize(
     _In_ PVOID Context,
     _In_ ULONG ErrorSourceId)
@@ -27,7 +26,6 @@ TestInitialize(
 
 static
 VOID
-NTAPI
 TestUninitialize(
     _In_ PVOID Context)
 {
@@ -37,7 +35,6 @@ TestUninitialize(
 
 static
 NTSTATUS
-NTAPI
 TestFailInitialize(
     _In_ PVOID Context,
     _In_ ULONG ErrorSourceId)

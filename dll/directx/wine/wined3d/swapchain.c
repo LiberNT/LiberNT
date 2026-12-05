@@ -280,6 +280,10 @@ void CDECL wined3d_swapchain_set_window(struct wined3d_swapchain *swapchain, HWN
 
     swapchain->win_handle = window;
 
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+    if (swapchain->device->adapter->software_rasterizer && window != GetDesktopWindow())
+        wined3d_gl_use_software_icd(window);
+#endif
     if (!(swapchain->dc = GetDCEx(swapchain->win_handle, 0, DCX_USESTYLE | DCX_CACHE)))
         WARN("Failed to retrieve device context, trying swapchain backup.\n");
 }
@@ -2318,6 +2322,10 @@ static HRESULT wined3d_swapchain_init(struct wined3d_swapchain *swapchain, struc
         return HRESULT_FROM_WIN32(GetLastError());
     }
 
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+    if (device->adapter->software_rasterizer && window != GetDesktopWindow())
+        wined3d_gl_use_software_icd(window);
+#endif
     if (!(swapchain->dc = GetDCEx(swapchain->win_handle, 0, DCX_USESTYLE | DCX_CACHE)))
         WARN("Failed to retrieve device context, trying swapchain backup.\n");
 

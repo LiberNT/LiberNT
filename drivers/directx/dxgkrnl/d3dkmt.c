@@ -15739,6 +15739,24 @@ DxgkDispatchDeviceControl(
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_RXGK_QUERY_MONITOR_DESCRIPTOR)
         return DxgkpChildQueryMonitorDescriptor(DeviceObject, Irp);
 
+    if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_GRAPHICSPOWER_REGISTER)
+    {
+        if (Stack->MajorFunction != IRP_MJ_INTERNAL_DEVICE_CONTROL ||
+            Irp->RequestorMode != KernelMode ||
+            !DxgkpIsAdapterFdo(DeviceObject))
+        {
+            Status = STATUS_INVALID_DEVICE_REQUEST;
+            Irp->IoStatus.Information = 0;
+        }
+        else
+        {
+            Status = DxgkpSharedPowerRegister(DXGKRNL_ADAPTER_FROM_DEVOBJ(DeviceObject), Irp);
+        }
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
+
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_ACPI_EVAL_METHOD &&
         DeviceObject->DeviceExtension != NULL &&
         *(PULONG)DeviceObject->DeviceExtension == DXGK_CHILD_PDO_SIGNATURE)
