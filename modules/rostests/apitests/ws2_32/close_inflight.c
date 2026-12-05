@@ -167,6 +167,7 @@ static void TestCloseWithBlockedSend(void)
     if (Wait != WAIT_OBJECT_0) goto Cleanup;
     trace("closesocket returned %lu after %I64u ms\n", Context->CloseError, Context->CloseElapsed);
     ok(Context->CloseError == 0, "closesocket failed with %lu\n", Context->CloseError);
+    /* TODO: closesocket returning without waiting for the blocked send needs a non-timing check */
 
     Wait = WaitForSingleObject(SendThread, 2000);
     ok(Wait == WAIT_OBJECT_0, "Send did not return after close, wait %lu\n", Wait);
@@ -221,6 +222,7 @@ static void TestCloseWithQueuedData(BOOL HalfClose)
     if (HalfClose)
     {
         ok(shutdown(Client, SD_SEND) == 0, "shutdown failed with %d\n", WSAGetLastError());
+        /* TODO: shutdown and closesocket with queued data returning without waiting for the drain need a non-timing check */
         Sleep(300);
     }
     else
