@@ -399,6 +399,8 @@ BEGIN
     IDS_COMBINE_BUTTONS_DESC "تجميع نوافذ التطبيق نفسه في زر واحد"
     IDS_SHOW_DESKTOP_CORNER "زر إظهار سطح المكتب"
     IDS_SHOW_DESKTOP_CORNER_DESC "حدد الزاوية البعيدة لشريط المهام لإظهار سطح المكتب"
+    IDS_START_CENTER "توسيط قائمة ابدأ"
+    IDS_START_CENTER_DESC "فتح قائمة ابدأ في وسط الشاشة بدلاً من الحافة اليسرى"
     IDS_SYSTEM_TRAY "علبة النظام"
     IDS_SHOW_SECONDS "إظهار الثواني في الساعة"
     IDS_HIDE_INACTIVE_ICONS "إخفاء الرموز غير النشطة"

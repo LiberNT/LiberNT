@@ -8,6 +8,7 @@
 
 #include "precomp.h"
 #include <compat_undoc.h>
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(dmenu);
 
@@ -305,6 +306,7 @@ class CDefaultContextMenu :
         UINT m_iIdSHEFirst; /* first used id */
         UINT m_iIdSHELast; /* last used id */
         CAtlList<StaticShellEntry> m_StaticEntries;
+        CSimpleArray<HBITMAP> m_VerbBitmaps;
         UINT m_iIdSCMFirst; /* first static used id */
         UINT m_iIdSCMLast; /* last static used id */
         UINT m_iIdCBFirst; /* first callback used id */
@@ -418,6 +420,8 @@ CDefaultContextMenu::~CDefaultContextMenu()
     }
     m_DynamicEntries.RemoveAll();
     m_StaticEntries.RemoveAll();
+    for (int i = 0; i < m_VerbBitmaps.GetSize(); i++)
+        DeleteObject(m_VerbBitmaps[i]);
 
     for (UINT i = 0; i < m_cKeys; i++)
         RegCloseKey(m_aKeys[i]);
@@ -726,6 +730,13 @@ CDefaultContextMenu::AddShellExtensionsToMenu(HMENU hMenu, UINT* pIndexMenu, UIN
             info.iIdCmdFirst = cIds;
             info.NumIds = HRESULT_CODE(hr);
             (*pIndexMenu) += info.NumIds;
+            for (UINT i = 0; i < info.NumIds; i++)
+            {
+                WCHAR verb[MAX_VERB] = L"";
+
+                if (SUCCEEDED(info.pCM->GetCommandString(i, GCS_VERBW, NULL, (LPSTR)verb, _countof(verb))) && verb[0])
+                    ShellFrame::SetMenuVerbGlyph(hMenu, idCmdFirst + cIds + i, FALSE, verb);
+            }
 
             cIds += info.NumIds;
             if (idCmdFirst + cIds >= idCmdLast)
@@ -859,9 +870,13 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
             hide = true;
 
         UINT cmdFlags = 0;
+        WCHAR wszIcon[MAX_PATH + 16] = L"";
         HKEY hkVerb;
         if (RegOpenKeyExW(info.hkClass, wszKey, 0, KEY_READ, &hkVerb) == ERROR_SUCCESS)
         {
+            DWORD cbIcon = sizeof(wszIcon);
+            if (RegGetValueW(hkVerb, NULL, L"Icon", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, wszIcon, &cbIcon) != ERROR_SUCCESS)
+                wszIcon[0] = UNICODE_NULL;
             if (!(uFlags & CMF_OPTIMIZEFORINVOKE))
             {
                 DWORD cbVerb = sizeof(wszDispVerb);
@@ -961,7 +976,27 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
             mii.fState = fState;
             mii.wID = iIdCmdFirst + cIds;
             if (InsertMenuItemW(hMenu, forceFirstPos ? indexFirst : pos, TRUE, &mii))
+            {
                 (*pIndexMenu)++;
+                if (!ShellFrame::SetMenuVerbGlyph(hMenu, mii.wID, FALSE, info.Verb) && wszIcon[0])
+                {
+                    HICON hIcon = NULL;
+                    int iIcon = PathParseIconLocationW(wszIcon);
+
+                    if (ExtractIconExW(wszIcon, iIcon, NULL, &hIcon, 1) && hIcon)
+                    {
+                        MENUITEMINFOW miiIcon = { sizeof(miiIcon), MIIM_BITMAP };
+
+                        miiIcon.hbmpItem = CreateMenuItemBitmap(hIcon);
+                        DestroyIcon(hIcon);
+                        if (miiIcon.hbmpItem && (!SetMenuItemInfoW(hMenu, mii.wID, FALSE, &miiIcon) ||
+                                                 !m_VerbBitmaps.Add(miiIcon.hbmpItem)))
+                        {
+                            DeleteObject(miiIcon.hbmpItem);
+                        }
+                    }
+                }
+            }
 
             if (cmdFlags & ECF_SEPARATORAFTER)
             {
@@ -1017,7 +1052,24 @@ BOOL WINAPI _InsertMenuItemW(
 
     mii.wID = wID;
     mii.fType = fType;
-    return InsertMenuItemW(hMenu, indexMenu, fByPosition, &mii);
+    if (!InsertMenuItemW(hMenu, indexMenu, fByPosition, &mii))
+        return FALSE;
+    if (fType == MFT_STRING && IS_INTRESOURCE(dwTypeData))
+    {
+        static const struct { WORD Text; LPCWSTR Verb; } Glyphs[] =
+        {
+            { IDS_OPEN, L"open" }, { IDS_CREATELINK, L"link" }, { IDS_CUT, L"cut" }, { IDS_DELETE, L"delete" },
+            { IDS_PROPERTIES, L"properties" }, { IDS_RESTORE, L"undo" }, { IDS_FORMATDRIVE, L"format" },
+            { IDS_EJECT, L"eject" }, { IDS_DISCONNECT, L"disconnect" },
+        };
+
+        for (UINT i = 0; i < _countof(Glyphs); i++)
+        {
+            if (Glyphs[i].Text == LOWORD((ULONG_PTR)dwTypeData))
+                ShellFrame::SetMenuVerbGlyph(hMenu, wID, FALSE, Glyphs[i].Verb);
+        }
+    }
+    return TRUE;
 }
 
 void
@@ -1147,6 +1199,15 @@ CDefaultContextMenu::QueryContextMenu(
         m_iIdDfltLast = DCM_DFLT_ID_COUNT;
 
         DestroyMenu(hmenuDefault);
+
+        static const struct { UINT Id; LPCWSTR Verb; } Glyphs[] =
+        {
+            { IDM_CUT, L"cut" }, { IDM_COPY, L"copy" }, { IDM_INSERT, L"paste" }, { IDM_CREATELINK, L"link" },
+            { IDM_DELETE, L"delete" }, { IDM_RENAME, L"rename" }, { IDM_PROPERTIES, L"properties" },
+        };
+
+        for (UINT i = 0; i < _countof(Glyphs); i++)
+            ShellFrame::SetMenuVerbGlyph(hMenu, idCmdFirst + Glyphs[i].Id, FALSE, Glyphs[i].Verb);
     }
 
     if (!isBackgroundMenu)

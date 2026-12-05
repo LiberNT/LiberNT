@@ -368,6 +368,8 @@
 #define IDS_COMBINE_BUTTONS_DESC       456
 #define IDS_SHOW_DESKTOP_CORNER        457
 #define IDS_SHOW_DESKTOP_CORNER_DESC   458
+#define IDS_START_CENTER               922
+#define IDS_START_CENTER_DESC          923
 #define IDS_SYSTEM_TRAY                459
 #define IDS_SHOW_SECONDS               460
 #define IDS_HIDE_INACTIVE_ICONS        461

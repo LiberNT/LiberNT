@@ -731,10 +731,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Megjegyzések"
     IDS_SHV_COLUMN_LOCATION "Hely"
     IDS_SHV_COLUMN_MODEL "Modell"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Eszközök és meghajtók (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Rendszerhelyek (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Eszközök és meghajtók"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Rendszerhelyek"
     IDS_COMPUTER_FREE_SPACE "%s szabad, összesen %s"
-    IDS_COMPUTER_FOLDERS "Mappák (%u)"
+    IDS_COMPUTER_FOLDERS "Mappák"
 
     /* special folders */
     IDS_DESKTOP "Asztal"

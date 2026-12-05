@@ -30,7 +30,6 @@ ICONS = (
     ("folder-yellow", ("dll/win32/shell32/res/icons/4.ico",)),
     ("folder-yellow-open", ("dll/win32/shell32/res/icons/5.ico",)),
     ("drive-harddisk", ("dll/win32/shell32/res/icons/9.ico",)),
-    ("computer", ("dll/win32/shell32/res/icons/16.ico",)),
     ("network-workgroup", ("dll/win32/shell32/res/icons/18.ico",)),
     ("user-trash", ("dll/win32/shell32/res/icons/32.ico",)),
     ("user-trash-full", ("dll/win32/shell32/res/icons/33.ico",)),
@@ -85,7 +84,7 @@ FLUENT = (
     ("drive-harddisk", ("dll/win32/setupapi/res/53.ico",)),
 )
 ADWAITA = (
-    ("computer", ("dll/win32/setupapi/res/13.ico",)),
+    ("computer", ("dll/win32/shell32/res/icons/16.ico", "dll/win32/setupapi/res/13.ico")),
 )
 MOREWAITA = (
     ("device_pci", ("dll/win32/setupapi/res/1.ico",)),

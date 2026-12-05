@@ -742,10 +742,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Açıklamalar"
     IDS_SHV_COLUMN_LOCATION "Konum"
     IDS_SHV_COLUMN_MODEL "Model"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Aygıtlar ve sürücüler (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Sistem konumları (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Aygıtlar ve sürücüler"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Sistem konumları"
     IDS_COMPUTER_FREE_SPACE "%s boş, toplam %s"
-    IDS_COMPUTER_FOLDERS "Klasörler (%u)"
+    IDS_COMPUTER_FOLDERS "Klasörler"
 
     /* special folders */
     IDS_DESKTOP "Masaüstü"
