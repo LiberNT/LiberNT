@@ -842,6 +842,11 @@ int32_t U_EXPORT2 ucnv_getCCSID(const UConverter *Cnv, UErrorCode *Err)
     return Cnv->Info->Ccsid;
 }
 
+UConverterPlatform U_EXPORT2 ucnv_getPlatform(const UConverter *Cnv, UErrorCode *Err)
+{
+    return ucnv_getCCSID(Cnv, Err) > 0 ? UCNV_IBM : UCNV_UNKNOWN;
+}
+
 const char * U_EXPORT2 ucnv_getName(const UConverter *Cnv, UErrorCode *Err)
 {
     if (!Err || U_FAILURE(*Err))

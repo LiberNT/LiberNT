@@ -73,6 +73,12 @@ typedef enum UConverterType
     UCNV_US_ASCII = 26
 } UConverterType;
 
+typedef enum UConverterPlatform
+{
+    UCNV_UNKNOWN = -1,
+    UCNV_IBM = 0
+} UConverterPlatform;
+
 typedef struct UConverter UConverter;
 
 typedef struct UConverterToUnicodeArgs
