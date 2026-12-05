@@ -5724,6 +5724,10 @@ static HRESULT create_local_cached_stream(const void *key, UINT32 key_size, stru
             NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) {
         WARN_(dwrite_file)("Failed to open the file %s, error %ld.\n", debugstr_w(refkey->name), GetLastError());
+#ifdef __REACTOS__
+        if (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)
+            return DWRITE_E_FILENOTFOUND;
+#endif
         return E_FAIL;
     }
 
@@ -5892,6 +5896,15 @@ HRESULT get_local_refkey(const WCHAR *path, const FILETIME *writetime, void **ke
 
     refkey->writetime = *writetime;
     memcpy(refkey->name, path, len * sizeof(WCHAR));
+#ifdef __REACTOS__
+    /* File names that differ only in case name the same file, so they share a key */
+    {
+        size_t i;
+
+        for (i = 0; i < len; i++)
+            refkey->name[i] = towupper(refkey->name[i]);
+    }
+#endif
 
     *key = refkey;
 
