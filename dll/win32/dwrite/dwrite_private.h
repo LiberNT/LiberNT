@@ -551,6 +551,9 @@ extern HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_
         unsigned int *axis_count);
 extern HRESULT opentype_get_font_axis_names(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag,
         IDWriteLocalizedStrings **names);
+extern unsigned int opentype_get_font_axis_value_count(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag);
+extern HRESULT opentype_get_font_axis_value_names(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag,
+        unsigned int index, DWRITE_FONT_AXIS_RANGE *range, IDWriteLocalizedStrings **names);
 #ifdef __REACTOS__
 extern BOOL opentype_has_font_variations(const struct file_stream_desc *stream_desc);
 #endif
