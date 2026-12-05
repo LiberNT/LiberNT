@@ -113,6 +113,7 @@ extern void func_DefaultLocaleNameBuffers(void);
 extern void func_SystemLocaleEnumerationFlags(void);
 extern void func_SystemLocaleInvariantEnumeration(void);
 extern void func_InstalledUILanguageEnumeration(void);
+extern void func_LanguageGroupStatus(void);
 extern void func_NamedFormatFallback(void);
 extern void func_TimeEnumerationInvalidFlags(void);
 extern void func_EnumDateTimeFormats(void);
@@ -443,6 +444,7 @@ const struct test winetest_testlist[] =
     { "SystemLocaleEnumerationFlags", func_SystemLocaleEnumerationFlags },
     { "SystemLocaleInvariantEnumeration", func_SystemLocaleInvariantEnumeration },
     { "InstalledUILanguageEnumeration", func_InstalledUILanguageEnumeration },
+    { "LanguageGroupStatus", func_LanguageGroupStatus },
     { "DateMonthDayEnumeration",  func_DateMonthDayEnumeration },
     { "NamedFormatFallback",       func_NamedFormatFallback },
     { "TimeEnumerationInvalidFlags", func_TimeEnumerationInvalidFlags },

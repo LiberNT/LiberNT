@@ -3623,6 +3623,7 @@ static BOOL NLS_EnumSystemLanguageGroups(ENUMLANGUAGEGROUP_CALLBACKS *lpProcs)
                               szValue, sizeof(szValue) ))
         {
             BOOL bInstalled = szValue[0] == '1';
+            DWORD groupFlags = bInstalled ? LGRPID_INSTALLED : LGRPID_SUPPORTED;
             LGRPID lgrpid = strtoulW( szNumber, NULL, 16 );
 
             TRACE("grpid %s (%sinstalled)\n", debugstr_w(szNumber),
@@ -3636,7 +3637,7 @@ static BOOL NLS_EnumSystemLanguageGroups(ENUMLANGUAGEGROUP_CALLBACKS *lpProcs)
                     szGrpName[0] = '\0';
 
                 if (lpProcs->procW)
-                    bContinue = lpProcs->procW( lgrpid, szNumber, szGrpName, lpProcs->dwFlags,
+                    bContinue = lpProcs->procW( lgrpid, szNumber, szGrpName, groupFlags,
                                                 lpProcs->lParam );
                 else
                 {
@@ -3650,7 +3651,7 @@ static BOOL NLS_EnumSystemLanguageGroups(ENUMLANGUAGEGROUP_CALLBACKS *lpProcs)
                     WideCharToMultiByte(CP_ACP, 0, szNumber, -1, szNumberA, sizeof(szNumberA), 0, 0);
                     WideCharToMultiByte(CP_ACP, 0, szGrpName, -1, szGrpNameA, sizeof(szGrpNameA), 0, 0);
 
-                    bContinue = lpProcs->procA( lgrpid, szNumberA, szGrpNameA, lpProcs->dwFlags,
+                    bContinue = lpProcs->procA( lgrpid, szNumberA, szGrpNameA, groupFlags,
                                                 lpProcs->lParam );
                 }
             }
@@ -3740,6 +3741,7 @@ BOOL WINAPI IsValidLanguageGroup(LGRPID lgrpid, DWORD dwFlags)
     HANDLE hKey;
 
 
+    if (!dwFlags) dwFlags = LGRPID_INSTALLED;
     switch (dwFlags)
     {
     case LGRPID_INSTALLED:
