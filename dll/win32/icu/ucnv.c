@@ -905,6 +905,20 @@ void U_EXPORT2 ucnv_getSubstChars(const UConverter *Cnv, char *Bytes, int8_t *Le
     *Length = Cnv->SubCharLength;
 }
 
+void U_EXPORT2 ucnv_setSubstChars(UConverter *Cnv, const char *Bytes, int8_t Length, UErrorCode *Err)
+{
+    if (!Err || U_FAILURE(*Err))
+        return;
+    if (!Cnv || !Bytes || Length < 1 || Length > Cnv->MaxCharSize)
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return;
+    }
+
+    memcpy(Cnv->SubChars, Bytes, Length);
+    Cnv->SubCharLength = Length;
+}
+
 void U_EXPORT2 ucnv_setToUCallBack(UConverter *Cnv, UConverterToUCallback NewAction, const void *NewContext,
                                    UConverterToUCallback *OldAction, const void **OldContext, UErrorCode *Err)
 {

@@ -31,6 +31,7 @@
 @ cdecl ucnv_open(str ptr)
 @ cdecl ucnv_reset(ptr)
 @ cdecl ucnv_setFromUCallBack(ptr ptr ptr ptr ptr ptr)
+@ cdecl ucnv_setSubstChars(ptr ptr long ptr)
 @ cdecl ucnv_setToUCallBack(ptr ptr ptr ptr ptr ptr)
 @ cdecl ucnv_toUCountPending(ptr ptr)
 @ cdecl ucnv_toUnicode(ptr ptr ptr ptr ptr ptr long ptr)
