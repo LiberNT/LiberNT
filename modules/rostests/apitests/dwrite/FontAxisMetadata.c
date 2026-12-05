@@ -1375,6 +1375,105 @@ static void test_font_set_hybrid_variable(IDWriteFactory7 *factory, const WCHAR 
     IDWriteFontSet4_Release(set);
 }
 
+static void check_font_resource_weights(IDWriteFontSet1 *set, const float *weights, unsigned int count)
+{
+    unsigned int i, actual = IDWriteFontSet1_GetFontCount(set);
+
+    ok(actual == count, "The set has %u entries, expected %u.\n", actual, count);
+    for (i = 0; i < min(count, actual); ++i)
+    {
+        DWRITE_FONT_AXIS_VALUE value = {0};
+        IDWriteFontFaceReference1 *reference;
+        HRESULT hr = IDWriteFontSet1_GetFontFaceReference(set, i, &reference);
+
+        ok(hr == S_OK, "Getting the reference at %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFontFaceReference1_GetFontAxisValues(reference, &value, 1);
+        ok(hr == S_OK && value.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && value.value == weights[i],
+                "Entry %u returned %#lx and axis %#x at %f, expected weight %f.\n",
+                i, hr, value.axisTag, value.value, weights[i]);
+        IDWriteFontFaceReference1_Release(reference);
+    }
+}
+
+static void test_font_set_first_resources(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const WCHAR *const names[] = {L"STATIC.TTF", L"BOLD.TTF"};
+    static const unsigned int file_indices[] = {0, 0, 1, 1, 0};
+    static const float all_weights[] = {430.0f, 400.0f, 720.0f, 700.0f, 420.0f};
+    static const float first_weights[] = {430.0f, 720.0f};
+    IDWriteFontFile *files[ARRAYSIZE(names)] = {0};
+    IDWriteFontSet1 *set, *copy, *second;
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontSet *base;
+    WCHAR path[MAX_PATH];
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating the first-resource builder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    for (i = 0; i < ARRAYSIZE(names); ++i)
+    {
+        if (!make_font_path(path, ARRAYSIZE(path), directory, names[i]))
+            goto done;
+        hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &files[i]);
+        ok(hr == S_OK, "Creating resource file %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+    }
+    for (i = 0; i < ARRAYSIZE(file_indices); ++i)
+    {
+        const DWRITE_FONT_AXIS_VALUE axis = {DWRITE_FONT_AXIS_TAG_WEIGHT, all_weights[i]};
+
+        hr = IDWriteFontSetBuilder2_AddFont(builder, files[file_indices[i]], 0, DWRITE_FONT_SIMULATIONS_NONE,
+                &axis, 1, NULL, 0, NULL, 0);
+        ok(hr == S_OK, "Adding resource entry %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+    }
+    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &base);
+    ok(hr == S_OK, "Creating the first-resource set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontSet_QueryInterface(base, &IID_IDWriteFontSet1, (void **)&set);
+    IDWriteFontSet_Release(base);
+    ok(hr == S_OK, "Querying the first-resource set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    check_font_resource_weights(set, all_weights, ARRAYSIZE(all_weights));
+    hr = IDWriteFontSet1_GetFirstFontResources(set, &copy);
+    ok(hr == S_OK, "Getting the first resources returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(copy != set, "Getting first resources returned the original set.\n");
+        check_font_resource_weights(set, first_weights, ARRAYSIZE(first_weights));
+        check_font_resource_weights(copy, all_weights, ARRAYSIZE(all_weights));
+        hr = IDWriteFontSet1_GetFirstFontResources(copy, &second);
+        ok(hr == S_OK, "Getting the first resources of a copy returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(second != copy && second != set, "Getting first resources reused a font set.\n");
+            check_font_resource_weights(copy, first_weights, ARRAYSIZE(first_weights));
+            check_font_resource_weights(second, all_weights, ARRAYSIZE(all_weights));
+            IDWriteFontSet1_Release(second);
+        }
+        IDWriteFontSet1_Release(copy);
+        check_font_resource_weights(set, first_weights, ARRAYSIZE(first_weights));
+    }
+    IDWriteFontSet1_Release(set);
+
+done:
+    for (i = 0; i < ARRAYSIZE(files); ++i)
+        if (files[i])
+            IDWriteFontFile_Release(files[i]);
+    IDWriteFontSetBuilder2_Release(builder);
+}
+
 static void test_font_set_axis_matching(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const DWRITE_FONT_AXIS_VALUE request[] =
@@ -2568,6 +2667,7 @@ START_TEST(FontAxisMetadata)
         test_font_set_hybrid_matching(factory, directory);
         test_font_set_hybrid_name_precedence(factory, directory);
         test_font_set_hybrid_variable(factory, directory);
+        test_font_set_first_resources(factory, directory);
         test_font_set_wss_matching(factory, directory);
         test_font_set_simulated_weight_order(factory, directory);
         test_bounded_axis_matching(factory, directory);
