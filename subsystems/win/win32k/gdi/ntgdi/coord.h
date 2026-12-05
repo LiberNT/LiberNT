@@ -46,12 +46,60 @@ INTERNAL_APPLY_MATRIX_EX(PMATRIX matrix, LPPOINT points, UINT count, BOOLEAN bRo
 
 #define INTERNAL_APPLY_MATRIX(matrix, points, count) INTERNAL_APPLY_MATRIX_EX(matrix, points, count, TRUE)
 
+/* A scaled device coordinate is a 28.4 value: past 32 bits it becomes 0, past 2^27 pixels it wraps */
+static
+inline
+LONG
+INTERNAL_WRAP_DEVICE_COORD(LONG lValue)
+{
+    if (lValue >= (1L << 28) || lValue <= -(1L << 28))
+        return 0;
+    if (lValue >= (1L << 27))
+        return lValue - (1L << 28);
+    if (lValue < -(1L << 27))
+        return lValue + (1L << 28);
+    return lValue;
+}
+
 static
 inline
 BOOLEAN
 INTERNAL_LPTODP(DC *dc, LPPOINT points, UINT count)
 {
-    return INTERNAL_APPLY_MATRIX(&dc->pdcattr->mxWorldToDevice, points, count);
+    PMATRIX pmx = &dc->pdcattr->mxWorldToDevice;
+
+    /* Only translation keeps the logical coordinates as they are */
+    if ((pmx->flAccel & (XFORM_SCALE | XFORM_UNITY)) == (XFORM_SCALE | XFORM_UNITY))
+        return INTERNAL_APPLY_MATRIX(pmx, points, count);
+
+    while (count--)
+    {
+        FLOATOBJ x, y, tmp;
+        LONG lx, ly;
+
+        FLOATOBJ_SetLong(&x, points[count].x);
+        FLOATOBJ_Mul(&x, &pmx->efM11);
+        tmp = pmx->efM21;
+        FLOATOBJ_MulLong(&tmp, points[count].y);
+        FLOATOBJ_Add(&x, &tmp);
+        FLOATOBJ_Add(&x, &pmx->efDx);
+
+        FLOATOBJ_SetLong(&y, points[count].y);
+        FLOATOBJ_Mul(&y, &pmx->efM22);
+        tmp = pmx->efM12;
+        FLOATOBJ_MulLong(&tmp, points[count].x);
+        FLOATOBJ_Add(&y, &tmp);
+        FLOATOBJ_Add(&y, &pmx->efDy);
+
+        /* Past the LONG range the fixed point value cannot fit 32 bits either */
+        if (!FLOATOBJ_bRoundToLong(&x, &lx))
+            lx = 0;
+        if (!FLOATOBJ_bRoundToLong(&y, &ly))
+            ly = 0;
+        points[count].x = INTERNAL_WRAP_DEVICE_COORD(lx);
+        points[count].y = INTERNAL_WRAP_DEVICE_COORD(ly);
+    }
+    return TRUE;
 }
 
 static

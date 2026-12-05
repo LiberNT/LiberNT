@@ -546,6 +546,28 @@ done:
     return Mask;
 }
 
+static
+VOID
+IntWrapDeviceCoordinate(_Inout_ FLOATOBJ *pfo)
+{
+    FLOATOBJ foRange;
+
+    if (!FLOATOBJ_LessThanLong(pfo, 1L << 28) || !FLOATOBJ_GreaterThanLong(pfo, -(1L << 28)))
+    {
+        FLOATOBJ_SetLong(pfo, 0);
+        return;
+    }
+    FLOATOBJ_SetLong(&foRange, 1L << 28);
+    if (!FLOATOBJ_LessThanLong(pfo, 1L << 27))
+    {
+        FLOATOBJ_Sub(pfo, &foRange);
+    }
+    else if (FLOATOBJ_LessThanLong(pfo, -(1L << 27)))
+    {
+        FLOATOBJ_Add(pfo, &foRange);
+    }
+}
+
 /* SetDIBitsToDevice maps only the destination origin and rounds fractional
  * device coordinates to the nearest pixel. */
 static
@@ -577,6 +599,12 @@ IntLPtoDP_RoundOrigin(PDC pdc, PPOINTL ppt)
     FLOATOBJ_DivLong(&foTmp, 2);
     FLOATOBJ_Add(&foX, &foTmp);
     FLOATOBJ_Add(&foY, &foTmp);
+    if ((pmx->flAccel & (XFORM_SCALE | XFORM_UNITY)) != (XFORM_SCALE | XFORM_UNITY))
+    {
+        /* A scaled origin goes through the 28.4 device coordinate range */
+        IntWrapDeviceCoordinate(&foX);
+        IntWrapDeviceCoordinate(&foY);
+    }
     if (FLOATOBJ_GreaterThanLong(&foX, MAX_COORD)) FLOATOBJ_SetLong(&foX, MAX_COORD);
     if (FLOATOBJ_LessThanLong(&foX, MIN_COORD)) FLOATOBJ_SetLong(&foX, MIN_COORD);
     if (FLOATOBJ_GreaterThanLong(&foY, MAX_COORD)) FLOATOBJ_SetLong(&foY, MAX_COORD);

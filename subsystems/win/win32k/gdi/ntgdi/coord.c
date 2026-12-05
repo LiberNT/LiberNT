@@ -511,7 +511,8 @@ NtGdiTransformPoints(
                 ret = INTERNAL_APPLY_MATRIX_EX(DC_pmxWorldToDevice(pdc), Points, Count, FALSE);
                 break;
             }
-            ret = INTERNAL_APPLY_MATRIX(DC_pmxWorldToDevice(pdc), Points, Count);
+            DC_vUpdateWorldToDevice(pdc);
+            ret = INTERNAL_LPTODP(pdc, Points, Count);
             break;
 
         case 2: // Not supported yet. Need testing.
