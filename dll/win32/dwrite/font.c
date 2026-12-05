@@ -7403,6 +7403,14 @@ static DWRITE_FONT_AXIS_ATTRIBUTES WINAPI dwritefontresource_GetFontAxisAttribut
     return axis < resource->axis_count ? resource->axis[axis].attributes : 0;
 }
 
+static HRESULT dwritefontresource_get_stream_desc(const struct dwrite_fontresource *resource,
+        struct file_stream_desc *desc)
+{
+    desc->face_type = resource->face_type;
+    desc->face_index = resource->face_index;
+    return get_filestream_from_file(resource->file, &desc->stream);
+}
+
 static HRESULT WINAPI dwritefontresource_GetAxisNames(IDWriteFontResource *iface, UINT32 axis,
         IDWriteLocalizedStrings **names)
 {
@@ -7416,9 +7424,7 @@ static HRESULT WINAPI dwritefontresource_GetAxisNames(IDWriteFontResource *iface
     if (axis >= resource->axis_count)
         return E_INVALIDARG;
 
-    desc.face_type = resource->face_type;
-    desc.face_index = resource->face_index;
-    if (FAILED(hr = get_filestream_from_file(resource->file, &desc.stream)))
+    if (FAILED(hr = dwritefontresource_get_stream_desc(resource, &desc)))
         return hr;
     hr = opentype_get_font_axis_names(&desc, resource->axis[axis].tag, names);
     IDWriteFontFileStream_Release(desc.stream);
@@ -7427,17 +7433,36 @@ static HRESULT WINAPI dwritefontresource_GetAxisNames(IDWriteFontResource *iface
 
 static UINT32 WINAPI dwritefontresource_GetAxisValueNameCount(IDWriteFontResource *iface, UINT32 axis)
 {
-    FIXME("%p, %u.\n", iface, axis);
+    struct dwrite_fontresource *resource = impl_from_IDWriteFontResource(iface);
+    struct file_stream_desc desc;
+    UINT32 count;
 
-    return 0;
+    TRACE("%p, %u.\n", iface, axis);
+
+    if (axis >= resource->axis_count || FAILED(dwritefontresource_get_stream_desc(resource, &desc)))
+        return 0;
+    count = opentype_get_font_axis_value_count(&desc, resource->axis[axis].tag);
+    IDWriteFontFileStream_Release(desc.stream);
+    return count;
 }
 
 static HRESULT WINAPI dwritefontresource_GetAxisValueNames(IDWriteFontResource *iface, UINT32 axis,
         UINT32 axis_value, DWRITE_FONT_AXIS_RANGE *axis_range, IDWriteLocalizedStrings **names)
 {
-    FIXME("%p, %u, %u, %p, %p.\n", iface, axis, axis_value, axis_range, names);
+    struct dwrite_fontresource *resource = impl_from_IDWriteFontResource(iface);
+    struct file_stream_desc desc;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %u, %u, %p, %p.\n", iface, axis, axis_value, axis_range, names);
+
+    *names = NULL;
+    if (axis >= resource->axis_count)
+        return E_INVALIDARG;
+    if (FAILED(hr = dwritefontresource_get_stream_desc(resource, &desc)))
+        return hr;
+    hr = opentype_get_font_axis_value_names(&desc, resource->axis[axis].tag, axis_value, axis_range, names);
+    IDWriteFontFileStream_Release(desc.stream);
+    return hr;
 }
 
 static BOOL WINAPI dwritefontresource_HasVariations(IDWriteFontResource *iface)
