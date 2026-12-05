@@ -1317,6 +1317,37 @@ static HRESULT layout_shape_run(struct dwrite_textlayout *layout, struct regular
     return hr;
 }
 
+#ifdef __REACTOS__
+/* A tab reaches to the next incremental tab stop from the start of its line */
+static void layout_set_tab_widths(struct dwrite_textlayout *layout)
+{
+    float x = 0.0f, tabstop = layout->format.tabstop;
+    UINT32 i;
+
+    if (tabstop <= 0.0f)
+        return;
+
+    for (i = 0; i < layout->cluster_count; ++i)
+    {
+        DWRITE_CLUSTER_METRICS *metrics = &layout->clustermetrics[i];
+        const struct layout_cluster *cluster = &layout->clusters[i];
+        UINT32 position = cluster->run->start_position + cluster->position;
+
+        if (metrics->length == 1 && cluster->run->kind == LAYOUT_RUN_REGULAR && layout->text[position] == '\t')
+        {
+            struct regular_layout_run *run = (struct regular_layout_run *)&cluster->run->u.regular;
+            float width = tabstop - fmodf(x, tabstop);
+
+            /* FIXME: lines that wrap still count from the start of the text line */
+            if (run->run.glyphCount)
+                run->advances[run->clustermap[cluster->position]] = width;
+            metrics->width = width;
+        }
+        x = metrics->isNewline ? 0.0f : x + metrics->width;
+    }
+}
+#endif
+
 static HRESULT layout_compute_runs(struct dwrite_textlayout *layout)
 {
     struct layout_run *r;
@@ -1404,6 +1435,9 @@ static HRESULT layout_compute_runs(struct dwrite_textlayout *layout)
         layout->cluster_count = cluster;
         if (cluster)
             layout->clustermetrics[cluster-1].canWrapLineAfter = 1;
+#ifdef __REACTOS__
+        layout_set_tab_widths(layout);
+#endif
     }
 
     return hr;
