@@ -5101,55 +5101,93 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumTimeFormats( TIMEFMT_ENUMPROCW proc,
 BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumUILanguages( UILANGUAGE_ENUMPROCW proc, DWORD flags,
                                                         LONG_PTR param, BOOL unicode )
 {
-    WCHAR nameW[LOCALE_NAME_MAX_LENGTH];
-    char nameA[LOCALE_NAME_MAX_LENGTH];
-    DWORD i;
+    static const WCHAR installed_key[] = L"SYSTEM\\CurrentControlSet\\Control\\MUI\\UILanguages";
+    static const DWORD formats = MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME;
+    WCHAR name[LOCALE_NAME_MAX_LENGTH];
+    char ansi_name[LOCALE_NAME_MAX_LENGTH * 4];
+    DWORD last_error = GetLastError(), index, len;
+    BOOL enumerated = FALSE, more;
+    HKEY key;
+    LSTATUS status;
 
     if (!proc)
     {
-	SetLastError( ERROR_INVALID_PARAMETER );
-	return FALSE;
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
     }
-    if (flags & ~(MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME))
+    if ((flags & ~formats) || (flags & formats) == formats)
     {
-	SetLastError( ERROR_INVALID_FLAGS );
-	return FALSE;
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
     }
 
-    for (i = 0; i < locale_table->nb_lcnames; i++)
+    status = RegOpenKeyExW( HKEY_LOCAL_MACHINE, installed_key, 0, KEY_ENUMERATE_SUB_KEYS, &key );
+    if (!status)
     {
-        if (!lcnames_index[i].name) continue;  /* skip invariant locale */
-        if (lcnames_index[i].id & 0x80000000) continue;  /* skip aliases */
-        if (!get_locale_data( lcnames_index[i].idx )->inotneutral) continue;  /* skip neutral locales */
-        if (SORTIDFROMLCID( lcnames_index[i].id )) continue;  /* skip alternate sorts */
-        if (flags & MUI_LANGUAGE_NAME)
+        for (index = 0; ; ++index)
         {
-            const WCHAR *str = locale_strings + lcnames_index[i].name;
+            LCID lcid;
 
-            if (unicode)
+            len = ARRAY_SIZE(name);
+            status = RegEnumKeyExW( key, index, name, &len, NULL, NULL, NULL, NULL );
+            if (status == ERROR_MORE_DATA) continue;
+            if (status) break;
+            if (!(flags & MUI_LANGUAGE_NAME))
             {
-                memcpy( nameW, str + 1, (*str + 1) * sizeof(WCHAR) );
-                if (!proc( nameW, param )) break;
+                if (!get_locale_by_name( name, &lcid )) lcid = LOCALE_CUSTOM_UNSPECIFIED;
+                swprintf( name, ARRAY_SIZE(name), L"%04lx", (ULONG)LANGIDFROMLCID(lcid) );
             }
-            else
+            if (!unicode && !WideCharToMultiByte( CP_ACP, 0, name, -1, ansi_name, sizeof(ansi_name), NULL, NULL ))
             {
-                WideCharToMultiByte( CP_ACP, 0, str + 1, -1, nameA, sizeof(nameA), NULL, NULL );
-                if (!((UILANGUAGE_ENUMPROCA)proc)( nameA, param )) break;
+                status = GetLastError();
+                break;
             }
+            SetLastError( last_error );
+            more = unicode ? proc( name, param ) : ((UILANGUAGE_ENUMPROCA)proc)( ansi_name, param );
+            last_error = GetLastError();
+            enumerated = TRUE;
+            if (!more) break;
+        }
+        RegCloseKey( key );
+        if (status && status != ERROR_NO_MORE_ITEMS)
+        {
+            SetLastError( status );
+            return FALSE;
+        }
+        if (enumerated)
+        {
+            SetLastError( last_error );
+            return TRUE;
+        }
+    }
+    else if (status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND)
+    {
+        SetLastError( status );
+        return FALSE;
+    }
+
+    {
+        WCHAR installed[LOCALE_NAME_MAX_LENGTH + 2];
+        ULONG size = ARRAY_SIZE(installed), count;
+
+        flags = flags & MUI_LANGUAGE_NAME ? MUI_LANGUAGE_NAME : MUI_LANGUAGE_ID;
+        if (!set_ntstatus( RtlGetSystemPreferredUILanguages( flags, 0, &count, installed, &size ))) return FALSE;
+        if (!count)
+        {
+            SetLastError( last_error );
+            return TRUE;
+        }
+        if (unicode)
+        {
+            SetLastError( last_error );
+            proc( installed, param );
         }
         else
         {
-            if (lcnames_index[i].id == LOCALE_CUSTOM_UNSPECIFIED) continue;  /* skip locales with no lcid */
-            if (unicode)
-            {
-                swprintf( nameW, ARRAY_SIZE(nameW), L"%04lx", lcnames_index[i].id );
-                if (!proc( nameW, param )) break;
-            }
-            else
-            {
-                sprintf( nameA, "%04x", lcnames_index[i].id );
-                if (!((UILANGUAGE_ENUMPROCA)proc)( nameA, param )) break;
-            }
+            if (!WideCharToMultiByte( CP_ACP, 0, installed, -1, ansi_name, sizeof(ansi_name), NULL, NULL ))
+                return FALSE;
+            SetLastError( last_error );
+            ((UILANGUAGE_ENUMPROCA)proc)( ansi_name, param );
         }
     }
     return TRUE;
