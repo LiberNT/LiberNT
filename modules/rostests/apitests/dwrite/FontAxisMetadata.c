@@ -1198,6 +1198,193 @@ static void test_font_set_axis_matching(IDWriteFactory7 *factory, const WCHAR *d
     IDWriteFontSet1_Release(set);
 }
 
+static void test_font_set_wss_matching(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const WCHAR *const files[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"STATIC.TTF"};
+    static const struct
+    {
+        DWRITE_FONT_WEIGHT weight;
+        DWRITE_FONT_STYLE style;
+        unsigned int weights[ARRAYSIZE(files)];
+        DWRITE_FONT_SIMULATIONS simulations[ARRAYSIZE(files)];
+    } requests[] =
+    {
+        {400, DWRITE_FONT_STYLE_NORMAL, {400, 400, 400, 700}, {0, 0, 0, 0}},
+        {550, DWRITE_FONT_STYLE_NORMAL, {700, 400, 400, 400}, {0, 0, 0, 0}},
+        {551, DWRITE_FONT_STYLE_NORMAL, {700, 400, 400, 400}, {0, 1, 1, 1}},
+        {700, DWRITE_FONT_STYLE_ITALIC, {400, 700, 400, 400}, {1, 2, 3, 3}},
+    };
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontSet *set, *matches;
+    unsigned int i, j;
+    WCHAR path[MAX_PATH];
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating a font-set builder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    for (i = 0; i < ARRAYSIZE(files); ++i)
+    {
+        IDWriteFontFile *file;
+
+        if (!make_font_path(path, ARRAYSIZE(path), directory, files[i]))
+            break;
+        hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+        ok(hr == S_OK, "Creating a reference to %ls returned %#lx.\n", path, hr);
+        if (FAILED(hr))
+            break;
+        hr = IDWriteFontSetBuilder1_AddFontFile((IDWriteFontSetBuilder1 *)builder, file);
+        IDWriteFontFile_Release(file);
+        ok(hr == S_OK, "Adding %ls returned %#lx.\n", path, hr);
+        if (FAILED(hr))
+            break;
+    }
+    if (i == ARRAYSIZE(files))
+    {
+        hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &set);
+        ok(hr == S_OK, "Creating the fixture font set returned %#lx.\n", hr);
+    }
+    IDWriteFontSetBuilder2_Release(builder);
+    if (i != ARRAYSIZE(files) || FAILED(hr))
+        return;
+
+    for (i = 0; i < ARRAYSIZE(requests); ++i)
+    {
+        IDWriteFontSet1 *match_set;
+
+        hr = IDWriteFontSet_GetMatchingFonts_(set, L"cascadia code", requests[i].weight,
+                DWRITE_FONT_STRETCH_NORMAL, requests[i].style, &matches);
+        ok(hr == S_OK, "WSS match %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        ok(IDWriteFontSet_GetFontCount(matches) == ARRAYSIZE(files), "WSS match %u lost a font.\n", i);
+        hr = IDWriteFontSet_QueryInterface(matches, &IID_IDWriteFontSet1, (void **)&match_set);
+        IDWriteFontSet_Release(matches);
+        ok(hr == S_OK, "Querying WSS match %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        for (j = 0; j < min(IDWriteFontSet1_GetFontCount(match_set), ARRAYSIZE(files)); ++j)
+        {
+            IDWriteFontFaceReference1 *ref;
+            DWRITE_FONT_AXIS_VALUE axes[4];
+
+            hr = IDWriteFontSet1_GetFontFaceReference(match_set, j, &ref);
+            ok(hr == S_OK, "Getting WSS reference %u, %u returned %#lx.\n", i, j, hr);
+            if (FAILED(hr))
+                continue;
+            ok(IDWriteFontFaceReference1_GetSimulations(ref) == requests[i].simulations[j],
+                    "WSS match %u, %u has simulations %#x.\n", i, j, IDWriteFontFaceReference1_GetSimulations(ref));
+            hr = IDWriteFontFaceReference1_GetFontAxisValues(ref, axes, ARRAYSIZE(axes));
+            ok(hr == S_OK && axes[0].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && axes[0].value == requests[i].weights[j],
+                    "WSS match %u, %u returned %#lx and weight %f.\n", i, j, hr, SUCCEEDED(hr) ? axes[0].value : 0.0f);
+            IDWriteFontFaceReference1_Release(ref);
+        }
+        IDWriteFontSet1_Release(match_set);
+    }
+    matches = (void *)0xdeadbeef;
+    hr = IDWriteFontSet_GetMatchingFonts_(set, L"cascadia code", 1000, DWRITE_FONT_STRETCH_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, &matches);
+    ok(hr == E_INVALIDARG && !matches, "An invalid WSS match returned %#lx, %p.\n", hr, matches);
+    hr = IDWriteFontSet_GetMatchingFonts_(set, L"Absent fixture family", DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &matches);
+    ok(hr == S_OK, "Matching an absent WSS family returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(!IDWriteFontSet_GetFontCount(matches), "The absent WSS family has matches.\n");
+        IDWriteFontSet_Release(matches);
+    }
+    IDWriteFontSet_Release(set);
+}
+
+static void test_font_set_simulated_weight_order(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const WCHAR *const weights[] = {L"400", L"700", L"650"};
+    static const WCHAR *const styles[] = {L"1", L"0", L"0"};
+    static const unsigned int expected[][3] = {{2, 0, 1}, {0, 1, 2}};
+    IDWriteFontFile *file;
+    WCHAR path[MAX_PATH];
+    unsigned int i, j;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"STATIC.TTF"))
+        return;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating the simulated weight fixture returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    for (i = 0; i < ARRAYSIZE(expected); ++i)
+    {
+        IDWriteFontSetBuilder2 *builder;
+        IDWriteFontSet *source, *matches;
+        IDWriteFontSet1 *set;
+
+        hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+        ok(hr == S_OK, "Creating builder %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        for (j = 0; j < ARRAYSIZE(weights); ++j)
+        {
+            unsigned int entry = i ? ARRAYSIZE(weights) - 1 - j : j;
+            const DWRITE_FONT_AXIS_VALUE axis = {DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f + entry};
+            const DWRITE_FONT_PROPERTY properties[] =
+            {
+                {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, L"Simulated weight fixture", L"en-us"},
+                {DWRITE_FONT_PROPERTY_ID_WEIGHT, weights[entry], L""},
+                {DWRITE_FONT_PROPERTY_ID_STRETCH, L"5", L""},
+                {DWRITE_FONT_PROPERTY_ID_STYLE, styles[entry], L""},
+            };
+
+            hr = IDWriteFontSetBuilder2_AddFont(builder, file, 0, DWRITE_FONT_SIMULATIONS_NONE, &axis, 1, NULL, 0,
+                    properties, ARRAYSIZE(properties));
+            ok(hr == S_OK, "Adding entry %u, %u returned %#lx.\n", i, entry, hr);
+            if (FAILED(hr))
+                break;
+        }
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &source);
+            ok(hr == S_OK, "Creating source %u returned %#lx.\n", i, hr);
+        }
+        IDWriteFontSetBuilder2_Release(builder);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFontSet_GetMatchingFonts_(source, L"Simulated weight fixture", DWRITE_FONT_WEIGHT_BOLD,
+                DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_ITALIC, &matches);
+        IDWriteFontSet_Release(source);
+        ok(hr == S_OK, "Matching simulated weights %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFontSet_QueryInterface(matches, &IID_IDWriteFontSet1, (void **)&set);
+        IDWriteFontSet_Release(matches);
+        ok(hr == S_OK, "Querying simulated weights %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        ok(IDWriteFontSet1_GetFontCount(set) == ARRAYSIZE(weights), "Matching simulated weights %u lost entries.\n", i);
+        for (j = 0; j < min(IDWriteFontSet1_GetFontCount(set), ARRAYSIZE(weights)); ++j)
+        {
+            unsigned int entry = expected[i][j];
+            DWRITE_FONT_SIMULATIONS sims = entry ? DWRITE_FONT_SIMULATIONS_OBLIQUE : DWRITE_FONT_SIMULATIONS_BOLD;
+            IDWriteFontFaceReference1 *ref;
+            DWRITE_FONT_AXIS_VALUE axis;
+
+            hr = IDWriteFontSet1_GetFontFaceReference(set, j, &ref);
+            ok(hr == S_OK, "Getting reference %u, %u returned %#lx.\n", i, j, hr);
+            if (FAILED(hr))
+                continue;
+            hr = IDWriteFontFaceReference1_GetFontAxisValues(ref, &axis, 1);
+            ok(hr == S_OK && axis.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && axis.value == 400.0f + entry,
+                    "Reference %u, %u returned %#lx, weight %f.\n", i, j, hr, SUCCEEDED(hr) ? axis.value : 0.0f);
+            ok(IDWriteFontFaceReference1_GetSimulations(ref) == sims, "Reference %u, %u has simulations %#x.\n", i, j,
+                    IDWriteFontFaceReference1_GetSimulations(ref));
+            IDWriteFontFaceReference1_Release(ref);
+        }
+        IDWriteFontSet1_Release(set);
+    }
+    IDWriteFontFile_Release(file);
+}
+
 static void test_bounded_axis_matching(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const DWRITE_FONT_AXIS_RANGE ranges[] =
@@ -2087,6 +2274,8 @@ START_TEST(FontAxisMetadata)
         test_variable_font_faces(factory, directory);
         test_font_set_named_instances(factory, directory);
         test_font_set_axis_matching(factory, directory);
+        test_font_set_wss_matching(factory, directory);
+        test_font_set_simulated_weight_order(factory, directory);
         test_bounded_axis_matching(factory, directory);
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_STAT_FIXTURES", directory, ARRAYSIZE(directory));
