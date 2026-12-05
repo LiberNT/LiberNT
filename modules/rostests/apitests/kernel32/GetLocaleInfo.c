@@ -680,6 +680,59 @@ START_TEST(InstalledUILanguageEnumeration)
     }
 }
 
+static UINT LanguageGroupCalls;
+
+static BOOL CALLBACK CheckLanguageGroupA(LGRPID Group, LPSTR Number, LPSTR Name, DWORD Flags, LONG_PTR Param)
+{
+    DWORD Expected = IsValidLanguageGroup(Group, LGRPID_INSTALLED) ? LGRPID_INSTALLED : LGRPID_SUPPORTED;
+
+    ++LanguageGroupCalls;
+    ok_eq_hex(Flags, Expected);
+    ok(Param == (LONG_PTR)&LanguageGroupCalls, "Unexpected callback parameter %p\n", (void *)Param);
+    return FALSE;
+}
+
+static BOOL CALLBACK CheckLanguageGroupW(LGRPID Group, LPWSTR Number, LPWSTR Name, DWORD Flags, LONG_PTR Param)
+{
+    DWORD Expected = IsValidLanguageGroup(Group, LGRPID_INSTALLED) ? LGRPID_INSTALLED : LGRPID_SUPPORTED;
+
+    ++LanguageGroupCalls;
+    ok_eq_hex(Flags, Expected);
+    ok(Param == (LONG_PTR)&LanguageGroupCalls, "Unexpected callback parameter %p\n", (void *)Param);
+    return FALSE;
+}
+
+START_TEST(LanguageGroupStatus)
+{
+    const LONG_PTR Param = (LONG_PTR)&LanguageGroupCalls;
+    BOOL Result;
+
+    SetLastError(0xdeadbeef);
+    Result = IsValidLanguageGroup(LGRPID_WESTERN_EUROPE, 0);
+    ok_eq_int(Result, TRUE);
+    ok_err(0xdeadbeef);
+
+    SetLastError(0xdeadbeef);
+    Result = IsValidLanguageGroup(0, 0);
+    ok_eq_int(Result, FALSE);
+    ok_err(0xdeadbeef);
+
+    SetLastError(0xdeadbeef);
+    Result = IsValidLanguageGroup(LGRPID_WESTERN_EUROPE, LGRPID_INSTALLED | LGRPID_SUPPORTED);
+    ok_eq_int(Result, FALSE);
+    ok_err(0xdeadbeef);
+
+    LanguageGroupCalls = 0;
+    Result = EnumSystemLanguageGroupsA(CheckLanguageGroupA, LGRPID_SUPPORTED, Param);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(LanguageGroupCalls, 1);
+
+    LanguageGroupCalls = 0;
+    Result = EnumSystemLanguageGroupsW(CheckLanguageGroupW, LGRPID_SUPPORTED, Param);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(LanguageGroupCalls, 1);
+}
+
 static void Test_SetLocaleInfoVisible(void)
 {
     WCHAR saved[16], value[16];
