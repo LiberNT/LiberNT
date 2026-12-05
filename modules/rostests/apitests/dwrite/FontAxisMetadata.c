@@ -4,6 +4,7 @@
 #include <apitest.h>
 #include <initguid.h>
 #include <dwrite_3.h>
+#include <float.h>
 
 static const DWRITE_FONT_AXIS_TAG standard_axes[] =
 {
@@ -297,6 +298,123 @@ static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const s
     IDWriteFontFile_Release(file);
 }
 
+struct stat_fixture
+{
+    const WCHAR *filename;
+    UINT32 count, index;
+    DWRITE_FONT_AXIS_TAG tag;
+    FLOAT nominal, minimum, maximum;
+    DWRITE_FONT_AXIS_ATTRIBUTES attributes;
+    const WCHAR *axis_name;
+    UINT32 name_count;
+    FLOAT named_minimum, named_maximum;
+    const WCHAR *value_name;
+};
+
+static BOOL stat_range_matches(FLOAT actual, FLOAT expected)
+{
+    if (expected == -FLT_MAX)
+        return actual < -FLT_MAX;
+    if (expected == FLT_MAX)
+        return actual > FLT_MAX;
+    return actual == expected;
+}
+
+static void check_stat_name(IDWriteLocalizedStrings *names, const WCHAR *expected)
+{
+    WCHAR text[64];
+    BOOL exists;
+    UINT32 index;
+    HRESULT hr;
+
+    ok(!!names, "Expected localized strings for %ls.\n", expected);
+    if (!names)
+        return;
+
+    hr = IDWriteLocalizedStrings_FindLocaleName(names, L"en-us", &index, &exists);
+    ok(hr == S_OK && exists, "No English string for %ls, hr %#lx.\n", expected, hr);
+    if (SUCCEEDED(hr) && exists)
+    {
+        hr = IDWriteLocalizedStrings_GetString(names, index, text, ARRAYSIZE(text));
+        ok(hr == S_OK, "GetString returned %#lx for %ls.\n", hr, expected);
+        if (SUCCEEDED(hr))
+            ok(!lstrcmpW(text, expected), "Got %ls, expected %ls.\n", text, expected);
+    }
+}
+
+static void check_stat_fixture(IDWriteFactory7 *factory, const WCHAR *directory, const struct stat_fixture *fixture)
+{
+    DWRITE_FONT_AXIS_VALUE defaults[16];
+    DWRITE_FONT_AXIS_RANGE ranges[ARRAYSIZE(defaults)], named;
+    IDWriteLocalizedStrings *names = NULL;
+    WCHAR path[MAX_PATH];
+    IDWriteFontResource *resource;
+    IDWriteFontFile *file;
+    UINT32 count, index = fixture->index;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, fixture->filename))
+    {
+        skip("Font path is too long.\n");
+        return;
+    }
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "CreateFontFileReference returned %#lx for %ls.\n", hr, fixture->filename);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontResource(factory, file, 0, &resource);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "CreateFontResource returned %#lx for %ls.\n", hr, fixture->filename);
+    if (FAILED(hr))
+        return;
+
+    count = IDWriteFontResource_GetFontAxisCount(resource);
+    ok(count == fixture->count, "Got %u axes for %ls, expected %u.\n", count, fixture->filename, fixture->count);
+    if (count > index && count <= ARRAYSIZE(defaults))
+    {
+        hr = IDWriteFontResource_GetDefaultFontAxisValues(resource, defaults, count);
+        ok(hr == S_OK, "GetDefaultFontAxisValues returned %#lx for %ls.\n", hr, fixture->filename);
+        if (SUCCEEDED(hr))
+        {
+            ok(defaults[index].axisTag == fixture->tag, "Got axis tag %#x at %u for %ls, expected %#x.\n",
+               defaults[index].axisTag, index, fixture->filename, fixture->tag);
+            ok(defaults[index].value == fixture->nominal, "Got default %f for %ls, expected %f.\n",
+               defaults[index].value, fixture->filename, fixture->nominal);
+        }
+        hr = IDWriteFontResource_GetFontAxisRanges(resource, ranges, count);
+        ok(hr == S_OK, "GetFontAxisRanges returned %#lx for %ls.\n", hr, fixture->filename);
+        if (SUCCEEDED(hr))
+            ok(ranges[index].axisTag == fixture->tag && stat_range_matches(ranges[index].minValue, fixture->minimum) &&
+               stat_range_matches(ranges[index].maxValue, fixture->maximum), "Got tag %#x and range %f to %f for %ls.\n",
+               ranges[index].axisTag, ranges[index].minValue, ranges[index].maxValue, fixture->filename);
+        ok(IDWriteFontResource_GetFontAxisAttributes(resource, index) == fixture->attributes,
+           "Unexpected attributes for %ls.\n", fixture->filename);
+        hr = IDWriteFontResource_GetAxisNames(resource, index, &names);
+        ok(hr == S_OK, "GetAxisNames returned %#lx for %ls.\n", hr, fixture->filename);
+        check_stat_name(names, fixture->axis_name);
+        if (names)
+            IDWriteLocalizedStrings_Release(names);
+
+        count = IDWriteFontResource_GetAxisValueNameCount(resource, index);
+        ok(count == fixture->name_count, "Got %u named values for %ls, expected %u.\n",
+           count, fixture->filename, fixture->name_count);
+        if (count && fixture->value_name)
+        {
+            names = NULL;
+            hr = IDWriteFontResource_GetAxisValueNames(resource, index, 0, &named, &names);
+            ok(hr == S_OK, "GetAxisValueNames returned %#lx for %ls.\n", hr, fixture->filename);
+            if (SUCCEEDED(hr))
+                ok(named.axisTag == fixture->tag && stat_range_matches(named.minValue, fixture->named_minimum) &&
+                   stat_range_matches(named.maxValue, fixture->named_maximum), "Got named tag %#x and range %f to %f for %ls.\n",
+                   named.axisTag, named.minValue, named.maxValue, fixture->filename);
+            check_stat_name(names, fixture->value_name);
+            if (names)
+                IDWriteLocalizedStrings_Release(names);
+        }
+    }
+    IDWriteFontResource_Release(resource);
+}
+
 START_TEST(FontAxisMetadata)
 {
     static const struct axis_fixture fixtures[] =
@@ -306,6 +424,23 @@ START_TEST(FontAxisMetadata)
         {L"ITALIC.TTF", 400.0f, 1.0f, -10.0f, FALSE, FALSE},
         {L"VAR.TTF", 0.0f, 0.0f, 0.0f, TRUE, TRUE},
         {L"SINGLE.TTF", 0.0f, 0.0f, 0.0f, TRUE, FALSE},
+    };
+    static const struct stat_fixture stat_fixtures[] =
+    {
+        {L"STATINT.TTF", 5, 2, DWRITE_FONT_AXIS_TAG_ITALIC, 0.0f, 0.0f, 0.0f,
+         DWRITE_FONT_AXIS_ATTRIBUTES_NONE, L"Italic", 1, 0.0f, 0.0f, L"Roman"},
+        {L"STATFRA.TTF", 7, 0, DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, 9.0f, 9.0f, 144.0f,
+         DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE, L"Optical Size", 3, 9.0f, 40.5f, L"9pt"},
+        {L"STATFRA.TTF", 7, 4, DWRITE_FONT_AXIS_TAG_ITALIC, 0.0f, -FLT_MAX, FLT_MAX,
+         DWRITE_FONT_AXIS_ATTRIBUTES_NONE, L"Italic", 1, -FLT_MAX, FLT_MAX, L"Roman"},
+        {L"STATREC.TTF", 7, 3, DWRITE_FONT_AXIS_TAG_SLANT, 0.0f, -15.0f, 0.0f,
+         DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE, L"Slant", 0, 0.0f, 0.0f, NULL},
+        {L"STATINC.TTF", 4, 0, DWRITE_FONT_AXIS_TAG_WIDTH, 100.0f, 50.0f, 200.0f,
+         DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE, L"Width", 9, 50.0f, 50.0f, L"UltraCondensed"},
+        {L"STATFXA.TTF", 6, 1, DWRITE_MAKE_OPENTYPE_TAG('A', 'B', 'C', 'D'), 2.5f, 2.5f, 2.5f,
+         DWRITE_FONT_AXIS_ATTRIBUTES_NONE, L"Detail", 1, 2.5f, 2.5f, L"Detailed"},
+        {L"STATFXB.TTF", 6, 2, DWRITE_MAKE_OPENTYPE_TAG('A', 'B', 'C', 'D'), 3.0f, 3.0f, 7.0f,
+         DWRITE_FONT_AXIS_ATTRIBUTES_NONE, L"Detail", 2, 3.0f, 3.0f, L"Plain"},
     };
     static const struct axis_fixture tahoma = {L"tahoma.ttf", 400.0f, 0.0f, 0.0f, FALSE, FALSE};
     WCHAR directory[MAX_PATH];
@@ -338,5 +473,9 @@ START_TEST(FontAxisMetadata)
             check_font(factory, directory, &tahoma);
         }
     }
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_STAT_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+        for (i = 0; i < ARRAYSIZE(stat_fixtures); ++i)
+            check_stat_fixture(factory, directory, &stat_fixtures[i]);
     IDWriteFactory7_Release(factory);
 }

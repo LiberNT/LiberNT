@@ -7426,7 +7426,7 @@ static HRESULT WINAPI dwritefontresource_GetAxisNames(IDWriteFontResource *iface
 
     if (FAILED(hr = dwritefontresource_get_stream_desc(resource, &desc)))
         return hr;
-    hr = opentype_get_font_axis_names(&desc, resource->axis[axis].tag, names);
+    hr = opentype_get_font_axis_names(&desc, resource->axis[axis].name_id, names);
     IDWriteFontFileStream_Release(desc.stream);
     return hr;
 }
