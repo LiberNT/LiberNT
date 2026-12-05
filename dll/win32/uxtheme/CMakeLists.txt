@@ -42,7 +42,7 @@ add_library(uxtheme MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/uxtheme.def)
 
 set_module_type(uxtheme win32dll)
-target_link_libraries(uxtheme wine win32ksys ${PSEH_LIB})
+target_link_libraries(uxtheme shellframe cpprt wine win32ksys ${PSEH_LIB})
 add_delay_importlibs(uxtheme msimg32 dwmapi)
 add_importlibs(uxtheme user32 advapi32 gdiplus gdi32 shlwapi msvcrt kernel32 ntdll)
 add_cd_file(TARGET uxtheme DESTINATION reactos/system32 FOR all)

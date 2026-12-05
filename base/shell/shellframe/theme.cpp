@@ -20,7 +20,7 @@ Blend(BYTE alpha, COLORREF fore, COLORREF back)
                (GetBValue(fore) * alpha + GetBValue(back) * (255 - alpha) + 127) / 255);
 }
 
-static COLORREF
+COLORREF
 AccentFromPalette(BOOL dark)
 {
     BYTE palette[32];

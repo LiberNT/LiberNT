@@ -7,6 +7,7 @@
  */
 
 #include <precomp.h>
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -219,6 +220,15 @@ CDefViewBckgrndMenu::QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFir
         /* merge general background context menu in */
         Shell_MergeMenus(hMenu, GetSubMenu(hMenuPart, 0), indexMenu, 0, idCmdLast, MM_DONTREMOVESEPS | MM_SUBMENUSHAVEIDS | MM_ADDSEPARATOR);
         DestroyMenu(hMenuPart);
+        ShellFrame::SetMenuGlyph(hMenu, FCIDM_SHVIEW_VIEW, FALSE, L"grid_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, FCIDM_SHVIEW_ARRANGE, FALSE, L"arrow_sort_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, FCIDM_SHVIEW_BIGICON, FALSE, L"grid_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, FCIDM_SHVIEW_SMALLICON, FALSE, L"grid_dots_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, FCIDM_SHVIEW_LISTVIEW, FALSE, L"list_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, FCIDM_SHVIEW_REPORTVIEW, FALSE, L"text_bullet_list_ltr_16_regular");
+        ShellFrame::SetMenuVerbGlyph(hMenu, FCIDM_SHVIEW_REFRESH, FALSE, L"refresh");
+        ShellFrame::SetMenuVerbGlyph(hMenu, FCIDM_SHVIEW_INSERT, FALSE, L"paste");
+        ShellFrame::SetMenuVerbGlyph(hMenu, FCIDM_SHVIEW_INSERTLINK, FALSE, L"pastelink");
     }
     else
     {

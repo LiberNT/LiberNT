@@ -245,4 +245,8 @@ BEGIN
     IDS_SM2_RENAME_FAILED "The item could not be renamed."
     IDS_SM2_REMOVE "Remove from this list"
     IDS_SM2_SEARCH "Search programs and files"
+    IDS_SM2_APPS "Apps"
+    IDS_SM2_RECENTFILES "Recent files"
+    IDS_SM2_PLACES "Places"
+    IDS_SM2_NOFILES "No recent files"
 END

@@ -156,6 +156,14 @@ typedef struct _TREEITEM    /* HTREEITEM is a _TREEINFO *. */
 #else
   UINT      callbackMask;
   UINT      state;
+  WORD      reserved;
+  WORD      width;          /* width of the text rectangle, at the offset Windows keeps it */
+#endif
+  UINT      callbackMask;
+#ifndef __REACTOS__
+  UINT      state;
+#endif
+#if !defined(__REACTOS__) || __WINE_COMCTL32_VERSION != 6
   UINT      stateMask;
   LPWSTR    pszText;
 #endif
@@ -173,6 +181,7 @@ typedef struct _TREEITEM    /* HTREEITEM is a _TREEINFO *. */
   HTREEITEM lastChild;
 #endif
   HTREEITEM prevSibling;    /* handle to prev item in list, 0 if first */
+#endif
   RECT      rect;
   LONG      linesOffset;
   LONG      stateOffset;
@@ -984,6 +993,9 @@ TREEVIEW_ComputeTextWidth(const TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM *item, HDC
     if (item->pszText == NULL)
     {
 	item->textWidth = 0;
+#ifdef __REACTOS__
+	item->textCellWidth = 4;
+#endif
 	return;
     }
 
@@ -4839,7 +4851,9 @@ TREEVIEW_DoSelectItem(TREEVIEW_INFO *infoPtr, INT action, HTREEITEM newSelect,
     switch (action)
     {
     case TVGN_CARET|TVSI_NOSINGLEEXPAND:
+#ifndef __REACTOS__
         FIXME("TVSI_NOSINGLEEXPAND specified.\n");
+#endif
         /* Fall through */
     case TVGN_CARET:
 	prevSelect = infoPtr->selectedItem;
@@ -4931,6 +4945,11 @@ TREEVIEW_SelectItem(TREEVIEW_INFO *infoPtr, INT wParam, HTREEITEM item)
 	return FALSE;
 
 #ifdef __REACTOS__
+    if (__WINE_COMCTL32_VERSION != 6 && (wParam & TVSI_NOSINGLEEXPAND))
+        return FALSE;
+#endif
+
+#ifdef __REACTOS__
     /* Only the caret is compared with the selection; a drop highlight is none */
     if ((wParam & ~TVSI_NOSINGLEEXPAND) == TVGN_CARET && item == infoPtr->selectedItem)
 #else
@@ -4943,6 +4962,9 @@ TREEVIEW_SelectItem(TREEVIEW_INFO *infoPtr, INT wParam, HTREEITEM item)
     if (!TREEVIEW_DoSelectItem(infoPtr, wParam, item, TVC_UNKNOWN))
 	return FALSE;
 
+#ifdef __REACTOS__
+    if (__WINE_COMCTL32_VERSION != 6)
+#endif
     TREEVIEW_SingleExpand(infoPtr, selection, item);
 
     return TRUE;

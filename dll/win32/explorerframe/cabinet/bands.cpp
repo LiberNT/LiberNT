@@ -182,6 +182,24 @@ RotatedGlyphIcon(LPCWSTR name, int size, COLORREF color, float angle)
     return icon;
 }
 
+static int
+EditLineHeight(HWND edit, int fallback)
+{
+    TEXTMETRICW metrics;
+    HDC dc = GetDC(edit);
+    HGDIOBJ old;
+    int height = fallback;
+
+    if (!dc)
+        return fallback;
+    old = SelectObject(dc, (HFONT)SendMessageW(edit, WM_GETFONT, 0, 0));
+    if (GetTextMetricsW(dc, &metrics))
+        height = metrics.tmHeight;
+    SelectObject(dc, old);
+    ReleaseDC(edit, dc);
+    return height;
+}
+
 static HIMAGELIST
 SmallSystemImages()
 {
@@ -494,7 +512,7 @@ CCabinetAddressBand::Layout()
     GetClientRect(m_hwnd, &client);
     if (m_Editing)
     {
-        int height = Scale(20);
+        int height = EditLineHeight(m_Edit, Scale(20));
         ShowWindow(m_Toolbar, SW_HIDE);
         MoveWindow(m_Edit, Scale(12), (client.bottom - height) / 2, max(0, (int)client.right - Scale(24)), height,
                    TRUE);
@@ -506,7 +524,26 @@ CCabinetAddressBand::Layout()
     count = (int)SendMessageW(m_Toolbar, TB_BUTTONCOUNT, 0, 0);
     while (count-- > 0)
         SendMessageW(m_Toolbar, TB_DELETEBUTTON, 0, 0);
-    root = m_CrumbCount ? ImageList_GetIcon(SmallSystemImages(), SmallIconIndex(m_Crumbs[0]), ILD_TRANSPARENT) : NULL;
+    root = NULL;
+    if (m_CrumbCount)
+    {
+        PIDLIST_ABSOLUTE computer = NULL;
+
+        if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, NULL, &computer)) &&
+            ILIsEqual(computer, m_Crumbs[m_CrumbCount - 1]))
+        {
+            CabinetPalette palette;
+
+            CabinetGetPalette(&palette);
+            root = ShellFrame::CreateGlyphIcon(L"desktop_16_regular",
+                                               GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(m_hwnd)),
+                                               palette.Glyph);
+        }
+        else
+            root = ImageList_GetIcon(SmallSystemImages(), SmallIconIndex(m_Crumbs[m_CrumbCount - 1]), ILD_TRANSPARENT);
+        if (computer)
+            ILFree(computer);
+    }
     if (m_Images)
         ImageList_ReplaceIcon(m_Images, 1, root);
     if (root)
@@ -1012,7 +1049,7 @@ CCabinetSearchBox::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         }
         case WM_SIZE:
         {
-            int height = Scale(20);
+            int height = m_Edit ? EditLineHeight(m_Edit, Scale(20)) : 0;
             if (m_Edit)
                 MoveWindow(m_Edit, Scale(12), (HIWORD(lParam) - height) / 2, max(0, (int)LOWORD(lParam) - Scale(44)),
                            height, TRUE);

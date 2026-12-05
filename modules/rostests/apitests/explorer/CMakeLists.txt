@@ -3,6 +3,7 @@ list(APPEND SOURCE
     AddressCommand.c
     ExplorerPin.c
     FolderNavigation.c
+    RoundShapes.c
     SecondaryTaskbars.c
     StartButton.c
     StartSearchCommand.c

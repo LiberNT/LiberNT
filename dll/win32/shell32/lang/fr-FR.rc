@@ -732,10 +732,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Commentaires"
     IDS_SHV_COLUMN_LOCATION "Emplacement"
     IDS_SHV_COLUMN_MODEL "Modèle"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Périphériques et lecteurs (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Emplacements système (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Périphériques et lecteurs"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Emplacements système"
     IDS_COMPUTER_FREE_SPACE "%s libres sur %s"
-    IDS_COMPUTER_FOLDERS "Dossiers (%u)"
+    IDS_COMPUTER_FOLDERS "Dossiers"
 
     /* special folders */
     IDS_DESKTOP "Bureau"

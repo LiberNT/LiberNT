@@ -739,10 +739,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Kommentaarid"
     IDS_SHV_COLUMN_LOCATION "Asukoht"
     IDS_SHV_COLUMN_MODEL "Mudel"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Seadmed ja draivid (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Süsteemi asukohad (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Seadmed ja draivid"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Süsteemi asukohad"
     IDS_COMPUTER_FREE_SPACE "%s vaba, kokku %s"
-    IDS_COMPUTER_FOLDERS "Kaustad (%u)"
+    IDS_COMPUTER_FOLDERS "Kaustad"
 
     /* special folders */
     IDS_DESKTOP "Töölaud"

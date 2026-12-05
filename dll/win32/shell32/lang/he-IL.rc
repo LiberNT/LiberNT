@@ -739,10 +739,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "הערות"
     IDS_SHV_COLUMN_LOCATION "מיקום"
     IDS_SHV_COLUMN_MODEL "דגם"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "התקנים וכוננים (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "מיקומי מערכת (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "התקנים וכוננים"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "מיקומי מערכת"
     IDS_COMPUTER_FREE_SPACE "%s פנויים מתוך %s"
-    IDS_COMPUTER_FOLDERS "תיקיות (%u)"
+    IDS_COMPUTER_FOLDERS "תיקיות"
 
     /* special folders */
     IDS_DESKTOP "שולחן עבודה"

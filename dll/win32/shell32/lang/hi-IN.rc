@@ -739,10 +739,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "टिप्पणियाँ"
     IDS_SHV_COLUMN_LOCATION "स्थान"
     IDS_SHV_COLUMN_MODEL "मॉडल"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "डिवाइस और ड्राइव (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "सिस्टम स्थान (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "डिवाइस और ड्राइव"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "सिस्टम स्थान"
     IDS_COMPUTER_FREE_SPACE "%s खाली, कुल %s"
-    IDS_COMPUTER_FOLDERS "फ़ोल्डर (%u)"
+    IDS_COMPUTER_FOLDERS "फ़ोल्डर"
 
     /* special folders */
     IDS_DESKTOP "डेस्कटॉप"

@@ -129,6 +129,8 @@ extern void func_StrRStr(void);
 extern void func_UsersFilesFolder(void);
 extern void func_DesktopRenameAvailability(void);
 extern void func_StartButtonExplorerMenu(void);
+extern void func_ShellMergeMenusBitmap(void);
+extern void func_StaticVerbIcon(void);
 extern void func_StartMenuPin(void);
 
 extern void func_Win81Ordinals(void);
@@ -158,6 +160,8 @@ const struct test winetest_testlist[] =
     { "PreviewHandler", func_PreviewHandler },
     { "WindowPropertyStore", func_WindowPropertyStore },
     { "StartButtonExplorerMenu", func_StartButtonExplorerMenu },
+    { "ShellMergeMenusBitmap", func_ShellMergeMenusBitmap },
+    { "StaticVerbIcon", func_StaticVerbIcon },
     { "StartMenuPin", func_StartMenuPin },
     { "AddCommas", func_AddCommas },
     { "AssocCreateElement", func_AssocCreateElement },

@@ -734,10 +734,10 @@ BEGIN
     IDS_SHV_COLUMN_MODEL "Model"
 
     /* modern Computer folder view */
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Devices and drives (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "System locations (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Devices and drives"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "System locations"
     IDS_COMPUTER_FREE_SPACE "%s free of %s"
-    IDS_COMPUTER_FOLDERS "Folders (%u)"
+    IDS_COMPUTER_FOLDERS "Folders"
 
     /* special folders */
     IDS_DESKTOP "Desktop"
