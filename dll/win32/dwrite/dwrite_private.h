@@ -180,6 +180,8 @@ struct fontface_desc
     struct dwrite_fontset_entry *fontset_entry;
     const DWRITE_FONT_AXIS_VALUE *axis_values;
     UINT32 axis_value_count;
+    const DWRITE_FONT_AXIS_VALUE *reference_axis_values;
+    UINT32 reference_axis_value_count;
 };
 
 struct dwrite_fonttable
@@ -286,6 +288,8 @@ struct dwrite_fontface
     struct dwrite_fontset_entry *fontset_entry;
     DWRITE_FONT_AXIS_VALUE *axis_values;
     UINT32 axis_value_count;
+    DWRITE_FONT_AXIS_VALUE *reference_axis_values;
+    UINT32 reference_axis_value_count;
     UINT64 font_object;
     void *data_context;
     p_dwrite_fontface_get_font_object get_font_object;
