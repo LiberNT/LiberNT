@@ -327,6 +327,119 @@ static void check_face_reference_simulations(IDWriteFontResource *resource)
         IDWriteFontFaceReference_Release(oblique);
 }
 
+static void check_reference_file_info(IDWriteFontFaceReference *reference, const char *name, UINT64 size,
+        const FILETIME *write_time)
+{
+    FILETIME time = {0xcccccccc, 0xcccccccc};
+    UINT64 actual;
+    HRESULT hr;
+
+    actual = IDWriteFontFaceReference_GetFileSize(reference);
+    ok(actual == size, "%s file size is %I64u, expected %I64u.\n", name, actual, size);
+    actual = IDWriteFontFaceReference_GetLocalFileSize(reference);
+    ok(actual == size, "%s local file size is %I64u, expected %I64u.\n", name, actual, size);
+    hr = IDWriteFontFaceReference_GetFileTime(reference, &time);
+    ok(hr == S_OK && time.dwLowDateTime == write_time->dwLowDateTime &&
+            time.dwHighDateTime == write_time->dwHighDateTime,
+            "%s file time returned %#lx and %08lx:%08lx, expected %08lx:%08lx.\n", name, hr,
+            time.dwHighDateTime, time.dwLowDateTime, write_time->dwHighDateTime, write_time->dwLowDateTime);
+    ok(IDWriteFontFaceReference_GetLocality(reference) == DWRITE_LOCALITY_LOCAL, "%s font is not local.\n", name);
+}
+
+static void check_font_reference_file_info(IDWriteFactory7 *factory, IDWriteFontFile *file,
+        const char *source, UINT64 size, const FILETIME *write_time)
+{
+    IDWriteFontFaceReference *embedded;
+    IDWriteFontFaceReference1 *reference;
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
+    ok(hr == S_OK, "Creating the %s file reference returned %#lx.\n", source, hr);
+    if (FAILED(hr))
+        return;
+    check_reference_file_info((IDWriteFontFaceReference *)reference, source, size, write_time);
+    hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+    IDWriteFontFaceReference1_Release(reference);
+    ok(hr == S_OK, "Creating the %s face returned %#lx.\n", source, hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontFace5_GetFontFaceReference(face, &embedded);
+    IDWriteFontFace5_Release(face);
+    ok(hr == S_OK, "Getting the reference from the %s face returned %#lx.\n", source, hr);
+    if (SUCCEEDED(hr))
+    {
+        check_reference_file_info(embedded, source, size, write_time);
+        IDWriteFontFaceReference_Release(embedded);
+    }
+}
+
+static void test_font_reference_file_info(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const FILETIME no_write_time = {0};
+    IDWriteInMemoryFontFileLoader *loader;
+    WIN32_FILE_ATTRIBUTE_DATA attributes;
+    IDWriteFontFile *file;
+    WCHAR path[MAX_PATH];
+    FILE *input;
+    BYTE *bytes;
+    DWORD read = 0;
+    BOOL success;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"STATIC.TTF"))
+        return;
+    success = GetFileAttributesExW(path, GetFileExInfoStandard, &attributes);
+    ok(success, "Getting font file attributes failed, error %lu.\n", GetLastError());
+    if (!success)
+        return;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating the local font file returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        const UINT64 size = ((UINT64)attributes.nFileSizeHigh << 32) | attributes.nFileSizeLow;
+
+        check_font_reference_file_info(factory, file, "disk-backed", size, &attributes.ftLastWriteTime);
+        IDWriteFontFile_Release(file);
+    }
+    if (attributes.nFileSizeHigh || !attributes.nFileSizeLow)
+        return;
+    input = _wfopen(path, L"rb");
+    ok(!!input, "Opening the font fixture failed.\n");
+    if (!input)
+        return;
+    bytes = malloc(attributes.nFileSizeLow);
+    if (bytes)
+        read = fread(bytes, 1, attributes.nFileSizeLow, input);
+    fclose(input);
+    ok(read == attributes.nFileSizeLow, "Reading the font fixture returned %lu bytes.\n", read);
+    if (read != attributes.nFileSizeLow)
+        goto done;
+
+    hr = IDWriteFactory7_CreateInMemoryFontFileLoader(factory, &loader);
+    ok(hr == S_OK, "Creating the in-memory loader returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFactory7_RegisterFontFileLoader(factory, (IDWriteFontFileLoader *)loader);
+    ok(hr == S_OK, "Registering the in-memory loader returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteInMemoryFontFileLoader_CreateInMemoryFontFileReference(loader, (IDWriteFactory *)factory,
+                bytes, read, NULL, &file);
+        ok(hr == S_OK, "Creating the in-memory file returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            check_font_reference_file_info(factory, file, "memory-backed", read, &no_write_time);
+            IDWriteFontFile_Release(file);
+        }
+        hr = IDWriteFactory7_UnregisterFontFileLoader(factory, (IDWriteFontFileLoader *)loader);
+        ok(hr == S_OK, "Unregistering the in-memory loader returned %#lx.\n", hr);
+    }
+    IDWriteInMemoryFontFileLoader_Release(loader);
+done:
+    free(bytes);
+}
+
 static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDWriteFontResource *resource,
                             DWRITE_FONT_SIMULATIONS simulations)
 {
@@ -4115,6 +4228,7 @@ START_TEST(FontAxisMetadata)
     test_font_set_ranges(factory, length && length < ARRAYSIZE(directory) ? directory : NULL);
     if (length && length < ARRAYSIZE(directory))
     {
+        test_font_reference_file_info(factory, directory);
         test_font_set_selected_axes(factory, directory);
         test_font_set_lookup(factory, directory);
         test_font_set_explicit_lookup(factory, directory);
