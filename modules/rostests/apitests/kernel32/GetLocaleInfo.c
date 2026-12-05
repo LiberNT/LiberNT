@@ -764,6 +764,7 @@ static BOOL CALLBACK StopGroupLocaleW(LGRPID Group, LCID Locale, LPWSTR Number, 
 START_TEST(LanguageGroupLocaleCallbackStop)
 {
     const LCID HungarianTechnical = MAKELCID(MAKELANGID(LANG_HUNGARIAN, SUBLANG_DEFAULT), 1);
+    const LCID SpanishTraditional = MAKELCID(MAKELANGID(LANG_SPANISH, SUBLANG_SPANISH), SORT_DEFAULT);
     GROUP_LOCALE_CONTEXT Context;
     BOOL Result;
 
@@ -780,6 +781,20 @@ START_TEST(LanguageGroupLocaleCallbackStop)
     ok_eq_int(Context.Calls, 2);
     ok_eq_int(Context.Matches, 2);
     ok_eq_hex(Context.Last, HungarianTechnical);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_WESTERN_EUROPE};
+    Result = EnumLanguageGroupLocalesA(StopGroupLocaleA, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 2);
+    ok_eq_int(Context.Matches, 2);
+    ok_eq_hex(Context.Last, SpanishTraditional);
+
+    Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_WESTERN_EUROPE};
+    Result = EnumLanguageGroupLocalesW(StopGroupLocaleW, Context.Group, 0, (LONG_PTR)&Context);
+    ok_eq_int(Result, TRUE);
+    ok_eq_int(Context.Calls, 2);
+    ok_eq_int(Context.Matches, 2);
+    ok_eq_hex(Context.Last, SpanishTraditional);
 
     Context = (GROUP_LOCALE_CONTEXT){.Group = LGRPID_CYRILLIC};
     Result = EnumLanguageGroupLocalesA(StopGroupLocaleA, Context.Group, 0, (LONG_PTR)&Context);
