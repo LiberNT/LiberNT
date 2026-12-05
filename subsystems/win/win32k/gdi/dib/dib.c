@@ -224,7 +224,8 @@ BOOLEAN Dummy_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf,
                          XLATEOBJ *ColorTranslation,
                          ULONG Mode,
                          ROP4 Rop,
-                         const RECTL *ClipRect)
+                         const RECTL *ClipRect,
+                         BOOLEAN bStraightNearOne)
 {
   return FALSE;
 }

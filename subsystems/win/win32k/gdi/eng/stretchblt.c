@@ -38,7 +38,8 @@ typedef BOOLEAN (APIENTRY *PSTRETCHRECTFUNC)(SURFOBJ* OutputObj,
                                             POINTL* BrushOrigin,
                                             ULONG Mode,
                                             ROP4 Rop4,
-                                            const RECTL* ClipRect);
+                                            const RECTL* ClipRect,
+                                            BOOLEAN bStraightNearOne);
 
 static BOOLEAN APIENTRY
 CallDibStretchBlt(SURFOBJ* psoDest,
@@ -52,7 +53,8 @@ CallDibStretchBlt(SURFOBJ* psoDest,
                   POINTL* BrushOrigin,
                   ULONG Mode,
                   ROP4 Rop4,
-                  const RECTL* ClipRect)
+                  const RECTL* ClipRect,
+                  BOOLEAN bStraightNearOne)
 {
     POINTL RealBrushOrigin;
     SURFOBJ* psoPattern;
@@ -84,7 +86,7 @@ CallDibStretchBlt(SURFOBJ* psoDest,
         psoPattern = NULL;
     }
 
-    bResult = DibFunctionsForBitmapFormat[psoDest->iBitmapFormat].DIB_StretchBlt(psoDest, psoSource, Mask, psoPattern, OutputRect, InputRect, MaskOrigin, pbo, &RealBrushOrigin, ColorTranslation, Mode, Rop4, ClipRect);
+    bResult = DibFunctionsForBitmapFormat[psoDest->iBitmapFormat].DIB_StretchBlt(psoDest, psoSource, Mask, psoPattern, OutputRect, InputRect, MaskOrigin, pbo, &RealBrushOrigin, ColorTranslation, Mode, Rop4, ClipRect, bStraightNearOne);
 
     return bResult;
 }
@@ -92,12 +94,13 @@ CallDibStretchBlt(SURFOBJ* psoDest,
 
 
 /* Source span [*plFirst, *plLast), relative to the input, that the AND/OR stretch modes combine into
-   cell k. A shrinking StretchBlt axis takes the samples after the previous cell up to its own sample,
-   counted from the far edge when mirrored; StretchDIBits splits the span evenly. An axis that does not
-   shrink keeps one pixel per cell and returns FALSE, leaving its mirroring to the stretch. */
+   cell k, and the pixel *plSample it samples; a cell is drawn only when that pixel is inside the surface.
+   A shrinking StretchBlt axis takes the samples after the previous cell up to its own sample, counted
+   from the far edge when mirrored; StretchDIBits splits the span evenly. An axis that does not shrink
+   keeps one pixel per cell and returns FALSE, leaving its mirroring to the stretch. */
 static BOOLEAN
 IntStretchCombineSpan(LONG k, LONG cIn, LONG cT, BOOLEAN bMirror, BOOL bFullSource,
-                      LONG *plFirst, LONG *plLast)
+                      LONG *plFirst, LONG *plLast, LONG *plSample)
 {
     LONG kk;
 
@@ -106,8 +109,10 @@ IntStretchCombineSpan(LONG k, LONG cIn, LONG cT, BOOLEAN bMirror, BOOL bFullSour
     {
         *plFirst = k;
         *plLast = k + 1;
+        *plSample = k;
         return FALSE;
     }
+    *plSample = DIB_StretchSample(k, cIn, cT, bMirror, !bFullSource);
     if (bFullSource)
     {
         kk = bMirror ? (cT - 1 - k) : k;
@@ -119,13 +124,13 @@ IntStretchCombineSpan(LONG k, LONG cIn, LONG cT, BOOLEAN bMirror, BOOL bFullSour
     }
     if (bMirror)
     {
-        *plFirst = DIB_StretchSample(k, cIn, cT, TRUE);
-        *plLast = k ? DIB_StretchSample(k - 1, cIn, cT, TRUE) : cIn;
+        *plFirst = DIB_StretchSample(k, cIn, cT, TRUE, TRUE);
+        *plLast = k ? DIB_StretchSample(k - 1, cIn, cT, TRUE, TRUE) : cIn;
     }
     else
     {
-        *plFirst = k ? DIB_StretchSample(k - 1, cIn, cT, FALSE) + 1 : 0;
-        *plLast = DIB_StretchSample(k, cIn, cT, FALSE) + 1;
+        *plFirst = k ? DIB_StretchSample(k - 1, cIn, cT, FALSE, TRUE) + 1 : 0;
+        *plLast = DIB_StretchSample(k, cIn, cT, FALSE, TRUE) + 1;
     }
     ASSERT(*plFirst < *plLast);
     return TRUE;
@@ -165,6 +170,8 @@ EngStretchBltROPInternal(
     BOOL               UsesSource = ROP4_USES_SOURCE(Rop4);
     HBITMAP            hbmCombined = NULL;
     SURFOBJ*           psoCombined = NULL;
+    HBITMAP            hbmEmptyCells = NULL;
+    SURFOBJ*           psoEmptyCells = NULL;
 
     BYTE               clippingType;
     RECTL              ClipRect;
@@ -283,16 +290,18 @@ EngStretchBltROPInternal(
                         DibFunctionsForBitmapFormat[psoInput->iBitmapFormat].DIB_GetPixel;
                     PFN_DIB_PutPixel fnPut =
                         DibFunctionsForBitmapFormat[psoCombined->iBitmapFormat].DIB_PutPixel;
-                    LONG x, y, sx, sy, sx0, sx1, sy0, sy1;
+                    LONG x, y, sx, sy, sx0, sx1, sy0, sy1, sxs, sys;
                     BOOLEAN bBakedX = FALSE, bBakedY = FALSE;
                     ULONG ulAcc;
 
                     for (y = 0; y < cyT; y++)
                     {
-                        bBakedY = IntStretchCombineSpan(y, cyIn, cyT, bTopToBottom, bFullSource, &sy0, &sy1);
+                        bBakedY = IntStretchCombineSpan(y, cyIn, cyT, bTopToBottom, bFullSource, &sy0, &sy1, &sys);
+                        sys += InputRect.top;
                         for (x = 0; x < cxT; x++)
                         {
-                            bBakedX = IntStretchCombineSpan(x, cxIn, cxT, bLeftToRight, bFullSource, &sx0, &sx1);
+                            bBakedX = IntStretchCombineSpan(x, cxIn, cxT, bLeftToRight, bFullSource, &sx0, &sx1, &sxs);
+                            sxs += InputRect.left;
 
                             ulAcc = (Mode == BLACKONWHITE) ? ~0ul : 0ul;
                             for (sy = InputRect.top + sy0; sy < InputRect.top + sy1; sy++)
@@ -310,11 +319,29 @@ EngStretchBltROPInternal(
                                 }
                             }
                             fnPut(psoCombined, x, y, ulAcc);
+
+                            /* A cell whose sample lies outside the surface is not drawn */
+                            if (Mask == NULL &&
+                                (sxs < 0 || sxs >= psoInput->sizlBitmap.cx || sys < 0 || sys >= psoInput->sizlBitmap.cy))
+                            {
+                                if (!psoEmptyCells)
+                                {
+                                    hbmEmptyCells = (HBITMAP)EngCreateBitmap(sizl, 0, BMF_1BPP, BMF_TOPDOWN, NULL);
+                                    if (hbmEmptyCells)
+                                        psoEmptyCells = EngLockSurface((HSURF)hbmEmptyCells);
+                                    if (psoEmptyCells)
+                                        RtlZeroMemory(psoEmptyCells->pvBits, psoEmptyCells->cjBits);
+                                }
+                                if (psoEmptyCells)
+                                    DIB_1BPP_PutPixel(psoEmptyCells, x, y, 1);
+                            }
                         }
                     }
 
                     /* Continue the operation with the combined bitmap; a combined axis is already in destination order */
                     psoInput = psoCombined;
+                    if (psoEmptyCells)
+                        Mask = psoEmptyCells;
                     InputRect.left = 0;
                     InputRect.top = 0;
                     InputRect.right = cxT;
@@ -362,6 +389,8 @@ EngStretchBltROPInternal(
     {
         if (psoCombined) EngUnlockSurface(psoCombined);
         if (hbmCombined) EngDeleteSurface((HSURF)hbmCombined);
+        if (psoEmptyCells) EngUnlockSurface(psoEmptyCells);
+        if (hbmEmptyCells) EngDeleteSurface((HSURF)hbmEmptyCells);
         if (UsesSource)
         {
             IntEngLeave(&EnterLeaveSource);
@@ -373,6 +402,8 @@ EngStretchBltROPInternal(
     {
         if (psoCombined) EngUnlockSurface(psoCombined);
         if (hbmCombined) EngDeleteSurface((HSURF)hbmCombined);
+        if (psoEmptyCells) EngUnlockSurface(psoEmptyCells);
+        if (hbmEmptyCells) EngDeleteSurface((HSURF)hbmEmptyCells);
         if (UsesSource)
         {
             IntEngLeave(&EnterLeaveSource);
@@ -424,7 +455,7 @@ EngStretchBltROPInternal(
             Input = FullInputRect;
             Ret = (*BltRectFunc)(psoOutput, psoInput, Mask,
                          ColorTranslation, &Output, &Input, MaskOrigin,
-                         pbo, &AdjustedBrushOrigin, Mode, Rop4, &OutputRect);
+                         pbo, &AdjustedBrushOrigin, Mode, Rop4, &OutputRect, !bFullSource);
             break;
         case DC_RECT:
             // Clip the blt to the clip rectangle
@@ -445,7 +476,8 @@ EngStretchBltROPInternal(
                            &AdjustedBrushOrigin,
                            Mode,
                            Rop4,
-                           &CombinedRect);
+                           &CombinedRect,
+                           !bFullSource);
             }
             break;
         case DC_COMPLEX:
@@ -490,7 +522,8 @@ EngStretchBltROPInternal(
                                    &AdjustedBrushOrigin,
                                    Mode,
                                    Rop4,
-                                   &CombinedRect);
+                                   &CombinedRect,
+                                   !bFullSource);
                     }
                 }
             }
@@ -501,6 +534,8 @@ EngStretchBltROPInternal(
     IntEngLeave(&EnterLeaveDest);
     if (psoCombined) EngUnlockSurface(psoCombined);
     if (hbmCombined) EngDeleteSurface((HSURF)hbmCombined);
+    if (psoEmptyCells) EngUnlockSurface(psoEmptyCells);
+    if (hbmEmptyCells) EngDeleteSurface((HSURF)hbmEmptyCells);
     if (UsesSource)
     {
         IntEngLeave(&EnterLeaveSource);

@@ -1739,6 +1739,9 @@ NtGdiStretchDIBitsInternal(
     BOOL bRle8Unstretched = FALSE;
     BOOL bHugeDst;
     BOOL bNoDraw;
+    BOOL bMirrorDstX = FALSE, bMirrorDstY = FALSE, bMirrorSrcX = FALSE, bMirrorSrcY = FALSE;
+    RECTL rcDstEng, rcSrcEng;
+    BOOL bSampled;
     POINTL ptlMask;
     PPALETTE ppalDIB = 0;
     EXLATEOBJ exlo;
@@ -1993,6 +1996,10 @@ NtGdiStretchDIBitsInternal(
                 rcSrc.bottom = srcY + lAdjust;
             }
 
+            bMirrorDstX = (dstW < 0);
+            bMirrorDstY = (dstH < 0);
+            bMirrorSrcX = (srcW < 0);
+            bMirrorSrcY = (srcH < 0);
             if (dstW >= 0)
             {
                 rcDst.left = dstX;
@@ -2089,22 +2096,57 @@ NtGdiStretchDIBitsInternal(
             }
         }
 
+        /* The engine takes a negative extent as a reversed rectangle */
+        rcDstEng = rcDst;
+        rcSrcEng = rcSrc;
+        if (bMirrorDstX)
+        {
+            rcDstEng.left = rcDst.right;
+            rcDstEng.right = rcDst.left;
+        }
+        if (bMirrorDstY)
+        {
+            rcDstEng.top = rcDst.bottom;
+            rcDstEng.bottom = rcDst.top;
+        }
+        if (bMirrorSrcX)
+        {
+            rcSrcEng.left = rcSrc.right;
+            rcSrcEng.right = rcSrc.left;
+        }
+        if (bMirrorSrcY)
+        {
+            rcSrcEng.top = rcSrc.bottom;
+            rcSrcEng.bottom = rcSrc.top;
+        }
+
+        /* A source reaching outside the DIB draws only its clipped piece; nothing when no pixel is sampled */
+        /* TODO: clip masked RLE stretches too */
+        bSampled = psoMask ||
+                   (IntClipStretchSourceSpan(&rcDstEng.left, &rcDstEng.right, &rcSrcEng.left, &rcSrcEng.right,
+                                             psurfTmp->SurfObj.sizlBitmap.cx) &&
+                    IntClipStretchSourceSpan(&rcDstEng.top, &rcDstEng.bottom, &rcSrcEng.top, &rcSrcEng.bottom,
+                                             psurfTmp->SurfObj.sizlBitmap.cy));
+
         /* Perform the stretch operation (equal extents delegate to the fast
          * IntEngBitBlt path inside IntEngStretchBlt). */
-        IntEngStretchBlt(&psurfDst->SurfObj,
-                         psurfMono ? &psurfMono->SurfObj : &psurfTmp->SurfObj,
-                         psoMask,
-                         (CLIPOBJ *)&pdc->co,
-                         psurfMono ? &exloMono.xlo : &exlo.xlo,
-                         &pdc->dclevel.ca,
-                         &rcDst,
-                         &rcSrc,
-                         psoMask ? &ptlMask : NULL,
-                         &pdc->eboFill.BrushObject,
-                         NULL,
-                         pdc->pdcattr->jStretchBltMode,
-                         psoMask ? ROP4_MASK : WIN32_ROP3_TO_ENG_ROP4(dwRop),
-                         TRUE);
+        if (bSampled)
+        {
+            IntEngStretchBlt(&psurfDst->SurfObj,
+                             psurfMono ? &psurfMono->SurfObj : &psurfTmp->SurfObj,
+                             psoMask,
+                             (CLIPOBJ *)&pdc->co,
+                             psurfMono ? &exloMono.xlo : &exlo.xlo,
+                             &pdc->dclevel.ca,
+                             &rcDstEng,
+                             &rcSrcEng,
+                             psoMask ? &ptlMask : NULL,
+                             &pdc->eboFill.BrushObject,
+                             NULL,
+                             pdc->pdcattr->jStretchBltMode,
+                             psoMask ? ROP4_MASK : WIN32_ROP3_TO_ENG_ROP4(dwRop),
+                             TRUE);
+        }
 
         /* Cleanup */
         DC_vFinishBlit(pdc, NULL);

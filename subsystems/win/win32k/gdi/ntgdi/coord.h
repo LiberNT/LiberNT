@@ -41,6 +41,14 @@ IntStretchSpanOverlaps(
     return (lFirst < lLast) && (lFirst < lEnd) && (lLast > lStart);
 }
 
+BOOL
+IntClipStretchSourceSpan(
+    _Inout_ LONG *plDst0,
+    _Inout_ LONG *plDst1,
+    _Inout_ LONG *plSrc0,
+    _Inout_ LONG *plSrc1,
+    _In_ LONG lSize);
+
 FORCEINLINE
 LONG
 IntStretchSpanWidth(

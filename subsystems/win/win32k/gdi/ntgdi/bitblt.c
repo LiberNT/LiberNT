@@ -1348,7 +1348,6 @@ IntStretchBltSourceRejected(
 
 /* A source span reaching outside the surface is clipped to it, and the clipped piece takes the matching
    share of the well-ordered destination span, whatever the mirroring; the piece keeps the orientation */
-static
 BOOL
 IntClipStretchSourceSpan(
     _Inout_ LONG *plDst0,
@@ -1370,8 +1369,10 @@ IntClipStretchSourceSpan(
     if (c0 >= c1)
         return FALSE;
 
-    /* FIXME: the piece edges are measured on enlargements and equal-size copies; an AND/OR shrink keeps the
-       whole span's cells on Windows, dropping the cells whose pixels all lie outside the surface */
+    /* A shrinking axis keeps the whole span; its cells whose sample lies outside the surface are not drawn */
+    if (cxDst < cxSrc)
+        return TRUE;
+
     p0 = d0 - IntFloorDiv(-(2 * (c0 - s0) * cxDst - cxSrc), 2 * cxSrc);
     p1 = d0 + IntFloorDiv((c1 - s0) * cxDst, cxSrc);
     if (p0 >= p1)

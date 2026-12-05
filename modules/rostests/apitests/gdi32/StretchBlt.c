@@ -1118,28 +1118,37 @@ static void test_StretchBlt_RowSampling(void)
 {
     static const struct
     {
+        BOOL bDIBits;
         int mode;
         int xDest, cxDest, xSrc, cxSrc;
         int expected[9];
     } tests[] =
     {
-        { COLORONCOLOR, 0, 4, 0, 3, { 0, 1, 2, 2 } },
-        { COLORONCOLOR, 0, 5, 0, 4, { 0, 1, 2, 3, 3 } },
-        { COLORONCOLOR, 0, 9, 0, 5, { 0, 0, 1, 1, 2, 3, 3, 4, 4 } },
-        { COLORONCOLOR, 0, 8, 0, 3, { 0, 0, 0, 1, 1, 2, 2, 2 } },
-        { COLORONCOLOR, 0, 1, 0, 3, { 1 } },
-        { COLORONCOLOR, 0, 2, 0, 3, { 0, 1 } },
-        { COLORONCOLOR, 0, 3, 0, 4, { 0, 1, 2 } },
-        { COLORONCOLOR, 0, 2, 0, 4, { 1, 3 } },
-        { COLORONCOLOR, 3, -4, 0, 3, { 2, 1, 1, 0 } },
-        { COLORONCOLOR, 4, -5, 0, 4, { 3, 2, 1, 1, 0 } },
-        { COLORONCOLOR, 2, -3, 0, 5, { 4, 2, 0 } },
-        { COLORONCOLOR, 0, 4, 2, -3, { 2, 1, 1, 0 } },
-        { BLACKONWHITE, 0, 2, 0, 5, { 0, 2 } },
-        { BLACKONWHITE, 0, 3, 0, 5, { 0, 0, 0 } },
-        { BLACKONWHITE, 0, 3, 0, 4, { 0, 1, 2 } },
-        { BLACKONWHITE, 2, -3, 0, 5, { 4, 2, 0 } },
-        { BLACKONWHITE, 2, -3, 0, 4, { 3, 0, 0 } },
+        { FALSE, COLORONCOLOR, 0, 4, 0, 3, { 0, 1, 2, 2 } },
+        { FALSE, COLORONCOLOR, 0, 5, 0, 4, { 0, 1, 2, 3, 3 } },
+        { FALSE, COLORONCOLOR, 0, 9, 0, 5, { 0, 0, 1, 1, 2, 3, 3, 4, 4 } },
+        { FALSE, COLORONCOLOR, 0, 8, 0, 3, { 0, 0, 0, 1, 1, 2, 2, 2 } },
+        { FALSE, COLORONCOLOR, 0, 1, 0, 3, { 1 } },
+        { FALSE, COLORONCOLOR, 0, 2, 0, 3, { 0, 1 } },
+        { FALSE, COLORONCOLOR, 0, 3, 0, 4, { 0, 1, 2 } },
+        { FALSE, COLORONCOLOR, 0, 2, 0, 4, { 1, 3 } },
+        { FALSE, COLORONCOLOR, 3, -4, 0, 3, { 2, 1, 1, 0 } },
+        { FALSE, COLORONCOLOR, 4, -5, 0, 4, { 3, 2, 1, 1, 0 } },
+        { FALSE, COLORONCOLOR, 2, -3, 0, 5, { 4, 2, 0 } },
+        { FALSE, COLORONCOLOR, 0, 4, 2, -3, { 2, 1, 1, 0 } },
+        { FALSE, BLACKONWHITE, 0, 2, 0, 5, { 0, 2 } },
+        { FALSE, BLACKONWHITE, 0, 3, 0, 5, { 0, 0, 0 } },
+        { FALSE, BLACKONWHITE, 0, 3, 0, 4, { 0, 1, 2 } },
+        { FALSE, BLACKONWHITE, 2, -3, 0, 5, { 4, 2, 0 } },
+        { FALSE, BLACKONWHITE, 2, -3, 0, 4, { 3, 0, 0 } },
+        { FALSE, COLORONCOLOR, 0, 4, 1, -4, { -1, -1, 1, 0 } },
+        { FALSE, BLACKONWHITE, 0, 3, 29, 5, { 29, 30, -1 } },
+        { FALSE, BLACKONWHITE, 0, 2, -1, 5, { 0, 0 } },
+        { FALSE, BLACKONWHITE, 0, 4, 0, -10, { -1, -1, -1, -1 } },
+        { TRUE, COLORONCOLOR, 0, 4, 0, 3, { 0, 1, 1, 2 } },
+        { TRUE, COLORONCOLOR, 0, 1, 0, 2, { 1 } },
+        { TRUE, COLORONCOLOR, 0, 3, 0, 4, { 0, 2, 3 } },
+        { TRUE, COLORONCOLOR, 3, -4, 0, 3, { 2, 1, 1, 0 } },
     };
     BITMAPINFO bmi = { { sizeof(BITMAPINFOHEADER), 32, -1, 1, 32, BI_RGB } };
     HDC hdcDst = CreateCompatibleDC(NULL), hdcSrc = CreateCompatibleDC(NULL);
@@ -1169,9 +1178,18 @@ static void test_StretchBlt_RowSampling(void)
         for (j = 0; j < 32; j++)
             dst[j] = 0xff;
         SetStretchBltMode(hdcDst, tests[i].mode);
-        ok(StretchBlt(hdcDst, tests[i].xDest, 0, tests[i].cxDest, 1,
-                      hdcSrc, tests[i].xSrc, 0, tests[i].cxSrc, 1, SRCCOPY),
-           "%u: StretchBlt failed\n", i);
+        if (tests[i].bDIBits)
+        {
+            ok(StretchDIBits(hdcDst, tests[i].xDest, 0, tests[i].cxDest, 1,
+                             tests[i].xSrc, 0, tests[i].cxSrc, 1, src, &bmi, DIB_RGB_COLORS, SRCCOPY) == 1,
+               "%u: StretchDIBits failed\n", i);
+        }
+        else
+        {
+            ok(StretchBlt(hdcDst, tests[i].xDest, 0, tests[i].cxDest, 1,
+                          hdcSrc, tests[i].xSrc, 0, tests[i].cxSrc, 1, SRCCOPY),
+               "%u: StretchBlt failed\n", i);
+        }
 
         count = abs(tests[i].cxDest);
         first = (tests[i].cxDest < 0) ? (tests[i].xDest + tests[i].cxDest + 1) : tests[i].xDest;
@@ -1179,7 +1197,8 @@ static void test_StretchBlt_RowSampling(void)
         {
             if ((int)j >= first && (int)j < first + count)
             {
-                if (dst[j] != (ULONG)tests[i].expected[j - first])
+                /* -1 marks a pixel left untouched */
+                if (dst[j] != (tests[i].expected[j - first] < 0 ? 0xff : (ULONG)tests[i].expected[j - first]))
                     wrong++;
             }
             else if (dst[j] != 0xff)
