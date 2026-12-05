@@ -3179,7 +3179,7 @@
 @ stdcall -arch=win64 SeDeleteObjectAuditAlarmWithTransaction(ptr ptr ptr)
 @ stdcall -arch=win64 SeEtwWriteKMCveEvent(ptr ptr)
 @ stdcall -arch=win64 SeExamineSacl(ptr ptr ptr long long ptr ptr)
-@ stub -arch=win64 SeGetCachedSigningLevel
+@ stdcall SeGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr)
 @ stub -arch=win64 SeGetLinkedToken
 @ stub -arch=win64 SeGetLogonSessionToken
 @ stdcall SeIsParentOfChildAppContainer(ptr ptr)
