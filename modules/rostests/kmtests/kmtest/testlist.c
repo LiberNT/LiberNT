@@ -107,6 +107,7 @@ KMT_TESTFUNC Test_TcpIpIoctl;
 KMT_TESTFUNC Test_TcpIpTdi;
 KMT_TESTFUNC Test_TcpIpConnect;
 KMT_TESTFUNC Test_TcpIpCancelReceive;
+KMT_TESTFUNC Test_WfpBindRedirect;
 KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskName;
 KMT_TESTFUNC Test_WfpTcp;
@@ -212,6 +213,7 @@ const KMT_TEST TestList[] =
     { "TcpIpTdi",                     Test_TcpIpTdi },
     { "TcpIpConnect",                 Test_TcpIpConnect },
     { "TcpIpCancelReceive",           Test_TcpIpCancelReceive },
+    { "WfpBindRedirect",              Test_WfpBindRedirect },
     { "WfpListen",                    Test_WfpListen },
     { "WskName",                      Test_WskName },
     { "WfpTcp",                       Test_WfpTcp },
