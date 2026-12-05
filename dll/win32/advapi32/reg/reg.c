@@ -5617,3 +5617,31 @@ cleanup:
 }
 
 /* EOF */
+
+LONG
+WINAPI
+RegConnectRegistryExW(LPCWSTR lpMachineName,
+                      HKEY hKey,
+                      ULONG Flags,
+                      PHKEY phkResult)
+{
+    if (lpMachineName != NULL && lpMachineName[0] != UNICODE_NULL &&
+        ((Flags & ~7UL) != 0 || (Flags & 5) == 5))
+        return ERROR_INVALID_PARAMETER;
+
+    return RegConnectRegistryW(lpMachineName, hKey, phkResult);
+}
+
+LONG
+WINAPI
+RegConnectRegistryExA(LPCSTR lpMachineName,
+                      HKEY hKey,
+                      ULONG Flags,
+                      PHKEY phkResult)
+{
+    if (lpMachineName != NULL && lpMachineName[0] != ANSI_NULL &&
+        ((Flags & ~7UL) != 0 || (Flags & 5) == 5))
+        return ERROR_INVALID_PARAMETER;
+
+    return RegConnectRegistryA(lpMachineName, hKey, phkResult);
+}

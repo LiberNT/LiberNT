@@ -1308,7 +1308,8 @@ BuspCreateRequirementsListFromAcpiResources(
                 {
                     ULONG Interrupt = irq->Interrupts[i];
 
-                    RequirementDescriptor->Option = (i == 0) ? IO_RESOURCE_PREFERRED : IO_RESOURCE_ALTERNATIVE;
+                    /* A current descriptor consumes every interrupt it lists; a possible one offers a choice */
+                    RequirementDescriptor->Option = (CurrentRes || i == 0) ? IO_RESOURCE_PREFERRED : IO_RESOURCE_ALTERNATIVE;
                     RequirementDescriptor->Type = CmResourceTypeInterrupt;
                     RequirementDescriptor->ShareDisposition =
                         (BuspShouldForceSharedInterrupt(DeviceData, Interrupt) ||
@@ -3280,6 +3281,9 @@ Bus_PDO_PnP (
             status = STATUS_UNSUCCESSFUL;
             break;
         }
+
+        if (device && device->flags.hardware_id && strstr(device->pnp.hardware_id, ACPI_FAN_HID))
+            acpi_fan_device_powered(DeviceData->AcpiHandle);
 
         DeviceData->InterfaceName.Length = 0;
         RtlInitUnicodeString(&DeviceData->InterfaceName, NULL);

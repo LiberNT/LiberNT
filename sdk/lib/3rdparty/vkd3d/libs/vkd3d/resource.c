@@ -293,23 +293,24 @@ static HRESULT vkd3d_allocate_image_memory(struct d3d12_device *device, VkImage 
 }
 
 /* ID3D12Heap */
-static inline struct d3d12_heap *impl_from_ID3D12Heap(ID3D12Heap *iface)
+static inline struct d3d12_heap *impl_from_ID3D12Heap(ID3D12Heap1 *iface)
 {
     return CONTAINING_RECORD(iface, struct d3d12_heap, ID3D12Heap_iface);
 }
 
-static HRESULT STDMETHODCALLTYPE d3d12_heap_QueryInterface(ID3D12Heap *iface,
+static HRESULT STDMETHODCALLTYPE d3d12_heap_QueryInterface(ID3D12Heap1 *iface,
         REFIID iid, void **object)
 {
     TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
 
-    if (IsEqualGUID(iid, &IID_ID3D12Heap)
+    if (IsEqualGUID(iid, &IID_ID3D12Heap1)
+            || IsEqualGUID(iid, &IID_ID3D12Heap)
             || IsEqualGUID(iid, &IID_ID3D12Pageable)
             || IsEqualGUID(iid, &IID_ID3D12DeviceChild)
             || IsEqualGUID(iid, &IID_ID3D12Object)
             || IsEqualGUID(iid, &IID_IUnknown))
     {
-        ID3D12Heap_AddRef(iface);
+        ID3D12Heap1_AddRef(iface);
         *object = iface;
         return S_OK;
     }
@@ -320,7 +321,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_heap_QueryInterface(ID3D12Heap *iface,
     return E_NOINTERFACE;
 }
 
-static ULONG STDMETHODCALLTYPE d3d12_heap_AddRef(ID3D12Heap *iface)
+static ULONG STDMETHODCALLTYPE d3d12_heap_AddRef(ID3D12Heap1 *iface)
 {
     struct d3d12_heap *heap = impl_from_ID3D12Heap(iface);
     unsigned int refcount = vkd3d_atomic_increment_u32(&heap->refcount);
@@ -366,7 +367,7 @@ static void d3d12_heap_decref(struct d3d12_heap *heap)
         d3d12_heap_destroy(heap);
 }
 
-static ULONG STDMETHODCALLTYPE d3d12_heap_Release(ID3D12Heap *iface)
+static ULONG STDMETHODCALLTYPE d3d12_heap_Release(ID3D12Heap1 *iface)
 {
     struct d3d12_heap *heap = impl_from_ID3D12Heap(iface);
     unsigned int refcount = vkd3d_atomic_decrement_u32(&heap->refcount);
@@ -380,7 +381,7 @@ static ULONG STDMETHODCALLTYPE d3d12_heap_Release(ID3D12Heap *iface)
     return refcount;
 }
 
-static HRESULT STDMETHODCALLTYPE d3d12_heap_GetPrivateData(ID3D12Heap *iface,
+static HRESULT STDMETHODCALLTYPE d3d12_heap_GetPrivateData(ID3D12Heap1 *iface,
         REFGUID guid, UINT *data_size, void *data)
 {
     struct d3d12_heap *heap = impl_from_ID3D12Heap(iface);
@@ -390,7 +391,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_heap_GetPrivateData(ID3D12Heap *iface,
     return vkd3d_get_private_data(&heap->private_store, guid, data_size, data);
 }
 
-static HRESULT STDMETHODCALLTYPE d3d12_heap_SetPrivateData(ID3D12Heap *iface,
+static HRESULT STDMETHODCALLTYPE d3d12_heap_SetPrivateData(ID3D12Heap1 *iface,
         REFGUID guid, UINT data_size, const void *data)
 {
     struct d3d12_heap *heap = impl_from_ID3D12Heap(iface);
@@ -400,7 +401,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_heap_SetPrivateData(ID3D12Heap *iface,
     return vkd3d_set_private_data(&heap->private_store, guid, data_size, data);
 }
 
-static HRESULT STDMETHODCALLTYPE d3d12_heap_SetPrivateDataInterface(ID3D12Heap *iface,
+static HRESULT STDMETHODCALLTYPE d3d12_heap_SetPrivateDataInterface(ID3D12Heap1 *iface,
         REFGUID guid, const IUnknown *data)
 {
     struct d3d12_heap *heap = impl_from_ID3D12Heap(iface);
@@ -410,7 +411,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_heap_SetPrivateDataInterface(ID3D12Heap *
     return vkd3d_set_private_data_interface(&heap->private_store, guid, data);
 }
 
-static HRESULT STDMETHODCALLTYPE d3d12_heap_SetName(ID3D12Heap *iface, const WCHAR *name)
+static HRESULT STDMETHODCALLTYPE d3d12_heap_SetName(ID3D12Heap1 *iface, const WCHAR *name)
 {
     struct d3d12_heap *heap = impl_from_ID3D12Heap(iface);
 
@@ -420,7 +421,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_heap_SetName(ID3D12Heap *iface, const WCH
             VK_DEBUG_REPORT_OBJECT_TYPE_DEVICE_MEMORY_EXT, name);
 }
 
-static HRESULT STDMETHODCALLTYPE d3d12_heap_GetDevice(ID3D12Heap *iface, REFIID iid, void **device)
+static HRESULT STDMETHODCALLTYPE d3d12_heap_GetDevice(ID3D12Heap1 *iface, REFIID iid, void **device)
 {
     struct d3d12_heap *heap = impl_from_ID3D12Heap(iface);
 
@@ -429,7 +430,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_heap_GetDevice(ID3D12Heap *iface, REFIID 
     return d3d12_device_query_interface(heap->device, iid, device);
 }
 
-static D3D12_HEAP_DESC * STDMETHODCALLTYPE d3d12_heap_GetDesc(ID3D12Heap *iface,
+static D3D12_HEAP_DESC * STDMETHODCALLTYPE d3d12_heap_GetDesc(ID3D12Heap1 *iface,
         D3D12_HEAP_DESC *desc)
 {
     struct d3d12_heap *heap = impl_from_ID3D12Heap(iface);
@@ -437,10 +438,19 @@ static D3D12_HEAP_DESC * STDMETHODCALLTYPE d3d12_heap_GetDesc(ID3D12Heap *iface,
     TRACE("iface %p, desc %p.\n", iface, desc);
 
     *desc = heap->desc;
+    d3d12_runtime_report_heap_desc(desc);
     return desc;
 }
 
-static const struct ID3D12HeapVtbl d3d12_heap_vtbl =
+static HRESULT STDMETHODCALLTYPE d3d12_heap_GetProtectedResourceSession(ID3D12Heap1 *iface,
+        REFIID iid, void **session)
+{
+    TRACE("iface %p, iid %s, session %p.\n", iface, debugstr_guid(iid), session);
+
+    return DXGI_ERROR_NOT_FOUND;
+}
+
+static const struct ID3D12Heap1Vtbl d3d12_heap_vtbl =
 {
     /* IUnknown methods */
     d3d12_heap_QueryInterface,
@@ -455,14 +465,16 @@ static const struct ID3D12HeapVtbl d3d12_heap_vtbl =
     d3d12_heap_GetDevice,
     /* ID3D12Heap methods */
     d3d12_heap_GetDesc,
+    /* ID3D12Heap1 methods */
+    d3d12_heap_GetProtectedResourceSession,
 };
 
 struct d3d12_heap *unsafe_impl_from_ID3D12Heap(ID3D12Heap *iface)
 {
     if (!iface)
         return NULL;
-    VKD3D_ASSERT(iface->lpVtbl == &d3d12_heap_vtbl);
-    return impl_from_ID3D12Heap(iface);
+    VKD3D_ASSERT(((ID3D12Heap1 *)iface)->lpVtbl == &d3d12_heap_vtbl);
+    return impl_from_ID3D12Heap((ID3D12Heap1 *)iface);
 }
 
 static HRESULT validate_heap_desc(struct d3d12_device *device, const D3D12_HEAP_DESC *desc,
@@ -1964,7 +1976,7 @@ HRESULT d3d12_resource_validate_desc(const D3D12_RESOURCE_DESC1 *desc, struct d3
                 return E_INVALIDARG;
             }
 
-            if (desc->Format != DXGI_FORMAT_UNKNOWN || desc->Layout != D3D12_TEXTURE_LAYOUT_ROW_MAJOR
+            if (!desc->Width || desc->Format != DXGI_FORMAT_UNKNOWN || desc->Layout != D3D12_TEXTURE_LAYOUT_ROW_MAJOR
                     || desc->Height != 1 || desc->DepthOrArraySize != 1
                     || desc->SampleDesc.Count != 1 || desc->SampleDesc.Quality != 0
                     || (desc->Alignment != 0 && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT))
@@ -2040,39 +2052,6 @@ HRESULT d3d12_resource_validate_desc(const D3D12_RESOURCE_DESC1 *desc, struct d3
     return S_OK;
 }
 
-static bool d3d12_resource_validate_heap_properties(const struct d3d12_resource *resource,
-        const D3D12_HEAP_PROPERTIES *heap_properties, D3D12_RESOURCE_STATES initial_state)
-{
-    if (heap_properties->Type == D3D12_HEAP_TYPE_UPLOAD
-            || heap_properties->Type == D3D12_HEAP_TYPE_READBACK)
-    {
-        if (d3d12_resource_is_texture(resource))
-        {
-            WARN("Textures cannot be created on upload/readback heaps.\n");
-            return false;
-        }
-
-        if (resource->desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
-        {
-            WARN("Render target and unordered access buffers cannot be created on upload/readback heaps.\n");
-            return false;
-        }
-    }
-
-    if (heap_properties->Type == D3D12_HEAP_TYPE_UPLOAD && initial_state != D3D12_RESOURCE_STATE_GENERIC_READ)
-    {
-        WARN("For D3D12_HEAP_TYPE_UPLOAD the state must be D3D12_RESOURCE_STATE_GENERIC_READ.\n");
-        return false;
-    }
-    if (heap_properties->Type == D3D12_HEAP_TYPE_READBACK && initial_state != D3D12_RESOURCE_STATE_COPY_DEST)
-    {
-        WARN("For D3D12_HEAP_TYPE_READBACK the state must be D3D12_RESOURCE_STATE_COPY_DEST.\n");
-        return false;
-    }
-
-    return true;
-}
-
 static HRESULT d3d12_resource_init(struct d3d12_resource *resource, struct d3d12_device *device,
         const D3D12_HEAP_PROPERTIES *heap_properties, D3D12_HEAP_FLAGS heap_flags,
         const D3D12_RESOURCE_DESC1 *desc, D3D12_RESOURCE_STATES initial_state,
@@ -2089,26 +2068,6 @@ static HRESULT d3d12_resource_init(struct d3d12_resource *resource, struct d3d12
     if (!heap_properties && !device->vk_info.sparse_binding)
     {
         WARN("The device does not support tiled images.\n");
-        return E_INVALIDARG;
-    }
-
-    if (heap_properties && !d3d12_resource_validate_heap_properties(resource, heap_properties, initial_state))
-        return E_INVALIDARG;
-
-    if (!is_valid_resource_state(initial_state))
-    {
-        WARN("Invalid initial resource state %#x.\n", initial_state);
-        return E_INVALIDARG;
-    }
-    if (initial_state == D3D12_RESOURCE_STATE_RENDER_TARGET && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
-    {
-        WARN("Invalid initial resource state %#x for non-render-target.\n", initial_state);
-        return E_INVALIDARG;
-    }
-
-    if (optimized_clear_value && d3d12_resource_is_buffer(resource))
-    {
-        WARN("Optimized clear value must be NULL for buffers.\n");
         return E_INVALIDARG;
     }
 
@@ -4583,6 +4542,7 @@ static HRESULT d3d12_descriptor_heap_init(struct d3d12_descriptor_heap *descript
     descriptor_heap->serial_id = vkd3d_atomic_increment_u64(&object_global_serial_id);
 
     descriptor_heap->desc = *desc;
+    descriptor_heap->desc.NodeMask = d3d12_runtime_creation_node_mask(desc->NodeMask);
 
     if (FAILED(hr = vkd3d_private_store_init(&descriptor_heap->private_store)))
         return hr;
@@ -4918,6 +4878,14 @@ HRESULT d3d12_query_heap_create(struct d3d12_device *device, const D3D12_QUERY_H
     pool_info.flags = 0;
     pool_info.queryCount = desc->Count;
 
+    if (desc->Type == D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP
+            && !device->feature_options3.CopyQueueTimestampQueriesSupported)
+    {
+        WARN("Copy queue timestamp queries are not supported.\n");
+        vkd3d_free(object);
+        return E_INVALIDARG;
+    }
+
     switch (desc->Type)
     {
         case D3D12_QUERY_HEAP_TYPE_OCCLUSION:
@@ -4925,6 +4893,7 @@ HRESULT d3d12_query_heap_create(struct d3d12_device *device, const D3D12_QUERY_H
             pool_info.pipelineStatistics = 0;
             break;
 
+        case D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP:
         case D3D12_QUERY_HEAP_TYPE_TIMESTAMP:
             pool_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
             pool_info.pipelineStatistics = 0;
@@ -4977,8 +4946,8 @@ HRESULT d3d12_query_heap_create(struct d3d12_device *device, const D3D12_QUERY_H
         return hresult_from_vk_result(vr);
     }
 
-    if (desc->Type != D3D12_QUERY_HEAP_TYPE_TIMESTAMP && desc->Count
-            && d3d12_query_heap_issue_all(object, device, desc))
+    if (desc->Type != D3D12_QUERY_HEAP_TYPE_TIMESTAMP && desc->Type != D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP
+            && desc->Count && d3d12_query_heap_issue_all(object, device, desc))
         memset(object->availability_mask, 0xff, element_count * sizeof(*object->availability_mask));
 
     d3d12_device_add_ref(device);

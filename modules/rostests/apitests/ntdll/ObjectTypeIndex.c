@@ -73,9 +73,9 @@ START_TEST(ObjectTypeIndex)
     {
         POBJECT_TYPE_INFORMATION Current = (POBJECT_TYPE_INFORMATION)Entry;
 
-        ok(Current->TypeIndex != 0, "%wZ has type index 0\n", &Current->TypeName);
-        ok(Current->ReservedByte == 0, "%wZ has reserved byte %d\n", &Current->TypeName, Current->ReservedByte);
-        ok(Seen[Current->TypeIndex] == 0, "%wZ repeats type index %u\n", &Current->TypeName, Current->TypeIndex);
+        ok(Current->TypeIndex != 0, "%.*ls has type index 0\n", (int)(Current->TypeName.Length / sizeof(WCHAR)), Current->TypeName.Buffer);
+        ok(Current->ReservedByte == 0, "%.*ls has reserved byte %d\n", (int)(Current->TypeName.Length / sizeof(WCHAR)), Current->TypeName.Buffer, Current->ReservedByte);
+        ok(Seen[Current->TypeIndex] == 0, "%.*ls repeats type index %u\n", (int)(Current->TypeName.Length / sizeof(WCHAR)), Current->TypeName.Buffer, Current->TypeIndex);
         Seen[Current->TypeIndex] = 1;
         Entry += ALIGN_UP(sizeof(*Current) + Current->TypeName.MaximumLength, ULONG_PTR);
     }

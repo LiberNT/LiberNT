@@ -197,9 +197,8 @@ endif()
 
 cmake_dependent_option(ENABLE_REMOTE_ASSISTANCE
 "Whether to build remote assistance: the relay mode of the network debugger, its key on the
-boot screen and the desktop, netassist.exe and the \"Remote debugging\" boot entry.
-On in a debug build; a release build never has it, and CI turns it off for the images it
-publishes." ON "DBG" OFF)
+boot screen and the desktop, netassist.exe and the \"Remote assistance\" boot entry.
+On in every debug build, CI included; a release build never has it." ON "DBG" OFF)
 
 cmake_dependent_option(ISAPNP_ENABLE "Whether to enable the ISA PnP support." ON
                        "ARCH STREQUAL i386 AND NOT SARCH STREQUAL xbox" OFF)
@@ -214,6 +213,9 @@ option(ENABLE_MESA_LLVMPIPE "Package the LLVMpipe OpenGL and Lavapipe Vulkan sof
 cmake_dependent_option(MESA_LLVMPIPE_FROM_SOURCE
                        "Build LLVM and LLVMpipe into mesa_gallium.dll instead of using the LiberNT release payload." OFF
                        "ENABLE_MESA_LLVMPIPE" OFF)
+
+option(ENABLE_LNTWEB "Whether to build lntweb.dll, the HTML, CSS and JavaScript view of the web browser
+(litehtml, plutovg, lunasvg and QuickJS). Clang builds only; CI turns it on for its clang release builds." OFF)
 
 # TODO: build the Linux GPU renderer for riscv64
 cmake_dependent_option(ENABLE_LXGPU
@@ -251,9 +253,14 @@ if(DEFINED RPI3VC4_MESA_FROM_SOURCE AND NOT DEFINED MESA_GALLIUM_FROM_SOURCE)
     set(MESA_GALLIUM_FROM_SOURCE "${RPI3VC4_MESA_FROM_SOURCE}" CACHE BOOL
         "Build the Mesa Gallium OpenGL ICD from source")
 endif()
+set(_mesa_gallium_source_arch FALSE)
+if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64" OR
+   (ARCH STREQUAL "arm" AND RPI3_SUPPORT))
+    set(_mesa_gallium_source_arch TRUE)
+endif()
 cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
                        "Build the Mesa Gallium OpenGL ICD from source" ON
-                       "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL riscv64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
+                       "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
 unset(ENABLE_MESA_SOFTPIPE CACHE)
 
 cmake_dependent_option(ENABLE_FFMPEG
@@ -262,6 +269,13 @@ cmake_dependent_option(ENABLE_FFMPEG
 cmake_dependent_option(FFMPEG_FROM_SOURCE
                        "Build the LGPL FFmpeg libraries from the ffmpeg feed instead of using the LiberNT release payload." OFF
                        "ENABLE_FFMPEG" OFF)
+
+cmake_dependent_option(ENABLE_RDPSERVER
+                       "Build the Remote Desktop server with OpenSSL and FreeRDP" OFF
+                       "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;NOT MSVC" OFF)
+cmake_dependent_option(RDPSERVER_FROM_SOURCE
+                       "Build OpenSSL and FreeRDP from the openssl and freerdp feeds instead of using the LiberNT release payload." OFF
+                       "ENABLE_RDPSERVER" OFF)
 
 cmake_dependent_option(ENABLE_DXILCONV
                        "Build dxilconv.dll, the DXBC to DXIL converter of the Direct3D 12 runtime, from the dxc feed" ON
@@ -287,10 +301,8 @@ option(ENABLE_RT2800USB "Whether to build the Ralink RT2870/RT2770 USB Wi-Fi dri
 
 option(ENABLE_RTW8852BS "Whether to build the Realtek RTL8852BS SDIO Wi-Fi driver." OFF)
 
-set(RDPSERVER_DIR "" CACHE PATH
-    "MinGW build of the RDP console server (install directory) to stage into the live and preinstalled images")
 set(RDPSERVER_CONFIG_DIR "" CACHE PATH
-    "Directory with a private rdpserver.ini and its TLS certificate/key for the RDP console server")
+    "Directory with a private rdpserver.ini for the RDP console server")
 
 cmake_dependent_option(ENABLE_ROSAUTOTEST_BOOT_RUN
                        "Whether to run the full RosAutoTest suite automatically at boot." OFF
@@ -346,6 +358,10 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
 endif()
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    cmake_dependent_option(ENABLE_KERNEL_ASAN "Check kernel pool accesses with outlined KASan" OFF
+                           "ARCH STREQUAL amd64" OFF)
+    cmake_dependent_option(ENABLE_KERNEL_KCSAN "Sample concurrent kernel memory accesses" OFF
+                           "ARCH STREQUAL amd64" OFF)
     cmake_dependent_option(ENABLE_KERNEL_UBSAN "Whether to report undefined behavior in kernel-mode modules at run time" ON
                            "CMAKE_BUILD_TYPE STREQUAL Debug" OFF)
     cmake_dependent_option(KERNEL_UBSAN_NULL "Whether kernel UBSan also instruments null-pointer accesses; noisy today, enable while cleaning up" OFF

@@ -42,10 +42,6 @@ ETHREAD KiInitialThread;
 static KI_THREAD_AFFINITY KiInitialThreadAffinity;
 EPROCESS KiInitialProcess;
 
-/* The dispatcher database lock, for the targets whose queued lock array is
-   indexed rather than held per processor. */
-KSPIN_LOCK KiDispatcherLock;
-
 /*
  * The timer table lock. One word per group of buckets, so that two processors
  * arming timers whose due times fall in different parts of the table do not
@@ -363,7 +359,6 @@ KiInitSpinLocks(
      */
     if (Number == 0)
     {
-        KeInitializeSpinLock(&KiDispatcherLock);
         KeInitializeSpinLock(&KiTimerTableLock);
         for (Index = 0; Index < RTL_NUMBER_OF(KiTimerTableLocks); Index++)
             KeInitializeSpinLock(&KiTimerTableLocks[Index]);
@@ -383,7 +378,6 @@ KiInitSpinLocks(
         KeInitializeSpinLock(&AfdWorkQueueSpinLock);
     }
 
-    Prcb->LockQueue[LockQueueDispatcherLock].Lock = &KiDispatcherLock;
     Prcb->LockQueue[LockQueuePfnLock].Lock = &MmPfnLock;
     Prcb->LockQueue[LockQueueSystemSpaceLock].Lock = &MmSystemSpaceLock;
     Prcb->LockQueue[LockQueueNonPagedPoolLock].Lock = &NonPagedPoolLock;
@@ -460,9 +454,8 @@ KiInitSpinLocks(
     KiClearDpcThreadState(Prcb);
     Prcb->DpcRoutineActive = FALSE;
     Prcb->ThreadDpcEnable = FALSE;
-    Prcb->DpcSetEventRequest = 0;
 
-    KeInitializeEvent(&Prcb->DpcEvent, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&Prcb->DpcGate, SynchronizationEvent, FALSE);
 }
 
 /*

@@ -14,7 +14,7 @@
 #include <regstr.h>
 #include "appbar.h"
 
-HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IN HWND hWndOwner, IContextMenu ** ppCtxMenu);
+HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu);
 
 #define WM_APP_TRAYDESTROY    (WM_APP + 0x100)
 #define WM_APP_THEME_RELAYOUT (WM_APP + 0x101)
@@ -307,9 +307,19 @@ public:
     VOID UpdateSize()
     {
         SIZE Size = { 0, 0 };
+        BUTTON_IMAGELIST bil = { 0 };
+        INT cxImage, cyImage;
 
-        if (m_ImageList == NULL ||
-            !SendMessageW(BCM_GETIDEALSIZE, 0, (LPARAM) &Size))
+        /* A push button without a caption reports its current size as its ideal size */
+        if (m_ImageList != NULL && GetWindowTextLength() == 0 &&
+            SendMessageW(BCM_GETIMAGELIST, 0, (LPARAM)&bil) && bil.himl != NULL &&
+            ImageList_GetIconSize(bil.himl, &cxImage, &cyImage))
+        {
+            Size.cx = cxImage + bil.margin.left + bil.margin.right + 2 * GetSystemMetrics(SM_CXEDGE);
+            Size.cy = cyImage + bil.margin.top + bil.margin.bottom + 2 * GetSystemMetrics(SM_CYEDGE);
+        }
+        else if (m_ImageList == NULL ||
+                 !SendMessageW(BCM_GETIDEALSIZE, 0, (LPARAM) &Size))
         {
             Size.cx = 2 * GetSystemMetrics(SM_CXEDGE) + GetSystemMetrics(SM_CYCAPTION) * 3;
         }
@@ -1270,7 +1280,8 @@ public:
         if (SHRestricted(REST_NOSAVESET))
             return;
 
-        SendMessage(m_DesktopWnd, WM_PROGMAN_SAVESTATE, 0, 0);
+        if (m_DesktopWnd)
+            ::SendMessageW(m_DesktopWnd, WM_PROGMAN_SAVESTATE, 0, 0);
 
         if (SHRestricted(REST_CLEARRECENTDOCSONEXIT))
             ClearRecentAndMru();
@@ -1451,7 +1462,7 @@ public:
     {
         ShellExecute(hWndOwner,
                      TEXT("open"),
-                     TEXT("taskmgr.exe"),
+                     TEXT("taskmgr11.exe"),
                      NULL,
                      NULL,
                      SW_SHOWNORMAL);
@@ -1487,13 +1498,18 @@ public:
                                          TEXT("explore"));
             break;
 
-        case ID_LOCKTASKBAR:
-            HandleCommand(TRAYCMD_LOCK_TASKBAR);
-            break;
-
         case ID_SHELL_CMD_OPEN_TASKMGR:
-            OpenTaskManager(m_hWnd);
+        {
+            WCHAR Path[MAX_PATH];
+            const UINT Length = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
+            if (!Length || Length >= ARRAYSIZE(Path) ||
+                !PathAppendW(Path, L"taskmgr11.exe") ||
+                reinterpret_cast<INT_PTR>(ShellExecuteW(m_hWnd, L"open", Path, NULL, NULL, SW_SHOWNORMAL)) <= 32)
+            {
+                OpenTaskManager(m_hWnd);
+            }
             break;
+        }
 
         case ID_SHELL_CMD_UNDO_ACTION:
             RestoreWindowPos();
@@ -1708,13 +1724,6 @@ public:
                 OpenTaskManager(m_hWnd);
                 break;
             case TRAYCMD_CUSTOMIZE_TASKBAR:
-                break;
-            case TRAYCMD_LOCK_TASKBAR:
-                if (SHRestricted(REST_CLASSICSHELL) == 0)
-                {
-                    Lock(!g_TaskbarSettings.bLock);
-                    g_TaskbarSettings.Save();
-                }
                 break;
             case TRAYCMD_HELP_AND_SUPPORT:
                 ExecResourceCmd(IDS_HELP_COMMAND);
@@ -3185,7 +3194,7 @@ ChangePos:
     {
         BOOL bPrevLock = g_TaskbarSettings.bLock;
 
-        if (g_TaskbarSettings.bLock != bLock)
+        if (bLock && !bPrevLock)
         {
             g_TaskbarSettings.bLock = bLock;
 
@@ -3207,20 +3216,10 @@ ChangePos:
                     RECT rcGripper = {0};
                     AdjustSizerRect(&rcGripper, Pos);
 
-                    if(g_TaskbarSettings.bLock)
-                    {
-                        m_TrayRects[Pos].top += rcGripper.top;
-                        m_TrayRects[Pos].left += rcGripper.left;
-                        m_TrayRects[Pos].bottom += rcGripper.bottom;
-                        m_TrayRects[Pos].right += rcGripper.right;
-                    }
-                    else
-                    {
-                        m_TrayRects[Pos].top -= rcGripper.top;
-                        m_TrayRects[Pos].left -= rcGripper.left;
-                        m_TrayRects[Pos].bottom -= rcGripper.bottom;
-                        m_TrayRects[Pos].right -= rcGripper.right;
-                    }
+                    m_TrayRects[Pos].top += rcGripper.top;
+                    m_TrayRects[Pos].left += rcGripper.left;
+                    m_TrayRects[Pos].bottom += rcGripper.bottom;
+                    m_TrayRects[Pos].right += rcGripper.right;
                 }
             }
             SetWindowPos(NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER);
@@ -3259,7 +3258,7 @@ ChangePos:
     {
         if (!m_ContextMenu)
         {
-            HRESULT hr = TrayWindowCtxMenuCreator(this, m_hWnd, &m_ContextMenu);
+            HRESULT hr = TrayWindowCtxMenuCreator(this, &m_ContextMenu);
             if (FAILED_UNEXPECTEDLY(hr))
                 return hr;
         }
@@ -3315,6 +3314,7 @@ ChangePos:
 #endif
         TrayVolume_StartWatch();
         TrayBrightness_StartWatch();
+        TrayNetwork_StartPortalWatch();
 
         /* Create the task band */
         hRet = CTaskBand_CreateInstance(this, m_StartButton.m_hWnd, IID_PPV_ARG(IDeskBand, &m_TaskBand));
@@ -4822,17 +4822,12 @@ class CTrayWindowCtxMenu :
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
     public IContextMenu
 {
-    HWND hWndOwner;
     CComPtr<CTrayWindow> TrayWnd;
-    CComPtr<IContextMenu> pcm;
-    UINT m_idCmdCmFirst;
 
 public:
-    HRESULT Initialize(ITrayWindow * pTrayWnd, IN HWND hWndOwner)
+    HRESULT Initialize(ITrayWindow * pTrayWnd)
     {
-        this->TrayWnd = (CTrayWindow *) pTrayWnd;
-        this->hWndOwner = hWndOwner;
-        this->m_idCmdCmFirst = 0;
+        TrayWnd = (CTrayWindow *) pTrayWnd;
         return S_OK;
     }
 
@@ -4860,38 +4855,10 @@ public:
             SetMenuItemInfoW(hMenuBase, ID_SHELL_CMD_SHOW_DESKTOP, FALSE, &mii);
         }
 
-        if (SHRestricted(REST_CLASSICSHELL) != 0)
-        {
-            DeleteMenu(hPopup,
-                       ID_LOCKTASKBAR,
-                       MF_BYCOMMAND);
-        }
+        DeleteMenu(hMenuBase, ID_LOCKTASKBAR, MF_BYCOMMAND);
 
-        CheckMenuItem(hMenuBase,
-                      ID_LOCKTASKBAR,
-                      MF_BYCOMMAND | (g_TaskbarSettings.bLock ? MF_CHECKED : MF_UNCHECKED));
-
-        UINT idCmdNext;
-        idCmdNext = Shell_MergeMenus(hPopup, hMenuBase, indexMenu, idCmdFirst, idCmdLast, MM_SUBMENUSHAVEIDS | MM_ADDSEPARATOR);
-        m_idCmdCmFirst = idCmdNext - idCmdFirst;
-
+        Shell_MergeMenus(hPopup, hMenuBase, indexMenu, idCmdFirst, idCmdLast, MM_SUBMENUSHAVEIDS | MM_ADDSEPARATOR);
         ::DestroyMenu(hMenuBase);
-
-        if (TrayWnd->m_TrayBandSite != NULL)
-        {
-            pcm.Release();
-            if (FAILED(TrayWnd->m_TrayBandSite->AddContextMenus(
-                hPopup,
-                indexMenu,
-                idCmdNext,
-                idCmdLast,
-                CMF_NORMAL,
-                &pcm)))
-            {
-                WARN("AddContextMenus failed.\n");
-                pcm.Release();
-            }
-        }
 
         return S_OK;
     }
@@ -4901,27 +4868,7 @@ public:
     {
         UINT uiCmdId = PtrToUlong(lpici->lpVerb);
         if (uiCmdId != 0)
-        {
-            if (uiCmdId >= m_idCmdCmFirst)
-            {
-                CMINVOKECOMMANDINFO cmici = { 0 };
-
-                if (pcm != NULL)
-                {
-                    /* Setup and invoke the shell command */
-                    cmici.cbSize = sizeof(cmici);
-                    cmici.hwnd = hWndOwner;
-                    cmici.lpVerb = (LPCSTR) MAKEINTRESOURCEW(uiCmdId - m_idCmdCmFirst);
-                    cmici.nShow = SW_NORMAL;
-
-                    pcm->InvokeCommand(&cmici);
-                }
-            }
-            else
-            {
-                TrayWnd->ExecContextMenuCmd(uiCmdId);
-            }
-        }
+            TrayWnd->ExecContextMenuCmd(uiCmdId);
 
         return S_OK;
     }
@@ -4950,10 +4897,10 @@ public:
     END_COM_MAP()
 };
 
-HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IN HWND hWndOwner, IContextMenu ** ppCtxMenu)
+HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu)
 {
     CTrayWindowCtxMenu * mnu = new CComObject<CTrayWindowCtxMenu>();
-    mnu->Initialize(TrayWnd, hWndOwner);
+    mnu->Initialize(TrayWnd);
     *ppCtxMenu = mnu;
     return S_OK;
 }

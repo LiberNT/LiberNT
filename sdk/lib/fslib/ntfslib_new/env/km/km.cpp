@@ -11,9 +11,6 @@
 #include <ntfs_km.h>
 #include <ntfslib_new_internal.h>
 
-PDEVICE_OBJECT PartDeviceObj = NULL;
-ULONG BytesPerSector = 0;
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -405,6 +402,75 @@ NtfsCacheWriteBackOne(_In_ PDEVICE_OBJECT Owner,
     return Status;
 }
 
+#define NTFS_CACHE_WRITEBACK_RUN 16
+
+/* Clean blocks never join a run: a clean copy may be older than a direct write in flight behind the cache. */
+static
+NTSTATUS
+NtfsCacheWriteBackRun(_In_ PDEVICE_OBJECT Owner,
+                      _In_ ULONGLONG Block,
+                      _Out_ PULONG Written)
+{
+    ULONGLONG Generations[NTFS_CACHE_WRITEBACK_RUN];
+    NTSTATUS Status = STATUS_SUCCESS;
+    NTFS_CACHE_SLOT* Slot;
+    ULONG Count;
+    ULONG Index;
+    PUCHAR Staged;
+
+    ASSERT(KeGetCurrentIrql() < DISPATCH_LEVEL);
+    ASSERT(Owner != NULL);
+    ASSERT(Block != NTFS_CACHE_EMPTY);
+
+    *Written = 0;
+    Staged = (PUCHAR)ExAllocatePoolUninitialized(NonPagedPoolNx,
+                                                NTFS_CACHE_WRITEBACK_RUN * NTFS_CACHE_BLOCK_SIZE,
+                                                'CftN');
+    if (!Staged)
+    {
+        *Written = 1;
+        return NtfsCacheWriteBackOne(Owner, Block);
+    }
+
+    KeWaitForSingleObject(&NtfsCacheWritebackMutex, Executive, KernelMode, FALSE, NULL);
+    ExAcquireFastMutex(&NtfsCacheMutex);
+    for (Count = 0; Count < NTFS_CACHE_WRITEBACK_RUN; Count++)
+    {
+        Slot = NtfsCacheProbe(Owner, Block + Count);
+        if (!Slot || !Slot->Dirty || !Slot->Data)
+            break;
+        RtlCopyMemory(Staged + Count * NTFS_CACHE_BLOCK_SIZE, Slot->Data, NTFS_CACHE_BLOCK_SIZE);
+        Generations[Count] = Slot->Generation;
+    }
+    if (Count != 0)
+        ObReferenceObject(Owner);
+    ExReleaseFastMutex(&NtfsCacheMutex);
+
+    if (Count != 0)
+    {
+        ASSERT(Count <= NTFS_CACHE_WRITEBACK_RUN);
+        Status = WriteDisk(Owner, Block << NTFS_CACHE_BLOCK_SHIFT,
+                           Count * NTFS_CACHE_BLOCK_SIZE, Staged);
+        ExAcquireFastMutex(&NtfsCacheMutex);
+        for (Index = 0; NT_SUCCESS(Status) && Index < Count; Index++)
+        {
+            Slot = NtfsCacheProbe(Owner, Block + Index);
+            if (Slot && Slot->Dirty && Slot->Generation == Generations[Index])
+            {
+                ASSERT(NtfsCacheDirtyCount != 0);
+                Slot->Dirty = FALSE;
+                NtfsCacheDirtyCount--;
+            }
+        }
+        ExReleaseFastMutex(&NtfsCacheMutex);
+        ObDereferenceObject(Owner);
+    }
+    KeReleaseMutex(&NtfsCacheWritebackMutex, FALSE);
+    ExFreePoolWithTag(Staged, 'CftN');
+    *Written = Count;
+    return Status;
+}
+
 static
 NTSTATUS
 NtfsCacheFlushSome(_In_ ULONG Budget)
@@ -432,11 +498,12 @@ NtfsCacheFlushSome(_In_ ULONG Budget)
 
         if (Dirty && Owner && Block != NTFS_CACHE_EMPTY)
         {
-            NTSTATUS One = NtfsCacheWriteBackOne(Owner, Block);
+            ULONG Run;
+            NTSTATUS One = NtfsCacheWriteBackRun(Owner, Block, &Run);
 
             if (!NT_SUCCESS(One))
                 Status = One;
-            Written++;
+            Written += max(Run, 1UL);
         }
         if (Owner)
             ObDereferenceObject(Owner);
@@ -471,7 +538,8 @@ NtfsCacheFlushAll(_In_opt_ PDEVICE_OBJECT OnlyOwner)
         if (Dirty && Owner && Block != NTFS_CACHE_EMPTY &&
             (!OnlyOwner || OnlyOwner == Owner))
         {
-            NTSTATUS One = NtfsCacheWriteBackOne(Owner, Block);
+            ULONG Run;
+            NTSTATUS One = NtfsCacheWriteBackRun(Owner, Block, &Run);
 
             if (!NT_SUCCESS(One))
                 Status = One;
@@ -681,27 +749,6 @@ NtfsCacheInstall(_In_ PDEVICE_OBJECT Owner,
     ExReleaseFastMutex(&NtfsCacheMutex);
 }
 
-NTSTATUS
-NtfsDiskInitializeKm(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ ULONG SectorBytes)
-{
-    if (!DeviceObject ||
-        (SectorBytes != 512 && SectorBytes != 4096))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    /* Mount probes re-point the library at other volumes constantly. Blocks
-     * remember which device they came from, so switching device keeps them
-     * and simply stops them matching; nothing is discarded and no write is
-     * lost. */
-    NtfsCacheInitialize();
-    PartDeviceObj = DeviceObject;
-    BytesPerSector = SectorBytes;
-    return STATUS_SUCCESS;
-}
-
 static
 VOID
 NtfsCacheDiscardOwner(_In_ PDEVICE_OBJECT DeviceObject)
@@ -735,12 +782,10 @@ NtfsDiskPrepareMountKm(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ ULONG SectorBytes)
 {
-    NTSTATUS Status;
+    if (!DeviceObject || (SectorBytes != 512 && SectorBytes != 4096))
+        return STATUS_INVALID_PARAMETER;
 
-    Status = NtfsDiskInitializeKm(DeviceObject, SectorBytes);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
+    NtfsCacheInitialize();
     NtfsCacheDiscardOwner(DeviceObject);
     return STATUS_SUCCESS;
 }
@@ -1112,7 +1157,7 @@ NtfsReadVolumeContext(_In_opt_ void* Context,
     ULONG SectorAlignedLength;
 
     ASSERT(Length);
-    DeviceObject = Context ? static_cast<PDEVICE_OBJECT>(Context) : PartDeviceObj;
+    DeviceObject = static_cast<PDEVICE_OBJECT>(Context);
     if (!DeviceObject ||
         (SectorBytes != 512 && SectorBytes != 4096))
     {
@@ -1239,7 +1284,7 @@ NtfsFlushVolumeContext(_In_opt_ void* Context)
 {
     PDEVICE_OBJECT DeviceObject;
 
-    DeviceObject = Context ? static_cast<PDEVICE_OBJECT>(Context) : PartDeviceObj;
+    DeviceObject = static_cast<PDEVICE_OBJECT>(Context);
     if (!DeviceObject)
         return STATUS_INVALID_PARAMETER;
 
@@ -1255,7 +1300,7 @@ NtfsWriteVolumeContext(_In_opt_ void* Context,
 {
     PDEVICE_OBJECT DeviceObject;
 
-    DeviceObject = Context ? static_cast<PDEVICE_OBJECT>(Context) : PartDeviceObj;
+    DeviceObject = static_cast<PDEVICE_OBJECT>(Context);
     if (!DeviceObject ||
         (SectorBytes != 512 && SectorBytes != 4096))
     {
@@ -1442,18 +1487,6 @@ NtfsWriteDiskRangeKm(_In_opt_ void *Context, _In_ ULONG SectorBytes,
     else
         NtfsCacheDropCleanRange(Device, Offset, Length);
     return Status;
-}
-
-NTSTATUS
-NtfsWriteVolume(_In_ ULONGLONG Offset,
-                _In_ ULONG Length,
-                _Inout_ PUCHAR Buffer)
-{
-    return NtfsWriteVolumeContext(PartDeviceObj,
-                                  BytesPerSector,
-                                  Offset,
-                                  Length,
-                                  Buffer);
 }
 
 BOOLEAN

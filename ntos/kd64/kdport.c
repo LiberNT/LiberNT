@@ -109,7 +109,7 @@ BOOLEAN
 NTAPI
 KdpPollBreakInWithPortLock(VOID)
 {
-    if (KdReceivePacket(PACKET_TYPE_KD_POLL_BREAKIN,
+    if (KdpDebugLink->Receive(PACKET_TYPE_KD_POLL_BREAKIN,
                         NULL,
                         NULL,
                         NULL,

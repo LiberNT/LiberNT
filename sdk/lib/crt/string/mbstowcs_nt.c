@@ -56,9 +56,12 @@ size_t mbstowcs (wchar_t *wcstr, const char *mbstr, size_t count)
 	                                 (ULONG)count * sizeof(WCHAR),
 	                                 &Size,
 	                                 mbstr,
-	                                 Length);
+	                                 Length + 1);
 	if (!NT_SUCCESS(Status))
 		return -1;
+
+	if (Size != 0 && wcstr[Size / sizeof(wchar_t) - 1] == L'\0')
+		return (size_t)(Size / sizeof(wchar_t) - 1);
 
 	return (size_t)(Size / sizeof(wchar_t));
 }

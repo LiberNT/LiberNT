@@ -5184,3 +5184,23 @@ failed:
     IMFMediaSession_Release(&object->IMFMediaSession_iface);
     return hr;
 }
+
+#ifdef __REACTOS__
+/***********************************************************************
+ *      MFCreatePMPMediaSession (mf.@)
+ */
+HRESULT WINAPI MFCreatePMPMediaSession(DWORD flags, IMFAttributes *config, IMFMediaSession **session,
+        IMFActivate **enabler)
+{
+    TRACE("%#lx, %p, %p, %p.\n", flags, config, session, enabler);
+
+    if (!session)
+        return E_POINTER;
+    *session = NULL;
+    if (enabler)
+        *enabler = NULL;
+
+    /* FIXME: there is no protected media path process; a protected session runs in process */
+    return MFCreateMediaSession(config, session);
+}
+#endif

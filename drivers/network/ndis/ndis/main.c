@@ -12,6 +12,7 @@
  */
 
 #include "ndissys.h"
+#include "ndis6_internal.h"
 
 PDRIVER_OBJECT NdisDriverObject;
 
@@ -34,6 +35,8 @@ VOID NTAPI MainUnload(
  *     DriverObject = Pointer to driver object created by the system
  */
 {
+  Ndis6RxDeleteLookasides();
+  Ndis6DeleteNblLookasides();
   NDIS_DbgPrint(MAX_TRACE, ("Leaving.\n"));
 }
 
@@ -62,6 +65,9 @@ DriverEntry(
 
   InitializeListHead(&AdapterListHead);
   KeInitializeSpinLock(&AdapterListLock);
+
+  Ndis6InitializeNblLookasides();
+  Ndis6RxInitializeLookasides();
 
   DriverObject->DriverUnload = MainUnload;
   NdisDriverObject = DriverObject;

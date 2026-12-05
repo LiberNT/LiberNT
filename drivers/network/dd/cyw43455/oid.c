@@ -462,7 +462,10 @@ CywCompletePendingConnect(
             (Status == NDIS_STATUS_SUCCESS) ? DOT11_ASSOC_STATUS_SUCCESS
                                              : DOT11_ASSOC_STATUS_FAILURE;
 
-        DPRINT1("CYW: connect request completed with %lx\n", Status);
+        if (Status != NDIS_STATUS_SUCCESS)
+            DPRINT1("CYW: connect request failed with %lx\n", Status);
+        else
+            DPRINT("CYW: connect request completed\n");
 
         CywIndicateAssocComplete(Adapter, AssocStatus);
         CywIndicateConnectComplete(Adapter, AssocStatus);
@@ -612,8 +615,11 @@ CywIndicateScanCompleteInternal(
     {
         return FALSE;
     }
-    DPRINT1("CYW: %sscan complete with status %08lx, %lu networks%s\n", Internal ? "join " : "", ScanStatus, BssCount,
-            CheckSequence ? " (no completion event, timed out)" : "");
+    if (ScanStatus != NDIS_STATUS_SUCCESS)
+        DPRINT1("CYW: %sscan failed with status %08lx, %lu networks%s\n", Internal ? "join " : "", ScanStatus, BssCount,
+                CheckSequence ? " (no completion event, timed out)" : "");
+    else
+        DPRINT("CYW: %sscan complete, %lu networks\n", Internal ? "join " : "", BssCount);
     KeSetEvent(&Adapter->ScanDoneEvent, IO_NO_INCREMENT, FALSE);
     if (Internal)
     {
@@ -1608,6 +1614,10 @@ CywOidSet(
                 Algorithm != DOT11_AUTH_ALGO_WPA_PSK &&
                 Algorithm != DOT11_AUTH_ALGO_RSNA_PSK &&
                 Algorithm != DOT11_AUTH_ALGO_WPA3_SAE)
+            {
+                return NDIS_STATUS_NOT_SUPPORTED;
+            }
+            if (Algorithm == DOT11_AUTH_ALGO_WPA3_SAE && !Adapter->FirmwareSaeSupported)
             {
                 return NDIS_STATUS_NOT_SUPPORTED;
             }

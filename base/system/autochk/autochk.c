@@ -744,7 +744,7 @@ _main(
     Status = OpenKeyboard(&KeyboardHandle);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("OpenKeyboard() failed, Status 0x%08lx\n", Status);
+        DPRINT("OpenKeyboard() failed, Status 0x%08lx\n", Status);
         /* Ignore keyboard interaction */
     }
 

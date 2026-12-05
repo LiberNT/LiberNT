@@ -63,6 +63,24 @@ MsqInitializeImpl(VOID)
    return(STATUS_SUCCESS);
 }
 
+VOID
+NTAPI
+MsqFreeImpl(VOID)
+{
+    if (pgMessageLookasideList != NULL)
+    {
+        ExDeletePagedLookasideList(pgMessageLookasideList);
+        ExFreePoolWithTag(pgMessageLookasideList, TAG_USRMSG);
+        pgMessageLookasideList = NULL;
+    }
+    if (pgSendMsgLookasideList != NULL)
+    {
+        ExDeletePagedLookasideList(pgSendMsgLookasideList);
+        ExFreePoolWithTag(pgSendMsgLookasideList, TAG_USRMSG);
+        pgSendMsgLookasideList = NULL;
+    }
+}
+
 PWND FASTCALL
 IntTopLevelWindowFromPoint(INT x, INT y)
 {
@@ -814,6 +832,10 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
              // ptiLastInput = pti; // Once this is set during Reboot or Shutdown, this prevents the exit window having foreground.
              // Find all the Move Mouse calls and fix mouse set active focus issues......
            }
+           if (Msg->message == WM_LBUTTONDOWN || Msg->message == WM_RBUTTONDOWN || Msg->message == WM_MBUTTONDOWN ||
+               Msg->message == WM_XBUTTONDOWN || Msg->message == WM_NCLBUTTONDOWN || Msg->message == WM_NCRBUTTONDOWN ||
+               Msg->message == WM_NCMBUTTONDOWN || Msg->message == WM_NCXBUTTONDOWN)
+               gppiLastInput = pti->ppi;
 
            // Post mouse move before posting mouse buttons, keep it in sync.
            if (pti->MessageQueue->QF_flags & QF_MOUSEMOVED)
@@ -1216,6 +1238,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    PUSER_SENT_MESSAGE SaveMsg, Message;
    NTSTATUS WaitStatus;
    LARGE_INTEGER Timeout;
+   ULONGLONG Deadline;
    PLIST_ENTRY Entry;
    PWND pWnd;
    BOOLEAN SwapStateEnabled = FALSE;
@@ -1296,6 +1319,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    }
 
    Timeout.QuadPart = Int32x32To64(-10000,uTimeout); // Pass SMTO test with a TO of 0x80000000.
+   Deadline = KeQueryInterruptTime() - Timeout.QuadPart;
    TRACE("Timeout val %lld\n",Timeout.QuadPart);
 
    Message->Msg.hwnd = Wnd;
@@ -1392,6 +1416,12 @@ co_MsqSendMessage(PTHREADINFO ptirec,
 
       do
       {
+         if (uTimeout && Timeout.QuadPart <= 0)
+         {
+            ULONGLONG Now = KeQueryInterruptTime();
+            Timeout.QuadPart = (Now >= Deadline) ? 0 : -(LONGLONG)(Deadline - Now);
+         }
+
          UserLeaveCo();
 
          WaitStatus = KeWaitForMultipleObjects( 3,
@@ -1408,7 +1438,10 @@ co_MsqSendMessage(PTHREADINFO ptirec,
          if (WaitStatus == STATUS_TIMEOUT)
          {
             if ((Flags & SMTO_NOTIMEOUTIFNOTHUNG) && !MsqIsHung(ptirec, MSQ_HUNG))
+            {
+               Deadline = KeQueryInterruptTime() - Int32x32To64(-10000, uTimeout);
                continue;
+            }
 
             /* Look up if the message has not yet been dispatched, if so
                make sure it can't pass a result and it must not set the completion event anymore */

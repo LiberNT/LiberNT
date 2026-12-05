@@ -164,6 +164,7 @@ typedef struct _MI_PROTECT_FLUSH
 {
     ULONG64 Start;
     ULONG64 Count;
+    BOOLEAN TableLocked;
 } MI_PROTECT_FLUSH, *PMI_PROTECT_FLUSH;
 
 static
@@ -257,6 +258,7 @@ MiSetPrivateRangeProtection(
 
         if (LockTables)
             TableIrql = MiPfnLock(&Space->System->Pfn, TableFrame);
+        Flush.TableLocked = LockTables;
 
         for (; Va < TableEnd && NT_SUCCESS(Status); Va += PAGE_SIZE, Slot++)
         {
@@ -324,6 +326,32 @@ MiCountUncommittedPrivate(
     return Count;
 }
 
+/*
+ * A leaf that keeps the frame, the cache type and every right of the old one
+ * needs no shootdown: an access through a stale, stricter translation faults,
+ * and the fault handler finds the new entry valid and refreshes only that
+ * processor's translation.
+ */
+static
+BOOLEAN
+MiLeafOnlyGrants(
+    _In_ MI_PTE Old,
+    _In_ MI_PTE New)
+{
+    MI_ASSERT(MiArchPteIsValid(Old));
+    MI_ASSERT(MiArchPteIsValid(New));
+
+    return MiArchPteFrame(Old) == MiArchPteFrame(New) &&
+           MiArchPteLeafFlags(Old) == MiArchPteLeafFlags(New) &&
+           MiArchPteIsUser(Old) == MiArchPteIsUser(New) &&
+           !MiArchPteIsCopyOnWrite(Old) && !MiArchPteIsCopyOnWrite(New) &&
+           !MiArchPteNeedsBreak(Old, New) &&
+           (!MiArchPteIsHardwareWritable(Old) || MiArchPteIsHardwareWritable(New)) &&
+           (!MiArchPteIsWritable(Old) || MiArchPteIsWritable(New)) &&
+           (!MiArchPteIsExecutable(Old, TRUE) || MiArchPteIsExecutable(New, TRUE)) &&
+           (!MiArchPteIsExecutable(Old, FALSE) || MiArchPteIsExecutable(New, FALSE));
+}
+
 static
 NTSTATUS
 MiSetPrivatePageProtectionAt(
@@ -336,6 +364,7 @@ MiSetPrivatePageProtectionAt(
 {
     PMI_SYSTEM System = Space->System;
     MI_PTE Pte;
+    MI_PTE Leaf;
 
     Pte = MiArchPteRead(Slot);
 
@@ -346,16 +375,15 @@ MiSetPrivatePageProtectionAt(
     {
         ULONG Frame = (ULONG)MiArchPteFrame(Pte);
         PMI_PFN Entry = &System->Pfn.Pfn[Frame];
-        ULONG Flags = MI_SPACE_LEAF_OWNER(Space) |
-                      (MiArchPteIsDirty(Pte) ? MI_LEAF_DIRTY : 0);
+        BOOLEAN NeedFlush;
 
-        if (MiArchPteIsDirty(Pte))
+        if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE) && Flush != NULL && Flush->TableLocked)
         {
-            MiPfnSetModified(&System->Pfn, Frame);
-            MiWriteWatchNoteWriteLocked(Space, VirtualAddress);
+            MiPfnLockAtDispatch(&System->Pfn, Frame);
+            Entry->OriginalPte = MiSoftWithProtection(Entry->OriginalPte, Protection);
+            MiPfnUnlockAtDispatch(&System->Pfn, Frame);
         }
-
-        if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE))
+        else if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE))
         {
             KIRQL OldIrql = MiPfnLock(&System->Pfn, Frame);
 
@@ -367,14 +395,52 @@ MiSetPrivatePageProtectionAt(
         {
             MI_PTE Transition = MiSoftMake(MiSoftTransition, Protection, Frame);
 
+            if (MiArchPteIsDirty(Pte))
+            {
+                MiPfnSetModified(&System->Pfn, Frame);
+                MiWriteWatchNoteWriteLocked(Space, VirtualAddress);
+            }
             MiPtWrite(Space, VirtualAddress, Slot, TableFrame, Transition);
             MiTlbInvalidateSpace(Space, VirtualAddress, 1);
             MiPfnShareDecrement(&System->Pfn, Frame, FALSE);
             MI_ATOMIC_ADD64(&Space->ResidentPages, -1);
+            if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE))
+                MI_ATOMIC_ADD64(&Space->ResidentPrivatePages, -1);
             return STATUS_SUCCESS;
         }
 
-        MiPtWrite(Space, VirtualAddress, Slot, TableFrame, MiArchPteMakeLeaf(Frame, Protection, Flags));
+        for (;;)
+        {
+            ULONG Flags = MI_SPACE_LEAF_OWNER(Space) | (MiArchPteIsDirty(Pte) ? MI_LEAF_DIRTY : 0);
+            BOOLEAN TracksCaching;
+
+            Leaf = MiArchPteMakeLeaf(Frame, Protection, Flags);
+            MI_ASSERT(MiArchPteIsValid(Leaf));
+            MI_ASSERT(MiArchPteFrame(Leaf) == Frame);
+            NeedFlush = MiArchPteMayBeCached(Pte) && !MiLeafOnlyGrants(Pte, Leaf);
+            TracksCaching = !MiArchPteMayBeCached(MiArchPteSetAccessed(Leaf, FALSE));
+            if (TracksCaching)
+                Leaf = MiArchPteSetAccessed(Leaf, !NeedFlush && MiArchPteIsAccessed(Pte));
+            if (MiArchPteNeedsBreak(Pte, Leaf))
+            {
+                MiPtWrite(Space, VirtualAddress, Slot, TableFrame, Leaf);
+                NeedFlush = TRUE;
+                break;
+            }
+            if (MiArchPteCompareExchange(Slot, Pte, Leaf))
+                break;
+            Pte = MiArchPteRead(Slot);
+            MI_ASSERT(MiArchPteIsValid(Pte));
+            MI_ASSERT(MiArchPteFrame(Pte) == Frame);
+        }
+
+        if (MiArchPteIsDirty(Pte))
+        {
+            MiPfnSetModified(&System->Pfn, Frame);
+            MiWriteWatchNoteWriteLocked(Space, VirtualAddress);
+        }
+        if (!NeedFlush)
+            return STATUS_SUCCESS;
         if (Flush != NULL)
             MiProtectFlushAdd(Space, Flush, VirtualAddress);
         else
@@ -406,14 +472,70 @@ MiSetPrivatePageProtectionAt(
     return STATUS_SUCCESS;
 }
 
+/*
+ * A private frame whose PTE is cleared under the exclusive address space lock is reachable from
+ * nowhere else, so it is chained through its free-list link and freed once the lock is dropped.
+ */
+static
+BOOLEAN
+MiDeferPrivateFrame(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 VirtualAddress,
+    _Inout_ PMI_PTE Slot,
+    _In_ ULONG TableFrame,
+    _In_ MI_PTE Pte,
+    _In_ MI_PTE NewValue,
+    _Inout_ PULONG DeferredFrames)
+{
+    ULONG Frame = (ULONG)MiArchPteFrame(Pte);
+    PMI_PFN Entry = &Space->System->Pfn.Pfn[Frame];
+
+    MI_ASSERT(MiArchPteIsValid(Pte));
+    MI_ASSERT(MiPfnTracked(&Space->System->Pfn, Frame));
+    if (MI_PFN_FLAGS(Entry) & (MI_PFN_FLAG_PROTOTYPE | MI_PFN_FLAG_PAGE_TABLE))
+        return FALSE;
+
+    MI_ASSERT(MI_ATOMIC_READ32(&Entry->ShareCount) > 0);
+    MI_ASSERT(Entry->Flink == MI_FRAME_INVALID);
+    MiPtWrite(Space, VirtualAddress, Slot, TableFrame, NewValue);
+    MI_ATOMIC_ADD64(&Space->PrivatePages, -1);
+    MI_ATOMIC_ADD64(&Space->ResidentPages, -1);
+    MI_ATOMIC_ADD64(&Space->ResidentPrivatePages, -1);
+    Entry->Flink = *DeferredFrames;
+    *DeferredFrames = Frame;
+    return TRUE;
+}
+
+static
+VOID
+MiReleaseDeferredFrames(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG Frame)
+{
+    while (Frame != MI_FRAME_INVALID)
+    {
+        PMI_PFN Entry = &System->Pfn.Pfn[Frame];
+        ULONG Next = Entry->Flink;
+
+        MI_ASSERT(MiPfnTracked(&System->Pfn, Frame));
+        MI_ASSERT(MI_ATOMIC_READ32(&Entry->ShareCount) > 0);
+        MI_ASSERT(!(MI_PFN_FLAGS(Entry) & (MI_PFN_FLAG_PROTOTYPE | MI_PFN_FLAG_PAGE_TABLE)));
+        Entry->Flink = MI_FRAME_INVALID;
+        MiReleasePageBacking(System, Frame);
+        MiPfnShareDecrement(&System->Pfn, Frame, TRUE);
+        Frame = Next;
+    }
+}
+
 static
 LONG64
-MiDeleteRange(
+MiDeleteRangeDeferred(
     _Inout_ PMI_ADDRESS_SPACE Space,
     _In_ PMI_VAD Vad,
     _In_ ULONG64 Start,
     _In_ ULONG64 End,
-    _In_ BOOLEAN Decommit)
+    _In_ BOOLEAN Decommit,
+    _Inout_opt_ PULONG DeferredFrames)
 {
     MI_PTE NewValue = (Decommit && Vad->MemCommit) ? MiSoftMake(MiSoftDecommitted, 0, 0) : 0;
     LONG64 Committed = 0;
@@ -423,6 +545,8 @@ MiDeleteRange(
     BOOLEAN Owner;
     BOOLEAN Deferred;
     BOOLEAN NoClones = Space->CloneRoot.NodeCount == 0;
+    ULONG64 CoverStart = 0;
+    ULONG64 CoverEnd = 0;
 
     MI_ASSERT(Start >= MI_VAD_START(Vad) && End <= MI_VAD_END(Vad) && Start <= End);
     MI_ASSERT(((Start | End) & (PAGE_SIZE - 1)) == 0);
@@ -434,6 +558,8 @@ MiDeleteRange(
 
     Vad->PteTouched = TRUE;
     Owner = MiTlbBatchBegin(Space, &Batch);
+    MI_ASSERT(Owner || DeferredFrames == NULL);
+    MI_ASSERT(DeferredFrames == NULL || Vad->Type == MiVadPrivate);
     Deferred = Space->TlbBatch->DeferTables;
     Space->TlbBatch->DeferTables = TRUE;
 
@@ -500,6 +626,13 @@ MiDeleteRange(
                 UsedDelta += (NewValue != 0) - (Pte != 0);
                 MiArchPteWrite(Slot, NewValue);
             }
+            else if (DeferredFrames != NULL && NoClones && MiArchPteIsValid(Pte) &&
+                     MiDeferPrivateFrame(Space, Va - PAGE_SIZE, Slot, TableFrame, Pte, NewValue, DeferredFrames))
+            {
+                if (CoverEnd == 0)
+                    CoverStart = Va - PAGE_SIZE;
+                CoverEnd = Va;
+            }
             else
             {
                 MiDeletePte(Space, Va - PAGE_SIZE, Slot, TableFrame, NewValue);
@@ -521,9 +654,23 @@ MiDeleteRange(
 
 Done:
     Space->TlbBatch->DeferTables = Deferred;
+    if (CoverEnd != 0)
+        MiTlbBatchCover(Space, CoverStart, CoverEnd);
     MiTlbBatchEnd(Space, Owner);
     MI_ASSERT(Committed >= 0 && (ULONG64)Committed <= (End - Start) >> PAGE_SHIFT);
     return Committed;
+}
+
+static
+LONG64
+MiDeleteRange(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ PMI_VAD Vad,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End,
+    _In_ BOOLEAN Decommit)
+{
+    return MiDeleteRangeDeferred(Space, Vad, Start, End, Decommit, NULL);
 }
 
 static
@@ -1297,6 +1444,7 @@ MiFreeVirtualMemory(
     LONG64 Returned;
     PMI_VAD Vad;
     PMI_VAD ReleasedVad = NULL;
+    ULONG DeferredFrames = MI_FRAME_INVALID;
 
     if (FreeType & (MI_MEM_PRESERVE_PLACEHOLDER | MI_MEM_COALESCE_PLACEHOLDERS))
         return MiFreePlaceholder(Space, BaseAddress, RegionSize, FreeType);
@@ -1411,13 +1559,14 @@ MiFreeVirtualMemory(
             MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        Returned = MiDeleteRange(Space, Vad, Start, End, TRUE);
+        Returned = MiDeleteRangeDeferred(Space, Vad, Start, End, TRUE, &DeferredFrames);
         MI_ASSERT(Returned >= 0 && Returned <= Vad->CommitCharge);
         Vad->CommitCharge -= Returned;
         MiReturnCommit(Space, Returned);
         *BaseAddress = Start;
         *RegionSize = End - Start;
         MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+        MiReleaseDeferredFrames(Space->System, DeferredFrames);
         return STATUS_SUCCESS;
     }
 
@@ -1460,7 +1609,7 @@ MiFreeVirtualMemory(
             TailCommit += Committed ? 1 : 0;
         }
 
-        Returned = MiDeleteRange(Space, Vad, Start, End, FALSE);
+        Returned = MiDeleteRangeDeferred(Space, Vad, Start, End, FALSE, &DeferredFrames);
         MI_ASSERT(Returned >= 0 && TailCommit >= 0);
         MI_ASSERT(Returned <= Vad->CommitCharge && TailCommit <= Vad->CommitCharge - Returned);
 
@@ -1487,7 +1636,7 @@ MiFreeVirtualMemory(
             MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        Returned = MiDeleteRange(Space, Vad, Start, End, FALSE);
+        Returned = MiDeleteRangeDeferred(Space, Vad, Start, End, FALSE, &DeferredFrames);
         MI_ASSERT(Returned >= 0 && Returned <= Vad->CommitCharge);
         MI_ASSERT(Start != MI_VAD_START(Vad) || End != MI_VAD_END(Vad) || Returned == Vad->CommitCharge);
         Vad->CommitCharge -= Returned;
@@ -1515,6 +1664,7 @@ MiFreeVirtualMemory(
     *BaseAddress = Start;
     *RegionSize = End - Start;
     MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+    MiReleaseDeferredFrames(Space->System, DeferredFrames);
     if (ReleasedVad != NULL)
         MI_FREE(ReleasedVad);
     return STATUS_SUCCESS;

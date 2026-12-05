@@ -77,7 +77,7 @@ CPortFilterWaveRT::NewIrpTarget(
     Status = PcValidateConnectRequest(Irp, &m_Descriptor->Factory, &ConnectDetails);
     if (!NT_SUCCESS(Status))
     {
-        return STATUS_UNSUCCESSFUL;
+        return Status;
     }
 
     if (m_Pins[ConnectDetails->PinId] &&

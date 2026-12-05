@@ -807,6 +807,7 @@ ACPIDispatchDeviceControl(
         case IOCTL_THERMAL_SET_COOLING_POLICY:
         case IOCTL_RUN_ACTIVE_COOLING_METHOD:
         case IOCTL_THERMAL_SET_PASSIVE_LIMIT:
+        case IOCTL_THERMAL_READ_TEMPERATURE:
             status = AcpiThermalDeviceControl((PPDO_DEVICE_DATA)commonData, Irp);
             break;
 

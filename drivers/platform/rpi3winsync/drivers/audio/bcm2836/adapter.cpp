@@ -39,6 +39,13 @@ RpiWavIsRpi3Platform()
         return FALSE;
     }
 
+    /* Without ACPI devices, the only parent is the PWM node of a device tree */
+    if (HalGetCachedAcpiTable(RPIWAV_ACPI_FADT, NULL, NULL) == NULL ||
+        HalGetCachedAcpiTable(RPIWAV_ACPI_FADT, "LBRNT", "DTPLATFM") != NULL)
+    {
+        return TRUE;
+    }
+
     return HalGetCachedAcpiTable(RPIWAV_ACPI_FADT, "BC2836", "RPI3") != NULL;
 }
 #endif

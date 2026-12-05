@@ -40,6 +40,7 @@
 #include "d3d12.h"
 #include "d3d11on12.h"
 #include "d3d12sdklayers.h"
+#include "d3dx10.h"
 #include "d3d10_1shader.h"
 #include "d3d11shader.h"
 #include "dxgi1_6.h"

@@ -97,6 +97,7 @@ typedef struct _LOGICAL_ADAPTER
     HARDWARE_ADDRESS            Address;                /* Hardware address of adapter */
     ULONG                       AddressLength;          /* Length of hardware address */
     PMINIPORT_BUGCHECK_CONTEXT  BugcheckContext;        /* Adapter's shutdown handler */
+    UNICODE_STRING              LanSymbolicLinkName;    /* GUID_NDIS_LAN_CLASS interface */
 
     /* dev-nt6-1 branch: NDIS 6 extension fields. The flag is FALSE for
      * legacy NDIS 5.x adapters; the void* points at a NDIS6_ADAPTER_EXT
@@ -188,6 +189,10 @@ BOOLEAN
 MiniAdapterHasAddress(
     PLOGICAL_ADAPTER Adapter,
     PNDIS_PACKET Packet);
+
+BOOLEAN
+MiniHasReceiveBindings(
+    PLOGICAL_ADAPTER Adapter);
 
 PLOGICAL_ADAPTER
 MiniLocateDevice(

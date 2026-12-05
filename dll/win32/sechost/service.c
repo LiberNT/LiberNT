@@ -675,6 +675,7 @@ done:
     return ret;
 }
 
+#ifndef __REACTOS__
 static DWORD move_string_to_buffer(BYTE **buf, WCHAR **string_ptr)
 {
     DWORD cb;
@@ -767,6 +768,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH QueryServiceConfigW( SC_HANDLE service, QUERY_SERV
 
     return TRUE;
 }
+#endif
 
 /******************************************************************************
  *     QueryServiceConfig2A   (sechost.@)
@@ -1322,6 +1324,22 @@ static DWORD WINAPI notify_thread(void *user)
                 sizeof(SERVICE_STATUS_PROCESS));
         data->notify_buffer->dwNotificationTriggered = cparams->dwNotificationTriggered;
         data->notify_buffer->pszServiceNames = NULL;
+#ifdef __REACTOS__
+        if (cparams->pszServiceNames)
+        {
+            SIZE_T len = wcslen(cparams->pszServiceNames);
+            WCHAR *names = LocalAlloc(LMEM_FIXED, (len + 2) * sizeof(WCHAR));
+
+            if (names)
+            {
+                memcpy(names, cparams->pszServiceNames, len * sizeof(WCHAR));
+                names[len] = 0;
+                names[len + 1] = 0;
+                data->notify_buffer->pszServiceNames = names;
+            }
+            MIDL_user_free(cparams->pszServiceNames);
+        }
+#endif
 
         QueueUserAPC((PAPCFUNC)data->notify_buffer->pfnNotifyCallback,
                 data->calling_thread, (ULONG_PTR)data->notify_buffer);

@@ -1,0 +1,278 @@
+/*
+ * PROJECT:     PAINT for ReactOS
+ * LICENSE:     LGPL-2.0-or-later (https://spdx.org/licenses/LGPL-2.0-or-later)
+ * PURPOSE:     English (United States) resource file
+ * TRANSLATORS: Copyright 2009 Benedikt Freisen <b.freisen@gmx.net>
+ *              Copyright 2009 Mário Kačmár aka Kario <kario@szm.sk>
+ */
+
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+IDB_FONTSTOOLBAR BITMAP "img/fontstoolbar.bmp"
+
+ID_MENU MENU
+BEGIN
+    POPUP "&ملف"
+    BEGIN
+        MENUITEM "&جديد\tCtrl+N", IDM_FILENEW
+        MENUITEM "&فتح...\tCtrl+O", IDM_FILEOPEN
+        MENUITEM "&حفظ\tCtrl+S", IDM_FILESAVE
+        MENUITEM "حفظ &باسم...", IDM_FILESAVEAS
+        MENUITEM SEPARATOR
+        MENUITEM "من الماسح الضوئي أو الكاميرا...", IDM_FILEFROMSCANNERORCAMERA
+        MENUITEM SEPARATOR
+        MENUITEM "عرض الصفحة", IDM_FILEPAGEVIEW
+        MENUITEM "إعداد الصفحة...", IDM_FILEPAGESETUP
+        MENUITEM "&طباعة...\tCtrl+P", IDM_FILEPRINT
+        MENUITEM SEPARATOR
+        MENUITEM "إرسال...", IDM_FILESEND
+        MENUITEM SEPARATOR
+        MENUITEM "تعيين كخلفية (تجانب)", IDM_FILEASWALLPAPERPLANE
+        MENUITEM "تعيين كخلفية (توسيط)", IDM_FILEASWALLPAPERCENTERED
+        MENUITEM "تعيين كخلفية (تمديد)", IDM_FILEASWALLPAPERSTRETCHED
+        MENUITEM SEPARATOR
+        MENUITEM "آخر ملف مستخدم", IDM_FILEMOSTRECENTLYUSEDFILE, GRAYED
+        MENUITEM SEPARATOR
+        MENUITEM "إ&نهاء\tAlt+F4", IDM_FILEEXIT
+    END
+    POPUP "&تحرير"
+    BEGIN
+        MENUITEM "&تراجع\tCtrl+Z", IDM_EDITUNDO
+        MENUITEM "إ&عادة\tCtrl+Y", IDM_EDITREDO
+        MENUITEM SEPARATOR
+        MENUITEM "&قص\tCtrl+X", IDM_EDITCUT
+        MENUITEM "&نسخ\tCtrl+C", IDM_EDITCOPY
+        MENUITEM "&لصق\tCtrl+V", IDM_EDITPASTE
+        MENUITEM SEPARATOR
+        MENUITEM "اقتصاص ال&تحديد", IDM_CROPSELECTION
+        MENUITEM "&حذف التحديد\tDel", IDM_EDITDELETESELECTION
+        MENUITEM "&عكس التحديد", IDM_EDITINVERTSELECTION
+        MENUITEM "تحديد ال&كل\tCtrl+A", IDM_EDITSELECTALL
+        MENUITEM SEPARATOR
+        MENUITEM "ال&نسخ إلى...", IDM_EDITCOPYTO
+        MENUITEM "اللصق &من...", IDM_EDITPASTEFROM
+    END
+    POPUP "&عرض"
+    BEGIN
+        MENUITEM "صندوق الأ&دوات\tCtrl+T", IDM_VIEWTOOLBOX, CHECKED
+        MENUITEM "لوحة الأ&لوان\tCtrl+L", IDM_VIEWCOLORPALETTE, CHECKED
+        MENUITEM "شريط ال&حالة", IDM_VIEWSTATUSBAR, CHECKED
+        MENUITEM "شريط أدوات ال&نص", IDM_FORMATICONBAR, CHECKED, GRAYED
+        MENUITEM SEPARATOR
+        POPUP "ال&تكبير/التصغير"
+        BEGIN
+            POPUP "&معرّف من قبل المستخدم"
+            BEGIN
+                MENUITEM "12.5%", IDM_VIEWZOOM125
+                MENUITEM "25%", IDM_VIEWZOOM25
+                MENUITEM "50%", IDM_VIEWZOOM50
+                MENUITEM "100%", IDM_VIEWZOOM100
+                MENUITEM "200%", IDM_VIEWZOOM200
+                MENUITEM "400%", IDM_VIEWZOOM400
+                MENUITEM "800%", IDM_VIEWZOOM800
+            END
+            MENUITEM SEPARATOR
+            MENUITEM "إظهار ال&شبكة\tCtrl+G", IDM_VIEWSHOWGRID
+            MENUITEM "إظهار الصورة ال&مصغرة", IDM_VIEWSHOWMINIATURE
+        END
+        MENUITEM "ملء ال&شاشة\tCtrl+F", IDM_VIEWFULLSCREEN
+    END
+    POPUP "ال&صورة"
+    BEGIN
+        MENUITEM "ت&دوير/انعكاس...\tCtrl+R", IDM_IMAGEROTATEMIRROR
+        MENUITEM "تمديد/&إمالة...\tCtrl+W", IDM_IMAGESTRETCHSKEW
+        MENUITEM "ا&قتصاص", IDM_IMAGECROP
+        MENUITEM "&عكس الألوان\tCtrl+I", IDM_IMAGEINVERTCOLORS
+        MENUITEM "ال&سمات...\tCtrl+E", IDM_IMAGEATTRIBUTES
+        MENUITEM "م&سح الصورة\tCtrl+Shft+N", IDM_IMAGEDELETEIMAGE
+        MENUITEM "ال&رسم معتمًا", IDM_IMAGEDRAWOPAQUE
+    END
+    POPUP "الأ&لوان"
+    BEGIN
+        MENUITEM "&تحرير لوحة الألوان...", IDM_COLORSEDITPALETTE
+        MENUITEM SEPARATOR
+        MENUITEM "لوحة ألوان حديثة", IDM_COLORSMODERNPALETTE
+        MENUITEM "لوحة ألوان قديمة", IDM_COLORSOLDPALETTE
+        MENUITEM "لوحة ألوان بتدرج الرمادي", IDM_COLORSGRAYSCALE
+        MENUITEM "لوحة ألوان أحادية اللون", IDM_COLORSMONOCHROME
+    END
+    POPUP "&تعليمات"
+    BEGIN
+        MENUITEM "&مواضيع التعليمات", IDM_HELPHELPTOPICS
+        MENUITEM SEPARATOR
+        MENUITEM "م&علومات", IDM_HELPINFO
+    END
+END
+
+ID_POPUPMENU MENU
+BEGIN
+    POPUP "Popup #0"
+    BEGIN
+        MENUITEM "&قص\tCtrl+X", IDM_EDITCUT
+        MENUITEM "&نسخ\tCtrl+C", IDM_EDITCOPY
+        MENUITEM "&لصق\tCtrl+V", IDM_EDITPASTE
+        MENUITEM SEPARATOR
+        MENUITEM "اقتصاص ال&تحديد", IDM_CROPSELECTION
+        MENUITEM "&حذف التحديد\tDel", IDM_EDITDELETESELECTION
+        MENUITEM "تحديد ال&كل\tCtrl+A", IDM_EDITSELECTALL
+        MENUITEM SEPARATOR
+        MENUITEM "ال&نسخ إلى...", IDM_EDITCOPYTO
+        MENUITEM "اللصق &من...", IDM_EDITPASTEFROM
+        MENUITEM SEPARATOR
+        MENUITEM "ت&دوير/انعكاس...\tCtrl+R", IDM_IMAGEROTATEMIRROR
+        MENUITEM "تمديد/&إمالة...\tCtrl+W", IDM_IMAGESTRETCHSKEW
+        MENUITEM "&عكس الألوان\tCtrl+I", IDM_IMAGEINVERTCOLORS
+    END
+END
+
+ID_ACCELERATORS ACCELERATORS
+BEGIN
+    "^N", IDM_FILENEW
+    "^O", IDM_FILEOPEN
+    "^S", IDM_FILESAVE
+    "^Z", IDM_EDITUNDO
+    "^Y", IDM_EDITREDO
+    "^X", IDM_EDITCUT
+    "^C", IDM_EDITCOPY
+    "^V", IDM_EDITPASTE
+    VK_DELETE, IDM_EDITDELETESELECTION, VIRTKEY
+    "^A", IDM_EDITSELECTALL
+    "^T", IDM_VIEWTOOLBOX
+    "^L", IDM_VIEWCOLORPALETTE
+    "^G", IDM_VIEWSHOWGRID
+    "^F", IDM_VIEWFULLSCREEN
+    "^R", IDM_IMAGEROTATEMIRROR
+    "^W", IDM_IMAGESTRETCHSKEW
+    "^I", IDM_IMAGEINVERTCOLORS
+    "^E", IDM_IMAGEATTRIBUTES
+    "N", IDM_IMAGEDELETEIMAGE, CONTROL, SHIFT, VIRTKEY
+    VK_ADD, IDM_CTRL_PLUS, CONTROL, VIRTKEY
+    VK_SUBTRACT, IDM_CTRL_MINUS, CONTROL, VIRTKEY
+    VK_OEM_PLUS, IDM_CTRL_PLUS, CONTROL, VIRTKEY
+    VK_OEM_MINUS, IDM_CTRL_MINUS, CONTROL, VIRTKEY
+END
+
+IDD_MIRRORROTATE DIALOGEX 100, 100, 180, 100
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg"
+CAPTION "تدوير الصورة وعكسها"
+BEGIN
+    GROUPBOX "تدوير أو عكس", IDD_MIRRORROTATEGROUP, 6, 6, 112, 86
+    AUTORADIOBUTTON "عكس &أفقي", IDD_MIRRORROTATERB1, 12, 18, 100, 10, WS_GROUP
+    AUTORADIOBUTTON "عكس &عمودي", IDD_MIRRORROTATERB2, 12, 30, 100, 10
+    AUTORADIOBUTTON "ال&تدوير بزاوية", IDD_MIRRORROTATERB3, 12, 42, 100, 10
+    AUTORADIOBUTTON "&90°", IDD_MIRRORROTATERB4, 42, 54, 50, 10, WS_GROUP | WS_DISABLED
+    AUTORADIOBUTTON "&180°", IDD_MIRRORROTATERB5, 42, 66, 50, 10, WS_DISABLED
+    AUTORADIOBUTTON "&270°", IDD_MIRRORROTATERB6, 42, 78, 50, 10, WS_DISABLED
+    DEFPUSHBUTTON "موافق", IDOK, 125, 8, 48, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 125, 24, 48, 14
+END
+
+IDD_ATTRIBUTES DIALOGEX 100, 100, 225, 120
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg"
+CAPTION "السمات"
+BEGIN
+    LTEXT "ال&عرض:", IDD_ATTRIBUTESTEXT1, 10, 42, 35, 10
+    EDITTEXT IDD_ATTRIBUTESEDIT1, 48, 40, 35, 12
+    LTEXT "الا&رتفاع:", IDD_ATTRIBUTESTEXT2, 90, 42, 35, 10
+    EDITTEXT IDD_ATTRIBUTESEDIT2, 128, 40, 35, 12
+    LTEXT "تاريخ الملف:", IDD_ATTRIBUTESTEXT3, 10, 5, 60, 10
+    LTEXT "حجم الملف:", IDD_ATTRIBUTESTEXT4, 10, 15, 60, 10
+    LTEXT "الدقة:", IDD_ATTRIBUTESTEXT5, 10, 25, 60, 10
+    LTEXT "غير متوفر", IDD_ATTRIBUTESTEXT6, 60, 5, 90, 10
+    LTEXT "غير متوفر", IDD_ATTRIBUTESTEXT7, 60, 15, 90, 10
+    LTEXT "نقطة لكل بوصة", IDD_ATTRIBUTESTEXT8, 60, 25, 90, 10 /* This unit must match IDS_PRINTRES */
+    GROUPBOX "الوحدات", IDD_ATTRIBUTESGROUP1, 6, 57, 158, 27
+    AUTORADIOBUTTON "ال&بوصات", IDD_ATTRIBUTESRB1, 12, 69, 45, 10, WS_GROUP
+    AUTORADIOBUTTON "c&m", IDD_ATTRIBUTESRB2, 62, 69, 45, 10
+    AUTORADIOBUTTON "ال&بكسلات", IDD_ATTRIBUTESRB3, 112, 69, 45, 10
+    GROUPBOX "الألوان", IDD_ATTRIBUTESGROUP2, 6, 88, 158, 27
+    AUTORADIOBUTTON "أبيض و&أسود", IDD_ATTRIBUTESRB4, 12, 100, 70, 10, WS_GROUP
+    AUTORADIOBUTTON "الأ&لوان", IDD_ATTRIBUTESRB5, 92, 100, 42, 10
+    DEFPUSHBUTTON "موافق", IDOK, 170, 8, 48, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 170, 24, 48, 14
+    PUSHBUTTON "الا&فتراضي", IDD_ATTRIBUTESSTANDARD, 170, 40, 48, 14
+END
+
+IDD_STRETCHSKEW DIALOGEX 100, 100, 225, 150
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg"
+CAPTION "تمديد الصورة وإمالتها"
+BEGIN
+    GROUPBOX "تمديد", IDD_STRETCHSKEWGROUPSTRETCH, 6, 6, 158, 66
+    ICON IDI_HORZSTRETCH, IDD_STRETCHSKEWICONHSTRETCH, 12, 18, 32, 32
+    LTEXT "أفقيًا:", IDD_STRETCHSKEWTEXTHSTRETCH, 45, 24, 40, 10
+    EDITTEXT IDD_STRETCHSKEWEDITHSTRETCH, 90, 23, 32, 12
+    LTEXT "%", IDD_STRETCHSKEWTEXTHPERCENT, 125, 24, 15, 10
+    ICON IDI_VERTSTRETCH, IDD_STRETCHSKEWICONVSTRETCH, 12, 43, 32, 32
+    LTEXT "عموديًا:", IDD_STRETCHSKEWTEXTVSTRETCH, 45, 49, 40, 10
+    EDITTEXT IDD_STRETCHSKEWEDITVSTRETCH, 90, 48, 32, 12
+    LTEXT "%", IDD_STRETCHSKEWTEXTVPERCENT, 125, 49, 15, 10
+    GROUPBOX "الإمالة", IDD_STRETCHSKEWGROUPSKEW, 6, 76, 158, 66
+    ICON IDI_HORZSKEW, IDD_STRETCHSKEWICONHSKEW, 12, 88, 32, 32
+    LTEXT "أفقيًا:", IDD_STRETCHSKEWTEXTHSKEW, 45, 94, 40, 10
+    EDITTEXT IDD_STRETCHSKEWEDITHSKEW, 90, 93, 32, 12
+    LTEXT "درجة", IDD_STRETCHSKEWTEXTHDEG, 125, 94, 30, 10
+    ICON IDI_VERTSKEW, IDD_STRETCHSKEWICONVSKEW, 12, 113, 32, 32
+    LTEXT "عموديًا:", IDD_STRETCHSKEWTEXTVSKEW, 45, 119, 40, 10
+    EDITTEXT IDD_STRETCHSKEWEDITVSKEW, 90, 118, 32, 12
+    LTEXT "درجة", IDD_STRETCHSKEWTEXTVDEG, 125, 119, 30, 10
+    DEFPUSHBUTTON "موافق", IDOK, 170, 8, 48, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 170, 24, 48, 14
+END
+
+IDD_FONTS DIALOG 0, 0, 225, 25
+CAPTION "الخطوط"
+STYLE DS_CENTER | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+EXSTYLE WS_EX_TOOLWINDOW
+FONT 8, "MS Shell Dlg"
+BEGIN
+    COMBOBOX IDD_FONTSNAMES, 5, 5, 110, 200, CBS_HASSTRINGS | CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_SORT | CBS_OWNERDRAWFIXED | WS_VSCROLL | WS_TABSTOP
+    COMBOBOX IDD_FONTSSIZES, 120, 5, 35, 250, CBS_HASSTRINGS | CBS_DROPDOWN | WS_VSCROLL | WS_TABSTOP
+    CONTROL "", IDD_FONTSTOOLBAR, "ToolbarWindow32", TBSTYLE_TOOLTIPS | CCS_NODIVIDER | CCS_NOPARENTALIGN | CCS_NOMOVEY, 160, 5, 60, 20
+END
+
+STRINGTABLE
+BEGIN
+    IDS_PROGRAMNAME "الرسام"
+    IDS_WINDOWTITLE "%s - الرسام"
+    IDS_INFOTITLE "الرسام لـ LiberNT"
+    IDS_INFOTEXT "متوفر بموجب رخصة جنو العمومية الصغرى (LGPL، راجع www.gnu.org)"
+    IDS_SAVEPROMPTTEXT "هل تريد حفظ التغييرات على %s؟"
+    IDS_DEFAULTFILENAME "بلا اسم"
+    IDS_MINIATURETITLE "صورة مصغرة"
+    IDS_TOOLTIP1 "تحديد حر"
+    IDS_TOOLTIP2 "تحديد"
+    IDS_TOOLTIP3 "ممحاة"
+    IDS_TOOLTIP4 "تعبئة باللون"
+    IDS_TOOLTIP5 "تحديد لون"
+    IDS_TOOLTIP6 "تكبير/تصغير"
+    IDS_TOOLTIP7 "قلم رصاص"
+    IDS_TOOLTIP8 "فرشاة"
+    IDS_TOOLTIP9 "بخاخ"
+    IDS_TOOLTIP10 "نص"
+    IDS_TOOLTIP11 "خط"
+    IDS_TOOLTIP12 "منحنى بيزيه"
+    IDS_TOOLTIP13 "مستطيل"
+    IDS_TOOLTIP14 "مضلع"
+    IDS_TOOLTIP15 "قطع ناقص"
+    IDS_TOOLTIP16 "مستطيل مستدير الزوايا"
+    IDS_ALLFILES "كل الملفات"
+    IDS_ALLPICTUREFILES "كل ملفات الصور"
+    IDS_FILESIZE "%d بايت"
+    IDS_INTNUMBERS "أدخل أعدادًا صحيحة فقط!"
+    IDS_PERCENTAGE "يجب أن تكون النسبة المئوية بين 1 و500."
+    IDS_ANGLE "يجب أن تكون الزاوية بين -89 و89."
+    IDS_LOADERRORTEXT "تعذّر تحميل الملف %s."
+    IDS_ENLARGEPROMPTTEXT "الصورة الموجودة في الحافظة أكبر من الصورة النقطية.\nهل تريد تكبير الصورة النقطية؟"
+    IDS_BOLD "غامق"
+    IDS_ITALIC "مائل"
+    IDS_UNDERLINE "تسطير"
+    IDS_VERTICAL "عمودي"
+    IDS_PRINTRES "%d x %d نقطة لكل بوصة"
+    IDS_CANTPASTE "تعذّر اللصق من الحافظة. تنسيق البيانات إما غير صحيح أو غير مدعوم."
+    IDS_SAVEERROR "تعذّر حفظ الصورة النقطية في الملف:\n\n%s"
+    IDS_CANTSENDMAIL "تعذّر إرسال رسالة بريد."
+    IDS_LOSECOLOR "ستُفقد معلومات الألوان في هذه العملية. هل تريد بالتأكيد المتابعة؟"
+END

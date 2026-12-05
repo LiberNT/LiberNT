@@ -37,9 +37,14 @@ typedef struct _TARGET_SETTINGS
     WCHAR Password[PWLEN + 1];
     DWORD TimeZoneIndex;
     BOOL AutoDaylight;
-    BOOL Components;
+    DWORD Components; /* TARGET_COMPONENTS_* */
     BOOL Upgrade;
 } TARGET_SETTINGS, *PTARGET_SETTINGS;
+
+/* Components= of the settings the GUI setup passes (libernt.c ConfigureInstalledSystem) */
+#define TARGET_COMPONENTS_NONE       0
+#define TARGET_COMPONENTS_PAGE       1 /* the first logon shows the components page */
+#define TARGET_COMPONENTS_UNATTENDED 2 /* the first logon installs the components marked Unattended, silently */
 
 typedef struct _TARGET_REGISTRATION
 {
@@ -148,7 +153,7 @@ ReadTargetSettings(
         else if (!_wcsicmp(Line, L"AutoDaylight"))
             Settings->AutoDaylight = (wcstoul(Value, NULL, 10) != 0);
         else if (!_wcsicmp(Line, L"Components"))
-            Settings->Components = (wcstoul(Value, NULL, 10) != 0);
+            Settings->Components = wcstoul(Value, NULL, 10);
         else if (!_wcsicmp(Line, L"Upgrade"))
             Settings->Upgrade = (wcstoul(Value, NULL, 10) != 0);
     }
@@ -774,7 +779,10 @@ ScheduleFirstBootComponents(
     if (Error != ERROR_SUCCESS)
         return Error;
 
-    SetRegString(hKey, L"OOBE", REG_EXPAND_SZ, L"%SystemRoot%\\system32\\oobe\\oobe.exe /components");
+    SetRegString(hKey, L"OOBE", REG_EXPAND_SZ,
+                 Settings->Components == TARGET_COMPONENTS_UNATTENDED ?
+                     L"%SystemRoot%\\system32\\oobe\\oobe.exe /unattended" :
+                     L"%SystemRoot%\\system32\\oobe\\oobe.exe /components");
     RegCloseKey(hKey);
 
     return ERROR_SUCCESS;
@@ -1332,7 +1340,7 @@ ConfigureTargetSystem(
     }
 
     ReportTargetPhase(9);
-    if (Settings->Components && !Settings->Upgrade)
+    if (Settings->Components != TARGET_COMPONENTS_NONE && !Settings->Upgrade)
     {
         Error = ScheduleFirstBootComponents(Settings);
         if (Error != ERROR_SUCCESS)

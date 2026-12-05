@@ -160,13 +160,14 @@ struct dxgi_device
     struct wined3d_swapchain *implicit_swapchain;
     IWineDXGIAdapter *adapter;
     UINT max_frame_latency;
+    UINT creation_flags;
 #ifdef __REACTOS__
     INT gpu_thread_priority;
 #endif
 };
 
 HRESULT dxgi_device_init(struct dxgi_device *device, struct dxgi_device_layer *layer,
-        IDXGIFactory *factory, IDXGIAdapter *adapter,
+        IDXGIFactory *factory, IDXGIAdapter *adapter, UINT flags,
         const D3D_FEATURE_LEVEL *feature_levels, unsigned int level_count);
 
 /* IDXGIOutput */
@@ -227,6 +228,8 @@ struct d3d11_swapchain
     DXGI_RGBA background;
     BOOL null_driver;
     BOOL composition;
+    BOOL composition_bound;
+    BOOL presented;
     UINT source_width;
     UINT source_height;
     DXGI_MATRIX_3X2_F transform;
@@ -249,6 +252,7 @@ LONG dxgi_open_wddm_adapter(LUID luid);
 void dxgi_close_wddm_adapter(LONG kmt_adapter);
 HRESULT dxgi_query_wddm_video_memory_info(LONG kmt_adapter, UINT node_index, DXGI_MEMORY_SEGMENT_GROUP segment_group,
         DXGI_QUERY_VIDEO_MEMORY_INFO *info);
+BOOL dxgi_wddm_adapter_is_render_only_software(LUID luid);
 BOOL dxgi_wddm_adapter_has_d3d11_umd(LUID luid);
 HRESULT dxgi_get_wddm_umd_version(LUID luid, LARGE_INTEGER *version);
 BOOL dxgi_wddm_adapters_have_d3d11_umd(void);

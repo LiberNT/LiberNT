@@ -928,9 +928,116 @@ static void test_StretchBlt_TopDownOptions(BOOL SrcTopDown, BOOL DstTopDown)
     DeleteDC(hdcScreen);
 }
 
+static void test_StretchBlt_CoordinateSpace(void)
+{
+    static const struct
+    {
+        int xDest, yDest, cxDest, cyDest;
+        int xSrc, ySrc, cxSrc, cySrc;
+        BOOL ret;
+        BOOL todo;
+    } tests[] =
+    {
+        { -2132278524, 0, -1295743626, 10, 0, 0, 10, 10, FALSE, TRUE },
+        { INT_MAX, 0, 10, 10, 0, 0, 10, 10, TRUE },
+        { INT_MAX, INT_MAX, INT_MAX, INT_MAX, 0, 0, 10, 10, TRUE },
+        { INT_MIN, INT_MIN, -10, -10, 0, 0, 10, 10, TRUE },
+        { INT_MIN, INT_MIN, INT_MIN, INT_MIN, 0, 0, 10, 10, TRUE },
+        { 0, 0, INT_MAX, INT_MAX, 0, 0, 10, 10, FALSE },
+        { 0, 0, INT_MIN, INT_MIN, 0, 0, 10, 10, FALSE },
+        { -10, -10, INT_MAX, INT_MAX, 0, 0, 4, 4, FALSE },
+        { 0, 0, 4, 4, INT_MAX, 0, 10, 10, TRUE },
+        { 0, 0, 4, 4, INT_MAX, INT_MAX, INT_MAX, INT_MAX, TRUE },
+        { 0, 0, 4, 4, INT_MIN, INT_MIN, INT_MIN, INT_MIN, TRUE },
+        { 0, 0, 4, 4, -2132278524, 0, -1295743626, 10, TRUE },
+        { 0, 0, 4, 4, 0, 0, INT_MAX, INT_MAX, FALSE },
+        { 0, 0, 4, 4, 0, 0, INT_MIN, INT_MIN, TRUE, TRUE },
+        { 0, 0, 128000000, 4, 0, 0, 4, 4, FALSE },
+        { 0, 0, -128000000, 4, 0, 0, 4, 4, FALSE },
+        { 0, 0, 4, 128000000, 0, 0, 4, 4, FALSE },
+        { 0, 0, 4, 4, 0, 0, 128000000, 4, FALSE },
+        { 0, 0, 4, 4, 0, 0, 4, -128000000, FALSE },
+        { 134217728, 0, 4, 4, 0, 0, 4, 4, TRUE },
+        { -134217729, 0, 4, 4, 0, 0, 4, 4, TRUE },
+        { 0, 0, 4, 4, 134217728, 0, 4, 4, TRUE },
+        { 0, 0, 4, 4, 0, -134217729, 4, 4, TRUE },
+    };
+    static const struct
+    {
+        int cxDest, cyDest, cxSrc, cySrc;
+    } limits[] =
+    {
+        { 127999999, 4, 4, 4 },
+        { -127999999, 4, 4, 4 },
+        { 4, 127999999, 4, 4 },
+        { 4, 4, 127999999, 4 },
+        { 4, 4, 4, -127999999 },
+    };
+    BITMAPINFO bmi = { { sizeof(BITMAPINFOHEADER), 16, -16, 1, 32, BI_RGB } };
+    HDC hdcDst = CreateCompatibleDC(NULL), hdcSrc = CreateCompatibleDC(NULL);
+    HBITMAP hbmDst, hbmSrc, hbmOldDst, hbmOldSrc;
+    ULONG *dst, *src;
+    UINT i, j, changed;
+    DWORD error;
+    BOOL ret;
+
+    hbmDst = CreateDIBSection(hdcDst, &bmi, DIB_RGB_COLORS, (void **)&dst, NULL, 0);
+    hbmSrc = CreateDIBSection(hdcSrc, &bmi, DIB_RGB_COLORS, (void **)&src, NULL, 0);
+    ok(hbmDst != NULL && hbmSrc != NULL, "CreateDIBSection failed\n");
+    if (hbmDst == NULL || hbmSrc == NULL)
+    {
+        if (hbmDst) DeleteObject(hbmDst);
+        if (hbmSrc) DeleteObject(hbmSrc);
+        DeleteDC(hdcDst);
+        DeleteDC(hdcSrc);
+        return;
+    }
+    hbmOldDst = SelectObject(hdcDst, hbmDst);
+    hbmOldSrc = SelectObject(hdcSrc, hbmSrc);
+
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        for (j = 0; j < 256; j++)
+        {
+            dst[j] = 0x00111111;
+            src[j] = 0x00abcdef;
+        }
+
+        SetLastError(0xdeadbeef);
+        ret = StretchBlt(hdcDst, tests[i].xDest, tests[i].yDest, tests[i].cxDest, tests[i].cyDest,
+                         hdcSrc, tests[i].xSrc, tests[i].ySrc, tests[i].cxSrc, tests[i].cySrc, SRCCOPY);
+        error = GetLastError();
+        for (j = 0, changed = 0; j < 256; j++)
+        {
+            if (dst[j] != 0x00111111)
+                changed++;
+        }
+
+        todo_ros_if(tests[i].todo)
+        ok(ret == tests[i].ret, "%u: StretchBlt returned %d\n", i, ret);
+        ok(error == 0xdeadbeef, "%u: last error is %lu\n", i, error);
+        ok(changed == 0, "%u: %u pixels were drawn\n", i, changed);
+    }
+
+    for (i = 0; i < ARRAYSIZE(limits); i++)
+    {
+        ret = StretchBlt(hdcDst, 0, 0, limits[i].cxDest, limits[i].cyDest,
+                         hdcSrc, 0, 0, limits[i].cxSrc, limits[i].cySrc, SRCCOPY);
+        ok(ret == TRUE, "limit %u: StretchBlt returned %d\n", i, ret);
+    }
+
+    SelectObject(hdcDst, hbmOldDst);
+    SelectObject(hdcSrc, hbmOldSrc);
+    DeleteObject(hbmDst);
+    DeleteObject(hbmSrc);
+    DeleteDC(hdcDst);
+    DeleteDC(hdcSrc);
+}
+
 START_TEST(StretchBlt)
 {
     test_StretchBlt_halftone();
+    test_StretchBlt_CoordinateSpace();
 
     trace("\n\n## Start of generalized StretchBlt tests.\n\n");
     test_StretchBlt();

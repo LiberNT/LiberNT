@@ -196,8 +196,8 @@ set(_wow64_i386_cmake_args
     -DPCH:BOOL=${PCH}
     -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
     -DREACTOS_TARGET_NT:STRING=${REACTOS_TARGET_NT}
-    -DROSCONFIG_PROFILE:STRING=generic
-    -DROSCONFIG_SKIP_OVERRIDES:BOOL=ON
+    -DLNTCONFIG_PROFILE:STRING=generic
+    -DLNTCONFIG_SKIP_OVERRIDES:BOOL=ON
     -DSEPARATE_DBG:BOOL=${SEPARATE_DBG}
     -DUSE_DUMMY_PSEH:BOOL=${USE_DUMMY_PSEH}
     -DWITH_DEBUG_SYMBOLS:BOOL=${WITH_DEBUG_SYMBOLS}
@@ -328,10 +328,6 @@ add_cd_file(TARGET wow64_i386 FILE ${_wow64_fusion_file} DESTINATION reactos/Mic
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_fusion_1_1_file} DESTINATION reactos/Microsoft.NET/Framework/v1.1.4322 FOR all)
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_fusion_file} DESTINATION reactos/Microsoft.NET/Framework/v4.0.30319 FOR all)
 add_cd_file(TARGET wow64_i386 FILE ${_wow64_fusion_2_0_file} DESTINATION reactos/Microsoft.NET/Framework/v2.0.50727 FOR all)
-_wow64_get_target_file(iexplore _wow64_iexplore_file)
-add_cd_file(TARGET wow64_i386 FILE ${_wow64_iexplore_file} DESTINATION "Program Files (x86)/Internet Explorer" FOR all)
-_wow64_get_target_file(npmshtml _wow64_npmshtml_file)
-add_cd_file(TARGET wow64_i386 FILE ${_wow64_npmshtml_file} DESTINATION reactos/SysWOW64/gecko/plugin FOR all)
 add_cd_file(FILE
     ${REACTOS_SOURCE_DIR}/dll/win32/comctl32/x86_microsoft.windows.common-controls_6595b64144ccf1df_5.82.2600.2982_none_deadbeef.manifest
     ${REACTOS_SOURCE_DIR}/dll/win32/comctl32/x86_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef.manifest

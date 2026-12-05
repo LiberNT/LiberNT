@@ -39,6 +39,7 @@ typedef BOOLEAN *PBOOLEAN;
 
 #define TRUE 1
 #define FALSE 0
+#define MAXULONG UINT32_MAX
 #define STATUS_SUCCESS                   0
 #define STATUS_PENDING                   ((NTSTATUS)0x00000103)
 #define STATUS_END_OF_FILE               ((NTSTATUS)0xC0000011)
@@ -154,6 +155,11 @@ static inline void CcHostResourceReuse(CC_RESOURCE *Resource)
     if (Resource->Waiters != 0 || pthread_rwlock_trywrlock(Resource->Native) != 0)
         abort();
     if (pthread_rwlock_unlock(Resource->Native) != 0)
+        abort();
+
+    /* A reclaimed view can cover another file offset, so its lock gets a new identity. */
+    if (pthread_rwlock_destroy(Resource->Native) != 0 ||
+        pthread_rwlock_init(Resource->Native, NULL) != 0)
         abort();
 }
 

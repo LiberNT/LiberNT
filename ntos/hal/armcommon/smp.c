@@ -17,8 +17,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#define ARM64_DCACHE_LINE_SIZE 64
-
 ULONG HalpStartedProcessorCount = 1;
 ULONG64 HalpArm64SpinTableRelease[MAXIMUM_PROCESSORS];
 
@@ -27,11 +25,11 @@ HalpArm64SmpCleanDcacheRange(
     _In_ PVOID Base,
     _In_ SIZE_T Length)
 {
-    ULONG_PTR Start = (ULONG_PTR)Base & ~(ARM64_DCACHE_LINE_SIZE - 1);
-    ULONG_PTR End = ((ULONG_PTR)Base + Length + ARM64_DCACHE_LINE_SIZE - 1) &
-                    ~(ARM64_DCACHE_LINE_SIZE - 1);
+    ULONG_PTR Line = (ULONG_PTR)4 << ((ARM64_READ_SYSREG(CTR_EL0) >> 16) & 0xF);
+    ULONG_PTR Start = (ULONG_PTR)Base & ~(Line - 1);
+    ULONG_PTR End = ((ULONG_PTR)Base + Length + Line - 1) & ~(Line - 1);
 
-    for (ULONG_PTR Addr = Start; Addr < End; Addr += ARM64_DCACHE_LINE_SIZE)
+    for (ULONG_PTR Addr = Start; Addr < End; Addr += Line)
         ARM64_DC(CVAC, Addr);
 
     ARM64_DSB(SY);

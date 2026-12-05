@@ -191,6 +191,24 @@ TDI_STATUS InfoTdiQueryGetAddrTable(TDIEntityID ID,
     return Status;
 }
 
+TDI_STATUS InfoTdiQueryGetTcpStatistics(PNDIS_BUFFER Buffer,
+                                        PUINT BufferSize)
+{
+    MIB_TCPSTATS Statistics;
+
+    TCPGetStatistics(&Statistics);
+    return InfoCopyOut((PCHAR)&Statistics, sizeof(Statistics), Buffer, BufferSize);
+}
+
+TDI_STATUS InfoTdiQueryGetUdpStatistics(PNDIS_BUFFER Buffer,
+                                        PUINT BufferSize)
+{
+    MIB_UDPSTATS Statistics;
+
+    UDPGetStatistics(&Statistics);
+    return InfoCopyOut((PCHAR)&Statistics, sizeof(Statistics), Buffer, BufferSize);
+}
+
 TDI_STATUS InfoTdiQueryGetIPSnmpInfo( TDIEntityID ID,
                                       PIP_INTERFACE IF,
 				      PNDIS_BUFFER Buffer,
@@ -204,6 +222,7 @@ TDI_STATUS InfoTdiQueryGetIPSnmpInfo( TDIEntityID ID,
 
     RtlZeroMemory(&SnmpInfo, sizeof(SnmpInfo));
 
+    /* TODO: count received, delivered, sent and discarded datagrams */
     SnmpInfo.ipsi_forwarding = IP_NOT_FORWARDING;
     SnmpInfo.ipsi_defaultttl = IP_DEFAULT_TTL;
 
@@ -224,9 +243,11 @@ TDI_STATUS InfoTdiQueryGetConnectionTcpTable(PADDRESS_FILE AddrFile,
 				    PUINT BufferSize,
                     TDI_TCPUDP_CLASS_INFO Class)
 {
-    SIZE_T Size;
-    MIB_TCPROW_OWNER_MODULE TcpRow;
+    SIZE_T Size, Count = 0, Emitted = 0, i, ConnectionCount = 0;
+    PCONNECTION_ENDPOINT Connection, *Connections = NULL;
+    PMIB_TCPROW_OWNER_MODULE Rows;
     TDI_STATUS Status = TDI_INVALID_REQUEST;
+    BOOLEAN HasListener = FALSE;
 
     TI_DbgPrint(DEBUG_INFO, ("Called.\n"));
 
@@ -243,61 +264,150 @@ TDI_STATUS InfoTdiQueryGetConnectionTcpTable(PADDRESS_FILE AddrFile,
         Size = sizeof(MIB_TCPROW);
     }
 
-    TcpRow.dwOwningPid = HandleToUlong(AddrFile->ProcessId);
-    TcpRow.liCreateTimestamp = AddrFile->CreationTime;
+    if (!AddrFileReferenceByPointer(AddrFile))
+        return TDI_INVALID_REQUEST;
 
-    if (AddrFile->Listener != NULL)
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(&AddrFile->Resource, TRUE);
+    HasListener = (AddrFile->Listener != NULL);
+    for (Connection = AddrFile->Connection; Connection; Connection = Connection->Next)
+        ConnectionCount++;
+
+    if (ConnectionCount)
     {
-        PADDRESS_FILE EndPoint;
+        /* SocketContext can change once the lock is dropped, so each row checks it again. */
+        if (ConnectionCount <= MAXULONG / Size - HasListener)
+            Connections = ExAllocatePoolWithTag(NonPagedPool, ConnectionCount * sizeof(*Connections),
+                                                QUERY_CONTEXT_TAG);
+        if (Connections)
+        {
+            for (Connection = AddrFile->Connection, i = 0; Connection; Connection = Connection->Next)
+            {
+                if (Connection->SocketContext)
+                {
+                    ASSERT(i < ConnectionCount);
+                    ReferenceObject(Connection);
+                    Connections[i++] = Connection;
+                }
+            }
+            ConnectionCount = i;
+        }
+    }
 
-        EndPoint = AddrFile->Listener->AddressFile;
+    ExReleaseResourceLite(&AddrFile->Resource);
+    KeLeaveCriticalRegion();
 
+    if (ConnectionCount && !Connections)
+    {
+        DereferenceObject(AddrFile);
+        return TDI_NO_RESOURCES;
+    }
+
+    Count = ConnectionCount + HasListener;
+    if (Count == 0)
+    {
+        if (Connections)
+            ExFreePoolWithTag(Connections, QUERY_CONTEXT_TAG);
+        DereferenceObject(AddrFile);
+        return TDI_INVALID_REQUEST;
+    }
+
+    Rows = ExAllocatePoolWithTag(NonPagedPool, Count * Size, QUERY_CONTEXT_TAG);
+    if (!Rows)
+    {
+        if (Connections)
+        {
+            for (i = 0; i < ConnectionCount; i++)
+                DereferenceObject(Connections[i]);
+            ExFreePoolWithTag(Connections, QUERY_CONTEXT_TAG);
+        }
+        DereferenceObject(AddrFile);
+        return TDI_NO_RESOURCES;
+    }
+
+    if (HasListener)
+    {
+        MIB_TCPROW_OWNER_MODULE TcpRow;
+
+        TcpRow.dwOwningPid = HandleToUlong(AddrFile->ProcessId);
+        TcpRow.liCreateTimestamp = AddrFile->CreationTime;
         TcpRow.dwState = MIB_TCP_STATE_LISTEN;
         TcpRow.dwLocalAddr = AddrFile->Address.Address.IPv4Address;
         TcpRow.dwLocalPort = AddrFile->Port;
-        TcpRow.dwRemoteAddr = EndPoint->Address.Address.IPv4Address;
-        TcpRow.dwRemotePort = EndPoint->Port;
-
-        Status = TDI_SUCCESS;
+        TcpRow.dwRemoteAddr = 0;
+        TcpRow.dwRemotePort = 0;
+        if (Class == TcpUdpClassOwner)
+        {
+            RtlZeroMemory(&TcpRow.OwningModuleInfo[0], sizeof(TcpRow.OwningModuleInfo));
+            TcpRow.OwningModuleInfo[0] = (ULONG_PTR)AddrFile->SubProcessTag;
+        }
+        RtlCopyMemory((PCHAR)Rows + Emitted * Size, &TcpRow, Size);
+        Emitted++;
     }
-    else if (AddrFile->Connection != NULL &&
-             AddrFile->Connection->SocketContext != NULL)
+
+    for (i = 0; i < ConnectionCount; i++)
     {
         TA_IP_ADDRESS EndPoint;
+        MIB_TCPROW_OWNER_MODULE TcpRow;
+        NTSTATUS RowStatus;
 
-        Status = TCPGetSockAddress(AddrFile->Connection, (PTRANSPORT_ADDRESS)&EndPoint, sizeof(EndPoint), FALSE);
-        if (NT_SUCCESS(Status))
+        Connection = Connections[i];
+        if (!Connection->SocketContext)
+        {
+            DereferenceObject(Connection);
+            continue;
+        }
+
+        TcpRow.dwOwningPid = HandleToUlong(AddrFile->ProcessId);
+        TcpRow.liCreateTimestamp = AddrFile->CreationTime;
+
+        RowStatus = TCPGetSockAddress(Connection, (PTRANSPORT_ADDRESS)&EndPoint, sizeof(EndPoint), FALSE);
+        if (NT_SUCCESS(RowStatus))
         {
             ASSERT(EndPoint.TAAddressCount >= 1);
             ASSERT(EndPoint.Address[0].AddressLength == TDI_ADDRESS_LENGTH_IP);
             TcpRow.dwLocalAddr = EndPoint.Address[0].Address[0].in_addr;
             TcpRow.dwLocalPort = EndPoint.Address[0].Address[0].sin_port;
 
-            Status = TCPGetSockAddress(AddrFile->Connection, (PTRANSPORT_ADDRESS)&EndPoint, sizeof(EndPoint), TRUE);
-            if (NT_SUCCESS(Status))
+            RowStatus = TCPGetSockAddress(Connection, (PTRANSPORT_ADDRESS)&EndPoint, sizeof(EndPoint), TRUE);
+            if (NT_SUCCESS(RowStatus))
             {
                 ASSERT(EndPoint.TAAddressCount >= 1);
                 ASSERT(EndPoint.Address[0].AddressLength == TDI_ADDRESS_LENGTH_IP);
                 TcpRow.dwRemoteAddr = EndPoint.Address[0].Address[0].in_addr;
                 TcpRow.dwRemotePort = EndPoint.Address[0].Address[0].sin_port;
 
-                Status = TCPGetSocketStatus(AddrFile->Connection, &TcpRow.dwState);
-                ASSERT(NT_SUCCESS(Status));
+                RowStatus = TCPGetSocketStatus(Connection, &TcpRow.dwState);
             }
         }
+
+        DereferenceObject(Connection);
+
+        if (NT_SUCCESS(RowStatus))
+        {
+            if (Class == TcpUdpClassOwner)
+            {
+                RtlZeroMemory(&TcpRow.OwningModuleInfo[0], sizeof(TcpRow.OwningModuleInfo));
+                TcpRow.OwningModuleInfo[0] = (ULONG_PTR)AddrFile->SubProcessTag;
+            }
+            RtlCopyMemory((PCHAR)Rows + Emitted * Size, &TcpRow, Size);
+            Emitted++;
+        }
     }
 
-    if (NT_SUCCESS(Status))
-    {
-        if (Class == TcpUdpClassOwner)
-        {
-            RtlZeroMemory(&TcpRow.OwningModuleInfo[0], sizeof(TcpRow.OwningModuleInfo));
-            TcpRow.OwningModuleInfo[0] = (ULONG_PTR)AddrFile->SubProcessTag;
-        }
+    if (Connections)
+        ExFreePoolWithTag(Connections, QUERY_CONTEXT_TAG);
 
-        Status = InfoCopyOut( (PCHAR)&TcpRow, Size,
+    if (Emitted != 0)
+    {
+        Status = InfoCopyOut( (PCHAR)Rows, Emitted * Size,
                               Buffer, BufferSize );
     }
+
+    ExFreePoolWithTag(Rows, QUERY_CONTEXT_TAG);
+
+    DereferenceObject(AddrFile);
 
     TI_DbgPrint(DEBUG_INFO, ("Returning %08x\n", Status));
 
@@ -369,6 +479,9 @@ TDI_STATUS InfoTdiQueryGetConnectionUdpTable(PADDRESS_FILE AddrFile,
         Size = sizeof(MIB_UDPROW);
     }
 
+    if (!AddrFileReferenceByPointer(AddrFile))
+        return TDI_INVALID_REQUEST;
+
     UdpRow.dwLocalAddr = AddrFile->Address.Address.IPv4Address;
     UdpRow.dwLocalPort = AddrFile->Port;
     UdpRow.dwOwningPid = HandleToUlong(AddrFile->ProcessId);
@@ -382,6 +495,8 @@ TDI_STATUS InfoTdiQueryGetConnectionUdpTable(PADDRESS_FILE AddrFile,
 
     Status = InfoCopyOut( (PCHAR)&UdpRow,
 			  Size, Buffer, BufferSize );
+
+    DereferenceObject(AddrFile);
 
     TI_DbgPrint(DEBUG_INFO, ("Returning %08x\n", Status));
 
@@ -414,10 +529,7 @@ TDI_STATUS InfoTdiSetRoute(PIP_INTERFACE IF, PVOID Buffer, UINT BufferSize)
         return TDI_SUCCESS;
      } else if( Route->Type == IP_ROUTE_TYPE_DEL ) {
 	TI_DbgPrint(DEBUG_INFO,("Removing route (%s)\n", A2S(&Address)));
-	if (NT_SUCCESS(RouterRemoveRoute( &Address, &Router )))
-            return TDI_SUCCESS;
-        else
-            return TDI_INVALID_PARAMETER;
+	return RouterRemoveRoute(IF, &Address, &Netmask, &Router);
      }
 
      return TDI_INVALID_REQUEST;

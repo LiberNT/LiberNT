@@ -15,7 +15,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Zamanı ayarla", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Bildirimleri özelleştir...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "&Pencereleri basamakla", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "P&encereleri yan yana göster", ID_SHELL_CMD_TILE_WND_H

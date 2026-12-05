@@ -2383,8 +2383,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
             (SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER))
       {
          VisBefore = CompositionSurfaceBefore ? VIS_ComputeRedirectedRegion(Window, FALSE) :
-                     VIS_ComputeVisibleRegion(Window, FALSE, FALSE,
-                                              (Window->style & WS_CLIPSIBLINGS) ? TRUE : FALSE);
+                     IntCompositionComputeVisibleRegion(Window, FALSE, FALSE,
+                                                        (Window->style & WS_CLIPSIBLINGS) ? TRUE : FALSE);
 
          if ( VisBefore != NULL &&
               REGION_Complexity(VisBefore) == NULLREGION )
@@ -2401,7 +2401,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          if ((WinPos.flags & (SWP_NOSIZE | SWP_FRAMECHANGED)) != SWP_NOSIZE)
          {
              VisBeforeJustClient = CompositionSurfaceBefore ? VIS_ComputeRedirectedRegion(Window, TRUE) :
-                 VIS_ComputeVisibleRegion(Window, TRUE, FALSE,
+                 IntCompositionComputeVisibleRegion(Window, TRUE, FALSE,
                  (Window->style & WS_CLIPSIBLINGS) ? TRUE : FALSE);
 
              if ( VisBeforeJustClient != NULL &&
@@ -2605,8 +2605,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    {
       /* Determine the new visible region */
       VisAfter = bComposited ? VIS_ComputeRedirectedRegion(Window, FALSE) :
-                 VIS_ComputeVisibleRegion(Window, FALSE, FALSE,
-                                          (Window->style & WS_CLIPSIBLINGS) ? TRUE : FALSE);
+                 IntCompositionComputeVisibleRegion(Window, FALSE, FALSE,
+                                                    (Window->style & WS_CLIPSIBLINGS) ? TRUE : FALSE);
 
       if ( VisAfter != NULL &&
            REGION_Complexity(VisAfter) == NULLREGION )
@@ -3339,7 +3339,6 @@ co_WinPosSendSizeMove(PWND Wnd, BOOL ForceRestored)
     else if (Wnd->style & WS_MINIMIZE)
     {
         wParam = SIZE_MINIMIZED;
-        lParam = 0;
     }
 
     co_IntSendSystemMessageNoWait(UserHMGetHandle(Wnd), WM_SIZE, wParam, lParam);
@@ -3549,14 +3548,68 @@ void IntForceMinimizeWindow(PWND pWnd)
         co_WinPosActivateOtherWindow(pWnd);
 }
 
+BOOL FASTCALL
+co_WinPosUpdateMaximized(PWND Wnd)
+{
+   POINT Size, Pos;
+
+   ASSERT_REFS_CO(Wnd);
+   if ((Wnd->style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD)) != WS_MAXIMIZE)
+      return FALSE;
+   co_WinPosGetMinMaxInfo(Wnd, &Size, &Pos, NULL, NULL);
+   return co_WinPosSetWindowPos(Wnd, NULL, Pos.x, Pos.y, Size.x, Size.y, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+VOID FASTCALL
+IntUpdateMaximizedWindows(PWND DesktopWindow)
+{
+   HWND *List;
+   PWND Child;
+   ULONG i;
+
+   List = IntWinListChildren(DesktopWindow);
+   if (!List)
+      return;
+   for (i = 0; List[i]; i++)
+   {
+      Child = UserGetWindowObject(List[i]);
+      if (Child && (Child->style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD)) == WS_MAXIMIZE)
+         co_IntSendMessageNoWait(List[i], WM_ASYNC_UPDATEMAXIMIZED, 0, 0);
+   }
+   ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+}
+
 /*
    ShowWindow does not set SWP_FRAMECHANGED!!! Fix wine msg test_SetParent:WmSetParentSeq_2:23 wParam bits!
  */
+static PWND
+IntMinimizeNextActive(PWND Wnd, PWND Active)
+{
+   PWND Desktop = UserGetDesktopWindow();
+   PWND Child;
+
+   ASSERT(Wnd != NULL);
+   if (Desktop == NULL)
+      return NULL;
+   for (Child = Desktop->spwndChild; Child != NULL; Child = Child->spwndNext)
+   {
+      if (Child == Active)
+         continue;
+      if (Child == Wnd)
+         return Wnd;
+      if (!(Child->ExStyle & WS_EX_TOOLWINDOW) && can_activate_window(Child))
+         return Child;
+   }
+   return NULL;
+}
+
 BOOLEAN FASTCALL
 co_WinPosShowWindow(PWND Wnd, INT Cmd)
 {
    BOOLEAN WasVisible;
    UINT Swp = 0, EventMsg = 0;
+   PWND MinimizeNext = NULL;
+   USER_REFERENCE_ENTRY NextRef;
    RECTL NewPos = {0, 0, 0, 0};
    BOOLEAN ShowFlag;
    LONG style;
@@ -3639,7 +3692,11 @@ co_WinPosShowWindow(PWND Wnd, INT Cmd)
             if (Cmd != SW_SHOWMINIMIZED)
             {
                Swp |= SWP_NOACTIVATE;
-               if ((style & (WS_CHILD | WS_POPUP)) != WS_CHILD) Swp |= SWP_NOZORDER;
+               if ((style & (WS_CHILD | WS_POPUP)) != WS_CHILD &&
+                   ((style & WS_MINIMIZE) || (Wnd->ExStyle & WS_EX_TOPMOST)))
+               {
+                  Swp |= SWP_NOZORDER;
+               }
             }
             if (!(style & WS_MINIMIZE))
             {
@@ -3781,6 +3838,15 @@ co_WinPosShowWindow(PWND Wnd, INT Cmd)
       Swp |= SWP_NOACTIVATE;
    }
 
+   if ((Cmd == SW_MINIMIZE || Cmd == SW_FORCEMINIMIZE) && (Swp & SWP_STATECHANGED) &&
+       UserIsDesktopWindow(Wnd->spwndParent) && pti->MessageQueue == gpqForeground &&
+       Wnd != pti->MessageQueue->spwndActive)
+   {
+      MinimizeNext = IntMinimizeNextActive(Wnd, pti->MessageQueue->spwndActive);
+      if (MinimizeNext != NULL)
+         UserRefObjectCo(MinimizeNext, &NextRef);
+   }
+
    if (IsChildVisible(Wnd) || Swp & SWP_STATECHANGED)
    {
        TRACE("Child is Vis %s or State changed %s. ShowFlag %s Swp %04x\n",
@@ -3788,7 +3854,7 @@ co_WinPosShowWindow(PWND Wnd, INT Cmd)
              (ShowFlag ? "TRUE" : "FALSE"),LOWORD(Swp));
    co_WinPosSetWindowPos( Wnd,
                           ((Swp & SWP_STATECHANGED) && Cmd != SW_SHOWMINIMIZED &&
-                           (Wnd->style & (WS_CHILD | WS_MINIMIZE)) == (WS_CHILD | WS_MINIMIZE)) ? HWND_BOTTOM :
+                           (Wnd->style & WS_MINIMIZE) && !(Wnd->ExStyle & WS_EX_TOPMOST)) ? HWND_BOTTOM :
                           0 != (Wnd->ExStyle & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_TOP,
                           NewPos.left,
                           NewPos.top,
@@ -3813,7 +3879,14 @@ co_WinPosShowWindow(PWND Wnd, INT Cmd)
     * window isn't compositable, or it is already redirected). */
    IntCompositionOnWindowCreate(Wnd);
 
-   if ((Cmd == SW_HIDE) || (Cmd == SW_MINIMIZE))
+   if (MinimizeNext != NULL)
+   {
+      if (MinimizeNext != Wnd && can_activate_window(MinimizeNext) && !(MinimizeNext->state2 & WNDS2_INDESTROY))
+         co_WinPosSetOtherForegroundWindow(MinimizeNext);
+      UserDerefObjectCo(MinimizeNext);
+   }
+
+   if ((Cmd == SW_HIDE) || (Cmd == SW_MINIMIZE) || (Cmd == SW_FORCEMINIMIZE))
    {
       if ( Wnd == pti->MessageQueue->spwndActive && pti->MessageQueue == IntGetFocusMessageQueue()  )
       {

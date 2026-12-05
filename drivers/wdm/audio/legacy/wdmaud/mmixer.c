@@ -45,6 +45,130 @@ MIXER_CONTEXT MixerContext =
 
 GUID CategoryGuid = {STATIC_KSCATEGORY_AUDIO};
 
+/* The library's handle to a filter names it: a handle kept open would keep the filter's device from being removed */
+typedef struct _WDMAUD_FILTER
+{
+    LIST_ENTRY Entry;
+    LONG References;
+    UNICODE_STRING Name;
+} WDMAUD_FILTER, *PWDMAUD_FILTER;
+
+static LIST_ENTRY FilterList = { &FilterList, &FilterList };
+static KSPIN_LOCK FilterLock;
+
+static
+VOID
+ReleaseFilter(
+    IN PWDMAUD_FILTER Filter)
+{
+    LONG References = InterlockedDecrement(&Filter->References);
+
+    ASSERT(References >= 0);
+    if (References == 0)
+        FreeItem(Filter);
+}
+
+/* A handle the library got from Enum is one of the filters; any other is a pin handle */
+static
+PWDMAUD_FILTER
+ReferenceFilter(
+    IN HANDLE hDevice)
+{
+    PWDMAUD_FILTER Filter = NULL;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&FilterLock, &OldIrql);
+    for (Entry = FilterList.Flink; Entry != &FilterList; Entry = Entry->Flink)
+    {
+        if ((HANDLE)CONTAINING_RECORD(Entry, WDMAUD_FILTER, Entry) == hDevice)
+        {
+            Filter = CONTAINING_RECORD(Entry, WDMAUD_FILTER, Entry);
+            ASSERT(Filter->References > 0);
+            InterlockedIncrement(&Filter->References);
+            break;
+        }
+    }
+    KeReleaseSpinLock(&FilterLock, OldIrql);
+
+    return Filter;
+}
+
+static
+NTSTATUS
+OpenFilter(
+    IN PWDMAUD_FILTER Filter,
+    OUT PHANDLE Handle,
+    OUT PFILE_OBJECT *FileObject)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&ObjectAttributes, &Filter->Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(Handle, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &ObjectAttributes, &IoStatusBlock, NULL, 0, 0,
+                          FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ObReferenceObjectByHandle(*Handle, GENERIC_READ | GENERIC_WRITE, *IoFileObjectType, KernelMode, (PVOID*)FileObject, NULL);
+    if (!NT_SUCCESS(Status))
+        ZwClose(*Handle);
+    return Status;
+}
+
+static
+VOID
+CloseFilter(
+    IN HANDLE Handle,
+    IN PFILE_OBJECT FileObject)
+{
+    ObDereferenceObject(FileObject);
+    ZwClose(Handle);
+}
+
+static
+NTSTATUS
+CreateFilter(
+    IN LPWSTR DeviceName,
+    OUT PWDMAUD_FILTER *Result)
+{
+    PWDMAUD_FILTER Filter;
+    PFILE_OBJECT FileObject;
+    HANDLE Handle;
+    SIZE_T Length;
+    NTSTATUS Status;
+
+    Length = wcslen(DeviceName) * sizeof(WCHAR);
+    if (Length > MAXUSHORT - sizeof(WCHAR))
+        return STATUS_NAME_TOO_LONG;
+
+    Filter = AllocateItem(NonPagedPool, sizeof(WDMAUD_FILTER) + Length + sizeof(WCHAR));
+    if (!Filter)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Filter->References = 1;
+    Filter->Name.Buffer = (PWCHAR)(Filter + 1);
+    Filter->Name.Length = (USHORT)Length;
+    Filter->Name.MaximumLength = (USHORT)(Length + sizeof(WCHAR));
+    RtlCopyMemory(Filter->Name.Buffer, DeviceName, Length + sizeof(WCHAR));
+
+    /* A filter that does not open now is left out, as before */
+    Status = OpenFilter(Filter, &Handle, &FileObject);
+    if (!NT_SUCCESS(Status))
+    {
+        FreeItem(Filter);
+        return Status;
+    }
+    CloseFilter(Handle, FileObject);
+
+    ExInterlockedInsertTailList(&FilterList, &Filter->Entry, &FilterLock);
+    *Result = Filter;
+    return STATUS_SUCCESS;
+}
+
 MIXER_STATUS
 QueryKeyValue(
     IN HANDLE hKey,
@@ -159,6 +283,29 @@ PVOID Alloc(ULONG NumBytes)
 MIXER_STATUS
 Close(HANDLE hDevice)
 {
+    PWDMAUD_FILTER Filter = NULL;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&FilterLock, &OldIrql);
+    for (Entry = FilterList.Flink; Entry != &FilterList; Entry = Entry->Flink)
+    {
+        if ((HANDLE)CONTAINING_RECORD(Entry, WDMAUD_FILTER, Entry) == hDevice)
+        {
+            Filter = CONTAINING_RECORD(Entry, WDMAUD_FILTER, Entry);
+            RemoveEntryList(&Filter->Entry);
+            break;
+        }
+    }
+    KeReleaseSpinLock(&FilterLock, OldIrql);
+
+    if (Filter)
+    {
+        /* A request still running on the filter keeps it until it is done */
+        ReleaseFilter(Filter);
+        return MM_STATUS_SUCCESS;
+    }
+
     if (ZwClose(hDevice) == STATUS_SUCCESS)
         return MM_STATUS_SUCCESS;
     else
@@ -200,20 +347,39 @@ Control(
 {
     NTSTATUS Status;
     PFILE_OBJECT FileObject;
+    PWDMAUD_FILTER Filter;
+    HANDLE Handle = NULL;
 
-    /* get file object */
-    Status = ObReferenceObjectByHandle(hMixer, GENERIC_READ | GENERIC_WRITE, *IoFileObjectType, KernelMode, (PVOID*)&FileObject, NULL);
-    if (!NT_SUCCESS(Status))
+    Filter = ReferenceFilter(hMixer);
+    if (Filter)
     {
-        DPRINT("failed to reference %p with %lx\n", hMixer, Status);
-        return MM_STATUS_UNSUCCESSFUL;
+        Status = OpenFilter(Filter, &Handle, &FileObject);
+        ReleaseFilter(Filter);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT("failed to open filter %p with %lx\n", hMixer, Status);
+            return MM_STATUS_UNSUCCESSFUL;
+        }
+    }
+    else
+    {
+        /* get file object */
+        Status = ObReferenceObjectByHandle(hMixer, GENERIC_READ | GENERIC_WRITE, *IoFileObjectType, KernelMode, (PVOID*)&FileObject, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT("failed to reference %p with %lx\n", hMixer, Status);
+            return MM_STATUS_UNSUCCESSFUL;
+        }
     }
 
     /* perform request */
     Status = KsSynchronousIoControlDevice(FileObject, KernelMode, dwIoControlCode, lpInBuffer, nInBufferSize, lpOutBuffer, nOutBufferSize, lpBytesReturned);
 
     /* release object reference */
-    ObDereferenceObject(FileObject);
+    if (Handle)
+        CloseFilter(Handle, FileObject);
+    else
+        ObDereferenceObject(FileObject);
 
     if (Status == STATUS_MORE_ENTRIES || Status == STATUS_BUFFER_OVERFLOW || Status == STATUS_BUFFER_TOO_SMALL)
     {
@@ -244,6 +410,7 @@ Enum(
     ULONG DeviceCount;
     NTSTATUS Status;
     UNICODE_STRING KeyName;
+    PWDMAUD_FILTER Filter;
 
     /* get enumeration context */
     DeviceObject = (PDEVICE_OBJECT)EnumContext;
@@ -295,14 +462,14 @@ Enum(
     }
 #endif
 
-    /* open device handle */
-    Status = OpenDevice(*DeviceName, OutHandle, NULL);
+    Status = CreateFilter(*DeviceName, &Filter);
     if (!NT_SUCCESS(Status))
     {
         /* failed to open device */
         DPRINT1("WDMAUD: OpenDevice(%S) failed %x\n", *DeviceName, Status);
         return MM_STATUS_UNSUCCESSFUL;
     }
+    *OutHandle = (HANDLE)Filter;
 
     return MM_STATUS_SUCCESS;
 }

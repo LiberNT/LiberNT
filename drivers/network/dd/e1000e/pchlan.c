@@ -21,6 +21,7 @@ static const struct
     { 0x10EB, E1000_PCH_IBX },
     { 0x15A0, E1000_PCH_LPT },
     { 0x15F9, E1000_PCH_TGP },
+    { 0x1A1C, E1000_PCH_TGP },
 };
 
 static

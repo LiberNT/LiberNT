@@ -38,6 +38,8 @@ RcddNotifyDirtyRects(
    ULONG SourceSize,
    const RECTL *prcl,
    ULONG Count,
+   const DWM_MOVE_RECT *Moves,
+   ULONG MoveCount,
    ULONG Flags)
 {
    union
@@ -52,8 +54,11 @@ RcddNotifyDirtyRects(
    ULONG Ret;
    BOOL Result;
 
+   if (ppdev->DxgkAdapter != NULL)
+      return RcddDxgkPresent(ppdev, prcl, Count);
+
    HeaderSize = FIELD_OFFSET(DXGK_PRESENT_DIRTY_RECTS_INPUT, Rects);
-   if (Count > DXGK_PRESENT_DIRTY_MAX_RECTS)
+   if (Count > DXGK_PRESENT_DIRTY_MAX_RECTS || MoveCount > DWM_PRESENT_MAX_MOVES)
       return FALSE;
    InputSize = HeaderSize + Count * sizeof(Input->Rects[0]);
    Input = (PDXGK_PRESENT_DIRTY_RECTS_INPUT)Packet.Bytes;
@@ -65,6 +70,9 @@ RcddNotifyDirtyRects(
    Input->SourcePitch = SourcePitch;
    Input->SourceSize = SourceSize;
    Input->Source = (ULONG_PTR)Source;
+   Input->MoveCount = MoveCount;
+   if (MoveCount != 0)
+      RtlCopyMemory(Input->Moves, Moves, MoveCount * sizeof(Input->Moves[0]));
    if (Count != 0)
       RtlCopyMemory(Input->Rects, prcl, Count * sizeof(Input->Rects[0]));
 
@@ -205,6 +213,8 @@ RcddPublishPending(
                                    ppdev->ScreenDelta * ppdev->ScreenHeight,
                                    ppdev->PendingRects,
                                    ppdev->PendingRectCount,
+                                   NULL,
+                                   0,
                                    Flags);
    if (!Notified)
    {
@@ -214,6 +224,8 @@ RcddPublishPending(
                                       ppdev->ScreenDelta * ppdev->ScreenHeight,
                                       &SentRect,
                                       1,
+                                      NULL,
+                                      0,
                                       Flags);
    }
    if (Notified)
@@ -274,6 +286,7 @@ RcddPresentComposition(PRCDD_PDEV ppdev, const CDD_PRESENT_SOURCE *Source)
    SourceBytes = (SIZE_T)ppdev->ScreenDelta * ppdev->ScreenHeight;
    Notified = RcddNotifyDirtyRects(ppdev, ppdev->ScreenPtr, ppdev->ScreenDelta,
                                    (ULONG)SourceBytes, Rect, 1,
+                                   Source->Moves, min(Source->MoveCount, DWM_PRESENT_MAX_MOVES),
                                    DXGK_PRESENT_DIRTY_FLUSH);
    if (!Notified)
    {
@@ -480,6 +493,47 @@ RcddStoreScreenMirror(PRCDD_PDEV ppdev, CONST DWM_MIRROR_FRAME *Frame, ULONG Byt
    return Result;
 }
 
+/* The compositor asks this before any client reads the screen: have the driver say once whether it can capture. */
+BOOL
+RcddScreenMirrorNeeded(PRCDD_PDEV ppdev)
+{
+   DXGK_DESKTOP_CAPTURE Capture;
+   ULONG Returned = 0, Error;
+   BOOL Needed;
+
+   KeWaitForSingleObject(&ppdev->CaptureMutex, Executive, KernelMode, FALSE, NULL);
+   if (!ppdev->ScreenMirrorNeeded && !ppdev->ScreenMirrorProbed && ppdev->BitsPerPixel == 32 &&
+       ppdev->ScreenWidth != 0 && ppdev->ScreenHeight != 0 && RcddEnsureCaptureSurface(ppdev))
+   {
+      RtlZeroMemory(&Capture, sizeof(Capture));
+      Capture.StructSize = sizeof(Capture);
+      Capture.Width = ppdev->ScreenWidth;
+      Capture.Height = ppdev->ScreenHeight;
+      Capture.Pitch = ppdev->CaptureSurface->lDelta;
+      Capture.BufferSize = ppdev->CaptureSurface->cjBits;
+      Capture.Destination = (ULONGLONG)(ULONG_PTR)ppdev->CaptureSurface->pvScan0;
+      Capture.Region.right = 1;
+      Capture.Region.bottom = 1;
+      Error = EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_DXGK_CAPTURE_DESKTOP,
+                                 &Capture, sizeof(Capture), &Capture,
+                                 sizeof(Capture), &Returned);
+      if (Error == (ULONG)STATUS_NOT_SUPPORTED || Error == (ULONG)STATUS_INVALID_DEVICE_REQUEST)
+      {
+         ppdev->ScreenMirrorNeeded = TRUE;
+      }
+      else if (Error == 0 && Returned == sizeof(Capture))
+      {
+         if (!(Capture.Flags & DXGK_DESKTOP_CAPTURE_HAS_IMAGE) && (Capture.Flags & DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR))
+            ppdev->ScreenMirrorNeeded = TRUE;
+         ppdev->ScreenMirrorProbed = ppdev->ScreenMirrorNeeded || (Capture.Flags & DXGK_DESKTOP_CAPTURE_HAS_IMAGE) != 0;
+      }
+   }
+   ASSERT(ppdev->CaptureMutex.OwnerThread == KeGetCurrentThread());
+   Needed = ppdev->ScreenMirrorNeeded;
+   KeReleaseMutex(&ppdev->CaptureMutex, FALSE);
+   return Needed;
+}
+
 static BOOL
 RcddAcquireScreenReadRegion(
    SURFOBJ *Destination,
@@ -533,6 +587,13 @@ RcddAcquireScreenReadRegion(
    Error = EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_DXGK_CAPTURE_DESKTOP,
                               &Capture, sizeof(Capture), &Capture,
                               sizeof(Capture), &Returned);
+   if (Error == (ULONG)STATUS_NOT_SUPPORTED || Error == (ULONG)STATUS_INVALID_DEVICE_REQUEST)
+   {
+      ASSERT(ppdev->CaptureMutex.OwnerThread == KeGetCurrentThread());
+      ppdev->ScreenMirrorNeeded = TRUE;
+      KeReleaseMutex(&ppdev->CaptureMutex, FALSE);
+      return TRUE;
+   }
    if (Error != 0 || Returned != sizeof(Capture))
       goto Failure;
    if (!(Capture.Flags & DXGK_DESKTOP_CAPTURE_HAS_IMAGE))

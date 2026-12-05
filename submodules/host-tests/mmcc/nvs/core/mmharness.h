@@ -110,6 +110,7 @@ void TestNtPaging(void);
 void TestAsync(void);
 void TestSys(void);
 void TestProcess(void);
+void TestReclaim(void);
 void TestHighMem(void);
 void TestLxMm(void);
 void TestBenchSys(void);

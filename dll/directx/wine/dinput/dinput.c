@@ -168,8 +168,10 @@ static HRESULT WINAPI dinput7_QueryInterface( IDirectInput7W *iface, REFIID iid,
         *out = &impl->IDirectInput8W_iface;
 #endif
 
+#if !defined(__REACTOS__) || DIRECTINPUT_VERSION != 0x0700
     if (IsEqualGUID( &IID_IDirectInputJoyConfig8, iid ))
         *out = &impl->IDirectInputJoyConfig8_iface;
+#endif
 
     if (*out)
     {
@@ -198,7 +200,12 @@ static HRESULT WINAPI dinput7_Initialize( IDirectInput7W *iface, HINSTANCE hinst
 
     TRACE( "iface %p, hinst %p, version %#lx.\n", iface, hinst, version );
 
+#ifdef __REACTOS__
+    /* Version 3 predates the instance check: Windows 11 takes it without a module handle */
+    if (!hinst && version != DIRECTINPUT_VERSION_300)
+#else
     if (!hinst)
+#endif
         return DIERR_INVALIDPARAM;
     else if (version == 0)
         return DIERR_NOTINITIALIZED;
@@ -231,6 +238,9 @@ static HRESULT WINAPI dinput7_GetDeviceStatus( IDirectInput7W *iface, const GUID
     if (!impl->dwVersion) return DIERR_NOTINITIALIZED;
 
     hr = IDirectInput_CreateDevice( iface, guid, &device, NULL );
+#ifdef __REACTOS__
+    if (hr == DIERR_DEVICENOTREG) return hr;
+#endif
     if (hr != DI_OK) return DI_NOTATTACHED;
 
     IUnknown_Release( device );
@@ -541,6 +551,9 @@ static HRESULT WINAPI dinput8_EnumDevicesBySemantics( IDirectInput8W *iface, con
            iface, debugstr_w(username), action_format, callback, context, flags );
 
     if (!action_format) return DIERR_INVALIDPARAM;
+#ifdef __REACTOS__
+    if (IsEqualGUID( &action_format->guidActionMap, &GUID_NULL )) return E_INVALIDARG;
+#endif
 
     TRACE( "format guid %s, genre %#lx, name %s\n", debugstr_guid(&action_format->guidActionMap),
            action_format->dwGenre, debugstr_w(action_format->tszActionMap) );

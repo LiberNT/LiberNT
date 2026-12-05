@@ -691,6 +691,8 @@ HRESULT CALLBACK CZipFolder::ZipFolderMenuCallback(
         {
             if (wParam == DFM_CMD_DELETE)
                 return pThis->DoDeleteItems(pdtobj);
+            if ((INT)wParam < 0)
+                return S_FALSE;
 
             CComQIIDPtr<I_ID(IContextMenu)> spContextMenu(psf);
             if (!spContextMenu)
@@ -731,7 +733,7 @@ STDMETHODIMP CZipFolder::GetUIObjectOf(HWND hwndOwner, UINT cidl, PCUITEMID_CHIL
             return SHCreateFileExtractIconW(zipEntry->Name, dwAttributes, riid, ppvOut);
         }
     }
-    else if (riid == IID_IContextMenu && cidl >= 0)
+    else if (riid == IID_IContextMenu && cidl >= 1)
     {
         // Context menu of an object inside the zip
         const ZipPidlEntry* zipEntry = _ZipFromIL(*apidl);

@@ -3223,8 +3223,27 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
 
     p = wcschr (s, '=');
     if (p == NULL) {
-      WCHAR *env = GetEnvironmentStringsW();
+      WCHAR *env;
+#ifdef __REACTOS__
+      WCHAR *end, *cut = NULL;
+
+      /* The name prefix ends at its last space when only tabs follow that space */
+      end = s + lstrlenW(s);
+      while (end > s && end[-1] == L'\t')
+        end--;
+      if (end > s && end[-1] == L' ')
+      {
+        cut = end - 1;
+        *cut = L'\0';
+      }
+#endif
+
+      env = GetEnvironmentStringsW();
       if (WCMD_setshow_sortenv( env, s ) == 0) {
+#ifdef __REACTOS__
+        /* The message names the filter as it was typed */
+        if (cut) *cut = L' ';
+#endif
         WCMD_output_stderr(WCMD_LoadMessage(WCMD_MISSINGENV), s);
         return_code = ERROR_INVALID_FUNCTION;
       }
@@ -3860,11 +3879,17 @@ BOOL WCMD_print_volume_information(const WCHAR *path)
 
     if (!GetVolumeInformationW(path, label, ARRAY_SIZE(label), &serial, NULL, NULL, NULL, 0))
         return FALSE;
+#ifdef __REACTOS__
+    WCMD_output_asis(L" ");
+#endif
     if (label[0])
         WCMD_output(WCMD_LoadMessage(WCMD_VOLUMELABEL), path[0], label);
     else
         WCMD_output(WCMD_LoadMessage(WCMD_VOLUMENOLABEL), path[0]);
 
+#ifdef __REACTOS__
+    WCMD_output_asis(L" ");
+#endif
     WCMD_output(WCMD_LoadMessage(WCMD_VOLUMESERIALNO), HIWORD(serial), LOWORD(serial));
     return TRUE;
 }

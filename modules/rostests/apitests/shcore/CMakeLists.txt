@@ -1,9 +1,11 @@
 list(APPEND SOURCE
+    CopyScaleEvents.c
     FeatureStaging.c
     ForwardedOrdinals.c
     IsOSDomainMember.c
     RegistryHelpers.c
     StreamWinRtContract.c
+    StringStreamsThreads.c
     Win81ExportSurface.c
     testlist.c)
 

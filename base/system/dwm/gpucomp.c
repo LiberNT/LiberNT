@@ -1364,7 +1364,8 @@ DwmGpuComposeLayerMeasured(const DWM_WIN *Window, const BYTE *Pixels,
         glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     }
 
-    if (!Client && Window->DxGlobalShare != 0 && Window->DxUpdateId != 0 &&
+    if (!Client && Window->Generation != 0 && Window->BaseUpdateId != 0 &&
+        Window->DxGlobalShare != 0 && Window->DxUpdateId != 0 &&
         Window->AnimFlags == 0 && Alpha >= 1.0f &&
         !(Window->LayerFlags & DWM_LWA_COLORKEY) &&
         !Premultiplied &&
@@ -1430,8 +1431,12 @@ DwmGpuComposeWindowMeasured(const DWM_WIN *Window, const BYTE *Pixels,
                     LONG OriginX, LONG OriginY)
 {
     DWM_WIN Client;
-    if (!DwmGpuComposeLayer(Window, Pixels, OriginX, OriginY, FALSE))
+    if ((Window->SurfaceId == (ULONG)-1 ||
+         (Window->Generation != 0 && Window->BaseUpdateId != 0)) &&
+        !DwmGpuComposeLayer(Window, Pixels, OriginX, OriginY, FALSE))
+    {
         return FALSE;
+    }
 
     /* Any later client-layer capture includes this window's base pixels. */
     g_composeBlurOwnerValid = FALSE;
@@ -1559,9 +1564,9 @@ DwmGpuComposeSetPointerImage(LONG Width, LONG Height, const ULONG *Image, const 
 }
 
 BOOL
-DwmGpuComposeMirror(HDC Screen)
+DwmGpuComposeMirror(HDC Screen, ULONG ReadRequest)
 {
-    return DwmD3dMirrorCanvas(Screen);
+    return DwmD3dMirrorCanvas(Screen, ReadRequest);
 }
 
 BOOL
@@ -1596,10 +1601,22 @@ DwmGpuComposeAbort(void)
     return DWM_GPU_RETRY;
 }
 
+DWM_GPU_RESULT
+DwmGpuComposeRetry(void)
+{
+    return DwmD3dIsActive() ? DwmD3dRetry() : DwmGpuComposeAbort();
+}
+
 BOOL
 DwmGpuComposeResize(LONG Width, LONG Height)
 {
     return DwmD3dResize(Width, Height);
+}
+
+BOOL
+DwmGpuComposeOutputMoved(void)
+{
+    return DwmD3dIsActive() && DwmD3dOutputMoved();
 }
 
 DWM_GPU_RESULT

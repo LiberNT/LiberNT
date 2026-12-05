@@ -29,7 +29,7 @@ static const PSP_INFORMATION_CLASS PspSetProcessClasses[MaxProcessInfoClass] =
     [ProcessBasePriority] = PSP_INFO_EXACT(sizeof(KPRIORITY)),
     [ProcessRaisePriority] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessDebugPort] = PSP_INFO_WRONG_DIRECTION,
-    [ProcessExceptionPort] = PSP_INFO_EXACT(sizeof(HANDLE)),
+    [ProcessExceptionPort] = PSP_INFO_EXACT_OR(sizeof(HANDLE), sizeof(HANDLE) * 2),
     [ProcessAccessToken] = PSP_INFO_EXACT(sizeof(PROCESS_ACCESS_TOKEN)),
     /* TODO: x86 keeps a local descriptor table and I/O port handlers that these classes change */
     [ProcessLdtInformation] = PSP_INFO_NOT_IMPLEMENTED,
@@ -41,7 +41,7 @@ static const PSP_INFORMATION_CLASS PspSetProcessClasses[MaxProcessInfoClass] =
     [ProcessPriorityClass] = PSP_INFO_EXACT_ALIGNED(sizeof(PROCESS_PRIORITY_CLASS), sizeof(UCHAR)),
     [ProcessWx86Information] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessHandleCount] = PSP_INFO_WRONG_DIRECTION,
-    [ProcessAffinityMask] = PSP_INFO_EXACT(sizeof(KAFFINITY)),
+    [ProcessAffinityMask] = PSP_INFO_EXACT_OR(sizeof(KAFFINITY), sizeof(GROUP_AFFINITY)),
     [ProcessPriorityBoost] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessDeviceMap] = PSP_INFO_EXACT(RTL_FIELD_SIZE(PROCESS_DEVICEMAP_INFORMATION, Set)),
     [ProcessSessionInformation] = PSP_INFO_EXACT(sizeof(PROCESS_SESSION_INFORMATION)),
@@ -392,6 +392,34 @@ NtSetInformationProcess(
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
 
+    if (ProcessInformationClass == ProcessExceptionPort)
+    {
+        HANDLE PortInformation[2];
+
+        ASSERT(ProcessInformationLength <= sizeof(PortInformation));
+        Status = PspCaptureSetInformation(ProcessInformation,
+                                          ProcessInformationLength,
+                                          PreviousMode,
+                                          PortInformation,
+                                          ProcessInformationLength);
+        if (!NT_SUCCESS(Status)) return Status;
+        if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode)) return STATUS_PRIVILEGE_NOT_HELD;
+    }
+
+    if (ProcessInformationClass == ProcessAffinityMask)
+    {
+        GROUP_AFFINITY Group = { 0 };
+
+        ASSERT(ProcessInformationLength <= sizeof(Group));
+        Status = PspCaptureSetInformation(ProcessInformation,
+                                          ProcessInformationLength,
+                                          PreviousMode,
+                                          &Group,
+                                          ProcessInformationLength);
+        if (!NT_SUCCESS(Status)) return Status;
+        if (Group.Mask == 0) return STATUS_INVALID_PARAMETER;
+    }
+
     /*
      * Which right the change needs depends on what is being changed: the
      * accounting classes are a different right from the behaviour ones, and
@@ -518,12 +546,24 @@ NtSetInformationProcess(
             break;
 
         case ProcessAffinityMask:
+        {
+            GROUP_AFFINITY Group = { 0 };
+
+            ASSERT(ProcessInformationLength <= sizeof(Group));
             Status = PspCaptureSetInformation(ProcessInformation,
                                               ProcessInformationLength,
                                               PreviousMode,
-                                              &Pointer,
-                                              sizeof(Pointer));
+                                              &Group,
+                                              ProcessInformationLength);
             if (!NT_SUCCESS(Status)) break;
+
+            if ((ProcessInformationLength == sizeof(GROUP_AFFINITY)) &&
+                (Group.Group != KeQueryPrimaryGroupProcess(&Process->Pcb)))
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            Pointer = (ULONG_PTR)Group.Mask;
 
             /* Nothing may be asked for outside what the machine has */
             if (Pointer == 0 ||
@@ -550,6 +590,7 @@ NtSetInformationProcess(
             ExReleaseRundownProtection(&Process->RundownProtect);
             Status = STATUS_SUCCESS;
             break;
+        }
 
         case ProcessAffinityUpdateMode:
             Status = PspCaptureSetInformation(ProcessInformation,
@@ -704,19 +745,18 @@ NtSetInformationProcess(
             break;
 
         case ProcessExceptionPort:
+        {
+            HANDLE PortInformation[2] = { NULL, NULL };
+
+            ASSERT(ProcessInformationLength <= sizeof(PortInformation));
             Status = PspCaptureSetInformation(ProcessInformation,
                                               ProcessInformationLength,
                                               PreviousMode,
-                                              &Handle,
-                                              sizeof(Handle));
+                                              PortInformation,
+                                              ProcessInformationLength);
             if (!NT_SUCCESS(Status)) break;
-
-            /* A process keeps one exception port for its whole life */
-            if (Process->ExceptionPortData != NULL)
-            {
-                Status = STATUS_PORT_ALREADY_SET;
-                break;
-            }
+            /* TODO: the field after the port handle in the two-handle-sized form */
+            Handle = PortInformation[0];
 
             {
                 PVOID Port;
@@ -729,6 +769,7 @@ NtSetInformationProcess(
                                                    NULL);
                 if (!NT_SUCCESS(Status)) break;
 
+                /* FIXME: a later port should replace the first, but CSR is told of the exit through the first */
                 if (InterlockedCompareExchangePointer(
                         &Process->ExceptionPortData,
                         Port,
@@ -739,6 +780,7 @@ NtSetInformationProcess(
                 }
             }
             break;
+        }
 
         case ProcessBreakOnTermination:
             Status = PspCaptureSetInformation(ProcessInformation,
@@ -755,6 +797,7 @@ NtSetInformationProcess(
             }
 
             Process->BreakOnTermination = (Value != 0) ? 1 : 0;
+            MmSetProcessCriticalMemory(Process, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;
 

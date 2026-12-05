@@ -42,6 +42,7 @@ typedef struct _FILE_OBJECT_EXTENSION
     ULONG FoExtFlags;
     IO_PRIORITY_HINT PriorityHint;
     PMDL IoStatusBlockRange;
+    IO_FOEXT_SHADOW_FILE ShadowFile;
 
 } FILE_OBJECT_EXTENSION, *PFILE_OBJECT_EXTENSION;
 
@@ -110,7 +111,16 @@ typedef struct _IOP_MINI_COMPLETION_PACKET
     ULONG_PTR IoStatusInformation;
 } IOP_MINI_COMPLETION_PACKET, *PIOP_MINI_COMPLETION_PACKET;
 
-#define IOP_IRP_EXTENSION_ACTIVITY_ID 0x0001
+#define IOP_IRP_EXTENSION_ACTIVITY_ID      0x0001
+#define IOP_IRP_EXTENSION_ZEROING_REQUIRED 0x0004
+#define IOP_IRP_EXTENSION_ZEROING_OFFSET   0x0008
+#define IOP_IRP_EXTENSION_TRACK_OFFSET     0x0010
+#define IOP_IRP_EXTENSION_ATTRIBUTION      0x0020
+#define IOP_IRP_EXTENSION_COPY_INFORMATION 0x0040
+#define IOP_PROPAGATE_ACTIVITY_ID  0x0002
+#define IOP_PROPAGATE_TRACK_OFFSET 0x0004
+#define IOP_IRP_PRIORITY_HINT_SHIFT 17
+#define IOP_IRP_PRIORITY_HINT_MASK  0x000E0000
 
 typedef struct _IOP_IRP_EXTENSION
 {
@@ -609,6 +619,18 @@ IopDeleteDriver(
     _In_ PVOID ObjectBody);
 
 NTSTATUS
+NTAPI
+IopCreateDriver(
+    _In_opt_ PUNICODE_STRING DriverName,
+    _In_ PDRIVER_INITIALIZE InitializationFunction,
+    _Out_opt_ PDRIVER_OBJECT *CreatedDriver);
+
+VOID
+NTAPI
+IoUnloadSessionDriver(
+    _In_ PVOID Driver);
+
+NTSTATUS
 IopGetDriverNames(
     _In_ HANDLE ServiceHandle,
     _Out_ PUNICODE_STRING DriverName,
@@ -766,6 +788,10 @@ IopVerifyDiskSignature(
     _In_ PDRIVE_LAYOUT_INFORMATION_EX DriveLayout,
     _In_ PARC_DISK_SIGNATURE ArcDiskSignature,
     _Out_ PULONG Signature);
+
+CODE_SEG("INIT")
+VOID
+IopEnableBootDriverDisplay(VOID);
 
 VOID
 IopBootLog(
@@ -1621,7 +1647,7 @@ IopIs32BitFileIo(PFILE_OBJECT FileObject, KPROCESSOR_MODE RequestorMode)
 #ifdef _WIN64
     return RequestorMode != KernelMode &&
            FileObject != NULL &&
-           !(FileObject->Flags & FO_SYNCHRONOUS_IO) &&
+           !(ReadULongNoFence(&FileObject->Flags) & FO_SYNCHRONOUS_IO) &&
            PsGetCurrentProcessWow64Process() != NULL;
 #else
     UNREFERENCED_PARAMETER(FileObject);

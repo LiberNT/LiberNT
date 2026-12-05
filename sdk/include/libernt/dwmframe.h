@@ -70,13 +70,23 @@ typedef struct _DWM_MIRROR_FRAME
     ULONG Width;
     ULONG Height;
     ULONG Pitch;
-    ULONG Reserved;
+    ULONG ReadRequest;      /* the screen-read request this copy serves, 0 = none */
 } DWM_MIRROR_FRAME;
+
+/* Pixels at DestRect were at SourcePoint in the previous frame; Rect still covers DestRect. */
+#define DWM_PRESENT_MAX_MOVES 8u
+typedef struct _DWM_MOVE_RECT
+{
+    POINTL SourcePoint;
+    RECTL DestRect;
+} DWM_MOVE_RECT;
 
 typedef struct _DWM_PRESENT_BITMAP
 {
     ULONG_PTR Bitmap;
     RECTL Rect;
+    ULONG MoveCount;
+    DWM_MOVE_RECT Moves[DWM_PRESENT_MAX_MOVES];
 } DWM_PRESENT_BITMAP;
 
 typedef struct _CDD_PRESENT_SOURCE
@@ -86,6 +96,8 @@ typedef struct _CDD_PRESENT_SOURCE
     ULONG Height;
     ULONG Pitch;
     RECTL Rect;
+    ULONG MoveCount;
+    DWM_MOVE_RECT Moves[DWM_PRESENT_MAX_MOVES];
 } CDD_PRESENT_SOURCE;
 
 
@@ -154,6 +166,8 @@ typedef struct _DXGK_PRESENT_DIRTY_RECTS_INPUT
     ULONG SourcePitch;
     ULONG SourceSize;
     ULONG_PTR Source;
+    ULONG MoveCount;
+    DWM_MOVE_RECT Moves[DWM_PRESENT_MAX_MOVES];
     RECTL Rects[ANYSIZE_ARRAY];
 } DXGK_PRESENT_DIRTY_RECTS_INPUT, *PDXGK_PRESENT_DIRTY_RECTS_INPUT;
 
@@ -542,6 +556,7 @@ typedef struct _DWM_DX_SHARED_SURFACE_INFO
 /* SourceWidth x SourceHeight at the texture origin is stretched over the client. */
 #define DWM_DX_PUBLISH_SOURCE_REGION 0x00000010u
 
+#define DWM_DX_UPDATE_PREMULTIPLIED 0x00000100u
 #define DWM_DX_UPDATE_CANCEL     0x80000000u
 
 /* Fixed-width NtUser exchange used by dwmapi, OpenGL32 and dwm.exe. Window is

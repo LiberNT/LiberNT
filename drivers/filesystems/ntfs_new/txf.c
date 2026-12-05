@@ -2141,7 +2141,7 @@ NtfsTxfStreamHasWriters(_In_ PVolumeContextBlock VolCB,
     PLIST_ENTRY Entry;
     BOOLEAN Writers = FALSE;
 
-    ExAcquireFastMutex(&VolCB->StreamListMutex);
+    NtfsLockStreamBucket(VolCB, FileReference);
     for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
     {
         PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
@@ -2153,7 +2153,7 @@ NtfsTxfStreamHasWriters(_In_ PVolumeContextBlock VolCB,
             break;
         }
     }
-    ExReleaseFastMutex(&VolCB->StreamListMutex);
+    NtfsUnlockStreamBucket(VolCB, FileReference);
     return Writers;
 }
 
@@ -2168,7 +2168,7 @@ NtfsTxfSectionKeepsFile(_In_ PVolumeContextBlock VolCB,
     PLIST_ENTRY Entry;
     BOOLEAN Kept;
 
-    ExAcquireFastMutex(&VolCB->StreamListMutex);
+    NtfsLockStreamBucket(VolCB, FileReference);
     for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
     {
         PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
@@ -2181,7 +2181,7 @@ NtfsTxfSectionKeepsFile(_In_ PVolumeContextBlock VolCB,
             break;
         }
     }
-    ExReleaseFastMutex(&VolCB->StreamListMutex);
+    NtfsUnlockStreamBucket(VolCB, FileReference);
     if (!DataStream)
         return FALSE;
 

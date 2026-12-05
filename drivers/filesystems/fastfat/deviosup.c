@@ -1034,7 +1034,12 @@ Return Value:
         NT_ASSERT( ByteCount > UserByteCount );
         _Analysis_assume_(ByteCount > UserByteCount);
 
+#ifdef __REACTOS__
+        Mdl = IoAllocateMdl( (PUCHAR)((ULONG_PTR)Irp->UserBuffer +
+                                      UserByteCount),
+#else
         Mdl = IoAllocateMdl( (PUCHAR) Irp->UserBuffer + UserByteCount,
+#endif
                              ByteCount - UserByteCount,
                              FALSE,
                              FALSE,
@@ -1047,7 +1052,12 @@ Return Value:
 
         IoBuildPartialMdl( Irp->MdlAddress,
                            Mdl,
+#ifdef __REACTOS__
+                           (PUCHAR)((ULONG_PTR)Irp->UserBuffer +
+                                    UserByteCount),
+#else
                            (PUCHAR) Irp->UserBuffer + UserByteCount,
+#endif
                            ByteCount - UserByteCount );
 
         IrpContext->FatIoContext->ZeroMdl = Mdl;
@@ -1762,8 +1772,13 @@ Return Value:
             // Allocate and build a partial Mdl for the request.
             //
 
+#ifdef __REACTOS__
+            Mdl = IoAllocateMdl( (PCHAR)((ULONG_PTR)MasterIrp->UserBuffer +
+                                         IoRuns[UnwindRunCount].Offset),
+#else
             Mdl = IoAllocateMdl( (PCHAR)MasterIrp->UserBuffer +
                                  IoRuns[UnwindRunCount].Offset,
+#endif
                                  IoRuns[UnwindRunCount].ByteCount,
                                  FALSE,
                                  FALSE,
@@ -1782,8 +1797,13 @@ Return Value:
 
             IoBuildPartialMdl( MasterIrp->MdlAddress,
                                Mdl,
+#ifdef __REACTOS__
+                               (PCHAR)((ULONG_PTR)MasterIrp->UserBuffer +
+                                       IoRuns[UnwindRunCount].Offset),
+#else
                                (PCHAR)MasterIrp->UserBuffer +
                                IoRuns[UnwindRunCount].Offset,
+#endif
                                IoRuns[UnwindRunCount].ByteCount );
 
             //

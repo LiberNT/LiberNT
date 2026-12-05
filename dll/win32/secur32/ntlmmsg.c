@@ -7,6 +7,8 @@
 
 #include "precomp.h"
 
+#include <lsass/lsass.h>
+
 #include <wine/debug.h>
 WINE_DEFAULT_DEBUG_CHANNEL(ntlm);
 
@@ -31,6 +33,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(ntlm);
 #define NTLM_AV_DNS_DOMAIN_NAME 4
 #define NTLM_AV_FLAGS 6
 #define NTLM_AV_TIMESTAMP 7
+#define NTLM_AV_CHANNEL_BINDINGS 10
 #define NTLM_AV_FLAG_MIC_PRESENT 0x00000002
 
 #define NTLM_CLIENT_FLAGS (NTLMSSP_NEGOTIATE_UNICODE | NTLMSSP_NEGOTIATE_OEM | NTLMSSP_REQUEST_TARGET | \
@@ -439,7 +442,7 @@ SECURITY_STATUS NtlmBuildAuthenticate(PNegoHelper Context, const BYTE *Challenge
         }
         UseMic = (Timestamp && TimestampLength == sizeof(Time));
 
-        BlobLength = NTLM_V2_BLOB_HEADER_SIZE + PairsLength + (UseMic ? 8 : 0) + 4 + 4;
+        BlobLength = NTLM_V2_BLOB_HEADER_SIZE + PairsLength + (UseMic ? 8 : 0) + (PairsLength ? 4 + 16 : 0) + 4 + 4;
         NtLength = NTLM_KEY_SIZE + BlobLength;
         NtResponse = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, NtLength);
         if (!NtResponse)
@@ -477,6 +480,13 @@ SECURITY_STATUS NtlmBuildAuthenticate(PNegoHelper Context, const BYTE *Challenge
             NtlmPutUshort(Payload + 2, 4);
             NtlmPutUlong(Payload + 4, NTLM_AV_FLAG_MIC_PRESENT);
             Payload += 8;
+        }
+        if (PairsLength)
+        {
+            NtlmPutUshort(Payload, NTLM_AV_CHANNEL_BINDINGS);
+            NtlmPutUshort(Payload + 2, sizeof(Context->channel_bindings));
+            memcpy(Payload + 4, Context->channel_bindings, sizeof(Context->channel_bindings));
+            Payload += 4 + sizeof(Context->channel_bindings);
         }
 
         NtlmOwfV2(Context->password, Context->password_len, Context->user, Context->user_len,
@@ -662,8 +672,9 @@ static SECURITY_STATUS NtlmLogonUser(PNegoHelper Context, const WCHAR *Domain, U
     memcpy(Source.SourceName, "NtLmSsp ", sizeof(Source.SourceName));
     AllocateLocallyUniqueId(&Source.SourceIdentifier);
 
-    Status = LsaLogonUser(Lsa, &Origin, Network, Package, Request, RequestLength, NULL, &Source,
-                          (PVOID *)&Profile, &ProfileLength, &LogonId, &Token, &Quotas, &SubStatus);
+    Status = LsapClientSspiNetworkLogon(Lsa, &Origin, Package, Request, RequestLength, &Source,
+                                        (PVOID *)&Profile, &ProfileLength, &LogonId, &Token, &Quotas,
+                                        &SubStatus);
     if (NT_SUCCESS(Status))
     {
         if (Profile && ProfileLength >= sizeof(*Profile))

@@ -181,6 +181,12 @@ DxgkVidPnCaptureCompositorGeneration(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
     _In_ ULONG_PTR Window);
 
+BOOLEAN
+DxgkVidPnCompositorOccluded(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
+
 /* Device == NULL identifies CDD backing-only work. Program == TRUE owns a
  * programming lease until ReleaseScanoutLease; FALSE owns no lease. */
 NTSTATUS
@@ -375,6 +381,14 @@ DxgkVidPnEnsurePinnedSourceMode(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
     _In_ UINT FallbackWidth,
     _In_ UINT FallbackHeight);
+
+/* The active size of the preferred mode the monitor on TargetId describes in its own descriptor, if any. */
+BOOLEAN
+DxgkVidPnQueryTargetMonitorPreferredSize(
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_ PUINT Width,
+    _Out_ PUINT Height);
 
 /*
  * DxgkVidPnClone

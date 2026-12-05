@@ -9,12 +9,13 @@
 
 // the strings in OptionList are the command-line options.
 // should always correspond with the defines below, in sequence (except OPTION_INVALID)
-static PCWSTR OptionList[] = { L"?", L"nh", L"fi" };
+static PCWSTR OptionList[] = { L"?", L"nh", L"fi", L"svc" };
 
 #define OPTION_INVALID    -1
 #define OPTION_HELP       0
 #define OPTION_NOHEADER    1
 #define OPTION_FILTER     2
+#define OPTION_SERVICES   3
 
 typedef enum _FILTER_FIELD
 {
@@ -136,12 +137,25 @@ BOOL PrintMemory(SIZE_T MemorySizeByte, UINT MaxWidth)
     return TRUE;
 }
 
-VOID PrintHeader(VOID)
+VOID PrintHeader(BOOL bServices)
 {
     PrintResString(IDS_HEADER_IMAGENAME, COLUMNWIDTH_IMAGENAME, TRUE);
     PrintSpace(1);
     PrintResString(IDS_HEADER_PID,       COLUMNWIDTH_PID,       FALSE);
     PrintSpace(1);
+    if (bServices)
+    {
+        /* /SVC: Image Name, PID, Services */
+        PrintResString(IDS_HEADER_SERVICES, COLUMNWIDTH_SERVICES, TRUE);
+        ConPuts(StdOut, L"\n");
+        PrintSplitLine(COLUMNWIDTH_IMAGENAME);
+        PrintSpace(1);
+        PrintSplitLine(COLUMNWIDTH_PID);
+        PrintSpace(1);
+        PrintSplitLine(COLUMNWIDTH_SERVICES);
+        ConPuts(StdOut, L"\n");
+        return;
+    }
     PrintResString(IDS_HEADER_SESSION,   COLUMNWIDTH_SESSION,   FALSE);
     PrintSpace(1);
     PrintResString(IDS_HEADER_MEMUSAGE,  COLUMNWIDTH_MEMUSAGE,  FALSE);
@@ -319,7 +333,101 @@ static BOOL MatchFilters(PSYSTEM_PROCESS_INFORMATION pSPI, LPCWSTR ImageName, PT
     return TRUE;
 }
 
-BOOL EnumProcessAndPrint(BOOL bNoHeader, PTASK_FILTER Filters, UINT FilterCount)
+typedef struct _SERVICE_LIST
+{
+    LPENUM_SERVICE_STATUS_PROCESSW Services;
+    DWORD Count;
+} SERVICE_LIST, *PSERVICE_LIST;
+
+static int __cdecl CompareServiceNames(const void *First, const void *Second)
+{
+    return _wcsicmp(((LPENUM_SERVICE_STATUS_PROCESSW)First)->lpServiceName,
+                    ((LPENUM_SERVICE_STATUS_PROCESSW)Second)->lpServiceName);
+}
+
+/* The running Win32 services and the process of each, sorted by name like tasklist /SVC lists them */
+static BOOL LoadServices(PSERVICE_LIST List)
+{
+    SC_HANDLE Manager;
+    DWORD Needed = 0, Count = 0, Resume = 0, Size = 0;
+    LPBYTE Buffer = NULL;
+    BOOL Result = FALSE;
+
+    List->Services = NULL;
+    List->Count = 0;
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_ENUMERATE_SERVICE);
+    if (!Manager)
+        return FALSE;
+    for (UINT Retry = 0; Retry < NT_SYSTEM_QUERY_MAX_RETRY; Retry++)
+    {
+        Resume = 0;
+        if (EnumServicesStatusExW(Manager, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_ACTIVE, Buffer, Size,
+                                  &Needed, &Count, &Resume, NULL))
+        {
+            Result = TRUE;
+            break;
+        }
+        if (GetLastError() != ERROR_MORE_DATA)
+            break;
+        if (Buffer)
+            HeapFree(GetProcessHeap(), 0, Buffer);
+        Size = Needed + 4096;
+        Buffer = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!Buffer)
+            break;
+    }
+    CloseServiceHandle(Manager);
+    if (!Result)
+    {
+        if (Buffer)
+            HeapFree(GetProcessHeap(), 0, Buffer);
+        return FALSE;
+    }
+    List->Services = (LPENUM_SERVICE_STATUS_PROCESSW)Buffer;
+    List->Count = Count;
+    if (Count > 1)
+        qsort(List->Services, Count, sizeof(*List->Services), CompareServiceNames);
+    return TRUE;
+}
+
+/* The Services column: the names comma-separated, wrapped at the column width on continuation lines that start
+   under the column; N/A for a process that hosts none */
+static VOID PrintServices(PSERVICE_LIST List, DWORD ProcessId)
+{
+    UINT Indent = COLUMNWIDTH_IMAGENAME + 1 + COLUMNWIDTH_PID + 1;
+    UINT Column = 0;
+    BOOL Any = FALSE;
+
+    for (DWORD i = 0; i < List->Count; i++)
+    {
+        LPCWSTR Name = List->Services[i].lpServiceName;
+        UINT Length;
+
+        if (List->Services[i].ServiceStatusProcess.dwProcessId != ProcessId)
+            continue;
+        if (Any)
+            ConPuts(StdOut, L",");
+        Length = (UINT)wcslen(Name);
+        if (Any && Column + 2 + Length + 1 > COLUMNWIDTH_SERVICES)
+        {
+            ConPuts(StdOut, L"\n");
+            PrintSpace(Indent);
+            Column = 0;
+        }
+        else if (Any)
+        {
+            ConPuts(StdOut, L" ");
+            Column += 2;
+        }
+        ConPuts(StdOut, Name);
+        Column += Length;
+        Any = TRUE;
+    }
+    if (!Any)
+        PrintResString(IDS_SERVICES_NA, COLUMNWIDTH_SERVICES, TRUE);
+}
+
+BOOL EnumProcessAndPrint(BOOL bNoHeader, BOOL bServices, PTASK_FILTER Filters, UINT FilterCount)
 {
     // Call NtQuerySystemInformation for the process information
     ULONG ProcessInfoBufferLength = 0;
@@ -385,6 +493,14 @@ BOOL EnumProcessAndPrint(BOOL bNoHeader, PTASK_FILTER Filters, UINT FilterCount)
 
     BOOL bPrinted = FALSE;
     PSYSTEM_PROCESS_INFORMATION pSPI;
+    SERVICE_LIST ServiceList = { NULL, 0 };
+
+    if (bServices && !LoadServices(&ServiceList))
+    {
+        ConResMsgPrintf(StdErr, 0, IDS_ENUM_FAILED);
+        HeapFree(GetProcessHeap(), 0, ProcessInfoBuffer);
+        return FALSE;
+    }
     pSPI = (PSYSTEM_PROCESS_INFORMATION)ProcessInfoBuffer;
     while (pSPI)
     {
@@ -402,7 +518,7 @@ BOOL EnumProcessAndPrint(BOOL bNoHeader, PTASK_FILTER Filters, UINT FilterCount)
         {
             ConPuts(StdOut, L"\n");
             if (!bNoHeader)
-                PrintHeader();
+                PrintHeader(bServices);
             bPrinted = TRUE;
         }
 
@@ -410,9 +526,16 @@ BOOL EnumProcessAndPrint(BOOL bNoHeader, PTASK_FILTER Filters, UINT FilterCount)
         PrintSpace(1);
         PrintNum((LONGLONG)(INT_PTR)pSPI->UniqueProcessId, COLUMNWIDTH_PID);
         PrintSpace(1);
-        PrintNum((ULONGLONG)pSPI->SessionId, COLUMNWIDTH_SESSION);
-        PrintSpace(1);
-        PrintMemory(pSPI->WorkingSetSize, COLUMNWIDTH_MEMUSAGE);
+        if (bServices)
+        {
+            PrintServices(&ServiceList, (DWORD)(DWORD_PTR)pSPI->UniqueProcessId);
+        }
+        else
+        {
+            PrintNum((ULONGLONG)pSPI->SessionId, COLUMNWIDTH_SESSION);
+            PrintSpace(1);
+            PrintMemory(pSPI->WorkingSetSize, COLUMNWIDTH_MEMUSAGE);
+        }
 
         ConPuts(StdOut, L"\n");
 
@@ -424,6 +547,8 @@ BOOL EnumProcessAndPrint(BOOL bNoHeader, PTASK_FILTER Filters, UINT FilterCount)
     if (!bPrinted)
         ConResMsgPrintf(StdOut, 0, IDS_NO_MATCHING_TASKS);
 
+    if (ServiceList.Services)
+        HeapFree(GetProcessHeap(), 0, ServiceList.Services);
     HeapFree(GetProcessHeap(), 0, ProcessInfoBuffer);
     return TRUE;
 }
@@ -448,7 +573,7 @@ INT GetOptionType(LPCWSTR szOption)
 
 BOOL ProcessArguments(INT argc, WCHAR **argv)
 {
-    BOOL bHasHelp = FALSE, bHasNoHeader = FALSE, bResult;
+    BOOL bHasHelp = FALSE, bHasNoHeader = FALSE, bHasServices = FALSE, bResult;
     PTASK_FILTER Filters;
     UINT FilterCount = 0;
 
@@ -487,6 +612,19 @@ BOOL ProcessArguments(INT argc, WCHAR **argv)
                     return FALSE;
                 }
                 bHasNoHeader = TRUE;
+                break;
+            }
+            case OPTION_SERVICES:
+            {
+                if (bHasServices)
+                {
+                    // -svc already specified
+                    ConResMsgPrintf(StdErr, 0, IDS_OPTION_TOO_MUCH, argv[i], 1);
+                    ConResMsgPrintf(StdErr, 0, IDS_USAGE);
+                    HeapFree(GetProcessHeap(), 0, Filters);
+                    return FALSE;
+                }
+                bHasServices = TRUE;
                 break;
             }
             case OPTION_FILTER:
@@ -534,7 +672,7 @@ BOOL ProcessArguments(INT argc, WCHAR **argv)
     }
     else
     {
-        EnumProcessAndPrint(bHasNoHeader, Filters, FilterCount);
+        EnumProcessAndPrint(bHasNoHeader, bHasServices, Filters, FilterCount);
         bResult = TRUE;
     }
     HeapFree(GetProcessHeap(), 0, Filters);

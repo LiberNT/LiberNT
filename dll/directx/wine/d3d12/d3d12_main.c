@@ -27,7 +27,7 @@
 #ifdef REACTOS_D3D12_NATIVE_UMD
 HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent, UINT factory_flags,
         D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration, REFIID iid,
-        void **device);
+        void **device, BOOL *driver_found);
 #endif
 
 static HRESULT
@@ -68,15 +68,54 @@ d3d12_get_adapter(IUnknown *adapter, IDXGIAdapter **dxgi_adapter, LUID *luid)
     return S_OK;
 }
 
+static const char * const d3d12_instance_extensions[] =
+{
+    VK_KHR_SURFACE_EXTENSION_NAME,
+    "VK_KHR_win32_surface",
+};
+
+static INIT_ONCE d3d12_vkd3d_instance_once = INIT_ONCE_STATIC_INIT;
+static struct vkd3d_instance *d3d12_vkd3d_instance;
+
+static void d3d12_fill_instance_create_info(struct vkd3d_instance_create_info *instance_create_info,
+        struct vkd3d_optional_instance_extensions_info *optional_instance_extensions_info,
+        struct vkd3d_application_info *application_info)
+{
+    memset(application_info, 0, sizeof(*application_info));
+    application_info->type = VKD3D_STRUCTURE_TYPE_APPLICATION_INFO;
+    application_info->api_version = VKD3D_API_VERSION_1_2;
+
+    memset(optional_instance_extensions_info, 0, sizeof(*optional_instance_extensions_info));
+    optional_instance_extensions_info->type = VKD3D_STRUCTURE_TYPE_OPTIONAL_INSTANCE_EXTENSIONS_INFO;
+    optional_instance_extensions_info->next = application_info;
+    optional_instance_extensions_info->extensions = d3d12_instance_extensions;
+    optional_instance_extensions_info->extension_count = ARRAYSIZE(d3d12_instance_extensions);
+
+    memset(instance_create_info, 0, sizeof(*instance_create_info));
+    instance_create_info->type = VKD3D_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    instance_create_info->next = optional_instance_extensions_info;
+    instance_create_info->pfn_signal_event = d3d12_signal_event;
+    instance_create_info->wchar_size = sizeof(WCHAR);
+}
+
+static BOOL CALLBACK d3d12_create_vkd3d_instance(INIT_ONCE *once, void *parameter, void **context)
+{
+    struct vkd3d_optional_instance_extensions_info optional_instance_extensions_info;
+    struct vkd3d_instance_create_info instance_create_info;
+    struct vkd3d_application_info application_info;
+    struct vkd3d_instance *instance;
+
+    d3d12_fill_instance_create_info(&instance_create_info, &optional_instance_extensions_info, &application_info);
+    if (FAILED(vkd3d_create_instance(&instance_create_info, &instance)))
+        return FALSE;
+    d3d12_vkd3d_instance = instance;
+    return TRUE;
+}
+
 static HRESULT
 d3d12_create_vkd3d_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
         const struct vkd3d_device_configuration_info *configuration, REFIID iid, void **device)
 {
-    static const char * const instance_extensions[] =
-    {
-        VK_KHR_SURFACE_EXTENSION_NAME,
-        "VK_KHR_win32_surface",
-    };
     static const char * const device_extensions[] =
     {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
@@ -94,21 +133,7 @@ d3d12_create_vkd3d_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_l
     if (FAILED(hr = d3d12_get_adapter(adapter, &dxgi_adapter, &luid)))
         return hr;
 
-    memset(&application_info, 0, sizeof(application_info));
-    application_info.type = VKD3D_STRUCTURE_TYPE_APPLICATION_INFO;
-    application_info.api_version = VKD3D_API_VERSION_1_2;
-
-    memset(&optional_instance_extensions_info, 0, sizeof(optional_instance_extensions_info));
-    optional_instance_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_INSTANCE_EXTENSIONS_INFO;
-    optional_instance_extensions_info.next = &application_info;
-    optional_instance_extensions_info.extensions = instance_extensions;
-    optional_instance_extensions_info.extension_count = ARRAYSIZE(instance_extensions);
-
-    memset(&instance_create_info, 0, sizeof(instance_create_info));
-    instance_create_info.type = VKD3D_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    instance_create_info.next = &optional_instance_extensions_info;
-    instance_create_info.pfn_signal_event = d3d12_signal_event;
-    instance_create_info.wchar_size = sizeof(WCHAR);
+    d3d12_fill_instance_create_info(&instance_create_info, &optional_instance_extensions_info, &application_info);
 
     memset(&optional_device_extensions_info, 0, sizeof(optional_device_extensions_info));
     optional_device_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_DEVICE_EXTENSIONS_INFO;
@@ -119,7 +144,10 @@ d3d12_create_vkd3d_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_l
     device_create_info.type = VKD3D_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     device_create_info.next = &optional_device_extensions_info;
     device_create_info.minimum_feature_level = minimum_feature_level;
-    device_create_info.instance_create_info = &instance_create_info;
+    if (InitOnceExecuteOnce(&d3d12_vkd3d_instance_once, d3d12_create_vkd3d_instance, NULL, NULL))
+        device_create_info.instance = d3d12_vkd3d_instance;
+    else
+        device_create_info.instance_create_info = &instance_create_info;
     device_create_info.parent = (IUnknown *)dxgi_adapter;
     device_create_info.adapter_luid = luid;
     if (configuration)
@@ -139,13 +167,14 @@ d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feat
         const struct vkd3d_device_configuration_info *configuration, UINT factory_flags, REFIID iid, void **device)
 {
 #ifdef REACTOS_D3D12_NATIVE_UMD
+    BOOL driver_found = FALSE;
     HRESULT hr = configuration
             ? d3d12_native_create_device(adapter, minimum_feature_level, TRUE, factory_flags, configuration->dred_auto_breadcrumbs,
-                    configuration->dred_page_fault, configuration->configuration_flags, iid, device)
+                    configuration->dred_page_fault, configuration->configuration_flags, iid, device, &driver_found)
             : d3d12_native_create_device(adapter, minimum_feature_level, FALSE, 0, D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
-                    D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED, 0, iid, device);
+                    D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED, 0, iid, device, &driver_found);
 
-    if (hr != DXGI_ERROR_UNSUPPORTED)
+    if (hr != DXGI_ERROR_UNSUPPORTED || driver_found)
         return hr;
 #endif
     return d3d12_create_vkd3d_device(adapter, minimum_feature_level, configuration, iid, device);
@@ -225,6 +254,9 @@ static struct d3d12_dred_settings *impl_from_ID3D12DeviceRemovedExtendedDataSett
 static HRESULT STDMETHODCALLTYPE
 d3d12_dred_settings_QueryInterface(ID3D12DeviceRemovedExtendedDataSettings2 *iface, REFIID iid, void **out)
 {
+    if (!out)
+        return E_POINTER;
+
     if (IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings2)
             || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings1)
             || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings)
@@ -354,6 +386,9 @@ static struct d3d12_sdk_configuration *impl_from_ID3D12SDKConfiguration1(ID3D12S
 static HRESULT STDMETHODCALLTYPE
 d3d12_sdk_configuration_QueryInterface(ID3D12SDKConfiguration1 *iface, REFIID iid, void **out)
 {
+    if (!out)
+        return E_POINTER;
+
     if (IsEqualGUID(iid, &IID_ID3D12SDKConfiguration1) || IsEqualGUID(iid, &IID_ID3D12SDKConfiguration)
             || IsEqualGUID(iid, &IID_IUnknown))
     {
@@ -464,14 +499,19 @@ d3d12_sdk_configuration_create(REFIID iid, void **out)
 HRESULT WINAPI
 D3D12GetDebugInterface(REFIID iid, void **debug)
 {
+    BOOL dred = IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings)
+            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings1)
+            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings2);
+    BOOL tools = IsEqualGUID(iid, &IID_ID3D12Tools);
+
     if (!debug)
-        return DXGI_ERROR_SDK_COMPONENT_MISSING;
+        return dred ? S_FALSE : tools ? E_NOINTERFACE : DXGI_ERROR_SDK_COMPONENT_MISSING;
     *debug = NULL;
 
-    if (IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings)
-            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings1)
-            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings2))
+    if (dred)
         return d3d12_dred_settings_create(&d3d12_dred, NULL, iid, debug);
+    if (tools)
+        return E_NOINTERFACE;
 
     return DXGI_ERROR_SDK_COMPONENT_MISSING;
 }
@@ -492,6 +532,16 @@ HRESULT WINAPI
 D3D12SerializeRootSignature(const D3D12_ROOT_SIGNATURE_DESC *root_signature_desc, D3D_ROOT_SIGNATURE_VERSION version,
                             ID3DBlob **blob, ID3DBlob **error_blob)
 {
+    UINT i;
+
+    if (!root_signature_desc)
+        return E_INVALIDARG;
+    for (i = 0; i < root_signature_desc->NumParameters; ++i)
+    {
+        if ((UINT)root_signature_desc->pParameters[i].ParameterType > D3D12_ROOT_PARAMETER_TYPE_UAV)
+            return E_INVALIDARG;
+    }
+
     return vkd3d_serialize_root_signature(root_signature_desc, version, blob, error_blob);
 }
 
@@ -536,6 +586,9 @@ static HRESULT STDMETHODCALLTYPE
 d3d12_device_factory_QueryInterface(ID3D12DeviceFactory *iface, REFIID iid, void **out)
 {
     struct d3d12_device_factory *factory = impl_from_ID3D12DeviceFactory(iface);
+
+    if (!out)
+        return E_POINTER;
 
     if (IsEqualGUID(iid, &IID_ID3D12DeviceFactory) || IsEqualGUID(iid, &IID_IUnknown))
     {
@@ -750,12 +803,13 @@ static HRESULT d3d12_device_factory_create(REFIID iid, void **out)
 HRESULT WINAPI
 D3D12GetInterface(REFCLSID clsid, REFIID iid, void **debug)
 {
+    /* TODO: serve CLSID_D3D12Debug once a debug layer exists; it is reported missing without touching the output */
     if (IsEqualGUID(clsid, &CLSID_D3D12Debug))
-        return D3D12GetDebugInterface(iid, debug);
-    if (debug && IsEqualGUID(clsid, &CLSID_D3D12DeviceRemovedExtendedData))
-        return d3d12_dred_settings_create(&d3d12_dred, NULL, iid, debug);
-    if (debug && IsEqualGUID(clsid, &CLSID_D3D12SDKConfiguration))
-        return d3d12_sdk_configuration_create(iid, debug);
+        return DXGI_ERROR_SDK_COMPONENT_MISSING;
+    if (IsEqualGUID(clsid, &CLSID_D3D12DeviceRemovedExtendedData))
+        return debug ? d3d12_dred_settings_create(&d3d12_dred, NULL, iid, debug) : S_FALSE;
+    if (IsEqualGUID(clsid, &CLSID_D3D12SDKConfiguration))
+        return debug ? d3d12_sdk_configuration_create(iid, debug) : S_FALSE;
     if (debug && IsEqualGUID(clsid, &CLSID_D3D12DeviceFactory))
         return d3d12_device_factory_create(iid, debug);
 

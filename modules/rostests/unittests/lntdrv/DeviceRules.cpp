@@ -58,6 +58,46 @@ static void CheckVersion(const wchar_t *installed, const wchar_t *offered, Drive
        offered, (int)CompareVersionText(device, offered), (int)expected);
 }
 
+static void CheckOfferedRank()
+{
+    DeviceInfo gpu = Device(L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002&REV_C2\\4&8AC26EC8&0&0041",
+                            { L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002&REV_C2", L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002" },
+                            { L"PCI\\VEN_1002&DEV_15D8&REV_C2", L"PCI\\VEN_1002&DEV_15D8", L"PCI\\CC_0300" });
+    const std::vector<std::wstring> sameId = { L"pci\\ven_1002&dev_15d8&rev_c2" };
+    const std::vector<std::wstring> subsysId = { L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002" };
+
+    gpu.Inf = L"oem1.inf";
+    gpu.Service = L"amdkmdag";
+    gpu.DriverVersion = L"31.0.21923.11000";
+    gpu.MatchingId = L"PCI\\VEN_1002&DEV_15D8&REV_C2";
+    ok(GenericDriver(gpu), "vendor driver on a compatible ID is not ranked as a compatible-ID match\n");
+    ok(CompareVersionText(gpu, L"31.0.12027.9001", sameId) == DriverOrder::Older,
+       "older update on the same ID: order %d\n", (int)CompareVersionText(gpu, L"31.0.12027.9001", sameId));
+    ok(CompareVersionText(gpu, L"31.0.25000.0", sameId) == DriverOrder::Newer,
+       "newer update on the same ID: order %d\n", (int)CompareVersionText(gpu, L"31.0.25000.0", sameId));
+    ok(CompareVersionText(gpu, L"31.0.21923.11000", sameId) == DriverOrder::Same,
+       "same update on the same ID: order %d\n", (int)CompareVersionText(gpu, L"31.0.21923.11000", sameId));
+    ok(CompareVersionText(gpu, L"31.0.12027.9001", subsysId) == DriverOrder::Newer,
+       "older update on a hardware ID: order %d\n", (int)CompareVersionText(gpu, L"31.0.12027.9001", subsysId));
+    ok(CompareVersionText(gpu, L"31.0.12027.9001") == DriverOrder::Newer,
+       "update without IDs on a compatible-ID driver: order %d\n", (int)CompareVersionText(gpu, L"31.0.12027.9001"));
+
+    gpu.Inf = L"basicdisplay.inf";
+    gpu.Service = L"BasicDisplay";
+    gpu.DriverVersion = L"10.0.26100.1";
+    gpu.MatchingId = L"PCI\\CC_0300";
+    ok(CompareVersionText(gpu, L"1.0.0.0", sameId) == DriverOrder::Newer,
+       "vendor update over the class-code driver: order %d\n", (int)CompareVersionText(gpu, L"1.0.0.0", sameId));
+
+    gpu.MatchingId = L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002&REV_C2";
+    gpu.Inf = L"oem1.inf";
+    gpu.Service = L"amdkmdag";
+    gpu.DriverVersion = L"31.0.21923.11000";
+    ok(CompareVersionText(gpu, L"31.0.30000.0", sameId) == DriverOrder::Older,
+       "newer update on a compatible ID over a hardware-ID driver: order %d\n",
+       (int)CompareVersionText(gpu, L"31.0.30000.0", sameId));
+}
+
 static void CheckCatalogSource()
 {
     const wchar_t *nicIds[] = { L"PCI\\VEN_8086&DEV_15F3&SUBSYS_00008086&REV_03", L"PCI\\VEN_8086&DEV_15F3&SUBSYS_00008086" };
@@ -157,8 +197,86 @@ static void CheckNullDriver(const wchar_t *inf, const wchar_t *service, bool exp
        NullDriver(device), expected);
 }
 
+static void CheckInstallAllSelection()
+{
+    DeviceInfo generic = Device(L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002&REV_C2\\5&975E6B9D&0&00",
+                                { L"PCI\\VEN_1002&DEV_15D8&SUBSYS_01231002&REV_C2" },
+                                { L"PCI\\VEN_1002&DEV_15D8&REV_C2", L"PCI\\CC_0300" });
+    std::vector<std::vector<DeviceInfo>> groups;
+
+    generic.Inf = L"basicdisplay.inf";
+    generic.Service = L"BasicDisplay";
+    generic.MatchingId = L"PCI\\CC_0300";
+    ok(GenericDriver(generic), "the test device is not on a generic driver\n");
+
+    groups = MissingInstallAllGroups({ generic });
+    ok(groups.empty(), "a working device on a generic driver is selected for /installall\n");
+
+    groups = MissingInstallAllGroups({ generic }, true);
+    ok(groups.size() == 1 && groups[0].size() == 1,
+       "a working device on a generic driver is not selected for /installall /generic\n");
+
+    groups = MissingGroups({ generic }, true, true);
+    ok(groups.size() == 1 && groups[0].size() == 1,
+       "the interactive generic selection dropped the device\n");
+
+    generic.Problem = CM_PROB_FAILED_INSTALL;
+    groups = MissingInstallAllGroups({ generic });
+    ok(groups.size() == 1 && groups[0].size() == 1,
+       "a device that needs a driver is not selected for /installall\n");
+}
+
+static void CheckInstalledSectionRanks()
+{
+    std::vector<DeviceInfo> devices;
+    size_t checked = 0;
+
+    ok(EnumerateDevices(devices) == ERROR_SUCCESS, "EnumerateDevices failed\n");
+    for (const DeviceInfo &device : devices)
+    {
+        /* A device set up from the driver database names its decorated install section */
+        if (!HasDriver(device) || device.InfSection.find(L'.') == std::wstring::npos ||
+            _wcsnicmp(device.Inf.c_str(), L"oem", 3) == 0)
+        {
+            continue;
+        }
+        checked++;
+        ok(InstalledPackageRank(device) != MAXDWORD, "%ls: %ls [%ls] has no rank\n", device.InstanceId.c_str(),
+           device.Inf.c_str(), device.InfSection.c_str());
+    }
+    trace("%u device(s) on a decorated install section\n", (unsigned)checked);
+}
+
+static void CheckDriverlessFunctions()
+{
+    FunctionState before, after;
+
+    before.Working = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    after.Working = { L"DSP_CTLR_DEV_7AD0&VEN_8086&DEV_0222&SUBSYS_72708086&REV_0011" };
+    after.Driverless = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    ok(LeavesFunctionsDriverless(before, after), "a working function moved to another bus without a driver is not reported\n");
+    ok(FunctionsSettled(before, after), "a function present without a driver is still awaited\n");
+
+    after.Working = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    after.Driverless = { L"FUNC_02&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    ok(!LeavesFunctionsDriverless(before, after), "a new function without a driver next to the working one is reported\n");
+
+    after.Working.clear();
+    after.Driverless.clear();
+    ok(!LeavesFunctionsDriverless(before, after), "a function that has not come back is reported\n");
+    ok(!FunctionsSettled(before, after), "a function that has not come back is not awaited\n");
+
+    before.Working.clear();
+    after.Driverless = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    ok(!LeavesFunctionsDriverless(before, after), "a device that had no working function is reported\n");
+    ok(FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0888\\5&9201675&0&0001") == L"FUNC_01&VEN_10EC&DEV_0888",
+       "wrong function key\n");
+}
+
 START_TEST(DeviceRules)
 {
+    CheckDriverlessFunctions();
+    CheckInstalledSectionRanks();
     CheckNullDriver(L"oem27.inf", L"", true);
     CheckNullDriver(L"oem27.inf", L"amdgpio2", false);
     CheckNullDriver(L"", L"", false);
@@ -224,6 +342,8 @@ START_TEST(DeviceRules)
     CheckVersion(L"31.0.101.2140", L"32.0.101.2140", DriverOrder::Newer);
     CheckVersion(L"65535.0.0.0", L"1.0.0.0", DriverOrder::Older);
     CheckVersion(L"1.65535.0.0", L"2.0.0.0", DriverOrder::Newer);
+    CheckOfferedRank();
     CheckCatalogSource();
     CheckCatalogTarget();
+    CheckInstallAllSelection();
 }

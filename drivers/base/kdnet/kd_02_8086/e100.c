@@ -662,7 +662,7 @@ E100InitializeController(
     for (i = 0; i < 400; i++)
     {
         E100UpdateLink(Adapter);
-        if (*KdNet->LinkState)
+        if (*KdNet->LinkState || KdNetLocalBroadcast)
             break;
 
         E100Stall(10000);

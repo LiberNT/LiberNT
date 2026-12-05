@@ -6,10 +6,12 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/base/setup/lib)
 
 list(APPEND SOURCE
+    BcdPartitionPresent.c
     ForeignBootManager.c
     IsValidInstallDirectory.c
     PartitionListRegions.c
     PrepareUpgradeFileCopy.c
+    SystemPartitionChoice.c
     testlist.c
     precomp.h)
 
@@ -19,3 +21,9 @@ set_module_type(setuplib_unittest win32cui)
 add_importlibs(setuplib_unittest setupapi msvcrt kernel32 ntdll)
 #add_pch(setuplib_unittest precomp.h SOURCE)
 add_rostests_file(TARGET setuplib_unittest)
+
+# The catalog is generated here, because the test runs take only the files under modules/rostests of the build
+file(GENERATE
+     OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/setup-catalog.$<CONFIG>.sif
+     INPUT ${REACTOS_SOURCE_DIR}/image/data/txtsetup.sif)
+add_rostests_file(FILE ${CMAKE_CURRENT_BINARY_DIR}/setup-catalog.$<CONFIG>.sif SUBDIR testdata RENAME setup-catalog.sif)

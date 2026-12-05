@@ -197,11 +197,13 @@ TestRuntimeExceptionModules(VOID)
     hr = pWerRegisterRuntimeExceptionModule(L"WerHelper.dll", Blocks);
     ok_hex(hr, S_OK);
     hr = pWerUnregisterRuntimeExceptionModule(L"WerHelper.dll", Blocks + 1);
-    ok_hex(hr, WER_E_NOT_FOUND);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
     hr = pWerUnregisterRuntimeExceptionModule(L"WERHELPER.DLL", Blocks);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
+    hr = pWerUnregisterRuntimeExceptionModule(L"WerHelper.dll", Blocks);
     ok_hex(hr, S_OK);
     hr = pWerUnregisterRuntimeExceptionModule(L"WerHelper.dll", Blocks);
-    ok_hex(hr, WER_E_NOT_FOUND);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
 
     hr = pWerRegisterRuntimeExceptionModule(NULL, NULL);
     ok(FAILED(hr), "WerRegisterRuntimeExceptionModule(NULL) returned 0x%lx\n", hr);

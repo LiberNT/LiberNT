@@ -4,6 +4,9 @@
 #define MIN_COORD (INT_MIN / 16)
 #define MAX_COORD (INT_MAX / 16)
 
+/* Windows 11 fails a stretch whose extent reaches 128,000,000 */
+#define MAX_STRETCH_EXTENT 127999999
+
 /*
  * Applies matrix (which is made of FLOATOBJs) to the points array, which are made of integers.
  */

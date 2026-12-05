@@ -1,0 +1,13 @@
+
+add_definitions(-DUSE_WINE_TODOS -DD3DX10_SDK_VERSION=43)
+add_executable(d3dx10_43_winetest d3dx10.c testlist.c)
+target_compile_definitions(d3dx10_43_winetest PRIVATE WINETEST_USE_DBGSTR_LONGLONG WINETEST_USE_DBG_SPRINTF)
+target_compile_options(d3dx10_43_winetest PRIVATE -Wno-sometimes-uninitialized)
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    target_compile_options(d3dx10_43_winetest PRIVATE -Wno-maybe-uninitialized)
+endif()
+target_compile_options(d3dx10_43_winetest PRIVATE "SHELL:-include wine/debug.h")
+target_link_libraries(d3dx10_43_winetest wine)
+set_module_type(d3dx10_43_winetest win32cui)
+add_importlibs(d3dx10_43_winetest d3dx10_43 ole32 gdi32 user32 msvcrt kernel32 ntdll)
+add_rostests_file(TARGET d3dx10_43_winetest)

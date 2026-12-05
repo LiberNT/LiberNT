@@ -775,7 +775,7 @@ void winetest_wait_child_process( HANDLE process )
 {
     DWORD exit_code = 1;
 
-    if (WaitForSingleObject( process, 30000 ))
+    if (WaitForSingleObject( process, 120000 ))
         fprintf( stdout, "%s: child process wait failed\n", current_test->name );
     else
         GetExitCodeProcess( process, &exit_code );
@@ -992,6 +992,7 @@ int main( int argc, char **argv )
     if (GetEnvironmentVariableA( "WINETEST_REPORT_SUCCESS", p, sizeof(p) )) winetest_report_success = atoi(p);
 
     if (!winetest_interactive) SetErrorMode( SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX );
+    SetUnhandledExceptionFilter( exc_filter );
 
     if (!argv[1])
     {

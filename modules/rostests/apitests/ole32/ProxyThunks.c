@@ -1,0 +1,212 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Tests for the stubless client and proxy forwarding thunks of combase
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#define COBJMACROS
+#include <apitest.h>
+#include <objbase.h>
+#include <rpcproxy.h>
+#include <stdio.h>
+#include <initguid.h>
+#include "stubless_p.h"
+
+extern CStdPSFactoryBuffer gPFactory;
+extern const ProxyFileInfo *aProxyFileList;
+
+typedef int (STDMETHODCALLTYPE *SQUARE_FN)(void *, int);
+typedef int (STDMETHODCALLTYPE *ADD3_FN)(void *, int, int, int);
+
+static HMODULE Combase;
+static HANDLE ReadyEvent, StopEvent;
+static IStream *MarshalStream;
+
+static HRESULT STDMETHODCALLTYPE Test_QueryInterface(ITestStubless *iface, REFIID riid, void **out)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IPersist) || IsEqualIID(riid, &IID_ITestStubless))
+    {
+        *out = iface;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG STDMETHODCALLTYPE Test_AddRef(ITestStubless *iface)
+{
+    return 2;
+}
+
+static ULONG STDMETHODCALLTYPE Test_Release(ITestStubless *iface)
+{
+    return 1;
+}
+
+static HRESULT STDMETHODCALLTYPE Test_GetClassID(ITestStubless *iface, CLSID *clsid)
+{
+    *clsid = CLSID_TestStublessPS;
+    return S_OK;
+}
+
+static int STDMETHODCALLTYPE Test_Square(ITestStubless *iface, int x)
+{
+    return x * x;
+}
+
+static int STDMETHODCALLTYPE Test_Add3(ITestStubless *iface, int a, int b, int c)
+{
+    return a * 100 + b * 10 + c;
+}
+
+static ITestStublessVtbl TestVtbl =
+{
+    Test_QueryInterface, Test_AddRef, Test_Release, Test_GetClassID, Test_Square, Test_Add3
+};
+
+static ITestStubless TestObject = { &TestVtbl };
+
+static
+HRESULT
+RegisterProxy(
+    _Out_ DWORD *Cookie)
+{
+    IPSFactoryBuffer *Factory;
+    HRESULT hr;
+
+    hr = NdrDllGetClassObject(&CLSID_TestStublessPS, &IID_IPSFactoryBuffer, (void **)&Factory, &aProxyFileList,
+                              &CLSID_TestStublessPS, &gPFactory);
+    if (FAILED(hr))
+        return hr;
+    hr = CoRegisterClassObject(&CLSID_TestStublessPS, (IUnknown *)Factory, CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE,
+                               Cookie);
+    IPSFactoryBuffer_Release(Factory);
+    if (FAILED(hr))
+        return hr;
+    return CoRegisterPSClsid(&IID_ITestStubless, &CLSID_TestStublessPS);
+}
+
+static DWORD WINAPI ServerThread(void *Parameter)
+{
+    DWORD Cookie = 0, Index;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    hr = RegisterProxy(&Cookie);
+    ok(hr == S_OK, "server proxy registration: %lx\n", hr);
+    hr = CoMarshalInterThreadInterfaceInStream(&IID_ITestStubless, (IUnknown *)&TestObject, &MarshalStream);
+    ok(hr == S_OK, "marshal: %lx\n", hr);
+    SetEvent(ReadyEvent);
+    CoWaitForMultipleHandles(0, 10000, 1, &StopEvent, &Index);
+    if (Cookie)
+        CoRevokeClassObject(Cookie);
+    CoUninitialize();
+    return 0;
+}
+
+static
+VOID
+TestStublessClients(VOID)
+{
+    ITestStubless *Proxy = NULL;
+    HANDLE Thread;
+    DWORD Cookie = 0;
+    SQUARE_FN Square4;
+    ADD3_FN Add5;
+    void **Vtbl;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = RegisterProxy(&Cookie);
+    ok(hr == S_OK, "client proxy registration: %lx\n", hr);
+    ReadyEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    StopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, ServerThread, NULL, 0, NULL);
+    ok(WaitForSingleObject(ReadyEvent, 10000) == WAIT_OBJECT_0, "the server thread did not start\n");
+    hr = CoGetInterfaceAndReleaseStream(MarshalStream, &IID_ITestStubless, (void **)&Proxy);
+    ok(hr == S_OK, "unmarshal: %lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(Proxy != &TestObject, "no proxy\n");
+        ok(ITestStubless_Square(Proxy, 3) == 9, "Square through the proxy\n");
+        ok(ITestStubless_Add3(Proxy, 1, 2, 3) == 123, "Add3 through the proxy\n");
+
+        Square4 = (SQUARE_FN)GetProcAddress(Combase, "ObjectStublessClient4");
+        Add5 = (ADD3_FN)GetProcAddress(Combase, "ObjectStublessClient5");
+        ok(Square4 != NULL && Add5 != NULL, "missing stubless client thunks\n");
+        if (Square4 && Add5)
+        {
+            ok(Square4(Proxy, 7) == 49, "ObjectStublessClient4\n");
+            ok(Add5(Proxy, 4, 5, 6) == 456, "ObjectStublessClient5\n");
+        }
+        Vtbl = *(void ***)Proxy;
+        ok(Vtbl[4] == (void *)Square4 && Vtbl[5] == (void *)Add5, "the proxy does not use the combase thunks\n");
+        ITestStubless_Release(Proxy);
+    }
+    SetEvent(StopEvent);
+    WaitForSingleObject(Thread, 10000);
+    CloseHandle(Thread);
+    if (Cookie)
+        CoRevokeClassObject(Cookie);
+    CoUninitialize();
+}
+
+typedef struct _FORWARD_TARGET
+{
+    void **Vtbl;
+    int Id;
+} FORWARD_TARGET;
+
+static void *SeenThis;
+
+#define TARGET_METHOD(n) \
+    static int STDMETHODCALLTYPE Target##n(void *This, int a, int b) \
+    { \
+        SeenThis = This; \
+        return n * 1000 + a * 10 + b; \
+    }
+
+TARGET_METHOD(3) TARGET_METHOD(4) TARGET_METHOD(10) TARGET_METHOD(31) TARGET_METHOD(32)
+
+static
+VOID
+TestForwardingFunctions(VOID)
+{
+    static const ULONG Methods[] = { 3, 4, 10, 31, 32 };
+    void *Slots[33] = { 0 };
+    FORWARD_TARGET Target = { Slots, 42 };
+    struct
+    {
+        void *Unused[4];
+        FORWARD_TARGET *Target;
+    } Forwarder = { { 0 }, &Target };
+    char Name[64];
+    ULONG Index;
+
+    Slots[3] = (void *)Target3;
+    Slots[4] = (void *)Target4;
+    Slots[10] = (void *)Target10;
+    Slots[31] = (void *)Target31;
+    Slots[32] = (void *)Target32;
+    for (Index = 0; Index < RTL_NUMBER_OF(Methods); Index++)
+    {
+        int (STDMETHODCALLTYPE *Forward)(void *, int, int);
+
+        sprintf(Name, "NdrProxyForwardingFunction%lu", Methods[Index]);
+        Forward = (void *)GetProcAddress(Combase, Name);
+        ok(Forward != NULL, "%s is missing\n", Name);
+        if (!Forward)
+            continue;
+        SeenThis = NULL;
+        ok(Forward(&Forwarder, 7, 8) == (int)(Methods[Index] * 1000 + 78), "%s: wrong result\n", Name);
+        ok(SeenThis == &Target, "%s: called with %p\n", Name, SeenThis);
+    }
+}
+
+START_TEST(ProxyThunks)
+{
+    Combase = LoadLibraryW(L"combase.dll");
+    TestForwardingFunctions();
+    TestStublessClients();
+}

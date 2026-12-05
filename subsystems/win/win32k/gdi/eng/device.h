@@ -59,6 +59,22 @@ EngpCaptureListedMode(
     _In_ ULONG iModeNum,
     _Outptr_ PDEVMODEW *ppdm);
 
+VOID
+NTAPI
+EngpReleaseRemovedGraphicsDevices(VOID);
+
+VOID
+NTAPI
+EngpReleaseUnusedGraphicsDevices(VOID);
+
+PGRAPHICS_DEVICE
+NTAPI
+EngpGetDisconnectedGraphicsDevice(VOID);
+
+VOID
+NTAPI
+EngpReleaseAllGraphicsDevices(VOID);
+
 /* Read configuration of a graphics card from registry:
  * - pGraphicsDevice: instance of the graphics card
  * - pdm: on output, contains the values read in registry
@@ -86,5 +102,10 @@ EngpGetDisplayDriverAccelerationLevel(
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI
-InitDeviceImpl(VOID);
+InitDeviceImpl(
+    _In_ PDRIVER_OBJECT DriverObject);
+
+VOID
+NTAPI
+FreeDeviceImpl(VOID);
 

@@ -411,6 +411,49 @@ static void Test_References(void)
     ok (GetThreadDesktop(GetCurrentThreadId()) == hdesk1, "Expected GetThreadDesktop to return hdesk1\n");
 }
 
+static HDESK ShellDesk;
+
+static DWORD WINAPI PrivateShellThread(PVOID Parameter)
+{
+    HWND Shell;
+
+    ok(SetThreadDesktop(ShellDesk), "SetThreadDesktop failed with %lu\n", GetLastError());
+    Shell = CreateWindowExW(0, L"Static", L"Shell", WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    ok(Shell != NULL, "CreateWindowExW failed with %lu\n", GetLastError());
+    if (!Shell)
+        return 0;
+    ok(SetShellWindow(Shell), "SetShellWindow failed with %lu\n", GetLastError());
+    ok(GetShellWindow() == Shell, "GetShellWindow returned %p instead of %p\n", GetShellWindow(), Shell);
+    ok(DestroyWindow(Shell), "DestroyWindow failed with %lu\n", GetLastError());
+    return 0;
+}
+
+static void Test_ShellWindowOnPrivateStation(void)
+{
+    HWINSTA Original, Station;
+    HANDLE Thread;
+
+    Original = GetProcessWindowStation();
+    Station = CreateWindowStationW(L"LiberNTShellStation", 0, WINSTA_ALL_ACCESS, NULL);
+    ok(Station != NULL, "CreateWindowStationW failed with %lu\n", GetLastError());
+    if (!Station)
+        return;
+    ok(SetProcessWindowStation(Station), "SetProcessWindowStation failed with %lu\n", GetLastError());
+    ShellDesk = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(ShellDesk != NULL, "CreateDesktopW failed with %lu\n", GetLastError());
+    if (ShellDesk)
+    {
+        Thread = CreateThread(NULL, 0, PrivateShellThread, NULL, 0, NULL);
+        ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+        ok(WaitForSingleObject(Thread, 5000) == WAIT_OBJECT_0, "The shell thread did not end\n");
+        CloseHandle(Thread);
+    }
+    ok(SetProcessWindowStation(Original), "SetProcessWindowStation failed with %lu\n", GetLastError());
+    if (ShellDesk)
+        CloseDesktop(ShellDesk);
+    CloseWindowStation(Station);
+}
+
 START_TEST(desktop)
 {
     char **test_argv;
@@ -429,6 +472,7 @@ START_TEST(desktop)
         return;
     }
 
+    Test_ShellWindowOnPrivateStation();
     Test_InitialDesktop(test_argv[0]);
     Test_OpenInputDesktop();
     Test_References();

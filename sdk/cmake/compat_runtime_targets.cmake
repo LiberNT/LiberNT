@@ -37,6 +37,7 @@ set(COMPAT_RUNTIME_MODULES
     comdlg32
     coml2
     compstui
+    concrt140
     credui
     crypt32
     cryptbase
@@ -46,7 +47,32 @@ set(COMPAT_RUNTIME_MODULES
     cryptnet
     cryptsp
     cryptui
+    d3dcompiler_33
+    d3dcompiler_34
+    d3dcompiler_35
+    d3dcompiler_36
+    d3dcompiler_37
+    d3dcompiler_38
+    d3dcompiler_40
+    d3dcompiler_41
+    d3dcompiler_42
+    d3dcompiler_46
+    d3dim
+    d3dim700
     d3dwine
+    d3dx10_33
+    d3dx10_34
+    d3dx10_35
+    d3dx10_36
+    d3dx10_37
+    d3dx10_38
+    d3dx10_39
+    d3dx10_40
+    d3dx10_41
+    d3dx10_42
+    d3dx10_43
+    d3dx11_42
+    d3dx11_43
     dbgcore
     dbghelp
     d3d10
@@ -64,14 +90,29 @@ set(COMPAT_RUNTIME_MODULES
     d3dx9_43
     d3dxof
     dciman32
+    ddrawex
     devenum
     devobj
     dinput
     dispex
+    dmband
+    dmcompos
+    dmime
+    dmloader
+    dmscript
+    dmstyle
+    dmsynth
+    dmusic32
+    dpnaddr
+    dpnet
     dpnhpast
+    dpnhupnp
+    dpnlobby
+    dpvoice
     drvstore
     dsrole
     dssenh
+    dswave
     dxdiagn
     dcomp
     ddraw
@@ -95,6 +136,9 @@ set(COMPAT_RUNTIME_MODULES
     fontext
     fontsub
     fwpuclnt
+    gameinput
+    gameux
+    gamingtcui
     gdi32
     gdiplus
     getuname
@@ -194,7 +238,26 @@ set(COMPAT_RUNTIME_MODULES
     mstask
     msutb
     msvcirt
+    msvcp100
+    msvcp110
+    msvcp120
+    msvcp120_app
+    msvcp140
+    msvcp140_1
+    msvcp140_2
+    msvcp140_atomic_wait
+    msvcp140_codecvt_ids
+    msvcp60
+    msvcp70
+    msvcp71
+    msvcr100
+    msvcr110
+    msvcr120
+    msvcr120_app
+    msvcr70
+    msvcr71
     msvcrt
+    msvcrtd
     msvfw32
     msvidc32
     msvproc
@@ -308,8 +371,16 @@ set(COMPAT_RUNTIME_MODULES
     utildll
     uxtheme
     vbscript
+    vcomp
+    vcomp100
+    vcomp110
+    vcomp120
+    vcomp140
+    vcomp90
+    vcruntime140
     verifier
     version
+    virtdisk
     vssapi
     vulkan-1
     wbemdisp
@@ -351,18 +422,61 @@ set(COMPAT_RUNTIME_MODULES
     wtsapi32
     wsock32
     wuapi
+    x3daudio1_0
+    x3daudio1_1
+    x3daudio1_2
+    x3daudio1_3
+    x3daudio1_4
+    x3daudio1_5
+    x3daudio1_6
+    x3daudio1_7
+    xactengine2_0
+    xactengine2_4
+    xactengine2_7
+    xactengine2_9
+    xactengine3_0
+    xactengine3_1
+    xactengine3_2
+    xactengine3_3
+    xactengine3_4
+    xactengine3_5
+    xactengine3_6
+    xactengine3_7
+    xapofx1_1
+    xapofx1_2
+    xapofx1_3
+    xapofx1_4
+    xapofx1_5
+    xaudio2_0
+    xaudio2_1
+    xaudio2_2
+    xaudio2_3
+    xaudio2_4
+    xaudio2_5
+    xaudio2_6
+    xaudio2_7
+    xaudio2_8
     xinput1_1
     xinput1_2
     xinput1_3
     xinput1_4
     xinput9_1_0
     xaudio2_9
+    xinputuap
     xmllite
     xolehlp
     zipfldr)
 
 if(NOT EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/include/vulkan/vulkan.h")
     list(REMOVE_ITEM COMPAT_RUNTIME_MODULES vulkan-1)
+endif()
+
+if(MSVC)
+    # TODO: list these again once they build with MSVC
+    list(REMOVE_ITEM COMPAT_RUNTIME_MODULES concrt140 dmime dmsynth msvcp100 msvcp110 msvcp120
+        msvcp120_app msvcp140 msvcp140_1 msvcp140_2 msvcp140_atomic_wait msvcp140_codecvt_ids msvcp60
+        msvcp70 msvcp71 msvcr100 msvcr110 msvcr120 msvcr120_app msvcr70 msvcr71 msvcrtd vcomp vcomp100
+        vcomp110 vcomp120 vcomp140 vcomp90)
 endif()
 
 # These targets share an output basename with a regular module. Package them

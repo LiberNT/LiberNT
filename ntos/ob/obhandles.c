@@ -104,7 +104,8 @@ ObpValidateAccessMask(
     _In_ POBJECT_TYPE ObjectType,
     _Inout_ PACCESS_STATE AccessState,
     _In_ BOOLEAN DropExcess,
-    _In_ BOOLEAN Checked)
+    _In_ BOOLEAN Checked,
+    _In_ KPROCESSOR_MODE AccessMode)
 {
     PISECURITY_DESCRIPTOR Descriptor;
     BOOLEAN MaximumAllowed;
@@ -123,7 +124,7 @@ ObpValidateAccessMask(
 
     /* Creating an object settles for the bits its type defines; asking to
      * open one with any other bit is refused */
-    if (!DropExcess &&
+    if (!DropExcess && AccessMode != KernelMode &&
         (AccessState->RemainingDesiredAccess &
          ~(ObjectType->TypeInfo.ValidAccessMask | ACCESS_SYSTEM_SECURITY)))
     {
@@ -717,12 +718,15 @@ ObpIncrementHandleCount(
      */
     if (AccessState != NULL)
     {
+        /* FIXME: OBJ_FORCE_ACCESS_CHECK does not run the descriptor access check for a kernel-mode open */
         Status = ObpValidateAccessMask(ObjectType,
                                        AccessState,
                                        (BOOLEAN)(OpenReason == ObCreateHandle),
                                        (BOOLEAN)(OpenReason != ObCreateHandle &&
                                                  AccessMode != KernelMode &&
-                                                 CheckObjectAccess));
+                                                 CheckObjectAccess),
+                                       (HandleAttributes & OBJ_FORCE_ACCESS_CHECK) ?
+                                       UserMode : AccessMode);
         if (!NT_SUCCESS(Status)) return Status;
 
         if (OpenReason == ObCreateHandle)
@@ -742,9 +746,11 @@ ObpIncrementHandleCount(
         else if (AccessMode != KernelMode && CheckObjectAccess &&
                  OpenReason == ObOpenHandle &&
                  AccessState->RemainingDesiredAccess == 0 &&
-                 AccessState->PreviouslyGrantedAccess == 0)
+                 AccessState->PreviouslyGrantedAccess == 0 &&
+                 (ObjectType->TypeInfo.SecurityProcedure != SeDefaultObjectMethod ||
+                  ExGetObjectFastReference(*(PEX_FAST_REF)&Header->SecurityDescriptor) != NULL))
         {
-            /* An open for no access at all is refused, though a duplicate may carry none */
+            /* An open for no access at all is refused unless nothing secures the object; a duplicate may carry none */
             return STATUS_ACCESS_DENIED;
         }
         else if (AccessMode != KernelMode && CheckObjectAccess &&
@@ -813,9 +819,7 @@ ObpIncrementHandleCount(
 
     InterlockedIncrementSizeT(&Header->HandleCount);
 
-    InterlockedIncrement((PLONG)&ObjectType->TotalNumberOfHandles);
-    if (ObjectType->TotalNumberOfHandles > ObjectType->HighWaterNumberOfHandles)
-        ObjectType->HighWaterNumberOfHandles = ObjectType->TotalNumberOfHandles;
+    ObpIncrementTypeCount(&ObjectType->TotalNumberOfHandles, &ObjectType->HighWaterNumberOfHandles);
 
     if (ObjectType->TypeInfo.MaintainHandleCount && Process != NULL)
     {

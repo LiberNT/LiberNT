@@ -1474,6 +1474,27 @@ CywChipBringUp(
     return CywChipConfigureFirmware(Adapter);
 }
 
+static
+BOOLEAN
+CywCapabilityPresent(
+    _In_z_ PCSTR Capabilities,
+    _In_z_ PCSTR Name)
+{
+    SIZE_T NameLength = strlen(Name);
+    PCSTR Cursor = Capabilities;
+
+    while ((Cursor = strstr(Cursor, Name)) != NULL)
+    {
+        if ((Cursor == Capabilities || Cursor[-1] == ' ') &&
+            (Cursor[NameLength] == ' ' || Cursor[NameLength] == '\0'))
+        {
+            return TRUE;
+        }
+        Cursor += NameLength;
+    }
+    return FALSE;
+}
+
 NTSTATUS
 CywChipConfigureFirmware(
     _In_ PCYW_ADAPTER Adapter)
@@ -1532,7 +1553,7 @@ CywChipConfigureFirmware(
         ULONG Mpc = MAXULONG;
 
         Status = CywFilIovarGet(Adapter, "mpc", &Mpc, sizeof(Mpc));
-        DPRINT1("CYW: radio minimum power consumption mode %lu, left at the firmware default (0x%08lx)\n", Mpc, Status);
+        DPRINT("CYW: radio minimum power consumption mode %lu, left at the firmware default (0x%08lx)\n", Mpc, Status);
     }
 
     if (Adapter->CpuCoreType == CywCpuCoreArmCr4 ||
@@ -1603,7 +1624,7 @@ CywChipConfigureFirmware(
         {
             Adapter->ScanVersion = ScanVersion.ScanVerMajor;
         }
-        DPRINT1("CYW: firmware scan_ver %u.%u major %u, scan parameters v%u\n", ScanVersion.Version, ScanVersion.Length,
+        DPRINT("CYW: firmware scan_ver %u.%u major %u, scan parameters v%u\n", ScanVersion.Version, ScanVersion.Length,
                 ScanVersion.ScanVerMajor, Adapter->ScanVersion);
     }
 
@@ -1619,7 +1640,7 @@ CywChipConfigureFirmware(
                               (WlcVersion.WlcVerMajor == 14 &&
                                (WlcVersion.WlcVerMinor == 2 || WlcVersion.WlcVerMinor == 4));
         }
-        DPRINT1("CYW: firmware wlc_ver %u.%u, join parameters v%u\n", WlcVersion.WlcVerMajor,
+        DPRINT("CYW: firmware wlc_ver %u.%u, join parameters v%u\n", WlcVersion.WlcVerMajor,
                 WlcVersion.WlcVerMinor, Adapter->JoinV1 ? 1 : 0);
     }
 
@@ -1628,7 +1649,34 @@ CywChipConfigureFirmware(
 
         Adapter->FirmwareSupplicantSupported =
             NT_SUCCESS(CywFilIovarGet(Adapter, "sup_wpa", &SupWpa, sizeof(SupWpa)));
-        DPRINT1("CYW: firmware supplicant %s\n", Adapter->FirmwareSupplicantSupported ? "available" : "unavailable");
+        DPRINT("CYW: firmware supplicant %s\n", Adapter->FirmwareSupplicantSupported ? "available" : "unavailable");
+    }
+
+    {
+        CHAR Capabilities[512];
+
+        RtlZeroMemory(Capabilities, sizeof(Capabilities));
+        Adapter->FirmwareSaeSupported =
+            NT_SUCCESS(CywFilIovarGet(Adapter, "cap", Capabilities, sizeof(Capabilities) - 1)) &&
+            CywCapabilityPresent(Capabilities, "sae");
+        DPRINT("CYW: firmware SAE %s\n", Adapter->FirmwareSaeSupported ? "available" : "unavailable");
+    }
+
+    if (Adapter->Pcie == NULL)
+    {
+        UCHAR PlatformAddress[CYW_ADDRESS_LENGTH];
+
+        if (CywSdioQueryPlatformAddress(Adapter, PlatformAddress))
+        {
+            Status = CywFilIovarSet(Adapter, "cur_etheraddr", PlatformAddress, CYW_ADDRESS_LENGTH);
+            DPRINT1("CYW: platform address %02x:%02x:%02x:%02x:%02x:%02x: 0x%08lx\n", PlatformAddress[0],
+                    PlatformAddress[1], PlatformAddress[2], PlatformAddress[3], PlatformAddress[4],
+                    PlatformAddress[5], Status);
+        }
+        else
+        {
+            DPRINT("CYW: no platform address, keeping the address the chip reports\n");
+        }
     }
 
     Status = CywFilIovarGet(Adapter, "cur_etheraddr",

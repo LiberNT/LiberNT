@@ -423,6 +423,9 @@ PspDeleteJob(
 
     PAGED_CODE();
 
+    ASSERT(IsListEmpty(&Job->ProcessListHead));
+    ASSERT(IsListEmpty(&Job->ChildJobListHead));
+
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
     if (Job->JobLinks.Flink != NULL) RemoveEntryList(&Job->JobLinks);
@@ -558,7 +561,7 @@ PspAssignProcessToJob(
     {
         ExAcquireResourceSharedLite(&Job->JobLock, TRUE);
 
-        if (Job->CloseDone || Job->DisallowNewProcesses)
+        if (Job->DisallowNewProcesses)
         {
             Status = STATUS_INVALID_PARAMETER;
         }

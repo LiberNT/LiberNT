@@ -573,6 +573,35 @@ DxgkVidPnCaptureCompositorGeneration(
     return Generation;
 }
 
+BOOLEAN
+DxgkVidPnCompositorOccluded(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId)
+{
+    PDXGKP_SOURCE_OWNER_ADAPTER_STATE State;
+    PDXGKP_VIDPN_SOURCE_OWNER Owner;
+    BOOLEAN Occluded = FALSE;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Device != NULL);
+    if (SourceId >= DXGKP_MAX_SOURCES)
+        return FALSE;
+    DxgkpEnsureSourceOwnerMutex();
+    ExAcquireFastMutex(&g_SourceOwnerMutex);
+    State = DxgkpFindSourceOwnerAdapterLocked(Adapter);
+    if (State != NULL && State->Owners[SourceId].OwnerDevice != NULL)
+    {
+        Owner = &State->Owners[SourceId];
+        Occluded = DxgkFlipCoreCompositorOccluded(Owner->OwnerDevice == Device,
+                                                  Owner->OwnerType == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVE ||
+                                                  Owner->OwnerType == D3DKMT_VIDPNSOURCEOWNER_EXCLUSIVEGDI);
+    }
+    ExReleaseFastMutex(&g_SourceOwnerMutex);
+    return Occluded;
+}
+
 NTSTATUS
 DxgkVidPnAcquireScanoutLease(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -2172,6 +2201,7 @@ typedef struct _DXGKP_HOTPLUG_MONITOR_SNAPSHOT
     BOOLEAN EdidValid;
     ULONG ChildUid;
     ULONG64 ChildStateGeneration;
+    ULONG64 ChildConnectSequence;
     LONG64 ChildEnumerationEpoch;
     D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
     UCHAR Edid[128];
@@ -2393,6 +2423,7 @@ DxgkpSnapshotHotPlugMonitor(
         Snapshot->Connected = TRUE;
         Snapshot->ChildUid = ConnectedChild->Descriptor.ChildUid;
         Snapshot->ChildStateGeneration = ConnectedChild->StateGeneration;
+        Snapshot->ChildConnectSequence = ConnectedChild->ConnectSequence;
         Snapshot->EdidValid = ConnectedChild->EdidValid;
         if (Snapshot->EdidValid)
         {
@@ -2873,8 +2904,8 @@ DxgkpHotPlugRebuildWorker(
     PAGED_CODE();
     for (;;)
     {
-        if (InterlockedExchange(&Adapter->ConnectorChangePending, 0) != 0 &&
-            Adapter->State == DxgkAdapterStateStarted)
+        if (DxgkHotPlugWorkCoreTakeConnectorChange(&Adapter->ConnectorChangePending,
+                                                   Adapter->State == DxgkAdapterStateStarted))
         {
             DxgkpDrainConnectionChanges(Adapter);
         }
@@ -3780,6 +3811,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     KIRQL ChildOldIrql;
     BOOLEAN NotifyMonitorEvent = FALSE;
     BOOLEAN PathsChanged = FALSE;
+    BOOLEAN MonitorArrived = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -3937,6 +3969,15 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Adapter->CommittedHeight = CommitResult.CommittedHeight;
     Adapter->VidPnCommitted = CommitResult.VidPnCommitted;
     Adapter->HeadlessDesktop = CommitResult.HeadlessDesktop;
+    MonitorArrived = Snapshot->Connected &&
+                     (!Adapter->MonitorEventValid || Adapter->MonitorEventChildUid != Snapshot->ChildUid ||
+                      Adapter->MonitorEventConnectSequence != Snapshot->ChildConnectSequence);
+    if (MonitorArrived && CommitResult.VidPnCommitted)
+    {
+        Adapter->MonitorEventValid = TRUE;
+        Adapter->MonitorEventChildUid = Snapshot->ChildUid;
+        Adapter->MonitorEventConnectSequence = Snapshot->ChildConnectSequence;
+    }
     DxgkVidPnPublishVsyncTargetMap(Adapter, CommitResult.VidPnCommitted ? Candidate : NULL);
     if (Snapshot->Connected && Snapshot->EdidValid && MatchingChild != NULL)
     {
@@ -3949,11 +3990,14 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Candidate = NULL;
     KeReleaseSpinLock(&Adapter->ChildListLock, ChildOldIrql);
     KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
-    DxgkpDisplayPublishInitialMode(Adapter);
+    DxgkpDisplayPublishInitialMode(Adapter, FALSE);
     DxgkVidPnDestroyDisplayModeCache(Adapter);
-    NotifyMonitorEvent = CommitResult.VidPnCommitted &&
-                         (Snapshot->Connected || PathsChanged ||
-                          CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight);
+    NotifyMonitorEvent = DxgkHotPlugWorkCoreNotifiesDisplayChange(
+                             CommitResult.VidPnCommitted,
+                             MonitorArrived,
+                             CommitResult.CommittedWidth != 0 && CommitResult.CommittedHeight != 0,
+                             PathsChanged,
+                             CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight);
     if (CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight ||
         (!Snapshot->Connected && !CommitResult.HeadlessDesktop))
         DxgkpDestroySharedPrimaryLocked(Adapter);
@@ -8278,6 +8322,38 @@ DxgkpIsRefreshRateSpecified(
 }
 
 BOOLEAN
+DxgkVidPnQueryTargetMonitorPreferredSize(
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_ PUINT Width,
+    _Out_ PUINT Height)
+{
+    PDXGKP_MONITOR_SOURCE_MODESET MonitorSet;
+    ULONG TargetIndex;
+    SIZE_T Index;
+
+    *Width = *Height = 0;
+    ASSERT(VidPn != NULL);
+    ASSERT(VidPn->Signature == DXGKP_VIDPN_SIGNATURE);
+    TargetIndex = DxgkVidPnTargetIndexFromId(VidPn, TargetId);
+    MonitorSet = TargetIndex != MAXULONG ? VidPn->MonitorModeSets[TargetIndex] : NULL;
+    for (Index = 0; MonitorSet != NULL && Index < MonitorSet->NumModes; Index++)
+    {
+        CONST D3DKMDT_MONITOR_SOURCE_MODE *Mode = &MonitorSet->Modes[Index];
+
+        if (Mode->Preference != D3DKMDT_MP_PREFERRED ||
+            Mode->Origin != D3DKMDT_MCO_MONITORDESCRIPTOR ||
+            Mode->VideoSignalInfo.ActiveSize.cx == 0 ||
+            Mode->VideoSignalInfo.ActiveSize.cy == 0)
+            continue;
+        *Width = Mode->VideoSignalInfo.ActiveSize.cx;
+        *Height = Mode->VideoSignalInfo.ActiveSize.cy;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+BOOLEAN
 DxgkVidPnQueryMonitorPreferredMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Out_ PULONG Width,
@@ -9269,7 +9345,7 @@ DxgkVidPnSetVideoMode(
     }
     if (Adapter->SharedPrimaryWidth != Result.CommittedWidth || Adapter->SharedPrimaryHeight != Result.CommittedHeight)
         DxgkpDestroySharedPrimaryLocked(Adapter);
-    DxgkpDisplayPublishInitialMode(Adapter);
+    DxgkpDisplayPublishInitialMode(Adapter, TRUE);
     DxgkpSyncSourcePrimariesLocked(Adapter);
     for (TargetModeIndex = 0;
          TargetModeIndex < Current->NumPaths &&

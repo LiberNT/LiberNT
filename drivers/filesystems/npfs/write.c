@@ -179,7 +179,7 @@ NpFsdWrite(IN PDEVICE_OBJECT DeviceObject,
     IO_STATUS_BLOCK IoStatus;
     LIST_ENTRY DeferredList;
     PAGED_CODE();
-    NpSlowWriteCalls++;
+    InterlockedIncrement(&NpSlowWriteCalls);
 
     InitializeListHead(&DeferredList);
     IoStack = IoGetCurrentIrpStackLocation(Irp);

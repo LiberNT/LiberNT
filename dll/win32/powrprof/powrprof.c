@@ -163,16 +163,26 @@ static const POWRPROF_PROCESSOR_DEFAULT PowrProfProcessorDefaults[] =
     {&GUID_PROCESSOR_CORE_PARKING_DECREASE_POLICY, {{0, 0}, {0, 0}, {0, 0}}},
     {&GUID_PROCESSOR_PARKING_CONCURRENCY_THRESHOLD, {{97, 97}, {97, 97}, {97, 97}}},
     {&GUID_PROCESSOR_PARKING_HEADROOM_THRESHOLD, {{20, 20}, {20, 20}, {20, 20}}},
-    {&GUID_PROCESSOR_CORE_PARKING_OVER_UTILIZATION_THRESHOLD, {{85, 85}, {90, 90}, {60, 60}}}
+    {&GUID_PROCESSOR_CORE_PARKING_OVER_UTILIZATION_THRESHOLD, {{85, 85}, {90, 90}, {60, 60}}},
+    {&GUID_SYSTEM_COOLING_POLICY, {{1, 0}, {0, 0}, {1, 1}}}
 };
 
 C_ASSERT(_countof(PowrProfSchemes) == _countof(PowrProfProcessorDefaults[0].Values));
+
+/* Energy saver: the charge it engages at, its policy and the brightness it keeps, in the order of PowrProfSchemes */
+static const POWRPROF_PROCESSOR_DEFAULT PowrProfEnergySaverDefaults[] =
+{
+    {&GUID_ENERGY_SAVER_BATTERY_THRESHOLD, {{0, 30}, {0, 0}, {0, 0}}},
+    {&GUID_ENERGY_SAVER_POLICY, {{0, 1}, {0, 0}, {0, 0}}},
+    {&GUID_ENERGY_SAVER_BRIGHTNESS, {{70, 70}, {100, 100}, {100, 100}}}
+};
 
 static const POWRPROF_SETTING_INFO PowrProfSubgroups[] =
 {
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, NULL, L"Processor power management", L"Settings that control the power management of the processor."},
     {&PowrProfVideoSubgroup, NULL, L"Display", L"Display settings."},
-    {&PowrProfSleepSubgroup, NULL, L"Sleep", L"Sleep settings."}
+    {&PowrProfSleepSubgroup, NULL, L"Sleep", L"Sleep settings."},
+    {&PowrProfDiskSubgroup, NULL, L"Hard disk", L"Hard disk settings."}
 };
 
 static const POWRPROF_SETTING_INFO PowrProfSettings[] =
@@ -183,7 +193,46 @@ static const POWRPROF_SETTING_INFO PowrProfSettings[] =
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, L"Processor energy performance preference policy", L"Specify how much processor performance to trade for energy savings.", POWER_ATTRIBUTE_HIDE},
     {&PowrProfVideoSubgroup, &PowrProfVideoPowerdownTimeout, L"Turn off display after", L"Specify how long the computer is inactive before the display turns off.", POWER_ATTRIBUTE_SHOW_AOAC},
     {&PowrProfSleepSubgroup, &PowrProfStandbyTimeout, L"Sleep after", L"Specify how long the computer is inactive before it sleeps.", POWER_ATTRIBUTE_SHOW_AOAC},
-    {&PowrProfSleepSubgroup, &PowrProfHibernateTimeout, L"Hibernate after", L"Specify how long the computer is inactive before it hibernates."}
+    {&PowrProfSleepSubgroup, &PowrProfHibernateTimeout, L"Hibernate after", L"Specify how long the computer is inactive before it hibernates."},
+    {&PowrProfDiskSubgroup, &PowrProfDiskPowerdownTimeout, L"Turn off hard disk after", L"Specify how long the computer is inactive before the hard disk turns off."},
+    {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_SYSTEM_COOLING_POLICY, L"System cooling policy", L"Specify whether the processor slows down before the fans speed up.", POWER_ATTRIBUTE_HIDE}
+};
+
+typedef struct _POWRPROF_SETTING_RANGE
+{
+    const GUID *Setting;
+    DWORD Minimum;
+    DWORD Maximum;
+    DWORD Increment;
+    LPCWSTR Units;
+} POWRPROF_SETTING_RANGE;
+
+static const POWRPROF_SETTING_RANGE PowrProfRanges[] =
+{
+    {&GUID_PROCESSOR_THROTTLE_MINIMUM, 0, 100, 1, L"%"},
+    {&GUID_PROCESSOR_THROTTLE_MAXIMUM, 0, 100, 1, L"%"},
+    {&GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, 0, 100, 1, L"%"},
+    {&PowrProfVideoPowerdownTimeout, 0, MAXDWORD, 1, L"Seconds"},
+    {&PowrProfStandbyTimeout, 0, MAXDWORD, 1, L"Seconds"},
+    {&PowrProfHibernateTimeout, 0, MAXDWORD, 1, L"Seconds"},
+    {&PowrProfDiskPowerdownTimeout, 0, MAXDWORD, 1, L"Seconds"}
+};
+
+typedef struct _POWRPROF_SETTING_CHOICE
+{
+    const GUID *Setting;
+    ULONG Index;
+    DWORD Value;
+    LPCWSTR Name;
+    LPCWSTR Description;
+} POWRPROF_SETTING_CHOICE;
+
+static const POWRPROF_SETTING_CHOICE PowrProfChoices[] =
+{
+    {&GUID_PROCESSOR_PERF_AUTONOMOUS_MODE, 0, 0, L"Disabled", L"The operating system chooses the processor performance state."},
+    {&GUID_PROCESSOR_PERF_AUTONOMOUS_MODE, 1, 1, L"Enabled", L"The processor chooses its own performance state."},
+    {&GUID_SYSTEM_COOLING_POLICY, 0, 1, L"Passive", L"Slow the processor down before speeding the fans up."},
+    {&GUID_SYSTEM_COOLING_POLICY, 1, 0, L"Active", L"Speed the fans up before slowing the processor down."}
 };
 
 static BOOL
@@ -460,6 +509,20 @@ POWRPROF_GetBuiltinSettingDefaults(
         *Value = 3;
         return ERROR_SUCCESS;
     }
+    if (IsEqualGUID(Subgroup, &GUID_ENERGY_SAVER_SUBGROUP))
+    {
+        UINT Index;
+
+        for (Index = 0; Index < _countof(PowrProfEnergySaverDefaults); Index++)
+        {
+            if (IsEqualGUID(PowrProfEnergySaverDefaults[Index].Setting, Setting))
+            {
+                *Value = PowrProfEnergySaverDefaults[Index].Values[Defaults - PowrProfSchemes][AcValue ? PoAc : PoDc];
+                return ERROR_SUCCESS;
+            }
+        }
+        return ERROR_FILE_NOT_FOUND;
+    }
     if (!IsEqualGUID(Subgroup, &GUID_PROCESSOR_SETTINGS_SUBGROUP))
         return ERROR_FILE_NOT_FOUND;
     if (IsEqualGUID(Setting, &GUID_PROCESSOR_THROTTLE_MINIMUM))
@@ -684,6 +747,17 @@ POWRPROF_ReadProcessorPolicyValues(
     return Values->Minimum <= Values->Maximum ? ERROR_SUCCESS : ERROR_INVALID_DATA;
 }
 
+/* The system cooling policy index 0 is passive and 1 active; the kernel takes the cooling mode itself */
+static DWORD
+POWRPROF_SettingValueFromIndex(
+    const GUID *Setting,
+    DWORD Index)
+{
+    if (IsEqualGUID(Setting, &GUID_SYSTEM_COOLING_POLICY))
+        return (Index == 0) ? 1 : 0;
+    return Index;
+}
+
 static DWORD
 POWRPROF_ApplyProcessorPolicyValues(
     const GUID *Scheme,
@@ -706,7 +780,15 @@ POWRPROF_ApplyProcessorPolicyValues(
         Error = POWRPROF_ReadValueIndex(Scheme, &GUID_PROCESSOR_SETTINGS_SUBGROUP, PowrProfProcessorDefaults[Index].Setting,
                                         PowerCondition == PoAc, &Value);
         if (Error == ERROR_SUCCESS)
-            Error = POWRPROF_ApplyPowerSetting(PowrProfProcessorDefaults[Index].Setting, PowerCondition, Value);
+            Error = POWRPROF_ApplyPowerSetting(PowrProfProcessorDefaults[Index].Setting, PowerCondition,
+                                               POWRPROF_SettingValueFromIndex(PowrProfProcessorDefaults[Index].Setting, Value));
+    }
+    for (Index = 0; Index < _countof(PowrProfEnergySaverDefaults) && Error == ERROR_SUCCESS; Index++)
+    {
+        Error = POWRPROF_ReadValueIndex(Scheme, &GUID_ENERGY_SAVER_SUBGROUP, PowrProfEnergySaverDefaults[Index].Setting,
+                                        PowerCondition == PoAc, &Value);
+        if (Error == ERROR_SUCCESS)
+            Error = POWRPROF_ApplyPowerSetting(PowrProfEnergySaverDefaults[Index].Setting, PowerCondition, Value);
     }
     if (Error == ERROR_SUCCESS)
         Error = POWRPROF_ApplyGuidPowerSetting(&GUID_POWERSCHEME_PERSONALITY, PowerCondition, Scheme);
@@ -1965,16 +2047,273 @@ DWORD WINAPI PowerReadDescription(HKEY RootPowerKey, const GUID *Scheme,
     return POWRPROF_ReadText(Scheme, SubGroup, PowerSettings, TRUE, Buffer, BufferSize);
 }
 
-POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void)
-{
-   FIXME("stub\n");
-   return PlatformRoleDesktop;
-}
+/* ACPI specification: byte offset of Preferred_PM_Profile in the FADT */
+#define POWRPROF_FADT_PREFERRED_PROFILE 45
 
+/* The firmware's preferred profile names the role; without one, battery devices that are not a UPS make it mobile */
 POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRoleEx(ULONG version)
 {
-    FIXME("%lu stub.\n", version);
-    return PlatformRoleDesktop;
+    SYSTEM_POWER_CAPABILITIES Capabilities;
+    UCHAR Profile = PlatformRoleUnspecified;
+    ULONG Maximum;
+    PUCHAR Fadt;
+    UINT Size;
+
+    TRACE("(%lu)\n", version);
+
+    /* The version only bounds the roles a preferred profile may name; any other version is answered too */
+    Maximum = (version == POWER_PLATFORM_ROLE_V1) ? POWER_PLATFORM_ROLE_V1_MAX : POWER_PLATFORM_ROLE_V2_MAX;
+
+    Size = GetSystemFirmwareTable('ACPI', 'PCAF', NULL, 0);
+    if (Size > POWRPROF_FADT_PREFERRED_PROFILE && (Fadt = HeapAlloc(GetProcessHeap(), 0, Size)) != NULL)
+    {
+        if (GetSystemFirmwareTable('ACPI', 'PCAF', Fadt, Size) == Size)
+            Profile = Fadt[POWRPROF_FADT_PREFERRED_PROFILE];
+        HeapFree(GetProcessHeap(), 0, Fadt);
+    }
+    if (Profile != PlatformRoleUnspecified && Profile < Maximum)
+        return (POWER_PLATFORM_ROLE)Profile;
+
+    /* TODO: a preferred profile beyond the roles of the version asked for is not mapped */
+    if (!GetPwrCapabilities(&Capabilities))
+        return PlatformRoleDesktop;
+    return (Capabilities.SystemBatteriesPresent && !Capabilities.BatteriesAreShortTerm) ? PlatformRoleMobile : PlatformRoleDesktop;
+}
+
+/* The event only reports a thermal condition: the shutdown and hibernate types (0, 1) do not act on the machine */
+DWORD WINAPI PowerReportThermalEvent(PTHERMAL_EVENT Event)
+{
+    if (!Event || !Event->Initiator)
+        return ERROR_INVALID_PARAMETER;
+    if (Event->Type > 1 && Event->Type != MAXULONG)
+        return ERROR_INVALID_PARAMETER;
+
+    TRACE("Thermal event %lu from %s: %lu, trip point %lu\n", Event->Type, debugstr_w(Event->Initiator),
+          Event->Temperature, Event->TripPointTemperature);
+    /* TODO: the event is not handed to the power manager to record (the ThermalEvent level's input layout is private) */
+    return ERROR_SUCCESS;
+}
+
+static BOOL
+POWRPROF_IsBuiltinDefinition(
+    const GUID *Subgroup,
+    const GUID *Setting);
+
+static VOID
+POWRPROF_FormatPossibleKey(
+    WCHAR SubKey[32],
+    ULONG PossibleSettingIndex);
+
+/* A definition in the registry wins over the built-in one */
+static DWORD
+POWRPROF_ReadDefinitionValue(
+    const GUID *Subgroup,
+    const GUID *Setting,
+    LPCWSTR SubKey,
+    LPCWSTR ValueName,
+    DWORD *Type,
+    BYTE *Buffer,
+    DWORD *Size)
+{
+    HKEY Key;
+    DWORD Error;
+
+    if (POWRPROF_OpenDefinitionKey(Subgroup, Setting, SubKey, KEY_QUERY_VALUE, FALSE, &Key) != ERROR_SUCCESS)
+        return ERROR_FILE_NOT_FOUND;
+    Error = RegQueryValueExW(Key, ValueName, NULL, Type, Buffer, Size);
+    RegCloseKey(Key);
+    return Error;
+}
+
+static const POWRPROF_SETTING_RANGE *
+POWRPROF_FindRange(
+    const GUID *Subgroup,
+    const GUID *Setting)
+{
+    UINT Index;
+
+    if (!POWRPROF_IsBuiltinDefinition(Subgroup, Setting))
+        return NULL;
+    for (Index = 0; Index < _countof(PowrProfRanges); Index++)
+    {
+        if (IsEqualGUID(PowrProfRanges[Index].Setting, Setting))
+            return &PowrProfRanges[Index];
+    }
+    return NULL;
+}
+
+static const POWRPROF_SETTING_CHOICE *
+POWRPROF_FindChoice(
+    const GUID *Subgroup,
+    const GUID *Setting,
+    ULONG PossibleSettingIndex)
+{
+    UINT Index;
+
+    if (!POWRPROF_IsBuiltinDefinition(Subgroup, Setting))
+        return NULL;
+    for (Index = 0; Index < _countof(PowrProfChoices); Index++)
+    {
+        if (IsEqualGUID(PowrProfChoices[Index].Setting, Setting) && PowrProfChoices[Index].Index == PossibleSettingIndex)
+            return &PowrProfChoices[Index];
+    }
+    return NULL;
+}
+
+static DWORD
+POWRPROF_ReadRange(
+    const GUID *Subgroup,
+    const GUID *Setting,
+    LPCWSTR ValueName,
+    LPDWORD Value)
+{
+    const POWRPROF_SETTING_RANGE *Range;
+    DWORD Type, Size = sizeof(DWORD), Stored;
+
+    if (!Value)
+        return ERROR_INVALID_PARAMETER;
+    if (!Setting)
+        return ERROR_FILE_NOT_FOUND;
+    if (POWRPROF_ReadDefinitionValue(Subgroup, Setting, NULL, ValueName, &Type, (BYTE *)&Stored, &Size) == ERROR_SUCCESS &&
+        Type == REG_DWORD && Size == sizeof(DWORD))
+    {
+        *Value = Stored;
+        return ERROR_SUCCESS;
+    }
+    Range = POWRPROF_FindRange(Subgroup, Setting);
+    if (!Range)
+        return ERROR_FILE_NOT_FOUND;
+    if (!wcscmp(ValueName, L"ValueMin"))
+        *Value = Range->Minimum;
+    else if (!wcscmp(ValueName, L"ValueMax"))
+        *Value = Range->Maximum;
+    else
+        *Value = Range->Increment;
+    return ERROR_SUCCESS;
+}
+
+/* A text the registry holds is returned as stored; a built-in one is copied in */
+static DWORD
+POWRPROF_ReadDefinitionText(
+    const GUID *Subgroup,
+    const GUID *Setting,
+    LPCWSTR SubKey,
+    LPCWSTR ValueName,
+    LPCWSTR Builtin,
+    UCHAR *Buffer,
+    DWORD *BufferSize)
+{
+    DWORD Type, Size, Error;
+
+    if (!BufferSize)
+        return ERROR_INVALID_PARAMETER;
+    if (!Setting)
+        return ERROR_FILE_NOT_FOUND;
+    Size = Buffer ? *BufferSize : 0;
+    Error = POWRPROF_ReadDefinitionValue(Subgroup, Setting, SubKey, ValueName, &Type, Buffer, &Size);
+    if ((Error == ERROR_SUCCESS || Error == ERROR_MORE_DATA) && (Type == REG_SZ || Type == REG_EXPAND_SZ))
+    {
+        *BufferSize = Size;
+        return (Error == ERROR_MORE_DATA && Buffer) ? ERROR_MORE_DATA : ERROR_SUCCESS;
+    }
+    if (!Builtin)
+        return ERROR_FILE_NOT_FOUND;
+    return POWRPROF_ReturnString(Builtin, Buffer, BufferSize);
+}
+
+DWORD WINAPI PowerReadValueMin(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, LPDWORD ValueMinimum)
+{
+    TRACE("(%p,%s,%s,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), ValueMinimum);
+    return POWRPROF_ReadRange(SubGroupOfPowerSettingsGuid, PowerSettingGuid, L"ValueMin", ValueMinimum);
+}
+
+DWORD WINAPI PowerReadValueMax(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, LPDWORD ValueMaximum)
+{
+    TRACE("(%p,%s,%s,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), ValueMaximum);
+    return POWRPROF_ReadRange(SubGroupOfPowerSettingsGuid, PowerSettingGuid, L"ValueMax", ValueMaximum);
+}
+
+DWORD WINAPI PowerReadValueIncrement(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, LPDWORD ValueIncrement)
+{
+    TRACE("(%p,%s,%s,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), ValueIncrement);
+    return POWRPROF_ReadRange(SubGroupOfPowerSettingsGuid, PowerSettingGuid, L"ValueIncrement", ValueIncrement);
+}
+
+DWORD WINAPI PowerReadValueUnitsSpecifier(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, UCHAR *Buffer, LPDWORD BufferSize)
+{
+    const POWRPROF_SETTING_RANGE *Range = PowerSettingGuid ? POWRPROF_FindRange(SubGroupOfPowerSettingsGuid, PowerSettingGuid) : NULL;
+
+    TRACE("(%p,%s,%s,%p,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), Buffer, BufferSize);
+    return POWRPROF_ReadDefinitionText(SubGroupOfPowerSettingsGuid, PowerSettingGuid, NULL, L"ValueUnits",
+                                       Range ? Range->Units : NULL, Buffer, BufferSize);
+}
+
+DWORD WINAPI PowerReadPossibleFriendlyName(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, ULONG PossibleSettingIndex, PUCHAR Buffer, LPDWORD BufferSize)
+{
+    const POWRPROF_SETTING_CHOICE *Choice = PowerSettingGuid ? POWRPROF_FindChoice(SubGroupOfPowerSettingsGuid, PowerSettingGuid, PossibleSettingIndex) : NULL;
+    WCHAR SubKey[32];
+
+    TRACE("(%p,%s,%s,%lu,%p,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), PossibleSettingIndex, Buffer, BufferSize);
+    POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
+    return POWRPROF_ReadDefinitionText(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, szFriendlyName,
+                                       Choice ? Choice->Name : NULL, Buffer, BufferSize);
+}
+
+DWORD WINAPI PowerReadPossibleDescription(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, ULONG PossibleSettingIndex, PUCHAR Buffer, LPDWORD BufferSize)
+{
+    const POWRPROF_SETTING_CHOICE *Choice = PowerSettingGuid ? POWRPROF_FindChoice(SubGroupOfPowerSettingsGuid, PowerSettingGuid, PossibleSettingIndex) : NULL;
+    WCHAR SubKey[32];
+
+    TRACE("(%p,%s,%s,%lu,%p,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), PossibleSettingIndex, Buffer, BufferSize);
+    POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
+    return POWRPROF_ReadDefinitionText(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, szSettingDescription,
+                                       Choice ? Choice->Description : NULL, Buffer, BufferSize);
+}
+
+DWORD WINAPI PowerReadPossibleValue(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, PULONG Type, ULONG PossibleSettingIndex, PUCHAR Buffer, LPDWORD BufferSize)
+{
+    const POWRPROF_SETTING_CHOICE *Choice;
+    WCHAR SubKey[32];
+    DWORD StoredType, Size, Error;
+
+    TRACE("(%p,%s,%s,%p,%lu,%p,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), Type, PossibleSettingIndex, Buffer, BufferSize);
+
+    if (!BufferSize)
+        return ERROR_INVALID_PARAMETER;
+    if (!PowerSettingGuid)
+        return ERROR_FILE_NOT_FOUND;
+    POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
+    Size = Buffer ? *BufferSize : 0;
+    Error = POWRPROF_ReadDefinitionValue(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, L"SettingValue", &StoredType, Buffer, &Size);
+    if (Error == ERROR_SUCCESS || Error == ERROR_MORE_DATA)
+    {
+        if (Type)
+            *Type = StoredType;
+        *BufferSize = Size;
+        return (Error == ERROR_MORE_DATA && Buffer) ? ERROR_MORE_DATA : ERROR_SUCCESS;
+    }
+
+    Choice = POWRPROF_FindChoice(SubGroupOfPowerSettingsGuid, PowerSettingGuid, PossibleSettingIndex);
+    if (!Choice)
+        return ERROR_FILE_NOT_FOUND;
+    if (Type)
+        *Type = REG_DWORD;
+    if (Buffer && *BufferSize < sizeof(DWORD))
+    {
+        *BufferSize = sizeof(DWORD);
+        return ERROR_MORE_DATA;
+    }
+    if (Buffer)
+        memcpy(Buffer, &Choice->Value, sizeof(DWORD));
+    *BufferSize = sizeof(DWORD);
+    return ERROR_SUCCESS;
+}
+
+POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void)
+{
+    TRACE("()\n");
+
+    return PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V1);
 }
 
 static DWORD
@@ -2088,6 +2427,13 @@ typedef struct _POWRPROF_NOTIFY_REGISTRATION
     PDEVICE_NOTIFY_CALLBACK_ROUTINE Callback;
     PVOID Context;
     PTP_WORK Work;
+    HPOWERNOTIFY UserNotify;
+    DWORD LastLength;
+    BYTE Last[sizeof(GUID)];
+    BOOL HasLast;
+    DWORD PendingLength;
+    BYTE Pending[sizeof(GUID)];
+    BOOL HasPending;
 } POWRPROF_NOTIFY_REGISTRATION, *PPOWRPROF_NOTIFY_REGISTRATION;
 
 static SRWLOCK PowrProfNotifyLock = SRWLOCK_INIT;
@@ -2137,12 +2483,139 @@ POWRPROF_CurrentSettingValue(
         ReleaseSemaphore(PPRegSemaphore, 1, NULL);
         if (Error != ERROR_SUCCESS)
             return FALSE;
+        Value = POWRPROF_SettingValueFromIndex(Setting, Value);
         RtlCopyMemory(Data, &Value, sizeof(Value));
         *Length = sizeof(Value);
         return TRUE;
     }
     ReleaseSemaphore(PPRegSemaphore, 1, NULL);
     return FALSE;
+}
+
+/* Later changes come through a message window registered with user32, which hears them from the kernel */
+static INIT_ONCE PowrProfWindowOnce = INIT_ONCE_STATIC_INIT;
+static HWND PowrProfWindow;
+
+/* The last value the window heard for each setting: a later registration of the same setting starts from it */
+typedef struct _POWRPROF_HEARD_SETTING
+{
+    GUID Setting;
+    DWORD Length;
+    BYTE Value[sizeof(GUID)];
+} POWRPROF_HEARD_SETTING;
+
+static POWRPROF_HEARD_SETTING PowrProfHeard[32];
+static ULONG PowrProfHeardCount;
+
+static POWRPROF_HEARD_SETTING *
+POWRPROF_FindHeardLocked(
+    const GUID *Setting,
+    BOOL Add)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < PowrProfHeardCount; Index++)
+    {
+        if (IsEqualGUID(&PowrProfHeard[Index].Setting, Setting))
+            return &PowrProfHeard[Index];
+    }
+    if (!Add || PowrProfHeardCount == _countof(PowrProfHeard))
+        return NULL;
+    PowrProfHeard[PowrProfHeardCount].Setting = *Setting;
+    return &PowrProfHeard[PowrProfHeardCount++];
+}
+
+static LRESULT CALLBACK
+POWRPROF_NotifyWindowProc(
+    HWND Window,
+    UINT Message,
+    WPARAM WParam,
+    LPARAM LParam)
+{
+    const POWERBROADCAST_SETTING *Setting = (const POWERBROADCAST_SETTING *)LParam;
+    PPOWRPROF_NOTIFY_REGISTRATION Registration;
+    PLIST_ENTRY Entry;
+
+    if (Message == WM_POWERBROADCAST && WParam == PBT_POWERSETTINGCHANGE && Setting &&
+        Setting->DataLength <= sizeof(Registration->Pending))
+    {
+        POWRPROF_HEARD_SETTING *Heard;
+
+        /* Each registration's own work delivers the change, so unregistering waits for it */
+        AcquireSRWLockExclusive(&PowrProfNotifyLock);
+        Heard = POWRPROF_FindHeardLocked(&Setting->PowerSetting, TRUE);
+        if (Heard)
+        {
+            Heard->Length = Setting->DataLength;
+            memcpy(Heard->Value, Setting->Data, Setting->DataLength);
+        }
+        for (Entry = PowrProfNotifyList.Flink; Entry != &PowrProfNotifyList; Entry = Entry->Flink)
+        {
+            Registration = CONTAINING_RECORD(Entry, POWRPROF_NOTIFY_REGISTRATION, Entry);
+            if (Registration->SuspendResume || !Registration->Work || !IsEqualGUID(&Registration->Setting, &Setting->PowerSetting))
+                continue;
+            Registration->HasPending = TRUE;
+            Registration->PendingLength = Setting->DataLength;
+            memcpy(Registration->Pending, Setting->Data, Setting->DataLength);
+            SubmitThreadpoolWork(Registration->Work);
+        }
+        ReleaseSRWLockExclusive(&PowrProfNotifyLock);
+        return TRUE;
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static DWORD WINAPI
+POWRPROF_NotifyWindowThread(
+    LPVOID Context)
+{
+    WNDCLASSW Class = {0};
+    HANDLE Ready = Context;
+    MSG Message;
+
+    Class.lpfnWndProc = POWRPROF_NotifyWindowProc;
+    Class.hInstance = GetModuleHandleW(L"powrprof.dll");
+    Class.lpszClassName = L"PowrProfSettingNotify";
+    RegisterClassW(&Class);
+    PowrProfWindow = CreateWindowExW(0, Class.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, Class.hInstance, NULL);
+    SetEvent(Ready);
+    if (!PowrProfWindow)
+        return 0;
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+    return 0;
+}
+
+static BOOL CALLBACK
+POWRPROF_StartNotifyWindow(
+    PINIT_ONCE InitOnce,
+    PVOID Parameter,
+    PVOID *Context)
+{
+    HMODULE Module;
+    HANDLE Ready, Thread;
+
+    UNREFERENCED_PARAMETER(InitOnce);
+    UNREFERENCED_PARAMETER(Parameter);
+    UNREFERENCED_PARAMETER(Context);
+
+    /* The window's thread runs this module's code for as long as the process lives */
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            (LPCWSTR)POWRPROF_NotifyWindowProc, &Module))
+    {
+        return TRUE;
+    }
+    Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Ready)
+        return TRUE;
+    Thread = CreateThread(NULL, 0, POWRPROF_NotifyWindowThread, Ready, 0, NULL);
+    if (Thread)
+    {
+        WaitForSingleObject(Ready, 5000);
+        CloseHandle(Thread);
+    }
+    CloseHandle(Ready);
+    return TRUE;
 }
 
 static VOID CALLBACK
@@ -2163,8 +2636,37 @@ POWRPROF_SettingNotifyWork(
 
     UNREFERENCED_PARAMETER(Work);
 
-    if (!Callback || !POWRPROF_CurrentSettingValue(&Registration->Setting, Broadcast.Setting.Data, &Length))
+    BOOL Pending, Repeat;
+
+    if (!Callback)
         return;
+    AcquireSRWLockExclusive(&PowrProfNotifyLock);
+    Pending = Registration->HasPending;
+    if (Pending)
+    {
+        Length = Registration->PendingLength;
+        memcpy(Broadcast.Setting.Data, Registration->Pending, Length);
+        Registration->HasPending = FALSE;
+    }
+    ReleaseSRWLockExclusive(&PowrProfNotifyLock);
+    if (!Pending && !POWRPROF_CurrentSettingValue(&Registration->Setting, Broadcast.Setting.Data, &Length))
+        return;
+    if (Length > sizeof(Registration->Last))
+        return;
+
+    /* A registration is told a value once: the first report and each change reach its callback, a repeat does not */
+    AcquireSRWLockExclusive(&PowrProfNotifyLock);
+    Repeat = Registration->HasLast && Registration->LastLength == Length && !memcmp(Registration->Last, Broadcast.Setting.Data, Length);
+    if (!Repeat)
+    {
+        Registration->HasLast = TRUE;
+        Registration->LastLength = Length;
+        memcpy(Registration->Last, Broadcast.Setting.Data, Length);
+    }
+    ReleaseSRWLockExclusive(&PowrProfNotifyLock);
+    if (Repeat)
+        return;
+
     Broadcast.Setting.PowerSetting = Registration->Setting;
     Broadcast.Setting.DataLength = Length;
     /* The callback may unregister this registration, which waits for the callbacks of its work */
@@ -2210,6 +2712,22 @@ POWRPROF_RegisterNotification(
     InsertTailList(&PowrProfNotifyList, &Registration->Entry);
     ReleaseSRWLockExclusive(&PowrProfNotifyLock);
 
+    if (!SuspendResume && InitOnceExecuteOnce(&PowrProfWindowOnce, POWRPROF_StartNotifyWindow, NULL, NULL) && PowrProfWindow)
+    {
+        POWRPROF_HEARD_SETTING *Heard;
+
+        AcquireSRWLockExclusive(&PowrProfNotifyLock);
+        Heard = POWRPROF_FindHeardLocked(&Registration->Setting, FALSE);
+        if (Heard && Heard->Length <= sizeof(Registration->Pending))
+        {
+            Registration->HasPending = TRUE;
+            Registration->PendingLength = Heard->Length;
+            memcpy(Registration->Pending, Heard->Value, Heard->Length);
+        }
+        ReleaseSRWLockExclusive(&PowrProfNotifyLock);
+        Registration->UserNotify = RegisterPowerSettingNotification(PowrProfWindow, &Registration->Setting, DEVICE_NOTIFY_WINDOW_HANDLE);
+    }
+
     *RegistrationHandle = Registration;
     if (Registration->Work)
         SubmitThreadpoolWork(Registration->Work);
@@ -2240,6 +2758,8 @@ POWRPROF_UnregisterNotification(
 
     if (!Registration)
         return ERROR_INVALID_PARAMETER;
+    if (Registration->UserNotify)
+        UnregisterPowerSettingNotification(Registration->UserNotify);
     if (Registration->Work)
     {
         WaitForThreadpoolWorkCallbacks(Registration->Work, TRUE);
@@ -2268,7 +2788,6 @@ DWORD WINAPI PowerSettingRegisterNotification(const GUID *setting, DWORD flags, 
 {
     TRACE("(%s,0x%08lx,%p,%p)\n", debugstr_guid(setting), flags, recipient, handle);
 
-    /* TODO: later changes, and the console display and monitor states, need a notification from the kernel; only the current power source, scheme personality and scheme settings are delivered */
     return POWRPROF_RegisterNotification(setting, FALSE, flags, recipient, handle);
 }
 
@@ -2297,39 +2816,224 @@ DWORD WINAPI PowerWriteACValueIndex(HKEY key, const GUID *scheme, const GUID *su
 #endif
 }
 
+static const WCHAR szPowerSchemesKey[] = L"SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes";
+static const WCHAR szActiveOverlayAc[] = L"ActiveOverlayAcPowerScheme";
+static const WCHAR szActiveOverlayDc[] = L"ActiveOverlayDcPowerScheme";
+
+static BOOL
+POWRPROF_IsPowerMode(
+    const GUID *Overlay)
+{
+    return IsEqualGUID(Overlay, &GUID_POWER_MODE_NONE) ||
+           IsEqualGUID(Overlay, &GUID_POWER_MODE_BEST_EFFICIENCY) ||
+           IsEqualGUID(Overlay, &GUID_POWER_MODE_PERFORMANCE) ||
+           IsEqualGUID(Overlay, &GUID_POWER_MODE_BEST_PERFORMANCE);
+}
+
+/* The power mode is kept for each power source; the one in use is the source the machine runs on now */
+static BOOL
+POWRPROF_OnAcPower(VOID)
+{
+    SYSTEM_BATTERY_STATE State;
+
+    return !NT_SUCCESS(CallNtPowerInformation(SystemBatteryState, NULL, 0, &State, sizeof(State))) || State.AcOnLine;
+}
+
+static DWORD
+POWRPROF_ReadPowerMode(
+    BOOL AcValue,
+    GUID *Overlay)
+{
+    WCHAR Text[40];
+    DWORD Type, Size = sizeof(Text) - sizeof(WCHAR);
+    HKEY Key;
+    LONG Error;
+
+    *Overlay = GUID_POWER_MODE_NONE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szPowerSchemesKey, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        return ERROR_SUCCESS;
+    Error = RegQueryValueExW(Key, AcValue ? szActiveOverlayAc : szActiveOverlayDc, NULL, &Type, (BYTE *)Text, &Size);
+    RegCloseKey(Key);
+    if (Error != ERROR_SUCCESS || Type != REG_SZ)
+        return ERROR_SUCCESS;
+    Text[Size / sizeof(WCHAR)] = UNICODE_NULL;
+    if (UuidFromStringW(Text, Overlay) != RPC_S_OK || !POWRPROF_IsPowerMode(Overlay))
+        *Overlay = GUID_POWER_MODE_NONE;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+POWRPROF_WritePowerMode(
+    BOOL AcValue,
+    const GUID *Overlay)
+{
+    WCHAR Text[37];
+    HKEY Key;
+    LONG Error;
+
+    POWRPROF_FormatKeyGuid(Text, Overlay);
+    Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, szPowerSchemesKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Error = RegSetValueExW(Key, AcValue ? szActiveOverlayAc : szActiveOverlayDc, 0, REG_SZ, (const BYTE *)Text,
+                           (DWORD)(wcslen(Text) + 1) * sizeof(WCHAR));
+    RegCloseKey(Key);
+    return Error;
+}
+
+DWORD WINAPI PowerGetActualOverlayScheme(GUID *ActualOverlayGuid)
+{
+    TRACE("(%p)\n", ActualOverlayGuid);
+
+    if (!ActualOverlayGuid)
+        return ERROR_INVALID_PARAMETER;
+    return POWRPROF_ReadPowerMode(POWRPROF_OnAcPower(), ActualOverlayGuid);
+}
+
+DWORD WINAPI PowerGetEffectiveOverlayScheme(GUID *EffectiveOverlayGuid)
+{
+    TRACE("(%p)\n", EffectiveOverlayGuid);
+
+    if (!EffectiveOverlayGuid)
+        return ERROR_INVALID_PARAMETER;
+    /* TODO: energy saver does not make best efficiency the effective power mode */
+    return POWRPROF_ReadPowerMode(POWRPROF_OnAcPower(), EffectiveOverlayGuid);
+}
+
+DWORD WINAPI PowerSetActiveOverlayScheme(GUID OverlaySchemeGuid)
+{
+    DWORD Error;
+
+    TRACE("(%s)\n", debugstr_guid(&OverlaySchemeGuid));
+
+    if (!POWRPROF_IsPowerMode(&OverlaySchemeGuid))
+        return ERROR_INVALID_PARAMETER;
+    Error = AcquirePwrProfSemaphoreError();
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Error = POWRPROF_WritePowerMode(POWRPROF_OnAcPower(), &OverlaySchemeGuid);
+    ReleaseSemaphore(PPRegSemaphore, 1, NULL);
+    return Error;
+}
+
+/* TODO: PowerGetOverlaySchemes and PowerGet/SetUserConfiguredOverlayScheme are not provided */
+
 typedef struct _POWRPROF_EFFECTIVE_MODE_REGISTRATION
 {
     EFFECTIVE_POWER_MODE_CALLBACK *Callback;
     PVOID Context;
-    PTP_WORK Work;
+    HANDLE Thread;
+    HANDLE Stop;
+    HANDLE Wake;
+    volatile LONG Saver;
+    volatile LONG FreeOnExit;
 } POWRPROF_EFFECTIVE_MODE_REGISTRATION;
 
+/* While energy saver is on, its level is the effective power mode */
 static EFFECTIVE_POWER_MODE
-POWRPROF_GetEffectivePowerMode(VOID)
+POWRPROF_GetEffectivePowerMode(
+    LONG Saver)
 {
     EFFECTIVE_POWER_MODE Mode = EffectivePowerModeBalanced;
-    GUID *Scheme;
+    GUID *Scheme, Overlay;
 
+    if (Saver == ENERGY_SAVER_HIGH_SAVINGS)
+        return EffectivePowerModeEnergySaverHighSavings;
+    if (Saver == ENERGY_SAVER_STANDARD)
+        return EffectivePowerModeEnergySaverStandard;
     if (PowerGetActiveScheme(NULL, &Scheme) == ERROR_SUCCESS)
     {
         if (IsEqualGUID(Scheme, &GUID_MAX_POWER_SAVINGS))
             Mode = EffectivePowerModeBetterBattery;
         else if (IsEqualGUID(Scheme, &GUID_MIN_POWER_SAVINGS))
             Mode = EffectivePowerModeHighPerformance;
+        else if (IsEqualGUID(Scheme, &GUID_TYPICAL_POWER_SAVINGS) &&
+                 POWRPROF_ReadPowerMode(POWRPROF_OnAcPower(), &Overlay) == ERROR_SUCCESS)
+        {
+            if (IsEqualGUID(&Overlay, &GUID_POWER_MODE_BEST_EFFICIENCY))
+                Mode = EffectivePowerModeBetterBattery;
+            else if (IsEqualGUID(&Overlay, &GUID_POWER_MODE_PERFORMANCE))
+                Mode = EffectivePowerModeHighPerformance;
+            else if (IsEqualGUID(&Overlay, &GUID_POWER_MODE_BEST_PERFORMANCE))
+                Mode = EffectivePowerModeMaxPerformance;
+        }
+        /* TODO: a power mode chosen while a plan other than Balanced is active is not reported */
         LocalFree(Scheme);
     }
     return Mode;
 }
 
-static VOID CALLBACK
-POWRPROF_EffectivePowerModeWork(
-    PTP_CALLBACK_INSTANCE Instance,
+/* Each registration is told the mode at once, then again whenever the plan or the power mode changes it */
+static ULONG CALLBACK
+POWRPROF_EnergySaverChanged(
     PVOID Context,
-    PTP_WORK Work)
+    ULONG Type,
+    PVOID Setting)
 {
     POWRPROF_EFFECTIVE_MODE_REGISTRATION *Registration = Context;
+    const POWERBROADCAST_SETTING *Value = Setting;
 
-    Registration->Callback(POWRPROF_GetEffectivePowerMode(), Registration->Context);
+    if (Type == PBT_POWERSETTINGCHANGE && Value && Value->DataLength == sizeof(DWORD))
+    {
+        InterlockedExchange(&Registration->Saver, *(const LONG *)Value->Data);
+        SetEvent(Registration->Wake);
+    }
+    return 0;
+}
+
+static DWORD WINAPI
+POWRPROF_EffectivePowerModeThread(
+    LPVOID Context)
+{
+    POWRPROF_EFFECTIVE_MODE_REGISTRATION *Registration = Context;
+    EFFECTIVE_POWER_MODE Mode, Last;
+    DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS Saver = { POWRPROF_EnergySaverChanged, Registration };
+    HPOWERNOTIFY SaverNotify = NULL;
+    HKEY Keys[2] = { NULL, NULL };
+    HANDLE Events[2];
+    DWORD Index;
+
+    Events[0] = Registration->Stop;
+    Events[1] = Registration->Wake;
+    if (Events[1])
+        PowerSettingRegisterNotification(&GUID_ENERGY_SAVER_STATUS, DEVICE_NOTIFY_CALLBACK, &Saver, &SaverNotify);
+    RegCreateKeyExW(HKEY_LOCAL_MACHINE, szPowerSchemesKey, 0, NULL, 0, KEY_NOTIFY, NULL, &Keys[0], NULL);
+    RegCreateKeyExW(HKEY_CURRENT_USER, szUserPowerConfigSubKey, 0, NULL, 0, KEY_NOTIFY, NULL, &Keys[1], NULL);
+
+    Last = POWRPROF_GetEffectivePowerMode(Registration->Saver);
+    Registration->Callback(Last, Registration->Context);
+    while (Events[1])
+    {
+        for (Index = 0; Index < _countof(Keys); Index++)
+        {
+            if (Keys[Index])
+                RegNotifyChangeKeyValue(Keys[Index], FALSE, REG_NOTIFY_CHANGE_LAST_SET, Events[1], TRUE);
+        }
+        if (WaitForMultipleObjects(_countof(Events), Events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
+            break;
+        Mode = POWRPROF_GetEffectivePowerMode(Registration->Saver);
+        if (Mode != Last)
+        {
+            Last = Mode;
+            Registration->Callback(Mode, Registration->Context);
+        }
+    }
+
+    if (SaverNotify)
+        PowerSettingUnregisterNotification(SaverNotify);
+    for (Index = 0; Index < _countof(Keys); Index++)
+    {
+        if (Keys[Index])
+            RegCloseKey(Keys[Index]);
+    }
+    if (Registration->FreeOnExit)
+    {
+        CloseHandle(Registration->Thread);
+        CloseHandle(Registration->Stop);
+        CloseHandle(Registration->Wake);
+        HeapFree(GetProcessHeap(), 0, Registration);
+    }
+    return 0;
 }
 
 HRESULT WINAPI PowerRegisterForEffectivePowerModeNotifications(ULONG version, EFFECTIVE_POWER_MODE_CALLBACK *callback, void *context, void **handle)
@@ -2342,19 +3046,26 @@ HRESULT WINAPI PowerRegisterForEffectivePowerModeNotifications(ULONG version, EF
     if ((version != EFFECTIVE_POWER_MODE_V1 && version != EFFECTIVE_POWER_MODE_V2) || !callback || !handle)
         return E_INVALIDARG;
 
-    Registration = HeapAlloc(GetProcessHeap(), 0, sizeof(*Registration));
+    Registration = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Registration));
     if (!Registration)
         return E_OUTOFMEMORY;
     Registration->Callback = callback;
     Registration->Context = context;
-    Registration->Work = CreateThreadpoolWork(POWRPROF_EffectivePowerModeWork, Registration, NULL);
-    if (!Registration->Work)
+    Registration->Saver = ENERGY_SAVER_OFF;
+    Registration->Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Registration->Wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (Registration->Stop && Registration->Wake)
+        Registration->Thread = CreateThread(NULL, 0, POWRPROF_EffectivePowerModeThread, Registration, 0, NULL);
+    if (!Registration->Thread)
     {
         hr = HRESULT_FROM_WIN32(GetLastError());
+        if (Registration->Stop)
+            CloseHandle(Registration->Stop);
+        if (Registration->Wake)
+            CloseHandle(Registration->Wake);
         HeapFree(GetProcessHeap(), 0, Registration);
         return hr;
     }
-    SubmitThreadpoolWork(Registration->Work);
     *handle = Registration;
     return S_OK;
 }
@@ -2367,8 +3078,18 @@ HRESULT WINAPI PowerUnregisterFromEffectivePowerModeNotifications(void *handle)
 
     if (!Registration)
         return E_INVALIDARG;
-    WaitForThreadpoolWorkCallbacks(Registration->Work, FALSE);
-    CloseThreadpoolWork(Registration->Work);
+    /* A callback that unregisters itself leaves the freeing to its own thread */
+    if (GetThreadId(Registration->Thread) == GetCurrentThreadId())
+    {
+        InterlockedExchange(&Registration->FreeOnExit, TRUE);
+        SetEvent(Registration->Stop);
+        return S_OK;
+    }
+    SetEvent(Registration->Stop);
+    WaitForSingleObject(Registration->Thread, INFINITE);
+    CloseHandle(Registration->Thread);
+    CloseHandle(Registration->Stop);
+    CloseHandle(Registration->Wake);
     HeapFree(GetProcessHeap(), 0, Registration);
     return S_OK;
 }

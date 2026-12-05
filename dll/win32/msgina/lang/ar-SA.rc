@@ -1,0 +1,59 @@
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_LOGGEDOUTSAS "مرحبًا!"
+    IDS_PRESSCTRLALTDELETE "اضغط على Control+Alt+Delete لتسجيل الدخول."
+    IDS_ASKFORUSER "اسم المستخدم:"
+    IDS_ASKFORPASSWORD "كلمة المرور:"
+END
+
+/* Shutdown Dialog Strings */
+STRINGTABLE
+BEGIN
+    IDS_SHUTDOWN_SHUTDOWN "إيقاف التشغيل"
+    IDS_SHUTDOWN_RESTART "إعادة التشغيل"
+    IDS_SHUTDOWN_SLEEP "السكون"
+    IDS_SHUTDOWN_HIBERNATE "الإسبات"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_LOGONUI_HINT_SIGNIN "اضغط على أي مفتاح أو انقر لتسجيل الدخول"
+    IDS_LOGONUI_HINT_UNLOCK "اضغط على أي مفتاح أو انقر لإلغاء التأمين"
+    IDS_LOGONUI_HINT_CAD_SIGNIN "اضغط على Ctrl+Alt+Delete لتسجيل الدخول"
+    IDS_LOGONUI_HINT_CAD_UNLOCK "اضغط على Ctrl+Alt+Delete لإلغاء التأمين"
+    IDS_LOGONUI_USERNAME "اسم المستخدم"
+    IDS_LOGONUI_PASSWORD "كلمة المرور"
+    IDS_LOGONUI_OTHER_USER "مستخدم آخر"
+    IDS_LOGONUI_WELCOME "مرحبًا"
+    IDS_LOGONUI_CAPSLOCK "Caps Lock قيد التشغيل"
+    IDS_LOGONUI_WRONG_PASSWORD "اسم المستخدم أو كلمة المرور غير صحيحة. حاول مرة أخرى."
+    IDS_LOGONUI_DISABLED "هذا الحساب معطّل."
+    IDS_LOGONUI_LOCKED_OUT "هذا الحساب مؤمّن. حاول مرة أخرى لاحقًا أو اطلب المساعدة من مسؤول."
+    IDS_LOGONUI_ACCOUNT_EXPIRED "انتهت صلاحية هذا الحساب."
+    IDS_LOGONUI_LOGON_HOURS "لا يمكن لهذا الحساب تسجيل الدخول في الوقت الحالي."
+    IDS_LOGONUI_WORKSTATION "لا يمكن لهذا الحساب تسجيل الدخول على هذا الجهاز."
+    IDS_LOGONUI_RESTRICTION "لا يمكن لهذا الحساب تسجيل الدخول الآن."
+    IDS_LOGONUI_FAILED "لم ينجح تسجيل الدخول. حاول مرة أخرى."
+    IDS_LOGONUI_PASSWORD_EXPIRED "انتهت صلاحية كلمة المرور. اختر كلمة مرور جديدة للمتابعة."
+    IDS_LOGONUI_PASSWORD_MUST_CHANGE "اختر كلمة مرور جديدة قبل تسجيل الدخول لأول مرة."
+    IDS_LOGONUI_UNLOCK_OTHER "يمكن لـ %s أو أحد المسؤولين فقط إلغاء تأمين هذا الجهاز."
+    IDS_LOGONUI_LOCK "تأمين"
+    IDS_LOGONUI_SIGN_OUT "تسجيل الخروج"
+    IDS_LOGONUI_CHANGE_PASSWORD "تغيير كلمة مرور"
+    IDS_LOGONUI_TASK_MANAGER "إدارة المهام"
+    IDS_LOGONUI_CANCEL "إلغاء الأمر"
+    IDS_LOGONUI_OLD_PASSWORD "كلمة المرور القديمة"
+    IDS_LOGONUI_NEW_PASSWORD "كلمة المرور الجديدة"
+    IDS_LOGONUI_CONFIRM_PASSWORD "تأكيد كلمة المرور"
+    IDS_LOGONUI_MISMATCH "كلمتا المرور غير متطابقتين."
+    IDS_LOGONUI_CHANGE_FAILED "تعذّر تغيير كلمة المرور. تحقق من كلمة المرور القديمة وحاول مرة أخرى."
+    IDS_LOGONUI_PASSWORD_RULES "لا تلبي كلمة المرور الجديدة متطلبات كلمة المرور."
+    IDS_LOGONUI_OK "موافق"
+    IDS_LOGONUI_CHANGED "تم تغيير كلمة المرور."
+    IDS_LOGONUI_EMERGENCY_TITLE "إعادة التشغيل في حالات الطوارئ"
+    IDS_LOGONUI_EMERGENCY_TEXT "حدد موافق لإعادة التشغيل فورًا. سيتم فقد أي شيء لم تحفظه. استخدم هذا كملاذ أخير فقط."
+    IDS_LOGONUI_SIGN_IN "تسجيل الدخول"
+    IDS_LOGONUI_DATE_FORMAT "dddd، d MMMM"
+END

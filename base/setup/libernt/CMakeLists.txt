@@ -30,7 +30,8 @@ file(GLOB libernt_rc_deps res/*.*)
 list(APPEND libernt_rc_deps
     ${REACTOS_SOURCE_DIR}/base/system/userinit/res/rosbitmap.bmp
     ${REACTOS_SOURCE_DIR}/base/system/userinit/res/rosbitmap_mask.bmp
-    ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt)
+    ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
+    ${REACTOS_SOURCE_DIR}/image/data/componentfiles.txt)
 add_rc_deps(libernt.rc ${libernt_rc_deps})
 # The file system the system/install volume is planned with by default.  This is the release default of this
 # product: the F2FS root is what the medium exists to install.  LIBERNT_SYSTEM_FS (environment) still overrides

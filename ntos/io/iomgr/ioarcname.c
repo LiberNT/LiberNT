@@ -651,7 +651,7 @@ IopCreateArcNames(
                           LoaderBlock->ArcHalDeviceName);
     }
 
-    DPRINT1("I/O: the loader named boot device %Z, hal device %Z, remote boot %u\n",
+    DPRINT("I/O: the loader named boot device %Z, hal device %Z, remote boot %u\n",
             &IoArcBootDeviceName,
             &IoArcHalDeviceName,
             IoRemoteBootClient);
@@ -668,7 +668,7 @@ IopCreateArcNames(
         Status = IopCreateArcNamesDisk(LoaderBlock, FALSE, &FoundBoot);
         if (!NT_SUCCESS(Status)) return Status;
 
-        DPRINT1("I/O: attempt %lu, the disks %s the boot device\n",
+        DPRINT("I/O: attempt %lu, the disks %s the boot device\n",
                 Attempt,
                 FoundBoot ? "answered to" : "did not answer to");
 
@@ -677,7 +677,7 @@ IopCreateArcNames(
             Status = IopCreateArcNamesCd(LoaderBlock, FALSE, &FoundBoot);
             if (!NT_SUCCESS(Status)) return Status;
 
-            DPRINT1("I/O: attempt %lu, the CD drives %s the boot device\n",
+            DPRINT("I/O: attempt %lu, the CD drives %s the boot device\n",
                     Attempt,
                     FoundBoot ? "answered to" : "did not answer to");
         }
@@ -703,7 +703,7 @@ IopCreateArcNames(
     }
     else if (Attempt != 0)
     {
-        DPRINT1("I/O: the boot device %Z answered after %lu ms\n",
+        DPRINT("I/O: the boot device %Z answered after %lu ms\n",
                 &IoArcBootDeviceName,
                 Attempt * IOP_BOOT_DEVICE_WAIT_MS);
     }

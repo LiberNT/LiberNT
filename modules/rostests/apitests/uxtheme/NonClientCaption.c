@@ -7,12 +7,15 @@
 
 #include <apitest.h>
 #include <windows.h>
+#include <dwmapi.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <libernt/dwmframe.h>
 
 #define CAPTURE_WIDTH 200
 #define TEXT_LEFT 32
+/* A glow behind the text lifts the caption by far less than this */
+#define TEXT_CONTRAST 64
 #define BUTTON_WIDTH 46
 #define BUTTON_HEIGHT 32
 #define BUTTON_KEY 0x00202020u
@@ -75,6 +78,20 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     return Result;
 }
 
+static BOOL
+is_text_pixel(DWORD Background, DWORD Image)
+{
+    int Shift, Delta;
+
+    for (Shift = 0; Shift < 24; Shift += 8)
+    {
+        Delta = (int)((Background >> Shift) & 0xff) - (int)((Image >> Shift) & 0xff);
+        if (abs(Delta) > TEXT_CONTRAST)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static void
 text_rows(const DWORD *Background, const DWORD *Image, int Height, int *Top, int *Bottom)
 {
@@ -86,7 +103,7 @@ text_rows(const DWORD *Background, const DWORD *Image, int Height, int *Top, int
     {
         for (x = TEXT_LEFT; x < CAPTURE_WIDTH; x++)
         {
-            if ((Background[y * CAPTURE_WIDTH + x] ^ Image[y * CAPTURE_WIDTH + x]) & 0xffffff)
+            if (is_text_pixel(Background[y * CAPTURE_WIDTH + x], Image[y * CAPTURE_WIDTH + x]))
             {
                 if (*Top < 0)
                     *Top = y;
@@ -393,4 +410,167 @@ START_TEST(DwmCaptionButton)
         }
     }
     CloseThemeData(Window);
+}
+
+static BOOL is_task_manager(HWND window)
+{
+    WCHAR image[MAX_PATH];
+    DWORD pid = 0, length = ARRAY_SIZE(image);
+    const WCHAR *name;
+    HANDLE process;
+    BOOL queried;
+
+    GetWindowThreadProcessId(window, &pid);
+    process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!process)
+    {
+        trace("Could not open foreground window process %lu, error %lu\n", pid, GetLastError());
+        return FALSE;
+    }
+    queried = QueryFullProcessImageNameW(process, 0, image, &length);
+    if (!queried)
+        trace("Could not identify foreground window process %lu, error %lu\n", pid, GetLastError());
+    CloseHandle(process);
+    if (!queried)
+        return FALSE;
+
+    name = wcsrchr(image, L'\\');
+    name = name ? name + 1 : image;
+    return !lstrcmpiW(name, L"taskmgr.exe") || !lstrcmpiW(name, L"taskmgr11.exe");
+}
+
+static HWND foreground_root(void)
+{
+    return GetAncestor(GetForegroundWindow(), GA_ROOT);
+}
+
+static HWND wait_for_task_manager(void)
+{
+    ULONGLONG end = GetTickCount64() + 120000;
+    HWND previous = NULL;
+
+    while (GetTickCount64() < end)
+    {
+        HWND window = foreground_root();
+        if (window && window != previous && IsWindowVisible(window) && is_task_manager(window))
+        {
+            Sleep(500);
+            if (foreground_root() == window)
+                return window;
+        }
+        previous = window;
+        Sleep(50);
+    }
+    return NULL;
+}
+
+static BOOL wait_for_deactivation(HWND window)
+{
+    ULONGLONG end = GetTickCount64() + 120000;
+
+    while (GetTickCount64() < end)
+    {
+        HWND foreground = foreground_root();
+        if (foreground && foreground != window)
+        {
+            Sleep(500);
+            if (foreground_root() == foreground)
+                return TRUE;
+        }
+        Sleep(50);
+    }
+    return FALSE;
+}
+
+static BOOL sample_frame(HWND window, const RECT *frame, UINT dpi, COLORREF *pixels)
+{
+    LONG x = (frame->left + frame->right) / 2;
+    LONG y = frame->top + (frame->bottom - frame->top) / 2;
+    LONG borderSample = max(2, MulDiv(3, dpi, 96));
+    LONG clientSample = MulDiv(16, dpi, 96);
+    POINT sample[] = {
+        { frame->left + borderSample, y }, { frame->right - 1 - borderSample, y }, { x, frame->bottom - 1 - borderSample },
+        { frame->left + clientSample, y }, { frame->right - 1 - clientSample, y }, { x, frame->bottom - 1 - clientSample }
+    };
+    UINT i;
+    HDC screen = GetDC(NULL);
+    if (!screen)
+        return FALSE;
+
+    for (i = 0; i < ARRAY_SIZE(sample); ++i)
+    {
+        if (GetAncestor(WindowFromPoint(sample[i]), GA_ROOT) != window)
+            break;
+        pixels[i] = GetPixel(screen, sample[i].x, sample[i].y);
+        if (pixels[i] == CLR_INVALID)
+            break;
+    }
+    ReleaseDC(NULL, screen);
+    return i == ARRAY_SIZE(sample);
+}
+
+static BOOL similar_pixel(COLORREF before, COLORREF after)
+{
+    return abs((int)GetRValue(before) - GetRValue(after)) <= 5 &&
+           abs((int)GetGValue(before) - GetGValue(after)) <= 5 &&
+           abs((int)GetBValue(before) - GetBValue(after)) <= 5;
+}
+
+START_TEST(NonClientContentBackdrop)
+{
+    RECT frame, inactiveFrame;
+    COLORREF active[6], inactive[6];
+    HWND window;
+    HRESULT hr;
+    BOOL inactiveReady, captured;
+    UINT i, dpi, changed = 0, changedContent = 0;
+
+    if (!winetest_interactive)
+    {
+        skip("Run interactively on a dark 100%% DPI desktop\n");
+        return;
+    }
+    trace("Focus the dark Task Manager Processes window. Keep it in front for five seconds, then open Run over the lower left.\n");
+    fflush(stdout);
+    window = wait_for_task_manager();
+    ok(window != NULL, "Expected a visible foreground Task Manager within two minutes\n");
+    if (!window)
+        return;
+    dpi = GetDpiForWindow(window);
+    if (!dpi)
+    {
+        ok(FALSE, "Could not read the Task Manager DPI\n");
+        return;
+    }
+    hr = DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof(frame));
+    ok(hr == S_OK, "Getting the visible frame bounds returned %#lx\n", hr);
+    if (hr != S_OK)
+        return;
+    captured = sample_frame(window, &frame, dpi, active);
+    ok(captured, "Could not sample the unobscured active frame\n");
+    if (!captured)
+        return;
+
+    inactiveReady = wait_for_deactivation(window);
+    ok(inactiveReady, "Timed out waiting for the inactive frame\n");
+    if (!inactiveReady)
+        return;
+    hr = DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &inactiveFrame, sizeof(inactiveFrame));
+    if (foreground_root() == window || hr != S_OK || !EqualRect(&frame, &inactiveFrame))
+    {
+        ok(FALSE, "Expected the same visible Task Manager frame without foreground focus\n");
+        return;
+    }
+    captured = sample_frame(window, &frame, dpi, inactive);
+    ok(captured, "Could not sample the unobscured inactive frame\n");
+    if (!captured)
+        return;
+
+    for (i = 0; i < 3; ++i)
+    {
+        changed += !similar_pixel(active[i], inactive[i]);
+        changedContent += !similar_pixel(active[i + 3], inactive[i + 3]);
+    }
+    ok(changedContent == 0, "%u of three adjacent content samples changed\n", changedContent);
+    ok(changed == 0, "%u of three frame bands visibly changed color on deactivation\n", changed);
 }

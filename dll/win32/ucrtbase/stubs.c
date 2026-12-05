@@ -2,10 +2,12 @@
 #include <stdint.h>
 #include <intrin.h>
 #include <errno.h>
+#include <float.h>
 #include <limits.h>
 #include <malloc.h>
 #define _USE_MATH_DEFINES
 #include <math.h>
+#include <string.h>
 
 // atexit is needed by libsupc++
 extern int __cdecl _crt_atexit(void (__cdecl*)(void));
@@ -36,6 +38,60 @@ int __cdecl __acrt_initialize_sse2(void)
     return 0;
 }
 
+static int scale_overflowed(double value, int scale, double result, double maximum, int maximum_exponent)
+{
+    int exponent;
+
+    if (scale <= 0 || fabs(result) < maximum || !_finite(value))
+        return 0;
+
+    frexp(value, &exponent);
+    return scale > maximum_exponent - exponent;
+}
+
+/* The overflow result is built from its bits: INFINITY is computed at run time and rounds to the largest finite value toward zero */
+static double scale_overflow_result(double value)
+{
+    uint64_t bits = value < 0.0 ? 0xfff0000000000000ULL : 0x7ff0000000000000ULL;
+    double result;
+
+    memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
+static float scale_overflow_resultf(float value)
+{
+    uint32_t bits = value < 0.0f ? 0xff800000U : 0x7f800000U;
+    float result;
+
+    memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
+double __cdecl ucrt_scalbn(double value, int scale)
+{
+    double result = scalbn(value, scale);
+
+    if (scale_overflowed(value, scale, result, DBL_MAX, DBL_MAX_EXP))
+    {
+        errno = ERANGE;
+        return scale_overflow_result(value);
+    }
+    return result;
+}
+
+float __cdecl ucrt_scalbnf(float value, int scale)
+{
+    float result = scalbnf(value, scale);
+
+    if (scale_overflowed(value, scale, result, FLT_MAX, FLT_MAX_EXP))
+    {
+        errno = ERANGE;
+        return scale_overflow_resultf(value);
+    }
+    return result;
+}
+
 // The following stubs cannot be implemented as stubs by spec2def, because they are intrinsics
 
 #ifdef _MSC_VER
@@ -50,17 +106,6 @@ int __cdecl __acrt_initialize_sse2(void)
 #pragma function(lround)
 #pragma function(lroundf)
 #endif
-
-double log2(double x)
-{
-    // Simplistic implementation: log2(x) = log(x) / log(2)
-    return log(x) * M_LOG2E;
-}
-
-float log2f(float x)
-{
-    return (float)log2((double)x);
-}
 
 long int lrint(double x)
 {
@@ -118,6 +163,34 @@ long long int llrintf(float x)
     return f;
 }
 
+int __cdecl ilogb(double value)
+{
+    switch (fpclassify(value))
+    {
+        case FP_ZERO:
+            return FP_ILOGB0;
+        case FP_INFINITE:
+        case FP_NAN:
+            return FP_ILOGBNAN;
+        default:
+            return (int)_logb(value);
+    }
+}
+
+int __cdecl ilogbf(float value)
+{
+    switch (fpclassify(value))
+    {
+        case FP_ZERO:
+            return FP_ILOGB0;
+        case FP_INFINITE:
+        case FP_NAN:
+            return FP_ILOGBNAN;
+        default:
+            return (int)logbf(value);
+    }
+}
+
 long long int llround(double x)
 {
     double rounded = round(x);
@@ -168,4 +241,14 @@ long int lroundf(float x)
     }
 
     return (long int)rounded;
+}
+
+double __cdecl ucrt_logb(double value)
+{
+    return isinf(value) ? INFINITY : _logb(value);
+}
+
+float __cdecl ucrt_logbf(float value)
+{
+    return isinf(value) ? INFINITY : logbf(value);
 }

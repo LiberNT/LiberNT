@@ -125,7 +125,7 @@
 #@ stub GetOwnerModuleFromPidAndInfo
 @ stdcall GetOwnerModuleFromTcp6Entry( ptr long ptr ptr )
 @ stdcall GetOwnerModuleFromTcpEntry( ptr long ptr ptr )
-#@ stub GetOwnerModuleFromUdp6Entry
+@ stdcall GetOwnerModuleFromUdp6Entry(ptr long ptr ptr)
 @ stdcall GetOwnerModuleFromUdpEntry(ptr long ptr ptr)
 @ stdcall GetPerAdapterInfo( long ptr ptr )
 @ stdcall GetPerTcp6ConnectionEStats( ptr long ptr long long ptr long long ptr long long )
@@ -245,21 +245,21 @@
 #@ stub NTPTimeToNTFileTime
 #@ stub NTTimeToNTPTime
 @ stdcall ParseNetworkString(wstr long ptr ptr ptr)
-@ stub _PfAddFiltersToInterface@24
-@ stub _PfAddGlobalFilterToInterface@8
+@ stdcall _PfAddFiltersToInterface@24(long long ptr long ptr ptr) PfAddFiltersToInterface
+@ stdcall _PfAddGlobalFilterToInterface@8(long long) PfAddGlobalFilterToInterface
 @ stdcall _PfBindInterfaceToIPAddress@12(long long ptr) PfBindInterfaceToIPAddress
-@ stub _PfBindInterfaceToIndex@16
+@ stdcall _PfBindInterfaceToIndex@16(long long long ptr) PfBindInterfaceToIndex
 @ stdcall _PfCreateInterface@24(long long long long long ptr) PfCreateInterface
 @ stdcall _PfDeleteInterface@4(long) PfDeleteInterface
-@ stub _PfDeleteLog@0
-@ stub _PfGetInterfaceStatistics@16
-@ stub _PfMakeLog@4
-@ stub _PfRebindFilters@8
-@ stub _PfRemoveFilterHandles@12
-@ stub _PfRemoveFiltersFromInterface@20
-@ stub _PfRemoveGlobalFilterFromInterface@8
-@ stub _PfSetLogBuffer@28
-@ stub _PfTestPacket@20
+@ stdcall _PfDeleteLog@0() PfDeleteLog
+@ stdcall _PfGetInterfaceStatistics@16(long ptr ptr long) PfGetInterfaceStatistics
+@ stdcall _PfMakeLog@4(long) PfMakeLog
+@ stdcall _PfRebindFilters@8(long ptr) PfRebindFilters
+@ stdcall _PfRemoveFilterHandles@12(long long ptr) PfRemoveFilterHandles
+@ stdcall _PfRemoveFiltersFromInterface@20(long long ptr long ptr) PfRemoveFiltersFromInterface
+@ stdcall _PfRemoveGlobalFilterFromInterface@8(long long) PfRemoveGlobalFilterFromInterface
+@ stdcall _PfSetLogBuffer@28(ptr long long long ptr ptr ptr) PfSetLogBuffer
+@ stdcall _PfTestPacket@20(long long long ptr ptr) PfTestPacket
 @ stdcall _PfUnBindInterface@4(long) PfUnBindInterface
 #@ stub register_icmp
 @ stdcall ResolveIpNetEntry2( ptr ptr )

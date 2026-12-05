@@ -59,7 +59,6 @@
 #define DNS_REFRESH             (300 * KDNET_SECOND)
 #endif
 
-#if DBG
 typedef enum _KDNET_DHCP_STATE
 {
     DhcpInit,
@@ -68,7 +67,6 @@ typedef enum _KDNET_DHCP_STATE
     DhcpBound,
     DhcpRenewing
 } KDNET_DHCP_STATE;
-#endif
 
 typedef struct _KDNET_ARP_ENTRY
 {
@@ -87,7 +85,6 @@ static KDNET_ARP_ENTRY KdpArp[ARP_ENTRIES];
 static ULONG KdpArpNext;
 static USHORT KdpIpIdentification;
 
-#if DBG
 static KDNET_DHCP_STATE KdpDhcpState;
 static ULONG KdpDhcpXid;
 static ULONG KdpDhcpServer;
@@ -96,7 +93,6 @@ static ULONG64 KdpDhcpNext;
 static ULONG64 KdpDhcpRenew;
 static ULONG64 KdpDhcpExpire;
 static ULONG KdpDhcpBackoff;
-#endif
 
 #ifdef REMOTE_ASSISTANCE
 static ULONG KdpDnsServer;
@@ -322,6 +318,93 @@ KdpIpHeader(
     KdNetPut16(Ip + 10, KdpChecksum(0, Ip, IP_HEADER_SIZE));
 }
 
+#define KD_NATIVE_IP_LIMIT 4224
+#define KD_NATIVE_IP_FRAGMENT 1480
+
+BOOLEAN
+KdNativeUdpSend(PUCHAR Payload, ULONG Length)
+{
+    static UCHAR Datagram[KD_NATIVE_IP_LIMIT];
+    UCHAR Address[MAC_ADDRESS_SIZE];
+    ULONG Offset, Count, Handle;
+    USHORT Id, Sum;
+    PUCHAR Frame, Ip;
+
+    if (Length > sizeof(Datagram) - UDP_HEADER_SIZE || !KdNicLinkState ||
+        !KdpResolve(KdNetOptions.HostIp, Address))
+        return FALSE;
+
+    RtlCopyMemory(Datagram + UDP_HEADER_SIZE, Payload, Length);
+    Length += UDP_HEADER_SIZE;
+    KdNetPut16(Datagram, KdNetOptions.HostPort);
+    KdNetPut16(Datagram + 2, KdNetOptions.HostPort);
+    KdNetPut16(Datagram + 4, (USHORT)Length);
+    KdNetPut16(Datagram + 6, 0);
+    Sum = KdpChecksum(KdpPseudoSum(KdIpAddress, KdNetOptions.HostIp, Length), Datagram, Length);
+    KdNetPut16(Datagram + 6, Sum ? Sum : 0xffff);
+    Id = KdpIpIdentification;
+    for (Offset = 0; Offset < Length; Offset += Count)
+    {
+        Count = min(Length - Offset, KD_NATIVE_IP_FRAGMENT);
+        Frame = KdNicGetTxBuffer(&Handle);
+        if (!Frame)
+            return FALSE;
+        KdpIpHeader(Frame, Address, KdIpAddress, KdNetOptions.HostIp, IP_PROTOCOL_UDP, Count);
+        Ip = Frame + ETH_HEADER_SIZE;
+        KdNetPut16(Ip + 4, Id);
+        KdNetPut16(Ip + 6, (USHORT)((Offset / 8) | (Offset + Count < Length ? IP_FLAG_MORE : 0)));
+        KdNetPut16(Ip + 10, 0);
+        KdNetPut16(Ip + 10, KdpChecksum(0, Ip, IP_HEADER_SIZE));
+        RtlCopyMemory(Ip + IP_HEADER_SIZE, Datagram + Offset, Count);
+        if (!KdNicSend(Handle, ETH_HEADER_SIZE + IP_HEADER_SIZE + Count))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static PUCHAR
+KdpNativeFragment(PUCHAR Ip, USHORT Flags, PULONG Size)
+{
+    static struct
+    {
+        UCHAR Data[KD_NATIVE_IP_LIMIT], Seen[KD_NATIVE_IP_LIMIT / 8];
+        ULONG Total, Received, End;
+        USHORT Id;
+        ULONG64 Expires;
+    } Fragments;
+    ULONG Offset = (Flags & IP_OFFSET_MASK) * 8, i, End;
+    USHORT Id = KdNetGet16(Ip + 4);
+    ULONG64 Now = KdNetTime();
+
+    if (!*Size || Offset > sizeof(Fragments.Data) || *Size > sizeof(Fragments.Data) - Offset ||
+        ((Flags & IP_FLAG_MORE) && (*Size & 7)))
+        return NULL;
+    if (Id != Fragments.Id || !Fragments.Received || Now >= Fragments.Expires)
+    {
+        RtlZeroMemory(&Fragments, sizeof(Fragments));
+        Fragments.Id = Id;
+        Fragments.Expires = Now + KDNET_SECOND;
+    }
+    End = Offset + *Size;
+    if ((Fragments.Total && End > Fragments.Total) ||
+        (!(Flags & IP_FLAG_MORE) && (Fragments.End > End || (Fragments.Total && Fragments.Total != End))))
+        return NULL;
+    for (i = Offset / 8; i < (End + 7) / 8; i++)
+        if (Fragments.Seen[i])
+            return NULL;
+    RtlFillMemory(Fragments.Seen + Offset / 8, (*Size + 7) / 8, 1);
+    RtlCopyMemory(Fragments.Data + Offset, Ip + IP_HEADER_SIZE, *Size);
+    Fragments.Received += *Size;
+    Fragments.End = max(Fragments.End, End);
+    if (!(Flags & IP_FLAG_MORE))
+        Fragments.Total = End;
+    if (!Fragments.Total || Fragments.Total != Fragments.Received)
+        return NULL;
+    *Size = Fragments.Total;
+    Fragments.Received = 0;
+    return Fragments.Data;
+}
+
 PUCHAR
 KdUdpBegin(
     _In_ ULONG DestinationIp,
@@ -369,7 +452,6 @@ KdUdpEnd(
     return KdNicSend(Handle, KDNET_UDP_HEADERS + Length);
 }
 
-#if DBG
 static
 PUCHAR
 KdpDhcpOption(
@@ -541,7 +623,6 @@ KdpDhcpInput(
         KdpDhcpNext = Now + KDNET_SECOND;
     }
 }
-#endif
 
 #ifdef REMOTE_ASSISTANCE
 static
@@ -720,7 +801,7 @@ KdIpInput(
     TotalLength = KdNetGet16(Ip + 2);
     Fragment = KdNetGet16(Ip + 6);
     if ((Ip[0] >> 4) != 4 || HeaderLength != IP_HEADER_SIZE || TotalLength < HeaderLength ||
-        TotalLength > Length - ETH_HEADER_SIZE || (Fragment & (IP_FLAG_MORE | IP_OFFSET_MASK)) ||
+        TotalLength > Length - ETH_HEADER_SIZE ||
         KdpChecksum(0, Ip, HeaderLength) != 0)
     {
         return;
@@ -728,6 +809,18 @@ KdIpInput(
 
     SourceIp = KdNetGet32(Ip + 12);
     DestinationIp = KdNetGet32(Ip + 16);
+    Udp = Ip + HeaderLength;
+    if (Fragment & (IP_FLAG_MORE | IP_OFFSET_MASK))
+    {
+        if (!KdNetNative || !KdIpAddress || SourceIp != KdNetOptions.HostIp ||
+            DestinationIp != KdIpAddress || Ip[9] != IP_PROTOCOL_UDP)
+            return;
+        TotalLength -= HeaderLength;
+        Udp = KdpNativeFragment(Ip, Fragment, &TotalLength);
+        if (!Udp)
+            return;
+        TotalLength += HeaderLength;
+    }
     if (Ip[9] == IP_PROTOCOL_ICMP)
     {
         if (KdIpAddress && DestinationIp == KdIpAddress)
@@ -739,7 +832,6 @@ KdIpInput(
     if (Ip[9] != IP_PROTOCOL_UDP || TotalLength < HeaderLength + UDP_HEADER_SIZE)
         return;
 
-    Udp = Ip + HeaderLength;
     UdpLength = KdNetGet16(Udp + 4);
     if (UdpLength < UDP_HEADER_SIZE || UdpLength > TotalLength - HeaderLength)
         return;
@@ -760,13 +852,11 @@ KdIpInput(
     if (KdNetOptions.Broadcast)
         return;
 
-#if DBG
     if (DestinationPort == DHCP_CLIENT_PORT)
     {
         KdpDhcpInput(Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE);
         return;
     }
-#endif
 
     if (!KdIpAddress || DestinationIp != KdIpAddress)
         return;
@@ -783,6 +873,12 @@ KdIpInput(
     if (DestinationPort != KdNetOptions.HostPort)
         return;
 
+    if (KdNetNative)
+    {
+        if (SourceIp == KdNetOptions.HostIp && KdNetGet16(Udp) == KdNetOptions.HostPort)
+            KdNativeInput(Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE);
+        return;
+    }
     KdSessionInput(SourceIp, KdNetGet16(Udp), Udp + UDP_HEADER_SIZE, UdpLength - UDP_HEADER_SIZE);
 }
 
@@ -790,7 +886,6 @@ VOID
 KdIpTimer(
     _In_ ULONG64 Now)
 {
-#if DBG
     if (!KdNicLinkState || KdNetOptions.Broadcast)
         return;
 
@@ -852,17 +947,12 @@ KdIpTimer(
             KdpDhcpSend(DHCP_REQUEST);
             break;
     }
-#else
-    UNREFERENCED_PARAMETER(Now);
-#endif
 }
 
 VOID
 KdIpInitialize(VOID)
 {
     KdCryptoRandom((PUCHAR)&KdpIpIdentification, sizeof(KdpIpIdentification));
-#if DBG
     KdpDhcpState = DhcpInit;
     KdpDhcpNext = 0;
-#endif
 }

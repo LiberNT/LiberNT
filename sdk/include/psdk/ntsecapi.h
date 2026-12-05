@@ -29,7 +29,12 @@ extern "C" {
 #define MSV1_0_CLEARTEXT_PASSWORD_ALLOWED 2
 #define MSV1_0_CRED_LM_PRESENT 1
 #define MSV1_0_CRED_NT_PRESENT 2
+#define MSV1_0_CRED_REMOVED 0x0004
+#define MSV1_0_CRED_CREDKEY_PRESENT 0x0008
+#define MSV1_0_CRED_SHA_PRESENT 0x0010
 #define MSV1_0_CRED_VERSION 0
+#define MSV1_0_CRED_VERSION_REMOTE 0xffff0002
+#define MSV1_0_CREDENTIAL_KEY_LENGTH 20
 #define MSV1_0_DONT_TRY_GUEST_ACCOUNT 16
 #define MSV1_0_LANMAN_SESSION_KEY_LENGTH 8
 #define MSV1_0_MAX_NTLM3_LIFE 129600
@@ -212,7 +217,11 @@ typedef enum _MSV1_0_LOGON_SUBMIT_TYPE {
   MsV1_0Lm20Logon,
   MsV1_0NetworkLogon,
   MsV1_0SubAuthLogon,
-  MsV1_0WorkstationUnlockLogon = 7
+  MsV1_0WorkstationUnlockLogon = 7,
+  MsV1_0S4ULogon = 12,
+  MsV1_0VirtualLogon = 82,
+  MsV1_0NoElevationLogon = 83,
+  MsV1_0LuidLogon = 84
 } MSV1_0_LOGON_SUBMIT_TYPE, *PMSV1_0_LOGON_SUBMIT_TYPE;
 typedef enum _MSV1_0_PROFILE_BUFFER_TYPE {
   MsV1_0InteractiveProfile = 2,
@@ -491,6 +500,19 @@ typedef struct _MSV1_0_SUBAUTH_LOGON{ /* W2K only */
   ULONG ParameterControl;
   ULONG SubAuthPackageId;
 } MSV1_0_SUBAUTH_LOGON, * PMSV1_0_SUBAUTH_LOGON;
+
+#if (_WIN32_WINNT >= 0x0600)
+
+#define MSV1_0_S4U_LOGON_FLAG_CHECK_LOGONHOURS 0x2
+
+typedef struct _MSV1_0_S4U_LOGON {
+  MSV1_0_LOGON_SUBMIT_TYPE MessageType;
+  ULONG Flags;
+  UNICODE_STRING UserPrincipalName;
+  UNICODE_STRING DomainName;
+} MSV1_0_S4U_LOGON, *PMSV1_0_S4U_LOGON;
+
+#endif
 typedef struct _MSV1_0_LM20_LOGON_PROFILE {
   MSV1_0_PROFILE_BUFFER_TYPE MessageType;
   LARGE_INTEGER KickOffTime;
@@ -508,6 +530,26 @@ typedef struct _MSV1_0_SUPPLEMENTAL_CREDENTIAL {
   UCHAR LmPassword[MSV1_0_OWF_PASSWORD_LENGTH];
   UCHAR NtPassword[MSV1_0_OWF_PASSWORD_LENGTH];
 } MSV1_0_SUPPLEMENTAL_CREDENTIAL, *PMSV1_0_SUPPLEMENTAL_CREDENTIAL;
+typedef enum _MSV1_0_CREDENTIAL_KEY_TYPE {
+  InvalidCredKey,
+  DeprecatedIUMCredKey,
+  DomainUserCredKey,
+  LocalUserCredKey,
+  ExternallySuppliedCredKey
+} MSV1_0_CREDENTIAL_KEY_TYPE;
+typedef struct _MSV1_0_CREDENTIAL_KEY {
+  UCHAR Data[MSV1_0_CREDENTIAL_KEY_LENGTH];
+} MSV1_0_CREDENTIAL_KEY, *PMSV1_0_CREDENTIAL_KEY;
+#pragma pack(push, 1)
+typedef struct _MSV1_0_REMOTE_SUPPLEMENTAL_CREDENTIAL {
+  ULONG Version;
+  ULONG Flags;
+  MSV1_0_CREDENTIAL_KEY CredentialKey;
+  MSV1_0_CREDENTIAL_KEY_TYPE CredentialKeyType;
+  ULONG EncryptedCredsSize;
+  UCHAR EncryptedCreds[ANYSIZE_ARRAY];
+} MSV1_0_REMOTE_SUPPLEMENTAL_CREDENTIAL, *PMSV1_0_REMOTE_SUPPLEMENTAL_CREDENTIAL;
+#pragma pack(pop)
 typedef struct _MSV1_0_NTLM3_RESPONSE {
   UCHAR Response[MSV1_0_NTLM3_RESPONSE_LENGTH];
   UCHAR RespType;
@@ -1711,6 +1753,23 @@ BOOLEAN WINAPI AuditSetSecurity(SECURITY_INFORMATION SecurityInformation, PSECUR
 NTSTATUS WINAPI LsaGetAppliedCAPIDs(PLSA_UNICODE_STRING SystemName, PSID **CAPIDs, PULONG CAPIDCount);
 NTSTATUS LsaInsertProtectedProcessAddress(PVOID BufferAddress, ULONG BufferSize);
 NTSTATUS WINAPI LsaLookupSids2(LSA_HANDLE PolicyHandle, ULONG LookupOptions, ULONG Count, PSID *Sids, PLSA_REFERENCED_DOMAIN_LIST *ReferencedDomains, PLSA_TRANSLATED_NAME *Names);
+
+#define LOOKUP_VIEW_LOCAL_INFORMATION 0x00000001
+#define LOOKUP_TRANSLATE_NAMES 0x00000800
+
+typedef enum _LSA_LOOKUP_DOMAIN_INFO_CLASS {
+    AccountDomainInformation = 5,
+    DnsDomainInformation = 12
+} LSA_LOOKUP_DOMAIN_INFO_CLASS, *PLSA_LOOKUP_DOMAIN_INFO_CLASS;
+
+typedef PVOID LSA_LOOKUP_HANDLE, *PLSA_LOOKUP_HANDLE;
+
+NTSTATUS LsaLookupOpenLocalPolicy(PLSA_OBJECT_ATTRIBUTES ObjectAttributes, ACCESS_MASK AccessMask, PLSA_LOOKUP_HANDLE PolicyHandle);
+NTSTATUS LsaLookupClose(LSA_LOOKUP_HANDLE ObjectHandle);
+NTSTATUS LsaLookupTranslateSids(LSA_LOOKUP_HANDLE PolicyHandle, ULONG Count, PSID *Sids, PLSA_REFERENCED_DOMAIN_LIST *ReferencedDomains, PLSA_TRANSLATED_NAME *Names);
+NTSTATUS LsaLookupTranslateNames(LSA_LOOKUP_HANDLE PolicyHandle, ULONG Flags, ULONG Count, PLSA_UNICODE_STRING Names, PLSA_REFERENCED_DOMAIN_LIST *ReferencedDomains, PLSA_TRANSLATED_SID2 *Sids);
+NTSTATUS LsaLookupGetDomainInfo(LSA_LOOKUP_HANDLE PolicyHandle, LSA_LOOKUP_DOMAIN_INFO_CLASS DomainInfoClass, PVOID *DomainInfo);
+NTSTATUS LsaLookupFreeMemory(PVOID Buffer);
 NTSTATUS WINAPI LsaQueryCAPs(PSID *CAPIDs, ULONG CAPIDCount, PCENTRAL_ACCESS_POLICY *CAPs, PULONG CAPCount);
 NTSTATUS WINAPI LsaQueryForestTrustInformation2(LSA_HANDLE PolicyHandle, PLSA_UNICODE_STRING TrustedDomainName, LSA_FOREST_TRUST_RECORD_TYPE HighestRecordType, PLSA_FOREST_TRUST_INFORMATION2 *ForestTrustInfo);
 NTSTATUS LsaRemoveProtectedProcessAddress(PVOID BufferAddress, ULONG BufferSize);
@@ -2191,6 +2250,8 @@ typedef struct _KERB_TRANSFER_CRED_REQUEST *PKERB_TRANSFER_CRED_REQUEST;
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+BOOLEAN NTAPI AuditQuerySystemPolicy(const GUID *pSubCategoryGuids, ULONG dwPolicyCount, PAUDIT_POLICY_INFORMATION *ppAuditPolicy);
 
 /* TODO: LiberNT does not implement the functions below yet */
 BOOLEAN WINAPI AuditSetPerUserPolicy(const PSID pSid, PCAUDIT_POLICY_INFORMATION pAuditPolicy, ULONG dwPolicyCount);

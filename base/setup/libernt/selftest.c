@@ -1370,6 +1370,71 @@ SelfTestAlongside(
     SelfTestAlongsideBootDevice(Context, DiskNumber, Region->StartSector.QuadPart * DiskEntry->BytesPerSector);
 }
 
+static VOID
+SelfTestMbr(
+    _In_ PSELFTEST_CONTEXT Context)
+{
+    PLIST_ENTRY DiskLink, PartLink;
+    PDISKENTRY DiskEntry, SystemDisk;
+    PPARTENTRY EspPart = NULL, DataPart = NULL, SystemPart = NULL;
+    PPARTENTRY PartEntry;
+    BOOLEAN Ok;
+
+    if (!SelfTestRefreshList(Context))
+    {
+        SelfTestCheck(Context, FALSE, L"M.list", L"CreatePartitionList failed");
+        return;
+    }
+    SystemDisk = Context->List->SystemPartition ? Context->List->SystemPartition->DiskEntry : NULL;
+
+    for (DiskLink = Context->List->DiskListHead.Flink;
+         DiskLink != &Context->List->DiskListHead;
+         DiskLink = DiskLink->Flink)
+    {
+        DiskEntry = CONTAINING_RECORD(DiskLink, DISKENTRY, ListEntry);
+        if (DiskEntry == SystemDisk || DiskEntry->MediaType != FixedMedia ||
+            DiskEntry->DiskStyle != PARTITION_STYLE_MBR || DiskEntry->BootMedium)
+        {
+            continue;
+        }
+
+        EspPart = DataPart = NULL;
+        for (PartLink = DiskEntry->PrimaryPartListHead.Flink;
+             PartLink != &DiskEntry->PrimaryPartListHead;
+             PartLink = PartLink->Flink)
+        {
+            PartEntry = CONTAINING_RECORD(PartLink, PARTENTRY, ListEntry);
+            if (!PartEntry->IsPartitioned || !PartEntry->Volume)
+                continue;
+            if (PartEntry->PartitionType == PARTITION_SYSTEM)
+                EspPart = PartEntry;
+            else if (PartEntry->PartitionType == PARTITION_IFS)
+                DataPart = PartEntry;
+        }
+        if (EspPart && DataPart)
+            break;
+    }
+
+    if (!EspPart || !DataPart)
+    {
+        SelfTestLog(Context, L"SETUPTEST INFO MBR target not present");
+        return;
+    }
+
+    Ok = InitSystemPartition(Context->List, DataPart, &SystemPart, SelfTestFsVolCallback, Context);
+    SelfTestCheck(Context, Ok && SystemPart == EspPart, L"M.sysinit",
+                  L"InitSystemPartition disk %lu partition %lu expected disk %lu partition %lu",
+                  SystemPart ? SystemPart->DiskEntry->DiskNumber : 0,
+                  SystemPart ? SystemPart->OnDiskPartitionNumber : 0,
+                  EspPart->DiskEntry->DiskNumber, EspPart->OnDiskPartitionNumber);
+    if (Ok && SystemPart == EspPart)
+    {
+        SelfTestCheck(Context, Context->List->SystemPartition == EspPart, L"M.system",
+                      L"list system partition %p expected %p", Context->List->SystemPartition, EspPart);
+        SelfTestCheck(Context, EspPart->BootIndicator, L"M.active", L"ESP boot indicator");
+    }
+}
+
 ULONG
 RunSetupSelfTest(
     _In_ PSETUPDATA SetupData)
@@ -1427,12 +1492,14 @@ RunSetupSelfTest(
 
     if (Count > 1)
     {
-        SelfTestLayoutDisk(&Context, Targets[1], FALSE, L"B",
+        SelfTestLayoutDisk(&Context, Targets[1], TRUE, L"B",
                            OtherInstall, ARRAYSIZE(OtherInstall),
                            OtherSystem, ARRAYSIZE(OtherSystem));
-        SelfTestCheck(&Context, _wcsicmp(OtherSystem, SystemDevice) == 0, L"B.reuse",
-                      L"system volume %s expected %s", OtherSystem, SystemDevice);
+        SelfTestCheck(&Context, _wcsicmp(OtherSystem, SystemDevice) != 0, L"B.own",
+                      L"system volume %s differs from %s", OtherSystem, SystemDevice);
     }
+
+    SelfTestMbr(&Context);
 
     if (Context.List)
     {

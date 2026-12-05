@@ -31,6 +31,7 @@
 #define MI_NT_TOP_DOWN_GAP 0x9FFFF0000ULL
 #define MI_NT_MAXIMUM_PAGEFILE_SECTION_SIZE 0xFFFFF000000ULL
 NTSTATUS MiSetDirectFrameCache(_In_ ULONG Frame, _In_ ULONG Count, _In_ ULONG Flags);
+VOID MiDbgInitializeMapping(VOID);
 #define MI_NT_SECTION_TYPE_CODE 0x80
 #define MI_NT_SECTION_PAGED_CHARGE 64
 
@@ -91,6 +92,7 @@ VOID MiReleaseTargetProcess(_Inout_ PMI_PROCESS_REFERENCE Reference);
 #define MI_IS_SYSTEM_VA(Va)     ((ULONG_PTR)(Va) >= (ULONG_PTR)MmSystemRangeStart)
 
 PMI_ADDRESS_SPACE MiSessionSpaceOfProcess(_In_ PEPROCESS Process);
+ULONG64 MiDbgSessionRootFrame(_In_ PEPROCESS Process);
 BOOLEAN MiSessionHasImage(_In_ PEPROCESS Process, _In_ PVOID LdrEntry);
 NTSTATUS MiSessionAddImage(_In_ PEPROCESS Process, _In_ PVOID LdrEntry);
 VOID MiSessionRemoveImage(_In_ PEPROCESS Process, _In_ PVOID LdrEntry);
@@ -219,6 +221,7 @@ VOID MiVadRangeForAddress(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Address, _O
 BOOLEAN MiAddressIsImageView(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Address);
 NTSTATUS MiQuerySectionName(_In_ HANDLE ProcessHandle, _In_ PVOID BaseAddress, _Out_ PVOID MemoryInformation,
                             _In_ SIZE_T MemoryInformationLength, _Out_opt_ PSIZE_T ReturnLength);
-VOID MiSessionAddProcess(_Inout_ PEPROCESS NewProcess);
+BOOLEAN MiSessionAddProcess(_Inout_ PEPROCESS NewProcess);
 VOID MiSessionRemoveProcess(_Inout_ PEPROCESS Process);
+VOID MiSessionProcessCleaned(_Inout_ PEPROCESS Process);
 VOID MiSignalMemoryAvailable(VOID);

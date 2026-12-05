@@ -650,6 +650,10 @@ SCROLL_HandleScrollEvent(PWND_DATA pwndData, HWND hwnd, INT nBar, UINT msg, POIN
 
         /* Terminate tracking */
         pwndData->SCROLL_TrackingWin = 0;
+
+        /* The owner may have set the final position while the drag still held the bar back */
+        if (hittest == SCROLL_THUMB)
+            ThemeDrawScrollBar(&context, nBar, NULL);
     }
 
     ThemeCleanupDrawContext(&context);

@@ -839,6 +839,7 @@ static ULONG XHCI_CalculateAverageTrbLength(PUSBPORT_ENDPOINT_PROPERTIES Endpoin
                                             ULONG EndpointType,
                                             ULONG MaxPacketSize);
 static MEMORY_CACHING_TYPE XHCI_GetDmaCacheType(PXHCI_EXTENSION Extension);
+static ULONGLONG XHCI_GetDmaHighestAddress(PXHCI_EXTENSION Extension);
 static PXHCI_DEVICE_SLOT XHCI_FindSlotByAddress(PXHCI_EXTENSION Extension, USHORT DeviceAddress);
 static PXHCI_DEVICE_SLOT XHCI_FindSlotByPort(PXHCI_EXTENSION Extension, USHORT PortNumber);
 static PXHCI_DEVICE_SLOT XHCI_FindSlotByTopology(PXHCI_EXTENSION Extension, PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties);
@@ -1557,9 +1558,6 @@ XHCI_ConfigurePortLpm(
     _Inout_ PXHCI_EXTENSION Extension,
     _In_ USHORT Port)
 {
-    ULONG U1Timeout;
-    ULONG U2Timeout;
-
     if (!Extension)
         return;
 
@@ -1571,22 +1569,8 @@ XHCI_ConfigurePortLpm(
     if (!XHCI_PortIsSuperSpeed(Extension, Port))
         return;
 
-    /*
-     * Use the hardware-advertised maximum exit latencies from HCS3 as a
-     * conservative baseline for per-port U1/U2 timeouts.  These fields
-     * describe the host controller's contribution; the actual link exit
-     * latencies also depend on downstream hubs and devices, but larger
-     * timeout values are always safe (they simply reduce LPM aggressiveness).
-     */
-    U1Timeout = Extension->MaxU1ExitLatency;
-    U2Timeout = Extension->MaxU2ExitLatency;
-
-    if (U1Timeout > 0xFF)
-        U1Timeout = 0xFF;
-    if (U2Timeout > 0xFFFF)
-        U2Timeout = 0xFFFF;
-
-    XHCI_SetPortLpmTimeouts(Extension, Port, U1Timeout, U2Timeout);
+    /* TODO: U1/U2 need SET_SEL, per-device exit latencies, the slot Max Exit Latency and no-LPM device quirks; until then timeouts of 0 keep them disabled */
+    XHCI_SetPortLpmTimeouts(Extension, Port, 0, 0);
 }
 
 static
@@ -1680,68 +1664,6 @@ XHCI_ResumePorts(
     }
 
     XHCI_ConfigureAllPortsLpm(Extension);
-}
-
-static
-VOID
-XHCI_ApplyEndpointLpmPolicy(
-    _Inout_ PXHCI_EXTENSION Extension,
-    _In_ const USBPORT_ENDPOINT_PROPERTIES *EndpointProperties)
-{
-    ULONG LpmInfo;
-    ULONG U1Timeout;
-    ULONG U2Timeout;
-    UCHAR U1ExitLatency;
-    USHORT U2ExitLatency;
-    BOOLEAN AllowU1;
-    BOOLEAN AllowU2;
-
-    if (!Extension || !EndpointProperties)
-        return;
-
-    if (EndpointProperties->DeviceSpeed != UsbSuperSpeed)
-        return;
-
-    LpmInfo = EndpointProperties->Reserved3;
-    if ((LpmInfo & USBPORT_EP_LPM_VALID) == 0)
-        return;
-
-    if (Extension->Quirks & XHCI_QUIRK_LIMIT_U1U2)
-        return;
-
-    if (Extension->MaxU1ExitLatency == 0 && Extension->MaxU2ExitLatency == 0)
-        return;
-
-    AllowU1 = (LpmInfo & USBPORT_EP_LPM_ALLOW_U1) != 0;
-    AllowU2 = (LpmInfo & USBPORT_EP_LPM_ALLOW_U2) != 0;
-    U1ExitLatency = (UCHAR)((LpmInfo & USBPORT_EP_LPM_U1_MASK) >> USBPORT_EP_LPM_U1_SHIFT);
-    U2ExitLatency = (USHORT)((LpmInfo & USBPORT_EP_LPM_U2_MASK) >> USBPORT_EP_LPM_U2_SHIFT);
-
-    U1Timeout = 0;
-    U2Timeout = 0;
-
-    if (AllowU1 && Extension->MaxU1ExitLatency != 0)
-    {
-        U1Timeout = (U1ExitLatency != 0) ? U1ExitLatency : 1;
-        if (U1Timeout > Extension->MaxU1ExitLatency)
-            U1Timeout = Extension->MaxU1ExitLatency;
-        if (U1Timeout > 0xFF)
-            U1Timeout = 0xFF;
-    }
-
-    if (AllowU2 && Extension->MaxU2ExitLatency != 0)
-    {
-        U2Timeout = (U2ExitLatency != 0) ? U2ExitLatency : 1;
-        if (U2Timeout > Extension->MaxU2ExitLatency)
-            U2Timeout = Extension->MaxU2ExitLatency;
-        if (U2Timeout > 0xFFFF)
-            U2Timeout = 0xFFFF;
-    }
-
-    XHCI_SetPortLpmTimeouts(Extension,
-                            EndpointProperties->PortNumber,
-                            U1Timeout,
-                            U2Timeout);
 }
 
 static
@@ -3067,15 +2989,7 @@ XHCI_AllocateStreamResources(
 
         LowAddress.QuadPart = 0;
         BoundaryAddress.QuadPart = 0;
-        if (Extension && Extension->Supports64Bit &&
-            !(Extension->Quirks & XHCI_QUIRK_FORCE_32BIT_DMA))
-        {
-            HighAddress.QuadPart = 0xFFFFFFFFFFFFFFFFULL;
-        }
-        else
-        {
-            HighAddress.QuadPart = 0xFFFFFFFFULL;
-        }
+        HighAddress.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
 
         StreamCtxBuffer = MmAllocateContiguousMemorySpecifyCache(AllocationSize,
                                                                 LowAddress,
@@ -3217,7 +3131,27 @@ XHCI_GetDmaCacheType(
     if (Extension && (Extension->Quirks & XHCI_QUIRK_NON_COHERENT_DMA))
         return MmNonCached;
 
-    return MmNonCached;
+    return MmCached;
+}
+
+static ULONGLONG
+XHCI_GetDmaHighestAddress(
+    _In_ PXHCI_EXTENSION Extension)
+{
+    ULONGLONG Highest;
+    ULONG Width;
+
+    ASSERT(Extension != NULL);
+    Highest = (Extension->Supports64Bit && !(Extension->Quirks & XHCI_QUIRK_FORCE_32BIT_DMA)) ?
+              0xFFFFFFFFFFFFFFFFULL : 0xFFFFFFFFULL;
+    if (!Extension->Resources)
+        return Highest;
+
+    Width = (ULONG)((Extension->Resources->Reserved & USBPORT_RES_DMA_WIDTH_MASK) >> USBPORT_RES_DMA_WIDTH_SHIFT);
+    ASSERT(Width < 64);
+    if (Width != 0 && Width < 64 && ((1ULL << Width) - 1) < Highest)
+        Highest = (1ULL << Width) - 1;
+    return Highest;
 }
 
 static MPSTATUS
@@ -3259,15 +3193,7 @@ XHCI_AllocateTransferRing(
 
     LowAddress.QuadPart = 0;
     SkipBytes.QuadPart = 0;
-    if (Extension && Extension->Supports64Bit &&
-        !(Extension->Quirks & XHCI_QUIRK_FORCE_32BIT_DMA))
-    {
-        HighAddress.QuadPart = 0xFFFFFFFFFFFFFFFFULL;
-    }
-    else
-    {
-        HighAddress.QuadPart = 0xFFFFFFFFULL;
-    }
+    HighAddress.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
 
     XHCI_ASSERT_PASSIVE("XHCI_AllocateTransferRing before MmAllocateContiguousMemorySpecifyCache");
     XHCI_LOG_IRQL("AllocateTransferRing before MmAllocateContiguousMemorySpecifyCache");
@@ -3287,6 +3213,7 @@ XHCI_AllocateTransferRing(
     RtlZeroMemory(Buffer, Length);
     Ring->Base = Buffer;
     Ring->PhysicalAddress = MmGetPhysicalAddress(Buffer);
+    ASSERT((ULONGLONG)Ring->PhysicalAddress.QuadPart + Length - 1 <= XHCI_GetDmaHighestAddress(Extension));
 
     LinkTrb = &Ring->Base[TrbCount - 1];
     LinkTrb->Parameter1 = (ULONG)(Ring->PhysicalAddress.QuadPart & 0xFFFFFFFF);
@@ -4745,11 +4672,8 @@ XHCI_SgListBouncedByHal(
 
         Physical = MmGetPhysicalAddress((PUCHAR)SgList->MappedSystemVa +
                                         SgList->SgElement[Index].SgOffset);
-        if ((Physical.QuadPart >> 32) != 0 &&
-            (SgList->SgElement[Index].SgPhysicalAddress.QuadPart >> 32) == 0)
-        {
+        if (Physical.QuadPart != SgList->SgElement[Index].SgPhysicalAddress.QuadPart)
             return TRUE;
-        }
     }
 
     return FALSE;
@@ -4764,7 +4688,7 @@ XHCI_UsesNonCoherentBounce(
     if (!(Extension->Quirks & XHCI_QUIRK_NON_COHERENT_DMA))
         return FALSE;
 
-    return !(XHCI_Requires32BitDma(Extension) && XHCI_SgListBouncedByHal(SgList));
+    return !XHCI_SgListBouncedByHal(SgList);
 }
 
 static
@@ -4997,7 +4921,7 @@ XHCI_PrepareBounceBuffer(
     }
 
     Lowest.QuadPart = 0;
-    Highest.QuadPart = XHCI_Requires32BitDma(Extension) ? 0xFFFFFFFFull : 0xFFFFFFFFFFFFFFFFull;
+    Highest.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
     Boundary.QuadPart = 0;
 
     CacheType = XHCI_GetDmaCacheType(Extension);
@@ -5201,7 +5125,7 @@ XHCI_InitBouncePool(
     KeInitializeSpinLock(&Extension->BounceBufferLock);
 
     Low.QuadPart = 0;
-    High.QuadPart = XHCI_Requires32BitDma(Extension) ? 0xFFFFFFFFull : 0xFFFFFFFFFFFFFFFFull;
+    High.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
     Boundary.QuadPart = 0;
     CacheType = XHCI_GetDmaCacheType(Extension);
 
@@ -5222,6 +5146,9 @@ XHCI_InitBouncePool(
     if (Extension->BouncePoolBase)
     {
         PHYSICAL_ADDRESS Base = MmGetPhysicalAddress(Extension->BouncePoolBase);
+
+        ASSERT((ULONGLONG)Base.QuadPart + (ULONGLONG)Extension->BounceBufferSize * XHCI_BOUNCE_POOL_SLOTS - 1 <=
+               XHCI_GetDmaHighestAddress(Extension));
 
         for (Index = 0; Index < XHCI_BOUNCE_POOL_SLOTS; Index++)
         {
@@ -9417,7 +9344,7 @@ XHCI_InitializeScratchpads(
     if (Extension->ScratchpadCount == 0)
     {
         Extension->Dcbaa[0] = 0;
-
+        return MP_STATUS_SUCCESS;
     }
 
     BufferBase = Extension->ScratchpadBuffersPhysical.QuadPart;
@@ -10449,15 +10376,7 @@ XHCI_BuildCommonBufferLayout(
             MEMORY_CACHING_TYPE CacheType = XHCI_GetDmaCacheType(Extension);
 
             Low.QuadPart = 0;
-            if (Extension && Extension->Supports64Bit &&
-                !(Extension->Quirks & XHCI_QUIRK_FORCE_32BIT_DMA))
-            {
-                High.QuadPart = 0xFFFFFFFFFFFFFFFFULL;
-            }
-            else
-            {
-                High.QuadPart = 0xFFFFFFFFULL;
-            }
+            High.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
             Skip.QuadPart = 0;
 
             /*
@@ -13828,7 +13747,6 @@ XHCI_PerformEndpointOpen(PXHCI_EXTENSION Extension,
     XHCI_InitEndpointTransferState(XhciEndpoint);
     XhciEndpoint->Extension = Extension;
     XhciEndpoint->EndpointProperties = *EndpointProperties;
-    XHCI_ApplyEndpointLpmPolicy(Extension, EndpointProperties);
     IsDefaultPipe = (EndpointProperties->EndpointAddress == 0 &&
                      EndpointProperties->TransferType == USBPORT_TRANSFER_TYPE_CONTROL);
 
@@ -14766,7 +14684,6 @@ XHCI_StartController(PVOID MiniPortExtension,
         return Status;
 
     XHCI_ProgramInterrupterState(Extension);
-    XHCI_EnableInterrupts(Extension);
 
     Status = XHCI_RunController(Extension);
     if (Status != MP_STATUS_SUCCESS)
@@ -14797,7 +14714,6 @@ XHCI_StartController(PVOID MiniPortExtension,
             return Status;
 
         XHCI_ProgramInterrupterState(Extension);
-        XHCI_EnableInterrupts(Extension);
 
         Status = XHCI_RunController(Extension);
         if (Status != MP_STATUS_SUCCESS)
@@ -14840,7 +14756,6 @@ XHCI_StartController(PVOID MiniPortExtension,
             return Status;
 
         XHCI_ProgramInterrupterState(Extension);
-        XHCI_EnableInterrupts(Extension);
 
         Status = XHCI_RunController(Extension);
         if (Status != MP_STATUS_SUCCESS)
@@ -16274,6 +16189,13 @@ XHCI_PollEndpoint(PVOID MiniPortExtension,
      * stack) rather than on this caller's stack. */
     if (XHCI_EventRingHasPendingTrb(Extension))
         XHCI_ServiceEventRing(Extension, FALSE, FALSE);
+
+    /* The frozen crash owner polls at HIGH_LEVEL on its own stack: a DPC queued now could never run before it gives up. */
+    if (KeGetCurrentIrql() == HIGH_LEVEL)
+    {
+        XHCI_DrainDeferredTransferCompletions(Extension);
+        return;
+    }
 
     KeInsertQueueDpc(&Extension->DeferredDrainDpc, NULL, NULL);
 }

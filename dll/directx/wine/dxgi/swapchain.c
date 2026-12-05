@@ -294,6 +294,11 @@ static ULONG STDMETHODCALLTYPE d3d11_swapchain_Release(IDXGISwapChain4 *iface)
 
 /* IDXGIObject methods */
 
+#ifdef __REACTOS__
+static BOOL d3d11_swapchain_composition_rects(struct d3d11_swapchain *swapchain, const RECT *damage,
+        RECT *source, RECT *target);
+#endif
+
 static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateData(IDXGISwapChain4 *iface,
         REFGUID guid, UINT data_size, const void *data)
 {
@@ -307,6 +312,9 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateData(IDXGISwapChain4 
 #ifdef __REACTOS__
     if (IsEqualGUID(guid, &GUID_ReactOSDXGICompositionWindow))
     {
+        RECT composition_source, composition_target;
+        BOOL should_present;
+
         if (!data || data_size != sizeof(target))
             return E_INVALIDARG;
         memcpy(&target, data, sizeof(target));
@@ -314,12 +322,24 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateData(IDXGISwapChain4 
             return E_INVALIDARG;
 
         wined3d_mutex_lock();
+        swapchain->composition_bound = TRUE;
         wined3d_swapchain_set_window(swapchain->wined3d_swapchain, target.window);
         wined3d_swapchain_set_composition(swapchain->wined3d_swapchain, TRUE,
                 swapchain->alpha_mode == DXGI_ALPHA_MODE_PREMULTIPLIED,
                 target.offset_x, target.offset_y,
                 target.has_clip ? &target.clip : NULL);
+        should_present = swapchain->composition && swapchain->presented
+                && d3d11_swapchain_composition_rects(swapchain, NULL,
+                &composition_source, &composition_target);
         wined3d_mutex_unlock();
+
+        if (should_present)
+        {
+            HRESULT hr = wined3d_swapchain_present(swapchain->wined3d_swapchain,
+                    &composition_source, &composition_target, NULL, 0, 0);
+            if (FAILED(hr))
+                return hr;
+        }
         return S_OK;
     }
 #endif
@@ -473,6 +493,21 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
     }
 
 #ifdef __REACTOS__
+    if (flags & DXGI_PRESENT_ALLOW_TEARING)
+    {
+        BOOL windowed;
+
+        wined3d_mutex_lock();
+        windowed = wined3d_swapchain_state_is_windowed(wined3d_swapchain_get_state(swapchain->wined3d_swapchain));
+        wined3d_mutex_unlock();
+        if (sync_interval || !(swapchain->flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) || !windowed)
+        {
+            WARN("Tearing present with sync interval %u, flags %#x, windowed %#x.\n",
+                    sync_interval, swapchain->flags, windowed);
+            return DXGI_ERROR_INVALID_CALL;
+        }
+    }
+
     if (IsIconic(d3d11_swapchain_get_hwnd(swapchain)))
     {
         struct wined3d_swapchain_desc wined3d_desc;
@@ -498,6 +533,23 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
     }
 
 #ifdef __REACTOS__
+    if (swapchain->composition && !swapchain->composition_bound)
+    {
+        /* Until a committed visual shows the chain, a frame only waits to be shown; it stays in buffer 0 for the commit. */
+        if (swapchain->flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+        {
+            HANDLE waitable = wined3d_swapchain_get_frame_latency_waitable_object(swapchain->wined3d_swapchain);
+
+            if (waitable)
+            {
+                ReleaseSemaphore(waitable, 1, NULL);
+                CloseHandle(waitable);
+            }
+        }
+        swapchain->presented = TRUE;
+        InterlockedIncrement(&swapchain->present_count);
+        return S_OK;
+    }
     if (swapchain->composition && !dirty_count)
     {
         if (!d3d11_swapchain_composition_rects(swapchain, NULL, &composition_source, &composition_target))
@@ -591,7 +643,12 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
     free(merged);
 #endif
     if (SUCCEEDED(hr))
+    {
+#ifdef __REACTOS__
+        swapchain->presented = TRUE;
+#endif
         InterlockedIncrement(&swapchain->present_count);
+    }
     return hr;
 }
 
@@ -943,6 +1000,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *
     if (SUCCEEDED(hr))
     {
         swapchain->flags = flags;
+        swapchain->presented = FALSE;
         wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &wined3d_desc);
         swapchain->source_width = wined3d_desc.backbuffer_width;
         swapchain->source_height = wined3d_desc.backbuffer_height;
@@ -3038,7 +3096,26 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
         return DXGI_ERROR_INVALID_CALL;
     }
 
+#ifdef __REACTOS__
+    if (flags & DXGI_PRESENT_ALLOW_TEARING)
+    {
+        BOOL windowed;
+
+        wined3d_mutex_lock();
+        windowed = wined3d_swapchain_state_is_windowed(swapchain->state);
+        wined3d_mutex_unlock();
+        if (sync_interval || !(swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) || !windowed)
+        {
+            WARN("Tearing present with sync interval %u, flags %#x, windowed %#x.\n",
+                    sync_interval, swapchain->desc.Flags, windowed);
+            return DXGI_ERROR_INVALID_CALL;
+        }
+    }
+
+    if (flags & ~(DXGI_PRESENT_TEST | DXGI_PRESENT_ALLOW_TEARING))
+#else
     if (flags & ~DXGI_PRESENT_TEST)
+#endif
         FIXME("Unimplemented flags %#x.\n", flags);
     if (flags & DXGI_PRESENT_TEST)
     {

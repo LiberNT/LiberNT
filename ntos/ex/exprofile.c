@@ -121,7 +121,14 @@ NtCreateProfile(
         return STATUS_INVALID_PARAMETER_7;
     }
 
-    /* TODO: 32-bit x86 also refuses a buffer under four bytes for a range below 64 KB with STATUS_INVALID_PARAMETER_7 */
+    /* A 32-bit kernel also wants a whole count for a bucketless range below 64 KB */
+    if ((sizeof(PVOID) == sizeof(ULONG)) &&
+        (Granularity == 0) &&
+        ((ULONG_PTR)ImageBase < 0x10000) &&
+        (ProfilingSize < sizeof(ULONG)))
+    {
+        return STATUS_INVALID_PARAMETER_7;
+    }
 
     if ((Granularity < EXP_PROFILE_MINIMUM_BUCKET_SHIFT) ||
         (Granularity > EXP_PROFILE_MAXIMUM_BUCKET_SHIFT))
@@ -464,13 +471,54 @@ NtConvertBetweenAuxiliaryCounterAndPerformanceCounter(
     _Out_opt_ PULONGLONG ToValue,
     _Out_opt_ PULONGLONG ConversionError)
 {
-    UNREFERENCED_PARAMETER(ConversionType);
-    UNREFERENCED_PARAMETER(FromValue);
-    UNREFERENCED_PARAMETER(ToValue);
-    UNREFERENCED_PARAMETER(ConversionError);
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    BOOLEAN AuxiliaryToPerformance = (UCHAR)ConversionType != 0;
+    ULONG64 From, To = 0, Error = 0;
+    NTSTATUS Status;
 
-    /* TODO: no auxiliary counter is exposed by the kernel to convert against. */
-    return STATUS_NOT_SUPPORTED;
+    PAGED_CODE();
+
+    if (PreviousMode == KernelMode)
+    {
+        if (AuxiliaryToPerformance)
+            return KeConvertAuxiliaryCounterToPerformanceCounter(*FromValue, ToValue, ConversionError);
+        return KeConvertPerformanceCounterToAuxiliaryCounter(*FromValue, ToValue, ConversionError);
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForRead(FromValue, sizeof(*FromValue), sizeof(ULONG));
+        From = *FromValue;
+        ProbeForWrite(ToValue, sizeof(*ToValue), sizeof(ULONG));
+        if (ConversionError != NULL)
+            ProbeForWrite(ConversionError, sizeof(*ConversionError), sizeof(ULONG));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (AuxiliaryToPerformance)
+        Status = KeConvertAuxiliaryCounterToPerformanceCounter(From, &To, &Error);
+    else
+        Status = KeConvertPerformanceCounterToAuxiliaryCounter(From, &To, &Error);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    _SEH2_TRY
+    {
+        *ToValue = To;
+        if (ConversionError != NULL)
+            *ConversionError = Error;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    return Status;
 }
 
 /* EOF */

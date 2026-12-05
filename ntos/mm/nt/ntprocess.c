@@ -172,7 +172,7 @@ MmCreateProcessAddressSpace(
 
     ASSERT(Process->Vm.Instance.VmWorkingSetList == NULL);
 
-    Native = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Native), 'rPmM');
+    Native = ExAllocatePoolWithTag(NonPagedPoolCacheAligned, sizeof(*Native), 'rPmM');
     if (Native == NULL)
         return FALSE;
 
@@ -198,7 +198,16 @@ MmCreateProcessAddressSpace(
 
     DirectoryTableBase[0] = (ULONG_PTR)Native->Space.RootFrame << PAGE_SHIFT;
     DirectoryTableBase[1] = (ULONG_PTR)MiSystem.SystemSpace.RootFrame << PAGE_SHIFT;
-    MiSessionAddProcess(Process);
+    if (!MiSessionAddProcess(Process))
+    {
+        Process->Vm.Instance.VmWorkingSetList = NULL;
+        Process->AddressSpaceInitialized = 0;
+        MiProcessDelete(&MiProcessManager, Native);
+        ExFreePoolWithTag(Native, 'rPmM');
+        DirectoryTableBase[0] = 0;
+        DirectoryTableBase[1] = 0;
+        return FALSE;
+    }
     return TRUE;
 }
 
@@ -539,10 +548,12 @@ MmCleanProcessAddressSpace(
     if (Native == NULL || Process == PsInitialSystemProcess || Native == MI_PROCESS_OF(PsInitialSystemProcess))
         return;
 
+    MiSessionProcessCleaned(Process);
     MiProcessQueryCounters(Native, &(MI_PROCESS_COUNTERS){0});
     MiSecureRangePurgeProcess(Process);
     MiCleanAddressSpace(&Native->Space);
     Process->Vm.Instance.WorkingSetSize = 0;
+    Process->Vm.Instance.WorkingSetPrivateSize = 0;
     Process->VirtualSize = 0;
     Process->CommitCharge = 0;
 }
@@ -951,6 +962,30 @@ MmSetMemoryPriorityProcess(
 
     Process->Vm.Instance.Flags.MemoryPriority = MemoryPriority;
     return Old;
+}
+
+VOID
+NTAPI
+MmSetProcessForegroundMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Foreground)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (Native != NULL && Native != MI_PROCESS_OF(PsInitialSystemProcess))
+        MiProcessSetForeground(Native, Foreground);
+}
+
+VOID
+NTAPI
+MmSetProcessCriticalMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Critical)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (Native != NULL && Native != MI_PROCESS_OF(PsInitialSystemProcess))
+        MiProcessSetCritical(Native, Critical);
 }
 
 NTSTATUS

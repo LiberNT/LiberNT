@@ -1,6 +1,10 @@
 #ifndef _COMMDLG_H
 #define _COMMDLG_H
 
+#if (WINVER >= 0x0500) && !defined (__OBJC__)
+#include <prsht.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -512,7 +516,6 @@ typedef struct tagPDW {
 	HGLOBAL hSetupTemplate;
 } PRINTDLGW, *LPPRINTDLGW;
 #if (WINVER >= 0x0500) && !defined (__OBJC__)
-#include <prsht.h>   /* for HPROPSHEETPAGE  */
 typedef struct tagPRINTPAGERANGE {
    DWORD  nFromPage;
    DWORD  nToPage;

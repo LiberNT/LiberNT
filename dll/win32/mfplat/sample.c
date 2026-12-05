@@ -52,6 +52,9 @@ struct sample
     /* Tracked sample functionality. */
     IRtwqAsyncResult *tracked_result;
     LONG tracked_refcount;
+#ifdef __REACTOS__
+    IRtwqAsyncResult *orphaned_result;
+#endif
 };
 
 struct sample_allocator
@@ -196,7 +199,15 @@ static ULONG WINAPI sample_tracked_Release(IMFSample *iface)
 
         /* Call could fail if queue system is not initialized, it's not critical. */
         if (FAILED(hr = RtwqInvokeCallback(tracked_result)))
+#ifdef __REACTOS__
+        {
+            /* The allocator still lists the sample: the result keeps it alive until the allocator takes it back */
+            sample->orphaned_result = tracked_result;
+            tracked_result = NULL;
+        }
+#else
             WARN("Failed to invoke tracking callback, hr %#lx.\n", hr);
+#endif
     }
     LeaveCriticalSection(&sample->attributes.cs);
 
@@ -1130,6 +1141,22 @@ static ULONG WINAPI sample_allocator_AddRef(IMFVideoSampleAllocatorEx *iface)
     return refcount;
 }
 
+#ifdef __REACTOS__
+static BOOL sample_release_orphaned_result(struct sample *sample)
+{
+    IRtwqAsyncResult *result;
+
+    EnterCriticalSection(&sample->attributes.cs);
+    result = sample->orphaned_result;
+    sample->orphaned_result = NULL;
+    LeaveCriticalSection(&sample->attributes.cs);
+
+    if (result)
+        IRtwqAsyncResult_Release(result);
+    return result != NULL;
+}
+#endif
+
 static void sample_allocator_release_samples(struct sample_allocator *allocator)
 {
     struct queued_sample *iter, *iter2;
@@ -1144,6 +1171,9 @@ static void sample_allocator_release_samples(struct sample_allocator *allocator)
     LIST_FOR_EACH_ENTRY_SAFE(iter, iter2, &allocator->used_samples, struct queued_sample, entry)
     {
         list_remove(&iter->entry);
+#ifdef __REACTOS__
+        sample_release_orphaned_result(impl_from_IMFSample(iter->sample));
+#endif
         free(iter);
     }
 
@@ -1563,6 +1593,9 @@ static void sample_allocator_reclaim_released_samples(struct sample_allocator *a
         list_add_tail(&allocator->free_samples, &iter->entry);
         IMFSample_AddRef(iter->sample);
         allocator->free_sample_count++;
+#ifdef __REACTOS__
+        if (!sample_release_orphaned_result(sample))
+#endif
         iter->reclaimed++;
     }
 }

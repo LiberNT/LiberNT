@@ -57,6 +57,15 @@ START_TEST(DbgPrintEx)
     NTSTATUS Status;
     ULONG Index;
 
+    Status = NtQueryDebugFilterState(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL);
+    ok(Status == TRUE, "DEFAULT ERROR filter state is 0x%lx\n", Status);
+    Status = NtQueryDebugFilterState(DPFLTR_DEFAULT_ID, DPFLTR_INFO_LEVEL);
+    ok(Status == FALSE, "DEFAULT INFO filter state is 0x%lx\n", Status);
+    Status = NtQueryDebugFilterState(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL);
+    ok(Status == TRUE, "IHVDRIVER ERROR filter state is 0x%lx\n", Status);
+    Status = NtQueryDebugFilterState(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL);
+    ok(Status == FALSE, "IHVDRIVER INFO filter state is 0x%lx\n", Status);
+
     if (NtCurrentPeb()->BeingDebugged)
     {
         skip("A debugger is attached\n");

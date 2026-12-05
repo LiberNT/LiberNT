@@ -1237,7 +1237,9 @@ AddVolume:
     else if (IsRecognizedPartition(PartEntry->PartitionType) || // PartitionInfo->RecognizedPartition
              IsOEMPartition(PartEntry->PartitionType) ||
              PartEntry->PartitionType == PARTITION_SYSTEM ||
-             IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_SYSTEM_GUID))
+             IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_SYSTEM_GUID) ||
+             (DiskEntry->DiskStyle == PARTITION_STYLE_GPT &&
+              !IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_MSFT_RESERVED_GUID)))
     {
         PVOLENTRY Volume;
         NTSTATUS Status;
@@ -3540,30 +3542,11 @@ GptDiskHasPartitionType(
 }
 
 static
-PPARTENTRY
-GetGptSystemDiskPartition(
-    _In_ PPARTLIST List)
-{
-    PDISKENTRY SystemDisk = GetSystemDisk(List);
-    PPARTENTRY ActivePartition;
-
-    if (!SystemDisk || SystemDisk->DiskStyle != PARTITION_STYLE_GPT)
-        return NULL;
-
-    ActivePartition = GetActiveDiskPartition(SystemDisk);
-    if (!ActivePartition || !IsSupportedActivePartition(ActivePartition))
-        return NULL;
-
-    return ActivePartition;
-}
-
-static
 BOOLEAN
 GptDiskNeedsEfiPartition(
     _In_ PDISKENTRY DiskEntry)
 {
-    return !GetActiveDiskPartition(DiskEntry) &&
-           !GetGptSystemDiskPartition(DiskEntry->PartList);
+    return !GetActiveDiskPartition(DiskEntry);
 }
 
 BOOLEAN
@@ -4095,6 +4078,82 @@ IsSupportedActivePartition(
     return TRUE;
 }
 
+static
+PPARTENTRY
+GetSupportedMbrEfiPartition(
+    _In_ PDISKENTRY DiskEntry)
+{
+    PLIST_ENTRY ListEntry;
+    PPARTENTRY PartEntry;
+    PVOLENTRY Volume;
+
+    if (DiskEntry->DiskStyle != PARTITION_STYLE_MBR)
+        return NULL;
+
+    for (ListEntry = DiskEntry->PrimaryPartListHead.Flink;
+         ListEntry != &DiskEntry->PrimaryPartListHead;
+         ListEntry = ListEntry->Flink)
+    {
+        PartEntry = CONTAINING_RECORD(ListEntry, PARTENTRY, ListEntry);
+        if (!PartEntry->IsPartitioned || PartEntry->PartitionType != PARTITION_SYSTEM)
+            continue;
+
+        Volume = PartEntry->Volume;
+        if (!Volume)
+            continue;
+        if (Volume->FormatState == Unformatted)
+            return PartEntry;
+        if (Volume->FormatState == Formatted &&
+            (_wcsicmp(Volume->Info.FileSystem, L"FAT") == 0 ||
+             _wcsicmp(Volume->Info.FileSystem, L"FAT32") == 0))
+        {
+            return PartEntry;
+        }
+    }
+
+    return NULL;
+}
+
+BOOLEAN
+NTAPI
+MbrDiskNeedsEfiPartition(
+    _In_ PDISKENTRY DiskEntry)
+{
+    return IsUefiFirmware() &&
+           DiskEntry->DiskStyle == PARTITION_STYLE_MBR &&
+           !GetSupportedMbrEfiPartition(DiskEntry);
+}
+
+BOOLEAN
+NTAPI
+CreateMbrEfiPartition(
+    _In_ PPARTLIST List,
+    _Inout_ PPARTENTRY* Region,
+    _Out_ PPARTENTRY* EfiPartition)
+{
+    PPARTENTRY Free = *Region;
+    PDISKENTRY DiskEntry = Free->DiskEntry;
+    ULONGLONG EfiSize = (DiskEntry->BytesPerSector >= 4096 ? 260ULL : 100ULL) * 1024 * 1024;
+
+    *EfiPartition = NULL;
+
+    if (DiskEntry->DiskStyle != PARTITION_STYLE_MBR || Free->IsPartitioned)
+        return FALSE;
+    if (GetPartEntrySizeInBytes(Free) <= EfiSize)
+        return FALSE;
+
+    if (!CreatePartition(List, Free, EfiSize, PARTITION_SYSTEM))
+        return FALSE;
+    *EfiPartition = Free;
+
+    Free = GetAdjUnpartitionedEntry(Free, TRUE);
+    if (!Free)
+        return FALSE;
+
+    *Region = Free;
+    return TRUE;
+}
+
 PPARTENTRY
 FindSupportedSystemPartition(
     IN PPARTLIST List,
@@ -4145,6 +4204,23 @@ FindSupportedSystemPartition(
     {
         /* No system disk found, directly go check the alternative disk */
         goto UseAlternativeDisk;
+    }
+
+    if (IsUefiFirmware() && AlternativeDisk && (AlternativeDisk != DiskEntry))
+    {
+        if (AlternativeDisk->DiskStyle == PARTITION_STYLE_GPT)
+        {
+            CandidatePartition = GetActiveDiskPartition(AlternativeDisk);
+            if (CandidatePartition && !IsSupportedActivePartition(CandidatePartition))
+                CandidatePartition = NULL;
+        }
+        else
+        {
+            CandidatePartition = GetSupportedMbrEfiPartition(AlternativeDisk);
+        }
+
+        if (CandidatePartition)
+            return CandidatePartition;
     }
 
     if (IsUefiFirmware() ? (DiskEntry->DiskStyle != PARTITION_STYLE_GPT)
@@ -4457,8 +4533,7 @@ SetActivePartition(
     {
         if (!IsPartitionActive(PartEntry))
             return FALSE;
-        if (PartEntry->DiskEntry == GetSystemDisk(List))
-            List->SystemPartition = PartEntry;
+        List->SystemPartition = PartEntry;
         return TRUE;
     }
 
@@ -4483,9 +4558,7 @@ SetActivePartition(
         OldActivePart->DiskEntry->Dirty = TRUE;
     }
 
-    /* Modify the system partition if the new partition is on the system disk */
-    if (PartEntry->DiskEntry == GetSystemDisk(List))
-        List->SystemPartition = PartEntry;
+    List->SystemPartition = PartEntry;
 
     /* Set the new active partition */
     PartEntry->BootIndicator = TRUE;
@@ -5121,6 +5194,32 @@ SetMBRPartitionType(
     DiskEntry->LayoutBuffer->PartitionEntry[PartEntry->PartitionIndex].PartitionType = PartitionType;
     DiskEntry->LayoutBuffer->PartitionEntry[PartEntry->PartitionIndex].RecognizedPartition = IsRecognizedPartition(PartitionType);
     DiskEntry->LayoutBuffer->PartitionEntry[PartEntry->PartitionIndex].RewritePartition = TRUE;
+}
+
+VOID
+SetGptPartitionType(
+    _In_ PPARTENTRY PartEntry,
+    _In_ const GUID* PartitionType)
+{
+    PDISKENTRY DiskEntry = PartEntry->DiskEntry;
+    PPARTITION_INFORMATION_EX PartitionInfo;
+
+    ASSERT(DiskEntry->DiskStyle == PARTITION_STYLE_GPT);
+    ASSERT(PartEntry->IsPartitioned);
+    ASSERT(DiskEntry->LayoutBufferEx);
+    ASSERT(PartEntry->PartitionIndex < DiskEntry->LayoutBufferEx->PartitionCount);
+
+    if (IsEqualGUID(&PartEntry->PartitionTypeGuid, PartitionType))
+        return;
+
+    PartEntry->PartitionTypeGuid = *PartitionType;
+    PartEntry->PartitionType = GptPartitionClass(PartitionType);
+
+    PartitionInfo = &DiskEntry->LayoutBufferEx->PartitionEntry[PartEntry->PartitionIndex];
+    ASSERT(PartitionInfo->PartitionStyle == PARTITION_STYLE_GPT);
+    PartitionInfo->Gpt.PartitionType = *PartitionType;
+    PartitionInfo->RewritePartition = TRUE;
+    DiskEntry->Dirty = TRUE;
 }
 
 /* EOF */

@@ -2,9 +2,12 @@
 list(APPEND SOURCE
     cmd.c
     confirm.c
+    ctrlc.c
+    dir.c
     fc.c
     script.c
     tree.c
+    where.c
     testlist.c)
 
 add_executable(cmd_apitest ${SOURCE})

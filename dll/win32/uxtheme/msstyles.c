@@ -1184,6 +1184,7 @@ static void MSSTYLES_ParseThemeIni(PTHEME_FILE tf, BOOL setMetrics)
     cls = tf->classes;
     while(cls) {
         if(*cls->szAppName) {
+            /* FIXME: an application class falls back to globals, not to its base class */
             cls->overrides = MSSTYLES_FindClass(tf, NULL, cls->szClassName);
             if(!cls->overrides) {
                 TRACE("No overrides found for app %s class %s\n", debugstr_w(cls->szAppName), debugstr_w(cls->szClassName));
@@ -1248,6 +1249,24 @@ static PTHEME_CLASS MSSTYLES_FindAppClass(PTHEME_FILE tf, LPCWSTR pszAppName,
     return cls;
 }
 
+static PTHEME_CLASS MSSTYLES_FindListedClass(PTHEME_FILE tf, LPCWSTR pszAppName,
+                                             LPCWSTR pszDefaultAppName, LPCWSTR pszEntry,
+                                             BOOL *pbQualifiedSeen)
+{
+    WCHAR szAppName[MAX_THEME_APP_NAME];
+    WCHAR szClassName[MAX_THEME_CLASS_NAME];
+
+    parse_app_class_name(pszEntry, szAppName, szClassName);
+    if (!wcsstr(pszEntry, L"::"))
+        return MSSTYLES_FindAppClass(tf, pszAppName, pszDefaultAppName, szClassName);
+
+    if (pszAppName || *pbQualifiedSeen)
+        return NULL;
+
+    *pbQualifiedSeen = TRUE;
+    return MSSTYLES_FindAppClass(tf, szAppName[0] ? szAppName : NULL, pszDefaultAppName, szClassName);
+}
+
 static PTHEME_CLASS open_theme_class(PTHEME_FILE theme, LPCWSTR pszAppName,
                                      LPCWSTR pszDefaultAppName,
                                      LPCWSTR pszClassList, UINT dpi)
@@ -1258,8 +1277,12 @@ static PTHEME_CLASS open_theme_class(PTHEME_FILE theme, LPCWSTR pszAppName,
 {
     PTHEME_CLASS cls = NULL;
     WCHAR buf[MAX_THEME_APP_NAME + MAX_THEME_CLASS_NAME];
+#ifdef __REACTOS__
+    BOOL qualified_seen = FALSE;
+#else
     WCHAR szAppName[MAX_THEME_APP_NAME];
     WCHAR szClassName[MAX_THEME_CLASS_NAME];
+#endif
     LPCWSTR start;
     LPCWSTR end;
     DWORD len;
@@ -1278,16 +1301,15 @@ static PTHEME_CLASS open_theme_class(PTHEME_FILE theme, LPCWSTR pszAppName,
         lstrcpynW(buf, start, min(len+1, ARRAY_SIZE(buf)));
         start = end+1;
 
+#ifdef __REACTOS__
+        cls = MSSTYLES_FindListedClass(theme, pszAppName, pszDefaultAppName, buf, &qualified_seen);
+#else
         parse_app_class_name(buf, szAppName, szClassName);
 
         /* If the window application name is set then fail */
         if (szAppName[0] && pszAppName)
             return NULL;
 
-#ifdef __REACTOS__
-        cls = MSSTYLES_FindAppClass(theme, szAppName[0] ? szAppName : pszAppName,
-                                    pszDefaultAppName, szClassName);
-#else
         cls = MSSTYLES_FindClass(theme, szAppName[0] ? szAppName : pszAppName, szClassName);
         /* Fall back to default class if the specified subclass is not found */
         if (!cls) cls = MSSTYLES_FindClass(theme, NULL, szClassName);
@@ -1296,16 +1318,15 @@ static PTHEME_CLASS open_theme_class(PTHEME_FILE theme, LPCWSTR pszAppName,
         if(cls) break;
     }
     if(!cls && *start) {
+#ifdef __REACTOS__
+        cls = MSSTYLES_FindListedClass(theme, pszAppName, pszDefaultAppName, start, &qualified_seen);
+#else
         parse_app_class_name(start, szAppName, szClassName);
 
         /* If the window application name is set then fail */
         if (szAppName[0] && pszAppName)
             return NULL;
 
-#ifdef __REACTOS__
-        cls = MSSTYLES_FindAppClass(theme, szAppName[0] ? szAppName : pszAppName,
-                                    pszDefaultAppName, szClassName);
-#else
         cls = MSSTYLES_FindClass(theme, szAppName[0] ? szAppName : pszAppName, szClassName);
         /* Fall back to default class if the specified subclass is not found */
         if (!cls) cls = MSSTYLES_FindClass(theme, NULL, szClassName);

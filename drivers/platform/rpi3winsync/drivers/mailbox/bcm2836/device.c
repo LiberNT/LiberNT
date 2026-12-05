@@ -460,7 +460,9 @@ NTSTATUS RpiqSetNdisMacAddress()
         return status;
     }
 
+#ifndef __REACTOS__
     MacSet = TRUE;
+#endif
 
     InitializeObjectAttributes (&ObjectAttributes,
                                 (PUNICODE_STRING)&KeyPrefix,
@@ -561,6 +563,10 @@ NTSTATUS RpiqSetNdisMacAddress()
             // It is better to make a list for more devices
             if (   (RtlPrefixUnicodeString (&DescLAN7800, &Desc, TRUE) == TRUE) 
                 || (RtlPrefixUnicodeString (&DescLAN951x, &Desc, TRUE) == TRUE)){
+#ifdef __REACTOS__
+                /* Every NDIS adapter arrives on this class: settle only once the LAN adapter itself is found */
+                MacSet = TRUE;
+#endif
                 status = ZwQueryValueKey(
                                 SubKey,
                                 &PropertyChangeStatus,

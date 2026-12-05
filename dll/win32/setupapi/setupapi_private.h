@@ -376,6 +376,11 @@ ReferenceInfFile(struct InfFileDetails* infFile);
 VOID
 DereferenceInfFile(struct InfFileDetails* infFile);
 
+struct DriverInfoElement;
+BOOL
+SETUPAPI_PublishSelectedDriver(
+    IN struct DriverInfoElement *SelectedDriver);
+
 BOOL
 DestroyDriverInfoElement(struct DriverInfoElement* driverInfo);
 
@@ -532,7 +537,9 @@ typedef BOOL (*FIND_CALLBACK)(LPCWSTR SectionName, PVOID Context);
 BOOL EnumerateSectionsStartingWith(HINF hInf, LPCWSTR pStr, FIND_CALLBACK Callback, PVOID Context);
 BOOL SETUPAPI_GetRawStringField(PINFCONTEXT context, DWORD index, PWSTR buffer, DWORD size);
 
-BOOL SETUPAPI_RecordRelativeRegistry(HINF hinf, PCWSTR section, HKEY key_root);
+BOOL SETUPAPI_RecordRelativeRegistry(HINF hinf, PCWSTR section, HKEY key_root, HKEY property_root);
+
+BOOL SETUP_InstallClassProperties(HINF InfHandle, PCWSTR SectionName);
 
 BOOL SETUPAPI_InstallFromInfSectionWithIncludes(HWND owner, HINF hinf, PCWSTR section, UINT flags,
                                                 HKEY key_root, PCWSTR src_root, UINT copy_flags,

@@ -125,19 +125,65 @@ LibTCPRecvedChunked(PTCP_PCB pcb, u32_t Length)
     }
 }
 
+/* The gate drops before the credit is drained: a producer racing in between either has its credit drained here or queues a new flush */
+static
+LONG
+LibTCPRecvedDrainCredit(PCONNECTION_ENDPOINT Connection)
+{
+    InterlockedExchange(&Connection->CreditFlushQueued, 0);
+    return InterlockedExchange(&Connection->PendingRecvCredit, 0);
+}
+
+static
+void
+LibTCPRecvedFlush(void *arg)
+{
+    PCONNECTION_ENDPOINT Connection = arg;
+    LONG Credit;
+
+    ASSERT(LibTCPCoreHeld());
+    Credit = LibTCPRecvedDrainCredit(Connection);
+    ASSERT(Credit >= 0);
+    if (Credit > 0)
+        LibTCPRecvedChunked((PTCP_PCB)Connection->SocketContext, (u32_t)Credit);
+
+    DereferenceObject(Connection);
+}
+
 static
 void
 LibTCPRecved(PCONNECTION_ENDPOINT Connection, u32_t Length, const int safe)
 {
+    LONG Pending;
+
     if (safe)
     {
         LibTCPRecvedChunked((PTCP_PCB)Connection->SocketContext, Length);
         return;
     }
 
-    LOCK_TCPIP_CORE();
-    LibTCPRecvedChunked((PTCP_PCB)Connection->SocketContext, Length);
-    UNLOCK_TCPIP_CORE();
+    /* An application receive must not wait for the core lock the lwIP thread holds while it takes in segments */
+    ASSERT(Length <= MAXLONG);
+    Pending = InterlockedExchangeAdd(&Connection->PendingRecvCredit, (LONG)Length);
+    ASSERT(Pending >= 0);
+    if (InterlockedCompareExchange(&Connection->CreditFlushQueued, 1, 0) != 0)
+        return;
+
+    ReferenceObject(Connection);
+    if (tcpip_callback(LibTCPRecvedFlush, Connection) != ERR_OK)
+    {
+        /* With the window used up no more data arrives, so the credit has to reach lwIP now */
+        LONG Credit = LibTCPRecvedDrainCredit(Connection);
+
+        if (Credit > 0)
+        {
+            LOCK_TCPIP_CORE();
+            LibTCPRecvedChunked((PTCP_PCB)Connection->SocketContext, (u32_t)Credit);
+            UNLOCK_TCPIP_CORE();
+        }
+
+        DereferenceObject(Connection);
+    }
 }
 
 VOID
@@ -1280,6 +1326,52 @@ LibTcpSetKeepAliveCount(
     u32_t KeepAliveCount)
 {
     pcb->keep_cnt = KeepAliveCount;
+}
+
+void
+LibTCPGetStatistics(
+    BOOLEAN Ip6,
+    PLIBTCP_STATISTICS Statistics)
+{
+    struct tcp_pcb_listen *Listener;
+    struct tcp_pcb *pcb;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    RtlZeroMemory(Statistics, sizeof(*Statistics));
+
+    LOCK_TCPIP_CORE();
+    /* FIXME: lwIP keeps one set of MIB-II counters for both address families */
+    Statistics->ActiveOpens = lwip_stats.mib2.tcpactiveopens;
+    Statistics->PassiveOpens = lwip_stats.mib2.tcppassiveopens;
+    Statistics->AttemptFails = lwip_stats.mib2.tcpattemptfails;
+    Statistics->EstablishedResets = lwip_stats.mib2.tcpestabresets;
+    Statistics->InSegments = lwip_stats.mib2.tcpinsegs;
+    Statistics->OutSegments = lwip_stats.mib2.tcpoutsegs;
+    Statistics->RetransmittedSegments = lwip_stats.mib2.tcpretranssegs;
+    Statistics->InErrors = lwip_stats.mib2.tcpinerrs;
+    Statistics->OutResets = lwip_stats.mib2.tcpoutrsts;
+
+    for (pcb = tcp_active_pcbs; pcb; pcb = pcb->next)
+    {
+        if (IP_IS_V6(&pcb->local_ip) != Ip6)
+            continue;
+        Statistics->Connections++;
+        if (pcb->state == ESTABLISHED || pcb->state == CLOSE_WAIT)
+            Statistics->CurrentEstablished++;
+    }
+    for (pcb = tcp_tw_pcbs; pcb; pcb = pcb->next)
+    {
+        if (IP_IS_V6(&pcb->local_ip) == Ip6)
+            Statistics->Connections++;
+    }
+    for (Listener = tcp_listen_pcbs.listen_pcbs; Listener; Listener = Listener->next)
+    {
+        if (IP_IS_V6(&Listener->local_ip) == Ip6)
+            Statistics->Connections++;
+    }
+    UNLOCK_TCPIP_CORE();
+
+    ASSERT(Statistics->CurrentEstablished <= Statistics->Connections);
 }
 
 void

@@ -71,6 +71,13 @@ set(NTOSKRNL_ASM_SOURCE ${ASM_SOURCE})
 
 
 spec2def(ntoskrnl.exe ntoskrnl.spec ADD_IMPORTLIB)
+if(ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN)
+    generate_import_lib(libksan ntoskrnl.exe ksan/ksan.spec "" "")
+    set(ksan_runtime ${CMAKE_CURRENT_SOURCE_DIR}/ksan/callbacks.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/ksan/amd64/runtime.c ${CMAKE_CURRENT_SOURCE_DIR}/ksan/shadow.c)
+    set_property(SOURCE ${ksan_runtime} APPEND PROPERTY COMPILE_OPTIONS -O2)
+    list(APPEND NTOSKRNL_SOURCE ${ksan_runtime})
+endif()
 
 # Link GCC stack protector lib
 if (STACK_PROTECTOR)
@@ -116,7 +123,9 @@ add_executable(ntoskrnl
     ntoskrnl.rc
     ${CMAKE_CURRENT_BINARY_DIR}/ntoskrnl.def)
 set_module_type(ntoskrnl kernel)
-target_compile_definitions(ntoskrnl PRIVATE CONFIG_SMP)
+target_compile_definitions(ntoskrnl PRIVATE CONFIG_SMP
+    $<$<BOOL:${ENABLE_KERNEL_ASAN}>:KERNEL_ASAN>
+    $<$<BOOL:${ENABLE_KERNEL_KCSAN}>:KERNEL_KCSAN>)
 
 # The kernel debugger prints the reports, so it stays uninstrumented.
 if(ENABLE_KERNEL_UBSAN)

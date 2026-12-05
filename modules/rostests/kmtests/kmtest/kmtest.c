@@ -493,7 +493,12 @@ main(
                 break;
             case KMT_RUN_TEST:
                 Error = RunTest(TestName);
-                if (!Error && ResultBuffer && ResultBuffer->Failures != 0)
+                if (Error == ERROR_ASSERTION_FAILURE)
+                {
+                    TestFailed = TRUE;
+                    Error = ERROR_SUCCESS;
+                }
+                else if (!Error && ResultBuffer && ResultBuffer->Failures != 0)
                     TestFailed = TRUE;
                 break;
             case KMT_RUN_ALL_TESTS:

@@ -19,7 +19,7 @@ static PCSTR BmStartupNames[] =
     "Debugging",
     "Debugging (isolated)",
 #ifdef REMOTE_ASSISTANCE
-    "Remote debugging"
+    "Remote assistance"
 #endif
 };
 
@@ -49,6 +49,67 @@ static const ULONG BmStartupProfiles[] =
 
 C_ASSERT(RTL_NUMBER_OF(BmStartupNames) == RTL_NUMBER_OF(BmStartupProfiles));
 C_ASSERT(RTL_NUMBER_OF(BmStartupDescriptions) == RTL_NUMBER_OF(BmStartupProfiles));
+
+PCSTR
+BmStartupName(
+    _In_ ULONG Profile)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(BmStartupProfiles); i++)
+    {
+        if (BmStartupProfiles[i] == Profile)
+            return BmStartupNames[i];
+    }
+
+    return NULL;
+}
+
+BOOLEAN
+BmEditBootOptions(
+    _In_ BOOLEAN Graphical,
+    _Inout_ PBM_ENTRY Entry,
+    _Out_writes_z_(BM_LOAD_OPTIONS_CHARS) PWSTR EditedOptions)
+{
+    OSL_PARAMETERS Parameters;
+    CHAR Text[BM_LOAD_OPTIONS_CHARS];
+    CHAR Prompt[BM_DESCRIPTION_CHARS + 80];
+
+    if (Entry->FirmwareDevice)
+        return FALSE;
+
+    if (!OslGetParameters(Entry, &Parameters) ||
+        !OslNarrow(Text, RTL_NUMBER_OF(Text), Parameters.LoadOptions))
+    {
+        if (Graphical)
+            UiMessageBox("The load options for this entry could not be read.");
+        else
+        {
+            FwPrint(L"The load options for this entry could not be read. Press any key to return.\r\n");
+            if (FwReadKey() == KEY_EXTENDED)
+                FwReadKey();
+        }
+        return FALSE;
+    }
+
+    if (Graphical)
+    {
+        RtlStringCbPrintfA(Prompt, sizeof(Prompt), "Edit boot options for %ls\nEnter starts this boot. Esc cancels.",
+                           Entry->Description);
+        if (!FbGuiVtbl.EditBox(Prompt, Text, RTL_NUMBER_OF(Text)))
+            return FALSE;
+    }
+    else if (!BmUiEditOptions(Entry->Description, Text, RTL_NUMBER_OF(Text)))
+    {
+        return FALSE;
+    }
+
+    if (!NT_SUCCESS(RtlStringCchPrintfW(EditedOptions, BM_LOAD_OPTIONS_CHARS, L"%hs", Text)))
+        return FALSE;
+
+    Entry->EditedOptions = EditedOptions;
+    return TRUE;
+}
 
 BOOLEAN
 BmChooseStartupSettings(

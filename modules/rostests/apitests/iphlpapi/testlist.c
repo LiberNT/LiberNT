@@ -2,41 +2,57 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_DeleteIpForwardEntry(void);
 extern void func_GetExtendedTcpTable(void);
 extern void func_GetExtendedUdpTable(void);
 extern void func_GetIfEntry(void);
+extern void func_IfPacketCounters(void);
 extern void func_GetInterfaceName(void);
 extern void func_GetIpNetEntry2(void);
 extern void func_GetNetworkParams(void);
 extern void func_GetOwnerModuleFromTcpEntry(void);
+extern void func_GetOwnerModuleFromUdp6Entry(void);
 extern void func_GetOwnerModuleFromUdpEntry(void);
+extern void func_GetTcpStatistics(void);
+extern void func_GetUdpStatistics(void);
+extern void func_IcmpEchoTimeChange(void);
 extern void func_icmp(void);
 extern void func_icmp_echo(void);
 extern void func_icmp6_echo(void);
 extern void func_InitializeIpInterfaceEntry(void);
 extern void func_NotifyIpInterfaceChange(void);
 extern void func_SendARP(void);
+extern void func_TcpTableAccepted(void);
 extern void func_UnicastIpAddressChange(void);
 extern void func_UnicastIpAddressTimeChange(void);
 
+extern void func_PacketFilter(void);
 const struct test winetest_testlist[] =
 {
+    { "DeleteIpForwardEntry",       func_DeleteIpForwardEntry },
     { "GetExtendedTcpTable",        func_GetExtendedTcpTable },
     { "GetExtendedUdpTable",        func_GetExtendedUdpTable },
     { "GetIfEntry",                 func_GetIfEntry },
+    { "IfPacketCounters",           func_IfPacketCounters },
     { "GetInterfaceName",           func_GetInterfaceName },
     { "GetIpNetEntry2",             func_GetIpNetEntry2 },
     { "GetNetworkParams",           func_GetNetworkParams },
     { "GetOwnerModuleFromTcpEntry", func_GetOwnerModuleFromTcpEntry },
+    { "GetOwnerModuleFromUdp6Entry",  func_GetOwnerModuleFromUdp6Entry },
     { "GetOwnerModuleFromUdpEntry", func_GetOwnerModuleFromUdpEntry },
+    { "GetTcpStatistics",           func_GetTcpStatistics },
+    { "GetUdpStatistics",           func_GetUdpStatistics },
+    { "IcmpEchoTimeChange",         func_IcmpEchoTimeChange },
     { "icmp",                       func_icmp },
     { "icmp_echo",                  func_icmp_echo },
     { "icmp6_echo",                 func_icmp6_echo },
     { "InitializeIpInterfaceEntry", func_InitializeIpInterfaceEntry },
     { "NotifyIpInterfaceChange",    func_NotifyIpInterfaceChange },
     { "SendARP",                    func_SendARP },
+    { "TcpTableAccepted",           func_TcpTableAccepted },
     { "UnicastIpAddressChange",     func_UnicastIpAddressChange },
     { "UnicastIpAddressTimeChange", func_UnicastIpAddressTimeChange },
 
+    { "PacketFilter", func_PacketFilter },
     { 0, 0 }
 };

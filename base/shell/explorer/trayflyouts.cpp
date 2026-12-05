@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <windowsx.h>
 #include <libernt/dwmframe.h>
+#include <libernt/nlaprobe.h>
 #include <shellframe.h>
 #include <winioctl.h>
 #include <ntddvdeo.h>
@@ -3793,6 +3794,160 @@ VOID TrayVolume_StartWatch(VOID)
     if (!g_TfyVolumeWatch.m_hDeviceChanged)
         return;
     hThread = CreateThread(NULL, 0, TfyVolumeWatchThread, NULL, 0, NULL);
+    if (hThread)
+        CloseHandle(hThread);
+}
+
+#include <netlistmgr.h>
+
+#define TFY_PORTAL_MAX 16
+
+class CTfyPortalWatch :
+    public INetworkConnectionEvents
+{
+public:
+    HANDLE m_hChanged;
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv)
+    {
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_INetworkConnectionEvents))
+        {
+            *ppv = static_cast<INetworkConnectionEvents *>(this);
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+
+    STDMETHODIMP NetworkConnectionConnectivityChanged(GUID connectionId, NLM_CONNECTIVITY newConnectivity)
+    {
+        SetEvent(m_hChanged);
+        return S_OK;
+    }
+
+    STDMETHODIMP NetworkConnectionPropertyChanged(GUID connectionId, NLM_CONNECTION_PROPERTY_CHANGE flags)
+    {
+        return S_OK;
+    }
+};
+
+static CTfyPortalWatch g_TfyPortalWatch;
+
+static BOOL
+TfyConnectionIsHotspot(INetworkConnection *pConnection)
+{
+    static const LPCWSTR s_Names[] = { NA_InternetConnectivityV4, NA_InternetConnectivityV6 };
+    CComPtr<IPropertyBag> pBag;
+
+    if (FAILED(pConnection->QueryInterface(IID_PPV_ARG(IPropertyBag, &pBag))))
+        return FALSE;
+    for (UINT i = 0; i < _countof(s_Names); i++)
+    {
+        VARIANT Value;
+        BOOL bHotspot;
+
+        VariantInit(&Value);
+        if (FAILED(pBag->Read(s_Names[i], &Value, NULL)))
+            continue;
+        bHotspot = (V_VT(&Value) == VT_UI4 || V_VT(&Value) == VT_I4) &&
+                   (V_UI4(&Value) & NLM_INTERNET_CONNECTIVITY_WEBHIJACK);
+        VariantClear(&Value);
+        if (bHotspot)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static VOID
+TfyOpenPortalSignIn(VOID)
+{
+    WCHAR szHost[256] = L"www.msftconnecttest.com", szUrl[300], szBrowser[MAX_PATH];
+    DWORD cbHost = sizeof(szHost) - sizeof(WCHAR), cbBrowser = sizeof(szBrowser);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, NLA_SERVICE_KEY L"\\Parameters\\Internet", L"ActiveWebProbeHost",
+                     RRF_RT_REG_SZ, NULL, szHost, &cbHost) != ERROR_SUCCESS ||
+        !szHost[0] || wcspbrk(szHost, L"/\\\" "))
+    {
+        StringCchCopyW(szHost, _countof(szHost), L"www.msftconnecttest.com");
+    }
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\IEXPLORE.EXE", NULL,
+                     RRF_RT_REG_SZ, NULL, szBrowser, &cbBrowser) != ERROR_SUCCESS ||
+        !szBrowser[0])
+    {
+        StringCchCopyW(szBrowser, _countof(szBrowser), L"iexplore.exe");
+    }
+    if (SUCCEEDED(StringCchPrintfW(szUrl, _countof(szUrl), L"http://%s/redirect", szHost)))
+        ShellExecuteW(NULL, L"open", szBrowser, szUrl, NULL, SW_SHOWNORMAL);
+}
+
+static DWORD WINAPI
+TfyPortalWatchThread(LPVOID lpParameter)
+{
+    CComPtr<INetworkListManager> pManager;
+    CComPtr<IConnectionPointContainer> pContainer;
+    CComPtr<IConnectionPoint> pPoint;
+    GUID Prompted[TFY_PORTAL_MAX];
+    UINT cPrompted = 0;
+    DWORD dwCookie;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (FAILED(CoCreateInstance(CLSID_NetworkListManager, NULL, CLSCTX_ALL,
+                                IID_PPV_ARG(INetworkListManager, &pManager))) ||
+        FAILED(pManager->QueryInterface(IID_PPV_ARG(IConnectionPointContainer, &pContainer))) ||
+        FAILED(pContainer->FindConnectionPoint(IID_INetworkConnectionEvents, &pPoint)) ||
+        FAILED(pPoint->Advise(&g_TfyPortalWatch, &dwCookie)))
+    {
+        return 0;
+    }
+
+    for (;;)
+    {
+        CComPtr<IEnumNetworkConnections> pEnum;
+        GUID Current[TFY_PORTAL_MAX];
+        UINT cCurrent = 0;
+
+        if (SUCCEEDED(pManager->GetNetworkConnections(&pEnum)))
+        {
+            for (;;)
+            {
+                CComPtr<INetworkConnection> pConnection;
+                ULONG cFetched = 0;
+                GUID Id;
+                BOOL bKnown = FALSE;
+
+                if (pEnum->Next(1, &pConnection, &cFetched) != S_OK || cFetched == 0)
+                    break;
+                if (!TfyConnectionIsHotspot(pConnection) || FAILED(pConnection->GetConnectionId(&Id)))
+                    continue;
+                for (UINT i = 0; i < cPrompted; i++)
+                    bKnown = bKnown || IsEqualGUID(Prompted[i], Id);
+                if (cCurrent < _countof(Current))
+                    Current[cCurrent++] = Id;
+                if (!bKnown)
+                    TfyOpenPortalSignIn();
+            }
+        }
+        CopyMemory(Prompted, Current, cCurrent * sizeof(Current[0]));
+        cPrompted = cCurrent;
+
+        WaitForSingleObject(g_TfyPortalWatch.m_hChanged, INFINITE);
+    }
+}
+
+VOID TrayNetwork_StartPortalWatch(VOID)
+{
+    static LONG s_bStarted = FALSE;
+    HANDLE hThread;
+
+    if (InterlockedExchange(&s_bStarted, TRUE))
+        return;
+    g_TfyPortalWatch.m_hChanged = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!g_TfyPortalWatch.m_hChanged)
+        return;
+    hThread = CreateThread(NULL, 0, TfyPortalWatchThread, NULL, 0, NULL);
     if (hThread)
         CloseHandle(hThread);
 }
@@ -8178,6 +8333,8 @@ public:
                         yb += Sc(26);
                     }
                     SetRect(&row.rcButton, m_size.cx - Sc(20) - Sc(96), yb, m_size.cx - Sc(20), yb + Sc(26));
+                    if (row.bHasProfile)
+                        SetRect(&row.rcForget, Sc(42), yb, Sc(42) + Sc(26), yb + Sc(26));
                     yb += Sc(26) + Sc(10);
                 }
                 nRowH = yb - y;
@@ -9107,6 +9264,14 @@ public:
                     rcSsid.bottom = rcRow.top + nHeadH / 2 + Sc(3);
                     rcSsid.top = rcRow.top + Sc(2);
                 }
+                if (row.bHasProfile)
+                {
+                    int cySsid = (rcSsid.top + rcSsid.bottom) / 2;
+                    RECT rcSaved = { rcSsid.right - Sc(16), cySsid - Sc(8), rcSsid.right, cySsid + Sc(8) };
+
+                    DrawGlyph(hdcMem, &rcSaved, L"save_20_regular", Sc(16), m_Pal.DimText);
+                    rcSsid.right = rcSaved.left - Sc(6);
+                }
                 DrawTextW(hdcMem, row.szName, -1, &rcSsid,
                           DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
                 if (bExpanded)
@@ -9150,6 +9315,14 @@ public:
                             DrawCheck(hdcMem, &row.rcCheck, m_bAutoConnect, L"Connect automatically", m_iHotBtn == 3);
                         DrawButton(hdcMem, &row.rcButton, RowButtonText(row),
                                    m_iHotBtn == 1, !row.bConnected && !IsConnectingRow(row));
+                        if (!IsRectEmpty(&row.rcForget))
+                        {
+                            COLORREF crRow = TfyMix(m_Pal.PanelBg, m_Pal.HotFill, 90);
+
+                            if ((int)i == m_iHot && m_iHotBtn == 7)
+                                TfyFillRound(hdcMem, &row.rcForget, Sc(4), TfyMix(crRow, m_Pal.PanelText, 30), crRow);
+                            DrawGlyph(hdcMem, &row.rcForget, L"delete_20_regular", Sc(20), m_Pal.PanelText);
+                        }
                     }
                 }
             }
@@ -9752,49 +9925,81 @@ VOID TrayNetwork_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 
 typedef DWORD (WINAPI *PFN_POWERGETACTIVESCHEME)(HKEY, GUID **);
 typedef DWORD (WINAPI *PFN_POWERSETACTIVESCHEME)(HKEY, const GUID *);
+typedef DWORD (WINAPI *PFN_POWERGETACTUALOVERLAYSCHEME)(GUID *);
+typedef DWORD (WINAPI *PFN_POWERSETACTIVEOVERLAYSCHEME)(GUID);
 
 static HMODULE g_hPowrProf = NULL;
 static PFN_POWERGETACTIVESCHEME g_pfnPowerGetActiveScheme = NULL;
 static PFN_POWERSETACTIVESCHEME g_pfnPowerSetActiveScheme = NULL;
+static PFN_POWERGETACTUALOVERLAYSCHEME g_pfnPowerGetActualOverlayScheme = NULL;
+static PFN_POWERSETACTIVEOVERLAYSCHEME g_pfnPowerSetActiveOverlayScheme = NULL;
 
+static const GUID g_TfyBalancedScheme = { 0x381B4222, 0xF694, 0x41F0, { 0x96, 0x85, 0xFF, 0x5B, 0xB2, 0x60, 0xDF, 0x2E } };
+
+/* The power mode is an overlay on the Balanced plan */
 static const struct
 {
-    GUID Scheme;
+    GUID Overlay;
     LPCWSTR pszName;
 } g_TfyPowerModes[] =
 {
-    { { 0xA1841308, 0x3541, 0x4FAB, { 0xBC, 0x81, 0xF7, 0x15, 0x56, 0xF2, 0x0B, 0x4A } }, L"Best power efficiency" },
-    { { 0x381B4222, 0xF694, 0x41F0, { 0x96, 0x85, 0xFF, 0x5B, 0xB2, 0x60, 0xDF, 0x2E } }, L"Balanced" },
-    { { 0x8C5E7FDA, 0xE8BF, 0x4A96, { 0x9A, 0x85, 0xA6, 0xE2, 0x3A, 0x8C, 0x63, 0x5C } }, L"Best performance" }
+    { { 0x961CC777, 0x2547, 0x4F9D, { 0x81, 0x74, 0x7D, 0x86, 0x18, 0x1B, 0x8A, 0x7A } }, L"Best power efficiency" },
+    { { 0x00000000, 0x0000, 0x0000, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 } }, L"Balanced" },
+    { { 0xDED574B5, 0x45A0, 0x4F42, { 0x87, 0x37, 0x46, 0x34, 0x5C, 0x09, 0xC2, 0x38 } }, L"Best performance" }
 };
 
 static BOOL TfyLoadPowrProf()
 {
     if (g_hPowrProf)
-        return g_pfnPowerGetActiveScheme && g_pfnPowerSetActiveScheme;
+        return g_pfnPowerGetActiveScheme && g_pfnPowerSetActiveScheme &&
+               g_pfnPowerGetActualOverlayScheme && g_pfnPowerSetActiveOverlayScheme;
     g_hPowrProf = LoadLibraryW(L"powrprof.dll");
     if (!g_hPowrProf)
         return FALSE;
     g_pfnPowerGetActiveScheme = (PFN_POWERGETACTIVESCHEME)GetProcAddress(g_hPowrProf, "PowerGetActiveScheme");
     g_pfnPowerSetActiveScheme = (PFN_POWERSETACTIVESCHEME)GetProcAddress(g_hPowrProf, "PowerSetActiveScheme");
-    return g_pfnPowerGetActiveScheme && g_pfnPowerSetActiveScheme;
+    g_pfnPowerGetActualOverlayScheme = (PFN_POWERGETACTUALOVERLAYSCHEME)GetProcAddress(g_hPowrProf, "PowerGetActualOverlayScheme");
+    g_pfnPowerSetActiveOverlayScheme = (PFN_POWERSETACTIVEOVERLAYSCHEME)GetProcAddress(g_hPowrProf, "PowerSetActiveOverlayScheme");
+    return g_pfnPowerGetActiveScheme && g_pfnPowerSetActiveScheme &&
+           g_pfnPowerGetActualOverlayScheme && g_pfnPowerSetActiveOverlayScheme;
+}
+
+static BOOL
+TfyBalancedActive(VOID)
+{
+    GUID *pScheme = NULL;
+    BOOL bBalanced;
+
+    if (g_pfnPowerGetActiveScheme(NULL, &pScheme) != ERROR_SUCCESS || !pScheme)
+        return FALSE;
+    bBalanced = IsEqualGUID(*pScheme, g_TfyBalancedScheme);
+    LocalFree(pScheme);
+    return bBalanced;
 }
 
 static int
 TfyActivePowerMode(VOID)
 {
-    GUID *pScheme = NULL;
-    int iMode = -1;
+    GUID Overlay;
 
-    if (!TfyLoadPowrProf() || g_pfnPowerGetActiveScheme(NULL, &pScheme) != ERROR_SUCCESS || !pScheme)
+    if (!TfyLoadPowrProf() || !TfyBalancedActive() || g_pfnPowerGetActualOverlayScheme(&Overlay) != ERROR_SUCCESS)
         return -1;
     for (int i = 0; i < (int)_countof(g_TfyPowerModes); i++)
     {
-        if (IsEqualGUID(*pScheme, g_TfyPowerModes[i].Scheme))
-            iMode = i;
+        if (IsEqualGUID(Overlay, g_TfyPowerModes[i].Overlay))
+            return i;
     }
-    LocalFree(pScheme);
-    return iMode;
+    return -1;
+}
+
+static BOOL
+TfySetPowerMode(int iMode)
+{
+    if (!TfyLoadPowrProf())
+        return FALSE;
+    if (!TfyBalancedActive() && g_pfnPowerSetActiveScheme(NULL, &g_TfyBalancedScheme) != ERROR_SUCCESS)
+        return FALSE;
+    return g_pfnPowerSetActiveOverlayScheme(g_TfyPowerModes[iMode].Overlay) == ERROR_SUCCESS;
 }
 
 #define TFY_PWRHIT_NONE  -1
@@ -10103,7 +10308,7 @@ public:
         }
         if (i >= 0 && i < (int)_countof(g_TfyPowerModes))
         {
-            if (TfyLoadPowrProf() && g_pfnPowerSetActiveScheme(NULL, &g_TfyPowerModes[i].Scheme) == ERROR_SUCCESS)
+            if (TfySetPowerMode(i))
                 m_iActive = i;
             InvalidateRect(NULL, FALSE);
         }

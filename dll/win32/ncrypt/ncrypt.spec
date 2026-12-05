@@ -17,7 +17,7 @@
 @ stdcall BCryptDuplicateKey(ptr ptr ptr long long) bcrypt.BCryptDuplicateKey
 @ stdcall BCryptEncrypt(ptr ptr long ptr ptr long ptr long ptr long) bcrypt.BCryptEncrypt
 @ stdcall BCryptEnumAlgorithms(long ptr ptr long) bcrypt.BCryptEnumAlgorithms
-@ stub BCryptEnumContextFunctionProviders
+@ stdcall BCryptEnumContextFunctionProviders(long wstr long wstr ptr ptr) bcrypt.BCryptEnumContextFunctionProviders
 @ stdcall BCryptEnumContextFunctions(long wstr long ptr ptr) bcrypt.BCryptEnumContextFunctions
 @ stub BCryptEnumContexts
 @ stub BCryptEnumProviders
@@ -40,42 +40,42 @@
 @ stub BCryptQueryContextConfiguration
 @ stub BCryptQueryContextFunctionConfiguration
 @ stub BCryptQueryContextFunctionProperty
-@ stub BCryptQueryProviderRegistration
-@ stub BCryptRegisterConfigChangeNotify
+@ stdcall BCryptQueryProviderRegistration(wstr long long ptr ptr) bcrypt.BCryptQueryProviderRegistration
+@ stdcall BCryptRegisterConfigChangeNotify(ptr) bcrypt.BCryptRegisterConfigChangeNotify
 @ stdcall BCryptRegisterProvider(wstr long ptr) bcrypt.BCryptRegisterProvider
 @ stdcall BCryptRemoveContextFunction(long wstr long wstr) bcrypt.BCryptRemoveContextFunction
 @ stdcall BCryptRemoveContextFunctionProvider(long wstr long wstr wstr) bcrypt.BCryptRemoveContextFunctionProvider
-@ stub BCryptResolveProviders
+@ stdcall BCryptResolveProviders(wstr long wstr wstr long long ptr ptr) bcrypt.BCryptResolveProviders
 @ stdcall BCryptSecretAgreement(ptr ptr ptr long) bcrypt.BCryptSecretAgreement
 @ stub BCryptSetAuditingInterface
 @ stub BCryptSetContextFunctionProperty
 @ stdcall BCryptSetProperty(ptr wstr ptr long long) bcrypt.BCryptSetProperty
 @ stdcall BCryptSignHash(ptr ptr ptr long ptr long ptr long) bcrypt.BCryptSignHash
-@ stub BCryptUnregisterConfigChangeNotify
+@ stdcall BCryptUnregisterConfigChangeNotify(ptr) bcrypt.BCryptUnregisterConfigChangeNotify
 @ stdcall BCryptUnregisterProvider(wstr) bcrypt.BCryptUnregisterProvider
 @ stdcall BCryptVerifySignature(ptr ptr ptr long ptr long long) bcrypt.BCryptVerifySignature
 @ stub GetIsolationServerInterface
 @ stub GetKeyStorageInterface
 @ stub GetSChannelInterface
 @ stub NCryptCloseKeyProtector
-@ stub NCryptCloseProtectionDescriptor
-@ stub NCryptCreateClaim
+@ stdcall NCryptCloseProtectionDescriptor(ptr)
+@ stdcall NCryptCreateClaim(ptr ptr long ptr ptr long ptr long)
 @ stdcall NCryptCreatePersistedKey(long ptr wstr wstr long long)
-@ stub NCryptCreateProtectionDescriptor
+@ stdcall NCryptCreateProtectionDescriptor(wstr long ptr)
 @ stdcall NCryptDecrypt(long ptr long ptr ptr long ptr long)
 @ stdcall NCryptDeleteKey(long long)
-@ stub NCryptDeriveKey
+@ stdcall NCryptDeriveKey(ptr wstr ptr ptr long ptr long)
 @ stub NCryptDuplicateKeyProtectorHandle
 @ stdcall NCryptEncrypt(long ptr long ptr ptr long ptr long)
 @ stdcall NCryptEnumAlgorithms(long long ptr ptr long)
 @ stdcall NCryptEnumKeys(long wstr ptr ptr long)
-@ stub NCryptEnumStorageProviders
+@ stdcall NCryptEnumStorageProviders(ptr ptr long)
 @ stdcall NCryptExportKey(long long wstr ptr ptr long ptr long)
 @ stdcall NCryptFinalizeKey(long long)
 @ stdcall NCryptFreeBuffer(ptr)
 @ stdcall NCryptFreeObject(long)
 @ stdcall NCryptGetProperty(ptr wstr ptr long ptr long)
-@ stub NCryptGetProtectionDescriptorInfo
+@ stdcall NCryptGetProtectionDescriptorInfo(ptr ptr long ptr)
 @ stdcall NCryptImportKey(long long wstr ptr ptr ptr long long)
 @ stdcall NCryptIsAlgSupported(long wstr long)
 @ stdcall NCryptIsKeyHandle(long)
@@ -85,10 +85,10 @@
 @ stub NCryptOpenKeyProtector
 @ stdcall NCryptOpenStorageProvider(ptr wstr long)
 @ stub NCryptProtectKey
-@ stub NCryptProtectSecret
+@ stdcall NCryptProtectSecret(ptr long ptr long ptr ptr ptr ptr)
 @ stub NCryptQueryProtectionDescriptorName
 @ stub NCryptRegisterProtectionDescriptorName
-@ stub NCryptSecretAgreement
+@ stdcall NCryptSecretAgreement(ptr ptr ptr long)
 @ stub NCryptSetAuditingInterface
 @ stdcall NCryptSetProperty(ptr wstr ptr long long)
 @ stdcall NCryptSignHash(long ptr ptr long ptr long ptr long)
@@ -99,8 +99,8 @@
 @ stub NCryptStreamUpdate
 @ stub NCryptTranslateHandle
 @ stub NCryptUnprotectKey
-@ stub NCryptUnprotectSecret
-@ stub NCryptVerifyClaim
+@ stdcall NCryptUnprotectSecret(ptr long ptr long ptr ptr ptr ptr)
+@ stdcall NCryptVerifyClaim(ptr ptr long ptr ptr long ptr long)
 @ stdcall NCryptVerifySignature(ptr ptr ptr long ptr long long)
 @ stub SslChangeNotify
 @ stub SslComputeClientAuthHash
