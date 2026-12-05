@@ -7404,8 +7404,14 @@ static HRESULT WINAPI dwritefontresource_GetAxisValueNames(IDWriteFontResource *
 
 static BOOL WINAPI dwritefontresource_HasVariations(IDWriteFontResource *iface)
 {
-    FIXME("%p.\n", iface);
+    struct dwrite_fontresource *resource = impl_from_IDWriteFontResource(iface);
+    unsigned int i;
 
+    TRACE("%p.\n", iface);
+
+    for (i = 0; i < resource->axis_count; ++i)
+        if (resource->axis[i].attributes & DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE)
+            return TRUE;
     return FALSE;
 }
 
