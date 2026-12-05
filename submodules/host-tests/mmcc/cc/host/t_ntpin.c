@@ -75,10 +75,15 @@ ExRaiseStatus(NTSTATUS Status)
     abort();
 }
 
+static ULONG NtDelays, NtDelaysUntilDrain;
+static LONG64 NtDrainedDirtyPages;
+
 VOID
 KeDelayExecutionThread(ULONG Mode, BOOLEAN Alertable, PLARGE_INTEGER Interval)
 {
-    CC_ASSERT(FALSE);
+    CC_ASSERT(NtDelaysUntilDrain != 0 && NtDelays < NtDelaysUntilDrain);
+    if (++NtDelays == NtDelaysUntilDrain)
+        CcNtCache.TotalDirtyPages = NtDrainedDirtyPages;
 }
 
 VOID
@@ -315,4 +320,33 @@ TestNtPin(void)
     CcCacheUninitialize(&Cache);
     CHECK(Backing.MappedViews == 0);
     FileDestroy(&Backing);
+}
+
+void
+TestNtCanIWrite(void)
+{
+    CC_CACHE Saved = CcNtCache;
+    FILE_OBJECT File = { .SectionObjectPointer = NULL };
+
+    CcNtCache.DirtyPageThreshold = 1024;
+    CcNtCache.TotalDirtyPages = 1024;
+
+    CHECK(!CcCanIWrite(&File, PAGE_SIZE, FALSE, FALSE));
+    CHECK(!CcCanIWrite(NULL, PAGE_SIZE, FALSE, FALSE));
+    CHECK(NtDelays == 0);
+
+    NtDelays = 0;
+    NtDelaysUntilDrain = 1000;
+    NtDrainedDirtyPages = 1023;
+    CHECK(CcCanIWrite(&File, PAGE_SIZE, TRUE, FALSE));
+    CHECK(NtDelays == NtDelaysUntilDrain);
+    CHECK(CcNtCache.TotalDirtyPages == NtDrainedDirtyPages);
+
+    NtDelays = 0;
+    NtDelaysUntilDrain = 1;
+    CHECK(CcCanIWrite(&File, PAGE_SIZE, TRUE, FALSE));
+    CHECK(NtDelays == 0);
+
+    NtDelaysUntilDrain = 0;
+    CcNtCache = Saved;
 }
