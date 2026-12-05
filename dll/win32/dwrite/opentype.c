@@ -1704,6 +1704,37 @@ static UINT16 opentype_cmap_format4_get_glyph(const struct dwrite_cmap *cmap, un
 static unsigned int opentype_cmap_format4_get_ranges(const struct dwrite_cmap *cmap, unsigned int count,
         DWRITE_UNICODE_RANGE *ranges)
 {
+#ifdef __REACTOS__
+    unsigned int i, n = 0;
+    UINT16 first, last, prev_last = 0;
+
+    /* The 0xffff terminator segment is not a range, and adjacent segments form one range */
+    for (i = 0; i < cmap->u.format4.seg_count; ++i)
+    {
+        first = GET_BE_WORD(cmap->u.format4.starts[i]);
+        last = GET_BE_WORD(cmap->u.format4.ends[i]);
+        if (last == 0xffff)
+            break;
+
+        if (n && first == prev_last + 1)
+        {
+            if (n <= count)
+                ranges[n - 1].last = last;
+        }
+        else
+        {
+            if (n < count)
+            {
+                ranges[n].first = first;
+                ranges[n].last = last;
+            }
+            n++;
+        }
+        prev_last = last;
+    }
+
+    return n;
+#else
     unsigned int i;
 
     count = min(count, cmap->u.format4.seg_count);
@@ -1715,6 +1746,7 @@ static unsigned int opentype_cmap_format4_get_ranges(const struct dwrite_cmap *c
     }
 
     return cmap->u.format4.seg_count;
+#endif
 }
 
 static UINT16 opentype_cmap_format6_10_get_glyph(const struct dwrite_cmap *cmap, unsigned int ch)
@@ -1772,6 +1804,35 @@ static unsigned int opentype_cmap_format12_13_get_ranges(const struct dwrite_cma
 {
     unsigned int i, group_count = cmap->u.format12_13.group_count;
     const UINT32 *groups = cmap->data;
+#ifdef __REACTOS__
+    unsigned int n = 0;
+    UINT32 first, last, prev_last = 0;
+
+    /* Adjacent groups form one range */
+    for (i = 0; i < group_count; ++i)
+    {
+        first = GET_BE_DWORD(groups[3 * i]);
+        last = GET_BE_DWORD(groups[3 * i + 1]);
+
+        if (n && first == prev_last + 1)
+        {
+            if (n <= count)
+                ranges[n - 1].last = last;
+        }
+        else
+        {
+            if (n < count)
+            {
+                ranges[n].first = first;
+                ranges[n].last = last;
+            }
+            n++;
+        }
+        prev_last = last;
+    }
+
+    return n;
+#else
 
     count = min(count, group_count);
 
@@ -1782,6 +1843,7 @@ static unsigned int opentype_cmap_format12_13_get_ranges(const struct dwrite_cma
     }
 
     return group_count;
+#endif
 }
 
 static UINT16 opentype_cmap_format13_get_glyph(const struct dwrite_cmap *cmap, unsigned int ch)
