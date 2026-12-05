@@ -318,6 +318,33 @@ static void TestCompareConverterNames(HMODULE Icu, HMODULE Forward)
     }
 }
 
+typedef const char *(__cdecl *PFN_UCNV_STANDARD_NAME)(const char *, const char *, int32_t *);
+
+static void TestFuzzyConverterAlias(HMODULE Icu)
+{
+    static const char *const Aliases[] = {"u*T@f08", "Utf 8"};
+    PFN_UCNV_STANDARD_NAME StandardName =
+        Icu ? (PFN_UCNV_STANDARD_NAME)GetProcAddress(Icu, "ucnv_getStandardName") : NULL;
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Aliases); ++Index)
+    {
+        int32_t Status = 0;
+        UConverter *Converter = pucnv_open ? pucnv_open(Aliases[Index], &Status) : NULL;
+        int32_t NameStatus = 0;
+        const char *Result = Converter && pucnv_getName ? pucnv_getName(Converter, &NameStatus) : NULL;
+
+        ok(Converter && Status == 0, "Opening %s returned %p, status %d\n", Aliases[Index], Converter, Status);
+        ok(Result && NameStatus == 0 && !strcmp(Result, "UTF-8"),
+           "Canonical name for %s was %s, status %d\n", Aliases[Index], Result ? Result : "(null)", NameStatus);
+        if (Converter && pucnv_close) pucnv_close(Converter);
+
+        Status = 0;
+        Result = StandardName ? StandardName(Aliases[Index], "MIME", &Status) : NULL;
+        ok(Result && Status == 0 && !strcmp(Result, "UTF-8"),
+           "MIME name for %s was %s, status %d\n", Aliases[Index], Result ? Result : "(null)", Status);
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -331,6 +358,10 @@ START_TEST(converter_metadata)
     TestWarningNames(ErrorName);
     TestStandardErrorNames(ErrorName);
     TestCompareConverterNames(Icu, Forward);
+    pucnv_open = Icu ? (void *)GetProcAddress(Icu, "ucnv_open") : NULL;
+    pucnv_close = Icu ? (void *)GetProcAddress(Icu, "ucnv_close") : NULL;
+    pucnv_getName = Icu ? (void *)GetProcAddress(Icu, "ucnv_getName") : NULL;
+    TestFuzzyConverterAlias(Icu);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }

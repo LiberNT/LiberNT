@@ -182,18 +182,14 @@ int U_EXPORT2 ucnv_compareNames(const char *Left, const char *Right)
 static BOOL IcuNormalizeName(const char *Name, char *Buffer)
 {
     size_t Length = 0;
+    BOOL PreviousDigit = FALSE;
+    char Character;
 
-    for (; *Name; Name++)
+    while ((Character = IcuReadAliasChar(&Name, &PreviousDigit)) != 0)
     {
-        char c = *Name;
-
-        if (c >= 'A' && c <= 'Z')
-            c += 'a' - 'A';
-        if ((c < 'a' || c > 'z') && (c < '0' || c > '9'))
-            continue;
         if (Length + 1 >= ICU_NAME_MAX)
             return FALSE;
-        Buffer[Length++] = c;
+        Buffer[Length++] = Character;
     }
     Buffer[Length] = '\0';
     return TRUE;
