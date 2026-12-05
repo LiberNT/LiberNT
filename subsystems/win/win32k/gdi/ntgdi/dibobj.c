@@ -546,6 +546,62 @@ done:
     return Mask;
 }
 
+/* RLE8 bits copied unstretched into a 1 bpp destination keep the low bit of each index; only index 0 is translated */
+static
+HBITMAP
+IntCreateMonoSourceFromRle8(
+    _In_ SURFOBJ *psoDecoded,
+    _In_ const BYTE *pjRle,
+    _In_ ULONG cjRle,
+    _In_ ULONG iIndexZero)
+{
+    HBITMAP hbmMask, hbmMono;
+    SURFOBJ *psoMask, *psoMono;
+    LONG x, y;
+    ULONG iIndex;
+
+    ASSERT(psoDecoded->iBitmapFormat == BMF_8BPP);
+    ASSERT(iIndexZero <= 1);
+
+    hbmMask = IntGdiCreateMaskFromRLE(psoDecoded->sizlBitmap.cx, psoDecoded->sizlBitmap.cy, BI_RLE8, pjRle, cjRle);
+    if (!hbmMask)
+        return NULL;
+    psoMask = EngLockSurface((HSURF)hbmMask);
+    if (!psoMask)
+    {
+        GreDeleteObject(hbmMask);
+        return NULL;
+    }
+
+    hbmMono = GreCreateBitmapEx(psoDecoded->sizlBitmap.cx, psoDecoded->sizlBitmap.cy, 0, BMF_1BPP, 0, 0, NULL, 0);
+    psoMono = hbmMono ? EngLockSurface((HSURF)hbmMono) : NULL;
+    if (psoMono)
+    {
+        ASSERT(psoMono->pvBits != NULL);
+        RtlZeroMemory(psoMono->pvBits, psoMono->cjBits);
+        for (y = 0; y < psoDecoded->sizlBitmap.cy; y++)
+        {
+            for (x = 0; x < psoDecoded->sizlBitmap.cx; x++)
+            {
+                if (!DIB_1BPP_GetPixel(psoMask, x, y))
+                    continue;
+                iIndex = DIB_8BPP_GetPixel(psoDecoded, x, y);
+                DIB_1BPP_PutPixel(psoMono, x, y, iIndex ? (iIndex & 1) : iIndexZero);
+            }
+        }
+        EngUnlockSurface(psoMono);
+    }
+    else if (hbmMono)
+    {
+        GreDeleteObject(hbmMono);
+        hbmMono = NULL;
+    }
+
+    EngUnlockSurface(psoMask);
+    GreDeleteObject(hbmMask);
+    return hbmMono;
+}
+
 static
 VOID
 IntWrapDeviceCoordinate(_Inout_ FLOATOBJ *pfo)
@@ -1644,9 +1700,12 @@ NtGdiStretchDIBitsInternal(
     RECTL rcSrc, rcDst;
     PDC pdc;
     HBITMAP hbmTmp = 0, hbmMask = 0;
-    PSURFACE psurfTmp = 0, psurfDst = 0;
+    PSURFACE psurfTmp = 0, psurfDst = 0, psurfMono = NULL;
     SURFOBJ *psoMask = NULL;
+    HBITMAP hbmMono = NULL;
+    EXLATEOBJ exloMono;
     BOOL bRleMask = FALSE;
+    BOOL bRle8Unstretched = FALSE;
     POINTL ptlMask;
     PPALETTE ppalDIB = 0;
     EXLATEOBJ exlo;
@@ -1836,6 +1895,7 @@ NtGdiStretchDIBitsInternal(
             bNonStretch = (srcX == 0) && (srcY == 0) &&
                           (srcW == dstW) && (srcH == dstH);
 
+            bRle8Unstretched = bNonStretch && (pbmiSafe->bmiHeader.biCompression == BI_RLE8);
             bRleMask = bNonStretch && (dwRop == SRCCOPY) &&
                        (pbmiSafe->bmiHeader.biCompression == BI_RLE8 ||
                         pbmiSafe->bmiHeader.biCompression == BI_RLE4);
@@ -1957,13 +2017,26 @@ NtGdiStretchDIBitsInternal(
                               pdc->pdcattr->crBackgroundClr,
                               pdc->pdcattr->crForegroundClr);
 
+        if (bRle8Unstretched && psurfDst->SurfObj.iBitmapFormat == BMF_1BPP && pvBits &&
+            psurfTmp->SurfObj.iBitmapFormat == BMF_8BPP)
+        {
+            hbmMono = IntCreateMonoSourceFromRle8(&psurfTmp->SurfObj, pvBits, cjMaxBits,
+                                                  XLATEOBJ_iXlate(&exlo.xlo, 0) & 1);
+            psurfMono = hbmMono ? SURFACE_ShareLockSurface(hbmMono) : NULL;
+            if (psurfMono)
+            {
+                EXLATEOBJ_vInitialize(&exloMono, psurfDst->ppal, psurfDst->ppal, 0, 0, 0);
+                ASSERT(exloMono.xlo.flXlate & XO_TRIVIAL);
+            }
+        }
+
         /* Perform the stretch operation (equal extents delegate to the fast
          * IntEngBitBlt path inside IntEngStretchBlt). */
         IntEngStretchBlt(&psurfDst->SurfObj,
-                         &psurfTmp->SurfObj,
+                         psurfMono ? &psurfMono->SurfObj : &psurfTmp->SurfObj,
                          psoMask,
                          (CLIPOBJ *)&pdc->co,
-                         &exlo.xlo,
+                         psurfMono ? &exloMono.xlo : &exlo.xlo,
                          &pdc->dclevel.ca,
                          &rcDst,
                          &rcSrc,
@@ -1976,9 +2049,15 @@ NtGdiStretchDIBitsInternal(
 
         /* Cleanup */
         DC_vFinishBlit(pdc, NULL);
+        if (psurfMono)
+        {
+            EXLATEOBJ_vCleanup(&exloMono);
+            SURFACE_ShareUnlockSurface(psurfMono);
+        }
         EXLATEOBJ_vCleanup(&exlo);
 
     cleanup:
+        if (hbmMono) GreDeleteObject(hbmMono);
         if (ppalDIB) PALETTE_ShareUnlockPalette(ppalDIB);
         if (psurfTmp) SURFACE_ShareUnlockSurface(psurfTmp);
         if (hbmTmp) GreDeleteObject(hbmTmp);
