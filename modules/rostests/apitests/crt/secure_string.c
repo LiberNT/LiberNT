@@ -73,12 +73,20 @@ START_TEST(secure_string)
     static const wchar_t waba[]={L'a',L'b',L'a',0,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555};
     static const wchar_t wfullerr[]={0,L'b',L'c',L'd',L'e',L'f',L'x',0x5555,0x5555,0x5555,0x5555,0x5555};
     static const wchar_t wqerr[]={0,L'q',L'q',L'q',L'q',L'q',L'q',L'q',0x5555,0x5555,0x5555,0x5555};
+    static const char czerofill[]={0,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
+    static const char cshorterr[]={0,'b','a',0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55,0x55};
+    static const wchar_t wzerofill[]={0,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t wshorterr[]={0,L'b',L'a',0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555};
     if (!load()) { skip("secure string exports missing\n"); return; }
 
 #define C8(fn,setup,size,src,count,expect,exp) do{setup;errno=0;r=fn(c,size,src,count);e=errno;chk8(#fn "-" #expect,r,e,expect,c,exp,12);}while(0)
 #define C8U(fn,setup,size,src,expect,exp) do{setup;errno=0;r=fn(c,size,src);e=errno;chk8(#fn "-" #expect,r,e,expect,c,exp,12);}while(0)
 #define CW(fn,setup,size,src,count,expect,exp) do{setup;errno=0;r=fn(w,size,src,count);e=errno;chkw(#fn "-" #expect,r,e,expect,w,exp,12);}while(0)
 #define CWU(fn,setup,size,src,expect,exp) do{setup;errno=0;r=fn(w,size,src);e=errno;chkw(#fn "-" #expect,r,e,expect,w,exp,12);}while(0)
+#define CN8U(fn,size,src) do{errno=0;r=fn(NULL,size,src);e=errno;ok(r==EINVAL,#fn "-null ret=%d\n",r);ok(e==EINVAL,#fn "-null errno=%d\n",e);}while(0)
+#define CN8(fn,size,src,count) do{errno=0;r=fn(NULL,size,src,count);e=errno;ok(r==EINVAL,#fn "-null ret=%d\n",r);ok(e==EINVAL,#fn "-null errno=%d\n",e);}while(0)
+#define CNWU(fn,size,src) do{errno=0;r=fn(NULL,size,src);e=errno;ok(r==EINVAL,#fn "-null ret=%d\n",r);ok(e==EINVAL,#fn "-null errno=%d\n",e);}while(0)
+#define CNW(fn,size,src,count) do{errno=0;r=fn(NULL,size,src,count);e=errno;ok(r==EINVAL,#fn "-null ret=%d\n",r);ok(e==EINVAL,#fn "-null errno=%d\n",e);}while(0)
 #define SC fillc(c)
 #define SW fillw(w)
 #define SAB fillc(c);memcpy(c,"ab",3)
@@ -108,6 +116,19 @@ START_TEST(secure_string)
     CW(pwcsncpy_s,SWZ,8,L"abcd",2,0,wab);CW(pwcsncpy_s,SWZ,8,L"abcd",4,0,wabcd);CW(pwcsncpy_s,SWZ,3,L"abcd",_TRUNCATE,STRUNCATE,wab);
     CWU(pwcscat_s,SWAB,8,NULL,EINVAL,wnullfirst);CWU(pwcscat_s,SWAB,3,L"",0,wab);CWU(pwcscat_s,SWAB,4,L"",0,wab);CWU(pwcscat_s,SWQ,8,L"x",EINVAL,wqerr);CWU(pwcscat_s,SWFULL,7,L"x",ERANGE,wfullerr);
     CW(pwcsncat_s,SWAB,8,NULL,1,EINVAL,wnullfirst);CW(pwcsncat_s,SWAB,4,L"x",0,0,wab);CW(pwcsncat_s,SWAB,4,L"x",1,0,wabx);CW(pwcsncat_s,SWAB,4,L"abcd",_TRUNCATE,STRUNCATE,waba);CW(pwcsncat_s,SWQ,8,L"x",1,EINVAL,wqerr);
+
+    CN8U(pstrcpy_s,1,"x");CN8U(pstrcpy_s,0,"x");CN8(pstrncpy_s,1,"x",0);CN8(pstrncpy_s,8,"x",1);CN8U(pstrcat_s,8,"x");CN8(pstrncat_s,8,"x",0);CN8(pstrncat_s,8,"x",1);
+    CNWU(pwcscpy_s,1,L"x");CNWU(pwcscpy_s,0,L"x");CNW(pwcsncpy_s,1,L"x",0);CNW(pwcsncpy_s,8,L"x",1);CNWU(pwcscat_s,8,L"x");CNW(pwcsncat_s,8,L"x",0);CNW(pwcsncat_s,8,L"x",1);
+    errno=0;r=pstrncpy_s(NULL,0,"x",0);e=errno;ok(r==0,"strncpy-null00 ret=%d\n",r);ok(e==0,"strncpy-null00 errno=%d\n",e);
+    errno=0;r=pwcsncpy_s(NULL,0,L"x",0);e=errno;ok(r==0,"wcsncpy-null00 ret=%d\n",r);ok(e==0,"wcsncpy-null00 errno=%d\n",e);
+    C8(pstrncpy_s,SAB,8,NULL,0,0,cnullfirst);C8U(pstrcat_s,SAB,0,"x",EINVAL,cab);C8(pstrncat_s,SAB,0,"x",1,EINVAL,cab);
+    C8(pstrncpy_s,SZ,8,"abcd",5,0,abcd);C8(pstrncpy_s,SZ,8,"abcd",3,0,abc);C8(pstrncpy_s,SZ,8,"",2,0,czerofill);C8(pstrncpy_s,SZ,5,"abcd",_TRUNCATE,0,abcd);
+    C8(pstrncat_s,SAB,4,NULL,0,0,cab);C8(pstrncat_s,SQ,8,"x",0,EINVAL,cqerr);C8(pstrncat_s,SAB,4,"",1,0,cab);
+    C8(pstrncat_s,SAB,4,"a",1,0,caba);C8(pstrncat_s,SAB,4,"a",2,0,caba);C8(pstrncat_s,SAB,3,"a",1,ERANGE,cshorterr);C8(pstrncat_s,SAB,4,"a",_TRUNCATE,0,caba);C8(pstrncat_s,SAB,3,"a",_TRUNCATE,STRUNCATE,cab);
+    CW(pwcsncpy_s,SWAB,8,NULL,0,0,wnullfirst);CWU(pwcscat_s,SWAB,0,L"x",EINVAL,wab);CW(pwcsncat_s,SWAB,0,L"x",1,EINVAL,wab);
+    CW(pwcsncpy_s,SWZ,8,L"abcd",5,0,wabcd);CW(pwcsncpy_s,SWZ,8,L"abcd",3,0,wabc);CW(pwcsncpy_s,SWZ,8,L"",2,0,wzerofill);CW(pwcsncpy_s,SWZ,5,L"abcd",_TRUNCATE,0,wabcd);
+    CW(pwcsncat_s,SWAB,4,NULL,0,0,wab);CW(pwcsncat_s,SWQ,8,L"x",0,EINVAL,wqerr);CW(pwcsncat_s,SWAB,4,L"",1,0,wab);
+    CW(pwcsncat_s,SWAB,4,L"a",1,0,waba);CW(pwcsncat_s,SWAB,4,L"a",2,0,waba);CW(pwcsncat_s,SWAB,3,L"a",1,ERANGE,wshorterr);CW(pwcsncat_s,SWAB,4,L"a",_TRUNCATE,0,waba);CW(pwcsncat_s,SWAB,3,L"a",_TRUNCATE,STRUNCATE,wab);
 
     {
         static const char sx[]={'x','x','x','x','x','x',0,0x55,0x55,0x55,0x55,0x55};
