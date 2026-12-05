@@ -540,6 +540,14 @@ struct dwrite_fontset
 static void fontset_use_internal_factory_ref(IDWriteFontSet1 *iface);
 #endif
 
+struct dwrite_font_match
+{
+    struct dwrite_fontset_entry *entry;
+    double distance;
+    double dot;
+    unsigned int index;
+};
+
 struct dwrite_fontset_builder
 {
     IDWriteFontSetBuilder2 IDWriteFontSetBuilder2_iface;
@@ -555,6 +563,8 @@ struct dwrite_fontset_builder
 
 static HRESULT fontset_create_from_font_data(IDWriteFactory7 *factory, struct dwrite_font_data **fonts,
         unsigned int count, IDWriteFontSet1 **ret);
+static HRESULT fontset_create_entry(IDWriteFontFile *file, DWRITE_FONT_FACE_TYPE face_type,
+        unsigned int face_index, unsigned int simulations, struct dwrite_fontset_entry **ret);
 static HRESULT fontset_entry_create_reference(IDWriteFactory7 *factory, const struct dwrite_fontset_entry *entry,
         DWRITE_FONT_SIMULATIONS simulations, IDWriteFontFaceReference1 **reference);
 static IDWriteLocalizedStrings *fontset_entry_get_property(struct dwrite_fontset_entry *entry,
@@ -5710,6 +5720,10 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
         else if (axis->axisTag == DWRITE_FONT_AXIS_TAG_WIDTH)
             fontface->stretch = font_stretch_from_axis(axis->value);
     }
+    if (desc->simulations & DWRITE_FONT_SIMULATIONS_BOLD)
+        fontface->weight = DWRITE_FONT_WEIGHT_BOLD;
+    if (desc->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE)
+        fontface->style = DWRITE_FONT_STYLE_OBLIQUE;
     fontface->panose = font_data->panose;
     fontface->fontsig = font_data->fontsig;
     fontface->lf = font_data->lf;
@@ -8199,9 +8213,18 @@ static BOOL fontset_is_same_fontfile(IDWriteFontFile *left, IDWriteFontFile *rig
     return same;
 }
 
+static BOOL fontset_is_same_resource(const struct dwrite_fontset_entry *left, const struct dwrite_fontset_entry *right)
+{
+    return left->face_index == right->face_index && fontset_is_same_fontfile(left->file, right->file);
+}
+
 static HRESULT fontset_get_file_axes(const struct dwrite_fontset_entry *entry,
         struct dwrite_var_axis **axes, unsigned int *count);
+static HRESULT fontset_get_entry_axes(const struct dwrite_fontset_entry *entry,
+        struct dwrite_var_axis **axes, unsigned int *count);
 static float fontset_entry_axis_value(const struct dwrite_fontset_entry *entry, const struct dwrite_var_axis *axis);
+static BOOL fontset_entry_matches_properties(struct dwrite_fontset_entry *entry,
+        const DWRITE_FONT_PROPERTY *props, UINT32 count, BOOL select_any);
 
 static BOOL fontset_entries_match(const struct dwrite_fontset_entry *left, const struct dwrite_fontset_entry *right,
         DWRITE_FONT_SIMULATIONS simulations)
@@ -8214,7 +8237,7 @@ static BOOL fontset_entries_match(const struct dwrite_fontset_entry *left, const
     if (left == right)
         return TRUE;
 
-    if (left->face_index != right->face_index || !fontset_is_same_fontfile(left->file, right->file))
+    if (!fontset_is_same_resource(left, right))
         return FALSE;
 
     if (!left->axis_value_count && !right->axis_value_count)
@@ -8549,12 +8572,284 @@ static HRESULT WINAPI dwritefontset_GetMatchingFonts(IDWriteFontSet3 *iface, DWR
     return S_OK;
 }
 
+static float font_match_axis_value(const DWRITE_FONT_AXIS_VALUE *values, unsigned int count,
+        DWRITE_FONT_AXIS_TAG tag, float fallback)
+{
+    unsigned int i;
+
+    for (i = 0; i < count; ++i)
+        if (values[i].axisTag == tag)
+            return isfinite(values[i].value) ? values[i].value : fallback;
+    return fallback;
+}
+
+static void font_match_axis_scale(DWRITE_FONT_AXIS_TAG tag, float *normal, float *scale)
+{
+    *normal = 0.0f;
+    *scale = 1.0f;
+    switch (tag)
+    {
+        case DWRITE_FONT_AXIS_TAG_WEIGHT:
+            *normal = 400.0f;
+            *scale = 5.0f;
+            break;
+        case DWRITE_FONT_AXIS_TAG_WIDTH:
+            *normal = 100.0f;
+            *scale = 55.0f;
+            break;
+        case DWRITE_FONT_AXIS_TAG_ITALIC:
+            *scale = 1400.0f;
+            break;
+        case DWRITE_FONT_AXIS_TAG_SLANT:
+            *scale = 35.0f;
+            break;
+        case DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE:
+            *normal = 12.0f;
+            break;
+        default:
+            break;
+    }
+}
+
+static void font_match_score_axis(struct dwrite_font_match *match, DWRITE_FONT_AXIS_TAG tag,
+        float selected, float requested, float normal, float scale, DWRITE_FONT_SIMULATIONS simulations)
+{
+    double candidate, target, delta;
+
+    if (!isfinite(selected))
+        selected = normal;
+    if (tag == DWRITE_FONT_AXIS_TAG_WEIGHT && (simulations & DWRITE_FONT_SIMULATIONS_BOLD))
+        selected += 300.0f;
+    else if (tag == DWRITE_FONT_AXIS_TAG_SLANT && (simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+        selected -= 20.0f;
+    candidate = ((double)selected - normal) * scale;
+    target = ((double)requested - normal) * scale;
+    delta = candidate - target;
+    match->distance += delta * delta;
+    match->dot += candidate * target;
+}
+
+static HRESULT font_match_create_entry(struct dwrite_fontset_entry *source, DWRITE_FONT_SIMULATIONS simulations,
+        DWRITE_FONT_AXIS_VALUE *values, unsigned int count, struct dwrite_fontset_entry **result)
+{
+    struct dwrite_fontset_entry *entry;
+    unsigned int i;
+    HRESULT hr;
+
+    if (FAILED(hr = fontset_create_entry(source->file, source->face_type, source->face_index, simulations, &entry)))
+        return hr;
+    if (source->axes)
+    {
+        if (source->axis_count && !(entry->axes = malloc(source->axis_count * sizeof(*entry->axes))))
+        {
+            release_fontset_entry(entry);
+            return E_OUTOFMEMORY;
+        }
+        if (source->axis_count)
+            memcpy(entry->axes, source->axes, source->axis_count * sizeof(*entry->axes));
+        entry->axis_count = source->axis_count;
+        for (i = 0; i < ARRAY_SIZE(source->props); ++i)
+        {
+            entry->props[i] = source->props[i];
+            if (entry->props[i] && entry->props[i] != MISSING_SET_PROP)
+                IDWriteLocalizedStrings_AddRef(entry->props[i]);
+        }
+    }
+    entry->source_type = source->source_type;
+    entry->axis_values = values;
+    entry->axis_value_count = count;
+    entry->named_instance = source->named_instance || (!source->axes && count != 0);
+    *result = entry;
+    return S_OK;
+}
+
+static HRESULT font_match_score(struct dwrite_fontset_entry *entry, const DWRITE_FONT_AXIS_VALUE *requested,
+        unsigned int request_count, struct dwrite_font_match *match)
+{
+    struct dwrite_var_axis *axes;
+    DWRITE_FONT_AXIS_VALUE *values = NULL;
+    DWRITE_FONT_SIMULATIONS simulations = entry->simulations;
+    unsigned int i, j, count, value_count;
+    BOOL changed = FALSE;
+    float target_weight, target_slant, weight = 400.0f, slant = 0.0f;
+    HRESULT hr;
+
+    if (FAILED(hr = fontset_get_entry_axes(entry, &axes, &count)))
+        return hr;
+    value_count = entry->axes ? entry->axis_value_count : count;
+    if (value_count && !(values = calloc(value_count, sizeof(*values))))
+    {
+        free(axes);
+        return E_OUTOFMEMORY;
+    }
+    if (entry->axes && value_count)
+        memcpy(values, entry->axis_values, value_count * sizeof(*values));
+
+    for (i = 0; i < count; ++i)
+    {
+        float initial = fontset_entry_axis_value(entry, &axes[i]);
+        float position = initial;
+
+        if (axes[i].is_variation_axis || (entry->axes && axes[i].has_values))
+        {
+            position = font_match_axis_value(requested, request_count, axes[i].tag,
+                    entry->axes ? initial : axes[i].default_value);
+            position = min(axes[i].max_value, max(axes[i].min_value, position));
+        }
+        if (entry->axes)
+        {
+            for (j = 0; j < value_count; ++j)
+            {
+                if (values[j].axisTag == axes[i].tag)
+                {
+                    changed |= position != values[j].value;
+                    values[j].value = position;
+                    break;
+                }
+            }
+            if (j == value_count)
+            {
+                float scale;
+
+                font_match_axis_scale(axes[i].tag, &position, &scale);
+            }
+        }
+        else
+        {
+            values[i].axisTag = axes[i].tag;
+            values[i].value = position;
+            changed |= position != initial;
+        }
+        axes[i].default_value = position;
+        if (axes[i].tag == DWRITE_FONT_AXIS_TAG_WEIGHT)
+            weight = position;
+        else if (axes[i].tag == DWRITE_FONT_AXIS_TAG_SLANT)
+            slant = position;
+    }
+    target_weight = font_match_axis_value(requested, request_count, DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f);
+    target_slant = font_match_axis_value(requested, request_count, DWRITE_FONT_AXIS_TAG_SLANT, 0.0f);
+    if (target_weight > weight + 150.0f)
+        simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+    if (target_slant <= slant - 10.0f)
+        simulations |= DWRITE_FONT_SIMULATIONS_OBLIQUE;
+
+    for (i = 0; i < count; ++i)
+    {
+        float normal, scale, target, position = axes[i].default_value;
+
+        font_match_axis_scale(axes[i].tag, &normal, &scale);
+        target = font_match_axis_value(requested, request_count, axes[i].tag, normal);
+        if (!entry->axes && !axes[i].is_variation_axis && axes[i].min_value != axes[i].max_value)
+            position = min(axes[i].max_value, max(axes[i].min_value, target));
+        font_match_score_axis(match, axes[i].tag, position, target, normal, scale, simulations);
+    }
+    for (i = 0; i < request_count; ++i)
+    {
+        DWRITE_FONT_AXIS_TAG tag = requested[i].axisTag;
+        float normal, scale;
+
+        for (j = 0; j < count && axes[j].tag != tag; ++j) {}
+        if (j != count)
+            continue;
+        for (j = 0; j < i && requested[j].axisTag != tag; ++j) {}
+        if (j != i)
+            continue;
+        font_match_axis_scale(tag, &normal, &scale);
+        font_match_score_axis(match, tag, normal, isfinite(requested[i].value) ? requested[i].value : normal,
+                normal, scale, simulations);
+    }
+    free(axes);
+
+    if (changed || simulations != entry->simulations)
+    {
+        if (SUCCEEDED(hr = font_match_create_entry(entry, simulations, values, value_count, &match->entry)))
+            return S_OK;
+    }
+    else
+    {
+        match->entry = addref_fontset_entry(entry);
+        hr = S_OK;
+    }
+    free(values);
+    return hr;
+}
+
+static int __cdecl font_match_compare(const void *left, const void *right)
+{
+    const struct dwrite_font_match *a = left, *b = right;
+
+    if (a->distance != b->distance)
+        return a->distance < b->distance ? -1 : 1;
+    if (a->entry->simulations != b->entry->simulations)
+        return a->entry->simulations < b->entry->simulations ? -1 : 1;
+    if (a->dot != b->dot)
+        return a->dot > b->dot ? -1 : 1;
+    return (a->index > b->index) - (a->index < b->index);
+}
+
 static HRESULT WINAPI dwritefontset1_GetMatchingFonts(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY const *property,
         DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 num_values, IDWriteFontSet1 **fontset)
 {
-    FIXME("%p, %p, %p, %u, %p.\n", iface, property, axis_values, num_values, fontset);
+    struct dwrite_fontset *source = impl_from_IDWriteFontSet3(iface), *result;
+    struct dwrite_fontset_entry **entries = NULL;
+    struct dwrite_font_match *matches = NULL;
+    unsigned int count = 0, i, j;
+    HRESULT hr = S_OK;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p, %p, %u, %p.\n", iface, property, axis_values, num_values, fontset);
+
+    if (!fontset)
+        return E_INVALIDARG;
+    *fontset = NULL;
+    if (!property || !property->propertyValue || (num_values && !axis_values))
+        return E_INVALIDARG;
+    if (source->count && !(matches = calloc(source->count, sizeof(*matches))))
+        return E_OUTOFMEMORY;
+
+    for (i = 0; i < source->count; ++i)
+    {
+        struct dwrite_fontset_entry *entry = source->entries[i];
+        struct dwrite_font_match match = {.index = i};
+
+        if (!fontset_entry_matches_properties(entry, property, 1, FALSE))
+            continue;
+        if (FAILED(hr = font_match_score(entry, axis_values, num_values, &match)))
+            goto done;
+
+        for (j = 0; j < count && !fontset_is_same_resource(matches[j].entry, entry); ++j) {}
+        if (j == count)
+            matches[count++] = match;
+        else if (font_match_compare(&match, &matches[j]) < 0)
+        {
+            release_fontset_entry(matches[j].entry);
+            matches[j] = match;
+        }
+        else
+            release_fontset_entry(match.entry);
+    }
+    if (count && !(entries = calloc(count, sizeof(*entries))))
+    {
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+    if (!(result = calloc(1, sizeof(*result))))
+    {
+        free(entries);
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+    if (count)
+        qsort(matches, count, sizeof(*matches), font_match_compare);
+    for (i = 0; i < count; ++i)
+        entries[i] = addref_fontset_entry(matches[i].entry);
+    init_fontset(result, source->factory, entries, count, FALSE);
+    *fontset = (IDWriteFontSet1 *)&result->IDWriteFontSet3_iface;
+
+done:
+    for (i = 0; i < count; ++i)
+        release_fontset_entry(matches[i].entry);
+    free(matches);
+    return hr;
 }
 
 static HRESULT WINAPI dwritefontset1_GetFirstFontResources(IDWriteFontSet3 *iface, IDWriteFontSet1 **fontset)
@@ -9410,6 +9705,7 @@ static HRESULT fontset_init_builder_metadata(struct dwrite_fontset_entry *entry,
         entry->axes[i].min_value = desc->axis_ranges[i].minValue;
         entry->axes[i].max_value = desc->axis_ranges[i].maxValue;
         entry->axes[i].default_value = desc->axis_ranges[i].minValue;
+        entry->axes[i].has_values = TRUE;
     }
 
     for (i = 0; i < ARRAY_SIZE(tags); ++i)
