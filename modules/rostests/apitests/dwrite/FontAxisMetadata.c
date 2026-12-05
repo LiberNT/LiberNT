@@ -2720,6 +2720,83 @@ static void test_collection_axis_matching(IDWriteFactory7 *factory, const WCHAR 
     IDWriteFontSet_Release(set);
 }
 
+static void test_collection_builder_family_names(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const DWRITE_FONT_PROPERTY names[] =
+    {
+        {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, L"Collection Typographic", L"en-us"},
+        {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, L"Nom typographique", L"fr-fr"},
+        {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, L"Collection WSS", L"en-us"},
+        {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, L"Nom WSS", L"fr-fr"},
+    };
+    static const DWRITE_FONT_AXIS_VALUE axis = {DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f};
+    const WCHAR *queries[] = {names[0].propertyValue, names[1].propertyValue, names[2].propertyValue,
+            names[3].propertyValue, L"Cascadia Code", L"Missing builder family"};
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontFile *file;
+    IDWriteFontSet *set;
+    WCHAR path[MAX_PATH];
+    unsigned int model, i;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"STATIC.TTF"))
+        return;
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating the collection names builder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating the collection names font file returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontSetBuilder2_AddFont(builder, file, 0, DWRITE_FONT_SIMULATIONS_NONE, &axis, 1,
+                NULL, 0, names, ARRAYSIZE(names));
+        ok(hr == S_OK, "Adding explicit collection names returned %#lx.\n", hr);
+        IDWriteFontFile_Release(file);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &set);
+        ok(hr == S_OK, "Creating the collection names font set returned %#lx.\n", hr);
+    }
+    IDWriteFontSetBuilder2_Release(builder);
+    if (FAILED(hr))
+        return;
+
+    for (model = DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC; model <= DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE; ++model)
+    {
+        IDWriteFontCollection2 *collection;
+
+        hr = IDWriteFactory7_CreateFontCollectionFromFontSet(factory, set, model, &collection);
+        ok(hr == S_OK, "Creating the collection with explicit names for model %u returned %#lx.\n", model, hr);
+        if (FAILED(hr))
+            continue;
+        for (i = 0; i < ARRAYSIZE(queries); ++i)
+        {
+            IDWriteFontList2 *list;
+            UINT32 index;
+            BOOL exists;
+
+            hr = IDWriteFontCollection2_FindFamilyName(collection, queries[i], &index, &exists);
+            ok(hr == S_OK, "Finding family %u in model %u returned %#lx.\n", i, model, hr);
+            if (SUCCEEDED(hr))
+                ok(exists == (i < ARRAYSIZE(names) && i / 2 == model),
+                        "Finding family %u in model %u reported exists %d.\n", i, model, exists);
+            hr = IDWriteFontCollection2_GetMatchingFonts(collection, queries[i], NULL, 0, &list);
+            ok(hr == S_OK, "Matching family %u in model %u returned %#lx.\n", i, model, hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(IDWriteFontList2_GetFontCount(list) == (i < ARRAYSIZE(names)),
+                        "Matching family %u in model %u returned %u fonts.\n", i, model,
+                        IDWriteFontList2_GetFontCount(list));
+                IDWriteFontList2_Release(list);
+            }
+        }
+        IDWriteFontCollection2_Release(collection);
+    }
+    IDWriteFontSet_Release(set);
+}
+
 static void check_collection_from_set_expiration(IDWriteFactory7 *factory, IDWriteFontSet *set, HANDLE expected)
 {
     IDWriteFontCollection2 *base;
@@ -3599,6 +3676,7 @@ START_TEST(FontAxisMetadata)
         test_font_set_axis_matching(factory, directory);
         test_font_set_hybrid_matching(factory, directory);
         test_collection_axis_matching(factory, directory);
+        test_collection_builder_family_names(factory, directory);
         test_font_set_hybrid_name_precedence(factory, directory);
         test_font_set_hybrid_variable(factory, directory);
         test_font_set_first_resources(factory, directory);

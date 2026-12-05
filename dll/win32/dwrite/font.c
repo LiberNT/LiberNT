@@ -4783,17 +4783,23 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
         set_en_localizedstring(data->names, faceW);
     }
 
-    if (desc->fontset_entry && desc->fontset_entry->named_instance)
+    if (desc->fontset_entry && (desc->fontset_entry->axes || (desc->fontset_entry->named_instance &&
+            family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE)))
     {
-        IDWriteLocalizedStrings *names;
+        DWRITE_FONT_PROPERTY_ID property = family_model == DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC ?
+                DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME : DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME;
+        IDWriteLocalizedStrings *names = fontset_entry_get_property(desc->fontset_entry, property);
 
-        if (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE &&
-                (names = fontset_entry_get_property(desc->fontset_entry,
-                    DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME)))
+        if (names)
         {
             IDWriteLocalizedStrings_Release(data->family_names);
             data->family_names = names;
         }
+    }
+    if (desc->fontset_entry && desc->fontset_entry->named_instance)
+    {
+        IDWriteLocalizedStrings *names;
+
         if ((names = fontset_entry_get_property(desc->fontset_entry, family_model == DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC ?
                 DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME : DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME)))
         {
