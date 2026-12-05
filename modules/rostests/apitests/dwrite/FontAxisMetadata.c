@@ -825,6 +825,38 @@ static void test_variable_font_faces(IDWriteFactory7 *factory, const WCHAR *dire
     IDWriteFontResource_Release(resource);
 }
 
+static void check_named_instance_names(IDWriteFontSet1 *set, UINT32 index, const WCHAR *full,
+        const WCHAR *postscript, const WCHAR *wss, const WCHAR *typographic)
+{
+    const struct
+    {
+        DWRITE_FONT_PROPERTY_ID property;
+        const WCHAR *name;
+    }
+    expected[] =
+    {
+        {DWRITE_FONT_PROPERTY_ID_FULL_NAME, full},
+        {DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, postscript},
+        {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME, wss},
+        {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME, typographic},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(expected); ++i)
+    {
+        IDWriteLocalizedStrings *names = NULL;
+        BOOL exists;
+        HRESULT hr;
+
+        hr = IDWriteFontSet1_GetPropertyValues(set, index, expected[i].property, &exists, &names);
+        ok(hr == S_OK && exists, "Entry %u property %u returned %#lx.\n", index, expected[i].property, hr);
+        if (SUCCEEDED(hr) && exists)
+            check_stat_name(names, expected[i].name);
+        if (names)
+            IDWriteLocalizedStrings_Release(names);
+    }
+}
+
 static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const struct
@@ -879,6 +911,21 @@ static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR 
 
             ok(IDWriteFontSet1_GetFontCount(set) == fixtures[i].count,
                "%ls by API %u has %u entries.\n", fixtures[i].filename, api, IDWriteFontSet1_GetFontCount(set));
+            if (IDWriteFontSet1_GetFontCount(set) == fixtures[i].count)
+            {
+                if (i)
+                {
+                    check_named_instance_names(set, 0, L"Oswald ExtraLight", L"Oswald-ExtraLight",
+                            L"ExtraLight", L"ExtraLight");
+                    check_named_instance_names(set, 2, L"Oswald", L"Oswald", L"Regular", L"Regular");
+                }
+                else
+                {
+                    check_named_instance_names(set, 3, L"Roboto Flex", L"RobotoFlex", L"Regular", L"Regular");
+                    check_named_instance_names(set, 9, L"Roboto Flex Black", L"RobotoFlex-Black", L"Black", L"Black");
+                    check_named_instance_names(set, 19, L"Roboto Flex Black", L"RobotoFlex-Black", L"Black", L"Black");
+                }
+            }
             for (index = 0; index < min(IDWriteFontSet1_GetFontCount(set), fixtures[i].count); ++index)
             {
                 DWRITE_FONT_AXIS_VALUE values[14] = {0};
@@ -914,6 +961,43 @@ static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR 
         }
         IDWriteFontFile_Release(file);
     }
+}
+
+static void test_font_set_compound_names(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontSet1 *set;
+    IDWriteFontSet *base;
+    WCHAR path[MAX_PATH];
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"STATREC.TTF"))
+        return;
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "CreateFontSetBuilder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontSetBuilder2_AddFontFile(builder, path);
+    ok(hr == S_OK, "Adding Recursive returned %#lx.\n", hr);
+    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &base);
+    IDWriteFontSetBuilder2_Release(builder);
+    ok(hr == S_OK, "CreateFontSet returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontSet_QueryInterface(base, &IID_IDWriteFontSet1, (void **)&set);
+    IDWriteFontSet_Release(base);
+    ok(hr == S_OK, "QueryInterface returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    ok(IDWriteFontSet1_GetFontCount(set) == 64, "Recursive has %u entries.\n", IDWriteFontSet1_GetFontCount(set));
+    if (IDWriteFontSet1_GetFontCount(set) == 64)
+    {
+        check_named_instance_names(set, 0, L"Recursive Mono Linear Light", L"Recursive-Mono-Linear-Light",
+                L"Light", L"Mono Linear Light");
+        check_named_instance_names(set, 5, L"Recursive Mono Linear Italic", L"Recursive-Mono-Linear-Italic",
+                L"Italic", L"Mono Linear Italic");
+    }
+    IDWriteFontSet1_Release(set);
 }
 
 static void test_font_set_selected_axes(IDWriteFactory7 *factory, const WCHAR *directory)
@@ -1659,7 +1743,10 @@ START_TEST(FontAxisMetadata)
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_STAT_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
+    {
         for (i = 0; i < ARRAYSIZE(stat_fixtures); ++i)
             check_stat_fixture(factory, directory, &stat_fixtures[i]);
+        test_font_set_compound_names(factory, directory);
+    }
     IDWriteFactory7_Release(factory);
 }
