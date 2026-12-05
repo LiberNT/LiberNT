@@ -5641,6 +5641,11 @@ HDC wined3d_device_gl_get_backup_dc(struct wined3d_device_gl *device_gl)
             return NULL;
         }
 
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+        if (device_gl->d.adapter->software_rasterizer)
+            wined3d_gl_use_software_icd(device_gl->backup_wnd);
+#endif
+
         if (!(device_gl->backup_dc = GetDC(device_gl->backup_wnd)))
         {
             ERR("Failed to get a DC.\n");

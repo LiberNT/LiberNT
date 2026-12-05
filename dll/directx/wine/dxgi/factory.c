@@ -901,8 +901,6 @@ static struct wined3d *dxgi_create_software_rasterizer(void)
         return dxgi_cached_wined3d;
     }
 
-    /* TODO: WARP uses the OpenGL the display's DC gets (a vendor ICD on hardware); Windows' WARP never depends
-     * on the display driver */
     dxgi_wined3d_initializing_thread = GetCurrentThreadId();
     wined3d = wined3d_create(WINED3D_SOFTWARE_RASTERIZER);
     dxgi_wined3d_initializing_thread = 0;
