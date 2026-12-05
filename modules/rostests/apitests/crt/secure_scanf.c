@@ -3752,6 +3752,69 @@ test_numeric_signs(void)
 }
 
 static void
+test_sign_end_boundaries(void)
+{
+    static const struct { const char *name; const char *input; const char *format; int nret; int wret; int err; int count; unsigned char expected[12]; unsigned ch; } cases[] = {
+        { "fplus-w1-end", "+", "%1f%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "fminus-w1-end", "-", "%1f%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "fplus-w2-end", "+", "%2f%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "fminus-w2-end", "-", "%2f%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "fplus-w2-x-end", "+x", "%2f%n%c", 0, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "fplus-w2-digit-end", "+1", "%2f%n%c", 1, 1, 0, 2, { 0x00, 0x00, 0x80, 0x3f, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "fplus-w2-dot-end", "+.", "%2f%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "fplus-w3-dot-end", "+.", "%3f%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "dplus-w1-end", "+", "%1d%n%c", 0, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "dminus-w1-end", "-", "%1d%n%c", 0, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "dplus-w2-end", "+", "%2d%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "dplus-w2-x-end", "+x", "%2d%n%c", 0, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "dplus-w2-digit-end", "+1", "%2d%n%c", 1, 1, 0, 2, { 0x01, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "iplus-w1-end", "+", "%1i%n%c", 0, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "xplus-w1-end", "+", "%1x%n%c", 0, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        union { unsigned char b[16]; double d; float f; void *p; } out;
+        unsigned char hex[33];
+        wchar_t winput[64], wformat[32], wch;
+        int r, e, count, k;
+        char ch;
+        unsigned length = strlen(cases[i].input);
+
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, length, cases[i].format, &out, &count, &ch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].nret && e == cases[i].err && count == cases[i].count &&
+           !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "n-se-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned char)ch == cases[i].ch, "n-se-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+
+        for (k = 0; k < (int)length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, length, wformat, &out, &count, &wch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].wret && e == cases[i].err && count == cases[i].count &&
+           !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "w-se-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned)wch == cases[i].ch, "w-se-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+static void
 test_character_classes(void)
 {
     static const struct { const char *name; wchar_t first; wchar_t second; int ret; int count; int x; unsigned ch; } num_cases[] = {
@@ -4674,6 +4737,7 @@ START_TEST(secure_scanf)
     test_float_lexical();
     test_float_range();
     test_numeric_signs();
+    test_sign_end_boundaries();
     test_character_classes();
     test_width_overflow();
     test_integer_overflow_boundaries();
