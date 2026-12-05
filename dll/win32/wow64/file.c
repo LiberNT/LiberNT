@@ -33,6 +33,7 @@
 
 #ifdef __REACTOS__
 #define wcsnicmp _wcsnicmp
+#define FILE_CONTAINS_EXTENDED_CREATE_INFORMATION 0x10000000
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wow);
@@ -332,7 +333,38 @@ NTSTATUS WINAPI wow64_NtCreateFile( UINT *args )
     HANDLE handle = 0;
     NTSTATUS status;
 
+#ifdef __REACTOS__
+    struct
+    {
+        LONGLONG flags;
+        void *ea;
+        ULONG length;
+        void *oplock_keys;
+    } extended;
+    struct extended_create_info32
+    {
+        LONGLONG flags;
+        ULONG ea, length, oplock_keys;
+    } *extended32 = ea_buffer;
+    C_ASSERT( sizeof(*extended32) == 24 );
+    C_ASSERT( sizeof(extended) == 32 );
+#endif
+
     *handle_ptr = 0;
+#ifdef __REACTOS__
+    if (options & FILE_CONTAINS_EXTENDED_CREATE_INFORMATION)
+    {
+        if (!extended32 || ea_length < offsetof(struct extended_create_info32, oplock_keys)) return STATUS_INVALID_PARAMETER;
+        extended.flags = extended32->flags;
+        extended.ea = ULongToPtr( extended32->ea );
+        extended.length = extended32->length;
+        extended.oplock_keys = NULL;
+        if (ea_length >= offsetof(struct extended_create_info32, oplock_keys) + sizeof(extended32->oplock_keys))
+            extended.oplock_keys = ULongToPtr( extended32->oplock_keys );
+        ea_buffer = &extended;
+        ea_length = sizeof(extended);
+    }
+#endif
     status = NtCreateFile( &handle, access, objattr_32to64_redirect( &attr, attr32 ), iosb_32to64( &io, io32 ), alloc_size, attributes, sharing, disposition, options, ea_buffer, ea_length );
     put_handle( handle_ptr, handle );
     put_iosb( io32, &io );
