@@ -8869,6 +8869,51 @@ IntGetTextDisposition(
     return TRUE;
 }
 
+/*
+ * GM_ADVANCED text whose escapement runs 270 degrees from its orientation is
+ * laid out with upright glyphs: each glyph is centred across the line on its
+ * advance, its top sits one sixteenth of the em past the pen, and the pen moves
+ * on by the glyph's height above the baseline plus one eighth of the em.
+ */
+static VOID
+IntGetVerticalLayoutStep(
+    _In_ FT_Face Face,
+    _In_ FT_UInt GlyphIndex,
+    _In_ const FT_Matrix *pmatGlyph,
+    _In_ const FT_Matrix *pmatWorld,
+    _In_ const FT_Vector *pvecEsc,
+    _In_ const FT_Vector *pvecOrient,
+    _Out_opt_ FT_Vector *pvecOffset,
+    _Out_ FT_Vector *pvecStep)
+{
+    FT_Pos Ascent = 0, Advance = 0, Gap;
+    FT_Vector vec;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+
+    Gap = ((FT_Pos)Face->size->metrics.y_ppem << 6) / 16;
+    FT_Set_Transform(Face, NULL, NULL);
+    if (!FT_Load_Glyph(Face, GlyphIndex, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING))
+    {
+        Ascent = Face->glyph->metrics.horiBearingY;
+        Advance = Face->glyph->metrics.horiAdvance;
+    }
+    FT_Set_Transform(Face, (FT_Matrix *)pmatGlyph, NULL);
+
+    if (pvecOffset)
+    {
+        pvecOffset->x = FT_MulFix(Gap + Ascent, pvecEsc->x) - FT_MulFix(Advance / 2, pvecOrient->x);
+        pvecOffset->y = FT_MulFix(Gap + Ascent, pvecEsc->y) - FT_MulFix(Advance / 2, pvecOrient->y);
+        FT_Vector_Transform(pvecOffset, pmatWorld);
+    }
+
+    vec.x = FT_MulFix(Ascent + 2 * Gap, pvecEsc->x);
+    vec.y = FT_MulFix(Ascent + 2 * Gap, pvecEsc->y);
+    FT_Vector_Transform(&vec, pmatWorld);
+    *pvecStep = vec;
+}
+
+
 BOOL
 APIENTRY
 IntExtTextOutW(
@@ -8916,6 +8961,8 @@ IntExtTextOutW(
     SIZE spaceWidth;
     FONT_DC_SCALE Scale;
     PINT pDxDevice = NULL;
+    BOOL bVertLayout;
+    FT_Vector vecEsc, vecOrient, vecGlyphOffset = { 0, 0 }, vecGlyphStep = { 0, 0 };
 
     /* Check if String is valid */
     if (Count > 0xFFFF || (Count > 0 && String == NULL))
@@ -9060,8 +9107,16 @@ IntExtTextOutW(
 
     FontLink_Chain_Init(&Chain, TextObj, face);
 
-    /* Apply lfEscapement */
-    if (FT_IS_SCALABLE(face) && plf->lfEscapement != 0)
+    /* TODO: GM_ADVANCED lays out other escapement angles and explicit Dx widths apart from the orientation too; they still turn the glyphs */
+    bVertLayout = (pdcattr->iGraphicsMode == GM_ADVANCED) && FT_IS_SCALABLE(face) && !Dx &&
+                  (IntNormalizeAngle(plf->lfEscapement - plf->lfOrientation) == 2700);
+    FT_Vector_Unit(&vecEsc, INT_TO_FIXED(plf->lfEscapement) / 10);
+    FT_Vector_Unit(&vecOrient, INT_TO_FIXED(plf->lfOrientation) / 10);
+
+    /* Apply lfEscapement, or the orientation of the glyphs of a vertical layout */
+    if (bVertLayout && plf->lfOrientation != 0)
+        IntEscapeMatrix(&Cache.Hashed.matTransform, plf->lfOrientation);
+    else if (!bVertLayout && FT_IS_SCALABLE(face) && plf->lfEscapement != 0)
         IntEscapeMatrix(&Cache.Hashed.matTransform, plf->lfEscapement);
     else
         Cache.Hashed.matTransform = identityMat;
@@ -9110,7 +9165,33 @@ IntExtTextOutW(
 #undef VALIGN_MASK
 
     /* Calculate the text width if necessary */
-    if ((fuOptions & ETO_OPAQUE) || (pdcattr->flTextAlign & (TA_CENTER | TA_RIGHT)))
+    if (bVertLayout && (pdcattr->flTextAlign & (TA_CENTER | TA_RIGHT)))
+    {
+        PCWCH pch = String;
+
+        for (i = 0; i < Count; ++i)
+        {
+            FT_Face StepFace = face;
+
+            glyph_index = FontLink_Chain_FindGlyph(&Chain, &Cache, &StepFace, *pch++,
+                                                   (fuOptions & ETO_GLYPH_INDEX));
+            IntGetVerticalLayoutStep(StepFace, glyph_index, &Cache.Hashed.matTransform, &mat,
+                                     &vecEsc, &vecOrient, NULL, &vecGlyphStep);
+            DeltaX64 += vecGlyphStep.x;
+            DeltaY64 -= vecGlyphStep.y;
+        }
+        if ((pdcattr->flTextAlign & TA_CENTER) == TA_CENTER)
+        {
+            RealXStart64 -= DeltaX64 / 2;
+            RealYStart64 -= DeltaY64 / 2;
+        }
+        else
+        {
+            RealXStart64 -= DeltaX64;
+            RealYStart64 -= DeltaY64;
+        }
+    }
+    else if ((fuOptions & ETO_OPAQUE) || (pdcattr->flTextAlign & (TA_CENTER | TA_RIGHT)))
     {
         if (!IntGetTextDisposition(&DeltaX64, &DeltaY64, String, Count, Dx, &Cache,
                                    fuOptions, bNoTransform, &Chain))
@@ -9192,6 +9273,12 @@ IntExtTextOutW(
                                                (fuOptions & ETO_GLYPH_INDEX));
         Cache.Hashed.GlyphIndex = glyph_index;
 
+        if (bVertLayout)
+        {
+            IntGetVerticalLayoutStep(face, glyph_index, &Cache.Hashed.matTransform, &mat,
+                                     &vecEsc, &vecOrient, &vecGlyphOffset, &vecGlyphStep);
+        }
+
         realglyph = IntGetRealGlyph(&Cache);
         if (!realglyph)
         {
@@ -9232,9 +9319,9 @@ IntExtTextOutW(
         MaskRect.right = realglyph->bitmap.width;
         MaskRect.bottom = realglyph->bitmap.rows;
 
-        DestRect.left   = ((X64 + 32) >> 6) + realglyph->left;
+        DestRect.left   = ((X64 + vecGlyphOffset.x + 32) >> 6) + realglyph->left;
         DestRect.right  = DestRect.left + glyphSize.cx;
-        DestRect.top    = ((Y64 + 32) >> 6) - realglyph->top;
+        DestRect.top    = ((Y64 - vecGlyphOffset.y + 32) >> 6) - realglyph->top;
         DestRect.bottom = DestRect.top + glyphSize.cy;
 
         /* Check if the bitmap has any pixels */
@@ -9320,7 +9407,12 @@ IntExtTextOutW(
         if (DoBreak)
             break;
 
-        if (NULL == Dx)
+        if (bVertLayout)
+        {
+            X64 += vecGlyphStep.x;
+            Y64 -= vecGlyphStep.y;
+        }
+        else if (NULL == Dx)
         {
             X64 += realglyph->root.advance.x >> 10;
             Y64 -= realglyph->root.advance.y >> 10;
