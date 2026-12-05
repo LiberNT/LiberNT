@@ -8464,6 +8464,8 @@ static BOOL fontset_entry_is_matching(struct dwrite_fontset_entry *entry, DWRITE
             case DWRITE_FONT_PROPERTY_ID_DESIGN_SCRIPT_LANGUAGE_TAG:
             case DWRITE_FONT_PROPERTY_ID_SUPPORTED_SCRIPT_LANGUAGE_TAG:
             case DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME:
+            case DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME:
+            case DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME:
                 if (!(value = fontset_entry_get_property(entry, props[i].propertyId)))
                     return FALSE;
 
@@ -8471,8 +8473,6 @@ static BOOL fontset_entry_is_matching(struct dwrite_fontset_entry *entry, DWRITE
                 IDWriteLocalizedStrings_Release(value);
                 if (!ret) return FALSE;
                 break;
-            case DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME:
-            case DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME:
             case DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME:
             case DWRITE_FONT_PROPERTY_ID_SEMANTIC_TAG:
             case DWRITE_FONT_PROPERTY_ID_WEIGHT:
@@ -10012,6 +10012,7 @@ static HRESULT fontset_init_builder_metadata(struct dwrite_fontset_entry *entry,
         DWRITE_FONT_AXIS_TAG_ITALIC, DWRITE_FONT_AXIS_TAG_SLANT,
     };
     unsigned int count = desc->axis_range_count, i, j, stretch, style;
+    IDWriteLocalizedStrings *typographic, *wss;
     HRESULT hr;
     float defaults[ARRAY_SIZE(tags)];
 
@@ -10031,6 +10032,17 @@ static HRESULT fontset_init_builder_metadata(struct dwrite_fontset_entry *entry,
         hr = add_localizedstring_sorted(*strings, prop->localeName ? prop->localeName : L"", prop->propertyValue);
         if (FAILED(hr))
             return hr;
+    }
+
+    typographic = entry->props[DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME];
+    wss = entry->props[DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME];
+    if (!!typographic != !!wss)
+    {
+        IDWriteLocalizedStrings *names = typographic ? typographic : wss;
+
+        IDWriteLocalizedStrings_AddRef(names);
+        entry->props[DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME] = names;
+        entry->props[DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME] = names;
     }
 
     stretch = fontset_get_property_number(desc, DWRITE_FONT_PROPERTY_ID_STRETCH, DWRITE_FONT_STRETCH_NORMAL);

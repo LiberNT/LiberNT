@@ -1474,6 +1474,93 @@ done:
     IDWriteFontSetBuilder2_Release(builder);
 }
 
+static void test_font_set_builder_family_names(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const DWRITE_FONT_PROPERTY_ID ids[] = {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME,
+            DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME};
+    static const WCHAR *const english[] = {L"Family Name", L"WSS Family Name"};
+    static const WCHAR *const french[] = {L"Nom de famille", L"Famille WSS"};
+    const DWRITE_FONT_AXIS_VALUE axis = {DWRITE_FONT_AXIS_TAG_WEIGHT, 400.0f};
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontFile *file;
+    WCHAR path[MAX_PATH];
+    unsigned int scenario, i;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"STATIC.TTF"))
+        return;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating the family metadata file returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    for (scenario = 1; scenario < 4; ++scenario)
+    {
+        DWRITE_FONT_PROPERTY properties[4];
+        unsigned int count = 0;
+        IDWriteFontSet *set;
+
+        for (i = 0; i < ARRAYSIZE(ids); ++i)
+        {
+            if (!(scenario & (1u << i)))
+                continue;
+            properties[count++] = (DWRITE_FONT_PROPERTY){ids[i], english[i], L"en-us"};
+            properties[count++] = (DWRITE_FONT_PROPERTY){ids[i], french[i], L"fr-fr"};
+        }
+        hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+        ok(hr == S_OK, "Creating the family metadata builder returned %#lx.\n", hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFontSetBuilder2_AddFont(builder, file, 0, DWRITE_FONT_SIMULATIONS_NONE, &axis, 1, NULL, 0,
+                properties, count);
+        ok(hr == S_OK, "Adding the family properties returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &set);
+            ok(hr == S_OK, "Creating the family metadata set returned %#lx.\n", hr);
+        }
+        IDWriteFontSetBuilder2_Release(builder);
+        if (FAILED(hr))
+            continue;
+
+        for (i = 0; i < ARRAYSIZE(ids); ++i)
+        {
+            unsigned int expected = scenario & (1u << i) ? i : 1 - i;
+            const DWRITE_FONT_PROPERTY query = {ids[i], french[expected], L"en-us"};
+            IDWriteLocalizedStrings *names;
+            IDWriteFontSet *filtered;
+            WCHAR text[32];
+            BOOL exists;
+            UINT32 matches;
+
+            hr = IDWriteFontSet_GetPropertyValues(set, 0, ids[i], &exists, &names);
+            ok(hr == S_OK && exists, "Reading family property %u returned %#lx, exists %d.\n", ids[i], hr, exists);
+            if (SUCCEEDED(hr) && exists)
+            {
+                ok(IDWriteLocalizedStrings_GetCount(names) == 2, "Family property %u has %u values.\n",
+                        ids[i], IDWriteLocalizedStrings_GetCount(names));
+                hr = IDWriteLocalizedStrings_GetString(names, 0, text, ARRAYSIZE(text));
+                ok(hr == S_OK && !wcscmp(text, english[expected]), "The English family value returned %#lx.\n", hr);
+                hr = IDWriteLocalizedStrings_GetString(names, 1, text, ARRAYSIZE(text));
+                ok(hr == S_OK && !wcscmp(text, french[expected]), "The French family value returned %#lx.\n", hr);
+                IDWriteLocalizedStrings_Release(names);
+            }
+            hr = IDWriteFontSet_GetMatchingFonts(set, &query, 1, &filtered);
+            ok(hr == S_OK, "Filtering family property %u returned %#lx.\n", ids[i], hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(IDWriteFontSet_GetFontCount(filtered) == 1, "Filtering family property %u returned %u entries.\n",
+                        ids[i], IDWriteFontSet_GetFontCount(filtered));
+                IDWriteFontSet_Release(filtered);
+            }
+            hr = IDWriteFontSet_GetPropertyOccurrenceCount(set, &query, &matches);
+            ok(hr == S_OK && matches == 1, "Counting family property %u returned %#lx and %u.\n", ids[i], hr, matches);
+        }
+        IDWriteFontSet_Release(set);
+    }
+    IDWriteFontFile_Release(file);
+}
+
 static void test_font_set_axis_matching(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const DWRITE_FONT_AXIS_VALUE request[] =
@@ -2668,6 +2755,7 @@ START_TEST(FontAxisMetadata)
         test_font_set_hybrid_name_precedence(factory, directory);
         test_font_set_hybrid_variable(factory, directory);
         test_font_set_first_resources(factory, directory);
+        test_font_set_builder_family_names(factory, directory);
         test_font_set_wss_matching(factory, directory);
         test_font_set_simulated_weight_order(factory, directory);
         test_bounded_axis_matching(factory, directory);
