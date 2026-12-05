@@ -377,6 +377,42 @@ static void TestDefaultConverter(HMODULE Icu, HMODULE Forward)
     if (Converter && pucnv_close) pucnv_close(Converter);
 }
 
+static void TestStandardConverterLabels(HMODULE Icu)
+{
+    static const struct
+    {
+        const char *Mime, *Iana;
+    } Cases[] =
+    {
+        {"ISO-8859-1", "ISO_8859-1:1987"},
+        {"ISO-8859-2", "ISO_8859-2:1987"},
+        {"ISO-8859-3", "ISO_8859-3:1988"},
+        {"ISO-8859-4", "ISO_8859-4:1988"},
+        {"ISO-8859-5", "ISO_8859-5:1988"},
+        {"ISO-8859-6", "ISO_8859-6:1987"},
+        {"ISO-8859-7", "ISO_8859-7:1987"},
+        {"ISO-8859-8", "ISO_8859-8:1988"},
+        {"ISO-8859-9", "ISO_8859-9:1989"},
+    };
+    PFN_UCNV_STANDARD_NAME StandardName =
+        Icu ? (PFN_UCNV_STANDARD_NAME)GetProcAddress(Icu, "ucnv_getStandardName") : NULL;
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        int32_t Status = 0;
+        const char *Name = StandardName ? StandardName(Cases[Index].Mime, "IANA", &Status) : NULL;
+
+        ok(Name && Status == 0 && !strcmp(Name, Cases[Index].Iana),
+           "IANA name for %s was %s, status %d\n",
+           Cases[Index].Mime, Name ? Name : "(null)", Status);
+        Status = 0;
+        Name = StandardName ? StandardName(Cases[Index].Mime, "MIME", &Status) : NULL;
+        ok(Name && Status == 0 && !strcmp(Name, Cases[Index].Mime),
+           "MIME name for %s was %s, status %d\n",
+           Cases[Index].Mime, Name ? Name : "(null)", Status);
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -395,6 +431,7 @@ START_TEST(converter_metadata)
     pucnv_getName = Icu ? (void *)GetProcAddress(Icu, "ucnv_getName") : NULL;
     TestFuzzyConverterAlias(Icu);
     TestDefaultConverter(Icu, Forward);
+    TestStandardConverterLabels(Icu);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }
