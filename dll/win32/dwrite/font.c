@@ -7803,23 +7803,30 @@ static IDWriteLocalizedStrings * fontset_entry_get_property(struct dwrite_fontse
 {
     struct file_stream_desc stream_desc = { 0 };
     IDWriteLocalizedStrings *value = NULL;
+    IDWriteLocalizedStrings *cached;
 
     assert(property > DWRITE_FONT_PROPERTY_ID_NONE && property <= DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME);
 
-    if (entry->props[property] == MISSING_SET_PROP)
+    cached = InterlockedCompareExchangePointer((void **)&entry->props[property], NULL, NULL);
+    if (cached == MISSING_SET_PROP)
         return NULL;
 
-    if ((value = entry->props[property]))
+    if (cached)
     {
-        IDWriteLocalizedStrings_AddRef(value);
-        return value;
+        IDWriteLocalizedStrings_AddRef(cached);
+        return cached;
     }
 
-    get_filestream_from_file(entry->file, &stream_desc.stream);
+    if (FAILED(get_filestream_from_file(entry->file, &stream_desc.stream)))
+        return NULL;
     stream_desc.face_type = entry->face_type;
     stream_desc.face_index = entry->face_index;
 
-    if (property == DWRITE_FONT_PROPERTY_ID_FULL_NAME)
+    if (property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME)
+        opentype_get_font_familyname(&stream_desc, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, &value);
+    else if (property == DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME)
+        opentype_get_font_familyname(&stream_desc, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &value);
+    else if (property == DWRITE_FONT_PROPERTY_ID_FULL_NAME)
         opentype_get_font_info_strings(&stream_desc, DWRITE_INFORMATIONAL_STRING_FULL_NAME, &value);
     else if (property == DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME)
         opentype_get_font_info_strings(&stream_desc, DWRITE_INFORMATIONAL_STRING_POSTSCRIPT_NAME, &value);
@@ -7871,13 +7878,16 @@ static IDWriteLocalizedStrings * fontset_entry_get_property(struct dwrite_fontse
     if (stream_desc.stream)
         IDWriteFontFileStream_Release(stream_desc.stream);
 
-    if (value)
+    cached = InterlockedCompareExchangePointer((void **)&entry->props[property],
+            value ? value : MISSING_SET_PROP, NULL);
+    if (cached)
     {
-        entry->props[property] = value;
-        IDWriteLocalizedStrings_AddRef(value);
+        if (value)
+            IDWriteLocalizedStrings_Release(value);
+        value = cached == MISSING_SET_PROP ? NULL : cached;
     }
-    else
-        entry->props[property] = MISSING_SET_PROP;
+    if (value)
+        IDWriteLocalizedStrings_AddRef(value);
 
     return value;
 }
@@ -8240,9 +8250,32 @@ static HRESULT WINAPI dwritefontset1_GetFirstFontResources(IDWriteFontSet3 *ifac
 static HRESULT WINAPI dwritefontset1_GetFilteredFonts__(IDWriteFontSet3 *iface, UINT32 const *indices,
         UINT32 num_indices, IDWriteFontSet1 **fontset)
 {
-    FIXME("%p, %p, %u, %p.\n", iface, indices, num_indices, fontset);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface), *object;
+    struct dwrite_fontset_entry **entries = NULL;
+    unsigned int i;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p, %u, %p.\n", iface, indices, num_indices, fontset);
+
+    *fontset = NULL;
+    if (num_indices && !indices)
+        return E_INVALIDARG;
+    for (i = 0; i < num_indices; ++i)
+        if (indices[i] >= set->count)
+            return E_INVALIDARG;
+
+    if (!(object = calloc(1, sizeof(*object))))
+        return E_OUTOFMEMORY;
+    if (num_indices && !(entries = calloc(num_indices, sizeof(*entries))))
+    {
+        free(object);
+        return E_OUTOFMEMORY;
+    }
+    for (i = 0; i < num_indices; ++i)
+        entries[i] = addref_fontset_entry(set->entries[indices[i]]);
+    init_fontset(object, set->factory, entries, num_indices, FALSE);
+
+    *fontset = (IDWriteFontSet1 *)&object->IDWriteFontSet3_iface;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontset1_GetFilteredFonts_(IDWriteFontSet3 *iface, DWRITE_FONT_AXIS_RANGE const *axis_ranges,
@@ -8253,12 +8286,68 @@ static HRESULT WINAPI dwritefontset1_GetFilteredFonts_(IDWriteFontSet3 *iface, D
     return E_NOTIMPL;
 }
 
+static BOOL fontset_entry_matches_properties(struct dwrite_fontset_entry *entry,
+        const DWRITE_FONT_PROPERTY *props, UINT32 count, BOOL select_any)
+{
+    unsigned int i;
+
+    for (i = 0; i < count; ++i)
+    {
+        DWRITE_FONT_PROPERTY_ID id = props[i].propertyId;
+        IDWriteLocalizedStrings *values;
+        BOOL matches = FALSE;
+
+        /* The property filters don't match the numeric WSS values exposed by GetPropertyValues. */
+        if (props[i].propertyValue && id > DWRITE_FONT_PROPERTY_ID_NONE && id <= DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME
+                && (id < DWRITE_FONT_PROPERTY_ID_WEIGHT || id > DWRITE_FONT_PROPERTY_ID_STYLE)
+                && (values = fontset_entry_get_property(entry, id)))
+        {
+            matches = localizedstrings_contains(values, props[i].propertyValue);
+            IDWriteLocalizedStrings_Release(values);
+        }
+        if (matches == select_any)
+            return matches;
+    }
+    return !select_any;
+}
+
+static UINT32 fontset_get_property_indices(struct dwrite_fontset *set, const DWRITE_FONT_PROPERTY *props,
+        UINT32 num_properties, BOOL select_any, UINT32 *indices, UINT32 capacity)
+{
+    UINT32 i, count = 0;
+
+    for (i = 0; i < set->count; ++i)
+    {
+        if (!fontset_entry_matches_properties(set->entries[i], props, num_properties, select_any))
+            continue;
+        if (count < capacity)
+            indices[count] = i;
+        ++count;
+    }
+    return count;
+}
+
 static HRESULT WINAPI dwritefontset1_GetFilteredFonts(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY const *props,
         UINT32 num_properties, BOOL select_any_property, IDWriteFontSet1 **fontset)
 {
-    FIXME("%p, %p, %u, %d, %p.\n", iface, props, num_properties, select_any_property, fontset);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
+    UINT32 *indices = NULL, count;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p, %u, %d, %p.\n", iface, props, num_properties, select_any_property, fontset);
+
+    *fontset = NULL;
+    if (num_properties && !props)
+        return E_INVALIDARG;
+    if (!num_properties)
+        return fontset_create_from_set(set->factory, set->entries, set->count, FALSE, (IDWriteFontSet **)fontset);
+    if (set->count && !(indices = calloc(set->count, sizeof(*indices))))
+        return E_OUTOFMEMORY;
+
+    count = fontset_get_property_indices(set, props, num_properties, !!select_any_property, indices, set->count);
+    hr = dwritefontset1_GetFilteredFonts__(iface, indices, count, fontset);
+    free(indices);
+    return hr;
 }
 
 static HRESULT WINAPI dwritefontset1_GetFilteredFontIndices_(IDWriteFontSet3 *iface, DWRITE_FONT_AXIS_RANGE const *ranges,
@@ -8270,12 +8359,24 @@ static HRESULT WINAPI dwritefontset1_GetFilteredFontIndices_(IDWriteFontSet3 *if
 }
 
 static HRESULT WINAPI dwritefontset1_GetFilteredFontIndices(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY const *props,
-        UINT32 num_properties, BOOL select_any_range, UINT32 *indices, UINT32 num_indices, UINT32 *actual_num_indices)
+        UINT32 num_properties, BOOL select_any_property, UINT32 *indices, UINT32 num_indices, UINT32 *actual_num_indices)
 {
-    FIXME("%p, %p, %u, %d, %p, %u, %p.\n", iface, props, num_properties, select_any_range, indices,
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
+    UINT32 count;
+
+    TRACE("%p, %p, %u, %d, %p, %u, %p.\n", iface, props, num_properties, select_any_property, indices,
             num_indices, actual_num_indices);
 
-    return E_NOTIMPL;
+    *actual_num_indices = 0;
+    if ((num_properties && !props) || (num_indices && !indices))
+        return E_INVALIDARG;
+
+    count = fontset_get_property_indices(set, props, num_properties, !!select_any_property, indices, num_indices);
+    if (count < num_indices)
+        memset(indices + count, 0, (num_indices - count) * sizeof(*indices));
+    *actual_num_indices = count;
+
+    return num_indices < count ? E_NOT_SUFFICIENT_BUFFER : S_OK;
 }
 
 static HRESULT fontset_get_entry_axes(const struct dwrite_fontset_entry *entry,
