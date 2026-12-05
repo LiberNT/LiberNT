@@ -775,6 +775,47 @@ static void TestDefaultConverterSetting(HMODULE Icu, HMODULE Forward)
        "Resetting default returned %s, expected %s\n", Current ? Current : "(null)", Initial);
 }
 
+typedef UConverter *(__cdecl *PFN_UCNV_OPEN_U)(const WCHAR *, int32_t *);
+
+static void TestWideConverterNames(HMODULE Icu, HMODULE Forward)
+{
+    static const struct
+    {
+        const WCHAR *Input;
+        const char *Name;
+        int32_t Status;
+    } Cases[] =
+    {
+        {NULL, NULL, 0}, {L"", NULL, 1}, {L"utf8", "UTF-8", 0},
+        {L"u*T@f08", "UTF-8", 0}, {L"UTF-8,locale=en", "UTF-8", 0},
+        {L"ISO-8859-1", "ISO-8859-1", 0}, {L"windows-1252", NULL, -122},
+        {L"Shift_JIS", NULL, -122}, {L"unknown-encoding", NULL, 4},
+        {L"\x00e9", NULL, 4}, {L"UTF-8\x00e9", "UTF-8", 0},
+        {L"\x00e9" L"UTF-8", "UTF-8", 0}, {L"UTF-8,version=1", "UTF-8", 0},
+        {L"utf8,", "UTF-8", 0}, {L",locale=en", NULL, 1},
+    };
+    PFN_UCNV_OPEN_U Open = Icu ? (PFN_UCNV_OPEN_U)GetProcAddress(Icu, "ucnv_openU") : NULL;
+    FARPROC ForwardOpen = Forward ? GetProcAddress(Forward, "ucnv_openU") : NULL;
+    PFN_UCNV_DEFAULT_NAME DefaultName = Icu ? (PFN_UCNV_DEFAULT_NAME)GetProcAddress(Icu, "ucnv_getDefaultName") : NULL;
+
+    ok(Open && (FARPROC)Open == ForwardOpen, "Expected the ucnv_openU forwarder\n");
+    for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        int32_t Status = 0, NameStatus = 0;
+        BOOL Success = Cases[Index].Status <= 0;
+        UConverter *Converter = Open ? Open(Cases[Index].Input, &Status) : NULL;
+        const char *Name = Converter && pucnv_getName ? pucnv_getName(Converter, &NameStatus) : NULL;
+        const char *Expected = Cases[Index].Name;
+
+        if (!Cases[Index].Input && DefaultName) Expected = DefaultName();
+        ok(Open && (Converter != NULL) == Success && Status == Cases[Index].Status,
+           "Wide converter case %u opened %p, status %d\n", Index, Converter, Status);
+        ok(Open && (Success ? Name && *Name && (!Expected || !strcmp(Name, Expected)) && NameStatus == 0 : !Name),
+           "Wide converter case %u returned name %s, status %d\n", Index, Name ? Name : "(null)", NameStatus);
+        if (Converter && pucnv_close) pucnv_close(Converter);
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -805,6 +846,7 @@ START_TEST(converter_metadata)
     TestAliasWarnings(Icu);
     TestAnsiMimeLabels(Icu);
     TestDefaultConverterSetting(Icu, Forward);
+    TestWideConverterNames(Icu, Forward);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }

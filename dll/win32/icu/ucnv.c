@@ -800,6 +800,35 @@ UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
     return Cnv;
 }
 
+UConverter * U_EXPORT2 ucnv_openU(const UChar *Name, UErrorCode *Err)
+{
+    char Local[ICU_NAME_MAX], *Narrow = Local;
+    UConverter *Converter;
+    size_t Length;
+
+    if (!Name || !Err || U_FAILURE(*Err))
+        return ucnv_open(NULL, Err);
+
+    Length = wcslen(Name);
+    if (Length >= sizeof(Local))
+    {
+        Narrow = HeapAlloc(GetProcessHeap(), 0, Length + 1);
+        if (!Narrow)
+        {
+            *Err = U_MEMORY_ALLOCATION_ERROR;
+            return NULL;
+        }
+    }
+
+    for (size_t Index = 0; Index < Length; ++Index)
+        Narrow[Index] = Name[Index] <= 0x7f ? (char)Name[Index] : '-';
+    Narrow[Length] = '\0';
+    Converter = ucnv_open(Narrow, Err);
+    if (Narrow != Local)
+        HeapFree(GetProcessHeap(), 0, Narrow);
+    return Converter;
+}
+
 void U_EXPORT2 ucnv_close(UConverter *Cnv)
 {
     if (!Cnv)
