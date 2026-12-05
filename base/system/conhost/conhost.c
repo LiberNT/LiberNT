@@ -2463,7 +2463,7 @@ static DWORD WINAPI tty_input( void *param )
             if (ch == '\r' && (console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT))
             {
                 INPUT_RECORD records[2];
-                set_key_input_record( &records[0], ch, 0, TRUE, 0 );
+                set_key_input_record( &records[0], ch, VK_RETURN, TRUE, 0 );
                 set_key_input_record( &records[1], ch, VK_RETURN, FALSE, 0 );
                 write_console_input( console, records, ARRAY_SIZE(records), FALSE );
                 continue;
@@ -2486,6 +2486,9 @@ static DWORD WINAPI tty_input( void *param )
 #endif
             case '\n':
                 key_press( console, '\n', VK_RETURN, LEFT_CTRL_PRESSED );
+                break;
+            case '\r':
+                key_press( console, ch, VK_RETURN, 0 );
                 break;
             case '\b':
                 key_press( console, ch, 'H', LEFT_CTRL_PRESSED );

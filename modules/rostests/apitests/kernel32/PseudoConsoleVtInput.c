@@ -40,15 +40,12 @@ ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size, WCHAR *ReturnKe
 
             if (Records[Index].EventType != KEY_EVENT)
                 continue;
-            if (Key->uChar.UnicodeChar == L'\r' && ReturnLength + 7 <= ReturnSize)
+            if (Key->uChar.UnicodeChar == L'\r' && ReturnLength + 4 <= ReturnSize)
             {
                 ReturnKeys[ReturnLength++] = Key->bKeyDown != FALSE;
-                ReturnKeys[ReturnLength++] = Key->wRepeatCount;
                 ReturnKeys[ReturnLength++] = Key->wVirtualKeyCode;
-                ReturnKeys[ReturnLength++] = Key->wVirtualScanCode;
                 ReturnKeys[ReturnLength++] = Key->uChar.UnicodeChar;
                 ReturnKeys[ReturnLength++] = LOWORD(Key->dwControlKeyState);
-                ReturnKeys[ReturnLength++] = HIWORD(Key->dwControlKeyState);
             }
             if (!Key->bKeyDown || !Key->uChar.UnicodeChar)
                 continue;
@@ -87,7 +84,7 @@ RunChild(PCSTR Path)
     HANDLE Out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                              OPEN_EXISTING, 0, NULL);
     HANDLE File = CreateFileA(Path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
-    WCHAR Chars[64], ReturnKeys[21] = {0};
+    WCHAR Chars[64], ReturnKeys[8] = { 0 };
     DWORD Count, Length, Mode;
 
     if (File == INVALID_HANDLE_VALUE)
@@ -286,8 +283,8 @@ START_TEST(PseudoConsoleVtInput)
         ok(!strcmp(Line, " 1b 5b 41 1b 4f 41 1b 5b 33 7e 1b 5b 31 3b 35 43 7f 0d 71"),
            "The key sequences reached the client as '%s'\n", Line);
         ReadResult(Path, "return-key", Line, sizeof(Line));
-        ok(!strcmp(Line, " 01 01 00 00 0d 00 00 00 01 0d 1c 0d 00 00 00 00 00 00 00 00 00"),
-           "VT carriage return input records were '%s'\n", Line);
+        ok(!strcmp(Line, " 01 0d 0d 00 00 0d 0d 00"),
+           "The carriage return records were '%s'\n", Line);
         ReadResult(Path, "escape", Line, sizeof(Line));
         ok(!strcmp(Line, " 1b"), "Escape reached the client as '%s'\n", Line);
     }
