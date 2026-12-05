@@ -287,6 +287,100 @@ START_TEST(noredirection_style)
     UnregisterClassW(ClassName, Class.hInstance);
 }
 
+START_TEST(noredirection_caption)
+{
+    static const WCHAR BottomName[] = L"NoRedirCaptionBackground";
+    static const WCHAR TopName[] = L"NoRedirCaptionForeground";
+    static const struct
+    {
+        DWORD ExStyle;
+        DWORD Style;
+        BOOL HasCaption;
+        BOOL TransparentClient;
+    } Cases[] =
+    {
+        { 0, WS_OVERLAPPEDWINDOW, TRUE, FALSE },
+        { WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW, TRUE, TRUE },
+        { WS_EX_NOREDIRECTIONBITMAP, WS_POPUP, FALSE, TRUE },
+    };
+    WNDCLASSW Class = {0};
+    HINSTANCE Instance = GetModuleHandleW(NULL);
+    HBRUSH Green = CreateSolidBrush(RGB(0, 255, 0));
+    ATOM BottomAtom, TopAtom;
+    HWND Bottom = NULL;
+    UINT i;
+
+    UsePhysicalPixels();
+    Class.hInstance = Instance;
+    Class.lpfnWndProc = NoRedirectionDefProc;
+    Class.hbrBackground = Green;
+    Class.lpszClassName = BottomName;
+    BottomAtom = RegisterClassW(&Class);
+    Class.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
+    Class.lpszClassName = TopName;
+    TopAtom = RegisterClassW(&Class);
+    ok(Green && BottomAtom && TopAtom, "creating test classes failed, error %lu\n", GetLastError());
+    if (!Green || !BottomAtom || !TopAtom)
+        goto Cleanup;
+
+    Bottom = CreateWindowExW(WS_EX_TOPMOST, BottomName, L"", WS_POPUP | WS_VISIBLE,
+                             100, 100, 520, 300, NULL, NULL, Instance, NULL);
+    ok(Bottom != NULL, "creating the background failed, error %lu\n", GetLastError());
+    if (!Bottom)
+        goto Cleanup;
+    UpdateWindow(Bottom);
+    Pump(500);
+
+    for (i = 0; i < ARRAYSIZE(Cases); i++)
+    {
+        HWND Top;
+        RECT WindowRect;
+        POINT Client = {0};
+        COLORREF FramePixel, ClientPixel;
+        BOOL HasGeometry;
+
+        Top = CreateWindowExW(WS_EX_TOPMOST | Cases[i].ExStyle, TopName, L"Caption visibility probe",
+                              WS_VISIBLE | Cases[i].Style, 140, 140, 420, 210,
+                              NULL, NULL, Instance, NULL);
+        ok(Top != NULL, "case %u: creating the window failed, error %lu\n", i, GetLastError());
+        if (!Top)
+            continue;
+        SetForegroundWindow(Top);
+        UpdateWindow(Top);
+        Pump(550);
+
+        HasGeometry = GetWindowRect(Top, &WindowRect) && ClientToScreen(Top, &Client);
+        ok(HasGeometry, "case %u: querying window geometry failed, error %lu\n", i, GetLastError());
+        if (HasGeometry)
+        {
+            ok((Client.y > WindowRect.top) == Cases[i].HasCaption,
+               "case %u: client begins %ld pixels below the top of the window\n",
+               i, Client.y - WindowRect.top);
+            FramePixel = ScreenPixel(Top, WindowRect.left + 210 - Client.x,
+                                     WindowRect.top + 16 - Client.y);
+            ClientPixel = ScreenPixel(Top, 193, 57);
+            ok(FramePixel != CLR_INVALID &&
+               ColorNear(FramePixel, 0, 255, 0, 8) == !Cases[i].HasCaption,
+               "case %u: caption pixel is %#lx\n", i, FramePixel);
+            ok(ClientPixel != CLR_INVALID &&
+               ColorNear(ClientPixel, 0, 255, 0, 8) == Cases[i].TransparentClient,
+               "case %u: client pixel is %#lx\n", i, ClientPixel);
+        }
+        DestroyWindow(Top);
+        Pump(200);
+    }
+
+Cleanup:
+    if (Bottom)
+        DestroyWindow(Bottom);
+    if (TopAtom)
+        UnregisterClassW(TopName, Instance);
+    if (BottomAtom)
+        UnregisterClassW(BottomName, Instance);
+    if (Green)
+        DeleteObject(Green);
+}
+
 START_TEST(noredirection_transparency)
 {
     static const WCHAR BottomClassName[] = L"NoRedirBottom";
