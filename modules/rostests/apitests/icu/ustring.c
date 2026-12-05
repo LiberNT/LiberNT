@@ -690,6 +690,9 @@ static void TestAliasWarnings(HMODULE Icu)
         {"windows-1258", "windows-1258", -122, -122}, {"cp1258", "windows-1258", 0, 0},
         {"Windows_01252", "windows-1252", -122, -122}, {"windows-1252,ignored=1", NULL, -122, 0},
         {"latin1", "ISO_8859-1:1987", 0, 0},
+        {"Shift_JIS", "Shift_JIS", -122, -122}, {"SJIS", "Shift_JIS", 0, 0},
+        {"windows-31j", "Shift_JIS", 0, 0}, {"cp932", "Shift_JIS", -122, -122},
+        {"windows-932", "Shift_JIS", 0, 0}, {"ms_kanji", "Shift_JIS", 0, 0},
     };
     PFN_UCNV_STANDARD_NAME StandardName =
         Icu ? (PFN_UCNV_STANDARD_NAME)GetProcAddress(Icu, "ucnv_getStandardName") : NULL;
