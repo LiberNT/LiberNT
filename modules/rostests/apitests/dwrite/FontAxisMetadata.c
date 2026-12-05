@@ -970,6 +970,170 @@ done:
             IDWriteFontFile_Release(files[i]);
 }
 
+static void test_explicit_font_set_builder(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const DWRITE_FONT_PROPERTY props[] =
+    {
+        {DWRITE_FONT_PROPERTY_ID_FULL_NAME, L"Zulu name", L"en-us"},
+        {DWRITE_FONT_PROPERTY_ID_FULL_NAME, L"Nom francais", L"fr-fr"},
+        {DWRITE_FONT_PROPERTY_ID_FULL_NAME, L"Alpha name", L"en-us"},
+        {DWRITE_FONT_PROPERTY_ID_WEIGHT, L"730", L""},
+        {DWRITE_FONT_PROPERTY_ID_STRETCH, L"3", L""},
+        {DWRITE_FONT_PROPERTY_ID_STYLE, L"2", L""},
+    };
+    static const WCHAR *const names[] = {L"Zulu name", L"Alpha name", L"Nom francais"};
+    static const WCHAR *const locales[] = {L"en-us", L"en-us", L"fr-fr"};
+    static const DWRITE_FONT_AXIS_VALUE values[] =
+    {
+        {DWRITE_MAKE_OPENTYPE_TAG('D', 'C', 'B', 'A'), 65}, {DWRITE_FONT_AXIS_TAG_WEIGHT, 710},
+    };
+    static const DWRITE_FONT_AXIS_RANGE bounds[] =
+    {
+        {DWRITE_MAKE_OPENTYPE_TAG('D', 'C', 'B', 'A'), 20, 75},
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 500, 800},
+        {DWRITE_FONT_AXIS_TAG_WIDTH, 75, 75},
+        {DWRITE_FONT_AXIS_TAG_ITALIC, 1, 1},
+        {DWRITE_FONT_AXIS_TAG_SLANT, -12, -12},
+    };
+    static const DWRITE_FONT_AXIS_RANGE reference_bounds[] =
+    {
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 730, 730},
+        {DWRITE_FONT_AXIS_TAG_WIDTH, 75, 75},
+        {DWRITE_FONT_AXIS_TAG_ITALIC, 1, 1},
+        {DWRITE_FONT_AXIS_TAG_SLANT, -12, -12},
+    };
+    static const DWRITE_FONT_AXIS_RANGE selected[] =
+    {
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 710, 710}, {DWRITE_FONT_AXIS_TAG_ITALIC, 1, 1},
+        {DWRITE_MAKE_OPENTYPE_TAG('D', 'C', 'B', 'A'), 65, 65},
+    };
+    static const UINT32 index[] = {0};
+    IDWriteFontSetBuilder2 *builder = NULL, *aggregate = NULL;
+    IDWriteFontSet *source = NULL, *base = NULL;
+    IDWriteFontSet1 *set = NULL;
+    IDWriteFontFile *file = NULL;
+    IDWriteFontFaceReference *reference = NULL;
+    IDWriteFontFaceReference1 *retrieved;
+    IDWriteLocalizedStrings *strings;
+    WCHAR path[MAX_PATH], text[32] = {0};
+    UINT32 i;
+    BOOL exists;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"VAR.TTF"))
+        return;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating explicit font file returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "CreateFontSetBuilder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    hr = IDWriteFontSetBuilder2_AddFont(builder, file, 0, DWRITE_FONT_SIMULATIONS_NONE, values, ARRAYSIZE(values),
+            bounds, 2, props, ARRAYSIZE(props));
+    ok(hr == S_OK, "Adding explicit font returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFactory7_CreateFontFaceReference_(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, &reference);
+    ok(hr == S_OK, "Creating input reference returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontSetBuilder2_AddFontFaceReference_(builder, reference, props, ARRAYSIZE(props));
+    ok(hr == S_OK, "Adding reference with properties returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &source);
+    ok(hr == S_OK, "Creating source set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &aggregate);
+    ok(hr == S_OK, "Creating aggregate builder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontSetBuilder2_AddFontSet(aggregate, source);
+    ok(hr == S_OK, "Appending font set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    IDWriteFontSet_Release(source);
+    source = NULL;
+    IDWriteFontSetBuilder2_Release(builder);
+    builder = NULL;
+    hr = IDWriteFontSetBuilder2_CreateFontSet(aggregate, &base);
+    ok(hr == S_OK, "Creating aggregated font set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontSet_QueryInterface(base, &IID_IDWriteFontSet1, (void **)&set);
+    ok(hr == S_OK, "Querying aggregated font set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    ok(IDWriteFontSet1_GetFontCount(set) == 2, "Unexpected number of appended entries.\n");
+    check_font_set_ranges(set, 0, bounds, ARRAYSIZE(bounds), FALSE);
+    check_font_set_ranges(set, 1, reference_bounds, ARRAYSIZE(reference_bounds), FALSE);
+    check_font_set_axis_selection(set, selected, 1, FALSE, index, ARRAYSIZE(index));
+    check_font_set_axis_selection(set, selected + 1, 1, FALSE, NULL, 0);
+    check_font_set_axis_selection(set, selected + 2, 1, FALSE, index, ARRAYSIZE(index));
+
+    hr = IDWriteFontSet1_GetFontFaceReference(set, 0, &retrieved);
+    ok(hr == S_OK, "Retrieving explicit reference returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        DWRITE_FONT_AXIS_VALUE actual[ARRAYSIZE(values)];
+
+        ok(IDWriteFontFaceReference1_GetFontAxisValueCount(retrieved) == ARRAYSIZE(values),
+           "Unexpected number of explicit coordinates.\n");
+        hr = IDWriteFontFaceReference1_GetFontAxisValues(retrieved, actual, ARRAYSIZE(actual));
+        ok(hr == S_OK, "Reading explicit coordinates returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            for (i = 0; i < ARRAYSIZE(values); ++i)
+                ok(actual[i].axisTag == values[i].axisTag && actual[i].value == values[i].value,
+                   "Unexpected explicit coordinate %u.\n", i);
+        }
+        IDWriteFontFaceReference1_Release(retrieved);
+    }
+
+    hr = IDWriteFontSet1_GetPropertyValues(set, 1, DWRITE_FONT_PROPERTY_ID_FULL_NAME, &exists, &strings);
+    ok(hr == S_OK && exists, "Reading explicit full name returned %#lx, exists %d.\n", hr, exists);
+    if (SUCCEEDED(hr) && exists)
+    {
+        ok(IDWriteLocalizedStrings_GetCount(strings) == ARRAYSIZE(names), "Unexpected localized name count.\n");
+        for (i = 0; i < ARRAYSIZE(names); ++i)
+        {
+            hr = IDWriteLocalizedStrings_GetString(strings, i, text, ARRAYSIZE(text));
+            ok(hr == S_OK && !lstrcmpW(text, names[i]), "Name %u returned %#lx and %ls.\n", i, hr, text);
+            hr = IDWriteLocalizedStrings_GetLocaleName(strings, i, text, ARRAYSIZE(text));
+            ok(hr == S_OK && !lstrcmpW(text, locales[i]), "Locale %u returned %#lx and %ls.\n", i, hr, text);
+        }
+        IDWriteLocalizedStrings_Release(strings);
+    }
+
+    hr = IDWriteFontSet1_GetPropertyValues(set, 1, DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME,
+            &exists, &strings);
+    ok(hr == S_OK && !exists && !strings, "Reading unspecified family returned %#lx, exists %d.\n", hr, exists);
+    if (strings)
+        IDWriteLocalizedStrings_Release(strings);
+
+done:
+    if (set)
+        IDWriteFontSet1_Release(set);
+    if (base)
+        IDWriteFontSet_Release(base);
+    if (source)
+        IDWriteFontSet_Release(source);
+    if (aggregate)
+        IDWriteFontSetBuilder2_Release(aggregate);
+    if (builder)
+        IDWriteFontSetBuilder2_Release(builder);
+    if (reference)
+        IDWriteFontFaceReference_Release(reference);
+    if (file)
+        IDWriteFontFile_Release(file);
+}
+
 static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
@@ -1148,6 +1312,7 @@ START_TEST(FontAxisMetadata)
     {
         test_font_set_selected_axes(factory, directory);
         test_font_set_lookup(factory, directory);
+        test_explicit_font_set_builder(factory, directory);
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_STAT_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
