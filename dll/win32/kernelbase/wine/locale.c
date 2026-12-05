@@ -6946,6 +6946,8 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLangID(void)
  */
 INT WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLocaleName( LPWSTR name, INT count )
 {
+    DWORD pos;
+
 #ifdef __REACTOS__
     if (count < 0 || (count && !name))
     {
@@ -6958,7 +6960,9 @@ INT WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLocaleName( LPWSTR name, INT count 
         SetLastError( ERROR_INSUFFICIENT_BUFFER );
         return 0;
     }
-    return get_locale_info( system_locale, system_lcid, LOCALE_SNAME, name, count );
+    pos = get_locale_name_pos( system_locale, system_lcid );
+    if (name && count == locale_strings[pos]) lstrcpynW( name, locale_strings + pos + 1, count );
+    return locale_return_string( pos, LOCALE_SNAME, name, count );
 }
 
 #ifndef __REACTOS__
