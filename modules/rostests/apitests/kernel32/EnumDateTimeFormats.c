@@ -271,11 +271,11 @@ static void CheckMonthDayA(BOOL Result, LPCSTR Expected, const char *Api)
        Api, enum_state.firstA, Expected);
 }
 
-static void CheckInvalidDateFlags(BOOL Result, const char *Api)
+static void CheckInvalidEnumerationFlags(BOOL Result, const char *Api)
 {
     DWORD Error = GetLastError();
 
-    ok(!Result, "%s accepted invalid date flags\n", Api);
+    ok(!Result, "%s accepted invalid format flags\n", Api);
     ok_eq_hex(Error, ERROR_INVALID_FLAGS);
     ok(enum_state.count == 0, "%s called back %u times for invalid flags\n",
        Api, enum_state.count);
@@ -318,23 +318,23 @@ START_TEST(DateMonthDayEnumeration)
 
     reset_state(1, 0);
     SetLastError(0xdeadbeef);
-    CheckInvalidDateFlags(EnumDateFormatsW(date_proc_w, ENUM_LCID_EN_US, InvalidFlags),
+    CheckInvalidEnumerationFlags(EnumDateFormatsW(date_proc_w, ENUM_LCID_EN_US, InvalidFlags),
                           "EnumDateFormatsW");
     reset_state(1, 0);
     SetLastError(0xdeadbeef);
-    CheckInvalidDateFlags(EnumDateFormatsA(date_proc_a, ENUM_LCID_EN_US, InvalidFlags),
+    CheckInvalidEnumerationFlags(EnumDateFormatsA(date_proc_a, ENUM_LCID_EN_US, InvalidFlags),
                           "EnumDateFormatsA");
     reset_state(1, 0);
     SetLastError(0xdeadbeef);
-    CheckInvalidDateFlags(EnumDateFormatsExW(date_proc_ex_w, ENUM_LCID_EN_US, InvalidFlags),
+    CheckInvalidEnumerationFlags(EnumDateFormatsExW(date_proc_ex_w, ENUM_LCID_EN_US, InvalidFlags),
                           "EnumDateFormatsExW");
     reset_state(1, 0);
     SetLastError(0xdeadbeef);
-    CheckInvalidDateFlags(EnumDateFormatsExA(date_proc_ex_a, ENUM_LCID_EN_US, InvalidFlags),
+    CheckInvalidEnumerationFlags(EnumDateFormatsExA(date_proc_ex_a, ENUM_LCID_EN_US, InvalidFlags),
                           "EnumDateFormatsExA");
     reset_state(1, 0);
     SetLastError(0xdeadbeef);
-    CheckInvalidDateFlags(EnumDateFormatsExEx(date_proc_exex, Name, InvalidFlags, 0),
+    CheckInvalidEnumerationFlags(EnumDateFormatsExEx(date_proc_exex, Name, InvalidFlags, 0),
                           "EnumDateFormatsExEx");
 }
 
@@ -399,5 +399,54 @@ START_TEST(CalendarEnumerationArguments)
         ok_eq_hex(Error, ERROR_INVALID_PARAMETER);
         ok(Result.Count == 0, "EnumCalendarInfoExEx case %u called back %u times\n",
            Index, Result.Count);
+    }
+}
+
+START_TEST(TimeEnumerationInvalidFlags)
+{
+    static const WCHAR Name[] = L"en-US";
+    static const DWORD Unsupported[] = {
+        TIME_NOMINUTESORSECONDS, TIME_NOTIMEMARKER,
+        TIME_FORCE24HOURFORMAT, LOCALE_NOUSEROVERRIDE,
+    };
+    UINT Index;
+    BOOL Result;
+
+    reset_state(1, 0);
+    Result = EnumTimeFormatsW(date_proc_w, ENUM_LCID_EN_US, TIME_NOSECONDS | LOCALE_USE_CP_ACP);
+    ok(Result, "EnumTimeFormatsW failed with %lu\n", GetLastError());
+    ok(enum_state.count == 1, "EnumTimeFormatsW called back %u times\n", enum_state.count);
+    expect_first_w(ENUM_LCID_EN_US, LOCALE_SSHORTTIME, "EnumTimeFormatsW");
+
+    reset_state(1, 0x1234);
+    Result = EnumTimeFormatsEx(time_proc_ex, Name, TIME_NOSECONDS | LOCALE_USE_CP_ACP, 0x1234);
+    ok(Result, "EnumTimeFormatsEx failed with %lu\n", GetLastError());
+    ok(enum_state.count == 1, "EnumTimeFormatsEx called back %u times\n", enum_state.count);
+    ok(enum_state.lparam_ok, "EnumTimeFormatsEx did not pass the callback parameter\n");
+    expect_first_w(ENUM_LCID_EN_US, LOCALE_SSHORTTIME, "EnumTimeFormatsEx");
+
+    reset_state(1, 0);
+    Result = EnumTimeFormatsA(date_proc_a, ENUM_LCID_EN_US, LOCALE_USE_CP_ACP);
+    ok(Result, "EnumTimeFormatsA failed with %lu\n", GetLastError());
+    ok(enum_state.count == 1, "EnumTimeFormatsA called back %u times\n", enum_state.count);
+    reset_state(1, 0);
+    SetLastError(0xdeadbeef);
+    CheckInvalidEnumerationFlags(EnumTimeFormatsA(date_proc_a, ENUM_LCID_EN_US, TIME_NOSECONDS),
+                                 "EnumTimeFormatsA");
+
+    for (Index = 0; Index < ARRAYSIZE(Unsupported); ++Index)
+    {
+        reset_state(1, 0);
+        SetLastError(0xdeadbeef);
+        CheckInvalidEnumerationFlags(EnumTimeFormatsW(date_proc_w, ENUM_LCID_EN_US,
+                                                       Unsupported[Index]), "EnumTimeFormatsW");
+        reset_state(1, 0);
+        SetLastError(0xdeadbeef);
+        CheckInvalidEnumerationFlags(EnumTimeFormatsA(date_proc_a, ENUM_LCID_EN_US,
+                                                       Unsupported[Index]), "EnumTimeFormatsA");
+        reset_state(1, 0x1234);
+        SetLastError(0xdeadbeef);
+        CheckInvalidEnumerationFlags(EnumTimeFormatsEx(time_proc_ex, Name, Unsupported[Index],
+                                                        0x1234), "EnumTimeFormatsEx");
     }
 }
