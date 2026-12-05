@@ -314,9 +314,14 @@ static const NLS_LOCALE_HEADER *locale_table;
 static const WCHAR *locale_strings;
 static const NLS_LOCALE_DATA *system_locale;
 static const NLS_LOCALE_DATA *user_locale;
-#ifdef __REACTOS__
+struct synthetic_locale
+{
+    WCHAR name[LOCALE_NAME_MAX_LENGTH];
+    WCHAR parent[LOCALE_NAME_MAX_LENGTH];
+};
+
 static void *volatile custom_locale;
-#endif
+static struct synthetic_locale custom_synthetic_locale;
 
 static CPTABLEINFO codepages[128];
 static unsigned int nb_codepages;
@@ -731,11 +736,18 @@ static BOOL valid_locale_extension( const WCHAR *separator )
     return TRUE;
 }
 
-static BOOL valid_enumerated_locale_name( const WCHAR *name )
+struct locale_name_parts
 {
-    const WCHAR *cursor = name;
+    const WCHAR *script;
+    const WCHAR *region;
+    const WCHAR *sort;
+    const WCHAR *parent;
+};
+
+static BOOL parse_locale_name( const WCHAR *name, struct locale_name_parts *parts )
+{
+    const WCHAR *cursor = name, *separator;
     struct locale_subtag subtag;
-    WCHAR separator;
 
     if (wcsnlen( name, LOCALE_NAME_MAX_LENGTH ) == LOCALE_NAME_MAX_LENGTH ||
         !read_locale_subtag( &cursor, &subtag ) || !subtag.letters || subtag.length > 3)
@@ -743,33 +755,90 @@ static BOOL valid_enumerated_locale_name( const WCHAR *name )
     if (subtag.length == 1) return *cursor && valid_locale_extension( cursor );
     if (!*cursor) return TRUE;
 
-    separator = *cursor++;
+    separator = cursor++;
     if (!read_locale_subtag( &cursor, &subtag )) return FALSE;
-    if (subtag.length == 4 && subtag.letters && separator == '-')
+    if (subtag.length == 4 && subtag.letters && *separator == '-')
     {
+        parts->script = separator + 1;
+        parts->parent = separator;
         if (!*cursor) return TRUE;
-        separator = *cursor++;
+        separator = cursor++;
         if (!read_locale_subtag( &cursor, &subtag )) return FALSE;
     }
     if ((subtag.length == 2 && subtag.letters) || (subtag.length == 3 && subtag.digits))
     {
+        if (subtag.letters) parts->region = separator + 1;
+        parts->parent = separator;
         if (!*cursor) return TRUE;
-        separator = *cursor++;
+        separator = cursor++;
         if (!read_locale_subtag( &cursor, &subtag )) return FALSE;
     }
-    if (separator == '_' && !*cursor) return TRUE;
+    parts->parent = separator;
+    if (*separator == '_' && !*cursor)
+    {
+        parts->sort = separator;
+        return TRUE;
+    }
     return subtag.length == 1 && subtag.letters && *cursor && valid_locale_extension( cursor );
+}
+
+static const NLS_LOCALE_DATA *get_synthetic_locale( const WCHAR *name, struct synthetic_locale *synthetic )
+{
+    struct locale_name_parts parts = {0};
+    const NLS_LOCALE_DATA *locale, *specific;
+    const WCHAR *p;
+    WCHAR *out = synthetic->name;
+    SIZE_T parent_length;
+    LCID lcid;
+
+    if (!name || !parse_locale_name( name, &parts )) return NULL;
+    for (p = name; *p; ++p)
+    {
+        WCHAR ch = *p;
+        BOOL uppercase = p == parts.script || (parts.region && p >= parts.region && p < parts.region + 2);
+
+        if (ch == '_' && p != parts.sort) ch = '-';
+        if (uppercase && ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+        else if (!uppercase && ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        *out++ = ch;
+    }
+    *out = 0;
+    parent_length = parts.parent ? parts.parent - name : 0;
+    memcpy( synthetic->parent, synthetic->name, parent_length * sizeof(WCHAR) );
+    synthetic->parent[parent_length] = 0;
+
+    if (!(locale = find_parent_locale( synthetic->name, &lcid )))
+        return get_locale_by_name( LOCALE_NAME_INVARIANT, &lcid );
+    if (!locale->inotneutral && (specific = get_locale_by_name( locale_strings + locale->ssortlocale + 1, &lcid )))
+        return specific;
+    return locale;
+}
+
+static const NLS_LOCALE_DATA *get_cached_custom_locale( void )
+{
+    return InterlockedCompareExchangePointer( &custom_locale, NULL, NULL );
+}
+
+static void remember_locale_context( const NLS_LOCALE_DATA *locale, const struct synthetic_locale *synthetic )
+{
+    if (get_cached_custom_locale()) return;
+    RtlEnterCriticalSection( &locale_section );
+    if (!get_cached_custom_locale())
+    {
+        if (synthetic) custom_synthetic_locale = *synthetic;
+        InterlockedExchangePointer( &custom_locale, (void *)locale );
+    }
+    RtlLeaveCriticalSection( &locale_section );
 }
 
 static const NLS_LOCALE_DATA *get_locale_for_enumeration( const WCHAR *name )
 {
+    struct synthetic_locale synthetic = {0};
     LCID lcid;
-    const NLS_LOCALE_DATA *specific, *locale = get_locale_by_name( name, &lcid );
+    const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
 
-    if (locale || !name || !valid_enumerated_locale_name( name )) return locale;
-    if (!(locale = find_parent_locale( name, &lcid ))) return get_locale_by_name( LOCALE_NAME_INVARIANT, &lcid );
-    if (!locale->inotneutral && (specific = get_locale_by_name( locale_strings + locale->ssortlocale + 1, &lcid )))
-        return specific;
+    if (!locale && (locale = get_synthetic_locale( name, &synthetic )))
+        remember_locale_context( locale, &synthetic );
     return locale;
 }
 
@@ -830,14 +899,6 @@ static const struct sortguid *get_language_sort( const WCHAR *name )
 }
 
 
-#ifdef __REACTOS__
-static const NLS_LOCALE_DATA *get_cached_custom_locale( void )
-{
-    return InterlockedCompareExchangePointer( &custom_locale, NULL, NULL );
-}
-#endif
-
-
 /******************************************************************************
  *	NlsValidateLocale   (kernelbase.@)
  *
@@ -883,7 +944,7 @@ const NLS_LOCALE_DATA * WINAPI NlsValidateLocale( LCID *lcid, ULONG flags )
 static void remember_custom_locale( LCID lcid, const NLS_LOCALE_DATA *locale )
 {
     if ((lcid & ~0x80000000) == LOCALE_CUSTOM_UNSPECIFIED)
-        InterlockedCompareExchangePointer( &custom_locale, (void *)locale, NULL );
+        remember_locale_context( locale, NULL );
 }
 #endif
 
@@ -6538,6 +6599,31 @@ INT WINAPI GetDurationFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME
 #endif
 
 
+static const struct synthetic_locale *get_cached_synthetic_locale( LCID lcid, const NLS_LOCALE_DATA *locale )
+{
+    if (lcid == LOCALE_CUSTOM_UNSPECIFIED && get_cached_custom_locale() == locale && custom_synthetic_locale.name[0])
+        return &custom_synthetic_locale;
+    return NULL;
+}
+
+static const WCHAR *get_synthetic_locale_string( const struct synthetic_locale *synthetic, LCTYPE type )
+{
+    if (!synthetic) return NULL;
+    if (LOWORD(type) == LOCALE_SNAME) return synthetic->name;
+    if (LOWORD(type) == LOCALE_SPARENT) return synthetic->parent;
+    return NULL;
+}
+
+static INT get_numeric_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE type,
+                                    WCHAR *buffer, INT len )
+{
+    const WCHAR *text = get_synthetic_locale_string( get_cached_synthetic_locale( lcid, locale ), type );
+
+    if (text) return locale_return_data( text, lstrlenW( text ) + 1, type, buffer, len );
+    return get_locale_info( locale, lcid, type, buffer, len );
+}
+
+
 /******************************************************************************
  *	GetLocaleInfoA   (kernelbase.@)
  */
@@ -6566,18 +6652,18 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoA( LCID lcid, LCTYPE lctype, char *buf
     }
     if (LOWORD(lctype) == LOCALE_FONTSIGNATURE || (lctype & LOCALE_RETURN_NUMBER))
     {
-        ret = get_locale_info( locale, lcid, lctype, (WCHAR *)buffer, len / sizeof(WCHAR) );
+        ret = get_numeric_locale_info( locale, lcid, lctype, (WCHAR *)buffer, len / sizeof(WCHAR) );
         return ret * sizeof(WCHAR);
     }
 
-    if (!(lenW = get_locale_info( locale, lcid, lctype, NULL, 0 ))) return 0;
+    if (!(lenW = get_numeric_locale_info( locale, lcid, lctype, NULL, 0 ))) return 0;
 
     if (!(bufferW = RtlAllocateHeap( GetProcessHeap(), 0, lenW * sizeof(WCHAR) )))
     {
         SetLastError( ERROR_NOT_ENOUGH_MEMORY );
         return 0;
     }
-    ret = get_locale_info( locale, lcid, lctype, bufferW, lenW );
+    ret = get_numeric_locale_info( locale, lcid, lctype, bufferW, lenW );
     if (ret) ret = WideCharToMultiByte( get_locale_codepage( locale, lctype ), 0,
                                         bufferW, ret, buffer, len, NULL, NULL );
     RtlFreeHeap( GetProcessHeap(), 0, bufferW );
@@ -6605,7 +6691,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoW( LCID lcid, LCTYPE lctype, WCHAR *bu
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    return get_locale_info( locale, lcid, lctype, buffer, len );
+    return get_numeric_locale_info( locale, lcid, lctype, buffer, len );
 }
 
 
@@ -6614,6 +6700,8 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoW( LCID lcid, LCTYPE lctype, WCHAR *bu
  */
 INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WCHAR *buffer, INT len )
 {
+    struct synthetic_locale synthetic = {0};
+    const WCHAR *text;
     LCID lcid;
     const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
 
@@ -6629,8 +6717,15 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WC
 #endif
     if (!locale)
     {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return 0;
+        if (!(locale = get_synthetic_locale( name, &synthetic )))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return 0;
+        }
+        remember_locale_context( locale, &synthetic );
+        text = get_synthetic_locale_string( &synthetic, info );
+        if (text) return locale_return_data( text, lstrlenW( text ) + 1, info, buffer, len );
+        lcid = LOCALE_CUSTOM_UNSPECIFIED;
     }
     return get_locale_info( locale, lcid, info, buffer, len );
 }
@@ -7320,6 +7415,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocale( LCID lcid, DWORD flags )
  */
 BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocaleName( const WCHAR *locale )
 {
+    struct synthetic_locale synthetic = {0};
+    const NLS_LOCALE_DATA *data;
     const NLS_LOCALE_LCNAME_INDEX *entry;
 
     if (locale == LOCALE_NAME_USER_DEFAULT) return FALSE;
@@ -7327,7 +7424,10 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocaleName( const WCHAR *locale )
 #ifdef __REACTOS__
     if (entry) remember_custom_locale( entry->id, get_locale_data( entry->idx ) );
 #endif
-    return !!entry;
+    if (entry) return TRUE;
+    if (!(data = get_synthetic_locale( locale, &synthetic ))) return FALSE;
+    remember_locale_context( data, &synthetic );
+    return TRUE;
 }
 
 /******************************************************************************
@@ -7408,6 +7508,9 @@ DWORD WINAPI DECLSPEC_HOTPATCH IsValidNLSVersion( NLS_FUNCTION func, const WCHAR
 INT WINAPI DECLSPEC_HOTPATCH LCIDToLocaleName( LCID lcid, WCHAR *name, INT count, DWORD flags )
 {
     const NLS_LOCALE_DATA *locale;
+    const struct synthetic_locale *synthetic;
+    const WCHAR *value;
+    INT length;
     DWORD pos;
 
     if (flags & ~LOCALE_ALLOW_NEUTRAL_NAMES)
@@ -7421,10 +7524,19 @@ INT WINAPI DECLSPEC_HOTPATCH LCIDToLocaleName( LCID lcid, WCHAR *name, INT count
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    pos = get_locale_name_pos( locale, lcid );
-    if (name && count > 0 && count <= locale_strings[pos])
-        lstrcpynW( name, locale_strings + pos + 1, count );
-    return locale_return_string( pos, LOCALE_SNAME, name, count );
+    if ((synthetic = get_cached_synthetic_locale( lcid, locale )))
+    {
+        value = synthetic->name;
+        length = lstrlenW( value ) + 1;
+    }
+    else
+    {
+        pos = get_locale_name_pos( locale, lcid );
+        value = locale_strings + pos + 1;
+        length = locale_strings[pos] + 1;
+    }
+    if (name && count > 0 && count < length) lstrcpynW( name, value, count );
+    return locale_return_data( value, length, LOCALE_SNAME, name, count );
 }
 
 /***********************************************************************
@@ -7587,6 +7699,7 @@ INT WINAPI DECLSPEC_HOTPATCH LCMapStringW( LCID lcid, DWORD flags, const WCHAR *
  */
 LCID WINAPI DECLSPEC_HOTPATCH LocaleNameToLCID( const WCHAR *name, DWORD flags )
 {
+    struct synthetic_locale synthetic = {0};
     LCID lcid;
 #ifdef __REACTOS__
     const NLS_LOCALE_DATA *locale;
@@ -7603,8 +7716,13 @@ LCID WINAPI DECLSPEC_HOTPATCH LocaleNameToLCID( const WCHAR *name, DWORD flags )
 
     if (!locale)
     {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return 0;
+        if (!(locale = get_synthetic_locale( name, &synthetic )))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return 0;
+        }
+        remember_locale_context( locale, &synthetic );
+        return LOCALE_CUSTOM_UNSPECIFIED;
     }
     if (!(flags & LOCALE_ALLOW_NEUTRAL_NAMES) && !locale->inotneutral)
         lcid = locale->idefaultlanguage;
