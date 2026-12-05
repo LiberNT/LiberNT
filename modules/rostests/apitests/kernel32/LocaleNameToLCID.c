@@ -421,3 +421,62 @@ START_TEST(CustomLocaleFormattingContext)
 
     CheckCustomLocaleName(L"de-BE");
 }
+
+static void CheckThreadLocaleName(LCID Lcid, LPCWSTR Expected)
+{
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH];
+    INT Length;
+
+    Length = GetLocaleInfoW(Lcid, LOCALE_SNAME, Name, ARRAYSIZE(Name));
+    ok(Length > 0 && !lstrcmpW(Name, Expected),
+       "GetLocaleInfoW for %#lx returned %ls, expected %ls\n",
+       Lcid, Length > 0 ? Name : L"", Expected);
+
+    Length = LCIDToLocaleName(Lcid, Name, ARRAYSIZE(Name), 0);
+    ok(Length > 0 && !lstrcmpW(Name, Expected),
+       "LCIDToLocaleName for %#lx returned %ls, expected %ls\n",
+       Lcid, Length > 0 ? Name : L"", Expected);
+}
+
+START_TEST(CustomLocaleThreadContext)
+{
+    static const WCHAR Name[] = L"de-BE";
+    WCHAR UserName[LOCALE_NAME_MAX_LENGTH] = {0};
+    LCID Original = GetThreadLocale();
+    LCID User = GetUserDefaultLCID();
+    LCID Current;
+    DWORD Error;
+    BOOL Result;
+    INT Length;
+
+    Length = GetUserDefaultLocaleName(UserName, ARRAYSIZE(UserName));
+    ok(Length > 1, "GetUserDefaultLocaleName failed with %lu\n", GetLastError());
+    ok_eq_hex(ConvertDefaultLocale(LOCALE_CUSTOM_UNSPECIFIED), User);
+
+    SetLastError(0xdeadbeef);
+    Result = SetThreadLocale(LOCALE_CUSTOM_UNSPECIFIED);
+    Error = GetLastError();
+    ok(Result, "SetThreadLocale before name selection failed with %lu\n", Error);
+    ok_eq_hex(Error, 0xdeadbeef);
+    Current = GetThreadLocale();
+    ok_eq_hex(Current, User);
+    CheckThreadLocaleName(Current, UserName);
+    ok(SetThreadLocale(Original), "Could not restore the initial thread locale\n");
+
+    ok_eq_hex(LocaleNameToLCID(Name, 0), LOCALE_CUSTOM_UNSPECIFIED);
+    ok_eq_hex(ConvertDefaultLocale(LOCALE_CUSTOM_UNSPECIFIED), LOCALE_CUSTOM_DEFAULT);
+
+    SetLastError(0xdeadbeef);
+    Result = SetThreadLocale(LOCALE_CUSTOM_UNSPECIFIED);
+    Error = GetLastError();
+    ok(Result, "SetThreadLocale after name selection failed with %lu\n", Error);
+    ok_eq_hex(Error, 0xdeadbeef);
+    Current = GetThreadLocale();
+    ok_eq_hex(Current, LOCALE_CUSTOM_DEFAULT);
+    CheckThreadLocaleName(LOCALE_CUSTOM_DEFAULT, UserName);
+    CheckThreadLocaleName(LOCALE_CUSTOM_UNSPECIFIED, Name);
+    CheckThreadLocaleName(Current, UserName);
+
+    ok(SetThreadLocale(Original), "Could not restore the selected thread locale\n");
+    ok_eq_hex(GetThreadLocale(), Original);
+}

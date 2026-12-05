@@ -2083,6 +2083,9 @@ LCID WINAPI ConvertDefaultLocale( LCID lcid )
     case LOCALE_SYSTEM_DEFAULT:
         lcid = GetSystemDefaultLCID();
         break;
+    case LOCALE_CUSTOM_UNSPECIFIED:
+        NlsValidateLocale(&lcid, 0);
+        break;
     case LOCALE_USER_DEFAULT:
     case LOCALE_NEUTRAL:
         lcid = GetUserDefaultLCID();
