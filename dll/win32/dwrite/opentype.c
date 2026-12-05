@@ -47,6 +47,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 #define MS_META_TAG DWRITE_MAKE_OPENTYPE_TAG('m','e','t','a')
 #define MS_KERN_TAG DWRITE_MAKE_OPENTYPE_TAG('k','e','r','n')
 #define MS_FVAR_TAG DWRITE_MAKE_OPENTYPE_TAG('f','v','a','r')
+#define MS_STAT_TAG DWRITE_MAKE_OPENTYPE_TAG('S','T','A','T')
 
 /* 'sbix' formats */
 #define MS_PNG__TAG DWRITE_MAKE_OPENTYPE_TAG('p','n','g',' ')
@@ -1303,6 +1304,26 @@ struct var_axis_record
     uint16_t flags;
     uint16_t nameid;
 };
+
+#pragma pack(push,2)
+struct stat_header
+{
+    uint16_t major_version;
+    uint16_t minor_version;
+    uint16_t axis_size;
+    uint16_t axis_count;
+    uint32_t axes_offset;
+    uint16_t value_count;
+    uint32_t values_offset;
+};
+
+struct stat_axis_record
+{
+    uint32_t tag;
+    uint16_t name_id;
+    uint16_t ordering;
+};
+#pragma pack(pop)
 
 static const void *table_read_ensure(const struct dwrite_fonttable *table, unsigned int offset, unsigned int size)
 {
@@ -2619,6 +2640,67 @@ static HRESULT opentype_get_font_strings_from_id(const struct dwrite_fonttable *
         sort_localizedstrings(*strings);
 
     return *strings ? S_OK : E_FAIL;
+}
+
+static HRESULT opentype_get_axis_names_from_id(const struct file_stream_desc *desc, unsigned int name_id,
+        IDWriteLocalizedStrings **names)
+{
+    struct dwrite_fonttable name;
+    HRESULT hr;
+
+    hr = opentype_get_font_table(desc, MS_NAME_TAG, &name);
+    if (SUCCEEDED(hr))
+        hr = opentype_get_font_strings_from_id(&name, name_id, names);
+    if (name.context)
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, name.context);
+    return hr == E_FAIL ? create_localizedstrings(names) : hr;
+}
+
+static const struct stat_header *opentype_get_stat_header(const struct dwrite_fonttable *stat)
+{
+    const struct stat_header *header;
+    unsigned int count, stride;
+
+    if (!(header = table_read_ensure(stat, 0, sizeof(*header))) || GET_BE_WORD(header->major_version) != 1)
+        return NULL;
+
+    count = GET_BE_WORD(header->axis_count);
+    stride = GET_BE_WORD(header->axis_size);
+    if (!count || stride < sizeof(struct stat_axis_record) ||
+            !table_read_ensure(stat, GET_BE_DWORD(header->axes_offset), count * stride))
+        return NULL;
+
+    return header;
+}
+
+HRESULT opentype_get_font_axis_names(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag,
+        IDWriteLocalizedStrings **names)
+{
+    const struct stat_axis_record *record;
+    const struct stat_header *header;
+    struct dwrite_fonttable stat;
+    unsigned int i, offset, stride;
+    HRESULT hr;
+
+    opentype_get_font_table(desc, MS_STAT_TAG, &stat);
+    if ((header = opentype_get_stat_header(&stat)))
+    {
+        offset = GET_BE_DWORD(header->axes_offset);
+        stride = GET_BE_WORD(header->axis_size);
+        for (i = 0; i < GET_BE_WORD(header->axis_count); ++i)
+        {
+            record = table_read_ensure(&stat, offset + i * stride, sizeof(*record));
+            if (record->tag == tag)
+            {
+                hr = opentype_get_axis_names_from_id(desc, GET_BE_WORD(record->name_id), names);
+                IDWriteFontFileStream_ReleaseFileFragment(desc->stream, stat.context);
+                return hr;
+            }
+        }
+    }
+    if (stat.context)
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, stat.context);
+    return create_localizedstrings(names);
 }
 
 static WCHAR *meta_get_lng_name(WCHAR *str, WCHAR **ctx)
