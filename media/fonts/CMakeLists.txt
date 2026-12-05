@@ -16,6 +16,7 @@ list(APPEND FONT_FILES
     comic.ttf
     comicbd.ttf
     cour.ttf
+    coure.fon
     courbd.ttf
     courbi.ttf
     couri.ttf
