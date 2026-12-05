@@ -552,6 +552,52 @@ static void TestReadSubstitution(HMODULE Icu, HMODULE Forward)
     if (Converter && pucnv_close) pucnv_close(Converter);
 }
 
+static void TestDefaultSubstitution(HMODULE Icu)
+{
+    static const struct
+    {
+        const char *Name, *Bytes;
+        int8_t Length;
+    } Cases[] =
+    {
+        {"US-ASCII", "\x1a", 1},
+        {"ISO-8859-1", "\x1a", 1},
+        {"windows-1252", "\x1a", 1},
+        {"IBM437", "\x7f", 1},
+        {"Shift_JIS", "\xfc\xfc", 2},
+        {"GBK", "\x3f", 1},
+    };
+    static const WCHAR Input[] = {0xd83d, 0xde42};
+    PFN_UCNV_GET_SUBST Get = Icu ? (PFN_UCNV_GET_SUBST)GetProcAddress(Icu, "ucnv_getSubstChars") : NULL;
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        int32_t Status = 0;
+        UConverter *Converter = pucnv_open ? pucnv_open(Cases[Index].Name, &Status) : NULL;
+        char Bytes[8] = {0};
+        int8_t Length = sizeof(Bytes);
+        char *Target = Bytes;
+        const WCHAR *Source = Input;
+
+        ok(Converter && Status <= 0, "Opening %s returned %p, status %d\n", Cases[Index].Name, Converter, Status);
+        Status = 0;
+        if (Get && Converter) Get(Converter, Bytes, &Length, &Status);
+        ok(Get && Converter && Status == 0 && Length == Cases[Index].Length &&
+           !memcmp(Bytes, Cases[Index].Bytes, Cases[Index].Length),
+           "%s reported substitution length %d, status %d\n", Cases[Index].Name, Length, Status);
+
+        memset(Bytes, 0, sizeof(Bytes));
+        Status = 0;
+        if (pucnv_fromUnicode && Converter)
+            pucnv_fromUnicode(Converter, &Target, Bytes + sizeof(Bytes), &Source, Input + ARRAYSIZE(Input),
+                             NULL, 1, &Status);
+        ok(Status == 0 && Source == Input + ARRAYSIZE(Input) && Target == Bytes + Cases[Index].Length &&
+           !memcmp(Bytes, Cases[Index].Bytes, Cases[Index].Length),
+           "%s wrote %Id default substitution bytes, status %d\n", Cases[Index].Name, Target - Bytes, Status);
+        if (Converter && pucnv_close) pucnv_close(Converter);
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -574,6 +620,8 @@ START_TEST(converter_metadata)
     TestConverterOptions();
     TestConverterTraits(Icu, Forward);
     TestReadSubstitution(Icu, Forward);
+    pucnv_fromUnicode = Icu ? (void *)GetProcAddress(Icu, "ucnv_fromUnicode") : NULL;
+    TestDefaultSubstitution(Icu);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }
