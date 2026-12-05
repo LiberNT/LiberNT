@@ -2959,6 +2959,26 @@ static void get_charset_statsW(struct enum_font_dataW *efd,
     }
 }
 
+#ifdef __REACTOS__
+static BOOL font_has_cyrillic(HDC hdc, const char *font_name)
+{
+    FONTSIGNATURE fs = { { 0 } };
+    HFONT hfont, old;
+    LOGFONTA lf;
+
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = 16;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    strcpy(lf.lfFaceName, font_name);
+    hfont = CreateFontIndirectA(&lf);
+    old = SelectObject(hdc, hfont);
+    GetTextCharsetInfo(hdc, &fs, 0);
+    SelectObject(hdc, old);
+    DeleteObject(hfont);
+    return (fs.fsCsb[0] & FS_CYRILLIC) != 0;
+}
+#endif
+
 static void test_EnumFontFamilies(const char *font_name, INT font_charset)
 {
     struct enum_font_data efd;
@@ -3083,6 +3103,12 @@ static void test_EnumFontFamilies(const char *font_name, INT font_charset)
                "ANSI_CHARSET should enumerate ANSI_CHARSET for %s\n", font_name);
             ok(!symbol_charset,
                "ANSI_CHARSET should NOT enumerate SYMBOL_CHARSET for %s\n", font_name);
+#ifdef __REACTOS__
+            /* Only a font whose code page range has Cyrillic is enumerated under RUSSIAN_CHARSET */
+            if (!font_has_cyrillic(hdc, font_name))
+                skip("%s has no Cyrillic code page\n", font_name);
+            else
+#endif
             ok(russian_charset > 0,
                "ANSI_CHARSET should enumerate RUSSIAN_CHARSET for %s\n", font_name);
             break;
