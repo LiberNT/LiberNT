@@ -8701,7 +8701,11 @@ GpStatus WINGDIPAPI GdipMeasureDriverString(GpGraphics *graphics, GDIPCONST UINT
             y = positions[i].Y;
         }
 
+#ifdef __REACTOS__
+        GetCharABCWidthsI(hdc, glyph_indices[i], 1, NULL, &abc);
+#else
         GetCharABCWidthsW(hdc, glyph_indices[i], glyph_indices[i], &abc);
+#endif
         char_width = abc.abcA + abc.abcB + abc.abcC;
 
         if (min_y > y - ascent) min_y = y - ascent;
