@@ -39,6 +39,14 @@ typedef struct _WFP_BIND_CLASSIFICATION
     LIST_ENTRY Link;
     ULONG Handles;
     BOOLEAN Active;
+    BOOLEAN Writable;
+    BOOLEAN Applied;
+    BOOLEAN ApplyValid;
+    UINT64 FilterId;
+    UINT64 WritableHandle;
+    UINT32 Rights;
+    FWPS_BIND_REQUEST0 Original;
+    FWPS_BIND_REQUEST0 Modified;
 } WFP_BIND_CLASSIFICATION, *PWFP_BIND_CLASSIFICATION;
 
 static LIST_ENTRY WfpBindRequests = { &WfpBindRequests, &WfpBindRequests };
@@ -337,7 +345,10 @@ WfpDereferenceFilter(
 
 static
 PWFP_BIND_CLASSIFICATION
-WfpCreateBindRequest(VOID)
+WfpCreateBindRequest(
+    _In_ const FWPS_BIND_REQUEST0 *Original,
+    _In_ UINT64 FilterId,
+    _In_ UINT32 Rights)
 {
     PWFP_BIND_CLASSIFICATION Request;
     KIRQL OldIrql;
@@ -347,6 +358,9 @@ WfpCreateBindRequest(VOID)
         return NULL;
 
     Request->Active = TRUE;
+    Request->Original = *Original;
+    Request->FilterId = FilterId;
+    Request->Rights = Rights;
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     InsertTailList(&WfpBindRequests, &Request->Link);
     KeReleaseSpinLock(&WfpLock, OldIrql);
@@ -405,6 +419,95 @@ FwpsAcquireClassifyHandle0(
     return Status;
 }
 
+static
+PWFP_CLASSIFY_HANDLE
+WfpFindClassifyHandleLocked(_In_ UINT64 Id)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = WfpClassifyHandles.Flink; Entry != &WfpClassifyHandles; Entry = Entry->Flink)
+    {
+        PWFP_CLASSIFY_HANDLE Handle = CONTAINING_RECORD(Entry, WFP_CLASSIFY_HANDLE, Link);
+        if (Handle->Id == Id)
+            return Handle;
+    }
+
+    return NULL;
+}
+
+NTSTATUS
+NTAPI
+FwpsAcquireWritableLayerDataPointer0(
+    _In_ UINT64 classifyHandle,
+    _In_ UINT64 filterId,
+    _In_ UINT32 flags,
+    _Out_ PVOID *writableLayerData,
+    _Inout_opt_ FWPS_CLASSIFY_OUT0 *classifyOut)
+{
+    PWFP_CLASSIFY_HANDLE Handle;
+    PWFP_BIND_CLASSIFICATION Request;
+    KIRQL OldIrql;
+    NTSTATUS Status = STATUS_FWP_INVALID_PARAMETER;
+
+    if (writableLayerData == NULL || flags != 0)
+        return Status;
+    *writableLayerData = NULL;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Handle = WfpFindClassifyHandleLocked(classifyHandle);
+    if (Handle != NULL)
+    {
+        Request = Handle->Request;
+        if (Request->Active && Request->FilterId == filterId && !Request->Writable &&
+            (Request->Rights & FWPS_RIGHT_ACTION_WRITE) &&
+            (classifyOut == NULL || (classifyOut->rights & FWPS_RIGHT_ACTION_WRITE)))
+        {
+            Request->Modified = Request->Original;
+            Request->Writable = TRUE;
+            Request->WritableHandle = classifyHandle;
+            *writableLayerData = &Request->Modified;
+            if (classifyOut != NULL)
+            {
+                classifyOut->actionType = FWP_ACTION_BLOCK;
+                classifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+            }
+            Status = STATUS_SUCCESS;
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    return Status;
+}
+
+VOID
+NTAPI
+FwpsApplyModifiedLayerData0(
+    _In_ UINT64 classifyHandle,
+    _In_ PVOID modifiedLayerData,
+    _In_ UINT32 flags)
+{
+    PWFP_CLASSIFY_HANDLE Handle;
+    PWFP_BIND_CLASSIFICATION Request;
+    KIRQL OldIrql;
+
+    if (flags != 0)
+        return;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Handle = WfpFindClassifyHandleLocked(classifyHandle);
+    if (Handle != NULL)
+    {
+        Request = Handle->Request;
+        if (Request->Active && Request->Writable && !Request->Applied &&
+            Request->WritableHandle == classifyHandle && modifiedLayerData == &Request->Modified)
+        {
+            Request->Applied = TRUE;
+            Request->ApplyValid = Request->Modified.portReservationToken == Request->Original.portReservationToken;
+            Request->Original.localAddressAndPort = Request->Modified.localAddressAndPort;
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+}
+
 VOID
 NTAPI
 FwpsReleaseClassifyHandle0(
@@ -412,24 +515,18 @@ FwpsReleaseClassifyHandle0(
 {
     PWFP_BIND_CLASSIFICATION Request = NULL;
     PWFP_CLASSIFY_HANDLE Handle = NULL;
-    PLIST_ENTRY Entry;
     KIRQL OldIrql;
     BOOLEAN Free = FALSE;
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
-    for (Entry = WfpClassifyHandles.Flink; Entry != &WfpClassifyHandles; Entry = Entry->Flink)
+    Handle = WfpFindClassifyHandleLocked(classifyHandle);
+    if (Handle != NULL)
     {
-        PWFP_CLASSIFY_HANDLE Candidate = CONTAINING_RECORD(Entry, WFP_CLASSIFY_HANDLE, Link);
-        if (Candidate->Id == classifyHandle)
-        {
-            Handle = Candidate;
-            RemoveEntryList(&Handle->Link);
-            Request = Handle->Request;
-            ASSERT(Request->Handles != 0);
-            Request->Handles--;
-            Free = WfpUnlinkUnusedRequestLocked(Request);
-            break;
-        }
+        RemoveEntryList(&Handle->Link);
+        Request = Handle->Request;
+        ASSERT(Request->Handles != 0);
+        Request->Handles--;
+        Free = WfpUnlinkUnusedRequestLocked(Request);
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
     if (Handle != NULL)
@@ -3717,9 +3814,9 @@ WfpClassifyInjected(
         {
             PWFP_BIND_CLASSIFICATION Request = NULL;
             const VOID *ClassifyContext = NULL;
-            if (LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4)
+            if (LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4 && LayerData != NULL)
             {
-                Request = WfpCreateBindRequest();
+                Request = WfpCreateBindRequest(LayerData, Filter->Runtime.filterId, RightsBefore);
                 ClassifyContext = Request != NULL ? (const VOID *)Request : &WfpUnavailableBindContext;
             }
             ((FWPS_CALLOUT_CLASSIFY_FN3)Callout->ClassifyFn)(&Incoming,
@@ -3734,6 +3831,17 @@ WfpClassifyInjected(
                 BOOLEAN Free;
                 KeAcquireSpinLock(&WfpLock, &OldIrql);
                 Request->Active = FALSE;
+                if (Request->Writable && (!Request->Applied || !Request->ApplyValid))
+                {
+                    ClassifyOut->actionType = FWP_ACTION_BLOCK;
+                    ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+                }
+                else if (Request->Applied && ClassifyOut->actionType == FWP_ACTION_PERMIT)
+                {
+                    FWPS_BIND_REQUEST0 *BindRequest = LayerData;
+                    BindRequest->localAddressAndPort = Request->Original.localAddressAndPort;
+                    BindRequest->modifierFilterId = Request->FilterId;
+                }
                 Free = WfpUnlinkUnusedRequestLocked(Request);
                 KeReleaseSpinLock(&WfpLock, OldIrql);
                 if (Free)
