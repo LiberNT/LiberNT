@@ -1752,17 +1752,7 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
-      if (!bChildren && !bNonImmersive && Desktop->spwndMessage)
-      {
-         pwlMessage = IntBuildHwndList(Desktop->spwndMessage->spwndChild,
-                                       IACE_LIST,
-                                       pti);
-         if (!pwlMessage)
-         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Quit;
-         }
-      }
+      /* TODO: list immersive windows when bNonImmersive is FALSE */
    }
    else if (!Parent)
    {
@@ -1786,17 +1776,7 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
-      if (!bNonImmersive && Desktop->spwndMessage)
-      {
-         pwlMessage = IntBuildHwndList(Desktop->spwndMessage->spwndChild,
-                                       IACE_LIST,
-                                       pti);
-         if (!pwlMessage)
-         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Quit;
-         }
-      }
+      /* TODO: list immersive windows when bNonImmersive is FALSE */
    }
    else
    {

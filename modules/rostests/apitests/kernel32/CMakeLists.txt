@@ -241,6 +241,7 @@ list(APPEND SOURCE
     SystemFirmwareAcpi.c
     AcpiRegistryTables.c
     ProcessTokenSession.c
+    IsProcessCritical.c
     LimitedProcessQueries.c
     SystemFileCacheSize.c
     SecureBootFlag.c

@@ -9,6 +9,7 @@ list(APPEND SOURCE
     BcdPartitionPresent.c
     ForeignBootManager.c
     IsValidInstallDirectory.c
+    KeyboardLayoutRegistry.c
     PartitionListRegions.c
     PrepareUpgradeFileCopy.c
     SystemPartitionChoice.c

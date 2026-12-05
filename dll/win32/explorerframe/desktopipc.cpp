@@ -54,7 +54,11 @@ public:
     {
         TRACE("Proxy Desktop message 1035 received.\n");
         bHandled = TRUE;
-        SHOnCWMCommandLine((HANDLE) lParam);
+        HANDLE hData = (HANDLE)lParam;
+        if (wParam)
+            hData = SHMapHandle(hData, (DWORD)wParam, GetCurrentProcessId(), FILE_MAP_ALL_ACCESS, 0);
+        if (hData)
+            SHOnCWMCommandLine(hData);
         return 0;
     }
 
@@ -638,16 +642,31 @@ BOOL WINAPI SHCreateFromDesktop(_In_ PEXPLORER_CMDLINE_PARSE_RESULTS parseResult
         GetWindowThreadProcessId(desktop, &dwProcessId);
         AllowSetForegroundWindow(dwProcessId);
 
+        BOOL bSent = FALSE;
         HANDLE hShared = MakeSharedPacket(parameters, strPath, dwProcessId);
         if (hShared)
         {
             TRACE("Sending open message...\n");
 
-            PostMessageW(desktop, WM_EXPLORER_OPEN_NEW_WINDOW, 0, (LPARAM) hShared);
+            bSent = PostMessageW(desktop, WM_EXPLORER_OPEN_NEW_WINDOW, 0, (LPARAM) hShared);
+            if (!bSent)
+                SHFreeShared(hShared, dwProcessId);
+        }
+        else
+        {
+            /* The shell may run at a higher integrity level, which this process cannot open */
+            DWORD dwOwnProcessId = GetCurrentProcessId();
+            hShared = MakeSharedPacket(parameters, strPath, dwOwnProcessId);
+            if (hShared)
+            {
+                bSent = SendMessageTimeoutW(desktop, WM_EXPLORER_OPEN_NEW_WINDOW, dwOwnProcessId, (LPARAM)hShared,
+                                            SMTO_ABORTIFHUNG, 10000, NULL) != 0;
+                SHFreeShared(hShared, dwOwnProcessId);
+            }
         }
 
         SHDestroyIETHREADPARAM(parameters);
-        return TRUE;
+        return bSent;
     }
 
     TRACE("Desktop not found or separate flag requested.\n");
@@ -658,6 +677,8 @@ BOOL WINAPI SHCreateFromDesktop(_In_ PEXPLORER_CMDLINE_PARSE_RESULTS parseResult
     if (proxy)
     {
         g_hwndProxyDesktop = proxy->Create(0);
+        if (g_hwndProxyDesktop)
+            ChangeWindowMessageFilterEx(g_hwndProxyDesktop, WM_EXPLORER_OPEN_NEW_WINDOW, MSGFLT_ALLOW, NULL);
 
         LONG refCount;
         CComPtr<IUnknown> thread;

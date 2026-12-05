@@ -398,6 +398,12 @@ GpStatus WINGDIPAPI GdipAddPathArc(GpPath *path, REAL x, REAL y, REAL width,
 
     status = extend_current_figure(path, points, count, PathPointTypeBezier);
 
+#ifdef __REACTOS__
+    /* An arc sweeping a full revolution is a closed ellipse */
+    if (status == Ok && fabsf(sweepAngle) >= 360.0f)
+        GdipClosePathFigure(path);
+#endif
+
     free(points);
     return status;
 }

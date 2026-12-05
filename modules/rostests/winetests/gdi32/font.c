@@ -28,6 +28,9 @@
 #include "wingdi.h"
 #include "winuser.h"
 #include "winnls.h"
+#ifdef __REACTOS__
+#include "winreg.h"
+#endif
 
 #include "wine/test.h"
 
@@ -2956,6 +2959,26 @@ static void get_charset_statsW(struct enum_font_dataW *efd,
     }
 }
 
+#ifdef __REACTOS__
+static BOOL font_has_cyrillic(HDC hdc, const char *font_name)
+{
+    FONTSIGNATURE fs = { { 0 } };
+    HFONT hfont, old;
+    LOGFONTA lf;
+
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = 16;
+    lf.lfCharSet = DEFAULT_CHARSET;
+    strcpy(lf.lfFaceName, font_name);
+    hfont = CreateFontIndirectA(&lf);
+    old = SelectObject(hdc, hfont);
+    GetTextCharsetInfo(hdc, &fs, 0);
+    SelectObject(hdc, old);
+    DeleteObject(hfont);
+    return (fs.fsCsb[0] & FS_CYRILLIC) != 0;
+}
+#endif
+
 static void test_EnumFontFamilies(const char *font_name, INT font_charset)
 {
     struct enum_font_data efd;
@@ -3080,6 +3103,12 @@ static void test_EnumFontFamilies(const char *font_name, INT font_charset)
                "ANSI_CHARSET should enumerate ANSI_CHARSET for %s\n", font_name);
             ok(!symbol_charset,
                "ANSI_CHARSET should NOT enumerate SYMBOL_CHARSET for %s\n", font_name);
+#ifdef __REACTOS__
+            /* Only a font whose code page range has Cyrillic is enumerated under RUSSIAN_CHARSET */
+            if (!font_has_cyrillic(hdc, font_name))
+                skip("%s has no Cyrillic code page\n", font_name);
+            else
+#endif
             ok(russian_charset > 0,
                "ANSI_CHARSET should enumerate RUSSIAN_CHARSET for %s\n", font_name);
             break;
@@ -5637,6 +5666,26 @@ static WCHAR *prepend_at(WCHAR *family)
     return family;
 }
 
+#ifdef __REACTOS__
+/* A family name listed under FontSubstitutes stands for another font, so its name table carries another name */
+static BOOL is_font_substitute(const char *family)
+{
+    char value[LF_FACESIZE];
+    DWORD size = sizeof(value);
+    HKEY key;
+    LONG ret;
+
+    if (family[0] == '@')
+        family++;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes",
+                      0, KEY_READ, &key))
+        return FALSE;
+    ret = RegQueryValueExA(key, family, NULL, NULL, (BYTE *)value, &size);
+    RegCloseKey(key);
+    return ret == ERROR_SUCCESS;
+}
+#endif
+
 static void test_fullname2_helper(const char *Family)
 {
     char *FamilyName, *FaceName, *StyleName, *otmStr;
@@ -5651,6 +5700,14 @@ static void test_fullname2_helper(const char *Family)
     OUTLINETEXTMETRICA *otm;
     BOOL want_vertical, get_vertical;
     want_vertical = ( Family[0] == '@' );
+
+#ifdef __REACTOS__
+    if (is_font_substitute(Family))
+    {
+        skip("%s is a font substitute, not an installed font\n", Family);
+        return;
+    }
+#endif
 
     hdc = CreateCompatibleDC(0);
     ok(hdc != NULL, "CreateCompatibleDC failed\n");

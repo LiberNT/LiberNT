@@ -2073,6 +2073,29 @@ IsWow64Process(IN HANDLE hProcess,
     return TRUE;
 }
 
+BOOL
+WINAPI
+IsProcessCritical(IN HANDLE hProcess,
+                  OUT PBOOL Critical)
+{
+    ULONG BreakOnTermination;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationProcess(hProcess,
+                                       ProcessBreakOnTermination,
+                                       &BreakOnTermination,
+                                       sizeof(BreakOnTermination),
+                                       NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        BaseSetLastNTError(Status);
+        return FALSE;
+    }
+
+    *Critical = (BreakOnTermination != 0);
+    return TRUE;
+}
+
 /*
  * @implemented
  */

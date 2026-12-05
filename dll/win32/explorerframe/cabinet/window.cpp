@@ -2641,6 +2641,10 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
             return;
         }
     }
+    WCHAR directory[MAX_PATH];
+    PCWSTR workingDirectory = NULL;
+    if (tab && tab->Pidl && SHGetPathFromIDListW(tab->Pidl, directory) && PathIsDirectoryW(directory))
+        workingDirectory = directory;
     if (SUCCEEDED(SHParseDisplayName(text, NULL, &pidl, 0, NULL)))
     {
         SFGAOF attributes = 0;
@@ -2661,11 +2665,11 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
         {
             m_AddressBand->EndEdit();
             FocusView();
-            ShellExecuteW(m_hwnd, NULL, text, NULL, NULL, SW_SHOWNORMAL);
+            ShellExecuteW(m_hwnd, NULL, text, NULL, workingDirectory, SW_SHOWNORMAL);
         }
         ILFree(pidl);
     }
-    else if ((INT_PTR)ShellExecuteW(m_hwnd, NULL, text, NULL, NULL, SW_SHOWNORMAL) <= 32)
+    else if ((INT_PTR)ShellExecuteW(m_hwnd, NULL, text, NULL, workingDirectory, SW_SHOWNORMAL) <= 32)
         MessageBeep(MB_ICONWARNING);
     else
     {

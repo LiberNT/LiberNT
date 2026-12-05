@@ -16,6 +16,7 @@ list(APPEND FONT_FILES
     comic.ttf
     comicbd.ttf
     cour.ttf
+    coure.fon
     courbd.ttf
     courbi.ttf
     couri.ttf
@@ -50,7 +51,7 @@ list(APPEND FONT_FILES
     #ssee1255.fon # to be added (CORE-16165 and CORE-16166)
     #ssee1256.fon # to be added (CORE-16165 and CORE-16166)
     #ssee1257.fon # to be added (CORE-16165 and CORE-16166)
-    #sserife.fon # to be added (CORE-16165 and CORE-16166)
+    sserife.fon
     #sserifeg.fon # to be added (CORE-16165 and CORE-16166)
     #sserifer.fon # to be added (CORE-16165 and CORE-16166)
     #sserifet.fon # to be added (CORE-16165 and CORE-16166)
@@ -76,7 +77,8 @@ list(APPEND FONT_FILES
     verdanaz.ttf
     verdanai.ttf
     verdana.ttf
-    #vgaoem.fon # to be added (CORE-17327)
+    vgaoem.fon
+    vgasys.fon
     wingding.ttf)
 
 foreach(item ${FONT_FILES})

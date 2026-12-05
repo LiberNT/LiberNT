@@ -728,7 +728,7 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
 
                 _SEH2_TRY
                 {
-                    if (!IS_ATOM(Mdi.szClass))
+                    if (Mdi.szClass && !IS_ATOM(Mdi.szClass))
                         ClassBytes = (wcslen(Mdi.szClass) + 1) * sizeof(WCHAR);
                     if (Mdi.szTitle)
                         TitleBytes = (wcslen(Mdi.szTitle) + 1) * sizeof(WCHAR);
@@ -841,7 +841,19 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize)
             UserModeMsg->message != WM_CREATE &&
             UserModeMsg->message != WM_NCCREATE)
         {
-            Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CapturedSize);
+            SIZE_T CopySize = CapturedSize;
+
+            if (UserModeMsg->message == WM_GETTEXT ||
+                UserModeMsg->message == WM_ASKCBFORMATNAME)
+            {
+                SIZE_T Length = wcsnlen((PCWSTR)KernelModeMsg->lParam,
+                                        CapturedSize / sizeof(WCHAR));
+
+                CopySize = min((Length + 1) * sizeof(WCHAR), (SIZE_T)CapturedSize);
+            }
+            ASSERT(CopySize <= CapturedSize);
+
+            Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CopySize);
             if (! NT_SUCCESS(Status))
             {
                 ERR("Failed to copy message from kernel: invalid usermode lParam buffer\n");
@@ -3871,6 +3883,9 @@ NtUserMessageCall( HWND hWnd,
             PTHREADINFO pti;
             PCLIENTINFO ClientInfo;
             PHOOK NextObj, Hook;
+            PMSGMEMORY MsgMemoryEntry;
+            LPARAM HookLParam = lParam;
+            INT cbSaved;
 
             pti = GetW32ThreadInfo();
 
@@ -3899,13 +3914,23 @@ NtUserMessageCall( HWND hWnd,
 
             NextObj->phkNext = IntGetNextHook(NextObj);
 
+            cbSaved = pti->cbCwpHookLParam;
+            MsgMemoryEntry = FindMsgMemory(Msg);
+            if (!Ansi && MsgMemoryEntry && MsgMemoryEntry->Size == MMS_SIZE_LPARAMSZ &&
+                UserModeMsg.lParam && (ULONG_PTR)UserModeMsg.lParam < MmUserProbeAddress)
+            {
+                /* The next hook sees the caller's string, as the first one did */
+                HookLParam = UserModeMsg.lParam;
+                pti->cbCwpHookLParam = -1;
+            }
+
             if (NextObj->HookId == WH_CALLWNDPROC)
             {
                 CWPSTRUCT CWP;
                 CWP.hwnd    = hWnd;
                 CWP.message = Msg;
                 CWP.wParam  = wParam;
-                CWP.lParam  = lParam;
+                CWP.lParam  = HookLParam;
                 TRACE("WH_CALLWNDPROC: Hook %p NextHook %p\n", Hook, NextObj);
 
                 lResult = co_IntCallHookProc( NextObj->HookId,
@@ -3924,7 +3949,7 @@ NtUserMessageCall( HWND hWnd,
                 CWPR.hwnd    = hWnd;
                 CWPR.message = Msg;
                 CWPR.wParam  = wParam;
-                CWPR.lParam  = lParam;
+                CWPR.lParam  = HookLParam;
                 CWPR.lResult = ClientInfo->dwHookData;
 
                 lResult = co_IntCallHookProc( NextObj->HookId,
@@ -3937,6 +3962,7 @@ NtUserMessageCall( HWND hWnd,
                                               NextObj->Ansi,
                                               &NextObj->ModuleName);
             }
+            pti->cbCwpHookLParam = cbSaved;
         }
         break;
     }

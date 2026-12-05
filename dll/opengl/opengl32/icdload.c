@@ -52,6 +52,52 @@ RosOpenGLIsDriverInitializing(VOID)
            IntIsPixelFormatInitializing();
 }
 
+/* A WARP adapter renders with the registered software ICD whatever display driver owns its windows */
+static const WCHAR SoftwareWindowProp[] = L"LiberNT.OpenGL.SoftwareIcd";
+
+BOOL WINAPI
+RosOpenGLUseSoftwareIcd(HWND hwnd)
+{
+    if (hwnd == NULL)
+    {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    return SetPropW(hwnd, SoftwareWindowProp, (HANDLE)1);
+}
+
+BOOL
+IntIsSoftwareIcdDc(HDC hdc)
+{
+    HWND hwnd = WindowFromDC(hdc);
+
+    return hwnd != NULL && GetPropW(hwnd, SoftwareWindowProp) != NULL;
+}
+
+/* The software ICD picks its rasterizer when it first describes a DC's formats; ask it for the CPU one */
+static CRITICAL_SECTION SoftwareIcdEnvCs = {NULL, -1, 0, 0, 0, 0};
+static WCHAR SoftwareIcdEnvSaved[16];
+static BOOL SoftwareIcdEnvWasSet;
+
+/* FIXME: the software ICD keeps one rasterizer per process; one it already created for a display DC is reused */
+VOID
+IntBeginSoftwareIcdDc(VOID)
+{
+    DWORD Size;
+
+    EnterCriticalSection(&SoftwareIcdEnvCs);
+    Size = GetEnvironmentVariableW(L"LIBGL_ALWAYS_SOFTWARE", SoftwareIcdEnvSaved, ARRAYSIZE(SoftwareIcdEnvSaved));
+    SoftwareIcdEnvWasSet = Size > 0 && Size < ARRAYSIZE(SoftwareIcdEnvSaved);
+    SetEnvironmentVariableW(L"LIBGL_ALWAYS_SOFTWARE", L"1");
+}
+
+VOID
+IntEndSoftwareIcdDc(VOID)
+{
+    SetEnvironmentVariableW(L"LIBGL_ALWAYS_SOFTWARE", SoftwareIcdEnvWasSet ? SoftwareIcdEnvSaved : NULL);
+    LeaveCriticalSection(&SoftwareIcdEnvCs);
+}
+
 /* WineD3D must identify the ICD bound to its probe DC, which can differ from
  * the adapter owning the monitor. Query only captured state; probing here
  * would recurse into ICD initialization. */
@@ -1153,6 +1199,7 @@ struct ICD_Data* IntGetIcdData(
     WCHAR WddmDllName[MAX_PATH];
     DWORD WddmFlags = 0;
     BOOL WddmIcd = FALSE;
+    BOOL SoftwareIcd;
     LUID WddmLuid = {0, 0};
     BOOL (WINAPI *DrvValidateVersion)(DWORD);
     void (WINAPI *DrvSetCallbackProcs)(int nProcs, PROC* pProcs);
@@ -1231,7 +1278,9 @@ custom_end:
     {
         memset(&DrvInfo, 0, sizeof(DrvInfo));
         memset(WddmDllName, 0, sizeof(WddmDllName));
-        WddmIcd = IntGetWddmIcdInfo(hdc, &DrvInfo, WddmDllName, &WddmFlags,
+        SoftwareIcd = IntIsSoftwareIcdDc(hdc);
+        WddmIcd = !SoftwareIcd &&
+                  IntGetWddmIcdInfo(hdc, &DrvInfo, WddmDllName, &WddmFlags,
                                     &WddmLuid);
         if (WddmIcd)
         {
@@ -1244,7 +1293,7 @@ custom_end:
         {
             /* XPDM ICD discovery through the display driver's escape. */
             dwInput = OPENGL_GETINFO;
-            ret = ExtEscape(hdc, QUERYESCSUPPORT, sizeof(DWORD), (LPCSTR)&dwInput, 0, NULL);
+            ret = SoftwareIcd ? 0 : ExtEscape(hdc, QUERYESCSUPPORT, sizeof(DWORD), (LPCSTR)&dwInput, 0, NULL);
 
             if (ret > 0)
             {

@@ -23,3 +23,49 @@ if(Python3_Interpreter_FOUND)
         set_tests_properties(bootloader.wim_media_list PROPERTIES TIMEOUT 60)
     endif()
 endif()
+
+if(NOT CMAKE_HOST_WIN32)
+    set(BOOTLOADER_TEST_ROOT ${REACTOS_HOST_SOURCE_ROOT})
+
+    add_executable(bootloader_ntfs_hostile t_ntfs_hostile.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfs.c)
+    target_compile_features(bootloader_ntfs_hostile PRIVATE c_std_11)
+    target_compile_definitions(bootloader_ntfs_hostile PRIVATE _DEFAULT_SOURCE)
+    target_compile_options(bootloader_ntfs_hostile PRIVATE -g -O1 -fshort-wchar -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_ntfs_hostile PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_ntfs_hostile PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ntfsenv ${BOOTLOADER_TEST_ROOT}/bootloader/lib)
+    add_test(NAME bootloader.ntfs_hostile COMMAND bootloader_ntfs_hostile)
+    set_tests_properties(bootloader.ntfs_hostile PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
+    set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
+    add_executable(bootloader_hive_value_data
+        t_hive_value_data.c
+        ${BOOTLOADER_CMLIB}/cmcheck.c
+        ${BOOTLOADER_CMLIB}/cminit.c
+        ${BOOTLOADER_CMLIB}/cmheal.c
+        ${BOOTLOADER_CMLIB}/cmindex.c
+        ${BOOTLOADER_CMLIB}/cmkeydel.c
+        ${BOOTLOADER_CMLIB}/cmname.c
+        ${BOOTLOADER_CMLIB}/cmse.c
+        ${BOOTLOADER_CMLIB}/cmvalue.c
+        ${BOOTLOADER_CMLIB}/hivebin.c
+        ${BOOTLOADER_CMLIB}/hivecell.c
+        ${BOOTLOADER_CMLIB}/hiveinit.c
+        ${BOOTLOADER_CMLIB}/hivelog.c
+        ${BOOTLOADER_CMLIB}/hivesum.c
+        ${BOOTLOADER_CMLIB}/hivewrt.c
+        ${BOOTLOADER_TEST_ROOT}/sdk/tools/mkhive/rtl.c)
+    target_compile_definitions(bootloader_hive_value_data PRIVATE
+        CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __REACTOS__ TARGET_amd64 NTDDI_VERSION=0x0A000010)
+    target_compile_options(bootloader_hive_value_data PRIVATE
+        -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -Wno-implicit-function-declaration -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_hive_value_data PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_hive_value_data PRIVATE
+        ${BOOTLOADER_CMLIB}
+        ${BOOTLOADER_TEST_ROOT}/sdk/include/host
+        ${BOOTLOADER_TEST_ROOT}/sdk/tools/mkhive
+        ${BOOTLOADER_TEST_ROOT}/sdk/lib/rtl
+        ${BOOTLOADER_TEST_ROOT}/sdk/lib/inflib
+        ${BOOTLOADER_TEST_ROOT}/sdk/include/reactos)
+    add_test(NAME bootloader.hive_value_data COMMAND bootloader_hive_value_data)
+    set_tests_properties(bootloader.hive_value_data PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+endif()

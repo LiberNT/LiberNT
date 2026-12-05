@@ -2898,9 +2898,15 @@ static ULONG WINAPI customfontfallback_Release(IDWriteFontFallback1 *iface)
 
     if (!refcount)
     {
+#ifdef __REACTOS__
+        if (fallback->systemcollection)
+            IDWriteFontCollection_Release(fallback->systemcollection);
+        factory_internal_release(fallback->factory);
+#else
         IDWriteFactory7_Release(fallback->factory);
         if (fallback->systemcollection)
             IDWriteFontCollection_Release(fallback->systemcollection);
+#endif
         release_fallback_data(&fallback->data);
         free(fallback);
     }
@@ -3155,7 +3161,12 @@ static HRESULT fallbackbuilder_create_fallback(struct dwrite_fontfallback_builde
     fallback->IDWriteFontFallback1_iface.lpVtbl = &customfontfallbackvtbl;
     fallback->refcount = 1;
     fallback->factory = builder->factory;
+#ifdef __REACTOS__
+    /* The fallback keeps the factory alive through its system collection's reference */
+    factory_internal_addref(fallback->factory);
+#else
     IDWriteFactory7_AddRef(fallback->factory);
+#endif
     if (FAILED(hr = IDWriteFactory_GetSystemFontCollection((IDWriteFactory *)fallback->factory,
             &fallback->systemcollection, FALSE)))
     {

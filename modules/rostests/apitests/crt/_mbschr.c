@@ -45,7 +45,7 @@ START_TEST(_mbschr)
     static const unsigned char trail_start[] = {0xa0, 0x82, 0xa0, 0};
     _locale_t japanese;
     _locale_t c_locale;
-    unsigned char *result;
+    unsigned char *result = (unsigned char *)(ULONG_PTR)1;
 
     *_errno() = 0;
     StartSeh()

@@ -4691,6 +4691,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFormatSupport(DXGI_FORMAT format, U
     if (static_cast<UINT>(format) > DXGI_FORMAT_A4B4G4R4_UNORM) return E_FAIL;
     if (format == DXGI_FORMAT_UNKNOWN)
     {
+        if (feature_level < D3D_FEATURE_LEVEL_10_0) return E_FAIL;
         *support = D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
         return S_OK;
     }

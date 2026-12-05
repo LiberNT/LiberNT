@@ -1183,7 +1183,7 @@ NtUserGetKeyboardLayoutName(
     BOOL bRet = FALSE;
     PKL pKl;
     PTHREADINFO pti;
-    UNICODE_STRING ustrNameSafe;
+    UNICODE_STRING ustrNameSafe, ustrKF;
     NTSTATUS Status;
 
     UserEnterShared();
@@ -1216,8 +1216,11 @@ NtUserGetKeyboardLayoutName(
             }
 
             /* FIXME: Do not use awchKF */
-            ustrNameSafe.Length = 0;
-            Status = RtlAppendUnicodeToString(&ustrNameSafe, pKl->spkf->awchKF);
+            RtlInitUnicodeString(&ustrKF, pKl->spkf->awchKF);
+            ASSERT(ustrKF.Length < KL_NAMELENGTH * sizeof(WCHAR));
+            Status = RtlUpcaseUnicodeString(&ustrNameSafe, &ustrKF, FALSE);
+            if (NT_SUCCESS(Status))
+                ustrNameSafe.Buffer[ustrNameSafe.Length / sizeof(WCHAR)] = UNICODE_NULL;
         }
 
         if (NT_SUCCESS(Status))

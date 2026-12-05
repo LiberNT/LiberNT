@@ -221,6 +221,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,softpub.dll,1
 11,,sti.dll,1
 11,,stobject.dll,1
+11,,uianimation.dll,1
 11,,uiautomationcore.dll,1
 11,,urlmon.dll,3
 11,,vbscript.dll,1

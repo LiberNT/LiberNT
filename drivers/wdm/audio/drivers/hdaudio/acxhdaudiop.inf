@@ -1,0 +1,180 @@
+;
+; PROJECT:     LiberNT HD Audio function driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Install sections that codec INFs include for HD Audio functions
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+;
+
+[Version]
+Signature="$Windows NT$"
+Class=MEDIA
+ClassGuid={4d36e96c-e325-11ce-bfc1-08002be10318}
+Provider=%LiberNT%
+DriverVer=12/05/2026,10.0.26100.1
+pnplockdown=1
+
+[SourceDisksNames]
+3426=windows cd
+
+[SourceDisksFiles]
+hdaudio.sys=3426
+
+[DestinationDirs]
+DefaultDestDir=10
+Audio_Device.CopyList=10,system32\drivers
+
+[ControlFlags]
+ExcludeFromSelect=*
+
+[Manufacturer]
+%LiberNT%=LiberNT,NTx86,NTarm64,NTamd64
+
+[LiberNT.NTx86]
+%Audio_Device.DeviceDesc%=Audio_Device,,HDAUDIO\FUNC_01_PLACEHOLDER
+%Audio_Device.DeviceDesc%=Audio_Child_Device,,HDAUDIO\SUBFUNC_01_PLACEHOLDER
+
+[LiberNT.NTarm64]
+%Audio_Device.DeviceDesc%=Audio_Device,,HDAUDIO\FUNC_01_PLACEHOLDER
+%Audio_Device.DeviceDesc%=Audio_Child_Device,,HDAUDIO\SUBFUNC_01_PLACEHOLDER
+
+[LiberNT.NTamd64]
+%Audio_Device.DeviceDesc%=Audio_Device,,HDAUDIO\FUNC_01_PLACEHOLDER
+%Audio_Device.DeviceDesc%=Audio_Child_Device,,HDAUDIO\SUBFUNC_01_PLACEHOLDER
+
+; FIXME: the ACX class driver is not implemented; these sections install the HdAudio.sys function driver
+[Audio_Device.NT]
+Include=ks.inf,wdmaudio.inf
+Needs=KS.Registration,WDMAUDIO.Registration
+CopyFiles=Audio_Device.CopyList
+AddReg=Audio_Device.AddReg
+
+[Audio_Device.CopyList]
+HdAudio.sys,,,0x0100
+
+[Audio_Device.AddReg]
+HKR,,Driver,,HdAudio.sys
+HKR,Drivers,SubClasses,,"wave,mixer"
+HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
+HKR,Drivers\wave\wdmaud.drv,Description,,%Audio_Device.DeviceDesc%
+HKR,Drivers\mixer\wdmaud.drv,Description,,%Audio_Device.DeviceDesc%
+HKR,GlobalSettings,EnableWaveRT,1,01,00,00,00
+
+[Audio_Device.NT.Services]
+AddService=HdAudAddService,0x00000002,Audio_Service_Inst
+
+[Audio_Service_Inst]
+DisplayName=%Audio_Device.SvcDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\HdAudio.sys
+
+[Audio_Device.NT.Wdf]
+
+[Audio_Device.NT.HW]
+
+[Audio_Device.NT.Interfaces]
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOutWave%,Audio_Device.HDMIOutWave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOutWave%,Audio_Device.HDMIOutWave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOutWave%,Audio_Device.HDMIOutWave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOutTopo%,Audio_Device.HDMIOutTopo
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOutTopo%,Audio_Device.HDMIOutTopo
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut2Wave%,Audio_Device.HDMIOut2Wave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOut2Wave%,Audio_Device.HDMIOut2Wave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOut2Wave%,Audio_Device.HDMIOut2Wave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut2Topo%,Audio_Device.HDMIOut2Topo
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOut2Topo%,Audio_Device.HDMIOut2Topo
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut3Wave%,Audio_Device.HDMIOut3Wave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOut3Wave%,Audio_Device.HDMIOut3Wave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOut3Wave%,Audio_Device.HDMIOut3Wave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut3Topo%,Audio_Device.HDMIOut3Topo
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOut3Topo%,Audio_Device.HDMIOut3Topo
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut4Wave%,Audio_Device.HDMIOut4Wave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOut4Wave%,Audio_Device.HDMIOut4Wave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOut4Wave%,Audio_Device.HDMIOut4Wave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut4Topo%,Audio_Device.HDMIOut4Topo
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOut4Topo%,Audio_Device.HDMIOut4Topo
+
+[Audio_Device.HDMIOutWave]
+AddReg=Audio_Device.HDMIOutWave.AddReg
+[Audio_Device.HDMIOutWave.AddReg]
+HKR,,FriendlyName,,%HDMIOutWave.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOutTopo]
+AddReg=Audio_Device.HDMIOutTopo.AddReg
+[Audio_Device.HDMIOutTopo.AddReg]
+HKR,,FriendlyName,,%HDMIOutTopo.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut2Wave]
+AddReg=Audio_Device.HDMIOut2Wave.AddReg
+[Audio_Device.HDMIOut2Wave.AddReg]
+HKR,,FriendlyName,,%HDMIOut2Wave.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut2Topo]
+AddReg=Audio_Device.HDMIOut2Topo.AddReg
+[Audio_Device.HDMIOut2Topo.AddReg]
+HKR,,FriendlyName,,%HDMIOut2Topo.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut3Wave]
+AddReg=Audio_Device.HDMIOut3Wave.AddReg
+[Audio_Device.HDMIOut3Wave.AddReg]
+HKR,,FriendlyName,,%HDMIOut3Wave.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut3Topo]
+AddReg=Audio_Device.HDMIOut3Topo.AddReg
+[Audio_Device.HDMIOut3Topo.AddReg]
+HKR,,FriendlyName,,%HDMIOut3Topo.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut4Wave]
+AddReg=Audio_Device.HDMIOut4Wave.AddReg
+[Audio_Device.HDMIOut4Wave.AddReg]
+HKR,,FriendlyName,,%HDMIOut4Wave.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut4Topo]
+AddReg=Audio_Device.HDMIOut4Topo.AddReg
+[Audio_Device.HDMIOut4Topo.AddReg]
+HKR,,FriendlyName,,%HDMIOut4Topo.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Child_Device.NT]
+
+[Audio_Child_Device.NT.Services]
+AddService=,0x00000002
+
+[Audio_Child_Device.NT.Interfaces]
+
+[Audio_Child_Device.NT.HW]
+
+[Strings]
+LiberNT="LiberNT"
+Audio_Device.DeviceDesc="High Definition Audio Device"
+Audio_Device.SvcDesc="UAA Function Driver for High Definition Audio"
+HDMIOutWave.Name="HD Audio HDMI out"
+HDMIOutTopo.Name="HD Audio HDMI out mixer"
+HDMIOut2Wave.Name="HD Audio HDMI out 2"
+HDMIOut2Topo.Name="HD Audio HDMI out mixer 2"
+HDMIOut3Wave.Name="HD Audio HDMI out 3"
+HDMIOut3Topo.Name="HD Audio HDMI out mixer 3"
+HDMIOut4Wave.Name="HD Audio HDMI out 4"
+HDMIOut4Topo.Name="HD Audio HDMI out mixer 4"
+KSNAME_eHDMIOutWave="eHDMIOutWave"
+KSNAME_eHDMIOutTopo="eHDMIOutTopo"
+KSNAME_eHDMIOut2Wave="eHDMIOut2Wave"
+KSNAME_eHDMIOut2Topo="eHDMIOut2Topo"
+KSNAME_eHDMIOut3Wave="eHDMIOut3Wave"
+KSNAME_eHDMIOut3Topo="eHDMIOut3Topo"
+KSNAME_eHDMIOut4Wave="eHDMIOut4Wave"
+KSNAME_eHDMIOut4Topo="eHDMIOut4Topo"
+KSCATEGORY_AUDIO="{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_RENDER="{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_TOPOLOGY="{DDA54A40-1E4C-11D1-A050-405705C10000}"
+KSCATEGORY_REALTIME="{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
+Proxy.CLSID="{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
