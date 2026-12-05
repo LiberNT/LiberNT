@@ -190,6 +190,16 @@ struct dwrite_fonttable
     BOOL exists;
 };
 
+struct dwrite_font_instances
+{
+    struct dwrite_fonttable table;
+    unsigned int axes_offset;
+    unsigned int instances_offset;
+    unsigned int axis_count;
+    unsigned int instance_size;
+    unsigned int count;
+};
+
 struct fontfacecached
 {
     struct list entry;
@@ -559,6 +569,9 @@ extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsi
 extern BOOL opentype_has_kerning_pairs(struct dwrite_fontface *fontface);
 extern HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, struct dwrite_var_axis **axis,
         unsigned int *axis_count);
+extern void opentype_get_font_instances(const struct file_stream_desc *desc, struct dwrite_font_instances *instances);
+extern void opentype_get_font_instance_values(const struct dwrite_font_instances *instances, unsigned int index,
+        DWRITE_FONT_AXIS_VALUE *values);
 extern HRESULT opentype_get_font_axis_names(const struct file_stream_desc *desc, unsigned int name_id,
         IDWriteLocalizedStrings **names);
 extern unsigned int opentype_get_font_axis_value_count(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag);

@@ -7099,6 +7099,52 @@ BOOL opentype_has_font_variations(const struct file_stream_desc *stream_desc)
 }
 
 #endif
+void opentype_get_font_instances(const struct file_stream_desc *desc, struct dwrite_font_instances *instances)
+{
+    unsigned int axes_offset, axis_count, axis_size, count, instance_size, offset;
+    struct dwrite_fonttable *table = &instances->table;
+    const struct fvar_header *header;
+
+    memset(instances, 0, sizeof(*instances));
+    opentype_get_font_table(desc, MS_FVAR_TAG, table);
+    if (!(header = table_read_ensure(table, 0, sizeof(*header))) ||
+            GET_BE_WORD(header->major_version) != 1 || GET_BE_WORD(header->minor_version) != 0)
+        return;
+
+    axes_offset = GET_BE_WORD(header->axes_array_offset);
+    axis_count = GET_BE_WORD(header->axis_count);
+    axis_size = GET_BE_WORD(header->axis_size);
+    count = GET_BE_WORD(header->instance_count);
+    instance_size = GET_BE_WORD(header->instance_size);
+    if (!axis_count || axis_size != sizeof(struct var_axis_record) ||
+            (instance_size != 4 + 4 * axis_count && instance_size != 6 + 4 * axis_count))
+        return;
+
+    offset = axes_offset + axis_count * axis_size;
+    if (offset > table->size || count > (table->size - offset) / instance_size)
+        return;
+
+    instances->axes_offset = axes_offset;
+    instances->instances_offset = offset;
+    instances->axis_count = axis_count;
+    instances->instance_size = instance_size;
+    instances->count = count;
+}
+
+void opentype_get_font_instance_values(const struct dwrite_font_instances *instances, unsigned int index,
+        DWRITE_FONT_AXIS_VALUE *values)
+{
+    const struct dwrite_fonttable *table = &instances->table;
+    unsigned int offset = instances->instances_offset + index * instances->instance_size + 4;
+    unsigned int i;
+
+    for (i = 0; i < instances->axis_count; ++i)
+    {
+        values[i].axisTag = table_read_dword(table, instances->axes_offset + i * sizeof(struct var_axis_record));
+        values[i].value = table_read_be_fixed(table, offset + i * sizeof(uint32_t));
+    }
+}
+
 HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, struct dwrite_var_axis **axis,
         unsigned int *axis_count)
 {

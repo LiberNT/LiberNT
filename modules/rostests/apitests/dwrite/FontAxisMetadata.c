@@ -825,6 +825,97 @@ static void test_variable_font_faces(IDWriteFactory7 *factory, const WCHAR *dire
     IDWriteFontResource_Release(resource);
 }
 
+static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const struct
+    {
+        const WCHAR *filename;
+        UINT32 count, axes;
+    }
+    fixtures[] =
+    {
+        {L"VAR.TTF", 20, 14},
+        {L"SINGLE.TTF", 6, 4},
+    };
+    IDWriteFontFaceReference1 *reference;
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontSet1 *set;
+    IDWriteFontSet *base;
+    IDWriteFontFile *file;
+    WCHAR path[MAX_PATH];
+    unsigned int i, api, index;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAYSIZE(fixtures); ++i)
+    {
+        if (!make_font_path(path, ARRAYSIZE(path), directory, fixtures[i].filename))
+            continue;
+        hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+        ok(hr == S_OK, "CreateFontFileReference returned %#lx.\n", hr);
+        if (FAILED(hr))
+            continue;
+
+        for (api = 0; api < 2; ++api)
+        {
+            hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+            ok(hr == S_OK, "CreateFontSetBuilder returned %#lx.\n", hr);
+            if (FAILED(hr))
+                continue;
+            if (api)
+                hr = IDWriteFontSetBuilder2_AddFontFile(builder, path);
+            else
+                hr = IDWriteFontSetBuilder1_AddFontFile((IDWriteFontSetBuilder1 *)builder, file);
+            ok(hr == S_OK, "Adding %ls by API %u returned %#lx.\n", fixtures[i].filename, api, hr);
+            hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &base);
+            IDWriteFontSetBuilder2_Release(builder);
+            ok(hr == S_OK, "CreateFontSet returned %#lx.\n", hr);
+            if (FAILED(hr))
+                continue;
+            hr = IDWriteFontSet_QueryInterface(base, &IID_IDWriteFontSet1, (void **)&set);
+            IDWriteFontSet_Release(base);
+            ok(hr == S_OK, "QueryInterface returned %#lx.\n", hr);
+            if (FAILED(hr))
+                continue;
+
+            ok(IDWriteFontSet1_GetFontCount(set) == fixtures[i].count,
+               "%ls by API %u has %u entries.\n", fixtures[i].filename, api, IDWriteFontSet1_GetFontCount(set));
+            for (index = 0; index < min(IDWriteFontSet1_GetFontCount(set), fixtures[i].count); ++index)
+            {
+                DWRITE_FONT_AXIS_VALUE values[14] = {0};
+                float weight = -1.0f, slant = 0.0f;
+                unsigned int axis;
+
+                hr = IDWriteFontSet1_GetFontFaceReference(set, index, &reference);
+                ok(hr == S_OK, "Getting reference %u returned %#lx.\n", index, hr);
+                if (FAILED(hr))
+                    continue;
+                ok(!IDWriteFontFaceReference1_GetFontFaceIndex(reference) &&
+                        IDWriteFontFaceReference1_GetFontAxisValueCount(reference) == fixtures[i].axes,
+                   "Entry %u has face index %u and %u axes.\n", index,
+                   IDWriteFontFaceReference1_GetFontFaceIndex(reference),
+                   IDWriteFontFaceReference1_GetFontAxisValueCount(reference));
+                hr = IDWriteFontFaceReference1_GetFontAxisValues(reference, values, ARRAYSIZE(values));
+                IDWriteFontFaceReference1_Release(reference);
+                ok(hr == S_OK, "Getting axes for reference %u returned %#lx.\n", index, hr);
+                if (FAILED(hr))
+                    continue;
+                for (axis = 0; axis < fixtures[i].axes; ++axis)
+                {
+                    if (values[axis].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT)
+                        weight = values[axis].value;
+                    else if (values[axis].axisTag == DWRITE_FONT_AXIS_TAG_SLANT)
+                        slant = values[axis].value;
+                }
+                ok(weight == (i ? 200 + index * 100 : 100 + index % 10 * 100) &&
+                        slant == (!i && index >= 10 ? -10.0f : 0.0f),
+                   "Entry %u has weight %f and slant %f.\n", index, weight, slant);
+            }
+            IDWriteFontSet1_Release(set);
+        }
+        IDWriteFontFile_Release(file);
+    }
+}
+
 static void test_font_set_selected_axes(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const DWRITE_FONT_AXIS_VALUE weight = {DWRITE_FONT_AXIS_TAG_WEIGHT, 650};
@@ -1564,6 +1655,7 @@ START_TEST(FontAxisMetadata)
         test_explicit_font_set_builder(factory, directory);
         test_system_font_set_source(factory);
         test_variable_font_faces(factory, directory);
+        test_font_set_named_instances(factory, directory);
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_STAT_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
