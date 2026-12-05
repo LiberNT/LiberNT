@@ -184,6 +184,61 @@ START_TEST(LocaleNameAliasToLCID)
     }
 }
 
+START_TEST(LocaleIdToNameFlags)
+{
+    static const struct
+    {
+        LCID Id;
+        const WCHAR *Specific;
+        const WCHAR *Neutral;
+    } Cases[] =
+    {
+        { 0x0009, L"en-US", L"en" },
+        { 0x0409, L"en-US", L"en-US" },
+    };
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH];
+    INT Length;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        SetLastError(0xdeadbeef);
+        Length = LCIDToLocaleName(Cases[i].Id, Name, ARRAYSIZE(Name), 1);
+        ok_eq_int(Length, 0);
+        ok_err(ERROR_INVALID_PARAMETER);
+
+        SetLastError(0xdeadbeef);
+        Length = LCIDToLocaleName(Cases[i].Id, Name, ARRAYSIZE(Name),
+                                  LOCALE_ALLOW_NEUTRAL_NAMES | 1);
+        ok_eq_int(Length, 0);
+        ok_err(ERROR_INVALID_PARAMETER);
+
+        Name[0] = 0;
+        SetLastError(0xdeadbeef);
+        Length = LCIDToLocaleName(Cases[i].Id, Name, ARRAYSIZE(Name), 0);
+        ok_eq_int(Length, lstrlenW(Cases[i].Specific) + 1);
+        ok_err(0xdeadbeef);
+        ok_eq_wstr(Name, Cases[i].Specific);
+
+        Name[0] = 0;
+        SetLastError(0xdeadbeef);
+        Length = LCIDToLocaleName(Cases[i].Id, Name, ARRAYSIZE(Name), LOCALE_ALLOW_NEUTRAL_NAMES);
+        ok_eq_int(Length, lstrlenW(Cases[i].Neutral) + 1);
+        ok_err(0xdeadbeef);
+        ok_eq_wstr(Name, Cases[i].Neutral);
+    }
+
+    SetLastError(0xdeadbeef);
+    Length = LCIDToLocaleName(0x0409, NULL, 0, 0);
+    ok_eq_int(Length, 6);
+    ok_err(0xdeadbeef);
+
+    SetLastError(0xdeadbeef);
+    Length = LCIDToLocaleName(0x0409, Name, 1, 0);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_INSUFFICIENT_BUFFER);
+}
+
 static void CheckCustomLocaleName(const WCHAR *Expected)
 {
     WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
