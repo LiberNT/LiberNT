@@ -1069,38 +1069,10 @@ static UINT32 STDMETHODCALLTYPE d2d_device_context_GetMaximumBitmapSize(ID2D1Dev
 
 static D2D1_RENDER_TARGET_TYPE d2d_device_context_get_type(const struct d2d_device_context *context)
 {
-    DXGI_ADAPTER_DESC1 adapter_desc;
-    IDXGIAdapter1 *adapter1;
-    IDXGIAdapter *adapter;
-    HRESULT hr;
-
+    /* A target on a Direct3D device renders as hardware, even on a software adapter */
     if (context->desc.type != D2D1_RENDER_TARGET_TYPE_DEFAULT)
         return context->desc.type;
-
-    assert(context->device);
-    assert(context->device->dxgi_device);
-    if (FAILED(hr = IDXGIDevice_GetAdapter(context->device->dxgi_device, &adapter)))
-    {
-        WARN("Failed to get the adapter, hr %#lx.\n", hr);
-        return D2D1_RENDER_TARGET_TYPE_HARDWARE;
-    }
-    hr = IDXGIAdapter_QueryInterface(adapter, &IID_IDXGIAdapter1, (void **)&adapter1);
-    IDXGIAdapter_Release(adapter);
-    if (FAILED(hr))
-    {
-        WARN("Failed to get IDXGIAdapter1, hr %#lx.\n", hr);
-        return D2D1_RENDER_TARGET_TYPE_HARDWARE;
-    }
-    hr = IDXGIAdapter1_GetDesc1(adapter1, &adapter_desc);
-    IDXGIAdapter1_Release(adapter1);
-    if (FAILED(hr))
-    {
-        WARN("Failed to get the adapter description, hr %#lx.\n", hr);
-        return D2D1_RENDER_TARGET_TYPE_HARDWARE;
-    }
-
-    return adapter_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ? D2D1_RENDER_TARGET_TYPE_SOFTWARE
-            : D2D1_RENDER_TARGET_TYPE_HARDWARE;
+    return D2D1_RENDER_TARGET_TYPE_HARDWARE;
 }
 
 static BOOL STDMETHODCALLTYPE d2d_device_context_IsSupported(ID2D1DeviceContext6 *iface, const D2D1_RENDER_TARGET_PROPERTIES *desc)
