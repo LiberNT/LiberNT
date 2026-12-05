@@ -7665,17 +7665,9 @@ HRESULT create_font_resource(IDWriteFactory7 *factory, IDWriteFontFile *file, UI
     if (!(resource = calloc(1, sizeof(*resource))))
         return E_OUTOFMEMORY;
 
-    resource->IDWriteFontResource_iface.lpVtbl = &fontresourcevtbl;
-    resource->refcount = 1;
-    resource->face_index = face_index;
-    resource->file = file;
-    IDWriteFontFile_AddRef(resource->file);
-    resource->factory = factory;
-    IDWriteFactory7_AddRef(resource->factory);
-
     if (FAILED(hr = get_filestream_from_file(file, &stream_desc.stream)))
     {
-        dwritefontresource_Release(&resource->IDWriteFontResource_iface);
+        free(resource);
         return hr;
     }
     stream_desc.face_type = face_type;
@@ -7685,9 +7677,17 @@ HRESULT create_font_resource(IDWriteFactory7 *factory, IDWriteFontFile *file, UI
     IDWriteFontFileStream_Release(stream_desc.stream);
     if (FAILED(hr))
     {
-        dwritefontresource_Release(&resource->IDWriteFontResource_iface);
+        free(resource);
         return hr;
     }
+
+    resource->IDWriteFontResource_iface.lpVtbl = &fontresourcevtbl;
+    resource->refcount = 1;
+    resource->face_index = face_index;
+    resource->file = file;
+    IDWriteFontFile_AddRef(resource->file);
+    resource->factory = factory;
+    IDWriteFactory7_AddRef(resource->factory);
 
     *ret = &resource->IDWriteFontResource_iface;
 
