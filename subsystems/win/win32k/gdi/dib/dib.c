@@ -223,7 +223,8 @@ BOOLEAN Dummy_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf,
                          POINTL* BrushOrign,
                          XLATEOBJ *ColorTranslation,
                          ULONG Mode,
-                         ROP4 Rop)
+                         ROP4 Rop,
+                         const RECTL *ClipRect)
 {
   return FALSE;
 }

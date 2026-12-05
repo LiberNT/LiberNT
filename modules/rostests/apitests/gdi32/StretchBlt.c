@@ -1113,8 +1113,95 @@ static void test_StretchBlt_SourceOutsideSurface(void)
     DeleteDC(hdcSrc);
 }
 
+/* Source pixels sampled, or combined by the AND/OR modes, for each destination pixel of a row */
+static void test_StretchBlt_RowSampling(void)
+{
+    static const struct
+    {
+        int mode;
+        int xDest, cxDest, xSrc, cxSrc;
+        int expected[9];
+    } tests[] =
+    {
+        { COLORONCOLOR, 0, 4, 0, 3, { 0, 1, 2, 2 } },
+        { COLORONCOLOR, 0, 5, 0, 4, { 0, 1, 2, 3, 3 } },
+        { COLORONCOLOR, 0, 9, 0, 5, { 0, 0, 1, 1, 2, 3, 3, 4, 4 } },
+        { COLORONCOLOR, 0, 8, 0, 3, { 0, 0, 0, 1, 1, 2, 2, 2 } },
+        { COLORONCOLOR, 0, 1, 0, 3, { 1 } },
+        { COLORONCOLOR, 0, 2, 0, 3, { 0, 1 } },
+        { COLORONCOLOR, 0, 3, 0, 4, { 0, 1, 2 } },
+        { COLORONCOLOR, 0, 2, 0, 4, { 1, 3 } },
+        { COLORONCOLOR, 3, -4, 0, 3, { 2, 1, 1, 0 } },
+        { COLORONCOLOR, 4, -5, 0, 4, { 3, 2, 1, 1, 0 } },
+        { COLORONCOLOR, 2, -3, 0, 5, { 4, 2, 0 } },
+        { COLORONCOLOR, 0, 4, 2, -3, { 2, 1, 1, 0 } },
+        { BLACKONWHITE, 0, 2, 0, 5, { 0, 2 } },
+        { BLACKONWHITE, 0, 3, 0, 5, { 0, 0, 0 } },
+        { BLACKONWHITE, 0, 3, 0, 4, { 0, 1, 2 } },
+        { BLACKONWHITE, 2, -3, 0, 5, { 4, 2, 0 } },
+        { BLACKONWHITE, 2, -3, 0, 4, { 3, 0, 0 } },
+    };
+    BITMAPINFO bmi = { { sizeof(BITMAPINFOHEADER), 32, -1, 1, 32, BI_RGB } };
+    HDC hdcDst = CreateCompatibleDC(NULL), hdcSrc = CreateCompatibleDC(NULL);
+    HBITMAP hbmDst, hbmSrc, hbmOldDst, hbmOldSrc;
+    ULONG *dst, *src;
+    UINT i, j, wrong;
+    int first, count;
+
+    hbmDst = CreateDIBSection(hdcDst, &bmi, DIB_RGB_COLORS, (void **)&dst, NULL, 0);
+    hbmSrc = CreateDIBSection(hdcSrc, &bmi, DIB_RGB_COLORS, (void **)&src, NULL, 0);
+    ok(hbmDst != NULL && hbmSrc != NULL, "CreateDIBSection failed\n");
+    if (hbmDst == NULL || hbmSrc == NULL)
+    {
+        if (hbmDst) DeleteObject(hbmDst);
+        if (hbmSrc) DeleteObject(hbmSrc);
+        DeleteDC(hdcDst);
+        DeleteDC(hdcSrc);
+        return;
+    }
+    hbmOldDst = SelectObject(hdcDst, hbmDst);
+    hbmOldSrc = SelectObject(hdcSrc, hbmSrc);
+    for (j = 0; j < 32; j++)
+        src[j] = j;
+
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        for (j = 0; j < 32; j++)
+            dst[j] = 0xff;
+        SetStretchBltMode(hdcDst, tests[i].mode);
+        ok(StretchBlt(hdcDst, tests[i].xDest, 0, tests[i].cxDest, 1,
+                      hdcSrc, tests[i].xSrc, 0, tests[i].cxSrc, 1, SRCCOPY),
+           "%u: StretchBlt failed\n", i);
+
+        count = abs(tests[i].cxDest);
+        first = (tests[i].cxDest < 0) ? (tests[i].xDest + tests[i].cxDest + 1) : tests[i].xDest;
+        for (j = 0, wrong = 0; j < 32; j++)
+        {
+            if ((int)j >= first && (int)j < first + count)
+            {
+                if (dst[j] != (ULONG)tests[i].expected[j - first])
+                    wrong++;
+            }
+            else if (dst[j] != 0xff)
+            {
+                wrong++;
+            }
+        }
+        ok(wrong == 0, "%u: %u pixels differ, first %lu %lu %lu\n", i, wrong,
+           dst[first], dst[first + 1], dst[first + 2]);
+    }
+
+    SelectObject(hdcDst, hbmOldDst);
+    SelectObject(hdcSrc, hbmOldSrc);
+    DeleteObject(hbmDst);
+    DeleteObject(hbmSrc);
+    DeleteDC(hdcDst);
+    DeleteDC(hdcSrc);
+}
+
 START_TEST(StretchBlt)
 {
+    test_StretchBlt_RowSampling();
     test_StretchBlt_halftone();
     test_StretchBlt_CoordinateSpace();
     test_StretchBlt_SourceOutsideSurface();

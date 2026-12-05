@@ -1346,8 +1346,8 @@ IntStretchBltSourceRejected(
            IntStretchSpanOverlaps(yFirst, yLast, 0, psizl->cy);
 }
 
-/* A source span reaching outside the surface keeps the destination pixels whose sample lands inside it,
-   counted along both well-ordered spans, and their piece keeps the original orientation */
+/* A source span reaching outside the surface is clipped to it, and the clipped piece takes the matching
+   share of the well-ordered destination span, whatever the mirroring; the piece keeps the orientation */
 static
 BOOL
 IntClipStretchSourceSpan(
@@ -1360,31 +1360,28 @@ IntClipStretchSourceSpan(
     BOOL bDstFlip = (*plDst0 > *plDst1), bSrcFlip = (*plSrc0 > *plSrc1);
     LONGLONG d0 = bDstFlip ? *plDst1 : *plDst0, d1 = bDstFlip ? *plDst0 : *plDst1;
     LONGLONG s0 = bSrcFlip ? *plSrc1 : *plSrc0, s1 = bSrcFlip ? *plSrc0 : *plSrc1;
-    LONGLONG cxDst = d1 - d0, cxSrc = s1 - s0, a, b, k0, k1;
+    LONGLONG cxDst = d1 - d0, cxSrc = s1 - s0, c0, c1, p0, p1;
 
     if (cxDst <= 0 || cxSrc <= 0 || (s0 >= 0 && s1 <= lSize))
         return TRUE;
 
-    a = max(0, -s0);
-    b = min(cxSrc, (LONGLONG)lSize - s0);
-    if (a >= b)
+    c0 = max(s0, 0);
+    c1 = min(s1, (LONGLONG)lSize);
+    if (c0 >= c1)
         return FALSE;
-    k0 = (a * cxDst + cxSrc - 1) / cxSrc;
-    k1 = min(cxDst, (b * cxDst + cxSrc - 1) / cxSrc);
-    if (k0 >= k1)
-        return FALSE;
-    ASSERT(d0 + k1 <= d1);
-    ASSERT(s0 + b <= lSize);
 
-    /* FIXME: pieces of stretches at a fractional ratio start one pixel off from Windows in some cases */
-    d1 = d0 + k1;
-    d0 = d0 + k0;
-    s1 = s0 + b;
-    s0 = s0 + a;
-    *plDst0 = (LONG)(bDstFlip ? d1 : d0);
-    *plDst1 = (LONG)(bDstFlip ? d0 : d1);
-    *plSrc0 = (LONG)(bSrcFlip ? s1 : s0);
-    *plSrc1 = (LONG)(bSrcFlip ? s0 : s1);
+    /* FIXME: the piece edges are measured on enlargements and equal-size copies; an AND/OR shrink keeps the
+       whole span's cells on Windows, dropping the cells whose pixels all lie outside the surface */
+    p0 = d0 - IntFloorDiv(-(2 * (c0 - s0) * cxDst - cxSrc), 2 * cxSrc);
+    p1 = d0 + IntFloorDiv((c1 - s0) * cxDst, cxSrc);
+    if (p0 >= p1)
+        return FALSE;
+    ASSERT(p0 >= d0 && p1 <= d1);
+
+    *plDst0 = (LONG)(bDstFlip ? p1 : p0);
+    *plDst1 = (LONG)(bDstFlip ? p0 : p1);
+    *plSrc0 = (LONG)(bSrcFlip ? c1 : c0);
+    *plSrc1 = (LONG)(bSrcFlip ? c0 : c1);
     return TRUE;
 }
 
@@ -1521,7 +1518,9 @@ GreStretchBltMask(
     Case0000 = ((WidthDest < 0) && (HeightDest < 0) && (WidthSrc < 0) && (HeightSrc < 0));
     Case0101 = ((WidthDest < 0) && (HeightDest > 0) && (WidthSrc < 0) && (HeightSrc > 0));
     Case1010 = ((WidthDest > 0) && (HeightDest < 0) && (WidthSrc > 0) && (HeightSrc < 0));
-    CaseExcept = (Case0000 || Case0101 || Case1010);
+    /* Paired negative extents copy without the mirror shift only when nothing is stretched */
+    CaseExcept = (Case0000 || Case0101 || Case1010) &&
+                 (abs(WidthDest) == abs(WidthSrc)) && (abs(HeightDest) == abs(HeightSrc));
 
     pdcattr = DCDest->pdcattr;
 

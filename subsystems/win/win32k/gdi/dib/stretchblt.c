@@ -39,6 +39,25 @@ DIB_BilinearColor(
   return (ULONG)(((Blue + 0x80000000ULL) >> 32) | (((Green + 0x80000000ULL) >> 32) << 8) | (((Red + 0x80000000ULL) >> 32) << 16));
 }
 
+/* Source index sampled by destination index k (both counted from the low edges): pixel centres are
+   sampled, a mirrored axis counts from the far source edge, and an unmirrored axis whose extents
+   differ by one pixel copies straight across */
+LONG
+DIB_StretchSample(
+    LONG k,
+    LONG SrcSize,
+    LONG DstSize,
+    BOOLEAN bMirror)
+{
+  LONG j = (LONG)(((LONGLONG)(2 * k + 1) * SrcSize) / (2 * (LONGLONG)DstSize));
+
+  if (bMirror)
+    return SrcSize - 1 - j;
+  if (DstSize - SrcSize == 1 || SrcSize - DstSize == 1)
+    return min(k, SrcSize - 1);
+  return j;
+}
+
 static ULONG
 DIB_DirectPixel(
     PBYTE Row,
@@ -57,7 +76,8 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
                             POINTL *MaskOrigin, BRUSHOBJ *Brush,
                             POINTL *BrushOrigin, XLATEOBJ *ColorTranslation,
                             ULONG Mode,
-                            ROP4 ROP)
+                            ROP4 ROP,
+                            const RECTL *ClipRect)
 {
   LONG sx = 0;
   LONG sy = 0;
@@ -91,9 +111,6 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
   PBYTE SourceRow0 = NULL;
   PBYTE SourceRow1 = NULL;
   LONG SourceBytes = 4;
-  LONG QuotX = 0;
-  LONG RemX = 0;
-  LONG AccX = 0;
 
   PFN_DIB_GetPixel fnSource_GetPixel = NULL;
   PFN_DIB_GetPixel fnDest_GetPixel = NULL;
@@ -102,6 +119,8 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
   PFN_DIB_GetPixel fnMask_GetPixel = NULL;
 
   LONG PatternX = 0, PatternY = 0;
+  LONG xFirst, xLast, yFirst, yLast;
+  RECTL rcSourceOrdered;
 
   BOOL UsesSource = ROP4_USES_SOURCE(ROP);
   BOOL UsesPattern = ROP4_USES_PATTERN(ROP);
@@ -135,8 +154,11 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
   else
     bTopToBottom = TRUE;
 
-  /* Make Well Ordered to start */
+  /* Make Well Ordered to start; the flags above keep the mirroring */
   RECTL_vMakeWellOrdered(DestRect);
+  rcSourceOrdered = *SourceRect;
+  RECTL_vMakeWellOrdered(&rcSourceOrdered);
+  SourceRect = &rcSourceOrdered;
 
   if (UsesSource)
   {
@@ -157,6 +179,14 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
   DstWidth = DestRect->right - DestRect->left;
   SrcHeight = SourceRect->bottom - SourceRect->top;
   SrcWidth = SourceRect->right - SourceRect->left;
+
+  /* Only the clipped pixels are drawn; every sample still follows the whole rectangles */
+  xFirst = max(DestRect->left, ClipRect->left);
+  xLast = min(DestRect->right, ClipRect->right);
+  yFirst = max(DestRect->top, ClipRect->top);
+  yLast = min(DestRect->bottom, ClipRect->bottom);
+  if (xFirst >= xLast || yFirst >= yLast)
+    return TRUE;
 
   UseDirect32Bpp = (ROP == ROP4_SRCCOPY && !MaskSurf && !PatternSurface &&
                     DestSurf->iBitmapFormat == BMF_32BPP &&
@@ -181,8 +211,6 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
     DestDelta = DestSurf->lDelta;
     SourceCx = SourceSurf->sizlBitmap.cx;
     SourceBytes = SourceSurf->iBitmapFormat == BMF_24BPP ? 3 : 4;
-    QuotX = SrcWidth / DstWidth;
-    RemX = SrcWidth % DstWidth;
   }
 
   /* FIXME: MaskOrigin? */
@@ -204,7 +232,7 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
     DPRINT("UsesPattern is not NULL.\n");
     if (PatternSurface)
     {
-      PatternY = (DestRect->top - BrushOrigin->y) % PatternSurface->sizlBitmap.cy;
+      PatternY = (yFirst - BrushOrigin->y) % PatternSurface->sizlBitmap.cy;
       if (PatternY < 0)
       {
         PatternY += PatternSurface->sizlBitmap.cy;
@@ -225,14 +253,14 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
 
   DPRINT("bLeftToRight is '%d' and bTopToBottom is '%d'.\n", bLeftToRight, bTopToBottom);
 
-  for (DesY = DestRect->top; DesY < DestRect->bottom; DesY++)
+  for (DesY = yFirst; DesY < yLast; DesY++)
   {
     if (UseDirect32Bpp)
       DestRow = (PULONG)(DestBits + (LONG_PTR)DesY * DestDelta);
 
     if (PatternSurface)
     {
-      PatternX = (DestRect->left - BrushOrigin->x) % PatternSurface->sizlBitmap.cx;
+      PatternX = (xFirst - BrushOrigin->x) % PatternSurface->sizlBitmap.cx;
       if (PatternX < 0)
       {
         PatternX += PatternSurface->sizlBitmap.cx;
@@ -250,41 +278,29 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
         {
           SourceRow0 = SourceBits + (LONG_PTR)sy * SourceDelta;
           SourceRow1 = SourceBits + (LONG_PTR)sy1 * SourceDelta;
-          SourceFixedX = 0;
+          SourceFixedX = (ULONGLONG)(xFirst - DestRect->left) * StepX;
         }
-      }
-      else if (bTopToBottom)
-      {
-        sy = SourceRect->bottom-(DesY - DestRect->top) * SrcHeight / DstHeight;  // flips about the x-axis
       }
       else
       {
-        sy = SourceRect->top+(DesY - DestRect->top) * SrcHeight / DstHeight;
+        sy = SourceRect->top + DIB_StretchSample(DesY - DestRect->top, SrcHeight, DstHeight, bTopToBottom);
       }
 
       if (UseDirect32Bpp && !UseHalftone)
       {
         SourceRow0 = (sy >= 0 && sy < SourceCy) ?
                      SourceBits + (LONG_PTR)sy * SourceDelta : NULL;
-        sx = SourceRect->left;
-        AccX = 0;
+        sx = SourceRect->left + DIB_StretchSample(xFirst - DestRect->left, SrcWidth, DstWidth, FALSE);
       }
     }
 
-    for (DesX = DestRect->left; DesX < DestRect->right; DesX++)
+    for (DesX = xFirst; DesX < xLast; DesX++)
     {
       CanDraw = TRUE;
 
       if (fnMask_GetPixel)
       {
-        if (bLeftToRight)
-        {
-          sx = SourceRect->right - (DesX - DestRect->left) * SrcWidth / DstWidth;  // flips about the y-axis
-        }
-        else
-        {
-          sx = SourceRect->left+(DesX - DestRect->left) * SrcWidth / DstWidth;
-        }
+        sx = SourceRect->left + DIB_StretchSample(DesX - DestRect->left, SrcWidth, DstWidth, bLeftToRight);
         if (sx < 0 || sy < 0 ||
           MaskSurf->sizlBitmap.cx <= sx || MaskCy <= sy ||
           fnMask_GetPixel(MaskSurf, sx, sy) != 0)
@@ -329,21 +345,11 @@ BOOLEAN DIB_XXBPP_StretchBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf, SURFOBJ *Ma
           else
             CanDraw = FALSE;
 
-          sx += QuotX;
-          AccX += RemX;
-          if (AccX >= DstWidth)
-          {
-            sx++;
-            AccX -= DstWidth;
-          }
-        }
-        else if (bLeftToRight)
-        {
-          sx = SourceRect->right-(DesX - DestRect->left) * SrcWidth / DstWidth;  // flips about the y-axis
+          sx = SourceRect->left + DIB_StretchSample(DesX + 1 - DestRect->left, SrcWidth, DstWidth, FALSE);
         }
         else
         {
-          sx = SourceRect->left + (DesX - DestRect->left) * SrcWidth / DstWidth;
+          sx = SourceRect->left + DIB_StretchSample(DesX - DestRect->left, SrcWidth, DstWidth, bLeftToRight);
         }
         if (!UseHalftone && !UseDirect32Bpp && sx >= 0 && sy >= 0 &&
           SourceSurf->sizlBitmap.cx > sx && SourceCy > sy)
