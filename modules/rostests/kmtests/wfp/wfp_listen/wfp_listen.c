@@ -38,13 +38,13 @@ ListenClassify(
     _In_ UINT64 FlowContext,
     _Inout_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
 {
-    UNREFERENCED_PARAMETER(Filter);
     UNREFERENCED_PARAMETER(FlowContext);
 
     InterlockedIncrement(&ListenClassifyCount);
     if (Values->layerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4)
     {
         UINT64 Handle, Second;
+        PVOID WritableData = NULL;
         NTSTATUS Status;
 
         const FWP_VALUE0 *AppId = &Values->incomingValue[FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_APP_ID].value;
@@ -71,6 +71,7 @@ ListenClassify(
             ok_eq_hex(Local->sin_addr.s_addr, RtlUlongByteSwap(0x7f000001));
             ok_eq_uint(Local->sin_port, RtlUshortByteSwap(WFPLISTEN_PORT));
         }
+        ClassifyOut->actionType = FWP_ACTION_CONTINUE;
         ok(ClassifyContext != NULL, "missing bind classification context\n");
         if (ClassifyContext != NULL)
         {
@@ -85,11 +86,26 @@ ListenClassify(
                     ok(Handle != Second, "Repeated acquire returned the same handle\n");
                     FwpsReleaseClassifyHandle0(Second);
                 }
+                Status = FwpsAcquireWritableLayerDataPointer0(Handle, Filter->filterId, 0,
+                                                            &WritableData, ClassifyOut);
+                ok_eq_hex(Status, STATUS_SUCCESS);
+                if (NT_SUCCESS(Status) && WritableData != NULL)
+                {
+                    FWPS_BIND_REQUEST0 *Writable = WritableData;
+                    SOCKADDR_IN *Local = (SOCKADDR_IN *)&Writable->localAddressAndPort;
+
+                    ok_eq_hex(ClassifyOut->actionType, FWP_ACTION_BLOCK);
+                    ok(!(ClassifyOut->rights & FWPS_RIGHT_ACTION_WRITE),
+                       "writable acquire left action-write rights set\n");
+                    Local->sin_port = RtlUshortByteSwap(WFPLISTEN_REDIRECT_PORT);
+                    FwpsApplyModifiedLayerData0(Handle, Writable, 0);
+                    ClassifyOut->actionType = FWP_ACTION_PERMIT;
+                }
+                ok(WritableData != NULL, "writable bind data was not supplied\n");
                 if (InterlockedCompareExchange64(&RetainedClassifyHandle, Handle, 0) != 0)
                     FwpsReleaseClassifyHandle0(Handle);
             }
         }
-        ClassifyOut->actionType = FWP_ACTION_CONTINUE;
         return;
     }
     ClassifyOut->actionType = FWP_ACTION_BLOCK;
@@ -238,7 +254,7 @@ AddListenFilter(
     Filter.layerKey = Management.applicableLayer;
     Filter.subLayerKey = TEST_SUBLAYER;
     Filter.displayData.name = L"LiberNT WFP listen test filter";
-    Filter.action.type = Redirect ? FWP_ACTION_CALLOUT_INSPECTION : FWP_ACTION_CALLOUT_TERMINATING;
+    Filter.action.type = FWP_ACTION_CALLOUT_TERMINATING;
     Filter.action.calloutKey = TEST_LISTEN_CALLOUT;
     Filter.weight.type = FWP_EMPTY;
     Filter.numFilterConditions = 1;
@@ -329,6 +345,26 @@ TestRun(
         Status = WaitIrp(Irp, &Event, Status);
         ok_eq_hex(Status, STATUS_SUCCESS);
         IoFreeIrp(Irp);
+    }
+
+    if (Redirect)
+    {
+        Irp = NewIrp(&Event);
+        ok(Irp != NULL, "IoAllocateIrp failed for redirected address query\n");
+        if (Irp != NULL)
+        {
+            RtlZeroMemory(&Address, sizeof(Address));
+            Status = Dispatch->WskGetLocalAddress(Socket, (PSOCKADDR)&Address, Irp);
+            Status = WaitIrp(Irp, &Event, Status);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            if (NT_SUCCESS(Status))
+            {
+                ok_eq_uint(Address.sin_family, AF_INET);
+                ok_eq_hex(Address.sin_addr.s_addr, RtlUlongByteSwap(0x7f000001));
+                ok_eq_uint(Address.sin_port, RtlUshortByteSwap(WFPLISTEN_REDIRECT_PORT));
+            }
+            IoFreeIrp(Irp);
+        }
     }
 
     Control.NpiId = (PNPIID)&NPI_WSK_INTERFACE_ID;

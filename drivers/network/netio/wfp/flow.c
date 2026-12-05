@@ -620,15 +620,18 @@ WfpAuthorize(
     return ClassifyOut.actionType != FWP_ACTION_BLOCK;
 }
 
-static
 BOOLEAN
-WfpClassifyBindRedirect(
-    _In_ const WFP_SHIM_ENDPOINT *Endpoint)
+NTAPI
+WfpShimRedirectBind(
+    _Inout_ PWFP_SHIM_ENDPOINT Endpoint)
 {
     FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_MAX] = {0};
     FWPS_BIND_REQUEST0 BindRequest = {0};
     SOCKADDR_IN *Local = (SOCKADDR_IN *)&BindRequest.localAddressAndPort;
     UINT32 Flags = 0;
+
+    if (WfpLayerFilters[FWPS_LAYER_ALE_BIND_REDIRECT_V4] == 0)
+        return TRUE;
 
     Local->sin_family = AF_INET;
     Local->sin_addr.s_addr = RtlUlongByteSwap(Endpoint->LocalAddress);
@@ -644,9 +647,14 @@ WfpClassifyBindRedirect(
     WfpSetValue8(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_IP_PROTOCOL], Endpoint->Protocol);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_FLAGS], Flags);
     WfpSetValue32(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_COMPARTMENT_ID], WFP_COMPARTMENT_ID);
-    return WfpAuthorize(FWPS_LAYER_ALE_BIND_REDIRECT_V4, Values, RTL_NUMBER_OF(Values),
-                        FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_APP_ID, Endpoint->EndpointId, Endpoint->ProcessId,
-                        &BindRequest);
+    if (!WfpAuthorize(FWPS_LAYER_ALE_BIND_REDIRECT_V4, Values, RTL_NUMBER_OF(Values),
+                      FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_APP_ID, Endpoint->EndpointId, Endpoint->ProcessId,
+                      &BindRequest) || Local->sin_family != AF_INET)
+        return FALSE;
+
+    Endpoint->LocalAddress = RtlUlongByteSwap(Local->sin_addr.s_addr);
+    Endpoint->LocalPort = RtlUshortByteSwap(Local->sin_port);
+    return TRUE;
 }
 
 BOOLEAN
@@ -657,9 +665,6 @@ WfpShimAuthorizeBind(
     FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_RESOURCE_ASSIGNMENT_V4_MAX];
     UINT64 Interface = (UINT64)Endpoint->InterfaceType << 48;
     UINT32 Flags = 0;
-
-    if (WfpLayerFilters[FWPS_LAYER_ALE_BIND_REDIRECT_V4] != 0 && !WfpClassifyBindRedirect(Endpoint))
-        return FALSE;
 
     if (WfpLayerFilters[FWPS_LAYER_ALE_RESOURCE_ASSIGNMENT_V4] == 0)
     {

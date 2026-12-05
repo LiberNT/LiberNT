@@ -138,6 +138,11 @@ WfpShimClassifyStream(
 
 BOOLEAN
 NTAPI
+WfpShimRedirectBind(
+    _Inout_ PWFP_SHIM_ENDPOINT Endpoint);
+
+BOOLEAN
+NTAPI
 WfpShimAuthorizeBind(
     _In_ const WFP_SHIM_ENDPOINT *Endpoint);
 
