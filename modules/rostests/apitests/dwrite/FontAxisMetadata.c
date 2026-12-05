@@ -971,6 +971,66 @@ static void check_named_family_order(IDWriteFactory7 *factory, IDWriteFontSet1 *
     }
 }
 
+static void check_find_reference(IDWriteFontSet1 *set, IDWriteFontFaceReference *reference, UINT32 expected)
+{
+    UINT32 index = 0xdeadbeef;
+    BOOL exists = 2;
+    HRESULT hr;
+
+    hr = IDWriteFontSet1_FindFontFaceReference(set, reference, &index, &exists);
+    ok(hr == S_OK && index == expected && exists == (expected != ~0u),
+       "FindFontFaceReference returned %#lx, index %u, exists %d, expected index %u.\n", hr, index, exists, expected);
+}
+
+static void check_recreated_font_set_reference(IDWriteFactory7 *factory, IDWriteFontSet1 *set, UINT32 index)
+{
+    DWRITE_FONT_AXIS_VALUE values[16];
+    IDWriteFontFaceReference1 *original, *recreated;
+    IDWriteFontFile *file;
+    UINT32 count, face_index;
+    HRESULT hr;
+
+    hr = IDWriteFontSet1_GetFontFaceReference(set, index, &original);
+    ok(hr == S_OK, "Getting reference for entry %u returned %#lx.\n", index, hr);
+    if (FAILED(hr))
+        return;
+
+    count = IDWriteFontFaceReference1_GetFontAxisValueCount(original);
+    ok(count && count <= ARRAYSIZE(values), "Unexpected reference axis count %u.\n", count);
+    if (!count || count > ARRAYSIZE(values))
+        goto done;
+    hr = IDWriteFontFaceReference1_GetFontAxisValues(original, values, count);
+    ok(hr == S_OK, "Reading reference axes returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontFaceReference1_GetFontFile(original, &file);
+    ok(hr == S_OK, "Getting the reference file returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    face_index = IDWriteFontFaceReference1_GetFontFaceIndex(original);
+    hr = IDWriteFactory7_CreateFontFaceReference(factory, file, face_index, DWRITE_FONT_SIMULATIONS_NONE,
+            values, count, &recreated);
+    ok(hr == S_OK, "Recreating the font set reference returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        check_find_reference(set, (IDWriteFontFaceReference *)recreated, index);
+        IDWriteFontFaceReference1_Release(recreated);
+    }
+    hr = IDWriteFactory7_CreateFontFaceReference(factory, file, face_index, DWRITE_FONT_SIMULATIONS_OBLIQUE,
+            values, count, &recreated);
+    ok(hr == S_OK, "Creating the simulated reference returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        check_find_reference(set, (IDWriteFontFaceReference *)recreated, ~0u);
+        IDWriteFontFaceReference1_Release(recreated);
+    }
+    IDWriteFontFile_Release(file);
+
+done:
+    IDWriteFontFaceReference1_Release(original);
+}
+
 static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const struct
@@ -1044,7 +1104,10 @@ static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR 
                     check_named_instance_names(set, 19, L"Roboto Flex Black", L"RobotoFlex-Black", L"Roboto Flex",
                             L"Black", L"Black");
                     if (!api)
+                    {
                         check_named_family_order(factory, set);
+                        check_recreated_font_set_reference(factory, set, 0);
+                    }
                 }
             }
             for (index = 0; index < min(IDWriteFontSet1_GetFontCount(set), fixtures[i].count); ++index)
@@ -2184,17 +2247,6 @@ static void check_find_face(IDWriteFontSet1 *set, IDWriteFontFace *face, UINT32 
     hr = IDWriteFontSet1_FindFontFace(set, face, &index, &exists);
     ok(hr == S_OK && index == expected && exists == (expected != ~0u),
        "FindFontFace returned %#lx, index %u, exists %d, expected index %u.\n", hr, index, exists, expected);
-}
-
-static void check_find_reference(IDWriteFontSet1 *set, IDWriteFontFaceReference *reference, UINT32 expected)
-{
-    UINT32 index = 0xdeadbeef;
-    BOOL exists = 2;
-    HRESULT hr;
-
-    hr = IDWriteFontSet1_FindFontFaceReference(set, reference, &index, &exists);
-    ok(hr == S_OK && index == expected && exists == (expected != ~0u),
-       "FindFontFaceReference returned %#lx, index %u, exists %d, expected index %u.\n", hr, index, exists, expected);
 }
 
 static void test_font_set_lookup(IDWriteFactory7 *factory, const WCHAR *directory)
@@ -3602,6 +3654,7 @@ static void test_explicit_font_set_builder(IDWriteFactory7 *factory, const WCHAR
     check_font_set_axis_selection(set, selected, 1, FALSE, index, ARRAYSIZE(index));
     check_font_set_axis_selection(set, selected + 1, 1, FALSE, NULL, 0);
     check_font_set_axis_selection(set, selected + 2, 1, FALSE, index, ARRAYSIZE(index));
+    check_recreated_font_set_reference(factory, set, 0);
 
     hr = IDWriteFontSet1_GetFontFaceReference(set, 0, &retrieved);
     ok(hr == S_OK, "Retrieving explicit reference returned %#lx.\n", hr);
