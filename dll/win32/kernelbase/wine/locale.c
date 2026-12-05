@@ -611,6 +611,17 @@ static const NLS_LOCALE_LCID_INDEX *find_lcid_entry( LCID lcid )
 }
 
 
+static DWORD get_locale_name_pos( const NLS_LOCALE_DATA *locale, LCID lcid )
+{
+    if (SORTIDFROMLCID( lcid ))
+    {
+        const NLS_LOCALE_LCID_INDEX *entry = find_lcid_entry( lcid & ~0x80000000 );
+        if (entry) return entry->name;
+    }
+    return locale->sname;
+}
+
+
 static const struct geo_id *find_geo_id_entry( GEOID id )
 {
     int min = 0, max = geo_ids_count - 1;
@@ -1464,12 +1475,7 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
         return locale_return_number( locale->igeoid, type, buffer, len );
 
     case LOCALE_SNAME:
-        if (SORTIDFROMLCID(lcid))  /* custom sort locale */
-        {
-            const NLS_LOCALE_LCID_INDEX *entry = find_lcid_entry( lcid & ~0x80000000 );
-            if (entry) return locale_return_string( entry->name, type, buffer, len );
-        }
-        return locale_return_string( locale->sname, type, buffer, len );
+        return locale_return_string( get_locale_name_pos( locale, lcid ), type, buffer, len );
 
     case LOCALE_SDURATION:
         return locale_return_strarray( locale->sduration, 0, type, buffer, len );
@@ -7290,6 +7296,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH IsValidNLSVersion( NLS_FUNCTION func, const WCHAR
 INT WINAPI DECLSPEC_HOTPATCH LCIDToLocaleName( LCID lcid, WCHAR *name, INT count, DWORD flags )
 {
     const NLS_LOCALE_DATA *locale;
+    DWORD pos;
 
     if (flags & ~LOCALE_ALLOW_NEUTRAL_NAMES)
     {
@@ -7302,7 +7309,10 @@ INT WINAPI DECLSPEC_HOTPATCH LCIDToLocaleName( LCID lcid, WCHAR *name, INT count
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    return get_locale_info( locale, lcid, LOCALE_SNAME, name, count );
+    pos = get_locale_name_pos( locale, lcid );
+    if (name && count > 0 && count <= locale_strings[pos])
+        lstrcpynW( name, locale_strings + pos + 1, count );
+    return locale_return_string( pos, LOCALE_SNAME, name, count );
 }
 
 /***********************************************************************
