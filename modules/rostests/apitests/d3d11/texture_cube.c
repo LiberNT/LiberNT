@@ -14,8 +14,11 @@ static void TestCube(ID3D11Device *Device, DXGI_FORMAT Format, UINT Size, UINT A
 {
     D3D11_TEXTURE2D_DESC Desc = {0};
     ID3D11Texture2D *Texture = NULL;
+    UINT Support = 0;
     HRESULT hr;
 
+    if (FAILED(ID3D11Device_CheckFormatSupport(Device, Format, &Support)))
+        Support = 0;
     Desc.Width = Size;
     Desc.Height = Size;
     Desc.MipLevels = 1;
@@ -26,7 +29,14 @@ static void TestCube(ID3D11Device *Device, DXGI_FORMAT Format, UINT Size, UINT A
     Desc.BindFlags = Bind;
     Desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
     hr = ID3D11Device_CreateTexture2D(Device, &Desc, NULL, &Texture);
-    ok(hr == S_OK, "format %#x size %u array %u bind %#x: 0x%08lx\n", Format, Size, ArraySize, Bind, hr);
+    if (!(Support & D3D11_FORMAT_SUPPORT_TEXTURECUBE))
+    {
+        ok(hr == E_INVALIDARG, "format %#x array %u without cube support: 0x%08lx\n", Format, ArraySize, hr);
+        if (Texture)
+            ID3D11Texture2D_Release(Texture);
+        return;
+    }
+    ok(hr == S_OK,"format %#x size %u array %u bind %#x: 0x%08lx\n", Format, Size, ArraySize, Bind, hr);
     ok(hr != S_OK || Texture != NULL, "format %#x array %u: no texture\n", Format, ArraySize);
     if (Texture)
     {
