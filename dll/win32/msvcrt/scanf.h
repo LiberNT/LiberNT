@@ -380,14 +380,18 @@ _FUNCTION_ {
 		if (!prefix_finished) format++;
 	    }
             zero_width = width_specified && width == 0;
-            if (zero_width &&
-                (*format == 'p' || *format == 'P' || *format == 'x' || *format == 'X' ||
-                 *format == 'o' || *format == 'O' || *format == 'u' || *format == 'U' ||
-                 *format == 'd' || *format == 'D' || *format == 'i' || *format == 'I' ||
-                 *format == 'e' || *format == 'E' || *format == 'f' || *format == 'g' ||
-                 *format == 'G' || *format == 's' || *format == 'S' || *format == 'c' ||
-                 *format == 'C' || *format == '['))
+            if (zero_width) {
+                if (*format != 'c' && *format != 'C' && *format != '[' &&
+                    *format != '%' && *format != 'n') {
+                    while ((nch!=_EOF_) && _ISSPACE_(nch))
+                        nch = _GETC_(file);
+                }
+                if (nch==_EOF_ && !rd && !conversion_done) {
+                    _UNLOCK_FILE_(file);
+                    return _EOF_INPUT_RET;
+                }
                 break;
+            }
 	    if (width==0) width=-1; /* no width spec seen */
 	    /* read type */
             switch(*format) {
@@ -1091,8 +1095,7 @@ _FUNCTION_ {
                         return _EOF_INPUT_RET;
                     }
                 } else if (*format != '%') {
-                    if (!zero_width)
-                        *_errno() = EINVAL;
+                    *_errno() = EINVAL;
                 }
                 break;
             }
