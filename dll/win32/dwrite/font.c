@@ -8310,14 +8310,6 @@ static BOOL fontset_entry_is_matching(struct dwrite_fontset_entry *entry, DWRITE
     return TRUE;
 }
 
-static HRESULT WINAPI dwritefontset_GetMatchingFonts_(IDWriteFontSet3 *iface, WCHAR const *family, DWRITE_FONT_WEIGHT weight,
-        DWRITE_FONT_STRETCH stretch,  DWRITE_FONT_STYLE style, IDWriteFontSet **fontset)
-{
-    FIXME("%p, %s, %d, %d, %d, %p.\n", iface, debugstr_w(family), weight, stretch, style, fontset);
-
-    return E_NOTIMPL;
-}
-
 static HRESULT WINAPI dwritefontset_GetMatchingFonts(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY const *props, UINT32 count,
         IDWriteFontSet **filtered_set)
 {
@@ -8574,6 +8566,178 @@ static int __cdecl font_match_compare(const void *left, const void *right)
     if (a->dot != b->dot)
         return a->dot > b->dot ? -1 : 1;
     return (a->index > b->index) - (a->index < b->index);
+}
+
+static unsigned int fontset_entry_get_wss_value(struct dwrite_fontset_entry *entry,
+        DWRITE_FONT_PROPERTY_ID property, unsigned int fallback, unsigned int maximum)
+{
+    IDWriteLocalizedStrings *values = fontset_entry_get_property(entry, property);
+    WCHAR text[16], *end;
+    unsigned long value = fallback;
+
+    if (values)
+    {
+        if (SUCCEEDED(IDWriteLocalizedStrings_GetString(values, 0, text, ARRAY_SIZE(text))))
+        {
+            unsigned long number = wcstoul(text, &end, 10);
+
+            if (end != text && !*end && number <= maximum)
+                value = number;
+        }
+        IDWriteLocalizedStrings_Release(values);
+    }
+    return value;
+}
+
+struct dwrite_wss_match
+{
+    struct dwrite_fontset_entry *entry;
+    DWRITE_FONT_WEIGHT weight;
+    DWRITE_FONT_STRETCH stretch;
+    DWRITE_FONT_STYLE style;
+    int distance, dot;
+};
+
+static HRESULT fontset_score_wss(struct dwrite_fontset_entry *entry, DWRITE_FONT_WEIGHT weight,
+        DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style, struct dwrite_wss_match *match)
+{
+    DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_NONE;
+    DWRITE_FONT_AXIS_VALUE *values = NULL;
+    int weight_delta, stretch_delta, style_delta;
+    HRESULT hr;
+
+    match->weight = fontset_entry_get_wss_value(entry, DWRITE_FONT_PROPERTY_ID_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL, 999);
+    match->stretch = fontset_entry_get_wss_value(entry, DWRITE_FONT_PROPERTY_ID_STRETCH, DWRITE_FONT_STRETCH_NORMAL,
+            DWRITE_FONT_STRETCH_ULTRA_EXPANDED);
+    match->style = fontset_entry_get_wss_value(entry, DWRITE_FONT_PROPERTY_ID_STYLE, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STYLE_ITALIC);
+    if (weight > 550 && match->weight <= 550 && weight > match->weight + 100)
+    {
+        match->weight = DWRITE_FONT_WEIGHT_BOLD;
+        simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+    }
+    if (style != DWRITE_FONT_STYLE_NORMAL && match->style == DWRITE_FONT_STYLE_NORMAL)
+    {
+        match->style = DWRITE_FONT_STYLE_OBLIQUE;
+        simulations |= DWRITE_FONT_SIMULATIONS_OBLIQUE;
+    }
+
+    weight_delta = (int)match->weight - (int)weight;
+    stretch_delta = ((int)match->stretch - (int)stretch) * 220;
+    style_delta = ((int)match->style - (int)style) * 140;
+    match->distance = weight_delta * weight_delta + stretch_delta * stretch_delta + style_delta * style_delta;
+    match->dot = ((int)match->weight - DWRITE_FONT_WEIGHT_NORMAL) * ((int)weight - DWRITE_FONT_WEIGHT_NORMAL) +
+            ((int)match->stretch - DWRITE_FONT_STRETCH_NORMAL) * ((int)stretch - DWRITE_FONT_STRETCH_NORMAL) * 220 * 220 +
+            (int)match->style * (int)style * 140 * 140;
+    if (simulations == entry->simulations)
+    {
+        match->entry = addref_fontset_entry(entry);
+        return S_OK;
+    }
+    if (entry->axis_value_count)
+    {
+        size_t size = entry->axis_value_count * sizeof(*values);
+
+        if (!(values = malloc(size)))
+            return E_OUTOFMEMORY;
+        memcpy(values, entry->axis_values, size);
+    }
+    if (FAILED(hr = font_match_create_entry(entry, simulations, values, entry->axis_value_count, &match->entry)))
+        free(values);
+    return hr;
+}
+
+static BOOL wss_match_precedes(const struct dwrite_wss_match *left, const struct dwrite_wss_match *right)
+{
+    DWRITE_FONT_SIMULATIONS a = left->entry->simulations, b = right->entry->simulations;
+
+    if (left->stretch == right->stretch && left->style == right->style && left->weight != right->weight)
+    {
+        if ((a & DWRITE_FONT_SIMULATIONS_BOLD) && right->weight > 550)
+            return FALSE;
+        if ((b & DWRITE_FONT_SIMULATIONS_BOLD) && left->weight > 550)
+            return TRUE;
+    }
+    if (left->distance != right->distance)
+        return left->distance < right->distance;
+    if (left->dot != right->dot)
+        return left->dot > right->dot;
+    if (a != b)
+        return a < b;
+    if (left->stretch != right->stretch)
+        return left->stretch > right->stretch;
+    if (left->style != right->style)
+        return left->style > right->style;
+    return left->weight > right->weight;
+}
+
+static HRESULT WINAPI dwritefontset_GetMatchingFonts_(IDWriteFontSet3 *iface, WCHAR const *family,
+        DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style, IDWriteFontSet **fontset)
+{
+    struct dwrite_fontset *source = impl_from_IDWriteFontSet3(iface), *result;
+    const DWRITE_FONT_PROPERTY property = {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, family, L""};
+    struct dwrite_fontset_entry **entries = NULL;
+    struct dwrite_wss_match *matches = NULL;
+    unsigned int i, j, count = 0;
+    HRESULT hr = S_OK;
+
+    TRACE("%p, %s, %d, %d, %d, %p.\n", iface, debugstr_w(family), weight, stretch, style, fontset);
+
+    if (!fontset)
+        return E_INVALIDARG;
+    *fontset = NULL;
+    if (!family || weight < 1 || weight > 999 || stretch < DWRITE_FONT_STRETCH_ULTRA_CONDENSED
+            || stretch > DWRITE_FONT_STRETCH_ULTRA_EXPANDED || (unsigned int)style > DWRITE_FONT_STYLE_ITALIC)
+        return E_INVALIDARG;
+
+    if (source->count && !(matches = calloc(source->count, sizeof(*matches))))
+        return E_OUTOFMEMORY;
+    for (i = 0; i < source->count; ++i)
+    {
+        struct dwrite_fontset_entry *entry = source->entries[i];
+
+        if (!fontset_entry_matches_properties(entry, &property, 1, FALSE))
+            continue;
+        if (FAILED(hr = fontset_score_wss(entry, weight, stretch, style, &matches[count])))
+            goto done;
+        ++count;
+    }
+
+    if (count && !(entries = calloc(count, sizeof(*entries))))
+    {
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+    if (!(result = calloc(1, sizeof(*result))))
+    {
+        free(entries);
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+    for (i = 0; i < count; ++i)
+    {
+        unsigned int best = i;
+        struct dwrite_wss_match selected;
+
+        for (j = i + 1; j < count; ++j)
+            if (wss_match_precedes(&matches[j], &matches[best]))
+                best = j;
+        selected = matches[best];
+        if (best != i)
+        {
+            memmove(matches + i + 1, matches + i, (best - i) * sizeof(*matches));
+            matches[i] = selected;
+        }
+        entries[i] = addref_fontset_entry(selected.entry);
+    }
+    init_fontset(result, source->factory, entries, count, FALSE);
+    *fontset = (IDWriteFontSet *)&result->IDWriteFontSet3_iface;
+
+done:
+    for (i = 0; i < count; ++i)
+        release_fontset_entry(matches[i].entry);
+    free(matches);
+    return hr;
 }
 
 static HRESULT WINAPI dwritefontset1_GetMatchingFonts(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY const *property,
