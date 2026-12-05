@@ -4245,6 +4245,60 @@ test_width_conversion_classes(void)
 }
 
 static void
+test_scanset_width_boundary_edges(void)
+{
+    static const struct { const char *name; const char *input; unsigned int length; const char *format; int nret; int nerr; int ncount; unsigned nch; unsigned nd[4]; int wret; int werr; int wcount; unsigned wch; unsigned wd[4]; } cases[] = {
+        { "p-nul-short", "a\0x", 2, "%[ab]%n%c", 2, 0, 1, 0x0, {0x61,0x0,0x5a,0x5a}, 2, 0, 1, 0x0, {0x61,0x0,0x5a,0x5a} },
+        { "p-nul-full", "a\0x", 3, "%[ab]%n%c", 2, 0, 1, 0x0, {0x61,0x0,0x5a,0x5a}, 2, 0, 1, 0x0, {0x61,0x0,0x5a,0x5a} },
+        { "p-width1-nul", "abx", 3, "%1[ab]%n%c", 2, 0, 1, 0x62, {0x61,0x0,0x5a,0x5a}, 2, 0, 1, 0x62, {0x61,0x0,0x5a,0x5a} },
+        { "p-width2-exact", "abx", 2, "%2[ab]%n%c", 1, 0, 2, 0x5a, {0x61,0x62,0x0,0x5a}, 1, 0, 2, 0x5a, {0x61,0x62,0x0,0x5a} },
+        { "p-width2-next", "abx", 3, "%2[ab]%n%c", 2, 0, 2, 0x78, {0x61,0x62,0x0,0x5a}, 2, 0, 2, 0x78, {0x61,0x62,0x0,0x5a} },
+        { "p-width3-short", "abx", 2, "%3[ab]%n%c", 1, 0, 2, 0x5a, {0x61,0x62,0x0,0x5a}, 1, 0, 2, 0x5a, {0x61,0x62,0x0,0x5a} },
+        { "p-space-nomatch", " x", 2, "%[ab]%n%c", 0, 0, -7, 0x5a, {0x5a,0x5a,0x5a,0x5a}, 0, 0, -7, 0x5a, {0x5a,0x5a,0x5a,0x5a} },
+        { "p-space-member", " abx", 4, "%[ ab]%n%c", 2, 0, 3, 0x78, {0x20,0x61,0x62,0x0}, 2, 0, 3, 0x78, {0x20,0x61,0x62,0x0} },
+        { "i-nul-short", "a\0x", 2, "%[^x]%n%c", 1, 0, 2, 0x5a, {0x61,0x0,0x0,0x5a}, 1, 0, 2, 0x5a, {0x61,0x0,0x0,0x5a} },
+        { "i-nul-full", "a\0x", 3, "%[^x]%n%c", 2, 0, 2, 0x78, {0x61,0x0,0x0,0x5a}, 2, 0, 2, 0x78, {0x61,0x0,0x0,0x5a} },
+        { "i-width1", "a\0x", 3, "%1[^x]%n%c", 2, 0, 1, 0x0, {0x61,0x0,0x5a,0x5a}, 2, 0, 1, 0x0, {0x61,0x0,0x5a,0x5a} },
+        { "i-width2-exact", "a\0x", 2, "%2[^x]%n%c", 1, 0, 2, 0x5a, {0x61,0x0,0x0,0x5a}, 1, 0, 2, 0x5a, {0x61,0x0,0x0,0x5a} },
+        { "i-width2-next", "a\0x", 3, "%2[^x]%n%c", 2, 0, 2, 0x78, {0x61,0x0,0x0,0x5a}, 2, 0, 2, 0x78, {0x61,0x0,0x0,0x5a} },
+        { "i-width3-full", "a\0x", 3, "%3[^x]%n%c", 2, 0, 2, 0x78, {0x61,0x0,0x0,0x5a}, 2, 0, 2, 0x78, {0x61,0x0,0x0,0x5a} },
+        { "p-empty", "", 0, "%1[ab]%n%c", -1, 0, -7, 0x5a, {0x5a,0x5a,0x5a,0x5a}, 0, 0, -7, 0x5a, {0x5a,0x5a,0x5a,0x5a} },
+        { "i-empty", "", 0, "%1[^x]%n%c", -1, 0, -7, 0x5a, {0x5a,0x5a,0x5a,0x5a}, 0, 0, -7, 0x5a, {0x5a,0x5a,0x5a,0x5a} },
+        { "p-width1-exact", "ax", 1, "%1[ab]%n%c", 1, 0, 1, 0x5a, {0x61,0x0,0x5a,0x5a}, 1, 0, 1, 0x5a, {0x61,0x0,0x5a,0x5a} },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        wchar_t winput[64], wformat[64], wd[16], wch;
+        int r, e, count, k;
+        char d[16], ch;
+        memset(d, 'Z', sizeof(d)); count = -7; ch = 'Z'; errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, d, 8u, &count, &ch, 1u);
+        e = errno;
+        ok(r == cases[i].nret && e == cases[i].nerr && count == cases[i].ncount,
+           "n-ssb-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok((unsigned char)ch == cases[i].nch && (unsigned char)d[0] == cases[i].nd[0] &&
+           (unsigned char)d[1] == cases[i].nd[1] && (unsigned char)d[2] == cases[i].nd[2] &&
+           (unsigned char)d[3] == cases[i].nd[3],
+           "n-ssb-%s outputs ch=%02x d=%02x,%02x,%02x,%02x\n", cases[i].name, (unsigned char)ch,
+           (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3]);
+        for (k = 0; k < (int)cases[i].length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        for (k = 0; k < 16; k++) wd[k] = L'Z';
+        count = -7; wch = L'Z'; errno = 0;
+        r = psnwscanf_s(winput, cases[i].length, wformat, wd, 8u, &count, &wch, 1u);
+        e = errno;
+        ok(r == cases[i].wret && e == cases[i].werr && count == cases[i].wcount,
+           "w-ssb-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok((unsigned)wch == cases[i].wch && (unsigned)wd[0] == cases[i].wd[0] &&
+           (unsigned)wd[1] == cases[i].wd[1] && (unsigned)wd[2] == cases[i].wd[2] &&
+           (unsigned)wd[3] == cases[i].wd[3],
+           "w-ssb-%s outputs ch=%04x d=%04x,%04x,%04x,%04x\n", cases[i].name, (unsigned)wch,
+           (unsigned)wd[0], (unsigned)wd[1], (unsigned)wd[2], (unsigned)wd[3]);
+    }
+}
+static void
 test_char_string_nul_boundary_edges(void)
 {
     enum { K_CHAR, K_STR };
@@ -5541,6 +5595,7 @@ START_TEST(secure_scanf)
     test_format_end_edges();
     test_zero_width_control_edges();
     test_width_conversion_classes();
+    test_scanset_width_boundary_edges();
     test_char_string_nul_boundary_edges();
     test_mixed_count_position_edges();
     test_length_secure_boundary_edges();
