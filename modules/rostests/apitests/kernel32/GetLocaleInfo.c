@@ -318,7 +318,7 @@ static void Test_DefaultLocaleNames(void)
     SetLastError(0xdeadbeef);
     ret = pGetUserDefaultLocaleName(name, 1);
     ok(ret == 0, "GetUserDefaultLocaleName with 1 character returned %d\n", ret);
-    ok(GetLastError() == ERROR_INSUFFICIENT_BUFFER, "GetUserDefaultLocaleName with 1 character error %lu\n", GetLastError());
+    ok(GetLastError() == ERROR_CANNOT_COPY, "GetUserDefaultLocaleName with 1 character error %lu\n", GetLastError());
 
     SetLastError(0xdeadbeef);
     ret = pGetUserDefaultLocaleName(NULL, sizeof(name) / sizeof(name[0]));
@@ -344,6 +344,89 @@ static void Test_DefaultLocaleNames(void)
     ret = pGetSystemDefaultLocaleName(NULL, sizeof(name) / sizeof(name[0]));
     ok(ret == 0, "GetSystemDefaultLocaleName(NULL) returned %d\n", ret);
     ok(GetLastError() == ERROR_INVALID_PARAMETER, "GetSystemDefaultLocaleName(NULL) error %lu\n", GetLastError());
+}
+
+START_TEST(DefaultLocaleNameBuffers)
+{
+    WCHAR Expected[LOCALE_NAME_MAX_LENGTH];
+    WCHAR Prefix[LOCALE_NAME_MAX_LENGTH];
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH + 1];
+    INT Counts[3];
+    INT FullLength, Length;
+    UINT i;
+
+    FullLength = GetUserDefaultLocaleName(Expected, ARRAYSIZE(Expected));
+    ok(FullLength > 2 && FullLength <= (INT)ARRAYSIZE(Expected),
+       "GetUserDefaultLocaleName returned %d\n", FullLength);
+    if (FullLength <= 2 || FullLength > (INT)ARRAYSIZE(Expected)) return;
+    ok_eq_int(FullLength, lstrlenW(Expected) + 1);
+
+    Name[0] = L'X';
+    SetLastError(0xdeadbeef);
+    Length = GetUserDefaultLocaleName(Name, 0);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_CANNOT_COPY);
+    ok_eq_int(Name[0], L'X');
+
+    SetLastError(0xdeadbeef);
+    Length = GetUserDefaultLocaleName(NULL, 0);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_CANNOT_COPY);
+
+    Counts[0] = 1;
+    Counts[1] = 2;
+    Counts[2] = FullLength - 1;
+    for (i = 0; i < ARRAYSIZE(Counts); ++i)
+    {
+        INT Count = Counts[i];
+
+        lstrcpynW(Prefix, Expected, Count);
+        lstrcpyW(Name, Expected);
+        Name[Count] = L'X';
+        Name[Count + 1] = 0;
+        SetLastError(0xdeadbeef);
+        Length = GetUserDefaultLocaleName(Name, Count);
+        ok_eq_int(Length, 0);
+        ok_err(ERROR_CANNOT_COPY);
+        ok_eq_wstr(Name, Prefix);
+        ok_eq_int(Name[Count], L'X');
+    }
+
+    Name[0] = 0;
+    Name[FullLength] = L'X';
+    SetLastError(0xdeadbeef);
+    Length = GetUserDefaultLocaleName(Name, FullLength);
+    ok_eq_int(Length, FullLength);
+    ok_err(0xdeadbeef);
+    ok_eq_wstr(Name, Expected);
+    ok_eq_int(Name[FullLength], L'X');
+
+    FullLength = GetSystemDefaultLocaleName(Expected, ARRAYSIZE(Expected));
+    ok(FullLength > 1 && FullLength <= (INT)ARRAYSIZE(Expected),
+       "GetSystemDefaultLocaleName returned %d\n", FullLength);
+    if (FullLength <= 1 || FullLength > (INT)ARRAYSIZE(Expected)) return;
+    ok_eq_int(FullLength, lstrlenW(Expected) + 1);
+
+    Name[0] = L'X';
+    SetLastError(0xdeadbeef);
+    Length = GetSystemDefaultLocaleName(Name, 0);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_INSUFFICIENT_BUFFER);
+    ok_eq_int(Name[0], L'X');
+
+    SetLastError(0xdeadbeef);
+    Length = GetSystemDefaultLocaleName(NULL, 0);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_INSUFFICIENT_BUFFER);
+
+    Name[0] = 0;
+    Name[FullLength] = L'X';
+    SetLastError(0xdeadbeef);
+    Length = GetSystemDefaultLocaleName(Name, FullLength);
+    ok_eq_int(Length, FullLength);
+    ok_err(0xdeadbeef);
+    ok_eq_wstr(Name, Expected);
+    ok_eq_int(Name[FullLength], L'X');
 }
 
 static void Test_SetLocaleInfoVisible(void)

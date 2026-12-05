@@ -751,7 +751,7 @@ static const struct sortguid *get_language_sort( const WCHAR *name )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const NLS_LOCALE_DATA *get_cached_custom_locale( void )
 {
     return InterlockedCompareExchangePointer( &custom_locale, NULL, NULL );
@@ -770,7 +770,7 @@ const NLS_LOCALE_DATA * WINAPI NlsValidateLocale( LCID *lcid, ULONG flags )
     const NLS_LOCALE_LCID_INDEX *entry;
     const NLS_LOCALE_DATA *locale;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (*lcid == LOCALE_CUSTOM_UNSPECIFIED && (locale = get_cached_custom_locale()))
     {
         *lcid = LOCALE_CUSTOM_DEFAULT;
@@ -6731,6 +6731,11 @@ INT WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLocaleName( LPWSTR name, INT count 
         return 0;
     }
 #endif
+    if (!count)
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        return 0;
+    }
     return get_locale_info( system_locale, system_lcid, LOCALE_SNAME, name, count );
 }
 
@@ -6883,6 +6888,8 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetUserDefaultLangID(void)
  */
 INT WINAPI DECLSPEC_HOTPATCH GetUserDefaultLocaleName( LPWSTR name, INT len )
 {
+    DWORD pos;
+
 #ifdef __LIBERNT__
     if (len < 0 || (len && !name))
     {
@@ -6890,7 +6897,14 @@ INT WINAPI DECLSPEC_HOTPATCH GetUserDefaultLocaleName( LPWSTR name, INT len )
         return 0;
     }
 #endif
-    return get_locale_info( user_locale, user_lcid, LOCALE_SNAME, name, len );
+    pos = get_locale_name_pos( user_locale, user_lcid );
+    if (len <= locale_strings[pos])
+    {
+        if (len > 0) lstrcpynW( name, locale_strings + pos + 1, len );
+        SetLastError( ERROR_CANNOT_COPY );
+        return 0;
+    }
+    return locale_return_string( pos, LOCALE_SNAME, name, len );
 }
 
 #ifndef __LIBERNT__
@@ -7235,7 +7249,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocaleName( const WCHAR *locale )
 
     if (locale == LOCALE_NAME_USER_DEFAULT) return FALSE;
     entry = find_lcname_entry( locale );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (entry) remember_custom_locale( entry->id, get_locale_data( entry->idx ) );
 #endif
     return !!entry;
@@ -7634,7 +7648,7 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (locale) remember_custom_locale( lcid, locale );
 #endif
     pos = locale ? (locale->inotneutral ? locale->sname : locale->ssortlocale) : 0;
