@@ -138,6 +138,18 @@ WfpShimClassifyStream(
 
 BOOLEAN
 NTAPI
+WfpShimRedirectBind(
+    _Inout_ PWFP_SHIM_ENDPOINT Endpoint);
+
+BOOLEAN
+NTAPI
+WfpShimRedirectBindV6(
+    _Inout_ PWFP_SHIM_ENDPOINT Endpoint,
+    _Inout_updates_all_(16) VOID *LocalAddress,
+    _Inout_ PULONG ScopeId);
+
+BOOLEAN
+NTAPI
 WfpShimAuthorizeBind(
     _In_ const WFP_SHIM_ENDPOINT *Endpoint);
 
