@@ -741,7 +741,10 @@ START_TEST(DesktopRename)
     }
 }
 
-static BOOL WaitDesktopFolder(IFolderView *view, IShellFolder *desktop, LPCWSTR name, BOOL visible)
+#define NOTIFY_STRESS 16
+#define NOTIFY_WAIT_MS 5000
+
+static BOOL WaitDesktopFolder(IFolderView *view, IShellFolder *desktop, LPCWSTR name, BOOL visible, DWORD Timeout)
 {
     DWORD start = GetTickCount();
     do
@@ -752,7 +755,7 @@ static BOOL WaitDesktopFolder(IFolderView *view, IShellFolder *desktop, LPCWSTR 
         if (valid && found == visible)
             return TRUE;
         Sleep(100);
-    } while (GetTickCount() - start < WAIT_MS);
+    } while (GetTickCount() - start < Timeout);
     return FALSE;
 }
 
@@ -760,64 +763,70 @@ static void TestDesktopFolderNotifications(void)
 {
     CComPtr<IFolderView2> view;
     CComPtr<IShellFolder> desktop;
-    WCHAR path[MAX_PATH], renamedPath[MAX_PATH], dir[MAX_PATH], name[80], renamedName[80], guid[40];
+    WCHAR dir[MAX_PATH], publicDir[MAX_PATH], guid[40];
+    WCHAR name[NOTIFY_STRESS][80], path[NOTIFY_STRESS][MAX_PATH];
+    WCHAR publicName[NOTIFY_STRESS][80], publicPath[NOTIFY_STRESS][MAX_PATH];
+    UINT i, created = 0, publicCreated = 0;
+    BOOL havePublic;
     if (!OpenOrdinaryDesktop(view, desktop, dir))
         return;
 
     GUID id;
     HRESULT hr = CoCreateGuid(&id);
-    BOOL named = SUCCEEDED(hr) && StringFromGUID2(id, guid, _countof(guid)) &&
-                 SUCCEEDED(StringCchPrintfW(name, _countof(name), L"notify-%s", guid)) &&
-                 SUCCEEDED(StringCchPrintfW(renamedName, _countof(renamedName), L"%s-renamed", name)) &&
-                 SUCCEEDED(StringCchPrintfW(path, _countof(path), L"%s\\%s", dir, name)) &&
-                 SUCCEEDED(StringCchPrintfW(renamedPath, _countof(renamedPath), L"%s\\%s", dir, renamedName));
-    ok(named, "Could not construct a unique Desktop folder path\n");
-    if (!named)
-        return;
-
-    BOOL created = CreateDirectoryW(path, NULL);
-    ok(created, "CreateDirectoryW failed: %lu\n", GetLastError());
-    if (!created)
-        return;
-
-    HANDLE folder = CreateFileW(path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
-    ok(folder != INVALID_HANDLE_VALUE, "Could not open the new empty folder: %lu\n", GetLastError());
-    if (folder == INVALID_HANDLE_VALUE)
+    if (FAILED(hr) || !StringFromGUID2(id, guid, _countof(guid)))
     {
-        ok(RemoveDirectoryW(path), "Could not remove the new empty folder: %lu\n", GetLastError());
+        ok(FALSE, "Could not construct a unique Desktop folder path\n");
         return;
     }
 
-    BOOL appeared = WaitDesktopFolder(view, desktop, name, TRUE);
-    ok(appeared, "New folder did not appear in the live Desktop view\n");
-    BOOL renamed = FALSE;
-    if (appeared)
+    publicDir[0] = UNICODE_NULL;
+    havePublic = SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_DESKTOPDIRECTORY, NULL,
+                                            SHGFP_TYPE_CURRENT, publicDir)) && publicDir[0];
+
+    for (i = 0; i < NOTIFY_STRESS; i++)
     {
-        renamed = MoveFileW(path, renamedPath);
-        ok(renamed, "MoveFileW failed to rename the empty folder: %lu\n", GetLastError());
-        if (renamed)
+        if (FAILED(StringCchPrintfW(name[i], _countof(name[i]), L"notify-%s-%u", guid, i)) ||
+            FAILED(StringCchPrintfW(path[i], _countof(path[i]), L"%s\\%s", dir, name[i])) ||
+            FAILED(StringCchPrintfW(publicName[i], _countof(publicName[i]), L"notify-p-%s-%u", guid, i)) ||
+            FAILED(StringCchPrintfW(publicPath[i], _countof(publicPath[i]), L"%s\\%s", publicDir, publicName[i])))
         {
-            DWORD attributes = GetFileAttributesW(path);
-            DWORD error = GetLastError();
-            ok(attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
-               "Old folder path remains on disk or attribute check failed: %lu, error %lu\n", attributes, error);
-            ok(WaitDesktopRename(view, desktop, name, renamedName, FALSE, TRUE),
-               "Live Desktop view did not show the folder under its new name\n");
+            ok(FALSE, "Could not construct Desktop folder path %u\n", i);
+            break;
         }
+        if (CreateDirectoryW(path[i], NULL))
+            created++;
+        if (havePublic && CreateDirectoryW(publicPath[i], NULL))
+            publicCreated++;
     }
-    FILE_DISPOSITION_INFO disposition = { TRUE };
-    BOOL removed = SetFileInformationByHandle(folder, FileDispositionInfo, &disposition, sizeof(disposition));
-    ok(removed, "Could not mark the new folder for deletion: %lu\n", GetLastError());
-    CloseHandle(folder);
-    if (removed)
+    ok(created == NOTIFY_STRESS, "Created %u of %u Desktop folders\n", created, NOTIFY_STRESS);
+    ok(!havePublic || publicCreated == NOTIFY_STRESS, "Created %u of %u public Desktop folders\n", publicCreated, NOTIFY_STRESS);
+
+    for (i = 0; i < NOTIFY_STRESS; i++)
     {
-        DWORD attributes = GetFileAttributesW(renamed ? renamedPath : path);
-        DWORD error = GetLastError();
-        ok(attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
-           "Deleted folder remains on disk or attribute check failed: %lu, error %lu\n", attributes, error);
-        ok(WaitDesktopRename(view, desktop, name, renamedName, FALSE, FALSE),
-           "Deleted folder remains in the live Desktop view\n");
+        if (GetFileAttributesW(path[i]) != INVALID_FILE_ATTRIBUTES)
+            ok(WaitDesktopFolder(view, desktop, name[i], TRUE, NOTIFY_WAIT_MS),
+               "New folder %u did not appear in the live Desktop view\n", i);
+        if (havePublic && GetFileAttributesW(publicPath[i]) != INVALID_FILE_ATTRIBUTES)
+            ok(WaitDesktopFolder(view, desktop, publicName[i], TRUE, NOTIFY_WAIT_MS),
+               "New public folder %u did not appear in the live Desktop view\n", i);
+    }
+
+    for (i = 0; i < NOTIFY_STRESS; i++)
+    {
+        if (GetFileAttributesW(path[i]) != INVALID_FILE_ATTRIBUTES)
+            ok(RemoveDirectoryW(path[i]), "Could not remove Desktop folder %u: %lu\n", i, GetLastError());
+        if (havePublic && GetFileAttributesW(publicPath[i]) != INVALID_FILE_ATTRIBUTES)
+            ok(RemoveDirectoryW(publicPath[i]), "Could not remove public Desktop folder %u: %lu\n", i, GetLastError());
+    }
+
+    for (i = 0; i < NOTIFY_STRESS; i++)
+    {
+        if (GetFileAttributesW(path[i]) == INVALID_FILE_ATTRIBUTES)
+            ok(WaitDesktopFolder(view, desktop, name[i], FALSE, NOTIFY_WAIT_MS),
+               "Deleted folder %u remains in the live Desktop view\n", i);
+        if (havePublic && GetFileAttributesW(publicPath[i]) == INVALID_FILE_ATTRIBUTES)
+            ok(WaitDesktopFolder(view, desktop, publicName[i], FALSE, NOTIFY_WAIT_MS),
+               "Deleted public folder %u remains in the live Desktop view\n", i);
     }
 }
 
