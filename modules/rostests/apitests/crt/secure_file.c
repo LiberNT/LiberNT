@@ -531,9 +531,104 @@ static void tmpnam_shapew(const char *tag, TMPNAMW fn)
     ok(a[0] == 0, "%s-short first=%04x\n", tag, (unsigned int)a[0]); ok((unsigned int)a[2] == 0x5555, "%s-short guard=%04x\n", tag, (unsigned int)a[2]);
 }
 
+static void tmpnam_secure_sequence(void)
+{
+    char a[64], b[64], *dot;
+    wchar_t wa[64], wb[64], *wdot;
+    int r, e;
+
+    memset(a, 0x55, sizeof(a));
+    errno = 7; r = p_tmpnam_s(a, sizeof(a)); e = errno;
+    ok(r == 0, "tmpnam-seq8-first ret=%d\n", r);
+    ok(e == 7, "tmpnam-seq8-first errno=%d\n", e);
+    dot = strchr(a, '.');
+    ok(dot != NULL && dot[1] == 0, "tmpnam-seq8-first suffix=%s\n", dot ? dot : "missing");
+
+    memset(b, 0x55, sizeof(b));
+    errno = 7; r = p_tmpnam_s(b, sizeof(b)); e = errno;
+    ok(r == 0, "tmpnam-seq8-second ret=%d\n", r);
+    ok(e == 7, "tmpnam-seq8-second errno=%d\n", e);
+    dot = strchr(b, '.');
+    ok(dot != NULL && strcmp(dot, ".1") == 0, "tmpnam-seq8-second suffix=%s\n", dot ? dot : "missing");
+
+    memset(wa, 0x55, sizeof(wa));
+    errno = 7; r = p_wtmpnam_s(wa, 64); e = errno;
+    ok(r == 0, "tmpnamseqw-first ret=%d\n", r);
+    ok(e == 7, "tmpnamseqw-first errno=%d\n", e);
+    wdot = wcschr(wa, L'.');
+    ok(wdot != NULL && wdot[1] == 0, "tmpnamseqw-first suffix=%ls\n", wdot ? wdot : L"missing");
+
+    memset(wb, 0x55, sizeof(wb));
+    errno = 7; r = p_wtmpnam_s(wb, 64); e = errno;
+    ok(r == 0, "tmpnamseqw-second ret=%d\n", r);
+    ok(e == 7, "tmpnamseqw-second errno=%d\n", e);
+    wdot = wcschr(wb, L'.');
+    ok(wdot != NULL && wcscmp(wdot, L".1") == 0, "tmpnamseqw-second suffix=%ls\n", wdot ? wdot : L"missing");
+}
+
+static void file_errno_preservation(void)
+{
+    FILE *f = NULL, *out = NULL;
+    char pat[32], search[MAX_PATH];
+    wchar_t wpat[32], wsearch[MAX_PATH];
+    int fd = -1, r, e;
+
+    remove("sfe-open.tmp");
+    errno = 7; r = p_fopen_s(&f, "sfe-open.tmp", "w"); e = errno;
+    ok(r == 0, "errno-open ret=%d\n", r); ok(e == 7, "errno-open errno=%d\n", e); ok(f != NULL, "errno-open stream\n");
+    if (f) closefile(f);
+    errno = 7; r = p_fopen_s(&f, "sfe-open.tmp", "r"); e = errno;
+    ok(r == 0, "errno-read ret=%d\n", r); ok(e == 7, "errno-read errno=%d\n", e); ok(f != NULL, "errno-read stream\n");
+    if (f)
+    {
+        errno = 7; r = p_freopen_s(&out, "sfe-reopen.tmp", "w", f); e = errno;
+        ok(r == 0, "errno-reopen ret=%d\n", r); ok(e == 7, "errno-reopen errno=%d\n", e);
+        ok(out == f, "errno-reopen out=%p src=%p\n", out, f);
+        if (out) closefile(out);
+    }
+    remove("sfe-open.tmp"); remove("sfe-reopen.tmp");
+
+    strcpy(pat, "sfeXXXXXX"); errno = 7; r = p_mktemp_s(pat, sizeof(pat)); e = errno;
+    ok(r == 0, "errno-mktemp8 ret=%d\n", r); ok(e == 7, "errno-mktemp8 errno=%d\n", e);
+    wcscpy(wpat, L"sfeXXXXXX"); errno = 7; r = p_wmktemp_s(wpat, 32); e = errno;
+    ok(r == 0, "errno-mktempw ret=%d\n", r); ok(e == 7, "errno-mktempw errno=%d\n", e);
+
+    f = NULL; remove("sfe-search.tmp");
+    if (p_fopen_s(&f, "sfe-search.tmp", "w") == 0 && f) closefile(f);
+    memset(search, 0x55, sizeof(search)); errno = 7; r = p_searchenv_s("sfe-search.tmp", "SEARCHENV_MISSING", search, sizeof(search)); e = errno;
+    ok(r == 0, "errno-search8 ret=%d\n", r); ok(e == 7, "errno-search8 errno=%d\n", e);
+    memset(wsearch, 0x55, sizeof(wsearch)); errno = 7; r = p_wsearchenv_s(L"sfe-search.tmp", L"SEARCHENV_MISSING", wsearch, ARRAY_SIZE(wsearch)); e = errno;
+    ok(r == 0, "errno-searchw ret=%d\n", r); ok(e == 7, "errno-searchw errno=%d\n", e);
+    remove("sfe-search.tmp");
+
+    f = NULL; remove("sfe-io.tmp");
+    if (p_fopen_s(&f, "sfe-io.tmp", "w+b") == 0 && f)
+    {
+        fputc('x', f); rewind(f); fgetc(f); fgetc(f);
+        errno = 7; r = p_clearerr_s(f); e = errno;
+        ok(r == 0, "errno-clearerr ret=%d\n", r); ok(e == 7, "errno-clearerr errno=%d\n", e); ok(!feof(f), "errno-clearerr eof=%d\n", feof(f));
+        fd = _fileno(f);
+        errno = 7; r = p_chsize_s(fd, 1); e = errno;
+        ok(r == 0, "errno-chsize ret=%d\n", r); ok(e == 7, "errno-chsize errno=%d\n", e);
+        closefile(f);
+    }
+    remove("sfe-io.tmp");
+
+    f = NULL; remove("sfe-access.tmp");
+    if (p_fopen_s(&f, "sfe-access.tmp", "w") == 0 && f) closefile(f);
+    errno = 7; r = p_access_s("sfe-access.tmp", 0); e = errno;
+    ok(r == 0, "errno-access ret=%d\n", r); ok(e == 7, "errno-access errno=%d\n", e);
+    fd = -1; errno = 7; r = p_sopen_s(&fd, "sfe-access.tmp", _O_RDONLY | _O_BINARY, _SH_DENYNO, 0); e = errno;
+    ok(r == 0, "errno-sopen ret=%d\n", r); ok(e == 7, "errno-sopen errno=%d\n", e); ok(fd >= 0, "errno-sopen fd=%d\n", fd);
+    if (fd >= 0) _close(fd);
+    remove("sfe-access.tmp");
+}
+
 static void run_secure_file(const char *temp)
 {
     FILE *f = NULL; int r, e;
+    tmpnam_secure_sequence();
+    file_errno_preservation();
     open_invalid8("nullname", NULL, "r");
     open_invalid8("nullmode", "secfile8.tmp", NULL);
     open_invalid8("badmode", "secfile8.tmp", "q");
@@ -639,8 +734,8 @@ static void tmpfile_in_private_root(const char *work)
             ok(!r, "Cannot set TMP, ret=%d\n", r);
             if (!r)
             {
-                errno = 0; r = p_tmpfile_s(&f); e = errno;
-                ok(!r && !e && f, "tmpfile ret=%d errno=%d stream=%p\n", r, e, f);
+                errno = 7; r = p_tmpfile_s(&f); e = errno;
+                ok(!r && e == 7 && f, "tmpfile ret=%d errno=%d stream=%p\n", r, e, f);
                 if (f)
                 {
                     ok(fputc('z', f) == 'z', "tmpfile putc\n");
