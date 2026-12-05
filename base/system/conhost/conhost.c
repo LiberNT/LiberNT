@@ -4544,6 +4544,16 @@ static int process_pty_signal( struct console *console, HANDLE signal, HANDLE ev
 }
 #endif
 
+#ifdef __REACTOS__
+/* Writes a client made before the pseudo console was closed are still owed to the terminal */
+static void drain_console_requests( struct console *console )
+{
+    EnterCriticalSection( &console_section );
+    process_console_ioctls( console );
+    LeaveCriticalSection( &console_section );
+}
+#endif
+
 static int main_loop( struct console *console, HANDLE signal )
 {
     HANDLE signal_event = NULL;
@@ -4599,6 +4609,7 @@ static int main_loop( struct console *console, HANDLE signal )
             if (signal && !WaitForSingleObject( signal_event, 0 ))
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
+                if (!ret) drain_console_requests( console );
                 if (ret <= 0) return ret < 0;
             }
 #endif
@@ -4612,6 +4623,7 @@ static int main_loop( struct console *console, HANDLE signal )
 #ifdef __REACTOS__
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
+                if (!ret) drain_console_requests( console );
                 if (ret <= 0) return ret < 0;
             }
 #else

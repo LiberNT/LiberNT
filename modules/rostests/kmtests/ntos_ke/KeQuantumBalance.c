@@ -121,6 +121,7 @@ START_TEST(KeQuantumBalance)
     if (Status != STATUS_SUCCESS)
         goto Cleanup;
 
+    /* TODO: that the worker waits on Go before it is set needs a check on state rather than this delay */
     /* The worker outranks the spinner, so this is enough for it to reach its wait */
     Delay.QuadPart = -50LL * 1000 * 10;
     KeDelayExecutionThread(KernelMode, FALSE, &Delay);

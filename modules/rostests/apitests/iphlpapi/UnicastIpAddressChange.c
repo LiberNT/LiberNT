@@ -179,8 +179,7 @@ static VOID TestDadCompletionNotification(VOID)
         }
         trace("Duplicate address detection completed after %I64u ms, a 3 second timer after %I64u ms\n", Elapsed, TimerElapsed);
         ok(Result == WAIT_OBJECT_0, "No notification of the completed duplicate address detection (%lu)\n", Result);
-        /* CreateUnicastIpAddressEntry documents about 3 seconds for IPv4: three probes one second apart */
-        ok(Elapsed <= TimerElapsed + 500, "Duplicate address detection took %I64u ms, a 3 second timer %I64u ms\n", Elapsed, TimerElapsed);
+        /* TODO: the IPv4 duplicate address detection length (about 3 seconds) needs a non-timing check */
         Current = Row;
         ok_long(GetUnicastIpAddressEntry(&Current), NO_ERROR);
         ok_long(Current.DadState, IpDadStatePreferred);

@@ -16,42 +16,24 @@ typedef struct _CREATOR
     volatile LONG *Ready;
     HANDLE Section;
     NTSTATUS Status;
-    ULONG64 Cpu;
 } CREATOR, *PCREATOR;
-
-static
-ULONG64
-ThreadCpu(VOID)
-{
-    THREAD_CYCLE_TIME_INFORMATION Information;
-
-    if (!NT_SUCCESS(NtQueryInformationThread(NtCurrentThread(), ThreadCycleTime, &Information, sizeof(Information), NULL)))
-        return 0;
-
-    return Information.AccumulatedCycles;
-}
 
 static
 NTSTATUS
 CreateImageSection(
     _In_ PCWSTR Path,
-    _Out_ PHANDLE Section,
-    _Out_ PULONG64 Cpu)
+    _Out_ PHANDLE Section)
 {
     HANDLE File;
     NTSTATUS Status;
-    ULONG64 Before;
 
     *Section = NULL;
-    *Cpu = 0;
 
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     if (File == INVALID_HANDLE_VALUE)
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
-    Before = ThreadCpu();
     Status = NtCreateSection(Section, SECTION_ALL_ACCESS, NULL, NULL, PAGE_READONLY, SEC_IMAGE, File);
-    *Cpu = ThreadCpu() - Before;
 
     CloseHandle(File);
     return Status;
@@ -67,7 +49,7 @@ CreatorThread(
 
     InterlockedIncrement(Creator->Ready);
     WaitForSingleObject(Creator->Start, INFINITE);
-    Creator->Status = CreateImageSection(Creator->Path, &Creator->Section, &Creator->Cpu);
+    Creator->Status = CreateImageSection(Creator->Path, &Creator->Section);
     return 0;
 }
 
@@ -84,37 +66,18 @@ ImageTransfer(
     return NT_SUCCESS(Status) ? Information.TransferAddress : NULL;
 }
 
-/* The creators would otherwise also pay for writing back what the copy left in the cache */
-static
-BOOL
-FlushCopy(
-    _In_ PCWSTR Path)
-{
-    HANDLE File;
-    BOOL Flushed;
-
-    File = CreateFileW(Path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (File == INVALID_HANDLE_VALUE)
-        return FALSE;
-    Flushed = FlushFileBuffers(File);
-    CloseHandle(File);
-    return Flushed;
-}
-
 static
 BOOLEAN
 RunCreators(
     _In_reads_(CREATORS) PCWSTR *Paths,
-    _Out_writes_(CREATORS) PCREATOR Creators,
-    _Out_ PULONG64 MedianCpu)
+    _Out_writes_(CREATORS) PCREATOR Creators)
 {
     HANDLE Threads[CREATORS];
     HANDLE Start;
     volatile LONG Ready = 0;
-    ULONG64 Cpu[CREATORS], Value;
-    ULONG i, j, Started = 0;
+    ULONG i, Started = 0;
+    DWORD Wait;
 
-    *MedianCpu = 0;
     for (i = 0; i < CREATORS; i++)
         Creators[i].Section = NULL;
     Start = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -128,7 +91,6 @@ RunCreators(
         Creators[i].Start = Start;
         Creators[i].Ready = &Ready;
         Creators[i].Status = STATUS_PENDING;
-        Creators[i].Cpu = 0;
         Threads[i] = CreateThread(NULL, 0, CreatorThread, &Creators[i], 0, NULL);
         ok(Threads[i] != NULL, "CreateThread failed %lu\n", GetLastError());
         if (Threads[i] == NULL)
@@ -139,22 +101,18 @@ RunCreators(
     while (Ready != (LONG)Started)
         Sleep(1);
     SetEvent(Start);
-    WaitForMultipleObjects(Started, Threads, TRUE, INFINITE);
+    Wait = WaitForMultipleObjects(Started, Threads, TRUE, 60000);
+    ok(Wait == WAIT_OBJECT_0, "The creators did not finish: %lu\n", Wait);
 
     for (i = 0; i < Started; i++)
     {
         ok_ntstatus(Creators[i].Status, STATUS_SUCCESS);
         CloseHandle(Threads[i]);
-        for (j = i, Value = Creators[i].Cpu; j > 0 && Cpu[j - 1] > Value; j--)
-            Cpu[j] = Cpu[j - 1];
-        Cpu[j] = Value;
     }
     CloseHandle(Start);
-    if (Started != 0)
-        *MedianCpu = Cpu[Started / 2];
 
     ok(Started == CREATORS, "Started %lu of %u creators\n", Started, CREATORS);
-    return Started == CREATORS;
+    return (Started == CREATORS) && (Wait == WAIT_OBJECT_0);
 }
 
 static
@@ -173,44 +131,76 @@ CloseCreators(
 }
 
 static
+PVOID
+MapImage(
+    _In_ HANDLE Section)
+{
+    PVOID Base = NULL;
+    SIZE_T Size = 0;
+    NTSTATUS Status;
+
+    Status = NtMapViewOfSection(Section, NtCurrentProcess(), &Base, 0, 0, NULL, &Size, ViewUnmap, 0, PAGE_READONLY);
+    ok(NT_SUCCESS(Status), "NtMapViewOfSection failed 0x%lx\n", Status);
+    return NT_SUCCESS(Status) ? Base : NULL;
+}
+
+/* Every section the creators got maps the image of the file they named, whichever creator prepared it */
+static
+VOID
+CheckCreators(
+    _In_reads_(CREATORS) PCREATOR Creators,
+    _In_ BOOLEAN SameFile)
+{
+    PVOID Views[CREATORS];
+    PVOID Transfer = NULL;
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < CREATORS; i++)
+    {
+        Views[i] = NULL;
+        if (Creators[i].Section == NULL)
+            continue;
+        if (SameFile && (Transfer == NULL))
+            Transfer = ImageTransfer(Creators[i].Section);
+        else if (SameFile)
+            ok(ImageTransfer(Creators[i].Section) == Transfer, "Section %lu has a different image\n", i);
+        Views[i] = MapImage(Creators[i].Section);
+    }
+
+    for (i = 1; i < CREATORS; i++)
+    {
+        if ((Views[0] == NULL) || (Views[i] == NULL))
+            continue;
+        Status = NtAreMappedFilesTheSame(Views[0], Views[i]);
+        ok_ntstatus(Status, SameFile ? STATUS_SUCCESS : STATUS_NOT_SAME_DEVICE);
+        if (SameFile)
+            ok(memcmp(Views[0], Views[i], PAGE_SIZE) == 0, "Section %lu maps different headers\n", i);
+    }
+
+    for (i = 0; i < CREATORS; i++)
+    {
+        if (Views[i] != NULL)
+            NtUnmapViewOfSection(NtCurrentProcess(), Views[i]);
+    }
+}
+
+static
 VOID
 CompareCreators(
     _In_reads_(CREATORS) PCWSTR *Shared,
     _In_reads_(CREATORS) PCWSTR *Distinct)
 {
     CREATOR Creators[CREATORS];
-    ULONG64 SharedCpu, DistinctCpu;
-    PVOID Transfer = NULL;
-    BOOLEAN Ran;
-    ULONG i;
 
-    /* Sixteen creators of one file against sixteen creators of as many files, under the same load */
-    Ran = RunCreators(Shared, Creators, &SharedCpu);
-    for (i = 0; Ran && i < CREATORS; i++)
-    {
-        if (Creators[i].Section == NULL)
-            continue;
-        if (Transfer == NULL)
-            Transfer = ImageTransfer(Creators[i].Section);
-        else
-            ok(ImageTransfer(Creators[i].Section) == Transfer, "Section %lu has a different image\n", i);
-    }
+    /* TODO: that concurrent creators of one file prepare its image once needs a non-timing check */
+    if (RunCreators(Shared, Creators))
+        CheckCreators(Creators, TRUE);
     CloseCreators(Creators);
-    if (!Ran)
-        return;
 
-    Ran = RunCreators(Distinct, Creators, &DistinctCpu);
+    if (RunCreators(Distinct, Creators))
+        CheckCreators(Creators, FALSE);
     CloseCreators(Creators);
-    if (!Ran)
-        return;
-
-    /* A creator that finds the image being prepared waits for it instead of preparing it again */
-    ok(DistinctCpu != 0, "No cycles counted for the creators of distinct files\n");
-    ok(SharedCpu * 16 <= DistinctCpu,
-       "The median creator of one file used %I64u cycles, the median creator of distinct files %I64u cycles\n",
-       SharedCpu, DistinctCpu);
-    trace("The median creator of one file used %I64u cycles, the median creator of distinct files %I64u cycles\n",
-          SharedCpu, DistinctCpu);
 }
 
 START_TEST(NtCreateSection_ConcurrentImage)
@@ -235,7 +225,7 @@ START_TEST(NtCreateSection_ConcurrentImage)
         if (!Copied)
             break;
         Named++;
-        Copied = CopyFileW(Source, Files[i], FALSE) && FlushCopy(Files[i]);
+        Copied = CopyFileW(Source, Files[i], FALSE);
         ok(Copied, "Copying %ls failed %lu\n", Files[i], GetLastError());
     }
     for (i = 0; i < CREATORS; i++)

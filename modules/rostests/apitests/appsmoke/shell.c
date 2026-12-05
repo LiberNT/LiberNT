@@ -1237,10 +1237,49 @@ static HRESULT InvokePasteAndExit(const WCHAR *Root, BOOL Ansi)
     return IContextMenu_InvokeCommand(Menu, &Command);
 }
 
+/* The caller may take long on a slow machine; it is waited for in slices that report progress, and only a hang ends it */
+static BOOL RunPasteCaller(const char *Role, DWORD *ExitCode)
+{
+    char Path[MAX_PATH], Command[MAX_PATH + 128];
+    STARTUPINFOA Startup = {sizeof(Startup)};
+    PROCESS_INFORMATION Process;
+    DWORD Wait = WAIT_TIMEOUT;
+    int Slice;
+
+    *ExitCode = ~0u;
+    if (!GetModuleFileNameA(NULL, Path, sizeof(Path)) ||
+        FAILED(StringCchPrintfA(Command, ARRAYSIZE(Command), "\"%s\" shell_paste_lifetime %s", Path, Role)))
+        return FALSE;
+    fflush(stdout);
+    if (!CreateProcessA(NULL, Command, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process))
+    {
+        *ExitCode = GetLastError();
+        return FALSE;
+    }
+    for (Slice = 0; Slice < 12 && Wait == WAIT_TIMEOUT; Slice++)
+    {
+        Wait = WaitForSingleObject(Process.hProcess, 10000);
+        if (Wait == WAIT_TIMEOUT)
+            trace("The paste caller is still running\n");
+    }
+    if (Wait == WAIT_OBJECT_0)
+    {
+        GetExitCodeProcess(Process.hProcess, ExitCode);
+    }
+    else
+    {
+        TerminateProcess(Process.hProcess, WAIT_TIMEOUT);
+        WaitForSingleObject(Process.hProcess, 10000);
+    }
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    return Wait == WAIT_OBJECT_0;
+}
+
 static void CheckPasteLifetime(const WCHAR *Temp, BOOL Ansi)
 {
     WCHAR Root[MAX_PATH + 1] = {0}, Source[MAX_PATH], Target[MAX_PATH], Path[MAX_PATH];
-    DWORD ExitCode, Elapsed, Value, Bytes, Start;
+    DWORD ExitCode, Value, Bytes;
     char Role[64];
     UINT Index;
     HANDLE File;
@@ -1269,30 +1308,30 @@ static void CheckPasteLifetime(const WCHAR *Temp, BOOL Ansi)
     }
     Ready = TRUE;
     StringCchPrintfA(Role, ARRAYSIZE(Role), "%s %ls", Ansi ? "ansi" : "invoke", PathFindFileNameW(Root));
-    if (!AppSmokeRunSelf("shell_paste_lifetime", Role, 15000, &ExitCode, &Elapsed) || FAILED((HRESULT)ExitCode))
+    if (!RunPasteCaller(Role, &ExitCode))
+    {
+        ok(FALSE, "The %s paste caller hung or did not start (%#lx)\n", Format, ExitCode);
+        goto done;
+    }
+    if (FAILED((HRESULT)ExitCode))
     {
         if (Ansi && ExitCode == (DWORD)HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION))
             skip("The temporary path cannot be represented in the ANSI code page\n");
         else
-            ok(FALSE, "The %s paste caller returned %#lx after %lu ms\n", Format, ExitCode, Elapsed);
+            ok(FALSE, "The %s paste caller returned %#lx\n", Format, ExitCode);
         goto done;
     }
 
-    Start = GetTickCount();
-    do
+    /* The copy belongs to the invoking process, so it is complete once that process is gone */
+    for (Index = 0; Index < 128; Index++)
     {
-        for (Index = 0; Index < 128; Index++)
-        {
-            StringCchPrintfW(Path, ARRAYSIZE(Path), L"%ls\\Payload\\F%u", Target, Index);
-            File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-            if (File == INVALID_HANDLE_VALUE) break;
-            Complete = ReadFile(File, &Value, sizeof(Value), &Bytes, NULL) && Bytes == sizeof(Value) && Value == Index;
-            CloseHandle(File);
-            if (!Complete) break;
-        }
-        if (Index == 128) break;
-        Sleep(25);
-    } while (GetTickCount() - Start < 5000);
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%ls\\Payload\\F%u", Target, Index);
+        File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (File == INVALID_HANDLE_VALUE) break;
+        Complete = ReadFile(File, &Value, sizeof(Value), &Bytes, NULL) && Bytes == sizeof(Value) && Value == Index;
+        CloseHandle(File);
+        if (!Complete) break;
+    }
     ok(Index == 128, "%s file %u was absent or incomplete after the invoking process exited\n", Format, Index);
 
 done:
