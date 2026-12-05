@@ -7026,7 +7026,8 @@ GetFontPenalty(const LOGFONTW *               LogFont,
             }
             break;
         default:
-            if (TM->tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE))
+            /* TODO: OUT_TT_ONLY_PRECIS does not keep raster and stroke fonts out yet */
+            if ((TM->tmPitchAndFamily & TMPF_VECTOR) && !(TM->tmPitchAndFamily & TMPF_TRUETYPE))
             {
                 /* OutputPrecision Penalty 19000 */
                 /* Or OUT_STROKE_PRECIS not requested, and the candidate
