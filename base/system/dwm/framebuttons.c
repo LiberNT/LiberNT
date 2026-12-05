@@ -17,6 +17,7 @@
 #define DWM_FRAME_BUTTON_MAX   256
 
 typedef BOOL (WINAPI *PFN_DRAW_CAPTION_BUTTON)(HDC, const RECT *, UINT, ULONG, BOOL, BOOL);
+typedef BOOL (WINAPI *PFN_IS_THEME_ACTIVE)(VOID);
 
 typedef struct _DWM_FRAME_BUTTON
 {
@@ -34,6 +35,7 @@ static DWM_FRAME_BUTTON g_frameButtons[DWM_FRAME_BUTTON_CACHE];
 static ULONG g_frameButtonStamp;
 static PFN_DRAW_CAPTION_BUTTON g_drawCaptionButton;
 static BOOL g_drawCaptionButtonLoaded;
+static PVOID g_isThemeActive;
 
 static ULONG
 DwmFrameRgb(COLORREF Color)
@@ -41,17 +43,75 @@ DwmFrameRgb(COLORREF Color)
     return ((Color & 0xFFu) << 16) | (Color & 0xFF00u) | ((Color >> 16) & 0xFFu);
 }
 
+static BOOL
+DwmFrameUsesBackdrop(const DWM_WIN *Window)
+{
+    return Window->BackdropType >= DWM_BACKDROP_MAIN &&
+           Window->BackdropType <= DWM_BACKDROP_TABBED &&
+           Window->BackdropRegion != 0;
+}
+
 ULONG
 DwmFrameKey(const DWM_WIN *Window)
 {
     BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
 
-    if (Window->BackdropType >= DWM_BACKDROP_MAIN &&
-        Window->BackdropType <= DWM_BACKDROP_TABBED &&
-        Window->BackdropRegion != 0)
+    if (DwmFrameUsesBackdrop(Window))
         return DwmFrameRgb(Active && !Window->ContentBackdrop ? Window->BackdropColor :
                                                                 Window->BackdropColorization);
     return DwmFrameRgb(GetSysColor(Active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
+}
+
+static PFN_IS_THEME_ACTIVE
+DwmFrameIsThemeActiveProc(VOID)
+{
+    PVOID Proc = InterlockedCompareExchangePointer(&g_isThemeActive, NULL, NULL);
+    HMODULE Module;
+
+    if (Proc != NULL)
+        return (PFN_IS_THEME_ACTIVE)Proc;
+    Module = LoadLibraryW(L"uxtheme.dll");
+    if (Module == NULL)
+        return NULL;
+    Proc = (PVOID)GetProcAddress(Module, "IsThemeActive");
+    if (Proc == NULL)
+        return NULL;
+    InterlockedCompareExchangePointer(&g_isThemeActive, Proc, NULL);
+    return (PFN_IS_THEME_ACTIVE)Proc;
+}
+
+ULONG
+DwmFrameGradientKey(const DWM_WIN *Window)
+{
+    BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
+    BOOL Gradient = FALSE;
+    PFN_IS_THEME_ACTIVE IsThemeActiveProc;
+
+    if (DwmFrameUsesBackdrop(Window) ||
+        !SystemParametersInfoW(SPI_GETGRADIENTCAPTIONS, 0, &Gradient, 0) || !Gradient)
+        return DwmFrameKey(Window);
+    IsThemeActiveProc = DwmFrameIsThemeActiveProc();
+    if (IsThemeActiveProc == NULL || IsThemeActiveProc())
+        return DwmFrameKey(Window);
+    return DwmFrameRgb(GetSysColor(Active ? COLOR_GRADIENTACTIVECAPTION : COLOR_GRADIENTINACTIVECAPTION));
+}
+
+ULONG
+DwmFrameColorAt(const DWM_WIN *Window, ULONG Start, ULONG End, LONG X)
+{
+    LONG Width = Window->ClientWidth, Offset = X - Window->ClientX;
+    ULONG Color = 0, Shift;
+
+    if (Start == End || Width <= 0)
+        return Start;
+    Offset = max(0, min(Offset, Width));
+    for (Shift = 0; Shift < 24; Shift += 8)
+    {
+        LONG From = (LONG)((Start >> Shift) & 0xFFu), To = (LONG)((End >> Shift) & 0xFFu);
+
+        Color |= (ULONG)(From + (To - From) * Offset / Width) << Shift;
+    }
+    return Color;
 }
 
 static ULONG
@@ -205,6 +265,9 @@ DwmFrameButtonSignature(const DWM_WIN *Window, ULONG Background)
     }
     Hash = (Hash ^ Window->CaptionState) * 16777619u;
     Hash = (Hash ^ (Window->LayerFlags & (DWM_WINDOW_ACTIVE | DWM_WINDOW_DARK))) * 16777619u;
+    Hash = (Hash ^ (ULONG)Window->ClientX) * 16777619u;
+    Hash = (Hash ^ (ULONG)Window->ClientWidth) * 16777619u;
+    Hash = (Hash ^ DwmFrameGradientKey(Window)) * 16777619u;
     return (Hash ^ Background) * 16777619u;
 }
 
@@ -228,7 +291,7 @@ DwmFrameButtonBounds(const DWM_WIN *Window, RECTL *Bounds)
 ULONG *
 DwmFrameButtonAtlas(const DWM_WIN *Window, ULONG Background, RECTL *Bounds)
 {
-    ULONG Width, Height, Button, Index, Count;
+    ULONG Width, Height, Button, Index, Count, End;
     ULONG *Pixels;
     LONG Row;
 
@@ -243,8 +306,11 @@ DwmFrameButtonAtlas(const DWM_WIN *Window, ULONG Background, RECTL *Bounds)
     Pixels = HeapAlloc(GetProcessHeap(), 0, Count * sizeof(ULONG));
     if (Pixels == NULL)
         return NULL;
-    for (Index = 0; Index < Count; ++Index)
-        Pixels[Index] = Background | 0xFF000000u;
+    End = DwmFrameGradientKey(Window);
+    for (Index = 0; Index < Width; ++Index)
+        Pixels[Index] = DwmFrameColorAt(Window, Background, End, Bounds->left + (LONG)Index) | 0xFF000000u;
+    for (Index = Width; Index < Count; ++Index)
+        Pixels[Index] = Pixels[Index % Width];
     for (Button = 0; Button < DWM_CAPTION_BUTTONS; ++Button)
     {
         const RECTL *Rect = &Window->CaptionButtons[Button];

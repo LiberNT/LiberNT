@@ -14,6 +14,12 @@ extern "C" {
 ULONG
 DwmFrameKey(const DWM_WIN *Window);
 
+ULONG
+DwmFrameGradientKey(const DWM_WIN *Window);
+
+ULONG
+DwmFrameColorAt(const DWM_WIN *Window, ULONG Start, ULONG End, LONG X);
+
 const ULONG *
 DwmFrameButtonImage(const DWM_WIN *Window, ULONG Button, ULONG Background);
 
