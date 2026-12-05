@@ -464,6 +464,144 @@ static void check_stat_fixture(IDWriteFactory7 *factory, const WCHAR *directory,
     IDWriteFontResource_Release(resource);
 }
 
+static void check_font_set_ranges(IDWriteFontSet1 *set, UINT32 index,
+                                  const DWRITE_FONT_AXIS_RANGE *expected, UINT32 count, BOOL missing)
+{
+    const UINT32 capacities[] = {0, 1, count, count + 1};
+    UINT32 i, j;
+
+    for (i = 0; i < ARRAYSIZE(capacities); ++i)
+    {
+        DWRITE_FONT_AXIS_RANGE ranges[16];
+        UINT32 capacity = capacities[i], actual = 0xdeadbeef;
+        HRESULT expected_hr = missing ? E_FAIL : capacity < count ? E_NOT_SUFFICIENT_BUFFER : S_OK, hr;
+
+        memset(ranges, 0xcc, sizeof(ranges));
+        if (index == ~0u)
+            hr = IDWriteFontSet1_GetFontAxisRanges(set, capacity ? ranges : NULL, capacity, &actual);
+        else
+            hr = IDWriteFontSet1_GetFontAxisRanges_(set, index, capacity ? ranges : NULL, capacity, &actual);
+        ok(hr == expected_hr && actual == count,
+           "Index %u capacity %u returned %#lx and %u axes, expected %#lx and %u.\n",
+           index, capacity, hr, actual, expected_hr, count);
+        for (j = 0; j < min(capacity, count); ++j)
+            ok(ranges[j].axisTag == expected[j].axisTag && ranges[j].minValue == expected[j].minValue &&
+               ranges[j].maxValue == expected[j].maxValue, "Unexpected range %u at index %u, capacity %u.\n",
+               j, index, capacity);
+        for (; j < capacity; ++j)
+            ok(!ranges[j].axisTag && ranges[j].minValue == 0 && ranges[j].maxValue == 0,
+               "Unused range %u at index %u, capacity %u was not cleared.\n", j, index, capacity);
+    }
+}
+
+static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
+    static const DWRITE_FONT_AXIS_RANGE regular[] =
+    {
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 400, 400},
+        {DWRITE_FONT_AXIS_TAG_WIDTH, 100, 100},
+        {DWRITE_FONT_AXIS_TAG_ITALIC, 0, 0},
+        {DWRITE_FONT_AXIS_TAG_SLANT, 0, 0},
+    };
+    static const DWRITE_FONT_AXIS_RANGE variable[] =
+    {
+        {DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, 8, 144},
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 100, 1000},
+        {DWRITE_MAKE_OPENTYPE_TAG('G','R','A','D'), -200, 150},
+        {DWRITE_FONT_AXIS_TAG_WIDTH, 25, 151},
+        {DWRITE_FONT_AXIS_TAG_SLANT, -10, 0},
+        {DWRITE_MAKE_OPENTYPE_TAG('X','O','P','Q'), 27, 175},
+        {DWRITE_MAKE_OPENTYPE_TAG('Y','O','P','Q'), 25, 135},
+        {DWRITE_MAKE_OPENTYPE_TAG('X','T','R','A'), 323, 603},
+        {DWRITE_MAKE_OPENTYPE_TAG('Y','T','U','C'), 528, 760},
+        {DWRITE_MAKE_OPENTYPE_TAG('Y','T','L','C'), 416, 570},
+        {DWRITE_MAKE_OPENTYPE_TAG('Y','T','A','S'), 649, 854},
+        {DWRITE_MAKE_OPENTYPE_TAG('Y','T','D','E'), -305, -98},
+        {DWRITE_MAKE_OPENTYPE_TAG('Y','T','F','I'), 560, 788},
+        {DWRITE_FONT_AXIS_TAG_ITALIC, 0, 0},
+    };
+    DWRITE_FONT_AXIS_RANGE combined[ARRAYSIZE(variable)];
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontSet *base;
+    IDWriteFontSet1 *set;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "CreateFontSetBuilder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &base);
+    ok(hr == S_OK, "Creating the empty font set returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontSet_QueryInterface(base, &IID_IDWriteFontSet1, (void **)&set);
+        ok(hr == S_OK, "QueryInterface for the empty font set returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            check_font_set_ranges(set, ~0u, NULL, 0, FALSE);
+            check_font_set_ranges(set, 0, NULL, 0, TRUE);
+            IDWriteFontSet1_Release(set);
+        }
+        IDWriteFontSet_Release(base);
+    }
+    if (directory)
+    {
+        for (i = 0; i < ARRAYSIZE(filenames); ++i)
+        {
+            WCHAR path[MAX_PATH];
+            IDWriteFontFaceReference *reference;
+            IDWriteFontFile *file;
+
+            if (!make_font_path(path, ARRAYSIZE(path), directory, filenames[i]))
+                break;
+            hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+            ok(hr == S_OK, "Creating a file reference for %ls returned %#lx.\n", path, hr);
+            if (FAILED(hr))
+                break;
+            hr = IDWriteFactory7_CreateFontFaceReference_(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, &reference);
+            IDWriteFontFile_Release(file);
+            ok(hr == S_OK, "Creating a face reference for %ls returned %#lx.\n", path, hr);
+            if (FAILED(hr))
+                break;
+            hr = IDWriteFontSetBuilder2_AddFontFaceReference(builder, reference);
+            IDWriteFontFaceReference_Release(reference);
+            ok(hr == S_OK, "Adding %ls to the font set returned %#lx.\n", path, hr);
+            if (FAILED(hr))
+                break;
+        }
+        if (i == ARRAYSIZE(filenames))
+        {
+            hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &base);
+            ok(hr == S_OK, "Creating the fixture font set returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteFontSet_QueryInterface(base, &IID_IDWriteFontSet1, (void **)&set);
+                ok(hr == S_OK, "QueryInterface for the fixture font set returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    combined[0] = variable[1];
+                    combined[1] = variable[3];
+                    combined[2] = regular[2];
+                    combined[2].maxValue = 1;
+                    combined[3] = variable[4];
+                    combined[4] = variable[0];
+                    combined[5] = variable[2];
+                    memcpy(combined + 6, variable + 5, 8 * sizeof(*combined));
+                    check_font_set_ranges(set, 0, regular, ARRAYSIZE(regular), FALSE);
+                    check_font_set_ranges(set, 3, variable, ARRAYSIZE(variable), FALSE);
+                    check_font_set_ranges(set, 4, NULL, 0, TRUE);
+                    check_font_set_ranges(set, ~0u, combined, ARRAYSIZE(combined), FALSE);
+                    IDWriteFontSet1_Release(set);
+                }
+                IDWriteFontSet_Release(base);
+            }
+        }
+    }
+    IDWriteFontSetBuilder2_Release(builder);
+}
+
 START_TEST(FontAxisMetadata)
 {
     static const struct axis_fixture fixtures[] =
@@ -522,6 +660,8 @@ START_TEST(FontAxisMetadata)
             check_font(factory, directory, &tahoma);
         }
     }
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_FIXTURES", directory, ARRAYSIZE(directory));
+    test_font_set_ranges(factory, length && length < ARRAYSIZE(directory) ? directory : NULL);
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_STAT_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
         for (i = 0; i < ARRAYSIZE(stat_fixtures); ++i)
