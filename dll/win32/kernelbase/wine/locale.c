@@ -5611,7 +5611,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesEx( LOCALE_ENUMPROCEX proc, DWORD
                                                    LPARAM param, void *reserved )
 {
     WCHAR buffer[LOCALE_NAME_MAX_LENGTH];
-    DWORD i, flags;
+    DWORD i, flags, filter_flags;
 
     if (reserved)
     {
@@ -5636,7 +5636,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesEx( LOCALE_ENUMPROCEX proc, DWORD
             flags = LOCALE_ALTERNATE_SORTS;
         else
             flags = LOCALE_WINDOWS | (locale->inotneutral ? LOCALE_SPECIFICDATA : LOCALE_NEUTRALDATA);
-        if (wanted_flags && !(flags & wanted_flags)) continue;
+        filter_flags = *str ? flags : LOCALE_WINDOWS | LOCALE_NEUTRALDATA;
+        if (wanted_flags && !(filter_flags & wanted_flags)) continue;
         if (!proc( buffer, flags, param )) break;
     }
     return TRUE;
