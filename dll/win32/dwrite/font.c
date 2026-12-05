@@ -3442,23 +3442,24 @@ static ULONG WINAPI dwritefontcollection_AddRef(IDWriteFontCollection3 *iface)
 static ULONG WINAPI dwritefontcollection_Release(IDWriteFontCollection3 *iface)
 {
     struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3(iface);
-    ULONG refcount = InterlockedDecrement(&collection->refcount);
+    IDWriteFactory7 *factory = collection->factory;
+    ULONG refcount;
     size_t i;
+
+    factory_lock(factory);
+    refcount = InterlockedDecrement(&collection->refcount);
+    if (!refcount)
+        factory_detach_fontcollection(factory, iface);
+    factory_unlock(factory);
 
     TRACE("%p, refcount %ld.\n", iface, refcount);
 
     if (!refcount)
     {
 #ifdef __REACTOS__
-        IDWriteFactory7 *factory = collection->factory;
         BOOL com_factory_ref = collection->com_factory_ref;
-
-        factory_detach_fontcollection(factory, iface);
-        if (com_factory_ref)
-            IDWriteFactory7_Release(factory);
-#else
-        factory_detach_fontcollection(collection->factory, iface);
 #endif
+
         for (i = 0; i < collection->count; ++i)
             release_fontfamily_data(collection->family_data[i]);
         for (i = 0; i < collection->set.count; ++i)
@@ -3467,8 +3468,16 @@ static ULONG WINAPI dwritefontcollection_Release(IDWriteFontCollection3 *iface)
         if (collection->expiration_event)
             CloseHandle(collection->expiration_event);
 #endif
+        free(collection->set.entries);
         free(collection->family_data);
         free(collection);
+#ifdef __REACTOS__
+        if (com_factory_ref)
+            IDWriteFactory7_Release(factory);
+        factory_internal_release(factory);
+#else
+        IDWriteFactory7_Release(factory);
+#endif
     }
 
     return refcount;
@@ -5079,7 +5088,7 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
         hr = IDWriteFontSetBuilder1_CreateFontSet(builder, &fontset);
 
     if (SUCCEEDED(hr))
-        hr = create_font_collection_from_set(factory, fontset, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE,
+        hr = create_font_collection_from_set(factory, fontset, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, FALSE,
                  &IID_IDWriteFontCollection3, (void **)ret);
 
     LIST_FOR_EACH_ENTRY_SAFE(fileenum, fileenum2, &scannedfiles, struct fontfile_enum, entry)
@@ -5159,7 +5168,7 @@ static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collectio
 }
 
 HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet *fontset,
-        DWRITE_FONT_FAMILY_MODEL family_model, REFGUID riid, void **ret)
+        DWRITE_FONT_FAMILY_MODEL family_model, BOOL system, REFGUID riid, void **ret)
 {
     struct dwrite_fontset *set = unsafe_impl_from_IDWriteFontSet(fontset);
     struct dwrite_fontcollection *collection;
@@ -5178,6 +5187,13 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
     }
 
     init_font_collection(collection, factory, family_model);
+#ifdef __REACTOS__
+    if (system)
+    {
+        IDWriteFactory7_AddRef(factory);
+        collection->com_factory_ref = TRUE;
+    }
+#endif
 
     collection->set.count = set->count;
     for (i = 0; i < set->count; ++i)
@@ -5255,33 +5271,6 @@ static HRESULT create_local_file_reference(IDWriteFactory7 *factory, const WCHAR
     }
     else
         hr = IDWriteFactory7_CreateFontFileReference(factory, filename, NULL, file);
-
-    return hr;
-}
-
-HRESULT get_system_fontcollection(IDWriteFactory7 *factory, DWRITE_FONT_FAMILY_MODEL family_model,
-        IDWriteFontCollection **collection)
-{
-    IDWriteFontSet *fontset;
-    HRESULT hr;
-
-    *collection = NULL;
-
-    if (SUCCEEDED(hr = get_system_fontset(factory, FALSE, &IID_IDWriteFontSet, (void **)&fontset)))
-    {
-        hr = create_font_collection_from_set(factory, fontset, family_model, &IID_IDWriteFontCollection, (void **)collection);
-        IDWriteFontSet_Release(fontset);
-#ifdef __REACTOS__
-        if (SUCCEEDED(hr))
-        {
-            struct dwrite_fontcollection *object = impl_from_IDWriteFontCollection3((IDWriteFontCollection3 *)*collection);
-
-            assert(!object->com_factory_ref);
-            IDWriteFactory7_AddRef(factory);
-            object->com_factory_ref = TRUE;
-        }
-#endif
-    }
 
     return hr;
 }

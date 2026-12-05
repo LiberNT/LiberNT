@@ -353,8 +353,6 @@ extern BOOL localizedstrings_contains(IDWriteLocalizedStrings *strings, const WC
 extern HRESULT create_font_property_list(IDWriteStringList **list);
 extern HRESULT font_property_list_add_strings(IDWriteStringList *list, IDWriteLocalizedStrings *strings,
         const WCHAR *preferred_locales);
-extern HRESULT get_system_fontcollection(IDWriteFactory7 *factory, DWRITE_FONT_FAMILY_MODEL family_model,
-        IDWriteFontCollection **collection);
 extern HRESULT get_eudc_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 **collection);
 extern IDWriteTextAnalyzer2 *get_text_analyzer(void);
 extern HRESULT create_font_file(IDWriteFontFileLoader *loader, const void *reference_key, UINT32 key_size, IDWriteFontFile **font_file);
@@ -405,8 +403,7 @@ extern HRESULT create_fontset_builder(IDWriteFactory7 *factory, BOOL is_system, 
 extern HRESULT compute_glyph_origins(DWRITE_GLYPH_RUN const *run, DWRITE_MEASURING_MODE measuring_mode,
         D2D1_POINT_2F baseline_origin, DWRITE_MATRIX const *transform, D2D1_POINT_2F *origins);
 extern HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet *set,
-        DWRITE_FONT_FAMILY_MODEL family_model, REFGUID riid, void **ret);
-extern HRESULT get_system_fontset(IDWriteFactory7 *factory, BOOL local_only, REFIID riid, void **obj);
+        DWRITE_FONT_FAMILY_MODEL family_model, BOOL system, REFGUID riid, void **ret);
 #ifdef __REACTOS__
 extern void factory_internal_addref(IDWriteFactory7 *factory);
 extern void factory_internal_release(IDWriteFactory7 *factory);

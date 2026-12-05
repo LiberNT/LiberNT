@@ -2472,7 +2472,7 @@ static HRESULT get_system_set(IDWriteFactory7 *factory, enum system_font_set_kin
     return IDWriteFactory6_GetSystemFontSet((IDWriteFactory6 *)factory, kind == SYSTEM_SET_DOWNLOADABLE, set);
 }
 
-static void check_per_user_font_source(IDWriteFontSet *set)
+static void check_per_user_font_source(IDWriteFontSet *set, UINT32 expected)
 {
     static const DWRITE_FONT_PROPERTY property =
     {
@@ -2489,7 +2489,7 @@ static void check_per_user_font_source(IDWriteFontSet *set)
         return;
 
     count = IDWriteFontSet_GetFontCount(matches);
-    ok(count == 1, "Expected one installed per-user font, got %u.\n", count);
+    ok(count == expected, "Expected %u installed per-user fonts, got %u.\n", expected, count);
     hr = IDWriteFontSet_QueryInterface(matches, &IID_IDWriteFontSet3, (void **)&sources);
     ok(hr == S_OK, "Getting source information returned %#lx.\n", hr);
     if (SUCCEEDED(hr))
@@ -2499,6 +2499,20 @@ static void check_per_user_font_source(IDWriteFontSet *set)
         IDWriteFontSet3_Release(sources);
     }
     IDWriteFontSet_Release(matches);
+}
+
+static void check_per_user_collection_font(IDWriteFontCollection3 *collection, UINT32 expected)
+{
+    IDWriteFontSet1 *set;
+    HRESULT hr;
+
+    hr = IDWriteFontCollection3_GetFontSet(collection, &set);
+    ok(hr == S_OK, "Getting the collection font set returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        check_per_user_font_source((IDWriteFontSet *)set, expected);
+        IDWriteFontSet1_Release(set);
+    }
 }
 
 static void test_per_user_system_font(IDWriteFactory7 *factory)
@@ -2515,7 +2529,7 @@ static void test_per_user_system_font(IDWriteFactory7 *factory)
         ok(hr == S_OK, "Getting system set %u returned %#lx.\n", i, hr);
         if (SUCCEEDED(hr))
         {
-            check_per_user_font_source((IDWriteFontSet *)set);
+            check_per_user_font_source((IDWriteFontSet *)set, 1);
             IDWriteFontSet1_Release(set);
         }
     }
@@ -2525,14 +2539,51 @@ static void test_per_user_system_font(IDWriteFactory7 *factory)
         ok(hr == S_OK, "Getting collection for model %u returned %#lx.\n", model, hr);
         if (FAILED(hr))
             continue;
-        hr = IDWriteFontCollection3_GetFontSet(collection, &set);
-        ok(hr == S_OK, "Getting font set for model %u returned %#lx.\n", model, hr);
-        if (SUCCEEDED(hr))
-        {
-            check_per_user_font_source((IDWriteFontSet *)set);
-            IDWriteFontSet1_Release(set);
-        }
+        check_per_user_collection_font(collection, 1);
         IDWriteFontCollection3_Release(collection);
+    }
+}
+
+static void test_per_user_font_refresh(IDWriteFactory7 *factory)
+{
+    IDWriteFontCollection3 *collections[2] = {0};
+    IDWriteFontSet2 *sets[2] = {0};
+    unsigned int i;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAYSIZE(sets); ++i)
+    {
+        hr = IDWriteFactory7_GetSystemFontCollection(factory, FALSE, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC,
+                &collections[i]);
+        ok(hr == S_OK, "Getting system collection %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            break;
+        hr = IDWriteFactory7_GetSystemFontSet(factory, FALSE, &sets[i]);
+        ok(hr == S_OK, "Getting system font set %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            break;
+        check_per_user_collection_font(collections[i], i);
+        check_per_user_font_source((IDWriteFontSet *)sets[i], i);
+        if (!i)
+        {
+            trace("Per-user font installation baseline captured.\n");
+            Sleep(80000);
+        }
+    }
+    if (i == ARRAYSIZE(sets))
+    {
+        ok(!same_font_set((IUnknown *)sets[0], (IUnknown *)sets[1]), "The system set identity did not change.\n");
+        ok(!same_font_set((IUnknown *)collections[0], (IUnknown *)collections[1]),
+                "The system collection identity did not change.\n");
+        check_per_user_collection_font(collections[0], 0);
+        check_per_user_font_source((IDWriteFontSet *)sets[0], 0);
+    }
+    for (i = 0; i < ARRAYSIZE(sets); ++i)
+    {
+        if (sets[i])
+            IDWriteFontSet2_Release(sets[i]);
+        if (collections[i])
+            IDWriteFontCollection3_Release(collections[i]);
     }
 }
 
@@ -3103,6 +3154,14 @@ START_TEST(FontAxisMetadata)
     ok(hr == S_OK, "DWriteCreateFactory returned %#lx.\n", hr);
     if (FAILED(hr))
         return;
+
+    if (GetEnvironmentVariableW(L"LIBERNT_DWRITE_USER_FONT_REFRESH", installed, ARRAYSIZE(installed)) == 1 &&
+            installed[0] == '1')
+    {
+        test_per_user_font_refresh(factory);
+        IDWriteFactory7_Release(factory);
+        return;
+    }
 
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
