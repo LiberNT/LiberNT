@@ -2714,6 +2714,7 @@ struct stat_name_axis
     float coordinate;
     BOOL wss;
     BOOL compound;
+    BOOL has_elided_link;
 };
 
 static int __cdecl stat_name_axis_compare(const void *left, const void *right)
@@ -2786,6 +2787,9 @@ static void opentype_select_stat_labels(const struct dwrite_fonttable *stat, con
             continue;
         axis = &axes[index];
         opentype_read_stat_axis_value(value, i, &info);
+        if (GET_BE_WORD(value->format) == 3 && (info.flags & STAT_AXIS_VALUE_ELIDABLE) &&
+                axis->coordinate == GET_BE_FIXED(value->minimum))
+            axis->has_elided_link = TRUE;
         distance = max(axis->coordinate, info.nominal) - min(axis->coordinate, info.nominal);
         previous = max(axis->coordinate, axis->choice.nominal) - min(axis->coordinate, axis->choice.nominal);
         if (!distance)
@@ -2866,7 +2870,8 @@ HRESULT opentype_get_variation_name(const struct file_stream_desc *desc, DWRITE_
 {
     const BOOL postscript = property == DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME;
     const BOOL wss_family = property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME;
-    const BOOL family = postscript || wss_family || property == DWRITE_FONT_PROPERTY_ID_FULL_NAME;
+    const BOOL win32 = property == DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME;
+    const BOOL family = postscript || wss_family || win32 || property == DWRITE_FONT_PROPERTY_ID_FULL_NAME;
     const BOOL wss = property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME;
     struct dwrite_fonttable stat, name = {0};
     struct stat_name_axis *axes = NULL;
@@ -2933,7 +2938,7 @@ HRESULT opentype_get_variation_name(const struct file_stream_desc *desc, DWRITE_
     for (i = 0; i < axis_count; ++i)
     {
         if (!axes[i].rank || (axes[i].choice.flags & STAT_AXIS_VALUE_ELIDABLE) ||
-                (wss && !axes[i].wss) || (wss_family && axes[i].wss))
+                (wss && !axes[i].wss) || (wss_family && axes[i].wss) || (win32 && axes[i].has_elided_link))
             continue;
         if (SUCCEEDED(opentype_get_font_strings_from_id(&name, axes[i].choice.name_id, &parts[used])))
             ++used;
