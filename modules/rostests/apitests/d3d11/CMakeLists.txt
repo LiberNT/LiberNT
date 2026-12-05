@@ -1,4 +1,4 @@
-add_executable(d3d11_apitest cb_offset.c clear_view.c device_commit.c device_flags.c format_rules.c hal_render.c hal_resource.c hazards.c indirect_rules.c kmt_forwards.c map_default.c null_output.c null_swapchain_desc.c om_uavs.c optional_get.c query_rules.c so_rules.c state_rules.c stencil_ref.c texture_rules.c uav_slots.c va_bits.c viewport_rules.c warp_device.c winrt_interop.c testlist.c)
+add_executable(d3d11_apitest cb_offset.c clear_view.c device_commit.c device_flags.c format_rules.c hal_render.c hal_resource.c hazards.c indirect_rules.c kmt_forwards.c map_default.c null_output.c null_swapchain_desc.c om_uavs.c optional_get.c query_rules.c shared_flags.c so_rules.c state_rules.c stencil_ref.c texture_rules.c uav_slots.c va_bits.c viewport_rules.c warp_device.c winrt_interop.c testlist.c)
 target_link_libraries(d3d11_apitest wine dxguid dx10guid uuid)
 set_module_type(d3d11_apitest win32cui)
 add_dependencies(d3d11_apitest d3d_idl_headers)

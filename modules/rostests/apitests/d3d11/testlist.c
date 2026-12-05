@@ -16,6 +16,7 @@ extern void func_null_swapchain_desc(void);
 extern void func_om_uavs(void);
 extern void func_optional_get(void);
 extern void func_query_rules(void);
+extern void func_shared_flags(void);
 extern void func_so_rules(void);
 extern void func_state_rules(void);
 extern void func_stencil_ref(void);
@@ -44,6 +45,7 @@ const struct test winetest_testlist[] =
     { "om_uavs", func_om_uavs },
     { "optional_get", func_optional_get },
     { "query_rules", func_query_rules },
+    { "shared_flags", func_shared_flags },
     { "so_rules", func_so_rules },
     { "state_rules", func_state_rules },
     { "stencil_ref", func_stencil_ref },
