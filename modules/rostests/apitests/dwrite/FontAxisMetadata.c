@@ -826,7 +826,7 @@ static void test_variable_font_faces(IDWriteFactory7 *factory, const WCHAR *dire
 }
 
 static void check_named_instance_names(IDWriteFontSet1 *set, UINT32 index, const WCHAR *full,
-        const WCHAR *postscript, const WCHAR *wss, const WCHAR *typographic)
+        const WCHAR *postscript, const WCHAR *family, const WCHAR *wss, const WCHAR *typographic)
 {
     const struct
     {
@@ -837,6 +837,7 @@ static void check_named_instance_names(IDWriteFontSet1 *set, UINT32 index, const
     {
         {DWRITE_FONT_PROPERTY_ID_FULL_NAME, full},
         {DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, postscript},
+        {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, family},
         {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME, wss},
         {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME, typographic},
     };
@@ -916,14 +917,17 @@ static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR 
                 if (i)
                 {
                     check_named_instance_names(set, 0, L"Oswald ExtraLight", L"Oswald-ExtraLight",
-                            L"ExtraLight", L"ExtraLight");
-                    check_named_instance_names(set, 2, L"Oswald", L"Oswald", L"Regular", L"Regular");
+                            L"Oswald", L"ExtraLight", L"ExtraLight");
+                    check_named_instance_names(set, 2, L"Oswald", L"Oswald", L"Oswald", L"Regular", L"Regular");
                 }
                 else
                 {
-                    check_named_instance_names(set, 3, L"Roboto Flex", L"RobotoFlex", L"Regular", L"Regular");
-                    check_named_instance_names(set, 9, L"Roboto Flex Black", L"RobotoFlex-Black", L"Black", L"Black");
-                    check_named_instance_names(set, 19, L"Roboto Flex Black", L"RobotoFlex-Black", L"Black", L"Black");
+                    check_named_instance_names(set, 3, L"Roboto Flex", L"RobotoFlex", L"Roboto Flex",
+                            L"Regular", L"Regular");
+                    check_named_instance_names(set, 9, L"Roboto Flex Black", L"RobotoFlex-Black", L"Roboto Flex",
+                            L"Black", L"Black");
+                    check_named_instance_names(set, 19, L"Roboto Flex Black", L"RobotoFlex-Black", L"Roboto Flex",
+                            L"Black", L"Black");
                 }
             }
             for (index = 0; index < min(IDWriteFontSet1_GetFontCount(set), fixtures[i].count); ++index)
@@ -993,9 +997,9 @@ static void test_font_set_compound_names(IDWriteFactory7 *factory, const WCHAR *
     if (IDWriteFontSet1_GetFontCount(set) == 64)
     {
         check_named_instance_names(set, 0, L"Recursive Mono Linear Light", L"Recursive-Mono-Linear-Light",
-                L"Light", L"Mono Linear Light");
+                L"Recursive Mono Linear", L"Light", L"Mono Linear Light");
         check_named_instance_names(set, 5, L"Recursive Mono Linear Italic", L"Recursive-Mono-Linear-Italic",
-                L"Italic", L"Mono Linear Italic");
+                L"Recursive Mono Linear", L"Italic", L"Mono Linear Italic");
     }
     IDWriteFontSet1_Release(set);
 }
