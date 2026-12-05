@@ -1,0 +1,116 @@
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE               "Терминал"
+    IDS_NEW_TAB                 "Новая вкладка"
+    IDS_SETTINGS                "Параметры"
+    IDS_ABOUT                   "О программе"
+    IDS_CLOSE_ALL_TABS          "В этом окне открыто несколько вкладок. Закрыть все?"
+    IDS_CLOSE_ALL_TABS_TITLE    "Закрыть все вкладки"
+    IDS_PROCESS_EXITED          "[Процесс завершился с кодом %lu. Нажмите Enter, чтобы закрыть эту вкладку.]"
+    IDS_START_FAILED            "Не удалось запустить этот профиль.\r\n\r\n%s"
+    IDS_SETTINGS_ERROR          "Параметры терминала"
+    IDS_FIND_HINT               "Найти"
+    IDS_FIND_COUNT              "%d из %d"
+    IDS_FIND_NONE               "Нет результатов"
+    IDS_RENAME_TAB              "Переименовать вкладку"
+    IDS_OPEN_SETTINGS_FILE      "Открыть файл параметров"
+    IDS_DUPLICATE_TAB           "Дублировать вкладку"
+    IDS_CLOSE_TAB               "Закрыть вкладку"
+    IDS_CLOSE_OTHER_TABS        "Закрыть остальные вкладки"
+    IDS_CLOSE_TABS_RIGHT        "Закрыть вкладки справа"
+    IDS_COPYRIGHT               "(C) Copyright 2026 LiberNT Team."
+    IDS_VERSION_LINE            "Версия 1.0"
+    IDS_DESCRIPTION             "Терминал с поддержкой вкладок для командной строки, PowerShell и оболочек Linux."
+    IDS_COPY                    "Копировать"
+    IDS_PASTE                   "Вставить"
+    IDS_SELECT_ALL              "Выделить все"
+    IDS_FIND                    "Найти"
+    IDS_CLEAR_BUFFER            "Очистить буфер"
+    IDS_PROFILE_NEW             "Новый профиль"
+    IDS_SCHEME_NEW              "Новая схема"
+    IDS_SETTINGS_SAVED          "Параметры сохранены."
+    IDS_SETTINGS_SAVE_FAILED    "Не удалось сохранить параметры"
+
+    IDS_THEME_SYSTEM            "Использовать системный параметр"
+    IDS_THEME_LIGHT             "Светлая"
+    IDS_THEME_DARK              "Темная"
+    IDS_CURSOR_BAR              "Вертикальная черта"
+    IDS_CURSOR_BLOCK            "Закрашенный прямоугольник"
+    IDS_CURSOR_UNDERLINE        "Подчеркивание"
+    IDS_EXIT_GRACEFUL           "Закрывать при успешном завершении"
+    IDS_EXIT_ALWAYS             "Всегда закрывать"
+    IDS_EXIT_NEVER              "Оставить вкладку открытой"
+    IDS_COLUMN_ACTION           "Действие"
+    IDS_COLUMN_KEYS             "Клавиши"
+    IDS_COLOR_FOREGROUND        "Текст"
+    IDS_COLOR_BACKGROUND        "Фон"
+    IDS_COLOR_CURSOR            "Курсор"
+    IDS_COLOR_SELECTION         "Выделение"
+
+    IDS_SETTINGS_WINDOW         "Параметры терминала"
+    IDS_SET_SECTION_PROFILES    "Профили"
+    IDS_SET_SECTION_COLORS      "Цвета"
+    IDS_SET_SECTION_WINDOW      "Окно"
+    IDS_SET_SECTION_KEYS        "Клавиши"
+    IDS_SET_ADD                 "Добавить"
+    IDS_SET_NAME                "Имя"
+    IDS_SET_COMMAND             "Командная строка"
+    IDS_SET_DIRECTORY           "Начальная папка"
+    IDS_SET_TAB_TITLE           "Имя вкладки"
+    IDS_SET_FONT                "Шрифт и размер"
+    IDS_SET_BOLD                "Полужирный"
+    IDS_SET_CURSOR              "Курсор"
+    IDS_SET_BLINK               "Мигание"
+    IDS_SET_HISTORY             "Строк в истории"
+    IDS_SET_PADDING             "Отступы"
+    IDS_SET_ON_EXIT             "При завершении процесса"
+    IDS_SET_KEEP_TITLE          "Сохранять заданное здесь имя вкладки"
+    IDS_SET_BELL_SOUND          "Воспроизводить звуковой сигнал"
+    IDS_SET_HIDDEN              "Скрыть из меню новой вкладки"
+    IDS_SET_SCHEME_NAME         "Имя схемы"
+    IDS_SET_SCHEME_COLORS       "Текст и курсор"
+    IDS_SET_PALETTE             "Палитра"
+    IDS_SET_DEFAULT_PROFILE     "Профиль по умолчанию"
+    IDS_SET_THEME               "Тема"
+    IDS_SET_WINDOW_SIZE         "Размер нового окна"
+    IDS_SET_COLUMNS             "столбцы"
+    IDS_SET_ROWS                "строки"
+    IDS_SET_WORD_DELIMITERS     "Разделители слов"
+    IDS_SET_COPY_ON_SELECT      "Автоматически копировать текст при выделении"
+    IDS_SET_CONFIRM_CLOSE       "Спросить перед закрытием окна с несколькими вкладками"
+    IDS_SET_BELL_MARK           "Помечать фоновые вкладки, подавшие звуковой сигнал"
+    IDS_SET_DUPLICATE           "Дублировать"
+    IDS_SET_DELETE              "Удалить"
+    IDS_SET_BROWSE              "Обзор..."
+    IDS_SET_ASSIGN              "Назначить"
+    IDS_SET_REMOVE              "Убрать"
+    IDS_SET_RESET               "Сбросить все"
+    IDS_SET_SAVE                "Сохранить"
+    IDS_SET_CANCEL              "Отмена"
+    IDS_SET_OPEN_JSON           "Редактировать settings.json"
+END
+
+IDD_ABOUT DIALOGEX 0, 0, 250, 104
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "О программе «Терминал»"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON            "", IDC_ABOUT_ICON, 12, 12, 32, 32
+    LTEXT           "", IDC_ABOUT_NAME, 54, 12, 186, 10
+    LTEXT           "", IDC_ABOUT_VERSION, 54, 25, 186, 10
+    LTEXT           "", IDC_ABOUT_COPYRIGHT, 54, 38, 186, 10
+    LTEXT           "", IDC_ABOUT_DESCRIPTION, 54, 54, 186, 22
+    DEFPUSHBUTTON   "OK", IDOK, 190, 82, 50, 14
+END
+
+IDD_RENAME DIALOGEX 0, 0, 220, 58
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Переименовать вкладку"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    EDITTEXT        IDC_RENAME_EDIT, 7, 9, 206, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "OK", IDOK, 108, 36, 50, 14
+    PUSHBUTTON      "Отмена", IDCANCEL, 163, 36, 50, 14
+END
