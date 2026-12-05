@@ -4245,6 +4245,76 @@ test_width_conversion_classes(void)
 }
 
 static void
+test_mixed_count_position_edges(void)
+{
+    enum { K_PREN, K_INT, K_INT_END, K_FIRSTC, K_STR, K_SUPP, K_COUNTCH };
+    static const struct { const char *name; const char *input; const char *format; int kind; int nret; int nerr; int nx; int ncount; unsigned nch; unsigned nd0; unsigned nd1; int wret; int werr; int wx; int wcount; unsigned wch; unsigned wd0; unsigned wd1; } cases[] = {
+        { "pre-n1", "123x", "%1n%d%c", K_PREN, 2, 0, 123, 0, 0x78, 0x5a, 0x5a, 2, 0, 123, 0, 0x78, 0x5a, 0x5a },
+        { "pre-n5", "123x", "%5n%d%c", K_PREN, 2, 0, 123, 0, 0x78, 0x5a, 0x5a, 2, 0, 123, 0, 0x78, 0x5a, 0x5a },
+        { "post-d-w1", "123x", "%1d%5n%c", K_INT, 2, 0, 1, 1, 0x32, 0x5a, 0x5a, 2, 0, 1, 1, 0x32, 0x5a, 0x5a },
+        { "post-d-w3", "123x", "%3d%1n%c", K_INT, 2, 0, 123, 3, 0x78, 0x5a, 0x5a, 2, 0, 123, 3, 0x78, 0x5a, 0x5a },
+        { "post-d-exact", "123", "%3d%1n%c", K_INT, 1, 0, 123, 3, 0x5a, 0x5a, 0x5a, 1, 0, 123, 3, 0x5a, 0x5a, 0x5a },
+        { "post-d-endfmt", "123", "%3d%1n", K_INT_END, 1, 0, 123, 3, 0x5a, 0x5a, 0x5a, 1, 0, 123, 3, 0x5a, 0x5a, 0x5a },
+        { "post-c", "abx", "%c%5n%c", K_FIRSTC, 2, 0, 7, 1, 0x62, 0x61, 0x5a, 2, 0, 7, 1, 0x62, 0x61, 0x5a },
+        { "post-s", "ab x", "%s%1n%c", K_STR, 2, 0, 7, 2, 0x20, 0x61, 0x62, 2, 0, 7, 2, 0x20, 0x61, 0x62 },
+        { "post-sw", "abx", "%1s%5n%c", K_STR, 2, 0, 7, 1, 0x62, 0x61, 0x0, 2, 0, 7, 1, 0x62, 0x61, 0x0 },
+        { "supp-d", "123x", "%*3d%5n%c", K_SUPP, 1, 0, 7, 3, 0x78, 0x5a, 0x5a, 1, 0, 7, 3, 0x78, 0x5a, 0x5a },
+        { "supp-c", "abx", "%*2c%1n%c", K_SUPP, 1, 0, 7, 2, 0x78, 0x5a, 0x5a, 1, 0, 7, 2, 0x78, 0x5a, 0x5a },
+        { "supp-s", "abx", "%*1s%5n%c", K_SUPP, 1, 0, 7, 1, 0x62, 0x5a, 0x5a, 1, 0, 7, 1, 0x62, 0x5a, 0x5a },
+        { "empty-countc", "", "%1n%c", K_COUNTCH, 0, 0, 7, 0, 0x5a, 0x5a, 0x5a, 0, 0, 7, 0, 0x5a, 0x5a, 0x5a },
+        { "space-countc", " ", "%1n%c", K_COUNTCH, 1, 0, 7, 0, 0x20, 0x5a, 0x5a, 1, 0, 7, 0, 0x20, 0x5a, 0x5a },
+        { "lead-int", " 7x", "%d%1n%c", K_INT, 2, 0, 7, 2, 0x78, 0x5a, 0x5a, 2, 0, 7, 2, 0x78, 0x5a, 0x5a },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        wchar_t winput[64], wformat[64], wd[16], wch;
+        unsigned int length = strlen(cases[i].input);
+        int r, e, x, count, k;
+        char d[16], ch;
+        memset(d, 'Z', sizeof(d)); x = 7; count = -7; ch = 'Z'; errno = 0;
+        if (cases[i].kind == K_PREN)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, &count, &x, &ch, 1u);
+        else if (cases[i].kind == K_INT)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, &x, &count, &ch, 1u);
+        else if (cases[i].kind == K_INT_END)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, &x, &count);
+        else if (cases[i].kind == K_FIRSTC)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, d, 1u, &count, &ch, 1u);
+        else if (cases[i].kind == K_STR)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, d, 8u, &count, &ch, 1u);
+        else
+            r = psnscanf_s(cases[i].input, length, cases[i].format, &count, &ch, 1u);
+        e = errno;
+        ok(r == cases[i].nret && e == cases[i].nerr && x == cases[i].nx && count == cases[i].ncount,
+           "n-mcp-%s ret=%d errno=%d x=%08x count=%d\n", cases[i].name, r, e, x, count);
+        ok((unsigned char)ch == cases[i].nch && (unsigned char)d[0] == cases[i].nd0 && (unsigned char)d[1] == cases[i].nd1,
+           "n-mcp-%s outputs ch=%02x d=%02x,%02x\n", cases[i].name, (unsigned char)ch, (unsigned char)d[0], (unsigned char)d[1]);
+        for (k = 0; k < (int)length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        for (k = 0; k < 16; k++) wd[k] = L'Z';
+        x = 7; count = -7; wch = L'Z'; errno = 0;
+        if (cases[i].kind == K_PREN)
+            r = psnwscanf_s(winput, length, wformat, &count, &x, &wch, 1u);
+        else if (cases[i].kind == K_INT)
+            r = psnwscanf_s(winput, length, wformat, &x, &count, &wch, 1u);
+        else if (cases[i].kind == K_INT_END)
+            r = psnwscanf_s(winput, length, wformat, &x, &count);
+        else if (cases[i].kind == K_FIRSTC)
+            r = psnwscanf_s(winput, length, wformat, wd, 1u, &count, &wch, 1u);
+        else if (cases[i].kind == K_STR)
+            r = psnwscanf_s(winput, length, wformat, wd, 8u, &count, &wch, 1u);
+        else
+            r = psnwscanf_s(winput, length, wformat, &count, &wch, 1u);
+        e = errno;
+        ok(r == cases[i].wret && e == cases[i].werr && x == cases[i].wx && count == cases[i].wcount,
+           "w-mcp-%s ret=%d errno=%d x=%08x count=%d\n", cases[i].name, r, e, x, count);
+        ok((unsigned)wch == cases[i].wch && (unsigned)wd[0] == cases[i].wd0 && (unsigned)wd[1] == cases[i].wd1,
+           "w-mcp-%s outputs ch=%04x d=%04x,%04x\n", cases[i].name, (unsigned)wch, (unsigned)wd[0], (unsigned)wd[1]);
+    }
+}
+static void
 test_length_secure_boundary_edges(void)
 {
     enum { K_INT, K_STR, K_SET };
@@ -5413,6 +5483,7 @@ START_TEST(secure_scanf)
     test_format_end_edges();
     test_zero_width_control_edges();
     test_width_conversion_classes();
+    test_mixed_count_position_edges();
     test_length_secure_boundary_edges();
     test_suppressed_nonzero_literal_edges();
     test_nonzero_count_prefix_edges();
