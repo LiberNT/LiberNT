@@ -270,6 +270,24 @@ static void TestWarningNames(PFN_U_ERROR_NAME ErrorName)
     CheckStatusName(ErrorName, -119, "[BOGUS UErrorCode]");
 }
 
+static void TestStandardErrorNames(PFN_U_ERROR_NAME ErrorName)
+{
+    static const char *const Names[] =
+    {
+        "U_RESOURCE_TYPE_MISMATCH", "U_ILLEGAL_ESCAPE_SEQUENCE", "U_UNSUPPORTED_ESCAPE_SEQUENCE",
+        "U_NO_SPACE_AVAILABLE", "U_CE_NOT_FOUND_ERROR", "U_PRIMARY_TOO_LONG_ERROR",
+        "U_STATE_TOO_OLD_ERROR", "U_TOO_MANY_ALIASES_ERROR", "U_ENUM_OUT_OF_SYNC_ERROR",
+        "U_INVARIANT_CONVERSION_ERROR", "U_INVALID_STATE_ERROR", "U_COLLATOR_VERSION_MISMATCH",
+        "U_USELESS_COLLATOR_ERROR", "U_NO_WRITE_PERMISSION", "U_INPUT_TOO_LONG_ERROR"
+    };
+
+    CheckStatusName(ErrorName, 16, "U_UNSUPPORTED_ERROR");
+    for (int32_t Index = 0; Index < (int32_t)ARRAYSIZE(Names); ++Index)
+        CheckStatusName(ErrorName, 17 + Index, Names[Index]);
+    CheckStatusName(ErrorName, 32, "[BOGUS UErrorCode]");
+    CheckStatusName(ErrorName, 33, "[BOGUS UErrorCode]");
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -281,6 +299,7 @@ START_TEST(converter_metadata)
     ok(Forward != NULL, "LoadLibrary(icuuc.dll) failed\n");
     ok(ErrorName != NULL && (FARPROC)ErrorName == ForwardName, "Expected the u_errorName forwarder\n");
     TestWarningNames(ErrorName);
+    TestStandardErrorNames(ErrorName);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }
