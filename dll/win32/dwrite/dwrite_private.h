@@ -519,6 +519,10 @@ struct dwrite_var_axis
     float min_value;
     float max_value;
     unsigned int attributes;
+    unsigned int name_id;
+    unsigned int ordering;
+    unsigned int table_index;
+    BOOL has_values;
 };
 
 extern HRESULT opentype_analyze_font(IDWriteFontFileStream*,BOOL*,DWRITE_FONT_FILE_TYPE*,DWRITE_FONT_FACE_TYPE*,UINT32*);
@@ -549,7 +553,7 @@ extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsi
 extern BOOL opentype_has_kerning_pairs(struct dwrite_fontface *fontface);
 extern HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, struct dwrite_var_axis **axis,
         unsigned int *axis_count);
-extern HRESULT opentype_get_font_axis_names(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag,
+extern HRESULT opentype_get_font_axis_names(const struct file_stream_desc *desc, unsigned int name_id,
         IDWriteLocalizedStrings **names);
 extern unsigned int opentype_get_font_axis_value_count(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag);
 extern HRESULT opentype_get_font_axis_value_names(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag,
