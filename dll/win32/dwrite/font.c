@@ -1492,8 +1492,25 @@ static HRESULT WINAPI dwritefontface1_GetDesignGlyphAdvances(IDWriteFontFace5 *i
 
     TRACE("%p, %u, %p, %p, %d.\n", iface, glyph_count, glyphs, advances, is_sideways);
 
+#ifdef __REACTOS__
+    /* A sideways glyph advances by its vertical advance */
+    if (is_sideways)
+    {
+        DWRITE_GLYPH_METRICS metrics;
+        HRESULT hr;
+
+        for (i = 0; i < glyph_count; ++i)
+        {
+            if (FAILED(hr = IDWriteFontFace5_GetDesignGlyphMetrics(iface, glyphs + i, 1, &metrics, TRUE)))
+                return hr;
+            advances[i] = metrics.advanceHeight;
+        }
+        return S_OK;
+    }
+#else
     if (is_sideways)
         FIXME("sideways mode not supported\n");
+#endif
 
     EnterCriticalSection(&fontface->cs);
     for (i = 0; i < glyph_count; ++i)
@@ -6781,6 +6798,12 @@ static HRESULT WINAPI fontfacereference_CreateFontFaceWithSimulations(IDWriteFon
     hr = IDWriteFontFile_Analyze(reference->file, &is_supported, &file_type, &face_type, &face_num);
     if (FAILED(hr))
         return hr;
+
+#ifdef __REACTOS__
+    /* A reference to a face the file does not hold names no font in it */
+    if (!is_supported || reference->index >= face_num)
+        return DWRITE_E_FILEFORMAT;
+#endif
 
     hr = IDWriteFactory7_CreateFontFace(reference->factory, face_type, 1, &reference->file, reference->index,
             simulations, &fontface);
