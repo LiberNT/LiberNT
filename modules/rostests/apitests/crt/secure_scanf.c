@@ -3607,6 +3607,87 @@ test_float_lexical(void)
 
 
 
+
+static void
+test_character_classes(void)
+{
+    static const struct { const char *name; wchar_t first; wchar_t second; int ret; int count; int x; unsigned ch; } num_cases[] = {
+        { "cc-num-tab", L'\t', L'7', 2, 2, 7, 0x007a },
+        { "cc-num-nbsp", 0x00a0, L'7', 2, 2, 7, 0x007a },
+        { "cc-num-ogham", 0x1680, L'7', 2, 2, 7, 0x007a },
+        { "cc-num-enquad", 0x2000, L'7', 2, 2, 7, 0x007a },
+        { "cc-num-linesep", 0x2028, L'7', 2, 2, 7, 0x007a },
+        { "cc-num-parasep", 0x2029, L'7', 2, 2, 7, 0x007a },
+        { "cc-num-zwsp", 0x200b, L'7', 0, -7, -7, 0x005a },
+        { "cc-num-fullspace", 0x3000, L'7', 2, 2, 7, 0x007a },
+        { "cc-dig-ascii", L'1', L'2', 2, 2, 12, 0x007a },
+        { "cc-dig-fullwidth", 0xff11, 0xff12, 0, -7, -7, 0x005a },
+        { "cc-dig-arabic", 0x0661, 0x0662, 0, -7, -7, 0x005a },
+        { "cc-dig-devanagari", 0x0967, 0x0968, 0, -7, -7, 0x005a },
+    };
+    static const struct { const char *name; wchar_t wc; int ret; int count; unsigned ch; wchar_t expected[4]; } str_cases[] = {
+        { "cc-str-tab", 0x0009, 2, 1, 0x0009, { 0x0061, 0x0000, 0x005a, 0x005a } },
+        { "cc-str-nbsp", 0x00a0, 1, 3, 0x005a, { 0x0061, 0x00a0, 0x0062, 0x0000 } },
+        { "cc-str-ogham", 0x1680, 1, 3, 0x005a, { 0x0061, 0x1680, 0x0062, 0x0000 } },
+        { "cc-str-enquad", 0x2000, 1, 3, 0x005a, { 0x0061, 0x2000, 0x0062, 0x0000 } },
+        { "cc-str-linesep", 0x2028, 1, 3, 0x005a, { 0x0061, 0x2028, 0x0062, 0x0000 } },
+        { "cc-str-parasep", 0x2029, 1, 3, 0x005a, { 0x0061, 0x2029, 0x0062, 0x0000 } },
+        { "cc-str-zwsp", 0x200b, 1, 3, 0x005a, { 0x0061, 0x200b, 0x0062, 0x0000 } },
+        { "cc-str-fullspace", 0x3000, 1, 3, 0x005a, { 0x0061, 0x3000, 0x0062, 0x0000 } },
+    };
+    static const struct { const char *name; const char *input; unsigned length; int ret; int count; int x; unsigned ch; } narrow_cases[] = {
+        { "cc-n-tab", "\t7z", 3, 2, 2, 7, 0x7a },
+        { "cc-n-nbsp", "\xa0" "7z", 3, 0, -7, -7, 0x5a },
+        { "cc-n-fulldigits", "\x82\x50\x82\x51" "z", 5, 0, -7, -7, 0x5a },
+    };
+    unsigned i;
+    char *loc;
+
+    ok(psetlocale != NULL, "setlocale missing\n");
+    loc = psetlocale ? psetlocale(LC_CTYPE, "Japanese_Japan.932") : NULL;
+    ok(loc != NULL, "Japanese_Japan.932 locale unavailable\n");
+    if (!loc)
+        return;
+    for (i = 0; i < sizeof(num_cases) / sizeof(num_cases[0]); i++) {
+        wchar_t input[4], wch;
+        int x, count, r, e;
+        input[0] = num_cases[i].first; input[1] = num_cases[i].second; input[2] = L'z'; input[3] = 0;
+        x = -7; count = -7; wch = L'Z'; errno = 0;
+        r = psnwscanf_s(input, 3, L"%d%n%c", &x, &count, &wch, 1u);
+        e = errno;
+        ok(r == num_cases[i].ret && e == 0 && count == num_cases[i].count &&
+           x == num_cases[i].x && (unsigned)wch == num_cases[i].ch,
+           "%s ret=%d errno=%d count=%d x=%x ch=%04x\n",
+           num_cases[i].name, r, e, count, (unsigned)x, (unsigned)wch);
+    }
+    for (i = 0; i < sizeof(str_cases) / sizeof(str_cases[0]); i++) {
+        wchar_t input[4], out[8], wch;
+        int count, r, e, k;
+        input[0] = L'a'; input[1] = str_cases[i].wc; input[2] = L'b'; input[3] = 0;
+        for (k = 0; k < 8; k++) out[k] = L'Z';
+        count = -7; wch = L'Z'; errno = 0;
+        r = psnwscanf_s(input, 3, L"%s%n%c", out, 8u, &count, &wch, 1u);
+        e = errno;
+        ok(r == str_cases[i].ret && e == 0 && count == str_cases[i].count &&
+           (unsigned)wch == str_cases[i].ch && !memcmp(out, str_cases[i].expected, sizeof(str_cases[i].expected)),
+           "%s ret=%d errno=%d count=%d ch=%04x out=%04x%04x%04x%04x\n",
+           str_cases[i].name, r, e, count, (unsigned)wch,
+           (unsigned)out[0], (unsigned)out[1], (unsigned)out[2], (unsigned)out[3]);
+    }
+    for (i = 0; i < sizeof(narrow_cases) / sizeof(narrow_cases[0]); i++) {
+        int x, count, r, e;
+        char ch;
+        x = -7; count = -7; ch = 'Z'; errno = 0;
+        r = psnscanf_s(narrow_cases[i].input, narrow_cases[i].length, "%d%n%c", &x, &count, &ch, 1u);
+        e = errno;
+        ok(r == narrow_cases[i].ret && e == 0 && count == narrow_cases[i].count &&
+           x == narrow_cases[i].x && (unsigned char)ch == narrow_cases[i].ch,
+           "%s ret=%d errno=%d count=%d x=%x ch=%02x\n",
+           narrow_cases[i].name, r, e, count, (unsigned)x, (unsigned char)ch);
+    }
+    psetlocale(LC_CTYPE, "C");
+}
+
 static void
 test_width_overflow(void)
 {
@@ -4448,6 +4529,7 @@ START_TEST(secure_scanf)
     test_integer_width1_prefixes();
     test_integer_width1_digits();
     test_float_lexical();
+    test_character_classes();
     test_width_overflow();
     test_integer_overflow_boundaries();
     test_integer_exact_end();
