@@ -22,13 +22,89 @@ static const BYTE gajBayer4x4[4][4] =
     { 15,  7, 13,  5 }
 };
 
+/* GDI's ordered dither for gradients into palette surfaces, indexed [y & 15][x & 15] from the dither origin */
+static const BYTE gajGradientDither16x16[16][16] =
+{
+    {   8,  72,  24,  88,  12,  76,  28,  92,   9,  73,  25,  89,  13,  77,  29,  93 },
+    { 104,  40, 120,  56, 108,  44, 124,  60, 105,  41, 121,  57, 109,  45, 125,  61 },
+    {  16,  80,   0,  64,  20,  84,   4,  68,  17,  81,   1,  65,  21,  85,   5,  69 },
+    { 112,  48,  96,  32, 116,  52, 100,  36, 113,  49,  97,  33, 117,  53, 101,  37 },
+    {  14,  78,  30,  94,  10,  74,  26,  90,  15,  79,  31,  95,  11,  75,  27,  91 },
+    { 110,  46, 126,  62, 106,  42, 122,  58, 111,  47, 126,  63, 107,  43, 123,  59 },
+    {  22,  86,   6,  70,  18,  82,   2,  66,  23,  87,   7,  71,  19,  83,   3,  67 },
+    { 118,  54, 102,  38, 114,  50,  98,  34, 119,  55, 103,  39, 115,  51,  99,  35 },
+    {   9,  73,  25,  89,  13,  77,  29,  93,   8,  72,  24,  88,  12,  76,  28,  92 },
+    { 105,  41, 121,  57, 109,  45, 125,  61, 104,  40, 120,  56, 108,  44, 124,  60 },
+    {  17,  81,   1,  65,  21,  85,   5,  69,  16,  80,   0,  64,  20,  84,   4,  68 },
+    { 113,  49,  97,  33, 117,  53, 101,  37, 112,  48,  96,  32, 116,  52, 100,  36 },
+    {  15,  79,  31,  95,  11,  75,  27,  91,  14,  78,  30,  94,  10,  74,  26,  90 },
+    { 111,  47, 126,  63, 107,  43, 123,  59, 110,  46, 126,  62, 106,  42, 122,  58 },
+    {  23,  87,   7,  71,  19,  83,   3,  67,  22,  86,   6,  70,  18,  82,   2,  66 },
+    { 119,  55, 103,  39, 115,  51,  99,  35, 118,  54, 102,  38, 114,  50,  98,  34 },
+};
+
 typedef struct _GRADIENT_OUT
 {
     SURFOBJ *psoOutput;
     XLATEOBJ *pxlo;
     POINTL Translate;
     BOOL bAlpha;
+    POINTL ptlDitherOrg;
+    PBYTE pjInverse;
 } GRADIENT_OUT, *PGRADIENT_OUT;
+
+/* Palette index of every 5-5-5 colour cell: the entry nearest the cell centre, the first one on a tie */
+static PBYTE
+GradientCreateInverseTable(PPALETTE ppal)
+{
+    PBYTE pjTable;
+    ULONG r, g, b, i, ulBest, ulDist, ulBestDist;
+    LONG dr, dg, db;
+
+    ASSERT(ppal->NumColors > 0 && ppal->NumColors <= 256);
+    pjTable = ExAllocatePoolWithTag(PagedPool, 0x8000, GDITAG_TEMP);
+    if (!pjTable)
+        return NULL;
+
+    /* TODO: cache the table with the palette */
+    for (r = 0; r < 32; r++)
+    {
+        for (g = 0; g < 32; g++)
+        {
+            for (b = 0; b < 32; b++)
+            {
+                ulBest = 0;
+                ulBestDist = MAXULONG;
+                for (i = 0; i < ppal->NumColors; i++)
+                {
+                    dr = (LONG)ppal->IndexedColors[i].peRed - (LONG)(r * 8 + 4);
+                    dg = (LONG)ppal->IndexedColors[i].peGreen - (LONG)(g * 8 + 4);
+                    db = (LONG)ppal->IndexedColors[i].peBlue - (LONG)(b * 8 + 4);
+                    ulDist = (ULONG)(dr * dr + dg * dg + db * db);
+                    if (ulDist < ulBestDist)
+                    {
+                        ulBestDist = ulDist;
+                        ulBest = i;
+                    }
+                }
+                pjTable[(r << 10) | (g << 5) | b] = (BYTE)ulBest;
+            }
+        }
+    }
+    return pjTable;
+}
+
+/* Three-level quantisation of a dithered 8-bit channel, as a 5-bit cell coordinate */
+static ULONG
+GradientQuantize5(ULONG v)
+{
+    ASSERT(v < 0x180);
+    if (v < 128)
+        return 0;
+    if (v < 255)
+        return 16;
+    return 31;
+}
 
 static ULONG
 GradientDither(ULONG c, LONG x, LONG y)
@@ -43,6 +119,32 @@ static VOID
 GradientPutPixel(PGRADIENT_OUT pgo, LONG x, LONG y, ULONG r, ULONG g, ULONG b, ULONG a)
 {
     ULONG ulColor;
+
+    if (pgo->pjInverse)
+    {
+        ULONG d = gajGradientDither16x16[(y + pgo->ptlDitherOrg.y) & 15][(x + pgo->ptlDitherOrg.x) & 15];
+
+        r >>= 8;
+        g >>= 8;
+        b >>= 8;
+        ASSERT(r <= 0xff && g <= 0xff && b <= 0xff);
+        if (pgo->psoOutput->iBitmapFormat == BMF_1BPP)
+        {
+            /* A 1 bpp channel is either off or full */
+            ulColor = pgo->pjInverse[((r + 2 * d >= 0xff) ? 0x7c00 : 0) |
+                                     ((g + 2 * d >= 0xff) ? 0x03e0 : 0) |
+                                     ((b + 2 * d >= 0xff) ? 0x001f : 0)];
+        }
+        else
+        {
+            ulColor = pgo->pjInverse[(GradientQuantize5(r + d) << 10) |
+                                     (GradientQuantize5(g + d) << 5) |
+                                     GradientQuantize5(b + d)];
+        }
+        DibFunctionsForBitmapFormat[pgo->psoOutput->iBitmapFormat].DIB_PutPixel(
+            pgo->psoOutput, x + pgo->Translate.x, y + pgo->Translate.y, ulColor);
+        return;
+    }
 
     if (pgo->psoOutput->iBitmapFormat == BMF_16BPP)
     {
@@ -67,12 +169,30 @@ GradientPutPixel(PGRADIENT_OUT pgo, LONG x, LONG y, ULONG r, ULONG g, ULONG b, U
 
 static BOOL
 GradientBegin(PGRADIENT_OUT pgo, INTENG_ENTER_LEAVE *pEnterLeave, SURFOBJ *psoDest,
-              XLATEOBJ *pxlo, RECTL *prclBounds)
+              XLATEOBJ *pxlo, RECTL *prclBounds, POINTL *pptlDitherOrg)
 {
     SURFACE *psurf = CONTAINING_RECORD(psoDest, SURFACE, SurfObj);
 
+    pgo->pjInverse = NULL;
+    pgo->ptlDitherOrg.x = pptlDitherOrg ? pptlDitherOrg->x : 0;
+    pgo->ptlDitherOrg.y = pptlDitherOrg ? pptlDitherOrg->y : 0;
+    /* Palette surfaces take an ordered dither through the inverse colour table */
+    /* TODO: halftone palettes use six levels per channel and their own dither matrix */
+    if ((psoDest->iBitmapFormat == BMF_1BPP || psoDest->iBitmapFormat == BMF_4BPP ||
+         psoDest->iBitmapFormat == BMF_8BPP) &&
+        psurf->ppal && (psurf->ppal->flFlags & PAL_INDEXED) &&
+        psurf->ppal->NumColors > 0 && psurf->ppal->NumColors <= 256)
+    {
+        pgo->pjInverse = GradientCreateInverseTable(psurf->ppal);
+    }
+
     if (!IntEngEnter(pEnterLeave, psoDest, prclBounds, FALSE, &pgo->Translate, &pgo->psoOutput))
+    {
+        if (pgo->pjInverse)
+            ExFreePoolWithTag(pgo->pjInverse, GDITAG_TEMP);
+        pgo->pjInverse = NULL;
         return FALSE;
+    }
 
     pgo->pxlo = pxlo;
     pgo->bAlpha = (psoDest->iBitmapFormat == BMF_32BPP) && psurf->ppal &&
@@ -148,7 +268,7 @@ IntEngGradientFillRect(
     if (rcBounds.left >= rcBounds.right || rcBounds.top >= rcBounds.bottom || !len)
         return TRUE;
 
-    if (!GradientBegin(&go, &EnterLeave, psoDest, pxlo, &rcBounds))
+    if (!GradientBegin(&go, &EnterLeave, psoDest, pxlo, &rcBounds, pptlDitherOrg))
         return FALSE;
 
     CLIPOBJ_cEnumStart(pco, FALSE, CT_RECTANGLES, CD_RIGHTDOWN, 0);
@@ -176,6 +296,8 @@ IntEngGradientFillRect(
     }
     while (EnumMore);
 
+    if (go.pjInverse)
+        ExFreePoolWithTag(go.pjInverse, GDITAG_TEMP);
     return IntEngLeave(&EnterLeave);
 }
 
@@ -238,7 +360,7 @@ IntEngGradientFillTriangle(
     if (rcBounds.left >= rcBounds.right || rcBounds.top >= rcBounds.bottom)
         return TRUE;
 
-    if (!GradientBegin(&go, &EnterLeave, psoDest, pxlo, &rcBounds))
+    if (!GradientBegin(&go, &EnterLeave, psoDest, pxlo, &rcBounds, pptlDitherOrg))
         return FALSE;
 
     CLIPOBJ_cEnumStart(pco, FALSE, CT_RECTANGLES, CD_RIGHTDOWN, 0);
@@ -276,6 +398,8 @@ IntEngGradientFillTriangle(
     }
     while (EnumMore);
 
+    if (go.pjInverse)
+        ExFreePoolWithTag(go.pjInverse, GDITAG_TEMP);
     return IntEngLeave(&EnterLeave);
 }
 

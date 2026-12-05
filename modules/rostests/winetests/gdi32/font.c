@@ -1704,6 +1704,35 @@ static void test_GetGlyphIndices(void)
     ok(ret, "Failed to delete font file, %ld.\n", GetLastError());
 }
 
+#ifdef __REACTOS__
+/* Metrics Windows 11 reports for an Arial that is not Microsoft's (LiberNT's arial.ttf, vendor KHMZ);
+   Microsoft's Arial carries its own VDMX/hdmx device metrics and lowest recommended size */
+static const struct
+{
+    LONG height;
+    LONG tmHeight, tmAscent, tmDescent;
+    INT otmAscent, otmDescent;
+    UINT otmLineGap, otmsCapEmHeight, otmsXHeight;
+    INT otmMacAscent, otmMacDescent;
+    UINT otmMacLineGap, otmusMinimumPPEM;
+} kd_other_arial[] =
+{
+    { 12, 12, 10, 2, 8, -2, 2, 5, 3, 10, -2, 0, 8 },
+    { -34, 38, 31, 7, 25, -7, 5, 17, 9, 31, -7, 1, 8 },
+    { 120, 120, 97, 23, 78, -23, 16, 54, 27, 97, -23, 4, 8 },
+    { 1024, 1024, 830, 194, 667, -193, 137, 458, 229, 830, -194, 30, 8 },
+};
+
+static BOOL font_vendor_is(HDC hdc, const char *vendor)
+{
+    char id[4];
+
+    if (GetFontData(hdc, MS_MAKE_TAG('O','S','/','2'), 58, id, sizeof(id)) != sizeof(id))
+        return FALSE;
+    return !memcmp(id, vendor, sizeof(id));
+}
+#endif
+
 static void test_GetKerningPairs(void)
 {
     static const struct kerning_data
@@ -1787,6 +1816,15 @@ static void test_GetKerningPairs(void)
     KERNINGPAIR *kern_pair;
     HDC hdc;
     DWORD total_kern_pairs, ret, i, n, matches;
+    struct
+    {
+        LONG tmHeight, tmAscent, tmDescent;
+        UINT otmEMSquare;
+        INT otmAscent, otmDescent;
+        UINT otmLineGap, otmsCapEmHeight, otmsXHeight;
+        INT otmMacAscent, otmMacDescent;
+        UINT otmMacLineGap, otmusMinimumPPEM;
+    } expected;
 
     hdc = GetDC(0);
 
@@ -1813,36 +1851,74 @@ static void test_GetKerningPairs(void)
         uiRet = GetOutlineTextMetricsW(hdc, sizeof(otm), &otm);
         ok(uiRet == sizeof(otm), "GetOutlineTextMetricsW error %ld\n", GetLastError());
 
-        ok(match_off_by_1(kd[i].tmHeight, otm.otmTextMetrics.tmHeight, FALSE), "expected %ld, got %ld\n",
-           kd[i].tmHeight, otm.otmTextMetrics.tmHeight);
-        ok(match_off_by_1(kd[i].tmAscent, otm.otmTextMetrics.tmAscent, FALSE), "expected %ld, got %ld\n",
-           kd[i].tmAscent, otm.otmTextMetrics.tmAscent);
-        ok(kd[i].tmDescent == otm.otmTextMetrics.tmDescent, "expected %ld, got %ld\n",
-           kd[i].tmDescent, otm.otmTextMetrics.tmDescent);
+        expected.tmHeight = kd[i].tmHeight;
+        expected.tmAscent = kd[i].tmAscent;
+        expected.tmDescent = kd[i].tmDescent;
+        expected.otmEMSquare = kd[i].otmEMSquare;
+        expected.otmAscent = kd[i].otmAscent;
+        expected.otmDescent = kd[i].otmDescent;
+        expected.otmLineGap = kd[i].otmLineGap;
+        expected.otmsCapEmHeight = kd[i].otmsCapEmHeight;
+        expected.otmsXHeight = kd[i].otmsXHeight;
+        expected.otmMacAscent = kd[i].otmMacAscent;
+        expected.otmMacDescent = kd[i].otmMacDescent;
+        expected.otmMacLineGap = kd[i].otmMacLineGap;
+        expected.otmusMinimumPPEM = kd[i].otmusMinimumPPEM;
+#ifdef __REACTOS__
+        if (!font_vendor_is(hdc, "TMC "))
+        {
+            UINT j;
 
-        ok(kd[i].otmEMSquare == otm.otmEMSquare, "expected %u, got %u\n",
-           kd[i].otmEMSquare, otm.otmEMSquare);
-        ok(kd[i].otmAscent == otm.otmAscent, "expected %d, got %d\n",
-           kd[i].otmAscent, otm.otmAscent);
-        ok(kd[i].otmDescent == otm.otmDescent, "expected %d, got %d\n",
-           kd[i].otmDescent, otm.otmDescent);
-        ok(kd[i].otmLineGap == otm.otmLineGap, "expected %u, got %u\n",
-           kd[i].otmLineGap, otm.otmLineGap);
-        ok(near_match(kd[i].otmMacDescent, otm.otmMacDescent), "expected %d, got %d\n",
-           kd[i].otmMacDescent, otm.otmMacDescent);
-        ok(near_match(kd[i].otmMacAscent, otm.otmMacAscent), "expected %d, got %d\n",
-           kd[i].otmMacAscent, otm.otmMacAscent);
+            for (j = 0; j < ARRAY_SIZE(kd_other_arial); j++)
+            {
+                if (kd_other_arial[j].height != kd[i].height)
+                    continue;
+                expected.tmHeight = kd_other_arial[j].tmHeight;
+                expected.tmAscent = kd_other_arial[j].tmAscent;
+                expected.tmDescent = kd_other_arial[j].tmDescent;
+                expected.otmAscent = kd_other_arial[j].otmAscent;
+                expected.otmDescent = kd_other_arial[j].otmDescent;
+                expected.otmLineGap = kd_other_arial[j].otmLineGap;
+                expected.otmsCapEmHeight = kd_other_arial[j].otmsCapEmHeight;
+                expected.otmsXHeight = kd_other_arial[j].otmsXHeight;
+                expected.otmMacAscent = kd_other_arial[j].otmMacAscent;
+                expected.otmMacDescent = kd_other_arial[j].otmMacDescent;
+                expected.otmMacLineGap = kd_other_arial[j].otmMacLineGap;
+                expected.otmusMinimumPPEM = kd_other_arial[j].otmusMinimumPPEM;
+            }
+        }
+#endif
+
+        ok(match_off_by_1(expected.tmHeight, otm.otmTextMetrics.tmHeight, FALSE), "expected %ld, got %ld\n",
+           expected.tmHeight, otm.otmTextMetrics.tmHeight);
+        ok(match_off_by_1(expected.tmAscent, otm.otmTextMetrics.tmAscent, FALSE), "expected %ld, got %ld\n",
+           expected.tmAscent, otm.otmTextMetrics.tmAscent);
+        ok(expected.tmDescent == otm.otmTextMetrics.tmDescent, "expected %ld, got %ld\n",
+           expected.tmDescent, otm.otmTextMetrics.tmDescent);
+
+        ok(expected.otmEMSquare == otm.otmEMSquare, "expected %u, got %u\n",
+           expected.otmEMSquare, otm.otmEMSquare);
+        ok(expected.otmAscent == otm.otmAscent, "expected %d, got %d\n",
+           expected.otmAscent, otm.otmAscent);
+        ok(expected.otmDescent == otm.otmDescent, "expected %d, got %d\n",
+           expected.otmDescent, otm.otmDescent);
+        ok(expected.otmLineGap == otm.otmLineGap, "expected %u, got %u\n",
+           expected.otmLineGap, otm.otmLineGap);
+        ok(near_match(expected.otmMacDescent, otm.otmMacDescent), "expected %d, got %d\n",
+           expected.otmMacDescent, otm.otmMacDescent);
+        ok(near_match(expected.otmMacAscent, otm.otmMacAscent), "expected %d, got %d\n",
+           expected.otmMacAscent, otm.otmMacAscent);
         todo_wine
-        ok(kd[i].otmsCapEmHeight == otm.otmsCapEmHeight, "expected %u, got %u\n",
-           kd[i].otmsCapEmHeight, otm.otmsCapEmHeight);
+        ok(expected.otmsCapEmHeight == otm.otmsCapEmHeight, "expected %u, got %u\n",
+           expected.otmsCapEmHeight, otm.otmsCapEmHeight);
         todo_wine
-        ok(kd[i].otmsXHeight == otm.otmsXHeight, "expected %u, got %u\n",
-           kd[i].otmsXHeight, otm.otmsXHeight);
-        ok(kd[i].otmMacLineGap == otm.otmMacLineGap, "expected %u, got %u\n",
-           kd[i].otmMacLineGap, otm.otmMacLineGap);
+        ok(expected.otmsXHeight == otm.otmsXHeight, "expected %u, got %u\n",
+           expected.otmsXHeight, otm.otmsXHeight);
+        ok(expected.otmMacLineGap == otm.otmMacLineGap, "expected %u, got %u\n",
+           expected.otmMacLineGap, otm.otmMacLineGap);
         todo_wine
-        ok(kd[i].otmusMinimumPPEM == otm.otmusMinimumPPEM, "expected %u, got %u\n",
-           kd[i].otmusMinimumPPEM, otm.otmusMinimumPPEM);
+        ok(expected.otmusMinimumPPEM == otm.otmusMinimumPPEM, "expected %u, got %u\n",
+           expected.otmusMinimumPPEM, otm.otmusMinimumPPEM);
 
         total_kern_pairs = GetKerningPairsW(hdc, 0, NULL);
         kern_pair = malloc(total_kern_pairs * sizeof(*kern_pair));
