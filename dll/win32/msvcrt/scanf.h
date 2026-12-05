@@ -47,7 +47,7 @@
 #define _BITMAPSIZE_ 256
 #endif /* WIDE_SCANF */
 
-#if defined(WIDE_SCANF) && defined(SECURE) && defined(STRING)
+#if defined(WIDE_SCANF) && defined(SECURE) && !defined(CONSOLE)
 #define _EOF_INPUT_RET 0
 #else
 #define _EOF_INPUT_RET _EOF_RET
@@ -248,6 +248,9 @@ _FUNCTION_ {
     int input_eof_at_start;
 #endif
 #ifdef __REACTOS__
+#if defined(SECURE) && !defined(STRING) && !defined(CONSOLE)
+    if (!MSVCRT_CHECK_PMT(file != NULL)) return EOF;
+#endif
     if (!MSVCRT_CHECK_PMT(format != NULL)) return EOF;
 #endif
     if (!*format) return 0;
