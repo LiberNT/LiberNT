@@ -227,6 +227,7 @@ TestBusyThread(PCWSTR Task)
     ok(Spinner.LowestPriority >= 1 && Spinner.HighestLowPriority <= 7,
        "%ls: lowered to %ld..%ld\n", Task, Spinner.LowestPriority, Spinner.HighestLowPriority);
     Share = Spinner.LowUs * 100 / max(Spinner.LowUs + Spinner.HighUs, 1);
+    /* TODO: how often and for what share of the time a busy registered thread is lowered needs a non-timing check */
     trace("%ls: first lowered at %I64d us to %ld..%ld, base %ld..%ld, %I64d%% of the time after, %lu phases, %I64d us lowered, %I64d us raised\n",
           Task, Spinner.FirstLowUs, Spinner.LowestPriority, Spinner.HighestLowPriority,
           Spinner.LowestLowBase, Spinner.HighestLowBase, Share,
