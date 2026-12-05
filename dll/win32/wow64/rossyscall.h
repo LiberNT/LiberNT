@@ -41,6 +41,7 @@
     ROS_SYSCALL_ENTRY( NtCancelWaitCompletionPacket ) \
     ROS_SYSCALL_ENTRY( NtCommitComplete ) \
     ROS_SYSCALL_ENTRY( NtCommitEnlistment ) \
+    ROS_SYSCALL_ENTRY( NtCompareSigningLevels ) \
     ROS_SYSCALL_ENTRY( NtCompactKeys ) \
     ROS_SYSCALL_ENTRY( NtCompressKey ) \
     ROS_SYSCALL_ENTRY( NtCopyFileChunk ) \
