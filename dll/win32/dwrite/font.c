@@ -555,6 +555,8 @@ struct dwrite_fontset_builder
 
 static HRESULT fontset_create_from_font_data(IDWriteFactory7 *factory, struct dwrite_font_data **fonts,
         unsigned int count, IDWriteFontSet1 **ret);
+static HRESULT fontset_entry_create_reference(IDWriteFactory7 *factory, const struct dwrite_fontset_entry *entry,
+        DWRITE_FONT_SIMULATIONS simulations, IDWriteFontFaceReference1 **reference);
 static IDWriteLocalizedStrings *fontset_entry_get_property(struct dwrite_fontset_entry *entry,
         DWRITE_FONT_PROPERTY_ID property);
 
@@ -2632,9 +2634,11 @@ static HRESULT WINAPI dwritefont3_GetFontFaceReference(IDWriteFont3 *iface, IDWr
 
     TRACE("%p, %p.\n", iface, reference);
 
+    if (entry)
+        return fontset_entry_create_reference(font->family->collection->factory, entry, font->data->simulations,
+                (IDWriteFontFaceReference1 **)reference);
     return IDWriteFactory7_CreateFontFaceReference(font->family->collection->factory, font->data->file,
-            font->data->face_index, font->data->simulations, entry ? entry->axis_values : font->data->axis,
-            entry ? entry->axis_value_count : ARRAY_SIZE(font->data->axis),
+            font->data->face_index, font->data->simulations, font->data->axis, ARRAY_SIZE(font->data->axis),
             (IDWriteFontFaceReference1 **)reference);
 }
 
@@ -3225,6 +3229,9 @@ static HRESULT WINAPI dwritefontfamily1_GetFontFaceReference(IDWriteFontFamily2 
         return E_FAIL;
 
     font = family->data->fonts[index];
+    if (font->fontset_entry)
+        return fontset_entry_create_reference(family->collection->factory, font->fontset_entry, font->simulations,
+                (IDWriteFontFaceReference1 **)reference);
     return IDWriteFactory5_CreateFontFaceReference_((IDWriteFactory5 *)family->collection->factory,
             font->file, font->face_index, font->simulations, reference);
 }
@@ -8963,14 +8970,43 @@ static HRESULT WINAPI dwritefontset1_GetFontAxisRanges(IDWriteFontSet3 *iface, D
     return hr;
 }
 
+static HRESULT fontset_entry_create_reference(IDWriteFactory7 *factory, const struct dwrite_fontset_entry *entry,
+        DWRITE_FONT_SIMULATIONS simulations, IDWriteFontFaceReference1 **reference)
+{
+    DWRITE_FONT_AXIS_VALUE *values = NULL;
+    struct dwrite_var_axis *axes;
+    unsigned int count, i;
+    HRESULT hr;
+
+    *reference = NULL;
+    if (entry->axes)
+        return create_fontfacereference(factory, entry->file, entry->face_index, simulations,
+                entry->axis_values, entry->axis_value_count, reference);
+
+    if (FAILED(hr = fontset_get_file_axes(entry, &axes, &count)))
+        return hr;
+    if (count && !(values = calloc(count, sizeof(*values))))
+    {
+        free(axes);
+        return E_OUTOFMEMORY;
+    }
+
+    for (i = 0; i < count; ++i)
+    {
+        values[i].axisTag = axes[i].tag;
+        values[i].value = fontset_entry_axis_value(entry, &axes[i]);
+    }
+    free(axes);
+    hr = create_fontfacereference(factory, entry->file, entry->face_index, simulations, values, count, reference);
+    free(values);
+    return hr;
+}
+
 static HRESULT WINAPI dwritefontset1_GetFontFaceReference(IDWriteFontSet3 *iface, UINT32 index,
         IDWriteFontFaceReference1 **reference)
 {
     struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
-    DWRITE_FONT_AXIS_VALUE *values = NULL;
     struct dwrite_fontset_entry *entry;
-    struct dwrite_var_axis *axes;
-    unsigned int count, i;
     HRESULT hr;
 
     TRACE("%p, %u, %p.\n", iface, index, reference);
@@ -8979,29 +9015,7 @@ static HRESULT WINAPI dwritefontset1_GetFontFaceReference(IDWriteFontSet3 *iface
     if (index >= set->count)
         return E_INVALIDARG;
     entry = set->entries[index];
-    if (entry->axes)
-        hr = create_fontfacereference(set->factory, entry->file, entry->face_index, entry->simulations,
-                entry->axis_values, entry->axis_value_count, reference);
-    else
-    {
-        if (FAILED(hr = fontset_get_file_axes(entry, &axes, &count)))
-            return hr;
-        if (count && !(values = calloc(count, sizeof(*values))))
-        {
-            free(axes);
-            return E_OUTOFMEMORY;
-        }
-
-        for (i = 0; i < count; ++i)
-        {
-            values[i].axisTag = axes[i].tag;
-            values[i].value = fontset_entry_axis_value(entry, &axes[i]);
-        }
-        free(axes);
-        hr = create_fontfacereference(set->factory, entry->file, entry->face_index, entry->simulations,
-                values, count, reference);
-        free(values);
-    }
+    hr = fontset_entry_create_reference(set->factory, entry, entry->simulations, reference);
     if (SUCCEEDED(hr))
         impl_from_IDWriteFontFaceReference1(*reference)->fontset_entry = addref_fontset_entry(entry);
     return hr;

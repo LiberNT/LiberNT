@@ -858,6 +858,53 @@ static void check_named_instance_names(IDWriteFontSet1 *set, UINT32 index, const
     }
 }
 
+static void check_named_family_reference(IDWriteFactory7 *factory, IDWriteFontSet1 *set)
+{
+    IDWriteFontFaceReference1 *extended;
+    IDWriteFontFaceReference *reference;
+    IDWriteFontCollection2 *collection;
+    IDWriteFontFamily2 *family;
+    IDWriteFontFace3 *face;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontCollectionFromFontSet(factory, (IDWriteFontSet *)set,
+            DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &collection);
+    ok(hr == S_OK, "Creating the named-instance collection returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDWriteFontCollection2_GetFontFamily(collection, 0, &family);
+    IDWriteFontCollection2_Release(collection);
+    ok(hr == S_OK, "Getting the named-instance family returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDWriteFontFamily2_GetFontFaceReference(family, 0, &reference);
+    IDWriteFontFamily2_Release(family);
+    ok(hr == S_OK, "Getting the family face reference returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDWriteFontFaceReference_QueryInterface(reference, &IID_IDWriteFontFaceReference1, (void **)&extended);
+    ok(hr == S_OK, "Querying the extended family reference returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(IDWriteFontFaceReference1_GetFontAxisValueCount(extended) == 4,
+           "Family face reference has %u axes.\n", IDWriteFontFaceReference1_GetFontAxisValueCount(extended));
+        IDWriteFontFaceReference1_Release(extended);
+    }
+
+    hr = IDWriteFontFaceReference_CreateFontFace(reference, &face);
+    IDWriteFontFaceReference_Release(reference);
+    ok(hr == S_OK, "Creating the family face returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(IDWriteFontFace3_GetWeight(face) == DWRITE_FONT_WEIGHT_EXTRA_LIGHT,
+           "Family face has weight %u.\n", IDWriteFontFace3_GetWeight(face));
+        IDWriteFontFace3_Release(face);
+    }
+}
+
 static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const struct
@@ -919,6 +966,8 @@ static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR 
                     check_named_instance_names(set, 0, L"Oswald ExtraLight", L"Oswald-ExtraLight",
                             L"Oswald", L"ExtraLight", L"ExtraLight");
                     check_named_instance_names(set, 2, L"Oswald", L"Oswald", L"Oswald", L"Regular", L"Regular");
+                    if (!api)
+                        check_named_family_reference(factory, set);
                 }
                 else
                 {
