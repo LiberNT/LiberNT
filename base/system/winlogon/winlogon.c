@@ -578,6 +578,8 @@ WinMain(
     {
         /* Run setup and reboot when done */
         TRACE("WL: Setup mode detected\n");
+        if (WLSession->LiveSystem)
+            RestartDesktopCompositor(WLSession);
         RunSetup();
     }
     else
