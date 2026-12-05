@@ -13,7 +13,7 @@
 static
 inline
 BOOLEAN
-INTERNAL_APPLY_MATRIX(PMATRIX matrix, LPPOINT points, UINT count)
+INTERNAL_APPLY_MATRIX_EX(PMATRIX matrix, LPPOINT points, UINT count, BOOLEAN bRound)
 {
     while (count--)
     {
@@ -36,13 +36,15 @@ INTERNAL_APPLY_MATRIX(PMATRIX matrix, LPPOINT points, UINT count)
         FLOATOBJ_Add(&y, &tmp);
         FLOATOBJ_Add(&y, &matrix->efDy);
 
-        if (!FLOATOBJ_bConvertToLong(&x, &points[count].x))
+        if (bRound ? !FLOATOBJ_bRoundToLong(&x, &points[count].x) : !FLOATOBJ_bConvertToLong(&x, &points[count].x))
             return FALSE;
-        if (!FLOATOBJ_bConvertToLong(&y, &points[count].y))
+        if (bRound ? !FLOATOBJ_bRoundToLong(&y, &points[count].y) : !FLOATOBJ_bConvertToLong(&y, &points[count].y))
             return FALSE;
     }
     return TRUE;
 }
+
+#define INTERNAL_APPLY_MATRIX(matrix, points, count) INTERNAL_APPLY_MATRIX_EX(matrix, points, count, TRUE)
 
 static
 inline

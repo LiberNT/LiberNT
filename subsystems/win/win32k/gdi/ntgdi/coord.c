@@ -483,22 +483,32 @@ NtGdiTransformPoints(
     switch (iMode)
     {
         case GdiDpToLp:
-            if (((pdc->pdcattr->mxWorldToPage.flAccel & XFORM_IDENTITY_ACCEL) ==
-                 XFORM_IDENTITY_ACCEL) &&
-                IntTransformPointsCompatible(pdc, Points, Count, FALSE))
+            if ((pdc->pdcattr->mxWorldToPage.flAccel & XFORM_IDENTITY_ACCEL) ==
+                XFORM_IDENTITY_ACCEL)
             {
-                ret = TRUE;
+                if (IntTransformPointsCompatible(pdc, Points, Count, FALSE))
+                {
+                    ret = TRUE;
+                    break;
+                }
+                /* Degenerate page extents keep the integer part, as Windows 11 does */
+                ret = INTERNAL_APPLY_MATRIX_EX(DC_pmxDeviceToWorld(pdc), Points, Count, FALSE);
                 break;
             }
             ret = INTERNAL_APPLY_MATRIX(DC_pmxDeviceToWorld(pdc), Points, Count);
             break;
 
         case GdiLpToDp:
-            if (((pdc->pdcattr->mxWorldToPage.flAccel & XFORM_IDENTITY_ACCEL) ==
-                 XFORM_IDENTITY_ACCEL) &&
-                IntTransformPointsCompatible(pdc, Points, Count, TRUE))
+            if ((pdc->pdcattr->mxWorldToPage.flAccel & XFORM_IDENTITY_ACCEL) ==
+                XFORM_IDENTITY_ACCEL)
             {
-                ret = TRUE;
+                if (IntTransformPointsCompatible(pdc, Points, Count, TRUE))
+                {
+                    ret = TRUE;
+                    break;
+                }
+                /* Degenerate page extents keep the integer part, as Windows 11 does */
+                ret = INTERNAL_APPLY_MATRIX_EX(DC_pmxWorldToDevice(pdc), Points, Count, FALSE);
                 break;
             }
             ret = INTERNAL_APPLY_MATRIX(DC_pmxWorldToDevice(pdc), Points, Count);
