@@ -918,7 +918,7 @@ static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(vo
         return fpnum(0, 0, 0, 0);
     }
 
-    if(nch=='e' || nch=='E' || nch=='d' || nch=='D') {
+    if(nch=='e' || nch=='E' || (!scan_mode && (nch=='d' || nch=='D'))) {
         int e=0, s=1;
 
         nch = get(ctx);
