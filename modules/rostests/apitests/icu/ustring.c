@@ -301,6 +301,8 @@ static void TestCompareConverterNames(HMODULE Icu, HMODULE Forward)
         {"utf8", "UTF-8", 0}, {"u*T@f08", "UTF 8", 0}, {"utf09", "utf8", 1},
         {"utf8", "utf09", -1}, {"CP01252", "cp1252", 0}, {"a005b00", "a5b0", 0},
         {"A-001B", "a1b", 0}, {"x", "x0", -1}, {"x00", "x0", 0}, {"", "", 0}, {"a", "b", -1},
+        {"x0-1", "x1", -1}, {"x0_01", "x1", -1}, {"x1-00", "x100", -1},
+        {"iso-8859-01", "iso88591", 0}, {"utf0-8", "utf8", -1},
         {"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzA",
          "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzB", -1}
     };
