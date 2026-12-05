@@ -1137,10 +1137,8 @@ struct _DXGKRNL_ADAPTER
      * DxgkDdiQueryChildRelations.  Entries are DXGK_CHILD_PDO_EXTENSION
      * nodes linked via their ListEntry field.
      *
-     * Protected by ChildListLock.  Must be acquired at PASSIVE_LEVEL only
-     * (the lock is used with KeAcquireInStackQueuedSpinLock, which means
-     * callers must not be at DISPATCH_LEVEL unless they hold no other
-     * spinlocks that conflict with the IRQL ordering).
+     * Protected by ChildListLock, an ordinary spin lock: take it only with
+     * KeAcquireSpinLock, never as a queued spin lock.
      */
     KSPIN_LOCK                  ChildListLock;
     LIST_ENTRY                  ChildListHead;
