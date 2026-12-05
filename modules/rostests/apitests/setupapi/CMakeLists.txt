@@ -13,6 +13,7 @@ list(APPEND SOURCE
     DeviceSecurityAlias.c
     DisabledService.c
     NewClassInstall.c
+    InterfaceNeedsSection.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c
