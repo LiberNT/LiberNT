@@ -713,6 +713,25 @@ static void TestAliasWarnings(HMODULE Icu)
     }
 }
 
+static void TestAnsiMimeLabels(HMODULE Icu)
+{
+    static const char *const Aliases[] =
+    {
+        "cp1250", "cp1251", "cp1252", "cp1253", "cp1254", "cp1255", "cp1256", "cp1257", "cp1258"
+    };
+    PFN_UCNV_STANDARD_NAME StandardName =
+        Icu ? (PFN_UCNV_STANDARD_NAME)GetProcAddress(Icu, "ucnv_getStandardName") : NULL;
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Aliases); ++Index)
+    {
+        int32_t Status = 0;
+        const char *Name = StandardName ? StandardName(Aliases[Index], "MIME", &Status) : NULL;
+
+        ok(StandardName && !Name && Status == 0, "MIME for %s returned %s, status %d\n",
+           Aliases[Index], Name ? Name : "(null)", Status);
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -741,6 +760,7 @@ START_TEST(converter_metadata)
     TestWriteSubstitution(Icu, Forward);
     TestSubstitutionState(Icu);
     TestAliasWarnings(Icu);
+    TestAnsiMimeLabels(Icu);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }
