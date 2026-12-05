@@ -292,7 +292,13 @@ ExpCaptureAtomName(
     }
 
     Buffer[NameLength / sizeof(WCHAR)] = UNICODE_NULL;
-    *Length = (USHORT)(NameLength / sizeof(WCHAR));
+    *Length = (USHORT)wcsnlen(Buffer, NameLength / sizeof(WCHAR));
+    ASSERT(*Length <= NameLength / sizeof(WCHAR));
+
+    if (*Length == 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
 
     return STATUS_SUCCESS;
 }
