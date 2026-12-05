@@ -82,6 +82,7 @@ extern void func_CustomLocaleFormattingContext(void);
 extern void func_CustomLocaleQueryContext(void);
 extern void func_CustomLocaleResolutionContext(void);
 extern void func_CustomLocaleShortBufferContext(void);
+extern void func_CustomLocaleThreadContext(void);
 extern void func_CustomLocaleValidationContext(void);
 extern void func_FatFileSecurity(void);
 extern void func_BatchShellPath(void);
@@ -389,6 +390,7 @@ const struct test winetest_testlist[] =
     { "CustomLocaleQueryContext",   func_CustomLocaleQueryContext },
     { "CustomLocaleResolutionContext", func_CustomLocaleResolutionContext },
     { "CustomLocaleShortBufferContext", func_CustomLocaleShortBufferContext },
+    { "CustomLocaleThreadContext",  func_CustomLocaleThreadContext },
     { "CustomLocaleValidationContext", func_CustomLocaleValidationContext },
     { "FatFileSecurity",             func_FatFileSecurity },
     { "BatchShellPath",              func_BatchShellPath },
