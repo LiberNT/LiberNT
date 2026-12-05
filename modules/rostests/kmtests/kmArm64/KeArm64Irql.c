@@ -388,7 +388,7 @@ Arm64ClockCatchupCheck(VOID)
                   RuntimeElapsed / 10, Tolerance / 10);
             trace("CLOCK_TIMERS cpu=%lu periods=%lu calls=%ld expected=%lu errors=%ld system_us=%I64d\n",
                   Cpu, Periods[Index], TimerCalls, TimerCount, TimerContext.Errors,
-                  (SystemAfter.QuadPart - SystemBefore.QuadPart) / 10);
+                  (LONGLONG)SystemElapsed / 10);
         }
     }
     KeRevertToUserAffinityThreadEx(PreviousAffinity);
