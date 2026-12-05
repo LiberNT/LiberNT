@@ -433,7 +433,7 @@ _FUNCTION_ {
 			    }
 			} else if (base==0) {
 			    base = 8;
-			    if (width==0 && nch!=_EOF_)
+			    if (width==0)
 				nch = _GETC_(file);
 			}
 		    }
