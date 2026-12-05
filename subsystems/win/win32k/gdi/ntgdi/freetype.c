@@ -5268,6 +5268,7 @@ IntRequestFontSize(PFONTGDI FontGDI, LONG lfWidth, LONG lfHeight)
     LONG Ascent, Descent, Sum, EmHeight;
     LONG VdmxPpem = 0, VdmxMax = 0, VdmxMin = 0;
     FT_Long EmHeight64 = 0;
+    FT_Fixed CellScale;
 
     lfWidth = abs(lfWidth);
     if (lfHeight == 0)
@@ -5357,13 +5358,13 @@ IntRequestFontSize(PFONTGDI FontGDI, LONG lfWidth, LONG lfHeight)
             Descent = (FT_Short)pOS2->usWinDescent;
         }
 
-        /* The cell is exactly the requested height and the em is the matching fraction of it */
-        /* FIXME: a cell height of 3 gets a 4 pixel cell on Windows; that rule is not known */
+        /* Ascent, descent and em are rounded separately through one 16.16 cell scale */
+        CellScale = FT_DivFix(lfHeight, Sum);
         EmHeight64 = max(FT_MulDiv((FT_Long)lfHeight << 6, face->units_per_EM, Sum), 64);
-        FontGDI->tmAscent = FT_MulDiv(lfHeight, Ascent, Sum);
-        FontGDI->tmDescent = lfHeight - FontGDI->tmAscent;
-        FontGDI->tmHeight = lfHeight;
-        FontGDI->tmInternalLeading = lfHeight - ((EmHeight64 + 32) >> 6);
+        FontGDI->tmAscent = FT_MulFix(Ascent, CellScale);
+        FontGDI->tmDescent = FT_MulFix(Descent, CellScale);
+        FontGDI->tmHeight = FontGDI->tmAscent + FontGDI->tmDescent;
+        FontGDI->tmInternalLeading = FontGDI->tmHeight - FT_MulFix(face->units_per_EM, CellScale);
     }
     else if (lfHeight < 0)
     {
