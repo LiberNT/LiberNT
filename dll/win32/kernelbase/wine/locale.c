@@ -5533,6 +5533,19 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLanguageGroupsW( LANGUAGEGROUP_ENUMPROCW
 }
 
 
+static BOOL valid_system_locale_flags( DWORD flags )
+{
+    const DWORD types = LCID_INSTALLED | LCID_SUPPORTED;
+
+    if ((flags & ~(types | LCID_ALTERNATE_SORTS)) || (flags & types) == types)
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+
 /******************************************************************************
  *	EnumSystemLocalesA   (kernelbase.@)
  */
@@ -5541,6 +5554,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesA( LOCALE_ENUMPROCA proc, DWORD f
     char name[10];
     DWORD i;
 
+    if (!valid_system_locale_flags( flags )) return FALSE;
     if (!flags)
         flags = LCID_SUPPORTED;
 
@@ -5569,6 +5583,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesW( LOCALE_ENUMPROCW proc, DWORD f
     WCHAR name[10];
     DWORD i;
 
+    if (!valid_system_locale_flags( flags )) return FALSE;
     if (!flags)
         flags = LCID_SUPPORTED;
 
@@ -5601,6 +5616,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesEx( LOCALE_ENUMPROCEX proc, DWORD
     if (reserved)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (wanted_flags & ~(LOCALE_WINDOWS | LOCALE_SUPPLEMENTAL | LOCALE_ALTERNATE_SORTS |
+                         LOCALE_NEUTRALDATA | LOCALE_SPECIFICDATA))
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
         return FALSE;
     }
 
