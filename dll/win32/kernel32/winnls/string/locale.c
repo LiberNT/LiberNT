@@ -3790,9 +3790,8 @@ static BOOL NLS_EnumLanguageGroupLocales(ENUMLANGUAGEGROUPLOCALE_CALLBACKS *lpPr
     };
     WCHAR szNumber[10], szValue[4];
     HANDLE hKey;
-    BOOL bContinue = TRUE, bAlternate = FALSE;
-    LGRPID lgrpid;
-    ULONG ulIndex = 1;  /* Ignore default entry of 1st key */
+    UINT pass;
+    ULONG ulIndex;
 
     if (!lpProcs || !lpProcs->lgrpid || lpProcs->lgrpid > LGRPID_ARMENIAN)
     {
@@ -3811,57 +3810,39 @@ static BOOL NLS_EnumLanguageGroupLocales(ENUMLANGUAGEGROUPLOCALE_CALLBACKS *lpPr
     if (!hKey)
         WARN("NLS registry key not found. Please apply the default registry file 'wine.inf'\n");
 
-    while (bContinue)
+    for (pass = 0; pass < 2 && hKey; ++pass)
     {
-        if (NLS_RegEnumValue( hKey, ulIndex, szNumber, sizeof(szNumber),
-                              szValue, sizeof(szValue) ))
+        for (ulIndex = !pass; NLS_RegEnumValue( hKey, ulIndex, szNumber, sizeof(szNumber),
+                                               szValue, sizeof(szValue) ); ++ulIndex)
         {
-            lgrpid = strtoulW( szValue, NULL, 16 );
+            LGRPID group = strtoulW( szValue, NULL, 16 );
+            LCID lcid;
+            BOOL proceed;
 
             TRACE("lcid %s, grpid %d (%smatched)\n", debugstr_w(szNumber),
-                   lgrpid, lgrpid == lpProcs->lgrpid ? "" : "not ");
+                  group, group == lpProcs->lgrpid ? "" : "not ");
+            if (group != lpProcs->lgrpid) continue;
 
-            if (lgrpid == lpProcs->lgrpid)
-            {
-                LCID lcid;
+            lcid = strtoulW( szNumber, NULL, 16 );
 
-                lcid = strtoulW( szNumber, NULL, 16 );
-
-                /* FIXME: native returns extra text for a few (17/150) locales, e.g:
-                 * '00000437          ;Georgian'
-                 * At present we only pass the LCID string.
-                 */
-
-                if (lpProcs->procW)
-                    bContinue = lpProcs->procW( lgrpid, lcid, szNumber, lpProcs->lParam );
-                else
-                {
-                    char szNumberA[sizeof(szNumber)/sizeof(WCHAR)];
-
-                    WideCharToMultiByte(CP_ACP, 0, szNumber, -1, szNumberA, sizeof(szNumberA), 0, 0);
-
-                    bContinue = lpProcs->procA( lgrpid, lcid, szNumberA, lpProcs->lParam );
-                }
-            }
-
-            ulIndex++;
-        }
-        else
-        {
-            /* Finished enumerating this key */
-            if (!bAlternate)
-            {
-                /* Enumerate alternate sorts also */
-                hKey = NLS_RegOpenKey( hKey, szAlternateSortsKeyName );
-                bAlternate = TRUE;
-                ulIndex = 0;
-            }
+            if (lpProcs->procW)
+                proceed = lpProcs->procW( group, lcid, szNumber, lpProcs->lParam );
             else
-                bContinue = FALSE; /* Finished both keys */
+            {
+                char number[ARRAY_SIZE(szNumber)];
+
+                WideCharToMultiByte( CP_ACP, 0, szNumber, -1, number, sizeof(number), NULL, NULL );
+                proceed = lpProcs->procA( group, lcid, number, lpProcs->lParam );
+            }
+            if (!proceed) break;
         }
 
-        if (!bContinue)
-            break;
+        if (!pass)
+        {
+            HANDLE alternate = NLS_RegOpenKey( hKey, szAlternateSortsKeyName );
+            NtClose( hKey );
+            hKey = alternate;
+        }
     }
 
     if (hKey)
