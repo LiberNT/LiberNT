@@ -19,10 +19,12 @@ _ACRTIMP int   __cdecl _cprintf(const char*,...);
 _ACRTIMP int   __cdecl _cputs(const char*);
 _ACRTIMP int   __cdecl _cscanf(const char*,...);
 _ACRTIMP int   __cdecl _getch(void);
+_ACRTIMP wchar_t __cdecl _getwch(void);
 _ACRTIMP int   __cdecl _getche(void);
 _ACRTIMP int   __cdecl _kbhit(void);
 _ACRTIMP int   __cdecl _putch(int);
 _ACRTIMP int   __cdecl _ungetch(int);
+_ACRTIMP wchar_t __cdecl _ungetwch(wchar_t);
 
 #ifdef _M_IX86
 _ACRTIMP int            __cdecl _inp(unsigned short);
