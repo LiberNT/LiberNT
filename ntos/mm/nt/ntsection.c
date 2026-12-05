@@ -390,7 +390,7 @@ SeGetCachedSigningLevel(
     PSECTION_OBJECT_POINTERS Pointers;
     PMI_RWLOCK ControlLock;
     PMI_CONTROL_AREA Control;
-    LONG SigningState;
+    SE_SIGNING_LEVEL Level;
 
     PAGED_CODE();
 
@@ -404,14 +404,14 @@ SeGetCachedSigningLevel(
     ControlLock = MiControlLockFor(Pointers);
     MI_RW_ACQUIRE_SHARED(ControlLock);
     Control = Pointers->ImageSectionObject;
-    SigningState = Control != NULL ? ReadAcquire(&Control->SigningState) : MiImageSigningUnknown;
+    Level = Control != NULL ? MiGetImageCatalogLevel(Control) : SE_SIGNING_LEVEL_UNCHECKED;
     MI_RW_RELEASE_SHARED(ControlLock);
 
-    if (SigningState != MiImageSigningBuildCatalog && SigningState != MiImageSigningObservedBuildCatalog)
+    if (Level == SE_SIGNING_LEVEL_UNCHECKED)
         return STATUS_NOT_FOUND;
 
     *Flags = 0x100;
-    *SigningLevel = SE_SIGNING_LEVEL_WINDOWS;
+    *SigningLevel = Level;
     return STATUS_SUCCESS;
 }
 
@@ -3140,7 +3140,8 @@ MiNotifyUserImageMap(
     _In_ PMI_SECTION_OBJECT Section,
     _In_ PEPROCESS Process,
     _In_ PVOID BaseAddress,
-    _In_ SIZE_T ViewSize)
+    _In_ SIZE_T ViewSize,
+    _In_ BOOLEAN ReportCatalogLevel)
 {
     POBJECT_NAME_INFORMATION Name = NULL;
     IMAGE_INFO_EX Info = {0};
@@ -3159,6 +3160,12 @@ MiNotifyUserImageMap(
     Info.ImageInfo.ImageBase = BaseAddress;
     Info.ImageInfo.ImageSize = ViewSize ? ViewSize : Section->Control->ImageSize;
     Info.ImageInfo.ImagePartialMap = Info.ImageInfo.ImageSize < Section->Control->ImageSize;
+    if (ReportCatalogLevel)
+    {
+        Info.ImageInfo.ImageSignatureLevel = MiGetImageCatalogLevel(Section->Control);
+        if (Info.ImageInfo.ImageSignatureLevel != SE_SIGNING_LEVEL_UNCHECKED)
+            Info.ImageInfo.ImageSignatureType = SeImageSignatureCatalogCached;
+    }
     MmGetFileNameForSection(Section, &Name);
     KeEnterCriticalRegion();
     PspRunLoadImageNotifyRoutines(Name ? &Name->Name : NULL, Process->UniqueProcessId, &Info.ImageInfo);
@@ -3189,13 +3196,13 @@ MmNotifyStartupImages(_In_ PEPROCESS Process)
     if (!Native || !Process->SectionObject || !Process->SectionBaseAddress ||
         ReadULongNoFence(&PspLoadImageNotifyRoutineCount) == 0)
         return;
-    MiNotifyUserImageMap(Process->SectionObject, Process, Process->SectionBaseAddress, 0);
+    MiNotifyUserImageMap(Process->SectionObject, Process, Process->SectionBaseAddress, 0, FALSE);
     if (Native->StartupDlls[0].Base)
         MiNotifyUserImageMap(PspSystemDllSection, Process, Native->StartupDlls[0].Base,
-                             Native->StartupDlls[0].Size);
+                             Native->StartupDlls[0].Size, FALSE);
     if (Native->StartupDlls[1].Base)
         MiNotifyUserImageMap(PspWow64SystemDllSection, Process, Native->StartupDlls[1].Base,
-                             Native->StartupDlls[1].Size);
+                             Native->StartupDlls[1].Size, FALSE);
 }
 
 static
@@ -3360,7 +3367,7 @@ MiMapViewOfSectionNt(
 
         if (NT_SUCCESS(Status) && Section->Control->Image)
         {
-            MiNotifyUserImageMap(Section, Process, SafeBase, SafeSize);
+            MiNotifyUserImageMap(Section, Process, SafeBase, SafeSize, TRUE);
             if (Process == PsGetCurrentProcess())
                 DbgkMapViewOfSection(Section, SafeBase, SafeOffset.LowPart, SafeSize);
         }

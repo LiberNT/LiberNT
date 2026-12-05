@@ -62,6 +62,17 @@ typedef enum _MI_IMAGE_SIGNING_STATE
     MiImageSigningNotInBuildCatalog
 } MI_IMAGE_SIGNING_STATE;
 
+FORCEINLINE
+SE_SIGNING_LEVEL
+MiGetImageCatalogLevel(
+    _In_ const MI_CONTROL_AREA *Control)
+{
+    LONG State = ReadAcquire(&Control->SigningState);
+
+    return State == MiImageSigningBuildCatalog || State == MiImageSigningObservedBuildCatalog
+           ? SE_SIGNING_LEVEL_WINDOWS : SE_SIGNING_LEVEL_UNCHECKED;
+}
+
 typedef struct _MI_SECTION_OBJECT
 {
     PMI_CONTROL_AREA Control;
