@@ -736,6 +736,13 @@ static BOOL IcuStopsOnReason(const void *Context, UConverterCallbackReason Reaso
     return Context && !(*(const char *)Context == UCNV_SUB_STOP_ON_ILLEGAL[0] && Reason == UCNV_UNASSIGNED);
 }
 
+const char * U_EXPORT2 ucnv_getDefaultName(void)
+{
+    const ICU_CODEPAGE *Info = IcuFindByNumber(GetACP());
+
+    return Info ? Info->Name : NULL;
+}
+
 UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
 {
     const ICU_CODEPAGE *Info;
@@ -744,7 +751,13 @@ UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
     if (!Err || U_FAILURE(*Err))
         return NULL;
 
-    Info = (Name && *Name) ? IcuFindCodePage(Name) : IcuFindByNumber(GetACP());
+    if (Name && !*Name)
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return NULL;
+    }
+
+    Info = Name ? IcuFindCodePage(Name) : IcuFindByNumber(GetACP());
     if (!Info)
     {
         *Err = U_FILE_ACCESS_ERROR;
