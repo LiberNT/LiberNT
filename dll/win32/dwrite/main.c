@@ -270,6 +270,7 @@ struct localizedpair {
 struct localizedstrings
 {
     IDWriteLocalizedStrings IDWriteLocalizedStrings_iface;
+    IDWriteStringList IDWriteStringList_iface;
     LONG refcount;
 
     struct localizedpair *data;
@@ -284,11 +285,20 @@ static inline struct localizedstrings *impl_from_IDWriteLocalizedStrings(IDWrite
 
 static HRESULT WINAPI localizedstrings_QueryInterface(IDWriteLocalizedStrings *iface, REFIID riid, void **obj)
 {
+    struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
+
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
 
     if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDWriteLocalizedStrings))
     {
         *obj = iface;
+        IDWriteLocalizedStrings_AddRef(iface);
+        return S_OK;
+    }
+
+    if (strings->IDWriteStringList_iface.lpVtbl && IsEqualIID(riid, &IID_IDWriteStringList))
+    {
+        *obj = &strings->IDWriteStringList_iface;
         IDWriteLocalizedStrings_AddRef(iface);
         return S_OK;
     }
@@ -468,20 +478,11 @@ HRESULT create_localizedstrings(IDWriteLocalizedStrings **strings)
     return S_OK;
 }
 
-HRESULT add_localizedstring(IDWriteLocalizedStrings *iface, const WCHAR *locale, const WCHAR *string)
+static HRESULT append_localizedstring(struct localizedstrings *strings, const WCHAR *locale, const WCHAR *string)
 {
-    struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
-    size_t i, count = strings->count;
+    size_t count = strings->count;
 
-    /* Make sure there's no duplicates, unless it's empty. This is used by dlng/slng entries of 'meta' table. */
-    if (*locale)
-    {
-        for (i = 0; i < count; i++)
-            if (!wcsicmp(strings->data[i].locale, locale))
-                return S_OK;
-    }
-
-    if (!dwrite_array_reserve((void **)&strings->data, &strings->size, strings->count + 1, sizeof(*strings->data)))
+    if (!dwrite_array_reserve((void **)&strings->data, &strings->size, count + 1, sizeof(*strings->data)))
         return E_OUTOFMEMORY;
 
     strings->data[count].locale = wcsdup(locale);
@@ -493,9 +494,41 @@ HRESULT add_localizedstring(IDWriteLocalizedStrings *iface, const WCHAR *locale,
         return E_OUTOFMEMORY;
     }
     wcslwr(strings->data[count].locale);
-
     strings->count++;
 
+    return S_OK;
+}
+
+HRESULT add_localizedstring(IDWriteLocalizedStrings *iface, const WCHAR *locale, const WCHAR *string)
+{
+    struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
+    size_t i;
+
+    /* Make sure there's no duplicates, unless it's empty. This is used by dlng/slng entries of 'meta' table. */
+    if (*locale)
+    {
+        for (i = 0; i < strings->count; i++)
+            if (!wcsicmp(strings->data[i].locale, locale))
+                return S_OK;
+    }
+
+    return append_localizedstring(strings, locale, string);
+}
+
+HRESULT add_localizedstring_sorted(IDWriteLocalizedStrings *iface, const WCHAR *locale, const WCHAR *string)
+{
+    struct localizedstrings *strings = impl_from_IDWriteLocalizedStrings(iface);
+    size_t index, last = strings->count;
+    struct localizedpair pair;
+    HRESULT hr;
+
+    if (FAILED(hr = append_localizedstring(strings, locale, string)))
+        return hr;
+
+    pair = strings->data[last];
+    for (index = last; index && wcscmp(strings->data[index - 1].locale, pair.locale) > 0; --index)
+        strings->data[index] = strings->data[index - 1];
+    strings->data[index] = pair;
     return S_OK;
 }
 
@@ -582,6 +615,166 @@ BOOL localizedstrings_contains(IDWriteLocalizedStrings *iface, const WCHAR *str)
     }
 
     return FALSE;
+}
+
+static IDWriteLocalizedStrings *localizedstrings_from_stringlist(IDWriteStringList *iface)
+{
+    struct localizedstrings *strings = CONTAINING_RECORD(iface, struct localizedstrings, IDWriteStringList_iface);
+    return &strings->IDWriteLocalizedStrings_iface;
+}
+
+static HRESULT WINAPI stringlist_QueryInterface(IDWriteStringList *iface, REFIID riid, void **object)
+{
+    return IDWriteLocalizedStrings_QueryInterface(localizedstrings_from_stringlist(iface), riid, object);
+}
+
+static ULONG WINAPI stringlist_AddRef(IDWriteStringList *iface)
+{
+    return IDWriteLocalizedStrings_AddRef(localizedstrings_from_stringlist(iface));
+}
+
+static ULONG WINAPI stringlist_Release(IDWriteStringList *iface)
+{
+    return IDWriteLocalizedStrings_Release(localizedstrings_from_stringlist(iface));
+}
+
+static UINT32 WINAPI stringlist_GetCount(IDWriteStringList *iface)
+{
+    return IDWriteLocalizedStrings_GetCount(localizedstrings_from_stringlist(iface));
+}
+
+static HRESULT WINAPI stringlist_GetLocaleNameLength(IDWriteStringList *iface, UINT32 index, UINT32 *length)
+{
+    return IDWriteLocalizedStrings_GetLocaleNameLength(localizedstrings_from_stringlist(iface), index, length);
+}
+
+static HRESULT WINAPI stringlist_GetLocaleName(IDWriteStringList *iface, UINT32 index, WCHAR *name, UINT32 size)
+{
+    if (!size)
+        return E_NOT_SUFFICIENT_BUFFER;
+    if (!name)
+        return E_INVALIDARG;
+    return IDWriteLocalizedStrings_GetLocaleName(localizedstrings_from_stringlist(iface), index, name, size);
+}
+
+static HRESULT WINAPI stringlist_GetStringLength(IDWriteStringList *iface, UINT32 index, UINT32 *length)
+{
+    return IDWriteLocalizedStrings_GetStringLength(localizedstrings_from_stringlist(iface), index, length);
+}
+
+static HRESULT WINAPI stringlist_GetString(IDWriteStringList *iface, UINT32 index, WCHAR *text, UINT32 size)
+{
+    if (!size)
+        return E_NOT_SUFFICIENT_BUFFER;
+    if (!text)
+        return E_INVALIDARG;
+    return IDWriteLocalizedStrings_GetString(localizedstrings_from_stringlist(iface), index, text, size);
+}
+
+static const IDWriteStringListVtbl stringlist_vtbl =
+{
+    stringlist_QueryInterface,
+    stringlist_AddRef,
+    stringlist_Release,
+    stringlist_GetCount,
+    stringlist_GetLocaleNameLength,
+    stringlist_GetLocaleName,
+    stringlist_GetStringLength,
+    stringlist_GetString,
+};
+
+HRESULT create_font_property_list(IDWriteStringList **ret)
+{
+    IDWriteLocalizedStrings *iface;
+    struct localizedstrings *strings;
+    HRESULT hr;
+
+    *ret = NULL;
+    if (FAILED(hr = create_localizedstrings(&iface)))
+        return hr;
+
+    strings = impl_from_IDWriteLocalizedStrings(iface);
+    strings->IDWriteStringList_iface.lpVtbl = &stringlist_vtbl;
+    *ret = &strings->IDWriteStringList_iface;
+    return S_OK;
+}
+
+static const struct localizedpair *find_font_property_locale(const struct localizedstrings *strings,
+        const WCHAR *locale, size_t length)
+{
+    size_t i, language;
+
+    if (!length)
+        return NULL;
+
+    for (i = 0; i < strings->count; ++i)
+    {
+        if (wcslen(strings->data[i].locale) == length && !wcsnicmp(strings->data[i].locale, locale, length))
+            return &strings->data[i];
+    }
+
+    for (language = 0; language < length && locale[language] != '-'; ++language) {}
+    for (i = 0; i < strings->count; ++i)
+    {
+        const WCHAR *candidate = strings->data[i].locale;
+        if (!wcsnicmp(candidate, locale, language) && (!candidate[language] || candidate[language] == '-'))
+            return &strings->data[i];
+    }
+    return NULL;
+}
+
+static const struct localizedpair *choose_font_property_locale(const struct localizedstrings *strings,
+        const WCHAR *preferred)
+{
+    const struct localizedpair *pair;
+    const WCHAR *end;
+    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
+    int length;
+
+    while (*preferred)
+    {
+        end = preferred + wcscspn(preferred, L";,");
+        if ((pair = find_font_property_locale(strings, preferred, end - preferred)))
+            return pair;
+        preferred = *end ? end + 1 : end;
+    }
+    length = GetUserDefaultLocaleName(locale, ARRAY_SIZE(locale));
+    if (length > 1 && (pair = find_font_property_locale(strings, locale, length - 1)))
+        return pair;
+    if ((pair = find_font_property_locale(strings, L"en-us", 5)))
+        return pair;
+    return &strings->data[0];
+}
+
+HRESULT font_property_list_add_strings(IDWriteStringList *iface, IDWriteLocalizedStrings *properties,
+        const WCHAR *preferred_locales)
+{
+    struct localizedstrings *target = impl_from_IDWriteLocalizedStrings(localizedstrings_from_stringlist(iface));
+    const struct localizedstrings *source = impl_from_IDWriteLocalizedStrings(properties);
+    const struct localizedpair *entries = source->data;
+    size_t i, j, count = source->count;
+    HRESULT hr;
+
+    if (!count)
+        return S_OK;
+    if (preferred_locales)
+    {
+        entries = choose_font_property_locale(source, preferred_locales);
+        count = 1;
+    }
+
+    for (i = 0; i < count; ++i)
+    {
+        for (j = 0; j < target->count; ++j)
+        {
+            if ((preferred_locales || !wcsicmp(target->data[j].locale, entries[i].locale)) &&
+                    !wcsicmp(target->data[j].string, entries[i].string))
+                break;
+        }
+        if (j == target->count && FAILED(hr = append_localizedstring(target, entries[i].locale, entries[i].string)))
+            return hr;
+    }
+    return S_OK;
 }
 
 struct collectionloader
@@ -946,10 +1139,10 @@ void factory_unlock(IDWriteFactory7 *iface)
     LeaveCriticalSection(&factory->cs);
 }
 
-HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * const *font_files, UINT32 index,
-        DWRITE_FONT_SIMULATIONS simulations, struct list **cached_list, REFIID riid, void **obj)
+HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct list **cached_list,
+        REFIID riid, void **obj)
 {
-    struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
+    struct dwritefactory *factory = impl_from_IDWriteFactory7(desc->factory);
     struct fontfacecached *cached;
     IDWriteFontFileLoader *loader;
     struct list *fontfaces;
@@ -960,11 +1153,11 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * co
     *obj = NULL;
     *cached_list = NULL;
 
-    hr = IDWriteFontFile_GetReferenceKey(*font_files, &key, &key_size);
+    hr = IDWriteFontFile_GetReferenceKey(desc->file, &key, &key_size);
     if (FAILED(hr))
         return hr;
 
-    hr = IDWriteFontFile_GetLoader(*font_files, &loader);
+    hr = IDWriteFontFile_GetLoader(desc->file, &loader);
     if (FAILED(hr))
         return hr;
 
@@ -986,16 +1179,16 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * co
 
     /* search through cache list */
     LIST_FOR_EACH_ENTRY(cached, fontfaces, struct fontfacecached, entry) {
-        UINT32 cached_key_size, count = 1, cached_face_index;
-        DWRITE_FONT_SIMULATIONS cached_simulations;
+        const struct dwrite_fontface *face = unsafe_impl_from_IDWriteFontFace((IDWriteFontFace *)cached->fontface);
+        UINT32 cached_key_size, count = 1;
         const void *cached_key;
         IDWriteFontFile *file;
 
-        cached_face_index = IDWriteFontFace5_GetIndex(cached->fontface);
-        cached_simulations = IDWriteFontFace5_GetSimulations(cached->fontface);
-
-        /* skip earlier */
-        if (cached_face_index != index || cached_simulations != simulations)
+        if (face->index != desc->index || face->simulations != desc->simulations ||
+                face->fontset_entry != desc->fontset_entry || face->axis_value_count != desc->axis_value_count)
+            continue;
+        if (desc->axis_value_count && memcmp(face->axis_values, desc->axis_values,
+                desc->axis_value_count * sizeof(*desc->axis_values)))
             continue;
 
         hr = IDWriteFontFace5_GetFiles(cached->fontface, &count, &file);
@@ -1040,70 +1233,79 @@ struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct lis
     return cached;
 }
 
-static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRITE_FONT_FACE_TYPE req_facetype,
-    UINT32 files_number, IDWriteFontFile* const* font_files, UINT32 index, DWRITE_FONT_SIMULATIONS simulations,
-    IDWriteFontFace **fontface)
+HRESULT factory_create_fontface(struct fontface_desc *desc, IDWriteFontFace5 **fontface)
 {
     DWRITE_FONT_FILE_TYPE file_type;
     DWRITE_FONT_FACE_TYPE face_type;
-    IDWriteFontFileStream *stream;
-    struct fontface_desc desc;
+    struct fontface_desc normalized = *desc;
+    DWRITE_FONT_AXIS_VALUE *axis_values = NULL;
     struct list *fontfaces;
-    BOOL is_supported;
-    UINT32 face_count;
+    BOOL is_supported = FALSE;
+    UINT32 face_count, axis_value_count;
     HRESULT hr;
-
-    TRACE("%p, %d, %u, %p, %u, %#x, %p.\n", iface, req_facetype, files_number, font_files, index,
-        simulations, fontface);
 
     *fontface = NULL;
 
-    if (!is_face_type_supported(req_facetype))
+    if (!desc->file || !is_face_type_supported(desc->face_type))
         return E_INVALIDARG;
 
-    if (req_facetype != DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION && index)
+    if (desc->face_type != DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION && desc->index)
         return E_INVALIDARG;
 
-    if (!is_simulation_valid(simulations))
+    if (!is_simulation_valid(desc->simulations))
         return E_INVALIDARG;
 
-    if (FAILED(hr = get_filestream_from_file(*font_files, &stream)))
+    if (FAILED(hr = get_filestream_from_file(desc->file, &desc->stream)))
         return hr;
 
-    /* check actual file/face type */
-    is_supported = FALSE;
     face_type = DWRITE_FONT_FACE_TYPE_UNKNOWN;
-    hr = opentype_analyze_font(stream, &is_supported, &file_type, &face_type, &face_count);
+    hr = opentype_analyze_font(desc->stream, &is_supported, &file_type, &face_type, &face_count);
     if (FAILED(hr))
         goto failed;
 
-    if (!is_supported) {
+    if (!is_supported)
+    {
         hr = E_FAIL;
         goto failed;
     }
 
-    if (face_type != req_facetype) {
+    if (face_type != desc->face_type)
+    {
         hr = DWRITE_E_FILEFORMAT;
         goto failed;
     }
 
-    hr = factory_get_cached_fontface(iface, font_files, index, simulations, &fontfaces,
-            &IID_IDWriteFontFace, (void **)fontface);
-    if (hr != S_FALSE)
+    if (FAILED(hr = fontface_resolve_axes(desc, &axis_values, &axis_value_count)))
         goto failed;
+
+    normalized.stream = desc->stream;
+    normalized.axis_values = axis_values;
+    normalized.axis_value_count = axis_value_count;
+    hr = factory_get_cached_fontface(&normalized, &fontfaces, &IID_IDWriteFontFace5, (void **)fontface);
+    if (hr == S_FALSE)
+        hr = create_fontface(&normalized, fontfaces, fontface);
+    free(axis_values);
+
+failed:
+    IDWriteFontFileStream_Release(desc->stream);
+    return hr;
+}
+
+static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRITE_FONT_FACE_TYPE req_facetype,
+    UINT32 files_number, IDWriteFontFile* const* font_files, UINT32 index, DWRITE_FONT_SIMULATIONS simulations,
+    IDWriteFontFace **fontface)
+{
+    struct fontface_desc desc = { 0 };
+
+    TRACE("%p, %d, %u, %p, %u, %#x, %p.\n", iface, req_facetype, files_number, font_files, index,
+        simulations, fontface);
 
     desc.factory = iface;
     desc.face_type = req_facetype;
-    desc.file = *font_files;
-    desc.stream = stream;
+    desc.file = font_files ? *font_files : NULL;
     desc.index = index;
     desc.simulations = simulations;
-    desc.font_data = NULL;
-    hr = create_fontface(&desc, fontfaces, (IDWriteFontFace5 **)fontface);
-
-failed:
-    IDWriteFontFileStream_Release(stream);
-    return hr;
+    return factory_create_fontface(&desc, (IDWriteFontFace5 **)fontface);
 }
 
 static HRESULT WINAPI dwritefactory_CreateRenderingParams(IDWriteFactory7 *iface, IDWriteRenderingParams **params)

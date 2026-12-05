@@ -166,6 +166,8 @@ struct glyphrunanalysis_desc
     D2D_POINT_2F origin;
 };
 
+struct dwrite_fontset_entry;
+
 struct fontface_desc
 {
     IDWriteFactory7 *factory;
@@ -175,6 +177,9 @@ struct fontface_desc
     UINT32 index;
     DWRITE_FONT_SIMULATIONS simulations;
     struct dwrite_font_data *font_data; /* could be NULL when face is created directly with IDWriteFactory::CreateFontFace() */
+    struct dwrite_fontset_entry *fontset_entry;
+    const DWRITE_FONT_AXIS_VALUE *axis_values;
+    UINT32 axis_value_count;
 };
 
 struct dwrite_fonttable
@@ -183,6 +188,16 @@ struct dwrite_fonttable
     void *context;
     UINT32 size;
     BOOL exists;
+};
+
+struct dwrite_font_instances
+{
+    struct dwrite_fonttable table;
+    unsigned int axes_offset;
+    unsigned int instances_offset;
+    unsigned int axis_count;
+    unsigned int instance_size;
+    unsigned int count;
 };
 
 struct fontfacecached
@@ -268,6 +283,9 @@ struct dwrite_fontface
 
     IDWriteFactory7 *factory;
     struct fontfacecached *cached;
+    struct dwrite_fontset_entry *fontset_entry;
+    DWRITE_FONT_AXIS_VALUE *axis_values;
+    UINT32 axis_value_count;
     UINT64 font_object;
     void *data_context;
     p_dwrite_fontface_get_font_object get_font_object;
@@ -326,11 +344,15 @@ extern HRESULT create_trimmingsign(IDWriteFactory7 *factory, IDWriteTextFormat *
 extern HRESULT create_typography(IDWriteTypography**);
 extern HRESULT create_localizedstrings(IDWriteLocalizedStrings**);
 extern HRESULT add_localizedstring(IDWriteLocalizedStrings*,const WCHAR*,const WCHAR*);
+extern HRESULT add_localizedstring_sorted(IDWriteLocalizedStrings *iface, const WCHAR *locale, const WCHAR *string);
 extern HRESULT clone_localizedstrings(IDWriteLocalizedStrings *iface, IDWriteLocalizedStrings **strings);
 extern void    set_en_localizedstring(IDWriteLocalizedStrings*,const WCHAR*);
 extern void    sort_localizedstrings(IDWriteLocalizedStrings*);
 extern unsigned int get_localizedstrings_count(IDWriteLocalizedStrings *strings);
 extern BOOL localizedstrings_contains(IDWriteLocalizedStrings *strings, const WCHAR *str);
+extern HRESULT create_font_property_list(IDWriteStringList **list);
+extern HRESULT font_property_list_add_strings(IDWriteStringList *list, IDWriteLocalizedStrings *strings,
+        const WCHAR *preferred_locales);
 extern HRESULT get_system_fontcollection(IDWriteFactory7 *factory, DWRITE_FONT_FAMILY_MODEL family_model,
         IDWriteFontCollection **collection);
 extern HRESULT get_eudc_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 **collection);
@@ -360,8 +382,9 @@ extern HRESULT create_matching_font(IDWriteFontCollection *collection, const WCH
 extern HRESULT create_fontfacereference(IDWriteFactory7 *factory, IDWriteFontFile *file, UINT32 face_index,
         DWRITE_FONT_SIMULATIONS simulations, DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 axis_values_count,
         IDWriteFontFaceReference1 **reference);
-extern HRESULT factory_get_cached_fontface(IDWriteFactory7 *factory, IDWriteFontFile * const *files, UINT32 num_files,
-        DWRITE_FONT_SIMULATIONS simulations, struct list **cache, REFIID riid, void **obj);
+extern HRESULT factory_create_fontface(struct fontface_desc *desc, IDWriteFontFace5 **fontface);
+extern HRESULT fontface_resolve_axes(const struct fontface_desc *desc, DWRITE_FONT_AXIS_VALUE **values, UINT32 *count);
+extern HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct list **cache, REFIID riid, void **obj);
 extern void factory_detach_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 *collection);
 extern void factory_detach_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 *interop);
 extern struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *factory, struct list *fontfaces,
@@ -385,7 +408,6 @@ extern HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWrite
         DWRITE_FONT_FAMILY_MODEL family_model, REFGUID riid, void **ret);
 extern HRESULT create_system_fontset(IDWriteFactory7 *factory, REFIID riid, void **obj);
 
-struct dwrite_fontset_entry;
 extern void release_fontset_entry(struct dwrite_fontset_entry *);
 extern HRESULT fontset_builder_get_entries(IDWriteFontSetBuilder2 *iface, struct dwrite_fontset_entry ***ret,
         unsigned int *count);
@@ -512,6 +534,11 @@ struct dwrite_var_axis
     float min_value;
     float max_value;
     unsigned int attributes;
+    unsigned int name_id;
+    unsigned int ordering;
+    unsigned int table_index;
+    BOOL has_values;
+    BOOL is_variation_axis;
 };
 
 extern HRESULT opentype_analyze_font(IDWriteFontFileStream*,BOOL*,DWRITE_FONT_FILE_TYPE*,DWRITE_FONT_FACE_TYPE*,UINT32*);
@@ -542,9 +569,17 @@ extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsi
 extern BOOL opentype_has_kerning_pairs(struct dwrite_fontface *fontface);
 extern HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, struct dwrite_var_axis **axis,
         unsigned int *axis_count);
-#ifdef __REACTOS__
+extern HRESULT opentype_get_variation_name(const struct file_stream_desc *desc, DWRITE_FONT_PROPERTY_ID property,
+        const DWRITE_FONT_AXIS_VALUE *coordinates, unsigned int coordinate_count, IDWriteLocalizedStrings **names);
+extern void opentype_get_font_instances(const struct file_stream_desc *desc, struct dwrite_font_instances *instances);
+extern void opentype_get_font_instance_values(const struct dwrite_font_instances *instances, unsigned int index,
+        DWRITE_FONT_AXIS_VALUE *values);
+extern HRESULT opentype_get_font_axis_names(const struct file_stream_desc *desc, unsigned int name_id,
+        IDWriteLocalizedStrings **names);
+extern unsigned int opentype_get_font_axis_value_count(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag);
+extern HRESULT opentype_get_font_axis_value_names(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag,
+        unsigned int index, DWRITE_FONT_AXIS_RANGE *range, IDWriteLocalizedStrings **names);
 extern BOOL opentype_has_font_variations(const struct file_stream_desc *stream_desc);
-#endif
 extern bool opentype_is_whitespace(unsigned int codepoint);
 
 struct dwrite_colorglyph {
