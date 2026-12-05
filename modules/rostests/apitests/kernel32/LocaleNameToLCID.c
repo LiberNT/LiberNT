@@ -275,6 +275,70 @@ START_TEST(LocaleIdToNameBuffer)
     }
 }
 
+static void CheckSyntheticLocaleInfo(LPCWSTR Locale, LCTYPE Type, LPCWSTR Expected)
+{
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
+    INT Length;
+
+    SetLastError(0xdeadbeef);
+    Length = GetLocaleInfoEx(Locale, Type, Name, ARRAYSIZE(Name));
+    ok_err(0xdeadbeef);
+    ok_eq_int(Length, lstrlenW(Expected) + 1);
+    ok_eq_wstr(Name, Expected);
+}
+
+static void CheckUnspecifiedLocaleName(LPCWSTR Expected)
+{
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
+    INT Length;
+
+    SetLastError(0xdeadbeef);
+    Length = LCIDToLocaleName(LOCALE_CUSTOM_UNSPECIFIED, Name, ARRAYSIZE(Name), 0);
+    ok_err(0xdeadbeef);
+    ok_eq_int(Length, lstrlenW(Expected) + 1);
+    ok_eq_wstr(Name, Expected);
+}
+
+START_TEST(SyntheticLocaleContext)
+{
+    WCHAR User[LOCALE_NAME_MAX_LENGTH] = {0};
+    WCHAR Format[128] = {0};
+    LCID Lcid;
+    BOOL Valid;
+
+    ok(GetUserDefaultLocaleName(User, ARRAYSIZE(User)) > 1,
+       "GetUserDefaultLocaleName failed with %lu\n", GetLastError());
+    CheckUnspecifiedLocaleName(User);
+
+    SetLastError(0xdeadbeef);
+    Lcid = LocaleNameToLCID(L"en-XA", 0);
+    ok_err(0xdeadbeef);
+    ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
+    CheckUnspecifiedLocaleName(L"en-XA");
+
+    SetLastError(0xdeadbeef);
+    Valid = IsValidLocaleName(L"zz-ZZ");
+    ok_err(0xdeadbeef);
+    ok(Valid, "IsValidLocaleName rejected zz-ZZ\n");
+    CheckSyntheticLocaleInfo(L"ZZ_zz", LOCALE_SNAME, L"zz-ZZ");
+    CheckSyntheticLocaleInfo(L"zz-ZZ", LOCALE_SPARENT, L"zz");
+    CheckSyntheticLocaleInfo(L"en-US-x-fabricam", LOCALE_SPARENT, L"en-US");
+    CheckSyntheticLocaleInfo(L"x-private", LOCALE_SPARENT, LOCALE_NAME_INVARIANT);
+
+    ok(GetLocaleInfoEx(LOCALE_NAME_INVARIANT, LOCALE_STIMEFORMAT, Format, ARRAYSIZE(Format)) > 1,
+       "GetLocaleInfoEx could not read the invariant time format\n");
+    CheckSyntheticLocaleInfo(L"zz-ZZ", LOCALE_STIMEFORMAT, Format);
+    ok(GetLocaleInfoEx(L"en-US", LOCALE_STIMEFORMAT, Format, ARRAYSIZE(Format)) > 1,
+       "GetLocaleInfoEx could not read the en-US time format\n");
+    CheckSyntheticLocaleInfo(L"en-XA", LOCALE_STIMEFORMAT, Format);
+
+    SetLastError(0xdeadbeef);
+    Lcid = LocaleNameToLCID(L"en-", 0);
+    ok_err(ERROR_INVALID_PARAMETER);
+    ok_eq_hex(Lcid, 0);
+    CheckUnspecifiedLocaleName(L"en-XA");
+}
+
 static void CheckCustomLocaleName(const WCHAR *Expected)
 {
     WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};

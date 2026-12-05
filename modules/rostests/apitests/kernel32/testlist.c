@@ -95,6 +95,7 @@ extern void func_CreateProcessProtection(void);
 extern void func_CustomLocaleAnsiEnumerationContext(void);
 extern void func_CustomLocaleCalendarContext(void);
 extern void func_CustomLocaleConversionContext(void);
+extern void func_SyntheticLocaleContext(void);
 extern void func_CustomLocaleFallbackContext(void);
 extern void func_CustomLocaleFormattingContext(void);
 extern void func_CustomLocaleQueryContext(void);
@@ -451,6 +452,7 @@ const struct test winetest_testlist[] =
     { "CreateProcessProtection",     func_CreateProcessProtection },
     { "CustomLocaleAnsiEnumerationContext", func_CustomLocaleAnsiEnumerationContext },
     { "CustomLocaleCalendarContext", func_CustomLocaleCalendarContext },
+    { "SyntheticLocaleContext",    func_SyntheticLocaleContext },
     { "CustomLocaleConversionContext", func_CustomLocaleConversionContext },
     { "CustomLocaleFallbackContext", func_CustomLocaleFallbackContext },
     { "CustomLocaleFormattingContext", func_CustomLocaleFormattingContext },
