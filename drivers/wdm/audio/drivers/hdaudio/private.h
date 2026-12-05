@@ -139,6 +139,7 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
     VOID NTAPI GetResourceInformation();
     NTSTATUS NTAPI GetVendorRevisionId();
     NTSTATUS NTAPI TransferInitVerbs(IN PDEVICE_OBJECT DeviceObject);
+    NTSTATUS NTAPI EnableFullCodec(IN PDEVICE_OBJECT DeviceObject);
     NTSTATUS NTAPI ReadRegistryKey(IN PDEVICE_OBJECT DeviceObject, IN LPCWSTR KeyName, IN ULONG BufferLength, OUT PREGISTRYKEY * ParentKey, OUT PULONG Type, OUT PVOID Value);
     NTSTATUS NTAPI TransferVerb(ULONG Verb, PULONG Response);
     NTSTATUS NTAPI InstallDevice(
@@ -283,9 +284,15 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
         return m_CodecAddress;
     }
 
+    ULONG
+    GetPinWidgetConnections()
+    {
+        return m_PinWidgetConnections;
+    }
+
     IMP_IAdapterPowerManagement;
     CAdapterCommon(IUnknown* OuterUnknown) :
-        Interface(), m_CodecAddress(0), m_FunctionGroupStartNode(0), RevisionId(0), VendorId(0), m_Tags(),
+        Interface(), m_CodecAddress(0), m_FunctionGroupStartNode(0), m_PinWidgetConnections(0), RevisionId(0), VendorId(0), m_Tags(),
         m_TagIndex(0), m_WaveRTOutPortUnknown(NULL), m_WaveRTInPortUnknown(NULL), m_TopoOutPortUnknown(NULL),
         m_TopoInPortUnknown(NULL), m_WaveInDataRange(), m_WaveInDataRanges(), m_WaveOutDataRange(),
         m_WaveOutDataRanges(), m_ClaimedConverters(), m_ClaimedConverterCount(0), m_SubdeviceNames(),
@@ -319,6 +326,7 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
     HDAUDIO_BUS_INTERFACE_V2 Interface;
     UCHAR m_CodecAddress;
     UCHAR m_FunctionGroupStartNode;
+    ULONG m_PinWidgetConnections;
     UINT16 RevisionId;
     UINT16 VendorId;
     UCHAR m_Tags[64];
@@ -414,6 +422,10 @@ class CFunctionGroupNode
     NTSTATUS
     NTAPI
     EnableDigitalConverter(IN ULONG NodeId);
+
+    NTSTATUS
+    NTAPI
+    SetHdmiAudioInfoframe(IN ULONG PinId, IN ULONG ConverterId, IN UCHAR ChannelCount);
 
     NTSTATUS
     NTAPI

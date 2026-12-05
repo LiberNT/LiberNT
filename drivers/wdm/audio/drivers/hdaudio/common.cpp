@@ -340,6 +340,27 @@ CAdapterCommon::TransferInitVerbs(IN PDEVICE_OBJECT DeviceObject)
 
 NTSTATUS
 NTAPI
+CAdapterCommon::EnableFullCodec(IN PDEVICE_OBJECT DeviceObject)
+{
+    PREGISTRYKEY Key;
+    ULONG WidgetId = 0;
+    ULONG Response;
+    ULONG Type;
+    NTSTATUS Status;
+
+    Status = ReadRegistryKey(DeviceObject, L"VanillaControlWidgetId", sizeof(ULONG), &Key, &Type, &WidgetId);
+    if (!NT_SUCCESS(Status))
+        return STATUS_SUCCESS;
+    Key->Release();
+
+    if (Type != REG_DWORD || WidgetId == 0 || WidgetId > 0x7F)
+        return STATUS_SUCCESS;
+
+    return TransferVerb((m_CodecAddress << 28) | (WidgetId << 20) | 0x78103, &Response);
+}
+
+NTSTATUS
+NTAPI
 CAdapterCommon::TransferVerb(ULONG Verb, PULONG Response)
 {
     HDAUDIO_CODEC_TRANSFER Transfer;
@@ -1013,6 +1034,23 @@ CAdapterCommon::Initialize(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PRESO
         return Status;
     }
 
+    Status = EnableFullCodec(DeviceObject);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("HDAUDIO: EnableFullCodec failed %x\n", Status);
+
+    {
+        PREGISTRYKEY Key;
+        ULONG Connections = 0;
+        ULONG Type;
+
+        if (NT_SUCCESS(ReadRegistryKey(DeviceObject, L"PinWidgetConnections", sizeof(ULONG), &Key, &Type, &Connections)))
+        {
+            Key->Release();
+            if (Type == REG_DWORD)
+                m_PinWidgetConnections = Connections;
+        }
+    }
+
     // now enum widgets
     CFunctionGroupNode *OutNode = nullptr;
     Status = HDAUDIO_EnumFunctionGroupWidgets(m_CodecAddress, m_FunctionGroupStartNode, this, &OutNode);
@@ -1334,6 +1372,23 @@ CAdapterCommon::ProcessOutputNodes(
 {
     CFunctionGroupNode *OutNode = (CFunctionGroupNode *)Node;
     NTSTATUS Status;
+    ULONG Connected = 0;
+
+    for (ULONG NodeIndex = 0; NodeIndex < PinNodeCount; NodeIndex++)
+    {
+        PIN_CAPABILITIES Caps;
+        ULONG Sense = 0;
+
+        if (NT_SUCCESS(OutNode->GetPinCapabilities(PinNodes[NodeIndex], &Caps)) &&
+            (Caps.HdmiCapable || Caps.DisplayPortCapable) && Caps.PresenceDetectCapable &&
+            NT_SUCCESS(OutNode->GetPinSense(PinNodes[NodeIndex], &Sense)) && Sense)
+        {
+            ULONG Pin = PinNodes[NodeIndex];
+
+            RtlMoveMemory(&PinNodes[Connected + 1], &PinNodes[Connected], (NodeIndex - Connected) * sizeof(ULONG));
+            PinNodes[Connected++] = Pin;
+        }
+    }
 
     for (ULONG NodeIndex = 0; NodeIndex < PinNodeCount; NodeIndex++)
     {
@@ -1522,10 +1577,38 @@ CAdapterCommon::ProcessOutputNodes(
                 if (AssociatedPins)
                     ExFreePoolWithTag(AssociatedPins, TAG_HDAUDIO);
             }
-            Status = ProcessDacNodes(DeviceObject, Irp, ResourceList,
-                                     GetSubdeviceType((PVOID)OutNode, PinNodes[NodeIndex], PinConfiguration.DefaultDevice),
+            UCHAR SubdeviceType = GetSubdeviceType((PVOID)OutNode, PinNodes[NodeIndex], PinConfiguration.DefaultDevice);
+            if (SubdeviceType == HDAUDIO_SUBDEVICE_HDMI_OUT && DacNodeCount == 0 && DacNodes &&
+                NodeContext->ConnectionCount != 0)
+            {
+                ULONG Shared;
+
+                /* FIXME: display pins beyond the converter count share a converter, so two of them cannot stream at once */
+                if (FindPinConverter((PVOID)OutNode, PinNodes[NodeIndex], NodeContext->Digital, 0,
+                                     NodeContext->Connections[0], &Shared))
+                {
+                    DacNodes[DacNodeCount++] = Shared;
+                }
+            }
+            if (SubdeviceType == HDAUDIO_SUBDEVICE_HDMI_OUT && DacNodeCount == 0)
+            {
+                DPRINT1("HDAUDIO: display pin %u has no converter\n", PinNodes[NodeIndex]);
+                if (DacNodes)
+                    ExFreePoolWithTag(DacNodes, TAG_HDAUDIO);
+                ClearRef(PinNodes[NodeIndex], PinNodeCount, PinNodes);
+                continue;
+            }
+            Status = ProcessDacNodes(DeviceObject, Irp, ResourceList, SubdeviceType,
                                      DacNodeCount ? DacNodeCount : OutputNodeCount,
                                      DacNodeCount ? DacNodes : OutputNodes, (PVOID)OutNode);
+            if (NT_SUCCESS(Status) && SubdeviceType == HDAUDIO_SUBDEVICE_HDMI_OUT)
+            {
+                ASSERT(DacNodeCount == 1);
+                /* FIXME: the infoframe is sent once for 2-channel LPCM instead of for each stream format */
+                NTSTATUS InfoframeStatus = OutNode->SetHdmiAudioInfoframe(PinNodes[NodeIndex], DacNodes[0], 2);
+                if (!NT_SUCCESS(InfoframeStatus))
+                    DPRINT1("HDAUDIO: display pin %u infoframe failed %x\n", PinNodes[NodeIndex], InfoframeStatus);
+            }
             if (DacNodes)
                 ExFreePoolWithTag(DacNodes, TAG_HDAUDIO);
             if (!NT_SUCCESS(Status))

@@ -95,6 +95,31 @@ AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOut4Wave%,Audio_Device.HDMIOut4Wav
 AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOut4Wave%,Audio_Device.HDMIOut4Wave
 AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut4Topo%,Audio_Device.HDMIOut4Topo
 AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOut4Topo%,Audio_Device.HDMIOut4Topo
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut5Wave%,Audio_Device.HDMIOut5Wave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOut5Wave%,Audio_Device.HDMIOut5Wave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOut5Wave%,Audio_Device.HDMIOut5Wave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut5Topo%,Audio_Device.HDMIOut5Topo
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOut5Topo%,Audio_Device.HDMIOut5Topo
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut6Wave%,Audio_Device.HDMIOut6Wave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOut6Wave%,Audio_Device.HDMIOut6Wave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOut6Wave%,Audio_Device.HDMIOut6Wave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut6Topo%,Audio_Device.HDMIOut6Topo
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOut6Topo%,Audio_Device.HDMIOut6Topo
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut7Wave%,Audio_Device.HDMIOut7Wave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOut7Wave%,Audio_Device.HDMIOut7Wave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOut7Wave%,Audio_Device.HDMIOut7Wave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut7Topo%,Audio_Device.HDMIOut7Topo
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOut7Topo%,Audio_Device.HDMIOut7Topo
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut8Wave%,Audio_Device.HDMIOut8Wave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOut8Wave%,Audio_Device.HDMIOut8Wave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOut8Wave%,Audio_Device.HDMIOut8Wave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut8Topo%,Audio_Device.HDMIOut8Topo
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOut8Topo%,Audio_Device.HDMIOut8Topo
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut9Wave%,Audio_Device.HDMIOut9Wave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_eHDMIOut9Wave%,Audio_Device.HDMIOut9Wave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_eHDMIOut9Wave%,Audio_Device.HDMIOut9Wave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_eHDMIOut9Topo%,Audio_Device.HDMIOut9Topo
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_eHDMIOut9Topo%,Audio_Device.HDMIOut9Topo
 
 [Audio_Device.HDMIOutWave]
 AddReg=Audio_Device.HDMIOutWave.AddReg
@@ -144,6 +169,66 @@ AddReg=Audio_Device.HDMIOut4Topo.AddReg
 HKR,,FriendlyName,,%HDMIOut4Topo.Name%
 HKR,,CLSID,,%Proxy.CLSID%
 
+[Audio_Device.HDMIOut5Wave]
+AddReg=Audio_Device.HDMIOut5Wave.AddReg
+[Audio_Device.HDMIOut5Wave.AddReg]
+HKR,,FriendlyName,,%HDMIOut5Wave.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut5Topo]
+AddReg=Audio_Device.HDMIOut5Topo.AddReg
+[Audio_Device.HDMIOut5Topo.AddReg]
+HKR,,FriendlyName,,%HDMIOut5Topo.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut6Wave]
+AddReg=Audio_Device.HDMIOut6Wave.AddReg
+[Audio_Device.HDMIOut6Wave.AddReg]
+HKR,,FriendlyName,,%HDMIOut6Wave.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut6Topo]
+AddReg=Audio_Device.HDMIOut6Topo.AddReg
+[Audio_Device.HDMIOut6Topo.AddReg]
+HKR,,FriendlyName,,%HDMIOut6Topo.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut7Wave]
+AddReg=Audio_Device.HDMIOut7Wave.AddReg
+[Audio_Device.HDMIOut7Wave.AddReg]
+HKR,,FriendlyName,,%HDMIOut7Wave.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut7Topo]
+AddReg=Audio_Device.HDMIOut7Topo.AddReg
+[Audio_Device.HDMIOut7Topo.AddReg]
+HKR,,FriendlyName,,%HDMIOut7Topo.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut8Wave]
+AddReg=Audio_Device.HDMIOut8Wave.AddReg
+[Audio_Device.HDMIOut8Wave.AddReg]
+HKR,,FriendlyName,,%HDMIOut8Wave.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut8Topo]
+AddReg=Audio_Device.HDMIOut8Topo.AddReg
+[Audio_Device.HDMIOut8Topo.AddReg]
+HKR,,FriendlyName,,%HDMIOut8Topo.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut9Wave]
+AddReg=Audio_Device.HDMIOut9Wave.AddReg
+[Audio_Device.HDMIOut9Wave.AddReg]
+HKR,,FriendlyName,,%HDMIOut9Wave.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
+[Audio_Device.HDMIOut9Topo]
+AddReg=Audio_Device.HDMIOut9Topo.AddReg
+[Audio_Device.HDMIOut9Topo.AddReg]
+HKR,,FriendlyName,,%HDMIOut9Topo.Name%
+HKR,,CLSID,,%Proxy.CLSID%
+
 [Audio_Child_Device.NT]
 
 [Audio_Child_Device.NT.Services]
@@ -165,6 +250,16 @@ HDMIOut3Wave.Name="HD Audio HDMI out 3"
 HDMIOut3Topo.Name="HD Audio HDMI out mixer 3"
 HDMIOut4Wave.Name="HD Audio HDMI out 4"
 HDMIOut4Topo.Name="HD Audio HDMI out mixer 4"
+HDMIOut5Wave.Name="HD Audio HDMI out 5"
+HDMIOut5Topo.Name="HD Audio HDMI out mixer 5"
+HDMIOut6Wave.Name="HD Audio HDMI out 6"
+HDMIOut6Topo.Name="HD Audio HDMI out mixer 6"
+HDMIOut7Wave.Name="HD Audio HDMI out 7"
+HDMIOut7Topo.Name="HD Audio HDMI out mixer 7"
+HDMIOut8Wave.Name="HD Audio HDMI out 8"
+HDMIOut8Topo.Name="HD Audio HDMI out mixer 8"
+HDMIOut9Wave.Name="HD Audio HDMI out 9"
+HDMIOut9Topo.Name="HD Audio HDMI out mixer 9"
 KSNAME_eHDMIOutWave="eHDMIOutWave"
 KSNAME_eHDMIOutTopo="eHDMIOutTopo"
 KSNAME_eHDMIOut2Wave="eHDMIOut2Wave"
@@ -173,6 +268,16 @@ KSNAME_eHDMIOut3Wave="eHDMIOut3Wave"
 KSNAME_eHDMIOut3Topo="eHDMIOut3Topo"
 KSNAME_eHDMIOut4Wave="eHDMIOut4Wave"
 KSNAME_eHDMIOut4Topo="eHDMIOut4Topo"
+KSNAME_eHDMIOut5Wave="eHDMIOut5Wave"
+KSNAME_eHDMIOut5Topo="eHDMIOut5Topo"
+KSNAME_eHDMIOut6Wave="eHDMIOut6Wave"
+KSNAME_eHDMIOut6Topo="eHDMIOut6Topo"
+KSNAME_eHDMIOut7Wave="eHDMIOut7Wave"
+KSNAME_eHDMIOut7Topo="eHDMIOut7Topo"
+KSNAME_eHDMIOut8Wave="eHDMIOut8Wave"
+KSNAME_eHDMIOut8Topo="eHDMIOut8Topo"
+KSNAME_eHDMIOut9Wave="eHDMIOut9Wave"
+KSNAME_eHDMIOut9Topo="eHDMIOut9Topo"
 KSCATEGORY_AUDIO="{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
 KSCATEGORY_RENDER="{65E8773E-8F56-11D0-A3B9-00A0C9223196}"
 KSCATEGORY_TOPOLOGY="{DDA54A40-1E4C-11D1-A050-405705C10000}"
