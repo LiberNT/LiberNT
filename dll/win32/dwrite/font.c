@@ -1983,17 +1983,36 @@ static void WINAPI dwritefontface4_ReleaseGlyphImageData(IDWriteFontFace5 *iface
 
 static UINT32 WINAPI dwritefontface5_GetFontAxisValueCount(IDWriteFontFace5 *iface)
 {
-    FIXME("%p: stub\n", iface);
+    IDWriteFontResource *resource;
+    UINT32 count;
 
-    return 0;
+    TRACE("%p.\n", iface);
+
+    if (FAILED(IDWriteFontFace5_GetFontResource(iface, &resource)))
+        return 0;
+    count = IDWriteFontResource_GetFontAxisCount(resource);
+    IDWriteFontResource_Release(resource);
+    return count;
 }
 
 static HRESULT WINAPI dwritefontface5_GetFontAxisValues(IDWriteFontFace5 *iface, DWRITE_FONT_AXIS_VALUE *axis_values,
         UINT32 value_count)
 {
-    FIXME("%p, %p, %u: stub\n", iface, axis_values, value_count);
+    IDWriteFontResource *resource;
+    UINT32 count;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p, %u.\n", iface, axis_values, value_count);
+
+    if (FAILED(hr = IDWriteFontFace5_GetFontResource(iface, &resource)))
+        return hr;
+    count = IDWriteFontResource_GetFontAxisCount(resource);
+    if (value_count < count)
+        hr = E_NOT_SUFFICIENT_BUFFER;
+    else
+        hr = IDWriteFontResource_GetDefaultFontAxisValues(resource, axis_values, count);
+    IDWriteFontResource_Release(resource);
+    return hr;
 }
 
 #ifdef __REACTOS__
