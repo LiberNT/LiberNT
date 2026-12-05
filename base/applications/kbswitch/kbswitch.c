@@ -199,7 +199,7 @@ GetKLIDFromHKL(HKL hKL, LPTSTR szKLID, SIZE_T KLIDLength)
     }
     else
     {
-        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), LOWORD(hKL));
+        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), (DWORD)HIWORD(hKL));
     }
 }
 
@@ -880,8 +880,9 @@ ActivateLayout(HWND hwnd, UINT iKL, HWND hwndTarget OPTIONAL, BOOL bNoActivate)
     if (iKL >= g_cKLs) /* Invalid */
         return;
 
-    GetKLIDFromLayoutNum(iKL, szKLID, _countof(szKLID));
-    LangID = (LANGID)_tcstoul(szKLID, NULL, 16);
+    hKl = g_ahKLs[iKL];
+    GetKLIDFromHKL(hKl, szKLID, _countof(szKLID));
+    LangID = LOWORD(hKl);
 
     /* Switch to the new keyboard layout */
     GetLocaleInfo(LangID, LOCALE_SLANGUAGE, szLangName, _countof(szLangName));
@@ -890,9 +891,7 @@ ActivateLayout(HWND hwnd, UINT iKL, HWND hwndTarget OPTIONAL, BOOL bNoActivate)
     if (hwndTarget && !bNoActivate)
         SetForegroundWindow(hwndTarget);
 
-    hKl = LoadKeyboardLayout(szKLID, KLF_ACTIVATE);
-    if (hKl)
-        ActivateKeyboardLayout(hKl, KLF_SETFORPROCESS);
+    ActivateKeyboardLayout(hKl, KLF_SETFORPROCESS);
 
     /* Post WM_INPUTLANGCHANGEREQUEST */
     if (hwndTarget)
@@ -1009,7 +1008,7 @@ UpdateLanguageDisplay(HWND hwnd, HKL hKL)
     LANGID LangID;
 
     GetKLIDFromHKL(hKL, szKLID, _countof(szKLID));
-    LangID = (LANGID)_tcstoul(szKLID, NULL, 16);
+    LangID = LOWORD(hKL);
     GetLocaleInfo(LangID, LOCALE_SLANGUAGE, szLangName, _countof(szLangName));
     UpdateTrayIcon(hwnd, szKLID, szLangName);
     g_iKL = GetLayoutNum(hKL);
