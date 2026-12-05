@@ -789,6 +789,13 @@ ThemeDarkCaptionColor(BOOL active)
     return active ? RGB(28, 32, 40) : RGB(39, 43, 51);
 }
 
+static BOOL
+ThemeUsesStableDarkFrame(HWND hwnd)
+{
+    return GetPropW(hwnd, UXTHEME_PROP_STABLE_DARK_FRAME) &&
+           DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK;
+}
+
 static COLORREF
 ThemeLiftColor(COLORREF color, INT lift)
 {
@@ -1422,6 +1429,7 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
     RECT rcPart, rcContent;
     int iPart, iState;
     HICON hIcon;
+    BOOL activeFrame = pcontext->Active || ThemeUsesStableDarkFrame(pcontext->hWnd);
 
     // See also win32ss/user/ntuser/nonclient.c!UserDrawCaptionBar
     // and win32ss/user/ntuser/nonclient.c!UserDrawCaption
@@ -1447,9 +1455,10 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
     rcPart.bottom = rcPart.top + pcontext->CaptionHeight;
     prcCurrent->top = rcPart.bottom;
     if (pcontext->DarkMode)
-        ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(pcontext->Active));
+        ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(activeFrame));
     else
-        DrawThemeBackground(pcontext->theme, pcontext->hDC, iPart, iState, &rcPart, NULL);
+        DrawThemeBackground(pcontext->theme, pcontext->hDC, iPart,
+                            activeFrame ? FS_ACTIVE : FS_INACTIVE, &rcPart, NULL);
 
     if (ThemeHasCustomCaptionInset(pcontext->hWnd, &pcontext->wi))
         return;
@@ -1500,8 +1509,7 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     BOOL active = pcontext->Active ||
                   (GetPropW(pcontext->hWnd, immersive_dark_mode_propW) &&
                    GetPropW(pcontext->hWnd, DWM_PROP_CONTENT_BACKDROP)) ||
-                  (GetPropW(pcontext->hWnd, UXTHEME_PROP_STABLE_DARK_FRAME) &&
-                   DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK);
+                  ThemeUsesStableDarkFrame(pcontext->hWnd);
     int iState = active ? FS_ACTIVE : FS_INACTIVE;
     COLORREF darkFrameColor = pcontext->DarkMode ? ThemeDarkCaptionColor(active) : 0;
 
