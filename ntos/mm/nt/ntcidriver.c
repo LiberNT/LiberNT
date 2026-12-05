@@ -169,7 +169,7 @@ MiVerifyBootImage(
     {
         MI_IMAGE_SIGNING_STATE State;
 
-        Status = MiVerifyImageSigning(FileObject, &State);
+        Status = MiVerifyImageSigning(FileObject, TRUE, &State);
         if (NT_SUCCESS(Status))
             *Verified = (State == MiImageSigningBuildCatalog || State == MiImageSigningEmbeddedMicrosoft);
         ObDereferenceObject(FileObject);
