@@ -556,6 +556,54 @@ START_TEST(SystemLocaleEnumerationFlags)
     ok_eq_int(SystemLocaleCalls, 0);
 }
 
+typedef struct
+{
+    UINT Calls;
+    DWORD Flags;
+} INVARIANT_ENUM_CONTEXT;
+
+static BOOL CALLBACK FindInvariantLocale(LPWSTR Name, DWORD Flags, LPARAM Param)
+{
+    INVARIANT_ENUM_CONTEXT *Context = (INVARIANT_ENUM_CONTEXT *)Param;
+
+    if (*Name) return TRUE;
+    ++Context->Calls;
+    Context->Flags = Flags;
+    return FALSE;
+}
+
+START_TEST(SystemLocaleInvariantEnumeration)
+{
+    static const struct
+    {
+        DWORD Filter;
+        BOOL IncludesInvariant;
+    } Cases[] =
+    {
+        {LOCALE_ALL, TRUE},
+        {LOCALE_WINDOWS, TRUE},
+        {LOCALE_NEUTRALDATA, TRUE},
+        {LOCALE_SPECIFICDATA, FALSE},
+        {LOCALE_ALTERNATE_SORTS, FALSE},
+        {LOCALE_SUPPLEMENTAL, FALSE},
+        {LOCALE_NEUTRALDATA | LOCALE_SPECIFICDATA, TRUE}
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        INVARIANT_ENUM_CONTEXT Context = {0};
+        BOOL Result;
+
+        SetLastError(0xdeadbeef);
+        Result = EnumSystemLocalesEx(FindInvariantLocale, Cases[i].Filter, (LPARAM)&Context, NULL);
+        ok_eq_int(Result, TRUE);
+        ok_err(0xdeadbeef);
+        ok_eq_int(Context.Calls, Cases[i].IncludesInvariant);
+        ok_eq_hex(Context.Flags, Cases[i].IncludesInvariant ? LOCALE_WINDOWS | LOCALE_SPECIFICDATA : 0);
+    }
+}
+
 static void Test_SetLocaleInfoVisible(void)
 {
     WCHAR saved[16], value[16];
