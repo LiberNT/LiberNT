@@ -115,6 +115,56 @@ static void check_resource_buffer_sizes(IDWriteFontResource *resource)
     ok(hr == DWRITE_E_CACHEFORMAT, "GetFontAxisRanges with a large buffer returned %#lx.\n", hr);
 }
 
+static void check_axis_names(IDWriteFontResource *resource, BOOL variable, BOOL multiple)
+{
+    static const WCHAR *const multiple_names[] =
+    {
+        L"Optical Size", L"Weight", L"Grade", L"Width", L"Slant", L"Parametric Thick Stroke",
+        L"Parametric Thin Stroke", L"Parametric Counter Width", L"Parametric Uppercase Height",
+        L"Parametric Lowercase Height", L"Parametric Ascender Height", L"Parametric Descender Depth",
+        L"Parametric Figure Height",
+    };
+    UINT32 count = IDWriteFontResource_GetFontAxisCount(resource), i;
+
+    for (i = 0; i < count; ++i)
+    {
+        const WCHAR *expected = NULL;
+        IDWriteLocalizedStrings *names = NULL;
+        WCHAR text[64];
+        UINT32 index;
+        BOOL exists;
+        HRESULT hr;
+
+        if (variable)
+        {
+            if (multiple && i < ARRAYSIZE(multiple_names))
+                expected = multiple_names[i];
+            else if (!multiple && i == 0)
+                expected = L"Weight";
+        }
+        hr = IDWriteFontResource_GetAxisNames(resource, i, &names);
+        ok(hr == S_OK, "GetAxisNames returned %#lx for axis %u.\n", hr, i);
+        ok(!!names, "Expected a localized string list for axis %u.\n", i);
+        if (!names)
+            continue;
+        if (!expected)
+            ok(IDWriteLocalizedStrings_GetCount(names) == 0, "Unexpected names for axis %u.\n", i);
+        else
+        {
+            hr = IDWriteLocalizedStrings_FindLocaleName(names, L"en-us", &index, &exists);
+            ok(hr == S_OK && exists, "English name for axis %u is missing, hr %#lx.\n", i, hr);
+            if (SUCCEEDED(hr) && exists)
+            {
+                hr = IDWriteLocalizedStrings_GetString(names, index, text, ARRAYSIZE(text));
+                ok(hr == S_OK, "GetString returned %#lx for axis %u.\n", hr, i);
+                if (SUCCEEDED(hr))
+                    ok(!lstrcmpW(text, expected), "Got name %ls for axis %u, expected %ls.\n", text, i, expected);
+            }
+        }
+        IDWriteLocalizedStrings_Release(names);
+    }
+}
+
 static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDWriteFontResource *resource,
                             DWRITE_FONT_SIMULATIONS simulations)
 {
@@ -188,6 +238,7 @@ static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const s
             check_variable_axes(resource, fixture->multiple);
         else
             check_fixed_axes(resource, fixture->weight, fixture->italic, fixture->slant);
+        check_axis_names(resource, fixture->variable, fixture->multiple);
         check_resource_buffer_sizes(resource);
         check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_NONE);
         check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE);
