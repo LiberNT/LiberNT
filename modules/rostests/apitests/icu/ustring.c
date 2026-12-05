@@ -457,12 +457,12 @@ static void TestConverterTraits(HMODULE Icu, HMODULE Forward)
     static const struct
     {
         const char *Name;
-        int MaxSize, Type, Fixed, Ccsid;
+        int MaxSize, Type, Fixed, Ccsid, PlatformId;
     } Cases[] =
     {
-        {"UTF-8", 3, 4, 0, 1208}, {"US-ASCII", 1, 26, 1, 367}, {"ISO-8859-1", 1, 3, 0, 819}, {"ISO-8859-2", 1, 0, 1, 912},
-        {"windows-1252", 1, 0, 1, 5348}, {"windows-874", 1, 0, 1, 0}, {"IBM437", 1, 0, 1, 437}, {"macintosh", 1, 0, 1, 0},
-        {"Shift_JIS", 2, 2, 0, 943}, {"GBK", 2, 2, 0, 0}, {"windows-949", 2, 2, 0, 0}, {"Big5", 2, 2, 0, 0},
+        {"UTF-8", 3, 4, 0, 1208, 0}, {"US-ASCII", 1, 26, 1, 367, 0}, {"ISO-8859-1", 1, 3, 0, 819, 0}, {"ISO-8859-2", 1, 0, 1, 912, 0},
+        {"windows-1252", 1, 0, 1, 5348, 0}, {"windows-874", 1, 0, 1, 0, -1}, {"IBM437", 1, 0, 1, 437, 0}, {"macintosh", 1, 0, 1, 0, -1},
+        {"Shift_JIS", 2, 2, 0, 943, 0}, {"GBK", 2, 2, 0, 0, -1}, {"windows-949", 2, 2, 0, 0, -1}, {"Big5", 2, 2, 0, 0, -1},
     };
     PFN_UCNV_CHAR_SIZE Min = Icu ? (PFN_UCNV_CHAR_SIZE)GetProcAddress(Icu, "ucnv_getMinCharSize") : NULL;
     FARPROC ForwardMin = Forward ? GetProcAddress(Forward, "ucnv_getMinCharSize") : NULL;
@@ -474,11 +474,14 @@ static void TestConverterTraits(HMODULE Icu, HMODULE Forward)
     FARPROC ForwardFixed = Forward ? GetProcAddress(Forward, "ucnv_isFixedWidth") : NULL;
     PFN_UCNV_PROPERTY Ccsid = Icu ? (PFN_UCNV_PROPERTY)GetProcAddress(Icu, "ucnv_getCCSID") : NULL;
     FARPROC ForwardCcsid = Forward ? GetProcAddress(Forward, "ucnv_getCCSID") : NULL;
+    PFN_UCNV_PROPERTY Platform = Icu ? (PFN_UCNV_PROPERTY)GetProcAddress(Icu, "ucnv_getPlatform") : NULL;
+    FARPROC ForwardPlatform = Forward ? GetProcAddress(Forward, "ucnv_getPlatform") : NULL;
 
     ok(Min && (FARPROC)Min == ForwardMin, "Expected the ucnv_getMinCharSize forwarder\n");
     ok(Type && (FARPROC)Type == ForwardType, "Expected the ucnv_getType forwarder\n");
     ok(Fixed && (FARPROC)Fixed == ForwardFixed, "Expected the ucnv_isFixedWidth forwarder\n");
     ok(Ccsid && (FARPROC)Ccsid == ForwardCcsid, "Expected the ucnv_getCCSID forwarder\n");
+    ok(Platform && (FARPROC)Platform == ForwardPlatform, "Expected the ucnv_getPlatform forwarder\n");
     for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
     {
         int32_t Status = 0;
@@ -503,6 +506,10 @@ static void TestConverterTraits(HMODULE Icu, HMODULE Forward)
         int32_t Identifier = Ccsid && Converter ? Ccsid(Converter, &Status) : -1;
         ok(Identifier == Cases[Index].Ccsid && Status == 0,
            "%s CCSID is %d, status %d\n", Cases[Index].Name, Identifier, Status);
+        Status = 0;
+        int32_t PlatformId = Platform && Converter ? Platform(Converter, &Status) : -2;
+        ok(PlatformId == Cases[Index].PlatformId && Status == 0,
+           "%s platform is %d, status %d\n", Cases[Index].Name, PlatformId, Status);
         if (Converter && pucnv_close) pucnv_close(Converter);
     }
 }
