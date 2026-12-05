@@ -683,9 +683,6 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
         KernelModeMsg->lParam = (LPARAM) KernelMem;
         *CapturedSize = Size;
 
-        if (0 == (MsgMemoryEntry->Flags & MMS_FLAG_READ))
-            RtlZeroMemory(KernelMem, Size);
-
         /* Copy data if required */
         if (0 != (MsgMemoryEntry->Flags & MMS_FLAG_READ))
         {
@@ -731,7 +728,7 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
 
                 _SEH2_TRY
                 {
-                    if (!IS_ATOM(Mdi.szClass))
+                    if (Mdi.szClass && !IS_ATOM(Mdi.szClass))
                         ClassBytes = (wcslen(Mdi.szClass) + 1) * sizeof(WCHAR);
                     if (Mdi.szTitle)
                         TitleBytes = (wcslen(Mdi.szTitle) + 1) * sizeof(WCHAR);
