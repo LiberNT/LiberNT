@@ -63,6 +63,16 @@ typedef enum UConverterCallbackReason
 /* The "i" context makes the substituting callbacks stop on illegal input. */
 #define UCNV_SUB_STOP_ON_ILLEGAL "i"
 
+typedef enum UConverterType
+{
+    UCNV_UNSUPPORTED_CONVERTER = -1,
+    UCNV_SBCS = 0,
+    UCNV_MBCS = 2,
+    UCNV_LATIN_1 = 3,
+    UCNV_UTF8 = 4,
+    UCNV_US_ASCII = 26
+} UConverterType;
+
 typedef struct UConverter UConverter;
 
 typedef struct UConverterToUnicodeArgs

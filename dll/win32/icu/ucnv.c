@@ -798,6 +798,20 @@ int8_t U_EXPORT2 ucnv_getMaxCharSize(const UConverter *Cnv)
     return Cnv ? Cnv->MaxCharSize : 0;
 }
 
+UConverterType U_EXPORT2 ucnv_getType(const UConverter *Cnv)
+{
+    if (!Cnv)
+        return UCNV_UNSUPPORTED_CONVERTER;
+
+    switch (Cnv->Info->CodePage)
+    {
+        case CP_UTF8: return UCNV_UTF8;
+        case 20127: return UCNV_US_ASCII;
+        case 28591: return UCNV_LATIN_1;
+        default: return Cnv->Kind == IcuDoubleByte ? UCNV_MBCS : UCNV_SBCS;
+    }
+}
+
 const char * U_EXPORT2 ucnv_getName(const UConverter *Cnv, UErrorCode *Err)
 {
     if (!Err || U_FAILURE(*Err))
