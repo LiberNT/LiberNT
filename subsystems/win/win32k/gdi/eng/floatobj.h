@@ -147,7 +147,7 @@ FLOATOBJ_bRoundToLong(FLOATOBJ *pf, PLONG pl)
     if (!FLOATOBJ_bConvertToLong(&tmp, &l))
         return FALSE;
     FLOATOBJ_SetLong(&back, l);
-    if (l != MINLONG && FLOATOBJ_GreaterThan(&back, &tmp))
+    if (l != (LONG)MINLONG && FLOATOBJ_GreaterThan(&back, &tmp))
         l--;
     *pl = l;
     return TRUE;
