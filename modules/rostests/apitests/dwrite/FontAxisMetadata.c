@@ -1561,6 +1561,88 @@ static void test_font_set_builder_family_names(IDWriteFactory7 *factory, const W
     IDWriteFontFile_Release(file);
 }
 
+static void test_font_set_builder_simulations(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    const DWRITE_FONT_SIMULATIONS both = DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE;
+    const DWRITE_FONT_AXIS_VALUE value = {DWRITE_FONT_AXIS_TAG_WEIGHT, 470.0f};
+    IDWriteFontFaceReference *original;
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontSet *base;
+    IDWriteFontSet1 *set;
+    IDWriteFontFile *file;
+    WCHAR path[MAX_PATH];
+    unsigned int i;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"STATIC.TTF"))
+        return;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating the simulation fixture file returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating the simulation fixture builder returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFontFile_Release(file);
+        return;
+    }
+
+    hr = IDWriteFontSetBuilder2_AddFont(builder, file, 0, both + 1, &value, 1, NULL, 0, NULL, 0);
+    ok(hr == E_INVALIDARG, "Adding a font with an unknown simulation returned %#lx.\n", hr);
+    for (i = 0; i <= both; ++i)
+    {
+        hr = IDWriteFontSetBuilder2_AddFont(builder, file, 0, i, &value, 1, NULL, 0, NULL, 0);
+        ok(hr == S_OK, "Adding an explicit font with simulations %#x returned %#lx.\n", i, hr);
+    }
+    hr = IDWriteFactory7_CreateFontFaceReference_(factory, file, 0, both, &original);
+    ok(hr == S_OK, "Creating the simulated reference returned %#lx.\n", hr);
+    IDWriteFontFile_Release(file);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontSetBuilder2_AddFontFaceReference(builder, original);
+        ok(hr == S_OK, "Adding the simulated reference returned %#lx.\n", hr);
+        IDWriteFontFaceReference_Release(original);
+    }
+    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &base);
+    ok(hr == S_OK, "Creating the simulation fixture set returned %#lx.\n", hr);
+    IDWriteFontSetBuilder2_Release(builder);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontSet_QueryInterface(base, &IID_IDWriteFontSet1, (void **)&set);
+    IDWriteFontSet_Release(base);
+    ok(hr == S_OK, "Querying the simulation fixture set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    ok(IDWriteFontSet1_GetFontCount(set) == 5, "The simulation fixture has %u entries.\n",
+            IDWriteFontSet1_GetFontCount(set));
+    for (i = 0; i < min(IDWriteFontSet1_GetFontCount(set), 5); ++i)
+    {
+        DWRITE_FONT_SIMULATIONS expected = i < 4 ? DWRITE_FONT_SIMULATIONS_NONE : both;
+        IDWriteFontFaceReference1 *reference;
+        IDWriteFontFace5 *face;
+
+        hr = IDWriteFontSet1_GetFontFaceReference(set, i, &reference);
+        ok(hr == S_OK, "Getting the simulation fixture reference %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(IDWriteFontFaceReference1_GetSimulations(reference) == expected,
+                    "Reference %u used simulation flags %#x.\n", i, IDWriteFontFaceReference1_GetSimulations(reference));
+            IDWriteFontFaceReference1_Release(reference);
+        }
+        hr = IDWriteFontSet1_CreateFontFace(set, i, &face);
+        ok(hr == S_OK, "Creating the simulation fixture face %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(IDWriteFontFace5_GetSimulations(face) == expected, "Face %u used simulation flags %#x.\n",
+                    i, IDWriteFontFace5_GetSimulations(face));
+            IDWriteFontFace5_Release(face);
+        }
+    }
+    IDWriteFontSet1_Release(set);
+}
+
 static void test_font_set_axis_matching(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const DWRITE_FONT_AXIS_VALUE request[] =
@@ -2756,6 +2838,7 @@ START_TEST(FontAxisMetadata)
         test_font_set_hybrid_variable(factory, directory);
         test_font_set_first_resources(factory, directory);
         test_font_set_builder_family_names(factory, directory);
+        test_font_set_builder_simulations(factory, directory);
         test_font_set_wss_matching(factory, directory);
         test_font_set_simulated_weight_order(factory, directory);
         test_bounded_axis_matching(factory, directory);
