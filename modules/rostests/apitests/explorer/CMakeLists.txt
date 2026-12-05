@@ -5,6 +5,7 @@ list(APPEND SOURCE
     FolderNavigation.c
     OpenFolderCalls.c
     OpenFolderHotkey.c
+    RoundShapes.c
     SecondaryTaskbars.c
     StartButton.c
     StartSearchCommand.c

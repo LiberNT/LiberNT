@@ -245,4 +245,8 @@ BEGIN
     IDS_SM2_RENAME_FAILED "تعذّرت إعادة تسمية العنصر."
     IDS_SM2_REMOVE "إزالة من هذه القائمة"
     IDS_SM2_SEARCH "البحث في البرامج والملفات"
+    IDS_SM2_APPS "التطبيقات"
+    IDS_SM2_RECENTFILES "الملفات الأخيرة"
+    IDS_SM2_PLACES "الأماكن"
+    IDS_SM2_NOFILES "لا توجد ملفات حديثة"
 END

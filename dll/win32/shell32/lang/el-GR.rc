@@ -732,10 +732,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Σχόλια"
     IDS_SHV_COLUMN_LOCATION "Location"
     IDS_SHV_COLUMN_MODEL "Model"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Συσκευές και μονάδες δίσκου (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Τοποθεσίες συστήματος (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Συσκευές και μονάδες δίσκου"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Τοποθεσίες συστήματος"
     IDS_COMPUTER_FREE_SPACE "%s ελεύθερα από %s"
-    IDS_COMPUTER_FOLDERS "Φάκελοι (%u)"
+    IDS_COMPUTER_FOLDERS "Φάκελοι"
 
     /* special folders */
     IDS_DESKTOP "Επιφάνεια εργασίας"

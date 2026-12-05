@@ -6853,8 +6853,11 @@ public:
         if (!hMenu)
             return;
         for (SIZE_T i = 0; i < m_Devices.GetCount(); i++)
+        {
             AppendMenuW(hMenu, MF_STRING | (m_Devices[i].bDefault ? MF_CHECKED : 0),
                         (UINT_PTR)(i + 1), m_Devices[i].szName);
+            ShellFrame::SetMenuGlyph(hMenu, (UINT)(i + 1), FALSE, L"speaker_2_20_regular");
+        }
         POINT pt = { m_rcDevLabel.left, m_rcDevLabel.bottom + Sc(2) };
         ClientToScreen(&pt);
         m_bMenu = TRUE;
@@ -11989,6 +11992,10 @@ public:
             AppendMenuW(hMenu, MF_STRING, 180, L"Hide for 3 hours");
             AppendMenuW(hMenu, MF_STRING, 480, L"Hide for 8 hours");
         }
+        ShellFrame::SetMenuGlyph(hMenu, 1, FALSE, L"alert_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, 60, FALSE, L"alert_snooze_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, 180, FALSE, L"alert_snooze_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, 480, FALSE, L"alert_snooze_16_regular");
         uCmd = PaneTrackMenu(hMenu, TFY_PANE_NOTIFICATIONS);
         DestroyMenu(hMenu);
         if (uCmd == 1)
@@ -12011,6 +12018,10 @@ public:
             AppendMenuW(hMenu, MF_STRING, SM2F_HIBERNATE, L"Hibernate");
         AppendMenuW(hMenu, MF_STRING, SM2F_SHUTDOWN, L"Shut down");
         AppendMenuW(hMenu, MF_STRING, SM2F_RESTART, L"Restart");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_SLEEP, FALSE, L"weather_moon_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_HIBERNATE, FALSE, L"sleep_20_regular");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_SHUTDOWN, FALSE, L"power_20_regular");
+        ShellFrame::SetMenuGlyph(hMenu, SM2F_RESTART, FALSE, L"arrow_counterclockwise_16_regular");
         uCmd = PaneTrackMenu(hMenu, TFY_PANE_POWER);
         DestroyMenu(hMenu);
         if (!uCmd)
@@ -12044,6 +12055,7 @@ public:
             CharUpperW(szAbbrev);
             StringCchPrintfW(szItem, _countof(szItem), L"%s\t%s", szName, szAbbrev);
             AppendMenuW(hMenu, MF_STRING | (ahkl[i] == hklCur ? MF_CHECKED : 0), (UINT_PTR)(i + 1), szItem);
+            ShellFrame::SetMenuGlyph(hMenu, i + 1, FALSE, L"keyboard_20_regular");
         }
         uCmd = PaneTrackMenu(hMenu, TFY_PANE_KEYBOARD);
         DestroyMenu(hMenu);

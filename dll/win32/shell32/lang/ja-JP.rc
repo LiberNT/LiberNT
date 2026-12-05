@@ -731,10 +731,10 @@ BEGIN
     IDS_SHV_COLUMN_MODEL "モデル"
 
     /* modern Computer folder view */
-    IDS_COMPUTER_DEVICES_AND_DRIVES "デバイスとドライブ (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "システムの場所 (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "デバイスとドライブ"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "システムの場所"
     IDS_COMPUTER_FREE_SPACE "空き領域 %s/%s"
-    IDS_COMPUTER_FOLDERS "フォルダー (%u)"
+    IDS_COMPUTER_FOLDERS "フォルダー"
 
     /* special folders */
     IDS_DESKTOP "デスクトップ"

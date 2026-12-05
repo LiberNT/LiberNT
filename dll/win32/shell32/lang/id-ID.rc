@@ -729,10 +729,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Komentar"
     IDS_SHV_COLUMN_LOCATION "Lokasi"
     IDS_SHV_COLUMN_MODEL "Model"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Perangkat dan drive (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Lokasi sistem (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Perangkat dan drive"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Lokasi sistem"
     IDS_COMPUTER_FREE_SPACE "%s kosong dari %s"
-    IDS_COMPUTER_FOLDERS "Folder (%u)"
+    IDS_COMPUTER_FOLDERS "Folder"
 
     /* special folders */
     IDS_DESKTOP "Desktop"

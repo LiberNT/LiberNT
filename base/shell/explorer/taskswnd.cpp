@@ -21,6 +21,7 @@
 
 #include "precomp.h"
 #include <winver.h>
+#include <menuglyphs.h>
 #include <commoncontrols.h>
 #include <regstr.h>
 #include <shlwapi_undoc.h>
@@ -3951,6 +3952,9 @@ public:
                 AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
             AppendMenuW(hMenu, MF_STRING, IDM_JUMP_CLOSE, Windows.GetCount() > 1 ? L"Close all windows" : L"Close window");
         }
+        ShellFrame::SetMenuGlyph(hMenu, IDM_JUMP_PIN, FALSE, L"pin_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, IDM_JUMP_UNPIN, FALSE, L"pin_off_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, IDM_JUMP_CLOSE, FALSE, L"dismiss_16_regular");
         cmd = TrackTaskMenu(hMenu);
         DestroyMenu(hMenu);
         if (cmd == IDM_JUMP_LAUNCH)
@@ -4012,6 +4016,11 @@ public:
         AppendMenuW(hMenu, MF_STRING, IDM_GROUP_MINIMIZE, L"Minimize all windows");
         AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
         AppendMenuW(hMenu, MF_STRING, IDM_GROUP_CLOSE, L"Close all windows");
+        ShellFrame::SetMenuGlyph(hMenu, IDM_GROUP_CASCADE, FALSE, L"window_multiple_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, IDM_GROUP_STACKED, FALSE, L"layout_row_two_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, IDM_GROUP_SIDEBYSIDE, FALSE, L"layout_column_two_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, IDM_GROUP_MINIMIZE, FALSE, L"subtract_16_regular");
+        ShellFrame::SetMenuGlyph(hMenu, IDM_GROUP_CLOSE, FALSE, L"dismiss_16_regular");
         cmd = TrackTaskMenu(hMenu);
         DestroyMenu(hMenu);
         if (cmd == 0 || cWindows == 0)

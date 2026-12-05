@@ -732,10 +732,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Comments"
     IDS_SHV_COLUMN_LOCATION "Location"
     IDS_SHV_COLUMN_MODEL "Model"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Dispositius i unitats (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Ubicacions del sistema (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Dispositius i unitats"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Ubicacions del sistema"
     IDS_COMPUTER_FREE_SPACE "%s lliures de %s"
-    IDS_COMPUTER_FOLDERS "Carpetes (%u)"
+    IDS_COMPUTER_FOLDERS "Carpetes"
 
     /* special folders */
     IDS_DESKTOP "Escriptori"
