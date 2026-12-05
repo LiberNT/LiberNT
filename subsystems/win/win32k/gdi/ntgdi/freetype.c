@@ -3551,6 +3551,7 @@ FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
     FT_Fixed XScale, YScale;
     int Ascent, Descent;
     FT_Face Face = FontGDI->SharedFace->Face;
+    BOOL bDbcs;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
@@ -3689,21 +3690,20 @@ FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
     TM->tmUnderlined = (FontGDI->RequestUnderline ? 0xFF : 0);
     TM->tmStruckOut  = (FontGDI->RequestStrikeOut ? 0xFF : 0);
 
-    if (!FT_IS_FIXED_WIDTH(Face))
+    bDbcs = (pOS2->version >= 1) &&
+            (pOS2->ulCodePageRange1 & (FS_JISJAPAN | FS_CHINESESIMP | FS_WANSUNG | FS_CHINESETRAD | FS_JOHAB));
+    if (FT_IS_FIXED_WIDTH(Face))
     {
-        switch (pOS2->panose[PAN_PROPORTION_INDEX])
-        {
-            case PAN_PROP_MONOSPACED:
-                TM->tmPitchAndFamily = 0;
-                break;
-            default:
-                TM->tmPitchAndFamily = _TMPF_VARIABLE_PITCH;
-                break;
-        }
+        TM->tmPitchAndFamily = 0;
+    }
+    else if (bDbcs && pOS2->panose[PAN_PROPORTION_INDEX] == PAN_PROP_MONOSPACED)
+    {
+        /* FIXME: the pitch and family of a font with a DBCS code page also depend on the charset selected */
+        TM->tmPitchAndFamily = 0;
     }
     else
     {
-        TM->tmPitchAndFamily = 0;
+        TM->tmPitchAndFamily = _TMPF_VARIABLE_PITCH;
     }
 
     switch (pOS2->panose[PAN_FAMILYTYPE_INDEX])
@@ -3720,7 +3720,8 @@ FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
     case PAN_FAMILY_TEXT_DISPLAY:
     case PAN_FAMILY_PICTORIAL: /* Symbol fonts get treated as if they were text */
                                /* Which is clearly not what the panose spec says. */
-        if (FT_IS_FIXED_WIDTH(Face))
+        if (FT_IS_FIXED_WIDTH(Face) ||
+            (!bDbcs && pOS2->panose[PAN_PROPORTION_INDEX] == PAN_PROP_MONOSPACED))
         {
             TM->tmPitchAndFamily |= FF_MODERN;
         }
