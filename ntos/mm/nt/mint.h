@@ -57,7 +57,9 @@ typedef enum _MI_IMAGE_SIGNING_STATE
     MiImageSigningUnknown,
     MiImageSigningBuildCatalog,
     MiImageSigningEmbeddedMicrosoft,
-    MiImageSigningUnverified
+    MiImageSigningUnverified,
+    MiImageSigningObservedBuildCatalog,
+    MiImageSigningNotInBuildCatalog
 } MI_IMAGE_SIGNING_STATE;
 
 typedef struct _MI_SECTION_OBJECT
@@ -217,6 +219,7 @@ BOOLEAN MiDynamicCodeBlocked(_In_ PEPROCESS Process);
 NTSTATUS MiQueryImageSigningState(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState,
                                   _Out_ MI_IMAGE_SIGNING_STATE *Result);
 NTSTATUS MiValidateImageSigningPolicy(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState);
+VOID MiCacheImageBuildCatalog(_In_ PFILE_OBJECT FileObject, _Inout_ PLONG SigningState);
 BOOLEAN MiFrameIsRam(_In_ ULONG64 Frame);
 BOOLEAN MiSecureRangeConflict(_In_ PEPROCESS Process, _In_ ULONG64 Start, _In_ ULONG64 End, _In_ BOOLEAN Release,
                               _In_ ULONG NewProtection);
