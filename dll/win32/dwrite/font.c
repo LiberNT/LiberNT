@@ -584,6 +584,7 @@ static HRESULT fontset_create_entry(IDWriteFontFile *file, DWRITE_FONT_FACE_TYPE
         unsigned int face_index, unsigned int simulations, struct dwrite_fontset_entry **ret);
 static HRESULT fontset_entry_create_reference(IDWriteFactory7 *factory, const struct dwrite_fontset_entry *entry,
         DWRITE_FONT_SIMULATIONS simulations, IDWriteFontFaceReference1 **reference);
+static BOOL fontset_is_same_fontfile(IDWriteFontFile *left, IDWriteFontFile *right);
 static BOOL fontset_is_same_resource(const struct dwrite_fontset_entry *left, const struct dwrite_fontset_entry *right);
 static HRESULT fontset_get_file_axes(const struct dwrite_fontset_entry *entry,
         struct dwrite_var_axis **axes, unsigned int *count);
@@ -690,6 +691,7 @@ static inline struct dwrite_font *impl_from_IDWriteFont3(IDWriteFont3 *iface)
 }
 
 static struct dwrite_font *unsafe_impl_from_IDWriteFont(IDWriteFont *iface);
+static struct dwrite_fontfacereference *unsafe_impl_from_IDWriteFontFaceReference(IDWriteFontFaceReference *iface);
 
 static inline struct dwrite_fontfile *impl_from_IDWriteFontFile(IDWriteFontFile *iface)
 {
@@ -2281,11 +2283,82 @@ static HRESULT WINAPI dwritefontface_reference_CreateFontFaceWithSimulations(IDW
     return factory_create_fontface(&desc, (IDWriteFontFace5 **)ret);
 }
 
+static HRESULT fontface_get_reference_axis_values(const struct dwrite_fontface *face,
+        const DWRITE_FONT_AXIS_VALUE **values, UINT32 *count, IDWriteFontFaceReference1 **allocated)
+{
+    const struct dwrite_fontset_entry *entry = face->fontset_entry;
+    struct dwrite_fontfacereference *reference;
+    HRESULT hr;
+
+    if (!entry)
+    {
+        *values = face->reference_axis_values;
+        *count = face->reference_axis_value_count;
+        return S_OK;
+    }
+    if (entry->axes)
+    {
+        *values = entry->axis_values;
+        *count = entry->axis_value_count;
+        return S_OK;
+    }
+
+    hr = fontset_entry_create_reference(face->factory, entry, face->simulations, allocated);
+    if (SUCCEEDED(hr))
+    {
+        reference = impl_from_IDWriteFontFaceReference1(*allocated);
+        *values = reference->axis_values;
+        *count = reference->axis_values_count;
+    }
+    return hr;
+}
+
 static BOOL WINAPI dwritefontface_reference_Equals(IDWriteFontFaceReference *iface, IDWriteFontFaceReference *ref)
 {
-    FIXME("%p, %p.\n", iface, ref);
+    const struct dwrite_fontface *face = impl_from_IDWriteFontFaceReference(iface), *other_face = NULL;
+    IDWriteFontFaceReference1 *allocated = NULL, *other_allocated = NULL;
+    const struct dwrite_fontfacereference *other_reference;
+    const DWRITE_FONT_AXIS_VALUE *axes, *other_axes;
+    IDWriteFontFile *other_file;
+    UINT32 index, simulations, count, other_count;
+    BOOL equal = FALSE;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p.\n", iface, ref);
+
+    if (iface == ref)
+        return TRUE;
+    if (!ref)
+        return FALSE;
+    if (ref->lpVtbl == iface->lpVtbl)
+    {
+        other_face = impl_from_IDWriteFontFaceReference(ref);
+        other_file = other_face->file;
+        index = other_face->index;
+        simulations = other_face->simulations;
+    }
+    else if ((other_reference = unsafe_impl_from_IDWriteFontFaceReference(ref)))
+    {
+        other_file = other_reference->file;
+        index = other_reference->index;
+        simulations = other_reference->simulations;
+        other_axes = other_reference->axis_values;
+        other_count = other_reference->axis_values_count;
+    }
+    else
+        return FALSE;
+
+    if (face->index != index || face->simulations != simulations || !fontset_is_same_fontfile(face->file, other_file))
+        return FALSE;
+
+    if (SUCCEEDED(fontface_get_reference_axis_values(face, &axes, &count, &allocated)) &&
+            (!other_face || SUCCEEDED(fontface_get_reference_axis_values(other_face, &other_axes, &other_count,
+                    &other_allocated))))
+        equal = count == other_count && (!count || !memcmp(axes, other_axes, count * sizeof(*axes)));
+    if (other_allocated)
+        IDWriteFontFaceReference1_Release(other_allocated);
+    if (allocated)
+        IDWriteFontFaceReference1_Release(allocated);
+    return equal;
 }
 
 static UINT32 WINAPI dwritefontface_reference_GetFontFaceIndex(IDWriteFontFaceReference *iface)
@@ -2417,6 +2490,8 @@ static HRESULT get_fontface_from_font(struct dwrite_font *font, IDWriteFontFace5
     desc.index = data->face_index;
     desc.simulations = font->simulations;
     desc.font_data = data;
+    desc.reference_axis_values = data->axis;
+    desc.reference_axis_value_count = ARRAY_SIZE(data->axis);
 
     hr = factory_get_cached_fontface(&desc, &cached_list, &IID_IDWriteFontFace4, (void **)fontface);
     if (hr == S_OK)
