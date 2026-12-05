@@ -2064,7 +2064,7 @@ DxgkpValidateAdapterVidPnTargetForIoctl(
 {
     PDXGKRNL_ADAPTER    Adapter;
     NTSTATUS            Status;
-    KLOCK_QUEUE_HANDLE  LockHandle;
+    KIRQL               OldIrql;
     PLIST_ENTRY         Entry;
 
     Status = DxgkReferenceAdapterByHandle(hAdapter, PsGetCurrentProcess(), &Adapter);
@@ -2078,7 +2078,7 @@ DxgkpValidateAdapterVidPnTargetForIoctl(
     }
 
     Status = STATUS_INVALID_PARAMETER;
-    KeAcquireInStackQueuedSpinLock(&Adapter->ChildListLock, &LockHandle);
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
     for (Entry = Adapter->ChildListHead.Flink;
          Entry != &Adapter->ChildListHead;
          Entry = Entry->Flink)
@@ -2094,7 +2094,7 @@ DxgkpValidateAdapterVidPnTargetForIoctl(
             break;
         }
     }
-    KeReleaseInStackQueuedSpinLock(&LockHandle);
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
 
     DxgkDereferenceAdapter(Adapter);
     return Status;
