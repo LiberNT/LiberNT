@@ -938,7 +938,7 @@ static void test_StretchBlt_CoordinateSpace(void)
         BOOL todo;
     } tests[] =
     {
-        { -2132278524, 0, -1295743626, 10, 0, 0, 10, 10, FALSE, TRUE },
+        { -2132278524, 0, -1295743626, 10, 0, 0, 10, 10, FALSE },
         { INT_MAX, 0, 10, 10, 0, 0, 10, 10, TRUE },
         { INT_MAX, INT_MAX, INT_MAX, INT_MAX, 0, 0, 10, 10, TRUE },
         { INT_MIN, INT_MIN, -10, -10, 0, 0, 10, 10, TRUE },
@@ -951,7 +951,7 @@ static void test_StretchBlt_CoordinateSpace(void)
         { 0, 0, 4, 4, INT_MIN, INT_MIN, INT_MIN, INT_MIN, TRUE },
         { 0, 0, 4, 4, -2132278524, 0, -1295743626, 10, TRUE },
         { 0, 0, 4, 4, 0, 0, INT_MAX, INT_MAX, FALSE },
-        { 0, 0, 4, 4, 0, 0, INT_MIN, INT_MIN, TRUE, TRUE },
+        { 0, 0, 4, 4, 0, 0, INT_MIN, INT_MIN, TRUE },
         { 0, 0, 128000000, 4, 0, 0, 4, 4, FALSE },
         { 0, 0, -128000000, 4, 0, 0, 4, 4, FALSE },
         { 0, 0, 4, 128000000, 0, 0, 4, 4, FALSE },
@@ -961,6 +961,11 @@ static void test_StretchBlt_CoordinateSpace(void)
         { -134217729, 0, 4, 4, 0, 0, 4, 4, TRUE },
         { 0, 0, 4, 4, 134217728, 0, 4, 4, TRUE },
         { 0, 0, 4, 4, 0, -134217729, 4, 4, TRUE },
+        { 134217728, 0, -1073741824, 10, 0, 0, 10, 10, FALSE },
+        { 134217728, 0, 1073741824, 10, 0, 0, 10, 10, TRUE },
+        { 0, 0, 4, 4, -10, 0, -1295743626, 10, TRUE },
+        { 0, 0, 4, 4, 0, 0, -1295743626, 10, FALSE },
+        { 0, 0, 4, 4, 134217728, 0, INT_MAX, 10, TRUE },
     };
     static const struct
     {

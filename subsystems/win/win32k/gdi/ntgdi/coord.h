@@ -4,8 +4,51 @@
 #define MIN_COORD (INT_MIN / 16)
 #define MAX_COORD (INT_MAX / 16)
 
-/* Windows 11 fails a stretch whose extent reaches 128,000,000 */
+/* A stretch extent above this fails when its span reaches the surface */
 #define MAX_STRETCH_EXTENT 127999999
+
+/* Stretch spans are added with 32-bit wraparound and ordered after the add */
+FORCEINLINE
+VOID
+IntWrapStretchSpan(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _Out_ PLONG plFirst,
+    _Out_ PLONG plLast)
+{
+    LONG lLast = (LONG)((ULONG)lStart + (ULONG)lExtent);
+
+    if (lLast < lStart)
+    {
+        *plFirst = (LONG)((ULONG)lLast + 1);
+        *plLast = (LONG)((ULONG)lStart + 1);
+    }
+    else
+    {
+        *plFirst = lStart;
+        *plLast = lLast;
+    }
+}
+
+FORCEINLINE
+BOOL
+IntStretchSpanOverlaps(
+    _In_ LONG lFirst,
+    _In_ LONG lLast,
+    _In_ LONG lStart,
+    _In_ LONG lEnd)
+{
+    return (lFirst < lLast) && (lFirst < lEnd) && (lLast > lStart);
+}
+
+FORCEINLINE
+LONG
+IntStretchSpanWidth(
+    _In_ LONG lFirst,
+    _In_ LONG lLast)
+{
+    return (LONG)((ULONG)lLast - (ULONG)lFirst);
+}
 
 /*
  * Applies matrix (which is made of FLOATOBJs) to the points array, which are made of integers.

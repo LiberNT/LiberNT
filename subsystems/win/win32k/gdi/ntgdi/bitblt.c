@@ -1308,6 +1308,44 @@ IntIsDeviceSpaceRect(
            prcl->bottom >= MIN_COORD && prcl->bottom <= MAX_COORD;
 }
 
+static
+BOOL
+IntStretchBltSpanReaches(
+    _In_ LONG lStart,
+    _In_ LONG lExtent,
+    _In_ LONG lOrigin,
+    _In_ LONG lClipStart,
+    _In_ LONG lClipEnd)
+{
+    LONG lFirst, lLast;
+
+    IntWrapStretchSpan((LONG)((ULONG)lStart + (ULONG)lOrigin), lExtent, &lFirst, &lLast);
+    return IntStretchSpanOverlaps(lFirst, lLast, lClipStart, lClipEnd);
+}
+
+/* A source rectangle fails when one of its spans is wider than the limit and it overlaps the source surface */
+static
+BOOL
+IntStretchBltSourceRejected(
+    _In_ LONG xSrc,
+    _In_ LONG cxSrc,
+    _In_ LONG ySrc,
+    _In_ LONG cySrc,
+    _In_ const SIZEL *psizl)
+{
+    LONG xFirst, xLast, yFirst, yLast;
+
+    IntWrapStretchSpan(xSrc, cxSrc, &xFirst, &xLast);
+    IntWrapStretchSpan(ySrc, cySrc, &yFirst, &yLast);
+    if (IntStretchSpanWidth(xFirst, xLast) <= MAX_STRETCH_EXTENT &&
+        IntStretchSpanWidth(yFirst, yLast) <= MAX_STRETCH_EXTENT)
+    {
+        return FALSE;
+    }
+    return IntStretchSpanOverlaps(xFirst, xLast, 0, psizl->cx) &&
+           IntStretchSpanOverlaps(yFirst, yLast, 0, psizl->cy);
+}
+
 BOOL
 NTAPI
 GreStretchBltMask(
@@ -1347,6 +1385,7 @@ GreStretchBltMask(
     BOOL UsesMask;
     ROP4 rop4;
     BOOL Case0000, Case0101, Case1010, CaseExcept;
+    BOOL bHugeDest, bHugeSrc;
 
     rop4 = WIN32_ROP4_TO_ENG_ROP4(dwRop4);
 
@@ -1399,22 +1438,42 @@ GreStretchBltMask(
         }
     }
 
-    if (XOriginDest < MIN_COORD || XOriginDest > MAX_COORD ||
+    /* Oversized extents fail only when their wrapped spans reach the surface; otherwise nothing is drawn */
+    /* FIXME: the span rules are measured with the identity mapping only */
+    bHugeDest = WidthDest < -MAX_STRETCH_EXTENT || WidthDest > MAX_STRETCH_EXTENT ||
+                HeightDest < -MAX_STRETCH_EXTENT || HeightDest > MAX_STRETCH_EXTENT;
+    bHugeSrc = UsesSource &&
+               (WidthSrc < -MAX_STRETCH_EXTENT || WidthSrc > MAX_STRETCH_EXTENT ||
+                HeightSrc < -MAX_STRETCH_EXTENT || HeightSrc > MAX_STRETCH_EXTENT);
+    if (bHugeDest)
+    {
+        if (DCDest->fs & DC_DIRTY_RAO)
+            CLIPPING_UpdateGCRegion(DCDest);
+        Status = !IntStretchBltSpanReaches(XOriginDest, WidthDest, DCDest->ptlDCOrig.x,
+                                           DCDest->co.rclBounds.left, DCDest->co.rclBounds.right) ||
+                 !IntStretchBltSpanReaches(YOriginDest, HeightDest, DCDest->ptlDCOrig.y,
+                                           DCDest->co.rclBounds.top, DCDest->co.rclBounds.bottom);
+    }
+    else if (bHugeSrc)
+    {
+        Status = !DCSrc->dclevel.pSurface ||
+                 !IntStretchBltSourceRejected(XOriginSrc, WidthSrc, YOriginSrc, HeightSrc,
+                                              &DCSrc->dclevel.pSurface->SurfObj.sizlBitmap);
+    }
+    else
+    {
+        Status = TRUE;
+    }
+
+    if (bHugeDest || bHugeSrc ||
+        XOriginDest < MIN_COORD || XOriginDest > MAX_COORD ||
         YOriginDest < MIN_COORD || YOriginDest > MAX_COORD ||
         XOriginSrc < MIN_COORD || XOriginSrc > MAX_COORD ||
         YOriginSrc < MIN_COORD || YOriginSrc > MAX_COORD)
     {
-        Status = TRUE;
         goto unlock;
     }
-
-    if (WidthDest < -MAX_STRETCH_EXTENT || WidthDest > MAX_STRETCH_EXTENT ||
-        HeightDest < -MAX_STRETCH_EXTENT || HeightDest > MAX_STRETCH_EXTENT ||
-        WidthSrc < -MAX_STRETCH_EXTENT || WidthSrc > MAX_STRETCH_EXTENT ||
-        HeightSrc < -MAX_STRETCH_EXTENT || HeightSrc > MAX_STRETCH_EXTENT)
-    {
-        goto unlock;
-    }
+    Status = FALSE;
 
     Case0000 = ((WidthDest < 0) && (HeightDest < 0) && (WidthSrc < 0) && (HeightSrc < 0));
     Case0101 = ((WidthDest < 0) && (HeightDest > 0) && (WidthSrc < 0) && (HeightSrc > 0));

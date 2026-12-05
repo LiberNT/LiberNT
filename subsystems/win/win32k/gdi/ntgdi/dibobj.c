@@ -556,17 +556,10 @@ IntStretchSpanReaches(
     _In_ LONG lClipStart,
     _In_ LONG lClipEnd)
 {
-    LONG lFirst = (LONG)((ULONG)lStart + (ULONG)lOrigin);
-    LONG lLast = (LONG)((ULONG)lFirst + (ULONG)lExtent);
-    LONG lTemp;
+    LONG lFirst, lLast;
 
-    if (lLast < lFirst)
-    {
-        lTemp = (LONG)((ULONG)lFirst + 1);
-        lFirst = (LONG)((ULONG)lLast + 1);
-        lLast = lTemp;
-    }
-    return (lFirst < lLast) && (lFirst < lClipEnd) && (lLast > lClipStart);
+    IntWrapStretchSpan((LONG)((ULONG)lStart + (ULONG)lOrigin), lExtent, &lFirst, &lLast);
+    return IntStretchSpanOverlaps(lFirst, lLast, lClipStart, lClipEnd);
 }
 
 /* A source span is used when its wrapped width stays below the stretch limit and it overlaps the source */
@@ -577,18 +570,11 @@ IntStretchSourceSpanValid(
     _In_ LONG lExtent,
     _In_ LONG lSize)
 {
-    LONG lFirst = lStart;
-    LONG lLast = (LONG)((ULONG)lStart + (ULONG)lExtent);
-    LONG lTemp;
+    LONG lFirst, lLast;
 
-    if (lLast < lFirst)
-    {
-        lTemp = (LONG)((ULONG)lFirst + 1);
-        lFirst = (LONG)((ULONG)lLast + 1);
-        lLast = lTemp;
-    }
-    return ((LONG)((ULONG)lLast - (ULONG)lFirst) <= MAX_STRETCH_EXTENT) &&
-           (lFirst < lLast) && (lFirst < lSize) && (lLast > 0);
+    IntWrapStretchSpan(lStart, lExtent, &lFirst, &lLast);
+    return (IntStretchSpanWidth(lFirst, lLast) <= MAX_STRETCH_EXTENT) &&
+           IntStretchSpanOverlaps(lFirst, lLast, 0, lSize);
 }
 
 /* RLE8 bits copied unstretched into a 1 bpp destination keep the low bit of each index; only index 0 is translated */
