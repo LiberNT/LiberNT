@@ -2720,6 +2720,185 @@ static void test_collection_axis_matching(IDWriteFactory7 *factory, const WCHAR 
     IDWriteFontSet_Release(set);
 }
 
+static void test_collection_font_from_face(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const WCHAR *files[] = {L"VAR.TTF", L"BOLD.TTF", L"STATIC.TTF"};
+    static const DWRITE_FONT_PROPERTY names[] =
+    {
+        {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, L"Round-trip Typographic", L"en-us"},
+        {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, L"Round-trip Weight", L"en-us"},
+    };
+    static const DWRITE_FONT_AXIS_VALUE selection = {DWRITE_FONT_AXIS_TAG_WEIGHT, 615.0f};
+    static const DWRITE_FONT_AXIS_RANGE range = {DWRITE_FONT_AXIS_TAG_WEIGHT, 615.0f, 615.0f};
+    static const struct
+    {
+        unsigned int set;
+        unsigned int file;
+        unsigned int weight;
+        DWRITE_FONT_SIMULATIONS simulations;
+        HRESULT expected;
+    } cases[] =
+    {
+        {0, 0, 400, DWRITE_FONT_SIMULATIONS_NONE, S_OK},
+        {0, 0, 500, DWRITE_FONT_SIMULATIONS_NONE, S_OK},
+        {0, 0, 650, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_E_NOFONT},
+        {0, 0, 700, DWRITE_FONT_SIMULATIONS_NONE, S_OK},
+        {0, 0, 700, DWRITE_FONT_SIMULATIONS_OBLIQUE, S_OK},
+        {0, 1, 700, DWRITE_FONT_SIMULATIONS_NONE, S_OK},
+        {0, 1, 700, DWRITE_FONT_SIMULATIONS_OBLIQUE, S_OK},
+        {0, 2, 400, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_E_NOFONT},
+        {0, 0, 400, DWRITE_FONT_SIMULATIONS_BOLD, S_OK},
+        {0, 1, 700, DWRITE_FONT_SIMULATIONS_BOLD, S_OK},
+        {0, 1, 700, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, S_OK},
+        {1, 0, 400, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_E_NOFONT},
+        {1, 0, 615, DWRITE_FONT_SIMULATIONS_NONE, S_OK},
+        {1, 0, 700, DWRITE_FONT_SIMULATIONS_NONE, DWRITE_E_NOFONT},
+    };
+    IDWriteFontFile *font_files[ARRAYSIZE(files)] = {0};
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontSet *sets[2] = {0};
+    unsigned int i, model;
+    WCHAR path[MAX_PATH];
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating the font round-trip builder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    for (i = 0; i < ARRAYSIZE(files); ++i)
+    {
+        if (!make_font_path(path, ARRAYSIZE(path), directory, files[i]))
+            goto done;
+        hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &font_files[i]);
+        ok(hr == S_OK, "Opening round-trip fixture %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+        if (i < ARRAYSIZE(files) - 1)
+        {
+            hr = IDWriteFontSetBuilder2_AddFontFile(builder, path);
+            ok(hr == S_OK, "Adding round-trip fixture %u returned %#lx.\n", i, hr);
+            if (FAILED(hr))
+                goto done;
+        }
+    }
+
+    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &sets[0]);
+    IDWriteFontSetBuilder2_Release(builder);
+    builder = NULL;
+    ok(hr == S_OK, "Creating the font round-trip set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating the explicit round-trip builder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontSetBuilder2_AddFont(builder, font_files[0], 0, DWRITE_FONT_SIMULATIONS_NONE,
+            &selection, 1, &range, 1, names, ARRAYSIZE(names));
+    ok(hr == S_OK, "Adding an explicit round-trip font returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &sets[1]);
+    ok(hr == S_OK, "Creating the explicit round-trip set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    for (model = DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC; model <= DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE; ++model)
+    {
+        IDWriteFontCollection2 *collections[ARRAYSIZE(sets)] = {0};
+
+        for (i = 0; i < ARRAYSIZE(sets); ++i)
+        {
+            hr = IDWriteFactory7_CreateFontCollectionFromFontSet(factory, sets[i], model, &collections[i]);
+            ok(hr == S_OK, "Creating round-trip collection %u in model %u returned %#lx.\n", i, model, hr);
+        }
+
+        for (i = 0; i < ARRAYSIZE(cases); ++i)
+        {
+            DWRITE_FONT_AXIS_VALUE request = {DWRITE_FONT_AXIS_TAG_WEIGHT, (FLOAT)cases[i].weight};
+            IDWriteFontFaceReference1 *reference;
+            IDWriteFontFace5 *face, *mapped;
+            IDWriteFontFace *base;
+            BOOL variable = !cases[i].file;
+            IDWriteFont *font = NULL;
+            unsigned int expected_weight = cases[i].weight;
+            DWRITE_FONT_STYLE expected_style;
+
+            if (!collections[cases[i].set])
+                continue;
+            hr = IDWriteFactory7_CreateFontFaceReference(factory, font_files[cases[i].file], 0,
+                    cases[i].simulations, variable ? &request : NULL, variable, &reference);
+            ok(hr == S_OK, "Creating source reference %u returned %#lx.\n", i, hr);
+            if (FAILED(hr))
+                continue;
+            hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+            IDWriteFontFaceReference1_Release(reference);
+            ok(hr == S_OK, "Creating source face %u returned %#lx.\n", i, hr);
+            if (FAILED(hr))
+                continue;
+            hr = IDWriteFontCollection2_GetFontFromFontFace(collections[cases[i].set], (IDWriteFontFace *)face, &font);
+            ok(hr == cases[i].expected, "Mapping face %u in model %u returned %#lx, expected %#lx.\n",
+                    i, model, hr, cases[i].expected);
+            ok(!!font == SUCCEEDED(cases[i].expected), "Mapping face %u in model %u returned %p.\n", i, model, font);
+            IDWriteFontFace5_Release(face);
+            if (!font)
+                continue;
+
+            if ((cases[i].simulations & DWRITE_FONT_SIMULATIONS_BOLD) && expected_weight < DWRITE_FONT_WEIGHT_BOLD)
+                expected_weight = DWRITE_FONT_WEIGHT_BOLD;
+            expected_style = (cases[i].simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) ?
+                    DWRITE_FONT_STYLE_OBLIQUE : DWRITE_FONT_STYLE_NORMAL;
+            ok(IDWriteFont_GetWeight(font) == expected_weight, "Round-trip case %u in model %u returned weight %u.\n",
+                    i, model, IDWriteFont_GetWeight(font));
+            ok(IDWriteFont_GetStyle(font) == expected_style, "Round-trip case %u in model %u returned style %u.\n",
+                    i, model, IDWriteFont_GetStyle(font));
+            ok(IDWriteFont_GetSimulations(font) == cases[i].simulations,
+                    "Round-trip case %u in model %u returned simulations %#x.\n",
+                    i, model, IDWriteFont_GetSimulations(font));
+            hr = IDWriteFont_CreateFontFace(font, &base);
+            IDWriteFont_Release(font);
+            ok(hr == S_OK, "Creating the mapped face %u in model %u returned %#lx.\n", i, model, hr);
+            if (FAILED(hr))
+                continue;
+            hr = IDWriteFontFace_QueryInterface(base, &IID_IDWriteFontFace5, (void **)&mapped);
+            IDWriteFontFace_Release(base);
+            ok(hr == S_OK, "Querying the mapped face %u in model %u returned %#lx.\n", i, model, hr);
+            if (SUCCEEDED(hr))
+            {
+                DWRITE_FONT_AXIS_VALUE values[32];
+                unsigned int count = IDWriteFontFace5_GetFontAxisValueCount(mapped), j;
+
+                hr = IDWriteFontFace5_GetFontAxisValues(mapped, values, ARRAYSIZE(values));
+                ok(hr == S_OK && count <= ARRAYSIZE(values), "Reading mapped axes returned %#lx, count %u.\n", hr, count);
+                if (SUCCEEDED(hr) && count <= ARRAYSIZE(values))
+                {
+                    for (j = 0; j < count && values[j].axisTag != DWRITE_FONT_AXIS_TAG_WEIGHT; ++j) {}
+                    ok(j < count && values[j].value == (FLOAT)cases[i].weight,
+                            "Mapped face %u in model %u returned the wrong weight coordinate.\n", i, model);
+                }
+                ok(IDWriteFontFace5_GetSimulations(mapped) == cases[i].simulations,
+                        "Mapped face %u in model %u returned simulations %#x.\n",
+                        i, model, IDWriteFontFace5_GetSimulations(mapped));
+                IDWriteFontFace5_Release(mapped);
+            }
+        }
+        for (i = 0; i < ARRAYSIZE(collections); ++i)
+            if (collections[i])
+                IDWriteFontCollection2_Release(collections[i]);
+    }
+
+done:
+    for (i = 0; i < ARRAYSIZE(sets); ++i)
+        if (sets[i])
+            IDWriteFontSet_Release(sets[i]);
+    for (i = 0; i < ARRAYSIZE(font_files); ++i)
+        if (font_files[i])
+            IDWriteFontFile_Release(font_files[i]);
+    if (builder)
+        IDWriteFontSetBuilder2_Release(builder);
+}
+
 static void test_collection_builder_family_names(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const DWRITE_FONT_PROPERTY names[] =
@@ -3676,6 +3855,7 @@ START_TEST(FontAxisMetadata)
         test_font_set_axis_matching(factory, directory);
         test_font_set_hybrid_matching(factory, directory);
         test_collection_axis_matching(factory, directory);
+        test_collection_font_from_face(factory, directory);
         test_collection_builder_family_names(factory, directory);
         test_font_set_hybrid_name_precedence(factory, directory);
         test_font_set_hybrid_variable(factory, directory);
