@@ -111,6 +111,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkAdapterCaps.c
     directx/DxgkNodeAffinity.c
     directx/DxgkNodeStatistics.c
+    directx/DxgkSharedPower.c
     directx/DxgkTdrPolicy.c
     directx/DxgkKeyedMutex.c
     directx/DxgkFenceConcurrency.c
@@ -496,6 +497,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/tracked_work_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/vidmm_worker_drain_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/context_stream_core.c
+    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/sharedpower_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/scheduler_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/timeline_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/vidmm_core.c

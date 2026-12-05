@@ -57,6 +57,8 @@ list(APPEND SOURCE
     vidpn.c
     d3dkmt.c
     blocklist.c
+    sharedpower.c
+    sharedpower_core.c
     display.c
     debug.c)
 
