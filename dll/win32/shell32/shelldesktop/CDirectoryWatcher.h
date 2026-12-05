@@ -8,6 +8,8 @@
 
 #include "CDirectoryList.h"
 
+#define BUFFER_SIZE 0x1000
+
 // NOTE: Regard to asynchronous procedure call (APC), please see:
 // https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-sleepex
 
@@ -34,6 +36,7 @@ protected:
     BOOL m_fRecursive;
     CDirectoryList m_dir_list;
     OVERLAPPED m_overlapped;
+    BYTE m_buffer[BUFFER_SIZE];
 
     BOOL CreateAPCThread();
     void ProcessNotification();
