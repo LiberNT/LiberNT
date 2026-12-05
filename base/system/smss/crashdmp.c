@@ -243,7 +243,8 @@ static NTSTATUS SmpQueryDumpFilePath(_Out_ PUNICODE_STRING NtPath)
 
 BOOLEAN
 NTAPI
-SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
+SmpCheckForCrashDump(IN PUNICODE_STRING FileName,
+                     OUT PBOOLEAN CanDiscard OPTIONAL)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     FILE_STANDARD_INFORMATION StandardInfo;
@@ -260,18 +261,49 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
     ULONG Length;
     NTSTATUS Status;
     BOOLEAN DumpSaved = FALSE;
+    ACCESS_MASK Access = FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE;
+    ULONG OpenOptions = FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_NO_INTERMEDIATE_BUFFERING;
+
+    if (CanDiscard)
+    {
+        *CanDiscard = FALSE;
+        Access |= FILE_READ_ATTRIBUTES;
+        OpenOptions |= FILE_OPEN_REPARSE_POINT;
+    }
 
     if (SmpIsDedicatedCrashDumpActive())
+    {
+        if (CanDiscard)
+            *CanDiscard = TRUE;
         return FALSE;
+    }
 
     DPRINT("SMSS: Inspecting `%wZ' for a crash dump\n", FileName);
 
     InitializeObjectAttributes(&ObjectAttributes, FileName, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = NtOpenFile(&PageFileHandle, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatus, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_NO_INTERMEDIATE_BUFFERING);
+    Status = NtOpenFile(&PageFileHandle,
+                        Access,
+                        &ObjectAttributes,
+                        &IoStatus,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        OpenOptions);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("SMSS: Failed to open crash dump pagefile `%wZ' (0x%08lx)\n", FileName, Status);
         return FALSE;
+    }
+
+    if (CanDiscard)
+    {
+        FILE_BASIC_INFORMATION BasicInfo;
+        const ULONG RequiredAttributes = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+        Status = NtQueryInformationFile(PageFileHandle, &IoStatus, &BasicInfo, sizeof(BasicInfo),
+                                        FileBasicInformation);
+        if (!NT_SUCCESS(Status) || (BasicInfo.FileAttributes & RequiredAttributes) != RequiredAttributes ||
+            (BasicInfo.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+        {
+            goto Cleanup;
+        }
     }
 
     HeaderAllocation = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, DUMP_HEADER64_SIZE + PAGE_SIZE - 1);
@@ -297,6 +329,8 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
          (Header->DumpType != DUMP_TYPE_BITMAP_KERNEL)) ||
         (Header->RequiredDumpSpace.QuadPart < DUMP_HEADER64_SIZE))
     {
+        if (CanDiscard)
+            *CanDiscard = TRUE;
         DPRINT("SMSS: No valid crash dump in `%wZ' (%08lx/%08lx, type %lu, size %I64d)\n", FileName, Header->Signature, Header->ValidDump, Header->DumpType, Header->RequiredDumpSpace.QuadPart);
         goto Cleanup;
     }
@@ -384,6 +418,8 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
     DPRINT1("SMSS: Saved crash dump from `%wZ' to `%wZ'\n", FileName, &DumpPath);
 
 Cleanup:
+    if (CanDiscard && DumpSaved)
+        *CanDiscard = TRUE;
     if (DumpSaved && Header->Attributes.InsufficientDumpfileSize)
         SmpRecordInsufficientDumpFile();
     if (BufferAllocation)
