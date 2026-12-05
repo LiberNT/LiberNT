@@ -107,6 +107,7 @@ list(APPEND SOURCE
     NtConvertAuxiliaryCounter.c
     NtCopyFileChunk.c
     NtCreateFile.c
+    NtCreateTrailingSlash.c
     NtCreateKey.c
     NtCreateKeyCached.c
     NtCreateNamedPipeFile.c
