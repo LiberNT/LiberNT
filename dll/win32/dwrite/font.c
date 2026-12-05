@@ -7804,12 +7804,100 @@ static BOOL fontset_entry_is_matching(struct dwrite_fontset_entry *entry, DWRITE
     return TRUE;
 }
 
+static BOOL fontset_entry_has_name(struct dwrite_fontset_entry *entry, DWRITE_FONT_PROPERTY_ID id, const WCHAR *name)
+{
+    IDWriteLocalizedStrings *value;
+    BOOL ret;
+
+    if (!(value = fontset_entry_get_property(entry, id)))
+        return FALSE;
+    ret = localizedstrings_contains(value, name);
+    IDWriteLocalizedStrings_Release(value);
+    return ret;
+}
+
+static UINT32 fontset_entry_get_number(struct dwrite_fontset_entry *entry, DWRITE_FONT_PROPERTY_ID id, UINT32 fallback)
+{
+    IDWriteLocalizedStrings *value;
+    WCHAR buffW[16];
+    UINT32 number = fallback;
+
+    if (!(value = fontset_entry_get_property(entry, id)))
+        return fallback;
+    if (SUCCEEDED(IDWriteLocalizedStrings_GetString(value, 0, buffW, ARRAY_SIZE(buffW))))
+        number = wcstoul(buffW, NULL, 10);
+    IDWriteLocalizedStrings_Release(value);
+    return number;
+}
+
+static void fontset_entry_get_propvec(struct dwrite_fontset_entry *entry, struct dwrite_font_propvec *vec)
+{
+    init_font_prop_vec(fontset_entry_get_number(entry, DWRITE_FONT_PROPERTY_ID_WEIGHT, DWRITE_FONT_WEIGHT_NORMAL),
+            fontset_entry_get_number(entry, DWRITE_FONT_PROPERTY_ID_STRETCH, DWRITE_FONT_STRETCH_NORMAL),
+            fontset_entry_get_number(entry, DWRITE_FONT_PROPERTY_ID_STYLE, DWRITE_FONT_STYLE_NORMAL), vec);
+}
+
 static HRESULT WINAPI dwritefontset_GetMatchingFonts_(IDWriteFontSet3 *iface, WCHAR const *family, DWRITE_FONT_WEIGHT weight,
         DWRITE_FONT_STRETCH stretch,  DWRITE_FONT_STYLE style, IDWriteFontSet **fontset)
 {
-    FIXME("%p, %s, %d, %d, %d, %p.\n", iface, debugstr_w(family), weight, stretch, style, fontset);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
+    struct dwrite_font_propvec req, *vecs;
+    struct dwrite_fontset_entry **entries;
+    unsigned int i, j, matched_count = 0;
+    struct dwrite_fontset *object;
 
-    return E_NOTIMPL;
+    TRACE("%p, %s, %d, %d, %d, %p.\n", iface, debugstr_w(family), weight, stretch, style, fontset);
+
+    if (!family || !fontset)
+        return E_INVALIDARG;
+    *fontset = NULL;
+
+    if (!(object = calloc(1, sizeof(*object))))
+        return E_OUTOFMEMORY;
+    entries = calloc(set->count ? set->count : 1, sizeof(*entries));
+    vecs = calloc(set->count ? set->count : 1, sizeof(*vecs));
+    if (!entries || !vecs)
+    {
+        free(vecs);
+        free(entries);
+        free(object);
+        return E_OUTOFMEMORY;
+    }
+
+    init_font_prop_vec(weight, stretch, style, &req);
+    /* TODO: typographic and weight/stretch/style family names are not matched */
+    for (i = 0; i < set->count; ++i)
+    {
+        struct dwrite_font_propvec vec;
+
+        if (!fontset_entry_has_name(set->entries[i], DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, family) &&
+                !fontset_entry_has_name(set->entries[i], DWRITE_FONT_PROPERTY_ID_FULL_NAME, family))
+            continue;
+
+        fontset_entry_get_propvec(set->entries[i], &vec);
+        for (j = matched_count; j > 0 && is_better_font_match(&vec, &vecs[j - 1], &req); --j)
+        {
+            entries[j] = entries[j - 1];
+            vecs[j] = vecs[j - 1];
+        }
+        entries[j] = addref_fontset_entry(set->entries[i]);
+        vecs[j] = vec;
+        ++matched_count;
+    }
+    assert(matched_count <= set->count);
+    free(vecs);
+
+    if (!matched_count)
+    {
+        free(entries);
+        entries = NULL;
+    }
+
+    init_fontset(object, set->factory, entries, matched_count, FALSE);
+
+    *fontset = (IDWriteFontSet *)&object->IDWriteFontSet3_iface;
+
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontset_GetMatchingFonts(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY const *props, UINT32 count,
