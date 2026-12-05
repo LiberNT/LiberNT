@@ -2766,7 +2766,7 @@ static HRESULT fontlist_get_font(const struct dwrite_fontlist *fontlist, unsigne
     if (index >= fontlist->font_count)
         return E_FAIL;
 
-    return create_font(fontlist->family, fontlist->family->data->fonts[index], font);
+    return create_font(fontlist->family, fontlist->fonts[index], font);
 }
 
 static HRESULT WINAPI dwritefontlist1_GetFont(IDWriteFontList2 *iface, UINT32 index, IDWriteFont3 **font)
