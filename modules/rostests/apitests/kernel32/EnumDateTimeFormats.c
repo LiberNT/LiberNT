@@ -337,3 +337,67 @@ START_TEST(DateMonthDayEnumeration)
     CheckInvalidDateFlags(EnumDateFormatsExEx(date_proc_exex, Name, InvalidFlags, 0),
                           "EnumDateFormatsExEx");
 }
+
+typedef struct
+{
+    UINT Count;
+    CALID Calendar;
+    WCHAR Format[128];
+} CALENDAR_ENUMERATION_RESULT;
+
+static BOOL CALLBACK CaptureEnumeratedCalendar(LPWSTR Format, CALID Calendar,
+                                               LPWSTR Reserved, LPARAM Context)
+{
+    CALENDAR_ENUMERATION_RESULT *Result = (CALENDAR_ENUMERATION_RESULT *)Context;
+
+    UNREFERENCED_PARAMETER(Reserved);
+    ++Result->Count;
+    Result->Calendar = Calendar;
+    lstrcpynW(Result->Format, Format, ARRAYSIZE(Result->Format));
+    return FALSE;
+}
+
+START_TEST(CalendarEnumerationArguments)
+{
+    static const WCHAR Name[] = L"en-US";
+    static const WCHAR Reserved[] = L"reserved";
+    static const struct
+    {
+        CALID Calendar;
+        LPCWSTR Reserved;
+    } Cases[] = {
+        {0, NULL},
+        {CAL_HIJRI, NULL},
+        {CAL_GREGORIAN, Reserved},
+    };
+    CALENDAR_ENUMERATION_RESULT Result = {0};
+    WCHAR Expected[128] = {0};
+    DWORD Error;
+    UINT Index;
+    BOOL Success;
+    INT Length;
+
+    Length = GetCalendarInfoEx(Name, CAL_GREGORIAN, NULL, CAL_SDAYNAME1,
+                               Expected, ARRAYSIZE(Expected), NULL);
+    ok(Length > 1, "GetCalendarInfoEx failed with %lu\n", GetLastError());
+    Success = EnumCalendarInfoExEx(CaptureEnumeratedCalendar, Name, CAL_GREGORIAN,
+                                   NULL, CAL_SDAYNAME1, (LPARAM)&Result);
+    ok(Success && Result.Count == 1, "The Gregorian enumeration returned %d with %u callbacks\n",
+       Success, Result.Count);
+    ok_eq_hex(Result.Calendar, CAL_GREGORIAN);
+    ok(!lstrcmpW(Result.Format, Expected), "The enumerated day was %ls, expected %ls\n",
+       Result.Format, Expected);
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Result.Count = 0;
+        SetLastError(0xdeadbeef);
+        Success = EnumCalendarInfoExEx(CaptureEnumeratedCalendar, Name, Cases[Index].Calendar,
+                                       Cases[Index].Reserved, CAL_SDAYNAME1, (LPARAM)&Result);
+        Error = GetLastError();
+        ok(!Success, "EnumCalendarInfoExEx accepted invalid arguments in case %u\n", Index);
+        ok_eq_hex(Error, ERROR_INVALID_PARAMETER);
+        ok(Result.Count == 0, "EnumCalendarInfoExEx case %u called back %u times\n",
+           Index, Result.Count);
+    }
+}

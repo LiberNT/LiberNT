@@ -4567,12 +4567,10 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
                                           bufW, -1, (char *)buffer, sizeof(buffer), NULL, NULL );
         }
 
-        if (ret)
-        {
-            if (exex) ret = ((CALINFO_ENUMPROCEXEX)proc)( buffer, id, NULL, lparam );
-            else if (ex) ret = ((CALINFO_ENUMPROCEXW)proc)( buffer, id );
-            else ret = proc( buffer );
-        }
+        if (!ret) return FALSE;
+        if (exex) ret = ((CALINFO_ENUMPROCEXEX)proc)( buffer, id, NULL, lparam );
+        else if (ex) ret = ((CALINFO_ENUMPROCEXW)proc)( buffer, id );
+        else ret = proc( buffer );
         if (!ret) break;
     }
     return TRUE;
@@ -5159,6 +5157,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExEx( CALINFO_ENUMPROCEXEX proc, L
                                                     LPCWSTR reserved, CALTYPE type, LPARAM lparam )
 {
     LCID lcid;
+    if (reserved)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
     return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, get_locale_by_name( locale, &lcid ),
                                       id, type, TRUE, TRUE, TRUE, lparam );
 }
