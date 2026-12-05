@@ -677,6 +677,39 @@ static void TestSubstitutionState(HMODULE Icu)
     if (Fresh && pucnv_close) pucnv_close(Fresh);
 }
 
+static void TestAliasWarnings(HMODULE Icu)
+{
+    static const struct
+    {
+        const char *Input, *Iana;
+        int32_t OpenStatus, LabelStatus;
+    } Cases[] =
+    {
+        {"windows-1250", "windows-1250", -122, -122}, {"cp1250", "windows-1250", 0, 0},
+        {"windows-1252", "windows-1252", -122, -122}, {"cp1252", "windows-1252", 0, 0},
+        {"windows-1258", "windows-1258", -122, -122}, {"cp1258", "windows-1258", 0, 0},
+        {"Windows_01252", "windows-1252", -122, -122}, {"windows-1252,ignored=1", NULL, -122, 0},
+        {"latin1", "ISO_8859-1:1987", 0, 0},
+    };
+    PFN_UCNV_STANDARD_NAME StandardName =
+        Icu ? (PFN_UCNV_STANDARD_NAME)GetProcAddress(Icu, "ucnv_getStandardName") : NULL;
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        int32_t Status = 0;
+        UConverter *Converter = pucnv_open ? pucnv_open(Cases[Index].Input, &Status) : NULL;
+
+        ok(Converter && Status == Cases[Index].OpenStatus,
+           "Opening %s returned %p, status %d\n", Cases[Index].Input, Converter, Status);
+        if (Converter && pucnv_close) pucnv_close(Converter);
+        Status = 0;
+        const char *Name = StandardName ? StandardName(Cases[Index].Input, "IANA", &Status) : NULL;
+        ok(StandardName && Status == Cases[Index].LabelStatus &&
+           (Cases[Index].Iana ? Name && !strcmp(Name, Cases[Index].Iana) : !Name),
+           "IANA for %s returned %s, status %d\n", Cases[Index].Input, Name ? Name : "(null)", Status);
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -704,6 +737,7 @@ START_TEST(converter_metadata)
     pucnv_reset = Icu ? (void *)GetProcAddress(Icu, "ucnv_reset") : NULL;
     TestWriteSubstitution(Icu, Forward);
     TestSubstitutionState(Icu);
+    TestAliasWarnings(Icu);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }

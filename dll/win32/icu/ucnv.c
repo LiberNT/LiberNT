@@ -206,15 +206,11 @@ static const ICU_CODEPAGE *IcuFindByNumber(UINT CodePage)
     return NULL;
 }
 
-static const ICU_CODEPAGE *IcuFindCodePage(const char *Name, char Terminator)
+static const ICU_CODEPAGE *IcuFindNormalizedCodePage(const char *Normalized)
 {
     static const char *const Prefixes[] = { "cp", "windows", "ibm", "ms", "" };
-    char Normalized[ICU_NAME_MAX];
     const char *Alias;
     int32_t i;
-
-    if (!IcuNormalizeName(Name, Normalized, Terminator) || !Normalized[0])
-        return NULL;
 
     for (i = 0; i < IcuAvailableCount; i++)
     {
@@ -247,6 +243,21 @@ static const ICU_CODEPAGE *IcuFindCodePage(const char *Name, char Terminator)
             return IcuFindByNumber(CodePage);
     }
     return NULL;
+}
+
+static const ICU_CODEPAGE *IcuFindCodePage(const char *Name, char Terminator, UErrorCode *Err)
+{
+    char Normalized[ICU_NAME_MAX];
+    const ICU_CODEPAGE *Info;
+
+    if (!IcuNormalizeName(Name, Normalized, Terminator) || !Normalized[0])
+        return NULL;
+
+    Info = IcuFindNormalizedCodePage(Normalized);
+    if (Info && Info->CodePage >= 1250 && Info->CodePage <= 1258 &&
+        IcuNameMatches(Normalized, Info->Name))
+        *Err = U_AMBIGUOUS_ALIAS_WARNING;
+    return Info;
 }
 
 static BOOL IcuInitializeConverter(UConverter *Cnv, const ICU_CODEPAGE *Info)
@@ -742,7 +753,7 @@ UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
         return NULL;
     }
 
-    Info = Name ? IcuFindCodePage(Name, ',') : IcuFindByNumber(GetACP());
+    Info = Name ? IcuFindCodePage(Name, ',', Err) : IcuFindByNumber(GetACP());
     if (!Info)
     {
         *Err = U_FILE_ACCESS_ERROR;
@@ -866,7 +877,7 @@ const char * U_EXPORT2 ucnv_getStandardName(const char *Name, const char *Standa
         return NULL;
     }
 
-    Info = IcuFindCodePage(Name, 0);
+    Info = IcuFindCodePage(Name, 0, Err);
     if (!Info || !IcuNormalizeName(Standard, Normalized, 0))
         return NULL;
     if (!strcmp(Normalized, "mime"))
