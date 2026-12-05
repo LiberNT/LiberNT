@@ -19,6 +19,7 @@
 @ cdecl ucnv_getDefaultName()
 @ cdecl ucnv_getFromUCallBack(ptr ptr ptr)
 @ cdecl ucnv_getMaxCharSize(ptr)
+@ cdecl ucnv_getMinCharSize(ptr)
 @ cdecl ucnv_getName(ptr ptr)
 @ cdecl ucnv_getStandardName(str str ptr)
 @ cdecl ucnv_getToUCallBack(ptr ptr ptr)

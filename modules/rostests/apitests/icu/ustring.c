@@ -447,6 +447,39 @@ static void TestConverterOptions(void)
     }
 }
 
+typedef int8_t (__cdecl *PFN_UCNV_CHAR_SIZE)(const UConverter *);
+
+static void TestConverterTraits(HMODULE Icu, HMODULE Forward)
+{
+    static const struct
+    {
+        const char *Name;
+        int MaxSize;
+    } Cases[] =
+    {
+        {"UTF-8", 3}, {"US-ASCII", 1}, {"ISO-8859-1", 1}, {"ISO-8859-2", 1},
+        {"windows-1252", 1}, {"windows-874", 1}, {"IBM437", 1}, {"macintosh", 1},
+        {"Shift_JIS", 2}, {"GBK", 2}, {"windows-949", 2}, {"Big5", 2},
+    };
+    PFN_UCNV_CHAR_SIZE Min = Icu ? (PFN_UCNV_CHAR_SIZE)GetProcAddress(Icu, "ucnv_getMinCharSize") : NULL;
+    FARPROC ForwardMin = Forward ? GetProcAddress(Forward, "ucnv_getMinCharSize") : NULL;
+    PFN_UCNV_CHAR_SIZE Max = Icu ? (PFN_UCNV_CHAR_SIZE)GetProcAddress(Icu, "ucnv_getMaxCharSize") : NULL;
+
+    ok(Min && (FARPROC)Min == ForwardMin, "Expected the ucnv_getMinCharSize forwarder\n");
+    for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        int32_t Status = 0;
+        UConverter *Converter = pucnv_open ? pucnv_open(Cases[Index].Name, &Status) : NULL;
+        int MinSize = Min && Converter ? Min(Converter) : 0;
+        int MaxSize = Max && Converter ? Max(Converter) : 0;
+
+        ok(Converter && Status <= 0, "Opening %s returned %p, status %d\n", Cases[Index].Name, Converter, Status);
+        ok(MinSize == 1, "%s smallest unit is %d bytes\n", Cases[Index].Name, MinSize);
+        ok(MaxSize == Cases[Index].MaxSize, "%s largest unit is %d bytes\n", Cases[Index].Name, MaxSize);
+        if (Converter && pucnv_close) pucnv_close(Converter);
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -467,6 +500,7 @@ START_TEST(converter_metadata)
     TestDefaultConverter(Icu, Forward);
     TestStandardConverterLabels(Icu);
     TestConverterOptions();
+    TestConverterTraits(Icu, Forward);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }

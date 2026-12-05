@@ -788,6 +788,11 @@ void U_EXPORT2 ucnv_reset(UConverter *Cnv)
     Cnv->FromUOverflowLength = 0;
 }
 
+int8_t U_EXPORT2 ucnv_getMinCharSize(const UConverter *Cnv)
+{
+    return Cnv ? 1 : 0;
+}
+
 int8_t U_EXPORT2 ucnv_getMaxCharSize(const UConverter *Cnv)
 {
     return Cnv ? Cnv->MaxCharSize : 0;
