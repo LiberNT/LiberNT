@@ -25,6 +25,50 @@ static KMT_MESSAGE_HANDLER TestMessageHandler;
 static volatile LONG ListenClassifyCount;
 static volatile LONG AcceptEventCount;
 static DECLSPEC_ALIGN(8) volatile LONG64 RetainedClassifyHandle;
+static HANDLE RedirectV6Engine;
+static UINT32 RedirectV6CalloutId;
+static volatile LONG RedirectV6Count;
+
+static
+VOID
+RedirectV6Classify(
+    _In_opt_ const VOID *ClassifyContext,
+    _In_ const FWPS_FILTER3 *Filter,
+    _Inout_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
+{
+    UINT64 Handle;
+    PVOID Data = NULL;
+    NTSTATUS Status;
+
+    InterlockedIncrement(&RedirectV6Count);
+    ClassifyOut->actionType = FWP_ACTION_CONTINUE;
+    ok(ClassifyContext != NULL, "Missing IPv6 bind context\n");
+    if (ClassifyContext == NULL)
+        return;
+
+    Status = FwpsAcquireClassifyHandle0((PVOID)ClassifyContext, 0, &Handle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Status = FwpsAcquireWritableLayerDataPointer0(Handle, Filter->filterId, 0, &Data, ClassifyOut);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status) && Data != NULL)
+    {
+        FWPS_BIND_REQUEST0 *Request = Data;
+        SOCKADDR_IN6 *Local = (SOCKADDR_IN6 *)&Request->localAddressAndPort;
+        const IN6_ADDR Any = {0};
+
+        ok_eq_uint(Local->sin6_family, AF_INET6);
+        ok_eq_uint(Local->sin6_port, RtlUshortByteSwap(WFPLISTEN_PORT));
+        ok(RtlEqualMemory(&Local->sin6_addr, &Any, sizeof(Any)), "Expected an IPv6 wildcard\n");
+        Local->sin6_addr.u.Byte[15] = 1;
+        Local->sin6_port = RtlUshortByteSwap(WFPLISTEN_REDIRECT_PORT);
+        FwpsApplyModifiedLayerData0(Handle, Request, 0);
+        ClassifyOut->actionType = FWP_ACTION_PERMIT;
+    }
+    FwpsReleaseClassifyHandle0(Handle);
+}
 
 static
 VOID
@@ -39,6 +83,12 @@ ListenClassify(
     _Inout_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
 {
     UNREFERENCED_PARAMETER(FlowContext);
+
+    if (Values->layerId == FWPS_LAYER_ALE_BIND_REDIRECT_V6)
+    {
+        RedirectV6Classify(ClassifyContext, Filter, ClassifyOut);
+        return;
+    }
 
     InterlockedIncrement(&ListenClassifyCount);
     if (Values->layerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4)
@@ -204,7 +254,7 @@ NTSTATUS
 AddListenFilter(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ HANDLE Engine,
-    _In_ BOOLEAN Redirect,
+    _In_ const GUID *Layer,
     _Out_ PUINT32 CalloutId)
 {
     FWPM_FILTER_CONDITION0 Condition;
@@ -237,7 +287,7 @@ AddListenFilter(
     RtlZeroMemory(&Management, sizeof(Management));
     Management.calloutKey = TEST_LISTEN_CALLOUT;
     Management.displayData.name = L"LiberNT WFP listen test callout";
-    Management.applicableLayer = Redirect ? FWPM_LAYER_ALE_BIND_REDIRECT_V4 : FWPM_LAYER_ALE_AUTH_LISTEN_V4;
+    Management.applicableLayer = *Layer;
     Status = FwpmCalloutAdd0(Engine, &Management, NULL, NULL);
     if (!NT_SUCCESS(Status))
     {
@@ -294,7 +344,9 @@ TestRun(
     }
     InterlockedExchange(&ListenClassifyCount, 0);
     InterlockedExchange(&AcceptEventCount, 0);
-    Status = AddListenFilter(DeviceObject, Engine, Redirect, &CalloutId);
+    Status = AddListenFilter(DeviceObject, Engine,
+                             Redirect ? &FWPM_LAYER_ALE_BIND_REDIRECT_V4 : &FWPM_LAYER_ALE_AUTH_LISTEN_V4,
+                             &CalloutId);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
     ClientNpi.ClientContext = NULL;
@@ -414,6 +466,46 @@ engine:
     }
 }
 
+static
+VOID
+StopRedirectV6(VOID)
+{
+    if (RedirectV6Engine != NULL)
+    {
+        ok_eq_hex(FwpmEngineClose0(RedirectV6Engine), STATUS_SUCCESS);
+        RedirectV6Engine = NULL;
+    }
+    if (RedirectV6CalloutId != 0)
+    {
+        ok_eq_hex(FwpsCalloutUnregisterById0(RedirectV6CalloutId), STATUS_SUCCESS);
+        RedirectV6CalloutId = 0;
+    }
+}
+
+static
+NTSTATUS
+StartRedirectV6(
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    FWPM_SESSION0 Session = {0};
+    NTSTATUS Status;
+
+    if (RedirectV6Engine != NULL)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    Session.flags = FWPM_SESSION_FLAG_DYNAMIC;
+    Status = FwpmEngineOpen0(NULL, RPC_C_AUTHN_WINNT, NULL, &Session, &RedirectV6Engine);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    InterlockedExchange(&RedirectV6Count, 0);
+    Status = AddListenFilter(DeviceObject, RedirectV6Engine, &FWPM_LAYER_ALE_BIND_REDIRECT_V6,
+                             &RedirectV6CalloutId);
+    if (!NT_SUCCESS(Status))
+        StopRedirectV6();
+    return Status;
+}
+
 NTSTATUS
 TestEntry(
     IN PDRIVER_OBJECT DriverObject,
@@ -439,6 +531,7 @@ TestUnload(
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(DriverObject);
+    StopRedirectV6();
 }
 
 static
@@ -453,6 +546,15 @@ TestMessageHandler(
     UNREFERENCED_PARAMETER(Buffer);
     UNREFERENCED_PARAMETER(InLength);
     UNREFERENCED_PARAMETER(OutLength);
+
+    if (ControlCode == IOCTL_WFPLISTEN_START_REDIRECT_V6)
+        return StartRedirectV6(DeviceObject);
+    if (ControlCode == IOCTL_WFPLISTEN_STOP_REDIRECT_V6)
+    {
+        StopRedirectV6();
+        ok_eq_long(RedirectV6Count, 1L);
+        return STATUS_SUCCESS;
+    }
 
     if (ControlCode != IOCTL_WFPLISTEN_RUN && ControlCode != IOCTL_WFPLISTEN_BIND_REDIRECT)
     {

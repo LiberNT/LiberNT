@@ -264,7 +264,22 @@ FileOpenAddress(PTDI_REQUEST Request, PTA_IP_ADDRESS List, USHORT Protocol, BOOL
         return STATUS_INVALID_ADDRESS;
     DualStack = List->TAAddressCount == 2 && AddrIsUnspecified(&Local);
     EndpointId = InterlockedIncrement64(&NextWfpEndpointId);
-    if (Local.Type == IP_ADDRESS_V4 || DualStack)
+    if (Local.Type == IP_ADDRESS_V6 && !DualStack)
+    {
+        WFP_SHIM_ENDPOINT Endpoint = {0};
+
+        Endpoint.EndpointId = EndpointId;
+        Endpoint.WildcardAddress = AddrIsUnspecified(&Local);
+        Endpoint.WildcardPort = !Port;
+        Endpoint.Raw = Raw;
+        Endpoint.Protocol = (UCHAR)Protocol;
+        Endpoint.LocalPort = WN2H(Port);
+        Endpoint.ProcessId = PsGetCurrentProcessId();
+        if (!WfpShimRedirectBindV6(&Endpoint, Local.Address.IPv6Address, &Local.ScopeId))
+            return STATUS_ACCESS_DENIED;
+        Port = WH2N(Endpoint.LocalPort);
+    }
+    else if (Local.Type == IP_ADDRESS_V4 || DualStack)
     {
         WFP_SHIM_ENDPOINT Endpoint = {0};
 
