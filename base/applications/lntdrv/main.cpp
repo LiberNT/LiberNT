@@ -75,7 +75,6 @@ const PageInfo Pages[PageCount] =
     { IDD_HISTORY, IDS_HISTORY_TITLE, IDS_HISTORY_SUBTITLE },
 };
 
-const DWORD DownloadsKeptDays = 14;
 const DWORD ChildInstallWait = 15000;
 const DWORD ChildPollPeriod = 250;
 const UINT_PTR SpinnerTimer = 1;
@@ -506,6 +505,52 @@ private:
 };
 
 static const WCHAR PackageReadyName[] = L"\\ready";
+static const WCHAR PackageSourcesName[] = L"\\sources";
+
+/* Lists the shared download cache files an update was unpacked from, one path per line. */
+static void RememberSources(const std::wstring &directory, const std::vector<std::wstring> &sources)
+{
+    std::wstring text;
+    HANDLE file;
+    DWORD written;
+
+    for (const std::wstring &source : sources)
+        text += source + L"\n";
+    file = CreateFileW((directory + PackageSourcesName).c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(file, text.data(), (DWORD)(text.size() * sizeof(WCHAR)), &written, NULL);
+    CloseHandle(file);
+}
+
+/* An installed update needs its downloads no more: they leave the shared cache. */
+static void DiscardSources(const std::wstring &directory)
+{
+    HANDLE file = CreateFileW((directory + PackageSourcesName).c_str(), GENERIC_READ, FILE_SHARE_READ, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    LARGE_INTEGER size;
+    std::wstring text;
+    DWORD read = 0;
+    size_t start = 0, end;
+
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart < 64 * 1024)
+    {
+        text.resize((size_t)size.QuadPart / sizeof(WCHAR));
+        if (!ReadFile(file, &text[0], (DWORD)(text.size() * sizeof(WCHAR)), &read, NULL))
+            text.clear();
+        text.resize(read / sizeof(WCHAR));
+    }
+    CloseHandle(file);
+    while ((end = text.find(L'\n', start)) != std::wstring::npos)
+    {
+        if (end > start)
+            PkgqCacheDiscard(text.substr(start, end - start).c_str());
+        start = end + 1;
+    }
+}
 
 static bool PackageReady(const std::wstring &directory)
 {
@@ -541,19 +586,37 @@ static DWORD DownloadPackage(const CatalogUpdate &update, const Reporter &report
             error = (DWORD)created;
         DeleteTree(package);
     }
+    std::vector<std::wstring> sources;
     for (size_t i = 0; !error && i < files.size(); i++)
     {
-        std::wstring name = SafeFileName(files[i].FileName), path = directory + L"\\" + name;
+        std::wstring name = SafeFileName(files[i].FileName), path;
         DownloadProgress progress(report, FormatText(IDS_PROGRESS_DOWNLOADING, update.Title));
+        WCHAR cached[MAX_PATH];
 
         if (name.empty())
         {
             error = ERROR_INVALID_DATA;
             break;
         }
+        error = PkgqCachePath(files[i].Url.c_str(), name.c_str(), cached, ARRAYSIZE(cached));
+        if (error)
+        {
+            Trace(L"download: no cache entry for " + name + L": " + CodeText(error));
+            break;
+        }
+        path = cached;
         error = catalog.Download(files[i], path, &progress);
         if (error)
+        {
             Trace(L"download: " + name + L" failed: " + CodeText(error));
+            PkgqCacheDiscard(path.c_str());
+        }
+        else
+        {
+            if (PkgqCacheCommit(path.c_str()) != ERROR_SUCCESS)
+                Trace(L"download: " + name + L" stays out of the download cache");
+            sources.push_back(path);
+        }
         if (!error)
         {
             report(LoadText(IDS_PROGRESS_UNPACK), -1);
@@ -566,6 +629,7 @@ static DWORD DownloadPackage(const CatalogUpdate &update, const Reporter &report
         error = ERROR_CANCELLED;
     if (!error)
     {
+        RememberSources(directory, sources);
         HANDLE ready = CreateFileW((directory + PackageReadyName).c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                                    FILE_ATTRIBUTE_NORMAL, NULL);
 
@@ -731,6 +795,7 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
         {
             Trace(L"result: " + device.InstanceId + L" is no longer present after the install");
         }
+        DiscardSources(directory);
         if (!prefetched)
             DeleteTree(directory);
     }
@@ -1711,7 +1776,10 @@ private:
 
         Center();
         if (IsUserAnAdmin())
-            CleanupDownloads(DownloadsKeptDays);
+        {
+            CleanupDownloads(PKGQ_CACHE_KEEP_DAYS);
+            PkgqCacheCleanup(PKGQ_CACHE_KEEP_DAYS);
+        }
         LoadDevices();
         Show(PageDevices);
         SetFocus(GetDlgItem(m_Pages[PageDevices], IDC_DEVICES));
@@ -2590,7 +2658,10 @@ int RunCommand(int argc, LPWSTR *argv)
         return ERROR_ACCESS_DENIED;
     }
     if (install || installAll)
-        CleanupDownloads(DownloadsKeptDays);
+    {
+        CleanupDownloads(PKGQ_CACHE_KEEP_DAYS);
+        PkgqCacheCleanup(PKGQ_CACHE_KEEP_DAYS);
+    }
     error = EnumerateDevices(devices);
     if (error)
     {

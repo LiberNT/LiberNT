@@ -141,6 +141,35 @@ VOID
 PkgqDestroy(
     _In_opt_ PPKGQ_QUEUE Queue);
 
+/* The download cache the installers share: one folder per downloaded file, named after a hash of its URL,
+ * under %SystemRoot%\Temp, open to SYSTEM and administrators only. A committed file is reused by any installer
+ * that downloads the same URL; the installer still verifies it before use. */
+#define PKGQ_CACHE_FOLDER L"LiberNT Packages"
+#define PKGQ_CACHE_KEEP_DAYS 14
+
+DWORD
+PkgqCachePath(
+    _In_ PCWSTR Url,
+    _In_ PCWSTR FileName,
+    _Out_writes_(cchPath) PWSTR Path,
+    _In_ SIZE_T cchPath);
+
+BOOLEAN
+PkgqCacheReady(
+    _In_ PCWSTR Path);
+
+DWORD
+PkgqCacheCommit(
+    _In_ PCWSTR Path);
+
+VOID
+PkgqCacheDiscard(
+    _In_ PCWSTR Path);
+
+VOID
+PkgqCacheCleanup(
+    _In_ ULONG Days);
+
 /* A list of the queue's packages: a summary line with the overall progress, then one line per package
  * with its status icon, name and status and, while it works, its own progress bar. */
 #define WC_PKGQLISTW L"LiberNT.PackageList"

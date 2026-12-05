@@ -706,44 +706,49 @@ OobeResultText(
 }
 
 static BOOL
-GetAppPackagePath(
+OobeAppTrusted(
     _In_ POOBE_APP App,
-    _Out_writes_(cchFolder) PWSTR Folder,
-    _In_ SIZE_T cchFolder,
-    _Out_writes_(cchPath) PWSTR Path,
-    _In_ SIZE_T cchPath)
+    _In_ PCWSTR Path)
 {
-    return GetTempPathW((DWORD)cchFolder, Folder) &&
-           SUCCEEDED(StringCchCatW(Folder, cchFolder, L"LiberNT Components")) &&
-           SUCCEEDED(StringCchPrintfW(Path, cchPath, L"%s\\%s", Folder, App->File));
+    return App->Sha256[0] ? FileHashMatches(Path, App->Sha256) : FileSignedBy(Path, App->Signer);
 }
 
-/* Download stage: room, connection, transfer and the publisher check; the package waits for its install. */
+/* Download stage: room, connection, transfer and the publisher check; the package waits for its install.
+ * A package already in the shared download cache is used again once it passes the same check. */
 static DWORD
 DownloadOobeApp(
     _Inout_ POOBE_APP App,
     _In_ PPKGQ_QUEUE Queue,
     _In_ ULONG Index)
 {
-    WCHAR Folder[MAX_PATH];
     WCHAR Path[MAX_PATH];
     ULONGLONG FreeMb;
     HRESULT hr;
-    BOOL Trusted;
+    DWORD Error;
 
     if (GetSystemDriveSpace(NULL, &FreeMb) && App->SpaceMb > FreeMb)
     {
         DPRINT1("Component %S needs %lu MB, drive has %I64u MB free\n", App->Name, App->SpaceMb, FreeMb);
         return App->Result = ERROR_DISK_FULL;
     }
-    if (!GetAppPackagePath(App, Folder, ARRAYSIZE(Folder), Path, ARRAYSIZE(Path)))
-        return App->Result = ERROR_BUFFER_OVERFLOW;
-    CreateDirectoryW(Folder, NULL);
-    DeleteFileW(Path);
+    Error = PkgqCachePath(App->Url, App->File, Path, ARRAYSIZE(Path));
+    if (Error)
+        return App->Result = Error;
+    if (PkgqCacheReady(Path) && OobeAppTrusted(App, Path))
+    {
+        DPRINT1("Component %S is already downloaded\n", App->Name);
+        PkgqReportProgress(Queue, Index, 100);
+        return App->Result = ERROR_SUCCESS;
+    }
+    PkgqCacheDiscard(Path);
+    Error = PkgqCachePath(App->Url, App->File, Path, ARRAYSIZE(Path));
+    if (Error)
+        return App->Result = Error;
 
     if (!WaitForInternet())
     {
         DPRINT1("No Internet connection, %S is not downloaded\n", App->Name);
+        PkgqCacheDiscard(Path);
         return App->Result = ERROR_NETWORK_UNREACHABLE;
     }
 
@@ -751,35 +756,38 @@ DownloadOobeApp(
     if (FAILED(hr))
     {
         DPRINT1("Download of %S failed, hr 0x%08lx\n", App->Url, hr);
-        DeleteFileW(Path);
+        PkgqCacheDiscard(Path);
         return App->Result = (DWORD)hr;
     }
 
-    Trusted = App->Sha256[0] ? FileHashMatches(Path, App->Sha256) : FileSignedBy(Path, App->Signer);
-    if (!Trusted)
+    if (!OobeAppTrusted(App, Path))
     {
-        DeleteFileW(Path);
+        PkgqCacheDiscard(Path);
         return App->Result = (DWORD)TRUST_E_NOSIGNATURE;
     }
+    Error = PkgqCacheCommit(Path);
+    if (Error)
+        DPRINT1("Component %S stays out of the download cache: %lu\n", App->Name, Error);
     return App->Result = ERROR_SUCCESS;
 }
 
-/* Install stage: runs the downloaded package and removes it. */
+/* Install stage: runs the downloaded package; only an installed package leaves the download cache. */
 static DWORD
 InstallDownloadedOobeApp(
     _Inout_ POOBE_APP App)
 {
-    WCHAR Folder[MAX_PATH];
     WCHAR Path[MAX_PATH];
+    DWORD Error;
 
-    if (!GetAppPackagePath(App, Folder, ARRAYSIZE(Folder), Path, ARRAYSIZE(Path)))
-        return App->Result = ERROR_BUFFER_OVERFLOW;
+    Error = PkgqCachePath(App->Url, App->File, Path, ARRAYSIZE(Path));
+    if (Error)
+        return App->Result = Error;
 
     App->Result = RunPackage(App, Path);
-    DeleteFileW(Path);
 
     if (IsInstallSuccess(App->Result))
     {
+        PkgqCacheDiscard(Path);
         DPRINT1("Component %S installed\n", App->Name);
         App->Result = ERROR_SUCCESS;
     }
@@ -850,6 +858,7 @@ InstallOobeApps(
     ULONG Index, Chosen = 0;
     DWORD Error;
 
+    PkgqCacheCleanup(PKGQ_CACHE_KEEP_DAYS);
     Context.Apps = Apps;
     Context.Notify = Notify;
     Context.Map = HeapAlloc(ProcessHeap, 0, (Count ? Count : 1) * sizeof(*Context.Map));
