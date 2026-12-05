@@ -11,6 +11,7 @@
 @ cdecl ucnv_cbFromUWriteUChars(ptr ptr ptr long ptr)
 @ cdecl ucnv_cbToUWriteUChars(ptr ptr long long ptr)
 @ cdecl ucnv_close(ptr)
+@ cdecl ucnv_compareNames(str str)
 @ cdecl ucnv_countAvailable()
 @ cdecl ucnv_fromUCountPending(ptr ptr)
 @ cdecl ucnv_fromUnicode(ptr ptr ptr ptr ptr ptr long ptr)
