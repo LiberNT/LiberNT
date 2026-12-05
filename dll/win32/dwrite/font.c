@@ -2011,32 +2011,56 @@ static HRESULT WINAPI dwritefontface3_GetRecommendedRenderingMode(IDWriteFontFac
 
 static BOOL WINAPI dwritefontface3_IsCharacterLocal(IDWriteFontFace5 *iface, UINT32 ch)
 {
-    FIXME("%p, %#x: stub\n", iface, ch);
-
-    return FALSE;
+    return dwritefontface3_HasCharacter(iface, ch);
 }
 
 static BOOL WINAPI dwritefontface3_IsGlyphLocal(IDWriteFontFace5 *iface, UINT16 glyph)
 {
-    FIXME("%p, %u: stub\n", iface, glyph);
+    TRACE("%p, %u.\n", iface, glyph);
 
-    return FALSE;
+    return TRUE;
 }
 
 static HRESULT WINAPI dwritefontface3_AreCharactersLocal(IDWriteFontFace5 *iface, WCHAR const *text,
     UINT32 count, BOOL enqueue_if_not, BOOL *are_local)
 {
-    FIXME("%p, %s:%u, %d %p: stub\n", iface, debugstr_wn(text, count), count, enqueue_if_not, are_local);
+    struct dwrite_fontface *face = impl_from_IDWriteFontFace5(iface);
+    UINT32 i;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p, %u, %d, %p.\n", iface, text, count, enqueue_if_not, are_local);
+
+    if (!are_local || (!text && count))
+        return E_INVALIDARG;
+
+    for (i = 0; i < count; ++i)
+    {
+        UINT32 codepoint = text[i];
+
+        if (IS_HIGH_SURROGATE(codepoint) && i + 1 < count && IS_LOW_SURROGATE(text[i + 1]))
+        {
+            codepoint = 0x10000 + ((codepoint - 0xd800) << 10) + text[i + 1] - 0xdc00;
+            ++i;
+        }
+        if (!dwritefontface_get_glyph(face, codepoint))
+        {
+            *are_local = FALSE;
+            return S_OK;
+        }
+    }
+    *are_local = TRUE;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontface3_AreGlyphsLocal(IDWriteFontFace5 *iface, UINT16 const *glyphs,
     UINT32 count, BOOL enqueue_if_not, BOOL *are_local)
 {
-    FIXME("%p, %p, %u, %d, %p: stub\n", iface, glyphs, count, enqueue_if_not, are_local);
+    TRACE("%p, %p, %u, %d, %p.\n", iface, glyphs, count, enqueue_if_not, are_local);
 
-    return E_NOTIMPL;
+    if (!are_local || (!glyphs && count))
+        return E_INVALIDARG;
+
+    *are_local = TRUE;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *iface, UINT16 glyph,
