@@ -7860,6 +7860,48 @@ static HRESULT WINAPI dwritefontset_GetFontFaceReference(IDWriteFontSet3 *iface,
     if (index >= set->count)
         return E_INVALIDARG;
 
+#ifdef __REACTOS__
+    {
+        /* A face of a font without variations reports the four standard axes from its properties */
+        static const float width_percent[] = { 100.0f, 50.0f, 62.5f, 75.0f, 87.5f, 100.0f, 112.5f, 125.0f, 150.0f, 200.0f };
+        struct dwrite_fontset_entry *entry = set->entries[index];
+        DWRITE_FONT_AXIS_VALUE axis_values[4];
+        IDWriteFontFace5 *fontface5;
+        IDWriteFontFace *fontface;
+        DWRITE_FONT_STRETCH stretch;
+        HRESULT hr;
+
+        if (SUCCEEDED(IDWriteFactory7_CreateFontFace(set->factory, entry->face_type, 1, &entry->file,
+                entry->face_index, entry->simulations, &fontface)))
+        {
+            hr = IDWriteFontFace_QueryInterface(fontface, &IID_IDWriteFontFace5, (void **)&fontface5);
+            IDWriteFontFace_Release(fontface);
+            if (SUCCEEDED(hr))
+            {
+                /* TODO: faces of variable fonts report their own axes */
+                if (!IDWriteFontFace5_HasVariations(fontface5))
+                {
+                    stretch = IDWriteFontFace5_GetStretch(fontface5);
+                    axis_values[0].axisTag = DWRITE_FONT_AXIS_TAG_WEIGHT;
+                    axis_values[0].value = (float)IDWriteFontFace5_GetWeight(fontface5);
+                    axis_values[1].axisTag = DWRITE_FONT_AXIS_TAG_WIDTH;
+                    axis_values[1].value = width_percent[stretch < ARRAY_SIZE(width_percent) ? stretch : 0];
+                    axis_values[2].axisTag = DWRITE_FONT_AXIS_TAG_ITALIC;
+                    axis_values[2].value = IDWriteFontFace5_GetStyle(fontface5) == DWRITE_FONT_STYLE_ITALIC ? 1.0f : 0.0f;
+                    /* TODO: the slant of an oblique face */
+                    axis_values[3].axisTag = DWRITE_FONT_AXIS_TAG_SLANT;
+                    axis_values[3].value = 0.0f;
+                    IDWriteFontFace5_Release(fontface5);
+                    return IDWriteFactory7_CreateFontFaceReference(set->factory, entry->file, entry->face_index,
+                            entry->simulations, axis_values, ARRAY_SIZE(axis_values),
+                            (IDWriteFontFaceReference1 **)reference);
+                }
+                IDWriteFontFace5_Release(fontface5);
+            }
+        }
+    }
+#endif
+
     return IDWriteFactory7_CreateFontFaceReference_(set->factory, set->entries[index]->file,
             set->entries[index]->face_index, set->entries[index]->simulations, reference);
 }
