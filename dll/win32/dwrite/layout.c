@@ -4527,7 +4527,12 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         metrics->textPosition = run->start_position;
         metrics->length = run->length;
         metrics->left = run->origin.x + run->align_dx;
+#ifdef __REACTOS__
+        /* An inline object run's origin is already the top of the object; a trimming sign sits on the line */
+        metrics->top = run->trimming ? run->origin.y - run->line->baseline : run->origin.y;
+#else
         metrics->top = run->origin.y - run->line->baseline;
+#endif
         metrics->height = 0.0f;
         metrics->width = run->width;
         metrics->bidiLevel = run->bidi_level;
@@ -4682,7 +4687,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
             range.textPosition = first;
             range.length = last - first;
             range.left = originX + left;
-            range.top = originY + run->origin.y - line->baseline;
+            range.top = originY + (run->object && !run->trimming ? run->origin.y : run->origin.y - line->baseline);
             range.width = width;
             range.height = line->metrics.height;
             range.bidiLevel = run->bidi_level;
