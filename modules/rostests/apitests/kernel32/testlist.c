@@ -92,6 +92,7 @@ extern void func_FindFileNames(void);
 extern void func_FileInfoByHandleEx(void);
 extern void func_FileObjectId(void);
 extern void func_FindFiles(void);
+extern void func_FindFirstFileExFlags(void);
 extern void func_FindPackagesByPackageFamily(void);
 extern void func_FLS(void);
 extern void func_FlushProcessWriteBuffers(void);
@@ -373,6 +374,7 @@ const struct test winetest_testlist[] =
     { "FileInfoByHandleEx",          func_FileInfoByHandleEx },
     { "FileObjectId",                func_FileObjectId },
     { "FindFiles",                   func_FindFiles },
+    { "FindFirstFileExFlags",        func_FindFirstFileExFlags },
     { "FindPackagesByPackageFamily", func_FindPackagesByPackageFamily },
     { "FLS",                         func_FLS },
     { "FlushProcessWriteBuffers",    func_FlushProcessWriteBuffers },
