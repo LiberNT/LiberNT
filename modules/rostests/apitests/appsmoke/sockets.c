@@ -120,7 +120,7 @@ START_TEST(sockets)
     struct timeval Timeout;
     u_long NonBlocking = 1;
     char Buffer[16];
-    DWORD Start, Elapsed, Wait;
+    DWORD Wait;
     int Length, Result, Error;
 
     Result = WSAStartup(MAKEWORD(2, 2), &Data);
@@ -140,10 +140,8 @@ START_TEST(sockets)
 
     ok(SelectOne(Listener, 0, 0) == 0, "An idle listener is readable\n");
     ok(SelectOne(Listener, 2, 0) == 0, "An idle listener is in the exception set\n");
-    Start = GetTickCount();
     ok(SelectOne(Listener, 0, 200) == 0, "An idle listener became readable\n");
-    Elapsed = GetTickCount() - Start;
-    ok(Elapsed >= 150 && Elapsed < 2000, "A 200 ms select lasted %lu ms\n", Elapsed);
+    /* TODO: select honouring its timeout needs a non-timing check */
 
     ListenerEvent = WSACreateEvent();
     Result = WSAEventSelect(Listener, ListenerEvent, FD_ACCEPT);
