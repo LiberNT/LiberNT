@@ -1859,6 +1859,35 @@ HRESULT compute_glyph_origins(DWRITE_GLYPH_RUN const *run, DWRITE_MEASURING_MODE
     {
         origins[i] = baseline_origin;
 
+#ifdef __REACTOS__
+        /* A sideways glyph hangs from its vertical origin and advances by its vertical advance */
+        if (run->isSideways)
+        {
+            DWRITE_GLYPH_METRICS glyph_metrics;
+            DWRITE_FONT_METRICS font_metrics;
+
+            IDWriteFontFace_GetMetrics(run->fontFace, &font_metrics);
+            if (SUCCEEDED(IDWriteFontFace_GetDesignGlyphMetrics(run->fontFace, run->glyphIndices + i, 1,
+                    &glyph_metrics, TRUE)) && font_metrics.designUnitsPerEm)
+            {
+                origins[i].x += glyph_metrics.verticalOriginY * run->fontEmSize / font_metrics.designUnitsPerEm;
+                origins[i].y += font_metrics.designUnitsPerEm / (4.0f * run->fontEmSize);
+                if (run->bidiLevel & 1)
+                {
+                    advance = glyph_metrics.advanceHeight * run->fontEmSize / font_metrics.designUnitsPerEm;
+                    origins[i].x -= advance;
+                    if (run->glyphOffsets)
+                    {
+                        origins[i].x -= run->glyphOffsets[i].advanceOffset;
+                        origins[i].y -= run->glyphOffsets[i].ascenderOffset;
+                    }
+                    baseline_origin.x -= run->glyphAdvances ? run->glyphAdvances[i] : advance;
+                    continue;
+                }
+            }
+        }
+#endif
+
         if (run->bidiLevel & 1)
         {
             advance = fontface_get_scaled_design_advance(font_obj, measuring_mode, run->fontEmSize,
