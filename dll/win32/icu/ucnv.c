@@ -117,6 +117,7 @@ struct UConverter
 
 static const ICU_CODEPAGE *IcuAvailable[sizeof(IcuCodePages) / sizeof(IcuCodePages[0])];
 static int32_t IcuAvailableCount;
+static PVOID volatile IcuDefaultConverter;
 
 void U_EXPORT2 UCNV_TO_U_CALLBACK_SUBSTITUTE(const void *Context, UConverterToUnicodeArgs *Args,
                                             const char *CodeUnits, int32_t Length,
@@ -734,11 +735,33 @@ static BOOL IcuStopsOnReason(const void *Context, UConverterCallbackReason Reaso
     return Context && !(*(const char *)Context == UCNV_SUB_STOP_ON_ILLEGAL[0] && Reason == UCNV_UNASSIGNED);
 }
 
+static const ICU_CODEPAGE *IcuGetDefaultCodePage(void)
+{
+    const ICU_CODEPAGE *Info = InterlockedCompareExchangePointer(&IcuDefaultConverter, NULL, NULL);
+
+    return Info ? Info : IcuFindByNumber(GetACP());
+}
+
 const char * U_EXPORT2 ucnv_getDefaultName(void)
 {
-    const ICU_CODEPAGE *Info = IcuFindByNumber(GetACP());
+    const ICU_CODEPAGE *Info = IcuGetDefaultCodePage();
 
     return Info ? Info->Name : NULL;
+}
+
+void U_EXPORT2 ucnv_setDefaultName(const char *Name)
+{
+    const ICU_CODEPAGE *Info = NULL;
+    UErrorCode Error = U_ZERO_ERROR;
+
+    if (Name)
+    {
+        Info = IcuFindCodePage(Name, 0, &Error);
+        if (!Info)
+            return;
+    }
+
+    InterlockedExchangePointer(&IcuDefaultConverter, (PVOID)Info);
 }
 
 UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
@@ -755,7 +778,7 @@ UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
         return NULL;
     }
 
-    Info = Name ? IcuFindCodePage(Name, ',', Err) : IcuFindByNumber(GetACP());
+    Info = Name ? IcuFindCodePage(Name, ',', Err) : IcuGetDefaultCodePage();
     if (!Info)
     {
         *Err = U_FILE_ACCESS_ERROR;

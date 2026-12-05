@@ -732,6 +732,49 @@ static void TestAnsiMimeLabels(HMODULE Icu)
     }
 }
 
+typedef void (__cdecl *PFN_UCNV_SET_DEFAULT_NAME)(const char *);
+
+static void TestDefaultConverterSetting(HMODULE Icu, HMODULE Forward)
+{
+    static const struct
+    {
+        const char *Input, *Name;
+    } Cases[] =
+    {
+        {"UTF8", "UTF-8"}, {"latin1", "ISO-8859-1"},
+        {"unknown-encoding", "ISO-8859-1"}, {"", "ISO-8859-1"},
+    };
+    PFN_UCNV_SET_DEFAULT_NAME Set = Icu ? (PFN_UCNV_SET_DEFAULT_NAME)GetProcAddress(Icu, "ucnv_setDefaultName") : NULL;
+    FARPROC ForwardSet = Forward ? GetProcAddress(Forward, "ucnv_setDefaultName") : NULL;
+    PFN_UCNV_DEFAULT_NAME Get = Icu ? (PFN_UCNV_DEFAULT_NAME)GetProcAddress(Icu, "ucnv_getDefaultName") : NULL;
+    const char *Current = Get ? Get() : NULL;
+    char Initial[64] = {0};
+    BOOL Saved = Current && *Current && strlen(Current) < sizeof(Initial);
+
+    ok(Set && (FARPROC)Set == ForwardSet, "Expected the ucnv_setDefaultName forwarder\n");
+    ok(Saved, "Expected the initial default converter name\n");
+    if (Saved) strcpy(Initial, Current);
+    for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        int32_t Status = 0, NameStatus = 0;
+
+        if (Set) Set(Cases[Index].Input);
+        Current = Get ? Get() : NULL;
+        ok(Set && Current && !strcmp(Current, Cases[Index].Name),
+           "Setting %s produced default %s\n", Cases[Index].Input, Current ? Current : "(null)");
+        UConverter *Converter = pucnv_open ? pucnv_open(NULL, &Status) : NULL;
+        const char *Name = Converter && pucnv_getName ? pucnv_getName(Converter, &NameStatus) : NULL;
+        ok(Set && Converter && Name && !strcmp(Name, Cases[Index].Name) && Status == 0 && NameStatus == 0,
+           "Opening after setting %s returned %s, status %d\n", Cases[Index].Input, Name ? Name : "(null)", Status);
+        if (Converter && pucnv_close) pucnv_close(Converter);
+    }
+
+    if (Set) Set(NULL);
+    Current = Get ? Get() : NULL;
+    ok(Set && Saved && Current && !strcmp(Current, Initial),
+       "Resetting default returned %s, expected %s\n", Current ? Current : "(null)", Initial);
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -761,6 +804,7 @@ START_TEST(converter_metadata)
     TestSubstitutionState(Icu);
     TestAliasWarnings(Icu);
     TestAnsiMimeLabels(Icu);
+    TestDefaultConverterSetting(Icu, Forward);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }

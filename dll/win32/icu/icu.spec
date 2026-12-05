@@ -30,6 +30,7 @@
 @ cdecl ucnv_isFixedWidth(ptr ptr)
 @ cdecl ucnv_open(str ptr)
 @ cdecl ucnv_reset(ptr)
+@ cdecl ucnv_setDefaultName(str)
 @ cdecl ucnv_setFromUCallBack(ptr ptr ptr ptr ptr ptr)
 @ cdecl ucnv_setSubstChars(ptr ptr long ptr)
 @ cdecl ucnv_setToUCallBack(ptr ptr ptr ptr ptr ptr)
