@@ -166,6 +166,8 @@ struct glyphrunanalysis_desc
     D2D_POINT_2F origin;
 };
 
+struct dwrite_fontset_entry;
+
 struct fontface_desc
 {
     IDWriteFactory7 *factory;
@@ -175,6 +177,7 @@ struct fontface_desc
     UINT32 index;
     DWRITE_FONT_SIMULATIONS simulations;
     struct dwrite_font_data *font_data; /* could be NULL when face is created directly with IDWriteFactory::CreateFontFace() */
+    struct dwrite_fontset_entry *fontset_entry;
 };
 
 struct dwrite_fonttable
@@ -268,6 +271,7 @@ struct dwrite_fontface
 
     IDWriteFactory7 *factory;
     struct fontfacecached *cached;
+    struct dwrite_fontset_entry *fontset_entry;
     UINT64 font_object;
     void *data_context;
     p_dwrite_fontface_get_font_object get_font_object;
@@ -360,8 +364,10 @@ extern HRESULT create_matching_font(IDWriteFontCollection *collection, const WCH
 extern HRESULT create_fontfacereference(IDWriteFactory7 *factory, IDWriteFontFile *file, UINT32 face_index,
         DWRITE_FONT_SIMULATIONS simulations, DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 axis_values_count,
         IDWriteFontFaceReference1 **reference);
-extern HRESULT factory_get_cached_fontface(IDWriteFactory7 *factory, IDWriteFontFile * const *files, UINT32 num_files,
-        DWRITE_FONT_SIMULATIONS simulations, struct list **cache, REFIID riid, void **obj);
+extern HRESULT factory_create_fontface(struct fontface_desc *desc, IDWriteFontFace5 **fontface);
+extern HRESULT factory_get_cached_fontface(IDWriteFactory7 *factory, IDWriteFontFile *file, UINT32 index,
+        DWRITE_FONT_SIMULATIONS simulations, struct dwrite_fontset_entry *fontset_entry,
+        struct list **cache, REFIID riid, void **obj);
 extern void factory_detach_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 *collection);
 extern void factory_detach_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 *interop);
 extern struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *factory, struct list *fontfaces,
@@ -392,7 +398,6 @@ extern void fontset_mark_cached(IDWriteFontSet *fontset);
 extern void fontset_undo_revival(IDWriteFontSet *fontset);
 #endif
 
-struct dwrite_fontset_entry;
 extern void release_fontset_entry(struct dwrite_fontset_entry *);
 extern HRESULT fontset_builder_get_entries(IDWriteFontSetBuilder2 *iface, struct dwrite_fontset_entry ***ret,
         unsigned int *count);
