@@ -111,6 +111,7 @@ extern void func_CalendarEnumerationArguments(void);
 extern void func_DateMonthDayEnumeration(void);
 extern void func_DefaultLocaleNameBuffers(void);
 extern void func_SystemLocaleEnumerationFlags(void);
+extern void func_SystemLocaleInvariantEnumeration(void);
 extern void func_NamedFormatFallback(void);
 extern void func_TimeEnumerationInvalidFlags(void);
 extern void func_EnumDateTimeFormats(void);
@@ -439,6 +440,7 @@ const struct test winetest_testlist[] =
     { "CalendarEnumerationArguments", func_CalendarEnumerationArguments },
     { "DefaultLocaleNameBuffers",   func_DefaultLocaleNameBuffers },
     { "SystemLocaleEnumerationFlags", func_SystemLocaleEnumerationFlags },
+    { "SystemLocaleInvariantEnumeration", func_SystemLocaleInvariantEnumeration },
     { "DateMonthDayEnumeration",  func_DateMonthDayEnumeration },
     { "NamedFormatFallback",       func_NamedFormatFallback },
     { "TimeEnumerationInvalidFlags", func_TimeEnumerationInvalidFlags },
