@@ -6802,12 +6802,10 @@ static BOOL WINAPI fontfacereference_Equals(IDWriteFontFaceReference1 *iface, ID
     TRACE("%p, %p.\n", iface, ref);
 
     ret = is_same_fontfile(reference->file, other->file) && reference->index == other->index &&
-            reference->simulations == other->simulations;
-    if (reference->axis_values_count)
-    {
-        ret &= reference->axis_values_count == other->axis_values_count &&
-                !memcmp(reference->axis_values, other->axis_values, reference->axis_values_count * sizeof(*reference->axis_values));
-    }
+            reference->simulations == other->simulations && reference->axis_values_count == other->axis_values_count;
+    if (ret && reference->axis_values_count)
+        ret = !memcmp(reference->axis_values, other->axis_values,
+                reference->axis_values_count * sizeof(*reference->axis_values));
 
     return ret;
 }
