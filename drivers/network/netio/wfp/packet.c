@@ -25,6 +25,14 @@ typedef struct _WFP_IPV4_HEADER
 
 #define WFP_DEFAULT_TTL 128
 
+typedef struct _WFP_STREAM_CLONE
+{
+    LIST_ENTRY Link;
+    PNET_BUFFER_LIST NetBufferList;
+    PWFP_PACKET Source;
+} WFP_STREAM_CLONE, *PWFP_STREAM_CLONE;
+
+static LIST_ENTRY WfpStreamClones = { &WfpStreamClones, &WfpStreamClones };
 static LIST_ENTRY WfpPackets = { &WfpPackets, &WfpPackets };
 static LIST_ENTRY WfpInjections = { &WfpInjections, &WfpInjections };
 static WFP_SHIM_DISPATCH WfpShim;
@@ -223,7 +231,28 @@ FwpsFreeCloneNetBufferList0(
     _In_ NET_BUFFER_LIST *netBufferList,
     _In_ ULONG freeCloneFlags)
 {
+    PLIST_ENTRY Entry;
+    PWFP_STREAM_CLONE Clone = NULL;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    for (Entry = WfpStreamClones.Flink; Entry != &WfpStreamClones; Entry = Entry->Flink)
+    {
+        PWFP_STREAM_CLONE Current = CONTAINING_RECORD(Entry, WFP_STREAM_CLONE, Link);
+        if (Current->NetBufferList == netBufferList)
+        {
+            Clone = Current;
+            RemoveEntryList(Entry);
+            break;
+        }
+    }
+    KeReleaseSpinLock(&WfpLock, OldIrql);
     NdisFreeCloneNetBufferList(netBufferList, freeCloneFlags);
+    if (Clone != NULL)
+    {
+        WfpDereferencePacket(Clone->Source);
+        ExFreePoolWithTag(Clone, WFP_TAG);
+    }
 }
 
 NTSTATUS
@@ -916,6 +945,153 @@ FwpsConstructIpHeaderForTransportPacket0(
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+WfpCloneStreamList(PNET_BUFFER_LIST Source, NDIS_HANDLE ListPool, NDIS_HANDLE BufferPool,
+                   PNET_BUFFER_LIST *Result)
+{
+    PWFP_STREAM_CLONE Clone;
+    PWFP_PACKET Packet;
+    KIRQL OldIrql;
+
+    Clone = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Clone), WFP_TAG);
+    if (Clone == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Packet = WfpFindPacketLocked(Source);
+    if (Packet != NULL && Packet->Owned)
+        ++Packet->References;
+    else
+        Packet = NULL;
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (Packet == NULL)
+    {
+        ExFreePoolWithTag(Clone, WFP_TAG);
+        return STATUS_FWP_INVALID_PARAMETER;
+    }
+    Clone->NetBufferList = NdisAllocateCloneNetBufferList(Source, ListPool, BufferPool, 0);
+    if (Clone->NetBufferList == NULL)
+    {
+        WfpDereferencePacket(Packet);
+        ExFreePoolWithTag(Clone, WFP_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Clone->Source = Packet;
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    InsertTailList(&WfpStreamClones, &Clone->Link);
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    *Result = Clone->NetBufferList;
+    return STATUS_SUCCESS;
+}
+
+static
+BOOLEAN
+WfpStreamStartOffset(PNET_BUFFER Buffer, const FWPS_STREAM_DATA_OFFSET0 *Start, PULONG Offset)
+{
+    PMDL Mdl;
+    ULONG MdlOffset = NET_BUFFER_CURRENT_MDL_OFFSET(Buffer);
+    ULONG Length = NET_BUFFER_DATA_LENGTH(Buffer);
+    ULONG Skipped = 0;
+
+    for (Mdl = NET_BUFFER_CURRENT_MDL(Buffer); Mdl != NULL; Mdl = Mdl->Next)
+    {
+        ULONG Count = MmGetMdlByteCount(Mdl);
+        if (MdlOffset > Count)
+            return FALSE;
+        if (Mdl == Start->mdl)
+        {
+            if (Start->mdlOffset < MdlOffset || Start->mdlOffset > Count ||
+                Start->mdlOffset - MdlOffset > Length - Skipped)
+                return FALSE;
+            *Offset = Skipped + (Start->mdlOffset - MdlOffset);
+            return TRUE;
+        }
+        if (Count - MdlOffset > Length - Skipped)
+            return FALSE;
+        Skipped += Count - MdlOffset;
+        MdlOffset = 0;
+    }
+    return FALSE;
+}
+
+VOID
+NTAPI
+FwpsDiscardClonedStreamData0(NET_BUFFER_LIST *Chain, UINT32 Flags, BOOLEAN DispatchLevel)
+{
+    PNET_BUFFER_LIST Next;
+
+    UNREFERENCED_PARAMETER(DispatchLevel);
+    while (Chain != NULL)
+    {
+        Next = NET_BUFFER_LIST_NEXT_NBL(Chain);
+        NET_BUFFER_LIST_NEXT_NBL(Chain) = NULL;
+        FwpsFreeCloneNetBufferList0(Chain, Flags);
+        Chain = Next;
+    }
+}
+
+NTSTATUS
+NTAPI
+FwpsCloneStreamData0(FWPS_STREAM_DATA0 *Data, NDIS_HANDLE ListPool, NDIS_HANDLE BufferPool,
+                     ULONG Flags, NET_BUFFER_LIST **Result)
+{
+    PNET_BUFFER_LIST List, Head = NULL, *Tail = &Head;
+    BOOLEAN Started = FALSE;
+    NTSTATUS Status;
+    SIZE_T Remaining;
+
+    if (Result == NULL)
+        return STATUS_FWP_NULL_POINTER;
+    *Result = NULL;
+    if (Data == NULL || Data->netBufferListChain == NULL || Data->dataOffset.netBufferList == NULL ||
+        Data->dataOffset.netBuffer == NULL || Data->dataOffset.mdl == NULL)
+        return STATUS_FWP_NULL_POINTER;
+    if (Flags != 0)
+        return STATUS_FWP_INVALID_PARAMETER;
+    Remaining = Data->dataLength;
+    for (List = Data->netBufferListChain; List != NULL; List = NET_BUFFER_LIST_NEXT_NBL(List))
+    {
+        PNET_BUFFER Original, Buffer;
+        PNET_BUFFER_LIST Clone;
+
+        Status = WfpCloneStreamList(List, ListPool, BufferPool, &Clone);
+        if (!NT_SUCCESS(Status))
+            goto failure;
+        *Tail = Clone;
+        Tail = &NET_BUFFER_LIST_NEXT_NBL(Clone);
+        *Tail = NULL;
+        Buffer = NET_BUFFER_LIST_FIRST_NB(Clone);
+        for (Original = NET_BUFFER_LIST_FIRST_NB(List); Original != NULL; Original = NET_BUFFER_NEXT_NB(Original))
+        {
+            ULONG Length;
+
+            if (Buffer == NULL)
+                goto invalid;
+            if (!Started && List == Data->dataOffset.netBufferList && Original == Data->dataOffset.netBuffer)
+            {
+                ULONG Offset;
+                if (!WfpStreamStartOffset(Original, &Data->dataOffset, &Offset))
+                    goto invalid;
+                NdisAdvanceNetBufferDataStart(Buffer, Offset, FALSE, NULL);
+                Started = TRUE;
+            }
+            Length = Started ? (ULONG)min(Remaining, NET_BUFFER_DATA_LENGTH(Buffer)) : 0;
+            NET_BUFFER_DATA_LENGTH(Buffer) = Length;
+            Remaining -= Length;
+            Buffer = NET_BUFFER_NEXT_NB(Buffer);
+        }
+    }
+    if (!Started || Remaining != 0)
+        goto invalid;
+    *Result = Head;
+    return STATUS_SUCCESS;
+invalid:
+    Status = STATUS_FWP_INVALID_PARAMETER;
+failure:
+    FwpsDiscardClonedStreamData0(Head, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+    return Status;
+}
+
 VOID
 NTAPI
 FwpsCopyStreamDataToBuffer0(
@@ -928,48 +1104,61 @@ FwpsCopyStreamDataToBuffer0(
     PNET_BUFFER NetBuffer;
     SIZE_T Copied = 0, Chunk, Left;
     ULONG MdlOffset, Available;
-    BOOLEAN First;
+    BOOLEAN Started = calloutStreamData->dataOffset.netBufferList == NULL;
     PUCHAR Source;
     PMDL Mdl;
 
     Left = min(bytesToCopy, calloutStreamData->dataLength);
-    First = calloutStreamData->dataOffset.netBufferList != NULL;
-    for (NetBufferList = First ? calloutStreamData->dataOffset.netBufferList : calloutStreamData->netBufferListChain;
+    for (NetBufferList = calloutStreamData->netBufferListChain;
          NetBufferList != NULL && Left != 0;
          NetBufferList = NET_BUFFER_LIST_NEXT_NBL(NetBufferList))
     {
-        for (NetBuffer = First ? calloutStreamData->dataOffset.netBuffer : NET_BUFFER_LIST_FIRST_NB(NetBufferList);
+        for (NetBuffer = NET_BUFFER_LIST_FIRST_NB(NetBufferList);
              NetBuffer != NULL && Left != 0;
              NetBuffer = NET_BUFFER_NEXT_NB(NetBuffer))
         {
             Available = NET_BUFFER_DATA_LENGTH(NetBuffer);
             Mdl = NET_BUFFER_CURRENT_MDL(NetBuffer);
             MdlOffset = NET_BUFFER_CURRENT_MDL_OFFSET(NetBuffer);
-            if (First)
+            if (!Started)
             {
-                Available -= min(Available, calloutStreamData->dataOffset.netBufferOffset);
+                ULONG Offset;
+
+                if (NetBufferList != calloutStreamData->dataOffset.netBufferList ||
+                    NetBuffer != calloutStreamData->dataOffset.netBuffer)
+                    continue;
+                if (!WfpStreamStartOffset(NetBuffer, &calloutStreamData->dataOffset, &Offset))
+                    goto done;
+                Available -= Offset;
                 Mdl = calloutStreamData->dataOffset.mdl;
                 MdlOffset = calloutStreamData->dataOffset.mdlOffset;
-                First = FALSE;
+                Started = TRUE;
             }
             while (Mdl != NULL && Available != 0 && Left != 0)
             {
-                Chunk = min(MmGetMdlByteCount(Mdl) - MdlOffset, Available);
+                ULONG Length = MmGetMdlByteCount(Mdl);
+
+                if (MdlOffset > Length)
+                    goto done;
+                Chunk = min(Length - MdlOffset, Available);
                 Chunk = min(Chunk, Left);
-                Source = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority);
-                if (Source == NULL)
+                if (Chunk != 0)
                 {
-                    *bytesCopied = Copied;
-                    return;
+                    Source = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority);
+                    if (Source == NULL)
+                        goto done;
+                    RtlCopyMemory((PUCHAR)buffer + Copied, Source + MdlOffset, Chunk);
+                    Copied += Chunk;
+                    Left -= Chunk;
+                    Available -= (ULONG)Chunk;
                 }
-                RtlCopyMemory((PUCHAR)buffer + Copied, Source + MdlOffset, Chunk);
-                Copied += Chunk;
-                Left -= Chunk;
-                Available -= (ULONG)Chunk;
                 MdlOffset = 0;
                 Mdl = Mdl->Next;
             }
+            if (Available != 0 && Left != 0)
+                goto done;
         }
     }
+done:
     *bytesCopied = Copied;
 }
