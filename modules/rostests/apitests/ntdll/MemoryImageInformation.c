@@ -56,6 +56,8 @@ CheckImageEx(
     ok(Image.ImagePartialMap == 0, "%s: partial map\n", What);
     ok(Image.ImageNotExecutable == NotExecutable, "%s: not executable %lu, expected %lu\n", What,
        (ULONG)Image.ImageNotExecutable, NotExecutable);
+    if (NotExecutable)
+        ok_eq_uint(Image.ImageSigningLevel, SE_SIGNING_LEVEL_UNCHECKED);
 }
 
 static
@@ -137,6 +139,29 @@ TestImageView(
 
 static
 void
+CheckCatalogImage(VOID)
+{
+    HMODULE Module = LoadLibraryExW(L"version.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    MEMORY_IMAGE_INFORMATION Image;
+    SIZE_T Returned;
+    NTSTATUS Status;
+
+    ok(Module != NULL, "Could not load version.dll: %lu\n", GetLastError());
+    if (Module == NULL)
+        return;
+
+    Status = QueryImage(Module, &Image, sizeof(Image), &Returned);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok_eq_uint(Image.ImageSigningLevel, SE_SIGNING_LEVEL_WINDOWS);
+        ok_eq_uint(Image.ImageNotExecutable, 0);
+    }
+    FreeLibrary(Module);
+}
+
+static
+void
 CheckNotImage(
     _In_ PVOID Address,
     _In_ PCSTR What)
@@ -169,6 +194,7 @@ START_TEST(MemoryImageInformation)
     CheckImage(Ntdll, Ntdll, "ntdll");
     CheckImage((PUCHAR)Ntdll + 0x1234, Ntdll, "inside ntdll");
     CheckImage(Exe, Exe, "exe");
+    CheckCatalogImage();
 
     Status = QueryImage(Ntdll, &Image, 0, &Returned);
     ok(Status == STATUS_INFO_LENGTH_MISMATCH && Returned == 0xdead, "length 0: status 0x%lx returned %Iu\n", Status, (size_t)Returned);
