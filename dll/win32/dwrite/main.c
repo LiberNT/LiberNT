@@ -30,6 +30,7 @@
 #include "winbase.h"
 #include "winuser.h"
 #include "winreg.h"
+#include "winternl.h"
 
 #include "initguid.h"
 
@@ -800,6 +801,12 @@ enum system_fontset_kind
     SYSTEM_FONTSET_COUNT,
 };
 
+struct system_fonts_timestamp
+{
+    FILETIME machine;
+    FILETIME user;
+};
+
 struct dwritefactory
 {
     IDWriteFactory7 IDWriteFactory7_iface;
@@ -815,7 +822,7 @@ struct dwritefactory
     IDWriteGdiInterop1 *gdiinterop;
     IDWriteFontFallback1 *fallback;
 
-    FILETIME system_set_timestamp;
+    struct system_fonts_timestamp system_set_timestamp;
     IDWriteFontSet4 *system_sets[SYSTEM_FONTSET_COUNT];
 
     IDWriteFontFileLoader *localfontfileloader;
@@ -1837,17 +1844,17 @@ static HRESULT WINAPI dwritefactory3_CreateFontFaceReference(IDWriteFactory7 *if
     return hr;
 }
 
-static HKEY open_fonts_key(void)
+static HKEY open_fonts_key(HKEY root)
 {
     HKEY hkey = NULL;
 
-    RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
+    RegOpenKeyExW(root, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
             0, GENERIC_READ | KEY_QUERY_VALUE, &hkey);
 
     return hkey;
 }
 
-static HRESULT create_system_path_list(WCHAR ***ret, unsigned int *ret_count)
+static HRESULT create_system_path_list(HKEY root, WCHAR ***ret, unsigned int *ret_count)
 {
     unsigned int index = 0, value_size, max_name_count;
     WCHAR **paths = NULL, *name, *value = NULL;
@@ -1856,7 +1863,7 @@ static HRESULT create_system_path_list(WCHAR ***ret, unsigned int *ret_count)
     HKEY hkey;
     LONG r;
 
-    if (!(hkey = open_fonts_key()))
+    if (!(hkey = open_fonts_key(root)))
         return E_UNEXPECTED;
 
     value_size = MAX_PATH * sizeof(*value);
@@ -1903,9 +1910,19 @@ static HRESULT create_system_path_list(WCHAR ***ret, unsigned int *ret_count)
         value[data_size / sizeof(*value)] = 0;
         if (type == REG_SZ && *name != '@')
         {
+            if (root == HKEY_CURRENT_USER)
+            {
+                DOS_PATHNAME_TYPE path_type = RtlDetermineDosPathNameType_U(value);
+
+                if (path_type != ABSOLUTE_DRIVE_PATH)
+                {
+                    index++;
+                    continue;
+                }
+            }
             if (dwrite_array_reserve((void **)&paths, &capacity, count + 1, sizeof(*paths)))
             {
-                if (!wcschr(value, '\\'))
+                if (root == HKEY_LOCAL_MACHINE && !wcschr(value, '\\'))
                 {
                     WCHAR *ptrW;
 
@@ -1940,13 +1957,13 @@ static HRESULT create_system_path_list(WCHAR ***ret, unsigned int *ret_count)
     return S_OK;
 }
 
-static void get_system_fonts_mtime(FILETIME *mtime)
+static void get_system_fonts_mtime(HKEY root, FILETIME *mtime)
 {
     HKEY hkey;
 
     memset(mtime, 0, sizeof(*mtime));
 
-    if ((hkey = open_fonts_key()))
+    if ((hkey = open_fonts_key(root)))
     {
         RegQueryInfoKeyW(hkey, NULL, NULL, NULL, NULL, NULL, NULL,
                 NULL, NULL, NULL, NULL, mtime);
@@ -1960,17 +1977,15 @@ static int __cdecl create_system_fontset_compare(const void *left, const void *r
     return wcsicmp(_l, _r);
 };
 
-static HRESULT factory_create_system_fontset(struct dwritefactory *factory, const FILETIME *timestamp)
+static void fontset_add_registered_fonts(IDWriteFontSetBuilder2 *builder, HKEY root, DWRITE_FONT_SOURCE_TYPE source_type)
 {
-    IDWriteFontSetBuilder2 *builder;
     unsigned int i, j, count;
-    IDWriteFontSet4 *fontset;
     WCHAR **paths;
     HRESULT hr;
 
-    if (FAILED(hr = create_fontset_builder(&factory->IDWriteFactory7_iface, TRUE, &builder))) return hr;
-
-    if (SUCCEEDED(hr = create_system_path_list(&paths, &count)))
+    if (FAILED(create_system_path_list(root, &paths, &count)))
+        return;
+    if (count)
     {
         /* Sort, skip duplicates. */
 
@@ -1980,16 +1995,27 @@ static HRESULT factory_create_system_fontset(struct dwritefactory *factory, cons
         {
             if (i != j && !wcsicmp(paths[i], paths[j])) continue;
 
-            if (FAILED(hr = IDWriteFontSetBuilder2_AddFontFile(builder, paths[i])) && hr != DWRITE_E_FILEFORMAT)
+            if (FAILED(hr = fontset_builder_add_font_file(builder, paths[i], source_type)) && hr != DWRITE_E_FILEFORMAT)
                 WARN("Failed to add font file, hr %#lx, path %s.\n", hr, debugstr_w(paths[i]));
 
             j = i;
         }
-
-        for (i = 0; i < count; ++i)
-            free(paths[i]);
-        free(paths);
     }
+    for (i = 0; i < count; ++i)
+        free(paths[i]);
+    free(paths);
+}
+
+static HRESULT factory_create_system_fontset(struct dwritefactory *factory, const struct system_fonts_timestamp *timestamp)
+{
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontSet4 *fontset;
+    HRESULT hr;
+
+    if (FAILED(hr = create_fontset_builder(&factory->IDWriteFactory7_iface, TRUE, &builder))) return hr;
+
+    fontset_add_registered_fonts(builder, HKEY_LOCAL_MACHINE, DWRITE_FONT_SOURCE_TYPE_PER_MACHINE);
+    fontset_add_registered_fonts(builder, HKEY_CURRENT_USER, DWRITE_FONT_SOURCE_TYPE_PER_USER);
 
     hr = fontset_builder_create_cached_set(builder, &fontset);
     IDWriteFontSetBuilder2_Release(builder);
@@ -2007,16 +2033,19 @@ HRESULT get_system_fontset(IDWriteFactory7 *iface, BOOL local_only, REFIID riid,
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     enum system_fontset_kind kind = local_only ? SYSTEM_FONTSET_LOCAL : SYSTEM_FONTSET_LEGACY;
-    FILETIME timestamp;
+    struct system_fonts_timestamp timestamp;
     HRESULT hr = S_OK;
 
     *obj = NULL;
 
-    get_system_fonts_mtime(&timestamp);
-
     EnterCriticalSection(&factory->cs);
 
-    if (!factory->system_sets[SYSTEM_FONTSET_LEGACY] || CompareFileTime(&timestamp, &factory->system_set_timestamp) > 0)
+    get_system_fonts_mtime(HKEY_LOCAL_MACHINE, &timestamp.machine);
+    get_system_fonts_mtime(HKEY_CURRENT_USER, &timestamp.user);
+
+    if (!factory->system_sets[SYSTEM_FONTSET_LEGACY] ||
+            CompareFileTime(&timestamp.machine, &factory->system_set_timestamp.machine) > 0 ||
+            CompareFileTime(&timestamp.user, &factory->system_set_timestamp.user))
         hr = factory_create_system_fontset(factory, &timestamp);
 
     if (SUCCEEDED(hr) && !factory->system_sets[kind])
