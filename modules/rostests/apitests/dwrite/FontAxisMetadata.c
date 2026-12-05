@@ -215,7 +215,7 @@ static void check_axis_value_names(IDWriteFontResource *resource, BOOL variable,
     }
 }
 
-static void check_face_reference_axes(IDWriteFontResource *resource)
+static void check_face_reference_axes(IDWriteFontResource *resource, BOOL check_face_reference)
 {
     static const DWRITE_FONT_AXIS_VALUE values[] =
     {
@@ -245,8 +245,22 @@ static void check_face_reference_axes(IDWriteFontResource *resource)
     }
     for (i = 0; i < ARRAYSIZE(references); ++i)
     {
+        IDWriteFontFaceReference *embedded = NULL;
+        IDWriteFontFace5 *face;
+
         if (!references[i])
             continue;
+        if (check_face_reference)
+        {
+            hr = IDWriteFontFaceReference1_CreateFontFace(references[i], &face);
+            ok(hr == S_OK, "Creating face %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteFontFace5_GetFontFaceReference(face, &embedded);
+                ok(hr == S_OK, "Getting the reference from face %u returned %#lx.\n", i, hr);
+                IDWriteFontFace5_Release(face);
+            }
+        }
         for (j = 0; j < ARRAYSIZE(references); ++j)
         {
             BOOL expected = requests[i] == requests[j];
@@ -256,11 +270,61 @@ static void check_face_reference_axes(IDWriteFontResource *resource)
                 continue;
             equal = IDWriteFontFaceReference1_Equals(references[i], (IDWriteFontFaceReference *)references[j]);
             ok(!!equal == expected, "Comparison %u to %u returned %d, expected %d.\n", i, j, equal, expected);
+            if (embedded)
+            {
+                equal = IDWriteFontFaceReference_Equals(embedded, (IDWriteFontFaceReference *)references[j]);
+                ok(!!equal == expected, "Face reference %u to %u returned %d, expected %d.\n", i, j, equal, expected);
+            }
         }
+        if (embedded)
+            IDWriteFontFaceReference_Release(embedded);
     }
     for (i = 0; i < ARRAYSIZE(references); ++i)
         if (references[i])
             IDWriteFontFaceReference1_Release(references[i]);
+}
+
+static void check_face_reference_simulations(IDWriteFontResource *resource)
+{
+    IDWriteFontFaceReference *regular = NULL, *oblique = NULL;
+    IDWriteFontFaceReference1 *resource_ref;
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    hr = IDWriteFontResource_CreateFontFace(resource, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &face);
+    ok(hr == S_OK, "Creating a regular face returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontFace5_GetFontFaceReference(face, &regular);
+        ok(hr == S_OK, "Getting the regular face reference returned %#lx.\n", hr);
+        IDWriteFontFace5_Release(face);
+    }
+    hr = IDWriteFontResource_CreateFontFace(resource, DWRITE_FONT_SIMULATIONS_OBLIQUE, NULL, 0, &face);
+    ok(hr == S_OK, "Creating an oblique face returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontFace5_GetFontFaceReference(face, &oblique);
+        ok(hr == S_OK, "Getting the oblique face reference returned %#lx.\n", hr);
+        IDWriteFontFace5_Release(face);
+    }
+    if (regular)
+    {
+        ok(!!IDWriteFontFaceReference_Equals(regular, regular), "A face reference differs from itself.\n");
+        if (oblique)
+            ok(!IDWriteFontFaceReference_Equals(regular, oblique), "Oblique simulation did not change reference equality.\n");
+        hr = IDWriteFontResource_CreateFontFaceReference(resource, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0,
+                &resource_ref);
+        ok(hr == S_OK, "Creating a regular resource reference returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(!!IDWriteFontFaceReference_Equals(regular, (IDWriteFontFaceReference *)resource_ref),
+               "The regular face and resource references differ.\n");
+            IDWriteFontFaceReference1_Release(resource_ref);
+        }
+        IDWriteFontFaceReference_Release(regular);
+    }
+    if (oblique)
+        IDWriteFontFaceReference_Release(oblique);
 }
 
 static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDWriteFontResource *resource,
@@ -335,10 +399,14 @@ static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const s
         if (fixture->variable)
             check_variable_axes(resource, fixture->multiple);
         else
+        {
             check_fixed_axes(resource, fixture->weight, fixture->italic, fixture->slant);
+            if (!fixture->italic)
+                check_face_reference_simulations(resource);
+        }
         check_axis_names(resource, fixture->variable, fixture->multiple);
         check_axis_value_names(resource, fixture->variable, fixture->multiple);
-        check_face_reference_axes(resource);
+        check_face_reference_axes(resource, fixture->multiple);
         check_resource_buffer_sizes(resource);
         check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_NONE);
         check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE);
@@ -2512,6 +2580,8 @@ static void test_font_set_lookup(IDWriteFactory7 *factory, const WCHAR *director
         if (SUCCEEDED(hr))
         {
             check_find_reference(set, roundtrip, expected[i]);
+            ok(!IDWriteFontFaceReference_Equals(roundtrip, inputs[cases[i] < 2 ? 2 : 0]),
+               "The reference from face %u equals a reference to another file.\n", i);
             IDWriteFontFaceReference_Release(roundtrip);
         }
         hr = IDWriteFontSet1_CreateFontFace(set, i, &cached);
