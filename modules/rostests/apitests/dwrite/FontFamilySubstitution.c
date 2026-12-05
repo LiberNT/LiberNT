@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Tests that the system collection exposes the Segoe UI family name
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * COPYRIGHT:   Copyright 2026 larperdev <cracanak@gmail.com>
  */
 
 #define COBJMACROS

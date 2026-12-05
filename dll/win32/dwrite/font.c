@@ -3394,7 +3394,6 @@ static const WCHAR *reactos_family_substitute(const WCHAR *name)
     return NULL;
 }
 
-/* Selawik is the installed Segoe UI face, as FontSubstitutes already tells GDI. */
 static void reactos_rename_family(WCHAR *familyW, UINT32 size)
 {
     static const WCHAR selawik[] = L"Selawik";
