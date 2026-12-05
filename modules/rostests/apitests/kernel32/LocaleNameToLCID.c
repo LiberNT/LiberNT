@@ -239,6 +239,42 @@ START_TEST(LocaleIdToNameFlags)
     ok_err(ERROR_INSUFFICIENT_BUFFER);
 }
 
+START_TEST(LocaleIdToNameBuffer)
+{
+    static const struct
+    {
+        LCID Id;
+        DWORD Flags;
+        INT Count;
+        INT ExpectedLength;
+        const WCHAR *ExpectedName;
+    } Cases[] =
+    {
+        { 0x0409, 0, 0, 6, L"XXXXXXXX" },
+        { 0x0409, 0, 1, 0, L"" },
+        { 0x0409, 0, 2, 0, L"e" },
+        { 0x0409, 0, 3, 0, L"en" },
+        { 0x0409, 0, 5, 0, L"en-U" },
+        { 0x0409, 0, 6, 6, L"en-US" },
+        { 0x0009, LOCALE_ALLOW_NEUTRAL_NAMES, 2, 0, L"e" },
+        { 0x0009, LOCALE_ALLOW_NEUTRAL_NAMES, 3, 3, L"en" },
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        WCHAR Name[] = L"XXXXXXXX";
+        INT Length;
+
+        SetLastError(0xdeadbeef);
+        Length = LCIDToLocaleName(Cases[i].Id, Name, Cases[i].Count, Cases[i].Flags);
+        ok_eq_int(Length, Cases[i].ExpectedLength);
+        ok_err(Cases[i].ExpectedLength ? 0xdeadbeef : ERROR_INSUFFICIENT_BUFFER);
+        ok_eq_wstr(Name, Cases[i].ExpectedName);
+        ok_eq_int(Name[Cases[i].Count], L'X');
+    }
+}
+
 static void CheckCustomLocaleName(const WCHAR *Expected)
 {
     WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
