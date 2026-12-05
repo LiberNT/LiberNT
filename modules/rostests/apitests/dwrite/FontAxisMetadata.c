@@ -1093,6 +1093,101 @@ done:
     IDWriteFontFaceReference1_Release(original);
 }
 
+static void test_font_set_explicit_lookup(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const DWRITE_FONT_AXIS_VALUE values[][2] =
+    {
+        {{DWRITE_FONT_AXIS_TAG_WEIGHT, 615}},
+        {{DWRITE_FONT_AXIS_TAG_WEIGHT, 615}, {DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, 14}},
+        {{DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, 14}, {DWRITE_FONT_AXIS_TAG_WEIGHT, 615}},
+        {{DWRITE_FONT_AXIS_TAG_WEIGHT, 615}},
+        {{DWRITE_FONT_AXIS_TAG_WEIGHT, 700}, {DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, 14}},
+    };
+    static const UINT32 axis_counts[] = {1, 2, 2, 1, 2};
+    static const UINT32 order[] = {3, 2, 1, 0, 4};
+    static const UINT32 expected[] = {0, 1, 2, 0, 4};
+    static const UINT32 expected_filtered[] = {0, 2, 1, 0, 4};
+    static const WCHAR *const names[] = {L"One", L"Two", L"Three", L"Four", L"Five"};
+    IDWriteFontSetBuilder2 *builder = NULL;
+    IDWriteFontSet1 *set = NULL, *filtered = NULL;
+    IDWriteFontSet *base = NULL;
+    IDWriteFontFile *file;
+    WCHAR path[MAX_PATH];
+    UINT32 i, j;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"VAR.TTF"))
+        return;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating the explicit lookup font file returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating the explicit lookup builder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    for (i = 0; i < ARRAYSIZE(values); ++i)
+    {
+        DWRITE_FONT_PROPERTY property = {DWRITE_FONT_PROPERTY_ID_FULL_NAME, names[i], L"en-us"};
+        DWRITE_FONT_AXIS_RANGE ranges[2];
+
+        for (j = 0; j < axis_counts[i]; ++j)
+        {
+            ranges[j].axisTag = values[i][j].axisTag;
+            ranges[j].minValue = ranges[j].maxValue = values[i][j].value;
+        }
+        hr = IDWriteFontSetBuilder2_AddFont(builder, file, 0, DWRITE_FONT_SIMULATIONS_NONE,
+                values[i], axis_counts[i], ranges, axis_counts[i], &property, 1);
+        ok(hr == S_OK, "Adding explicit lookup entry %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+    }
+    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &base);
+    ok(hr == S_OK, "Creating the explicit lookup set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontSet_QueryInterface(base, &IID_IDWriteFontSet1, (void **)&set);
+    ok(hr == S_OK, "Querying the explicit lookup set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontSet1_GetFilteredFonts__(set, order, ARRAYSIZE(order), &filtered);
+    ok(hr == S_OK, "Reordering the explicit lookup set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    for (i = 0; i < ARRAYSIZE(values); ++i)
+    {
+        IDWriteFontFaceReference1 *reference;
+        IDWriteFontFace5 *face;
+
+        hr = IDWriteFontSet1_GetFontFaceReference(set, i, &reference);
+        ok(hr == S_OK, "Getting explicit lookup entry %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        check_find_reference(set, (IDWriteFontFaceReference *)reference, expected[i]);
+        check_find_reference(filtered, (IDWriteFontFaceReference *)reference, expected_filtered[i]);
+        face = check_face_lookup_from_reference(set, reference, expected[i]);
+        if (face)
+        {
+            check_find_face(filtered, (IDWriteFontFace *)face, expected_filtered[i]);
+            IDWriteFontFace5_Release(face);
+        }
+        IDWriteFontFaceReference1_Release(reference);
+    }
+
+done:
+    if (filtered)
+        IDWriteFontSet1_Release(filtered);
+    if (set)
+        IDWriteFontSet1_Release(set);
+    if (base)
+        IDWriteFontSet_Release(base);
+    if (builder)
+        IDWriteFontSetBuilder2_Release(builder);
+    IDWriteFontFile_Release(file);
+}
+
 static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const struct
@@ -3952,6 +4047,7 @@ START_TEST(FontAxisMetadata)
     {
         test_font_set_selected_axes(factory, directory);
         test_font_set_lookup(factory, directory);
+        test_font_set_explicit_lookup(factory, directory);
         test_explicit_font_set_builder(factory, directory);
         test_system_font_set_source(factory);
         test_variable_font_faces(factory, directory);

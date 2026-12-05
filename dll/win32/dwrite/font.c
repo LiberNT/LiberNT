@@ -8521,11 +8521,33 @@ static HRESULT fontset_get_entry_axes(const struct dwrite_fontset_entry *entry,
 static BOOL fontset_entry_matches_properties(struct dwrite_fontset_entry *entry,
         const DWRITE_FONT_PROPERTY *props, UINT32 count, BOOL select_any);
 
+static BOOL fontset_explicit_axes_match(const struct dwrite_fontset_entry *entry,
+        const DWRITE_FONT_AXIS_VALUE *values, unsigned int count)
+{
+    return entry->axis_value_count == count && (!count || !memcmp(entry->axis_values, values, count * sizeof(*values)));
+}
+
+static BOOL fontset_file_axes_match(const struct dwrite_fontset_entry *entry, const struct dwrite_var_axis *axes,
+        unsigned int axis_count, const DWRITE_FONT_AXIS_VALUE *values, unsigned int value_count)
+{
+    unsigned int i;
+
+    if (axis_count != value_count)
+        return FALSE;
+    for (i = 0; i < axis_count; ++i)
+    {
+        if (axes[i].tag != values[i].axisTag || fontset_entry_axis_value(entry, &axes[i]) != values[i].value)
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static BOOL fontset_entries_match(const struct dwrite_fontset_entry *left, const struct dwrite_fontset_entry *right,
         DWRITE_FONT_SIMULATIONS simulations)
 {
     struct dwrite_var_axis *axes;
     unsigned int count, i;
+    BOOL match;
 
     if (left->simulations != simulations)
         return FALSE;
@@ -8535,18 +8557,28 @@ static BOOL fontset_entries_match(const struct dwrite_fontset_entry *left, const
     if (!fontset_is_same_resource(left, right))
         return FALSE;
 
-    if (!left->axis_value_count && !right->axis_value_count)
+    if (left->axes && right->axes)
+        return fontset_explicit_axes_match(left, right->axis_values, right->axis_value_count);
+    if (!left->axes && !right->axes && !left->axis_value_count && !right->axis_value_count)
         return TRUE;
     if (FAILED(fontset_get_file_axes(left, &axes, &count)))
         return FALSE;
 
-    for (i = 0; i < count; ++i)
+    if (left->axes)
+        match = fontset_file_axes_match(right, axes, count, left->axis_values, left->axis_value_count);
+    else if (right->axes)
+        match = fontset_file_axes_match(left, axes, count, right->axis_values, right->axis_value_count);
+    else
     {
-        if (fontset_entry_axis_value(left, &axes[i]) != fontset_entry_axis_value(right, &axes[i]))
-            break;
+        for (i = 0; i < count; ++i)
+        {
+            if (fontset_entry_axis_value(left, &axes[i]) != fontset_entry_axis_value(right, &axes[i]))
+                break;
+        }
+        match = i == count;
     }
     free(axes);
-    return i == count;
+    return match;
 }
 
 static HRESULT fontset_find_entry(const struct dwrite_fontset *set, const struct dwrite_fontset_entry *entry,
@@ -8576,7 +8608,7 @@ static HRESULT fontset_find_reference(const struct dwrite_fontset *set, const st
 {
     const DWRITE_FONT_AXIS_VALUE *values = ref->axis_values;
     struct dwrite_var_axis *file_axes = NULL;
-    unsigned int file_axis_count = 0, i, j;
+    unsigned int file_axis_count = 0, i;
     BOOL read_file_axes = FALSE;
 
     *index = ~0u;
@@ -8590,9 +8622,7 @@ static HRESULT fontset_find_reference(const struct dwrite_fontset *set, const st
 
         if (entry->axes)
         {
-            if (entry->axis_value_count != ref->axis_value_count ||
-                    (ref->axis_value_count && memcmp(entry->axis_values, values,
-                    ref->axis_value_count * sizeof(*values))))
+            if (!fontset_explicit_axes_match(entry, values, ref->axis_value_count))
                 continue;
         }
         else
@@ -8603,15 +8633,7 @@ static HRESULT fontset_find_reference(const struct dwrite_fontset *set, const st
                 if (FAILED(fontset_get_file_axes(entry, &file_axes, &file_axis_count)))
                     file_axis_count = 0;
             }
-            if (!file_axes || file_axis_count != ref->axis_value_count)
-                continue;
-            for (j = 0; j < file_axis_count; ++j)
-            {
-                if (file_axes[j].tag != values[j].axisTag ||
-                        fontset_entry_axis_value(entry, &file_axes[j]) != values[j].value)
-                    break;
-            }
-            if (j != file_axis_count)
+            if (!file_axes || !fontset_file_axes_match(entry, file_axes, file_axis_count, values, ref->axis_value_count))
                 continue;
         }
 
