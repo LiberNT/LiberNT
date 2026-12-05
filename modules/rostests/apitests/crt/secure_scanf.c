@@ -3608,6 +3608,75 @@ test_float_lexical(void)
 
 
 
+
+static void
+test_float_range(void)
+{
+    static const struct { const char *name; const char *input; const char *format; int ret; int err; int count; unsigned char expected[12]; unsigned ch; } cases[] = {
+        { "fmax", "3.402823466e38x", "%f%n%c", 2, 0, 14, { 0xff, 0xff, 0x7f, 0x7f, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "fover", "3.402823568e38x", "%f%n%c", 2, 0, 14, { 0x00, 0x00, 0x80, 0x7f, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "fhuge", "1e39x", "%f%n%c", 2, 0, 4, { 0x00, 0x00, 0x80, 0x7f, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "fneghuge", "-1e39x", "%f%n%c", 2, 0, 5, { 0x00, 0x00, 0x80, 0xff, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "fminsub", "1.401298464e-45x", "%f%n%c", 2, 0, 15, { 0x01, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "fhalfsub", "7.006492321e-46x", "%f%n%c", 2, 0, 15, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "funder", "1e-46x", "%f%n%c", 2, 0, 5, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "fnegunder", "-1e-46x", "%f%n%c", 2, 0, 6, { 0x00, 0x00, 0x00, 0x80, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dmax", "1.7976931348623157e308x", "%lf%n%c", 2, 0, 22, { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xef, 0x7f, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dover", "1.7976931348623159e308x", "%lf%n%c", 2, 0, 22, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x7f, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dhuge", "1e309x", "%lf%n%c", 2, 0, 5, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x7f, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dneghuge", "-1e309x", "%lf%n%c", 2, 0, 6, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0xff, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dminsub", "4.9406564584124654e-324x", "%lf%n%c", 2, 0, 23, { 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dhalfsub", "2.4703282292062327e-324x", "%lf%n%c", 2, 0, 23, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dunder", "1e-324x", "%lf%n%c", 2, 0, 6, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dnegunder", "-1e-324x", "%lf%n%c", 2, 0, 7, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dexp", "1d2x", "%f%n%c", 2, 0, 1, { 0x00, 0x00, 0x80, 0x3f, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x64 },
+        { "Dexp", "1D2x", "%f%n%c", 2, 0, 1, { 0x00, 0x00, 0x80, 0x3f, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x44 },
+        { "exphugepos", "1e999999999999999999x", "%lf%n%c", 2, 0, 20, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x7f, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "exphugeneg", "1e-999999999999999999x", "%lf%n%c", 2, 0, 21, { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        union { unsigned char b[16]; double d; float f; } out;
+        unsigned char hex[33];
+        wchar_t winput[64], wformat[32], wch;
+        int r, e, count, k;
+        char ch;
+        unsigned length = strlen(cases[i].input);
+
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, length, cases[i].format, &out, &count, &ch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].ret && e == cases[i].err && count == cases[i].count &&
+           !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "n-fr-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned char)ch == cases[i].ch, "n-fr-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+
+        for (k = 0; k < (int)length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, length, wformat, &out, &count, &wch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].ret && e == cases[i].err && count == cases[i].count &&
+           !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "w-fr-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned)wch == cases[i].ch, "w-fr-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
 static void
 test_character_classes(void)
 {
@@ -4529,6 +4598,7 @@ START_TEST(secure_scanf)
     test_integer_width1_prefixes();
     test_integer_width1_digits();
     test_float_lexical();
+    test_float_range();
     test_character_classes();
     test_width_overflow();
     test_integer_overflow_boundaries();
