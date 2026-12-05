@@ -1331,14 +1331,13 @@ int __cdecl strncpy_s( char *dst, size_t elem, const char *src, size_t count )
 
     TRACE("(%p %Iu %s %Iu)\n", dst, elem, debugstr_a(src), count);
 
-    if (!count)
-    {
-        if (dst && elem) *dst = 0;
-        return 0;
-    }
-
     if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
+    if (!count)
+    {
+        *dst = 0;
+        return 0;
+    }
     if (!MSVCRT_CHECK_PMT(src != NULL))
     {
         *dst = 0;
@@ -1416,14 +1415,18 @@ int CDECL strcat_s( char* dst, size_t elem, const char* src )
     }
 
     for(i = 0; i < elem; i++)
+        if(dst[i] == '\0') break;
+
+    if(i == elem)
     {
-        if(dst[i] == '\0')
-        {
-            for(j = 0; (j + i) < elem; j++)
-            {
-                if((dst[j + i] = src[j]) == '\0') return 0;
-            }
-        }
+        MSVCRT_INVALID_PMT("dst[elem] is not NULL terminated", EINVAL);
+        dst[0] = '\0';
+        return EINVAL;
+    }
+
+    for(j = 0; (j + i) < elem; j++)
+    {
+        if((dst[j + i] = src[j]) == '\0') return 0;
     }
     /* Set the first element to 0, not the first element after the skipped part */
     MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
