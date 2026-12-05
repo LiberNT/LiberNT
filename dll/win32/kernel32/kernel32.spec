@@ -1526,3 +1526,4 @@
 @ stdcall -version=0xA00+ VerifyPackageFamilyName(wstr) kernelbase.VerifyPackageFamilyName
 @ stdcall -version=0xA00+ VerifyPackageFullName(wstr) kernelbase.VerifyPackageFullName
 @ stdcall -version=0xA00+ VerifyPackageRelativeApplicationId(wstr) kernelbase.VerifyPackageRelativeApplicationId
+@ stdcall GetCachedSigningLevel(ptr ptr ptr ptr ptr ptr) kernelbase.GetCachedSigningLevel

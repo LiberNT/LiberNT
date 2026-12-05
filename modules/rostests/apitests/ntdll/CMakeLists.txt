@@ -175,6 +175,7 @@ list(APPEND SOURCE
     NtFilterTokenLua.c
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
+    NtGetCachedSigningLevel.c
     NtGetContextThread.c
     NtGetNlsSectionPtr.c
     NtGetCurrentProcessorNumberEx.c
