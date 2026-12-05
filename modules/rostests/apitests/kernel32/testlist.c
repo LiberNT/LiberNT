@@ -108,6 +108,7 @@ extern void func_DateTimeBufferSizes(void);
 extern void func_DateTimeFormatFlags(void);
 extern void func_CalendarEnumerationArguments(void);
 extern void func_DateMonthDayEnumeration(void);
+extern void func_DefaultLocaleNameBuffers(void);
 extern void func_TimeEnumerationInvalidFlags(void);
 extern void func_EnumDateTimeFormats(void);
 extern void func_EnumSystemCodePages(void);
@@ -432,6 +433,7 @@ const struct test winetest_testlist[] =
     { "DateTimeBufferSizes",          func_DateTimeBufferSizes },
     { "DateTimeFormatFlags",         func_DateTimeFormatFlags },
     { "CalendarEnumerationArguments", func_CalendarEnumerationArguments },
+    { "DefaultLocaleNameBuffers",   func_DefaultLocaleNameBuffers },
     { "DateMonthDayEnumeration",  func_DateMonthDayEnumeration },
     { "TimeEnumerationInvalidFlags", func_TimeEnumerationInvalidFlags },
     { "EnumDateTimeFormats",         func_EnumDateTimeFormats },
