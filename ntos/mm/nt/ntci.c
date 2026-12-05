@@ -85,12 +85,13 @@ static
 NTSTATUS
 MiVerifyImageSigning(
     _In_ PFILE_OBJECT FileObject,
+    _In_ BOOLEAN VerifyEmbedded,
     _Out_ MI_IMAGE_SIGNING_STATE *Result)
 {
     MI_CI_FILE File = { FileObject, NULL, STATUS_SUCCESS };
     SIZE_T Low = 0, High = RTL_NUMBER_OF(MiSystemImageCatalog), Middle;
     LARGE_INTEGER Size, Time;
-    MI_IMAGE_SIGNING_STATE State = MiImageSigningUnverified;
+    MI_IMAGE_SIGNING_STATE State = MiImageSigningNotInBuildCatalog;
     ULONGLONG Extent = 0;
     UCHAR Digest[32];
     NTSTATUS Status;
@@ -148,8 +149,9 @@ MiVerifyImageSigning(
         }
     }
 
-    if (State == MiImageSigningUnverified)
+    if (State == MiImageSigningNotInBuildCatalog && VerifyEmbedded)
     {
+        State = MiImageSigningUnverified;
         KeQuerySystemTime(&Time);
         if (CiVerifyMicrosoftImage(MiCiReadFile, &File, Size.QuadPart,
                                    Time.QuadPart / 10000000ULL - 11644473600ULL))
@@ -174,29 +176,57 @@ MiQueryImageSigningState(
     _Out_ MI_IMAGE_SIGNING_STATE *Result)
 {
     MI_IMAGE_SIGNING_STATE VerifiedState;
-    LONG PublishedState;
+    LONG PublishedState, ObservedState;
     NTSTATUS Status;
 
     PAGED_CODE();
 
     PublishedState = ReadAcquire(SigningState);
-    if (PublishedState == MiImageSigningUnknown)
+    if (PublishedState == MiImageSigningUnknown || PublishedState >= MiImageSigningObservedBuildCatalog)
     {
-        Status = MiVerifyImageSigning(FileObject, &VerifiedState);
+        Status = MiVerifyImageSigning(FileObject, TRUE, &VerifiedState);
         if (!NT_SUCCESS(Status))
         {
             *Result = MiImageSigningUnknown;
             return Status;
         }
 
-        PublishedState = InterlockedCompareExchange(SigningState, VerifiedState, MiImageSigningUnknown);
-        if (PublishedState == MiImageSigningUnknown)
-            PublishedState = VerifiedState;
+        do
+        {
+            ObservedState = InterlockedCompareExchange(SigningState, VerifiedState, PublishedState);
+            if (ObservedState == PublishedState)
+            {
+                PublishedState = VerifiedState;
+                break;
+            }
+            PublishedState = ObservedState;
+        } while (PublishedState == MiImageSigningUnknown || PublishedState >= MiImageSigningObservedBuildCatalog);
     }
 
     ASSERT(PublishedState >= MiImageSigningBuildCatalog && PublishedState <= MiImageSigningUnverified);
     *Result = (MI_IMAGE_SIGNING_STATE)PublishedState;
     return STATUS_SUCCESS;
+}
+
+VOID
+MiCacheImageBuildCatalog(
+    _In_ PFILE_OBJECT FileObject,
+    _Inout_ PLONG SigningState)
+{
+    MI_IMAGE_SIGNING_STATE State;
+
+    PAGED_CODE();
+
+    if (ReadAcquire(SigningState) != MiImageSigningUnknown)
+        return;
+
+    if (NT_SUCCESS(MiVerifyImageSigning(FileObject, FALSE, &State)))
+    {
+        ASSERT(State == MiImageSigningBuildCatalog || State == MiImageSigningNotInBuildCatalog);
+        if (State == MiImageSigningBuildCatalog)
+            State = MiImageSigningObservedBuildCatalog;
+        InterlockedCompareExchange(SigningState, State, MiImageSigningUnknown);
+    }
 }
 
 NTSTATUS
