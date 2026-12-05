@@ -178,6 +178,8 @@ struct fontface_desc
     DWRITE_FONT_SIMULATIONS simulations;
     struct dwrite_font_data *font_data; /* could be NULL when face is created directly with IDWriteFactory::CreateFontFace() */
     struct dwrite_fontset_entry *fontset_entry;
+    const DWRITE_FONT_AXIS_VALUE *axis_values;
+    UINT32 axis_value_count;
 };
 
 struct dwrite_fonttable
@@ -272,6 +274,8 @@ struct dwrite_fontface
     IDWriteFactory7 *factory;
     struct fontfacecached *cached;
     struct dwrite_fontset_entry *fontset_entry;
+    DWRITE_FONT_AXIS_VALUE *axis_values;
+    UINT32 axis_value_count;
     UINT64 font_object;
     void *data_context;
     p_dwrite_fontface_get_font_object get_font_object;
@@ -369,9 +373,8 @@ extern HRESULT create_fontfacereference(IDWriteFactory7 *factory, IDWriteFontFil
         DWRITE_FONT_SIMULATIONS simulations, DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 axis_values_count,
         IDWriteFontFaceReference1 **reference);
 extern HRESULT factory_create_fontface(struct fontface_desc *desc, IDWriteFontFace5 **fontface);
-extern HRESULT factory_get_cached_fontface(IDWriteFactory7 *factory, IDWriteFontFile *file, UINT32 index,
-        DWRITE_FONT_SIMULATIONS simulations, struct dwrite_fontset_entry *fontset_entry,
-        struct list **cache, REFIID riid, void **obj);
+extern HRESULT fontface_resolve_axes(const struct fontface_desc *desc, DWRITE_FONT_AXIS_VALUE **values, UINT32 *count);
+extern HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct list **cache, REFIID riid, void **obj);
 extern void factory_detach_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 *collection);
 extern void factory_detach_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 *interop);
 extern struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *factory, struct list *fontfaces,
@@ -525,6 +528,7 @@ struct dwrite_var_axis
     unsigned int ordering;
     unsigned int table_index;
     BOOL has_values;
+    BOOL is_variation_axis;
 };
 
 extern HRESULT opentype_analyze_font(IDWriteFontFileStream*,BOOL*,DWRITE_FONT_FILE_TYPE*,DWRITE_FONT_FACE_TYPE*,UINT32*);

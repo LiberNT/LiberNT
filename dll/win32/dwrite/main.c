@@ -1139,11 +1139,10 @@ void factory_unlock(IDWriteFactory7 *iface)
     LeaveCriticalSection(&factory->cs);
 }
 
-HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile *font_file, UINT32 index,
-        DWRITE_FONT_SIMULATIONS simulations, struct dwrite_fontset_entry *fontset_entry,
-        struct list **cached_list, REFIID riid, void **obj)
+HRESULT factory_get_cached_fontface(const struct fontface_desc *desc, struct list **cached_list,
+        REFIID riid, void **obj)
 {
-    struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
+    struct dwritefactory *factory = impl_from_IDWriteFactory7(desc->factory);
     struct fontfacecached *cached;
     IDWriteFontFileLoader *loader;
     struct list *fontfaces;
@@ -1154,11 +1153,11 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile *fon
     *obj = NULL;
     *cached_list = NULL;
 
-    hr = IDWriteFontFile_GetReferenceKey(font_file, &key, &key_size);
+    hr = IDWriteFontFile_GetReferenceKey(desc->file, &key, &key_size);
     if (FAILED(hr))
         return hr;
 
-    hr = IDWriteFontFile_GetLoader(font_file, &loader);
+    hr = IDWriteFontFile_GetLoader(desc->file, &loader);
     if (FAILED(hr))
         return hr;
 
@@ -1180,17 +1179,16 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile *fon
 
     /* search through cache list */
     LIST_FOR_EACH_ENTRY(cached, fontfaces, struct fontfacecached, entry) {
-        UINT32 cached_key_size, count = 1, cached_face_index;
-        DWRITE_FONT_SIMULATIONS cached_simulations;
+        const struct dwrite_fontface *face = unsafe_impl_from_IDWriteFontFace((IDWriteFontFace *)cached->fontface);
+        UINT32 cached_key_size, count = 1;
         const void *cached_key;
         IDWriteFontFile *file;
 
-        cached_face_index = IDWriteFontFace5_GetIndex(cached->fontface);
-        cached_simulations = IDWriteFontFace5_GetSimulations(cached->fontface);
-
-        /* skip earlier */
-        if (cached_face_index != index || cached_simulations != simulations ||
-                unsafe_impl_from_IDWriteFontFace((IDWriteFontFace *)cached->fontface)->fontset_entry != fontset_entry)
+        if (face->index != desc->index || face->simulations != desc->simulations ||
+                face->fontset_entry != desc->fontset_entry || face->axis_value_count != desc->axis_value_count)
+            continue;
+        if (desc->axis_value_count && memcmp(face->axis_values, desc->axis_values,
+                desc->axis_value_count * sizeof(*desc->axis_values)))
             continue;
 
         hr = IDWriteFontFace5_GetFiles(cached->fontface, &count, &file);
@@ -1239,9 +1237,11 @@ HRESULT factory_create_fontface(struct fontface_desc *desc, IDWriteFontFace5 **f
 {
     DWRITE_FONT_FILE_TYPE file_type;
     DWRITE_FONT_FACE_TYPE face_type;
+    struct fontface_desc normalized = *desc;
+    DWRITE_FONT_AXIS_VALUE *axis_values = NULL;
     struct list *fontfaces;
     BOOL is_supported = FALSE;
-    UINT32 face_count;
+    UINT32 face_count, axis_value_count;
     HRESULT hr;
 
     *fontface = NULL;
@@ -1275,10 +1275,16 @@ HRESULT factory_create_fontface(struct fontface_desc *desc, IDWriteFontFace5 **f
         goto failed;
     }
 
-    hr = factory_get_cached_fontface(desc->factory, desc->file, desc->index, desc->simulations,
-            desc->fontset_entry, &fontfaces, &IID_IDWriteFontFace5, (void **)fontface);
+    if (FAILED(hr = fontface_resolve_axes(desc, &axis_values, &axis_value_count)))
+        goto failed;
+
+    normalized.stream = desc->stream;
+    normalized.axis_values = axis_values;
+    normalized.axis_value_count = axis_value_count;
+    hr = factory_get_cached_fontface(&normalized, &fontfaces, &IID_IDWriteFontFace5, (void **)fontface);
     if (hr == S_FALSE)
-        hr = create_fontface(desc, fontfaces, fontface);
+        hr = create_fontface(&normalized, fontfaces, fontface);
+    free(axis_values);
 
 failed:
     IDWriteFontFileStream_Release(desc->stream);
