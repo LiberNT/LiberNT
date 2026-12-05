@@ -297,6 +297,49 @@ static void Test_TrueTypeFlagFollowsSelectedFont(void)
     DeleteDC(hDC);
 }
 
+static void Test_MinimumPpemFromHead(void)
+{
+    static const char *faces[] = { "Arial", "Tahoma", "Times New Roman" };
+    HDC hDC = CreateCompatibleDC(NULL);
+    size_t i;
+
+    for (i = 0; i < _countof(faces); ++i)
+    {
+        LOGFONTA lf;
+        OUTLINETEXTMETRICA otm;
+        BYTE LowestRecPpem[2];
+        HFONT hFont;
+        HGDIOBJ hFontOld;
+        DWORD cbData;
+        UINT cbOtm;
+
+        ZeroMemory(&lf, sizeof(lf));
+        lf.lfHeight = -20;
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lstrcpyA(lf.lfFaceName, faces[i]);
+        hFont = CreateFontIndirectA(&lf);
+        ok(hFont != NULL, "%s: CreateFontIndirectA failed\n", faces[i]);
+        hFontOld = SelectObject(hDC, hFont);
+        cbData = GetFontData(hDC, MAKELONG(MAKEWORD('h', 'e'), MAKEWORD('a', 'd')), 46, LowestRecPpem, sizeof(LowestRecPpem));
+        ZeroMemory(&otm, sizeof(otm));
+        otm.otmSize = sizeof(otm);
+        cbOtm = GetOutlineTextMetricsA(hDC, sizeof(otm), &otm);
+        if (cbData != sizeof(LowestRecPpem) || !cbOtm)
+        {
+            skip("%s: not a TrueType font\n", faces[i]);
+        }
+        else
+        {
+            ok(otm.otmusMinimumPPEM == ((LowestRecPpem[0] << 8) | LowestRecPpem[1]),
+               "%s: otmusMinimumPPEM %u, head lowestRecPPEM %u\n", faces[i], otm.otmusMinimumPPEM,
+               (LowestRecPpem[0] << 8) | LowestRecPpem[1]);
+        }
+        SelectObject(hDC, hFontOld);
+        DeleteObject(hFont);
+    }
+    DeleteDC(hDC);
+}
+
 START_TEST(GetTextMetrics)
 {
     size_t i, k;
@@ -427,4 +470,5 @@ START_TEST(GetTextMetrics)
         RemoveFontMemResourceEx(hTestFont);
 
     Test_TrueTypeFlagFollowsSelectedFont();
+    Test_MinimumPpemFromHead();
 }

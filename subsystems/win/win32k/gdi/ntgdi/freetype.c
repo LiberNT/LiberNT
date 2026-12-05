@@ -4118,7 +4118,11 @@ IntGetOutlineTextMetrics(PFONTGDI FontGDI,
     Otm->otmMacAscent = Otm->otmTextMetrics.tmAscent;
     Otm->otmMacDescent = -Otm->otmTextMetrics.tmDescent;
     Otm->otmMacLineGap = Otm->otmLineGap;
-    Otm->otmusMinimumPPEM = 0; /* TT Header */
+    {
+        TT_Header *pHead = FT_Get_Sfnt_Table(Face, FT_SFNT_HEAD);
+
+        Otm->otmusMinimumPPEM = pHead ? pHead->Lowest_Rec_PPEM : 0;
+    }
     Otm->otmptSubscriptSize.x = SCALE_X(pOS2->ySubscriptXSize);
     Otm->otmptSubscriptSize.y = SCALE_Y(pOS2->ySubscriptYSize);
     Otm->otmptSubscriptOffset.x = SCALE_X(pOS2->ySubscriptXOffset);
