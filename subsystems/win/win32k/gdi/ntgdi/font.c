@@ -1439,6 +1439,12 @@ NtGdiGetFontFileData(
         return FALSE;
     }
 
+    if (!cjBuf)
+    {
+        EngSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+
     _SEH2_TRY
     {
         ProbeForRead(pullFileOffset, sizeof(*pullFileOffset), 1);
