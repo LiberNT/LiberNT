@@ -542,6 +542,44 @@ static void Test_CloseThreadDesktop(void)
     ok(GetHandleInformation(CloseRaceDesk, &Flags), "the thread desktop handle is gone: %lu\n", GetLastError());
 }
 
+static LRESULT CALLBACK DesktopThreadHookProc(int Code, WPARAM wParam, LPARAM lParam)
+{
+    return CallNextHookEx(NULL, Code, wParam, lParam);
+}
+
+static void Test_DesktopWindowThread(void)
+{
+    DWORD ThreadId, ProcessId = 0, Error;
+    HDESK Desk;
+    HHOOK Hook;
+
+    ThreadId = GetWindowThreadProcessId(GetDesktopWindow(), &ProcessId);
+    ok(ThreadId != 0, "GetWindowThreadProcessId failed with %lu\n", GetLastError());
+    ok(ProcessId != GetCurrentProcessId(), "the desktop window belongs to this process\n");
+
+    SetLastError(0xdeadbeef);
+    Desk = GetThreadDesktop(ThreadId);
+    Error = GetLastError();
+    ok(Desk == NULL, "GetThreadDesktop returned %p for the desktop window thread\n", Desk);
+    ok(Error == ERROR_ACCESS_DENIED, "GetThreadDesktop error %lu\n", Error);
+
+    SetLastError(0xdeadbeef);
+    Hook = SetWindowsHookExW(WH_CALLWNDPROC, DesktopThreadHookProc, GetModuleHandleW(NULL), ThreadId);
+    Error = GetLastError();
+    ok(Hook == NULL, "SetWindowsHookExW returned %p for the desktop window thread\n", Hook);
+    ok(Error == ERROR_ACCESS_DENIED, "SetWindowsHookExW error %lu\n", Error);
+    if (Hook)
+        UnhookWindowsHookEx(Hook);
+
+    SetLastError(0xdeadbeef);
+    Hook = SetWindowsHookExW(WH_CALLWNDPROC, DesktopThreadHookProc, NULL, ThreadId);
+    Error = GetLastError();
+    ok(Hook == NULL, "SetWindowsHookExW without a module returned %p for the desktop window thread\n", Hook);
+    ok(Error == ERROR_ACCESS_DENIED, "SetWindowsHookExW without a module error %lu\n", Error);
+    if (Hook)
+        UnhookWindowsHookEx(Hook);
+}
+
 START_TEST(desktop)
 {
     char **test_argv;
@@ -565,4 +603,5 @@ START_TEST(desktop)
     Test_OpenInputDesktop();
     Test_References();
     Test_CloseThreadDesktop();
+    Test_DesktopWindowThread();
 }

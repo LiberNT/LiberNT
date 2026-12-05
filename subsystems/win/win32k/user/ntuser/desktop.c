@@ -3545,6 +3545,7 @@ NtUserGetThreadDesktop(DWORD dwThreadId, HDESK hConsoleDesktop)
     if (!hDesk)
     {
         ERR("Desktop information of thread 0x%x broken!?\n", dwThreadId);
+        EngSetLastError(ERROR_ACCESS_DENIED);
         goto Quit;
     }
 
