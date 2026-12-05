@@ -5665,10 +5665,23 @@ get_glyph_index(FT_Face ft_face, UINT glyph)
     return FT_Get_Char_Index(ft_face, glyph);
 }
 
+static inline BOOL
+IntIsRasterFace(FT_Face face)
+{
+    return !FT_IS_SFNT(face) && !FT_IS_SCALABLE(face);
+}
+
 static inline FT_UInt FASTCALL
 get_glyph_index_flagged(FT_Face face, FT_ULong code, BOOL fCodeAsIndex)
 {
-    return (fCodeAsIndex ? code : get_glyph_index(face, code));
+    if (!fCodeAsIndex)
+        return get_glyph_index(face, code);
+
+    /* A raster font's glyph index is its character code */
+    if (IntIsRasterFace(face))
+        return FT_Get_Char_Index(face, code);
+
+    return code;
 }
 
 static inline VOID
@@ -9754,7 +9767,8 @@ GreGetGlyphIndicesW(
 
     // Get default character
     WCHAR DefChar = 0xFFFF;
-    if (!(iMode & GGI_MARK_NONEXISTING_GLYPHS) && IntGetFontDefaultChar(Face, &DefChar) && DefChar)
+    BOOL bRaster = IntIsRasterFace(Face);
+    if (!(iMode & GGI_MARK_NONEXISTING_GLYPHS) && IntGetFontDefaultChar(Face, &DefChar) && DefChar && !bRaster)
     {
         IntLockFreeType();
         DefChar = get_glyph_index(Face, DefChar); // Convert to glyph index
@@ -9769,6 +9783,8 @@ GreGetGlyphIndicesW(
         pgi[i] = get_glyph_index(Face, pwc[i]);
         if (pgi[i] == 0)
             pgi[i] = DefChar;
+        else if (bRaster)
+            pgi[i] = pwc[i];
     }
     IntUnLockFreeType();
 
