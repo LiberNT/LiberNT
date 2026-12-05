@@ -314,6 +314,22 @@ static const NLS_LOCALE_HEADER *locale_table;
 static const WCHAR *locale_strings;
 static const NLS_LOCALE_DATA *system_locale;
 static const NLS_LOCALE_DATA *user_locale;
+struct synthetic_locale
+{
+    WCHAR name[LOCALE_NAME_MAX_LENGTH];
+    WCHAR parent[LOCALE_NAME_MAX_LENGTH];
+};
+
+struct synthetic_locale_entry
+{
+    struct synthetic_locale locale;
+    const NLS_LOCALE_DATA *data;
+    struct synthetic_locale_entry *next;
+};
+
+static void *volatile custom_locale;
+static struct synthetic_locale custom_synthetic_locale;
+static struct synthetic_locale_entry *synthetic_locales;
 
 static CPTABLEINFO codepages[128];
 static unsigned int nb_codepages;
@@ -608,6 +624,17 @@ static const NLS_LOCALE_LCID_INDEX *find_lcid_entry( LCID lcid )
 }
 
 
+static DWORD get_locale_name_pos( const NLS_LOCALE_DATA *locale, LCID lcid )
+{
+    if (SORTIDFROMLCID( lcid ))
+    {
+        const NLS_LOCALE_LCID_INDEX *entry = find_lcid_entry( lcid & ~0x80000000 );
+        if (entry) return entry->name;
+    }
+    return locale->sname;
+}
+
+
 static const struct geo_id *find_geo_id_entry( GEOID id )
 {
     int min = 0, max = geo_ids_count - 1;
@@ -656,6 +683,215 @@ static const NLS_LOCALE_DATA *get_locale_by_name( const WCHAR *name, LCID *lcid 
     if (!(entry = find_lcname_entry( name ))) return NULL;
     *lcid = entry->id;
     return get_locale_data( entry->idx );
+}
+
+
+static const NLS_LOCALE_DATA *find_parent_locale( const WCHAR *name, LCID *lcid )
+{
+    const NLS_LOCALE_DATA *locale;
+    WCHAR candidate[LOCALE_NAME_MAX_LENGTH], *end;
+
+    lstrcpynW( candidate, name, ARRAY_SIZE(candidate) );
+    end = candidate + lstrlenW( candidate );
+    while (end > candidate)
+    {
+        --end;
+        if (*end != '-' && *end != '_') continue;
+        if (end == candidate) break;
+        *end = 0;
+        if ((locale = get_locale_by_name( candidate, lcid ))) return locale;
+    }
+    return NULL;
+}
+
+
+struct locale_subtag
+{
+    unsigned int length;
+    BOOL letters, digits;
+};
+
+static BOOL read_locale_subtag( const WCHAR **cursor, struct locale_subtag *subtag )
+{
+    const WCHAR *start = *cursor, *p = start;
+
+    subtag->letters = subtag->digits = TRUE;
+    while (*p && *p != '-' && *p != '_')
+    {
+        WCHAR lower = *p | 0x20;
+        BOOL letter = lower >= 'a' && lower <= 'z';
+        BOOL digit = *p >= '0' && *p <= '9';
+
+        if (p - start == 8 || (!letter && !digit)) return FALSE;
+        subtag->letters &= letter;
+        subtag->digits &= digit;
+        ++p;
+    }
+    *cursor = p;
+    subtag->length = p - start;
+    return p != start;
+}
+
+static BOOL valid_locale_extension( const WCHAR *separator )
+{
+    struct locale_subtag subtag;
+
+    do
+    {
+        ++separator;
+        if (!read_locale_subtag( &separator, &subtag )) return FALSE;
+    } while (*separator);
+    return TRUE;
+}
+
+struct locale_name_parts
+{
+    const WCHAR *script;
+    const WCHAR *region;
+    const WCHAR *sort;
+    const WCHAR *parent;
+};
+
+static BOOL parse_locale_name( const WCHAR *name, struct locale_name_parts *parts )
+{
+    const WCHAR *cursor = name, *separator;
+    struct locale_subtag subtag;
+
+    if (wcsnlen( name, LOCALE_NAME_MAX_LENGTH ) == LOCALE_NAME_MAX_LENGTH ||
+        !read_locale_subtag( &cursor, &subtag ) || !subtag.letters || subtag.length > 3)
+        return FALSE;
+    if (subtag.length == 1) return *cursor && valid_locale_extension( cursor );
+    if (!*cursor) return TRUE;
+
+    separator = cursor++;
+    if (!read_locale_subtag( &cursor, &subtag )) return FALSE;
+    if (subtag.length == 4 && subtag.letters && *separator == '-')
+    {
+        parts->script = separator + 1;
+        parts->parent = separator;
+        if (!*cursor) return TRUE;
+        separator = cursor++;
+        if (!read_locale_subtag( &cursor, &subtag )) return FALSE;
+    }
+    if ((subtag.length == 2 && subtag.letters) || (subtag.length == 3 && subtag.digits))
+    {
+        if (subtag.letters) parts->region = separator + 1;
+        parts->parent = separator;
+        if (!*cursor) return TRUE;
+        separator = cursor++;
+        if (!read_locale_subtag( &cursor, &subtag )) return FALSE;
+    }
+    parts->parent = separator;
+    if (*separator == '_' && !*cursor)
+    {
+        parts->sort = separator;
+        return TRUE;
+    }
+    return subtag.length == 1 && subtag.letters && *cursor && valid_locale_extension( cursor );
+}
+
+static const struct synthetic_locale_entry *find_cached_synthetic_locale( const WCHAR *name )
+{
+    const struct synthetic_locale_entry *entry;
+
+    for (entry = synthetic_locales; entry; entry = entry->next)
+        if (!wcscmp( name, entry->locale.name )) return entry;
+    return NULL;
+}
+
+static const NLS_LOCALE_DATA *get_synthetic_locale( const WCHAR *name, struct synthetic_locale *synthetic )
+{
+    struct locale_name_parts parts = {0};
+    const struct synthetic_locale_entry *cached;
+    struct synthetic_locale_entry *entry;
+    const NLS_LOCALE_DATA *locale, *specific;
+    const WCHAR *p;
+    WCHAR *out = synthetic->name;
+    BOOL alias = FALSE;
+    SIZE_T parent_length;
+    LCID lcid;
+
+    if (!name || !parse_locale_name( name, &parts )) return NULL;
+    for (p = name; *p; ++p)
+    {
+        WCHAR ch = *p;
+        BOOL uppercase = p == parts.script || (parts.region && p >= parts.region && p < parts.region + 2);
+
+        if (ch == '_' && p != parts.sort)
+        {
+            ch = '-';
+            alias = TRUE;
+        }
+        if (uppercase && ch >= 'a' && ch <= 'z') ch -= 'a' - 'A';
+        else if (!uppercase && ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        *out++ = ch;
+    }
+    *out = 0;
+    parent_length = parts.parent ? parts.parent - name : 0;
+    memcpy( synthetic->parent, synthetic->name, parent_length * sizeof(WCHAR) );
+    synthetic->parent[parent_length] = 0;
+
+    RtlEnterCriticalSection( &locale_section );
+    cached = find_cached_synthetic_locale( synthetic->name );
+    RtlLeaveCriticalSection( &locale_section );
+    if (cached)
+    {
+        *synthetic = cached->locale;
+        return cached->data;
+    }
+    if (alias) return NULL;
+
+    if (!(locale = find_parent_locale( synthetic->name, &lcid )))
+        locale = get_locale_by_name( LOCALE_NAME_INVARIANT, &lcid );
+    if (!locale) return NULL;
+    if (!locale->inotneutral && (specific = get_locale_by_name( locale_strings + locale->ssortlocale + 1, &lcid )))
+        locale = specific;
+    if (!(entry = RtlAllocateHeap( GetProcessHeap(), 0, sizeof(*entry) ))) return NULL;
+    entry->locale = *synthetic;
+    entry->data = locale;
+    RtlEnterCriticalSection( &locale_section );
+    cached = find_cached_synthetic_locale( synthetic->name );
+    if (!cached)
+    {
+        entry->next = synthetic_locales;
+        synthetic_locales = entry;
+    }
+    RtlLeaveCriticalSection( &locale_section );
+    if (cached)
+    {
+        RtlFreeHeap( GetProcessHeap(), 0, entry );
+        *synthetic = cached->locale;
+        return cached->data;
+    }
+    return locale;
+}
+
+static const NLS_LOCALE_DATA *get_cached_custom_locale( void )
+{
+    return InterlockedCompareExchangePointer( &custom_locale, NULL, NULL );
+}
+
+static void remember_locale_context( const NLS_LOCALE_DATA *locale, const struct synthetic_locale *synthetic )
+{
+    if (get_cached_custom_locale()) return;
+    RtlEnterCriticalSection( &locale_section );
+    if (!get_cached_custom_locale())
+    {
+        if (synthetic) custom_synthetic_locale = *synthetic;
+        InterlockedExchangePointer( &custom_locale, (void *)locale );
+    }
+    RtlLeaveCriticalSection( &locale_section );
+}
+
+static const NLS_LOCALE_DATA *get_locale_for_enumeration( const WCHAR *name )
+{
+    struct synthetic_locale synthetic = {0};
+    LCID lcid;
+    const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
+
+    if (!locale && (locale = get_synthetic_locale( name, &synthetic )))
+        remember_locale_context( locale, &synthetic );
+    return locale;
 }
 
 
@@ -726,6 +962,13 @@ const NLS_LOCALE_DATA * WINAPI NlsValidateLocale( LCID *lcid, ULONG flags )
     const NLS_LOCALE_LCID_INDEX *entry;
     const NLS_LOCALE_DATA *locale;
 
+#ifdef __REACTOS__
+    if (*lcid == LOCALE_CUSTOM_UNSPECIFIED && (locale = get_cached_custom_locale()))
+    {
+        *lcid = LOCALE_CUSTOM_DEFAULT;
+        return locale;
+    }
+#endif
     switch (*lcid)
     {
     case LOCALE_SYSTEM_DEFAULT:
@@ -746,6 +989,27 @@ const NLS_LOCALE_DATA * WINAPI NlsValidateLocale( LCID *lcid, ULONG flags )
             locale = get_locale_data( name_entry->idx );
         return locale;
     }
+}
+
+
+#ifdef __REACTOS__
+static void remember_custom_locale( LCID lcid, const NLS_LOCALE_DATA *locale )
+{
+    if ((lcid & ~0x80000000) == LOCALE_CUSTOM_UNSPECIFIED)
+        remember_locale_context( locale, NULL );
+}
+#endif
+
+static const NLS_LOCALE_DATA *get_locale_for_info( LCID *lcid, ULONG flags )
+{
+#ifdef __REACTOS__
+    if (*lcid == LOCALE_CUSTOM_UNSPECIFIED)
+    {
+        const NLS_LOCALE_DATA *locale = get_cached_custom_locale();
+        if (locale) return locale;
+    }
+#endif
+    return NlsValidateLocale( lcid, flags );
 }
 
 
@@ -1425,12 +1689,7 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
         return locale_return_number( locale->igeoid, type, buffer, len );
 
     case LOCALE_SNAME:
-        if (SORTIDFROMLCID(lcid))  /* custom sort locale */
-        {
-            const NLS_LOCALE_LCID_INDEX *entry = find_lcid_entry( lcid & ~0x80000000 );
-            if (entry) return locale_return_string( entry->name, type, buffer, len );
-        }
-        return locale_return_string( locale->sname, type, buffer, len );
+        return locale_return_string( get_locale_name_pos( locale, lcid ), type, buffer, len );
 
     case LOCALE_SDURATION:
         return locale_return_strarray( locale->sduration, 0, type, buffer, len );
@@ -4528,12 +4787,10 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
                                           bufW, -1, (char *)buffer, sizeof(buffer), NULL, NULL );
         }
 
-        if (ret)
-        {
-            if (exex) ret = ((CALINFO_ENUMPROCEXEX)proc)( buffer, id, NULL, lparam );
-            else if (ex) ret = ((CALINFO_ENUMPROCEXW)proc)( buffer, id );
-            else ret = proc( buffer );
-        }
+        if (!ret) return FALSE;
+        if (exex) ret = ((CALINFO_ENUMPROCEXEX)proc)( buffer, id, NULL, lparam );
+        else if (ex) ret = ((CALINFO_ENUMPROCEXW)proc)( buffer, id );
+        else ret = proc( buffer );
         if (!ret) break;
     }
     return TRUE;
@@ -4548,11 +4805,16 @@ static BOOL call_enum_date_func( DATEFMT_ENUMPROCW proc, const NLS_LOCALE_DATA *
 
     if (str) memcpy( buffer, locale_strings + str + 1, (locale_strings[str] + 1) * sizeof(WCHAR) );
     if (exex) return ((DATEFMT_ENUMPROCEXEX)proc)( buffer, id, lparam );
-    if (ex) return ((DATEFMT_ENUMPROCEXW)proc)( buffer, id );
-    if (unicode) return proc( buffer );
-    WideCharToMultiByte( get_locale_codepage( locale, flags ), 0, buffer, -1,
-                         buffA, ARRAY_SIZE(buffA), NULL, NULL );
-    return proc( (WCHAR *)buffA );
+    if (unicode)
+    {
+        if (ex) return ((DATEFMT_ENUMPROCEXW)proc)( buffer, id );
+        return proc( buffer );
+    }
+    if (!WideCharToMultiByte( get_locale_codepage( locale, flags ), 0, buffer, -1,
+                              buffA, ARRAY_SIZE(buffA), NULL, NULL ))
+        return FALSE;
+    if (ex) return ((DATEFMT_ENUMPROCEXA)proc)( buffA, id );
+    return ((DATEFMT_ENUMPROCA)proc)( buffA );
 }
 
 
@@ -4593,8 +4855,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
         if (!get_locale_info( locale, 0, LOCALE_SYEARMONTH, buffer, ARRAY_SIZE(buffer) )) return FALSE;
         pos = locale->syearmonth;
         break;
+    case DATE_MONTHDAY:
+        if (!get_locale_info( locale, 0, LOCALE_SMONTHDAY, buffer, ARRAY_SIZE(buffer) )) return FALSE;
+        pos = locale->smonthday;
+        break;
     default:
-        SetLastError( ERROR_INVALID_PARAMETER );
+        SetLastError( ERROR_INVALID_FLAGS );
         return FALSE;
     }
 
@@ -4625,6 +4891,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
             break;
         case DATE_YEARMONTH:
             pos = cal->syearmonth;
+            break;
+        case DATE_MONTHDAY:
+            pos = cal->smonthday;
             break;
         }
         array = (const DWORD *)(locale_strings + pos + 1);
@@ -4722,7 +4991,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_E
                                                                 DWORD flags, LONG_PTR param, BOOL unicode )
 {
     WCHAR name[10], value[10], descr[80];
-    DWORD name_len, value_len, type, index = 0;
+    DWORD name_len, value_len, type, group_flags, index = 0;
     HKEY key;
     LGRPID id;
 
@@ -4756,7 +5025,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_E
 
         id = wcstoul( name, NULL, 16 );
 
-        if (!(flags & LGRPID_SUPPORTED) && !wcstoul( value, NULL, 10 )) continue;
+        group_flags = wcstoul( value, NULL, 10 ) ? LGRPID_INSTALLED : LGRPID_SUPPORTED;
+        if (flags == LGRPID_INSTALLED && group_flags != LGRPID_INSTALLED) continue;
         if (!LoadStringW( kernelbase_handle, id, descr, ARRAY_SIZE(descr) )) descr[0] = 0;
         TRACE( "%p: %lu %s %s %lx %Ix\n", proc, id, debugstr_w(name), debugstr_w(descr), flags, param );
         if (!unicode)
@@ -4764,9 +5034,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumSystemLanguageGroups( LANGUAGEGROUP_E
             char nameA[10], descrA[80];
             WideCharToMultiByte( CP_ACP, 0, name, -1, nameA, sizeof(nameA), NULL, NULL );
             WideCharToMultiByte( CP_ACP, 0, descr, -1, descrA, sizeof(descrA), NULL, NULL );
-            if (!((LANGUAGEGROUP_ENUMPROCA)proc)( id, nameA, descrA, flags, param )) break;
+            if (!((LANGUAGEGROUP_ENUMPROCA)proc)( id, nameA, descrA, group_flags, param )) break;
         }
-        else if (!proc( id, name, descr, flags, param )) break;
+        else if (!proc( id, name, descr, group_flags, param )) break;
     }
     RegCloseKey( key );
     return TRUE;
@@ -4802,7 +5072,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumTimeFormats( TIMEFMT_ENUMPROCW proc,
         break;
     default:
         FIXME( "Unknown time format %lx\n", flags );
-        SetLastError( ERROR_INVALID_PARAMETER );
+        SetLastError( ERROR_INVALID_FLAGS );
         return FALSE;
     }
 
@@ -4832,55 +5102,93 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumTimeFormats( TIMEFMT_ENUMPROCW proc,
 BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumUILanguages( UILANGUAGE_ENUMPROCW proc, DWORD flags,
                                                         LONG_PTR param, BOOL unicode )
 {
-    WCHAR nameW[LOCALE_NAME_MAX_LENGTH];
-    char nameA[LOCALE_NAME_MAX_LENGTH];
-    DWORD i;
+    static const WCHAR installed_key[] = L"SYSTEM\\CurrentControlSet\\Control\\MUI\\UILanguages";
+    static const DWORD formats = MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME;
+    WCHAR name[LOCALE_NAME_MAX_LENGTH];
+    char ansi_name[LOCALE_NAME_MAX_LENGTH * 4];
+    DWORD last_error = GetLastError(), index, len;
+    BOOL enumerated = FALSE, more;
+    HKEY key;
+    LSTATUS status;
 
     if (!proc)
     {
-	SetLastError( ERROR_INVALID_PARAMETER );
-	return FALSE;
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
     }
-    if (flags & ~(MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME))
+    if ((flags & ~formats) || (flags & formats) == formats)
     {
-	SetLastError( ERROR_INVALID_FLAGS );
-	return FALSE;
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
     }
 
-    for (i = 0; i < locale_table->nb_lcnames; i++)
+    status = RegOpenKeyExW( HKEY_LOCAL_MACHINE, installed_key, 0, KEY_ENUMERATE_SUB_KEYS, &key );
+    if (!status)
     {
-        if (!lcnames_index[i].name) continue;  /* skip invariant locale */
-        if (lcnames_index[i].id & 0x80000000) continue;  /* skip aliases */
-        if (!get_locale_data( lcnames_index[i].idx )->inotneutral) continue;  /* skip neutral locales */
-        if (SORTIDFROMLCID( lcnames_index[i].id )) continue;  /* skip alternate sorts */
-        if (flags & MUI_LANGUAGE_NAME)
+        for (index = 0; ; ++index)
         {
-            const WCHAR *str = locale_strings + lcnames_index[i].name;
+            LCID lcid;
 
-            if (unicode)
+            len = ARRAY_SIZE(name);
+            status = RegEnumKeyExW( key, index, name, &len, NULL, NULL, NULL, NULL );
+            if (status == ERROR_MORE_DATA) continue;
+            if (status) break;
+            if (!(flags & MUI_LANGUAGE_NAME))
             {
-                memcpy( nameW, str + 1, (*str + 1) * sizeof(WCHAR) );
-                if (!proc( nameW, param )) break;
+                if (!get_locale_by_name( name, &lcid )) lcid = LOCALE_CUSTOM_UNSPECIFIED;
+                swprintf( name, ARRAY_SIZE(name), L"%04lx", (ULONG)LANGIDFROMLCID(lcid) );
             }
-            else
+            if (!unicode && !WideCharToMultiByte( CP_ACP, 0, name, -1, ansi_name, sizeof(ansi_name), NULL, NULL ))
             {
-                WideCharToMultiByte( CP_ACP, 0, str + 1, -1, nameA, sizeof(nameA), NULL, NULL );
-                if (!((UILANGUAGE_ENUMPROCA)proc)( nameA, param )) break;
+                status = GetLastError();
+                break;
             }
+            SetLastError( last_error );
+            more = unicode ? proc( name, param ) : ((UILANGUAGE_ENUMPROCA)proc)( ansi_name, param );
+            last_error = GetLastError();
+            enumerated = TRUE;
+            if (!more) break;
+        }
+        RegCloseKey( key );
+        if (status && status != ERROR_NO_MORE_ITEMS)
+        {
+            SetLastError( status );
+            return FALSE;
+        }
+        if (enumerated)
+        {
+            SetLastError( last_error );
+            return TRUE;
+        }
+    }
+    else if (status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND)
+    {
+        SetLastError( status );
+        return FALSE;
+    }
+
+    {
+        WCHAR installed[LOCALE_NAME_MAX_LENGTH + 2];
+        ULONG size = ARRAY_SIZE(installed), count;
+
+        flags = flags & MUI_LANGUAGE_NAME ? MUI_LANGUAGE_NAME : MUI_LANGUAGE_ID;
+        if (!set_ntstatus( RtlGetSystemPreferredUILanguages( flags, 0, &count, installed, &size ))) return FALSE;
+        if (!count)
+        {
+            SetLastError( last_error );
+            return TRUE;
+        }
+        if (unicode)
+        {
+            SetLastError( last_error );
+            proc( installed, param );
         }
         else
         {
-            if (lcnames_index[i].id == LOCALE_CUSTOM_UNSPECIFIED) continue;  /* skip locales with no lcid */
-            if (unicode)
-            {
-                swprintf( nameW, ARRAY_SIZE(nameW), L"%04lx", lcnames_index[i].id );
-                if (!proc( nameW, param )) break;
-            }
-            else
-            {
-                sprintf( nameA, "%04x", lcnames_index[i].id );
-                if (!((UILANGUAGE_ENUMPROCA)proc)( nameA, param )) break;
-            }
+            if (!WideCharToMultiByte( CP_ACP, 0, installed, -1, ansi_name, sizeof(ansi_name), NULL, NULL ))
+                return FALSE;
+            SetLastError( last_error );
+            ((UILANGUAGE_ENUMPROCA)proc)( ansi_name, param );
         }
     }
     return TRUE;
@@ -5086,7 +5394,7 @@ LCID WINAPI DECLSPEC_HOTPATCH ConvertDefaultLocale( LCID lcid )
 BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoW( CALINFO_ENUMPROCW proc, LCID lcid,
                                                  CALID id, CALTYPE type )
 {
-    return Internal_EnumCalendarInfo( proc, NlsValidateLocale( &lcid, 0 ),
+    return Internal_EnumCalendarInfo( proc, get_locale_for_info( &lcid, 0 ),
                                       id, type, TRUE, FALSE, FALSE, 0 );
 }
 
@@ -5097,7 +5405,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoW( CALINFO_ENUMPROCW proc, LCID lc
 BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExW( CALINFO_ENUMPROCEXW proc, LCID lcid,
                                                    CALID id, CALTYPE type )
 {
-    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, NlsValidateLocale( &lcid, 0 ),
+    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, get_locale_for_info( &lcid, 0 ),
                                       id, type, TRUE, TRUE, FALSE, 0 );
 }
 
@@ -5107,8 +5415,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExW( CALINFO_ENUMPROCEXW proc, LCI
 BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExEx( CALINFO_ENUMPROCEXEX proc, LPCWSTR locale, CALID id,
                                                     LPCWSTR reserved, CALTYPE type, LPARAM lparam )
 {
-    LCID lcid;
-    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, get_locale_by_name( locale, &lcid ),
+    if (reserved)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, get_locale_for_enumeration( locale ),
                                       id, type, TRUE, TRUE, TRUE, lparam );
 }
 
@@ -5118,7 +5430,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExEx( CALINFO_ENUMPROCEXEX proc, L
  */
 BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsW( DATEFMT_ENUMPROCW proc, LCID lcid, DWORD flags )
 {
-    return Internal_EnumDateFormats( proc, NlsValidateLocale( &lcid, 0 ),
+    return Internal_EnumDateFormats( proc, get_locale_for_info( &lcid, 0 ),
                                      flags, TRUE, FALSE, FALSE, 0 );
 }
 
@@ -5128,7 +5440,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsW( DATEFMT_ENUMPROCW proc, LCID lci
  */
 BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsExW( DATEFMT_ENUMPROCEXW proc, LCID lcid, DWORD flags )
 {
-    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, NlsValidateLocale( &lcid, 0 ),
+    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, get_locale_for_info( &lcid, 0 ),
                                      flags, TRUE, TRUE, FALSE, 0 );
 }
 
@@ -5139,8 +5451,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsExW( DATEFMT_ENUMPROCEXW proc, LCID
 BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsExEx( DATEFMT_ENUMPROCEXEX proc, const WCHAR *locale,
                                                    DWORD flags, LPARAM lparam )
 {
-    LCID lcid;
-    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, get_locale_by_name( locale, &lcid ),
+    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, get_locale_for_enumeration( locale ),
                                      flags, TRUE, TRUE, TRUE, lparam );
 }
 
@@ -5261,6 +5572,19 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLanguageGroupsW( LANGUAGEGROUP_ENUMPROCW
 }
 
 
+static BOOL valid_system_locale_flags( DWORD flags )
+{
+    const DWORD types = LCID_INSTALLED | LCID_SUPPORTED;
+
+    if ((flags & ~(types | LCID_ALTERNATE_SORTS)) || (flags & types) == types)
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+
 /******************************************************************************
  *	EnumSystemLocalesA   (kernelbase.@)
  */
@@ -5269,6 +5593,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesA( LOCALE_ENUMPROCA proc, DWORD f
     char name[10];
     DWORD i;
 
+    if (!valid_system_locale_flags( flags )) return FALSE;
     if (!flags)
         flags = LCID_SUPPORTED;
 
@@ -5297,6 +5622,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesW( LOCALE_ENUMPROCW proc, DWORD f
     WCHAR name[10];
     DWORD i;
 
+    if (!valid_system_locale_flags( flags )) return FALSE;
     if (!flags)
         flags = LCID_SUPPORTED;
 
@@ -5324,11 +5650,17 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesEx( LOCALE_ENUMPROCEX proc, DWORD
                                                    LPARAM param, void *reserved )
 {
     WCHAR buffer[LOCALE_NAME_MAX_LENGTH];
-    DWORD i, flags;
+    DWORD i, flags, filter_flags;
 
     if (reserved)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (wanted_flags & ~(LOCALE_WINDOWS | LOCALE_SUPPLEMENTAL | LOCALE_ALTERNATE_SORTS |
+                         LOCALE_NEUTRALDATA | LOCALE_SPECIFICDATA))
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
         return FALSE;
     }
 
@@ -5343,7 +5675,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesEx( LOCALE_ENUMPROCEX proc, DWORD
             flags = LOCALE_ALTERNATE_SORTS;
         else
             flags = LOCALE_WINDOWS | (locale->inotneutral ? LOCALE_SPECIFICDATA : LOCALE_NEUTRALDATA);
-        if (wanted_flags && !(flags & wanted_flags)) continue;
+        filter_flags = *str ? flags : LOCALE_WINDOWS | LOCALE_NEUTRALDATA;
+        if (wanted_flags && !(filter_flags & wanted_flags)) continue;
         if (!proc( buffer, flags, param )) break;
     }
     return TRUE;
@@ -5355,7 +5688,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesEx( LOCALE_ENUMPROCEX proc, DWORD
  */
 BOOL WINAPI DECLSPEC_HOTPATCH EnumTimeFormatsW( TIMEFMT_ENUMPROCW proc, LCID lcid, DWORD flags )
 {
-    return Internal_EnumTimeFormats( proc, NlsValidateLocale( &lcid, 0 ), flags, TRUE, FALSE, 0 );
+    return Internal_EnumTimeFormats( proc, get_locale_for_info( &lcid, 0 ), flags, TRUE, FALSE, 0 );
 }
 
 
@@ -5365,8 +5698,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumTimeFormatsW( TIMEFMT_ENUMPROCW proc, LCID lci
 BOOL WINAPI DECLSPEC_HOTPATCH EnumTimeFormatsEx( TIMEFMT_ENUMPROCEX proc, const WCHAR *locale,
                                                  DWORD flags, LPARAM lparam )
 {
-    LCID lcid;
-    return Internal_EnumTimeFormats( (TIMEFMT_ENUMPROCW)proc, get_locale_by_name( locale, &lcid ),
+    return Internal_EnumTimeFormats( (TIMEFMT_ENUMPROCW)proc, get_locale_for_enumeration( locale ),
                                      flags, TRUE, TRUE, lparam );
 }
 
@@ -5822,7 +6154,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetCalendarInfoW( LCID lcid, CALID calendar, CALTYP
 
     TRACE( "%04lx %lu 0x%lx %p %d %p\n", lcid, calendar, type, buffer, len, value );
 
-    if (!(locale = NlsValidateLocale( &lcid, 0 )))
+    if (!(locale = get_locale_for_info( &lcid, 0 )))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
@@ -6380,6 +6712,31 @@ INT WINAPI GetDurationFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME
 #endif
 
 
+static const struct synthetic_locale *get_cached_synthetic_locale( LCID lcid, const NLS_LOCALE_DATA *locale )
+{
+    if (lcid == LOCALE_CUSTOM_UNSPECIFIED && get_cached_custom_locale() == locale && custom_synthetic_locale.name[0])
+        return &custom_synthetic_locale;
+    return NULL;
+}
+
+static const WCHAR *get_synthetic_locale_string( const struct synthetic_locale *synthetic, LCTYPE type )
+{
+    if (!synthetic) return NULL;
+    if (LOWORD(type) == LOCALE_SNAME) return synthetic->name;
+    if (LOWORD(type) == LOCALE_SPARENT) return synthetic->parent;
+    return NULL;
+}
+
+static INT get_numeric_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE type,
+                                    WCHAR *buffer, INT len )
+{
+    const WCHAR *text = get_synthetic_locale_string( get_cached_synthetic_locale( lcid, locale ), type );
+
+    if (text) return locale_return_data( text, lstrlenW( text ) + 1, type, buffer, len );
+    return get_locale_info( locale, lcid, type, buffer, len );
+}
+
+
 /******************************************************************************
  *	GetLocaleInfoA   (kernelbase.@)
  */
@@ -6401,25 +6758,25 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoA( LCID lcid, LCTYPE lctype, char *buf
         SetLastError( ERROR_INVALID_FLAGS );
         return 0;
     }
-    if (!(locale = NlsValidateLocale( &lcid, 0 )))
+    if (!(locale = get_locale_for_info( &lcid, 0 )))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
     if (LOWORD(lctype) == LOCALE_FONTSIGNATURE || (lctype & LOCALE_RETURN_NUMBER))
     {
-        ret = get_locale_info( locale, lcid, lctype, (WCHAR *)buffer, len / sizeof(WCHAR) );
+        ret = get_numeric_locale_info( locale, lcid, lctype, (WCHAR *)buffer, len / sizeof(WCHAR) );
         return ret * sizeof(WCHAR);
     }
 
-    if (!(lenW = get_locale_info( locale, lcid, lctype, NULL, 0 ))) return 0;
+    if (!(lenW = get_numeric_locale_info( locale, lcid, lctype, NULL, 0 ))) return 0;
 
     if (!(bufferW = RtlAllocateHeap( GetProcessHeap(), 0, lenW * sizeof(WCHAR) )))
     {
         SetLastError( ERROR_NOT_ENOUGH_MEMORY );
         return 0;
     }
-    ret = get_locale_info( locale, lcid, lctype, bufferW, lenW );
+    ret = get_numeric_locale_info( locale, lcid, lctype, bufferW, lenW );
     if (ret) ret = WideCharToMultiByte( get_locale_codepage( locale, lctype ), 0,
                                         bufferW, ret, buffer, len, NULL, NULL );
     RtlFreeHeap( GetProcessHeap(), 0, bufferW );
@@ -6442,12 +6799,12 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoW( LCID lcid, LCTYPE lctype, WCHAR *bu
 
     TRACE( "(lcid=0x%lx,lctype=0x%lx,%p,%d)\n", lcid, lctype, buffer, len );
 
-    if (!(locale = NlsValidateLocale( &lcid, 0 )))
+    if (!(locale = get_locale_for_info( &lcid, 0 )))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    return get_locale_info( locale, lcid, lctype, buffer, len );
+    return get_numeric_locale_info( locale, lcid, lctype, buffer, len );
 }
 
 
@@ -6456,12 +6813,15 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoW( LCID lcid, LCTYPE lctype, WCHAR *bu
  */
 INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WCHAR *buffer, INT len )
 {
+    struct synthetic_locale synthetic = {0};
+    const WCHAR *text;
     LCID lcid;
     const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
 
     TRACE( "%s 0x%lx %p %d\n", debugstr_w(name), info, buffer, len );
 
 #ifdef __REACTOS__
+    if (locale) remember_custom_locale( lcid, locale );
     if (len < 0 || (len && !buffer))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -6470,8 +6830,15 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WC
 #endif
     if (!locale)
     {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return 0;
+        if (!(locale = get_synthetic_locale( name, &synthetic )))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return 0;
+        }
+        remember_locale_context( locale, &synthetic );
+        text = get_synthetic_locale_string( &synthetic, info );
+        if (text) return locale_return_data( text, lstrlenW( text ) + 1, info, buffer, len );
+        lcid = LOCALE_CUSTOM_UNSPECIFIED;
     }
     return get_locale_info( locale, lcid, info, buffer, len );
 }
@@ -6640,6 +7007,8 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLangID(void)
  */
 INT WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLocaleName( LPWSTR name, INT count )
 {
+    DWORD pos;
+
 #ifdef __REACTOS__
     if (count < 0 || (count && !name))
     {
@@ -6647,7 +7016,14 @@ INT WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLocaleName( LPWSTR name, INT count 
         return 0;
     }
 #endif
-    return get_locale_info( system_locale, system_lcid, LOCALE_SNAME, name, count );
+    if (!count)
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        return 0;
+    }
+    pos = get_locale_name_pos( system_locale, system_lcid );
+    if (name && count == locale_strings[pos]) lstrcpynW( name, locale_strings + pos + 1, count );
+    return locale_return_string( pos, LOCALE_SNAME, name, count );
 }
 
 #ifndef __REACTOS__
@@ -6799,6 +7175,8 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetUserDefaultLangID(void)
  */
 INT WINAPI DECLSPEC_HOTPATCH GetUserDefaultLocaleName( LPWSTR name, INT len )
 {
+    DWORD pos;
+
 #ifdef __REACTOS__
     if (len < 0 || (len && !name))
     {
@@ -6806,7 +7184,14 @@ INT WINAPI DECLSPEC_HOTPATCH GetUserDefaultLocaleName( LPWSTR name, INT len )
         return 0;
     }
 #endif
-    return get_locale_info( user_locale, user_lcid, LOCALE_SNAME, name, len );
+    pos = get_locale_name_pos( user_locale, user_lcid );
+    if (len <= locale_strings[pos])
+    {
+        if (len > 0) lstrcpynW( name, locale_strings + pos + 1, len );
+        SetLastError( ERROR_CANNOT_COPY );
+        return 0;
+    }
+    return locale_return_string( pos, LOCALE_SNAME, name, len );
 }
 
 #ifndef __REACTOS__
@@ -7147,8 +7532,19 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocale( LCID lcid, DWORD flags )
  */
 BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocaleName( const WCHAR *locale )
 {
+    struct synthetic_locale synthetic = {0};
+    const NLS_LOCALE_DATA *data;
+    const NLS_LOCALE_LCNAME_INDEX *entry;
+
     if (locale == LOCALE_NAME_USER_DEFAULT) return FALSE;
-    return !!find_lcname_entry( locale );
+    entry = find_lcname_entry( locale );
+#ifdef __REACTOS__
+    if (entry) remember_custom_locale( entry->id, get_locale_data( entry->idx ) );
+#endif
+    if (entry) return TRUE;
+    if (!(data = get_synthetic_locale( locale, &synthetic ))) return FALSE;
+    remember_locale_context( data, &synthetic );
+    return TRUE;
 }
 
 /******************************************************************************
@@ -7228,14 +7624,36 @@ DWORD WINAPI DECLSPEC_HOTPATCH IsValidNLSVersion( NLS_FUNCTION func, const WCHAR
  */
 INT WINAPI DECLSPEC_HOTPATCH LCIDToLocaleName( LCID lcid, WCHAR *name, INT count, DWORD flags )
 {
-    const NLS_LOCALE_DATA *locale = NlsValidateLocale( &lcid, flags );
+    const NLS_LOCALE_DATA *locale;
+    const struct synthetic_locale *synthetic;
+    const WCHAR *value;
+    INT length;
+    DWORD pos;
 
+    if (flags & ~LOCALE_ALLOW_NEUTRAL_NAMES)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    locale = get_locale_for_info( &lcid, flags );
     if (!locale)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    return get_locale_info( locale, lcid, LOCALE_SNAME, name, count );
+    if ((synthetic = get_cached_synthetic_locale( lcid, locale )))
+    {
+        value = synthetic->name;
+        length = lstrlenW( value ) + 1;
+    }
+    else
+    {
+        pos = get_locale_name_pos( locale, lcid );
+        value = locale_strings + pos + 1;
+        length = locale_strings[pos] + 1;
+    }
+    if (name && count > 0 && count < length) lstrcpynW( name, value, count );
+    return locale_return_data( value, length, LOCALE_SNAME, name, count );
 }
 
 /***********************************************************************
@@ -7398,6 +7816,7 @@ INT WINAPI DECLSPEC_HOTPATCH LCMapStringW( LCID lcid, DWORD flags, const WCHAR *
  */
 LCID WINAPI DECLSPEC_HOTPATCH LocaleNameToLCID( const WCHAR *name, DWORD flags )
 {
+    struct synthetic_locale synthetic = {0};
     LCID lcid;
 #ifdef __REACTOS__
     const NLS_LOCALE_DATA *locale;
@@ -7414,11 +7833,20 @@ LCID WINAPI DECLSPEC_HOTPATCH LocaleNameToLCID( const WCHAR *name, DWORD flags )
 
     if (!locale)
     {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return 0;
+        if (!(locale = get_synthetic_locale( name, &synthetic )))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return 0;
+        }
+        remember_locale_context( locale, &synthetic );
+        return LOCALE_CUSTOM_UNSPECIFIED;
     }
     if (!(flags & LOCALE_ALLOW_NEUTRAL_NAMES) && !locale->inotneutral)
         lcid = locale->idefaultlanguage;
+#ifdef __REACTOS__
+    lcid &= ~0x80000000;
+    remember_custom_locale( lcid, locale );
+#endif
     return lcid;
 }
 
@@ -7513,23 +7941,17 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
     if (!locale)
     {
         static const WCHAR valid[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-        WCHAR *p, tmp[LOCALE_NAME_MAX_LENGTH];
-
-        if (wcsspn( name, valid ) < wcslen( name ))
+        if (name[wcsspn( name, valid )])
         {
             SetLastError( ERROR_INVALID_PARAMETER );
             return 0;
         }
-        lstrcpynW( tmp, name, LOCALE_NAME_MAX_LENGTH );
-        while (!locale)
-        {
-            for (p = tmp + wcslen(tmp) - 1; p >= tmp; p--) if (*p == '-' || *p == '_') break;
-            if (p <= tmp) break;
-            *p = 0;
-            locale = get_locale_by_name( tmp, &lcid );
-        }
+        locale = find_parent_locale( name, &lcid );
     }
 
+#ifdef __REACTOS__
+    if (locale) remember_custom_locale( lcid, locale );
+#endif
     pos = locale ? (locale->inotneutral ? locale->sname : locale->ssortlocale) : 0;
     datalen = locale_strings[pos] + 1;
 
