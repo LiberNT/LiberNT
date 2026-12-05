@@ -385,6 +385,8 @@ struct dwrite_fontlist
     struct dwrite_font_data **fonts;
     UINT32 font_count;
     struct dwrite_fontfamily *family;
+    struct dwrite_fontcollection *collection;
+    IDWriteFontSet4 *matches;
 };
 
 struct dwrite_font
@@ -749,6 +751,10 @@ static struct dwrite_fontset *impl_from_IDWriteFontSet4(IDWriteFontSet4 *iface)
 }
 
 static struct dwrite_fontset *unsafe_impl_from_IDWriteFontSet(IDWriteFontSet *iface);
+static HRESULT fontset_match_axis_values(struct dwrite_fontset *source, const DWRITE_FONT_PROPERTY *property,
+        const DWRITE_FONT_AXIS_VALUE *axis_values, unsigned int num_values, DWRITE_FONT_SIMULATIONS allowed_simulations,
+        BOOL hybrid, IDWriteFontSet4 **fontset);
+static HRESULT create_matched_font(const struct dwrite_fontlist *list, UINT32 index, IDWriteFont3 **font);
 
 static HRESULT get_cached_glyph_metrics(struct dwrite_fontface *fontface, UINT16 glyph, DWRITE_GLYPH_METRICS *metrics)
 {
@@ -2902,10 +2908,19 @@ static ULONG WINAPI dwritefontlist_Release(IDWriteFontList2 *iface)
     {
         unsigned int i;
 
-        for (i = 0; i < fontlist->font_count; i++)
-            release_font_data(fontlist->fonts[i]);
-        IDWriteFontFamily2_Release(&fontlist->family->IDWriteFontFamily2_iface);
-        free(fontlist->fonts);
+        if (fontlist->matches)
+        {
+            IDWriteFontSet4_Release(fontlist->matches);
+            IDWriteFontCollection3_Release(&fontlist->collection->IDWriteFontCollection3_iface);
+        }
+        else
+        {
+            for (i = 0; i < fontlist->font_count; i++)
+                release_font_data(fontlist->fonts[i]);
+            free(fontlist->fonts);
+        }
+        if (fontlist->family)
+            IDWriteFontFamily2_Release(&fontlist->family->IDWriteFontFamily2_iface);
         free(fontlist);
     }
 
@@ -2915,7 +2930,10 @@ static ULONG WINAPI dwritefontlist_Release(IDWriteFontList2 *iface)
 static HRESULT WINAPI dwritefontlist_GetFontCollection(IDWriteFontList2 *iface, IDWriteFontCollection **collection)
 {
     struct dwrite_fontlist *fontlist = impl_from_IDWriteFontList2(iface);
-    return IDWriteFontFamily2_GetFontCollection(&fontlist->family->IDWriteFontFamily2_iface, collection);
+
+    *collection = (IDWriteFontCollection *)&fontlist->collection->IDWriteFontCollection3_iface;
+    IDWriteFontCollection_AddRef(*collection);
+    return S_OK;
 }
 
 static UINT32 WINAPI dwritefontlist_GetFontCount(IDWriteFontList2 *iface)
@@ -2935,6 +2953,9 @@ static HRESULT WINAPI dwritefontlist_GetFont(IDWriteFontList2 *iface, UINT32 ind
 
     *font = NULL;
 
+    if (fontlist->matches)
+        return create_matched_font(fontlist, index, (IDWriteFont3 **)font);
+
     if (fontlist->font_count == 0)
         return S_FALSE;
 
@@ -2947,6 +2968,10 @@ static HRESULT WINAPI dwritefontlist_GetFont(IDWriteFontList2 *iface, UINT32 ind
 static DWRITE_LOCALITY WINAPI dwritefontlist1_GetFontLocality(IDWriteFontList2 *iface, UINT32 index)
 {
     struct dwrite_fontlist *fontlist = impl_from_IDWriteFontList2(iface);
+    if (fontlist->matches)
+        return index < fontlist->font_count ? IDWriteFontSet4_GetFontLocality(fontlist->matches, index) :
+                DWRITE_LOCALITY_REMOTE;
+
 
     TRACE("%p, %u.\n", iface, index);
 
@@ -2957,6 +2982,9 @@ static HRESULT fontlist_get_font(const struct dwrite_fontlist *fontlist, unsigne
         IDWriteFont3 **font)
 {
     *font = NULL;
+
+    if (fontlist->matches)
+        return create_matched_font(fontlist, index, font);
 
     if (fontlist->font_count == 0)
         return S_FALSE;
@@ -2987,7 +3015,11 @@ static HRESULT WINAPI dwritefontlist1_GetFontFaceReference(IDWriteFontList2 *ifa
 
     *reference = NULL;
 
-    if (SUCCEEDED(hr = fontlist_get_font(fontlist, index, &font)))
+    if (fontlist->matches)
+        return index < fontlist->font_count ? IDWriteFontSet_GetFontFaceReference((IDWriteFontSet *)fontlist->matches,
+                index, reference) : E_FAIL;
+
+    if ((hr = fontlist_get_font(fontlist, index, &font)) == S_OK)
     {
         hr = IDWriteFont3_GetFontFaceReference(font, reference);
         IDWriteFont3_Release(font);
@@ -3002,8 +3034,11 @@ static HRESULT WINAPI dwritefontlist2_GetFontSet(IDWriteFontList2 *iface, IDWrit
 
     TRACE("%p, %p.\n", iface, fontset);
 
-    return fontset_create_from_font_data(fontlist->family->collection->factory, fontlist->fonts,
-            fontlist->font_count, fontlist->family->collection->expiration, fontset);
+    if (fontlist->matches)
+        return IDWriteFontSet4_QueryInterface(fontlist->matches, &IID_IDWriteFontSet1, (void **)fontset);
+
+    return fontset_create_from_font_data(fontlist->collection->factory, fontlist->fonts,
+            fontlist->font_count, fontlist->collection->expiration, fontset);
 }
 
 static const IDWriteFontList2Vtbl dwritefontlistvtbl =
@@ -3019,6 +3054,28 @@ static const IDWriteFontList2Vtbl dwritefontlistvtbl =
     dwritefontlist1_GetFontFaceReference,
     dwritefontlist2_GetFontSet,
 };
+
+static HRESULT create_fontlist_from_matches(struct dwrite_fontcollection *collection, struct dwrite_fontfamily *family,
+        IDWriteFontSet4 *matches, IDWriteFontList2 **ret)
+{
+    struct dwrite_fontlist *list;
+
+    if (!(list = calloc(1, sizeof(*list))))
+        return E_OUTOFMEMORY;
+
+    list->IDWriteFontList2_iface.lpVtbl = &dwritefontlistvtbl;
+    list->refcount = 1;
+    list->collection = collection;
+    IDWriteFontCollection3_AddRef(&collection->IDWriteFontCollection3_iface);
+    list->family = family;
+    if (family)
+        IDWriteFontFamily2_AddRef(&family->IDWriteFontFamily2_iface);
+    list->matches = matches;
+    IDWriteFontSet4_AddRef(matches);
+    list->font_count = IDWriteFontSet4_GetFontCount(matches);
+    *ret = &list->IDWriteFontList2_iface;
+    return S_OK;
+}
 
 static HRESULT WINAPI dwritefontfamily_QueryInterface(IDWriteFontFamily2 *iface, REFIID riid, void **obj)
 {
@@ -3251,7 +3308,9 @@ static HRESULT WINAPI dwritefontfamily_GetMatchingFonts(IDWriteFontFamily2 *ifac
     fonts->IDWriteFontList2_iface.lpVtbl = &dwritefontlistvtbl;
     fonts->refcount = 1;
     fonts->family = family;
-    IDWriteFontFamily2_AddRef(&fonts->family->IDWriteFontFamily2_iface);
+    fonts->collection = family->collection;
+    fonts->matches = NULL;
+    IDWriteFontFamily2_AddRef(&family->IDWriteFontFamily2_iface);
     fonts->font_count = 0;
 
     /* Normal style accepts Normal or Italic, Oblique and Italic - both Oblique and Italic styles */
@@ -3328,9 +3387,30 @@ static HRESULT WINAPI dwritefontfamily1_GetFontFaceReference(IDWriteFontFamily2 
 static HRESULT WINAPI dwritefontfamily2_GetMatchingFonts(IDWriteFontFamily2 *iface,
         DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 num_values, IDWriteFontList2 **fontlist)
 {
-    FIXME("%p, %p, %u, %p.\n", iface, axis_values, num_values, fontlist);
+    struct dwrite_fontfamily *family = impl_from_IDWriteFontFamily2(iface);
+    IDWriteFontSet4 *matches;
+    IDWriteFontSet1 *source;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p, %u, %p.\n", iface, axis_values, num_values, fontlist);
+
+    if (!fontlist)
+        return E_INVALIDARG;
+    *fontlist = NULL;
+    if (num_values && !axis_values)
+        return E_INVALIDARG;
+
+    if (FAILED(hr = IDWriteFontFamily2_GetFontSet(iface, &source)))
+        return hr;
+    hr = fontset_match_axis_values(unsafe_impl_from_IDWriteFontSet((IDWriteFontSet *)source), NULL,
+            axis_values, num_values, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, &matches);
+    IDWriteFontSet1_Release(source);
+    if (SUCCEEDED(hr))
+    {
+        hr = create_fontlist_from_matches(family->collection, family, matches, fontlist);
+        IDWriteFontSet4_Release(matches);
+    }
+    return hr;
 }
 
 static HRESULT WINAPI dwritefontfamily2_GetFontSet(IDWriteFontFamily2 *iface, IDWriteFontSet1 **fontset)
@@ -3789,9 +3869,49 @@ static HRESULT WINAPI dwritefontcollection2_GetMatchingFonts(IDWriteFontCollecti
         const WCHAR *familyname, DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 num_values,
         IDWriteFontList2 **fontlist)
 {
-    FIXME("%p, %s, %p, %u, %p.\n", iface, debugstr_w(familyname), axis_values, num_values, fontlist);
+    struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3(iface);
+    IDWriteFontSet4 *matches;
+    IDWriteFontSet1 *source;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %s, %p, %u, %p.\n", iface, debugstr_w(familyname), axis_values, num_values, fontlist);
+
+    if (!fontlist)
+        return E_INVALIDARG;
+    *fontlist = NULL;
+    if (!familyname || (num_values && !axis_values))
+        return E_INVALIDARG;
+
+    if (FAILED(hr = fontset_create_from_font_collection(collection, &source)))
+        return hr;
+    hr = IDWriteFontSet4_GetMatchingFonts((IDWriteFontSet4 *)source, familyname, axis_values, num_values,
+            DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, &matches);
+    IDWriteFontSet1_Release(source);
+    if (FAILED(hr))
+        return hr;
+
+    if (!IDWriteFontSet4_GetFontCount(matches))
+    {
+        UINT32 index;
+        BOOL exists;
+
+        dwritefontcollection_FindFamilyName(iface, familyname, &index, &exists);
+        if (exists)
+        {
+            struct dwrite_fontfamily *family;
+
+            IDWriteFontSet4_Release(matches);
+            if (FAILED(hr = create_fontfamily(collection, index, &family)))
+                return hr;
+            hr = IDWriteFontFamily2_GetMatchingFonts(&family->IDWriteFontFamily2_iface, axis_values, num_values,
+                    fontlist);
+            IDWriteFontFamily2_Release(&family->IDWriteFontFamily2_iface);
+            return hr;
+        }
+    }
+    hr = create_fontlist_from_matches(collection, NULL, matches, fontlist);
+    IDWriteFontSet4_Release(matches);
+    return hr;
 }
 
 static DWRITE_FONT_FAMILY_MODEL WINAPI dwritefontcollection2_GetFontFamilyModel(IDWriteFontCollection3 *iface)
@@ -4654,7 +4774,7 @@ static DWRITE_FONT_STRETCH font_stretch_from_axis(float value)
 }
 
 static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMILY_MODEL family_model,
-        struct dwrite_font_data **ret)
+        BOOL matched, struct dwrite_font_data **ret)
 {
     struct file_stream_desc stream_desc;
     struct dwrite_font_props props;
@@ -4717,8 +4837,6 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
     {
         IDWriteLocalizedStrings *names;
 
-        data->fontset_entry = addref_fontset_entry(desc->fontset_entry);
-        data->simulations = desc->simulations;
         if (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE &&
                 (names = fontset_entry_get_property(desc->fontset_entry,
                     DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME)))
@@ -4733,6 +4851,11 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
                 IDWriteLocalizedStrings_Release(data->names);
             data->names = names;
         }
+    }
+    if (desc->fontset_entry && (desc->fontset_entry->named_instance || matched))
+    {
+        data->fontset_entry = addref_fontset_entry(desc->fontset_entry);
+        data->simulations = desc->simulations;
         for (i = 0; i < data->fontset_entry->axis_value_count; ++i)
         {
             const DWRITE_FONT_AXIS_VALUE *axis = &data->fontset_entry->axis_values[i];
@@ -4743,6 +4866,10 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
                 data->stretch = font_stretch_from_axis(axis->value);
         }
     }
+    if (matched && (data->simulations & DWRITE_FONT_SIMULATIONS_BOLD) && data->weight < DWRITE_FONT_WEIGHT_BOLD)
+        data->weight = DWRITE_FONT_WEIGHT_BOLD;
+    if (matched && (data->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+        data->style = DWRITE_FONT_STYLE_OBLIQUE;
     init_font_prop_vec(data->weight, data->stretch, data->style, &data->propvec);
 
     data->axis[0].axisTag = DWRITE_FONT_AXIS_TAG_WEIGHT;
@@ -4756,6 +4883,50 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
 
     *ret = data;
     return S_OK;
+}
+
+static HRESULT create_matched_font(const struct dwrite_fontlist *list, UINT32 index, IDWriteFont3 **font)
+{
+    struct dwrite_fontset *set = unsafe_impl_from_IDWriteFontSet((IDWriteFontSet *)list->matches);
+    struct dwrite_fontcollection *collection = list->collection;
+    struct dwrite_fontfamily *family = list->family;
+    struct dwrite_fontset_entry *entry;
+    struct dwrite_font_data *data;
+    struct fontface_desc desc = {0};
+    HRESULT hr;
+
+    if (index >= list->font_count)
+        return E_FAIL;
+
+    entry = set->entries[index];
+    if (FAILED(hr = get_filestream_from_file(entry->file, &desc.stream)))
+        return hr;
+    desc.factory = collection->factory;
+    desc.face_type = entry->face_type;
+    desc.file = entry->file;
+    desc.index = entry->face_index;
+    desc.simulations = entry->simulations;
+    desc.fontset_entry = entry;
+    hr = init_font_data(&desc, collection->family_model, TRUE, &data);
+    IDWriteFontFileStream_Release(desc.stream);
+    if (FAILED(hr))
+        return hr;
+
+    if (!family)
+    {
+        WCHAR name[255];
+
+        fontstrings_get_en_string(data->family_names, name, ARRAY_SIZE(name));
+        hr = create_fontfamily(collection, collection_find_family(collection, name), &family);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = create_font(family, data, font);
+        if (!list->family)
+            IDWriteFontFamily2_Release(&family->IDWriteFontFamily2_iface);
+    }
+    release_font_data(data);
+    return hr;
 }
 
 static HRESULT init_font_data_from_font(const struct dwrite_font_data *src, DWRITE_FONT_SIMULATIONS simulations,
@@ -5156,7 +5327,7 @@ static HRESULT collection_add_font_entry(struct dwrite_fontcollection *collectio
     UINT32 index;
     HRESULT hr;
 
-    if (FAILED(hr = init_font_data(desc, collection->family_model, &font_data)))
+    if (FAILED(hr = init_font_data(desc, collection->family_model, FALSE, &font_data)))
         return hr;
 
 #ifdef __REACTOS__
@@ -5379,7 +5550,7 @@ static HRESULT eudc_collection_add_family(IDWriteFactory7 *factory, struct dwrit
         desc.simulations = DWRITE_FONT_SIMULATIONS_NONE;
         desc.font_data = NULL;
 
-        hr = init_font_data(&desc, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, &font_data);
+        hr = init_font_data(&desc, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, FALSE, &font_data);
         if (FAILED(hr))
             continue;
 
@@ -5790,7 +5961,7 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
     }
     else
     {
-        hr = init_font_data(desc, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, &font_data);
+        hr = init_font_data(desc, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, FALSE, &font_data);
         if (FAILED(hr))
         {
             IDWriteFontFace7_Release(&fontface->IDWriteFontFace7_iface);
@@ -9032,7 +9203,7 @@ static HRESULT fontset_match_axis_values(struct dwrite_fontset *source, const DW
         BOOL hybrid, IDWriteFontSet4 **fontset)
 {
     const DWRITE_FONT_PROPERTY wss_family = {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME,
-            property->propertyValue, L""};
+            property ? property->propertyValue : NULL, L""};
     struct dwrite_fontset_entry **entries = NULL;
     struct dwrite_font_match *matches = NULL;
     struct dwrite_fontset *result;
@@ -9047,10 +9218,10 @@ static HRESULT fontset_match_axis_values(struct dwrite_fontset *source, const DW
         struct dwrite_fontset_entry *entry = source->entries[i];
         struct dwrite_font_match match = {.index = i};
 
-        if (hybrid ? !fontset_entry_matches_hybrid_name(entry, property)
-                : !fontset_entry_matches_properties(entry, property, 1, FALSE))
+        if (property && (hybrid ? !fontset_entry_matches_hybrid_name(entry, property)
+                : !fontset_entry_matches_properties(entry, property, 1, FALSE)))
             continue;
-        if (hybrid && property->propertyId == DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME)
+        if (hybrid && property && property->propertyId == DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME)
             match.wss_family_match = fontset_entry_matches_hybrid_name(entry, &wss_family);
         if (FAILED(hr = font_match_score(entry, axis_values, num_values, allowed_simulations, hybrid, &match)))
             goto done;
