@@ -448,34 +448,41 @@ static void TestConverterOptions(void)
 }
 
 typedef int8_t (__cdecl *PFN_UCNV_CHAR_SIZE)(const UConverter *);
+typedef int (__cdecl *PFN_UCNV_TYPE)(const UConverter *);
 
 static void TestConverterTraits(HMODULE Icu, HMODULE Forward)
 {
     static const struct
     {
         const char *Name;
-        int MaxSize;
+        int MaxSize, Type;
     } Cases[] =
     {
-        {"UTF-8", 3}, {"US-ASCII", 1}, {"ISO-8859-1", 1}, {"ISO-8859-2", 1},
-        {"windows-1252", 1}, {"windows-874", 1}, {"IBM437", 1}, {"macintosh", 1},
-        {"Shift_JIS", 2}, {"GBK", 2}, {"windows-949", 2}, {"Big5", 2},
+        {"UTF-8", 3, 4}, {"US-ASCII", 1, 26}, {"ISO-8859-1", 1, 3}, {"ISO-8859-2", 1, 0},
+        {"windows-1252", 1, 0}, {"windows-874", 1, 0}, {"IBM437", 1, 0}, {"macintosh", 1, 0},
+        {"Shift_JIS", 2, 2}, {"GBK", 2, 2}, {"windows-949", 2, 2}, {"Big5", 2, 2},
     };
     PFN_UCNV_CHAR_SIZE Min = Icu ? (PFN_UCNV_CHAR_SIZE)GetProcAddress(Icu, "ucnv_getMinCharSize") : NULL;
     FARPROC ForwardMin = Forward ? GetProcAddress(Forward, "ucnv_getMinCharSize") : NULL;
     PFN_UCNV_CHAR_SIZE Max = Icu ? (PFN_UCNV_CHAR_SIZE)GetProcAddress(Icu, "ucnv_getMaxCharSize") : NULL;
 
+    PFN_UCNV_TYPE Type = Icu ? (PFN_UCNV_TYPE)GetProcAddress(Icu, "ucnv_getType") : NULL;
+    FARPROC ForwardType = Forward ? GetProcAddress(Forward, "ucnv_getType") : NULL;
+
     ok(Min && (FARPROC)Min == ForwardMin, "Expected the ucnv_getMinCharSize forwarder\n");
+    ok(Type && (FARPROC)Type == ForwardType, "Expected the ucnv_getType forwarder\n");
     for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
     {
         int32_t Status = 0;
         UConverter *Converter = pucnv_open ? pucnv_open(Cases[Index].Name, &Status) : NULL;
         int MinSize = Min && Converter ? Min(Converter) : 0;
         int MaxSize = Max && Converter ? Max(Converter) : 0;
+        int Kind = Type && Converter ? Type(Converter) : -1;
 
         ok(Converter && Status <= 0, "Opening %s returned %p, status %d\n", Cases[Index].Name, Converter, Status);
         ok(MinSize == 1, "%s smallest unit is %d bytes\n", Cases[Index].Name, MinSize);
         ok(MaxSize == Cases[Index].MaxSize, "%s largest unit is %d bytes\n", Cases[Index].Name, MaxSize);
+        ok(Kind == Cases[Index].Type, "%s converter type is %d\n", Cases[Index].Name, Kind);
         if (Converter && pucnv_close) pucnv_close(Converter);
     }
 }
