@@ -7290,7 +7290,8 @@ IntFillTMDiff(PTMDIFF Diff, const TEXTMETRICW *TM, FT_Face Face, const TT_OS2 *p
     Diff->ChDefault = (CHAR)TM->tmDefaultChar;
     Diff->ChBreak = (CHAR)TM->tmBreakChar;
 
-    if (TM->tmCharSet == SHIFTJIS_CHARSET)
+    /* FIXME: observed only for SHIFTJIS realized from a font without Latin-1; other DBCS charsets are unknown */
+    if (TM->tmCharSet == SHIFTJIS_CHARSET && pOS2 && pOS2->version >= 1 && !(pOS2->ulCodePageRange1 & FS_LATIN1))
         Diff->ChDefault = (CHAR)0xA5;
 }
 
