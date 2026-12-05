@@ -43,13 +43,15 @@ static void run_case(const char *name, size_t size, const unsigned char *src,
 {
     unsigned char buf[8];
     int ret, err;
+    int expected_errno;
 
     memset(buf, 0xaa, sizeof(buf));
-    *_errno() = 0;
+    *_errno() = 7;
     ret = plain ? pfn(buf, size, src, count) : pfn_l(buf, size, src, count, locale);
     err = *_errno();
+    expected_errno = expected_err == 0 ? 7 : expected_err;
     ok(ret == expected_ret, "%s ret=%d expected=%d\n", name, ret, expected_ret);
-    ok(err == expected_err, "%s errno=%d expected=%d\n", name, err, expected_err);
+    ok(err == expected_errno, "%s errno=%d expected=%d\n", name, err, expected_errno);
     expect_buf(name, buf, b0, b1, b2, b3, b4, b5, b6, b7);
 }
 
@@ -57,12 +59,14 @@ static void run_null_dst(const char *name, size_t size, const unsigned char *src
         size_t count, int expected_ret)
 {
     int ret, err;
+    int expected_errno;
 
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn_l(NULL, size, src, count, NULL);
     err = *_errno();
+    expected_errno = expected_ret == 0 ? 7 : expected_ret;
     ok(ret == expected_ret, "%s ret=%d expected=%d\n", name, ret, expected_ret);
-    ok(err == expected_ret, "%s errno=%d expected=%d\n", name, err, expected_ret);
+    ok(err == expected_errno, "%s errno=%d expected=%d\n", name, err, expected_errno);
 }
 
 START_TEST(_mbsnbcpy_s)
