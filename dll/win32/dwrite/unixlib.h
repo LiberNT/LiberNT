@@ -30,6 +30,8 @@ struct create_font_object_params
     const void *data;
     UINT64 size;
     unsigned int index;
+    const DWRITE_FONT_AXIS_VALUE *axis_values;
+    UINT32 axis_value_count;
     UINT64 *object;
 };
 

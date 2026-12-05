@@ -723,6 +723,108 @@ static void test_font_set_axis_selection(IDWriteFontSet1 *set)
     check_font_set_axis_selection(set, ranges + 4, 1, TRUE, NULL, 0);
 }
 
+static void test_variable_font_faces(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const DWRITE_FONT_AXIS_VALUE request[][3] =
+    {
+        {{DWRITE_FONT_AXIS_TAG_WEIGHT, 650}},
+        {{DWRITE_FONT_AXIS_TAG_WEIGHT, 720}},
+        {{DWRITE_FONT_AXIS_TAG_WEIGHT, 1250}, {DWRITE_FONT_AXIS_TAG_WIDTH, 50}},
+        {{DWRITE_MAKE_OPENTYPE_TAG('D', 'C', 'B', 'A'), 2}, {DWRITE_FONT_AXIS_TAG_WEIGHT, 250},
+                {DWRITE_FONT_AXIS_TAG_WEIGHT, 700}},
+    };
+    static const struct
+    {
+        UINT32 count;
+        FLOAT weight_axis;
+        DWRITE_FONT_WEIGHT weight;
+        FLOAT width_axis;
+        DWRITE_FONT_STRETCH stretch;
+        UINT32 advance;
+    } expected[] =
+    {
+        {1, 650, 650, 100, DWRITE_FONT_STRETCH_NORMAL, 1500},
+        {1, 720, 720, 100, DWRITE_FONT_STRETCH_NORMAL, 1511},
+        {2, 1000, 999, 50, DWRITE_FONT_STRETCH_ULTRA_CONDENSED, 1455},
+        {3, 250, 250, 100, DWRITE_FONT_STRETCH_NORMAL, 1433},
+    };
+    static const UINT32 letter = 'H';
+    IDWriteFontFace5 *previous = NULL, *face;
+    IDWriteFontResource *resource;
+    IDWriteFontFile *file;
+    WCHAR path[MAX_PATH];
+    unsigned int i;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"VAR.TTF"))
+        return;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating variable font file returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontResource(factory, file, 0, &resource);
+    ok(hr == S_OK, "Creating variable font resource returned %#lx.\n", hr);
+    IDWriteFontFile_Release(file);
+    if (FAILED(hr))
+        return;
+
+    for (i = 0; i < ARRAYSIZE(request); ++i)
+    {
+        UINT32 j, count;
+        BOOL weight = FALSE, width = FALSE;
+        DWRITE_FONT_AXIS_VALUE values[14];
+        DWRITE_GLYPH_METRICS metrics;
+        UINT16 glyph;
+
+        hr = IDWriteFontResource_CreateFontFace(resource, DWRITE_FONT_SIMULATIONS_NONE,
+                request[i], expected[i].count, &face);
+        ok(hr == S_OK, "Creating selected face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        if (previous)
+        {
+            ok(!IDWriteFontFace5_Equals(face, (IDWriteFontFace *)previous),
+               "Selected faces %u and %u compare equal.\n", i - 1, i);
+            IDWriteFontFace5_Release(previous);
+        }
+        previous = face;
+
+        count = IDWriteFontFace5_GetFontAxisValueCount(face);
+        ok(count == ARRAYSIZE(values), "Face %u has %u axes.\n", i, count);
+        hr = IDWriteFontFace5_GetFontAxisValues(face, values, ARRAYSIZE(values));
+        ok(hr == S_OK, "Reading axes for face %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            for (j = 0; j < min(count, ARRAYSIZE(values)); ++j)
+            {
+                if (values[j].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT)
+                    weight = values[j].value == expected[i].weight_axis;
+                if (values[j].axisTag == DWRITE_FONT_AXIS_TAG_WIDTH)
+                    width = values[j].value == expected[i].width_axis;
+            }
+            ok(weight && width, "Face %u has unexpected selected coordinates.\n", i);
+        }
+        ok(IDWriteFontFace5_GetWeight(face) == expected[i].weight &&
+                IDWriteFontFace5_GetStretch(face) == expected[i].stretch,
+           "Face %u has weight %u and stretch %u.\n", i,
+           IDWriteFontFace5_GetWeight(face), IDWriteFontFace5_GetStretch(face));
+        hr = IDWriteFontFace5_GetGlyphIndices(face, &letter, 1, &glyph);
+        ok(hr == S_OK && glyph, "Getting H glyph for face %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr) && glyph)
+        {
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, &glyph, 1, &metrics, FALSE);
+            ok(hr == S_OK, "Getting design metrics for face %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+                ok(metrics.advanceWidth == expected[i].advance, "Face %u has advance %u, expected %u.\n",
+                   i, metrics.advanceWidth, expected[i].advance);
+        }
+    }
+
+    if (previous)
+        IDWriteFontFace5_Release(previous);
+    IDWriteFontResource_Release(resource);
+}
+
 static void test_font_set_selected_axes(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const DWRITE_FONT_AXIS_VALUE weight = {DWRITE_FONT_AXIS_TAG_WEIGHT, 650};
@@ -768,6 +870,20 @@ static void test_font_set_selected_axes(IDWriteFactory7 *factory, const WCHAR *d
                 if (SUCCEEDED(hr))
                 {
                     check_font_set_axis_selection(set, &selected, 1, FALSE, index, ARRAYSIZE(index));
+                    {
+                        IDWriteLocalizedStrings *weights;
+                        WCHAR text[16] = {0};
+                        BOOL exists;
+
+                        hr = IDWriteFontSet1_GetPropertyValues(set, 0, DWRITE_FONT_PROPERTY_ID_WEIGHT, &exists, &weights);
+                        ok(hr == S_OK && exists && weights, "Reading selected weight returned %#lx and %d.\n", hr, exists);
+                        if (SUCCEEDED(hr) && exists && weights)
+                        {
+                            hr = IDWriteLocalizedStrings_GetString(weights, 0, text, ARRAYSIZE(text));
+                            ok(hr == S_OK && !lstrcmpW(text, L"650"), "Selected weight returned %#lx and %ls.\n", hr, text);
+                            IDWriteLocalizedStrings_Release(weights);
+                        }
+                    }
                     hr = IDWriteFontSet1_GetFontFaceReference(set, 0, &retrieved);
                     ok(hr == S_OK, "GetFontFaceReference returned %#lx.\n", hr);
                     if (SUCCEEDED(hr))
@@ -1447,6 +1563,7 @@ START_TEST(FontAxisMetadata)
         test_font_set_lookup(factory, directory);
         test_explicit_font_set_builder(factory, directory);
         test_system_font_set_source(factory);
+        test_variable_font_faces(factory, directory);
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_STAT_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
