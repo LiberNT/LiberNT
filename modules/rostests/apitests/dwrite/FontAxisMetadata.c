@@ -905,6 +905,72 @@ static void check_named_family_reference(IDWriteFactory7 *factory, IDWriteFontSe
     }
 }
 
+static void check_named_family_order(IDWriteFactory7 *factory, IDWriteFontSet1 *set)
+{
+    static const DWRITE_FONT_FAMILY_MODEL models[] =
+    {
+        DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE,
+    };
+    unsigned int i, j;
+
+    for (i = 0; i < ARRAYSIZE(models); ++i)
+    {
+        IDWriteFontCollection2 *collection;
+        IDWriteFontFamily2 *family;
+        HRESULT hr;
+        UINT32 count;
+
+        hr = IDWriteFactory7_CreateFontCollectionFromFontSet(factory, (IDWriteFontSet *)set, models[i], &collection);
+        ok(hr == S_OK, "Creating collection model %u returned %#lx.\n", models[i], hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFontCollection2_GetFontFamily(collection, 0, &family);
+        IDWriteFontCollection2_Release(collection);
+        ok(hr == S_OK, "Getting family in model %u returned %#lx.\n", models[i], hr);
+        if (FAILED(hr))
+            continue;
+        count = IDWriteFontFamily2_GetFontCount(family);
+        ok(count == (i ? 40 : 20), "Model %u has %u entries.\n", models[i], count);
+        for (j = 0; j < count; ++j)
+        {
+            IDWriteFontFaceReference1 *extended;
+            IDWriteFontFaceReference *ref;
+            DWRITE_FONT_AXIS_VALUE axes[14] = {0};
+            float weight = -1.0f, slant = 100.0f;
+            unsigned int axis;
+
+            hr = IDWriteFontFamily2_GetFontFaceReference(family, j, &ref);
+            ok(hr == S_OK, "Getting family position %u returned %#lx.\n", j, hr);
+            if (FAILED(hr))
+                continue;
+            ok(IDWriteFontFaceReference_GetSimulations(ref) ==
+                    (j >= 20 ? DWRITE_FONT_SIMULATIONS_OBLIQUE : DWRITE_FONT_SIMULATIONS_NONE),
+                    "Model %u, position %u has simulations %#x.\n", models[i], j,
+                    IDWriteFontFaceReference_GetSimulations(ref));
+            hr = IDWriteFontFaceReference_QueryInterface(ref, &IID_IDWriteFontFaceReference1, (void **)&extended);
+            IDWriteFontFaceReference_Release(ref);
+            ok(hr == S_OK, "Querying family position %u returned %#lx.\n", j, hr);
+            if (FAILED(hr))
+                continue;
+            hr = IDWriteFontFaceReference1_GetFontAxisValues(extended, axes, ARRAYSIZE(axes));
+            IDWriteFontFaceReference1_Release(extended);
+            ok(hr == S_OK, "Reading family position %u returned %#lx.\n", j, hr);
+            if (FAILED(hr))
+                continue;
+            for (axis = 0; axis < ARRAYSIZE(axes); ++axis)
+            {
+                if (axes[axis].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT)
+                    weight = axes[axis].value;
+                else if (axes[axis].axisTag == DWRITE_FONT_AXIS_TAG_SLANT)
+                    slant = axes[axis].value;
+            }
+            ok(weight == 100 + ((j % 20) / 2) * 100 && slant == (j % 2 ? -10.0f : 0.0f),
+                    "Model %u, position %u has weight %f and slant %f.\n", models[i], j, weight, slant);
+        }
+        IDWriteFontFamily2_Release(family);
+    }
+}
+
 static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const struct
@@ -977,6 +1043,8 @@ static void test_font_set_named_instances(IDWriteFactory7 *factory, const WCHAR 
                             L"Black", L"Black");
                     check_named_instance_names(set, 19, L"Roboto Flex Black", L"RobotoFlex-Black", L"Roboto Flex",
                             L"Black", L"Black");
+                    if (!api)
+                        check_named_family_order(factory, set);
                 }
             }
             for (index = 0; index < min(IDWriteFontSet1_GetFontCount(set), fixtures[i].count); ++index)
