@@ -224,6 +224,7 @@ CreatePair(
         goto Failed;
 
     trace("round %lu: accept took %lu ms after %lu waits\n", Round, AcceptElapsed, AcceptWaits);
+    /* TODO: accept completing promptly on a pending connection needs a non-timing check */
 
     if (TuneRecvBuffer)
         SetRecvBuffer(Accepted);
@@ -307,6 +308,7 @@ TestPairRound(
 
     Result = WaitReadable(Reader, READY_TIMEOUT_MS, &Elapsed);
     ok(Result == 1, "round %lu: primed reader select returned %d error %d after %lu ms\n", Round, Result, WSAGetLastError(), Elapsed);
+    /* TODO: select reporting already queued data without waiting needs a non-timing check */
     if (Result == 1)
         Clear(Reader, Round, 'I');
 
@@ -334,6 +336,7 @@ TestPairRound(
 
     Result = WaitReadable(Reader, READY_TIMEOUT_MS, &Elapsed);
     ok(Result == 1, "round %lu: closed reader select returned %d after %lu ms\n", Round, Result, Elapsed);
+    /* TODO: select reporting a closed peer without waiting needs a non-timing check */
 
     closesocket(Reader);
 }
@@ -372,6 +375,7 @@ TestIdleNonBlockingAccept(void)
        "idle nonblocking accept returned %Iu error %d\n",
        (size_t)Accepted,
        Error);
+    /* TODO: a nonblocking accept on an idle listener returning at once needs a non-timing check */
     if (Accepted != INVALID_SOCKET)
         closesocket(Accepted);
 
