@@ -2774,16 +2774,18 @@ static HRESULT WINAPI dwritefontlist_GetFont(IDWriteFontList2 *iface, UINT32 ind
         return S_FALSE;
 
     if (index >= fontlist->font_count)
-        return E_INVALIDARG;
+        return E_FAIL;
 
     return create_font(fontlist->family, fontlist->fonts[index], (IDWriteFont3 **)font);
 }
 
 static DWRITE_LOCALITY WINAPI dwritefontlist1_GetFontLocality(IDWriteFontList2 *iface, UINT32 index)
 {
-    FIXME("%p, %u.\n", iface, index);
+    struct dwrite_fontlist *fontlist = impl_from_IDWriteFontList2(iface);
 
-    return DWRITE_LOCALITY_LOCAL;
+    TRACE("%p, %u.\n", iface, index);
+
+    return index < fontlist->font_count ? DWRITE_LOCALITY_LOCAL : DWRITE_LOCALITY_REMOTE;
 }
 
 static HRESULT fontlist_get_font(const struct dwrite_fontlist *fontlist, unsigned int index,
