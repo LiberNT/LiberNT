@@ -330,6 +330,7 @@ extern HRESULT create_trimmingsign(IDWriteFactory7 *factory, IDWriteTextFormat *
 extern HRESULT create_typography(IDWriteTypography**);
 extern HRESULT create_localizedstrings(IDWriteLocalizedStrings**);
 extern HRESULT add_localizedstring(IDWriteLocalizedStrings*,const WCHAR*,const WCHAR*);
+extern HRESULT add_localizedstring_sorted(IDWriteLocalizedStrings *iface, const WCHAR *locale, const WCHAR *string);
 extern HRESULT clone_localizedstrings(IDWriteLocalizedStrings *iface, IDWriteLocalizedStrings **strings);
 extern void    set_en_localizedstring(IDWriteLocalizedStrings*,const WCHAR*);
 extern void    sort_localizedstrings(IDWriteLocalizedStrings*);
