@@ -130,6 +130,7 @@ KMT_TESTFUNC Test_PoExtras;
 KMT_TESTFUNC Test_MmExtras;
 KMT_TESTFUNC Test_MmExtrasMapViewEx;
 KMT_TESTFUNC Test_SeExtras;
+KMT_TESTFUNC Test_IoCopyIntent;
 KMT_TESTFUNC Test_IoExtrasFile;
 KMT_TESTFUNC Test_IoExtrasIrp;
 KMT_TESTFUNC Test_IoExtrasWork;
@@ -1016,6 +1017,7 @@ const KMT_TEST TestList[] =
     { "MmExtras",                           Test_MmExtras },
     { "MmExtrasMapViewEx",                  Test_MmExtrasMapViewEx },
     { "SeExtras",                           Test_SeExtras },
+    { "IoCopyIntent",                       Test_IoCopyIntent },
     { "IoExtrasFile",                       Test_IoExtrasFile },
     { "IoExtrasIrp",                        Test_IoExtrasIrp },
     { "IoExtrasWork",                       Test_IoExtrasWork },
