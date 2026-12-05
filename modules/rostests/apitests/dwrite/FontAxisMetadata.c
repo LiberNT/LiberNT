@@ -2472,6 +2472,170 @@ static HRESULT get_system_set(IDWriteFactory7 *factory, enum system_font_set_kin
     return IDWriteFactory6_GetSystemFontSet((IDWriteFactory6 *)factory, kind == SYSTEM_SET_DOWNLOADABLE, set);
 }
 
+static void check_font_set_expiration(IDWriteFontSet1 *set, HANDLE expected)
+{
+    IDWriteFontSet2 *extended;
+    HANDLE event;
+    HRESULT hr;
+
+    hr = IDWriteFontSet1_QueryInterface(set, &IID_IDWriteFontSet2, (void **)&extended);
+    ok(hr == S_OK, "Querying the font set event interface returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    event = IDWriteFontSet2_GetExpirationEvent(extended);
+    ok(event == expected, "Expected expiration event %p, got %p.\n", expected, event);
+    IDWriteFontSet2_Release(extended);
+}
+
+static void check_collection_from_set_expiration(IDWriteFactory7 *factory, IDWriteFontSet *set, HANDLE expected)
+{
+    IDWriteFontCollection2 *base;
+    IDWriteFontCollection3 *collection;
+    HRESULT hr;
+
+    hr = IDWriteFactory6_CreateFontCollectionFromFontSet((IDWriteFactory6 *)factory, set,
+            DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &base);
+    ok(hr == S_OK, "Creating a collection from the set returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontCollection2_QueryInterface(base, &IID_IDWriteFontCollection3, (void **)&collection);
+    ok(hr == S_OK, "Querying the collection event interface returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(IDWriteFontCollection3_GetExpirationEvent(collection) == expected,
+                "The collection from the set has an unexpected expiration event.\n");
+        IDWriteFontCollection3_Release(collection);
+    }
+    IDWriteFontCollection2_Release(base);
+}
+
+static void test_system_font_expiration(void)
+{
+    static const DWRITE_FONT_PROPERTY property =
+    {
+        DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, L"Axis Metadata Sample", L"en-us",
+    };
+    static const UINT32 first_index[] = {0};
+    IDWriteFontCollection3 *collection;
+    IDWriteFontFamily2 *family;
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteFontSet2 *system_set;
+    IDWriteFontSet1 *set;
+    IDWriteFontSet *base;
+    IDWriteFactory7 *factory;
+    DWRITE_FONT_FAMILY_MODEL model;
+    unsigned int i;
+    HANDLE event;
+    HRESULT hr;
+
+    hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory7, (IUnknown **)&factory);
+    ok(hr == S_OK, "Creating the isolated factory returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_GetSystemFontSet(factory, FALSE, &system_set);
+    ok(hr == S_OK, "Getting the local system set returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory7_Release(factory);
+        return;
+    }
+
+    event = IDWriteFontSet2_GetExpirationEvent(system_set);
+    ok(event != NULL, "The system set has no expiration event.\n");
+    if (event)
+        ok(WaitForSingleObject(event, 0) == WAIT_TIMEOUT, "The current system set is already expired.\n");
+
+    for (i = 0; i < SYSTEM_SET_COUNT; ++i)
+    {
+        hr = get_system_set(factory, i, TRUE, &set);
+        ok(hr == S_OK, "Getting system set %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            check_font_set_expiration(set, event);
+            IDWriteFontSet1_Release(set);
+        }
+    }
+    hr = IDWriteFontSet2_GetFirstFontResources(system_set, &set);
+    ok(hr == S_OK, "Getting the first resources returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        check_font_set_expiration(set, event);
+        IDWriteFontSet1_Release(set);
+    }
+    hr = IDWriteFontSet_GetMatchingFonts((IDWriteFontSet *)system_set, &property, 1, &base);
+    ok(hr == S_OK, "Filtering the system set returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        check_font_set_expiration((IDWriteFontSet1 *)base, event);
+        IDWriteFontSet_Release(base);
+    }
+    if (IDWriteFontSet2_GetFontCount(system_set))
+    {
+        hr = IDWriteFontSet2_GetFilteredFonts__(system_set, first_index, ARRAYSIZE(first_index), &set);
+        ok(hr == S_OK, "Filtering the system set by index returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            check_font_set_expiration(set, event);
+            IDWriteFontSet1_Release(set);
+        }
+    }
+
+    for (model = DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC; model <= DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE; ++model)
+    {
+        hr = IDWriteFactory7_GetSystemFontCollection(factory, FALSE, model, &collection);
+        ok(hr == S_OK, "Getting collection for model %u returned %#lx.\n", model, hr);
+        if (FAILED(hr))
+            continue;
+        ok(IDWriteFontCollection3_GetExpirationEvent(collection) == event,
+                "Collection model %u has a different expiration event.\n", model);
+        hr = IDWriteFontCollection3_GetFontSet(collection, &set);
+        ok(hr == S_OK, "Getting the collection font set returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            check_font_set_expiration(set, event);
+            IDWriteFontSet1_Release(set);
+        }
+        if (model == DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC && IDWriteFontCollection3_GetFontFamilyCount(collection))
+        {
+            hr = IDWriteFontCollection3_GetFontFamily(collection, 0, &family);
+            ok(hr == S_OK, "Getting the first system font family returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteFontFamily2_GetFontSet(family, &set);
+                ok(hr == S_OK, "Getting the font family set returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    check_font_set_expiration(set, event);
+                    IDWriteFontSet1_Release(set);
+                }
+                IDWriteFontFamily2_Release(family);
+            }
+        }
+        IDWriteFontCollection3_Release(collection);
+    }
+
+    check_collection_from_set_expiration(factory, (IDWriteFontSet *)system_set, event);
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating the custom font set builder returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontSetBuilder2_AddFontSet(builder, (IDWriteFontSet *)system_set);
+        ok(hr == S_OK, "Adding the system set to the builder returned %#lx.\n", hr);
+        hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &base);
+        ok(hr == S_OK, "Creating a custom font set returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            check_font_set_expiration((IDWriteFontSet1 *)base, NULL);
+            check_collection_from_set_expiration(factory, base, NULL);
+            IDWriteFontSet_Release(base);
+        }
+        IDWriteFontSetBuilder2_Release(builder);
+    }
+    IDWriteFontSet2_Release(system_set);
+    IDWriteFactory7_Release(factory);
+}
+
 static void check_per_user_font_source(IDWriteFontSet *set, UINT32 expected)
 {
     static const DWRITE_FONT_PROPERTY property =
@@ -2548,6 +2712,7 @@ static void test_per_user_font_refresh(IDWriteFactory7 *factory)
 {
     IDWriteFontCollection3 *collections[2] = {0};
     IDWriteFontSet2 *sets[2] = {0};
+    HANDLE events[2];
     unsigned int i;
     HRESULT hr;
 
@@ -2562,16 +2727,27 @@ static void test_per_user_font_refresh(IDWriteFactory7 *factory)
         ok(hr == S_OK, "Getting system font set %u returned %#lx.\n", i, hr);
         if (FAILED(hr))
             break;
+        events[i] = IDWriteFontSet2_GetExpirationEvent(sets[i]);
+        ok(events[i] != NULL, "The system font set has no expiration event.\n");
+        ok(IDWriteFontCollection3_GetExpirationEvent(collections[i]) == events[i],
+                "The collection and system set have different expiration events.\n");
+        if (events[i])
+            ok(WaitForSingleObject(events[i], 0) == WAIT_TIMEOUT, "The current system set is already expired.\n");
         check_per_user_collection_font(collections[i], i);
         check_per_user_font_source((IDWriteFontSet *)sets[i], i);
         if (!i)
         {
             trace("Per-user font installation baseline captured.\n");
-            Sleep(80000);
+            Sleep(115000);
+            if (events[0])
+                ok(WaitForSingleObject(events[0], 0) == WAIT_OBJECT_0,
+                        "The old system set event was not signaled before re-query.\n");
         }
     }
     if (i == ARRAYSIZE(sets))
     {
+        if (events[0] && events[1])
+            ok(events[0] != events[1], "The replacement system set uses the old expiration event.\n");
         ok(!same_font_set((IUnknown *)sets[0], (IUnknown *)sets[1]), "The system set identity did not change.\n");
         ok(!same_font_set((IUnknown *)collections[0], (IUnknown *)collections[1]),
                 "The system collection identity did not change.\n");
@@ -3211,5 +3387,6 @@ START_TEST(FontAxisMetadata)
         test_per_user_system_font(factory);
     test_system_font_set_lifetime(factory);
     test_system_font_set_late_view();
+    test_system_font_expiration();
     IDWriteFactory7_Release(factory);
 }
