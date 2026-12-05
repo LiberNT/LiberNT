@@ -2391,25 +2391,54 @@ static HRESULT WINAPI dwritefontface_reference_GetFontFile(IDWriteFontFaceRefere
     return S_OK;
 }
 
-static UINT64 WINAPI dwritefontface_reference_GetLocalFileSize(IDWriteFontFaceReference *iface)
+static UINT64 fontfile_stream_get_size(IDWriteFontFileStream *stream)
 {
-    FIXME("%p.\n", iface);
+    UINT64 size = 0;
 
-    return 0;
+    return SUCCEEDED(IDWriteFontFileStream_GetFileSize(stream, &size)) ? size : 0;
+}
+
+static HRESULT fontfile_stream_get_time(IDWriteFontFileStream *stream, FILETIME *writetime)
+{
+    ULARGE_INTEGER time;
+    HRESULT hr;
+
+    time.QuadPart = 0;
+    hr = IDWriteFontFileStream_GetLastWriteTime(stream, &time.QuadPart);
+    if (hr == E_NOTIMPL)
+        time.QuadPart = 0;
+    else if (FAILED(hr))
+        return hr;
+
+    writetime->dwLowDateTime = time.u.LowPart;
+    writetime->dwHighDateTime = time.u.HighPart;
+    return S_OK;
 }
 
 static UINT64 WINAPI dwritefontface_reference_GetFileSize(IDWriteFontFaceReference *iface)
 {
-    FIXME("%p.\n", iface);
+    struct dwrite_fontface *face = impl_from_IDWriteFontFaceReference(iface);
 
-    return 0;
+    TRACE("%p.\n", iface);
+
+    return fontfile_stream_get_size(face->stream);
+}
+
+static UINT64 WINAPI dwritefontface_reference_GetLocalFileSize(IDWriteFontFaceReference *iface)
+{
+    return dwritefontface_reference_GetFileSize(iface);
 }
 
 static HRESULT WINAPI dwritefontface_reference_GetFileTime(IDWriteFontFaceReference *iface, FILETIME *writetime)
 {
-    FIXME("%p, %p.\n", iface, writetime);
+    struct dwrite_fontface *face = impl_from_IDWriteFontFaceReference(iface);
 
-    return E_NOTIMPL;
+    TRACE("%p, %p.\n", iface, writetime);
+
+    if (!writetime)
+        return E_INVALIDARG;
+
+    return fontfile_stream_get_time(face->stream, writetime);
 }
 
 static DWRITE_LOCALITY WINAPI dwritefontface_reference_GetLocality(IDWriteFontFaceReference *iface)
@@ -7582,25 +7611,44 @@ static HRESULT WINAPI fontfacereference_GetFontFile(IDWriteFontFaceReference1 *i
     return hr;
 }
 
-static UINT64 WINAPI fontfacereference_GetLocalFileSize(IDWriteFontFaceReference1 *iface)
-{
-    FIXME("%p.\n", iface);
-
-    return 0;
-}
-
 static UINT64 WINAPI fontfacereference_GetFileSize(IDWriteFontFaceReference1 *iface)
 {
-    FIXME("%p.\n", iface);
+    struct dwrite_fontfacereference *reference = impl_from_IDWriteFontFaceReference1(iface);
+    IDWriteFontFileStream *stream;
+    UINT64 size;
 
-    return 0;
+    TRACE("%p.\n", iface);
+
+    if (FAILED(get_filestream_from_file(reference->file, &stream)))
+        return 0;
+
+    size = fontfile_stream_get_size(stream);
+    IDWriteFontFileStream_Release(stream);
+    return size;
+}
+
+static UINT64 WINAPI fontfacereference_GetLocalFileSize(IDWriteFontFaceReference1 *iface)
+{
+    return fontfacereference_GetFileSize(iface);
 }
 
 static HRESULT WINAPI fontfacereference_GetFileTime(IDWriteFontFaceReference1 *iface, FILETIME *writetime)
 {
-    FIXME("%p, %p.\n", iface, writetime);
+    struct dwrite_fontfacereference *reference = impl_from_IDWriteFontFaceReference1(iface);
+    IDWriteFontFileStream *stream;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p.\n", iface, writetime);
+
+    if (!writetime)
+        return E_INVALIDARG;
+
+    if (FAILED(hr = get_filestream_from_file(reference->file, &stream)))
+        return hr;
+
+    hr = fontfile_stream_get_time(stream, writetime);
+    IDWriteFontFileStream_Release(stream);
+    return hr;
 }
 
 static DWRITE_LOCALITY WINAPI fontfacereference_GetLocality(IDWriteFontFaceReference1 *iface)
