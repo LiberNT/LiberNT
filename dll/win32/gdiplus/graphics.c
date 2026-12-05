@@ -6871,6 +6871,11 @@ GpStatus WINGDIPAPI GdipMeasureCharacterRanges(GpGraphics* graphics,
 
         TRACE("bounds %s\n", debugstr_rectf(&bounds));
 
+#ifdef __REACTOS__
+        /* Ranges are aligned by the height of their lines, without the bottom margin of the measured bounds */
+        if (bounds.Height > 0.0f && !stringFormat->generic_typographic)
+            bounds.Height -= get_font_em_world(graphics, font) / 8.0f;
+#endif
         if (stringFormat->line_align == StringAlignmentCenter)
             offsety = (layoutRect->Height - bounds.Height) / 2.0f;
         else if (stringFormat->line_align == StringAlignmentFar)
@@ -6888,6 +6893,9 @@ GpStatus WINGDIPAPI GdipMeasureCharacterRanges(GpGraphics* graphics,
     if (scaled_rect.Width == 0.0f &&
         (stringFormat->align == StringAlignmentCenter || stringFormat->align == StringAlignmentFar))
         scaled_rect.X -= margin_x * args.rel_width * stringFormat->align;
+    /* Far-aligned ranges end at the far edge of the layout, without the trailing margin */
+    if (stringFormat->align == StringAlignmentFar)
+        scaled_rect.X += margin_x * args.rel_width;
 #endif
     if (scaled_rect.Width >= 0.5f)
     {
