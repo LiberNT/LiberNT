@@ -67,6 +67,12 @@ struct Line
 {
     std::vector<Cell> Cells;
     bool Wrapped = false;
+
+    int CellSpan(size_t column) const
+    {
+        return column + 1 < Cells.size() && (Cells[column].Attr.Flags & CellWide) &&
+               (Cells[column + 1].Attr.Flags & CellWideTail) ? 2 : 1;
+    }
 };
 
 enum class CursorShape
