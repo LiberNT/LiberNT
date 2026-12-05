@@ -69,6 +69,8 @@ typedef struct _WFP_EVENT
     NTSTATUS AssociateZeroStatus;
     NTSTATUS AssociateNoDeleteStatus;
     ULONG InjectionState;
+    NTSTATUS SecurityStatus;
+    BOOLEAN Reinjected;
     UINT32 InterfaceIndex;
     UINT32 SubInterfaceIndex;
     BOOLEAN ValuesValid;
@@ -511,6 +513,14 @@ DatagramClassify(
         Event->Protocol = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_IP_PROTOCOL].value.uint8;
         Event->Flags = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_FLAGS].value.uint32;
         Event->InjectionState = State;
+        if (NetBufferList != NULL)
+        {
+            FWPS_PACKET_LIST_INFORMATION0 Information = {0};
+
+            Event->SecurityStatus = FwpsGetPacketListSecurityInformation0(
+                NetBufferList, FWPS_PACKET_LIST_INFORMATION_QUERY_FWP, &Information);
+            Event->Reinjected = Information.fwpInformation.isReinjected;
+        }
         Event->InterfaceIndex = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_INTERFACE_INDEX].value.uint32;
         Event->SubInterfaceIndex = Values->incomingValue[FWPS_FIELD_DATAGRAM_DATA_V4_SUB_INTERFACE_INDEX].value.uint32;
         Event->ValuesValid = IsType(Values, FWPS_FIELD_DATAGRAM_DATA_V4_IP_PROTOCOL, FWP_UINT8) &&
@@ -771,6 +781,68 @@ TestManagementErrors(VOID)
 
 static
 VOID
+TestPacketSecurityInformation(VOID)
+{
+    static const UINT32 Flags[] = {
+        0, FWPS_PACKET_LIST_INFORMATION_QUERY_INBOUND,
+        FWPS_PACKET_LIST_INFORMATION_QUERY_OUTBOUND,
+        FWPS_PACKET_LIST_INFORMATION_QUERY_INVALID_MASK,
+        FWPS_PACKET_LIST_INFORMATION_QUERY_IPSEC,
+        FWPS_PACKET_LIST_INFORMATION_QUERY_FWP,
+        FWPS_PACKET_LIST_INFORMATION_QUERY_ALL_INBOUND,
+        FWPS_PACKET_LIST_INFORMATION_QUERY_ALL_OUTBOUND,
+        0x80000000, 0xffffffff
+    };
+    NET_BUFFER_LIST_POOL_PARAMETERS Parameters = {0};
+    FWPS_PACKET_LIST_INFORMATION0 Information, Expected;
+    PNET_BUFFER_LIST Packet;
+    NDIS_HANDLE Pool;
+    NTSTATUS Status, ExpectedStatus;
+    ULONG Index;
+
+    Parameters.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    Parameters.Header.Revision = NET_BUFFER_LIST_POOL_PARAMETERS_REVISION_1;
+    Parameters.Header.Size = NDIS_SIZEOF_NET_BUFFER_LIST_POOL_PARAMETERS_REVISION_1;
+    Parameters.ProtocolId = NDIS_PROTOCOL_ID_DEFAULT;
+    Parameters.fAllocateNetBuffer = TRUE;
+    Parameters.PoolTag = 'UdpW';
+    Pool = NdisAllocateNetBufferListPool(NULL, &Parameters);
+    ok(Pool != NULL, "Could not allocate packet list pool\n");
+    if (Pool == NULL)
+        return;
+
+    Packet = NdisAllocateNetBufferList(Pool, 0, 0);
+    ok(Packet != NULL, "Could not allocate packet list\n");
+    if (Packet != NULL)
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(Flags); ++Index)
+        {
+            RtlFillMemory(&Information, sizeof(Information), 0xbb);
+            RtlCopyMemory(&Expected, &Information, sizeof(Expected));
+            ExpectedStatus = STATUS_SUCCESS;
+            if ((Flags[Index] & FWPS_PACKET_LIST_INFORMATION_QUERY_INVALID_MASK) ==
+                FWPS_PACKET_LIST_INFORMATION_QUERY_INVALID_MASK)
+                ExpectedStatus = STATUS_FWP_INVALID_FLAGS;
+            else if (Flags[Index] & FWPS_PACKET_LIST_INFORMATION_QUERY_IPSEC)
+                Expected.ipsecInformation.flags = 0;
+
+            Status = FwpsGetPacketListSecurityInformation0(Packet, Flags[Index], &Information);
+            ok_eq_hex(Status, ExpectedStatus);
+            ok(RtlEqualMemory(&Information, &Expected, sizeof(Expected)),
+               "Unexpected packet information for flags %08lx\n", (ULONG)Flags[Index]);
+        }
+
+        Status = FwpsGetPacketListSecurityInformation0(NULL, 0, &Information);
+        ok_eq_hex(Status, STATUS_FWP_NULL_POINTER);
+        Status = FwpsGetPacketListSecurityInformation0(Packet, 0, NULL);
+        ok_eq_hex(Status, STATUS_FWP_NULL_POINTER);
+        NdisFreeNetBufferList(Packet);
+    }
+    NdisFreeNetBufferListPool(Pool);
+}
+
+static
+VOID
 TestSetup(
     _In_ PDEVICE_OBJECT DeviceObject)
 {
@@ -793,6 +865,7 @@ TestSetup(
     Status = FwpsInjectionHandleCreate0(AF_INET, FWPS_INJECTION_TYPE_TRANSPORT, &InjectionHandle);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
+    TestPacketSecurityInformation();
     TestManagementErrors();
 
     Status = FwpmTransactionBegin0(EngineHandle, 0);
@@ -998,6 +1071,8 @@ CheckDatagram(
 
     ok(Event->FlowContext == 0x1000ULL + ContextPort, "%s[%ld]: flow context %I64x\n", Phase, Index, Event->FlowContext);
     ok(Event->InjectionState == InjectionState, "%s[%ld]: injection state %lu\n", Phase, Index, Event->InjectionState);
+    ok_eq_hex(Event->SecurityStatus, STATUS_SUCCESS);
+    ok_eq_uint(Event->Reinjected, InjectionState != FWPS_PACKET_NOT_INJECTED);
     if (FlowEvent >= 0)
     {
         ok(Event->FlowHandle == Events[FlowEvent].FlowHandle && Event->EndpointHandle == Events[FlowEvent].EndpointHandle,

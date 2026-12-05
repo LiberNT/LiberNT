@@ -163,9 +163,11 @@ IopAllocateFileObject(
 
     if (OpenPacket->QueryOnly || OpenPacket->DeleteOnly)
     {
-        RtlZeroMemory(&OpenPacket->LocalFileObject->ObjectHeader, sizeof(OBJECT_HEADER));
-        OpenPacket->LocalFileObject->ObjectHeader.PointerCount = 1;
-        FileObject = (PFILE_OBJECT)&OpenPacket->LocalFileObject->FileObjectBody;
+        POBJECT_HEADER ObjectHeader = (POBJECT_HEADER)OpenPacket->LocalFileObject;
+
+        RtlZeroMemory(ObjectHeader, FIELD_OFFSET(OBJECT_HEADER, Body));
+        ObjectHeader->PointerCount = 1;
+        FileObject = &OpenPacket->LocalFileObject->FileObjectBody;
         RtlZeroMemory(FileObject, sizeof(FILE_OBJECT));
         *Status = STATUS_SUCCESS;
     }
