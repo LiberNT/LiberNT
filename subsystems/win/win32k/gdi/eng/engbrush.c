@@ -605,6 +605,7 @@ EBRUSHOBJ_bRealizeBrush(EBRUSHOBJ *pebo, BOOL bCallDriver)
         return bResult;
     }
 
+    /* TODO: halftone pattern brushes on 1bpp targets with the GDI halftone engine (8x8 cell over the adjusted NTSC grey), mono DDB patterns included; ordered dither and plain colour translation used instead */
     if ((pebo->psurfTrg->SurfObj.iBitmapFormat == BMF_1BPP) &&
         (pbr->flAttrs & (BR_IS_BITMAP | BR_IS_DIB)) &&
         (psurfPattern->SurfObj.iBitmapFormat >= BMF_1BPP) &&
