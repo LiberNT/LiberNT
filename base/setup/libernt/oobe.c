@@ -261,6 +261,7 @@ WriteUserRegion(
         RegCloseKey(hKey);
     }
 
+    /* FIXME: Preload keeps only the chosen layout; a layout of another language loses the substitute pair Setup wrote */
     RegDeleteTreeW(hUser, L"Keyboard Layout\\Preload");
     if (RegCreateKeyExW(hUser, L"Keyboard Layout\\Preload", 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
     {
