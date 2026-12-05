@@ -7937,20 +7937,59 @@ static HRESULT WINAPI dwritefontset_FindFontFace(IDWriteFontSet3 *iface, IDWrite
             face ? face->simulations : DWRITE_FONT_SIMULATIONS_NONE, index, exists);
 }
 
+static HRESULT fontset_get_property_list(const struct dwrite_fontset *set, DWRITE_FONT_PROPERTY_ID id,
+        const WCHAR *preferred_locales, IDWriteStringList **ret)
+{
+    IDWriteStringList *list;
+    unsigned int i;
+    HRESULT hr;
+
+    *ret = NULL;
+    if ((unsigned int)id > DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME)
+        return E_INVALIDARG;
+    if (FAILED(hr = create_font_property_list(&list)))
+        return hr;
+
+    if (id != DWRITE_FONT_PROPERTY_ID_NONE)
+    {
+        for (i = 0; i < set->count; ++i)
+        {
+            IDWriteLocalizedStrings *strings = fontset_entry_get_property(set->entries[i], id);
+            if (!strings)
+                continue;
+            hr = font_property_list_add_strings(list, strings, preferred_locales);
+            IDWriteLocalizedStrings_Release(strings);
+            if (FAILED(hr))
+            {
+                IDWriteStringList_Release(list);
+                return hr;
+            }
+        }
+    }
+
+    *ret = list;
+    return S_OK;
+}
+
 static HRESULT WINAPI dwritefontset_GetPropertyValues__(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY_ID id,
         IDWriteStringList **values)
 {
-    FIXME("%p, %d, %p.\n", iface, id, values);
+    TRACE("%p, %d, %p.\n", iface, id, values);
 
-    return E_NOTIMPL;
+    return fontset_get_property_list(impl_from_IDWriteFontSet3(iface), id, NULL, values);
 }
 
 static HRESULT WINAPI dwritefontset_GetPropertyValues_(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY_ID id,
-        WCHAR const *preferred_locales, IDWriteStringList **values)
+        const WCHAR *preferred_locales, IDWriteStringList **values)
 {
-    FIXME("%p, %d, %s, %p.\n", iface, id, debugstr_w(preferred_locales), values);
+    TRACE("%p, %d, %s, %p.\n", iface, id, debugstr_w(preferred_locales), values);
 
-    return E_NOTIMPL;
+    if (!preferred_locales || preferred_locales[wcscspn(preferred_locales, L" \t\r\n")])
+    {
+        *values = NULL;
+        return E_INVALIDARG;
+    }
+    return fontset_get_property_list(impl_from_IDWriteFontSet3(iface), id, preferred_locales, values);
 }
 
 static HRESULT WINAPI dwritefontset_GetPropertyValues(IDWriteFontSet3 *iface, UINT32 index, DWRITE_FONT_PROPERTY_ID id,
@@ -7972,14 +8011,6 @@ static HRESULT WINAPI dwritefontset_GetPropertyValues(IDWriteFontSet3 *iface, UI
     *exists = !!*values;
 
     return S_OK;
-}
-
-static HRESULT WINAPI dwritefontset_GetPropertyOccurrenceCount(IDWriteFontSet3 *iface, DWRITE_FONT_PROPERTY const *property,
-        UINT32 *count)
-{
-    FIXME("%p, %p, %p.\n", iface, property, count);
-
-    return E_NOTIMPL;
 }
 
 static BOOL fontset_entry_is_matching(struct dwrite_fontset_entry *entry, DWRITE_FONT_PROPERTY const *props,
@@ -8143,6 +8174,28 @@ static BOOL fontset_entry_matches_properties(struct dwrite_fontset_entry *entry,
             return matches;
     }
     return !select_any;
+}
+
+static HRESULT WINAPI dwritefontset_GetPropertyOccurrenceCount(IDWriteFontSet3 *iface,
+        const DWRITE_FONT_PROPERTY *property, UINT32 *count)
+{
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
+    unsigned int i;
+
+    TRACE("%p, %p, %p.\n", iface, property, count);
+
+    if (!count)
+        return E_INVALIDARG;
+    *count = 0;
+    if (!property)
+        return E_INVALIDARG;
+
+    for (i = 0; i < set->count; ++i)
+    {
+        if (fontset_entry_matches_properties(set->entries[i], property, 1, FALSE))
+            ++*count;
+    }
+    return S_OK;
 }
 
 static UINT32 fontset_get_property_indices(struct dwrite_fontset *set, const DWRITE_FONT_PROPERTY *props,

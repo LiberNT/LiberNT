@@ -1012,6 +1012,82 @@ static void test_system_font_set_source(IDWriteFactory7 *factory)
     IDWriteFontSet2_Release(base);
 }
 
+static void check_font_property_inventory(IDWriteFontSet1 *set)
+{
+    static const WCHAR *const preferred[] = {L"", L"fr-fr", L"zz-ZZ;fr-fr", L"zz-ZZ,fr-fr"};
+    static const WCHAR *const names[] = {L"Zulu name", L"Alpha name", L"Nom francais"};
+    static const WCHAR *const locales[] = {L"en-us", L"en-us", L"fr-fr"};
+    static const DWRITE_FONT_PROPERTY queries[] =
+    {
+        {DWRITE_FONT_PROPERTY_ID_FULL_NAME, L"ZULU NAME", L"de-de"},
+        {DWRITE_FONT_PROPERTY_ID_FULL_NAME, L"Absent", NULL},
+        {DWRITE_FONT_PROPERTY_ID_WEIGHT, L"730", NULL},
+    };
+    static const UINT32 occurrences[] = {2, 0, 0};
+    IDWriteStringList *strings;
+    IDWriteLocalizedStrings *localized;
+    WCHAR text[32] = {0};
+    UINT32 i, count;
+    HRESULT hr;
+
+    hr = IDWriteFontSet1_GetPropertyValues__(set, DWRITE_FONT_PROPERTY_ID_FULL_NAME, &strings);
+    ok(hr == S_OK && strings, "Getting full-name inventory returned %#lx.\n", hr);
+    if (SUCCEEDED(hr) && strings)
+    {
+        ok(IDWriteStringList_GetCount(strings) == ARRAYSIZE(names), "Unexpected number of distinct names.\n");
+        for (i = 0; i < ARRAYSIZE(names); ++i)
+        {
+            hr = IDWriteStringList_GetString(strings, i, text, ARRAYSIZE(text));
+            ok(hr == S_OK && !lstrcmpW(text, names[i]), "Name %u returned %#lx and %ls.\n", i, hr, text);
+            hr = IDWriteStringList_GetLocaleName(strings, i, text, ARRAYSIZE(text));
+            ok(hr == S_OK && !lstrcmpW(text, locales[i]), "Locale %u returned %#lx and %ls.\n", i, hr, text);
+        }
+        text[0] = 0xcccc;
+        hr = IDWriteStringList_GetString(strings, 0, text, 0);
+        ok(hr == E_NOT_SUFFICIENT_BUFFER && text[0] == 0xcccc, "Zero capacity returned %#lx and %#x.\n", hr, text[0]);
+        hr = IDWriteStringList_GetStringLength(strings, ARRAYSIZE(names), &count);
+        ok(hr == E_FAIL && count == ~0u, "Reading length beyond inventory returned %#lx and %u.\n", hr, count);
+        hr = IDWriteStringList_QueryInterface(strings, &IID_IDWriteLocalizedStrings, (void **)&localized);
+        ok(hr == S_OK, "Querying localized strings returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(IDWriteLocalizedStrings_GetCount(localized) == ARRAYSIZE(names), "Unexpected localized inventory count.\n");
+            IDWriteLocalizedStrings_Release(localized);
+        }
+        IDWriteStringList_Release(strings);
+    }
+
+    for (i = 0; i < ARRAYSIZE(preferred); ++i)
+    {
+        hr = IDWriteFontSet1_GetPropertyValues_(set, DWRITE_FONT_PROPERTY_ID_FULL_NAME, preferred[i], &strings);
+        ok(hr == S_OK && strings, "Inventory with locale preference %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr) && strings)
+        {
+            ok(IDWriteStringList_GetCount(strings) == 1, "Unexpected result count for locale preference %u.\n", i);
+            hr = IDWriteStringList_GetString(strings, 0, text, ARRAYSIZE(text));
+            ok(hr == S_OK && !lstrcmpW(text, i ? names[2] : names[0]),
+               "Locale preference %u returned %#lx and %ls.\n", i, hr, text);
+            IDWriteStringList_Release(strings);
+        }
+    }
+
+    hr = IDWriteFontSet1_GetPropertyValues__(set, DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, &strings);
+    ok(hr == S_OK && strings, "Inventory of missing property returned %#lx.\n", hr);
+    if (SUCCEEDED(hr) && strings)
+    {
+        ok(!IDWriteStringList_GetCount(strings), "Missing family property has values.\n");
+        IDWriteStringList_Release(strings);
+    }
+    strings = (void *)0xdeadbeef;
+    hr = IDWriteFontSet1_GetPropertyValues__(set, (DWRITE_FONT_PROPERTY_ID)0xff, &strings);
+    ok(hr == E_INVALIDARG && !strings, "Invalid property returned %#lx and %p.\n", hr, strings);
+    for (i = 0; i < ARRAYSIZE(queries); ++i)
+    {
+        hr = IDWriteFontSet1_GetPropertyOccurrenceCount(set, &queries[i], &count);
+        ok(hr == S_OK && count == occurrences[i], "Occurrence query %u returned %#lx and %u.\n", i, hr, count);
+    }
+}
+
 static void test_explicit_font_set_builder(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const DWRITE_FONT_PROPERTY props[] =
@@ -1150,6 +1226,8 @@ static void test_explicit_font_set_builder(IDWriteFactory7 *factory, const WCHAR
         }
         IDWriteFontFaceReference1_Release(retrieved);
     }
+
+    check_font_property_inventory(set);
 
     hr = IDWriteFontSet1_GetPropertyValues(set, 1, DWRITE_FONT_PROPERTY_ID_FULL_NAME, &exists, &strings);
     ok(hr == S_OK && exists, "Reading explicit full name returned %#lx, exists %d.\n", hr, exists);
