@@ -317,6 +317,7 @@ struct dwrite_font_data
     DWRITE_FONT_FACE_TYPE face_type;
     IDWriteFontFile *file;
     UINT32 face_index;
+    struct dwrite_fontset_entry *fontset_entry;
 
     WCHAR *facename;
 
@@ -500,6 +501,7 @@ struct dwrite_fontset_entry_desc
     const DWRITE_FONT_PROPERTY *props;
     unsigned int property_count;
     BOOL explicit_metadata;
+    BOOL named_instance;
 };
 
 struct dwrite_fontset_entry
@@ -514,6 +516,7 @@ struct dwrite_fontset_entry
     unsigned int axis_value_count;
     struct dwrite_var_axis *axes;
     unsigned int axis_count;
+    BOOL named_instance;
     IDWriteLocalizedStrings *props[DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FACE_NAME + 1];
 };
 
@@ -814,6 +817,8 @@ static void release_font_data(struct dwrite_font_data *data)
         IDWriteLocalizedStrings_Release(data->family_names);
 
     dwrite_cmap_release(&data->cmap);
+    if (data->fontset_entry)
+        release_fontset_entry(data->fontset_entry);
     IDWriteFontFile_Release(data->file);
     free(data->facename);
     free(data);
@@ -2354,6 +2359,10 @@ static HRESULT get_fontface_from_font(struct dwrite_font *font, IDWriteFontFace5
 
     *fontface = NULL;
 
+    if (data->fontset_entry)
+        return fontset_create_fontface(font->family->collection->factory, data->fontset_entry,
+                data->simulations, fontface);
+
     desc.factory = font->family->collection->factory;
     desc.face_type = data->face_type;
     desc.file = data->file;
@@ -2617,11 +2626,13 @@ static BOOL WINAPI dwritefont3_Equals(IDWriteFont3 *iface, IDWriteFont *other)
 static HRESULT WINAPI dwritefont3_GetFontFaceReference(IDWriteFont3 *iface, IDWriteFontFaceReference **reference)
 {
     struct dwrite_font *font = impl_from_IDWriteFont3(iface);
+    const struct dwrite_fontset_entry *entry = font->data->fontset_entry;
 
     TRACE("%p, %p.\n", iface, reference);
 
     return IDWriteFactory7_CreateFontFaceReference(font->family->collection->factory, font->data->file,
-            font->data->face_index, font->data->simulations, font->data->axis, ARRAY_SIZE(font->data->axis),
+            font->data->face_index, font->data->simulations, entry ? entry->axis_values : font->data->axis,
+            entry ? entry->axis_value_count : ARRAY_SIZE(font->data->axis),
             (IDWriteFontFaceReference1 **)reference);
 }
 
@@ -4559,6 +4570,7 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
     struct dwrite_font_props props;
     struct dwrite_font_data *data;
     WCHAR familyW[255], faceW[255];
+    unsigned int i;
     HRESULT hr;
 
     *ret = NULL;
@@ -4611,6 +4623,20 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
         set_en_localizedstring(data->names, faceW);
     }
 
+    if (desc->fontset_entry && desc->fontset_entry->named_instance)
+    {
+        data->fontset_entry = addref_fontset_entry(desc->fontset_entry);
+        data->simulations = desc->simulations;
+        for (i = 0; i < data->fontset_entry->axis_value_count; ++i)
+        {
+            const DWRITE_FONT_AXIS_VALUE *axis = &data->fontset_entry->axis_values[i];
+
+            if (axis->axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT)
+                data->weight = font_weight_from_axis(axis->value);
+            else if (axis->axisTag == DWRITE_FONT_AXIS_TAG_WIDTH)
+                data->stretch = font_stretch_from_axis(axis->value);
+        }
+    }
     init_font_prop_vec(data->weight, data->stretch, data->style, &data->propvec);
 
     data->axis[0].axisTag = DWRITE_FONT_AXIS_TAG_WEIGHT;
@@ -4646,6 +4672,8 @@ static HRESULT init_font_data_from_font(const struct dwrite_font_data *src, DWRI
     memset(data->info_strings, 0, sizeof(data->info_strings));
     data->names = NULL;
     IDWriteFontFile_AddRef(data->file);
+    if (data->fontset_entry)
+        addref_fontset_entry(data->fontset_entry);
     IDWriteLocalizedStrings_AddRef(data->family_names);
 
     create_localizedstrings(&data->names);
@@ -5062,9 +5090,9 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
     collection->set.count = set->count;
     for (i = 0; i < set->count; ++i)
     {
-        const struct dwrite_fontset_entry *entry = set->entries[i];
+        struct dwrite_fontset_entry *entry = set->entries[i];
         IDWriteFontFileStream *stream;
-        struct fontface_desc desc;
+        struct fontface_desc desc = {0};
 
         collection->set.entries[i] = addref_fontset_entry(set->entries[i]);
 
@@ -5080,7 +5108,7 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
         desc.stream = stream;
         desc.index = entry->face_index;
         desc.simulations = entry->simulations;
-        desc.font_data = NULL;
+        desc.fontset_entry = entry;
 
 #ifdef __REACTOS__
         hr = collection_add_font_entry(collection, &desc,
@@ -5215,7 +5243,7 @@ static HRESULT eudc_collection_add_family(IDWriteFactory7 *factory, struct dwrit
     /* fill with faces */
     for (i = 0; i < face_count; i++) {
         struct dwrite_font_data *font_data;
-        struct fontface_desc desc;
+        struct fontface_desc desc = {0};
 
         /* Allocate new font data structure. */
         desc.factory = factory;
@@ -9166,20 +9194,46 @@ static HRESULT fontset_create_from_font_data(IDWriteFactory7 *factory, struct dw
     struct dwrite_fontset_entry **entries = NULL;
     struct dwrite_fontset *object;
     unsigned int i;
+    HRESULT hr;
 
     if (!(object = calloc(1, sizeof(*object))))
         return E_OUTOFMEMORY;
 
     if (count)
     {
-        entries = calloc(count, sizeof(*entries));
+        if (!(entries = calloc(count, sizeof(*entries))))
+        {
+            free(object);
+            return E_OUTOFMEMORY;
+        }
 
         /* FIXME: set available properties too */
 
         for (i = 0; i < count; ++i)
         {
-            fontset_create_entry(fonts[i]->file, fonts[i]->face_type, fonts[i]->face_index,
-                    fonts[i]->simulations, &entries[i]);
+            const struct dwrite_font_data *data = fonts[i];
+            const struct dwrite_fontset_entry *source = data->fontset_entry;
+            struct dwrite_fontset_entry *entry;
+
+            if (FAILED(hr = fontset_create_entry(data->file, data->face_type, data->face_index,
+                    data->simulations, &entry)))
+                goto failed;
+
+            if (source)
+            {
+                size_t size = source->axis_value_count * sizeof(*source->axis_values);
+
+                if (!(entry->axis_values = malloc(size)))
+                {
+                    release_fontset_entry(entry);
+                    hr = E_OUTOFMEMORY;
+                    goto failed;
+                }
+                memcpy(entry->axis_values, source->axis_values, size);
+                entry->axis_value_count = source->axis_value_count;
+                entry->named_instance = TRUE;
+            }
+            entries[i] = entry;
         }
     }
     init_fontset(object, factory, entries, count, FALSE);
@@ -9187,6 +9241,13 @@ static HRESULT fontset_create_from_font_data(IDWriteFactory7 *factory, struct dw
     *ret = (IDWriteFontSet1 *)&object->IDWriteFontSet3_iface;
 
     return S_OK;
+
+failed:
+    while (i)
+        release_fontset_entry(entries[--i]);
+    free(entries);
+    free(object);
+    return hr;
 }
 
 static HRESULT WINAPI dwritefontsetbuilder_QueryInterface(IDWriteFontSetBuilder2 *iface,
@@ -9350,6 +9411,7 @@ static HRESULT fontset_builder_add_entry(struct dwrite_fontset_builder *builder,
         entry->source_type = DWRITE_FONT_SOURCE_TYPE_PER_MACHINE;
     entry->axis_values = desc->axis_values;
     entry->axis_value_count = desc->axis_value_count;
+    entry->named_instance = desc->named_instance;
     builder->entries[builder->count++] = entry;
 
     return S_OK;
@@ -9379,7 +9441,9 @@ static HRESULT fontset_get_reference_axes(IDWriteFontFaceReference *reference, s
 static HRESULT fontset_builder_add_file(struct dwrite_fontset_builder *builder, IDWriteFontFile *file)
 {
     struct dwrite_fontset_entry_desc desc = { 0 };
+    struct file_stream_desc stream_desc;
     DWRITE_FONT_FILE_TYPE filetype;
+    size_t original_count = builder->count;
     unsigned int i, face_count;
     BOOL supported = FALSE;
     HRESULT hr;
@@ -9391,11 +9455,46 @@ static HRESULT fontset_builder_add_file(struct dwrite_fontset_builder *builder, 
     if (!supported)
         return DWRITE_E_FILEFORMAT;
 
+    if (FAILED(hr = get_filestream_from_file(file, &stream_desc.stream)))
+        return hr;
+    stream_desc.face_type = desc.face_type;
     for (i = 0; i < face_count; ++i)
     {
-        desc.face_index = i;
-        if (FAILED(hr = fontset_builder_add_entry(builder, &desc)))
+        struct dwrite_font_instances instances;
+        unsigned int j;
+
+        desc.face_index = stream_desc.face_index = i;
+        opentype_get_font_instances(&stream_desc, &instances);
+        desc.named_instance = instances.count != 0;
+        desc.axis_value_count = desc.named_instance ? instances.axis_count : 0;
+        for (j = 0; j < max(1u, instances.count); ++j)
+        {
+            desc.axis_values = NULL;
+            if (desc.named_instance)
+            {
+                if (!(desc.axis_values = calloc(desc.axis_value_count, sizeof(*desc.axis_values))))
+                {
+                    hr = E_OUTOFMEMORY;
+                    break;
+                }
+                opentype_get_font_instance_values(&instances, j, desc.axis_values);
+            }
+            if (FAILED(hr = fontset_builder_add_entry(builder, &desc)))
+            {
+                free(desc.axis_values);
+                break;
+            }
+        }
+        if (instances.table.context)
+            IDWriteFontFileStream_ReleaseFileFragment(stream_desc.stream, instances.table.context);
+        if (FAILED(hr))
             break;
+    }
+    IDWriteFontFileStream_Release(stream_desc.stream);
+    if (FAILED(hr))
+    {
+        while (builder->count > original_count)
+            release_fontset_entry(builder->entries[--builder->count]);
     }
 
     return hr;
