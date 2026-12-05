@@ -169,7 +169,7 @@ HalInitSystem(
         HalpCalibrateStallExecution();
 
         /* Initialize the clock */
-        HalpInitializeClock();
+        HalpInitializeClock(LoaderBlock ? LoaderBlock->LoadOptions : NULL);
 
         /*
          * We could be rebooting with a pending profile interrupt,
