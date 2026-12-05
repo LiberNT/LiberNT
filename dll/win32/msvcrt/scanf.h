@@ -291,6 +291,7 @@ _FUNCTION_ {
         else if (*format == '%') {
             int st = 0; int suppress = 0; int width = 0;
             int width_specified = 0;
+            int zero_width = 0;
 	    int base;
 	    int l_prefix = 0;
 	    int L_prefix = 0;
@@ -378,7 +379,8 @@ _FUNCTION_ {
 		}
 		if (!prefix_finished) format++;
 	    }
-            if (width_specified && width == 0 &&
+            zero_width = width_specified && width == 0;
+            if (zero_width &&
                 (*format == 'p' || *format == 'P' || *format == 'x' || *format == 'X' ||
                  *format == 'o' || *format == 'O' || *format == 'u' || *format == 'U' ||
                  *format == 'd' || *format == 'D' || *format == 'i' || *format == 'I' ||
@@ -1089,7 +1091,8 @@ _FUNCTION_ {
                         return _EOF_INPUT_RET;
                     }
                 } else if (*format != '%') {
-                    *_errno() = EINVAL;
+                    if (!zero_width)
+                        *_errno() = EINVAL;
                 }
                 break;
             }
