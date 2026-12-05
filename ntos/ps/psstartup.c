@@ -576,6 +576,7 @@ PspMapWow64SystemDll(
         return Status;
     }
 
+    MmRecordStartupDll(Process, TRUE, Base, ViewSize);
     *RtlUserThreadStart = (ULONG)((ULONG_PTR)Base + PspWow64RtlUserThreadStartRva);
     return STATUS_SUCCESS;
 }
@@ -756,8 +757,12 @@ PspMapSystemDll(
 
 #ifdef _M_AMD64
     if (PspSystemDllInitBlock)
-        return PspPublishSystemDllCfg(Process, ImageBase);
+    {
+        Status = PspPublishSystemDllCfg(Process, ImageBase);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
 #endif
+    MmRecordStartupDll(Process, FALSE, ImageBase, ViewSize);
     return STATUS_SUCCESS;
 }
 
