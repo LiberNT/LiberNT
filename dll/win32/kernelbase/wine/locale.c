@@ -7289,8 +7289,14 @@ DWORD WINAPI DECLSPEC_HOTPATCH IsValidNLSVersion( NLS_FUNCTION func, const WCHAR
  */
 INT WINAPI DECLSPEC_HOTPATCH LCIDToLocaleName( LCID lcid, WCHAR *name, INT count, DWORD flags )
 {
-    const NLS_LOCALE_DATA *locale = get_locale_for_info( &lcid, flags );
+    const NLS_LOCALE_DATA *locale;
 
+    if (flags & ~LOCALE_ALLOW_NEUTRAL_NAMES)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    locale = get_locale_for_info( &lcid, flags );
     if (!locale)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
