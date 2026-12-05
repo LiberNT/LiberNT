@@ -792,6 +792,184 @@ static void test_font_set_selected_axes(IDWriteFactory7 *factory, const WCHAR *d
     IDWriteFontFaceReference1_Release(reference);
 }
 
+static void check_find_face(IDWriteFontSet1 *set, IDWriteFontFace *face, UINT32 expected)
+{
+    UINT32 index = 0xdeadbeef;
+    BOOL exists = 2;
+    HRESULT hr;
+
+    hr = IDWriteFontSet1_FindFontFace(set, face, &index, &exists);
+    ok(hr == S_OK && index == expected && exists == (expected != ~0u),
+       "FindFontFace returned %#lx, index %u, exists %d, expected index %u.\n", hr, index, exists, expected);
+}
+
+static void check_find_reference(IDWriteFontSet1 *set, IDWriteFontFaceReference *reference, UINT32 expected)
+{
+    UINT32 index = 0xdeadbeef;
+    BOOL exists = 2;
+    HRESULT hr;
+
+    hr = IDWriteFontSet1_FindFontFaceReference(set, reference, &index, &exists);
+    ok(hr == S_OK && index == expected && exists == (expected != ~0u),
+       "FindFontFaceReference returned %#lx, index %u, exists %d, expected index %u.\n", hr, index, exists, expected);
+}
+
+static void test_font_set_lookup(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const DWRITE_FONT_AXIS_VALUE weights[] =
+    {
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 650}, {DWRITE_FONT_AXIS_TAG_WEIGHT, 720},
+    };
+    static const UINT32 cases[] = {0, 1, 0, 2, 3, 2};
+    static const UINT32 expected[] = {0, 1, 0, 3, 4, 3};
+    static const UINT32 subset[] = {2, 1, 0};
+    IDWriteFontFaceReference *inputs[4] = {0}, *reference, *roundtrip;
+    IDWriteFontSetBuilder2 *builder = NULL;
+    IDWriteFontSet1 *set = NULL, *filtered;
+    IDWriteFontSet *base = NULL;
+    IDWriteFontFile *files[2] = {0};
+    WCHAR path[MAX_PATH];
+    HRESULT hr;
+    UINT32 i;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, L"STATIC.TTF"))
+        return;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &files[0]);
+    ok(hr == S_OK, "Creating static font file returned %#lx.\n", hr);
+    if (FAILED(hr) || !make_font_path(path, ARRAYSIZE(path), directory, L"VAR.TTF"))
+        goto done;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &files[1]);
+    ok(hr == S_OK, "Creating variable font file returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    for (i = 0; i < ARRAYSIZE(inputs); ++i)
+    {
+        if (i < 2)
+            hr = IDWriteFactory7_CreateFontFaceReference_(factory, files[0], 0,
+                    i ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &inputs[i]);
+        else
+            hr = IDWriteFactory7_CreateFontFaceReference(factory, files[1], 0, DWRITE_FONT_SIMULATIONS_NONE,
+                    &weights[i - 2], 1, (IDWriteFontFaceReference1 **)&inputs[i]);
+        ok(hr == S_OK, "Creating input reference %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+    }
+
+    hr = IDWriteFactory7_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "CreateFontSetBuilder returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        hr = IDWriteFontSetBuilder2_AddFontFaceReference(builder, inputs[cases[i]]);
+        ok(hr == S_OK, "Adding face reference %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            goto done;
+    }
+
+    hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &base);
+    ok(hr == S_OK, "CreateFontSet returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    hr = IDWriteFontSet_QueryInterface(base, &IID_IDWriteFontSet1, (void **)&set);
+    ok(hr == S_OK, "QueryInterface returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    for (i = 0; i < ARRAYSIZE(inputs); ++i)
+        check_find_reference(set, inputs[i], ~0u);
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        IDWriteFontFaceReference1 *modern;
+        IDWriteFontFace5 *face, *cached;
+        IDWriteFontFace3 *from_reference;
+
+        hr = IDWriteFontSet_GetFontFaceReference(base, i, &reference);
+        ok(hr == S_OK, "Getting classic reference %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            check_find_reference(set, reference, expected[i]);
+            hr = IDWriteFontFaceReference_CreateFontFace(reference, &from_reference);
+            ok(hr == S_OK, "Creating face from entry %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+            {
+                check_find_face(set, (IDWriteFontFace *)from_reference, expected[i]);
+                IDWriteFontFace3_Release(from_reference);
+            }
+            if (i < 2)
+            {
+                hr = IDWriteFontFaceReference_CreateFontFaceWithSimulations(reference,
+                        DWRITE_FONT_SIMULATIONS_BOLD, &from_reference);
+                ok(hr == S_OK, "Creating face with simulations returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    check_find_face(set, (IDWriteFontFace *)from_reference, 1);
+                    IDWriteFontFace3_Release(from_reference);
+                }
+            }
+            IDWriteFontFaceReference_Release(reference);
+        }
+
+        hr = IDWriteFontSet1_GetFontFaceReference(set, i, &modern);
+        ok(hr == S_OK, "Getting modern reference %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            check_find_reference(set, (IDWriteFontFaceReference *)modern, expected[i]);
+            IDWriteFontFaceReference1_Release(modern);
+        }
+
+        hr = IDWriteFontSet1_CreateFontFace(set, i, &face);
+        ok(hr == S_OK, "Creating face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        check_find_face(set, (IDWriteFontFace *)face, expected[i]);
+        hr = IDWriteFontFace5_GetFontFaceReference(face, &roundtrip);
+        ok(hr == S_OK, "Getting reference from face %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            check_find_reference(set, roundtrip, expected[i]);
+            IDWriteFontFaceReference_Release(roundtrip);
+        }
+        hr = IDWriteFontSet1_CreateFontFace(set, i, &cached);
+        ok(hr == S_OK && cached == face, "Repeated creation for %u returned %#lx and %p, expected %p.\n",
+           i, hr, cached, face);
+        if (SUCCEEDED(hr))
+            IDWriteFontFace5_Release(cached);
+        IDWriteFontFace5_Release(face);
+    }
+
+    hr = IDWriteFontSet1_GetFilteredFonts__(set, subset, ARRAYSIZE(subset), &filtered);
+    ok(hr == S_OK, "Filtering lookup fixtures returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontSet_GetFontFaceReference(base, 0, &reference);
+        ok(hr == S_OK, "Getting reference for subset lookup returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            check_find_reference(filtered, reference, 0);
+            IDWriteFontFaceReference_Release(reference);
+        }
+        IDWriteFontSet1_Release(filtered);
+    }
+
+done:
+    if (set)
+        IDWriteFontSet1_Release(set);
+    if (base)
+        IDWriteFontSet_Release(base);
+    if (builder)
+        IDWriteFontSetBuilder2_Release(builder);
+    for (i = 0; i < ARRAYSIZE(inputs); ++i)
+        if (inputs[i])
+            IDWriteFontFaceReference_Release(inputs[i]);
+    for (i = 0; i < ARRAYSIZE(files); ++i)
+        if (files[i])
+            IDWriteFontFile_Release(files[i]);
+}
+
 static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
@@ -967,7 +1145,10 @@ START_TEST(FontAxisMetadata)
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_FIXTURES", directory, ARRAYSIZE(directory));
     test_font_set_ranges(factory, length && length < ARRAYSIZE(directory) ? directory : NULL);
     if (length && length < ARRAYSIZE(directory))
+    {
         test_font_set_selected_axes(factory, directory);
+        test_font_set_lookup(factory, directory);
+    }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_STAT_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
         for (i = 0; i < ARRAYSIZE(stat_fixtures); ++i)
