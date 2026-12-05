@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Readying a thread whose ideal processor is running a DPC
+ * PURPOSE:     Readying a thread while a processor runs a DPC
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -9,19 +9,19 @@
 
 #define READY_DPC_MS    300
 #define READY_PASSES    3
+#define DPC_CPU         1
 
 typedef struct _READY_CONTEXT
 {
     KDPC Dpc;
     KEVENT Ready;
     KEVENT Wake;
-    ULONG TargetCpu;
+    ULONG WaitCpu;
     LONGLONG Frequency;
     volatile LONG DpcStarted;
     volatile LONG Woken;
     LONG DpcSawWake;
     ULONG WakeCpu;
-    NTSTATUS IdealStatus;
 } READY_CONTEXT, *PREADY_CONTEXT;
 
 static VOID NTAPI
@@ -50,46 +50,43 @@ WaiterThread(
     _In_ PVOID Parameter)
 {
     PREADY_CONTEXT Context = Parameter;
-    ULONG Ideal = Context->TargetCpu;
 
-    Context->IdealStatus = ZwSetInformationThread(NtCurrentThread(), ThreadIdealProcessor, &Ideal, sizeof(Ideal));
+    KeSetSystemAffinityThread(AFFINITY_MASK(Context->WaitCpu));
     KeSetEvent(&Context->Ready, IO_NO_INCREMENT, FALSE);
     KeWaitForSingleObject(&Context->Wake, Executive, KernelMode, FALSE, NULL);
     Context->WakeCpu = KeGetCurrentProcessorNumberEx(NULL);
     InterlockedExchange(&Context->Woken, 1);
+    KeRevertToUserAffinityThread();
 }
 
-START_TEST(KeDpcReadyThread)
+static
+VOID
+TestReadyDuringDpc(
+    _In_ ULONG WaitCpu)
 {
     READY_CONTEXT Context;
-    LARGE_INTEGER Frequency, Delay;
+    LARGE_INTEGER Frequency;
     PKTHREAD Thread;
     LONGLONG Deadline;
     BOOLEAN Started;
     ULONG Pass;
 
-    if (skip(KeNumberProcessors >= 3, "Three processors required\n"))
-        return;
-
-    KeSetSystemAffinityThread(1);
     for (Pass = 0; Pass < READY_PASSES; Pass++)
     {
         RtlZeroMemory(&Context, sizeof(Context));
         KeQueryPerformanceCounter(&Frequency);
         Context.Frequency = Frequency.QuadPart;
-        Context.TargetCpu = 1;
+        Context.WaitCpu = WaitCpu;
         KeInitializeEvent(&Context.Ready, NotificationEvent, FALSE);
         KeInitializeEvent(&Context.Wake, NotificationEvent, FALSE);
         KeInitializeDpc(&Context.Dpc, BusyDpc, &Context);
-        KeSetTargetProcessorDpc(&Context.Dpc, (CCHAR)Context.TargetCpu);
+        KeSetTargetProcessorDpc(&Context.Dpc, (CCHAR)DPC_CPU);
         KeSetImportanceDpc(&Context.Dpc, HighImportance);
 
         Thread = KmtStartThread(WaiterThread, &Context);
         if (!Thread)
             break;
         KeWaitForSingleObject(&Context.Ready, Executive, KernelMode, FALSE, NULL);
-        Delay.QuadPart = -20 * 10000;
-        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
 
         ok_bool_true(KeInsertQueueDpc(&Context.Dpc, NULL, NULL), "busy DPC queued");
         Deadline = KeQueryPerformanceCounter(NULL).QuadPart + Context.Frequency * 2;
@@ -103,9 +100,22 @@ START_TEST(KeDpcReadyThread)
         KeFlushQueuedDpcs();
 
         ok_bool_true(Started, "busy DPC started");
-        ok(NT_SUCCESS(Context.IdealStatus), "ThreadIdealProcessor returned 0x%lx\n", Context.IdealStatus);
-        ok(Context.WakeCpu != Context.TargetCpu, "Thread woke on processor %lu, which was running a DPC\n", Context.WakeCpu);
-        ok(Context.DpcSawWake != 0, "Thread waited for the DPC on its ideal processor\n");
+        ok_eq_ulong(Context.WakeCpu, WaitCpu);
+        if (WaitCpu == DPC_CPU)
+            ok(Context.DpcSawWake == 0, "Thread ran on processor %lu while it was running a DPC\n", WaitCpu);
+        else
+            ok(Context.DpcSawWake != 0, "Thread waited for the DPC on processor %lu instead of running on idle processor %lu\n", DPC_CPU, WaitCpu);
     }
+}
+
+START_TEST(KeDpcReadyThread)
+{
+    if (skip(KeNumberProcessors >= 2, "Two processors required\n"))
+        return;
+
+    KeSetSystemAffinityThread(1);
+    TestReadyDuringDpc(DPC_CPU);
+    if (!skip(KeNumberProcessors >= 3, "Three processors required\n"))
+        TestReadyDuringDpc(DPC_CPU + 1);
     KeRevertToUserAffinityThread();
 }
