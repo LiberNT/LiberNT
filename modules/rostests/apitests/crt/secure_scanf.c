@@ -3951,6 +3951,66 @@ test_jprefix_interactions(void)
 }
 
 static void
+test_suppression_boundaries(void)
+{
+    static const struct { const char *name; const char *input; const char *format; int nret; int wret; int nerr; int werr; int ncount; int wcount; unsigned nch; unsigned wch; } cases[] = {
+        { "d-basic", "123x", "%*d%n%c", 1, 1, 0, 0, 3, 3, 0x78, 0x78 },
+        { "d-w2", "123x", "%*2d%n%c", 1, 1, 0, 0, 2, 2, 0x33, 0x33 },
+        { "d-malformed", "x", "%*d%n%c", 0, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "d-empty", "", "%*d%n%c", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "d-sign-end", "-", "%*d%n%c", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "d-sign-w1-end", "-", "%*1d%n%c", 0, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "i-hex", "+0x1x", "%*i%n%c", 1, 1, 0, 0, 4, 4, 0x78, 0x78 },
+        { "i-prefix-end", "+0x", "%*i%n%c", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "x-prefix-end", "+0x", "%*x%n%c", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "f-basic", "1.5x", "%*f%n%c", 1, 1, 0, 0, 3, 3, 0x78, 0x78 },
+        { "f-w2", "1.5x", "%*2f%n%c", 1, 1, 0, 0, 2, 2, 0x35, 0x35 },
+        { "f-malformed", "+x", "%*f%n%c", 0, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "f-exp-sign-end", "1e+", "%*f%n%c", 0, 0, 0, 0, 3, 3, 0x5a, 0x5a },
+        { "p-basic", "1x", "%*p%n%c", 1, 1, 0, 0, 1, 1, 0x78, 0x78 },
+        { "p-malformed", "x", "%*p%n%c", 0, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "c-basic", "ab", "%*c%n%c", 1, 1, 0, 0, 1, 1, 0x62, 0x62 },
+        { "c-w2", "abc", "%*2c%n%c", 1, 1, 0, 0, 2, 2, 0x63, 0x63 },
+        { "c-empty", "", "%*c%n%c", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "s-basic", "ab x", "%*s%n%c", 1, 1, 0, 0, 2, 2, 0x20, 0x20 },
+        { "s-w3", "abcd x", "%*3s%n%c", 1, 1, 0, 0, 3, 3, 0x64, 0x64 },
+        { "s-space-end", "   ", "%*s%n%c", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "set-basic", "abx", "%*[ab]%n%c", 1, 1, 0, 0, 2, 2, 0x78, 0x78 },
+        { "set-w1", "abx", "%*1[ab]%n%c", 1, 1, 0, 0, 1, 1, 0x62, 0x62 },
+        { "set-miss", "x", "%*[ab]%n%c", 0, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        wchar_t winput[64], wformat[32], wch;
+        int r, e, count, k;
+        char ch;
+        unsigned length = strlen(cases[i].input);
+
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, length, cases[i].format, &count, &ch, 1u);
+        e = errno;
+        ok(r == cases[i].nret && e == cases[i].nerr && count == cases[i].ncount,
+           "n-sup-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok((unsigned char)ch == cases[i].nch, "n-sup-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+
+        for (k = 0; k < (int)length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, length, wformat, &count, &wch, 1u);
+        e = errno;
+        ok(r == cases[i].wret && e == cases[i].werr && count == cases[i].wcount,
+           "w-sup-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok((unsigned)wch == cases[i].wch, "w-sup-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+static void
 test_character_classes(void)
 {
     static const struct { const char *name; wchar_t first; wchar_t second; int ret; int count; int x; unsigned ch; } num_cases[] = {
@@ -4876,6 +4936,7 @@ START_TEST(secure_scanf)
     test_sign_end_boundaries();
     test_signed_base_prefixes();
     test_jprefix_interactions();
+    test_suppression_boundaries();
     test_character_classes();
     test_width_overflow();
     test_integer_overflow_boundaries();
