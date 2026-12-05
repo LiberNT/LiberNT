@@ -474,6 +474,7 @@ struct dwrite_fontresource
     IDWriteFontFile *file;
     UINT32 face_index;
     IDWriteFactory7 *factory;
+    DWRITE_FONT_FACE_TYPE face_type;
 
     struct dwrite_var_axis *axis;
     unsigned int axis_count;
@@ -7405,9 +7406,23 @@ static DWRITE_FONT_AXIS_ATTRIBUTES WINAPI dwritefontresource_GetFontAxisAttribut
 static HRESULT WINAPI dwritefontresource_GetAxisNames(IDWriteFontResource *iface, UINT32 axis,
         IDWriteLocalizedStrings **names)
 {
-    FIXME("%p, %u, %p.\n", iface, axis, names);
+    struct dwrite_fontresource *resource = impl_from_IDWriteFontResource(iface);
+    struct file_stream_desc desc;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %u, %p.\n", iface, axis, names);
+
+    *names = NULL;
+    if (axis >= resource->axis_count)
+        return E_INVALIDARG;
+
+    desc.face_type = resource->face_type;
+    desc.face_index = resource->face_index;
+    if (FAILED(hr = get_filestream_from_file(resource->file, &desc.stream)))
+        return hr;
+    hr = opentype_get_font_axis_names(&desc, resource->axis[axis].tag, names);
+    IDWriteFontFileStream_Release(desc.stream);
+    return hr;
 }
 
 static UINT32 WINAPI dwritefontresource_GetAxisValueNameCount(IDWriteFontResource *iface, UINT32 axis)
@@ -7531,6 +7546,7 @@ HRESULT create_font_resource(IDWriteFactory7 *factory, IDWriteFontFile *file, UI
     resource->IDWriteFontResource_iface.lpVtbl = &fontresourcevtbl;
     resource->refcount = 1;
     resource->face_index = face_index;
+    resource->face_type = face_type;
     resource->file = file;
     IDWriteFontFile_AddRef(resource->file);
     resource->factory = factory;
