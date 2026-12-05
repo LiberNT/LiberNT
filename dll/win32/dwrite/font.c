@@ -553,6 +553,7 @@ static HRESULT fontset_create_entry(IDWriteFontFile *file, DWRITE_FONT_FACE_TYPE
         unsigned int face_index, unsigned int simulations, struct dwrite_fontset_entry **ret);
 static HRESULT fontset_entry_create_reference(IDWriteFactory7 *factory, const struct dwrite_fontset_entry *entry,
         DWRITE_FONT_SIMULATIONS simulations, IDWriteFontFaceReference1 **reference);
+static BOOL fontset_is_same_resource(const struct dwrite_fontset_entry *left, const struct dwrite_fontset_entry *right);
 static IDWriteLocalizedStrings *fontset_entry_get_property(struct dwrite_fontset_entry *entry,
         DWRITE_FONT_PROPERTY_ID property);
 
@@ -4736,6 +4737,42 @@ static void fontfamily_add_bold_simulated_face(struct dwrite_fontfamily_data *fa
     }
 }
 
+static BOOL fontfamily_is_same_named_resource(const struct dwrite_font_data *left, const struct dwrite_font_data *right)
+{
+    return left->fontset_entry && right->fontset_entry &&
+            fontset_is_same_resource(left->fontset_entry, right->fontset_entry);
+}
+
+static void fontfamily_order_named_instances(struct dwrite_fontfamily_data *family)
+{
+    size_t i, j;
+
+    for (i = 1; i < family->count; ++i)
+    {
+        struct dwrite_font_data *font = family->fonts[i];
+
+        /* Reorder weights within each resource and keep the original order at equal weights. */
+        for (j = i; j && family->fonts[j - 1]->weight > font->weight &&
+                fontfamily_is_same_named_resource(family->fonts[j - 1], font); --j)
+            family->fonts[j] = family->fonts[j - 1];
+        family->fonts[j] = font;
+    }
+}
+
+static BOOL fontfamily_oblique_is_same_position(const struct dwrite_font_data *left, const struct dwrite_font_data *right)
+{
+    const struct dwrite_fontset_entry *first = left->fontset_entry, *second = right->fontset_entry;
+
+    if (left->weight != right->weight || left->stretch != right->stretch)
+        return FALSE;
+    if (!fontfamily_is_same_named_resource(left, right))
+        return TRUE;
+
+    /* Named instances of one resource can have the same WSS properties at different coordinates. */
+    return first->axis_value_count == second->axis_value_count && (!first->axis_value_count ||
+            !memcmp(first->axis_values, second->axis_values, first->axis_value_count * sizeof(*first->axis_values)));
+}
+
 static void fontfamily_add_oblique_simulated_face(struct dwrite_fontfamily_data *family)
 {
     size_t i, j;
@@ -4761,9 +4798,8 @@ static void fontfamily_add_oblique_simulated_face(struct dwrite_fontfamily_data 
             if (family->fonts[j]->oblique_sim_tested)
                 continue;
 
-            if ((family->fonts[i]->weight == family->fonts[j]->weight) &&
-                (family->fonts[i]->stretch == family->fonts[j]->stretch)) {
-
+            if (fontfamily_oblique_is_same_position(family->fonts[i], family->fonts[j]))
+            {
                 family->fonts[j]->oblique_sim_tested = 1;
                 if (regular == ~0 && family->fonts[j]->style == DWRITE_FONT_STYLE_NORMAL)
                     regular = j;
@@ -5060,6 +5096,9 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
 
         IDWriteFontFileStream_Release(stream);
     }
+
+    for (i = 0; i < collection->count; ++i)
+        fontfamily_order_named_instances(collection->family_data[i]);
 
     if (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE)
     {
