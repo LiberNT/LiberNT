@@ -40,7 +40,7 @@ static const ICU_CODEPAGE IcuCodePages[] =
     { "ISO-8859-7", 28597, "ISO-8859-7", "ISO_8859-7:1987", "greek\0greek8\0iso_8859-7:1987\0csisolatingreek\0" },
     { "ISO-8859-8", 28598, "ISO-8859-8", "ISO_8859-8:1988", "hebrew\0iso_8859-8:1988\0csisolatinhebrew\0" },
     { "ISO-8859-9", 28599, "ISO-8859-9", "ISO_8859-9:1989", "latin5\0l5\0iso_8859-9:1989\0csisolatin5\0" },
-    { "ISO-8859-13", 28603, NULL, "ISO-8859-13", "latin7\0" },
+    { "ISO-8859-13", 28603, "ISO-8859-13", "ISO-8859-13", "latin7\0" },
     { "ISO-8859-15", 28605, "ISO-8859-15", "ISO-8859-15", "latin9\0latin-9\0" },
     { "windows-1250", 1250, "windows-1250", "windows-1250", "" },
     { "windows-1251", 1251, "windows-1251", "windows-1251", "" },
