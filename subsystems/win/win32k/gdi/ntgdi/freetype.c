@@ -4109,15 +4109,16 @@ IntGetOutlineTextMetrics(PFONTGDI FontGDI,
     Otm->otmAscent = SCALE_Y(pOS2->sTypoAscender);
     Otm->otmDescent = SCALE_Y(pOS2->sTypoDescender);
     Otm->otmLineGap = SCALE_Y(pOS2->sTypoLineGap);
-    Otm->otmsCapEmHeight = SCALE_Y(pOS2->sCapHeight);
-    Otm->otmsXHeight = SCALE_Y(pOS2->sxHeight);
+    /* GDI reports half and a quarter of the em, not the OS/2 cap and x heights */
+    Otm->otmsCapEmHeight = SCALE_Y(Face->units_per_EM / 2);
+    Otm->otmsXHeight = SCALE_Y(Face->units_per_EM / 4);
     Otm->otmrcFontBox.left = SCALE_X(Face->bbox.xMin);
     Otm->otmrcFontBox.right = SCALE_X(Face->bbox.xMax);
     Otm->otmrcFontBox.top = SCALE_Y(Face->bbox.yMax);
     Otm->otmrcFontBox.bottom = SCALE_Y(Face->bbox.yMin);
     Otm->otmMacAscent = Otm->otmTextMetrics.tmAscent;
     Otm->otmMacDescent = -Otm->otmTextMetrics.tmDescent;
-    Otm->otmMacLineGap = Otm->otmLineGap;
+    Otm->otmMacLineGap = SCALE_Y(pHori->Line_Gap);
     {
         TT_Header *pHead = FT_Get_Sfnt_Table(Face, FT_SFNT_HEAD);
 
