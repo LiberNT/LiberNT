@@ -2472,6 +2472,70 @@ static HRESULT get_system_set(IDWriteFactory7 *factory, enum system_font_set_kin
     return IDWriteFactory6_GetSystemFontSet((IDWriteFactory6 *)factory, kind == SYSTEM_SET_DOWNLOADABLE, set);
 }
 
+static void check_per_user_font_source(IDWriteFontSet *set)
+{
+    static const DWRITE_FONT_PROPERTY property =
+    {
+        DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, L"Axis Metadata Sample", L"en-us",
+    };
+    IDWriteFontSet3 *sources;
+    IDWriteFontSet *matches;
+    UINT32 count;
+    HRESULT hr;
+
+    hr = IDWriteFontSet_GetMatchingFonts(set, &property, 1, &matches);
+    ok(hr == S_OK, "Matching the installed per-user font returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    count = IDWriteFontSet_GetFontCount(matches);
+    ok(count == 1, "Expected one installed per-user font, got %u.\n", count);
+    hr = IDWriteFontSet_QueryInterface(matches, &IID_IDWriteFontSet3, (void **)&sources);
+    ok(hr == S_OK, "Getting source information returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        if (count)
+            check_font_set_source(sources, 0, DWRITE_FONT_SOURCE_TYPE_PER_USER, TRUE);
+        IDWriteFontSet3_Release(sources);
+    }
+    IDWriteFontSet_Release(matches);
+}
+
+static void test_per_user_system_font(IDWriteFactory7 *factory)
+{
+    IDWriteFontCollection3 *collection;
+    IDWriteFontSet1 *set;
+    DWRITE_FONT_FAMILY_MODEL model;
+    unsigned int i;
+    HRESULT hr;
+
+    for (i = 0; i < SYSTEM_SET_COUNT; ++i)
+    {
+        hr = get_system_set(factory, i, TRUE, &set);
+        ok(hr == S_OK, "Getting system set %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            check_per_user_font_source((IDWriteFontSet *)set);
+            IDWriteFontSet1_Release(set);
+        }
+    }
+    for (model = DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC; model <= DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE; ++model)
+    {
+        hr = IDWriteFactory7_GetSystemFontCollection(factory, FALSE, model, &collection);
+        ok(hr == S_OK, "Getting collection for model %u returned %#lx.\n", model, hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFontCollection3_GetFontSet(collection, &set);
+        ok(hr == S_OK, "Getting font set for model %u returned %#lx.\n", model, hr);
+        if (SUCCEEDED(hr))
+        {
+            check_per_user_font_source((IDWriteFontSet *)set);
+            IDWriteFontSet1_Release(set);
+        }
+        IDWriteFontCollection3_Release(collection);
+    }
+}
+
 static void test_system_font_set_lifetime(IDWriteFactory7 *shared)
 {
     static const enum system_font_set_kind isolated_kind[SYSTEM_SET_COUNT] =
@@ -3025,7 +3089,7 @@ START_TEST(FontAxisMetadata)
          DWRITE_FONT_AXIS_ATTRIBUTES_NONE, L"Detail", 2, 3.0f, 3.0f, L"Plain"},
     };
     static const struct axis_fixture tahoma = {L"tahoma.ttf", 400.0f, 0.0f, 0.0f, FALSE, FALSE};
-    WCHAR directory[MAX_PATH];
+    WCHAR directory[MAX_PATH], installed[2];
     IDWriteFactory7 *factory;
     UINT32 length, i;
     HRESULT hr;
@@ -3083,6 +3147,9 @@ START_TEST(FontAxisMetadata)
             check_stat_fixture(factory, directory, &stat_fixtures[i]);
         test_font_set_compound_names(factory, directory);
     }
+    if (GetEnvironmentVariableW(L"LIBERNT_DWRITE_USER_FONT_INSTALLED", installed, ARRAYSIZE(installed)) == 1 &&
+            installed[0] == '1')
+        test_per_user_system_font(factory);
     test_system_font_set_lifetime(factory);
     test_system_font_set_late_view();
     IDWriteFactory7_Release(factory);

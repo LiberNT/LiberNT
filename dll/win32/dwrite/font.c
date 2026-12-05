@@ -494,6 +494,7 @@ struct dwrite_fontset_entry_desc
     DWRITE_FONT_FACE_TYPE face_type;
     unsigned int face_index;
     unsigned int simulations;
+    DWRITE_FONT_SOURCE_TYPE source_type;
     DWRITE_FONT_AXIS_VALUE *axis_values;
     unsigned int axis_value_count;
     const DWRITE_FONT_AXIS_RANGE *axis_ranges;
@@ -10124,8 +10125,7 @@ static HRESULT fontset_builder_add_entry(struct dwrite_fontset_builder *builder,
         return hr;
     }
 
-    if (builder->is_system)
-        entry->source_type = DWRITE_FONT_SOURCE_TYPE_PER_MACHINE;
+    entry->source_type = desc->source_type;
     entry->axis_values = desc->axis_values;
     entry->axis_value_count = desc->axis_value_count;
     entry->named_instance = desc->named_instance;
@@ -10155,7 +10155,8 @@ static HRESULT fontset_get_reference_axes(IDWriteFontFaceReference *reference, s
     return hr;
 }
 
-static HRESULT fontset_builder_add_file(struct dwrite_fontset_builder *builder, IDWriteFontFile *file)
+static HRESULT fontset_builder_add_file(struct dwrite_fontset_builder *builder, IDWriteFontFile *file,
+        DWRITE_FONT_SOURCE_TYPE source_type)
 {
     struct dwrite_fontset_entry_desc desc = { 0 };
     struct file_stream_desc stream_desc;
@@ -10166,6 +10167,7 @@ static HRESULT fontset_builder_add_file(struct dwrite_fontset_builder *builder, 
     HRESULT hr;
 
     desc.file = file;
+    desc.source_type = source_type;
     if (FAILED(hr = IDWriteFontFile_Analyze(desc.file, &supported, &filetype, &desc.face_type, &face_count)))
         return hr;
 
@@ -10329,7 +10331,7 @@ static HRESULT WINAPI dwritefontsetbuilder1_AddFontFile(IDWriteFontSetBuilder2 *
 
     TRACE("%p, %p.\n", iface, file);
 
-    return fontset_builder_add_file(builder, file);
+    return fontset_builder_add_file(builder, file, DWRITE_FONT_SOURCE_TYPE_UNKNOWN);
 }
 
 static HRESULT WINAPI dwritefontsetbuilder2_AddFont(IDWriteFontSetBuilder2 *iface, IDWriteFontFile *file,
@@ -10375,20 +10377,26 @@ static HRESULT WINAPI dwritefontsetbuilder2_AddFont(IDWriteFontSetBuilder2 *ifac
     return hr;
 }
 
-static HRESULT WINAPI dwritefontsetbuilder2_AddFontFile(IDWriteFontSetBuilder2 *iface, const WCHAR *filepath)
+HRESULT fontset_builder_add_font_file(IDWriteFontSetBuilder2 *iface, const WCHAR *filepath,
+        DWRITE_FONT_SOURCE_TYPE source_type)
 {
     struct dwrite_fontset_builder *builder = impl_from_IDWriteFontSetBuilder2(iface);
     IDWriteFontFile *file;
     HRESULT hr;
 
-    TRACE("%p, %s.\n", iface, debugstr_w(filepath));
-
     if (FAILED(hr = IDWriteFactory7_CreateFontFileReference(builder->factory, filepath, NULL, &file)))
         return hr;
 
-    hr = fontset_builder_add_file(builder, file);
+    hr = fontset_builder_add_file(builder, file, source_type);
     IDWriteFontFile_Release(file);
     return hr;
+}
+
+static HRESULT WINAPI dwritefontsetbuilder2_AddFontFile(IDWriteFontSetBuilder2 *iface, const WCHAR *filepath)
+{
+    TRACE("%p, %s.\n", iface, debugstr_w(filepath));
+
+    return fontset_builder_add_font_file(iface, filepath, DWRITE_FONT_SOURCE_TYPE_UNKNOWN);
 }
 
 static const IDWriteFontSetBuilder2Vtbl fontsetbuildervtbl =
