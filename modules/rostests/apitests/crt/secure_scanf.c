@@ -4245,6 +4245,64 @@ test_width_conversion_classes(void)
 }
 
 static void
+test_suppressed_nonzero_literal_edges(void)
+{
+    enum { ARGS_CH, ARGS_XCH };
+    static const struct { const char *name; const char *input; const char *format; int args; int nret; int nerr; int nx; unsigned nch; int wret; int werr; int wx; unsigned wch; } cases[] = {
+        { "sn-empty", "\0", "%*1n", ARGS_CH, 0, 0, 7, 0x5a, 0, 0, 7, 0x5a },
+        { "sn-x", "x", "%*1n%c", ARGS_CH, 1, 0, 7, 0x78, 1, 0, 7, 0x78 },
+        { "sn-space", " ", "%*1n%c", ARGS_CH, 1, 0, 7, 0x20, 1, 0, 7, 0x20 },
+        { "sn-afterdigit", "7x", "%d%*1n%c", ARGS_XCH, 2, 0, 7, 0x78, 2, 0, 7, 0x78 },
+        { "spct-empty", "\0", "%*1%", ARGS_CH, -1, 0, 7, 0x5a, 0, 0, 7, 0x5a },
+        { "spct-match", "%x", "%*1%%c", ARGS_CH, 1, 0, 7, 0x78, 1, 0, 7, 0x78 },
+        { "spct-miss", "x", "%*1%%c", ARGS_CH, 0, 22, 7, 0x5a, 0, 22, 7, 0x5a },
+        { "spct-space", " ", "%*1%%c", ARGS_CH, -1, 0, 7, 0x5a, 0, 0, 7, 0x5a },
+        { "spct-spacematch", " %x", "%*1%%c", ARGS_CH, 1, 0, 7, 0x78, 1, 0, 7, 0x78 },
+        { "sq-empty", "\0", "%*1q", ARGS_CH, -1, 0, 7, 0x5a, 0, 0, 7, 0x5a },
+        { "sq-match", "qx", "%*1q%c", ARGS_CH, 1, 0, 7, 0x78, 1, 0, 7, 0x78 },
+        { "sq-miss", "x", "%*1q%c", ARGS_CH, 0, 22, 7, 0x5a, 0, 22, 7, 0x5a },
+        { "sq-space", " ", "%*1q%c", ARGS_CH, -1, 0, 7, 0x5a, 0, 0, 7, 0x5a },
+        { "sq-spacematch", " qx", "%*1q%c", ARGS_CH, 1, 0, 7, 0x78, 1, 0, 7, 0x78 },
+        { "sinc-empty", "\0", "%*1", ARGS_CH, -1, 0, 7, 0x5a, 0, 0, 7, 0x5a },
+        { "sinc-x", "x", "%*1", ARGS_CH, 0, 22, 7, 0x5a, 0, 22, 7, 0x5a },
+        { "sinc-space", " ", "%*1", ARGS_CH, -1, 0, 7, 0x5a, 0, 0, 7, 0x5a },
+        { "wpct-spacematch", " %x", "%1%%c", ARGS_CH, 1, 0, 7, 0x78, 1, 0, 7, 0x78 },
+        { "wpct-spacemiss", " x", "%1%%c", ARGS_CH, 0, 22, 7, 0x5a, 0, 22, 7, 0x5a },
+        { "ppct-spacematch", " %x", "%%%c", ARGS_CH, 0, 0, 7, 0x5a, 0, 0, 7, 0x5a },
+        { "ppct-spacemiss", " x", "%%%c", ARGS_CH, 0, 0, 7, 0x5a, 0, 0, 7, 0x5a },
+        { "ppct-match", "%x", "%%%c", ARGS_CH, 1, 0, 7, 0x78, 1, 0, 7, 0x78 },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        wchar_t winput[64], wformat[64], wch;
+        unsigned int length = strlen(cases[i].input);
+        int r, e, x, k;
+        char ch;
+        x = 7; ch = 'Z'; errno = 0;
+        if (cases[i].args == ARGS_XCH)
+            r = psnscanf_s(cases[i].input, length, cases[i].format, &x, &ch, 1u);
+        else
+            r = psnscanf_s(cases[i].input, length, cases[i].format, &ch, 1u);
+        e = errno;
+        ok(r == cases[i].nret && e == cases[i].nerr && x == cases[i].nx,
+           "n-snl-%s ret=%d errno=%d x=%08x\n", cases[i].name, r, e, x);
+        ok((unsigned char)ch == cases[i].nch, "n-snl-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; k < (int)length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        x = 7; wch = L'Z'; errno = 0;
+        if (cases[i].args == ARGS_XCH)
+            r = psnwscanf_s(winput, length, wformat, &x, &wch, 1u);
+        else
+            r = psnwscanf_s(winput, length, wformat, &wch, 1u);
+        e = errno;
+        ok(r == cases[i].wret && e == cases[i].werr && x == cases[i].wx,
+           "w-snl-%s ret=%d errno=%d x=%08x\n", cases[i].name, r, e, x);
+        ok((unsigned)wch == cases[i].wch, "w-snl-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+static void
 test_nonzero_count_prefix_edges(void)
 {
     static const struct { const char *name; const char *input; unsigned int length; const char *format; int nret; int nerr; unsigned char nd[12]; int wret; int werr; unsigned char wd[12]; } cases[] = {
@@ -5293,6 +5351,7 @@ START_TEST(secure_scanf)
     test_format_end_edges();
     test_zero_width_control_edges();
     test_width_conversion_classes();
+    test_suppressed_nonzero_literal_edges();
     test_nonzero_count_prefix_edges();
     test_bounded_nul_control_edges();
     test_character_classes();
