@@ -522,6 +522,7 @@ struct dwrite_fontset
 
     struct dwrite_fontset_entry **entries;
     unsigned int count;
+    struct dwrite_fontset *first_resources;
 
     BOOL is_system;
 };
@@ -710,9 +711,17 @@ static struct dwrite_fontset_builder *impl_from_IDWriteFontSetBuilder2(IDWriteFo
     return CONTAINING_RECORD(iface, struct dwrite_fontset_builder, IDWriteFontSetBuilder2_iface);
 }
 
-static struct dwrite_fontset *impl_from_IDWriteFontSet4(IDWriteFontSet4 *iface)
+static struct dwrite_fontset *fontset_from_iface(IDWriteFontSet4 *iface)
 {
     return CONTAINING_RECORD(iface, struct dwrite_fontset, IDWriteFontSet4_iface);
+}
+
+static struct dwrite_fontset *impl_from_IDWriteFontSet4(IDWriteFontSet4 *iface)
+{
+    struct dwrite_fontset *set = fontset_from_iface(iface);
+    struct dwrite_fontset *first = InterlockedCompareExchangePointer((void **)&set->first_resources, NULL, NULL);
+
+    return first ? first : set;
 }
 
 static struct dwrite_fontset *unsafe_impl_from_IDWriteFontSet(IDWriteFontSet *iface);
@@ -7860,7 +7869,7 @@ static HRESULT WINAPI dwritefontset_QueryInterface(IDWriteFontSet4 *iface, REFII
 
 static ULONG WINAPI dwritefontset_AddRef(IDWriteFontSet4 *iface)
 {
-    struct dwrite_fontset *set = impl_from_IDWriteFontSet4(iface);
+    struct dwrite_fontset *set = fontset_from_iface(iface);
     ULONG refcount = InterlockedIncrement(&set->refcount);
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
@@ -8042,7 +8051,7 @@ static void init_fontset(struct dwrite_fontset *object, IDWriteFactory7 *factory
 
 static ULONG WINAPI dwritefontset_Release(IDWriteFontSet4 *iface)
 {
-    struct dwrite_fontset *set = impl_from_IDWriteFontSet4(iface);
+    struct dwrite_fontset *set = fontset_from_iface(iface);
     ULONG refcount = InterlockedDecrement(&set->refcount);
     unsigned int i;
 
@@ -8050,6 +8059,8 @@ static ULONG WINAPI dwritefontset_Release(IDWriteFontSet4 *iface)
 
     if (!refcount)
     {
+        if (set->first_resources)
+            IDWriteFontSet4_Release(&set->first_resources->IDWriteFontSet4_iface);
         IDWriteFactory7_Release(set->factory);
         for (i = 0; i < set->count; ++i)
             release_fontset_entry(set->entries[i]);
@@ -8974,9 +8985,59 @@ static HRESULT WINAPI dwritefontset4_GetMatchingFonts(IDWriteFontSet4 *iface, co
 
 static HRESULT WINAPI dwritefontset1_GetFirstFontResources(IDWriteFontSet4 *iface, IDWriteFontSet1 **fontset)
 {
-    FIXME("%p, %p.\n", iface, fontset);
+    struct dwrite_fontset *set = fontset_from_iface(iface), *source = impl_from_IDWriteFontSet4(iface);
+    struct dwrite_fontset *first, *installed;
+    struct dwrite_fontset_entry **entries;
+    unsigned int i, j, count = 0;
+    IDWriteFontSet *copy;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %p.\n", iface, fontset);
+
+    if (!fontset)
+        return E_INVALIDARG;
+    *fontset = NULL;
+    if (source != set || source->count < 2)
+        return fontset_create_from_set(source->factory, source->entries, source->count, source->is_system,
+                (IDWriteFontSet **)fontset);
+
+    if (!(entries = calloc(source->count, sizeof(*entries))))
+        return E_OUTOFMEMORY;
+    for (i = 0; i < source->count; ++i)
+    {
+        for (j = 0; j < count && !fontset_is_same_resource(entries[j], source->entries[i]); ++j) {}
+        if (j == count)
+            entries[count++] = source->entries[i];
+    }
+    if (count == source->count)
+    {
+        free(entries);
+        return fontset_create_from_set(source->factory, source->entries, source->count, source->is_system,
+                (IDWriteFontSet **)fontset);
+    }
+    if (!(first = calloc(1, sizeof(*first))))
+    {
+        free(entries);
+        return E_OUTOFMEMORY;
+    }
+    for (i = 0; i < count; ++i)
+        addref_fontset_entry(entries[i]);
+    init_fontset(first, source->factory, entries, count, source->is_system);
+
+    if (FAILED(hr = fontset_create_from_set(source->factory, source->entries, source->count, source->is_system, &copy)))
+    {
+        IDWriteFontSet4_Release(&first->IDWriteFontSet4_iface);
+        return hr;
+    }
+    if ((installed = InterlockedCompareExchangePointer((void **)&set->first_resources, first, NULL)))
+    {
+        IDWriteFontSet4_Release(&first->IDWriteFontSet4_iface);
+        IDWriteFontSet_Release(copy);
+        return fontset_create_from_set(installed->factory, installed->entries, installed->count, installed->is_system,
+                (IDWriteFontSet **)fontset);
+    }
+    *fontset = (IDWriteFontSet1 *)copy;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontset1_GetFilteredFonts__(IDWriteFontSet4 *iface, UINT32 const *indices,
@@ -9553,7 +9614,7 @@ static struct dwrite_fontset *unsafe_impl_from_IDWriteFontSet(IDWriteFontSet *if
     if (!iface)
         return NULL;
     assert(iface->lpVtbl == (IDWriteFontSetVtbl *)&fontsetvtbl);
-    return CONTAINING_RECORD(iface, struct dwrite_fontset, IDWriteFontSet4_iface);
+    return impl_from_IDWriteFontSet4((IDWriteFontSet4 *)iface);
 }
 
 static HRESULT fontset_create_entry(IDWriteFontFile *file, DWRITE_FONT_FACE_TYPE face_type,
