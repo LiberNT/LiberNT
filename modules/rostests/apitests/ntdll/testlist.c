@@ -118,6 +118,7 @@ extern void func_NtDuplicateToken(void);
 extern void func_NtFilterToken(void);
 extern void func_NtFlushInstructionCache(void);
 extern void func_NtFreeVirtualMemory(void);
+extern void func_NtGetCachedSigningLevel(void);
 extern void func_NtGetContextThread(void);
 extern void func_NtGetNlsSectionPtr(void);
 extern void func_NtImpersonateAnonymousToken(void);
@@ -458,6 +459,7 @@ const struct test winetest_testlist[] =
     { "NtFilterToken",                  func_NtFilterToken },
     { "NtFlushInstructionCache",        func_NtFlushInstructionCache },
     { "NtFreeVirtualMemory",            func_NtFreeVirtualMemory },
+    { "NtGetCachedSigningLevel",        func_NtGetCachedSigningLevel },
     { "NtGetContextThread",             func_NtGetContextThread },
     { "NtGetNlsSectionPtr",             func_NtGetNlsSectionPtr },
     { "NtImpersonateAnonymousToken",    func_NtImpersonateAnonymousToken },

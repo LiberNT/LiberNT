@@ -8,6 +8,38 @@
 #include <winternl.h>
 
 LONG NTAPI RtlCheckTokenMembershipEx(HANDLE TokenHandle, PSID SidToCheck, ULONG Flags, PBOOLEAN IsMember);
+NTSYSAPI LONG NTAPI NtGetCachedSigningLevel(HANDLE, PULONG, PUCHAR, PUCHAR, PULONG, PULONG);
+
+BOOL
+WINAPI
+GetCachedSigningLevel(
+    _In_ HANDLE File,
+    _Out_ PULONG Flags,
+    _Out_ PULONG SigningLevel,
+    _Out_opt_ PUCHAR Thumbprint,
+    _Inout_opt_ PULONG ThumbprintSize,
+    _Out_opt_ PULONG ThumbprintAlgorithm)
+{
+    UCHAR Level;
+    LONG Status;
+
+    if (SigningLevel == NULL)
+    {
+        SetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+
+    Status = NtGetCachedSigningLevel(File, Flags, &Level, Thumbprint,
+                                     ThumbprintSize, ThumbprintAlgorithm);
+    if (Status < 0)
+    {
+        SetLastError(RtlNtStatusToDosError(Status));
+        return FALSE;
+    }
+
+    *SigningLevel = Level;
+    return TRUE;
+}
 
 #define CTMF_INCLUDE_APPCONTAINER 0x00000001UL
 #define CTMF_INCLUDE_LPAC 0x00000002UL

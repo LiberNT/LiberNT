@@ -432,7 +432,6 @@
 #@ stub GetCPHashNode
 #@ stdcall GetCPInfo(long ptr)
 #@ stdcall GetCPInfoExW(long long ptr)
-# #@ stub GetCachedSigningLevel
 #@ stub GetCalendar
 #@ stdcall GetCalendarInfoEx(wstr long ptr long ptr long ptr)
 #@ stdcall GetCalendarInfoW(long long long ptr long ptr)
@@ -1868,3 +1867,4 @@
 @ stdcall SetConsoleNumberOfCommandsA(long long) kernelbase.SetConsoleNumberOfCommandsA
 @ stdcall ReadConsoleInputExW(long ptr long ptr long) kernelbase.ReadConsoleInputExW
 @ stdcall SetConsoleMaximumWindowSize(long long) kernelbase.SetConsoleMaximumWindowSize
+@ stdcall GetCachedSigningLevel(ptr ptr ptr ptr ptr ptr) kernelbase.GetCachedSigningLevel

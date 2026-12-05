@@ -415,6 +415,75 @@ SeGetCachedSigningLevel(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+NTAPI
+NtGetCachedSigningLevel(
+    _In_ HANDLE File,
+    _Out_ PULONG Flags,
+    _Out_ PSE_SIGNING_LEVEL SigningLevel,
+    _Out_writes_bytes_to_opt_(*ThumbprintSize, *ThumbprintSize) PUCHAR Thumbprint,
+    _Inout_opt_ PULONG ThumbprintSize,
+    _Out_opt_ PULONG ThumbprintAlgorithm)
+{
+    KPROCESSOR_MODE AccessMode = ExGetPreviousMode();
+    PFILE_OBJECT FileObject = NULL;
+    ULONG FlagsValue = 0, SizeValue = 0, AlgorithmValue = 0;
+    SE_SIGNING_LEVEL LevelValue = SE_SIGNING_LEVEL_UNCHECKED;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Flags == NULL || SigningLevel == NULL)
+        return STATUS_ACCESS_VIOLATION;
+    if (Thumbprint != NULL && ThumbprintSize == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (AccessMode != KernelMode)
+        {
+            ProbeForWrite(Flags, sizeof(*Flags), TYPE_ALIGNMENT(ULONG));
+            ProbeForWrite(SigningLevel, sizeof(*SigningLevel), TYPE_ALIGNMENT(SE_SIGNING_LEVEL));
+            if (ThumbprintSize != NULL)
+                ProbeForWrite(ThumbprintSize, sizeof(*ThumbprintSize), TYPE_ALIGNMENT(ULONG));
+            if (ThumbprintAlgorithm != NULL)
+                ProbeForWrite(ThumbprintAlgorithm, sizeof(*ThumbprintAlgorithm), TYPE_ALIGNMENT(ULONG));
+        }
+
+        if (ThumbprintSize != NULL)
+            SizeValue = *ThumbprintSize;
+        if (AccessMode != KernelMode && Thumbprint != NULL)
+            ProbeForWrite(Thumbprint, SizeValue, TYPE_ALIGNMENT(UCHAR));
+
+        Status = ObReferenceObjectByHandle(File, FILE_READ_DATA, IoFileObjectType,
+                                           AccessMode, (PVOID *)&FileObject, NULL);
+        if (NT_SUCCESS(Status))
+        {
+            Status = SeGetCachedSigningLevel(FileObject, &FlagsValue, &LevelValue, Thumbprint,
+                                              ThumbprintSize != NULL ? &SizeValue : NULL,
+                                              ThumbprintAlgorithm != NULL ? &AlgorithmValue : NULL);
+            if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL)
+            {
+                *Flags = FlagsValue;
+                *SigningLevel = LevelValue;
+                if (ThumbprintSize != NULL)
+                    *ThumbprintSize = SizeValue;
+                if (NT_SUCCESS(Status) && ThumbprintAlgorithm != NULL)
+                    *ThumbprintAlgorithm = AlgorithmValue;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (FileObject != NULL)
+        ObDereferenceObject(FileObject);
+    return Status;
+}
+
 static
 PMI_CONTROL_AREA
 MiAllocateControlArea(
