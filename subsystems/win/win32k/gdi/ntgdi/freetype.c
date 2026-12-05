@@ -6905,17 +6905,34 @@ Quit:
 
 
 static VOID FASTCALL
-IntFillTMDiff(PTMDIFF Diff, const TEXTMETRICW *TM)
+IntFillTMDiff(PTMDIFF Diff, const TEXTMETRICW *TM, FT_Face Face, const TT_OS2 *pOS2)
 {
-    if (TM->tmCharSet == SYMBOL_CHARSET)
+    ASSERT_FREETYPE_LOCK_HELD();
+
+    if (!pOS2)
     {
+        if (TM->tmCharSet == SYMBOL_CHARSET)
+        {
+            Diff->chFirst = 0x1E;
+            Diff->chLast = (CHAR)0xFF;
+        }
+        else
+        {
+            Diff->chFirst = (CHAR)(TM->tmDefaultChar - 1);
+            Diff->chLast = (CHAR)min(TM->tmLastChar, 0xFF);
+        }
+    }
+    else if (face_has_symbol_charmap(Face) ||
+             (pOS2->usFirstCharIndex >= 0xf000 && pOS2->usFirstCharIndex < 0xf100))
+    {
+        /* The ANSI range of a symbol font starts at 0x20 for its first symbol */
         Diff->chFirst = 0x1E;
-        Diff->chLast = (CHAR)0xFF;
+        Diff->chLast = (CHAR)min(pOS2->usLastCharIndex - pOS2->usFirstCharIndex + 0x20, 0xFF);
     }
     else
     {
         Diff->chFirst = (CHAR)(TM->tmDefaultChar - 1);
-        Diff->chLast = (CHAR)min(TM->tmLastChar, 0xFF);
+        Diff->chLast = (CHAR)min(pOS2->usLastCharIndex, 0xFF);
     }
 
     Diff->ChDefault = (CHAR)TM->tmDefaultChar;
@@ -7014,7 +7031,7 @@ ftGdiGetTextMetricsW(
                     ptmwi->TextMetric.tmMaxCharWidth++;
                 }
                 IntFontTMToLogical(&Scale, &ptmwi->TextMetric);
-                IntFillTMDiff(&ptmwi->Diff, &ptmwi->TextMetric);
+                IntFillTMDiff(&ptmwi->Diff, &ptmwi->TextMetric, Face, pOS2);
             }
 
             IntUnLockFreeType();
