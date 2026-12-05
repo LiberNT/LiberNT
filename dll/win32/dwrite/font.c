@@ -8210,9 +8210,37 @@ static HRESULT WINAPI dwritefontset1_GetFontAxisRanges(IDWriteFontSet3 *iface, D
 static HRESULT WINAPI dwritefontset1_GetFontFaceReference(IDWriteFontSet3 *iface, UINT32 index,
         IDWriteFontFaceReference1 **reference)
 {
-    FIXME("%p, %u, %p.\n", iface, index, reference);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
+    DWRITE_FONT_AXIS_VALUE *values = NULL;
+    struct dwrite_fontset_entry *entry;
+    struct dwrite_var_axis *axes;
+    unsigned int count, i;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %u, %p.\n", iface, index, reference);
+
+    *reference = NULL;
+    if (index >= set->count)
+        return E_INVALIDARG;
+    entry = set->entries[index];
+    if (FAILED(hr = fontset_get_entry_axes(entry, &axes, &count)))
+        return hr;
+    if (count && !(values = calloc(count, sizeof(*values))))
+    {
+        free(axes);
+        return E_OUTOFMEMORY;
+    }
+
+    for (i = 0; i < count; ++i)
+    {
+        values[i].axisTag = axes[i].tag;
+        values[i].value = axes[i].default_value;
+    }
+    free(axes);
+    hr = create_fontfacereference(set->factory, entry->file, entry->face_index, entry->simulations,
+            values, count, reference);
+    free(values);
+    return hr;
 }
 
 static HRESULT WINAPI dwritefontset1_CreateFontResource(IDWriteFontSet3 *iface, UINT32 index, IDWriteFontResource **resource)
@@ -8232,9 +8260,25 @@ static HRESULT WINAPI dwritefontset1_CreateFontResource(IDWriteFontSet3 *iface, 
 
 static HRESULT WINAPI dwritefontset1_CreateFontFace(IDWriteFontSet3 *iface, UINT32 index, IDWriteFontFace5 **fontface)
 {
-    FIXME("%p, %u, %p.\n", iface, index, fontface);
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3(iface);
+    struct dwrite_fontset_entry *entry;
+    IDWriteFontFace *face;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("%p, %u, %p.\n", iface, index, fontface);
+
+    *fontface = NULL;
+    if (index >= set->count)
+        return E_INVALIDARG;
+    entry = set->entries[index];
+    hr = IDWriteFactory7_CreateFontFace(set->factory, entry->face_type, 1, &entry->file,
+            entry->face_index, entry->simulations, &face);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace5, (void **)fontface);
+        IDWriteFontFace_Release(face);
+    }
+    return hr;
 }
 
 static DWRITE_LOCALITY WINAPI dwritefontset1_GetFontLocality(IDWriteFontSet3 *iface, UINT32 index)
