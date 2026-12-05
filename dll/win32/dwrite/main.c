@@ -975,8 +975,14 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * co
     else {
         struct fileloader *fileloader = factory_get_file_loader(factory, loader);
         IDWriteFontFileLoader_Release(loader);
+#ifdef __REACTOS__
+        /* A file whose loader belongs to another factory still makes a face, just not a cached one */
+        if (!fileloader)
+            return S_FALSE;
+#else
         if (!fileloader)
             return E_INVALIDARG;
+#endif
         fontfaces = &fileloader->fontfaces;
     }
 
@@ -1028,6 +1034,11 @@ struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct lis
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     struct fontfacecached *cached;
 
+#ifdef __REACTOS__
+    if (!fontfaces)
+        return NULL;
+#endif
+
     /* new cache entry */
     if (!(cached = malloc(sizeof(*cached))))
         return NULL;
@@ -1060,6 +1071,12 @@ static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRIT
 
     if (!is_face_type_supported(req_facetype))
         return E_INVALIDARG;
+
+#ifdef __REACTOS__
+    /* Bare CFF data is a face type that cannot be created */
+    if (req_facetype == DWRITE_FONT_FACE_TYPE_RAW_CFF)
+        return DWRITE_E_UNSUPPORTEDOPERATION;
+#endif
 
     if (req_facetype != DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION && index)
         return E_INVALIDARG;

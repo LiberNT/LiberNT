@@ -6149,10 +6149,21 @@ static HRESULT WINAPI glyphrunanalysis_CreateAlphaTexture(IDWriteGlyphRunAnalysi
     if (!bounds || !bitmap || (UINT32)type > DWRITE_TEXTURE_CLEARTYPE_3x1)
         return E_INVALIDARG;
 
+#ifdef __REACTOS__
+    /* A ClearType texture from an analysis that has none fails before the buffer size is checked */
+    if (type == DWRITE_TEXTURE_CLEARTYPE_3x1 && analysis->texture_type != type)
+        return DWRITE_E_UNSUPPORTEDOPERATION;
+
+    /* make sure buffer is large enough for requested texture type */
+    required = (bounds->right - bounds->left) * (bounds->bottom - bounds->top);
+    if (type == DWRITE_TEXTURE_CLEARTYPE_3x1)
+        required *= 3;
+#else
     /* make sure buffer is large enough for requested texture type */
     required = (bounds->right - bounds->left) * (bounds->bottom - bounds->top);
     if (analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1)
         required *= 3;
+#endif
 
     if (size < required)
         return E_NOT_SUFFICIENT_BUFFER;
@@ -6228,6 +6239,15 @@ static HRESULT WINAPI glyphrunanalysis_GetAlphaBlendParams(IDWriteGlyphRunAnalys
     default:
         ;
     }
+
+#ifdef __REACTOS__
+    /* Grayscale antialiasing has no ClearType component */
+    if (analysis->texture_type == DWRITE_TEXTURE_ALIASED_1x1 &&
+        analysis->rendering_mode != DWRITE_RENDERING_MODE1_ALIASED &&
+        analysis->rendering_mode != DWRITE_RENDERING_MODE1_GDI_CLASSIC &&
+        analysis->rendering_mode != DWRITE_RENDERING_MODE1_GDI_NATURAL)
+        *cleartypelevel = 0.0f;
+#endif
 
     return S_OK;
 }
