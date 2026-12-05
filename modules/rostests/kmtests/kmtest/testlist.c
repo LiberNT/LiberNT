@@ -162,6 +162,7 @@ KMT_TESTFUNC Test_TcpIpMptcp;
 KMT_TESTFUNC Test_TcpIpConnect;
 KMT_TESTFUNC Test_TcpIpCancelReceive;
 KMT_TESTFUNC Test_WfpContext;
+KMT_TESTFUNC Test_WfpBindRedirect;
 KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskDatagram;
 KMT_TESTFUNC Test_WskName;
@@ -324,6 +325,7 @@ const KMT_TEST TestList[] =
     { "TcpIpConnect",                 Test_TcpIpConnect },
     { "TcpIpCancelReceive",           Test_TcpIpCancelReceive },
     { "WfpContext",                   Test_WfpContext },
+    { "WfpBindRedirect",              Test_WfpBindRedirect },
     { "WfpListen",                    Test_WfpListen },
     { "WskDatagram",                  Test_WskDatagram },
     { "WskName",                      Test_WskName },
