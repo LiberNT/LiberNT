@@ -507,8 +507,7 @@ int CDECL _kbhit(void)
 static int puts_clbk_console_a(void *ctx, int len, const char *str)
 {
     LOCK_CONSOLE;
-    if(!WriteConsoleA(msvcrt_output_console(), str, len, NULL, NULL))
-        len = -1;
+    WriteConsoleA(msvcrt_output_console(), str, len, NULL, NULL);
     UNLOCK_CONSOLE;
     return len;
 }
