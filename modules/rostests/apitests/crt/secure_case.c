@@ -7,13 +7,16 @@
  */
 
 #include <apitest.h>
+#include <locale.h>
 #include <string.h>
 #include <wchar.h>
 
 typedef int (CDECL *CASE8)(char *, size_t);
 typedef int (CDECL *CASEW)(wchar_t *, size_t);
+typedef int (CDECL *CASEWL)(wchar_t *, size_t, _locale_t);
 static CASE8 p_strlwr_s, p_strupr_s;
 static CASEW p_wcslwr_s, p_wcsupr_s;
+static CASEWL p_wcslwr_s_l, p_wcsupr_s_l;
 
 static void fillc(char *d) { memset(d, 0x55, 12); }
 static void fillw(wchar_t *d) { memset(d, 0x55, 12 * sizeof(*d)); }
@@ -33,15 +36,28 @@ static void chkw(const char *n, int got, int err, int ret, const wchar_t *d, con
         (unsigned int)d[0], (unsigned int)d[1], (unsigned int)d[2], (unsigned int)d[3],
         (unsigned int)d[4], (unsigned int)d[5], (unsigned int)d[6], (unsigned int)d[7]);
 }
+static void test_wl(const char *name, CASEWL fn, const wchar_t *src, size_t chars,
+                    size_t size, _locale_t locale, int expected, const wchar_t *exp)
+{
+    wchar_t w[12];
+    int r, e;
+    fillw(w);
+    memcpy(w, src, chars * sizeof(*w));
+    errno = 7;
+    r = fn(w, size, locale);
+    e = errno;
+    chkw(name, r, e, expected, w, exp);
+}
+
 static int load(void)
 {
     HMODULE m = LoadLibraryA(TEST_DLL_NAME);
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("_strlwr_s",p_strlwr_s);G("_strupr_s",p_strupr_s);G("_wcslwr_s",p_wcslwr_s);G("_wcsupr_s",p_wcsupr_s);
+    G("_strlwr_s",p_strlwr_s);G("_strupr_s",p_strupr_s);G("_wcslwr_s",p_wcslwr_s);G("_wcsupr_s",p_wcsupr_s);G("_wcslwr_s_l",p_wcslwr_s_l);G("_wcsupr_s_l",p_wcsupr_s_l);
 #undef G
-    return p_strlwr_s && p_strupr_s && p_wcslwr_s && p_wcsupr_s;
+    return p_strlwr_s && p_strupr_s && p_wcslwr_s && p_wcsupr_s && p_wcslwr_s_l && p_wcsupr_s_l;
 }
 
 START_TEST(secure_case)
@@ -63,6 +79,8 @@ START_TEST(secure_case)
     static const wchar_t whighin[]={L'A',0x00c0,0x00df,0x00e0,0x00ff,L'Z',0};
     static const wchar_t whighlower[]={L'a',0x00c0,0x00df,0x00e0,0x00ff,L'z',0,0x5555,0x5555,0x5555,0x5555,0x5555};
     static const wchar_t whighupper[]={L'A',0x00c0,0x00df,0x00e0,0x00ff,L'Z',0,0x5555,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t wtightlower[]={0,L'B',L'C',L'D',L'E',L'F',L'g',0,0x5555,0x5555,0x5555,0x5555};
+    static const wchar_t wtightupper[]={0,L'b',L'c',L'd',L'e',L'f',L'g',0,0x5555,0x5555,0x5555,0x5555};
 
     if (!load()) { skip("secure case exports missing\n"); return; }
 
@@ -91,6 +109,26 @@ START_TEST(secure_case)
     TW(p_wcsupr_s,L"aBc-xYZ",8,0,wupper);
     TW(p_wcsupr_s,L"aBc-xYZ",7,EINVAL,wzeroupper);
     TW(p_wcsupr_s,L"aBc-xYZ",0,EINVAL,wzeroupper);
+
+    {
+        _locale_t cloc = _create_locale(LC_CTYPE, "C");
+        ok(cloc != NULL, "case-locale create=%p\n", cloc);
+        test_wl("lwr-c-exact", p_wcslwr_s_l, L"AbC-XYz", 8, 8, cloc, 0, wlower);
+        test_wl("upr-c-exact", p_wcsupr_s_l, L"aBc-xYZ", 8, 8, cloc, 0, wupper);
+        test_wl("lwr-c-tight", p_wcslwr_s_l, L"ABCDEFg", 8, 7, cloc, EINVAL, wtightlower);
+        test_wl("upr-c-tight", p_wcsupr_s_l, L"abcdefg", 8, 7, cloc, EINVAL, wtightupper);
+        test_wl("lwr-c-empty", p_wcslwr_s_l, L"", 1, 1, cloc, 0, wempty);
+        test_wl("upr-c-zero", p_wcsupr_s_l, L"aBc-xYZ", 8, 0, cloc, EINVAL, wzeroupper);
+        test_wl("lwr-c-high", p_wcslwr_s_l, whighin, 7, 7, cloc, 0, whighlower);
+        test_wl("upr-c-high", p_wcsupr_s_l, whighin, 7, 7, cloc, 0, whighupper);
+        test_wl("lwr-null-locale", p_wcslwr_s_l, L"AbC-XYz", 8, 8, NULL, 0, wlower);
+        test_wl("upr-null-locale", p_wcsupr_s_l, L"aBc-xYZ", 8, 8, NULL, 0, wupper);
+        if (cloc) _free_locale(cloc);
+        errno = 7; r = p_wcslwr_s_l(NULL, 4, NULL); e = errno;
+        ok(r == EINVAL, "lwr-l-nullstr ret=%d\n", r); ok(e == EINVAL, "lwr-l-nullstr errno=%d\n", e);
+        errno = 7; r = p_wcsupr_s_l(NULL, 0, NULL); e = errno;
+        ok(r == EINVAL, "upr-l-nullzero ret=%d\n", r); ok(e == EINVAL, "upr-l-nullzero errno=%d\n", e);
+    }
 
     errno=7; r=p_strlwr_s(NULL,4); e=errno; ok(r==EINVAL,"strlwr-null ret=%d\n",r); ok(e==EINVAL,"strlwr-null errno=%d\n",e);
     errno=7; r=p_wcsupr_s(NULL,4); e=errno; ok(r==EINVAL,"wcsupr-null ret=%d\n",r); ok(e==EINVAL,"wcsupr-null errno=%d\n",e);
