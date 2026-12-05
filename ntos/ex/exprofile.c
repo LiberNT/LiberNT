@@ -121,7 +121,14 @@ NtCreateProfile(
         return STATUS_INVALID_PARAMETER_7;
     }
 
-    /* TODO: 32-bit x86 also refuses a buffer under four bytes for a range below 64 KB with STATUS_INVALID_PARAMETER_7 */
+    /* A 32-bit kernel also wants a whole count for a bucketless range below 64 KB */
+    if ((sizeof(PVOID) == sizeof(ULONG)) &&
+        (Granularity == 0) &&
+        ((ULONG_PTR)ImageBase < 0x10000) &&
+        (ProfilingSize < sizeof(ULONG)))
+    {
+        return STATUS_INVALID_PARAMETER_7;
+    }
 
     if ((Granularity < EXP_PROFILE_MINIMUM_BUCKET_SHIFT) ||
         (Granularity > EXP_PROFILE_MAXIMUM_BUCKET_SHIFT))

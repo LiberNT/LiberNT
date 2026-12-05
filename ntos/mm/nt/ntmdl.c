@@ -603,7 +603,7 @@ MmAllocatePagesForMdlEx(
         {
             ULONG Frame = First + (ULONG)Index;
 
-            if (!(Flags & MM_DONT_ZERO_ALLOCATION))
+            if (!(Flags & MM_DONT_ZERO_ALLOCATION) && CacheFlags != MI_LEAF_WRITECOMBINE)
                 MI_ZERO_PAGE(MiArchMapFrame(Frame));
 
             if (CacheFlags == 0)
@@ -625,7 +625,7 @@ MmAllocatePagesForMdlEx(
 
         ASSERT(Frame >= (ULONG)LowFrame && Frame <= (ULONG)HighFrame);
         ASSERT(Frame < MiSystem.Pfn.DirectFrames);
-        if (!(Flags & MM_DONT_ZERO_ALLOCATION))
+        if (!(Flags & MM_DONT_ZERO_ALLOCATION) && CacheFlags != MI_LEAF_WRITECOMBINE)
             MI_ZERO_PAGE(MiArchMapFrame(Frame));
 
         if (CacheFlags == 0)
@@ -648,6 +648,17 @@ MmAllocatePagesForMdlEx(
 
         ExFreePoolWithTag(Mdl, TAG_MDL);
         return NULL;
+    }
+
+    if (!(Flags & MM_DONT_ZERO_ALLOCATION) && CacheFlags == MI_LEAF_WRITECOMBINE)
+    {
+        ULONG64 Index;
+
+        for (Index = 0; Index < Got; Index++)
+        {
+            ASSERT(MiSystem.Pfn.Pfn[Pages[Index]].CacheFlags == MI_LEAF_WRITECOMBINE);
+            MI_ZERO_PAGE(MiArchMapFrame(Pages[Index]));
+        }
     }
 
     if (Got != Wanted)

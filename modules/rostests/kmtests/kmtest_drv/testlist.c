@@ -379,6 +379,7 @@ KMT_TESTFUNC Test_EtwSessionKM;
 KMT_TESTFUNC Test_EtwSessionIrqlKM;
 KMT_TESTFUNC Test_PcwKM;
 KMT_TESTFUNC Test_WmiEventKM;
+KMT_TESTFUNC Test_EtwWriteIrqlKM;
 KMT_TESTFUNC Test_IoBuildIoctlKM;
 KMT_TESTFUNC Test_IoCsqKM;
 KMT_TESTFUNC Test_IoNullDeviceKM;
@@ -778,6 +779,7 @@ const KMT_TEST TestList[] =
     { "WmiEventKM",                         Test_WmiEventKM },
     { "IoBuildIoctlKM",                     Test_IoBuildIoctlKM },
     { "IoCsqKM",                            Test_IoCsqKM },
+    { "EtwWriteIrqlKM",                     Test_EtwWriteIrqlKM },
     { "IoNullDeviceKM",                     Test_IoNullDeviceKM },
     { "IoMdl",                              Test_IoMdl },
     { "IoModern",                           Test_IoModern },
