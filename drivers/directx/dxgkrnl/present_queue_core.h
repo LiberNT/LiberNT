@@ -67,4 +67,15 @@ DxgkPresentVBlankSourceStatus(
     _In_ BOOLEAN ModeKnown,
     _In_ BOOLEAN ScanoutPath);
 
+BOOLEAN
+DxgkPresentVBlankSourceSynthesized(
+    _In_ BOOLEAN VsyncInterruptEnabled,
+    _In_ BOOLEAN ModeKnown,
+    _In_ BOOLEAN ScanoutPath);
+
+ULONGLONG
+DxgkPresentVBlankSynthesizedPeriod(
+    _In_ ULONG RefreshNumerator,
+    _In_ ULONG RefreshDenominator);
+
 #endif /* _DXGK_PRESENT_QUEUE_CORE_H_ */
