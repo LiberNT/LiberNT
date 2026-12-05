@@ -494,6 +494,139 @@ static void check_font_set_ranges(IDWriteFontSet1 *set, UINT32 index,
     }
 }
 
+static void check_filtered_set(IDWriteFontSet1 *set, IDWriteFontSet1 *filtered, const UINT32 *indices, UINT32 count)
+{
+    UINT32 i, actual = IDWriteFontSet1_GetFontCount(filtered);
+
+    ok(actual == count, "Got %u selected fonts, expected %u.\n", actual, count);
+    for (i = 0; i < min(actual, count); ++i)
+    {
+        IDWriteFontFaceReference *expected, *reference;
+        HRESULT hr;
+
+        hr = IDWriteFontSet_GetFontFaceReference((IDWriteFontSet *)set, indices[i], &expected);
+        ok(hr == S_OK, "Original reference %u returned %#lx.\n", indices[i], hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFontSet_GetFontFaceReference((IDWriteFontSet *)filtered, i, &reference);
+        ok(hr == S_OK, "Selected reference %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(IDWriteFontFaceReference_Equals(reference, expected),
+               "Selected reference %u does not match source index %u.\n", i, indices[i]);
+            IDWriteFontFaceReference_Release(reference);
+        }
+        IDWriteFontFaceReference_Release(expected);
+    }
+}
+
+static void check_font_set_selection(IDWriteFontSet1 *set)
+{
+    static const UINT32 ordered[] = {2, 0, 2, 1};
+    static const UINT32 invalid[] = {0, 4, 1};
+    static const struct
+    {
+        const UINT32 *indices;
+        UINT32 count;
+        HRESULT hr;
+    } cases[] =
+    {
+        {NULL, 0, S_OK},
+        {ordered, ARRAYSIZE(ordered), S_OK},
+        {invalid, ARRAYSIZE(invalid), E_INVALIDARG},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        IDWriteFontSet1 *filtered = (void *)0xdeadbeef;
+        HRESULT hr = IDWriteFontSet1_GetFilteredFonts__(set, cases[i].indices, cases[i].count, &filtered);
+
+        ok(hr == cases[i].hr, "Index selection %u returned %#lx, expected %#lx.\n", i, hr, cases[i].hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(filtered && filtered != set, "Index selection %u returned %p.\n", i, filtered);
+            if (filtered)
+            {
+                check_filtered_set(set, filtered, cases[i].indices, cases[i].count);
+                IDWriteFontSet1_Release(filtered);
+            }
+        }
+        else
+            ok(!filtered, "Index selection %u left output %p after failure.\n", i, filtered);
+    }
+}
+
+static void check_font_set_property_selection(IDWriteFontSet1 *set)
+{
+    static const DWRITE_FONT_PROPERTY props[] =
+    {
+        {DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, L"cascadiacode-regular", L""},
+        {DWRITE_FONT_PROPERTY_ID_FULL_NAME, L"Cascadia Code Italic", L"fr-FR"},
+        {DWRITE_FONT_PROPERTY_ID_NONE, L"", L""},
+        {DWRITE_FONT_PROPERTY_ID_TYPOGRAPHIC_FAMILY_NAME, L"Cascadia Code", L""},
+        {DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME, L"Cascadia Code", L""},
+        {DWRITE_FONT_PROPERTY_ID_WEIGHT, L"400", L""},
+    };
+    static const struct
+    {
+        UINT32 first, property_count;
+        BOOL any;
+        UINT32 count, indices[4];
+    } cases[] =
+    {
+        {0, 0, FALSE, 4, {0, 1, 2, 3}},
+        {0, 0, TRUE, 4, {0, 1, 2, 3}},
+        {0, 1, FALSE, 1, {0}},
+        {1, 1, TRUE, 1, {2}},
+        {0, 2, FALSE, 0, {0}},
+        {0, 2, TRUE, 2, {0, 2}},
+        {1, 2, FALSE, 0, {0}},
+        {1, 2, TRUE, 1, {2}},
+        {2, 1, FALSE, 0, {0}},
+        {3, 1, FALSE, 3, {0, 1, 2}},
+        {4, 1, TRUE, 3, {0, 1, 2}},
+        {5, 1, FALSE, 0, {0}},
+    };
+    static const UINT32 capacities[] = {0, 1, 2, 5};
+    unsigned int i, j, k;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        const DWRITE_FONT_PROPERTY *filter = cases[i].property_count ? props + cases[i].first : NULL;
+        UINT32 index_count = !cases[i].property_count && cases[i].any ? 0 : cases[i].count;
+        IDWriteFontSet1 *filtered = NULL;
+        HRESULT hr;
+
+        hr = IDWriteFontSet1_GetFilteredFonts(set, filter, cases[i].property_count, cases[i].any, &filtered);
+        ok(hr == S_OK && filtered, "Property selection %u returned %#lx and %p.\n", i, hr, filtered);
+        if (SUCCEEDED(hr) && filtered)
+        {
+            check_filtered_set(set, filtered, cases[i].indices, cases[i].count);
+            IDWriteFontSet1_Release(filtered);
+        }
+
+        for (j = 0; j < ARRAYSIZE(capacities); ++j)
+        {
+            UINT32 capacity = capacities[j], count = 0xdeadbeef, indices[5];
+            HRESULT expected_hr = capacity < index_count ? E_NOT_SUFFICIENT_BUFFER : S_OK;
+
+            memset(indices, 0xcc, sizeof(indices));
+            hr = IDWriteFontSet1_GetFilteredFontIndices(set, filter, cases[i].property_count,
+                    cases[i].any, capacity ? indices : NULL, capacity, &count);
+            ok(hr == expected_hr && count == index_count,
+               "Property selection %u capacity %u returned %#lx and %u, expected %#lx and %u.\n",
+               i, capacity, hr, count, expected_hr, index_count);
+            for (k = 0; k < capacity; ++k)
+            {
+                UINT32 expected = k < index_count ? cases[i].indices[k] : 0;
+                ok(indices[k] == expected, "Property selection %u capacity %u entry %u was %u, expected %u.\n",
+                   i, capacity, k, indices[k], expected);
+            }
+        }
+    }
+}
+
 static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
@@ -593,6 +726,8 @@ static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *director
                     check_font_set_ranges(set, 3, variable, ARRAYSIZE(variable), FALSE);
                     check_font_set_ranges(set, 4, NULL, 0, TRUE);
                     check_font_set_ranges(set, ~0u, combined, ARRAYSIZE(combined), FALSE);
+                    check_font_set_selection(set);
+                    check_font_set_property_selection(set);
                     IDWriteFontSet1_Release(set);
                 }
                 IDWriteFontSet_Release(base);
