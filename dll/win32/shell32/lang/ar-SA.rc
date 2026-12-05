@@ -734,10 +734,10 @@ BEGIN
     IDS_SHV_COLUMN_MODEL "الطراز"
 
     /* modern Computer folder view */
-    IDS_COMPUTER_DEVICES_AND_DRIVES "الأجهزة ومحركات الأقراص (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "مواقع النظام (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "الأجهزة ومحركات الأقراص"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "مواقع النظام"
     IDS_COMPUTER_FREE_SPACE "%s متوفرة من %s"
-    IDS_COMPUTER_FOLDERS "المجلدات (%u)"
+    IDS_COMPUTER_FOLDERS "المجلدات"
 
     /* special folders */
     IDS_DESKTOP "سطح المكتب"

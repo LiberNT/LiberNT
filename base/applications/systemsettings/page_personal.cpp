@@ -573,6 +573,9 @@ BuildTaskbar(PageBuilder &page)
                      L"TaskbarGlomming", 0, false);
     AddTaskbarToggle(page, IDS_SHOW_DESKTOP_CORNER, IDS_SHOW_DESKTOP_CORNER_DESC, L"desktop_20_regular", ADVANCED_KEY,
                      L"TaskbarSd", 1, false);
+    /* TODO: centre the taskbar buttons with the same TaskbarAl value */
+    AddTaskbarToggle(page, IDS_START_CENTER, IDS_START_CENTER_DESC, L"panel_bottom_20_regular", ADVANCED_KEY,
+                     L"TaskbarAl", 0, false);
 
     page.Group(Str(IDS_SYSTEM_TRAY));
     AddTaskbarToggle(page, IDS_SHOW_SECONDS, 0, L"clock_20_regular", ADVANCED_KEY, L"ShowSeconds", 0, false);

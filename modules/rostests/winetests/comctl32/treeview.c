@@ -2386,6 +2386,51 @@ static void test_TVS_SINGLEEXPAND(void)
     DestroyWindow(hTree);
 }
 
+#ifdef __REACTOS__
+static void test_TVSI_NOSINGLEEXPAND(void)
+{
+    const UINT mask = TVIS_SELECTED | TVIS_EXPANDED;
+    HWND hTree;
+    UINT state;
+    BOOL ret;
+    MSG msg;
+
+    hTree = create_treeview_control(0);
+    SetWindowLongA(hTree, GWL_STYLE, GetWindowLongA(hTree, GWL_STYLE) | TVS_SINGLEEXPAND);
+    fill_tree(hTree);
+
+    ret = SendMessageA(hTree, TVM_SELECTITEM, TVGN_CARET, (LPARAM)hRoot);
+    ok(ret, "got %d\n", ret);
+    while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageA(&msg);
+    state = SendMessageA(hTree, TVM_GETITEMSTATE, (WPARAM)hRoot, mask) & mask;
+    if (g_v6)
+        ok(state == TVIS_SELECTED, "expected state 0x%x got 0x%x\n", TVIS_SELECTED, state);
+    else
+        ok(state == mask, "expected state 0x%x got 0x%x\n", mask, state);
+
+    DestroyWindow(hTree);
+    hTree = create_treeview_control(0);
+    SetWindowLongA(hTree, GWL_STYLE, GetWindowLongA(hTree, GWL_STYLE) | TVS_SINGLEEXPAND);
+    fill_tree(hTree);
+
+    ret = SendMessageA(hTree, TVM_SELECTITEM, TVGN_CARET | TVSI_NOSINGLEEXPAND, (LPARAM)hRoot);
+    state = SendMessageA(hTree, TVM_GETITEMSTATE, (WPARAM)hRoot, mask) & mask;
+    if (g_v6)
+    {
+        ok(ret, "got %d\n", ret);
+        ok(state == TVIS_SELECTED, "expected state 0x%x got 0x%x\n", TVIS_SELECTED, state);
+    }
+    else
+    {
+        ok(!ret, "got %d\n", ret);
+        ok(!state, "expected state 0 got 0x%x\n", state);
+    }
+
+    DestroyWindow(hTree);
+}
+#endif
+
 static void test_WM_PAINT(void)
 {
     BOOL is_glyph_transparent;
@@ -2691,12 +2736,13 @@ static void _check_item(HWND hwnd, HTREEITEM item, BOOL is_version_6, int line)
         else
             width = data->width;
 #ifdef __REACTOS__
-        todo_wine_if(!is_version_6)
+        ok_(__FILE__, line)(width == (rect.right - rect.left),
+                "Width %d, rect width %ld.\n", width, rect.right - rect.left);
 #else
     todo_wine
-#endif
         ok_(__FILE__, line)(width == (rect.right - rect.left) || broken(is_version_6 && width == 0) /* XP */,
                 "Width %d, rect width %ld.\n", width, rect.right - rect.left);
+#endif
     }
 }
 
@@ -3580,6 +3626,9 @@ START_TEST(treeview)
     test_right_click();
     test_treeview_delete_midclick();
     test_itemchanging();
+#ifdef __REACTOS__
+    test_TVSI_NOSINGLEEXPAND();
+#endif
 
     if (!load_v6_module(&ctx_cookie, &hCtx))
     {
@@ -3618,6 +3667,9 @@ START_TEST(treeview)
     test_TVM_SORTCHILDREN();
     test_treeview_delete_midclick();
     test_itemchanging();
+#ifdef __REACTOS__
+    test_TVSI_NOSINGLEEXPAND();
+#endif
 
     unload_v6_module(ctx_cookie, hCtx);
 }

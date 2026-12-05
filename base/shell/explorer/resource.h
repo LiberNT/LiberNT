@@ -238,6 +238,10 @@
 #define IDS_SM2_RENAME_FAILED              851
 #define IDS_SM2_REMOVE                     852
 #define IDS_SM2_SEARCH                     853
+#define IDS_SM2_APPS                       854
+#define IDS_SM2_RECENTFILES                855
+#define IDS_SM2_PLACES                     856
+#define IDS_SM2_NOFILES                    857
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466

@@ -6,6 +6,7 @@ extern void func_ExplorerPin(void);
 extern void func_FolderNavigation(void);
 extern void func_OpenFolderCalls(void);
 extern void func_OpenFolderHotkey(void);
+extern void func_RoundShapes(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_StartButton(void);
 extern void func_StartSearchCommand(void);
@@ -21,6 +22,7 @@ const struct test winetest_testlist[] =
     { "FolderNavigation", func_FolderNavigation },
     { "OpenFolderCalls", func_OpenFolderCalls },
     { "OpenFolderHotkey", func_OpenFolderHotkey },
+    { "RoundShapes", func_RoundShapes },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "StartButton", func_StartButton },
     { "StartSearchCommand", func_StartSearchCommand },

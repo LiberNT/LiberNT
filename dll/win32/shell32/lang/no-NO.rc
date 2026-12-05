@@ -732,10 +732,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Kommentarer"
     IDS_SHV_COLUMN_LOCATION "Plassering"
     IDS_SHV_COLUMN_MODEL "Modell"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Enheter og stasjoner (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Systemplasseringer (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Enheter og stasjoner"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Systemplasseringer"
     IDS_COMPUTER_FREE_SPACE "%s ledig av %s"
-    IDS_COMPUTER_FOLDERS "Mapper (%u)"
+    IDS_COMPUTER_FOLDERS "Mapper"
 
     /* special folders */
     IDS_DESKTOP "Skrivebord"
