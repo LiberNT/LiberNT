@@ -450,3 +450,109 @@ START_TEST(TimeEnumerationInvalidFlags)
                                                         0x1234), "EnumTimeFormatsEx");
     }
 }
+
+static void CheckNamedFormat(BOOL Success, LPCWSTR Name, LPCWSTR Expected, const char *Api)
+{
+    ok(Success, "%s(%ls) failed with %lu\n", Api, Name, GetLastError());
+    ok(enum_state.count == 1 && enum_state.lparam_ok,
+       "%s(%ls) returned %u callbacks, parameter match %d\n",
+       Api, Name, enum_state.count, enum_state.lparam_ok);
+    ok(!lstrcmpW(enum_state.first, Expected), "%s(%ls) returned %ls, expected %ls\n",
+       Api, Name, enum_state.first, Expected);
+}
+
+START_TEST(NamedFormatFallback)
+{
+    static const struct
+    {
+        LPCWSTR Name;
+        LPCWSTR Fallback;
+    } Cases[] =
+    {
+        { L"en-XA", L"en-US" },
+        { L"pt-XY", L"pt-BR" },
+        { L"en-US-x-fabricam", L"en-US" },
+        { L"zz-ZZ", LOCALE_NAME_INVARIANT },
+        { L"zzz", LOCALE_NAME_INVARIANT },
+        { L"not-a-real-locale", LOCALE_NAME_INVARIANT },
+        { L"x-private", LOCALE_NAME_INVARIANT },
+        { L"zz_ZZ", LOCALE_NAME_INVARIANT },
+        { L"i-default", LOCALE_NAME_INVARIANT },
+        { L"a-long", LOCALE_NAME_INVARIANT },
+        { L"en-u-ca-gregory", L"en-US" },
+        { L"en-a-b", L"en-US" },
+        { L"zz-ZZ_sorttest", LOCALE_NAME_INVARIANT },
+    };
+    static const WCHAR *const Invalid[] =
+    {
+        L"en-", L"en--US", L"0n-US", L"zz-abcdefghi", L"a",
+        L"en-x", L"en-u", L"en-1-abc", L"en-abc", L"ab-cdefghij",
+        L"testname", L"zh-12", L"zz-foo!", L"en-US.utf8",
+    };
+    WCHAR Expected[128];
+    CALENDAR_ENUMERATION_RESULT Calendar;
+    INT Length;
+    UINT i;
+    BOOL Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        LPCWSTR Name = Cases[i].Name;
+        LPCWSTR Fallback = Cases[i].Fallback;
+
+        Expected[0] = 0;
+        Length = GetLocaleInfoEx(Fallback, LOCALE_STIMEFORMAT, Expected, ARRAYSIZE(Expected));
+        ok(Length > 1, "GetLocaleInfoEx(%ls) returned %d\n", Fallback, Length);
+        reset_state(1, 0x1234);
+        Result = EnumTimeFormatsEx(time_proc_ex, Name, 0, 0x1234);
+        CheckNamedFormat(Result, Name, Expected, "EnumTimeFormatsEx");
+
+        Expected[0] = 0;
+        Length = GetLocaleInfoEx(Fallback, LOCALE_SSHORTDATE, Expected, ARRAYSIZE(Expected));
+        ok(Length > 1, "GetLocaleInfoEx(%ls) returned %d\n", Fallback, Length);
+        reset_state(1, 0x1234);
+        Result = EnumDateFormatsExEx(date_proc_exex, Name, DATE_SHORTDATE, 0x1234);
+        CheckNamedFormat(Result, Name, Expected, "EnumDateFormatsExEx");
+
+        Expected[0] = 0;
+        Length = GetCalendarInfoEx(Fallback, CAL_GREGORIAN, NULL, CAL_SSHORTDATE,
+                                   Expected, ARRAYSIZE(Expected), NULL);
+        ok(Length > 1, "GetCalendarInfoEx(%ls) returned %d\n", Fallback, Length);
+        memset(&Calendar, 0, sizeof(Calendar));
+        Result = EnumCalendarInfoExEx(CaptureEnumeratedCalendar, Name, CAL_GREGORIAN,
+                                     NULL, CAL_SSHORTDATE, (LPARAM)&Calendar);
+        ok(Result, "EnumCalendarInfoExEx(%ls) failed with %lu\n", Name, GetLastError());
+        ok(Calendar.Count == 1 && Calendar.Calendar == CAL_GREGORIAN,
+           "EnumCalendarInfoExEx(%ls) returned %u callbacks, calendar %lu\n",
+           Name, Calendar.Count, Calendar.Calendar);
+        ok(!lstrcmpW(Calendar.Format, Expected), "EnumCalendarInfoExEx(%ls) returned %ls, expected %ls\n",
+           Name, Calendar.Format, Expected);
+    }
+
+    for (i = 0; i < ARRAYSIZE(Invalid); ++i)
+    {
+        LPCWSTR Name = Invalid[i];
+
+        reset_state(1, 0x1234);
+        SetLastError(0xdeadbeef);
+        Result = EnumTimeFormatsEx(time_proc_ex, Name, 0, 0x1234);
+        ok(!Result, "EnumTimeFormatsEx(%ls) succeeded\n", Name);
+        ok_err(ERROR_INVALID_PARAMETER);
+        ok_eq_uint(enum_state.count, 0);
+
+        reset_state(1, 0x1234);
+        SetLastError(0xdeadbeef);
+        Result = EnumDateFormatsExEx(date_proc_exex, Name, DATE_SHORTDATE, 0x1234);
+        ok(!Result, "EnumDateFormatsExEx(%ls) succeeded\n", Name);
+        ok_err(ERROR_INVALID_PARAMETER);
+        ok_eq_uint(enum_state.count, 0);
+
+        Calendar.Count = 0;
+        SetLastError(0xdeadbeef);
+        Result = EnumCalendarInfoExEx(CaptureEnumeratedCalendar, Name, CAL_GREGORIAN,
+                                     NULL, CAL_SSHORTDATE, (LPARAM)&Calendar);
+        ok(!Result, "EnumCalendarInfoExEx(%ls) succeeded\n", Name);
+        ok_err(ERROR_INVALID_PARAMETER);
+        ok_eq_uint(Calendar.Count, 0);
+    }
+}
