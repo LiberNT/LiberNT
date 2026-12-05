@@ -2593,7 +2593,10 @@ INT CDECL wcsncpy_s( wchar_t *dst, size_t elem, const wchar_t *src, size_t count
 
     if (!count)
     {
-        if (dst && elem) *dst = 0;
+        if (!dst && !MSVCRT_CHECK_PMT(elem == 0)) return EINVAL;
+        if (!dst) return 0;
+        if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
+        *dst = 0;
         return 0;
     }
 
@@ -2634,8 +2637,9 @@ INT CDECL wcscat_s(wchar_t* dst, size_t elem, const wchar_t* src)
 {
     wchar_t* ptr = dst;
 
-    if (!dst || elem == 0) return EINVAL;
-    if (!src)
+    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(src != NULL))
     {
         dst[0] = '\0';
         return EINVAL;
@@ -2643,6 +2647,12 @@ INT CDECL wcscat_s(wchar_t* dst, size_t elem, const wchar_t* src)
 
     /* seek to end of dst string (or elem if no end of string is found */
     while (ptr < dst + elem && *ptr != '\0') ptr++;
+    if (ptr == dst + elem)
+    {
+        MSVCRT_INVALID_PMT("dst[elem] is not NULL terminated", EINVAL);
+        dst[0] = '\0';
+        return EINVAL;
+    }
     while (ptr < dst + elem)
     {
         if ((*ptr++ = *src++) == '\0') return 0;
@@ -2671,12 +2681,6 @@ errno_t CDECL wcsncat_s(wchar_t *dst, size_t elem, const wchar_t *src, size_t co
 
     if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(elem > 0)) return EINVAL;
-    if (count == 0) return 0;
-    if (!MSVCRT_CHECK_PMT(src != NULL))
-    {
-        *dst = 0;
-        return EINVAL;
-    }
 
     for (i = 0; i < elem; i++) if (!dst[i]) break;
 
@@ -2687,12 +2691,19 @@ errno_t CDECL wcsncat_s(wchar_t *dst, size_t elem, const wchar_t *src, size_t co
         return EINVAL;
     }
 
+    if (count == 0) return 0;
+    if (!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        *dst = 0;
+        return EINVAL;
+    }
+
     for (j = 0; (j + i) < elem; j++)
     {
         if(count == _TRUNCATE && j + i == elem - 1)
         {
             dst[j + i] = '\0';
-            return STRUNCATE;
+            return src[j] == '\0' ? 0 : STRUNCATE;
         }
         if(j == count || (dst[j + i] = src[j]) == '\0')
         {
