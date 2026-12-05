@@ -73,6 +73,7 @@ extern void func_SechostExports(void);
 extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
+extern void func_RequiredPrivileges(void);
 extern void func_TriggerInfo(void);
 extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
@@ -166,6 +167,7 @@ const struct test winetest_testlist[] =
     { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
+    { "RequiredPrivileges", func_RequiredPrivileges },
     { "TriggerInfo", func_TriggerInfo },
     { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },
