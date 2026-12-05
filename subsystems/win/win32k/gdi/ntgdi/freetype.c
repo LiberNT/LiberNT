@@ -6771,6 +6771,11 @@ ftGdiGetTextCharsetInfo(
         goto Exit;
 
     RtlGetDefaultCodePage(&usACP, &usOEM);
+    if (Ret == OEM_CHARSET)
+    {
+        /* The OEM charset is the system's OEM code page */
+        return MAKELONG(usOEM, OEM_CHARSET);
+    }
     cp = usACP;
 
     if (IntTranslateCharsetInfo(&cp, &csi, TCI_SRCCODEPAGE))
