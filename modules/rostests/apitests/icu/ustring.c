@@ -345,6 +345,36 @@ static void TestFuzzyConverterAlias(HMODULE Icu)
     }
 }
 
+typedef const char *(__cdecl *PFN_UCNV_DEFAULT_NAME)(void);
+
+static void TestDefaultConverter(HMODULE Icu, HMODULE Forward)
+{
+    PFN_UCNV_DEFAULT_NAME DefaultName = Icu ? (PFN_UCNV_DEFAULT_NAME)GetProcAddress(Icu, "ucnv_getDefaultName") : NULL;
+    FARPROC ForwardName = Forward ? GetProcAddress(Forward, "ucnv_getDefaultName") : NULL;
+    const char *Expected = DefaultName ? DefaultName() : NULL;
+    int32_t Status = 0;
+    UConverter *Converter = pucnv_open ? pucnv_open(NULL, &Status) : NULL;
+    int32_t NameStatus = 0;
+    const char *Name = Converter && pucnv_getName ? pucnv_getName(Converter, &NameStatus) : NULL;
+
+    ok(DefaultName && (FARPROC)DefaultName == ForwardName, "Expected the ucnv_getDefaultName forwarder\n");
+    ok(Expected && *Expected, "Expected a default converter name\n");
+    ok(Converter && Status == 0, "Opening the default converter returned %p, status %d\n", Converter, Status);
+    ok(Name && NameStatus == 0 && Expected && !strcmp(Name, Expected),
+       "Expected default %s, got %s, status %d\n", Expected ? Expected : "(null)", Name ? Name : "(null)", NameStatus);
+    if (Converter && pucnv_close) pucnv_close(Converter);
+
+    Status = 0;
+    Converter = pucnv_open ? pucnv_open("", &Status) : NULL;
+    ok(!Converter && Status == 1, "Opening an empty converter name returned %p, status %d\n", Converter, Status);
+    if (Converter && pucnv_close) pucnv_close(Converter);
+
+    Status = 15;
+    Converter = pucnv_open ? pucnv_open("", &Status) : NULL;
+    ok(!Converter && Status == 15, "Opening with a prior error returned %p, status %d\n", Converter, Status);
+    if (Converter && pucnv_close) pucnv_close(Converter);
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -362,6 +392,7 @@ START_TEST(converter_metadata)
     pucnv_close = Icu ? (void *)GetProcAddress(Icu, "ucnv_close") : NULL;
     pucnv_getName = Icu ? (void *)GetProcAddress(Icu, "ucnv_getName") : NULL;
     TestFuzzyConverterAlias(Icu);
+    TestDefaultConverter(Icu, Forward);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }
