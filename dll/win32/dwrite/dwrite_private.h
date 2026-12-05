@@ -402,6 +402,17 @@ extern HRESULT create_font_resource(IDWriteFactory7 *factory, IDWriteFontFile *f
 extern HRESULT create_fontset_builder(IDWriteFactory7 *factory, BOOL is_system, IDWriteFontSetBuilder2 **ret);
 extern HRESULT compute_glyph_origins(DWRITE_GLYPH_RUN const *run, DWRITE_MEASURING_MODE measuring_mode,
         D2D1_POINT_2F baseline_origin, DWRITE_MATRIX const *transform, D2D1_POINT_2F *origins);
+
+struct font_expiration
+{
+    LONG refcount;
+    HANDLE event;
+    HKEY machine_key;
+    HKEY user_key;
+};
+
+extern struct font_expiration *addref_font_expiration(struct font_expiration *expiration);
+extern void release_font_expiration(struct font_expiration *expiration);
 extern HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet *set,
         DWRITE_FONT_FAMILY_MODEL family_model, BOOL system, REFGUID riid, void **ret);
 #ifdef __REACTOS__
@@ -412,11 +423,10 @@ extern void factory_internal_release(IDWriteFactory7 *factory);
 extern void release_fontset_entry(struct dwrite_fontset_entry *);
 extern HRESULT fontset_builder_add_font_file(IDWriteFontSetBuilder2 *iface, const WCHAR *filepath,
         DWRITE_FONT_SOURCE_TYPE source_type);
-extern HRESULT fontset_builder_create_cached_set(IDWriteFontSetBuilder2 *iface, IDWriteFontSet4 **ret);
+extern HRESULT fontset_builder_create_cached_set(IDWriteFontSetBuilder2 *iface, struct font_expiration *expiration,
+        IDWriteFontSet4 **ret);
 extern HRESULT fontset_clone_cached_set(IDWriteFontSet4 *iface, IDWriteFontSet4 **ret);
 extern void fontset_release_cached_set(IDWriteFontSet4 *iface);
-extern HRESULT fontset_create_from_set(IDWriteFactory7 *factory, struct dwrite_fontset_entry **src_entries,
-        unsigned int count, BOOL is_system, IDWriteFontSet **ret);
 
 struct dwrite_fontface;
 
