@@ -19,10 +19,17 @@ typedef struct _EXIT_RESULT
     DWORD SpinState;
     DWORD SleepState;
     LONG SpinAdvanced;
+    DWORD WaiterStackState;
+    DWORD WaiterTebState;
+    LONG WakeReturned;
 } EXIT_RESULT, *PEXIT_RESULT;
 
 static volatile LONG SpinCounter;
-static HANDLE SpinThread, SleepThread;
+static volatile LONG WaitValue;
+static volatile LONG WaiterReady;
+static PVOID volatile WaiterStack;
+static PVOID volatile WaiterTeb;
+static HANDLE SpinThread, SleepThread, AddressThread;
 static PEXIT_RESULT Result;
 
 static DWORD WINAPI
@@ -42,6 +49,30 @@ SleepInKernel(LPVOID Parameter)
     return 0;
 }
 
+static DWORD WINAPI
+WaitOnAddressInKernel(LPVOID Parameter)
+{
+    LONG Compare = 0;
+
+    UNREFERENCED_PARAMETER(Parameter);
+    WaiterStack = &Compare;
+    WaiterTeb = NtCurrentTeb();
+    InterlockedExchange(&WaiterReady, 1);
+    while (WaitValue == 0)
+        RtlWaitOnAddress((PVOID)&WaitValue, &Compare, sizeof(Compare), NULL);
+    return 0;
+}
+
+static DWORD
+QueryState(PVOID Address)
+{
+    MEMORY_BASIC_INFORMATION Info;
+
+    if (VirtualQuery(Address, &Info, sizeof(Info)) != sizeof(Info))
+        return 0;
+    return Info.State;
+}
+
 static VOID NTAPI
 ExitTlsCallback(PVOID Module, DWORD Reason, PVOID Reserved)
 {
@@ -56,7 +87,12 @@ ExitTlsCallback(PVOID Module, DWORD Reason, PVOID Reserved)
     Before = SpinCounter;
     Sleep(50);
     Result->SpinAdvanced = (SpinCounter != Before);
+    Result->WaiterStackState = QueryState(WaiterStack);
+    Result->WaiterTebState = QueryState(WaiterTeb);
     InterlockedExchange(&Result->Detached, 1);
+    InterlockedExchange(&WaitValue, 1);
+    RtlWakeAddressAll((PVOID)&WaitValue);
+    InterlockedExchange(&Result->WakeReturned, 1);
 }
 
 #if defined(_MSC_VER)
@@ -80,8 +116,11 @@ RunChild(const char *MappingName, const char *Mode)
         ExitProcess(3);
     SpinThread = CreateThread(NULL, 0, SpinInUserMode, NULL, 0, NULL);
     SleepThread = CreateThread(NULL, 0, SleepInKernel, NULL, 0, NULL);
-    if (SpinThread == NULL || SleepThread == NULL)
+    AddressThread = CreateThread(NULL, 0, WaitOnAddressInKernel, NULL, 0, NULL);
+    if (SpinThread == NULL || SleepThread == NULL || AddressThread == NULL)
         ExitProcess(4);
+    while (WaiterReady == 0)
+        Sleep(1);
     Sleep(EXIT_SETTLE_MS);
     if (strcmp(Mode, "rtl") == 0)
         ExitUserProcess(EXIT_CODE);
@@ -115,6 +154,9 @@ TestExit(const char *Mode)
     Shared->SpinState = 0xdeadbeef;
     Shared->SleepState = 0xdeadbeef;
     Shared->SpinAdvanced = -1;
+    Shared->WaiterStackState = 0xdeadbeef;
+    Shared->WaiterTebState = 0xdeadbeef;
+    Shared->WakeReturned = 0;
     winetest_get_mainargs(&Argv);
     sprintf(Command, "\"%s\" RtlExitUserProcess child %s %s", Argv[0], Name, Mode);
     Startup.cb = sizeof(Startup);
@@ -135,6 +177,14 @@ TestExit(const char *Mode)
            "%s: a thread waiting in the kernel was alive during DLL_PROCESS_DETACH: %lu\n", Mode, Shared->SleepState);
         ok(Shared->SpinAdvanced == 0, "%s: a thread kept running during DLL_PROCESS_DETACH: %ld\n",
            Mode, Shared->SpinAdvanced);
+        ok(Shared->WaiterStackState == MEM_COMMIT,
+           "%s: the stack of a thread ended by the exit was gone during DLL_PROCESS_DETACH: %#lx\n",
+           Mode, Shared->WaiterStackState);
+        ok(Shared->WaiterTebState == MEM_COMMIT,
+           "%s: the TEB of a thread ended by the exit was gone during DLL_PROCESS_DETACH: %#lx\n",
+           Mode, Shared->WaiterTebState);
+        ok(Shared->WakeReturned == 1,
+           "%s: waking an address a thread ended by the exit waited on did not return\n", Mode);
         CloseHandle(Info.hThread);
         CloseHandle(Info.hProcess);
     }

@@ -8,8 +8,7 @@
 #include "precomp.h"
 
 #define SATISFIED_WAITS 500
-#define SLOW_WAIT_MS 10
-#define ALLOWED_SLOW_WAITS 4
+#define ALLOWED_SWITCHES 4
 
 static volatile LONG StopSpinning;
 
@@ -25,23 +24,63 @@ SpinThread(PVOID Parameter)
     return 0;
 }
 
-static ULONG
-CountSlowWaits(PCSTR What, HANDLE Event, HANDLE Mutex, BOOLEAN Multiple)
+static BOOLEAN
+QueryContextSwitches(PULONG Switches)
 {
-    LARGE_INTEGER Frequency, Start, End;
+    PSYSTEM_PROCESS_INFORMATION Buffer = NULL, Process;
+    ULONG Length = 0x40000, Index;
+    BOOLEAN Found = FALSE;
+    NTSTATUS Status;
+
+    for (;;)
+    {
+        Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+        if (!Buffer)
+            return FALSE;
+        Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Length, NULL);
+        if (Status != STATUS_INFO_LENGTH_MISMATCH)
+            break;
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+        Length *= 2;
+    }
+
+    for (Process = Buffer; NT_SUCCESS(Status) && !Found;
+         Process = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Process + Process->NextEntryOffset))
+    {
+        if (Process->UniqueProcessId == UlongToHandle(GetCurrentProcessId()))
+        {
+            PSYSTEM_THREAD_INFORMATION Threads = (PSYSTEM_THREAD_INFORMATION)(Process + 1);
+
+            for (Index = 0; Index < Process->NumberOfThreads && !Found; Index++)
+            {
+                if (Threads[Index].ClientId.UniqueThread == UlongToHandle(GetCurrentThreadId()))
+                {
+                    *Switches = Threads[Index].ContextSwitches;
+                    Found = TRUE;
+                }
+            }
+        }
+        if (!Process->NextEntryOffset)
+            break;
+    }
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+    return Found;
+}
+
+static ULONG
+CountSwitchingWaits(PCSTR What, HANDLE Event, HANDLE Mutex, BOOLEAN Multiple)
+{
     HANDLE Objects[2] = { Event, Mutex };
-    ULONG Index, Slow = 0;
+    ULONG Index, Before = 0, After = 0;
     DWORD Result;
 
-    QueryPerformanceFrequency(&Frequency);
+    ok(QueryContextSwitches(&Before), "%s: this thread is not listed\n", What);
     for (Index = 0; Index < SATISFIED_WAITS; Index++)
     {
-        QueryPerformanceCounter(&Start);
         if (Multiple)
             Result = WaitForMultipleObjects(2, Objects, TRUE, INFINITE);
         else
             Result = WaitForSingleObject(Mutex ? Mutex : Event, INFINITE);
-        QueryPerformanceCounter(&End);
         if (Result != WAIT_OBJECT_0)
         {
             ok(FALSE, "%s: wait %lu returned %lu, error %lu\n", What, Index, Result, GetLastError());
@@ -49,17 +88,16 @@ CountSlowWaits(PCSTR What, HANDLE Event, HANDLE Mutex, BOOLEAN Multiple)
         }
         if (Mutex)
             ReleaseMutex(Mutex);
-        if ((End.QuadPart - Start.QuadPart) * 1000 >= SLOW_WAIT_MS * Frequency.QuadPart)
-            ++Slow;
     }
-    return Slow;
+    ok(QueryContextSwitches(&After), "%s: this thread is not listed\n", What);
+    return After - Before;
 }
 
 START_TEST(SatisfiedWait)
 {
     HANDLE Threads[MAXIMUM_WAIT_OBJECTS], Event, Mutex;
     SYSTEM_INFO Info;
-    ULONG Count, Created = 0, Index, Slow;
+    ULONG Count, Created = 0, Index, Switches;
 
     GetSystemInfo(&Info);
     Count = min(Info.dwNumberOfProcessors, MAXIMUM_WAIT_OBJECTS);
@@ -82,17 +120,14 @@ START_TEST(SatisfiedWait)
     }
     Sleep(50);
 
-    Slow = CountSlowWaits("signaled event", Event, NULL, FALSE);
-    ok(Slow <= ALLOWED_SLOW_WAITS, "%lu of %u signaled event waits took %u ms or more\n",
-       Slow, SATISFIED_WAITS, SLOW_WAIT_MS);
+    Switches = CountSwitchingWaits("signaled event", Event, NULL, FALSE);
+    ok(Switches <= ALLOWED_SWITCHES, "%lu context switches in %u signaled event waits\n", Switches, SATISFIED_WAITS);
 
-    Slow = CountSlowWaits("owned mutex", NULL, Mutex, FALSE);
-    ok(Slow <= ALLOWED_SLOW_WAITS, "%lu of %u owned mutex waits took %u ms or more\n",
-       Slow, SATISFIED_WAITS, SLOW_WAIT_MS);
+    Switches = CountSwitchingWaits("owned mutex", NULL, Mutex, FALSE);
+    ok(Switches <= ALLOWED_SWITCHES, "%lu context switches in %u owned mutex waits\n", Switches, SATISFIED_WAITS);
 
-    Slow = CountSlowWaits("event and mutex", Event, Mutex, TRUE);
-    ok(Slow <= ALLOWED_SLOW_WAITS, "%lu of %u satisfied multiple-object waits took %u ms or more\n",
-       Slow, SATISFIED_WAITS, SLOW_WAIT_MS);
+    Switches = CountSwitchingWaits("event and mutex", Event, Mutex, TRUE);
+    ok(Switches <= ALLOWED_SWITCHES, "%lu context switches in %u satisfied multiple-object waits\n", Switches, SATISFIED_WAITS);
 
     InterlockedExchange(&StopSpinning, 1);
     for (Index = 0; Index < Created; Index++)

@@ -503,14 +503,9 @@ CcDirtyLazyTarget(
     _In_ PCC_CACHE Cache)
 {
     LONG64 Total = CC_ATOMIC_READ64(&Cache->TotalDirtyPages);
-    LONG64 Target;
 
     if (Total <= 0)
         return 0;
 
-    Target = Total / CC_LAZY_DIVISOR;
-    if (Target < CC_LAZY_MIN_PAGES)
-        Target = (Total < CC_LAZY_MIN_PAGES) ? Total : CC_LAZY_MIN_PAGES;
-
-    return (ULONG)Target;
+    return (ULONG)min(Total, (LONG64)MAXULONG);
 }

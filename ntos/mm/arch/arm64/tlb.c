@@ -13,7 +13,7 @@
 VOID
 MiArchInvalidateTlbSingle(PVOID VirtualAddress, MI_TLB_SCOPE Scope)
 {
-    ULONG64 Page = (ULONG64)(ULONG_PTR)VirtualAddress >> PAGE_SHIFT;
+    ULONG64 Page = ((ULONG64)(ULONG_PTR)VirtualAddress >> PAGE_SHIFT) & MI_ARM64_TLBI_VA_MASK;
 
     MiArm64TlbStoreBarrier();
     MiArm64TlbPage(Page, Scope);
@@ -40,7 +40,7 @@ MiArchInvalidateTlbRange(PVOID BaseAddress, SIZE_T Size, MI_TLB_SCOPE Scope)
     MiArm64TlbStoreBarrier();
 
     for (; Pages != 0; Pages--, Address += PAGE_SIZE)
-        MiArm64TlbPage((ULONG64)Address >> PAGE_SHIFT, Scope);
+        MiArm64TlbPage(((ULONG64)Address >> PAGE_SHIFT) & MI_ARM64_TLBI_VA_MASK, Scope);
 
     MiArm64TlbCompleteBarrier();
     MiArm64TlbInstructionBarrier();

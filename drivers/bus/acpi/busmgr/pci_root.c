@@ -985,7 +985,7 @@ acpi_pci_root_init(VOID)
 
     if (!Enumerated)
     {
-        DPRINT1("ACPI: No PCI root bridges reported in namespace\n");
+        DPRINT("ACPI: No PCI root bridges reported in namespace\n");
     }
 
     return 0;

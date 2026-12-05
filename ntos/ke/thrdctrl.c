@@ -45,11 +45,17 @@ VOID
 KiArmThreadSuspension(
     _Inout_ PKTHREAD Thread)
 {
-    if (Thread->SuspendApc.Inserted)
-        return;
+    ASSERT(KeGetCurrentIrql() == SYNCH_LEVEL);
+    ASSERT(Thread->SuspendCount + Thread->FreezeCount == 1);
 
+    /* An APC still queued from an earlier suspension is reused; the resume that ended that one signalled the event */
     KeClearEvent(&Thread->SuspendEvent);
-    KiInsertQueueApc(&Thread->SuspendApc, KI_RESUME_BOOST);
+    ASSERT(Thread->SuspendEvent.Header.SignalState == 0);
+
+    if (!Thread->SchedulerApc.Inserted)
+        KiInsertQueueApc(&Thread->SchedulerApc, KI_RESUME_BOOST);
+
+    ASSERT(Thread->SchedulerApc.Inserted);
 }
 
 /*
@@ -214,7 +220,7 @@ KeInitThread(
      * The suspend APC lives in the thread, so there is nothing to allocate
      * and nothing for its rundown to free.
      */
-    KeInitializeApc(&Thread->SuspendApc,
+    KeInitializeApc(&Thread->SchedulerApc,
                     Thread,
                     OriginalApcEnvironment,
                     KiSuspendNop,
@@ -1606,20 +1612,23 @@ KeSetIdealProcessorThread(
     ULONG Number;
 
     ASSERT_THREAD(Thread);
-    ASSERT(Processor < KiMaximumGroupSize);
+    ASSERT(Processor < KiMaximumGroupSize || Processor == MAXIMUM_PROCESSORS);
 
     OldIrql = KiEnterDispatcher();
     KiAcquireThreadLock(Thread);
 
-    /* A processor named without a group is one of the thread's primary group */
-    Number = (ULONG)KiThreadPrimaryGroup(Thread) * KiMaximumGroupSize + Processor;
-    ASSERT(Number < KE_MAXIMUM_PROCESSORS);
     Previous = (UCHAR)(Thread->UserIdealProcessor % KiMaximumGroupSize);
-    Thread->UserIdealProcessor = Number;
+    if (Processor < KiMaximumGroupSize)
+    {
+        /* A processor named without a group is one of the thread's primary group */
+        Number = (ULONG)KiThreadPrimaryGroup(Thread) * KiMaximumGroupSize + Processor;
+        ASSERT(Number < KE_MAXIMUM_PROCESSORS);
+        Thread->UserIdealProcessor = Number;
 
-    /* TODO: no layout-neutral flag records that the choice was explicit */
-    if (!Thread->SystemAffinityActive)
-        Thread->IdealProcessor = Number;
+        /* TODO: no layout-neutral flag records that the choice was explicit */
+        if (!Thread->SystemAffinityActive)
+            Thread->IdealProcessor = Number;
+    }
 
     KiReleaseThreadLock(Thread);
     KiExitDispatcher(OldIrql);

@@ -2555,8 +2555,6 @@ USBPORT_WorkerThread(IN PVOID StartContext)
 
         if (FdoExtension->MiniPortFlags & USBPORT_MPFLAG_INTERRUPTS_ENABLED)
         {
-            USBPORT_DoSetPowerD0(FdoDevice);
-
             if (FdoExtension->Flags & USBPORT_FLAG_RH_INIT_CALLBACK)
             {
                 PDEVICE_OBJECT USB2FdoDevice = NULL;

@@ -100,6 +100,56 @@ static void TestCachedBlob(struct d3d12_test_context *context, ID3D12PipelineSta
     blob->Release();
 }
 
+static const GUID pipelib_mark_guid = {0x5c1d2e47, 0x8a90, 0x4b3f, {0x91, 0x6e, 0x2d, 0x07, 0xc4, 0x58, 0xa1, 0x3b}};
+
+static ULONG RefCount(IUnknown *object)
+{
+    object->AddRef();
+    return object->Release();
+}
+
+static void TestBlobAdapter(ID3D12Device1 *device, const BYTE *data, SIZE_T size)
+{
+    LUID luid = device->GetAdapterLuid();
+    ID3D12PipelineLibrary *library = NULL;
+    IDXGIFactory4 *factory = NULL;
+    IDXGIAdapter1 *adapter = NULL;
+    DXGI_ADAPTER_DESC1 desc;
+    UINT ids[2];
+    BYTE *patched;
+    SIZE_T offset;
+    HRESULT hr;
+
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory))))
+    {
+        skip("no DXGI factory\n");
+        return;
+    }
+    hr = factory->EnumAdapterByLuid(luid, __uuidof(IDXGIAdapter1), reinterpret_cast<void **>(&adapter));
+    factory->Release();
+    if (FAILED(hr) || FAILED(adapter->GetDesc1(&desc)))
+    {
+        skip("no DXGI adapter for the device: %#lx\n", hr);
+        if (adapter) adapter->Release();
+        return;
+    }
+    adapter->Release();
+    ids[0] = desc.VendorId;
+    ids[1] = desc.DeviceId;
+    for (offset = 0; offset + sizeof(ids) <= size; ++offset)
+        if (!memcmp(data + offset, ids, sizeof(ids))) break;
+    ok(offset + sizeof(ids) <= size, "the serialized library has no vendor and device IDs %04x:%04x\n", ids[0], ids[1]);
+    if (offset + sizeof(ids) > size) return;
+    patched = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), 0, size));
+    if (!patched) return;
+    memcpy(patched, data, size);
+    patched[offset + sizeof(UINT)] ^= 0x5a;
+    hr = device->CreatePipelineLibrary(patched, size, __uuidof(ID3D12PipelineLibrary), reinterpret_cast<void **>(&library));
+    ok(hr == D3D12_ERROR_ADAPTER_NOT_FOUND && !library, "library of another device: %#lx, %p\n", hr, library);
+    if (library) library->Release();
+    HeapFree(GetProcessHeap(), 0, patched);
+}
+
 static void TestLibrary(struct d3d12_test_context *context, ID3D12Device1 *device, ID3D12PipelineState *pipeline,
         ID3D12Resource *target)
 {
@@ -118,8 +168,10 @@ static void TestLibrary(struct d3d12_test_context *context, ID3D12Device1 *devic
 
     FillDesc(context, &desc, DXGI_FORMAT_R8G8B8A8_UNORM);
     FillDesc(context, &other, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    size = RefCount(pipeline);
     hr = library->StorePipeline(L"green", pipeline);
     ok(hr == S_OK, "StorePipeline: %#lx\n", hr);
+    ok(RefCount(pipeline) == size, "references after StorePipeline: %lu, expected %Iu\n", RefCount(pipeline), (size_t)size);
     hr = library->StorePipeline(L"green", pipeline);
     ok(hr == E_INVALIDARG, "StorePipeline with a used name: %#lx\n", hr);
     hr = library->StorePipeline(NULL, pipeline);
@@ -149,6 +201,7 @@ static void TestLibrary(struct d3d12_test_context *context, ID3D12Device1 *devic
         ok(hr == E_INVALIDARG, "Serialize into a short buffer: %#lx\n", hr);
         hr = library->Serialize(data, size);
         ok(hr == S_OK, "Serialize: %#lx\n", hr);
+        TestBlobAdapter(device, data, size);
 
         hr = device->CreatePipelineLibrary(data, size, __uuidof(ID3D12PipelineLibrary),
                 reinterpret_cast<void **>(&reloaded));
@@ -166,7 +219,23 @@ static void TestLibrary(struct d3d12_test_context *context, ID3D12Device1 *devic
                         reinterpret_cast<void **>(&again));
                 ok(hr == S_OK && again == loaded, "second load after a reload: %#lx, %p, %p\n", hr, again, loaded);
                 if (again) again->Release();
-                loaded->Release();
+                again = NULL;
+                {
+                    UINT mark = 0x1234, got = 0, got_size = sizeof(got);
+
+                    loaded->SetPrivateData(pipelib_mark_guid, sizeof(mark), &mark);
+                    loaded->Release();
+                    hr = reloaded->LoadGraphicsPipeline(L"green", &desc, __uuidof(ID3D12PipelineState),
+                            reinterpret_cast<void **>(&again));
+                    ok(hr == S_OK && again, "load after the last reference was released: %#lx\n", hr);
+                    if (again)
+                    {
+                        hr = again->GetPrivateData(pipelib_mark_guid, &got_size, &got);
+                        ok(hr == S_OK && got == mark, "private data after the last reference was released: %#lx, %#x\n",
+                                hr, got);
+                        again->Release();
+                    }
+                }
             }
             hr = reloaded->LoadGraphicsPipeline(L"green", &other, __uuidof(ID3D12PipelineState),
                     reinterpret_cast<void **>(&loaded));

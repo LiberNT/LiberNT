@@ -145,6 +145,82 @@ GetAttributes(
     return Success;
 }
 
+#define MAX_TWIN_PARTITIONS 16
+
+typedef struct _DISK_IDENTITY
+{
+    BOOL Known;
+    BOOL Offline;
+    DWORD Style;
+    DWORD Signature;
+    GUID DiskId;
+    LONGLONG DiskSize;
+    DWORD Partitions;
+    LONGLONG Start[MAX_TWIN_PARTITIONS];
+    LONGLONG Length[MAX_TWIN_PARTITIONS];
+} DISK_IDENTITY;
+
+static
+VOID
+GetIdentity(
+    _In_ DWORD Disk,
+    _Out_ DISK_IDENTITY *Identity)
+{
+    static BYTE Buffer[0x4000];
+    PDRIVE_LAYOUT_INFORMATION_EX Layout = (PDRIVE_LAYOUT_INFORMATION_EX)Buffer;
+    GET_DISK_ATTRIBUTES Attributes;
+    DISK_GEOMETRY_EX Geometry;
+    DWORD Bytes, Index;
+    HANDLE Handle;
+
+    ZeroMemory(Identity, sizeof(*Identity));
+    Handle = OpenDisk(Disk, 0);
+    if (Handle == INVALID_HANDLE_VALUE)
+        return;
+    if (DeviceIoControl(Handle, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, NULL, 0, Buffer, sizeof(Buffer), &Bytes, NULL) &&
+        DeviceIoControl(Handle, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, NULL, 0, &Geometry, sizeof(Geometry), &Bytes, NULL) &&
+        (Layout->PartitionStyle == PARTITION_STYLE_MBR || Layout->PartitionStyle == PARTITION_STYLE_GPT))
+    {
+        Identity->Known = TRUE;
+        Identity->Style = Layout->PartitionStyle;
+        Identity->DiskSize = Geometry.DiskSize.QuadPart;
+        if (Layout->PartitionStyle == PARTITION_STYLE_MBR)
+            Identity->Signature = Layout->Mbr.Signature;
+        else
+            Identity->DiskId = Layout->Gpt.DiskId;
+        for (Index = 0; Index < Layout->PartitionCount && Identity->Partitions < MAX_TWIN_PARTITIONS; Index++)
+        {
+            if (Layout->PartitionEntry[Index].PartitionLength.QuadPart == 0)
+                continue;
+            Identity->Start[Identity->Partitions] = Layout->PartitionEntry[Index].StartingOffset.QuadPart;
+            Identity->Length[Identity->Partitions] = Layout->PartitionEntry[Index].PartitionLength.QuadPart;
+            Identity->Partitions++;
+        }
+    }
+    if (DeviceIoControl(Handle, IOCTL_DISK_GET_DISK_ATTRIBUTES, NULL, 0, &Attributes, sizeof(Attributes), &Bytes, NULL))
+        Identity->Offline = (Attributes.Attributes & DISK_ATTRIBUTE_OFFLINE) != 0;
+    CloseHandle(Handle);
+}
+
+/* Two attachments of one disk image: the same signature, or the same size and partitions once a signature was renewed */
+static
+BOOL
+SameIdentity(
+    _In_ const DISK_IDENTITY *First,
+    _In_ const DISK_IDENTITY *Second)
+{
+    if (!First->Known || !Second->Known || First->Style != Second->Style)
+        return FALSE;
+    if (First->Style == PARTITION_STYLE_MBR ? (First->Signature != 0 && First->Signature == Second->Signature)
+                                            : IsEqualGUID(&First->DiskId, &Second->DiskId))
+    {
+        return TRUE;
+    }
+    return First->Partitions != 0 && First->Partitions == Second->Partitions && First->DiskSize == Second->DiskSize &&
+           memcmp(First->Start, Second->Start, sizeof(First->Start)) == 0 &&
+           memcmp(First->Length, Second->Length, sizeof(First->Length)) == 0;
+}
+
 static
 BOOL
 SetAttributes(
@@ -170,10 +246,14 @@ TestEveryDisk(
     _In_ DWORD SystemDisk,
     _In_ BOOL OfflineAll)
 {
+    static DISK_IDENTITY Identities[MAX_DISKS];
     GET_DISK_ATTRIBUTES Attributes;
-    DWORD Disk, Bytes, Seen = 0;
+    DWORD Disk, Other, Twins, OnlineTwins, Bytes, Seen = 0;
     HANDLE Handle;
     BOOL Isolated;
+
+    for (Disk = 0; Disk < MAX_DISKS; Disk++)
+        GetIdentity(Disk, &Identities[Disk]);
 
     for (Disk = 0; Disk < MAX_DISKS; Disk++)
     {
@@ -186,8 +266,29 @@ TestEveryDisk(
         ok(Attributes.Version == sizeof(Attributes), "Disk %lu: version %lu\n", Disk, Attributes.Version);
 
         Isolated = OfflineAll && Disk != SystemDisk;
-        ok((Attributes.Attributes & BOTH_ATTRIBUTES) == (Isolated ? BOTH_ATTRIBUTES : 0),
-           "Disk %lu: attributes 0x%I64x\n", Disk, Attributes.Attributes);
+        Twins = OnlineTwins = 0;
+        for (Other = 0; Other < MAX_DISKS; Other++)
+        {
+            if (SameIdentity(&Identities[Disk], &Identities[Other]))
+            {
+                Twins++;
+                if (!Identities[Other].Offline)
+                    OnlineTwins++;
+            }
+        }
+        if (Twins > 1 && !Isolated)
+        {
+            /* Of the attachments of one disk image, a single one is online: the others collided with its signature */
+            ok(Disk != SystemDisk || !(Attributes.Attributes & BOTH_ATTRIBUTES),
+               "Disk %lu: the system disk has attributes 0x%I64x\n", Disk, Attributes.Attributes);
+            ok(!(Attributes.Attributes & DISK_ATTRIBUTE_READ_ONLY), "Disk %lu: attributes 0x%I64x\n", Disk, Attributes.Attributes);
+            ok(OnlineTwins == 1, "Disk %lu: %lu of the %lu attachments of its image are online\n", Disk, OnlineTwins, Twins);
+        }
+        else
+        {
+            ok((Attributes.Attributes & BOTH_ATTRIBUTES) == (Isolated ? BOTH_ATTRIBUTES : 0),
+               "Disk %lu: attributes 0x%I64x\n", Disk, Attributes.Attributes);
+        }
         if (Isolated)
         {
             ok(!DiskHasVolume(Disk), "Disk %lu: a volume of an offline disk is present\n", Disk);

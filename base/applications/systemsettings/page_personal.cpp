@@ -568,8 +568,6 @@ BuildTaskbar(PageBuilder &page)
                     bar.lParam = on ? (state | ABS_AUTOHIDE) : (state & ~ABS_AUTOHIDE);
                     SHAppBarMessage(ABM_SETSTATE, &bar);
                 }).Enabled = page.Indexing || bar.hWnd != NULL;
-    AddTaskbarToggle(page, IDS_LOCK_TASKBAR, IDS_LOCK_TASKBAR_DESC, L"lock_closed_20_regular", ADVANCED_KEY,
-                     L"TaskbarSizeMove", 0, true);
     AddTaskbarToggle(page, IDS_SMALL_BUTTONS, 0, L"apps_20_regular", ADVANCED_KEY, L"TaskbarSmallIcons", 1, false);
     AddTaskbarToggle(page, IDS_COMBINE_BUTTONS, IDS_COMBINE_BUTTONS_DESC, L"window_multiple_20_regular", ADVANCED_KEY,
                      L"TaskbarGlomming", 0, false);

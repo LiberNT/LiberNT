@@ -75,9 +75,11 @@ double __cdecl fma(double x, double y, double z)
 	}
 	if (nz.e >= ZEROINFNAN) {
 		if (nz.e > ZEROINFNAN) { /* z==0 */
-			double r = x * y + z;
+			double r = x * y;
 			if (!isnan(x) && !isnan(y) && isnan(r)) errno = EDOM;
-			return r;
+			if (r == 0.0 && x != 0.0 && y != 0.0 && isfinite(x) && isfinite(y))
+				return r;
+			return r + z;
 		}
 		return z;
 	}

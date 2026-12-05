@@ -92,6 +92,27 @@ FlushSendQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status)
 }
 
 VOID
+CompleteShutdownRequestsInState(PCONNECTION_ENDPOINT Connection, NTSTATUS QueuedStatus)
+{
+    PLIST_ENTRY Head = &Connection->ShutdownRequest;
+    PLIST_ENTRY Entry, Next;
+
+    ASSERT_TCPIP_OBJECT_LOCKED(Connection);
+    for (Entry = Head->Flink; Entry != Head; Entry = Next)
+    {
+        PTDI_BUCKET Bucket = CONTAINING_RECORD(Entry, TDI_BUCKET, Entry);
+        Next = Entry->Flink;
+        if (Bucket->Status == QueuedStatus)
+        {
+            RemoveEntryList(Entry);
+            Bucket->Status = STATUS_SUCCESS;
+            Bucket->Information = 0;
+            CompleteBucket(Connection, Bucket, FALSE);
+        }
+    }
+}
+
+VOID
 FlushShutdownQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status)
 {
     PTDI_BUCKET Bucket;
@@ -190,8 +211,11 @@ TCPFinEventHandler(void *arg, const err_t err)
 
    LockObject(Connection);
 
-   if (err == ERR_RST && IsListEmpty(&Connection->ConnectRequest))
-       Status = STATUS_CONNECTION_RESET;
+   if (err == ERR_RST)
+       Status = IsListEmpty(&Connection->ConnectRequest) ? STATUS_CONNECTION_RESET : STATUS_CONNECTION_REFUSED;
+
+   if (err == ERR_CLSD)
+       CompleteShutdownRequestsInState(Connection, STATUS_SUCCESS);
 
    /* Complete all outstanding requests now */
    FlushAllQueues(Connection, Status);
@@ -377,7 +401,7 @@ TCPSendEventHandler(void *arg, const u16_t space)
     //  cancel the timer and dereference the connection
     if (IsListEmpty(&Connection->SendRequest))
     {
-        FlushShutdownQueue(Connection, STATUS_SUCCESS);
+        CompleteShutdownRequestsInState(Connection, STATUS_PENDING);
 
         if (KeCancelTimer(&Connection->DisconnectTimer))
         {

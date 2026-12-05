@@ -163,9 +163,9 @@ FstubMbrWriteEntry(
     else
     {
         Entry->StartingTrack = (UCHAR)Head;
-        Entry->StartingCylinderLsb = (UCHAR)(Cylinder & 0xFF);
-        Entry->StartingCylinderMsb =
+        Entry->StartingCylinderLsb =
             (UCHAR)(((Cylinder >> 2) & 0xC0) | (Sector & 0x3F));
+        Entry->StartingCylinderMsb = (UCHAR)(Cylinder & 0xFF);
     }
 
     Cylinder = (ULONG)((BaseSector + StartSector + SectorCount - 1) /
@@ -184,9 +184,9 @@ FstubMbrWriteEntry(
     else
     {
         Entry->EndingTrack = (UCHAR)Head;
-        Entry->EndingCylinderLsb = (UCHAR)(Cylinder & 0xFF);
-        Entry->EndingCylinderMsb =
+        Entry->EndingCylinderLsb =
             (UCHAR)(((Cylinder >> 2) & 0xC0) | (Sector & 0x3F));
+        Entry->EndingCylinderMsb = (UCHAR)(Cylinder & 0xFF);
     }
 }
 

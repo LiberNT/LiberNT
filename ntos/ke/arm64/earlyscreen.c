@@ -9,7 +9,6 @@
 #include <libernt/arm64/earlyfont.h>
 
 #define KI_EARLY_SCREEN_CELL_HEIGHT   14
-#define KI_EARLY_SCREEN_CACHE_LINE    64
 #define KI_EARLY_SCREEN_ALIAS_BASE    0xFFFFFC0000000000ULL
 
 static volatile ULONG *KiEarlyScreenBase;
@@ -45,10 +44,12 @@ KiEarlyScreenClean(
     _In_ volatile ULONG *Pixels,
     _In_ ULONG Count)
 {
-    ULONG_PTR Line = (ULONG_PTR)Pixels & ~((ULONG_PTR)KI_EARLY_SCREEN_CACHE_LINE - 1);
+    ULONG DcacheLineSize, IcacheLineSize;
+    ULONG_PTR Line;
     ULONG_PTR End = (ULONG_PTR)(Pixels + Count);
 
-    for (; Line < End; Line += KI_EARLY_SCREEN_CACHE_LINE)
+    KiArm64GetCacheLineSizes(&DcacheLineSize, &IcacheLineSize);
+    for (Line = (ULONG_PTR)Pixels & ~((ULONG_PTR)DcacheLineSize - 1); Line < End; Line += DcacheLineSize)
         ARM64_DC(CIVAC, Line);
 }
 

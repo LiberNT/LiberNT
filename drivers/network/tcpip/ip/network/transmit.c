@@ -12,6 +12,8 @@
 
 #include <icmp.h>
 
+NPAGED_LOOKASIDE_LIST IPFragmentContextList;
+
 BOOLEAN PrepareNextFragment(PIPFRAGMENT_CONTEXT IFC);
 NTSTATUS IPSendFragment(PNDIS_PACKET NdisPacket,
 			PNEIGHBOR_CACHE_ENTRY NCE,
@@ -39,7 +41,7 @@ VOID IPSendComplete
     if (IFC->Detached)
     {
         FreeNdisPacket(NdisPacket);
-        ExFreePoolWithTag(IFC, IFC_TAG);
+        ExFreeToNPagedLookasideList(&IPFragmentContextList, IFC);
         return;
     }
 
@@ -177,7 +179,7 @@ NTSTATUS SendFragments(
 
     TI_DbgPrint(MAX_TRACE, ("Fragment buffer is %d bytes\n", BufferSize));
 
-    IFC = ExAllocatePoolWithTag(NonPagedPool, sizeof(IPFRAGMENT_CONTEXT), IFC_TAG);
+    IFC = ExAllocateFromNPagedLookasideList(&IPFragmentContextList);
     if (IFC == NULL)
     {
         IPPacket->Free(IPPacket);
@@ -190,7 +192,7 @@ NTSTATUS SendFragments(
 
     if( !NT_SUCCESS(NdisStatus) ) {
         IPPacket->Free(IPPacket);
-        ExFreePoolWithTag( IFC, IFC_TAG );
+        ExFreeToNPagedLookasideList( &IPFragmentContextList, IFC );
         return NdisStatus;
     }
 
@@ -225,7 +227,7 @@ NTSTATUS SendFragments(
         if (!NT_SUCCESS(NdisStatus))
         {
             FreeNdisPacket(IFC->NdisPacket);
-            ExFreePoolWithTag(IFC, IFC_TAG);
+            ExFreeToNPagedLookasideList(&IPFragmentContextList, IFC);
         }
         return NdisStatus;
     }
@@ -251,7 +253,7 @@ NTSTATUS SendFragments(
     }
 
     FreeNdisPacket(IFC->NdisPacket);
-    ExFreePoolWithTag(IFC, IFC_TAG);
+    ExFreeToNPagedLookasideList(&IPFragmentContextList, IFC);
     IPPacket->Free(IPPacket);
 
     return NdisStatus;

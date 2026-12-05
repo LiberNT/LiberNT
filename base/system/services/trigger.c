@@ -430,6 +430,7 @@ ScmRunTriggerAction(PSERVICE lpService, DWORD dwAction)
     {
         if (lpService->dwStartType == SERVICE_DISABLED || lpService->Status.dwCurrentState != SERVICE_STOPPED)
             return;
+        lpService->dwStartReason = SERVICE_START_REASON_TRIGGER;
         dwError = ScmStartService(lpService, ARRAYSIZE(TriggerArguments), TriggerArguments);
         if (dwError != ERROR_SUCCESS && dwError != ERROR_SERVICE_ALREADY_RUNNING)
             DPRINT1("Trigger start of %S failed (Error %lu)\n", lpService->lpServiceName, dwError);
@@ -645,7 +646,10 @@ ScmStartPlugPlay(VOID)
         return FALSE;
 
     if (lpService->Status.dwCurrentState == SERVICE_STOPPED)
+    {
+        lpService->dwStartReason = SERVICE_START_REASON_TRIGGER;
         dwError = ScmStartService(lpService, 0, NULL);
+    }
     if (dwError == ERROR_SUCCESS || dwError == ERROR_SERVICE_ALREADY_RUNNING)
         dwError = ScmWaitForDependency(lpService);
 

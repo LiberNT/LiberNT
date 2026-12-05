@@ -11,6 +11,7 @@
 #include "native12_objects.h"
 #include <d3d11.h>
 #include <dwmframe.h>
+#include <dxgi_dcomp.h>
 #include <math.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
@@ -130,6 +131,10 @@ public:
     Native12CommandQueue *queue;
     IDXGIFactory *factory;
     HWND window;
+    bool composition = false;
+    LONG layer_x = 0, layer_y = 0;
+    bool layer_has_clip = false;
+    RECT layer_clip = {};
     DXGI_SWAP_CHAIN_DESC1 desc = {};
     UINT source_width = 0, source_height = 0;
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc = {};
@@ -243,8 +248,13 @@ public:
     HRESULT OpenRecordList(UINT slot);
     HRESULT PresentToDriver(UINT slot, UINT buffer, ID3D12Resource *source);
     HRESULT AcquireTearingSurface(UINT *surface);
+    HRESULT ConvertReadBack(ID3D12Resource *readback, UINT width_limit, UINT height_limit, BYTE *target, UINT target_pitch,
+            UINT target_width, UINT target_height);
     HRESULT WriteForeign(RECT *rect, ID3D12Resource *readback, UINT width_limit, UINT height_limit);
+    HRESULT WriteWindow(ID3D12Resource *readback, UINT width_limit, UINT height_limit);
     HRESULT PrepareExchange(UINT slot, UINT buffer);
+    void SetLayer(DWM_DX_SURFACE_EXCHANGE &exchange) const;
+    HRESULT BindComposition(UINT size, const void *data);
     HRESULT StartWorker();
     void StopWorker();
     HRESULT AcquireRecord(UINT *slot);
@@ -287,6 +297,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, UINT size, const void *data) override
     {
+        if (IsEqualGUID(guid, GUID_ReactOSDXGICompositionWindow)) return BindComposition(size, data);
         return private_data.Set(guid, size, data, NULL);
     }
     HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID guid, const IUnknown *data) override
@@ -309,7 +320,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL fullscreen, IDXGIOutput *output) override
     {
-        if (!fullscreen && output) return DXGI_ERROR_INVALID_CALL;
+        if (composition || (!fullscreen && output)) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen && (static_cast<UINT>(fullscreen_desc.ScanlineOrdering) > DXGI_MODE_SCANLINE_ORDER_LOWER_FIELD_FIRST
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
@@ -377,6 +388,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL *fullscreen, IDXGIOutput **output) override
     {
+        if (composition) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen) *fullscreen = !fullscreen_desc.Windowed;
         if (output)
         {
@@ -417,7 +429,7 @@ public:
             UINT flags) override;
     HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC *mode) override
     {
-        if (!mode) return DXGI_ERROR_INVALID_CALL;
+        if (!mode || composition) return DXGI_ERROR_INVALID_CALL;
         RECT current = {};
         GetWindowRect(window, &current);
         if (fullscreen_desc.Windowed)
@@ -450,6 +462,7 @@ public:
     {
         if (!out) return E_INVALIDARG;
         *out = NULL;
+        if (composition) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen_output)
         {
             fullscreen_output->AddRef();
@@ -493,14 +506,15 @@ public:
     HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC *out) override
     {
         if (!out) return E_INVALIDARG;
+        if (composition) return DXGI_ERROR_INVALID_CALL;
         *out = fullscreen_desc;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetHwnd(HWND *out) override
     {
         if (!out) return E_INVALIDARG;
-        *out = window;
-        return S_OK;
+        *out = composition ? NULL : window;
+        return composition ? DXGI_ERROR_INVALID_CALL : S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID, void **out) override
     {
@@ -965,8 +979,10 @@ void Native12SwapChain::RestoreMode()
 bool Native12SwapChain::ForeignAdapter()
 {
     if (foreign_known) return foreign;
-    foreign_known = true;
     foreign = false;
+    /* TODO: cross-adapter composition chains; their frames go to the compositor on the render adapter */
+    if (composition) return false;
+    foreign_known = true;
     DXGI_ADAPTER_DESC adapter_desc;
     MONITORINFOEXW info = {};
     info.cbSize = sizeof(info);
@@ -1188,6 +1204,30 @@ HRESULT Native12SwapChain::RecordReadBack(UINT slot, UINT buffer)
     return S_OK;
 }
 
+HRESULT Native12SwapChain::ConvertReadBack(ID3D12Resource *readback, UINT width_limit, UINT height_limit, BYTE *target,
+        UINT target_pitch, UINT target_width, UINT target_height)
+{
+    void *mapped = NULL;
+    D3D12_RANGE range = {0, static_cast<SIZE_T>(readback_size)};
+    HRESULT hr = readback->Map(0, &range, &mapped);
+    if (FAILED(hr)) return hr;
+    const BYTE *source = static_cast<const BYTE *>(mapped) + readback_layout.Offset;
+    UINT width = readback_layout.Footprint.Width, height = readback_layout.Footprint.Height;
+    DXGI_FORMAT format = readback_layout.Footprint.Format;
+    if (format == DXGI_FORMAT_R16G16B16A16_FLOAT) InitOnceExecuteOnce(&native12_srgb_once, Native12InitSrgbTable, NULL, NULL);
+    /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
+    if (width_limit && height_limit && (width_limit < width || height_limit < height))
+    {
+        width = width_limit;
+        height = height_limit;
+    }
+    hr = Native12ConvertForeign(format, source, readback_layout.Footprint.RowPitch, width, height,
+            target, target_pitch, target_width, target_height);
+    D3D12_RANGE written = {0, 0};
+    readback->Unmap(0, &written);
+    return hr;
+}
+
 HRESULT Native12SwapChain::WriteForeign(RECT *rect, ID3D12Resource *readback, UINT width_limit, UINT height_limit)
 {
     D3DKMT_LOCK lock_args = {};
@@ -1196,33 +1236,41 @@ HRESULT Native12SwapChain::WriteForeign(RECT *rect, ID3D12Resource *readback, UI
     lock_args.Flags.WriteOnly = 1;
     lock_args.Flags.LockEntire = 1;
     if (D3DKMTLock(&lock_args) < 0 || !lock_args.pData) return DXGI_ERROR_UNSUPPORTED;
-    void *mapped = NULL;
-    D3D12_RANGE range = {0, static_cast<SIZE_T>(readback_size)};
-    HRESULT hr = readback->Map(0, &range, &mapped);
-    if (SUCCEEDED(hr))
-    {
-        const BYTE *source = static_cast<const BYTE *>(mapped) + readback_layout.Offset;
-        BYTE *target = static_cast<BYTE *>(lock_args.pData);
-        UINT width = readback_layout.Footprint.Width, height = readback_layout.Footprint.Height;
-        DXGI_FORMAT format = readback_layout.Footprint.Format;
-        if (format == DXGI_FORMAT_R16G16B16A16_FLOAT) InitOnceExecuteOnce(&native12_srgb_once, Native12InitSrgbTable, NULL, NULL);
-        /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
-        if (width_limit && height_limit && (width_limit < width || height_limit < height))
-        {
-            width = width_limit;
-            height = height_limit;
-        }
-        hr = Native12ConvertForeign(format, source, readback_layout.Footprint.RowPitch, width, height,
-                target, foreign_pitch, foreign_width, foreign_height);
-        D3D12_RANGE written = {0, 0};
-        readback->Unmap(0, &written);
-    }
+    HRESULT hr = ConvertReadBack(readback, width_limit, height_limit, static_cast<BYTE *>(lock_args.pData), foreign_pitch,
+            foreign_width, foreign_height);
     D3DKMT_UNLOCK unlock = {};
     unlock.hDevice = device->km_device;
     unlock.NumAllocations = 1;
     unlock.phAllocations = &foreign_allocation;
     D3DKMTUnlock(&unlock);
     if (SUCCEEDED(hr)) SetRect(rect, 0, 0, foreign_width, foreign_height);
+    return hr;
+}
+
+HRESULT Native12SwapChain::WriteWindow(ID3D12Resource *readback, UINT width_limit, UINT height_limit)
+{
+    RECT client;
+    if (!GetClientRect(window, &client) || client.right <= 0 || client.bottom <= 0) return S_OK;
+    UINT width = static_cast<UINT>(client.right), height = static_cast<UINT>(client.bottom);
+    if (width > ~0u / sizeof(UINT32) / height) return E_OUTOFMEMORY;
+    BYTE *pixels = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), 0, static_cast<SIZE_T>(width) * height * sizeof(UINT32)));
+    if (!pixels) return E_OUTOFMEMORY;
+    HRESULT hr = ConvertReadBack(readback, width_limit, height_limit, pixels, width * sizeof(UINT32), width, height);
+    if (SUCCEEDED(hr))
+    {
+        BITMAPINFO info = {};
+        info.bmiHeader.biSize = sizeof(info.bmiHeader);
+        info.bmiHeader.biWidth = static_cast<LONG>(width);
+        info.bmiHeader.biHeight = -static_cast<LONG>(height);
+        info.bmiHeader.biPlanes = 1;
+        info.bmiHeader.biBitCount = 32;
+        info.bmiHeader.biCompression = BI_RGB;
+        HDC dc = GetDC(window);
+        if (!dc || !SetDIBitsToDevice(dc, 0, 0, width, height, 0, 0, 0, height, pixels, &info, DIB_RGB_COLORS))
+            hr = E_FAIL;
+        if (dc) ReleaseDC(window, dc);
+    }
+    HeapFree(GetProcessHeap(), 0, pixels);
     return hr;
 }
 
@@ -1249,6 +1297,9 @@ HRESULT Native12SwapChain::PublishForeign(UINT slot)
     HANDLE shared = NULL;
     ULONGLONG update = 0;
     hr = get_surface(window, adapter_desc.AdapterLuid, NULL, 0, &format, &shared, &update);
+    /* The render adapter cannot make the compositor's window surface: draw the frame into the window instead */
+    if (hr == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+        return WriteWindow(record_readback[slot], records[slot].source_width, records[slot].source_height);
     /* FIXME: DWM composes only visible windows of the presenting process; it drops frames for the others */
     if (hr == S_FALSE || hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
             || hr == HRESULT_FROM_WIN32(ERROR_NOT_READY)) return S_OK;
@@ -1426,8 +1477,13 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
     exchange.Info.Format = desc.Format;
     exchange.Flags = DWM_DX_PUBLISH_RETAINED;
     if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
+    if (composition)
+    {
+        exchange.Flags |= DWM_DX_PUBLISH_LAYER;
+        SetLayer(exchange);
+    }
     /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
-    if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
+    else if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
     {
         exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
         exchange.SourceWidth = source_width;
@@ -1443,6 +1499,74 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
     if (FAILED(hr = device->enqueue_set_event(device->runtime_device, record_events[slot]))) return hr;
     record.release_value = ++release_values[buffer];
     return S_OK;
+}
+
+#define NATIVE12_LAYER_LIMIT 0x1000000
+
+void Native12SwapChain::SetLayer(DWM_DX_SURFACE_EXCHANGE &exchange) const
+{
+    const LONG limit = NATIVE12_LAYER_LIMIT;
+    UINT width = source_width ? source_width : desc.Width, height = source_height ? source_height : desc.Height;
+    RECT clip = {layer_x, layer_y, min(limit, layer_x + static_cast<LONG>(width)),
+            min(limit, layer_y + static_cast<LONG>(height))};
+    if (layer_has_clip && !IntersectRect(&clip, &clip, &layer_clip)) SetRect(&clip, layer_x, layer_y, layer_x, layer_y);
+    exchange.LayerOffsetX = layer_x;
+    exchange.LayerOffsetY = layer_y;
+    exchange.LayerClip.left = clip.left;
+    exchange.LayerClip.top = clip.top;
+    exchange.LayerClip.right = clip.right;
+    exchange.LayerClip.bottom = clip.bottom;
+}
+
+HRESULT Native12SwapChain::BindComposition(UINT size, const void *data)
+{
+    if (!composition || !data || size != sizeof(reactos_dxgi_composition_target)) return E_INVALIDARG;
+    reactos_dxgi_composition_target target;
+    memcpy(&target, data, sizeof(target));
+    if (!IsWindow(target.window)) return E_INVALIDARG;
+    const LONG limit = NATIVE12_LAYER_LIMIT;
+    if (target.offset_x < -limit || target.offset_x > limit || target.offset_y < -limit || target.offset_y > limit)
+        return E_INVALIDARG;
+    RECT clip = {};
+    if (target.has_clip)
+    {
+        clip.left = max(-limit, min(limit, target.clip.left));
+        clip.top = max(-limit, min(limit, target.clip.top));
+        clip.right = max(clip.left, min(limit, target.clip.right));
+        clip.bottom = max(clip.top, min(limit, target.clip.bottom));
+    }
+
+    AcquireSRWLockExclusive(&lock);
+    HRESULT hr = S_OK;
+    bool moved = layer_x != target.offset_x || layer_y != target.offset_y || layer_has_clip != !!target.has_clip
+            || (target.has_clip && !EqualRect(&layer_clip, &clip));
+    if (window != target.window)
+    {
+        if (worker && WaitForSingleObject(worker_idle, NATIVE12_SWAPCHAIN_WAIT) != WAIT_OBJECT_0)
+            hr = DXGI_ERROR_WAS_STILL_DRAWING;
+        if (SUCCEEDED(hr)) hr = RetirePublication();
+        /* FIXME: a frame presented before the chain is bound to a window is shown only from the next Present */
+        if (SUCCEEDED(hr)) window = target.window;
+    }
+    if (SUCCEEDED(hr))
+    {
+        layer_x = target.offset_x;
+        layer_y = target.offset_y;
+        layer_has_clip = !!target.has_clip;
+        layer_clip = clip;
+    }
+    if (SUCCEEDED(hr) && moved && publication.GlobalShare)
+    {
+        DWM_DX_SURFACE_EXCHANGE exchange = publication;
+        exchange.Action = DWM_DX_SURFACE_PLACE;
+        exchange.Flags = DWM_DX_PUBLISH_LAYER;
+        SetLayer(exchange);
+        NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange),
+                DWM_ROUTINE_DXSURFACE));
+        if (status < 0) WARN("Composition layer was not placed, status %#lx.\n", status);
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return hr;
 }
 
 HRESULT Native12SwapChain::StartWorker()
@@ -1548,7 +1672,8 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     {
         HANDLE release = release_events[record.buffer];
         NTSTATUS status = STATUS_CANCELLED;
-        if (completed)
+        if (completed && !record.exchange.Window) SetEvent(release);
+        else if (completed)
         {
             ResetEvent(release);
             status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record.exchange),
@@ -1642,6 +1767,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     if (FAILED(device->removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
 
     AcquireSRWLockExclusive(&lock);
+    if (composition && window && !IsWindow(window)) window = NULL;
     UINT slot = 0;
     HRESULT hr = StartWorker();
     if (SUCCEEDED(hr)) hr = AcquireRecord(&slot);
@@ -1698,7 +1824,12 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::ResizeBuffers(UINT count, UINT widt
     if (format != DXGI_FORMAT_UNKNOWN) requested.Format = format;
     requested.Flags = flags;
     RECT client = {};
-    GetClientRect(window, &client);
+    if (composition && (!width || !height))
+    {
+        ReleaseSRWLockExclusive(&lock);
+        return E_INVALIDARG;
+    }
+    if (!composition) GetClientRect(window, &client);
     requested.Width = width ? width : max(1, client.right - client.left);
     requested.Height = height ? height : max(1, client.bottom - client.top);
     hr = AllocateBuffers(requested);
@@ -1713,7 +1844,6 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::create_swapchain(IDXGIFactory *f
     if (!out) return E_INVALIDARG;
     *out = NULL;
     if (!factory || !desc) return E_INVALIDARG;
-    if (!window) return DXGI_ERROR_UNSUPPORTED;
     if (output) FIXME("Restricting presentation to output %p is not supported.\n", output);
     if (this->desc.Type != D3D12_COMMAND_LIST_TYPE_DIRECT) return DXGI_ERROR_INVALID_CALL;
     if (desc->Flags & (DXGI_SWAP_CHAIN_FLAG_NONPREROTATED | DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE
@@ -1721,14 +1851,21 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::create_swapchain(IDXGIFactory *f
             | DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY | DXGI_SWAP_CHAIN_FLAG_FOREGROUND_LAYER
             | DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO | DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO)) return DXGI_ERROR_INVALID_CALL;
 
+    if (!window && (!desc->Width || !desc->Height || (fullscreen_desc && !fullscreen_desc->Windowed)))
+        return DXGI_ERROR_INVALID_CALL;
+
     Native12SwapChain *swapchain = new Native12SwapChain(this, factory, window);
     if (!swapchain) return E_OUTOFMEMORY;
+    swapchain->composition = !window;
     if (fullscreen_desc) swapchain->fullscreen_desc = *fullscreen_desc;
     swapchain->fullscreen_desc.Windowed = TRUE;
-    GetWindowRect(window, &swapchain->windowed_rect);
     DXGI_SWAP_CHAIN_DESC1 requested = *desc;
     RECT client = {};
-    GetClientRect(window, &client);
+    if (window)
+    {
+        GetWindowRect(window, &swapchain->windowed_rect);
+        GetClientRect(window, &client);
+    }
     if (fullscreen_desc && !fullscreen_desc->Windowed)
     {
         MONITORINFO monitor = {};
@@ -1750,7 +1887,7 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::create_swapchain(IDXGIFactory *f
         swapchain->Release();
         return hr;
     }
-    swapchain->RegisterAltEnter();
+    if (window) swapchain->RegisterAltEnter();
     *out = swapchain;
     return S_OK;
 }

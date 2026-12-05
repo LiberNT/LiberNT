@@ -332,6 +332,31 @@ NdisReturnPackets(
 
 #define MINI_RECEIVE_INLINE_BINDINGS 4
 
+BOOLEAN
+MiniHasReceiveBindings(
+    PLOGICAL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+    BOOLEAN Found = FALSE;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Adapter->NdisMiniportBlock.Lock, &OldIrql);
+    for (Entry = Adapter->ProtocolListHead.Flink;
+         Entry != &Adapter->ProtocolListHead && !Found;
+         Entry = Entry->Flink)
+    {
+        PADAPTER_BINDING Binding =
+            CONTAINING_RECORD(Entry, ADAPTER_BINDING, AdapterListEntry);
+
+        Found = Binding->ProtocolBinding != NULL &&
+                (Binding->ProtocolBinding->Chars.ReceivePacketHandler != NULL ||
+                 Binding->ProtocolBinding->Chars.ReceiveHandler != NULL);
+    }
+    KeReleaseSpinLock(&Adapter->NdisMiniportBlock.Lock, OldIrql);
+
+    return Found;
+}
+
 typedef struct _MINI_RECEIVE_BINDING_SNAPSHOT
 {
     PADAPTER_BINDING Binding;
@@ -2790,6 +2815,8 @@ NdisIPnPStartDevice(
 
   if (!NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->NdisMiniportBlock.SymbolicLinkName, TRUE)))
       NDIS_DbgPrint(MIN_TRACE, ("IoSetDeviceInterfaceState(%wZ) failed\n", &Adapter->NdisMiniportBlock.SymbolicLinkName));
+  if (Adapter->LanSymbolicLinkName.Buffer && !NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->LanSymbolicLinkName, TRUE)))
+      NDIS_DbgPrint(MIN_TRACE, ("IoSetDeviceInterfaceState(%wZ) failed\n", &Adapter->LanSymbolicLinkName));
 
   MiniStartHangTimer(Adapter);
 
@@ -2864,6 +2891,8 @@ NdisIPnPStopDevice(
 
   if (!NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->NdisMiniportBlock.SymbolicLinkName, FALSE)))
       NDIS_DbgPrint(MIN_TRACE, ("IoSetDeviceInterfaceState(%wZ) failed\n", &Adapter->NdisMiniportBlock.SymbolicLinkName));
+  if (Adapter->LanSymbolicLinkName.Buffer && !NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->LanSymbolicLinkName, FALSE)))
+      NDIS_DbgPrint(MIN_TRACE, ("IoSetDeviceInterfaceState(%wZ) failed\n", &Adapter->LanSymbolicLinkName));
 
   if (Adapter->NdisMiniportBlock.AllocatedResources)
     {
@@ -2991,6 +3020,12 @@ NdisIPnPRemoveDevice(
         if (!NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->NdisMiniportBlock.SymbolicLinkName, FALSE)))
             NDIS_DbgPrint(MIN_TRACE, ("IoSetDeviceInterfaceState(%wZ) failed\n", &Adapter->NdisMiniportBlock.SymbolicLinkName));
         RtlFreeUnicodeString(&Adapter->NdisMiniportBlock.SymbolicLinkName);
+    }
+    if (Adapter->LanSymbolicLinkName.Buffer)
+    {
+        if (!NT_SUCCESS(IoSetDeviceInterfaceState(&Adapter->LanSymbolicLinkName, FALSE)))
+            NDIS_DbgPrint(MIN_TRACE, ("IoSetDeviceInterfaceState(%wZ) failed\n", &Adapter->LanSymbolicLinkName));
+        RtlFreeUnicodeString(&Adapter->LanSymbolicLinkName);
     }
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -3280,6 +3315,15 @@ NdisIAddDevice(
       IoDeleteDevice(DeviceObject);
       RtlFreeUnicodeString(&ExportName);
       return Status;
+  }
+
+  if (!NT_SUCCESS(IoRegisterDeviceInterface(PhysicalDeviceObject,
+                                            &GUID_NDIS_LAN_CLASS,
+                                            NULL,
+                                            &Adapter->LanSymbolicLinkName)))
+  {
+      NDIS_DbgPrint(MIN_TRACE, ("Could not create the LAN class device interface.\n"));
+      RtlInitEmptyUnicodeString(&Adapter->LanSymbolicLinkName, NULL, 0);
   }
 
   Adapter->NdisMiniportBlock.DriverHandle = Miniport;

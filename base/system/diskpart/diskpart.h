@@ -303,12 +303,6 @@ assign_main(
     _In_ INT argc,
     _In_ PWSTR *argv);
 
-/* attach.c */
-EXIT_CODE
-attach_main(
-    _In_ INT argc,
-    _In_ PWSTR *argv);
-
 /* attributes.h */
 EXIT_CODE
 attributes_main(
@@ -397,12 +391,6 @@ DeleteVolume(
     _In_ INT argc,
     _In_ PWSTR *argv);
 
-
-/* detach.c */
-EXIT_CODE
-detach_main(
-    _In_ INT argc,
-    _In_ PWSTR *argv);
 
 /* detail.c */
 EXIT_CODE
@@ -812,6 +800,31 @@ RefreshResizedVolume(
 /* uniqueid.c */
 EXIT_CODE
 UniqueIdDisk(
+    _In_ INT argc,
+    _In_ PWSTR *argv);
+
+EXIT_CODE
+SelectVdisk(
+    _In_ INT argc,
+    _In_ PWSTR *argv);
+
+EXIT_CODE
+AttachVdisk(
+    _In_ INT argc,
+    _In_ PWSTR *argv);
+
+EXIT_CODE
+DetachVdisk(
+    _In_ INT argc,
+    _In_ PWSTR *argv);
+
+EXIT_CODE
+DetailVdisk(
+    _In_ INT argc,
+    _In_ PWSTR *argv);
+
+EXIT_CODE
+CreateVdisk(
     _In_ INT argc,
     _In_ PWSTR *argv);
 

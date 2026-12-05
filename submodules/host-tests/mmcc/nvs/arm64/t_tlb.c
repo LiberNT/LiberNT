@@ -59,6 +59,7 @@ VOID MiArm64TlbPage(ULONG64 Page, MI_TLB_SCOPE Scope)
 {
     CHECK(Trace.Phase == 1 && Trace.FullCount == 0);
     CHECK(Trace.PageCount < RTL_NUMBER_OF(Trace.Page));
+    CHECK((Page & ~MI_ARM64_TLBI_VA_MASK) == 0);
     if (Trace.PageCount < RTL_NUMBER_OF(Trace.Page))
         Trace.Page[Trace.PageCount] = Page;
     Trace.PageCount++;
@@ -78,7 +79,7 @@ static VOID ExpectPages(ULONG64 Address, ULONG Count, ULONG Batches)
     CHECK(Trace.Phase == 0 && Trace.FullCount == 0);
     CHECK(Trace.Batches == Batches + 1 && Trace.PageCount == Count);
     for (Index = 0; Index < Count && Index < RTL_NUMBER_OF(Trace.Page); Index++)
-        CHECK(Trace.Page[Index] == (Address >> PAGE_SHIFT) + Index);
+        CHECK(Trace.Page[Index] == (((Address >> PAGE_SHIFT) + Index) & MI_ARM64_TLBI_VA_MASK));
 }
 
 static VOID ExpectFull(ULONG Batches)

@@ -210,6 +210,7 @@ typedef struct _CYW_DLOAD_DATA
 
 #define BCDC_PROTO_VER                  2
 #define BCDC_DCMD_ERROR                 0x01
+#define BCDC_FIRMWARE_UNSUPPORTED       (-23)
 #define BCDC_DCMD_SET                   0x02
 #define BCDC_DCMD_IF_MASK               0xF000
 #define BCDC_DCMD_IF_SHIFT              12
@@ -936,6 +937,7 @@ typedef struct _CYW_ADAPTER
     BOOLEAN FirmwareSupplicant;
     BOOLEAN FirmwareHandshakeComplete;
     BOOLEAN FirmwareSupplicantSupported;
+    BOOLEAN FirmwareSaeSupported;
     BOOLEAN PortAuthorized;
     PNDIS_OID_REQUEST PendingConnectOid;
 
@@ -974,6 +976,7 @@ MINIPORT_OID_REQUEST             CywMiniportOidRequest;
 MINIPORT_CANCEL_OID_REQUEST      CywMiniportCancelOidRequest;
 
 NTSTATUS CywSdioOpen(_In_ PCYW_ADAPTER Adapter);
+BOOLEAN CywSdioQueryPlatformAddress(_In_ PCYW_ADAPTER Adapter, _Out_writes_(CYW_ADDRESS_LENGTH) PUCHAR Address);
 VOID CywSdioClose(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywSdioReadByte(_In_ PCYW_ADAPTER Adapter, _In_ UCHAR Function, _In_ ULONG Address, _Out_ PUCHAR Value);
 NTSTATUS CywSdioWriteByte(_In_ PCYW_ADAPTER Adapter, _In_ UCHAR Function, _In_ ULONG Address, _In_ UCHAR Value);

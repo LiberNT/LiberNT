@@ -1,0 +1,7 @@
+
+add_definitions(-DUSE_WINE_TODOS)
+add_executable(msvcp120_winetest msvcp120.c testlist.c)
+target_compile_definitions(msvcp120_winetest PRIVATE WINETEST_USE_DBGSTR_LONGLONG)
+set_module_type(msvcp120_winetest win32cui)
+add_importlibs(msvcp120_winetest msvcrt kernel32)
+add_rostests_file(TARGET msvcp120_winetest)

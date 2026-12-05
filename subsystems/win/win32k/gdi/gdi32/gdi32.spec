@@ -661,7 +661,7 @@
 @ stdcall -version=0x600+ D3DKMTCloseAdapter(ptr) NtGdiDdDDICloseAdapter
 @ stdcall -version=0x600+ D3DKMTConfigureSharedResource(ptr) NtGdiDdDDIConfigureSharedResource
 @ stdcall -version=0xA00+ D3DKMTConnectDoorbell(ptr) NtDxgkConnectDoorbell
-@ stdcall -version=0x600+ D3DKMTCreateAllocation(ptr) NtGdiDdDDICreateAllocation
+@ stdcall -version=0x600+ D3DKMTCreateAllocation(ptr)
 @ stdcall -version=0x600+ D3DKMTCreateContext(ptr) NtGdiDdDDICreateContext
 @ stdcall -version=0x600+ D3DKMTCreateDCFromMemory(ptr)
 @ stdcall -version=0x600+ D3DKMTCreateDevice(ptr) NtGdiDdDDICreateDevice
@@ -700,7 +700,7 @@
 @ stdcall -version=0xA00+ D3DKMTMarkDeviceAsError(ptr) NtGdiDdDDIMarkDeviceAsError
 @ stdcall -version=0xA00+ D3DKMTNotifyWorkSubmission(ptr) NtDxgkNotifyWorkSubmission
 @ stdcall -version=0x600+ D3DKMTOpenAdapterFromDeviceName(ptr) NtGdiDdDDIOpenAdapterFromDeviceName
-@ stdcall -version=0x600+ D3DKMTOpenAdapterFromGdiDisplayName(ptr) NtGdiDdDDIOpenAdapterFromGdiDisplayName
+@ stdcall -version=0x600+ D3DKMTOpenAdapterFromGdiDisplayName(ptr)
 @ stdcall -version=0x600+ D3DKMTOpenAdapterFromHdc(ptr) NtGdiDdDDIOpenAdapterFromHdc
 @ stdcall -version=0xA00+ D3DKMTOpenKeyedMutexFromNtHandle(ptr) NtGdiDdDDIOpenKeyedMutexFromNtHandle
 @ stdcall -version=0xA00+ D3DKMTOpenNativeFenceFromNtHandle(ptr) NtDxgkOpenNativeFenceFromNtHandle
@@ -733,7 +733,7 @@
 @ stdcall -version=0x600+ D3DKMTSetProcessSchedulingPriorityClass(ptr long) NtGdiDdDDISetProcessSchedulingPriorityClass
 @ stdcall -version=0x600+ D3DKMTSetQueuedLimit(ptr) NtGdiDdDDISetQueuedLimit
 @ stdcall -version=0xA00+ D3DKMTSetVidPnSourceHwProtection(ptr) NtGdiDdDDISetVidPnSourceHwProtection
-@ stdcall -version=0x600+ D3DKMTSetVidPnSourceOwner(ptr) NtGdiDdDDISetVidPnSourceOwner
+@ stdcall -version=0x600+ D3DKMTSetVidPnSourceOwner(ptr)
 @ stdcall -version=0x600+ D3DKMTSharedPrimaryLockNotification(ptr) NtGdiDdDDISharedPrimaryLockNotification
 @ stdcall -version=0x600+ D3DKMTSharedPrimaryUnLockNotification(ptr) NtGdiDdDDISharedPrimaryUnLockNotification
 @ stdcall -version=0x600+ D3DKMTSignalSynchronizationObject(ptr)
@@ -761,13 +761,13 @@
 @ stdcall -version=0xA00+ D3DKMTGetResourcePresentPrivateDriverData(ptr) NtGdiDdDDIGetResourcePresentPrivateDriverData
 @ stdcall -version=0x600+ D3DKMTWaitForSynchronizationObjectFromCpu(ptr) NtGdiDdDDIWaitForSynchronizationObjectFromCpu
 @ stdcall -version=0x600+ D3DKMTSignalSynchronizationObjectFromCpu(ptr) NtGdiDdDDISignalSynchronizationObjectFromCpu
-@ stdcall -version=0x600+ D3DKMTSetVidPnSourceOwner1(ptr) NtGdiDdDDISetVidPnSourceOwner1
+@ stdcall -version=0x600+ D3DKMTSetVidPnSourceOwner1(ptr)
 @ stdcall -version=0x600+ D3DKMTWaitForVerticalBlankEvent2(ptr) NtGdiDdDDIWaitForVerticalBlankEvent2
 @ stdcall -version=0x600+ D3DKMTCheckVidPnExclusiveOwnership(ptr) NtGdiDdDDICheckVidPnExclusiveOwnership
 @ stdcall -version=0x600+ D3DKMTEnumAdapters(ptr) NtGdiDdDDIEnumAdapters
 @ stdcall -version=0x600+ D3DKMTOpenAdapterFromLuid(ptr) NtGdiDdDDIOpenAdapterFromLuid
-@ stdcall -version=0x600+ D3DKMTCreateAllocation2(ptr) NtGdiDdDDICreateAllocation2
-@ stdcall -version=0x600+ D3DKMTOpenResource2(ptr) NtGdiDdDDIOpenResource2
+@ stdcall -version=0x600+ D3DKMTCreateAllocation2(ptr) NtGdiDdDDICreateAllocation
+@ stdcall -version=0x600+ D3DKMTOpenResource2(ptr) NtGdiDdDDIOpenResource
 @ stdcall -version=0x600+ D3DKMTOpenSynchronizationObject(ptr) NtGdiDdDDIOpenSynchronizationObject
 @ stdcall -version=0x600+ D3DKMTCreateKeyedMutex(ptr) NtGdiDdDDICreateKeyedMutex
 @ stdcall -version=0x600+ D3DKMTOpenKeyedMutex(ptr) NtGdiDdDDIOpenKeyedMutex
@@ -825,7 +825,7 @@
 @ stdcall -version=0x600+ D3DKMTGetMultiPlaneOverlayCaps(ptr) NtGdiDdDDIGetMultiPlaneOverlayCaps
 @ stdcall -version=0x600+ D3DKMTQueryVidPnExclusiveOwnership(ptr) NtGdiDdDDIQueryVidPnExclusiveOwnership
 @ stdcall -version=0x600+ D3DKMTSetSyncRefreshCountWaitTarget(ptr) NtGdiDdDDISetSyncRefreshCountWaitTarget
-@ stdcall -version=0x600+ D3DKMTSetVidPnSourceOwner2(ptr) NtGdiDdDDISetVidPnSourceOwner2
+@ stdcall -version=0x600+ D3DKMTSetVidPnSourceOwner2(ptr) NtGdiDdDDISetVidPnSourceOwner
 @ stdcall -version=0x600+ D3DKMTSignalSynchronizationObjectFromGpu(ptr) NtGdiDdDDISignalSynchronizationObjectFromGpu
 @ stdcall -version=0x600+ D3DKMTWaitForSynchronizationObjectFromGpu(ptr) NtGdiDdDDIWaitForSynchronizationObjectFromGpu
 @ stdcall -version=0x600+ D3DKMTSignalSynchronizationObjectFromGpu2(ptr) NtGdiDdDDISignalSynchronizationObjectFromGpu2

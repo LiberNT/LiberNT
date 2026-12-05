@@ -7,7 +7,7 @@
 
 #include "d3d12_apitest.h"
 
-static const DWORD cs_root_state_code[] =
+const DWORD cs_root_state_code[] =
 {
     0x43425844, 0x45a5a4ae, 0x8812d98a, 0x39b010ef, 0x9d40da57, 0x00000001, 0x00000338, 0x00000005,
     0x00000034, 0x00000044, 0x00000054, 0x00000208, 0x0000029c, 0x4e475349, 0x00000008, 0x00000000,
@@ -36,6 +36,7 @@ static const DWORD cs_root_state_code[] =
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000002,
 };
+const SIZE_T cs_root_state_code_size = sizeof(cs_root_state_code);
 
 static ID3D12Resource *CreateBuffer(ID3D12Device *device, D3D12_HEAP_TYPE type, D3D12_RESOURCE_FLAGS flags,
         D3D12_RESOURCE_STATES state)

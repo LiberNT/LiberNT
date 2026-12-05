@@ -1,0 +1,13 @@
+; PROJECT:     LiberNT Virtual Drive Enumerator
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Service and root-enumerated instance of the virtual drive root bus
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","DisplayName",0x00000000,"Microsoft Virtual Drive Enumerator"
+HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","Group",0x00000000,"Boot Bus Extender"
+HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","ImagePath",0x00020000,"System32\drivers\vdrvroot.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","Start",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\vdrvroot","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\VDRVROOT\0000","HardwareID",0x00010000,"ROOT\vdrvroot"

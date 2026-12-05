@@ -94,6 +94,12 @@ RpcServerThread(LPVOID lpParameter)
         return 0;
     }
 
+    Status = RpcServerRegisterIf(pnpsw_v1_0_s_ifspec,
+                                 NULL,
+                                 NULL);
+    if (Status != RPC_S_OK)
+        DPRINT1("Software device interface not registered (Status %lx)\n", Status);
+
     Status = RpcServerUseProtseqEpW(L"ncacn_np",
                                     20,
                                     L"\\pipe\\wine_plugplay",
@@ -623,7 +629,6 @@ IsRootDeviceInstanceID(
 }
 
 
-static
 BOOL
 IsPresentDeviceInstanceID(
     _In_ LPWSTR pszDeviceInstanceID)
@@ -4535,6 +4540,10 @@ PNP_RequestDeviceEject(
     if (pszVetoName != NULL && ulNameLength > 0)
         *pszVetoName = UNICODE_NULL;
 
+    ret = CheckDeviceEjectable(pszDeviceID, pVetoType, pszVetoName, ulNameLength);
+    if (ret != CR_SUCCESS)
+        return ret;
+
     ret = QueryRemovalApplications(pszDeviceID, &Devices, pVetoType, pszVetoName, ulNameLength);
     if (ret != CR_SUCCESS)
         return ret;
@@ -4549,6 +4558,8 @@ PNP_RequestDeviceEject(
     Status = NtPlugPlayControl(PlugPlayControlQueryAndRemoveDevice,
                                &PlugPlayData,
                                sizeof(PlugPlayData));
+    if (pVetoType != NULL)
+        *pVetoType = PlugPlayData.VetoType;
     if (!NT_SUCCESS(Status))
     {
         ret = NtStatusToCrError(Status);
@@ -6512,7 +6523,7 @@ PNP_RegisterNotification(
     PNOTIFY_ENTRY pNotifyData = NULL;
     DWORD ret = CR_SUCCESS;
 
-    DPRINT1("PNP_RegisterNotification(%p %p '%S' %p %lu 0x%lx %p %lx %p)\n",
+    DPRINT("PNP_RegisterNotification(%p %p '%S' %p %lu 0x%lx %p %lx %p)\n",
            hBinding, hRecipient, pszName, pNotificationFilter,
            ulNotificationFilterSize, ulFlags, pNotifyHandle, ulProcessId, pulUnknown9);
 
@@ -6534,7 +6545,7 @@ PNP_RegisterNotification(
 
     if (((PDEV_BROADCAST_HDR)pNotificationFilter)->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE)
     {
-        DPRINT1("DBT_DEVTYP_DEVICEINTERFACE\n");
+        DPRINT("DBT_DEVTYP_DEVICEINTERFACE\n");
         pBroadcastDeviceInterface = (PDEV_BROADCAST_DEVICEINTERFACE_W)pNotificationFilter;
 
         if ((ulNotificationFilterSize < sizeof(DEV_BROADCAST_DEVICEINTERFACE_W)) ||

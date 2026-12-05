@@ -691,7 +691,7 @@ HidBthLeStart(
         if (Extension->Reports[Index].Type == HOGP_REPORT_INPUT && Extension->Reports[Index].Notifiable)
             HidBthLeSubscribe(Extension, Index);
     }
-    DPRINT1("HIDBTHLE: %012I64x started, report map %u bytes%s, %lu reports, VID %04x PID %04x\n",
+    DPRINT("HIDBTHLE: %012I64x started, report map %u bytes%s, %lu reports, VID %04x PID %04x\n",
             Extension->Info.Address, Extension->ReportDescriptorLength, Cached ? " (cached)" : "",
             Extension->ReportCount, Extension->Info.VendorId, Extension->Info.ProductId);
     return STATUS_SUCCESS;

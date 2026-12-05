@@ -1,6 +1,7 @@
 disable_overscan=1
 
 [pi3]
+force_turbo=1
 device_tree_address=0x1f0000
 device_tree_end=0x200000
 device_tree=bcm2710-rpi-3-b.dtb
@@ -13,6 +14,8 @@ hdmi_group=1
 hdmi_mode=16
 
 [pi3+]
+force_turbo=1
+dtoverlay=disable-bt
 device_tree_address=0x1f0000
 device_tree_end=0x200000
 device_tree=bcm2710-rpi-3-b-plus.dtb
@@ -21,6 +24,8 @@ arm_freq=1400
 arm_freq_min=1000
 
 [pi4]
+force_turbo=1
+dtoverlay=disable-bt
 enable_gic=1
 disable_commandline_tags=1
 device_tree_address=0x3e0000
@@ -37,6 +42,7 @@ framebuffer_depth=32
 max_framebuffers=1
 
 [pi5]
+dtoverlay=disable-bt
 device_tree_address=0x3e0000
 device_tree_end=0x400000
 device_tree=bcm2712-rpi-5-b.dtb
@@ -57,11 +63,17 @@ dtparam=pciex1_gen=3
 device_tree=bcm2712-rpi-cm5-cm5io.dtb
 
 [all]
-force_turbo=1
 arm_64bit=1
 disable_commandline_tags=2
 enable_uart=1
-dtoverlay=disable-bt
 uart_2ndstage=1
 usb_max_current_enable=1
 dtoverlay=dwc2,dr_mode=host
+
+[board-type=0x8]
+# The 3B Bluetooth radio stays powered on the mini UART, whose baud follows the core clock.
+core_freq=250
+dtoverlay=miniuart-bt
+# Route the mini UART to the radio and hold its CTS low, as it has no flow control.
+gpio=32,33=a5
+gpio=31=op,dl

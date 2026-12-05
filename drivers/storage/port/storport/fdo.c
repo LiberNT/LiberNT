@@ -79,6 +79,32 @@ PortFdoConnectMessageInterrupts(
 
     if (Parameters.Version == CONNECT_MESSAGE_BASED)
     {
+        PIO_INTERRUPT_MESSAGE_INFO Info = DeviceExtension->MessageInfo;
+        PULONG Order;
+        ULONG Index;
+        ULONG Slot;
+
+        ASSERT(Info != NULL && Info->MessageCount != 0);
+        ASSERT(DeviceExtension->MessageLockOrder == NULL);
+        Order = ExAllocatePoolWithTag(NonPagedPoolNx, Info->MessageCount * sizeof(ULONG), TAG_MESSAGE_ORDER);
+        if (Order == NULL)
+        {
+            IO_DISCONNECT_INTERRUPT_PARAMETERS Disconnect;
+
+            RtlZeroMemory(&Disconnect, sizeof(Disconnect));
+            Disconnect.Version = CONNECT_MESSAGE_BASED;
+            Disconnect.ConnectionContext.InterruptMessageTable = Info;
+            IoDisconnectInterruptEx(&Disconnect);
+            DeviceExtension->MessageInfo = NULL;
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        for (Index = 0; Index < Info->MessageCount; Index++)
+        {
+            for (Slot = Index; Slot != 0 && Info->MessageInfo[Order[Slot - 1]].Irql > Info->MessageInfo[Index].Irql; Slot--)
+                Order[Slot] = Order[Slot - 1];
+            Order[Slot] = Index;
+        }
+        DeviceExtension->MessageLockOrder = Order;
         DeviceExtension->InterruptIrql = DeviceExtension->MessageInfo->UnifiedIrql;
         DPRINT1("Storport: %lu message interrupts connected\n", DeviceExtension->MessageInfo->MessageCount);
     }
@@ -920,6 +946,7 @@ PortFdoScanBus(
         {
             DPRINT("  Scanning target %ld:%ld\n", Bus, Target);
 
+            /* TODO: probe a known target again and stop reporting it once it is gone (a surprise-removed disk stays) */
             if (PortFdoHasTarget(DeviceExtension, Bus, Target))
                 continue;
 
@@ -1099,6 +1126,9 @@ PortFdoDisconnectInterrupt(
         Parameters.ConnectionContext.InterruptMessageTable = DeviceExtension->MessageInfo;
         IoDisconnectInterruptEx(&Parameters);
         DeviceExtension->MessageInfo = NULL;
+        if (DeviceExtension->MessageLockOrder != NULL)
+            ExFreePoolWithTag(DeviceExtension->MessageLockOrder, TAG_MESSAGE_ORDER);
+        DeviceExtension->MessageLockOrder = NULL;
     }
     else if (DeviceExtension->Interrupt != NULL)
     {
@@ -1975,6 +2005,7 @@ PortFdoResetBus(
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     ExAcquireSpinLockExclusiveAtDpcLevel(&DeviceExtension->ChannelLock);
     PortAcquireSpinLock(DeviceExtension, StartIoLock, NULL, &LockHandle);
+    /* FIXME: a half-duplex miniport's HwResetBus must also run under the interrupt lock */
     Result = DeviceExtension->Miniport.InitData->HwResetBus(
         &DeviceExtension->Miniport.MiniportExtension->HwDeviceExtension, DeviceExtension->ResetPathId);
     PortReleaseSpinLock(DeviceExtension, &LockHandle);

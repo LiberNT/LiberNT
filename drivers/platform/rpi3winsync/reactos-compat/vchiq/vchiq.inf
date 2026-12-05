@@ -8,11 +8,17 @@ Provider=%ProviderString%
 DefaultDestDir=12
 
 [Manufacturer]
-%MSFT%=Standard,NTarm64
+%MSFT%=Standard,NTarm,NTarm64
+
+[Standard.NTarm]
+%vchiq.DeviceDesc%=vchiq_Device,ACPI\BCM2835
+%vchiq.DeviceDesc%=vchiq_Device,ACPI\VCIQ
+%vchiq.DeviceDesc%=vchiq_Device,FDT\brcm_bcm2836-vchiq
 
 [Standard.NTarm64]
 %vchiq.DeviceDesc%=vchiq_Device,ACPI\BCM2835
 %vchiq.DeviceDesc%=vchiq_Device,ACPI\VCIQ
+%vchiq.DeviceDesc%=vchiq_Device,FDT\brcm_bcm2836-vchiq
 
 [vchiq_Device.NT]
 CopyFiles=Vchiq_Files

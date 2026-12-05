@@ -74,8 +74,14 @@ int CDECL _strlwr_s_l(char *str, size_t len, _locale_t locale)
     pthreadlocinfo locinfo;
     char *ptr = str;
 
-    if (!str || !len)
+    if (!str)
     {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    if (!len)
+    {
+        str[0] = '\0';
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -153,8 +159,14 @@ int CDECL _strupr_s_l(char *str, size_t len, _locale_t locale)
     pthreadlocinfo locinfo;
     char *ptr = str;
 
-    if (!str || !len)
+    if (!str)
     {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    if (!len)
+    {
+        str[0] = '\0';
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -253,10 +265,11 @@ int CDECL _strnset_s(char *str, size_t size, int c, size_t count)
  */
 char* CDECL _strnset(char* str, int value, size_t len)
 {
+  char *ret = str;
   if (len > 0 && str)
     while (*str && len--)
       *str++ = value;
-  return str;
+  return ret;
 }
 
 /*********************************************************************
@@ -276,6 +289,26 @@ char* CDECL _strrev(char* str)
     }
 
   return str;
+}
+
+/*********************************************************************
+ *              _strset_s (MSVCRT.@)
+ */
+int CDECL _strset_s(char *str, size_t size, int value)
+{
+    char *p = str;
+
+    if(!MSVCRT_CHECK_PMT(str != NULL)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(size > 0)) return EINVAL;
+
+    while(*p && --size) *p++ = value;
+    if(!size) {
+        str[0] = 0;
+        _invalid_parameter(NULL, NULL, NULL, 0, 0);
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    return 0;
 }
 
 /*********************************************************************
@@ -619,7 +652,7 @@ static inline int hex2int(char c)
 }
 
 static struct fpnum fpnum_parse16(wchar_t get(void *ctx), void unget(void *ctx),
-        void *ctx, int sign, pthreadlocinfo locinfo)
+        void *ctx, int sign, pthreadlocinfo locinfo, BOOL scan_mode)
 {
     BOOL found_digit = FALSE, found_dp = FALSE;
     enum fpmod round = FP_ROUND_ZERO;
@@ -725,8 +758,10 @@ static struct fpnum fpnum_parse16(wchar_t get(void *ctx), void unget(void *ctx),
             else exp += e;
         } else {
             if(nch != WEOF) unget(ctx);
-            if(found_sign) unget(ctx);
-            unget(ctx);
+            if(!scan_mode) {
+                if(found_sign) unget(ctx);
+                unget(ctx);
+            }
         }
     }
 
@@ -750,7 +785,7 @@ static inline BOOL bnum_to_mant(struct bnum *b, ULONGLONG *m)
 }
 
 static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(void *ctx),
-        void *ctx, pthreadlocinfo locinfo, BOOL ldouble, struct bnum *b)
+        void *ctx, pthreadlocinfo locinfo, BOOL ldouble, BOOL scan_mode, struct bnum *b)
 {
 #if _MSVCR_VER >= 140
     const wchar_t _infinity[] = L"infinity";
@@ -808,7 +843,7 @@ static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(vo
         found_digit = TRUE;
         nch = get(ctx);
         if(nch == 'x' || nch == 'X')
-            return fpnum_parse16(get, unget, ctx, sign, locinfo);
+            return fpnum_parse16(get, unget, ctx, sign, locinfo, scan_mode);
     }
 #endif
 
@@ -914,8 +949,10 @@ static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(vo
             else dp += e;
         } else {
             if(nch != WEOF) unget(ctx);
-            if(found_sign) unget(ctx);
-            unget(ctx);
+            if(!scan_mode) {
+                if(found_sign) unget(ctx);
+                unget(ctx);
+            }
         }
     } else if(nch != WEOF) {
         unget(ctx);
@@ -982,7 +1019,7 @@ static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(vo
 }
 
 struct fpnum fpnum_parse(wchar_t (*get)(void *ctx), void (*unget)(void *ctx),
-       void *ctx, pthreadlocinfo locinfo, BOOL ldouble)
+       void *ctx, pthreadlocinfo locinfo, BOOL ldouble, BOOL scan_mode)
 {
     if(!ldouble) {
 #ifdef _MSC_VER
@@ -993,7 +1030,7 @@ struct fpnum fpnum_parse(wchar_t (*get)(void *ctx), void (*unget)(void *ctx),
         struct bnum *b = (struct bnum*)bnum_data;
 
         b->size = BNUM_PREC64;
-        return fpnum_parse_bnum(get, unget, ctx, locinfo, ldouble, b);
+        return fpnum_parse_bnum(get, unget, ctx, locinfo, ldouble, scan_mode, b);
     } else {
 #ifdef _MSC_VER
         BYTE bnum_data[FIELD_OFFSET(struct bnum, data) + BNUM_PREC80 * sizeof(DWORD)];
@@ -1003,7 +1040,7 @@ struct fpnum fpnum_parse(wchar_t (*get)(void *ctx), void (*unget)(void *ctx),
         struct bnum *b = (struct bnum*)bnum_data;
 
         b->size = BNUM_PREC80;
-        return fpnum_parse_bnum(get, unget, ctx, locinfo, ldouble, b);
+        return fpnum_parse_bnum(get, unget, ctx, locinfo, ldouble, scan_mode, b);
     }
 }
 
@@ -1048,7 +1085,7 @@ static inline double strtod_helper(const char *str, char **end, _locale_t locale
         p++;
     beg = p;
 
-    fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, FALSE);
+    fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, FALSE, FALSE);
     if (end) *end = (p == beg ? (char*)str : (char*)p);
 
     err = fpnum_double(&fp, &ret);
@@ -1321,6 +1358,7 @@ int __cdecl strncpy_s( char *dst, size_t elem, const char *src, size_t count )
     }
     else if (!elem)
     {
+        MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
         *dst = 0;
         return ERANGE;
     }
@@ -1542,7 +1580,7 @@ int CDECL __STRINGTOLD_L( _LDOUBLE *value, char **endptr,
         p++;
     beg = p;
 
-    fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, TRUE);
+    fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, TRUE, FALSE);
 #ifdef __REACTOS__
     parsed_exp = fp.exp;
 #endif
@@ -1574,7 +1612,9 @@ int CDECL _atoldbl_l( _LDOUBLE *value, char *str, _locale_t locale )
     char *endptr;
     switch(__STRINGTOLD_L( value, &endptr, str, 0, locale ))
     {
+#ifndef __REACTOS__
     case 1: return _UNDERFLOW;
+#endif
     case 2: return _OVERFLOW;
     default: return 0;
     }
@@ -1627,6 +1667,9 @@ __int64 CDECL _strtoi64_l(const char *nptr, char **endptr, int base, _locale_t l
 
     TRACE("(%s %p %d %p)\n", debugstr_a(nptr), endptr, base, locale);
 
+#ifdef __REACTOS__
+    if(endptr) *endptr = (char*)nptr;
+#endif
     if (!MSVCRT_CHECK_PMT(nptr != NULL)) return 0;
     if (!MSVCRT_CHECK_PMT(base == 0 || base >= 2)) return 0;
     if (!MSVCRT_CHECK_PMT(base <= 36)) return 0;
@@ -1879,6 +1922,9 @@ unsigned __int64 CDECL _strtoui64_l(const char *nptr, char **endptr, int base, _
 
     TRACE("(%s %p %d %p)\n", debugstr_a(nptr), endptr, base, locale);
 
+#ifdef __REACTOS__
+    if(endptr) *endptr = (char*)nptr;
+#endif
     if (!MSVCRT_CHECK_PMT(nptr != NULL)) return 0;
     if (!MSVCRT_CHECK_PMT(base == 0 || base >= 2)) return 0;
     if (!MSVCRT_CHECK_PMT(base <= 36)) return 0;
@@ -1952,7 +1998,7 @@ static int ltoa_helper(__msvcrt_long value, char *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned long)value;
     }
     else
     {
@@ -2016,7 +2062,7 @@ static int ltow_helper(__msvcrt_long value, wchar_t *str, size_t size, int radix
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned long)value;
     }
     else
     {
@@ -2257,7 +2303,7 @@ char* CDECL _i64toa(__int64 value, char *str, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -2299,7 +2345,7 @@ wchar_t* CDECL _i64tow(__int64 value, wchar_t *str, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -2360,8 +2406,19 @@ int CDECL _ui64toa_s(unsigned __int64 value, char *str,
     }while(value != 0);
 
     if(buffer-pos+65 > size) {
+#ifdef __REACTOS__
+        size_t i;
+
+        for (i = 1; i < size; i++)
+            str[i] = buffer[63 - i];
+
+        str[0] = '\0';
+        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
+        return ERANGE;
+#else
         MSVCRT_INVALID_PMT("str[size] is too small", EINVAL);
         return EINVAL;
+#endif
     }
 
     memcpy(str, pos, buffer-pos+65);
@@ -2398,8 +2455,19 @@ int CDECL _ui64tow_s( unsigned __int64 value, wchar_t *str,
     } while (value != 0);
 
     if(buffer-pos+65 > size) {
+#ifdef __REACTOS__
+        size_t i;
+
+        for (i = 1; i < size; i++)
+            str[i] = buffer[63 - i];
+
+        str[0] = '\0';
+        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
+        return ERANGE;
+#else
         MSVCRT_INVALID_PMT("str[size] is too small", EINVAL);
         return EINVAL;
+#endif
     }
 
     memcpy(str, pos, (buffer-pos+65)*sizeof(wchar_t));
@@ -2536,7 +2604,7 @@ int CDECL _i64toa_s(__int64 value, char *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -2611,7 +2679,7 @@ int CDECL _i64tow_s(__int64 value, wchar_t *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -3561,7 +3629,7 @@ int __cdecl _memicmp_l(const void *v1, const void *v2, size_t len, _locale_t loc
 
     while (len--)
     {
-        if ((ret = _tolower_l(*s1, locale) - _tolower_l(*s2, locale)))
+        if ((ret = _tolower_l((unsigned char)*s1, locale) - _tolower_l((unsigned char)*s2, locale)))
             break;
         s1++;
         s2++;

@@ -155,6 +155,13 @@ PoolHeapAllocateEx(
     if (Bytes == 0)
         Bytes = 1;
 
+#ifdef KERNEL_ASAN
+    SIZE_T Requested = Bytes;
+    if (Bytes > (SIZE_T)-1 - POOL_ALIGNMENT - PAGE_SIZE)
+        return NULL;
+    Bytes += POOL_ALIGNMENT;
+#endif
+
     if (Flags & POOL_ALLOC_CACHE_ALIGNED)
     {
         if (Bytes > (SIZE_T)-1 - POOL_CACHE_ALIGNMENT)
@@ -210,6 +217,10 @@ PoolHeapAllocateEx(
     if (Flags & POOL_ALLOC_ZERO)
         RtlZeroMemory(Block, Bytes);
 
+#ifdef KERNEL_ASAN
+    *((SIZE_T *)((UCHAR *)Block + Charged) - 2) = Requested;
+    KasanSetShadow((ULONG_PTR)Block, Requested, Charged, KSAN_REDZONE);
+#endif
     if (ActualBytes != NULL)
         *ActualBytes = Charged;
 
@@ -374,6 +385,12 @@ PoolHeapFree(
     if (!PoolHeapLocate(Heap, Block, &Location))
         return FALSE;
 
+#ifdef KERNEL_ASAN
+    POOL_BLOCK_INFO Previous;
+    if (!PoolHeapQuery(Heap, Block, &Previous))
+        return FALSE;
+    KasanSetShadow((ULONG_PTR)Block, 0, Previous.Size, KSAN_FREED);
+#endif
     switch (Location.Kind)
     {
         case PoolBlockLfh:

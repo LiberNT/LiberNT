@@ -163,6 +163,16 @@ LdrpCallInitRoutine(IN PDLL_INIT_ROUTINE EntryPoint,
             {
                 return ChpeCallX64DllMain(EntryPoint, BaseAddress, Reason, Context);
             }
+
+            if (RtlIsEcCode((ULONG_PTR)EntryPoint))
+            {
+                return (ULONG)ChpeCallArm64Routine((PVOID)EntryPoint,
+                                                   (ULONG_PTR)BaseAddress,
+                                                   Reason,
+                                                   (ULONG_PTR)Context,
+                                                   0,
+                                                   0) != 0;
+            }
         }
     }
 #endif
@@ -1020,8 +1030,6 @@ LdrpMapDll(IN PWSTR SearchPath OPTIONAL,
     PLDR_DATA_TABLE_ENTRY CandidateEntry, LdrEntry;
     ULONG_PTR CandidateBase, CandidateEnd;
     UNICODE_STRING OverlapDll;
-    BOOLEAN RelocatableDll = TRUE;
-    UNICODE_STRING IllegalDll;
     PVOID RelocData;
     ULONG RelocDataSize = 0;
     SECTION_IMAGE_INFORMATION ImageInformation;
@@ -1226,6 +1234,23 @@ SkipCheck:
     {
         DataImage = TRUE;
         Status = STATUS_SUCCESS;
+    }
+
+    if (sizeof(PVOID) == sizeof(ULONG64) &&
+        !DataImage &&
+        NtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
+    {
+        ULONG CorSize;
+        PIMAGE_COR20_HEADER CorHeader;
+
+        CorHeader = RtlImageDirectoryEntryToData(ViewBase, TRUE, IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR, &CorSize);
+        if (CorHeader && CorSize >= sizeof(*CorHeader) &&
+            CorHeader->cb >= sizeof(*CorHeader) &&
+            (CorHeader->Flags & (COMIMAGE_FLAGS_ILONLY | COMIMAGE_FLAGS_32BITREQUIRED | COMIMAGE_FLAGS_NATIVE_ENTRYPOINT)) == COMIMAGE_FLAGS_ILONLY)
+        {
+            DataImage = TRUE;
+            Status = STATUS_SUCCESS;
+        }
     }
 
 #ifdef _WIN64
@@ -1449,48 +1474,6 @@ SkipCheck:
                 }
             }
 
-            /* See if this is an Illegal DLL - IE: user32 and kernel32 */
-            RtlInitUnicodeString(&IllegalDll,L"user32.dll");
-            if (RtlEqualUnicodeString(&BaseDllName, &IllegalDll, TRUE))
-            {
-                /* Can't relocate user32 */
-                RelocatableDll = FALSE;
-            }
-            else
-            {
-                RtlInitUnicodeString(&IllegalDll, L"kernel32.dll");
-                if (RtlEqualUnicodeString(&BaseDllName, &IllegalDll, TRUE))
-                {
-                    /* Can't relocate kernel32 */
-                    RelocatableDll = FALSE;
-                }
-            }
-
-            /* Known DLLs are not allowed to be relocated */
-            if (KnownDll && !RelocatableDll)
-            {
-                /* Setup for hard error */
-                HardErrorParameters[0] = (ULONG_PTR)&IllegalDll;
-                HardErrorParameters[1] = (ULONG_PTR)&OverlapDll;
-
-                DPRINT1("Illegal DLL relocation! %wZ overlaps %wZ\n", &OverlapDll, &IllegalDll);
-
-                /* Raise the error */
-                ZwRaiseHardError(STATUS_ILLEGAL_DLL_RELOCATION,
-                                 2,
-                                 3,
-                                 HardErrorParameters,
-                                 OptionOk,
-                                 &Response);
-
-                /* If initializing, increase the error count */
-                if (LdrpInLdrInit) LdrpFatalHardErrorCount++;
-
-                /* Don't do relocation */
-                Status = STATUS_CONFLICTING_ADDRESSES;
-                goto FailRelocate;
-            }
-
             /* Change the protection to prepare for relocation */
             Status = LdrpSetProtection(ViewBase, FALSE);
 
@@ -1526,7 +1509,6 @@ SkipCheck:
                     Status = LdrpSetProtection(ViewBase, TRUE);
                 }
             }
-FailRelocate:
             /* Show debug message */
             if (ShowSnaps)
             {
@@ -1670,7 +1652,7 @@ LdrpInsertMemoryTableEntry(IN PLDR_DATA_TABLE_ENTRY LdrEntry)
     LdrEntry->DdagNode->State = LdrModulesMapped;
 
     /* Insert into hash table */
-    i = LDR_GET_HASH_ENTRY(LdrEntry->BaseDllName.Buffer[0]);
+    i = LdrEntry->BaseNameHashValue & (LDR_HASH_TABLE_ENTRIES - 1);
     InsertTailList(&LdrpHashTable[i], &LdrEntry->HashLinks);
 
     /* Insert into other lists */
@@ -2129,7 +2111,8 @@ lookinhash:
         /* FIXME: if we get redirected dll it means that we also get a full path so we need to find its filename for the hash lookup */
 
         /* Get hash index */
-        HashIndex = LDR_GET_HASH_ENTRY(DllName->Buffer[0]);
+        RtlHashUnicodeString(DllName, TRUE, HASH_STRING_ALGORITHM_X65599, &HashIndex);
+        HashIndex &= (LDR_HASH_TABLE_ENTRIES - 1);
 
         /* Traverse that list */
         ListHead = &LdrpHashTable[HashIndex];

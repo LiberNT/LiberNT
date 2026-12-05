@@ -210,7 +210,7 @@ BthComDlcOpened(
     if (NT_SUCCESS(Status))
     {
         Port->Open = TRUE;
-        DPRINT1("BTHMINI: COM%lu connected\n", Port->PortNumber);
+        DPRINT("BTHMINI: COM%lu connected\n", Port->PortNumber);
     }
     else
     {
@@ -259,7 +259,7 @@ BthComDlcClosed(
     Port->Dlc = NULL;
     Port->Open = FALSE;
     Port->Events |= SERIAL_EV_RLSD;
-    DPRINT1("BTHMINI: COM%lu disconnected 0x%08lx\n", Port->PortNumber, Status);
+    DPRINT("BTHMINI: COM%lu disconnected 0x%08lx\n", Port->PortNumber, Status);
     BthComServiceReads(Port, TRUE);
     BthComServiceWaits(Port);
 }
@@ -894,7 +894,7 @@ BthComCreatePort(
         return STATUS_SUCCESS;
     Status = BthComCreateObject(Dev, Remote->Address, ServerChannel, FALSE, 0, &Port);
     if (NT_SUCCESS(Status))
-        DPRINT1("BTHMINI: COM%lu is the serial port of %012I64x channel %u\n", Port->PortNumber, Remote->Address,
+        DPRINT("BTHMINI: COM%lu is the serial port of %012I64x channel %u\n", Port->PortNumber, Remote->Address,
                 ServerChannel);
     return Status;
 }
@@ -917,7 +917,7 @@ BthComAccept(
     Dlc->Context = Port;
     Port->Dlc = Dlc;
     Port->Address = Dlc->Session->Remote->Address;
-    DPRINT1("BTHMINI: incoming COM%lu accepted %012I64x\n", Port->PortNumber, Port->Address);
+    DPRINT("BTHMINI: incoming COM%lu accepted %012I64x\n", Port->PortNumber, Port->Address);
     return TRUE;
 }
 
@@ -1025,7 +1025,7 @@ BthComSetIncoming(
         if (!NT_SUCCESS(WdfPdoMarkMissing(Port->Device)))
             DPRINT1("BTHMINI: incoming COM%lu not marked missing\n", Port->PortNumber);
         IoInvalidateDeviceRelations(WdfDeviceWdmGetPhysicalDevice(Dev->Device), BusRelations);
-        DPRINT1("BTHMINI: incoming COM%lu removed\n", Port->PortNumber);
+        DPRINT("BTHMINI: incoming COM%lu removed\n", Port->PortNumber);
         return STATUS_SUCCESS;
     }
     if (Port)
@@ -1044,7 +1044,7 @@ BthComSetIncoming(
     Length = BthComBuildRecord(Port, Name, Record, sizeof(Record));
     if (!Length || !NT_SUCCESS(BthSdpAddRecord(Dev, Record, Length, NULL, &Port->SdpHandle)))
         DPRINT1("BTHMINI: incoming COM%lu has no SDP record\n", Port->PortNumber);
-    DPRINT1("BTHMINI: incoming COM%lu listens on RFCOMM channel %u\n", Port->PortNumber, Port->ServerChannel);
+    DPRINT("BTHMINI: incoming COM%lu listens on RFCOMM channel %u\n", Port->PortNumber, Port->ServerChannel);
     return STATUS_SUCCESS;
 }
 
@@ -1060,7 +1060,8 @@ BthComSdpDone(
     UNREFERENCED_PARAMETER(Context);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("BTHMINI: %012I64x has no serial port service (0x%08lx)\n", Remote->Address, Status);
+        if (Status != STATUS_NOT_FOUND)
+            DPRINT1("BTHMINI: serial port service lookup on %012I64x failed 0x%08lx\n", Remote->Address, Status);
         return;
     }
     Status = BthComCreatePort(Dev, Remote, RfcommChannel);

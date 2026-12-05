@@ -80,9 +80,9 @@ struct counter
     void (CALLBACK *collect)( struct counter * );   /* collect callback */
     union value     one;                            /* first value */
     union value     two;                            /* second value */
-    ULONGLONG       previous_total;                 /* prior processor time sample */
-    ULONGLONG       previous_idle;                  /* prior processor idle sample */
-    BOOL            have_previous;                  /* processor time sample valid */
+    union value     previous_one;                   /* first value of the prior sample */
+    union value     previous_two;                   /* second value of the prior sample */
+    BOOL            have_previous;                  /* prior sample valid */
 };
 
 #define PDH_MAGIC_COUNTER   0x50444831 /* 'PDH1' */
@@ -150,15 +150,78 @@ struct source
     LONGLONG        base;                           /* samples per second */
 };
 
+static ULONG processor_index_from_path( const WCHAR *path );
+
+static ULONGLONG precise_time_100ns( void )
+{
+    LARGE_INTEGER counter, frequency;
+
+    QueryPerformanceCounter( &counter );
+    QueryPerformanceFrequency( &frequency );
+    return (ULONGLONG)(counter.QuadPart / frequency.QuadPart) * 10000000 +
+           (ULONGLONG)(counter.QuadPart % frequency.QuadPart) * 10000000 / frequency.QuadPart;
+}
+
+static BOOL query_processor_times( const WCHAR *path, ULONGLONG *busy, ULONGLONG *idle, ULONGLONG *total,
+                                   ULONG *processors )
+{
+    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *performance;
+    SYSTEM_INFO info;
+    ULONG index, count, i, returned = 0, used = 0;
+    NTSTATUS status;
+
+    *busy = *idle = *total = 0;
+    GetSystemInfo( &info );
+    count = info.dwNumberOfProcessors;
+    if (!count || !(performance = calloc( count, sizeof(*performance) ))) return FALSE;
+    status = NtQuerySystemInformation( SystemProcessorPerformanceInformation,
+                                       performance, count * sizeof(*performance), &returned );
+    if (status < 0)
+    {
+        free( performance );
+        return FALSE;
+    }
+    index = processor_index_from_path( path );
+    for (i = 0; i < count; ++i)
+    {
+        ULONGLONG all = performance[i].KernelTime.QuadPart + performance[i].UserTime.QuadPart;
+
+        if (index < count && i != index) continue;
+        *total += all;
+        *idle += performance[i].IdleTime.QuadPart;
+        *busy += all > (ULONGLONG)performance[i].IdleTime.QuadPart ? all - performance[i].IdleTime.QuadPart : 0;
+        used++;
+    }
+    free( performance );
+    if (!used) return FALSE;
+    *processors = used;
+    return TRUE;
+}
+
 static void CALLBACK collect_processor_time( struct counter *counter )
 {
-    counter->two.largevalue = 500000; /* FIXME */
+    ULONGLONG busy, idle, total;
+    LARGE_INTEGER now;
+    ULONG processors;
+
+    if (!query_processor_times( counter->path, &busy, &idle, &total, &processors ))
+    {
+        counter->status = PDH_CSTATUS_INVALID_DATA;
+        return;
+    }
+    NtQuerySystemTime( &now );
+    counter->one.largevalue = idle / processors;
+    counter->two.largevalue = now.QuadPart;
     counter->status = PDH_CSTATUS_VALID_DATA;
 }
 
 static void CALLBACK collect_uptime( struct counter *counter )
 {
-    counter->two.largevalue = GetTickCount64();
+    LARGE_INTEGER now;
+
+    NtQuerySystemTime( &now );
+    counter->two.largevalue = now.QuadPart;
+    counter->one.largevalue = now.QuadPart - (LONGLONG)GetTickCount64() * 10000;
     counter->status = PDH_CSTATUS_VALID_DATA;
 }
 
@@ -236,8 +299,30 @@ static void CALLBACK collect_processor_frequency( struct counter *counter )
         counter->status = PDH_CSTATUS_INVALID_DATA;
         return;
     }
-    counter->one.longvalue = current;
+    counter->one.largevalue = maximum;
     counter->two.largevalue = 0;
+    counter->status = PDH_CSTATUS_VALID_DATA;
+}
+
+static void CALLBACK collect_processor_performance( struct counter *counter )
+{
+    ULONG current, maximum;
+
+    if (!query_processor_power( counter->path, &current, &maximum ) || !maximum)
+    {
+        counter->status = PDH_CSTATUS_INVALID_DATA;
+        return;
+    }
+    {
+        ULONGLONG now = precise_time_100ns(), performance = ((ULONGLONG)current * 100) / maximum;
+
+        /* FIXME: integrates the frequency ratio read at each sample, not the processor's own performance accounting */
+        if (counter->have_previous && now >= (ULONGLONG)counter->two.largevalue)
+            counter->one.largevalue += performance * (now - counter->two.largevalue);
+        else
+            counter->one.largevalue = performance * now;
+        counter->two.largevalue = now;
+    }
     counter->status = PDH_CSTATUS_VALID_DATA;
 }
 
@@ -250,57 +335,24 @@ static void CALLBACK collect_maximum_frequency_percent( struct counter *counter 
         counter->status = PDH_CSTATUS_INVALID_DATA;
         return;
     }
-    counter->one.longvalue = (ULONG)(((ULONGLONG)current * 100) / maximum);
+    counter->one.largevalue = ((ULONGLONG)current * 100) / maximum;
     counter->two.largevalue = 0;
     counter->status = PDH_CSTATUS_VALID_DATA;
 }
 
 static void CALLBACK collect_processor_utility( struct counter *counter )
 {
-    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *performance;
-    SYSTEM_INFO info;
-    ULONG index, count, i, returned = 0;
-    ULONGLONG total = 0, idle = 0, delta_total, delta_idle, utility = 0;
-    NTSTATUS status;
+    ULONGLONG busy, idle, total;
+    ULONG processors;
 
-    GetSystemInfo( &info );
-    count = info.dwNumberOfProcessors;
-    if (!count || !(performance = calloc( count, sizeof(*performance) )))
+    if (!query_processor_times( counter->path, &busy, &idle, &total, &processors ))
     {
         counter->status = PDH_CSTATUS_INVALID_DATA;
         return;
     }
-    status = NtQuerySystemInformation( SystemProcessorPerformanceInformation,
-                                       performance, count * sizeof(*performance),
-                                       &returned );
-    if (status < 0)
-    {
-        free( performance );
-        counter->status = PDH_CSTATUS_INVALID_DATA;
-        return;
-    }
-
-    index = processor_index_from_path( counter->path );
-    for (i = 0; i < count; ++i)
-    {
-        if (index < count && i != index) continue;
-        total += performance[i].KernelTime.QuadPart + performance[i].UserTime.QuadPart;
-        idle += performance[i].IdleTime.QuadPart;
-    }
-    free( performance );
-
-    if (counter->have_previous && total > counter->previous_total)
-    {
-        delta_total = total - counter->previous_total;
-        delta_idle = idle - counter->previous_idle;
-        if (delta_idle < delta_total)
-            utility = ((delta_total - delta_idle) * 100) / delta_total;
-    }
-    counter->previous_total = total;
-    counter->previous_idle = idle;
-    counter->have_previous = TRUE;
-    counter->one.largevalue = utility;
-    counter->two.largevalue = 100;
+    /* FIXME: busy time share, not scaled by the processor performance as the utility is */
+    counter->one.largevalue = busy * 100;
+    counter->two.largevalue = precise_time_100ns() * processors;
     counter->status = PDH_CSTATUS_VALID_DATA;
 }
 
@@ -317,12 +369,13 @@ static void CALLBACK collect_processor_utility( struct counter *counter )
 /* counter source registry */
 static const struct source counter_sources[] =
 {
-    { 6,   L"\\Processor(_Total)\\% Processor Time", collect_processor_time, TYPE_PROCESSOR_TIME, -5, 10000000 },
-    { 6,   L"\\Processor Information(_Total)\\% Processor Time", collect_processor_time, TYPE_PROCESSOR_TIME, -5, 10000000 },
-    { 3114, L"\\Processor Information(*)\\Processor Frequency", collect_processor_frequency, PERF_COUNTER_RAWCOUNT, 0, 0 },
-    { 3116, L"\\Processor Information(*)\\% of Maximum Frequency", collect_maximum_frequency_percent, PERF_COUNTER_RAWCOUNT, 0, 0 },
-    { 3132, L"\\Processor Information(*)\\% Processor Utility", collect_processor_utility, TYPE_PROCESSOR_UTILITY, 0, 0 },
-    { 674, L"\\System\\System Up Time",              collect_uptime,         TYPE_UPTIME,         -3, 1000 }
+    { 6,   L"\\Processor(_Total)\\% Processor Time", collect_processor_time, TYPE_PROCESSOR_TIME, 0, 10000000 },
+    { 6,   L"\\Processor Information(_Total)\\% Processor Time", collect_processor_time, TYPE_PROCESSOR_TIME, 0, 10000000 },
+    { 2774, L"\\Processor Information(*)\\Processor Frequency", collect_processor_frequency, PERF_COUNTER_RAWCOUNT, 0, 0 },
+    { 2776, L"\\Processor Information(*)\\% of Maximum Frequency", collect_maximum_frequency_percent, PERF_COUNTER_RAWCOUNT, 0, 0 },
+    { 2788, L"\\Processor Information(*)\\% Processor Performance", collect_processor_performance, TYPE_PROCESSOR_UTILITY, 0, 0 },
+    { 2792, L"\\Processor Information(*)\\% Processor Utility", collect_processor_utility, TYPE_PROCESSOR_UTILITY, 0, 0 },
+    { 674, L"\\System\\System Up Time",              collect_uptime,         TYPE_UPTIME,         0, 10000000 }
 };
 
 static const WCHAR pdh_objectsW[] = L"Processor\0Processor Information\0System\0";
@@ -514,51 +567,52 @@ PDH_STATUS WINAPI PdhAddEnglishCounterW( PDH_HQUERY query, LPCWSTR path,
 }
 
 /* caller must hold counter lock */
-static PDH_STATUS format_value( struct counter *counter, DWORD format, union value *raw1,
-                                union value *raw2, PDH_FMT_COUNTERVALUE *value )
+static PDH_STATUS calculate_raw_counter( DWORD type, const LONGLONG *timebase, const PDH_RAW_COUNTER *raw1,
+                                         const PDH_RAW_COUNTER *raw2, double *result, BOOL *percent );
+
+static PDH_STATUS format_counter( struct counter *counter, DWORD format, const PDH_RAW_COUNTER *raw1,
+                                  const PDH_RAW_COUNTER *raw2, PDH_FMT_COUNTERVALUE *value )
 {
+    LONGLONG timebase = counter->base;
+    PDH_STATUS ret;
+    double result;
+    BOOL percent;
     LONG factor;
 
+    if (!(format & (PDH_FMT_LONG | PDH_FMT_LARGE | PDH_FMT_DOUBLE))) return PDH_INVALID_ARGUMENT;
+
+    if ((ret = calculate_raw_counter( counter->type, &timebase, raw1, raw2, &result, &percent )))
+    {
+        value->largeValue = 0;
+        value->CStatus = ret;
+        return ret == PDH_CSTATUS_INVALID_DATA ? PDH_INVALID_DATA : ret;
+    }
     factor = counter->scale ? counter->scale : counter->defaultscale;
-    if (counter->type == PERF_COUNTER_RAWCOUNT)
-    {
-        if (format & PDH_FMT_LONG) value->longValue = raw1->longvalue;
-        else if (format & PDH_FMT_LARGE) value->largeValue = raw1->longvalue;
-        else if (format & PDH_FMT_DOUBLE) value->doubleValue = raw1->longvalue;
-        else return PDH_INVALID_ARGUMENT;
-        return ERROR_SUCCESS;
-    }
-    if (counter->type == TYPE_PROCESSOR_UTILITY)
-    {
-        double utility = raw2->largevalue ?
-                         (double)raw1->largevalue * 100.0 / raw2->largevalue : 0.0;
-        if (format & PDH_FMT_LONG) value->longValue = (LONG)utility;
-        else if (format & PDH_FMT_LARGE) value->largeValue = (LONGLONG)utility;
-        else if (format & PDH_FMT_DOUBLE) value->doubleValue = utility;
-        else return PDH_INVALID_ARGUMENT;
-        return ERROR_SUCCESS;
-    }
-    if (format & PDH_FMT_LONG)
-    {
-        if (format & PDH_FMT_1000) value->longValue = raw2->longvalue * 1000;
-        else value->longValue = raw2->longvalue * pow( 10, factor );
-    }
-    else if (format & PDH_FMT_LARGE)
-    {
-        if (format & PDH_FMT_1000) value->largeValue = raw2->largevalue * 1000;
-        else value->largeValue = raw2->largevalue * pow( 10, factor );
-    }
-    else if (format & PDH_FMT_DOUBLE)
-    {
-        if (format & PDH_FMT_1000) value->doubleValue = raw2->doublevalue * 1000;
-        else value->doubleValue = raw2->doublevalue * pow( 10, factor );
-    }
-    else
-    {
-        WARN("unknown format %lx\n", format);
-        return PDH_INVALID_ARGUMENT;
-    }
+    if (factor && !(format & PDH_FMT_NOSCALE)) result *= pow( 10, factor );
+    if (percent && !(counter->type & PERF_MULTI_COUNTER) && !(format & PDH_FMT_NOCAP100) && result > 100.0)
+        result = 100.0;
+    if (format & PDH_FMT_1000) result *= 1000.0;
+
+    value->CStatus = PDH_CSTATUS_VALID_DATA;
+    if (format & PDH_FMT_LONG) value->longValue = (LONG)result;
+    else if (format & PDH_FMT_LARGE) value->largeValue = (LONGLONG)result;
+    else value->doubleValue = result;
     return ERROR_SUCCESS;
+}
+
+static PDH_STATUS format_counter_sample( struct counter *counter, DWORD format, PDH_FMT_COUNTERVALUE *value )
+{
+    PDH_RAW_COUNTER raw1, raw2;
+
+    ZeroMemory( &raw1, sizeof(raw1) );
+    ZeroMemory( &raw2, sizeof(raw2) );
+    raw1.FirstValue = counter->one.largevalue;
+    raw1.SecondValue = counter->two.largevalue;
+    raw1.MultiCount = 1;
+    raw2.FirstValue = counter->previous_one.largevalue;
+    raw2.SecondValue = counter->previous_two.largevalue;
+    raw2.MultiCount = 1;
+    return format_counter( counter, format, &raw1, counter->have_previous ? &raw2 : NULL, value );
 }
 
 /***********************************************************************
@@ -582,11 +636,259 @@ PDH_STATUS WINAPI PdhCalculateCounterFromRawValue( PDH_HCOUNTER handle, DWORD fo
         return PDH_INVALID_HANDLE;
     }
 
-    ret = format_value( counter, format, (union value *)&raw1->SecondValue,
-                                         (union value *)&raw2->SecondValue, value );
+    ret = raw1 ? format_counter( counter, format, raw1, raw2, value ) : PDH_INVALID_ARGUMENT;
 
     LeaveCriticalSection( &pdh_handle_cs );
     return ret;
+}
+
+#ifdef __REACTOS__
+static BOOL counter_needs_previous( DWORD type )
+{
+    if ((type & 0x00000C00) != PERF_TYPE_COUNTER) return FALSE;
+    switch (type & 0x00070000)
+    {
+    case PERF_COUNTER_VALUE:
+        return (type & PERF_DELTA_COUNTER) != 0;
+    case PERF_COUNTER_RATE:
+    case PERF_COUNTER_QUEUELEN:
+    case PERF_COUNTER_PRECISION:
+        return TRUE;
+    case PERF_COUNTER_FRACTION:
+        return (type & (PERF_DELTA_COUNTER | PERF_DELTA_BASE)) || type == PERF_AVERAGE_BULK ||
+               type == PERF_AVERAGE_TIMER;
+    default:
+        return FALSE;
+    }
+}
+
+static BOOL raw_counter_valid( const PDH_RAW_COUNTER *raw )
+{
+    return raw->CStatus == PDH_CSTATUS_VALID_DATA || raw->CStatus == PDH_CSTATUS_NEW_DATA;
+}
+
+static void set_statistic( DWORD format, double result, PDH_FMT_COUNTERVALUE *value )
+{
+    value->CStatus = PDH_CSTATUS_VALID_DATA;
+    if (format & PDH_FMT_LONG) value->longValue = (LONG)result;
+    else if (format & PDH_FMT_LARGE) value->largeValue = (LONGLONG)result;
+    else value->doubleValue = result;
+}
+
+/***********************************************************************
+ *              PdhComputeCounterStatistics   (PDH.@)
+ */
+PDH_STATUS WINAPI PdhComputeCounterStatistics( PDH_HCOUNTER handle, DWORD format, DWORD first, DWORD count,
+                                               PPDH_RAW_COUNTER raw, PPDH_STATISTICS stats )
+{
+    struct counter *counter = handle;
+    DWORD value_format = (format & ~(PDH_FMT_LONG | PDH_FMT_LARGE)) | PDH_FMT_DOUBLE;
+    DWORD kind = format & (PDH_FMT_LONG | PDH_FMT_LARGE | PDH_FMT_DOUBLE);
+    DWORD i, index, previous = 0, oldest = 0, newest = 0, values = 0;
+    PDH_FMT_COUNTERVALUE value;
+    double sum = 0.0, low = 0.0, high = 0.0, mean;
+    BOOL two, previous_valid = FALSE, any = FALSE;
+
+    TRACE( "%p %#lx %lu %lu %p %p\n", handle, format, first, count, raw, stats );
+
+    if (!stats || !raw) return PDH_INVALID_ARGUMENT;
+    memset( stats, 0, sizeof(*stats) );
+
+    EnterCriticalSection( &pdh_handle_cs );
+    if (!counter || counter->magic != PDH_MAGIC_COUNTER)
+    {
+        LeaveCriticalSection( &pdh_handle_cs );
+        return PDH_INVALID_HANDLE;
+    }
+    if ((kind != PDH_FMT_LONG && kind != PDH_FMT_LARGE && kind != PDH_FMT_DOUBLE) || !count || first >= count)
+    {
+        LeaveCriticalSection( &pdh_handle_cs );
+        return PDH_INVALID_ARGUMENT;
+    }
+    stats->dwFormat = format;
+    two = counter_needs_previous( counter->type );
+    for (i = 0; i < count; i++)
+    {
+        BOOL valid;
+
+        index = i < count - first ? first + i : i - (count - first);
+        valid = raw_counter_valid( &raw[index] );
+        if (valid)
+        {
+            if (!any) oldest = index;
+            newest = index;
+            any = TRUE;
+            if ((!two || previous_valid) &&
+                !format_counter( counter, value_format, &raw[index], two ? &raw[previous] : NULL, &value ))
+            {
+                if (!values || value.doubleValue < low) low = value.doubleValue;
+                if (!values || value.doubleValue > high) high = value.doubleValue;
+                sum += value.doubleValue;
+                values++;
+            }
+        }
+        previous = index;
+        previous_valid = valid;
+    }
+    if (!values)
+    {
+        stats->min.CStatus = stats->max.CStatus = stats->mean.CStatus = PDH_CSTATUS_INVALID_DATA;
+        LeaveCriticalSection( &pdh_handle_cs );
+        return ERROR_SUCCESS;
+    }
+    if (two && !format_counter( counter, value_format, &raw[newest], &raw[oldest], &value ))
+        mean = value.doubleValue;
+    else
+        mean = sum / values;
+    LeaveCriticalSection( &pdh_handle_cs );
+
+    stats->count = values;
+    set_statistic( kind, low, &stats->min );
+    set_statistic( kind, high, &stats->max );
+    set_statistic( kind, mean, &stats->mean );
+    return ERROR_SUCCESS;
+}
+#endif
+
+static PDH_STATUS raw_counter_frequency( DWORD type, const LONGLONG *timebase, double *frequency )
+{
+    switch (type & 0x00300000)
+    {
+    case PERF_TIMER_100NS:
+        *frequency = 10000000.0;
+        return ERROR_SUCCESS;
+    case PERF_TIMER_TICK:
+    case PERF_OBJECT_TIMER:
+        if (!timebase) return PDH_INVALID_ARGUMENT;
+        if (*timebase <= 0) return PDH_CALC_NEGATIVE_TIMEBASE;
+        *frequency = (double)*timebase;
+        return ERROR_SUCCESS;
+    default:
+        return PDH_INVALID_ARGUMENT;
+    }
+}
+
+static PDH_STATUS calculate_raw_counter( DWORD type, const LONGLONG *timebase, const PDH_RAW_COUNTER *raw1,
+                                         const PDH_RAW_COUNTER *raw2, double *result, BOOL *percent )
+{
+    BOOL delta = (type & PERF_DELTA_COUNTER) != 0;
+    double numerator, denominator, frequency;
+    PDH_STATUS ret;
+
+    *percent = (type & 0xF0000000) == PERF_DISPLAY_PERCENT;
+
+    if ((type & 0x00000C00) == PERF_TYPE_NUMBER)
+    {
+        *result = (double)raw1->FirstValue;
+        return ERROR_SUCCESS;
+    }
+    /* TODO: text and zero-length counter types: the status Windows returns for them */
+    if ((type & 0x00000C00) != PERF_TYPE_COUNTER) return PDH_INVALID_ARGUMENT;
+    if ((type & 0x00070000) == PERF_COUNTER_BASE) return PDH_NO_DATA;
+
+    switch (type & 0x00070000)
+    {
+    case PERF_COUNTER_VALUE:
+        if (delta && !raw2) return PDH_CSTATUS_INVALID_DATA;
+        *result = (double)(delta ? raw1->FirstValue - raw2->FirstValue : raw1->FirstValue);
+        return ERROR_SUCCESS;
+
+    case PERF_COUNTER_RATE:
+    case PERF_COUNTER_QUEUELEN:
+    case PERF_COUNTER_PRECISION:
+        if (!raw2) return PDH_CSTATUS_INVALID_DATA;
+        numerator = (double)(raw1->FirstValue - raw2->FirstValue);
+        denominator = (double)(raw1->SecondValue - raw2->SecondValue);
+        if (numerator < 0) return PDH_CALC_NEGATIVE_VALUE;
+        if (denominator < 0) return PDH_CALC_NEGATIVE_DENOMINATOR;
+        if (denominator == 0)
+        {
+            *result = 0.0;
+            return ERROR_SUCCESS;
+        }
+        if ((type & 0xF0000000) == PERF_DISPLAY_PER_SEC ||
+            ((type & 0x00070000) == PERF_COUNTER_RATE && (type & 0xF0000000) == PERF_DISPLAY_NO_SUFFIX))
+        {
+            if ((ret = raw_counter_frequency( type, timebase, &frequency ))) return ret;
+            *result = numerator / (denominator / frequency);
+            return ERROR_SUCCESS;
+        }
+        *result = numerator / denominator;
+        if (type & PERF_INVERSE_COUNTER)
+            *result = ((type & PERF_MULTI_COUNTER) ? (double)raw1->MultiCount : 1.0) - *result;
+        if (*percent) *result *= 100.0;
+        if (*result < 0) *result = 0.0;
+        return ERROR_SUCCESS;
+
+    case PERF_COUNTER_FRACTION:
+        if (delta || (type & PERF_DELTA_BASE) || type == PERF_AVERAGE_BULK || type == PERF_AVERAGE_TIMER)
+        {
+            if (!raw2) return PDH_CSTATUS_INVALID_DATA;
+            numerator = (double)(raw1->FirstValue - raw2->FirstValue);
+            denominator = (double)(raw1->SecondValue - raw2->SecondValue);
+        }
+        else
+        {
+            numerator = (double)raw1->FirstValue;
+            denominator = (double)raw1->SecondValue;
+        }
+        if (denominator < 0) return PDH_CALC_NEGATIVE_DENOMINATOR;
+        if (denominator == 0)
+        {
+            *result = 0.0;
+            return ERROR_SUCCESS;
+        }
+        if ((type & 0xF0000000) == PERF_DISPLAY_SECONDS)
+        {
+            if ((ret = raw_counter_frequency( type, timebase, &frequency ))) return ret;
+            numerator /= frequency;
+        }
+        *result = numerator / denominator;
+        if (*percent) *result *= 100.0;
+        return ERROR_SUCCESS;
+
+    case PERF_COUNTER_ELAPSED:
+        if ((ret = raw_counter_frequency( type, timebase, &frequency ))) return ret;
+        numerator = (double)(raw1->SecondValue - raw1->FirstValue);
+        if (numerator < 0) return PDH_CALC_NEGATIVE_VALUE;
+        *result = numerator / frequency;
+        return ERROR_SUCCESS;
+
+    default:
+        return PDH_INVALID_ARGUMENT;
+    }
+}
+
+/***********************************************************************
+ *              PdhFormatFromRawValue   (PDH.@)
+ */
+PDH_STATUS WINAPI PdhFormatFromRawValue( DWORD type, DWORD format, LONGLONG *timebase, PPDH_RAW_COUNTER raw1,
+                                         PPDH_RAW_COUNTER raw2, PPDH_FMT_COUNTERVALUE value )
+{
+    PDH_STATUS ret;
+    double result;
+    BOOL percent;
+
+    TRACE("%#lx %#lx %p %p %p %p\n", type, format, timebase, raw1, raw2, value);
+
+    if (!raw1 || !value) return PDH_INVALID_ARGUMENT;
+    if (!(format & (PDH_FMT_LONG | PDH_FMT_LARGE | PDH_FMT_DOUBLE))) return PDH_INVALID_ARGUMENT;
+
+    if ((ret = calculate_raw_counter( type, timebase, raw1, raw2, &result, &percent )))
+    {
+        value->largeValue = 0;
+        value->CStatus = ret;
+        return ret;
+    }
+    if (percent && !(type & PERF_MULTI_COUNTER) && !(format & PDH_FMT_NOCAP100) && result > 100.0)
+        result = 100.0;
+    if (format & PDH_FMT_1000) result *= 1000.0;
+
+    value->CStatus = PDH_CSTATUS_VALID_DATA;
+    if (format & PDH_FMT_LONG) value->longValue = (LONG)result;
+    else if (format & PDH_FMT_LARGE) value->largeValue = (LONGLONG)result;
+    else value->doubleValue = result;
+    return ERROR_SUCCESS;
 }
 
 
@@ -650,6 +952,9 @@ static void collect_query_data( struct query *query )
         SYSTEMTIME time;
         struct counter *counter = LIST_ENTRY( item, struct counter, entry );
 
+        counter->previous_one = counter->one;
+        counter->previous_two = counter->two;
+        counter->have_previous = !counter->status && (counter->stamp.dwLowDateTime || counter->stamp.dwHighDateTime);
         counter->collect( counter );
 
         GetLocalTime( &time );
@@ -811,20 +1116,24 @@ PDH_STATUS WINAPI PdhCollectQueryDataWithTime( PDH_HQUERY handle, LONGLONG *time
 /***********************************************************************
  *              PdhExpandWildCardPathA   (PDH.@)
  */
+#ifndef __REACTOS__
 PDH_STATUS WINAPI PdhExpandWildCardPathA( LPCSTR szDataSource, LPCSTR szWildCardPath, LPSTR mszExpandedPathList, LPDWORD pcchPathListLength, DWORD dwFlags )
 {
     FIXME("%s, %s, %p, %p, 0x%lx: stub\n", debugstr_a(szDataSource), debugstr_a(szWildCardPath), mszExpandedPathList, pcchPathListLength, dwFlags);
     return PDH_NOT_IMPLEMENTED;
 }
+#endif
 
 /***********************************************************************
  *              PdhExpandWildCardPathW   (PDH.@)
  */
+#ifndef __REACTOS__
 PDH_STATUS WINAPI PdhExpandWildCardPathW( LPCWSTR szDataSource, LPCWSTR szWildCardPath, LPWSTR mszExpandedPathList, LPDWORD pcchPathListLength, DWORD dwFlags )
 {
     FIXME("%s, %s, %p, %p, 0x%lx: stub\n", debugstr_w(szDataSource), debugstr_w(szWildCardPath), mszExpandedPathList, pcchPathListLength, dwFlags);
     return PDH_NOT_IMPLEMENTED;
 }
+#endif
 
 /***********************************************************************
  *              PdhExpandCounterPathA   (PDH.@)
@@ -989,11 +1298,8 @@ PDH_STATUS WINAPI PdhGetFormattedCounterValue( PDH_HCOUNTER handle, DWORD format
         LeaveCriticalSection( &pdh_handle_cs );
         return PDH_INVALID_DATA;
     }
-    if (!(ret = format_value( counter, format, &counter->one, &counter->two, value )))
-    {
-        value->CStatus = ERROR_SUCCESS;
-        if (type) *type = counter->type;
-    }
+    if (!(ret = format_counter_sample( counter, format, value )) && type)
+        *type = counter->type;
 
     LeaveCriticalSection( &pdh_handle_cs );
     return ret;
@@ -1016,7 +1322,7 @@ static PDH_STATUS get_formatted_counter_array( PDH_HCOUNTER handle, DWORD format
         return PDH_MORE_DATA;
     }
 
-    if (!(ret = format_value( counter, format, &counter->one, &counter->two, &value )))
+    if (!(ret = format_counter_sample( counter, format, &value )))
     {
         PPDH_FMT_COUNTERVALUE_ITEM_W item = buffer;
         char *name = (char *)buffer + sizeof(PDH_FMT_COUNTERVALUE_ITEM_W);
@@ -1500,6 +1806,743 @@ done:
     return ret;
 }
 
+#ifdef __REACTOS__
+struct parsed_counter_path
+{
+    const WCHAR *machine;
+    SIZE_T machine_len;
+    const WCHAR *object;
+    SIZE_T object_len;
+    const WCHAR *instance;
+    SIZE_T instance_len;
+    const WCHAR *parent;
+    SIZE_T parent_len;
+    DWORD index;
+    const WCHAR *counter;
+    SIZE_T counter_len;
+    WCHAR local[MAX_COMPUTERNAME_LENGTH + 3];
+};
+
+static void split_instance( const WCHAR *text, SIZE_T len, struct parsed_counter_path *parsed )
+{
+    SIZE_T i, hash = len;
+
+    parsed->parent = NULL;
+    parsed->parent_len = 0;
+    for (i = 0; i < len; i++)
+    {
+        if (text[i] == '/')
+        {
+            parsed->parent = text;
+            parsed->parent_len = i;
+            text += i + 1;
+            len -= i + 1;
+            break;
+        }
+    }
+    parsed->index = 0;
+    for (i = len; i > 0; i--)
+    {
+        if (text[i - 1] == '#')
+        {
+            hash = i - 1;
+            break;
+        }
+    }
+    if (hash < len && hash > 0 && hash + 1 < len)
+    {
+        DWORD index = 0;
+
+        for (i = hash + 1; i < len && text[i] >= '0' && text[i] <= '9'; i++)
+            index = index * 10 + (text[i] - '0');
+        if (i == len)
+        {
+            parsed->index = index;
+            len = hash;
+        }
+    }
+    parsed->instance = len ? text : NULL;
+    parsed->instance_len = len;
+    if (!len)
+    {
+        parsed->parent = NULL;
+        parsed->parent_len = 0;
+        parsed->index = PERF_NO_UNIQUE_ID;
+    }
+}
+
+static PDH_STATUS parse_counter_path( const WCHAR *path, struct parsed_counter_path *parsed )
+{
+    SIZE_T len = lstrlenW( path ), last, end, start, open, depth;
+    DWORD size = ARRAY_SIZE(parsed->local) - 2;
+
+    for (last = len; last > 0 && path[last - 1] != '\\'; last--) ;
+    if (!last) return PDH_INVALID_PATH;
+    parsed->counter = path + last;
+    parsed->counter_len = len - last;
+    end = last - 1;
+    parsed->instance = parsed->parent = NULL;
+    parsed->instance_len = parsed->parent_len = 0;
+    parsed->index = PERF_NO_UNIQUE_ID;
+    if (end && path[end - 1] == ')')
+    {
+        depth = 0;
+        for (open = end; open > 0; open--)
+        {
+            if (path[open - 1] == ')') depth++;
+            else if (path[open - 1] == '(' && !--depth) break;
+        }
+        if (!open) return PDH_INVALID_PATH;
+        split_instance( path + open, end - 1 - open, parsed );
+        end = open - 1;
+    }
+    for (start = end; start > 0 && path[start - 1] != '\\'; start--) ;
+    if (!start || start == end) return PDH_INVALID_PATH;
+    parsed->object = path + start;
+    parsed->object_len = end - start;
+    if (start == 1)
+    {
+        parsed->local[0] = parsed->local[1] = '\\';
+        if (!GetComputerNameW( parsed->local + 2, &size )) return PDH_CSTATUS_NO_MACHINE;
+        parsed->machine = parsed->local;
+        parsed->machine_len = lstrlenW( parsed->local );
+    }
+    else
+    {
+        if (start < 4 || path[0] != '\\' || path[1] != '\\') return PDH_INVALID_PATH;
+        parsed->machine = path;
+        parsed->machine_len = start - 1;
+    }
+    return ERROR_SUCCESS;
+}
+
+static SIZE_T string_size( const WCHAR *text, SIZE_T len, BOOL ansi )
+{
+    if (!text) return 0;
+    return ansi ? WideCharToMultiByte( CP_ACP, 0, text, len, NULL, 0, NULL, NULL ) + 1 : (len + 1) * sizeof(WCHAR);
+}
+
+static void *put_string( BYTE **next, const WCHAR *text, SIZE_T len, BOOL ansi )
+{
+    void *start = *next;
+
+    if (!text) return NULL;
+    if (ansi)
+    {
+        int written = WideCharToMultiByte( CP_ACP, 0, text, len, (char *)*next, len * 4, NULL, NULL );
+        (*next)[written] = 0;
+        *next += written + 1;
+    }
+    else
+    {
+        memcpy( *next, text, len * sizeof(WCHAR) );
+        ((WCHAR *)*next)[len] = 0;
+        *next += (len + 1) * sizeof(WCHAR);
+    }
+    return start;
+}
+
+static PDH_STATUS layout_counter_path( const struct parsed_counter_path *parsed, PDH_COUNTER_PATH_ELEMENTS_W *elements,
+                                       DWORD *size, BOOL ansi )
+{
+    SIZE_T needed = sizeof(PDH_COUNTER_PATH_ELEMENTS_W);
+    BYTE *next;
+
+    needed += string_size( parsed->machine, parsed->machine_len, ansi );
+    needed = (needed + 3) & ~(SIZE_T)3;
+    needed += string_size( parsed->object, parsed->object_len, ansi );
+    needed += string_size( parsed->instance, parsed->instance_len, ansi );
+    needed += string_size( parsed->parent, parsed->parent_len, ansi );
+    needed += string_size( parsed->counter, parsed->counter_len, ansi );
+    if (!elements || *size < needed)
+    {
+        *size = needed;
+        return PDH_MORE_DATA;
+    }
+    next = (BYTE *)(elements + 1);
+    elements->szMachineName = put_string( &next, parsed->machine, parsed->machine_len, ansi );
+    next = (BYTE *)(((ULONG_PTR)next + 3) & ~(ULONG_PTR)3);
+    elements->szObjectName = put_string( &next, parsed->object, parsed->object_len, ansi );
+    elements->szInstanceName = put_string( &next, parsed->instance, parsed->instance_len, ansi );
+    elements->szParentInstance = put_string( &next, parsed->parent, parsed->parent_len, ansi );
+    elements->dwInstanceIndex = parsed->index;
+    elements->szCounterName = put_string( &next, parsed->counter, parsed->counter_len, ansi );
+    *size = needed;
+    return ERROR_SUCCESS;
+}
+
+PDH_STATUS WINAPI PdhParseCounterPathW( LPCWSTR path, PDH_COUNTER_PATH_ELEMENTS_W *elements, LPDWORD size, DWORD flags )
+{
+    struct parsed_counter_path parsed;
+    PDH_STATUS ret;
+
+    TRACE( "%s %p %p %#lx\n", debugstr_w(path), elements, size, flags );
+
+    if (!path || !*path || !size || (elements && !*size)) return PDH_INVALID_ARGUMENT;
+    if ((ret = parse_counter_path( path, &parsed ))) return ret;
+    return layout_counter_path( &parsed, elements, size, FALSE );
+}
+
+PDH_STATUS WINAPI PdhParseCounterPathA( LPCSTR path, PDH_COUNTER_PATH_ELEMENTS_A *elements, LPDWORD size, DWORD flags )
+{
+    struct parsed_counter_path parsed;
+    PDH_STATUS ret;
+    WCHAR *pathW;
+
+    TRACE( "%s %p %p %#lx\n", debugstr_a(path), elements, size, flags );
+
+    if (!path || !*path || !size || (elements && !*size)) return PDH_INVALID_ARGUMENT;
+    if (!(pathW = pdh_strdup_aw( path ))) return PDH_MEMORY_ALLOCATION_FAILURE;
+    if (!(ret = parse_counter_path( pathW, &parsed )))
+        ret = layout_counter_path( &parsed, (PDH_COUNTER_PATH_ELEMENTS_W *)elements, size, TRUE );
+    free( pathW );
+    return ret;
+}
+
+static PDH_STATUS parse_instance_name( const WCHAR *text, struct parsed_counter_path *parsed )
+{
+    SIZE_T len;
+
+    if (!text || !(len = lstrlenW( text ))) return PDH_INVALID_ARGUMENT;
+    split_instance( text, len, parsed );
+    if (!parsed->instance) return PDH_INVALID_INSTANCE;
+    return ERROR_SUCCESS;
+}
+
+PDH_STATUS WINAPI PdhParseInstanceNameW( LPCWSTR text, LPWSTR instance, LPDWORD instance_len, LPWSTR parent,
+                                         LPDWORD parent_len, LPDWORD index )
+{
+    struct parsed_counter_path parsed;
+    DWORD need_instance, need_parent;
+    PDH_STATUS ret;
+
+    TRACE( "%s %p %p %p %p %p\n", debugstr_w(text), instance, instance_len, parent, parent_len, index );
+
+    if (!instance_len || !parent_len || !index) return PDH_INVALID_ARGUMENT;
+    if ((ret = parse_instance_name( text, &parsed ))) return ret;
+    need_instance = parsed.instance_len + 1;
+    need_parent = parsed.parent_len + 1;
+    *index = parsed.index;
+    if (!instance || !parent || *instance_len < need_instance || *parent_len < need_parent)
+    {
+        *instance_len = need_instance;
+        *parent_len = need_parent;
+        return PDH_MORE_DATA;
+    }
+    memcpy( instance, parsed.instance, parsed.instance_len * sizeof(WCHAR) );
+    instance[parsed.instance_len] = 0;
+    if (parsed.parent_len) memcpy( parent, parsed.parent, parsed.parent_len * sizeof(WCHAR) );
+    parent[parsed.parent_len] = 0;
+    *instance_len = need_instance;
+    *parent_len = need_parent;
+    return ERROR_SUCCESS;
+}
+
+PDH_STATUS WINAPI PdhParseInstanceNameA( LPCSTR text, LPSTR instance, LPDWORD instance_len, LPSTR parent,
+                                         LPDWORD parent_len, LPDWORD index )
+{
+    struct parsed_counter_path parsed;
+    DWORD need_instance, need_parent;
+    PDH_STATUS ret;
+    WCHAR *textW;
+
+    TRACE( "%s %p %p %p %p %p\n", debugstr_a(text), instance, instance_len, parent, parent_len, index );
+
+    if (!instance_len || !parent_len || !index || !text || !*text) return PDH_INVALID_ARGUMENT;
+    if (!(textW = pdh_strdup_aw( text ))) return PDH_MEMORY_ALLOCATION_FAILURE;
+    if ((ret = parse_instance_name( textW, &parsed )))
+    {
+        free( textW );
+        return ret;
+    }
+    need_instance = string_size( parsed.instance, parsed.instance_len, TRUE );
+    need_parent = parsed.parent ? string_size( parsed.parent, parsed.parent_len, TRUE ) : 1;
+    *index = parsed.index;
+    if (!instance || !parent || *instance_len < need_instance || *parent_len < need_parent)
+    {
+        *instance_len = need_instance;
+        *parent_len = need_parent;
+        free( textW );
+        return PDH_MORE_DATA;
+    }
+    WideCharToMultiByte( CP_ACP, 0, parsed.instance, parsed.instance_len, instance, need_instance, NULL, NULL );
+    instance[need_instance - 1] = 0;
+    if (parsed.parent)
+        WideCharToMultiByte( CP_ACP, 0, parsed.parent, parsed.parent_len, parent, need_parent, NULL, NULL );
+    parent[need_parent - 1] = 0;
+    *instance_len = need_instance;
+    *parent_len = need_parent;
+    free( textW );
+    return ERROR_SUCCESS;
+}
+
+static const struct
+{
+    const WCHAR *object;
+    const WCHAR *counter;
+} default_counters[] =
+{
+    { L"Processor", L"% Processor Time" },
+    { L"Processor Information", L"% Processor Time" },
+    { L"System", L"File Data Operations/sec" },
+};
+
+static PDH_STATUS write_stringW( const WCHAR *text, WCHAR *buffer, DWORD *size )
+{
+    DWORD needed = lstrlenW( text ) + 1;
+
+    if (!buffer || *size < needed)
+    {
+        *size = needed;
+        return PDH_MORE_DATA;
+    }
+    memcpy( buffer, text, needed * sizeof(WCHAR) );
+    *size = needed;
+    return ERROR_SUCCESS;
+}
+
+static PDH_STATUS write_stringA( const WCHAR *text, char *buffer, DWORD *size )
+{
+    DWORD needed = WideCharToMultiByte( CP_ACP, 0, text, -1, NULL, 0, NULL, NULL );
+
+    if (!buffer || *size < needed)
+    {
+        *size = needed;
+        return PDH_MORE_DATA;
+    }
+    WideCharToMultiByte( CP_ACP, 0, text, -1, buffer, *size, NULL, NULL );
+    *size = needed;
+    return ERROR_SUCCESS;
+}
+
+BOOL WINAPI PdhIsRealTimeQuery( PDH_HQUERY handle )
+{
+    struct query *query = handle;
+
+    TRACE( "%p\n", handle );
+
+    return query && query->magic == PDH_MAGIC_QUERY;
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectW( LPCWSTR source, LPCWSTR machine, LPWSTR object, LPDWORD size )
+{
+    TRACE( "%s %s %p %p\n", debugstr_w(source), debugstr_w(machine), object, size );
+
+    if (!size) return PDH_INVALID_ARGUMENT;
+    return write_stringW( L"Processor", object, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectA( LPCSTR source, LPCSTR machine, LPSTR object, LPDWORD size )
+{
+    TRACE( "%s %s %p %p\n", debugstr_a(source), debugstr_a(machine), object, size );
+
+    if (!size) return PDH_INVALID_ARGUMENT;
+    return write_stringA( L"Processor", object, size );
+}
+
+static const WCHAR *find_default_counter( const WCHAR *object )
+{
+    DWORD i;
+
+    for (i = 0; i < ARRAY_SIZE(default_counters); i++)
+    {
+        if (!wcsicmp( default_counters[i].object, object )) return default_counters[i].counter;
+    }
+    return NULL;
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterW( LPCWSTR source, LPCWSTR machine, LPCWSTR object, LPWSTR counter,
+                                             LPDWORD size )
+{
+    const WCHAR *name;
+
+    TRACE( "%s %s %s %p %p\n", debugstr_w(source), debugstr_w(machine), debugstr_w(object), counter, size );
+
+    if (!object || !size) return PDH_INVALID_ARGUMENT;
+    if (!(name = find_default_counter( object ))) return PDH_CSTATUS_NO_OBJECT;
+    return write_stringW( name, counter, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterA( LPCSTR source, LPCSTR machine, LPCSTR object, LPSTR counter,
+                                             LPDWORD size )
+{
+    const WCHAR *name;
+    WCHAR *objectW;
+
+    TRACE( "%s %s %s %p %p\n", debugstr_a(source), debugstr_a(machine), debugstr_a(object), counter, size );
+
+    if (!object || !size) return PDH_INVALID_ARGUMENT;
+    if (!(objectW = pdh_strdup_aw( object ))) return PDH_MEMORY_ALLOCATION_FAILURE;
+    name = find_default_counter( objectW );
+    free( objectW );
+    if (!name) return PDH_CSTATUS_NO_OBJECT;
+    return write_stringA( name, counter, size );
+}
+
+PDH_STATUS WINAPI PdhTranslate009CounterW( LPWSTR path, LPWSTR translated, LPDWORD size )
+{
+    struct parsed_counter_path parsed, source;
+    BOOL object_found = FALSE;
+    PDH_STATUS ret;
+    DWORD i;
+
+    TRACE( "%s %p %p\n", debugstr_w(path), translated, size );
+
+    if (!path || !*path || !size) return PDH_INVALID_ARGUMENT;
+    if ((ret = parse_counter_path( path, &parsed ))) return ret;
+    if (parsed.machine != parsed.local && !is_local_machine( parsed.machine + 2, parsed.machine_len - 2 ))
+        return PDH_CSTATUS_NO_MACHINE;
+    for (i = 0; i < ARRAY_SIZE(counter_sources); i++)
+    {
+        if (parse_counter_path( counter_sources[i].path, &source )) continue;
+        if (source.object_len != parsed.object_len ||
+            wcsnicmp( source.object, parsed.object, parsed.object_len )) continue;
+        object_found = TRUE;
+        if (source.counter_len == parsed.counter_len &&
+            !wcsnicmp( source.counter, parsed.counter, parsed.counter_len ))
+            return write_stringW( path, translated, size );
+    }
+    return object_found ? PDH_CSTATUS_NO_COUNTER : PDH_CSTATUS_NO_OBJECT;
+}
+
+static BOOL wildcard_match( const WCHAR *pattern, SIZE_T pattern_len, const WCHAR *text )
+{
+    if (!pattern_len) return !*text;
+    if (*pattern == '*')
+    {
+        do
+        {
+            if (wildcard_match( pattern + 1, pattern_len - 1, text )) return TRUE;
+        } while (*text++);
+        return FALSE;
+    }
+    if (!*text) return FALSE;
+    if (*pattern != '?' && towupper( *pattern ) != towupper( *text )) return FALSE;
+    return wildcard_match( pattern + 1, pattern_len - 1, text + 1 );
+}
+
+static BOOL append_expanded( WCHAR **list, SIZE_T *used, SIZE_T *allocated, const struct parsed_counter_path *parsed,
+                             const WCHAR *instance, SIZE_T instance_len, const WCHAR *counter, SIZE_T counter_len )
+{
+    SIZE_T needed = parsed->machine_len + 1 + parsed->object_len + (instance ? instance_len + 2 : 0) + 1 +
+                    counter_len + 1;
+    WCHAR *grown, *next;
+
+    if (*used + needed + 1 > *allocated)
+    {
+        SIZE_T size = max( *allocated * 2, *used + needed + 64 );
+
+        if (!(grown = realloc( *list, size * sizeof(WCHAR) ))) return FALSE;
+        *list = grown;
+        *allocated = size;
+    }
+    next = *list + *used;
+    memcpy( next, parsed->machine, parsed->machine_len * sizeof(WCHAR) );
+    next += parsed->machine_len;
+    *next++ = '\\';
+    memcpy( next, parsed->object, parsed->object_len * sizeof(WCHAR) );
+    next += parsed->object_len;
+    if (instance)
+    {
+        *next++ = '(';
+        memcpy( next, instance, instance_len * sizeof(WCHAR) );
+        next += instance_len;
+        *next++ = ')';
+    }
+    *next++ = '\\';
+    memcpy( next, counter, counter_len * sizeof(WCHAR) );
+    next += counter_len;
+    *next++ = 0;
+    *used = next - *list;
+    return TRUE;
+}
+
+static BOOL has_wildcard( const WCHAR *text, SIZE_T len )
+{
+    SIZE_T i;
+
+    for (i = 0; i < len; i++)
+    {
+        if (text[i] == '*' || text[i] == '?') return TRUE;
+    }
+    return FALSE;
+}
+
+static PDH_STATUS expand_wildcard_path( const WCHAR *source, const WCHAR *path, DWORD flags, WCHAR **result,
+                                        SIZE_T *result_len )
+{
+    struct parsed_counter_path parsed;
+    WCHAR object[MAX_PATH], *counters = NULL, *instances = NULL, *list = NULL;
+    const WCHAR *counter, *instance;
+    DWORD counters_len = 0, instances_len = 0;
+    SIZE_T used = 0, allocated = 0, instance_len;
+    BOOL counter_found = FALSE, expand_instances, expand_counters;
+    PDH_STATUS ret;
+
+    *result = NULL;
+    *result_len = 0;
+    if (!path) return PDH_INVALID_ARGUMENT;
+    if (source && *source)
+    {
+        if (GetFileAttributesW( source ) == INVALID_FILE_ATTRIBUTES) return PDH_FILE_NOT_FOUND;
+        FIXME( "log files are not supported: %s\n", debugstr_w(source) );
+        return PDH_NOT_IMPLEMENTED;
+    }
+    if ((ret = parse_counter_path( path, &parsed ))) return ret;
+    if (parsed.machine != parsed.local && !is_local_machine( parsed.machine + 2, parsed.machine_len - 2 ))
+        return PDH_CSTATUS_NO_OBJECT;
+    if (parsed.object_len >= ARRAY_SIZE(object)) return PDH_CSTATUS_NO_OBJECT;
+    memcpy( object, parsed.object, parsed.object_len * sizeof(WCHAR) );
+    object[parsed.object_len] = 0;
+    ret = PdhEnumObjectItemsW( NULL, NULL, object, NULL, &counters_len, NULL, &instances_len, PERF_DETAIL_WIZARD, 0 );
+    if (ret != PDH_MORE_DATA && ret != ERROR_SUCCESS) return PDH_CSTATUS_NO_OBJECT;
+    if (!(counters = calloc( max( counters_len, 2 ), sizeof(WCHAR) )) ||
+        !(instances = calloc( max( instances_len, 2 ), sizeof(WCHAR) )))
+    {
+        ret = PDH_MEMORY_ALLOCATION_FAILURE;
+        goto done;
+    }
+    if ((counters_len || instances_len) &&
+        (ret = PdhEnumObjectItemsW( NULL, NULL, object, counters, &counters_len, instances, &instances_len,
+                                    PERF_DETAIL_WIZARD, 0 ))) goto done;
+    if (parsed.instance && !*instances)
+    {
+        ret = PDH_INVALID_PATH;
+        goto done;
+    }
+    expand_counters = !(flags & PDH_NOEXPANDCOUNTERS);
+    expand_instances = parsed.instance && !(flags & PDH_NOEXPANDINSTANCES) &&
+                       has_wildcard( parsed.instance, parsed.instance_len );
+    if (expand_counters)
+    {
+        for (counter = counters; *counter && !counter_found; counter += lstrlenW( counter ) + 1)
+            counter_found = wildcard_match( parsed.counter, parsed.counter_len, counter );
+        if (!counter_found)
+        {
+            ret = PDH_CSTATUS_NO_COUNTER;
+            goto done;
+        }
+    }
+    for (instance = instances; ; )
+    {
+        const WCHAR *name = parsed.instance;
+
+        instance_len = parsed.instance_len;
+        if (expand_instances)
+        {
+            if (!*instance) break;
+            name = instance;
+            instance += lstrlenW( instance ) + 1;
+            if (!wildcard_match( parsed.instance, parsed.instance_len, name )) continue;
+            instance_len = lstrlenW( name );
+        }
+        if (!expand_counters)
+        {
+            if (!append_expanded( &list, &used, &allocated, &parsed, name, instance_len, parsed.counter,
+                                  parsed.counter_len )) goto nomem;
+        }
+        else
+        {
+            for (counter = counters; *counter; counter += lstrlenW( counter ) + 1)
+            {
+                if (!wildcard_match( parsed.counter, parsed.counter_len, counter )) continue;
+                if (!append_expanded( &list, &used, &allocated, &parsed, name, instance_len, counter,
+                                      lstrlenW( counter ) )) goto nomem;
+            }
+        }
+        if (!expand_instances) break;
+    }
+    if (used)
+    {
+        if (used + 1 > allocated)
+        {
+            WCHAR *grown = realloc( list, (used + 1) * sizeof(WCHAR) );
+
+            if (!grown) goto nomem;
+            list = grown;
+        }
+        list[used++] = 0;
+    }
+    *result = list;
+    *result_len = used;
+    list = NULL;
+    ret = ERROR_SUCCESS;
+    goto done;
+nomem:
+    ret = PDH_MEMORY_ALLOCATION_FAILURE;
+done:
+    free( list );
+    free( counters );
+    free( instances );
+    return ret;
+}
+
+PDH_STATUS WINAPI PdhExpandWildCardPathW( LPCWSTR source, LPCWSTR path, LPWSTR list, LPDWORD size, DWORD flags )
+{
+    WCHAR *expanded;
+    SIZE_T length;
+    PDH_STATUS ret;
+
+    TRACE( "%s %s %p %p %#lx\n", debugstr_w(source), debugstr_w(path), list, size, flags );
+
+    if (!size || (!list && *size)) return PDH_INVALID_ARGUMENT;
+    if ((ret = expand_wildcard_path( source, path, flags, &expanded, &length ))) return ret;
+    if (!length)
+    {
+        if (list) list[0] = 0;
+        *size = 0;
+        return ERROR_SUCCESS;
+    }
+    if (!list || *size < length)
+        ret = PDH_MORE_DATA;
+    else
+        memcpy( list, expanded, length * sizeof(WCHAR) );
+    *size = length;
+    free( expanded );
+    return ret;
+}
+
+PDH_STATUS WINAPI PdhExpandWildCardPathA( LPCSTR source, LPCSTR path, LPSTR list, LPDWORD size, DWORD flags )
+{
+    WCHAR *sourceW = NULL, *pathW = NULL, *expanded = NULL;
+    SIZE_T length;
+    DWORD needed;
+    PDH_STATUS ret;
+
+    TRACE( "%s %s %p %p %#lx\n", debugstr_a(source), debugstr_a(path), list, size, flags );
+
+    if (!size || !path || (!list && *size)) return PDH_INVALID_ARGUMENT;
+    if ((source && !(sourceW = pdh_strdup_aw( source ))) || !(pathW = pdh_strdup_aw( path )))
+    {
+        ret = PDH_MEMORY_ALLOCATION_FAILURE;
+        goto done;
+    }
+    if ((ret = expand_wildcard_path( sourceW, pathW, flags, &expanded, &length ))) goto done;
+    if (!length)
+    {
+        if (list) list[0] = 0;
+        *size = 0;
+        goto done;
+    }
+    needed = WideCharToMultiByte( CP_ACP, 0, expanded, length, NULL, 0, NULL, NULL );
+    if (!list || *size < needed)
+        ret = PDH_MORE_DATA;
+    else
+        WideCharToMultiByte( CP_ACP, 0, expanded, length, list, needed, NULL, NULL );
+    *size = needed;
+done:
+    free( sourceW );
+    free( pathW );
+    free( expanded );
+    return ret;
+}
+
+PDH_STATUS WINAPI PdhOpenQueryH( PDH_HLOG source, DWORD_PTR userdata, PDH_HQUERY *query )
+{
+    TRACE( "%p %Ix %p\n", source, userdata, query );
+
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_ARGUMENT;
+    return PdhOpenQueryW( NULL, userdata, query );
+}
+
+PDH_STATUS WINAPI PdhCloseLog( PDH_HLOG source, DWORD flags )
+{
+    TRACE( "%p %#lx\n", source, flags );
+
+    return source == H_REALTIME_DATASOURCE ? ERROR_SUCCESS : PDH_INVALID_HANDLE;
+}
+
+PDH_STATUS WINAPI PdhEnumObjectsHW( PDH_HLOG source, LPCWSTR machine, PZZWSTR list, LPDWORD size, DWORD detail,
+                                    BOOL refresh )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumObjectsW( NULL, machine, list, size, detail, refresh );
+}
+
+PDH_STATUS WINAPI PdhEnumObjectsHA( PDH_HLOG source, LPCSTR machine, PZZSTR list, LPDWORD size, DWORD detail,
+                                    BOOL refresh )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumObjectsA( NULL, machine, list, size, detail, refresh );
+}
+
+PDH_STATUS WINAPI PdhEnumObjectItemsHW( PDH_HLOG source, LPCWSTR machine, LPCWSTR object, PZZWSTR counters,
+                                        LPDWORD counters_size, PZZWSTR instances, LPDWORD instances_size,
+                                        DWORD detail, DWORD flags )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumObjectItemsW( NULL, machine, object, counters, counters_size, instances, instances_size, detail,
+                                flags );
+}
+
+PDH_STATUS WINAPI PdhEnumObjectItemsHA( PDH_HLOG source, LPCSTR machine, LPCSTR object, PZZSTR counters,
+                                        LPDWORD counters_size, PZZSTR instances, LPDWORD instances_size,
+                                        DWORD detail, DWORD flags )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumObjectItemsA( NULL, machine, object, counters, counters_size, instances, instances_size, detail,
+                                flags );
+}
+
+PDH_STATUS WINAPI PdhExpandWildCardPathHW( PDH_HLOG source, LPCWSTR path, PZZWSTR list, LPDWORD size, DWORD flags )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhExpandWildCardPathW( NULL, path, list, size, flags );
+}
+
+PDH_STATUS WINAPI PdhExpandWildCardPathHA( PDH_HLOG source, LPCSTR path, PZZSTR list, LPDWORD size, DWORD flags )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhExpandWildCardPathA( NULL, path, list, size, flags );
+}
+
+PDH_STATUS WINAPI PdhEnumMachinesHW( PDH_HLOG source, PZZWSTR list, LPDWORD size )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumMachinesW( NULL, list, size );
+}
+
+PDH_STATUS WINAPI PdhEnumMachinesHA( PDH_HLOG source, PZZSTR list, LPDWORD size )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumMachinesA( NULL, list, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectHW( PDH_HLOG source, LPCWSTR machine, LPWSTR object, LPDWORD size )
+{
+    if (source != H_REALTIME_DATASOURCE && size)
+    {
+        if (object && *size) object[0] = 0;
+        *size = 0;
+        return ERROR_SUCCESS;
+    }
+    return PdhGetDefaultPerfObjectW( NULL, machine, object, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectHA( PDH_HLOG source, LPCSTR machine, LPSTR object, LPDWORD size )
+{
+    if (source != H_REALTIME_DATASOURCE && size)
+    {
+        if (object && *size) object[0] = 0;
+        *size = 0;
+        return ERROR_SUCCESS;
+    }
+    return PdhGetDefaultPerfObjectA( NULL, machine, object, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterHW( PDH_HLOG source, LPCWSTR machine, LPCWSTR object, LPWSTR counter,
+                                              LPDWORD size )
+{
+    return PdhGetDefaultPerfCounterW( NULL, machine, object, counter, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterHA( PDH_HLOG source, LPCSTR machine, LPCSTR object, LPSTR counter,
+                                              LPDWORD size )
+{
+    return PdhGetDefaultPerfCounterA( NULL, machine, object, counter, size );
+}
+#endif
+
 /***********************************************************************
  *              PdhMakeCounterPathW   (PDH.@)
  */
@@ -1662,8 +2705,19 @@ PDH_STATUS WINAPI PdhBindInputDataSourceA(PDH_HLOG *source, const char *filename
  */
 PDH_STATUS WINAPI PdhBindInputDataSourceW(PDH_HLOG *source, const WCHAR *filenamelist)
 {
+#ifdef __REACTOS__
+    TRACE("%p %s\n", source, debugstr_w(filenamelist));
+
+    if (!source) return PDH_INVALID_ARGUMENT;
+    *source = H_REALTIME_DATASOURCE;
+    if (!filenamelist || !*filenamelist) return ERROR_SUCCESS;
+    if (GetFileAttributesW( filenamelist ) == INVALID_FILE_ATTRIBUTES) return PDH_FILE_NOT_FOUND;
+    FIXME("log files are not supported: %s\n", debugstr_w(filenamelist));
+    return PDH_NOT_IMPLEMENTED;
+#else
     FIXME("%p %s: stub\n", source, debugstr_w(filenamelist));
     return PDH_NOT_IMPLEMENTED;
+#endif
 }
 
 /***********************************************************************
@@ -1766,12 +2820,53 @@ PDH_STATUS WINAPI PdhEnumMachinesW(const WCHAR *source, WCHAR *list, DWORD *size
 /***********************************************************************
  *              PdhEnumObjectsA   (PDH.@)
  */
+#ifdef __REACTOS__
+PDH_STATUS WINAPI PdhEnumObjectsW(const WCHAR *source, const WCHAR *machine, WCHAR *list,
+                                  DWORD *size, DWORD detail, BOOL refresh);
+
+PDH_STATUS WINAPI PdhEnumObjectsA(const char *source, const char *machine, char *list,
+                                  DWORD *size, DWORD detail, BOOL refresh)
+{
+    WCHAR *sourceW = NULL, *machineW = NULL, *listW = NULL;
+    DWORD sizeW = 0, needed;
+    PDH_STATUS ret;
+
+    TRACE("%s %s %p %p %lu %d\n", debugstr_a(source), debugstr_a(machine), list, size, detail, refresh);
+
+    if (!size) return PDH_INVALID_ARGUMENT;
+    if ((source && !(sourceW = pdh_strdup_aw( source ))) || (machine && !(machineW = pdh_strdup_aw( machine ))))
+    {
+        ret = PDH_MEMORY_ALLOCATION_FAILURE;
+        goto done;
+    }
+    ret = PdhEnumObjectsW( sourceW, machineW, NULL, &sizeW, detail, refresh );
+    if (ret != PDH_MORE_DATA) goto done;
+    if (!(listW = malloc( sizeW * sizeof(WCHAR) )))
+    {
+        ret = PDH_MEMORY_ALLOCATION_FAILURE;
+        goto done;
+    }
+    if ((ret = PdhEnumObjectsW( sourceW, machineW, listW, &sizeW, detail, FALSE ))) goto done;
+    needed = WideCharToMultiByte( CP_ACP, 0, listW, sizeW, NULL, 0, NULL, NULL );
+    if (!list || *size < needed)
+        ret = PDH_MORE_DATA;
+    else
+        WideCharToMultiByte( CP_ACP, 0, listW, sizeW, list, needed, NULL, NULL );
+    *size = needed;
+done:
+    free( sourceW );
+    free( machineW );
+    free( listW );
+    return ret;
+}
+#else
 PDH_STATUS WINAPI PdhEnumObjectsA(const char *source, const char *machine, char *list,
                                   DWORD *size, DWORD detail, BOOL refresh)
 {
     FIXME("%s %s %p %p %lu %d: stub\n", debugstr_a(source),debugstr_a(machine), list, size, detail, refresh);
     return PDH_NOT_IMPLEMENTED;
 }
+#endif
 
 /***********************************************************************
  *              PdhEnumObjectsW   (PDH.@)

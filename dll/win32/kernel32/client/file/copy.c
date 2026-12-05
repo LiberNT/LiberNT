@@ -34,13 +34,27 @@ CopyLoop (
     NTSTATUS errCode;
     IO_STATUS_BLOCK IoStatusBlock;
     UCHAR *lpBuffer = NULL;
-    SIZE_T RegionSize = 0x40000;
+    SIZE_T RegionSize = 0x100000;
+    FILE_END_OF_FILE_INFORMATION EndOfFile;
     LARGE_INTEGER BytesCopied;
     DWORD CallbackReason;
     DWORD ProgressResult;
+    ULONG BytesToRead;
     BOOL EndOfFileFound;
 
     *KeepDest = FALSE;
+
+    /* The destination takes the source's size before any data, so the writes below never extend it */
+    if (SourceFileSize.QuadPart > 0)
+    {
+        EndOfFile.EndOfFile = SourceFileSize;
+        (VOID)NtSetInformationFile(FileHandleDest,
+                                   &IoStatusBlock,
+                                   &EndOfFile,
+                                   sizeof(EndOfFile),
+                                   FileEndOfFileInformation);
+    }
+
     errCode = NtAllocateVirtualMemory(NtCurrentProcess(),
                                       (PVOID *)&lpBuffer,
                                       0,
@@ -63,7 +77,7 @@ CopyLoop (
                                                       BytesCopied,
                                                       SourceFileSize,
                                                       BytesCopied,
-                                                      0,
+                                                      1,
                                                       CallbackReason,
                                                       FileHandleSource,
                                                       FileHandleDest,
@@ -90,13 +104,22 @@ CopyLoop (
             }
             if (NT_SUCCESS(errCode))
             {
+                if (BytesCopied.QuadPart >= SourceFileSize.QuadPart)
+                {
+                    EndOfFileFound = TRUE;
+                    break;
+                }
+                BytesToRead = (ULONG)RegionSize;
+                if (SourceFileSize.QuadPart - BytesCopied.QuadPart < (LONGLONG)RegionSize)
+                    BytesToRead = (ULONG)(SourceFileSize.QuadPart - BytesCopied.QuadPart);
+
                 errCode = NtReadFile(FileHandleSource,
                                      NULL,
                                      NULL,
                                      NULL,
                                      (PIO_STATUS_BLOCK)&IoStatusBlock,
                                      lpBuffer,
-                                     RegionSize,
+                                     BytesToRead,
                                      NULL,
                                      NULL);
                 /* With sync read, 0 length + status success mean EOF:

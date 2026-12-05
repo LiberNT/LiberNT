@@ -150,8 +150,12 @@ static BOOL g_bPowerIconShown = FALSE;
 
 static BOOL Power_HasBattery(void)
 {
+    SYSTEM_POWER_CAPABILITIES Capabilities;
     SYSTEM_POWER_STATUS PowerStatus;
 
+    /* A machine with battery devices keeps the icon while they hold no battery */
+    if (GetPwrCapabilities(&Capabilities) && Capabilities.SystemBatteriesPresent)
+        return TRUE;
     if (!GetSystemPowerStatus(&PowerStatus))
         return TRUE;
     if (PowerStatus.BatteryFlag == BATTERY_FLAG_UNKNOWN)

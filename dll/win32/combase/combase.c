@@ -1119,6 +1119,8 @@ HRESULT WINAPI CoCreateGuid(GUID *guid)
 #ifdef __REACTOS__
 DWORD com_default_imp_level = RPC_C_IMP_LEVEL_IDENTIFY;
 static LONG com_security_initialized;
+static SOLE_AUTHENTICATION_SERVICE *com_auth_services;
+static DWORD com_auth_service_count;
 
 #endif
 /******************************************************************************
@@ -1267,6 +1269,34 @@ HRESULT WINAPI CoInitializeSecurity(PSECURITY_DESCRIPTOR sd, LONG cAuthSvc,
 
     if (InterlockedCompareExchange(&com_security_initialized, TRUE, FALSE))
         return RPC_E_TOO_LATE;
+
+    if (cAuthSvc > 0 && asAuthSvc)
+    {
+        SOLE_AUTHENTICATION_SERVICE *services;
+        LONG i;
+
+        services = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cAuthSvc * sizeof(*services));
+        if (!services)
+        {
+            com_security_initialized = FALSE;
+            return E_OUTOFMEMORY;
+        }
+        for (i = 0; i < cAuthSvc; i++)
+        {
+            const WCHAR *name = asAuthSvc[i].pPrincipalName ? asAuthSvc[i].pPrincipalName : L"";
+            SIZE_T size = (lstrlenW(name) + 1) * sizeof(WCHAR);
+
+            services[i].dwAuthnSvc = asAuthSvc[i].dwAuthnSvc;
+            services[i].dwAuthzSvc = asAuthSvc[i].dwAuthzSvc == RPC_C_AUTHZ_DEFAULT ? RPC_C_AUTHZ_NONE : asAuthSvc[i].dwAuthzSvc;
+            services[i].pPrincipalName = HeapAlloc(GetProcessHeap(), 0, size);
+            if (services[i].pPrincipalName)
+                memcpy(services[i].pPrincipalName, name, size);
+            asAuthSvc[i].hr = S_OK;
+        }
+        com_auth_services = services;
+        com_auth_service_count = cAuthSvc;
+    }
+    /* TODO: cAuthSvc -1 lets COM pick the services to register, and none is reported */
 
     if (sd || authn_level > RPC_C_AUTHN_LEVEL_NONE || capabilities != EOAC_NONE)
         FIXME("security descriptor %p, authentication level %ld and capabilities %#lx are not enforced\n",
@@ -4067,3 +4097,264 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void **obj)
 
     return CLASS_E_CLASSNOTAVAILABLE;
 }
+
+#ifdef __REACTOS__
+#ifndef COWAIT_DISPATCH_CALLS
+#define COWAIT_DISPATCH_CALLS 0x08
+#endif
+
+/***********************************************************************
+ *           CoWaitForMultipleObjects    (combase.@)
+ */
+HRESULT WINAPI CoWaitForMultipleObjects(DWORD flags, DWORD timeout, ULONG handle_count, const HANDLE *handles,
+        DWORD *index)
+{
+    DWORD cowait = COWAIT_INPUTAVAILABLE;
+
+    TRACE("%#lx, %#lx, %lu, %p, %p\n", flags, timeout, handle_count, handles, index);
+
+    if (index)
+        *index = 0;
+    if (flags & ~(CWMO_DISPATCH_CALLS | CWMO_DISPATCH_WINDOW_MESSAGES))
+        return E_INVALIDARG;
+    if (handle_count > CWMO_MAX_HANDLES)
+        return E_INVALIDARG;
+    if (!handles && handle_count)
+        return E_INVALIDARG;
+    if (!handle_count)
+        return RPC_E_NO_SYNC;
+    if ((flags & CWMO_DISPATCH_WINDOW_MESSAGES) && !(flags & CWMO_DISPATCH_CALLS))
+        return CO_E_NOT_SUPPORTED;
+
+    if (flags & CWMO_DISPATCH_CALLS)
+        cowait |= COWAIT_DISPATCH_CALLS;
+    if (flags & CWMO_DISPATCH_WINDOW_MESSAGES)
+        cowait |= COWAIT_DISPATCH_WINDOW_MESSAGES;
+    SetLastError(ERROR_SUCCESS);
+
+    return CoWaitForMultipleHandles(cowait, timeout, handle_count, (HANDLE *)handles, index);
+}
+
+struct cancel_registration
+{
+    struct list entry;
+    DWORD thread_id;
+    IUnknown *object;
+};
+
+static struct list cancel_registrations = LIST_INIT(cancel_registrations);
+static CRITICAL_SECTION cancel_cs;
+static CRITICAL_SECTION_DEBUG cancel_cs_debug =
+{
+    0, 0, &cancel_cs,
+    { &cancel_cs_debug.ProcessLocksList, &cancel_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": cancel_cs") }
+};
+static CRITICAL_SECTION cancel_cs = { &cancel_cs_debug, -1, 0, 0, 0, 0 };
+
+static IUnknown *get_cancel_object(DWORD thread_id)
+{
+    struct cancel_registration *registration;
+    IUnknown *object = NULL;
+
+    EnterCriticalSection(&cancel_cs);
+    LIST_FOR_EACH_ENTRY_REV(registration, &cancel_registrations, struct cancel_registration, entry)
+    {
+        if (registration->thread_id == thread_id)
+        {
+            object = registration->object;
+            IUnknown_AddRef(object);
+            break;
+        }
+    }
+    LeaveCriticalSection(&cancel_cs);
+    return object;
+}
+
+/***********************************************************************
+ *           CoSetCancelObject    (combase.@)
+ */
+HRESULT WINAPI CoSetCancelObject(IUnknown *object)
+{
+    struct cancel_registration *registration, *found = NULL;
+    DWORD thread_id = GetCurrentThreadId();
+
+    TRACE("%p\n", object);
+
+    if (object)
+    {
+        ICancelMethodCalls *cancel;
+        HRESULT hr = IUnknown_QueryInterface(object, &IID_ICancelMethodCalls, (void **)&cancel);
+
+        if (FAILED(hr))
+            return hr;
+        ICancelMethodCalls_Release(cancel);
+        if (!(registration = malloc(sizeof(*registration))))
+            return E_OUTOFMEMORY;
+        registration->thread_id = thread_id;
+        registration->object = object;
+        IUnknown_AddRef(object);
+        EnterCriticalSection(&cancel_cs);
+        list_add_tail(&cancel_registrations, &registration->entry);
+        LeaveCriticalSection(&cancel_cs);
+        return S_OK;
+    }
+
+    EnterCriticalSection(&cancel_cs);
+    LIST_FOR_EACH_ENTRY_REV(registration, &cancel_registrations, struct cancel_registration, entry)
+    {
+        if (registration->thread_id == thread_id)
+        {
+            list_remove(&registration->entry);
+            found = registration;
+            break;
+        }
+    }
+    LeaveCriticalSection(&cancel_cs);
+
+    if (!found)
+        return S_OK;
+    IUnknown_Release(found->object);
+    free(found);
+    return S_OK;
+}
+
+/***********************************************************************
+ *           CoGetCancelObject    (combase.@)
+ */
+HRESULT WINAPI CoGetCancelObject(DWORD thread_id, REFIID riid, void **object)
+{
+    IUnknown *cancel;
+    HRESULT hr;
+
+    TRACE("%#lx, %s, %p\n", thread_id, debugstr_guid(riid), object);
+
+    if (!object)
+        return E_INVALIDARG;
+
+    if (!(cancel = get_cancel_object(thread_id ? thread_id : GetCurrentThreadId())))
+        return RPC_E_NO_CONTEXT;
+    hr = IUnknown_QueryInterface(cancel, riid, object);
+    IUnknown_Release(cancel);
+    return hr;
+}
+
+/***********************************************************************
+ *           CoCancelCall    (combase.@)
+ */
+HRESULT WINAPI CoCancelCall(DWORD thread_id, ULONG timeout)
+{
+    ICancelMethodCalls *cancel;
+    HRESULT hr;
+
+    TRACE("%#lx, %lu\n", thread_id, timeout);
+
+    hr = CoGetCancelObject(thread_id, &IID_ICancelMethodCalls, (void **)&cancel);
+    if (FAILED(hr))
+        return hr;
+    hr = ICancelMethodCalls_Cancel(cancel, timeout);
+    ICancelMethodCalls_Release(cancel);
+    return hr;
+}
+
+/***********************************************************************
+ *           CoTestCancel    (combase.@)
+ */
+HRESULT WINAPI CoTestCancel(void)
+{
+    TRACE("\n");
+
+    /* FIXME: the cancel state of an incoming call is not tracked; outside a call Windows 11 answers RPC_E_CALL_COMPLETE */
+    return RPC_E_CALL_COMPLETE;
+}
+
+/***********************************************************************
+ *           CoAllowUnmarshalerCLSID    (combase.@)
+ */
+HRESULT WINAPI CoAllowUnmarshalerCLSID(REFCLSID clsid)
+{
+    struct apartment *apt;
+
+    TRACE("%s\n", debugstr_guid(clsid));
+
+    if (!(apt = apartment_get_current_or_mta()))
+        return CO_E_NOTINITIALIZED;
+    apartment_release(apt);
+    /* FIXME: the unmarshaling policy that lets Windows 11 record allowed unmarshalers is not known; it answers E_FAIL without it */
+    return E_FAIL;
+}
+
+/***********************************************************************
+ *           CoDisconnectContext    (combase.@)
+ */
+HRESULT WINAPI CoDisconnectContext(DWORD timeout)
+{
+    struct apartment *apt;
+
+    TRACE("%lu\n", timeout);
+
+    if (!(apt = apartment_get_current_or_mta()))
+        return RPC_E_NO_CONTEXT;
+
+    apartment_release(apt);
+    /* TODO: only the default context exists, and Windows 11 does not disconnect the default context */
+    return CO_E_NOT_SUPPORTED;
+}
+
+/***********************************************************************
+ *           CoQueryAuthenticationServices    (combase.@)
+ */
+HRESULT WINAPI CoQueryAuthenticationServices(DWORD *count, SOLE_AUTHENTICATION_SERVICE **services)
+{
+    TRACE("%p, %p\n", count, services);
+
+    SOLE_AUTHENTICATION_SERVICE *list;
+    SIZE_T size;
+    WCHAR *names;
+    DWORD i;
+
+    if (!count || !services)
+        return E_INVALIDARG;
+
+    *count = com_auth_service_count;
+    if (!com_auth_service_count)
+    {
+        *services = NULL;
+        return S_OK;
+    }
+
+    size = com_auth_service_count * sizeof(*list);
+    for (i = 0; i < com_auth_service_count; i++)
+        size += (lstrlenW(com_auth_services[i].pPrincipalName ? com_auth_services[i].pPrincipalName : L"") + 1) * sizeof(WCHAR);
+    list = CoTaskMemAlloc(size);
+    *services = list;
+    if (!list)
+        return E_OUTOFMEMORY;
+
+    names = (WCHAR *)(list + com_auth_service_count);
+    for (i = 0; i < com_auth_service_count; i++)
+    {
+        const WCHAR *name = com_auth_services[i].pPrincipalName ? com_auth_services[i].pPrincipalName : L"";
+
+        list[i].dwAuthnSvc = com_auth_services[i].dwAuthnSvc;
+        list[i].dwAuthzSvc = com_auth_services[i].dwAuthzSvc;
+        list[i].hr = S_OK;
+        list[i].pPrincipalName = names;
+        lstrcpyW(names, name);
+        names += lstrlenW(name) + 1;
+    }
+    return S_OK;
+}
+
+/***********************************************************************
+ *           CoInvalidateRemoteMachineBindings    (combase.@)
+ */
+HRESULT WINAPI CoInvalidateRemoteMachineBindings(LPOLESTR machine)
+{
+    TRACE("%s\n", debugstr_w(machine));
+
+    if (!machine)
+        return E_INVALIDARG;
+    return CO_S_MACHINENAMENOTFOUND;
+}
+#endif

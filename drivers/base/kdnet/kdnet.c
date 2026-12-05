@@ -15,7 +15,8 @@
 #define KDNET_CLOCK_STEP        50
 
 KDNET_OPTIONS KdNetOptions;
-volatile BOOLEAN KdNetReady;
+volatile LONG KdNetReady;
+BOOLEAN KdNetNative;
 BOOLEAN KdNetBroadcasting;
 
 #if DBG
@@ -144,7 +145,10 @@ KdNetService(VOID)
     KdpUpdateBroadcast(Now);
 #endif
     KdIpTimer(Now);
-    KdSessionTimer(Now);
+    if (KdNetNative)
+        KdNativeTimer(Now);
+    else
+        KdSessionTimer(Now);
     KdpShowHost();
     KdpInService = FALSE;
 }
@@ -236,13 +240,14 @@ KdpParseOptions(
         RtlCopyMemory(KdNetOptions.HostName, KDNET_DEFAULT_HOST, sizeof(KDNET_DEFAULT_HOST));
 #endif
 
+#endif
+
     Text = KdpFindOption(Options, "HOST_IP");
-    if (Text && KdpParseNumbers(Text, '.', Values, 4) &&
+    if ((DBG || KdNetNative) && Text && KdpParseNumbers(Text, '.', Values, 4) &&
         Values[0] < 256 && Values[1] < 256 && Values[2] < 256 && Values[3] < 256)
     {
         KdNetOptions.HostIp = KDNET_IP(Values[0], Values[1], Values[2], Values[3]);
     }
-#endif
 
 #ifdef REMOTE_ASSISTANCE
     Text = KdpFindOption(Options, "HOST_NAME");
@@ -366,9 +371,11 @@ KdpTerminalInitialize(
     }
 #endif
 
-    KdSessionInitialize();
-    KeMemoryBarrier();
-    KdNetReady = TRUE;
+    if (KdNetNative)
+        KdNativeStart();
+    else
+        KdSessionInitialize();
+    WriteRelease(&KdNetReady, TRUE);
     return STATUS_SUCCESS;
 }
 
@@ -547,9 +554,17 @@ NTAPI
 KdDebuggerInitialize0(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
-    UNREFERENCED_PARAMETER(LoaderBlock);
-
-    return STATUS_NOT_SUPPORTED;
+    KdNetNative = TRUE;
+    if (!LoaderBlock || !LoaderBlock->LoadOptions)
+        return STATUS_INVALID_PARAMETER;
+    KdpParseOptions(LoaderBlock->LoadOptions);
+    KdNetOptions.Broadcast = FALSE;
+    KdNetOptions.BroadcastFallback = FALSE;
+    KdNetBroadcasting = FALSE;
+#ifdef REMOTE_ASSISTANCE
+    KdNetOptions.HostName[0] = ANSI_NULL;
+#endif
+    return KdNativeConfigure();
 }
 
 NTSTATUS
@@ -557,9 +572,7 @@ NTAPI
 KdDebuggerInitialize1(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
-    UNREFERENCED_PARAMETER(LoaderBlock);
-
-    return STATUS_NOT_SUPPORTED;
+    return KdpTerminalInitialize(LoaderBlock);
 }
 
 NTSTATUS
@@ -594,36 +607,4 @@ KdRestore(
     UNREFERENCED_PARAMETER(SleepTransition);
 
     return STATUS_SUCCESS;
-}
-
-VOID
-NTAPI
-KdSendPacket(
-    _In_ ULONG PacketType,
-    _In_ PSTRING MessageHeader,
-    _In_opt_ PSTRING MessageData,
-    _Inout_ PKD_CONTEXT Context)
-{
-    UNREFERENCED_PARAMETER(PacketType);
-    UNREFERENCED_PARAMETER(MessageHeader);
-    UNREFERENCED_PARAMETER(MessageData);
-    UNREFERENCED_PARAMETER(Context);
-}
-
-KDSTATUS
-NTAPI
-KdReceivePacket(
-    _In_ ULONG PacketType,
-    _Out_ PSTRING MessageHeader,
-    _Out_ PSTRING MessageData,
-    _Out_ PULONG DataLength,
-    _Inout_ PKD_CONTEXT Context)
-{
-    UNREFERENCED_PARAMETER(PacketType);
-    UNREFERENCED_PARAMETER(MessageHeader);
-    UNREFERENCED_PARAMETER(MessageData);
-    UNREFERENCED_PARAMETER(DataLength);
-    UNREFERENCED_PARAMETER(Context);
-
-    return KdPacketTimedOut;
 }

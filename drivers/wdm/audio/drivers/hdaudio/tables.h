@@ -293,6 +293,20 @@ static PCPIN_DESCRIPTOR TopoOutPins[] =
     }
 };
 
+static const GUID WaveInCategories[] =
+{
+    { STATIC_KSCATEGORY_AUDIO },
+    { STATIC_KSCATEGORY_CAPTURE },
+    { 0xEB115FFC, 0x10C8, 0x4964, { 0x83, 0x1D, 0x6D, 0xCB, 0x02, 0xE6, 0xF2, 0x3F } }
+};
+
+static const GUID WaveOutCategories[] =
+{
+    { STATIC_KSCATEGORY_AUDIO },
+    { STATIC_KSCATEGORY_RENDER },
+    { 0xEB115FFC, 0x10C8, 0x4964, { 0x83, 0x1D, 0x6D, 0xCB, 0x02, 0xE6, 0xF2, 0x3F } }
+};
+
 static PCFILTER_DESCRIPTOR WaveInFilterDescription[] =
 {
     {
@@ -306,8 +320,8 @@ static PCFILTER_DESCRIPTOR WaveInFilterDescription[] =
         AdcNode,                            // Nodes
         2,                                  // ConnectionCount
         AdcConnections,                     // Connections
-        0,                                  // CategoryCount
-        NULL                                // Categories: NULL->use defaults (audio, render, capture)
+        ARRAYSIZE(WaveInCategories),         // CategoryCount
+        WaveInCategories                     // Categories
     }
 };
 
@@ -324,8 +338,8 @@ static PCFILTER_DESCRIPTOR WaveOutFilterDescription[] =
         DacNode,                            // Nodes
         2,                                  // ConnectionCount
         DacConnections,                     // Connections
-        0,                                  // CategoryCount
-        NULL                                // Categories: NULL->use defaults (audio, render, capture)
+        ARRAYSIZE(WaveOutCategories),         // CategoryCount
+        WaveOutCategories                     // Categories
     }
 };
 

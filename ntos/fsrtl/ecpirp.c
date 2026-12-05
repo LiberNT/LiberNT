@@ -10,27 +10,6 @@
 #define NDEBUG
 #include <debug.h>
 
-/* PRIVATE FUNCTIONS **********************************************************/
-
-/*
- * The I/O manager points the create request's user buffer at the create
- * context's parameter list, so that slot is where the list lives for as long
- * as the create runs.
- */
-static
-PECP_LIST *
-FsRtlpEcpSlotOfIrp(
-    _In_ PIRP Irp)
-{
-    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
-
-    if (Stack->MajorFunction != IRP_MJ_CREATE) return NULL;
-
-    if (Irp->UserBuffer == NULL) return NULL;
-
-    return (PECP_LIST *)Irp->UserBuffer;
-}
-
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 NTSTATUS
@@ -39,18 +18,13 @@ FsRtlGetEcpListFromIrp(
     _In_ PIRP Irp,
     _Outptr_result_maybenull_ PECP_LIST *EcpList)
 {
-    PECP_LIST *Slot;
-
     PAGED_CODE();
 
     if ((Irp == NULL) || (EcpList == NULL)) return STATUS_INVALID_PARAMETER;
 
-    *EcpList = NULL;
+    if (!(Irp->Flags & IRP_CREATE_OPERATION)) return STATUS_INVALID_PARAMETER;
 
-    Slot = FsRtlpEcpSlotOfIrp(Irp);
-    if (Slot == NULL) return STATUS_INVALID_PARAMETER;
-
-    *EcpList = *Slot;
+    *EcpList = Irp->UserBuffer;
 
     return STATUS_SUCCESS;
 }
@@ -61,16 +35,12 @@ FsRtlSetEcpListIntoIrp(
     _Inout_ PIRP Irp,
     _In_ PECP_LIST EcpList)
 {
-    PECP_LIST *Slot;
-
     PAGED_CODE();
 
-    if (Irp == NULL) return STATUS_INVALID_PARAMETER;
+    if (Irp == NULL || !(Irp->Flags & IRP_CREATE_OPERATION)) return STATUS_INVALID_PARAMETER_1;
+    if (Irp->UserBuffer != NULL) return STATUS_INVALID_PARAMETER_2;
 
-    Slot = FsRtlpEcpSlotOfIrp(Irp);
-    if (Slot == NULL) return STATUS_INVALID_PARAMETER;
-
-    *Slot = EcpList;
+    Irp->UserBuffer = EcpList;
 
     return STATUS_SUCCESS;
 }

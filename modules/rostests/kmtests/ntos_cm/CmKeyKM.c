@@ -56,7 +56,7 @@ BuildUniqueDescriptor(
     _Out_writes_bytes_(RtlLengthRequiredSid(4)) PSID Sid,
     _In_ ULONG Which)
 {
-    static SID_IDENTIFIER_AUTHORITY NtAuthority = SECURITY_NT_AUTHORITY;
+    static SID_IDENTIFIER_AUTHORITY NtAuthority = { SECURITY_NT_AUTHORITY };
     NTSTATUS Status;
 
     RtlInitializeSid(Sid, &NtAuthority, 4);

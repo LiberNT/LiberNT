@@ -1379,7 +1379,20 @@ static LRESULT RichEditWndProc_common( HWND hwnd, UINT msg, WPARAM wparam,
     {
         int len;
         LONG codepage = unicode ? CP_UNICODE : CP_ACP;
+#ifdef __REACTOS__
+        WCHAR *text;
+
+        if (!unicode && lparam && (!strncmp( (char *)lparam, "{\\rtf", 5 ) || !strncmp( (char *)lparam, "{\\urtf", 6 )))
+        {
+            SETTEXTEX settext = { ST_SELECTION | (wparam ? ST_KEEPUNDO : 0), CP_ACP };
+
+            hr = ITextServices_TxSendMessage( host->text_srv, EM_SETTEXTEX, (WPARAM)&settext, lparam, &res );
+            break;
+        }
+        text = ME_ToUnicode( codepage, (void *)lparam, &len );
+#else
         WCHAR *text = ME_ToUnicode( codepage, (void *)lparam, &len );
+#endif
 
         hr = ITextServices_TxSendMessage( host->text_srv, msg, wparam, (LPARAM)text, &res );
         ME_EndToUnicode( codepage, text );

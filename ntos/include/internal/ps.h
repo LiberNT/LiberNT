@@ -170,6 +170,10 @@ extern PKWIN32_JOB_CALLOUT PspW32JobCallout;
 
 #define CT_DISABLE_DYNAMIC_CODE_OPT_OUT_BIT 0x40000
 
+#define CT_THREAD_IO_PRIORITY_SHIFT 10
+
+#define CT_THREAD_PAGE_PRIORITY_SHIFT 13
+
 #define PSP_DEP_POLICY 0
 
 #define PSP_ASLR_POLICY 1
@@ -265,6 +269,11 @@ PsArchInitializeUserThreadContext(
     _In_opt_ PVOID Argument,
     _In_ PVOID StackBase);
 
+PVOID
+NTAPI
+PsArchGetUserThreadStartRoutine(
+    _In_ PCONTEXT Context);
+
 #ifndef PspArchCaptureXStateContext
 #define PspArchCaptureXStateContext PspCaptureNoXStateContext
 #define PspArchCompleteXStateContext PspCompleteNoXStateContext
@@ -345,6 +354,26 @@ PspStartUserThreadAtSystemDll(
 BOOLEAN
 NTAPI
 PspArchManagesExecutableWrites(VOID);
+
+#ifndef PspArchQueryDescriptorThread
+#define PspArchQueryDescriptorThread PspQueryNoDescriptorThread
+#define PSP_ARCH_DESCRIPTOR_TABLE_ENTRY_CLASS PSP_INFO_NOT_IMPLEMENTED
+
+FORCEINLINE
+NTSTATUS
+PspQueryNoDescriptorThread(
+    _In_ PETHREAD Thread,
+    _Inout_updates_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG ReturnLength)
+{
+    UNREFERENCED_PARAMETER(Thread);
+    UNREFERENCED_PARAMETER(Buffer);
+    UNREFERENCED_PARAMETER(Length);
+    UNREFERENCED_PARAMETER(ReturnLength);
+    return STATUS_NOT_IMPLEMENTED;
+}
+#endif
 
 VOID
 NTAPI

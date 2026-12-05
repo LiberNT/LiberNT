@@ -15893,7 +15893,15 @@ enum file_type __cdecl _Lstat(WCHAR const* path, int* permissions)
 
 WCHAR * __cdecl _Temp_get(WCHAR *dst)
 {
+#ifdef __REACTOS__
+    WCHAR path[MAX_PATH];
+
+    path[0] = 0;
+    GetTempPathW(MAX_PATH, path);
+    wcscpy(dst, path);
+#else
     GetTempPathW(MAX_PATH, dst);
+#endif
     return dst;
 }
 

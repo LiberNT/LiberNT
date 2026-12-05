@@ -221,9 +221,11 @@ WRITE_REGISTER_USHORT(
 #if defined(_MSC_VER) && !defined(__clang__)
 #define _ARM64_REGISTER_LOAD_BARRIER() __dsb(_ARM64_BARRIER_LD)
 #define _ARM64_REGISTER_STORE_BARRIER() __dsb(_ARM64_BARRIER_ST)
+#define _ARM64_REGISTER_ACCESS_BARRIER() __dsb(_ARM64_BARRIER_SY)
 #else
 #define _ARM64_REGISTER_LOAD_BARRIER() __asm__ __volatile__("dsb ld" ::: "memory")
 #define _ARM64_REGISTER_STORE_BARRIER() __asm__ __volatile__("dsb st" ::: "memory")
+#define _ARM64_REGISTER_ACCESS_BARRIER() __asm__ __volatile__("dsb sy" ::: "memory")
 #endif
 
 FORCEINLINE
@@ -419,7 +421,9 @@ UCHAR
 READ_REGISTER_UCHAR(
   IN volatile UCHAR *Register)
 {
-  UCHAR Value = *(volatile UCHAR * const)Register;
+  UCHAR Value;
+  _ARM64_REGISTER_ACCESS_BARRIER();
+  Value = *(volatile UCHAR * const)Register;
   _ARM64_REGISTER_LOAD_BARRIER();
   return Value;
 }
@@ -429,7 +433,9 @@ USHORT
 READ_REGISTER_USHORT(
   IN volatile USHORT *Register)
 {
-  USHORT Value = *(volatile USHORT * const)Register;
+  USHORT Value;
+  _ARM64_REGISTER_ACCESS_BARRIER();
+  Value = *(volatile USHORT * const)Register;
   _ARM64_REGISTER_LOAD_BARRIER();
   return Value;
 }
@@ -439,7 +445,9 @@ ULONG
 READ_REGISTER_ULONG(
   IN volatile ULONG *Register)
 {
-  ULONG Value = *(volatile ULONG * const)Register;
+  ULONG Value;
+  _ARM64_REGISTER_ACCESS_BARRIER();
+  Value = *(volatile ULONG * const)Register;
   _ARM64_REGISTER_LOAD_BARRIER();
   return Value;
 }
@@ -452,6 +460,7 @@ READ_REGISTER_BUFFER_UCHAR(
   IN ULONG Count)
 {
   volatile const UCHAR *Src = (volatile const UCHAR *)Register;
+  _ARM64_REGISTER_ACCESS_BARRIER();
   while (Count--)
     *Buffer++ = *Src;
   _ARM64_REGISTER_LOAD_BARRIER();
@@ -465,6 +474,7 @@ READ_REGISTER_BUFFER_USHORT(
   IN ULONG Count)
 {
   volatile const USHORT *Src = (volatile const USHORT *)Register;
+  _ARM64_REGISTER_ACCESS_BARRIER();
   while (Count--)
     *Buffer++ = *Src;
   _ARM64_REGISTER_LOAD_BARRIER();
@@ -478,6 +488,7 @@ READ_REGISTER_BUFFER_ULONG(
   IN ULONG Count)
 {
   volatile const ULONG *Src = (volatile const ULONG *)Register;
+  _ARM64_REGISTER_ACCESS_BARRIER();
   while (Count--)
     *Buffer++ = *Src;
   _ARM64_REGISTER_LOAD_BARRIER();
@@ -489,6 +500,7 @@ WRITE_REGISTER_UCHAR(
   IN volatile UCHAR *Register,
   IN UCHAR Value)
 {
+  _ARM64_REGISTER_ACCESS_BARRIER();
   *(volatile UCHAR *)Register = Value;
   _ARM64_REGISTER_STORE_BARRIER();
 }
@@ -499,6 +511,7 @@ WRITE_REGISTER_USHORT(
   IN volatile USHORT *Register,
   IN USHORT Value)
 {
+  _ARM64_REGISTER_ACCESS_BARRIER();
   *(volatile USHORT *)Register = Value;
   _ARM64_REGISTER_STORE_BARRIER();
 }
@@ -509,6 +522,7 @@ WRITE_REGISTER_ULONG(
   IN volatile ULONG *Register,
   IN ULONG Value)
 {
+  _ARM64_REGISTER_ACCESS_BARRIER();
   *(volatile ULONG *)Register = Value;
   _ARM64_REGISTER_STORE_BARRIER();
 }
@@ -521,6 +535,7 @@ WRITE_REGISTER_BUFFER_UCHAR(
   IN ULONG Count)
 {
   volatile UCHAR *Dst = (volatile UCHAR *)Register;
+  _ARM64_REGISTER_ACCESS_BARRIER();
   while (Count--)
     *Dst = *Buffer++;
   _ARM64_REGISTER_STORE_BARRIER();
@@ -534,6 +549,7 @@ WRITE_REGISTER_BUFFER_USHORT(
   IN ULONG Count)
 {
   volatile USHORT *Dst = (volatile USHORT *)Register;
+  _ARM64_REGISTER_ACCESS_BARRIER();
   while (Count--)
     *Dst = *Buffer++;
   _ARM64_REGISTER_STORE_BARRIER();
@@ -547,6 +563,7 @@ WRITE_REGISTER_BUFFER_ULONG(
   IN ULONG Count)
 {
   volatile ULONG *Dst = (volatile ULONG *)Register;
+  _ARM64_REGISTER_ACCESS_BARRIER();
   while (Count--)
     *Dst = *Buffer++;
   _ARM64_REGISTER_STORE_BARRIER();
@@ -557,7 +574,9 @@ ULONG64
 READ_REGISTER_ULONG64(
   IN volatile ULONG64 *Register)
 {
-  ULONG64 Value = *(volatile ULONG64 * const)Register;
+  ULONG64 Value;
+  _ARM64_REGISTER_ACCESS_BARRIER();
+  Value = *(volatile ULONG64 * const)Register;
   _ARM64_REGISTER_LOAD_BARRIER();
   return Value;
 }
@@ -570,6 +589,7 @@ READ_REGISTER_BUFFER_ULONG64(
   IN ULONG Count)
 {
   volatile const ULONG64 *Src = (volatile const ULONG64 *)Register;
+  _ARM64_REGISTER_ACCESS_BARRIER();
   while (Count--)
     *Buffer++ = *Src;
   _ARM64_REGISTER_LOAD_BARRIER();
@@ -581,6 +601,7 @@ WRITE_REGISTER_ULONG64(
   IN volatile ULONG64 *Register,
   IN ULONG64 Value)
 {
+  _ARM64_REGISTER_ACCESS_BARRIER();
   *(volatile ULONG64 *)Register = Value;
   _ARM64_REGISTER_STORE_BARRIER();
 }
@@ -593,11 +614,133 @@ WRITE_REGISTER_BUFFER_ULONG64(
   IN ULONG Count)
 {
   volatile ULONG64 *Dst = (volatile ULONG64 *)Register;
+  _ARM64_REGISTER_ACCESS_BARRIER();
   while (Count--)
     *Dst = *Buffer++;
   _ARM64_REGISTER_STORE_BARRIER();
 }
 #endif
+
+#if defined(_M_ARM) && !defined(NO_PORT_MACROS)
+
+FORCEINLINE
+UCHAR
+READ_REGISTER_NOFENCE_UCHAR(
+  IN volatile UCHAR *Register)
+{
+  return ReadUCharNoFence(Register);
+}
+
+FORCEINLINE
+USHORT
+READ_REGISTER_NOFENCE_USHORT(
+  IN volatile USHORT *Register)
+{
+  return ReadUShortNoFence(Register);
+}
+
+FORCEINLINE
+ULONG
+READ_REGISTER_NOFENCE_ULONG(
+  IN volatile ULONG *Register)
+{
+  return ReadULongNoFence(Register);
+}
+
+FORCEINLINE
+VOID
+READ_REGISTER_NOFENCE_BUFFER_UCHAR(
+  IN volatile UCHAR *Register,
+  OUT PUCHAR Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    *Buffer++ = ReadUCharNoFence(Register++);
+}
+
+FORCEINLINE
+VOID
+READ_REGISTER_NOFENCE_BUFFER_USHORT(
+  IN volatile USHORT *Register,
+  OUT PUSHORT Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    *Buffer++ = ReadUShortNoFence(Register++);
+}
+
+FORCEINLINE
+VOID
+READ_REGISTER_NOFENCE_BUFFER_ULONG(
+  IN volatile ULONG *Register,
+  OUT PULONG Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    *Buffer++ = ReadULongNoFence(Register++);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_UCHAR(
+  IN volatile UCHAR *Register,
+  IN UCHAR Value)
+{
+  WriteUCharNoFence(Register, Value);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_USHORT(
+  IN volatile USHORT *Register,
+  IN USHORT Value)
+{
+  WriteUShortNoFence(Register, Value);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_ULONG(
+  IN volatile ULONG *Register,
+  IN ULONG Value)
+{
+  WriteULongNoFence(Register, Value);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_BUFFER_UCHAR(
+  IN volatile UCHAR *Register,
+  IN PUCHAR Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    WriteUCharNoFence(Register++, *Buffer++);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_BUFFER_USHORT(
+  IN volatile USHORT *Register,
+  IN PUSHORT Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    WriteUShortNoFence(Register++, *Buffer++);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_BUFFER_ULONG(
+  IN volatile ULONG *Register,
+  IN PULONG Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    WriteULongNoFence(Register++, *Buffer++);
+}
+
+#endif /* _M_ARM */
 
 #if defined(_M_RISCV64) && !defined(NO_PORT_MACROS)
 /* Order each register access against all memory and I/O accesses around it. */
@@ -3668,13 +3811,12 @@ IoRequestDpc(
                                    _Tag) \
   IoReleaseRemoveLockAndWaitEx(_RemoveLock, _Tag, sizeof(IO_REMOVE_LOCK))
 
-#if defined(_WIN64)
 _IRQL_requires_max_(DISPATCH_LEVEL)
 NTKERNELAPI
 BOOLEAN
+NTAPI
 IoIs32bitProcess(
   _In_opt_ PIRP Irp);
-#endif
 
 #define PLUGPLAY_REGKEY_DEVICE                            1
 #define PLUGPLAY_REGKEY_DRIVER                            2

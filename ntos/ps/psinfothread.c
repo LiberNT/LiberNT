@@ -22,8 +22,7 @@ static const PSP_INFORMATION_CLASS PspQueryThreadClasses[MaxThreadInfoClass] =
     [ThreadBasePriority] = PSP_INFO_WRONG_DIRECTION,
     [ThreadAffinityMask] = PSP_INFO_WRONG_DIRECTION,
     [ThreadImpersonationToken] = PSP_INFO_WRONG_DIRECTION,
-    /* TODO: x86 keeps a descriptor table that this class reads an entry of */
-    [ThreadDescriptorTableEntry] = PSP_INFO_NOT_IMPLEMENTED,
+    [ThreadDescriptorTableEntry] = PSP_ARCH_DESCRIPTOR_TABLE_ENTRY_CLASS,
     [ThreadEnableAlignmentFaultFixup] = PSP_INFO_WRONG_DIRECTION,
     [ThreadEventPair_Reusable] = PSP_INFO_WRONG_DIRECTION,
     [ThreadQuerySetWin32StartAddress] = PSP_INFO_EXACT(sizeof(PVOID)),
@@ -38,6 +37,8 @@ static const PSP_INFORMATION_CLASS PspQueryThreadClasses[MaxThreadInfoClass] =
     [ThreadBreakOnTermination] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ThreadSwitchLegacyState] = PSP_INFO_WRONG_DIRECTION,
     [ThreadIsTerminated] = PSP_INFO_EXACT(sizeof(ULONG)),
+    [ThreadLastSystemCall] = PSP_INFO_GUARDED(PspInformationAnyLength, 0),
+    [ThreadTebInformation] = { PspInformationExactLength, sizeof(ULONG), PSP_INFORMATION_GUARDED_WRITE, sizeof(THREAD_TEB_INFORMATION), 0 },
     [ThreadIoPriority] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ThreadCycleTime] = PSP_INFO_EXACT(sizeof(THREAD_CYCLE_TIME_INFORMATION)),
     [ThreadPagePriority] = PSP_INFO_EXACT(sizeof(PAGE_PRIORITY_INFORMATION)),
@@ -64,7 +65,7 @@ static const PSP_INFORMATION_CLASS PspQueryThreadClasses[MaxThreadInfoClass] =
     [ThreadDbgkWerReportActive] = PSP_INFO_WRONG_DIRECTION,
     [ThreadAttachContainer] = PSP_INFO_WRONG_DIRECTION,
     [ThreadManageWritesToExecutableMemory] = PSP_INFO_WRONG_DIRECTION,
-    [ThreadPowerThrottlingState] = PSP_INFO_EXACT(sizeof(THREAD_POWER_THROTTLING_STATE)),
+    [ThreadPowerThrottlingState] = PSP_INFO_GUARDED(PspInformationAnyLength, 0),
     [ThreadWorkloadClass] = PSP_INFO_WRONG_DIRECTION,
     [ThreadCreateStateChange] = PSP_INFO_WRONG_DIRECTION,
     [ThreadApplyStateChange] = PSP_INFO_WRONG_DIRECTION,
@@ -88,7 +89,16 @@ PspReturnThreadInformation(
 
     if (Length < DataLength) return STATUS_INFO_LENGTH_MISMATCH;
 
-    RtlCopyMemory(Buffer, Data, DataLength);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Buffer, Data, DataLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
     return STATUS_SUCCESS;
 }
 
@@ -197,6 +207,43 @@ PspQuerySystemThreadInformation(
                                       ReturnLength);
 }
 
+static
+NTSTATUS
+PspQueryLastSystemCall(
+    _In_ PKTHREAD Thread,
+    _Out_ PTHREAD_LAST_SYSCALL_INFORMATION LastCall)
+{
+    ULONG Attempt;
+
+    RtlZeroMemory(LastCall, sizeof(*LastCall));
+
+    for (Attempt = 0; Attempt < 4; Attempt++)
+    {
+        UCHAR State = ReadUCharAcquire(&Thread->State);
+        ULONG WaitTime = ReadULongAcquire(&Thread->WaitTime);
+        ULONG Switches = ReadULongAcquire(&Thread->ContextSwitches);
+
+        if (State == Terminated)
+            return STATUS_UNSUCCESSFUL;
+        if (State != Waiting)
+            return STATUS_INVALID_PARAMETER;
+
+        LastCall->FirstArgument = ReadPointerNoFence(&Thread->FirstArgument);
+        LastCall->SystemCallNumber = (USHORT)ReadULongNoFence(&Thread->SystemCallNumber);
+        LastCall->WaitTime = (ULONG64)(KeTickCount.LowPart - WaitTime) * KeMaximumIncrement;
+        KeMemoryBarrier();
+
+        if ((ReadUCharAcquire(&Thread->State) == State) &&
+            (ReadULongAcquire(&Thread->WaitTime) == WaitTime) &&
+            (ReadULongAcquire(&Thread->ContextSwitches) == Switches))
+        {
+            return STATUS_SUCCESS;
+        }
+    }
+
+    return STATUS_INVALID_PARAMETER;
+}
+
 /* SYSTEM CALLS ***************************************************************/
 
 NTSTATUS
@@ -212,6 +259,7 @@ NtQueryInformationThread(
     ACCESS_MASK Access = THREAD_QUERY_INFORMATION;
     THREAD_POWER_THROTTLING_STATE Throttling;
     THREAD_CYCLE_TIME_INFORMATION Cycles;
+    THREAD_LAST_SYSCALL_INFORMATION LastCall;
     RTL_WORK_ON_BEHALF_TICKET_EX Ticket;
     THREAD_BASIC_INFORMATION Basic;
     PROCESSOR_NUMBER Processor;
@@ -268,8 +316,11 @@ NtQueryInformationThread(
     }
 
     /* Reading a thread's registers is reading its state, not its identity */
-    if (ThreadInformationClass == ThreadWow64Context)
+    if ((ThreadInformationClass == ThreadWow64Context) ||
+        (ThreadInformationClass == ThreadLastSystemCall))
+    {
         Access = THREAD_GET_CONTEXT;
+    }
 
     Status = ObReferenceObjectByHandle(ThreadHandle,
                                        Access,
@@ -615,15 +666,56 @@ NtQueryInformationThread(
 
         case ThreadPowerThrottlingState:
             RtlZeroMemory(&Throttling, sizeof(Throttling));
-            Throttling.Version = 1;
+            if (ThreadInformationLength < sizeof(Throttling.Version))
+            {
+                Length = sizeof(Throttling);
+                Status = STATUS_INFO_LENGTH_MISMATCH;
+                break;
+            }
+
+            _SEH2_TRY
+            {
+                if (PreviousMode != KernelMode)
+                    ProbeForWrite(ThreadInformation, ThreadInformationLength, sizeof(ULONG));
+                Throttling.Version = ((PTHREAD_POWER_THROTTLING_STATE)ThreadInformation)->Version;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (NT_SUCCESS(Status) && (Throttling.Version != 1))
+                Status = STATUS_INVALID_PARAMETER;
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+
+            if (ThreadInformationLength != sizeof(Throttling))
+            {
+                Length = sizeof(Throttling);
+                Status = STATUS_INFO_LENGTH_MISMATCH;
+                break;
+            }
+
             Throttling.ControlMask = Thread->PowerThrottlingControlMask;
             Throttling.StateMask = Thread->PowerThrottlingStateMask;
-
-            Status = PspReturnThreadInformation(ThreadInformation,
-                                                ThreadInformationLength,
-                                                &Throttling,
-                                                sizeof(Throttling),
-                                                &Length);
+            _SEH2_TRY
+            {
+                RtlCopyMemory(ThreadInformation, &Throttling, sizeof(Throttling));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+            Length = sizeof(Throttling);
             break;
 
         case ThreadWow64Context:
@@ -697,28 +789,98 @@ NtQueryInformationThread(
             break;
 
         case ThreadLastSystemCall:
-            /* An empty buffer cannot hold any answer, whatever its shape */
-            if (ThreadInformationLength == 0)
+            if ((ThreadInformationLength != sizeof(THREAD_LAST_SYSCALL_INFORMATION)) &&
+                (ThreadInformationLength != FIELD_OFFSET(THREAD_LAST_SYSCALL_INFORMATION, WaitTime)))
             {
-                Status = STATUS_INFO_LENGTH_MISMATCH;
-                break;
+                ObDereferenceObject(Thread);
+                return STATUS_INFO_LENGTH_MISMATCH;
             }
 
-            /* TODO: the last call the thread made; the published headers
-             * give no shape for the answer. INFO_NEEDED */
-            Status = STATUS_NOT_SUPPORTED;
+            Status = PspQueryLastSystemCall(&Thread->Tcb, &LastCall);
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+
+            _SEH2_TRY
+            {
+                PTHREAD_LAST_SYSCALL_INFORMATION Out = ThreadInformation;
+
+                if (PreviousMode != KernelMode)
+                    ProbeForWrite(Out, ThreadInformationLength, sizeof(ULONG));
+                Out->FirstArgument = LastCall.FirstArgument;
+                Out->SystemCallNumber = LastCall.SystemCallNumber;
+                if (ThreadInformationLength == sizeof(THREAD_LAST_SYSCALL_INFORMATION))
+                    Out->WaitTime = LastCall.WaitTime;
+                Length = ThreadInformationLength;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
             break;
 
         case ThreadTebInformation:
-            if (ThreadInformationLength == 0)
-            {
-                Status = STATUS_INFO_LENGTH_MISMATCH;
-                break;
-            }
+        {
+            THREAD_TEB_INFORMATION Request;
+            SIZE_T Copied = 0;
 
-            /* TODO: read a span of the thread's own block; the published
-             * headers give no shape for the request. INFO_NEEDED */
-            Status = STATUS_NOT_SUPPORTED;
+            ASSERT(ThreadInformationLength == sizeof(Request));
+            _SEH2_TRY
+            {
+                if (PreviousMode != KernelMode)
+                    ProbeForRead(ThreadInformation, sizeof(Request), sizeof(ULONG));
+                Request = *(PTHREAD_TEB_INFORMATION)ThreadInformation;
+                if (PreviousMode != KernelMode)
+                    ProbeForWrite(Request.TebInformation, Request.BytesToRead, sizeof(UCHAR));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (NT_SUCCESS(Status) &&
+                ((Request.BytesToRead == 0) ||
+                 (Request.TebOffset >= sizeof(TEB)) ||
+                 (Request.BytesToRead > sizeof(TEB) - Request.TebOffset) ||
+                 (Thread->Tcb.Teb == NULL)))
+            {
+                Status = STATUS_INVALID_PARAMETER;
+            }
+            if (NT_SUCCESS(Status))
+            {
+                Status = MmCopyVirtualMemory(PsGetThreadProcess(Thread),
+                                             (PUCHAR)Thread->Tcb.Teb + Request.TebOffset,
+                                             PsGetCurrentProcess(),
+                                             Request.TebInformation,
+                                             Request.BytesToRead,
+                                             PreviousMode,
+                                             &Copied);
+            }
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+            ASSERT(Copied == Request.BytesToRead);
+            Length = Request.BytesToRead;
+            break;
+        }
+
+        case ThreadDescriptorTableEntry:
+            Status = PspArchQueryDescriptorThread(Thread,
+                                                  ThreadInformation,
+                                                  ThreadInformationLength,
+                                                  &Length);
+            /* A selector without an entry leaves the caller's length alone */
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+            ASSERT(Length == sizeof(LDT_ENTRY));
             break;
 
         /*

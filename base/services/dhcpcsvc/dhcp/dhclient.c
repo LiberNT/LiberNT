@@ -662,7 +662,7 @@ mark_dhcp_address(PDHCP_ADAPTER Adapter, ULONG Address)
     NtClose(File);
 }
 
-static void
+static NTSTATUS
 set_route_lifetime(const MIB_IPFORWARDROW *Route, ULONG Lifetime)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Ip");
@@ -670,19 +670,22 @@ set_route_lifetime(const MIB_IPFORWARDROW *Route, ULONG Lifetime)
     IO_STATUS_BLOCK Iosb;
     IP4_ROUTE_INFO Info = { 0 };
     HANDLE File;
+    NTSTATUS Status;
 
     InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    if (!NT_SUCCESS(NtOpenFile(&File, SYNCHRONIZE, &Attributes, &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                               FILE_SYNCHRONOUS_IO_NONALERT)))
-        return;
+    Status = NtOpenFile(&File, SYNCHRONIZE, &Attributes, &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Info.Index = Route->dwForwardIfIndex;
     Info.Destination = Route->dwForwardDest;
     Info.Mask = Route->dwForwardMask;
     Info.NextHop = Route->dwForwardNextHop;
     Info.ValidLifetime = Lifetime;
-    NtDeviceIoControlFile(File, NULL, NULL, NULL, &Iosb, IOCTL_IP_SET_ROUTE, &Info, sizeof(Info), NULL, 0);
+    Status = NtDeviceIoControlFile(File, NULL, NULL, NULL, &Iosb, IOCTL_IP_SET_ROUTE, &Info, sizeof(Info), NULL, 0);
     NtClose(File);
+    return Status;
 }
 
 static ULONGLONG
@@ -825,6 +828,82 @@ apipa_address_changed(unsigned int Index)
         add_timeout_ms(GetTickCount64(), apipa_watch, &Adapter->DhclientInfo);
 }
 
+static void
+publish_default_gateway(HKEY Key, ULONG Gateway)
+{
+    struct in_addr addr;
+    CHAR AddressBuffer[32];
+
+    if (!Key)
+        return;
+    if (!Gateway) {
+        RegDeleteValueA(Key, "DhcpDefaultGateway");
+        return;
+    }
+    addr.S_un.S_addr = Gateway;
+    RtlIpv4AddressToStringA(&addr, AddressBuffer);
+    RegSetValueExA(Key, "DhcpDefaultGateway", 0, REG_SZ, (LPBYTE)AddressBuffer,
+                   strlen(AddressBuffer) + 1);
+}
+
+static void
+update_default_gateway(PDHCP_ADAPTER Adapter, const struct client_lease *Lease, HKEY Key)
+{
+    MIB_IPFORWARDROW *Route = &Adapter->RouterMib;
+    ULONG Gateway = 0;
+    ULONG Lifetime = Lease->lease == TIME_MAX ? MAXULONG : Lease->lease;
+    int Length = Lease->options[DHO_ROUTERS].len;
+    NTSTATUS Status;
+    DWORD Error;
+
+    if (Length < 0 || Length % sizeof(Gateway)) {
+        warning("Invalid routers option length: %d", Length);
+        return;
+    }
+    if (Length)
+        memcpy(&Gateway, Lease->options[DHO_ROUTERS].data, sizeof(Gateway));
+
+    if (Route->dwForwardNextHop) {
+        if (Route->dwForwardNextHop == Gateway) {
+            Status = set_route_lifetime(Route, Lifetime);
+            if (Status != STATUS_NOT_FOUND) {
+                if (!NT_SUCCESS(Status))
+                    warning("Cannot refresh DHCP route lifetime: %lx", Status);
+                else
+                    publish_default_gateway(Key, Gateway);
+                return;
+            }
+        } else {
+            Error = DeleteIpForwardEntry(Route);
+            if (Error != NO_ERROR && Error != ERROR_NOT_FOUND) {
+                warning("Cannot delete DHCP default route: %lu", Error);
+                return;
+            }
+        }
+        Route->dwForwardNextHop = 0;
+        publish_default_gateway(Key, 0);
+    }
+    if (!Gateway)
+        return;
+
+    MIB_IPFORWARDROW NewRoute = { 0 };
+    NewRoute.dwForwardProto = MIB_IPPROTO_NETMGMT;
+    NewRoute.dwForwardIfIndex = Adapter->IfMib.dwIndex;
+    NewRoute.dwForwardNextHop = Gateway;
+    Error = CreateIpForwardEntry(&NewRoute);
+    if (Error != NO_ERROR) {
+        warning("Cannot create DHCP default route: %lu", Error);
+        return;
+    }
+
+    *Route = NewRoute;
+    Status = set_route_lifetime(Route, Lifetime);
+    if (!NT_SUCCESS(Status))
+        warning("Cannot set DHCP route lifetime: %lx", Status);
+
+    publish_default_gateway(Key, Gateway);
+}
+
 void setup_adapter( PDHCP_ADAPTER Adapter, struct client_lease *new_lease ) {
     CHAR Buffer[200] = "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\";
     CHAR AddressBuffer[32];
@@ -896,42 +975,7 @@ void setup_adapter( PDHCP_ADAPTER Adapter, struct client_lease *new_lease ) {
         warning("Invalid subnet mask option length: %d\n", new_lease->options[DHO_SUBNET_MASK].len);
     }
 
-    if( new_lease->options[DHO_ROUTERS].len > (int)0 && new_lease->options[DHO_ROUTERS].len % (int)sizeof(ULONG) == 0 ) {
-        DWORD err = NO_ERROR;
-        ULONG NewRouter = *((ULONG*)new_lease->options[DHO_ROUTERS].data);
-
-        if( Adapter->RouterMib.dwForwardNextHop != NewRouter ) {
-            Adapter->RouterMib.dwForwardDest = 0; /* Default route */
-            Adapter->RouterMib.dwForwardMask = 0;
-            Adapter->RouterMib.dwForwardMetric1 = 0;
-            Adapter->RouterMib.dwForwardIfIndex = Adapter->IfMib.dwIndex;
-
-            if( Adapter->RouterMib.dwForwardNextHop ) {
-                /* If we set a default route before, delete it before continuing */
-                DeleteIpForwardEntry( &Adapter->RouterMib );
-            }
-
-            Adapter->RouterMib.dwForwardNextHop = NewRouter;
-
-            err = CreateIpForwardEntry( &Adapter->RouterMib );
-
-            if( err != NO_ERROR ) {
-                warning("CreateIpForwardEntry: %lu\n", err);
-                Adapter->RouterMib.dwForwardNextHop = 0;
-            }
-            else if (new_lease->lease != TIME_MAX)
-                set_route_lifetime(&Adapter->RouterMib, (ULONG)new_lease->lease);
-        }
-
-        if (hkey && err == NO_ERROR) {
-            addr.S_un.S_addr = *((ULONG*)new_lease->options[DHO_ROUTERS].data);
-            RtlIpv4AddressToStringA(&addr, AddressBuffer);
-            RegSetValueExA(hkey, "DhcpDefaultGateway", 0, REG_SZ, (LPBYTE)AddressBuffer, strlen(AddressBuffer)+1);
-        }
-    }
-    else if( new_lease->options[DHO_ROUTERS].len ) {
-        warning("Invalid routers option length: %d\n", new_lease->options[DHO_ROUTERS].len);
-    }
+    update_default_gateway(Adapter, new_lease, hkey);
 
     if (hkey)
         RegCloseKey(hkey);

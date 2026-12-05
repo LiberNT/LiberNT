@@ -115,6 +115,7 @@ static void Test_Offsets(ID3D11Buffer *Buffer, ID3D11RenderTargetView *View, ID3
     CheckBinding(16, 16, "more than 4096 constants");
 
     ID3D11DeviceContext1_PSSetConstantBuffers(Context, 0, 1, &Buffer);
+    CheckBinding(0, D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT, "the whole buffer");
     ok(DrawAndRead(View, Target, Staging) == 0xff0000ff, "The whole buffer did not draw its first constant\n");
 }
 

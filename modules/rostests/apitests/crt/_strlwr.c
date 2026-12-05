@@ -33,6 +33,34 @@ START_TEST(_strlwr)
     }
 #endif
 
+    typedef struct _TEST_CASE
+    {
+        char input[12];
+        char expected[12];
+    } TEST_CASE;
+
+    static const TEST_CASE Tests[] =
+    {
+        { "aBcXyZ09_[]", "abcxyz09_[]" },
+        { "", "" },
+        {
+            { 'A', (char)0x80, 'Z', (char)0xff, 'z' },
+            { 'a', (char)0x80, 'z', (char)0xff, 'z' }
+        },
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        char buffer[12];
+
+        memcpy(buffer, Tests[i].input, sizeof(buffer));
+        result = p_strlwr(buffer);
+        ok_ptr(result, buffer);
+        ok(!memcmp(buffer, Tests[i].expected, sizeof(buffer)),
+           "Test %u: got %s\n", (unsigned int)i, buffer);
+    }
+
     // The NT version of _strlwr does not have a NULL check
     StartSeh()
         result = p_strlwr(NULL);

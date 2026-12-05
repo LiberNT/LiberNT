@@ -2264,7 +2264,6 @@ static NTSTATUS tp_threadpool_lock( struct threadpool **out, TP_CALLBACK_ENVIRON
 
     if (environment)
     {
-#ifndef __REACTOS__ //Windows 7 stuff
         /* Validate environment parameters. */
         if (environment->Version == 3)
         {
@@ -2280,7 +2279,6 @@ static NTSTATUS tp_threadpool_lock( struct threadpool **out, TP_CALLBACK_ENVIRON
                     return STATUS_INVALID_PARAMETER;
             }
         }
-#endif
         pool = (struct threadpool *)environment->Pool;
     }
 
@@ -2448,7 +2446,6 @@ static void tp_object_initialize( struct threadpool_object *object, struct threa
         object->finalization_callback   = environment->FinalizationCallback;
         object->may_run_long            = environment->u.s.LongFunction != 0;
         object->race_dll                = environment->RaceDll;
-#ifndef __REACTOS__ //Windows 7 stuff
         if (environment->Version == 3)
         {
             TP_CALLBACK_ENVIRON_V3 *environment_v3 = (TP_CALLBACK_ENVIRON_V3 *)environment;
@@ -2456,7 +2453,6 @@ static void tp_object_initialize( struct threadpool_object *object, struct threa
             object->priority = environment_v3->CallbackPriority;
             assert( object->priority < ARRAY_SIZE(pool->pools) );
         }
-#endif
         if (environment->ActivationContext)
             FIXME( "activation context not supported yet\n" );
 

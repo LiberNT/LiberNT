@@ -860,6 +860,20 @@ static RPC_STATUS rpcrt4_ncacn_np_parse_top_of_tower(const unsigned char *tower_
     return RPC_S_OK;
 }
 
+#ifdef __REACTOS__
+BOOL RPCRT4_IsClientLocal(RpcConnection *Connection)
+{
+  WCHAR name[MAX_COMPUTERNAME_LENGTH + 1];
+
+  if (!strcmp(Connection->ops->name, "ncalrpc"))
+    return TRUE;
+  if (strcmp(Connection->ops->name, "ncacn_np"))
+    return FALSE;
+  return !GetNamedPipeClientComputerNameW(((RpcConnection_np *)Connection)->pipe, name, sizeof(name)) &&
+         GetLastError() == ERROR_PIPE_LOCAL;
+}
+#endif
+
 static RPC_STATUS rpcrt4_conn_np_impersonate_client(RpcConnection *conn)
 {
     RpcConnection_np *npc = (RpcConnection_np *)conn;
@@ -1561,6 +1575,21 @@ static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *pr
             continue;
         }
 
+#ifdef __REACTOS__
+        if (ai_cur->ai_family == AF_INET6)
+        {
+            int v6only = 0;
+
+            if (setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&v6only, sizeof(v6only)) < 0)
+            {
+                WARN("couldn't make the socket dual-stack: %u\n", WSAGetLastError());
+                closesocket(sock);
+                status = RPC_S_CANT_CREATE_ENDPOINT;
+                continue;
+            }
+        }
+#endif
+
         ret = bind(sock, ai_cur->ai_addr, ai_cur->ai_addrlen);
         if (ret < 0)
         {
@@ -1647,7 +1676,12 @@ static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *pr
 static RPC_STATUS rpcrt4_conn_tcp_handoff(RpcConnection *old_conn, RpcConnection *new_conn)
 {
   int ret;
+#ifdef __REACTOS__
+  /* The dual-stack listener reports IPv4 clients as IPv4-mapped IPv6 addresses */
+  struct sockaddr_storage address;
+#else
   struct sockaddr_in address;
+#endif
   socklen_t addrsize;
   RpcConnection_tcp *server = (RpcConnection_tcp*) old_conn;
   RpcConnection_tcp *client = (RpcConnection_tcp*) new_conn;

@@ -445,7 +445,7 @@ START_TEST(IoAcpiIoctl)
         ok(Children->NumberOfChildren == 1, "filter: count=%lu information=%Iu\n", Children->NumberOfChildren, Information);
         Length = strlen(Children->Children[0].Name);
         ok(Children->Children[0].NameLength == Length + 1 && Length > 4 &&
-           strcmp(Children->Children[0].Name + Length - 4, "_UID") == 0,
+           RtlCompareMemory(Children->Children[0].Name + Length - 4, "_UID", sizeof("_UID")) == sizeof("_UID"),
            "filter: length=%lu name=%.60s\n", Children->Children[0].NameLength, Children->Children[0].Name);
         ok(Children->Children[0].Flags == 0, "filter: flags=%lx\n", Children->Children[0].Flags);
         Children = (PVOID)Buffer;
@@ -539,7 +539,7 @@ START_TEST(IoAcpiIoctl)
         Children = (PVOID)Second;
         Length = strlen(Children->Children[0].Name);
         ok(Children->NumberOfChildren == 1 && Children->Children[0].Flags == 0 && Length > 4 &&
-           strcmp(Children->Children[0].Name + Length - 4, "_UID") == 0,
+           RtlCompareMemory(Children->Children[0].Name + Length - 4, "_UID", sizeof("_UID")) == sizeof("_UID"),
            "existing child: count=%lu flags=%lx name=%.60s information=%Iu\n", Children->NumberOfChildren,
            Children->Children[0].Flags, Children->Children[0].Name, Information);
         Children = (PVOID)Buffer;

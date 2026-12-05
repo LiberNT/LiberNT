@@ -16,3 +16,7 @@
 #endif
 
 #include "pooldef.h"
+#ifdef KERNEL_ASAN
+#include <ksan/ksan.h>
+#include <ksan/ksanmm.h>
+#endif

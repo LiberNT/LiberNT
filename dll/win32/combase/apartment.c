@@ -394,6 +394,14 @@ static struct apartment *apartment_construct(DWORD model)
     list_init(&apt->stubmgrs);
     list_init(&apt->loaded_dlls);
     list_init(&apt->usage_cookies);
+#ifdef __REACTOS__
+    {
+        static LONG apartment_sequence;
+
+        list_init(&apt->shutdown_registrations);
+        apt->identifier = ((UINT64)GetCurrentProcessId() << 32) | (ULONG)InterlockedIncrement(&apartment_sequence);
+    }
+#endif
     apt->ipidc = 0;
     apt->refs = 1;
     apt->remunk_exported = FALSE;
@@ -494,6 +502,10 @@ void apartment_release(struct apartment *apt)
         struct list *cursor, *cursor2;
 
         TRACE("destroying apartment %p, oxid %s\n", apt, wine_dbgstr_longlong(apt->oxid));
+
+#ifdef __REACTOS__
+        apartment_notify_shutdown(apt);
+#endif
 
         if (apt->local_server)
         {

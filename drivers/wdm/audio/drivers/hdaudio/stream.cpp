@@ -99,6 +99,16 @@ CMiniportWaveRTStream::GetPosition(
     NTSTATUS Status;
     ULONG Offset;
 
+    ASSERT(Position);
+    if (!m_BufferSize)
+        return STATUS_INVALID_DEVICE_REQUEST;
+    if (!InterlockedCompareExchange(&m_Started, 0, 0))
+    {
+        Position->PlayOffset = 0;
+        Position->WriteOffset = 0;
+        return STATUS_SUCCESS;
+    }
+
     Status = m_Interface.GetLinkPositionRegister(m_Interface.Context, m_DmaEngine, &Register);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -133,6 +143,9 @@ CMiniportWaveRTStream::SetState(
 {
     NTSTATUS Status = STATUS_SUCCESS;
     HANDLE Handles[1] = {m_DmaEngine};
+    ASSERT(State >= KSSTATE_STOP && State <= KSSTATE_RUN);
+    if (State == KSSTATE_STOP || State == KSSTATE_ACQUIRE)
+        InterlockedExchange(&m_Started, 0);
     if (State == KSSTATE_ACQUIRE)
     {
         Status = m_Interface.SetDmaEngineState(m_Interface.Context, ResetState, 1, Handles);
@@ -159,7 +172,15 @@ CMiniportWaveRTStream::SetState(
             if (!NT_SUCCESS(Status))
                 DPRINT1("Node %u SetConverterStream Status %x\n", m_Nodes[Index], Status);
         }
+        for (ULONG Index = 0; Index < m_NodeCount; Index++)
+        {
+            Status = m_OutNode->EnableDigitalConverter(m_Nodes[Index]);
+            if (!NT_SUCCESS(Status))
+                DPRINT1("Node %u EnableDigitalConverter Status %x\n", m_Nodes[Index], Status);
+        }
         Status = m_Interface.SetDmaEngineState(m_Interface.Context, RunState, 1, Handles);
+        if (NT_SUCCESS(Status))
+            InterlockedExchange(&m_Started, 1);
     }
     return Status;
 }

@@ -456,6 +456,8 @@ enum vkd3d_shader_visibility
     VKD3D_SHADER_VISIBILITY_GEOMETRY = 4,
     /** The resource is visible only to the pixel shader. */
     VKD3D_SHADER_VISIBILITY_PIXEL = 5,
+    VKD3D_SHADER_VISIBILITY_AMPLIFICATION = 6,
+    VKD3D_SHADER_VISIBILITY_MESH = 7,
 
     /** The resource is visible only to the compute shader. */
     VKD3D_SHADER_VISIBILITY_COMPUTE = 1000000000,

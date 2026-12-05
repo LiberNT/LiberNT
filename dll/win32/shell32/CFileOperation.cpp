@@ -427,7 +427,8 @@ STDMETHODIMP CFileOperation::PerformOperations()
         started = SUCCEEDED(hr);
         if (started) dialog->SetMode(PDM_PREFLIGHT);
     }
-    FILEOP_PROGRESS progress = {started ? dialog.p : NULL, 0, 0, 0, 0};
+    FILEOP_PROGRESS progress = {};
+    progress.Dialog = started ? dialog.p : NULL;
     for (SIZE_T i = 0; i < m_Jobs.GetCount() && SUCCEEDED(hr); ++i)
     {
         Job *job = m_Jobs[i];
@@ -536,7 +537,12 @@ STDMETHODIMP CFileOperation::PerformOperations()
                         m_CallbackResult = S_OK;
                 }
                 hr = FAILED(m_CallbackResult) ? m_CallbackResult : HRESULT_FROM_WIN32(error);
-                if (request.fAnyOperationsAborted && m_CallbackResult != E_ABORT) { m_Aborted = TRUE; if (SUCCEEDED(hr)) hr = HRESULT_FROM_WIN32(ERROR_CANCELLED); }
+                if (request.fAnyOperationsAborted && m_CallbackResult != E_ABORT)
+                {
+                    m_Aborted = TRUE;
+                    if (SUCCEEDED(hr) && !progress.SkippedFileConflict)
+                        hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+                }
                 if (request.hNameMappings) SHFreeNameMappings(request.hNameMappings);
             }
         }

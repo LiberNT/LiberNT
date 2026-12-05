@@ -949,6 +949,7 @@ BEGIN
     IDS_ANY_FILE "Ficheiro %s"
 
     IDS_OPEN_VERB "A&brir"
+    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_EXPLORE_VERB "&Explorar"
     IDS_RUNAS_VERB "Executar como..."
     IDS_EDIT_VERB "Editar"

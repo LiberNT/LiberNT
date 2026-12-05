@@ -471,7 +471,7 @@ _main(IN INT argc,
     NTSTATUS Status;
     KPRIORITY SetBasePriority;
     ULONG_PTR Parameters[4];
-    HANDLE Handles[2];
+    HANDLE Handles[2], InitialCommandProcess;
     PVOID State;
     ULONG Flags;
     PROCESS_BASIC_INFORMATION ProcessInfo;
@@ -526,7 +526,7 @@ _main(IN INT argc,
         /* Execute the initial command (Winlogon.exe) */
         Status = SmpExecuteInitialCommand((AttachedSessionId != -1) ? AttachedSessionId : 0,
                                           &InitialCommand,
-                                          &Handles[1],
+                                          &InitialCommandProcess,
                                           NULL);
         if (!NT_SUCCESS(Status))
         {
@@ -537,6 +537,11 @@ _main(IN INT argc,
             Parameters[1] = Status;
             _SEH2_LEAVE;
         }
+
+        /* The boot session ends like any other session, so wininit of session 0 is watched instead */
+        NtClose(InitialCommandProcess);
+        ASSERT(SmpWininitProcess);
+        Handles[1] = SmpWininitProcess;
 
         /*  Check if we're already attached to a session */
         Status = SmpAcquirePrivilege(SE_LOAD_DRIVER_PRIVILEGE, &State);
@@ -551,7 +556,7 @@ _main(IN INT argc,
         }
         SmpReleasePrivilege(State);
 
-        /* Wait on either CSRSS or Winlogon to die */
+        /* Wait on either CSRSS or Wininit to die */
         Status = NtWaitForMultipleObjects(RTL_NUMBER_OF(Handles),
                                           Handles,
                                           WaitAny,
@@ -570,11 +575,11 @@ _main(IN INT argc,
         }
         else
         {
-            /* The initial command is dead or we have another failure */
-            RtlInitUnicodeString(&DbgString, L"Windows Logon Process");
+            /* Wininit is dead or we have another failure */
+            RtlInitUnicodeString(&DbgString, L"Windows Start-Up Application");
             if (Status == STATUS_WAIT_1)
             {
-                /* Winlogon.exe got terminated, get its exit code */
+                /* Wininit.exe got terminated, get its exit code */
                 Status = NtQueryInformationProcess(Handles[1],
                                                    ProcessBasicInformation,
                                                    &ProcessInfo,
@@ -587,8 +592,7 @@ _main(IN INT argc,
                 ProcessInfo.ExitStatus = Status;
                 Status = STATUS_SUCCESS;
             }
-            DPRINT1("SMSS: Initial command '%wZ' terminated when it wasn't supposed to.\n",
-                    &InitialCommand);
+            DPRINT1("SMSS: wininit.exe terminated when it wasn't supposed to.\n");
         }
 
         /* Check if NtQueryInformationProcess was successful */

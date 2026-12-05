@@ -443,10 +443,10 @@ ExpQueryLookasideInformation(
             Info[Written].CurrentDepth =
                 ExQueryDepthSList(&Lookaside->ListHead);
             Info[Written].MaximumDepth = Lookaside->MaximumDepth;
-            Info[Written].TotalAllocates = Lookaside->TotalAllocates;
-            Info[Written].AllocateMisses = Lookaside->AllocateMisses;
-            Info[Written].TotalFrees = Lookaside->TotalFrees;
-            Info[Written].FreeMisses = Lookaside->FreeMisses;
+            Info[Written].TotalAllocates = ReadULongNoFence(&Lookaside->TotalAllocates);
+            Info[Written].AllocateMisses = ReadULongNoFence(&Lookaside->AllocateMisses);
+            Info[Written].TotalFrees = ReadULongNoFence(&Lookaside->TotalFrees);
+            Info[Written].FreeMisses = ReadULongNoFence(&Lookaside->FreeMisses);
             Info[Written].Type = Lookaside->Type;
             Info[Written].Tag = Lookaside->Tag;
             Info[Written].Size = Lookaside->Size;

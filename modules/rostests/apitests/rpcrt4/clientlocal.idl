@@ -1,0 +1,16 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Interface whose server reports whether its client is local
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+[
+    uuid(6b2c8f4d-3d5e-4c7f-8b62-1a4c9e3f7d82),
+    version(1.0)
+]
+interface ClientLocal
+{
+    long Query([in] handle_t Binding, [out] long *StatusCurrent, [out] unsigned long *LocalCurrent,
+               [out] long *StatusHandle, [out] unsigned long *LocalHandle);
+}

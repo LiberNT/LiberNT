@@ -164,7 +164,7 @@ ProcIdentify(
     if (!Device->HardwareIdValid)
     {
         /* TODO: a processor whose _MAT is missing is not looked up in the MADT by its UID */
-        DPRINT1("Processor UID %lu: no usable _MAT entry\n", Device->Uid);
+        DPRINT("Processor UID %lu: no usable _MAT entry\n", Device->Uid);
         return FALSE;
     }
 
@@ -255,7 +255,7 @@ ProcDeclareCapabilities(
         }
 
         ExFreePoolWithTag(Output, PROC_TAG);
-        DPRINT1("Processor %lu: _OSC declared 0x%lx, granted 0x%lx\n", Device->Index, Capabilities, Device->Capabilities);
+        DPRINT("Processor %lu: _OSC declared 0x%lx, granted 0x%lx\n", Device->Index, Capabilities, Device->Capabilities);
         return;
     }
 
@@ -279,7 +279,7 @@ ProcDeclareCapabilities(
         ExFreePoolWithTag(Output, PROC_TAG);
     }
 
-    DPRINT1("Processor %lu: _PDC declared 0x%lx, status 0x%08lx\n", Device->Index, Capabilities, Status);
+    DPRINT("Processor %lu: _PDC declared 0x%lx, status 0x%08lx\n", Device->Index, Capabilities, Status);
 }
 
 VOID
@@ -356,7 +356,7 @@ ProcParseIdleStates(
             State->Method = (Register.SpaceId == PROC_SPACE_SYSTEM_IO) ? ProcIdleIo : ProcIdleMemory;
         }
 
-        DPRINT1("Processor %lu: C%lu %s hint 0x%lx latency %lu us\n",
+        DPRINT("Processor %lu: C%lu %s hint 0x%lx latency %lu us\n",
                 Device->Index,
                 State->Type,
                 (State->Method == ProcIdleFfh) ? "FFH" : (State->Method == ProcIdleHalt) ? "halt" : "register",
@@ -686,7 +686,7 @@ ProcParsePerformance(
 
     if (Device->PerfMethod != ProcPerfNone)
     {
-        DPRINT1("Processor %lu: %s performance %lu-%lu-%lu (nonlinear %lu), %lu states, _PPC %lu, domain 0x%lx/%lu type %u\n",
+        DPRINT("Processor %lu: %s performance %lu-%lu-%lu (nonlinear %lu), %lu states, _PPC %lu, domain 0x%lx/%lu type %u\n",
                 Device->Index,
                 (Device->PerfMethod == ProcPerfHwp) ? "HWP" : (Device->PerfMethod == ProcPerfCppc) ? "CPPC" : "_PSS",
                 Device->Lowest,
@@ -701,7 +701,7 @@ ProcParsePerformance(
     }
     else
     {
-        DPRINT1("Processor %lu: no performance control (HWP %u, EST %u)\n",
+        DPRINT("Processor %lu: no performance control (HWP %u, EST %u)\n",
                 Device->Index, Device->Features.Hwp, Device->Features.Est);
     }
 }

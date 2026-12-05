@@ -11,6 +11,16 @@ float __cdecl atanhf(float x)
 	u.i &= 0x7fffffff;
 	y = u.f;
 
+	if (u.i > 0x7f800000)
+		return x;
+	if (u.i > 0x3f800000) {
+		errno = EDOM;
+		return fabsf((x-x)/0.0f);
+	}
+	if (u.i == 0x3f800000) {
+		errno = ERANGE;
+		return x/0.0f;
+	}
 	if (u.i < 0x3f800000 - (1<<23)) {
 		if (u.i < 0x3f800000 - (32<<23)) {
 			fp_barrierf(y + 0x1p120f);

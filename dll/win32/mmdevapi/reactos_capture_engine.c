@@ -75,6 +75,8 @@ struct reactos_shared_capture_sink
     void *transport;
     ULONGLONG next_owner_attempt;
     BOOL write_dropped;
+    HANDLE client_events[CAPTURE_CLIENT_CAPACITY];
+    DWORD client_event_process_ids[CAPTURE_CLIENT_CAPACITY];
 };
 
 struct reactos_shared_capture_client
@@ -84,6 +86,7 @@ struct reactos_shared_capture_client
     LONG exclusive_generation;
     DWORD owner_epoch;
     UINT64 read_position;
+    HANDLE event;
 };
 
 static INIT_ONCE endpoint_list_init_once = INIT_ONCE_STATIC_INIT;
@@ -214,9 +217,53 @@ close_transport(struct reactos_shared_capture_sink *endpoint)
     clear_owner(endpoint);
 }
 
+static HANDLE
+open_client_event(const struct reactos_shared_capture_sink *endpoint, DWORD process_id, DWORD slot_index, BOOL create)
+{
+    WCHAR name[128];
+
+    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.%s.%lu.v1.Client.%lu.%lu",
+             endpoint->loopback ? L"Loopback" : L"Capture", endpoint->endpoint_index, process_id, slot_index);
+    return create ? CreateEventW(NULL, FALSE, FALSE, name) : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+}
+
+static void
+notify_clients_locked(struct reactos_shared_capture_sink *endpoint)
+{
+    struct shared_capture_region *region = endpoint->region;
+    UINT32 index;
+
+    for (index = 0; index < CAPTURE_CLIENT_CAPACITY; ++index)
+    {
+        const struct shared_capture_slot *slot = &region->clients[index];
+
+        if (!slot->occupied || !slot->started)
+            continue;
+        if (endpoint->client_events[index] && endpoint->client_event_process_ids[index] != slot->process_id)
+        {
+            CloseHandle(endpoint->client_events[index]);
+            endpoint->client_events[index] = NULL;
+        }
+        if (!endpoint->client_events[index])
+        {
+            endpoint->client_events[index] = open_client_event(endpoint, slot->process_id, index, FALSE);
+            endpoint->client_event_process_ids[index] = slot->process_id;
+        }
+        if (endpoint->client_events[index])
+            SetEvent(endpoint->client_events[index]);
+    }
+}
+
 static void
 destroy_endpoint(struct reactos_shared_capture_sink *endpoint)
 {
+    UINT32 index;
+
+    for (index = 0; index < CAPTURE_CLIENT_CAPACITY; ++index)
+    {
+        if (endpoint->client_events[index])
+            CloseHandle(endpoint->client_events[index]);
+    }
     if (endpoint->region)
         UnmapViewOfFile(endpoint->region);
     if (endpoint->mapping)
@@ -517,6 +564,19 @@ reactos_shared_capture_create(
         }
         unlock_region(endpoint);
     }
+    if (SUCCEEDED(hr))
+    {
+        new_client->event = open_client_event(endpoint, GetCurrentProcessId(), new_client->slot_index, TRUE);
+        if (!new_client->event)
+        {
+            hr = HRESULT_FROM_WIN32(GetLastError());
+            if (lock_region(endpoint))
+            {
+                ZeroMemory(&endpoint->region->clients[new_client->slot_index], sizeof(struct shared_capture_slot));
+                unlock_region(endpoint);
+            }
+        }
+    }
     if (FAILED(hr))
     {
         free(new_client);
@@ -542,8 +602,15 @@ reactos_shared_capture_release(struct reactos_shared_capture_client *client)
             ZeroMemory(slot, sizeof(*slot));
         unlock_region(endpoint);
     }
+    CloseHandle(client->event);
     free(client);
     release_endpoint(endpoint);
+}
+
+HANDLE
+reactos_shared_capture_get_event(const struct reactos_shared_capture_client *client)
+{
+    return client->event;
 }
 
 HRESULT
@@ -727,5 +794,6 @@ reactos_shared_capture_write(struct reactos_shared_capture_sink *endpoint, const
     memcpy(region->data + (SIZE_T)offset * frame_size, data, (SIZE_T)first * frame_size);
     memcpy(region->data, data + (SIZE_T)first * frame_size, (SIZE_T)(frames - first) * frame_size);
     region->write_position += frames;
+    notify_clients_locked(endpoint);
     unlock_region(endpoint);
 }

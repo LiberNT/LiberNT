@@ -8,6 +8,15 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME bootloader.gop_scan_line COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-scanline-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
     set_tests_properties(bootloader.gop_scan_line PROPERTIES TIMEOUT 60)
+    add_test(NAME bootloader.gop_pci_location COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-pci-location-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    set_tests_properties(bootloader.gop_pci_location PROPERTIES TIMEOUT 60)
+    add_test(NAME bootloader.exit_boot_services COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/exit-boot-services-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    set_tests_properties(bootloader.exit_boot_services PROPERTIES TIMEOUT 60)
+    add_test(NAME bootloader.uas_boot_driver COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/uas-boot-driver-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT})
+    set_tests_properties(bootloader.uas_boot_driver PROPERTIES TIMEOUT 60)
     if(NOT CMAKE_HOST_WIN32)
         add_test(NAME bootloader.wim_media_list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/wim-media-list-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})

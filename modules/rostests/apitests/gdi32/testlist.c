@@ -6,10 +6,13 @@ extern void func_AddFontMemResourceEx(void);
 extern void func_AddFontResource(void);
 extern void func_AddFontResourceEx(void);
 extern void func_AlphaBlend(void);
+extern void func_ArabicJoining(void);
 extern void func_BeginPath(void);
+extern void func_BrushOrgState(void);
 extern void func_CjkFaceNames(void);
 extern void func_CombineRgn(void);
 extern void func_CombineTransform(void);
+extern void func_CreateDC(void);
 extern void func_CreateBitmap(void);
 extern void func_CreateBitmapIndirect(void);
 extern void func_CreateCompatibleDC(void);
@@ -27,6 +30,7 @@ extern void func_EngReleaseSemaphore(void);
 extern void func_EnumFontFamilies(void);
 extern void func_FontFolder(void);
 extern void func_FontLinkBaseline(void);
+extern void func_FontLinkCjk(void);
 extern void func_ExcludeClipRect(void);
 extern void func_ExtCreatePen(void);
 extern void func_ExtCreateRegion(void);
@@ -68,12 +72,15 @@ extern void func_OffsetClipRgn(void);
 extern void func_OffsetRgn(void);
 extern void func_PaintRgn(void);
 extern void func_PatBlt(void);
+extern void func_PenDelete(void);
 extern void func_Rectangle(void);
 extern void func_RealizePalette(void);
+extern void func_RegionLockRace(void);
 extern void func_ScreenRows(void);
 extern void func_ScriptGetFontTags(void);
 extern void func_ScriptGetLogicalWidths(void);
 extern void func_ScriptShapeCache(void);
+extern void func_ScriptIsComplex(void);
 extern void func_SelectObject(void);
 extern void func_SetBoundsRect(void);
 extern void func_SetBrushOrgEx(void);
@@ -87,6 +94,7 @@ extern void func_SetSysColors(void);
 extern void func_SetWindowExtEx(void);
 extern void func_SetWorldTransform(void);
 extern void func_StretchBlt(void);
+extern void func_StretchDIBitsLimits(void);
 extern void func_TextTransform(void);
 extern void func_TypoMetrics(void);
 
@@ -96,10 +104,13 @@ const struct test winetest_testlist[] =
     { "AddFontResource", func_AddFontResource },
     { "AddFontResourceEx", func_AddFontResourceEx },
     { "AlphaBlend", func_AlphaBlend },
+    { "ArabicJoining", func_ArabicJoining },
     { "BeginPath", func_BeginPath },
+    { "BrushOrgState", func_BrushOrgState },
     { "CjkFaceNames", func_CjkFaceNames },
     { "CombineRgn", func_CombineRgn },
     { "CombineTransform", func_CombineTransform },
+    { "CreateDC", func_CreateDC },
     { "CreateBitmap", func_CreateBitmap },
     { "CreateBitmapIndirect", func_CreateBitmapIndirect },
     { "CreateCompatibleDC", func_CreateCompatibleDC },
@@ -117,6 +128,7 @@ const struct test winetest_testlist[] =
     { "EnumFontFamilies", func_EnumFontFamilies },
     { "FontFolder", func_FontFolder },
     { "FontLinkBaseline", func_FontLinkBaseline },
+    { "FontLinkCjk", func_FontLinkCjk },
     { "ExcludeClipRect", func_ExcludeClipRect },
     { "ExtCreatePen", func_ExtCreatePen },
     { "ExtCreateRegion", func_ExtCreateRegion },
@@ -158,12 +170,15 @@ const struct test winetest_testlist[] =
     { "OffsetRgn", func_OffsetRgn },
     { "PaintRgn", func_PaintRgn },
     { "PatBlt", func_PatBlt },
+    { "PenDelete", func_PenDelete },
     { "Rectangle", func_Rectangle },
     { "RealizePalette", func_RealizePalette },
+    { "RegionLockRace", func_RegionLockRace },
     { "ScreenRows", func_ScreenRows },
     { "ScriptGetFontTags", func_ScriptGetFontTags },
     { "ScriptGetLogicalWidths", func_ScriptGetLogicalWidths },
     { "ScriptShapeCache", func_ScriptShapeCache },
+    { "ScriptIsComplex", func_ScriptIsComplex },
     { "SelectObject", func_SelectObject },
     { "SetBoundsRect", func_SetBoundsRect },
     { "SetBrushOrgEx", func_SetBrushOrgEx },
@@ -177,6 +192,7 @@ const struct test winetest_testlist[] =
     { "SetWindowExtEx", func_SetWindowExtEx },
     { "SetWorldTransform", func_SetWorldTransform },
     { "StretchBlt", func_StretchBlt },
+    { "StretchDIBitsLimits", func_StretchDIBitsLimits },
     { "TextTransform", func_TextTransform },
     { "TypoMetrics", func_TypoMetrics },
 

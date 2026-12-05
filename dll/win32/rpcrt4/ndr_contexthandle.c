@@ -100,6 +100,24 @@ RPC_BINDING_HANDLE WINAPI NDRCContextBinding(NDR_CCONTEXT CContext)
     return handle;
 }
 
+#ifdef __REACTOS__
+RPC_STATUS RPC_ENTRY RpcSsGetContextBinding(void *ContextHandle, RPC_BINDING_HANDLE *Binding)
+{
+    struct context_handle_entry *che;
+
+    TRACE("%p %p\n", ContextHandle, Binding);
+
+    if (!Binding)
+        return ERROR_INVALID_PARAMETER;
+    EnterCriticalSection(&ndr_context_cs);
+    che = get_context_entry(ContextHandle);
+    if (che)
+        *Binding = che->handle;
+    LeaveCriticalSection(&ndr_context_cs);
+    return che ? RPC_S_OK : ERROR_INVALID_PARAMETER;
+}
+#endif
+
 void WINAPI NDRCContextMarshall(NDR_CCONTEXT CContext, void *pBuff)
 {
     struct context_handle_entry *che;

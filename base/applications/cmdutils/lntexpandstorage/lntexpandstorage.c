@@ -42,6 +42,7 @@
 #define MOUNTED_DEVICES_KEY         L"SYSTEM\\MountedDevices"
 #define MOUNTED_DEVICES_WAIT_MS     5000
 #define MBR_UNIQUE_ID_SIZE          12
+#define STORAGE_LOCK_NAME           L"Global\\LiberNTExpandStorage"
 
 typedef struct _DISK_CONTEXT
 {
@@ -56,6 +57,8 @@ typedef struct _BCD_DEVICE_VALUE
     DWORD Size;
     BYTE Data[BCD_MAX_DEVICE_SIZE];
 } BCD_DEVICE_VALUE;
+
+static HANDLE StorageLock;
 
 static void
 Print(const char* Format, ...)
@@ -142,6 +145,46 @@ DeviceWrite(void* Context, uint64_t Offset, uint32_t Length, const void* Buffer)
         return 0;
 
     return Transferred == Length;
+}
+
+static void
+ReleaseStorageLock(void)
+{
+    BOOL Released;
+
+    if (!StorageLock)
+        return;
+
+    Released = ReleaseMutex(StorageLock);
+    if (!Released)
+        Print("lntexpandstorage: cannot release the storage lock (error %lu)\n", GetLastError());
+    CloseHandle(StorageLock);
+    StorageLock = NULL;
+}
+
+static BOOL
+AcquireStorageLock(void)
+{
+    DWORD Wait;
+
+    StorageLock = CreateMutexExW(NULL, STORAGE_LOCK_NAME, 0, SYNCHRONIZE);
+    if (!StorageLock)
+    {
+        Print("lntexpandstorage: cannot create the storage lock (error %lu)\n", GetLastError());
+        return FALSE;
+    }
+
+    Wait = WaitForSingleObject(StorageLock, INFINITE);
+    if (Wait != WAIT_OBJECT_0 && Wait != WAIT_ABANDONED)
+    {
+        Print("lntexpandstorage: cannot wait for the storage lock (error %lu)\n", GetLastError());
+        CloseHandle(StorageLock);
+        StorageLock = NULL;
+        return FALSE;
+    }
+
+    atexit(ReleaseStorageLock);
+    return TRUE;
 }
 
 static HANDLE
@@ -941,6 +984,9 @@ main(int argc, char* argv[])
             return 1;
         }
     }
+
+    if (!AcquireStorageLock())
+        return 1;
 
     if (!HaveDrive)
     {

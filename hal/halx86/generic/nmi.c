@@ -15,7 +15,7 @@
 
 /* GLOBALS  *******************************************************************/
 
-BOOLEAN HalpNMIInProgress;
+volatile LONG HalpNMIInProgress;
 
 /* FUNCTIONS *****************************************************************/
 
@@ -31,9 +31,12 @@ HalHandleNMI(
 #ifndef _MINIHAL_
     SYSTEM_CONTROL_PORT_B_REGISTER SystemControl;
 
-    /* Don't recurse */
-    if (HalpNMIInProgress++)
-        ERROR_DBGBREAK();
+    /* A platform NMI reaches every processor: only the first one reports it */
+    if (InterlockedCompareExchange(&HalpNMIInProgress, 1, 0) != 0)
+    {
+        while (TRUE)
+            NOTHING;
+    }
 
     /* Get NMI reason from hardware */
     SystemControl.Bits = __inbyte(SYSTEM_CONTROL_PORT_B);

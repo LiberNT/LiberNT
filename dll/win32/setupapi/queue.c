@@ -1984,6 +1984,7 @@ BOOL WINAPI SetupScanFileQueueW( HSPFILEQ handle, DWORD flags, HWND window,
     }
 
     *result = TRUE;
+    ret = TRUE;
 
  done:
     HeapFree( GetProcessHeap(), 0, (void *)paths.Source );

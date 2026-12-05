@@ -112,13 +112,6 @@ fmod		PROC	FRAME
 		and	eax, X87XAM_BAD
 		jnz	@raise			; handle error
 
-		IFNDEF	_CRTBLD_C9X		; Not C90
-		cmp	edx, X87XAM_INF		; fmod (x, infinity) = ???
-		je	@raise
-		ELSE				; C90
-						; fmod (x, infinity) = x (as x87 already does)
-		ENDIF
-
 @exit:
 		add	rsp, 40 + 32
 		ret

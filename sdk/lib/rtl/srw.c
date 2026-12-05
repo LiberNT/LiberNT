@@ -116,7 +116,7 @@ ULONG
 RtlpSrwBackoff(
     _In_ ULONG Spins)
 {
-    ULONG Pause = 1u << min(Spins, 6u);
+    ULONG Pause = 16u << min(Spins, 6u);
     ULONG Index;
 
     for (Index = 0; Index < Pause; Index++)
@@ -688,19 +688,15 @@ VOID
 NTAPI
 RtlAcquireSRWLockShared(IN OUT PRTL_SRWLOCK SRWLock)
 {
-    LONG_PTR Value = RtlpSrwRead(SRWLock);
+    LONG_PTR Value = RtlpSrwCompareExchange(SRWLock, RTL_SRWLOCK_SHARED_ONE | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_OWNED, 0);
     PRTLP_SRWLOCK_BACKOFF Slot;
     BOOLEAN Raced = FALSE;
 
     if (Value == 0)
-    {
-        Value = RtlpSrwCompareExchange(SRWLock, RTL_SRWLOCK_SHARED_ONE | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_OWNED, 0);
-        if (Value == 0)
-            return;
-        Raced = TRUE;
-    }
-    else if ((Value & (RTL_SRWLOCK_OWNED | RTL_SRWLOCK_CONTENDED | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_TURN)) ==
-             (RTL_SRWLOCK_OWNED | RTL_SRWLOCK_SHARED))
+        return;
+
+    if ((Value & (RTL_SRWLOCK_OWNED | RTL_SRWLOCK_CONTENDED | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_TURN)) ==
+        (RTL_SRWLOCK_OWNED | RTL_SRWLOCK_SHARED))
     {
         Slot = RtlpSrwBackoffSlot();
         if (!Slot->TurnClaim)
@@ -721,18 +717,15 @@ VOID
 NTAPI
 RtlReleaseSRWLockShared(IN OUT PRTL_SRWLOCK SRWLock)
 {
-    LONG_PTR Value = RtlpSrwRead(SRWLock);
+    LONG_PTR Value = RtlpSrwCompareExchange(SRWLock, 0, RTL_SRWLOCK_SHARED_ONE | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_OWNED);
     BOOLEAN Raced = FALSE;
 
     if (Value == (RTL_SRWLOCK_SHARED_ONE | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_OWNED))
-    {
-        if (RtlpSrwCompareExchange(SRWLock, 0, Value) == Value)
-            return;
-        Raced = TRUE;
-    }
-    else if ((Value & (RTL_SRWLOCK_OWNED | RTL_SRWLOCK_CONTENDED | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_TURN)) ==
-             (RTL_SRWLOCK_OWNED | RTL_SRWLOCK_SHARED) &&
-             (Value >> RTL_SRWLOCK_BITS) > 1)
+        return;
+
+    if ((Value & (RTL_SRWLOCK_OWNED | RTL_SRWLOCK_CONTENDED | RTL_SRWLOCK_SHARED | RTL_SRWLOCK_TURN)) ==
+        (RTL_SRWLOCK_OWNED | RTL_SRWLOCK_SHARED) &&
+        (Value >> RTL_SRWLOCK_BITS) > 1)
     {
         if (RtlpSrwCompareExchange(SRWLock, Value - RTL_SRWLOCK_SHARED_ONE, Value) == Value)
         {

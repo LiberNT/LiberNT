@@ -8,6 +8,7 @@ list(APPEND SOURCE
     #axcore.idl
     #axextend.idl
     bdatif.idl
+    d3dx11core.idl
     ddstream.idl
     devenum.idl
     dmodshow.idl

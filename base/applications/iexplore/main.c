@@ -1,90 +1,1516 @@
 /*
- * Internet Explorer wrapper
- *
- * Copyright 2006 Mike McCormack
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ * PROJECT:     LiberNT Web Browser
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Minimal web browser on the LiberNT web view, installed as iexplore.exe
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include <windows.h>
-#ifdef __REACTOS__
-#include <libernt/user32_compat.h>
-#endif
-#include <advpub.h>
-#include <ole2.h>
-#include <rpcproxy.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <windef.h>
+#include <winbase.h>
+#include <winnls.h>
+#include <wingdi.h>
+#include <winuser.h>
+#include <winhttp.h>
+#include <commctrl.h>
+#include <commdlg.h>
+#include <shellapi.h>
+#include <shlwapi.h>
+#include <strsafe.h>
 
-#include "wine/debug.h"
+#include <libernt/lntweb.h>
 
-extern DWORD WINAPI IEWinMain(const WCHAR*, int);
+#include "browser.h"
+#include "plainview.h"
+#include "resource.h"
 
-static BOOL check_native_ie(void)
+#define WB_CLASS_NAME L"LiberNTWebBrowser"
+#define WB_PROGRESS_CLASS_NAME L"LiberNTWebBrowserProgress"
+#define WB_USER_AGENT_TEXT "Mozilla/5.0 (Windows NT 10.0; Win64; x64) LiberNT-WebBrowser/1.0"
+#define WB_WIDEN_(Text) L##Text
+#define WB_WIDEN(Text) WB_WIDEN_(Text)
+#define WB_USER_AGENT WB_WIDEN(WB_USER_AGENT_TEXT)
+#define WB_URL_LENGTH 4096
+#define WB_TEXT_LENGTH 512
+#define WB_TITLE_LENGTH 1024
+#define WB_MAX_BODY (16 * 1024 * 1024)
+#define WB_READ_CHUNK (64 * 1024)
+#define WB_HISTORY 64
+#define WM_WB_PAGE (WM_APP + 1)
+#define WB_ID_BACK 101
+#define WB_ID_FORWARD 102
+#define WB_ID_RELOAD 103
+#define WB_ID_ADDRESS 104
+#define WB_ID_VIEW 105
+#define WB_ID_STATUS 106
+#define WB_ID_MENU 107
+#define WB_ID_PROGRESS 108
+#define WB_TIMER_PROGRESS 1
+#define WB_TIMER_ANIMATE 2
+
+typedef struct _WB_REQUEST
 {
-    DWORD handle, size;
-    LPWSTR file_desc;
-    UINT bytes;
-    void* buf;
-    BOOL ret = TRUE;
-    LPWORD translation;
-    WCHAR file_desc_strW[48];
+    LONG Sequence;
+    BOOL Push;
+    PWSTR Url;
+    PWSTR Method;
+    char *Body;
+    DWORD BodyLength;
+    PWSTR Headers;
+    BOOL Source;
+} WB_REQUEST;
 
-    size = GetFileVersionInfoSizeW(L"browseui.dll", &handle);
-    if(!size)
-        return TRUE;
+typedef struct _WB_RESPONSE
+{
+    LONG Sequence;
+    BOOL Push;
+    DWORD Error;
+    DWORD Status;
+    WCHAR Url[WB_URL_LENGTH];
+    WCHAR ContentType[WB_TEXT_LENGTH];
+    WCHAR Disposition[WB_TEXT_LENGTH];
+    char *Body;
+    SIZE_T Length;
+    BOOL WantHeaders;
+    char *Headers;
+    BOOL Download;
+    BOOL Source;
+    WCHAR TempFile[MAX_PATH];
+} WB_RESPONSE;
 
-    buf = HeapAlloc(GetProcessHeap(), 0, size);
-    GetFileVersionInfoW(L"browseui.dll", 0, size,buf);
-    if (VerQueryValueW(buf, L"\\VarFileInfo\\Translation", (void **)&translation, &bytes))
-    {
-        wsprintfW(file_desc_strW, L"\\StringFileInfo\\%04x%04x\\FileDescription", translation[0], translation[1]);
-        ret = !VerQueryValueW(buf, file_desc_strW, (void**)&file_desc, &bytes) || !wcsstr(file_desc, L"Wine");
-    }
+static HINSTANCE Instance;
+static HWND MainWindow;
+static HWND AddressBox;
+static HWND BackButton;
+static HWND ForwardButton;
+static HWND ReloadButton;
+static HWND MenuButton;
+static HWND Progress;
+static HWND StatusBar;
+static HWND WebWindow;
+static HFONT UiFont;
+static PFN_LNTWEB_LOAD WebLoad;
+static HINTERNET Session;
+static LONG NavigationSequence;
+static PWSTR History[WB_HISTORY];
+static int HistoryCount;
+static int HistoryIndex = -1;
+static WCHAR CurrentUrl[WB_URL_LENGTH];
+static WCHAR StatusBase[WB_TEXT_LENGTH + MAX_PATH];
+static char *CurrentSource;
+static SIZE_T CurrentSourceLength;
+static BOOL CurrentSourceHtml;
+static BOOL Loading;
+static CRITICAL_SECTION RequestLock;
+static HINTERNET ActiveRequest;
+static volatile LONG64 ProgressRead;
+static volatile LONG64 ProgressTotal;
+static LONG ProgressPhase;
+static int Dpi = 96;
 
-    HeapFree(GetProcessHeap(), 0, buf);
-    return ret;
+static int
+Scale(int Value)
+{
+    return MulDiv(Value, Dpi, 96);
 }
 
-static DWORD register_iexplore(BOOL doregister)
+static PWSTR
+Utf8ToWide(const char *Text)
 {
-    HRESULT hres;
+    int Length = MultiByteToWideChar(CP_UTF8, 0, Text, -1, NULL, 0);
+    PWSTR Wide = Length > 0 ? malloc(Length * sizeof(WCHAR)) : NULL;
 
-    if (check_native_ie()) {
-        WINE_MESSAGE("Native IE detected, not doing registration\n");
+    if (Wide && !MultiByteToWideChar(CP_UTF8, 0, Text, -1, Wide, Length))
+    {
+        free(Wide);
+        Wide = NULL;
+    }
+    return Wide;
+}
+
+static char *
+WideToUtf8(PCWSTR Text)
+{
+    int Length = WideCharToMultiByte(CP_UTF8, 0, Text, -1, NULL, 0, NULL, NULL);
+    char *Utf8 = Length > 0 ? malloc(Length) : NULL;
+
+    if (Utf8 && !WideCharToMultiByte(CP_UTF8, 0, Text, -1, Utf8, Length, NULL, NULL))
+    {
+        free(Utf8);
+        Utf8 = NULL;
+    }
+    return Utf8;
+}
+
+static char *
+ToUtf8(const char *Body, SIZE_T Length, UINT CodePage, SIZE_T *OutLength)
+{
+    char *Result;
+    PWSTR Wide;
+    int WideLength, Utf8Length;
+
+    if (Length > MAXINT)
+        return NULL;
+    if (!CodePage || !Length)
+    {
+        Result = malloc(Length + 1);
+        if (Result)
+        {
+            memcpy(Result, Body, Length);
+            Result[Length] = 0;
+            *OutLength = Length;
+        }
+        return Result;
+    }
+    WideLength = MultiByteToWideChar(CodePage, 0, Body, (int)Length, NULL, 0);
+    Wide = WideLength > 0 ? malloc(WideLength * sizeof(WCHAR)) : NULL;
+    if (!Wide)
+        return ToUtf8(Body, Length, 0, OutLength);
+    MultiByteToWideChar(CodePage, 0, Body, (int)Length, Wide, WideLength);
+    Utf8Length = WideCharToMultiByte(CP_UTF8, 0, Wide, WideLength, NULL, 0, NULL, NULL);
+    Result = Utf8Length > 0 ? malloc((size_t)Utf8Length + 1) : NULL;
+    if (Result)
+    {
+        WideCharToMultiByte(CP_UTF8, 0, Wide, WideLength, Result, Utf8Length, NULL, NULL);
+        Result[Utf8Length] = 0;
+        *OutLength = (SIZE_T)Utf8Length;
+    }
+    free(Wide);
+    return Result;
+}
+
+static void
+LoadText(UINT Id, PWSTR Buffer, int Size)
+{
+    if (!LoadStringW(Instance, Id, Buffer, Size))
+        Buffer[0] = 0;
+}
+
+static void
+SetStatus(UINT Id, PCWSTR Argument)
+{
+    WCHAR Format[WB_TEXT_LENGTH], Text[WB_TEXT_LENGTH + MAX_PATH];
+
+    LoadText(Id, Format, ARRAYSIZE(Format));
+    StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Argument ? Argument : L"");
+    StringCchCopyW(StatusBase, ARRAYSIZE(StatusBase), Text);
+    SendMessageW(StatusBar, SB_SETTEXTW, 0, (LPARAM)StatusBase);
+}
+
+static BOOL
+StartsWithNoCase(PCWSTR Text, PCWSTR Prefix)
+{
+    return !_wcsnicmp(Text, Prefix, wcslen(Prefix));
+}
+
+static BOOL
+QueryText(HINTERNET Request, DWORD Level, PWSTR Buffer, DWORD Characters)
+{
+    DWORD Size = Characters * sizeof(WCHAR);
+
+    if (WinHttpQueryHeaders(Request, Level, WINHTTP_HEADER_NAME_BY_INDEX, Buffer, &Size, WINHTTP_NO_HEADER_INDEX))
+        return TRUE;
+    Buffer[0] = 0;
+    return FALSE;
+}
+
+static BOOL
+ShouldDownload(const WB_RESPONSE *Response)
+{
+    char ContentType[WB_TEXT_LENGTH];
+
+    if (Response->Status < 200 || Response->Status >= 300)
+        return FALSE;
+    if (!_wcsnicmp(Response->Disposition, L"attachment", 10))
+        return TRUE;
+    if (!WideCharToMultiByte(CP_UTF8, 0, Response->ContentType, -1, ContentType, sizeof(ContentType), NULL, NULL))
+        ContentType[0] = 0;
+    return BrowserContentKind(ContentType) == BrowserContentDownload;
+}
+
+static void
+ReportProgress(LONG Progress, SIZE_T Length)
+{
+    if (Progress && Progress == NavigationSequence)
+        InterlockedExchange64(&ProgressRead, (LONG64)Length);
+}
+
+static DWORD
+ReadToFile(HINTERNET Request, WB_RESPONSE *Response, LONG Progress)
+{
+    WCHAR Folder[MAX_PATH];
+    HANDLE File;
+    DWORD Error = NO_ERROR;
+    char *Buffer = malloc(WB_READ_CHUNK);
+
+    if (!Buffer)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    if (!GetTempPathW(ARRAYSIZE(Folder), Folder) || !GetTempFileNameW(Folder, L"web", 0, Response->TempFile))
+    {
+        free(Buffer);
+        return GetLastError();
+    }
+    File = CreateFileW(Response->TempFile, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        Error = GetLastError();
+        DeleteFileW(Response->TempFile);
+        Response->TempFile[0] = 0;
+        free(Buffer);
+        return Error;
+    }
+    for (;;)
+    {
+        DWORD Read = 0, Written = 0;
+        if (!WinHttpReadData(Request, Buffer, WB_READ_CHUNK, &Read))
+        {
+            Error = GetLastError();
+            break;
+        }
+        if (!Read)
+            break;
+        if (!WriteFile(File, Buffer, Read, &Written, NULL) || Written != Read)
+        {
+            Error = GetLastError();
+            break;
+        }
+        Response->Length += Read;
+        ReportProgress(Progress, Response->Length);
+    }
+    CloseHandle(File);
+    free(Buffer);
+    if (Error != NO_ERROR)
+    {
+        DeleteFileW(Response->TempFile);
+        Response->TempFile[0] = 0;
+    }
+    else
+    {
+        Response->Download = TRUE;
+    }
+    return Error;
+}
+
+static DWORD
+ReadToMemory(HINTERNET Request, WB_RESPONSE *Response, LONG Progress)
+{
+    for (;;)
+    {
+        DWORD Available = 0, Read = 0;
+        char *Grown;
+
+        if (!WinHttpQueryDataAvailable(Request, &Available))
+            return GetLastError();
+        if (!Available)
+            return NO_ERROR;
+        if (Available > WB_READ_CHUNK)
+            Available = WB_READ_CHUNK;
+        if (Response->Length + Available > WB_MAX_BODY)
+            return NO_ERROR;
+        Grown = realloc(Response->Body, Response->Length + Available + 1);
+        if (!Grown)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        Response->Body = Grown;
+        if (!WinHttpReadData(Request, Response->Body + Response->Length, Available, &Read))
+            return GetLastError();
+        if (!Read)
+            return NO_ERROR;
+        Response->Length += Read;
+        Response->Body[Response->Length] = 0;
+        ReportProgress(Progress, Response->Length);
+    }
+}
+
+static DWORD
+HttpFetch(PCWSTR Url, PCWSTR Method, const char *Body, DWORD BodyLength, PCWSTR Headers, BOOL AllowDownload,
+          LONG Progress, WB_RESPONSE *Response)
+{
+    URL_COMPONENTSW Parts;
+    WCHAR Host[256];
+    PWSTR Path;
+    HINTERNET Connect = NULL, Request = NULL;
+    DWORD Error = NO_ERROR, Size, Option, PathLength;
+    PWSTR Hash;
+
+    ZeroMemory(&Parts, sizeof(Parts));
+    Parts.dwStructSize = sizeof(Parts);
+    Parts.dwHostNameLength = (DWORD)-1;
+    Parts.dwUrlPathLength = (DWORD)-1;
+    Parts.dwExtraInfoLength = (DWORD)-1;
+    if (!WinHttpCrackUrl(Url, 0, 0, &Parts) || !Parts.dwHostNameLength || Parts.dwHostNameLength >= ARRAYSIZE(Host) ||
+        (Parts.nScheme != INTERNET_SCHEME_HTTP && Parts.nScheme != INTERNET_SCHEME_HTTPS))
+    {
+        return ERROR_WINHTTP_INVALID_URL;
+    }
+    CopyMemory(Host, Parts.lpszHostName, Parts.dwHostNameLength * sizeof(WCHAR));
+    Host[Parts.dwHostNameLength] = 0;
+    PathLength = Parts.dwUrlPathLength + Parts.dwExtraInfoLength;
+    Path = malloc((PathLength + 2) * sizeof(WCHAR));
+    if (!Path)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    Path[0] = L'/';
+    Path[1] = 0;
+    if (PathLength)
+    {
+        PCWSTR Source = Parts.dwUrlPathLength ? Parts.lpszUrlPath : Parts.lpszExtraInfo;
+        BOOL Rooted = Source[0] == L'/';
+        CopyMemory(Path + (Rooted ? 0 : 1), Source, PathLength * sizeof(WCHAR));
+        Path[PathLength + (Rooted ? 0 : 1)] = 0;
+        Hash = wcschr(Path, L'#');
+        if (Hash)
+            *Hash = 0;
+    }
+
+    Connect = WinHttpConnect(Session, Host, Parts.nPort, 0);
+    if (Connect)
+    {
+        Request = WinHttpOpenRequest(Connect, Method, Path, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                     Parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0);
+    }
+    free(Path);
+    if (!Request)
+    {
+        Error = GetLastError();
+        goto Cleanup;
+    }
+    if (Progress)
+    {
+        EnterCriticalSection(&RequestLock);
+        if (Progress == NavigationSequence)
+            ActiveRequest = Request;
+        LeaveCriticalSection(&RequestLock);
+    }
+    Option = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    WinHttpSetOption(Request, WINHTTP_OPTION_REDIRECT_POLICY, &Option, sizeof(Option));
+    Option = WINHTTP_DECOMPRESSION_FLAG_ALL;
+    WinHttpSetOption(Request, WINHTTP_OPTION_DECOMPRESSION, &Option, sizeof(Option));
+    if (!WinHttpSendRequest(Request, Headers && Headers[0] ? Headers : WINHTTP_NO_ADDITIONAL_HEADERS,
+                            Headers && Headers[0] ? (DWORD)-1 : 0, (LPVOID)Body, BodyLength, BodyLength, 0) ||
+        !WinHttpReceiveResponse(Request, NULL))
+    {
+        Error = GetLastError();
+        goto Cleanup;
+    }
+
+    Size = sizeof(Response->Status);
+    if (!WinHttpQueryHeaders(Request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                             &Response->Status, &Size, WINHTTP_NO_HEADER_INDEX))
+    {
+        Response->Status = 0;
+    }
+    QueryText(Request, WINHTTP_QUERY_CONTENT_TYPE, Response->ContentType, ARRAYSIZE(Response->ContentType));
+    Size = sizeof(Response->Disposition);
+    if (!WinHttpQueryHeaders(Request, WINHTTP_QUERY_CUSTOM, L"Content-Disposition", Response->Disposition, &Size,
+                             WINHTTP_NO_HEADER_INDEX))
+    {
+        Response->Disposition[0] = 0;
+    }
+    Size = sizeof(Response->Url);
+    if (!WinHttpQueryOption(Request, WINHTTP_OPTION_URL, Response->Url, &Size))
+        StringCchCopyW(Response->Url, ARRAYSIZE(Response->Url), Url);
+    if (Progress && Progress == NavigationSequence)
+    {
+        DWORD Total = 0;
+        Size = sizeof(Total);
+        if (WinHttpQueryHeaders(Request, WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                                WINHTTP_HEADER_NAME_BY_INDEX, &Total, &Size, WINHTTP_NO_HEADER_INDEX))
+        {
+            InterlockedExchange64(&ProgressTotal, Total);
+        }
+    }
+    if (Response->WantHeaders)
+    {
+        PWSTR Raw;
+        Size = 0;
+        WinHttpQueryHeaders(Request, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, NULL, &Size,
+                            WINHTTP_NO_HEADER_INDEX);
+        Raw = Size ? malloc(Size + sizeof(WCHAR)) : NULL;
+        if (Raw && WinHttpQueryHeaders(Request, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, Raw, &Size,
+                                       WINHTTP_NO_HEADER_INDEX))
+        {
+            Raw[Size / sizeof(WCHAR)] = 0;
+            Response->Headers = WideToUtf8(Raw);
+        }
+        free(Raw);
+    }
+    Error = AllowDownload && ShouldDownload(Response) ? ReadToFile(Request, Response, Progress)
+                                                      : ReadToMemory(Request, Response, Progress);
+
+Cleanup:
+    if (Request && Progress)
+    {
+        EnterCriticalSection(&RequestLock);
+        if (ActiveRequest == Request)
+            ActiveRequest = NULL;
+        else
+            Request = NULL;
+        LeaveCriticalSection(&RequestLock);
+    }
+    if (Request)
+        WinHttpCloseHandle(Request);
+    if (Connect)
+        WinHttpCloseHandle(Connect);
+    return Error;
+}
+
+static void
+FreeResponse(WB_RESPONSE *Response)
+{
+    if (!Response)
+        return;
+    if (Response->TempFile[0])
+        DeleteFileW(Response->TempFile);
+    free(Response->Body);
+    free(Response->Headers);
+    free(Response);
+}
+
+static DWORD WINAPI
+NavigateThread(LPVOID Context)
+{
+    WB_REQUEST *Request = Context;
+    WB_RESPONSE *Response = calloc(1, sizeof(*Response));
+
+    if (Response)
+    {
+        Response->Sequence = Request->Sequence;
+        Response->Push = Request->Push;
+        Response->Source = Request->Source;
+        StringCchCopyW(Response->Url, ARRAYSIZE(Response->Url), Request->Url);
+        Response->Error = HttpFetch(Request->Url, Request->Method, Request->Body, Request->BodyLength, Request->Headers,
+                                    !Request->Source, Request->Sequence, Response);
+        if (!PostMessageW(MainWindow, WM_WB_PAGE, 0, (LPARAM)Response))
+            FreeResponse(Response);
+    }
+    free(Request->Url);
+    free(Request->Method);
+    free(Request->Body);
+    free(Request->Headers);
+    free(Request);
+    return 0;
+}
+
+static void
+AbortActive(void)
+{
+    EnterCriticalSection(&RequestLock);
+    if (ActiveRequest)
+    {
+        WinHttpCloseHandle(ActiveRequest);
+        ActiveRequest = NULL;
+    }
+    LeaveCriticalSection(&RequestLock);
+}
+
+static void
+SetLoading(BOOL Value)
+{
+    WCHAR Text[64];
+
+    Loading = Value;
+    LoadText(Value ? IDS_STOP : IDS_RELOAD, Text, ARRAYSIZE(Text));
+    SetWindowTextW(ReloadButton, Text);
+    ProgressPhase = 0;
+    ShowWindow(Progress, Value ? SW_SHOWNA : SW_HIDE);
+    if (Value)
+    {
+        SetTimer(MainWindow, WB_TIMER_PROGRESS, 300, NULL);
+        SetTimer(MainWindow, WB_TIMER_ANIMATE, 30, NULL);
+    }
+    else
+    {
+        KillTimer(MainWindow, WB_TIMER_PROGRESS);
+        KillTimer(MainWindow, WB_TIMER_ANIMATE);
+    }
+}
+
+static LRESULT CALLBACK
+ProgressProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_PAINT)
+    {
+        PAINTSTRUCT Paint;
+        HDC Dc = BeginPaint(Hwnd, &Paint);
+        LONG64 Received = ProgressRead, Expected = ProgressTotal;
+        RECT Client, Part;
+
+        GetClientRect(Hwnd, &Client);
+        FillRect(Dc, &Client, GetSysColorBrush(COLOR_BTNFACE));
+        Part = Client;
+        if (Expected > 0)
+        {
+            Part.right = (LONG)(Client.right * min(Received, Expected) / Expected);
+        }
+        else
+        {
+            LONG Width = max(Client.right / 4, 1), Span = Client.right + Width;
+            Part.left = ProgressPhase % Span - Width;
+            Part.right = Part.left + Width;
+        }
+        FillRect(Dc, &Part, GetSysColorBrush(COLOR_HIGHLIGHT));
+        EndPaint(Hwnd, &Paint);
         return 0;
     }
-
-    hres = RegInstallA(NULL, doregister ? "RegisterIE" : "UnregisterIE", NULL);
-    return FAILED(hres);
+    if (Message == WM_ERASEBKGND)
+        return TRUE;
+    return DefWindowProcW(Hwnd, Message, WParam, LParam);
 }
 
-int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE prev, WCHAR *cmdline, int show)
+static void
+ShowProgress(void)
 {
-#ifndef __REACTOS__
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
-#endif
+    WCHAR Read[32], Total[32], Format[WB_TEXT_LENGTH], Text[WB_TEXT_LENGTH];
+    LONG64 Received = ProgressRead, Expected = ProgressTotal;
 
-    if(*cmdline == '-' || *cmdline == '/') {
-        if(!wcsicmp(cmdline+1, L"regserver"))
-            return register_iexplore(TRUE);
-        if(!wcsicmp(cmdline+1, L"unregserver"))
-            return register_iexplore(FALSE);
+    if (!Loading || !Received)
+        return;
+    StrFormatByteSizeW(Received, Read, ARRAYSIZE(Read));
+    if (Expected > 0)
+    {
+        StrFormatByteSizeW(Expected, Total, ARRAYSIZE(Total));
+        LoadText(IDS_RECEIVED_OF, Format, ARRAYSIZE(Format));
+        StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Read, Total);
+    }
+    else
+    {
+        LoadText(IDS_RECEIVED, Format, ARRAYSIZE(Format));
+        StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Read);
+    }
+    StringCchCopyW(StatusBase, ARRAYSIZE(StatusBase), Text);
+    SendMessageW(StatusBar, SB_SETTEXTW, 0, (LPARAM)StatusBase);
+}
+
+static void
+SetSecurity(PCWSTR Url)
+{
+    WCHAR Text[64] = L"";
+
+    if (StartsWithNoCase(Url, L"view-source:"))
+        Url += 12;
+    if (StartsWithNoCase(Url, L"https://"))
+        LoadText(IDS_SECURE, Text, ARRAYSIZE(Text));
+    else if (StartsWithNoCase(Url, L"http://"))
+        LoadText(IDS_NOT_SECURE, Text, ARRAYSIZE(Text));
+    SendMessageW(StatusBar, SB_SETTEXTW, 1, (LPARAM)Text);
+}
+
+static void
+Stop(void)
+{
+    if (!Loading)
+        return;
+    InterlockedIncrement(&NavigationSequence);
+    AbortActive();
+    SetLoading(FALSE);
+    SetWindowTextW(AddressBox, _wcsicmp(CurrentUrl, L"about:blank") ? CurrentUrl : L"");
+    SetStatus(IDS_STOPPED, NULL);
+}
+
+static void
+UpdateButtons(void)
+{
+    EnableWindow(BackButton, HistoryIndex > 0);
+    EnableWindow(ForwardButton, HistoryIndex >= 0 && HistoryIndex < HistoryCount - 1);
+}
+
+static void
+PushHistory(PCWSTR Url)
+{
+    PWSTR Copy = _wcsdup(Url);
+
+    if (!Copy)
+        return;
+    while (HistoryCount > HistoryIndex + 1)
+        free(History[--HistoryCount]);
+    if (HistoryCount == WB_HISTORY)
+    {
+        free(History[0]);
+        MoveMemory(History, History + 1, (WB_HISTORY - 1) * sizeof(History[0]));
+        HistoryCount--;
+    }
+    History[HistoryCount++] = Copy;
+    HistoryIndex = HistoryCount - 1;
+}
+
+static void
+SetPageTitle(const char *Title)
+{
+    WCHAR Application[WB_TEXT_LENGTH], Format[WB_TEXT_LENGTH], Text[WB_TITLE_LENGTH + WB_TEXT_LENGTH];
+    PWSTR Wide = Title && Title[0] ? Utf8ToWide(Title) : NULL;
+
+    LoadText(IDS_APP_TITLE, Application, ARRAYSIZE(Application));
+    LoadText(IDS_TITLE_FORMAT, Format, ARRAYSIZE(Format));
+    if (Wide)
+        StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Wide);
+    else
+        StringCchCopyW(Text, ARRAYSIZE(Text), Application);
+    SetWindowTextW(MainWindow, Text);
+    free(Wide);
+}
+
+static void
+ShowPage(const char *Html, SIZE_T Length, PCWSTR Url)
+{
+    char *Utf8Url = WideToUtf8(Url);
+
+    if (Utf8Url && WebLoad)
+        WebLoad(WebWindow, Html, Length, Utf8Url);
+    free(Utf8Url);
+}
+
+static void
+ShowMessage(UINT HeadingId, PCWSTR Detail, PCWSTR Url)
+{
+    WCHAR Heading[WB_TEXT_LENGTH];
+    char *Utf8Heading, *Utf8Detail, *Page;
+    size_t PageLength = 0;
+
+    LoadText(HeadingId, Heading, ARRAYSIZE(Heading));
+    Utf8Heading = WideToUtf8(Heading);
+    Utf8Detail = WideToUtf8(Detail ? Detail : L"");
+    Page = Utf8Heading && Utf8Detail ? BrowserMessagePage(Utf8Heading, Utf8Detail, &PageLength) : NULL;
+    if (Page)
+        ShowPage(Page, PageLength, Url);
+    SetPageTitle(Utf8Heading);
+    free(Page);
+    free(Utf8Heading);
+    free(Utf8Detail);
+}
+
+static void
+SaveDownload(WB_RESPONSE *Response)
+{
+    WCHAR Filter[WB_TEXT_LENGTH + 8], Target[MAX_PATH] = L"";
+    char Disposition[WB_TEXT_LENGTH], *Url = WideToUtf8(Response->Url), Name[MAX_PATH];
+    PWSTR WideName;
+    OPENFILENAMEW Dialog;
+    size_t Length;
+
+    if (!WideCharToMultiByte(CP_UTF8, 0, Response->Disposition, -1, Disposition, sizeof(Disposition), NULL, NULL))
+        Disposition[0] = 0;
+    BrowserFileName(Disposition, Url, Name, sizeof(Name));
+    free(Url);
+    WideName = Utf8ToWide(Name);
+    if (WideName)
+        StringCchCopyW(Target, ARRAYSIZE(Target), WideName);
+    free(WideName);
+
+    LoadText(IDS_ALL_FILES, Filter, WB_TEXT_LENGTH);
+    Length = wcslen(Filter);
+    StringCchCopyW(Filter + Length + 1, ARRAYSIZE(Filter) - Length - 1, L"*.*");
+    Filter[Length + 1 + 3 + 1] = 0;
+
+    ZeroMemory(&Dialog, sizeof(Dialog));
+    Dialog.lStructSize = sizeof(Dialog);
+    Dialog.hwndOwner = MainWindow;
+    Dialog.lpstrFilter = Filter;
+    Dialog.lpstrFile = Target;
+    Dialog.nMaxFile = ARRAYSIZE(Target);
+    Dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&Dialog))
+    {
+        SetStatus(IDS_DONE, NULL);
+        return;
+    }
+    if (MoveFileExW(Response->TempFile, Target, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))
+    {
+        Response->TempFile[0] = 0;
+        SetStatus(IDS_SAVED, Target);
+    }
+    else
+    {
+        SetStatus(IDS_SAVE_FAILED, NULL);
+    }
+}
+
+static void
+ShowResponse(WB_RESPONSE *Response)
+{
+    char ContentType[WB_TEXT_LENGTH], Charset[64], Title[WB_TITLE_LENGTH], *Utf8Url;
+    char *Page = NULL, *Text = NULL;
+    size_t PageLength = 0;
+    SIZE_T TextLength = 0;
+    WCHAR Shown[WB_URL_LENGTH];
+
+    SetLoading(FALSE);
+    if (Response->Error != NO_ERROR)
+    {
+        ShowMessage(Response->Error == ERROR_WINHTTP_SECURE_FAILURE ? IDS_CERTIFICATE : IDS_LOAD_FAILED, Response->Url,
+                    Response->Url);
+        SetStatus(IDS_DONE, NULL);
+        return;
+    }
+    if (Response->Download)
+    {
+        SetWindowTextW(AddressBox, CurrentUrl);
+        SaveDownload(Response);
+        return;
     }
 
-#ifdef __REACTOS__
-    /* Registration must not initialize USER before setup is complete. */
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
-#endif
-    return IEWinMain(cmdline, show);
+    if (!WideCharToMultiByte(CP_UTF8, 0, Response->ContentType, -1, ContentType, sizeof(ContentType), NULL, NULL))
+        ContentType[0] = 0;
+    BrowserCharset(ContentType, Response->Body, Response->Length, Charset, sizeof(Charset));
+    Title[0] = 0;
+    free(CurrentSource);
+    CurrentSource = NULL;
+    CurrentSourceLength = 0;
+    CurrentSourceHtml = BrowserContentKind(ContentType) == BrowserContentHtml;
+    if (Response->Body && (CurrentSource = malloc(Response->Length + 1)))
+    {
+        memcpy(CurrentSource, Response->Body, Response->Length);
+        CurrentSource[Response->Length] = 0;
+        CurrentSourceLength = Response->Length;
+    }
+    if (Response->Source)
+    {
+        StringCchPrintfW(Shown, ARRAYSIZE(Shown), L"view-source:%s", Response->Url);
+        Text = ToUtf8(Response->Body ? Response->Body : "", Response->Length, BrowserCodePage(Charset), &TextLength);
+        Page = Text ? BrowserTextPage(Text, TextLength, &PageLength) : NULL;
+        if (Page)
+            ShowPage(Page, PageLength, Response->Url);
+        Utf8Url = WideToUtf8(Shown);
+        if (Utf8Url)
+            StringCchCopyA(Title, sizeof(Title), Utf8Url);
+        free(Utf8Url);
+    }
+    else
+    {
+        StringCchCopyW(Shown, ARRAYSIZE(Shown), Response->Url);
+    }
+    if (!Response->Source)
+    switch (BrowserContentKind(ContentType))
+    {
+        case BrowserContentHtml:
+            Text = ToUtf8(Response->Body ? Response->Body : "", Response->Length, BrowserCodePage(Charset), &TextLength);
+            if (Text)
+            {
+                BrowserTitle(Text, TextLength, Title, sizeof(Title));
+                ShowPage(Text, TextLength, Response->Url);
+            }
+            break;
+
+        case BrowserContentText:
+            Text = ToUtf8(Response->Body ? Response->Body : "", Response->Length, BrowserCodePage(Charset), &TextLength);
+            Page = Text ? BrowserTextPage(Text, TextLength, &PageLength) : NULL;
+            if (Page)
+                ShowPage(Page, PageLength, Response->Url);
+            break;
+
+        case BrowserContentImage:
+            Utf8Url = WideToUtf8(Response->Url);
+            Page = Utf8Url ? BrowserImagePage(Utf8Url, &PageLength) : NULL;
+            if (Page)
+                ShowPage(Page, PageLength, Response->Url);
+            free(Utf8Url);
+            break;
+
+        case BrowserContentDownload:
+            ShowMessage(IDS_LOAD_FAILED, Response->Url, Response->Url);
+            break;
+    }
+    free(Page);
+    free(Text);
+
+    StringCchCopyW(CurrentUrl, ARRAYSIZE(CurrentUrl), Shown);
+    SetSecurity(CurrentUrl);
+    SetWindowTextW(AddressBox, CurrentUrl);
+    if (Response->Push)
+        PushHistory(CurrentUrl);
+    else if (HistoryIndex >= 0 && HistoryIndex < HistoryCount && wcscmp(History[HistoryIndex], CurrentUrl))
+    {
+        PWSTR Copy = _wcsdup(CurrentUrl);
+        if (Copy)
+        {
+            free(History[HistoryIndex]);
+            History[HistoryIndex] = Copy;
+        }
+    }
+    UpdateButtons();
+    if (Title[0])
+    {
+        SetPageTitle(Title);
+    }
+    else
+    {
+        char *Utf8 = WideToUtf8(CurrentUrl);
+        SetPageTitle(Utf8);
+        free(Utf8);
+    }
+    SetStatus(IDS_DONE, NULL);
+}
+
+static void
+Navigate(PCWSTR Url, const char *Body, SIZE_T BodyLength, PCWSTR ContentType, BOOL Push)
+{
+    WB_REQUEST *Request;
+    HANDLE Thread;
+
+    if (!_wcsicmp(Url, L"about:blank"))
+    {
+        InterlockedIncrement(&NavigationSequence);
+        AbortActive();
+        SetLoading(FALSE);
+        SetSecurity(L"");
+        ShowPage("<!DOCTYPE html><html><body></body></html>", 41, L"about:blank");
+        StringCchCopyW(CurrentUrl, ARRAYSIZE(CurrentUrl), L"about:blank");
+        SetWindowTextW(AddressBox, L"");
+        if (Push)
+            PushHistory(CurrentUrl);
+        UpdateButtons();
+        SetPageTitle(NULL);
+        SetStatus(IDS_DONE, NULL);
+        return;
+    }
+    if (BodyLength > MAXDWORD)
+        return;
+    Request = calloc(1, sizeof(*Request));
+    if (!Request)
+        return;
+    Request->Source = StartsWithNoCase(Url, L"view-source:");
+    if (Request->Source)
+        Body = NULL;
+    Request->Sequence = InterlockedIncrement(&NavigationSequence);
+    AbortActive();
+    Request->Push = Push;
+    Request->Url = _wcsdup(Url + (Request->Source ? 12 : 0));
+    Request->Method = _wcsdup(Body ? L"POST" : L"GET");
+    if (Body)
+    {
+        Request->Body = malloc(BodyLength + 1);
+        if (Request->Body)
+        {
+            memcpy(Request->Body, Body, BodyLength);
+            Request->BodyLength = (DWORD)BodyLength;
+        }
+    }
+    if (Body && ContentType && ContentType[0])
+    {
+        size_t Length = wcslen(ContentType) + 20;
+        Request->Headers = malloc(Length * sizeof(WCHAR));
+        if (Request->Headers)
+            StringCchPrintfW(Request->Headers, Length, L"Content-Type: %s\r\n", ContentType);
+    }
+    if (!Request->Url || !Request->Method || (Body && !Request->Body))
+        goto Failed;
+
+    SetWindowTextW(AddressBox, Url);
+    InterlockedExchange64(&ProgressRead, 0);
+    InterlockedExchange64(&ProgressTotal, 0);
+    {
+        URL_COMPONENTSW Parts = { sizeof(Parts) };
+        WCHAR Host[256] = L"";
+        Parts.lpszHostName = Host;
+        Parts.dwHostNameLength = ARRAYSIZE(Host);
+        WinHttpCrackUrl(Request->Url, 0, 0, &Parts);
+        SetStatus(IDS_LOADING, Host[0] ? Host : Request->Url);
+    }
+    SetLoading(TRUE);
+    Thread = CreateThread(NULL, 0, NavigateThread, Request, 0, NULL);
+    if (Thread)
+    {
+        CloseHandle(Thread);
+        return;
+    }
+
+Failed:
+    SetLoading(FALSE);
+    free(Request->Url);
+    free(Request->Method);
+    free(Request->Body);
+    free(Request->Headers);
+    free(Request);
+}
+
+static void
+NavigateUtf8(const char *Url, BOOL Push)
+{
+    PWSTR Wide = Utf8ToWide(Url);
+
+    if (Wide)
+        Navigate(Wide, NULL, 0, NULL, Push);
+    free(Wide);
+}
+
+static void
+GoToAddress(void)
+{
+    int Length = GetWindowTextLengthW(AddressBox);
+    PWSTR Text = malloc(((size_t)Length + 1) * sizeof(WCHAR));
+    char *Utf8, Url[WB_URL_LENGTH];
+
+    if (!Text)
+        return;
+    GetWindowTextW(AddressBox, Text, Length + 1);
+    Utf8 = WideToUtf8(Text);
+    if (Utf8 && BrowserNormalizeUrl(Utf8, Url, sizeof(Url)))
+    {
+        NavigateUtf8(Url, TRUE);
+        SetFocus(WebWindow);
+    }
+    else
+    {
+        ShowMessage(IDS_UNSUPPORTED, Text, L"about:blank");
+    }
+    free(Utf8);
+    free(Text);
+}
+
+static void
+GoHistory(int Delta)
+{
+    int Target = HistoryIndex + Delta;
+
+    if (Target < 0 || Target >= HistoryCount)
+        return;
+    HistoryIndex = Target;
+    UpdateButtons();
+    Navigate(History[HistoryIndex], NULL, 0, NULL, FALSE);
+}
+
+static void
+Reload(void)
+{
+    if (CurrentUrl[0])
+        Navigate(CurrentUrl, NULL, 0, NULL, FALSE);
+}
+
+static BOOL CALLBACK
+HostFetch(PVOID Context, PCSTR Url, PSTR *Data, SIZE_T *Length)
+{
+    WB_RESPONSE *Response = calloc(1, sizeof(*Response));
+    PWSTR Wide = Utf8ToWide(Url);
+    BOOL Fetched = FALSE;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    if (Response && Wide && HttpFetch(Wide, L"GET", NULL, 0, NULL, FALSE, 0, Response) == NO_ERROR &&
+        Response->Status >= 200 && Response->Status < 300 && Response->Body)
+    {
+        *Data = Response->Body;
+        *Length = Response->Length;
+        Response->Body = NULL;
+        Fetched = TRUE;
+    }
+    FreeResponse(Response);
+    free(Wide);
+    return Fetched;
+}
+
+static BOOL CALLBACK
+HostRequest(PVOID Context, PCSTR Method, PCSTR Url, PCSTR Headers, PCSTR Body, SIZE_T BodyLength, ULONG *Status,
+            PSTR *ResponseHeaders, PSTR *Data, SIZE_T *Length)
+{
+    WB_RESPONSE *Response = calloc(1, sizeof(*Response));
+    PWSTR WideUrl = Utf8ToWide(Url), WideMethod = Utf8ToWide(Method);
+    PWSTR WideHeaders = Headers && Headers[0] ? Utf8ToWide(Headers) : NULL;
+    BOOL Done = FALSE;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    if (Response && WideUrl && WideMethod && WideMethod[0] && (!Headers || !Headers[0] || WideHeaders) &&
+        BodyLength <= WB_MAX_BODY)
+    {
+        Response->WantHeaders = TRUE;
+        if (HttpFetch(WideUrl, WideMethod, Body, (DWORD)BodyLength, WideHeaders, FALSE, 0, Response) == NO_ERROR)
+        {
+            *Status = Response->Status;
+            *ResponseHeaders = Response->Headers;
+            *Data = Response->Body;
+            *Length = Response->Length;
+            Response->Headers = NULL;
+            Response->Body = NULL;
+            Done = TRUE;
+        }
+    }
+    FreeResponse(Response);
+    free(WideUrl);
+    free(WideMethod);
+    free(WideHeaders);
+    return Done;
+}
+
+static VOID CALLBACK
+HostFree(PVOID Context, PSTR Data)
+{
+    UNREFERENCED_PARAMETER(Context);
+    free(Data);
+}
+
+static VOID CALLBACK
+HostNavigate(PVOID Context, PCSTR Url, PCSTR Body, SIZE_T BodyLength, PCSTR ContentType)
+{
+    PWSTR WideUrl = Utf8ToWide(Url), WideType = ContentType ? Utf8ToWide(ContentType) : NULL;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    if (WideUrl)
+        Navigate(WideUrl, Body, BodyLength, WideType, TRUE);
+    free(WideUrl);
+    free(WideType);
+}
+
+static VOID CALLBACK
+HostHover(PVOID Context, PCSTR Url)
+{
+    PWSTR Wide = Url ? Utf8ToWide(Url) : NULL;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    SendMessageW(StatusBar, SB_SETTEXTW, 0, (LPARAM)(Wide ? Wide : StatusBase));
+    free(Wide);
+}
+
+static void
+SavePage(void)
+{
+    WCHAR Filter[WB_TEXT_LENGTH * 2], Target[MAX_PATH] = L"", Part[WB_TEXT_LENGTH];
+    char Name[MAX_PATH], *Url;
+    PWSTR WideName;
+    OPENFILENAMEW Dialog;
+    size_t Length = 0;
+    HANDLE File;
+    DWORD Written = 0;
+    BOOL Saved = FALSE;
+
+    if (!CurrentSource)
+        return;
+    Url = WideToUtf8(StartsWithNoCase(CurrentUrl, L"view-source:") ? CurrentUrl + 12 : CurrentUrl);
+    BrowserFileName(NULL, Url, Name, sizeof(Name));
+    free(Url);
+    if (CurrentSourceHtml && !strchr(Name, '.'))
+        StringCchCatA(Name, sizeof(Name), ".html");
+    WideName = Utf8ToWide(Name);
+    if (WideName)
+        StringCchCopyW(Target, ARRAYSIZE(Target), WideName);
+    free(WideName);
+
+    ZeroMemory(Filter, sizeof(Filter));
+    LoadText(IDS_WEB_PAGES, Part, ARRAYSIZE(Part));
+    StringCchCopyW(Filter, ARRAYSIZE(Filter), Part);
+    Length = wcslen(Filter) + 1;
+    StringCchCopyW(Filter + Length, ARRAYSIZE(Filter) - Length, L"*.html;*.htm");
+    Length += wcslen(Filter + Length) + 1;
+    LoadText(IDS_ALL_FILES, Part, ARRAYSIZE(Part));
+    StringCchCopyW(Filter + Length, ARRAYSIZE(Filter) - Length, Part);
+    Length += wcslen(Filter + Length) + 1;
+    StringCchCopyW(Filter + Length, ARRAYSIZE(Filter) - Length, L"*.*");
+
+    ZeroMemory(&Dialog, sizeof(Dialog));
+    Dialog.lStructSize = sizeof(Dialog);
+    Dialog.hwndOwner = MainWindow;
+    Dialog.lpstrFilter = Filter;
+    Dialog.nFilterIndex = CurrentSourceHtml ? 1 : 2;
+    Dialog.lpstrFile = Target;
+    Dialog.nMaxFile = ARRAYSIZE(Target);
+    Dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&Dialog))
+        return;
+    File = CreateFileW(Target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        Saved = CurrentSourceLength <= MAXDWORD &&
+                WriteFile(File, CurrentSource, (DWORD)CurrentSourceLength, &Written, NULL) &&
+                Written == CurrentSourceLength;
+        CloseHandle(File);
+        if (!Saved)
+            DeleteFileW(Target);
+    }
+    if (Saved)
+        SetStatus(IDS_SAVED, Target);
+    else
+        SetStatus(IDS_SAVE_FAILED, NULL);
+}
+
+static void
+CopyAddress(void)
+{
+    size_t Size = (wcslen(CurrentUrl) + 1) * sizeof(WCHAR);
+    HGLOBAL Memory;
+    PWSTR Copy;
+
+    if (!CurrentUrl[0] || !OpenClipboard(MainWindow))
+        return;
+    EmptyClipboard();
+    Memory = GlobalAlloc(GMEM_MOVEABLE, Size);
+    Copy = Memory ? GlobalLock(Memory) : NULL;
+    if (Copy)
+    {
+        CopyMemory(Copy, CurrentUrl, Size);
+        GlobalUnlock(Memory);
+        if (!SetClipboardData(CF_UNICODETEXT, Memory))
+            GlobalFree(Memory);
+    }
+    else if (Memory)
+    {
+        GlobalFree(Memory);
+    }
+    CloseClipboard();
+}
+
+static void
+NewWindow(void)
+{
+    WCHAR Path[MAX_PATH];
+
+    if (GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path)))
+        ShellExecuteW(MainWindow, NULL, Path, NULL, NULL, SW_SHOWNORMAL);
+}
+
+static void
+ViewSource(void)
+{
+    WCHAR Url[WB_URL_LENGTH];
+
+    if (!CurrentUrl[0] || !_wcsicmp(CurrentUrl, L"about:blank") || StartsWithNoCase(CurrentUrl, L"view-source:"))
+        return;
+    StringCchPrintfW(Url, ARRAYSIZE(Url), L"view-source:%s", CurrentUrl);
+    Navigate(Url, NULL, 0, NULL, TRUE);
+}
+
+static void
+ShowAbout(void)
+{
+    WCHAR Title[WB_TEXT_LENGTH], Text[WB_TEXT_LENGTH * 2];
+
+    LoadText(IDS_APP_TITLE, Title, ARRAYSIZE(Title));
+    LoadText(IDS_ABOUT_TEXT, Text, ARRAYSIZE(Text));
+    MessageBoxW(MainWindow, Text, Title, MB_ICONINFORMATION);
+}
+
+static void
+ShowMenu(void)
+{
+    static const UINT Items[] = { IDM_NEW_WINDOW, IDS_NEW_WINDOW, IDM_SAVE, IDS_SAVE_PAGE, IDM_SOURCE, IDS_VIEW_SOURCE,
+                                  IDM_COPY, IDS_COPY_ADDRESS, 0, 0, IDM_ABOUT, IDS_ABOUT };
+    HMENU Menu = CreatePopupMenu();
+    WCHAR Text[WB_TEXT_LENGTH];
+    RECT Button;
+    BOOL Page = CurrentUrl[0] && _wcsicmp(CurrentUrl, L"about:blank");
+
+    if (!Menu)
+        return;
+    for (size_t Index = 0; Index < ARRAYSIZE(Items); Index += 2)
+    {
+        UINT Flags = MF_STRING;
+        if (!Items[Index])
+        {
+            AppendMenuW(Menu, MF_SEPARATOR, 0, NULL);
+            continue;
+        }
+        if ((Items[Index] == IDM_SAVE && !CurrentSource) ||
+            (Items[Index] == IDM_SOURCE && (!Page || StartsWithNoCase(CurrentUrl, L"view-source:"))) ||
+            (Items[Index] == IDM_COPY && !Page))
+        {
+            Flags |= MF_GRAYED;
+        }
+        LoadText(Items[Index + 1], Text, ARRAYSIZE(Text));
+        AppendMenuW(Menu, Flags, Items[Index], Text);
+    }
+    GetWindowRect(MenuButton, &Button);
+    TrackPopupMenuEx(Menu, TPM_RIGHTALIGN | TPM_TOPALIGN | TPM_LEFTBUTTON, Button.right, Button.bottom, MainWindow, NULL);
+    DestroyMenu(Menu);
+}
+
+static LRESULT CALLBACK
+AddressProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam, UINT_PTR Id, DWORD_PTR Data)
+{
+    UNREFERENCED_PARAMETER(Id);
+    UNREFERENCED_PARAMETER(Data);
+
+    if (Message == WM_KEYDOWN && WParam == VK_RETURN)
+    {
+        GoToAddress();
+        return 0;
+    }
+    if (Message == WM_KEYDOWN && WParam == VK_ESCAPE && !Loading)
+    {
+        SetWindowTextW(Hwnd, _wcsicmp(CurrentUrl, L"about:blank") ? CurrentUrl : L"");
+        SendMessageW(Hwnd, EM_SETSEL, 0, -1);
+        return 0;
+    }
+    if (Message == WM_CHAR && WParam == L'\r')
+        return 0;
+    if (Message == WM_GETDLGCODE)
+        return DefSubclassProc(Hwnd, Message, WParam, LParam) | DLGC_WANTALLKEYS;
+    return DefSubclassProc(Hwnd, Message, WParam, LParam);
+}
+
+static HWND
+CreateChild(PCWSTR Class, UINT TextId, DWORD Style, DWORD ExStyle, int Id)
+{
+    WCHAR Text[WB_TEXT_LENGTH] = L"";
+    HWND Child;
+
+    if (TextId)
+        LoadText(TextId, Text, ARRAYSIZE(Text));
+    Child = CreateWindowExW(ExStyle, Class, Text, WS_CHILD | WS_VISIBLE | Style, 0, 0, 0, 0, MainWindow,
+                            (HMENU)(INT_PTR)Id, Instance, NULL);
+    if (Child)
+        SendMessageW(Child, WM_SETFONT, (WPARAM)UiFont, FALSE);
+    return Child;
+}
+
+static void
+Layout(void)
+{
+    RECT Client;
+    int Bar = Scale(34), Button = Scale(76), Gap = Scale(4), Status = Scale(22), X = Gap;
+
+    RECT StatusRect = { 0 };
+    int Parts[2];
+
+    GetClientRect(MainWindow, &Client);
+    SendMessageW(StatusBar, WM_SIZE, 0, 0);
+    if (GetWindowRect(StatusBar, &StatusRect))
+        Status = StatusRect.bottom - StatusRect.top;
+    Parts[0] = max(Client.right - Scale(150), 0);
+    Parts[1] = -1;
+    SendMessageW(StatusBar, SB_SETPARTS, 2, (LPARAM)Parts);
+    MoveWindow(BackButton, X, Gap, Button, Bar - 2 * Gap, TRUE);
+    X += Button + Gap;
+    MoveWindow(ForwardButton, X, Gap, Button, Bar - 2 * Gap, TRUE);
+    X += Button + Gap;
+    MoveWindow(ReloadButton, X, Gap, Button, Bar - 2 * Gap, TRUE);
+    X += Button + Gap;
+    MoveWindow(AddressBox, X, Gap, max(Client.right - X - 2 * Gap - Button, 0), Bar - 2 * Gap, TRUE);
+    MoveWindow(MenuButton, max(Client.right - Gap - Button, X), Gap, Button, Bar - 2 * Gap, TRUE);
+    MoveWindow(Progress, 0, Bar - Scale(3), Client.right, Scale(3), TRUE);
+    if (WebWindow)
+        MoveWindow(WebWindow, 0, Bar, Client.right, max(Client.bottom - Bar - Status, 0), TRUE);
+}
+
+static LRESULT CALLBACK
+MainProc(HWND Hwnd, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    switch (Message)
+    {
+        case WM_CREATE:
+        {
+            static const LNTWEB_HOST Host = { sizeof(LNTWEB_HOST), NULL,        HostFetch,          HostFree,
+                                              HostNavigate,        HostRequest, WB_USER_AGENT_TEXT, HostHover };
+            HMODULE Web = LoadLibraryW(L"lntweb.dll");
+            PFN_LNTWEB_CREATE CreateView = Web ? (PFN_LNTWEB_CREATE)GetProcAddress(Web, "LntWebCreate") : NULL;
+
+            MainWindow = Hwnd;
+            WebLoad = Web ? (PFN_LNTWEB_LOAD)GetProcAddress(Web, "LntWebLoad") : NULL;
+            BackButton = CreateChild(WC_BUTTONW, IDS_BACK, WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, 0, WB_ID_BACK);
+            ForwardButton = CreateChild(WC_BUTTONW, IDS_FORWARD, WS_TABSTOP | BS_PUSHBUTTON | WS_DISABLED, 0,
+                                        WB_ID_FORWARD);
+            ReloadButton = CreateChild(WC_BUTTONW, IDS_RELOAD, WS_TABSTOP | BS_PUSHBUTTON, 0, WB_ID_RELOAD);
+            AddressBox = CreateChild(WC_EDITW, 0, WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, WB_ID_ADDRESS);
+            MenuButton = CreateChild(WC_BUTTONW, IDS_MENU, WS_TABSTOP | BS_PUSHBUTTON, 0, WB_ID_MENU);
+            Progress = CreateChild(WB_PROGRESS_CLASS_NAME, 0, 0, 0, WB_ID_PROGRESS);
+            StatusBar = CreateChild(STATUSCLASSNAMEW, 0, SBARS_SIZEGRIP, 0, WB_ID_STATUS);
+            if (Progress)
+                ShowWindow(Progress, SW_HIDE);
+            if (AddressBox)
+                SetWindowSubclass(AddressBox, AddressProc, 1, 0);
+            WebWindow = CreateView && WebLoad ? CreateView(Hwnd, WB_ID_VIEW, &Host) : NULL;
+            if (!WebWindow)
+            {
+                WebLoad = PlainViewLoad;
+                WebWindow = PlainViewCreate(Hwnd, WB_ID_VIEW, &Host);
+            }
+            if (!WebWindow || !BackButton || !ForwardButton || !ReloadButton || !AddressBox || !MenuButton || !Progress ||
+                !StatusBar)
+            {
+                return -1;
+            }
+            Layout();
+            return 0;
+        }
+
+        case WM_SIZE:
+            Layout();
+            return 0;
+
+        case WM_SETFOCUS:
+            if (WebWindow)
+                SetFocus(WebWindow);
+            return 0;
+
+        case WM_COMMAND:
+            switch (LOWORD(WParam))
+            {
+                case WB_ID_BACK: GoHistory(-1); return 0;
+                case WB_ID_FORWARD: GoHistory(1); return 0;
+                case WB_ID_RELOAD:
+                    if (Loading)
+                        Stop();
+                    else
+                        Reload();
+                    return 0;
+                case WB_ID_MENU: ShowMenu(); return 0;
+                case IDM_NEW_WINDOW: NewWindow(); return 0;
+                case IDM_SAVE: SavePage(); return 0;
+                case IDM_SOURCE: ViewSource(); return 0;
+                case IDM_COPY: CopyAddress(); return 0;
+                case IDM_ABOUT: ShowAbout(); return 0;
+            }
+            break;
+
+        case WM_TIMER:
+            if (WParam == WB_TIMER_PROGRESS)
+            {
+                ShowProgress();
+            }
+            else if (WParam == WB_TIMER_ANIMATE)
+            {
+                ProgressPhase += Scale(10);
+                InvalidateRect(Progress, NULL, FALSE);
+            }
+            return 0;
+
+        case WM_WB_PAGE:
+        {
+            WB_RESPONSE *Response = (WB_RESPONSE *)LParam;
+            if (Response->Sequence == NavigationSequence)
+                ShowResponse(Response);
+            FreeResponse(Response);
+            return 0;
+        }
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(Hwnd, Message, WParam, LParam);
+}
+
+static BOOL
+HandleShortcut(const MSG *Message)
+{
+    BOOL Control = GetKeyState(VK_CONTROL) < 0;
+
+    if (Message->message == WM_KEYDOWN && Message->wParam == VK_F5)
+    {
+        Reload();
+        return TRUE;
+    }
+    if (Message->message == WM_KEYDOWN && Message->wParam == VK_ESCAPE && Loading)
+    {
+        Stop();
+        return TRUE;
+    }
+    if (Message->message == WM_KEYDOWN && Control && (Message->wParam == 'N' || Message->wParam == 'S' ||
+                                                      Message->wParam == 'U'))
+    {
+        PostMessageW(MainWindow, WM_COMMAND,
+                     Message->wParam == 'N' ? IDM_NEW_WINDOW : Message->wParam == 'S' ? IDM_SAVE : IDM_SOURCE, 0);
+        return TRUE;
+    }
+    if (Message->message == WM_SYSKEYDOWN && (Message->wParam == VK_LEFT || Message->wParam == VK_RIGHT))
+    {
+        GoHistory(Message->wParam == VK_LEFT ? -1 : 1);
+        return TRUE;
+    }
+    if ((Message->message == WM_KEYDOWN && (Message->wParam == VK_F6 || (Control && Message->wParam == 'L'))) ||
+        (Message->message == WM_SYSKEYDOWN && Message->wParam == 'D'))
+    {
+        SetFocus(AddressBox);
+        SendMessageW(AddressBox, EM_SETSEL, 0, -1);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+int WINAPI
+wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int nShowCmd)
+{
+    INITCOMMONCONTROLSEX Controls = { sizeof(Controls), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES };
+    WNDCLASSEXW ProgressClass = { sizeof(ProgressClass) };
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    WNDCLASSEXW Class = { sizeof(Class) };
+    WCHAR Title[WB_TEXT_LENGTH];
+    RECT Work = { 0, 0, 1024, 720 };
+    int Width, Height;
+    PWSTR *Arguments, Url = NULL;
+    char *Utf8, Normalized[WB_URL_LENGTH];
+    int Count = 0;
+    HDC Screen;
+    MSG Message;
+
+    UNREFERENCED_PARAMETER(hPrevInstance);
+    UNREFERENCED_PARAMETER(lpCmdLine);
+
+    Instance = hInstance;
+    InitializeCriticalSection(&RequestLock);
+    InitCommonControlsEx(&Controls);
+    Screen = GetDC(NULL);
+    if (Screen)
+    {
+        Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+        ReleaseDC(NULL, Screen);
+    }
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0))
+        UiFont = CreateFontIndirectW(&Metrics.lfMessageFont);
+
+    Session = WinHttpOpen(WB_USER_AGENT, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                          WINHTTP_NO_PROXY_BYPASS, 0);
+    if (Session)
+        WinHttpSetTimeouts(Session, 0, 30000, 30000, 60000);
+
+    Class.lpfnWndProc = MainProc;
+    Class.hInstance = hInstance;
+    Class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    Class.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    Class.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    Class.lpszClassName = WB_CLASS_NAME;
+    ProgressClass.lpfnWndProc = ProgressProc;
+    ProgressClass.hInstance = hInstance;
+    ProgressClass.hCursor = Class.hCursor;
+    ProgressClass.lpszClassName = WB_PROGRESS_CLASS_NAME;
+    LoadText(IDS_APP_TITLE, Title, ARRAYSIZE(Title));
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0);
+    Width = min(Scale(1024), (int)(Work.right - Work.left));
+    Height = min(Scale(720), (int)(Work.bottom - Work.top));
+    if (!Session || !RegisterClassExW(&Class) || !RegisterClassExW(&ProgressClass) ||
+        !CreateWindowExW(0, WB_CLASS_NAME, Title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                         Work.left + (Work.right - Work.left - Width) / 2, Work.top + (Work.bottom - Work.top - Height) / 2,
+                         Width, Height, NULL, NULL, hInstance, NULL))
+    {
+        WCHAR Text[WB_TEXT_LENGTH];
+        LoadText(IDS_START_FAILED, Text, ARRAYSIZE(Text));
+        MessageBoxW(NULL, Text, Title, MB_ICONERROR);
+        return 1;
+    }
+
+    Arguments = CommandLineToArgvW(GetCommandLineW(), &Count);
+    for (int Index = 1; Arguments && Index < Count; Index++)
+    {
+        if (Arguments[Index][0] != L'-' && Arguments[Index][0] != L'/')
+        {
+            Url = Arguments[Index];
+            break;
+        }
+    }
+    Utf8 = Url ? WideToUtf8(Url) : NULL;
+    ShowWindow(MainWindow, nShowCmd);
+    UpdateWindow(MainWindow);
+    if (Utf8 && BrowserNormalizeUrl(Utf8, Normalized, sizeof(Normalized)))
+    {
+        NavigateUtf8(Normalized, TRUE);
+    }
+    else
+    {
+        Navigate(L"about:blank", NULL, 0, NULL, TRUE);
+        if (Url)
+            ShowMessage(IDS_UNSUPPORTED, Url, L"about:blank");
+        SetFocus(AddressBox);
+    }
+    free(Utf8);
+    LocalFree(Arguments);
+
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+    {
+        if (HandleShortcut(&Message) || IsDialogMessageW(MainWindow, &Message))
+            continue;
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
+    }
+    WinHttpCloseHandle(Session);
+    if (UiFont)
+        DeleteObject(UiFont);
+    return (int)Message.wParam;
 }

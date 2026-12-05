@@ -1997,6 +1997,19 @@ typedef struct _OPEN_REPARSE_LIST {
     LIST_ENTRY OpenReparseList;
 } OPEN_REPARSE_LIST, *POPEN_REPARSE_LIST;
 
+DEFINE_GUID( /* 323eb6a8-affd-4d95-8230-863bce09d37a */
+    ECP_TYPE_OPEN_REPARSE_GUID,
+    0x323eb6a8,
+    0xaffd,
+    0x4d95,
+    0x82, 0x30, 0x86, 0x3b, 0xce, 0x09, 0xd3, 0x7a);
+
+DEFINE_GUID( GUID_ECP_QUERY_ON_CREATE,
+             0x1aca62e9,
+             0xabb4,
+             0x4ff2,
+             0xbb, 0x5c, 0x1c, 0x79, 0x2, 0x5e, 0x41, 0x7f );
+
 #ifdef __cplusplus
 }
 #endif
@@ -5957,6 +5970,15 @@ typedef struct USN_TRACK_MODIFIED_RANGES {
 #define WCIFS_REDIRECTION_FLAGS_CREATE_SERVICED_FROM_REMOTE_LAYER 8
 #define WCIFS_REDIRECTION_FLAGS_CREATE_SERVICED_FROM_SCRATCH 2
 
+#if (_WIN32_WINNT >= _WIN32_WINNT_WINBLUE)
+typedef struct _DUPLICATE_EXTENTS_DATA {
+    HANDLE FileHandle;
+    LARGE_INTEGER SourceFileOffset;
+    LARGE_INTEGER TargetFileOffset;
+    LARGE_INTEGER ByteCount;
+} DUPLICATE_EXTENTS_DATA, *PDUPLICATE_EXTENTS_DATA;
+#endif
+
 #if (((NTDDI_VERSION >= NTDDI_WIN10_RS2) && defined(_WIN64)))
 struct _DUPLICATE_EXTENTS_DATA32
 {
@@ -6544,48 +6566,48 @@ extern "C" {
 NTSTATUS NTAPI MapSecurityError(SECURITY_STATUS SecStatus);
 NTSTATUS NTAPI RtlGetAcesBufferSize(PACL Acl, PULONG AcesBufferSize);
 
+NTKERNELAPI BOOLEAN NTAPI CcAsyncCopyRead(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, BOOLEAN Wait, PVOID Buffer, PIO_STATUS_BLOCK IoStatus, PETHREAD IoIssuerThread, PCC_ASYNC_READ_CONTEXT AsyncReadContext);
+NTKERNELAPI NTSTATUS NTAPI CcErrorCallbackRoutine(PCC_ERROR_CALLBACK_CONTEXT Context);
+NTKERNELAPI void NTAPI CcInitializeCacheMapEx(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes, BOOLEAN PinAccess, PCACHE_MANAGER_CALLBACKS Callbacks, PVOID LazyWriteContext, ULONG Flags);
+NTKERNELAPI void NTAPI CcInitializeCacheMapEx2(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes, BOOLEAN PinAccess, PCACHE_MANAGER_CALLBACKS_EX AsyncCallbacks, PVOID LazyWriteContext, ULONG Flags);
+NTKERNELAPI BOOLEAN NTAPI CcIsCacheManagerCallbackNeeded(NTSTATUS Status);
+NTKERNELAPI NTSTATUS NTAPI CcRegisterExternalCacheEx(PFILE_OBJECT FileObject, PEXTERNAL_CACHE_CALLBACK_EX Callback, PVOID *ExternalCacheContext);
+NTKERNELAPI void NTAPI CcScheduleReadAheadEx(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, PETHREAD IoIssuerThread);
+NTKERNELAPI void NTAPI CcUnregisterExternalCacheEx(PVOID ExternalCacheContext);
+NTKERNELAPI NTSTATUS NTAPI CcUpdateExternalCacheInfoEx(PVOID ExternalCacheContext, PCC_DIRTY_PAGES_INFO DirtyPagesInfo);
+NTKERNELAPI void NTAPI FsRtlAddToTunnelCacheEx(TUNNEL *Cache, ULONGLONG DirectoryKey, UNICODE_STRING *ShortName, UNICODE_STRING *LongName, ULONG Flags, ULONG DataLength, void *Data);
+NTKERNELAPI PVOID NTAPI FsRtlAllocateAePushLock(POOL_TYPE PoolType, ULONG Tag);
+NTKERNELAPI NTSTATUS NTAPI FsRtlCheckOplockEx2(POPLOCK Oplock, PIRP Irp, ULONG Flags, ULONG FlagsEx2, PVOID CompletionRoutineContext, POPLOCK_WAIT_COMPLETE_ROUTINE CompletionRoutine, POPLOCK_FS_PREPOST_IRP PostIrpRoutine, ULONGLONG Timeout, PVOID NotifyContext, POPLOCK_NOTIFY_ROUTINE NotifyRoutine);
+NTKERNELAPI NTSTATUS NTAPI FsRtlCheckOplockForFsFilterCallback(POPLOCK Oplock, PVOID CallbackData, ULONG Flags);
+NTKERNELAPI NTSTATUS NTAPI FsRtlCheckUpperOplock(POPLOCK Oplock, ULONG NewLowerOplockState, PVOID CompletionRoutineContext, POPLOCK_WAIT_COMPLETE_ROUTINE CompletionRoutine, POPLOCK_FS_PREPOST_IRP PrePendRoutine, ULONG Flags);
+NTKERNELAPI BOOLEAN NTAPI FsRtlFindInTunnelCacheEx(TUNNEL *Cache, ULONGLONG DirectoryKey, UNICODE_STRING *Name, UNICODE_STRING *ShortName, UNICODE_STRING *LongName, ULONG Flags, ULONG *DataLength, void *Data);
+NTKERNELAPI void NTAPI FsRtlFreeAePushLock(PVOID AePushLock);
+NTKERNELAPI PLIST_ENTRY NTAPI FsRtlGetCurrentProcessLoaderList(void);
+NTKERNELAPI NTSTATUS NTAPI FsRtlGetSupportedFeatures(PDEVICE_OBJECT DeviceObject, PULONG SupportedFeatures);
+NTKERNELAPI BOOLEAN NTAPI FsRtlIs32BitProcess(PEPROCESS Process);
+NTKERNELAPI BOOLEAN NTAPI FsRtlIsDaxVolume(PFILE_OBJECT FileObject);
+NTKERNELAPI PFN_NUMBER NTAPI FsRtlIsExtentDangling(PFN_NUMBER StartPage, PFN_NUMBER NumberOfPages, ULONG Flags);
+NTKERNELAPI BOOLEAN NTAPI FsRtlIsMobileOS(void);
+NTKERNELAPI BOOLEAN NTAPI FsRtlIsNameInUnUpcasedExpression(PUNICODE_STRING Expression, PUNICODE_STRING Name, BOOLEAN IgnoreCase, PWCH UpcaseTable);
+NTKERNELAPI BOOLEAN NTAPI FsRtlIsNonEmptyDirectoryReparsePointAllowed(ULONG ReparseTag);
+NTKERNELAPI NTSTATUS NTAPI FsRtlIssueDeviceIoControl(PDEVICE_OBJECT DeviceObject, ULONG IoCtl, UCHAR Flags, PVOID InputBuffer, ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength, PULONG_PTR IosbInformation);
+NTKERNELAPI LOGICAL NTAPI FsRtlIsSystemPagingFile(PFILE_OBJECT FileObject);
+NTKERNELAPI NTSTATUS NTAPI FsRtlKernelFsControlFile(PFILE_OBJECT FileObject, ULONG FsControlCode, PVOID InputBuffer, ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength, PULONG RetOutputBufferSize);
+NTKERNELAPI NTSTATUS NTAPI FsRtlMdlReadEx(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, ULONG LockKey, PMDL *MdlChain, PIO_STATUS_BLOCK IoStatus);
+NTKERNELAPI NTSTATUS NTAPI FsRtlOplockBreakH2(POPLOCK Oplock, PIRP Irp, ULONG Flags, PVOID Context, POPLOCK_WAIT_COMPLETE_ROUTINE CompletionRoutine, POPLOCK_FS_PREPOST_IRP PostIrpRoutine, PACCESS_MASK GrantedAccess, PUSHORT ShareAccess);
+NTKERNELAPI PEPROCESS NTAPI FsRtlOplockGetAnyBreakOwnerProcess(POPLOCK Oplock);
+NTKERNELAPI NTSTATUS NTAPI FsRtlPrepareMdlWriteEx(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, ULONG LockKey, PMDL *MdlChain, PIO_STATUS_BLOCK IoStatus);
+NTKERNELAPI NTSTATUS NTAPI FsRtlQueryCachedVdl(PFILE_OBJECT FileObject, PLONGLONG Vdl);
+NTKERNELAPI NTSTATUS NTAPI FsRtlQueryInformationFile(PFILE_OBJECT FileObject, PVOID FileInformation, ULONG Length, FILE_INFORMATION_CLASS FileInformationClass, PULONG RetFileInformationSize);
+NTKERNELAPI NTSTATUS NTAPI FsRtlSetDriverBacking(PDRIVER_OBJECT DriverObj, ULONG Flags);
+NTKERNELAPI NTSTATUS NTAPI FsRtlUpperOplockFsctrl(POPLOCK Oplock, PIRP Irp, ULONG OpenCount, ULONG LowerOplockState, ULONG Flags);
+NTKERNELAPI NTSTATUS NTAPI FsRtlVolumeDeviceToCorrelationId(PDEVICE_OBJECT VolumeDeviceObject, GUID *Guid);
 /* TODO: LiberNT does not implement the functions below yet */
-BOOLEAN CcAsyncCopyRead(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, BOOLEAN Wait, PVOID Buffer, PIO_STATUS_BLOCK IoStatus, PETHREAD IoIssuerThread, PCC_ASYNC_READ_CONTEXT AsyncReadContext);
-NTSTATUS CcErrorCallbackRoutine(PCC_ERROR_CALLBACK_CONTEXT Context);
 LONGLONG CcGetCacheFileSize(const SECTION_OBJECT_POINTERS *SectionObjectPointer);
-void CcInitializeCacheMapEx(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes, BOOLEAN PinAccess, PCACHE_MANAGER_CALLBACKS Callbacks, PVOID LazyWriteContext, ULONG Flags);
-void CcInitializeCacheMapEx2(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes, BOOLEAN PinAccess, PCACHE_MANAGER_CALLBACKS_EX AsyncCallbacks, PVOID LazyWriteContext, ULONG Flags);
-BOOLEAN CcIsCacheManagerCallbackNeeded(NTSTATUS Status);
-NTSTATUS CcRegisterExternalCacheEx(PFILE_OBJECT FileObject, PEXTERNAL_CACHE_CALLBACK_EX Callback, PVOID *ExternalCacheContext);
-void CcScheduleReadAheadEx(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, PETHREAD IoIssuerThread);
 void CcSetCacheFileSize(PSECTION_OBJECT_POINTERS SectionObjectPointer, LONGLONG NewFileSize);
 NTSTATUS CcSetCacheFileSizes(PSECTION_OBJECT_POINTERS SectionObjectPointer, PCC_FILE_SIZES FileSizes);
-void CcUnregisterExternalCacheEx(PVOID ExternalCacheContext);
-NTSTATUS CcUpdateExternalCacheInfoEx(PVOID ExternalCacheContext, PCC_DIRTY_PAGES_INFO DirtyPagesInfo);
-void FsRtlAddToTunnelCacheEx(TUNNEL *Cache, ULONGLONG DirectoryKey, UNICODE_STRING *ShortName, UNICODE_STRING *LongName, ULONG Flags, ULONG DataLength, void *Data);
-PVOID FsRtlAllocateAePushLock(POOL_TYPE PoolType, ULONG Tag);
 NTKERNELAPI BOOLEAN NTAPI FsRtlCheckFileSystemFilterCallbacksRegistered(struct _DRIVER_OBJECT *FilterDriverObject);
-NTSTATUS FsRtlCheckOplockEx2(POPLOCK Oplock, PIRP Irp, ULONG Flags, ULONG FlagsEx2, PVOID CompletionRoutineContext, POPLOCK_WAIT_COMPLETE_ROUTINE CompletionRoutine, POPLOCK_FS_PREPOST_IRP PostIrpRoutine, ULONGLONG Timeout, PVOID NotifyContext, POPLOCK_NOTIFY_ROUTINE NotifyRoutine);
-NTSTATUS FsRtlCheckOplockForFsFilterCallback(POPLOCK Oplock, PVOID CallbackData, ULONG Flags);
-NTSTATUS FsRtlCheckUpperOplock(POPLOCK Oplock, ULONG NewLowerOplockState, PVOID CompletionRoutineContext, POPLOCK_WAIT_COMPLETE_ROUTINE CompletionRoutine, POPLOCK_FS_PREPOST_IRP PrePendRoutine, ULONG Flags);
-BOOLEAN FsRtlFindInTunnelCacheEx(TUNNEL *Cache, ULONGLONG DirectoryKey, UNICODE_STRING *Name, UNICODE_STRING *ShortName, UNICODE_STRING *LongName, ULONG Flags, ULONG *DataLength, void *Data);
-void FsRtlFreeAePushLock(PVOID AePushLock);
-PLIST_ENTRY FsRtlGetCurrentProcessLoaderList(void);
-NTSTATUS FsRtlGetSupportedFeatures(PDEVICE_OBJECT DeviceObject, PULONG SupportedFeatures);
-BOOLEAN FsRtlIs32BitProcess(PEPROCESS Process);
-BOOLEAN FsRtlIsDaxVolume(PFILE_OBJECT FileObject);
-PFN_NUMBER FsRtlIsExtentDangling(PFN_NUMBER StartPage, PFN_NUMBER NumberOfPages, ULONG Flags);
-BOOLEAN FsRtlIsMobileOS(void);
-BOOLEAN FsRtlIsNameInUnUpcasedExpression(PUNICODE_STRING Expression, PUNICODE_STRING Name, BOOLEAN IgnoreCase, PWCH UpcaseTable);
-BOOLEAN FsRtlIsNonEmptyDirectoryReparsePointAllowed(ULONG ReparseTag);
-NTSTATUS FsRtlIssueDeviceIoControl(PDEVICE_OBJECT DeviceObject, ULONG IoCtl, UCHAR Flags, PVOID InputBuffer, ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength, PULONG_PTR IosbInformation);
-LOGICAL FsRtlIsSystemPagingFile(PFILE_OBJECT FileObject);
-NTSTATUS FsRtlKernelFsControlFile(PFILE_OBJECT FileObject, ULONG FsControlCode, PVOID InputBuffer, ULONG InputBufferLength, PVOID OutputBuffer, ULONG OutputBufferLength, PULONG RetOutputBufferSize);
-NTSTATUS FsRtlMdlReadEx(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, ULONG LockKey, PMDL *MdlChain, PIO_STATUS_BLOCK IoStatus);
-NTSTATUS FsRtlOplockBreakH2(POPLOCK Oplock, PIRP Irp, ULONG Flags, PVOID Context, POPLOCK_WAIT_COMPLETE_ROUTINE CompletionRoutine, POPLOCK_FS_PREPOST_IRP PostIrpRoutine, PACCESS_MASK GrantedAccess, PUSHORT ShareAccess);
-PEPROCESS FsRtlOplockGetAnyBreakOwnerProcess(POPLOCK Oplock);
-NTSTATUS FsRtlPrepareMdlWriteEx(PFILE_OBJECT FileObject, PLARGE_INTEGER FileOffset, ULONG Length, ULONG LockKey, PMDL *MdlChain, PIO_STATUS_BLOCK IoStatus);
-NTSTATUS FsRtlQueryCachedVdl(PFILE_OBJECT FileObject, PLONGLONG Vdl);
-NTSTATUS FsRtlQueryInformationFile(PFILE_OBJECT FileObject, PVOID FileInformation, ULONG Length, FILE_INFORMATION_CLASS FileInformationClass, PULONG RetFileInformationSize);
-NTSTATUS FsRtlRegisterUncProviderEx2(PCUNICODE_STRING RedirDevName, PDEVICE_OBJECT DeviceObject, const FSRTL_UNC_PROVIDER_REGISTRATION *Registration, PHANDLE MupHandle);
-NTSTATUS FsRtlSetDriverBacking(PDRIVER_OBJECT DriverObj, ULONG Flags);
-NTSTATUS FsRtlUpperOplockFsctrl(POPLOCK Oplock, PIRP Irp, ULONG OpenCount, ULONG LowerOplockState, ULONG Flags);
-NTSTATUS FsRtlVolumeDeviceToCorrelationId(PDEVICE_OBJECT VolumeDeviceObject, GUID *Guid);
+NTKERNELAPI NTSTATUS NTAPI FsRtlRegisterUncProviderEx2(PCUNICODE_STRING RedirDevName, PDEVICE_OBJECT DeviceObject, const FSRTL_UNC_PROVIDER_REGISTRATION *Registration, PHANDLE MupHandle);
 NTSTATUS NTAPI IoApplyPriorityInfoThread(PIO_PRIORITY_INFO InputPriorityInfo, PIO_PRIORITY_INFO OutputPriorityInfo, PETHREAD Thread);
 NTKERNELAPI BOOLEAN NTAPI IoCheckFileObjectOpenedAsCopyDestination(PFILE_OBJECT FileObject);
 NTKERNELAPI BOOLEAN NTAPI IoCheckFileObjectOpenedAsCopySource(PFILE_OBJECT FileObject);
@@ -6618,7 +6640,7 @@ NTSYSAPI CHAR NTAPI RtlQueryProcessPlaceholderCompatibilityMode(void);
 NTSYSAPI CHAR NTAPI RtlQueryThreadPlaceholderCompatibilityMode(void);
 NTSYSAPI CHAR NTAPI RtlSetProcessPlaceholderCompatibilityMode(CHAR Mode);
 NTSYSAPI CHAR NTAPI RtlSetThreadPlaceholderCompatibilityMode(CHAR Mode);
-NTSTATUS RtlUnicodeStringToUTF8String(PUTF8_STRING DestinationString, PCUNICODE_STRING SourceString, BOOLEAN AllocateDestinationString);
+NTSYSAPI NTSTATUS NTAPI RtlUnicodeStringToUTF8String(PUTF8_STRING DestinationString, PCUNICODE_STRING SourceString, BOOLEAN AllocateDestinationString);
 BOOLEAN NTAPI SeAccessCheckFromStateEx(PSECURITY_DESCRIPTOR SecurityDescriptor, PACCESS_TOKEN PrimaryToken, PACCESS_TOKEN ClientToken, ACCESS_MASK DesiredAccess, ACCESS_MASK PreviouslyGrantedAccess, PPRIVILEGE_SET *Privileges, PGENERIC_MAPPING GenericMapping, KPROCESSOR_MODE AccessMode, PACCESS_MASK GrantedAccess, PNTSTATUS AccessStatus);
 void NTAPI SeAdjustAccessStateForAccessConstraints(PVOID ObjectType, PSECURITY_DESCRIPTOR SecurityDescriptor, PACCESS_STATE AccessState);
 void NTAPI SeAdjustAccessStateForTrustLabel(PVOID ObjectType, PSECURITY_DESCRIPTOR SecurityDescriptor, PACCESS_STATE AccessState);

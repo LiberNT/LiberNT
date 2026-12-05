@@ -46,7 +46,7 @@
 @ stub MFCreateNSCByteStreamPlugin
 @ stub MFCreateNetSchemePlugin
 @ stub MFCreatePMPHost
-@ stub MFCreatePMPMediaSession
+@ stdcall MFCreatePMPMediaSession(long ptr ptr ptr)
 @ stub MFCreatePMPServer
 @ stdcall MFCreatePresentationClock(ptr)
 @ stub MFCreatePresentationDescriptorFromASFProfile

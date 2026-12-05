@@ -2,7 +2,7 @@
 @ stdcall NetApiBufferFree(ptr)
 @ stdcall NetApiBufferReallocate(ptr long ptr)
 @ stdcall NetApiBufferSize(ptr ptr)
-@ stub NetRemoteComputerSupports
+@ stdcall NetRemoteComputerSupports(wstr long ptr)
 @ stdcall NetapipBufferAllocate(long ptr) NetApiBufferAllocate
 @ stub NetpIsComputerNameValid
 @ stub NetpIsDomainNameValid

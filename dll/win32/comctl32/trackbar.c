@@ -1803,6 +1803,10 @@ TRACKBAR_StyleChanged (TRACKBAR_INFO *infoPtr, WPARAM wStyleType,
     infoPtr->dwStyle = lpss->styleNew;
     TRACKBAR_RecalculateAll(infoPtr);
     TRACKBAR_InvalidateAll(infoPtr);
+#ifdef __REACTOS__
+    UpdateWindow(infoPtr->hwndSelf);
+    TRACKBAR_InvalidateAll(infoPtr);
+#endif
     return 0;
 }
 

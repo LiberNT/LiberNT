@@ -43,6 +43,8 @@ static const SETUP_PAGE_INFO ComponentPages[] =
 };
 
 static BOOL ComponentsOnly;
+/* oobe.exe /unattended: the first logon of an unattended install (target.c ScheduleFirstBootComponents) */
+static BOOL UnattendedComponents;
 static BOOL FirstBootRun;
 
 static const SETUP_PAGE_INFO OobePages[] =
@@ -771,8 +773,7 @@ FinishPageProc(
 
         case WM_TIMER:
             KillTimer(hwndDlg, 1);
-            DPRINT1("First-boot settings not applied within %u ms\n", OOBE_APPLY_TIMEOUT);
-            EndDialog(GetParent(hwndDlg), IDCANCEL);
+            DPRINT1("First-boot settings are still being applied after %u ms\n", OOBE_APPLY_TIMEOUT);
             return TRUE;
 
         case PM_INSTALL_DONE:
@@ -1027,8 +1028,19 @@ wWinMain(
     ULONG FirstPage;
 
     ComponentsOnly = (wcsstr(lpszCmdLine, L"/components") != NULL);
+    UnattendedComponents = (wcsstr(lpszCmdLine, L"/unattended") != NULL);
     ProcessHeap = GetProcessHeap();
     SetupData.hInstance = hInst;
+
+    /* An unattended install skips the components page and installs the components marked Unattended silently.
+     * The Run entry goes only once they are done, so a restart in the middle tries again at the next logon. */
+    if (UnattendedComponents)
+    {
+        if (!HasAutomationPayload())
+            InstallUnattendedComponents();
+        EndFirstBootSetup();
+        return OOBE_SKIPPED;
+    }
 
     FirstBootRun = EndFirstBootSetup();
     if (!ComponentsOnly)

@@ -32,6 +32,10 @@ static LIST_ENTRY AfdAddressListChangeSockets;
 static FAST_MUTEX AfdAddressListChangeLock;
 static UNICODE_STRING AfdTdiClientName = RTL_CONSTANT_STRING(L"AFD");
 static HANDLE AfdTdiBindingHandle;
+/* Maximum time a detached endpoint waits for its peer to reopen the send window. */
+#define AFD_BACKGROUND_CLOSE_TIMEOUT (-120LL * 10000000)
+
+static KDEFERRED_ROUTINE AfdDisconnectTimeoutDpc;
 
 void OskitDumpBuffer( PCHAR Data, UINT Len ) {
     unsigned int i;
@@ -454,7 +458,22 @@ AfdCreateSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         }
     }
 
+    FCB->DisconnectWorkItem = IoAllocateWorkItem(DeviceObject);
+    if (!FCB->DisconnectWorkItem)
+    {
+        if (FCB->ReceiveWorkItem)
+            IoFreeWorkItem(FCB->ReceiveWorkItem);
+        ExFreePoolWithTag(FCB, TAG_AFD_FCB);
+        Irp->IoStatus.Status = STATUS_NO_MEMORY;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_NO_MEMORY;
+    }
+
     KeInitializeMutex( &FCB->Mutex, 0 );
+    KeInitializeTimer( &FCB->DisconnectTimer );
+    KeInitializeDpc( &FCB->DisconnectDpc, AfdDisconnectTimeoutDpc, FCB );
+    KeInitializeEvent( &FCB->DisconnectWorkerDone, NotificationEvent, TRUE );
+    FCB->DisconnectWorkerActive = 0;
 
     for( i = 0; i < MAX_FUNCTIONS; i++ ) {
         InitializeListHead( &FCB->PendingIrpList[i] );
@@ -478,6 +497,7 @@ AfdCreateSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         if( !FCB->TdiDeviceName.Buffer ) {
             if (FCB->ReceiveWorkItem)
                 IoFreeWorkItem(FCB->ReceiveWorkItem);
+            IoFreeWorkItem(FCB->DisconnectWorkItem);
             ExFreePoolWithTag(FCB, TAG_AFD_FCB);
             AFD_DbgPrint(MID_TRACE,("Could not copy target string\n"));
             Irp->IoStatus.Status = STATUS_NO_MEMORY;
@@ -514,6 +534,7 @@ AfdCreateSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         }
         if (FCB->ReceiveWorkItem)
             IoFreeWorkItem(FCB->ReceiveWorkItem);
+        IoFreeWorkItem(FCB->DisconnectWorkItem);
         ExFreePoolWithTag(FCB, TAG_AFD_FCB);
         FileObject->FsContext = NULL;
     }
@@ -650,22 +671,33 @@ AfdCleanupSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     if( !SocketAcquireStateLock( FCB ) ) return LostSocket(Irp);
 
     FCB->CleanedUp = TRUE;
+    if (FCB->BackgroundDisconnect && FCB->SendIrp.InFlightRequest)
+    {
+        /* Only a detached endpoint has a bounded background lifetime. A live
+         * socket can still receive data after shutdown(SD_SEND). */
+        LARGE_INTEGER DueTime;
+        DueTime.QuadPart = AFD_BACKGROUND_CLOSE_TIMEOUT;
+        KeSetTimer(&FCB->DisconnectTimer, DueTime, &FCB->DisconnectDpc);
+    }
 
     ConnectedStream = !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) &&
                       FCB->SharedData.State == SOCKET_STATE_CONNECTED;
     if (ConnectedStream)
     {
-        while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV]))
+        for (Function = FUNCTION_RECV; Function <= FUNCTION_SEND; Function++)
         {
-            CurrentEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_RECV]);
-            CurrentIrp = CONTAINING_RECORD(CurrentEntry, IRP, Tail.Overlay.ListEntry);
-            CleanupPendingIrp(FCB, CurrentIrp, IoGetCurrentIrpStackLocation(CurrentIrp), NULL);
-            CurrentIrp->IoStatus.Status = STATUS_CONNECTION_ABORTED;
-            CurrentIrp->IoStatus.Information = 0;
-            if (CurrentIrp->MdlAddress)
-                UnlockRequest(CurrentIrp, IoGetCurrentIrpStackLocation(CurrentIrp));
-            (void)IoSetCancelRoutine(CurrentIrp, NULL);
-            IoCompleteRequest(CurrentIrp, IO_NETWORK_INCREMENT);
+            while (!IsListEmpty(&FCB->PendingIrpList[Function]))
+            {
+                CurrentEntry = RemoveHeadList(&FCB->PendingIrpList[Function]);
+                CurrentIrp = CONTAINING_RECORD(CurrentEntry, IRP, Tail.Overlay.ListEntry);
+                CleanupPendingIrp(FCB, CurrentIrp, IoGetCurrentIrpStackLocation(CurrentIrp), NULL);
+                CurrentIrp->IoStatus.Status = STATUS_CONNECTION_ABORTED;
+                CurrentIrp->IoStatus.Information = 0;
+                if (CurrentIrp->MdlAddress)
+                    UnlockRequest(CurrentIrp, IoGetCurrentIrpStackLocation(CurrentIrp));
+                (void)IoSetCancelRoutine(CurrentIrp, NULL);
+                IoCompleteRequest(CurrentIrp, IO_NETWORK_INCREMENT);
+            }
         }
     }
 
@@ -687,6 +719,8 @@ AfdCleanupSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     KillSelectsForFCB( FCB->DeviceExt, FileObject, FALSE );
 
     SocketStateUnlock( FCB );
+
+    AfdCancelSuperAcceptFor( FileObject );
 
     if (!ConnectedStream)
         AfdRundownTdi(FCB, FileObject);
@@ -776,6 +810,12 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     if (FCB->ReceiveWorkItem)
         IoFreeWorkItem(FCB->ReceiveWorkItem);
 
+    KeCancelTimer(&FCB->DisconnectTimer);
+    KeFlushQueuedDpcs();
+    KeWaitForSingleObject(&FCB->DisconnectWorkerDone, Executive, KernelMode, FALSE, NULL);
+    if (FCB->DisconnectWorkItem)
+        IoFreeWorkItem(FCB->DisconnectWorkItem);
+
     ExFreePoolWithTag(FCB, TAG_AFD_FCB);
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -785,6 +825,17 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     AFD_DbgPrint(MID_TRACE, ("Returning success.\n"));
 
     return STATUS_SUCCESS;
+}
+
+/* Keep the socket endpoint alive while a previously accepted send drains. */
+static VOID
+AfdReleaseBackgroundDisconnect(PAFD_FCB FCB)
+{
+    if (FCB->BackgroundDisconnect)
+    {
+        FCB->BackgroundDisconnect = FALSE;
+        ObDereferenceObjectDeferDelete(FCB->FileObject);
+    }
 }
 
 static IO_COMPLETION_ROUTINE DisconnectComplete;
@@ -831,6 +882,7 @@ DisconnectComplete(PDEVICE_OBJECT DeviceObject,
     }
 
     FCB->DisconnectPending = FALSE;
+    AfdReleaseBackgroundDisconnect(FCB);
 
     while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_DISCONNECT]))
     {
@@ -873,6 +925,8 @@ DoDisconnect(PAFD_FCB FCB)
         return STATUS_PENDING;
     }
 
+    KeCancelTimer(&FCB->DisconnectTimer);
+
     FCB->ConnectCallInfo->UserData = FCB->DisconnectData;
     FCB->ConnectCallInfo->UserDataLength = FCB->DisconnectDataSize;
     FCB->ConnectCallInfo->Options = FCB->DisconnectOptions;
@@ -889,9 +943,79 @@ DoDisconnect(PAFD_FCB FCB)
     if (Status != STATUS_PENDING)
     {
         FCB->DisconnectPending = FALSE;
+        AfdReleaseBackgroundDisconnect(FCB);
     }
 
     return Status;
+}
+
+static
+VOID
+NTAPI
+AfdDisconnectTimeoutWorker(PDEVICE_OBJECT DeviceObject,
+                           PVOID Context)
+{
+    PAFD_FCB FCB = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    if (SocketAcquireStateLock(FCB))
+    {
+        if (FCB->DisconnectPending &&
+            FCB->SharedData.State != SOCKET_STATE_CLOSED &&
+            !FCB->DisconnectIrp.InFlightRequest &&
+            (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]) || FCB->SendIrp.InFlightRequest))
+        {
+            if (FCB->BackgroundDisconnect)
+            {
+                /* The peer did not drain the accepted data. Report a reset rather
+                 * than acknowledging a graceful EOF after discarding bytes. */
+                FCB->DisconnectFlags = TDI_DISCONNECT_ABORT;
+                DoDisconnect(FCB);
+            }
+            else
+            {
+                if (FCB->SendIrp.InFlightRequest)
+                    IoCancelIrp(FCB->SendIrp.InFlightRequest);
+                if (!FCB->SendIrp.InFlightRequest)
+                {
+                    AfdFailSendQueue(FCB, STATUS_TIMEOUT);
+                    RetryDisconnectCompletion(FCB);
+                }
+            }
+        }
+
+        SocketStateUnlock(FCB);
+    }
+
+    if (InterlockedDecrement(&FCB->DisconnectWorkerActive) == 0)
+        KeSetEvent(&FCB->DisconnectWorkerDone, IO_NO_INCREMENT, FALSE);
+}
+
+static
+VOID
+NTAPI
+AfdDisconnectTimeoutDpc(PKDPC Dpc,
+                        PVOID DeferredContext,
+                        PVOID SystemArgument1,
+                        PVOID SystemArgument2)
+{
+    PAFD_FCB FCB = DeferredContext;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+
+    if (InterlockedIncrement(&FCB->DisconnectWorkerActive) == 1)
+    {
+        KeClearEvent(&FCB->DisconnectWorkerDone);
+        IoQueueWorkItem(FCB->DisconnectWorkItem, AfdDisconnectTimeoutWorker,
+                        DelayedWorkQueue, FCB);
+    }
+    else
+    {
+        InterlockedDecrement(&FCB->DisconnectWorkerActive);
+    }
 }
 
 VOID
@@ -922,6 +1046,9 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     UNREFERENCED_PARAMETER(DeviceObject);
 
     if (!SocketAcquireStateLock(FCB)) return LostSocket(Irp);
+
+    if (FCB->CleanedUp)
+        return UnlockAndMaybeComplete(FCB, STATUS_FILE_CLOSED, Irp, 0);
 
     if (!(DisReq = LockRequest(Irp, IrpSp, FALSE, NULL)))
         return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY,
@@ -986,6 +1113,12 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
         if (FCB->DisconnectPending)
         {
+            /* A repeated graceful close shares the original drain and deadline. */
+            if (FCB->BackgroundDisconnect && Flags == TDI_DISCONNECT_RELEASE && !DisReq->Timeout.QuadPart)
+                return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
+
+            /* The replacing request owns a file reference through its own IRP. */
+            AfdReleaseBackgroundDisconnect(FCB);
             if (FCB->DisconnectIrp.InFlightRequest)
             {
                 IoCancelIrp(FCB->DisconnectIrp.InFlightRequest);
@@ -993,6 +1126,7 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             }
             else
             {
+                KeCancelTimer(&FCB->DisconnectTimer);
                 while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_DISCONNECT]))
                 {
                     CurrentEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_DISCONNECT]);
@@ -1012,6 +1146,17 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         FCB->SendClosed = TRUE;
         FCB->PollState &= ~AFD_EVENT_SEND;
 
+        /* A zero wait on a graceful disconnect lets the caller close its handle.
+         * The in-flight lower send and the queued sends contain accepted bytes.
+         * The last send completion starts the disconnect after they drain. */
+        if (Flags == TDI_DISCONNECT_RELEASE && !DisReq->Timeout.QuadPart &&
+            FCB->SendIrp.InFlightRequest)
+        {
+            ObReferenceObject(FileObject);
+            FCB->BackgroundDisconnect = TRUE;
+            return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
+        }
+
         Status = QueueUserModeIrp(FCB, Irp, FUNCTION_DISCONNECT);
         if (Status == STATUS_PENDING)
         {
@@ -1020,6 +1165,20 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             {
                 /* Go ahead and execute the disconnect because we're ready for it */
                 Status = DoDisconnect(FCB);
+            }
+            else if (FCB->DisconnectTimeout.QuadPart == 0)
+            {
+                if (FCB->SendIrp.InFlightRequest)
+                    IoCancelIrp(FCB->SendIrp.InFlightRequest);
+                if (!FCB->SendIrp.InFlightRequest)
+                {
+                    AfdFailSendQueue(FCB, STATUS_FILE_CLOSED);
+                    Status = DoDisconnect(FCB);
+                }
+            }
+            else
+            {
+                KeSetTimer(&FCB->DisconnectTimer, FCB->DisconnectTimeout, &FCB->DisconnectDpc);
             }
 
             if (Status != STATUS_PENDING)

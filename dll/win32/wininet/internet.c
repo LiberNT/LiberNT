@@ -1686,6 +1686,10 @@ static const object_vtbl_t APPINFOVtbl = {
 };
 
 
+#ifdef __REACTOS__
+LONG WININET_SessionOpened;
+#endif
+
 /***********************************************************************
  *           InternetOpenW   (WININET.@)
  *
@@ -1752,6 +1756,7 @@ HINTERNET WINAPI InternetOpenW(LPCWSTR lpszAgent, DWORD dwAccessType,
     lpwai->proxyUsername = NULL;
     lpwai->proxyPassword = NULL;
 #ifdef __REACTOS__
+    InterlockedExchange(&WININET_SessionOpened, 1);
     InitializeSRWLock(&lpwai->synced_lock);
     list_init(&lpwai->synced_urls);
     lpwai->preconfig = dwAccessType == INTERNET_OPEN_TYPE_PRECONFIG;

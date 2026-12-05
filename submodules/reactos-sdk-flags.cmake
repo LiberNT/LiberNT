@@ -22,6 +22,9 @@ function(reactos_sdk_flags _prefix)
     endforeach()
     set(_defines "-D_DLL -D_UCRT -D__USE_CRTIMP -D__REACTOS__ -D_CRT_DECLARE_NONSTDC_NAMES=1 -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00")
     set(_codegen "-fms-extensions ${_sdk_ARCH_FLAGS}")
+    if(_sdk_ARCH STREQUAL "arm")
+        string(APPEND _defines " -D_M_ARM=7 -D_M_ARMT=7 -D_M_THUMB=7 -D_ARM_")
+    endif()
 
     set(_builtins_arch "${_sdk_ARCH}")
     if(_sdk_ARCH STREQUAL "arm64ec")
@@ -33,6 +36,11 @@ function(reactos_sdk_flags _prefix)
         list(APPEND _libraries "${_sdk_LIBDIR}/libchpe.a")
     elseif(_sdk_ARCH STREQUAL "aarch64" AND EXISTS "${_sdk_LIBDIR}/libsetjmp.a")
         list(APPEND _libraries "${_sdk_LIBDIR}/libsetjmp.a")
+    endif()
+    set(_load_config_link "")
+    if(_sdk_ARCH STREQUAL "aarch64" AND EXISTS "${_sdk_LIBDIR}/libloadconfig.a")
+        list(APPEND _libraries "${_sdk_LIBDIR}/libloadconfig.a")
+        set(_load_config_link " -Wl,-u,_load_config_used")
     endif()
     if(_sdk_CRT STREQUAL "full")
         list(APPEND _libraries
@@ -64,6 +72,6 @@ function(reactos_sdk_flags _prefix)
         "${_sdk_CXX_RUNTIME}/lib/libc++.a ${_sdk_CXX_RUNTIME}/lib/libc++abi.a ${_sdk_CXX_RUNTIME}/lib/libunwind.a ${_libraries}"
         PARENT_SCOPE)
     set(${_prefix}_LINK_FLAGS
-        "-nostdlib -fuse-ld=lld -L${_sdk_LIBDIR} -Wl,--disable-auto-import,--disable-stdcall-fixup"
+        "-nostdlib -fuse-ld=lld -L${_sdk_LIBDIR} -Wl,--disable-auto-import,--disable-stdcall-fixup${_load_config_link}"
         PARENT_SCOPE)
 endfunction()

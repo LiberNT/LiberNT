@@ -127,7 +127,7 @@ START_TEST(software_adapter)
             ok(Desc.SubSysId == 0 && Desc.Revision == 0, "adapter %u: subsystem %#x revision %#x\n",
                Index, Desc.SubSysId, Desc.Revision);
             ok(Desc.DedicatedVideoMemory == 0, "adapter %u: %Iu bytes of dedicated video memory\n",
-               Index, Desc.DedicatedVideoMemory);
+               Index, (size_t)Desc.DedicatedVideoMemory);
         }
         if (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
             ok(Outputs == 0, "adapter %u: software adapter has %u outputs\n", Index, Outputs);

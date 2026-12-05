@@ -44,6 +44,10 @@ elseif(ARCH STREQUAL "arm64")
         set(_mesa_d3d_umd_name rpi5vc4d3d)
     endif()
     set(_mesa_support_targets rpi3vc4kmt vc4kmt zlib)
+elseif(ARCH STREQUAL "arm")
+    set(_mesa_processor arm)
+    set(_mesa_triple armv7-w64-mingw32)
+    set(_mesa_support_targets rpi3vc4kmt vc4kmt zlib)
 elseif(ARCH STREQUAL "riscv64")
     set(_mesa_processor riscv64)
     set(_mesa_triple riscv64-w64-mingw32)
@@ -58,7 +62,7 @@ elseif(ARCH STREQUAL "riscv64")
     set(_mesa_support_targets pvrkmt)
     set(_mesa_d3d_umd_name d3d10zink)
 else()
-    message(FATAL_ERROR "Mesa Gallium requires an i386, amd64, arm64 or riscv64 target.")
+    message(FATAL_ERROR "Mesa Gallium requires an i386, amd64, arm, arm64 or riscv64 target.")
 endif()
 string(JOIN " " _mesa_arch_flags ${_mesa_arch_flags})
 
@@ -113,7 +117,7 @@ set(_mesa_sdk_targets
 if(ARM64EC_RUNTIME)
     list(APPEND _mesa_sdk_targets chpe)
 elseif(ARCH STREQUAL "arm64")
-    list(APPEND _mesa_sdk_targets setjmp)
+    list(APPEND _mesa_sdk_targets setjmp loadconfig)
 endif()
 export_sdk_libraries(mesa_reactos_sdk_libs "${MESA_SDK_LIBDIR}"
     LIBRARIES ${_mesa_sdk_targets}
@@ -201,8 +205,8 @@ ExternalProject_Add(mesa_gallium_build
         -DREACTOS_SDK_BUILD_DIR:PATH=${REACTOS_BINARY_DIR}
         -DREACTOS_SDK_LIBDIR:PATH=${MESA_SDK_LIBDIR}
         -DREACTOS_SDK_CXX_RUNTIME:PATH=${REACTOS_LIBCXX_ROOT}
-        -DMESA_REACTOS_SOURCE_DIR:PATH=${REACTOS_SOURCE_DIR}
-        -DMESA_REACTOS_BUILD_DIR:PATH=${REACTOS_BINARY_DIR}
+        -DMESA_LIBERNT_SOURCE_DIR:PATH=${REACTOS_SOURCE_DIR}
+        -DMESA_LIBERNT_BUILD_DIR:PATH=${REACTOS_BINARY_DIR}
         -DMESA_ARCH:STRING=${_mesa_arch}
         -DMESA_WGL_DLL_NAME:STRING=mesa_gallium
         -DMESA_ASSERTIONS:BOOL=${_mesa_assertions}

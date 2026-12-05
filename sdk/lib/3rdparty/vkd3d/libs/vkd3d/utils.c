@@ -52,6 +52,7 @@ static const struct vkd3d_format vkd3d_formats[] =
     {DXGI_FORMAT_R10G10B10A2_UNORM,     VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_R10G10B10A2_UINT,      VK_FORMAT_A2B10G10R10_UINT_PACK32,  4,  1, 1,  1, COLOR, 1, UINT},
     {DXGI_FORMAT_R11G11B10_FLOAT,       VK_FORMAT_B10G11R11_UFLOAT_PACK32,  4,  1, 1,  1, COLOR, 1},
+    {DXGI_FORMAT_R9G9B9E5_SHAREDEXP,    VK_FORMAT_E5B9G9R9_UFLOAT_PACK32,   4,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_R8G8_TYPELESS,         VK_FORMAT_R8G8_UNORM,               2,  1, 1,  1, COLOR, 1, TYPELESS},
     {DXGI_FORMAT_R8G8_UNORM,            VK_FORMAT_R8G8_UNORM,               2,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_R8G8_UINT,             VK_FORMAT_R8G8_UINT,                2,  1, 1,  1, COLOR, 1, UINT},
@@ -551,33 +552,6 @@ DXGI_FORMAT vkd3d_get_dxgi_format(VkFormat format)
 
     FIXME("Unhandled Vulkan format %#x.\n", format);
     return DXGI_FORMAT_UNKNOWN;
-}
-
-bool is_valid_feature_level(D3D_FEATURE_LEVEL feature_level)
-{
-    static const D3D_FEATURE_LEVEL valid_feature_levels[] =
-    {
-        D3D_FEATURE_LEVEL_12_2,
-        D3D_FEATURE_LEVEL_12_1,
-        D3D_FEATURE_LEVEL_12_0,
-        D3D_FEATURE_LEVEL_11_1,
-        D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_10_0,
-        D3D_FEATURE_LEVEL_9_3,
-        D3D_FEATURE_LEVEL_9_2,
-        D3D_FEATURE_LEVEL_9_1,
-        D3D_FEATURE_LEVEL_1_0_CORE,
-    };
-    unsigned int i;
-
-    for (i = 0; i < ARRAY_SIZE(valid_feature_levels); ++i)
-    {
-        if (valid_feature_levels[i] == feature_level)
-            return true;
-    }
-
-    return false;
 }
 
 bool is_write_resource_state(D3D12_RESOURCE_STATES state)

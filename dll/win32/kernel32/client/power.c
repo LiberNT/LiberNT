@@ -17,6 +17,8 @@
 #define NDEBUG
 #include <debug.h>
 
+static const GUID BasepPowerSavingStatus = {0xe00958c0, 0xc213, 0x4ace, {0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5}};
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 /*
@@ -29,6 +31,7 @@ GetSystemPowerStatus(IN LPSYSTEM_POWER_STATUS PowerStatus)
     NTSTATUS Status;
     SYSTEM_BATTERY_STATE BattState;
     ULONG Max, Current;
+    ULONG Record[16];
 
     Status = NtPowerInformation(SystemBatteryState,
                                 NULL,
@@ -82,6 +85,12 @@ GetSystemPowerStatus(IN LPSYSTEM_POWER_STATUS PowerStatus)
 
     if (BattState.EstimatedTime)
         PowerStatus->BatteryLifeTime = BattState.EstimatedTime;
+
+    /* Battery saver is the power saving status setting; the record holds its length at offset 8 and its value at 12 */
+    Status = NtPowerInformation(GetPowerSettingValue, (PVOID)&BasepPowerSavingStatus, sizeof(BasepPowerSavingStatus),
+                                Record, sizeof(Record));
+    if (NT_SUCCESS(Status) && Record[2] == sizeof(ULONG) && Record[3] != 0)
+        PowerStatus->SystemStatusFlag = 1;
 
     return TRUE;
 }

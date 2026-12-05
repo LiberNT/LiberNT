@@ -1,4 +1,5 @@
 
+#include <errno.h>
 #include <math.h>
 
 #ifdef _MSC_VER
@@ -19,5 +20,9 @@ coshf(
         return *(float *)&u32;
     }
 
-    return (float)cosh((double)x);
+    float result = (float)cosh((double)x);
+
+    if (isinf(result) && !isinf(x))
+        errno = ERANGE;
+    return result;
 }

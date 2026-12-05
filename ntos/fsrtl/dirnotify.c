@@ -1240,4 +1240,44 @@ FsRtlNotifyCleanup(
     if (Notify != NULL) FsRtlpFreeNotify(Notify);
 }
 
+VOID
+NTAPI
+FsRtlNotifyCleanupAll(
+    _In_ PNOTIFY_SYNC NotifySync,
+    _In_ PLIST_ENTRY NotifyList)
+{
+    PREAL_NOTIFY_SYNC Sync = FsRtlpSyncOf(NotifySync);
+    LIST_ENTRY Collected, Freed;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    InitializeListHead(&Collected);
+    InitializeListHead(&Freed);
+
+    FsRtlNotifyAcquireFastMutex(Sync);
+
+    while (!IsListEmpty(NotifyList))
+    {
+        PNOTIFY_CHANGE Notify = CONTAINING_RECORD(NotifyList->Flink, NOTIFY_CHANGE, NotifyList);
+
+        FsRtlNotifyCleanupOneEntry(Notify, &Collected);
+        RemoveEntryList(&Notify->NotifyList);
+        SetFlag(Notify->Flags, CLEANUP_IN_PROCESS);
+
+        if (FsRtlpDereferenceNotify(Notify))
+            InsertTailList(&Freed, &Notify->NotifyList);
+    }
+
+    FsRtlNotifyReleaseFastMutex(Sync);
+
+    FsRtlNotifyCompleteIrpList(&Collected, STATUS_NOTIFY_CLEANUP);
+
+    while (!IsListEmpty(&Freed))
+    {
+        Entry = RemoveHeadList(&Freed);
+        FsRtlpFreeNotify(CONTAINING_RECORD(Entry, NOTIFY_CHANGE, NotifyList));
+    }
+}
+
 /* EOF */

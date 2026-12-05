@@ -493,6 +493,7 @@ CsrCreateProcess(IN HANDLE hProcess,
         }
     }
 
+    /* FIXME: A new process has no exception port; it carries the exit notification of a process whose threads never ran */
     /* Set the Exception Port for us */
     Status = NtSetInformationProcess(hProcess,
                                      ProcessExceptionPort,

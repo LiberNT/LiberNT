@@ -385,18 +385,60 @@ static HRESULT record_get_value( const struct record *record, UINT index, VARIAN
     case CIM_UINT32:
         V_UI4( var ) = record->fields[index].u.ival;
         break;
+#ifdef __REACTOS__
+    case CIM_BOOLEAN:
+        V_BOOL( var ) = record->fields[index].u.ival ? VARIANT_TRUE : VARIANT_FALSE;
+        break;
+    case CIM_SINT8:
+        V_I1( var ) = record->fields[index].u.ival;
+        break;
+    case CIM_UINT8:
+        V_UI1( var ) = record->fields[index].u.ival;
+        break;
+    case CIM_SINT16:
+        V_I2( var ) = record->fields[index].u.ival;
+        break;
+    case CIM_UINT16:
+        V_I4( var ) = (UINT16)record->fields[index].u.ival;
+        break;
+    case CIM_SINT64:
+        V_I8( var ) = record->fields[index].u.ival;
+        break;
+    case CIM_UINT64:
+        V_UI8( var ) = record->fields[index].u.ival;
+        break;
+#endif
     default:
         FIXME("unhandled type %u\n", record->fields[index].type);
         return WBEM_E_INVALID_PARAMETER;
     }
 #ifdef __REACTOS__
-    if (!record->fields[index].assigned &&
-        (record->fields[index].type == CIM_SINT32 || record->fields[index].type == CIM_UINT32))
+    if (!record->fields[index].assigned && record->fields[index].type != CIM_STRING &&
+        record->fields[index].type != CIM_DATETIME && record->fields[index].type != CIM_REFERENCE)
         vartype = VT_NULL;
 #endif
     V_VT( var ) = vartype;
     return S_OK;
 }
+
+#ifdef __REACTOS__
+static HRESULT class_definition_value( struct class_object *co, const WCHAR *name, VARIANT *val, CIMTYPE *type,
+                                       LONG *flavor )
+{
+    struct enum_class_object *ec = impl_from_IEnumWbemClassObject( co->iter );
+    struct view *view = ec->query->view;
+    struct table *table;
+    UINT column;
+
+    if (!co->name || view->result_count || view->type != VIEW_TYPE_SELECT) return WBEM_E_NOT_FOUND;
+    table = get_view_table( view, 0 );
+    if (!table || get_column_index( table, name, &column ) != S_OK || is_method( table, column )) return WBEM_E_NOT_FOUND;
+    if (type) *type = table->columns[column].type & COL_TYPE_MASK;
+    if (flavor) *flavor = 0;
+    if (val) V_VT( val ) = VT_NULL;
+    return S_OK;
+}
+#endif
 
 static HRESULT WINAPI class_object_Get(
     IWbemClassObject *iface,
@@ -419,8 +461,37 @@ static HRESULT WINAPI class_object_Get(
         if ((hr = get_column_index( co->record->table, wszName, &index )) != S_OK) return hr;
         return record_get_value( co->record, index, pVal, pType );
     }
+#ifdef __REACTOS__
+    {
+        HRESULT hr = get_propval( ec->query->view, co->index, wszName, pVal, pType, plFlavor );
+
+        if (hr == WBEM_E_NOT_FOUND) hr = class_definition_value( co, wszName, pVal, pType, plFlavor );
+        return hr;
+    }
+#else
     return get_propval( ec->query->view, co->index, wszName, pVal, pType, plFlavor );
+#endif
 }
+
+#ifdef __REACTOS__
+static BOOL is_integer_cimtype( CIMTYPE type )
+{
+    switch (type)
+    {
+    case CIM_SINT8:
+    case CIM_UINT8:
+    case CIM_SINT16:
+    case CIM_UINT16:
+    case CIM_SINT32:
+    case CIM_UINT32:
+    case CIM_SINT64:
+    case CIM_UINT64:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+#endif
 
 static HRESULT record_set_value( struct record *record, UINT index, VARIANT *var )
 {
@@ -429,6 +500,12 @@ static HRESULT record_set_value( struct record *record, UINT index, VARIANT *var
     HRESULT hr;
 
     if ((hr = to_longlong( var, &val, &type )) != S_OK) return hr;
+#ifdef __REACTOS__
+    if (type != record->fields[index].type && !(type & CIM_FLAG_ARRAY) &&
+        !(record->fields[index].type & CIM_FLAG_ARRAY) && is_integer_cimtype( type ) &&
+        is_integer_cimtype( record->fields[index].type ))
+        type = record->fields[index].type;
+#endif
     if (type != record->fields[index].type) return WBEM_E_TYPE_MISMATCH;
 #ifdef __REACTOS__
     record->fields[index].assigned = TRUE;
@@ -452,6 +529,17 @@ static HRESULT record_set_value( struct record *record, UINT index, VARIANT *var
     case CIM_UINT32:
         record->fields[index].u.ival = val;
         return S_OK;
+#ifdef __REACTOS__
+    case CIM_BOOLEAN:
+        record->fields[index].u.ival = val != 0;
+        return S_OK;
+    case CIM_SINT8:
+    case CIM_UINT8:
+    case CIM_SINT64:
+    case CIM_UINT64:
+        record->fields[index].u.ival = val;
+        return S_OK;
+#endif
     default:
         FIXME( "unhandled type %lu\n", type );
         break;
@@ -578,7 +666,7 @@ static HRESULT WINAPI class_object_Next(
         else
         {
             if (is_method( table, i - view_idx_start )) continue;
-            if (!is_result_prop( view, table->columns[i - view_idx_start].name )) continue;
+            if (!is_result_prop( view, table, table->columns[i - view_idx_start].name )) continue;
             if (!(prop = SysAllocString( table->columns[i - view_idx_start].name ))) return E_OUTOFMEMORY;
         }
         if (obj->record)
@@ -590,6 +678,9 @@ static HRESULT WINAPI class_object_Next(
         }
         else
             hr = get_propval( view, obj->index, prop, pVal, pType, plFlavor );
+#ifdef __REACTOS__
+        if (hr == WBEM_E_NOT_FOUND) hr = class_definition_value( obj, prop, pVal, pType, plFlavor );
+#endif
 
         if (FAILED(hr))
         {

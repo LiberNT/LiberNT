@@ -326,7 +326,7 @@ function(set_module_type_toolchain MODULE TYPE)
         target_link_libraries(${MODULE} runtmchk)
     endif()
 
-    if(ARCH STREQUAL "i386")
+    if(ARCH STREQUAL "i386" OR ARCH STREQUAL "arm64")
         target_link_libraries(${MODULE} chkstk)
     endif()
 

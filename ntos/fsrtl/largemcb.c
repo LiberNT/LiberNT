@@ -221,6 +221,18 @@ FsRtlInitializeBaseMcb(
     Mcb->Mapping = NULL;
 }
 
+BOOLEAN
+NTAPI
+FsRtlInitializeBaseMcbEx(
+    _Out_ PBASE_MCB Mcb,
+    _In_ POOL_TYPE PoolType,
+    _In_ USHORT Flags)
+{
+    FsRtlInitializeBaseMcb(Mcb, PoolType);
+    Mcb->Flags = Flags;
+    return TRUE;
+}
+
 VOID
 NTAPI
 FsRtlUninitializeBaseMcb(
@@ -242,9 +254,9 @@ FsRtlResetBaseMcb(
     Mcb->PairCount = 0;
 }
 
-BOOLEAN
+NTSTATUS
 NTAPI
-FsRtlAddBaseMcbEntry(
+FsRtlAddBaseMcbEntryEx(
     _Inout_ PBASE_MCB Mcb,
     _In_ LONGLONG Vbn,
     _In_ LONGLONG Lbn,
@@ -255,12 +267,12 @@ FsRtlAddBaseMcbEntry(
     LONGLONG Last;
 
     if (SectorCount == 0)
-        return TRUE;
+        return STATUS_INVALID_PARAMETER;
 
     if (Vbn < 0 || Lbn < 0 || SectorCount < 0 ||
         Vbn > MAXLONGLONG - SectorCount || Lbn > MAXLONGLONG - SectorCount)
     {
-        return FALSE;
+        return STATUS_INVALID_PARAMETER;
     }
 
     Last = Vbn + SectorCount;
@@ -273,14 +285,27 @@ FsRtlAddBaseMcbEntry(
             break;
 
         if (Pairs[Index].Lbn != MCB_HOLE && Pairs[Index].Lbn - Start != Lbn - Vbn)
-            return FALSE;
+            return STATUS_UNSUCCESSFUL;
     }
 
     if (!FsRtlpMcbReserve(Mcb, 2))
-        return FALSE;
+        return STATUS_INSUFFICIENT_RESOURCES;
 
     FsRtlpMcbReplace(Mcb, Vbn, Last, Lbn);
-    return TRUE;
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN
+NTAPI
+FsRtlAddBaseMcbEntry(
+    _Inout_ PBASE_MCB Mcb,
+    _In_ LONGLONG Vbn,
+    _In_ LONGLONG Lbn,
+    _In_ LONGLONG SectorCount)
+{
+    if (SectorCount == 0)
+        return TRUE;
+    return NT_SUCCESS(FsRtlAddBaseMcbEntryEx(Mcb, Vbn, Lbn, SectorCount));
 }
 
 BOOLEAN

@@ -385,7 +385,7 @@ KdpTerminalPollBreakIn(VOID)
     if (!KdTermSerial && !KdpDebugMode.Net)
         return FALSE;
 
-    Char = KdbpTryGetCharSerial(1);
+    Char = KdbpTryGetCharSerial(0);
 
     if (Char == (CHAR)-1)
         return FALSE;

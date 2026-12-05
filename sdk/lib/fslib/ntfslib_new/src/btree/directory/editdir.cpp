@@ -1362,6 +1362,7 @@ Directory::PushDownRoot(
         PFileRecord RootOwner;
         PUCHAR BaseBackup = NULL;
         PUCHAR OwnerBackup = NULL;
+        BOOLEAN BaseListed;
         UCHAR InitialBitmap[8] = { 1 };
 
         Status = BuildIndexBufferImage(
@@ -1439,6 +1440,9 @@ Directory::PushDownRoot(
                 BaseBackup,
                 DirectoryFile->Data,
                 DirectoryFile->RecordBufferSize);
+            BaseListed =
+                DirectoryFile->FindAttributeInRecord(
+                    TypeAttributeList, NULL, NULL) != NULL;
             if (RootOwner != DirectoryFile)
             {
                 OwnerBackup =
@@ -1502,47 +1506,9 @@ Directory::PushDownRoot(
                             0,
                             RecordSize,
                             RecordSize);
-                if (Status == STATUS_BUFFER_TOO_SMALL)
-                {
-                    PFileRecord AllocationOwner = DirectoryFile;
-                    BOOLEAN ListCreated;
-
-                    Status =
-                        DirectoryFile->
-                            EnsureAttributeListForMappingGrowth(
-                                TypeIndexAllocation,
-                                const_cast<PWSTR>(
-                                    IndexName),
-                                &NewAttribute,
-                                &AllocationOwner,
-                                &ListCreated);
-                    if (NT_SUCCESS(Status) && ListCreated)
-                    {
-                        Status =
-                            AllocationOwner->
-                                PromoteResidentData(
-                                    NewAttribute,
-                                    Image,
-                                    RecordSize,
-                                    0,
-                                    RecordSize,
-                                    RecordSize);
-                        if (NT_SUCCESS(Status) &&
-                            AllocationOwner != DirectoryFile)
-                        {
-                            Status = DiskVolume->MFT->
-                                WriteFileRecordToMFT(
-                                    AllocationOwner);
-                        }
-                    }
-                    else if (NT_SUCCESS(Status))
-                    {
-                        Status = STATUS_BUFFER_TOO_SMALL;
-                    }
-                }
-                else if (NT_SUCCESS(Status) &&
-                         DirectoryFile->FindAttributeInRecord(
-                             TypeAttributeList, NULL, NULL))
+                if (NT_SUCCESS(Status) &&
+                    DirectoryFile->FindAttributeInRecord(
+                        TypeAttributeList, NULL, NULL))
                 {
                     const AttributeType Published[] =
                         { TypeIndexAllocation, TypeBitmap };
@@ -1578,6 +1544,9 @@ Directory::PushDownRoot(
             }
             if (!NT_SUCCESS(Status))
             {
+                ASSERT(BaseListed ||
+                       !DirectoryFile->FindAttributeInRecord(
+                           TypeAttributeList, NULL, NULL));
                 RtlCopyMemory(
                     DirectoryFile->Data,
                     BaseBackup,

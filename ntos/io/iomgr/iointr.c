@@ -324,8 +324,10 @@ IopConnectInterruptMessage(
     Status = HalpGetMessageRoutingInfo(&RoutingInfo);
     if (!NT_SUCCESS(Status)) return Status;
 
+    ASSERT(RoutingInfo.TargetProcessors != 0);
     Entry->MessageAddress = RoutingInfo.MessageAddress;
     Entry->MessageData = RoutingInfo.MessageData;
+    Entry->TargetProcessorSet = RoutingInfo.TargetProcessors;
 
     if (Parameters->SpinLock != NULL)
     {

@@ -2612,126 +2612,12 @@ BasepAssignJobListFromAttributes(
     return Status;
 }
 
-#define BASEP_LOWBOX_HANDLE_COUNT 5
-
-static
-NTSTATUS
-BasepCreateAppContainerLink(
-    _In_ HANDLE Directory,
-    _In_ PCWSTR LinkName,
-    _In_ PCWSTR Target,
-    _In_ PSECURITY_DESCRIPTOR Sd,
-    _Out_ PHANDLE Handle)
-{
-    UNICODE_STRING Name, TargetName;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    NTSTATUS Status;
-
-    RtlInitUnicodeString(&Name, LinkName);
-    RtlInitUnicodeString(&TargetName, Target);
-    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_OPENIF, Directory, Sd);
-    Status = NtCreateSymbolicLinkObject(Handle, SYMBOLIC_LINK_ALL_ACCESS, &ObjectAttributes, &TargetName);
-    if (Status == STATUS_OBJECT_NAME_COLLISION || Status == STATUS_OBJECT_TYPE_MISMATCH)
-    {
-        InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, Directory, NULL);
-        Status = NtOpenSymbolicLinkObject(Handle, SYMBOLIC_LINK_QUERY, &ObjectAttributes);
-    }
-    return Status;
-}
-
-static
-NTSTATUS
-BasepCreateAppContainerDirectory(
-    _In_ PSID PackageSid,
-    _Out_writes_(BASEP_LOWBOX_HANDLE_COUNT) PHANDLE Handles,
-    _Out_ PULONG HandleCount)
-{
-    SID_IDENTIFIER_AUTHORITY WorldAuthority = {SECURITY_WORLD_SID_AUTHORITY};
-    SID_IDENTIFIER_AUTHORITY LabelAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
-    UCHAR WorldBuffer[SECURITY_MAX_SID_SIZE], LowBuffer[SECURITY_MAX_SID_SIZE];
-    PSID WorldSid = (PSID)WorldBuffer, LowSid = (PSID)LowBuffer;
-    SECURITY_DESCRIPTOR Sd;
-    PACL Dacl, Sacl;
-    ULONG DaclSize, SaclSize;
-    UNICODE_STRING SidString, Name, SessionString;
-    WCHAR NameBuffer[256], SessionBuffer[16];
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    UNICODE_STRING RpcName;
-    HANDLE Directory = NULL;
-    NTSTATUS Status;
-
-    *HandleCount = 0;
-    RtlInitEmptyUnicodeString(&SessionString, SessionBuffer, sizeof(SessionBuffer));
-    RtlInitializeSid(WorldSid, &WorldAuthority, 1);
-    *RtlSubAuthoritySid(WorldSid, 0) = SECURITY_WORLD_RID;
-    RtlInitializeSid(LowSid, &LabelAuthority, 1);
-    *RtlSubAuthoritySid(LowSid, 0) = SECURITY_MANDATORY_LOW_RID;
-
-    Status = RtlConvertSidToUnicodeString(&SidString, PackageSid, TRUE);
-    if (!NT_SUCCESS(Status)) return Status;
-    RtlInitEmptyUnicodeString(&Name, NameBuffer, sizeof(NameBuffer) - sizeof(UNICODE_NULL));
-    Status = RtlAppendUnicodeToString(&Name, L"\\Sessions\\");
-    if (NT_SUCCESS(Status)) Status = RtlIntegerToUnicodeString(NtCurrentPeb()->SessionId, 10, &SessionString);
-    if (NT_SUCCESS(Status)) Status = RtlAppendUnicodeStringToString(&Name, &SessionString);
-    if (NT_SUCCESS(Status)) Status = RtlAppendUnicodeToString(&Name, L"\\AppContainerNamedObjects\\");
-    if (NT_SUCCESS(Status)) Status = RtlAppendUnicodeStringToString(&Name, &SidString);
-    RtlFreeUnicodeString(&SidString);
-    if (!NT_SUCCESS(Status)) return Status;
-    NameBuffer[Name.Length / sizeof(WCHAR)] = UNICODE_NULL;
-
-    DaclSize = sizeof(ACL) + 2 * FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) + RtlLengthSid(PackageSid) + RtlLengthSid(WorldSid);
-    SaclSize = sizeof(ACL) + FIELD_OFFSET(SYSTEM_MANDATORY_LABEL_ACE, SidStart) + RtlLengthSid(LowSid);
-    Dacl = RtlAllocateHeap(RtlGetProcessHeap(), 0, DaclSize + SaclSize);
-    if (!Dacl) return STATUS_NO_MEMORY;
-    Sacl = (PACL)((PUCHAR)Dacl + DaclSize);
-
-    Status = RtlCreateAcl(Dacl, DaclSize, ACL_REVISION);
-    if (NT_SUCCESS(Status)) Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, DIRECTORY_ALL_ACCESS, PackageSid);
-    if (NT_SUCCESS(Status)) Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, DIRECTORY_ALL_ACCESS, WorldSid);
-    if (NT_SUCCESS(Status)) Status = RtlCreateAcl(Sacl, SaclSize, ACL_REVISION);
-    if (NT_SUCCESS(Status)) Status = RtlAddMandatoryAce(Sacl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP, SYSTEM_MANDATORY_LABEL_ACE_TYPE, LowSid);
-    if (NT_SUCCESS(Status)) Status = RtlCreateSecurityDescriptor(&Sd, SECURITY_DESCRIPTOR_REVISION);
-    if (NT_SUCCESS(Status)) Status = RtlSetDaclSecurityDescriptor(&Sd, TRUE, Dacl, FALSE);
-    if (NT_SUCCESS(Status)) Status = RtlSetSaclSecurityDescriptor(&Sd, TRUE, Sacl, FALSE);
-    if (NT_SUCCESS(Status))
-    {
-        InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_OPENIF, NULL, &Sd);
-        Status = NtCreateDirectoryObject(&Directory, DIRECTORY_ALL_ACCESS, &ObjectAttributes);
-    }
-    if (!NT_SUCCESS(Status))
-        DPRINT1("AppContainer directory %wZ creation failed 0x%lx\n", &Name, Status);
-    if (NT_SUCCESS(Status))
-    {
-        Handles[(*HandleCount)++] = Directory;
-        Status = BasepCreateAppContainerLink(Directory, L"Global", L"\\BaseNamedObjects", &Sd, &Handles[*HandleCount]);
-        if (NT_SUCCESS(Status)) (*HandleCount)++;
-        else DPRINT1("AppContainer Global link failed 0x%lx\n", Status);
-    }
-    if (NT_SUCCESS(Status))
-    {
-        Status = BasepCreateAppContainerLink(Directory, L"Local", NameBuffer, &Sd, &Handles[*HandleCount]);
-        if (NT_SUCCESS(Status)) (*HandleCount)++;
-    }
-    if (NT_SUCCESS(Status))
-    {
-        Status = BasepCreateAppContainerLink(Directory, L"Session", L"\\Sessions\\BNOLINKS", &Sd, &Handles[*HandleCount]);
-        if (NT_SUCCESS(Status)) (*HandleCount)++;
-    }
-    if (NT_SUCCESS(Status))
-    {
-        RtlInitUnicodeString(&RpcName, L"RPC Control");
-        InitializeObjectAttributes(&ObjectAttributes, &RpcName, OBJ_CASE_INSENSITIVE | OBJ_OPENIF, Directory, &Sd);
-        Status = NtCreateDirectoryObject(&Handles[*HandleCount], DIRECTORY_ALL_ACCESS, &ObjectAttributes);
-        if (NT_SUCCESS(Status)) (*HandleCount)++;
-        else DPRINT1("AppContainer RPC Control directory failed 0x%lx\n", Status);
-    }
-    RtlFreeHeap(RtlGetProcessHeap(), 0, Dacl);
-    if (!NT_SUCCESS(Status))
-    {
-        while (*HandleCount) NtClose(Handles[--(*HandleCount)]);
-    }
-    return Status;
-}
+BOOL
+WINAPI
+CreateAppContainerToken(
+    _In_opt_ HANDLE TokenHandle,
+    _In_ PSECURITY_CAPABILITIES SecurityCapabilities,
+    _Out_ PHANDLE OutToken);
 
 typedef struct _BASE_CREATE_EXTENDED_ATTRIBUTES
 {
@@ -2941,8 +2827,6 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         PS_ATTRIBUTE Attributes[12];
     } AttributeBuffer;
     HANDLE LowBoxToken = NULL;
-    HANDLE LowBoxHandles[BASEP_LOWBOX_HANDLE_COUNT];
-    ULONG LowBoxHandleCount = 0;
     ULONG JobIndex;
     BASE_API_MESSAGE CsrMessage;
     PBASE_CREATE_PROCESS CreateProcessMessage;
@@ -3108,26 +2992,13 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     EffectiveToken = SaferToken ? SaferToken : UserToken;
     if (Extended->SecurityCapabilities)
     {
-        HANDLE BaseToken = EffectiveToken;
-
-        if (!BaseToken)
+        if (!CreateAppContainerToken(EffectiveToken, Extended->SecurityCapabilities, &LowBoxToken))
         {
-            Status = NtOpenProcessToken(NtCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &BaseToken);
-            if (!NT_SUCCESS(Status)) goto Failure;
+            Status = RtlGetLastNtStatus();
+            ASSERT(!NT_SUCCESS(Status));
+            goto Failure;
         }
-        BasepCreateAppContainerDirectory(Extended->SecurityCapabilities->AppContainerSid, LowBoxHandles, &LowBoxHandleCount);
-        Status = NtCreateLowBoxToken(&LowBoxToken,
-                                     BaseToken,
-                                     TOKEN_ALL_ACCESS,
-                                     NULL,
-                                     Extended->SecurityCapabilities->AppContainerSid,
-                                     Extended->SecurityCapabilities->CapabilityCount,
-                                     Extended->SecurityCapabilities->Capabilities,
-                                     LowBoxHandleCount,
-                                     LowBoxHandleCount ? LowBoxHandles : NULL);
-        while (LowBoxHandleCount) NtClose(LowBoxHandles[--LowBoxHandleCount]);
-        if (BaseToken != EffectiveToken) NtClose(BaseToken);
-        if (!NT_SUCCESS(Status)) goto Failure;
+        ASSERT(LowBoxToken != NULL);
         EffectiveToken = LowBoxToken;
     }
     if (Extended->MitigationCount)
@@ -3360,7 +3231,7 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     ULONG ParameterFlags, PrivilegeValue, HardErrorMode, ErrorResponse;
     ULONG_PTR ErrorParameters[2];
     BOOLEAN InJob, SaferNeeded, UseLargePages, HavePrivilege;
-    BOOLEAN QuerySection, SkipSaferAndAppCompat;
+    BOOLEAN QuerySection, SkipSaferAndAppCompat, KernelOpensImage;
     CONTEXT Context;
     BASE_API_MESSAGE CsrMsg[2];
     PBASE_CREATE_PROCESS CreateProcessMsg;
@@ -3389,10 +3260,12 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     SIZE_T n;
     WCHAR SaveChar;
     ULONG Length, FileAttribs, CmdQuoteLength;
-    ULONG ResultSize;
+    ULONG ResultSize, ShellLength, ShellSeparatorLength;
     SIZE_T EnvironmentLength, CmdLineLength;
     PWCHAR QuotedCmdLine, AnsiCmdCommand, ExtBuffer, CurrentDirectory;
     PWCHAR NullBuffer, ScanString, NameBuffer, SearchPath, DebuggerCmdLine;
+    PWCHAR BatchShellPath;
+    WCHAR SystemDirectory[MAX_PATH];
     ANSI_STRING AnsiEnv;
     UNICODE_STRING UnicodeEnv, PathName;
     BOOLEAN SearchRetry, QuotesNeeded, CmdLineIsAppName, HasQuotes;
@@ -3486,6 +3359,7 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     DebuggerString.Buffer = NULL;
     HasQuotes = FALSE;
     QuotedCmdLine = NULL;
+    BatchShellPath = NULL;
 
     /* Zero out initial VDM state */
     VdmAnsiEnv.Buffer = NULL;
@@ -4052,6 +3926,20 @@ StartScan:
                              PAGE_EXECUTE,
                              SEC_IMAGE,
                              FileHandle);
+    KernelOpensImage = FALSE;
+    if (Status == STATUS_INVALID_IMAGE_HASH &&
+        NT_SUCCESS(NtCreateSection(&SectionHandle,
+                                   SECTION_QUERY,
+                                   NULL,
+                                   NULL,
+                                   PAGE_READONLY,
+                                   SEC_IMAGE_NO_EXECUTE,
+                                   FileHandle)))
+    {
+        /* This process's signature policy covers the images it loads, not the image of a process it starts. */
+        KernelOpensImage = TRUE;
+        Status = STATUS_SUCCESS;
+    }
     DPRINT("Section status: %lx\n", Status);
     if (NT_SUCCESS(Status))
     {
@@ -4594,10 +4482,33 @@ StartScan:
                 /* Create it as a Unicode String */
                 RtlInitUnicodeString(&DebuggerString, AnsiCmdCommand);
 
+                ShellLength = GetSystemDirectoryW(SystemDirectory, RTL_NUMBER_OF(SystemDirectory));
+                if (!ShellLength || ShellLength >= RTL_NUMBER_OF(SystemDirectory))
+                {
+                    SetLastError(ERROR_PATH_NOT_FOUND);
+                    Result = FALSE;
+                    goto Quickie;
+                }
+
+                ShellSeparatorLength = SystemDirectory[ShellLength - 1] == L'\\' ? 0 : 1;
+                BatchShellPath = RtlAllocateHeap(RtlGetProcessHeap(),
+                                                 0,
+                                                 (ShellLength + ShellSeparatorLength + RTL_NUMBER_OF(L"cmd.exe")) * sizeof(WCHAR));
+                if (!BatchShellPath)
+                {
+                    BaseSetLastNTError(STATUS_NO_MEMORY);
+                    Result = FALSE;
+                    goto Quickie;
+                }
+
+                wcscpy(BatchShellPath, SystemDirectory);
+                if (ShellSeparatorLength) wcscat(BatchShellPath, L"\\");
+                wcscat(BatchShellPath, L"cmd.exe");
+
                 /* Set the command line to this */
                 lpCommandLine = DebuggerString.Buffer;
-                lpApplicationName = NULL;
-                DPRINT1("Retrying with: %S\n", lpCommandLine);
+                lpApplicationName = BatchShellPath;
+                DPRINT("Retrying with: %S\n", lpCommandLine);
             }
 
             /* We've already done all these checks, don't do them again */
@@ -4929,7 +4840,7 @@ StartScan:
         goto AppNameRetry;
     }
 
-    if (
+    if (KernelOpensImage ||
 #if defined(_WIN64) || defined(WOW64_I386_RUNTIME)
         ImageInformation.Machine == IMAGE_FILE_MACHINE_I386 ||
 #ifdef WOW64_I386_RUNTIME
@@ -5292,9 +5203,9 @@ StartScan:
     if (!(VdmBinaryType) &&
         !(bInheritHandles) &&
         !(StartupInfo.dwFlags & STARTF_USESTDHANDLES) &&
-        !(dwCreationFlags & (CREATE_NO_WINDOW |
-                             CREATE_NEW_CONSOLE |
-                             DETACHED_PROCESS)))
+        !((dwCreationFlags | NoWindow) & (CREATE_NO_WINDOW |
+                                          CREATE_NEW_CONSOLE |
+                                          DETACHED_PROCESS)))
     {
         /* Get the remote parameters */
         Status = NtReadVirtualMemory(ProcessHandle,
@@ -5710,6 +5621,7 @@ Quickie:
 
     /* Unconditionally free all the name parsing buffers we always allocate */
     RtlFreeHeap(RtlGetProcessHeap(), 0, QuotedCmdLine);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, BatchShellPath);
     RtlFreeHeap(RtlGetProcessHeap(), 0, NameBuffer);
     RtlFreeHeap(RtlGetProcessHeap(), 0, CurrentDirectory);
     RtlFreeHeap(RtlGetProcessHeap(), 0, FreeBuffer);

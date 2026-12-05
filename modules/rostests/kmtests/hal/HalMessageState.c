@@ -26,6 +26,7 @@ FindAdapter(
     USHORT Ids[2];
     ULONG Device, Function;
 
+    *Slot = 0;
     for (Device = 0; Device < PCI_MAX_DEVICES; Device++)
     {
         for (Function = 0; Function < PCI_MAX_FUNCTION; Function++)

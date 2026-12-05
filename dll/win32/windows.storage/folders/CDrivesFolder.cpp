@@ -330,6 +330,9 @@ static BOOL TryToLockOrUnlockDrive(HANDLE hDrive, BOOL bLock)
 }
 
 // NOTE: See also https://support.microsoft.com/en-us/help/165721/how-to-ejecting-removable-media-in-windows-nt-windows-2000-windows-xp
+EXTERN_C BOOL DoDetachVirtualDrive(PCWSTR pszPhysical, INT *pnStringID, BOOL *pbVirtual);
+EXTERN_C BOOL IsVirtualDrive(PCWSTR pszPhysical);
+
 static BOOL DoEjectDrive(const WCHAR *physical, UINT nDriveType, INT *pnStringID)
 {
     /* GENERIC_WRITE isn't needed for umount */
@@ -459,6 +462,8 @@ HRESULT CALLBACK DrivesContextMenuCallback(IShellFolder *psf,
 
         UINT idCmdFirst = pqcminfo->idCmdFirst;
         UINT idCmd = 0;
+        WCHAR szVolume[] = L"\\\\.\\A:";
+        szVolume[4] = szDrive[0];
         if (!(dwFlags & FILE_READ_ONLY_VOLUME) && nDriveType != DRIVE_REMOTE && cidl == 1)
         {
             /* add separator and Format */
@@ -466,7 +471,8 @@ HRESULT CALLBACK DrivesContextMenuCallback(IShellFolder *psf,
             _InsertMenuItemW(pqcminfo->hmenu, pqcminfo->indexMenu++, TRUE, 0, MFT_SEPARATOR, NULL, 0);
             _InsertMenuItemW(pqcminfo->hmenu, pqcminfo->indexMenu++, TRUE, idCmd, MFT_STRING, MAKEINTRESOURCEW(IDS_FORMATDRIVE), MFS_ENABLED);
         }
-        if (nDriveType == DRIVE_REMOVABLE || nDriveType == DRIVE_CDROM)
+        if (nDriveType == DRIVE_REMOVABLE || nDriveType == DRIVE_CDROM ||
+            (nDriveType == DRIVE_FIXED && cidl == 1 && IsVirtualDrive(szVolume)))
         {
             /* add separator and Eject */
             idCmd = idCmdFirst + CMDID_EJECT;
@@ -512,9 +518,18 @@ HRESULT CALLBACK DrivesContextMenuCallback(IShellFolder *psf,
             {
                 /* do eject */
                 WCHAR physical[10];
+                BOOL bVirtual;
                 wsprintfW(physical, _T("\\\\.\\%c:"), szDrive[0]);
 
-                if (DoEjectDrive(physical, nDriveType, &nStringID))
+                if (DoDetachVirtualDrive(physical, &nStringID, &bVirtual))
+                {
+                    SHChangeNotify(SHCNE_DRIVEREMOVED, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, wszBuf, NULL);
+                }
+                else if (bVirtual)
+                {
+                    dwError = GetLastError();
+                }
+                else if (DoEjectDrive(physical, nDriveType, &nStringID))
                 {
                     SHChangeNotify(SHCNE_MEDIAREMOVED, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, wszBuf, NULL);
                 }

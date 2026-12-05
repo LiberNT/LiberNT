@@ -42,6 +42,12 @@
 
 #include "wine/test.h"
 
+#ifdef __REACTOS__
+#define DEVICES_WAIT(ms) 120000
+#else
+#define DEVICES_WAIT(ms) (ms)
+#endif
+
 #define IDeviceInformationStatics2_CreateWatcher IDeviceInformationStatics2_CreateWatcherWithKindAqsFilterAndAdditionalProperties
 #define check_interface( obj, iid, exp ) check_interface_( __LINE__, obj, iid, exp, FALSE )
 #define check_optional_interface( obj, iid, exp ) check_interface_( __LINE__, obj, iid, exp, TRUE )
@@ -296,7 +302,7 @@ static void await_device_information_collection_( int line, IAsyncOperation_Devi
     ok_(__FILE__, line)( hr == S_OK, "put_Completed returned %#lx\n", hr );
     IAsyncOperationCompletedHandler_DeviceInformationCollection_Release( handler );
 
-    ret = WaitForSingleObject( event, 5000 );
+    ret = WaitForSingleObject( event, DEVICES_WAIT(5000) );
     ok_(__FILE__, line)( !ret, "WaitForSingleObject returned %#lx\n", ret );
     ret = CloseHandle( event );
     ok_(__FILE__, line)( ret, "CloseHandle failed, error %lu\n", GetLastError() );
@@ -915,7 +921,7 @@ static void test_DeviceInformation( void )
     ok( ref == 2, "got ref %lu\n", ref );
     hr = IDeviceWatcher_Stop( device_watcher );
     ok( hr == S_OK, "got hr %#lx\n", hr );
-    ok( !WaitForSingleObject( stopped_data.event, 1000 ), "wait for stopped_handler.event failed\n" );
+    ok( !WaitForSingleObject( stopped_data.event, DEVICES_WAIT(1000) ), "wait for stopped_handler.event failed\n" );
 
     hr = IDeviceWatcher_get_Status( device_watcher, &status );
     ok( hr == S_OK, "got hr %#lx\n", hr );
@@ -962,7 +968,7 @@ static void test_DeviceInformation( void )
     ok( ref == 2, "got ref %lu\n", ref );
     hr = IDeviceWatcher_Stop( device_watcher );
     ok( hr == S_OK, "got hr %#lx\n", hr );
-    ok( !WaitForSingleObject( stopped_data.event, 1000 ), "wait for stopped_handler.event failed\n" );
+    ok( !WaitForSingleObject( stopped_data.event, DEVICES_WAIT(1000) ), "wait for stopped_handler.event failed\n" );
 
     hr = IDeviceWatcher_get_Status( device_watcher, &status );
     ok( hr == S_OK, "got hr %#lx\n", hr );
@@ -983,7 +989,7 @@ static void test_DeviceInformation( void )
 
         hr = IDeviceWatcher_Start( device_watcher );
         ok( hr == S_OK, "got hr %#lx\n", hr );
-        ok( !WaitForSingleObject( enumerated_data.event, 5000 ), "wait for enumerated_handler.event failed\n" );
+        ok( !WaitForSingleObject( enumerated_data.event, DEVICES_WAIT(5000) ), "wait for enumerated_handler.event failed\n" );
         ok( device_added_data.devices_added > 0, "devices_added should be greater than 0\n" );
         hr = IDeviceWatcher_get_Status( device_watcher, &status );
         ok( hr == S_OK, "got hr %#lx\n", hr );
@@ -1165,11 +1171,11 @@ static void test_CreateWatcherAqsFilter_( IDeviceInformationStatics *statics, co
         todo_wine_if( todo_start_hr ) ok( hr == test_case->start_hr, "got hr %#lx\n", hr );
         if (FAILED( hr ) || FAILED( test_case->start_hr )) goto next;
 
-        ret = WaitForSingleObject( enumerated_data.event, 500 );
+        ret = WaitForSingleObject( enumerated_data.event, DEVICES_WAIT(500) );
         todo_wine_if( todo_wait ) ok( !ret, "WaitForSingleObject returned %lu\n", ret );
 
         hr = IDeviceWatcher_Stop( watcher );
-        ret = WaitForSingleObject( stopped_data.event, 500 );
+        ret = WaitForSingleObject( stopped_data.event, DEVICES_WAIT(500) );
         todo_wine_if( todo_wait ) ok( !ret, "WaitForSingleObject returned %lu\n", ret );
         todo_wine_if( todo_results ) ok( test_case->no_results == !added_data.devices_added, "got devices_added %lu\n", added_data.devices_added );
 

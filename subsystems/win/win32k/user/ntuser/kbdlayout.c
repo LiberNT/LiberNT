@@ -20,6 +20,8 @@
 DBG_DEFAULT_CHANNEL(UserKbdLayout);
 
 PKL gspklBaseLayout = NULL; /* FIXME: Please move this to pWinSta->spklList */
+static PKL gpklFallback = NULL;
+static BOOLEAN gbFallbackTried = FALSE;
 static HKL ghklForeground = NULL;
 static PTHREADINFO gptiSyncingLayout = NULL;
 PKBDFILE gpkfList = NULL;
@@ -374,7 +376,7 @@ cleanup:
  * Loads keyboard layout and creates KL object
  */
 static PKL
-co_UserLoadKbdLayout(PUNICODE_STRING pustrKLID, HKL hKL)
+co_UserLoadKbdLayout(PUNICODE_STRING pustrKLID, HKL hKL, BOOLEAN SetSystemCharset)
 {
     LCID lCid;
     CHARSETINFO cs;
@@ -427,7 +429,7 @@ co_UserLoadKbdLayout(PUNICODE_STRING pustrKLID, HKL hKL)
     }
 
     // Set initial system character set and font signature.
-    if (gSystemFS == 0)
+    if (SetSystemCharset && gSystemFS == 0)
     {
        gSystemCPCharSet = pKl->iBaseCharset;
        gSystemFS = pKl->dwFontSigs;
@@ -516,7 +518,7 @@ W32kGetDefaultKeyLayout(VOID)
     PKL pKl = gspklBaseLayout;
 
     if (!pKl)
-        return NULL;
+        return gpklFallback;
 
     /* Return not unloaded layout */
     do
@@ -528,7 +530,38 @@ W32kGetDefaultKeyLayout(VOID)
     } while(pKl != gspklBaseLayout);
 
     /* We have not found proper KL */
-    return NULL;
+    return gpklFallback;
+}
+
+/*
+ * co_UserInitFallbackKeyLayout
+ *
+ * Loads the layout of threads in a session that has none, outside its layout list
+ */
+VOID
+co_UserInitFallbackKeyLayout(VOID)
+{
+    UNICODE_STRING ustrKLID = RTL_CONSTANT_STRING(L"00000409");
+    PKL pKl;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    if (gbFallbackTried)
+        return;
+    gbFallbackTried = TRUE;
+
+    pKl = co_UserLoadKbdLayout(&ustrKLID, UlongToHandle(0x04090409), FALSE);
+    if (!pKl)
+    {
+        ERR("No fallback keyboard layout\n");
+        return;
+    }
+
+    UserReferenceObject(pKl);
+    pKl->pklNext = pKl;
+    pKl->pklPrev = pKl;
+    ASSERT(gpklFallback == NULL);
+    gpklFallback = pKl;
 }
 
 /*
@@ -554,6 +587,16 @@ UserHklToKbl(HKL hKl)
     } while (pKl != gspklBaseLayout);
 
     return NULL;
+}
+
+PKL NTAPI
+UserHklToTranslationKbl(HKL hKl)
+{
+    PKL pKl = UserHklToKbl(hKl);
+
+    if (!pKl && gpklFallback && gpklFallback->hkl == hKl)
+        pKl = gpklFallback;
+    return pKl;
 }
 
 VOID FASTCALL
@@ -945,7 +988,7 @@ co_IntLoadKeyboardLayoutEx(
     if (!pNewKL)
     {
         /* It wasn't, so load it. */
-        pNewKL = co_UserLoadKbdLayout(puszSafeKLID, hNewKL);
+        pNewKL = co_UserLoadKbdLayout(puszSafeKLID, hNewKL, TRUE);
         if (!pNewKL)
             return NULL;
 

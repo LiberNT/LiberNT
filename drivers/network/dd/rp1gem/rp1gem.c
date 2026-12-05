@@ -325,8 +325,6 @@ Rp1GemStartTransmit(
     Rp1GemWrite32(Adapter,
                   MACB_NCR,
                   Rp1GemRead32(Adapter, MACB_NCR) | MACB_NCR_TSTART);
-    /* Flush the RP1 PCIe posted write so the TSTART doorbell reaches GEM. */
-    (VOID)Rp1GemRead32(Adapter, MACB_NCR);
 }
 
 static VOID
@@ -658,8 +656,8 @@ Rp1GemInitializeDatapath(
            GEM_AMP_AW2B_FILL;
     Rp1GemWrite32(Adapter, GEM_AMP, Amp);
 
-    /* Per-packet interrupts avoid delaying sparse RX traffic such as TCP ACKs. */
-    Intmod = 0;
+    /* TODO: honour the *InterruptModeration keyword; moderation is always on */
+    Intmod = GEM_INTMOD_RX(RP1GEM_INTMOD_50US);
     Rp1GemWrite32(Adapter, GEM_INTMOD, Intmod);
 
     Rp1GemWrite32(Adapter, MACB_RBQPH, Adapter->RxRingPhysical.HighPart);
@@ -1766,7 +1764,7 @@ Rp1GemReceivePending(
 }
 
 static VOID
-Rp1GemPollReceive(
+Rp1GemPollReceiveBatch(
     _In_ PRP1GEM_ADAPTER Adapter,
     _In_ ULONG Budget)
 {
@@ -1854,6 +1852,38 @@ Rp1GemPollReceive(
     }
 
     Rp1GemWrite32(Adapter, MACB_RSR, MACB_RSR_ALL);
+}
+
+/* One poller at a time takes and indicates frames, so they reach the protocols in ring order. */
+static VOID
+Rp1GemPollReceive(
+    _In_ PRP1GEM_ADAPTER Adapter,
+    _In_ ULONG Budget)
+{
+    LONG Owner;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    InterlockedExchange(&Adapter->RxPollAgain, 1);
+    for (;;)
+    {
+        Owner = InterlockedCompareExchange(&Adapter->RxPollOwner, 1, 0);
+        if (Owner != 0)
+        {
+            ASSERT(Owner == 1);
+            return;
+        }
+
+        while (InterlockedExchange(&Adapter->RxPollAgain, 0) != 0)
+            Rp1GemPollReceiveBatch(Adapter, Budget);
+
+        Owner = InterlockedExchange(&Adapter->RxPollOwner, 0);
+        ASSERT(Owner == 1);
+
+        /* A poller that arrived after the last batch left its request behind. */
+        if (InterlockedCompareExchange(&Adapter->RxPollAgain, 0, 0) == 0)
+            return;
+    }
 }
 
 static BOOLEAN NTAPI

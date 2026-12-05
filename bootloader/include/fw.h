@@ -268,6 +268,7 @@ FwGetBootPartition(
 
 BOOLEAN
 FwStartImage(
+    _In_z_ PCWSTR Path,
     _In_reads_bytes_(Size) PVOID Image,
     _In_ ULONG Size,
     _In_ PCWSTR LoadOptions,

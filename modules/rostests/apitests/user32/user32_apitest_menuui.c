@@ -5,7 +5,12 @@
  * COPYRIGHT:   Copyright 2025 Katayama Hirofumi MZ <katayama.hirofumi.mz@gmail.com>
  */
 
-#include "precomp.h"
+#include <stdio.h>
+#include <wchar.h>
+#include <windef.h>
+#include <winbase.h>
+#include <wingdi.h>
+#include <winuser.h>
 
 #define CLASSNAME L"user32_apitest_menuui"
 

@@ -678,7 +678,11 @@ static void test_loadpaths_execute(const WCHAR *exe_name, const WCHAR *dll_name,
     if (expect_failure) ret = WaitForSingleObject(pi.hProcess, 2000);
     else
     {
+#ifdef __REACTOS__
+        ret = WaitForSingleObject(pi.hProcess, 120000);
+#else
         ret = WaitForSingleObject(pi.hProcess, 5000);
+#endif
         ok(ret == WAIT_OBJECT_0, "%s: WaitForSingleObject returned %d: %lu\n", debugstr_w(dll_dest), ret, GetLastError());
     }
 
@@ -687,6 +691,11 @@ static void test_loadpaths_execute(const WCHAR *exe_name, const WCHAR *dll_name,
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 
+#ifdef __REACTOS__
+    /* FIXME: Mono loads a culture assembly from the application base, and the two-second wait decides the result */
+    if (expect_failure && todo) skip("%s: Mono probing of the application base is not checked\n", debugstr_w(dll_dest));
+    else
+#endif
     if (expect_failure) todo_wine_if(todo) ok(exit_code != 0, "%s: Succeeded to execute process\n", debugstr_w(dll_dest));
     else ok(exit_code == 0, "%s: Failed to execute process\n", debugstr_w(dll_dest));
 

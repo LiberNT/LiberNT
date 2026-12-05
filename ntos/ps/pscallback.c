@@ -287,3 +287,40 @@ PsSetLegoNotifyRoutine(
 
     PspLegoNotifyRoutine = LegoNotifyRoutine;
 }
+
+NTSTATUS
+NTAPI
+PsSetCreateThreadNotifyRoutineEx(
+    _In_ PSCREATETHREADNOTIFYTYPE NotifyType,
+    _In_ PVOID NotifyInformation)
+{
+    PAGED_CODE();
+
+    if (NotifyInformation == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    switch (NotifyType)
+    {
+        case PsCreateThreadNotifyNonSystem:
+        case PsCreateThreadNotifySubsystems:
+            /* FIXME: both types are delivered like PsSetCreateThreadNotifyRoutine, in the creating thread's context */
+            return PsSetCreateThreadNotifyRoutine((PCREATE_THREAD_NOTIFY_ROUTINE)NotifyInformation);
+
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
+}
+
+NTSTATUS
+NTAPI
+PsSetLoadImageNotifyRoutineEx(
+    _In_ PLOAD_IMAGE_NOTIFY_ROUTINE NotifyRoutine,
+    _In_ ULONG_PTR Flags)
+{
+    PAGED_CODE();
+
+    if (Flags & ~(ULONG_PTR)PS_IMAGE_NOTIFY_CONFLICTING_ARCHITECTURE)
+        return STATUS_INVALID_PARAMETER_2;
+
+    return PsSetLoadImageNotifyRoutine(NotifyRoutine);
+}

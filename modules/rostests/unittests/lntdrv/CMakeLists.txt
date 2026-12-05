@@ -9,6 +9,7 @@ list(APPEND SOURCE
     ProtectedFile.cpp
     RemoveDriver.cpp
     TrustRules.cpp
+    WindowsUpdate.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/lntdrv/catalog.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/lntdrv/devices.cpp
     ${REACTOS_SOURCE_DIR}/base/applications/lntdrv/text.cpp

@@ -548,6 +548,7 @@ MiniportStartIo(
     else
         ExAcquireSpinLockSharedAtDpcLevel(&Miniport->DeviceExtension->ChannelLock);
     PortFdoStartRequestIo(Miniport->DeviceExtension, Srb);
+    /* FIXME: a half-duplex miniport's HwStartIo must run at DIRQL under the interrupt lock, not at DISPATCH_LEVEL */
     Result = Miniport->InitData->HwStartIo(&Miniport->MiniportExtension->HwDeviceExtension, Srb);
     if (Serialize)
         PortReleaseSpinLock(Miniport->DeviceExtension, &LockHandle);

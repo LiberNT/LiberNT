@@ -5,16 +5,32 @@
 extern void func_globaloptions(void);
 extern void func_initializespy(void);
 extern void func_localserver(void);
+extern void func_revokeforeign(void);
 extern void func_storagestat(void);
 extern void func_uninitquit(void);
 
+extern void func_CancelObject(void);
+extern void func_CoMisc(void);
+extern void func_CoWaitForMultipleObjects(void);
+extern void func_BitmapMarshal(void);
+extern void func_HandleMarshal(void);
+extern void func_HStringMarshal(void);
+extern void func_ProxyThunks(void);
 const struct test winetest_testlist[] =
 {
     { "globaloptions", func_globaloptions },
     { "initializespy", func_initializespy },
     { "localserver", func_localserver },
+    { "revokeforeign", func_revokeforeign },
     { "storagestat", func_storagestat },
     { "uninitquit", func_uninitquit },
 
+    { "CancelObject", func_CancelObject },
+    { "CoMisc", func_CoMisc },
+    { "CoWaitForMultipleObjects", func_CoWaitForMultipleObjects },
+    { "BitmapMarshal", func_BitmapMarshal },
+    { "HandleMarshal", func_HandleMarshal },
+    { "HStringMarshal", func_HStringMarshal },
+    { "ProxyThunks", func_ProxyThunks },
     { 0, 0 }
 };

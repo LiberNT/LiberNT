@@ -9,6 +9,7 @@
 #include <ntimage.h>
 #include "inbvp.h"
 #include "inbvgop.h"
+#include <libernt/drivers/bootvid/framebuf.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -54,6 +55,10 @@ static LOADER_PARAMETER_FRAMEBUFFER_TRANSFORM InbvGopTransform;
 static BOOLEAN InbvGopTransformValid = FALSE;
 static LOADER_PARAMETER_BGRT InbvBgrtInfo;
 static BOOLEAN InbvBgrtInfoValid = FALSE;
+static ULONG InbvGopPciSegment;
+static ULONG InbvGopPciBus;
+static ULONG InbvGopPciAddress;
+static BOOLEAN InbvGopPciLocationValid = FALSE;
 
 /* The resource kind a bitmap is filed under, as a PE files it */
 #define INBV_RESOURCE_TYPE_BITMAP 2
@@ -115,6 +120,73 @@ InbvFindResource(
     return (PUCHAR)Data;
 }
 
+CODE_SEG("INIT")
+static
+VOID
+InbvCaptureGopPciLocation(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    PCONFIGURATION_COMPONENT_DATA Entry = NULL;
+    PCM_PARTIAL_RESOURCE_LIST List;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    PCM_FRAMEBUF_DEVICE_DATA Data;
+    ULONG Length;
+    ULONG DataOffset;
+
+    ASSERT(!InbvGopPciLocationValid);
+
+    if (LoaderBlock->ConfigurationRoot == NULL) return;
+
+    while (TRUE)
+    {
+        Entry = KeFindConfigurationNextEntry(LoaderBlock->ConfigurationRoot,
+                                             ControllerClass,
+                                             DisplayController,
+                                             NULL,
+                                             &Entry);
+        if (Entry == NULL) return;
+        if (Entry->ComponentEntry.Flags & (Output | ConsoleOut)) break;
+    }
+
+    List = Entry->ConfigurationData;
+    Length = Entry->ComponentEntry.ConfigurationDataLength;
+    if (List == NULL ||
+        Length < FIELD_OFFSET(CM_PARTIAL_RESOURCE_LIST, PartialDescriptors) ||
+        List->Count == 0 ||
+        List->Count > (Length - FIELD_OFFSET(CM_PARTIAL_RESOURCE_LIST, PartialDescriptors)) /
+                          sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR))
+    {
+        return;
+    }
+
+    Descriptor = &List->PartialDescriptors[List->Count - 1];
+    DataOffset = (ULONG)((PUCHAR)(Descriptor + 1) - (PUCHAR)List);
+    ASSERT(DataOffset <= Length);
+    if (Descriptor->Type != CmResourceTypeDeviceSpecific ||
+        Descriptor->u.DeviceSpecificData.DataSize < RTL_SIZEOF_THROUGH_FIELD(CM_FRAMEBUF_DEVICE_DATA, PciFunction) ||
+        Length - DataOffset < RTL_SIZEOF_THROUGH_FIELD(CM_FRAMEBUF_DEVICE_DATA, PciFunction))
+    {
+        return;
+    }
+
+    Data = (PCM_FRAMEBUF_DEVICE_DATA)(Descriptor + 1);
+    if (Data->Version != 1 ||
+        Data->Revision < 6 ||
+        !Data->PciLocationValid ||
+        Data->PciSegment > 0xFFFF ||
+        Data->PciBus > 0xFF ||
+        Data->PciDevice > 31 ||
+        Data->PciFunction > 7)
+    {
+        return;
+    }
+
+    InbvGopPciSegment = Data->PciSegment;
+    InbvGopPciBus = Data->PciBus;
+    InbvGopPciAddress = (Data->PciDevice << 16) | Data->PciFunction;
+    InbvGopPciLocationValid = TRUE;
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 CODE_SEG("INIT")
@@ -156,6 +228,9 @@ InbvDriverInitialize(
             InbvBgrtInfoValid = TRUE;
         }
     }
+
+    if (LoaderBlock != NULL && InbvGopFrameBufferValid)
+        InbvCaptureGopPciLocation(LoaderBlock);
 
     for (Attempt = 0; Attempt <= Count; Attempt++)
     {
@@ -618,6 +693,21 @@ InbvGetGopFrameBufferInfo(
     if (!InbvGopFrameBufferValid) return FALSE;
 
     *FrameBufferInfo = InbvGopFrameBuffer;
+    return TRUE;
+}
+
+BOOLEAN
+NTAPI
+InbvGetGopPciLocation(
+    _Out_ PULONG Segment,
+    _Out_ PULONG BusNumber,
+    _Out_ PULONG Address)
+{
+    if (Segment == NULL || BusNumber == NULL || Address == NULL || !InbvGopPciLocationValid) return FALSE;
+
+    *Segment = InbvGopPciSegment;
+    *BusNumber = InbvGopPciBus;
+    *Address = InbvGopPciAddress;
     return TRUE;
 }
 

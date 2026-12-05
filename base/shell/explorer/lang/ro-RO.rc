@@ -14,7 +14,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Modificare Dată/Oră", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Particularizare notificări…", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "&Ferestre în cascadă", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Împărţire ferestre pe &orizontală", ID_SHELL_CMD_TILE_WND_H

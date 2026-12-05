@@ -208,6 +208,74 @@ TestTcpMappedListener(void)
 }
 
 static void
+TestTcpShortAcceptAddress(void)
+{
+    SOCKADDR_IN6 Address, Peer;
+    SOCKADDR_IN Address4, Short;
+    SOCKET Listener, Client, Server;
+    USHORT Port;
+    int Result, Length, Error;
+    BOOL Pending;
+
+    Listener = CreateIPv6(SOCK_STREAM, FALSE);
+    if (Listener == INVALID_SOCKET)
+        return;
+
+    ZeroMemory(&Address, sizeof(Address));
+    Address.sin6_family = AF_INET6;
+    Result = BindResult(Listener, (SOCKADDR *)&Address, sizeof(Address));
+    ok(Result == 0, "dual-stack bind failed, error %d\n", Result);
+    ok(listen(Listener, 4) == 0, "listen failed, error %d\n", WSAGetLastError());
+    Port = LocalPort(Listener);
+
+    Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ok(Client != INVALID_SOCKET, "IPv4 socket failed, error %d\n", WSAGetLastError());
+    if (Result != 0 || Client == INVALID_SOCKET)
+    {
+        closesocket(Client);
+        closesocket(Listener);
+        return;
+    }
+
+    ZeroMemory(&Address4, sizeof(Address4));
+    Address4.sin_family = AF_INET;
+    Address4.sin_port = Port;
+    Address4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ok(connect(Client, (SOCKADDR *)&Address4, sizeof(Address4)) == 0, "IPv4 connect failed, error %d\n", WSAGetLastError());
+    ok(Readable(Listener, 5000), "no connection to accept\n");
+
+    /* The peer is reported as an IPv4-mapped IPv6 address, which does not fit a SOCKADDR_IN */
+    memset(&Short, 0x55, sizeof(Short));
+    Length = sizeof(Short);
+    Server = accept(Listener, (SOCKADDR *)&Short, &Length);
+    Error = WSAGetLastError();
+    ok(Server == INVALID_SOCKET, "accept into a short buffer returned a socket\n");
+    ok(Error == WSAEFAULT, "accept into a short buffer gave error %d\n", Error);
+    ok(Length == sizeof(Short), "accept into a short buffer left the length at %d\n", Length);
+    ok(Short.sin_family == 0x5555, "accept into a short buffer wrote family %u\n", Short.sin_family);
+    if (Server != INVALID_SOCKET)
+        closesocket(Server);
+
+    Pending = Readable(Listener, 0);
+    ok(Pending, "the connection is no longer pending\n");
+    ZeroMemory(&Peer, sizeof(Peer));
+    Length = sizeof(Peer);
+    Server = Pending ? accept(Listener, (SOCKADDR *)&Peer, &Length) : INVALID_SOCKET;
+    ok(!Pending || Server != INVALID_SOCKET, "accept after the short buffer failed, error %d\n", WSAGetLastError());
+    if (Server != INVALID_SOCKET)
+    {
+        ok(Length == sizeof(Peer), "accepted peer length %d\n", Length);
+        ok(Peer.sin6_family == AF_INET6, "accepted peer family %u\n", Peer.sin6_family);
+        ok(Peer.sin6_port == LocalPort(Client), "accepted peer port %u\n", ntohs(Peer.sin6_port));
+        CheckExchange(Client, Server, "after the short buffer");
+        closesocket(Server);
+    }
+
+    closesocket(Client);
+    closesocket(Listener);
+}
+
+static void
 TestTcpV6OnlyMapped(void)
 {
     SOCKADDR_IN6 Address;
@@ -515,6 +583,7 @@ START_TEST(dualstack_mapped)
     TestTcpV6OnlyMapped();
     TestTcpDualStackPorts();
     TestTcpMappedListener();
+    TestTcpShortAcceptAddress();
     TestNonLocalMapped();
     TestUdpMapped();
 

@@ -16,6 +16,7 @@
 #include <winbase.h>
 #include <wingdi.h>
 #include <winnls.h>
+#include <winreg.h>
 #include <usp10.h>
 #include <strsafe.h>
 #include "undocgdi.h"

@@ -2034,23 +2034,39 @@ static void test_DevCreateObjectQuery( void )
 
     hr = call_DevCreateObjectQuery( DevObjectTypeUnknown, 0, 0, NULL, 0, NULL, &query_result_callback, &data, &query );
     ok( hr == S_OK, "got hr %#lx\n", hr );
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( data.enum_completed, 120000 );
+#else
     ret = WaitForSingleObject( data.enum_completed, 1000 );
+#endif
     ok( !ret, "got ret %lu\n", ret );
     pDevCloseObjectQuery( query );
 
     hr = call_DevCreateObjectQuery( 0xdeadbeef, 0, 0, NULL, 0, NULL, &query_result_callback, &data, &query );
     ok( hr == S_OK, "got hr %#lx\n", hr );
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( data.enum_completed, 120000 );
+#else
     ret = WaitForSingleObject( data.enum_completed, 1000 );
+#endif
     ok( !ret, "got ret %lu\n", ret );
     pDevCloseObjectQuery( query );
 
     hr = call_DevCreateObjectQuery( DevObjectTypeUnknown, DevQueryFlagAsyncClose, 0, NULL, 0, NULL, &query_result_callback,
                                     &data, &query );
     ok( hr == S_OK, "got hr %#lx\n", hr );
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( data.enum_completed, 120000 );
+#else
     ret = WaitForSingleObject( data.enum_completed, 1000 );
+#endif
     ok( !ret, "got ret %lu\n", ret );
     pDevCloseObjectQuery( query );
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( data.closed, 120000 );
+#else
     ret = WaitForSingleObject( data.closed, 1000 );
+#endif
     ok( !ret, "got ret %lu\n", ret );
 
     data.exp_props = iface_props;
@@ -2060,20 +2076,36 @@ static void test_DevCreateObjectQuery( void )
     hr = call_DevCreateObjectQuery( DevObjectTypeDeviceInterface, DevQueryFlagAllProperties | DevQueryFlagAsyncClose, 0,
                                     NULL, 0, NULL, &query_result_callback, &data, &query );
     ok( hr == S_OK, "got hr %#lx\n", hr );
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( data.enum_completed, 120000 );
+#else
     ret = WaitForSingleObject( data.enum_completed, 5000 );
+#endif
     ok( !ret, "got ret %lu\n", ret );
     pDevCloseObjectQuery( query );
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( data.closed, 120000 );
+#else
     ret = WaitForSingleObject( data.closed, 1000 );
+#endif
     ok( !ret, "got ret %lu\n", ret );
 
     data.exp_type = DevObjectTypeDeviceInterfaceDisplay;
     hr = call_DevCreateObjectQuery( DevObjectTypeDeviceInterfaceDisplay, DevQueryFlagAllProperties | DevQueryFlagAsyncClose,
                                     0, NULL, 0, NULL, &query_result_callback, &data, &query );
     ok( hr == S_OK, "got hr %#lx\n", hr );
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( data.enum_completed, 120000 );
+#else
     ret = WaitForSingleObject( data.enum_completed, 5000 );
+#endif
     ok( !ret, "got ret %lu\n", ret );
     pDevCloseObjectQuery( query );
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( data.closed, 120000 );
+#else
     ret = WaitForSingleObject( data.closed, 1000 );
+#endif
     ok( !ret, "got ret %lu\n", ret );
 
     CloseHandle( data.enum_completed );

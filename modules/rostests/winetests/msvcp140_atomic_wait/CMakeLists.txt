@@ -1,0 +1,6 @@
+
+add_definitions(-DUSE_WINE_TODOS)
+add_executable(msvcp140_atomic_wait_winetest msvcp140_atomic_wait.c testlist.c)
+set_module_type(msvcp140_atomic_wait_winetest win32cui)
+add_importlibs(msvcp140_atomic_wait_winetest msvcrt kernel32)
+add_rostests_file(TARGET msvcp140_atomic_wait_winetest)

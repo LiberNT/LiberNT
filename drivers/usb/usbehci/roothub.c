@@ -13,6 +13,37 @@
 #define NDEBUG_EHCI_ROOT_HUB
 #include "dbg_ehci.h"
 
+static
+ULONG
+EHCI_RH_TdiPortSpeed(IN EHCI_PORT_STATUS_CONTROL PortSC)
+{
+    return (PortSC.AsULONG >> EHCI_TDI_PORTSC_SPEED_SHIFT) & EHCI_TDI_PORTSC_SPEED_MASK;
+}
+
+static
+PCSTR
+EHCI_RH_PortSpeedName(IN PEHCI_EXTENSION EhciExtension,
+                      IN EHCI_PORT_STATUS_CONTROL PortSC)
+{
+    if (!(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT))
+        return "high";
+
+    switch (EHCI_RH_TdiPortSpeed(PortSC))
+    {
+        case EHCI_TDI_PORT_SPEED_LOW:
+            return "low";
+
+        case EHCI_TDI_PORT_SPEED_FULL:
+            return "full";
+
+        case EHCI_TDI_PORT_SPEED_HIGH:
+            return "high";
+
+        default:
+            return "unknown";
+    }
+}
+
 MPSTATUS
 NTAPI
 EHCI_RH_ChirpRootPort(IN PVOID ehciExtension,
@@ -33,6 +64,9 @@ EHCI_RH_ChirpRootPort(IN PVOID ehciExtension,
         DPRINT_RH("EHCI_RH_ChirpRootPort: invalid port - %x\n", Port);
         return MP_STATUS_FAILURE;
     }
+
+    if (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT)
+        return MP_STATUS_SUCCESS;
 
     PortBit = 1 << (Port - 1);
 
@@ -241,7 +275,8 @@ EHCI_RH_GetPortStatus(IN PVOID ehciExtension,
     ConnectedNow = (PortSC.CurrentConnectStatus != 0);
     ConnectedBefore = ((EhciExtension->LastConnectStatusBits & PortMaskBits) != 0);
 
-    if (PortSC.LineStatus == EHCI_LINE_STATUS_K_STATE_LOW_SPEED &&
+    if (!(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT) &&
+        PortSC.LineStatus == EHCI_LINE_STATUS_K_STATE_LOW_SPEED &&
         PortSC.PortOwner != EHCI_PORT_OWNER_COMPANION_CONTROLLER &&
         (PortSC.PortEnabledDisabled | PortSC.Suspend) && // Enable or Suspend
         PortSC.CurrentConnectStatus == 1) // Device is present
@@ -266,13 +301,28 @@ EHCI_RH_GetPortStatus(IN PVOID ehciExtension,
     status.PortChange.Usb20PortChange.PortEnableDisableChange = PortSC.PortEnableDisableChange;
     status.PortChange.Usb20PortChange.OverCurrentIndicatorChange = PortSC.OverCurrentChange;
 
-    if (status.PortStatus.Usb20PortStatus.CurrentConnectStatus)
-        status.PortStatus.Usb20PortStatus.LowSpeedDeviceAttached = 0;
+    if (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT)
+    {
+        ASSERT(PortSC.PortOwner != EHCI_PORT_OWNER_COMPANION_CONTROLLER);
 
-    /* EHCI enables a port only after a successful high-speed reset. */
-    status.PortStatus.Usb20PortStatus.HighSpeedDeviceAttached =
-        PortSC.CurrentConnectStatus && PortSC.PortEnabledDisabled &&
-        PortSC.PortOwner != EHCI_PORT_OWNER_COMPANION_CONTROLLER;
+        status.PortStatus.Usb20PortStatus.LowSpeedDeviceAttached =
+            PortSC.CurrentConnectStatus &&
+            EHCI_RH_TdiPortSpeed(PortSC) == EHCI_TDI_PORT_SPEED_LOW;
+
+        status.PortStatus.Usb20PortStatus.HighSpeedDeviceAttached =
+            PortSC.CurrentConnectStatus &&
+            EHCI_RH_TdiPortSpeed(PortSC) == EHCI_TDI_PORT_SPEED_HIGH;
+    }
+    else
+    {
+        if (status.PortStatus.Usb20PortStatus.CurrentConnectStatus)
+            status.PortStatus.Usb20PortStatus.LowSpeedDeviceAttached = 0;
+
+        /* EHCI enables a port only after a successful high-speed reset. */
+        status.PortStatus.Usb20PortStatus.HighSpeedDeviceAttached =
+            PortSC.CurrentConnectStatus && PortSC.PortEnabledDisabled &&
+            PortSC.PortOwner != EHCI_PORT_OWNER_COMPANION_CONTROLLER;
+    }
 
     /* Latch connect-change either from HW bit or from cached state difference */
     if (PortSC.ConnectStatusChange || (ConnectedNow != ConnectedBefore))
@@ -286,6 +336,9 @@ EHCI_RH_GetPortStatus(IN PVOID ehciExtension,
 
     if (EhciExtension->SuspendPortBits & PortMaskBits)
         status.PortChange.Usb20PortChange.SuspendChange = 1;
+
+    if (ConnectedNow != ConnectedBefore)
+        DPRINT1("USBEHCI %I64x: port %u device %s\n", EhciExtension->RegisterBase.QuadPart, Port, ConnectedNow ? "arrived" : "removed");
 
     /* Update cached connect state after computing change bits */
     if (ConnectedNow)
@@ -339,8 +392,22 @@ EHCI_RH_FinishReset(IN PVOID ehciExtension,
 
         if (PortSC.PortEnabledDisabled ||
             !PortSC.CurrentConnectStatus ||
-            PortSC.ConnectStatusChange)
+            PortSC.ConnectStatusChange ||
+            (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT))
         {
+            if (PortSC.PortEnabledDisabled)
+            {
+                DPRINT1("USBEHCI %I64x: port %u enabled, %s speed\n",
+                        EhciExtension->RegisterBase.QuadPart,
+                        *Port,
+                        EHCI_RH_PortSpeedName(EhciExtension, PortSC));
+            }
+            else if (PortSC.CurrentConnectStatus)
+            {
+                DPRINT1("USBEHCI %I64x: port %u not enabled after reset, PORTSC %08lx\n",
+                        EhciExtension->RegisterBase.QuadPart, *Port, PortSC.AsULONG);
+            }
+
             EhciExtension->FinishResetPortBits |= (1 << (*Port - 1));
             RegPacket.UsbPortInvalidateRootHub(EhciExtension);
         }
@@ -349,6 +416,8 @@ EHCI_RH_FinishReset(IN PVOID ehciExtension,
             PortSC.AsULONG = READ_REGISTER_ULONG(PortStatusReg);
             PortSC.PortOwner = EHCI_PORT_OWNER_COMPANION_CONTROLLER;
             WRITE_REGISTER_ULONG(PortStatusReg, PortSC.AsULONG);
+            DPRINT1("USBEHCI %I64x: port %u handed to the companion controller\n",
+                    EhciExtension->RegisterBase.QuadPart, *Port);
             EhciExtension->FinishResetPortBits |= (1 << (*Port - 1));
         }
 

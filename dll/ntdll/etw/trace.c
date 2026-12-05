@@ -818,10 +818,20 @@ ULONG WINAPI EtwControlTraceA( TRACEHANDLE hSession, LPCSTR SessionName, PEVENT_
  */
 ULONG WINAPI EtwEnableTrace( ULONG enable, ULONG flag, ULONG level, LPCGUID guid, TRACEHANDLE hSession )
 {
-    FIXME("(%d, 0x%x, %d, %p, %I64x): stub\n", enable, flag, level,
-            guid, hSession);
+    ETW_ENABLE_GUID_INFO Info;
+    ULONG ReturnSize;
+    NTSTATUS Status;
 
-    return ERROR_SUCCESS;
+    if (!guid || !hSession) return ERROR_INVALID_PARAMETER;
+
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.ProviderId = *guid;
+    Info.TraceHandle = hSession;
+    Info.ControlCode = enable ? EVENT_CONTROL_CODE_ENABLE_PROVIDER : EVENT_CONTROL_CODE_DISABLE_PROVIDER;
+    Info.Level = (UCHAR)level;
+    Info.MatchAnyKeyword = flag;
+    Status = NtTraceControl(EtwEnableGuidCode, &Info, sizeof(Info), NULL, 0, &ReturnSize);
+    return RtlNtStatusToDosError(Status);
 }
 
 /******************************************************************************

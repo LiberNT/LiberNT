@@ -58,13 +58,13 @@ TestEntry(
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(RegistryPath);
-    UNREFERENCED_PARAMETER(Flags);
 
     DPRINT("Entry!\n");
 
     ok_irql(PASSIVE_LEVEL);
 
     *DeviceName = L"fltmgr_create";
+    *Flags |= TESTENTRY_NO_CREATE_COMMS_PORT;
 
     trace("Hi, this is the filter manager create test driver\n");
 

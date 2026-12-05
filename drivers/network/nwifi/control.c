@@ -301,13 +301,16 @@ NwifiIoctlIhvControl(
     InputLength = Control->InputLength;
     Length = max(InputLength, OutLen);
 
-    Adapter = NwifiFindAdapterByIndex(InterfaceIndex);
+    Adapter = NwifiReferenceAdapterByIndex(InterfaceIndex);
     if (Adapter == NULL)
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
     Data = ExAllocatePoolWithTag(NonPagedPool, max(Length, 1), NWIFI_TAG);
     if (Data == NULL)
+    {
+        NwifiDereferenceAdapter(Adapter);
         return STATUS_INSUFFICIENT_RESOURCES;
+    }
     RtlCopyMemory(Data, Control->Input, InputLength);
 
     NdisStatus = NwifiDoMethodRequest(Adapter,
@@ -317,6 +320,7 @@ NwifiIoctlIhvControl(
                                       Length,
                                       &Written,
                                       &Needed);
+    NwifiDereferenceAdapter(Adapter);
     if (NdisStatus == NDIS_STATUS_SUCCESS)
     {
         if (Written > Length)
@@ -389,14 +393,20 @@ NwifiDispatchDeviceControl(
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
-            Adapter = NwifiFindAdapterByIndex(Req->InterfaceIndex);
-            if (Adapter == NULL || Adapter->MsmContext == NULL)
+            Adapter = NwifiReferenceAdapterByIndex(Req->InterfaceIndex);
+            if (Adapter != NULL && Adapter->MsmContext == NULL)
+            {
+                NwifiDereferenceAdapter(Adapter);
+                Adapter = NULL;
+            }
+            if (Adapter == NULL)
             {
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
                 break;
             }
             Msm = (PNWIFI_MSM)Adapter->MsmContext;
             NdisStatus = NwifiMsmStartScan(Msm, Req->BssType, &Req->Ssid);
+            NwifiDereferenceAdapter(Adapter);
             Status = NwifiMapNdisStatus(NdisStatus);
             break;
         }
@@ -414,14 +424,20 @@ NwifiDispatchDeviceControl(
              * header's InterfaceIndex field. */
             Index = (InLen >= sizeof(NWIFI_BSS_LIST)) ? ReqHdr->InterfaceIndex
                   : (InLen >= sizeof(ULONG)) ? *(PULONG)Buffer : 0;
-            Adapter = NwifiFindAdapterByIndex(Index);
-            if (Adapter == NULL || Adapter->MsmContext == NULL)
+            Adapter = NwifiReferenceAdapterByIndex(Index);
+            if (Adapter != NULL && Adapter->MsmContext == NULL)
+            {
+                NwifiDereferenceAdapter(Adapter);
+                Adapter = NULL;
+            }
+            if (Adapter == NULL)
             {
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
                 break;
             }
             Msm = (PNWIFI_MSM)Adapter->MsmContext;
             NdisStatus = NwifiMsmGetBssList(Msm, Buffer, OutLen, &Info);
+            NwifiDereferenceAdapter(Adapter);
             Status = NwifiMapNdisStatus(NdisStatus);
             break;
         }
@@ -466,8 +482,13 @@ NwifiDispatchDeviceControl(
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
-            Adapter = NwifiFindAdapterByIndex(Req->InterfaceIndex);
-            if (Adapter == NULL || Adapter->MsmContext == NULL)
+            Adapter = NwifiReferenceAdapterByIndex(Req->InterfaceIndex);
+            if (Adapter != NULL && Adapter->MsmContext == NULL)
+            {
+                NwifiDereferenceAdapter(Adapter);
+                Adapter = NULL;
+            }
+            if (Adapter == NULL)
             {
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
                 break;
@@ -498,6 +519,7 @@ NwifiDispatchDeviceControl(
                              Req->AuthAlgorithm == DOT11_AUTH_ALGO_WPA3_SAE);
 
             NdisStatus = NwifiMsmConnect(Msm, &Params);
+            NwifiDereferenceAdapter(Adapter);
             Status = NwifiMapNdisStatus(NdisStatus);
             break;
         }
@@ -515,14 +537,20 @@ NwifiDispatchDeviceControl(
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
-            Adapter = NwifiFindAdapterByIndex(Ref->InterfaceIndex);
-            if (Adapter == NULL || Adapter->MsmContext == NULL)
+            Adapter = NwifiReferenceAdapterByIndex(Ref->InterfaceIndex);
+            if (Adapter != NULL && Adapter->MsmContext == NULL)
+            {
+                NwifiDereferenceAdapter(Adapter);
+                Adapter = NULL;
+            }
+            if (Adapter == NULL)
             {
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
                 break;
             }
             Msm = (PNWIFI_MSM)Adapter->MsmContext;
             NdisStatus = NwifiMsmDisconnect(Msm);
+            NwifiDereferenceAdapter(Adapter);
             Status = NwifiMapNdisStatus(NdisStatus);
             break;
         }
@@ -545,14 +573,20 @@ NwifiDispatchDeviceControl(
             }
             Index = (InLen >= sizeof(NWIFI_INTERFACE_REF)) ? Ref->InterfaceIndex
                   : (InLen >= sizeof(ULONG)) ? *(PULONG)Buffer : 0;
-            Adapter = NwifiFindAdapterByIndex(Index);
-            if (Adapter == NULL || Adapter->MsmContext == NULL)
+            Adapter = NwifiReferenceAdapterByIndex(Index);
+            if (Adapter != NULL && Adapter->MsmContext == NULL)
+            {
+                NwifiDereferenceAdapter(Adapter);
+                Adapter = NULL;
+            }
+            if (Adapter == NULL)
             {
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
                 break;
             }
             Msm = (PNWIFI_MSM)Adapter->MsmContext;
             NwifiMsmQueryState(Msm, (PNWIFI_LINK_STATE)Buffer);
+            NwifiDereferenceAdapter(Adapter);
             Info = sizeof(NWIFI_LINK_STATE);
             Status = STATUS_SUCCESS;
             break;
@@ -573,14 +607,20 @@ NwifiDispatchDeviceControl(
                 Status = STATUS_INVALID_PARAMETER;
                 break;
             }
-            Adapter = NwifiFindAdapterByIndex(Key->InterfaceIndex);
-            if (Adapter == NULL || Adapter->MsmContext == NULL)
+            Adapter = NwifiReferenceAdapterByIndex(Key->InterfaceIndex);
+            if (Adapter != NULL && Adapter->MsmContext == NULL)
+            {
+                NwifiDereferenceAdapter(Adapter);
+                Adapter = NULL;
+            }
+            if (Adapter == NULL)
             {
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
                 break;
             }
             Msm = (PNWIFI_MSM)Adapter->MsmContext;
             NdisStatus = NwifiMsmSetKey(Msm, Key);
+            NwifiDereferenceAdapter(Adapter);
             Status = NwifiMapNdisStatus(NdisStatus);
             break;
         }
@@ -604,7 +644,7 @@ NwifiDispatchDeviceControl(
                 break;
             }
             Index = Ref->InterfaceIndex;
-            Adapter = NwifiFindAdapterByIndex(Index);
+            Adapter = NwifiReferenceAdapterByIndex(Index);
             if (Adapter == NULL)
             {
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
@@ -618,6 +658,7 @@ NwifiDispatchDeviceControl(
             List = (PDOT11_AUTH_CIPHER_PAIR_LIST)NwifiAllocate(ListSize);
             if (List == NULL)
             {
+                NwifiDereferenceAdapter(Adapter);
                 Status = STATUS_INSUFFICIENT_RESOURCES;
                 break;
             }
@@ -629,6 +670,7 @@ NwifiDispatchDeviceControl(
             NdisStatus = NwifiDoRequest(Adapter, NdisRequestQueryInformation,
                                                 OID_DOT11_SUPPORTED_UNICAST_ALGORITHM_PAIR,
                                                 List, ListSize, NULL);
+            NwifiDereferenceAdapter(Adapter);
             if (NdisStatus == NDIS_STATUS_BUFFER_OVERFLOW ||
                 NdisStatus == NDIS_STATUS_BUFFER_TOO_SHORT ||
                 NdisStatus == NDIS_STATUS_INVALID_LENGTH)
@@ -653,6 +695,89 @@ NwifiDispatchDeviceControl(
                           Count * sizeof(DOT11_AUTH_CIPHER_PAIR));
             NwifiFree(List);
             Info = Out->Size;
+            Status = STATUS_SUCCESS;
+            break;
+        }
+
+        case IOCTL_NWIFI_QUERY_CAPABILITY:
+        {
+            PNWIFI_INTERFACE_REF Ref = (PNWIFI_INTERFACE_REF)Buffer;
+            PNWIFI_INTERFACE_CAPABILITY Out = (PNWIFI_INTERFACE_CAPABILITY)Buffer;
+            DOT11_EXTSTA_CAPABILITY ExtSta;
+            PDOT11_SUPPORTED_PHY_TYPES PhyTypes;
+            ULONG PhyLength = FIELD_OFFSET(DOT11_SUPPORTED_PHY_TYPES, dot11PHYType) + NWIFI_MAX_PHY_TYPES * sizeof(DOT11_PHY_TYPE);
+            BOOLEAN MultiDomain = FALSE;
+            ULONG Count;
+
+            C_ASSERT(sizeof(NWIFI_INTERFACE_CAPABILITY) >= sizeof(NWIFI_INTERFACE_REF));
+            if (InLen < sizeof(NWIFI_INTERFACE_REF) || Ref->Size < sizeof(*Ref))
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            if (OutLen < sizeof(NWIFI_INTERFACE_CAPABILITY))
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+                Info = sizeof(NWIFI_INTERFACE_CAPABILITY);
+                break;
+            }
+            Adapter = NwifiReferenceAdapterByIndex(Ref->InterfaceIndex);
+            if (Adapter == NULL)
+            {
+                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+                break;
+            }
+
+            /* TODO: rt2800usb and rtw8852bs do not answer OID_DOT11_EXTSTA_CAPABILITY yet, so their capability query fails */
+            RtlZeroMemory(&ExtSta, sizeof(ExtSta));
+            ExtSta.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+            ExtSta.Header.Revision = DOT11_EXTSTA_CAPABILITY_REVISION_1;
+            ExtSta.Header.Size = sizeof(DOT11_EXTSTA_CAPABILITY);
+            NdisStatus = NwifiDoRequest(Adapter, NdisRequestQueryInformation, OID_DOT11_EXTSTA_CAPABILITY,
+                                        &ExtSta, sizeof(ExtSta), NULL);
+            if (NdisStatus != NDIS_STATUS_SUCCESS)
+            {
+                NwifiDereferenceAdapter(Adapter);
+                Status = NwifiMapNdisStatus(NdisStatus);
+                break;
+            }
+
+            PhyTypes = (PDOT11_SUPPORTED_PHY_TYPES)NwifiAllocate(PhyLength);
+            if (PhyTypes == NULL)
+            {
+                NwifiDereferenceAdapter(Adapter);
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                break;
+            }
+            RtlZeroMemory(PhyTypes, PhyLength);
+            NdisStatus = NwifiDoRequest(Adapter, NdisRequestQueryInformation, OID_DOT11_SUPPORTED_PHY_TYPES,
+                                        PhyTypes, PhyLength, NULL);
+            if (NdisStatus != NDIS_STATUS_SUCCESS)
+            {
+                NwifiFree(PhyTypes);
+                NwifiDereferenceAdapter(Adapter);
+                Status = NwifiMapNdisStatus(NdisStatus);
+                break;
+            }
+            Count = min(PhyTypes->uNumOfEntries, NWIFI_MAX_PHY_TYPES);
+
+            /* 802.11d support is optional: a miniport without the OID does not implement multi-domain operation. */
+            if (NwifiDoRequest(Adapter, NdisRequestQueryInformation, OID_DOT11_MULTI_DOMAIN_CAPABILITY_IMPLEMENTED,
+                               &MultiDomain, sizeof(MultiDomain), NULL) != NDIS_STATUS_SUCCESS)
+            {
+                MultiDomain = FALSE;
+            }
+
+            RtlZeroMemory(Out, sizeof(*Out));
+            Out->Size = sizeof(*Out);
+            Out->Dot11DSupported = MultiDomain != FALSE;
+            Out->MaxDesiredSsidListSize = ExtSta.uDesiredSSIDListSize;
+            Out->MaxDesiredBssidListSize = ExtSta.uDesiredBSSIDListSize;
+            Out->NumberOfPhyTypes = Count;
+            RtlCopyMemory(Out->PhyTypes, PhyTypes->dot11PHYType, Count * sizeof(DOT11_PHY_TYPE));
+            NwifiFree(PhyTypes);
+            NwifiDereferenceAdapter(Adapter);
+            Info = sizeof(*Out);
             Status = STATUS_SUCCESS;
             break;
         }
@@ -813,7 +938,7 @@ NwifiCreateControlDevice(VOID)
     }
 
     gNwifi.ControlDeviceObject = DeviceObject;
-    DPRINT1("NWIFI: control device \\Device\\Nwifi created\n");
+    DPRINT("NWIFI: control device \\Device\\Nwifi created\n");
     return NDIS_STATUS_SUCCESS;
 }
 

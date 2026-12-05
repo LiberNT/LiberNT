@@ -180,6 +180,59 @@ TestEnumFontFamilies(
     }
 }
 
+static int CALLBACK
+EnumCascadiaStyles(
+    _In_ const LOGFONTW *Font,
+    _In_ const TEXTMETRICW *Metrics,
+    _In_ DWORD FontType,
+    _In_ LPARAM Context)
+{
+    unsigned Style;
+
+    if (FontType & TRUETYPE_FONTTYPE)
+    {
+        Style = (Font->lfWeight >= FW_BOLD) + 2 * (Font->lfItalic != 0);
+        *(unsigned *)Context |= 1u << Style;
+    }
+    return 1;
+}
+
+static void
+TestCascadiaFamily(
+    _In_ HDC hdc,
+    _In_ PCWSTR FontName)
+{
+    unsigned Styles = 0;
+    HFONT Font;
+    HGDIOBJ Previous;
+    WCHAR Face[LF_FACESIZE] = { 0 };
+    SIZE Wide = { 0 }, Narrow = { 0 };
+
+    WrapEnumFontFamiliesExW(hdc, FontName, EnumCascadiaStyles, (LPARAM)&Styles);
+    ok(Styles == 0xf, "%ls returned style mask %#x, expected regular, bold, italic and bold italic\n",
+       FontName, Styles);
+    Font = CreateFontW(-24, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                       OUT_TT_ONLY_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
+                       FIXED_PITCH | FF_MODERN, FontName);
+    ok(Font != NULL, "Could not create %ls\n", FontName);
+    if (!Font)
+        return;
+
+    Previous = SelectObject(hdc, Font);
+    ok(Previous != NULL && Previous != HGDI_ERROR, "Could not select %ls\n", FontName);
+    if (Previous && Previous != HGDI_ERROR)
+    {
+        ok(GetTextFaceW(hdc, _countof(Face), Face) > 0 && !lstrcmpiW(Face, FontName),
+           "Requested %ls, realized %ls\n", FontName, Face);
+        ok(GetTextExtentPoint32W(hdc, L"W", 1, &Wide) &&
+           GetTextExtentPoint32W(hdc, L"i", 1, &Narrow) &&
+           Wide.cx > 0 && Wide.cx == Narrow.cx, "%ls has character widths %ld and %ld\n",
+           FontName, Wide.cx, Narrow.cx);
+        SelectObject(hdc, Previous);
+    }
+    DeleteObject(Font);
+}
+
 START_TEST(EnumFontFamilies)
 {
     HDC hdc;
@@ -188,6 +241,14 @@ START_TEST(EnumFontFamilies)
     if (!hdc)
     {
         skip("No DC\n");
+        return;
+    }
+
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_CASCADIA", NULL, 0))
+    {
+        TestCascadiaFamily(hdc, L"Cascadia Code");
+        TestCascadiaFamily(hdc, L"Cascadia Mono");
+        DeleteDC(hdc);
         return;
     }
 

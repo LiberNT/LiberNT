@@ -73,50 +73,6 @@ HRESULT EnumHotpluggedDevices(CSimpleArray<DEVINST> &devList)
     return S_OK;
 }
 
-/*++
-* @name NotifyBalloon
-*
-* Pops the balloon notification of the given notification icon.
-*
-* @param pSysTray
-*        Provides interface for acquiring CSysTray information as required.
-* @param szTitle
-*        Title for the balloon notification.
-* @param szInfo
-*        Main content for the balloon notification.
-* @param uId
-*        Represents the particular notification icon.
-*
-* @return The error code.
-*
-*--*/
-HRESULT NotifyBalloon(CSysTray* pSysTray, LPCWSTR szTitle = NULL, LPCWSTR szInfo = NULL, UINT uId = ID_ICON_HOTPLUG)
-{
-    NOTIFYICONDATA nim = { 0 };
-
-    nim.cbSize = sizeof(nim);
-    nim.uID = uId;
-    nim.hWnd = pSysTray->GetHWnd();
-
-    nim.uFlags = NIF_INFO;
-    nim.uTimeout = 10;
-    nim.dwInfoFlags = NIIF_INFO;
-
-    StringCchCopy(nim.szInfoTitle, _countof(nim.szInfoTitle), szTitle);
-    StringCchCopy(nim.szInfo, _countof(nim.szInfo), szInfo);
-    BOOL ret = Shell_NotifyIcon(NIM_MODIFY, &nim);
-
-    Sleep(10000); /* As per windows, the balloon notification remains visible for atleast 10 sec.
-                     This timer maintains the same condition.
-                     Also it is required so that the icon doesn't hide instantly after last device is removed,
-                     as that will prevent popping of notification.
-                  */
-    StringCchCopy(nim.szInfoTitle, _countof(nim.szInfoTitle), L"");
-    StringCchCopy(nim.szInfo, _countof(nim.szInfo), L"");
-    ret = Shell_NotifyIcon(NIM_MODIFY, &nim);
-    return ret ? S_OK : E_FAIL;
-}
-
 HRESULT STDMETHODCALLTYPE Hotplug_Init(_In_ CSysTray * pSysTray)
 {
     TRACE("Hotplug_Init\n");
@@ -141,6 +97,8 @@ HRESULT STDMETHODCALLTYPE Hotplug_Update(_In_ CSysTray * pSysTray)
 HRESULT STDMETHODCALLTYPE Hotplug_Shutdown(_In_ CSysTray * pSysTray)
 {
     TRACE("Hotplug_Shutdown\n");
+
+    HotplugEndEjectBalloon(pSysTray);
 
     DestroyIcon(g_hIconHotplug);
     g_hIconHotplug = NULL;
@@ -196,6 +154,7 @@ static void _ShowContextMenu(CSysTray * pSysTray)
         else
         {
             //MessageBox(0, L"Device ejected successfully!! You can safely remove the device now!", L"Safely Remove Hardware", MB_OK | MB_ICONINFORMATION);
+            HotplugShowEjectBalloon(pSysTray, g_strMenuSel);
             g_devList.RemoveAt(id); /* thing is.. even after removing id at this point, the devnode_change occurs after some seconds of sucessful removal
                                        and since pendrive is still plugged in it gets enumerated, if problem number is not filtered.
                                     */
@@ -238,7 +197,7 @@ HotplugDeviceTimer(
 
     EnumHotpluggedDevices(g_devList);
 
-    if (g_devList.GetSize() > 0)
+    if (g_devList.GetSize() > 0 || HotplugEjectBalloonShown())
         pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_HOTPLUG, g_hIconHotplug, g_strHotplugTooltip);
     else
         pSysTray->NotifyIcon(NIM_MODIFY, ID_ICON_HOTPLUG, g_hIconHotplug, g_strHotplugTooltip, NIS_HIDDEN);
@@ -286,6 +245,11 @@ HRESULT STDMETHODCALLTYPE Hotplug_Message(_In_ CSysTray * pSysTray, UINT uMsg, W
             else if (wParam == HOTPLUG_DEVICE_TIMER_ID)
             {
                 KillTimer(pSysTray->GetHWnd(), HOTPLUG_DEVICE_TIMER_ID);
+                HotplugDeviceTimer(pSysTray);
+            }
+            else if (wParam == HOTPLUG_BALLOON_TIMER_ID)
+            {
+                HotplugEndEjectBalloon(pSysTray);
                 HotplugDeviceTimer(pSysTray);
             }
             break;
@@ -336,10 +300,6 @@ HRESULT STDMETHODCALLTYPE Hotplug_Message(_In_ CSysTray * pSysTray, UINT uMsg, W
                 case DBT_DEVICEQUERYREMOVEFAILED:
                     break;
                 case DBT_DEVICEREMOVECOMPLETE:
-                    WCHAR strInfo[128];
-                    _swprintf(strInfo, L"The %wS can now be safely removed from the system.", g_strMenuSel);
-                    NotifyBalloon(pSysTray, L"Safe to Remove Hardware", strInfo);
-
                     lResult = true;
                     break;
                 case DBT_DEVICEREMOVEPENDING:

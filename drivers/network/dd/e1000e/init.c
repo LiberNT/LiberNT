@@ -402,6 +402,8 @@ Cleanup:
     {
         if (Adapter->IsPchLan)
             E1000PchHalt(Adapter);
+        if (Adapter->IsIgc)
+            E1000IgcHalt(Adapter);
         E1000FreeAdapterResources(Adapter);
         NdisFreeSpinLock(&Adapter->SendLock);
         NdisFreeSpinLock(&Adapter->ResetLock);
@@ -456,6 +458,8 @@ E1000MiniportHaltEx(
 
     if (Adapter->IsPchLan)
         E1000PchHalt(Adapter);
+    if (Adapter->IsIgc)
+        E1000IgcHalt(Adapter);
 
     /* Free TX queues */
     for (i = 0; i < Adapter->TxQueueCount; i++)
@@ -614,8 +618,8 @@ E1000SetGeneralAttributes(
     GenAttrs.MediaType = NdisMedium802_3;
     GenAttrs.PhysicalMediumType = NdisPhysicalMedium802_3;
     GenAttrs.MtuSize = E1000_MTU;
-    GenAttrs.MaxXmitLinkSpeed = E1000_LINK_SPEED_1GBPS;
-    GenAttrs.MaxRcvLinkSpeed = E1000_LINK_SPEED_1GBPS;
+    GenAttrs.MaxXmitLinkSpeed = Adapter->IsIgc ? E1000_LINK_SPEED_2500MBPS : E1000_LINK_SPEED_1GBPS;
+    GenAttrs.MaxRcvLinkSpeed = GenAttrs.MaxXmitLinkSpeed;
     GenAttrs.XmitLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     GenAttrs.RcvLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     GenAttrs.MediaConnectState = MediaConnectStateUnknown;
@@ -886,7 +890,7 @@ E1000MapHardwareResources(
                  *   BAR1: 128KB - Flash (82574L only)
                  *   BAR2: 16KB - MSI-X tables
                  */
-                if (Resource->u.Memory.Length == (128 * 1024) && !FoundMemory)
+                if (Resource->u.Memory.Length >= (128 * 1024) && !FoundMemory)
                 {
                     Adapter->IoAddress = Resource->u.Memory.Start;
                     Adapter->IoLength = Resource->u.Memory.Length;

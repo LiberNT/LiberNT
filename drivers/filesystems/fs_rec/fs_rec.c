@@ -371,17 +371,6 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
                              DO_LOW_PRIORITY_FILESYSTEM);
     if (NT_SUCCESS(Status)) DeviceCount++;
 
-    /* Register CDFS for HDDs */
-    Status = FsRecRegisterFs(DriverObject,
-                             CdfsObject,
-                             NULL,
-                             L"\\CdfsHdd",
-                             L"\\FileSystem\\CdfsHddRecognizer",
-                             FS_TYPE_CDFS,
-                             FILE_DEVICE_DISK_FILE_SYSTEM,
-                             DO_LOW_PRIORITY_FILESYSTEM);
-    if (NT_SUCCESS(Status)) DeviceCount++;
-
     /* Register UDFS for CDs */
     Status = FsRecRegisterFs(DriverObject,
                              NULL,

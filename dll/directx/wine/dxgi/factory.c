@@ -582,11 +582,27 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumWarpAdapter(IWineDXGIFactory *
         REFIID iid, void **adapter)
 {
 #ifdef __REACTOS__
+    IDXGIAdapter1 *adapter_object;
+    unsigned int i;
+
     TRACE("iface %p, iid %s, adapter %p.\n", iface, debugstr_guid(iid), adapter);
 
     if (!adapter)
         return DXGI_ERROR_INVALID_CALL;
 
+    for (i = 0; SUCCEEDED(dxgi_factory_EnumAdapters1(iface, i, &adapter_object)); ++i)
+    {
+        DXGI_ADAPTER_DESC1 desc;
+        HRESULT hr = IDXGIAdapter1_GetDesc1(adapter_object, &desc);
+
+        if (SUCCEEDED(hr) && dxgi_wddm_adapter_is_render_only_software(desc.AdapterLuid))
+        {
+            hr = IDXGIAdapter1_QueryInterface(adapter_object, iid, adapter);
+            IDXGIAdapter1_Release(adapter_object);
+            return hr;
+        }
+        IDXGIAdapter1_Release(adapter_object);
+    }
     return dxgi_factory_create_warp_adapter(0, iid, adapter);
 #else
     IDXGIAdapter1 *adapter_object;
@@ -885,8 +901,10 @@ static struct wined3d *dxgi_create_software_rasterizer(void)
         return dxgi_cached_wined3d;
     }
 
+    /* TODO: WARP uses the OpenGL the display's DC gets (a vendor ICD on hardware); Windows' WARP never depends
+     * on the display driver */
     dxgi_wined3d_initializing_thread = GetCurrentThreadId();
-    wined3d = wined3d_create(0);
+    wined3d = wined3d_create(WINED3D_SOFTWARE_RASTERIZER);
     dxgi_wined3d_initializing_thread = 0;
     if (!wined3d)
         return NULL;

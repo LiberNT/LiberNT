@@ -378,6 +378,18 @@ GptDiskNeedsSystemPartitions(
 
 BOOLEAN
 NTAPI
+MbrDiskNeedsEfiPartition(
+    _In_ PDISKENTRY DiskEntry);
+
+BOOLEAN
+NTAPI
+CreateMbrEfiPartition(
+    _In_ PPARTLIST List,
+    _Inout_ PPARTENTRY* Region,
+    _Out_ PPARTENTRY* EfiPartition);
+
+BOOLEAN
+NTAPI
 CreateGptSystemPartitions(
     _In_ PPARTLIST List,
     _Inout_ PPARTENTRY* Region,
@@ -436,5 +448,10 @@ VOID
 SetMBRPartitionType(
     IN PPARTENTRY PartEntry,
     IN UCHAR PartitionType);
+
+VOID
+SetGptPartitionType(
+    _In_ PPARTENTRY PartEntry,
+    _In_ const GUID* PartitionType);
 
 /* EOF */

@@ -33,27 +33,30 @@ MiniportIsr(
 {
     PRTL_ADAPTER adapter = (PRTL_ADAPTER)MiniportInterruptContext;
     BOOLEAN recognized;
+    USHORT interruptStatus;
     ULONG csConfig;
 
     *TargetProcessors = 0;
-    adapter->InterruptPending |= NICInterruptRecognized(adapter, &recognized);
+    interruptStatus = NICInterruptRecognized(adapter, &recognized);
     if (!recognized)
     {
         *QueueDefaultInterruptDpc = FALSE;
         return FALSE;
     }
 
-    if (adapter->InterruptPending & R_I_RXUNDRUN)
+    if (interruptStatus & R_I_RXUNDRUN)
     {
         NdisRawReadPortUlong(adapter->IoBase + R_CSCFG, &csConfig);
         if (csConfig & R_CSCR_LINKCHNG)
         {
-            adapter->LinkChange = TRUE;
+            InterlockedExchange(&adapter->LinkChange, TRUE);
             NICUpdateLinkStatus(adapter);
         }
     }
 
-    NICAcknowledgeInterrupts(adapter);
+    /* The DPC works from the transmit descriptors and the receive ring, never from these causes: they are
+     * acknowledged here and not handed over, so no cause can be lost between this ISR and a running DPC. */
+    NICAcknowledgeInterrupts(adapter, interruptStatus);
     *QueueDefaultInterruptDpc = TRUE;
     return TRUE;
 }
@@ -98,99 +101,85 @@ MiniportInterruptDpc(
 
     NdisDprAcquireSpinLock(&adapter->Lock);
 
-    linkChange = adapter->LinkChange;
-    adapter->LinkChange = FALSE;
+    linkChange = InterlockedExchange(&adapter->LinkChange, FALSE) != FALSE;
 
-    if (adapter->InterruptPending & (R_I_TXOK | R_I_TXERR))
+    /* Every run reaps the finished transmit descriptors and drains the receive ring, whatever raised the
+     * interrupt: a full transmit ring waits only on this reaping, so skipping it when no TxOK was seen would stop
+     * transmission for good. */
+    while (adapter->TxFull || adapter->DirtyTxDesc != adapter->CurrentTxDesc)
     {
-        while (adapter->TxFull || adapter->DirtyTxDesc != adapter->CurrentTxDesc)
-        {
-            NdisRawReadPortUlong(adapter->IoBase + R_TXSTS0 +
-                                 (adapter->DirtyTxDesc * sizeof(ULONG)), &txStatus);
-            if (!(txStatus & (R_TXS_STATOK | R_TXS_UNDERRUN | R_TXS_ABORTED)))
-                break;
+        NdisRawReadPortUlong(adapter->IoBase + R_TXSTS0 +
+                             (adapter->DirtyTxDesc * sizeof(ULONG)), &txStatus);
+        if (!(txStatus & (R_TXS_STATOK | R_TXS_UNDERRUN | R_TXS_ABORTED)))
+            break;
 
-            if (txStatus & R_TXS_STATOK)
-                adapter->TransmitOk++;
-            else
-                adapter->TransmitError++;
+        if (txStatus & R_TXS_STATOK)
+            adapter->TransmitOk++;
+        else
+            adapter->TransmitError++;
 
-            adapter->DirtyTxDesc++;
-            adapter->DirtyTxDesc %= TX_DESC_COUNT;
-            adapter->InterruptPending &= ~(R_I_TXOK | R_I_TXERR);
-            adapter->TxFull = FALSE;
-        }
-
-        RtlProcessSendQueue(adapter, &completeHead, &completeTail);
+        adapter->DirtyTxDesc++;
+        adapter->DirtyTxDesc %= TX_DESC_COUNT;
+        adapter->TxFull = FALSE;
     }
 
-    if (adapter->InterruptPending & (R_I_RXOK | R_I_RXERR))
+    RtlProcessSendQueue(adapter, &completeHead, &completeTail);
+
+    for (;;)
     {
-        for (;;)
+        NdisRawReadPortUchar(adapter->IoBase + R_CMD, &command);
+        if (command & R_CMD_RXEMPTY)
+            break;
+
+        adapter->ReceiveOffset %= RECEIVE_BUFFER_SIZE;
+        nicHeader = (PPACKET_HEADER)(adapter->ReceiveBuffer + adapter->ReceiveOffset);
+        if (!(nicHeader->Status & RSR_ROK))
         {
-            NdisRawReadPortUchar(adapter->IoBase + R_CMD, &command);
-            if (command & R_CMD_RXEMPTY)
-            {
-                adapter->InterruptPending &= ~(R_I_RXOK | R_I_RXERR);
-                break;
-            }
-
-            adapter->ReceiveOffset %= RECEIVE_BUFFER_SIZE;
-            nicHeader = (PPACKET_HEADER)(adapter->ReceiveBuffer + adapter->ReceiveOffset);
-            if (!(nicHeader->Status & RSR_ROK))
-            {
-                if (nicHeader->Status & RSR_FAE)
-                    adapter->ReceiveAlignmentError++;
-                else if (nicHeader->Status & RSR_CRC)
-                    adapter->ReceiveCrcError++;
-                adapter->ReceiveError++;
-                goto NextPacket;
-            }
-
-            frameLength = nicHeader->PacketLength - RECV_CRC_LENGTH;
-            if (nicHeader->PacketLength < RECV_CRC_LENGTH + sizeof(ETH_HEADER) || frameLength > MAXIMUM_FRAME_SIZE)
-            {
-                adapter->ReceiveError++;
-                goto NextPacket;
-            }
-
-            if (adapter->Paused || adapter->FreeReceiveNbls == NULL)
-            {
-                adapter->ReceiveNoBufferSpace++;
-                goto NextPacket;
-            }
-
-            nbl = adapter->FreeReceiveNbls;
-            adapter->FreeReceiveNbls = NET_BUFFER_LIST_NEXT_NBL(nbl);
-            adapter->ReceiveNblsOutstanding++;
-
-            RtlCopyMemory(nbl->MiniportReserved[0], nicHeader + 1, frameLength);
-            NdisAdjustMdlLength(NET_BUFFER_FIRST_MDL(NET_BUFFER_LIST_FIRST_NB(nbl)), frameLength);
-            NET_BUFFER_DATA_OFFSET(NET_BUFFER_LIST_FIRST_NB(nbl)) = 0;
-            NET_BUFFER_CURRENT_MDL(NET_BUFFER_LIST_FIRST_NB(nbl)) = NET_BUFFER_FIRST_MDL(NET_BUFFER_LIST_FIRST_NB(nbl));
-            NET_BUFFER_CURRENT_MDL_OFFSET(NET_BUFFER_LIST_FIRST_NB(nbl)) = 0;
-            NET_BUFFER_DATA_LENGTH(NET_BUFFER_LIST_FIRST_NB(nbl)) = frameLength;
-            NET_BUFFER_LIST_STATUS(nbl) = NDIS_STATUS_SUCCESS;
-            NET_BUFFER_LIST_NEXT_NBL(nbl) = NULL;
-            if (receiveTail)
-                NET_BUFFER_LIST_NEXT_NBL(receiveTail) = nbl;
-            else
-                receiveHead = nbl;
-            receiveTail = nbl;
-            receiveCount++;
-            adapter->ReceiveOk++;
-
-        NextPacket:
-            adapter->ReceiveOffset += nicHeader->PacketLength + sizeof(PACKET_HEADER);
-            adapter->ReceiveOffset = (adapter->ReceiveOffset + 3) & ~3;
-            NdisRawWritePortUshort(adapter->IoBase + R_CAPR, adapter->ReceiveOffset - 0x10);
-
-            if (adapter->InterruptPending & (R_I_RXOVRFLW | R_I_FIFOOVR))
-            {
-                NdisRawWritePortUshort(adapter->IoBase + R_IS, R_I_RXOVRFLW | R_I_FIFOOVR);
-                adapter->InterruptPending &= ~(R_I_RXOVRFLW | R_I_FIFOOVR);
-            }
+            if (nicHeader->Status & RSR_FAE)
+                adapter->ReceiveAlignmentError++;
+            else if (nicHeader->Status & RSR_CRC)
+                adapter->ReceiveCrcError++;
+            adapter->ReceiveError++;
+            goto NextPacket;
         }
+
+        frameLength = nicHeader->PacketLength - RECV_CRC_LENGTH;
+        if (nicHeader->PacketLength < RECV_CRC_LENGTH + sizeof(ETH_HEADER) || frameLength > MAXIMUM_FRAME_SIZE)
+        {
+            adapter->ReceiveError++;
+            goto NextPacket;
+        }
+
+        if (adapter->Paused || adapter->FreeReceiveNbls == NULL)
+        {
+            adapter->ReceiveNoBufferSpace++;
+            goto NextPacket;
+        }
+
+        nbl = adapter->FreeReceiveNbls;
+        adapter->FreeReceiveNbls = NET_BUFFER_LIST_NEXT_NBL(nbl);
+        adapter->ReceiveNblsOutstanding++;
+
+        RtlCopyMemory(nbl->MiniportReserved[0], nicHeader + 1, frameLength);
+        NdisAdjustMdlLength(NET_BUFFER_FIRST_MDL(NET_BUFFER_LIST_FIRST_NB(nbl)), frameLength);
+        NET_BUFFER_DATA_OFFSET(NET_BUFFER_LIST_FIRST_NB(nbl)) = 0;
+        NET_BUFFER_CURRENT_MDL(NET_BUFFER_LIST_FIRST_NB(nbl)) = NET_BUFFER_FIRST_MDL(NET_BUFFER_LIST_FIRST_NB(nbl));
+        NET_BUFFER_CURRENT_MDL_OFFSET(NET_BUFFER_LIST_FIRST_NB(nbl)) = 0;
+        NET_BUFFER_DATA_LENGTH(NET_BUFFER_LIST_FIRST_NB(nbl)) = frameLength;
+        NET_BUFFER_LIST_STATUS(nbl) = NDIS_STATUS_SUCCESS;
+        NET_BUFFER_LIST_NEXT_NBL(nbl) = NULL;
+        if (receiveTail)
+            NET_BUFFER_LIST_NEXT_NBL(receiveTail) = nbl;
+        else
+            receiveHead = nbl;
+        receiveTail = nbl;
+        receiveCount++;
+        adapter->ReceiveOk++;
+
+    NextPacket:
+        adapter->ReceiveOffset += nicHeader->PacketLength + sizeof(PACKET_HEADER);
+        adapter->ReceiveOffset = (adapter->ReceiveOffset + 3) & ~3;
+        NdisRawWritePortUshort(adapter->IoBase + R_CAPR, adapter->ReceiveOffset - 0x10);
     }
 
     NdisDprReleaseSpinLock(&adapter->Lock);

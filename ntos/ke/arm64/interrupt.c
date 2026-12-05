@@ -161,8 +161,13 @@ typedef struct DECLSPEC_CACHEALIGN _KI_ARM64_TIMER_STATE
     KSPIN_LOCK AccountingLock;
     ULONG OwnerIncrement;
     BOOLEAN Owner;
+    BOOLEAN BusyArmed;
+    BOOLEAN ClockDue;
     volatile BOOLEAN IdleSuspended;
 } KI_ARM64_TIMER_STATE, *PKI_ARM64_TIMER_STATE;
+
+/* A processor that runs a thread takes the clock interrupt this many times per clock period */
+#define KI_ARM64_BUSY_CLOCK_DIVISOR 9
 
 #define KI_ARM64_CLOCK_RUNNING 0
 #define KI_ARM64_CLOCK_ARMING 1
@@ -573,6 +578,7 @@ static __inline VOID KiArm64WriteTimerCompare(ULONGLONG Value)
         ARM64_WRITE_SYSREG(CNTV_CVAL_EL0, Value);
     else
         ARM64_WRITE_SYSREG(CNTP_CVAL_EL0, Value);
+    ARM64_ISB();
 }
 
 static __inline VOID KiArm64WriteCntpCtl(ULONG v)
@@ -697,11 +703,13 @@ KiArm64ArmPeriodicClock(
     _In_ ULONGLONG Counter,
     _In_ BOOLEAN RestartPeriod)
 {
+    PKPRCB Prcb = KeGetCurrentPrcb();
     ULONG Increment;
-    ULONGLONG Compare, HighResolution, Now, Next;
+    ULONGLONG Compare, HighResolution, Now, Next, Busy;
 
     ASSERT(KiArm64ClockInterruptsMasked());
     ASSERT(!TimerState->IdleSuspended);
+    ASSERT(TimerState == &KiArm64TimerState[Prcb->Number]);
 
     Increment = KiArm64CurrentTimerIncrement();
     if (!TimerState->Owner && KeMaximumIncrement > Increment)
@@ -718,7 +726,7 @@ KiArm64ArmPeriodicClock(
         TimerState->PeriodicDeadline = Counter + TimerState->PeriodTicks;
     else if (TimerState->PeriodicDeadline <= Counter)
         TimerState->PeriodicDeadline += ((Counter - TimerState->PeriodicDeadline) / TimerState->PeriodTicks + 1) * TimerState->PeriodTicks;
-    if (TimerState->Owner)
+    if (TimerState->Owner && (RestartPeriod || TimerState->ClockDue))
     {
         Now = KiQueryInterruptTimePrecise(NULL, FALSE);
         Next = (Now / TimerState->Increment + 1) * TimerState->Increment;
@@ -731,6 +739,18 @@ KiArm64ArmPeriodicClock(
         HighResolution = KiArm64ClockDeadlineCompare(FALSE);
         if (HighResolution < Compare)
             Compare = HighResolution;
+    }
+
+    TimerState->BusyArmed = FALSE;
+    if ((KeMaximumIncrement != 0) && (Prcb->CurrentThread != Prcb->IdleThread))
+    {
+        Busy = KiArm64ReadCounter() +
+               max(KiArm64ComputeTimerPeriodTicks(KeMaximumIncrement) / KI_ARM64_BUSY_CLOCK_DIVISOR, 1);
+        if (Busy < Compare)
+        {
+            Compare = Busy;
+            TimerState->BusyArmed = TRUE;
+        }
     }
     KiArm64WriteTimerCompare(Compare);
 }
@@ -749,6 +769,7 @@ KiArm64ReprogramClock(
     ASSERT(TimerState->Owner);
     ASSERT(!TimerState->IdleSuspended);
 
+    TimerState->BusyArmed = FALSE;
     Compare = TimerState->PeriodicDeadline;
     HighResolution = KiArm64ClockDeadlineCompare(TRUE);
     if (HighResolution < Compare)
@@ -761,6 +782,7 @@ VOID
 KiArm64RequestClockInterrupt(VOID)
 {
     ASSERT(KiArm64ClockInterruptsMasked());
+    KiArm64TimerState[KeGetCurrentProcessorNumber()].BusyArmed = FALSE;
     KiArm64WriteTimerCompare(KiArm64ReadCounter());
 }
 
@@ -955,7 +977,8 @@ KiArm64AcknowledgeClockInterrupt(
     _In_ ULONG Cpu)
 {
     PKI_ARM64_TIMER_STATE TimerState = &KiArm64TimerState[Cpu];
-    ULONGLONG Counter;
+    BOOLEAN Busy = TimerState->BusyArmed && TimerState->Owner;
+    ULONGLONG Counter, Deadline;
 
     ASSERT(KiArm64ClockInterruptsMasked());
     ASSERT(KiArm64ClockTimerState(KeGetCurrentPrcb())->ClockActive);
@@ -964,7 +987,11 @@ KiArm64AcknowledgeClockInterrupt(
     TimerState->Owner = KiArm64AcquireClockOwnership(Cpu);
     Counter = KiArm64ReadCounter();
     KiArm64AccumulateClockElapsed(TimerState, Counter);
-    TimerState->OwnerIncrement = TimerState->Owner ? KiArm64TakeClockOwnerIncrement(Counter) : 0;
+    Deadline = KiArm64ClockDeadline;
+    if (Busy && (Deadline != 0) && (Deadline <= KiQueryInterruptTimePrecise(NULL, FALSE)))
+        Busy = FALSE;
+    TimerState->ClockDue = TimerState->Owner && !(Busy && (Counter < TimerState->PeriodicDeadline));
+    TimerState->OwnerIncrement = TimerState->ClockDue ? KiArm64TakeClockOwnerIncrement(Counter) : 0;
     KiArm64ArmPeriodicClock(TimerState, Counter, FALSE);
 }
 
@@ -982,7 +1009,8 @@ KiArm64ChargeClockTick(
     ASSERT(Prcb == KeGetCurrentPrcb());
     ASSERT(TimerState == &KiArm64TimerState[Prcb->Number]);
 
-    if (TimerState->Owner)
+    ASSERT(!TimerState->ClockDue || TimerState->Owner);
+    if (TimerState->ClockDue)
     {
         ASSERT(KiArm64ClockOwnerState == KI_ARM64_CLOCK_STATE(Prcb->Number, KI_ARM64_CLOCK_RUNNING));
         KiUpdateClockTime(Prcb, TimerState->OwnerIncrement);
@@ -996,10 +1024,8 @@ KiArm64ChargeClockTick(
         TimerState->TickOffset %= RuntimeIncrement;
         KiUpdateRunTime(TrapFrame, Irql, RuntimeTicks);
     }
-    else
-    {
-        Prcb->InterruptCount++;
-    }
+
+    Prcb->InterruptCount++;
 }
 
 static
@@ -1045,6 +1071,7 @@ KiArm64ClockArmForIdle(
     ASSERT(!TimerState->IdleSuspended);
     ASSERT(!ClockState->ClockArmedForIdle);
     ASSERT(ClockState->OneShotState == KClockTimerOneShotUnarmed);
+    TimerState->BusyArmed = FALSE;
 
     if (!ClockState->ClockActive || !KiArm64DynamicTickEnabled || KiArm64ProfilingActive())
         return;
@@ -1188,6 +1215,7 @@ KiArm64RefreshProcessorRunTime(
             Ticks = KiArm64ConsumeIdleTicks(TimerState, KiArm64ReadCounter());
             Prcb->KernelTime += Ticks;
             Prcb->IdleThread->KernelTime += Ticks;
+            InterlockedExchangeAdd((PLONG)&Prcb->IdleThread->Process->KernelTime, (LONG)Ticks);
             KiChargeThreadCycleTime(Prcb, Prcb->IdleThread);
         }
         KxReleaseSpinLock(&TimerState->AccountingLock);
@@ -1544,7 +1572,7 @@ KeReenableTimerInterrupt(VOID)
     KiArm64StartLocalTimer();
     ASSERT(KeGetCurrentProcessorNumber() == 0);
     if (InterlockedExchange(&KiArm64DynamicTickEnabled, 1) == 0)
-        DPRINT1("[clock] Dynamic tick enabled: idle processors stop their clock interrupt, the clock owner sleeps up to %I64u ms\n",
+        DPRINT("[clock] Dynamic tick enabled: idle processors stop their clock interrupt, the clock owner sleeps up to %I64u ms\n",
                 KI_ARM64_MAXIMUM_IDLE_CLOCK_INTERVAL / 10000);
 }
 

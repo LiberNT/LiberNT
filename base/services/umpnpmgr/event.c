@@ -216,6 +216,7 @@ VOID
 BroadcastDeviceNodesChanged(VOID)
 {
     DWORD Recipients = BSM_ALLDESKTOPS | BSM_APPLICATIONS;
+    DEV_BROADCAST_HDR Header = { sizeof(Header) };
 
     BroadcastSystemMessageExW(BSF_SENDNOTIFYMESSAGE |
                               BSF_FORCEIFHUNG |
@@ -225,6 +226,7 @@ BroadcastDeviceNodesChanged(VOID)
                               DBT_DEVNODES_CHANGED,
                               0,
                               NULL);
+    BroadcastListenerEvent(DBT_DEVNODES_CHANGED, L"", (PBYTE)&Header, sizeof(Header));
 }
 
 
@@ -357,13 +359,13 @@ ProcessTargetDeviceEvent(
     }
     else if (UuidEqual(&PnpEvent->EventGuid, (UUID*)&GUID_DEVICE_SAFE_REMOVAL, &RpcStatus))
     {
-        DPRINT1("Safe removal: %S\n", PnpEvent->TargetDevice.DeviceIds);
+        DPRINT("Safe removal: %S\n", PnpEvent->TargetDevice.DeviceIds);
         BroadcastTargetRemoveComplete(PnpEvent->TargetDevice.DeviceIds);
         BroadcastDeviceNodesChanged();
     }
     else if (UuidEqual(&PnpEvent->EventGuid, (UUID*)&GUID_DEVICE_SURPRISE_REMOVAL, &RpcStatus))
     {
-        DPRINT1("Surprise removal: %S\n", PnpEvent->TargetDevice.DeviceIds);
+        DPRINT("Surprise removal: %S\n", PnpEvent->TargetDevice.DeviceIds);
         BroadcastTargetRemoveComplete(PnpEvent->TargetDevice.DeviceIds);
         BroadcastDeviceNodesChanged();
     }

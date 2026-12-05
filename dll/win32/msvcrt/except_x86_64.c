@@ -131,6 +131,9 @@ int handle_fpieee_flt( __msvcrt_ulong exception_code, EXCEPTION_POINTERS *ep,
 }
 
 #if _MSVCR_VER>=110 && _MSVCR_VER<=120
+/* FIXME: winnt.h does not declare RtlVirtualUnwind2 */
+NTSYSAPI NTSTATUS WINAPI RtlVirtualUnwind2(ULONG,ULONG_PTR,ULONG_PTR,RUNTIME_FUNCTION*,CONTEXT*,BOOLEAN*,void**,ULONG_PTR*,KNONVOLATILE_CONTEXT_POINTERS*,ULONG_PTR*,ULONG_PTR*,PEXCEPTION_ROUTINE*,ULONG);
+
 /*********************************************************************
  *  __crtCapturePreviousContext (MSVCR110.@)
  */

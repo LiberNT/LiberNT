@@ -1,6 +1,6 @@
 compile_commands.json
 output-*
-/.rosconfig/
+/.lntconfig/
 modules/optional
 modules/bootcd_extras
 modules/livecd_extras
@@ -18,8 +18,12 @@ sdk/tools/winesync/winesync.cfg
 
 # Local feed configuration and the source feeds checked out by scripts/feeds
 feeds.conf
+/submodules/bzip2/
 /submodules/dxc/
 /submodules/felix86/
+/submodules/freerdp/
 /submodules/fex-arm64ec/
 /submodules/ffmpeg/
 /submodules/mesa/
+/submodules/openh264/
+/submodules/openssl/

@@ -17,7 +17,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Datum- und Uhrzeiteinstellungen", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Benachrichtigungen anpassen...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Überlappend", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Fenster &horizontal anordnen", ID_SHELL_CMD_TILE_WND_H

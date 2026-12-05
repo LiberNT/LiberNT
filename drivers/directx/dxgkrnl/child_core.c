@@ -65,15 +65,20 @@ DxgkChildMakeDisplayDetectControl(
     return Args;
 }
 
-/* Windows answers DisplayDetectControl and QueryConnectionChange with DxgkDdiQueryChildStatus only for a miniport that lacks them */
+/* A miniport that reports connection changes is polled through DisplayDetectControl; the answers arrive as connection changes */
+BOOLEAN
+DxgkChildPollsThroughDetectControl(
+    _In_ BOOLEAN HasDisplayDetectControl,
+    _In_ BOOLEAN HasQueryConnectionChange)
+{
+    return HasDisplayDetectControl && HasQueryConnectionChange;
+}
+
 BOOLEAN
 DxgkChildConnectionFromStatusQuery(
-    _In_ DXGK_CHILD_DEVICE_HPD_AWARENESS HpdAwareness,
-    _In_ BOOLEAN ReportsConnectionChanges)
+    _In_ DXGK_CHILD_DEVICE_HPD_AWARENESS HpdAwareness)
 {
-    if (HpdAwareness != HpdAwarenessPolled && HpdAwareness != HpdAwarenessInterruptible)
-        return FALSE;
-    return !ReportsConnectionChanges;
+    return HpdAwareness == HpdAwarenessPolled || HpdAwareness == HpdAwarenessInterruptible;
 }
 
 ULONG

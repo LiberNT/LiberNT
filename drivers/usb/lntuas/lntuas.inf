@@ -39,7 +39,7 @@ AddService = lntuas, %SPSVCINST_ASSOCSERVICE%, lntuas_Service_Inst, Miniport_Eve
 [lntuas_Service_Inst]
 DisplayName    = %DeviceDesc%
 ServiceType    = %SERVICE_KERNEL_DRIVER%
-StartType      = %SERVICE_DEMAND_START%
+StartType      = %SERVICE_BOOT_START%
 ErrorControl   = %SERVICE_ERROR_NORMAL%
 ServiceBinary  = %12%\lntuas.sys
 LoadOrderGroup = SCSI Miniport
@@ -66,7 +66,7 @@ UAS.DeviceDesc          = "USB Attached SCSI (UAS) Mass Storage Device"
 
 SPSVCINST_ASSOCSERVICE = 0x00000002
 SERVICE_KERNEL_DRIVER  = 1
-SERVICE_DEMAND_START   = 3
+SERVICE_BOOT_START     = 0
 SERVICE_ERROR_NORMAL   = 1
 REG_EXPAND_SZ          = 0x00020000
 REG_DWORD              = 0x00010001

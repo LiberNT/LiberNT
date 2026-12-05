@@ -79,6 +79,31 @@ static PLIST_ENTRY AddrFileNextLive(
     return Entry;
 }
 
+BOOLEAN AddrFileReferenceByPointer(
+    PADDRESS_FILE AddrFile)
+{
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    BOOLEAN Live = FALSE;
+
+    TcpipAcquireSpinLock(&AddressFileListLock, &OldIrql);
+
+    for (Entry = AddressFileListHead.Flink;
+         Entry != &AddressFileListHead;
+         Entry = Entry->Flink)
+    {
+        if (CONTAINING_RECORD(Entry, ADDRESS_FILE, ListEntry) == AddrFile)
+        {
+            Live = AddrFileReferenceLive(AddrFile);
+            break;
+        }
+    }
+
+    TcpipReleaseSpinLock(&AddressFileListLock, OldIrql);
+
+    return Live;
+}
+
 /*
  * FUNCTION: Searches through address file entries to find the first match
  * ARGUMENTS:
@@ -498,9 +523,10 @@ PADDRESS_FILE AddrSearchNext(
             SearchContext->Protocol,
             A2S(SearchContext->Address)));
 
-        /* See if this address matches the search criteria */
+        /* See if this address matches the search criteria; a closed address only waits for its last reference */
         if ((Current->Port    == SearchContext->Port) &&
             (Current->Protocol == SearchContext->Protocol) &&
+            (ReadNoFence(&Current->Sharers) != 0) &&
             (AddrFileReceiveMatch(Current, SearchContext->Address)) &&
             /* This also takes the reference returned to the caller. An
              * address file being freed is not a match. */
@@ -757,6 +783,7 @@ NTSTATUS FileOpenAddress(
   AddrFile->RefCount = 1;
   AddrFile->Free = AddrFileFree;
   AddrFile->Sharers = 1;
+  AddrFile->ReceiveWindow = DG_QUEUE_LIMIT;
   AddrFile->Reuse = Shared;
   AddrFile->Exclusive = Exclusive;
   AddrFile->DualStack = DualStack;

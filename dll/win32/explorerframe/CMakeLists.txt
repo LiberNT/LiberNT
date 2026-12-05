@@ -28,6 +28,7 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     cabinet/bands.cpp
     cabinet/entry.cpp
+    cabinet/reuse.cpp
     cabinet/site.cpp
     cabinet/window.cpp
     browseui_main.c

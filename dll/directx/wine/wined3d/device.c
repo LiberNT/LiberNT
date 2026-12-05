@@ -2207,6 +2207,106 @@ out:
     wined3d_device_context_unlock(context);
 }
 
+#ifdef __REACTOS__
+/* Hazard tracking: outputs (RTV, UAV, stream output) unset the inputs and other outputs they overlap. */
+static bool wined3d_view_ranges_overlap(const struct wined3d_resource *resource,
+        const struct wined3d_view_desc *a, const struct wined3d_view_desc *b)
+{
+    if (resource->type == WINED3D_RTYPE_BUFFER)
+        return true;
+    if (a->u.texture.level_idx >= b->u.texture.level_idx + b->u.texture.level_count
+            || b->u.texture.level_idx >= a->u.texture.level_idx + a->u.texture.level_count)
+        return false;
+    if (resource->type == WINED3D_RTYPE_TEXTURE_3D)
+        return true;
+    return a->u.texture.layer_idx < b->u.texture.layer_idx + b->u.texture.layer_count
+            && b->u.texture.layer_idx < a->u.texture.layer_idx + a->u.texture.layer_count;
+}
+
+static bool wined3d_state_output_bound(const struct wined3d_state *state, const struct wined3d_resource *resource,
+        const struct wined3d_view_desc *desc)
+{
+    const struct wined3d_unordered_access_view *uav;
+    unsigned int i, j;
+
+    for (i = 0; i < WINED3D_PIPELINE_COUNT; ++i)
+    {
+        for (j = 0; j < MAX_UNORDERED_ACCESS_VIEWS; ++j)
+        {
+            if ((uav = state->unordered_access_view[i][j]) && uav->resource == resource
+                    && (!desc || wined3d_view_ranges_overlap(resource, desc, &uav->desc)))
+                return true;
+        }
+    }
+    if (resource->type == WINED3D_RTYPE_BUFFER)
+    {
+        for (i = 0; i < WINED3D_MAX_STREAM_OUTPUT_BUFFERS; ++i)
+        {
+            if (state->stream_output[i].buffer && &state->stream_output[i].buffer->resource == resource)
+                return true;
+        }
+    }
+    return false;
+}
+
+static void wined3d_device_context_unbind_inputs(struct wined3d_device_context *context,
+        const struct wined3d_resource *resource, const struct wined3d_view_desc *desc)
+{
+    const struct wined3d_state *state = context->state;
+    const struct wined3d_shader_resource_view *srv;
+    unsigned int i, j;
+
+    if (resource->srv_bind_count_device)
+    {
+        for (i = 0; i < WINED3D_SHADER_TYPE_COUNT; ++i)
+        {
+            for (j = 0; j < MAX_SHADER_RESOURCE_VIEWS; ++j)
+            {
+                if ((srv = state->shader_resource_view[i][j]) && srv->resource == resource
+                        && (!desc || wined3d_view_ranges_overlap(resource, desc, &srv->desc)))
+                {
+                    static struct wined3d_shader_resource_view *const null_srv;
+
+                    wined3d_device_context_set_shader_resource_views(context, i, j, 1, &null_srv);
+                }
+            }
+        }
+    }
+    if (resource->type != WINED3D_RTYPE_BUFFER)
+        return;
+    for (i = 0; i < WINED3D_MAX_STREAMS; ++i)
+    {
+        if (state->streams[i].buffer && &state->streams[i].buffer->resource == resource)
+        {
+            struct wined3d_stream_state stream = state->streams[i];
+
+            stream.buffer = NULL;
+            wined3d_device_context_set_stream_sources(context, i, 1, &stream);
+        }
+    }
+    if (state->index_buffer && &state->index_buffer->resource == resource)
+        wined3d_device_context_set_index_buffer(context, NULL, WINED3DFMT_UNKNOWN, 0);
+}
+
+static void wined3d_device_context_unbind_uavs(struct wined3d_device_context *context, enum wined3d_pipeline pipeline,
+        const struct wined3d_resource *resource, const struct wined3d_view_desc *desc)
+{
+    const struct wined3d_unordered_access_view *uav;
+    unsigned int i;
+
+    for (i = 0; i < MAX_UNORDERED_ACCESS_VIEWS; ++i)
+    {
+        if ((uav = context->state->unordered_access_view[pipeline][i]) && uav->resource == resource
+                && (!desc || wined3d_view_ranges_overlap(resource, desc, &uav->desc)))
+        {
+            static struct wined3d_unordered_access_view *const null_uav;
+
+            wined3d_device_context_set_unordered_access_views(context, pipeline, i, 1, &null_uav, NULL);
+        }
+    }
+}
+#endif
+
 void CDECL wined3d_device_context_set_shader_resource_views(struct wined3d_device_context *context,
         enum wined3d_shader_type type, unsigned int start_idx, unsigned int count,
         struct wined3d_shader_resource_view *const *const views)
@@ -2240,6 +2340,13 @@ void CDECL wined3d_device_context_set_shader_resource_views(struct wined3d_devic
             WARN("Application is trying to bind resource which is attached as render target.\n");
             real_views[i] = NULL;
         }
+#ifdef __REACTOS__
+        else if (view && wined3d_state_output_bound(state, view->resource, &view->desc))
+        {
+            WARN("Application is trying to bind a resource that is bound as an output.\n");
+            real_views[i] = NULL;
+        }
+#endif
     }
 
     wined3d_device_context_emit_set_shader_resource_views(context, type, start_idx, count, real_views);
@@ -2319,6 +2426,51 @@ void CDECL wined3d_device_context_set_unordered_access_views(struct wined3d_devi
     if (!memcmp(uavs, &state->unordered_access_view[pipeline][start_idx], count * sizeof(*uavs)) && !initial_counts)
         goto out;
 
+#ifdef __REACTOS__
+    /* TODO: ignore calls that bind one subresource to several output slots */
+    for (i = 0; i < count; ++i)
+    {
+        const struct wined3d_unordered_access_view *uav = uavs[i];
+        unsigned int j;
+
+        if (!uav)
+            continue;
+        wined3d_device_context_unbind_inputs(context, uav->resource, &uav->desc);
+        wined3d_device_context_unbind_uavs(context, pipeline == WINED3D_PIPELINE_COMPUTE
+                ? WINED3D_PIPELINE_GRAPHICS : WINED3D_PIPELINE_COMPUTE, uav->resource, &uav->desc);
+        if (pipeline != WINED3D_PIPELINE_COMPUTE)
+            continue;
+        for (j = 0; j < ARRAY_SIZE(state->fb.render_targets); ++j)
+        {
+            const struct wined3d_rendertarget_view *rtv = state->fb.render_targets[j];
+
+            if (rtv && rtv->resource == uav->resource
+                    && wined3d_view_ranges_overlap(uav->resource, &uav->desc, &rtv->desc))
+            {
+                static struct wined3d_rendertarget_view *const null_rtv;
+
+                wined3d_device_context_set_rendertarget_views(context, j, 1, &null_rtv, FALSE);
+            }
+        }
+        if (uav->resource->type == WINED3D_RTYPE_BUFFER)
+        {
+            struct wined3d_stream_output outputs[WINED3D_MAX_STREAM_OUTPUT_BUFFERS];
+            bool changed = false;
+
+            memcpy(outputs, state->stream_output, sizeof(outputs));
+            for (j = 0; j < ARRAY_SIZE(outputs); ++j)
+            {
+                if (outputs[j].buffer && &outputs[j].buffer->resource == uav->resource)
+                {
+                    outputs[j].buffer = NULL;
+                    changed = true;
+                }
+            }
+            if (changed)
+                wined3d_device_context_set_stream_outputs(context, outputs);
+        }
+    }
+#endif
     wined3d_device_context_emit_set_unordered_access_views(context, pipeline, start_idx, count, uavs, initial_counts);
     for (i = 0; i < count; ++i)
     {
@@ -2469,6 +2621,11 @@ HRESULT CDECL wined3d_device_context_set_rendertarget_views(struct wined3d_devic
         }
 
         wined3d_device_context_unbind_srv_for_rtv(context, view, FALSE);
+#ifdef __REACTOS__
+        /* TODO: unset overlapping graphics UAVs once calls binding one subresource to several outputs are ignored */
+        if (view)
+            wined3d_device_context_unbind_uavs(context, WINED3D_PIPELINE_COMPUTE, view->resource, &view->desc);
+#endif
     }
 out:
     wined3d_device_context_unlock(context);
@@ -2536,6 +2693,9 @@ HRESULT CDECL wined3d_device_context_set_stream_sources(struct wined3d_device_co
         unsigned int start_idx, unsigned int count, const struct wined3d_stream_state *streams)
 {
     struct wined3d_state *state = context->state;
+#ifdef __REACTOS__
+    struct wined3d_stream_state checked[WINED3D_MAX_STREAMS];
+#endif
     unsigned int i;
 
     TRACE("context %p, start_idx %u, count %u, streams %p.\n", context, start_idx, count, streams);
@@ -2561,6 +2721,18 @@ HRESULT CDECL wined3d_device_context_set_stream_sources(struct wined3d_device_co
     if (!memcmp(streams, &state->streams[start_idx], count * sizeof(*streams)))
         goto out;
 
+#ifdef __REACTOS__
+    memcpy(checked, streams, count * sizeof(*streams));
+    for (i = 0; i < count; ++i)
+    {
+        if (checked[i].buffer && wined3d_state_output_bound(state, &checked[i].buffer->resource, NULL))
+        {
+            WARN("Application is trying to bind a vertex buffer that is bound as an output.\n");
+            checked[i].buffer = NULL;
+        }
+    }
+    streams = checked;
+#endif
     wined3d_device_context_emit_set_stream_sources(context, start_idx, count, streams);
     for (i = 0; i < count; ++i)
     {
@@ -2598,6 +2770,13 @@ void CDECL wined3d_device_context_set_index_buffer(struct wined3d_device_context
     if (prev_buffer == buffer && prev_format == format_id && prev_offset == offset)
         goto out;
 
+#ifdef __REACTOS__
+    if (buffer && wined3d_state_output_bound(state, &buffer->resource, NULL))
+    {
+        WARN("Application is trying to bind an index buffer that is bound as an output.\n");
+        buffer = NULL;
+    }
+#endif
     if (buffer)
         wined3d_buffer_incref(buffer);
     state->index_buffer = buffer;
@@ -2642,6 +2821,19 @@ void CDECL wined3d_device_context_set_stream_outputs(struct wined3d_device_conte
     TRACE("context %p, outputs %p.\n", context, outputs);
 
     wined3d_device_context_lock(context);
+#ifdef __REACTOS__
+    for (i = 0; i < WINED3D_MAX_STREAM_OUTPUT_BUFFERS; ++i)
+    {
+        struct wined3d_buffer *buffer = outputs[i].buffer;
+        unsigned int j;
+
+        if (!buffer || buffer == state->stream_output[i].buffer)
+            continue;
+        wined3d_device_context_unbind_inputs(context, &buffer->resource, NULL);
+        for (j = 0; j < WINED3D_PIPELINE_COUNT; ++j)
+            wined3d_device_context_unbind_uavs(context, j, &buffer->resource, NULL);
+    }
+#endif
     wined3d_device_context_emit_set_stream_outputs(context, outputs);
     for (i = 0; i < WINED3D_MAX_STREAM_OUTPUT_BUFFERS; ++i)
     {
@@ -3955,7 +4147,6 @@ HRESULT CDECL wined3d_device_update_texture(struct wined3d_device *device,
 
     src_level_count = src_texture->level_count;
     dst_level_count = dst_texture->level_count;
-    level_count = min(src_level_count, dst_level_count);
 
     src_size = max(src_texture->resource.width, src_texture->resource.height);
     src_size = max(src_size, src_texture->resource.depth);
@@ -3966,6 +4157,7 @@ HRESULT CDECL wined3d_device_update_texture(struct wined3d_device *device,
         src_size >>= 1;
         ++src_skip_levels;
     }
+    level_count = src_skip_levels < src_level_count ? min(src_level_count - src_skip_levels, dst_level_count) : 0;
 
     if (wined3d_texture_get_level_width(src_texture, src_skip_levels) != dst_texture->resource.width
             || wined3d_texture_get_level_height(src_texture, src_skip_levels) != dst_texture->resource.height
@@ -4489,7 +4681,13 @@ void CDECL wined3d_device_context_update_sub_resource(struct wined3d_device_cont
     if (flags)
         FIXME("Ignoring flags %#x.\n", flags);
 
+#ifdef __REACTOS__
+    /* Without 3D, default resources such as swap chain buffers live in system memory and cannot be mapped. */
+    if (!(resource->access & WINED3D_RESOURCE_ACCESS_GPU) && !((resource->device->wined3d->flags & WINED3D_NO3D)
+            && !(resource->access & (WINED3D_RESOURCE_ACCESS_MAP_R | WINED3D_RESOURCE_ACCESS_MAP_W))))
+#else
     if (!(resource->access & WINED3D_RESOURCE_ACCESS_GPU))
+#endif
     {
         WARN("Resource %p is not GPU accessible.\n", resource);
         return;

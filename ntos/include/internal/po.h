@@ -21,13 +21,19 @@ typedef struct _POP_POWER_ACTION
 
 typedef struct _DEVICE_OBJECT_POWER_EXTENSION
 {
-    PDEVICE_OBJECT DeviceObject;
-    DEVICE_POWER_STATE State;
     ULONG IdleCount;
+    ULONG BusyCount;
+    ULONG BusyReference;
+    ULONG TotalBusyCount;
     ULONG ConservationIdleTime;
     ULONG PerformanceIdleTime;
+    PDEVICE_OBJECT DeviceObject;
+    DEVICE_POWER_STATE State;
     LIST_ENTRY Volume;
 } DEVICE_OBJECT_POWER_EXTENSION, *PDEVICE_OBJECT_POWER_EXTENSION;
+
+C_ASSERT(FIELD_OFFSET(DEVICE_OBJECT_POWER_EXTENSION, BusyCount) == 0x4);
+C_ASSERT(FIELD_OFFSET(DEVICE_OBJECT_POWER_EXTENSION, BusyReference) == 0x8);
 
 extern BOOLEAN PopAoAc;
 
@@ -180,6 +186,11 @@ PoRequestShutdownWait(
 
 VOID
 NTAPI
+PopRemoveShutdownWait(
+    _In_ PETHREAD Thread);
+
+VOID
+NTAPI
 PopGracefulShutdown(
     _In_ PVOID Context);
 
@@ -226,6 +237,18 @@ PopPpmInitialize(VOID);
 VOID
 NTAPI
 PopInitializePowerSource(VOID);
+
+VOID
+NTAPI
+PopInitializeThermalZones(VOID);
+
+VOID
+PopQueryBatteryState(
+    _Inout_ PSYSTEM_BATTERY_STATE State);
+
+VOID
+NTAPI
+PopInitializeEffectivePowerMode(VOID);
 
 NTSTATUS
 NTAPI

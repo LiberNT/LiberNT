@@ -2,11 +2,14 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_TraceCallback(void);
 extern void func_BcdStoreAccess(void);
 extern void func_AddMandatoryAce(void);
 extern void func_ControlServiceEx(void);
 extern void func_CopySid(void);
+extern void func_FileSecurityOwner(void);
 extern void func_RedistributableFileOwner(void);
+extern void func_CreateProcessAsUserToken(void);
 extern void func_CreateProcessWithToken(void);
 extern void func_CreateProcessWithTokenChild(void);
 extern void func_CreateService(void);
@@ -20,8 +23,10 @@ extern void func_HKEY_CLASSES_ROOT(void);
 extern void func_InitiateShutdown(void);
 extern void func_ImpersonateRestricted(void);
 extern void func_IntegrityLabels(void);
+extern void func_ServiceWinsta(void);
 extern void func_LogonSession(void);
 extern void func_LogonSessionEnd(void);
+extern void func_LogonUserExEx(void);
 extern void func_LogonUserNetwork(void);
 extern void func_IsTextUnicode(void);
 extern void func_LocalSystemPrivileges(void);
@@ -50,6 +55,7 @@ extern void func_RegLoadMUIString(void);
 extern void func_RegOpenKeyExW(void);
 extern void func_RegOpenKeyTransacted(void);
 extern void func_RegQueryInfoKey(void);
+extern void func_PerfData(void);
 extern void func_RegQueryValueExW(void);
 extern void func_RestrictedTokenUser(void);
 extern void func_RtlEncryptMemory(void);
@@ -61,9 +67,14 @@ extern void func_SetSecurityInfoAcl(void);
 extern void func_ServiceArgs(void);
 extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
+extern void func_ServiceDisplay(void);
+extern void func_LsaLookupPolicy(void);
+extern void func_SechostExports(void);
+extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
 extern void func_TriggerInfo(void);
+extern void func_WaitChain(void);
 extern void func_ServiceNetwork(void);
 extern void func_ServicePowerSetting(void);
 extern void func_StartServiceCtrlDispatcher(void);
@@ -73,13 +84,25 @@ extern void func_TraceEvents(void);
 extern void func_TraceGuids(void);
 extern void func_UserHiveAccess(void);
 
+extern void func_AuditPolicy(void);
+extern void func_EventAccess(void);
+extern void func_InstallTraceGuids(void);
+extern void func_ServiceDynamic(void);
+extern void func_ServiceWait(void);
+extern void func_TraceEnable(void);
+extern void func_TraceQueryInformation(void);
+extern void func_CredProtect(void);
+extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
+    { "TraceCallback", func_TraceCallback },
     { "BcdStoreAccess", func_BcdStoreAccess },
     { "AddMandatoryAce", func_AddMandatoryAce },
     { "ControlServiceEx", func_ControlServiceEx },
     { "CopySid", func_CopySid },
+    { "FileSecurityOwner", func_FileSecurityOwner },
     { "RedistributableFileOwner", func_RedistributableFileOwner },
+    { "CreateProcessAsUserToken", func_CreateProcessAsUserToken },
     { "CreateProcessWithToken", func_CreateProcessWithToken },
     { "CreateProcessWithTokenChild", func_CreateProcessWithTokenChild },
     { "CreateService", func_CreateService },
@@ -93,8 +116,10 @@ const struct test winetest_testlist[] =
     { "InitiateShutdown", func_InitiateShutdown },
     { "ImpersonateRestricted", func_ImpersonateRestricted },
     { "IntegrityLabels", func_IntegrityLabels },
+    { "ServiceWinsta", func_ServiceWinsta },
     { "LogonSession", func_LogonSession },
     { "LogonSessionEnd", func_LogonSessionEnd },
+    { "LogonUserExEx", func_LogonUserExEx },
     { "LogonUserNetwork", func_LogonUserNetwork },
     { "IsTextUnicode" , func_IsTextUnicode },
     { "TokenDefaultDacl", func_TokenDefaultDacl },
@@ -123,6 +148,7 @@ const struct test winetest_testlist[] =
     { "RegQueryInfoKey", func_RegQueryInfoKey },
     { "RegOpenKeyExW", func_RegOpenKeyExW },
     { "RegOpenKeyTransacted", func_RegOpenKeyTransacted },
+    { "PerfData", func_PerfData },
     { "RegQueryValueExW", func_RegQueryValueExW },
     { "RestrictedTokenUser", func_RestrictedTokenUser },
     { "RtlEncryptMemory", func_RtlEncryptMemory },
@@ -134,9 +160,14 @@ const struct test winetest_testlist[] =
     { "ServiceArgs", func_ServiceArgs },
     { "ServiceControlPipe", func_ServiceControlPipe },
     { "ServiceCrash", func_ServiceCrash },
+    { "ServiceDisplay", func_ServiceDisplay },
+    { "LsaLookupPolicy", func_LsaLookupPolicy },
+    { "SechostExports", func_SechostExports },
+    { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
     { "TriggerInfo", func_TriggerInfo },
+    { "WaitChain", func_WaitChain },
     { "ServiceNetwork", func_ServiceNetwork },
     { "ServicePowerSetting", func_ServicePowerSetting },
     { "StartServiceCtrlDispatcher", func_StartServiceCtrlDispatcher },
@@ -145,5 +176,14 @@ const struct test winetest_testlist[] =
     { "TraceEvents", func_TraceEvents },
     { "TraceGuids", func_TraceGuids },
     { "UserHiveAccess", func_UserHiveAccess },
+    { "AuditPolicy", func_AuditPolicy },
+    { "EventAccess", func_EventAccess },
+    { "InstallTraceGuids", func_InstallTraceGuids },
+    { "ServiceDynamic", func_ServiceDynamic },
+    { "ServiceWait", func_ServiceWait },
+    { "TraceEnable", func_TraceEnable },
+    { "TraceQueryInformation", func_TraceQueryInformation },
+    { "CredProtect", func_CredProtect },
+    { "TokenRegLsaAppMgmt", func_TokenRegLsaAppMgmt },
     { 0, 0 }
 };

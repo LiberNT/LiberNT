@@ -326,6 +326,14 @@ DWORD CatalogContent(const std::wstring &path, std::vector<BYTE> &content)
     return error;
 }
 
+std::wstring FullUpper(const std::wstring &path)
+{
+    WCHAR full[MAX_PATH * 4];
+    DWORD length = GetFullPathNameW(path.c_str(), _countof(full), full, NULL);
+
+    return Upper(length && length < _countof(full) ? std::wstring(full, length) : path);
+}
+
 bool Contains(const std::vector<BYTE> &content, const std::vector<BYTE> &digest)
 {
     return !digest.empty() &&
@@ -343,14 +351,20 @@ DWORD HashFile(const std::wstring &path, LPCWSTR algorithm, std::vector<BYTE> &d
     return error;
 }
 
-DWORD VerifyPackage(const std::wstring &directory, std::wstring &file)
+DWORD VerifyPackage(const std::wstring &directory, std::wstring &file, const std::vector<std::wstring> *only)
 {
     std::vector<std::wstring> files;
     std::vector<std::vector<BYTE>> contents;
     std::vector<LPCWSTR> algorithms;
     std::wstring infText;
+    std::vector<std::wstring> sources;
 
     file.clear();
+    if (only)
+    {
+        for (const std::wstring &source : *only)
+            sources.push_back(FullUpper(source));
+    }
     algorithms.push_back(BCRYPT_SHA1_ALGORITHM);
     algorithms.push_back(BCRYPT_SHA256_ALGORITHM);
     ListFiles(directory, files);
@@ -391,7 +405,9 @@ DWORD VerifyPackage(const std::wstring &directory, std::wstring &file)
         DWORD error;
 
         if (HasExtension(path, L".cat") ||
-            (!HasExtension(path, L".inf") && infText.find(Upper(name)) == std::wstring::npos))
+            (!HasExtension(path, L".inf") && infText.find(Upper(name)) == std::wstring::npos) ||
+            (only && !HasExtension(path, L".inf") &&
+             std::find(sources.begin(), sources.end(), FullUpper(path)) == sources.end()))
         {
             continue;
         }

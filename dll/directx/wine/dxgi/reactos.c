@@ -233,7 +233,12 @@ HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
         desc->DedicatedSystemMemory = segments.DedicatedSystemMemorySize;
         desc->SharedSystemMemory = segments.SharedSystemMemorySize;
     }
-    if (type.SoftwareDevice)
+    /* Windows 11 pairs an adapter that displays but cannot render (and is not an indirect display) with the WARP
+     * render-only adapter (DxgkpGetPairingAdapters), and DXGI describes it as that renderer: "Microsoft Basic Render
+     * Driver" 1414:008c with the display adapter's LUID and outputs, whoever wrote its display-only driver. */
+    /* FIXME: the kernel has no WARP render-only adapter to pair with; DXGI applies the pairing's result here instead
+     * of reading the render adapter's description (KMTQAITYPE_DRIVER_DESCRIPTION_RENDER) and device ids. */
+    if (type.SoftwareDevice || (type.DisplaySupported && !type.RenderSupported && !type.IndirectDisplayDevice))
     {
         desc->VendorId = 0x1414;
         desc->DeviceId = 0x008c;
@@ -249,6 +254,28 @@ done:
     close_adapter.hAdapter = open_adapter.hAdapter;
     D3DKMTCloseAdapter(&close_adapter);
     return hr;
+}
+
+BOOL dxgi_wddm_adapter_is_render_only_software(LUID luid)
+{
+    D3DKMT_OPENADAPTERFROMLUID open_adapter = {0};
+    D3DKMT_CLOSEADAPTER close_adapter;
+    D3DKMT_QUERYADAPTERINFO query = {0};
+    D3DKMT_ADAPTERTYPE type = {0};
+    BOOL found;
+
+    open_adapter.AdapterLuid = luid;
+    if (!NT_SUCCESS(D3DKMTOpenAdapterFromLuid(&open_adapter)))
+        return FALSE;
+    query.hAdapter = open_adapter.hAdapter;
+    query.Type = KMTQAITYPE_ADAPTERTYPE;
+    query.pPrivateDriverData = &type;
+    query.PrivateDriverDataSize = sizeof(type);
+    found = NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && type.RenderSupported && type.SoftwareDevice &&
+            !type.DisplaySupported;
+    close_adapter.hAdapter = open_adapter.hAdapter;
+    D3DKMTCloseAdapter(&close_adapter);
+    return found;
 }
 
 BOOL dxgi_wddm_adapter_has_d3d11_umd(LUID luid)
@@ -374,13 +401,50 @@ DXGI_GPU_PREFERENCE dxgi_get_user_gpu_preference(void)
     }
 }
 
+enum dxgi_wddm_output_class
+{
+    DXGI_WDDM_OUTPUTS_PRIMARY,
+    DXGI_WDDM_OUTPUTS_OTHER,
+    DXGI_WDDM_OUTPUTS_NONE,
+};
+
 struct dxgi_wddm_candidate
 {
     unsigned int index;
+    enum dxgi_wddm_output_class outputs;
     unsigned int priority;
     BOOL integrated;
     ULONGLONG dedicated_memory;
 };
+
+static void dxgi_classify_wddm_outputs(const D3DKMT_ADAPTERINFO *adapters, struct dxgi_wddm_candidate *candidates,
+        unsigned int count)
+{
+    enum dxgi_wddm_output_class output_class;
+    DISPLAY_DEVICEW device;
+    unsigned int i;
+    LUID owner;
+    DWORD d;
+
+    for (i = 0; i < count; ++i)
+        candidates[i].outputs = DXGI_WDDM_OUTPUTS_NONE;
+    memset(&device, 0, sizeof(device));
+    device.cb = sizeof(device);
+    for (d = 0; EnumDisplayDevicesW(NULL, d, &device, 0); ++d)
+    {
+        if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+                || !dxgi_get_wddm_display_owner(device.DeviceName, &owner))
+            continue;
+        output_class = (device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) ? DXGI_WDDM_OUTPUTS_PRIMARY
+                : DXGI_WDDM_OUTPUTS_OTHER;
+        for (i = 0; i < count; ++i)
+        {
+            assert(candidates[i].index == i);
+            if (dxgi_luid_equal(&adapters[i].AdapterLuid, &owner) && output_class < candidates[i].outputs)
+                candidates[i].outputs = output_class;
+        }
+    }
+}
 
 static void dxgi_describe_wddm_candidate(const D3DKMT_ADAPTERINFO *adapter, struct dxgi_wddm_candidate *candidate)
 {
@@ -402,10 +466,11 @@ static void dxgi_describe_wddm_candidate(const D3DKMT_ADAPTERINFO *adapter, stru
         candidate->dedicated_memory = segments.DedicatedVideoMemorySize;
 }
 
-/* TODO: with no user GPU preference Windows enumerates the adapter that scans out the primary display first */
 static BOOL dxgi_wddm_candidate_precedes(const struct dxgi_wddm_candidate *a, const struct dxgi_wddm_candidate *b,
         DXGI_GPU_PREFERENCE preference)
 {
+    if (a->outputs != b->outputs)
+        return a->outputs < b->outputs;
     if (a->priority != b->priority)
         return a->priority < b->priority;
     if (a->priority || preference == DXGI_GPU_PREFERENCE_UNSPECIFIED)
@@ -471,10 +536,15 @@ HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_id
     }
     for (i = 0; i < enum_adapters.NumAdapters; ++i)
     {
-        struct dxgi_wddm_candidate candidate = {0};
+        candidates[i].index = i;
+        dxgi_describe_wddm_candidate(&adapters[i], &candidates[i]);
+    }
+    if (preference == DXGI_GPU_PREFERENCE_UNSPECIFIED)
+        dxgi_classify_wddm_outputs(adapters, candidates, enum_adapters.NumAdapters);
+    for (i = 1; i < enum_adapters.NumAdapters; ++i)
+    {
+        struct dxgi_wddm_candidate candidate = candidates[i];
 
-        candidate.index = i;
-        dxgi_describe_wddm_candidate(&adapters[i], &candidate);
         for (j = i; j && dxgi_wddm_candidate_precedes(&candidate, &candidates[j - 1], preference); --j)
             candidates[j] = candidates[j - 1];
         candidates[j] = candidate;

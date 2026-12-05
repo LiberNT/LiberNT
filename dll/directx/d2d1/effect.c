@@ -36,7 +36,7 @@ static void d2d_effect_cleanup(struct d2d_effect *effect)
             ID2D1Image_Release(effect->inputs[i]);
     }
     free(effect->inputs);
-    ID2D1EffectContext_Release(&effect->effect_context->ID2D1EffectContext_iface);
+    ID2D1EffectContext2_Release(&effect->effect_context->ID2D1EffectContext2_iface);
     if (effect->graph)
         ID2D1TransformGraph_Release(&effect->graph->ID2D1TransformGraph_iface);
     d2d_effect_properties_cleanup(&effect->properties);
@@ -670,8 +670,9 @@ static HRESULT d2d_effect_transform_graph_initialize_nodes(struct d2d_transform_
                 return hr;
             }
         }
-        else
+        else if (node->render_info)
         {
+            /* TODO: source and compute transforms get no render or compute info */
             FIXME("Unsupported node %p.\n", node);
             return E_NOTIMPL;
         }
@@ -686,6 +687,7 @@ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effec
     struct d2d_effect_context *effect_context;
     const struct d2d_effect_registration *reg;
     struct d2d_effect *object;
+    IUnknown *unknown;
     UINT32 input_count;
     WCHAR clsidW[39];
     HRESULT hr;
@@ -702,7 +704,7 @@ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effec
 
     if (!(object = calloc(1, sizeof(*object))))
     {
-        ID2D1EffectContext_Release(&effect_context->ID2D1EffectContext_iface);
+        ID2D1EffectContext2_Release(&effect_context->ID2D1EffectContext2_iface);
         return E_OUTOFMEMORY;
     }
 
@@ -725,18 +727,29 @@ HRESULT d2d_effect_create(struct d2d_device_context *context, const CLSID *effec
 
     if (FAILED(hr = d2d_transform_graph_create(input_count, &object->graph)))
     {
-        ID2D1EffectContext_Release(&effect_context->ID2D1EffectContext_iface);
+        ID2D1EffectContext2_Release(&effect_context->ID2D1EffectContext2_iface);
         return hr;
     }
 
-    if (FAILED(hr = reg->factory((IUnknown **)&object->impl)))
+    if (FAILED(hr = reg->factory(&unknown)))
     {
         WARN("Failed to create implementation object, hr %#lx.\n", hr);
         ID2D1Effect_Release(&object->ID2D1Effect_iface);
         return hr;
     }
 
-    if (FAILED(hr = ID2D1EffectImpl_Initialize(object->impl, &effect_context->ID2D1EffectContext_iface,
+    hr = IUnknown_QueryInterface(unknown, &IID_ID2D1EffectImpl, (void **)&object->impl);
+    IUnknown_Release(unknown);
+    if (FAILED(hr))
+    {
+        WARN("Implementation object has no ID2D1EffectImpl, hr %#lx.\n", hr);
+        object->impl = NULL;
+        ID2D1Effect_Release(&object->ID2D1Effect_iface);
+        return hr;
+    }
+    assert(object->impl);
+
+    if (FAILED(hr = ID2D1EffectImpl_Initialize(object->impl, (ID2D1EffectContext *)&effect_context->ID2D1EffectContext2_iface,
             &object->graph->ID2D1TransformGraph_iface)))
     {
         WARN("Failed to initialize effect, hr %#lx.\n", hr);

@@ -712,6 +712,7 @@ LltdioBindAdapter(
     NDIS_MEDIUM Media[] = { NdisMedium802_3 };
     NET_BUFFER_LIST_POOL_PARAMETERS PoolParameters;
     NDIS_OPEN_PARAMETERS OpenParameters;
+    NET_FRAME_TYPE FrameTypes[] = { RtlUshortByteSwap(LLTD_ETHERTYPE) };
     PLLTDIO_ADAPTER Adapter;
     NDIS_STATUS Status;
     UINT Medium = 0;
@@ -757,6 +758,8 @@ LltdioBindAdapter(
     OpenParameters.MediumArray = Media;
     OpenParameters.MediumArraySize = ARRAYSIZE(Media);
     OpenParameters.SelectedMediumIndex = &Medium;
+    OpenParameters.FrameTypeArray = FrameTypes;
+    OpenParameters.FrameTypeArraySize = ARRAYSIZE(FrameTypes);
     Status = NdisOpenAdapterEx(LltdioProtocolHandle, Adapter, &OpenParameters, BindContext, &Adapter->BindingHandle);
     if (Status == NDIS_STATUS_PENDING)
     {

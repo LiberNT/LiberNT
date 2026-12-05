@@ -190,7 +190,7 @@ SdBusAddDevice(
     PFDO_EXTENSION FdoExtension;
     NTSTATUS Status;
 
-    DPRINT1("SdBusAddDevice: PhysicalDeviceObject %p\n", PhysicalDeviceObject);
+    DPRINT("SdBusAddDevice: PhysicalDeviceObject %p\n", PhysicalDeviceObject);
 
     if (PhysicalDeviceObject == NULL)
     {
@@ -276,7 +276,7 @@ SdBusAddDevice(
                                (Fdo->Flags & DO_POWER_PAGABLE) != 0);
     Fdo->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    DPRINT1("SdBusAddDevice: FDO %p attached to %p\n",
+    DPRINT("SdBusAddDevice: FDO %p attached to %p\n",
            Fdo, FdoExtension->LowerDevice);
 
     return STATUS_SUCCESS;

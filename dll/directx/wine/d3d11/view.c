@@ -1266,6 +1266,7 @@ static void wined3d_depth_stencil_view_desc_from_d3d11(struct wined3d_view_desc 
 static HRESULT d3d_depthstencil_view_init(struct d3d_depthstencil_view *view, struct d3d_device *device,
         ID3D11Resource *resource, const D3D11_DEPTH_STENCIL_VIEW_DESC *desc)
 {
+    struct wined3d_resource_desc resource_desc;
     struct wined3d_resource *wined3d_resource;
     struct wined3d_view_desc wined3d_desc;
     HRESULT hr;
@@ -1292,6 +1293,13 @@ static HRESULT d3d_depthstencil_view_init(struct d3d_depthstencil_view *view, st
         wined3d_mutex_unlock();
         ERR("Failed to get wined3d resource for d3d11 resource %p.\n", resource);
         return E_FAIL;
+    }
+    wined3d_resource_get_desc(wined3d_resource, &resource_desc);
+    if (!(resource_desc.bind_flags & WINED3D_BIND_DEPTH_STENCIL))
+    {
+        wined3d_mutex_unlock();
+        WARN("Resource %p is not bound as a depth stencil.\n", resource);
+        return E_INVALIDARG;
     }
 
     wined3d_depth_stencil_view_desc_from_d3d11(&wined3d_desc, &view->desc);
@@ -1707,6 +1715,7 @@ static void wined3d_rendertarget_view_desc_from_d3d11(struct wined3d_view_desc *
 static HRESULT d3d_rendertarget_view_init(struct d3d_rendertarget_view *view, struct d3d_device *device,
         ID3D11Resource *resource, const D3D11_RENDER_TARGET_VIEW_DESC *desc)
 {
+    struct wined3d_resource_desc resource_desc;
     struct wined3d_resource *wined3d_resource;
     struct wined3d_view_desc wined3d_desc;
     HRESULT hr;
@@ -1733,6 +1742,13 @@ static HRESULT d3d_rendertarget_view_init(struct d3d_rendertarget_view *view, st
         wined3d_mutex_unlock();
         ERR("Failed to get wined3d resource for d3d11 resource %p.\n", resource);
         return E_FAIL;
+    }
+    wined3d_resource_get_desc(wined3d_resource, &resource_desc);
+    if (!(resource_desc.bind_flags & WINED3D_BIND_RENDER_TARGET))
+    {
+        wined3d_mutex_unlock();
+        WARN("Resource %p is not bound as a render target.\n", resource);
+        return E_INVALIDARG;
     }
 
     wined3d_rendertarget_view_desc_from_d3d11(&wined3d_desc, &view->desc);

@@ -1839,9 +1839,6 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path,DWORD dwFileAttributes,
             uGilFlags |= GIL_FORSHORTCUT;
     }
 
-    if (flags & SHGFI_OVERLAYINDEX)
-        FIXME("SHGFI_OVERLAYINDEX unhandled\n");
-
     if (flags & SHGFI_SELECTED)
         FIXME("set icon to selected, stub\n");
 
@@ -1998,6 +1995,23 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path,DWORD dwFileAttributes,
             psfi->hIcon = ImageList_GetIcon( small_icons, psfi->iIcon, ILD_NORMAL);
         else
             psfi->hIcon = ImageList_GetIcon( big_icons, psfi->iIcon, ILD_NORMAL);
+    }
+
+    if (SUCCEEDED(hr) && (flags & SHGFI_ICON) && (flags & SHGFI_OVERLAYINDEX))
+    {
+        IShellIconOverlay *psio;
+        INT overlay = -1;
+
+        if (psfParent && SUCCEEDED(IShellFolder_QueryInterface(psfParent, &IID_IShellIconOverlay, (void **)&psio)))
+        {
+            if (IShellIconOverlay_GetOverlayIndex(psio, pidlLast, &overlay) != S_OK)
+                overlay = -1;
+            IShellIconOverlay_Release(psio);
+        }
+        if (overlay <= 0 && SHELL_IsShortcut(pidlLast))
+            overlay = SHGetIconOverlayIndexW(NULL, IDO_SHGIOI_LINK);
+        if (overlay > 0)
+            psfi->iIcon = (psfi->iIcon & 0x00FFFFFF) | (overlay << 24);
     }
 
     if (flags & ~SHGFI_KNOWN_FLAGS)

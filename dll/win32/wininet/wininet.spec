@@ -64,13 +64,13 @@
 @ stdcall FtpGetCurrentDirectoryA(ptr str ptr)
 @ stdcall FtpGetCurrentDirectoryW(ptr wstr ptr)
 @ stdcall FtpGetFileA(ptr str str long long long long)
-@ stub FtpGetFileEx
+@ stdcall FtpGetFileEx(ptr str wstr long long long long)
 @ stdcall FtpGetFileSize(long ptr)
 @ stdcall FtpGetFileW(ptr wstr wstr long long long long)
 @ stdcall FtpOpenFileA(ptr str long long long)
 @ stdcall FtpOpenFileW(ptr wstr long long long)
 @ stdcall FtpPutFileA(ptr str str long long)
-@ stub FtpPutFileEx
+@ stdcall FtpPutFileEx(ptr wstr str long long)
 @ stdcall FtpPutFileW(ptr wstr wstr long long)
 @ stdcall FtpRemoveDirectoryA(ptr str)
 @ stdcall FtpRemoveDirectoryW(ptr wstr)
@@ -134,7 +134,7 @@
 @ stdcall InternetCrackUrlW(wstr long long ptr)
 @ stdcall InternetCreateUrlA(ptr long ptr ptr)
 @ stdcall InternetCreateUrlW(ptr long ptr ptr)
-@ stub InternetDebugGetLocalTime
+@ stdcall InternetDebugGetLocalTime(ptr ptr)
 @ stdcall InternetDial(long str long ptr long) InternetDialA
 @ stdcall InternetDialA(long str long ptr long)
 @ stdcall InternetDialW(long wstr long ptr long)
@@ -179,8 +179,8 @@
 @ stdcall InternetReadFile(ptr ptr long ptr)
 @ stdcall InternetReadFileExA(ptr ptr long long)
 @ stdcall InternetReadFileExW(ptr ptr long long)
-@ stub InternetSecurityProtocolToStringA
-@ stub InternetSecurityProtocolToStringW
+@ stdcall InternetSecurityProtocolToStringA(long ptr ptr long)
+@ stdcall InternetSecurityProtocolToStringW(long ptr ptr long)
 @ stub InternetServerPushParse
 @ stdcall InternetSetCookieA(str str str)
 @ stdcall InternetSetCookieExA(str str str long long)

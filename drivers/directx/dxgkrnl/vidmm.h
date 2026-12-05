@@ -499,6 +499,8 @@ typedef struct _DXGKVMM_ALLOCATION
      * SystemMemory (system memory / aperture).  NULL when not mapped.
      */
     PVOID               CpuAddress;
+    PVOID               SegmentCpuMapping;
+    SIZE_T              SegmentCpuMappingSize;
 
     /* One cached D3DKMTLock mapping per process, shared by nested locks. */
     LIST_ENTRY          UserModeMappingList;
@@ -604,6 +606,8 @@ typedef struct _DXGKVMM_ALLOCATION
 
     /* Ordered membership in DXGKVMM_RESOURCE.AllocationList. */
     LIST_ENTRY          ResourceEntry;
+
+    D3DGPU_VIRTUAL_ADDRESS CreationGpuVirtualAddress;
 
 } DXGKVMM_ALLOCATION, *PDXGKVMM_ALLOCATION;
 
@@ -951,7 +955,7 @@ DxgkVidMmReferenceOpenBinding(
     _Out_ PHANDLE OutOpenBindingHandle,
     _Out_ PDXGKVMM_ALLOCATION *OutBindingReference);
 
-NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVMM_ALLOCATION BackingAllocation, _In_ BOOLEAN ReadOnly, _Out_ PHANDLE OutOpenBindingHandle, _Out_ PDXGKVMM_ALLOCATION *OutBindingReference);
+NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVMM_ALLOCATION BackingAllocation, _In_ BOOLEAN ReadOnly, _In_ BOOLEAN CddOwner, _Out_ PHANDLE OutOpenBindingHandle, _Out_ PDXGKVMM_ALLOCATION *OutBindingReference);
 
 /* Device must be held by a live DxgkReferenceDevice ownership reference. */
 NTSTATUS DxgkVidMmDestroyPresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVMM_ALLOCATION BindingReference);

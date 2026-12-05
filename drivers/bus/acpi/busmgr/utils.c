@@ -370,6 +370,18 @@ end:
 	return_ACPI_STATUS(status);
 }
 
+static VOID
+acpi_registry_key_name(PCHAR Name)
+{
+    for (; *Name != ANSI_NULL; Name++)
+    {
+        if (*Name == ' ')
+        {
+            *Name = '_';
+        }
+    }
+}
+
 NTSTATUS
 acpi_create_registry_table(HANDLE ParentKeyHandle, ACPI_TABLE_HEADER *OutTable, PCWSTR KeyName)
 {
@@ -387,6 +399,8 @@ acpi_create_registry_table(HANDLE ParentKeyHandle, ACPI_TABLE_HEADER *OutTable, 
     /* Copy OEM data from the table */
     RtlCopyMemory(OemId, OutTable->OemId, sizeof(OutTable->OemId));
     RtlCopyMemory(OemTableId, OutTable->OemTableId, sizeof(OutTable->OemTableId));
+    acpi_registry_key_name(OemId);
+    acpi_registry_key_name(OemTableId);
     /* Create table subkey */
     RtlInitUnicodeString(&HardwareKeyName, KeyName);
     InitializeObjectAttributes(&ObjectAttributes,
@@ -533,7 +547,7 @@ acpi_create_volatile_registry_tables(void)
     ACPI_PHYSICAL_ADDRESS RsdpAddress;
     ACPI_TABLE_RSDP *Rsdp;
     ACPI_PHYSICAL_ADDRESS Address;
-    UINT32 TableEntrySize;
+    UINT32 TableLength;
 
     /* Create Main Hardware ACPI key*/
     InitializeObjectAttributes(&ObjectAttributes,
@@ -570,18 +584,21 @@ acpi_create_volatile_registry_tables(void)
     }
     /* Read FACS table */
     AcpiStatus = AcpiGetTable(ACPI_SIG_FACS, 0, &OutTable);
-    if (ACPI_FAILURE(AcpiStatus))
+    if (ACPI_FAILURE(AcpiStatus) && !(AcpiStatus == AE_NOT_FOUND && AcpiGbl_ReducedHardware))
     {
         DPRINT1("AcpiGetTable() for FACS failed (Status 0x%08lx)\n", AcpiStatus);
         Status = STATUS_UNSUCCESSFUL;
         goto done;
     }
     /* Dump FACS table */
-    Status = acpi_create_registry_table(KeyHandle, OutTable, L"FACS");
-    if (!NT_SUCCESS(Status))
+    if (ACPI_SUCCESS(AcpiStatus))
     {
-        DPRINT1("acpi_dump_table_to_registry() for FACS failed (Status 0x%08lx)\n", Status);
-        goto done;
+        Status = acpi_create_registry_table(KeyHandle, OutTable, L"FACS");
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("acpi_dump_table_to_registry() for FACS failed (Status 0x%08lx)\n", Status);
+            goto done;
+        }
     }
     /* Read FACS table */
     AcpiStatus = AcpiGetTable(ACPI_SIG_FADT, 0, &OutTable);
@@ -619,20 +636,33 @@ acpi_create_volatile_registry_tables(void)
         * as per the ACPI specification.
         */
         Address = (ACPI_PHYSICAL_ADDRESS)Rsdp->XsdtPhysicalAddress;
-        TableEntrySize = ACPI_XSDT_ENTRY_SIZE;
     }
     else
     {
         /* Root table is an RSDT (32-bit physical addresses) */
         Address = (ACPI_PHYSICAL_ADDRESS)Rsdp->RsdtPhysicalAddress;
-        TableEntrySize = ACPI_RSDT_ENTRY_SIZE;
     }
     /*
     * It is not possible to map more than one entry in some environments,
     * so unmap the RSDP here before mapping other tables
     */
     AcpiOsUnmapMemory(Rsdp, sizeof(ACPI_TABLE_RSDP));
-    OutTable = AcpiOsMapMemory(Address, TableEntrySize);
+    OutTable = AcpiOsMapMemory(Address, sizeof(ACPI_TABLE_HEADER));
+    if (!OutTable)
+    {
+        DPRINT1("AcpiOsMapMemory() failed\n");
+        Status = STATUS_NO_MEMORY;
+        goto done;
+    }
+    TableLength = OutTable->Length;
+    AcpiOsUnmapMemory(OutTable, sizeof(ACPI_TABLE_HEADER));
+    if (TableLength < sizeof(ACPI_TABLE_HEADER))
+    {
+        DPRINT1("Root table length %lu is invalid\n", TableLength);
+        Status = STATUS_UNSUCCESSFUL;
+        goto done;
+    }
+    OutTable = AcpiOsMapMemory(Address, TableLength);
     if (!OutTable)
     {
         DPRINT1("AcpiOsMapMemory() failed\n");
@@ -641,7 +671,7 @@ acpi_create_volatile_registry_tables(void)
     }
     /* Dump RSDT table */
     Status = acpi_create_registry_table(KeyHandle, OutTable, L"RSDT");
-    AcpiOsUnmapMemory(OutTable, TableEntrySize);
+    AcpiOsUnmapMemory(OutTable, TableLength);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("acpi_dump_table_to_registry() for RSDT failed (Status 0x%08lx)\n", Status);

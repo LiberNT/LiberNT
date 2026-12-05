@@ -505,6 +505,14 @@ Ndis6DereferenceAdapterLifecycle(
 /* 60driver.c */
 VOID Ndis6DriverInit(VOID);
 
+/* 60nbl.c */
+VOID Ndis6InitializeNblLookasides(VOID);
+VOID Ndis6DeleteNblLookasides(VOID);
+
+/* 60thunk_rx.c */
+VOID Ndis6RxInitializeLookasides(VOID);
+VOID Ndis6RxDeleteLookasides(VOID);
+
 NDIS_STATUS
 Ndis6RegisterMiniportDriverInternal(
     _In_ PDRIVER_OBJECT DriverObject,
@@ -1074,6 +1082,9 @@ typedef struct _NDIS6_PROTOCOL_DRIVER_BLOCK
  *  and uses it for all subsequent operations on that binding (NdisOidRequest,
  *  NdisSendNetBufferLists, etc.).
  * ============================================================================ */
+/* TODO: INFO_NEEDED: NDIS_MAX_FRAME_TYPES_PER_OPEN; a longer list is not used as a receive hint */
+#define NDIS6_BINDING_FRAME_TYPES 8
+
 typedef struct _NDIS6_PROTOCOL_BINDING
 {
     ULONG                                   Signature;
@@ -1094,6 +1105,9 @@ typedef struct _NDIS6_PROTOCOL_BINDING
     EX_RUNDOWN_REF                          RundownRef;
     volatile LONG                           Closing;
     volatile LONG                           State;
+    /* Frame types the protocol named at open, kept as a receive hint; none receives every frame */
+    ULONG                                   FrameTypeCount;
+    NET_FRAME_TYPE                          FrameTypes[NDIS6_BINDING_FRAME_TYPES];
 } NDIS6_PROTOCOL_BINDING, *PNDIS6_PROTOCOL_BINDING;
 
 #define NDIS6_PROTOCOL_BINDING_SIGNATURE 'bPNn'

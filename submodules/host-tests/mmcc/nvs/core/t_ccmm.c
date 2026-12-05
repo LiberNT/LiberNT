@@ -1067,8 +1067,8 @@ CcmmNtCloseRead(NTSTATUS ReadStatus, BOOLEAN WithEvent, BOOLEAN Concurrent)
     if (Concurrent)
         CHECK(pthread_join(Closer, NULL) == 0);
     CHECK(Event.State == WithEvent && Object.References == 0);
-    CHECK(File.Released == WithEvent);
-    CHECK(World.System.UnusedSegmentCount == !WithEvent);
+    CHECK(File.Released == (WithEvent || !NT_SUCCESS(ReadStatus)));
+    CHECK(World.System.UnusedSegmentCount == (!WithEvent && NT_SUCCESS(ReadStatus)));
     if (!WithEvent && File.Released == 0)
     {
         CHECK(MiSegmentTryReference(File.Segment));
@@ -1445,8 +1445,8 @@ CcmmPurgeCached(ULONG Flags, BOOLEAN Partial)
     CHECK(CcPurgeCacheSection(&Pointers, Partial ? &Offset : NULL, 0, Flags));
     CHECK(NtMap->PurgeOnClose == Close);
     CcNtDestroyMap(NtMap);
-    CHECK(Object.References == 0 && File.Released == Close);
-    CHECK(World.System.UnusedSegmentCount == !Close);
+    CHECK(Object.References == 0 && File.Released == !Partial);
+    CHECK(World.System.UnusedSegmentCount == Partial);
     CHECK(File.File.Writes == Partial);
     if (Partial)
         CHECK(memcmp(File.File.Data, Data, PAGE_SIZE) == 0);

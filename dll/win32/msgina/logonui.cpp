@@ -466,6 +466,36 @@ CaptureBackdrop(Backdrop *Entry, int Width, int Height)
     return TRUE;
 }
 
+static BOOL
+StretchBackdrop(Backdrop *Entry, const Backdrop *From, int Width, int Height)
+{
+    HDC Source, Target;
+    HGDIOBJ OldSource, OldTarget;
+
+    ZeroMemory(Entry, sizeof(*Entry));
+    Entry->Sharp = CreateDib(Width, Height, &Entry->SharpBits);
+    Entry->Soft = CreateDib(Width, Height, &Entry->SoftBits);
+    if (!Entry->Sharp || !Entry->Soft)
+        return FALSE;
+
+    Source = CreateCompatibleDC(NULL);
+    Target = CreateCompatibleDC(NULL);
+    OldSource = SelectObject(Source, From->Sharp);
+    OldTarget = SelectObject(Target, Entry->Sharp);
+    SetStretchBltMode(Target, HALFTONE);
+    StretchBlt(Target, 0, 0, Width, Height, Source, 0, 0, From->Width, From->Height, SRCCOPY);
+    SelectObject(Target, OldTarget);
+    SelectObject(Source, OldSource);
+    DeleteDC(Target);
+    DeleteDC(Source);
+    GdiFlush();
+
+    SoftenWallpaper(Entry->SharpBits, Entry->SoftBits, Width, Height);
+    Entry->Width = Width;
+    Entry->Height = Height;
+    return TRUE;
+}
+
 static void
 LoadText(UINT Id, PWSTR Buffer, int Chars)
 {
@@ -768,6 +798,14 @@ public:
         DWORD Value;
         BOOL Lock = TRUE, SignOut = TRUE, Password = TRUE, TaskManager = TRUE;
 
+        /* The live system's shell runs without an account: nothing to lock, sign out of or change the password of */
+        if (Context->bLiveSystem)
+        {
+            Options[OptionCount++] = OptionTaskManager;
+            CanPowerOff = TRUE;
+            return;
+        }
+
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", 0,
                           KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
         {
@@ -978,6 +1016,104 @@ public:
             DeleteObject(Captured.Sharp);
         if (Captured.Soft)
             DeleteObject(Captured.Soft);
+    }
+
+    BOOL Resize()
+    {
+        int NewWidth = GetSystemMetrics(SM_CXSCREEN), NewHeight = GetSystemMetrics(SM_CYSCREEN);
+        UINT32 *NewFrameBits = NULL, *NewLayerBits = NULL, *NewBeforeBits = NULL;
+        HBITMAP NewFrame, NewLayer, NewBefore;
+        Backdrop NewCaptured = {};
+        Anim Running = Animation;
+
+        if (NewWidth <= 0 || NewHeight <= 0 || (NewWidth == Width && NewHeight == Height))
+            return TRUE;
+        ASSERT(FrameDc && LayerDc && BackdropDc && Wall);
+        NewFrame = CreateDib(NewWidth, NewHeight, &NewFrameBits);
+        NewLayer = CreateDib(NewWidth, NewHeight, &NewLayerBits);
+        NewBefore = CreateDib(NewWidth, NewHeight, &NewBeforeBits);
+        if (NewFrame && NewLayer && NewBefore && Mode == LogonUiPower &&
+            !StretchBackdrop(&NewCaptured, &Captured, NewWidth, NewHeight))
+        {
+            DeleteObject(NewCaptured.Sharp);
+            DeleteObject(NewCaptured.Soft);
+            NewCaptured = {};
+        }
+        if (!NewFrame || !NewLayer || !NewBefore || (Mode == LogonUiPower && !NewCaptured.Sharp))
+        {
+            DeleteObject(NewFrame);
+            DeleteObject(NewLayer);
+            DeleteObject(NewBefore);
+            return FALSE;
+        }
+
+        if (Running != Anim::None)
+        {
+            Animation = Anim::None;
+            Progress = 1.0f;
+            if (!Busy)
+                KillTimer(Window, LOGONUI_TIMER_ANIMATION);
+        }
+        if (Mode == LogonUiPower)
+        {
+            DeleteObject(Captured.Sharp);
+            DeleteObject(Captured.Soft);
+            Captured = NewCaptured;
+            Wall = &Captured;
+        }
+        else
+        {
+            Wall = LoadBackdrop(Context, Locked(), NewWidth, NewHeight);
+            if (!Wall)
+            {
+                DeleteObject(NewFrame);
+                DeleteObject(NewLayer);
+                DeleteObject(NewBefore);
+                return FALSE;
+            }
+        }
+
+        SelectObject(FrameDc, NewFrame);
+        SelectObject(LayerDc, NewLayer);
+        DeleteObject(FrameBitmap);
+        DeleteObject(LayerBitmap);
+        DeleteObject(BeforeBitmap);
+        FrameBitmap = NewFrame;
+        LayerBitmap = NewLayer;
+        BeforeBitmap = NewBefore;
+        FrameBits = NewFrameBits;
+        LayerBits = NewLayerBits;
+        BeforeBits = NewBeforeBits;
+        Width = NewWidth;
+        Height = NewHeight;
+        Scale = max(0.6f, min(2.0f, Height / 1080.0f));
+
+        HFONT *Fonts[] = {&ClockFont, &DateFont, &NameFont, &BodyFont, &SmallFont, &OptionFont};
+        PCWSTR Faces[] = {L"Selawik Light", L"Selawik Semilight", L"Selawik Semilight", L"Selawik", L"Selawik",
+                          L"Selawik Semilight"};
+        int Sizes[] = {132, 32, 36, 17, 16, 25};
+        for (int i = 0; i < (int)_countof(Fonts); i++)
+        {
+            HFONT Font = MakeFont(Faces[i], Sizes[i]);
+
+            if (!Font)
+                continue;
+            DeleteObject(*Fonts[i]);
+            *Fonts[i] = Font;
+        }
+        HWND Edits[] = {UserEdit, PasswordEdit, OldEdit, NewEdit, ConfirmEdit};
+        for (HWND Edit : Edits)
+        {
+            if (Edit)
+                SendMessageW(Edit, WM_SETFONT, (WPARAM)BodyFont, FALSE);
+        }
+
+        SetWindowPos(Window, HWND_TOPMOST, 0, 0, Width, Height, SWP_NOACTIVATE);
+        Layout(0);
+        if (Running == Anim::Enter || Running == Anim::Dismiss)
+            ShowFields(TRUE);
+        InvalidateRect(Window, NULL, FALSE);
+        return TRUE;
     }
 
     void UpdateClock()
@@ -2147,7 +2283,9 @@ public:
 static VOID
 RunLogon(PGINA_CONTEXT Context, LogonJob *Pending)
 {
-    Pending->Status = DoLoginTasks(Context, Pending->User, Pending->Domain, Pending->Password, &Pending->SubStatus);
+    Pending->Status = DoLoginTasks(Context, Pending->User, Pending->Domain, Pending->Password,
+                                   GetSystemMetrics(SM_REMOTESESSION) ? RemoteInteractive : Interactive,
+                                   &Pending->SubStatus);
     if (NT_SUCCESS(Pending->Status))
     {
         if (!GinaCreateProfile(Context, Pending->User, Pending->Domain, Pending->Password))
@@ -2287,6 +2425,11 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
 
         case WM_LOGONUI_DONE:
             Screen->JobDone((LogonJob *)lParam);
+            return TRUE;
+
+        case WM_DISPLAYCHANGE:
+            if (!Screen->Resize() && !Screen->Wall)
+                EndDialog(Dialog, -1);
             return TRUE;
 
         case WM_ACTIVATE:

@@ -110,6 +110,7 @@ START_TEST(IoCsqKM)
         Irps[i] = IoAllocateIrp(1, FALSE);
         ok(Irps[i] != NULL, "irp %lu alloc failed\n", i);
         if (Irps[i] == NULL) return;
+        IoSetNextIrpStackLocation(Irps[i]);
         IoCsqInsertIrp(&Csq, Irps[i], NULL);
     }
 

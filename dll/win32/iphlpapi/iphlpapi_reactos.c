@@ -388,7 +388,7 @@ static DWORD WINAPI network_change_notification_worker(PVOID parameter)
     struct network_change_notification *notification = parameter;
     ADDRESS_FAMILY families[3];
     HANDLE waits[3];
-    DWORD bytes, error, index, count = 1;
+    DWORD bytes, error, rearm, index, count = 1;
     BOOL completed;
 
     waits[0] = notification->stop_event;
@@ -417,13 +417,14 @@ static DWORD WINAPI network_change_notification_worker(PVOID parameter)
         if (families[index] == AF_INET) completed = GetOverlappedResult(notification->ipv4_nsi_handle, &notification->ipv4_overlapped, &bytes, FALSE);
         else completed = GetOverlappedResult(notification->ipv6_nsi_handle, &notification->ipv6_overlapped, &bytes, FALSE);
         error = completed ? ERROR_SUCCESS : GetLastError();
-        if (!network_change_notification_cancelled(notification) && (completed || error != ERROR_OPERATION_ABORTED)) dispatch_network_changes(notification, families[index]);
 
         EnterCriticalSection(&notification->lock);
-        if (network_change_notification_cancelled(notification)) error = ERROR_OPERATION_ABORTED;
-        else error = request_network_change_locked(notification, families[index]);
+        if (network_change_notification_cancelled(notification)) rearm = ERROR_OPERATION_ABORTED;
+        else rearm = request_network_change_locked(notification, families[index]);
         LeaveCriticalSection(&notification->lock);
-        if (error) break;
+
+        if (!network_change_notification_cancelled(notification) && (completed || error != ERROR_OPERATION_ABORTED)) dispatch_network_changes(notification, families[index]);
+        if (rearm) break;
     }
 
     network_change_notification_release(notification);

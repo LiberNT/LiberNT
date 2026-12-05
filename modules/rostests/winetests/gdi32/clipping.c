@@ -43,7 +43,11 @@ static void test_GetRandomRgn(void)
     ret = GetRandomRgn(hdc, hrgn, 1);
     ok(ret == 0, "GetRandomRgn rets %d\n", ret);
     ret = GetRandomRgn(hdc, NULL, 1);
+#ifdef __REACTOS__
+    ok(ret == -1 || broken(ret == 0) /* before Windows 11 */, "GetRandomRgn rets %d\n", ret);
+#else
     ok(ret == 0, "GetRandomRgn rets %d\n", ret);
+#endif
     ret = GetRandomRgn(hdc, hrgn, 2);
     ok(ret == 0, "GetRandomRgn rets %d\n", ret);
     ret = GetRandomRgn(hdc, hrgn, 3);
@@ -288,7 +292,11 @@ static void test_GetClipRgn(void)
 
     /* Test calling GetClipRgn with a valid device context and NULL region. */
     ret = GetClipRgn(hdc, NULL);
+#ifdef __REACTOS__
+    ok(ret == -1 || broken(ret == 0) /* before Windows 11 */, "Expected GetClipRgn to return -1, got %d\n", ret);
+#else
     ok(ret == 0, "Expected GetClipRgn to return 0, got %d\n", ret);
+#endif
 
     /* Initialize the test regions. */
     hrgn = CreateRectRgn(100, 100, 100, 100);
@@ -340,7 +348,11 @@ static void test_GetClipRgn(void)
        "Expected SelectClipRgn to return SIMPLEREGION, got %d\n", ret);
 
     ret = GetClipRgn(hdc, NULL);
+#ifdef __REACTOS__
+    ok(ret == -1 || broken(ret == 0) /* before Windows 11 */, "Expected GetClipRgn to return -1, got %d\n", ret);
+#else
     ok(ret == 0, "Expected GetClipRgn to return 0, got %d\n", ret);
+#endif
 
     ret = GetClipRgn(hdc, hrgn3);
     ok(ret == 0, "Expected GetClipRgn to return 0, got %d\n", ret);

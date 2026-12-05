@@ -1717,6 +1717,7 @@ static void EDIT_UpdateScrollInfo(EDITSTATE *es)
 	si.cbSize	= sizeof(SCROLLINFO);
 	si.fMask	= SIF_PAGE | SIF_POS | SIF_RANGE | SIF_DISABLENOSCROLL;
 	si.nMin		= 0;
+	/* FIXME: Windows keeps the vertical range at 0..100 and scales the position into it */
 	si.nMax		= es->line_count - 1;
 	si.nPage	= es->line_height ? (es->format_rect.bottom - es->format_rect.top) / es->line_height : 0;
 	si.nPos		= es->y_offset;
@@ -4057,9 +4058,30 @@ static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc)
  *	WM_SETFOCUS
  *
  */
+#ifdef __REACTOS__
+static void EDIT_ImmSetCompositionFont(EDITSTATE *es)
+{
+    LOGFONTW lf;
+    HFONT font = es->font;
+    HIMC hIMC = ImmGetContext(es->hwndSelf);
+
+    if (!hIMC)
+        return;
+
+    if (font == NULL)
+        font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    GetObjectW(font, sizeof(lf), &lf);
+    ImmSetCompositionFontW(hIMC, &lf);
+    ImmReleaseContext(es->hwndSelf, hIMC);
+}
+#endif
+
 static void EDIT_WM_SetFocus(EDITSTATE *es)
 {
 	es->flags |= EF_FOCUSED;
+#ifdef __REACTOS__
+	EDIT_ImmSetCompositionFont(es);
+#endif
 
         if (!(es->style & ES_NOHIDESEL))
             EDIT_InvalidateText(es, es->selection_start, es->selection_end);
@@ -4172,18 +4194,9 @@ static void EDIT_WM_SetFont(EDITSTATE *es, HFONT font, BOOL redraw)
 		ShowCaret(es->hwndSelf);
 	}
 #ifdef __REACTOS__
-    {
-        LOGFONTW lf;
-        HIMC hIMC = ImmGetContext(es->hwndSelf);
-        if (hIMC)
-        {
-            if (font == NULL)
-                font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-            GetObjectW(font, sizeof(lf), &lf);
-            ImmSetCompositionFontW(hIMC, &lf);
-            ImmReleaseContext(es->hwndSelf, hIMC);
-        }
-    }
+    /* The input context takes the font of the control that has the focus only */
+    if (es->flags & EF_FOCUSED)
+        EDIT_ImmSetCompositionFont(es);
 #endif
 }
 
@@ -4930,6 +4943,12 @@ static LRESULT EDIT_WM_Create(EDITSTATE *es, LPCWSTR name)
             * update caret
             */
 	   es->selection_start = es->selection_end = 0;
+#ifdef __REACTOS__
+           /* A single-line control tells its parent of the text it is created with, as Windows 11 does */
+           if (!(es->style & ES_MULTILINE) &&
+               (!notify_parent(es, EN_UPDATE) || !notify_parent(es, EN_CHANGE)))
+               return -1;
+#endif
            /* Adobe Photoshop does NOT like this. and MSDN says that EN_CHANGE
             * Messages are only to be sent when the USER does something to
             * change the contents. So I am removing this EN_CHANGE
@@ -5280,6 +5299,11 @@ LRESULT WINAPI EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
 	case WM_NCCREATE:
 		result = EDIT_WM_NCCreate(hwnd, (LPCREATESTRUCTW)lParam, unicode);
+#ifdef __REACTOS__
+		/* The window keeps the title it was created with, whatever text the control holds later */
+		if (result)
+			result = DefWindowProcT(hwnd, msg, wParam, lParam, unicode);
+#endif
 		break;
 
 	case WM_NCDESTROY:

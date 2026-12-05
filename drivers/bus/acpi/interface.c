@@ -366,7 +366,7 @@ AcpiBusGetDmaAdapter(
         return NULL;
     }
 
-    DPRINT1("ACPI: DMA adapter for %p uses %lu inherited _DMA window(s)\n", Context, WindowCount);
+    DPRINT("ACPI: DMA adapter for %p uses %lu inherited _DMA window(s)\n", Context, WindowCount);
     return DmaAdapter;
 }
 
@@ -1257,7 +1257,7 @@ Bus_PDO_QueryInterface(PPDO_DEVICE_DATA DeviceData,
 #endif
   else
   {
-      DPRINT1("Invalid GUID\n");
+      DPRINT("Invalid GUID\n");
       return STATUS_NOT_SUPPORTED;
   }
 }

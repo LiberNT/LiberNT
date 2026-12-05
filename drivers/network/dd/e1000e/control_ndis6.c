@@ -203,7 +203,7 @@ E1000MiniportResetEx(
         NdisZeroMemory((PVOID)TxQueue->Descriptors,
                        sizeof(E1000_TRANSMIT_DESCRIPTOR) * TxQueue->Count);
 
-        if (i == 0)
+        if (i == 0 && !Adapter->IsIgc)
         {
             E1000_WRITE_REG(Adapter, E1000_REG_TDBAL, (ULONG)TxQueue->DescriptorsPa.LowPart);
             E1000_WRITE_REG(Adapter, E1000_REG_TDBAH, (ULONG)TxQueue->DescriptorsPa.HighPart);
@@ -219,7 +219,7 @@ E1000MiniportResetEx(
         PE1000_RX_QUEUE RxQueue = &Adapter->RxQueues[i];
 
         /* Reprogram RX descriptors */
-        if (i == 0)
+        if (i == 0 && !Adapter->IsIgc)
         {
             E1000_WRITE_REG(Adapter, E1000_REG_RDBAL, (ULONG)RxQueue->DescriptorsPa.LowPart);
             E1000_WRITE_REG(Adapter, E1000_REG_RDBAH, (ULONG)RxQueue->DescriptorsPa.HighPart);

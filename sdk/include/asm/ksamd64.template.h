@@ -526,14 +526,12 @@ OFFSET(PbMinimumDpcRate, KPRCB, MinimumDpcRate),
 OFFSET(PbDpcRequestSummary, KPRCB, DpcRequestSummary),
 OFFSET(PbNormalDpcState, KPRCB, NormalDpcState),
 OFFSET(PbDpcRoutineActive, KPRCB, DpcRoutineActive),
-OFFSET(PbTimerHand, KPRCB, TimerHand), // not Win 10
 OFFSET(PbTimerRequest, KPRCB, TimerRequest), // not Win 10
 OFFSET(PbTickOffset, KPRCB, TickOffset), // not Win 10
 //OFFSET(PbInterruptObject, KPRCB, InterruptObject),
 OFFSET(PbMasterOffset, KPRCB, MasterOffset), // not Win 10
 OFFSET(PbDpcLastCount, KPRCB, DpcLastCount),
 OFFSET(PbQuantumEnd, KPRCB, QuantumEnd),
-OFFSET(PbDpcSetEventRequest, KPRCB, DpcSetEventRequest), // not Win 10
 OFFSET(PbIdleSchedule, KPRCB, IdleSchedule),
 OFFSET(PbReadySummary, KPRCB, ReadySummary),
 OFFSET(PbDispatcherReadyListHead, KPRCB, DispatcherReadyListHead),

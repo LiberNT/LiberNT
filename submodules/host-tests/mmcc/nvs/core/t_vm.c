@@ -273,13 +273,11 @@ VmCommitDecommitBatch(void)
     {
         LONG64 Invalidations, Generation;
         MACHINE_FAULT_ROUTINE Fault = World.Machine.Fault;
-        ULONG PreviousTable = 0, TableFrame, Cached = 0;
+        ULONG PreviousTable = 0, TableFrame;
         BOOLEAN Reuse;
 
         Region = Base + (ULONG64)Iteration * KB64;
         Reuse = MiPtLookup(&Space, Region, &PreviousTable) != NULL;
-        for (Cpu = 0; Cpu < MI_EMPTY_TABLE_CACHE_SIZE; Cpu++)
-            Cached += Space.EmptyTable[Cpu].Present != FALSE;
         CHECK(NT_SUCCESS(Alloc(&Space, &Region, KB64, MI_MEM_COMMIT, MI_PROT_READWRITE)));
         CHECK(MiPtLookup(&Space, Region, &TableFrame) != NULL);
         if (Reuse)
@@ -291,8 +289,7 @@ VmCommitDecommitBatch(void)
         Invalidations = World.Machine.TlbInvalidations;
         Generation = Space.PageFileGeneration;
         CHECK(NT_SUCCESS(Free(&Space, Region, KB64, MI_MEM_DECOMMIT)));
-        CHECK(World.Machine.TlbInvalidations == Invalidations +
-              ((Cached == MI_EMPTY_TABLE_CACHE_SIZE && !Reuse) ? 2 : 1));
+        CHECK(World.Machine.TlbInvalidations == Invalidations + 1);
         CHECK(Space.PageFileGeneration == Generation);
         CHECK(Space.CommittedPages == 0 && Space.PrivatePages == 0);
         CHECK(Space.PageTablePages >= World.System.Arch->PagingLevels - 1 &&
@@ -1116,7 +1113,10 @@ VmLockRanges(void)
     CHECK(MI_ATOMIC_READ64(&Space.ResidentPages) == Resident - 11);
     for (i = 0; i < 16; i++)
         CHECK(UserRead64(&World, 0, Base + i * PAGE_SIZE, &Status) == i && NT_SUCCESS(Status));
-    CHECK(MiTrimRange(&Space, Base, Base + 4 * PAGE_SIZE) == 2);
+    CHECK(MiUnlockVirtualRange(&Space, Base, Base + 4 * PAGE_SIZE) == STATUS_NOT_LOCKED);
+    CHECK(MiLockRangePages(&Space, Base, Base + 4 * PAGE_SIZE) == 2);
+    CHECK(NT_SUCCESS(MiQueryWorkingSetEx(&Space, Base, &Ws)) && !Ws.Valid);
+    CHECK(NT_SUCCESS(MiQueryWorkingSetEx(&Space, Base + 2 * PAGE_SIZE, &Ws)) && Ws.Valid && Ws.Locked);
     CHECK(MiTrimRange(&Space, Base, Base + 4 * PAGE_SIZE) == 0);
     CHECK(MiTrimAddressSpace(&Space, 64, TRUE) == 9);
 

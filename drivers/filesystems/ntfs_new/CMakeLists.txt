@@ -4,6 +4,7 @@ list(APPEND SOURCE
      ea.c
      fastio.c
      fileinfo.c
+     flush.c
      fsctrl.c
      ntblockio.c
      ntfsinit.c
@@ -25,7 +26,12 @@ target_include_directories(ntfs PRIVATE ${EXPAND_SOURCE_DIR})
 set_source_files_properties(${EXPAND_SOURCE_DIR}/expandcore.c PROPERTIES
     COMPILE_DEFINITIONS EXPAND_VOLUME_ONLY
     SKIP_PRECOMPILE_HEADERS ON)
-target_link_libraries(ntfs ${PSEH_LIB} memcmp ntfslib_new ntfslib_new_km)
+if(ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN)
+    target_link_libraries(ntfs ntfslib_new_kernel)
+else()
+    target_link_libraries(ntfs ntfslib_new)
+endif()
+target_link_libraries(ntfs ${PSEH_LIB} memcmp ntfslib_new_km)
 if(GDB AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
     target_compile_options(ntfs PRIVATE -O0)
 endif()

@@ -829,7 +829,7 @@ RtlInitializeController(
     for (i = 0; i < 400; i++)
     {
         RtlUpdateLink(Adapter);
-        if (*KdNet->LinkState)
+        if (*KdNet->LinkState || KdNetLocalBroadcast)
             break;
 
         RtlStall(10000);

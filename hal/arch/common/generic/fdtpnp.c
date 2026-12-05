@@ -11,6 +11,8 @@
 #include <libernt/fdtlib.h>
 #include "../include/halpnp.h"
 #include "../include/halfdt.h"
+#include <libernt/hal/acpi_pci.h>
+#include <libernt/drivers/reshubio.h>
 
 #define TAG_HAL_FDT 'tdFH'
 #define HALP_FDT_MAX_MEMORY 8
@@ -173,6 +175,54 @@ HalpFdtIsIgnoredRootNode(
     return FALSE;
 }
 
+#define HALP_FDT_UART_DESCRIPTOR_LENGTH 23
+#define HALP_FDT_UART_DEFAULT_SPEED 115200
+
+BOOLEAN
+NTAPI
+HalpFdtIsSerialController(
+    _In_ ULONG Node)
+{
+    ULONG NameLength;
+    const CHAR *Name;
+
+    if (!HalpFdtOpened || Node == FDT_NO_NODE)
+        return FALSE;
+    Name = FdtNodeName(&HalpFdt, Node, &NameLength);
+    return Name && NameLength >= 6 && RtlEqualMemory(Name, "serial", 6) && (NameLength == 6 || Name[6] == '@');
+}
+
+static
+ULONG64
+HalpFdtSerialConnectionId(
+    _In_ ULONG Node)
+{
+    /* One connection per serial device, outside the range of the secondary interrupt connections */
+    return 0x4644540000000000ULL | Node;
+}
+
+static
+VOID
+HalpFdtWalkSerialDevices(
+    _In_ ULONG Controller,
+    _Out_writes_(MaximumCount) PHALP_FDT_DEVICE_NODE Devices,
+    _In_ ULONG MaximumCount,
+    _Inout_ PULONG Count)
+{
+    ULONG Node;
+
+    ASSERT(HalpFdtIsSerialController(Controller));
+    for (Node = FdtFirstChild(&HalpFdt, Controller); Node != FDT_NO_NODE && *Count < MaximumCount;
+         Node = FdtNextSibling(&HalpFdt, Node))
+    {
+        if (!HalpFdtIsDevice(Node))
+            continue;
+        Devices[*Count].Node = Node;
+        Devices[*Count].Parent = Controller;
+        ++*Count;
+    }
+}
+
 static
 VOID
 HalpFdtWalk(
@@ -200,6 +250,8 @@ HalpFdtWalk(
         Devices[*Count].Node = Node;
         Devices[*Count].Parent = Bus;
         ++*Count;
+        if (HalpFdtIsSerialController(Node))
+            HalpFdtWalkSerialDevices(Node, Devices, MaximumCount, Count);
     }
 }
 
@@ -459,6 +511,78 @@ HalpFdtInitialize(VOID)
     return TRUE;
 }
 
+BOOLEAN
+NTAPI
+HalpFdtQueryDma(
+    _In_ ULONG Node,
+    _In_ ULONG Bus,
+    _Out_writes_to_(MaximumCount, *WindowCount) PHAL_ACPI_DMA_WINDOW Windows,
+    _In_ ULONG MaximumCount,
+    _Out_ PULONG WindowCount,
+    _Out_ PBOOLEAN Coherent)
+{
+    ULONG Root, Current, Parent, Length, ChildCells, SizeCells, ParentCells, ParentSizeCells, Stride, Entry;
+    ULONGLONG DeviceBase, CpuBase, Size;
+    const VOID *Ranges;
+
+    *WindowCount = 0;
+    *Coherent = FALSE;
+    if (!HalpFdtOpened)
+        return FALSE;
+    Root = FdtRootNode(&HalpFdt);
+
+    for (Current = Node; Current != FDT_NO_NODE;)
+    {
+        if (HalpFdtHasProperty(Current, "dma-coherent"))
+        {
+            *Coherent = TRUE;
+            break;
+        }
+        if (HalpFdtHasProperty(Current, "dma-noncoherent") || Current == Root ||
+            !FdtParentNode(&HalpFdt, Current, &Current))
+        {
+            break;
+        }
+    }
+
+    for (Current = Bus; Current != FDT_NO_NODE && Current != Root; Current = Parent)
+    {
+        if (!FdtParentNode(&HalpFdt, Current, &Parent))
+            return FALSE;
+        Ranges = FdtGetProperty(&HalpFdt, Current, "dma-ranges", &Length);
+        if (!Ranges)
+            continue;
+        if (Length == 0)
+            return TRUE;
+
+        /* TODO: compose the dma-ranges of buses above the nearest one that has them */
+        FdtGetCellCounts(&HalpFdt, Current, &ChildCells, &SizeCells);
+        FdtGetCellCounts(&HalpFdt, Parent, &ParentCells, &ParentSizeCells);
+        Stride = ChildCells + ParentCells + SizeCells;
+        if (Stride == 0)
+            return FALSE;
+        for (Entry = 0; Entry < Length / (Stride * sizeof(ULONG)); Entry++)
+        {
+            if (!FdtReadCells(Ranges, Length, Entry * Stride, ChildCells, &DeviceBase) ||
+                !FdtReadCells(Ranges, Length, Entry * Stride + ChildCells, ParentCells, &CpuBase) ||
+                !FdtReadCells(Ranges, Length, Entry * Stride + ChildCells + ParentCells, SizeCells, &Size))
+            {
+                return FALSE;
+            }
+            if (Size == 0)
+                continue;
+            if (*WindowCount == MaximumCount)
+                return FALSE;
+            Windows[*WindowCount].DeviceBase = DeviceBase;
+            Windows[*WindowCount].CpuBase = CpuBase;
+            Windows[*WindowCount].Length = Size;
+            (*WindowCount)++;
+        }
+        return TRUE;
+    }
+    return TRUE;
+}
+
 ULONG
 NTAPI
 HalpFdtEnumerateDevices(
@@ -593,6 +717,7 @@ HalpFdtQueryResources(
     PCM_RESOURCE_LIST List;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
     ULONG Count, Index;
+    BOOLEAN Serial;
     SIZE_T Size;
 
     *Resources = NULL;
@@ -629,7 +754,8 @@ HalpFdtQueryResources(
     }
     if (!HalpFdtDescribe(Node, Parent, &Device))
         return STATUS_NO_SUCH_DEVICE;
-    Count = Device.MemoryCount + Device.InterruptCount;
+    Serial = HalpFdtIsSerialController(Parent);
+    Count = Device.MemoryCount + Device.InterruptCount + (Serial ? 1 : 0);
     if (!Count)
         return STATUS_NOT_SUPPORTED;
     Size = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) +
@@ -661,6 +787,17 @@ HalpFdtQueryResources(
         Descriptor->u.Interrupt.Vector = Device.Interrupt[Index];
         Descriptor->u.Interrupt.Affinity = (KAFFINITY)-1;
     }
+    if (Serial)
+    {
+        ULONG64 Id = HalpFdtSerialConnectionId(Node);
+
+        Descriptor->Type = CmResourceTypeConnection;
+        Descriptor->ShareDisposition = CmResourceShareShared;
+        Descriptor->u.Connection.Class = CM_RESOURCE_CONNECTION_CLASS_SERIAL;
+        Descriptor->u.Connection.Type = CM_RESOURCE_CONNECTION_TYPE_SERIAL_UART;
+        Descriptor->u.Connection.IdLowPart = (ULONG)Id;
+        Descriptor->u.Connection.IdHighPart = (ULONG)(Id >> 32);
+    }
     *Resources = List;
     return STATUS_SUCCESS;
 }
@@ -677,6 +814,7 @@ HalpFdtQueryRequirements(
     PIO_RESOURCE_REQUIREMENTS_LIST List;
     PIO_RESOURCE_DESCRIPTOR Descriptor;
     ULONG Count, Index;
+    BOOLEAN Serial;
     SIZE_T Size;
 
     *Requirements = NULL;
@@ -717,7 +855,8 @@ HalpFdtQueryRequirements(
     }
     if (!HalpFdtDescribe(Node, Parent, &Device))
         return STATUS_NO_SUCH_DEVICE;
-    Count = Device.MemoryCount + Device.InterruptCount;
+    Serial = HalpFdtIsSerialController(Parent);
+    Count = Device.MemoryCount + Device.InterruptCount + (Serial ? 1 : 0);
     if (!Count)
         return STATUS_NOT_SUPPORTED;
     Size = FIELD_OFFSET(IO_RESOURCE_REQUIREMENTS_LIST, List[0].Descriptors) +
@@ -751,9 +890,103 @@ HalpFdtQueryRequirements(
         Descriptor->u.Interrupt.MinimumVector = Device.Interrupt[Index];
         Descriptor->u.Interrupt.MaximumVector = Device.Interrupt[Index];
     }
+    if (Serial)
+    {
+        ULONG64 Id = HalpFdtSerialConnectionId(Node);
+
+        Descriptor->Type = CmResourceTypeConnection;
+        Descriptor->ShareDisposition = CmResourceShareShared;
+        Descriptor->u.Connection.Class = CM_RESOURCE_CONNECTION_CLASS_SERIAL;
+        Descriptor->u.Connection.Type = CM_RESOURCE_CONNECTION_TYPE_SERIAL_UART;
+        Descriptor->u.Connection.IdLowPart = (ULONG)Id;
+        Descriptor->u.Connection.IdHighPart = (ULONG)(Id >> 32);
+    }
     *Requirements = List;
     return STATUS_SUCCESS;
 }
+
+/* The resource hub is reached through the I/O manager, which the unit test does not have */
+#ifndef UNIT_TEST
+NTSTATUS
+NTAPI
+HalpFdtRegisterSerialConnection(
+    _In_ ULONG Node,
+    _In_ ULONG Controller,
+    _In_ PDEVICE_OBJECT ControllerDevice)
+{
+    static const UNICODE_STRING ResourceHubName = RTL_CONSTANT_STRING(RESOURCE_HUB_DEVICE_NAME);
+    UCHAR Descriptor[HALP_FDT_UART_DESCRIPTOR_LENGTH] = { 0 };
+    ULONG Speed = HALP_FDT_UART_DEFAULT_SPEED, InputLength;
+    ULONG64 Id = HalpFdtSerialConnectionId(Node);
+    PRH_REGISTER_CONNECTION_INPUT Input;
+    PDEVICE_OBJECT HubDevice;
+    PFILE_OBJECT FileObject;
+    IO_STATUS_BLOCK IoStatus;
+    BOOLEAN RtsCts;
+    NTSTATUS Status;
+    KEVENT Event;
+    PIRP Irp;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(ControllerDevice != NULL);
+    ASSERT(HalpFdtIsSerialController(Controller));
+
+    FdtReadU32(&HalpFdt, Node, "max-speed", &Speed);
+    RtsCts = HalpFdtHasProperty(Controller, "uart-has-rtscts");
+    Descriptor[0] = 0x8E;
+    Descriptor[1] = HALP_FDT_UART_DESCRIPTOR_LENGTH - 3;
+    Descriptor[3] = 2;
+    Descriptor[5] = 3;
+    Descriptor[6] = 2;
+    Descriptor[7] = (UCHAR)((3 << 4) | (1 << 2) | (RtsCts ? 1 : 0));
+    Descriptor[9] = 1;
+    Descriptor[10] = 10;
+    Descriptor[12] = (UCHAR)Speed;
+    Descriptor[13] = (UCHAR)(Speed >> 8);
+    Descriptor[14] = (UCHAR)(Speed >> 16);
+    Descriptor[15] = (UCHAR)(Speed >> 24);
+    Descriptor[21] = RtsCts ? 0xC0 : 0;
+
+    Status = IoGetDeviceObjectPointer((PUNICODE_STRING)&ResourceHubName, FILE_READ_DATA | FILE_WRITE_DATA,
+                                      &FileObject, &HubDevice);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    InputLength = FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties) + sizeof(Descriptor);
+    Input = ExAllocatePoolZero(PagedPool, InputLength, TAG_HAL_FDT);
+    if (!Input)
+    {
+        ObDereferenceObject(FileObject);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Input->Version = RH_REGISTER_CONNECTION_VERSION;
+    Input->ConnectionId.QuadPart = (LONGLONG)Id;
+    Input->Class = CM_RESOURCE_CONNECTION_CLASS_SERIAL;
+    Input->Type = CM_RESOURCE_CONNECTION_TYPE_SERIAL_UART;
+    Input->ControllerDevice = ControllerDevice;
+    Input->PropertiesLength = sizeof(Descriptor);
+    RtlCopyMemory(Input->Properties, Descriptor, sizeof(Descriptor));
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_RH_REGISTER_CONNECTION, HubDevice, Input, InputLength,
+                                        NULL, 0, FALSE, &Event, &IoStatus);
+    if (!Irp)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    else
+    {
+        Status = IoCallDriver(HubDevice, Irp);
+        if (Status == STATUS_PENDING)
+        {
+            KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+            Status = IoStatus.Status;
+        }
+    }
+    ExFreePoolWithTag(Input, TAG_HAL_FDT);
+    ObDereferenceObject(FileObject);
+    return Status;
+}
+#endif
 
 static
 VOID

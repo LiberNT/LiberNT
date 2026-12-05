@@ -160,6 +160,25 @@ int main(void)
     CHECK(Descriptors[3].PageCount < 1600);
 
     Reset(&Loader);
+    Add(&Loader, &Descriptors[0], LoaderFree, 1, 200);
+    Add(&Loader, &Descriptors[1], LoaderBad, 201, 311);
+    Add(&Loader, &Descriptors[2], LoaderFree, 512, 200);
+    CHECK(MiAmd64PreparePhysicalMap(&Loader) == STATUS_SUCCESS);
+    CHECK(Descriptors[0].PageCount < 200 && Descriptors[2].PageCount < 200);
+    Pages = 1;
+    for (Entry = Loader.MemoryDescriptorListHead.Flink; Entry != &Loader.MemoryDescriptorListHead;
+         Entry = Entry->Flink)
+    {
+        PMEMORY_ALLOCATION_DESCRIPTOR Descriptor = CONTAINING_RECORD(Entry, MEMORY_ALLOCATION_DESCRIPTOR,
+                                                                     ListEntry);
+        CHECK(Descriptor->BasePage == Pages);
+        CHECK(Descriptor->PageCount != 0);
+        Pages = Descriptor->BasePage + Descriptor->PageCount;
+    }
+    CHECK(Pages == 712);
+    CHECK(Descriptors[1].MemoryType == LoaderBad && Descriptors[1].PageCount == 311);
+
+    Reset(&Loader);
     Add(&Loader, &Descriptors[0], LoaderFree, 512, 2048);
     Add(&Loader, &Descriptors[1], LoaderMemoryData, 1ULL << 20, 512);
     Add(&Loader, &Descriptors[2], LoaderMemoryData, 1ULL << 27, 512);

@@ -7,8 +7,8 @@
 @ stdcall -import FindDebugInfoFileEx(str str ptr ptr ptr)
 @ stdcall -import FindExecutableImage(str str str)
 @ stdcall -import FindExecutableImageEx(str str ptr ptr ptr)
-@ stub FindFileInPath
-@ stub FindFileInSearchPath
+@ stdcall -import FindFileInPath(long str str ptr long long long ptr)
+@ stdcall -import FindFileInSearchPath(long str str long long long ptr)
 @ stdcall GetImageConfigInformation(ptr ptr)
 @ stdcall GetImageUnusedHeaderBytes(ptr ptr)
 @ stdcall -import GetTimestampForLoadedLibrary(long)
@@ -45,15 +45,15 @@
 @ stdcall -import StackWalk(long long long ptr ptr ptr ptr ptr ptr)
 @ stdcall -import SymCleanup(long)
 @ stdcall -import SymEnumSourceFiles(ptr int64 str ptr ptr)
-@ stub SymEnumSym
+@ stdcall -import SymEnumSym(ptr int64 ptr ptr)
 @ stdcall -import SymEnumSymbols(ptr int64 str ptr ptr)
 @ stdcall -import SymEnumTypes(ptr int64 ptr ptr)
 @ stdcall -import SymEnumerateModules64(long ptr ptr)
 @ stdcall -import SymEnumerateModules(long ptr ptr)
 @ stdcall -import SymEnumerateSymbols64(long int64 ptr ptr)
 @ stdcall -import SymEnumerateSymbols(long ptr ptr ptr)
-@ stub SymEnumerateSymbolsW64
-@ stub SymEnumerateSymbolsW
+@ stdcall -import SymEnumerateSymbolsW64(long int64 ptr ptr)
+@ stdcall -import SymEnumerateSymbolsW(long ptr ptr ptr)
 @ stdcall -import SymFindFileInPath(long str str ptr long long long ptr ptr ptr)
 @ stdcall -import SymFromAddr(ptr int64 ptr ptr)
 @ stdcall -import SymFromName(long str ptr)
@@ -61,8 +61,8 @@
 @ stdcall -import SymFunctionTableAccess(long ptr)
 @ stdcall -import SymGetLineFromAddr64(long int64 ptr ptr)
 @ stdcall -import SymGetLineFromAddr(long ptr ptr ptr)
-@ stub SymGetLineFromName64
-@ stub SymGetLineFromName
+@ stdcall -import SymGetLineFromName64(long str str long ptr ptr)
+@ stdcall -import SymGetLineFromName(long str str long ptr ptr)
 @ stdcall -import SymGetLineNext64(long ptr)
 @ stdcall -import SymGetLineNext(long ptr)
 @ stdcall -import SymGetLinePrev64(long ptr)
@@ -107,3 +107,28 @@
 @ stdcall -import -arch=win32 UnmapDebugInformation(ptr)
 @ stdcall UpdateDebugInfoFile(str str str ptr)
 @ stdcall UpdateDebugInfoFileEx(str str str ptr long)
+@ stdcall EnumerateLoadedModulesEx(long ptr ptr) dbghelp.EnumerateLoadedModulesEx
+@ stdcall EnumerateLoadedModulesExW(long ptr ptr) dbghelp.EnumerateLoadedModulesExW
+@ stdcall EnumerateLoadedModulesW64(long ptr ptr) dbghelp.EnumerateLoadedModulesW64
+@ stdcall StackWalkEx(long long long ptr ptr ptr ptr ptr ptr long) dbghelp.StackWalkEx
+@ stdcall SymAddrIncludeInlineTrace(long int64) dbghelp.SymAddrIncludeInlineTrace
+@ stdcall SymEnumTypesByName(ptr int64 str ptr ptr) dbghelp.SymEnumTypesByName
+@ stdcall SymEnumTypesByNameW(ptr int64 wstr ptr ptr) dbghelp.SymEnumTypesByNameW
+@ stdcall SymEnumTypesW(ptr int64 ptr ptr) dbghelp.SymEnumTypesW
+@ stdcall SymFindFileInPathW(long wstr wstr ptr long long long ptr ptr ptr) dbghelp.SymFindFileInPathW
+@ stdcall SymFromInlineContext(long int64 long ptr ptr) dbghelp.SymFromInlineContext
+@ stdcall SymFromInlineContextW(long int64 long ptr ptr) dbghelp.SymFromInlineContextW
+@ stdcall SymGetExtendedOption(long) dbghelp.SymGetExtendedOption
+@ stdcall SymGetLineFromInlineContext(long int64 long int64 ptr ptr) dbghelp.SymGetLineFromInlineContext
+@ stdcall SymGetLineFromInlineContextW(long int64 long int64 ptr ptr) dbghelp.SymGetLineFromInlineContextW
+@ stdcall SymGetSourceFileTokenW(ptr int64 wstr ptr ptr) dbghelp.SymGetSourceFileTokenW
+@ stdcall SymMatchFileNameW(wstr wstr ptr ptr) dbghelp.SymMatchFileNameW
+@ stdcall SymMatchStringA(str str long) dbghelp.SymMatchStringA
+@ stdcall SymMatchStringW(wstr wstr long) dbghelp.SymMatchStringW
+@ stdcall SymQueryInlineTrace(long int64 long int64 int64 ptr ptr) dbghelp.SymQueryInlineTrace
+@ stdcall SymSetExtendedOption(long long) dbghelp.SymSetExtendedOption
+@ stdcall SymSetScopeFromAddr(ptr int64) dbghelp.SymSetScopeFromAddr
+@ stdcall SymSetScopeFromIndex(ptr int64 long) dbghelp.SymSetScopeFromIndex
+@ stdcall SymSetScopeFromInlineContext(ptr int64 long) dbghelp.SymSetScopeFromInlineContext
+@ stdcall SymSrvGetFileIndexes(str ptr ptr ptr long) dbghelp.SymSrvGetFileIndexes
+@ stdcall SymSrvGetFileIndexesW(wstr ptr ptr ptr long) dbghelp.SymSrvGetFileIndexesW

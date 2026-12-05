@@ -133,6 +133,23 @@ void        LibTCPSetKeepAlive(PTCP_PCB pcb, BOOLEAN Set);
 void        LibTcpSetKeepAliveValues(PTCP_PCB pcb, u32_t KeepAliveTime, u32_t KeepAliveInterval);
 void        LibTcpSetKeepAliveCount(PTCP_PCB pcb, u32_t KeepAliveCount);
 void        LibTCPGetSocketStatus(PTCP_PCB pcb, PULONG State);
+
+typedef struct _LIBTCP_STATISTICS
+{
+    ULONG ActiveOpens;
+    ULONG PassiveOpens;
+    ULONG AttemptFails;
+    ULONG EstablishedResets;
+    ULONG CurrentEstablished;
+    ULONG InSegments;
+    ULONG OutSegments;
+    ULONG RetransmittedSegments;
+    ULONG InErrors;
+    ULONG OutResets;
+    ULONG Connections;
+} LIBTCP_STATISTICS, *PLIBTCP_STATISTICS;
+
+void        LibTCPGetStatistics(BOOLEAN Ip6, PLIBTCP_STATISTICS Statistics);
 VOID        LibTCPPathMtuExceeded(PIP_INTERFACE Interface, ULONG Source, ULONG Destination, USHORT SourcePort,
                                   USHORT DestinationPort, ULONG Sequence, ULONG Mtu);
 BOOLEAN     PmtuLower(PIP_INTERFACE Interface, IPv4_RAW_ADDRESS Destination, ULONG Mtu);
@@ -182,6 +199,8 @@ NTSTATUS LibIP6SetNeighbor(struct _IP6_NEIGHBOR_SET *Request);
 NTSTATUS LibIP6GetBestRoute(struct _IP6_BEST_ROUTE *Request);
 NTSTATUS LibIP6RoutePktInfo(const ip6_addr_t *Source, ULONG Index, const ip6_addr_t *Destination, struct netif **Netif);
 void LibIPShutdown(void);
+void LibMemInitialize(void);
+void LibMemShutdown(void);
 LONGLONG LibSysNowToSystemTime(u32_t Tick);
 
 #endif

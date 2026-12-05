@@ -24,7 +24,7 @@ InProgress(
     _In_ SOCKET Socket)
 {
     struct timeval Zero = {0};
-    fd_set Write, Except;
+    fd_set Write = {0}, Except = {0};
 
     FD_ZERO(&Write);
     FD_ZERO(&Except);

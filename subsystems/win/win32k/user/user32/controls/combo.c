@@ -235,8 +235,12 @@ static INT CBGetTextAreaHeight(HEADCOMBO *lphc, BOOL clip_item_height)
   if (clip_item_height && !CB_OWNERDRAWN(lphc))
   {
       text_height = combo_get_text_height(lphc);
+#ifdef __REACTOS__
+      lphc->item_height = text_height;
+#else
       if (lphc->item_height < text_height)
           lphc->item_height = text_height;
+#endif
   }
 
   item_height = lphc->item_height;
@@ -1576,7 +1580,11 @@ static LRESULT COMBO_SetItemHeight( LPHEADCOMBO lphc, INT index, INT height )
 	   CBForceDummyResize(lphc);
 	 }
 
+#ifdef __REACTOS__
+	   lRet = CB_OKAY;
+#else
 	   lRet = height;
+#endif
        }
    }
    else if ( CB_OWNERDRAWN(lphc) )	/* set listbox item height */
@@ -1892,6 +1900,12 @@ LRESULT WINAPI ComboWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPAR
 	case WM_COMPAREITEM:
 	case WM_MEASUREITEM:
 		return COMBO_ItemOp(lphc, message, lParam);
+#ifdef __REACTOS__
+	case WM_STYLECHANGED:
+		if (wParam == GWL_STYLE)
+		    RedrawWindow( lphc->self, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW );
+		break;
+#endif
 	case WM_ENABLE:
 		if( lphc->wState & CBF_EDIT )
 		    EnableWindow( lphc->hWndEdit, (BOOL)wParam );

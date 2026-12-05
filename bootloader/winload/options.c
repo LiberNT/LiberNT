@@ -32,6 +32,27 @@ static const PCWSTR OslSafeBootModes[] =
 };
 
 static
+BOOLEAN
+OslHasOption(
+    _In_z_ PCWSTR Options,
+    _In_z_ PCWSTR Prefix)
+{
+    SIZE_T Length = wcslen(Prefix);
+    while (*Options)
+    {
+        while (*Options == L' ' || *Options == L'\t' || *Options == L'/')
+            Options++;
+        if (!_wcsnicmp(Options, Prefix, Length) &&
+            (Prefix[Length - 1] == L'=' || !Options[Length] || Options[Length] == L' ' ||
+             Options[Length] == L'\t' || Options[Length] == L'/'))
+            return TRUE;
+        while (*Options && *Options != L' ' && *Options != L'\t' && *Options != L'/')
+            Options++;
+    }
+    return FALSE;
+}
+
+static
 VOID
 OslAppend(
     _Inout_ POSL_PARAMETERS Parameters,
@@ -50,12 +71,34 @@ OslAppend(
 }
 
 BOOLEAN
+OslNarrow(
+    _Out_writes_z_(Chars) PSTR Buffer,
+    _In_ ULONG Chars,
+    _In_ PCWSTR Text)
+{
+    ULONG i;
+
+    if (Chars == 0)
+        return FALSE;
+
+    for (i = 0; Text[i] != UNICODE_NULL; i++)
+    {
+        if (i >= Chars - 1 || Text[i] > 0x7F)
+            return FALSE;
+        Buffer[i] = (CHAR)Text[i];
+    }
+
+    Buffer[i] = ANSI_NULL;
+    return TRUE;
+}
+
+BOOLEAN
 OslGetParameters(
     _In_ PBM_ENTRY Entry,
     _Out_ POSL_PARAMETERS Parameters)
 {
     PBCD_OBJECT Object = &Entry->Object;
-    WCHAR Text[BM_PATH_CHARS];
+    WCHAR Text[BM_LOAD_OPTIONS_CHARS];
     ULONGLONG Integer;
     BOOLEAN Enabled;
     ULONG i;
@@ -87,6 +130,10 @@ OslGetParameters(
         RtlStringCchCopyW(Parameters->HalFile, RTL_NUMBER_OF(Parameters->HalFile), L"hal.dll");
     }
 
+    if (Entry->EditedOptions)
+        return NT_SUCCESS(RtlStringCchCopyW(Parameters->LoadOptions, RTL_NUMBER_OF(Parameters->LoadOptions),
+                                            Entry->EditedOptions));
+
     for (i = 0; i < RTL_NUMBER_OF(OslBooleanOptions); i++)
     {
         if (BcdGetBoolean(Object, OslBooleanOptions[i].Element, &Enabled) && Enabled)
@@ -103,18 +150,28 @@ OslGetParameters(
             OslAppend(Parameters, L"(ALTERNATESHELL)");
     }
 
+    if (!BcdGetString(Object, BcdLibraryString_LoadOptionsString, Text, RTL_NUMBER_OF(Text)))
+        Text[0] = UNICODE_NULL;
+
     if (BcdGetBoolean(Object, BcdOSLoaderBoolean_KernelDebuggerEnabled, &Enabled) && Enabled)
     {
         OslAppend(Parameters, L" DEBUG");
 
-        if (BcdGetInteger(Object, BcdLibraryInteger_SerialDebuggerPort, &Integer))
-            OslAppend(Parameters, L" DEBUGPORT=COM%I64u", Integer);
+        if (!(OslHasOption(Text, L"DEBUGGER=WINDBG") && OslHasOption(Text, L"DEBUGPORT=")) &&
+            BcdGetInteger(Object, BcdLibraryInteger_SerialDebuggerPort, &Integer))
+        {
+            WCHAR Port[40];
+            RtlStringCchPrintfW(Port, RTL_NUMBER_OF(Port), L"DEBUGPORT=COM%I64u", Integer);
+            if (!OslHasOption(Text, Port))
+                OslAppend(Parameters, L" %s", Port);
+        }
 
-        if (BcdGetInteger(Object, BcdLibraryInteger_SerialDebuggerBaudRate, &Integer))
+        if (!OslHasOption(Text, L"BAUDRATE=") &&
+            BcdGetInteger(Object, BcdLibraryInteger_SerialDebuggerBaudRate, &Integer))
             OslAppend(Parameters, L" BAUDRATE=%I64u", Integer);
     }
 
-    if (BcdGetString(Object, BcdLibraryString_LoadOptionsString, Text, RTL_NUMBER_OF(Text)))
+    if (Text[0])
         OslAppend(Parameters, L" %s", Text);
 
     return TRUE;

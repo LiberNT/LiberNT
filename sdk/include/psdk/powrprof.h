@@ -29,6 +29,11 @@ typedef enum _POWER_PLATFORM_ROLE {
     PlatformRoleSlate,
     PlatformRoleMaximum
 } POWER_PLATFORM_ROLE, *PPOWER_PLATFORM_ROLE;
+
+#define POWER_PLATFORM_ROLE_V1     (0x00000001)
+#define POWER_PLATFORM_ROLE_V1_MAX (PlatformRolePerformanceServer + 1)
+#define POWER_PLATFORM_ROLE_V2     (0x00000002)
+#define POWER_PLATFORM_ROLE_V2_MAX (PlatformRoleSlate + 1)
 #endif
 
 #define EnableSysTrayBatteryMeter	0x01
@@ -224,6 +229,7 @@ BOOLEAN WINAPI WritePwrScheme(PUINT, LPWSTR, LPWSTR, PPOWER_POLICY);
 
 /* Power scheme */
 POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void);
+POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRoleEx(ULONG Version);
 
 #ifdef __cplusplus
 }

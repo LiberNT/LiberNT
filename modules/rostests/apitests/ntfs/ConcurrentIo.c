@@ -33,6 +33,7 @@ typedef struct _WRITER
     HANDLE Thread;
     LONGLONG Ticks[WRITER_ROUNDS];
     ULONG Samples;
+    volatile LONG Sequence;
     ULONG Appended;
     BOOL Append;
     BOOL Fresh;
@@ -215,9 +216,11 @@ WriterThread(_In_ PVOID Parameter)
             SetFilePointerEx(File, Zero, NULL, FILE_BEGIN);
 
         QueryPerformanceCounter(&Before);
+        InterlockedIncrement(&Writer->Sequence);
         if (!WriteFile(File, Buffer, WRITER_BLOCK, &Written, NULL) || Written != WRITER_BLOCK)
         {
             Writer->Error = GetLastError();
+            InterlockedIncrement(&Writer->Sequence);
             break;
         }
         if (Writer->Append)
@@ -226,9 +229,11 @@ WriterThread(_In_ PVOID Parameter)
             if (!FlushFileBuffers(File))
             {
                 Writer->Error = GetLastError();
+                InterlockedIncrement(&Writer->Sequence);
                 break;
             }
         }
+        InterlockedIncrement(&Writer->Sequence);
         QueryPerformanceCounter(&After);
 
         if (Writer->Samples < WRITER_ROUNDS)
@@ -279,6 +284,33 @@ QueryRound(_In_ PCWSTR Path, _Out_ PLONGLONG Result)
     return TRUE;
 }
 
+/*
+ * Open Path once while the transfer numbered by an odd Sequence is in flight.
+ * Returns TRUE when the open started and finished within that one transfer,
+ * which it never can when the filesystem holds a volume-wide lock across it.
+ */
+static BOOL
+OpenWithinTransfer(_In_ PCWSTR Path, _In_ volatile LONG *Sequence, _Inout_ PULONG Attempts, _Out_ PBOOL Failed)
+{
+    LONG Before = InterlockedCompareExchange(Sequence, 0, 0), After;
+    HANDLE File;
+
+    *Failed = FALSE;
+    if (!(Before & 1))
+        return FALSE;
+    (*Attempts)++;
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    After = InterlockedCompareExchange(Sequence, 0, 0);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        *Failed = TRUE;
+        return FALSE;
+    }
+    CloseHandle(File);
+    return After == Before;
+}
+
 /* Every appended byte must read back from the device, so the valid data moved with each flush */
 static VOID
 CheckAppended(_In_ PCWSTR Path, _In_ ULONG Blocks)
@@ -291,7 +323,7 @@ CheckAppended(_In_ PCWSTR Path, _In_ ULONG Blocks)
     Buffer = VirtualAlloc(NULL, WRITER_BLOCK, MEM_COMMIT, PAGE_READWRITE);
     if (Buffer == NULL)
     {
-        skip(FALSE, "VirtualAlloc failed: %lu\n", GetLastError());
+        skip("VirtualAlloc failed: %lu\n", GetLastError());
         return;
     }
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
@@ -332,6 +364,8 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
     WCHAR SmallPath[MAX_PATH];
     WRITER Writer;
     LONGLONG Idle = 0, Loaded = 0, Transfer = 0;
+    ULONG Attempts = 0;
+    BOOL Within = FALSE;
 
     StringCchPrintfW(SmallPath, MAX_PATH, L"%sconcio_small.dat", VolumeRoot);
     StringCchPrintfW(Writer.Path, MAX_PATH, Fresh ? L"%sconcio_fresh.dat" : Append ? L"%sconcio_append.dat" : L"%sconcio_write.dat",
@@ -339,7 +373,7 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
 
     if (!MakeFile(SmallPath, 4096))
     {
-        skip(FALSE, "could not lay down %ls: %lu\n", SmallPath, GetLastError());
+        skip("could not lay down %ls: %lu\n", SmallPath, GetLastError());
         return;
     }
 
@@ -354,6 +388,7 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
     Writer.Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     Writer.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     Writer.Samples = 0;
+    Writer.Sequence = 0;
     Writer.Appended = 0;
     Writer.Append = Append;
     Writer.Fresh = Fresh;
@@ -361,7 +396,7 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
     Writer.Thread = NULL;
     if (Writer.Stop == NULL || Writer.Ready == NULL)
     {
-        skip(FALSE, "CreateEventW failed: %lu\n", GetLastError());
+        skip("CreateEventW failed: %lu\n", GetLastError());
         if (Writer.Stop)
             CloseHandle(Writer.Stop);
         if (Writer.Ready)
@@ -373,7 +408,7 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
     Writer.Thread = CreateThread(NULL, 0, WriterThread, &Writer, 0, NULL);
     if (Writer.Thread == NULL)
     {
-        skip(FALSE, "CreateThread failed: %lu\n", GetLastError());
+        skip("CreateThread failed: %lu\n", GetLastError());
         CloseHandle(Writer.Stop);
         CloseHandle(Writer.Ready);
         DeleteFileW(SmallPath);
@@ -384,6 +419,16 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
         ok(FALSE, "the writer never completed a transfer\n");
     else if (!QueryRound(SmallPath, &Loaded))
         ok(FALSE, "the loaded query round did not finish within %u ms\n", ROUND_LIMIT_MS);
+
+    {
+        DWORD Start = GetTickCount();
+        BOOL Failed = FALSE;
+
+        while (!Within && !Failed && WaitForSingleObject(Writer.Thread, 0) == WAIT_TIMEOUT &&
+               GetTickCount() - Start < ROUND_LIMIT_MS)
+            Within = OpenWithinTransfer(SmallPath, &Writer.Sequence, &Attempts, &Failed);
+        ok(!Failed, "opening %ls failed: %lu\n", SmallPath, GetLastError());
+    }
 
     SetEvent(Writer.Stop);
     if (WaitForSingleObject(Writer.Thread, ROUND_LIMIT_MS) == WAIT_OBJECT_0)
@@ -403,16 +448,14 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
      * volume-wide lock across that transfer: every other caller, a shell
      * listing a folder included, then waits for the device to finish.
      */
-    if (Transfer > 0 && Writer.Samples != 0)
+    if (Attempts != 0)
     {
-        ok(Loaded * 2 < Transfer,
-           "opening a file took %I64d us beside a %I64d us transfer of another file "
-           "(%I64d us with the volume idle), so it waited for the transfer\n",
-           Microseconds(Loaded), Microseconds(Transfer), Microseconds(Idle));
+        ok(Within, "none of %lu opens of a file finished within the transfer of another file it started in, "
+           "so each waited for the transfer\n", Attempts);
     }
     else
     {
-        skip(FALSE, "the writer produced no timed transfer\n");
+        skip("no open started while a transfer was in flight\n");
     }
 
     if (Append && Writer.Error == ERROR_SUCCESS)
@@ -434,6 +477,7 @@ typedef struct _GAP_WRITER
     WCHAR Path[MAX_PATH];
     HANDLE Ready;
     LONGLONG Ticks;
+    volatile LONG Sequence;
     DWORD Error;
 } GAP_WRITER, *PGAP_WRITER;
 
@@ -475,8 +519,10 @@ GapWriterThread(_In_ PVOID Parameter)
         FillMemory(View + GAP_VIEW - GAP_PAGE, GAP_PAGE, 0x5A);
         SetEvent(Writer->Ready);
         QueryPerformanceCounter(&Before);
+        InterlockedIncrement(&Writer->Sequence);
         if (!FlushViewOfFile(View + GAP_VIEW - GAP_PAGE, GAP_PAGE))
             Writer->Error = GetLastError();
+        InterlockedIncrement(&Writer->Sequence);
         QueryPerformanceCounter(&After);
         Writer->Ticks = After.QuadPart - Before.QuadPart;
         UnmapViewOfFile(View);
@@ -496,7 +542,8 @@ MeasureGap(VOID)
     GAP_WRITER Writer;
     HANDLE Thread;
     LONGLONG Idle = 0, Worst = 0;
-    ULONG Opens = 0;
+    ULONG Opens = 0, Attempts = 0;
+    BOOL Within = FALSE;
     DWORD Start;
 
     StringCchPrintfW(SmallPath, MAX_PATH, L"%sconcio_small.dat", VolumeRoot);
@@ -504,7 +551,7 @@ MeasureGap(VOID)
 
     if (!MakeFile(SmallPath, 4096))
     {
-        skip(FALSE, "could not lay down %ls: %lu\n", SmallPath, GetLastError());
+        skip("could not lay down %ls: %lu\n", SmallPath, GetLastError());
         return;
     }
     if (!QueryRound(SmallPath, &Idle) || !QueryRound(SmallPath, &Idle))
@@ -516,17 +563,18 @@ MeasureGap(VOID)
 
     Writer.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     Writer.Ticks = 0;
+    Writer.Sequence = 0;
     Writer.Error = ERROR_SUCCESS;
     if (Writer.Ready == NULL)
     {
-        skip(FALSE, "CreateEventW failed: %lu\n", GetLastError());
+        skip("CreateEventW failed: %lu\n", GetLastError());
         DeleteFileW(SmallPath);
         return;
     }
     Thread = CreateThread(NULL, 0, GapWriterThread, &Writer, 0, NULL);
     if (Thread == NULL)
     {
-        skip(FALSE, "CreateThread failed: %lu\n", GetLastError());
+        skip("CreateThread failed: %lu\n", GetLastError());
         CloseHandle(Writer.Ready);
         DeleteFileW(SmallPath);
         return;
@@ -556,6 +604,17 @@ MeasureGap(VOID)
             CloseHandle(File);
             Worst = max(Worst, After.QuadPart - Before.QuadPart);
             Opens++;
+            if (!Within)
+            {
+                BOOL Failed;
+
+                Within = OpenWithinTransfer(SmallPath, &Writer.Sequence, &Attempts, &Failed);
+                if (Failed)
+                {
+                    ok(FALSE, "opening %ls failed: %lu\n", SmallPath, GetLastError());
+                    break;
+                }
+            }
         }
     }
 
@@ -568,16 +627,14 @@ MeasureGap(VOID)
     Report("CONCIO gap open idle %I64d us worst %I64d us opens %lu flush %I64d us\n",
            Microseconds(Idle), Microseconds(Worst), Opens, Microseconds(Writer.Ticks));
 
-    if (Writer.Ticks > 0 && Opens != 0)
+    if (Attempts != 0)
     {
-        ok(Worst * 2 < Writer.Ticks,
-           "opening a file took up to %I64d us beside a %I64d us flush that zero-fills another file's gap "
-           "(%I64d us with the volume idle), so it waited for the zero fill\n",
-           Microseconds(Worst), Microseconds(Writer.Ticks), Microseconds(Idle));
+        ok(Within, "none of %lu opens of a file finished within the flush that zero-fills another file's gap, "
+           "so each waited for the zero fill\n", Attempts);
     }
     else
     {
-        skip(FALSE, "the gap flush produced no timed overlap\n");
+        skip("no open started while the gap flush was in flight\n");
     }
 
     CloseHandle(Thread);
@@ -592,14 +649,14 @@ START_TEST(ConcurrentIo)
 
     if (!QueryPerformanceFrequency(&Counter) || Counter.QuadPart == 0)
     {
-        skip(FALSE, "no performance counter\n");
+        skip("no performance counter\n");
         return;
     }
     Frequency = Counter.QuadPart;
 
     if (!FindTestVolume())
     {
-        skip(FALSE, "no NTFS volume to test on\n");
+        skip("no NTFS volume to test on\n");
         return;
     }
     trace("testing on %ls\n", VolumeRoot);

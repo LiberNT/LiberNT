@@ -524,6 +524,35 @@ IopQueryDeviceSecurityDescriptor(
     return Status;
 }
 
+static
+NTSTATUS
+IopQueryUnsupportedFileSecurityDescriptor(
+    _In_ PSECURITY_INFORMATION SecurityInformation,
+    _Out_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Inout_ PULONG BufferLength)
+{
+    SECURITY_DESCRIPTOR Descriptor;
+    PSECURITY_DESCRIPTOR Pointer = &Descriptor;
+    NTSTATUS Status;
+
+    Status = RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = RtlSetOwnerSecurityDescriptor(&Descriptor, SeWorldSid, FALSE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = RtlSetGroupSecurityDescriptor(&Descriptor, SeWorldSid, FALSE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = RtlSetDaclSecurityDescriptor(&Descriptor, TRUE, NULL, FALSE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    return SeQuerySecurityDescriptorInfo(SecurityInformation,
+                                         SecurityDescriptor,
+                                         BufferLength,
+                                         &Pointer);
+}
+
 NTSTATUS
 NTAPI
 IopGetSetSecurityObject(
@@ -544,6 +573,7 @@ IopGetSetSecurityObject(
     BOOLEAN LocalFileObject;
     KEVENT Event;
     NTSTATUS Status;
+    BOOLEAN UnsupportedSecurity = FALSE;
     PIRP Irp;
 
     PAGED_CODE();
@@ -668,7 +698,22 @@ IopGetSetSecurityObject(
         Status = IoStatusBlock.Status;
     }
 
-    if (OperationCode == QuerySecurityDescriptor)
+    if (Status == STATUS_INVALID_DEVICE_REQUEST)
+    {
+        UnsupportedSecurity = TRUE;
+        if (OperationCode == QuerySecurityDescriptor)
+        {
+            Status = IopQueryUnsupportedFileSecurityDescriptor(SecurityInformation,
+                                                               SecurityDescriptor,
+                                                               BufferLength);
+        }
+        else
+        {
+            Status = STATUS_SUCCESS;
+        }
+    }
+
+    if (OperationCode == QuerySecurityDescriptor && !UnsupportedSecurity)
     {
         if (Status == STATUS_BUFFER_OVERFLOW ||
             Status == STATUS_BUFFER_TOO_SMALL)
@@ -1138,7 +1183,8 @@ IoFastQueryNetworkAttributes(
                                     FileNetworkOpenInformation,
                                     sizeof(FILE_NETWORK_OPEN_INFORMATION),
                                     Buffer,
-                                    KernelMode);
+                                    KernelMode,
+                                    NULL);
 
     IoStatus->Status = Status;
     IoStatus->Information = NT_SUCCESS(Status)
@@ -1208,4 +1254,199 @@ IoIsValidNameGraftingBuffer(
     if (PrintNameLength > PathBufferLength - PrintNameOffset) return FALSE;
 
     return TRUE;
+}
+
+static
+PFILE_OBJECT_EXTENSION
+IopFileObjectExtension(
+    _In_ PFILE_OBJECT FileObject)
+{
+    if (!(FileObject->Flags & FO_FILE_OBJECT_HAS_EXTENSION))
+        return NULL;
+    return FileObject->FileObjectExtension;
+}
+
+NTSTATUS
+NTAPI
+IoSetFileObjectIgnoreSharing(
+    _In_ PFILE_OBJECT FileObject)
+{
+    PFILE_OBJECT_EXTENSION Extension;
+    NTSTATUS Status;
+
+    if (FileObject == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = IopAllocateFileObjectExtension(FileObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Extension = IopFileObjectExtension(FileObject);
+    ASSERT(Extension != NULL);
+    InterlockedOr((PLONG)&Extension->FoExtFlags, IOP_FILE_OBJECT_EXT_IGNORE_SHARING);
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN
+NTAPI
+IoIsFileObjectIgnoringSharing(
+    _In_ PFILE_OBJECT FileObject)
+{
+    PFILE_OBJECT_EXTENSION Extension = IopFileObjectExtension(FileObject);
+
+    return Extension != NULL && (Extension->FoExtFlags & IOP_FILE_OBJECT_EXT_IGNORE_SHARING) != 0;
+}
+
+NTSTATUS
+NTAPI
+IoSetShadowFileInformation(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PFILE_OBJECT BackingFileObject,
+    _In_ PVOID BackingFltInstance)
+{
+    PFILE_OBJECT_EXTENSION Extension;
+    NTSTATUS Status;
+
+    ASSERT(FileObject != NULL);
+    Status = IopAllocateFileObjectExtension(FileObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Extension = IopFileObjectExtension(FileObject);
+    ASSERT(Extension != NULL);
+    Extension->ShadowFile.BackingFileObject = BackingFileObject;
+    Extension->ShadowFile.BackingFltInstance = BackingFltInstance;
+    InterlockedOr((PLONG)&Extension->FoExtFlags, IOP_FILE_OBJECT_EXT_SHADOW_FILE);
+    return STATUS_SUCCESS;
+}
+
+PIO_FOEXT_SHADOW_FILE
+NTAPI
+IoGetShadowFileInformation(
+    _In_ PFILE_OBJECT FileObject)
+{
+    PFILE_OBJECT_EXTENSION Extension = IopFileObjectExtension(FileObject);
+
+    if (Extension == NULL || !(Extension->FoExtFlags & IOP_FILE_OBJECT_EXT_SHADOW_FILE))
+        return NULL;
+    return &Extension->ShadowFile;
+}
+
+POPLOCK_KEY_ECP_CONTEXT
+NTAPI
+IoGetOplockKeyContext(
+    _In_ PFILE_OBJECT FileObject)
+{
+    UNREFERENCED_PARAMETER(FileObject);
+    /* TODO: the oplock key extra create parameter is not kept with the file object */
+    return NULL;
+}
+
+POPLOCK_KEY_CONTEXT
+NTAPI
+IoGetOplockKeyContextEx(
+    _In_ PFILE_OBJECT FileObject)
+{
+    UNREFERENCED_PARAMETER(FileObject);
+    return NULL;
+}
+
+PEPROCESS
+NTAPI
+IoGetInitiatorProcess(
+    _In_ PFILE_OBJECT FileObject)
+{
+    UNREFERENCED_PARAMETER(FileObject);
+    /* TODO: creates issued on behalf of another process do not record that process */
+    return NULL;
+}
+
+BOOLEAN
+NTAPI
+IoCheckFileObjectOpenedAsCopySource(
+    _In_ PFILE_OBJECT FileObject)
+{
+    UNREFERENCED_PARAMETER(FileObject);
+    /* TODO: the copy-file extra create parameter is not recorded on the file object */
+    return FALSE;
+}
+
+BOOLEAN
+NTAPI
+IoCheckFileObjectOpenedAsCopyDestination(
+    _In_ PFILE_OBJECT FileObject)
+{
+    UNREFERENCED_PARAMETER(FileObject);
+    return FALSE;
+}
+
+NTSTATUS
+NTAPI
+IoIncrementKeepAliveCount(
+    _Inout_ PFILE_OBJECT FileObject,
+    _Inout_ PEPROCESS Process)
+{
+    if (FileObject == NULL || Process == NULL)
+        return STATUS_INVALID_PARAMETER;
+    /* TODO: suspended packaged processes are not kept running while the count is held */
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoDecrementKeepAliveCount(
+    _Inout_ PFILE_OBJECT FileObject,
+    _Inout_ PEPROCESS Process)
+{
+    if (FileObject == NULL || Process == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoCreateStreamFileObjectEx2(
+    _In_ PIO_CREATE_STREAM_FILE_OPTIONS CreateOptions,
+    _In_opt_ PFILE_OBJECT FileObject,
+    _In_opt_ PDEVICE_OBJECT DeviceObject,
+    _Out_ PFILE_OBJECT *StreamFileObject,
+    _Out_opt_ PHANDLE FileHandle)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PFILE_OBJECT Stream = NULL;
+    PDEVICE_OBJECT Target;
+
+    PAGED_CODE();
+
+    if (StreamFileObject == NULL)
+        return STATUS_INVALID_PARAMETER;
+    *StreamFileObject = NULL;
+    if (CreateOptions == NULL || CreateOptions->Size < sizeof(IO_CREATE_STREAM_FILE_OPTIONS) ||
+        (CreateOptions->Flags & ~(IO_CREATE_STREAM_FILE_RAISE_ON_ERROR | IO_CREATE_STREAM_FILE_LITE)) ||
+        ((CreateOptions->Flags & IO_CREATE_STREAM_FILE_LITE) && FileHandle != NULL))
+        return STATUS_INVALID_PARAMETER;
+
+    Target = CreateOptions->TargetDeviceObject != NULL ? CreateOptions->TargetDeviceObject : DeviceObject;
+
+    if (CreateOptions->Flags & IO_CREATE_STREAM_FILE_RAISE_ON_ERROR)
+    {
+        Stream = (CreateOptions->Flags & IO_CREATE_STREAM_FILE_LITE) ?
+                 IoCreateStreamFileObjectLite(FileObject, Target) :
+                 IoCreateStreamFileObjectEx(FileObject, Target, FileHandle);
+    }
+    else
+    {
+        _SEH2_TRY
+        {
+            Stream = (CreateOptions->Flags & IO_CREATE_STREAM_FILE_LITE) ?
+                     IoCreateStreamFileObjectLite(FileObject, Target) :
+                     IoCreateStreamFileObjectEx(FileObject, Target, FileHandle);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+    }
+
+    if (NT_SUCCESS(Status))
+        *StreamFileObject = Stream;
+    return Status;
 }

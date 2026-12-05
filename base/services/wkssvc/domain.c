@@ -14,6 +14,22 @@ WINE_DEFAULT_DEBUG_CHANNEL(wkssvc);
 
 /* FUNCTIONS *****************************************************************/
 
+LPWSTR
+NetpCopyLsaUnicodeString(_In_ PUNICODE_STRING UnicodeString)
+{
+    LPWSTR Buffer;
+
+    Buffer = midl_user_allocate(UnicodeString->Length + sizeof(WCHAR));
+    if (Buffer == NULL)
+        return NULL;
+
+    if (UnicodeString->Length != 0 && UnicodeString->Buffer != NULL)
+        CopyMemory(Buffer, UnicodeString->Buffer, UnicodeString->Length);
+    Buffer[UnicodeString->Length / sizeof(WCHAR)] = UNICODE_NULL;
+
+    return Buffer;
+}
+
 static
 NET_API_STATUS
 NetpSetPrimaryDomain(
@@ -127,14 +143,12 @@ NetpGetJoinInformation(
 
     if ((Type != NetSetupUnjoined) && (PrimaryDomainInfo->Name.Length > 0))
     {
-        Name = midl_user_allocate(PrimaryDomainInfo->Name.Length + sizeof(WCHAR));
+        Name = NetpCopyLsaUnicodeString(&PrimaryDomainInfo->Name);
         if (Name == NULL)
         {
             Status = STATUS_INSUFFICIENT_RESOURCES;
             goto done;
         }
-
-        wcscpy(Name, PrimaryDomainInfo->Name.Buffer);
     }
 
 done:

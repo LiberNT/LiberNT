@@ -1,0 +1,283 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Interfaces, mediums, pin creation and stream position of WaveRT audio filters
+ * COPYRIGHT:   Copyright 2026 Ostap Brehin <osbre@protonmail.com>
+ */
+
+#include <apitest.h>
+#include <windows.h>
+#include <setupapi.h>
+#include <mmreg.h>
+#include <ks.h>
+#include <ksmedia.h>
+
+static const GUID CategoryAudio = { STATIC_KSCATEGORY_AUDIO };
+static const GUID CategoryRealtime = { 0xeb115ffc, 0x10c8, 0x4964, { 0x83, 0x1d, 0x6d, 0xcb, 0x02, 0xe6, 0xf2, 0x3f } };
+static const GUID PropsetPin = { STATIC_KSPROPSETID_Pin };
+static const GUID InterfaceSetStandard = { STATIC_KSINTERFACESETID_Standard };
+static const GUID MediumSetStandard = { STATIC_KSMEDIUMSETID_Standard };
+static const GUID FormatTypeAudio = { STATIC_KSDATAFORMAT_TYPE_AUDIO };
+static const GUID FormatSubtypePcm = { STATIC_KSDATAFORMAT_SUBTYPE_PCM };
+static const GUID FormatSpecifierWfx = { STATIC_KSDATAFORMAT_SPECIFIER_WAVEFORMATEX };
+static const GUID PropsetRtAudio = { STATIC_KSPROPSETID_RtAudio };
+static const GUID PropsetAudio = { STATIC_KSPROPSETID_Audio };
+static const GUID PropsetConnection = { STATIC_KSPROPSETID_Connection };
+
+static DWORD (WINAPI *pKsCreatePin)(HANDLE, PKSPIN_CONNECT, ACCESS_MASK, PHANDLE);
+
+static BOOL GetPinProperty(HANDLE Filter, ULONG PinId, ULONG Id, PVOID Data, ULONG Size, PULONG Returned)
+{
+    KSP_PIN Property;
+    ULONG Bytes = 0;
+    BOOL Ret;
+
+    Property.Property.Set = PropsetPin;
+    Property.Property.Id = Id;
+    Property.Property.Flags = KSPROPERTY_TYPE_GET;
+    Property.PinId = PinId;
+    Property.Reserved = 0;
+    Ret = DeviceIoControl(Filter, IOCTL_KS_PROPERTY, &Property, sizeof(Property), Data, Size, &Bytes, NULL);
+    if (Returned)
+        *Returned = Bytes;
+    return Ret;
+}
+
+static void CheckIdentifierList(HANDLE Filter, ULONG PinId, ULONG Id, const GUID *Set, ULONG Expected, const char *What)
+{
+    BYTE Buffer[sizeof(KSMULTIPLE_ITEM) + 8 * sizeof(KSIDENTIFIER)];
+    PKSMULTIPLE_ITEM Item = (PKSMULTIPLE_ITEM)Buffer;
+    PKSIDENTIFIER Identifier = (PKSIDENTIFIER)(Item + 1);
+    ULONG Returned = 0;
+
+    ZeroMemory(Buffer, sizeof(Buffer));
+    ok(GetPinProperty(Filter, PinId, Id, Buffer, sizeof(Buffer), &Returned), "pin %lu %s error %lu\n", PinId, What, GetLastError());
+    ok(Returned == sizeof(KSMULTIPLE_ITEM) + sizeof(KSIDENTIFIER), "pin %lu %s returned %lu\n", PinId, What, Returned);
+    ok(Item->Count == 1 && Item->Size == sizeof(KSMULTIPLE_ITEM) + sizeof(KSIDENTIFIER),
+       "pin %lu %s count %lu size %lu\n", PinId, What, Item->Count, Item->Size);
+    if (Item->Count < 1 || Returned < sizeof(KSMULTIPLE_ITEM) + sizeof(KSIDENTIFIER))
+        return;
+    ok(IsEqualGUID(&Identifier->Set, Set) && Identifier->Id == Expected && !Identifier->Flags,
+       "pin %lu %s id %lu flags 0x%lx\n", PinId, What, Identifier->Id, Identifier->Flags);
+}
+
+static BOOL PinIoctl(HANDLE Pin, PVOID In, ULONG InSize, PVOID Out, ULONG OutSize, PULONG Returned)
+{
+    OVERLAPPED Overlapped;
+    ULONG Bytes = 0;
+    BOOL Ret;
+
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Ret = DeviceIoControl(Pin, IOCTL_KS_PROPERTY, In, InSize, Out, OutSize, &Bytes, &Overlapped);
+    if (!Ret && GetLastError() == ERROR_IO_PENDING)
+        Ret = GetOverlappedResult(Pin, &Overlapped, &Bytes, TRUE);
+    CloseHandle(Overlapped.hEvent);
+    if (Returned)
+        *Returned = Bytes;
+    return Ret;
+}
+
+static BOOL GetPosition(HANDLE Pin, PKSAUDIO_POSITION Position)
+{
+    KSPROPERTY Property;
+    ULONG Returned = 0;
+    BOOL Ret;
+
+    Property.Set = PropsetAudio;
+    Property.Id = KSPROPERTY_AUDIO_POSITION;
+    Property.Flags = KSPROPERTY_TYPE_GET;
+    Position->PlayOffset = Position->WriteOffset = 0xdeadbeef;
+    Ret = PinIoctl(Pin, &Property, sizeof(Property), Position, sizeof(*Position), &Returned);
+    if (Ret)
+        ok(Returned == sizeof(*Position), "AUDIO_POSITION returned %lu\n", Returned);
+    return Ret;
+}
+
+static void CheckStoppedPosition(HANDLE Pin, const char *When)
+{
+    KSAUDIO_POSITION Position;
+
+    ok(GetPosition(Pin, &Position), "AUDIO_POSITION %s error %lu\n", When, GetLastError());
+    ok(Position.PlayOffset == 0 && Position.WriteOffset == 0, "AUDIO_POSITION %s play %I64u write %I64u\n",
+       When, Position.PlayOffset, Position.WriteOffset);
+}
+
+static BOOL SetPinState(HANDLE Pin, KSSTATE State)
+{
+    KSPROPERTY Property;
+
+    Property.Set = PropsetConnection;
+    Property.Id = KSPROPERTY_CONNECTION_STATE;
+    Property.Flags = KSPROPERTY_TYPE_SET;
+    return PinIoctl(Pin, &Property, sizeof(Property), &State, sizeof(State), NULL);
+}
+
+static void TestPosition(HANDLE Pin)
+{
+    KSRTAUDIO_BUFFER_PROPERTY_WITH_NOTIFICATION BufferProperty;
+    KSRTAUDIO_HWREGISTER_PROPERTY RegisterProperty;
+    KSRTAUDIO_HWREGISTER Register;
+    KSRTAUDIO_BUFFER Buffer;
+    KSAUDIO_POSITION Position;
+    ULONG Returned = 0;
+
+    SetLastError(0xdeadbeef);
+    ok(!GetPosition(Pin, &Position), "AUDIO_POSITION without a buffer succeeded\n");
+    ok(GetLastError() == ERROR_INVALID_FUNCTION, "AUDIO_POSITION without a buffer error %lu\n", GetLastError());
+
+    ZeroMemory(&BufferProperty, sizeof(BufferProperty));
+    BufferProperty.Property.Set = PropsetRtAudio;
+    BufferProperty.Property.Id = KSPROPERTY_RTAUDIO_BUFFER_WITH_NOTIFICATION;
+    BufferProperty.Property.Flags = KSPROPERTY_TYPE_GET;
+    BufferProperty.RequestedBufferSize = 2 * 480 * 4;
+    BufferProperty.NotificationCount = 2;
+    ZeroMemory(&Buffer, sizeof(Buffer));
+    ok(PinIoctl(Pin, &BufferProperty, sizeof(BufferProperty), &Buffer, sizeof(Buffer), &Returned),
+       "BUFFER_WITH_NOTIFICATION error %lu\n", GetLastError());
+    ok(Returned == sizeof(Buffer) && Buffer.BufferAddress && Buffer.ActualBufferSize,
+       "BUFFER_WITH_NOTIFICATION returned %lu address %p size %lu\n", Returned, Buffer.BufferAddress, Buffer.ActualBufferSize);
+    if (!Buffer.ActualBufferSize)
+        return;
+    CheckStoppedPosition(Pin, "after buffer");
+
+    ZeroMemory(&RegisterProperty, sizeof(RegisterProperty));
+    RegisterProperty.Property.Set = PropsetRtAudio;
+    RegisterProperty.Property.Id = KSPROPERTY_RTAUDIO_POSITIONREGISTER;
+    RegisterProperty.Property.Flags = KSPROPERTY_TYPE_SET;
+    SetLastError(0xdeadbeef);
+    ok(!PinIoctl(Pin, &RegisterProperty, sizeof(RegisterProperty), &Register, sizeof(Register), NULL),
+       "POSITIONREGISTER set succeeded\n");
+    ok(GetLastError() == ERROR_NOT_FOUND, "POSITIONREGISTER set error %lu\n", GetLastError());
+
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE error %lu\n", GetLastError());
+    CheckStoppedPosition(Pin, "in ACQUIRE");
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE error %lu\n", GetLastError());
+    CheckStoppedPosition(Pin, "in PAUSE");
+    ok(SetPinState(Pin, KSSTATE_RUN), "RUN error %lu\n", GetLastError());
+    Sleep(50);
+    ok(GetPosition(Pin, &Position), "AUDIO_POSITION in RUN error %lu\n", GetLastError());
+    ok(Position.PlayOffset < Buffer.ActualBufferSize && Position.WriteOffset < Buffer.ActualBufferSize,
+       "AUDIO_POSITION in RUN play %I64u write %I64u of %lu\n", Position.PlayOffset, Position.WriteOffset, Buffer.ActualBufferSize);
+    trace("RUN play %I64u write %I64u of %lu\n", Position.PlayOffset, Position.WriteOffset, Buffer.ActualBufferSize);
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_STOP), "STOP error %lu\n", GetLastError());
+    CheckStoppedPosition(Pin, "after STOP");
+}
+
+static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, BOOL Position)
+{
+    struct
+    {
+        KSPIN_CONNECT Connect;
+        KSDATAFORMAT_WAVEFORMATEX Format;
+    } Request;
+    HANDLE Pin = NULL;
+    DWORD Error;
+
+    ZeroMemory(&Request, sizeof(Request));
+    Request.Connect.Interface.Set = InterfaceSetStandard;
+    Request.Connect.Interface.Id = InterfaceId;
+    Request.Connect.Medium.Set = MediumSetStandard;
+    Request.Connect.Medium.Id = KSMEDIUM_TYPE_ANYINSTANCE;
+    Request.Connect.PinId = PinId;
+    Request.Connect.Priority.PriorityClass = KSPRIORITY_NORMAL;
+    Request.Connect.Priority.PrioritySubClass = 1;
+    Request.Format.DataFormat.FormatSize = sizeof(Request.Format);
+    Request.Format.DataFormat.SampleSize = 4;
+    Request.Format.DataFormat.MajorFormat = FormatTypeAudio;
+    Request.Format.DataFormat.SubFormat = FormatSubtypePcm;
+    Request.Format.DataFormat.Specifier = FormatSpecifierWfx;
+    Request.Format.WaveFormatEx.wFormatTag = WAVE_FORMAT_PCM;
+    Request.Format.WaveFormatEx.nChannels = 2;
+    Request.Format.WaveFormatEx.nSamplesPerSec = 48000;
+    Request.Format.WaveFormatEx.wBitsPerSample = 16;
+    Request.Format.WaveFormatEx.nBlockAlign = 4;
+    Request.Format.WaveFormatEx.nAvgBytesPerSec = 192000;
+    Error = pKsCreatePin(Filter, &Request.Connect, GENERIC_READ | GENERIC_WRITE, &Pin);
+    if (!Error)
+    {
+        ok(Pin != NULL && Pin != INVALID_HANDLE_VALUE, "pin handle %p\n", Pin);
+        if (Position)
+            TestPosition(Pin);
+        CloseHandle(Pin);
+    }
+    return Error;
+}
+
+static void TestFilter(const WCHAR *Path)
+{
+    HANDLE Filter;
+    ULONG Pins = 0, PinId, Sinks = 0;
+
+    Filter = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, NULL);
+    ok(Filter != INVALID_HANDLE_VALUE, "open %ls error %lu\n", Path, GetLastError());
+    if (Filter == INVALID_HANDLE_VALUE)
+        return;
+
+    ok(GetPinProperty(Filter, 0, KSPROPERTY_PIN_CTYPES, &Pins, sizeof(Pins), NULL), "CTYPES error %lu\n", GetLastError());
+    for (PinId = 0; PinId < Pins; PinId++)
+    {
+        KSPIN_COMMUNICATION Communication = KSPIN_COMMUNICATION_NONE;
+        BOOL Streaming;
+
+        ok(GetPinProperty(Filter, PinId, KSPROPERTY_PIN_COMMUNICATION, &Communication, sizeof(Communication), NULL),
+           "pin %lu COMMUNICATION error %lu\n", PinId, GetLastError());
+        Streaming = Communication == KSPIN_COMMUNICATION_SINK || Communication == KSPIN_COMMUNICATION_BOTH;
+        CheckIdentifierList(Filter, PinId, KSPROPERTY_PIN_INTERFACES, &InterfaceSetStandard,
+                            Streaming ? KSINTERFACE_STANDARD_LOOPED_STREAMING : KSINTERFACE_STANDARD_STREAMING, "interfaces");
+        CheckIdentifierList(Filter, PinId, KSPROPERTY_PIN_MEDIUMS, &MediumSetStandard, KSMEDIUM_TYPE_ANYINSTANCE, "mediums");
+        if (!Streaming)
+            continue;
+        Sinks++;
+        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_STREAMING, FALSE) == ERROR_NO_MATCH,
+           "pin %lu standard streaming did not fail with ERROR_NO_MATCH\n", PinId);
+        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, TRUE) == ERROR_SUCCESS,
+           "pin %lu looped streaming failed\n", PinId);
+    }
+    ok(Sinks == 1, "%ls has %lu streaming pins\n", Path, Sinks);
+    CloseHandle(Filter);
+}
+
+START_TEST(WaveRTPin)
+{
+    SP_DEVICE_INTERFACE_DATA Interface, Alias;
+    BYTE Buffer[sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) + 1024 * sizeof(WCHAR)];
+    PSP_DEVICE_INTERFACE_DETAIL_DATA_W Detail = (PSP_DEVICE_INTERFACE_DETAIL_DATA_W)Buffer;
+    HMODULE KsUser;
+    HDEVINFO Set;
+    DWORD Index, Filters = 0;
+
+    KsUser = LoadLibraryW(L"ksuser.dll");
+    ok(KsUser != NULL, "ksuser.dll error %lu\n", GetLastError());
+    if (!KsUser)
+        return;
+    pKsCreatePin = (void *)GetProcAddress(KsUser, "KsCreatePin");
+    ok(pKsCreatePin != NULL, "KsCreatePin missing\n");
+    if (!pKsCreatePin)
+        return;
+
+    Set = SetupDiGetClassDevsW(&CategoryAudio, NULL, NULL, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    ok(Set != INVALID_HANDLE_VALUE, "SetupDiGetClassDevs error %lu\n", GetLastError());
+    if (Set == INVALID_HANDLE_VALUE)
+        return;
+    Interface.cbSize = sizeof(Interface);
+    for (Index = 0; SetupDiEnumDeviceInterfaces(Set, NULL, &CategoryAudio, Index, &Interface); Index++)
+    {
+        Alias.cbSize = sizeof(Alias);
+        if (!SetupDiGetDeviceInterfaceAlias(Set, &Interface, &CategoryRealtime, &Alias) || !(Alias.Flags & SPINT_ACTIVE))
+            continue;
+        Detail->cbSize = sizeof(*Detail);
+        if (!SetupDiGetDeviceInterfaceDetailW(Set, &Interface, Detail, sizeof(Buffer), NULL, NULL))
+            continue;
+        trace("%ls\n", Detail->DevicePath);
+        TestFilter(Detail->DevicePath);
+        Filters++;
+    }
+    SetupDiDestroyDeviceInfoList(Set);
+    if (!Filters)
+        skip("no WaveRT audio filter\n");
+    FreeLibrary(KsUser);
+}

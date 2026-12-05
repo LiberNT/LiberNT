@@ -105,6 +105,229 @@ static PIMAGE_DATA_DIRECTORY image_data_directory(PIMAGE_NT_HEADERS nt_header, u
     return &((PIMAGE_NT_HEADERS64)nt_header)->OptionalHeader.DataDirectory[index];
 }
 
+#define PEFIXUP_MACHINE_ARM64 0xAA64
+#define PEFIXUP_LOAD_CONFIG_CHPE_METADATA 0xC8
+
+static DWORD read_insn(const unsigned char *p)
+{
+    return (DWORD)p[0] | ((DWORD)p[1] << 8) | ((DWORD)p[2] << 16) | ((DWORD)p[3] << 24);
+}
+
+static void write_insn(unsigned char *p, DWORD insn)
+{
+    p[0] = (unsigned char)insn;
+    p[1] = (unsigned char)(insn >> 8);
+    p[2] = (unsigned char)(insn >> 16);
+    p[3] = (unsigned char)(insn >> 24);
+}
+
+static int a53_is_adrp(DWORD w)
+{
+    return (w & 0x9F000000) == 0x90000000;
+}
+
+static int a53_is_load_store_unsigned_imm(DWORD w)
+{
+    return (w & 0x3B000000) == 0x39000000;
+}
+
+static int a53_is_branch(DWORD w)
+{
+    return (w & 0x1C000000) == 0x14000000;
+}
+
+static int a53_is_first_access(DWORD w, DWORD rn)
+{
+    DWORD base = (w >> 5) & 0x1F;
+
+    if (a53_is_load_store_unsigned_imm(w) || (w & 0x3B200000) == 0x38000000 || (w & 0x3B200C00) == 0x38200800)
+    {
+        int vector = (w >> 26) & 1;
+        int load = ((w >> 22) & 3) != 0;
+        int writeback = (w & 0x3B200000) == 0x38000000 && (((w >> 10) & 3) == 1 || ((w >> 10) & 3) == 3);
+
+        if (load && !vector && (w & 0x1F) == rn)
+            return 0;
+        if (writeback && base == rn)
+            return 0;
+        return 1;
+    }
+    if ((w & 0x3A000000) == 0x28000000 && ((w >> 22) & 1) == 0)
+        return !((((w >> 23) & 3) == 1 || ((w >> 23) & 3) == 3) && base == rn);
+    if (((w & 0xBF9F0000) == 0x0C000000 || (w & 0xBF9F0000) == 0x0D000000 ||
+         (w & 0xBF800000) == 0x0C800000 || (w & 0xBF800000) == 0x0D800000) && ((w >> 22) & 1) == 0)
+        return !((w & 0x00800000) && base == rn);
+    return 0;
+}
+
+#define PEFIXUP_CHPE_RANGE_TYPE_MASK 3
+#define PEFIXUP_CHPE_RANGE_AMD64 2
+
+typedef struct _ARM64_CODE_MAP
+{
+    const unsigned char *Entries;
+    DWORD Count;
+} ARM64_CODE_MAP;
+
+/* Returns 1 for an ARM64X image whose code map was found, 0 for a plain ARM64 image, -1 when the map is unreadable */
+static int arm64x_code_map(unsigned char *buffer, PIMAGE_NT_HEADERS nt_header, ARM64_CODE_MAP *map)
+{
+    PIMAGE_DATA_DIRECTORY directory = image_data_directory(nt_header, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG);
+    ULONGLONG image_base = ((PIMAGE_NT_HEADERS64)nt_header)->OptionalHeader.ImageBase;
+    unsigned char *config, *metadata;
+    ULONGLONG chpe;
+    DWORD size;
+
+    map->Entries = NULL;
+    map->Count = 0;
+    if (directory->VirtualAddress == 0 || directory->Size < sizeof(DWORD))
+        return 0;
+    config = rva_to_ptr(buffer, nt_header, directory->VirtualAddress);
+    if (!config)
+        return 0;
+    size = read_insn(config);
+    if (size < PEFIXUP_LOAD_CONFIG_CHPE_METADATA + 8)
+        return 0;
+    chpe = (ULONGLONG)read_insn(config + PEFIXUP_LOAD_CONFIG_CHPE_METADATA) |
+           ((ULONGLONG)read_insn(config + PEFIXUP_LOAD_CONFIG_CHPE_METADATA + 4) << 32);
+    if (chpe == 0)
+        return 0;
+    if (chpe <= image_base || chpe - image_base > 0xFFFFFFFFull)
+        return -1;
+    metadata = rva_to_ptr(buffer, nt_header, (DWORD)(chpe - image_base));
+    if (!metadata)
+        return -1;
+    map->Entries = rva_to_ptr(buffer, nt_header, read_insn(metadata + 4));
+    map->Count = read_insn(metadata + 8);
+    return (map->Entries && map->Count) ? 1 : -1;
+}
+
+/* Whether the AArch64 window [rva, rva + length) lies in one ARM64 or ARM64EC range of the code map */
+static int arm64_code_window(const ARM64_CODE_MAP *map, DWORD rva, DWORD length)
+{
+    DWORD i;
+
+    if (!map->Entries)
+        return 1;
+    for (i = 0; i < map->Count; i++)
+    {
+        DWORD start = read_insn(map->Entries + i * 8);
+        DWORD end = (start & ~PEFIXUP_CHPE_RANGE_TYPE_MASK) + read_insn(map->Entries + i * 8 + 4);
+
+        if ((start & PEFIXUP_CHPE_RANGE_TYPE_MASK) == PEFIXUP_CHPE_RANGE_AMD64)
+            continue;
+        if (rva >= (start & ~PEFIXUP_CHPE_RANGE_TYPE_MASK) && rva + length <= end)
+            return 1;
+    }
+    return 0;
+}
+
+static int fix_cortex_a53_843419(unsigned char *buffer, size_t len, PIMAGE_NT_HEADERS nt_header)
+{
+    PIMAGE_SECTION_HEADER sections = IMAGE_FIRST_SECTION(nt_header);
+    DWORD alignment = nt_header->OptionalHeader.SectionAlignment;
+    unsigned int i, j, unfixed = 0;
+    ARM64_CODE_MAP map;
+
+    if (nt_header->FileHeader.Machine != PEFIXUP_MACHINE_ARM64)
+        return 0;
+    if (arm64x_code_map(buffer, nt_header, &map) < 0)
+    {
+        fprintf(stderr, "%s WARNING: '%s' is an ARM64X image without a readable code map; Cortex-A53 erratum 843419 sequences are not patched.\n",
+                g_ApplicationName, g_Target);
+        return 0;
+    }
+
+    for (i = 0; i < nt_header->FileHeader.NumberOfSections; i++)
+    {
+        PIMAGE_SECTION_HEADER section = &sections[i];
+        DWORD size = section->Misc.VirtualSize < section->SizeOfRawData ? section->Misc.VirtualSize : section->SizeOfRawData;
+        DWORD offset;
+
+        if (!(section->Characteristics & IMAGE_SCN_MEM_EXECUTE) || section->PointerToRawData + (size_t)size > len)
+            continue;
+
+        for (offset = 0; offset + 12 <= size; offset += 4)
+        {
+            DWORD rva = section->VirtualAddress + offset;
+            unsigned char *code = buffer + section->PointerToRawData + offset;
+            DWORD adrp, rn, step;
+            DWORD fourth_offset = 0;
+            LONGLONG page, delta;
+
+            if ((rva & 0xFFF) != 0xFF8 && (rva & 0xFFF) != 0xFFC)
+                continue;
+            adrp = read_insn(code);
+            if (!a53_is_adrp(adrp))
+                continue;
+            rn = adrp & 0x1F;
+            if (!a53_is_first_access(read_insn(code + 4), rn))
+                continue;
+            for (step = 8; step <= 12 && offset + step + 4 <= size; step += 4)
+            {
+                DWORD insn = read_insn(code + step);
+                if (a53_is_load_store_unsigned_imm(insn) && ((insn >> 5) & 0x1F) == rn)
+                {
+                    fourth_offset = step;
+                    break;
+                }
+                if (a53_is_branch(insn))
+                    break;
+            }
+            if (!fourth_offset || !arm64_code_window(&map, rva, fourth_offset + 4))
+                continue;
+
+            page = (LONGLONG)((((adrp >> 5) & 0x7FFFF) << 2) | ((adrp >> 29) & 3));
+            if (page & (1 << 20))
+                page -= (LONGLONG)1 << 21;
+            page = (LONGLONG)(rva & ~0xFFFu) + page * 0x1000;
+            delta = page - (LONGLONG)rva;
+            if (delta >= -((LONGLONG)1 << 20) && delta < ((LONGLONG)1 << 20))
+            {
+                DWORD imm = (DWORD)delta & 0x1FFFFF;
+                write_insn(code, 0x10000000 | ((imm & 3) << 29) | ((imm >> 2) << 5) | rn);
+                continue;
+            }
+
+            for (j = 0; j < nt_header->FileHeader.NumberOfSections; j++)
+            {
+                PIMAGE_SECTION_HEADER patch_section = &sections[j];
+                DWORD patch_offset = (patch_section->Misc.VirtualSize + 3) & ~3u;
+                DWORD virtual_end = (patch_section->Misc.VirtualSize + alignment - 1) & ~(alignment - 1);
+                DWORD fourth_rva = rva + fourth_offset;
+                DWORD patch_rva = patch_section->VirtualAddress + patch_offset;
+                LONGLONG to_patch = (LONGLONG)patch_rva - (LONGLONG)fourth_rva;
+                LONGLONG back = (LONGLONG)fourth_rva + 4 - (LONGLONG)(patch_rva + 4);
+                unsigned char *patch;
+
+                if (!(patch_section->Characteristics & IMAGE_SCN_MEM_EXECUTE) ||
+                    patch_offset + 8 > patch_section->SizeOfRawData || patch_offset + 8 > virtual_end ||
+                    patch_section->PointerToRawData + (size_t)patch_offset + 8 > len)
+                    continue;
+                if (to_patch < -((LONGLONG)1 << 27) || to_patch >= ((LONGLONG)1 << 27) ||
+                    back < -((LONGLONG)1 << 27) || back >= ((LONGLONG)1 << 27))
+                    continue;
+
+                patch = buffer + patch_section->PointerToRawData + patch_offset;
+                write_insn(patch, read_insn(code + fourth_offset));
+                write_insn(patch + 4, 0x14000000 | ((DWORD)((ULONGLONG)back >> 2) & 0x03FFFFFF));
+                write_insn(code + fourth_offset, 0x14000000 | ((DWORD)((ULONGLONG)to_patch >> 2) & 0x03FFFFFF));
+                patch_section->Misc.VirtualSize = patch_offset + 8;
+                if (patch_section == section)
+                    size = section->Misc.VirtualSize < section->SizeOfRawData ? section->Misc.VirtualSize : section->SizeOfRawData;
+                break;
+            }
+            if (j == nt_header->FileHeader.NumberOfSections)
+                unfixed++;
+        }
+    }
+
+    if (unfixed)
+        fprintf(stderr, "%s WARNING: '%s' keeps %u Cortex-A53 erratum 843419 sequences: no room for a patch.\n",
+                g_ApplicationName, g_Target, unfixed);
+    return 0;
+}
+
 static int add_loadconfig(unsigned char *buffer, PIMAGE_NT_HEADERS nt_header)
 {
     PIMAGE_DATA_DIRECTORY export_dir;
@@ -551,6 +774,9 @@ int main(int argc, char **argv)
 
         result = change_section_attribs(&argv[i][10], buffer, nt_header);
     }
+
+    if (!result)
+        result = fix_cortex_a53_843419(buffer, len, nt_header);
 
     if (!result)
     {

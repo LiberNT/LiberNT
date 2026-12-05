@@ -462,6 +462,11 @@ CywBcdcXfer(
         {
             Status = STATUS_DEVICE_DATA_ERROR;
         }
+        else if ((Dcmd->Flags & BCDC_DCMD_ERROR) && (LONG)Dcmd->Status == BCDC_FIRMWARE_UNSUPPORTED)
+        {
+            DPRINT("CYW: BCDC cmd %lu not supported by the firmware\n", (ULONG)Cmd);
+            Status = STATUS_NOT_SUPPORTED;
+        }
         else if (Dcmd->Flags & BCDC_DCMD_ERROR)
         {
             DPRINT1("CYW: BCDC cmd %lu firmware error %ld\n", (ULONG)Cmd, (LONG)Dcmd->Status);
@@ -881,7 +886,10 @@ CywScanStart(
     {
         Status = CywFilIovarSet(Adapter, "escan", Params, Size);
     }
-    DPRINT1("CYW: escan v%u with %lu SSIDs started: %lx\n", Adapter->ScanVersion, SsidCount, Status);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("CYW: escan v%u with %lu SSIDs not started: 0x%08lx\n", Adapter->ScanVersion, SsidCount, Status);
+    else
+        DPRINT("CYW: escan v%u with %lu SSIDs started\n", Adapter->ScanVersion, SsidCount);
 
     CywFree(Params);
 
@@ -1361,7 +1369,7 @@ CywConnect(
         NTSTATUS PmStatus = CywFilCmdSet(Adapter, BRCMF_C_SET_PM, &Pm, sizeof(Pm));
         NTSTATUS SleepStatus = CywFilIovarSetInt(Adapter, "pm2_sleep_ret", CYW_PM2_SLEEP_RET_MS);
 
-        DPRINT1("CYW: power save mode %lu (fast PS-Poll), back to sleep %lu ms after traffic, for this association: 0x%08lx/0x%08lx\n",
+        DPRINT("CYW: power save mode %lu (fast PS-Poll), back to sleep %lu ms after traffic, for this association: 0x%08lx/0x%08lx\n",
                 Pm, (ULONG)CYW_PM2_SLEEP_RET_MS, PmStatus, SleepStatus);
     }
 
@@ -1461,7 +1469,7 @@ CywConnect(
     }
 
 Exit:
-    DPRINT1("CYW: join '%.*s' with auth %lu, ciphers %lu/%lu, chanspec %x: %lx\n",
+    DPRINT("CYW: join '%.*s' with auth %lu, ciphers %lu/%lu, chanspec %x: %lx\n",
             (int)min(Settings.SsidLength, DOT11_SSID_MAX_LENGTH), Settings.Ssid, Settings.AuthAlgorithm,
             Settings.UnicastCipher, Settings.MulticastCipher, Settings.JoinChanspec, Status);
     RtlSecureZeroMemory(&Settings, sizeof(Settings));
@@ -1731,7 +1739,7 @@ CywProcessEventFrame(
 
     if (EventType <= BRCMF_E_DISASSOC_IND || EventType == BRCMF_E_LINK || EventType == BRCMF_E_PSK_SUP)
     {
-        DPRINT1("CYW: event %lu status %lu reason %lu flags %x from %02x:%02x:%02x:%02x:%02x:%02x\n", EventType,
+        DPRINT("CYW: event %lu status %lu reason %lu flags %x from %02x:%02x:%02x:%02x:%02x:%02x\n", EventType,
                 EventStatus, RtlUlongByteSwap(Msg->Reason), RtlUshortByteSwap(Msg->Flags), Msg->Addr[0],
                 Msg->Addr[1], Msg->Addr[2], Msg->Addr[3], Msg->Addr[4], Msg->Addr[5]);
     }

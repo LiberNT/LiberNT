@@ -61,6 +61,25 @@ typedef struct _NDIS6_RX_NATIVE_CONTEXT
     PNDIS6_RX_PARENT_CONTEXT Parent;
 } NDIS6_RX_NATIVE_CONTEXT, *PNDIS6_RX_NATIVE_CONTEXT;
 
+static NPAGED_LOOKASIDE_LIST Ndis6RxParentLookaside;
+static NPAGED_LOOKASIDE_LIST Ndis6RxNativeLookaside;
+
+VOID
+Ndis6RxInitializeLookasides(VOID)
+{
+    ExInitializeNPagedLookasideList(&Ndis6RxParentLookaside, NULL, NULL, 0,
+                                    sizeof(NDIS6_RX_PARENT_CONTEXT), NDIS6_RX_PARENT_CONTEXT_TAG, 0);
+    ExInitializeNPagedLookasideList(&Ndis6RxNativeLookaside, NULL, NULL, 0,
+                                    sizeof(NDIS6_RX_NATIVE_CONTEXT), NDIS6_RX_NATIVE_CONTEXT_TAG, 0);
+}
+
+VOID
+Ndis6RxDeleteLookasides(VOID)
+{
+    ExDeleteNPagedLookasideList(&Ndis6RxParentLookaside);
+    ExDeleteNPagedLookasideList(&Ndis6RxNativeLookaside);
+}
+
 static PNDIS6_RX_PARENT_CONTEXT
 Ndis6RxAllocateParentContext(
     _In_ PLOGICAL_ADAPTER Adapter,
@@ -68,13 +87,13 @@ Ndis6RxAllocateParentContext(
 {
     PNDIS6_RX_PARENT_CONTEXT Context;
 
-    Context = (PNDIS6_RX_PARENT_CONTEXT)ExAllocatePoolWithTag(NonPagedPool, sizeof(*Context), NDIS6_RX_PARENT_CONTEXT_TAG);
+    Context = (PNDIS6_RX_PARENT_CONTEXT)ExAllocateFromNPagedLookasideList(&Ndis6RxParentLookaside);
     if (Context == NULL)
         return NULL;
 
     if (!Ndis6ReferenceAdapterLifecycle(Adapter))
     {
-        ExFreePoolWithTag(Context, NDIS6_RX_PARENT_CONTEXT_TAG);
+        ExFreeToNPagedLookasideList(&Ndis6RxParentLookaside, Context);
         return NULL;
     }
 
@@ -105,7 +124,7 @@ Ndis6RxReleaseParentContext(
     NetBufferList = Context->NetBufferList;
     Adapter = Context->Adapter;
     Context->Magic = 0;
-    ExFreePoolWithTag(Context, NDIS6_RX_PARENT_CONTEXT_TAG);
+    ExFreeToNPagedLookasideList(&Ndis6RxParentLookaside, Context);
 
     Ndis6FilterDispatchReturn(Adapter, NetBufferList, ReturnFlags);
     Ndis6DereferenceAdapterLifecycle(Adapter);
@@ -119,12 +138,11 @@ Ndis6RxAllocateNativeClone(
     PNDIS6_RX_NATIVE_CONTEXT Context;
     PNET_BUFFER_LIST Clone;
 
-    Clone = NdisAllocateCloneNetBufferList(Parent->NetBufferList, NULL, NULL, 0);
+    Clone = NdisAllocateCloneNetBufferList(Parent->NetBufferList, NULL, NULL, NDIS_CLONE_FLAGS_USE_ORIGINAL_MDLS);
     if (Clone == NULL)
         return NULL;
 
-    Context = (PNDIS6_RX_NATIVE_CONTEXT)ExAllocatePoolWithTag(
-        NonPagedPool, sizeof(*Context), NDIS6_RX_NATIVE_CONTEXT_TAG);
+    Context = (PNDIS6_RX_NATIVE_CONTEXT)ExAllocateFromNPagedLookasideList(&Ndis6RxNativeLookaside);
     if (Context == NULL)
     {
         NdisFreeCloneNetBufferList(Clone, 0);
@@ -147,7 +165,7 @@ Ndis6RxAllocateResourcesClone(
 {
     PNET_BUFFER_LIST Clone;
 
-    Clone = NdisAllocateCloneNetBufferList(Original, NULL, NULL, 0);
+    Clone = NdisAllocateCloneNetBufferList(Original, NULL, NULL, NDIS_CLONE_FLAGS_USE_ORIGINAL_MDLS);
     if (Clone != NULL)
     {
         NET_BUFFER_LIST_NEXT_NBL(Clone) = NULL;
@@ -182,7 +200,7 @@ Ndis6RxReturnNativeNetBufferList(
     Parent = Context->Parent;
     NetBufferList->NdisReserved[0] = NULL;
     Context->Magic = 0;
-    ExFreePoolWithTag(Context, NDIS6_RX_NATIVE_CONTEXT_TAG);
+    ExFreeToNPagedLookasideList(&Ndis6RxNativeLookaside, Context);
     NdisFreeCloneNetBufferList(NetBufferList, 0);
     Ndis6DereferenceProtocolBinding(Binding);
     Ndis6RxReleaseParentContext(Parent, ReturnFlags);
@@ -497,9 +515,52 @@ typedef struct _NDIS6_RX_BINDING_SNAPSHOT_ENTRY
     NDIS_HANDLE Context;
 } NDIS6_RX_BINDING_SNAPSHOT_ENTRY, *PNDIS6_RX_BINDING_SNAPSHOT_ENTRY;
 
+#define NDIS6_RX_INLINE_BINDINGS 4
+
+/* A binding that named frame types at open is not given frames of other types; frames NDIS cannot classify go to every binding */
+static BOOLEAN
+Ndis6RxBindingWantsFrame(
+    _In_ PNDIS6_PROTOCOL_BINDING Binding,
+    _In_ PNET_BUFFER_LIST NetBufferList)
+{
+    PNET_BUFFER NetBuffer = NET_BUFFER_LIST_FIRST_NB(NetBufferList);
+    UCHAR Storage[18];
+    PUCHAR Frame;
+    NET_FRAME_TYPE FrameType;
+    ULONG TypeOffset = 12;
+    ULONG i;
+
+    ASSERT(Binding->FrameTypeCount <= ARRAYSIZE(Binding->FrameTypes));
+    if (Binding->FrameTypeCount == 0 || NetBuffer == NULL || NET_BUFFER_NEXT_NB(NetBuffer) != NULL)
+        return TRUE;
+
+    Frame = NdisGetDataBuffer(NetBuffer, 14, Storage, 1, 0);
+    if (Frame == NULL)
+        return TRUE;
+
+    if (Frame[12] == 0x81 && Frame[13] == 0x00)
+    {
+        Frame = NdisGetDataBuffer(NetBuffer, 18, Storage, 1, 0);
+        if (Frame == NULL)
+            return TRUE;
+        TypeOffset = 16;
+    }
+
+    RtlCopyMemory(&FrameType, Frame + TypeOffset, sizeof(FrameType));
+    for (i = 0; i < Binding->FrameTypeCount; i++)
+    {
+        if (Binding->FrameTypes[i] == FrameType)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 static PNDIS6_RX_BINDING_SNAPSHOT_ENTRY
 Ndis6RxSnapshotNativeBindings(
     _In_ PNDIS6_ADAPTER_EXT Ext,
+    _Out_writes_(InlineCapacity) PNDIS6_RX_BINDING_SNAPSHOT_ENTRY InlineSnapshot,
+    _In_ SIZE_T InlineCapacity,
     _Out_ PSIZE_T SnapshotCount)
 {
     PNDIS6_RX_BINDING_SNAPSHOT_ENTRY Snapshot = NULL;
@@ -532,9 +593,13 @@ Ndis6RxSnapshotNativeBindings(
         return NULL;
     }
 
-    Snapshot = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(*Snapshot), 'bRxN');
-    if (Snapshot == NULL)
-        return NULL;
+    Snapshot = InlineSnapshot;
+    if (Capacity > InlineCapacity)
+    {
+        Snapshot = ExAllocatePoolWithTag(NonPagedPool, Capacity * sizeof(*Snapshot), 'bRxN');
+        if (Snapshot == NULL)
+            return NULL;
+    }
 
     KeAcquireSpinLock(&Ext->ProtocolBindingListLock, &OldIrql);
     for (Entry = Ext->ProtocolBindingList.Flink;
@@ -560,10 +625,12 @@ Ndis6RxSnapshotNativeBindings(
 
     if (Count == 0)
     {
-        ExFreePoolWithTag(Snapshot, 'bRxN');
+        if (Snapshot != InlineSnapshot)
+            ExFreePoolWithTag(Snapshot, 'bRxN');
         return NULL;
     }
 
+    ASSERT(Count <= Capacity);
     *SnapshotCount = Count;
     return Snapshot;
 }
@@ -585,12 +652,14 @@ Ndis6FilterTerminalReceive(
     _In_ ULONG            ReceiveFlags)
 {
     PNDIS6_ADAPTER_EXT Ext;
+    NDIS6_RX_BINDING_SNAPSHOT_ENTRY InlineSnapshot[NDIS6_RX_INLINE_BINDINGS];
     PNDIS6_RX_BINDING_SNAPSHOT_ENTRY Snapshot;
     PNET_BUFFER_LIST CurrentNbl;
     PNET_BUFFER_LIST NextNbl;
     SIZE_T SnapshotCount;
     SIZE_T i;
     BOOLEAN ResourcesFlag;
+    BOOLEAN LegacyBound;
     ULONG ImmediateReturnFlags;
 
     if (Adapter == NULL || !Adapter->IsNdis6 || NetBufferLists == NULL)
@@ -604,7 +673,8 @@ Ndis6FilterTerminalReceive(
     ImmediateReturnFlags =
         (ReceiveFlags & NDIS_RECEIVE_FLAGS_DISPATCH_LEVEL) != 0 ?
         NDIS_RETURN_FLAGS_DISPATCH_LEVEL : 0;
-    Snapshot = Ndis6RxSnapshotNativeBindings(Ext, &SnapshotCount);
+    Snapshot = Ndis6RxSnapshotNativeBindings(Ext, InlineSnapshot, ARRAYSIZE(InlineSnapshot), &SnapshotCount);
+    LegacyBound = MiniHasReceiveBindings(Adapter);
 
     if (ResourcesFlag)
     {
@@ -618,8 +688,11 @@ Ndis6FilterTerminalReceive(
 
             for (i = 0; i < SnapshotCount; i++)
             {
-                PNET_BUFFER_LIST Clone =
-                    Ndis6RxAllocateResourcesClone(CurrentNbl);
+                PNET_BUFFER_LIST Clone;
+
+                if (!Ndis6RxBindingWantsFrame(Snapshot[i].Binding, CurrentNbl))
+                    continue;
+                Clone = Ndis6RxAllocateResourcesClone(CurrentNbl);
                 if (Clone == NULL)
                     continue;
 
@@ -627,7 +700,7 @@ Ndis6FilterTerminalReceive(
                 NdisFreeCloneNetBufferList(Clone, 0);
             }
 
-            for (Nb = NET_BUFFER_LIST_FIRST_NB(CurrentNbl); Nb != NULL; Nb = NET_BUFFER_NEXT_NB(Nb))
+            for (Nb = LegacyBound ? NET_BUFFER_LIST_FIRST_NB(CurrentNbl) : NULL; Nb != NULL; Nb = NET_BUFFER_NEXT_NB(Nb))
             {
                 PNDIS_PACKET LegacyPacket = Ndis6RxBuildLegacyPacket(Ext, CurrentNbl, Nb, TRUE, NULL);
                 if (LegacyPacket == NULL)
@@ -682,6 +755,8 @@ Ndis6FilterTerminalReceive(
         {
             PNET_BUFFER_LIST Clone;
 
+            if (!Ndis6RxBindingWantsFrame(Snapshot[i].Binding, CurrentNbl))
+                continue;
             if (!Ndis6ReferenceProtocolBinding(Snapshot[i].Binding))
                 continue;
             Clone = Ndis6RxAllocateNativeClone(Snapshot[i].Binding, ReturnContext);
@@ -694,7 +769,7 @@ Ndis6FilterTerminalReceive(
             Snapshot[i].ReceiveHandler(Snapshot[i].Context, Clone, PortNumber, 1, ReceiveFlags);
         }
 
-        for (Nb = NET_BUFFER_LIST_FIRST_NB(CurrentNbl);
+        for (Nb = LegacyBound ? NET_BUFFER_LIST_FIRST_NB(CurrentNbl) : NULL;
              Nb != NULL;
              Nb = NextNb)
         {
@@ -726,7 +801,7 @@ Ndis6FilterTerminalReceive(
 CleanupSnapshot:
     for (i = 0; i < SnapshotCount; i++)
         Ndis6DereferenceProtocolBinding(Snapshot[i].Binding);
-    if (Snapshot != NULL)
+    if (Snapshot != NULL && Snapshot != InlineSnapshot)
         ExFreePoolWithTag(Snapshot, 'bRxN');
 }
 

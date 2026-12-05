@@ -104,6 +104,9 @@ static RPC_STATUS RPCRT4_AllocBinding(RpcBinding** Binding, BOOL server)
 #endif
   NewBinding->refs = 1;
   NewBinding->server = server;
+#ifdef __REACTOS__
+  NewBinding->ComTimeout = RPC_C_BINDING_DEFAULT_TIMEOUT;
+#endif
 
   *Binding = NewBinding;
 
@@ -1492,9 +1495,86 @@ RPC_STATUS WINAPI RpcRevertToSelf(void)
  */
 RPC_STATUS WINAPI RpcMgmtSetComTimeout(RPC_BINDING_HANDLE BindingHandle, unsigned int Timeout)
 {
+#ifdef __REACTOS__
+    RpcBinding *bind = BindingHandle;
+
+    TRACE("(%p, %d)\n", BindingHandle, Timeout);
+    if (!bind) return RPC_S_INVALID_BINDING;
+    if (bind->server) return RPC_S_WRONG_KIND_OF_BINDING;
+    if (Timeout > RPC_C_BINDING_INFINITE_TIMEOUT) return RPC_S_INVALID_TIMEOUT;
+    bind->ComTimeout = Timeout;
+    return RPC_S_OK;
+#else
     FIXME("(%p, %d): stub\n", BindingHandle, Timeout);
     return RPC_S_OK;
+#endif
 }
+
+#ifdef __REACTOS__
+#ifndef RPC_C_NS_SYNTAX_DCE
+#define RPC_C_NS_SYNTAX_DEFAULT 0
+#define RPC_C_NS_SYNTAX_DCE 3
+#endif
+
+/***********************************************************************
+ *             RpcMgmtInqComTimeout (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcMgmtInqComTimeout(RPC_BINDING_HANDLE BindingHandle, unsigned int *Timeout)
+{
+    RpcBinding *bind = BindingHandle;
+
+    TRACE("(%p, %p)\n", BindingHandle, Timeout);
+    if (!bind) return RPC_S_INVALID_BINDING;
+    if (bind->server) return RPC_S_WRONG_KIND_OF_BINDING;
+    if (!Timeout) return RPC_S_INVALID_ARG;
+    *Timeout = bind->ComTimeout;
+    return RPC_S_OK;
+}
+
+/***********************************************************************
+ *             RpcMgmtInqDefaultProtectLevel (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcMgmtInqDefaultProtectLevel(ULONG AuthnSvc, ULONG *AuthnLevel)
+{
+    TRACE("(%lu, %p)\n", AuthnSvc, AuthnLevel);
+
+    if (!AuthnLevel) return RPC_S_INVALID_ARG;
+    *AuthnLevel = AuthnSvc == RPC_C_AUTHN_DCE_PRIVATE ? RPC_C_PROTECT_LEVEL_PKT_INTEGRITY : RPC_C_PROTECT_LEVEL_CONNECT;
+    return RPC_S_OK;
+}
+
+/***********************************************************************
+ *             RpcBindingInqOption (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcBindingInqOption(RPC_BINDING_HANDLE BindingHandle, ULONG Option, ULONG_PTR *OptionValue)
+{
+    RpcBinding *bind = BindingHandle;
+
+    TRACE("(%p, %lu, %p)\n", BindingHandle, Option, OptionValue);
+    if (!bind) return RPC_S_INVALID_BINDING;
+    if (!OptionValue || Option >= RPC_C_OPT_MAX_OPTIONS || Option == RPC_C_OPT_COOKIE_AUTH) return RPC_S_INVALID_ARG;
+    *OptionValue = bind->Options[Option];
+    return RPC_S_OK;
+}
+
+/***********************************************************************
+ *             RpcNsBindingInqEntryNameA (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcNsBindingInqEntryNameA(RPC_BINDING_HANDLE Binding, ULONG EntryNameSyntax, RPC_CSTR *EntryName)
+{
+    TRACE("(%p, %lu, %p)\n", Binding, EntryNameSyntax, EntryName);
+    /* TODO: no name service is available; Windows 11 answers RPC_S_CANNOT_SUPPORT without touching the output */
+    return RPC_S_CANNOT_SUPPORT;
+}
+
+/***********************************************************************
+ *             RpcNsBindingInqEntryNameW (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcNsBindingInqEntryNameW(RPC_BINDING_HANDLE Binding, ULONG EntryNameSyntax, RPC_WSTR *EntryName)
+{
+    return RpcNsBindingInqEntryNameA(Binding, EntryNameSyntax, (RPC_CSTR *)EntryName);
+}
+#endif
 
 /***********************************************************************
  *             RpcBindingInqAuthInfoExA (RPCRT4.@)
@@ -2005,7 +2085,13 @@ RPC_STATUS WINAPI RpcBindingSetOption(RPC_BINDING_HANDLE BindingHandle, ULONG Op
         break;
     }
     default:
+#ifdef __REACTOS__
+        if (!BindingHandle) return RPC_S_INVALID_BINDING;
+        if (Option >= RPC_C_OPT_MAX_OPTIONS) return RPC_S_INVALID_ARG;
+        ((RpcBinding *)BindingHandle)->Options[Option] = OptionValue;
+#else
         FIXME("option %lu not supported\n", Option);
+#endif
         break;
     }
     return RPC_S_OK;
@@ -2034,6 +2120,22 @@ RPC_STATUS WINAPI I_RpcBindingInqLocalClientPID(RPC_BINDING_HANDLE ClientBinding
 }
 
 #ifdef __REACTOS__
+RPC_STATUS WINAPI I_RpcBindingIsClientLocal(RPC_BINDING_HANDLE BindingHandle, unsigned int *ClientLocalFlag)
+{
+  RpcBinding *binding;
+
+  TRACE("%p %p\n", BindingHandle, ClientLocalFlag);
+
+  binding = BindingHandle ? BindingHandle : RPCRT4_GetThreadCurrentCallHandle();
+  if (!binding)
+    return RPC_S_NO_CALL_ACTIVE;
+  if (!binding->server || !binding->FromConn)
+    return RPC_S_INVALID_BINDING;
+
+  *ClientLocalFlag = RPCRT4_IsClientLocal(binding->FromConn);
+  return RPC_S_OK;
+}
+
 RPC_STATUS WINAPI I_RpcOpenClientProcess(RPC_BINDING_HANDLE Binding, ULONG DesiredAccess, void **ClientProcess)
 {
     RPC_STATUS status;

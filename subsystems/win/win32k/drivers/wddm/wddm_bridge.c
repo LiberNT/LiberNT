@@ -44,6 +44,8 @@
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x104, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_PRESENT \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x141, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_D3DKMT_ESCAPE \
+    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x170, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x182, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP \
@@ -330,13 +332,27 @@ WddmBridgeUnboundService(
     return Services[ArgumentCount];
 }
 
+/* win32k serves these itself; a graphics kernel exports none of them */
+static const PCSTR WddmBridgeWin32kServices[] =
+{
+    "NtGdiDdDDICreateDCFromMemory",
+    "NtGdiDdDDIDestroyDCFromMemory",
+    "NtGdiDdDDIGetPresentQueueEvent",
+    "NtGdiDdDDISharedPrimaryLockNotification",
+    "NtGdiDdDDISharedPrimaryUnLockNotification",
+};
+
 static BOOLEAN
 WddmBridgeIsProviderService(
     _In_z_ PCSTR Name)
 {
-    /* The memory DC services are GDI's own on Windows as well */
-    if (strcmp(Name, "NtGdiDdDDICreateDCFromMemory") == 0 || strcmp(Name, "NtGdiDdDDIDestroyDCFromMemory") == 0)
-        return FALSE;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(WddmBridgeWin32kServices); Index++)
+    {
+        if (strcmp(Name, WddmBridgeWin32kServices[Index]) == 0)
+            return FALSE;
+    }
     return strncmp(Name, "NtGdiDdDDI", 10) == 0 || strncmp(Name, "NtDxgk", 6) == 0;
 }
 
@@ -786,7 +802,10 @@ WddmBridgeInit(VOID)
     {
         DPRINT1("WddmBridgeInit: interface exchange failed with 0x%08lX\n", Status);
         if (Status == STATUS_INVALID_DEVICE_REQUEST)
+        {
             WddmBridgeBindProviderServices(FileObject, DeviceObject);
+            WddmHandOverInit(DeviceObject);
+        }
         ObDereferenceObject(FileObject);
         g_WddmBridgeStatus = Status;
         WddmBridgeReleaseLock();
@@ -1052,6 +1071,9 @@ WddmBridgeIsExpectedControlStatus(
      * reservation.  The caller reports a conflict only if retries fail. */
     if (IoControlCode == IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS &&
         Status == STATUS_CONFLICTING_ADDRESSES)
+        return TRUE;
+    /* A driver-private escape fails with the driver's own answer, which its caller handles */
+    if (IoControlCode == IOCTL_D3DKMT_ESCAPE)
         return TRUE;
     if (IoControlCode == IOCTL_D3DKMT_PUBLIC_OPERATION && (Status == STATUS_INVALID_HANDLE || Status == STATUS_INVALID_PARAMETER || Status == STATUS_GRAPHICS_VAIL_STATE_CHANGED))
         return TRUE;

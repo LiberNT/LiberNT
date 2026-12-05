@@ -7,10 +7,24 @@ REACTOS_SOURCE_DIR=$(cd "$(dirname "$0")" && pwd -P)
 REACTOS_START_DIR=$(pwd -P)
 REACTOS_DEFAULT_BUILD_DIR="$REACTOS_SOURCE_DIR/output-Clang-amd64-debug"
 
-ROSCONFIG_DIR="$REACTOS_SOURCE_DIR/.rosconfig"
-ROSCONFIG_BIN="$ROSCONFIG_DIR/rosconfig"
-ROSCONFIG_BUILD="$REACTOS_SOURCE_DIR/sdk/tools/rosconfig/build.sh"
-ROSCONFIG_DEF="$REACTOS_SOURCE_DIR/sdk/cmake/rosconfig.def"
+LNTCONFIG_DIR="$REACTOS_SOURCE_DIR/.lntconfig"
+LNTCONFIG_BIN="$LNTCONFIG_DIR/lntconfig"
+LNTCONFIG_BUILD="$REACTOS_SOURCE_DIR/sdk/tools/lntconfig/build.sh"
+LNTCONFIG_DEF="$REACTOS_SOURCE_DIR/sdk/cmake/lntconfig.def"
+
+# Trees configured before lntconfig was named keep their state in .rosconfig.
+lntconfig_migrate_dir() {
+	[ -d "$1/.rosconfig" ] && [ ! -e "$1/.lntconfig" ] || return 0
+	mv "$1/.rosconfig" "$1/.lntconfig" || return 1
+	rm -f "$1/.lntconfig/rosconfig" "$1/.lntconfig/rosconfig.exe" "$1/.lntconfig/rosconfig.compiler" \
+		"$1"/.lntconfig/rosconfig*.o "$1"/.lntconfig/rosconfig*.obj
+	if [ -f "$1/.lntconfig/overrides.cmake" ]; then
+		sed 's/ROSCONFIG_/LNTCONFIG_/g' "$1/.lntconfig/overrides.cmake" > "$1/.lntconfig/overrides.cmake.new" &&
+			mv "$1/.lntconfig/overrides.cmake.new" "$1/.lntconfig/overrides.cmake"
+	fi
+}
+lntconfig_migrate_dir "$REACTOS_SOURCE_DIR"
+lntconfig_migrate_dir "$REACTOS_START_DIR"
 
 fail() {
 	echo "menuconfig.sh: $*" >&2
@@ -23,7 +37,7 @@ usage() {
 	exit 2
 }
 
-rosconfig_file_get() {
+lntconfig_file_get() {
 	[ -f "$1" ] || return 0
 	sed -n "s/^$2=//p" "$1" | head -n 1
 }
@@ -73,7 +87,7 @@ infer_build_identity() {
 			;;
 	esac
 	case "$INFERRED_ARCH" in
-		amd64|i386|arm64|arm) ;;
+		amd64|i386|arm64|arm|riscv64|ppc) ;;
 		*)
 			INFERRED_ARCH=
 			INFERRED_BUILD_TYPE=
@@ -82,11 +96,11 @@ infer_build_identity() {
 	esac
 }
 
-[ -x "$ROSCONFIG_BUILD" ] || fail "missing $ROSCONFIG_BUILD"
-"$ROSCONFIG_BUILD" "$ROSCONFIG_DIR" "$ROSCONFIG_BIN" || fail "failed to build the rosconfig tool"
+[ -x "$LNTCONFIG_BUILD" ] || fail "missing $LNTCONFIG_BUILD"
+"$LNTCONFIG_BUILD" "$LNTCONFIG_DIR" "$LNTCONFIG_BIN" || fail "failed to build the lntconfig tool"
 
 if [ "$#" -eq 1 ] && [ "$1" = "--self-test" ]; then
-	exec "$ROSCONFIG_BIN" --self-test
+	exec "$LNTCONFIG_BIN" --self-test
 fi
 [ "$#" -eq 0 ] || [ "$#" -eq 2 ] || usage
 
@@ -109,23 +123,25 @@ if [ -d "$BUILD_DIR" ]; then
 fi
 [ "$BUILD_DIR" != "$REACTOS_SOURCE_DIR" ] || fail "run from an output directory or pass --build-dir output-<toolchain>-<arch>-<type>"
 
-ROSCONFIG_STATE_DIR="$BUILD_DIR/.rosconfig"
-ROSCONFIG_CACHE="$ROSCONFIG_STATE_DIR/config.cache"
-ROSCONFIG_OVERRIDES="$ROSCONFIG_STATE_DIR/overrides.cmake"
+lntconfig_migrate_dir "$BUILD_DIR"
+
+LNTCONFIG_STATE_DIR="$BUILD_DIR/.lntconfig"
+LNTCONFIG_CACHE="$LNTCONFIG_STATE_DIR/config.cache"
+LNTCONFIG_OVERRIDES="$LNTCONFIG_STATE_DIR/overrides.cmake"
 CMAKE_CACHE="$BUILD_DIR/CMakeCache.txt"
 
 infer_build_identity "$BUILD_DIR"
 
 ARCH=$(cmake_cache_get "$CMAKE_CACHE" ARCH)
-[ -n "$ARCH" ] || ARCH=$(rosconfig_file_get "$ROSCONFIG_CACHE" ARCH)
+[ -n "$ARCH" ] || ARCH=$(lntconfig_file_get "$LNTCONFIG_CACHE" ARCH)
 [ -n "$ARCH" ] || ARCH=$INFERRED_ARCH
 case "$ARCH" in
-	amd64|i386|arm64|arm) ;;
+	amd64|i386|arm64|arm|riscv64|ppc) ;;
 	*) fail "cannot determine a valid target architecture for $BUILD_DIR" ;;
 esac
 
 BUILD_TYPE=$(cmake_cache_get "$CMAKE_CACHE" CMAKE_BUILD_TYPE)
-[ -n "$BUILD_TYPE" ] || BUILD_TYPE=$(rosconfig_file_get "$ROSCONFIG_CACHE" BUILD_TYPE)
+[ -n "$BUILD_TYPE" ] || BUILD_TYPE=$(lntconfig_file_get "$LNTCONFIG_CACHE" BUILD_TYPE)
 [ -n "$BUILD_TYPE" ] || BUILD_TYPE=$INFERRED_BUILD_TYPE
 case "$BUILD_TYPE" in
 	Debug|Release) ;;
@@ -137,7 +153,7 @@ case "$TOOLCHAIN_FILE" in
 	*toolchain-clang.cmake) TOOLCHAIN=clang ;;
 	*toolchain-gcc.cmake) TOOLCHAIN=gcc ;;
 	*toolchain-msvc.cmake) TOOLCHAIN=msvc ;;
-	*) TOOLCHAIN=$(rosconfig_file_get "$ROSCONFIG_CACHE" TOOLCHAIN) ;;
+	*) TOOLCHAIN=$(lntconfig_file_get "$LNTCONFIG_CACHE" TOOLCHAIN) ;;
 esac
 [ -n "$TOOLCHAIN" ] || TOOLCHAIN=$INFERRED_TOOLCHAIN
 case "$TOOLCHAIN" in
@@ -149,27 +165,67 @@ if [ ! -d "$BUILD_DIR" ]; then
 	echo "Creating output configuration directory: $BUILD_DIR"
 	mkdir -p "$BUILD_DIR" || fail "could not create output directory: $BUILD_DIR"
 	BUILD_DIR=$(cd "$BUILD_DIR" && pwd -P)
-	ROSCONFIG_STATE_DIR="$BUILD_DIR/.rosconfig"
-	ROSCONFIG_CACHE="$ROSCONFIG_STATE_DIR/config.cache"
-	ROSCONFIG_OVERRIDES="$ROSCONFIG_STATE_DIR/overrides.cmake"
+	lntconfig_migrate_dir "$BUILD_DIR"
+	LNTCONFIG_STATE_DIR="$BUILD_DIR/.lntconfig"
+	LNTCONFIG_CACHE="$LNTCONFIG_STATE_DIR/config.cache"
+	LNTCONFIG_OVERRIDES="$LNTCONFIG_STATE_DIR/overrides.cmake"
 fi
 
-mkdir -p "$ROSCONFIG_STATE_DIR"
-"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not initialize $ROSCONFIG_CACHE"
+MENU_DIR=$(mktemp -d "${TMPDIR:-/tmp}/libernt-menuconfig.XXXXXX") || fail "could not create a temporary menuconfig directory"
+MENU_CACHE="$MENU_DIR/config.cache"
+trap 'rm -rf "$MENU_DIR"' 0 1 2 3 15
+if [ -f "$LNTCONFIG_CACHE" ]; then
+	cp "$LNTCONFIG_CACHE" "$MENU_CACHE" || fail "could not prepare the menuconfig cache"
+fi
+"$LNTCONFIG_BIN" --def "$LNTCONFIG_DEF" --cache "$MENU_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not initialize the menuconfig cache"
 
-"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --menu
+"$LNTCONFIG_BIN" --def "$LNTCONFIG_DEF" --cache "$MENU_CACHE" --menu
 menu_status=$?
 if [ "$menu_status" -ne 0 ]; then
 	[ "$menu_status" -eq 130 ] && echo "menuconfig.sh: cancelled; configuration was not regenerated." >&2
 	exit "$menu_status"
 fi
 
-# The output directory fixes these identity values; menu changes apply only to
-# the configuration owned by this tree.
-"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not write $ROSCONFIG_CACHE"
-"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --generate "$ROSCONFIG_OVERRIDES" || fail "could not write $ROSCONFIG_OVERRIDES"
+MENU_ARCH=$(lntconfig_file_get "$MENU_CACHE" ARCH)
+MENU_TOOLCHAIN=$(lntconfig_file_get "$MENU_CACHE" TOOLCHAIN)
+MENU_BUILD_TYPE=$(lntconfig_file_get "$MENU_CACHE" BUILD_TYPE)
+if [ "$MENU_ARCH" != "$ARCH" ] || [ "$MENU_TOOLCHAIN" != "$TOOLCHAIN" ] || [ "$MENU_BUILD_TYPE" != "$BUILD_TYPE" ]; then
+	case "$MENU_ARCH" in
+		amd64|i386|arm64|arm|riscv64|ppc) ;;
+		*) fail "menuconfig selected an unsupported architecture: $MENU_ARCH" ;;
+	esac
+	case "$MENU_TOOLCHAIN" in
+		clang) MENU_ENVIRONMENT=Clang ;;
+		gcc) MENU_ENVIRONMENT=GCC ;;
+		msvc) MENU_ENVIRONMENT=VS ;;
+		*) fail "menuconfig selected an unsupported toolchain: $MENU_TOOLCHAIN" ;;
+	esac
+	case "$MENU_BUILD_TYPE" in
+		Debug) MENU_TYPE_SUFFIX=debug ;;
+		Release) MENU_TYPE_SUFFIX=release ;;
+		*) fail "menuconfig selected an unsupported build type: $MENU_BUILD_TYPE" ;;
+	esac
+	ARCH=$MENU_ARCH
+	TOOLCHAIN=$MENU_TOOLCHAIN
+	BUILD_TYPE=$MENU_BUILD_TYPE
+	BUILD_DIR="$(dirname "$BUILD_DIR")/output-$MENU_ENVIRONMENT-$ARCH-$MENU_TYPE_SUFFIX"
+	LNTCONFIG_STATE_DIR="$BUILD_DIR/.lntconfig"
+	LNTCONFIG_CACHE="$LNTCONFIG_STATE_DIR/config.cache"
+	LNTCONFIG_OVERRIDES="$LNTCONFIG_STATE_DIR/overrides.cmake"
+	CMAKE_CACHE="$BUILD_DIR/CMakeCache.txt"
+	CACHED_ARCH=$(cmake_cache_get "$CMAKE_CACHE" ARCH)
+	[ -z "$CACHED_ARCH" ] || [ "$CACHED_ARCH" = "$ARCH" ] || fail "$BUILD_DIR is configured for $CACHED_ARCH, not $ARCH"
+	echo "The selected target is built in $BUILD_DIR."
+fi
+
+mkdir -p "$LNTCONFIG_STATE_DIR" || fail "could not create $LNTCONFIG_STATE_DIR"
+cp "$MENU_CACHE" "$LNTCONFIG_CACHE" || fail "could not store the menuconfig selections in $LNTCONFIG_CACHE"
+rm -rf "$MENU_DIR"
+trap - 0 1 2 3 15
+"$LNTCONFIG_BIN" --def "$LNTCONFIG_DEF" --cache "$LNTCONFIG_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not write $LNTCONFIG_CACHE"
+"$LNTCONFIG_BIN" --def "$LNTCONFIG_DEF" --cache "$LNTCONFIG_CACHE" --generate "$LNTCONFIG_OVERRIDES" || fail "could not write $LNTCONFIG_OVERRIDES"
 
 echo ""
-echo "Configuration stored in $ROSCONFIG_CACHE."
+echo "Configuration stored in $LNTCONFIG_CACHE."
 echo "Re-run configure.sh for this output tree to apply these settings"
 echo "(command-line flags and -D options still take precedence)."

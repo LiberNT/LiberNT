@@ -1364,6 +1364,9 @@ enum wined3d_memory_segment_group
 #define WINED3D_NO_DRAW_INDIRECT                                0x00004000
 #ifdef __REACTOS__
 #define WINED3D_NULL_DRIVER                                     0x00008000
+/* dxgi's WARP: an adapter whose OpenGL renderer is software keeps the Basic Render identity instead of the
+ * display adapter's PCI identity, as WARP is not the display hardware */
+#define WINED3D_SOFTWARE_RASTERIZER                             0x00010000
 #endif
 
 #define WINED3D_RESZ_CODE                                       0x7fa05000

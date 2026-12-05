@@ -12,6 +12,7 @@
 #define MODE_SYSTEM 0x1F
 
     .syntax unified
+    .arch_extension virt
     .thumb
 
 /*
@@ -202,6 +203,31 @@ KiSystemStartup:
     .thumb_func
 KiArmSecondaryTrampoline:
     cpsid if
+    mrs r1, cpsr
+    and r1, r1, #0x1F
+    cmp r1, #0x1A
+    bne 3f
+    /* A firmware spin loop can hold the core in Hyp mode; the kernel runs in Supervisor mode with nothing trapped to Hyp */
+    mov r1, #0
+    mcr p15, 4, r1, c1, c1, 0
+    mcr p15, 4, r1, c1, c1, 3
+    movw r1, #0x33FF
+    mcr p15, 4, r1, c1, c1, 2
+    mrc p15, 4, r1, c14, c1, 0
+    orr r1, r1, #3
+    mcr p15, 4, r1, c14, c1, 0
+    mov r1, #0
+    mcrr p15, 4, r1, r1, c14
+    mrc p15, 0, r1, c0, c0, 0
+    mcr p15, 4, r1, c0, c0, 0
+    mrc p15, 0, r1, c0, c0, 5
+    mcr p15, 4, r1, c0, c0, 5
+    adr r1, 3f
+    msr elr_hyp, r1
+    mov r1, #0x1F3
+    msr spsr_hyp, r1
+    eret
+3:
     ldr r1, [r0, #KI_SB_MAIR0]
     mcr p15, 0, r1, c10, c2, 0
     ldr r1, [r0, #KI_SB_MAIR1]

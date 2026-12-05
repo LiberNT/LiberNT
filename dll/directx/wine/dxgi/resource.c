@@ -253,6 +253,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_surface_ReleaseDC(IDXGISurface2 *iface, RE
             resource->subresource_idx, resource->dc);
     wined3d_mutex_unlock();
 
+    if (hr == WINED3DERR_INVALIDCALL)
+        return DXGI_ERROR_INVALID_CALL;
+
     return hr;
 }
 

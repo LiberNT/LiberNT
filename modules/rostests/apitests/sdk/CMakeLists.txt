@@ -34,6 +34,9 @@ target_compile_options(sdk_header_abi_xp PRIVATE
     -UWINVER -U_WIN32_WINNT -UNTDDI_VERSION
     -DWINVER=0x0501 -D_WIN32_WINNT=0x0501 -DNTDDI_VERSION=0x05010000)
 
+add_library(sdk_header_pack OBJECT header_pack.cpp)
+add_dependencies(sdk_header_pack psdk xdk)
+
 foreach(version IN ITEMS 7 8 9)
     set(target sdk_d3d${version}_hal_abi)
     add_library(${target} OBJECT d3dhal_abi.cpp)

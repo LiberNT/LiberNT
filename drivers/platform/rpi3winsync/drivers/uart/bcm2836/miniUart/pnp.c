@@ -1734,6 +1734,9 @@ SerialMapHWResources(
     NTSTATUS status = STATUS_SUCCESS;
     ULONG i;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR pPartialTrResourceDesc, pPartialRawResourceDesc;
+#ifdef __REACTOS__
+    CM_PARTIAL_RESOURCE_DESCRIPTOR auxTrResource, auxRawResource;
+#endif
     ULONG gotInt = 0;
     ULONG gotIO = 0;
     ULONG gotMem = 0;
@@ -1773,6 +1776,24 @@ SerialMapHWResources(
 
         case CmResourceTypeMemory:
 
+#ifdef __REACTOS__
+        if ((gotMem == 0) && (gotIO == 0)
+                            && (pPartialTrResourceDesc->u.Memory.Length
+                            < SERIAL_REGISTER_SPAN)
+                            && (pPartialTrResourceDesc->u.Memory.Length
+                            >= SERIAL_REGISTER_SPAN - RECEIVE_BUFFER_REGISTER)
+                            && (pPartialTrResourceDesc->u.Memory.Start.QuadPart
+                            >= RECEIVE_BUFFER_REGISTER)) {
+            /* FIXME: a device-tree node assigns only the UART registers; the AUX enable register below them belongs to the aux node */
+            auxTrResource = *pPartialTrResourceDesc;
+            auxRawResource = *pPartialRawResourceDesc;
+            auxTrResource.u.Memory.Start.QuadPart -= RECEIVE_BUFFER_REGISTER;
+            auxTrResource.u.Memory.Length = SERIAL_REGISTER_SPAN;
+            auxRawResource.u.Memory.Start.QuadPart -= RECEIVE_BUFFER_REGISTER;
+            pPartialTrResourceDesc = &auxTrResource;
+            pPartialRawResourceDesc = &auxRawResource;
+        }
+#endif
         if ((gotMem == 0) && (gotIO == 0)
                             && (pPartialTrResourceDesc->u.Memory.Length
                             >= SERIAL_REGISTER_SPAN )) {

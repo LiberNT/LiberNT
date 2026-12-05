@@ -116,21 +116,22 @@ static LPCWSTR SkipItemPrefix(LPCWSTR psz, AC_PREFIX_FILTER PrefixFilter)
     return psz;
 }
 
+static LPCWSTR GetItemBody(LPCWSTR psz, AC_PREFIX_FILTER PrefixFilter)
+{
+    if (PrefixFilter != AC_PREFIX_FILTER_DEFAULT)
+        return SkipItemPrefix(psz, PrefixFilter);
+
+    for (size_t iPrefix = 0; iPrefix < _countof(s_prefixes); ++iPrefix)
+    {
+        if (::StrCmpNIW(psz, s_prefixes[iPrefix].psz, s_prefixes[iPrefix].cch) == 0)
+            return psz + s_prefixes[iPrefix].cch;
+    }
+    return psz;
+}
+
 static BOOL DoesMatch(const CStringW& strTarget, const CStringW& strText, AC_PREFIX_FILTER PrefixFilter)
 {
-    CStringW strBody;
-    if (PrefixFilter != AC_PREFIX_FILTER_DEFAULT)
-        return ::StrCmpNIW(SkipItemPrefix(strTarget, PrefixFilter), strText, strText.GetLength()) == 0;
-    if (DropPrefix(strTarget, strBody))
-    {
-        if (::StrCmpNIW(strBody, strText, strText.GetLength()) == 0)
-            return TRUE;
-    }
-    else if (::StrCmpNIW(strTarget, strText, strText.GetLength()) == 0)
-    {
-        return TRUE;
-    }
-    return FALSE;
+    return ::StrCmpNIW(GetItemBody(strTarget, PrefixFilter), strText, strText.GetLength()) == 0;
 }
 
 // mouse hook procedure to watch the mouse click
@@ -169,72 +170,64 @@ static LRESULT CALLBACK MouseProc(INT nCode, WPARAM wParam, LPARAM lParam)
 
 //////////////////////////////////////////////////////////////////////////////
 // sorting algorithm
-// https://web.archive.org/web/20210228194050/http://www.ics.kagoshima-u.ac.jp/~fuchida/edu/algorithm/sort-algorithm/
 
 typedef CSimpleArray<CStringW> list_t;
 
 static inline INT compare1(const CStringW& str1, const CStringW& str2, AC_PREFIX_FILTER PrefixFilter)
 {
-    if (PrefixFilter != AC_PREFIX_FILTER_DEFAULT)
-        return _wcsicmp(SkipItemPrefix(str1, PrefixFilter), SkipItemPrefix(str2, PrefixFilter));
-
-    CStringW s1, s2;
-    DropPrefix(str1, s1);
-    DropPrefix(str2, s2);
-    return s1.CompareNoCase(s2);
+    return _wcsicmp(GetItemBody(str1, PrefixFilter), GetItemBody(str2, PrefixFilter));
 }
 
-static inline INT pivot(list_t& list, INT i, INT j, AC_PREFIX_FILTER PrefixFilter)
+struct AC_SORT_ITEM
 {
-    INT k = i + 1;
-    while (k <= j && compare1(list[i], list[k], PrefixFilter) == 0)
-        k++;
-    if (k > j)
-        return -1;
-    if (compare1(list[i], list[k], PrefixFilter) >= 0)
-        return i;
-    return k;
-}
+    LPCWSTR pszBody;
+    INT iItem;
+};
 
-static inline INT partition(list_t& list, INT i, INT j, const CStringW& x, AC_PREFIX_FILTER PrefixFilter)
+static int __cdecl CompareSortItems(const void *pItem1, const void *pItem2)
 {
-    INT left = i, right = j;
-    while (left <= right)
-    {
-        while (left <= j && compare1(list[left], x, PrefixFilter) < 0)
-            left++;
-        while (right >= i && compare1(list[right], x, PrefixFilter) >= 0)
-            right--;
-        if (left > right)
-            break;
+    const AC_SORT_ITEM *pSort1 = static_cast<const AC_SORT_ITEM *>(pItem1);
+    const AC_SORT_ITEM *pSort2 = static_cast<const AC_SORT_ITEM *>(pItem2);
+    INT nCompare = _wcsicmp(pSort1->pszBody, pSort2->pszBody);
 
-        CStringW tmp = list[left];
-        list[left] = list[right];
-        list[right] = tmp;
-
-        left++;
-        right--;
-    }
-    return left;
+    if (nCompare != 0)
+        return nCompare;
+    return (pSort1->iItem > pSort2->iItem) - (pSort1->iItem < pSort2->iItem);
 }
 
-static void quicksort(list_t& list, INT i, INT j, AC_PREFIX_FILTER PrefixFilter)
-{
-    if (i == j)
-        return;
-    INT p = pivot(list, i, j, PrefixFilter);
-    if (p == -1)
-        return;
-    INT k = partition(list, i, j, list[p], PrefixFilter);
-    quicksort(list, i, k - 1, PrefixFilter);
-    quicksort(list, k, j, PrefixFilter);
-}
-
+/* CSimpleArray already moves its CStringW elements bitwise when it grows */
 static inline void DoSort(list_t& list, AC_PREFIX_FILTER PrefixFilter)
 {
-    if (list.GetSize() <= 1) // sanity check
+    INT cItems = list.GetSize();
+    AC_SORT_ITEM *pSort;
+    CStringW *pItems;
+
+    if (cItems <= 1) // sanity check
         return;
-    quicksort(list, 0, list.GetSize() - 1, PrefixFilter); // quick sort
+
+    pSort = static_cast<AC_SORT_ITEM *>(malloc(cItems * (sizeof(AC_SORT_ITEM) + sizeof(CStringW))));
+    if (!pSort)
+    {
+        /* FIXME: the list stays unsorted when there is no memory to sort it */
+        return;
+    }
+    pItems = reinterpret_cast<CStringW *>(pSort + cItems);
+
+    for (INT iItem = 0; iItem < cItems; ++iItem)
+    {
+        pSort[iItem].pszBody = GetItemBody(list[iItem], PrefixFilter);
+        pSort[iItem].iItem = iItem;
+    }
+    qsort(pSort, cItems, sizeof(AC_SORT_ITEM), CompareSortItems);
+
+    memcpy(static_cast<void *>(pItems), static_cast<const void *>(list.GetData()), cItems * sizeof(CStringW));
+    for (INT iItem = 0; iItem < cItems; ++iItem)
+    {
+        ATLASSERT(pSort[iItem].iItem >= 0);
+        ATLASSERT(pSort[iItem].iItem < cItems);
+        memcpy(static_cast<void *>(&list.GetData()[iItem]), static_cast<const void *>(&pItems[pSort[iItem].iItem]), sizeof(CStringW));
+    }
+    free(pSort);
 }
 
 // std::unique

@@ -21,9 +21,6 @@ ShowHeader(VOID)
     /* Get the name of the computer for us and change the value of comp_name */
     GetComputerNameW(szComputerName, &comp_size);
 
-    /* TODO: Remove this section of code when program becomes stable enough for production use. */
-    ConPuts(StdOut, L"\n*WARNING*: This program is incomplete and may not work properly.\n");
-
     /* Print the header information */
     ConPuts(StdOut, L"\n");
     ConResPuts(StdOut, IDS_APP_HEADER);

@@ -1077,7 +1077,7 @@ BthGattCreatePdo(
         return Status;
     }
     *Device = Child;
-    DPRINT1("BTHMINI: %wZ enumerated\n", &DeviceId);
+    DPRINT("BTHMINI: %wZ enumerated\n", &DeviceId);
     return STATUS_SUCCESS;
 }
 
@@ -1183,7 +1183,7 @@ BthGattFinishDiscovery(
     Gatt->Phase = GattIdle;
     Gatt->Discovered = TRUE;
     Gatt->Rediscover = FALSE;
-    DPRINT1("BTHMINI: GATT database of %012I64x: %lu services, %lu characteristics, %lu descriptors\n",
+    DPRINT("BTHMINI: GATT database of %012I64x: %lu services, %lu characteristics, %lu descriptors\n",
             Remote->Address, Gatt->ServiceCount, Gatt->CharacteristicCount, Gatt->DescriptorCount);
     if (Remote->HasLeKey)
     {
@@ -1965,7 +1965,7 @@ BthGattValue(
     Characteristic = BthGattFindValueHandle(Gatt, Handle);
     if (Characteristic && BthGattIsShort(&Characteristic->Info.CharacteristicUuid, GATT_UUID_SERVICE_CHANGED))
     {
-        DPRINT1("BTHMINI: GATT database of %012I64x changed\n", Remote->Address);
+        DPRINT("BTHMINI: GATT database of %012I64x changed\n", Remote->Address);
         Gatt->Rediscover = TRUE;
         BthGattKick(Dev, Remote);
     }

@@ -14,7 +14,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Ver&ander Datum/Tijd", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Meldingen aanpassen...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Ca&scade Windows", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Tile Windows &Horizontally", ID_SHELL_CMD_TILE_WND_H

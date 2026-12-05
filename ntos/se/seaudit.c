@@ -888,3 +888,180 @@ NtPrivilegedServiceAuditAlarm(
     /* TODO: the alarm is accepted and not written down */
     return Status;
 }
+
+BOOLEAN
+NTAPI
+SeAuditingAnyFileEventsWithContext(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_opt_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext)
+{
+    return SepAuditingIsAskedFor();
+}
+
+BOOLEAN
+NTAPI
+SeAuditingAnyFileEventsWithContextEx(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_opt_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _Out_opt_ PBOOLEAN StagingEnabled)
+{
+    if (StagingEnabled != NULL)
+        *StagingEnabled = FALSE;
+    return SepAuditingIsAskedFor();
+}
+
+BOOLEAN
+NTAPI
+SeAuditingFileEventsWithContextEx(
+    _In_ BOOLEAN AccessGranted,
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_opt_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _Out_opt_ PBOOLEAN StagingEnabled)
+{
+    if (StagingEnabled != NULL)
+        *StagingEnabled = FALSE;
+    return SepAuditingIsAskedFor();
+}
+
+VOID
+NTAPI
+SeOpenObjectAuditAlarmWithTransaction(
+    _In_ PUNICODE_STRING ObjectTypeName,
+    _In_opt_ PVOID Object,
+    _In_opt_ PUNICODE_STRING AbsoluteObjectName,
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PACCESS_STATE AccessState,
+    _In_ BOOLEAN ObjectCreated,
+    _In_ BOOLEAN AccessGranted,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_opt_ GUID *TransactionId,
+    _Out_ PBOOLEAN GenerateOnClose)
+{
+    UNREFERENCED_PARAMETER(TransactionId);
+    SeOpenObjectAuditAlarm(ObjectTypeName, Object, AbsoluteObjectName, SecurityDescriptor, AccessState,
+                           ObjectCreated, AccessGranted, AccessMode, GenerateOnClose);
+}
+
+VOID
+NTAPI
+SeOpenObjectForDeleteAuditAlarmWithTransaction(
+    _In_ PUNICODE_STRING ObjectTypeName,
+    _In_opt_ PVOID Object,
+    _In_opt_ PUNICODE_STRING AbsoluteObjectName,
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PACCESS_STATE AccessState,
+    _In_ BOOLEAN ObjectCreated,
+    _In_ BOOLEAN AccessGranted,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_opt_ GUID *TransactionId,
+    _Out_ PBOOLEAN GenerateOnClose)
+{
+    UNREFERENCED_PARAMETER(TransactionId);
+    SeOpenObjectForDeleteAuditAlarm(ObjectTypeName, Object, AbsoluteObjectName, SecurityDescriptor, AccessState,
+                                    ObjectCreated, AccessGranted, AccessMode, GenerateOnClose);
+}
+
+VOID
+NTAPI
+SeDeleteObjectAuditAlarmWithTransaction(
+    _In_ PVOID Object,
+    _In_ HANDLE Handle,
+    _In_opt_ GUID *TransactionId)
+{
+    UNREFERENCED_PARAMETER(TransactionId);
+    SeDeleteObjectAuditAlarm(Object, Handle);
+}
+
+VOID
+NTAPI
+SeAuditHardLinkCreationWithTransaction(
+    _In_ PUNICODE_STRING FileName,
+    _In_ PUNICODE_STRING LinkName,
+    _In_ BOOLEAN bSuccess,
+    _In_opt_ GUID *TransactionId)
+{
+    UNREFERENCED_PARAMETER(TransactionId);
+    SeAuditHardLinkCreation(FileName, LinkName, bSuccess);
+}
+
+VOID
+NTAPI
+SeAuditTransactionStateChange(
+    _In_ GUID *TransactionId,
+    _In_ GUID *ResourceManagerId,
+    _In_ ULONG NewTransactionState)
+{
+    /* TODO: nothing is written down, the authority keeping no log */
+}
+
+VOID
+NTAPI
+SeAuditFipsCryptoSelftests(
+    _In_ BOOLEAN bSuccess,
+    _In_ ULONG SelftestCode)
+{
+    /* TODO: nothing is written down, the authority keeping no log */
+}
+
+#define SEP_EVENTLOG_AUDIT_SUCCESS 0x0008
+#define SEP_EVENTLOG_AUDIT_FAILURE 0x0010
+#define SEP_MAX_REPORTED_AUDIT_PARAMETERS 28
+
+NTSTATUS
+NTAPI
+SeReportSecurityEventWithSubCategory(
+    _In_ ULONG Flags,
+    _In_ PUNICODE_STRING SourceName,
+    _In_opt_ PSID UserSid,
+    _In_ PSE_ADT_PARAMETER_ARRAY AuditParameters,
+    _In_ ULONG AuditSubcategoryId)
+{
+    if (Flags != 0 || SourceName == NULL || SourceName->Buffer == NULL || SourceName->Length == 0 ||
+        AuditParameters == NULL || AuditSubcategoryId < 100 || AuditSubcategoryId - 100 > 0x3A ||
+        AuditParameters->ParameterCount > SEP_MAX_REPORTED_AUDIT_PARAMETERS ||
+        !(AuditParameters->Type & (SEP_EVENTLOG_AUDIT_SUCCESS | SEP_EVENTLOG_AUDIT_FAILURE)))
+        return STATUS_INVALID_PARAMETER;
+    return SeReportSecurityEvent(Flags, SourceName, UserSid, AuditParameters);
+}
+
+VOID
+NTAPI
+SeExamineSacl(
+    _In_ PACL Sacl,
+    _In_ PACL ResourceSacl,
+    _In_ PACCESS_TOKEN Token,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ BOOLEAN AccessGranted,
+    _Out_ PBOOLEAN GenerateAudit,
+    _Out_ PBOOLEAN GenerateAlarm)
+{
+    PACE_HEADER Ace;
+    ULONG Index;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(ResourceSacl);
+
+    *GenerateAudit = FALSE;
+    *GenerateAlarm = FALSE;
+    if (Sacl == NULL || Token == NULL || !SepAuditingIsAskedFor())
+        return;
+
+    for (Index = 0; Index < Sacl->AceCount; Index++)
+    {
+        PSYSTEM_AUDIT_ACE Audit;
+        UCHAR Wanted;
+
+        if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace)) || Ace->AceType != SYSTEM_AUDIT_ACE_TYPE)
+            continue;
+        if (Ace->AceFlags & INHERIT_ONLY_ACE)
+            continue;
+        Wanted = AccessGranted ? SUCCESSFUL_ACCESS_ACE_FLAG : FAILED_ACCESS_ACE_FLAG;
+        Audit = (PSYSTEM_AUDIT_ACE)Ace;
+        if ((Ace->AceFlags & Wanted) && (Audit->Mask & DesiredAccess) &&
+            SepSidInToken(Token, (PSID)&Audit->SidStart))
+        {
+            *GenerateAudit = TRUE;
+            break;
+        }
+    }
+}

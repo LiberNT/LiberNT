@@ -179,6 +179,7 @@ MI_PTE MiArchPteRevokeUserExecute(_In_ MI_PTE Pte);
 MI_PTE MiArchPteSetDirty(_In_ MI_PTE Pte, _In_ BOOLEAN Dirty);
 MI_PTE MiArchPteSetAccessed(_In_ MI_PTE Pte, _In_ BOOLEAN Accessed);
 BOOLEAN MiArchPteNeedsBreak(_In_ MI_PTE Old, _In_ MI_PTE New);
+BOOLEAN MiArchPteMayBeCached(_In_ MI_PTE Pte);
 VOID MiArchInitializeProcessRoot(_In_ ULONG64 SystemRootFrame, _In_ ULONG64 ProcessRootFrame);
 
 ULONG64 MiArchBootRootFrame(VOID);

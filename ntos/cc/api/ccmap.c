@@ -26,14 +26,16 @@ CcNtSectionSize(_In_ PCC_FILE_SIZES FileSizes)
     return Size ? Size : PAGE_SIZE;
 }
 
+static
 VOID
-NTAPI
-CcInitializeCacheMap(
+CcNtInitializeCacheMap(
     _In_ PFILE_OBJECT FileObject,
     _In_ PCC_FILE_SIZES FileSizes,
     _In_ BOOLEAN PinAccess,
-    _In_ PCACHE_MANAGER_CALLBACKS Callbacks,
-    _In_ PVOID LazyWriteContext)
+    _In_opt_ PCACHE_MANAGER_CALLBACKS Callbacks,
+    _In_opt_ PCACHE_MANAGER_CALLBACK_FUNCTIONS ExCallbacks,
+    _In_ PVOID LazyWriteContext,
+    _In_ ULONG Flags)
 {
     PSECTION_OBJECT_POINTERS Pointers = FileObject->SectionObjectPointer;
     PCC_NT_PRIVATE Private;
@@ -58,7 +60,19 @@ CcInitializeCacheMap(
         RtlZeroMemory(Fresh, sizeof(*Fresh));
         Fresh->Pointers = Pointers;
         Fresh->PinAccess = PinAccess;
-        Fresh->Callbacks = *Callbacks;
+        if (ExCallbacks != NULL)
+        {
+            Fresh->ExCallbacks = *ExCallbacks;
+            Fresh->ExCallbacksValid = TRUE;
+            Fresh->Callbacks.ReleaseFromLazyWrite = ExCallbacks->ReleaseFromLazyWrite;
+            Fresh->Callbacks.AcquireForReadAhead = ExCallbacks->AcquireForReadAhead;
+            Fresh->Callbacks.ReleaseFromReadAhead = ExCallbacks->ReleaseFromReadAhead;
+        }
+        else
+        {
+            ASSERT(Callbacks != NULL);
+            Fresh->Callbacks = *Callbacks;
+        }
         Fresh->LazyWriteContext = LazyWriteContext;
         Fresh->AllocationSize = FileSizes->AllocationSize;
         Fresh->ReferenceCount = 1;
@@ -101,10 +115,55 @@ CcInitializeCacheMap(
 
     CcReadAheadInitialize(&Private->ReadAhead);
     Private->FileObject = FileObject;
+    if (Flags & CC_DISABLE_READ_AHEAD)
+        Private->ReadAhead.Disabled = TRUE;
+    /* TODO: CC_AGGRESSIVE_UNMAP_BEHIND, CC_DISABLE_WRITE_BEHIND, CC_DISABLE_DIRTY_PAGE_TRACKING, CC_ENABLE_DISK_IO_ACCOUNTING and CC_DISABLE_UNMAP_BEHIND do not change the cache map yet */
 
     InterlockedIncrement(&NtMap->Map.OpenCount);
     FileObject->PrivateCacheMap = Private;
     CcNtDereferenceMap(NtMap);
+}
+
+VOID
+NTAPI
+CcInitializeCacheMap(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PCC_FILE_SIZES FileSizes,
+    _In_ BOOLEAN PinAccess,
+    _In_ PCACHE_MANAGER_CALLBACKS Callbacks,
+    _In_ PVOID LazyWriteContext)
+{
+    CcNtInitializeCacheMap(FileObject, FileSizes, PinAccess, Callbacks, NULL, LazyWriteContext, 0);
+}
+
+VOID
+NTAPI
+CcInitializeCacheMapEx(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PCC_FILE_SIZES FileSizes,
+    _In_ BOOLEAN PinAccess,
+    _In_ PCACHE_MANAGER_CALLBACKS Callbacks,
+    _In_ PVOID LazyWriteContext,
+    _In_ ULONG Flags)
+{
+    CcNtInitializeCacheMap(FileObject, FileSizes, PinAccess, Callbacks, NULL, LazyWriteContext, Flags);
+}
+
+VOID
+NTAPI
+CcInitializeCacheMapEx2(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PCC_FILE_SIZES FileSizes,
+    _In_ BOOLEAN PinAccess,
+    _In_ PCACHE_MANAGER_CALLBACKS_EX AsyncCallbacks,
+    _In_ PVOID LazyWriteContext,
+    _In_ ULONG Flags)
+{
+    if (AsyncCallbacks == NULL || AsyncCallbacks->Version != CACHE_MANAGER_CALLBACKS_EX_V1 ||
+        AsyncCallbacks->Size < sizeof(CACHE_MANAGER_CALLBACKS_EX))
+        ExRaiseStatus(STATUS_INVALID_PARAMETER);
+
+    CcNtInitializeCacheMap(FileObject, FileSizes, PinAccess, NULL, &AsyncCallbacks->Functions, LazyWriteContext, Flags);
 }
 
 BOOLEAN
@@ -210,6 +269,26 @@ CcGetFileObjectFromSectionPtrs(
     if (NtMap != NULL)
     {
         FileObject = NtMap->FileObject;
+        CcNtDereferenceMap(NtMap);
+    }
+
+    return FileObject;
+}
+
+/* As CcGetFileObjectFromSectionPtrs, with a reference the caller releases with ObDereferenceObject. */
+PFILE_OBJECT
+NTAPI
+CcGetFileObjectFromSectionPtrsRef(
+    _In_ PSECTION_OBJECT_POINTERS SectionObjectPointer)
+{
+    PCC_NT_MAP NtMap = CcNtReferenceMap(SectionObjectPointer);
+    PFILE_OBJECT FileObject = NULL;
+
+    if (NtMap != NULL)
+    {
+        FileObject = NtMap->FileObject;
+        if (FileObject != NULL)
+            ObReferenceObject(FileObject);
         CcNtDereferenceMap(NtMap);
     }
 
@@ -442,4 +521,87 @@ CcGetFlushedValidData(
     }
 
     return Result;
+}
+
+NTSTATUS
+NTAPI
+CcSetFileSizesEx(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PCC_FILE_SIZES FileSizes)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    _SEH2_TRY
+    {
+        CcSetFileSizes(FileObject, FileSizes);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    return Status;
+}
+
+BOOLEAN
+NTAPI
+CcIsThereDirtyDataEx(
+    _In_ PVPB Vpb,
+    _In_opt_ PULONG NumberOfDirtyPages)
+{
+    KIRQL OldIrql;
+    ULONG64 Dirty = 0;
+    PLIST_ENTRY Entry;
+    ULONG Index;
+
+    for (Index = 0; Index < CC_NT_MAP_BUCKETS; Index++)
+    {
+        PCC_NT_MAP_BUCKET Bucket = &CcNtMapBuckets[Index];
+
+        KeAcquireSpinLock(&Bucket->Lock, &OldIrql);
+        for (Entry = Bucket->List.Flink; Entry != &Bucket->List; Entry = Entry->Flink)
+        {
+            PCC_NT_MAP NtMap = CONTAINING_RECORD(Entry, CC_NT_MAP, Link);
+
+            if ((Vpb == NULL || NtMap->FileObject->Vpb == Vpb) && !(NtMap->FileObject->Flags & FO_TEMPORARY_FILE))
+                Dirty += CC_ATOMIC_READ64(&NtMap->Map.DirtyPages);
+        }
+        KeReleaseSpinLock(&Bucket->Lock, OldIrql);
+    }
+
+    if (Dirty != 0 && NumberOfDirtyPages != NULL)
+        *NumberOfDirtyPages = (Dirty > MAXULONG) ? MAXULONG : (ULONG)Dirty;
+    return Dirty != 0;
+}
+
+VOID
+NTAPI
+CcSetParallelFlushFile(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ BOOLEAN EnableParallelFlush)
+{
+    ASSERT(FileObject != NULL);
+    UNREFERENCED_PARAMETER(FileObject);
+    UNREFERENCED_PARAMETER(EnableParallelFlush);
+    /* TODO: the lazy writer flushes one file at a time, so the hint changes nothing */
+}
+
+BOOLEAN
+NTAPI
+CcIsCacheManagerCallbackNeeded(
+    _In_ NTSTATUS Status)
+{
+    return Status == STATUS_CC_NEEDS_CALLBACK_SECTION_DRAIN;
+}
+
+NTSTATUS
+NTAPI
+CcErrorCallbackRoutine(
+    _In_ PCC_ERROR_CALLBACK_CONTEXT Context)
+{
+    ASSERT(Context != NULL);
+    UNREFERENCED_PARAMETER(Context);
+    /* TODO: STATUS_CC_NEEDS_CALLBACK_SECTION_DRAIN waits for the lazy writer's section drain on Windows; ours has none to wait for */
+    return STATUS_SUCCESS;
 }

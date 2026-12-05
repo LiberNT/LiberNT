@@ -629,6 +629,12 @@ static void d3d11_device_context_set_constant_buffers(ID3D11DeviceContext4 *ifac
             return;
         }
 
+        if (counts && counts[i] > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT)
+        {
+            WARN("Count %u exceeds the constant buffer limit.\n", counts[i]);
+            return;
+        }
+
         wined3d_buffers[i].buffer = buffer ? buffer->wined3d_buffer : NULL;
         wined3d_buffers[i].offset = (offsets ? offsets[i] : 0) * sizeof(struct wined3d_vec4);
         wined3d_buffers[i].size = (counts ? counts[i] : WINED3D_MAX_CONSTANT_BUFFER_SIZE) * sizeof(struct wined3d_vec4);
@@ -1074,17 +1080,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_context_GetData(ID3D11DeviceContex
     wined3d_flags = wined3d_getdata_flags_from_d3d11_async_getdata_flags(data_flags);
 
     wined3d_mutex_lock();
-    if (!data_size || wined3d_query_get_data_size(query->wined3d_query) == data_size)
-    {
-        hr = wined3d_query_get_data(query->wined3d_query, data, data_size, wined3d_flags);
-        if (hr == WINED3DERR_INVALIDCALL)
-            hr = DXGI_ERROR_INVALID_CALL;
-    }
-    else
-    {
-        WARN("Invalid data size %u.\n", data_size);
-        hr = E_INVALIDARG;
-    }
+    hr = d3d_query_get_data(query, data, data_size, wined3d_flags);
     wined3d_mutex_unlock();
 
     return hr;
@@ -1145,8 +1141,19 @@ static void STDMETHODCALLTYPE d3d11_device_context_OMSetRenderTargets(ID3D11Devi
 
     dsv = unsafe_impl_from_ID3D11DepthStencilView(depth_stencil_view);
 
+#ifdef __REACTOS__
+    {
+        /* Setting only render targets unbinds every output merger unordered access view. */
+        struct wined3d_unordered_access_view *wined3d_uavs[D3D11_PS_CS_UAV_REGISTER_COUNT] = {0};
+
+        wined3d_device_context_set_render_targets_and_unordered_access_views(context->wined3d_context,
+                ARRAY_SIZE(wined3d_rtvs), wined3d_rtvs, dsv ? dsv->wined3d_view : NULL, ARRAY_SIZE(wined3d_uavs),
+                wined3d_uavs, NULL);
+    }
+#else
     wined3d_device_context_set_render_targets_and_unordered_access_views(context->wined3d_context,
             ARRAY_SIZE(wined3d_rtvs), wined3d_rtvs, dsv ? dsv->wined3d_view : NULL, ~0u, NULL, NULL);
+#endif
 }
 
 static void STDMETHODCALLTYPE d3d11_device_context_OMSetRenderTargetsAndUnorderedAccessViews(
@@ -1204,6 +1211,14 @@ static void STDMETHODCALLTYPE d3d11_device_context_OMSetRenderTargetsAndUnordere
             wined3d_uavs[uav_start_idx + i] = view ? view->wined3d_view : NULL;
             wined3d_initial_counts[uav_start_idx + i] = initial_counts ? initial_counts[i] : ~0u;
         }
+#ifdef __REACTOS__
+        /* Render targets in the slots the unordered access views start at are dropped. */
+        if (render_target_view_count != ~0u)
+        {
+            for (i = uav_start_idx; i < render_target_view_count; ++i)
+                wined3d_rtvs[i] = NULL;
+        }
+#endif
     }
 
     wined3d_device_context_set_render_targets_and_unordered_access_views(context->wined3d_context,
@@ -1242,6 +1257,7 @@ static void STDMETHODCALLTYPE d3d11_device_context_OMSetDepthStencilState(ID3D11
     TRACE("iface %p, depth_stencil_state %p, stencil_ref %u.\n",
             iface, depth_stencil_state, stencil_ref);
 
+    stencil_ref &= 0xff;
     if (!(state_impl = unsafe_impl_from_ID3D11DepthStencilState(depth_stencil_state)))
     {
         wined3d_device_context_set_depth_stencil_state(context->wined3d_context, NULL, stencil_ref);
@@ -1277,6 +1293,17 @@ static void STDMETHODCALLTYPE d3d11_device_context_DrawAuto(ID3D11DeviceContext4
     FIXME("iface %p stub!\n", iface);
 }
 
+#ifdef __REACTOS__
+static BOOL d3d11_valid_indirect_args(const struct d3d_buffer *buffer, UINT offset, UINT size)
+{
+    if (buffer && (buffer->desc.MiscFlags & D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS) && !(offset & 3)
+            && offset <= buffer->desc.ByteWidth && size <= buffer->desc.ByteWidth - offset)
+        return TRUE;
+    WARN("Ignoring indirect arguments at offset %u of buffer %p.\n", offset, buffer);
+    return FALSE;
+}
+#endif
+
 static void STDMETHODCALLTYPE d3d11_device_context_DrawIndexedInstancedIndirect(ID3D11DeviceContext4 *iface,
         ID3D11Buffer *buffer, UINT offset)
 {
@@ -1286,6 +1313,10 @@ static void STDMETHODCALLTYPE d3d11_device_context_DrawIndexedInstancedIndirect(
     TRACE("iface %p, buffer %p, offset %u.\n", iface, buffer, offset);
 
     d3d_buffer = unsafe_impl_from_ID3D11Buffer(buffer);
+#ifdef __REACTOS__
+    if (!d3d11_valid_indirect_args(d3d_buffer, offset, sizeof(D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS)))
+        return;
+#endif
 
     wined3d_device_context_draw_indirect(context->wined3d_context, d3d_buffer->wined3d_buffer, offset, true);
 }
@@ -1299,6 +1330,10 @@ static void STDMETHODCALLTYPE d3d11_device_context_DrawInstancedIndirect(ID3D11D
     TRACE("iface %p, buffer %p, offset %u.\n", iface, buffer, offset);
 
     d3d_buffer = unsafe_impl_from_ID3D11Buffer(buffer);
+#ifdef __REACTOS__
+    if (!d3d11_valid_indirect_args(d3d_buffer, offset, sizeof(D3D11_DRAW_INSTANCED_INDIRECT_ARGS)))
+        return;
+#endif
 
     wined3d_device_context_draw_indirect(context->wined3d_context, d3d_buffer->wined3d_buffer, offset, false);
 }
@@ -1324,6 +1359,10 @@ static void STDMETHODCALLTYPE d3d11_device_context_DispatchIndirect(ID3D11Device
     TRACE("iface %p, buffer %p, offset %u.\n", iface, buffer, offset);
 
     buffer_impl = unsafe_impl_from_ID3D11Buffer(buffer);
+#ifdef __REACTOS__
+    if (!d3d11_valid_indirect_args(buffer_impl, offset, 3 * sizeof(UINT)))
+        return;
+#endif
 
     wined3d_device_context_dispatch_indirect(context->wined3d_context, buffer_impl->wined3d_buffer, offset);
 }
@@ -1353,6 +1392,17 @@ static void STDMETHODCALLTYPE d3d11_device_context_RSSetViewports(ID3D11DeviceCo
     if (viewport_count > ARRAY_SIZE(wined3d_vp))
         return;
 
+#ifdef __REACTOS__
+    for (i = 0; i < viewport_count; ++i)
+    {
+        if (!(viewports[i].MinDepth >= 0.0f && viewports[i].MinDepth <= viewports[i].MaxDepth
+                && viewports[i].MaxDepth <= 1.0f && viewports[i].Width >= 0.0f && viewports[i].Height >= 0.0f))
+        {
+            WARN("Ignoring invalid viewport %u.\n", i);
+            return;
+        }
+    }
+#endif
     for (i = 0; i < viewport_count; ++i)
     {
         wined3d_vp[i].x = viewports[i].TopLeftX;
@@ -1923,17 +1973,22 @@ static void STDMETHODCALLTYPE d3d11_device_context_IAGetVertexBuffers(ID3D11Devi
     for (i = 0; i < buffer_count; ++i)
     {
         struct wined3d_buffer *wined3d_buffer = NULL;
+        unsigned int offset = 0, stride = 0;
         struct d3d_buffer *buffer_impl;
 
         if (FAILED(wined3d_device_context_get_stream_source(context->wined3d_context, start_slot + i,
-                &wined3d_buffer, &offsets[i], &strides[i])))
+                &wined3d_buffer, &offset, &stride)))
         {
             FIXME("Failed to get vertex buffer %u.\n", start_slot + i);
-            if (strides)
-                strides[i] = 0;
-            if (offsets)
-                offsets[i] = 0;
+            wined3d_buffer = NULL;
+            offset = stride = 0;
         }
+        if (strides)
+            strides[i] = stride;
+        if (offsets)
+            offsets[i] = offset;
+        if (!buffers)
+            continue;
 
         if (!wined3d_buffer)
         {
@@ -1959,7 +2014,13 @@ static void STDMETHODCALLTYPE d3d11_device_context_IAGetIndexBuffer(ID3D11Device
 
     wined3d_mutex_lock();
     wined3d_buffer = wined3d_device_context_get_index_buffer(context->wined3d_context, &wined3d_format, offset);
-    *format = dxgi_format_from_wined3dformat(wined3d_format);
+    if (format)
+        *format = dxgi_format_from_wined3dformat(wined3d_format);
+    if (!buffer)
+    {
+        wined3d_mutex_unlock();
+        return;
+    }
     if (!wined3d_buffer)
     {
         wined3d_mutex_unlock();
@@ -3025,10 +3086,138 @@ static void STDMETHODCALLTYPE d3d11_device_context_SwapDeviceContextState(ID3D11
     wined3d_mutex_unlock();
 }
 
-static void STDMETHODCALLTYPE d3d11_device_context_ClearView(ID3D11DeviceContext4 *iface, ID3D11View *view,
-        const FLOAT color[4], const D3D11_RECT *rect, UINT num_rects)
+static BOOL d3d11_clear_view_extent(ID3D11Resource *resource, UINT mip, UINT *width, UINT *height)
 {
-    FIXME("iface %p, view %p, color %p, rect %p, num_rects %u stub!\n", iface, view, color, rect, num_rects);
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D *texture;
+
+    if (FAILED(ID3D11Resource_QueryInterface(resource, &IID_ID3D11Texture2D, (void **)&texture)))
+        return FALSE;
+    ID3D11Texture2D_GetDesc(texture, &desc);
+    ID3D11Texture2D_Release(texture);
+    *width = max(1, desc.Width >> mip);
+    *height = max(1, desc.Height >> mip);
+    return TRUE;
+}
+
+static BOOL d3d11_clear_view_rect(const D3D11_RECT *rect, UINT width, UINT height, RECT *clamped)
+{
+    clamped->left = max(rect->left, 0);
+    clamped->top = max(rect->top, 0);
+    clamped->right = min(rect->right, (LONG)width);
+    clamped->bottom = min(rect->bottom, (LONG)height);
+    return clamped->left < clamped->right && clamped->top < clamped->bottom;
+}
+
+static void d3d11_device_context_clear_rtv_rects(struct d3d11_device_context *context, struct d3d_rendertarget_view *view,
+        const FLOAT color[4], const D3D11_RECT *rects, UINT rect_count)
+{
+    const struct wined3d_color wined3d_color = {color[0], color[1], color[2], color[3]};
+    UINT mip, width, height, i;
+    RECT rect;
+    HRESULT hr;
+
+    switch (view->desc.ViewDimension)
+    {
+        case D3D11_RTV_DIMENSION_TEXTURE2D:
+            mip = view->desc.Texture2D.MipSlice;
+            break;
+        case D3D11_RTV_DIMENSION_TEXTURE2DARRAY:
+            mip = view->desc.Texture2DArray.MipSlice;
+            break;
+        case D3D11_RTV_DIMENSION_TEXTURE2DMS:
+        case D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY:
+            mip = 0;
+            break;
+        default:
+            WARN("Ignoring a clear of a render target view of dimension %#x.\n", view->desc.ViewDimension);
+            return;
+    }
+    if (!d3d11_clear_view_extent(view->resource, mip, &width, &height))
+        return;
+
+    if (!rects || !rect_count)
+    {
+        if (FAILED(hr = wined3d_device_context_clear_rendertarget_view(context->wined3d_context, view->wined3d_view,
+                NULL, WINED3DCLEAR_TARGET, &wined3d_color, 0.0f, 0)))
+            ERR("Failed to clear view, hr %#lx.\n", hr);
+        return;
+    }
+    for (i = 0; i < rect_count; ++i)
+    {
+        if (!d3d11_clear_view_rect(&rects[i], width, height, &rect))
+            continue;
+        if (FAILED(hr = wined3d_device_context_clear_rendertarget_view(context->wined3d_context, view->wined3d_view,
+                &rect, WINED3DCLEAR_TARGET, &wined3d_color, 0.0f, 0)))
+            ERR("Failed to clear rect %s, hr %#lx.\n", wine_dbgstr_rect(&rect), hr);
+    }
+}
+
+static void d3d11_device_context_clear_uav_rects(struct d3d11_device_context *context,
+        struct d3d11_unordered_access_view *view, const FLOAT color[4], const D3D11_RECT *rects, UINT rect_count)
+{
+    UINT mip, width, height, i;
+    RECT rect;
+
+    switch (view->desc.ViewDimension)
+    {
+        case D3D11_UAV_DIMENSION_TEXTURE2D:
+            mip = view->desc.Texture2D.MipSlice;
+            break;
+        case D3D11_UAV_DIMENSION_TEXTURE2DARRAY:
+            mip = view->desc.Texture2DArray.MipSlice;
+            break;
+        default:
+            WARN("Ignoring a clear of an unordered access view of dimension %#x.\n", view->desc.ViewDimension);
+            return;
+    }
+    if (!d3d11_clear_view_extent(view->resource, mip, &width, &height))
+        return;
+
+    for (i = 0; rects && i < rect_count; ++i)
+    {
+        if (!d3d11_clear_view_rect(&rects[i], width, height, &rect))
+            continue;
+        if (!rect.left && !rect.top && rect.right == (LONG)width && rect.bottom == (LONG)height)
+            break;
+    }
+    if (rects && i == rect_count && rect_count)
+    {
+        /* FIXME: clear only the rectangles of an unordered access view; partial rectangles are dropped */
+        FIXME("Ignoring a partial rectangle clear of an unordered access view.\n");
+        return;
+    }
+    /* FIXME: convert the color to integers for integer view formats; only float and normalized formats are cleared */
+    wined3d_device_context_clear_uav_float(context->wined3d_context, view->wined3d_view, (const struct wined3d_vec4 *)color);
+}
+
+static void STDMETHODCALLTYPE d3d11_device_context_ClearView(ID3D11DeviceContext4 *iface, ID3D11View *view,
+        const FLOAT color[4], const D3D11_RECT *rects, UINT rect_count)
+{
+    struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
+    ID3D11UnorderedAccessView *uav;
+    ID3D11RenderTargetView *rtv;
+
+    TRACE("iface %p, view %p, color %s, rects %p, rect_count %u.\n", iface, view, debug_float4(color), rects, rect_count);
+
+    if (!view)
+        return;
+
+    if (SUCCEEDED(ID3D11View_QueryInterface(view, &IID_ID3D11RenderTargetView, (void **)&rtv)))
+    {
+        d3d11_device_context_clear_rtv_rects(context, unsafe_impl_from_ID3D11RenderTargetView(rtv), color, rects,
+                rect_count);
+        ID3D11RenderTargetView_Release(rtv);
+        return;
+    }
+    if (SUCCEEDED(ID3D11View_QueryInterface(view, &IID_ID3D11UnorderedAccessView, (void **)&uav)))
+    {
+        d3d11_device_context_clear_uav_rects(context, unsafe_impl_from_ID3D11UnorderedAccessView(uav), color, rects,
+                rect_count);
+        ID3D11UnorderedAccessView_Release(uav);
+        return;
+    }
+    WARN("Ignoring a clear of view %p, which is neither a render target nor an unordered access view.\n", view);
 }
 
 static void STDMETHODCALLTYPE d3d11_device_context_DiscardView1(ID3D11DeviceContext4 *iface, ID3D11View *view,
@@ -4160,6 +4349,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateBuffer(ID3D11Device5 *iface,
     if (FAILED(hr = d3d_buffer_create(device, desc, data, &object)))
         return hr;
 
+    if (!buffer)
+    {
+        ID3D11Buffer_Release(&object->ID3D11Buffer_iface);
+        return S_FALSE;
+    }
     *buffer = &object->ID3D11Buffer_iface;
 
     return S_OK;
@@ -4177,6 +4371,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateTexture1D(ID3D11Device5 *ifa
     if (FAILED(hr = d3d_texture1d_create(device, desc, data, &object)))
         return hr;
 
+    if (!texture)
+    {
+        ID3D11Texture1D_Release(&object->ID3D11Texture1D_iface);
+        return S_FALSE;
+    }
     *texture = &object->ID3D11Texture1D_iface;
 
     return S_OK;
@@ -4194,6 +4393,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateTexture2D(ID3D11Device5 *ifa
     if (FAILED(hr = d3d_texture2d_create(device, desc, NULL, data, &object)))
         return hr;
 
+    if (!texture)
+    {
+        ID3D11Texture2D_Release(&object->ID3D11Texture2D_iface);
+        return S_FALSE;
+    }
     *texture = &object->ID3D11Texture2D_iface;
 
     return S_OK;
@@ -4211,6 +4415,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateTexture3D(ID3D11Device5 *ifa
     if (FAILED(hr = d3d_texture3d_create(device, desc, data, &object)))
         return hr;
 
+    if (!texture)
+    {
+        ID3D11Texture3D_Release(&object->ID3D11Texture3D_iface);
+        return S_FALSE;
+    }
     *texture = &object->ID3D11Texture3D_iface;
 
     return S_OK;
@@ -4225,7 +4434,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateShaderResourceView(ID3D11Dev
 
     TRACE("iface %p, resource %p, desc %p, view %p.\n", iface, resource, desc, view);
 
-    *view = NULL;
+    if (view)
+        *view = NULL;
 
     if (!resource)
         return E_INVALIDARG;
@@ -4233,6 +4443,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateShaderResourceView(ID3D11Dev
     if (FAILED(hr = d3d_shader_resource_view_create(device, resource, desc, &object)))
         return hr;
 
+    if (!view)
+    {
+        ID3D11ShaderResourceView_Release(&object->ID3D11ShaderResourceView_iface);
+        return S_FALSE;
+    }
     *view = &object->ID3D11ShaderResourceView_iface;
 
     return S_OK;
@@ -4247,11 +4462,17 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateUnorderedAccessView(ID3D11De
 
     TRACE("iface %p, resource %p, desc %p, view %p.\n", iface, resource, desc, view);
 
-    *view = NULL;
+    if (view)
+        *view = NULL;
 
     if (FAILED(hr = d3d11_unordered_access_view_create(device, resource, desc, &object)))
         return hr;
 
+    if (!view)
+    {
+        ID3D11UnorderedAccessView_Release(&object->ID3D11UnorderedAccessView_iface);
+        return S_FALSE;
+    }
     *view = &object->ID3D11UnorderedAccessView_iface;
 
     return S_OK;
@@ -4266,7 +4487,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateRenderTargetView(ID3D11Devic
 
     TRACE("iface %p, resource %p, desc %p, view %p.\n", iface, resource, desc, view);
 
-    *view = NULL;
+    if (view)
+        *view = NULL;
 
     if (!resource)
         return E_INVALIDARG;
@@ -4274,6 +4496,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateRenderTargetView(ID3D11Devic
     if (FAILED(hr = d3d_rendertarget_view_create(device, resource, desc, &object)))
         return hr;
 
+    if (!view)
+    {
+        ID3D11RenderTargetView_Release(&object->ID3D11RenderTargetView_iface);
+        return S_FALSE;
+    }
     *view = &object->ID3D11RenderTargetView_iface;
 
     return S_OK;
@@ -4288,11 +4515,17 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateDepthStencilView(ID3D11Devic
 
     TRACE("iface %p, resource %p, desc %p, view %p.\n", iface, resource, desc, view);
 
-    *view = NULL;
+    if (view)
+        *view = NULL;
 
     if (FAILED(hr = d3d_depthstencil_view_create(device, resource, desc, &object)))
         return hr;
 
+    if (!view)
+    {
+        ID3D11DepthStencilView_Release(&object->ID3D11DepthStencilView_iface);
+        return S_FALSE;
+    }
     *view = &object->ID3D11DepthStencilView_iface;
 
     return S_OK;
@@ -4314,6 +4547,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateInputLayout(ID3D11Device5 *i
             shader_byte_code, shader_byte_code_length, &object)))
         return hr;
 
+    if (!input_layout)
+    {
+        ID3D11InputLayout_Release(&object->ID3D11InputLayout_iface);
+        return S_FALSE;
+    }
     *input_layout = &object->ID3D11InputLayout_iface;
 
     return S_OK;
@@ -4329,7 +4567,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateVertexShader(ID3D11Device5 *
     TRACE("iface %p, byte_code %p, byte_code_length %Iu, class_linkage %p, shader %p.\n",
             iface, byte_code, byte_code_length, class_linkage, shader);
 
-    *shader = NULL;
+    if (shader)
+        *shader = NULL;
 
     if (class_linkage)
         FIXME("Class linkage is not implemented yet.\n");
@@ -4337,6 +4576,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateVertexShader(ID3D11Device5 *
     if (FAILED(hr = d3d_vertex_shader_create(device, byte_code, byte_code_length, &object)))
         return hr;
 
+    if (!shader)
+    {
+        ID3D11VertexShader_Release(&object->ID3D11VertexShader_iface);
+        return S_FALSE;
+    }
     *shader = &object->ID3D11VertexShader_iface;
 
     return S_OK;
@@ -4352,7 +4596,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateGeometryShader(ID3D11Device5
     TRACE("iface %p, byte_code %p, byte_code_length %Iu, class_linkage %p, shader %p.\n",
             iface, byte_code, byte_code_length, class_linkage, shader);
 
-    *shader = NULL;
+    if (shader)
+        *shader = NULL;
 
     if (class_linkage)
         FIXME("Class linkage is not implemented yet.\n");
@@ -4361,6 +4606,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateGeometryShader(ID3D11Device5
             NULL, 0, NULL, 0, 0, &object)))
         return hr;
 
+    if (!shader)
+    {
+        ID3D11GeometryShader_Release(&object->ID3D11GeometryShader_iface);
+        return S_FALSE;
+    }
     *shader = &object->ID3D11GeometryShader_iface;
 
     return S_OK;
@@ -4380,7 +4630,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateGeometryShaderWithStreamOutp
             iface, byte_code, byte_code_length, so_entries, entry_count, buffer_strides, strides_count,
             rasterizer_stream, class_linkage, shader);
 
-    *shader = NULL;
+    if (shader)
+        *shader = NULL;
 
     if (class_linkage)
         FIXME("Class linkage is not implemented yet.\n");
@@ -4391,6 +4642,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateGeometryShaderWithStreamOutp
         return hr;
     }
 
+    if (!shader)
+    {
+        ID3D11GeometryShader_Release(&object->ID3D11GeometryShader_iface);
+        return S_FALSE;
+    }
     *shader = &object->ID3D11GeometryShader_iface;
 
     return hr;
@@ -4406,7 +4662,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreatePixelShader(ID3D11Device5 *i
     TRACE("iface %p, byte_code %p, byte_code_length %Iu, class_linkage %p, shader %p.\n",
             iface, byte_code, byte_code_length, class_linkage, shader);
 
-    *shader = NULL;
+    if (shader)
+        *shader = NULL;
 
     if (class_linkage)
         FIXME("Class linkage is not implemented yet.\n");
@@ -4414,6 +4671,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreatePixelShader(ID3D11Device5 *i
     if (FAILED(hr = d3d_pixel_shader_create(device, byte_code, byte_code_length, &object)))
         return hr;
 
+    if (!shader)
+    {
+        ID3D11PixelShader_Release(&object->ID3D11PixelShader_iface);
+        return S_FALSE;
+    }
     *shader = &object->ID3D11PixelShader_iface;
 
     return S_OK;
@@ -4429,7 +4691,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateHullShader(ID3D11Device5 *if
     TRACE("iface %p, byte_code %p, byte_code_length %Iu, class_linkage %p, shader %p.\n",
             iface, byte_code, byte_code_length, class_linkage, shader);
 
-    *shader = NULL;
+    if (shader)
+        *shader = NULL;
 
     if (class_linkage)
         FIXME("Class linkage is not implemented yet.\n");
@@ -4437,6 +4700,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateHullShader(ID3D11Device5 *if
     if (FAILED(hr = d3d11_hull_shader_create(device, byte_code, byte_code_length, &object)))
         return hr;
 
+    if (!shader)
+    {
+        ID3D11HullShader_Release(&object->ID3D11HullShader_iface);
+        return S_FALSE;
+    }
     *shader = &object->ID3D11HullShader_iface;
 
     return S_OK;
@@ -4452,7 +4720,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateDomainShader(ID3D11Device5 *
     TRACE("iface %p, byte_code %p, byte_code_length %Iu, class_linkage %p, shader %p.\n",
             iface, byte_code, byte_code_length, class_linkage, shader);
 
-    *shader = NULL;
+    if (shader)
+        *shader = NULL;
 
     if (class_linkage)
         FIXME("Class linkage is not implemented yet.\n");
@@ -4460,6 +4729,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateDomainShader(ID3D11Device5 *
     if (FAILED(hr = d3d11_domain_shader_create(device, byte_code, byte_code_length, &object)))
         return hr;
 
+    if (!shader)
+    {
+        ID3D11DomainShader_Release(&object->ID3D11DomainShader_iface);
+        return S_FALSE;
+    }
     *shader = &object->ID3D11DomainShader_iface;
 
     return S_OK;
@@ -4475,7 +4749,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateComputeShader(ID3D11Device5 
     TRACE("iface %p, byte_code %p, byte_code_length %Iu, class_linkage %p, shader %p.\n",
             iface, byte_code, byte_code_length, class_linkage, shader);
 
-    *shader = NULL;
+    if (shader)
+        *shader = NULL;
 
     if (class_linkage)
         FIXME("Class linkage is not implemented yet.\n");
@@ -4483,6 +4758,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateComputeShader(ID3D11Device5 
     if (FAILED(hr = d3d11_compute_shader_create(device, byte_code, byte_code_length, &object)))
         return hr;
 
+    if (!shader)
+    {
+        ID3D11ComputeShader_Release(&object->ID3D11ComputeShader_iface);
+        return S_FALSE;
+    }
     *shader = &object->ID3D11ComputeShader_iface;
 
     return S_OK;
@@ -4517,6 +4797,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateBlendState1(ID3D11Device5 *i
     if (FAILED(hr = d3d_blend_state_create(device, desc, &object)))
         return hr;
 
+    if (!state)
+    {
+        ID3D11BlendState1_Release(&object->ID3D11BlendState1_iface);
+        return S_FALSE;
+    }
     *state = &object->ID3D11BlendState1_iface;
 
     return S_OK;
@@ -4564,6 +4849,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateDepthStencilState(ID3D11Devi
     if (FAILED(hr = d3d_depthstencil_state_create(device, desc, &object)))
         return hr;
 
+    if (!depth_stencil_state)
+    {
+        ID3D11DepthStencilState_Release(&object->ID3D11DepthStencilState_iface);
+        return S_FALSE;
+    }
     *depth_stencil_state = &object->ID3D11DepthStencilState_iface;
 
     return S_OK;
@@ -4589,6 +4879,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateRasterizerState(ID3D11Device
     if (FAILED(hr = d3d_rasterizer_state_create(device, &desc2, &object)))
         return hr;
 
+    if (!rasterizer_state)
+    {
+        ID3D11RasterizerState2_Release(&object->ID3D11RasterizerState2_iface);
+        return S_FALSE;
+    }
     *rasterizer_state = (ID3D11RasterizerState *)&object->ID3D11RasterizerState2_iface;
 
     return S_OK;
@@ -4606,6 +4901,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateSamplerState(ID3D11Device5 *
     if (FAILED(hr = d3d_sampler_state_create(device, desc, &object)))
         return hr;
 
+    if (!sampler_state)
+    {
+        ID3D11SamplerState_Release(&object->ID3D11SamplerState_iface);
+        return S_FALSE;
+    }
     *sampler_state = &object->ID3D11SamplerState_iface;
 
     return S_OK;
@@ -4717,6 +5017,13 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedResource(ID3D11Device5 *
 {
     FIXME("iface %p, resource %p, iid %s, out %p stub!\n", iface, resource, debugstr_guid(iid), out);
 
+#ifdef __REACTOS__
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!resource)
+        return E_INVALIDARG;
+#endif
     return E_NOTIMPL;
 }
 
@@ -4757,6 +5064,12 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFormatSupport(ID3D11Device5 *
 
 #ifdef __REACTOS__
     TRACE("iface %p, format %u, format_support %p.\n", iface, format, format_support);
+
+    if (format == DXGI_FORMAT_UNKNOWN)
+    {
+        *format_support = D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
+        return S_OK;
+    }
 #else
     FIXME("iface %p, format %u, format_support %p partial-stub!\n", iface, format, format_support);
 #endif
@@ -5182,7 +5495,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFeatureSupport(ID3D11Device5 
             options->UAVOnlyRenderingForcedSampleCount = FALSE;
             options->DiscardAPIsSeenByDriver = FALSE;
             options->FlagsForUpdateAndCopySeenByDriver = FALSE;
-            options->ClearView = FALSE;
+            options->ClearView = TRUE;
             options->CopyWithOverlap = FALSE;
             options->ConstantBufferPartialUpdate = TRUE;
             options->ConstantBufferOffsetting = TRUE;
@@ -5312,6 +5625,45 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFeatureSupport(ID3D11Device5 
 
             return d3d11_device_CheckFormatSupport(iface, data->InFormat, &data->OutFormatSupport);
         }
+
+#ifdef __REACTOS__
+        case D3D11_FEATURE_FORMAT_SUPPORT2:
+        {
+            D3D11_FEATURE_DATA_FORMAT_SUPPORT2 *data = feature_support_data;
+            DXGI_FORMAT format;
+            UINT support = 0;
+
+            if (feature_support_data_size != sizeof(*data))
+            {
+                WARN("Invalid size %u for D3D11_FEATURE_FORMAT_SUPPORT2.\n", feature_support_data_size);
+                return E_INVALIDARG;
+            }
+
+            format = data->InFormat;
+            data->OutFormatSupport2 = 0;
+            if (format == DXGI_FORMAT_UNKNOWN || FAILED(d3d11_device_CheckFormatSupport(iface, format, &support))
+                    || !support)
+                return E_FAIL;
+            if (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)
+                data->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+            if (device->state->feature_level >= D3D_FEATURE_LEVEL_11_0
+                    && (format == DXGI_FORMAT_R32_UINT || format == DXGI_FORMAT_R32_SINT))
+                data->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_ADD
+                        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS
+                        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE
+                        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX
+                        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
+            if (device->state->feature_level >= D3D_FEATURE_LEVEL_11_0 && (format == DXGI_FORMAT_R32_UINT
+                    || format == DXGI_FORMAT_R32_SINT || format == DXGI_FORMAT_R32_FLOAT))
+                data->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE
+                        | D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
+            if (format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_R10G10B10A2_UNORM
+                    || format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM
+                    || format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_YUY2)
+                data->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_DISPLAYABLE;
+            return data->OutFormatSupport2 ? S_OK : E_FAIL;
+        }
+#endif
 
         case D3D11_FEATURE_D3D9_SIMPLE_INSTANCING_SUPPORT:
         {
@@ -5470,11 +5822,29 @@ static D3D_FEATURE_LEVEL STDMETHODCALLTYPE d3d11_device_GetFeatureLevel(ID3D11De
     return device->state->feature_level;
 }
 
+static UINT d3d_device_get_creation_flags(struct d3d_device *device)
+{
+    IWineDXGIDevice *dxgi_device;
+    UINT flags;
+
+    if (FAILED(IUnknown_QueryInterface(device->outer_unk, &IID_IWineDXGIDevice, (void **)&dxgi_device)))
+    {
+        ERR("Device should implement IWineDXGIDevice.\n");
+        return 0;
+    }
+    flags = IWineDXGIDevice_get_creation_flags(dxgi_device);
+    IWineDXGIDevice_Release(dxgi_device);
+
+    return flags;
+}
+
 static UINT STDMETHODCALLTYPE d3d11_device_GetCreationFlags(ID3D11Device5 *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    struct d3d_device *device = impl_from_ID3D11Device5(iface);
 
-    return 0;
+    TRACE("iface %p.\n", iface);
+
+    return d3d_device_get_creation_flags(device);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d11_device_GetDeviceRemovedReason(ID3D11Device5 *iface)
@@ -5555,6 +5925,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateRasterizerState1(ID3D11Devic
     if (FAILED(hr = d3d_rasterizer_state_create(device, &desc2, &object)))
         return hr;
 
+    if (!state)
+    {
+        ID3D11RasterizerState2_Release(&object->ID3D11RasterizerState2_iface);
+        return S_FALSE;
+    }
     *state = (ID3D11RasterizerState1 *)&object->ID3D11RasterizerState2_iface;
 
     return S_OK;
@@ -5634,6 +6009,13 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedResource1(ID3D11Device5 
 {
     FIXME("iface %p, handle %p, iid %s, resource %p stub!\n", iface, handle, debugstr_guid(iid), resource);
 
+#ifdef __REACTOS__
+    if (!resource)
+        return E_INVALIDARG;
+    *resource = NULL;
+    if (!handle)
+        return E_INVALIDARG;
+#endif
     return E_NOTIMPL;
 }
 
@@ -5713,6 +6095,11 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateRasterizerState2(ID3D11Devic
     if (FAILED(hr = d3d_rasterizer_state_create(device, desc, &object)))
         return hr;
 
+    if (!state)
+    {
+        ID3D11RasterizerState2_Release(&object->ID3D11RasterizerState2_iface);
+        return S_FALSE;
+    }
     *state = &object->ID3D11RasterizerState2_iface;
 
     return S_OK;
@@ -6822,11 +7209,22 @@ static void STDMETHODCALLTYPE d3d10_device_IAGetVertexBuffers(ID3D10Device1 *ifa
     for (i = 0; i < buffer_count; ++i)
     {
         struct wined3d_buffer *wined3d_buffer = NULL;
+        unsigned int offset = 0, stride = 0;
         struct d3d_buffer *buffer_impl;
 
         if (FAILED(wined3d_device_context_get_stream_source(device->immediate_context.wined3d_context, start_slot + i,
-                &wined3d_buffer, &offsets[i], &strides[i])))
+                &wined3d_buffer, &offset, &stride)))
+        {
             ERR("Failed to get vertex buffer.\n");
+            wined3d_buffer = NULL;
+            offset = stride = 0;
+        }
+        if (strides)
+            strides[i] = stride;
+        if (offsets)
+            offsets[i] = offset;
+        if (!buffers)
+            continue;
 
         if (!wined3d_buffer)
         {
@@ -6854,7 +7252,13 @@ static void STDMETHODCALLTYPE d3d10_device_IAGetIndexBuffer(ID3D10Device1 *iface
     wined3d_mutex_lock();
     wined3d_buffer = wined3d_device_context_get_index_buffer(
             device->immediate_context.wined3d_context, &wined3d_format, offset);
-    *format = dxgi_format_from_wined3dformat(wined3d_format);
+    if (format)
+        *format = dxgi_format_from_wined3dformat(wined3d_format);
+    if (!buffer)
+    {
+        wined3d_mutex_unlock();
+        return;
+    }
     if (!wined3d_buffer)
     {
         wined3d_mutex_unlock();
@@ -7718,10 +8122,36 @@ static HRESULT STDMETHODCALLTYPE d3d10_device_CreateBlendState1(ID3D10Device1 *i
         const D3D10_BLEND_DESC1 *desc, ID3D10BlendState1 **blend_state)
 {
     struct d3d_device *device = impl_from_ID3D10Device(iface);
+    const D3D10_RENDER_TARGET_BLEND_DESC1 *first_target = NULL;
     ID3D11BlendState *object;
+    BOOL mixed_enables = FALSE;
+    unsigned int i;
     HRESULT hr;
 
     TRACE("iface %p, desc %p, blend_state %p.\n", iface, desc, blend_state);
+
+    if (desc && desc->IndependentBlendEnable && device->state->feature_level < D3D_FEATURE_LEVEL_10_1)
+    {
+        BOOL first_enable = !!desc->RenderTarget[0].BlendEnable;
+
+        for (i = 0; i < ARRAY_SIZE(desc->RenderTarget); ++i)
+        {
+            const D3D10_RENDER_TARGET_BLEND_DESC1 *target = &desc->RenderTarget[i];
+
+            mixed_enables |= !!target->BlendEnable != first_enable;
+            if (!target->BlendEnable)
+                continue;
+            if (!first_target)
+                first_target = target;
+            else if (target->SrcBlend != first_target->SrcBlend || target->DestBlend != first_target->DestBlend
+                    || target->BlendOp != first_target->BlendOp || target->SrcBlendAlpha != first_target->SrcBlendAlpha
+                    || target->DestBlendAlpha != first_target->DestBlendAlpha
+                    || target->BlendOpAlpha != first_target->BlendOpAlpha)
+                return E_INVALIDARG;
+        }
+        if (mixed_enables && device->state->feature_level < D3D_FEATURE_LEVEL_10_0)
+            return E_OUTOFMEMORY;
+    }
 
     if (FAILED(hr = d3d11_device_CreateBlendState(&device->ID3D11Device5_iface, (const D3D11_BLEND_DESC *)desc, &object)))
         return hr;
@@ -7918,9 +8348,11 @@ static HRESULT STDMETHODCALLTYPE d3d10_device_CheckCounter(ID3D10Device1 *iface,
 
 static UINT STDMETHODCALLTYPE d3d10_device_GetCreationFlags(ID3D10Device1 *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    struct d3d_device *device = impl_from_ID3D10Device(iface);
 
-    return 0;
+    TRACE("iface %p.\n", iface);
+
+    return d3d_device_get_creation_flags(device);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d10_device_OpenSharedResource(ID3D10Device1 *iface,

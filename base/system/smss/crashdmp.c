@@ -264,7 +264,7 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
     if (SmpIsDedicatedCrashDumpActive())
         return FALSE;
 
-    DPRINT1("SMSS: Inspecting `%wZ' for a crash dump\n", FileName);
+    DPRINT("SMSS: Inspecting `%wZ' for a crash dump\n", FileName);
 
     InitializeObjectAttributes(&ObjectAttributes, FileName, OBJ_CASE_INSENSITIVE, NULL, NULL);
     Status = NtOpenFile(&PageFileHandle, FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatus, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_NO_INTERMEDIATE_BUFFERING);
@@ -297,7 +297,7 @@ SmpCheckForCrashDump(IN PUNICODE_STRING FileName)
          (Header->DumpType != DUMP_TYPE_BITMAP_KERNEL)) ||
         (Header->RequiredDumpSpace.QuadPart < DUMP_HEADER64_SIZE))
     {
-        DPRINT1("SMSS: No valid crash dump in `%wZ' (%08lx/%08lx, type %lu, size %I64d)\n", FileName, Header->Signature, Header->ValidDump, Header->DumpType, Header->RequiredDumpSpace.QuadPart);
+        DPRINT("SMSS: No valid crash dump in `%wZ' (%08lx/%08lx, type %lu, size %I64d)\n", FileName, Header->Signature, Header->ValidDump, Header->DumpType, Header->RequiredDumpSpace.QuadPart);
         goto Cleanup;
     }
 

@@ -150,6 +150,8 @@ typedef struct _ADDRESS_FILE {
     LIST_ENTRY ReceiveQueue;              /* List of outstanding receive requests */
     LIST_ENTRY DatagramQueue;
     ULONG QueuedBytes;
+    ULONG DeferredReceiveBytes;
+    ULONG ReceiveWindow;
     LIST_ENTRY TransmitQueue;             /* List of outstanding transmit requests */
     struct _CONNECTION_ENDPOINT *Connection;
     /* Associated connection or NULL if no associated connection exist */

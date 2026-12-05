@@ -29,8 +29,8 @@
  @ stdcall FltAcquirePushLockSharedEx(ptr long)
  @ stdcall FltAcquireResourceExclusive(ptr)
  @ stdcall FltAcquireResourceShared(ptr)
- @ stub FltAddOpenReparseEntry
- @ stub FltAdjustDeviceStackSizeForIoRedirection
+ @ stdcall FltAddOpenReparseEntry(ptr ptr ptr)
+ @ stdcall FltAdjustDeviceStackSizeForIoRedirection(ptr ptr ptr)
  @ stdcall FltAllocateCallbackData(ptr ptr ptr)
  @ stdcall FltAllocateCallbackDataEx(ptr ptr long ptr)
  @ stdcall FltAllocateContext(ptr long ptr long ptr)
@@ -38,10 +38,10 @@
  @ stdcall FltAllocateExtraCreateParameter(ptr ptr long long ptr long ptr)
  @ stdcall FltAllocateExtraCreateParameterFromLookasideList(ptr ptr long long ptr ptr ptr)
  @ stdcall FltAllocateExtraCreateParameterList(ptr long ptr)
- @ stub FltAllocateFileLock
+ @ stdcall FltAllocateFileLock(ptr ptr)
  @ stdcall FltAllocateGenericWorkItem()
  @ stdcall FltAllocatePoolAlignedWithTag(ptr long ptr long)
- @ stub FltApplyPriorityInfoThread
+ @ stdcall FltApplyPriorityInfoThread(ptr ptr ptr)
  @ stdcall FltAttachVolumeAtAltitude(ptr ptr ptr ptr ptr)
  @ stdcall FltCancelFileOpen(ptr ptr)
  @ stdcall FltCancelIo(ptr)
@@ -54,10 +54,10 @@
  @ stdcall FltCbdqRemoveIo(ptr ptr)
  @ stdcall FltCbdqRemoveNextIo(ptr ptr)
  @ stdcall FltCheckAndGrowNameControl(ptr long)
- @ stub FltCheckLockForReadAccess
- @ stub FltCheckLockForWriteAccess
- @ stub FltCheckOplock
- @ stub FltCheckOplockEx
+ @ stdcall FltCheckLockForReadAccess(ptr ptr)
+ @ stdcall FltCheckLockForWriteAccess(ptr ptr)
+ @ stdcall FltCheckOplock(ptr ptr ptr ptr ptr)
+ @ stdcall FltCheckOplockEx(ptr ptr long ptr ptr ptr)
  @ stdcall FltClearCallbackDataDirty(ptr)
  @ stdcall FltClearCancelCompletion(ptr)
  @ stdcall FltCloseSectionForDataScan(ptr)
@@ -66,15 +66,15 @@
  @ stdcall FltCompareInstanceAltitudes(ptr ptr)
  @ stdcall FltCompletePendedPostOperation(ptr)
  @ stdcall FltCompletePendedPreOperation(ptr long ptr)
- @ stub FltCopyOpenReparseList
+ @ stdcall FltCopyOpenReparseList(ptr ptr ptr)
  @ stdcall FltCreateFileEx2(ptr ptr ptr ptr long ptr ptr ptr long long long long ptr long long ptr)
- @ stub FltCreateMailslotFile
- @ stub FltCreateNamedPipeFile
+ @ stdcall FltCreateMailslotFile(ptr ptr ptr ptr long ptr ptr long long long ptr ptr)
+ @ stdcall FltCreateNamedPipeFile(ptr ptr ptr ptr long ptr ptr long long long long long long long long long ptr ptr)
  @ stdcall FltCreateSectionForDataScan(ptr ptr ptr long ptr ptr long long long ptr ptr ptr)
  @ stdcall FltCreateSystemVolumeInformationFolder(ptr)
- @ stub FltCurrentBatchOplock
- @ stub FltCurrentOplock
- @ stub FltCurrentOplockH
+ @ stdcall FltCurrentBatchOplock(ptr)
+ @ stdcall FltCurrentOplock(ptr)
+ @ stdcall FltCurrentOplockH(ptr)
  @ stdcall FltDecodeParameters(ptr ptr ptr ptr ptr)
  @ stdcall FltDeleteContext(ptr)
  @ stdcall FltDeleteExtraCreateParameterLookasideList(ptr ptr long)
@@ -96,27 +96,27 @@
  @ stdcall FltEnumerateInstanceInformationByVolumeName(ptr long long ptr long ptr)
  @ stdcall FltEnumerateInstances(ptr ptr ptr long ptr)
  @ stdcall FltEnumerateVolumeInformation(ptr long long ptr long ptr)
- @ stub FltFastIoMdlRead
- @ stub FltFastIoMdlReadComplete
- @ stub FltFastIoMdlWriteComplete
- @ stub FltFastIoPrepareMdlWrite
+ @ stdcall FltFastIoMdlRead(ptr ptr ptr long long ptr ptr)
+ @ stdcall FltFastIoMdlReadComplete(ptr ptr ptr)
+ @ stdcall FltFastIoMdlWriteComplete(ptr ptr ptr ptr)
+ @ stdcall FltFastIoPrepareMdlWrite(ptr ptr ptr long long ptr ptr)
  @ stdcall FltFindExtraCreateParameter(ptr ptr ptr ptr ptr)
  @ stdcall FltFlushBuffers(ptr ptr)
- @ stub FltFlushBuffers2
+ @ stdcall FltFlushBuffers2(ptr ptr long ptr)
  @ stdcall FltFreeCallbackData(ptr)
  @ stdcall FltFreeDeferredIoWorkItem(ptr)
  @ stdcall FltFreeExtraCreateParameter(ptr ptr)
  @ stdcall FltFreeExtraCreateParameterList(ptr ptr)
- @ stub FltFreeFileLock
+ @ stdcall FltFreeFileLock(ptr)
  @ stdcall FltFreeGenericWorkItem(ptr)
- @ stub FltFreeOpenReparseList
+ @ stdcall FltFreeOpenReparseList(ptr ptr)
  @ stdcall FltFreePoolAlignedWithTag(ptr ptr long)
  @ stdcall FltFsControlFile(ptr ptr long ptr long ptr long ptr)
- @ stub FltGetActivityIdCallbackData
+ @ stdcall FltGetActivityIdCallbackData(ptr ptr)
  @ stdcall FltGetBottomInstance(ptr ptr)
  @ stdcall FltGetContexts(ptr long ptr)
  @ stdcall FltGetContextsEx(ptr long ptr ptr)
- @ stub FltGetCopyInformationFromCallbackData
+ @ stdcall FltGetCopyInformationFromCallbackData(ptr ptr)
  @ stdcall FltGetDeviceObject(ptr ptr)
  @ stdcall FltGetEcpListFromCallbackData(ptr ptr ptr)
  @ stdcall FltGetFileContext(ptr ptr ptr)
@@ -124,15 +124,15 @@
  @ stdcall FltGetFilterFromInstance(ptr ptr)
  @ stdcall FltGetFilterFromName(ptr ptr)
  @ stdcall FltGetFilterInformation(ptr long ptr long ptr)
- @ stub FltGetFsZeroingOffset
+ @ cdecl FltGetFsZeroingOffset(ptr ptr)
  @ stdcall FltGetInstanceContext(ptr ptr)
  @ stdcall FltGetInstanceInformation(ptr long ptr long ptr)
- @ stub FltGetIoAttributionHandleFromCallbackData
+ @ stdcall FltGetIoAttributionHandleFromCallbackData(ptr)
  @ stub FltGetIoCacheIntention
- @ stub FltGetIoPriorityHint
- @ stub FltGetIoPriorityHintFromCallbackData
- @ stub FltGetIoPriorityHintFromFileObject
- @ stub FltGetIoPriorityHintFromThread
+ @ stdcall FltGetIoPriorityHint(ptr)
+ @ stdcall FltGetIoPriorityHintFromCallbackData(ptr)
+ @ stdcall FltGetIoPriorityHintFromFileObject(ptr)
+ @ stdcall FltGetIoPriorityHintFromThread(ptr)
  @ stdcall FltGetIrpName(long)
  @ stdcall FltGetLowerInstance(ptr ptr)
  @ stdcall FltGetNewSystemBufferAddress(ptr)
@@ -159,8 +159,8 @@
  @ stdcall FltGetVolumeInformation(ptr long ptr long ptr)
  @ stdcall FltGetVolumeInstanceFromName(ptr ptr ptr ptr)
  @ stdcall FltInitExtraCreateParameterLookasideList(ptr ptr long ptr long)
- @ stub FltInitializeFileLock
- @ stub FltInitializeOplock
+ @ stdcall FltInitializeFileLock(ptr)
+ @ stdcall FltInitializeOplock(ptr)
  @ stdcall FltInitializePushLock(ptr)
  @ stdcall FltInsertExtraCreateParameter(ptr ptr ptr)
  @ stdcall FltIs32bitProcess(ptr)
@@ -170,25 +170,25 @@
  @ stdcall FltIsEcpFromUserMode(ptr ptr)
  @ stdcall FltIsFltMgrVolumeDeviceObject(ptr)
  @ stdcall FltIsIoCanceled(ptr)
- @ stub FltIsIoRedirectionAllowed
- @ stub FltIsIoRedirectionAllowedForOperation
+ @ stdcall FltIsIoRedirectionAllowed(ptr ptr ptr)
+ @ stdcall FltIsIoRedirectionAllowedForOperation(ptr ptr ptr ptr)
  @ stdcall FltIsOperationSynchronous(ptr)
  @ stdcall FltIsVolumeSnapshot(ptr ptr)
  @ stdcall FltIsVolumeWritable(ptr ptr)
  @ stdcall FltLoadFilter(ptr)
  @ stdcall FltLockUserBuffer(ptr)
- @ stub FltMupGetProviderInfoFromFileObject
- @ stub FltNotifyFilterChangeDirectory
+ @ stdcall FltMupGetProviderInfoFromFileObject(ptr ptr long ptr ptr)
+ @ stdcall FltNotifyFilterChangeDirectory(ptr ptr ptr ptr long long long ptr ptr ptr ptr)
  @ stdcall FltObjectReference(ptr)
- @ stub FltOpenVolume
- @ stub FltOplockBreakH
- @ stub FltOplockBreakToNone
- @ stub FltOplockBreakToNoneEx
- @ stub FltOplockFsctrl
- @ stub FltOplockFsctrlEx
- @ stub FltOplockIsFastIoPossible
- @ stub FltOplockIsSharedRequest
- @ stub FltOplockKeysEqual
+ @ stdcall FltOpenVolume(ptr ptr ptr)
+ @ stdcall FltOplockBreakH(ptr ptr long ptr ptr ptr)
+ @ stdcall FltOplockBreakToNone(ptr ptr ptr ptr ptr)
+ @ stdcall FltOplockBreakToNoneEx(ptr ptr long ptr ptr ptr)
+ @ stdcall FltOplockFsctrl(ptr ptr long)
+ @ stdcall FltOplockFsctrlEx(ptr ptr long long)
+ @ stdcall FltOplockIsFastIoPossible(ptr)
+ @ stdcall FltOplockIsSharedRequest(ptr)
+ @ stdcall FltOplockKeysEqual(ptr ptr)
  @ stdcall FltParseFileName(ptr ptr ptr ptr)
  @ stdcall FltParseFileNameInformation(ptr)
  @ stdcall FltPerformAsynchronousIo(ptr ptr ptr)
@@ -196,18 +196,18 @@
  @ stdcall FltPrePrepareComplete(ptr ptr ptr)
  @ stdcall FltPrepareComplete(ptr ptr ptr)
  @ stdcall FltPrepareToReuseEcp(ptr ptr)
- @ stub FltProcessFileLock
- @ stub FltPropagateActivityIdToThread
- @ stub FltPropagateIrpExtension
+ @ stdcall FltProcessFileLock(ptr ptr ptr)
+ @ stdcall FltPropagateActivityIdToThread(ptr ptr ptr)
+ @ stdcall FltPropagateIrpExtension(ptr ptr long)
  @ stdcall FltPurgeFileNameInformationCache(ptr ptr)
  @ stdcall FltQueryDirectoryFile(ptr ptr ptr long long long ptr long ptr)
  @ stdcall FltQueryDirectoryFileEx(ptr ptr ptr long long long ptr ptr)
  @ stdcall FltQueryEaFile(ptr ptr ptr long long ptr long ptr long ptr)
- @ stub FltQueryInformationByName
+ @ stdcall FltQueryInformationByName(ptr ptr ptr ptr ptr long long ptr)
  @ stdcall FltQueryInformationFile(ptr ptr ptr long long ptr)
- @ stub FltQueryQuotaInformationFile
+ @ stdcall FltQueryQuotaInformationFile(ptr ptr ptr ptr long long ptr long ptr long ptr)
  @ stdcall FltQuerySecurityObject(ptr ptr long ptr long ptr)
- @ stub FltQueryVolumeInformation
+ @ stdcall FltQueryVolumeInformation(ptr ptr ptr long long)
  @ stdcall FltQueryVolumeInformationFile(ptr ptr ptr long long ptr)
  @ stdcall FltQueueDeferredIoWorkItem(ptr ptr ptr long ptr)
  @ stdcall FltQueueGenericWorkItem(ptr ptr ptr long ptr)
@@ -216,7 +216,7 @@
  @ stdcall FltReferenceContext(ptr)
  @ stdcall FltReferenceFileNameInformation(ptr)
  @ stdcall FltRegisterForDataScan(ptr)
- @ stub FltReissueSynchronousIo
+ @ stdcall FltReissueSynchronousIo(ptr ptr)
  @ stdcall FltReleaseContext(ptr)
  @ stdcall FltReleaseContexts(ptr)
  @ stdcall FltReleaseContextsEx(ptr ptr)
@@ -224,49 +224,49 @@
  @ stdcall FltReleasePushLockEx(ptr long)
  @ stdcall FltReleaseResource(ptr)
  @ stdcall FltRemoveExtraCreateParameter(ptr ptr ptr ptr ptr)
- @ stub FltRemoveOpenReparseEntry
- @ stub FltRequestFileInfoOnCreateCompletion
+ @ stdcall FltRemoveOpenReparseEntry(ptr ptr ptr)
+ @ stdcall FltRequestFileInfoOnCreateCompletion(ptr ptr long)
  @ stdcall FltRequestOperationStatusCallback(ptr ptr ptr)
- @ stub FltRequestSecurityInfoOnCreateCompletion
+ @ stdcall FltRequestSecurityInfoOnCreateCompletion(ptr ptr long)
  @ fastcall FltRetainSwappedBufferMdlAddress(ptr)
- @ stub FltRetrieveFileInfoOnCreateCompletion
- @ stub FltRetrieveFileInfoOnCreateCompletionEx
- @ stub FltRetrieveIoPriorityInfo
+ @ stdcall FltRetrieveFileInfoOnCreateCompletion(ptr ptr long ptr)
+ @ stdcall FltRetrieveFileInfoOnCreateCompletionEx(ptr ptr long ptr ptr)
+ @ stdcall FltRetrieveIoPriorityInfo(ptr ptr ptr ptr)
  @ stdcall FltReuseCallbackData(ptr)
  @ stdcall FltRollbackComplete(ptr ptr ptr)
  @ stdcall FltRollbackEnlistment(ptr ptr ptr)
- @ stub FltSetActivityIdCallbackData
+ @ stdcall FltSetActivityIdCallbackData(ptr ptr)
  @ stdcall FltSetCallbackDataDirty(ptr)
  @ stdcall FltSetCancelCompletion(ptr ptr)
  @ stdcall FltSetEaFile(ptr ptr ptr long)
  @ stdcall FltSetEcpListIntoCallbackData(ptr ptr ptr)
  @ stdcall FltSetFileContext(ptr ptr long ptr ptr)
- @ stub FltSetFsZeroingOffset
- @ stub FltSetFsZeroingOffsetRequired
+ @ cdecl FltSetFsZeroingOffset(ptr long)
+ @ cdecl FltSetFsZeroingOffsetRequired(ptr)
  @ stdcall FltSetInformationFile(ptr ptr ptr long long)
  @ stdcall FltSetInstanceContext(ptr long ptr ptr)
  @ stub FltSetIoCacheIntention
- @ stub FltSetIoPriorityHintIntoCallbackData
- @ stub FltSetIoPriorityHintIntoFileObject
- @ stub FltSetIoPriorityHintIntoThread
- @ stub FltSetQuotaInformationFile
+ @ stdcall FltSetIoPriorityHintIntoCallbackData(ptr long)
+ @ stdcall FltSetIoPriorityHintIntoFileObject(ptr long)
+ @ stdcall FltSetIoPriorityHintIntoThread(ptr long)
+ @ stdcall FltSetQuotaInformationFile(ptr ptr ptr long)
  @ stdcall FltSetSecurityObject(ptr ptr long ptr)
  @ stdcall FltSetStreamContext(ptr ptr long ptr ptr)
  @ stdcall FltSetStreamHandleContext(ptr ptr long ptr ptr)
  @ stdcall FltSetTransactionContext(ptr ptr long ptr ptr)
  @ stdcall FltSetVolumeContext(ptr long ptr ptr)
- @ stub FltSetVolumeInformation
+ @ stdcall FltSetVolumeInformation(ptr ptr ptr long long)
  @ stdcall FltSupportsFileContexts(ptr)
  @ stdcall FltSupportsFileContextsEx(ptr ptr)
  @ stdcall FltSupportsStreamContexts(ptr)
  @ stdcall FltSupportsStreamHandleContexts(ptr)
- @ stub FltTagFile
- @ stub FltTagFileEx
- @ stub FltUninitializeFileLock
- @ stub FltUninitializeOplock
+ @ stdcall FltTagFile(ptr ptr long ptr ptr long)
+ @ stdcall FltTagFileEx(ptr ptr long ptr ptr long long ptr long)
+ @ stdcall FltUninitializeFileLock(ptr)
+ @ stdcall FltUninitializeOplock(ptr)
  @ stdcall FltUnloadFilter(ptr)
- @ stub FltUntagFile
- @ stub FltVetoBypassIo
+ @ stdcall FltUntagFile(ptr ptr long ptr)
+ @ stdcall FltVetoBypassIo(ptr ptr long ptr)
  @ stdcall FltWriteFile(ptr ptr ptr long ptr long ptr ptr ptr)
  @ stdcall FltWriteFileEx(ptr ptr ptr long ptr long ptr ptr ptr ptr ptr)
- @ stub FltpTraceRedirectedFileIo
+ @ stdcall FltpTraceRedirectedFileIo(ptr ptr)

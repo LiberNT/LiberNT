@@ -113,6 +113,29 @@ START_TEST(StrippedImageLayout)
         skip("cannot write the stripped image: %lu\n", GetLastError());
         return;
     }
+#ifdef _M_ARM64
+    /* Windows 11 on ARM64 does not start an image without relocations */
+    {
+        STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+        PROCESS_INFORMATION ProcessInfo;
+        BOOL Started;
+        DWORD Error;
+
+        (void)i;
+        (void)StackBase;
+        (void)ImageBase;
+        SetLastError(0xdeadbeef);
+        Started = CreateProcessW(Stripped, NULL, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &StartupInfo, &ProcessInfo);
+        Error = GetLastError();
+        ok(!Started && Error == ERROR_BAD_EXE_FORMAT, "stripped image: CreateProcessW returned %d, error %lu\n", Started, Error);
+        if (Started)
+        {
+            TerminateProcess(ProcessInfo.hProcess, 0);
+            CloseHandle(ProcessInfo.hThread);
+            CloseHandle(ProcessInfo.hProcess);
+        }
+    }
+#else
     for (i = 0; i < ARRAYSIZE(StackBase); i++)
     {
         StackBase[i] = ImageBase[i] = 0;
@@ -124,6 +147,7 @@ START_TEST(StrippedImageLayout)
     }
     ok(StackBase[0] == StackBase[1], "stripped image stack base moved from %p to %p\n",
        (PVOID)StackBase[0], (PVOID)StackBase[1]);
+#endif
     DeleteFileW(Stripped);
 
     if (sizeof(PVOID) < sizeof(ULONG64))

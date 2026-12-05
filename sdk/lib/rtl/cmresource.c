@@ -211,3 +211,42 @@ RtlIoEncodeMemIoResource(
     Descriptor->u.Memory.Alignment = (ULONG)(Alignment >> Shift);
     return STATUS_SUCCESS;
 }
+
+NTSTATUS
+NTAPI
+RtlFindClosestEncodableLength(
+    _In_ ULONGLONG SourceLength,
+    _Out_ PULONGLONG TargetLength)
+{
+    ULONGLONG Length;
+
+    if (SourceLength <= MAXULONG)
+    {
+        *TargetLength = SourceLength;
+        return STATUS_SUCCESS;
+    }
+
+    Length = (SourceLength + 0xff) & ~0xffULL;
+    if (Length >= SourceLength && Length <= CM_RESOURCE_MEMORY_LARGE_40_MAXLEN)
+    {
+        *TargetLength = Length;
+        return STATUS_SUCCESS;
+    }
+
+    Length = (SourceLength + 0xffff) & ~0xffffULL;
+    if (Length >= SourceLength && Length <= CM_RESOURCE_MEMORY_LARGE_48_MAXLEN)
+    {
+        *TargetLength = Length;
+        return STATUS_SUCCESS;
+    }
+
+    Length = (SourceLength + MAXULONG) & ~(ULONGLONG)MAXULONG;
+    if (Length >= SourceLength)
+    {
+        *TargetLength = Length;
+        return STATUS_SUCCESS;
+    }
+
+    *TargetLength = 0;
+    return STATUS_UNSUCCESSFUL;
+}

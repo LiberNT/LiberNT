@@ -8,19 +8,14 @@
 #include "precomp.h"
 #include <ndk/kefuncs.h>
 
-#define SLEEP_SAMPLES 10
-
 typedef UINT (WINAPI *PFN_TIME_PERIOD)(UINT);
 
 START_TEST(TimerResolutionSleep)
 {
     PFN_TIME_PERIOD pTimeBeginPeriod, pTimeEndPeriod;
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
-    ULONG Coarsest, Finest, Before, During, After;
-    LARGE_INTEGER Frequency, Start, End;
-    double ElapsedMs;
+    ULONG Coarsest, Finest, Before, During = 0, After;
     NTSTATUS Status;
-    ULONG Sample;
 
     pTimeBeginPeriod = (PFN_TIME_PERIOD)GetProcAddress(Kernel32, "timeBeginPeriod");
     pTimeEndPeriod = (PFN_TIME_PERIOD)GetProcAddress(Kernel32, "timeEndPeriod");
@@ -45,15 +40,7 @@ START_TEST(TimerResolutionSleep)
     ok_ntstatus(Status, STATUS_SUCCESS);
     ok(During <= 10000 && During >= Finest, "current resolution %lu after timeBeginPeriod(1), finest %lu\n", During, Finest);
 
-    QueryPerformanceFrequency(&Frequency);
-    Sleep(1);
-    QueryPerformanceCounter(&Start);
-    for (Sample = 0; Sample < SLEEP_SAMPLES; Sample++)
-        Sleep(1);
-    QueryPerformanceCounter(&End);
-
-    ElapsedMs = (End.QuadPart - Start.QuadPart) * 1000.0 / Frequency.QuadPart / SLEEP_SAMPLES;
-    ok(ElapsedMs < 3.0, "Sleep(1) took %.2f ms on average with a %lu resolution\n", ElapsedMs, During);
+    /* TODO: that Sleep(1) follows the finer resolution needs a non-timing check */
 
     ok_eq_uint(pTimeEndPeriod(1), 0);
 

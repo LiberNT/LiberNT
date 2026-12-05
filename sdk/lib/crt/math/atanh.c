@@ -12,15 +12,17 @@ double __cdecl atanh(double x)
 	u.i &= (uint64_t)-1/2;
 	y = u.f;
 
+	if (u.i > 0x7ff0000000000000ULL)
+		return x;
 	if (y > 1)
 	{
 		errno = EDOM;
-		return NAN;
+		return fabs((x-x)/0.0);
 	}
 	if (y == 1)
 	{
 		errno = ERANGE;
-		return s ? -INFINITY : INFINITY;
+		return x/0.0;
 	}
 
 	if (e < 0x3ff - 1) {

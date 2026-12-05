@@ -148,6 +148,7 @@ class Native12Heap final : public Native12Child<ID3D12Heap1>
 {
 public:
     D3D12_HEAP_DESC desc = {};
+    UINT64 requested_size = 0;
     D3D12DDI_HHEAP driver = {};
     D3D12DDI_HRESOURCE buffer = {};
     HANDLE identity = NULL;
@@ -189,6 +190,7 @@ public:
     UINT shared_data_size = 0;
     bool reserved = false;
     bool nt_sharing = false;
+    bool castable = false;
     D3D12_RESOURCE_DESC desc = {};
     D3D12_HEAP_PROPERTIES heap_properties = {};
     D3D12_HEAP_FLAGS heap_flags = D3D12_HEAP_FLAG_NONE;
@@ -908,24 +910,8 @@ public:
     }
 };
 
-struct Native12FormatInfo
-{
-    UINT block_width;
-    UINT block_height;
-    UINT block_bytes;
-    UINT planes;
-    UINT luma_bytes;
-};
 
-void Native12PlaneLayout(const Native12FormatInfo &format, UINT plane, UINT64 *width, UINT *height,
-        UINT *block_bytes, DXGI_FORMAT *plane_format);
-
-bool Native12GetFormatInfo(DXGI_FORMAT format, Native12FormatInfo *info);
-HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc);
-HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE_DESC *desc,
-        D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value);
-void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, bool logic_op, bool tiled,
-        D3D12_FORMAT_SUPPORT1 *support1, D3D12_FORMAT_SUPPORT2 *support2);
+void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1, UINT *support2);
 D3D12DDI_COMMAND_QUEUE_FLAGS Native12QueueFlags(D3D12_COMMAND_LIST_TYPE type);
 bool Native12VideoListError(HANDLE handle, HRESULT hr);
 UINT Native12ConvertResourceBarriers(UINT count, const D3D12_RESOURCE_BARRIER *barriers,

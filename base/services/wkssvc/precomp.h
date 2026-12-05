@@ -38,6 +38,9 @@ extern ULONG LsaAuthenticationPackage;
 
 extern WKSTA_INFO_502 WkstaInfo502;
 
+LPWSTR
+NetpCopyLsaUnicodeString(_In_ PUNICODE_STRING UnicodeString);
+
 
 /* domain.c */
 

@@ -1245,7 +1245,10 @@ SoftGpuStartDevice(
     RequiredFrameBufferSize = max(
         RequiredFrameBufferSize,
         PlatformConfig.MinimumAllocationSlabSize);
-    PreferredFrameBufferSize = RequiredFrameBufferSize;
+    PreferredFrameBufferSize = max(
+        RequiredFrameBufferSize,
+        min(PlatformConfig.PreferredAllocationSlabSize,
+            SOFTGPU_MAX_ALLOCATION_SLAB_SIZE));
     for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
     {
         PreferredFrameBufferSize = max(
@@ -1279,7 +1282,10 @@ SoftGpuStartDevice(
     while (Status == STATUS_INSUFFICIENT_RESOURCES &&
            PreferredFrameBufferSize > RequiredFrameBufferSize)
     {
-        SIZE_T NextFrameBufferSize = RequiredFrameBufferSize;
+        SIZE_T NextFrameBufferSize = max(
+            RequiredFrameBufferSize,
+            (PreferredFrameBufferSize - PreferredFrameBufferSize / 4) &
+                ~((SIZE_T)PAGE_SIZE - 1));
 
         for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
         {
@@ -2897,6 +2903,33 @@ SoftGpuRollbackOpenedAllocations(
     }
 }
 
+/* A compact or empty private record carries no size: use the allocation this adapter created */
+static
+SIZE_T
+SoftGpuCreatedAllocationSize(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ D3DKMT_HANDLE hAllocation)
+{
+    DXGKARGCB_GETHANDLEDATA HandleData;
+    PSOFTGPU_ALLOC Alloc;
+
+    PAGED_CODE();
+
+    if (Device->DxgkInterface.DxgkCbGetHandleData == NULL)
+        return 0;
+
+    RtlZeroMemory(&HandleData, sizeof(HandleData));
+    HandleData.hObject = hAllocation;
+    HandleData.Type = DXGK_HANDLE_ALLOCATION;
+    Alloc = (PSOFTGPU_ALLOC)Device->DxgkInterface.DxgkCbGetHandleData(&HandleData);
+    if (Alloc == NULL || Alloc->Magic != SOFTGPU_ALLOC_MAGIC)
+        return 0;
+
+    ASSERT(Alloc->Size != 0);
+    ASSERT(Alloc->Size <= Device->FrameBufferSize);
+    return Alloc->Size;
+}
+
 NTSTATUS
 APIENTRY
 SoftGpuDdiOpenAllocation(
@@ -3025,6 +3058,8 @@ SoftGpuDdiOpenAllocation(
              * for BLT/FILL until a surface geometry record is supplied. */
             Open->Size = PAGE_SIZE;
         }
+        if (Open->Size == 0)
+            Open->Size = SoftGpuCreatedAllocationSize(Device, pInfo->hAllocation);
 #if defined(SOFTGPU_PLATFORM_HARDWARE_3D)
         Status = SoftGpuPlatformOpenAllocation(Open);
         if (!NT_SUCCESS(Status))

@@ -234,6 +234,7 @@ static WINECRYPT_CERTSTORE *CRYPT_CreateFileStore(DWORD dwFlags,
         provInfo.rgpvStoreProvFunc = fileProvFuncs;
         provInfo.hStoreProv = info;
         store = CRYPT_ProvCreateStore(dwFlags, memStore, &provInfo);
+        if (!store) CryptMemFree(info);
     }
     return store;
 }
@@ -271,18 +272,18 @@ WINECRYPT_CERTSTORE *CRYPT_FileOpenStore(HCRYPTPROV hCryptProv, DWORD dwFlags,
 
         memStore = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0,
          CERT_STORE_CREATE_NEW_FLAG, NULL);
-        if (memStore)
+        if (memStore && CRYPT_ReadSerializedStoreFromFile(file, memStore))
+            store = CRYPT_CreateFileStore(dwFlags, memStore, file, CERT_STORE_SAVE_AS_STORE);
+
+        if (!store)
         {
-            if (CRYPT_ReadSerializedStoreFromFile(file, memStore))
-            {
-                store = CRYPT_CreateFileStore(dwFlags, memStore, file,
-                 CERT_STORE_SAVE_AS_STORE);
-                /* File store doesn't need crypto provider, so close it */
-                if (hCryptProv &&
-                 !(dwFlags & CERT_STORE_NO_CRYPT_RELEASE_FLAG))
-                    CryptReleaseContext(hCryptProv, 0);
-            }
+            DWORD error = GetLastError();
+            CertCloseStore(memStore, 0);
+            CloseHandle(file);
+            SetLastError(error);
         }
+        else if (hCryptProv && !(dwFlags & CERT_STORE_NO_CRYPT_RELEASE_FLAG))
+            CryptReleaseContext(hCryptProv, 0);
     }
     TRACE("returning %p\n", store);
     return store;

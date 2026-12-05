@@ -3637,11 +3637,18 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     }
 
     if (bRtf) {
+#ifdef __REACTOS__
+      int length_before = ME_GetTextLength(editor);
+#endif
       ME_StreamInRTFString(editor, bSelection, (char *)lParam);
       if (bSelection) {
+#ifdef __REACTOS__
+        len = ME_GetTextLength(editor) - length_before;
+#else
         /* FIXME: The length returned doesn't include the rtf control
          * characters, only the actual text. */
         len = lParam ? strlen((char *)lParam) : 0;
+#endif
       }
     } else {
       if (bUTF8 && !bUnicode) {

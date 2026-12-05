@@ -19,6 +19,27 @@ BOOLEAN
 NTAPI
 HalpFdtInitialize(VOID);
 
+struct _HAL_ACPI_DMA_WINDOW;
+
+/* DMA windows and coherency of a device-tree device below Bus; no window is the identity */
+BOOLEAN
+NTAPI
+HalpFdtQueryDma(
+    _In_ ULONG Node,
+    _In_ ULONG Bus,
+    _Out_writes_to_(MaximumCount, *WindowCount) struct _HAL_ACPI_DMA_WINDOW *Windows,
+    _In_ ULONG MaximumCount,
+    _Out_ PULONG WindowCount,
+    _Out_ PBOOLEAN Coherent);
+
+BOOLEAN
+NTAPI
+HalpFdtIsSerialController(_In_ ULONG Node);
+
+NTSTATUS
+NTAPI
+HalpFdtRegisterSerialConnection(_In_ ULONG Node, _In_ ULONG Controller, _In_ PDEVICE_OBJECT ControllerDevice);
+
 ULONG
 NTAPI
 HalpFdtEnumerateDevices(

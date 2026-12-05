@@ -1372,3 +1372,172 @@ DriverStoreDeleteDriverPackageA(
     MyFree(InfPathW);
     return hr;
 }
+
+static BOOL
+ReturnPublishedName(
+    IN PCWSTR Path,
+    OUT PWSTR ReturnBuffer,
+    IN DWORD ReturnBufferSize,
+    OUT PDWORD RequiredSize)
+{
+    PCWSTR Name = wcsrchr(Path, L'\\');
+    DWORD Length;
+
+    Name = Name ? Name + 1 : Path;
+    Length = lstrlenW(Name) + 1;
+    if (RequiredSize)
+        *RequiredSize = Length;
+    if (!ReturnBuffer)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (ReturnBufferSize < Length)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    lstrcpyW(ReturnBuffer, Name);
+    SetLastError(ERROR_SUCCESS);
+    return TRUE;
+}
+
+BOOL
+WINAPI
+SetupGetInfPublishedNameW(
+    IN PCWSTR DriverStoreLocation,
+    OUT PWSTR ReturnBuffer,
+    IN DWORD ReturnBufferSize,
+    OUT PDWORD RequiredSize)
+{
+    WCHAR Full[MAX_PATH], InfDir[MAX_PATH], Pattern[MAX_PATH], Candidate[MAX_PATH], Root[MAX_PATH];
+    WIN32_FIND_DATAW FindData;
+    HANDLE hFind;
+    DWORD Length;
+
+    if (!DriverStoreLocation || (!ReturnBuffer && ReturnBufferSize))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    Length = GetFullPathNameW(DriverStoreLocation, ARRAY_SIZE(Full), Full, NULL);
+    if (!Length || Length >= ARRAY_SIZE(Full))
+    {
+        SetLastError(ERROR_FILE_NOT_FOUND);
+        return FALSE;
+    }
+    if (GetFileAttributesW(Full) == INVALID_FILE_ATTRIBUTES)
+        return FALSE;
+
+    Length = GetSystemWindowsDirectoryW(InfDir, ARRAY_SIZE(InfDir));
+    if (!Length || Length + 6 >= ARRAY_SIZE(InfDir))
+        return FALSE;
+    lstrcatW(InfDir, L"\\inf\\");
+
+    if (!_wcsnicmp(Full, InfDir, lstrlenW(InfDir)) && !wcschr(Full + lstrlenW(InfDir), L'\\'))
+        return ReturnPublishedName(Full, ReturnBuffer, ReturnBufferSize, RequiredSize);
+
+    if (!GetRepositoryRoot(Root, ARRAY_SIZE(Root)) || _wcsnicmp(Full, Root, lstrlenW(Root)))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    lstrcpyW(Pattern, InfDir);
+    lstrcatW(Pattern, L"oem*.inf");
+    hFind = FindFirstFileW(Pattern, &FindData);
+    if (hFind != INVALID_HANDLE_VALUE)
+    {
+        do
+        {
+            if (lstrlenW(InfDir) + lstrlenW(FindData.cFileName) >= ARRAY_SIZE(Candidate))
+                continue;
+            lstrcpyW(Candidate, InfDir);
+            lstrcatW(Candidate, FindData.cFileName);
+            if (FilesAreIdentical(Candidate, Full))
+            {
+                FindClose(hFind);
+                return ReturnPublishedName(Candidate, ReturnBuffer, ReturnBufferSize, RequiredSize);
+            }
+        } while (FindNextFileW(hFind, &FindData));
+        FindClose(hFind);
+    }
+
+    SetLastError(ERROR_FILE_NOT_FOUND);
+    return FALSE;
+}
+
+static BOOL
+ReturnAnsiPath(
+    IN PCWSTR Wide,
+    OUT PSTR ReturnBuffer,
+    IN DWORD ReturnBufferSize,
+    OUT PDWORD RequiredSize)
+{
+    int Length = WideCharToMultiByte(CP_ACP, 0, Wide, -1, NULL, 0, NULL, NULL);
+
+    if (RequiredSize)
+        *RequiredSize = Length;
+    if (!ReturnBuffer || ReturnBufferSize < (DWORD)Length)
+    {
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return FALSE;
+    }
+    WideCharToMultiByte(CP_ACP, 0, Wide, -1, ReturnBuffer, Length, NULL, NULL);
+    return TRUE;
+}
+
+BOOL
+WINAPI
+SetupGetInfPublishedNameA(
+    IN PCSTR DriverStoreLocation,
+    OUT PSTR ReturnBuffer,
+    IN DWORD ReturnBufferSize,
+    OUT PDWORD RequiredSize)
+{
+    WCHAR Location[MAX_PATH], Result[MAX_PATH];
+
+    if (!DriverStoreLocation || (!ReturnBuffer && ReturnBufferSize))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!MultiByteToWideChar(CP_ACP, 0, DriverStoreLocation, -1, Location, ARRAY_SIZE(Location)))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!SetupGetInfPublishedNameW(Location, Result, ARRAY_SIZE(Result), NULL))
+        return FALSE;
+    return ReturnAnsiPath(Result, ReturnBuffer, ReturnBufferSize, RequiredSize);
+}
+
+BOOL
+WINAPI
+SetupGetInfDriverStoreLocationA(
+    IN PCSTR FileName,
+    IN PSP_ALTPLATFORM_INFO AlternativePlatformInfo,
+    IN PCSTR LocaleName,
+    OUT PSTR ReturnBuffer,
+    IN DWORD ReturnBufferSize,
+    OUT PDWORD RequiredSize)
+{
+    WCHAR File[MAX_PATH], Locale[LOCALE_NAME_MAX_LENGTH], Result[MAX_PATH];
+
+    if (!FileName || (!ReturnBuffer && ReturnBufferSize))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!MultiByteToWideChar(CP_ACP, 0, FileName, -1, File, ARRAY_SIZE(File)) ||
+        (LocaleName && !MultiByteToWideChar(CP_ACP, 0, LocaleName, -1, Locale, ARRAY_SIZE(Locale))))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!SetupGetInfDriverStoreLocationW(File, AlternativePlatformInfo, LocaleName ? Locale : NULL,
+                                         Result, ARRAY_SIZE(Result), NULL))
+        return FALSE;
+    return ReturnAnsiPath(Result, ReturnBuffer, ReturnBufferSize, RequiredSize);
+}

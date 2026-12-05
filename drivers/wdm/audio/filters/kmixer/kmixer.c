@@ -103,7 +103,7 @@ DriverEntry(
     PDRIVER_OBJECT DriverObject,
     PUNICODE_STRING RegistryPathName)
 {
-    DPRINT1("KMixer.sys loaded\n");
+    DPRINT("KMixer.sys loaded\n");
 
     KsSetMajorFunctionHandler(DriverObject, IRP_MJ_CREATE);
     KsSetMajorFunctionHandler(DriverObject, IRP_MJ_CLOSE);

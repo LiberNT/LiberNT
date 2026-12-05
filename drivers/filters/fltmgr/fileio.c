@@ -124,6 +124,28 @@ FltpPerformIo(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
+    if (IrpCtrl->PropagateFrom != NULL)
+    {
+        Status = IoPropagateIrpExtension(IrpCtrl->PropagateFrom, Irp, MAXULONG);
+        IrpCtrl->PropagateFrom = NULL;
+        if (!NT_SUCCESS(Status))
+        {
+            IoFreeIrp(Irp);
+            IrpCtrl->Data.IoStatus.Status = Status;
+            IrpCtrl->Data.IoStatus.Information = 0;
+            if (Callback != NULL)
+            {
+                IrpCtrl->AsyncCallback = NULL;
+                Callback(&IrpCtrl->Data, CallbackContext);
+            }
+            else
+            {
+                KeSetEvent(&IrpCtrl->GeneratedEvent, IO_NO_INCREMENT, FALSE);
+            }
+            return Status;
+        }
+    }
+
     Irp->Tail.Overlay.Thread = PsGetCurrentThread();
     Irp->Tail.Overlay.OriginalFileObject = Iopb->TargetFileObject;
     Irp->RequestorMode = IrpCtrl->Data.RequestorMode;
@@ -393,6 +415,83 @@ FltpRemoveTargetEcp(
     }
 }
 
+static
+NTSTATUS
+FltpCreateFile(
+    _In_opt_ PFLT_INSTANCE Instance,
+    _Out_ PHANDLE FileHandle,
+    _Outptr_opt_ PFILE_OBJECT *FileObject,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_opt_ PLARGE_INTEGER AllocationSize,
+    _In_ ULONG FileAttributes,
+    _In_ ULONG ShareAccess,
+    _In_ ULONG CreateDisposition,
+    _In_ ULONG CreateOptions,
+    _In_reads_bytes_opt_(EaLength) PVOID EaBuffer,
+    _In_ ULONG EaLength,
+    _In_ CREATE_FILE_TYPE CreateFileType,
+    _In_opt_ PVOID InternalParameters,
+    _In_ ULONG Options,
+    _Inout_ PIO_DRIVER_CREATE_CONTEXT LocalContext)
+{
+    BOOLEAN OwnList = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Instance != NULL)
+    {
+        if (!ExAcquireRundownProtection(&Instance->Base.RundownRef))
+        {
+            return STATUS_FLT_DELETING_OBJECT;
+        }
+
+        Status = FltpInsertTargetEcp(Instance, LocalContext, &OwnList);
+        if (!NT_SUCCESS(Status))
+        {
+            ExReleaseRundownProtection(&Instance->Base.RundownRef);
+            return Status;
+        }
+        LocalContext->DeviceObjectHint = Instance->Volume->DeviceObject;
+    }
+
+    Status = IoCreateFileEx(FileHandle,
+                            DesiredAccess,
+                            ObjectAttributes,
+                            IoStatusBlock,
+                            AllocationSize,
+                            FileAttributes,
+                            ShareAccess,
+                            CreateDisposition,
+                            CreateOptions,
+                            EaBuffer,
+                            EaLength,
+                            CreateFileType,
+                            InternalParameters,
+                            Options,
+                            LocalContext);
+
+    if (Instance != NULL)
+    {
+        FltpRemoveTargetEcp(LocalContext, OwnList);
+        ExReleaseRundownProtection(&Instance->Base.RundownRef);
+    }
+
+    if (NT_SUCCESS(Status) && Status != STATUS_REPARSE && FileObject != NULL)
+    {
+        Status = ObReferenceObjectByHandle(*FileHandle, 0, *IoFileObjectType, KernelMode, (PVOID *)FileObject, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            ZwClose(*FileHandle);
+            *FileHandle = NULL;
+        }
+    }
+
+    return Status;
+}
+
 NTSTATUS
 FLTAPI
 FltCreateFileEx2(
@@ -414,8 +513,7 @@ FltCreateFileEx2(
     _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
 {
     IO_DRIVER_CREATE_CONTEXT LocalContext;
-    BOOLEAN OwnList = FALSE;
-    NTSTATUS Status;
+
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(Filter);
@@ -437,55 +535,129 @@ FltCreateFileEx2(
         LocalContext.TxnParameters = DriverContext->TxnParameters;
     }
 
-    if (Instance != NULL)
-    {
-        if (!ExAcquireRundownProtection(&Instance->Base.RundownRef))
-        {
-            return STATUS_FLT_DELETING_OBJECT;
-        }
+    return FltpCreateFile(Instance, FileHandle, FileObject, DesiredAccess, ObjectAttributes, IoStatusBlock,
+                          AllocationSize, FileAttributes, ShareAccess, CreateDisposition, CreateOptions, EaBuffer,
+                          EaLength, CreateFileTypeNone, NULL, Flags | IO_NO_PARAMETER_CHECKING, &LocalContext);
+}
 
-        Status = FltpInsertTargetEcp(Instance, &LocalContext, &OwnList);
-        if (!NT_SUCCESS(Status))
-        {
-            ExReleaseRundownProtection(&Instance->Base.RundownRef);
-            return Status;
-        }
-        LocalContext.DeviceObjectHint = Instance->Volume->DeviceObject;
+static
+NTSTATUS
+FltpCaptureSpecialCreateContext(
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext,
+    _Out_ PIO_DRIVER_CREATE_CONTEXT LocalContext)
+{
+    IoInitializeDriverCreateContext(LocalContext);
+    if (DriverContext == NULL)
+        return STATUS_SUCCESS;
+    if (!IO_DRIVER_CREATE_CONTEXT_IS_MIN_SIZE(DriverContext) || DriverContext->DeviceObjectHint != NULL)
+        return STATUS_INVALID_PARAMETER;
+    LocalContext->ExtraCreateParameter = DriverContext->ExtraCreateParameter;
+    LocalContext->TxnParameters = DriverContext->TxnParameters;
+    if (DriverContext->Size >= (CSHORT)sizeof(IO_DRIVER_CREATE_CONTEXT))
+        LocalContext->SiloContext = DriverContext->SiloContext;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FLTAPI
+FltCreateNamedPipeFile(
+    _In_ PFLT_FILTER Filter,
+    _In_opt_ PFLT_INSTANCE Instance,
+    _Out_ PHANDLE FileHandle,
+    _Outptr_opt_ PFILE_OBJECT *FileObject,
+    _In_ ULONG DesiredAccess,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_ ULONG ShareAccess,
+    _In_ ULONG CreateDisposition,
+    _In_ ULONG CreateOptions,
+    _In_ ULONG NamedPipeType,
+    _In_ ULONG ReadMode,
+    _In_ ULONG CompletionMode,
+    _In_ ULONG MaximumInstances,
+    _In_ ULONG InboundQuota,
+    _In_ ULONG OutboundQuota,
+    _In_opt_ PLARGE_INTEGER DefaultTimeout,
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
+{
+    IO_DRIVER_CREATE_CONTEXT LocalContext;
+    NAMED_PIPE_CREATE_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Filter);
+
+    *FileHandle = NULL;
+    if (FileObject != NULL)
+        *FileObject = NULL;
+
+    Status = FltpCaptureSpecialCreateContext(DriverContext, &LocalContext);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.NamedPipeType = NamedPipeType;
+    Parameters.ReadMode = ReadMode;
+    Parameters.CompletionMode = CompletionMode;
+    Parameters.MaximumInstances = MaximumInstances;
+    Parameters.InboundQuota = InboundQuota;
+    Parameters.OutboundQuota = OutboundQuota;
+    if (DefaultTimeout != NULL)
+    {
+        Parameters.DefaultTimeout = *DefaultTimeout;
+        Parameters.TimeoutSpecified = TRUE;
     }
 
-    Status = IoCreateFileEx(FileHandle,
-                            DesiredAccess,
-                            ObjectAttributes,
-                            IoStatusBlock,
-                            AllocationSize,
-                            FileAttributes,
-                            ShareAccess,
-                            CreateDisposition,
-                            CreateOptions,
-                            EaBuffer,
-                            EaLength,
-                            CreateFileTypeNone,
-                            NULL,
-                            Flags | IO_NO_PARAMETER_CHECKING,
-                            &LocalContext);
+    return FltpCreateFile(Instance, FileHandle, FileObject, DesiredAccess, ObjectAttributes, IoStatusBlock, NULL, 0,
+                          ShareAccess, CreateDisposition, CreateOptions, NULL, 0, CreateFileTypeNamedPipe,
+                          &Parameters, IO_NO_PARAMETER_CHECKING, &LocalContext);
+}
 
-    if (Instance != NULL)
+NTSTATUS
+FLTAPI
+FltCreateMailslotFile(
+    _In_ PFLT_FILTER Filter,
+    _In_opt_ PFLT_INSTANCE Instance,
+    _Out_ PHANDLE FileHandle,
+    _Outptr_opt_ PFILE_OBJECT *FileObject,
+    _In_ ULONG DesiredAccess,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_ ULONG CreateOptions,
+    _In_ ULONG MailslotQuota,
+    _In_ ULONG MaximumMessageSize,
+    _In_ PLARGE_INTEGER ReadTimeout,
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
+{
+    IO_DRIVER_CREATE_CONTEXT LocalContext;
+    MAILSLOT_CREATE_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Filter);
+
+    *FileHandle = NULL;
+    if (FileObject != NULL)
+        *FileObject = NULL;
+
+    Status = FltpCaptureSpecialCreateContext(DriverContext, &LocalContext);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.MailslotQuota = MailslotQuota;
+    Parameters.MaximumMessageSize = MaximumMessageSize;
+    if (ReadTimeout != NULL)
     {
-        FltpRemoveTargetEcp(&LocalContext, OwnList);
-        ExReleaseRundownProtection(&Instance->Base.RundownRef);
+        Parameters.ReadTimeout = *ReadTimeout;
+        Parameters.TimeoutSpecified = TRUE;
     }
 
-    if (NT_SUCCESS(Status) && Status != STATUS_REPARSE && FileObject != NULL)
-    {
-        Status = ObReferenceObjectByHandle(*FileHandle, 0, *IoFileObjectType, KernelMode, (PVOID *)FileObject, NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            ZwClose(*FileHandle);
-            *FileHandle = NULL;
-        }
-    }
-
-    return Status;
+    return FltpCreateFile(Instance, FileHandle, FileObject, DesiredAccess, ObjectAttributes, IoStatusBlock, NULL, 0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_CREATE, CreateOptions, NULL, 0,
+                          CreateFileTypeMailslot, &Parameters, IO_NO_PARAMETER_CHECKING, &LocalContext);
 }
 
 NTSTATUS
@@ -998,6 +1170,135 @@ FltQueryVolumeInformationFile(
     return Status;
 }
 
+static
+NTSTATUS
+FltpVolumeInformationIo(
+    _In_ PFLT_INSTANCE Instance,
+    _Out_ PIO_STATUS_BLOCK Iosb,
+    _In_ PVOID FsInformation,
+    _In_ ULONG Length,
+    _In_ FS_INFORMATION_CLASS FsInformationClass,
+    _In_ UCHAR MajorFunction)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK CreateIosb;
+    FLT_PARAMETERS Parameters;
+    PFILE_OBJECT FileObject;
+    ULONG_PTR Information;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(MajorFunction == IRP_MJ_QUERY_VOLUME_INFORMATION || MajorFunction == IRP_MJ_SET_VOLUME_INFORMATION);
+
+    if (Instance->Volume->Flags & FLTP_VOLUME_NETWORK)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &Instance->Volume->DeviceName,
+                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
+                               NULL,
+                               NULL);
+    Status = FltCreateFileEx(Instance->Filter,
+                             Instance,
+                             &Handle,
+                             &FileObject,
+                             FILE_READ_DATA | SYNCHRONIZE,
+                             &ObjectAttributes,
+                             &CreateIosb,
+                             NULL,
+                             0,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             FILE_OPEN,
+                             FILE_SYNCHRONOUS_IO_NONALERT,
+                             NULL,
+                             0,
+                             IO_IGNORE_SHARE_ACCESS_CHECK);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+    ASSERT(FileObject != NULL);
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    if (MajorFunction == IRP_MJ_QUERY_VOLUME_INFORMATION)
+    {
+        Parameters.QueryVolumeInformation.Length = Length;
+        Parameters.QueryVolumeInformation.FsInformationClass = FsInformationClass;
+        Parameters.QueryVolumeInformation.VolumeBuffer = FsInformation;
+    }
+    else
+    {
+        Parameters.SetVolumeInformation.Length = Length;
+        Parameters.SetVolumeInformation.FsInformationClass = FsInformationClass;
+        Parameters.SetVolumeInformation.VolumeBuffer = FsInformation;
+    }
+
+    Status = FltpGeneratedIo(Instance, FileObject, MajorFunction, 0, 0, 0, &Parameters, &Information);
+
+    ObDereferenceObject(FileObject);
+    FltClose(Handle);
+
+    if (!NT_ERROR(Status))
+    {
+        Iosb->Status = Status;
+        Iosb->Information = Information;
+    }
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltQueryVolumeInformation(
+    _In_ PFLT_INSTANCE Instance,
+    _Out_ PIO_STATUS_BLOCK Iosb,
+    _Out_writes_bytes_(Length) PVOID FsInformation,
+    _In_ ULONG Length,
+    _In_ FS_INFORMATION_CLASS FsInformationClass)
+{
+    PAGED_CODE();
+
+    if ((ULONG)FsInformationClass == 0 || (ULONG)FsInformationClass >= FileFsMaximumInformation)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    return FltpVolumeInformationIo(Instance,
+                                   Iosb,
+                                   FsInformation,
+                                   Length,
+                                   FsInformationClass,
+                                   IRP_MJ_QUERY_VOLUME_INFORMATION);
+}
+
+NTSTATUS
+FLTAPI
+FltSetVolumeInformation(
+    _In_ PFLT_INSTANCE Instance,
+    _Out_ PIO_STATUS_BLOCK Iosb,
+    _Out_writes_bytes_(Length) PVOID FsInformation,
+    _In_ ULONG Length,
+    _In_ FS_INFORMATION_CLASS FsInformationClass)
+{
+    PAGED_CODE();
+
+    if (FsInformationClass != FileFsLabelInformation &&
+        FsInformationClass != FileFsControlInformation &&
+        FsInformationClass != FileFsObjectIdInformation)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    return FltpVolumeInformationIo(Instance,
+                                   Iosb,
+                                   FsInformation,
+                                   Length,
+                                   FsInformationClass,
+                                   IRP_MJ_SET_VOLUME_INFORMATION);
+}
+
 NTSTATUS
 FLTAPI
 FltQueryDirectoryFileEx(
@@ -1245,6 +1546,157 @@ FltFlushBuffers(
 
 NTSTATUS
 FLTAPI
+FltFlushBuffers2(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FlushType,
+    _In_opt_ PFLT_CALLBACK_DATA CallbackData)
+{
+    PFLT_CALLBACK_DATA Data;
+    PIRP Source = NULL;
+    NTSTATUS Status;
+
+    if (CallbackData != NULL)
+    {
+        if (CallbackData->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION)
+            Source = FLTP_DATA_TO_IRP_CTRL(CallbackData)->Irp;
+        if (Source == NULL)
+            return STATUS_INVALID_PARAMETER;
+    }
+
+    Status = FltAllocateCallbackData(Instance, FileObject, &Data);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Data->Iopb->MajorFunction = IRP_MJ_FLUSH_BUFFERS;
+    if (FlushType & FLT_FLUSH_TYPE_FLUSH_AND_PURGE)
+        Data->Iopb->MinorFunction = IRP_MN_FLUSH_AND_PURGE;
+    else if (FlushType & FLT_FLUSH_TYPE_FILE_DATA_ONLY)
+        Data->Iopb->MinorFunction = IRP_MN_FLUSH_DATA_ONLY;
+    else if (FlushType & FLT_FLUSH_TYPE_NO_SYNC)
+        Data->Iopb->MinorFunction = IRP_MN_FLUSH_NO_SYNC;
+    else if (FlushType & FLT_FLUSH_TYPE_DATA_SYNC_ONLY)
+        Data->Iopb->MinorFunction = IRP_MN_FLUSH_DATA_SYNC_ONLY;
+    else
+        Data->Iopb->MinorFunction = 0;
+    Data->Iopb->IrpFlags = IRP_SYNCHRONOUS_API;
+    FLTP_DATA_TO_IRP_CTRL(Data)->PropagateFrom = Source;
+
+    FltPerformSynchronousIo(Data);
+    Status = Data->IoStatus.Status;
+    FltFreeCallbackData(Data);
+    return Status;
+}
+
+static
+NTSTATUS
+FltpCheckGetQuotaList(
+    _In_reads_bytes_(Length) PVOID SidList,
+    _In_ ULONG Length,
+    _Out_ PULONG_PTR ErrorOffset)
+{
+    PFILE_GET_QUOTA_INFORMATION Entry = SidList;
+    LONG Remaining = (LONG)Length;
+    ULONG Needed;
+
+    for (;;)
+    {
+        if (Remaining < (LONG)FIELD_OFFSET(FILE_GET_QUOTA_INFORMATION, Sid) + (LONG)sizeof(SID) ||
+            !RtlValidSid(&Entry->Sid))
+        {
+            break;
+        }
+        Needed = RtlLengthSid(&Entry->Sid) + FIELD_OFFSET(FILE_GET_QUOTA_INFORMATION, Sid);
+        if (Entry->NextEntryOffset == 0)
+        {
+            if (Remaining < (LONG)Needed)
+                break;
+            return STATUS_SUCCESS;
+        }
+        if (Needed > Entry->NextEntryOffset || (Entry->NextEntryOffset & 3) != 0)
+            break;
+        Remaining -= (LONG)Entry->NextEntryOffset;
+        if (Remaining < 0)
+            break;
+        Entry = (PFILE_GET_QUOTA_INFORMATION)((PUCHAR)Entry + Entry->NextEntryOffset);
+    }
+
+    *ErrorOffset = (ULONG_PTR)((PUCHAR)Entry - (PUCHAR)SidList);
+    return STATUS_QUOTA_LIST_INCONSISTENT;
+}
+
+NTSTATUS
+FLTAPI
+FltQueryQuotaInformationFile(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ BOOLEAN ReturnSingleEntry,
+    _In_reads_bytes_opt_(SidListLength) PVOID SidList,
+    _In_ ULONG SidListLength,
+    _In_reads_bytes_opt_((8 + (4 * ((SID *)StartSid)->SubAuthorityCount))) PULONG StartSid,
+    _In_ BOOLEAN RestartScan,
+    _Out_opt_ PULONG LengthReturned)
+{
+    FLT_PARAMETERS Parameters;
+    ULONG_PTR Information = 0;
+    UCHAR OperationFlags = 0;
+    NTSTATUS Status;
+
+    if (SidListLength == 0)
+        SidList = NULL;
+    if (SidList != NULL)
+    {
+        Status = FltpCheckGetQuotaList(SidList, SidListLength, &Information);
+        if (!NT_SUCCESS(Status))
+        {
+            IoStatusBlock->Information = Information;
+            return Status;
+        }
+    }
+    if (StartSid != NULL && !RtlValidSid(StartSid))
+        return STATUS_INVALID_SID;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.QueryQuota.Length = Length;
+    Parameters.QueryQuota.StartSid = StartSid;
+    Parameters.QueryQuota.SidList = SidList;
+    Parameters.QueryQuota.SidListLength = SidListLength;
+    Parameters.QueryQuota.QuotaBuffer = Buffer;
+    if (RestartScan)
+        OperationFlags |= SL_RESTART_SCAN;
+    if (ReturnSingleEntry)
+        OperationFlags |= SL_RETURN_SINGLE_ENTRY;
+    if (StartSid != NULL)
+        OperationFlags |= SL_INDEX_SPECIFIED;
+
+    Status = FltpGeneratedIo(Instance, FileObject, IRP_MJ_QUERY_QUOTA, 0, 0, OperationFlags, &Parameters,
+                             &Information);
+    if (LengthReturned != NULL && NT_SUCCESS(Status))
+        *LengthReturned = (ULONG)Information;
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltSetQuotaInformationFile(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_reads_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    FLT_PARAMETERS Parameters;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.SetQuota.Length = Length;
+    Parameters.SetQuota.QuotaBuffer = Buffer;
+    return FltpGeneratedIo(Instance, FileObject, IRP_MJ_SET_QUOTA, 0, 0, 0, &Parameters, NULL);
+}
+
+NTSTATUS
+FLTAPI
 FltQuerySecurityObject(
     _In_ PFLT_INSTANCE Instance,
     _In_ PFILE_OBJECT FileObject,
@@ -1408,4 +1860,286 @@ FltCreateSystemVolumeInformationFolder(
     Status = RtlCreateSystemVolumeInformationFolder(&Root);
     ExFreePoolWithTag(Root.Buffer, FLT_TAG_NAME);
     return Status;
+}
+
+static
+BOOLEAN
+FltpReparseGuidValid(
+    _In_ ULONG Tag,
+    _In_opt_ CONST GUID *Guid)
+{
+    static CONST GUID NullGuid = { 0 };
+
+    if (IsReparseTagMicrosoft(Tag))
+        return TRUE;
+    return (Guid != NULL && !IsEqualGUID(Guid, &NullGuid)) ? TRUE : FALSE;
+}
+
+static
+NTSTATUS
+FltpReparseFsctl(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FsControlCode,
+    _In_reads_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    PFLT_CALLBACK_DATA Data;
+    NTSTATUS Status;
+
+    Status = FltAllocateCallbackData(Instance, FileObject, &Data);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Data->Iopb->MajorFunction = IRP_MJ_FILE_SYSTEM_CONTROL;
+    Data->Iopb->MinorFunction = IRP_MN_USER_FS_REQUEST;
+    Data->Iopb->Parameters.FileSystemControl.Buffered.FsControlCode = FsControlCode;
+    Data->Iopb->Parameters.FileSystemControl.Buffered.SystemBuffer = Buffer;
+    Data->Iopb->Parameters.FileSystemControl.Buffered.InputBufferLength = Length;
+    Data->Iopb->IrpFlags |= IRP_NOCACHE;
+    FltPerformSynchronousIo(Data);
+    Status = Data->IoStatus.Status;
+    FltFreeCallbackData(Data);
+    return Status;
+}
+
+static
+ULONG
+FltpBuildReparseBuffer(
+    _Out_writes_bytes_(8 + 16 + DataBufferLength) PUCHAR Buffer,
+    _In_ ULONG FileTag,
+    _In_opt_ CONST GUID *Guid,
+    _In_reads_bytes_opt_(DataBufferLength) CONST VOID *DataBuffer,
+    _In_ USHORT DataBufferLength)
+{
+    ULONG Header = (Guid != NULL) ? REPARSE_GUID_DATA_BUFFER_HEADER_SIZE : REPARSE_DATA_BUFFER_HEADER_SIZE;
+
+    *(PULONG)Buffer = FileTag;
+    *(PUSHORT)(Buffer + 4) = DataBufferLength;
+    *(PUSHORT)(Buffer + 6) = 0;
+    if (Guid != NULL)
+        RtlCopyMemory(Buffer + 8, Guid, sizeof(GUID));
+    if (DataBufferLength != 0)
+        RtlCopyMemory(Buffer + Header, DataBuffer, DataBufferLength);
+    return Header + DataBufferLength;
+}
+
+NTSTATUS
+FLTAPI
+FltTagFile(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FileTag,
+    _In_opt_ GUID *Guid,
+    _In_reads_bytes_(DataBufferLength) PVOID DataBuffer,
+    _In_ USHORT DataBufferLength)
+{
+    PUCHAR Buffer;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!FltpReparseGuidValid(FileTag, Guid))
+        return STATUS_INVALID_PARAMETER;
+
+    Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, REPARSE_GUID_DATA_BUFFER_HEADER_SIZE + DataBufferLength,
+                                   FLT_TAG_GENERAL);
+    if (Buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Length = FltpBuildReparseBuffer(Buffer, FileTag, Guid, DataBuffer, DataBufferLength);
+    Status = FltpReparseFsctl(InitiatingInstance, FileObject, FSCTL_SET_REPARSE_POINT, Buffer, Length);
+    ExFreePoolWithTag(Buffer, FLT_TAG_GENERAL);
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltTagFileEx(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FileTag,
+    _In_opt_ GUID *Guid,
+    _In_reads_bytes_(DataBufferLength) PVOID DataBuffer,
+    _In_ USHORT DataBufferLength,
+    _In_ ULONG ExistingFileTag,
+    _In_opt_ GUID *ExistingGuid,
+    _In_ ULONG Flags)
+{
+    PREPARSE_DATA_BUFFER_EX Header;
+    PUCHAR Buffer;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!FltpReparseGuidValid(FileTag, Guid) ||
+        (ExistingFileTag != 0 && !FltpReparseGuidValid(ExistingFileTag, ExistingGuid)))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, FIELD_OFFSET(REPARSE_DATA_BUFFER_EX, ReparseDataBuffer) +
+                                       REPARSE_GUID_DATA_BUFFER_HEADER_SIZE + DataBufferLength,
+                                   FLT_TAG_GENERAL);
+    if (Buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Header = (PREPARSE_DATA_BUFFER_EX)Buffer;
+    RtlZeroMemory(Header, FIELD_OFFSET(REPARSE_DATA_BUFFER_EX, ReparseDataBuffer));
+    Header->Flags = Flags;
+    Header->ExistingReparseTag = ExistingFileTag;
+    if (ExistingGuid != NULL)
+        Header->ExistingReparseGuid = *ExistingGuid;
+    Length = FIELD_OFFSET(REPARSE_DATA_BUFFER_EX, ReparseDataBuffer) +
+             FltpBuildReparseBuffer(Buffer + FIELD_OFFSET(REPARSE_DATA_BUFFER_EX, ReparseDataBuffer), FileTag, Guid,
+                                    DataBuffer, DataBufferLength);
+    Status = FltpReparseFsctl(InitiatingInstance, FileObject, FSCTL_SET_REPARSE_POINT_EX, Buffer, Length);
+    ExFreePoolWithTag(Buffer, FLT_TAG_GENERAL);
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltUntagFile(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FileTag,
+    _In_opt_ GUID *Guid)
+{
+    UCHAR Buffer[REPARSE_GUID_DATA_BUFFER_HEADER_SIZE];
+    ULONG Length;
+
+    PAGED_CODE();
+
+    if (!FltpReparseGuidValid(FileTag, Guid))
+        return STATUS_INVALID_PARAMETER;
+
+    Length = FltpBuildReparseBuffer(Buffer, FileTag, Guid, NULL, 0);
+    return FltpReparseFsctl(InitiatingInstance, FileObject, FSCTL_DELETE_REPARSE_POINT, Buffer, Length);
+}
+
+NTSTATUS
+FLTAPI
+FltQueryInformationByName(
+    _In_ PFLT_FILTER Filter,
+    _In_opt_ PFLT_INSTANCE Instance,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID FileInformation,
+    _In_ ULONG Length,
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
+{
+    IO_DRIVER_CREATE_CONTEXT LocalContext;
+    BOOLEAN OwnList = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Filter);
+
+    Status = FltpCaptureSpecialCreateContext(DriverContext, &LocalContext);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Instance != NULL)
+    {
+        if (!ExAcquireRundownProtection(&Instance->Base.RundownRef))
+            return STATUS_FLT_DELETING_OBJECT;
+
+        Status = FltpInsertTargetEcp(Instance, &LocalContext, &OwnList);
+        if (!NT_SUCCESS(Status))
+        {
+            ExReleaseRundownProtection(&Instance->Base.RundownRef);
+            return Status;
+        }
+        LocalContext.DeviceObjectHint = Instance->Volume->DeviceObject;
+    }
+
+    /* TODO: a query that reparses to another volume is not retried on the instance of that volume */
+    Status = IoQueryInformationByName(ObjectAttributes, IoStatusBlock, FileInformation, Length, FileInformationClass,
+                                      IO_NO_PARAMETER_CHECKING, &LocalContext);
+
+    if (Instance != NULL)
+    {
+        FltpRemoveTargetEcp(&LocalContext, OwnList);
+        ExReleaseRundownProtection(&Instance->Base.RundownRef);
+    }
+    return Status;
+}
+
+VOID
+FLTAPI
+FltReissueSynchronousIo(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFLT_CALLBACK_DATA CallbackData)
+{
+    PFLT_IO_PARAMETER_BLOCK Iopb;
+    PFLT_CALLBACK_DATA Data;
+    PFLT_INSTANCE Target;
+    NTSTATUS Status;
+
+    Status = FltAllocateCallbackData(InitiatingInstance, NULL, &Data);
+    if (!NT_SUCCESS(Status))
+    {
+        CallbackData->IoStatus.Status = Status;
+        CallbackData->IoStatus.Information = 0;
+        return;
+    }
+
+    if (FltIsCallbackDataDirty(CallbackData))
+        FltClearCallbackDataDirty(CallbackData);
+
+    Iopb = Data->Iopb;
+    Target = Iopb->TargetInstance;
+    *Iopb = *CallbackData->Iopb;
+    Iopb->TargetInstance = Target;
+    Data->RequestorMode = CallbackData->RequestorMode;
+    Data->Flags |= FLTFL_CALLBACK_DATA_REISSUED_IO | (CallbackData->Flags & FLTFL_CALLBACK_DATA_REISSUE_MASK);
+    if (FLT_IS_IRP_OPERATION(CallbackData))
+        FLTP_DATA_TO_IRP_CTRL(Data)->PropagateFrom = FLTP_DATA_TO_IRP_CTRL(CallbackData)->Irp;
+
+    FltPerformSynchronousIo(Data);
+    CallbackData->IoStatus = Data->IoStatus;
+    FltFreeCallbackData(Data);
+}
+
+typedef struct _FLTP_MUP_PROVIDER_INFO_QUERY
+{
+    ULONG Level;
+    PVOID Buffer;
+    PULONG BufferSize;
+} FLTP_MUP_PROVIDER_INFO_QUERY;
+
+C_ASSERT(FileMupProviderInfo == 83);
+
+NTSTATUS
+FLTAPI
+FltMupGetProviderInfoFromFileObject(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG Level,
+    _Out_writes_(*BufferSize) PVOID Buffer,
+    _Inout_ PULONG BufferSize)
+{
+    FLTP_MUP_PROVIDER_INFO_QUERY Query;
+    PFLT_CALLBACK_DATA Data;
+    NTSTATUS Status;
+
+    Query.Level = Level;
+    Query.Buffer = Buffer;
+    Query.BufferSize = BufferSize;
+
+    Status = FltAllocateCallbackData(Instance, FileObject, &Data);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Data->Iopb->MajorFunction = IRP_MJ_QUERY_INFORMATION;
+    Data->Iopb->Parameters.QueryFileInformation.FileInformationClass = FileMupProviderInfo;
+    Data->Iopb->Parameters.QueryFileInformation.Length = sizeof(Query);
+    Data->Iopb->Parameters.QueryFileInformation.InfoBuffer = &Query;
+    FltPerformSynchronousIo(Data);
+    Status = Data->IoStatus.Status;
+    FltFreeCallbackData(Data);
+    return NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
 }

@@ -16,4 +16,7 @@ target_compile_definitions(crtmath PRIVATE
     USE_MSVCRT_PREFIX
     __fma3_lib_init=__acrt_initialize_fma3
 )
+if(ARCH STREQUAL "amd64")
+    target_compile_definitions(crtmath INTERFACE CRTMATH_FMA3)
+endif()
 add_dependencies(crtmath psdk asm)

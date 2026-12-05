@@ -76,6 +76,7 @@ NpDeleteFcb(IN PNP_FCB Fcb,
         ObDereferenceSecurityDescriptor(Fcb->SecurityDescriptor, 1);
     }
 
+    NpFreeAttributes(&Fcb->Attributes);
     if (Fcb->FullName.Buffer) ExFreePool(Fcb->FullName.Buffer);
     ExFreePool(Fcb);
     NpCheckForNotify(Dcb, TRUE, ListEntry);
@@ -100,6 +101,21 @@ NpUnlinkFcb(IN PNP_FCB Fcb,
 
 VOID
 NTAPI
+NpFreeAttributes(IN PLIST_ENTRY AttributeList)
+{
+    PNP_ATTRIBUTE Attribute;
+    PAGED_CODE();
+
+    ASSERT(AttributeList->Flink != NULL && AttributeList->Blink != NULL);
+    while (!IsListEmpty(AttributeList))
+    {
+        Attribute = CONTAINING_RECORD(RemoveHeadList(AttributeList), NP_ATTRIBUTE, Link);
+        ExFreePoolWithTag(Attribute, NPFS_ATTRIBUTE_TAG);
+    }
+}
+
+VOID
+NTAPI
 NpDeleteCcb(IN PNP_CCB Ccb,
             IN PLIST_ENTRY ListEntry)
 {
@@ -120,6 +136,9 @@ NpDeleteCcb(IN PNP_CCB Ccb,
         NpUninitializeDataQueue(&Ccb->DataQueue[FILE_PIPE_OUTBOUND]);
         NpCheckForNotify(Ccb->Fcb->ParentDcb, FALSE, ListEntry);
         ExDeleteResourceLite(&Ccb->NonPagedCcb->Lock);
+        NpFreeAttributes(&Ccb->ConnectionAttributes);
+        NpFreeAttributes(&Ccb->HandleAttributes[FILE_PIPE_CLIENT_END]);
+        NpFreeAttributes(&Ccb->HandleAttributes[FILE_PIPE_SERVER_END]);
         NpUninitializeSecurity(Ccb);
         if (Ccb->ClientSession)
         {
@@ -197,6 +216,7 @@ NpCreateRootDcb(VOID)
     InitializeListHead(&Dcb->NotifyList);
     InitializeListHead(&Dcb->NotifyList2);
     InitializeListHead(&Dcb->FcbList);
+    InitializeListHead(&Dcb->Attributes);
 
     Dcb->FullName.Buffer = NpRootDCBName;
     Dcb->FullName.Length = sizeof(NpRootDCBName) - sizeof(UNICODE_NULL);
@@ -246,6 +266,7 @@ NpCreateFcb(IN PNP_DCB Dcb,
         Fcb->NodeType = NPFS_NTC_FCB;
         Fcb->ParentDcb = Dcb;
         InitializeListHead(&Fcb->CcbList);
+        InitializeListHead(&Fcb->Attributes);
         InitializeListHead(&Fcb->DcbEntry);
         Fcb->NamedPipeConfiguration = NamedPipeConfiguration;
         Fcb->NamedPipeType = NamedPipeType;
@@ -279,6 +300,7 @@ NpCreateFcb(IN PNP_DCB Dcb,
     Fcb->NodeType = NPFS_NTC_FCB;
     Fcb->ParentDcb = Dcb;
     InitializeListHead(&Fcb->CcbList);
+    InitializeListHead(&Fcb->Attributes);
 
     NameBuffer = ExAllocatePoolWithTag(PagedPool,
                                        MaximumLength,
@@ -359,6 +381,9 @@ NpCreateCcb(IN PNP_FCB Fcb,
 
     RtlZeroMemory(Ccb, sizeof(*Ccb));
     Ccb->NodeType = NPFS_NTC_CCB;
+    InitializeListHead(&Ccb->ConnectionAttributes);
+    InitializeListHead(&Ccb->HandleAttributes[FILE_PIPE_CLIENT_END]);
+    InitializeListHead(&Ccb->HandleAttributes[FILE_PIPE_SERVER_END]);
     Ccb->NonPagedCcb = CcbNonPaged;
     Ccb->FileObject[FILE_PIPE_SERVER_END] = FileObject;
     Ccb->Fcb = Fcb;

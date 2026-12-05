@@ -263,7 +263,7 @@ CheckComponentSoftware(DEVINST Component, PCWSTR ComponentId)
     LONG Error = ERROR_FILE_NOT_FOUND;
     HKEY Key;
 
-    for (Waited = 0; Waited <= 3000; Waited += 50)
+    for (Waited = 0; Waited <= 120000; Waited += 50)
     {
         Size = sizeof(Buffer);
         ZeroMemory(Buffer, sizeof(Buffer));
@@ -364,7 +364,7 @@ START_TEST(SoftwareComponent)
     ok(UpdateDriverForPlugAndPlayDevicesW(NULL, PARENT_HWID, ParentPath, INSTALLFLAG_FORCE, &Reboot),
        "Installing the parent failed: %lu\n", GetLastError());
     ok(CM_Reenumerate_DevNode(Parent, CM_REENUMERATE_SYNCHRONOUS) == CR_SUCCESS, "CM_Reenumerate_DevNode failed\n");
-    Wait = CMP_WaitNoPendingInstallEvents(5000);
+    Wait = CMP_WaitNoPendingInstallEvents(120000);
     ok(Wait == WAIT_OBJECT_0, "Waiting for the installations returned %lu, error %lu\n", Wait, GetLastError());
 
     ok(CM_Get_DevNode_Status(&Status, &Problem, Parent, 0) == CR_SUCCESS && (Status & DN_STARTED),

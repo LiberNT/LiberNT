@@ -58,6 +58,7 @@ list(APPEND SOURCE
     d2d1_3.idl
     d2d1svg.idl
     d2d1effectauthor.idl
+    d2d1effectauthor_1.idl
     d2d1effects.idl
     d2d1effects_1.idl
     d2d1effects_2.idl
@@ -77,6 +78,7 @@ list(APPEND SOURCE
     filter.idl
     fusion.idl
     gameinput.idl
+    gameux.idl
     hlink.idl
     holographicspaceinterop.idl
     hstring.idl
@@ -182,6 +184,7 @@ list(APPEND SOURCE
     tuner.idl
     txcoord.idl
     txdtc.idl
+    uianimation.idl
     uiautomationclient.idl
     uiautomationcore.idl
     unknwn.idl

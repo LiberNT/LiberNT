@@ -1098,6 +1098,13 @@ static HRESULT d3d_geometry_shader_init(struct d3d_geometry_shader *shader,
         WARN("Invalid rasterizer stream %u.\n", rasterizer_stream);
         return E_INVALIDARG;
     }
+#ifdef __REACTOS__
+    if (buffer_stride_count > D3D11_SO_BUFFER_SLOT_COUNT)
+    {
+        WARN("Invalid buffer stride count %u.\n", buffer_stride_count);
+        return E_INVALIDARG;
+    }
+#endif
     if (device->state->feature_level < D3D_FEATURE_LEVEL_11_0)
     {
         if (rasterizer_stream)

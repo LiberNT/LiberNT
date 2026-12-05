@@ -120,18 +120,6 @@ class CStartMenuBtnCtxMenu :
                                    ID_SHELL_CMD_OPEN_ALL_USERS,
                                    szBuf);
                     }
-
-                    /* Add the "Explore All Users" menu item */
-                    if (LoadStringW(hExplorerInstance,
-                                    IDS_EXPLORE_ALL_USERS,
-                                    szBuf,
-                                    _countof(szBuf)))
-                    {
-                        AppendMenu(hPopup,
-                                   MF_STRING,
-                                   ID_SHELL_CMD_EXPLORE_ALL_USERS,
-                                   szBuf);
-                    }
                 }
             }
         }

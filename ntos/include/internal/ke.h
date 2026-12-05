@@ -25,6 +25,10 @@
 #define KiArchSetInitialServiceTable(Thread) ((VOID)(Thread))
 #endif
 
+#ifndef KiArchInitializeProcess
+#define KiArchInitializeProcess(Process) ((VOID)(Process))
+#endif
+
 #ifndef KiArchIdleProcessorNeedsWake
 #define KiArchIdleProcessorNeedsWake(Prcb) ((VOID)(Prcb), TRUE)
 #endif
@@ -764,6 +768,10 @@ KiSwapProcess(
 
 VOID
 NTAPI
+KeFlushProcessWriteBuffers(VOID);
+
+VOID
+NTAPI
 KiInitializeContextThread(
     PKTHREAD Thread,
     PKSYSTEM_ROUTINE SystemRoutine,
@@ -1159,6 +1167,19 @@ PKTHREAD
 FASTCALL
 KiLockCommittedWaiter(
     _Inout_ PKWAIT_BLOCK WaitBlock);
+
+VOID
+FASTCALL
+KiPulseWaitTest(
+    _In_ PVOID ObjectPointer,
+    _In_ KPRIORITY Increment);
+
+PKTHREAD
+FASTCALL
+KiLockWaiterOrSatisfy(
+    _Inout_ PKWAIT_BLOCK WaitBlock,
+    _In_ NTSTATUS WaitStatus,
+    _Out_opt_ PBOOLEAN Satisfied);
 
 VOID
 FASTCALL
@@ -1886,5 +1907,9 @@ KiExtTimerPeriodToMilliseconds(
 
     return PeriodMs;
 }
+
+ULONG64
+NTAPI
+KiReadTimeStampCounter(VOID);
 
 #include "ke_x.h"

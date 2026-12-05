@@ -915,6 +915,40 @@ static void test_crc2_imp(DWORD len, int fill, DWORD expected)
         pSdbFreeFileAttributes(pattrinfo);
 }
 
+static void test_version_without_translation(void)
+{
+    WCHAR path[MAX_PATH];
+    PATTRINFO attrs;
+    DWORD length, count, i;
+    BOOL ret, found_version = FALSE;
+
+    length = GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
+    ok(length && length < ARRAYSIZE(path), "Could not get the test executable path.\n");
+    if (!length || length >= ARRAYSIZE(path))
+        return;
+
+    ret = pSdbGetFileAttributes(path, &attrs, &count);
+    ok(ret, "Could not get attributes for a fixed-only version resource.\n");
+    if (!ret)
+        return;
+
+    for (i = 0; i < count; ++i)
+    {
+        if (!(attrs[i].flags & ATTRIBUTE_AVAILABLE))
+            continue;
+
+        if (attrs[i].type == TAG_BIN_FILE_VERSION)
+        {
+            found_version = TRUE;
+            ok(attrs[i].qwattr == 0x0001000200030004ULL, "Unexpected file version %I64x.\n", attrs[i].qwattr);
+        }
+        ok(attrs[i].type != TAG_VER_LANGUAGE && attrs[i].type != TAG_FILE_VERSION,
+           "Unexpected translated attribute %#x.\n", attrs[i].type);
+    }
+    ok(found_version, "Missing binary file version.\n");
+    ok(pSdbFreeFileAttributes(attrs), "Could not free the file attributes.\n");
+}
+
 static void test_ApplicationAttributes(void)
 {
     static const WCHAR path[] = {'t','e','s','t','x','x','.','e','x','e',0};
@@ -1270,6 +1304,7 @@ START_TEST(apphelp)
 
     test_ApphelpCheckShellObject();
     test_GuidFunctions();
+    test_version_without_translation();
     test_ApplicationAttributes();
     test_SdbTagToString();
     test_SdbTagToStringAllTags();

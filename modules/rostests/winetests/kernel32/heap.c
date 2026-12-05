@@ -1133,8 +1133,14 @@ static void test_HeapCreate(void)
     ok( ret, "HeapQueryInformation failed, error %lu\n", GetLastError() );
     ok( compat_info == 2, "got HeapCompatibilityInformation %lu\n", compat_info );
 
+#ifdef __REACTOS__
+    /* Windows 11 serves the 17th block of a size from the LFH, so stay one block below */
+    for (i = 0; i < 0x10; i++) ptrs[i] = pHeapAlloc( heap, 0, 24 + 2 * sizeof(void *) );
+    for (i = 0; i < 0x10; i++) HeapFree( heap, 0, ptrs[i] );
+#else
     for (i = 0; i < 0x11; i++) ptrs[i] = pHeapAlloc( heap, 0, 24 + 2 * sizeof(void *) );
     for (i = 0; i < 0x11; i++) HeapFree( heap, 0, ptrs[i] );
+#endif
 
     count = 0;
     memset( &entries, 0xcd, sizeof(entries) );
@@ -2220,15 +2226,29 @@ static void test_GlobalAlloc(void)
         tmp_mem = GlobalReAlloc( mem, 10, flags );
         if (flags & GMEM_MODIFY) ok( tmp_mem == mem, "GlobalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         else if (flags & GMEM_DISCARDABLE) ok( !tmp_mem, "GlobalReAlloc succeeded\n" );
+#ifdef __REACTOS__
+        /* A small block does not change size in place, even when it shrinks */
+        else if (!(flags & GMEM_MOVEABLE)) ok( !tmp_mem, "GlobalReAlloc succeeded\n" );
+#endif
         else ok( tmp_mem == mem, "GlobalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         entry = *mem_entry_from_HANDLE( mem );
         if ((flags & GMEM_DISCARDABLE) && (flags & GMEM_MODIFY)) expect_entry.flags |= 4;
+#ifdef __REACTOS__
+        if (flags == GMEM_MOVEABLE) ok( entry.ptr != expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+        else ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#else
         ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#endif
         ok( entry.flags == expect_entry.flags, "got flags %#Ix was %#Ix\n", entry.flags, expect_entry.flags );
 
         size = GlobalSize( mem );
         if (flags & (GMEM_DISCARDABLE | GMEM_MODIFY)) ok( size == small_size, "GlobalSize returned %Iu\n", (size_t)size );
+#ifdef __REACTOS__
+        else if (flags & GMEM_MOVEABLE) ok( size == 10, "GlobalSize returned %Iu\n", (size_t)size );
+        else ok( size == small_size, "GlobalSize returned %Iu\n", (size_t)size );
+#else
         else ok( size == 10, "GlobalSize returned %Iu\n", (size_t)size );
+#endif
 
         ret = GlobalUnlock( mem );
         ok( !ret, "GlobalUnlock succeeded\n" );
@@ -2298,7 +2318,12 @@ static void test_GlobalAlloc(void)
         else ok( tmp_mem == mem, "GlobalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         entry = *mem_entry_from_HANDLE( mem );
         if ((flags & GMEM_DISCARDABLE) && (flags & GMEM_MODIFY)) expect_entry.flags |= 4;
+#ifdef __REACTOS__
+        if (flags & (GMEM_DISCARDABLE | GMEM_MODIFY)) ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+        else ok( entry.ptr != expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#else
         ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#endif
         ok( entry.flags == expect_entry.flags, "got flags %#Ix was %#Ix\n", entry.flags, expect_entry.flags );
 
         size = GlobalSize( mem );
@@ -2943,15 +2968,29 @@ static void test_LocalAlloc(void)
         tmp_mem = LocalReAlloc( mem, 10, flags );
         if (flags & LMEM_MODIFY) ok( tmp_mem == mem, "LocalReAlloc returned %p\n", tmp_mem );
         else if (flags & LMEM_DISCARDABLE) ok( !tmp_mem, "LocalReAlloc succeeded\n" );
+#ifdef __REACTOS__
+        /* A small block does not change size in place, even when it shrinks */
+        else if (!(flags & LMEM_MOVEABLE)) ok( !tmp_mem, "LocalReAlloc succeeded\n" );
+#endif
         else ok( tmp_mem == mem, "LocalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         entry = *mem_entry_from_HANDLE( mem );
         if ((flags & LMEM_DISCARDABLE) && (flags & LMEM_MODIFY)) expect_entry.flags |= 4;
+#ifdef __REACTOS__
+        if (flags == LMEM_MOVEABLE) ok( entry.ptr != expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+        else ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#else
         ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#endif
         ok( entry.flags == expect_entry.flags, "got flags %#Ix was %#Ix\n", entry.flags, expect_entry.flags );
 
         size = LocalSize( mem );
         if (flags & (LMEM_DISCARDABLE | LMEM_MODIFY)) ok( size == small_size, "LocalSize returned %Iu\n", (size_t)size );
+#ifdef __REACTOS__
+        else if (flags & LMEM_MOVEABLE) ok( size == 10, "LocalSize returned %Iu\n", (size_t)size );
+        else ok( size == small_size, "LocalSize returned %Iu\n", (size_t)size );
+#else
         else ok( size == 10, "LocalSize returned %Iu\n", (size_t)size );
+#endif
 
         ret = LocalUnlock( mem );
         ok( !ret, "LocalUnlock succeeded\n" );
@@ -3093,7 +3132,12 @@ static void test_LocalAlloc(void)
         else ok( tmp_mem == mem, "LocalReAlloc returned %p, error %lu\n", tmp_mem, GetLastError() );
         entry = *mem_entry_from_HANDLE( mem );
         if ((flags & LMEM_DISCARDABLE) && (flags & LMEM_MODIFY)) expect_entry.flags |= 4;
+#ifdef __REACTOS__
+        if (flags & (LMEM_DISCARDABLE | LMEM_MODIFY)) ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+        else ok( entry.ptr != expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#else
         ok( entry.ptr == expect_entry.ptr, "got ptr %p was %p\n", entry.ptr, expect_entry.ptr );
+#endif
         ok( entry.flags == expect_entry.flags, "got flags %#Ix was %#Ix\n", entry.flags, expect_entry.flags );
 
         size = LocalSize( mem );

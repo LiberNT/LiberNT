@@ -135,6 +135,40 @@ static HRESULT STDMETHODCALLTYPE d3d11_query_SetPrivateDataInterface(ID3D11Query
     return d3d_set_private_data_interface(&query->private_store, guid, data);
 }
 
+UINT d3d_query_data_size(struct d3d_query *query)
+{
+#ifdef __REACTOS__
+    if (query->desc.Query == D3D11_QUERY_OCCLUSION_PREDICATE)
+        return sizeof(BOOL);
+#endif
+    return wined3d_query_get_data_size(query->wined3d_query);
+}
+
+HRESULT d3d_query_get_data(struct d3d_query *query, void *data, UINT data_size, unsigned int wined3d_flags)
+{
+    HRESULT hr;
+
+    if (data_size && d3d_query_data_size(query) != data_size)
+    {
+        WARN("Invalid data size %u.\n", data_size);
+        return E_INVALIDARG;
+    }
+#ifdef __REACTOS__
+    if (data_size && query->desc.Query == D3D11_QUERY_OCCLUSION_PREDICATE)
+    {
+        UINT64 samples = 0;
+
+        if ((hr = wined3d_query_get_data(query->wined3d_query, &samples, sizeof(samples), wined3d_flags)) == S_OK)
+            *(BOOL *)data = !!samples;
+    }
+    else
+#endif
+    hr = wined3d_query_get_data(query->wined3d_query, data, data_size, wined3d_flags);
+    if (hr == WINED3DERR_INVALIDCALL)
+        hr = DXGI_ERROR_INVALID_CALL;
+    return hr;
+}
+
 static UINT STDMETHODCALLTYPE d3d11_query_GetDataSize(ID3D11Query *iface)
 {
     struct d3d_query *query = impl_from_ID3D11Query(iface);
@@ -143,7 +177,7 @@ static UINT STDMETHODCALLTYPE d3d11_query_GetDataSize(ID3D11Query *iface)
     TRACE("iface %p.\n", iface);
 
     wined3d_mutex_lock();
-    data_size = wined3d_query_get_data_size(query->wined3d_query);
+    data_size = d3d_query_data_size(query);
     wined3d_mutex_unlock();
 
     return data_size;
@@ -328,17 +362,7 @@ static HRESULT STDMETHODCALLTYPE d3d10_query_GetData(ID3D10Query *iface, void *d
     wined3d_flags = wined3d_getdata_flags_from_d3d11_async_getdata_flags(flags);
 
     wined3d_mutex_lock();
-    if (!data_size || wined3d_query_get_data_size(query->wined3d_query) == data_size)
-    {
-        hr = wined3d_query_get_data(query->wined3d_query, data, data_size, wined3d_flags);
-        if (hr == WINED3DERR_INVALIDCALL)
-            hr = DXGI_ERROR_INVALID_CALL;
-    }
-    else
-    {
-        WARN("Invalid data size %u.\n", data_size);
-        hr = E_INVALIDARG;
-    }
+    hr = d3d_query_get_data(query, data, data_size, wined3d_flags);
     wined3d_mutex_unlock();
 
     if (d3d10_data_pointer && hr == S_OK)
@@ -355,7 +379,7 @@ static UINT STDMETHODCALLTYPE d3d10_query_GetDataSize(ID3D10Query *iface)
     TRACE("iface %p.\n", iface);
 
     wined3d_mutex_lock();
-    data_size = wined3d_query_get_data_size(query->wined3d_query);
+    data_size = d3d_query_data_size(query);
     wined3d_mutex_unlock();
 
     if (query->desc.Query == D3D11_QUERY_PIPELINE_STATISTICS)
@@ -484,6 +508,19 @@ HRESULT d3d_query_create(struct d3d_device *device, const D3D11_QUERY_DESC *desc
         WARN("Query type %u is not a predicate.\n", desc->Query);
         return E_INVALIDARG;
     }
+#ifdef __REACTOS__
+    if (predicate && desc->Query != D3D11_QUERY_OCCLUSION_PREDICATE && desc->Query != D3D11_QUERY_SO_OVERFLOW_PREDICATE)
+    {
+        WARN("Query type %u cannot be created as a predicate.\n", desc->Query);
+        return E_INVALIDARG;
+    }
+    if ((desc->MiscFlags & ~D3D11_QUERY_MISC_PREDICATEHINT)
+            || ((desc->MiscFlags & D3D11_QUERY_MISC_PREDICATEHINT) && !is_predicate_type))
+    {
+        WARN("Invalid misc flags %#x for query type %u.\n", desc->MiscFlags, desc->Query);
+        return E_INVALIDARG;
+    }
+#endif
 
     if (is_predicate_type)
         predicate = TRUE;

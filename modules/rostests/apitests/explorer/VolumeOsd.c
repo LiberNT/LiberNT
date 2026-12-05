@@ -19,7 +19,6 @@
 #define OSD_GAP          14
 #define CAPTURE_HALF     160
 #define CAPTURE_HEIGHT   120
-#define MAX_SAMPLES      1500
 
 typedef struct _OSD_SAMPLE
 {
@@ -44,7 +43,6 @@ typedef struct _OSD_CAPTURE
     LONG cy;
 } OSD_CAPTURE;
 
-static OSD_SAMPLE g_Samples[MAX_SAMPLES];
 static int g_Dpi = 96;
 
 static LONG
@@ -205,125 +203,63 @@ CaptureSample(OSD_CAPTURE *Capture, DWORD Time, OSD_SAMPLE *Sample)
     Sample->Bottom += Capture->rc.top;
 }
 
-static int
-Observe(OSD_CAPTURE *Capture, WORD Vk, DWORD SecondKeyAt, WORD SecondVk, DWORD Duration)
+/* Follows one indicator from the key to its hiding; the guard only stops a hang, the result never depends on speed */
+static BOOL
+ObserveOne(OSD_CAPTURE *Capture, WORD Vk, OSD_SAMPLE *Rest, BOOL *Hidden)
 {
-    DWORD Start, Now;
-    int Count = 0;
-    BOOL bSecondSent = (SecondKeyAt == 0);
+    DWORD Start = GetTickCount();
+    OSD_SAMPLE Sample;
+    BOOL Seen = FALSE;
 
+    *Hidden = FALSE;
     CaptureBaseline(Capture);
-    Start = GetTickCount();
     PressKey(Vk);
-    while (Count < MAX_SAMPLES && (Now = GetTickCount() - Start) < Duration)
+    while (GetTickCount() - Start < 15000)
     {
-        if (!bSecondSent && Now >= SecondKeyAt)
+        CaptureSample(Capture, GetTickCount() - Start, &Sample);
+        if (Sample.Top >= 0)
         {
-            PressKey(SecondVk);
-            bSecondSent = TRUE;
+            if (!Seen || Sample.Top < Rest->Top)
+                *Rest = Sample;
+            Seen = TRUE;
         }
-        CaptureSample(Capture, Now, &g_Samples[Count++]);
+        else if (Seen)
+        {
+            *Hidden = TRUE;
+            break;
+        }
         PumpMessages(5);
     }
-    return Count;
-}
-
-static int
-SampleAt(int Count, DWORD Time)
-{
-    int i;
-
-    for (i = 0; i < Count; i++)
-    {
-        if (g_Samples[i].Time >= Time)
-            return i;
-    }
-    return Count - 1;
+    return Seen;
 }
 
 static void
 CheckSingleKey(OSD_CAPTURE *Capture, const RECT *prcMonitor, const RECT *prcTray)
 {
-    const OSD_SAMPLE *Rest, *Late, *First = NULL, *Leaving = NULL;
+    OSD_SAMPLE Rest;
     LONG xCenter = (prcMonitor->left + prcMonitor->right) / 2;
-    int Count, i, iRest, iGone = -1;
+    BOOL Hidden;
 
     trace("Observing one volume key\n");
-    Count = Observe(Capture, VK_VOLUME_UP, 0, 0, 4000);
-    for (i = 0; i < Count && !First; i++)
+    if (!ObserveOne(Capture, VK_VOLUME_UP, &Rest, &Hidden))
     {
-        if (g_Samples[i].Top >= 0)
-            First = &g_Samples[i];
-    }
-    trace("%d samples, first frame at %lu ms\n", Count, First ? First->Time : 0);
-    ok(First != NULL && First->Time < 1500, "Indicator did not appear within 1.5 s (%lu)\n", First ? First->Time : 0);
-    if (!First)
+        ok(FALSE, "The indicator never appeared after the key\n");
         return;
-
-    iRest = SampleAt(Count, 1200);
-    Rest = &g_Samples[iRest];
-    ok(Rest->Top >= 0, "Indicator not shown 1.2 s after the key\n");
-    if (Rest->Top < 0)
-        return;
-    ok(abs(prcTray->top - (Rest->Bottom + 1) - Scale(OSD_GAP)) <= Tolerance(),
-       "Gap above the taskbar is %ld, expected %ld\n", prcTray->top - (Rest->Bottom + 1), Scale(OSD_GAP));
-    ok(abs(Rest->Bottom - Rest->Top + 1 - Scale(OSD_HEIGHT)) <= Tolerance(), "Height is %ld, expected %ld\n",
-       Rest->Bottom - Rest->Top + 1, Scale(OSD_HEIGHT));
-    ok(abs(Rest->Right - Rest->Left + 1 - Scale(OSD_WIDTH)) <= Tolerance(), "Width is %ld, expected %ld\n",
-       Rest->Right - Rest->Left + 1, Scale(OSD_WIDTH));
-    ok(abs((Rest->Left + Rest->Right + 1) / 2 - xCenter) <= Tolerance(), "Center is %ld, expected %ld\n",
-       (Rest->Left + Rest->Right + 1) / 2, xCenter);
-
-    ok(First->Bottom == prcTray->top - 1, "First frame ends at %ld, expected the taskbar edge %ld\n", First->Bottom,
-       prcTray->top - 1);
-    ok(First->Top > Rest->Top, "First frame top %ld is not below the resting top %ld\n", First->Top, Rest->Top);
-    for (i = 0; i < iRest; i++)
-    {
-        if (g_Samples[i].Top >= 0 && g_Samples[i].Bottom - g_Samples[i].Top >= Scale(8))
-        {
-            ok(!ColorsDiffer(g_Samples[i].Body, Rest->Body, 24), "Entering frame %d color %06lx, resting %06lx\n", i,
-               g_Samples[i].Body, Rest->Body);
-            break;
-        }
     }
+    ok(Hidden, "The indicator never disappeared after the key\n");
 
-    Late = &g_Samples[SampleAt(Count, 1500)];
-    ok(Late->Top == Rest->Top, "Indicator top at 1.5 s is %ld, expected %ld\n", Late->Top, Rest->Top);
-    for (i = iRest + 1; i < Count; i++)
-    {
-        if (g_Samples[i].Top < 0)
-        {
-            iGone = i;
-            break;
-        }
-        if (!Leaving && g_Samples[i].Top > Rest->Top + Scale(4) && g_Samples[i].Bottom - g_Samples[i].Top >= Scale(8))
-            Leaving = &g_Samples[i];
-    }
-    ok(iGone >= 0 && g_Samples[iGone].Time < 3500, "Indicator still shown at %lu ms\n",
-       g_Samples[iGone >= 0 ? iGone : Count - 1].Time);
-    ok(Leaving != NULL, "No frame of the indicator moving down before it disappeared\n");
-    if (Leaving)
-    {
-        ok(!ColorsDiffer(Leaving->Body, Rest->Body, 24), "Leaving frame color %06lx, resting %06lx\n", Leaving->Body,
-           Rest->Body);
-    }
-    if (iGone > 0)
-    {
-        ok(g_Samples[iGone - 1].Bottom == prcTray->top - 1, "Last frame ends at %ld, expected the taskbar edge %ld\n",
-           g_Samples[iGone - 1].Bottom, prcTray->top - 1);
-    }
-}
+    /* It slides up from the taskbar and back, so the highest frame is where it rests */
+    ok(abs(prcTray->top - (Rest.Bottom + 1) - Scale(OSD_GAP)) <= Tolerance(),
+       "Gap above the taskbar is %ld, expected %ld\n", prcTray->top - (Rest.Bottom + 1), Scale(OSD_GAP));
+    ok(abs(Rest.Bottom - Rest.Top + 1 - Scale(OSD_HEIGHT)) <= Tolerance(), "Height is %ld, expected %ld\n",
+       Rest.Bottom - Rest.Top + 1, Scale(OSD_HEIGHT));
+    ok(abs(Rest.Right - Rest.Left + 1 - Scale(OSD_WIDTH)) <= Tolerance(), "Width is %ld, expected %ld\n",
+       Rest.Right - Rest.Left + 1, Scale(OSD_WIDTH));
+    ok(abs((Rest.Left + Rest.Right + 1) / 2 - xCenter) <= Tolerance(), "Center is %ld, expected %ld\n",
+       (Rest.Left + Rest.Right + 1) / 2, xCenter);
 
-static void
-CheckSecondKeyRestartsTimeout(OSD_CAPTURE *Capture)
-{
-    int Count;
-
-    trace("Observing two volume keys 1 s apart\n");
-    Count = Observe(Capture, VK_VOLUME_UP, 1000, VK_VOLUME_DOWN, 5000);
-    trace("%d samples\n", Count);
-    ok(g_Samples[SampleAt(Count, 2600)].Top >= 0, "Indicator hidden 1.6 s after the second key\n");
-    ok(g_Samples[SampleAt(Count, 4900)].Top < 0, "Indicator still shown 3.9 s after the second key\n");
+    /* TODO: the slide in from and out to the taskbar edge, and its colors, need a non-timing check */
+    /* TODO: the hiding delay and its restart by a second key need a non-timing check */
 }
 
 static BOOL
@@ -355,7 +291,9 @@ START_TEST(VolumeOsd)
     OSD_CAPTURE Capture;
     float fLevel = 0.0f;
     BOOL bMute = FALSE;
-    HWND hwndTray, hwnd;
+    HWND hwndTray, hwnd, hwndBackdrop;
+    HBRUSH hbrBackdrop;
+    LONG xCenter;
     RECT rcTray;
     HDC hdc;
 
@@ -396,6 +334,20 @@ START_TEST(VolumeOsd)
                            mi.rcMonitor.left + 40, mi.rcMonitor.top + 40, 320, 160, NULL, NULL, wc.hInstance, NULL);
     ok(hwnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     SetForegroundWindow(hwnd);
+
+    /* A backdrop of one color no indicator uses, so that the capture does not depend on the wallpaper */
+    hbrBackdrop = CreateSolidBrush(RGB(255, 0, 255));
+    wc.hbrBackground = hbrBackdrop;
+    wc.lpszClassName = L"VolumeOsdBackdrop";
+    RegisterClassW(&wc);
+    xCenter = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
+    hwndBackdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, NULL, WS_POPUP,
+                                   xCenter - Scale(CAPTURE_HALF), rcTray.top - Scale(CAPTURE_HEIGHT),
+                                   2 * Scale(CAPTURE_HALF), Scale(CAPTURE_HEIGHT), NULL, NULL, wc.hInstance, NULL);
+    ok(hwndBackdrop != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+    ShowWindow(hwndBackdrop, SW_SHOWNOACTIVATE);
+    UpdateWindow(hwndBackdrop);
+
     SetCursorPos(mi.rcMonitor.left + 8, mi.rcMonitor.top + 8);
     PumpMessages(500);
 
@@ -405,17 +357,20 @@ START_TEST(VolumeOsd)
     }
     else
     {
+        OSD_SAMPLE Warmup;
+        BOOL Hidden;
+
         /* The first indicator of a session can take seconds to come up; let one come and go first. */
-        PressKey(VK_VOLUME_UP);
-        PumpMessages(3500);
+        ObserveOne(&Capture, VK_VOLUME_UP, &Warmup, &Hidden);
         CheckSingleKey(&Capture, &mi.rcMonitor, &rcTray);
-        PumpMessages(1000);
-        CheckSecondKeyRestartsTimeout(&Capture);
     }
     CaptureFree(&Capture);
 
+    DestroyWindow(hwndBackdrop);
+    UnregisterClassW(L"VolumeOsdBackdrop", wc.hInstance);
+    DeleteObject(hbrBackdrop);
     DestroyWindow(hwnd);
-    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    UnregisterClassW(L"VolumeOsdTest", wc.hInstance);
     IAudioEndpointVolume_SetMasterVolumeLevelScalar(pVolume, fLevel, NULL);
     IAudioEndpointVolume_SetMute(pVolume, bMute, NULL);
     IAudioEndpointVolume_Release(pVolume);

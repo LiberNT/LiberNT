@@ -110,10 +110,10 @@ ExpCountLookasideHits(
         PGENERAL_LOOKASIDE_POOL Lookaside =
             CONTAINING_RECORD(Entry, GENERAL_LOOKASIDE_POOL, ListEntry);
 
-        if (Lookaside->TotalAllocates > Lookaside->AllocateMisses)
-        {
-            Hits += Lookaside->TotalAllocates - Lookaside->AllocateMisses;
-        }
+        ULONG Allocates = ReadULongNoFence(&Lookaside->TotalAllocates);
+        ULONG Misses = ReadULongNoFence(&Lookaside->AllocateMisses);
+        if (Allocates > Misses)
+            Hits += Allocates - Misses;
     }
 
     return Hits;

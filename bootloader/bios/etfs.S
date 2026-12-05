@@ -16,6 +16,9 @@
 #define HARD_DISK           0x80
 #define PROMPT_TICKS        91
 #define DOT_TICKS           18
+#define DISK_BLOCK_SHIFT    2
+#define HYBRID_SIGNATURE_OFFSET 64
+#define HYBRID_SIGNATURE    0x7078C0FB
 
 #define VAR_DRIVE           0x0500
 #define VAR_LBA             0x0504
@@ -25,6 +28,7 @@
 #define VAR_LEFT            0x0514
 #define VAR_TICK            0x0518
 #define VAR_DOT             0x051C
+#define VAR_SHIFT           0x0520
 #define MOVE_GDT            0x0530
 #define BDA_TICKS           0x046C
 
@@ -32,6 +36,16 @@
     .code16
 
 Etfs:
+    jmp EtfsCdEntry
+
+    .org HYBRID_SIGNATURE_OFFSET
+    .long HYBRID_SIGNATURE
+EtfsDiskEntry:
+    movw $DISK_BLOCK_SHIFT, %cx
+    jmp EtfsSetup
+EtfsCdEntry:
+    xorw %cx, %cx
+EtfsSetup:
     cli
     xorw %ax, %ax
     movw %ax, %ds
@@ -44,6 +58,9 @@ Etfs:
 
 EtfsStart:
     movb %dl, VAR_DRIVE
+    movb %cl, VAR_SHIFT
+    testb %cl, %cl
+    jnz EtfsFromCd
     cmpb $HARD_DISK, %dl
     je EtfsFromCd
     call EtfsHardDiskBootable
@@ -226,19 +243,27 @@ EtfsCopyHigh:
     movl $BIOS_LOADER_MAGIC, %eax
     movb VAR_DRIVE, %dl
     movb $BIOS_MEDIUM_CDROM, %dh
+    cmpb $0, VAR_SHIFT
+    je 1f
+    movb $BIOS_MEDIUM_DISK, %dh
+1:
     xorl %ebx, %ebx
     xorl %edi, %edi
     movl VAR_FILE_SIZE, %ecx
     ljmp $BIOS_STUB_SEGMENT, $0
 
-/* Reads CX 2048-byte blocks at EAX into ES:BX. */
+/* Reads CX 2048-byte blocks at EAX into ES:BX, from 512-byte sectors when started from a disk. */
 EtfsRead:
     pushal
+    movw %cx, %dx
+    movb VAR_SHIFT, %cl
+    shll %cl, %eax
+    shlw %cl, %dx
     pushl $0
     pushl %eax
     pushw %es
     pushw %bx
-    pushw %cx
+    pushw %dx
     pushw $0x10
     movw %sp, %si
     movb VAR_DRIVE, %dl

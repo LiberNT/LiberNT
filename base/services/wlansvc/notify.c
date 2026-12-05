@@ -81,6 +81,13 @@ WlanSvcIndicateAcm(PWLANSVC_INTERFACE Iface, DWORD NotificationCode)
 }
 
 VOID
+WlanSvcIndicateScanFailure(PWLANSVC_INTERFACE Iface, WLAN_REASON_CODE Reason)
+{
+    WlanSvcBroadcast(WLAN_NOTIFICATION_SOURCE_ACM, wlan_notification_acm_scan_fail,
+                     &Iface->InterfaceGuid, &Reason, sizeof(Reason));
+}
+
+VOID
 WlanSvcIndicateRadioState(PWLANSVC_INTERFACE Iface)
 {
     WLAN_PHY_RADIO_STATE rs;

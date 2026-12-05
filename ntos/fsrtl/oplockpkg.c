@@ -98,6 +98,8 @@ FsRtlpAllocateOplock(
     InitializeListHead(&State->WaitingIrps);
     InitializeListHead(&State->SharedGrants);
     InitializeListHead(&State->BreakingGrants);
+    InitializeListHead(&State->Reservations);
+    KeInitializeEvent(&State->DrainEvent, NotificationEvent, FALSE);
 
     Raced = InterlockedCompareExchangePointer(Oplock, State, NULL);
 
@@ -169,6 +171,14 @@ FsRtlpReleaseWaiters(
     }
 }
 
+static
+BOOLEAN
+FsRtlpTakeIrp(
+    _In_ PIRP Irp)
+{
+    return (IoSetCancelRoutine(Irp, NULL) != NULL) ? TRUE : FALSE;
+}
+
 VOID
 NTAPI
 FsRtlpCollectWaiters(
@@ -176,14 +186,19 @@ FsRtlpCollectWaiters(
     _Inout_ PLIST_ENTRY Released,
     _In_ NTSTATUS Status)
 {
-    while (!IsListEmpty(&State->WaitingIrps))
-    {
-        PFSRTL_OPLOCK_WAIT Wait =
-            CONTAINING_RECORD(RemoveHeadList(&State->WaitingIrps),
-                              FSRTL_OPLOCK_WAIT,
-                              Links);
+    PLIST_ENTRY Entry = State->WaitingIrps.Flink;
 
-        IoSetCancelRoutine(Wait->Irp, NULL);
+    while (Entry != &State->WaitingIrps)
+    {
+        PFSRTL_OPLOCK_WAIT Wait = CONTAINING_RECORD(Entry,
+                                                    FSRTL_OPLOCK_WAIT,
+                                                    Links);
+
+        Entry = Entry->Flink;
+
+        if (!FsRtlpTakeIrp(Wait->Irp)) continue;
+
+        RemoveEntryList(&Wait->Links);
         Wait->Status = Status;
         InsertTailList(Released, &Wait->Links);
     }
@@ -192,10 +207,10 @@ FsRtlpCollectWaiters(
 static
 VOID
 NTAPI
-FsRtlpCancelWaitingIrp(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIRP Irp)
+FsRtlpCancelWaitingIrpWorker(
+    _In_ PVOID Parameter)
 {
+    PIRP Irp = Parameter;
     PFSRTL_OPLOCK_WAIT Wait = (PFSRTL_OPLOCK_WAIT)
         Irp->Tail.Overlay.DriverContext[0];
     PFSRTL_OPLOCK_STATE State = (PFSRTL_OPLOCK_STATE)
@@ -204,9 +219,7 @@ FsRtlpCancelWaitingIrp(
     PLIST_ENTRY Entry;
     BOOLEAN Found = FALSE;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    PAGED_CODE();
 
     InitializeListHead(&Released);
 
@@ -226,9 +239,36 @@ FsRtlpCancelWaitingIrp(
         }
     }
 
+    ASSERT(Found);
+    if (State->Draining) KeSetEvent(&State->DrainEvent, IO_NO_INCREMENT, FALSE);
+
     ExReleaseFastMutex(&State->Mutex);
 
     if (Found) FsRtlpReleaseWaiters(&Released);
+}
+
+static
+VOID
+NTAPI
+FsRtlpCancelWaitingIrp(
+    _Inout_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PFSRTL_OPLOCK_WAIT Wait = (PFSRTL_OPLOCK_WAIT)
+        Irp->Tail.Overlay.DriverContext[0];
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    if (KeGetCurrentIrql() > APC_LEVEL)
+    {
+        ExInitializeWorkItem(&Wait->CancelWork, FsRtlpCancelWaitingIrpWorker, Irp);
+        ExQueueWorkItem(&Wait->CancelWork, CriticalWorkQueue);
+        return;
+    }
+
+    FsRtlpCancelWaitingIrpWorker(Irp);
 }
 
 NTSTATUS
@@ -271,8 +311,6 @@ FsRtlpWaitOnIrp(
     else
     {
         if (PostIrpRoutine != NULL) PostIrpRoutine(Context, Irp);
-
-        IoMarkIrpPending(Irp);
     }
 
     Irp->Tail.Overlay.DriverContext[0] = Wait;
@@ -291,6 +329,8 @@ FsRtlpWaitOnIrp(
 
         return STATUS_CANCELLED;
     }
+
+    if (Mode != FSRTL_WAIT_SYNC) IoMarkIrpPending(Irp);
 
     ExReleaseFastMutex(&State->Mutex);
 
@@ -509,10 +549,10 @@ FsRtlpAllocateGrant(
 static
 VOID
 NTAPI
-FsRtlpCancelGrantIrp(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIRP Irp)
+FsRtlpCancelGrantIrpWorker(
+    _In_ PVOID Parameter)
 {
+    PIRP Irp = Parameter;
     PFSRTL_OPLOCK_STATE State = (PFSRTL_OPLOCK_STATE)
         Irp->Tail.Overlay.DriverContext[0];
     PFSRTL_OPLOCK_GRANT Grant = (PFSRTL_OPLOCK_GRANT)
@@ -520,9 +560,7 @@ FsRtlpCancelGrantIrp(
     LIST_ENTRY Released;
     BOOLEAN Owned = FALSE;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    PAGED_CODE();
 
     InitializeListHead(&Released);
 
@@ -556,6 +594,9 @@ FsRtlpCancelGrantIrp(
         FsRtlpCollectWaiters(State, &Released, STATUS_SUCCESS);
     }
 
+    ASSERT(Owned);
+    if (State->Draining) KeSetEvent(&State->DrainEvent, IO_NO_INCREMENT, FALSE);
+
     ExReleaseFastMutex(&State->Mutex);
 
     FsRtlpReleaseWaiters(&Released);
@@ -568,6 +609,30 @@ FsRtlpCancelGrantIrp(
 }
 
 static
+VOID
+NTAPI
+FsRtlpCancelGrantIrp(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp)
+{
+    PFSRTL_OPLOCK_GRANT Grant = (PFSRTL_OPLOCK_GRANT)
+        Irp->Tail.Overlay.DriverContext[1];
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    if (KeGetCurrentIrql() > APC_LEVEL)
+    {
+        ExInitializeWorkItem(&Grant->CancelWork, FsRtlpCancelGrantIrpWorker, Irp);
+        ExQueueWorkItem(&Grant->CancelWork, CriticalWorkQueue);
+        return;
+    }
+
+    FsRtlpCancelGrantIrpWorker(Irp);
+}
+
+static
 NTSTATUS
 FsRtlpPendGrant(
     _Inout_ PFSRTL_OPLOCK_STATE State,
@@ -576,7 +641,7 @@ FsRtlpPendGrant(
 {
     PIRP Irp = Grant->Irp;
 
-    IoMarkIrpPending(Irp);
+    ASSERT(!Exclusive || (State->ExclusiveGrant == NULL));
 
     if (Exclusive) State->ExclusiveGrant = Grant;
     else InsertTailList(&State->SharedGrants, &Grant->Links);
@@ -595,6 +660,7 @@ FsRtlpPendGrant(
         return STATUS_CANCELLED;
     }
 
+    IoMarkIrpPending(Irp);
     return STATUS_PENDING;
 }
 
@@ -609,12 +675,22 @@ FsRtlpBreakGrant(
 {
     PIRP Irp = Grant->Irp;
     ULONG NewLevel = Grant->CacheLevel & ~LostFlags;
+    BOOLEAN BreakerWaits;
+
+    if (!FsRtlpTakeIrp(Irp)) return FALSE;
+
+    if (!FlagOn(NewLevel, OPLOCK_LEVEL_CACHE_READ)) NewLevel = 0;
 
     Grant->BrokenFrom = Grant->CacheLevel;
     Grant->BrokenTo = NewLevel;
-    Grant->AckRequired = FlagOn(LostFlags,
-                                OPLOCK_LEVEL_CACHE_WRITE |
-                                    OPLOCK_LEVEL_CACHE_HANDLE) ? TRUE : FALSE;
+    Grant->AckRequired = (FlagOn(Grant->CacheLevel,
+                                 OPLOCK_LEVEL_CACHE_WRITE |
+                                     OPLOCK_LEVEL_CACHE_HANDLE) ||
+                          FlagOn(Grant->Kind, FSRTL_OPLOCK_FILTER)) ? TRUE : FALSE;
+    BreakerWaits = (FlagOn(Grant->CacheLevel & LostFlags,
+                           OPLOCK_LEVEL_CACHE_WRITE |
+                               OPLOCK_LEVEL_CACHE_HANDLE) ||
+                    FlagOn(Grant->Kind, FSRTL_OPLOCK_FILTER)) ? TRUE : FALSE;
 
     if (FlagOn(Grant->Kind, FSRTL_OPLOCK_FILTER))
     {
@@ -622,7 +698,6 @@ FsRtlpBreakGrant(
         NewLevel = 0;
     }
 
-    IoSetCancelRoutine(Irp, NULL);
     Irp->IoStatus.Status = STATUS_SUCCESS;
     Irp->IoStatus.Information = 0;
 
@@ -656,7 +731,7 @@ FsRtlpBreakGrant(
     InsertTailList(&State->BreakingGrants, &Grant->Links);
     SetFlag(State->Flags, FSRTL_OPLOCK_STATE_BREAK_PENDING);
 
-    return TRUE;
+    return BreakerWaits;
 }
 
 static
@@ -720,7 +795,8 @@ FsRtlpSwitchGrantToNewHandle(
 {
     PIRP Irp = Grant->Irp;
 
-    IoSetCancelRoutine(Irp, NULL);
+    if (!FsRtlpTakeIrp(Irp)) return;
+
     Irp->IoStatus.Status = STATUS_OPLOCK_SWITCHED_TO_NEW_HANDLE;
     Irp->IoStatus.Information = 0;
 
@@ -1013,6 +1089,14 @@ FsRtlpGrantCacheOplock(
         }
     }
 
+    if (Exclusive && (State->ExclusiveGrant != NULL))
+    {
+        ExReleaseFastMutex(&State->Mutex);
+        FsRtlpCompleteCollectedIrps(&Collected);
+
+        return STATUS_OPLOCK_NOT_GRANTED;
+    }
+
     Grant = FsRtlpAllocateGrant(Irp,
                                 Stack,
                                 FSRTL_OPLOCK_CACHE,
@@ -1175,6 +1259,27 @@ FsRtlpOpBatchBreakClosePending(
 }
 
 static
+VOID
+FsRtlpDropReservation(
+    _Inout_ PFSRTL_OPLOCK_STATE State,
+    _In_ PFILE_OBJECT FileObject)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = State->Reservations.Flink; Entry != &State->Reservations; Entry = Entry->Flink)
+    {
+        PFSRTL_OPLOCK_RESERVATION Reservation = CONTAINING_RECORD(Entry, FSRTL_OPLOCK_RESERVATION, Links);
+
+        if (Reservation->FileObject == FileObject)
+        {
+            RemoveEntryList(&Reservation->Links);
+            ExFreePoolWithTag(Reservation, FSRTL_OPLOCK_TAG);
+            return;
+        }
+    }
+}
+
+static
 NTSTATUS
 FsRtlpOplockCleanup(
     _Inout_ PFSRTL_OPLOCK_STATE State,
@@ -1188,12 +1293,12 @@ FsRtlpOplockCleanup(
     InitializeListHead(&Released);
 
     if ((State->ExclusiveGrant != NULL) &&
-        (State->ExclusiveGrant->FileObject == Stack->FileObject))
+        (State->ExclusiveGrant->FileObject == Stack->FileObject) &&
+        FsRtlpTakeIrp(State->ExclusiveGrant->Irp))
     {
         PFSRTL_OPLOCK_GRANT Grant = State->ExclusiveGrant;
 
         State->ExclusiveGrant = NULL;
-        IoSetCancelRoutine(Grant->Irp, NULL);
         Grant->BrokenFrom = Grant->CacheLevel;
         Grant->BrokenTo = 0;
         Grant->AckRequired = FALSE;
@@ -1214,10 +1319,9 @@ FsRtlpOplockCleanup(
 
         Entry = Entry->Flink;
 
-        if (Grant->FileObject != Stack->FileObject) continue;
+        if (Grant->FileObject != Stack->FileObject || !FsRtlpTakeIrp(Grant->Irp)) continue;
 
         RemoveEntryList(&Grant->Links);
-        IoSetCancelRoutine(Grant->Irp, NULL);
         Grant->BrokenFrom = Grant->CacheLevel;
         Grant->BrokenTo = 0;
         Grant->AckRequired = FALSE;
@@ -1243,6 +1347,8 @@ FsRtlpOplockCleanup(
         RemoveEntryList(&Grant->Links);
         ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
     }
+
+    FsRtlpDropReservation(State, Stack->FileObject);
 
     if (IsListEmpty(&State->BreakingGrants) &&
         FlagOn(State->Flags, FSRTL_OPLOCK_STATE_BREAK_PENDING))
@@ -1324,6 +1430,36 @@ FsRtlpRequestCacheOplock(
                                   CompleteOnClose);
 }
 
+static
+NTSTATUS
+FsRtlpReserveOplock(
+    _Inout_ PFSRTL_OPLOCK_STATE State,
+    _In_ PIO_STACK_LOCATION Stack)
+{
+    PFSRTL_OPLOCK_RESERVATION Reservation;
+
+    if (!FlagOn(Stack->Parameters.Create.Options, FILE_OPEN_REQUIRING_OPLOCK))
+    {
+        ExReleaseFastMutex(&State->Mutex);
+        return FlagOn(Stack->Parameters.Create.Options, FILE_RESERVE_OPFILTER) ? STATUS_OPLOCK_NOT_GRANTED
+                                                                                 : STATUS_SUCCESS;
+    }
+
+    Reservation = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Reservation), FSRTL_OPLOCK_TAG);
+    if (Reservation == NULL)
+    {
+        ExReleaseFastMutex(&State->Mutex);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    FsRtlpDropReservation(State, Stack->FileObject);
+    Reservation->FileObject = Stack->FileObject;
+    InsertTailList(&State->Reservations, &Reservation->Links);
+    ExReleaseFastMutex(&State->Mutex);
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 FsRtlpOplockFsctrlInternal(
@@ -1338,17 +1474,27 @@ FsRtlpOplockFsctrlInternal(
 
     if (Stack->MajorFunction == IRP_MJ_CREATE)
     {
-        return FsRtlpGrantLegacyExclusive(State,
-                                          Irp,
-                                          Stack,
-                                          FSRTL_OPLOCK_FILTER,
-                                          OpenCount);
+        return FsRtlpReserveOplock(State, Stack);
     }
 
     if (Stack->MajorFunction != IRP_MJ_FILE_SYSTEM_CONTROL)
     {
         ExReleaseFastMutex(&State->Mutex);
         return STATUS_INVALID_PARAMETER;
+    }
+
+    switch (Stack->Parameters.FileSystemControl.FsControlCode)
+    {
+        case FSCTL_REQUEST_OPLOCK_LEVEL_1:
+        case FSCTL_REQUEST_BATCH_OPLOCK:
+        case FSCTL_REQUEST_FILTER_OPLOCK:
+        case FSCTL_REQUEST_OPLOCK_LEVEL_2:
+        case FSCTL_REQUEST_OPLOCK:
+            FsRtlpDropReservation(State, Stack->FileObject);
+            break;
+
+        default:
+            break;
     }
 
     switch (Stack->Parameters.FileSystemControl.FsControlCode)
@@ -1511,6 +1657,66 @@ FsRtlpLostFlagsForIrp(
     }
 }
 
+static
+BOOLEAN
+FsRtlpCreateMeetsPendingBreak(
+    _In_ PFSRTL_OPLOCK_STATE State,
+    _In_ PIO_STACK_LOCATION Stack,
+    _In_ ULONG Lost,
+    _In_ BOOLEAN IgnoreKeys,
+    _In_ BOOLEAN HasKey,
+    _In_ LPCGUID Key)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(State->Mutex.Owner == KeGetCurrentThread());
+    ASSERT(IsListEmpty(&State->BreakingGrants) ||
+           FlagOn(State->Flags, FSRTL_OPLOCK_STATE_BREAK_PENDING));
+
+    /* TODO: other operations than a create also have to wait for a pending break, except those of the breaking handle */
+    if (Stack->MajorFunction != IRP_MJ_CREATE) return FALSE;
+
+    for (Entry = State->BreakingGrants.Flink;
+         Entry != &State->BreakingGrants;
+         Entry = Entry->Flink)
+    {
+        PFSRTL_OPLOCK_GRANT Grant = CONTAINING_RECORD(Entry,
+                                                      FSRTL_OPLOCK_GRANT,
+                                                      Links);
+
+        ASSERT(Grant->AckRequired);
+
+        if (FlagOn(Grant->BrokenFrom, Lost) &&
+            (IgnoreKeys || !FsRtlpOplockKeysEqual(Grant, HasKey, Key)))
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+static
+ULONG
+FsRtlpLegacyExclusiveLoss(
+    _In_ PFSRTL_OPLOCK_STATE State,
+    _In_ PIO_STACK_LOCATION Stack,
+    _In_ ULONG ForcedLoss)
+{
+    ULONG Disposition;
+
+    if (ForcedLoss != 0 || Stack->MajorFunction != IRP_MJ_CREATE || State->ExclusiveGrant == NULL ||
+        !FlagOn(State->ExclusiveGrant->Kind, FSRTL_OPLOCK_LEVEL_1 | FSRTL_OPLOCK_BATCH))
+    {
+        return 0;
+    }
+
+    Disposition = (Stack->Parameters.Create.Options >> 24) & 0xFF;
+    if (Disposition == FILE_SUPERSEDE || Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF)
+        return OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_WRITE | OPLOCK_LEVEL_CACHE_HANDLE;
+    return OPLOCK_LEVEL_CACHE_WRITE | OPLOCK_LEVEL_CACHE_HANDLE;
+}
+
 NTSTATUS
 NTAPI
 FsRtlpCheckOplockInternal(
@@ -1531,8 +1737,14 @@ FsRtlpCheckOplockInternal(
     BOOLEAN CompleteIfOplocked;
     GUID Key;
     ULONG Lost;
+    ULONG LegacyLost;
+    ULONG GrantLost;
 
     if (State == NULL) return STATUS_SUCCESS;
+
+    /* TODO: attach the oplock key the create carries to the file object */
+    if (FlagOn(Flags, OPLOCK_FLAG_OPLOCK_KEY_CHECK_ONLY))
+        return STATUS_SUCCESS;
 
     Stack = IoGetCurrentIrpStackLocation(Irp);
 
@@ -1557,16 +1769,14 @@ FsRtlpCheckOplockInternal(
 
     ExAcquireFastMutex(&State->Mutex);
 
-    if ((Lost == 0) || !FlagOn(FsRtlpHeldCacheLevel(State), Lost))
+    LegacyLost = FsRtlpLegacyExclusiveLoss(State, Stack, ForcedLoss);
+    if (((Lost == 0) ||
+         (!FlagOn(FsRtlpHeldCacheLevel(State), Lost) &&
+          !FsRtlpCreateMeetsPendingBreak(State, Stack, Lost, IgnoreKeys, HasKey, &Key))) &&
+        (LegacyLost == 0))
     {
         ExReleaseFastMutex(&State->Mutex);
         return STATUS_SUCCESS;
-    }
-
-    if (FlagOn(Flags, OPLOCK_FLAG_OPLOCK_KEY_CHECK_ONLY))
-    {
-        ExReleaseFastMutex(&State->Mutex);
-        return STATUS_OPLOCK_BREAK_IN_PROGRESS;
     }
 
     if ((FlagOn(Flags, OPLOCK_FLAG_BACK_OUT_ATOMIC_OPLOCK)) ||
@@ -1604,14 +1814,15 @@ FsRtlpCheckOplockInternal(
                             &Collected,
                             &AckNeeded);
 
+    GrantLost = (LegacyLost != 0) ? LegacyLost : Lost;
     if ((State->ExclusiveGrant != NULL) &&
-        FlagOn(State->ExclusiveGrant->CacheLevel, Lost) &&
+        FlagOn(State->ExclusiveGrant->CacheLevel, GrantLost) &&
         (IgnoreKeys ||
          !FsRtlpOplockKeysEqual(State->ExclusiveGrant, HasKey, &Key)))
     {
         if (FsRtlpBreakGrant(State,
                              State->ExclusiveGrant,
-                             Lost,
+                             GrantLost,
                              TRUE,
                              &Collected))
         {
@@ -1647,6 +1858,17 @@ FsRtlpCheckOplockInternal(
 
 NTSTATUS
 NTAPI
+FsRtlpFinishOplockFsctrl(
+    _In_ PIRP Irp,
+    _In_ NTSTATUS Status)
+{
+    if (Status != STATUS_PENDING && IoGetCurrentIrpStackLocation(Irp)->MajorFunction != IRP_MJ_CREATE)
+        FsRtlpCompleteOplockIrp(Irp, Status, 0);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
 FsRtlpOplockBreakToNoneInternal(
     _Inout_ POPLOCK Oplock,
     _In_ PIRP Irp,
@@ -1671,9 +1893,23 @@ NTAPI
 FsRtlInitializeOplock(
     _Inout_ POPLOCK Oplock)
 {
-    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Oplock);
+}
 
-    *Oplock = NULL;
+static
+VOID
+FsRtlpEndGrantForUninitialize(
+    _Inout_ PFSRTL_OPLOCK_GRANT Grant,
+    _Inout_ PLIST_ENTRY Collected)
+{
+    Grant->BrokenFrom = Grant->CacheLevel;
+    Grant->BrokenTo = 0;
+    Grant->AckRequired = FALSE;
+    Grant->Irp->IoStatus.Status = STATUS_SUCCESS;
+    Grant->Irp->IoStatus.Information = FILE_OPLOCK_BROKEN_TO_NONE;
+    FsRtlpWriteBreakOutput(Grant);
+    InsertTailList(Collected, &Grant->Irp->Tail.Overlay.ListEntry);
+    ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
 }
 
 VOID
@@ -1695,51 +1931,57 @@ FsRtlUninitializeOplock(
 
     ExAcquireFastMutex(&State->Mutex);
 
-    if (State->ExclusiveGrant != NULL)
+    for (;;)
     {
-        PFSRTL_OPLOCK_GRANT Grant = State->ExclusiveGrant;
+        PLIST_ENTRY Entry;
 
-        State->ExclusiveGrant = NULL;
-        IoSetCancelRoutine(Grant->Irp, NULL);
-        Grant->BrokenFrom = Grant->CacheLevel;
-        Grant->BrokenTo = 0;
-        Grant->AckRequired = FALSE;
-        Grant->Irp->IoStatus.Status = STATUS_SUCCESS;
-        Grant->Irp->IoStatus.Information = FILE_OPLOCK_BROKEN_TO_NONE;
-        FsRtlpWriteBreakOutput(Grant);
-        InsertTailList(&Collected, &Grant->Irp->Tail.Overlay.ListEntry);
-        ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
+        if ((State->ExclusiveGrant != NULL) && FsRtlpTakeIrp(State->ExclusiveGrant->Irp))
+        {
+            PFSRTL_OPLOCK_GRANT Grant = State->ExclusiveGrant;
+
+            State->ExclusiveGrant = NULL;
+            FsRtlpEndGrantForUninitialize(Grant, &Collected);
+        }
+
+        Entry = State->SharedGrants.Flink;
+        while (Entry != &State->SharedGrants)
+        {
+            PFSRTL_OPLOCK_GRANT Grant = CONTAINING_RECORD(Entry, FSRTL_OPLOCK_GRANT, Links);
+
+            Entry = Entry->Flink;
+            if (!FsRtlpTakeIrp(Grant->Irp)) continue;
+
+            RemoveEntryList(&Grant->Links);
+            FsRtlpEndGrantForUninitialize(Grant, &Collected);
+        }
+
+        while (!IsListEmpty(&State->BreakingGrants))
+        {
+            ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&State->BreakingGrants), FSRTL_OPLOCK_GRANT, Links),
+                              FSRTL_OPLOCK_TAG);
+        }
+
+        while (!IsListEmpty(&State->Reservations))
+        {
+            ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&State->Reservations), FSRTL_OPLOCK_RESERVATION,
+                                                Links),
+                              FSRTL_OPLOCK_TAG);
+        }
+
+        FsRtlpCollectWaiters(State, &Released, STATUS_SUCCESS);
+
+        if ((State->ExclusiveGrant == NULL) && IsListEmpty(&State->SharedGrants) &&
+            IsListEmpty(&State->WaitingIrps))
+        {
+            break;
+        }
+
+        State->Draining = TRUE;
+        KeClearEvent(&State->DrainEvent);
+        ExReleaseFastMutex(&State->Mutex);
+        KeWaitForSingleObject(&State->DrainEvent, Executive, KernelMode, FALSE, NULL);
+        ExAcquireFastMutex(&State->Mutex);
     }
-
-    while (!IsListEmpty(&State->SharedGrants))
-    {
-        PFSRTL_OPLOCK_GRANT Grant =
-            CONTAINING_RECORD(RemoveHeadList(&State->SharedGrants),
-                              FSRTL_OPLOCK_GRANT,
-                              Links);
-
-        IoSetCancelRoutine(Grant->Irp, NULL);
-        Grant->BrokenFrom = Grant->CacheLevel;
-        Grant->BrokenTo = 0;
-        Grant->AckRequired = FALSE;
-        Grant->Irp->IoStatus.Status = STATUS_SUCCESS;
-        Grant->Irp->IoStatus.Information = FILE_OPLOCK_BROKEN_TO_NONE;
-        FsRtlpWriteBreakOutput(Grant);
-        InsertTailList(&Collected, &Grant->Irp->Tail.Overlay.ListEntry);
-        ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
-    }
-
-    while (!IsListEmpty(&State->BreakingGrants))
-    {
-        PFSRTL_OPLOCK_GRANT Grant =
-            CONTAINING_RECORD(RemoveHeadList(&State->BreakingGrants),
-                              FSRTL_OPLOCK_GRANT,
-                              Links);
-
-        ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
-    }
-
-    FsRtlpCollectWaiters(State, &Released, STATUS_SUCCESS);
 
     ExReleaseFastMutex(&State->Mutex);
 
@@ -1761,9 +2003,9 @@ FsRtlOplockFsctrl(
     PAGED_CODE();
 
     State = FsRtlpAllocateOplock(Oplock);
-    if (State == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    if (State == NULL) return FsRtlpFinishOplockFsctrl(Irp, STATUS_INSUFFICIENT_RESOURCES);
 
-    return FsRtlpOplockFsctrlInternal(State, Irp, OpenCount, 0);
+    return FsRtlpFinishOplockFsctrl(Irp, FsRtlpOplockFsctrlInternal(State, Irp, OpenCount, 0));
 }
 
 NTSTATUS

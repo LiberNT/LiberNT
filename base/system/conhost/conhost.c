@@ -370,9 +370,8 @@ static void scroll_to_cursor( struct screen_buffer *screen_buffer )
 static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
 {
     int x, y, size, trailing_spaces;
-    char_info_t *ch;
+    const char_info_t *ch;
     char buf[8];
-    WCHAR wch;
     const unsigned int mask = (1u << '\0') | (1u << '\b') | (1u << '\t') | (1u << '\n') | (1u << '\a') | (1u << '\r');
 
     if (!is_active( screen_buffer ) || rect->top > rect->bottom || rect->right < rect->left)
@@ -391,16 +390,28 @@ static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
 
     for (y = rect->top; y <= rect->bottom; y++)
     {
+        const char_info_t *row = screen_buffer->data + y * screen_buffer->width;
+        int left = rect->left;
+
+#ifdef __REACTOS__
+        if (left > 0 && (row[left].attr & COMMON_LVB_TRAILING_BYTE) &&
+            (row[left - 1].attr & COMMON_LVB_LEADING_BYTE))
+            left--;
+#endif
+
         for (trailing_spaces = 0; trailing_spaces < screen_buffer->width; trailing_spaces++)
         {
-            ch = &screen_buffer->data[(y + 1) * screen_buffer->width - trailing_spaces - 1];
+            ch = &row[screen_buffer->width - trailing_spaces - 1];
             if (ch->ch != ' ' || ch->attr != 7) break;
         }
         if (trailing_spaces < 4) trailing_spaces = 0;
 
-        for (x = rect->left; x <= rect->right; x++)
+        for (x = left; x <= rect->right; x++)
         {
-            ch = &screen_buffer->data[y * screen_buffer->width + x];
+            WCHAR text[2];
+            int count = 1, width = 1;
+
+            ch = &row[x];
             set_tty_attr( screen_buffer->console, ch->attr );
             set_tty_cursor( screen_buffer->console, x, y );
 
@@ -409,13 +420,25 @@ static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
                 tty_write( screen_buffer->console, "\x1b[K", 3 );
                 break;
             }
-            wch = ch->ch;
-            if (screen_buffer->console->is_unix && wch < L' ' && mask & (1u << wch))
-                wch = L'?';
+            text[0] = ch->ch;
+#ifdef __REACTOS__
+            if ((ch->attr & COMMON_LVB_LEADING_BYTE) && x + 1 < screen_buffer->width &&
+                (row[x + 1].attr & COMMON_LVB_TRAILING_BYTE))
+            {
+                width = 2;
+                if (IS_HIGH_SURROGATE( text[0] ) && IS_LOW_SURROGATE( row[x + 1].ch ))
+                    text[count++] = row[x + 1].ch;
+            }
+            else if (ch->attr & CELL_WIDE_FLAGS)
+                text[0] = ' ';
+#endif
+            if (screen_buffer->console->is_unix && text[0] < L' ' && mask & (1u << text[0]))
+                text[0] = L'?';
             size = WideCharToMultiByte( get_tty_cp( screen_buffer->console ), 0,
-                                        &wch, 1, buf, sizeof(buf), NULL, NULL );
+                                        text, count, buf, sizeof(buf), NULL, NULL );
             tty_write( screen_buffer->console, buf, size );
-            screen_buffer->console->tty_cursor_x++;
+            screen_buffer->console->tty_cursor_x += width;
+            x += width - 1;
         }
     }
 
@@ -424,6 +447,7 @@ static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
 
 static void new_line( struct screen_buffer *screen_buffer, RECT *update_rect )
 {
+    char_info_t fill = { ' ', screen_buffer->attr };
     unsigned int i;
 
     assert( screen_buffer->cursor_y >= screen_buffer->height );
@@ -437,7 +461,7 @@ static void new_line( struct screen_buffer *screen_buffer, RECT *update_rect )
     memmove( screen_buffer->data, screen_buffer->data + screen_buffer->width,
              screen_buffer->width * (screen_buffer->height - 1) * sizeof(*screen_buffer->data) );
     for (i = 0; i < screen_buffer->width; i++)
-        screen_buffer->data[screen_buffer->width * (screen_buffer->height - 1) + i] = empty_char_info;
+        screen_buffer->data[screen_buffer->width * (screen_buffer->height - 1) + i] = fill;
 #ifdef __REACTOS__
     move_cell_colors( screen_buffer, 0, screen_buffer->width, screen_buffer->width * (screen_buffer->height - 1) );
     reset_cell_colors( screen_buffer, screen_buffer->width * (screen_buffer->height - 1), screen_buffer->width );
@@ -1953,6 +1977,14 @@ static NTSTATUS process_console_input( struct console *console )
         if (func) func( console );
         else if (ir.Event.KeyEvent.uChar.UnicodeChar)
             edit_line_insert( console, &ir.Event.KeyEvent.uChar.UnicodeChar, 1 );
+#ifdef __REACTOS__
+        if ((console->mode & (ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)) == (ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT) &&
+            !func && ir.Event.KeyEvent.uChar.UnicodeChar == 'C' - 64 && ctx->status == STATUS_PENDING)
+        {
+            /* A written Ctrl+C record raises no event; it ends the line after its ^C echo */
+            ctx->status = STATUS_SUCCESS;
+        }
+#endif
 
         if (!(console->mode & ENABLE_LINE_INPUT) && ctx->status == STATUS_PENDING)
         {
@@ -2002,6 +2034,9 @@ static NTSTATUS process_console_input( struct console *console )
         TRACE( "return %s\n", debugstr_wn( ctx->buf, ctx->len ));
     }
 
+#ifdef __REACTOS__
+    if (ctx->status == STATUS_ALERTED) ctx->len = 0;
+#endif
     console->read_buffer = ctx->buf;
     console->read_buffer_count = ctx->len;
     console->read_buffer_size = ctx->size;
@@ -2080,6 +2115,16 @@ static NTSTATUS read_console( struct console *console, unsigned int ioctl, size_
     return process_console_input( console );
 }
 
+#ifdef __REACTOS__
+static BOOL is_pending_line_read( const struct console *console )
+{
+    return (console->mode & ENABLE_LINE_INPUT) &&
+           (console->read_ioctl == IOCTL_CONDRV_READ_CONSOLE ||
+            console->read_ioctl == IOCTL_CONDRV_READ_CONSOLE_CONTROL) &&
+           console->edit_line.status == STATUS_PENDING;
+}
+#endif
+
 static BOOL map_to_ctrlevent( struct console *console, const INPUT_RECORD *record,
                               unsigned int* event)
 {
@@ -2104,9 +2149,23 @@ static BOOL map_to_ctrlevent( struct console *console, const INPUT_RECORD *recor
     return FALSE;
 }
 
+#ifdef __REACTOS__
+static NTSTATUS write_input_records( struct console *console, const INPUT_RECORD *records,
+                                     unsigned int count, BOOL flush, BOOL ctrl_events );
+
+NTSTATUS write_console_input( struct console *console, const INPUT_RECORD *records,
+                              unsigned int count, BOOL flush )
+{
+    return write_input_records( console, records, count, flush, TRUE );
+}
+
+static NTSTATUS write_input_records( struct console *console, const INPUT_RECORD *records,
+                                     unsigned int count, BOOL flush, BOOL ctrl_events )
+#else
 /* add input events to a console input queue */
 NTSTATUS write_console_input( struct console *console, const INPUT_RECORD *records,
                               unsigned int count, BOOL flush )
+#endif
 {
     unsigned int i;
 
@@ -2136,7 +2195,11 @@ NTSTATUS write_console_input( struct console *console, const INPUT_RECORD *recor
     {
         unsigned int event;
 
+#ifdef __REACTOS__
+        if (ctrl_events && map_to_ctrlevent( console, &records[i], &event ))
+#else
         if (map_to_ctrlevent( console, &records[i], &event ))
+#endif
         {
             if (records[i].Event.KeyEvent.bKeyDown)
             {
@@ -2147,6 +2210,18 @@ NTSTATUS write_console_input( struct console *console, const INPUT_RECORD *recor
                 ctrl_event.group_id = 0;
                 NtDeviceIoControlFile( console->server, NULL, NULL, NULL, &io, IOCTL_CONDRV_CTRL_EVENT,
                                        &ctrl_event, sizeof(ctrl_event), NULL, 0 );
+#ifdef __REACTOS__
+                if (event == CTRL_C_EVENT && is_pending_line_read( console ))
+                {
+                    process_console_input( console );
+                    if (is_pending_line_read( console ))
+                    {
+                        console->edit_line.status = STATUS_ALERTED;
+                        process_console_input( console );
+                        assert( !console->read_ioctl );
+                    }
+                }
+#endif
             }
         }
         else
@@ -2384,6 +2459,16 @@ static DWORD WINAPI tty_input( void *param )
         for (i = 0; i < count; i++)
         {
             WCHAR ch = buf[i];
+#ifdef __REACTOS__
+            if (ch == '\r' && (console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT))
+            {
+                INPUT_RECORD records[2];
+                set_key_input_record( &records[0], ch, 0, TRUE, 0 );
+                set_key_input_record( &records[1], ch, VK_RETURN, FALSE, 0 );
+                write_console_input( console, records, ARRAY_SIZE(records), FALSE );
+                continue;
+            }
+#endif
             switch (ch)
             {
             case 3: /* end of text */
@@ -3611,6 +3696,52 @@ static NTSTATUS set_console_title( struct console *console, const WCHAR *in_titl
 }
 
 #ifdef __REACTOS__
+static BOOL tty_prepare_vt_control( struct screen_buffer *screen_buffer, RECT *rect )
+{
+    struct console *console = screen_buffer->console;
+
+    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return FALSE;
+    if (rect) update_output( screen_buffer, rect );
+    return TRUE;
+}
+
+void tty_forward_vt_input_mode( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable, RECT *rect )
+{
+    struct console *console = screen_buffer->console;
+    char sequence[16];
+
+    if (!(console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT) || !tty_prepare_vt_control( screen_buffer, rect )) return;
+    snprintf( sequence, sizeof(sequence), "\x1b[?%u%c", mode, enable ? 'h' : 'l' );
+    tty_write( console, sequence, strlen(sequence) );
+}
+
+void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard, RECT *rect )
+{
+    struct console *console = screen_buffer->console;
+
+    if (!tty_prepare_vt_control( screen_buffer, rect )) return;
+    if (hard)
+    {
+        tty_write( console, "\x1b" "c", 2 );
+        console->tty_cursor_x = console->tty_cursor_y = 0;
+    }
+    else tty_write( console, "\x1b[!p", 4 );
+    console->tty_attr = empty_char_info.attr;
+    console->tty_cursor_visible = TRUE;
+}
+
+void tty_forward_vt_alternate( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable, RECT *rect )
+{
+    struct console *console = screen_buffer->console;
+    char sequence[24];
+
+    if (!tty_prepare_vt_control( screen_buffer, rect )) return;
+    snprintf( sequence, sizeof(sequence), "\x1b[?%u%c\x1b[H\x1b[m", mode, enable ? 'h' : 'l' );
+    tty_write( console, sequence, strlen(sequence) );
+    console->tty_cursor_x = console->tty_cursor_y = 0;
+    console->tty_attr = empty_char_info.attr;
+}
+
 void set_vt_console_title( struct console *console, const WCHAR *title, size_t size )
 {
     set_console_title( console, title, size );
@@ -4101,9 +4232,30 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
             return status;
         }
 
+#ifdef __REACTOS__
+    case IOCTL_CONDRV_CTRL_EVENT:
+        {
+            const struct condrv_ctrl_event *event = in_data;
+
+            if (in_size != sizeof(*event) || *out_size) return STATUS_INVALID_PARAMETER;
+            if (event->event == CTRL_C_EVENT && (console->mode & ENABLE_PROCESSED_INPUT) &&
+                is_pending_line_read( console ))
+            {
+                console->edit_line.status = STATUS_SUCCESS;
+                process_console_input( console );
+                assert( !console->read_ioctl );
+            }
+            return STATUS_SUCCESS;
+        }
+
+#endif
     case IOCTL_CONDRV_WRITE_INPUT:
         if (in_size % sizeof(INPUT_RECORD) || *out_size) return STATUS_INVALID_PARAMETER;
+#ifdef __REACTOS__
+        return write_input_records( console, in_data, in_size / sizeof(INPUT_RECORD), TRUE, FALSE );
+#else
         return write_console_input( console, in_data, in_size / sizeof(INPUT_RECORD), TRUE );
+#endif
 
     case IOCTL_CONDRV_PEEK:
         {
@@ -4392,6 +4544,16 @@ static int process_pty_signal( struct console *console, HANDLE signal, HANDLE ev
 }
 #endif
 
+#ifdef __REACTOS__
+/* Writes a client made before the pseudo console was closed are still owed to the terminal */
+static void drain_console_requests( struct console *console )
+{
+    EnterCriticalSection( &console_section );
+    process_console_ioctls( console );
+    LeaveCriticalSection( &console_section );
+}
+#endif
+
 static int main_loop( struct console *console, HANDLE signal )
 {
     HANDLE signal_event = NULL;
@@ -4447,6 +4609,7 @@ static int main_loop( struct console *console, HANDLE signal )
             if (signal && !WaitForSingleObject( signal_event, 0 ))
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
+                if (!ret) drain_console_requests( console );
                 if (ret <= 0) return ret < 0;
             }
 #endif
@@ -4460,6 +4623,7 @@ static int main_loop( struct console *console, HANDLE signal )
 #ifdef __REACTOS__
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
+                if (!ret) drain_console_requests( console );
                 if (ret <= 0) return ret < 0;
             }
 #else

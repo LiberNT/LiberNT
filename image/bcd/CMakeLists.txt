@@ -190,6 +190,7 @@ function(bootloader_media _target _directory _image)
     set(_bios_boot_options)
     set(_bios_media_files)
     set(_bios_depends)
+    set(_bios_hybrid_mbr)
     if(TARGET winloadpcat AND NOT MSVC)
         set(BCD_BOOTMGR_PATH_ELEMENT "")
         set(BCD_HTTP_ENTRY "")
@@ -200,7 +201,8 @@ function(bootloader_media _target _directory _image)
             -eltorito-alt-boot)
         set(_bios_media_files
             "-DBIOSFILES=bootmgr=${REACTOS_BINARY_DIR}/bootloader/bootmgr$<SEMICOLON>boot/etfsboot.com=${REACTOS_BINARY_DIR}/bootloader/etfsboot.com$<SEMICOLON>boot/bcd=${_directory}/pcat/BCD$<SEMICOLON>boot/winload.exe=$<TARGET_FILE:winloadpcat>")
-        set(_bios_depends bootmgrbios winloadpcat ${_directory}/pcat/BCD)
+        set(_bios_depends bootmgrbios winloadpcat ${_directory}/pcat/BCD biosisombr)
+        set(_bios_hybrid_mbr -mbr ${REACTOS_BINARY_DIR}/bootloader/isombr.bin)
     endif()
 
     add_custom_target(${_target}
@@ -233,7 +235,7 @@ function(bootloader_media _target _directory _image)
             -hide boot.catalog
             -duplicates-once -no-cache-inodes -graft-points
             -path-list ${_directory}/files.lst
-        COMMAND native-mkdiskimg -cd ${_image} -signature ${_signature} -diskid ${_disk}
+        COMMAND native-mkdiskimg -cd ${_image} ${_bios_hybrid_mbr} -signature ${_signature} -diskid ${_disk}
         DEPENDS native-fatten native-mkisofs native-mkdiskimg native-wimage bootmgfw winload ${_directory}/BCD ${_bios_depends}
         VERBATIM)
 

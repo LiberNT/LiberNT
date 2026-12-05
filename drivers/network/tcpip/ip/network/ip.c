@@ -460,6 +460,9 @@ NTSTATUS IPStartup(PUNICODE_STRING RegistryPath)
 	    DATAGRAM_HOLE_TAG,              /* Tag */
 	    0);                             /* Depth */
 
+    ExInitializeNPagedLookasideList(&IPFragmentContextList, NULL, NULL, 0,
+                                    sizeof(IPFRAGMENT_CONTEXT), IFC_TAG, 0);
+
     /* Start routing subsystem */
     RouterStartup();
 
@@ -511,6 +514,7 @@ NTSTATUS IPShutdown(
     ExDeleteNPagedLookasideList(&IPHoleList);
     ExDeleteNPagedLookasideList(&IPDRList);
     ExDeleteNPagedLookasideList(&IPFragmentList);
+    ExDeleteNPagedLookasideList(&IPFragmentContextList);
 
     IPInitialized = FALSE;
 

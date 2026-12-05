@@ -288,6 +288,12 @@ FltpIrpToParameters(
             }
             return;
 
+        case IRP_MJ_LOCK_CONTROL:
+            Parameters->LockControl.ProcessId = IoGetRequestorProcess(Irp);
+            Parameters->LockControl.FailImmediately = BooleanFlagOn(Stack->Flags, SL_FAIL_IMMEDIATELY);
+            Parameters->LockControl.ExclusiveLock = BooleanFlagOn(Stack->Flags, SL_EXCLUSIVE_LOCK);
+            return;
+
         default:
             break;
     }
@@ -838,4 +844,375 @@ FltIsIoCanceled(
     return (CallbackData->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION) &&
            IrpCtrl->Irp != NULL &&
            IrpCtrl->Irp->Cancel;
+}
+
+static
+PIRP
+FltpIrpOfCallbackData(
+    _In_ PFLT_CALLBACK_DATA CallbackData)
+{
+    if (!(CallbackData->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION))
+        return NULL;
+    return FLTP_DATA_TO_IRP_CTRL(CallbackData)->Irp;
+}
+
+static
+IO_PRIORITY_HINT
+FltpRetrievePriorityHint(
+    _In_opt_ PIRP Irp,
+    _In_opt_ PFILE_OBJECT FileObject,
+    _In_opt_ PETHREAD Thread)
+{
+    IO_PRIORITY_INFO Info;
+
+    IoInitializePriorityInfo(&Info);
+    if (!NT_SUCCESS(IoRetrievePriorityInfo(Irp, FileObject, Thread, &Info)))
+        return IoPriorityNormal;
+    return Info.IoPriority;
+}
+
+NTSTATUS
+FLTAPI
+FltGetActivityIdCallbackData(
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _Out_ LPGUID Guid)
+{
+    PIRP Irp = FltpIrpOfCallbackData(CallbackData);
+
+    if (Irp == NULL)
+        return STATUS_NOT_SUPPORTED;
+    return IoGetActivityIdIrp(Irp, Guid);
+}
+
+NTSTATUS
+FLTAPI
+FltSetActivityIdCallbackData(
+    _Inout_ PFLT_CALLBACK_DATA CallbackData,
+    _In_opt_ LPCGUID Guid)
+{
+    PIRP Irp = FltpIrpOfCallbackData(CallbackData);
+
+    if (Irp == NULL)
+        return STATUS_NOT_SUPPORTED;
+    return IoSetActivityIdIrp(Irp, Guid);
+}
+
+NTSTATUS
+FLTAPI
+FltPropagateActivityIdToThread(
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _Inout_ LPGUID PropagateId,
+    _Outptr_ LPCGUID *OriginalId)
+{
+    PIRP Irp = FltpIrpOfCallbackData(CallbackData);
+
+    if (Irp == NULL)
+        return STATUS_NOT_SUPPORTED;
+    return IoPropagateActivityIdToThread(Irp, PropagateId, OriginalId);
+}
+
+IO_PRIORITY_HINT
+FLTAPI
+FltGetIoPriorityHint(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    return FltpRetrievePriorityHint(FltpIrpOfCallbackData(Data), Data->Iopb->TargetFileObject, Data->Thread);
+}
+
+IO_PRIORITY_HINT
+FLTAPI
+FltGetIoPriorityHintFromCallbackData(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    return FltpRetrievePriorityHint(FltpIrpOfCallbackData(Data), NULL, NULL);
+}
+
+IO_PRIORITY_HINT
+FLTAPI
+FltGetIoPriorityHintFromFileObject(
+    _In_ PFILE_OBJECT FileObject)
+{
+    return FltpRetrievePriorityHint(NULL, FileObject, NULL);
+}
+
+IO_PRIORITY_HINT
+FLTAPI
+FltGetIoPriorityHintFromThread(
+    _In_ PETHREAD Thread)
+{
+    return FltpRetrievePriorityHint(NULL, NULL, Thread);
+}
+
+NTSTATUS
+FLTAPI
+FltSetIoPriorityHintIntoCallbackData(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    if (!(Data->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION))
+        return STATUS_SUCCESS;
+    return IoSetIoPriorityHint(FLTP_DATA_TO_IRP_CTRL(Data)->Irp, PriorityHint);
+}
+
+NTSTATUS
+FLTAPI
+FltSetIoPriorityHintIntoFileObject(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    return IoSetIoPriorityHintIntoFileObject(FileObject, PriorityHint);
+}
+
+NTSTATUS
+FLTAPI
+FltSetIoPriorityHintIntoThread(
+    _In_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    return IoSetIoPriorityHintIntoThread(Thread, PriorityHint);
+}
+
+NTSTATUS
+FLTAPI
+FltApplyPriorityInfoThread(
+    _In_ PIO_PRIORITY_INFO InputPriorityInfo,
+    _Out_opt_ PIO_PRIORITY_INFO OutputPriorityInfo,
+    _In_ PETHREAD Thread)
+{
+    return IoApplyPriorityInfoThread(InputPriorityInfo, OutputPriorityInfo, Thread);
+}
+
+NTSTATUS
+FLTAPI
+FltRetrieveIoPriorityInfo(
+    _In_opt_ PFLT_CALLBACK_DATA Data,
+    _In_opt_ PFILE_OBJECT FileObject,
+    _In_opt_ PETHREAD Thread,
+    _Inout_ PIO_PRIORITY_INFO PriorityInfo)
+{
+    return IoRetrievePriorityInfo(Data != NULL ? FltpIrpOfCallbackData(Data) : NULL, FileObject, Thread, PriorityInfo);
+}
+
+NTSTATUS
+FltGetFsZeroingOffset(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _Out_ PULONG ZeroingOffset)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+
+    if (Irp == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoGetFsZeroingOffset(Irp, ZeroingOffset);
+}
+
+NTSTATUS
+FltSetFsZeroingOffset(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ ULONG ZeroingOffset)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+
+    if (Irp == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoSetFsZeroingOffset(Irp, ZeroingOffset);
+}
+
+NTSTATUS
+FltSetFsZeroingOffsetRequired(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+
+    if (Irp == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoSetFsZeroingOffsetRequired(Irp);
+}
+
+NTSTATUS
+FLTAPI
+FltGetCopyInformationFromCallbackData(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _Out_ PCOPY_INFORMATION CopyInformation)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+
+    if (Irp == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoGetCopyInformationExtension(Irp, CopyInformation);
+}
+
+PVOID
+FLTAPI
+FltGetIoAttributionHandleFromCallbackData(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+    PVOID Handle = NULL;
+
+    if (Irp != NULL)
+        IoGetIoAttributionHandle(Irp, &Handle);
+    return Handle;
+}
+
+NTSTATUS
+FLTAPI
+FltPropagateIrpExtension(
+    _In_ PFLT_CALLBACK_DATA SourceData,
+    _Inout_ PFLT_CALLBACK_DATA TargetData,
+    _In_ ULONG Flags)
+{
+    PIRP Source = FltpIrpOfCallbackData(SourceData);
+    PIRP Target = FltpIrpOfCallbackData(TargetData);
+
+    UNREFERENCED_PARAMETER(Flags);
+
+    if (Source == NULL || Target == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoPropagateIrpExtension(Source, Target, MAXULONG);
+}
+
+static
+BOOLEAN
+FltpIsRedirectionPair(
+    _In_ PFLT_INSTANCE SourceInstance,
+    _In_ PFLT_INSTANCE TargetInstance)
+{
+    return SourceInstance->Filter == TargetInstance->Filter && SourceInstance->Volume != TargetInstance->Volume;
+}
+
+NTSTATUS
+FLTAPI
+FltIsIoRedirectionAllowed(
+    _In_ PFLT_INSTANCE SourceInstance,
+    _In_ PFLT_INSTANCE TargetInstance,
+    _Out_ PBOOLEAN RedirectionAllowed)
+{
+    if (!FltpIsRedirectionPair(SourceInstance, TargetInstance))
+        return STATUS_NOT_SUPPORTED;
+
+    *RedirectionAllowed = SourceInstance->Volume->DeviceObject->StackSize >=
+                          TargetInstance->Volume->DeviceObject->StackSize;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FLTAPI
+FltIsIoRedirectionAllowedForOperation(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ PFLT_INSTANCE TargetInstance,
+    _Out_ PBOOLEAN RedirectionAllowedThisIo,
+    _Out_opt_ PBOOLEAN RedirectionAllowedAllIo)
+{
+    PFLT_INSTANCE SourceInstance = Data->Iopb->TargetInstance;
+    PDEVICE_OBJECT Lower;
+
+    if (!FltpIsRedirectionPair(SourceInstance, TargetInstance))
+        return STATUS_NOT_SUPPORTED;
+
+    if (Data->Flags & FLTFL_CALLBACK_DATA_POST_OPERATION)
+    {
+        *RedirectionAllowedThisIo = FALSE;
+    }
+    else if (Data->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION)
+    {
+        Lower = TargetInstance->Volume->AttachedToDeviceObject;
+        ASSERT(Lower != NULL);
+        *RedirectionAllowedThisIo = FLTP_DATA_TO_IRP_CTRL(Data)->Irp->CurrentLocation > Lower->StackSize;
+    }
+    else
+    {
+        *RedirectionAllowedThisIo = TRUE;
+    }
+
+    if (RedirectionAllowedAllIo == NULL)
+        return STATUS_SUCCESS;
+    return FltIsIoRedirectionAllowed(SourceInstance, TargetInstance, RedirectionAllowedAllIo);
+}
+
+NTSTATUS
+FLTAPI
+FltAdjustDeviceStackSizeForIoRedirection(
+    _In_ PFLT_INSTANCE SourceInstance,
+    _In_ PFLT_INSTANCE TargetInstance,
+    _Out_opt_ PBOOLEAN SourceDeviceStackSizeModified)
+{
+    CHAR Increment = 0;
+    NTSTATUS Status;
+
+    if (!FltpIsRedirectionPair(SourceInstance, TargetInstance))
+        return STATUS_NOT_SUPPORTED;
+
+    Status = IoAdjustStackSizeForRedirection(SourceInstance->Volume->DeviceObject,
+                                             TargetInstance->Volume->DeviceObject,
+                                             &Increment);
+    if (NT_SUCCESS(Status) && SourceDeviceStackSizeModified != NULL)
+        *SourceDeviceStackSizeModified = Increment != 0;
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltpTraceRedirectedFileIo(
+    _In_ PFILE_OBJECT OriginatingFileObject,
+    _Inout_ PFLT_CALLBACK_DATA ChildCallbackData)
+{
+    UNREFERENCED_PARAMETER(OriginatingFileObject);
+    UNREFERENCED_PARAMETER(ChildCallbackData);
+
+    /* TODO: no trace provider records redirected file I/O, which Windows 11 answers with success */
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FLTAPI
+FltVetoBypassIo(
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_ NTSTATUS OperationStatus,
+    _In_ PCUNICODE_STRING FailureReason)
+{
+    PFLT_IO_PARAMETER_BLOCK Iopb = CallbackData->Iopb;
+    FS_BPIO_OUTPUT Output;
+    FS_BPIO_OPERATIONS Operation;
+    PFLT_FILTER Filter;
+    USHORT Count;
+
+    PAGED_CODE();
+
+    if (Iopb->MajorFunction != IRP_MJ_FILE_SYSTEM_CONTROL ||
+        Iopb->Parameters.FileSystemControl.Buffered.FsControlCode != FSCTL_MANAGE_BYPASS_IO)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (Iopb->Parameters.FileSystemControl.Buffered.InputBufferLength < sizeof(FS_BPIO_INPUT))
+        return STATUS_INVALID_BUFFER_SIZE;
+
+    Operation = ((PFS_BPIO_INPUT)Iopb->Parameters.FileSystemControl.Buffered.SystemBuffer)->Operation;
+    if ((Operation != FS_BPIO_OP_ENABLE && Operation != FS_BPIO_OP_QUERY && Operation != FS_BPIO_OP_STREAM_RESUME) ||
+        (CallbackData->Flags & (FLTFL_CALLBACK_DATA_DRAINING_IO | FLTFL_CALLBACK_DATA_POST_OPERATION)))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (NT_SUCCESS(OperationStatus))
+        return STATUS_INVALID_PARAMETER_3;
+    if (FailureReason->Buffer == NULL || FailureReason->Length == 0)
+        return STATUS_INVALID_PARAMETER_4;
+
+    RtlZeroMemory(&Output, sizeof(Output));
+    Output.Operation = Operation;
+    Output.Enable.OpStatus = OperationStatus;
+    Filter = FltObjects->Filter;
+    Count = (USHORT)min(Filter->Name.Length / sizeof(WCHAR), RTL_NUMBER_OF(Output.Enable.FailingDriverName));
+    Output.Enable.FailingDriverNameLen = Count;
+    RtlCopyMemory(Output.Enable.FailingDriverName, Filter->Name.Buffer, Count * sizeof(WCHAR));
+    Count = (USHORT)min(FailureReason->Length / sizeof(WCHAR), RTL_NUMBER_OF(Output.Enable.FailureReason));
+    Output.Enable.FailureReasonLen = Count;
+    RtlCopyMemory(Output.Enable.FailureReason, FailureReason->Buffer, Count * sizeof(WCHAR));
+
+    RtlZeroMemory(Iopb->Parameters.FileSystemControl.Buffered.SystemBuffer,
+                  Iopb->Parameters.FileSystemControl.Buffered.OutputBufferLength);
+    RtlCopyMemory(Iopb->Parameters.FileSystemControl.Buffered.SystemBuffer, &Output,
+                  min(Iopb->Parameters.FileSystemControl.Buffered.OutputBufferLength, sizeof(Output)));
+    /* TODO: the veto is not reported to the BypassIO event provider, and BypassIO requests are neither size checked nor vetoed on behalf of filters without SUPPORTED_FS_FEATURES_BYPASS_IO before they reach the filters */
+    return STATUS_SUCCESS;
 }

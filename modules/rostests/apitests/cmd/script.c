@@ -260,6 +260,114 @@ static void test_echo_on_redirections_and_keywords(void)
     delete_file("echoon2.cmd");
 }
 
+static void test_echo_on_noecho_chains(void)
+{
+    write_file("echoon3.cmd",
+        "@prompt X$G\r\n"
+        "@echo on\r\n"
+        "for %%i in (zz_absent.exe) do @echo | set /p x=%%~$PATH:i\r\n"
+        "for %%i in (1) do @echo A && echo B\r\n"
+        "for %%i in (1) do @echo C | find \"C\"\r\n"
+        "for %%i in (1) do @(echo H) || echo I\r\n"
+        "@echo F & echo G\r\n"
+        "@echo off\r\n");
+    check_cmd(__LINE__, "cmd /c echoon3.cmd", NULL, 0,
+        "\r\n"
+        "X>for %i in (zz_absent.exe) do @echo   | set /p x=%~$PATH:i \r\n"
+        "\r\n"
+        "X>for %i in (1) do @echo A   && echo B \r\n"
+        "A \r\n"
+        "B\r\n"
+        "\r\n"
+        "X>for %i in (1) do @echo C   | find \"C\" \r\n"
+        "C \r\n"
+        "\r\n"
+        "X>for %i in (1) do @(echo H )  || echo I \r\n"
+        "H\r\n"
+        "F \r\n"
+        "G\r\n", TRUE);
+    delete_file("echoon3.cmd");
+}
+
+static void test_set_filter_redirections(void)
+{
+    /* Whitespace left in the command tail before a redirection is not part
+       of the variable name prefix filter: 'set WENVF 2>nul' must still find
+       WENVF. echo, in contrast, keeps that whitespace verbatim. */
+    write_file("setfilter.cmd",
+        "@echo off\r\n"
+        "set WENVF=visible\r\n"
+        "set WENVF 2>nul\r\n"
+        "set WENVF \r\n"
+        "set WENVF 1>sfltr1.out\r\n"
+        "set WENVF >sfltr2.out\r\n"
+        "set WENVF 2>nul 1>sfltr3.out\r\n"
+        "echo echokeep 2>nul\r\n");
+    check_cmd(__LINE__, "cmd /c setfilter.cmd", NULL, 0,
+        "WENVF=visible\r\n"
+        "WENVF=visible\r\n"
+        "echokeep \r\n", TRUE);
+    check_file(__LINE__, "sfltr1.out", "WENVF=visible\r\n");
+    check_file(__LINE__, "sfltr2.out", "WENVF=visible\r\n");
+    check_file(__LINE__, "sfltr3.out", "WENVF=visible\r\n");
+    delete_file("setfilter.cmd");
+}
+
+static void test_digit_redirections(void)
+{
+    write_file("digitredir.cmd",
+        "@echo off\r\n"
+        "echo X0=0>>d0.out\r\n"
+        "echo X1=1>>d1.out\r\n"
+        "echo X2=2>>d2.out\r\n"
+        "echo X7=7>>d7.out\r\n"
+        "echo X17=17>>d17.out\r\n"
+        "echo XS0=0 >>ds0.out\r\n"
+        "echo T0=0>t0.out\r\n"
+        "echo T1=1>t1.out\r\n"
+        "echo T2=2>t2.out\r\n"
+        "echo C0,0>>c0.out\r\n"
+        "echo S0;0>>s0.out\r\n"
+        "echo ED0^=0>>ed0.out\r\n"
+        "echo DC0=^^0>>dc0.out\r\n"
+        "echo EQ^\"0>>eq0.out\r\n"
+        "echo P(0>>p0.out\r\n"
+        "echo RP)0>>rp0.out\r\n"
+        "echo A1=foo1>>a1.out\r\n"
+        "echo E0=^0>>e0.out\r\n");
+    check_cmd(__LINE__, "cmd /c digitredir.cmd", NULL, 0,
+        "X0=\r\n"
+        "X2=\r\n"
+        "X7=\r\n"
+        "T0=\r\n"
+        "T2=\r\n"
+        "C0,\r\n"
+        "S0;\r\n"
+        "ED0=\r\n"
+        "EQ\"\r\n"
+        "P(\r\n"
+        "RP)\r\n", TRUE);
+    check_file(__LINE__, "d0.out", "");
+    check_file(__LINE__, "d1.out", "X1=\r\n");
+    check_file(__LINE__, "d2.out", "");
+    check_file(__LINE__, "d7.out", "");
+    check_file(__LINE__, "d17.out", "X17=17\r\n");
+    check_file(__LINE__, "ds0.out", "XS0=0 \r\n");
+    check_file(__LINE__, "t0.out", "");
+    check_file(__LINE__, "t1.out", "T1=\r\n");
+    check_file(__LINE__, "t2.out", "");
+    check_file(__LINE__, "c0.out", "");
+    check_file(__LINE__, "s0.out", "");
+    check_file(__LINE__, "ed0.out", "");
+    check_file(__LINE__, "dc0.out", "DC0=^0\r\n");
+    check_file(__LINE__, "eq0.out", "");
+    check_file(__LINE__, "p0.out", "");
+    check_file(__LINE__, "rp0.out", "");
+    check_file(__LINE__, "a1.out", "A1=foo1\r\n");
+    check_file(__LINE__, "e0.out", "E0=0\r\n");
+    delete_file("digitredir.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -506,6 +614,9 @@ START_TEST(script)
 
     test_echo_on_display();
     test_echo_on_redirections_and_keywords();
+    test_set_filter_redirections();
+    test_echo_on_noecho_chains();
+    test_digit_redirections();
     test_all_arguments();
     test_syntax_errors();
     test_exit_codes();

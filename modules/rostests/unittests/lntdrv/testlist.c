@@ -6,6 +6,7 @@ extern void func_DeviceRules(void);
 extern void func_ProtectedFile(void);
 extern void func_RemoveDriver(void);
 extern void func_TrustRules(void);
+extern void func_WindowsUpdate(void);
 
 const struct test winetest_testlist[] =
 {
@@ -14,5 +15,6 @@ const struct test winetest_testlist[] =
     { "ProtectedFile", func_ProtectedFile },
     { "RemoveDriver", func_RemoveDriver },
     { "TrustRules", func_TrustRules },
+    { "WindowsUpdate", func_WindowsUpdate },
     { 0, 0 }
 };

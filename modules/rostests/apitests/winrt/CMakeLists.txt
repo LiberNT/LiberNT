@@ -8,7 +8,9 @@ list(APPEND SOURCE
     HString.c
     HttpClient.c
     NotificationData.c
+    PackageManager.c
     PenDevice.c
+    RoRegistration.c
     shortcut.c
     ToastHistory.c
     ToastNotification.c

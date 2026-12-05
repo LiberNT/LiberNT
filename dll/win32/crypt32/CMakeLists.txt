@@ -34,6 +34,7 @@ list(APPEND SOURCE
     sip.c
     store.c
     str.c
+    reactos/lntcrypt.c
     reactos/store.c
     reactos/unixlib.c
 )

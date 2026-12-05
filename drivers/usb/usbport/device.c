@@ -1420,7 +1420,8 @@ USBPORT_GetTt(IN PDEVICE_OBJECT FdoDevice,
 
     *OutHubDeviceHandle = NULL;
 
-    while (DeviceHandle->DeviceSpeed != UsbHighSpeed)
+    while (DeviceHandle->DeviceSpeed != UsbHighSpeed &&
+           !((DeviceHandle->Flags & DEVICE_HANDLE_FLAG_ROOTHUB) && DeviceHandle->TtCount))
     {
         DPRINT("USBPORT_GetTt: DeviceHandle - %p, DeviceHandle->PortNumber - %X\n",
                DeviceHandle,
@@ -2728,6 +2729,11 @@ USBPORT_RemoveDevice(IN PDEVICE_OBJECT FdoDevice,
 
     USBPORT_ClosePipe(DeviceHandle, FdoDevice, &DeviceHandle->PipeHandle);
 
+    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    USBPORT_RetargetDumpContext(FdoExtension->Aux.DumpContext, DeviceHandle, NULL);
+    USBPORT_RetargetDumpContext(FdoExtension->Aux.KeyboardContext, DeviceHandle, NULL);
+    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+
     if (DeviceHandle->DeviceAddress)
     {
         USBPORT_FreeUsbAddress(FdoDevice, DeviceHandle->DeviceAddress);
@@ -3010,6 +3016,11 @@ USBPORT_RestoreDevice(IN PDEVICE_OBJECT FdoDevice,
 
     USBPORT_ClosePipe(OldDeviceHandle, FdoDevice, &OldDeviceHandle->PipeHandle);
 
+    KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+    USBPORT_RetargetDumpContext(FdoExtension->Aux.DumpContext, OldDeviceHandle, NT_SUCCESS(Status) ? NewDeviceHandle : NULL);
+    USBPORT_RetargetDumpContext(FdoExtension->Aux.KeyboardContext, OldDeviceHandle, NT_SUCCESS(Status) ? NewDeviceHandle : NULL);
+    KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+
     if (OldDeviceHandle->DeviceAddress != 0)
         USBPORT_FreeUsbAddress(FdoDevice, OldDeviceHandle->DeviceAddress);
 
@@ -3081,6 +3092,45 @@ USBPORT_InitializeTT(IN PDEVICE_OBJECT FdoDevice,
     InsertTailList(&HubDeviceHandle->TtList, &TtExtension->Link);
 
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+USBPORT_InitializeRootHubTts(IN PDEVICE_OBJECT FdoDevice,
+                             IN PUSBPORT_DEVICE_HANDLE RootHubDeviceHandle,
+                             IN ULONG NumberOfPorts)
+{
+    PUSB2_TT_EXTENSION TtExtension;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Port;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(RootHubDeviceHandle->Flags & DEVICE_HANDLE_FLAG_ROOTHUB);
+    ASSERT(RootHubDeviceHandle->TtCount == 0);
+    ASSERT(IsListEmpty(&RootHubDeviceHandle->TtList));
+    ASSERT(NumberOfPorts != 0);
+
+    for (Port = 1; Port <= NumberOfPorts; Port++)
+    {
+        Status = USBPORT_InitializeTT(FdoDevice, RootHubDeviceHandle, Port);
+
+        if (!NT_SUCCESS(Status))
+            break;
+
+        TtExtension = CONTAINING_RECORD(RootHubDeviceHandle->TtList.Blink,
+                                        USB2_TT_EXTENSION,
+                                        Link);
+
+        ASSERT(TtExtension->TtNumber == Port);
+        TtExtension->DeviceAddress = USBPORT_INTEGRATED_TT_HUB_ADDRESS;
+        RootHubDeviceHandle->TtCount = Port;
+    }
+
+    DPRINT1("USBPORT_InitializeRootHubTts: %lu of %lu root ports have a transaction translator\n",
+            RootHubDeviceHandle->TtCount,
+            NumberOfPorts);
+
+    return Status;
 }
 
 NTSTATUS

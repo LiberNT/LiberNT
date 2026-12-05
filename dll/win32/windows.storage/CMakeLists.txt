@@ -59,6 +59,7 @@ list(APPEND SHELL_SOURCE
     folders/CRegFolder.cpp
     folders/CSearchFolder.cpp
     folders/CUsersFilesFolder.cpp
+    folders/virtualdrive.cpp
     shellmodule.cpp)
 
 list(APPEND SHELL_WINE_SOURCE

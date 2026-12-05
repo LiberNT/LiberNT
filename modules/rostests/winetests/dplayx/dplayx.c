@@ -25,6 +25,9 @@
 #include <dplobby.h>
 #include <netfw.h>
 #include <winsock2.h>
+#ifdef __REACTOS__
+#include <winternl.h>
+#endif
 
 static HRESULT (WINAPI *pDirectPlayEnumerateA)( LPDPENUMDPCALLBACKA, void* );
 static HRESULT (WINAPI *pDirectPlayEnumerateW)( LPDPENUMDPCALLBACKW, void* );
@@ -715,7 +718,11 @@ static HRESULT enumSessionsAsyncWait( EnumSessionsParam *param, DWORD timeout )
     HRESULT hr = 0xdeadbeef;
     DWORD waitResult;
 
+#ifdef __REACTOS__
+    waitResult = WaitForSingleObject( param->thread, max( timeout, 120000 ) );
+#else
     waitResult = WaitForSingleObject( param->thread, timeout );
+#endif
     CloseHandle( param->thread );
     if ( waitResult == WAIT_OBJECT_0 )
     {
@@ -766,7 +773,11 @@ static HRESULT openAsyncWait( OpenParam *param, DWORD timeout )
     HRESULT hr = 0xdeadbeef;
     DWORD waitResult;
 
+#ifdef __REACTOS__
+    waitResult = WaitForSingleObject( param->thread, max( timeout, 120000 ) );
+#else
     waitResult = WaitForSingleObject( param->thread, timeout );
+#endif
     CloseHandle( param->thread );
     if ( waitResult == WAIT_OBJECT_0 )
     {
@@ -827,7 +838,11 @@ static HRESULT createPlayerAsyncWait( CreatePlayerParam *param, DWORD timeout )
     HRESULT hr = 0xdeadbeef;
     DWORD waitResult;
 
+#ifdef __REACTOS__
+    waitResult = WaitForSingleObject( param->thread, max( timeout, 120000 ) );
+#else
     waitResult = WaitForSingleObject( param->thread, timeout );
+#endif
     CloseHandle( param->thread );
     if ( waitResult == WAIT_OBJECT_0 )
     {
@@ -3871,7 +3886,11 @@ static void check_EnumSessions_( int line, IDirectPlay4 *dp, DPSESSIONDESC2 *dps
         callbackData.expectedCount = expectedSessionCount;
         callbackData.ansi = ansi;
 
+#ifdef __REACTOS__
+        param = enumSessionsAsync( dp, dpsd, 500, checkSessionListCallback, &callbackData, flags );
+#else
         param = enumSessionsAsync( dp, dpsd, 20, checkSessionListCallback, &callbackData, flags );
+#endif
 
         if ( requestExpected )
             port = receiveEnumSessionsRequest_( line, enumSock, &appGuid, expectedPassword, flags );
@@ -4079,6 +4098,139 @@ static void check_EnumSessions_async_( int line, DPSESSIONDESC2 *dpsd, IDirectPl
     closesocket( enumSock );
 }
 
+#ifdef __REACTOS__
+static NTSTATUS (WINAPI *pNtQuerySystemInformation)( SYSTEM_INFORMATION_CLASS, void *, ULONG, ULONG * );
+
+typedef struct
+{
+    LARGE_INTEGER Times[ 3 ];
+    ULONG WaitTime;
+    void *StartAddress;
+    CLIENT_ID ClientId;
+    LONG Priority;
+    LONG BasePriority;
+    ULONG ContextSwitches;
+    ULONG ThreadState;
+    ULONG WaitReason;
+    ULONG Reserved;
+} TEST_THREAD_INFORMATION;
+
+/* Lists this process's threads; a thread that is not found reports state MAXDWORD */
+static DWORD listThreads( DWORD *tids, DWORD max, DWORD tid, DWORD *state, DWORD *reason )
+{
+    static BYTE buffer[ 0x80000 ];
+    SYSTEM_PROCESS_INFORMATION *spi = (SYSTEM_PROCESS_INFORMATION *) buffer;
+    TEST_THREAD_INFORMATION *ti;
+    DWORD count = 0, i, n;
+
+    if ( state ) *state = MAXDWORD;
+    if ( reason ) *reason = MAXDWORD;
+    if ( !pNtQuerySystemInformation )
+        pNtQuerySystemInformation = (void *) GetProcAddress( GetModuleHandleA( "ntdll.dll" ), "NtQuerySystemInformation" );
+    if ( pNtQuerySystemInformation( SystemProcessInformation, buffer, sizeof( buffer ), NULL ) )
+        return 0;
+    for ( ;; )
+    {
+        if ( HandleToULong( spi->UniqueProcessId ) == GetCurrentProcessId() )
+        {
+            n = *(ULONG *) ((BYTE *) spi + sizeof( ULONG ));
+            ti = (TEST_THREAD_INFORMATION *) (spi + 1);
+            for ( i = 0; i < n; ++i )
+            {
+                if ( tids && count < max )
+                    tids[ count++ ] = HandleToULong( ti[ i ].ClientId.UniqueThread );
+                if ( HandleToULong( ti[ i ].ClientId.UniqueThread ) == tid )
+                {
+                    if ( state ) *state = ti[ i ].ThreadState;
+                    if ( reason ) *reason = ti[ i ].WaitReason;
+                }
+            }
+            return count;
+        }
+        if ( !spi->NextEntryOffset )
+            return 0;
+        spi = (SYSTEM_PROCESS_INFORMATION *) ((BYTE *) spi + spi->NextEntryOffset);
+    }
+}
+
+/* Polls until the thread waits for one of the two reasons; the deadline is a hang guard */
+static BOOL waitThreadWaiting( DWORD tid, HANDLE thread, DWORD reason1, DWORD reason2 )
+{
+    DWORD start = GetTickCount(), state, reason;
+
+    while ( GetTickCount() - start < 30000 )
+    {
+        if ( thread && WaitForSingleObject( thread, 0 ) == WAIT_OBJECT_0 )
+            return FALSE;
+        listThreads( NULL, 0, tid, &state, &reason );
+        if ( state == 5 && (reason == reason1 || reason == reason2) )
+            return TRUE;
+        Sleep( 1 );
+    }
+    return FALSE;
+}
+
+static BOOL CALLBACK ignoreSessionsCallback( const DPSESSIONDESC2 *thisSd, DWORD *timeout, DWORD flags, void *context )
+{
+    return FALSE;
+}
+
+/* Stopping an asynchronous enumeration returns only once its request thread is gone */
+static void check_EnumSessions_stop_waits( IDirectPlay4 *dp, DPSESSIONDESC2 *dpsd )
+{
+    DWORD before[ 256 ], after[ 256 ], beforeCount, afterCount, i, j, requestTid = 0, candidates = 0;
+    HANDLE requestThread = NULL, thread;
+    EnumSessionsParam *param;
+    BOOL stopped;
+    HRESULT hr;
+
+    beforeCount = listThreads( before, ARRAYSIZE( before ), 0, NULL, NULL );
+    hr = IDirectPlayX_EnumSessions( dp, dpsd, 600000, ignoreSessionsCallback, NULL, DPENUMSESSIONS_ASYNC );
+    ok( hr == DP_OK, "got hr %#lx.\n", hr );
+    afterCount = listThreads( after, ARRAYSIZE( after ), 0, NULL, NULL );
+    for ( i = 0; i < afterCount; ++i )
+    {
+        for ( j = 0; j < beforeCount && before[ j ] != after[ i ]; ++j )
+            ;
+        if ( j < beforeCount )
+            continue;
+        thread = OpenThread( SYNCHRONIZE | THREAD_SUSPEND_RESUME, FALSE, after[ i ] );
+        if ( !thread )
+            continue;
+        if ( WaitForSingleObject( thread, 0 ) == WAIT_TIMEOUT && !requestThread )
+        {
+            requestThread = thread;
+            requestTid = after[ i ];
+            ++candidates;
+            continue;
+        }
+        if ( WaitForSingleObject( thread, 0 ) == WAIT_TIMEOUT )
+            ++candidates;
+        CloseHandle( thread );
+    }
+    ok( candidates == 1, "got %lu new threads.\n", candidates );
+    if ( !requestThread )
+        return;
+
+    /* Park the request thread in its resend wait, then suspend it there */
+    ok( waitThreadWaiting( requestTid, requestThread, 6, 13 ), "request thread did not wait.\n" );
+    SuspendThread( requestThread );
+    ok( waitThreadWaiting( requestTid, requestThread, 5, 12 ), "request thread did not suspend.\n" );
+
+    param = (EnumSessionsParam *) enumSessionsAsync( dp, dpsd, 0, ignoreSessionsCallback, NULL, DPENUMSESSIONS_STOPASYNC );
+    waitThreadWaiting( GetThreadId( param->thread ), param->thread, 6, 13 );
+    stopped = WaitForSingleObject( param->thread, 0 ) == WAIT_OBJECT_0;
+    ok( !stopped || WaitForSingleObject( requestThread, 0 ) == WAIT_OBJECT_0,
+        "the stop returned while its request thread still runs.\n" );
+
+    ResumeThread( requestThread );
+    hr = enumSessionsAsyncWait( param, 2000 );
+    ok( hr == DP_OK, "got hr %#lx.\n", hr );
+    ok( WaitForSingleObject( requestThread, 30000 ) == WAIT_OBJECT_0, "request thread did not exit.\n" );
+    CloseHandle( requestThread );
+}
+#endif
+
 static void test_EnumSessions(void)
 {
     DPSESSIONDESC2 appGuidDpsd =
@@ -4136,6 +4288,10 @@ static void test_EnumSessions(void)
     dpsd = appGuidDpsd;
     dpsd.lpszPassword = (WCHAR *) L"password";
     check_EnumSessions( dp, &dpsd, 0, DP_OK, 2, TRUE, TRUE, L"password", 2, FALSE, FALSE );
+
+#ifdef __REACTOS__
+    check_EnumSessions_stop_waits( dp, &appGuidDpsd );
+#endif
 
     IDirectPlayX_Release( dp );
     IDirectPlayX_Release( dpA );

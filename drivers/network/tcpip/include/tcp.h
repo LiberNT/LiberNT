@@ -233,6 +233,9 @@ VOID
 FlushSendQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
 
 VOID
+CompleteShutdownRequestsInState(PCONNECTION_ENDPOINT Connection, NTSTATUS QueuedStatus);
+
+VOID
 FlushShutdownQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
 
 VOID
@@ -244,3 +247,5 @@ void
 LibTCPDumpPcb(PVOID SocketContext);
 
 NTSTATUS TCPGetSocketStatus(PCONNECTION_ENDPOINT Connection, PULONG State);
+
+VOID TCPGetStatistics(PMIB_TCPSTATS Statistics);

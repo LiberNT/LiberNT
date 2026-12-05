@@ -228,6 +228,74 @@ static void TestCustomItem(ITfLangBarItemMgr *pMgr)
     pItem->Release();
 }
 
+class CCountingItemSink : public ITfLangBarItemSink
+{
+public:
+    CCountingItemSink() : m_cUpdates(0) { }
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ITfLangBarItemSink))
+        {
+            *ppv = static_cast<ITfLangBarItemSink *>(this);
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return 2; }
+    STDMETHODIMP_(ULONG) Release() override { return 1; }
+    STDMETHODIMP OnUpdate(DWORD dwFlags) override
+    {
+        ++m_cUpdates;
+        return S_OK;
+    }
+
+    ULONG m_cUpdates;
+};
+
+static void TestRepeatedItemSinks(ITfLangBarItemMgr *pMgr)
+{
+    CTestLangBarItem *pItem = new CTestLangBarItem();
+    CCountingItemSink sink;
+    DWORD dwCookie;
+
+    ok_hr(pMgr->AddItem(pItem), S_OK);
+    for (ULONG i = 0; i < 3; i++)
+    {
+        ITfLangBarItemSink *pItemSink = NULL;
+
+        dwCookie = 0;
+        ok_hr(pMgr->AdviseItemSink(&sink, &dwCookie, GUID_TEST_LBI), S_OK);
+        ok_long(dwCookie, 1);
+        ok_long(pItem->m_cAdvise, 1);
+        ok_long(pItem->m_cUnadvise, 0);
+        ok_long(pItem->m_cRefs, 2);
+        if (pItem->m_pSink)
+            pItem->m_pSink->QueryInterface(IID_ITfLangBarItemSink, (void **)&pItemSink);
+        ok(pItemSink != NULL, "round %lu: the item has no sink\n", i);
+        if (pItemSink)
+        {
+            ok_hr(pItemSink->OnUpdate(TF_LBI_STATUS), S_OK);
+            ok_long(sink.m_cUpdates, i + 1);
+        }
+        ok_hr(pMgr->UnadviseItemSink(dwCookie), S_OK);
+        ok_long(pItem->m_cUnadvise, 0);
+        if (pItemSink)
+        {
+            ok_hr(pItemSink->OnUpdate(TF_LBI_STATUS), S_OK);
+            ok_long(sink.m_cUpdates, i + 1);
+            pItemSink->Release();
+        }
+        ok_hr(pMgr->UnadviseItemSink(dwCookie), E_FAIL);
+    }
+    ok_hr(pMgr->RemoveItem(pItem), S_OK);
+    ok_long(pItem->m_cAdvise, 1);
+    ok_long(pItem->m_cUnadvise, 1);
+    ok_long(pItem->m_cRefs, 1);
+    ok(pItem->m_pSink == NULL, "the item still has a sink\n");
+    pItem->Release();
+}
+
 static const GUID GUID_SYSTEM_ITEM_SERVICE = {0xbebacc94, 0x5cd3, 0x4662, {0xa1, 0xe0, 0xf3, 0x31, 0x99, 0x49, 0x36, 0x69}};
 static const GUID GUID_LBI_LANGUAGE = {0x58c99d96, 0x2f9b, 0x42ce, {0x91, 0xbe, 0x37, 0xef, 0x18, 0x60, 0xf8, 0x82}};
 static const GUID GUID_LBI_CORRECTION = {0x190f67a2, 0x024f, 0x40d9, {0xaa, 0xba, 0x43, 0x9f, 0x5c, 0x80, 0x8f, 0x67}};
@@ -592,6 +660,7 @@ START_TEST(langbar)
     CheckHelpItem(pMgr1);
     TestSystemItems(pMgr1);
     TestCustomItem(pMgr1);
+    TestRepeatedItemSinks(pMgr1);
 
     hThread = CreateThread(NULL, 0, SecondThread, NULL, 0, NULL);
     WaitForSingleObject(hThread, INFINITE);

@@ -7,6 +7,7 @@ list(APPEND SOURCE
     cuascompwnd.cpp
     ../msctf/testtip.cpp
     himc.c
+    ImeProperty.c
     imcc.c
     ImmEnumInputContext.c
     ImmGetImeInfoEx.c

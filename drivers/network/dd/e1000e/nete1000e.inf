@@ -94,6 +94,21 @@ DefaultDestDir = 12
 %IntelE1000E_1503.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_1503
 %IntelE1000E_15A0.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_15A0
 %IntelE1000E_15F9.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_15F9
+%IntelE1000E_1A1C.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_1A1C
+%IntelE1000E_0D9F.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_0D9F
+%IntelE1000E_125B.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_125B
+%IntelE1000E_125C.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_125C
+%IntelE1000E_125D.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_125D
+%IntelE1000E_125E.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_125E
+%IntelE1000E_15F2.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_15F2
+%IntelE1000E_15F3.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_15F3
+%IntelE1000E_15F7.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_15F7
+%IntelE1000E_15F8.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_15F8
+%IntelE1000E_3100.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_3100
+%IntelE1000E_3101.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_3101
+%IntelE1000E_3102.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_3102
+%IntelE1000E_5502.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_5502
+%IntelE1000E_5503.DeviceDesc% = E1000_Inst.ndi,PCI\VEN_8086&DEV_5503
 
 ;----------------------------- E1000 DRIVER -----------------------------
 
@@ -214,6 +229,21 @@ IntelE1000E_1502.DeviceDesc = "Intel 82579LM Gigabit Ethernet"
 IntelE1000E_1503.DeviceDesc = "Intel 82579V Gigabit Ethernet"
 IntelE1000E_15A0.DeviceDesc = "Intel Ethernet Connection (2) I218-LM"
 IntelE1000E_15F9.DeviceDesc = "Intel Ethernet Connection (14) I219-LM"
+IntelE1000E_1A1C.DeviceDesc = "Intel Ethernet Connection (17) I219-LM"
+IntelE1000E_0D9F.DeviceDesc = "Intel Ethernet Controller I225-IT"
+IntelE1000E_125B.DeviceDesc = "Intel Ethernet Controller I226-LM"
+IntelE1000E_125C.DeviceDesc = "Intel Ethernet Controller I226-V"
+IntelE1000E_125D.DeviceDesc = "Intel Ethernet Controller I226-IT"
+IntelE1000E_125E.DeviceDesc = "Intel Ethernet Controller I221-V"
+IntelE1000E_15F2.DeviceDesc = "Intel Ethernet Controller I225-LM"
+IntelE1000E_15F3.DeviceDesc = "Intel Ethernet Controller I225-V"
+IntelE1000E_15F7.DeviceDesc = "Intel Ethernet Controller I220-V"
+IntelE1000E_15F8.DeviceDesc = "Intel Ethernet Controller I225-I"
+IntelE1000E_3100.DeviceDesc = "Intel Ethernet Controller I225-K"
+IntelE1000E_3101.DeviceDesc = "Intel Ethernet Controller I225-K2"
+IntelE1000E_3102.DeviceDesc = "Intel Ethernet Controller I226-K"
+IntelE1000E_5502.DeviceDesc = "Intel Ethernet Controller I225-LMvP"
+IntelE1000E_5503.DeviceDesc = "Intel Ethernet Controller I226-LMvP"
 
 [Strings.0415]
 IntelE1000_1000.DeviceDesc = "Karta Intel 82542-based PCI Ethernet Adapter"

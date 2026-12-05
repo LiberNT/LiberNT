@@ -169,8 +169,24 @@ static HRESULT WINAPI Window_get_accDescription(IAccessible *iface,
 static HRESULT WINAPI Window_get_accRole(IAccessible *iface, VARIANT varID, VARIANT *pvarRole)
 {
     Window *This = impl_from_Window(iface);
+#ifdef __REACTOS__
+    TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pvarRole);
+
+    if (!pvarRole)
+        return E_INVALIDARG;
+    if (V_VT(&varID) == VT_I4 && V_I4(&varID) == CHILDID_SELF)
+    {
+        V_VT(pvarRole) = VT_I4;
+        V_I4(pvarRole) = ROLE_SYSTEM_WINDOW;
+        return S_OK;
+    }
+    /* TODO: the roles of the window's parts, addressed by child id */
+    V_VT(pvarRole) = VT_EMPTY;
+    return E_NOTIMPL;
+#else
     FIXME("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pvarRole);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI Window_get_accState(IAccessible *iface, VARIANT varID, VARIANT *pvarState)

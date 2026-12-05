@@ -18,6 +18,7 @@
 
 static TESTENTRY_DBL s_fabs_tests[] =
 {
+#if defined(_M_IX86) || defined(_M_AMD64)
     /* Special values */
     { 0x7FF0000000000000ull /* INF        */, 0x7FF0000000000000ull /* INF        */ },
 #ifndef _M_IX86
@@ -41,6 +42,21 @@ static TESTENTRY_DBL s_fabs_tests[] =
     { 0xFFF8000000000000ull /* -NAN(IND)  */, 0xFFF8000000000000ull /* -NAN(IND)  */ },
     { 0xFFF8000000000001ull /* -NAN       */, 0xFFF8000000000001ull /* -NAN       */ },
     { 0xFFFFFFFFFFFFFFFFull /* -NAN       */, 0xFFFFFFFFFFFFFFFFull /* -NAN       */ },
+#else
+    /* Special values: Windows on ARM64 only clears the sign bit, also of NaNs */
+    { 0x7FF0000000000000ull /* INF        */, 0x7FF0000000000000ull /* INF       */ },
+    { 0x7FF0000000000001ull /* NAN(SNAN)  */, 0x7FF0000000000001ull /* NAN(SNAN) */ },
+    { 0x7FF7FFFFFFFFFFFFull /* NAN(SNAN)  */, 0x7FF7FFFFFFFFFFFFull /* NAN(SNAN) */ },
+    { 0x7FF8000000000000ull /* NAN        */, 0x7FF8000000000000ull /* NAN       */ },
+    { 0x7FF8000000000001ull /* NAN        */, 0x7FF8000000000001ull /* NAN       */ },
+    { 0x7FFFFFFFFFFFFFFFull /* NAN        */, 0x7FFFFFFFFFFFFFFFull /* NAN       */ },
+    { 0xFFF0000000000000ull /* -INF       */, 0x7FF0000000000000ull /* INF       */ },
+    { 0xFFF0000000000001ull /* -NAN(SNAN) */, 0x7FF0000000000001ull /* NAN(SNAN) */ },
+    { 0xFFF7FFFFFFFFFFFFull /* -NAN(SNAN) */, 0x7FF7FFFFFFFFFFFFull /* NAN(SNAN) */ },
+    { 0xFFF8000000000000ull /* -NAN(IND)  */, 0x7FF8000000000000ull /* NAN       */ },
+    { 0xFFF8000000000001ull /* -NAN       */, 0x7FF8000000000001ull /* NAN       */ },
+    { 0xFFFFFFFFFFFFFFFFull /* -NAN       */, 0x7FFFFFFFFFFFFFFFull /* NAN       */ },
+#endif
 
     /* Some random floats */
     { 0x0000000000000000 /*  0.000000000000000e+000 */, 0x0000000000000000 /* 0.000000000000000e+000 */ },
@@ -68,6 +84,7 @@ void Test_fabs(void)
 
 static TESTENTRY_FLT s_fabsf_tests[] =
 {
+#if defined(_M_IX86) || defined(_M_AMD64)
     /* Special values */
     { 0x7F800000 /* INF        */, 0x7F800000 /* INF  */ },
     { 0x7F800001 /* NAN(SNAN)  */, 0x7FC00001 /* NAN  */ },
@@ -81,6 +98,21 @@ static TESTENTRY_FLT s_fabsf_tests[] =
     { 0xFFC00000 /* -NAN(IND)  */, 0xFFC00000 /* -NAN */ },
     { 0xFFC00001 /* -NAN       */, 0xFFC00001 /* -NAN */ },
     { 0xFFCFFFFF /* -NAN       */, 0xFFCFFFFF /* -NAN */ },
+#else
+    /* Special values: Windows on ARM64 only clears the sign bit, also of NaNs */
+    { 0x7F800000 /* INF        */, 0x7F800000 /* INF       */ },
+    { 0x7F800001 /* NAN(SNAN)  */, 0x7F800001 /* NAN(SNAN) */ },
+    { 0x7FBFFFFF /* NAN(SNAN)  */, 0x7FBFFFFF /* NAN(SNAN) */ },
+    { 0x7FC00000 /* NAN        */, 0x7FC00000 /* NAN       */ },
+    { 0x7FC00001 /* NAN        */, 0x7FC00001 /* NAN       */ },
+    { 0x7FCFFFFF /* NAN        */, 0x7FCFFFFF /* NAN       */ },
+    { 0xFF800000 /* -INF       */, 0x7F800000 /* INF       */ },
+    { 0xFF800001 /* -NAN(SNAN) */, 0x7F800001 /* NAN(SNAN) */ },
+    { 0xFFBFFFFF /* -NAN(SNAN) */, 0x7FBFFFFF /* NAN(SNAN) */ },
+    { 0xFFC00000 /* -NAN(IND)  */, 0x7FC00000 /* NAN       */ },
+    { 0xFFC00001 /* -NAN       */, 0x7FC00001 /* NAN       */ },
+    { 0xFFCFFFFF /* -NAN       */, 0x7FCFFFFF /* NAN       */ },
+#endif
 
     /* Some random floats */
     { 0x00000000 /*  0.000000e+000 */, 0x00000000 /* 0.000000e+000 */ },

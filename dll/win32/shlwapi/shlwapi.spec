@@ -560,6 +560,7 @@
 564 stub -noname SHGetPrivateProfileSectionNames
 565 stub -noname SHGetPrivateProfileString
 566 stub -noname SHGetPrivateProfileStruct
+568 stdcall IStream_Copy(ptr ptr long) shcore.IStream_Copy
 
 571 stdcall -noname -version=0x600+ SHInvokeCommandWithFlagsAndSite(ptr ptr ptr ptr long str)
 
@@ -785,7 +786,7 @@
 @ stdcall StrChrA(str long) kernelbase_ros.StrChrA
 @ stdcall StrChrIA(str long) kernelbase_ros.StrChrIA
 @ stdcall StrChrIW(wstr long) kernelbase_ros.StrChrIW
-@ stub StrChrNIW
+@ stdcall StrChrNIW(wstr long long) kernelbase_ros.StrChrNIW
 @ stdcall StrChrNW(wstr long long) kernelbase_ros.StrChrNW
 @ stdcall StrChrW(wstr long) kernelbase_ros.StrChrW
 @ stdcall StrCmpIW(wstr wstr) kernelbase_ros.StrCmpIW
@@ -870,3 +871,6 @@
 @ varargs wnsprintfW(ptr long wstr)
 @ stdcall wvnsprintfA(ptr long str ptr)
 @ stdcall wvnsprintfW(ptr long wstr ptr)
+@ stdcall PathMatchSpecExA(str str long) kernelbase.PathMatchSpecExA
+@ stdcall PathMatchSpecExW(wstr wstr long) kernelbase.PathMatchSpecExW
+@ stdcall SHRegGetValueFromHKCUHKLM(wstr wstr long ptr ptr ptr) shcore.SHRegGetValueFromHKCUHKLM

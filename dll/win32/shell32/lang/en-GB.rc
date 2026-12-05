@@ -68,11 +68,11 @@ BEGIN
         MENUITEM "&Copy", IDM_COPY
         MENUITEM "Paste", IDM_INSERT
         MENUITEM SEPARATOR
-        MENUITEM "Create &Link", IDM_CREATELINK
+        MENUITEM "Create &shortcut", IDM_CREATELINK
         MENUITEM "&Delete", IDM_DELETE
-        MENUITEM "&Rename", IDM_RENAME
+        MENUITEM "Rena&me", IDM_RENAME
         MENUITEM SEPARATOR
-        MENUITEM "&Properties", IDM_PROPERTIES
+        MENUITEM "P&roperties", IDM_PROPERTIES
     END
 END
 
@@ -756,14 +756,14 @@ BEGIN
     IDS_VIEW_DETAILS "&Details"
     IDS_SELECT "Select"
     IDS_OPEN "Open"
-    IDS_CREATELINK "Create &Link"
+    IDS_CREATELINK "Create &shortcut"
     IDS_COPY "&Copy"
     IDS_DELETE "Delete"
-    IDS_PROPERTIES "Properties"
+    IDS_PROPERTIES "P&roperties"
     IDS_CUT "C&ut"
     IDS_RESTORE "Restore"
     IDS_FORMATDRIVE "Format..."
-    IDS_RENAME "Rename"
+    IDS_RENAME "Rena&me"
     IDS_PASTE "Paste"
     IDS_EJECT "Eject"
     IDS_DISCONNECT "Disconnect"
@@ -936,6 +936,7 @@ BEGIN
     IDS_ANY_FILE "%s File"
 
     IDS_OPEN_VERB "&Open"
+    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_EXPLORE_VERB "E&xplore"
     IDS_RUNAS_VERB "Run as..."
     IDS_EDIT_VERB "Edit"

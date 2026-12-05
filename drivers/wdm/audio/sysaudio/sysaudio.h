@@ -1,6 +1,7 @@
 #ifndef _SYSAUDIO_PCH_
 #define _SYSAUDIO_PCH_
 
+#include <ntifs.h>
 #include <portcls.h>
 
 typedef struct
@@ -17,6 +18,10 @@ typedef struct
     HANDLE Handle;                          // handle to audio device
     PFILE_OBJECT FileObject;                // file objecto to audio device
 
+    PDEVICE_OBJECT DeviceObject;            // sysaudio device the entry belongs to
+    PVOID TargetNotification;               // target device change registration of the audio device
+    BOOLEAN Removed;                        // the audio device interface went away
+
     //PIN_INFO * Pins;                        // array of PIN_INFO
 }KSAUDIO_DEVICE_ENTRY, *PKSAUDIO_DEVICE_ENTRY;
 
@@ -32,6 +37,7 @@ typedef struct
     PVOID KsAudioNotificationEntry;                     // ks audio notification hook
     PVOID EchoCancelNotificationEntry;                  // ks echo cancel notification hook
     KSPIN_LOCK Lock;                                    // audio device list mutex
+    KMUTEX DeviceStateLock;                             // serializes opening and closing the audio devices
 
     PFILE_OBJECT KMixerFileObject;                      // mixer file object
     HANDLE KMixerHandle;                                // mixer file handle
@@ -84,8 +90,17 @@ OpenDevice(
 
 PKSAUDIO_DEVICE_ENTRY
 GetListEntry(
-    IN PLIST_ENTRY Head,
+    IN PSYSAUDIODEVEXT DeviceExtension,
     IN ULONG Index);
+
+PFILE_OBJECT
+ReferenceAudioDeviceFile(
+    IN PKSAUDIO_DEVICE_ENTRY Entry);
+
+VOID
+CloseAudioDevice(
+    IN PSYSAUDIODEVEXT DeviceExtension,
+    IN PKSAUDIO_DEVICE_ENTRY Entry);
 
 NTSTATUS
 NTAPI

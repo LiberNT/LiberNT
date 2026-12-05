@@ -203,9 +203,12 @@ MasterFileTable::MasterFileTable(_In_ PVolume TargetVolume,
     }
 
     // Initialize $MFTMirr
-    Status = GetFileRecord(_MFTMirr, &MFTMirrFile);
-    if (!NT_SUCCESS(Status))
-        DPRINT1("Failed to get $MFTMirr!\n");
+    if (MFTDataAttr)
+    {
+        Status = GetFileRecord(_MFTMirr, &MFTMirrFile);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("Failed to get $MFTMirr!\n");
+    }
 
     /* Cache the $DATA attributes so GetFileRecord() doesn't re-walk the
      * attribute list on every call. The persistent records memoize their

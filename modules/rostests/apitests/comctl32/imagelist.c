@@ -237,3 +237,198 @@ START_TEST(ImageListApi)
     Test_Flags();
     Test_Alpha();
 }
+
+static INT WriteSolidResizeImage(HIMAGELIST list, INT index, INT width, INT height, DWORD color)
+{
+    BITMAPINFO bitmap = {{ sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB }};
+    SIZE_T maskBytes = ((width + 15) / 16) * sizeof(WORD) * height;
+    void *maskBits = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, maskBytes);
+    DWORD *pixels;
+    HBITMAP dib = CreateDIBSection(NULL, &bitmap, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+    HBITMAP mask = maskBits ? CreateBitmap(width, height, 1, 1, maskBits) : NULL;
+    INT result = -1;
+
+    if (dib && mask)
+    {
+        for (INT i = 0; i < width * height; ++i)
+            pixels[i] = color;
+        if (index < 0)
+            result = ImageList_Add(list, dib, mask);
+        else if (ImageList_Replace(list, index, dib, mask))
+            result = index;
+    }
+    if (mask)
+        DeleteObject(mask);
+    if (dib)
+        DeleteObject(dib);
+    if (maskBits)
+        HeapFree(GetProcessHeap(), 0, maskBits);
+    return result;
+}
+
+static COLORREF ReadResizeImage(HIMAGELIST list, INT index, INT width, INT height)
+{
+    BITMAPINFO bitmap = {{ sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB }};
+    void *pixels;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP dib = CreateDIBSection(NULL, &bitmap, DIB_RGB_COLORS, &pixels, NULL, 0);
+    COLORREF result = CLR_INVALID;
+
+    if (dc && dib)
+    {
+        HGDIOBJ old = SelectObject(dc, dib);
+        if (ImageList_Draw(list, index, dc, 0, 0, ILD_NORMAL))
+            result = GetPixel(dc, width / 2, height / 2);
+        SelectObject(dc, old);
+    }
+    if (dib)
+        DeleteObject(dib);
+    if (dc)
+        DeleteDC(dc);
+    return result;
+}
+
+START_TEST(ImageListResize)
+{
+    static const SIZE Sizes[] = { { 24, 32 }, { 8, 12 } };
+    HIMAGELIST list = ImageList_Create(16, 16, ILC_COLOR32 | ILC_MASK, 2, 1);
+    IImageList2 *images = NULL;
+    HRESULT hr;
+
+    ok(list != NULL, "Image list creation failed\n");
+    if (!list)
+        return;
+    hr = HIMAGELIST_QueryInterface(list, &IID_IImageList2, (void **)&images);
+    ok(hr == S_OK, "IImageList2 query returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        INT red = WriteSolidResizeImage(list, -1, 16, 16, 0xffff0000);
+        INT green = WriteSolidResizeImage(list, -1, 16, 16, 0xff00ff00);
+        ok(red == 0, "Red image index %d\n", red);
+        ok(green == 1, "Green image index %d\n", green);
+        ok(ImageList_SetOverlayImage(list, 1, 1), "Overlay registration failed\n");
+        ok(ReadResizeImage(list, 0, 16, 16) == RGB(255, 0, 0), "Initial red image is missing\n");
+        ok(ReadResizeImage(list, 1, 16, 16) == RGB(0, 255, 0), "Initial green image is missing\n");
+        for (UINT i = 0; i < ARRAY_SIZE(Sizes); ++i)
+        {
+            INT width = 0, height = 0, overlay = -1;
+            hr = images->lpVtbl->Resize(images, Sizes[i].cx, Sizes[i].cy);
+            ok(hr == S_OK, "Resize returned %#lx\n", hr);
+            ok(ImageList_GetIconSize(list, &width, &height), "Size query failed\n");
+            ok(width == Sizes[i].cx && height == Sizes[i].cy, "Resized dimensions %d x %d\n", width, height);
+            ok(ImageList_GetImageCount(list) == 2, "Image count changed\n");
+            ok_hex(ReadResizeImage(list, 0, Sizes[i].cx, Sizes[i].cy), CLR_INVALID);
+            ok_hex(ReadResizeImage(list, 1, Sizes[i].cx, Sizes[i].cy), CLR_INVALID);
+            hr = images->lpVtbl->GetOverlayImage(images, 1, &overlay);
+            ok(hr == S_OK && overlay == 1, "Overlay returned %#lx, image %d\n", hr, overlay);
+            ok_int(WriteSolidResizeImage(list, 0, Sizes[i].cx, Sizes[i].cy, 0xffff0000), 0);
+            ok_int(WriteSolidResizeImage(list, 1, Sizes[i].cx, Sizes[i].cy, 0xff00ff00), 1);
+            ok_hex(ReadResizeImage(list, 0, Sizes[i].cx, Sizes[i].cy), RGB(255, 0, 0));
+            ok_hex(ReadResizeImage(list, 1, Sizes[i].cx, Sizes[i].cy), RGB(0, 255, 0));
+        }
+        images->lpVtbl->Release(images);
+    }
+    ImageList_Destroy(list);
+}
+
+START_TEST(ImageListResizeEdges)
+{
+    static const struct
+    {
+        INT width, height;
+        HRESULT result;
+    } Requests[] =
+    {
+        { 16, 16, S_FALSE },
+        { 0, 16, E_INVALIDARG },
+        { 16, 0, E_INVALIDARG },
+    };
+
+    for (UINT i = 0; i < ARRAY_SIZE(Requests); ++i)
+    {
+        HIMAGELIST list = ImageList_Create(16, 16, ILC_COLOR32 | ILC_MASK, 1, 1);
+        IImageList2 *images = NULL;
+        HRESULT hr;
+
+        ok(list != NULL, "Image list creation failed\n");
+        if (!list)
+            continue;
+        hr = HIMAGELIST_QueryInterface(list, &IID_IImageList2, (void **)&images);
+        ok_hex(hr, S_OK);
+        if (SUCCEEDED(hr))
+        {
+            INT width = 0, height = 0;
+            ok_int(WriteSolidResizeImage(list, -1, 16, 16, 0xffff0000), 0);
+            ok_hex(ReadResizeImage(list, 0, 16, 16), RGB(255, 0, 0));
+            hr = images->lpVtbl->Resize(images, Requests[i].width, Requests[i].height);
+            ok(hr == Requests[i].result, "Resize(%d, %d) returned %#lx, expected %#lx\n",
+               Requests[i].width, Requests[i].height, hr, Requests[i].result);
+            ok(ImageList_GetIconSize(list, &width, &height), "Size query failed\n");
+            ok(width == 16 && height == 16, "Unexpected dimensions %d x %d\n", width, height);
+            ok_int(ImageList_GetImageCount(list), 1);
+            ok_hex(ReadResizeImage(list, 0, 16, 16), RGB(255, 0, 0));
+            images->lpVtbl->Release(images);
+        }
+        ImageList_Destroy(list);
+    }
+}
+
+static void CheckImageListStatistics(HIMAGELIST handle, IImageList2 *list, int count)
+{
+    IMAGELISTSTATS stats = { sizeof(stats), -1, -1, -1 };
+    HRESULT hr = list->lpVtbl->GetStatistics(list, &stats);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    ok_int(stats.cbSize, sizeof(stats));
+    ok_int(stats.cUsed, count);
+    ok_int(stats.cStandby, 0);
+    ok(stats.cAlloc >= count, "Only %d slots for %d images\n", stats.cAlloc, count);
+    if (count > 0)
+    {
+        IMAGEINFO info;
+        BITMAP bitmap;
+        BOOL haveInfo = ImageList_GetImageInfo(handle, 0, &info);
+        ok(haveInfo, "Could not obtain the first image's backing bitmap\n");
+        if (!haveInfo)
+            return;
+        BOOL haveBitmap = GetObjectW(info.hbmImage, sizeof(bitmap), &bitmap) == sizeof(bitmap);
+        ok(haveBitmap, "Could not measure the backing bitmap\n");
+        if (haveBitmap)
+            ok_int(stats.cAlloc, (bitmap.bmWidth / 12) * (bitmap.bmHeight / 7));
+    }
+}
+
+START_TEST(ImageListStatistics)
+{
+    InitCommonControls();
+    HIMAGELIST handle = ImageList_Create(12, 7, ILC_COLOR32, 3, 4);
+    ok(handle != NULL, "Could not create the image list\n");
+    if (!handle)
+        return;
+
+    IImageList2 *list = NULL;
+    HRESULT hr = HIMAGELIST_QueryInterface(handle, &IID_IImageList2, (void **)&list);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr) && list)
+    {
+        CheckImageListStatistics(handle, list, 0);
+        HBITMAP bitmap = CreateBitmap(12, 7, 1, 32, NULL);
+        ok(bitmap != NULL, "Could not create the fixture bitmap\n");
+        if (bitmap)
+        {
+            ok_int(ImageList_Add(handle, bitmap, NULL), 0);
+            CheckImageListStatistics(handle, list, 1);
+            DeleteObject(bitmap);
+        }
+        ok(ImageList_SetImageCount(handle, 9), "Could not extend the image count\n");
+        CheckImageListStatistics(handle, list, 9);
+        ok(ImageList_SetImageCount(handle, 3), "Could not reduce the image count\n");
+        CheckImageListStatistics(handle, list, 3);
+        ok(ImageList_Remove(handle, -1), "Could not remove all images\n");
+        CheckImageListStatistics(handle, list, 0);
+        list->lpVtbl->Release(list);
+    }
+    ImageList_Destroy(handle);
+}

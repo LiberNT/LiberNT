@@ -70,6 +70,11 @@ double modf(double x, double *iptr)
       mask = 1;
       mask = (mask << (EXPSHIFTBITS_DP64 - xexp)) - 1;
       PUT_BITS_DP64(ux & ~mask, *iptr);
+      if ((ux & mask) == 0)
+        {
+          PUT_BITS_DP64(ux & SIGNBIT_DP64, x);
+          return x;
+        }
       return x - *iptr;
     }
 

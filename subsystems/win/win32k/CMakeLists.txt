@@ -143,6 +143,7 @@ list(APPEND SOURCE
     user/ntuser/kbdlayout.c
     user/ntuser/layered.c
     user/ntuser/menu.c
+    user/ntuser/broadcast.c
     user/ntuser/message.c
     user/ntuser/metric.c
     user/ntuser/misc.c
@@ -287,6 +288,9 @@ if(USE_DIBLIB)
 endif()
 
 add_importlibs(win32k ntoskrnl hal ftfd hidparse)
+if(REACTOS_USE_WDDM)
+    add_importlibs(win32k watchdog)
+endif()
 add_pch(win32k pch.h SOURCE)
 add_cd_file(TARGET win32k DESTINATION reactos/system32 FOR all)
 

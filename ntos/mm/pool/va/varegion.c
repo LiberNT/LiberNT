@@ -75,10 +75,18 @@ PoolVaCommit(
     POOL_ASSERT(((ULONG_PTR)Base & (PAGE_SIZE - 1)) == 0 && Bytes != 0 && (Bytes & (PAGE_SIZE - 1)) == 0);
     POOL_ASSERT((ULONG_PTR)Base >= Region->Base && (ULONG_PTR)Base <= Region->End &&
                 Bytes <= Region->End - (ULONG_PTR)Base);
+#ifdef KERNEL_ASAN
+    Status = KasanPrepare(Base, Bytes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+#endif
     Status = Region->Backing.Commit(Region->Backing.Context, Base, Bytes);
     if (!NT_SUCCESS(Status))
         return Status;
 
+#ifdef KERNEL_ASAN
+    KasanSetShadow((ULONG_PTR)Base, Bytes, Bytes, 0);
+#endif
     Now = POOL_ATOMIC_ADD64(&Region->CommittedPages, (LONG64)(Bytes >> PAGE_SHIFT)) +
           (LONG64)(Bytes >> PAGE_SHIFT);
     POOL_ASSERT(Now >= (LONG64)(Bytes >> PAGE_SHIFT));

@@ -270,6 +270,8 @@ InstantiatePins(
 {
     NTSTATUS Status;
     HANDLE RealPinHandle;
+    HANDLE FilterHandle;
+    PFILE_OBJECT FilterObject;
     PKSDATAFORMAT_WAVEFORMATEX InputFormat;
     PKSDATAFORMAT_WAVEFORMATEX OutputFormat = NULL;
     PKSPIN_CONNECT MixerPinConnect = NULL;
@@ -304,8 +306,19 @@ InstantiatePins(
     /* Fetch input format */
     InputFormat = (PKSDATAFORMAT_WAVEFORMATEX)(Connect + 1);
 
+    /* The entry's own handle may be closed for the device's removal meanwhile: the pin gets a handle of its own */
+    FilterObject = ReferenceAudioDeviceFile(DeviceEntry);
+    if (!FilterObject)
+        return STATUS_NO_SUCH_DEVICE;
+    Status = ObOpenObjectByPointer(FilterObject, OBJ_KERNEL_HANDLE, NULL, GENERIC_READ | GENERIC_WRITE,
+                                   *IoFileObjectType, KernelMode, &FilterHandle);
+    ObDereferenceObject(FilterObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     /* Let's try to create the audio irp pin */
-    Status = KsCreatePin(DeviceEntry->Handle, Connect, DesiredAccess, &RealPinHandle);
+    Status = KsCreatePin(FilterHandle, Connect, DesiredAccess, &RealPinHandle);
+    ZwClose(FilterHandle);
 
     if (!NT_SUCCESS(Status))
     {

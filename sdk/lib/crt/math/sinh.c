@@ -1,4 +1,5 @@
 /* Copyright (C) 1994 DJ Delorie, see COPYING.DJ for details */
+#include <errno.h>
 #include <math.h>
 
 #ifdef _MSC_VER
@@ -18,14 +19,22 @@ double sinh(double x)
      return *(double *)&u64;
  }
 
- if(x >= 0.0)
+ const double a = fabs(x);
+ double half, result;
+
+ if (a < 0x1p-28)
+   return x;
+ if (a < 22.0)
  {
-   const double epos = exp(x);
-   return (epos - 1.0/epos) / 2.0;
+   const double e = exp(a);
+   result = (e - 1.0/e) / 2.0;
  }
  else
  {
-   const double eneg = exp(-x);
-   return (1.0/eneg - eneg) / 2.0;
+   half = exp(0.5 * a);
+   result = (0.5 * half) * half;
+   if (isinf(result) && !isinf(a))
+     errno = ERANGE;
  }
+ return (x < 0.0) ? -result : result;
 }

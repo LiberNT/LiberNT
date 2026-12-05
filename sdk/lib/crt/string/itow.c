@@ -24,7 +24,7 @@ _i64tow(__int64 value, wchar_t *string, int radix)
 
     if (value < 0 && radix == 10) {
 	negative = 1;
-        val = -value;
+        val = -(unsigned __int64)value;
     } else {
 	negative = 0;
         val = value;
@@ -81,7 +81,7 @@ _i64tow_s(__int64 value, wchar_t *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = 1;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -239,7 +239,7 @@ _ltow(long value, wchar_t *string, int radix)
 
     if (value < 0 && radix == 10) {
 	negative = 1;
-        val = -value;
+        val = -(unsigned long)value;
     } else {
 	negative = 0;
         val = value;
@@ -296,7 +296,7 @@ _ltow_s(long value, wchar_t *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = 1;
-        val = -value;
+        val = -(unsigned long)value;
     }
     else
     {

@@ -1,9 +1,11 @@
 
 list(APPEND SOURCE
     CreateEnvironmentBlock.c
+    DeleteProfile.c
     GetProfileDirs.c
     LoadUserProfile.c
     ProfileCreation.c
+    SystemProfileLocalLow.c
     testlist.c)
 
 add_executable(userenv_apitest ${SOURCE})

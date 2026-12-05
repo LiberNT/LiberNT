@@ -13,6 +13,7 @@
 #include <windef.h>
 #include <winbase.h>
 #include <winreg.h>
+#include <wingdi.h>
 #include <winuser.h>
 #include <wincon.h>
 #include <commdlg.h>
@@ -113,6 +114,8 @@
 #include "bandproxy.h"
 #include "regtreeoptions.h"
 #include "CUserAssist.h"
+#include "CDiscImageMount.h"
+HRESULT SHELL_GetExplorerCommandTitle(HKEY hkVerb, IDataObject *pDataObj, PCIDLIST_ABSOLUTE pidlFolder, PWSTR pszBuf, SIZE_T cchMax);
 #include "COperationsProgressDialog.h"
 #include "CISFBand.h"
 #include "dialogs/folder_options.h"
@@ -366,6 +369,8 @@ struct FILEOP_PROGRESS
 {
     IOperationsProgressDialog *Dialog;
     ULONGLONG TotalBytes, TotalItems, CompletedBytes, CompletedItems;
+    UINT FileConflictAnswer;
+    BOOL SkippedFileConflict;
 };
 int SHELL32_FileOperation(LPSHFILEOPSTRUCTW lpFileOp, FILEOPCALLBACK Callback, void *CallerData, FILEOP_PROGRESS *Progress = NULL);
 HRESULT SHELL32_CountFileOperation(PCWSTR Path, ULONGLONG *Bytes, ULONGLONG *Items, IOperationsProgressDialog *Dialog = NULL);

@@ -44,6 +44,7 @@ ProcQueryConstraints(
 
     if ((Thermal >= 0) && (Thermal < PROC_PERCENT))
     {
+        /* TODO: throttle states (_TSS, _PTC) do not take a thermal limit below the lowest performance state */
         Limit = max(Device->Lowest, (ULONG)(((ULONGLONG)Device->Highest * (ULONG)Thermal) / PROC_PERCENT));
         if (Limit < Constraints->GuaranteedPerformanceLimit)
         {

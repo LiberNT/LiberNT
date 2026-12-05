@@ -146,6 +146,22 @@ TestReference(
     }
 }
 
+static
+VOID
+TestAlpcPortTypeName(VOID)
+{
+    UNICODE_STRING Expected = RTL_CONSTANT_STRING(L"\\ObjectTypes\\ALPC Port");
+    UCHAR Buffer[256];
+    POBJECT_NAME_INFORMATION NameInfo = (POBJECT_NAME_INFORMATION)Buffer;
+    ULONG Length = 0;
+    NTSTATUS Status;
+
+    Status = ObQueryNameString(LpcPortObjectType, NameInfo, sizeof(Buffer), &Length);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        ok(RtlEqualUnicodeString(&NameInfo->Name, &Expected, FALSE), "LpcPortObjectType is %wZ\n", &NameInfo->Name);
+}
+
 START_TEST(ObReference)
 {
     NTSTATUS Status;
@@ -269,6 +285,8 @@ START_TEST(ObReference)
     Status = ObReferenceObject(NULL);
     Status = ObReferenceObjectByPointer(NULL, 0, NULL, UserMode);
     Status = ObReferenceObjectByPointer(NULL, 0, NULL, KernelMode);*/
+
+    TestAlpcPortTypeName();
 
     if (ObDirectoryObjectType)
     {

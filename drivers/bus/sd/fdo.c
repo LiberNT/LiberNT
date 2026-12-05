@@ -186,6 +186,22 @@ SdBusReleaseDmaAdapter(
         FdoExtension->DwMmcDescriptorsLength = 0;
     }
 
+    if (FdoExtension->Adma2TableFromAdapter)
+    {
+        ASSERT(FdoExtension->DmaAdapter != NULL);
+        ASSERT(FdoExtension->Adma2Table != NULL && !FdoExtension->Adma2Use64);
+        FdoExtension->DmaAdapter->DmaOperations->FreeCommonBuffer(FdoExtension->DmaAdapter,
+                                                                  FdoExtension->Adma2MaxDescriptors *
+                                                                      SdBusAdma2DescriptorSize(FdoExtension),
+                                                                  FdoExtension->Adma2TablePhysical,
+                                                                  FdoExtension->Adma2Table,
+                                                                  FALSE);
+        FdoExtension->Adma2Table = NULL;
+        FdoExtension->Adma2TablePhysical.QuadPart = 0;
+        FdoExtension->Adma2TableFromAdapter = FALSE;
+        FdoExtension->UseAdma2 = FALSE;
+    }
+
     if (FdoExtension->DmaAdapter != NULL)
     {
         if (FdoExtension->DmaAdapter->DmaOperations &&
@@ -376,7 +392,7 @@ SdBusInitializeController(
 
     InterlockedExchange(&FdoExtension->CurrentClockKhz, 0);
 
-    DPRINT1("SdBusInitializeController: RegisterBase %p\n",
+    DPRINT("SdBusInitializeController: RegisterBase %p\n",
            FdoExtension->RegisterBase);
 
     /* The BCM2835 SDHost is not SDHCI-compatible; its backend fabricates the capability fields */
@@ -401,9 +417,10 @@ SdBusInitializeController(
                                 FdoExtension->SpecVersion >= SDHCI_SPEC_300 &&
                                 (Caps & SDHCI_CAP_ADMA2_SUPPORT) &&
                                 (Caps & SDHCI_CAP_64BIT_SYSTEM_BUS));
-    DPRINT1("SDHCI: capabilities %08lx on a %s host, %s\n", Caps, FdoExtension->PciDevice ? "PCI" : "platform",
+    DPRINT("SDHCI: capabilities %08lx on a %s host, %s\n", Caps, FdoExtension->PciDevice ? "PCI" : "platform",
             FdoExtension->Adma2Use64 ? "64-bit ADMA2" : "ADMA2 masked");
-    if (!FdoExtension->Adma2Use64)
+    ASSERT(!(FdoExtension->Adma2ViaAdapter && FdoExtension->PciDevice));
+    if (!FdoExtension->Adma2Use64 && !FdoExtension->Adma2ViaAdapter)
         Caps &= ~SDHCI_CAP_ADMA2_SUPPORT;
     FdoExtension->HostCapabilities = Caps;
     FdoExtension->HostCapabilities2 = Caps2;
@@ -417,14 +434,14 @@ SdBusInitializeController(
         FdoExtension->MaxClockFrequency = SdBusHardwareGetBaseClock(FdoExtension);
     }
 
-    DPRINT1("SDHCI: Version %u.%02u, Caps 0x%08lx, Caps2 0x%08lx, BaseClock %lu kHz\n",
+    DPRINT("SDHCI: Version %u.%02u, Caps 0x%08lx, Caps2 0x%08lx, BaseClock %lu kHz\n",
            (FdoExtension->SpecVersion >> 4) + 1,
            FdoExtension->SpecVersion & 0x0F,
            Caps, Caps2,
            FdoExtension->MaxClockFrequency);
 
     HasMemoryAbove4Gb = SdBusHasMemoryAbove4Gb();
-    NeedDmaMappingForAdma2 = HasMemoryAbove4Gb && !FdoExtension->Adma2Use64;
+    NeedDmaMappingForAdma2 = FdoExtension->Adma2ViaAdapter || (HasMemoryAbove4Gb && !FdoExtension->Adma2Use64);
     FdoExtension->UseDmaMappingForAdma2 = FALSE;
 
     /*
@@ -585,7 +602,40 @@ SdBusInitializeController(
      * which DMAs into the guaranteed-below-4 GB bounce buffer and copies up.
      */
     FdoExtension->UseAdma2 = FALSE;
-    if ((Caps & SDHCI_CAP_ADMA2_SUPPORT) && !NeedDmaMappingForAdma2)
+    if ((Caps & SDHCI_CAP_ADMA2_SUPPORT) && FdoExtension->Adma2ViaAdapter && FdoExtension->DmaAdapter != NULL)
+    {
+        PHYSICAL_ADDRESS Logical;
+
+        ASSERT(!FdoExtension->Adma2Use64);
+        ASSERT(!FdoExtension->Adma2TableFromAdapter && FdoExtension->Adma2Table == NULL);
+        FdoExtension->Adma2MaxDescriptors = 512;
+        FdoExtension->Adma2Table = (PSDHCI_ADMA2_DESCRIPTOR_32)
+            FdoExtension->DmaAdapter->DmaOperations->AllocateCommonBuffer(
+                FdoExtension->DmaAdapter,
+                FdoExtension->Adma2MaxDescriptors * SdBusAdma2DescriptorSize(FdoExtension),
+                &Logical,
+                FALSE);
+        if (FdoExtension->Adma2Table != NULL)
+        {
+            ASSERT(Logical.HighPart == 0);
+            ASSERT((Logical.LowPart & 3) == 0);
+            FdoExtension->Adma2TablePhysical = Logical;
+            FdoExtension->Adma2TableFromAdapter = TRUE;
+            FdoExtension->UseAdma2 = TRUE;
+            FdoExtension->UseDmaMappingForAdma2 = TRUE;
+
+            DPRINT1("SDHCI: 32-bit ADMA2 table at VA=%p PA=0x%I64x (%lu descriptors), mapped through the DMA adapter\n",
+                    FdoExtension->Adma2Table,
+                    FdoExtension->Adma2TablePhysical.QuadPart,
+                    FdoExtension->Adma2MaxDescriptors);
+        }
+        else
+        {
+            FdoExtension->Adma2MaxDescriptors = 0;
+            DPRINT1("SDHCI: ADMA2 table allocation from the DMA adapter failed, trying SDMA\n");
+        }
+    }
+    else if ((Caps & SDHCI_CAP_ADMA2_SUPPORT) && !NeedDmaMappingForAdma2)
     {
         PHYSICAL_ADDRESS HighestAcceptable;
         PHYSICAL_ADDRESS LowestAcceptable;
@@ -675,7 +725,7 @@ SdBusInitializeController(
     }
     else if (!FdoExtension->UseAdma2)
     {
-        DPRINT1("SDHCI: Controller does not support DMA, using PIO\n");
+        DPRINT("SDHCI: Controller does not support DMA, using PIO\n");
     }
 
     return STATUS_SUCCESS;
@@ -757,7 +807,7 @@ SdBusFdoStartDevice(
                     Length = Descriptor->u.Memory.Length;
                     FoundMemory = TRUE;
 
-                    DPRINT1("SDHCI: Memory resource at 0x%I64x length 0x%lx\n",
+                    DPRINT("SDHCI: Memory resource at 0x%I64x length 0x%lx\n",
                            PhysicalAddress.QuadPart, Length);
                 }
                 break;
@@ -773,7 +823,7 @@ SdBusFdoStartDevice(
                                     Latched : LevelSensitive;
                     FoundInterrupt = TRUE;
 
-                    DPRINT1("SDHCI: Interrupt vector %lu level %u\n",
+                    DPRINT("SDHCI: Interrupt vector %lu level %u\n",
                            InterruptVector, InterruptLevel);
                 }
                 break;
@@ -908,7 +958,7 @@ SdBusFdoStartDevice(
 
             PresentState = SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE);
 
-            DPRINT1("SdBusFdoStartDevice: PresentState=0x%08lx HostControl=0x%02x settle=%lu\n",
+            DPRINT("SdBusFdoStartDevice: PresentState=0x%08lx HostControl=0x%02x settle=%lu\n",
                     PresentState,
                     SdBusReadReg8(FdoExtension, SDHCI_HOST_CONTROL),
                     SettleWait);
@@ -925,7 +975,7 @@ SdBusFdoStartDevice(
                 Status = SdBusEnumerateInsertedCard(FdoExtension, FALSE, FALSE);
                 if (!NT_SUCCESS(Status))
                 {
-                    DPRINT1("SdBusFdoStartDevice: initial card enumeration failed "
+                    DPRINT("SdBusFdoStartDevice: initial card enumeration failed "
                             "(0x%08lx)\n", Status);
                 }
             }

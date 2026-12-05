@@ -388,6 +388,26 @@ int CDECL _wcsupr_s_l( wchar_t* str, size_t n, _locale_t locale )
   if(!locale)
     locale = get_current_locale_noalloc(&tmp);
 
+#ifdef __REACTOS__
+  {
+    size_t left = n;
+    wchar_t *end = str;
+
+    while (left && *end)
+    {
+      left--;
+      end++;
+    }
+    if (!left)
+    {
+      free_locale_noalloc(&tmp);
+      *str = '\0';
+      *_errno() = EINVAL;
+      return EINVAL;
+    }
+  }
+#endif
+
   while (n--)
   {
     if (!*ptr)
@@ -451,6 +471,26 @@ int CDECL _wcslwr_s_l( wchar_t* str, size_t n, _locale_t locale )
 
   if(!locale)
     locale = get_current_locale_noalloc(&tmp);
+
+#ifdef __REACTOS__
+  {
+    size_t left = n;
+    wchar_t *end = str;
+
+    while (left && *end)
+    {
+      left--;
+      end++;
+    }
+    if (!left)
+    {
+      free_locale_noalloc(&tmp);
+      *str = '\0';
+      *_errno() = EINVAL;
+      return EINVAL;
+    }
+  }
+#endif
 
   while (n--)
   {
@@ -601,7 +641,7 @@ double CDECL _wcstod_l(const wchar_t* str, wchar_t** end,
         p++;
     beg = p;
 
-    fp = fpnum_parse(strtod_wstr_get, strtod_wstr_unget, &p, locinfo, FALSE);
+    fp = fpnum_parse(strtod_wstr_get, strtod_wstr_unget, &p, locinfo, FALSE, FALSE);
     if (end) *end = (p == beg ? (wchar_t*)str : (wchar_t*)p);
 
     err = fpnum_double(&fp, &ret);
@@ -613,7 +653,7 @@ double CDECL _wcstod_l(const wchar_t* str, wchar_t** end,
  * wcsrtombs_l (INTERNAL)
  */
 static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
-        size_t count, _locale_t locale)
+        size_t count, _locale_t locale, BOOL restartable)
 {
     pthreadlocinfo locinfo;
     size_t tmp = 0;
@@ -628,11 +668,22 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
     if(!locinfo->lc_codepage) {
         size_t i;
 
-        if(!mbstr)
-            return wcslen(*wcstr);
+        if(!mbstr) {
+            /* The nonrestartable C-locale query reports the input length. */
+            if (!restartable)
+                return wcslen(*wcstr);
+            for(i=0; (*wcstr)[i]; i++) {
+                if((*wcstr)[i] > 255) {
+                    *_errno() = EILSEQ;
+                    return -1;
+                }
+            }
+            return i;
+        }
 
         for(i=0; i<count; i++) {
             if((*wcstr)[i] > 255) {
+                *wcstr += i;
                 *_errno() = EILSEQ;
                 return -1;
             }
@@ -658,7 +709,7 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
         return tmp-1;
     }
 
-    while(**wcstr) {
+    while(tmp < count && **wcstr) {
         char buf[3];
         size_t i, size;
 
@@ -668,7 +719,7 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
             *_errno() = EILSEQ;
             return -1;
         }
-        if(tmp+size > count)
+        if(size > count - tmp)
             return tmp;
 
         for(i=0; i<size; i++)
@@ -689,7 +740,7 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
 size_t CDECL _wcstombs_l(char *mbstr, const wchar_t *wcstr,
         size_t count, _locale_t locale)
 {
-    return wcsrtombs_l(mbstr, &wcstr, count, locale);
+    return wcsrtombs_l(mbstr, &wcstr, count, locale, FALSE);
 }
 
 /*********************************************************************
@@ -698,7 +749,7 @@ size_t CDECL _wcstombs_l(char *mbstr, const wchar_t *wcstr,
 size_t CDECL wcstombs(char *mbstr, const wchar_t *wcstr,
         size_t count)
 {
-    return wcsrtombs_l(mbstr, &wcstr, count, NULL);
+    return wcsrtombs_l(mbstr, &wcstr, count, NULL, FALSE);
 }
 
 /*********************************************************************
@@ -710,31 +761,31 @@ size_t CDECL wcsrtombs(char *mbstr, const wchar_t **wcstr,
     if(mbstate)
         *mbstate = 0;
 
-    return wcsrtombs_l(mbstr, wcstr, count, NULL);
+    return wcsrtombs_l(mbstr, wcstr, count, NULL, TRUE);
 }
 
 /*********************************************************************
  * wcsrtombs_s_l (INTERNAL)
  */
 static int wcsrtombs_s_l(size_t *ret, char *mbstr, size_t size,
-        const wchar_t **wcstr, size_t count, _locale_t locale)
+        const wchar_t **wcstr, size_t count, _locale_t locale, BOOL restartable)
 {
     size_t conv;
     int err;
 
-    if(!mbstr && !size && wcstr) {
-        conv = wcsrtombs_l(NULL, wcstr, 0, locale);
-        if(ret)
-            *ret = conv+1;
-        if(conv == -1)
+    if (!MSVCRT_CHECK_PMT((mbstr && size) || (!mbstr && !size))) return EINVAL;
+    if (ret) *ret = 0;
+    if (mbstr) mbstr[0] = '\0';
+    if (!MSVCRT_CHECK_PMT(wcstr && *wcstr)) return EINVAL;
+
+    if (!mbstr) {
+        conv = wcsrtombs_l(NULL, wcstr, 0, locale, restartable);
+        if (conv == -1)
             return *_errno();
+        if (ret)
+            *ret = conv + 1;
         return 0;
     }
-
-    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) return EINVAL;
-    if (size) mbstr[0] = '\0';
-    if (!MSVCRT_CHECK_PMT(wcstr != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(*wcstr != NULL)) return EINVAL;
 
     if(count==_TRUNCATE || size<count)
         conv = size;
@@ -742,7 +793,7 @@ static int wcsrtombs_s_l(size_t *ret, char *mbstr, size_t size,
         conv = count;
 
     err = 0;
-    conv = wcsrtombs_l(mbstr, wcstr, conv, locale);
+    conv = wcsrtombs_l(mbstr, wcstr, conv, locale, restartable);
     if(conv == -1) {
         conv = 0;
         if(size)
@@ -750,7 +801,7 @@ static int wcsrtombs_s_l(size_t *ret, char *mbstr, size_t size,
         err = *_errno();
     }else if(conv < size)
         mbstr[conv++] = '\0';
-    else if(conv==size && (count==_TRUNCATE || mbstr[conv-1]=='\0')) {
+    else if(!restartable && conv==size && (count==_TRUNCATE || mbstr[conv-1]=='\0')) {
         mbstr[conv-1] = '\0';
         if(count==_TRUNCATE)
             err = STRUNCATE;
@@ -773,7 +824,7 @@ static int wcsrtombs_s_l(size_t *ret, char *mbstr, size_t size,
 int CDECL _wcstombs_s_l(size_t *ret, char *mbstr, size_t size,
         const wchar_t *wcstr, size_t count, _locale_t locale)
 {
-    return wcsrtombs_s_l(ret, mbstr, size, &wcstr,count, locale);
+    return wcsrtombs_s_l(ret, mbstr, size, &wcstr, count, locale, FALSE);
 }
 
 /*********************************************************************
@@ -782,7 +833,7 @@ int CDECL _wcstombs_s_l(size_t *ret, char *mbstr, size_t size,
 int CDECL wcstombs_s(size_t *ret, char *mbstr, size_t size,
         const wchar_t *wcstr, size_t count)
 {
-    return wcsrtombs_s_l(ret, mbstr, size, &wcstr, count, NULL);
+    return wcsrtombs_s_l(ret, mbstr, size, &wcstr, count, NULL, FALSE);
 }
 
 /*********************************************************************
@@ -791,10 +842,15 @@ int CDECL wcstombs_s(size_t *ret, char *mbstr, size_t size,
 int CDECL wcsrtombs_s(size_t *ret, char *mbstr, size_t size,
         const wchar_t **wcstr, size_t count, mbstate_t *mbstate)
 {
+    int err;
+
     if(mbstate)
         *mbstate = 0;
 
-    return wcsrtombs_s_l(ret, mbstr, size, wcstr, count, NULL);
+    err = wcsrtombs_s_l(ret, mbstr, size, wcstr, count, NULL, TRUE);
+    if (err && ret)
+        *ret = -1;
+    return err;
 }
 
 /*********************************************************************
@@ -1059,7 +1115,7 @@ int CDECL _vsnprintf_s_l( char *str, size_t sizeOfBuffer,
         size_t count, const char *format,
         _locale_t locale, va_list valist )
 {
-    return vsnprintf_s_l_opt(str, sizeOfBuffer, count, format, 0, locale, valist);
+    return secure_vsnprintf_a(str, sizeOfBuffer, count, format, 0, locale, valist);
 }
 
 /*********************************************************************
@@ -1068,7 +1124,7 @@ int CDECL _vsnprintf_s_l( char *str, size_t sizeOfBuffer,
 int CDECL _vsprintf_s_l( char *str, size_t count, const char *format,
                                _locale_t locale, va_list valist )
 {
-    return _vsnprintf_s_l(str, INT_MAX, count, format, locale, valist);
+    return _vsnprintf_s_l(str, count, INT_MAX, format, locale, valist);
 }
 
 /*********************************************************************
@@ -1080,7 +1136,7 @@ int WINAPIV _sprintf_s_l( char *str, size_t count, const char *format,
     int retval;
     va_list valist;
     va_start(valist, locale);
-    retval = _vsnprintf_s_l(str, INT_MAX, count, format, locale, valist);
+    retval = _vsprintf_s_l(str, count, format, locale, valist);
     va_end(valist);
     return retval;
 }
@@ -1123,7 +1179,7 @@ int CDECL __stdio_common_vsnprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnprintf_s_l_opt(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
+    return secure_vsnprintf_a(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1135,7 +1191,7 @@ int CDECL __stdio_common_vsnwprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnwprintf_s_l_opt(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
+    return secure_vsnprintf_w(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1145,7 +1201,7 @@ int CDECL __stdio_common_vswprintf_s( unsigned __int64 options,
         wchar_t *str, size_t count, const wchar_t *format,
         _locale_t locale, va_list valist )
 {
-    return __stdio_common_vsnwprintf_s(options, str, INT_MAX, count, format, locale, valist);
+    return secure_vsnprintf_w(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1157,7 +1213,7 @@ int CDECL __stdio_common_vsprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnprintf_s_l_opt(str, INT_MAX, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
+    return secure_vsnprintf_a(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 #endif /* _MSVCR_VER>=140 */
@@ -1175,7 +1231,7 @@ int CDECL vsprintf( char *str, const char *format, va_list valist)
  */
 int CDECL vsprintf_s( char *str, size_t num, const char *format, va_list valist)
 {
-    return vsnprintf(str, num, format, valist);
+    return _vsprintf_s_l(str, num, format, NULL, valist);
 }
 
 /*********************************************************************
@@ -1484,7 +1540,7 @@ int CDECL _vsnwprintf_s_l( wchar_t *str, size_t sizeOfBuffer,
         size_t count, const wchar_t *format,
         _locale_t locale, va_list valist)
 {
-    return vsnwprintf_s_l_opt(str, sizeOfBuffer, count, format, 0, locale, valist);
+    return secure_vsnprintf_w(str, sizeOfBuffer, count, format, 0, locale, valist);
 }
 
 /*********************************************************************
@@ -1628,7 +1684,7 @@ int WINAPIV sprintf_s( char *str, size_t num, const char *format, ... )
     int r;
 
     va_start( ap, format );
-    r = vsnprintf( str, num, format, ap );
+    r = _vsprintf_s_l( str, num, format, NULL, ap );
     va_end( ap );
     return r;
 }
@@ -2114,6 +2170,12 @@ int CDECL _wctomb_s_l(int *len, char *mbchar, size_t size,
             return EILSEQ;
         }
 
+        if(!mbchar) {
+            if(len)
+                *len = 1;
+            return 0;
+        }
+
         if(!MSVCRT_CHECK_PMT_ERR(size >= 1, ERANGE))
             return ERANGE;
 
@@ -2209,10 +2271,23 @@ INT CDECL wctob( wint_t wchar )
 INT CDECL wcrtomb_s(size_t *len, char *mbchar,
         size_t size, wchar_t wch, mbstate_t *s)
 {
+    char tmp[MB_LEN_MAX];
     int ilen, ret;
 
     if (s) *s = 0;
-    ret = wctomb_s(&ilen, mbchar, size, wch);
+    if (!MSVCRT_CHECK_PMT(mbchar || !size))
+        return EINVAL;
+
+    if (!mbchar) {
+        mbchar = tmp;
+        size = sizeof(tmp);
+        wch = 0;
+    } else if (!MSVCRT_CHECK_PMT_ERR(size != 0, ERANGE)) {
+        if (len) *len = (size_t)-1;
+        return ERANGE;
+    }
+
+    ret = wctomb_s(&ilen, mbchar, min(size, (size_t)MB_LEN_MAX), wch);
     if (len) *len = ilen;
     return ret;
 }
@@ -2543,6 +2618,7 @@ INT CDECL wcsncpy_s( wchar_t *dst, size_t elem, const wchar_t *src, size_t count
     }
     else if (!elem)
     {
+        MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
         *dst = 0;
         return ERANGE;
     }
@@ -2572,6 +2648,7 @@ INT CDECL wcscat_s(wchar_t* dst, size_t elem, const wchar_t* src)
         if ((*ptr++ = *src++) == '\0') return 0;
     }
     /* not enough space */
+    MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
     dst[0] = '\0';
     return ERANGE;
 }
@@ -2937,6 +3014,21 @@ __msvcrt_ulong __cdecl wcstoul(const wchar_t *s, wchar_t **end, int base)
 }
 
 /******************************************************************
+ *  __wcsncnt (MSVCRT.@)
+ */
+size_t CDECL __wcsncnt(const wchar_t *str, size_t count)
+{
+    const wchar_t *it = str;
+    size_t n = 0;
+
+    for (; *it && n != count; ++it, ++n)
+    {
+    }
+
+    return n;
+}
+
+/******************************************************************
  *  wcsnlen (MSVCRT.@)
  */
 size_t CDECL wcsnlen(const wchar_t *s, size_t maxlen)
@@ -3012,8 +3104,12 @@ size_t CDECL wcslen(const wchar_t *str)
 /*********************************************************************
  *              wcsstr (MSVCRT.@)
  */
+/* TODO: Use the shared CRT wcsstr (sdk/lib/crt/wstring/wcsstr.c) instead of this second copy */
 wchar_t* CDECL wcsstr(const wchar_t *str, const wchar_t *sub)
 {
+    if(!*sub)
+        return (wchar_t*)str;
+
     while(*str)
     {
         const wchar_t *p1 = str, *p2 = sub;

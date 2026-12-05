@@ -890,7 +890,7 @@ XpressStatus xpress_huff_compress_prechecked_with_scratch(
     #undef MAX_CHAIN
 
     /* === Pass 2: count frequencies using pre-cached sym === */
-    uint32_t freq[NSYM] = {0};
+    uint32_t freq[NSYM] = {[256] = 1};
     for (uint32_t i = 0; i < ntok; i++)
         freq[tok[i].sym]++;
 
@@ -954,12 +954,15 @@ XpressStatus xpress_huff_compress_prechecked_with_scratch(
     int      buf_nbits = 0;  /* valid bits in bit_buf (0..63) */
     int      dn = 0;         /* simulated decoder nbits */
     uint32_t push_tok = 0;   /* next token to push into bit_buf */
+    const Tok end_token = {.sym = 256};
+    const uint32_t encoded_count = ntok + 1;
 
     /* Push one token's worth of bits into bit_buf. No-op if producer
      * has already consumed all tokens. */
     #define PUSH_ONE_TOKEN() do { \
-        if (push_tok < ntok) { \
-            const Tok* _t = &tok[push_tok++]; \
+        if (push_tok < encoded_count) { \
+            const Tok* _t = push_tok < ntok ? &tok[push_tok] : &end_token; \
+            push_tok++; \
             uint16_t _s = _t->sym; \
             int _clen = cl[_s]; if (_clen == 0) _clen = 1; \
             bit_buf |= ((uint64_t)codes[_s] & ((1ULL << _clen) - 1ULL)) \
@@ -996,7 +999,7 @@ XpressStatus xpress_huff_compress_prechecked_with_scratch(
      * padding) because the decoder's refill is unconditional. */
     #define ENSURE_DN(need) do { \
         while (dn < (need)) { \
-            while (buf_nbits < 16 && push_tok < ntok) \
+            while (buf_nbits < 16 && push_tok < encoded_count) \
                 PUSH_ONE_TOKEN(); \
             EMIT_WORD(); \
         } \
@@ -1042,11 +1045,13 @@ XpressStatus xpress_huff_compress_prechecked_with_scratch(
      * consume them either as part of a later ENSURE_BITS refill that
      * never actually reads the symbols (because the output is full), or
      * not at all. Either way we write them out as full 16-bit words. */
-    while (push_tok < ntok) {
+    while (push_tok < encoded_count) {
         PUSH_ONE_TOKEN();
         while (buf_nbits >= 16) EMIT_WORD();
     }
     while (buf_nbits > 0) EMIT_WORD();
+    if (dn - cl[256] < 16)
+        EMIT_WORD();
 
     #undef PUSH_ONE_TOKEN
     #undef EMIT_WORD

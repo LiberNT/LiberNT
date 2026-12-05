@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     A failed assertion nobody can answer stops once instead of asking forever
+ * PURPOSE:     A failed assertion nobody can answer returns to its caller instead of asking forever
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -44,7 +44,7 @@ START_TEST(RtlAssertUnanswered)
     Status = ZwSetSystemInformation(SystemFlagsInformation, &Changed, sizeof(Changed));
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
-        FailAssertion(STATUS_BREAKPOINT);
+        FailAssertion(STATUS_SUCCESS);
 
     Changed.Flags = Original.Flags | FLG_DISABLE_DEBUG_PROMPTS;
     Status = ZwSetSystemInformation(SystemFlagsInformation, &Changed, sizeof(Changed));

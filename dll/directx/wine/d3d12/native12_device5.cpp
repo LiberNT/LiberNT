@@ -325,15 +325,13 @@ HRESULT STDMETHODCALLTYPE Native12Device::EnqueueMakeResident(D3D12_RESIDENCY_FL
     return fence->Signal(value);
 }
 
-HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT, D3D12_COMMAND_LIST_TYPE type,
-        D3D12_COMMAND_LIST_FLAGS flags, REFIID iid, void **out)
+HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT node_mask, D3D12_COMMAND_LIST_TYPE type,
+        D3D12_COMMAND_LIST_FLAGS, REFIID iid, void **out)
 {
-    if (!out) return E_INVALIDARG;
-    *out = NULL;
-    if (flags != D3D12_COMMAND_LIST_FLAG_NONE) return E_INVALIDARG;
+    HRESULT check = d3d12_runtime_check_command_list1(&validation, node_mask, type, out);
+    if (check != S_OK) return check;
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
     {
-        if (!EnsureVideo()) return E_INVALIDARG;
         Native12VideoDecodeCommandList *video = new Native12VideoDecodeCommandList(this);
         if (!video) return E_OUTOFMEMORY;
         HRESULT hr = video->Initialize(NULL);
@@ -343,7 +341,6 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT, D3D12_COMMAND
     }
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS)
     {
-        if (!EnsureVideoProcess()) return E_INVALIDARG;
         Native12VideoProcessCommandList *video = new Native12VideoProcessCommandList(this);
         if (!video) return E_OUTOFMEMORY;
         HRESULT hr = video->Initialize(NULL);
@@ -353,7 +350,6 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT, D3D12_COMMAND
     }
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
     {
-        if (!EnsureVideoEncode()) return E_INVALIDARG;
         Native12VideoEncodeCommandList *video = new Native12VideoEncodeCommandList(this);
         if (!video) return E_OUTOFMEMORY;
         HRESULT hr = video->Initialize(NULL);

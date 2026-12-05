@@ -571,11 +571,11 @@ HandleThread(PVOID Parameter)
     Status = NtQueryObject(Handle, ObjectTypeInformation, Buffer, sizeof(Buffer), NULL);
     ok_ntstatus(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
-        ok(RtlEqualUnicodeString(&Type->TypeName, &FileType, FALSE), "handle type %wZ\n", &Type->TypeName);
+        ok(RtlEqualUnicodeString(&Type->TypeName, &FileType, FALSE), "handle type %.*ls\n", (int)(Type->TypeName.Length / sizeof(WCHAR)), Type->TypeName.Buffer);
     Status = NtQueryObject(Handle, ObjectNameInformation, Buffer, sizeof(Buffer), NULL);
     ok_ntstatus(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
-        ok(RtlEqualUnicodeString(&Name->Name, &DeviceName, TRUE), "handle name %wZ\n", &Name->Name);
+        ok(RtlEqualUnicodeString(&Name->Name, &DeviceName, TRUE), "handle name %.*ls\n", (int)(Name->Name.Length / sizeof(WCHAR)), Name->Name.Buffer);
     Status = NtQueryObject(Handle, ObjectBasicInformation, &Basic, sizeof(Basic), NULL);
     ok_ntstatus(Status, STATUS_SUCCESS);
     ok_hex(Basic.GrantedAccess, FILE_GENERIC_READ);

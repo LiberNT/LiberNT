@@ -1,0 +1,39 @@
+/*
+ * PROJECT:     LiberNT DiskPart
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     English messages of the virtual disk commands
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_VDISK_INVALID_ARGS      "The arguments specified for this command are not valid.\n"
+    IDS_VDISK_NOT_FOUND         "The virtual disk file could not be found or is not supported.\n"
+    IDS_VDISK_OPEN_FAILED       "The virtual disk file could not be opened.\n"
+    IDS_VDISK_SELECTED          "\nDiskPart successfully selected the virtual disk file.\n"
+    IDS_VDISK_NONE_SELECTED     "There is no virtual disk selected.\n"
+    IDS_VDISK_ATTACH_FAILED     "The virtual disk could not be attached.\n"
+    IDS_VDISK_ATTACHED          "\nDiskPart successfully attached the virtual disk file.\n"
+    IDS_VDISK_NOT_ATTACHED      "The virtual disk is not attached.\n"
+    IDS_VDISK_DETACHED          "\nDiskPart successfully detached the virtual disk file.\n"
+    IDS_VDISK_CREATE_FAILED     "The virtual disk file could not be created.\n"
+    IDS_VDISK_CREATED           "\n  100 percent completed\n\nDiskPart successfully created the virtual disk file.\n"
+    IDS_VDISK_DEVICE_TYPE       "\nDevice type ID: %lu (%s)\n"
+    IDS_VDISK_VENDOR            "Vendor ID: %s (%s)\n"
+    IDS_VDISK_VENDOR_MICROSOFT  "Microsoft Corporation"
+    IDS_VDISK_UNKNOWN           "Unknown"
+    IDS_VDISK_STATE             "State: %s\n"
+    IDS_VDISK_STATE_ATTACHED    "Attached not open"
+    IDS_VDISK_STATE_ADDED       "Added"
+    IDS_VDISK_VIRTUAL_SIZE      "Virtual size: %s\n"
+    IDS_VDISK_PHYSICAL_SIZE     "Physical size: %s\n"
+    IDS_VDISK_FILENAME          "Filename: %s\n"
+    IDS_VDISK_IS_CHILD          "Is Child: %s\n"
+    IDS_VDISK_YES               "Yes"
+    IDS_VDISK_NO                "No"
+    IDS_VDISK_PARENT            "Parent Filename: %s\n"
+    IDS_VDISK_DISK              "Associated disk#: %lu\n"
+    IDS_VDISK_NO_DISK           "Associated disk#: Not found.\n"
+END

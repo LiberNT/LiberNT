@@ -31,6 +31,7 @@
 #include <tchar.h>
 #include <undocuser.h> // For WM_POPUPSYSTEMMENU
 
+#include "entry.h"
 #include "resource.h"
 
 typedef int (WINAPI *DllWinMainW)(
@@ -639,13 +640,13 @@ int WINAPI _tWinMain(
         if (fnDllWinMainW) {
             // Convert the command-line string to unicode and call the dll function
             lpwCmdLine = ConvertToWideChar(lptCmdLine);
-            fnDllWinMainW(hWindow,hInstance,lpwCmdLine,nCmdShow);
+            RunDll32CallEntryPoint((PVOID)fnDllWinMainW, hWindow, hInstance, lpwCmdLine, nCmdShow);
             FreeConvertedWideChar(lpwCmdLine);
         }
         else if (fnDllWinMainA) {
             // Convert the command-line string to ansi and call the dll function
             lpaCmdLine = ConvertToMultiByte(lptCmdLine);
-            fnDllWinMainA(hWindow,hInstance,lpaCmdLine,nCmdShow);
+            RunDll32CallEntryPoint((PVOID)fnDllWinMainA, hWindow, hInstance, lpaCmdLine, nCmdShow);
             FreeConvertedMultiByte(lpaCmdLine);
         }
         else {

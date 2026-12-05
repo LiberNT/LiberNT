@@ -1120,7 +1120,7 @@ UserServerHardError(
     }
 
 #ifdef _M_ARM64
-    DPRINT1("[arm64][harderr] usersrv clientPid=%p clientTid=%p status=0x%08lx params=%lu mask=0x%lx opts=%lu p0=%p p1=%p p2=%p activeThread=%p\n",
+    DPRINT("[arm64][harderr] usersrv clientPid=%p clientTid=%p status=0x%08lx params=%lu mask=0x%lx opts=%lu p0=%p p1=%p p2=%p activeThread=%p\n",
             ThreadData ? ThreadData->ClientId.UniqueProcess : NULL,
             ThreadData ? ThreadData->ClientId.UniqueThread : NULL,
             Message->Status,

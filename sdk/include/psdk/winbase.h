@@ -23,6 +23,7 @@ extern "C" {
 
 #include <minwinbase.h>
 #include <synchapi.h>
+#include <fileapi.h>
 #include <ioapiset.h>
 #include <processthreadsapi.h>
 #include <sysinfoapi.h>
@@ -2122,6 +2123,13 @@ WINAPI
 GetNamedPipeClientProcessId(
     _In_ HANDLE Pipe,
     _Out_ PULONG ClientProcessId);
+
+WINBASEAPI
+BOOL
+WINAPI
+GetNamedPipeServerProcessId(
+    _In_ HANDLE Pipe,
+    _Out_ PULONG ServerProcessId);
 
 BOOL
 WINAPI
@@ -4945,6 +4953,7 @@ WINBASEAPI DWORD WINAPI GetLongPathNameTransactedW(LPCWSTR lpszShortPath, LPWSTR
 WINBASEAPI DWORD WINAPI GetMaximumProcessorCount(WORD GroupNumber);
 WINBASEAPI WORD WINAPI GetMaximumProcessorGroupCount(void);
 WINBASEAPI BOOL WINAPI GetNamedPipeClientComputerNameA(HANDLE Pipe, LPSTR ClientComputerName, ULONG ClientComputerNameLength);
+WINBASEAPI BOOL WINAPI GetNamedPipeClientComputerNameW(HANDLE Pipe, LPWSTR ClientComputerName, ULONG ClientComputerNameLength);
 WINBASEAPI BOOL WINAPI GetNamedPipeClientSessionId(HANDLE Pipe, PULONG ClientSessionId);
 WINBASEAPI BOOL WINAPI GetNamedPipeServerProcessId(HANDLE Pipe, PULONG ServerProcessId);
 WINBASEAPI BOOL WINAPI GetNamedPipeServerSessionId(HANDLE Pipe, PULONG ServerSessionId);

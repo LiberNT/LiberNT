@@ -2200,6 +2200,9 @@ static INT HEADER_StyleChanged(HEADER_INFO *infoPtr, WPARAM wStyleType,
     if (wStyleType != GWL_STYLE) return 0;
 
     infoPtr->dwStyle = lpss->styleNew;
+#ifdef __REACTOS__
+    InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
+#endif
 
     return 0;
 }
@@ -2307,6 +2310,13 @@ HEADER_WindowProc (HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 
         case WM_GETFONT:
             return HEADER_GetFont (infoPtr);
+
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
+        case WM_GETOBJECT:
+            if ((LONG)lParam == OBJID_QUERYCLASSNAMEIDX)
+                return 0x10011;
+            return DefWindowProcW (hwnd, msg, wParam, lParam);
+#endif
 
         case WM_LBUTTONDBLCLK:
             return HEADER_LButtonDblClk (infoPtr, (SHORT)LOWORD(lParam), (SHORT)HIWORD(lParam));

@@ -174,12 +174,21 @@ MiSyncProcessCounters(
     MiProcessQueryCounters(Native, &Counters);
     Process->Vm.Instance.PageFaultCount = (ULONG)Counters.PageFaultCount;
     Process->Vm.Instance.WorkingSetSize = (SIZE_T)(Counters.WorkingSetSize >> PAGE_SHIFT);
+    Process->Vm.Instance.WorkingSetPrivateSize = (SIZE_T)(Counters.PrivateWorkingSetSize >> PAGE_SHIFT);
     Process->Vm.Instance.PeakWorkingSetSize = (SIZE_T)(Counters.PeakWorkingSetSize >> PAGE_SHIFT);
     Process->CommitCharge = (SIZE_T)(Counters.PagefileUsage >> PAGE_SHIFT);
     Process->NumberOfPrivatePages = (SIZE_T)MI_ATOMIC_READ64(&Native->Space.PrivatePages);
 
     if (Process->CommitCharge > Process->CommitChargePeak)
         Process->CommitChargePeak = Process->CommitCharge;
+}
+
+VOID
+NTAPI
+MmUpdateProcessCounters(
+    _Inout_ PEPROCESS Process)
+{
+    MiSyncProcessCounters(Process);
 }
 
 static
@@ -343,7 +352,7 @@ MiAllocateVirtualMemoryNt(
     PVOID BaseAddress;
     SIZE_T RegionSize;
     BOOLEAN DenyDynamicCode;
-    BOOLEAN Relieved = FALSE;
+    ULONG FragmentationPass = 0;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -544,9 +553,8 @@ MiAllocateVirtualMemoryNt(
 
         if (Type & MI_MEM_LARGE_PAGES)
         {
-            if (Relieved || MiRelieveFragmentation(&MiSystem, &MiProcessManager) == 0)
+            if (!MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass))
                 break;
-            Relieved = TRUE;
         }
         else if (!NT_SUCCESS(MiWaitForMemory(Status, &Attempts)))
         {
@@ -1172,9 +1180,12 @@ MiQueryImageInformation(
         else if (Vad->Type == MiVadImage)
         {
             PMI_CONTROL_AREA Control = Vad->Segment->FileContext;
+            ULONG64 MappedPages = Vad->Node.EndingVpn - Vad->Node.StartingVpn + 1 - (Vad->CfgScp ? 1 : 0);
+            ULONG64 ImagePages = (ULONG64)ROUND_TO_PAGES(Control->ImageSize) >> PAGE_SHIFT;
 
             Image.ImageBase = (PVOID)(ULONG_PTR)(Vad->Node.StartingVpn << PAGE_SHIFT);
             Image.SizeOfImage = (SIZE_T)Control->ImageSize;
+            Image.ImagePartialMap = (MappedPages < ImagePages) ? 1 : 0;
             Image.ImageNotExecutable = Vad->NoExecuteImage;
             Image.ImageExtensionPresent = Vad->CfgScp;
             /* TODO: ImageSigningLevel needs code integrity signing levels; it reports 0 */
@@ -2030,7 +2041,7 @@ MiLockUnlockVirtualMemory(
     PVOID BaseAddress;
     SIZE_T RegionSize;
     NTSTATUS Status;
-    ULONG64 Va, Start, End, Pages, Locked;
+    ULONG64 Va, Start, End, Pages;
 
     PAGED_CODE();
 
@@ -2115,20 +2126,7 @@ MiLockUnlockVirtualMemory(
     }
     else
     {
-        MI_RW_ACQUIRE_SHARED(&Space->Lock);
-        Locked = MiLockRangePages(Space, Start, End);
-        MI_RW_RELEASE_SHARED(&Space->Lock);
-
-        if (Locked != Pages)
-        {
-            MiTrimRange(Space, Start, End);
-            Status = STATUS_NOT_LOCKED;
-        }
-
-        MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
-        if (!NT_SUCCESS(MiLockRangeRemove(Space, Start, End)))
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-        MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+        Status = MiUnlockVirtualRange(Space, Start, End);
     }
 
     MiReleaseTargetProcess(&Target);

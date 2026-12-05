@@ -467,7 +467,8 @@ IopQueryAttributesFile(
     _In_ FILE_INFORMATION_CLASS FileInformationClass,
     _In_ ULONG FileInformationSize,
     _Out_ PVOID FileInformation,
-    _In_ KPROCESSOR_MODE AccessMode)
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
 {
     DUMMY_FILE_OBJECT LocalFileObject;
     OPEN_PACKET OpenPacket;
@@ -490,6 +491,13 @@ IopQueryAttributesFile(
     OpenPacket.FileInformationLength = FileInformationSize;
     OpenPacket.FileInformation = FileInformation;
     OpenPacket.AccessMode = AccessMode;
+
+    if (DriverContext != NULL)
+    {
+        OpenPacket.DriverCreateContext = *DriverContext;
+        if (DriverContext->DeviceObjectHint != NULL)
+            OpenPacket.InternalFlags |= IOP_USE_TOP_LEVEL_DEVICE_HINT;
+    }
 
     if (FileInformationClass == FileBasicInformation)
     {
@@ -1906,7 +1914,8 @@ IopQueryAttributesByName(
                                     FileInformationClass,
                                     Length,
                                     LocalBuffer,
-                                    PreviousMode);
+                                    PreviousMode,
+                                    NULL);
     if (NT_SUCCESS(Status))
     {
         if (PreviousMode != KernelMode)
@@ -2022,5 +2031,100 @@ NtQueryInformationByName(
         IoStatusBlock->Information = NT_SUCCESS(Status) ? Length : 0;
     }
 
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+IoQueryInformationByName(
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID FileInformation,
+    _In_ ULONG Length,
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _In_ ULONG Options,
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
+{
+    KPROCESSOR_MODE Mode;
+    PVOID Buffer;
+    ULONG Required;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (ObjectAttributes == NULL || IoStatusBlock == NULL || FileInformation == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (Options & ~(ULONG)(IO_NO_PARAMETER_CHECKING | IO_IGNORE_SHARE_ACCESS_CHECK | IO_FORCE_ACCESS_CHECK))
+        return STATUS_INVALID_PARAMETER;
+
+    Mode = (Options & IO_NO_PARAMETER_CHECKING) ? KernelMode : ExGetPreviousMode();
+    switch (FileInformationClass)
+    {
+        case FileStatInformation:
+        case FileStatLxInformation:
+        case FileCaseSensitiveInformation:
+        case FileStatBasicInformation:
+            break;
+
+        case FileCaseSensitiveInformationForceAccessCheck:
+            if (Mode != KernelMode)
+                return STATUS_INVALID_PARAMETER;
+            /* TODO: the access check this class forces is not made */
+            FileInformationClass = FileCaseSensitiveInformation;
+            break;
+
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
+
+    Required = (FileInformationClass == FileStatBasicInformation) ? sizeof(FILE_STAT_BASIC_INFORMATION)
+                                                                   : IopQueryOperationLength[FileInformationClass];
+    ASSERT(Required != 0);
+    if (Length < Required)
+    {
+        if (Mode != KernelMode)
+            return STATUS_INFO_LENGTH_MISMATCH;
+        IoStatusBlock->Status = STATUS_BUFFER_OVERFLOW;
+        IoStatusBlock->Information = 0;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    if (Mode == KernelMode)
+    {
+        Status = IopQueryAttributesFile(ObjectAttributes, FileInformationClass, Required, FileInformation, KernelMode,
+                                        DriverContext);
+        IoStatusBlock->Status = Status;
+        IoStatusBlock->Information = NT_SUCCESS(Status) ? Required : 0;
+        return Status;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForWriteIoStatusBlock(IoStatusBlock);
+        ProbeForWrite(FileInformation, Length, sizeof(ULONG));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Required, TAG_IOBUF);
+    if (Buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = IopQueryAttributesFile(ObjectAttributes, FileInformationClass, Required, Buffer, Mode, DriverContext);
+    _SEH2_TRY
+    {
+        if (NT_SUCCESS(Status))
+            RtlCopyMemory(FileInformation, Buffer, Required);
+        IoStatusBlock->Status = Status;
+        IoStatusBlock->Information = NT_SUCCESS(Status) ? Required : 0;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    ExFreePoolWithTag(Buffer, TAG_IOBUF);
     return Status;
 }

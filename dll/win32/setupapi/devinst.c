@@ -1569,7 +1569,9 @@ SetupDiRemoveDevice(HDEVINFO DeviceInfoSet, PSP_DEVINFO_DATA DeviceInfoData)
 
     cr = CM_Query_And_Remove_SubTree_ExW(Device->dnDevInst, &VetoType, VetoName,
                                        ARRAYSIZE(VetoName), CM_REMOVE_UI_NOT_OK, Set->hMachine);
-    if (cr != CR_SUCCESS && cr != CR_NO_SUCH_DEVNODE)
+    if (cr == CR_REMOVE_VETOED)
+        Device->InstallParams.Flags |= DI_NEEDREBOOT;
+    else if (cr != CR_SUCCESS && cr != CR_NO_SUCH_DEVNODE)
     {
         SetLastError(GetErrorCodeFromCrCode(cr));
         return FALSE;
@@ -7207,6 +7209,33 @@ InfIsFromOEMLocation(
     return TRUE;
 }
 
+BOOL
+SETUPAPI_PublishSelectedDriver(
+    IN struct DriverInfoElement *SelectedDriver)
+{
+    WCHAR NewFileName[MAX_PATH];
+    struct InfFileDetails *NewInfFileDetails;
+    BOOL NeedtoCopyFile;
+
+    if (!InfIsFromOEMLocation(SelectedDriver->Details.InfFileName, &NeedtoCopyFile))
+        return FALSE;
+    if (!NeedtoCopyFile)
+        return TRUE;
+    if (!SetupCopyOEMInfW(SelectedDriver->Details.InfFileName, NULL, SPOST_NONE, SP_COPY_NOOVERWRITE, NewFileName,
+                          MAX_PATH, NULL, NULL) &&
+        GetLastError() != ERROR_FILE_EXISTS)
+    {
+        return FALSE;
+    }
+    NewInfFileDetails = CreateInfFileDetails(NewFileName);
+    if (!NewInfFileDetails)
+        return FALSE;
+    DereferenceInfFile(SelectedDriver->InfFileDetails);
+    SelectedDriver->InfFileDetails = NewInfFileDetails;
+    strcpyW(SelectedDriver->Details.InfFileName, NewFileName);
+    return TRUE;
+}
+
 static BOOL
 GetSoftwareValue(
     IN HINF hInf,
@@ -7722,6 +7751,29 @@ InstallExtensionSoftware(
     DereferenceInfFile(Details);
 }
 
+static BOOL
+InstallDriverClass(
+    IN HWND hwndParent,
+    IN struct DriverInfoElement *SelectedDriver,
+    IN DWORD InstallFlags)
+{
+    WCHAR SectionName[MAX_PATH];
+
+    ASSERT(SelectedDriver != NULL);
+    ASSERT(SelectedDriver->InfFileDetails != NULL);
+
+    if (!SetupDiGetActualSectionToInstallW(SelectedDriver->InfFileDetails->hInf, L"ClassInstall32", SectionName,
+                                           ARRAYSIZE(SectionName), NULL, NULL) ||
+        SetupGetLineCountW(SelectedDriver->InfFileDetails->hInf, SectionName) == -1)
+    {
+        return TRUE;
+    }
+
+    /* FIXME: the class description of ClassInstall32 lands in the default value instead of an indirect ClassDesc string */
+    return SetupDiInstallClassExW(hwndParent, SelectedDriver->Details.InfFileName, InstallFlags & DI_QUIETINSTALL,
+                                  NULL, NULL, NULL, NULL);
+}
+
 /***********************************************************************
  *		SetupDiInstallDevice (SETUPAPI.@)
  */
@@ -7751,7 +7803,6 @@ SetupDiInstallDevice(
     DWORD ConfigFlags, ConfigFlagsType;
     HKEY hKey = INVALID_HANDLE_VALUE;
     HKEY hHwKey = INVALID_HANDLE_VALUE;
-    BOOL NeedtoCopyFile;
     LARGE_INTEGER fullVersion;
     LONG rc;
     PVOID Context = NULL;
@@ -7862,34 +7913,12 @@ SetupDiInstallDevice(
     lpFullGuidString[RequiredSize + 1] = '}';
     lpFullGuidString[RequiredSize + 2] = '\0';
 
-    /* Copy .inf file to Inf\ directory (if needed) */
-    Result = InfIsFromOEMLocation(SelectedDriver->Details.InfFileName, &NeedtoCopyFile);
+    Result = SETUPAPI_PublishSelectedDriver(SelectedDriver);
     if (!Result)
         goto cleanup;
-    if (NeedtoCopyFile)
-    {
-        WCHAR NewFileName[MAX_PATH];
-        struct InfFileDetails *newInfFileDetails;
-        Result = SetupCopyOEMInfW(
-            SelectedDriver->Details.InfFileName,
-            NULL,
-            SPOST_NONE,
-            SP_COPY_NOOVERWRITE,
-            NewFileName, MAX_PATH,
-            NULL,
-            NULL);
-        if (!Result && GetLastError() != ERROR_FILE_EXISTS)
-            goto cleanup;
-        /* Create a new struct InfFileDetails, and set it to
-         * SelectedDriver->InfFileDetails, to release use of
-         * current InfFile */
-        newInfFileDetails = CreateInfFileDetails(NewFileName);
-        if (!newInfFileDetails)
-            goto cleanup;
-        DereferenceInfFile(SelectedDriver->InfFileDetails);
-        SelectedDriver->InfFileDetails = newInfFileDetails;
-        strcpyW(SelectedDriver->Details.InfFileName, NewFileName);
-    }
+
+    if (!InstallDriverClass(InstallParams.hwndParent, SelectedDriver, InstallParams.Flags))
+        goto cleanup;
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
 

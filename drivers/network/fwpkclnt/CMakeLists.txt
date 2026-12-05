@@ -8,6 +8,6 @@ add_library(fwpkclnt MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/fwpkclnt.def)
 
 set_module_type(fwpkclnt kernelmodedriver)
-add_importlibs(fwpkclnt ntoskrnl hal)
+add_importlibs(fwpkclnt ntoskrnl hal netio)
 add_dependencies(fwpkclnt netio)
 add_cd_file(TARGET fwpkclnt DESTINATION reactos/system32/drivers NO_CAB FOR all)

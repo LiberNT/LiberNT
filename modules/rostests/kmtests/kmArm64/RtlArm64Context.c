@@ -21,6 +21,11 @@ C_ASSERT(FIELD_OFFSET(CONTEXT_PCR_RESULT, Expected) == 8);
 C_ASSERT(FIELD_OFFSET(CONTEXT_PCR_RESULT, Restored) == 16);
 C_ASSERT(FIELD_OFFSET(CONTEXT_PCR_RESULT, Current) == 24);
 
+/* Compiles only while NEON128 is the WDK's ARM64_NT_NEON128 */
+extern PNEON128 KmtArm64NeonType;
+extern PARM64_NT_NEON128 KmtArm64NeonType;
+C_ASSERT(sizeof(NEON128) == 16);
+
 VOID RtlArm64ContextRestore(CONTEXT_PCR_RESULT *Result, KAFFINITY Affinity);
 VOID RtlArm64ContextReadAndRepair(CONTEXT_PCR_RESULT *Result);
 ULONG64 RtlArm64ContextReadPcr(VOID);

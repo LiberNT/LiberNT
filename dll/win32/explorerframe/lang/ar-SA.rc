@@ -1,0 +1,354 @@
+/*
+ * Copyright 2009 Andrew Hill
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ */
+
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+/* Menus */
+
+IDM_CABINET_CONTEXTMENU MENUEX
+BEGIN
+    POPUP "", 264,MFT_STRING,MFS_ENABLED
+    BEGIN
+        MENUITEM "الأزرار ال&قياسية", IDM_TOOLBARS_STANDARDBUTTONS, MFT_STRING, MFS_ENABLED
+        MENUITEM "شريط ال&عناوين", IDM_TOOLBARS_ADDRESSBAR, MFT_STRING, MFS_ENABLED
+        MENUITEM "ال&ارتباطات", IDM_TOOLBARS_LINKSBAR, MFT_STRING, MFS_ENABLED
+        MENUITEM "", -1, MFT_SEPARATOR
+        MENUITEM "تأمين أشرطة الأ&دوات", IDM_TOOLBARS_LOCKTOOLBARS, MFT_STRING, MFS_ENABLED
+        MENUITEM "&تخصيص...", IDM_TOOLBARS_CUSTOMIZE, MFT_STRING, MFS_ENABLED
+        MENUITEM "تسميات ال&نصوص", IDM_TOOLBARS_TEXTLABELS, MFT_STRING, MFS_ENABLED
+        MENUITEM "زر الا&نتقال", IDM_TOOLBARS_GOBUTTON, MFT_STRING, MFS_ENABLED
+    END
+END
+
+IDM_CABINET_MAINMENU MENUEX
+BEGIN
+    POPUP "&ملف", FCIDM_MENU_FILE
+    BEGIN
+        MENUITEM "", -1, MFT_SEPARATOR
+        MENUITEM "إ&غلاق", IDM_FILE_CLOSE
+    END
+    POPUP "&تحرير", FCIDM_MENU_EDIT
+    BEGIN
+        MENUITEM "", -1, MFT_SEPARATOR
+    END
+    POPUP "&عرض", FCIDM_MENU_VIEW
+    BEGIN
+        POPUP "أشرطة الأ&دوات", IDM_VIEW_TOOLBARS
+        BEGIN
+            MENUITEM "", -1, MFT_SEPARATOR
+        END
+        MENUITEM "شريط ال&حالة", IDM_VIEW_STATUSBAR
+        POPUP "شريط ال&مستكشف", IDM_VIEW_EXPLORERBAR
+        BEGIN
+            MENUITEM "&بحث\tCtrl+E", IDM_EXPLORERBAR_SEARCH
+            MENUITEM "ال&مفضلة\tCtrl+I", IDM_EXPLORERBAR_FAVORITES
+            MENUITEM "ال&وسائط", IDM_EXPLORERBAR_MEDIA
+            MENUITEM "ال&محفوظات\tCtrl+H", IDM_EXPLORERBAR_HISTORY
+            MENUITEM "ال&مجلدات", IDM_EXPLORERBAR_FOLDERS
+            MENUITEM "", IDM_EXPLORERBAR_SEPARATOR
+        END
+        MENUITEM "", FCIDM_MENU_VIEW_SEP_OPTIONS, MFT_SEPARATOR
+        POPUP "الا&نتقال إلى", FCIDM_MENU_EXPLORE
+        BEGIN
+            MENUITEM "&رجوع\tAlt+Left Arrow", IDM_GOTO_BACK
+            MENUITEM "إلى الأ&مام\tAlt+Right Arrow", IDM_GOTO_FORWARD
+            MENUITEM "م&ستوى واحد لأعلى", IDM_GOTO_UPONELEVEL
+            MENUITEM "", -1, MFT_SEPARATOR
+            MENUITEM "الصفحة الر&ئيسية\tAlt+Home", IDM_GOTO_HOMEPAGE
+        END
+        MENUITEM "ت&حديث", IDM_VIEW_REFRESH
+    END
+    POPUP "ال&مفضلة", FCIDM_MENU_FAVORITES
+    BEGIN
+        MENUITEM "إ&ضافة إلى المفضلة...", IDM_FAVORITES_ADDTOFAVORITES
+        MENUITEM "&تنظيم المفضلة...", IDM_FAVORITES_ORGANIZEFAVORITES
+        MENUITEM "", -1, MFT_SEPARATOR
+        MENUITEM "(فارغ)", IDM_FAVORITES_EMPTY
+    END
+    POPUP "&أدوات", FCIDM_MENU_TOOLS
+    BEGIN
+        MENUITEM "تعيين محرك أقراص &شبكة...", IDM_TOOLS_MAPNETWORKDRIVE
+        MENUITEM "&قطع اتصال محرك أقراص الشبكة...", IDM_TOOLS_DISCONNECTNETWORKDRIVE
+        MENUITEM "م&زامنة...", IDM_TOOLS_SYNCHRONIZE
+        MENUITEM "", -1, MFT_SEPARATOR
+        MENUITEM "&خيارات المجلد...", IDM_TOOLS_FOLDEROPTIONS
+    END
+    POPUP "&تعليمات", FCIDM_MENU_HELP
+    BEGIN
+        MENUITEM "&حول LiberNT", IDM_HELP_ABOUT
+    END
+END
+
+IDM_TASKBAR_TOOLBARS MENUEX
+BEGIN
+    POPUP "أشرطة الأ&دوات", -1, MFT_STRING, MFS_ENABLED, 0
+    BEGIN
+        MENUITEM "&سطح المكتب", IDM_TASKBAR_TOOLBARS_DESKTOP, MFT_STRING
+        MENUITEM "ال&تشغيل السريع", IDM_TASKBAR_TOOLBARS_QUICKLAUNCH, MFT_STRING
+        MENUITEM "", -1, MFT_SEPARATOR, MFS_ENABLED
+        MENUITEM "شريط أدوات &جديد...", IDM_TASKBAR_TOOLBARS_NEW, MFT_STRING
+    END
+END
+
+IDM_BAND_MENU MENUEX
+BEGIN
+    MENUITEM "إ&ظهار العنوان", IDM_BAND_TITLE
+    MENUITEM "إ&غلاق شريط الأدوات", IDM_BAND_CLOSE
+END
+
+/* Dialogs */
+
+IDD_PROGRESS_DLG DIALOGEX 0, 0, 260, 85
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_VISIBLE | WS_CLIPCHILDREN | WS_CAPTION | WS_SYSMENU
+CAPTION ""
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_ANIMATION, ANIMATE_CLASSA, 0, 12, 10, 236, 30 /* TODO: style */
+    LTEXT "", IDC_TEXT_LINE,     7, 45, 250, 10, SS_LEFT|SS_NOPREFIX
+    LTEXT "", IDC_TEXT_LINE + 1, 7, 55, 250, 10, SS_LEFT|SS_NOPREFIX
+    LTEXT "", IDC_TEXT_LINE + 2, 7, 75, 190, 10, SS_LEFT|SS_NOPREFIX
+    CONTROL "", IDC_PROGRESS_BAR, PROGRESS_CLASSA, WS_BORDER, 7, 65, 190, 8
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 205, 65, 50, 15, WS_GROUP | WS_TABSTOP | WS_VISIBLE
+END
+
+IDD_CUSTOMIZETOOLBAREX DIALOGEX 0, 0, 357, 33
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    LTEXT "خيارات ال&نص:", -1, 4, 2, 48, 15
+    COMBOBOX IDC_TEXTOPTIONS, 52, 0, 123, 57, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "خيارات ال&رموز:", -1, 4, 20, 48, 15
+    COMBOBOX IDC_ICONOPTIONS, 52, 18, 123, 57, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+END
+
+IDD_SEARCH_DLG DIALOGEX 0, 0, 260, 85
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD | WS_VISIBLE | WS_CAPTION | WS_DLGFRAME
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "البحث حسب أي من المعايير أدناه أو كلها.", IDC_SEARCH_LABEL, 4, 2, 120, 20
+
+    LTEXT "اسم الملف أو &جزء منه:", -1, 10, 25, 500, 10
+    EDITTEXT IDC_SEARCH_FILENAME, 10, 35, 100, 12, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP
+
+    LTEXT "&كلمة أو عبارة في الملف:", -1, 10, 50, 500, 10
+    EDITTEXT IDC_SEARCH_QUERY, 10, 60, 100, 12, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP
+
+    LTEXT "ال&بحث في:", -1, 10, 75, 500, 10
+    CONTROL "", IDC_SEARCH_COMBOBOX, WC_COMBOBOXEXW, WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_TABSTOP | CCS_NODIVIDER | CCS_NOMOVEY, 10, 85, 200, 200
+
+    DEFPUSHBUTTON "&بحث", IDC_SEARCH_BUTTON, 80, 110, 40, 15, WS_GROUP | WS_TABSTOP | WS_VISIBLE
+    PUSHBUTTON "إي&قاف", IDC_SEARCH_STOP_BUTTON, 80, 110, 40, 15, WS_GROUP | WS_TABSTOP
+
+    AUTOCHECKBOX "البحث في الملفات والمجلدات المخفية",
+                 IDC_SEARCH_HIDDEN, 4, 130, 130, 8, WS_VISIBLE | WS_GROUP | WS_TABSTOP
+
+    CONTROL "", IDC_PROGRESS_BAR, PROGRESS_CLASSA, WS_BORDER | PBS_MARQUEE, 10, 155, 200, 8
+END
+
+/* Accelerators */
+
+IDR_ACCELERATORS ACCELERATORS
+BEGIN
+    VK_F5, IDM_VIEW_REFRESH, VIRTKEY, NOINVERT
+    VK_F5, IDM_VIEW_REFRESH, VIRTKEY, CONTROL, NOINVERT
+    "R", IDM_VIEW_REFRESH, VIRTKEY, CONTROL, NOINVERT
+    VK_HOME, IDM_GOTO_HOMEPAGE, VIRTKEY, ALT, NOINVERT
+    "D", IDM_FAVORITES_ADDTOFAVORITES, VIRTKEY, CONTROL, NOINVERT
+    "B", IDM_FAVORITES_ORGANIZEFAVORITES, VIRTKEY, CONTROL, NOINVERT
+    VK_LEFT, IDM_GOTO_BACK, VIRTKEY, ALT
+    VK_RIGHT, IDM_GOTO_FORWARD, VIRTKEY, ALT
+    VK_UP, IDM_GOTO_UPONELEVEL, VIRTKEY, ALT
+    VK_BACK, 41010, NOINVERT, VIRTKEY
+    "W", IDM_FILE_CLOSE, VIRTKEY, CONTROL, NOINVERT
+    "E", IDM_EXPLORERBAR_SEARCH, VIRTKEY, CONTROL, NOINVERT
+    "I", IDM_EXPLORERBAR_FAVORITES, VIRTKEY, CONTROL, NOINVERT
+    "H", IDM_EXPLORERBAR_HISTORY, VIRTKEY, CONTROL, NOINVERT
+    VK_F11, FCIDM_BROWSER_TOGGLEFULLSCREEN, VIRTKEY, NOINVERT
+END
+
+/* Strings */
+
+STRINGTABLE
+BEGIN
+    IDS_CANCELLING "جارٍ الإلغاء..."
+    IDS_REMAINING1 "%1!u! %2 متبقية"
+    IDS_REMAINING2 "%1!u! %2 و%3!u! %4 متبقية"
+    IDS_SECONDS    "ثوانٍ"
+    IDS_MINUTES    "دقائق"
+    IDS_HOURS      "ساعات"
+END
+
+STRINGTABLE
+BEGIN
+    800 "يحتوي على أوامر لمعالجة العناصر المحددة."
+END
+
+STRINGTABLE
+BEGIN
+    864 "يحتوي على أوامر التحرير."
+END
+
+STRINGTABLE
+BEGIN
+    928 "يحتوي على أوامر لمعالجة طريقة العرض."
+END
+
+STRINGTABLE
+BEGIN
+    992 "يحتوي على أوامر الأدوات."
+END
+
+STRINGTABLE
+BEGIN
+    1056 "يحتوي على أوامر لعرض التعليمات."
+END
+
+STRINGTABLE
+BEGIN
+    9025 "يغلق النافذة."
+    9026 "ينتقل مستوى واحدًا لأعلى."
+END
+
+STRINGTABLE
+BEGIN
+    9121 "يتصل بمحرك أقراص شبكة."
+    9122 "يقطع الاتصال بمحرك أقراص شبكة."
+END
+
+STRINGTABLE
+BEGIN
+    9250 "يعرض معلومات البرنامج ورقم الإصدار وحقوق النشر."
+    9252 "يعرض معلومات لتصحيح الأخطاء."
+END
+
+STRINGTABLE
+BEGIN
+    9281 "ينتقل إلى الصفحة السابقة."
+    9282 "ينتقل إلى الصفحة التالية."
+    9283 "يمكّنك من تغيير الإعدادات."
+    9285 "ينتقل إلى صفحتك الرئيسية."
+END
+
+STRINGTABLE
+BEGIN
+    9362 "يفتح مجلد المفضلة."
+    9363 "يضيف الصفحة الحالية إلى قائمة المفضلة."
+END
+
+STRINGTABLE
+BEGIN
+    9505 "يُظهر أشرطة الأدوات أو يخفيها."
+    9506 "يُظهر شريط الحالة أو يخفيه."
+    9508 "يعرض شريط أدوات الأزرار القياسية."
+    9509 "يعرض شريط العناوين."
+    9510 "يعرض شريط الارتباطات السريعة."
+    9516 "يؤمّن أحجام أشرطة الأدوات ومواضعها."
+END
+
+STRINGTABLE
+BEGIN
+    9533 "يخصّص شريط الأدوات."
+END
+
+STRINGTABLE
+BEGIN
+    9552 "يُظهر شريط المستكشف أو يخفيه."
+    9553 "يُظهر شريط البحث."
+    9554 "يُظهر شريط المفضلة."
+    9555 "يُظهر شريط المحفوظات."
+    9557 "يُظهر شريط المجلدات."
+    9559 "يُظهر شريط الوسائط."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_SMALLICONS "رموز صغيرة"
+    IDS_LARGEICONS "رموز كبيرة"
+    IDS_SHOWTEXTLABELS "إظهار تسميات النصوص"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_NOTEXTLABELS "بلا تسميات نصوص"
+    IDS_SELECTIVETEXTONRIGHT "نص انتقائي على اليمين"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_GOBUTTONLABEL "|انتقال||"
+    IDS_GOBUTTONTIPTEMPLATE "الانتقال إلى ""%s"""
+END
+
+STRINGTABLE
+BEGIN
+    IDS_SEARCHLABEL "بحث"
+    IDS_ADDRESSBANDLABEL "ال&عنوان"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_ADDRESSMENUTEXT "ال&عنوان"
+    IDS_HISTORYTEXT "ال&محفوظات\tCtrl+H"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_UP "لأعلى"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_BACK "رجوع إلى %s"
+    IDS_FORWARD "إلى الأمام إلى %s"
+    IDS_FOLDER_OPTIONS "خيارات المجلد"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_STANDARD_TOOLBAR, "|رجوع|إلى الأمام|لأعلى|بحث|المجلدات|نقل إلى|نسخ إلى|حذف|تراجع|طرق العرض|إيقاف|تحديث|الصفحة الرئيسية|تعيين محرك أقراص|قطع الاتصال|المفضلة|المحفوظات|ملء الشاشة|خصائص|قص|نسخ|لصق|خيارات المجلد||"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_BROWSEFORNEWTOOLAR "اختيار مجلد"
+    IDS_TOOLBAR_ERR_TITLE "شريط الأدوات"
+    IDS_TOOLBAR_ERR_TEXT "لا يمكن إنشاء شريط الأدوات."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_SEARCH_RESULTS "نتائج البحث"
+    IDS_SEARCHINVALID "'%1' ليس مجلدًا صالحًا."
+    IDS_SEARCH_FOLDER "جارٍ البحث في %s"
+    IDS_SEARCH_FILES_FOUND "تم العثور على %u من الملفات"
+    IDS_SEARCH_OPEN_FOLDER "فتح ال&مجلد المحتوي"
+    IDS_COL_NAME "الاسم"
+    IDS_COL_LOCATION "في المجلد"
+    IDS_COL_RELEVANCE "الصلة"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_PARSE_ADDR_ERR_TITLE "مستكشف LiberNT"
+    IDS_PARSE_ADDR_ERR_TEXT "لا يستطيع مستكشف LiberNT العثور على '%1'. تحقق من الإملاء وحاول مرة أخرى."
+END
+
+STRINGTABLE
+BEGIN
+    IDS_BROWSER_NAME "مستكشف الملفات"
+END

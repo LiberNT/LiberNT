@@ -33,6 +33,9 @@
 #include "tlhelp32.h"
 #include "winternl.h"
 #include "winioctl.h"
+#ifdef __REACTOS__
+#include "virtdisk.h"
+#endif
 #include "winsvc.h"
 #include "winver.h"
 #include "sddl.h"
@@ -141,6 +144,9 @@ static const struct column col_compsys[] =
     { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
     { L"NumberOfLogicalProcessors", CIM_UINT32 },
     { L"NumberOfProcessors",        CIM_UINT32 },
+    { L"PCSystemType",              CIM_UINT16 },
+    { L"SystemFamily",              CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"SystemSKUNumber",           CIM_STRING|COL_FLAG_DYNAMIC },
     { L"SystemType",                CIM_STRING },
     { L"TotalPhysicalMemory",       CIM_UINT64 },
     { L"UserName",                  CIM_STRING|COL_FLAG_DYNAMIC },
@@ -306,6 +312,22 @@ static const struct column col_logicaldisktopartition[] =
     { L"Antecedent", CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
     { L"Dependent",  CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 };
+#ifdef __REACTOS__
+static const struct column col_msft_diskimage[] =
+{
+    { L"Attached",          CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"BlockSize",         CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"DevicePath",        CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"FileSize",          CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"ImagePath",         CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"LogicalSectorSize", CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"Number",            CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"Size",              CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"StorageType",       CIM_UINT32|COL_FLAG_KEY },
+    { L"Dismount",          CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"Mount",             CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+};
+#endif
 static const struct column col_msft_phys_disk[] =
 {
     { L"AdapterSerialNumber",               CIM_STRING },
@@ -451,7 +473,10 @@ static const struct column col_operatingsystem[] =
 };
 static const struct column col_pagefileusage[] =
 {
-    { L"Name", CIM_STRING },
+    { L"AllocatedBaseSize", CIM_UINT32 },
+    { L"CurrentUsage",      CIM_UINT32 },
+    { L"Name",              CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"PeakUsage",         CIM_UINT32 },
 };
 static const struct column col_param[] =
 {
@@ -469,23 +494,33 @@ static const struct column col_physicalmedia[] =
 };
 static const struct column col_physicalmemory[] =
 {
-    { L"BankLabel",            CIM_STRING },
+    { L"Attributes",           CIM_UINT32 },
+    { L"BankLabel",            CIM_STRING|COL_FLAG_DYNAMIC },
     { L"Capacity",             CIM_UINT64 },
     { L"Caption",              CIM_STRING },
     { L"ConfiguredClockSpeed", CIM_UINT32 },
-    { L"DeviceLocator",        CIM_STRING },
+    { L"ConfiguredVoltage",    CIM_UINT32 },
+    { L"DataWidth",            CIM_UINT16 },
+    { L"DeviceLocator",        CIM_STRING|COL_FLAG_DYNAMIC },
     { L"FormFactor",           CIM_UINT16 },
-    { L"Manufacturer",         CIM_STRING },
+    { L"Manufacturer",         CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"MaxVoltage",           CIM_UINT32 },
     { L"MemoryType",           CIM_UINT16 },
-    { L"PartNumber",           CIM_STRING },
-    { L"SerialNumber",         CIM_STRING },
+    { L"MinVoltage",           CIM_UINT32 },
+    { L"PartNumber",           CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"SerialNumber",         CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"SMBIOSMemoryType",     CIM_UINT32 },
     { L"Speed",                CIM_UINT32 },
+    { L"Tag",                  CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"TotalWidth",           CIM_UINT16 },
+    { L"TypeDetail",           CIM_UINT16 },
 };
 static const struct column col_physicalmemoryarray[] =
 {
     { L"Caption",              CIM_STRING },
     { L"MaxCapacity",          CIM_UINT32 },
     { L"MaxCapacityEx",        CIM_UINT64 },
+    { L"MemoryErrorCorrection", CIM_UINT16 },
     { L"Model",                CIM_STRING },
     { L"Name",                 CIM_STRING },
     { L"Status",               CIM_STRING },
@@ -714,6 +749,7 @@ static const struct column col_systemenclosure[] =
     { L"LockPresent",  CIM_BOOLEAN },
     { L"Manufacturer", CIM_STRING|COL_FLAG_DYNAMIC },
     { L"Name",         CIM_STRING },
+    { L"SMBIOSAssetTag", CIM_STRING|COL_FLAG_DYNAMIC },
     { L"SerialNumber", CIM_STRING|COL_FLAG_DYNAMIC },
     { L"Tag",          CIM_STRING|COL_FLAG_KEY },
 };
@@ -994,6 +1030,9 @@ struct record_computersystem
     const WCHAR *name;
     UINT32       num_logical_processors;
     UINT32       num_processors;
+    UINT16       pcsystemtype;
+    const WCHAR *systemfamily;
+    const WCHAR *systemskunumber;
     const WCHAR *systemtype;
     UINT64       total_physical_memory;
     const WCHAR *username;
@@ -1132,6 +1171,22 @@ struct record_logicaldisktopartition
     const WCHAR *antecedent;
     const WCHAR *dependent;
 };
+#ifdef __REACTOS__
+struct record_msft_diskimage
+{
+    int           attached;
+    UINT64        block_size;
+    const WCHAR  *device_path;
+    UINT64        file_size;
+    const WCHAR  *image_path;
+    UINT64        logical_sector_size;
+    UINT32        number;
+    UINT64        size;
+    UINT32        storage_type;
+    class_method *dismount;
+    class_method *mount;
+};
+#endif
 struct record_msft_phys_disk
 {
     const WCHAR  *adapter_serial_number;
@@ -1256,7 +1311,10 @@ struct record_operatingsystem
 };
 struct record_pagefileusage
 {
+    UINT32       allocatedbasesize;
+    UINT32       currentusage;
     const WCHAR *name;
+    UINT32       peakusage;
 };
 struct record_param
 {
@@ -1274,23 +1332,33 @@ struct record_physicalmedia
 };
 struct record_physicalmemory
 {
+    UINT32       attributes;
     const WCHAR *banklabel;
     UINT64       capacity;
     const WCHAR *caption;
     UINT32       configuredclockspeed;
+    UINT32       configuredvoltage;
+    UINT16       datawidth;
     const WCHAR *devicelocator;
     UINT16       formfactor;
     const WCHAR *manufacturer;
+    UINT32       maxvoltage;
     UINT16       memorytype;
+    UINT32       minvoltage;
     const WCHAR *partnumber;
     const WCHAR *serial;
+    UINT32       smbiosmemorytype;
     UINT32       speed;
+    const WCHAR *tag;
+    UINT16       totalwidth;
+    UINT16       typedetail;
 };
 struct record_physicalmemoryarray
 {
     const WCHAR *caption;
     UINT32       max_capacity;
     UINT64       max_capacity_ex;
+    UINT16       memoryerrorcorrection;
     const WCHAR *model;
     const WCHAR *name;
     const WCHAR *status;
@@ -1516,6 +1584,7 @@ struct record_systemenclosure
     int                 lockpresent;
     const WCHAR        *manufacturer;
     const WCHAR        *name;
+    const WCHAR        *smbiosassettag;
     const WCHAR        *serial_number;
     const WCHAR        *tag;
 };
@@ -1703,10 +1772,6 @@ static const struct record_associator data_associator[] =
     { L"Win32_DiskDriveToDiskPartition", L"Win32_DiskPartition", L"Win32_DiskDrive" },
     { L"Win32_LogicalDiskToPartition", L"Win32_LogicalDisk", L"Win32_DiskPartition" },
 };
-static const struct record_pagefileusage data_pagefileusage[] =
-{
-    { L"c:\\pagefile.sys", },
-};
 static const struct record_param data_param[] =
 {
     { L"__SystemSecurity", L"GetSD", -1, L"ReturnValue", CIM_UINT32 },
@@ -1886,6 +1951,8 @@ enum smbios_type
     SMBIOS_TYPE_BASEBOARD = 2,
     SMBIOS_TYPE_CHASSIS = 3,
     SMBIOS_TYPE_PROCESSOR = 4,
+    SMBIOS_TYPE_MEMARRAY = 16,
+    SMBIOS_TYPE_MEMDEVICE = 17,
     SMBIOS_TYPE_BOOTINFO = 32,
     SMBIOS_TYPE_END = 127
 };
@@ -1940,6 +2007,17 @@ struct smbios_system
     BYTE                 version;
     BYTE                 serial;
     BYTE                 uuid[16];
+    BYTE                 wakeup_type;
+    BYTE                 sku;
+    BYTE                 family;
+};
+
+struct smbios_memarray
+{
+    struct smbios_header hdr;
+    BYTE                 location;
+    BYTE                 use;
+    BYTE                 error_correction;
 };
 
 struct smbios_processor
@@ -1971,6 +2049,32 @@ struct smbios_processor
     WORD                 core_count2;
     WORD                 core_enabled2;
     WORD                 thread_count2;
+};
+struct smbios_memdevice
+{
+    struct smbios_header hdr;
+    WORD                 array_handle;
+    WORD                 error_handle;
+    WORD                 total_width;
+    WORD                 data_width;
+    WORD                 size;
+    BYTE                 form_factor;
+    BYTE                 device_set;
+    BYTE                 device_locator;
+    BYTE                 bank_locator;
+    BYTE                 memory_type;
+    WORD                 type_detail;
+    WORD                 speed;
+    BYTE                 manufacturer;
+    BYTE                 serial;
+    BYTE                 asset_tag;
+    BYTE                 part_number;
+    BYTE                 attributes;
+    DWORD                extended_size;
+    WORD                 configured_speed;
+    WORD                 min_voltage;
+    WORD                 max_voltage;
+    WORD                 configured_voltage;
 };
 #pragma pack(pop)
 
@@ -2497,6 +2601,21 @@ static WCHAR *get_compsysproduct_vendor( const char *buf, UINT len )
     return ret;
 }
 
+static UINT16 get_compsys_pcsystemtype(void)
+{
+    const DWORD acpi = ('A' << 24) | ('C' << 16) | ('P' << 8) | 'I';
+    const DWORD facp = ('P' << 24) | ('C' << 16) | ('A' << 8) | 'F';
+    UINT16 ret = 0;
+    UINT len;
+    BYTE *buf;
+
+    len = GetSystemFirmwareTable( acpi, facp, NULL, 0 );
+    if (len <= 45 || !(buf = malloc( len ))) return 0;
+    if (GetSystemFirmwareTable( acpi, facp, buf, len ) == len && buf[45] <= 8) ret = buf[45];
+    free( buf );
+    return ret;
+}
+
 static enum fill_status fill_compsys( struct table *table, const struct expr *cond )
 {
     struct record_computersystem *rec;
@@ -2517,6 +2636,9 @@ static enum fill_status fill_compsys( struct table *table, const struct expr *co
     rec->model                  = get_compsysproduct_name( buf, len );
     rec->name                   = get_computername();
     rec->num_processors         = get_physical_processor_count( buf, len, &rec->num_logical_processors );
+    rec->pcsystemtype           = get_compsys_pcsystemtype();
+    rec->systemfamily           = get_smbios_string( SMBIOS_TYPE_SYSTEM, 0, offsetof(struct smbios_system, family), buf, len );
+    rec->systemskunumber        = get_smbios_string( SMBIOS_TYPE_SYSTEM, 0, offsetof(struct smbios_system, sku), buf, len );
     rec->systemtype             = get_systemtype();
     rec->total_physical_memory  = get_total_physical_memory();
     rec->username               = get_username();
@@ -5439,32 +5561,255 @@ static enum fill_status fill_networkadapterconfig( struct table *table, const st
     return status;
 }
 
+static UINT16 smbios_to_cim_form_factor( BYTE form_factor )
+{
+    static const UINT16 map[] =
+    {
+        0,  /* 0x00 */
+        1,  /* 0x01 Other */
+        0,  /* 0x02 Unknown */
+        7,  /* 0x03 SIMM */
+        2,  /* 0x04 SIP */
+        0,  /* 0x05 Chip */
+        3,  /* 0x06 DIP */
+        4,  /* 0x07 ZIP */
+        6,  /* 0x08 Proprietary Card */
+        8,  /* 0x09 DIMM */
+        9,  /* 0x0a TSOP */
+        0,  /* 0x0b Row of chips */
+        11, /* 0x0c RIMM */
+        12, /* 0x0d SODIMM */
+        13, /* 0x0e SRIMM */
+    };
+    return form_factor < ARRAY_SIZE(map) ? map[form_factor] : 0;
+}
+
+static UINT16 smbios_to_cim_memory_type( BYTE type )
+{
+    static const UINT16 map[] =
+    {
+        0,  /* 0x00 */
+        1,  /* 0x01 Other */
+        0,  /* 0x02 Unknown */
+        2,  /* 0x03 DRAM */
+        6,  /* 0x04 EDRAM */
+        7,  /* 0x05 VRAM */
+        8,  /* 0x06 SRAM */
+        9,  /* 0x07 RAM */
+        10, /* 0x08 ROM */
+        11, /* 0x09 Flash */
+        12, /* 0x0a EEPROM */
+        13, /* 0x0b FEPROM */
+        14, /* 0x0c EPROM */
+        15, /* 0x0d CDRAM */
+        16, /* 0x0e 3DRAM */
+        17, /* 0x0f SDRAM */
+        18, /* 0x10 SGRAM */
+        19, /* 0x11 RDRAM */
+        20, /* 0x12 DDR */
+        21, /* 0x13 DDR2 */
+        22, /* 0x14 DDR2 FB-DIMM */
+        0,  /* 0x15 */
+        0,  /* 0x16 */
+        0,  /* 0x17 */
+        24, /* 0x18 DDR3 */
+        25, /* 0x19 FBD2 */
+    };
+    return type < ARRAY_SIZE(map) ? map[type] : 0;
+}
+
+static UINT64 get_memdevice_capacity( const struct smbios_memdevice *dev )
+{
+    if (dev->hdr.length < offsetof(struct smbios_memdevice, form_factor) || !dev->size || dev->size == 0xffff) return 0;
+    if (dev->size == 0x7fff && dev->hdr.length >= offsetof(struct smbios_memdevice, configured_speed))
+        return (UINT64)(dev->extended_size & 0x7fffffff) << 20;
+    if (dev->size & 0x8000) return (UINT64)(dev->size & 0x7fff) << 10;
+    return (UINT64)dev->size << 20;
+}
+
+#define MEMDEV_FIELD(dev, field) \
+    ((dev)->hdr.length >= offsetof(struct smbios_memdevice, field) + sizeof((dev)->field) ? (dev)->field : 0)
+
 static enum fill_status fill_physicalmemory( struct table *table, const struct expr *cond )
 {
     struct record_physicalmemory *rec;
     enum fill_status status = FILL_STATUS_UNFILTERED;
-    UINT row = 0;
+    const struct smbios_memdevice *dev;
+    UINT row = 0, index, count = 0, len, offset;
+    char *buf;
 
-    if (!resize_table( table, 1, sizeof(*rec) )) return FILL_STATUS_FAILED;
+    len = GetSystemFirmwareTable( RSMB, 0, NULL, 0 );
+    if (!len)
+    {
+        table->num_rows = 0;
+        return status;
+    }
+    if (!(buf = malloc( len ))) return FILL_STATUS_FAILED;
+    GetSystemFirmwareTable( RSMB, 0, buf, len );
 
-    rec = (struct record_physicalmemory *)table->data;
-    rec->banklabel            = L"BANK 0";
-    rec->capacity             = get_total_physical_memory();
-    rec->caption              = L"Physical Memory";
-    rec->configuredclockspeed = 1600;
-    rec->devicelocator        = L"DIMM 0";
-    rec->formfactor           = 8; /* DIMM */
-    rec->memorytype           = 9; /* RAM */
-    rec->manufacturer         = L"Wine";
-    rec->partnumber           = L"";
-    rec->serial               = L"";
-    rec->speed                = 3200;
-    if (!match_row( table, row, cond, &status )) free_row_values( table, row );
-    else row++;
+    while (find_smbios_entry( SMBIOS_TYPE_MEMDEVICE, count, buf, len )) count++;
+    if (!resize_table( table, max( count, 1 ), sizeof(*rec) ))
+    {
+        free( buf );
+        return FILL_STATUS_FAILED;
+    }
+
+    for (index = 0; index < count; index++)
+    {
+        WCHAR tag[32];
+
+        dev = (const struct smbios_memdevice *)find_smbios_entry( SMBIOS_TYPE_MEMDEVICE, index, buf, len );
+        if (!get_memdevice_capacity( dev )) continue;
+        offset = (const char *)dev - buf + dev->hdr.length;
+        swprintf( tag, ARRAY_SIZE(tag), L"Physical Memory %u", index );
+
+        rec = (struct record_physicalmemory *)(table->data + row * sizeof(*rec));
+        rec->attributes           = MEMDEV_FIELD( dev, attributes ) & 0x0f;
+        rec->banklabel            = get_smbios_string_by_id( MEMDEV_FIELD( dev, bank_locator ), buf, offset, len );
+#ifdef __REACTOS__
+        if (!rec->banklabel) rec->banklabel = wcsdup( L"" );
+#endif
+        rec->capacity             = get_memdevice_capacity( dev );
+        rec->caption              = L"Physical Memory";
+        rec->configuredclockspeed = MEMDEV_FIELD( dev, configured_speed );
+        rec->configuredvoltage    = MEMDEV_FIELD( dev, configured_voltage );
+        rec->datawidth            = MEMDEV_FIELD( dev, data_width );
+        rec->devicelocator        = get_smbios_string_by_id( MEMDEV_FIELD( dev, device_locator ), buf, offset, len );
+        rec->formfactor           = smbios_to_cim_form_factor( MEMDEV_FIELD( dev, form_factor ) );
+        rec->manufacturer         = get_smbios_string_by_id( MEMDEV_FIELD( dev, manufacturer ), buf, offset, len );
+        rec->maxvoltage           = MEMDEV_FIELD( dev, max_voltage );
+        rec->memorytype           = smbios_to_cim_memory_type( MEMDEV_FIELD( dev, memory_type ) );
+        rec->minvoltage           = MEMDEV_FIELD( dev, min_voltage );
+        rec->partnumber           = get_smbios_string_by_id( MEMDEV_FIELD( dev, part_number ), buf, offset, len );
+        rec->serial               = get_smbios_string_by_id( MEMDEV_FIELD( dev, serial ), buf, offset, len );
+        rec->smbiosmemorytype     = MEMDEV_FIELD( dev, memory_type );
+        rec->speed                = MEMDEV_FIELD( dev, speed );
+        rec->tag                  = wcsdup( tag );
+        rec->totalwidth           = MEMDEV_FIELD( dev, total_width );
+        rec->typedetail           = MEMDEV_FIELD( dev, type_detail );
+        if (!match_row( table, row, cond, &status )) free_row_values( table, row );
+        else row++;
+    }
+
+    free( buf );
 
     TRACE("created %u rows\n", row);
     table->num_rows = row;
     return status;
+}
+
+struct wbemprox_pagefile_information
+{
+    ULONG          NextEntryOffset;
+    ULONG          TotalSize;
+    ULONG          TotalInUse;
+    ULONG          PeakUsage;
+    UNICODE_STRING PageFileName;
+};
+
+static UINT32 pages_to_mb( ULONG pages )
+{
+    SYSTEM_INFO info;
+
+    GetSystemInfo( &info );
+    return (UINT32)(((ULONGLONG)pages * info.dwPageSize) >> 20);
+}
+
+static enum fill_status fill_pagefileusage( struct table *table, const struct expr *cond )
+{
+    struct record_pagefileusage *rec;
+    struct wbemprox_pagefile_information *entry;
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    ULONG size = 0x1000, count = 0, offset;
+    UINT row = 0;
+    NTSTATUS ret;
+    BYTE *buf;
+
+    for (;;)
+    {
+        ULONG needed = 0;
+
+        if (!(buf = malloc( size ))) return FILL_STATUS_FAILED;
+        ret = NtQuerySystemInformation( 18 /* SystemPageFileInformation */, buf, size, &needed );
+        if (ret != STATUS_INFO_LENGTH_MISMATCH)
+        {
+            size = ret ? 0 : needed;
+            break;
+        }
+        free( buf );
+        size = needed > size ? needed : size * 2;
+    }
+    if (ret || !size)
+    {
+        free( buf );
+        table->num_rows = 0;
+        return ret ? FILL_STATUS_FAILED : status;
+    }
+
+    for (offset = 0;;)
+    {
+        entry = (struct wbemprox_pagefile_information *)(buf + offset);
+        count++;
+        if (!entry->NextEntryOffset) break;
+        offset += entry->NextEntryOffset;
+    }
+    if (!resize_table( table, count, sizeof(*rec) ))
+    {
+        free( buf );
+        return FILL_STATUS_FAILED;
+    }
+
+    for (offset = 0;;)
+    {
+        WCHAR *name;
+        UINT chars;
+
+        entry = (struct wbemprox_pagefile_information *)(buf + offset);
+        chars = entry->PageFileName.Length / sizeof(WCHAR);
+        if ((name = malloc( (chars + 1) * sizeof(WCHAR) )))
+        {
+            const WCHAR *src = entry->PageFileName.Buffer;
+
+            if (chars >= 4 && !wcsncmp( src, L"\\??\\", 4 ))
+            {
+                src += 4;
+                chars -= 4;
+            }
+            memcpy( name, src, chars * sizeof(WCHAR) );
+            name[chars] = 0;
+        }
+        rec = (struct record_pagefileusage *)(table->data + row * sizeof(*rec));
+        rec->allocatedbasesize = pages_to_mb( entry->TotalSize );
+        rec->currentusage      = pages_to_mb( entry->TotalInUse );
+        rec->name              = name;
+        rec->peakusage         = pages_to_mb( entry->PeakUsage );
+        if (!match_row( table, row, cond, &status )) free_row_values( table, row );
+        else row++;
+        if (!entry->NextEntryOffset) break;
+        offset += entry->NextEntryOffset;
+    }
+    free( buf );
+
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+    return status;
+}
+
+static UINT16 get_physicalmemoryarray_errorcorrection(void)
+{
+    const struct smbios_header *hdr;
+    UINT16 ret = 2;
+    UINT len;
+    char *buf;
+
+    len = GetSystemFirmwareTable( RSMB, 0, NULL, 0 );
+    if (!(buf = malloc( len ))) return ret;
+    GetSystemFirmwareTable( RSMB, 0, buf, len );
+    hdr = find_smbios_entry( SMBIOS_TYPE_MEMARRAY, 0, buf, len );
+    if (hdr && hdr->length > offsetof(struct smbios_memarray, error_correction))
+        ret = ((const struct smbios_memarray *)hdr)->error_correction;
+    free( buf );
+    return ret;
 }
 
 static enum fill_status fill_physicalmemoryarray( struct table *table, const struct expr *cond )
@@ -5482,6 +5827,7 @@ static enum fill_status fill_physicalmemoryarray( struct table *table, const str
     rec->caption              = L"Physical Memory Array";
     rec->max_capacity         = max_capacity > 0x400000 ? 0x400000 : max_capacity;
     rec->max_capacity_ex      = max_capacity;
+    rec->memoryerrorcorrection = get_physicalmemoryarray_errorcorrection();
     rec->name                 = L"Physical Memory Array";
     if (!match_row( table, row, cond, &status )) free_row_values( table, row );
     else row++;
@@ -6685,6 +7031,7 @@ static enum fill_status fill_systemenclosure( struct table *table, const struct 
     rec->lockpresent  = get_systemenclosure_lockpresent( buf, len );
     rec->manufacturer = get_systemenclosure_manufacturer( buf, len );
     rec->name         = L"System Enclosure";
+    rec->smbiosassettag = get_smbios_string( SMBIOS_TYPE_CHASSIS, 0, offsetof(struct smbios_chassis, asset_tag), buf, len );
     rec->serial_number = get_systemenclosure_serialnumber( buf, len );
     rec->tag          = L"System Enclosure 0";
     if (!match_row( table, row, cond, &status )) free_row_values( table, row );
@@ -7684,7 +8031,7 @@ static struct table cimv2_builtin_classes[] =
     { L"Win32_NetworkAdapter", C(col_networkadapter), 0, 0, NULL, fill_networkadapter },
     { L"Win32_NetworkAdapterConfiguration", C(col_networkadapterconfig), 0, 0, NULL, fill_networkadapterconfig },
     { L"Win32_OperatingSystem", C(col_operatingsystem), 0, 0, NULL, fill_operatingsystem },
-    { L"Win32_PageFileUsage", C(col_pagefileusage), D(data_pagefileusage) },
+    { L"Win32_PageFileUsage", C(col_pagefileusage), 0, 0, NULL, fill_pagefileusage },
     { L"Win32_PerfRawData_Counters_ThermalZoneInformation", C(col_thermalzoneinformation), 0, 0, NULL, fill_thermalzoneinformation },
     { L"Win32_PhysicalMedia", C(col_physicalmedia), D(data_physicalmedia) },
     { L"Win32_PhysicalMemory", C(col_physicalmemory), 0, 0, NULL, fill_physicalmemory },
@@ -8281,9 +8628,134 @@ static enum fill_status fill_msft_phys_disk( struct table *table, const struct e
 }
 #endif
 
+#ifdef __REACTOS__
+static const struct record_param data_storage_param[] =
+{
+    { L"MSFT_DiskImage", L"Dismount", -1, L"DiskImage", CIM_OBJECT },
+    { L"MSFT_DiskImage", L"Dismount", -1, L"ReturnValue", CIM_UINT32 },
+    { L"MSFT_DiskImage", L"Mount", 1, L"Access", CIM_UINT16 },
+    { L"MSFT_DiskImage", L"Mount", 1, L"NoDriveLetter", CIM_BOOLEAN },
+    { L"MSFT_DiskImage", L"Mount", -1, L"DiskImage", CIM_OBJECT },
+    { L"MSFT_DiskImage", L"Mount", -1, L"ReturnValue", CIM_UINT32 },
+};
+
+static const struct record_qualifier data_storage_qualifier[] =
+{
+    { L"MSFT_DiskImage", L"ImagePath", CIM_BOOLEAN, FLAVOR_ID, L"key", 0, NULL, -1 },
+    { L"MSFT_DiskImage", L"StorageType", CIM_BOOLEAN, FLAVOR_ID, L"key", 0, NULL, -1 },
+};
+
+static BOOL diskimage_cond_key( const struct expr *cond, const WCHAR **path, UINT32 *storage_type )
+{
+    const struct expr *left, *right;
+
+    if (!cond || cond->type != EXPR_COMPLEX) return FALSE;
+    left = cond->u.expr.left;
+    right = cond->u.expr.right;
+    if (cond->u.expr.op == OP_AND)
+    {
+        BOOL found = diskimage_cond_key( left, path, storage_type );
+        return diskimage_cond_key( right, path, storage_type ) || found;
+    }
+    if (cond->u.expr.op != OP_EQ) return FALSE;
+    if (left->type != EXPR_PROPVAL)
+    {
+        const struct expr *swap = left;
+        left = right;
+        right = swap;
+    }
+    if (left->type != EXPR_PROPVAL) return FALSE;
+    if (!wcsicmp( left->u.propval->name, L"ImagePath" ) && right->type == EXPR_SVAL)
+    {
+        *path = right->u.sval;
+        return TRUE;
+    }
+    if (!wcsicmp( left->u.propval->name, L"StorageType" ) && right->type == EXPR_IVAL)
+        *storage_type = right->u.ival;
+    return FALSE;
+}
+
+static BOOL diskimage_add_row( struct table *table, UINT *row, const struct expr *cond, const WCHAR *path,
+                               UINT32 storage_type, BOOL keyed, enum fill_status *status )
+{
+    struct record_msft_diskimage *rec;
+    struct diskimage_state state;
+    BOOL known = diskimage_query( path, storage_type, &state );
+
+    if (!known && !keyed) return TRUE;
+    if (!resize_table( table, *row + 1, sizeof(*rec) ))
+    {
+        free( state.device_path );
+        return FALSE;
+    }
+    rec = (struct record_msft_diskimage *)(table->data + *row * sizeof(*rec));
+    if (!known)
+    {
+        state.attached = FALSE;
+        state.block_size = state.file_size = state.logical_sector_size = state.size = ~0ull;
+        state.number = WBEMPROX_NULL_UINT32;
+    }
+    rec->attached            = !known ? WBEMPROX_NULL_BOOLEAN : state.attached ? -1 : 0;
+    rec->block_size          = state.block_size;
+    rec->device_path         = state.device_path;
+    rec->file_size           = state.file_size;
+    rec->image_path          = wcsdup( path );
+    rec->logical_sector_size = state.logical_sector_size;
+    rec->number              = state.number;
+    rec->size                = state.size;
+    rec->storage_type        = storage_type;
+    rec->dismount            = diskimage_dismount;
+    rec->mount               = diskimage_mount;
+    if (!match_row( table, *row, cond, status )) free_row_values( table, *row );
+    else ++*row;
+    return TRUE;
+}
+
+static enum fill_status fill_msft_diskimage( struct table *table, const struct expr *cond )
+{
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    UINT32 storage_type = DISKIMAGE_STORAGE_UNKNOWN;
+    const WCHAR *path = NULL;
+    WCHAR *paths = NULL, *item;
+    ULONG size = 0;
+    UINT row = 0;
+
+    if (!resize_table( table, 1, sizeof(struct record_msft_diskimage) )) return FILL_STATUS_FAILED;
+    if (diskimage_cond_key( cond, &path, &storage_type ) && path)
+    {
+        if (storage_type == DISKIMAGE_STORAGE_UNKNOWN) storage_type = diskimage_type_from_path( path );
+        if (!diskimage_add_row( table, &row, cond, path, storage_type, TRUE, &status )) status = FILL_STATUS_FAILED;
+    }
+    else if (GetAllAttachedVirtualDiskPhysicalPaths( &size, NULL ) == ERROR_INSUFFICIENT_BUFFER && size &&
+             (paths = calloc( 1, size + sizeof(WCHAR) )) &&
+             !GetAllAttachedVirtualDiskPhysicalPaths( &size, paths ))
+    {
+        for (item = paths; *item; item += wcslen( item ) + 1)
+        {
+            if (!diskimage_add_row( table, &row, cond, item, diskimage_type_from_path( item ), FALSE, &status ))
+            {
+                status = FILL_STATUS_FAILED;
+                break;
+            }
+        }
+    }
+    free( paths );
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+    return status;
+}
+#endif
+
 static struct table win_storage_builtin_classes[] =
 {
+#ifdef __REACTOS__
+    { L"MSFT_DiskImage", C(col_msft_diskimage), 0, 0, NULL, fill_msft_diskimage },
+#endif
     { L"MSFT_PhysicalDisk", C(col_msft_phys_disk), 0, 0, NULL, fill_msft_phys_disk },
+#ifdef __REACTOS__
+    { L"__PARAMETERS", C(col_param), D(data_storage_param) },
+    { L"__QUALIFIERS", C(col_qualifier), D(data_storage_qualifier) },
+#endif
 };
 
 #undef C

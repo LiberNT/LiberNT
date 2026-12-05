@@ -467,7 +467,7 @@ IntGdiCreateMaskFromRLE(
 
     x = y = 0;
 
-    while (i < BitsSize)
+    while ((i + 1) < BitsSize)
     {
         NumPixels = Bits[i];
         Data = Bits[i + 1];
@@ -577,6 +577,10 @@ IntLPtoDP_RoundOrigin(PDC pdc, PPOINTL ppt)
     FLOATOBJ_DivLong(&foTmp, 2);
     FLOATOBJ_Add(&foX, &foTmp);
     FLOATOBJ_Add(&foY, &foTmp);
+    if (FLOATOBJ_GreaterThanLong(&foX, MAX_COORD)) FLOATOBJ_SetLong(&foX, MAX_COORD);
+    if (FLOATOBJ_LessThanLong(&foX, MIN_COORD)) FLOATOBJ_SetLong(&foX, MIN_COORD);
+    if (FLOATOBJ_GreaterThanLong(&foY, MAX_COORD)) FLOATOBJ_SetLong(&foY, MAX_COORD);
+    if (FLOATOBJ_LessThanLong(&foY, MIN_COORD)) FLOATOBJ_SetLong(&foY, MIN_COORD);
     lX = FLOATOBJ_GetLong(&foX);
     lY = FLOATOBJ_GetLong(&foY);
     if (FLOATOBJ_LessThanLong(&foX, lX)) lX--;
@@ -1000,6 +1004,7 @@ GreGetDIBitsInternal(
     USHORT i;
     int bitmap_type;
     RGBQUAD* rgbQuads;
+    BOOLEAN SourceColorTable = FALSE;
 
     DPRINT("Entered GreGetDIBitsInternal()\n");
 
@@ -1156,6 +1161,7 @@ GreGetDIBitsInternal(
             if(Usage == DIB_RGB_COLORS)
             {
                 ULONG colors = min(psurf->ppal->NumColors, 256);
+                SourceColorTable = TRUE;
                 for(i = 0; i < colors; i++)
                 {
                     rgbQuads[i].rgbRed = psurf->ppal->IndexedColors[i].peRed;
@@ -1391,7 +1397,12 @@ GreGetDIBitsInternal(
             }
         }
 
-        EXLATEOBJ_vInitialize(&exlo, psurf->ppal, psurfDest->ppal, 0xffffff, 0xffffff, 0);
+        EXLATEOBJ_vInitialize(&exlo,
+                              psurf->ppal,
+                              SourceColorTable ? psurf->ppal : psurfDest->ppal,
+                              0xffffff,
+                              0xffffff,
+                              0);
 
         ret = IntEngCopyBits(&psurfDest->SurfObj,
                              &psurf->SurfObj,
@@ -1680,6 +1691,17 @@ NtGdiStretchDIBitsInternal(
         return 0;
     }
 
+    if (pbmiSafe->bmiHeader.biHeight == LONG_MIN ||
+        xSrc < MIN_COORD || xSrc > MAX_COORD || ySrc < MIN_COORD || ySrc > MAX_COORD ||
+        cxSrc < -MAX_STRETCH_EXTENT || cxSrc > MAX_STRETCH_EXTENT ||
+        cySrc < -MAX_STRETCH_EXTENT || cySrc > MAX_STRETCH_EXTENT ||
+        cxDst < -MAX_STRETCH_EXTENT || cxDst > MAX_STRETCH_EXTENT ||
+        cyDst < -MAX_STRETCH_EXTENT || cyDst > MAX_STRETCH_EXTENT)
+    {
+        ExFreePoolWithTag(pbmiSafe, 'imBG');
+        return 0;
+    }
+
     if (((cxSrc < 0) && (((xSrc + cxSrc) < 0) ||
                          (xSrc > pbmiSafe->bmiHeader.biWidth))) ||
         ((cySrc < 0) && (((ySrc + cySrc) < 0) ||
@@ -1764,11 +1786,19 @@ NtGdiStretchDIBitsInternal(
             BOOL bTopDown = (pbmiSafe->bmiHeader.biHeight < 0);
             BOOL bNonStretch;
 
+            if (xDst < MIN_COORD || xDst > MAX_COORD || yDst < MIN_COORD || yDst > MAX_COORD)
+                goto cleanup;
+
             rcDst.left = xDst;
             rcDst.top = yDst;
             rcDst.right = xDst + cxDst;
             rcDst.bottom = yDst + cyDst;
             IntLPtoDP(pdc, (POINTL *)&rcDst, 2);
+            if (rcDst.left < MIN_COORD || rcDst.left > MAX_COORD || rcDst.top < MIN_COORD || rcDst.top > MAX_COORD ||
+                rcDst.right < MIN_COORD || rcDst.right > MAX_COORD || rcDst.bottom < MIN_COORD || rcDst.bottom > MAX_COORD)
+            {
+                goto cleanup;
+            }
             RECTL_vOffsetRect(&rcDst, pdc->ptlDCOrig.x, pdc->ptlDCOrig.y);
 
             dstX = rcDst.left;

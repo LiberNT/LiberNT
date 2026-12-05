@@ -157,6 +157,15 @@ START_TEST(hwnd_source)
             ok(Hr == S_OK && AfterWidth == WIDTH && AfterHeight == HEIGHT,
                "After ResizeBuffers: GetSourceSize %#lx %u x %u\n", Hr, AfterWidth, AfterHeight);
         }
+        Hr = Chain->ResizeBuffers(0, WIDTH, HEIGHT, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+        ok(Hr == S_OK, "ResizeBuffers to RGBA: %#lx\n", Hr);
+        if (SUCCEEDED(Hr) && PresentFrame(Context, Chain))
+        {
+            ok(WaitForScreenColor(Screen, Origin, WIDTH / 4, HEIGHT / 4, Outside),
+               "Expected blue in the RGBA source region\n");
+            ok(WaitForScreenColor(Screen, Origin, WIDTH * 3 / 4, HEIGHT * 3 / 4, Inside),
+               "Expected red outside the RGBA source region\n");
+        }
     }
 
     if (Chain) Chain->Release();

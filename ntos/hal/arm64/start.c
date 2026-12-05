@@ -283,7 +283,7 @@ HalpArm64BuildIdmapPageTable(
     HalpArm64SmpCleanDcacheRange(L1Va, PAGE_SIZE);
     HalpArm64SmpCleanDcacheRange(L2Va, PAGE_SIZE);
 
-    DPRINT1("[arm64][HAL] Identity-map page table: L0[%lu]→L1[%lu]→L2[%lu] block=0x%llx (trampoline PA=0x%llx)\n",
+    DPRINT("[arm64][HAL] Identity-map page table: L0[%lu]→L1[%lu]→L2[%lu] block=0x%llx (trampoline PA=0x%llx)\n",
             L0Idx, L1Idx, L2Idx, BlockPa, TrampolinePa);
 
     return L0Pa;
@@ -385,7 +385,7 @@ HalpArm64InitApTrampoline(
         return FALSE;
     }
 
-    DPRINT1("[arm64][HAL] AP trampoline initialized at PA=0x%llx VA=%p size=%lu idmap_ttbr0=0x%llx\n",
+    DPRINT("[arm64][HAL] AP trampoline initialized at PA=0x%llx VA=%p size=%lu idmap_ttbr0=0x%llx\n",
             HalpApTrampolinePa.QuadPart, HalpApTrampolineVa, TrampolineSize, HalpApIdmapTtbr0Pa);
 
     HalpApTrampolineInitialized = TRUE;
@@ -561,7 +561,7 @@ HalpArm64DiscoverParkedCpus(
 
     HalpParkedCpuCount = Index;
 
-    DPRINT1("[arm64][HAL] Discovered %lu CPUs, parking protocol %s\n",
+    DPRINT("[arm64][HAL] Discovered %lu CPUs, parking protocol %s\n",
             HalpParkedCpuCount,
             HalpParkingProtocolAvailable ? "available" : "not available");
 }
@@ -724,7 +724,7 @@ HalStartNextProcessor(
     /* Check if we have more processors to start from MADT GICC entries */
     if (ProcessorNumber >= HalpArm64GicInfo.GiccEntryCount)
     {
-        DPRINT1("[arm64][HAL] HalStartNextProcessor: no more processors (started=%lu, available=%lu)\n",
+        DPRINT("[arm64][HAL] HalStartNextProcessor: no more processors (started=%lu, available=%lu)\n",
                 ProcessorNumber, HalpArm64GicInfo.GiccEntryCount);
         return FALSE;
     }

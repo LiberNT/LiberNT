@@ -1,0 +1,23 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Test list for bcrypt.dll
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#define STANDALONE
+#include <apitest.h>
+
+extern void func_Configuration(void);
+extern void func_DeriveKey(void);
+extern void func_KeyExport(void);
+extern void func_ResolveProviders(void);
+
+const struct test winetest_testlist[] =
+{
+    { "Configuration", func_Configuration },
+    { "DeriveKey", func_DeriveKey },
+    { "KeyExport", func_KeyExport },
+    { "ResolveProviders", func_ResolveProviders },
+    { 0, 0 }
+};

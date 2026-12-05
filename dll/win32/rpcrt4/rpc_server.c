@@ -784,6 +784,9 @@ static DWORD CALLBACK RPCRT4_server_thread(LPVOID the_arg)
     if (res == -1 || (res == 0 && !std_listen))
     {
       /* cleanup */
+      EnterCriticalSection(&listen_cs);
+      cps->server_exiting = TRUE;
+      LeaveCriticalSection(&listen_cs);
       cps->ops->free_wait_array(cps, objs);
       break;
     }
@@ -848,6 +851,7 @@ static RPC_STATUS RPCRT4_start_listen_protseq(RpcServerProtseq *ps, BOOL auto_li
 
   if (!ps->mgr_mutex) ps->mgr_mutex = CreateMutexW(NULL, FALSE, NULL);
   if (!ps->server_ready_event) ps->server_ready_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+  ps->server_exiting = FALSE;
   ps->server_thread = CreateThread(NULL, 0, RPCRT4_server_thread, ps, 0, NULL);
   if (!ps->server_thread)
     status = RPC_S_OUT_OF_RESOURCES;
@@ -855,6 +859,37 @@ static RPC_STATUS RPCRT4_start_listen_protseq(RpcServerProtseq *ps, BOOL auto_li
 done:
   LeaveCriticalSection(&listen_cs);
   return status;
+}
+
+static void RPCRT4_reap_server_threads(void)
+{
+  RpcServerProtseq *cps;
+  HANDLE thread;
+
+  do
+  {
+    thread = NULL;
+    EnterCriticalSection(&server_cs);
+    LIST_FOR_EACH_ENTRY(cps, &protseqs, RpcServerProtseq, entry)
+    {
+      EnterCriticalSection(&listen_cs);
+      if (cps->server_thread && cps->server_exiting)
+      {
+        thread = cps->server_thread;
+        cps->server_thread = NULL;
+        cps->server_exiting = FALSE;
+      }
+      LeaveCriticalSection(&listen_cs);
+      if (thread)
+        break;
+    }
+    LeaveCriticalSection(&server_cs);
+    if (thread)
+    {
+      WaitForSingleObject(thread, INFINITE);
+      CloseHandle(thread);
+    }
+  } while (thread);
 }
 
 static RPC_STATUS RPCRT4_start_listen(BOOL auto_listen)
@@ -878,6 +913,7 @@ static RPC_STATUS RPCRT4_start_listen(BOOL auto_listen)
 
   if (std_listen)
   {
+    RPCRT4_reap_server_threads();
     EnterCriticalSection(&server_cs);
     LIST_FOR_EACH_ENTRY(cps, &protseqs, RpcServerProtseq, entry)
     {
@@ -966,6 +1002,7 @@ static RPC_STATUS RPCRT4_use_protseq(RpcServerProtseq* ps, const char *endpoint)
 
   if (std_listen)
   {
+    RPCRT4_reap_server_threads();
     status = RPCRT4_start_listen_protseq(ps, FALSE);
     if (status == RPC_S_OK)
       RPCRT4_sync_with_server_thread(ps);
@@ -1440,6 +1477,497 @@ RPC_STATUS WINAPI RpcServerUnregisterIfEx( RPC_IF_HANDLE IfSpec, UUID* MgrTypeUu
     IfSpec, debugstr_guid(MgrTypeUuid), RundownContextHandles);
 
   return RPC_S_OK;
+}
+
+#define RPC_INTERFACE_GROUP_MAGIC 0x50524749
+
+typedef struct _RpcGroupInterface
+{
+  RPC_IF_HANDLE IfSpec;
+  BOOL HasMgrTypeUuid;
+  UUID MgrTypeUuid;
+  RPC_MGR_EPV *MgrEpv;
+  unsigned int Flags;
+  unsigned int MaxCalls;
+  unsigned int MaxRpcSize;
+  RPC_IF_CALLBACK_FN *IfCallback;
+  UUID_VECTOR *UuidVector;
+  RPC_WSTR Annotation;
+  void *SecurityDescriptor;
+  BOOL Registered;
+  BOOL EpRegistered;
+} RpcGroupInterface;
+
+typedef struct _RpcGroupEndpoint
+{
+  RPC_WSTR ProtSeq;
+  RPC_WSTR Endpoint;
+  void *SecurityDescriptor;
+  unsigned long Backlog;
+} RpcGroupEndpoint;
+
+typedef struct _RpcInterfaceGroup
+{
+  ULONG Magic;
+  BOOL Active;
+  BOOL EndpointsInUse;
+  unsigned long NumIfs;
+  RpcGroupInterface *Ifs;
+  unsigned long NumEndpoints;
+  RpcGroupEndpoint *Endpoints;
+  unsigned long IdlePeriod;
+  RPC_INTERFACE_GROUP_IDLE_CALLBACK_FN *IdleCallbackFn;
+  void *IdleCallbackContext;
+  RPC_BINDING_VECTOR *EpBindings;
+} RpcInterfaceGroup;
+
+static CRITICAL_SECTION group_cs;
+static CRITICAL_SECTION_DEBUG group_cs_debug =
+{
+    0, 0, &group_cs,
+    { &group_cs_debug.ProcessLocksList, &group_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": group_cs") }
+};
+static CRITICAL_SECTION group_cs = { &group_cs_debug, -1, 0, 0, 0, 0 };
+
+static RpcInterfaceGroup *RPCRT4_get_group(RPC_INTERFACE_GROUP IfGroup)
+{
+  RpcInterfaceGroup *group = IfGroup;
+
+  return group && group->Magic == RPC_INTERFACE_GROUP_MAGIC ? group : NULL;
+}
+
+static void RPCRT4_free_group(RpcInterfaceGroup *group)
+{
+  unsigned long i;
+
+  for (i = 0; i < group->NumIfs; i++)
+  {
+    free(group->Ifs[i].UuidVector);
+    free(group->Ifs[i].Annotation);
+  }
+  for (i = 0; i < group->NumEndpoints; i++)
+  {
+    free(group->Endpoints[i].ProtSeq);
+    free(group->Endpoints[i].Endpoint);
+  }
+  free(group->Ifs);
+  free(group->Endpoints);
+  free(group);
+}
+
+static UUID_VECTOR *RPCRT4_copy_uuid_vector(const UUID_VECTOR *source)
+{
+  UUID_VECTOR *copy;
+  UUID *uuids;
+  unsigned long i;
+  SIZE_T header = FIELD_OFFSET(UUID_VECTOR, Uuid[source->Count]);
+
+  copy = malloc(header + source->Count * sizeof(UUID));
+  if (!copy)
+    return NULL;
+  uuids = (UUID *)((char *)copy + header);
+  copy->Count = source->Count;
+  for (i = 0; i < source->Count; i++)
+  {
+    uuids[i] = *source->Uuid[i];
+    copy->Uuid[i] = &uuids[i];
+  }
+  return copy;
+}
+
+static BOOL RPCRT4_group_if_matches(const RpcGroupInterface *gif, const RpcServerInterface *cif)
+{
+  PRPC_SERVER_INTERFACE If = gif->IfSpec;
+  RPC_STATUS status;
+
+  return !memcmp(&If->InterfaceId, &cif->If->InterfaceId, sizeof(RPC_SYNTAX_IDENTIFIER)) &&
+         UuidEqual(gif->HasMgrTypeUuid ? (UUID *)&gif->MgrTypeUuid : NULL, (UUID *)&cif->MgrTypeUuid, &status);
+}
+
+static BOOL RPCRT4_group_has_connections(const RpcInterfaceGroup *group)
+{
+  RpcServerProtseq *cps;
+  RpcConnection *conn;
+  unsigned long i;
+  BOOL found = FALSE;
+
+  LIST_FOR_EACH_ENTRY(cps, &protseqs, RpcServerProtseq, entry)
+  {
+    EnterCriticalSection(&cps->cs);
+    LIST_FOR_EACH_ENTRY(conn, &cps->connections, RpcConnection, protseq_entry)
+    {
+      for (i = 0; i < group->NumIfs && !found; i++)
+      {
+        PRPC_SERVER_INTERFACE If = group->Ifs[i].IfSpec;
+
+        found = group->Ifs[i].Registered &&
+                !memcmp(&conn->ActiveInterface, &If->InterfaceId, sizeof(RPC_SYNTAX_IDENTIFIER));
+      }
+      if (found)
+        break;
+    }
+    LeaveCriticalSection(&cps->cs);
+    if (found)
+      break;
+  }
+  return found;
+}
+
+static RPC_STATUS RPCRT4_unregister_group(RpcInterfaceGroup *group, BOOL force)
+{
+  RpcServerInterface *cif, *cif2;
+  struct list removed = LIST_INIT(removed);
+  unsigned long i, stopped = 0;
+
+  EnterCriticalSection(&server_cs);
+  if (!force && RPCRT4_group_has_connections(group))
+  {
+    LeaveCriticalSection(&server_cs);
+    return RPC_S_SERVER_TOO_BUSY;
+  }
+  if (!force)
+  {
+    for (i = 0; i < group->NumIfs; i++)
+    {
+      if (!group->Ifs[i].Registered)
+        continue;
+      LIST_FOR_EACH_ENTRY(cif, &server_interfaces, RpcServerInterface, entry)
+      {
+        if (RPCRT4_group_if_matches(&group->Ifs[i], cif) && cif->CurrentCalls)
+        {
+          LeaveCriticalSection(&server_cs);
+          return RPC_S_SERVER_TOO_BUSY;
+        }
+      }
+    }
+  }
+  for (i = 0; i < group->NumIfs; i++)
+  {
+    if (!group->Ifs[i].Registered)
+      continue;
+    LIST_FOR_EACH_ENTRY_SAFE(cif, cif2, &server_interfaces, RpcServerInterface, entry)
+    {
+      if (!RPCRT4_group_if_matches(&group->Ifs[i], cif))
+        continue;
+      list_remove(&cif->entry);
+      if (cif->CurrentCalls)
+        cif->Delete = TRUE;
+      else
+        list_add_tail(&removed, &cif->entry);
+      break;
+    }
+    group->Ifs[i].Registered = FALSE;
+    stopped++;
+  }
+  LeaveCriticalSection(&server_cs);
+
+  LIST_FOR_EACH_ENTRY_SAFE(cif, cif2, &removed, RpcServerInterface, entry)
+  {
+    list_remove(&cif->entry);
+    free(cif);
+  }
+  while (stopped--)
+    RPCRT4_stop_listen(TRUE);
+
+  for (i = 0; i < group->NumIfs; i++)
+  {
+    if (!group->Ifs[i].EpRegistered)
+      continue;
+    RpcEpUnregister(group->Ifs[i].IfSpec, group->EpBindings, group->Ifs[i].UuidVector);
+    group->Ifs[i].EpRegistered = FALSE;
+  }
+  if (group->EpBindings)
+    RpcBindingVectorFree(&group->EpBindings);
+  return RPC_S_OK;
+}
+
+/***********************************************************************
+ *             RpcServerInterfaceGroupCreateW (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerInterfaceGroupCreateW( RPC_INTERFACE_TEMPLATEW *Interfaces, unsigned long NumIfs,
+    RPC_ENDPOINT_TEMPLATEW *Endpoints, unsigned long NumEndpoints, unsigned long IdlePeriod,
+    RPC_INTERFACE_GROUP_IDLE_CALLBACK_FN IdleCallbackFn, void *IdleCallbackContext, PRPC_INTERFACE_GROUP IfGroup )
+{
+  RpcInterfaceGroup *group;
+  unsigned long i;
+
+  TRACE("(%p,%lu,%p,%lu,%lu,%p,%p,%p)\n", Interfaces, NumIfs, Endpoints, NumEndpoints, IdlePeriod,
+        IdleCallbackFn, IdleCallbackContext, IfGroup);
+
+  if (!IfGroup || (NumIfs && !Interfaces) || (NumEndpoints && !Endpoints) ||
+      (!IdleCallbackFn && IdlePeriod != INFINITE))
+    return RPC_S_INVALID_ARG;
+  for (i = 0; i < NumIfs; i++)
+    if (Interfaces[i].Version || !Interfaces[i].IfSpec)
+      return RPC_S_INVALID_ARG;
+  for (i = 0; i < NumEndpoints; i++)
+    if (Endpoints[i].Version || !Endpoints[i].ProtSeq)
+      return RPC_S_INVALID_ARG;
+
+  group = calloc(1, sizeof(*group));
+  if (!group)
+    return RPC_S_OUT_OF_MEMORY;
+  group->Magic = RPC_INTERFACE_GROUP_MAGIC;
+  group->IdlePeriod = IdlePeriod;
+  group->IdleCallbackFn = IdleCallbackFn;
+  group->IdleCallbackContext = IdleCallbackContext;
+  group->Ifs = calloc(NumIfs ? NumIfs : 1, sizeof(*group->Ifs));
+  group->Endpoints = calloc(NumEndpoints ? NumEndpoints : 1, sizeof(*group->Endpoints));
+  if (!group->Ifs || !group->Endpoints)
+  {
+    RPCRT4_free_group(group);
+    return RPC_S_OUT_OF_MEMORY;
+  }
+
+  for (i = 0; i < NumIfs; i++)
+  {
+    RpcGroupInterface *gif = &group->Ifs[i];
+
+    group->NumIfs = i + 1;
+    gif->IfSpec = Interfaces[i].IfSpec;
+    gif->HasMgrTypeUuid = Interfaces[i].MgrTypeUuid != NULL;
+    if (gif->HasMgrTypeUuid)
+      gif->MgrTypeUuid = *Interfaces[i].MgrTypeUuid;
+    gif->MgrEpv = Interfaces[i].MgrEpv;
+    gif->Flags = Interfaces[i].Flags;
+    gif->MaxCalls = Interfaces[i].MaxCalls;
+    gif->MaxRpcSize = Interfaces[i].MaxRpcSize;
+    gif->IfCallback = Interfaces[i].IfCallback;
+    gif->SecurityDescriptor = Interfaces[i].SecurityDescriptor;
+    if ((Interfaces[i].UuidVector && !(gif->UuidVector = RPCRT4_copy_uuid_vector(Interfaces[i].UuidVector))) ||
+        (Interfaces[i].Annotation && !(gif->Annotation = RPCRT4_strndupW(Interfaces[i].Annotation, -1))))
+    {
+      RPCRT4_free_group(group);
+      return RPC_S_OUT_OF_MEMORY;
+    }
+  }
+
+  for (i = 0; i < NumEndpoints; i++)
+  {
+    RpcGroupEndpoint *gep = &group->Endpoints[i];
+
+    group->NumEndpoints = i + 1;
+    gep->SecurityDescriptor = Endpoints[i].SecurityDescriptor;
+    gep->Backlog = Endpoints[i].Backlog;
+    if (!(gep->ProtSeq = RPCRT4_strndupW(Endpoints[i].ProtSeq, -1)) ||
+        (Endpoints[i].Endpoint && !(gep->Endpoint = RPCRT4_strndupW(Endpoints[i].Endpoint, -1))))
+    {
+      RPCRT4_free_group(group);
+      return RPC_S_OUT_OF_MEMORY;
+    }
+  }
+
+  /* TODO: the idle callback is never invoked; IdlePeriod and IdleCallbackFn are only recorded */
+  *IfGroup = group;
+  return RPC_S_OK;
+}
+
+/***********************************************************************
+ *             RpcServerInterfaceGroupCreateA (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerInterfaceGroupCreateA( RPC_INTERFACE_TEMPLATEA *Interfaces, unsigned long NumIfs,
+    RPC_ENDPOINT_TEMPLATEA *Endpoints, unsigned long NumEndpoints, unsigned long IdlePeriod,
+    RPC_INTERFACE_GROUP_IDLE_CALLBACK_FN IdleCallbackFn, void *IdleCallbackContext, PRPC_INTERFACE_GROUP IfGroup )
+{
+  RPC_INTERFACE_TEMPLATEW *ifs;
+  RPC_ENDPOINT_TEMPLATEW *eps;
+  RPC_STATUS status = RPC_S_OK;
+  unsigned long i;
+
+  if ((NumIfs && !Interfaces) || (NumEndpoints && !Endpoints))
+    return RPC_S_INVALID_ARG;
+
+  ifs = calloc(NumIfs ? NumIfs : 1, sizeof(*ifs));
+  eps = calloc(NumEndpoints ? NumEndpoints : 1, sizeof(*eps));
+  if (!ifs || !eps)
+    status = RPC_S_OUT_OF_MEMORY;
+
+  for (i = 0; status == RPC_S_OK && i < NumIfs; i++)
+  {
+    ifs[i].Version = Interfaces[i].Version;
+    ifs[i].IfSpec = Interfaces[i].IfSpec;
+    ifs[i].MgrTypeUuid = Interfaces[i].MgrTypeUuid;
+    ifs[i].MgrEpv = Interfaces[i].MgrEpv;
+    ifs[i].Flags = Interfaces[i].Flags;
+    ifs[i].MaxCalls = Interfaces[i].MaxCalls;
+    ifs[i].MaxRpcSize = Interfaces[i].MaxRpcSize;
+    ifs[i].IfCallback = Interfaces[i].IfCallback;
+    ifs[i].UuidVector = Interfaces[i].UuidVector;
+    ifs[i].SecurityDescriptor = Interfaces[i].SecurityDescriptor;
+    if (Interfaces[i].Annotation &&
+        !(ifs[i].Annotation = RPCRT4_strdupAtoW((const char *)Interfaces[i].Annotation)))
+      status = RPC_S_OUT_OF_MEMORY;
+  }
+
+  for (i = 0; status == RPC_S_OK && i < NumEndpoints; i++)
+  {
+    eps[i].Version = Endpoints[i].Version;
+    eps[i].SecurityDescriptor = Endpoints[i].SecurityDescriptor;
+    eps[i].Backlog = Endpoints[i].Backlog;
+    if ((Endpoints[i].ProtSeq &&
+         !(eps[i].ProtSeq = RPCRT4_strdupAtoW((const char *)Endpoints[i].ProtSeq))) ||
+        (Endpoints[i].Endpoint &&
+         !(eps[i].Endpoint = RPCRT4_strdupAtoW((const char *)Endpoints[i].Endpoint))))
+      status = RPC_S_OUT_OF_MEMORY;
+  }
+
+  if (status == RPC_S_OK)
+    status = RpcServerInterfaceGroupCreateW(ifs, NumIfs, eps, NumEndpoints, IdlePeriod,
+                                            IdleCallbackFn, IdleCallbackContext, IfGroup);
+
+  for (i = 0; ifs && i < NumIfs; i++)
+    free(ifs[i].Annotation);
+  for (i = 0; eps && i < NumEndpoints; i++)
+  {
+    free(eps[i].ProtSeq);
+    free(eps[i].Endpoint);
+  }
+  free(ifs);
+  free(eps);
+  return status;
+}
+
+/***********************************************************************
+ *             RpcServerInterfaceGroupActivate (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerInterfaceGroupActivate( RPC_INTERFACE_GROUP IfGroup )
+{
+  RpcInterfaceGroup *group = RPCRT4_get_group(IfGroup);
+  RPC_STATUS status = RPC_S_OK;
+  unsigned long i;
+
+  TRACE("(%p)\n", IfGroup);
+
+  if (!group)
+    return RPC_S_INVALID_ARG;
+
+  EnterCriticalSection(&group_cs);
+  if (group->Active)
+  {
+    LeaveCriticalSection(&group_cs);
+    return RPC_S_ALREADY_LISTENING;
+  }
+
+  if (!group->EndpointsInUse)
+  {
+    /* FIXME: an endpoint stays in use after a failed activation or a deactivation; protocol sequences cannot be released */
+    for (i = 0; status == RPC_S_OK && i < group->NumEndpoints; i++)
+    {
+      RpcGroupEndpoint *gep = &group->Endpoints[i];
+
+      if (gep->Endpoint)
+        status = RpcServerUseProtseqEpW(gep->ProtSeq, gep->Backlog, gep->Endpoint, gep->SecurityDescriptor);
+      else
+        status = RpcServerUseProtseqW(gep->ProtSeq, gep->Backlog, gep->SecurityDescriptor);
+    }
+    if (status != RPC_S_OK)
+    {
+      LeaveCriticalSection(&group_cs);
+      return status;
+    }
+    group->EndpointsInUse = TRUE;
+  }
+
+  /* FIXME: group interfaces can be called over every endpoint of the server, not only over the group's */
+  for (i = 0; status == RPC_S_OK && i < group->NumIfs; i++)
+  {
+    RpcGroupInterface *gif = &group->Ifs[i];
+    PRPC_SERVER_INTERFACE If = gif->IfSpec;
+
+    status = RpcServerRegisterIf3(gif->IfSpec, gif->HasMgrTypeUuid ? &gif->MgrTypeUuid : NULL,
+                                  gif->MgrEpv ? gif->MgrEpv : If->DefaultManagerEpv,
+                                  gif->Flags | RPC_IF_AUTOLISTEN, gif->MaxCalls, gif->MaxRpcSize,
+                                  gif->IfCallback, gif->SecurityDescriptor);
+    gif->Registered = status == RPC_S_OK;
+  }
+
+  if (status == RPC_S_OK)
+    status = RpcServerInqBindings(&group->EpBindings);
+
+  for (i = 0; status == RPC_S_OK && i < group->NumIfs; i++)
+  {
+    RpcGroupInterface *gif = &group->Ifs[i];
+
+    status = RpcEpRegisterW(gif->IfSpec, group->EpBindings, gif->UuidVector, gif->Annotation);
+    gif->EpRegistered = status == RPC_S_OK;
+  }
+
+  if (status != RPC_S_OK)
+    RPCRT4_unregister_group(group, TRUE);
+  else
+    group->Active = TRUE;
+  LeaveCriticalSection(&group_cs);
+  return status;
+}
+
+/***********************************************************************
+ *             RpcServerInterfaceGroupDeactivate (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerInterfaceGroupDeactivate( RPC_INTERFACE_GROUP IfGroup, unsigned long ForceDeactivation )
+{
+  RpcInterfaceGroup *group = RPCRT4_get_group(IfGroup);
+  RPC_STATUS status = RPC_S_OK;
+
+  TRACE("(%p,%lu)\n", IfGroup, ForceDeactivation);
+
+  if (!group)
+    return RPC_S_INVALID_ARG;
+
+  EnterCriticalSection(&group_cs);
+  if (group->Active)
+  {
+    status = RPCRT4_unregister_group(group, ForceDeactivation != FALSE);
+    if (status == RPC_S_OK)
+      group->Active = FALSE;
+  }
+  LeaveCriticalSection(&group_cs);
+  return status;
+}
+
+/***********************************************************************
+ *             RpcServerInterfaceGroupClose (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerInterfaceGroupClose( RPC_INTERFACE_GROUP IfGroup )
+{
+  RpcInterfaceGroup *group = RPCRT4_get_group(IfGroup);
+
+  TRACE("(%p)\n", IfGroup);
+
+  if (!group)
+    return RPC_S_INVALID_ARG;
+
+  EnterCriticalSection(&group_cs);
+  if (group->Active)
+  {
+    RPCRT4_unregister_group(group, TRUE);
+    group->Active = FALSE;
+  }
+  group->Magic = 0;
+  LeaveCriticalSection(&group_cs);
+
+  RPCRT4_free_group(group);
+  return RPC_S_OK;
+}
+
+/***********************************************************************
+ *             RpcServerInterfaceGroupInqBindings (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerInterfaceGroupInqBindings( RPC_INTERFACE_GROUP IfGroup, RPC_BINDING_VECTOR **BindingVector )
+{
+  RpcInterfaceGroup *group = RPCRT4_get_group(IfGroup);
+  RPC_STATUS status;
+
+  TRACE("(%p,%p)\n", IfGroup, BindingVector);
+
+  if (!group || !BindingVector)
+    return RPC_S_INVALID_ARG;
+
+  EnterCriticalSection(&group_cs);
+  /* FIXME: the vector holds the bindings of every protocol sequence of the server, not only the group's */
+  status = group->Active ? RpcServerInqBindings(BindingVector) : RPC_S_NO_BINDINGS;
+  LeaveCriticalSection(&group_cs);
+  return status;
 }
 
 /***********************************************************************
@@ -2002,3 +2530,445 @@ RPC_BINDING_HANDLE WINAPI I_RpcGetCurrentCallHandle(void)
     TRACE("\n");
     return RPCRT4_GetThreadCurrentCallHandle();
 }
+
+#ifdef __REACTOS__
+#ifndef RPC_PROTSEQ_TCP
+#define RPC_PROTSEQ_TCP  0x1
+#define RPC_PROTSEQ_NMP  0x2
+#define RPC_PROTSEQ_LRPC 0x3
+#define RPC_PROTSEQ_HTTP 0x4
+#endif
+
+static RPC_OBJECT_INQ_FN *object_inq_fn;
+
+/***********************************************************************
+ *             RpcObjectSetInqFn (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcObjectSetInqFn( RPC_OBJECT_INQ_FN *InquiryFn )
+{
+  TRACE("(%p)\n", InquiryFn);
+  EnterCriticalSection(&server_cs);
+  object_inq_fn = InquiryFn;
+  LeaveCriticalSection(&server_cs);
+  return RPC_S_OK;
+}
+
+/***********************************************************************
+ *             RpcObjectInqType (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcObjectInqType( UUID *ObjUuid, UUID *TypeUuid )
+{
+  RPC_OBJECT_INQ_FN *inq_fn;
+  RpcObjTypeMap *map;
+  RPC_STATUS status;
+
+  TRACE("(%s, %p)\n", debugstr_guid(ObjUuid), TypeUuid);
+
+  if (!ObjUuid || UuidIsNil(ObjUuid, &status))
+  {
+    if (TypeUuid) *TypeUuid = uuid_nil;
+    return RPC_S_OK;
+  }
+
+  EnterCriticalSection(&server_cs);
+  map = LookupObjTypeMap(ObjUuid);
+  if (map && TypeUuid) *TypeUuid = map->Type;
+  inq_fn = object_inq_fn;
+  LeaveCriticalSection(&server_cs);
+  if (map) return RPC_S_OK;
+
+  if (!inq_fn) return RPC_S_OBJECT_NOT_FOUND;
+  status = RPC_S_OK;
+  if (TypeUuid)
+    inq_fn(ObjUuid, TypeUuid, &status);
+  else
+  {
+    UUID type;
+    inq_fn(ObjUuid, &type, &status);
+  }
+  return status;
+}
+
+/***********************************************************************
+ *             RpcServerInqIf (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerInqIf( RPC_IF_HANDLE IfSpec, UUID *MgrTypeUuid, RPC_MGR_EPV **MgrEpv )
+{
+  RPC_SERVER_INTERFACE *If = IfSpec;
+  RpcServerInterface *cif;
+  BOOL found_if = FALSE;
+  RPC_STATUS status = RPC_S_UNKNOWN_IF;
+  UUID *type = MgrTypeUuid ? MgrTypeUuid : &uuid_nil;
+
+  TRACE("(%p, %s, %p)\n", IfSpec, debugstr_guid(MgrTypeUuid), MgrEpv);
+
+  if (!If) return RPC_S_UNKNOWN_IF;
+  if (!MgrEpv) return RPC_S_INVALID_ARG;
+
+  EnterCriticalSection(&server_cs);
+  LIST_FOR_EACH_ENTRY(cif, &server_interfaces, RpcServerInterface, entry)
+  {
+    if (memcmp(&If->InterfaceId, &cif->If->InterfaceId, sizeof(RPC_SYNTAX_IDENTIFIER))) continue;
+    found_if = TRUE;
+    if (UuidEqual(type, &cif->MgrTypeUuid, &status))
+    {
+      *MgrEpv = cif->MgrEpv ? cif->MgrEpv : If->DefaultManagerEpv;
+      LeaveCriticalSection(&server_cs);
+      return RPC_S_OK;
+    }
+  }
+  LeaveCriticalSection(&server_cs);
+  return found_if ? RPC_S_UNKNOWN_MGR_TYPE : RPC_S_UNKNOWN_IF;
+}
+
+static RPC_STATUS use_all_protseqs( UINT MaxCalls, void *SecurityDescriptor, PRPC_POLICY Policy )
+{
+  RPC_PROTSEQ_VECTORW *protseqs;
+  RPC_STATUS status, last = RPC_S_OK;
+  BOOL used = FALSE;
+  unsigned int i;
+
+  if ((status = RpcNetworkInqProtseqsW(&protseqs))) return status;
+  for (i = 0; i < protseqs->Count; i++)
+  {
+    if (!_wcsnicmp(protseqs->Protseq[i], L"ncacn_at_dsp", 12) || !_wcsnicmp(protseqs->Protseq[i], L"ncacn_http", 10))
+      continue;
+    if (Policy)
+      status = RpcServerUseProtseqExW(protseqs->Protseq[i], MaxCalls, SecurityDescriptor, Policy);
+    else
+      status = RpcServerUseProtseqW(protseqs->Protseq[i], MaxCalls, SecurityDescriptor);
+    if (status == RPC_S_OK) used = TRUE;
+    else if (status == ERROR_INVALID_SECURITY_DESCR || status == RPC_S_OUT_OF_MEMORY || status == RPC_S_OUT_OF_RESOURCES)
+    {
+      RpcProtseqVectorFreeW(&protseqs);
+      return status;
+    }
+    else last = status;
+  }
+  RpcProtseqVectorFreeW(&protseqs);
+  return used ? RPC_S_OK : last;
+}
+
+/***********************************************************************
+ *             RpcServerUseAllProtseqs (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseAllProtseqs( UINT MaxCalls, void *SecurityDescriptor )
+{
+  TRACE("(%u, %p)\n", MaxCalls, SecurityDescriptor);
+  return use_all_protseqs(MaxCalls, SecurityDescriptor, NULL);
+}
+
+/***********************************************************************
+ *             RpcServerUseAllProtseqsEx (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseAllProtseqsEx( UINT MaxCalls, void *SecurityDescriptor, PRPC_POLICY Policy )
+{
+  TRACE("(%u, %p, %p)\n", MaxCalls, SecurityDescriptor, Policy);
+  if (!Policy) return RPC_S_INVALID_ARG;
+  if (Policy->Length < sizeof(RPC_POLICY)) return RPC_S_INVALID_BOUND;
+  return use_all_protseqs(MaxCalls, SecurityDescriptor, Policy);
+}
+
+/***********************************************************************
+ *             RpcServerUseProtseqExW (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseProtseqExW( RPC_WSTR Protseq, UINT MaxCalls, void *SecurityDescriptor, PRPC_POLICY Policy )
+{
+  TRACE("(%s, %u, %p, %p)\n", debugstr_w(Protseq), MaxCalls, SecurityDescriptor, Policy);
+  if (!Protseq || !Policy) return RPC_S_INVALID_ARG;
+  return RpcServerUseProtseqEpExW(Protseq, MaxCalls, NULL, SecurityDescriptor, Policy);
+}
+
+/***********************************************************************
+ *             RpcServerUseProtseqExA (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseProtseqExA( RPC_CSTR Protseq, UINT MaxCalls, void *SecurityDescriptor, PRPC_POLICY Policy )
+{
+  TRACE("(%s, %u, %p, %p)\n", debugstr_a((const char *)Protseq), MaxCalls, SecurityDescriptor, Policy);
+  if (!Protseq || !Policy) return RPC_S_INVALID_ARG;
+  return RpcServerUseProtseqEpExA(Protseq, MaxCalls, NULL, SecurityDescriptor, Policy);
+}
+
+static RPC_STATUS use_if_protseqs( const char *protseq, UINT MaxCalls, RPC_IF_HANDLE IfSpec,
+                                   void *SecurityDescriptor, PRPC_POLICY Policy )
+{
+  RPC_SERVER_INTERFACE *If = IfSpec;
+  RPC_STATUS status, last = RPC_S_PROTSEQ_NOT_SUPPORTED;
+  BOOL used = FALSE;
+  unsigned int i;
+
+  if (!If) return RPC_S_INVALID_ARG;
+  for (i = 0; i < If->RpcProtseqEndpointCount; i++)
+  {
+    RPC_PROTSEQ_ENDPOINT *ep = &If->RpcProtseqEndpoint[i];
+
+    if (protseq && _stricmp((const char *)ep->RpcProtocolSequence, protseq)) continue;
+    if (!protseq)
+    {
+      RpcServerProtseq *ps;
+      BOOL registered;
+
+      if (RPCRT4_get_or_create_serverprotseq(MaxCalls, (const char *)ep->RpcProtocolSequence, &ps) != RPC_S_OK)
+        continue;
+      EnterCriticalSection(&ps->cs);
+      registered = RPCRT4_protseq_is_endpoint_registered(ps, (const char *)ep->Endpoint);
+      LeaveCriticalSection(&ps->cs);
+      if (registered) continue;
+    }
+    if (Policy)
+      status = RpcServerUseProtseqEpExA(ep->RpcProtocolSequence, MaxCalls, ep->Endpoint, SecurityDescriptor, Policy);
+    else
+      status = RpcServerUseProtseqEpA(ep->RpcProtocolSequence, MaxCalls, ep->Endpoint, SecurityDescriptor);
+    if (status == RPC_S_OK) used = TRUE;
+    else if (protseq) return status;
+    else last = status;
+  }
+  if (used) return RPC_S_OK;
+  if (!protseq) return RPC_S_NO_PROTSEQS;
+  return last;
+}
+
+/***********************************************************************
+ *             RpcServerUseProtseqIfA (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseProtseqIfA( RPC_CSTR Protseq, UINT MaxCalls, RPC_IF_HANDLE IfSpec, void *SecurityDescriptor )
+{
+  TRACE("(%s, %u, %p, %p)\n", debugstr_a((const char *)Protseq), MaxCalls, IfSpec, SecurityDescriptor);
+  if (!Protseq) return RPC_S_INVALID_ARG;
+  return use_if_protseqs((const char *)Protseq, MaxCalls, IfSpec, SecurityDescriptor, NULL);
+}
+
+/***********************************************************************
+ *             RpcServerUseProtseqIfExA (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseProtseqIfExA( RPC_CSTR Protseq, UINT MaxCalls, RPC_IF_HANDLE IfSpec,
+                                            void *SecurityDescriptor, PRPC_POLICY Policy )
+{
+  TRACE("(%s, %u, %p, %p, %p)\n", debugstr_a((const char *)Protseq), MaxCalls, IfSpec, SecurityDescriptor, Policy);
+  if (!Protseq || !Policy) return RPC_S_INVALID_ARG;
+  if (Policy->Length < sizeof(RPC_POLICY)) return RPC_S_INVALID_BOUND;
+  return use_if_protseqs((const char *)Protseq, MaxCalls, IfSpec, SecurityDescriptor, Policy);
+}
+
+/***********************************************************************
+ *             RpcServerUseProtseqIfW (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseProtseqIfW( RPC_WSTR Protseq, UINT MaxCalls, RPC_IF_HANDLE IfSpec, void *SecurityDescriptor )
+{
+  RPC_STATUS status;
+  char *protseq;
+
+  TRACE("(%s, %u, %p, %p)\n", debugstr_w(Protseq), MaxCalls, IfSpec, SecurityDescriptor);
+  if (!Protseq) return RPC_S_INVALID_ARG;
+  if (!(protseq = RPCRT4_strdupWtoA(Protseq))) return RPC_S_OUT_OF_MEMORY;
+  status = use_if_protseqs(protseq, MaxCalls, IfSpec, SecurityDescriptor, NULL);
+  free(protseq);
+  return status;
+}
+
+/***********************************************************************
+ *             RpcServerUseProtseqIfExW (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseProtseqIfExW( RPC_WSTR Protseq, UINT MaxCalls, RPC_IF_HANDLE IfSpec,
+                                            void *SecurityDescriptor, PRPC_POLICY Policy )
+{
+  RPC_STATUS status;
+  char *protseq;
+
+  TRACE("(%s, %u, %p, %p, %p)\n", debugstr_w(Protseq), MaxCalls, IfSpec, SecurityDescriptor, Policy);
+  if (!Protseq || !Policy) return RPC_S_INVALID_ARG;
+  if (Policy->Length < sizeof(RPC_POLICY)) return RPC_S_INVALID_BOUND;
+  if (!(protseq = RPCRT4_strdupWtoA(Protseq))) return RPC_S_OUT_OF_MEMORY;
+  status = use_if_protseqs(protseq, MaxCalls, IfSpec, SecurityDescriptor, Policy);
+  free(protseq);
+  return status;
+}
+
+/***********************************************************************
+ *             RpcServerUseAllProtseqsIf (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseAllProtseqsIf( UINT MaxCalls, RPC_IF_HANDLE IfSpec, void *SecurityDescriptor )
+{
+  TRACE("(%u, %p, %p)\n", MaxCalls, IfSpec, SecurityDescriptor);
+  return use_if_protseqs(NULL, MaxCalls, IfSpec, SecurityDescriptor, NULL);
+}
+
+/***********************************************************************
+ *             RpcServerUseAllProtseqsIfEx (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerUseAllProtseqsIfEx( UINT MaxCalls, RPC_IF_HANDLE IfSpec, void *SecurityDescriptor, PRPC_POLICY Policy )
+{
+  TRACE("(%u, %p, %p, %p)\n", MaxCalls, IfSpec, SecurityDescriptor, Policy);
+  if (!Policy) return RPC_S_INVALID_ARG;
+  if (Policy->Length < sizeof(RPC_POLICY)) return RPC_S_INVALID_BOUND;
+  return use_if_protseqs(NULL, MaxCalls, IfSpec, SecurityDescriptor, Policy);
+}
+
+/***********************************************************************
+ *             RpcIfIdVectorFree (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcIfIdVectorFree( RPC_IF_ID_VECTOR **IfIdVector )
+{
+  ULONG i;
+
+  TRACE("(%p)\n", IfIdVector);
+  if (!IfIdVector) return RPC_S_INVALID_ARG;
+  if (!*IfIdVector) return RPC_S_OK;
+  for (i = 0; i < (*IfIdVector)->Count; i++)
+    free((*IfIdVector)->IfId[i]);
+  free(*IfIdVector);
+  *IfIdVector = NULL;
+  return RPC_S_OK;
+}
+
+static RpcBinding *current_server_binding( RPC_BINDING_HANDLE Binding )
+{
+  RpcBinding *bind = Binding ? Binding : I_RpcGetCurrentCallHandle();
+
+  if (!bind || !bind->server) return NULL;
+  return bind;
+}
+
+/***********************************************************************
+ *             RpcServerTestCancel (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerTestCancel( RPC_BINDING_HANDLE BindingHandle )
+{
+  TRACE("(%p)\n", BindingHandle);
+  if (!BindingHandle && !I_RpcGetCurrentCallHandle()) return RPC_S_NO_CALL_ACTIVE;
+  if (!current_server_binding(BindingHandle)) return RPC_S_INVALID_BINDING;
+  /* TODO: deliver client cancel requests (orphaned and cancel PDUs) to the server call */
+  return RPC_S_CALL_IN_PROGRESS;
+}
+
+/***********************************************************************
+ *             RpcTestCancel (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcTestCancel( void )
+{
+  TRACE("\n");
+  if (!I_RpcGetCurrentCallHandle()) return RPC_S_NO_CALL_ACTIVE;
+  return RPC_S_CALL_IN_PROGRESS;
+}
+
+
+static RPC_STATUS copy_principal( const WCHAR *name, BOOL unicode, ULONG *length, void *buffer )
+{
+  ULONG needed;
+
+  if (!name) name = L"";
+  needed = unicode ? (lstrlenW(name) + 1) * sizeof(WCHAR) : WideCharToMultiByte(CP_ACP, 0, name, -1, NULL, 0, NULL, NULL);
+  if (!buffer || *length < needed)
+  {
+    *length = needed;
+    return ERROR_MORE_DATA;
+  }
+  if (unicode) memcpy(buffer, name, needed);
+  else WideCharToMultiByte(CP_ACP, 0, name, -1, buffer, needed, NULL, NULL);
+  *length = needed;
+  return RPC_S_OK;
+}
+
+static unsigned long protseq_id( const char *name )
+{
+  if (!name) return 0;
+  if (!_stricmp(name, "ncacn_ip_tcp")) return RPC_PROTSEQ_TCP;
+  if (!_stricmp(name, "ncacn_np")) return RPC_PROTSEQ_NMP;
+  if (!_stricmp(name, "ncalrpc")) return RPC_PROTSEQ_LRPC;
+  if (!_stricmp(name, "ncacn_http")) return RPC_PROTSEQ_HTTP;
+  return 0;
+}
+
+static RPC_STATUS inq_call_attributes( RPC_BINDING_HANDLE ClientBinding, void *attributes, BOOL unicode )
+{
+  RPC_CALL_ATTRIBUTES_V2_W *attr = attributes;
+  RpcBinding *bind;
+  RPC_WSTR server_name = NULL, client_name = NULL;
+  ULONG level = 0, service = 0;
+  RPC_AUTHZ_HANDLE privs = NULL;
+  RPC_STATUS status, result = RPC_S_OK;
+  BOOL lrpc;
+
+  if (!attr) return RPC_S_INVALID_ARG;
+  if (attr->Version < 1 || attr->Version > 3) return RPC_S_INVALID_ARG;
+  if (((attr->Flags & RPC_QUERY_SERVER_PRINCIPAL_NAME) && !attr->ServerPrincipalName && attr->ServerPrincipalNameBufferLength) ||
+      ((attr->Flags & RPC_QUERY_CLIENT_PRINCIPAL_NAME) && !attr->ClientPrincipalName && attr->ClientPrincipalNameBufferLength))
+    return RPC_S_INVALID_ARG;
+  if (attr->Version >= 3 && (attr->Flags & RPC_QUERY_CLIENT_ID) &&
+      !((RPC_CALL_ATTRIBUTES_V3_W *)attr)->ClientIdentifier && ((RPC_CALL_ATTRIBUTES_V3_W *)attr)->ClientIdentifierBufferLength)
+    return RPC_S_INVALID_ARG;
+  if (!ClientBinding && !I_RpcGetCurrentCallHandle()) return RPC_S_NO_CALL_ACTIVE;
+  if (!(bind = current_server_binding(ClientBinding)) || !bind->FromConn) return RPC_S_INVALID_BINDING;
+  lrpc = bind->Protseq && !strcmp(bind->Protseq, "ncalrpc");
+  if (lrpc && (attr->Flags & RPC_QUERY_CALL_LOCAL_ADDRESS)) return RPC_S_CANNOT_SUPPORT;
+
+  status = rpcrt4_conn_inquire_auth_client(bind->FromConn, &privs,
+                                           (attr->Flags & RPC_QUERY_SERVER_PRINCIPAL_NAME) ? &server_name : NULL,
+                                           &level, &service, NULL, 0);
+  if (status == RPC_S_BINDING_HAS_NO_AUTH)
+  {
+    level = lrpc ? RPC_C_AUTHN_LEVEL_PKT_PRIVACY : RPC_C_AUTHN_LEVEL_NONE;
+    service = lrpc ? RPC_C_AUTHN_WINNT : RPC_C_AUTHN_NONE;
+    privs = NULL;
+  }
+  else if (status != RPC_S_OK)
+    return status;
+  client_name = privs;
+
+  attr->AuthenticationLevel = level;
+  attr->AuthenticationService = service;
+  attr->NullSession = FALSE;
+
+  if ((attr->Flags & RPC_QUERY_SERVER_PRINCIPAL_NAME) && lrpc)
+    attr->ServerPrincipalNameBufferLength = 0;
+  else if (attr->Flags & RPC_QUERY_SERVER_PRINCIPAL_NAME)
+  {
+    if (copy_principal(server_name, unicode, &attr->ServerPrincipalNameBufferLength, attr->ServerPrincipalName))
+      result = ERROR_MORE_DATA;
+  }
+  if (attr->Flags & RPC_QUERY_CLIENT_PRINCIPAL_NAME)
+  {
+    if (copy_principal(client_name, unicode, &attr->ClientPrincipalNameBufferLength, attr->ClientPrincipalName))
+      result = ERROR_MORE_DATA;
+  }
+  RpcStringFreeW(&server_name);
+
+  if (attr->Version >= 2)
+  {
+    ULONG pid = 0;
+    unsigned long protseq = protseq_id(bind->Protseq);
+
+    attr->KernelModeCaller = FALSE;
+    attr->ProtocolSequence = protseq;
+    if (attr->Flags & RPC_QUERY_IS_CLIENT_LOCAL)
+      attr->IsClientLocal = protseq == RPC_PROTSEQ_LRPC ? rcclLocal : rcclClientUnknownLocality;
+    if (attr->Flags & RPC_QUERY_CLIENT_PID)
+      attr->ClientPID = I_RpcBindingInqLocalClientPID(bind, &pid) == RPC_S_OK ? ULongToHandle(pid) : NULL;
+    attr->CallStatus = 0;
+    attr->CallType = rctNormal;
+    attr->CallLocalAddress = NULL;
+    attr->OpNum = 0;
+    attr->InterfaceUuid = bind->FromConn->ActiveInterface.SyntaxGUID;
+    /* FIXME: CallLocalAddress, OpNum and the V3 client ID are not tracked by the server call */
+  }
+  return result;
+}
+
+/***********************************************************************
+ *             RpcServerInqCallAttributesW (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerInqCallAttributesW( RPC_BINDING_HANDLE ClientBinding, void *RpcCallAttributes )
+{
+  TRACE("(%p, %p)\n", ClientBinding, RpcCallAttributes);
+  return inq_call_attributes(ClientBinding, RpcCallAttributes, TRUE);
+}
+
+/***********************************************************************
+ *             RpcServerInqCallAttributesA (RPCRT4.@)
+ */
+RPC_STATUS WINAPI RpcServerInqCallAttributesA( RPC_BINDING_HANDLE ClientBinding, void *RpcCallAttributes )
+{
+  TRACE("(%p, %p)\n", ClientBinding, RpcCallAttributes);
+  return inq_call_attributes(ClientBinding, RpcCallAttributes, FALSE);
+}
+#endif

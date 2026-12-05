@@ -1998,6 +1998,8 @@ Return Value:
 
     DebugTrace(+1, Dbg, "FatDeleteFcb, Fcb = %p\n", Fcb);
 
+    NT_ASSERT( Fcb->OpenInProgressCount == 0 );
+
     //
     //  We can only delete this record if the open count is zero.
     //

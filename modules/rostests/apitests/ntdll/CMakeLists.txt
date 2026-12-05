@@ -10,6 +10,9 @@ include_directories(${REACTOS_SOURCE_DIR}/ntos/include)
 spec2def(ntdll_apitest.exe ntdll_apitest.spec)
 
 list(APPEND SOURCE_CRT_TESTS
+    ../crt/_i64toa.c
+    ../crt/isascii.c
+    ../crt/isctype.c
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
     ../crt/_stricmp.c
@@ -24,6 +27,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_wcslwr.c
     ../crt/_wcsnicmp.c
     ../crt/_wcsupr.c
+    ../crt/_memicmp.c
     ../crt/mbstowcs.c
     ../crt/setjmp.c
     ../crt/sprintf.c
@@ -31,6 +35,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/strlen.c
     ../crt/strtoul.c
     ../crt/wcstombs.c
+    ../crt/wcsstr.c
     ../crt/wcstoul.c
 )
 
@@ -54,6 +59,10 @@ set(ALPC_SOURCE
     TpAlpc.c)
 
 list(APPEND SOURCE
+    RtlEncodableLength.c
+    ThreadLastSystemCall.c
+    LdrSystemDllRelocation.c
+    CurrentDirectoryBlock.c
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
@@ -67,13 +76,17 @@ list(APPEND SOURCE
     wow64_startup.c
     wow64_native_process.c
     KnownDlls.c
+    LdrBaseAddressIndex.c
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrForwarderPath.c
     LdrGetDllHandleByName.c
     LdrLoadDll.c
+    LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
+    ResourceFile.c
     Breakpoint.c
+    BusyProcessorInterrupts.c
     ExceptionLoaderList.c
     FastFail.c
     load_notifications.c
@@ -91,6 +104,8 @@ list(APPEND SOURCE
     NtAllocateVirtualMemory.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
+    NtConvertAuxiliaryCounter.c
+    NtCopyFileChunk.c
     NtCreateFile.c
     NtCreateKey.c
     NtCreateKeyCached.c
@@ -107,6 +122,7 @@ list(APPEND SOURCE
     NtFilterToken.c
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
+    NtGetContextThread.c
     NtGetCurrentProcessorNumberEx.c
     NtImpersonateAnonymousToken.c
     NtInitializeRegistry.c
@@ -134,6 +150,7 @@ list(APPEND SOURCE
     NtQueryAttributesFile.c
     NtQueryInformationFile.c
     NtQueryDirectoryFile.c
+    InformationClassWin11.c
     NtQueryInformationProcess.c
     NtQueryInformationThread.c
     NtQueryInformationToken.c
@@ -142,8 +159,11 @@ list(APPEND SOURCE
     NtQueryObjectName.c
     NtQueryOpenSubKeys.c
     NtQuerySection.c
+    NtQuerySectionImageNoExecute.c
+    NtQuerySecurityAttributesToken.c
     NtQuerySecurityObject.c
     NtSetSecurityObjectStatus.c
+    PipeMailslotSecurity.c
     NtQuerySystemEnvironmentValue.c
     NtQueryLicenseValue.c
     NtQuerySystemInformation.c
@@ -161,6 +181,7 @@ list(APPEND SOURCE
     NtSetInformationThread.c
     NtSetInformationToken.c
     NtSetValueKey.c
+    NtSetTimerEx.c
     NtSetVolumeInformationFile.c
     NtStartProfile.c
     NtTerminateThread.c
@@ -178,6 +199,7 @@ list(APPEND SOURCE
     RtlComputePrivatizedDllName_U.c
     RtlConditionVariable.c
     RtlCopyMappedMemory.c
+    RtlCreateProcessReflection.c
     RtlCreateServiceSid.c
     RtlCriticalSection.c
     RtlCurrentTransaction.c
@@ -187,7 +209,9 @@ list(APPEND SOURCE
     ProcessPoolQuota.c
     ProcessUserModeIopl.c
     MemoryImageInformation.c
+    PartialImageMap.c
     ObjectQuotaLimit.c
+    ObjectAceInheritance.c
     ObjectTypeIndex.c
     ObHandleRace.c
     LinkReparseLimit.c
@@ -203,7 +227,9 @@ list(APPEND SOURCE
     RtlExitUserProcess.c
     RtlFirstFreeAce.c
     RtlGenerate8dot3Name.c
+    RtlGetCurrentProcessorNumber.c
     RtlGetFullPathName_U.c
+    RtlGetFullPathName_UEx.c
     RtlGetFullPathName_Ustr.c
     RtlGetFullPathName_UstrEx.c
     RtlGetLengthWithoutLastFullDosOrNtPathElement.c
@@ -211,10 +237,12 @@ list(APPEND SOURCE
     RtlGetLongestNtPathLength.c
     RtlGetNtProductType.c
     RtlGetVersion.c
+    RtlTimeToSecondsSince1980.c
     RtlGetProcessHeaps.c
     RtlHeapApis.c
     RtlGetProductInfo.c
     RtlGetThreadErrorMode.c
+    RtlPlaceholderCompatibilityMode.c
     RtlGetUnloadEventTrace.c
     RtlTryAcquirePebLock.c
     RtlHandle.c
@@ -242,6 +270,7 @@ list(APPEND SOURCE
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c
     RtlQueryTimeZoneInfo.c
+    RtlSecondsSince1980ToTime.c
     RtlReAllocateHeap.c
     RtlSRWLock.c
     RtlRemovePrivileges.c
@@ -263,6 +292,7 @@ list(APPEND SOURCE
     StackOverflow.c
     StackProbe.c
     SystemInfo.c
+    SystemProcessExtension.c
     SystemTimeAtBoot.c
     Timer.c
     UserHiveLinks.c
@@ -290,6 +320,8 @@ elseif(ARCH STREQUAL "amd64")
         amd64/NullGsSelector.S
         amd64/x87Exception.S
     )
+elseif(ARCH STREQUAL "arm64")
+    list(APPEND SOURCE RtlVirtualUnwindEcContext.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE InstructionCacheMigration.c)
 endif()
@@ -327,7 +359,7 @@ add_rostests_file(TARGET ntdll_apitest SUBDIR testdata)
 # Keep the emulation regressions runnable independently of unrelated NTDLL
 # imports in the umbrella executable. Use the same test sources and assertions.
 add_executable(emulation_apitest EXCLUDE_FROM_ALL
-    arm64_chpe.c wow64_startup.c Wow64AddressLimit.c LdrFindResource_U.c LdrLoadDll.c emulation.rc emulation_testlist.c)
+    arm64_chpe.c wow64_startup.c Wow64AddressLimit.c LdrFindResource_U.c LdrLoadDll.c ResourceFile.c emulation.rc emulation_testlist.c)
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     add_asm_files(emulation_apitest_asm ${ARCH}/NtContinue.S)
     target_sources(emulation_apitest PRIVATE NtContinue.c UserModeException.c ${emulation_apitest_asm})

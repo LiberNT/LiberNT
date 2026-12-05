@@ -540,6 +540,7 @@ AnsFindAdapter(_In_ PVOID DeviceExtension,
     Device->IoQueues[0].CqPhysical = Device->UncachedPhysical + Offset;
     Offset += PAGE_SIZE;
     Device->IoQueues[0].Entries = ANS_QUEUE_DEPTH;
+    Device->IoQueues[0].SqEntryShift = NVME_SQES_STANDARD;
     Device->IdentifyBuffer = Uncached + Offset;
     Device->IdentifyPhysical = Device->UncachedPhysical + Offset;
     Offset += PAGE_SIZE;
@@ -555,6 +556,7 @@ AnsFindAdapter(_In_ PVOID DeviceExtension,
     Device->AdminQueue.QueueId = 0;
     Device->AdminQueue.Vector = 0;
     Device->AdminQueue.Entries = ANS_ADMIN_DEPTH;
+    Device->AdminQueue.SqEntryShift = NVME_SQES_STANDARD;
     Device->AdminQueue.Phase = 1;
     Device->AdminQueue.SqDoorbell = ANS_LINEAR_ASQ_DB;
     Device->AdminQueue.CqDoorbell = ANS_ACQ_DB;

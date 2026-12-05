@@ -459,8 +459,13 @@ static HRESULT WINAPI BitmapDecoderInfo_GetPatterns(IWICBitmapDecoderInfo *iface
     return S_OK;
 }
 
+#ifdef __REACTOS__
+HRESULT decoder_info_matches_pattern(IWICBitmapDecoderInfo *iface, IStream *pIStream,
+    BOOL from_current, BOOL *pfMatches)
+#else
 static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *iface,
     IStream *pIStream, BOOL *pfMatches)
+#endif
 {
     BitmapDecoderInfo *This = impl_from_IWICBitmapDecoderInfo(iface);
     HRESULT hr;
@@ -470,11 +475,24 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
     ULONG datasize=0;
     ULONG bytesread;
     LARGE_INTEGER seekpos;
+#ifdef __REACTOS__
+    ULARGE_INTEGER start, base;
+    BOOL restore;
+
+    seekpos.QuadPart = 0;
+    restore = SUCCEEDED(IStream_Seek(pIStream, seekpos, STREAM_SEEK_CUR, &start));
+    if (!restore)
+        start.QuadPart = 0;
+#endif
 
     TRACE("(%p,%p,%p)\n", iface, pIStream, pfMatches);
 
     for (i=0; i < This->pattern_count; i++)
     {
+#ifdef __REACTOS__
+        base.QuadPart = from_current && !This->patterns[i].EndOfStream ? start.QuadPart : 0;
+    retry:
+#endif
         if (datasize < This->patterns[i].Length)
         {
             free(data);
@@ -490,14 +508,29 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
         if (This->patterns[i].EndOfStream)
             seekpos.QuadPart = -This->patterns[i].Position.QuadPart;
         else
+#ifdef __REACTOS__
+            seekpos.QuadPart = base.QuadPart + This->patterns[i].Position.QuadPart;
+#else
             seekpos.QuadPart = This->patterns[i].Position.QuadPart;
+#endif
         hr = IStream_Seek(pIStream, seekpos, This->patterns[i].EndOfStream ? STREAM_SEEK_END : STREAM_SEEK_SET, NULL);
         if (hr == STG_E_INVALIDFUNCTION) continue; /* before start of stream */
         if (FAILED(hr)) break;
 
         hr = IStream_Read(pIStream, data, This->patterns[i].Length, &bytesread);
         if (hr == S_FALSE || (hr == S_OK && bytesread != This->patterns[i].Length)) /* past end of stream */
+#ifdef __REACTOS__
+        {
+            if (base.QuadPart)
+            {
+                base.QuadPart = 0;
+                goto retry;
+            }
             continue;
+        }
+#else
+            continue;
+#endif
         if (FAILED(hr)) break;
 
         for (pos=0; pos < This->patterns[i].Length; pos++)
@@ -520,8 +553,23 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
     }
 
     free(data);
+#ifdef __REACTOS__
+    if (restore)
+    {
+        seekpos.QuadPart = start.QuadPart;
+        IStream_Seek(pIStream, seekpos, STREAM_SEEK_SET, NULL);
+    }
+#endif
     return hr;
 }
+
+#ifdef __REACTOS__
+static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *iface,
+    IStream *pIStream, BOOL *pfMatches)
+{
+    return decoder_info_matches_pattern(iface, pIStream, FALSE, pfMatches);
+}
+#endif
 
 static HRESULT WINAPI BitmapDecoderInfo_CreateInstance(IWICBitmapDecoderInfo *iface,
     IWICBitmapDecoder **ppIBitmapDecoder)

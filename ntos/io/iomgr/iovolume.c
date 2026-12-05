@@ -450,6 +450,7 @@ IopMountVolume(
     while (TRUE)
     {
         PDEVICE_OBJECT NeedsDriver = NULL;
+        NTSTATUS FailedStatus = STATUS_SUCCESS;
 
         ExAcquireResourceSharedLite(&IopDatabaseResource, TRUE);
 
@@ -469,8 +470,8 @@ IopMountVolume(
                 continue;
             }
 
-            if (DeviceObject->Vpb != NULL &&
-                (DeviceObject->Vpb->Flags & VPB_RAW_MOUNT) &&
+            if ((!NT_SUCCESS(FailedStatus) ||
+                 (DeviceObject->Vpb != NULL && (DeviceObject->Vpb->Flags & VPB_RAW_MOUNT))) &&
                 !RawFsIsRawFileSystemDeviceObject(FileSystemDeviceObject))
             {
                 continue;
@@ -508,8 +509,15 @@ IopMountVolume(
                 break;
             }
 
-            if (Status != STATUS_UNRECOGNIZED_VOLUME) break;
+            if (Status != STATUS_UNRECOGNIZED_VOLUME)
+            {
+                if (!AllowRawMount || RawFsIsRawFileSystemDeviceObject(FileSystemDeviceObject)) break;
+                ASSERT(NT_SUCCESS(FailedStatus));
+                FailedStatus = Status;
+            }
         }
+
+        if (!NT_SUCCESS(FailedStatus)) Status = FailedStatus;
 
         ExReleaseResourceLite(&IopDatabaseResource);
 
@@ -1053,5 +1061,75 @@ IoVolumeDeviceToGuid(
 
     ExFreePool(GuidPath.Buffer);
 
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+IoRegisterFsRegistrationChangeMountAware(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PDRIVER_FS_NOTIFICATION DriverNotificationRoutine,
+    _In_ BOOLEAN SynchronizeWithMounts)
+{
+    PAGED_CODE();
+
+    /* TODO: registration is not serialized with mounts in progress, whatever SynchronizeWithMounts says */
+    UNREFERENCED_PARAMETER(SynchronizeWithMounts);
+    return IoRegisterFsRegistrationChange(DriverObject, DriverNotificationRoutine);
+}
+
+static
+NTSTATUS
+IopVolumeDeviceFromName(
+    _In_ PUNICODE_STRING VolumeDeviceName,
+    _Out_ PFILE_OBJECT *FileObject,
+    _Out_ PDEVICE_OBJECT *DeviceObject)
+{
+    if (VolumeDeviceName == NULL || VolumeDeviceName->Buffer == NULL || VolumeDeviceName->Length == 0)
+        return STATUS_INVALID_PARAMETER;
+    return IoGetDeviceObjectPointer(VolumeDeviceName, FILE_READ_ATTRIBUTES, FileObject, DeviceObject);
+}
+
+NTSTATUS
+NTAPI
+IoVolumeDeviceNameToGuidPath(
+    _In_ PUNICODE_STRING VolumeDeviceName,
+    _Out_ PUNICODE_STRING GuidPath)
+{
+    PFILE_OBJECT FileObject;
+    PDEVICE_OBJECT DeviceObject;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (GuidPath == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = IopVolumeDeviceFromName(VolumeDeviceName, &FileObject, &DeviceObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = IoVolumeDeviceToGuidPath(FileObject->DeviceObject, GuidPath);
+    ObDereferenceObject(FileObject);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+IoVolumeDeviceNameToGuid(
+    _In_ PUNICODE_STRING VolumeDeviceName,
+    _Out_ GUID *Guid)
+{
+    PFILE_OBJECT FileObject;
+    PDEVICE_OBJECT DeviceObject;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Guid == NULL)
+        return STATUS_INVALID_PARAMETER;
+    Status = IopVolumeDeviceFromName(VolumeDeviceName, &FileObject, &DeviceObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = IoVolumeDeviceToGuid(FileObject->DeviceObject, Guid);
+    ObDereferenceObject(FileObject);
     return Status;
 }

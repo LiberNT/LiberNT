@@ -269,6 +269,47 @@ MMixerFindAudioDataRange(
     return MM_STATUS_UNSUCCESSFUL;
 }
 
+static
+VOID
+MMixerSelectPinInterface(
+    IN PMIXER_CONTEXT MixerContext,
+    IN HANDLE hDevice,
+    IN ULONG PinId,
+    IN OUT PKSPIN_CONNECT PinConnect)
+{
+    KSP_PIN PinProperty;
+    UCHAR Buffer[sizeof(KSMULTIPLE_ITEM) + 8 * sizeof(KSIDENTIFIER)];
+    PKSMULTIPLE_ITEM Item = (PKSMULTIPLE_ITEM)Buffer;
+    PKSIDENTIFIER Interface = (PKSIDENTIFIER)(Item + 1);
+    ULONG BytesReturned = 0, Index, Count;
+    BOOLEAN Standard = FALSE, Looped = FALSE;
+
+    PinProperty.Reserved = 0;
+    PinProperty.PinId = PinId;
+    PinProperty.Property.Set = KSPROPSETID_Pin;
+    PinProperty.Property.Id = KSPROPERTY_PIN_INTERFACES;
+    PinProperty.Property.Flags = KSPROPERTY_TYPE_GET;
+
+    if (MixerContext->Control(hDevice, IOCTL_KS_PROPERTY, &PinProperty, sizeof(KSP_PIN), Buffer, sizeof(Buffer),
+                              &BytesReturned) != MM_STATUS_SUCCESS ||
+        BytesReturned < sizeof(KSMULTIPLE_ITEM))
+        return;
+
+    Count = min(Item->Count, (BytesReturned - sizeof(KSMULTIPLE_ITEM)) / sizeof(KSIDENTIFIER));
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (!IsEqualGUIDAligned(&Interface[Index].Set, &KSINTERFACESETID_Standard))
+            continue;
+        if (Interface[Index].Id == KSINTERFACE_STANDARD_STREAMING)
+            Standard = TRUE;
+        else if (Interface[Index].Id == KSINTERFACE_STANDARD_LOOPED_STREAMING)
+            Looped = TRUE;
+    }
+
+    if (Looped && !Standard)
+        PinConnect->Interface.Id = KSINTERFACE_STANDARD_LOOPED_STREAMING;
+}
+
 MIXER_STATUS
 MMixerOpenWavePin(
     IN PMIXER_CONTEXT MixerContext,
@@ -307,6 +348,7 @@ MMixerOpenWavePin(
 
     /* initialize pin connect struct */
     MMixerInitializePinConnect(PinConnect, PinId);
+    MMixerSelectPinInterface(MixerContext, MixerData->hDevice, PinId, PinConnect);
 
     /* get offset to dataformat */
     DataFormat = (PKSDATAFORMAT_WAVEFORMATEX) (PinConnect + 1);

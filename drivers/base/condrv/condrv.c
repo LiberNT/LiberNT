@@ -1090,18 +1090,30 @@ CdConsoleIoctl(
         {
             PCD_CTRL_EVENT Event = Irp->AssociatedIrp.SystemBuffer;
             PCD_PROCESS Caller;
-            ULONG GroupId;
+            ULONG EventType, GroupId;
+            NTSTATUS Status;
+            BOOLEAN Queued = FALSE;
 
             if (InLength != sizeof(*Event))
                 return STATUS_INVALID_PARAMETER;
-            if (Event->Event != CD_CTRL_C_EVENT && Event->Event != CD_CTRL_BREAK_EVENT)
+            EventType = Event->Event;
+            if (EventType != CD_CTRL_C_EVENT && EventType != CD_CTRL_BREAK_EVENT)
                 return STATUS_NOT_IMPLEMENTED;
             Caller = CdFindProcess(PsGetCurrentProcess());
             GroupId = Event->GroupId ? Event->GroupId : (Caller ? Caller->GroupId : 0);
             if (!GroupId)
                 return STATUS_INVALID_PARAMETER;
+            /* TODO: whether a Ctrl+C sent to an explicit process group also ends the server's pending line read */
+            if (EventType == CD_CTRL_C_EVENT && !Event->GroupId && Console->Server)
+            {
+                /* The server ends its pending line read and completes the request; Event may be gone after this */
+                KeAcquireSpinLockAtDpcLevel(&Console->Lock);
+                Queued = (CdQueueIrp(Console->Server, File, Irp, Code, 0, Event, InLength, 0) == STATUS_PENDING);
+                KeReleaseSpinLockFromDpcLevel(&Console->Lock);
+            }
             *Unlocked = TRUE;
-            return CdPropagateCtrl(Console, Event->Event, GroupId, OldIrql);
+            Status = CdPropagateCtrl(Console, EventType, GroupId, OldIrql);
+            return Queued ? STATUS_PENDING : Status;
         }
 
         case IOCTL_CONDRV_GET_PROCESS_LIST:

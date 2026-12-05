@@ -4914,6 +4914,7 @@ Return Value:
             {
                 PSTORAGE_READ_CAPACITY readCapacity = (PSTORAGE_READ_CAPACITY)outputBuffer;
 
+                RtlZeroMemory(readCapacity, sizeof(STORAGE_READ_CAPACITY));
                 readCapacity->Version = sizeof(STORAGE_READ_CAPACITY);
                 readCapacity->Size = sizeof(STORAGE_READ_CAPACITY);
 

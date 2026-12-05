@@ -215,6 +215,7 @@ HalpGicv3SendSgi(
     if ((TargetSet == 0) || (SgiId > 15))
         return;
 
+    ARM64_DSB(ISHST);
     Remaining = TargetSet;
     MaxAffinityBits = sizeof(KAFFINITY) * 8;
 

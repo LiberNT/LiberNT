@@ -10,6 +10,65 @@
 
 #include "precomp.h"
 
+#define PACKET_DATA_LOOKASIDE_SIZE 2048
+
+/* Keeps the data that follows 16-byte aligned, as a pool block is. */
+typedef struct _PACKET_DATA_HEADER
+{
+    ULONG FromLookaside;
+    ULONG Reserved[3];
+} PACKET_DATA_HEADER, *PPACKET_DATA_HEADER;
+
+C_ASSERT(sizeof(PACKET_DATA_HEADER) == 16);
+
+static NPAGED_LOOKASIDE_LIST PacketDataLookaside;
+static volatile LONG PacketDataReady;
+
+VOID PacketDataInitialize(VOID)
+{
+    ASSERT(!PacketDataReady);
+    ExInitializeNPagedLookasideList(&PacketDataLookaside, NULL, NULL, 0,
+                                    sizeof(PACKET_DATA_HEADER) + PACKET_DATA_LOOKASIDE_SIZE,
+                                    PACKET_BUFFER_TAG, 0);
+    InterlockedExchange(&PacketDataReady, 1);
+}
+
+VOID PacketDataShutdown(VOID)
+{
+    if (InterlockedExchange(&PacketDataReady, 0) != 0)
+        ExDeleteNPagedLookasideList(&PacketDataLookaside);
+}
+
+static PCHAR AllocatePacketData(UINT Len)
+{
+    PPACKET_DATA_HEADER Header;
+    BOOLEAN FromLookaside;
+
+    FromLookaside = Len <= PACKET_DATA_LOOKASIDE_SIZE && ReadAcquire(&PacketDataReady);
+    if (FromLookaside)
+        Header = ExAllocateFromNPagedLookasideList(&PacketDataLookaside);
+    else if (Len <= MAXULONG - sizeof(*Header))
+        Header = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Header) + Len, PACKET_BUFFER_TAG);
+    else
+        Header = NULL;
+    if (!Header)
+        return NULL;
+
+    Header->FromLookaside = FromLookaside;
+    return (PCHAR)(Header + 1);
+}
+
+static VOID FreePacketData(PVOID Data)
+{
+    PPACKET_DATA_HEADER Header = (PPACKET_DATA_HEADER)Data - 1;
+
+    ASSERT(Header->FromLookaside <= 1);
+    if (Header->FromLookaside && ReadAcquire(&PacketDataReady))
+        ExFreeToNPagedLookasideList(&PacketDataLookaside, Header);
+    else
+        ExFreePoolWithTag(Header, PACKET_BUFFER_TAG);
+}
+
 static inline
 INT SkipToOffset(
     PNDIS_BUFFER Buffer,
@@ -330,20 +389,20 @@ NDIS_STATUS AllocatePacketWithBuffer( PNDIS_PACKET *NdisPacket,
     NDIS_STATUS Status;
     PCHAR NewData;
 
-    NewData = ExAllocatePoolWithTag( NonPagedPool, Len, PACKET_BUFFER_TAG );
+    NewData = AllocatePacketData( Len );
     if( !NewData ) return NDIS_STATUS_RESOURCES;
 
     if( Data ) RtlCopyMemory(NewData, Data, Len);
 
     NdisAllocatePacket( &Status, &Packet, GlobalPacketPool );
     if( Status != NDIS_STATUS_SUCCESS ) {
-	ExFreePoolWithTag( NewData, PACKET_BUFFER_TAG );
+	FreePacketData( NewData );
 	return Status;
     }
 
     NdisAllocateBuffer( &Status, &Buffer, GlobalBufferPool, NewData, Len );
     if( Status != NDIS_STATUS_SUCCESS ) {
-	ExFreePoolWithTag( NewData, PACKET_BUFFER_TAG );
+	FreePacketData( NewData );
 	FreeNdisPacket( Packet );
 	return Status;
     }
@@ -379,7 +438,7 @@ VOID FreeNdisPacket
 	TI_DbgPrint(DEBUG_PBUFFER, ("Freeing ndis buffer (0x%X)\n", Buffer));
         NdisFreeBuffer(Buffer);
 	TI_DbgPrint(DEBUG_PBUFFER, ("Freeing exal buffer (0x%X)\n", Data));
-        ExFreePoolWithTag(Data, PACKET_BUFFER_TAG);
+        FreePacketData(Data);
     }
 
     /* Finally free the NDIS packet descriptor */

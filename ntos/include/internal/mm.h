@@ -603,6 +603,23 @@ MmSetMemoryPriorityProcess(
     _In_ PEPROCESS Process,
     _In_ UCHAR MemoryPriority);
 
+VOID
+NTAPI
+MmUpdateProcessCounters(
+    _Inout_ PEPROCESS Process);
+
+VOID
+NTAPI
+MmSetProcessForegroundMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Foreground);
+
+VOID
+NTAPI
+MmSetProcessCriticalMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Critical);
+
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI
@@ -696,6 +713,16 @@ MmMoveProcessToSession(
     _Inout_ PEPROCESS Process,
     _In_ ULONG SessionId);
 
+PVOID
+NTAPI
+MmGetNextSession(
+    _Inout_opt_ PVOID SessionEntry);
+
+BOOLEAN
+NTAPI
+MmIsSessionImageAddress(
+    _In_ PVOID Address);
+
 VOID
 NTAPI
 MmQuitNextSession(
@@ -710,6 +737,11 @@ NTSTATUS
 NTAPI
 MmSessionDelete(
     _In_ ULONG SessionId);
+
+NTSTATUS
+NTAPI
+MmSessionAddDriver(
+    _In_ PVOID DriverObject);
 
 NTSTATUS
 NTAPI

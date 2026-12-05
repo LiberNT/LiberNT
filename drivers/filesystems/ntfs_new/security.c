@@ -219,8 +219,6 @@ NTAPI
 NtfsFsdQuerySecurity(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                      _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     PIO_STACK_LOCATION IrpSp;
     PFileContextBlock FileCB;
     PVolumeContextBlock VolCB;
@@ -370,8 +368,6 @@ NTAPI
 NtfsFsdSetSecurity(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                    _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     PIO_STACK_LOCATION IrpSp;
     PFileContextBlock FileCB;
     PVolumeContextBlock VolCB;

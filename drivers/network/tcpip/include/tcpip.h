@@ -74,17 +74,17 @@
 
 /* DWORD network to host byte order conversion for i386 */
 #define DN2H(dw) \
-    ((((dw) & 0xFF000000L) >> 24) | \
-	 (((dw) & 0x00FF0000L) >> 8) | \
-	 (((dw) & 0x0000FF00L) << 8) | \
-	 (((dw) & 0x000000FFL) << 24))
+    ((((dw) & 0xFF000000UL) >> 24) | \
+	 (((dw) & 0x00FF0000UL) >> 8) | \
+	 (((dw) & 0x0000FF00UL) << 8) | \
+	 (((dw) & 0x000000FFUL) << 24))
 
 /* DWORD host to network byte order conversion for i386 */
 #define DH2N(dw) \
-	((((dw) & 0xFF000000L) >> 24) | \
-	 (((dw) & 0x00FF0000L) >> 8) | \
-	 (((dw) & 0x0000FF00L) << 8) | \
-	 (((dw) & 0x000000FFL) << 24))
+	((((dw) & 0xFF000000UL) >> 24) | \
+	 (((dw) & 0x00FF0000UL) >> 8) | \
+	 (((dw) & 0x0000FF00UL) << 8) | \
+	 (((dw) & 0x000000FFUL) << 24))
 
 /* WORD network to host order conversion for i386 */
 #define WN2H(w) \

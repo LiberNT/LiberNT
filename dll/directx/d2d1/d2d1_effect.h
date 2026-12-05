@@ -23,7 +23,7 @@
 
 struct d2d_effect_context
 {
-    ID2D1EffectContext ID2D1EffectContext_iface;
+    ID2D1EffectContext2 ID2D1EffectContext2_iface;
     LONG refcount;
 
     struct d2d_device_context *device_context;
@@ -94,6 +94,7 @@ struct d2d_transform
             D2D1_EXTEND_MODE mode_y;
         } border;
         D2D1_RECT_L bounds;
+        ID2D1Effect *effect;
     };
 
     UINT32 input_count;

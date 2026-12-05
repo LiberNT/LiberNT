@@ -466,6 +466,32 @@ extern "C" HRESULT WINAPI SHSetKnownFolderPath(REFKNOWNFOLDERID id, DWORD flags,
     return hr;
 }
 
+extern "C" HRESULT WINAPI SHSetFolderPathW(int csidl, HANDLE token, DWORD flags, PCWSTR path)
+{
+    if (flags || !path || !*path) return E_INVALIDARG;
+    KNOWNFOLDERID id;
+    KF_CATEGORY category;
+    if (FAILED(SHELL_GetKnownFolderInfo(csidl & ~CSIDL_FLAG_MASK, &id, &category))) return E_INVALIDARG;
+    WCHAR expanded[MAX_PATH], unexpanded[MAX_PATH];
+    DWORD length = token ? (ExpandEnvironmentStringsForUserW(token, path, expanded, _countof(expanded)) ? 1 : 0) :
+                           ExpandEnvironmentStringsW(path, expanded, _countof(expanded));
+    if (!length) return HRESULT_FROM_WIN32(GetLastError());
+    if (length > _countof(expanded)) return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    PCWSTR stored = expanded;
+    if (!(csidl & CSIDL_FLAG_DONT_UNEXPAND) &&
+        PathUnExpandEnvStringsForUserW(token, expanded, unexpanded, _countof(unexpanded)))
+        stored = unexpanded;
+    return SHSetKnownFolderPath(id, KF_FLAG_DONT_UNEXPAND, token, stored);
+}
+
+extern "C" HRESULT WINAPI SHSetFolderPathA(int csidl, HANDLE token, DWORD flags, PCSTR path)
+{
+    WCHAR wide[MAX_PATH];
+    if (!path) return SHSetFolderPathW(csidl, token, flags, NULL);
+    if (!MultiByteToWideChar(CP_ACP, 0, path, -1, wide, _countof(wide))) return HRESULT_FROM_WIN32(GetLastError());
+    return SHSetFolderPathW(csidl, token, flags, wide);
+}
+
 static HRESULT RegisterKnownFolder(REFKNOWNFOLDERID id, const KNOWNFOLDER_DEFINITION *definition)
 {
     if (!definition || !definition->pszName || !*definition->pszName || IsEqualGUID(id, GUID_NULL) ||

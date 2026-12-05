@@ -14,6 +14,12 @@ float __cdecl acoshf(float x)
 	union {float f; uint32_t i;} u = {x};
 	uint32_t a = u.i & 0x7fffffff;
 
+	if (a > 0x7f800000)
+		return x;
+	if (x < 1) {
+		errno = EDOM;
+		return fabsf((x-x)/0.0f);
+	}
 	if (a < 0x3f800000+(1<<23))
 		/* |x| < 2, invalid if x < 1 */
 		/* up to 2ulp error in [1,1.125] */

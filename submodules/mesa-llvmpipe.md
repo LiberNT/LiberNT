@@ -45,6 +45,23 @@ builds a payload from the vendored Mesa source and static Windows LLVM
 installations; publish a new release name and update the pinned hashes when
 Mesa or LLVM changes.
 
+### Installed systems
+
+On an installed AMD64 system with a basic display adapter, select
+**LLVMpipe and Lavapipe software OpenGL and Vulkan (x64)** in LiberNT Setup
+or install the matching AMD64 MSI from the Mesa payload release. Restart
+after installing it so applications see the new graphics driver registration.
+
+On QEMU standard VGA, the package restored Direct3D 10 and 11 device creation
+on an image without the Vulkan loader. After building and installing a
+separate AMD64 image with the loader, the Mesa 26.2.2-2 MSI and a restart
+enabled both default and WARP Direct3D 12 device creation through Lavapipe.
+
+For a source-built image, run `scripts/feeds update mesa` before configuring
+the build to include `vulkan-1.dll`. If CMake prints that the Mesa feed is
+missing, fetch the feed, reconfigure and rebuild the image. The optional
+MSI supplies the Vulkan driver and manifest. The image supplies the loader.
+
 ### From source
 
 `MESA_LLVMPIPE_FROM_SOURCE=ON` keeps the previous integration described below:

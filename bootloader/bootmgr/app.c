@@ -59,7 +59,8 @@ BmStartApplication(
     _In_ PBM_STARTUP Startup,
     _Out_ PBOOLEAN Cancelled)
 {
-    WCHAR Options[BM_PATH_CHARS + BCD_ID_CHARS + BM_STARTUP_CHARS];
+    WCHAR Options[BM_PATH_CHARS + BCD_ID_CHARS + BM_STARTUP_CHARS +
+                  BM_LOAD_OPTIONS_CHARS + RTL_NUMBER_OF(BM_LOAD_OPTIONS_PREFIX)];
     WCHAR Path[BM_PATH_CHARS];
     PIMAGE_NT_HEADERS NtHeaders;
     BCD_DEVICE BcdDevice;
@@ -118,15 +119,17 @@ BmStartApplication(
 
     if (NtHeaders->OptionalHeader.Subsystem == FwApplicationSubsystem)
     {
-        RtlStringCchPrintfW(Options,
-                            RTL_NUMBER_OF(Options),
-                            L"%s %s %s%lu%s",
-                            Entry->Id,
-                            StorePath,
-                            BM_STARTUP_OPTION,
-                            Startup->Profile,
-                            Startup->UndoUpdate ? L" " BM_UNDO_UPDATE_OPTION : L"");
-        Started = FwStartImage(Image, Size, Options, Cancelled);
+        if (!NT_SUCCESS(RtlStringCchPrintfW(Options, RTL_NUMBER_OF(Options), L"%s %s %s%lu%s%s%s",
+                                            Entry->Id, StorePath, BM_STARTUP_OPTION, Startup->Profile,
+                                            Startup->UndoUpdate ? L" " BM_UNDO_UPDATE_OPTION : L"",
+                                            Entry->EditedOptions ? L" " BM_LOAD_OPTIONS_PREFIX : L"",
+                                            Entry->EditedOptions ? Entry->EditedOptions : L"")))
+        {
+            FwPrint(L"The boot options are too long.\r\n");
+            FwFreePages(Image, Size);
+            return FALSE;
+        }
+        Started = FwStartImage(Path, Image, Size, Options, Cancelled);
         if (!Started && !*Cancelled)
             FwPrint(L"%s did not start the operating system.\r\n", Path);
     }

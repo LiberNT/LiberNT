@@ -1,18 +1,26 @@
 add_subdirectory(makeimg)
 
 list(APPEND SOURCE
+    LayeredWindowAlpha.c
+    TouchProximity.c
     AltTabHook.c
     AnimatedCursor.c
     AttachThreadInput.c
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
+    CallWndProcHookThread.c
+    MinimizeSizeMessage.c
+    MinimizeZOrder.c
     CallWindowProc.c
     CallbackNesting.c
+    ChangeDisplaySettingsReset.c
+    CaptionMetrics.c
     CharFuncs.c
     CloseWindow.c
     ClipboardAccess.c
     ClipboardData.c
+    DeleteItemMessage.c
     FrameMetrics.c
     ComboBox.c
     ControlColorOtherThread.c
@@ -21,9 +29,23 @@ list(APPEND SOURCE
     CursorPresentation.c
     CreateDialog.c
     CreateStructHook.c
+    DesktopClassClone.c
+    DesktopCloseWindows.c
+    DisplayChangeBroadcast.c
+    DisplayChangeDesktops.c
+    DisplayChangeMaximized.c
+    DisplayDeviceAttach.c
+    DisplayDeviceRemoval.c
+    DisplayTopology.c
+    ForegroundLastInput.c
+    RemoteDisplayAdapter.c
+    RemoteDisplayModeRemoval.c
+    RemoteDisplayContent.c
+    RemoteDisplayResize.c
     CreateIconFromResourceEx.c
     CoveredWindow.c
     CreateWindowEx.c
+    CrossThreadChildDestroy.c
     CrossThreadWindowPos.c
     DeferWindowPos.c
     DefFrameProc.c
@@ -45,6 +67,7 @@ list(APPEND SOURCE
     desktop.c
     EditCompositionForm.c
     EmptyClipboard.c
+    EditCreationTitle.c
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterHide.c
@@ -66,6 +89,7 @@ list(APPEND SOURCE
     GetPointerDevices.c
     GetSetWindowInt.c
     GetSystemMetrics.c
+    GetTitleBarInfo.c
     GetTitleBarInfoEx.c
     GetUserObjectInformation.c
     GetWindowPlacement.c
@@ -84,10 +108,12 @@ list(APPEND SOURCE
     KbdLayout.c
     LargeMessageBuffers.c
     keybd_event.c
+    ListBoxSort.c
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
     MaximizedCaptionClick.c
+    MaximizedCaptionDrag.c
     MenuUI.c
     MenuItemData.c
     MenuBarBackground.c
@@ -103,10 +129,13 @@ list(APPEND SOURCE
     NextDlgItem.c
     NonClientPaint.c
     NonClientUpdate.c
+    OccludedPageSwitch.c
     OwnedZOrder.c
     OwnerDestroy.c
     OwnerDrawButtonCues.c
     PersianLayout.c
+    ArabicText.c
+    WindowMirroring.c
     PhysicalPoint.c
     PhysicalToLogicalPoint.c
     LogicalToPhysicalPoint.c
@@ -120,6 +149,8 @@ list(APPEND SOURCE
     ScrollBarRedraw.c
     ScrollBarWndExtra.c
     ScrollDC.c
+    ScrollBarValueRedraw.c
+    ScrollRangeDefault.c
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
@@ -143,13 +174,16 @@ list(APPEND SOURCE
     ShellWindowQueries.c
     ShellWindowZOrder.c
     ShowWindow.c
+    SwitchDesktopActivate.c
     SwitchToThisWindow.c
     SystemMenu.c
     TopmostBand.c
     SystemParametersInfo.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
+    UiStateDefault.c
     UncoveredWindow.c
+    UnpumpedWindow.c
     UpdateRegion.c
     UserHandleGrantAccess.c
     VirtualKey.c
@@ -175,6 +209,7 @@ add_executable(user32_apitest
 target_link_libraries(user32_apitest wine ${PSEH_LIB})
 set_module_type(user32_apitest win32cui)
 add_importlibs(user32_apitest advapi32 imm32 gdi32 gdiplus user32 comctl32 setupapi msvcrt kernel32 ntdll)
+add_importlibs(user32_apitest advapi32 cfgmgr32 imm32 gdi32 gdiplus user32 msvcrt kernel32 ntdll)
 add_pch(user32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET user32_apitest)
 
@@ -189,6 +224,12 @@ set_module_type(user32_apitest_fghide win32gui UNICODE)
 add_importlibs(user32_apitest_fghide user32 msvcrt kernel32)
 add_rostests_file(TARGET user32_apitest_fghide)
 add_dependencies(user32_apitest user32_apitest_fghide)
+
+add_executable(user32_apitest_fglaunch user32_apitest_fglaunch.c)
+set_module_type(user32_apitest_fglaunch win32gui UNICODE)
+add_importlibs(user32_apitest_fglaunch user32 msvcrt kernel32)
+add_rostests_file(TARGET user32_apitest_fglaunch)
+add_dependencies(user32_apitest user32_apitest_fglaunch)
 
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest1.manifest")
 add_rostests_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/verclasstest2.manifest")

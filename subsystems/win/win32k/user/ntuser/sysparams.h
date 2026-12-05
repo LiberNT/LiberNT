@@ -40,6 +40,8 @@ typedef enum _USERPREFMASKS
     UPM_DEFAULT = 0x80003E9E
 } USERPREFMASKS;
 
+#define UPM_CLIENTAREAANIMATION ((ULONGLONG)1 << 33)
+
 typedef enum
 {
     wmCenter = 0,
@@ -64,7 +66,6 @@ typedef struct _SPIVALUES
     HIGHCONTRASTW highcontrast;
     BOOL bScreenReader;
     AUDIODESCRIPTION audiodescription;
-    BOOL bClientAreaAnimation;
     BOOL bDisableOverlappedContent;
     ULONG ulMsgDuration;
     BOOL bSpeechRecognition;
@@ -120,7 +121,7 @@ typedef struct _SPIVALUES
     BOOL bPwrOffActive;
 
     /* UI Effects */
-    DWORD dwUserPrefMask;
+    ULONGLONG dwUserPrefMask;
     BOOL bFontSmoothing;
     UINT uiFontSmoothingType;
     UINT uiFontSmoothingContrast;
@@ -193,6 +194,9 @@ typedef union _SPIBUFFER
 } SPIBUFFER;
 
 extern SPIVALUES gspv;
+
+/* Windows 11 derives the caption button width from the caption height */
+#define SPI_CAPTION_BUTTON_WIDTH(Height) EngMulDiv((Height), 23, 14)
 extern BOOL g_PaintDesktopVersion;
 
 BOOL InitSysParams();

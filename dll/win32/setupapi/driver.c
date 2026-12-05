@@ -457,6 +457,8 @@ AddDriverToList(
             goto cleanup;
         Length += RequiredSize;
     }
+    if (FieldCount < 2)
+        Length++;
     InfIds = HeapAlloc(GetProcessHeap(), 0, Length * sizeof(WCHAR));
     if (!InfIds)
     {
@@ -469,7 +471,10 @@ AddDriverToList(
             goto cleanup;
         pId += RequiredSize;
     }
+    if (FieldCount < 2)
+        *pId++ = UNICODE_NULL;
     *pId = UNICODE_NULL;
+    ASSERT(pId == InfIds + Length - 1);
 
     /* Read SectionName */
     SectionName = MyMalloc(LINE_LEN);
@@ -1975,8 +1980,13 @@ SetupDiGetDriverInfoDetailA(
         return FALSE;
 
     driverInfoElement = (struct DriverInfoElement *)DriverInfoData->Reserved;
-    for (Id = driverInfoElement->InfIds; Id && *Id; Id += strlenW(Id) + 1)
+    Id = driverInfoElement->InfIds;
+    if (Id)
+    {
         IdsLength += WideCharToMultiByte(CP_ACP, 0, Id, -1, NULL, 0, NULL, NULL);
+        for (Id += strlenW(Id) + 1; *Id; Id += strlenW(Id) + 1)
+            IdsLength += WideCharToMultiByte(CP_ACP, 0, Id, -1, NULL, 0, NULL, NULL);
+    }
 
     sizeNeeded = FIELD_OFFSET(SP_DRVINFO_DETAIL_DATA_A, HardwareID[IdsLength]);
     if (RequiredSize)
@@ -2059,8 +2069,14 @@ SetupDiGetDriverInfoDetailW(
         DWORD IdsLength = 1, sizeNeeded;
 
         driverInfoElement = (struct DriverInfoElement *)DriverInfoData->Reserved;
-        for (Id = driverInfoElement->InfIds; Id && *Id; Id += strlenW(Id) + 1)
+        Id = driverInfoElement->InfIds;
+        if (Id)
+        {
+            /* The hardware ID comes first and is empty for a model that names only compatible IDs */
             IdsLength += strlenW(Id) + 1;
+            for (Id += strlenW(Id) + 1; *Id; Id += strlenW(Id) + 1)
+                IdsLength += strlenW(Id) + 1;
+        }
 
         sizeNeeded = FIELD_OFFSET(SP_DRVINFO_DETAIL_DATA_W, HardwareID[IdsLength]);
         if (RequiredSize)
@@ -2088,11 +2104,13 @@ SetupDiGetDriverInfoDetailW(
                 {
                     memcpy(DriverInfoDetailData->HardwareID, driverInfoElement->InfIds, IdsLength * sizeof(WCHAR));
                     Id = driverInfoElement->InfIds + strlenW(driverInfoElement->InfIds) + 1;
-                    if (*driverInfoElement->InfIds && *Id)
+                    if (*Id)
                     {
                         DriverInfoDetailData->CompatIDsOffset = (DWORD)(Id - driverInfoElement->InfIds);
                         DriverInfoDetailData->CompatIDsLength = IdsLength - DriverInfoDetailData->CompatIDsOffset;
+                        ASSERT(DriverInfoDetailData->CompatIDsLength > 1);
                     }
+                    ASSERT(DriverInfoDetailData->HardwareID[IdsLength - 1] == UNICODE_NULL);
                 }
                 ret = TRUE;
             }
@@ -2280,6 +2298,8 @@ SetupDiInstallDriverFiles(
             goto done;
         }
 
+        if (!SETUPAPI_PublishSelectedDriver(SelectedDriver))
+            TRACE("%s stays unpublished (error 0x%lx)\n", debugstr_w(SelectedDriver->Details.InfFileName), GetLastError());
         SourceDirectory = SETUPAPI_GetInfSourceDirectory(SelectedDriver->InfFileDetails, SourceBuffer);
 
         ret = SetupDiGetActualSectionToInstallW(
@@ -2495,7 +2515,8 @@ DriverDatabaseRecordRegistry(
     IN HINF hInf,
     IN HKEY Parent,
     IN PCWSTR Name,
-    IN PCWSTR Section)
+    IN PCWSTR Section,
+    IN HKEY PropertyRoot)
 {
     INFCONTEXT Context;
     HKEY Key;
@@ -2505,7 +2526,7 @@ DriverDatabaseRecordRegistry(
     if (RegCreateKeyExW(Parent, Name, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &Key, NULL) != ERROR_SUCCESS)
         return;
 
-    SETUPAPI_RecordRelativeRegistry(hInf, Section, Key);
+    SETUPAPI_RecordRelativeRegistry(hInf, Section, Key, PropertyRoot);
     DriverDatabaseCloseKey(Parent, Name, Key);
 }
 
@@ -2767,7 +2788,7 @@ DriverDatabaseRecordConfiguration(
             }
 
             if (SetupGetStringFieldW(&Context, 3, ServiceSection, ARRAY_SIZE(ServiceSection), NULL) && ServiceSection[0])
-                DriverDatabaseRecordRegistry(hInf, Services, Service, ServiceSection);
+                DriverDatabaseRecordRegistry(hInf, Services, Service, ServiceSection, NULL);
         }
         DriverDatabaseCloseKey(Configuration, L"Services", Services);
     }
@@ -2781,8 +2802,8 @@ DriverDatabaseRecordConfiguration(
     }
 
     swprintf(Path, ARRAY_SIZE(Path), L"%s.HW", Section);
-    DriverDatabaseRecordRegistry(hInf, Configuration, L"Device", Path);
-    DriverDatabaseRecordRegistry(hInf, Configuration, L"Driver", Section);
+    DriverDatabaseRecordRegistry(hInf, Configuration, L"Device", Path, Configuration);
+    DriverDatabaseRecordRegistry(hInf, Configuration, L"Driver", Section, NULL);
 
     RegCloseKey(Configuration);
 }
@@ -3309,3 +3330,58 @@ SETUPAPI_FindDeviceExtensions(
     *Count = Used;
     return TRUE;
 }
+
+#ifdef __REACTOS__
+/***********************************************************************
+ *		SetupDiGetDriverInstallParamsA (SETUPAPI.@)
+ */
+BOOL WINAPI
+SetupDiGetDriverInstallParamsA(
+    IN HDEVINFO DeviceInfoSet,
+    IN PSP_DEVINFO_DATA DeviceInfoData OPTIONAL,
+    IN PSP_DRVINFO_DATA_A DriverInfoData,
+    OUT PSP_DRVINSTALL_PARAMS DriverInstallParams)
+{
+    SP_DRVINFO_DATA_V2_W DriverInfoW;
+
+    if (!DriverInfoData)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (DriverInfoData->cbSize != sizeof(SP_DRVINFO_DATA_V1_A) && DriverInfoData->cbSize != sizeof(SP_DRVINFO_DATA_V2_A))
+    {
+        SetLastError(ERROR_INVALID_USER_BUFFER);
+        return FALSE;
+    }
+    if (DriverInfoData->DriverType != SPDIT_CLASSDRIVER && DriverInfoData->DriverType != SPDIT_COMPATDRIVER)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    ZeroMemory(&DriverInfoW, sizeof(DriverInfoW));
+    DriverInfoW.cbSize = sizeof(DriverInfoW);
+    DriverInfoW.DriverType = DriverInfoData->DriverType;
+    DriverInfoW.Reserved = DriverInfoData->Reserved;
+    return SetupDiGetDriverInstallParamsW(DeviceInfoSet, DeviceInfoData, (PSP_DRVINFO_DATA_W)&DriverInfoW, DriverInstallParams);
+}
+
+/***********************************************************************
+ *		SetupDiCancelDriverInfoSearch (SETUPAPI.@)
+ */
+BOOL WINAPI
+SetupDiCancelDriverInfoSearch(
+    IN HDEVINFO DeviceInfoSet)
+{
+    if (!DeviceInfoSet || DeviceInfoSet == INVALID_HANDLE_VALUE ||
+        ((struct DeviceInfoSet *)DeviceInfoSet)->magic != SETUP_DEVICE_INFO_SET_MAGIC)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
+    SetLastError(ERROR_INVALID_HANDLE);
+    return FALSE;
+}
+#endif

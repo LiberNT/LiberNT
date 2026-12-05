@@ -76,17 +76,18 @@ echo !_PRE_PARAM! | findstr /I "CMAKE_BUILD_TYPE" > NUL && set "_BUILD_TYPE_FROM
 goto prescan_loop
 :prescan_done
 
-REM rosconfig (menuconfig): the host tool is built below the source tree, while
+REM lntconfig (menuconfig): the host tool is built below the source tree, while
 REM every output tree owns its configuration cache and CMake pre-load file.
-set "_ROSCONFIG_DIR=%~dp0.rosconfig"
-set "_ROSCONFIG_BUILD=%~dp0sdk\tools\rosconfig\build.cmd"
-set "_ROSCONFIG_DEF=%~dp0sdk\cmake\rosconfig.def"
-set "_ROSCONFIG_BIN=%_ROSCONFIG_DIR%\rosconfig.exe"
-set "_ROSCONFIG_STATE_DIR="
-set "_ROSCONFIG_CACHE="
-set "_ROSCONFIG_OVERRIDES="
-set "_ROSCONFIG_OK=0"
-set "_ROSCONFIG_EXIT_SKIP_CONFIGURE=3"
+set "_LNTCONFIG_DIR=%~dp0.lntconfig"
+set "_LNTCONFIG_BUILD=%~dp0sdk\tools\lntconfig\build.cmd"
+set "_LNTCONFIG_DEF=%~dp0sdk\cmake\lntconfig.def"
+set "_LNTCONFIG_BIN=%_LNTCONFIG_DIR%\lntconfig.exe"
+set "_LNTCONFIG_STATE_DIR="
+set "_LNTCONFIG_CACHE="
+set "_LNTCONFIG_OVERRIDES="
+set "_LNTCONFIG_OK=0"
+set "_LNTCONFIG_EXIT_SKIP_CONFIGURE=3"
+call :lntconfig_migrate_dir "%~dp0."
 
 REM Track whether the user explicitly specified arch via /arch=
 set "_ARCH_FROM_FLAG=0"
@@ -106,16 +107,16 @@ if exist "%CD%\CMakeCache.txt" (
     )
     if "%_BT_FROM_FLAG%" == "0" if "%_BUILD_TYPE_FROM_USER%" == "0" for /f "tokens=2 delims==" %%v in ('findstr /b /c:"CMAKE_BUILD_TYPE:" "%CD%\CMakeCache.txt"') do set "_BUILD_TYPE=%%v"
 )
-if exist "%CD%\.rosconfig\config.cache" (
-    if not defined _ARCH for /f "tokens=2 delims==" %%v in ('findstr /b /c:"ARCH=" "%CD%\.rosconfig\config.cache"') do (
+if exist "%CD%\.lntconfig\config.cache" (
+    if not defined _ARCH for /f "tokens=2 delims==" %%v in ('findstr /b /c:"ARCH=" "%CD%\.lntconfig\config.cache"') do (
         set "_ARCH=%%v"
         set "_ARCH_FROM_OUTPUT=1"
     )
-    if "%_CC_FROM_FLAG%" == "0" for /f "tokens=2 delims==" %%v in ('findstr /b /c:"TOOLCHAIN=" "%CD%\.rosconfig\config.cache"') do (
+    if "%_CC_FROM_FLAG%" == "0" for /f "tokens=2 delims==" %%v in ('findstr /b /c:"TOOLCHAIN=" "%CD%\.lntconfig\config.cache"') do (
         if /I "%%v" == "clang" set "_USE_LLVM_MINGW=1"
         if /I "%%v" == "gcc" set "_USE_LLVM_MINGW=0"
     )
-    if "%_BT_FROM_FLAG%" == "0" if "%_BUILD_TYPE_FROM_USER%" == "0" for /f "tokens=2 delims==" %%v in ('findstr /b /c:"BUILD_TYPE=" "%CD%\.rosconfig\config.cache"') do set "_BUILD_TYPE=%%v"
+    if "%_BT_FROM_FLAG%" == "0" if "%_BUILD_TYPE_FROM_USER%" == "0" for /f "tokens=2 delims==" %%v in ('findstr /b /c:"BUILD_TYPE=" "%CD%\.lntconfig\config.cache"') do set "_BUILD_TYPE=%%v"
 )
 
 REM Resolve effective arch: /arch flag wins; otherwise the current RosBE
@@ -426,59 +427,60 @@ if "!_CONFIGURE_FROM_SOURCE!" == "0" if /I not "!_CURRENT_OUTPUT_DIR!" == "!_EXP
     goto quit
 )
 
-set "_ROSCONFIG_STATE_DIR=%CD%\.rosconfig"
-set "_ROSCONFIG_CACHE=!_ROSCONFIG_STATE_DIR!\config.cache"
-set "_ROSCONFIG_OVERRIDES=!_ROSCONFIG_STATE_DIR!\overrides.cmake"
-if not exist "!_ROSCONFIG_STATE_DIR!" mkdir "!_ROSCONFIG_STATE_DIR!"
+call :lntconfig_migrate_dir "%CD%"
+set "_LNTCONFIG_STATE_DIR=%CD%\.lntconfig"
+set "_LNTCONFIG_CACHE=!_LNTCONFIG_STATE_DIR!\config.cache"
+set "_LNTCONFIG_OVERRIDES=!_LNTCONFIG_STATE_DIR!\overrides.cmake"
+if not exist "!_LNTCONFIG_STATE_DIR!" mkdir "!_LNTCONFIG_STATE_DIR!"
 
-set "_ROSCONFIG_TC=gcc"
-if "%_USE_LLVM_MINGW%" == "1" set "_ROSCONFIG_TC=clang"
-if "%BUILD_ENVIRONMENT%" == "VS" set "_ROSCONFIG_TC=msvc"
+set "_LNTCONFIG_TC=gcc"
+if "%_USE_LLVM_MINGW%" == "1" set "_LNTCONFIG_TC=clang"
+if "%BUILD_ENVIRONMENT%" == "VS" set "_LNTCONFIG_TC=msvc"
 
 REM Build the host configurator and persist this output tree's identity.
-if exist "%_ROSCONFIG_BUILD%" (
-    call "%_ROSCONFIG_BUILD%" "%_ROSCONFIG_DIR%" "%_ROSCONFIG_BIN%"
+if exist "%_LNTCONFIG_BUILD%" (
+    call "%_LNTCONFIG_BUILD%" "%_LNTCONFIG_DIR%" "%_LNTCONFIG_BIN%"
     if !ERRORLEVEL! == 0 (
-        set "_ROSCONFIG_OK=1"
-        "%_ROSCONFIG_BIN%" --def "%_ROSCONFIG_DEF%" --cache "!_ROSCONFIG_CACHE!" --defaults --set "ARCH=%ARCH%" --set "TOOLCHAIN=!_ROSCONFIG_TC!" --set "BUILD_TYPE=%_BUILD_TYPE%"
-        if not !ERRORLEVEL! == 0 set "_ROSCONFIG_OK=0"
+        set "_LNTCONFIG_OK=1"
+        "%_LNTCONFIG_BIN%" --def "%_LNTCONFIG_DEF%" --cache "!_LNTCONFIG_CACHE!" --defaults --set "ARCH=%ARCH%" --set "TOOLCHAIN=!_LNTCONFIG_TC!" --set "BUILD_TYPE=%_BUILD_TYPE%"
+        if not !ERRORLEVEL! == 0 set "_LNTCONFIG_OK=0"
     ) else (
-        echo Warning: could not build the rosconfig tool; menuconfig selections will not be applied.
+        echo Warning: could not build the lntconfig tool; menuconfig selections will not be applied.
     )
 ) else (
-    echo Warning: rosconfig build helper is missing; menuconfig selections will not be applied.
+    echo Warning: lntconfig build helper is missing; menuconfig selections will not be applied.
 )
 
 if "%_RUN_MENUCONFIG%" == "1" (
-    if not "!_ROSCONFIG_OK!" == "1" (
-        echo Error: menuconfig requested but the rosconfig tool could not be built.
+    if not "!_LNTCONFIG_OK!" == "1" (
+        echo Error: menuconfig requested but the lntconfig tool could not be built.
         goto quit
     )
-    "%_ROSCONFIG_BIN%" --def "%_ROSCONFIG_DEF%" --cache "!_ROSCONFIG_CACHE!" --menu --ask-configure
-    set "_ROSCONFIG_MENU_STATUS=!ERRORLEVEL!"
-    if "!_ROSCONFIG_MENU_STATUS!" == "!_ROSCONFIG_EXIT_SKIP_CONFIGURE!" (
+    "%_LNTCONFIG_BIN%" --def "%_LNTCONFIG_DEF%" --cache "!_LNTCONFIG_CACHE!" --menu --ask-configure
+    set "_LNTCONFIG_MENU_STATUS=!ERRORLEVEL!"
+    if "!_LNTCONFIG_MENU_STATUS!" == "!_LNTCONFIG_EXIT_SKIP_CONFIGURE!" (
         echo configure.cmd: configuration was not started.
         endlocal & exit /b 0
     )
-    if not "!_ROSCONFIG_MENU_STATUS!" == "0" (
-        if "!_ROSCONFIG_MENU_STATUS!" == "130" echo configure.cmd: menuconfig cancelled; build configuration was not started.
-        endlocal & exit /b !_ROSCONFIG_MENU_STATUS!
+    if not "!_LNTCONFIG_MENU_STATUS!" == "0" (
+        if "!_LNTCONFIG_MENU_STATUS!" == "130" echo configure.cmd: menuconfig cancelled; build configuration was not started.
+        endlocal & exit /b !_LNTCONFIG_MENU_STATUS!
     )
-    "%_ROSCONFIG_BIN%" --def "%_ROSCONFIG_DEF%" --cache "!_ROSCONFIG_CACHE!" --defaults --set "ARCH=%ARCH%" --set "TOOLCHAIN=!_ROSCONFIG_TC!" --set "BUILD_TYPE=%_BUILD_TYPE%"
+    "%_LNTCONFIG_BIN%" --def "%_LNTCONFIG_DEF%" --cache "!_LNTCONFIG_CACHE!" --defaults --set "ARCH=%ARCH%" --set "TOOLCHAIN=!_LNTCONFIG_TC!" --set "BUILD_TYPE=%_BUILD_TYPE%"
     if not !ERRORLEVEL! == 0 goto quit
 )
 
 REM Generate the CMake pre-load fragment owned by this output tree.
-set "_ROSCONFIG_CCACHE=-DENABLE_CCACHE:BOOL=0"
-if "!_ROSCONFIG_OK!" == "1" (
-    "%_ROSCONFIG_BIN%" --def "%_ROSCONFIG_DEF%" --cache "!_ROSCONFIG_CACHE!" --generate "!_ROSCONFIG_OVERRIDES!"
+set "_LNTCONFIG_CCACHE=-DENABLE_CCACHE:BOOL=0"
+if "!_LNTCONFIG_OK!" == "1" (
+    "%_LNTCONFIG_BIN%" --def "%_LNTCONFIG_DEF%" --cache "!_LNTCONFIG_CACHE!" --generate "!_LNTCONFIG_OVERRIDES!"
     if !ERRORLEVEL! == 0 (
-        set "_ROSCONFIG_CCACHE="
+        set "_LNTCONFIG_CCACHE="
     ) else (
-        if exist "!_ROSCONFIG_OVERRIDES!" del /q "!_ROSCONFIG_OVERRIDES!"
+        if exist "!_LNTCONFIG_OVERRIDES!" del /q "!_LNTCONFIG_OVERRIDES!"
     )
 ) else (
-    if exist "!_ROSCONFIG_OVERRIDES!" del /q "!_ROSCONFIG_OVERRIDES!"
+    if exist "!_LNTCONFIG_OVERRIDES!" del /q "!_LNTCONFIG_OVERRIDES!"
 )
 
 if "%VS_SOLUTION%" == "1" (
@@ -523,7 +525,7 @@ if EXIST CMakeCache.txt (
 )
 
 if "%BUILD_ENVIRONMENT%" == "MinGW" (
-    cmake -G %CMAKE_GENERATOR% %_ROSCONFIG_CCACHE% -DCMAKE_TOOLCHAIN_FILE:FILEPATH=%MINGW_TOOCHAIN_FILE% -DARCH:STRING=%ARCH% %ROSBE_CMAKE_EXTRA% %BUILD_TOOLS_FLAG% %CMAKE_PARAMS% "%REACTOS_SOURCE_DIR%"
+    cmake -G %CMAKE_GENERATOR% %_LNTCONFIG_CCACHE% -DCMAKE_TOOLCHAIN_FILE:FILEPATH=%MINGW_TOOCHAIN_FILE% -DARCH:STRING=%ARCH% %ROSBE_CMAKE_EXTRA% %BUILD_TOOLS_FLAG% %CMAKE_PARAMS% "%REACTOS_SOURCE_DIR%"
 ) else if %USE_CLANG_CL% == 1 (
     cmake -G %CMAKE_GENERATOR% -DCMAKE_TOOLCHAIN_FILE:FILEPATH=toolchain-msvc.cmake -DARCH:STRING=%ARCH% %BUILD_TOOLS_FLAG% -DUSE_CLANG_CL:BOOL=1 %CMAKE_PARAMS% "%REACTOS_SOURCE_DIR%"
 ) else (
@@ -555,6 +557,14 @@ if "%VS_SOLUTION%" == "1" (
 echo. & echo Configure script complete^^!%ENDV%
 
 goto quit
+
+REM Trees configured before lntconfig was named keep their state in .rosconfig.
+:lntconfig_migrate_dir
+if exist "%~1\.rosconfig\" if not exist "%~1\.lntconfig" (
+    move "%~1\.rosconfig" "%~1\.lntconfig" >nul
+    del /q "%~1\.lntconfig\rosconfig.exe" "%~1\.lntconfig\rosconfig*.obj" "%~1\.lntconfig\rosconfig*.o" "%~1\.lntconfig\rosconfig.compiler" "%~1\.lntconfig\overrides.cmake" 2>nul
+)
+exit /b 0
 
 :cmake_notfound
 echo Unable to find cmake. If it is installed, check your PATH variable.

@@ -1057,7 +1057,7 @@ SdBusSdioEnumerateFunctions(
         return Status;
     }
 
-    DPRINT1("SdBusSdioEnumerateFunctions: CCCR rev=0x%02X spec=0x%02X cap=0x%02X "
+    DPRINT("SdBusSdioEnumerateFunctions: CCCR rev=0x%02X spec=0x%02X cap=0x%02X "
             "bus_if=0x%02X uhs=0x%02X CIS=0x%06lX NumFuncs=%lu\n",
             CccrRev, SdSpecRev, CardCap, BusIfCtrl, UhsSupport,
             CommonCisPointer, NumFunctions);
@@ -1070,7 +1070,7 @@ SdBusSdioEnumerateFunctions(
                 "(0x%08lx)\n", Status);
         return Status;
     }
-    DPRINT1("SdBusSdioEnumerateFunctions: Common CIS VID=0x%04X DID=0x%04X "
+    DPRINT("SdBusSdioEnumerateFunctions: Common CIS VID=0x%04X DID=0x%04X "
             "class=0x%02X\n", CommonVid, CommonDid, CommonClass);
 
     for (FunctionIndex = 1; FunctionIndex <= NumFunctions; FunctionIndex++)
@@ -1139,7 +1139,7 @@ SdBusSdioEnumerateFunctions(
         Info->VendorId = FuncVid;
         Info->DeviceId = FuncDid;
 
-        DPRINT1("SdBusSdioEnumerateFunctions: func %lu std=0x%02X ext=0x%02X "
+        DPRINT("SdBusSdioEnumerateFunctions: func %lu std=0x%02X ext=0x%02X "
                 "class=0x%02X CIS=0x%06lX VID=0x%04X DID=0x%04X\n",
                 FunctionIndex, Info->StandardInterface,
                 Info->ExtendedInterface, Info->FunctionClass,
@@ -1205,7 +1205,7 @@ SdBusSdioEnumerateFunctions(
             if (NT_SUCCESS(Status))
             {
                 SdBusSetHostBusWidth(FdoExtension, 4);
-                DPRINT1("SdBusSdioEnumerateFunctions: SDIO 4-bit bus enabled\n");
+                DPRINT("SdBusSdioEnumerateFunctions: SDIO 4-bit bus enabled\n");
             }
             else
             {
@@ -1233,7 +1233,7 @@ SdBusSdioEnumerateFunctions(
                 if (NT_SUCCESS(Status))
                 {
                     SdBusSetHostHighSpeed(FdoExtension, TRUE);
-                    DPRINT1("SdBusSdioEnumerateFunctions: SDIO high-speed enabled\n");
+                    DPRINT("SdBusSdioEnumerateFunctions: SDIO high-speed enabled\n");
                 }
                 else
                 {
@@ -1302,7 +1302,7 @@ SdBusSdioEnumerateFunctions(
     {
         PSDBUS_SDIO_FUNCTION_INFO Info = &FunctionInfo[FunctionIndex];
 
-        DPRINT1("SdBusCreateSdioFunctionPdo: func=%lu VID=%04X DID=%04X "
+        DPRINT("SdBusCreateSdioFunctionPdo: func=%lu VID=%04X DID=%04X "
                 "class=%u PDO=%p\n", FunctionIndex + 1,
                 Info->VendorId, Info->DeviceId, Info->FunctionClass,
                 FunctionPdos[FunctionIndex]);

@@ -83,18 +83,42 @@ INT WINAPI MulDiv( INT a, INT b, INT c )
     return ret;
 }
 
+static LONG app_policy_check(HANDLE token, void *policy, BOOL *universal)
+{
+    UINT32 length = 0;
+    ULONG container;
+    ULONG len;
+    NTSTATUS status;
+
+    *universal = FALSE;
+    if (!token || !policy)
+        return ERROR_INVALID_PARAMETER;
+
+    status = NtQueryInformationToken(token, TokenIsAppContainer, &container, sizeof(container), &len);
+    if (!NT_SUCCESS(status))
+        return HRESULT_FROM_NT(status);
+
+    *universal = container && GetPackageFullNameFromToken(token, &length, NULL) == ERROR_INSUFFICIENT_BUFFER;
+    return ERROR_SUCCESS;
+}
+
 /***********************************************************************
  *          AppPolicyGetMediaFoundationCodecLoading (KERNELBASE.@)
  */
 
 LONG WINAPI AppPolicyGetMediaFoundationCodecLoading(HANDLE token, AppPolicyMediaFoundationCodecLoading *policy)
 {
-    FIXME("%p, %p\n", token, policy);
+    BOOL universal;
+    LONG error = app_policy_check(token, policy, &universal);
 
-    if(policy)
-        *policy = AppPolicyMediaFoundationCodecLoading_All;
+    if (error == ERROR_INVALID_PARAMETER)
+        return error;
 
-    return ERROR_SUCCESS;
+    if (error != ERROR_SUCCESS)
+        *policy = 0;
+    else
+        *policy = universal ? AppPolicyMediaFoundationCodecLoading_InboxOnly : AppPolicyMediaFoundationCodecLoading_All;
+    return error;
 }
 
 /***********************************************************************
@@ -102,12 +126,17 @@ LONG WINAPI AppPolicyGetMediaFoundationCodecLoading(HANDLE token, AppPolicyMedia
  */
 LONG WINAPI AppPolicyGetProcessTerminationMethod(HANDLE token, AppPolicyProcessTerminationMethod *policy)
 {
-    FIXME("%p, %p\n", token, policy);
+    BOOL universal;
+    LONG error = app_policy_check(token, policy, &universal);
 
-    if(policy)
-        *policy = AppPolicyProcessTerminationMethod_ExitProcess;
+    if (error == ERROR_INVALID_PARAMETER)
+        return error;
 
-    return ERROR_SUCCESS;
+    if (error != ERROR_SUCCESS)
+        *policy = 0;
+    else
+        *policy = universal ? AppPolicyProcessTerminationMethod_TerminateProcess : AppPolicyProcessTerminationMethod_ExitProcess;
+    return error;
 }
 
 /***********************************************************************
@@ -115,12 +144,17 @@ LONG WINAPI AppPolicyGetProcessTerminationMethod(HANDLE token, AppPolicyProcessT
  */
 LONG WINAPI AppPolicyGetThreadInitializationType(HANDLE token, AppPolicyThreadInitializationType *policy)
 {
-    FIXME("%p, %p\n", token, policy);
+    BOOL universal;
+    LONG error = app_policy_check(token, policy, &universal);
 
-    if(policy)
-        *policy = AppPolicyThreadInitializationType_None;
+    if (error == ERROR_INVALID_PARAMETER)
+        return error;
 
-    return ERROR_SUCCESS;
+    if (error != ERROR_SUCCESS)
+        *policy = 0;
+    else
+        *policy = universal ? AppPolicyThreadInitializationType_InitializeWinRT : AppPolicyThreadInitializationType_None;
+    return error;
 }
 
 /***********************************************************************
@@ -128,12 +162,17 @@ LONG WINAPI AppPolicyGetThreadInitializationType(HANDLE token, AppPolicyThreadIn
  */
 LONG WINAPI AppPolicyGetShowDeveloperDiagnostic(HANDLE token, AppPolicyShowDeveloperDiagnostic *policy)
 {
-    FIXME("%p, %p\n", token, policy);
+    BOOL universal;
+    LONG error = app_policy_check(token, policy, &universal);
 
-    if(policy)
-        *policy = AppPolicyShowDeveloperDiagnostic_ShowUI;
+    if (error == ERROR_INVALID_PARAMETER)
+        return error;
 
-    return ERROR_SUCCESS;
+    if (error != ERROR_SUCCESS)
+        *policy = 0;
+    else
+        *policy = universal ? AppPolicyShowDeveloperDiagnostic_None : AppPolicyShowDeveloperDiagnostic_ShowUI;
+    return error;
 }
 
 /***********************************************************************
@@ -141,15 +180,17 @@ LONG WINAPI AppPolicyGetShowDeveloperDiagnostic(HANDLE token, AppPolicyShowDevel
  */
 LONG WINAPI AppPolicyGetWindowingModel(HANDLE token, AppPolicyWindowingModel *policy)
 {
-    static int once;
+    BOOL universal;
+    LONG error = app_policy_check(token, policy, &universal);
 
-    if(!once++)
-        FIXME("%p, %p\n", token, policy);
+    if (error == ERROR_INVALID_PARAMETER)
+        return error;
 
-    if(policy)
-        *policy = AppPolicyWindowingModel_ClassicDesktop;
-
-    return ERROR_SUCCESS;
+    if (error != ERROR_SUCCESS)
+        *policy = 0;
+    else
+        *policy = universal ? AppPolicyWindowingModel_Universal : AppPolicyWindowingModel_ClassicDesktop;
+    return error;
 }
 
 struct counterset_template

@@ -1282,3 +1282,20 @@ BOOL BIDI_GetStrengths(const WCHAR *string, unsigned int count, const SCRIPT_CON
     }
     return TRUE;
 }
+
+#ifdef __REACTOS__
+/* FIXME: Windows counts U+00AD and other characters outside ASCII differently from their Unicode class */
+BOOL BIDI_IsNeutral(WCHAR ch)
+{
+    switch (get_table_entry_32( bidi_direction_table, ch ))
+    {
+    case ON:
+    case WS:
+    case CS:
+    case ES:
+    case ET:
+        return TRUE;
+    }
+    return FALSE;
+}
+#endif

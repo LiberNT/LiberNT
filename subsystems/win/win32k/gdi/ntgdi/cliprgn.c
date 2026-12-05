@@ -70,7 +70,7 @@ GdiSelectVisRgn(
 
     if (!prgn)
     {
-       DPRINT1("SVR: Setting NULL Region\n");
+       DPRINT("SVR: Setting NULL Region\n");
        IntGdiReleaseVisRgn(dc);
        IntSetDefaultRegion(dc);
        DC_UnlockDc(dc);

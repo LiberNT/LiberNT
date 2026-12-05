@@ -197,11 +197,8 @@ FileRecord::FindAttributeInRecord(_In_ AttributeType Type,
                 continue;
             }
 
-            // If no name is specified, return the first attribute with the target type.
-            if (!Name)
-            {
-                return (PAttribute)&Data[DataPtr];
-            }
+            if (!Name && (Type != TypeData || AttributeId || TestAttr->NameLength == 0))
+                return TestAttr;
 
             // Validate name fields before comparing
             if (TestAttr->NameLength &&
@@ -273,7 +270,7 @@ FileRecord::FindAttributeFromList(_In_ AttributeType Type,
 
         if (Entry->Type == (ULONG)Type &&
             Entry->FirstVCN == 0 &&
-            (!Name ||
+            (!Name ? (Type != TypeData || Entry->NameLength == 0) :
              (Entry->NameLength == NameLength &&
               RtlCompareMemory(ListData + Offset + Entry->NameOffset,
                                Name,

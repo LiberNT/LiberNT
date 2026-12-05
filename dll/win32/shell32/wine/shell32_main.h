@@ -95,6 +95,8 @@ extern INT ShellIconBPP;
 BOOL WINAPI Shell_GetImageLists(HIMAGELIST * lpBigList, HIMAGELIST * lpSmallList);
 #ifdef __REACTOS__
 HIMAGELIST SIC_GetImageList(INT iImageList);
+HIMAGELIST SIC_AcquireViewImageList(INT size);
+void SIC_ReleaseViewImageList(HIMAGELIST icons);
 #endif
 
 /* Classes Root */

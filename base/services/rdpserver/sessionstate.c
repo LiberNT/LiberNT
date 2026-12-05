@@ -1,0 +1,38 @@
+/*
+ * PROJECT:     LiberNT RDP console server
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Ask the local session manager for the user of a session
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif193@gmail.com>
+ */
+
+#include "sessionstate.h"
+#include <remoteconsole.h>
+
+BOOL SessionStateUserSid(DWORD session, BYTE *sid)
+{
+    SESSION_STATE_MESSAGE message;
+    DWORD bytes, mode = PIPE_READMODE_MESSAGE;
+    ULONG server = MAXDWORD;
+    HANDLE pipe;
+    BOOL done;
+
+    RtlZeroMemory(&message, sizeof(message));
+    message.Code = SESSION_STATE_QUERY;
+    message.Session = session;
+    pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                       SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+    if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(SESSION_STATE_PIPE, 5000))
+        pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+    if (pipe == INVALID_HANDLE_VALUE)
+        return FALSE;
+    done = GetNamedPipeServerSessionId(pipe, &server) && server == 0 &&
+           SetNamedPipeHandleState(pipe, &mode, NULL, NULL) &&
+           WriteFile(pipe, &message, sizeof(message), &bytes, NULL) &&
+           ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message);
+    CloseHandle(pipe);
+    if (!done || message.Status != ERROR_SUCCESS || !(message.Flags & SESSION_STATE_HAS_USER) ||
+        !IsValidSid((PSID)message.Sid))
+        return FALSE;
+    return CopySid(SECURITY_MAX_SID_SIZE, sid, (PSID)message.Sid);
+}

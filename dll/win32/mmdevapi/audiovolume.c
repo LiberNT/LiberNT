@@ -19,6 +19,9 @@
 #define COBJMACROS
 
 #include <stdarg.h>
+#ifdef __REACTOS__
+#include <math.h>
+#endif
 
 #include "windef.h"
 #include "winbase.h"
@@ -44,6 +47,7 @@ typedef struct AEVImpl {
     LONG ref;
 #ifdef __REACTOS__
     struct reactos_endpoint_volume_state endpoint;
+    GUID device;
     CRITICAL_SECTION callback_lock;
     struct list callbacks;
     struct list instance;
@@ -58,8 +62,8 @@ typedef struct AEVImpl {
 static SRWLOCK endpoint_volume_instances_lock = SRWLOCK_INIT;
 static struct list endpoint_volume_instances = LIST_INIT(endpoint_volume_instances);
 
-#define ENDPOINT_VOLUME_MIN_DB (-96.0f)
-#define ENDPOINT_VOLUME_MAX_DB 0.0f
+#define ENDPOINT_VOLUME_STEPS 51
+#define ENDPOINT_VOLUME_TAPER_DB 35.0
 
 struct endpoint_volume_callback
 {
@@ -87,24 +91,36 @@ static HRESULT endpoint_volume_get_levels(AEVImpl *This, float **levels)
 
 static float endpoint_volume_master(const float *levels, UINT count)
 {
-    float master = 0.0f;
+    float master = levels[0];
     UINT i;
 
-    for (i = 0; i < count; ++i)
+    for (i = 1; i < count; ++i)
         master = max(master, levels[i]);
     return master;
 }
 
-static float endpoint_volume_db_from_scalar(float level)
+/* Windows 11 maps the scalar to dB with 10^(dB/35) normalized over the node's range */
+static float endpoint_volume_db_from_scalar(const AEVImpl *This, float level)
 {
-    return ENDPOINT_VOLUME_MIN_DB +
-           level * (ENDPOINT_VOLUME_MAX_DB - ENDPOINT_VOLUME_MIN_DB);
+    double low = pow(10.0, This->endpoint.min_db / ENDPOINT_VOLUME_TAPER_DB);
+    double high = pow(10.0, This->endpoint.max_db / ENDPOINT_VOLUME_TAPER_DB);
+    float db = (float)(ENDPOINT_VOLUME_TAPER_DB * log10(level * (high - low) + low));
+
+    return min(max(db, This->endpoint.min_db), This->endpoint.max_db);
 }
 
-static float endpoint_volume_scalar_from_db(float level)
+static float endpoint_volume_scalar_from_db(const AEVImpl *This, float level)
 {
-    return (level - ENDPOINT_VOLUME_MIN_DB) /
-           (ENDPOINT_VOLUME_MAX_DB - ENDPOINT_VOLUME_MIN_DB);
+    double low = pow(10.0, This->endpoint.min_db / ENDPOINT_VOLUME_TAPER_DB);
+    double high = pow(10.0, This->endpoint.max_db / ENDPOINT_VOLUME_TAPER_DB);
+    float scalar = (float)((pow(10.0, level / ENDPOINT_VOLUME_TAPER_DB) - low) / (high - low));
+
+    return min(max(scalar, 0.0f), 1.0f);
+}
+
+static BOOL endpoint_volume_db_valid(const AEVImpl *This, float level)
+{
+    return level >= This->endpoint.min_db && level <= This->endpoint.max_db;
 }
 
 static void endpoint_volume_notify(AEVImpl *This, const GUID *ctx)
@@ -136,18 +152,18 @@ static void endpoint_volume_notify(AEVImpl *This, const GUID *ctx)
         ZeroMemory(&notification->guidEventContext,
                    sizeof(notification->guidEventContext));
     notification->bMuted = mute;
-    notification->fMasterVolume =
-        endpoint_volume_master(levels, This->endpoint.channel_count);
+    notification->fMasterVolume = endpoint_volume_scalar_from_db(This,
+        endpoint_volume_master(levels, This->endpoint.channel_count));
     notification->nChannels = This->endpoint.channel_count;
-    memcpy(notification->afChannelVolumes, levels,
-           This->endpoint.channel_count * sizeof(*levels));
+    for (i = 0; i < This->endpoint.channel_count; ++i)
+        notification->afChannelVolumes[i] = endpoint_volume_scalar_from_db(This, levels[i]);
+    i = 0;
 
     AcquireSRWLockShared(&endpoint_volume_instances_lock);
     callback_count = 0;
     LIST_FOR_EACH_ENTRY(other, &endpoint_volume_instances, AEVImpl, instance)
     {
-        if (other->endpoint.mixer_index != This->endpoint.mixer_index ||
-            other->endpoint.volume_control_id != This->endpoint.volume_control_id)
+        if (!IsEqualGUID(&other->device, &This->device))
             continue;
         EnterCriticalSection(&other->callback_lock);
         callback_count += list_count(&other->callbacks);
@@ -159,8 +175,7 @@ static void endpoint_volume_notify(AEVImpl *This, const GUID *ctx)
     {
         LIST_FOR_EACH_ENTRY(other, &endpoint_volume_instances, AEVImpl, instance)
         {
-            if (other->endpoint.mixer_index != This->endpoint.mixer_index ||
-                other->endpoint.volume_control_id != This->endpoint.volume_control_id)
+            if (!IsEqualGUID(&other->device, &This->device))
                 continue;
             EnterCriticalSection(&other->callback_lock);
             LIST_FOR_EACH_ENTRY(entry, &other->callbacks,
@@ -190,28 +205,39 @@ done:
     free(levels);
 }
 
-static HRESULT endpoint_volume_set_master(AEVImpl *This, float level,
-                                          const GUID *ctx)
+static HRESULT endpoint_volume_set_levels(AEVImpl *This, float *levels, const GUID *ctx)
 {
-    float *levels;
-    HRESULT hr;
-    UINT i;
+    HRESULT hr = reactos_endpoint_volume_set(&This->endpoint, levels,
+                                             This->endpoint.channel_count);
 
-    if (level < 0.0f || level > 1.0f)
-        return E_INVALIDARG;
-
-    levels = malloc(This->endpoint.channel_count * sizeof(*levels));
-    if (!levels)
-        return E_OUTOFMEMORY;
-
-    for (i = 0; i < This->endpoint.channel_count; ++i)
-        levels[i] = level;
-    hr = reactos_endpoint_volume_set(&This->endpoint, levels,
-                                     This->endpoint.channel_count);
-    free(levels);
     if (SUCCEEDED(hr))
         endpoint_volume_notify(This, ctx);
     return hr;
+}
+
+static HRESULT endpoint_volume_set_master(AEVImpl *This, float leveldb,
+                                          const GUID *ctx)
+{
+    float *levels, delta;
+    HRESULT hr;
+    UINT i;
+
+    if (!endpoint_volume_db_valid(This, leveldb))
+        return E_INVALIDARG;
+    if (FAILED(hr = endpoint_volume_get_levels(This, &levels)))
+        return hr;
+
+    delta = leveldb - endpoint_volume_master(levels, This->endpoint.channel_count);
+    for (i = 0; i < This->endpoint.channel_count; ++i)
+        levels[i] = min(max(levels[i] + delta, This->endpoint.min_db), This->endpoint.max_db);
+    hr = endpoint_volume_set_levels(This, levels, ctx);
+    free(levels);
+    return hr;
+}
+
+static UINT endpoint_volume_step(float scalar)
+{
+    return min((UINT)(scalar * (ENDPOINT_VOLUME_STEPS - 1) + 0.5f), ENDPOINT_VOLUME_STEPS - 1);
 }
 
 #endif
@@ -229,6 +255,7 @@ static void AudioEndpointVolume_Destroy(AEVImpl *This)
     AcquireSRWLockExclusive(&endpoint_volume_instances_lock);
     list_remove(&This->instance);
     ReleaseSRWLockExclusive(&endpoint_volume_instances_lock);
+    reactos_endpoint_volume_release(&This->endpoint);
 
     LIST_FOR_EACH_ENTRY_SAFE(entry, next, &This->callbacks,
                              struct endpoint_volume_callback, entry)
@@ -374,12 +401,7 @@ static HRESULT WINAPI AEV_SetMasterVolumeLevel(IAudioEndpointVolumeEx *iface, fl
     TRACE("(%p)->(%f,%s)\n", iface, leveldb, debugstr_guid(ctx));
 
 #ifdef __REACTOS__
-    if (leveldb < ENDPOINT_VOLUME_MIN_DB || leveldb > ENDPOINT_VOLUME_MAX_DB)
-        return E_INVALIDARG;
-
-    return endpoint_volume_set_master(This,
-                                      endpoint_volume_scalar_from_db(leveldb),
-                                      ctx);
+    return endpoint_volume_set_master(This, leveldb, ctx);
 #else
     if(leveldb < -100.f || leveldb > 0.f)
         return E_INVALIDARG;
@@ -394,8 +416,11 @@ static HRESULT WINAPI AEV_SetMasterVolumeLevelScalar(IAudioEndpointVolumeEx *ifa
 {
     TRACE("(%p)->(%f,%s)\n", iface, level, debugstr_guid(ctx));
 #ifdef __REACTOS__
+    if (level < 0.0f || level > 1.0f)
+        return E_INVALIDARG;
     return endpoint_volume_set_master(impl_from_IAudioEndpointVolumeEx(iface),
-                                      level, ctx);
+                                      endpoint_volume_db_from_scalar(impl_from_IAudioEndpointVolumeEx(iface), level),
+                                      ctx);
 #else
     FIXME("stub\n");
     return E_NOTIMPL;
@@ -418,8 +443,7 @@ static HRESULT WINAPI AEV_GetMasterVolumeLevel(IAudioEndpointVolumeEx *iface, fl
 
         if (FAILED(hr = endpoint_volume_get_levels(This, &levels)))
             return hr;
-        *leveldb = endpoint_volume_db_from_scalar(
-            endpoint_volume_master(levels, This->endpoint.channel_count));
+        *leveldb = endpoint_volume_master(levels, This->endpoint.channel_count);
         free(levels);
     }
 #else
@@ -443,7 +467,7 @@ static HRESULT WINAPI AEV_GetMasterVolumeLevelScalar(IAudioEndpointVolumeEx *ifa
 #ifdef __REACTOS__
     if (FAILED(hr = endpoint_volume_get_levels(This, &levels)))
         return hr;
-    *level = endpoint_volume_master(levels, This->endpoint.channel_count);
+    *level = endpoint_volume_scalar_from_db(This, endpoint_volume_master(levels, This->endpoint.channel_count));
     free(levels);
 #else
     FIXME("stub\n");
@@ -462,11 +486,20 @@ static HRESULT WINAPI AEV_SetChannelVolumeLevel(IAudioEndpointVolumeEx *iface, U
 {
     TRACE("(%p)->(%u,%f,%s)\n", iface, chan, leveldb, debugstr_guid(ctx));
 #ifdef __REACTOS__
-    if (leveldb < ENDPOINT_VOLUME_MIN_DB || leveldb > ENDPOINT_VOLUME_MAX_DB)
-        return E_INVALIDARG;
-    return AEV_SetChannelVolumeLevelScalar(iface, chan,
-                                           endpoint_volume_scalar_from_db(leveldb),
-                                           ctx);
+    {
+        AEVImpl *This = impl_from_IAudioEndpointVolumeEx(iface);
+        float *levels;
+        HRESULT hr;
+
+        if (chan >= This->endpoint.channel_count || !endpoint_volume_db_valid(This, leveldb))
+            return E_INVALIDARG;
+        if (FAILED(hr = endpoint_volume_get_levels(This, &levels)))
+            return hr;
+        levels[chan] = leveldb;
+        hr = endpoint_volume_set_levels(This, levels, ctx);
+        free(levels);
+        return hr;
+    }
 #else
     FIXME("stub\n");
     return E_NOTIMPL;
@@ -477,33 +510,13 @@ static HRESULT WINAPI AEV_SetChannelVolumeLevelScalar(IAudioEndpointVolumeEx *if
 {
 #ifdef __REACTOS__
     AEVImpl *This = impl_from_IAudioEndpointVolumeEx(iface);
-    float *levels;
-    HRESULT hr;
 #endif
 
     TRACE("(%p)->(%u,%f,%s)\n", iface, chan, level, debugstr_guid(ctx));
 #ifdef __REACTOS__
     if (chan >= This->endpoint.channel_count || level < 0.0f || level > 1.0f)
         return E_INVALIDARG;
-    if (FAILED(hr = endpoint_volume_get_levels(This, &levels)))
-        return hr;
-    if (This->endpoint.volume_control_channels == 1)
-    {
-        UINT i;
-
-        for (i = 0; i < This->endpoint.channel_count; ++i)
-            levels[i] = level;
-    }
-    else
-    {
-        levels[chan] = level;
-    }
-    hr = reactos_endpoint_volume_set(&This->endpoint, levels,
-                                     This->endpoint.channel_count);
-    free(levels);
-    if (SUCCEEDED(hr))
-        endpoint_volume_notify(This, ctx);
-    return hr;
+    return AEV_SetChannelVolumeLevel(iface, chan, endpoint_volume_db_from_scalar(This, level), ctx);
 #else
     FIXME("stub\n");
     return E_NOTIMPL;
@@ -517,12 +530,16 @@ static HRESULT WINAPI AEV_GetChannelVolumeLevel(IAudioEndpointVolumeEx *iface, U
         return E_POINTER;
 #ifdef __REACTOS__
     {
-        float level;
-        HRESULT hr = AEV_GetChannelVolumeLevelScalar(iface, chan, &level);
+        AEVImpl *This = impl_from_IAudioEndpointVolumeEx(iface);
+        float *levels;
+        HRESULT hr;
 
-        if (FAILED(hr))
+        if (chan >= This->endpoint.channel_count)
+            return E_INVALIDARG;
+        if (FAILED(hr = endpoint_volume_get_levels(This, &levels)))
             return hr;
-        *leveldb = endpoint_volume_db_from_scalar(level);
+        *leveldb = levels[chan];
+        free(levels);
         return S_OK;
     }
 #else
@@ -535,7 +552,7 @@ static HRESULT WINAPI AEV_GetChannelVolumeLevelScalar(IAudioEndpointVolumeEx *if
 {
 #ifdef __REACTOS__
     AEVImpl *This = impl_from_IAudioEndpointVolumeEx(iface);
-    float *levels;
+    float leveldb;
     HRESULT hr;
 #endif
 
@@ -543,12 +560,9 @@ static HRESULT WINAPI AEV_GetChannelVolumeLevelScalar(IAudioEndpointVolumeEx *if
     if (!level)
         return E_POINTER;
 #ifdef __REACTOS__
-    if (chan >= This->endpoint.channel_count)
-        return E_INVALIDARG;
-    if (FAILED(hr = endpoint_volume_get_levels(This, &levels)))
+    if (FAILED(hr = AEV_GetChannelVolumeLevel(iface, chan, &leveldb)))
         return hr;
-    *level = levels[chan];
-    free(levels);
+    *level = endpoint_volume_scalar_from_db(This, leveldb);
     return S_OK;
 #else
     FIXME("stub\n");
@@ -606,7 +620,6 @@ static HRESULT WINAPI AEV_GetMute(IAudioEndpointVolumeEx *iface, BOOL *mute)
 static HRESULT WINAPI AEV_GetVolumeStepInfo(IAudioEndpointVolumeEx *iface, UINT *stepsize, UINT *stepcount)
 {
 #ifdef __REACTOS__
-    AEVImpl *This = impl_from_IAudioEndpointVolumeEx(iface);
     float level;
     HRESULT hr;
 #endif
@@ -617,8 +630,8 @@ static HRESULT WINAPI AEV_GetVolumeStepInfo(IAudioEndpointVolumeEx *iface, UINT 
 #ifdef __REACTOS__
     if (FAILED(hr = AEV_GetMasterVolumeLevelScalar(iface, &level)))
         return hr;
-    *stepcount = This->endpoint.step_count;
-    *stepsize = (UINT)(level * (*stepcount - 1) + 0.5f);
+    *stepcount = ENDPOINT_VOLUME_STEPS;
+    *stepsize = endpoint_volume_step(level);
     return S_OK;
 #else
     FIXME("stub\n");
@@ -640,7 +653,7 @@ static HRESULT WINAPI AEV_VolumeStepUp(IAudioEndpointVolumeEx *iface, const GUID
         return hr;
     if (step + 1 < count)
         ++step;
-    return endpoint_volume_set_master(This, (float)step / (count - 1), ctx);
+    return endpoint_volume_set_master(This, endpoint_volume_db_from_scalar(This, (float)step / (count - 1)), ctx);
 #else
     FIXME("stub\n");
     return E_NOTIMPL;
@@ -661,7 +674,7 @@ static HRESULT WINAPI AEV_VolumeStepDown(IAudioEndpointVolumeEx *iface, const GU
         return hr;
     if (step)
         --step;
-    return endpoint_volume_set_master(This, (float)step / (count - 1), ctx);
+    return endpoint_volume_set_master(This, endpoint_volume_db_from_scalar(This, (float)step / (count - 1)), ctx);
 #else
     FIXME("stub\n");
     return E_NOTIMPL;
@@ -700,10 +713,9 @@ static HRESULT WINAPI AEV_GetVolumeRange(IAudioEndpointVolumeEx *iface, float *m
         return E_POINTER;
 
 #ifdef __REACTOS__
-    *mindb = ENDPOINT_VOLUME_MIN_DB;
-    *maxdb = ENDPOINT_VOLUME_MAX_DB;
-    *inc = (ENDPOINT_VOLUME_MAX_DB - ENDPOINT_VOLUME_MIN_DB) /
-           (This->endpoint.step_count - 1);
+    *mindb = This->endpoint.min_db;
+    *maxdb = This->endpoint.max_db;
+    *inc = This->endpoint.increment_db;
 #else
     *mindb = -100.f;
     *maxdb = 0.f;
@@ -779,6 +791,7 @@ HRESULT AudioEndpointVolume_Create(MMDevice *parent, IAudioEndpointVolumeEx **pp
         free(This);
         return hr;
     }
+    This->device = parent->devguid;
     InitializeCriticalSection(&This->callback_lock);
     list_init(&This->callbacks);
     AcquireSRWLockExclusive(&endpoint_volume_instances_lock);

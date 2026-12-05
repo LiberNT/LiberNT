@@ -22,39 +22,99 @@ sdk/tools/widl                  # Synced to Wine-11.14
 sdk/tools/wpp                   # Synced to Wine-11.14 (Module was moved into wrc tool)
 
 The following headers are shared with Wine.
+sdk/include/dxsdk/d3dx10.h      # Synced to Wine-11.14
+sdk/include/dxsdk/d3dx10async.h # Synced to Wine-11.14
+sdk/include/dxsdk/d3dx10core.h  # Synced to Wine-11.14
+sdk/include/dxsdk/d3dx10math.h  # Synced to Wine-11.14
+sdk/include/dxsdk/d3dx10mesh.h  # Synced to Wine-11.14
+sdk/include/dxsdk/d3dx10tex.h   # Synced to Wine-11.14
+sdk/include/dxsdk/d3dx11.h      # Synced to Wine-11.14
+sdk/include/dxsdk/d3dx11async.h # Synced to Wine-11.14
+sdk/include/dxsdk/d3dx11core.idl # Synced to Wine-11.14
+sdk/include/dxsdk/d3dx11tex.h   # Synced to Wine-11.14
+sdk/include/dxsdk/dpaddr.h      # Synced to Wine-11.23
+sdk/include/dxsdk/dplay8.h      # Synced to Wine-11.23
+sdk/include/dxsdk/dplobby8.h    # Synced to Wine-11.23
+sdk/include/dxsdk/dvoice.h      # Synced to Wine-11.23
+sdk/include/psdk/gamingtcui.h   # Synced to Wine-11.23
 sdk/include/psdk/msasn1.h       # Synced to Wine-11.13-83-ge8781e7c8d0
 sdk/include/psdk/rpcproxy.h     # Synced to Wine-11.14
 sdk/include/psdk/sapi.idl       # Synced to Wine-11.14
 sdk/include/psdk/sapiaut.idl    # Synced to Wine-11.14
 sdk/include/psdk/sapiddk.idl    # Synced to Wine-11.14
 sdk/include/psdk/sperror.h      # Synced to Wine-11.14
+sdk/include/psdk/uianimation.idl # Synced to Wine-11.23 (LiberNT adds UI_ANIMATION_REPEAT_INDEFINITELY)
 sdk/include/psdk/netioapi.h     # Synced to Wine-11.14 (mirrors sdk/include/wine/netioapi.h)
 sdk/include/psdk/winevt.h       # Synced to Wine-11.14
 sdk/include/psdk/wldp.h         # Synced to Wine-11.13-83-ge8781e7c8d0 (LiberNT adds the documented declarations)
+sdk/include/psdk/xact.h         # Synced to Wine-11.14
+sdk/include/psdk/xact2wb.h      # Synced to Wine-11.14
+sdk/include/psdk/xact3.h        # Synced to Wine-11.14
+sdk/include/psdk/xact3wb.h      # Synced to Wine-11.14
 
 The following libraries are shared with Wine.
 
 dll/directx/wine/amstream       # Synced to Wine-11.14
 dll/directx/wine/d3d8           # Synced to Wine-11.14
 dll/directx/wine/d3d9           # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_33 # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_34 # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_35 # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_36 # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_37 # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_38 # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_40 # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_41 # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_42 # Synced to Wine-11.14
 dll/directx/wine/d3dcompiler_43 # Synced to Wine-11.14
+dll/directx/wine/d3dcompiler_46 # Synced to Wine-11.14
 dll/directx/wine/d3dcompiler_47 # Synced to Wine-11.14
+dll/directx/wine/d3dim          # Synced to Wine-11.23
+dll/directx/wine/d3dim700       # Synced to Wine-11.23
 dll/directx/wine/d3drm          # Synced to Wine-11.14
+dll/directx/wine/d3dx10_33      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_34      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_35      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_36      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_37      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_38      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_39      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_40      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_41      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_42      # Synced to Wine-11.14
+dll/directx/wine/d3dx10_43      # Synced to Wine-11.14
+dll/directx/wine/d3dx11_42      # Synced to Wine-11.14
+dll/directx/wine/d3dx11_43      # Synced to Wine-11.14
 dll/directx/wine/d3dx9_24 => 43 # Synced to Wine-11.14
 dll/directx/wine/d3dxof         # Synced to Wine-11.14
 dll/directx/wine/dcomp          # Synced to Wine-11.14 (ReactOS composition backend)
 dll/directx/wine/ddraw          # Synced to Wine-11.14
+dll/directx/wine/ddrawex        # Synced to Wine-11.23
 dll/directx/wine/devenum        # Synced to Wine-11.14
 dll/directx/wine/dinput         # Synced to Wine-11.14
 dll/directx/wine/dinput8        # Synced to Wine-11.14
+dll/directx/wine/dmband         # Synced to Wine-11.14
+dll/directx/wine/dmcompos       # Synced to Wine-11.14
+dll/directx/wine/dmime          # Synced to Wine-11.14
+dll/directx/wine/dmloader       # Synced to Wine-11.14
+dll/directx/wine/dmscript       # Synced to Wine-11.14
+dll/directx/wine/dmstyle        # Synced to Wine-11.14
+dll/directx/wine/dmsynth        # Synced to Wine-11.14
 dll/directx/wine/dmusic         # Synced to Wine-11.14
+dll/directx/wine/dmusic32       # Synced to Wine-11.14
 dll/directx/wine/dplay          # Synced to Wine-11.14
 dll/directx/wine/dplayx         # Synced to Wine-11.14
+dll/directx/wine/dpnaddr        # Synced to Wine-11.23
+dll/directx/wine/dpnet          # Synced to Wine-11.23
 dll/directx/wine/dpnhpast       # Synced to Wine-11.14
+dll/directx/wine/dpnhupnp       # Synced to Wine-11.23
+dll/directx/wine/dpnlobby       # Synced to Wine-11.23
+dll/directx/wine/dpvoice        # Synced to Wine-11.23
 dll/directx/wine/dpwsockx       # Synced to Wine-11.14
 dll/directx/wine/dsdmo          # Synced to Wine-11.14
 dll/directx/wine/dsound         # Synced to Wine-11.14
 dll/directx/wine/colorcnv       # Synced to Wine-11.21 (LiberNT pixel conversion instead of FFmpeg)
+dll/directx/wine/dswave         # Synced to Wine-11.14
 dll/directx/wine/dxdiagn        # Synced to Wine-11.14
 dll/directx/wine/mp3dmod        # Synced to Wine-11.21 (LiberNT output framing and IPropertyStore)
 dll/directx/wine/msdmo          # Synced to Wine-11.14
@@ -64,15 +124,53 @@ dll/directx/wine/qedit          # Synced to Wine-11.14
 dll/directx/wine/quartz         # Synced to Wine-11.14
 dll/directx/wine/wined3d        # Synced to Wine-11.14 (LiberNT GLSL fixes under __REACTOS__)
 dll/directx/wine/winegstreamer  # Synced to Wine-11.14 (ReactOS native parser backend)
+dll/directx/wine/x3daudio1_0    # Synced to Wine-11.14
+dll/directx/wine/x3daudio1_1    # Synced to Wine-11.14
+dll/directx/wine/x3daudio1_2    # Synced to Wine-11.14
+dll/directx/wine/x3daudio1_3    # Synced to Wine-11.14
+dll/directx/wine/x3daudio1_4    # Synced to Wine-11.14
+dll/directx/wine/x3daudio1_5    # Synced to Wine-11.14
+dll/directx/wine/x3daudio1_6    # Synced to Wine-11.14
+dll/directx/wine/x3daudio1_7    # Synced to Wine-11.14
+dll/directx/wine/xactengine2_0  # Synced to Wine-11.14
+dll/directx/wine/xactengine2_4  # Synced to Wine-11.14
+dll/directx/wine/xactengine2_7  # Synced to Wine-11.14
+dll/directx/wine/xactengine2_9  # Synced to Wine-11.14
+dll/directx/wine/xactengine3_0  # Synced to Wine-11.14
+dll/directx/wine/xactengine3_1  # Synced to Wine-11.14
+dll/directx/wine/xactengine3_2  # Synced to Wine-11.14
+dll/directx/wine/xactengine3_3  # Synced to Wine-11.14
+dll/directx/wine/xactengine3_4  # Synced to Wine-11.14
+dll/directx/wine/xactengine3_5  # Synced to Wine-11.14
+dll/directx/wine/xactengine3_6  # Synced to Wine-11.14
+dll/directx/wine/xactengine3_7  # Synced to Wine-11.14
+dll/directx/wine/xapofx1_1      # Synced to Wine-11.14
+dll/directx/wine/xapofx1_2      # Synced to Wine-11.14
+dll/directx/wine/xapofx1_3      # Synced to Wine-11.14
+dll/directx/wine/xapofx1_4      # Synced to Wine-11.14
+dll/directx/wine/xapofx1_5      # Synced to Wine-11.14
+dll/directx/wine/xaudio2_0      # Synced to Wine-11.14
+dll/directx/wine/xaudio2_1      # Synced to Wine-11.14
+dll/directx/wine/xaudio2_2      # Synced to Wine-11.14
+dll/directx/wine/xaudio2_3      # Synced to Wine-11.14
+dll/directx/wine/xaudio2_4      # Synced to Wine-11.14
+dll/directx/wine/xaudio2_5      # Synced to Wine-11.14
+dll/directx/wine/xaudio2_6      # Synced to Wine-11.14
+dll/directx/wine/xaudio2_7      # Synced to Wine-11.14
+dll/directx/wine/xaudio2_8      # Synced to Wine-11.14
 
 dll/win32/activeds            # Synced to Wine-11.14
 dll/win32/activeds.tlb        # Synced to Wine-11.14
 dll/win32/actxprxy            # Synced to Wine-11.14
 dll/win32/advpack             # Synced to Wine-11.14
+dll/win32/appxdeploymentclient # Synced to Wine-11.13
 dll/win32/atl                 # Synced to Wine-11.14
 dll/win32/atl80               # Synced to Wine-11.14
 dll/win32/atl100              # Synced to Wine-11.14
 dll/win32/avifil32            # Synced to Wine-11.14
+dll/win32/concrt140             # Synced to Wine-11.14
+dll/win32/gameinput             # Synced to Wine-11.23
+dll/win32/gamingtcui            # Synced to Wine-11.23
 dll/win32/iyuv_32             # Synced to Wine-11.14 (ReactOS native colorspace backend)
 dll/win32/bcrypt              # Synced to Wine-11.14
 dll/win32/bcryptprimitives    # Synced to Wine-11.14
@@ -106,10 +204,12 @@ dll/win32/faultrep            # Synced to Wine-11.14
 dll/win32/feclient            # Synced to Wine-11.14
 dll/win32/fontsub             # Synced to Wine-11.14
 dll/win32/fusion              # Synced to Wine-11.14
+dll/win32/gameux              # Synced to Wine-11.23
 dll/win32/gdiplus             # Synced to Wine-11.14
 dll/win32/hhctrl.ocx          # Synced to Wine-11.14
 dll/win32/hlink               # Synced to Wine-11.14
 dll/win32/hnetcfg             # Synced to Wine-11.14
+dll/win32/httpapi             # Forked from Wine-11.14
 dll/win32/iccvid              # Synced to Wine-11.14
 dll/win32/ieframe             # Synced to Wine-11.14
 dll/win32/ieproxy             # Synced to Wine-11.14
@@ -175,11 +275,31 @@ dll/win32/mssip32             # Synced to Wine-11.14
 dll/win32/mstask              # Synced to Wine-11.14
 dll/win32/msvcirt             # Synced to Wine-11.14
 dll/win32/msvcm90             # Synced to Wine-11.14
+dll/win32/msvcp100              # Synced to Wine-11.14
+dll/win32/msvcp110              # Synced to Wine-11.14
+dll/win32/msvcp120              # Synced to Wine-11.14
+dll/win32/msvcp120_app          # Synced to Wine-11.14
+dll/win32/msvcp140            # Synced to Wine-11.14
+dll/win32/msvcp140_1            # Synced to Wine-11.14
+dll/win32/msvcp140_2            # Synced to Wine-11.14
+dll/win32/msvcp140_atomic_wait  # Synced to Wine-11.14
+dll/win32/msvcp140_codecvt_ids  # Synced to Wine-11.14
+dll/win32/msvcp60               # Synced to Wine-11.14
+dll/win32/msvcp70               # Synced to Wine-11.14
+dll/win32/msvcp71               # Synced to Wine-11.14
 dll/win32/msvcp90             # Synced to Wine-11.14
+dll/win32/msvcp_win           # Synced to Wine-11.14
+dll/win32/msvcr100              # Synced to Wine-11.14
+dll/win32/msvcr110              # Synced to Wine-11.14
+dll/win32/msvcr120              # Synced to Wine-11.14
+dll/win32/msvcr120_app          # Synced to Wine-11.14
+dll/win32/msvcr70               # Synced to Wine-11.14
+dll/win32/msvcr71               # Synced to Wine-11.14
 dll/win32/msvcr90             # Synced to Wine-11.14
 dll/win32/msvcrt              # Synced to Wine-11.14
 dll/win32/msvcrt20            # Synced to Wine-11.14
 dll/win32/msvcrt40            # Synced to Wine-11.14
+dll/win32/msvcrtd               # Synced to Wine-11.14
 dll/win32/msvfw32             # Synced to Wine-11.14
 dll/win32/msvidc32            # Synced to Wine-11.14
 dll/win32/msxml               # Synced to Wine-11.14
@@ -262,6 +382,14 @@ dll/win32/urlmon              # Synced to Wine-11.14
 dll/win32/usp10               # Synced to Wine-11.14
 dll/win32/uxtheme             # Synced to Wine-11.14 (ReactOS native theme hooks and rendering retained)
 dll/win32/vbscript            # Synced to Wine-11.14
+dll/win32/vcomp                 # Synced to Wine-11.14
+dll/win32/vcomp100              # Synced to Wine-11.14
+dll/win32/vcomp110              # Synced to Wine-11.14
+dll/win32/vcomp120              # Synced to Wine-11.14
+dll/win32/vcomp140              # Synced to Wine-11.14
+dll/win32/vcomp90               # Synced to Wine-11.14
+dll/win32/vcruntime140        # Synced to Wine-11.14
+dll/win32/vcruntime140_1        # Synced to Wine-11.14
 dll/win32/version             # Synced to Wine-11.14
 dll/win32/vssapi              # Synced to Wine-11.14
 dll/win32/wbemdisp            # Synced to Wine-11.14
@@ -324,6 +452,7 @@ dll/win32/xinput1_2           # Synced to Wine-11.14
 dll/win32/xinput1_3           # Synced to Wine-11.14
 dll/win32/xinput1_4           # Synced to Wine-11.14
 dll/win32/xinput9_1_0         # Synced to Wine-11.14
+dll/win32/xinputuap             # Synced to Wine-11.14
 dll/win32/xmllite             # Synced to Wine-11.14
 dll/win32/xolehlp             # Synced to Wine-11.14
 
@@ -336,6 +465,7 @@ dll/cpl/inetcpl               # Synced to Wine-11.14
 dll/cpl/joy                   # Synced to Wine-11.14
 
 win32ss/printing/monitors/localmon/ui/  # Synced to Wine-11.14 (known there as /dlls/localui)
+drivers/network/http                    # Forked from Wine-11.14 (known there as /dlls/http.sys)
 
 ReactOS shares the following programs with Winehq.
 
@@ -365,6 +495,7 @@ In addition the following libs, dlls and source files are mostly based on code p
 from Winehq CVS. If you are looking to update something in these files
 check Wine current sources first as it may already be fixed.
 
+  sdk/lib/3rdparty/fluidsynth         # Imported from Wine-11.14
   sdk/lib/3rdparty/ldap               # Imported from Wine-11.14
   sdk/lib/3rdparty/strmbase           # Synced to Wine-11.14
 
@@ -388,6 +519,20 @@ gdi32 -
   dll/win32/gdi32/objects/linedda.c     # Synced at 20090410
 
 iphlpapi -
+  modules/rostests/winetests/concrt140 # Synced to Wine-11.14
+  modules/rostests/winetests/d3dx10_43 # Synced to Wine-11.14
+  modules/rostests/winetests/d3dx11_43 # Synced to Wine-11.14
+  modules/rostests/winetests/ddrawex # Synced to Wine-11.23
+  modules/rostests/winetests/dmband # Synced to Wine-11.14
+  modules/rostests/winetests/dmcompos # Synced to Wine-11.14
+  modules/rostests/winetests/dmime # Synced to Wine-11.14
+  modules/rostests/winetests/dmloader # Synced to Wine-11.14
+  modules/rostests/winetests/dmscript # Synced to Wine-11.14
+  modules/rostests/winetests/dmstyle # Synced to Wine-11.14
+  modules/rostests/winetests/dmsynth # Synced to Wine-11.14
+  modules/rostests/winetests/dpnet # Synced to Wine-11.23
+  modules/rostests/winetests/dpvoice # Synced to Wine-11.23
+  modules/rostests/winetests/dswave # Synced to Wine-11.14
   modules/rostests/winetests/iphlpapi # Synced to Wine-11.14
 
 kernel32 -
@@ -475,6 +620,13 @@ schannel -
   dll/win32/schannel                    # Synced to Wine-11.14
   dll/win32/secur32/schannel.c          # Synced to Wine-11.14
   modules/rostests/winetests/msasn1 # Synced to Wine-11.13-83-ge8781e7c8d0
+  modules/rostests/winetests/gameux # Synced to Wine-11.23
+  modules/rostests/winetests/msvcp120 # Synced to Wine-11.14
+  modules/rostests/winetests/msvcp140_1 # Synced to Wine-11.14
+  modules/rostests/winetests/msvcp140_2 # Synced to Wine-11.14
+  modules/rostests/winetests/msvcp140_atomic_wait # Synced to Wine-11.14
+  modules/rostests/winetests/msvcp60 # Synced to Wine-11.14
+  modules/rostests/winetests/msvcr120 # Synced to Wine-11.14
   modules/rostests/winetests/schannel   # Synced to Wine-11.14
   modules/rostests/winetests/secur32/schannel.c # Synced to Wine-11.14
 
@@ -487,4 +639,7 @@ win32k -
   win32ss/gdi/ntgdi/bezier.c                    # Synced to WineStaging-1.9.4 (gdi32/painting.c)
 
 winmm -
+  modules/rostests/winetests/vcomp # Synced to Wine-11.14
   modules/rostests/winetests/winmm      # Synced to Wine-11.14
+  modules/rostests/winetests/xactengine3_7 # Synced to Wine-11.14
+  modules/rostests/winetests/xaudio2_7 # Synced to Wine-11.14

@@ -21,8 +21,10 @@ spec2def(kdnet.dll kdnet.spec)
 include_directories(${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/symcrypt/lib)
 
 list(APPEND SOURCE
+    ../kdcom/kdlink.c
     kdcrypto.c
     kdip.c
+    kdnative.c
     kdnet.c
     kdnic.c
     kdplatform.c

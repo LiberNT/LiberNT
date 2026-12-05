@@ -1,0 +1,16 @@
+[*]
+mainfile:*/ntos/ksan/*
+
+[kernel-address]
+mainfile:*/ntos/mm/pool/*
+mainfile:*/ntos/kd/*
+mainfile:*/ntos/kd64/*
+mainfile:*/ntos/kdbg/*
+mainfile:*/ntos/ke/crash.c
+
+[thread]
+mainfile:*/ntos/mm/pool/*
+mainfile:*/ntos/kd/*
+mainfile:*/ntos/kd64/*
+mainfile:*/ntos/kdbg/*
+mainfile:*/ntos/ke/crash.c

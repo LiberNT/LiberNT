@@ -9,6 +9,7 @@
 #include <devpkey.h>
 #include <initguid.h>
 #include <libernt/drivers/cyw43455sdio.h>
+#include <acpiioct.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -1115,4 +1116,121 @@ CywRamWrite(
 
     KeReleaseMutex(&Adapter->BackplaneLock, FALSE);
     return STATUS_SUCCESS;
+}
+
+static const UCHAR CywDsdUuid[16] =
+{
+    0x14, 0xD8, 0xFF, 0xDA, 0xBA, 0x6E, 0x8C, 0x4D,
+    0x8A, 0x91, 0xBC, 0x9B, 0xBF, 0x4A, 0xA3, 0x01
+};
+
+static
+BOOLEAN
+CywAcpiArgumentFits(
+    _In_ PACPI_METHOD_ARGUMENT Argument,
+    _In_ PUCHAR End)
+{
+    return (PUCHAR)Argument + FIELD_OFFSET(ACPI_METHOD_ARGUMENT, Data) <= End &&
+           (PUCHAR)Argument->Data + Argument->DataLength <= End;
+}
+
+static
+BOOLEAN
+CywParseMacPackage(
+    _In_ PACPI_METHOD_ARGUMENT Value,
+    _Out_writes_(CYW_ADDRESS_LENGTH) PUCHAR Address)
+{
+    PUCHAR End = Value->Data + Value->DataLength;
+    PACPI_METHOD_ARGUMENT Element = (PACPI_METHOD_ARGUMENT)Value->Data;
+    UCHAR Or = 0;
+    ULONG Index;
+
+    if (Value->Type != ACPI_METHOD_ARGUMENT_PACKAGE)
+        return FALSE;
+    for (Index = 0; Index < CYW_ADDRESS_LENGTH; Index++)
+    {
+        if (!CywAcpiArgumentFits(Element, End) ||
+            Element->Type != ACPI_METHOD_ARGUMENT_INTEGER ||
+            Element->DataLength != sizeof(ULONG) ||
+            Element->Argument > 0xFF)
+        {
+            return FALSE;
+        }
+        Address[Index] = (UCHAR)Element->Argument;
+        Or |= Address[Index];
+        Element = ACPI_METHOD_NEXT_ARGUMENT(Element);
+    }
+    return (PUCHAR)Element == End && Or != 0 && (Address[0] & 0x01) == 0;
+}
+
+BOOLEAN
+CywSdioQueryPlatformAddress(
+    _In_ PCYW_ADAPTER Adapter,
+    _Out_writes_(CYW_ADDRESS_LENGTH) PUCHAR Address)
+{
+    ULONG OutputStorage[128];
+    ACPI_EVAL_INPUT_BUFFER Input;
+    PACPI_EVAL_OUTPUT_BUFFER Output = (PACPI_EVAL_OUTPUT_BUFFER)OutputStorage;
+    PACPI_METHOD_ARGUMENT Uuid, Properties, Pair;
+    IO_STATUS_BLOCK IoStatus;
+    KEVENT Event;
+    PUCHAR End;
+    PIRP Irp;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    if (Adapter->SdioControlDeviceObject == NULL)
+        return FALSE;
+
+    RtlZeroMemory(&Input, sizeof(Input));
+    RtlZeroMemory(OutputStorage, sizeof(OutputStorage));
+    Input.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE;
+    Input.MethodNameAsUlong = 'DSD_';
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_ACPI_EVAL_METHOD, Adapter->SdioControlDeviceObject, &Input,
+                                        sizeof(Input), OutputStorage, sizeof(OutputStorage), FALSE, &Event,
+                                        &IoStatus);
+    if (Irp == NULL)
+        return FALSE;
+    Status = IoCallDriver(Adapter->SdioControlDeviceObject, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    if (!NT_SUCCESS(Status) || IoStatus.Information < sizeof(ACPI_EVAL_OUTPUT_BUFFER) ||
+        Output->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE || Output->Count < 2)
+    {
+        return FALSE;
+    }
+
+    End = (PUCHAR)OutputStorage + min(IoStatus.Information, sizeof(OutputStorage));
+    Uuid = Output->Argument;
+    if (!CywAcpiArgumentFits(Uuid, End) || Uuid->Type != ACPI_METHOD_ARGUMENT_BUFFER ||
+        Uuid->DataLength != sizeof(CywDsdUuid) ||
+        RtlCompareMemory(Uuid->Data, CywDsdUuid, sizeof(CywDsdUuid)) != sizeof(CywDsdUuid))
+    {
+        return FALSE;
+    }
+    Properties = ACPI_METHOD_NEXT_ARGUMENT(Uuid);
+    if (!CywAcpiArgumentFits(Properties, End) || Properties->Type != ACPI_METHOD_ARGUMENT_PACKAGE)
+        return FALSE;
+
+    End = Properties->Data + Properties->DataLength;
+    for (Pair = (PACPI_METHOD_ARGUMENT)Properties->Data; CywAcpiArgumentFits(Pair, End);
+         Pair = ACPI_METHOD_NEXT_ARGUMENT(Pair))
+    {
+        PUCHAR PairEnd = Pair->Data + Pair->DataLength;
+        PACPI_METHOD_ARGUMENT Name = (PACPI_METHOD_ARGUMENT)Pair->Data;
+
+        if (Pair->Type == ACPI_METHOD_ARGUMENT_PACKAGE && CywAcpiArgumentFits(Name, PairEnd) &&
+            Name->Type == ACPI_METHOD_ARGUMENT_STRING && Name->DataLength == sizeof("local-mac-address") &&
+            RtlCompareMemory(Name->Data, "local-mac-address", sizeof("local-mac-address")) ==
+                sizeof("local-mac-address"))
+        {
+            return CywAcpiArgumentFits(ACPI_METHOD_NEXT_ARGUMENT(Name), PairEnd) &&
+                   CywParseMacPackage(ACPI_METHOD_NEXT_ARGUMENT(Name), Address);
+        }
+    }
+    return FALSE;
 }

@@ -639,6 +639,8 @@ int WINAPIV _snscanf_s(const char *input, size_t length, const char *format, ...
     va_list valist;
     int res;
 
+    if (!MSVCRT_CHECK_PMT(length <= INT_MAX / sizeof(*input))) return EOF;
+
     va_start(valist, format);
     res = vsnscanf_s_l(input, length, format, NULL, valist);
     va_end(valist);
@@ -653,6 +655,8 @@ int WINAPIV _snscanf_s_l(const char *input, size_t length,
 {
     va_list valist;
     int res;
+
+    if (!MSVCRT_CHECK_PMT(length <= INT_MAX / sizeof(*input))) return EOF;
 
     va_start(valist, locale);
     res = vsnscanf_s_l(input, length, format, locale, valist);
@@ -774,6 +778,8 @@ int WINAPIV _snwscanf_s(wchar_t *input, size_t length,
     va_list valist;
     int res;
 
+    if (!MSVCRT_CHECK_PMT(length <= INT_MAX / sizeof(*input))) return EOF;
+
     va_start(valist, format);
     res = vsnwscanf_s_l(input, length, format, NULL, valist);
     va_end(valist);
@@ -788,6 +794,8 @@ int WINAPIV _snwscanf_s_l(wchar_t *input, size_t length,
 {
     va_list valist;
     int res;
+
+    if (!MSVCRT_CHECK_PMT(length <= INT_MAX / sizeof(*input))) return EOF;
 
     va_start(valist, locale);
     res = vsnwscanf_s_l(input, length, format, locale, valist);
