@@ -411,6 +411,12 @@ static BOOL CacheStore(RDP_GFX *gfx, UINT64 key, const GFX_TILE *tile)
     UINT32 bytes = (UINT32)tile->Width * tile->Height * 4;
     UINT16 slot, *bucket;
     GFX_CACHE_ENTRY *entry;
+    slot = CacheFind(gfx, key);
+    if (slot)
+    {
+        CacheTouch(gfx, slot);
+        return TRUE;
+    }
     while (gfx->Oldest && (gfx->CacheBytes + bytes > gfx->CacheLimit || (!gfx->FreeCount && gfx->NextFreeSlot > gfx->CacheSlots)))
         if (!CacheEvict(gfx)) return FALSE;
     if (gfx->FreeCount) slot = gfx->FreeSlots[--gfx->FreeCount];
