@@ -161,7 +161,7 @@ ExpFindAtomByNumber(
 
     Entry = ExMapHandleToPointer(Table->Handles,
                                  (HANDLE)(ULONG_PTR)
-                                 ((Atom - EXP_ATOM_FIRST + 1) << 2));
+                                 ((Atom - EXP_ATOM_FIRST) << 2));
     if (Entry == NULL)
     {
         return NULL;
@@ -184,7 +184,7 @@ ExpFreeAtomEntry(
     RemoveEntryList(&Atom->HashLink);
 
     ExDestroyHandle(Table->Handles,
-                    (HANDLE)(ULONG_PTR)((Atom->Atom - EXP_ATOM_FIRST + 1) << 2),
+                    (HANDLE)(ULONG_PTR)((Atom->Atom - EXP_ATOM_FIRST) << 2),
                     NULL);
 
     ExFreePoolWithTag(Atom, EXP_ATOM_TAG);
@@ -424,6 +424,7 @@ ExpAddAtom(
     HANDLE_TABLE_ENTRY HandleEntry;
     HANDLE Handle;
     ULONG Bucket;
+    ULONG_PTR AtomValue;
 
     PAGED_CODE();
 
@@ -473,18 +474,20 @@ ExpAddAtom(
 
     /*
      * The handle's index becomes the number the name is known by, offset so the
-     * numbers start where numbers that stand for themselves end.
+     * numbers start where numbers that stand for themselves end; index 0 is never
+     * a handle, so 0xC000 itself never names an atom.
      */
-    Entry->Atom = (RTL_ATOM)(EXP_ATOM_FIRST +
-                             (((ULONG_PTR)Handle >> 2) - 1));
+    AtomValue = EXP_ATOM_FIRST + ((ULONG_PTR)Handle >> 2);
+    ASSERT(AtomValue > EXP_ATOM_FIRST);
 
-    if (Entry->Atom > EXP_ATOM_LAST)
+    if (AtomValue > EXP_ATOM_LAST)
     {
         ExDestroyHandle(Table->Handles, Handle, NULL);
         ExFreePoolWithTag(Entry, EXP_ATOM_TAG);
         ExpUnlockAtomTable(Table);
         return STATUS_NO_MEMORY;
     }
+    Entry->Atom = (RTL_ATOM)AtomValue;
 
     Bucket = ExpAtomHash(Table, Name, Length);
     InsertTailList(&Table->Buckets[Bucket], &Entry->HashLink);
