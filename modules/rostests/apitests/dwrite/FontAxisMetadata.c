@@ -115,34 +115,82 @@ static void check_resource_buffer_sizes(IDWriteFontResource *resource)
     ok(hr == DWRITE_E_CACHEFORMAT, "GetFontAxisRanges with a large buffer returned %#lx.\n", hr);
 }
 
-static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const WCHAR *filename,
-                       FLOAT weight, FLOAT italic, FLOAT slant, BOOL variable, BOOL multiple)
+static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDWriteFontResource *resource,
+                            DWRITE_FONT_SIMULATIONS simulations)
+{
+    DWRITE_FONT_AXIS_VALUE expected[17], values[ARRAYSIZE(expected)];
+    IDWriteFontFace *base;
+    IDWriteFontFace5 *face;
+    UINT32 count, i;
+    HRESULT hr;
+
+    count = IDWriteFontResource_GetFontAxisCount(resource);
+    if (!count || count >= ARRAYSIZE(expected))
+        return;
+    hr = IDWriteFontResource_GetDefaultFontAxisValues(resource, expected, count);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0, simulations, &base);
+    ok(hr == S_OK, "CreateFontFace returned %#lx for simulations %#x.\n", hr, simulations);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontFace_QueryInterface(base, &IID_IDWriteFontFace5, (void **)&face);
+    ok(hr == S_OK, "QueryInterface returned %#lx for IDWriteFontFace5.\n", hr);
+    IDWriteFontFace_Release(base);
+    if (FAILED(hr))
+        return;
+    ok(IDWriteFontFace5_GetFontAxisValueCount(face) == count, "Face axis count %u differs from resource count %u.\n",
+       IDWriteFontFace5_GetFontAxisValueCount(face), count);
+    hr = IDWriteFontFace5_GetFontAxisValues(face, values, count - 1);
+    ok(hr == E_NOT_SUFFICIENT_BUFFER, "GetFontAxisValues with a small buffer returned %#lx.\n", hr);
+    hr = IDWriteFontFace5_GetFontAxisValues(face, values, count);
+    ok(hr == S_OK, "GetFontAxisValues with an exact buffer returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+        for (i = 0; i < count; ++i)
+            ok(values[i].axisTag == expected[i].axisTag && values[i].value == expected[i].value,
+               "Font face axis %u has tag %#x and value %f, expected %#x and %f.\n",
+               i, values[i].axisTag, values[i].value, expected[i].axisTag, expected[i].value);
+    hr = IDWriteFontFace5_GetFontAxisValues(face, values, count + 1);
+    ok(hr == S_OK, "GetFontAxisValues with a larger buffer returned %#lx.\n", hr);
+    IDWriteFontFace5_Release(face);
+}
+
+struct axis_fixture
+{
+    const WCHAR *filename;
+    FLOAT weight, italic, slant;
+    BOOL variable, multiple;
+};
+
+static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const struct axis_fixture *fixture)
 {
     WCHAR path[MAX_PATH];
     IDWriteFontResource *resource;
     IDWriteFontFile *file;
     HRESULT hr;
 
-    if (!make_font_path(path, ARRAYSIZE(path), directory, filename))
+    if (!make_font_path(path, ARRAYSIZE(path), directory, fixture->filename))
     {
         skip("Font path is too long.\n");
         return;
     }
     hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
-    ok(hr == S_OK, "CreateFontFileReference returned %#lx for %ls.\n", hr, filename);
+    ok(hr == S_OK, "CreateFontFileReference returned %#lx for %ls.\n", hr, fixture->filename);
     if (FAILED(hr))
         return;
     hr = IDWriteFactory7_CreateFontResource(factory, file, 0, &resource);
-    ok(hr == S_OK, "CreateFontResource returned %#lx for %ls.\n", hr, filename);
+    ok(hr == S_OK, "CreateFontResource returned %#lx for %ls.\n", hr, fixture->filename);
     if (SUCCEEDED(hr))
     {
-        ok(!!IDWriteFontResource_HasVariations(resource) == variable,
-           "Unexpected HasVariations value for %ls.\n", filename);
-        if (variable)
-            check_variable_axes(resource, multiple);
+        ok(!!IDWriteFontResource_HasVariations(resource) == fixture->variable,
+           "Unexpected HasVariations value for %ls.\n", fixture->filename);
+        if (fixture->variable)
+            check_variable_axes(resource, fixture->multiple);
         else
-            check_fixed_axes(resource, weight, italic, slant);
+            check_fixed_axes(resource, fixture->weight, fixture->italic, fixture->slant);
         check_resource_buffer_sizes(resource);
+        check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_NONE);
+        check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE);
         IDWriteFontResource_Release(resource);
     }
     IDWriteFontFile_Release(file);
@@ -150,9 +198,18 @@ static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const W
 
 START_TEST(FontAxisMetadata)
 {
+    static const struct axis_fixture fixtures[] =
+    {
+        {L"STATIC.TTF", 400.0f, 0.0f, 0.0f, FALSE, FALSE},
+        {L"BOLD.TTF", 700.0f, 0.0f, 0.0f, FALSE, FALSE},
+        {L"ITALIC.TTF", 400.0f, 1.0f, -10.0f, FALSE, FALSE},
+        {L"VAR.TTF", 0.0f, 0.0f, 0.0f, TRUE, TRUE},
+        {L"SINGLE.TTF", 0.0f, 0.0f, 0.0f, TRUE, FALSE},
+    };
+    static const struct axis_fixture tahoma = {L"tahoma.ttf", 400.0f, 0.0f, 0.0f, FALSE, FALSE};
     WCHAR directory[MAX_PATH];
     IDWriteFactory7 *factory;
-    UINT32 length;
+    UINT32 length, i;
     HRESULT hr;
 
     hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, &IID_IDWriteFactory7, (IUnknown **)&factory);
@@ -168,11 +225,8 @@ START_TEST(FontAxisMetadata)
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
     {
-        check_font(factory, directory, L"STATIC.TTF", 400.0f, 0.0f, 0.0f, FALSE, FALSE);
-        check_font(factory, directory, L"BOLD.TTF", 700.0f, 0.0f, 0.0f, FALSE, FALSE);
-        check_font(factory, directory, L"ITALIC.TTF", 400.0f, 1.0f, -10.0f, FALSE, FALSE);
-        check_font(factory, directory, L"VAR.TTF", 0.0f, 0.0f, 0.0f, TRUE, TRUE);
-        check_font(factory, directory, L"SINGLE.TTF", 0.0f, 0.0f, 0.0f, TRUE, FALSE);
+        for (i = 0; i < ARRAYSIZE(fixtures); ++i)
+            check_font(factory, directory, &fixtures[i]);
     }
     else
     {
@@ -180,7 +234,7 @@ START_TEST(FontAxisMetadata)
         if (length && length + ARRAYSIZE(L"\\Fonts") <= ARRAYSIZE(directory))
         {
             lstrcatW(directory, L"\\Fonts");
-            check_font(factory, directory, L"tahoma.ttf", 400.0f, 0.0f, 0.0f, FALSE, FALSE);
+            check_font(factory, directory, &tahoma);
         }
     }
     IDWriteFactory7_Release(factory);
