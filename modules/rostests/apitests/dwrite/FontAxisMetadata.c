@@ -215,6 +215,54 @@ static void check_axis_value_names(IDWriteFontResource *resource, BOOL variable,
     }
 }
 
+static void check_face_reference_axes(IDWriteFontResource *resource)
+{
+    static const DWRITE_FONT_AXIS_VALUE values[] =
+    {
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 500.0f},
+        {DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, 20.0f},
+    };
+    static const DWRITE_FONT_AXIS_VALUE reordered[] =
+    {
+        {DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE, 20.0f},
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 500.0f},
+    };
+    static const DWRITE_FONT_AXIS_VALUE *const requests[] = {NULL, values, values, reordered};
+    static const UINT32 counts[] = {0, ARRAYSIZE(values), ARRAYSIZE(values), ARRAYSIZE(reordered)};
+    IDWriteFontFaceReference1 *references[ARRAYSIZE(requests)] = {NULL};
+    UINT32 i, j;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAYSIZE(references); ++i)
+    {
+        hr = IDWriteFontResource_CreateFontFaceReference(resource, DWRITE_FONT_SIMULATIONS_NONE, requests[i], counts[i],
+                                                        &references[i]);
+        ok(hr == S_OK, "CreateFontFaceReference returned %#lx for request %u.\n", hr, i);
+        if (FAILED(hr))
+            continue;
+        ok(IDWriteFontFaceReference1_GetFontAxisValueCount(references[i]) == counts[i],
+           "Unexpected axis count for reference %u.\n", i);
+    }
+    for (i = 0; i < ARRAYSIZE(references); ++i)
+    {
+        if (!references[i])
+            continue;
+        for (j = 0; j < ARRAYSIZE(references); ++j)
+        {
+            BOOL expected = requests[i] == requests[j];
+            BOOL equal;
+
+            if (!references[j])
+                continue;
+            equal = IDWriteFontFaceReference1_Equals(references[i], (IDWriteFontFaceReference *)references[j]);
+            ok(!!equal == expected, "Comparison %u to %u returned %d, expected %d.\n", i, j, equal, expected);
+        }
+    }
+    for (i = 0; i < ARRAYSIZE(references); ++i)
+        if (references[i])
+            IDWriteFontFaceReference1_Release(references[i]);
+}
+
 static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDWriteFontResource *resource,
                             DWRITE_FONT_SIMULATIONS simulations)
 {
@@ -290,6 +338,7 @@ static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const s
             check_fixed_axes(resource, fixture->weight, fixture->italic, fixture->slant);
         check_axis_names(resource, fixture->variable, fixture->multiple);
         check_axis_value_names(resource, fixture->variable, fixture->multiple);
+        check_face_reference_axes(resource);
         check_resource_buffer_sizes(resource);
         check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_NONE);
         check_face_axes(factory, file, resource, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE);
