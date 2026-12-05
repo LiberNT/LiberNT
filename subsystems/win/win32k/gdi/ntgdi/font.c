@@ -669,6 +669,8 @@ NtGdiAddFontMemResourceEx(
 
     Ret = IntGdiAddFontMemResource(Buffer, cjBuffer, &NumFonts);
     ExFreePoolWithTag(Buffer, TAG_FONT);
+    if (!Ret)
+        return NULL;
 
     _SEH2_TRY
     {
