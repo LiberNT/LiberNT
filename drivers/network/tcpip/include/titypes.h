@@ -341,6 +341,7 @@ typedef struct _TRANSPORT_CONTEXT {
         HANDLE ControlChannel;
     } Handle;
     BOOLEAN CancelIrps;
+    BOOLEAN QueryOnly;
     KEVENT CleanupEvent;
 } TRANSPORT_CONTEXT, *PTRANSPORT_CONTEXT;
 
