@@ -235,6 +235,7 @@ extern void func_SystemFirmware(void);
 extern void func_SystemFirmwareAcpi(void);
 extern void func_AcpiRegistryTables(void);
 extern void func_ProcessTokenSession(void);
+extern void func_IsProcessCritical(void);
 extern void func_LimitedProcessQueries(void);
 extern void func_SystemFileCacheSize(void);
 extern void func_SecureBootFlag(void);
@@ -528,6 +529,7 @@ const struct test winetest_testlist[] =
     { "SystemFirmwareAcpi",          func_SystemFirmwareAcpi },
     { "AcpiRegistryTables",          func_AcpiRegistryTables },
     { "ProcessTokenSession",         func_ProcessTokenSession },
+    { "IsProcessCritical",           func_IsProcessCritical },
     { "LimitedProcessQueries",       func_LimitedProcessQueries },
     { "SystemFileCacheSize",         func_SystemFileCacheSize },
     { "SecureBootFlag",              func_SecureBootFlag },
