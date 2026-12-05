@@ -20,7 +20,7 @@ typedef struct _WFP_MATCH
 typedef struct _WFP_BIND_CLASSIFICATION
 {
     LIST_ENTRY Link;
-    ULONG Handles;
+    LONG References;
     BOOLEAN Active;
     BOOLEAN Writable;
     BOOLEAN Applied;
@@ -28,8 +28,10 @@ typedef struct _WFP_BIND_CLASSIFICATION
     UINT64 FilterId;
     UINT64 WritableHandle;
     UINT32 Rights;
+    struct _WFP_BIND_CLASSIFICATION *Previous;
     FWPS_BIND_REQUEST0 Original;
     FWPS_BIND_REQUEST0 Modified;
+    SOCKADDR_STORAGE AppliedAddress;
 } WFP_BIND_CLASSIFICATION, *PWFP_BIND_CLASSIFICATION;
 
 static LIST_ENTRY WfpBindRequests = { &WfpBindRequests, &WfpBindRequests };
@@ -325,6 +327,7 @@ static
 PWFP_BIND_CLASSIFICATION
 WfpCreateBindRequest(
     _In_ const FWPS_BIND_REQUEST0 *Original,
+    _In_opt_ PWFP_BIND_CLASSIFICATION Previous,
     _In_ UINT64 FilterId,
     _In_ UINT32 Rights)
 {
@@ -335,7 +338,11 @@ WfpCreateBindRequest(
     if (Request == NULL)
         return NULL;
 
+    Request->References = 1;
     Request->Active = TRUE;
+    Request->Previous = Previous;
+    if (Previous != NULL)
+        InterlockedIncrement(&Previous->References);
     Request->Original = *Original;
     Request->FilterId = FilterId;
     Request->Rights = Rights;
@@ -346,13 +353,53 @@ WfpCreateBindRequest(
 }
 
 static
-BOOLEAN
-WfpUnlinkUnusedRequestLocked(
-    _Inout_ PWFP_BIND_CLASSIFICATION Request)
+VOID
+WfpDereferenceBindRequest(
+    _In_opt_ PWFP_BIND_CLASSIFICATION Request)
 {
-    if (Request->Active || Request->Handles != 0)
-        return FALSE;
+    while (Request != NULL && InterlockedDecrement(&Request->References) == 0)
+    {
+        PWFP_BIND_CLASSIFICATION Previous = Request->Previous;
+
+        ASSERT(!Request->Active);
+        ExFreePoolWithTag(Request, WFP_TAG);
+        Request = Previous;
+    }
+}
+
+static
+BOOLEAN
+WfpEndBindRequest(
+    _Inout_ PWFP_BIND_CLASSIFICATION Request,
+    _Inout_ FWPS_BIND_REQUEST0 *BindRequest,
+    _Inout_ FWPS_CLASSIFY_OUT0 *ClassifyOut,
+    _In_ BOOLEAN Inspection)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    ASSERT(Request->Active);
+    Request->Active = FALSE;
     RemoveEntryList(&Request->Link);
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+
+    if (Inspection)
+        return FALSE;
+
+    if (Request->Writable && (!Request->Applied || !Request->ApplyValid))
+    {
+        ClassifyOut->actionType = FWP_ACTION_BLOCK;
+        ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+        return FALSE;
+    }
+
+    if (!Request->Applied || ClassifyOut->actionType != FWP_ACTION_PERMIT ||
+        RtlEqualMemory(&Request->Original.localAddressAndPort, &Request->AppliedAddress,
+                       sizeof(Request->AppliedAddress)))
+        return FALSE;
+
+    BindRequest->localAddressAndPort = Request->AppliedAddress;
+    BindRequest->modifierFilterId = Request->FilterId;
     return TRUE;
 }
 
@@ -382,7 +429,7 @@ FwpsAcquireClassifyHandle0(
         Request = CONTAINING_RECORD(Entry, WFP_BIND_CLASSIFICATION, Link);
         if (Request == classifyContext && Request->Active)
         {
-            Request->Handles++;
+            InterlockedIncrement(&Request->References);
             Handle->Request = Request;
             Handle->Id = ++WfpNextClassifyId;
             InsertTailList(&WfpClassifyHandles, &Handle->Link);
@@ -480,7 +527,7 @@ FwpsApplyModifiedLayerData0(
         {
             Request->Applied = TRUE;
             Request->ApplyValid = Request->Modified.portReservationToken == Request->Original.portReservationToken;
-            Request->Original.localAddressAndPort = Request->Modified.localAddressAndPort;
+            Request->AppliedAddress = Request->Modified.localAddressAndPort;
         }
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
@@ -494,7 +541,6 @@ FwpsReleaseClassifyHandle0(
     PWFP_BIND_CLASSIFICATION Request = NULL;
     PWFP_CLASSIFY_HANDLE Handle = NULL;
     KIRQL OldIrql;
-    BOOLEAN Free = FALSE;
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     Handle = WfpFindClassifyHandleLocked(classifyHandle);
@@ -502,15 +548,11 @@ FwpsReleaseClassifyHandle0(
     {
         RemoveEntryList(&Handle->Link);
         Request = Handle->Request;
-        ASSERT(Request->Handles != 0);
-        Request->Handles--;
-        Free = WfpUnlinkUnusedRequestLocked(Request);
     }
     KeReleaseSpinLock(&WfpLock, OldIrql);
     if (Handle != NULL)
         ExFreePoolWithTag(Handle, WFP_TAG);
-    if (Free)
-        ExFreePoolWithTag(Request, WFP_TAG);
+    WfpDereferenceBindRequest(Request);
 }
 
 static
@@ -2733,6 +2775,7 @@ WfpClassify(
     PWFP_MATCH Match;
     PLIST_ENTRY Entry;
     PVOID LayerData = LayerDataRoutine == NULL ? LayerDataContext : NULL;
+    PWFP_BIND_CLASSIFICATION BindHistory = NULL;
     BOOLEAN Decided = FALSE, HaveData = FALSE;
     FWP_ACTION_TYPE Action = FWP_ACTION_PERMIT, Before;
     UINT32 Rights = FWPS_RIGHT_ACTION_WRITE, RightsBefore;
@@ -2856,39 +2899,35 @@ WfpClassify(
         {
             PWFP_BIND_CLASSIFICATION Request = NULL;
             const VOID *ClassifyContext = NULL;
+            PVOID CallbackData = LayerData;
+            FWPS_BIND_REQUEST0 BindView;
             if ((LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4 ||
                  LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V6) && LayerData != NULL)
             {
-                Request = WfpCreateBindRequest(LayerData, Filter->Runtime.filterId, RightsBefore);
+                BindView = *(FWPS_BIND_REQUEST0 *)LayerData;
+                BindView.previousVersion = BindHistory ? &BindHistory->Original : NULL;
+                CallbackData = &BindView;
+                Request = WfpCreateBindRequest(&BindView, BindHistory,
+                                               Filter->Runtime.filterId, RightsBefore);
                 ClassifyContext = Request != NULL ? (const VOID *)Request : &WfpUnavailableBindContext;
             }
             ((FWPS_CALLOUT_CLASSIFY_FN3)Callout->ClassifyFn)(&Incoming,
                                                              Metadata,
-                                                             LayerData,
+                                                             CallbackData,
                                                              ClassifyContext,
                                                              (const FWPS_FILTER3 *)&Filter->Runtime,
                                                              Match->Context,
                                                              ClassifyOut);
             if (Request != NULL)
             {
-                BOOLEAN Free;
-                KeAcquireSpinLock(&WfpLock, &OldIrql);
-                Request->Active = FALSE;
-                if (Request->Writable && (!Request->Applied || !Request->ApplyValid))
+                if (WfpEndBindRequest(Request, LayerData, ClassifyOut,
+                                      Filter->Runtime.action.type == FWP_ACTION_CALLOUT_INSPECTION))
                 {
-                    ClassifyOut->actionType = FWP_ACTION_BLOCK;
-                    ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+                    WfpDereferenceBindRequest(BindHistory);
+                    BindHistory = Request;
                 }
-                else if (Request->Applied && ClassifyOut->actionType == FWP_ACTION_PERMIT)
-                {
-                    FWPS_BIND_REQUEST0 *BindRequest = LayerData;
-                    BindRequest->localAddressAndPort = Request->Original.localAddressAndPort;
-                    BindRequest->modifierFilterId = Request->FilterId;
-                }
-                Free = WfpUnlinkUnusedRequestLocked(Request);
-                KeReleaseSpinLock(&WfpLock, OldIrql);
-                if (Free)
-                    ExFreePoolWithTag(Request, WFP_TAG);
+                else
+                    WfpDereferenceBindRequest(Request);
             }
         }
 
@@ -2922,6 +2961,7 @@ WfpClassify(
 
     ClassifyOut->actionType = Action;
     ClassifyOut->rights = Rights;
+    WfpDereferenceBindRequest(BindHistory);
 
     for (Index = 0; Index < Count; Index++)
     {
