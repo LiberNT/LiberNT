@@ -3601,6 +3601,64 @@ test_float_lexical(void)
 }
 
 
+
+
+static void
+test_integer_exact_end(void)
+{
+    static const struct { const char *name; const char *input; unsigned length; const char *format; int nret; int wret; int err; int count; unsigned char expected[12]; unsigned ch; } cases[] = {
+        { "zero-auto", "0", 1, "%1i%n%c", 1, 1, 0, 2, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "zero-hex", "0", 1, "%1x%n%c", 1, 1, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "zero-dec", "0", 1, "%1d%n%c", 1, 1, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "zero-uns", "0", 1, "%1u%n%c", 1, 1, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "zero-oct", "0", 1, "%1o%n%c", 1, 1, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "auto07-end", "07", 2, "%1i%n%c", 1, 1, 0, 2, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "auto08-end", "08", 2, "%1i%n%c", 1, 1, 0, 2, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "auto00-end", "00", 2, "%1i%n%c", 1, 1, 0, 2, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "auto-xend-w2", "0x", 2, "%2i%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "hex-xend-w2", "0x", 2, "%2x%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "signzero-w2", "-0", 2, "%2i%n%c", 1, 1, 0, 3, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "signauto07-w2", "-07", 3, "%2i%n%c", 1, 1, 0, 3, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        union { unsigned long long ull; void *p; unsigned char b[16]; } out;
+        unsigned char hex[33];
+        int r, e, count, k;
+        char ch;
+        wchar_t winput[12], wformat[20], wch;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, &out, &count, &ch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].nret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "ie-n-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned char)ch == cases[i].ch, "ie-n-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; k < cases[i].length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, cases[i].length, wformat, &out, &count, &wch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].wret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "ie-w-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned)wch == cases[i].ch, "ie-w-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -4274,6 +4332,7 @@ START_TEST(secure_scanf)
     test_integer_width1_prefixes();
     test_integer_width1_digits();
     test_float_lexical();
+    test_integer_exact_end();
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
