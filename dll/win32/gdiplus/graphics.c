@@ -52,6 +52,15 @@ GpStatus gdi_dc_acquire(GpGraphics *graphics, HDC *hdc)
     if (graphics->hdc != NULL)
     {
         *hdc = graphics->hdc;
+#ifdef __REACTOS__
+        /* Drawing goes to the DIB the graphics was made over, even after the DC selected another bitmap */
+        if (!graphics->hdc_refs && graphics->dib_bitmap && GetObjectType(graphics->dib_bitmap) == OBJ_BITMAP &&
+            GetCurrentObject(graphics->hdc, OBJ_BITMAP) != graphics->dib_bitmap)
+        {
+            assert(!graphics->dib_restore);
+            graphics->dib_restore = SelectObject(graphics->hdc, graphics->dib_bitmap);
+        }
+#endif
         graphics->hdc_refs++;
         return Ok;
     }
@@ -72,6 +81,13 @@ void gdi_dc_release(GpGraphics *graphics, HDC hdc)
 {
     assert(graphics->hdc_refs > 0);
     graphics->hdc_refs--;
+#ifdef __REACTOS__
+    if (!graphics->hdc_refs && graphics->dib_restore)
+    {
+        SelectObject(hdc, graphics->dib_restore);
+        graphics->dib_restore = NULL;
+    }
+#endif
 
     if (graphics->owndc && !graphics->hdc_refs)
     {
@@ -438,6 +454,10 @@ static GpStatus get_graphics_device_bounds(GpGraphics* graphics, GpRectF* rect)
         rect->Y = 0;
 
         hbmp = GetCurrentObject(graphics->hdc, OBJ_BITMAP);
+#ifdef __REACTOS__
+        if (graphics->dib_bitmap && GetObjectType(graphics->dib_bitmap) == OBJ_BITMAP)
+            hbmp = graphics->dib_bitmap;
+#endif
         if (hbmp && GetObjectW(hbmp, sizeof(bmp), &bmp))
         {
             rect->Width = bmp.bmWidth;
@@ -2957,6 +2977,11 @@ GpStatus WINGDIPAPI GdipCreateFromHDC2(HDC hdc, HANDLE hDevice, GpGraphics **gra
     {
         (*graphics)->alpha_hdc = 1;
     }
+#ifdef __REACTOS__
+    /* FIXME: the DIB is kept by handle, so a handle reused after the app deletes it would be drawn into */
+    if (hbitmap && GetObjectType(hdc) == OBJ_MEMDC && GetObjectW(hbitmap, sizeof(dib), &dib) == sizeof(dib))
+        (*graphics)->dib_bitmap = hbitmap;
+#endif
 
     (*graphics)->hdc = hdc;
     (*graphics)->hwnd = WindowFromDC(hdc);
