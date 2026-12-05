@@ -7338,6 +7338,8 @@ static HRESULT WINAPI dwritefontresource_GetDefaultFontAxisValues(IDWriteFontRes
 
     if (count < resource->axis_count)
         return E_NOT_SUFFICIENT_BUFFER;
+    if (count > resource->axis_count)
+        return DWRITE_E_CACHEFORMAT;
 
     for (i = 0; i < resource->axis_count; ++i)
     {
@@ -7358,6 +7360,8 @@ static HRESULT WINAPI dwritefontresource_GetFontAxisRanges(IDWriteFontResource *
 
     if (count < resource->axis_count)
         return E_NOT_SUFFICIENT_BUFFER;
+    if (count > resource->axis_count)
+        return DWRITE_E_CACHEFORMAT;
 
     for (i = 0; i < resource->axis_count; ++i)
     {
