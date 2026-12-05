@@ -24,6 +24,7 @@
 #define IDI_PKGQ_DOWNLOAD   3002
 #define IDI_PKGQ_DONE       3003
 #define IDI_PKGQ_FAILED     3004
+#define IDI_PKGQ_INSTALLING 3005
 
 
 #define IDC_STATIC          -1
@@ -347,7 +348,6 @@
 #define IDS_PKGQ_INSTALLED          5635
 #define IDS_PKGQ_FAILED             5636
 #define IDS_PKGQ_CANCELLED          5637
-#define IDS_PKGQ_TITLE              5638
 #define IDS_PKGQ_SUMMARY            5639
 #define IDS_PKGQ_ACTIVE             5640
 

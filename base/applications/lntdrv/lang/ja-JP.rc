@@ -206,7 +206,6 @@ BEGIN
     IDS_QUEUE_INSTALLED "Installed"
     IDS_QUEUE_FAILED "Could not install"
     IDS_QUEUE_CANCELLED "Skipped"
-    IDS_QUEUE_TITLE "Installing drivers"
     IDS_QUEUE_SUMMARY "%lu of %lu installed"
     IDS_QUEUE_ACTIVE "%lu in progress"
 END

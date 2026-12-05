@@ -5,6 +5,7 @@ License: MIT (see LICENSE)
 
 Files used, copied unmodified and rasterized by render-status-icons.py:
 - assets/Arrow Download/SVG/ic_fluent_arrow_download_20_regular.svg
+- assets/Arrow Sync/SVG/ic_fluent_arrow_sync_20_regular.svg
 - assets/Checkmark Circle/SVG/ic_fluent_checkmark_circle_20_filled.svg
 - assets/Clock/SVG/ic_fluent_clock_20_regular.svg
 - assets/Error Circle/SVG/ic_fluent_error_circle_20_filled.svg

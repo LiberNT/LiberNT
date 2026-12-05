@@ -774,9 +774,10 @@ ShowComponentTable(
     };
     static const UINT StateIcon[PkgqStateCount] =
     {
-        IDI_PKGQ_WAITING, IDI_PKGQ_DOWNLOAD, IDI_PKGQ_WAITING, 0, IDI_PKGQ_DONE, IDI_PKGQ_FAILED, IDI_PKGQ_WAITING
+        IDI_PKGQ_WAITING, IDI_PKGQ_DOWNLOAD, IDI_PKGQ_WAITING, IDI_PKGQ_INSTALLING, IDI_PKGQ_DONE, IDI_PKGQ_FAILED,
+        IDI_PKGQ_WAITING
     };
-    static WCHAR Strings[PkgqStateCount + 4][64];
+    static WCHAR Strings[PkgqStateCount + 3][64];
     static PKGQ_VIEW_TEXT Text;
     HWND hwndBar = GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS);
     HWND hwndList;
@@ -791,7 +792,7 @@ ShowComponentTable(
     if (Index == OobeAppCount)
         return NULL;
 
-    IconSize = GetSystemMetrics(SM_CYSMICON) >= 24 ? 40 : 20;
+    IconSize = GetSystemMetrics(SM_CXSMICON);
     for (Index = 0; Index < PkgqStateCount; Index++)
     {
         LoadStringW(SetupData.hInstance, StateText[Index], Strings[Index], ARRAYSIZE(Strings[Index]));
@@ -801,13 +802,11 @@ ShowComponentTable(
                                                   IconSize, IconSize, LR_DEFAULTCOLOR);
     }
     LoadStringW(SetupData.hInstance, IDS_PKGQ_PERCENT, Strings[PkgqStateCount], ARRAYSIZE(Strings[0]));
-    LoadStringW(SetupData.hInstance, IDS_PKGQ_TITLE, Strings[PkgqStateCount + 1], ARRAYSIZE(Strings[0]));
-    LoadStringW(SetupData.hInstance, IDS_PKGQ_SUMMARY, Strings[PkgqStateCount + 2], ARRAYSIZE(Strings[0]));
-    LoadStringW(SetupData.hInstance, IDS_PKGQ_ACTIVE, Strings[PkgqStateCount + 3], ARRAYSIZE(Strings[0]));
+    LoadStringW(SetupData.hInstance, IDS_PKGQ_SUMMARY, Strings[PkgqStateCount + 1], ARRAYSIZE(Strings[0]));
+    LoadStringW(SetupData.hInstance, IDS_PKGQ_ACTIVE, Strings[PkgqStateCount + 2], ARRAYSIZE(Strings[0]));
     Text.PercentFormat = Strings[PkgqStateCount];
-    Text.Title = Strings[PkgqStateCount + 1];
-    Text.SummaryFormat = Strings[PkgqStateCount + 2];
-    Text.ActiveFormat = Strings[PkgqStateCount + 3];
+    Text.SummaryFormat = Strings[PkgqStateCount + 1];
+    Text.ActiveFormat = Strings[PkgqStateCount + 2];
 
     GetWindowRect(hwndBar, &Bar);
     MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&Bar, 2);
