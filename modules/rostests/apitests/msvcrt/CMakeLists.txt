@@ -131,6 +131,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/secure_token.c
     ../crt/secure_printf.c
     ../crt/secure_scanf.c
+    ../crt/secure_consoleinput.c
     ../crt/secure_path.c
     ../crt/secure_file.c
     ../crt/secure_time.c
