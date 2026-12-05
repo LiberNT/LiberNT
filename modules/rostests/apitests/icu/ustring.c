@@ -514,6 +514,44 @@ static void TestConverterTraits(HMODULE Icu, HMODULE Forward)
     }
 }
 
+typedef void (__cdecl *PFN_UCNV_GET_SUBST)(const UConverter *, char *, int8_t *, int32_t *);
+
+static void TestReadSubstitution(HMODULE Icu, HMODULE Forward)
+{
+    static const struct
+    {
+        int8_t Capacity, Length;
+        int32_t InitialStatus, Status;
+        char Bytes[4];
+    } Cases[] =
+    {
+        {4, 3, 0, 0, "\xef\xbf\xbd~"},
+        {0, 0, 0, 8, "~~~~"},
+        {1, 1, 0, 8, "~~~~"},
+        {4, 4, 15, 15, "~~~~"},
+    };
+    PFN_UCNV_GET_SUBST Get = Icu ? (PFN_UCNV_GET_SUBST)GetProcAddress(Icu, "ucnv_getSubstChars") : NULL;
+    FARPROC ForwardGet = Forward ? GetProcAddress(Forward, "ucnv_getSubstChars") : NULL;
+    int32_t Status = 0;
+    UConverter *Converter = pucnv_open ? pucnv_open("UTF-8", &Status) : NULL;
+
+    ok(Get && (FARPROC)Get == ForwardGet, "Expected the ucnv_getSubstChars forwarder\n");
+    ok(Converter && Status == 0, "Opening UTF-8 returned %p, status %d\n", Converter, Status);
+    for (UINT Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        char Bytes[4] = {'~', '~', '~', '~'};
+        int8_t Length = Cases[Index].Capacity;
+
+        Status = Cases[Index].InitialStatus;
+        if (Get && Converter) Get(Converter, Bytes, &Length, &Status);
+        ok(Get && Converter && Length == Cases[Index].Length && Status == Cases[Index].Status &&
+           !memcmp(Bytes, Cases[Index].Bytes, sizeof(Bytes)),
+           "Substitution check %u returned length %d, status %d\n", Index, Length, Status);
+    }
+
+    if (Converter && pucnv_close) pucnv_close(Converter);
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -535,6 +573,7 @@ START_TEST(converter_metadata)
     TestStandardConverterLabels(Icu);
     TestConverterOptions();
     TestConverterTraits(Icu, Forward);
+    TestReadSubstitution(Icu, Forward);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }

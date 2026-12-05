@@ -892,6 +892,25 @@ const char * U_EXPORT2 ucnv_getAvailableName(int32_t Index)
     return (Index >= 0 && Index < IcuAvailableCount) ? IcuAvailable[Index]->Name : NULL;
 }
 
+void U_EXPORT2 ucnv_getSubstChars(const UConverter *Cnv, char *Bytes, int8_t *Length, UErrorCode *Err)
+{
+    if (!Err || U_FAILURE(*Err))
+        return;
+    if (!Cnv || !Bytes || !Length)
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return;
+    }
+    if (*Length < Cnv->SubCharLength)
+    {
+        *Err = U_INDEX_OUTOFBOUNDS_ERROR;
+        return;
+    }
+
+    memcpy(Bytes, Cnv->SubChars, Cnv->SubCharLength);
+    *Length = Cnv->SubCharLength;
+}
+
 void U_EXPORT2 ucnv_setToUCallBack(UConverter *Cnv, UConverterToUCallback NewAction, const void *NewContext,
                                    UConverterToUCallback *OldAction, const void **OldContext, UErrorCode *Err)
 {
