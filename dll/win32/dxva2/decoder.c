@@ -55,7 +55,21 @@ struct dxva2_umd_runtime
     HANDLE umd_device;
     D3DDDI_ADAPTERFUNCS adapter_funcs;
     D3DDDI_DEVICEFUNCS device_funcs;
+    CRITICAL_SECTION device_lock;
+    BOOL device_lock_ready;
 };
+
+static void dxva2_umd_enter(struct dxva2_umd_runtime *runtime)
+{
+    if (runtime->device_lock_ready)
+        EnterCriticalSection(&runtime->device_lock);
+}
+
+static void dxva2_umd_leave(struct dxva2_umd_runtime *runtime)
+{
+    if (runtime->device_lock_ready)
+        LeaveCriticalSection(&runtime->device_lock);
+}
 
 struct dxva2_decoder_buffer
 {
@@ -537,8 +551,10 @@ static HRESULT WINAPI dxva2_surface_fence_Present(
         memset(&create, 0, sizeof(create));
         create.VidPnSourceId = 0;
         create.OverlayInfo = overlay_info;
+        dxva2_umd_enter(&decoder->runtime);
         hr = decoder->runtime.device_funcs.pfnCreateOverlay(
                 decoder->runtime.umd_device, &create);
+        dxva2_umd_leave(&decoder->runtime);
         if (SUCCEEDED(hr) && create.hOverlay)
             decoder->overlay = create.hOverlay;
         else if (SUCCEEDED(hr))
@@ -553,8 +569,10 @@ static HRESULT WINAPI dxva2_surface_fence_Present(
         memset(&update, 0, sizeof(update));
         update.hOverlay = decoder->overlay;
         update.OverlayInfo = overlay_info;
+        dxva2_umd_enter(&decoder->runtime);
         hr = decoder->runtime.device_funcs.pfnUpdateOverlay(
                 decoder->runtime.umd_device, &update);
+        dxva2_umd_leave(&decoder->runtime);
     }
     else
     {
@@ -563,8 +581,10 @@ static HRESULT WINAPI dxva2_surface_fence_Present(
         memset(&flip, 0, sizeof(flip));
         flip.hOverlay = decoder->overlay;
         flip.hSource = decoder->surfaces[surface_index].resource;
+        dxva2_umd_enter(&decoder->runtime);
         hr = decoder->runtime.device_funcs.pfnFlipOverlay(
                 decoder->runtime.umd_device, &flip);
+        dxva2_umd_leave(&decoder->runtime);
     }
     if (SUCCEEDED(hr))
     {
@@ -742,8 +762,15 @@ static void dxva2_umd_runtime_cleanup(struct dxva2_umd_runtime *runtime)
     D3DKMT_CLOSEADAPTER close_adapter;
 
     if (runtime->umd_device && runtime->device_funcs.pfnDestroyDevice)
+    {
+        dxva2_umd_enter(runtime);
         runtime->device_funcs.pfnDestroyDevice(runtime->umd_device);
+        dxva2_umd_leave(runtime);
+    }
     runtime->umd_device = NULL;
+    if (runtime->device_lock_ready)
+        DeleteCriticalSection(&runtime->device_lock);
+    runtime->device_lock_ready = FALSE;
 
     if (runtime->umd_adapter && runtime->adapter_funcs.pfnCloseAdapter)
         runtime->adapter_funcs.pfnCloseAdapter(runtime->umd_adapter);
@@ -838,28 +865,20 @@ static HRESULT APIENTRY dxva2_umd_get_multisample_method_list(HANDLE adapter,
     return dxva2_status_to_hresult(status);
 }
 
-static HRESULT dxva2_umd_runtime_init(IDirect3DDevice9 *device, struct dxva2_umd_runtime *runtime)
+static HRESULT dxva2_umd_open_adapter(IDirect3DDevice9 *device, struct dxva2_umd_runtime *runtime)
 {
-    PFN_D3DUMDRT_CREATE_DEVICE_CALLBACKS create_callbacks;
     PFND3DDDI_OPENADAPTER open_umd_adapter;
     D3DDEVICE_CREATION_PARAMETERS creation_parameters;
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adapter;
     D3DKMT_QUERYADAPTERINFO query_adapter;
     D3DKMT_UMDFILENAMEINFO umd_filename;
-    D3DKMT_CREATEDEVICE create_kmt_device;
     ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks;
-    D3DDDI_DEVICECALLBACKS device_callbacks;
     D3DDDIARG_OPENADAPTER open_umd;
-    D3DDDIARG_CREATEDEVICE create_umd_device;
     MONITORINFOEXW monitor_info;
     IDirect3D9 *d3d = NULL;
     HMONITOR monitor;
     NTSTATUS status;
     HRESULT hr;
-
-    if (!device || !runtime)
-        return DXVA2_E_NOT_INITIALIZED;
-    memset(runtime, 0, sizeof(*runtime));
 
     if (FAILED(hr = IDirect3DDevice9_GetCreationParameters(device, &creation_parameters)))
         return hr;
@@ -891,54 +910,14 @@ static HRESULT dxva2_umd_runtime_init(IDirect3DDevice9 *device, struct dxva2_umd
     query_adapter.PrivateDriverDataSize = sizeof(umd_filename);
     status = D3DKMTQueryAdapterInfo(&query_adapter);
     if (status < 0 || !umd_filename.UmdFileName[0])
-    {
-        hr = DXVA2_E_NOT_AVAILABLE;
-        goto failed;
-    }
-
-    memset(&create_kmt_device, 0, sizeof(create_kmt_device));
-    create_kmt_device.hAdapter = runtime->kmt_adapter;
-    status = D3DKMTCreateDevice(&create_kmt_device);
-    if (status < 0)
-    {
-        hr = DXVA2_E_NOT_AVAILABLE;
-        goto failed;
-    }
-    runtime->kmt_device = create_kmt_device.hDevice;
-
-    runtime->runtime_module = LoadLibraryW(L"d3dumdrt.dll");
-    if (!runtime->runtime_module)
-    {
-        hr = DXVA2_E_NOT_AVAILABLE;
-        goto failed;
-    }
-    create_callbacks = (PFN_D3DUMDRT_CREATE_DEVICE_CALLBACKS)GetProcAddress(runtime->runtime_module,
-            "D3DUmdRtCreateDeviceCallbacks");
-    runtime->destroy_callbacks = (PFN_D3DUMDRT_DESTROY_DEVICE_CALLBACKS)GetProcAddress(runtime->runtime_module,
-            "D3DUmdRtDestroyDeviceCallbacks");
-    if (!create_callbacks || !runtime->destroy_callbacks)
-    {
-        hr = DXVA2_E_NOT_AVAILABLE;
-        goto failed;
-    }
-
-    memset(&device_callbacks, 0, sizeof(device_callbacks));
-    if (FAILED(hr = create_callbacks(runtime->kmt_adapter, runtime->kmt_device,
-            &device_callbacks, &runtime->runtime_device)))
-        goto failed;
+        return DXVA2_E_NOT_AVAILABLE;
 
     runtime->umd_module = LoadLibraryW(umd_filename.UmdFileName);
     if (!runtime->umd_module)
-    {
-        hr = DXVA2_E_NOT_AVAILABLE;
-        goto failed;
-    }
+        return DXVA2_E_NOT_AVAILABLE;
     open_umd_adapter = (PFND3DDDI_OPENADAPTER)GetProcAddress(runtime->umd_module, D3DDDI_OPENADAPTER_PROCNAME);
     if (!open_umd_adapter)
-    {
-        hr = DXVA2_E_NOT_AVAILABLE;
-        goto failed;
-    }
+        return DXVA2_E_NOT_AVAILABLE;
 
     memset(&adapter_callbacks, 0, sizeof(adapter_callbacks));
     adapter_callbacks.pfnQueryAdapterInfoCb = dxva2_umd_query_adapter_info;
@@ -951,15 +930,47 @@ static HRESULT dxva2_umd_runtime_init(IDirect3DDevice9 *device, struct dxva2_umd
     open_umd.pAdapterCallbacks = (const D3DDDI_ADAPTERCALLBACKS *)&adapter_callbacks;
     open_umd.pAdapterFuncs = &runtime->adapter_funcs;
     if (FAILED(hr = open_umd_adapter(&open_umd)))
-        goto failed;
+        return hr;
     runtime->umd_adapter = open_umd.hAdapter;
     if (open_umd.DriverVersion != D3D_UMD_INTERFACE_VERSION ||
-            !runtime->adapter_funcs.pfnGetCaps || !runtime->adapter_funcs.pfnCreateDevice ||
-            !runtime->adapter_funcs.pfnCloseAdapter)
-    {
-        hr = DXVA2_E_NOT_AVAILABLE;
-        goto failed;
-    }
+            !runtime->adapter_funcs.pfnGetCaps || !runtime->adapter_funcs.pfnCloseAdapter)
+        return DXVA2_E_NOT_AVAILABLE;
+    return S_OK;
+}
+
+static HRESULT dxva2_umd_create_device(struct dxva2_umd_runtime *runtime)
+{
+    PFN_D3DUMDRT_CREATE_DEVICE_CALLBACKS create_callbacks;
+    D3DKMT_CREATEDEVICE create_kmt_device;
+    D3DDDI_DEVICECALLBACKS device_callbacks;
+    D3DDDIARG_CREATEDEVICE create_umd_device;
+    NTSTATUS status;
+    HRESULT hr;
+
+    if (!runtime->adapter_funcs.pfnCreateDevice)
+        return DXVA2_E_NOT_AVAILABLE;
+
+    memset(&create_kmt_device, 0, sizeof(create_kmt_device));
+    create_kmt_device.hAdapter = runtime->kmt_adapter;
+    status = D3DKMTCreateDevice(&create_kmt_device);
+    if (status < 0)
+        return DXVA2_E_NOT_AVAILABLE;
+    runtime->kmt_device = create_kmt_device.hDevice;
+
+    runtime->runtime_module = LoadLibraryW(L"d3dumdrt.dll");
+    if (!runtime->runtime_module)
+        return DXVA2_E_NOT_AVAILABLE;
+    create_callbacks = (PFN_D3DUMDRT_CREATE_DEVICE_CALLBACKS)GetProcAddress(runtime->runtime_module,
+            "D3DUmdRtCreateDeviceCallbacks");
+    runtime->destroy_callbacks = (PFN_D3DUMDRT_DESTROY_DEVICE_CALLBACKS)GetProcAddress(runtime->runtime_module,
+            "D3DUmdRtDestroyDeviceCallbacks");
+    if (!create_callbacks || !runtime->destroy_callbacks)
+        return DXVA2_E_NOT_AVAILABLE;
+
+    memset(&device_callbacks, 0, sizeof(device_callbacks));
+    if (FAILED(hr = create_callbacks(runtime->kmt_adapter, runtime->kmt_device,
+            &device_callbacks, &runtime->runtime_device)))
+        return hr;
 
     memset(&create_umd_device, 0, sizeof(create_umd_device));
     create_umd_device.hDevice = runtime->runtime_device;
@@ -968,12 +979,29 @@ static HRESULT dxva2_umd_runtime_init(IDirect3DDevice9 *device, struct dxva2_umd
     create_umd_device.pCallbacks = &device_callbacks;
     create_umd_device.pDeviceFuncs = &runtime->device_funcs;
     if (FAILED(hr = runtime->adapter_funcs.pfnCreateDevice(runtime->umd_adapter, &create_umd_device)))
-        goto failed;
+        return hr;
     runtime->umd_device = create_umd_device.hDevice;
     return S_OK;
+}
 
-failed:
-    dxva2_umd_runtime_cleanup(runtime);
+static HRESULT dxva2_umd_runtime_init(IDirect3DDevice9 *device, struct dxva2_umd_runtime *runtime,
+        BOOL create_device)
+{
+    HRESULT hr;
+
+    if (!device || !runtime)
+        return DXVA2_E_NOT_INITIALIZED;
+    memset(runtime, 0, sizeof(*runtime));
+
+    hr = dxva2_umd_open_adapter(device, runtime);
+    if (SUCCEEDED(hr) && create_device)
+    {
+        InitializeCriticalSection(&runtime->device_lock);
+        runtime->device_lock_ready = TRUE;
+        hr = dxva2_umd_create_device(runtime);
+    }
+    if (FAILED(hr))
+        dxva2_umd_runtime_cleanup(runtime);
     return hr;
 }
 
@@ -1024,10 +1052,12 @@ static HRESULT dxva2_umd_create_resource(struct dxva2_umd_runtime *runtime, D3DD
     create.hResource = runtime_cookie;
     create.Flags = flags;
     create.Rotation = D3DDDI_ROTATION_IDENTITY;
+    dxva2_umd_enter(runtime);
     if (runtime->device_funcs.pfnCreateResource2)
         hr = runtime->device_funcs.pfnCreateResource2(runtime->umd_device, &create);
     else
         hr = runtime->device_funcs.pfnCreateResource(runtime->umd_device, (D3DDDIARG_CREATERESOURCE *)&create);
+    dxva2_umd_leave(runtime);
     if (SUCCEEDED(hr))
         *resource = create.hResource;
     return hr;
@@ -1036,24 +1066,33 @@ static HRESULT dxva2_umd_create_resource(struct dxva2_umd_runtime *runtime, D3DD
 static HRESULT dxva2_umd_lock_resource(struct dxva2_umd_runtime *runtime, HANDLE resource,
         BOOL read_only, D3DDDIARG_LOCK *lock)
 {
+    HRESULT hr;
+
     if (!runtime || !runtime->umd_device || !runtime->device_funcs.pfnLock || !resource || !lock)
         return E_INVALIDARG;
 
     memset(lock, 0, sizeof(*lock));
     lock->hResource = resource;
     lock->Flags.ReadOnly = read_only;
-    return runtime->device_funcs.pfnLock(runtime->umd_device, lock);
+    dxva2_umd_enter(runtime);
+    hr = runtime->device_funcs.pfnLock(runtime->umd_device, lock);
+    dxva2_umd_leave(runtime);
+    return hr;
 }
 
 static HRESULT dxva2_umd_unlock_resource(struct dxva2_umd_runtime *runtime, HANDLE resource)
 {
     D3DDDIARG_UNLOCK unlock;
+    HRESULT hr;
 
     if (!runtime || !runtime->umd_device || !runtime->device_funcs.pfnUnlock || !resource)
         return E_INVALIDARG;
     memset(&unlock, 0, sizeof(unlock));
     unlock.hResource = resource;
-    return runtime->device_funcs.pfnUnlock(runtime->umd_device, &unlock);
+    dxva2_umd_enter(runtime);
+    hr = runtime->device_funcs.pfnUnlock(runtime->umd_device, &unlock);
+    dxva2_umd_leave(runtime);
+    return hr;
 }
 
 /* decoder->copy_lock must be held. */
@@ -1114,79 +1153,113 @@ static HRESULT dxva2_query_count(struct dxva2_umd_runtime *runtime, D3DDDICAPS_T
     return S_OK;
 }
 
-HRESULT dxva2_decoder_get_device_guids(IDirect3DDevice9 *device, UINT *count, GUID **guids)
+struct dxva2_caps
 {
+    IDirect3DDevice9 *device;
     struct dxva2_umd_runtime runtime;
+};
+
+void dxva2_decoder_release_caps(struct dxva2_caps **caps)
+{
+    if (!caps || !*caps)
+        return;
+    dxva2_umd_runtime_cleanup(&(*caps)->runtime);
+    free(*caps);
+    *caps = NULL;
+}
+
+static HRESULT dxva2_caps_runtime(struct dxva2_caps **caps, IDirect3DDevice9 *device,
+        struct dxva2_umd_runtime **runtime)
+{
+    struct dxva2_caps *cache;
+    HRESULT hr;
+
+    *runtime = NULL;
+    if (!device)
+        return DXVA2_E_NOT_INITIALIZED;
+    if (*caps && (*caps)->device == device)
+    {
+        *runtime = &(*caps)->runtime;
+        return S_OK;
+    }
+    dxva2_decoder_release_caps(caps);
+    if (!(cache = calloc(1, sizeof(*cache))))
+        return E_OUTOFMEMORY;
+    if (FAILED(hr = dxva2_umd_runtime_init(device, &cache->runtime, FALSE)))
+    {
+        free(cache);
+        return hr;
+    }
+    cache->device = device;
+    *caps = cache;
+    *runtime = &cache->runtime;
+    return S_OK;
+}
+
+HRESULT dxva2_decoder_get_device_guids(struct dxva2_caps **caps, IDirect3DDevice9 *device,
+        UINT *count, GUID **guids)
+{
+    struct dxva2_umd_runtime *runtime;
     HRESULT hr;
 
     if (!count || !guids)
         return E_POINTER;
     *count = 0;
     *guids = NULL;
-    if (!device)
-        return DXVA2_E_NOT_INITIALIZED;
-    if (FAILED(hr = dxva2_umd_runtime_init(device, &runtime)))
+    if (FAILED(hr = dxva2_caps_runtime(caps, device, &runtime)))
         return hr;
-    if (FAILED(hr = dxva2_query_count(&runtime, D3DDDICAPS_GETDECODEGUIDCOUNT, NULL, count)) || !*count)
-        goto done;
+    if (FAILED(hr = dxva2_query_count(runtime, D3DDDICAPS_GETDECODEGUIDCOUNT, NULL, count)) || !*count)
+        return hr;
     if (!(*guids = CoTaskMemAlloc((SIZE_T)*count * sizeof(**guids))))
     {
-        hr = E_OUTOFMEMORY;
-        goto done;
+        *count = 0;
+        return E_OUTOFMEMORY;
     }
-    if (FAILED(hr = dxva2_umd_get_caps(&runtime, D3DDDICAPS_GETDECODEGUIDS, NULL,
+    if (FAILED(hr = dxva2_umd_get_caps(runtime, D3DDDICAPS_GETDECODEGUIDS, NULL,
             *guids, *count * sizeof(**guids))))
     {
         CoTaskMemFree(*guids);
         *guids = NULL;
         *count = 0;
     }
-
-done:
-    dxva2_umd_runtime_cleanup(&runtime);
     return hr;
 }
 
-HRESULT dxva2_decoder_get_render_targets(IDirect3DDevice9 *device, REFGUID guid,
-        UINT *count, D3DFORMAT **formats)
+HRESULT dxva2_decoder_get_render_targets(struct dxva2_caps **caps, IDirect3DDevice9 *device,
+        REFGUID guid, UINT *count, D3DFORMAT **formats)
 {
-    struct dxva2_umd_runtime runtime;
+    struct dxva2_umd_runtime *runtime;
     HRESULT hr;
 
     if (!guid || !count || !formats)
         return E_POINTER;
     *count = 0;
     *formats = NULL;
-    if (!device)
-        return DXVA2_E_NOT_INITIALIZED;
-    if (FAILED(hr = dxva2_umd_runtime_init(device, &runtime)))
+    if (FAILED(hr = dxva2_caps_runtime(caps, device, &runtime)))
         return hr;
-    if (FAILED(hr = dxva2_query_count(&runtime, D3DDDICAPS_GETDECODERTFORMATCOUNT, guid, count)) || !*count)
-        goto done;
+    if (FAILED(hr = dxva2_query_count(runtime, D3DDDICAPS_GETDECODERTFORMATCOUNT, guid, count)) || !*count)
+        return hr;
     if (!(*formats = CoTaskMemAlloc((SIZE_T)*count * sizeof(**formats))))
     {
-        hr = E_OUTOFMEMORY;
-        goto done;
+        *count = 0;
+        return E_OUTOFMEMORY;
     }
-    if (FAILED(hr = dxva2_umd_get_caps(&runtime, D3DDDICAPS_GETDECODERTFORMATS, guid,
+    if (FAILED(hr = dxva2_umd_get_caps(runtime, D3DDDICAPS_GETDECODERTFORMATS, guid,
             *formats, *count * sizeof(**formats))))
     {
         CoTaskMemFree(*formats);
         *formats = NULL;
         *count = 0;
     }
-
-done:
-    dxva2_umd_runtime_cleanup(&runtime);
     return hr;
 }
 
-HRESULT dxva2_decoder_get_configurations(IDirect3DDevice9 *device, REFGUID guid,
-        const DXVA2_VideoDesc *video_desc, UINT *count, DXVA2_ConfigPictureDecode **configs)
+HRESULT dxva2_decoder_get_configurations(struct dxva2_caps **caps, IDirect3DDevice9 *device,
+        REFGUID guid, const DXVA2_VideoDesc *video_desc, UINT *count, DXVA2_ConfigPictureDecode **configs)
 {
-    struct dxva2_umd_runtime runtime;
+    struct dxva2_umd_runtime *runtime;
     DXVADDI_DECODEINPUT input;
-    DXVADDI_CONFIGPICTUREDECODE *ddi_configs = NULL;
+    DXVADDI_CONFIGPICTUREDECODE *ddi_configs;
     UINT i;
     HRESULT hr;
 
@@ -1195,38 +1268,32 @@ HRESULT dxva2_decoder_get_configurations(IDirect3DDevice9 *device, REFGUID guid,
     *count = 0;
     if (configs)
         *configs = NULL;
-    if (!device)
-        return DXVA2_E_NOT_INITIALIZED;
-    if (FAILED(hr = dxva2_umd_runtime_init(device, &runtime)))
+    if (FAILED(hr = dxva2_caps_runtime(caps, device, &runtime)))
         return hr;
 
     memset(&input, 0, sizeof(input));
     input.pGuid = guid;
     dxva2_video_desc_to_ddi(video_desc, &input.VideoDesc);
-    if (FAILED(hr = dxva2_query_count(&runtime,
+    if (FAILED(hr = dxva2_query_count(runtime,
             D3DDDICAPS_GETDECODECONFIGURATIONCOUNT, &input, count)) ||
             !*count || !configs)
-        goto done;
-    if (!(ddi_configs = CoTaskMemAlloc((SIZE_T)*count * sizeof(*ddi_configs))) ||
-            !(*configs = CoTaskMemAlloc((SIZE_T)*count * sizeof(**configs))))
+        return hr;
+    ddi_configs = CoTaskMemAlloc((SIZE_T)*count * sizeof(*ddi_configs));
+    *configs = ddi_configs ? CoTaskMemAlloc((SIZE_T)*count * sizeof(**configs)) : NULL;
+    hr = *configs ? dxva2_umd_get_caps(runtime, D3DDDICAPS_GETDECODECONFIGURATIONS, &input,
+            ddi_configs, *count * sizeof(*ddi_configs)) : E_OUTOFMEMORY;
+    if (SUCCEEDED(hr))
     {
-        hr = E_OUTOFMEMORY;
-        goto failed;
+        for (i = 0; i < *count; ++i)
+            dxva2_config_from_ddi(&ddi_configs[i], &(*configs)[i]);
     }
-    if (FAILED(hr = dxva2_umd_get_caps(&runtime, D3DDDICAPS_GETDECODECONFIGURATIONS, &input,
-            ddi_configs, *count * sizeof(*ddi_configs))))
-        goto failed;
-    for (i = 0; i < *count; ++i)
-        dxva2_config_from_ddi(&ddi_configs[i], &(*configs)[i]);
-    goto done;
-
-failed:
-    CoTaskMemFree(*configs);
-    *configs = NULL;
-    *count = 0;
-done:
+    else
+    {
+        CoTaskMemFree(*configs);
+        *configs = NULL;
+        *count = 0;
+    }
     CoTaskMemFree(ddi_configs);
-    dxva2_umd_runtime_cleanup(&runtime);
     return hr;
 }
 
@@ -1279,8 +1346,10 @@ static HRESULT dxva2_decoder_hide_overlay(struct dxva2_decoder *decoder)
 
     memset(&destroy, 0, sizeof(destroy));
     destroy.hOverlay = decoder->overlay;
+    dxva2_umd_enter(&decoder->runtime);
     hr = decoder->runtime.device_funcs.pfnDestroyOverlay(
             decoder->runtime.umd_device, &destroy);
+    dxva2_umd_leave(&decoder->runtime);
     if (SUCCEEDED(hr))
     {
         decoder->overlay = NULL;
@@ -1314,19 +1383,20 @@ static void dxva2_decoder_destroy(struct dxva2_decoder *decoder)
     if (decoder->copy_wake_event)
         SetEvent(decoder->copy_wake_event);
 
-    /* Destroying the decode device cancels backend resource waits.  Do this
-     * before joining the copy thread, which may be blocked in pfnLock waiting
-     * for a decoded render target. */
-    if (decoder->decode && decoder->runtime.device_funcs.pfnDestroyDecodeDevice)
-        decoder->runtime.device_funcs.pfnDestroyDecodeDevice(decoder->runtime.umd_device, decoder->decode);
-    decoder->decode = NULL;
-
     if (decoder->copy_thread)
     {
         WaitForSingleObject(decoder->copy_thread, INFINITE);
         CloseHandle(decoder->copy_thread);
     }
     decoder->copy_thread = NULL;
+
+    if (decoder->decode && decoder->runtime.device_funcs.pfnDestroyDecodeDevice)
+    {
+        dxva2_umd_enter(&decoder->runtime);
+        decoder->runtime.device_funcs.pfnDestroyDecodeDevice(decoder->runtime.umd_device, decoder->decode);
+        dxva2_umd_leave(&decoder->runtime);
+    }
+    decoder->decode = NULL;
 
     for (i = 0; decoder->surfaces && i < decoder->surface_count; ++i)
     {
@@ -1353,6 +1423,7 @@ static void dxva2_decoder_destroy(struct dxva2_decoder *decoder)
 
     if (decoder->runtime.device_funcs.pfnDestroyResource)
     {
+        dxva2_umd_enter(&decoder->runtime);
         for (i = 0; decoder->buffers && i < decoder->buffer_count; ++i)
         {
             if (decoder->buffers[i].resource)
@@ -1365,6 +1436,7 @@ static void dxva2_decoder_destroy(struct dxva2_decoder *decoder)
                 decoder->runtime.device_funcs.pfnDestroyResource(decoder->runtime.umd_device,
                         decoder->surfaces[i].resource);
         }
+        dxva2_umd_leave(&decoder->runtime);
     }
     dxva2_umd_runtime_cleanup(&decoder->runtime);
 
@@ -1524,14 +1596,15 @@ static HRESULT WINAPI dxva2_decoder_BeginFrame(IDirectXVideoDecoder *iface,
     memset(&set_target, 0, sizeof(set_target));
     set_target.hDecode = decoder->decode;
     set_target.hRenderTarget = decoder->surfaces[i].resource;
-    if (FAILED(hr = decoder->runtime.device_funcs.pfnSetDecodeRenderTarget(
-            decoder->runtime.umd_device, &set_target)))
-        return hr;
-
     memset(&begin, 0, sizeof(begin));
     begin.hDecode = decoder->decode;
     begin.pPVPSetKey = pvp_data;
-    if (FAILED(hr = decoder->runtime.device_funcs.pfnDecodeBeginFrame(decoder->runtime.umd_device, &begin)))
+    dxva2_umd_enter(&decoder->runtime);
+    hr = decoder->runtime.device_funcs.pfnSetDecodeRenderTarget(decoder->runtime.umd_device, &set_target);
+    if (SUCCEEDED(hr))
+        hr = decoder->runtime.device_funcs.pfnDecodeBeginFrame(decoder->runtime.umd_device, &begin);
+    dxva2_umd_leave(&decoder->runtime);
+    if (FAILED(hr))
         return hr;
     decoder->current_surface = i;
     decoder->frame_begun = TRUE;
@@ -1757,7 +1830,9 @@ static HRESULT WINAPI dxva2_decoder_EndFrame(IDirectXVideoDecoder *iface, HANDLE
     memset(&end, 0, sizeof(end));
     end.hDecode = decoder->decode;
     end.pHandleComplete = NULL;
+    dxva2_umd_enter(&decoder->runtime);
     hr = decoder->runtime.device_funcs.pfnDecodeEndFrame(decoder->runtime.umd_device, &end);
+    dxva2_umd_leave(&decoder->runtime);
     decoder->frame_begun = FALSE;
     if (SUCCEEDED(hr))
         SetEvent(decoder->copy_wake_event);
@@ -1784,6 +1859,7 @@ static HRESULT WINAPI dxva2_decoder_Execute(IDirectXVideoDecoder *iface,
             (params->NumCompBuffers && !params->pCompressedBuffers) ||
             params->NumCompBuffers > decoder->buffer_count)
         return E_INVALIDARG;
+    /* FIXME: DecodeExecute expects one entry per decode buffer type in type order, unused types with a NULL handle; the caller's list is passed as is */
     if (params->NumCompBuffers && !(buffers = calloc(params->NumCompBuffers, sizeof(*buffers))))
         return E_OUTOFMEMORY;
 
@@ -1815,7 +1891,10 @@ static HRESULT WINAPI dxva2_decoder_Execute(IDirectXVideoDecoder *iface,
     execute.hDecode = decoder->decode;
     execute.NumCompBuffers = params->NumCompBuffers;
     execute.pCompressedBuffers = buffers;
-    if (FAILED(hr = decoder->runtime.device_funcs.pfnDecodeExecute(decoder->runtime.umd_device, &execute)))
+    dxva2_umd_enter(&decoder->runtime);
+    hr = decoder->runtime.device_funcs.pfnDecodeExecute(decoder->runtime.umd_device, &execute);
+    dxva2_umd_leave(&decoder->runtime);
+    if (FAILED(hr))
         goto done;
 
     if (params->pExtensionData)
@@ -1836,7 +1915,9 @@ static HRESULT WINAPI dxva2_decoder_Execute(IDirectXVideoDecoder *iface,
         extension.Function = params->pExtensionData->Function;
         extension.pPrivateInput = private_input.pData || private_input.DataSize ? &private_input : NULL;
         extension.pPrivateOutput = private_output.pData || private_output.DataSize ? &private_output : NULL;
+        dxva2_umd_enter(&decoder->runtime);
         hr = decoder->runtime.device_funcs.pfnDecodeExtensionExecute(decoder->runtime.umd_device, &extension);
+        dxva2_umd_leave(&decoder->runtime);
     }
 
 done:
@@ -1934,7 +2015,7 @@ HRESULT dxva2_decoder_create(IDirectXVideoDecoderService *service, IDirect3DDevi
     IDirectXVideoDecoderService_AddRef(service);
     decoder->device = device;
     IDirect3DDevice9_AddRef(device);
-    if (FAILED(hr = dxva2_umd_runtime_init(device, &decoder->runtime)))
+    if (FAILED(hr = dxva2_umd_runtime_init(device, &decoder->runtime, TRUE)))
         goto failed;
     if ((!decoder->runtime.device_funcs.pfnCreateResource2 && !decoder->runtime.device_funcs.pfnCreateResource) ||
             !decoder->runtime.device_funcs.pfnDestroyResource ||
@@ -2016,8 +2097,10 @@ HRESULT dxva2_decoder_create(IDirectXVideoDecoderService *service, IDirect3DDevi
     create_decode.pGuid = &decoder->guid;
     dxva2_video_desc_to_ddi(video_desc, &create_decode.VideoDesc);
     create_decode.pConfig = &ddi_config;
-    if (FAILED(hr = decoder->runtime.device_funcs.pfnCreateDecodeDevice(
-            decoder->runtime.umd_device, &create_decode)))
+    dxva2_umd_enter(&decoder->runtime);
+    hr = decoder->runtime.device_funcs.pfnCreateDecodeDevice(decoder->runtime.umd_device, &create_decode);
+    dxva2_umd_leave(&decoder->runtime);
+    if (FAILED(hr))
         goto failed;
     decoder->decode = create_decode.hDecode;
     if (!decoder->decode)
