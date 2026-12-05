@@ -117,6 +117,8 @@ static void check_font(IDWriteFactory7 *factory, const WCHAR *directory, const W
     ok(hr == S_OK, "CreateFontResource returned %#lx for %ls.\n", hr, filename);
     if (SUCCEEDED(hr))
     {
+        ok(!!IDWriteFontResource_HasVariations(resource) == variable,
+           "Unexpected HasVariations value for %ls.\n", filename);
         if (variable)
             check_variable_axes(resource, multiple);
         else
