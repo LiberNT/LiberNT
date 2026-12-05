@@ -420,17 +420,20 @@ _FUNCTION_ {
 		    ULONGLONG cur = 0;
 		    int negative = 0;
 		    int seendigit=0;
+                    int signonly = 0;
                     /* skip initial whitespace */
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
                     /* get sign */
                     if (nch == '-' || nch == '+') {
 			negative = (nch=='-');
+                        signonly = 1;
                         nch = _GETC_(file);
 			if (width>0) width--;
                     }
 		    /* look for leading indication of base */
 		    if (width!=0 && nch == '0' && *format != 'p' && *format != 'P') {
+                        signonly = 0;
                         nch = _GETC_(file);
 			if (width>0) width--;
 			seendigit=1;
@@ -472,7 +475,7 @@ _FUNCTION_ {
                     }
 		    /* okay, done! */
 		    if (!seendigit) {
-                        if (!rd && nch == _EOF_) {
+                        if (!rd && (width != 0 || !signonly) && nch == _EOF_) {
                             _UNLOCK_FILE_(file);
                             return _EOF_INPUT_RET;
                         }
