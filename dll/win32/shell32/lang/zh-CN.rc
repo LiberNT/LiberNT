@@ -76,13 +76,13 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "剪切(&T)", IDM_CUT
         MENUITEM "复制(&C)", IDM_COPY
-        MENUITEM "粘贴", IDM_INSERT
+        MENUITEM "粘贴(&P)", IDM_INSERT
         MENUITEM SEPARATOR
-        MENUITEM "创建快捷方式(&L)", IDM_CREATELINK
+        MENUITEM "创建快捷方式(&S)", IDM_CREATELINK
         MENUITEM "删除(&D)", IDM_DELETE
-        MENUITEM "重命名(&R)", IDM_RENAME
+        MENUITEM "重命名(&M)", IDM_RENAME
         MENUITEM SEPARATOR
-        MENUITEM "属性(&P)", IDM_PROPERTIES
+        MENUITEM "属性(&R)", IDM_PROPERTIES
     END
 END
 
@@ -772,11 +772,11 @@ BEGIN
     IDS_COPY "复制(&C)"
     IDS_DELETE "删除(&D)"
     IDS_PROPERTIES "属性(&R)"
-    IDS_CUT "剪切(&U)"
+    IDS_CUT "剪切(&T)"
     IDS_RESTORE "还原"
     IDS_FORMATDRIVE "格式化..."
     IDS_RENAME "重命名(&M)"
-    IDS_PASTE "贴上"
+    IDS_PASTE "粘贴(&P)"
     IDS_EJECT "弹出"
     IDS_DISCONNECT "断开"
     IDS_OPENFILELOCATION "打开文件位置(&I)"
@@ -950,7 +950,7 @@ BEGIN
     IDS_ANY_FILE "%s-文件"
 
     IDS_OPEN_VERB "打开(&O)"
-    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_OPEN_NEW_WINDOW_VERB "在新窗口中打开"
     IDS_EXPLORE_VERB "资源管理器(&X)"
     IDS_RUNAS_VERB "运行方式..."
     IDS_EDIT_VERB "编辑"
