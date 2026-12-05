@@ -683,6 +683,9 @@ CopyMsgToKernelMem(MSG *KernelModeMsg, MSG *UserModeMsg, PMSGMEMORY MsgMemoryEnt
         KernelModeMsg->lParam = (LPARAM) KernelMem;
         *CapturedSize = Size;
 
+        if (0 == (MsgMemoryEntry->Flags & MMS_FLAG_READ))
+            RtlZeroMemory(KernelMem, Size);
+
         /* Copy data if required */
         if (0 != (MsgMemoryEntry->Flags & MMS_FLAG_READ))
         {
@@ -841,7 +844,19 @@ CopyMsgToUserMem(MSG *UserModeMsg, MSG *KernelModeMsg, UINT CapturedSize)
             UserModeMsg->message != WM_CREATE &&
             UserModeMsg->message != WM_NCCREATE)
         {
-            Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CapturedSize);
+            SIZE_T CopySize = CapturedSize;
+
+            if (UserModeMsg->message == WM_GETTEXT ||
+                UserModeMsg->message == WM_ASKCBFORMATNAME)
+            {
+                SIZE_T Length = wcsnlen((PCWSTR)KernelModeMsg->lParam,
+                                        CapturedSize / sizeof(WCHAR));
+
+                CopySize = min((Length + 1) * sizeof(WCHAR), (SIZE_T)CapturedSize);
+            }
+            ASSERT(CopySize <= CapturedSize);
+
+            Status = MmCopyToCaller((PVOID) UserModeMsg->lParam, (PVOID) KernelModeMsg->lParam, CopySize);
             if (! NT_SUCCESS(Status))
             {
                 ERR("Failed to copy message from kernel: invalid usermode lParam buffer\n");
