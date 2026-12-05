@@ -3489,10 +3489,64 @@ IntGetCmapRange(PSHARED_FACE SharedFace)
 }
 #endif
 
+/* FIXME: the largest whole factor a raster font is scaled by is not known; this bound keeps glyph bitmaps small */
+#define RASTER_FONT_MAX_SCALE 16
+
+/* A raster font is scaled by whole factors: the height only jumps to the next multiple when that one is near */
+static VOID
+IntGetRasterScale(
+    _In_ LONG Height,
+    _In_ LONG InternalLeading,
+    _In_ LONG AvgWidth,
+    _In_ LONG lfHeight,
+    _In_ LONG lfWidth,
+    _Out_ PLONG pScaleX,
+    _Out_ PLONG pScaleY)
+{
+    LONG Requested, Nearest, Scale = 1;
+
+    lfWidth = abs(lfWidth);
+    if (lfHeight == 0)
+        lfHeight = lfWidth ? lfWidth : -16;
+    if (lfHeight < -0xFFFF)
+        lfHeight = -1;
+    if (lfHeight == 1 || lfHeight == -1)
+        lfHeight *= 2;
+
+    Requested = (lfHeight > 0) ? lfHeight : -lfHeight + InternalLeading;
+    if (Height > 0 && Requested > Height)
+    {
+        Scale = min((Requested + Height - 1) / Height, RASTER_FONT_MAX_SCALE);
+        Nearest = Scale * Height;
+        if (Scale > 2 && Nearest - Requested > Height / 4)
+            Scale--;
+        else if (Scale == 2 && Nearest - Requested > Height / 4 - 1)
+            Scale--;
+    }
+    ASSERT(Scale >= 1 && Scale <= RASTER_FONT_MAX_SCALE);
+    *pScaleY = Scale;
+
+    if (lfWidth != 0 && AvgWidth > 0)
+        *pScaleX = max(1, min(lfWidth / AvgWidth, RASTER_FONT_MAX_SCALE));
+    else
+        *pScaleX = Scale;
+}
+
+static VOID
+IntGetRasterFontScale(
+    _In_ const FT_WinFNT_HeaderRec *pFNT,
+    _In_ LONG lfHeight,
+    _In_ LONG lfWidth,
+    _Out_ PLONG pScaleX,
+    _Out_ PLONG pScaleY)
+{
+    IntGetRasterScale(pFNT->pixel_height, pFNT->internal_leading, pFNT->avg_width, lfHeight, lfWidth, pScaleX, pScaleY);
+}
+
 static void FASTCALL
 FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
        TT_OS2 *pOS2, TT_HoriHeader *pHori,
-       FT_WinFNT_HeaderRec *pFNT)
+       FT_WinFNT_HeaderRec *pFNT, BOOL bRequestedSize)
 {
     FT_Fixed XScale, YScale;
     int Ascent, Descent;
@@ -3504,13 +3558,18 @@ FillTM(TEXTMETRICW *TM, PFONTGDI FontGDI,
 
     if (pFNT)
     {
-        TM->tmHeight           = pFNT->pixel_height;
-        TM->tmAscent           = pFNT->ascent;
+        LONG ScaleX = 1, ScaleY = 1;
+
+        /* A raster font lists its own size; only a selected one is scaled to the size asked for */
+        if (bRequestedSize)
+            IntGetRasterFontScale(pFNT, FontGDI->lfHeight, FontGDI->lfWidth, &ScaleX, &ScaleY);
+        TM->tmHeight           = pFNT->pixel_height * ScaleY;
+        TM->tmAscent           = pFNT->ascent * ScaleY;
         TM->tmDescent          = TM->tmHeight - TM->tmAscent;
-        TM->tmInternalLeading  = pFNT->internal_leading;
-        TM->tmExternalLeading  = pFNT->external_leading;
-        TM->tmAveCharWidth     = pFNT->avg_width;
-        TM->tmMaxCharWidth     = pFNT->max_width;
+        TM->tmInternalLeading  = pFNT->internal_leading * ScaleY;
+        TM->tmExternalLeading  = pFNT->external_leading * ScaleY;
+        TM->tmAveCharWidth     = pFNT->avg_width * ScaleX;
+        TM->tmMaxCharWidth     = pFNT->max_width * ScaleX;
         TM->tmOverhang         = 0;
         TM->tmDigitizedAspectX = pFNT->horizontal_resolution;
         TM->tmDigitizedAspectY = pFNT->vertical_resolution;
@@ -3909,7 +3968,7 @@ IntGetOutlineTextMetrics(PFONTGDI FontGDI,
 
     Otm->otmSize = FontNames.OtmSize;
 
-    FillTM(&Otm->otmTextMetrics, FontGDI, pOS2, pHori, (Error ? NULL : &WinFNT));
+    FillTM(&Otm->otmTextMetrics, FontGDI, pOS2, pHori, (Error ? NULL : &WinFNT), FALSE);
 
     if (!pOS2)
         goto skip_os2;
@@ -4611,10 +4670,65 @@ IntFindGlyphCache(IN const FONT_CACHE_ENTRY *pCache)
     return FontEntry->BitmapGlyph;
 }
 
+/* Enlarges an 8-bit glyph bitmap by whole factors, repeating its pixels */
+static FT_Error
+IntScaleGlyphBitmap(
+    _In_ FT_Library Library,
+    _Inout_ FT_Bitmap *pBitmap,
+    _In_ LONG ScaleX,
+    _In_ LONG ScaleY)
+{
+    FT_Bitmap Source, Scaled;
+    unsigned int x, y, Width, Rows;
+    PBYTE pBits;
+    FT_Error error;
+
+    ASSERT(ScaleX >= 1 && ScaleX <= RASTER_FONT_MAX_SCALE);
+    ASSERT(ScaleY >= 1 && ScaleY <= RASTER_FONT_MAX_SCALE);
+    ASSERT(pBitmap->pixel_mode == FT_PIXEL_MODE_GRAY);
+    ASSERT(pBitmap->pitch >= 0);
+
+    Width = pBitmap->width * ScaleX;
+    Rows = pBitmap->rows * ScaleY;
+    if (Width == 0 || Rows == 0)
+        return 0;
+
+    pBits = ExAllocatePoolWithTag(PagedPool, (SIZE_T)Width * Rows, TAG_FONT);
+    if (!pBits)
+        return FT_Err_Out_Of_Memory;
+    for (y = 0; y < Rows; ++y)
+    {
+        const BYTE *pRow = pBitmap->buffer + (SIZE_T)(y / ScaleY) * pBitmap->pitch;
+
+        for (x = 0; x < Width; ++x)
+            pBits[(SIZE_T)y * Width + x] = pRow[x / ScaleX];
+    }
+
+    Source = *pBitmap;
+    Source.width = Width;
+    Source.rows = Rows;
+    Source.pitch = (int)Width;
+    Source.buffer = pBits;
+    FT_Bitmap_New(&Scaled);
+    error = FT_Bitmap_Convert(Library, &Source, &Scaled, 4);
+    ExFreePoolWithTag(pBits, TAG_FONT);
+    if (error)
+    {
+        FT_Bitmap_Done(Library, &Scaled);
+        return error;
+    }
+    Scaled.num_grays = pBitmap->num_grays;
+    FT_Bitmap_Done(Library, pBitmap);
+    *pBitmap = Scaled;
+    return 0;
+}
+
 static FT_BitmapGlyph
 IntGetBitmapGlyphWithCache(
     IN OUT PFONT_CACHE_ENTRY Cache,
-    IN FT_GlyphSlot GlyphSlot)
+    IN FT_GlyphSlot GlyphSlot,
+    IN LONG ScaleX,
+    IN LONG ScaleY)
 {
     FT_Glyph GlyphCopy;
     INT error;
@@ -4671,6 +4785,21 @@ IntGetBitmapGlyphWithCache(
 
     FT_Bitmap_Done(GlyphSlot->library, &BitmapGlyph->bitmap);
     BitmapGlyph->bitmap = AlignedBitmap;
+
+    if (ScaleX != 1 || ScaleY != 1)
+    {
+        if (IntScaleGlyphBitmap(GlyphSlot->library, &BitmapGlyph->bitmap, ScaleX, ScaleY))
+        {
+            DPRINT1("Scaling failed\n");
+            ExFreePoolWithTag(NewEntry, TAG_FONT);
+            FT_Done_Glyph((FT_Glyph)BitmapGlyph);
+            return NULL;
+        }
+        BitmapGlyph->left *= ScaleX;
+        BitmapGlyph->top *= ScaleY;
+        BitmapGlyph->root.advance.x *= ScaleX;
+        BitmapGlyph->root.advance.y *= ScaleY;
+    }
 
     NewEntry->BitmapGlyph = BitmapGlyph;
     NewEntry->dwHash = Cache->dwHash;
@@ -5061,10 +5190,13 @@ IntRequestFontSize(PFONTGDI FontGDI, LONG lfWidth, LONG lfHeight)
             return error;
         }
 
-        FontGDI->tmHeight           = WinFNT.pixel_height;
-        FontGDI->tmAscent           = WinFNT.ascent;
+        LONG ScaleX, ScaleY;
+
+        IntGetRasterFontScale(&WinFNT, lfHeight, lfWidth, &ScaleX, &ScaleY);
+        FontGDI->tmHeight           = WinFNT.pixel_height * ScaleY;
+        FontGDI->tmAscent           = WinFNT.ascent * ScaleY;
         FontGDI->tmDescent          = FontGDI->tmHeight - FontGDI->tmAscent;
-        FontGDI->tmInternalLeading  = WinFNT.internal_leading;
+        FontGDI->tmInternalLeading  = WinFNT.internal_leading * ScaleY;
         FontGDI->Magic              = FONTGDI_MAGIC;
         FontGDI->lfHeight           = lfHeight;
         FontGDI->lfWidth            = lfWidth;
@@ -6348,6 +6480,8 @@ IntGetRealGlyph(
     INT error;
     FT_GlyphSlot glyph;
     FT_BitmapGlyph realglyph;
+    FT_WinFNT_HeaderRec WinFNT;
+    LONG ScaleX = 1, ScaleY = 1;
 
     ASSERT_FREETYPE_LOCK_HELD();
 
@@ -6384,7 +6518,10 @@ IntGetRealGlyph(
     if (Cache->Hashed.Aspect.Emu.Italic)
         FT_GlyphSlot_Oblique(glyph); /* Emulate Italic */
 
-    realglyph = IntGetBitmapGlyphWithCache(Cache, glyph);
+    if (!FT_IS_SCALABLE(Cache->Hashed.Face) && !FT_Get_WinFNT_Header(Cache->Hashed.Face, &WinFNT))
+        IntGetRasterFontScale(&WinFNT, Cache->Hashed.lfHeight, Cache->Hashed.lfWidth, &ScaleX, &ScaleY);
+
+    realglyph = IntGetBitmapGlyphWithCache(Cache, glyph, ScaleX, ScaleY);
 
     if (!realglyph)
         DPRINT1("Failed to render glyph! [index: %d]\n", Cache->Hashed.GlyphIndex);
@@ -6854,7 +6991,7 @@ ftGdiGetTextMetricsW(
 
             if (NT_SUCCESS(Status))
             {
-                FillTM(&ptmwi->TextMetric, FontGDI, pOS2, pHori, (Error ? NULL : &Win));
+                FillTM(&ptmwi->TextMetric, FontGDI, pOS2, pHori, (Error ? NULL : &Win), TRUE);
                 if (EMUBOLD_NEEDED(FontGDI->OriginalWeight, plf->lfWeight))
                 {
                     if (!FT_IS_SCALABLE(Face))
@@ -6978,7 +7115,6 @@ GetFontPenalty(const LOGFONTW *               LogFont,
     ASSERT(Otm);
     ASSERT(LogFont);
 
-    /* FIXME: IntSizeSynth Penalty 20 */
     /* FIXME: SmallPenalty Penalty 1 */
     /* FIXME: FaceNameSubst Penalty 500 */
 
@@ -7122,10 +7258,23 @@ GetFontPenalty(const LOGFONTW *               LogFont,
     /* Is the candidate a non-vector font? */
     if (!(TM->tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)))
     {
+        LONG ScaleX, ScaleY, ScaledHeight;
+
+        /* A raster font is measured at the whole size it is scaled to */
+        IntGetRasterScale(TM->tmHeight, TM->tmInternalLeading, TM->tmAveCharWidth,
+                          LogFont->lfHeight, LogFont->lfWidth, &ScaleX, &ScaleY);
+        ScaledHeight = TM->tmHeight * ScaleY;
+        if (ScaleX != 1 || ScaleY != 1)
+        {
+            /* IntSizeSynth Penalty 20 */
+            /* The candidate is a raster font that needs integer size synthesis. */
+            GOT_PENALTY("IntSizeSynth", 20);
+        }
+
         /* Is lfHeight specified? */
         if (LogFont->lfHeight != 0)
         {
-            if (labs(max(LogFont->lfHeight, -LONG_MAX)) < TM->tmHeight)
+            if (labs(max(LogFont->lfHeight, -LONG_MAX)) < ScaledHeight)
             {
                 /* HeightBigger Penalty 600 */
                 /* The candidate is a nonvector font and is bigger than the
@@ -7134,16 +7283,16 @@ GetFontPenalty(const LOGFONTW *               LogFont,
                 /* HeightBiggerDifference Penalty 150 */
                 /* The candidate is a raster font and is larger than the
                    requested height. Penalty * height difference */
-                GOT_PENALTY("HeightBiggerDifference", 150 * IntAbsDifference(TM->tmHeight, labs(max(LogFont->lfHeight, -LONG_MAX))));
+                GOT_PENALTY("HeightBiggerDifference", 150 * IntAbsDifference(ScaledHeight, labs(max(LogFont->lfHeight, -LONG_MAX))));
 
                 fNeedScaling = TRUE;
             }
-            if (TM->tmHeight < labs(max(LogFont->lfHeight, -LONG_MAX)))
+            if (ScaledHeight < labs(max(LogFont->lfHeight, -LONG_MAX)))
             {
                 /* HeightSmaller Penalty 150 */
                 /* The candidate is a raster font and is smaller than the
                    requested height. Penalty * height difference */
-                GOT_PENALTY("HeightSmaller", 150 * IntAbsDifference(TM->tmHeight, labs(max(LogFont->lfHeight, -LONG_MAX))));
+                GOT_PENALTY("HeightSmaller", 150 * IntAbsDifference(ScaledHeight, labs(max(LogFont->lfHeight, -LONG_MAX))));
 
                 fNeedScaling = TRUE;
             }
@@ -9439,6 +9588,8 @@ GreGetCharWidthW(
     PFLOAT SafeBuffF;
     FONT_DC_SCALE Scale;
     INT Width;
+    LONG RasterScaleX = 1, RasterScaleY = 1;
+    FT_WinFNT_HeaderRec WinFNT;
 
     dc = DC_LockDc(hDC);
     if (dc == NULL)
@@ -9477,6 +9628,8 @@ GreGetCharWidthW(
                        IntFontScaleValue(&Scale, plf->lfWidth, FALSE, TRUE),
                        IntFontScaleValue(&Scale, plf->lfHeight, FALSE, TRUE));
     FT_Set_Transform(face, NULL, NULL);
+    if (!FT_IS_SCALABLE(face) && !FT_Get_WinFNT_Header(face, &WinFNT))
+        IntGetRasterFontScale(&WinFNT, FontGDI->lfHeight, FontGDI->lfWidth, &RasterScaleX, &RasterScaleY);
 
     if (!fl)
         SafeBuffF = (PFLOAT)Buffer;
@@ -9493,7 +9646,7 @@ GreGetCharWidthW(
         if (FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face)))
             FT_Load_Glyph(face, glyph_index, IntGetGlyphLoadFlags(face) | FT_LOAD_NO_HINTING);
 
-        Width = (IntGetGlyphAdvance64(face->glyph) + 32) >> 6;
+        Width = ((IntGetGlyphAdvance64(face->glyph) + 32) >> 6) * RasterScaleX;
         if (EMUBOLD_NEEDED(FontGDI->OriginalWeight, plf->lfWeight))
             Width++;
         Width = IntFontScaleValue(&Scale, Width, TRUE, FALSE);
