@@ -4090,6 +4090,45 @@ test_format_end_edges(void)
 }
 
 static void
+test_zero_width_control_edges(void)
+{
+    static const struct { const char *name; const char *input; const char *format; int nret; int wret; int nerr; int werr; int ncount; int wcount; unsigned nch; unsigned wch; } cases[] = {
+        { "q-match", "7qx", "%d%n%0q%c", 1, 1, 0, 0, 1, 1, 0x5a, 0x5a },
+        { "q-miss", "7xx", "%d%n%0q%c", 1, 1, 0, 0, 1, 1, 0x5a, 0x5a },
+        { "pct-match", "7%x", "%d%n%0%c", 1, 1, 0, 0, 1, 1, 0x5a, 0x5a },
+        { "d-control", "71x", "%d%n%0d%c", 1, 1, 0, 0, 2, 2, 0x5a, 0x5a },
+        { "empty-d", "", "%0d", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "empty-q", "", "%0q", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "empty-pct", "", "%0%", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+        { "space-d", " ", "%0d", -1, 0, 0, 0, -7, -7, 0x5a, 0x5a },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        union { unsigned char b[16]; int x; } out;
+        wchar_t winput[64], wformat[32], wch;
+        int r, e, count, k;
+        char ch;
+        unsigned length = strlen(cases[i].input);
+        memset(out.b, 'Z', sizeof(out.b)); count = -7; ch = 'Z'; errno = 0;
+        r = psnscanf_s(cases[i].input, length, cases[i].format, &out, &count, &ch, 1u);
+        e = errno;
+        ok(r == cases[i].nret && e == cases[i].nerr && count == cases[i].ncount,
+           "n-zc-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok((unsigned char)ch == cases[i].nch, "n-zc-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; k < (int)length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        memset(out.b, 'Z', sizeof(out.b)); count = -7; wch = L'Z'; errno = 0;
+        r = psnwscanf_s(winput, length, wformat, &out, &count, &wch, 1u);
+        e = errno;
+        ok(r == cases[i].wret && e == cases[i].werr && count == cases[i].wcount,
+           "w-zc-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok((unsigned)wch == cases[i].wch, "w-zc-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+static void
 test_character_classes(void)
 {
     static const struct { const char *name; wchar_t first; wchar_t second; int ret; int count; int x; unsigned ch; } num_cases[] = {
@@ -5017,6 +5056,7 @@ START_TEST(secure_scanf)
     test_jprefix_interactions();
     test_suppression_boundaries();
     test_format_end_edges();
+    test_zero_width_control_edges();
     test_character_classes();
     test_width_overflow();
     test_integer_overflow_boundaries();
