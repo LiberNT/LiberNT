@@ -19,10 +19,12 @@
 
 DEFINE_GUID(TEST_SUBLAYER, 0x3e8d2a61, 0x5c7b, 0x4f19, 0xa2, 0x46, 0x0b, 0x9c, 0x7d, 0x13, 0xe5, 0x21);
 DEFINE_GUID(TEST_LISTEN_CALLOUT, 0x3e8d2a61, 0x5c7b, 0x4f19, 0xa2, 0x46, 0x0b, 0x9c, 0x7d, 0x13, 0xe5, 0x22);
+DEFINE_GUID(TEST_HISTORY_SUBLAYER, 0x3e8d2a61, 0x5c7b, 0x4f19, 0xa2, 0x46, 0x0b, 0x9c, 0x7d, 0x13, 0xe5, 0x23);
 
 static KMT_MESSAGE_HANDLER TestMessageHandler;
 
 static volatile LONG ListenClassifyCount;
+static volatile LONG HistoryClassifyCount;
 static volatile LONG AcceptEventCount;
 static DECLSPEC_ALIGN(8) volatile LONG64 RetainedClassifyHandle;
 static HANDLE RedirectV6Engine;
@@ -87,6 +89,31 @@ ListenClassify(
     if (Values->layerId == FWPS_LAYER_ALE_BIND_REDIRECT_V6)
     {
         RedirectV6Classify(ClassifyContext, Filter, ClassifyOut);
+        return;
+    }
+
+    if (Filter->context == 1)
+    {
+        const FWPS_BIND_REQUEST0 *Request = LayerData;
+        const SOCKADDR_IN *Current;
+        const SOCKADDR_IN *Previous;
+
+        ClassifyOut->actionType = FWP_ACTION_CONTINUE;
+        if (Request == NULL)
+            return;
+        Current = (const SOCKADDR_IN *)&Request->localAddressAndPort;
+        if (Current->sin_family != AF_INET || Current->sin_port != RtlUshortByteSwap(WFPLISTEN_REDIRECT_PORT))
+            return;
+
+        InterlockedIncrement(&HistoryClassifyCount);
+        ok(Request->previousVersion != NULL, "Second filter did not receive previous bind data\n");
+        if (Request->previousVersion != NULL)
+        {
+            Previous = (const SOCKADDR_IN *)&Request->previousVersion->localAddressAndPort;
+            ok_eq_uint(Previous->sin_family, AF_INET);
+            ok_eq_hex(Previous->sin_addr.s_addr, RtlUlongByteSwap(0x7f000001));
+            ok_eq_uint(Previous->sin_port, RtlUshortByteSwap(WFPLISTEN_PORT));
+        }
         return;
     }
 
@@ -309,6 +336,22 @@ AddListenFilter(
     Filter.weight.type = FWP_EMPTY;
     Filter.numFilterConditions = 1;
     Filter.filterCondition = &Condition;
+    Status = FwpmFilterAdd0(Engine, &Filter, NULL, NULL);
+    if (!NT_SUCCESS(Status) || !IsEqualGUID(Layer, &FWPM_LAYER_ALE_BIND_REDIRECT_V4))
+        return Status;
+
+    SubLayer.subLayerKey = TEST_HISTORY_SUBLAYER;
+    SubLayer.weight--;
+    Status = FwpmSubLayerAdd0(Engine, &SubLayer, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Condition.fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+    Condition.conditionValue.type = FWP_UINT8;
+    Condition.conditionValue.uint8 = IPPROTO_TCP;
+    Filter.subLayerKey = TEST_HISTORY_SUBLAYER;
+    Filter.action.type = FWP_ACTION_CALLOUT_INSPECTION;
+    Filter.rawContext = 1;
     return FwpmFilterAdd0(Engine, &Filter, NULL, NULL);
 }
 
@@ -343,6 +386,7 @@ TestRun(
         return;
     }
     InterlockedExchange(&ListenClassifyCount, 0);
+    InterlockedExchange(&HistoryClassifyCount, 0);
     InterlockedExchange(&AcceptEventCount, 0);
     Status = AddListenFilter(DeviceObject, Engine,
                              Redirect ? &FWPM_LAYER_ALE_BIND_REDIRECT_V4 : &FWPM_LAYER_ALE_AUTH_LISTEN_V4,
@@ -434,6 +478,8 @@ TestRun(
     Delay.QuadPart = -10 * 1000 * 1000;
     KeDelayExecutionThread(KernelMode, FALSE, &Delay);
     ok_eq_long(ListenClassifyCount, 1L);
+    if (Redirect)
+        ok_eq_long(HistoryClassifyCount, 1L);
     ok_eq_long(AcceptEventCount, 0L);
 
     Irp = NewIrp(&Event);
