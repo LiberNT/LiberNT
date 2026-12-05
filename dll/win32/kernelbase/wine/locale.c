@@ -4637,8 +4637,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
         if (!get_locale_info( locale, 0, LOCALE_SYEARMONTH, buffer, ARRAY_SIZE(buffer) )) return FALSE;
         pos = locale->syearmonth;
         break;
+    case DATE_MONTHDAY:
+        if (!get_locale_info( locale, 0, LOCALE_SMONTHDAY, buffer, ARRAY_SIZE(buffer) )) return FALSE;
+        pos = locale->smonthday;
+        break;
     default:
-        SetLastError( ERROR_INVALID_PARAMETER );
+        SetLastError( ERROR_INVALID_FLAGS );
         return FALSE;
     }
 
@@ -4669,6 +4673,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
             break;
         case DATE_YEARMONTH:
             pos = cal->syearmonth;
+            break;
+        case DATE_MONTHDAY:
+            pos = cal->smonthday;
             break;
         }
         array = (const DWORD *)(locale_strings + pos + 1);

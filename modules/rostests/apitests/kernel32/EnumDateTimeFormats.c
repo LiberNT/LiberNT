@@ -254,3 +254,86 @@ START_TEST(EnumDateTimeFormats)
     Test_DateFormatsEx();
     Test_TimeFormats();
 }
+
+static void CheckMonthDayW(BOOL Result, LPCWSTR Expected, const char *Api)
+{
+    ok(Result, "%s(DATE_MONTHDAY) failed with %lu\n", Api, GetLastError());
+    ok(enum_state.count == 1, "%s called back %u times\n", Api, enum_state.count);
+    ok(!lstrcmpW(enum_state.first, Expected), "%s returned %ls, expected %ls\n",
+       Api, enum_state.first, Expected);
+}
+
+static void CheckMonthDayA(BOOL Result, LPCSTR Expected, const char *Api)
+{
+    ok(Result, "%s(DATE_MONTHDAY) failed with %lu\n", Api, GetLastError());
+    ok(enum_state.count == 1, "%s called back %u times\n", Api, enum_state.count);
+    ok(!lstrcmpA(enum_state.firstA, Expected), "%s returned %s, expected %s\n",
+       Api, enum_state.firstA, Expected);
+}
+
+static void CheckInvalidDateFlags(BOOL Result, const char *Api)
+{
+    DWORD Error = GetLastError();
+
+    ok(!Result, "%s accepted invalid date flags\n", Api);
+    ok_eq_hex(Error, ERROR_INVALID_FLAGS);
+    ok(enum_state.count == 0, "%s called back %u times for invalid flags\n",
+       Api, enum_state.count);
+}
+
+START_TEST(DateMonthDayEnumeration)
+{
+    static const WCHAR Name[] = L"en-US";
+    static const DWORD InvalidFlags = DATE_SHORTDATE | DATE_LONGDATE;
+    WCHAR Wide[128] = {0};
+    CHAR Ansi[128] = {0};
+    INT Length;
+
+    Length = GetLocaleInfoW(ENUM_LCID_EN_US, LOCALE_SMONTHDAY, Wide, ARRAYSIZE(Wide));
+    ok(Length > 1, "GetLocaleInfoW(LOCALE_SMONTHDAY) failed with %lu\n", GetLastError());
+    Length = WideCharToMultiByte(CP_ACP, 0, Wide, -1, Ansi, ARRAYSIZE(Ansi), NULL, NULL);
+    ok(Length > 1, "WideCharToMultiByte failed with %lu\n", GetLastError());
+
+    reset_state(1, 0);
+    CheckMonthDayW(EnumDateFormatsW(date_proc_w, ENUM_LCID_EN_US, DATE_MONTHDAY),
+                   Wide, "EnumDateFormatsW");
+    reset_state(1, 0);
+    CheckMonthDayA(EnumDateFormatsA(date_proc_a, ENUM_LCID_EN_US,
+                                   DATE_MONTHDAY | LOCALE_USE_CP_ACP),
+                   Ansi, "EnumDateFormatsA");
+    reset_state(1, 0);
+    CheckMonthDayW(EnumDateFormatsExW(date_proc_ex_w, ENUM_LCID_EN_US, DATE_MONTHDAY),
+                   Wide, "EnumDateFormatsExW");
+    ok(!enum_state.japanese && !enum_state.other_calendar, "Expected a Gregorian format\n");
+    reset_state(1, 0);
+    CheckMonthDayA(EnumDateFormatsExA(date_proc_ex_a, ENUM_LCID_EN_US,
+                                     DATE_MONTHDAY | LOCALE_USE_CP_ACP),
+                   Ansi, "EnumDateFormatsExA");
+    ok(!enum_state.japanese && !enum_state.other_calendar, "Expected a Gregorian format\n");
+    reset_state(1, 0x1234);
+    CheckMonthDayW(EnumDateFormatsExEx(date_proc_exex, Name, DATE_MONTHDAY, 0x1234),
+                   Wide, "EnumDateFormatsExEx");
+    ok(!enum_state.japanese && !enum_state.other_calendar, "Expected a Gregorian format\n");
+    ok(enum_state.lparam_ok, "EnumDateFormatsExEx did not pass the callback parameter\n");
+
+    reset_state(1, 0);
+    SetLastError(0xdeadbeef);
+    CheckInvalidDateFlags(EnumDateFormatsW(date_proc_w, ENUM_LCID_EN_US, InvalidFlags),
+                          "EnumDateFormatsW");
+    reset_state(1, 0);
+    SetLastError(0xdeadbeef);
+    CheckInvalidDateFlags(EnumDateFormatsA(date_proc_a, ENUM_LCID_EN_US, InvalidFlags),
+                          "EnumDateFormatsA");
+    reset_state(1, 0);
+    SetLastError(0xdeadbeef);
+    CheckInvalidDateFlags(EnumDateFormatsExW(date_proc_ex_w, ENUM_LCID_EN_US, InvalidFlags),
+                          "EnumDateFormatsExW");
+    reset_state(1, 0);
+    SetLastError(0xdeadbeef);
+    CheckInvalidDateFlags(EnumDateFormatsExA(date_proc_ex_a, ENUM_LCID_EN_US, InvalidFlags),
+                          "EnumDateFormatsExA");
+    reset_state(1, 0);
+    SetLastError(0xdeadbeef);
+    CheckInvalidDateFlags(EnumDateFormatsExEx(date_proc_exex, Name, InvalidFlags, 0),
+                          "EnumDateFormatsExEx");
+}
