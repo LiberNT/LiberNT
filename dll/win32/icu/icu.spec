@@ -24,6 +24,7 @@
 @ cdecl ucnv_getName(ptr ptr)
 @ cdecl ucnv_getPlatform(ptr ptr)
 @ cdecl ucnv_getStandardName(str str ptr)
+@ cdecl ucnv_getSubstChars(ptr ptr ptr ptr)
 @ cdecl ucnv_getToUCallBack(ptr ptr ptr)
 @ cdecl ucnv_getType(ptr)
 @ cdecl ucnv_isFixedWidth(ptr ptr)
