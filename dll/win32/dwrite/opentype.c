@@ -1402,6 +1402,16 @@ HRESULT opentype_try_get_font_table(const struct file_stream_desc *stream_desc, 
                     *table_size = length;
                 hr = IDWriteFontFileStream_ReadFileFragment(stream_desc->stream, table_data, offset,
                         length, table_context);
+                if (FAILED(hr))
+                {
+                    if (found)
+                        *found = FALSE;
+                    if (table_size)
+                        *table_size = 0;
+                    *table_data = NULL;
+                    *table_context = NULL;
+                    hr = DWRITE_E_FILEFORMAT;
+                }
                 break;
             }
             table_record++;
