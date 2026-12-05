@@ -328,7 +328,6 @@ PkgqListPaint(
     _In_ const RECT *Update)
 {
     COLORREF Back, Ink, Accent, Secondary, Track;
-    COLORREF Error = RGB(196, 43, 28);
     RECT Client, Rect;
     WCHAR Line[256];
     ULONG Progress;
@@ -362,7 +361,6 @@ PkgqListPaint(
     {
         const PKGQ_ROW *Row = &List->Rows[Item];
         PCWSTR Status = Row->Detail ? Row->Detail : List->Text.State[Row->State];
-        COLORREF StatusColor = Secondary;
         RECT Text, Bar;
         SIZE Extent = { 0, 0 };
         int Top;
@@ -381,11 +379,6 @@ PkgqListPaint(
             StringCchPrintfW(Line, ARRAYSIZE(Line), List->Text.PercentFormat, Row->Percent);
             Status = Line;
         }
-        if (Row->State == PkgqFailed)
-            StatusColor = Error;
-        else if (PkgqHasBar(Row->State))
-            StatusColor = Accent;
-
         Text.left = Left;
         Text.right = Right;
         Text.top = Top;
@@ -393,7 +386,7 @@ PkgqListPaint(
         if (Status)
         {
             GetTextExtentPoint32W(Dc, Status, (int)wcslen(Status), &Extent);
-            PkgqDrawText(Dc, StatusColor, Status, &Text, DT_RIGHT);
+            PkgqDrawText(Dc, Secondary, Status, &Text, DT_RIGHT);
         }
         Text.right = max(Text.left, Right - Extent.cx - List->Pad);
         PkgqDrawText(Dc, Row->State == PkgqQueued ? Secondary : Ink, Row->Title, &Text, DT_LEFT);
