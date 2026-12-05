@@ -7326,7 +7326,8 @@ GetFontPenalty(const LOGFONTW *               LogFont,
             break;
     }
 
-    if (LogFont->lfWidth != 0)
+    /* A scalable candidate takes any width, so only a raster font is charged for it */
+    if (LogFont->lfWidth != 0 && !(TM->tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)))
     {
         if (LogFont->lfWidth != TM->tmAveCharWidth)
         {
@@ -7335,8 +7336,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
                doesn't match. Penalty * width difference */
             GOT_PENALTY("Width", 50 * IntAbsDifference(LogFont->lfWidth, TM->tmAveCharWidth));
 
-            if (!(TM->tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)))
-                fNeedScaling = TRUE;
+            fNeedScaling = TRUE;
         }
     }
 
