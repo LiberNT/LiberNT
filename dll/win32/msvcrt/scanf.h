@@ -1077,7 +1077,7 @@ _FUNCTION_ {
 		 * of characters that must match the input.  For example,
 		 * to specify that a percent-sign character is to be input,
 		 * use %%." */
-                if (*format != '%') {
+                if (*format != '%' || width_specified) {
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
                 }
@@ -1087,14 +1087,14 @@ _FUNCTION_ {
                     nch = _GETC_(file);
                 } else if (nch == _EOF_) {
 #if defined(STRING)
-                    if ((*format != '%' || input_eof_at_start) && !rd && !conversion_done) {
+                    if ((*format != '%' || width_specified || input_eof_at_start) && !rd && !conversion_done) {
 #else
                     if (*format != '%' && !rd) {
 #endif
                         _UNLOCK_FILE_(file);
                         return _EOF_INPUT_RET;
                     }
-                } else if (*format != '%') {
+                } else if (*format != '%' || width_specified) {
                     *_errno() = EINVAL;
                 }
                 break;
