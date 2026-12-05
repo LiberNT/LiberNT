@@ -306,6 +306,7 @@ DxgkpConsoleDisplayCallback(
     _In_ ULONG ValueLength,
     _Inout_opt_ PVOID Context)
 {
+    static const UNICODE_STRING RdpDisplayService = RTL_CONSTANT_STRING(L"\\Services\\rdpvdd");
     PDXGKRNL_ADAPTER Adapter = (PDXGKRNL_ADAPTER)Context;
     PDEVICE_OBJECT Monitors[16];
     POWER_STATE State;
@@ -317,6 +318,13 @@ DxgkpConsoleDisplayCallback(
     UNREFERENCED_PARAMETER(SettingGuid);
 
     if (Adapter == NULL || Value == NULL || ValueLength != sizeof(ULONG))
+        return STATUS_SUCCESS;
+
+    /* Console display power notifications must not blank an RDP session's
+     * private monitor. The virtual adapter still receives device power IRPs. */
+    if (Adapter->MiniportContext != NULL &&
+        Adapter->MiniportContext->RegistryPath.Buffer != NULL &&
+        RtlSuffixUnicodeString(&RdpDisplayService, &Adapter->MiniportContext->RegistryPath, TRUE))
         return STATUS_SUCCESS;
 
     State.DeviceState = (*(PULONG)Value == PowerMonitorOff) ? PowerDeviceD3 : PowerDeviceD0;
