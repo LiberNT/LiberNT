@@ -6342,7 +6342,8 @@ ftGdiGetGlyphOutline(
         iFormat &= ~GGO_UNHINTED;
     }
 
-    load_flags |= IntGetGlyphLoadFlags(ft_face);
+    /* Glyph outlines and metrics come from the font's own hinting only, never the autohinter */
+    load_flags |= FT_LOAD_NO_AUTOHINT;
     error = FT_Load_Glyph(ft_face, glyph_index, load_flags);
     if (error && !(load_flags & FT_LOAD_NO_HINTING))
         error = FT_Load_Glyph(ft_face, glyph_index, load_flags | FT_LOAD_NO_HINTING);
