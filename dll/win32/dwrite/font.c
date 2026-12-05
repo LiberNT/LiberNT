@@ -360,6 +360,9 @@ struct dwrite_fontcollection
         struct dwrite_fontset_entry **entries;
         unsigned int count;
     } set;
+#ifdef __REACTOS__
+    HANDLE expiration_event;
+#endif
 };
 
 struct dwrite_fontfamily
@@ -3327,6 +3330,10 @@ static ULONG WINAPI dwritefontcollection_Release(IDWriteFontCollection3 *iface)
             release_fontfamily_data(collection->family_data[i]);
         for (i = 0; i < collection->set.count; ++i)
             release_fontset_entry(collection->set.entries[i]);
+#ifdef __REACTOS__
+        if (collection->expiration_event)
+            CloseHandle(collection->expiration_event);
+#endif
         free(collection->family_data);
         free(collection);
     }
@@ -3600,9 +3607,25 @@ static HRESULT WINAPI dwritefontcollection2_GetFontSet(IDWriteFontCollection3 *i
 
 static HANDLE WINAPI dwritefontcollection3_GetExpirationEvent(IDWriteFontCollection3 *iface)
 {
+#ifdef __REACTOS__
+    struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3(iface);
+    HANDLE event;
+
+    TRACE("%p.\n", iface);
+
+    /* TODO: signal the event when the installed fonts change */
+    if (!collection->expiration_event)
+    {
+        event = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (event && InterlockedCompareExchangePointer(&collection->expiration_event, event, NULL))
+            CloseHandle(event);
+    }
+    return collection->expiration_event;
+#else
     FIXME("%p.\n", iface);
 
     return NULL;
+#endif
 }
 
 static const IDWriteFontCollection3Vtbl fontcollectionvtbl =
