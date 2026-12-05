@@ -3304,6 +3304,19 @@ HKLM,"SYSTEM\CurrentControlSet\Services\fastfat","ImagePath",0x00020000,"system3
 HKLM,"SYSTEM\CurrentControlSet\Services\fastfat","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\fastfat","Type",0x00010001,0x00000002
 
+; F2FS filesystem driver
+;
+; Registered in the hive the image boots from, not added afterwards: the installer can only select a volume
+; the kernel has mounted, so the driver has to be in the boot hive for the F2FS volume to appear at all.
+; Start=1 (SERVICE_SYSTEM_START) is what ntfs.sys uses, and it is what a volume needs: a demand-start file
+; system driver is not loaded until something asks for it, and nothing asks for F2FS before it is registered.
+; Type=2 is FILE_SYSTEM_DRIVER.
+HKLM,"SYSTEM\CurrentControlSet\Services\f2fs","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\f2fs","Group",0x00000000,"Boot File System"
+HKLM,"SYSTEM\CurrentControlSet\Services\f2fs","ImagePath",0x00020000,"system32\drivers\f2fs.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\f2fs","Start",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\f2fs","Type",0x00010001,0x00000002
+
 ; RAM Disk class driver
 HKLM,"SYSTEM\CurrentControlSet\Services\RamDisk","ErrorControl",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\RamDisk","ImagePath",0x00020000,"system32\drivers\ramdisk.sys"

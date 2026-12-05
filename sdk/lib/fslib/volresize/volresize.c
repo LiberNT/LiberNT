@@ -24,6 +24,26 @@
 #define NDEBUG
 #include <debug.h>
 
+/* The shrink API is declared in <winioctl.h> only for _WIN32_WINNT >= VISTA, and this tree is built with
+ * _WIN32_WINNT = 0x502 (the NT 5.2 ABI).  FSCTL_SHRINK_VOLUME itself works on NT 5.2 (it is documented for
+ * Windows Server 2003 R2 and later), so declare the contract locally rather than raising the target. */
+#ifndef FSCTL_SHRINK_VOLUME
+#define REACTOS_SHRINK_COMPAT 1
+typedef enum _SHRINK_VOLUME_REQUEST_TYPES
+{
+    ShrinkPrepare = 1,
+    ShrinkCommit,
+    ShrinkAbort
+} SHRINK_VOLUME_REQUEST_TYPES, *PSHRINK_VOLUME_REQUEST_TYPES;
+typedef struct _SHRINK_VOLUME_INFORMATION
+{
+    SHRINK_VOLUME_REQUEST_TYPES ShrinkRequestType;
+    ULONG Flags;
+    LONGLONG NewNumberOfSectors;
+} SHRINK_VOLUME_INFORMATION, *PSHRINK_VOLUME_INFORMATION;
+#define FSCTL_SHRINK_VOLUME CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 108, METHOD_BUFFERED, FILE_SPECIAL_ACCESS)
+#endif
+
 #define VR_RESERVE_BYTES        (50ULL * 1024 * 1024)
 #define VR_RAW_MINIMUM_BYTES    (1024ULL * 1024)
 #define VR_EXT_STEP_BYTES       (32ULL * 1024 * 1024)
