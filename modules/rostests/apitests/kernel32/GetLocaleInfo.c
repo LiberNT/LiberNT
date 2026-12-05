@@ -427,6 +427,25 @@ START_TEST(DefaultLocaleNameBuffers)
     ok_err(0xdeadbeef);
     ok_eq_wstr(Name, Expected);
     ok_eq_int(Name[FullLength], L'X');
+
+    Counts[0] = 1;
+    Counts[1] = FullLength - 2;
+    Counts[2] = FullLength - 1;
+    for (i = 0; i < ARRAYSIZE(Counts); ++i)
+    {
+        INT Count = Counts[i];
+
+        if (Count < 1 || (i == 1 && Count == Counts[0])) continue;
+        memset(Name, 'X', sizeof(Name));
+        memset(Prefix, 'X', sizeof(Prefix));
+        if (Count == FullLength - 1) lstrcpynW(Prefix, Expected, Count);
+        SetLastError(0xdeadbeef);
+        Length = GetSystemDefaultLocaleName(Name, Count);
+        ok_eq_int(Length, 0);
+        ok_err(ERROR_INSUFFICIENT_BUFFER);
+        ok(!memcmp(Name, Prefix, sizeof(Prefix)), "Unexpected buffer contents at length %d\n", Count);
+        ok_eq_int(Name[ARRAYSIZE(Prefix)], 0x5858);
+    }
 }
 
 static void Test_SetLocaleInfoVisible(void)
