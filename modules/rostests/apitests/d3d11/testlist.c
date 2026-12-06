@@ -11,6 +11,7 @@ extern void func_hal_resource(void);
 extern void func_hazards(void);
 extern void func_indirect_rules(void);
 extern void func_map_default(void);
+extern void func_multithread(void);
 extern void func_null_output(void);
 extern void func_null_swapchain_desc(void);
 extern void func_om_uavs(void);
@@ -39,6 +40,7 @@ const struct test winetest_testlist[] =
     { "hazards", func_hazards },
     { "indirect_rules", func_indirect_rules },
     { "map_default", func_map_default },
+    { "multithread", func_multithread },
     { "null_output", func_null_output },
     { "null_swapchain_desc", func_null_swapchain_desc },
     { "om_uavs", func_om_uavs },
