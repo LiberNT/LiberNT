@@ -60,6 +60,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 #define MS_PNG__TAG DWRITE_MAKE_OPENTYPE_TAG('p','n','g',' ')
 #define MS_DUPE_TAG DWRITE_MAKE_OPENTYPE_TAG('d','u','p','e')
 #define MS_JPG__TAG DWRITE_MAKE_OPENTYPE_TAG('j','p','g',' ')
+#define MS_JPEG_TAG DWRITE_MAKE_OPENTYPE_TAG('j','p','e','g')
 #define MS_TIFF_TAG DWRITE_MAKE_OPENTYPE_TAG('t','i','f','f')
 
 #define MS_WOFF_TAG DWRITE_MAKE_OPENTYPE_TAG('w','O','F','F')
@@ -3883,13 +3884,14 @@ static UINT32 opentype_get_sbix_formats(struct dwrite_fontface *face)
                 case MS_PNG__TAG:
                     formats |= DWRITE_GLYPH_IMAGE_FORMATS_PNG;
                     break;
-                case MS_JPG__TAG:
+                case MS_JPEG_TAG:
                     formats |= DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
                     break;
                 case MS_TIFF_TAG:
                     formats |= DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
                     break;
                 case MS_DUPE_TAG:
+                case MS_JPG__TAG:
                     break;
                 default:
                     FIXME("unexpected bitmap format %s\n", debugstr_fourcc(record->graphic_type));
@@ -4364,14 +4366,14 @@ static BOOL get_png_size(const BYTE *bytes, UINT32 size, D2D1_SIZE_U *result)
     return result->width && result->height && result->width <= INT32_MAX && result->height <= INT32_MAX;
 }
 
-static UINT16 read_tiff_word(const BYTE *bytes, BOOL big_endian)
+static UINT16 read_bitmap_word(const BYTE *bytes, BOOL big_endian)
 {
     UINT16 value;
     memcpy(&value, bytes, sizeof(value));
     return big_endian ? GET_BE_WORD(value) : value;
 }
 
-static UINT32 read_tiff_dword(const BYTE *bytes, BOOL big_endian)
+static UINT32 read_bitmap_dword(const BYTE *bytes, BOOL big_endian)
 {
     UINT32 value;
     memcpy(&value, bytes, sizeof(value));
@@ -4394,29 +4396,29 @@ static BOOL get_tiff_size(const BYTE *bytes, UINT32 size, D2D1_SIZE_U *result)
     if (size < 8)
         return FALSE;
     big_endian = bytes[0] == 'M' && bytes[1] == 'M';
-    if ((!big_endian && (bytes[0] != 'I' || bytes[1] != 'I')) || read_tiff_word(bytes + 2, big_endian) != 42)
+    if ((!big_endian && (bytes[0] != 'I' || bytes[1] != 'I')) || read_bitmap_word(bytes + 2, big_endian) != 42)
         return FALSE;
-    offset = read_tiff_dword(bytes + 4, big_endian);
+    offset = read_bitmap_dword(bytes + 4, big_endian);
     if (offset < 8 || offset > size - 2)
         return FALSE;
-    count = read_tiff_word(bytes + offset, big_endian);
+    count = read_bitmap_word(bytes + offset, big_endian);
     if (count > (size - offset - 2) / 12)
         return FALSE;
 
     result->width = result->height = 0;
     for (i = 0, entry = bytes + offset + 2; i < count; ++i, entry += 12)
     {
-        UINT16 tag = read_tiff_word(entry, big_endian);
+        UINT16 tag = read_bitmap_word(entry, big_endian);
         UINT16 type;
         UINT32 value;
 
-        if ((tag != TIFF_IMAGE_WIDTH && tag != TIFF_IMAGE_LENGTH) || read_tiff_dword(entry + 4, big_endian) != 1)
+        if ((tag != TIFF_IMAGE_WIDTH && tag != TIFF_IMAGE_LENGTH) || read_bitmap_dword(entry + 4, big_endian) != 1)
             continue;
-        type = read_tiff_word(entry + 2, big_endian);
+        type = read_bitmap_word(entry + 2, big_endian);
         if (type == TIFF_SHORT)
-            value = read_tiff_word(entry + 8, big_endian);
+            value = read_bitmap_word(entry + 8, big_endian);
         else if (type == TIFF_LONG)
-            value = read_tiff_dword(entry + 8, big_endian);
+            value = read_bitmap_dword(entry + 8, big_endian);
         else
             continue;
 
@@ -4429,6 +4431,50 @@ static BOOL get_tiff_size(const BYTE *bytes, UINT32 size, D2D1_SIZE_U *result)
     }
 
     return result->width && result->height && result->width <= INT32_MAX && result->height <= INT32_MAX;
+}
+
+static BOOL get_jpeg_size(const BYTE *bytes, UINT32 size, D2D1_SIZE_U *result)
+{
+    UINT32 offset = 2;
+
+    if (size < offset || bytes[0] != 0xff || bytes[1] != 0xd8)
+        return FALSE;
+
+    while (offset < size)
+    {
+        UINT16 length;
+        BYTE marker;
+
+        if (bytes[offset++] != 0xff)
+            return FALSE;
+        while (offset < size && bytes[offset] == 0xff)
+            ++offset;
+        if (offset == size)
+            return FALSE;
+
+        marker = bytes[offset++];
+        if (!marker || marker == 0xd9 || marker == 0xda)
+            return FALSE;
+        if (marker == 1 || (marker >= 0xd0 && marker <= 0xd8))
+            continue;
+        if (size - offset < sizeof(length))
+            return FALSE;
+        length = read_bitmap_word(bytes + offset, TRUE);
+        if (length < sizeof(length) || length > size - offset)
+            return FALSE;
+
+        if (marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc)
+        {
+            if (length < 8)
+                return FALSE;
+            result->height = read_bitmap_word(bytes + offset + 3, TRUE);
+            result->width = read_bitmap_word(bytes + offset + 5, TRUE);
+            return result->width && result->height;
+        }
+        offset += length;
+    }
+
+    return FALSE;
 }
 
 HRESULT opentype_get_sbix_image(struct dwrite_fontface *face, UINT16 glyph, UINT32 first, UINT32 last,
@@ -4476,6 +4522,9 @@ HRESULT opentype_get_sbix_image(struct dwrite_fontface *face, UINT16 glyph, UINT
             case MS_TIFF_TAG:
                 format = DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
                 break;
+            case MS_JPEG_TAG:
+                format = DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
+                break;
             default:
                 continue;
         }
@@ -4501,7 +4550,12 @@ HRESULT opentype_get_sbix_image(struct dwrite_fontface *face, UINT16 glyph, UINT
         if (!get_png_size(selected->data, selected_size, &dimensions))
             return S_FALSE;
     }
-    else if (!get_tiff_size(selected->data, selected_size, &dimensions))
+    else if (requested == DWRITE_GLYPH_IMAGE_FORMATS_TIFF)
+    {
+        if (!get_tiff_size(selected->data, selected_size, &dimensions))
+            return S_FALSE;
+    }
+    else if (!get_jpeg_size(selected->data, selected_size, &dimensions))
         return S_FALSE;
     if (FAILED(hr = get_glyph_origin_metrics(face, glyph, &advance_width, &advance_height, &vertical_origin)))
         return hr;

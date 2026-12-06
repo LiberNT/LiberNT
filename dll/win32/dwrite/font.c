@@ -2073,7 +2073,8 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
     const UINT32 outlines = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF |
             DWRITE_GLYPH_IMAGE_FORMATS_COLR | DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE;
-    const UINT32 sbix_formats = DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
+    const UINT32 sbix_formats = DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
+            DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
     UINT32 image_formats = fontface->glyph_image_formats & ~outlines;
     HRESULT hr;
 
@@ -2154,7 +2155,7 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface,
         return hr == S_FALSE ? S_OK : hr;
     }
 
-    if (fontface->sbix.data && (format == DWRITE_GLYPH_IMAGE_FORMATS_TIFF ||
+    if (fontface->sbix.data && (format == DWRITE_GLYPH_IMAGE_FORMATS_TIFF || format == DWRITE_GLYPH_IMAGE_FORMATS_JPEG ||
             (format == DWRITE_GLYPH_IMAGE_FORMATS_PNG && !(fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG))))
     {
         hr = opentype_get_sbix_image(fontface, glyph, ppem, ppem, format, NULL, data);
