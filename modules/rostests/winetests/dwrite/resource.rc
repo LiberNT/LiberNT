@@ -24,3 +24,5 @@
 1 RCDATA wine_test.ttf
 
 2 RCDATA variable_advance_test.ttc
+
+3 RCDATA bold_width_test.ttf
