@@ -64,6 +64,7 @@ extern void func_SaferLevels(void);
 extern void func_SaferRules(void);
 extern void func_SeclogonCaller(void);
 extern void func_SetSecurityInfoAcl(void);
+extern void func_TreeSecurityReparse(void);
 extern void func_ServiceArgs(void);
 extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
@@ -155,6 +156,7 @@ const struct test winetest_testlist[] =
     { "SaferRules", func_SaferRules },
     { "SeclogonCaller", func_SeclogonCaller },
     { "SetSecurityInfoAcl", func_SetSecurityInfoAcl },
+    { "TreeSecurityReparse", func_TreeSecurityReparse },
     { "ServiceArgs", func_ServiceArgs },
     { "ServiceControlPipe", func_ServiceControlPipe },
     { "ServiceCrash", func_ServiceCrash },
