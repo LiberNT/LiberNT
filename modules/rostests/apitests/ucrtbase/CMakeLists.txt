@@ -33,6 +33,7 @@ list(APPEND SOURCE
     mbstring_jisconv.c
     mbstring_kanaconv.c
     mbstring_mbccase.c
+    mbstring_nlength.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
