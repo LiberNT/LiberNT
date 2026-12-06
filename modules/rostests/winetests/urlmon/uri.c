@@ -8556,6 +8556,49 @@ static void test_CreateUri_NulEscape(void) {
     }
 }
 
+static void test_CreateUri_ShellHelpSchemes(void) {
+    static const struct {
+        const WCHAR *uri;
+        HRESULT absolute_hr;
+        const WCHAR *absolute;
+        const WCHAR *path;
+        const WCHAR *display;
+    } tests[] = {
+        {L"shell:%.txt", S_OK, L"shell:%.txt", L"%.txt", L"shell:%.txt"},
+        {L"shell:%00.txt", S_OK, L"shell:%00.txt", L"%00.txt", L"shell:%00.txt"},
+        {L"shell:%41%2Db", S_OK, L"shell:%41%2Db", L"%41%2Db", L"shell:%41%2Db"},
+        {L"shell://x/%41b", S_OK, L"shell://x/%41b", L"//x/%41b", L"shell://x/%41b"},
+        {L"SHELL:abc", S_OK, L"shell:abc", L"abc", L"shell:abc"},
+        {L"hcp:%41%2Db", S_FALSE, L"", L"%41%2Db", L"hcp:%41%2Db"},
+        {L"hcp://svc/%41%2Db", S_OK, L"hcp://svc/%41%2Db", L"/%41%2Db", L"hcp://svc/%41%2Db"},
+        {L"HCP:abc", S_FALSE, L"", L"abc", L"hcp:abc"}
+    };
+    DWORD i;
+
+    for(i = 0; i < ARRAY_SIZE(tests); ++i) {
+        IUri *uri = NULL;
+        BSTR value = NULL;
+        HRESULT hr = pCreateUri(tests[i].uri, 0, 0, &uri);
+
+        ok(hr == S_OK, "CreateUri(%s) returned 0x%08lx.\n", wine_dbgstr_w(tests[i].uri), hr);
+        if(FAILED(hr))
+            continue;
+        hr = IUri_GetAbsoluteUri(uri, &value);
+        ok(hr == tests[i].absolute_hr, "GetAbsoluteUri(%s) returned 0x%08lx.\n", wine_dbgstr_w(tests[i].uri), hr);
+        ok(value && !lstrcmpW(value, tests[i].absolute), "GetAbsoluteUri(%s) returned %s.\n", wine_dbgstr_w(tests[i].uri), wine_dbgstr_w(value));
+        SysFreeString(value);
+        value = NULL;
+        hr = IUri_GetPath(uri, &value);
+        ok(hr == S_OK && value && !lstrcmpW(value, tests[i].path), "GetPath(%s) returned 0x%08lx %s.\n", wine_dbgstr_w(tests[i].uri), hr, wine_dbgstr_w(value));
+        SysFreeString(value);
+        value = NULL;
+        hr = IUri_GetDisplayUri(uri, &value);
+        ok(hr == S_OK && value && !lstrcmpW(value, tests[i].display), "GetDisplayUri(%s) returned 0x%08lx %s.\n", wine_dbgstr_w(tests[i].uri), hr, wine_dbgstr_w(value));
+        SysFreeString(value);
+        IUri_Release(uri);
+    }
+}
+
 static void test_IUri_GetPropertyBSTR(void) {
     IUri *uri = NULL;
     HRESULT hr;
@@ -12438,6 +12481,7 @@ START_TEST(uri) {
     trace("test CreateUri invalid URIs...\n");
     test_CreateUri_InvalidUri();
     test_CreateUri_NulEscape();
+    test_CreateUri_ShellHelpSchemes();
 
     trace("test IUri_GetPropertyBSTR...\n");
     test_IUri_GetPropertyBSTR();

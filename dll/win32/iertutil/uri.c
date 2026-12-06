@@ -1613,7 +1613,7 @@ static BOOL parse_path_hierarchical(const WCHAR **ptr, parse_data *data, DWORD f
  *  appear in them.
  */
 static BOOL parse_path_opaque(const WCHAR **ptr, parse_data *data, DWORD flags) {
-    const BOOL known_scheme = data->scheme_type != URL_SCHEME_UNKNOWN;
+    const BOOL known_scheme = data->scheme_type != URL_SCHEME_UNKNOWN && data->scheme_type != URL_SCHEME_SHELL;
     const BOOL is_file = data->scheme_type == URL_SCHEME_FILE;
     const BOOL is_mailto = data->scheme_type == URL_SCHEME_MAILTO;
 
@@ -1687,7 +1687,7 @@ static BOOL parse_hierpart(const WCHAR **ptr, parse_data *data, DWORD flags) {
     }
 
     /* Checks if the authority information needs to be parsed. */
-    if(is_hierarchical_uri(ptr, data)) {
+    if(data->scheme_type != URL_SCHEME_SHELL && is_hierarchical_uri(ptr, data)) {
         /* Only treat it as a hierarchical URI if the scheme_type is known or
          * the Uri_CREATE_NO_CRACK_UNKNOWN_SCHEMES flag is not set.
          */
@@ -1844,7 +1844,7 @@ static BOOL parse_uri(parse_data *data, DWORD flags) {
     if(!parse_fragment(pptr, data, flags))
         return FALSE;
 
-    if(data->scheme_type != URL_SCHEME_UNKNOWN) {
+    if(data->scheme_type != URL_SCHEME_UNKNOWN && data->scheme_type != URL_SCHEME_SHELL) {
         const BOOL extra_info = !(flags & Uri_CREATE_NO_DECODE_EXTRA_INFO);
 
         if(has_pct_nul(data->username, data->username_len) || has_pct_nul(data->password, data->password_len) ||
@@ -2482,7 +2482,7 @@ static DWORD canonicalize_path_hierarchical(const WCHAR *path, DWORD path_len, U
                     pct_encode_val(*ptr, ret_path+len);
                 len += 3;
                 do_default_action = FALSE;
-            } else if((is_unreserved(val) && known_scheme) ||
+            } else if((is_unreserved(val) && known_scheme && scheme_type != URL_SCHEME_MSHELP) ||
                       (is_file && !is_implicit_scheme && (is_unreserved(val) || is_reserved(val) ||
                       (val && flags&Uri_CREATE_FILE_USE_DOS_PATH && !is_forbidden_dos_path_char(val))))) {
                 if(ret_path)
@@ -2582,7 +2582,7 @@ static BOOL canonicalize_path_opaque(const parse_data *data, Uri *uri, DWORD fla
     }
 
     /* For javascript: URIs, simply copy path part without any canonicalization */
-    if(data->scheme_type == URL_SCHEME_JAVASCRIPT) {
+    if(data->scheme_type == URL_SCHEME_JAVASCRIPT || data->scheme_type == URL_SCHEME_SHELL) {
         if(!computeOnly)
             memcpy(uri->canon_uri+uri->canon_len, data->path, data->path_len*sizeof(WCHAR));
         uri->path_len = data->path_len;
@@ -2606,7 +2606,12 @@ static BOOL canonicalize_path_opaque(const parse_data *data, Uri *uri, DWORD fla
     for(ptr = data->path; ptr < data->path+data->path_len; ++ptr) {
         BOOL do_default_action = TRUE;
 
-        if(*ptr == '%' && known_scheme) {
+        if(*ptr == '%' && data->scheme_type == URL_SCHEME_MSHELP) {
+            if(!computeOnly)
+                uri->canon_uri[uri->canon_len] = *ptr;
+            ++uri->canon_len;
+            continue;
+        } else if(*ptr == '%' && known_scheme) {
             WCHAR val = decode_pct_val(ptr);
 
             if(is_unreserved(val)) {
@@ -2719,7 +2724,7 @@ static BOOL canonicalize_hierpart(const parse_data *data, Uri *uri, DWORD flags,
         uri->domain_offset = -1;
         uri->port_offset = -1;
 
-        if(is_hierarchical_scheme(data->scheme_type)) {
+        if(is_hierarchical_scheme(data->scheme_type) || data->scheme_type == URL_SCHEME_MSHELP) {
             DWORD i;
 
             /* Absolute URIs aren't displayed for known scheme types
