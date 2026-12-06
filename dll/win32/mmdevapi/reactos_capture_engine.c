@@ -17,6 +17,7 @@
 #include "mmreg.h"
 #include "audioclient.h"
 
+#include "sddl.h"
 #include "reactos_capture_engine.h"
 
 #ifndef ARRAY_SIZE
@@ -217,6 +218,31 @@ close_transport(struct reactos_shared_capture_sink *endpoint)
     clear_owner(endpoint);
 }
 
+static INIT_ONCE shared_object_security_once = INIT_ONCE_STATIC_INIT;
+static SECURITY_ATTRIBUTES shared_object_security;
+
+static BOOL CALLBACK
+init_shared_object_security(INIT_ONCE *once, void *param, void **context)
+{
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;WD)(A;;GA;;;RC)S:(ML;;NW;;;LW)",
+                                                              SDDL_REVISION_1, &descriptor, NULL))
+        return FALSE;
+    shared_object_security.nLength = sizeof(shared_object_security);
+    shared_object_security.lpSecurityDescriptor = descriptor;
+    shared_object_security.bInheritHandle = FALSE;
+    return TRUE;
+}
+
+SECURITY_ATTRIBUTES *
+reactos_shared_object_security(void)
+{
+    if (!InitOnceExecuteOnce(&shared_object_security_once, init_shared_object_security, NULL, NULL))
+        return NULL;
+    return &shared_object_security;
+}
+
 static HANDLE
 open_client_event(const struct reactos_shared_capture_sink *endpoint, DWORD process_id, DWORD slot_index, BOOL create)
 {
@@ -224,7 +250,8 @@ open_client_event(const struct reactos_shared_capture_sink *endpoint, DWORD proc
 
     swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.%s.%lu.v1.Client.%lu.%lu",
              endpoint->loopback ? L"Loopback" : L"Capture", endpoint->endpoint_index, process_id, slot_index);
-    return create ? CreateEventW(NULL, FALSE, FALSE, name) : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    return create ? CreateEventW(reactos_shared_object_security(), FALSE, FALSE, name)
+                  : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
 }
 
 static void
@@ -304,9 +331,10 @@ create_endpoint(
              loopback ? L"Loopback" : L"Capture", endpoint_index);
     swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
     format_alive_event_name(alive_name, ARRAY_SIZE(alive_name), GetCurrentProcessId(), &endpoint->process_start_time);
-    endpoint->alive_event = CreateEventW(NULL, TRUE, FALSE, alive_name);
-    endpoint->mutex = CreateMutexW(NULL, FALSE, mutex_name);
-    endpoint->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(*region), mapping_name);
+    endpoint->alive_event = CreateEventW(reactos_shared_object_security(), TRUE, FALSE, alive_name);
+    endpoint->mutex = CreateMutexW(reactos_shared_object_security(), FALSE, mutex_name);
+    endpoint->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, reactos_shared_object_security(), PAGE_READWRITE, 0,
+                                           sizeof(*region), mapping_name);
     if (endpoint->alive_event && endpoint->mutex && endpoint->mapping)
         endpoint->region = MapViewOfFile(endpoint->mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(*region));
     if (!endpoint->region || !lock_region(endpoint))
