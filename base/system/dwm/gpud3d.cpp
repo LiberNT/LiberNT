@@ -132,6 +132,7 @@ struct Constants
     FLOAT FrameKey[4], FrameClient[4], FrameButtons[4], SourceOrigin[4];
     FLOAT Taps[33][4];
     FLOAT SourceScale[4];
+    FLOAT FrameEnd[4];
 };
 
 struct ConstantBuffer
@@ -1764,10 +1765,11 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     }
     if (Frame)
     {
-        ULONG Key = DwmFrameKey(Window);
+        ULONG Key = DwmFrameKey(Window), End = DwmFrameGradientKey(Window);
         RECTL ButtonBounds;
 
         SetColor(Data.FrameKey, RGB(Key >> 16, Key >> 8, Key));
+        SetColor(Data.FrameEnd, RGB(End >> 16, End >> 8, End));
         Buttons = FrameButtonsView(Window, Key, &ButtonBounds);
         if (Buttons != NULL)
         {

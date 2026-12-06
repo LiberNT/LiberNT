@@ -996,7 +996,7 @@ typedef struct _DWM_GPU_MATERIAL_PROGRAM
     GLint Opacity, Alpha, Radius, Saturation;
     GLint Size, ClientMin, ClientMax;
     GLint CaptureOrigin, CaptureSize, Brush, Colorization, Key;
-    GLint Buttons, FrameKey, FrameClient, FrameButtons;
+    GLint Buttons, FrameKey, FrameEnd, FrameClient, FrameButtons;
 } DWM_GPU_MATERIAL_PROGRAM;
 static DWM_GPU_MATERIAL_PROGRAM g_materialPrograms[2];
 
@@ -2598,6 +2598,7 @@ DwmGpuComposeBuildMaterial(DWM_GPU_MATERIAL_PROGRAM *Shader, BOOL Interior)
         MAT_CACHE(Key);
         MAT_CACHE(Buttons);
         MAT_CACHE(FrameKey);
+        MAT_CACHE(FrameEnd);
         MAT_CACHE(FrameClient);
         MAT_CACHE(FrameButtons);
 #undef MAT_CACHE
@@ -2702,7 +2703,7 @@ DwmGpuComposeMaterial(const DWM_WIN *Window, GLuint Texture, BOOL Frame,
                        const RECT *Cover, const RECT *SceneCover)
 {
     RECTL FrameInterior, ButtonBounds = {0, 0, 0, 0};
-    ULONG FrameKey = 0;
+    ULONG FrameKey = 0, FrameEnd = 0;
     GLuint Buttons = 0;
     BOOL Glass = Window->BackdropType == DWM_BACKDROP_TRANSIENT &&
                  Window->BackdropRegion != 0 && Window->BackdropOpacity < 255;
@@ -2738,6 +2739,7 @@ DwmGpuComposeMaterial(const DWM_WIN *Window, GLuint Texture, BOOL Frame,
     if (Frame)
     {
         FrameKey = DwmFrameKey(Window);
+        FrameEnd = DwmFrameGradientKey(Window);
         Buttons = DwmGpuFrameButtons(Window, FrameKey, &ButtonBounds);
     }
     pglActiveTexture(GL_TEXTURE2);
@@ -2776,6 +2778,8 @@ DwmGpuComposeMaterial(const DWM_WIN *Window, GLuint Texture, BOOL Frame,
             pglUniform4f(Shader->FrameKey, ((FrameKey >> 16) & 0xFFu) / 255.0f,
                           ((FrameKey >> 8) & 0xFFu) / 255.0f, (FrameKey & 0xFFu) / 255.0f,
                           Frame ? 1.0f : 0.0f);
+            pglUniform3f(Shader->FrameEnd, ((FrameEnd >> 16) & 0xFFu) / 255.0f,
+                          ((FrameEnd >> 8) & 0xFFu) / 255.0f, (FrameEnd & 0xFFu) / 255.0f);
             pglUniform4f(Shader->FrameClient, Window->ClientX, Window->ClientY,
                           Window->ClientX + Window->ClientWidth, Window->ClientY + Window->ClientHeight);
             pglUniform4f(Shader->FrameButtons, ButtonBounds.left, ButtonBounds.top,
