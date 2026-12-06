@@ -7392,6 +7392,7 @@ static void test_HitTestEndPosition(void)
     IDWriteTextLayout *layout;
     BOOL inside, trailing;
     FLOAT x, y;
+    UINT32 count;
     HRESULT hr;
 
     hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
@@ -7478,6 +7479,35 @@ static void test_HitTestEndPosition(void)
                     "Unexpected clipped hit box %u, %u, %.8e, %.8e, %.8e.\n",
                     end.textPosition, end.length, end.top, end.width, end.height);
         }
+        IDWriteTextLayout_Release(layout);
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\n", 2, format, 180.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &first);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 2, FALSE, &x, &y, &end);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(end.textPosition == 2 && !end.length && end.isText && !end.isTrimmed,
+                        "Unexpected empty end %u, %u, %d, %d.\n", end.textPosition, end.length, end.isText, end.isTrimmed);
+                ok(y == first.top + 7.0f && end.height == first.height,
+                        "Unexpected empty end geometry %.8e, %.8e.\n", y, end.height);
+            }
+        }
+        hr = IDWriteTextLayout_HitTestTextRange(layout, 2, 0, 7.0f, 11.0f, &end, 1, &count);
+        ok(hr == S_OK && count == 1, "Expected one end range, got %u, hr %#lx.\n", count, hr);
+        if (SUCCEEDED(hr) && count == 1)
+            ok(end.top == 41.0f && !end.height && !end.isTrimmed, "Unexpected empty end box %.8e, %.8e, %d.\n",
+                    end.top, end.height, end.isTrimmed);
         IDWriteTextLayout_Release(layout);
     }
     IDWriteTextFormat_Release(format);

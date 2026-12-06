@@ -4588,10 +4588,19 @@ static DWRITE_HIT_TEST_METRICS layout_clipped_hit_metrics(struct dwrite_textlayo
     metrics.length = layout->length - metrics.textPosition;
     metrics.left = clip->left;
     metrics.top = clip->top;
+    metrics.isText = TRUE;
+    if (clip->position == layout->length)
+    {
+        const struct layout_line *line = LIST_ENTRY(list_tail(&layout->lines), struct layout_line, entry);
+
+        metrics.top -= line->baseline;
+        metrics.height = line->height;
+        metrics.bidiLevel = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+        return metrics;
+    }
     run = position == layout->length ? layout_get_trailing_effective_run(layout) :
             layout_get_effective_run_for_position(layout, clip->position);
     metrics.bidiLevel = run ? run->bidi_level : layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
-    metrics.isText = TRUE;
     metrics.isTrimmed = TRUE;
     return metrics;
 }
@@ -4649,8 +4658,9 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
         if (y >= clip.top)
         {
             *metrics = layout_clipped_hit_metrics(layout, &clip, clip.position);
-            *is_inside = FALSE;
-            *is_trailinghit = (x >= metrics->left) != !!(metrics->bidiLevel & 1);
+            *is_inside = !metrics->isTrimmed && x == metrics->left &&
+                    y >= metrics->top && y <= metrics->top + metrics->height;
+            *is_trailinghit = metrics->isTrimmed && ((x >= metrics->left) != !!(metrics->bidiLevel & 1));
             return S_OK;
         }
         top = clip.paragraph_top;
@@ -4952,7 +4962,10 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
         line = LIST_ENTRY(list_tail(&layout->lines), struct layout_line, entry);
         range.left += originX;
         if (clipped)
-            range.top += originY;
+        {
+            range.top = originY + clip.top;
+            range.height = 0.0f;
+        }
         else
         {
             range.top = originY + (layout->metrics.top + layout->metrics.height - line->metrics.height);
