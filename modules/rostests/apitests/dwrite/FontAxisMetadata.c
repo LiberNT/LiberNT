@@ -5216,6 +5216,8 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
         {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 96, 1, {4}, {17}},
         {DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 0xffff, 132, 1, {3}, {17}},
     };
+    static const DWRITE_MATRIX vertical_scale = {1.0f, 0.0f, 0.0f, 2.0f, 11.0f, 13.0f};
+    static const DWRITE_MATRIX shear = {1.0f, 0.4f, 0.0f, 1.0f, 0.0f, 0.0f};
     static const struct
     {
         const WCHAR *fixture;
@@ -5226,22 +5228,31 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
         BOOL sideways;
         const struct expected_color_run *runs;
         UINT32 count;
+        const DWRITE_MATRIX *transform;
     } cases[] =
     {
-        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, svg, ARRAYSIZE(svg)},
+        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, svg, ARRAYSIZE(svg), NULL},
         {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_SVG,
-         24, 0, 1, FALSE, png, ARRAYSIZE(png)},
-        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG, 24, 0, 0, TRUE, sideways_png, ARRAYSIZE(sideways_png)},
+         24, 0, 1, FALSE, png, ARRAYSIZE(png), NULL},
+        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG, 24, 0, 0, TRUE, sideways_png, ARRAYSIZE(sideways_png), NULL},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         24, 3, 0, FALSE, png_tiff, ARRAYSIZE(png_tiff)},
+         24, 3, 0, FALSE, png_tiff, ARRAYSIZE(png_tiff), NULL},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         48, 0, 0, FALSE, tiff, ARRAYSIZE(tiff)},
+         48, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), NULL},
+        {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+         24.49f, 0, 0, FALSE, png_tiff, ARRAYSIZE(png_tiff), NULL},
+        {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+         24.5f, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), NULL},
+        {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+         24, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), &vertical_scale},
+        {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+         21, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), &shear},
         {L"COLRSVG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_COLR |
-         DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, colr_svg, ARRAYSIZE(colr_svg)},
+         DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, colr_svg, ARRAYSIZE(colr_svg), NULL},
         {L"BGRA1.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8,
-         24, 0, 0, FALSE, bgra, ARRAYSIZE(bgra)},
+         24, 0, 0, FALSE, bgra, ARRAYSIZE(bgra), NULL},
         {L"JPEG48.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_PNG |
-         DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 24, 0, 0, FALSE, png_jpeg, ARRAYSIZE(png_jpeg)},
+         DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 24, 0, 0, FALSE, png_jpeg, ARRAYSIZE(png_jpeg), NULL},
     };
     const D2D1_POINT_2F origin = {40.0f, 7.0f};
     UINT32 i, j, g;
@@ -5269,7 +5280,7 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
         run.bidiLevel = cases[i].bidi_level;
         run.isSideways = cases[i].sideways;
         hr = IDWriteFactory7_TranslateColorGlyphRun(factory, origin, &run, NULL, cases[i].formats,
-                DWRITE_MEASURING_MODE_NATURAL, NULL, cases[i].palette, &layers);
+                DWRITE_MEASURING_MODE_NATURAL, cases[i].transform, cases[i].palette, &layers);
         ok(hr == S_OK && layers, "Color-run case %u returned %#lx, enumerator %p.\n", i, hr, layers);
 
         if (layers)
