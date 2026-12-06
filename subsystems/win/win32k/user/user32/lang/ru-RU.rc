@@ -8,8 +8,8 @@ FONT 8, "MS Shell Dlg"
 CAPTION "Выбор окна"
 BEGIN
     LISTBOX 100, 5, 5, 210, 110, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WS_HSCROLL
-    PUSHBUTTON "&OK", 1, 60, 120, 40, 15, BS_DEFPUSHBUTTON | WS_CHILD | WS_VISIBLE | WS_TABSTOP
-    PUSHBUTTON "&Отмена", 2, 120, 120, 40, 15, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "ОК", 1, 60, 120, 40, 15, BS_DEFPUSHBUTTON | WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "Отмена", 2, 120, 120, 40, 15, WS_CHILD | WS_VISIBLE | WS_TABSTOP
 END
 
 /* Menus */
@@ -22,7 +22,7 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Вырезать", WM_CUT
         MENUITEM "&Копировать", WM_COPY
-        MENUITEM "В&ставить", WM_PASTE
+        MENUITEM "Вст&авить", WM_PASTE
         MENUITEM "&Удалить", WM_CLEAR
         MENUITEM SEPARATOR
         MENUITEM "Выделить &все", EM_SETSEL
@@ -33,7 +33,7 @@ SYSMENU MENU
 BEGIN
     MENUITEM "&Восстановить", SC_RESTORE
     MENUITEM "&Переместить", SC_MOVE
-    MENUITEM "Р&азмер", SC_SIZE
+    MENUITEM "Разм&ер", SC_SIZE
     MENUITEM "&Свернуть", SC_MINIMIZE
     MENUITEM "&Развернуть", SC_MAXIMIZE
     MENUITEM SEPARATOR
@@ -44,7 +44,7 @@ SYSMENUMDI MENU
 BEGIN
     MENUITEM "&Восстановить", SC_RESTORE
     MENUITEM "&Переместить", SC_MOVE
-    MENUITEM "Р&азмер", SC_SIZE
+    MENUITEM "Разм&ер", SC_SIZE
     MENUITEM "&Свернуть", SC_MINIMIZE
     MENUITEM "&Развернуть", SC_MAXIMIZE
     MENUITEM SEPARATOR
@@ -61,10 +61,10 @@ BEGIN
     IDS_NOT_RESPONDING " (Не отвечает)"
     IDS_ASK_TERMINATE "Похоже, это приложение зависло и не отвечает системе. Завершить его сейчас?"
     IDS_HUNG_UP_TITLE "Приложение не отвечает"
-    IDS_OK "OK"
+    IDS_OK "ОК"
     IDS_CANCEL "Отмена"
     IDS_ABORT "Пр&ервать"
-    IDS_RETRY "По&вторить"
+    IDS_RETRY "По&втор"
     IDS_IGNORE "&Пропустить"
     IDS_YES "&Да"
     IDS_NO "&Нет"
@@ -76,5 +76,5 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_MDI_MOREWINDOWS "&Другие окна..."
+    IDS_MDI_MOREWINDOWS "Вс&е окна..."
 END

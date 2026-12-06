@@ -1,0 +1,80 @@
+LANGUAGE LANG_SERBIAN, SUBLANG_SERBIAN_LATIN
+
+/* Dialogs */
+
+SELWINDOW DIALOGEX 20, 20, 220, 140
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg"
+CAPTION "Izbor prozora"
+BEGIN
+    LISTBOX 100, 5, 5, 210, 110, LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL | WS_HSCROLL
+    PUSHBUTTON "&U redu", 1, 60, 120, 40, 15, BS_DEFPUSHBUTTON | WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "&Otkaži", 2, 120, 120, 40, 15, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+END
+
+/* Menus */
+
+EDITMENU MENU
+BEGIN
+    POPUP "DUMMY"
+    BEGIN
+        MENUITEM "&Opozovi", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Iseci", WM_CUT
+        MENUITEM "&Umnoži", WM_COPY
+        MENUITEM "&Ubaci", WM_PASTE
+        MENUITEM "Iz&briši", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Izaberi &sve", EM_SETSEL
+    END
+END
+
+SYSMENU MENU
+BEGIN
+    MENUITEM "&Povrati", SC_RESTORE
+    MENUITEM "Pr&emesti", SC_MOVE
+    MENUITEM "&Veličina", SC_SIZE
+    MENUITEM "&Umanji", SC_MINIMIZE
+    MENUITEM "U&većaj", SC_MAXIMIZE
+    MENUITEM SEPARATOR
+    MENUITEM "&Zatvori\tAlt+F4", SC_CLOSE
+END
+
+SYSMENUMDI MENU
+BEGIN
+    MENUITEM "&Povrati", SC_RESTORE
+    MENUITEM "Pr&emesti", SC_MOVE
+    MENUITEM "&Veličina", SC_SIZE
+    MENUITEM "&Umanji", SC_MINIMIZE
+    MENUITEM "U&većaj", SC_MAXIMIZE
+    MENUITEM SEPARATOR
+    MENUITEM "&Zatvori\tCtrl+F4", SC_CLOSE
+    MENUITEM SEPARATOR
+    MENUITEM "&Sledeće\tCtrl+F6", SC_NEXTWINDOW
+END
+
+/* Strings */
+
+STRINGTABLE
+BEGIN
+    IDS_ERROR "Greška"
+    IDS_NOT_RESPONDING " (ne odgovara)"
+    IDS_ASK_TERMINATE "Ova aplikacija ne odgovara. Želite li da je prekinete?"
+    IDS_HUNG_UP_TITLE "Aplikacija ne odgovara"
+    IDS_OK "U redu"
+    IDS_CANCEL "Otkaži"
+    IDS_ABORT "&Prekini"
+    IDS_RETRY "Pokušaj &ponovo"
+    IDS_IGNORE "&Zanemari"
+    IDS_YES "&Da"
+    IDS_NO "&Ne"
+    IDS_CLOSE "&Zatvori"
+    IDS_HELP "Pomoć"
+    IDS_TRYAGAIN "Pok&ušaj ponovo"
+    IDS_CONTINUE "&Nastavi"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_MDI_MOREWINDOWS "&Više prozora..."
+END
