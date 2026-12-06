@@ -2261,7 +2261,10 @@ HRESULT compute_glyph_origins(DWRITE_GLYPH_RUN const *run, DWRITE_MEASURING_MODE
                     &glyph_metrics, TRUE)) && font_metrics.designUnitsPerEm)
             {
                 origins[i].x += glyph_metrics.verticalOriginY * run->fontEmSize / font_metrics.designUnitsPerEm;
-                origins[i].y += font_metrics.designUnitsPerEm / (4.0f * run->fontEmSize);
+                if (measuring_mode == DWRITE_MEASURING_MODE_NATURAL)
+                    origins[i].y += glyph_metrics.advanceWidth * run->fontEmSize / (2.0f * font_metrics.designUnitsPerEm);
+                else
+                    origins[i].y += font_metrics.designUnitsPerEm / (4.0f * run->fontEmSize);
                 if (run->bidiLevel & 1)
                 {
                     advance = glyph_metrics.advanceHeight * run->fontEmSize / font_metrics.designUnitsPerEm;
