@@ -2953,10 +2953,9 @@ static HRESULT WINAPI fontfallback1_MapCharacters(IDWriteFontFallback1 *iface, I
     *ret_fontface = NULL;
     if (!source || (values_count && !axis_values)) return E_INVALIDARG;
 
-    if (basefamily && *basefamily && (length || basecollection))
+    if (basecollection && basefamily && *basefamily)
     {
-        collection = basecollection ? basecollection : fallback->systemcollection;
-        *ret_fontface = fallback_match_axis_font(collection, basefamily, &request, length, mapped_length, NULL);
+        *ret_fontface = fallback_match_axis_font(basecollection, basefamily, &request, length, mapped_length, NULL);
         if (*ret_fontface) return S_OK;
     }
     if (!length) return S_OK;
