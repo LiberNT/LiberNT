@@ -43,6 +43,8 @@ list(APPEND SOURCE
     ../crt/wcstombs.c
     ../crt/acos.c
     bsearch_s.c
+    lfind_s.c
+    lsearch_s.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
