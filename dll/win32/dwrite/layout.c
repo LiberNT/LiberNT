@@ -4310,6 +4310,10 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     {
         const struct regular_layout_run *regular = &run->run->u.regular;
         UINT32 start_glyph = regular->clustermap[run->start];
+#ifdef __REACTOS__
+        static const UINT16 crlf_clustermap[] = {0, 1};
+        struct layout_effective_run *crlf_end = NULL;
+#endif
         DWRITE_GLYPH_RUN_DESCRIPTION descr;
         DWRITE_GLYPH_RUN glyph_run;
 
@@ -4334,6 +4338,27 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
         descr.clusterMap = run->clustermap;
         descr.textPosition += run->start;
 
+#ifdef __REACTOS__
+        if (!run->glyphcount && run->length == 1 && descr.string[0] == '\r')
+        {
+            struct layout_effective_run *next = layout_get_next_text_run(layout, run);
+
+            if (next && !next->glyphcount && next->length == 1 && next->line == run->line &&
+                    next->start_position == run->start_position + 1 && layout->text[next->start_position] == '\n' &&
+                    next->effect == run->effect && next->bidi_level == run->bidi_level &&
+                    next->run->u.regular.run.fontFace == regular->run.fontFace &&
+                    next->run->u.regular.run.fontEmSize == regular->run.fontEmSize &&
+                    get_layout_range_by_pos(layout, run->start_position) ==
+                            get_layout_range_by_pos(layout, next->start_position) &&
+                    (!clipped || !layout_run_is_clipped(&clip, next)))
+            {
+                descr.stringLength = 2;
+                descr.clusterMap = crlf_clustermap;
+                crlf_end = next;
+            }
+        }
+#endif
+
         /* return value is ignored */
         IDWriteTextRenderer_DrawGlyphRun(renderer,
             context,
@@ -4343,6 +4368,10 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
             &glyph_run,
             &descr,
             run->effect);
+#ifdef __REACTOS__
+        if (crlf_end)
+            run = crlf_end;
+#endif
     }
 
     /* 2. Inline objects */

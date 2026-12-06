@@ -8291,6 +8291,90 @@ static void test_draw_clipped_inline_wrap(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_draw_crlf(void)
+{
+    static const WCHAR text[] = L"ab\r\ncd";
+    static const struct drawcall_entry plain[] =
+    {
+        {DRAW_GLYPHRUN, L"ab", L"en-us", 2},
+        {DRAW_GLYPHRUN, L"\r\n", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"cd", L"en-us", 2},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry one_effect[] =
+    {
+        {DRAW_GLYPHRUN, L"ab", L"en-us", 2},
+        {DRAW_GLYPHRUN | DRAW_EFFECT, L"\r\n", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"cd", L"en-us", 2},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry split_effect[] =
+    {
+        {DRAW_GLYPHRUN, L"ab", L"en-us", 2},
+        {DRAW_GLYPHRUN | DRAW_EFFECT, L"\r", L"en-us", 0},
+        {DRAW_GLYPHRUN | DRAW_EFFECT, L"\n", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"cd", L"en-us", 2},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry split_format[] =
+    {
+        {DRAW_GLYPHRUN, L"ab", L"en-us", 2},
+        {DRAW_GLYPHRUN, L"\r", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"\n", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"cd", L"en-us", 2},
+        {DRAW_LAST_KIND},
+    };
+    IDWriteFactory *factory = create_factory();
+    const DWRITE_TEXT_RANGE newline = {2, 2}, linefeed = {3, 1};
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    IUnknown *first, *second;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFactory_CreateTextLayout(factory, text, ARRAY_SIZE(text) - 1, format, 120.0f, 300.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            first = create_test_effect();
+            second = create_test_effect();
+            flush_sequence(sequences, RENDERER_ID);
+            hr = IDWriteTextLayout_Draw(layout, NULL, &testrenderer, 0.0f, 0.0f);
+            ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+            ok_sequence(sequences, RENDERER_ID, plain, "CRLF with no effect", FALSE);
+
+            hr = IDWriteTextLayout_SetDrawingEffect(layout, first, newline);
+            ok(hr == S_OK, "SetDrawingEffect returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_Draw(layout, NULL, &testrenderer, 0.0f, 0.0f);
+            ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+            ok_sequence(sequences, RENDERER_ID, one_effect, "CRLF with a shared effect", FALSE);
+
+            hr = IDWriteTextLayout_SetDrawingEffect(layout, second, linefeed);
+            ok(hr == S_OK, "SetDrawingEffect returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_Draw(layout, NULL, &testrenderer, 0.0f, 0.0f);
+            ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+            ok_sequence(sequences, RENDERER_ID, split_effect, "CRLF with separate effects", FALSE);
+
+            hr = IDWriteTextLayout_SetDrawingEffect(layout, NULL, newline);
+            ok(hr == S_OK, "SetDrawingEffect returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_SetFontSize(layout, 18.0f, linefeed);
+            ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_Draw(layout, NULL, &testrenderer, 0.0f, 0.0f);
+            ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+            ok_sequence(sequences, RENDERER_ID, split_format, "CRLF with separate formatting", FALSE);
+            IUnknown_Release(second);
+            IUnknown_Release(first);
+            IDWriteTextLayout_Release(layout);
+        }
+        IDWriteTextFormat_Release(format);
+    }
+    IDWriteFactory_Release(factory);
+}
+
 static void test_draw_clipped_hard_lines(void)
 {
     static const struct drawcall_entry expected[] =
@@ -9383,6 +9467,7 @@ START_TEST(layout)
     test_automatic_font_axes();
     test_text_format_axes();
     test_layout_range_length();
+    test_draw_crlf();
     test_draw_clipped_hard_lines();
     test_hit_clipped_wrapped_lines();
     test_draw_clipped_wrapped_lines();
