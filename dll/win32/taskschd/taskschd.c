@@ -112,6 +112,85 @@ static const struct IClassFactoryVtbl factory_vtbl =
 
 static TaskScheduler_factory TaskScheduler_cf = { { &factory_vtbl }, TaskService_create };
 
+static ITypeLib *typelib;
+
+static HRESULT get_typeinfo(REFIID iid, ITypeInfo **info)
+{
+    ITypeLib *lib;
+    HRESULT hr;
+
+    if (!typelib)
+    {
+        hr = LoadRegTypeLib(&LIBID_TaskScheduler, 1, 0, LOCALE_SYSTEM_DEFAULT, &lib);
+        if (FAILED(hr))
+        {
+            ERR("LoadRegTypeLib error %#lx\n", hr);
+            return hr;
+        }
+        if (InterlockedCompareExchangePointer((void **)&typelib, lib, NULL))
+            ITypeLib_Release(lib);
+    }
+
+    hr = ITypeLib_GetTypeInfoOfGuid(typelib, iid, info);
+    if (FAILED(hr))
+        ERR("GetTypeInfoOfGuid(%s) error %#lx\n", debugstr_guid(iid), hr);
+    return hr;
+}
+
+HRESULT dispatch_get_typeinfo(REFIID iid, UINT index, ITypeInfo **info)
+{
+    if (index) return DISP_E_BADINDEX;
+
+    return get_typeinfo(iid, info);
+}
+
+HRESULT dispatch_get_ids_of_names(REFIID iid, LPOLESTR *names, UINT count, DISPID *dispid)
+{
+    ITypeInfo *info;
+    HRESULT hr;
+
+    hr = get_typeinfo(iid, &info);
+    if (FAILED(hr)) return hr;
+
+    hr = ITypeInfo_GetIDsOfNames(info, names, count, dispid);
+    ITypeInfo_Release(info);
+    return hr;
+}
+
+HRESULT dispatch_invoke(REFIID iid, IDispatch *iface, DISPID dispid, REFIID riid, WORD flags,
+                        DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *argerr)
+{
+    ITypeInfo *info;
+    HRESULT hr;
+
+    if (!IsEqualGUID(riid, &IID_NULL)) return DISP_E_UNKNOWNINTERFACE;
+
+    hr = get_typeinfo(iid, &info);
+    if (FAILED(hr)) return hr;
+
+    hr = ITypeInfo_Invoke(info, iface, dispid, flags, params, result, excepinfo, argerr);
+    ITypeInfo_Release(info);
+    return hr;
+}
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
+{
+    TRACE("%p,%lu,%p\n", instance, reason, reserved);
+
+    switch (reason)
+    {
+    case DLL_PROCESS_ATTACH:
+        DisableThreadLibraryCalls(instance);
+        break;
+    case DLL_PROCESS_DETACH:
+        if (!reserved && typelib)
+            ITypeLib_Release(typelib);
+        break;
+    }
+
+    return TRUE;
+}
+
 /***********************************************************************
  *      DllGetClassObject
  */

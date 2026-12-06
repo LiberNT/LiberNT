@@ -18,6 +18,7 @@
 
 #include <stdarg.h>
 #include <assert.h>
+#include <math.h>
 
 #define COBJMACROS
 
@@ -2048,6 +2049,973 @@ static void test_get_Count_and_Item(void)
     ITaskService_Release(service);
 }
 
+static const IID iid_null;
+
+static void check_typeinfo(IDispatch *disp, const IID *iid)
+{
+    ITypeInfo *typeinfo;
+    TYPEATTR *attr;
+    UINT count;
+    HRESULT hr;
+
+    count = 0xdeadbeef;
+    hr = IDispatch_GetTypeInfoCount(disp, &count);
+    ok(hr == S_OK, "GetTypeInfoCount error %#lx\n", hr);
+    ok(count == 1, "got %u type infos\n", count);
+
+    hr = IDispatch_GetTypeInfo(disp, 0, LOCALE_SYSTEM_DEFAULT, &typeinfo);
+    ok(hr == S_OK, "GetTypeInfo error %#lx\n", hr);
+    if (hr != S_OK) return;
+
+    hr = ITypeInfo_GetTypeAttr(typeinfo, &attr);
+    ok(hr == S_OK, "GetTypeAttr error %#lx\n", hr);
+    ok(IsEqualGUID(&attr->guid, iid), "got type info of %s\n", wine_dbgstr_guid(&attr->guid));
+    ok(attr->typekind == TKIND_DISPATCH, "got type kind %d\n", attr->typekind);
+    ok((attr->wTypeFlags & (TYPEFLAG_FDUAL | TYPEFLAG_FNONEXTENSIBLE)) == (TYPEFLAG_FDUAL | TYPEFLAG_FNONEXTENSIBLE),
+       "got type flags %#x\n", attr->wTypeFlags);
+    ITypeInfo_ReleaseTypeAttr(typeinfo, attr);
+    ITypeInfo_Release(typeinfo);
+}
+
+static FUNCDESC *find_funcdesc(ITypeInfo *typeinfo, MEMBERID memid, INVOKEKIND invkind)
+{
+    FUNCDESC *desc;
+    TYPEATTR *attr;
+    UINT i, count;
+
+    if (ITypeInfo_GetTypeAttr(typeinfo, &attr) != S_OK) return NULL;
+    count = attr->cFuncs;
+    ITypeInfo_ReleaseTypeAttr(typeinfo, attr);
+
+    for (i = 0; i < count; i++)
+    {
+        if (ITypeInfo_GetFuncDesc(typeinfo, i, &desc) != S_OK) continue;
+        if (desc->memid == memid && desc->invkind == invkind) return desc;
+        ITypeInfo_ReleaseFuncDesc(typeinfo, desc);
+    }
+    return NULL;
+}
+
+static void check_last_param_optional(ITypeInfo *typeinfo, MEMBERID memid, SHORT params)
+{
+    FUNCDESC *desc = find_funcdesc(typeinfo, memid, INVOKE_FUNC);
+
+    ok(desc != NULL, "no function with DISPID %ld\n", memid);
+    if (!desc) return;
+    ok(desc->cParams == params, "DISPID %ld: got %d parameters\n", memid, desc->cParams);
+    ok(desc->cParamsOpt == 1, "DISPID %ld: got %d optional parameters\n", memid, desc->cParamsOpt);
+    if (desc->cParams == params)
+    {
+        ok(desc->lprgelemdescParam[params - 1].tdesc.vt == VT_VARIANT, "DISPID %ld: got vt %d\n",
+           memid, desc->lprgelemdescParam[params - 1].tdesc.vt);
+        ok(desc->lprgelemdescParam[params - 1].paramdesc.wParamFlags == (PARAMFLAG_FIN | PARAMFLAG_FOPT),
+           "DISPID %ld: got flags %#x\n", memid, desc->lprgelemdescParam[params - 1].paramdesc.wParamFlags);
+    }
+    ITypeInfo_ReleaseFuncDesc(typeinfo, desc);
+}
+
+static void format_local_time(LONGLONG offset_minutes, WCHAR *buffer, DATE *date)
+{
+    ULARGE_INTEGER value;
+    SYSTEMTIME st;
+    FILETIME ft;
+
+    GetLocalTime(&st);
+    st.wSecond = 0;
+    st.wMilliseconds = 0;
+    SystemTimeToFileTime(&st, &ft);
+    value.LowPart = ft.dwLowDateTime;
+    value.HighPart = ft.dwHighDateTime;
+    value.QuadPart += offset_minutes * 60 * 10000000;
+    ft.dwLowDateTime = value.LowPart;
+    ft.dwHighDateTime = value.HighPart;
+    FileTimeToSystemTime(&ft, &st);
+    swprintf(buffer, 32, L"%04u-%02u-%02uT%02u:%02u:00", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+    if (date) SystemTimeToVariantTime(&st, date);
+}
+
+static IRegisteredTask *register_run_info_task(ITaskFolder *root, const WCHAR *triggers, BOOL enabled)
+{
+    static const WCHAR name[] = L"winetest_run_info";
+    IRegisteredTask *task = NULL;
+    WCHAR *xml;
+    VARIANT v_null;
+    HRESULT hr;
+
+    xml = malloc(4096 * sizeof(WCHAR));
+    swprintf(xml, 4096,
+             L"<?xml version=\"1.0\"?>\n"
+             L"<Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n"
+             L"  <Triggers>%s</Triggers>\n"
+             L"  <Settings><Enabled>%s</Enabled></Settings>\n"
+             L"  <Actions><Exec><Command>\"task1.exe\"</Command></Exec></Actions>\n"
+             L"</Task>\n", triggers, enabled ? L"true" : L"false");
+    V_VT(&v_null) = VT_NULL;
+    hr = ITaskFolder_RegisterTask(root, (BSTR)name, xml, TASK_CREATE_OR_UPDATE, v_null, v_null,
+                                  TASK_LOGON_NONE, v_null, &task);
+    ok(hr == S_OK, "RegisterTask error %#lx\n", hr);
+    free(xml);
+    return task;
+}
+
+static void check_next_run(ITaskFolder *root, BOOL todo, const WCHAR *triggers, BOOL enabled, HRESULT expected_hr,
+                           DATE expected)
+{
+    IRegisteredTask *task = register_run_info_task(root, triggers, enabled);
+    HRESULT hr;
+    DATE date;
+
+    if (!task) return;
+    date = 12345.0;
+    hr = IRegisteredTask_get_NextRunTime(task, &date);
+    todo_ros_if(todo)
+    ok(hr == expected_hr, "%s: got %#lx, expected %#lx\n", wine_dbgstr_w(triggers), hr, expected_hr);
+    todo_ros_if(todo && expected != 0.0)
+    ok(fabs(date - expected) < 1.0 / (24 * 60 * 2), "%s: got date %f, expected %f\n",
+       wine_dbgstr_w(triggers), date, expected);
+    IRegisteredTask_Release(task);
+    ITaskFolder_DeleteTask(root, (BSTR)L"winetest_run_info", 0);
+}
+
+static void test_run_info(void)
+{
+    WCHAR triggers[1024], future[32], past[32], soon[32];
+    ITaskService *service;
+    IRegisteredTask *task;
+    ITaskFolder *root;
+    DATE date, expected, future_date, past_date, soon_date;
+    VARIANT v_null;
+    LONG value;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskService, (void **)&service);
+    ok(hr == S_OK, "CoCreateInstance error %#lx\n", hr);
+    if (hr != S_OK) return;
+    V_VT(&v_null) = VT_NULL;
+    hr = ITaskService_Connect(service, v_null, v_null, v_null, v_null);
+    ok(hr == S_OK, "Connect error %#lx\n", hr);
+    hr = ITaskService_GetFolder(service, (BSTR)L"\\", &root);
+    ok(hr == S_OK, "GetFolder error %#lx\n", hr);
+    if (hr != S_OK)
+    {
+        ITaskService_Release(service);
+        return;
+    }
+
+    task = register_run_info_task(root, L"", TRUE);
+    if (task)
+    {
+        hr = IRegisteredTask_get_NextRunTime(task, NULL);
+        ok(hr == E_POINTER, "got %#lx\n", hr);
+        hr = IRegisteredTask_get_NumberOfMissedRuns(task, NULL);
+        ok(hr == E_POINTER, "got %#lx\n", hr);
+
+        value = 0xdead;
+        hr = IRegisteredTask_get_NumberOfMissedRuns(task, &value);
+        ok(hr == SCHED_S_TASK_HAS_NOT_RUN, "got %#lx\n", hr);
+        ok(value == 0, "got %ld missed runs\n", value);
+
+        date = 12345.0;
+        hr = IRegisteredTask_get_LastRunTime(task, &date);
+        ok(hr == SCHED_S_TASK_HAS_NOT_RUN, "got %#lx\n", hr);
+        ok(date == 36494.0, "got date %f\n", date);
+
+        value = 0xdead;
+        hr = IRegisteredTask_get_LastTaskResult(task, &value);
+        ok(hr == SCHED_S_TASK_HAS_NOT_RUN, "got %#lx\n", hr);
+        ok(value == SCHED_S_TASK_HAS_NOT_RUN, "got result %#lx\n", value);
+
+        date = 12345.0;
+        hr = IRegisteredTask_get_NextRunTime(task, &date);
+        ok(hr == SCHED_S_TASK_NOT_SCHEDULED, "got %#lx\n", hr);
+        ok(date == 0.0, "got date %f\n", date);
+
+        IRegisteredTask_Release(task);
+        ITaskFolder_DeleteTask(root, (BSTR)L"winetest_run_info", 0);
+    }
+
+    format_local_time(120, future, &future_date);
+    format_local_time(-50 * 60, past, &past_date);
+    format_local_time(10, soon, &soon_date);
+
+    swprintf(triggers, ARRAY_SIZE(triggers), L"<TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>", future);
+    check_next_run(root, TRUE, triggers, TRUE, S_OK, future_date);
+    check_next_run(root, TRUE, triggers, FALSE, S_OK, future_date);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<TimeTrigger><StartBoundary>%s</StartBoundary><Enabled>false</Enabled></TimeTrigger>", future);
+    check_next_run(root, TRUE, triggers, TRUE, S_OK, future_date);
+
+    swprintf(triggers, ARRAY_SIZE(triggers), L"<TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>", past);
+    check_next_run(root, TRUE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>"
+             L"<TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>", future, soon);
+    check_next_run(root, TRUE, triggers, TRUE, S_OK, soon_date);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary><EndBoundary>%s</EndBoundary>"
+             L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>", past, soon);
+    check_next_run(root, FALSE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary><EndBoundary>%s</EndBoundary>"
+             L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>", soon, future);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, soon_date);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
+             L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>", past);
+    expected = past_date + 3.0;
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, expected);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
+             L"<ScheduleByDay><DaysInterval>2</DaysInterval></ScheduleByDay></CalendarTrigger>", past);
+    expected = past_date + 4.0;
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, expected);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary><Repetition><Interval>PT7H</Interval>"
+             L"<Duration>P1D</Duration></Repetition>"
+             L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>", past);
+    expected = past_date + 2.0 + 7.0 / 24;
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, expected);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
+             L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>"
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
+             L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>", past, soon);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, soon_date);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
+             L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>", future);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, future_date);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<TimeTrigger><StartBoundary>%s</StartBoundary>"
+             L"<Repetition><Interval>PT7H</Interval></Repetition></TimeTrigger>", past);
+    expected = past_date + 7.0 * 8 / 24;
+    check_next_run(root, TRUE, triggers, TRUE, S_OK, expected);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<TimeTrigger><StartBoundary>%s</StartBoundary>"
+             L"<Repetition><Interval>PT7H</Interval><Duration>P1D</Duration></Repetition></TimeTrigger>", past);
+    check_next_run(root, TRUE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
+
+    check_next_run(root, FALSE, L"<IdleTrigger/>", TRUE, SCHED_S_TASK_NOT_SCHEDULED, 0.0);
+
+    swprintf(triggers, ARRAY_SIZE(triggers), L"<IdleTrigger/><TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>",
+             past);
+    check_next_run(root, TRUE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
+             L"<ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><Sunday/><Monday/><Tuesday/><Wednesday/>"
+             L"<Thursday/><Friday/><Saturday/></DaysOfWeek></ScheduleByWeek></CalendarTrigger>", past);
+    expected = past_date + 3.0;
+    check_next_run(root, TRUE, triggers, TRUE, S_OK, expected);
+
+    ITaskFolder_Release(root);
+    ITaskService_Release(service);
+}
+
+static void shift_local_time(SYSTEMTIME *st, LONGLONG minutes)
+{
+    ULARGE_INTEGER value;
+    FILETIME ft;
+
+    SystemTimeToFileTime(st, &ft);
+    value.LowPart = ft.dwLowDateTime;
+    value.HighPart = ft.dwHighDateTime;
+    value.QuadPart += minutes * 60 * 10000000;
+    ft.dwLowDateTime = value.LowPart;
+    ft.dwHighDateTime = value.HighPart;
+    FileTimeToSystemTime(&ft, st);
+}
+
+static void check_run_times(IRegisteredTask *task, SYSTEMTIME *start, SYSTEMTIME *end, DWORD requested,
+                            HRESULT expected_hr, const SYSTEMTIME *first, DWORD expected_count, int line)
+{
+    SYSTEMTIME *times = (SYSTEMTIME *)0xdeadbeef, expected;
+    DWORD count = requested, i;
+    HRESULT hr;
+
+    hr = IRegisteredTask_GetRunTimes(task, start, end, &count, &times);
+    ok_(__FILE__, line)(hr == expected_hr, "got %#lx, expected %#lx\n", hr, expected_hr);
+    ok_(__FILE__, line)(count == expected_count, "got %lu run times, expected %lu\n", count, expected_count);
+    if (!expected_count)
+    {
+        ok_(__FILE__, line)(times == NULL, "got %p\n", times);
+        return;
+    }
+    if (FAILED(hr) || times == (SYSTEMTIME *)0xdeadbeef || !times) return;
+    for (i = 0; i < count && i < expected_count; i++)
+    {
+        expected = *first;
+        shift_local_time(&expected, i * 24 * 60);
+        ok_(__FILE__, line)(times[i].wYear == expected.wYear && times[i].wMonth == expected.wMonth &&
+                            times[i].wDay == expected.wDay && times[i].wHour == expected.wHour &&
+                            times[i].wMinute == expected.wMinute && times[i].wSecond == 0,
+                            "run %lu: got %04u-%02u-%02u %02u:%02u:%02u, expected %04u-%02u-%02u %02u:%02u\n", i,
+                            times[i].wYear, times[i].wMonth, times[i].wDay, times[i].wHour, times[i].wMinute,
+                            times[i].wSecond, expected.wYear, expected.wMonth, expected.wDay, expected.wHour,
+                            expected.wMinute);
+    }
+    CoTaskMemFree(times);
+}
+
+static void test_run_times(void)
+{
+    static const WCHAR name[] = L"winetest_run_times";
+    SYSTEMTIME now, start, end, past, next;
+    WCHAR triggers[512], past_text[32], *xml;
+    IRegisteredTask *task;
+    ITaskService *service;
+    ITaskFolder *root;
+    VARIANT v_null;
+    DWORD count;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskService, (void **)&service);
+    ok(hr == S_OK, "CoCreateInstance error %#lx\n", hr);
+    if (hr != S_OK) return;
+    V_VT(&v_null) = VT_NULL;
+    hr = ITaskService_Connect(service, v_null, v_null, v_null, v_null);
+    ok(hr == S_OK, "Connect error %#lx\n", hr);
+    hr = ITaskService_GetFolder(service, (BSTR)L"\\", &root);
+    ok(hr == S_OK, "GetFolder error %#lx\n", hr);
+    if (hr != S_OK)
+    {
+        ITaskService_Release(service);
+        return;
+    }
+
+    format_local_time(-50 * 60, past_text, NULL);
+    GetLocalTime(&now);
+    past = now;
+    past.wSecond = past.wMilliseconds = 0;
+    shift_local_time(&past, -50 * 60);
+    next = past;
+    shift_local_time(&next, 3 * 24 * 60);
+    start = now;
+    end = now;
+    shift_local_time(&end, 5 * 24 * 60);
+
+    task = register_run_info_task(root, L"", TRUE);
+    if (task)
+    {
+        check_run_times(task, &start, &end, 3, SCHED_S_TASK_NOT_SCHEDULED, NULL, 0, __LINE__);
+        check_run_times(task, NULL, NULL, 1, SCHED_S_TASK_NOT_SCHEDULED, NULL, 0, __LINE__);
+        IRegisteredTask_Release(task);
+        ITaskFolder_DeleteTask(root, (BSTR)L"winetest_run_info", 0);
+    }
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
+             L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>", past_text);
+    task = register_run_info_task(root, triggers, TRUE);
+    if (task)
+    {
+        check_run_times(task, &start, &end, 3, S_FALSE, &next, 3, __LINE__);
+        check_run_times(task, &start, &end, 10, S_OK, &next, 5, __LINE__);
+        check_run_times(task, &start, &end, 0, S_OK, &next, 5, __LINE__);
+        check_run_times(task, NULL, &end, 1, S_FALSE, &past, 1, __LINE__);
+        check_run_times(task, &start, NULL, 1, S_FALSE, &next, 1, __LINE__);
+
+        count = 1;
+        hr = IRegisteredTask_GetRunTimes(task, &start, &end, NULL, NULL);
+        ok(hr == E_POINTER, "got %#lx\n", hr);
+        hr = IRegisteredTask_GetRunTimes(task, &start, &end, &count, NULL);
+        ok(hr == E_POINTER, "got %#lx\n", hr);
+
+        IRegisteredTask_Release(task);
+        ITaskFolder_DeleteTask(root, (BSTR)L"winetest_run_info", 0);
+    }
+
+    xml = malloc(4096 * sizeof(WCHAR));
+    swprintf(xml, 4096,
+             L"<?xml version=\"1.0\"?>\n"
+             L"<Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n"
+             L"  <Triggers><CalendarTrigger><StartBoundary>%s</StartBoundary><EndBoundary>%s</EndBoundary>"
+             L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger></Triggers>\n"
+             L"  <Actions><Exec><Command>\"task1.exe\"</Command></Exec></Actions>\n"
+             L"</Task>\n", past_text, past_text);
+    task = NULL;
+    hr = ITaskFolder_RegisterTask(root, (BSTR)name, xml, TASK_CREATE_OR_UPDATE, v_null, v_null,
+                                  TASK_LOGON_NONE, v_null, &task);
+    todo_ros
+    ok(hr == SCHED_S_SOME_TRIGGERS_FAILED, "RegisterTask error %#lx\n", hr);
+    free(xml);
+    if (task)
+    {
+        check_run_times(task, &start, &end, 3, SCHED_S_TASK_NO_MORE_RUNS, NULL, 0, __LINE__);
+        check_run_times(task, NULL, NULL, 3, S_OK, &past, 1, __LINE__);
+        IRegisteredTask_Release(task);
+        ITaskFolder_DeleteTask(root, (BSTR)name, 0);
+    }
+
+    ITaskFolder_Release(root);
+    ITaskService_Release(service);
+}
+
+static void test_typelib(void)
+{
+    ITypeInfo *typeinfo;
+    FUNCDESC *desc;
+    ITypeLib *typelib;
+    HRESULT hr;
+
+    hr = LoadRegTypeLib(&LIBID_TaskScheduler, 1, 0, LOCALE_SYSTEM_DEFAULT, &typelib);
+    ok(hr == S_OK, "LoadRegTypeLib error %#lx\n", hr);
+    if (hr != S_OK) return;
+
+    hr = ITypeLib_GetTypeInfoOfGuid(typelib, &IID_ITaskFolder, &typeinfo);
+    ok(hr == S_OK, "GetTypeInfoOfGuid(ITaskFolder) error %#lx\n", hr);
+    if (hr == S_OK)
+    {
+        check_last_param_optional(typeinfo, 5, 2);
+        check_last_param_optional(typeinfo, 10, 7);
+        check_last_param_optional(typeinfo, 11, 7);
+        ITypeInfo_Release(typeinfo);
+    }
+
+    hr = ITypeLib_GetTypeInfoOfGuid(typelib, &IID_IMonthlyTrigger, &typeinfo);
+    ok(hr == S_OK, "GetTypeInfoOfGuid(IMonthlyTrigger) error %#lx\n", hr);
+    if (hr == S_OK)
+    {
+        desc = find_funcdesc(typeinfo, 25, INVOKE_PROPERTYGET);
+        ok(desc != NULL, "no DaysOfMonth getter\n");
+        if (desc)
+        {
+            ok(desc->elemdescFunc.tdesc.vt == VT_I4, "DaysOfMonth: got vt %d\n", desc->elemdescFunc.tdesc.vt);
+            ITypeInfo_ReleaseFuncDesc(typeinfo, desc);
+        }
+        desc = find_funcdesc(typeinfo, 25, INVOKE_PROPERTYPUT);
+        ok(desc != NULL, "no DaysOfMonth setter\n");
+        if (desc)
+        {
+            ok(desc->cParams == 1 && desc->lprgelemdescParam[0].tdesc.vt == VT_I4, "DaysOfMonth: got vt %d\n",
+               desc->cParams ? desc->lprgelemdescParam[0].tdesc.vt : -1);
+            ITypeInfo_ReleaseFuncDesc(typeinfo, desc);
+        }
+        ITypeInfo_Release(typeinfo);
+    }
+
+    hr = ITypeLib_GetTypeInfoOfGuid(typelib, &IID_ITaskNamedValueCollection, &typeinfo);
+    ok(hr == S_OK, "GetTypeInfoOfGuid(ITaskNamedValueCollection) error %#lx\n", hr);
+    if (hr == S_OK)
+    {
+        desc = find_funcdesc(typeinfo, DISPID_VALUE, INVOKE_PROPERTYGET);
+        ok(desc != NULL, "no Item getter\n");
+        if (desc)
+        {
+            ok(desc->cParams == 1 && desc->lprgelemdescParam[0].tdesc.vt == VT_I4, "Item: got vt %d\n",
+               desc->cParams ? desc->lprgelemdescParam[0].tdesc.vt : -1);
+            ITypeInfo_ReleaseFuncDesc(typeinfo, desc);
+        }
+        ITypeInfo_Release(typeinfo);
+    }
+
+    ITypeLib_Release(typelib);
+}
+
+static void check_dispid(IDispatch *disp, const WCHAR *name, DISPID expected)
+{
+    DISPID dispid = 0xdeadbeef;
+    LPOLESTR names[1] = { (LPOLESTR)name };
+    HRESULT hr;
+
+    hr = IDispatch_GetIDsOfNames(disp, &iid_null, names, 1, LOCALE_SYSTEM_DEFAULT, &dispid);
+    ok(hr == S_OK, "GetIDsOfNames(%s) error %#lx\n", wine_dbgstr_w(name), hr);
+    ok(dispid == expected, "%s: got DISPID %ld, expected %ld\n", wine_dbgstr_w(name), dispid, expected);
+}
+
+static HRESULT get_property(IDispatch *disp, DISPID dispid, VARIANT *result)
+{
+    DISPPARAMS params = { NULL, NULL, 0, 0 };
+
+    VariantInit(result);
+    return IDispatch_Invoke(disp, dispid, &iid_null, LOCALE_SYSTEM_DEFAULT, DISPATCH_PROPERTYGET,
+                            &params, result, NULL, NULL);
+}
+
+static void test_dispatch(void)
+{
+    static const WCHAR *unknown_name = L"NoSuchMember";
+    DISPID put_dispid = DISPID_PROPERTYPUT, dispid;
+    DISPPARAMS params;
+    VARIANT v_null, arg, result;
+    ITaskService *service;
+    ITaskDefinition *taskdef;
+    IActionCollection *actions;
+    IAction *action;
+    IExecAction *exec_action;
+    IDispatch *disp;
+    LPOLESTR names[1];
+    BSTR str;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskService, (void **)&service);
+    if (hr != S_OK)
+    {
+        win_skip("CoCreateInstance(CLSID_TaskScheduler) error %#lx\n", hr);
+        return;
+    }
+
+    disp = (IDispatch *)service;
+    check_typeinfo(disp, &IID_ITaskService);
+    check_dispid(disp, L"GetFolder", 1);
+    check_dispid(disp, L"Connect", 4);
+    check_dispid(disp, L"Connected", 5);
+    check_dispid(disp, L"TargetServer", DISPID_VALUE);
+    check_dispid(disp, L"HighestVersion", 8);
+
+    names[0] = (LPOLESTR)unknown_name;
+    dispid = 0xdeadbeef;
+    hr = IDispatch_GetIDsOfNames(disp, &iid_null, names, 1, LOCALE_SYSTEM_DEFAULT, &dispid);
+    ok(hr == DISP_E_UNKNOWNNAME, "GetIDsOfNames error %#lx\n", hr);
+    ok(dispid == DISPID_UNKNOWN, "got DISPID %ld\n", dispid);
+
+    hr = get_property(disp, 5, &result);
+    ok(hr == S_OK, "Invoke(Connected) error %#lx\n", hr);
+    ok(V_VT(&result) == VT_BOOL, "got type %d\n", V_VT(&result));
+    ok(V_BOOL(&result) == VARIANT_FALSE, "got %d\n", V_BOOL(&result));
+
+    V_VT(&v_null) = VT_NULL;
+    hr = ITaskService_Connect(service, v_null, v_null, v_null, v_null);
+    ok(hr == S_OK, "Connect error %#lx\n", hr);
+
+    hr = get_property(disp, 5, &result);
+    ok(hr == S_OK, "Invoke(Connected) error %#lx\n", hr);
+    ok(V_VT(&result) == VT_BOOL, "got type %d\n", V_VT(&result));
+    ok(V_BOOL(&result) == VARIANT_TRUE, "got %d\n", V_BOOL(&result));
+
+    hr = ITaskService_NewTask(service, 0, &taskdef);
+    ok(hr == S_OK, "NewTask error %#lx\n", hr);
+
+    disp = (IDispatch *)taskdef;
+    check_typeinfo(disp, &IID_ITaskDefinition);
+    check_dispid(disp, L"Actions", 13);
+    check_dispid(disp, L"XmlText", 14);
+
+    hr = get_property(disp, 13, &result);
+    ok(hr == S_OK, "Invoke(Actions) error %#lx\n", hr);
+    ok(V_VT(&result) == VT_DISPATCH, "got type %d\n", V_VT(&result));
+    hr = IDispatch_QueryInterface(V_DISPATCH(&result), &IID_IActionCollection, (void **)&actions);
+    ok(hr == S_OK, "QueryInterface(IActionCollection) error %#lx\n", hr);
+    VariantClear(&result);
+
+    hr = IActionCollection_Create(actions, TASK_ACTION_EXEC, &action);
+    ok(hr == S_OK, "Create error %#lx\n", hr);
+    hr = IAction_QueryInterface(action, &IID_IExecAction, (void **)&exec_action);
+    ok(hr == S_OK, "QueryInterface(IExecAction) error %#lx\n", hr);
+    hr = IExecAction_put_Path(exec_action, (BSTR)L"task1.exe");
+    ok(hr == S_OK, "put_Path error %#lx\n", hr);
+
+    disp = (IDispatch *)exec_action;
+    check_typeinfo(disp, &IID_IExecAction2);
+    check_dispid(disp, L"Id", 1);
+    check_dispid(disp, L"Type", 2);
+    check_dispid(disp, L"Path", 10);
+    check_dispid(disp, L"Arguments", 11);
+    check_dispid(disp, L"WorkingDirectory", 12);
+    check_dispid(disp, L"path", 10);
+
+    hr = get_property(disp, 10, &result);
+    ok(hr == S_OK, "Invoke(Path) error %#lx\n", hr);
+    ok(V_VT(&result) == VT_BSTR, "got type %d\n", V_VT(&result));
+    if (V_VT(&result) == VT_BSTR)
+        ok(!lstrcmpW(V_BSTR(&result), L"task1.exe"), "got %s\n", wine_dbgstr_w(V_BSTR(&result)));
+    VariantClear(&result);
+
+    hr = get_property(disp, 2, &result);
+    ok(hr == S_OK, "Invoke(Type) error %#lx\n", hr);
+    ok(V_VT(&result) == VT_I4, "got type %d\n", V_VT(&result));
+    ok(V_I4(&result) == TASK_ACTION_EXEC, "got %ld\n", V_I4(&result));
+
+    V_VT(&arg) = VT_BSTR;
+    V_BSTR(&arg) = SysAllocString(L"/a b");
+    params.rgvarg = &arg;
+    params.rgdispidNamedArgs = &put_dispid;
+    params.cArgs = 1;
+    params.cNamedArgs = 1;
+    hr = IDispatch_Invoke(disp, 11, &iid_null, LOCALE_SYSTEM_DEFAULT, DISPATCH_PROPERTYPUT, &params, NULL, NULL, NULL);
+    ok(hr == S_OK, "Invoke(Arguments) error %#lx\n", hr);
+    VariantClear(&arg);
+
+    str = NULL;
+    hr = IExecAction_get_Arguments(exec_action, &str);
+    ok(hr == S_OK, "get_Arguments error %#lx\n", hr);
+    ok(str && !lstrcmpW(str, L"/a b"), "got %s\n", wine_dbgstr_w(str));
+    SysFreeString(str);
+
+    hr = get_property(disp, 0x7777, &result);
+    ok(hr == DISP_E_MEMBERNOTFOUND, "Invoke error %#lx\n", hr);
+
+    IExecAction_Release(exec_action);
+    IAction_Release(action);
+    IActionCollection_Release(actions);
+    ITaskDefinition_Release(taskdef);
+    ITaskService_Release(service);
+}
+
+static BOOL xml_contains(ITaskDefinition *taskdef, const WCHAR *text)
+{
+    BSTR xml = NULL;
+    BOOL ret;
+    HRESULT hr;
+
+    hr = ITaskDefinition_get_XmlText(taskdef, &xml);
+    ok(hr == S_OK, "get_XmlText error %#lx\n", hr);
+    ret = xml && wcsstr(xml, text);
+    SysFreeString(xml);
+    return ret;
+}
+
+static ITaskDefinition *new_task(ITaskService *service, ITaskSettings3 **settings, IPrincipal **principal,
+                                 IExecAction2 **exec_action)
+{
+    ITaskDefinition *taskdef;
+    ITaskSettings *settings1;
+    IActionCollection *actions;
+    IAction *action;
+    HRESULT hr;
+
+    hr = ITaskService_NewTask(service, 0, &taskdef);
+    ok(hr == S_OK, "NewTask error %#lx\n", hr);
+
+    hr = ITaskDefinition_get_Settings(taskdef, &settings1);
+    ok(hr == S_OK, "get_Settings error %#lx\n", hr);
+    hr = ITaskSettings_QueryInterface(settings1, &IID_ITaskSettings3, (void **)settings);
+    ok(hr == S_OK, "QueryInterface(ITaskSettings3) error %#lx\n", hr);
+    ok((void *)*settings == (void *)settings1, "ITaskSettings3 is a different object\n");
+    ITaskSettings_Release(settings1);
+
+    hr = ITaskDefinition_get_Principal(taskdef, principal);
+    ok(hr == S_OK, "get_Principal error %#lx\n", hr);
+    hr = IPrincipal_put_UserId(*principal, (BSTR)L"S-1-5-18");
+    ok(hr == S_OK, "put_UserId error %#lx\n", hr);
+
+    hr = ITaskDefinition_get_Actions(taskdef, &actions);
+    ok(hr == S_OK, "get_Actions error %#lx\n", hr);
+    hr = IActionCollection_Create(actions, TASK_ACTION_EXEC, &action);
+    ok(hr == S_OK, "Create error %#lx\n", hr);
+    hr = IAction_QueryInterface(action, &IID_IExecAction2, (void **)exec_action);
+    ok(hr == S_OK, "QueryInterface(IExecAction2) error %#lx\n", hr);
+    ok((void *)*exec_action == (void *)action, "IExecAction2 is a different object\n");
+    hr = IExecAction2_put_Path(*exec_action, (BSTR)L"task1.exe");
+    ok(hr == S_OK, "put_Path error %#lx\n", hr);
+    IAction_Release(action);
+    IActionCollection_Release(actions);
+
+    return taskdef;
+}
+
+static const WCHAR xml_v2_interfaces[] =
+    L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n"
+    L"<Task version=\"1.6\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n"
+    L"  <Principals>\n"
+    L"    <Principal>\n"
+    L"      <UserId>S-1-5-19</UserId>\n"
+    L"      <RunLevel>LeastPrivilege</RunLevel>\n"
+    L"      <ProcessTokenSidType>Unrestricted</ProcessTokenSidType>\n"
+    L"      <RequiredPrivileges>\n"
+    L"        <Privilege>SeBackupPrivilege</Privilege>\n"
+    L"        <Privilege>SeRestorePrivilege</Privilege>\n"
+    L"      </RequiredPrivileges>\n"
+    L"    </Principal>\n"
+    L"  </Principals>\n"
+    L"  <Settings>\n"
+    L"    <DisallowStartOnRemoteAppSession>true</DisallowStartOnRemoteAppSession>\n"
+    L"    <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>\n"
+    L"    <MaintenanceSettings>\n"
+    L"      <Period>P2D</Period>\n"
+    L"      <Deadline>P14D</Deadline>\n"
+    L"      <Exclusive>true</Exclusive>\n"
+    L"    </MaintenanceSettings>\n"
+    L"    <Volatile>true</Volatile>\n"
+    L"  </Settings>\n"
+    L"  <Actions>\n"
+    L"    <Exec>\n"
+    L"      <Command>task1.exe</Command>\n"
+    L"      <HideAppWindow>true</HideAppWindow>\n"
+    L"    </Exec>\n"
+    L"  </Actions>\n"
+    L"</Task>\n";
+
+static void test_v2_interfaces(void)
+{
+    ITaskService *service;
+    ITaskDefinition *taskdef, *taskdef2;
+    ITaskSettings3 *settings, *settings2;
+    ITaskSettings2 *settings_v2;
+    IMaintenanceSettings *maintenance, *maintenance2;
+    IPrincipal *principal, *principal_2;
+    IPrincipal2 *principal2, *principal2_2;
+    IExecAction2 *exec_action, *exec_action2;
+    IActionCollection *actions;
+    IAction *action;
+    TASK_COMPATIBILITY compat;
+    TASK_PROCESSTOKENSID_TYPE sid_type;
+    VARIANT_BOOL vbool;
+    VARIANT v_null;
+    LONG count;
+    BSTR str, xml;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskService, (void **)&service);
+    if (hr != S_OK)
+    {
+        win_skip("CoCreateInstance(CLSID_TaskScheduler) error %#lx\n", hr);
+        return;
+    }
+    V_VT(&v_null) = VT_NULL;
+    hr = ITaskService_Connect(service, v_null, v_null, v_null, v_null);
+    ok(hr == S_OK, "Connect error %#lx\n", hr);
+
+    taskdef = new_task(service, &settings, &principal, &exec_action);
+    check_typeinfo((IDispatch *)settings, &IID_ITaskSettings3);
+    check_typeinfo((IDispatch *)principal, &IID_IPrincipal);
+    check_typeinfo((IDispatch *)exec_action, &IID_IExecAction2);
+
+    hr = ITaskSettings3_QueryInterface(settings, &IID_ITaskSettings2, (void **)&settings_v2);
+    ok(hr == S_OK, "QueryInterface(ITaskSettings2) error %#lx\n", hr);
+    check_typeinfo((IDispatch *)settings_v2, &IID_ITaskSettings2);
+
+    hr = ITaskSettings3_get_Compatibility(settings, &compat);
+    ok(hr == S_OK, "get_Compatibility error %#lx\n", hr);
+    ok(compat == TASK_COMPATIBILITY_V2, "got compatibility %d\n", compat);
+    ok(xml_contains(taskdef, L"<Task version=\"1.2\""), "wrong task version\n");
+
+    vbool = 0xdead;
+    hr = ITaskSettings3_get_DisallowStartOnRemoteAppSession(settings, &vbool);
+    ok(hr == S_OK, "get_DisallowStartOnRemoteAppSession error %#lx\n", hr);
+    ok(vbool == VARIANT_FALSE, "got %d\n", vbool);
+    vbool = 0xdead;
+    hr = ITaskSettings2_get_UseUnifiedSchedulingEngine(settings_v2, &vbool);
+    ok(hr == S_OK, "get_UseUnifiedSchedulingEngine error %#lx\n", hr);
+    ok(vbool == VARIANT_FALSE, "got %d\n", vbool);
+    vbool = 0xdead;
+    hr = ITaskSettings3_get_Volatile(settings, &vbool);
+    ok(hr == S_OK, "get_Volatile error %#lx\n", hr);
+    ok(vbool == VARIANT_FALSE, "got %d\n", vbool);
+    maintenance = (IMaintenanceSettings *)0xdeadbeef;
+    hr = ITaskSettings3_get_MaintenanceSettings(settings, &maintenance);
+    ok(hr == S_OK, "get_MaintenanceSettings error %#lx\n", hr);
+    ok(maintenance == NULL, "got %p\n", maintenance);
+
+    hr = ITaskSettings2_put_DisallowStartOnRemoteAppSession(settings_v2, VARIANT_TRUE);
+    ok(hr == S_OK, "put_DisallowStartOnRemoteAppSession error %#lx\n", hr);
+    vbool = VARIANT_FALSE;
+    hr = ITaskSettings3_get_DisallowStartOnRemoteAppSession(settings, &vbool);
+    ok(hr == S_OK, "get_DisallowStartOnRemoteAppSession error %#lx\n", hr);
+    ok(vbool == VARIANT_TRUE, "got %d\n", vbool);
+    hr = ITaskSettings3_get_Compatibility(settings, &compat);
+    ok(hr == S_OK, "get_Compatibility error %#lx\n", hr);
+    ok(compat == TASK_COMPATIBILITY_V2_1, "got compatibility %d\n", compat);
+    ok(xml_contains(taskdef, L"<Task version=\"1.3\""), "wrong task version\n");
+    ok(xml_contains(taskdef, L"<DisallowStartOnRemoteAppSession>true</DisallowStartOnRemoteAppSession>"),
+       "DisallowStartOnRemoteAppSession is not in the XML\n");
+
+    hr = ITaskSettings3_put_UseUnifiedSchedulingEngine(settings, VARIANT_TRUE);
+    ok(hr == S_OK, "put_UseUnifiedSchedulingEngine error %#lx\n", hr);
+    ok(xml_contains(taskdef, L"<UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>"),
+       "UseUnifiedSchedulingEngine is not in the XML\n");
+
+    hr = ITaskSettings3_put_Volatile(settings, VARIANT_FALSE);
+    ok(hr == S_OK, "put_Volatile error %#lx\n", hr);
+    hr = ITaskSettings3_get_Compatibility(settings, &compat);
+    ok(hr == S_OK, "get_Compatibility error %#lx\n", hr);
+    ok(compat == TASK_COMPATIBILITY_V2_2, "got compatibility %d\n", compat);
+    ok(xml_contains(taskdef, L"<Task version=\"1.4\""), "wrong task version\n");
+    hr = ITaskSettings3_put_Volatile(settings, VARIANT_TRUE);
+    ok(hr == S_OK, "put_Volatile error %#lx\n", hr);
+    ok(xml_contains(taskdef, L"<Volatile>true</Volatile>"), "Volatile is not in the XML\n");
+
+    hr = ITaskSettings3_CreateMaintenanceSettings(settings, &maintenance);
+    ok(hr == S_OK, "CreateMaintenanceSettings error %#lx\n", hr);
+    check_typeinfo((IDispatch *)maintenance, &IID_IMaintenanceSettings);
+    hr = ITaskSettings3_get_MaintenanceSettings(settings, &maintenance2);
+    ok(hr == S_OK, "get_MaintenanceSettings error %#lx\n", hr);
+    ok(maintenance2 == maintenance, "got %p, expected %p\n", maintenance2, maintenance);
+    IMaintenanceSettings_Release(maintenance2);
+    str = (BSTR)0xdeadbeef;
+    hr = IMaintenanceSettings_get_Period(maintenance, &str);
+    ok(hr == S_OK, "get_Period error %#lx\n", hr);
+    ok(str == NULL, "got %s\n", wine_dbgstr_w(str));
+    str = (BSTR)0xdeadbeef;
+    hr = IMaintenanceSettings_get_Deadline(maintenance, &str);
+    ok(hr == S_OK, "get_Deadline error %#lx\n", hr);
+    ok(str == NULL, "got %s\n", wine_dbgstr_w(str));
+    vbool = 0xdead;
+    hr = IMaintenanceSettings_get_Exclusive(maintenance, &vbool);
+    ok(hr == S_OK, "get_Exclusive error %#lx\n", hr);
+    ok(vbool == VARIANT_FALSE, "got %d\n", vbool);
+    ok(xml_contains(taskdef, L"<Exclusive>false</Exclusive>"), "Exclusive is not in the XML\n");
+    hr = IMaintenanceSettings_put_Period(maintenance, (BSTR)L"P2D");
+    ok(hr == S_OK, "put_Period error %#lx\n", hr);
+    hr = IMaintenanceSettings_put_Deadline(maintenance, (BSTR)L"P14D");
+    ok(hr == S_OK, "put_Deadline error %#lx\n", hr);
+    hr = IMaintenanceSettings_put_Exclusive(maintenance, VARIANT_TRUE);
+    ok(hr == S_OK, "put_Exclusive error %#lx\n", hr);
+    ok(xml_contains(taskdef, L"<Period>P2D</Period>"), "Period is not in the XML\n");
+    ok(xml_contains(taskdef, L"<Deadline>P14D</Deadline>"), "Deadline is not in the XML\n");
+    ok(xml_contains(taskdef, L"<Exclusive>true</Exclusive>"), "Exclusive is not in the XML\n");
+
+    hr = IPrincipal_QueryInterface(principal, &IID_IPrincipal2, (void **)&principal2);
+    ok(hr == S_OK, "QueryInterface(IPrincipal2) error %#lx\n", hr);
+    check_typeinfo((IDispatch *)principal2, &IID_IPrincipal2);
+    hr = IPrincipal2_get_ProcessTokenSidType(principal2, NULL);
+    ok(hr == E_POINTER, "get_ProcessTokenSidType error %#lx\n", hr);
+    sid_type = 0xdead;
+    hr = IPrincipal2_get_ProcessTokenSidType(principal2, &sid_type);
+    ok(hr == S_OK, "get_ProcessTokenSidType error %#lx\n", hr);
+    ok(sid_type == TASK_PROCESSTOKENSID_DEFAULT, "got %d\n", sid_type);
+    hr = IPrincipal2_get_RequiredPrivilegeCount(principal2, NULL);
+    ok(hr == E_POINTER, "get_RequiredPrivilegeCount error %#lx\n", hr);
+    count = 0xdead;
+    hr = IPrincipal2_get_RequiredPrivilegeCount(principal2, &count);
+    ok(hr == S_OK, "get_RequiredPrivilegeCount error %#lx\n", hr);
+    ok(count == 0, "got %ld\n", count);
+    hr = IPrincipal2_get_RequiredPrivilege(principal2, 1, &str);
+    ok(hr == E_INVALIDARG, "get_RequiredPrivilege error %#lx\n", hr);
+
+    hr = IPrincipal2_AddRequiredPrivilege(principal2, NULL);
+    ok(hr == E_POINTER, "AddRequiredPrivilege error %#lx\n", hr);
+    hr = IPrincipal2_AddRequiredPrivilege(principal2, (BSTR)L"");
+    ok(hr == E_INVALIDARG, "AddRequiredPrivilege error %#lx\n", hr);
+    hr = IPrincipal2_AddRequiredPrivilege(principal2, (BSTR)L"NotAPrivilege");
+    ok(hr == E_INVALIDARG, "AddRequiredPrivilege error %#lx\n", hr);
+    hr = IPrincipal2_AddRequiredPrivilege(principal2, (BSTR)L"sebackupprivilege");
+    ok(hr == E_INVALIDARG, "AddRequiredPrivilege error %#lx\n", hr);
+    hr = IPrincipal2_AddRequiredPrivilege(principal2, (BSTR)L"SeBackupPrivilege");
+    ok(hr == S_OK, "AddRequiredPrivilege error %#lx\n", hr);
+    hr = IPrincipal2_AddRequiredPrivilege(principal2, (BSTR)L"SeRestorePrivilege");
+    ok(hr == S_OK, "AddRequiredPrivilege error %#lx\n", hr);
+    hr = IPrincipal2_AddRequiredPrivilege(principal2, (BSTR)L"SeBackupPrivilege");
+    ok(hr == S_OK, "AddRequiredPrivilege error %#lx\n", hr);
+    hr = IPrincipal2_get_RequiredPrivilegeCount(principal2, &count);
+    ok(hr == S_OK, "get_RequiredPrivilegeCount error %#lx\n", hr);
+    ok(count == 3, "got %ld\n", count);
+    hr = IPrincipal2_get_RequiredPrivilege(principal2, 0, &str);
+    ok(hr == E_INVALIDARG, "get_RequiredPrivilege error %#lx\n", hr);
+    hr = IPrincipal2_get_RequiredPrivilege(principal2, 4, &str);
+    ok(hr == E_INVALIDARG, "get_RequiredPrivilege error %#lx\n", hr);
+    str = NULL;
+    hr = IPrincipal2_get_RequiredPrivilege(principal2, 2, &str);
+    ok(hr == S_OK, "get_RequiredPrivilege error %#lx\n", hr);
+    ok(str && !lstrcmpW(str, L"SeRestorePrivilege"), "got %s\n", wine_dbgstr_w(str));
+    SysFreeString(str);
+    ok(xml_contains(taskdef, L"<Privilege>SeBackupPrivilege</Privilege>"), "RequiredPrivileges is not in the XML\n");
+
+    hr = IPrincipal2_put_ProcessTokenSidType(principal2, 7);
+    ok(hr == S_OK, "put_ProcessTokenSidType error %#lx\n", hr);
+    hr = IPrincipal2_get_ProcessTokenSidType(principal2, &sid_type);
+    ok(hr == S_OK, "get_ProcessTokenSidType error %#lx\n", hr);
+    ok(sid_type == 7, "got %d\n", sid_type);
+    xml = (BSTR)0xdeadbeef;
+    hr = ITaskDefinition_get_XmlText(taskdef, &xml);
+    ok(hr == E_INVALIDARG, "get_XmlText error %#lx\n", hr);
+    hr = IPrincipal2_put_ProcessTokenSidType(principal2, TASK_PROCESSTOKENSID_DEFAULT);
+    ok(hr == S_OK, "put_ProcessTokenSidType error %#lx\n", hr);
+    ok(!xml_contains(taskdef, L"<ProcessTokenSidType>"), "ProcessTokenSidType is in the XML\n");
+    hr = IPrincipal2_put_ProcessTokenSidType(principal2, TASK_PROCESSTOKENSID_UNRESTRICTED);
+    ok(hr == S_OK, "put_ProcessTokenSidType error %#lx\n", hr);
+    ok(xml_contains(taskdef, L"<ProcessTokenSidType>Unrestricted</ProcessTokenSidType>"),
+       "ProcessTokenSidType is not in the XML\n");
+
+    vbool = 0xdead;
+    hr = IExecAction2_get_HideAppWindow(exec_action, &vbool);
+    ok(hr == S_OK, "get_HideAppWindow error %#lx\n", hr);
+    ok(vbool == VARIANT_FALSE, "got %d\n", vbool);
+    hr = IExecAction2_put_HideAppWindow(exec_action, VARIANT_TRUE);
+    ok(hr == S_OK, "put_HideAppWindow error %#lx\n", hr);
+    ok(xml_contains(taskdef, L"<HideAppWindow>true</HideAppWindow>"), "HideAppWindow is not in the XML\n");
+    ok(xml_contains(taskdef, L"<Task version=\"1.6\""), "wrong task version\n");
+
+    taskdef2 = new_task(service, &settings2, &principal_2, &exec_action2);
+    IExecAction2_Release(exec_action2);
+    IPrincipal_Release(principal_2);
+    hr = ITaskSettings3_put_Compatibility(settings2, TASK_COMPATIBILITY_V2_3);
+    ok(hr == S_OK, "put_Compatibility error %#lx\n", hr);
+    ok(xml_contains(taskdef2, L"<Task version=\"1.5\""), "wrong task version\n");
+    ITaskSettings3_Release(settings2);
+
+    xml = SysAllocString(xml_v2_interfaces);
+    hr = ITaskDefinition_put_XmlText(taskdef2, xml);
+    ok(hr == S_OK, "put_XmlText error %#lx\n", hr);
+    SysFreeString(xml);
+
+    hr = ITaskDefinition_get_Settings(taskdef2, (ITaskSettings **)&settings2);
+    ok(hr == S_OK, "get_Settings error %#lx\n", hr);
+    vbool = VARIANT_FALSE;
+    hr = ITaskSettings3_get_Volatile(settings2, &vbool);
+    ok(hr == S_OK, "get_Volatile error %#lx\n", hr);
+    ok(vbool == VARIANT_TRUE, "got %d\n", vbool);
+    vbool = VARIANT_FALSE;
+    hr = ITaskSettings3_get_DisallowStartOnRemoteAppSession(settings2, &vbool);
+    ok(hr == S_OK, "get_DisallowStartOnRemoteAppSession error %#lx\n", hr);
+    ok(vbool == VARIANT_TRUE, "got %d\n", vbool);
+    maintenance2 = NULL;
+    hr = ITaskSettings3_get_MaintenanceSettings(settings2, &maintenance2);
+    ok(hr == S_OK, "get_MaintenanceSettings error %#lx\n", hr);
+    ok(maintenance2 != NULL, "got NULL maintenance settings\n");
+    if (maintenance2)
+    {
+        str = NULL;
+        hr = IMaintenanceSettings_get_Deadline(maintenance2, &str);
+        ok(hr == S_OK, "get_Deadline error %#lx\n", hr);
+        ok(str && !lstrcmpW(str, L"P14D"), "got %s\n", wine_dbgstr_w(str));
+        SysFreeString(str);
+        IMaintenanceSettings_Release(maintenance2);
+    }
+    hr = ITaskSettings3_get_Compatibility(settings2, &compat);
+    ok(hr == S_OK, "get_Compatibility error %#lx\n", hr);
+    ok(compat == TASK_COMPATIBILITY_V2_4, "got compatibility %d\n", compat);
+    ITaskSettings3_Release(settings2);
+
+    hr = ITaskDefinition_get_Principal(taskdef2, &principal_2);
+    ok(hr == S_OK, "get_Principal error %#lx\n", hr);
+    hr = IPrincipal_QueryInterface(principal_2, &IID_IPrincipal2, (void **)&principal2_2);
+    ok(hr == S_OK, "QueryInterface(IPrincipal2) error %#lx\n", hr);
+    hr = IPrincipal2_get_ProcessTokenSidType(principal2_2, &sid_type);
+    ok(hr == S_OK, "get_ProcessTokenSidType error %#lx\n", hr);
+    ok(sid_type == TASK_PROCESSTOKENSID_UNRESTRICTED, "got %d\n", sid_type);
+    hr = IPrincipal2_get_RequiredPrivilegeCount(principal2_2, &count);
+    ok(hr == S_OK, "get_RequiredPrivilegeCount error %#lx\n", hr);
+    ok(count == 2, "got %ld\n", count);
+    IPrincipal2_Release(principal2_2);
+    IPrincipal_Release(principal_2);
+
+    hr = ITaskDefinition_get_Actions(taskdef2, &actions);
+    ok(hr == S_OK, "get_Actions error %#lx\n", hr);
+    hr = IActionCollection_get_Item(actions, 1, &action);
+    ok(hr == S_OK, "get_Item error %#lx\n", hr);
+    hr = IAction_QueryInterface(action, &IID_IExecAction2, (void **)&exec_action2);
+    ok(hr == S_OK, "QueryInterface(IExecAction2) error %#lx\n", hr);
+    vbool = VARIANT_FALSE;
+    hr = IExecAction2_get_HideAppWindow(exec_action2, &vbool);
+    ok(hr == S_OK, "get_HideAppWindow error %#lx\n", hr);
+    ok(vbool == VARIANT_TRUE, "got %d\n", vbool);
+    IExecAction2_Release(exec_action2);
+    IAction_Release(action);
+    IActionCollection_Release(actions);
+    ITaskDefinition_Release(taskdef2);
+
+    IMaintenanceSettings_Release(maintenance);
+    IPrincipal2_Release(principal2);
+    IExecAction2_Release(exec_action);
+    ITaskSettings2_Release(settings_v2);
+    ITaskSettings3_Release(settings);
+    IPrincipal_Release(principal);
+    ITaskDefinition_Release(taskdef);
+    ITaskService_Release(service);
+}
+
 START_TEST(scheduler)
 {
     OleInitialize(NULL);
@@ -2058,6 +3026,11 @@ START_TEST(scheduler)
     test_GetTask();
     test_TaskDefinition();
     test_get_Count_and_Item();
+    test_dispatch();
+    test_typelib();
+    test_run_info();
+    test_run_times();
+    test_v2_interfaces();
 
     OleUninitialize();
 }
