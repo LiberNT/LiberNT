@@ -7383,6 +7383,128 @@ static void test_HitTestPointInlineObject(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_hit_clipped_wrapped_lines(void)
+{
+    static const struct
+    {
+        FLOAT height;
+        UINT32 lines, start;
+    } cases[] =
+    {
+        {29.0f, 1, 4},
+        {45.0f, 1, 4},
+        {60.0f, 2, 9},
+    };
+    static const WCHAR text[] = L"abcd efgh ijkl mnop";
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS visible, hit, ranges[4];
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    UINT32 length = ARRAY_SIZE(text) - 1, count;
+    unsigned int i;
+    BOOL trailing, inside;
+    FLOAT x, y, cut;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, text, length, format, 48.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        for (i = 0; i < ARRAY_SIZE(cases); ++i)
+        {
+            UINT32 start = cases[i].start;
+
+            winetest_push_context("layout height %.1f", cases[i].height);
+            cut = cases[i].lines * 30.0f;
+            hr = IDWriteTextLayout_SetMaxHeight(layout, cases[i].height);
+            ok(hr == S_OK, "SetMaxHeight returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, start - 1, TRUE, &x, &y, &visible);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                FLOAT text_end = x;
+
+                hr = IDWriteTextLayout_HitTestPoint(layout, 45.0f, cut - 15.0f, &trailing, &inside, &hit);
+                ok(hr == S_OK, "HitTestPoint returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == start - 1 && hit.length == 1 && !hit.isTrimmed && trailing && !inside,
+                            "Unexpected visible hit %u, %u, %d, %d, %d.\n", hit.textPosition, hit.length,
+                            hit.isTrimmed, trailing, inside);
+                hr = IDWriteTextLayout_HitTestPoint(layout, 45.0f, cut, &trailing, &inside, &hit);
+                ok(hr == S_OK, "HitTestPoint returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    ok(hit.textPosition == start && hit.length == length - start && hit.isTrimmed && hit.isText,
+                            "Unexpected clipped hit %u, %u, %d, %d.\n", hit.textPosition, hit.length,
+                            hit.isTrimmed, hit.isText);
+                    ok(trailing && !inside && hit.left == 0.0f && hit.width == 0.0f &&
+                            hit.top == visible.top && hit.height == visible.height,
+                            "Unexpected clipped point geometry %.8e, %.8e, %.8e, %.8e, %d, %d.\n",
+                            hit.left, hit.top, hit.width, hit.height, trailing, inside);
+                }
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, start, FALSE, &x, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == start && hit.length == length - start && hit.isTrimmed &&
+                            hit.left == text_end && hit.width == 0.0f && x == hit.left &&
+                            y == visible.top && hit.height == visible.height,
+                            "Unexpected collapsed whitespace %u, %u, %d, %.8e, %.8e, %.8e, %.8e.\n",
+                            hit.textPosition, hit.length, hit.isTrimmed, hit.left, hit.width, y, hit.height);
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, start + 1, FALSE, &x, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == start && hit.length == length - start && hit.isTrimmed &&
+                            x == 0.0f && y == visible.top && hit.height == visible.height,
+                            "Unexpected hidden caret %u, %u, %d, %.8e, %.8e, %.8e.\n",
+                            hit.textPosition, hit.length, hit.isTrimmed, x, y, hit.height);
+            }
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, length, FALSE, &x, &y, &hit);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                ok(hit.textPosition == length && hit.length == 0 && hit.isTrimmed &&
+                        x == 0.0f && y == cut && hit.width == 0.0f && hit.height == 0.0f,
+                        "Unexpected end caret %u, %u, %d, %.8e, %.8e, %.8e, %.8e.\n", hit.textPosition,
+                        hit.length, hit.isTrimmed, x, y, hit.width, hit.height);
+            hr = IDWriteTextLayout_HitTestTextRange(layout, start - 1, 3, 7.0f, 11.0f,
+                    ranges, ARRAY_SIZE(ranges), &count);
+            ok(hr == S_OK && count == 3, "HitTestTextRange returned %#lx with %u boxes.\n", hr, count);
+            if (SUCCEEDED(hr) && count == 3)
+            {
+                ok(ranges[0].textPosition == start - 1 && ranges[0].length == 1 && !ranges[0].isTrimmed,
+                        "Unexpected visible range %u, %u, %d.\n", ranges[0].textPosition,
+                        ranges[0].length, ranges[0].isTrimmed);
+                ok(ranges[1].textPosition == start && ranges[1].length == 1 && ranges[1].isTrimmed &&
+                        ranges[1].width == 0.0f && ranges[1].height == 30.0f,
+                        "Unexpected collapsed whitespace range %u, %u, %d, %.8e, %.8e.\n", ranges[1].textPosition,
+                        ranges[1].length, ranges[1].isTrimmed, ranges[1].width, ranges[1].height);
+                ok(ranges[2].textPosition == start + 1 && ranges[2].length == 0 && ranges[2].isTrimmed &&
+                        ranges[2].left == 7.0f && ranges[2].top == cut + 11.0f &&
+                        ranges[2].width == 0.0f && ranges[2].height == 0.0f,
+                        "Unexpected hidden range %u, %u, %d, %.8e, %.8e, %.8e, %.8e.\n", ranges[2].textPosition,
+                        ranges[2].length, ranges[2].isTrimmed, ranges[2].left, ranges[2].top,
+                        ranges[2].width, ranges[2].height);
+            }
+            winetest_pop_context();
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_draw_clipped_hard_lines(void)
 {
     static const struct drawcall_entry expected[] =
@@ -8474,6 +8596,7 @@ START_TEST(layout)
     test_text_format_axes();
     test_layout_range_length();
     test_draw_clipped_hard_lines();
+    test_hit_clipped_wrapped_lines();
     test_HitTestEndPosition();
     test_HitTestPoint();
     test_HitTestPointInlineObject();
