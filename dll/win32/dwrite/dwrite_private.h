@@ -442,6 +442,13 @@ extern float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface
         float emsize, float ppdip, const DWRITE_MATRIX *transform, UINT16 glyph, BOOL is_sideways);
 extern struct dwrite_fontface *unsafe_impl_from_IDWriteFontFace(IDWriteFontFace *iface);
 
+struct dwrite_format_axes
+{
+    LONG refcount;
+    UINT32 count;
+    DWRITE_FONT_AXIS_VALUE values[];
+};
+
 struct dwrite_textformat_data
 {
     WCHAR *family_name;
@@ -473,8 +480,7 @@ struct dwrite_textformat_data
     IDWriteFontCollection *collection;
     IDWriteFontFallback *fallback;
 
-    DWRITE_FONT_AXIS_VALUE *axis_values;
-    unsigned int axis_values_count;
+    struct dwrite_format_axes *axes;
 };
 
 struct dwrite_textformat
@@ -493,7 +499,10 @@ HRESULT format_set_fontfallback(struct dwrite_textformat_data *format, IDWriteFo
 HRESULT format_get_fontfallback(const struct dwrite_textformat_data *format, IDWriteFontFallback **fallback);
 HRESULT format_set_font_axisvalues(struct dwrite_textformat_data *format,
         DWRITE_FONT_AXIS_VALUE const *axis_values, unsigned int num_values);
-HRESULT format_get_font_axisvalues(struct dwrite_textformat_data *format,
+HRESULT format_alloc_axes(UINT32 count, struct dwrite_format_axes **ret);
+void format_addref_axes(struct dwrite_format_axes *axes);
+void format_release_axes(struct dwrite_format_axes *axes);
+HRESULT format_get_font_axisvalues(const struct dwrite_format_axes *axes,
         DWRITE_FONT_AXIS_VALUE *axis_values, unsigned int num_values);
 HRESULT format_set_optical_alignment(struct dwrite_textformat_data *format,
         DWRITE_OPTICAL_ALIGNMENT alignment);
