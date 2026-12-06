@@ -150,6 +150,20 @@ TestShortModuleBuffer(VOID)
 
 static
 VOID
+TestBootIdentifier(VOID)
+{
+    SYSTEM_BOOT_ENVIRONMENT_INFORMATION Environment;
+    static const GUID Zero;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Environment, sizeof(Environment));
+    Status = NtQuerySystemInformation(SystemBootEnvironmentInformation, &Environment, sizeof(Environment), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    ok(!IsEqualGUID(&Environment.BootIdentifier, &Zero), "the boot entry identifier is missing\n");
+}
+
+static
+VOID
 TestBootGraphics(VOID)
 {
     SYSTEM_BOOT_ENVIRONMENT_INFORMATION Environment;
@@ -435,6 +449,7 @@ TestCommitLimit(VOID)
 
 START_TEST(NtQuerySystemInformation)
 {
+    TestBootIdentifier();
     TestBootGraphics();
     TestCodeIntegrityAndEdid();
     NTSTATUS Status;
