@@ -49,6 +49,7 @@ extern void func_CrossThreadChildDestroy(void);
 extern void func_CrossThreadWindowPos(void);
 extern void func_DeferWindowPos(void);
 extern void func_DefFrameProc(void);
+extern void func_DefWindowProcNull(void);
 extern void func_DeskWallpaper(void);
 extern void func_DestroyCursorIcon(void);
 extern void func_DestroyActiveWindow(void);
@@ -256,6 +257,7 @@ const struct test winetest_testlist[] =
     { "CrossThreadWindowPos", func_CrossThreadWindowPos },
     { "DeferWindowPos", func_DeferWindowPos },
     { "DefFrameProc", func_DefFrameProc },
+    { "DefWindowProcNull", func_DefWindowProcNull },
     { "DeskWallpaper", func_DeskWallpaper },
     { "DestroyCursorIcon", func_DestroyCursorIcon },
     { "DestroyActiveWindow", func_DestroyActiveWindow },
