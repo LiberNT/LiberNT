@@ -313,7 +313,11 @@ system_fallback_config[] =
 #else
     { "0E00-0E7F",              L"Noto Sans Thai" },
 #endif
+#ifdef __REACTOS__
+    { "0E80-0EFF",              L"Noto Sans Lao, Verdana" },
+#else
     { "0E80-0EFF",              L"Noto Sans Lao" },
+#endif
 
     { "0F00-0FFF",              L"Noto Serif Tibetan" },
 
