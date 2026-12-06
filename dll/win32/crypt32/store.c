@@ -845,6 +845,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
                 dwFlags |= CERT_SYSTEM_STORE_LOCAL_MACHINE;
 #ifdef __REACTOS__
                 /* .LocalMachine is the whole logical machine store, AuthRoot included */
+                dwFlags |= CERT_STORE_READONLY_FLAG;
                 regStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0,
                  0, dwFlags, pvPara);
 #else
