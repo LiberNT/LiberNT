@@ -450,7 +450,7 @@ NtGetCachedSigningLevel(
                 ProbeForWrite(ThumbprintAlgorithm, sizeof(*ThumbprintAlgorithm), TYPE_ALIGNMENT(ULONG));
         }
 
-        if (ThumbprintSize != NULL)
+        if (Thumbprint != NULL)
             SizeValue = *ThumbprintSize;
         if (AccessMode != KernelMode && Thumbprint != NULL)
             ProbeForWrite(Thumbprint, SizeValue, TYPE_ALIGNMENT(UCHAR));
@@ -460,15 +460,15 @@ NtGetCachedSigningLevel(
         if (NT_SUCCESS(Status))
         {
             Status = SeGetCachedSigningLevel(FileObject, &FlagsValue, &LevelValue, Thumbprint,
-                                              ThumbprintSize != NULL ? &SizeValue : NULL,
-                                              ThumbprintAlgorithm != NULL ? &AlgorithmValue : NULL);
+                                              Thumbprint != NULL ? &SizeValue : NULL,
+                                              Thumbprint != NULL && ThumbprintAlgorithm != NULL ? &AlgorithmValue : NULL);
             if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL)
             {
                 *Flags = FlagsValue;
                 *SigningLevel = LevelValue;
                 if (ThumbprintSize != NULL)
                     *ThumbprintSize = SizeValue;
-                if (NT_SUCCESS(Status) && ThumbprintAlgorithm != NULL)
+                if (NT_SUCCESS(Status) && Thumbprint != NULL && ThumbprintAlgorithm != NULL)
                     *ThumbprintAlgorithm = AlgorithmValue;
             }
         }
