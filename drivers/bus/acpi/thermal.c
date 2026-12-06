@@ -171,6 +171,22 @@ static VOID AcpiThermalFillLegacy(PTHERMAL_INFORMATION Legacy, PACPI_THERMAL_INF
     RtlCopyMemory(Legacy->ActiveTripPoint, Extended->ActiveTripPoint, sizeof(Legacy->ActiveTripPoint));
 }
 
+static ACPI_STATUS AcpiThermalGetTripPoint(ACPI_HANDLE Handle, ACPI_STRING Name, PULONG Value)
+{
+    ULONG Trip;
+    ACPI_STATUS Status;
+
+    *Value = MAXULONG;
+    Status = AcpiThermalGetInteger(Handle, Name, &Trip);
+    if (ACPI_FAILURE(Status))
+        return Status;
+    if (Trip == 0 || Trip == MAXULONG)
+        return AE_BAD_DATA;
+
+    *Value = Trip;
+    return AE_OK;
+}
+
 static NTSTATUS AcpiThermalBuildInformation(PPDO_DEVICE_DATA DeviceData, PACPI_THERMAL_INFORMATION_EX Information)
 {
     struct acpi_handle_list PassiveDevices;
@@ -194,10 +210,10 @@ static NTSTATUS AcpiThermalBuildInformation(PPDO_DEVICE_DATA DeviceData, PACPI_T
     (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_TC1", &Information->ThermalConstant1);
     (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_TC2", &Information->ThermalConstant2);
     (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_TSP", &Information->SamplingPeriod);
-    (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_PSV", &Information->PassiveTripPoint);
-    (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_HOT", &Information->S4TransitionTripPoint);
-    (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_CR3", &Information->ThermalStandbyTripPoint);
-    (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_CRT", &Information->CriticalTripPoint);
+    (void)AcpiThermalGetTripPoint(DeviceData->AcpiHandle, "_PSV", &Information->PassiveTripPoint);
+    (void)AcpiThermalGetTripPoint(DeviceData->AcpiHandle, "_HOT", &Information->S4TransitionTripPoint);
+    (void)AcpiThermalGetTripPoint(DeviceData->AcpiHandle, "_CR3", &Information->ThermalStandbyTripPoint);
+    (void)AcpiThermalGetTripPoint(DeviceData->AcpiHandle, "_CRT", &Information->CriticalTripPoint);
     if (ACPI_SUCCESS(AcpiThermalGetInteger(DeviceData->AcpiHandle, "_TZP", &Information->PollingPeriod)))
         Information->PollingPeriod *= 100;
 
@@ -207,7 +223,7 @@ static NTSTATUS AcpiThermalBuildInformation(PPDO_DEVICE_DATA DeviceData, PACPI_T
     for (Index = 0; Index < MAX_ACTIVE_COOLING_LEVELS; Index++)
     {
         Name[3] = (CHAR)('0' + Index);
-        Status = AcpiThermalGetInteger(DeviceData->AcpiHandle, Name, &Information->ActiveTripPoint[Index]);
+        Status = AcpiThermalGetTripPoint(DeviceData->AcpiHandle, Name, &Information->ActiveTripPoint[Index]);
         if (ACPI_FAILURE(Status))
             break;
         Information->ActiveTripPointCount++;

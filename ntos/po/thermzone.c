@@ -226,7 +226,8 @@ PopThermalPassive(
     ASSERT(PopThermalLockHeld());
     ASSERT(Zone->Throttle >= 0 && Zone->Throttle <= POP_THERMAL_FULL_PERFORMANCE);
 
-    if (Info->PassiveTripPoint == POP_THERMAL_NO_TRIP || !Info->PassiveCoolingDevicesPresent)
+    if (Info->PassiveTripPoint == 0 || Info->PassiveTripPoint == POP_THERMAL_NO_TRIP ||
+        !Info->PassiveCoolingDevicesPresent)
         return;
     if (!Zone->Passive && Temperature < Trip)
         return;
@@ -280,14 +281,16 @@ PopThermalApply(
     ASSERT(PopThermalLockHeld());
     ASSERT(!Zone->Removing);
 
-    if (Temperature >= Info->CriticalTripPoint)
+    if (Info->CriticalTripPoint != 0 && Info->CriticalTripPoint != POP_THERMAL_NO_TRIP &&
+        Temperature >= Info->CriticalTripPoint)
     {
         DPRINT1("Thermal zone %p is at %lu, its critical trip point is %lu (tenths of a kelvin): shutting down\n",
                 Zone, Temperature, Info->CriticalTripPoint);
         return PopThermalShutdownAction;
     }
 
-    if (Temperature < Info->S4TransitionTripPoint)
+    if (Info->S4TransitionTripPoint == 0 || Info->S4TransitionTripPoint == POP_THERMAL_NO_TRIP ||
+        Temperature < Info->S4TransitionTripPoint)
     {
         Zone->Hibernate = FALSE;
     }
@@ -304,7 +307,8 @@ PopThermalApply(
     Count = min(Info->ActiveTripPointCount, MAX_ACTIVE_COOLING_LEVELS);
     for (Level = 0; Level < Count; Level++)
     {
-        if (Temperature >= Info->ActiveTripPoint[Level])
+        if (Info->ActiveTripPoint[Level] != 0 && Info->ActiveTripPoint[Level] != POP_THERMAL_NO_TRIP &&
+            Temperature >= Info->ActiveTripPoint[Level])
             break;
     }
     if (Count != 0 && Level != Zone->ActivePoint)
