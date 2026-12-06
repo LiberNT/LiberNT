@@ -499,6 +499,8 @@ HRESULT format_set_fontfallback(struct dwrite_textformat_data *format, IDWriteFo
 HRESULT format_get_fontfallback(const struct dwrite_textformat_data *format, IDWriteFontFallback **fallback);
 HRESULT format_set_font_axisvalues(struct dwrite_textformat_data *format,
         DWRITE_FONT_AXIS_VALUE const *axis_values, unsigned int num_values);
+UINT32 font_get_derived_axis_values(const DWRITE_FONT_AXIS_VALUE *input, UINT32 input_count, DWRITE_FONT_WEIGHT weight,
+        DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style, float size, DWRITE_FONT_AXIS_VALUE *output);
 HRESULT format_alloc_axes(UINT32 count, struct dwrite_format_axes **ret);
 void format_addref_axes(struct dwrite_format_axes *axes);
 void format_release_axes(struct dwrite_format_axes *axes);

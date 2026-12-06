@@ -830,6 +830,67 @@ static HRESULT layout_itemize(struct dwrite_textlayout *layout)
     return hr;
 }
 
+static HRESULT layout_match_axis_font(IDWriteFontFallback1 *fallback, IDWriteTextAnalysisSource *source,
+        UINT32 length, IDWriteFontCollection *collection, const struct layout_range *range, FLOAT optical_size,
+        UINT32 *mapped_length, FLOAT *scale, IDWriteFontFace **face)
+{
+    DWRITE_FONT_AXIS_VALUE defaults[5], stack[8], *values = stack;
+    const struct dwrite_format_axes *axes = range->axes;
+    const UINT32 count = axes ? axes->count : 0;
+    struct dwrite_format_axes *allocation = NULL;
+    IDWriteFontFace5 *axis_face = NULL;
+    UINT32 derived_count;
+    HRESULT hr;
+
+    derived_count = font_get_derived_axis_values(axes ? axes->values : NULL, count,
+            range->weight, range->stretch, range->style, optical_size, defaults);
+    if (count > ~0u - derived_count) return E_OUTOFMEMORY;
+    if (count + derived_count > ARRAY_SIZE(stack))
+    {
+        if (FAILED(hr = format_alloc_axes(count + derived_count, &allocation))) return hr;
+        values = allocation->values;
+    }
+    if (count) memcpy(values, axes->values, count * sizeof(*values));
+    memcpy(values + count, defaults, derived_count * sizeof(*values));
+
+    hr = IDWriteFontFallback1_MapCharacters(fallback, source, 0, length, collection, range->fontfamily,
+            values, count + derived_count, mapped_length, scale, &axis_face);
+    format_release_axes(allocation);
+    *face = (IDWriteFontFace *)axis_face;
+    return hr;
+}
+
+static HRESULT layout_match_font(struct dwrite_textlayout *layout, IDWriteFontFallback *fallback,
+        IDWriteFontCollection *collection, const struct layout_range *range, UINT32 length, UINT32 *mapped_length,
+        FLOAT *scale, IDWriteFontFace **face)
+{
+    IDWriteTextAnalysisSource *source = (IDWriteTextAnalysisSource *)&layout->IDWriteTextAnalysisSource1_iface;
+    const FLOAT optical_size = layout->format.automatic_axes & DWRITE_AUTOMATIC_FONT_AXES_OPTICAL_SIZE ?
+            range->fontsize : 0.0f;
+    IDWriteFontFallback1 *axis_fallback;
+    IDWriteFont *font = NULL;
+    HRESULT hr;
+
+    *face = NULL;
+    if ((range->axes || optical_size > 0.0f) &&
+            SUCCEEDED(IDWriteFontFallback_QueryInterface(fallback, &IID_IDWriteFontFallback1, (void **)&axis_fallback)))
+    {
+        hr = layout_match_axis_font(axis_fallback, source, length, collection, range, optical_size,
+                mapped_length, scale, face);
+        IDWriteFontFallback1_Release(axis_fallback);
+        return hr;
+    }
+
+    hr = IDWriteFontFallback_MapCharacters(fallback, source, 0, length, collection, range->fontfamily,
+            range->weight, range->style, range->stretch, mapped_length, &font, scale);
+    if (SUCCEEDED(hr) && font)
+    {
+        hr = IDWriteFont_CreateFontFace(font, face);
+        IDWriteFont_Release(font);
+    }
+    return hr;
+}
+
 static HRESULT layout_map_run_characters(struct dwrite_textlayout *layout, struct layout_run *r,
         IDWriteFontFallback *fallback, struct layout_run **remaining)
 {
@@ -849,15 +910,13 @@ static HRESULT layout_map_run_characters(struct dwrite_textlayout *layout, struc
     while (length)
     {
         unsigned int mapped_length = 0;
-        IDWriteFont *font = NULL;
         float scale = 0.0f;
 
         run = &r->u.regular;
 
         layout_initialize_text_source(layout, run->descr.textPosition, run->descr.stringLength);
-        hr = IDWriteFontFallback_MapCharacters(fallback, (IDWriteTextAnalysisSource *)&layout->IDWriteTextAnalysisSource1_iface,
-                0, run->descr.stringLength, collection, range->fontfamily, range->weight, range->style, range->stretch,
-                &mapped_length, &font, &scale);
+        hr = layout_match_font(layout, fallback, collection, range, run->descr.stringLength, &mapped_length,
+                &scale, &run->run.fontFace);
         if (FAILED(hr))
         {
             WARN("%s: failed to map family %s, collection %p, hr %#lx.\n", debugstr_rundescr(&run->descr),
@@ -865,18 +924,10 @@ static HRESULT layout_map_run_characters(struct dwrite_textlayout *layout, struc
             return hr;
         }
 
-        if (!font)
+        if (!run->run.fontFace)
         {
             *remaining = r;
             return S_OK;
-        }
-
-        hr = IDWriteFont_CreateFontFace(font, &run->run.fontFace);
-        IDWriteFont_Release(font);
-        if (FAILED(hr))
-        {
-            WARN("Failed to create a font face, hr %#lx.\n", hr);
-            return hr;
         }
 
         run->run.fontEmSize = range->fontsize * scale;
@@ -5159,7 +5210,11 @@ static HRESULT WINAPI dwritetextlayout4_SetAutomaticFontAxes(IDWriteTextLayout4 
     if ((unsigned int)axes > DWRITE_AUTOMATIC_FONT_AXES_OPTICAL_SIZE)
         return E_INVALIDARG;
 
-    layout->format.automatic_axes = axes;
+    if (layout->format.automatic_axes != axes)
+    {
+        layout->format.automatic_axes = axes;
+        layout->recompute = RECOMPUTE_EVERYTHING;
+    }
     return S_OK;
 }
 
