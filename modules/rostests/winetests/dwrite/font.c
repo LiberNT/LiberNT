@@ -9846,9 +9846,10 @@ static void test_design_glyph_bearings(void)
 {
     static const UINT16 glyphs[] = {1, 2, 3, 4};
     static const INT32 left[] = {20, 20, 34, 34}, right[] = {24, 24, 9, 9};
+    static const INT32 oblique_right[2][4] = {{-193, -159, -208, -208}, {-200, -166, -215, -215}};
     IDWriteFactory *factory;
     IDWriteFontFile *file;
-    unsigned int i, bold, sideways;
+    unsigned int i, simulation, sideways;
     HRSRC resource;
     HRESULT hr;
 
@@ -9864,26 +9865,36 @@ static void test_design_glyph_bearings(void)
     ok(hr == S_OK, "Opening the design bearings fixture returned %#lx.\n", hr);
     if (FAILED(hr)) goto unregister_loader;
 
-    for (bold = 0; bold < 2; ++bold)
+    for (simulation = 0; simulation < 4; ++simulation)
     {
         DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
         IDWriteFontFace *face;
 
         hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
-                bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
-        ok(hr == S_OK, "Creating the design bearings face %u returned %#lx.\n", bold, hr);
+                simulation, &face);
+        ok(hr == S_OK, "Creating the design bearings face %u returned %#lx.\n", simulation, hr);
         if (FAILED(hr)) break;
         for (sideways = 0; sideways < 2; ++sideways)
         {
             hr = IDWriteFontFace_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, sideways);
-            ok(hr == S_OK, "Reading design bearings %u/%u returned %#lx.\n", bold, sideways, hr);
+            ok(hr == S_OK, "Reading design bearings %u/%u returned %#lx.\n", simulation, sideways, hr);
             if (FAILED(hr)) continue;
             for (i = 0; i < ARRAY_SIZE(metrics); ++i)
             {
                 ok(metrics[i].leftSideBearing == left[i], "Static left design bearing %u/%u/%u was %d, expected %d.\n",
-                        bold, sideways, i, metrics[i].leftSideBearing, left[i]);
-                ok(metrics[i].rightSideBearing == right[i], "Static right design bearing %u/%u/%u was %d, expected %d.\n",
-                        bold, sideways, i, metrics[i].rightSideBearing, right[i]);
+                        simulation, sideways, i, metrics[i].leftSideBearing, left[i]);
+                if (!sideways && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                {
+                    INT32 expected = oblique_right[!!(simulation & DWRITE_FONT_SIMULATIONS_BOLD)][i];
+
+                    ok(metrics[i].rightSideBearing == expected,
+                            "Static oblique right design bearing %u/%u was %d, expected %d.\n",
+                            simulation, i, metrics[i].rightSideBearing, expected);
+                }
+                else
+                    ok(metrics[i].rightSideBearing == right[i],
+                            "Static right design bearing %u/%u/%u was %d, expected %d.\n",
+                            simulation, sideways, i, metrics[i].rightSideBearing, right[i]);
             }
         }
         IDWriteFontFace_Release(face);
