@@ -1508,15 +1508,31 @@ static int fontface_get_gdi_design_advance(struct dwrite_fontface *fontface, DWR
     return fontface_convert_gdi_advance(fontface, advance, ppem);
 }
 
+static double fontface_scale_gdi_vertical_metric(double metric, float ppem, unsigned int upem)
+{
+    return floor(metric * ppem * 64.0 / upem + 0.5) / 64.0;
+}
+
+static INT32 fontface_convert_gdi_vertical_metric(double pixels, float ppem, unsigned int upem)
+{
+    double em = floor(pixels * 65536.0 / ppem + 0.5) / 65536.0;
+
+    return (INT32)floor(em * upem + 0.5);
+}
+
 static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, float size, UINT32 height,
         BOOL nonuniform)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     float ppem = nonuniform ? size : fontface_get_gdi_ppem(size);
     float scaler_ppem = nonuniform && fontface->force_integer_ppem ? fontface_get_gdi_ppem(size) : ppem;
+    double advance;
 
     if (!ppem || !isfinite(ppem) || !upem) return 0;
-    return fontface_convert_gdi_advance(fontface, (int)ceilf(height * scaler_ppem / upem - 0.5f), ppem);
+    advance = ceil(fontface_scale_gdi_vertical_metric(height, scaler_ppem, upem) - 0.5);
+    if (advance && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
+        ++advance;
+    return fontface_convert_gdi_vertical_metric(advance, ppem, upem);
 }
 
 static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, float size, INT32 origin, BOOL nonuniform)
@@ -1524,12 +1540,9 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     float ppem = nonuniform ? size : fontface_get_gdi_ppem(size);
     float scaler_ppem = nonuniform && fontface->force_integer_ppem ? fontface_get_gdi_ppem(size) : ppem;
-    double subpixels, pixels, em;
+    double pixels = floor(fontface_scale_gdi_vertical_metric(origin, scaler_ppem, upem) + 0.5);
 
-    subpixels = floor((double)origin * scaler_ppem * 64.0 / upem + 0.5);
-    pixels = floor(subpixels / 64.0 + 0.5);
-    em = floor(pixels * 65536.0 / ppem + 0.5) / 65536.0;
-    return (INT32)floor(em * upem + 0.5);
+    return fontface_convert_gdi_vertical_metric(pixels, ppem, upem);
 }
 
 static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFace7 *iface, FLOAT emSize, FLOAT ppdip,
