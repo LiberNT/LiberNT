@@ -219,6 +219,7 @@ list(APPEND SOURCE
     secure_env.c
     secure_ftime.c
     secure_mbstring.c
+    secure_file.c
     strerror_s.c
     atan2_quadrants.c
     strtok_s.c
