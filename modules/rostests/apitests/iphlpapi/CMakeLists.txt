@@ -4,6 +4,7 @@ list(APPEND SOURCE
     AdapterPacketFilter.c
     AdapterStart.c
     AdapterGateways.c
+    ConvertIpv4MaskToLength.c
     DeleteIpForwardEntry.c
     GetBestRoute.c
     GetExtendedTcpTable.c
