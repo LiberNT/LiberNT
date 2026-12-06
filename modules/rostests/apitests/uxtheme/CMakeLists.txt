@@ -5,6 +5,7 @@ list(APPEND SOURCE
     CloseThemeData.c
     ColorPreference.c
     DrawThemeParentBackground.c
+    DrawThemeParentBackgroundEx.c
     GetThemeParseErrorInfo.c
     MenuTheme.c
     NonClientBorder.c
