@@ -2533,7 +2533,11 @@ static void layout_measure_line(struct dwrite_textlayout *layout, UINT32 first_c
 
     data->metrics.height = descent + data->metrics.baseline;
     data->metrics.isTrimmed = data->append_sign || data->horizontally_trimmed ||
+#ifdef __REACTOS__
+            (trimming && data->width > layout->metrics.layoutWidth);
+#else
             data->width > layout->metrics.layoutWidth;
+#endif
 }
 
 static HRESULT layout_add_trimmed_runs(struct dwrite_textlayout *layout, struct layout_line *line,

@@ -6785,6 +6785,55 @@ static void test_mixed_height_hit_boxes(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_overflow_line_state(void)
+{
+    static const DWRITE_WORD_WRAPPING modes[] =
+    {
+        DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WHOLE_WORD,
+    };
+    static const DWRITE_TRIMMING trimming = {DWRITE_TRIMMING_GRANULARITY_CHARACTER};
+    DWRITE_CLUSTER_METRICS clusters[4];
+    DWRITE_LINE_METRICS line;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFactory *factory;
+    unsigned int i;
+    UINT32 count;
+    HRESULT hr;
+
+    factory = create_factory();
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    hr = IDWriteFactory_CreateTextLayout(factory, L"AAAA", 4, format, 100.0f, 100.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_GetClusterMetrics(layout, clusters, ARRAY_SIZE(clusters), &count);
+    ok(hr == S_OK && count == 4, "GetClusterMetrics returned %#lx with %u clusters.\n", hr, count);
+    hr = IDWriteTextLayout_SetMaxWidth(layout, clusters[0].width + clusters[1].width + clusters[2].width * 0.25f);
+    ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+
+    for (i = 0; i < ARRAY_SIZE(modes); ++i)
+    {
+        hr = IDWriteTextLayout_SetWordWrapping(layout, modes[i]);
+        ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_GetLineMetrics(layout, &line, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(line.length == 4 && !line.isTrimmed, "Mode %u returned length %u and trimmed %d.\n",
+                modes[i], line.length, line.isTrimmed);
+    }
+
+    hr = IDWriteTextLayout_SetTrimming(layout, &trimming, NULL);
+    ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_GetLineMetrics(layout, &line, 1, &count);
+    ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+    ok(line.length == 4 && line.isTrimmed, "Explicit trimming returned length %u and trimmed %d.\n",
+            line.length, line.isTrimmed);
+
+    IDWriteTextLayout_Release(layout);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_GetOverhangMetrics(void)
 {
     static const struct overhangs_test
@@ -9731,6 +9780,7 @@ START_TEST(layout)
     test_proportional_line_leading();
     test_font_line_gap();
     test_mixed_height_hit_boxes();
+    test_overflow_line_state();
     test_GetOverhangMetrics();
     test_natural_glyph_overhang();
     test_clipped_layout_overhang();
