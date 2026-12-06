@@ -148,6 +148,7 @@ list(APPEND SOURCE
     string_set.c
     wstring_set.c
     mbstring_length.c
+    mbstring_search.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
