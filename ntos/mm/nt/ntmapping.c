@@ -75,13 +75,12 @@ MmMapLockedPagesWithReservedMapping(
     _In_ PMDL Mdl,
     _In_ MEMORY_CACHING_TYPE CacheType)
 {
-    ULONG64 Returned = (ULONG64)(ULONG_PTR)ALIGN_DOWN_POINTER_BY(MappingAddress, 16);
     ULONG64 Base = (ULONG64)(ULONG_PTR)PAGE_ALIGN(MappingAddress);
     ULONG64 HeaderBase;
+    ULONG64 ReservationBase;
     PMI_PTE Slot;
     PMI_PTE TagSlot;
     ULONG TotalPages;
-    ULONG PageOffset;
     ULONG Count = ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), Mdl->ByteCount);
     ULONG Type = (ULONG)CacheType;
 
@@ -91,7 +90,8 @@ MmMapLockedPagesWithReservedMapping(
     if (!MiFindSystemPteReservation(&MiSystem, Base, &HeaderBase, NULL))
         return NULL;
 
-    if (Base < HeaderBase + 2 * PAGE_SIZE)
+    ReservationBase = HeaderBase + 2 * PAGE_SIZE;
+    if (Base < ReservationBase)
         return NULL;
 
     Slot = MiPtLookup(&MiSystem.SystemSpace, HeaderBase, NULL);
@@ -104,11 +104,10 @@ MmMapLockedPagesWithReservedMapping(
     if ((ULONG)(MiArchPteRead(TagSlot) >> 1) != PoolTag)
         KeBugCheckEx(SYSTEM_PTE_MISUSE, 0x104, (ULONG_PTR)MappingAddress, PoolTag, MiArchPteRead(TagSlot) >> 1);
 
-    PageOffset = (ULONG)((Base - (HeaderBase + 2 * PAGE_SIZE)) >> PAGE_SHIFT);
-    if (PageOffset >= TotalPages || Count > TotalPages - PageOffset)
+    if (((Base - ReservationBase) >> PAGE_SHIFT) >= TotalPages || Count > TotalPages)
         return NULL;
 
-    if (!NT_SUCCESS(MiSystemMapFrames(&MiSystem, Base, (const MI_FRAME_NUMBER *)MmGetMdlPfnArray(Mdl), Count,
+    if (!NT_SUCCESS(MiSystemMapFrames(&MiSystem, ReservationBase, (const MI_FRAME_NUMBER *)MmGetMdlPfnArray(Mdl), Count,
                                       MI_PROT_READWRITE,
                                       MI_LEAF_PFN_CACHE |
                                       ((Type == MmNonCached || Type == MmNonCachedUnordered) ? MI_LEAF_NOCACHE :
@@ -118,7 +117,7 @@ MmMapLockedPagesWithReservedMapping(
         return NULL;
     }
 
-    Mdl->MappedSystemVa = (PVOID)(ULONG_PTR)(Returned + Mdl->ByteOffset);
+    Mdl->MappedSystemVa = (PVOID)(ULONG_PTR)(ReservationBase + Mdl->ByteOffset);
     Mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
     return Mdl->MappedSystemVa;
 }

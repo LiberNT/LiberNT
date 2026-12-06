@@ -220,7 +220,8 @@ SysReservedMapping(void)
     CHECK(Buffer.Mdl.MappedSystemVa == NULL);
     CHECK(!(Buffer.Mdl.MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
     {
-        PUCHAR Interior = (PUCHAR)Address + 5 * PAGE_SIZE;
+        PUCHAR Interior = (PUCHAR)Address + 5 * PAGE_SIZE + 0x20;
+        PVOID Mapped;
 
         if (setjmp(MiMappingTestBugCheck) == 0)
         {
@@ -228,32 +229,42 @@ SysReservedMapping(void)
             CHECK(FALSE);
         }
         CHECK(MiMappingTestBugCheckCode == 0x104);
-        CHECK(MmMapLockedPagesWithReservedMapping(Interior, Tag, &Buffer.Mdl, MmCached) == Interior + 31);
+        Mapped = MmMapLockedPagesWithReservedMapping(Interior, Tag, &Buffer.Mdl, MmCached);
+        CHECK(Mapped == (PUCHAR)Address + 31);
         for (i = 0; i < 2; i++)
         {
-            CHECK(MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Interior + i * PAGE_SIZE, &Physical, NULL));
+            CHECK(MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Address + i * PAGE_SIZE, &Physical, NULL));
             CHECK((Physical >> PAGE_SHIFT) == Buffer.Frames[i]);
         }
-        CHECK(!MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Address, &Physical, NULL));
-        MmUnmapReservedMapping(Interior, Tag, &Buffer.Mdl);
+        CHECK(!MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Address + 5 * PAGE_SIZE, &Physical, NULL));
+        MmUnmapReservedMapping(Mapped, Tag, &Buffer.Mdl);
         CHECK(Buffer.Mdl.MappedSystemVa == NULL);
         CHECK(!(Buffer.Mdl.MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
-        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Address + 255 * PAGE_SIZE, Tag, &Buffer.Mdl, MmCached) == NULL);
+        Mapped = MmMapLockedPagesWithReservedMapping((PUCHAR)Address + 255 * PAGE_SIZE, Tag, &Buffer.Mdl, MmCached);
+        CHECK(Mapped == (PUCHAR)Address + 31);
+        MmUnmapReservedMapping(Mapped, Tag, &Buffer.Mdl);
+        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Address + 256 * PAGE_SIZE, Tag, &Buffer.Mdl, MmCached) == NULL);
     }
     {
         PVOID Small = MmAllocateMappingAddress(3 * PAGE_SIZE, Tag);
-        struct { MDL Mdl; PFN_NUMBER Frames[1]; } OnePage = {0};
+        struct { MDL Mdl; PFN_NUMBER Frames[4]; } SmallMdl = {0};
+        PVOID Mapped;
 
         CHECK(Small != NULL);
-        MmInitializeMdl(&OnePage.Mdl, NULL, PAGE_SIZE);
-        OnePage.Frames[0] = Buffer.Frames[0];
-        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 2 * PAGE_SIZE, Tag, &OnePage.Mdl, MmCached) ==
-              (PUCHAR)Small + 2 * PAGE_SIZE);
-        CHECK(MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Small + 2 * PAGE_SIZE, &Physical, NULL));
-        CHECK((Physical >> PAGE_SHIFT) == OnePage.Frames[0]);
-        MmUnmapReservedMapping((PUCHAR)Small + 2 * PAGE_SIZE, Tag, &OnePage.Mdl);
-        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 3 * PAGE_SIZE, Tag, &OnePage.Mdl, MmCached) == NULL);
-        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 2 * PAGE_SIZE, Tag, &Buffer.Mdl, MmCached) == NULL);
+        MmInitializeMdl(&SmallMdl.Mdl, NULL, PAGE_SIZE);
+        SmallMdl.Frames[0] = Buffer.Frames[0];
+        Mapped = MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 2 * PAGE_SIZE, Tag, &SmallMdl.Mdl, MmCached);
+        CHECK(Mapped == Small);
+        CHECK(MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Small, &Physical, NULL));
+        CHECK((Physical >> PAGE_SHIFT) == SmallMdl.Frames[0]);
+        CHECK(!MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Small + 2 * PAGE_SIZE, &Physical, NULL));
+        MmUnmapReservedMapping(Mapped, Tag, &SmallMdl.Mdl);
+        Mapped = MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 2 * PAGE_SIZE, Tag, &Buffer.Mdl, MmCached);
+        CHECK(Mapped == (PUCHAR)Small + 31);
+        MmUnmapReservedMapping(Mapped, Tag, &Buffer.Mdl);
+        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 3 * PAGE_SIZE, Tag, &SmallMdl.Mdl, MmCached) == NULL);
+        MmInitializeMdl(&SmallMdl.Mdl, NULL, 4 * PAGE_SIZE);
+        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 2 * PAGE_SIZE, Tag, &SmallMdl.Mdl, MmCached) == NULL);
         MmFreeMappingAddress(Small, Tag);
     }
     Buffer.Mdl.ByteCount = 257 * PAGE_SIZE;
