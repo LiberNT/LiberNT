@@ -6907,6 +6907,7 @@ static void test_word_trim_nonbreaking_space(void)
         {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 2},
         {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 4},
         {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_NO_WRAP, 2, 2},
+        {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WRAP, 2, 2},
         {L"AA\x202f" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 2},
         {L"AA\x2007" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 2},
         {L"AAAAA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 1, 2},

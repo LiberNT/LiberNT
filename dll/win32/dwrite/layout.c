@@ -2768,11 +2768,18 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
     UINT32 text_position = 0;
     float width, max_width, height = 0.0f;
     bool trims, wraps, trimming, pending = false, clipped = false;
+#ifdef __REACTOS__
+    bool keep_whole_words;
+#endif
     HRESULT hr = S_OK;
 
     wraps = wrap_mode != DWRITE_WORD_WRAPPING_NO_WRAP;
     trimming = layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE;
     trims = trimming && layout->format.trimmingsign != NULL;
+#ifdef __REACTOS__
+    keep_whole_words = wrap_mode == DWRITE_WORD_WRAPPING_WHOLE_WORD ||
+            (wrap_mode == DWRITE_WORD_WRAPPING_WRAP && trimming);
+#endif
 
     start_cluster = 0;
     break_cluster = layout->cluster_count;
@@ -2810,7 +2817,7 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
 
 #ifdef __REACTOS__
             if (!layout->clustermetrics[end_cluster].isWhitespace ||
-                    (wrap_mode == DWRITE_WORD_WRAPPING_WHOLE_WORD && !layout->clustermetrics[end_cluster].canWrapLineAfter))
+                    (keep_whole_words && !layout->clustermetrics[end_cluster].canWrapLineAfter))
 #else
             if (!(layout->clustermetrics[end_cluster].isWhitespace))
 #endif
@@ -2846,12 +2853,12 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
         }
 
         while (end_cluster + 1 < layout->cluster_count && !layout->clustermetrics[end_cluster].isNewline
-                && layout->clustermetrics[end_cluster + 1].isWhitespace
-#ifdef __REACTOS__
-                && (wrap_mode != DWRITE_WORD_WRAPPING_WHOLE_WORD || !layout->clustermetrics[end_cluster].canWrapLineAfter)
-#endif
-                )
+                && layout->clustermetrics[end_cluster + 1].isWhitespace)
         {
+#ifdef __REACTOS__
+            if (keep_whole_words && layout->clustermetrics[end_cluster].canWrapLineAfter)
+                break;
+#endif
             ++end_cluster;
         }
 
