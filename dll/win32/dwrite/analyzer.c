@@ -326,6 +326,10 @@ system_fallback_config[] =
       "D7B0-D7FF",              L"Noto Sans CJK KR" },
 #endif
 
+#ifdef __REACTOS__
+    { "13A0-13FF, AB70-ABBF",   L"FreeSans" },
+#endif
+
     { "1680-169F",              L"Noto Sans Ogham" },
 
     { "16A0-16FF",              L"Noto Sans Runic" },
