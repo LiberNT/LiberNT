@@ -153,6 +153,8 @@ NtfsAddFile(
     _Inout_ PNTFS_CREATE Create,
     _In_opt_ PNtfsFileRecord Parent,
     _In_opt_ PSECURITY_DESCRIPTOR Descriptor,
+    _In_reads_opt_(EaCount) const NtfsExtendedAttributeUpdate* Eas,
+    _In_ ULONG EaCount,
     _Out_ PNTFS_TUNNEL_NAME Tunnel)
 {
     PVolumeContextBlock VolCB = Create->VolCB;
@@ -171,11 +173,11 @@ NtfsAddFile(
             return STATUS_OBJECT_PATH_INVALID;
         LeafName.Length = LeafName.MaximumLength = LeafLength * sizeof(WCHAR);
         NtfsFindTunnelName(VolCB, NtfsFileRecordGetReference(Parent), &LeafName, Directory, Tunnel);
-        return NtfsMasterFileTableCreateFileInDirectoryEx(Create->Mft, Parent, LeafName.Buffer, LeafLength, Directory,
-                                                          Create->FileAttributes, TRUE,
-                                                          Tunnel->Valid ? Tunnel->ShortBuffer : NULL,
-                                                          Tunnel->ShortName.Length / sizeof(WCHAR), Descriptor,
-                                                          DescriptorLength, &Create->File);
+        return NtfsMasterFileTableCreateFileInDirectoryExWithEas(Create->Mft, Parent, LeafName.Buffer, LeafLength,
+                                                                  Directory, Create->FileAttributes, TRUE,
+                                                                  Tunnel->Valid ? Tunnel->ShortBuffer : NULL,
+                                                                  Tunnel->ShortName.Length / sizeof(WCHAR), Descriptor,
+                                                                  DescriptorLength, Eas, EaCount, &Create->File);
     }
     if (!Create->TxfOpen->Staged && !Directory &&
         NT_SUCCESS(NtfsReferenceNameParent(VolCB, Name, &ParentStream, &LeafName)))
@@ -183,16 +185,18 @@ NtfsAddFile(
         NtfsFindTunnelName(VolCB, ParentStream->FileReference, &LeafName, FALSE, Tunnel);
         NtfsDereferenceStreamContext(VolCB, ParentStream);
     }
-    return NtfsMasterFileTableCreateFileEx(Create->Mft, Name->Buffer, Name->Length / sizeof(WCHAR), Directory,
-                                           Create->FileAttributes, Tunnel->Valid ? Tunnel->ShortBuffer : NULL,
-                                           Tunnel->ShortName.Length / sizeof(WCHAR), Descriptor, DescriptorLength,
-                                           &Create->File);
+    return NtfsMasterFileTableCreateFileExWithEas(Create->Mft, Name->Buffer, Name->Length / sizeof(WCHAR), Directory,
+                                                  Create->FileAttributes, Tunnel->Valid ? Tunnel->ShortBuffer : NULL,
+                                                  Tunnel->ShortName.Length / sizeof(WCHAR), Descriptor, DescriptorLength,
+                                                  Eas, EaCount, &Create->File);
 }
 
 static
 NTSTATUS
 NtfsMakeFile(
-    _Inout_ PNTFS_CREATE Create)
+    _Inout_ PNTFS_CREATE Create,
+    _In_reads_opt_(EaCount) const NtfsExtendedAttributeUpdate* Eas,
+    _In_ ULONG EaCount)
 {
     PVolumeContextBlock VolCB = Create->VolCB;
     PUNICODE_STRING Name = &Create->FileObject->FileName;
@@ -214,7 +218,7 @@ NtfsMakeFile(
     Status = NtfsAssignCreateSecurity(Create, Parent, Create->TxfOpen->Staged ? &Create->TxfOpen->LogicalName : Name,
                                       !!(Create->Options & FILE_DIRECTORY_FILE), &Descriptor);
     if (NT_SUCCESS(Status))
-        Status = NtfsAddFile(Create, Parent, Descriptor, &Tunnel);
+        Status = NtfsAddFile(Create, Parent, Descriptor, Eas, EaCount, &Tunnel);
     if (Descriptor)
         SeDeassignSecurity(&Descriptor);
     if (!NT_SUCCESS(Status))
@@ -239,10 +243,13 @@ NtfsCreateNewFile(
 {
     PUNICODE_STRING Name = &Create->FileObject->FileName;
     const USHORT FullLength = Name->Length;
+    NtfsExtendedAttributeUpdate* Eas = NULL;
+    ULONG EaCount = 0;
+    ULONG EaErrorOffset = 0;
     BOOLEAN StreamCut;
     NTSTATUS Status;
 
-    /* TODO: apply the allocation size and the extended attributes of the request */
+    /* TODO: apply the allocation size of the request */
     ASSERT(!Create->TargetDirectory);
     Status = NtfsCutStreamPart(Create);
     if (!NT_SUCCESS(Status))
@@ -252,7 +259,21 @@ NtfsCreateNewFile(
         return (Create->Options & FILE_NON_DIRECTORY_FILE) ? STATUS_OBJECT_NAME_INVALID : STATUS_NOT_A_DIRECTORY;
     NtfsTrimSeparators(Name);
 
-    Status = NtfsMakeFile(Create);
+    if (Create->IrpSp->Parameters.Create.EaLength)
+    {
+        Status = NtfsPrepareEaUpdates(Create->Irp->AssociatedIrp.SystemBuffer,
+                                      Create->IrpSp->Parameters.Create.EaLength,
+                                      FALSE, &Eas, &EaCount, &EaErrorOffset);
+        if (!NT_SUCCESS(Status))
+        {
+            Create->Information = EaErrorOffset;
+            return Status;
+        }
+    }
+
+    Status = NtfsMakeFile(Create, Eas, EaCount);
+    if (Eas)
+        ExFreePoolWithTag(Eas, TAG_NTFS);
     if (!NT_SUCCESS(Status))
     {
         Create->Information = FILE_DOES_NOT_EXIST;
