@@ -199,12 +199,12 @@ BEGIN
     IDS_DISK_COL_TOTAL "Ukupna veličina"
     IDS_DISK_COL_FREE "Slobodan prostor"
     IDS_DISK_COL_TYPE "Tip"
-    IDS_DISK_UNALLOCATED "Vozite %lu Neraspoređeni prostor"
+    IDS_DISK_UNALLOCATED "Disk %lu — nedodeljeni prostor"
     IDS_DISK_PARTITION "Disk %lu Particija %lu"
     IDS_DISK_PARTITION_LABEL "Disk %lu Particija %lu: %s"
     IDS_DISK_SUFFIX_NEW "(novo)"
     IDS_DISK_SUFFIX_FORMAT " (da se formatira)"
-    IDS_DISKINFO "Vozi %lu:"
+    IDS_DISKINFO "Disk %lu:"
     IDS_TYPE_SYSTEM "Sistem"
     IDS_TYPE_MSR "MSR (Rezervisano)"
     IDS_TYPE_PRIMARY "Primari"
@@ -224,7 +224,7 @@ BEGIN
     IDS_DISK_GPT_ON_BIOS "LiberNT se ne može instalirati na ovaj disk. Izabrani disk je u stilu GPT particije."
     IDS_DISK_NOT_FIRMWARE "Firmver ovog računara ne vidi izabrani disk, tako da LiberNT možda neće pokrenuti sa njega.\n\nKliknite OK da biste ga ipak koristili."
     IDS_DISK_NEW_SYSTEM "Da bi se uverio da sve LiberNT funkcije rade ispravno, Setup takođe kreira particije za sistemske datoteke."
-    IDS_DISK_FORMAT_WARN "Ako formatirate ovu particiju, svi podaci sačuvani na njoj će biti izgubljeni. Prvo napravite rezervnu kopiju svih datoteka koje želite da zadržite."
+    IDS_DISK_FORMAT_WARN "Program za instalaciju formatiraće ovu particiju i izbrisati sve podatke na njoj."
     IDS_DISK_FORMAT_NTFS "LiberNT je instaliran na NTFS. Instalacija formatira ovu particiju i svi podaci koji su na njoj uskladišteni biće izgubljeni."
     IDS_DISK_FORMAT_EXISTING "Ova particija već sadrži Windows ili LiberNT instalaciju. Instalacija ga formatira i svi podaci koji su na njemu sačuvani biće izgubljeni. Izaberite drugu particiju da biste je zadržali."
     IDS_DISK_ERASE_WARN "Sve particije na disku %lu i svi podaci koji su na njima uskladišteni se brišu kada instalacija počne."
@@ -291,11 +291,11 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_FORMATTING_PROGRESS1 "Formatiranje jačine zvuka %c: (%s) u %s..."
+    IDS_FORMATTING_PROGRESS1 "Formatiranje volumena %c: (%s) kao %s..."
     IDS_FORMATTING_PROGRESS2 "Formatiranje volumena %s u %s..."
 
-    IDS_CHECKING_PROGRESS1 "Provera jačine zvuka %c: (%s)..."
-    IDS_CHECKING_PROGRESS2 "Provera jačine zvuka %s..."
+    IDS_CHECKING_PROGRESS1 "Provera volumena %c: (%s)..."
+    IDS_CHECKING_PROGRESS2 "Provera volumena %s..."
 
     IDS_COPYING  "Kopiranje %s"
     IDS_MOVING   "Premeštanje %s u %s"
