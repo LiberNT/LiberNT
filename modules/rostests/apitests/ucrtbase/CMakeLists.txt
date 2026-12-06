@@ -228,6 +228,7 @@ list(APPEND SOURCE
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
+    secure_time.c
     testlist.c
     _mbctohira_l.c
 )
