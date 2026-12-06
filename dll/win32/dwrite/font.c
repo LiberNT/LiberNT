@@ -1157,7 +1157,7 @@ HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
     params.simulations = fontface->simulations;
     params.upem = fontface->metrics.designUnitsPerEm;
     params.ascent = fontface->typo_metrics.ascent;
-    params.has_truetype_outlines = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
+    params.glyph_image_formats = fontface->glyph_image_formats;
     params.metrics = &metrics;
 
     EnterCriticalSection(&fontface->cs);
@@ -1230,10 +1230,12 @@ static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *ifa
         FIXME("sideways metrics are not supported.\n");
 
     hr = fontface_get_design_glyph_metrics(fontface, glyphs, glyph_count, ret, FALSE, NULL);
-    if (SUCCEEDED(hr) && glyph_count && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
+    if (SUCCEEDED(hr) && glyph_count)
     {
-        opentype_adjust_design_glyph_metrics(fontface, glyphs, glyph_count, is_sideways, ret, NULL);
-        if (is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+        if (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE)
+            opentype_adjust_design_glyph_metrics(fontface, glyphs, glyph_count, is_sideways, ret, NULL);
+        if (is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) &&
+                (fontface->glyph_image_formats & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF)))
             fontface_adjust_sideways_oblique_metrics(fontface, glyphs, glyph_count, ret);
     }
     return hr;
@@ -1479,7 +1481,7 @@ UINT32 fontface_get_design_bold_adjustment(const struct dwrite_fontface *fontfac
     if (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
         return 0;
 
-    if (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE)
+    if (fontface->glyph_image_formats & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF))
         return (fontface->metrics.designUnitsPerEm + 25) / 50;
     return (fontface->metrics.designUnitsPerEm + 49) / 50;
 }
@@ -1494,7 +1496,8 @@ static HRESULT fontface_get_vertical_design_advance(struct dwrite_fontface *font
     if (FAILED(hr)) return hr;
 
     *advance = metrics.advanceHeight;
-    if (natural && *advance && !(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
+    if (natural && *advance &&
+            !(fontface->glyph_image_formats & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF)))
         *advance += fontface_get_design_bold_adjustment(fontface);
     return S_OK;
 }
@@ -1701,7 +1704,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         if (height_size > 0.0f && isfinite(height_size))
             ret->advanceHeight = (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) ? design.advanceHeight :
                     fontface_get_gdi_vertical_advance(fontface, height_size, design.advanceHeight, nonuniform, &advance);
-        else if (original.has_vertical_metrics && sheared_height_size > 0.0f && isfinite(sheared_height_size))
+        else if (original.has_truetype_vertical_metrics && sheared_height_size > 0.0f && isfinite(sheared_height_size))
             ret->advanceHeight = fontface_get_gdi_vertical_advance(fontface, sheared_height_size, design.advanceHeight,
                     TRUE, NULL);
         else
@@ -1712,7 +1715,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
             ret->advanceHeight = original.design.advanceHeight;
             ret->verticalOriginY = original.design.verticalOriginY;
         }
-        else if (original.has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
+        else if (original.has_truetype_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
                 fontface->metrics.designUnitsPerEm)
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, height_size, glyphs[i], design.verticalOriginY,
                     nonuniform, advance, fit_bearings ? ret : NULL);

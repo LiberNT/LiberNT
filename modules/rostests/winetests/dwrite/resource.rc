@@ -30,3 +30,5 @@
 4 RCDATA design_bearings_test.ttf
 
 5 RCDATA zero_advance_test.ttf
+
+6 RCDATA cff_bold_metrics_test.otf

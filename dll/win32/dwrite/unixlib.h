@@ -102,7 +102,7 @@ struct dwrite_glyph_metrics
     INT32 gdi_top_side_bearing;
     UINT32 gdi_advance_height;
     INT32 gdi_vertical_origin;
-    BOOL has_vertical_metrics;
+    BOOL has_truetype_vertical_metrics;
 };
 
 struct get_design_glyph_metrics_params
@@ -112,7 +112,7 @@ struct get_design_glyph_metrics_params
     unsigned int glyph;
     unsigned int upem;
     unsigned int ascent;
-    BOOL has_truetype_outlines;
+    unsigned int glyph_image_formats;
     struct dwrite_glyph_metrics *metrics;
 };
 
