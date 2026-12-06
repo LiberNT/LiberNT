@@ -1161,6 +1161,49 @@ typedef enum {
     Verify
 } SignOrVerify;
 
+#ifdef __REACTOS__
+/* A signature covers the attributes in the order the signer wrote them, which need not be the DER order */
+static BOOL CRYPT_EncodeAttributesInOrder(const CRYPT_ATTRIBUTES *attrs,
+ BYTE **encoded, DWORD *size)
+{
+    DWORD i, len, contentLen = 0, lenBytes;
+    BYTE *out;
+    BOOL ret = TRUE;
+
+    for (i = 0; ret && i < attrs->cAttr; i++)
+    {
+        ret = CryptEncodeObjectEx(X509_ASN_ENCODING, PKCS_ATTRIBUTE,
+         &attrs->rgAttr[i], 0, NULL, NULL, &len);
+        if (ret)
+            contentLen += len;
+    }
+    if (!ret)
+        return FALSE;
+    CRYPT_EncodeLen(contentLen, NULL, &lenBytes);
+    *size = 1 + lenBytes + contentLen;
+    out = CryptMemAlloc(*size);
+    if (!out)
+    {
+        SetLastError(ERROR_OUTOFMEMORY);
+        return FALSE;
+    }
+    *encoded = out;
+    *out++ = ASN_CONSTRUCTOR | ASN_SETOF;
+    CRYPT_EncodeLen(contentLen, out, &lenBytes);
+    out += lenBytes;
+    for (i = 0; ret && i < attrs->cAttr; i++)
+    {
+        len = *size - (DWORD)(out - *encoded);
+        ret = CryptEncodeObjectEx(X509_ASN_ENCODING, PKCS_ATTRIBUTE,
+         &attrs->rgAttr[i], 0, NULL, out, &len);
+        out += len;
+    }
+    if (!ret)
+        CryptMemFree(*encoded);
+    return ret;
+}
+#endif
+
 static BOOL CSignedMsgData_UpdateAuthenticatedAttributes(
  CSignedMsgData *msg_data, SignOrVerify flag)
 {
@@ -1215,6 +1258,22 @@ static BOOL CSignedMsgData_UpdateAuthenticatedAttributes(
                 LPBYTE encodedAttrs;
                 DWORD size;
 
+#ifdef __REACTOS__
+                if (flag == Verify)
+                {
+                    ret = CRYPT_EncodeAttributesInOrder(
+                     &msg_data->info->rgSignerInfo[i].AuthAttrs,
+                     &encodedAttrs, &size);
+                    if (ret)
+                    {
+                        ret = CryptHashData(
+                         msg_data->signerHandles[i].authAttrHash,
+                         encodedAttrs, size, 0);
+                        CryptMemFree(encodedAttrs);
+                    }
+                    continue;
+                }
+#endif
                 ret = CryptEncodeObjectEx(X509_ASN_ENCODING, PKCS_ATTRIBUTES,
                  &msg_data->info->rgSignerInfo[i].AuthAttrs,
                  CRYPT_ENCODE_ALLOC_FLAG, NULL, &encodedAttrs, &size);
