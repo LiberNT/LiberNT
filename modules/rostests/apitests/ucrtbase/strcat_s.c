@@ -11,6 +11,7 @@
 #include <string.h>
 
 static unsigned InvalidParameters;
+static volatile size_t ZeroSize;
 
 static void __cdecl CountInvalidParameter(const wchar_t *Expression,
                                           const wchar_t *Function,
@@ -87,7 +88,7 @@ START_TEST(strcat_s)
     CheckAppend("exact", 0, 5, 0, "cd", 0, 0, 7, 0, "61626364005555555555");
     CheckAppend("tight", 0, 4, 0, "cd", 0, ERANGE, ERANGE, 1, "00626364555555555555");
     CheckAppend("noterm", 0, 4, 0, "cd", 1, EINVAL, EINVAL, 1, "00625555555555555555");
-    CheckAppend("size0", 0, 0, 0, "cd", 0, EINVAL, EINVAL, 1, "61620055555555555555");
+    CheckAppend("size0", 0, ZeroSize, 0, "cd", 0, EINVAL, EINVAL, 1, "61620055555555555555");
     CheckAppend("nulldest", 1, 6, 0, "cd", 0, EINVAL, EINVAL, 1, "61620055555555555555");
     CheckAppend("nullsrc", 0, 6, 1, "cd", 0, EINVAL, EINVAL, 1, "00620055555555555555");
     CheckAppend("empty", 0, 6, 0, "", 0, 0, 7, 0, "61620055555555555555");

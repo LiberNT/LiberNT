@@ -11,6 +11,7 @@
 #include <string.h>
 
 static unsigned InvalidParameters;
+static volatile size_t ZeroSize;
 
 static void __cdecl CountInvalidParameter(const wchar_t *Expression,
                                           const wchar_t *Function,
@@ -81,7 +82,7 @@ START_TEST(strcpy_s)
     CheckCopy("basic", 0, 6, 0, "abc", 0, 7, 0, "61626300555555555555");
     CheckCopy("exact", 0, 4, 0, "abc", 0, 7, 0, "61626300555555555555");
     CheckCopy("tight", 0, 3, 0, "abc", ERANGE, ERANGE, 1, "00626355555555555555");
-    CheckCopy("size0", 0, 0, 0, "abc", EINVAL, EINVAL, 1, "55555555555555555555");
+    CheckCopy("size0", 0, ZeroSize, 0, "abc", EINVAL, EINVAL, 1, "55555555555555555555");
     CheckCopy("nulldest", 1, 4, 0, "abc", EINVAL, EINVAL, 1, "55555555555555555555");
     CheckCopy("nullsrc", 0, 4, 1, "abc", EINVAL, EINVAL, 1, "00555555555555555555");
     CheckCopy("empty", 0, 4, 0, "", 0, 7, 0, "00555555555555555555");

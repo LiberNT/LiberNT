@@ -4,6 +4,7 @@
 #include <string.h>
 
 static unsigned InvalidParameters;
+static volatile size_t ZeroSize;
 
 static void __cdecl CountInvalidParameter(const wchar_t *Expression,
                                           const wchar_t *Function,
@@ -77,7 +78,7 @@ START_TEST(strncpy_s)
     CheckCountedCopy("count0-null", 1, 4, 1, "abcdef", 0, EINVAL, EINVAL, 1, "55555555555555555555");
     CheckCountedCopy("nulldest", 1, 4, 0, "abcdef", 1, EINVAL, EINVAL, 1, "55555555555555555555");
     CheckCountedCopy("nullsrc", 0, 4, 1, "abcdef", 3, EINVAL, EINVAL, 1, "00555555555555555555");
-    CheckCountedCopy("size0", 0, 0, 0, "abcdef", 1, EINVAL, EINVAL, 1, "55555555555555555555");
+    CheckCountedCopy("size0", 0, ZeroSize, 0, "abcdef", 1, EINVAL, EINVAL, 1, "55555555555555555555");
     CheckCountedCopy("tight", 0, 3, 0, "abcdef", 4, ERANGE, ERANGE, 1, "00626355555555555555");
     CheckCountedCopy("truncate", 0, 4, 0, "abcdef", _TRUNCATE, STRUNCATE, 7, 0, "61626300555555555555");
     CheckCountedCopy("longcount", 0, 6, 0, "abc", 5, 0, 7, 0, "61626300555555555555");
