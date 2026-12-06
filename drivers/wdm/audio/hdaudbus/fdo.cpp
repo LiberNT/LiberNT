@@ -682,6 +682,15 @@ Fdo_EvtDevicePrepareHardware(
 
         /* Lets walk the linked capabilities list */
         while (offset) {
+            if ((offset & (sizeof(UINT32) - 1)) != 0 ||
+                fdoCtx->m_BAR0.Len < sizeof(UINT32) ||
+                offset > fdoCtx->m_BAR0.Len - sizeof(UINT32)) {
+                SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_INIT,
+                    "Capability offset 0x%x outside the 0x%lx byte register window\n",
+                    offset, fdoCtx->m_BAR0.Len);
+                break;
+            }
+
             cur_cap = read32(fdoCtx->m_BAR0.Base.baseptr + offset);
 
             SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_INIT,
