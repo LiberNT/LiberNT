@@ -1430,24 +1430,31 @@ static float fontface_get_gdi_ppem(float size)
     return ppem > 0.0f ? ppem : size;
 }
 
-static float fontface_get_gdi_transform_scale(const DWRITE_MATRIX *transform, BOOL vertical, BOOL *nonuniform)
+static BOOL fontface_get_gdi_transform_scales(const DWRITE_MATRIX *transform, float *scale_x, float *scale_y)
 {
-    float scale_x = 0.0f, scale_y = 0.0f;
-
-    if (!transform) return 1.0f;
-
-    if (!transform->m12 && !transform->m21)
+    if (!transform)
+        *scale_x = *scale_y = 1.0f;
+    else if (!transform->m12 && !transform->m21)
     {
-        scale_x = fabsf(transform->m11);
-        scale_y = fabsf(transform->m22);
+        *scale_x = fabsf(transform->m11);
+        *scale_y = fabsf(transform->m22);
     }
     else if (!transform->m11 && !transform->m22)
     {
-        scale_x = fabsf(transform->m12);
-        scale_y = fabsf(transform->m21);
+        *scale_x = fabsf(transform->m12);
+        *scale_y = fabsf(transform->m21);
     }
+    else
+        return FALSE;
 
-    if (scale_x > 0.0f && isfinite(scale_x) && scale_y > 0.0f && isfinite(scale_y)
+    return *scale_x > 0.0f && isfinite(*scale_x) && *scale_y > 0.0f && isfinite(*scale_y);
+}
+
+static float fontface_get_gdi_transform_scale(const DWRITE_MATRIX *transform, BOOL vertical, BOOL *nonuniform)
+{
+    float scale_x, scale_y;
+
+    if (fontface_get_gdi_transform_scales(transform, &scale_x, &scale_y)
             && (scale_x == scale_y || nonuniform))
     {
         if (nonuniform) *nonuniform = scale_x != scale_y;
@@ -1493,7 +1500,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
     DWRITE_MEASURING_MODE mode;
-    FLOAT scale, size, advance_size;
+    FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f;
+    BOOL nonuniform = FALSE;
     HRESULT hr = S_OK;
     UINT32 i;
 
@@ -1502,6 +1510,11 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
 
     size = emSize * ppdip;
     advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m, FALSE, NULL));
+    if (fontface_get_gdi_transform_scales(m, &scale_x, &scale_y))
+    {
+        nonuniform = scale_x != scale_y;
+        height_size = emSize * (ppdip * (is_sideways ? scale_x : scale_y));
+    }
     scale = size / fontface->metrics.designUnitsPerEm;
     mode = use_gdi_natural ? DWRITE_MEASURING_MODE_GDI_NATURAL : DWRITE_MEASURING_MODE_GDI_CLASSIC;
 
@@ -1520,7 +1533,11 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         SCALE_METRIC(leftSideBearing);
         SCALE_METRIC(rightSideBearing);
         SCALE_METRIC(topSideBearing);
-        SCALE_METRIC(advanceHeight);
+        if (height_size > 0.0f && isfinite(height_size))
+            ret->advanceHeight = fontface_get_gdi_vertical_advance(fontface, height_size, design.advanceHeight,
+                    nonuniform);
+        else
+            SCALE_METRIC(advanceHeight);
         SCALE_METRIC(bottomSideBearing);
         SCALE_METRIC(verticalOriginY);
 #undef  SCALE_METRIC

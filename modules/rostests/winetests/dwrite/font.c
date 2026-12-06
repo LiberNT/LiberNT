@@ -9400,15 +9400,21 @@ static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWrite
         {{{1188, 26.4f}, {1200, 26.136f}}, {{1212, 27.192f}, {1236, 26.664f}}},
         {{{2036, 22.3974609375f}, {2085, 21.87109375f}}, {{2085, 23.203125f}, {2160, 22.3974609375f}}}
     };
+    static const UINT32 heights[][2][3][2] =
+    {
+        {{{1200, 1188}, {1188, 1200}, {1214, 1214}}, {{1236, 1212}, {1212, 1236}, {1250, 1250}}},
+        {{{2085, 2036}, {2036, 2085}, {2048, 2048}}, {{2160, 2085}, {2085, 2160}, {2121, 2121}}}
+    };
     const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
     const DWRITE_SCRIPT_ANALYSIS analysis = {0};
     DWRITE_SHAPING_TEXT_PROPERTIES text_props[2];
     DWRITE_SHAPING_GLYPH_PROPERTIES glyph_props[2];
+    DWRITE_GLYPH_METRICS metrics[2];
     DWRITE_GLYPH_OFFSET offsets[2];
     UINT16 clusters[2], glyphs[2];
     IDWriteTextAnalyzer *analyzer;
     IDWriteFontFace5 *face;
-    unsigned int bold, natural, i;
+    unsigned int bold, natural, i, sideways;
     INT32 advances[2];
     FLOAT placements[2];
     UINT32 count;
@@ -9452,6 +9458,22 @@ static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWrite
                                 "Nonuniform GDI placement %u/%u/%u/%u was %.8f.\n",
                                 force_integer_ppem, bold, i, natural, placements[0]);
                 }
+            }
+            for (i = 0; i < ARRAY_SIZE(heights[0][0]); ++i)
+            {
+                const DWRITE_MATRIX *transform = i < ARRAY_SIZE(transforms) ? &transforms[i] : NULL;
+
+                for (natural = 0; natural < 2; ++natural)
+                    for (sideways = 0; sideways < 2; ++sideways)
+                    {
+                        hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.25f, transform, natural,
+                                glyphs, count, metrics, sideways);
+                        ok(hr == S_OK, "Reading GDI advance heights returned %#lx.\n", hr);
+                        if (SUCCEEDED(hr))
+                            ok(metrics[0].advanceHeight == heights[force_integer_ppem][bold][i][sideways],
+                                    "GDI advance height %u/%u/%u/%u/%u was %u.\n",
+                                    force_integer_ppem, bold, i, natural, sideways, metrics[0].advanceHeight);
+                    }
             }
         }
         IDWriteFontFace5_Release(face);
