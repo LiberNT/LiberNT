@@ -4472,7 +4472,7 @@ void opentype_get_static_glyph_bearings(struct dwrite_fontface *face, const UINT
             continue;
 
         memcpy(&glyph_header, glyf.data + offset, sizeof(glyph_header));
-        if ((INT16)GET_BE_WORD(glyph_header.num_contours) <= 0)
+        if (!GET_BE_WORD(glyph_header.num_contours))
             continue;
 
         xmin = GET_BE_WORD(glyph_header.xmin);
