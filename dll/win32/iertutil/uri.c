@@ -1811,6 +1811,18 @@ static BOOL parse_fragment(const WCHAR **ptr, parse_data *data, DWORD flags) {
  *
  * Returns TRUE if it successfully parsed the URI. False otherwise.
  */
+static BOOL has_pct_nul(const WCHAR *ptr, DWORD len) {
+    DWORD i;
+
+    if(!ptr)
+        return FALSE;
+    for(i = 0; i + 2 < len; ++i) {
+        if(ptr[i] == '%' && ptr[i+1] == '0' && ptr[i+2] == '0')
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static BOOL parse_uri(parse_data *data, DWORD flags) {
     const WCHAR *ptr;
     const WCHAR **pptr;
@@ -1831,6 +1843,17 @@ static BOOL parse_uri(parse_data *data, DWORD flags) {
 
     if(!parse_fragment(pptr, data, flags))
         return FALSE;
+
+    if(data->scheme_type != URL_SCHEME_UNKNOWN) {
+        const BOOL extra_info = !(flags & Uri_CREATE_NO_DECODE_EXTRA_INFO);
+
+        if(has_pct_nul(data->username, data->username_len) || has_pct_nul(data->password, data->password_len) ||
+           has_pct_nul(data->host, data->host_len) || has_pct_nul(data->path, data->path_len) ||
+           (extra_info && (has_pct_nul(data->query, data->query_len) || has_pct_nul(data->fragment, data->fragment_len)))) {
+            TRACE("(%p %lx): A known scheme URI contains a NUL escape.\n", data, flags);
+            return FALSE;
+        }
+    }
 
     TRACE("(%p %lx): FINISHED PARSING URI.\n", data, flags);
     return TRUE;

@@ -5772,7 +5772,19 @@ static const invalid_uri invalid_uri_tests[] = {
     {"res://c:\\te<st\\test/test",0,FALSE},
     {"res://c:\\te>st\\test/test",0,FALSE},
     {"res://c:\\te\"st\\test/test",0,FALSE},
-    {"res://c:\\test/te%xxst",0,FALSE}
+    {"res://c:\\test/te%xxst",0,FALSE},
+    /* A NUL escape outside the query and fragment of a known scheme. */
+    {"http:%00.txt",0,FALSE},
+    {"https://e.org/%00.txt",0,FALSE},
+    {"https://e.org/a%00b/c",Uri_CREATE_NO_DECODE_EXTRA_INFO|Uri_CREATE_CANONICALIZE,FALSE},
+    {"file:///%00.txt",0,FALSE},
+    {"mailto:%00.txt",Uri_CREATE_NO_CANONICALIZE,FALSE},
+    {"news:%00",0,FALSE},
+    {"ftp://e.org/%00",Uri_CREATE_NO_DECODE_EXTRA_INFO,FALSE},
+    {"https://us%00er@e.org/",0,FALSE},
+    {"https://e.org%00/",0,FALSE},
+    {"https://e.org/a?%00",0,FALSE},
+    {"https://e.org/a#%00",Uri_CREATE_NO_CANONICALIZE,FALSE}
 };
 
 typedef struct _uri_equality {
@@ -8512,6 +8524,35 @@ static void test_CreateUri_InvalidUri(void) {
         if(uri) IUri_Release(uri);
 
         free(uriW);
+    }
+}
+
+static void test_CreateUri_NulEscape(void) {
+    static const struct {
+        const WCHAR *uri;
+        DWORD flags;
+        const WCHAR *path;
+    } tests[] = {
+        {L"zune:%00.txt", 0, L"%00.txt"},
+        {L"https://e.org/a?%00", Uri_CREATE_NO_DECODE_EXTRA_INFO, L"/a"},
+        {L"https://e.org/a#%00", Uri_CREATE_NO_DECODE_EXTRA_INFO|Uri_CREATE_CANONICALIZE, L"/a"},
+        {L"https://e.org/%01.txt", 0, L"/%01.txt"}
+    };
+    DWORD i;
+
+    for(i = 0; i < ARRAY_SIZE(tests); ++i) {
+        IUri *uri = NULL;
+        BSTR path = NULL;
+        HRESULT hr = pCreateUri(tests[i].uri, tests[i].flags, 0, &uri);
+
+        ok(hr == S_OK, "CreateUri(%s) returned 0x%08lx.\n", wine_dbgstr_w(tests[i].uri), hr);
+        if(FAILED(hr))
+            continue;
+        hr = IUri_GetPath(uri, &path);
+        ok(hr == S_OK, "GetPath(%s) returned 0x%08lx.\n", wine_dbgstr_w(tests[i].uri), hr);
+        ok(path && !lstrcmpW(path, tests[i].path), "GetPath(%s) returned %s.\n", wine_dbgstr_w(tests[i].uri), wine_dbgstr_w(path));
+        SysFreeString(path);
+        IUri_Release(uri);
     }
 }
 
@@ -12396,6 +12437,7 @@ START_TEST(uri) {
 
     trace("test CreateUri invalid URIs...\n");
     test_CreateUri_InvalidUri();
+    test_CreateUri_NulEscape();
 
     trace("test IUri_GetPropertyBSTR...\n");
     test_IUri_GetPropertyBSTR();
