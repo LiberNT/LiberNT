@@ -128,6 +128,7 @@ extern void func_mbstring_search(void);
 extern void func_mbstring_to_mbc(void);
 extern void func_mbstring_to_mbb(void);
 extern void func_mbstring_plaincharconv(void);
+extern void func_mbstring_ncopy(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -517,6 +518,7 @@ const struct test winetest_testlist[] =
     { "mbstring_to_mbc", func_mbstring_to_mbc },
     { "mbstring_to_mbb", func_mbstring_to_mbb },
     { "mbstring_plaincharconv", func_mbstring_plaincharconv },
+    { "mbstring_ncopy", func_mbstring_ncopy },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },
