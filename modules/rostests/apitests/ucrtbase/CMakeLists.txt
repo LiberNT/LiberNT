@@ -222,6 +222,7 @@ list(APPEND SOURCE
     wcscat_s.c
     secure_dupenv.c
     secure_time.c
+    secure_charcvt.c
     testlist.c
     _mbctohira_l.c
 )
