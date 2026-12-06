@@ -46,6 +46,7 @@ list(APPEND SOURCE
     LockServiceDatabase.c
     LookupAccountName.c
     LookupAccountSid.c
+    TokenLogonSid.c
     MachineGuid.c
     NotifyBootConfigStatus.c
     WindowsVersionValues.c
