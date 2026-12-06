@@ -29,6 +29,7 @@ list(APPEND SOURCE
     mbstring_mbctype.c
     mbstring_plainbyteclass.c
     mbstring_stringtype.c
+    mbstring_jisconv.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
