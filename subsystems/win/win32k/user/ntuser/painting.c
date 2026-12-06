@@ -1194,8 +1194,41 @@ IntFindWindowToRepaint(PWND Window, PTHREADINFO Thread)
 VOID FASTCALL
 IntPaintWindow( PWND Window )
 {
+   USER_REFERENCE_ENTRY Ref;
+   PREGION RgnUpdate, RgnClient;
+   INT RgnType = ERROR;
+
+   ASSERT(Window->state & WNDS_PAINTNOTPROCESSED);
+
+   UserRefObjectCo(Window, &Ref);
+
    // Handle normal painting.
    co_IntPaintWindows( Window, RDW_NOCHILDREN, FALSE );
+
+   /* A WM_PAINT the window did not process drops the part of the update region outside its client area */
+   if (!(Window->state & WNDS_DESTROYED) && Window->hrgnUpdate > HRGN_WINDOW)
+   {
+      RgnClient = IntSysCreateRectpRgnIndirect(&Window->rcClient);
+      RgnUpdate = REGION_LockRgn(Window->hrgnUpdate);
+      if (RgnClient && RgnUpdate)
+         RgnType = IntGdiCombineRgn(RgnUpdate, RgnUpdate, RgnClient, RGN_AND);
+      if (RgnUpdate)
+         REGION_UnlockRgn(RgnUpdate);
+      if (RgnClient)
+         REGION_Delete(RgnClient);
+
+      if (RgnType == NULLREGION)
+      {
+         IntGdiSetRegionOwner(Window->hrgnUpdate, GDI_OBJ_HMGR_POWNED);
+         GreDeleteObject(Window->hrgnUpdate);
+         Window->hrgnUpdate = NULL;
+         Window->state &= ~(WNDS_UPDATEDIRTY|WNDS_SENDERASEBACKGROUND|WNDS_ERASEBACKGROUND);
+         if (!(Window->state & WNDS_INTERNALPAINT) && (Window->style & WS_VISIBLE))
+            MsqDecPaintCountQueue(Window->head.pti);
+      }
+   }
+
+   UserDerefObjectCo(Window);
 }
 
 BOOL FASTCALL
