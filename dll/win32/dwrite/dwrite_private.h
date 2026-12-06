@@ -883,6 +883,7 @@ struct scriptshaping_context
             WCHAR digits[11];
             WCHAR decimal_separator;
             WCHAR group_separator;
+            WCHAR percent_sign;
         } subst;
         struct
         {
