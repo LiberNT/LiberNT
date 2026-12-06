@@ -1494,7 +1494,8 @@ CAdapterCommon::EnableJackEvents(IN PVOID Node, IN ULONG PinNode)
     {
         DPRINT1("HDAUDIO: EnableUnsolicitedResponse failed with %x\n", Status);
         m_TagPins[Tag] = 0xFF;
-        Interface.UnregisterEventCallback(Interface.Context, Tag);
+        Status = Interface.UnregisterEventCallback(Interface.Context, Tag);
+        ASSERT(NT_SUCCESS(Status));
         return;
     }
     m_Tags[m_TagIndex++] = Tag;

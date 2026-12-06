@@ -324,12 +324,16 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
     }
     virtual ~CAdapterCommon()
     {
+        NTSTATUS Status = STATUS_SUCCESS;
+
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
         ASSERT(IsListEmpty(&m_JackTopologies));
         ASSERT(m_TagIndex <= RTL_NUMBER_OF(m_Tags));
         for (ULONG Index = 0; Index < m_TagIndex; Index++)
         {
             ASSERT(m_Tags[Index] < RTL_NUMBER_OF(m_TagPins));
-            Interface.UnregisterEventCallback(Interface.Context, m_Tags[Index]);
+            Status = Interface.UnregisterEventCallback(Interface.Context, m_Tags[Index]);
+            ASSERT(NT_SUCCESS(Status));
             m_TagPins[m_Tags[Index]] = 0xFF;
         }
         ASSERT(m_InfoframeQueued == 0);
