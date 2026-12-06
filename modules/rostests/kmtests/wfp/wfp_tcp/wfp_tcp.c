@@ -51,6 +51,9 @@ typedef struct _WFP_EVENT
     SIZE_T DataLength;
     SIZE_T Copied;
     UCHAR Data[8];
+    NTSTATUS CloneStatus;
+    SIZE_T CloneLength;
+    UCHAR CloneData[sizeof("REPLY001-and-more") - 1];
     BOOLEAN HasChain;
     BOOLEAN HasOffset;
     SIZE_T StreamOffset;
@@ -67,7 +70,10 @@ static KMT_MESSAGE_HANDLER TestMessageHandler;
 static HANDLE EngineHandle;
 static UINT32 FlowCalloutId, StreamCalloutId;
 static WFP_EVENT Events[MAX_EVENTS];
+static PNET_BUFFER_LIST HeldClone;
+static UINT64 RetainFilterId;
 static volatile LONG EventCount;
+static volatile LONG SliceCount;
 static volatile LONG FlowDeleteCount;
 static volatile LONG FlowCount;
 static UINT16 ClientPort;
@@ -185,6 +191,84 @@ FlowClassify(
 }
 
 static
+NTSTATUS
+ReadStreamClone(PNET_BUFFER_LIST Chain, PWFP_EVENT Event)
+{
+    NET_BUFFER_LIST *List;
+    NET_BUFFER *Buffer;
+    UCHAR Storage[sizeof(Event->CloneData)];
+    UCHAR *Bytes;
+    ULONG Length;
+
+    Event->CloneLength = 0;
+    for (List = Chain; List != NULL; List = NET_BUFFER_LIST_NEXT_NBL(List))
+    {
+        for (Buffer = NET_BUFFER_LIST_FIRST_NB(List); Buffer != NULL; Buffer = NET_BUFFER_NEXT_NB(Buffer))
+        {
+            Length = NET_BUFFER_DATA_LENGTH(Buffer);
+            if (Length == 0)
+                continue;
+            if (Length > sizeof(Event->CloneData) - Event->CloneLength)
+                return STATUS_BUFFER_OVERFLOW;
+            Bytes = NdisGetDataBuffer(Buffer, Length, Storage, 1, 0);
+            if (Bytes == NULL)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            RtlCopyMemory(Event->CloneData + Event->CloneLength, Bytes, Length);
+            Event->CloneLength += Length;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+CaptureStreamClone(FWPS_STREAM_DATA0 *Data, PWFP_EVENT Event)
+{
+    NET_BUFFER_LIST *Chain = NULL;
+
+    Event->CloneStatus = FwpsCloneStreamData0(Data, NULL, NULL, 0, &Chain);
+    if (!NT_SUCCESS(Event->CloneStatus))
+        return;
+    Event->CloneStatus = ReadStreamClone(Chain, Event);
+    if (Chain != NULL)
+        FwpsDiscardClonedStreamData0(Chain, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+}
+
+static
+VOID
+CheckStreamSlice(
+    _In_ const FWPS_STREAM_DATA0 *Data,
+    _In_ const WFP_EVENT *Original)
+{
+    FWPS_STREAM_DATA0 Slice = *Data;
+    WFP_EVENT Clone = {0};
+    UCHAR CopiedData[3];
+    SIZE_T Copied = 0;
+    ULONG Available;
+
+    if (Original->Copied < sizeof(CopiedData) + 1 || Slice.dataOffset.mdl == NULL)
+        return;
+    Available = MmGetMdlByteCount(Slice.dataOffset.mdl);
+    if (Slice.dataOffset.mdlOffset >= Available ||
+        Available - Slice.dataOffset.mdlOffset < sizeof(CopiedData) + 1)
+        return;
+
+    InterlockedIncrement(&SliceCount);
+    Slice.dataOffset.mdlOffset++;
+    Slice.dataLength = sizeof(CopiedData);
+    FwpsCopyStreamDataToBuffer0(&Slice, CopiedData, sizeof(CopiedData), &Copied);
+    ok(Copied == sizeof(CopiedData) && RtlEqualMemory(CopiedData, Original->Data + 1, Copied),
+       "stream slice copy returned %Iu bytes\n", Copied);
+
+    /* Moving the MDL cursor changes CopyStreamData. Windows still clones the
+       original NET_BUFFER prefix, trimmed to the requested stream length. */
+    CaptureStreamClone(&Slice, &Clone);
+    ok(Clone.CloneStatus == STATUS_SUCCESS && Clone.CloneLength == sizeof(CopiedData) &&
+       RtlEqualMemory(Clone.CloneData, Original->Data, sizeof(CopiedData)),
+       "stream slice clone returned %08lx with %Iu bytes\n", Clone.CloneStatus, Clone.CloneLength);
+}
+
+static
 VOID
 NTAPI
 StreamClassify(
@@ -196,12 +280,42 @@ StreamClassify(
     _In_ UINT64 FlowContext,
     _Inout_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
 {
-    PWFP_EVENT Event = NewEvent(Values, Metadata, Filter, FlowContext, ClassifyOut, LayerData);
+    PWFP_EVENT Event;
     FWPS_STREAM_CALLOUT_IO_PACKET0 *Packet = LayerData;
     FWPS_STREAM_DATA0 *Data;
 
     UNREFERENCED_PARAMETER(ClassifyContext);
 
+    if (Filter->context == 4)
+    {
+        UCHAR Marker[8];
+        SIZE_T Copied = 0;
+        PNET_BUFFER_LIST Clone = NULL;
+
+        ClassifyOut->actionType = FWP_ACTION_CONTINUE;
+        if (Values->incomingValue[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT].value.uint16 != ClientPort ||
+            Values->incomingValue[FWPS_FIELD_STREAM_V4_IP_REMOTE_ADDRESS].value.uint32 != 0x7f000001 ||
+            !(ClassifyOut->rights & FWPS_RIGHT_ACTION_WRITE) || Packet == NULL ||
+            Packet->streamData == NULL || !(Packet->streamData->flags & FWPS_STREAM_FLAG_SEND) ||
+            Packet->streamData->dataLength != sizeof(Marker))
+            return;
+        FwpsCopyStreamDataToBuffer0(Packet->streamData, Marker, sizeof(Marker), &Copied);
+        if (Copied != sizeof(Marker) || !RtlEqualMemory(Marker, "HOLD0001", sizeof(Marker)))
+            return;
+        if (!NT_SUCCESS(FwpsCloneStreamData0(Packet->streamData, NULL, NULL, 0, &Clone)) || !Clone)
+            return;
+        if (InterlockedCompareExchangePointer((PVOID volatile *)&HeldClone, Clone, NULL) != NULL)
+        {
+            FwpsDiscardClonedStreamData0(Clone, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+            return;
+        }
+        Packet->countBytesEnforced = Copied;
+        Packet->streamAction = FWPS_STREAM_ACTION_NONE;
+        ClassifyOut->actionType = FWP_ACTION_BLOCK;
+        ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+        return;
+    }
+    Event = NewEvent(Values, Metadata, Filter, FlowContext, ClassifyOut, LayerData);
     if (Event != NULL)
     {
         Event->Direction = Values->incomingValue[FWPS_FIELD_STREAM_V4_DIRECTION].value.uint32;
@@ -234,7 +348,9 @@ StreamClassify(
                 Event->StreamOffset = Data->dataOffset.streamDataOffset;
                 if (Data->dataLength != 0)
                 {
+                    CaptureStreamClone(Data, Event);
                     FwpsCopyStreamDataToBuffer0(Data, Event->Data, min(Data->dataLength, sizeof(Event->Data)), &Event->Copied);
+                    CheckStreamSlice(Data, Event);
                 }
             }
         }
@@ -290,7 +406,7 @@ AddFilter(
     Filter.layerKey = *LayerKey;
     Filter.displayData.name = L"LiberNT WFP stream test filter";
     Filter.displayData.description = L"LiberNT WFP stream test filter";
-    Filter.action.type = FWP_ACTION_CALLOUT_INSPECTION;
+    Filter.action.type = Context == 4 ? FWP_ACTION_CALLOUT_UNKNOWN : FWP_ACTION_CALLOUT_INSPECTION;
     Filter.action.calloutKey = *CalloutKey;
     Filter.subLayerKey = TEST_SUBLAYER;
     Filter.weight.type = FWP_EMPTY;
@@ -298,11 +414,14 @@ AddFilter(
 
     if (PortField != NULL)
     {
-        Conditions[Count].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
-        Conditions[Count].matchType = FWP_MATCH_EQUAL;
-        Conditions[Count].conditionValue.type = FWP_UINT8;
-        Conditions[Count].conditionValue.uint8 = IPPROTO_TCP;
-        Count++;
+        if (Context != 4)
+        {
+            Conditions[Count].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+            Conditions[Count].matchType = FWP_MATCH_EQUAL;
+            Conditions[Count].conditionValue.type = FWP_UINT8;
+            Conditions[Count].conditionValue.uint8 = IPPROTO_TCP;
+            Count++;
+        }
         Conditions[Count].fieldKey = *PortField;
         Conditions[Count].matchType = FWP_MATCH_EQUAL;
         Conditions[Count].conditionValue.type = FWP_UINT16;
@@ -312,7 +431,7 @@ AddFilter(
     Filter.numFilterConditions = Count;
     Filter.filterCondition = Conditions;
 
-    return FwpmFilterAdd0(EngineHandle, &Filter, NULL, NULL);
+    return FwpmFilterAdd0(EngineHandle, &Filter, NULL, Context == 4 ? &RetainFilterId : NULL);
 }
 
 static
@@ -603,6 +722,10 @@ CheckStream(
        Event->StreamAction, (ULONG)Event->StreamOffset);
     if (Data != NULL)
     {
+        ok(Event->CloneStatus == STATUS_SUCCESS && Event->CloneLength == Length &&
+           RtlEqualMemory(Event->CloneData, Data, Length),
+           "%s[%ld]: clone status %08lx length %Iu expected %Iu\n",
+           Phase, Index, Event->CloneStatus, Event->CloneLength, (SIZE_T)Length);
         ok(Event->HasChain && Event->HasOffset && Event->Copied == 8 && RtlEqualMemory(Event->Data, Data, 8),
            "%s[%ld]: chain %d offset %d copied %lu data %.8s\n",
            Phase, Index, Event->HasChain, Event->HasOffset, (ULONG)Event->Copied, (PCSTR)Event->Data);
@@ -631,10 +754,11 @@ VOID
 TestExchanged(VOID)
 {
     ok_eq_long(EventCount, 6L);
+    ok(InterlockedExchange(&SliceCount, 0) != 0, "no stream slice was checked\n");
     CheckStream("exchange", 0, 0, FWPS_STREAM_FLAG_SEND, 8, "HELLO001");
     CheckStream("exchange", 1, 1, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 8, "HELLO001");
-    CheckStream("exchange", 2, 1, FWPS_STREAM_FLAG_SEND, 17, "REPLY001");
-    CheckStream("exchange", 3, 0, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 17, "REPLY001");
+    CheckStream("exchange", 2, 1, FWPS_STREAM_FLAG_SEND, 17, "REPLY001-and-more");
+    CheckStream("exchange", 3, 0, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 17, "REPLY001-and-more");
     CheckStream("exchange", 4, 0, FWPS_STREAM_FLAG_SEND, 8, "HELLO002");
     CheckStream("exchange", 5, 1, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 8, "HELLO002");
     trace("metadata %08lx/%08lx, IRQL %u\n", Events[0].Metadata, Events[0].MetadataFlags, Events[0].Irql);
@@ -674,6 +798,7 @@ static
 VOID
 TestTeardown(VOID)
 {
+    PNET_BUFFER_LIST Clone;
     NTSTATUS Status;
 
     if (EngineHandle == NULL)
@@ -689,6 +814,9 @@ TestTeardown(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     Status = FwpsCalloutUnregisterById0(FlowCalloutId);
     ok_eq_hex(Status, STATUS_SUCCESS);
+    Clone = InterlockedExchangePointer((PVOID volatile *)&HeldClone, NULL);
+    if (Clone != NULL)
+        FwpsDiscardClonedStreamData0(Clone, 0, FALSE);
 }
 
 NTSTATUS
@@ -746,6 +874,29 @@ TestMessageHandler(
         case IOCTL_WFPTCP_EXCHANGED:
             TestExchanged();
             break;
+
+        case IOCTL_WFPTCP_ARM_CLONE:
+            return AddFilter(&FWPM_LAYER_STREAM_V4, &TEST_STREAM_CALLOUT, &FWPM_CONDITION_IP_REMOTE_PORT, 4);
+
+        case IOCTL_WFPTCP_CHECK_CLONE:
+        {
+            WFP_EVENT Saved = {0};
+            PNET_BUFFER_LIST Clone;
+            NTSTATUS Status = FwpmFilterDeleteById0(EngineHandle, RetainFilterId);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            Clone = InterlockedExchangePointer((PVOID volatile *)&HeldClone, NULL);
+            ok(Clone != NULL, "missing cloned send indication after blocking marker\n");
+            if (Clone != NULL)
+            {
+                Status = ReadStreamClone(Clone, &Saved);
+                ok(Status == STATUS_SUCCESS && Saved.CloneLength == 8 &&
+                   RtlEqualMemory(Saved.CloneData, "HOLD0001", 8),
+                   "blocked clone status %08lx length %Iu\n", Status, Saved.CloneLength);
+                FwpsDiscardClonedStreamData0(Clone, 0, FALSE);
+            }
+            EventCount = 0;
+            break;
+        }
 
         case IOCTL_WFPTCP_SHUTDOWN:
             TestShutdown();
