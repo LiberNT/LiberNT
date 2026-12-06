@@ -2437,8 +2437,12 @@ static void layout_trim_cluster_group(struct dwrite_textlayout *layout, UINT32 f
         const DWRITE_CLUSTER_METRICS *cluster = &layout->clustermetrics[first_cluster + --(*count)];
         BOOL can_break = cluster->canWrapLineAfter;
 
-        if (allow_whitespace)
-            can_break = cluster->isWhitespace || (*count && layout->clustermetrics[first_cluster + *count - 1].canWrapLineAfter);
+        if (allow_whitespace && *count)
+        {
+            const DWRITE_CLUSTER_METRICS *previous = &layout->clustermetrics[first_cluster + *count - 1];
+
+            can_break = !previous->isWhitespace && (cluster->isWhitespace || previous->canWrapLineAfter);
+        }
 
         *width -= cluster->width;
         if (layout->format.trimming.granularity == DWRITE_TRIMMING_GRANULARITY_CHARACTER || can_break)
