@@ -230,6 +230,7 @@ list(APPEND SOURCE
     secure_dupenv.c
     secure_time.c
     secure_charcvt.c
+    secure_wcsrtombs.c
     testlist.c
     _mbctohira_l.c
 )
