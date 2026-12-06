@@ -2076,7 +2076,7 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
     const UINT32 sbix_formats = DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
             DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
     UINT32 image_formats = fontface->glyph_image_formats & ~outlines;
-    DWRITE_GLYPH_IMAGE_FORMATS vector = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+    DWRITE_GLYPH_IMAGE_FORMATS available = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
     HRESULT hr;
 
     TRACE("%p, %u, %u, %u, %p.\n", iface, glyph, ppem_first, ppem_last, formats);
@@ -2087,38 +2087,40 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
     if (image_formats & DWRITE_GLYPH_IMAGE_FORMATS_SVG)
     {
         if (opentype_get_svg_glyph(fontface, glyph, NULL) == S_OK)
-            vector = DWRITE_GLYPH_IMAGE_FORMATS_SVG;
+            available = DWRITE_GLYPH_IMAGE_FORMATS_SVG;
         image_formats &= ~DWRITE_GLYPH_IMAGE_FORMATS_SVG;
     }
 
-    if (!image_formats)
+    if (fontface->sbix.data && (image_formats & sbix_formats))
     {
-        *formats = vector;
-        return S_OK;
-    }
+        DWRITE_GLYPH_IMAGE_FORMATS bitmap;
 
-    if (fontface->sbix.data && !(image_formats & ~sbix_formats) &&
-            !(fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG))
-    {
         hr = opentype_get_sbix_image(fontface, glyph, ppem_first, ppem_last, DWRITE_GLYPH_IMAGE_FORMATS_NONE,
-                formats, NULL);
+                &bitmap, NULL);
         if (FAILED(hr))
             return hr;
-        *formats |= vector;
-        return S_OK;
+        available |= bitmap;
+        image_formats &= ~sbix_formats;
     }
 
-    if (image_formats == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
+    if (fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG)
     {
         hr = opentype_get_cbdt_png(iface, glyph, ppem_first, ppem_last, NULL, NULL);
         if (FAILED(hr))
             return hr;
-        *formats = vector | (hr == S_OK ? DWRITE_GLYPH_IMAGE_FORMATS_PNG : DWRITE_GLYPH_IMAGE_FORMATS_NONE);
-        return S_OK;
+        if (hr == S_OK)
+            available |= DWRITE_GLYPH_IMAGE_FORMATS_PNG;
+        image_formats &= ~DWRITE_GLYPH_IMAGE_FORMATS_PNG;
     }
 
-    FIXME("Per-glyph color image formats are not implemented.\n");
-    return E_NOTIMPL;
+    if (image_formats)
+    {
+        FIXME("Per-glyph color image formats are not implemented.\n");
+        return E_NOTIMPL;
+    }
+
+    *formats = available;
+    return S_OK;
 }
 
 static DWRITE_GLYPH_IMAGE_FORMATS WINAPI dwritefontface4_GetGlyphImageFormats(IDWriteFontFace5 *iface)
@@ -2128,6 +2130,14 @@ static DWRITE_GLYPH_IMAGE_FORMATS WINAPI dwritefontface4_GetGlyphImageFormats(ID
     TRACE("%p.\n", iface);
 
     return fontface->glyph_image_formats;
+}
+
+static BOOL is_closer_bitmap_strike(UINT32 candidate, UINT32 other, UINT32 requested)
+{
+    if (candidate >= requested)
+        return other < requested || candidate <= other;
+
+    return candidate > other;
 }
 
 static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface, UINT16 glyph,
@@ -2168,7 +2178,24 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface,
 
     if (format == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
     {
+        DWRITE_GLYPH_IMAGE_DATA sbix = {0};
+
+        if (fontface->sbix.data)
+        {
+            hr = opentype_get_sbix_image(fontface, glyph, ppem, ppem, format, NULL, &sbix);
+            if (FAILED(hr))
+                return hr;
+        }
+
         hr = opentype_get_cbdt_png(iface, glyph, ppem, ppem, data, context);
+        if (sbix.imageData && (hr != S_OK || is_closer_bitmap_strike(sbix.pixelsPerEm, data->pixelsPerEm, ppem)))
+        {
+            IDWriteFontFace5_ReleaseFontTable(iface, *context);
+            *data = sbix;
+            *context = NULL;
+            return S_OK;
+        }
+
         return hr == S_FALSE ? S_OK : hr;
     }
 
