@@ -267,6 +267,7 @@ list(APPEND SOURCE
     TransactedFileApis.c
     ProcessorEfficiency.c
     TunnelCache.c
+    UEFIBootOption.c
     UEFIFirmware.c
     VolumeMountPoints.c
     WaitFileHandle.c

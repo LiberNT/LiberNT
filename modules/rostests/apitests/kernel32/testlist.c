@@ -265,6 +265,7 @@ extern void func_ProcessorEfficiency(void);
 extern void func_TunnelCache(void);
 extern void func_TimerResolutionSleep(void);
 extern void func_ThreadContextInCallback(void);
+extern void func_UEFIBootOption(void);
 extern void func_UEFIFirmware(void);
 extern void func_VolumeMountPoints(void);
 extern void func_WaitFileHandle(void);
@@ -559,6 +560,7 @@ const struct test winetest_testlist[] =
     { "TunnelCache",                 func_TunnelCache },
     { "TimerResolutionSleep",        func_TimerResolutionSleep },
     { "ThreadContextInCallback",     func_ThreadContextInCallback },
+    { "UEFIBootOption",              func_UEFIBootOption },
     { "UEFIFirmware",                func_UEFIFirmware },
     { "VolumeMountPoints",           func_VolumeMountPoints },
     { "WaitFileHandle",              func_WaitFileHandle },
