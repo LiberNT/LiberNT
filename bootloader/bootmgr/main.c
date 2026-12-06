@@ -16,6 +16,7 @@
 #define BM_BOOT_TIMEOUT    3
 #define BM_WINDOWS_TITLE   L"Windows Boot Manager"
 #define BM_LIBERNT_TITLE   L"LiberNT"
+#define BM_LINUX_TITLE     L"Linux"
 #define BM_LIBERNT_ENTRY   L"{354fa6e5-5e45-49af-91bf-1fd2754e470a}"
 #define BM_INSTALL_IMAGE_OPTION L"INSTALLIMAGE="
 #define BM_UPDATE_STATE    L"\\EFI\\LiberNT\\Boot\\update.state"
@@ -32,6 +33,7 @@ typedef enum _BM_FOUND_SYSTEM
 {
     BmFoundLiberNT,
     BmFoundWindows,
+    BmFoundLinux,
     BmFoundRemovable
 } BM_FOUND_SYSTEM;
 
@@ -316,6 +318,10 @@ BmAddFoundEntry(
         if (!BmLoadWindowsLogo(Device, &BmLogos[Index]))
             RtlZeroMemory(&BmLogos[Index], sizeof(BmLogos[Index]));
     }
+    else if (System == BmFoundLinux)
+    {
+        RtlStringCchCopyW(Entry->Description, RTL_NUMBER_OF(Entry->Description), BM_LINUX_TITLE);
+    }
     else
     {
         if (FwGetVolumeLabel(Device, Entry->Description, RTL_NUMBER_OF(Entry->Description)))
@@ -331,12 +337,61 @@ BmAddFoundEntry(
     return TRUE;
 }
 
+#define BM_GRUB_PATHS(Vendor) \
+    { IMAGE_FILE_MACHINE_I386, L"\\EFI\\" Vendor L"\\grubia32.efi", L"\\EFI\\" Vendor L"\\shimia32.efi" }, \
+    { IMAGE_FILE_MACHINE_AMD64, L"\\EFI\\" Vendor L"\\grubx64.efi", L"\\EFI\\" Vendor L"\\shimx64.efi" }, \
+    { IMAGE_FILE_MACHINE_THUMB, L"\\EFI\\" Vendor L"\\grubarm.efi", L"\\EFI\\" Vendor L"\\shimarm.efi" }, \
+    { IMAGE_FILE_MACHINE_ARM64, L"\\EFI\\" Vendor L"\\grubaa64.efi", L"\\EFI\\" Vendor L"\\shimaa64.efi" }, \
+    { IMAGE_FILE_MACHINE_RISCV64, L"\\EFI\\" Vendor L"\\grubriscv64.efi", L"\\EFI\\" Vendor L"\\shimriscv64.efi" }
+
+static
+PCWSTR
+BmGetLinuxManagerPath(
+    _In_ PVOID Device)
+{
+    static const struct
+    {
+        USHORT Machine;
+        PCWSTR Grub;
+        PCWSTR Shim;
+    } Paths[] =
+    {
+        BM_GRUB_PATHS(L"ubuntu"),
+        BM_GRUB_PATHS(L"debian"),
+        BM_GRUB_PATHS(L"fedora"),
+        BM_GRUB_PATHS(L"opensuse"),
+        BM_GRUB_PATHS(L"grub"),
+        BM_GRUB_PATHS(L"arch"),
+        BM_GRUB_PATHS(L"manjaro"),
+        BM_GRUB_PATHS(L"linuxmint"),
+        BM_GRUB_PATHS(L"redhat"),
+        BM_GRUB_PATHS(L"centos"),
+        BM_GRUB_PATHS(L"rocky"),
+        BM_GRUB_PATHS(L"almalinux"),
+        BM_GRUB_PATHS(L"kali"),
+        BM_GRUB_PATHS(L"neon"),
+        BM_GRUB_PATHS(L"gentoo"),
+    };
+    ULONG i;
+
+    if (!FwUefiFirmware)
+        return NULL;
+
+    for (i = 0; i < RTL_NUMBER_OF(Paths); i++)
+    {
+        if (Paths[i].Machine == FwApplicationMachine && FwFileExists(Device, Paths[i].Grub))
+            return FwFileExists(Device, Paths[i].Shim) ? Paths[i].Shim : Paths[i].Grub;
+    }
+
+    return NULL;
+}
+
 static
 BOOLEAN
 BmExamineVolume(
     _In_ PVOID Device)
 {
-    PCWSTR Removable, LiberNTManager, WindowsManager;
+    PCWSTR Removable, LiberNTManager, WindowsManager, LinuxManager;
     BOOLEAN Usb, Boot, Added = FALSE;
 
     if (BmPassCount < RTL_NUMBER_OF(BmPassVolumes))
@@ -359,6 +414,10 @@ BmExamineVolume(
     {
         Added = TRUE;
     }
+
+    LinuxManager = BmGetLinuxManagerPath(Device);
+    if (LinuxManager && BmAddFoundEntry(Device, Usb, BmFoundLinux, LinuxManager))
+        Added = TRUE;
 
     if (!Added && Usb && !Boot)
     {
