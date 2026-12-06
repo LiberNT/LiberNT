@@ -4430,7 +4430,7 @@ static BOOL get_truetype_glyph_top(IDWriteFontFace7 *fontface, UINT16 glyph, INT
     return record != NULL;
 }
 
-void opentype_get_static_glyph_metrics(struct dwrite_fontface *face, const UINT16 *glyphs,
+void opentype_adjust_design_glyph_metrics(struct dwrite_fontface *face, const UINT16 *glyphs,
         UINT32 glyph_count, BOOL is_sideways, DWRITE_GLYPH_METRICS *metrics, INT32 *advances)
 {
     struct file_stream_desc desc = {face->stream, face->type, face->index};
@@ -4443,7 +4443,20 @@ void opentype_get_static_glyph_metrics(struct dwrite_fontface *face, const UINT1
     INT32 bold = fontface_get_design_bold_adjustment(face);
 
     if (opentype_has_font_variations(&desc))
+    {
+        if (!oblique)
+            return;
+
+        for (i = 0; i < glyph_count; ++i)
+        {
+            INT64 ymax = (INT64)metrics[i].verticalOriginY - metrics[i].topSideBearing;
+            INT64 right = metrics[i].rightSideBearing - ((ymax * 87) >> 8);
+
+            if (metrics[i].advanceWidth && right >= INT32_MIN && right <= INT32_MAX)
+                metrics[i].rightSideBearing = right;
+        }
         return;
+    }
 
     for (i = 0; i < ARRAY_SIZE(tags); ++i)
     {
