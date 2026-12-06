@@ -5639,6 +5639,7 @@ static void test_system_fallback_scripts(void)
     static const WCHAR *const scripts[] =
     {
         L"\x05d0\x05d1\x05d2\x05ea\xfb2a",
+        L"\x0540\x0561\x0575\x0565\x0580\x0565\x0576",
     };
     IDWriteFontFallback *fallback;
     IDWriteFactory2 *factory;
