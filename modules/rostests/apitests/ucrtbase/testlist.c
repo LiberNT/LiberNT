@@ -195,11 +195,51 @@ extern void func_asinh_range(void);
 extern void func__ismbbgraph_l(void);
 extern void func_wcsicmp(void);
 extern void func_nextafter(void);
+extern void func_strlwr_s(void);
+extern void func_strupr_s(void);
+extern void func_wcslwr_s(void);
+extern void func_strnset_s(void);
+extern void func_strset_s(void);
+extern void func_intcvt_s(void);
+extern void func_wintcvt_s(void);
+extern void func_secure_fltcvt(void);
+extern void func_secure_path(void);
+extern void func_secure_env(void);
+extern void func_secure_ftime(void);
+extern void func_secure_mbscase(void);
+extern void func_secure_mbstring(void);
+extern void func_secure_file(void);
+extern void func_secure_runtime(void);
 extern void func_strerror_s(void);
 extern void func_atan2_quadrants(void);
 extern void func_strtok_s(void);
 extern void func__mbctohira_l(void);
 extern void func_wcschr(void);
+extern void func_secure_dupenv(void);
+extern void func_secure_time(void);
+extern void func_secure_charcvt(void);
+extern void func_secure_wcsrtombs(void);
+extern void func_secure_localtime(void);
+extern void func_secure_fread(void);
+extern void func_secure_fread_nolock(void);
+extern void func_secure_caselocale(void);
+extern void func_secure_fmtout(void);
+extern void func_secure_strtime(void);
+extern void func_secure_streamout(void);
+extern void func_secure_searchenv(void);
+extern void func_secure_bulkcvt(void);
+extern void func_secure_filemisc(void);
+extern void func_secure_scanstr(void);
+extern void func_secure_streamin(void);
+extern void func_secure_mbstok(void);
+extern void func_secure_mktemp(void);
+extern void func_secure_mbsset(void);
+extern void func_secure_vfmtout(void);
+extern void func_secure_mbslocale(void);
+extern void func_secure_mbscopy(void);
+extern void func_secure_mbscat(void);
+extern void func_secure_mbccpy(void);
+extern void func_secure_controlfp(void);
 
 
 extern void func_makepath_s(void);
@@ -400,11 +440,51 @@ const struct test winetest_testlist[] =
     { "_ismbbgraph_l", func__ismbbgraph_l },
     { "wcsicmp", func_wcsicmp },
     { "nextafter", func_nextafter },
+    { "strlwr_s", func_strlwr_s },
+    { "strupr_s", func_strupr_s },
+    { "wcslwr_s", func_wcslwr_s },
+    { "strnset_s", func_strnset_s },
+    { "strset_s", func_strset_s },
+    { "intcvt_s", func_intcvt_s },
+    { "wintcvt_s", func_wintcvt_s },
+    { "secure_fltcvt", func_secure_fltcvt },
+    { "secure_path", func_secure_path },
+    { "secure_env", func_secure_env },
+    { "secure_ftime", func_secure_ftime },
+    { "secure_mbscase", func_secure_mbscase },
+    { "secure_mbstring", func_secure_mbstring },
+    { "secure_file", func_secure_file },
+    { "secure_runtime", func_secure_runtime },
     { "strerror_s", func_strerror_s },
     { "atan2_quadrants", func_atan2_quadrants },
     { "strtok_s", func_strtok_s },
     { "_mbctohira_l", func__mbctohira_l },
     { "wcschr", func_wcschr },
+    { "secure_dupenv", func_secure_dupenv },
+    { "secure_time", func_secure_time },
+    { "secure_charcvt", func_secure_charcvt },
+    { "secure_wcsrtombs", func_secure_wcsrtombs },
+    { "secure_localtime", func_secure_localtime },
+    { "secure_fread", func_secure_fread },
+    { "secure_fread_nolock", func_secure_fread_nolock },
+    { "secure_caselocale", func_secure_caselocale },
+    { "secure_fmtout", func_secure_fmtout },
+    { "secure_strtime", func_secure_strtime },
+    { "secure_streamout", func_secure_streamout },
+    { "secure_searchenv", func_secure_searchenv },
+    { "secure_bulkcvt", func_secure_bulkcvt },
+    { "secure_filemisc", func_secure_filemisc },
+    { "secure_scanstr", func_secure_scanstr },
+    { "secure_streamin", func_secure_streamin },
+    { "secure_mbstok", func_secure_mbstok },
+    { "secure_mktemp", func_secure_mktemp },
+    { "secure_mbsset", func_secure_mbsset },
+    { "secure_vfmtout", func_secure_vfmtout },
+    { "secure_mbslocale", func_secure_mbslocale },
+    { "secure_mbscopy", func_secure_mbscopy },
+    { "secure_mbscat", func_secure_mbscat },
+    { "secure_mbccpy", func_secure_mbccpy },
+    { "secure_controlfp", func_secure_controlfp },
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },

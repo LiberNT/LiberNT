@@ -200,12 +200,51 @@ list(APPEND SOURCE
     _ismbbgraph_l.c
     wcsicmp.c
     nextafter.c
+    strlwr_s.c
+    strupr_s.c
+    wcslwr_s.c
+    strnset_s.c
+    strset_s.c
+    intcvt_s.c
+    wintcvt_s.c
+    secure_fltcvt.c
+    secure_path.c
+    secure_env.c
+    secure_ftime.c
+    secure_mbscase.c
+    secure_mbstring.c
+    secure_file.c
+    secure_runtime.c
     strerror_s.c
     atan2_quadrants.c
     strtok_s.c
     makepath_s.c
     wcschr.c
     wcscat_s.c
+    secure_dupenv.c
+    secure_time.c
+    secure_charcvt.c
+    secure_wcsrtombs.c
+    secure_localtime.c
+    secure_fread.c
+    secure_caselocale.c
+    secure_fmtout.c
+    secure_strtime.c
+    secure_streamout.c
+    secure_searchenv.c
+    secure_bulkcvt.c
+    secure_filemisc.c
+    secure_scanstr.c
+    secure_streamin.c
+    secure_mbstok.c
+    secure_mktemp.c
+    secure_mbsset.c
+    secure_vfmtout.c
+    secure_mbslocale.c
+    secure_mbscopy.c
+    secure_mbscat.c
+    secure_mbccpy.c
+    secure_controlfp.c
     testlist.c
     _mbctohira_l.c
 )
