@@ -236,7 +236,11 @@ static struct record *create_record( struct table *table )
     }
     for (i = 0; i < table->num_cols; i++)
     {
+#ifdef __REACTOS__
+        record->fields[i].type    = table->columns[i].type & COL_TYPE_MASK;
+#else
         record->fields[i].type    = table->columns[i].type;
+#endif
         record->fields[i].u.ival  = 0;
 #ifdef __REACTOS__
         record->fields[i].assigned = FALSE;
