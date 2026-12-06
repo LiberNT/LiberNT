@@ -9391,7 +9391,7 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
     IDWriteTextAnalyzer *analyzer;
     IDWriteFontFace5 *face;
     unsigned int bold, natural, i;
-    INT32 advances[2];
+    INT32 advances[2], blank_advance = -1;
     FLOAT placements[2];
     UINT32 count;
     HRESULT hr;
@@ -9407,24 +9407,41 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
         ok(hr == S_OK, "Creating the sideways face %u returned %#lx.\n", bold, hr);
         if (FAILED(hr)) continue;
 
-        if (variant == 1)
         {
             static const INT32 vertical_origins[] = {840, 740};
             static const INT32 bottom_bearings[] = {360, 160};
+            static const UINT16 blank_glyph = 0;
             DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyph_indices)];
+            INT32 advance;
 
             hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyph_indices, ARRAY_SIZE(glyph_indices), metrics, TRUE);
             ok(hr == S_OK, "Reading design vertical bearings %u returned %#lx.\n", bold, hr);
             if (SUCCEEDED(hr))
                 for (i = 0; i < ARRAY_SIZE(metrics); ++i)
                 {
-                    ok(metrics[i].verticalOriginY == vertical_origins[i] + 20 * bold,
-                            "Design vertical origin %u/%u was %d.\n", bold, i, metrics[i].verticalOriginY);
-                    ok(metrics[i].topSideBearing == 200,
-                            "Design top bearing %u/%u was %d.\n", bold, i, metrics[i].topSideBearing);
-                    ok(metrics[i].bottomSideBearing == bottom_bearings[i],
-                            "Design bottom bearing %u/%u was %d.\n", bold, i, metrics[i].bottomSideBearing);
+                    ok(metrics[i].advanceHeight == design_advances[variant][i] + 20 * bold,
+                            "Design advance height %u/%u/%u was %u.\n", variant, bold, i, metrics[i].advanceHeight);
+                    if (variant == 1)
+                    {
+                        ok(metrics[i].verticalOriginY == vertical_origins[i] + 20 * bold,
+                                "Design vertical origin %u/%u was %d.\n", bold, i, metrics[i].verticalOriginY);
+                        ok(metrics[i].topSideBearing == 200,
+                                "Design top bearing %u/%u was %d.\n", bold, i, metrics[i].topSideBearing);
+                        ok(metrics[i].bottomSideBearing == bottom_bearings[i],
+                                "Design bottom bearing %u/%u was %d.\n", bold, i, metrics[i].bottomSideBearing);
+                    }
                 }
+
+            hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, 1, &blank_glyph, &advance, TRUE);
+            ok(hr == S_OK, "Reading sideways blank advance %u/%u returned %#lx.\n", variant, bold, hr);
+            if (SUCCEEDED(hr))
+            {
+                if (!bold)
+                    blank_advance = advance;
+                else if (blank_advance >= 0)
+                    ok(advance == blank_advance, "Bold sideways blank advance %u was %d, expected %d.\n",
+                            variant, advance, blank_advance);
+            }
         }
 
         hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyph_indices), glyph_indices, advances, TRUE);
