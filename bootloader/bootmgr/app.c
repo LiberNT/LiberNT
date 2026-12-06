@@ -86,7 +86,23 @@ BmStartApplication(
         return FALSE;
     }
 
-    if (BcdDevice.Type == BcdDeviceBoot)
+    if (BcdDevice.Ramdisk && BcdDevice.RamdiskPath[0] != UNICODE_NULL)
+    {
+        if (BcdDevice.Type == BcdDeviceBoot)
+        {
+            Image = FsReadImageFile(NULL, BcdDevice.RamdiskPath, Path, &Size);
+        }
+        else if (DkOpenBcdDevice(&BcdDevice, &Device))
+        {
+            Image = FsReadImageFile(&Device, BcdDevice.RamdiskPath, Path, &Size);
+        }
+        else
+        {
+            FwPrint(L"The volume holding %s was not found.\r\n", BcdDevice.RamdiskPath);
+            return FALSE;
+        }
+    }
+    else if (BcdDevice.Type == BcdDeviceBoot)
     {
         Image = FwReadBootFile(Path, &Size);
     }
