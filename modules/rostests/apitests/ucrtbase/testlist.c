@@ -189,6 +189,7 @@ extern void func_strnlen(void);
 extern void func_round_mode(void);
 extern void func__ismbbtrail_l(void);
 extern void func_difftime64(void);
+extern void func_time_format(void);
 extern void func_trunc(void);
 extern void func__wcreate_locale(void);
 extern void func_crt_error_state(void);
@@ -446,6 +447,7 @@ const struct test winetest_testlist[] =
     { "round_mode", func_round_mode },
     { "_ismbbtrail_l", func__ismbbtrail_l },
     { "difftime64", func_difftime64 },
+    { "time_format", func_time_format },
     { "trunc", func_trunc },
     { "_wcreate_locale", func__wcreate_locale },
     { "crt_error_state", func_crt_error_state },
