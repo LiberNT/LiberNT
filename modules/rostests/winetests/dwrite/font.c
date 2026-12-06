@@ -9588,6 +9588,31 @@ static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWrite
         ok(hr == S_OK && count == 2, "Shaping the nonuniform test glyphs returned %#lx and %u glyphs.\n", hr, count);
         if (SUCCEEDED(hr) && count == 2)
         {
+            if (variant < 2)
+            {
+                static const FLOAT edge_sizes[] = {17.921875f, 12.1875f};
+                static const INT32 edge_heights[][2] = {{1172, 1228}, {2017, 2185}};
+
+                for (natural = 0; natural < 2; ++natural)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, edge_sizes[variant], 1.0f, &transforms[1],
+                            natural, glyphs, 1, metrics, TRUE);
+                    ok(hr == S_OK, "Reading rounded GDI vertical metrics %u/%u/%u returned %#lx.\n",
+                            variant, bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(metrics[0].advanceHeight == edge_heights[variant][bold],
+                                "Rounded GDI vertical height %u/%u/%u was %u.\n",
+                                variant, bold, natural, metrics[0].advanceHeight);
+
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, edge_sizes[variant], 1.0f, &transforms[1],
+                            natural, TRUE, 1, glyphs, advances);
+                    ok(hr == S_OK, "Reading rounded GDI vertical advances %u/%u/%u returned %#lx.\n",
+                            variant, bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(advances[0] == edge_heights[variant][bold], "Rounded GDI vertical advance %u/%u/%u was %d.\n",
+                                variant, bold, natural, advances[0]);
+                }
+            }
             for (i = 0; i < ARRAY_SIZE(transforms); ++i)
             {
                 for (natural = 0; natural < 2; ++natural)
