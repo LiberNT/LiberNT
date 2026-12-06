@@ -147,6 +147,9 @@ static const EXPECTED_ROW ExpectedRows[] =
     {"wcsicmp", 14, -97, 7, 0},
     {"wcsicmp", 15, 97, 7, 0},
     {"wcsicmp", 16, 0, 7, 0},
+    {"wcsicmp-null-left", 0, 2147483647, 22, 1},
+    {"wcsicmp-null-right", 0, 2147483647, 22, 1},
+    {"wcsicmp-null-both", 0, 2147483647, 22, 1},
     {"wcsnicmp", 0, 0, 7, 0},
     {"wcsnicmp", 1, 0, 7, 0},
     {"wcsnicmp", 2, 0, 7, 0},
@@ -163,6 +166,9 @@ static const EXPECTED_ROW ExpectedRows[] =
     {"wcsnicmp", 13, 0, 7, 0},
     {"wcsnicmp", 14, 0, 7, 0},
     {"wcsnicmp", 15, -23, 7, 0},
+    {"wcsnicmp-null-left", 0, 2147483647, 22, 1},
+    {"wcsnicmp-null-right", 0, 2147483647, 22, 1},
+    {"wcsnicmp-null-zero", 0, 2147483647, 22, 1},
     {"memcmp-null-both-zero", 0, 0, 7, 0},
     {"memcmp-null-left-zero", 0, 0, 7, 0},
     {"memcmp-null-right-zero", 0, 0, 7, 0},
@@ -497,6 +503,15 @@ START_TEST(ordinal_compare)
         CheckRow("wcsicmp", Index, Result, errno, InvalidParameters);
     }
 
+    errno = 7;
+    InvalidParameters = 0;
+    CheckRow("wcsicmp-null-left", 0, Wcsicmp(NULL, L"a"), errno, InvalidParameters);
+    errno = 7;
+    InvalidParameters = 0;
+    CheckRow("wcsicmp-null-right", 0, Wcsicmp(L"a", NULL), errno, InvalidParameters);
+    errno = 7;
+    InvalidParameters = 0;
+    CheckRow("wcsicmp-null-both", 0, Wcsicmp(NULL, NULL), errno, InvalidParameters);
 
     for (Index = 0; Index < ARRAYSIZE(WcsniCases); ++Index)
     {
@@ -507,6 +522,15 @@ START_TEST(ordinal_compare)
         CheckRow("wcsnicmp", Index, Result, errno, InvalidParameters);
     }
 
+    errno = 7;
+    InvalidParameters = 0;
+    CheckRow("wcsnicmp-null-left", 0, Wcsnicmp(NULL, L"a", 1), errno, InvalidParameters);
+    errno = 7;
+    InvalidParameters = 0;
+    CheckRow("wcsnicmp-null-right", 0, Wcsnicmp(L"a", NULL, 1), errno, InvalidParameters);
+    errno = 7;
+    InvalidParameters = 0;
+    CheckRow("wcsnicmp-null-zero", 0, Wcsnicmp(NULL, NULL, 0), errno, InvalidParameters);
 
     errno = 7;
     CheckRow("memcmp-null-both-zero", 0, Memcmp(NULL, NULL, 0), errno, 0);
