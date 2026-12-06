@@ -9842,6 +9842,59 @@ release_factory:
     IDWriteFactory_Release(factory);
 }
 
+static void test_design_glyph_bearings(void)
+{
+    static const UINT16 glyphs[] = {1, 2};
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int i, bold, sideways;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(4), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the design bearings fixture failed, error %lu.\n", GetLastError());
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the design bearings fixture loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the design bearings fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+        IDWriteFontFace *face;
+
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating the design bearings face %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr)) break;
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            hr = IDWriteFontFace_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, sideways);
+            ok(hr == S_OK, "Reading design bearings %u/%u returned %#lx.\n", bold, sideways, hr);
+            if (FAILED(hr)) continue;
+            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+            {
+                ok(metrics[i].leftSideBearing == 20, "Static left design bearing %u/%u/%u was %d, expected 20.\n",
+                        bold, sideways, i, metrics[i].leftSideBearing);
+                ok(metrics[i].rightSideBearing == 24, "Static right design bearing %u/%u/%u was %d, expected 24.\n",
+                        bold, sideways, i, metrics[i].rightSideBearing);
+            }
+        }
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
 static void test_variable_glyph_advances(void)
 {
     static const float widths[] = {75.0f, 100.0f, 125.0f};
@@ -11560,6 +11613,7 @@ START_TEST(font)
     test_GetDesignGlyphAdvances();
     test_variable_glyph_advances();
     test_bold_design_width();
+    test_design_glyph_bearings();
     test_IsMonospacedFont();
     test_GetGlyphRunOutline();
     test_GetEudcFontCollection();

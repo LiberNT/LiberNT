@@ -643,6 +643,8 @@ struct dwrite_colorglyph {
 };
 
 extern UINT16 opentype_get_glyph_design_advance(struct dwrite_fontface *face, UINT16 glyph, BOOL vertical);
+extern void opentype_get_static_glyph_bearings(struct dwrite_fontface *face, const UINT16 *glyphs,
+        UINT32 glyph_count, DWRITE_GLYPH_METRICS *metrics);
 extern UINT16 opentype_get_shared_hvar_advance(const struct file_stream_desc *desc, UINT16 *advance);
 extern HRESULT opentype_get_colr_glyph(const struct dwrite_fonttable *table, UINT16 glyph,
         struct dwrite_colorglyph *color_glyph);
