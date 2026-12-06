@@ -585,6 +585,8 @@ extern DWRITE_PAINT_FEATURE_LEVEL fontface_get_paint_feature_level(IDWriteFontFa
         DWRITE_GLYPH_IMAGE_FORMATS format);
 extern HRESULT create_paint_reader(IDWriteFontFace7 *fontface, DWRITE_GLYPH_IMAGE_FORMATS format,
         DWRITE_PAINT_FEATURE_LEVEL level, IDWritePaintReader **reader);
+extern HRESULT opentype_get_cbdt_png(IDWriteFontFace7 *fontface, UINT16 glyph, UINT32 first, UINT32 last,
+        DWRITE_GLYPH_IMAGE_DATA *data, void **context);
 extern DWRITE_CONTAINER_TYPE opentype_analyze_container_type(void const *, UINT32);
 extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsigned int count,
         const UINT16 *glyphs, INT32 *values);
