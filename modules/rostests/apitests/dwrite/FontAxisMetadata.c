@@ -4857,6 +4857,95 @@ static void test_dual_bitmap_glyph_images(IDWriteFactory7 *factory, const WCHAR 
     IDWriteFontFace5_Release(face);
 }
 
+static void test_cbdt_bgra_glyph_images(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const struct
+    {
+        const WCHAR *filename;
+        BOOL big;
+    } fixtures[] =
+    {
+        {L"BGRA1.TTF", FALSE},
+        {L"BGRA2.TTF", FALSE},
+        {L"BGRA5.TTF", TRUE},
+        {L"BGRA6.TTF", TRUE},
+        {L"BGRA7.TTF", TRUE},
+    };
+    static const struct glyph_image_origins small_origins = {{1, 4}, {6, 4}, {4, -9}, {4, 7}};
+    static const struct glyph_image_origins big_origins = {{1, 4}, {6, 4}, {2, -3}, {2, 6}};
+    static const DWRITE_GLYPH_IMAGE_FORMATS bgra = DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
+    static const UINT32 codepoints[] = {'A', '!', 'B'};
+    static const UINT32 sizes[] = {12, 16, 24};
+    static const BYTE pixels[] = {48, 12, 80, 128, 20, 30, 60, 96};
+    unsigned int i, j;
+
+    for (i = 0; i < ARRAYSIZE(fixtures); ++i)
+    {
+        const struct glyph_image_origins *origins = fixtures[i].big ? &big_origins : &small_origins;
+        IDWriteFontFaceReference1 *reference;
+        UINT16 glyphs[ARRAYSIZE(codepoints)] = {0};
+        DWRITE_GLYPH_IMAGE_FORMATS formats;
+        IDWriteFontFace5 *face;
+        IDWriteFontFile *file;
+        WCHAR path[MAX_PATH];
+        HRESULT hr;
+
+        if (!make_font_path(path, ARRAYSIZE(path), directory, fixtures[i].filename))
+            continue;
+
+        hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+        ok(hr == S_OK, "Creating BGRA fixture %ls returned %#lx.\n", path, hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
+        IDWriteFontFile_Release(file);
+        ok(hr == S_OK, "Creating the BGRA font reference returned %#lx.\n", hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+        IDWriteFontFaceReference1_Release(reference);
+        ok(hr == S_OK, "Creating the BGRA font face returned %#lx.\n", hr);
+        if (FAILED(hr))
+            continue;
+
+        formats = IDWriteFontFace5_GetGlyphImageFormats(face);
+        ok(formats == (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | bgra), "Unexpected BGRA face formats %#x.\n", formats);
+        hr = IDWriteFontFace5_GetGlyphIndices(face, codepoints, ARRAYSIZE(codepoints), glyphs);
+        ok(hr == S_OK && glyphs[0] == 4 && glyphs[1] == 3 && glyphs[2] == 5,
+           "Mapping BGRA fixture glyphs returned %#lx and %u, %u, %u.\n", hr, glyphs[0], glyphs[1], glyphs[2]);
+        for (j = 0; j < ARRAYSIZE(glyphs); ++j)
+        {
+            hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[j], 16, 16, &formats);
+            ok(hr == S_OK && formats == (j == 1 ? DWRITE_GLYPH_IMAGE_FORMATS_NONE : bgra),
+               "BGRA glyph %u returned %#lx and %#x.\n", glyphs[j], hr, formats);
+        }
+        hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[0], 12, 12, &formats);
+        ok(hr == S_OK && formats == DWRITE_GLYPH_IMAGE_FORMATS_NONE,
+           "The BGRA glyph query at 12 ppem returned %#lx and %#x.\n", hr, formats);
+
+        for (j = 0; j < ARRAYSIZE(sizes); ++j)
+        {
+            DWRITE_GLYPH_IMAGE_DATA data = {0};
+            void *context = NULL;
+
+            hr = IDWriteFontFace5_GetGlyphImageData(face, glyphs[0], sizes[j], bgra, &data, &context);
+            ok(hr == S_OK && data.imageData && data.imageDataSize == 60 && !memcmp(data.imageData, pixels, sizeof(pixels)),
+               "BGRA image at %u ppem returned %#lx, data %p and %u bytes.\n", sizes[j], hr,
+               data.imageData, data.imageDataSize);
+            ok(data.pixelsPerEm == 16 && data.pixelSize.width == 3 && data.pixelSize.height == 5,
+               "BGRA image returned %u ppem and %ux%u pixels.\n", data.pixelsPerEm, data.pixelSize.width, data.pixelSize.height);
+            ok(data.horizontalLeftOrigin.x == origins->left.x && data.horizontalLeftOrigin.y == origins->left.y &&
+               data.horizontalRightOrigin.x == origins->right.x && data.horizontalRightOrigin.y == origins->right.y &&
+               data.verticalTopOrigin.x == origins->top.x && data.verticalTopOrigin.y == origins->top.y &&
+               data.verticalBottomOrigin.x == origins->bottom.x && data.verticalBottomOrigin.y == origins->bottom.y,
+               "The BGRA image at %u ppem returned unexpected origins.\n", sizes[j]);
+            if (data.imageData)
+                IDWriteFontFace5_ReleaseGlyphImageData(face, context);
+        }
+        IDWriteFontFace5_Release(face);
+    }
+}
+
 static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
@@ -5179,6 +5268,9 @@ START_TEST(FontAxisMetadata)
         if (make_font_path(path, ARRAYSIZE(path), directory, L"CBDTTIE.TTF"))
             test_dual_bitmap_glyph_images(factory, path, TRUE);
     }
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BGRA_BITMAP_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+        test_cbdt_bgra_glyph_images(factory, directory);
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_SPARSE_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
     {
