@@ -10132,6 +10132,42 @@ release_factory:
     IDWriteFactory_Release(factory);
 }
 
+static void check_cff_gdi_vertical_metrics(IDWriteFontFace5 *face, const UINT16 glyphs[3],
+        const DWRITE_GLYPH_METRICS design[3], unsigned int simulation, BOOL sideways)
+{
+    static const DWRITE_MATRIX affine = {1.5f, 0.25f, -0.5f, 1.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX nonuniform = {1.5f, 0.0f, 0.0f, 0.75f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX rotated = {0.0f, 1.5f, -1.5f, 0.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX *const transforms[] = {&affine, NULL, &nonuniform, &rotated};
+    DWRITE_GLYPH_METRICS metrics[3];
+    unsigned int i, mode, transform, count = ARRAY_SIZE(transforms);
+    HRESULT hr;
+
+    if ((simulation & DWRITE_FONT_SIMULATIONS_BOLD) ||
+            (sideways && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE)))
+        count = 1;
+
+    for (transform = 0; transform < count; ++transform)
+        for (mode = 0; mode < 2; ++mode)
+        {
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 33.0f, 1.25f, transforms[transform],
+                    mode, glyphs, ARRAY_SIZE(metrics), metrics, sideways);
+            ok(hr == S_OK, "Reading CFF GDI metrics %u/%u/%u/%u returned %#lx.\n",
+                    simulation, sideways, transform, mode, hr);
+            if (FAILED(hr)) continue;
+
+            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                ok(metrics[i].advanceHeight == design[i].advanceHeight &&
+                        metrics[i].verticalOriginY == design[i].verticalOriginY &&
+                        metrics[i].topSideBearing == design[i].topSideBearing &&
+                        metrics[i].bottomSideBearing == design[i].bottomSideBearing,
+                        "CFF GDI vertical metrics %u/%u/%u/%u/%u were %u, %d, %d, %d, expected %u, %d, %d, %d.\n",
+                        simulation, sideways, transform, mode, i, metrics[i].advanceHeight, metrics[i].verticalOriginY,
+                        metrics[i].topSideBearing, metrics[i].bottomSideBearing, design[i].advanceHeight,
+                        design[i].verticalOriginY, design[i].topSideBearing, design[i].bottomSideBearing);
+        }
+}
+
 static void check_cff_vertical_design_metrics(IDWriteFontResource *resource, BOOL variable)
 {
     static const UINT16 glyphs[] = {0, 1, 2};
@@ -10188,6 +10224,7 @@ static void check_cff_vertical_design_metrics(IDWriteFontResource *resource, BOO
                         variable, simulation, sideways, i, metrics[i].advanceHeight, metrics[i].verticalOriginY,
                         metrics[i].topSideBearing, metrics[i].bottomSideBearing, height, origin, top, bottom);
             }
+            check_cff_gdi_vertical_metrics(face, glyphs, metrics, simulation, sideways);
         }
         IDWriteFontFace5_Release(face);
     }
