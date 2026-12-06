@@ -6972,6 +6972,25 @@ static void test_text_format_axes(void)
     IDWriteTextFormat3_Release(format3);
     IDWriteTextFormat_Release(format);
 
+    axes[0].axisTag = DWRITE_FONT_AXIS_TAG_WEIGHT;
+    axes[0].value = 650.0f;
+    axes[1].axisTag = DWRITE_FONT_AXIS_TAG_WIDTH;
+    axes[1].value = 87.5f;
+    hr = IDWriteFactory6_CreateTextFormat(factory, L"test_family", NULL, axes, ARRAY_SIZE(axes), 10.0f, L"en-us", &format3);
+    ok(hr == S_OK, "Creating a format with axes returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        memset(axes, 0, sizeof(axes));
+        count = IDWriteTextFormat3_GetFontAxisValueCount(format3);
+        ok(count == 2, "Unexpected factory axis count %u.\n", count);
+        hr = IDWriteTextFormat3_GetFontAxisValues(format3, axes, ARRAY_SIZE(axes));
+        ok(hr == S_OK, "Reading factory axis values returned %#lx.\n", hr);
+        ok(axes[0].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && axes[0].value == 650.0f,
+                "Unexpected factory weight axis %#x, %.2f.\n", axes[0].axisTag, axes[0].value);
+        ok(axes[1].axisTag == DWRITE_FONT_AXIS_TAG_WIDTH && axes[1].value == 87.5f,
+                "Unexpected factory width axis %#x, %.2f.\n", axes[1].axisTag, axes[1].value);
+        IDWriteTextFormat3_Release(format3);
+    }
     IDWriteFactory6_Release(factory);
 }
 

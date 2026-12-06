@@ -141,18 +141,19 @@ HRESULT format_set_linespacing(struct dwrite_textformat_data *format, DWRITE_LIN
 HRESULT format_set_font_axisvalues(struct dwrite_textformat_data *format, DWRITE_FONT_AXIS_VALUE const *axis_values,
         unsigned int num_values)
 {
-    free(format->axis_values);
-    format->axis_values = NULL;
-    format->axis_values_count = 0;
+    DWRITE_FONT_AXIS_VALUE *values = NULL;
 
     if (num_values)
     {
-        if (!(format->axis_values = calloc(num_values, sizeof(*axis_values))))
+        if (!axis_values) return E_INVALIDARG;
+        if (!(values = calloc(num_values, sizeof(*values))))
             return E_OUTOFMEMORY;
-        memcpy(format->axis_values, axis_values, num_values * sizeof(*axis_values));
-        format->axis_values_count = num_values;
+        memcpy(values, axis_values, num_values * sizeof(*values));
     }
 
+    free(format->axis_values);
+    format->axis_values = values;
+    format->axis_values_count = num_values;
     return S_OK;
 }
 
