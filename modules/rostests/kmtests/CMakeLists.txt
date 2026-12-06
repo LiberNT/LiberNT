@@ -732,6 +732,7 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltmgr_names/fltmgr_names_user.c
     fltmgr/fltmgr_load/fltmgr_user.c
     fltmgr/fltmgr_register/fltmgr_reg_user.c
+    fltmgr/fltstab/fltstab_user.c
 
     ntos_cm/CmFlushReaders_user.c
     ntos_fsrtl/FsRtlUncProvider_user.c
@@ -876,6 +877,8 @@ add_dependencies(kmtest_drivers
     fltmgr_create
     fltmgrreg_drv
     ntfscase_drv
+    fltstab_drv
+    fltstabshim_drv
     ntfstxfrecovery_drv
     hidp_drv
     ioadddeviceunload_drv
