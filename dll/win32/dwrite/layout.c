@@ -2799,7 +2799,12 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
                             next explicit or allowed break;
                CHARACTER - break at any cluster boundary; */
 
+#ifdef __REACTOS__
+            if (!layout->clustermetrics[end_cluster].isWhitespace ||
+                    (wrap_mode == DWRITE_WORD_WRAPPING_WHOLE_WORD && !layout->clustermetrics[end_cluster].canWrapLineAfter))
+#else
             if (!(layout->clustermetrics[end_cluster].isWhitespace))
+#endif
             {
                 switch (wrap_mode)
                 {
