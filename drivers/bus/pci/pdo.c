@@ -6865,6 +6865,31 @@ PdoCompleteWaitWake(
 }
 
 static
+VOID
+PdoApplyWakeForSystemState(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ SYSTEM_POWER_STATE SystemState)
+{
+    SYSTEM_POWER_STATE ArmedState = PowerSystemUnspecified;
+    BOOLEAN Pending;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    KeAcquireSpinLock(&DeviceExtension->WaitWakeSpinLock, &OldIrql);
+    Pending = DeviceExtension->WaitWakeIrp != NULL;
+    if (Pending)
+        ArmedState = DeviceExtension->WaitWakeSystemState;
+    KeReleaseSpinLock(&DeviceExtension->WaitWakeSpinLock, OldIrql);
+
+    if (!Pending)
+        return;
+
+    ASSERT(ArmedState < PowerSystemMaximum);
+    PdoSetPmeEnable(DeviceExtension, SystemState <= ArmedState);
+}
+
+static
 NTSTATUS
 PdoWaitWake(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -6902,6 +6927,7 @@ PdoWaitWake(
 
     IoMarkIrpPending(Irp);
     DeviceExtension->WaitWakeIrp = Irp;
+    DeviceExtension->WaitWakeSystemState = SystemState;
     IoSetCancelRoutine(Irp, PdoWaitWakeCancel);
     if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
     {
@@ -7129,6 +7155,8 @@ PdoPowerControl(
 
                 DPRINT("PDO IRP_MN_SET_POWER: System state S%d\n",
                        IrpSp->Parameters.Power.State.SystemState - PowerSystemWorking);
+
+                PdoApplyWakeForSystemState(DeviceExtension, IrpSp->Parameters.Power.State.SystemState);
 
                 if (Device && !Device->IsDebuggingDevice)
                 {
