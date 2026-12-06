@@ -1179,8 +1179,108 @@ void FlagsRedrawWindowTest(void)
     ok(0 == TestRedrawWindow2(&testRW, &testRWcompare),"Test36 fail\n");
 }
 
+static INT UnpaintedPaints;
+
+static LRESULT CALLBACK UnpaintedWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    if (Msg == WM_PAINT)
+    {
+        UnpaintedPaints++;
+        return 0;
+    }
+    return DefWindowProcW(hWnd, Msg, wParam, lParam);
+}
+
+static void UpdateRegionAfterMoveTest(void)
+{
+    WNDCLASSW Class = {0};
+    HWND Parent, Child;
+    RECT Rect, Expected = {0, 0, 50, 10};
+    HRGN Region;
+    INT Type;
+    BOOL ret;
+
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.hbrBackground = GetStockObject(WHITE_BRUSH);
+    Class.lpszClassName = L"MovedUpdateRegion";
+    RegisterClassW(&Class);
+
+    Parent = CreateWindowExW(0, Class.lpszClassName, L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             100, 100, 300, 300, NULL, NULL, Class.hInstance, NULL);
+    ok(Parent != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    Child = CreateWindowExW(0, Class.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
+                            10, 10, 50, 50, Parent, NULL, Class.hInstance, NULL);
+    ok(Child != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Parent || !Child)
+        goto Cleanup;
+
+    UpdateWindow(Parent);
+    UpdateWindow(Child);
+    ok(!GetUpdateRect(Child, &Rect, FALSE), "The child is dirty before the test: %s\n", wine_dbgstr_rect(&Rect));
+
+    InvalidateRect(Child, &Expected, FALSE);
+    ret = MoveWindow(Child, 10, 30, 50, 50, FALSE);
+    ok(ret, "MoveWindow failed, error %lu\n", GetLastError());
+
+    ret = GetUpdateRect(Child, &Rect, FALSE);
+    ok(ret, "GetUpdateRect found no update region after the move\n");
+    ok(EqualRect(&Rect, &Expected), "Update rect after the move is %s, expected %s\n",
+       wine_dbgstr_rect(&Rect), wine_dbgstr_rect(&Expected));
+
+    Region = CreateRectRgn(0, 0, 0, 0);
+    Type = GetUpdateRgn(Child, Region, FALSE);
+    ok(Type == SIMPLEREGION, "GetUpdateRgn returned %d, expected SIMPLEREGION\n", Type);
+    GetRgnBox(Region, &Rect);
+    ok(EqualRect(&Rect, &Expected), "Update region after the move is %s, expected %s\n",
+       wine_dbgstr_rect(&Rect), wine_dbgstr_rect(&Expected));
+    DeleteObject(Region);
+
+    UpdateWindow(Child);
+    ok(!GetUpdateRect(Child, &Rect, FALSE), "The child is still dirty after UpdateWindow: %s\n", wine_dbgstr_rect(&Rect));
+
+    ret = MoveWindow(Child, 10, 30, 50, 40, TRUE);
+    ok(ret, "MoveWindow failed, error %lu\n", GetLastError());
+    UpdateWindow(Child);
+    ok(!GetUpdateRect(Child, &Rect, FALSE), "The child is dirty after shrinking: %s\n", wine_dbgstr_rect(&Rect));
+
+    ret = MoveWindow(Child, 10, 30, 50, 50, TRUE);
+    ok(ret, "MoveWindow failed, error %lu\n", GetLastError());
+    ret = GetUpdateRect(Child, &Rect, FALSE);
+    ok(ret, "Growing the child left no update region\n");
+    ret = MoveWindow(Child, 10, 30, 50, 40, TRUE);
+    ok(ret, "MoveWindow failed, error %lu\n", GetLastError());
+
+    SetRect(&Expected, 0, 0, 0, 0);
+    ret = GetUpdateRect(Child, &Rect, FALSE);
+    ok(ret, "The update region outside the client area is already gone\n");
+    ok(EqualRect(&Rect, &Expected), "Update rect outside the client area is %s, expected %s\n",
+       wine_dbgstr_rect(&Rect), wine_dbgstr_rect(&Expected));
+    Region = CreateRectRgn(0, 0, 0, 0);
+    Type = GetUpdateRgn(Child, Region, FALSE);
+    ok(Type == NULLREGION, "GetUpdateRgn returned %d, expected NULLREGION\n", Type);
+    DeleteObject(Region);
+    {
+        MSG Msg;
+        INT i;
+
+        SetWindowLongPtrW(Child, GWLP_WNDPROC, (LONG_PTR)UnpaintedWndProc);
+        UnpaintedPaints = 0;
+        for (i = 0; i < 50 && PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE); i++)
+            DispatchMessageW(&Msg);
+        ok(UnpaintedPaints == 1, "The child got %d WM_PAINT messages for an update region outside its client area, expected 1\n", UnpaintedPaints);
+        ok(!GetUpdateRect(Child, &Rect, FALSE), "The child kept its update region after an unprocessed WM_PAINT: %s\n", wine_dbgstr_rect(&Rect));
+    }
+
+Cleanup:
+    if (Child) DestroyWindow(Child);
+    if (Parent) DestroyWindow(Parent);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
 START_TEST(RedrawWindow)
 {    
     FlagsRedrawWindowTest();
     GetMessageRedrawWindowTest();
+    UpdateRegionAfterMoveTest();
 }
