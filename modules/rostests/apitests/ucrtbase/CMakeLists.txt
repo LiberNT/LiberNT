@@ -156,6 +156,7 @@ list(APPEND SOURCE
     strpbrk.c
     mbtowc.c
     splitpath_s.c
+    strcat_s.c
     strncat_s.c
     wcstombs_s.c
     ../crt/sqrt.c
@@ -192,6 +193,7 @@ list(APPEND SOURCE
     wcstoll_range.c
     ../crt/wcsstr.c
     ../crt/wctomb.c
+    strcpy_s.c
     strncpy_s.c
     wcstod_subject.c
     wcscspn.c
