@@ -1636,8 +1636,13 @@ static HRESULT WINAPI TriggerCollection_Create(ITriggerCollection *iface, TASK_T
     case TASK_TRIGGER_IDLE:
     case TASK_TRIGGER_BOOT:
     case TASK_TRIGGER_SESSION_STATE_CHANGE:
+#ifdef __REACTOS__
         hr = Trigger_create(type, &created);
         break;
+#else
+        FIXME("Unimplemented type %d\n", type);
+        return E_NOTIMPL;
+#endif
     default:
         return E_INVALIDARG;
     }
