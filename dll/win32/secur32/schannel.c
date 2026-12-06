@@ -304,6 +304,36 @@ static SECURITY_STATUS schan_QueryCredentialsAttributes(
     switch (ulAttribute)
     {
     case SECPKG_ATTR_SUPPORTED_ALGS:
+#ifdef __REACTOS__
+        if (pBuffer)
+        {
+            static const ALG_ID algs[] =
+            {
+                CALG_AES_128, CALG_AES_256, CALG_RC4, CALG_3DES, CALG_DES, CALG_MD5, CALG_SHA1,
+                CALG_SHA_256, CALG_SHA_384, CALG_SHA_512,
+                CALG_RSA_SIGN, CALG_DH_EPHEM, CALG_ECDH_EPHEM, CALG_DSS_SIGN, CALG_ECDSA,
+            };
+            static const DWORD sha2_protocols = SP_PROT_TLS1_2 | SP_PROT_DTLS1_2 | SP_PROT_TLS1_3;
+            SecPkgCred_SupportedAlgs *r = pBuffer;
+            DWORD i, count = 0;
+
+            if (!(r->palgSupportedAlgs = RtlAllocateHeap(GetProcessHeap(), 0, sizeof(algs))))
+                return SEC_E_INSUFFICIENT_MEMORY;
+            for (i = 0; i < ARRAY_SIZE(algs); i++)
+            {
+                if ((algs[i] == CALG_SHA_256 || algs[i] == CALG_SHA_384 || algs[i] == CALG_SHA_512) &&
+                    !(cred->enabled_protocols & sha2_protocols))
+                    continue;
+                r->palgSupportedAlgs[count++] = algs[i];
+            }
+            assert(count <= ARRAY_SIZE(algs));
+            r->cSupportedAlgs = count;
+            ret = SEC_E_OK;
+        }
+        else
+            ret = SEC_E_INTERNAL_ERROR;
+        break;
+#else
         if (pBuffer)
         {
             /* FIXME: get from CryptoAPI */
@@ -313,6 +343,7 @@ static SECURITY_STATUS schan_QueryCredentialsAttributes(
         else
             ret = SEC_E_INTERNAL_ERROR;
         break;
+#endif
     case SECPKG_ATTR_CIPHER_STRENGTHS:
         if (pBuffer)
         {
