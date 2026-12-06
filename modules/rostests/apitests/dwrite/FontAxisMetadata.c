@@ -4759,6 +4759,104 @@ static void test_mixed_glyph_image_formats(IDWriteFactory7 *factory, const WCHAR
     }
 }
 
+static void test_dual_bitmap_glyph_images(IDWriteFactory7 *factory, const WCHAR *path, BOOL tied)
+{
+    static const DWRITE_GLYPH_IMAGE_FORMATS png = DWRITE_GLYPH_IMAGE_FORMATS_PNG;
+    static const DWRITE_GLYPH_IMAGE_FORMATS tiff = DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
+    static const UINT32 codepoints[] = {0x1f600, 0x2764, 'A'};
+    static const struct
+    {
+        UINT32 glyph, first, last;
+        DWRITE_GLYPH_IMAGE_FORMATS formats;
+    } queries[] =
+    {
+        {0, 24, 24, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+        {0, 48, 48, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+        {0, 109, 109, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+        {1, 24, 24, DWRITE_GLYPH_IMAGE_FORMATS_TIFF},
+        {1, 24, 109, DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF},
+        {1, 109, 109, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+        {2, 24, 109, DWRITE_GLYPH_IMAGE_FORMATS_NONE},
+    };
+    static const struct dual_bitmap_image
+    {
+        UINT32 glyph, request, ppem, size, width, height;
+        DWRITE_GLYPH_IMAGE_FORMATS format;
+    } images[] =
+    {
+        {0, 24, 24, 78, 10, 12, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+        {0, 80, 109, 3390, 136, 128, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+        {0, 109, 109, 3390, 136, 128, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+        {0, 200, 109, 3390, 136, 128, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+        {1, 24, 109, 1145, 136, 128, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+        {1, 109, 24, 445, 19, 17, DWRITE_GLYPH_IMAGE_FORMATS_TIFF},
+    };
+    static const struct dual_bitmap_image shared_strike = {0, 109, 109, 87, 20, 18, DWRITE_GLYPH_IMAGE_FORMATS_PNG};
+    static const BYTE png_signature[] = {0x89, 'P', 'N', 'G'}, tiff_signature[] = {'I', 'I', 42, 0};
+    IDWriteFontFaceReference1 *reference;
+    UINT16 glyphs[ARRAYSIZE(codepoints)] = {0};
+    DWRITE_GLYPH_IMAGE_FORMATS formats;
+    IDWriteFontFace5 *face;
+    IDWriteFontFile *file;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating dual bitmap fixture %ls returned %#lx.\n", path, hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the dual bitmap font reference returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+    IDWriteFontFaceReference1_Release(reference);
+    ok(hr == S_OK, "Creating the dual bitmap font face returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    formats = IDWriteFontFace5_GetGlyphImageFormats(face);
+    ok(formats == (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | png | tiff), "Unexpected dual bitmap face formats %#x.\n", formats);
+    hr = IDWriteFontFace5_GetGlyphIndices(face, codepoints, ARRAYSIZE(codepoints), glyphs);
+    ok(hr == S_OK && glyphs[0] == 883 && glyphs[1] == 168 && !glyphs[2],
+       "Mapping dual bitmap fixture glyphs returned %#lx and %u, %u, %u.\n", hr, glyphs[0], glyphs[1], glyphs[2]);
+
+    for (i = 0; i < ARRAYSIZE(queries); ++i)
+    {
+        DWRITE_GLYPH_IMAGE_FORMATS expected = tied && queries[i].first == 48 ?
+                DWRITE_GLYPH_IMAGE_FORMATS_NONE : queries[i].formats;
+
+        formats = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE;
+        hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[queries[i].glyph], queries[i].first, queries[i].last, &formats);
+        ok(hr == S_OK && formats == expected, "Query %u returned %#lx and %#x, expected %#x.\n",
+           i, hr, formats, expected);
+    }
+    for (i = 0; i < ARRAYSIZE(images); ++i)
+    {
+        const struct dual_bitmap_image *expected = &images[i];
+        const BYTE *signature = images[i].format == png ? png_signature : tiff_signature;
+        DWRITE_GLYPH_IMAGE_DATA data = {0};
+        void *context = NULL;
+
+        if (tied && !images[i].glyph && (images[i].request == 80 || images[i].request == 109))
+            expected = &shared_strike;
+
+        hr = IDWriteFontFace5_GetGlyphImageData(face, glyphs[images[i].glyph], images[i].request, images[i].format,
+                &data, &context);
+        ok(hr == S_OK && data.imageData && data.imageDataSize == expected->size &&
+           !memcmp(data.imageData, signature, sizeof(png_signature)),
+           "Image %u returned %#lx, data %p and %u bytes.\n", i, hr, data.imageData, data.imageDataSize);
+        ok(data.pixelsPerEm == expected->ppem && data.pixelSize.width == expected->width &&
+           data.pixelSize.height == expected->height,
+           "Image %u returned %u ppem and %ux%u pixels.\n", i, data.pixelsPerEm,
+           data.pixelSize.width, data.pixelSize.height);
+        if (data.imageData)
+            IDWriteFontFace5_ReleaseGlyphImageData(face, context);
+    }
+    IDWriteFontFace5_Release(face);
+}
+
 static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
@@ -5071,6 +5169,16 @@ START_TEST(FontAxisMetadata)
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_MIXED_IMAGE_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
         test_mixed_glyph_image_formats(factory, directory);
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_DUAL_BITMAP_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+    {
+        WCHAR path[MAX_PATH];
+
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"CBDTSBIX.TTF"))
+            test_dual_bitmap_glyph_images(factory, path, FALSE);
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"CBDTTIE.TTF"))
+            test_dual_bitmap_glyph_images(factory, path, TRUE);
+    }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_SPARSE_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
     {
