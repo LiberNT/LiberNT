@@ -218,6 +218,7 @@ extern void func_secure_dupenv(void);
 extern void func_secure_time(void);
 extern void func_secure_charcvt(void);
 extern void func_secure_wcsrtombs(void);
+extern void func_secure_localtime(void);
 
 
 extern void func_makepath_s(void);
@@ -441,6 +442,7 @@ const struct test winetest_testlist[] =
     { "secure_time", func_secure_time },
     { "secure_charcvt", func_secure_charcvt },
     { "secure_wcsrtombs", func_secure_wcsrtombs },
+    { "secure_localtime", func_secure_localtime },
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },

@@ -224,6 +224,7 @@ list(APPEND SOURCE
     secure_time.c
     secure_charcvt.c
     secure_wcsrtombs.c
+    secure_localtime.c
     testlist.c
     _mbctohira_l.c
 )
