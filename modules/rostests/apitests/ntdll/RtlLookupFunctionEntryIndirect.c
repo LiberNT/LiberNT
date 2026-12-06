@@ -120,7 +120,23 @@ START_TEST(RtlLookupFunctionEntryIndirect)
        Entry, (PBYTE)Module + PDATA_RVA);
     ok(ImageBase == (DWORD64)(ULONG_PTR)Module, "image base %I64x, expected %p\n", ImageBase, Module);
     if (Entry)
+    {
+        static DWORD64 Stack[4] = {0, 0x1122334455667788ULL, 0, 0};
+        CONTEXT Context;
+        PVOID HandlerData = NULL;
+        DWORD64 Establisher = 0;
+
         ok(Entry->UnwindData == XDATA_RVA, "unwind data %lx, expected %x\n", Entry->UnwindData, XDATA_RVA);
+
+        ZeroMemory(&Context, sizeof(Context));
+        Context.ContextFlags = CONTEXT_FULL;
+        Context.Rip = (DWORD64)(ULONG_PTR)Module + FRAGMENT_RVA;
+        Context.Rsp = (DWORD64)(ULONG_PTR)&Stack[1];
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, ImageBase, Context.Rip, Entry, &Context, &HandlerData, &Establisher, NULL);
+        ok(Context.Rip == Stack[1], "fragment unwound to rip %I64x, expected %I64x\n", Context.Rip, Stack[1]);
+        ok(Context.Rsp == (DWORD64)(ULONG_PTR)&Stack[2], "fragment unwound to rsp %I64x, expected %p\n", Context.Rsp, &Stack[2]);
+        ok(Establisher == (DWORD64)(ULONG_PTR)&Stack[1], "establisher frame %I64x, expected %p\n", Establisher, &Stack[1]);
+    }
 
     FreeLibrary(Module);
     DeleteFileW(Path);
