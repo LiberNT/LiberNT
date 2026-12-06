@@ -2051,8 +2051,28 @@ static DWRITE_CONTAINER_TYPE WINAPI dwritefactory5_AnalyzeContainerType(IDWriteF
 static HRESULT WINAPI dwritefactory5_UnpackFontFile(IDWriteFactory7 *iface, DWRITE_CONTAINER_TYPE container_type, void const *data,
         UINT32 data_size, IDWriteFontFileStream **stream)
 {
-    FIXME("%p, %d, %p, %u, %p: stub\n", iface, container_type, data, data_size, stream);
+#ifdef __REACTOS__
+    UINT32 unpacked_size;
+    void *unpacked;
+    HRESULT hr;
 
+    TRACE("%p, %d, %p, %u, %p.\n", iface, container_type, data, data_size, stream);
+
+    *stream = NULL;
+    if (container_type == DWRITE_CONTAINER_TYPE_UNKNOWN)
+        return E_INVALIDARG;
+    if (container_type == DWRITE_CONTAINER_TYPE_WOFF || container_type == DWRITE_CONTAINER_TYPE_WOFF2)
+    {
+        if (!data || opentype_analyze_container_type(data, data_size) != container_type)
+            return DWRITE_E_FILEFORMAT;
+        if (FAILED(hr = freetype_unpack_font(data, data_size, &unpacked, &unpacked_size)))
+            return hr;
+        if (FAILED(hr = create_unpacked_fontfilestream(unpacked, unpacked_size, stream)))
+            free(unpacked);
+        return hr;
+    }
+#endif
+    FIXME("%p, %d, %p, %u, %p: stub\n", iface, container_type, data, data_size, stream);
     return E_NOTIMPL;
 }
 
