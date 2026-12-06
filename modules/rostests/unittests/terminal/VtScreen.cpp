@@ -181,9 +181,31 @@ static void CheckSgrMouseReports()
     }
 }
 
+static void CheckWideCellSpans()
+{
+    static const char output[] = "A\xe6\xbc\xa2\xe5\x9c\x8b\x1b[4m\xe4\xb8\xad\x1b[0mZ";
+    static const char overwrite[] = "\x1b[1;3HX";
+    Vt::Screen screen(COLS, ROWS, 100);
+    screen.Write(output, sizeof(output) - 1);
+    const Vt::Line &line = screen.LineAt(0);
+
+    ok(line.CellSpan(0) == 1, "Latin text should occupy one cell.\n");
+    ok(line.Cells[1].Ch == 0x6f22 && line.CellSpan(1) == 2, "First Han glyph should occupy two cells.\n");
+    ok(line.Cells[3].Ch == 0x570b && line.CellSpan(3) == 2, "Second Han glyph should occupy two cells.\n");
+    ok(line.Cells[5].Ch == 0x4e2d && line.CellSpan(5) == 2, "Underlined Han glyph should occupy two cells.\n");
+    ok(line.Cells[6].Attr.Flags & Vt::CellUnderline, "The trailing cell lost its underline.\n");
+    ok(line.Cells[7].Ch == U'Z' && line.CellSpan(7) == 1, "Latin text after Han should occupy one cell.\n");
+
+    screen.Write(overwrite, sizeof(overwrite) - 1);
+    ok(line.CellSpan(1) == 1 && line.Cells[1].Ch == U' ', "Overwriting the tail should clear the leading cell.\n");
+    ok(line.Cells[2].Ch == U'X' && line.CellSpan(2) == 1, "The replacement should occupy one cell.\n");
+    ok(line.Cells[3].Ch == 0x570b && line.CellSpan(3) == 2, "The adjacent Han glyph should keep its full span.\n");
+}
+
 START_TEST(VtScreen)
 {
     CheckSgrMouseReports();
+    CheckWideCellSpans();
     if (!GetConsoleWindow() && !AllocConsole())
         trace("AllocConsole failed with %lu\n", GetLastError());
     for (size_t i = 0; i < ARRAYSIZE(Cases); i++)
