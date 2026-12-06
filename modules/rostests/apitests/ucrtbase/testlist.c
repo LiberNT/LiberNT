@@ -206,6 +206,7 @@ extern void func_secure_fltcvt(void);
 extern void func_secure_path(void);
 extern void func_secure_env(void);
 extern void func_secure_ftime(void);
+extern void func_secure_mbscase(void);
 extern void func_secure_mbstring(void);
 extern void func_secure_file(void);
 extern void func_secure_runtime(void);
@@ -434,6 +435,7 @@ const struct test winetest_testlist[] =
     { "secure_path", func_secure_path },
     { "secure_env", func_secure_env },
     { "secure_ftime", func_secure_ftime },
+    { "secure_mbscase", func_secure_mbscase },
     { "secure_mbstring", func_secure_mbstring },
     { "secure_file", func_secure_file },
     { "secure_runtime", func_secure_runtime },
