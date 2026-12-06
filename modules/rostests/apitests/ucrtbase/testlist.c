@@ -214,6 +214,7 @@ extern void func_atan2_quadrants(void);
 extern void func_strtok_s(void);
 extern void func__mbctohira_l(void);
 extern void func_wcschr(void);
+extern void func_secure_dupenv(void);
 
 
 extern void func_makepath_s(void);
@@ -433,6 +434,7 @@ const struct test winetest_testlist[] =
     { "strtok_s", func_strtok_s },
     { "_mbctohira_l", func__mbctohira_l },
     { "wcschr", func_wcschr },
+    { "secure_dupenv", func_secure_dupenv },
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },
