@@ -7248,6 +7248,43 @@ static const IDWriteFontFileStreamVtbl inmemoryfilestreamvtbl = {
     inmemoryfilestream_GetLastWriteTime,
 };
 
+static HRESULT create_inmemory_filestream(struct dwrite_inmemory_stream_data *data, IDWriteFontFileStream **ret)
+{
+    struct dwrite_inmemory_filestream *stream;
+
+    if (!(stream = malloc(sizeof(*stream))))
+        return E_OUTOFMEMORY;
+
+    stream->IDWriteFontFileStream_iface.lpVtbl = &inmemoryfilestreamvtbl;
+    stream->refcount = 1;
+    stream->data = data;
+    InterlockedIncrement(&data->refcount);
+    *ret = &stream->IDWriteFontFileStream_iface;
+    return S_OK;
+}
+
+#ifdef __REACTOS__
+HRESULT create_unpacked_fontfilestream(void *data, UINT32 size, IDWriteFontFileStream **stream)
+{
+    struct dwrite_inmemory_stream_data *stream_data;
+    HRESULT hr;
+
+    if (!(stream_data = malloc(sizeof(*stream_data))))
+        return E_OUTOFMEMORY;
+    stream_data->refcount = 1;
+    stream_data->owner = NULL;
+    stream_data->data = data;
+    stream_data->size = size;
+
+    hr = create_inmemory_filestream(stream_data, stream);
+    if (SUCCEEDED(hr))
+        release_inmemory_stream(stream_data);
+    else
+        free(stream_data);
+    return hr;
+}
+#endif
+
 static HRESULT WINAPI inmemoryfontfileloader_QueryInterface(IDWriteInMemoryFontFileLoader *iface,
         REFIID riid, void **obj)
 {
@@ -7302,7 +7339,6 @@ static HRESULT WINAPI inmemoryfontfileloader_CreateStreamFromKey(IDWriteInMemory
         void const *key, UINT32 key_size, IDWriteFontFileStream **ret)
 {
     struct dwrite_inmemory_fileloader *loader = impl_from_IDWriteInMemoryFontFileLoader(iface);
-    struct dwrite_inmemory_filestream *stream;
     DWORD index;
 
     TRACE("%p, %p, %u, %p.\n", iface, key, key_size, ret);
@@ -7317,17 +7353,7 @@ static HRESULT WINAPI inmemoryfontfileloader_CreateStreamFromKey(IDWriteInMemory
     if (index >= loader->count)
         return E_INVALIDARG;
 
-    if (!(stream = malloc(sizeof(*stream))))
-        return E_OUTOFMEMORY;
-
-    stream->IDWriteFontFileStream_iface.lpVtbl = &inmemoryfilestreamvtbl;
-    stream->refcount = 1;
-    stream->data = loader->streams[index];
-    InterlockedIncrement(&stream->data->refcount);
-
-    *ret = &stream->IDWriteFontFileStream_iface;
-
-    return S_OK;
+    return create_inmemory_filestream(loader->streams[index], ret);
 }
 
 static HRESULT WINAPI inmemoryfontfileloader_CreateInMemoryFontFileReference(IDWriteInMemoryFontFileLoader *iface,

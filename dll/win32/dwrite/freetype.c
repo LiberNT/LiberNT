@@ -313,6 +313,48 @@ static NTSTATUS create_font_object(void *args)
     return STATUS_SUCCESS;
 }
 
+#ifdef __REACTOS__
+HRESULT freetype_unpack_woff(const void *data, UINT32 size, void **unpacked, UINT32 *unpacked_size)
+{
+    HRESULT hr = DWRITE_E_FILEFORMAT;
+    FT_ULong length = 0;
+    FT_Byte *buffer;
+    FT_Face face;
+
+    if (!library)
+        return E_FAIL;
+    if (size > MAXLONG32)
+        return DWRITE_E_FILEFORMAT;
+
+    EnterCriticalSection(&library_cs);
+    if (FT_New_Memory_Face(library, data, size, 0, &face))
+    {
+        LeaveCriticalSection(&library_cs);
+        return hr;
+    }
+    LeaveCriticalSection(&library_cs);
+
+    if (!FT_Load_Sfnt_Table(face, 0, 0, NULL, &length) && length)
+    {
+        if (!(buffer = malloc(length)))
+            hr = E_OUTOFMEMORY;
+        else if (FT_Load_Sfnt_Table(face, 0, 0, buffer, &length))
+            free(buffer);
+        else
+        {
+            *unpacked = buffer;
+            *unpacked_size = length;
+            hr = S_OK;
+        }
+    }
+
+    EnterCriticalSection(&library_cs);
+    FT_Done_Face(face);
+    LeaveCriticalSection(&library_cs);
+    return hr;
+}
+#endif
+
 static NTSTATUS release_font_object(void *args)
 {
     struct release_font_object_params *params = args;

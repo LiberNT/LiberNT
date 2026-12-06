@@ -32,6 +32,8 @@
 
 #include "wine/test.h"
 
+#include "font_containers.h"
+
 #define MS_CMAP_TAG DWRITE_MAKE_OPENTYPE_TAG('c','m','a','p')
 #define MS_VDMX_TAG DWRITE_MAKE_OPENTYPE_TAG('V','D','M','X')
 #define MS_GASP_TAG DWRITE_MAKE_OPENTYPE_TAG('g','a','s','p')
@@ -9803,6 +9805,65 @@ static void test_AnalyzeContainerType(void)
     IDWriteFactory5_Release(factory);
 }
 
+static void test_UnpackFontFile(void)
+{
+    static const BYTE header[] = {0x00, 0x01, 0x00, 0x00, 0x00, 0x0a};
+    static const struct
+    {
+        DWRITE_CONTAINER_TYPE type;
+        const BYTE *data;
+        UINT32 size;
+    } cases[] =
+    {
+        {DWRITE_CONTAINER_TYPE_WOFF, container_fixture_woff, sizeof(container_fixture_woff)},
+    };
+    IDWriteFontFileStream *stream, *second;
+    const void *fragment;
+    IDWriteFactory5 *factory;
+    UINT64 size, time;
+    unsigned int i;
+    void *context;
+    HRESULT hr;
+
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory5)))
+    {
+        win_skip("UnpackFontFile() is not supported.\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        winetest_push_context("Container %u", cases[i].type);
+        stream = NULL;
+        hr = IDWriteFactory5_UnpackFontFile(factory, cases[i].type, cases[i].data, cases[i].size, &stream);
+        ok(hr == S_OK && stream, "UnpackFontFile returned %#lx, stream %p.\n", hr, stream);
+        if (SUCCEEDED(hr) && stream)
+        {
+            size = 0;
+            hr = IDWriteFontFileStream_GetFileSize(stream, &size);
+            ok(hr == S_OK && size == 988, "GetFileSize returned %#lx, size %s.\n", hr, wine_dbgstr_longlong(size));
+            time = 1;
+            hr = IDWriteFontFileStream_GetLastWriteTime(stream, &time);
+            ok(hr == E_NOTIMPL && !time, "GetLastWriteTime returned %#lx, time %s.\n", hr, wine_dbgstr_longlong(time));
+            hr = IDWriteFontFileStream_ReadFileFragment(stream, &fragment, 0, sizeof(header), &context);
+            ok(hr == S_OK, "Reading the sfnt header returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(!memcmp(fragment, header, sizeof(header)), "Unexpected sfnt header.\n");
+                IDWriteFontFileStream_ReleaseFileFragment(stream, context);
+            }
+            second = NULL;
+            hr = IDWriteFactory5_UnpackFontFile(factory, cases[i].type, cases[i].data, cases[i].size, &second);
+            ok(hr == S_OK && second && second != stream, "Second unpack returned %#lx, stream %p.\n", hr, second);
+            if (second)
+                IDWriteFontFileStream_Release(second);
+            IDWriteFontFileStream_Release(stream);
+        }
+        winetest_pop_context();
+    }
+    IDWriteFactory5_Release(factory);
+}
+
 static void test_fontsetbuilder(void)
 {
     IDWriteFontFaceReference *ref, *ref2, *ref3;
@@ -10773,6 +10834,7 @@ START_TEST(font)
     test_CreateCustomRenderingParams();
     test_localfontfileloader();
     test_AnalyzeContainerType();
+    test_UnpackFontFile();
     test_fontsetbuilder();
     test_font_resource();
     test_IsColorFont();
