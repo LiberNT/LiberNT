@@ -255,7 +255,6 @@ dll/win32/msadp32.acm         # Synced to Wine-11.14
 dll/win32/msasn1             # Synced to Wine-11.13-83-ge8781e7c8d0 (main.c adds the stdlib.h include)
 dll/win32/mscat32             # Synced to Wine-11.14
 dll/win32/mscms               # Synced to Wine-11.14
-dll/win32/mscoree             # Synced to Wine-11.14
 dll/win32/msdaps              # Synced to Wine-11.14
 dll/win32/msftedit            # Synced to Wine-11.14
 dll/win32/msg711.acm          # Synced to Wine-11.14
