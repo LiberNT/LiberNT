@@ -933,6 +933,19 @@ NtfsMasterFileTableCreateFileEx(
     _In_ ULONG SecurityDescriptorLength,
     _Out_ PNtfsFileRecord* File);
 
+NTSTATUS
+NtfsMasterFileTableCreateFileExWithEas(
+    _In_ PNtfsMasterFileTable Mft,
+    _In_reads_(QueryLength) PWCHAR Query,
+    _In_ ULONG QueryLength,
+    _In_ BOOLEAN IsDirectory,
+    _In_ ULONG FileAttributes,
+    _In_opt_ const UCHAR* SecurityDescriptor,
+    _In_ ULONG SecurityDescriptorLength,
+    _In_reads_opt_(EaCount) const NtfsExtendedAttributeUpdate* Eas,
+    _In_ ULONG EaCount,
+    _Out_ PNtfsFileRecord* File);
+
 /*
  * Creates one entry in a directory whose record the caller already holds.
  * Name is one counted path component. NameKnownMissing may be TRUE only when
@@ -983,6 +996,23 @@ NtfsMasterFileTableCreateFileInDirectoryEx(
     _In_ ULONG ShortNameLength,
     _In_opt_ const UCHAR* SecurityDescriptor,
     _In_ ULONG SecurityDescriptorLength,
+    _Out_ PNtfsFileRecord* File);
+
+NTSTATUS
+NtfsMasterFileTableCreateFileInDirectoryExWithEas(
+    _In_ PNtfsMasterFileTable Mft,
+    _In_ PNtfsFileRecord Parent,
+    _In_reads_(NameLength) PWCHAR Name,
+    _In_ ULONG NameLength,
+    _In_ BOOLEAN IsDirectory,
+    _In_ ULONG FileAttributes,
+    _In_ BOOLEAN NameKnownMissing,
+    _In_opt_ PCWSTR ShortName,
+    _In_ ULONG ShortNameLength,
+    _In_opt_ const UCHAR* SecurityDescriptor,
+    _In_ ULONG SecurityDescriptorLength,
+    _In_reads_opt_(EaCount) const NtfsExtendedAttributeUpdate* Eas,
+    _In_ ULONG EaCount,
     _Out_ PNtfsFileRecord* File);
 
 /*

@@ -2125,7 +2125,9 @@ public:
         _In_opt_ PCWSTR ShortName = NULL,
         _In_ ULONG ShortNameLength = 0,
         _In_opt_ const UCHAR* SecurityDescriptor = NULL,
-        _In_ ULONG SecurityDescriptorLength = 0);
+        _In_ ULONG SecurityDescriptorLength = 0,
+        _In_reads_opt_(EaCount) const NtfsExtendedAttributeUpdate* Eas = NULL,
+        _In_ ULONG EaCount = 0);
 
     NTSTATUS
     CreateFileInDirectory(

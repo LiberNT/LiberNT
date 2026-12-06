@@ -324,6 +324,14 @@ NTAPI
 NtfsFsdQueryEa(_In_   PDEVICE_OBJECT VolumeDeviceObject,
               _Inout_ PIRP Irp);
 
+NTSTATUS
+NtfsPrepareEaUpdates(_In_reads_bytes_(InputLength) PUCHAR Input,
+                     _In_ ULONG InputLength,
+                     _In_ BOOLEAN AllowKernelEa,
+                     _Out_ NtfsExtendedAttributeUpdate** Result,
+                     _Out_ PULONG Count,
+                     _Out_ PULONG ErrorOffset);
+
 _Function_class_(IRP_MJ_SET_EA)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS
