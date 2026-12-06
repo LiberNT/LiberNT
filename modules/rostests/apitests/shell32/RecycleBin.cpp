@@ -373,6 +373,114 @@ static void CheckQueuedCopyConflicts(PCWSTR root)
     }
 }
 
+static void RemoveTestTree(PCWSTR Root)
+{
+    WCHAR From[MAX_PATH + 1] = {};
+    SHFILEOPSTRUCTW Operation = {};
+
+    StringCchCopyW(From, _countof(From) - 1, Root);
+    Operation.wFunc = FO_DELETE;
+    Operation.pFrom = From;
+    Operation.fFlags = FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    SHFileOperationW(&Operation);
+}
+
+static void CheckFolderMergeConflicts(PCWSTR root)
+{
+    WCHAR source[MAX_PATH] = {}, destination[MAX_PATH] = {}, sourceTree[MAX_PATH] = {}, destinationTree[MAX_PATH] = {};
+    WCHAR sourceSub[MAX_PATH] = {}, destinationSub[MAX_PATH] = {}, sourceA[MAX_PATH] = {}, destinationA[MAX_PATH] = {};
+    WCHAR sourceB[MAX_PATH] = {}, destinationB[MAX_PATH] = {}, sourceC[MAX_PATH] = {}, destinationC[MAX_PATH] = {};
+    CComPtr<IShellItem> sourceItem, destinationFolder;
+    CComPtr<IFileOperation> operation;
+    HRESULT hr;
+
+    ok(SUCCEEDED(StringCchPrintfW(source, _countof(source), L"%s\\src", root)) &&
+       SUCCEEDED(StringCchPrintfW(destination, _countof(destination), L"%s\\dst", root)) &&
+       SUCCEEDED(StringCchPrintfW(sourceTree, _countof(sourceTree), L"%s\\Tree", source)) &&
+       SUCCEEDED(StringCchPrintfW(destinationTree, _countof(destinationTree), L"%s\\Tree", destination)) &&
+       SUCCEEDED(StringCchPrintfW(sourceSub, _countof(sourceSub), L"%s\\Sub", sourceTree)) &&
+       SUCCEEDED(StringCchPrintfW(destinationSub, _countof(destinationSub), L"%s\\Sub", destinationTree)) &&
+       SUCCEEDED(StringCchPrintfW(sourceA, _countof(sourceA), L"%s\\a.txt", sourceTree)) &&
+       SUCCEEDED(StringCchPrintfW(destinationA, _countof(destinationA), L"%s\\a.txt", destinationTree)) &&
+       SUCCEEDED(StringCchPrintfW(sourceB, _countof(sourceB), L"%s\\b.txt", sourceSub)) &&
+       SUCCEEDED(StringCchPrintfW(destinationB, _countof(destinationB), L"%s\\b.txt", destinationSub)) &&
+       SUCCEEDED(StringCchPrintfW(sourceC, _countof(sourceC), L"%s\\c.txt", sourceSub)) &&
+       SUCCEEDED(StringCchPrintfW(destinationC, _countof(destinationC), L"%s\\c.txt", destinationSub)),
+       "The temporary path is too long\n");
+    BOOL built = CreateDirectoryW(source, NULL) && CreateDirectoryW(destination, NULL) &&
+                 CreateDirectoryW(sourceTree, NULL) && CreateDirectoryW(destinationTree, NULL) &&
+                 CreateDirectoryW(sourceSub, NULL) && CreateDirectoryW(destinationSub, NULL) &&
+                 WriteTestFile(sourceA, 1, 'a') && WriteTestFile(destinationA, 1, 'A') &&
+                 WriteTestFile(sourceB, 1, 'b') && WriteTestFile(destinationB, 1, 'B') &&
+                 WriteTestFile(sourceC, 1, 'c');
+    ok(built, "Could not create the folder merge tree\n");
+    if (!built)
+        return;
+
+    hr = SHCreateItemFromParsingName(sourceTree, NULL, IID_IShellItem, reinterpret_cast<void **>(&sourceItem));
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = SHCreateItemFromParsingName(destination, NULL, IID_IShellItem, reinterpret_cast<void **>(&destinationFolder));
+    if (SUCCEEDED(hr))
+        hr = CoCreateInstance(CLSID_FileOperation, NULL, CLSCTX_INPROC_SERVER, IID_IFileOperation, reinterpret_cast<void **>(&operation));
+    if (SUCCEEDED(hr))
+        hr = operation->SetOperationFlags(FOF_SILENT | FOF_NOERRORUI);
+    if (SUCCEEDED(hr))
+        hr = operation->CopyItem(sourceItem, destinationFolder, L"Tree", NULL);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        ConflictObserver observer = { CreateEventW(NULL, TRUE, FALSE, NULL) };
+        HANDLE thread = observer.Done ? CreateThread(NULL, 0, ObserveCopyConflicts, &observer, 0, NULL) : NULL;
+        ok(thread != NULL, "Could not start the conflict dialog observer\n");
+        if (thread)
+        {
+            hr = operation->PerformOperations();
+            SetEvent(observer.Done);
+            WaitForSingleObject(thread, INFINITE);
+            CloseHandle(thread);
+            ok_hex(hr, S_OK);
+            BOOL aborted = FALSE;
+            hr = operation->GetAnyOperationsAborted(&aborted);
+            ok(hr == S_OK && aborted, "GetAnyOperationsAborted returned %#lx, %d\n", hr, aborted);
+            ok(observer.Prompts == 1 && observer.ApplyToAll == 1,
+               "Saw %u conflict prompts, with %u batch choices\n", observer.Prompts, observer.ApplyToAll);
+            ok(CheckTestFile(sourceA, 1, 'a') && CheckTestFile(sourceB, 1, 'b') && CheckTestFile(sourceC, 1, 'c'),
+               "A source file changed\n");
+            ok(CheckTestFile(destinationA, 1, 'A') && CheckTestFile(destinationB, 1, 'B'),
+               "A conflicting destination file was replaced\n");
+            ok(CheckTestFile(destinationC, 1, 'c'), "The non-conflicting file was not copied\n");
+        }
+        if (observer.Done) CloseHandle(observer.Done);
+    }
+}
+
+START_TEST(FolderMergeConflicts)
+{
+    if (!winetest_interactive || PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
+    {
+        skip("Requires an English interactive file-conflict dialog\n");
+        return;
+    }
+    HRESULT hr = OleInitialize(NULL);
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr)) return;
+    WCHAR temp[MAX_PATH], root[MAX_PATH], name[40];
+    GUID guid;
+    DWORD length = GetTempPathW(_countof(temp), temp);
+    BOOL created = length && length < _countof(temp) && SUCCEEDED(CoCreateGuid(&guid)) &&
+                   StringFromGUID2(guid, name, _countof(name)) && PathCombineW(root, temp, name) &&
+                   CreateDirectoryW(root, NULL);
+    ok(created, "Could not create the temporary directory\n");
+    if (created)
+    {
+        CheckFolderMergeConflicts(root);
+        RemoveTestTree(root);
+        ok(!PathFileExistsW(root), "Could not remove the temporary directory\n");
+    }
+    OleUninitialize();
+}
+
 START_TEST(QueuedCopyConflicts)
 {
     if (!winetest_interactive || PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)

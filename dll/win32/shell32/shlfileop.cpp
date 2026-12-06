@@ -909,7 +909,8 @@ static DWORD SHNotifyMoveFileW(FILE_OPERATION *op, LPCWSTR src, LPCWSTR dest, BO
     if (FAILED(FileOpCallback(op, IsRen ? FOCE_PRERENAMEITEM : FOCE_PREMOVEITEM, src, dest, attrib)))
         return ERROR_CANCELLED;
 
-    ret = MoveFileWithProgressW(src, dest, SHCopyProgressRoutine, op, MOVEFILE_REPLACE_EXISTING);
+    ret = MoveFileWithProgressW(src, dest, SHCopyProgressRoutine, op,
+                                MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
 
     // A cancelled move must not be retried by the non-cancellable fallback.
     if (!ret && (op->bCancelled || GetLastError() == ERROR_REQUEST_ABORTED))
@@ -1666,8 +1667,8 @@ static DWORD copy_move_item(FILE_OPERATION *op, const FILE_ENTRY *feFrom, const 
             if (!NewPath.IsEmpty())
                 StringCchCopyW(szTarget, _countof(szTarget), NewPath);
         }
-        else if (!(op->req->fFlags & FOF_NOCONFIRMATION) &&
-                 !SHELL_ConfirmDialogW(op->hWndOwner, TargetIsDir ? ASK_OVERWRITE_FOLDER : ASK_OVERWRITE_FILE,
+        else if (!TargetIsDir && !(op->req->fFlags & FOF_NOCONFIRMATION) &&
+                 !SHELL_ConfirmDialogW(op->hWndOwner, ASK_OVERWRITE_FILE,
                                        PathFindFileNameW(szTarget), op))
         {
             return op->bCancelled ? ERROR_CANCELLED : ERROR_SUCCESS;

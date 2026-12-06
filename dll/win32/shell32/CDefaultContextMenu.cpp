@@ -1218,14 +1218,16 @@ HRESULT CDefaultContextMenu::DoPaste(LPCMINVOKECOMMANDINFOEX lpcmi, BOOL bLink)
     return S_OK;
 }
 
-static HRESULT CreateDriveShortcutOnDesktop(IShellFolder *folder, PCIDLIST_ABSOLUTE parent,
-                                             PCUITEMID_CHILD drive)
+static HRESULT CreateItemShortcutOnDesktop(IShellFolder *folder, PCIDLIST_ABSOLUTE parent,
+                                           PCUITEMID_CHILD item)
 {
     WCHAR directory[MAX_PATH], name[MAX_PATH];
+    if (!folder || !parent || !item)
+        return E_INVALIDARG;
     HRESULT hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, directory);
     if (FAILED(hr))
         return hr;
-    hr = DisplayNameOfW(folder, drive, SHGDN_NORMAL | SHGDN_INFOLDER, name, _countof(name));
+    hr = DisplayNameOfW(folder, item, SHGDN_NORMAL | SHGDN_INFOLDER, name, _countof(name));
     if (FAILED(hr))
         return hr;
     PWSTR dst = name;
@@ -1243,7 +1245,7 @@ static HRESULT CreateDriveShortcutOnDesktop(IShellFolder *folder, PCIDLIST_ABSOL
         return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
 
     CComHeapPtr<ITEMIDLIST_ABSOLUTE> target;
-    hr = SHILCombine(parent, drive, &target);
+    hr = SHILCombine(parent, item, &target);
     if (FAILED(hr))
         return hr;
     CComPtr<IShellLinkW> link;
@@ -1305,7 +1307,7 @@ HRESULT CDefaultContextMenu::DoCreateLink(LPCMINVOKECOMMANDINFOEX lpcmi)
         _ILIsPidlSimple(m_pidlFolder) && _ILIsPidlSimple(m_apidl[0]) && _ILIsDrive(m_apidl[0]))
     {
         if (lpcmi->fMask & CMIC_MASK_FLAG_NO_UI)
-            return CreateDriveShortcutOnDesktop(m_psf, m_pidlFolder, m_apidl[0]);
+            return CreateItemShortcutOnDesktop(m_psf, m_pidlFolder, m_apidl[0]);
 
         HWND owner = lpcmi->hwnd ? lpcmi->hwnd : m_hwnd;
         int choice = ShellMessageBoxW(shell32_hInstance, owner, MAKEINTRESOURCEW(IDS_DRIVE_SHORTCUT_PROMPT),
@@ -1313,11 +1315,13 @@ HRESULT CDefaultContextMenu::DoCreateLink(LPCMINVOKECOMMANDINFOEX lpcmi)
         if (choice != IDYES)
             return choice == IDNO ? S_OK : E_FAIL;
 
-        return CreateDriveShortcutOnDesktop(m_psf, m_pidlFolder, m_apidl[0]);
+        return CreateItemShortcutOnDesktop(m_psf, m_pidlFolder, m_apidl[0]);
     }
 
     CComPtr<IDropTarget> pDT;
     hr = m_psf->CreateViewObject(NULL, IID_PPV_ARG(IDropTarget, &pDT));
+    if (hr == E_NOTIMPL || hr == E_NOINTERFACE)
+        return m_cidl == 1 ? CreateItemShortcutOnDesktop(m_psf, m_pidlFolder, m_apidl[0]) : hr;
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 

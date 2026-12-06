@@ -66,7 +66,7 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Cu&t", IDM_CUT
         MENUITEM "&Copy", IDM_COPY
-        MENUITEM "Paste", IDM_INSERT //FIXME: accel is missing, check the comment in "context menus" comment-section on how to proceed
+        MENUITEM "&Paste", IDM_INSERT
         MENUITEM SEPARATOR
         MENUITEM "Create &shortcut", IDM_CREATELINK
         MENUITEM "&Delete", IDM_DELETE
@@ -764,13 +764,13 @@ BEGIN
     IDS_OPEN "Open"
     IDS_CREATELINK "Create &shortcut"
     IDS_COPY "&Copy"
-    IDS_DELETE "Delete"
+    IDS_DELETE "&Delete"
     IDS_PROPERTIES "P&roperties"
-    IDS_CUT "C&ut" //FIXME: 1st: This must be changed FIRST to &T for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). It must match IDM_CUT and is already offsync.
+    IDS_CUT "Cu&t"
     IDS_RESTORE "Restore"
     IDS_FORMATDRIVE "Format..."
     IDS_RENAME "Rena&me"
-    IDS_PASTE "Paste" //FIXME: 4th: must be changed to &P for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_INSERT.
+    IDS_PASTE "&Paste"
     IDS_EJECT "Eject"
     IDS_DISCIMAGEFILE "Disc Image File"
     IDS_MOUNT_VERB "Mount"
