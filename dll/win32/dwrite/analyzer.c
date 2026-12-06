@@ -239,7 +239,11 @@ system_fallback_config[] =
     /* Cyrillic, Cyrillic Supplement */
     { "0400-052F",              L"Tahoma" },
 
+#ifdef __REACTOS__
+    { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian, FreeSans" },
+#else
     { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian" },
+#endif
 
 #ifdef __REACTOS__
     { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew, Tahoma, FreeSans" },
