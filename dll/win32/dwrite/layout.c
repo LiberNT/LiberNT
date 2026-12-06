@@ -1941,6 +1941,7 @@ static FLOAT layout_get_paragraph_top(const struct dwrite_textlayout *layout, FL
 
 struct layout_hard_break_clip
 {
+    const struct layout_line *first_hidden;
     UINT32 position;
     FLOAT paragraph_top;
     FLOAT top;
@@ -4257,12 +4258,29 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     return S_OK;
 }
 
+static DWRITE_LINE_METRICS1 layout_get_reported_line_metrics(const struct layout_line *line, BOOL hidden)
+{
+    DWRITE_LINE_METRICS1 metrics = line->metrics;
+
+    if (hidden)
+    {
+        metrics.height = 0.0f;
+        metrics.baseline = 0.0f;
+        metrics.leadingBefore = 0.0f;
+        metrics.leadingAfter = 0.0f;
+        metrics.isTrimmed = metrics.length != 0;
+    }
+    return metrics;
+}
+
 static HRESULT WINAPI dwritetextlayout_GetLineMetrics(IDWriteTextLayout4 *iface,
     DWRITE_LINE_METRICS *metrics, UINT32 max_count, UINT32 *count)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    struct layout_hard_break_clip clip = {0};
     unsigned int i = 0, line_count;
     struct layout_line *line;
+    BOOL hidden = FALSE;
     HRESULT hr;
 
     TRACE("%p, %p, %u, %p.\n", iface, metrics, max_count, count);
@@ -4272,11 +4290,16 @@ static HRESULT WINAPI dwritetextlayout_GetLineMetrics(IDWriteTextLayout4 *iface,
 
     if (metrics)
     {
+        layout_get_hard_break_clip(layout, &clip);
         line_count = min(max_count, layout->metrics.lineCount);
         LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
         {
+            DWRITE_LINE_METRICS1 reported;
+
             if (i >= line_count) break;
-            memcpy(&metrics[i++], &line->metrics, sizeof(*metrics));
+            hidden |= line == clip.first_hidden;
+            reported = layout_get_reported_line_metrics(line, hidden);
+            memcpy(&metrics[i++], &reported, sizeof(*metrics));
         }
     }
 
@@ -4580,6 +4603,7 @@ static BOOL layout_get_hard_break_clip(struct dwrite_textlayout *layout, struct 
         {
             if (!previous->metrics.newlineLength)
                 return FALSE;
+            clip->first_hidden = line;
             clip->position = position;
             clip->paragraph_top = layout_get_paragraph_top(layout, height);
             clip->top = clip->paragraph_top + height;
@@ -5299,8 +5323,10 @@ static HRESULT WINAPI dwritetextlayout3_GetLineMetrics(IDWriteTextLayout4 *iface
     UINT32 max_count, UINT32 *count)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    struct layout_hard_break_clip clip = {0};
     unsigned int i = 0, line_count;
     struct layout_line *line;
+    BOOL hidden = FALSE;
     HRESULT hr;
 
     TRACE("%p, %p, %u, %p.\n", iface, metrics, max_count, count);
@@ -5310,11 +5336,13 @@ static HRESULT WINAPI dwritetextlayout3_GetLineMetrics(IDWriteTextLayout4 *iface
 
     if (metrics)
     {
+        layout_get_hard_break_clip(layout, &clip);
         line_count = min(max_count, layout->metrics.lineCount);
         LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
         {
             if (i >= line_count) break;
-            metrics[i++] = line->metrics;
+            hidden |= line == clip.first_hidden;
+            metrics[i++] = layout_get_reported_line_metrics(line, hidden);
         }
     }
 

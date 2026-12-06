@@ -7395,9 +7395,13 @@ static void test_draw_clipped_hard_lines(void)
     DWRITE_TEXT_RANGE inline_range = {2, 1}, decorated_range = {3, 1};
     IDWriteFactory *factory = create_factory();
     struct renderer_context context = {0};
+    DWRITE_LINE_METRICS1 metrics1[3];
+    DWRITE_LINE_METRICS metrics[3];
     IDWriteInlineObject *object;
     IDWriteTextFormat *format;
+    IDWriteTextLayout3 *layout3;
     IDWriteTextLayout *layout;
+    UINT32 count = 0;
     HRESULT hr;
 
     hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
@@ -7436,6 +7440,26 @@ static void test_draw_clipped_hard_lines(void)
         ok(hr == S_OK, "Draw returned %#lx.\n", hr);
         ok_sequence(sequences, RENDERER_ID, expected, "clipped hard lines", FALSE);
         ok(context.originY == 30.5f, "Unexpected draw baseline %.8e.\n", context.originY);
+        hr = IDWriteTextLayout_GetLineMetrics(layout, metrics, ARRAY_SIZE(metrics), &count);
+        ok(hr == S_OK && count == 3, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 3)
+        {
+            ok(metrics[0].height == 30.0f && metrics[0].baseline == 23.0f && !metrics[0].isTrimmed,
+                    "Unexpected visible line %.8e, %.8e, %d.\n", metrics[0].height, metrics[0].baseline, metrics[0].isTrimmed);
+            ok(!metrics[1].height && !metrics[1].baseline && metrics[1].isTrimmed && metrics[1].length == 3,
+                    "Unexpected clipped line %.8e, %.8e, %d, %u.\n",
+                    metrics[1].height, metrics[1].baseline, metrics[1].isTrimmed, metrics[1].length);
+        }
+        if (SUCCEEDED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+        {
+            hr = IDWriteTextLayout3_GetLineMetrics(layout3, metrics1, ARRAY_SIZE(metrics1), &count);
+            ok(hr == S_OK && count == 3, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+            if (SUCCEEDED(hr) && count == 3)
+                ok(!metrics1[1].height && !metrics1[1].baseline && metrics1[1].isTrimmed && metrics1[1].length == 3,
+                        "Unexpected clipped line %.8e, %.8e, %d, %u.\n",
+                        metrics1[1].height, metrics1[1].baseline, metrics1[1].isTrimmed, metrics1[1].length);
+            IDWriteTextLayout3_Release(layout3);
+        }
         IDWriteTextLayout_Release(layout);
     }
     IDWriteTextFormat_Release(format);
