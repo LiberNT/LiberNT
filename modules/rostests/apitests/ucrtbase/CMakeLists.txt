@@ -31,6 +31,7 @@ list(APPEND SOURCE
     mbstring_stringtype.c
     mbstring_jisconv.c
     mbstring_kanaconv.c
+    mbstring_mbccase.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
