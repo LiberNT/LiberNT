@@ -2810,6 +2810,16 @@ static void test_decode_msg_get_param(void)
     emptyHashParam, sizeof(emptyHashParam));
 
     CryptMsgClose(msg);
+#ifdef __REACTOS__
+    msg = CryptMsgOpenToDecode(PKCS_7_ASN_ENCODING, 0, 0, 0, NULL, NULL);
+    ret = CryptMsgUpdate(msg, signedEmptyContent, sizeof(signedEmptyContent),
+     TRUE);
+    ok(ret, "CryptMsgUpdate failed: %08lx\n", GetLastError());
+    check_param("empty signed content", msg, CMSG_CONTENT_PARAM, NULL, 0);
+    check_param("empty signed inner content type", msg,
+     CMSG_INNER_CONTENT_TYPE_PARAM, (const BYTE *)"", 1);
+    CryptMsgClose(msg);
+#endif
     msg = CryptMsgOpenToDecode(PKCS_7_ASN_ENCODING, 0, 0, 0, NULL, NULL);
     ret = CryptMsgUpdate(msg, hashContent, sizeof(hashContent), TRUE);
     ok(ret, "CryptMsgUpdate failed: %08lx\n", GetLastError());
