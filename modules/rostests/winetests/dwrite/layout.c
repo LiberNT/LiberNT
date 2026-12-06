@@ -5294,7 +5294,7 @@ static void test_axis_fallback(IDWriteFactory2 *factory, IDWriteFontFallback *le
     static const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 80.0f};
     IDWriteFontFallbackBuilder *builder;
     IDWriteFontFallback1 *fallback;
-    IDWriteFontFace5 *face;
+    IDWriteFontFace5 *face, *system_face;
     UINT32 length;
     float scale;
     HRESULT hr;
@@ -5335,6 +5335,25 @@ static void test_axis_fallback(IDWriteFactory2 *factory, IDWriteFontFallback *le
                 IDWriteFontFace5_GetStretch(face));
         IDWriteFontFace5_Release(face);
     }
+
+    system_face = NULL;
+    hr = IDWriteFontFallback1_MapCharacters(fallback, &analysissource, 0, 2, NULL, NULL,
+            NULL, 0, &length, &scale, &system_face);
+    ok(hr == S_OK && length == 2 && scale == 1.0f && system_face, "Default map returned %#lx, %u, %.2f, %p.\n",
+            hr, length, scale, system_face);
+
+    face = NULL;
+    hr = IDWriteFontFallback1_MapCharacters(fallback, &analysissource, 0, 2, NULL, L"Courier New",
+            NULL, 0, &length, &scale, &face);
+    ok(hr == S_OK && length == 2 && scale == 1.0f && face, "System map returned %#lx, %u, %.2f, %p.\n",
+            hr, length, scale, face);
+    if (SUCCEEDED(hr) && face)
+    {
+        if (system_face)
+            ok(IDWriteFontFace5_Equals(face, (IDWriteFontFace *)system_face), "The system fallback face changed.\n");
+        IDWriteFontFace5_Release(face);
+    }
+    if (system_face) IDWriteFontFace5_Release(system_face);
     IDWriteFontFallback1_Release(fallback);
 
     hr = IDWriteFactory2_CreateFontFallbackBuilder(factory, &builder);
