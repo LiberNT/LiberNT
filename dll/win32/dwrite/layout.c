@@ -4648,7 +4648,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
         candidate.bidiLevel = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
         *metrics = candidate;
     }
-    *is_inside = metrics->isText && x >= metrics->left && x <= metrics->left + metrics->width &&
+    *is_inside = x >= metrics->left && x <= metrics->left + metrics->width &&
             y >= metrics->top && y <= metrics->top + metrics->height;
     *is_trailinghit = metrics->width > 0.0f &&
             ((x >= metrics->left + metrics->width * 0.5f) != !!(metrics->bidiLevel & 1));

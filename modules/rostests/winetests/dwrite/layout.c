@@ -7336,6 +7336,7 @@ static void test_HitTestPointInlineObject(void)
     IDWriteTextLayout *layout;
     BOOL trailing, inside;
     FLOAT x, y;
+    int offset;
     HRESULT hr;
 
     hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
@@ -7360,15 +7361,18 @@ static void test_HitTestPointInlineObject(void)
             ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
             if (SUCCEEDED(hr))
             {
-                hr = IDWriteTextLayout_HitTestPoint(layout, position.left + position.width * 0.75f,
-                        position.top, &trailing, &inside, &result);
-                ok(hr == S_OK, "HitTestPoint returned %#lx.\n", hr);
-                if (SUCCEEDED(hr))
+                for (offset = -1; offset <= 1; ++offset)
                 {
-                    ok(!inside && trailing && !result.isText && !result.isTrimmed,
-                            "Unexpected flags %d, %d, %d, %d.\n", inside, trailing, result.isText, result.isTrimmed);
+                    hr = IDWriteTextLayout_HitTestPoint(layout, position.left + position.width * 0.75f,
+                            position.top + offset, &trailing, &inside, &result);
+                    ok(hr == S_OK, "%d: HitTestPoint returned %#lx.\n", offset, hr);
+                    if (FAILED(hr))
+                        continue;
+                    ok(inside == !offset && trailing && !result.isText && !result.isTrimmed,
+                            "%d: Unexpected flags %d, %d, %d, %d.\n",
+                            offset, inside, trailing, result.isText, result.isTrimmed);
                     ok(result.textPosition == 1 && result.length == 1 && result.width == position.width &&
-                            result.top == position.top && result.height == 0.0f, "Unexpected inline object metrics.\n");
+                            result.top == position.top && result.height == 0.0f, "%d: Unexpected inline object metrics.\n", offset);
                 }
             }
             IDWriteTextLayout_Release(layout);
