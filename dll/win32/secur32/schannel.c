@@ -446,6 +446,9 @@ static SECURITY_STATUS get_cert(const void *credentials, CERT_CONTEXT const **ce
         DWORD spec;
         HCRYPTPROV prov;
         BOOL free;
+#ifdef __REACTOS__
+        DWORD size = 0;
+#endif
 
         if (CryptAcquireCertificatePrivateKey(cert_list[0], CRYPT_ACQUIRE_CACHE_FLAG, NULL, &prov, &spec, &free))
         {
@@ -453,6 +456,17 @@ static SECURITY_STATUS get_cert(const void *credentials, CERT_CONTEXT const **ce
             *cert = cert_list[0];
             status = SEC_E_OK;
         }
+#ifdef __REACTOS__
+        else if (!CertGetCertificateContextProperty(cert_list[0], CERT_KEY_PROV_INFO_PROP_ID, NULL, &size) &&
+                 !CertGetCertificateContextProperty(cert_list[0], CERT_KEY_CONTEXT_PROP_ID, NULL, &size) &&
+                 CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY,
+                                  cert_list[0]->pCertInfo->SubjectPublicKeyInfo.Algorithm.pszObjId,
+                                  CRYPT_PUBKEY_ALG_OID_GROUP_ID))
+        {
+            *cert = cert_list[0];
+            status = SEC_E_NO_CREDENTIALS;
+        }
+#endif
         else status = SEC_E_UNKNOWN_CREDENTIALS;
     }
 
@@ -751,6 +765,11 @@ static SECURITY_STATUS acquire_credentials_handle(ULONG fCredentialUse,
         const unsigned non_dtls_protocols = (SP_PROT_X_CLIENTS | SP_PROT_X_SERVERS) & ~SP_PROT_DTLS1_X;
 
         status = get_cert(schanCred, &cert);
+#ifdef __REACTOS__
+        /* A certificate without its private key fails, no certificate at all does not */
+        if (status == SEC_E_NO_CREDENTIALS && cert)
+            return status;
+#endif
         if (status != SEC_E_OK && status != SEC_E_NO_CREDENTIALS)
             return status;
 
