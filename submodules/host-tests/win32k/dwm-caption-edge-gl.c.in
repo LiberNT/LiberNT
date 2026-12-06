@@ -1,0 +1,159 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Render the actual DWM material shader on a headless EGL context
+ * COPYRIGHT:   Copyright 2026 ZorroDJ <ugo@mydsl.it>
+ */
+#define GL_GLEXT_PROTOTYPES 1
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GL/gl.h>
+#include <GL/glext.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include "@MATERIAL_HEADER@"
+
+#define WIDTH 320
+#define HEIGHT 96
+static unsigned char Source[WIDTH * HEIGHT * 4], Buttons[146 * 24 * 4];
+static int Failures;
+
+static GLuint Compile(GLenum type, const char *prefix, const char *body)
+{
+    GLuint shader = glCreateShader(type);
+    const GLchar *parts[] = {prefix, body};
+    GLint good;
+    char log[4096];
+    glShaderSource(shader, 2, parts, NULL);
+    glCompileShader(shader);
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &good);
+    if (!good)
+    {
+        glGetShaderInfoLog(shader, sizeof(log), NULL, log);
+        fprintf(stderr, "Shader compile failed: %s\n", log);
+    }
+    assert(good);
+    return shader;
+}
+
+static GLuint Texture(GLenum unit, unsigned width, unsigned height, const void *pixels)
+{
+    GLuint texture;
+    glActiveTexture(unit);
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    return texture;
+}
+
+static void Pixel(int x, int y, int r, int g, int b, const char *label)
+{
+    unsigned char pixel[4];
+    glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    if (pixel[0] != r || pixel[1] != g || pixel[2] != b)
+    {
+        fprintf(stderr, "FAIL GPU: %s (%d,%d) RGB=%u,%u,%u expected=%d,%d,%d\n",
+                label, x, y, pixel[0], pixel[1], pixel[2], r, g, b);
+        ++Failures;
+    }
+}
+
+int main(void)
+{
+    EGLDisplay display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+    const EGLint attributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE};
+    const EGLint dimensions[] = {EGL_WIDTH, WIDTH, EGL_HEIGHT, HEIGHT, EGL_NONE};
+    EGLConfig config;
+    EGLint count;
+    assert(display != EGL_NO_DISPLAY && eglInitialize(display, NULL, NULL));
+    assert(eglBindAPI(EGL_OPENGL_API));
+    assert(eglChooseConfig(display, attributes, &config, 1, &count) && count == 1);
+    EGLSurface surface = eglCreatePbufferSurface(display, config, dimensions);
+    EGLContext context = eglCreateContext(display, config, EGL_NO_CONTEXT, NULL);
+    assert(surface != EGL_NO_SURFACE && context != EGL_NO_CONTEXT);
+    assert(eglMakeCurrent(display, surface, surface, context));
+    printf("GPU test renderer: %s\n", glGetString(GL_RENDERER));
+    GLuint vertex = Compile(GL_VERTEX_SHADER, "#version 120\n",
+        "varying vec2 vTexCoord; void main() { gl_Position=gl_Vertex; vTexCoord=gl_MultiTexCoord0.xy; }\n");
+    GLuint fragment = Compile(GL_FRAGMENT_SHADER, "#version 120\n", DwmGpuMaterialSource);
+    GLuint interior = Compile(GL_FRAGMENT_SHADER, "#version 120\n#define DWM_MATERIAL_INTERIOR\n", DwmGpuMaterialSource);
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
+    glLinkProgram(program);
+    GLint good;
+    glGetProgramiv(program, GL_LINK_STATUS, &good);
+    assert(good);
+    glUseProgram(program);
+#define U(name) glGetUniformLocation(program, name)
+    glUniform1i(U("uWindow"), 0);
+    glUniform1i(U("uBackdrop"), 1);
+    glUniform1i(U("uButtons"), 2);
+    glUniform2f(U("uSize"), WIDTH, HEIGHT);
+    glUniform2f(U("uCaptureSize"), WIDTH, HEIGHT);
+    glUniform2f(U("uClientMin"), 8, 32);
+    glUniform2f(U("uClientMax"), 312, 88);
+    glUniform4f(U("uFrameClient"), 8, 0, 312, 88);
+    glUniform4f(U("uFrameButtons"), 166, 0, 312, 24);
+    glUniform4f(U("uFrameKey"), 32.0f/255, 40.0f/255, 56.0f/255, 1);
+    glUniform1f(U("uAlpha"), 1);
+    glUniform1f(U("uOpacity"), 1);
+    glUniform1f(U("uRadius"), 8);
+    for (unsigned y = 0; y < HEIGHT; ++y)
+        for (unsigned x = 0; x < 8; ++x)
+        {
+            unsigned char *p = Source + (y * WIDTH + x) * 4;
+            p[0] = x == 0 ? 149 : x == 1 ? 89 : 32;
+            p[1] = x == 0 ? 149 : x == 1 ? 98 : 40;
+            p[2] = x == 0 ? 149 : x == 1 ? 118 : 56;
+        }
+    GLuint textures[3];
+    textures[0] = Texture(GL_TEXTURE0, WIDTH, HEIGHT, Source);
+    textures[1] = Texture(GL_TEXTURE1, 1, 1, Source);
+    textures[2] = Texture(GL_TEXTURE2, 146, 24, Buttons);
+    glViewport(0, 0, WIDTH, HEIGHT);
+    for (unsigned mode = 0; mode < 3; ++mode)
+    {
+        unsigned char r = mode == 2 ? 196 : 32, g = mode == 1 ? 80 : 40, b = 56;
+        for (unsigned i = 0; i < 146 * 24; ++i)
+        {
+            Buttons[4*i] = r; Buttons[4*i+1] = g; Buttons[4*i+2] = b; Buttons[4*i+3] = 255;
+        }
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, textures[2]);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 146, 24, GL_RGBA, GL_UNSIGNED_BYTE, Buttons);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBegin(GL_QUADS);
+        glTexCoord2f(0,0); glVertex2f(-1,-1);
+        glTexCoord2f(1,0); glVertex2f(1,-1);
+        glTexCoord2f(1,1); glVertex2f(1,1);
+        glTexCoord2f(0,1); glVertex2f(-1,1);
+        glEnd();
+        glFinish();
+        Pixel(165, 0, 149,149,149, "edge before buttons");
+        Pixel(166, 0, 149,149,149, "edge at first button");
+        Pixel(250, 1, 89,98,118, "inner edge under close");
+        Pixel(250, 4, r,g,b, "normal/hot/pressed button interior");
+        unsigned char pixel[4];
+        glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        if (pixel[3] != 0) { fprintf(stderr, "FAIL GPU: corner alpha\n"); ++Failures; }
+    }
+    assert(glGetError() == GL_NO_ERROR);
+    glDeleteTextures(3, textures);
+    glDeleteProgram(program);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    glDeleteShader(interior);
+    eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroyContext(display, context);
+    eglDestroySurface(display, surface);
+    eglTerminate(display);
+    if (!Failures) puts("PASS: actual DWM GLSL edge and button rendering");
+    return Failures ? 1 : 0;
+}
