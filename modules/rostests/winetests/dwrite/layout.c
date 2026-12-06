@@ -6994,6 +6994,109 @@ static void test_text_format_axes(void)
     IDWriteFactory6_Release(factory);
 }
 
+static void check_layout_axes(IDWriteTextLayout4 *layout, UINT32 pos, UINT32 start, UINT32 length,
+        const DWRITE_FONT_AXIS_VALUE *expected, UINT32 count)
+{
+    DWRITE_FONT_AXIS_VALUE values[2];
+    DWRITE_TEXT_RANGE range = {99, 99};
+    UINT32 i, actual;
+    HRESULT hr;
+
+    actual = IDWriteTextLayout4_GetFontAxisValueCount(layout, pos);
+    ok(actual == count, "Position %u has %u axis values, expected %u.\n", pos, actual, count);
+    if (actual != count) return;
+    hr = IDWriteTextLayout4_GetFontAxisValues(layout, pos, values, actual, &range);
+    ok(hr == S_OK, "Reading position %u returned %#lx.\n", pos, hr);
+    if (FAILED(hr)) return;
+    ok(range.startPosition == start && range.length == length,
+            "Position %u returned range %u, %u, expected %u, %u.\n", pos, range.startPosition, range.length, start, length);
+    for (i = 0; i < count; ++i)
+        ok(values[i].axisTag == expected[i].axisTag && values[i].value == expected[i].value,
+                "Position %u axis %u returned %#x, %.2f, expected %#x, %.2f.\n", pos, i,
+                values[i].axisTag, values[i].value, expected[i].axisTag, expected[i].value);
+}
+
+static void test_layout_range_axes(void)
+{
+    static const DWRITE_FONT_AXIS_VALUE base[] =
+    {
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 650.0f},
+        {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f},
+    };
+    static const DWRITE_FONT_AXIS_VALUE override = {DWRITE_FONT_AXIS_TAG_WIDTH, 112.5f};
+    const DWRITE_TEXT_RANGE middle = {1, 1}, last = {2, 1}, all = {0, 3}, empty = {1, 0};
+    DWRITE_FONT_AXIS_VALUE value = override, source_value;
+    IDWriteTextFormat3 *format, *view;
+    IDWriteTextLayout4 *layout;
+    IDWriteTextLayout *old_layout;
+    IDWriteFactory6 *factory;
+    HRESULT hr;
+
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory6)))
+    {
+        win_skip("Text format does not support variations.\n");
+        return;
+    }
+    hr = IDWriteFactory6_CreateTextFormat(factory, L"Tahoma", NULL, base, ARRAY_SIZE(base), 10.0f, L"en-us", &format);
+    ok(hr == S_OK, "Creating the source format returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory6_CreateTextLayout(factory, L"abc", 3, (IDWriteTextFormat *)format, 100.0f, 100.0f, &old_layout);
+    ok(hr == S_OK, "Creating a layout returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_format;
+    hr = IDWriteTextLayout_QueryInterface(old_layout, &IID_IDWriteTextLayout4, (void **)&layout);
+    IDWriteTextLayout_Release(old_layout);
+    ok(hr == S_OK, "Querying layout variations returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_format;
+
+    check_layout_axes(layout, 0, 0, ~0u, base, ARRAY_SIZE(base));
+    hr = IDWriteTextFormat3_SetFontAxisValues(format, &override, 1);
+    ok(hr == S_OK, "Changing the source format returned %#lx.\n", hr);
+    check_layout_axes(layout, 1, 0, ~0u, base, ARRAY_SIZE(base));
+    hr = IDWriteTextLayout4_SetFontAxisValues(layout, &override, 1, empty);
+    ok(hr == S_OK, "Setting an empty range returned %#lx.\n", hr);
+    check_layout_axes(layout, 1, 0, ~0u, base, ARRAY_SIZE(base));
+
+    hr = IDWriteTextLayout4_SetFontAxisValues(layout, &value, 1, middle);
+    ok(hr == S_OK, "Setting a middle range returned %#lx.\n", hr);
+    value.value = 100.0f;
+    check_layout_axes(layout, 0, 0, 1, base, ARRAY_SIZE(base));
+    check_layout_axes(layout, 1, 1, 1, &override, 1);
+    check_layout_axes(layout, 2, 2, ~0u - 2, base, ARRAY_SIZE(base));
+    hr = IDWriteTextLayout4_SetFontAxisValues(layout, &override, 1, last);
+    ok(hr == S_OK, "Setting the adjacent range returned %#lx.\n", hr);
+    check_layout_axes(layout, 2, 1, 2, &override, 1);
+
+    hr = IDWriteTextLayout4_SetFontSize(layout, 15.0f, middle);
+    ok(hr == S_OK, "Setting a separate font size returned %#lx.\n", hr);
+    check_layout_axes(layout, 1, 1, 1, &override, 1);
+    check_layout_axes(layout, 2, 2, 1, &override, 1);
+    hr = IDWriteTextLayout4_SetFontAxisValues(layout, NULL, 0, all);
+    ok(hr == S_OK, "Clearing the layout axes returned %#lx.\n", hr);
+    check_layout_axes(layout, 0, 0, 1, NULL, 0);
+    check_layout_axes(layout, 1, 1, 1, NULL, 0);
+    check_layout_axes(layout, 2, 2, 1, NULL, 0);
+
+    hr = IDWriteTextLayout4_QueryInterface(layout, &IID_IDWriteTextFormat3, (void **)&view);
+    ok(hr == S_OK, "Querying the format view returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextFormat3_SetFontAxisValues(view, &value, 1);
+        ok(hr == S_OK, "Setting the format view returned %#lx.\n", hr);
+        check_layout_axes(layout, 0, 0, 1, &value, 1);
+        check_layout_axes(layout, 1, 1, 1, &value, 1);
+        check_layout_axes(layout, 2, 2, ~0u - 2, &value, 1);
+        hr = IDWriteTextFormat3_GetFontAxisValues(format, &source_value, 1);
+        ok(hr == S_OK && source_value.axisTag == override.axisTag && source_value.value == override.value,
+                "Source format changed after updating its layout, hr %#lx.\n", hr);
+        IDWriteTextFormat3_Release(view);
+    }
+    IDWriteTextLayout4_Release(layout);
+release_format:
+    IDWriteTextFormat3_Release(format);
+release_factory:
+    IDWriteFactory6_Release(factory);
+}
+
 static void test_layout_range_length(void)
 {
     IDWriteFontCollection *collection, *collection2;
@@ -8101,6 +8204,7 @@ START_TEST(layout)
     test_tab_stops();
     test_automatic_font_axes();
     test_text_format_axes();
+    test_layout_range_axes();
     test_layout_range_length();
     test_HitTestTextRange();
     test_HitTestTextPosition();
