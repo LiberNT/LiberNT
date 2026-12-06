@@ -73,7 +73,7 @@ d3d12_create_bridge_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_
 {
     IDXGIAdapter *dxgi_adapter;
     IDXGIAdapter1 *adapter1;
-    DXGI_ADAPTER_DESC1 desc;
+    DXGI_ADAPTER_DESC1 desc = {0};
     HRESULT hr;
 
     if (FAILED(hr = d3d12_get_adapter(adapter, &dxgi_adapter)))
@@ -83,7 +83,8 @@ d3d12_create_bridge_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_
         hr = IDXGIAdapter1_GetDesc1(adapter1, &desc);
         IDXGIAdapter1_Release(adapter1);
     }
-    if (SUCCEEDED(hr) && (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+    if (SUCCEEDED(hr) && ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+            || (desc.VendorId == 0x1414 && desc.DeviceId == 0x008c)))
         hr = DXGI_ERROR_UNSUPPORTED;
     if (SUCCEEDED(hr))
     {

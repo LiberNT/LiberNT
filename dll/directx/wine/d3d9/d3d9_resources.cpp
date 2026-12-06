@@ -271,6 +271,17 @@ void D3D9Surface::UploadSysMemToGPU()
             free(tmp);
         }
     }
+    else if (D3D9FormatNeedsRB10Swap(m_desc.Format))
+    {
+        UINT tmp_pitch = m_desc.Width * 4;
+        BYTE *tmp = (BYTE *)malloc((size_t)tmp_pitch * m_desc.Height);
+        if (tmp)
+        {
+            D3D9SwapRB10(m_sysmem, m_sysmem_pitch, tmp, tmp_pitch, m_desc.Width, m_desc.Height);
+            m_device->m_ctx->UpdateSubresource(m_tex, m_subresource, NULL, tmp, tmp_pitch, 0);
+            free(tmp);
+        }
+    }
     else
     {
         m_device->m_ctx->UpdateSubresource(m_tex, m_subresource, NULL, m_sysmem, m_sysmem_pitch, 0);
@@ -293,6 +304,11 @@ void D3D9Surface::DownloadGPUToSysMem()
         {
             D3D9ConvertFromRGBA8(m_desc.Format, (const BYTE *)mapped.pData, mapped.RowPitch,
                                  m_sysmem, m_sysmem_pitch, m_desc.Width, m_desc.Height);
+        }
+        else if (D3D9FormatNeedsRB10Swap(m_desc.Format))
+        {
+            D3D9SwapRB10((const BYTE *)mapped.pData, mapped.RowPitch,
+                         m_sysmem, m_sysmem_pitch, m_desc.Width, m_desc.Height);
         }
         else
         {
@@ -401,6 +417,7 @@ HRESULT STDMETHODCALLTYPE D3D9Surface::GetDesc(D3DSURFACE_DESC *pDesc)
 
 HRESULT STDMETHODCALLTYPE D3D9Surface::LockRect(D3DLOCKED_RECT *pLockedRect, const RECT *pRect, DWORD Flags)
 {
+    D3D9DeviceLock lock(m_device);
     if (!pLockedRect || m_locked)
         return D3DERR_INVALIDCALL;
     if (pRect)
@@ -443,6 +460,7 @@ HRESULT STDMETHODCALLTYPE D3D9Surface::LockRect(D3DLOCKED_RECT *pLockedRect, con
 
 HRESULT STDMETHODCALLTYPE D3D9Surface::UnlockRect()
 {
+    D3D9DeviceLock lock(m_device);
     if (!m_locked)
         return D3DERR_INVALIDCALL;
     m_locked = FALSE;
@@ -457,6 +475,7 @@ HRESULT STDMETHODCALLTYPE D3D9Surface::UnlockRect()
 
 HRESULT STDMETHODCALLTYPE D3D9Surface::GetDC(HDC *phdc)
 {
+    D3D9DeviceLock lock(m_device);
     if (!phdc || m_dc)
         return D3DERR_INVALIDCALL;
     if (!EnsureSysMem())
@@ -492,12 +511,30 @@ HRESULT STDMETHODCALLTYPE D3D9Surface::GetDC(HDC *phdc)
     {
         D3D9ConvertToRGBA8(m_desc.Format, m_sysmem, m_sysmem_pitch, m_dc_bits, dst_pitch, m_desc.Width, m_desc.Height);
     }
+    else if (D3D9FormatNeedsRB10Swap(m_desc.Format))
+    {
+        for (UINT y = 0; y < m_desc.Height; ++y)
+        {
+            const DWORD *s = (const DWORD *)(m_sysmem + (size_t)y * m_sysmem_pitch);
+            DWORD *d = (DWORD *)(m_dc_bits + (size_t)y * dst_pitch);
+            for (UINT x = 0; x < m_desc.Width; ++x)
+            {
+                DWORD p = s[x];
+                DWORD a = ((p >> 30) & 3u) * 85u;
+                DWORD r = (p >> 22) & 0xFFu;
+                DWORD g = (p >> 12) & 0xFFu;
+                DWORD b = (p >> 2) & 0xFFu;
+                d[x] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
     *phdc = m_dc;
     return D3D_OK;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9Surface::ReleaseDC(HDC hdc)
 {
+    D3D9DeviceLock lock(m_device);
     if (!m_dc || hdc != m_dc)
         return D3DERR_INVALIDCALL;
     GdiFlush();
@@ -512,6 +549,26 @@ HRESULT STDMETHODCALLTYPE D3D9Surface::ReleaseDC(HDC hdc)
         else if (D3D9FormatNeedsCPUConvert(m_desc.Format))
         {
             D3D9ConvertFromRGBA8(m_desc.Format, m_dc_bits, src_pitch, m_sysmem, m_sysmem_pitch, m_desc.Width, m_desc.Height);
+        }
+        else if (D3D9FormatNeedsRB10Swap(m_desc.Format))
+        {
+            for (UINT y = 0; y < m_desc.Height; ++y)
+            {
+                const DWORD *s = (const DWORD *)(m_dc_bits + (size_t)y * src_pitch);
+                DWORD *d = (DWORD *)(m_sysmem + (size_t)y * m_sysmem_pitch);
+                for (UINT x = 0; x < m_desc.Width; ++x)
+                {
+                    DWORD p = s[x];
+                    DWORD a2 = (p >> 30) & 3u;
+                    DWORD r8 = (p >> 16) & 0xFFu;
+                    DWORD g8 = (p >> 8) & 0xFFu;
+                    DWORD b8 = p & 0xFFu;
+                    DWORD r10 = (r8 << 2) | (r8 >> 6);
+                    DWORD g10 = (g8 << 2) | (g8 >> 6);
+                    DWORD b10 = (b8 << 2) | (b8 >> 6);
+                    d[x] = (a2 << 30) | (r10 << 20) | (g10 << 10) | b10;
+                }
+            }
         }
         m_cpu_dirty = TRUE;
         if (m_tex)
@@ -664,7 +721,7 @@ HRESULT STDMETHODCALLTYPE D3D9Texture::GetPrivateData(REFGUID g, void *d, DWORD 
 HRESULT STDMETHODCALLTYPE D3D9Texture::FreePrivateData(REFGUID g) { return m_private.Free(g); }
 DWORD STDMETHODCALLTYPE D3D9Texture::SetPriority(DWORD) { return 0; }
 DWORD STDMETHODCALLTYPE D3D9Texture::GetPriority() { return 0; }
-void STDMETHODCALLTYPE D3D9Texture::PreLoad() { SyncDirtyLevels(); }
+void STDMETHODCALLTYPE D3D9Texture::PreLoad() { D3D9DeviceLock lock(m_device); SyncDirtyLevels(); }
 D3DRESOURCETYPE STDMETHODCALLTYPE D3D9Texture::GetType() { return D3DRTYPE_TEXTURE; }
 DWORD STDMETHODCALLTYPE D3D9Texture::SetLOD(DWORD l) { DWORD old = m_lod; m_lod = l; return old; }
 DWORD STDMETHODCALLTYPE D3D9Texture::GetLOD() { return m_lod; }
@@ -673,6 +730,7 @@ HRESULT STDMETHODCALLTYPE D3D9Texture::SetAutoGenFilterType(D3DTEXTUREFILTERTYPE
 D3DTEXTUREFILTERTYPE STDMETHODCALLTYPE D3D9Texture::GetAutoGenFilterType() { return m_autogen_filter; }
 void STDMETHODCALLTYPE D3D9Texture::GenerateMipSubLevels()
 {
+    D3D9DeviceLock lock(m_device);
     if (m_srv || GetSRV())
         m_device->m_ctx->GenerateMips(m_srv);
 }
@@ -700,6 +758,7 @@ HRESULT STDMETHODCALLTYPE D3D9Texture::UnlockRect(UINT Level)
 }
 HRESULT STDMETHODCALLTYPE D3D9Texture::AddDirtyRect(const RECT *)
 {
+    D3D9DeviceLock lock(m_device);
     if (m_surfaces.count > 0) m_surfaces[0]->m_cpu_dirty = TRUE;
     return D3D_OK;
 }
@@ -807,14 +866,14 @@ HRESULT STDMETHODCALLTYPE D3D9CubeTexture::GetPrivateData(REFGUID g, void *d, DW
 HRESULT STDMETHODCALLTYPE D3D9CubeTexture::FreePrivateData(REFGUID g) { return m_private.Free(g); }
 DWORD STDMETHODCALLTYPE D3D9CubeTexture::SetPriority(DWORD) { return 0; }
 DWORD STDMETHODCALLTYPE D3D9CubeTexture::GetPriority() { return 0; }
-void STDMETHODCALLTYPE D3D9CubeTexture::PreLoad() { SyncDirtyLevels(); }
+void STDMETHODCALLTYPE D3D9CubeTexture::PreLoad() { D3D9DeviceLock lock(m_device); SyncDirtyLevels(); }
 D3DRESOURCETYPE STDMETHODCALLTYPE D3D9CubeTexture::GetType() { return D3DRTYPE_CUBETEXTURE; }
 DWORD STDMETHODCALLTYPE D3D9CubeTexture::SetLOD(DWORD l) { DWORD o = m_lod; m_lod = l; return o; }
 DWORD STDMETHODCALLTYPE D3D9CubeTexture::GetLOD() { return m_lod; }
 DWORD STDMETHODCALLTYPE D3D9CubeTexture::GetLevelCount() { return m_levels; }
 HRESULT STDMETHODCALLTYPE D3D9CubeTexture::SetAutoGenFilterType(D3DTEXTUREFILTERTYPE t) { m_autogen_filter = t; return D3D_OK; }
 D3DTEXTUREFILTERTYPE STDMETHODCALLTYPE D3D9CubeTexture::GetAutoGenFilterType() { return m_autogen_filter; }
-void STDMETHODCALLTYPE D3D9CubeTexture::GenerateMipSubLevels() { if (m_srv || GetSRV()) m_device->m_ctx->GenerateMips(m_srv); }
+void STDMETHODCALLTYPE D3D9CubeTexture::GenerateMipSubLevels() { D3D9DeviceLock lock(m_device); if (m_srv || GetSRV()) m_device->m_ctx->GenerateMips(m_srv); }
 HRESULT STDMETHODCALLTYPE D3D9CubeTexture::GetLevelDesc(UINT Level, D3DSURFACE_DESC *pDesc)
 {
     if (Level >= m_levels || !pDesc) return D3DERR_INVALIDCALL;
@@ -838,6 +897,7 @@ HRESULT STDMETHODCALLTYPE D3D9CubeTexture::UnlockRect(D3DCUBEMAP_FACES Face, UIN
 }
 HRESULT STDMETHODCALLTYPE D3D9CubeTexture::AddDirtyRect(D3DCUBEMAP_FACES Face, const RECT *)
 {
+    D3D9DeviceLock lock(m_device);
     if ((UINT)Face < 6 && m_levels > 0) m_surfaces[(UINT)Face * m_levels]->m_cpu_dirty = TRUE;
     return D3D_OK;
 }
@@ -877,8 +937,37 @@ HRESULT STDMETHODCALLTYPE D3D9Volume::GetPrivateData(REFGUID g, void *d, DWORD *
 HRESULT STDMETHODCALLTYPE D3D9Volume::FreePrivateData(REFGUID g) { return m_private.Free(g); }
 HRESULT STDMETHODCALLTYPE D3D9Volume::GetContainer(REFIID riid, void **pp) { return m_container ? m_container->QueryInterface(riid, pp) : E_NOINTERFACE; }
 HRESULT STDMETHODCALLTYPE D3D9Volume::GetDesc(D3DVOLUME_DESC *p) { if (!p) return D3DERR_INVALIDCALL; *p = m_desc; return D3D_OK; }
+static void UploadVolumeToGPU(D3D9Volume *v)
+{
+    if (!v || !v->m_container || !v->m_container->m_tex || !v->m_sysmem)
+        return;
+    if (D3D9FormatNeedsRB10Swap(v->m_desc.Format))
+    {
+        UINT row_pitch = v->m_desc.Width * 4;
+        UINT slice_pitch = row_pitch * v->m_desc.Height;
+        size_t total = (size_t)slice_pitch * v->m_desc.Depth;
+        BYTE *tmp = (BYTE *)malloc(total ? total : 4);
+        if (tmp)
+        {
+            for (UINT z = 0; z < v->m_desc.Depth; ++z)
+            {
+                D3D9SwapRB10(v->m_sysmem + (size_t)z * v->m_slice_pitch, v->m_row_pitch,
+                             tmp + (size_t)z * slice_pitch, row_pitch, v->m_desc.Width, v->m_desc.Height);
+            }
+            v->m_device->m_ctx->UpdateSubresource(v->m_container->m_tex, v->m_mip_level, NULL, tmp, row_pitch, slice_pitch);
+            free(tmp);
+        }
+    }
+    else
+    {
+        v->m_device->m_ctx->UpdateSubresource(v->m_container->m_tex, v->m_mip_level, NULL, v->m_sysmem, v->m_row_pitch, v->m_slice_pitch);
+    }
+    v->m_dirty = FALSE;
+}
+
 HRESULT STDMETHODCALLTYPE D3D9Volume::LockBox(D3DLOCKED_BOX *lb, const D3DBOX *box, DWORD)
 {
+    D3D9DeviceLock lock(m_device);
     if (!lb || m_locked) return D3DERR_INVALIDCALL;
     if (!m_sysmem)
     {
@@ -897,14 +986,11 @@ HRESULT STDMETHODCALLTYPE D3D9Volume::LockBox(D3DLOCKED_BOX *lb, const D3DBOX *b
 }
 HRESULT STDMETHODCALLTYPE D3D9Volume::UnlockBox()
 {
+    D3D9DeviceLock lock(m_device);
     if (!m_locked) return D3DERR_INVALIDCALL;
     m_locked = FALSE;
     m_dirty = TRUE;
-    if (m_container && m_container->m_tex && m_sysmem)
-    {
-        m_device->m_ctx->UpdateSubresource(m_container->m_tex, m_mip_level, NULL, m_sysmem, m_row_pitch, m_slice_pitch);
-        m_dirty = FALSE;
-    }
+    UploadVolumeToGPU(this);
     return D3D_OK;
 }
 
@@ -967,11 +1053,7 @@ void D3D9VolumeTexture::SyncDirtyLevels()
     for (size_t i = 0; i < m_volumes.count; ++i)
     {
         if (m_volumes[i]->m_dirty && m_volumes[i]->m_sysmem)
-        {
-            m_device->m_ctx->UpdateSubresource(m_tex, (UINT)i, NULL, m_volumes[i]->m_sysmem,
-                                               m_volumes[i]->m_row_pitch, m_volumes[i]->m_slice_pitch);
-            m_volumes[i]->m_dirty = FALSE;
-        }
+            UploadVolumeToGPU(m_volumes[i]);
     }
 }
 HRESULT STDMETHODCALLTYPE D3D9VolumeTexture::QueryInterface(REFIID riid, void **ppv)
@@ -992,7 +1074,7 @@ HRESULT STDMETHODCALLTYPE D3D9VolumeTexture::GetPrivateData(REFGUID g, void *d, 
 HRESULT STDMETHODCALLTYPE D3D9VolumeTexture::FreePrivateData(REFGUID g) { return m_private.Free(g); }
 DWORD STDMETHODCALLTYPE D3D9VolumeTexture::SetPriority(DWORD) { return 0; }
 DWORD STDMETHODCALLTYPE D3D9VolumeTexture::GetPriority() { return 0; }
-void STDMETHODCALLTYPE D3D9VolumeTexture::PreLoad() { SyncDirtyLevels(); }
+void STDMETHODCALLTYPE D3D9VolumeTexture::PreLoad() { D3D9DeviceLock lock(m_device); SyncDirtyLevels(); }
 D3DRESOURCETYPE STDMETHODCALLTYPE D3D9VolumeTexture::GetType() { return D3DRTYPE_VOLUMETEXTURE; }
 DWORD STDMETHODCALLTYPE D3D9VolumeTexture::SetLOD(DWORD l) { DWORD o = m_lod; m_lod = l; return o; }
 DWORD STDMETHODCALLTYPE D3D9VolumeTexture::GetLOD() { return m_lod; }
@@ -1008,7 +1090,7 @@ HRESULT STDMETHODCALLTYPE D3D9VolumeTexture::GetVolumeLevel(UINT Level, IDirect3
 }
 HRESULT STDMETHODCALLTYPE D3D9VolumeTexture::LockBox(UINT Level, D3DLOCKED_BOX *lb, const D3DBOX *b, DWORD f) { return (Level < m_volumes.count) ? m_volumes[Level]->LockBox(lb, b, f) : D3DERR_INVALIDCALL; }
 HRESULT STDMETHODCALLTYPE D3D9VolumeTexture::UnlockBox(UINT Level) { return (Level < m_volumes.count) ? m_volumes[Level]->UnlockBox() : D3DERR_INVALIDCALL; }
-HRESULT STDMETHODCALLTYPE D3D9VolumeTexture::AddDirtyBox(const D3DBOX *) { if (m_volumes.count) m_volumes[0]->m_dirty = TRUE; return D3D_OK; }
+HRESULT STDMETHODCALLTYPE D3D9VolumeTexture::AddDirtyBox(const D3DBOX *) { D3D9DeviceLock lock(m_device); if (m_volumes.count) m_volumes[0]->m_dirty = TRUE; return D3D_OK; }
 
 /* ============================================================================
  * D3D9VertexBuffer & D3D9IndexBuffer
@@ -1090,10 +1172,11 @@ HRESULT STDMETHODCALLTYPE D3D9VertexBuffer::GetPrivateData(REFGUID g, void *d, D
 HRESULT STDMETHODCALLTYPE D3D9VertexBuffer::FreePrivateData(REFGUID g) { return m_private.Free(g); }
 DWORD STDMETHODCALLTYPE D3D9VertexBuffer::SetPriority(DWORD) { return 0; }
 DWORD STDMETHODCALLTYPE D3D9VertexBuffer::GetPriority() { return 0; }
-void STDMETHODCALLTYPE D3D9VertexBuffer::PreLoad() { GetBuffer(); }
+void STDMETHODCALLTYPE D3D9VertexBuffer::PreLoad() { D3D9DeviceLock lock(m_device); GetBuffer(); }
 D3DRESOURCETYPE STDMETHODCALLTYPE D3D9VertexBuffer::GetType() { return D3DRTYPE_VERTEXBUFFER; }
 HRESULT STDMETHODCALLTYPE D3D9VertexBuffer::Lock(UINT off, UINT sz, void **ppb, DWORD flags)
 {
+    D3D9DeviceLock lock(m_device);
     if (!ppb || off > m_desc.Size || (sz > 0 && off + sz > m_desc.Size))
         return D3DERR_INVALIDCALL;
     *ppb = m_sysmem + off;
@@ -1104,6 +1187,7 @@ HRESULT STDMETHODCALLTYPE D3D9VertexBuffer::Lock(UINT off, UINT sz, void **ppb, 
 }
 HRESULT STDMETHODCALLTYPE D3D9VertexBuffer::Unlock()
 {
+    D3D9DeviceLock lock(m_device);
     m_locked = FALSE;
     GetBuffer();
     return D3D_OK;
@@ -1186,10 +1270,11 @@ HRESULT STDMETHODCALLTYPE D3D9IndexBuffer::GetPrivateData(REFGUID g, void *d, DW
 HRESULT STDMETHODCALLTYPE D3D9IndexBuffer::FreePrivateData(REFGUID g) { return m_private.Free(g); }
 DWORD STDMETHODCALLTYPE D3D9IndexBuffer::SetPriority(DWORD) { return 0; }
 DWORD STDMETHODCALLTYPE D3D9IndexBuffer::GetPriority() { return 0; }
-void STDMETHODCALLTYPE D3D9IndexBuffer::PreLoad() { GetBuffer(); }
+void STDMETHODCALLTYPE D3D9IndexBuffer::PreLoad() { D3D9DeviceLock lock(m_device); GetBuffer(); }
 D3DRESOURCETYPE STDMETHODCALLTYPE D3D9IndexBuffer::GetType() { return D3DRTYPE_INDEXBUFFER; }
 HRESULT STDMETHODCALLTYPE D3D9IndexBuffer::Lock(UINT off, UINT sz, void **ppb, DWORD flags)
 {
+    D3D9DeviceLock lock(m_device);
     if (!ppb || off > m_desc.Size || (sz > 0 && off + sz > m_desc.Size))
         return D3DERR_INVALIDCALL;
     *ppb = m_sysmem + off;
@@ -1200,6 +1285,7 @@ HRESULT STDMETHODCALLTYPE D3D9IndexBuffer::Lock(UINT off, UINT sz, void **ppb, D
 }
 HRESULT STDMETHODCALLTYPE D3D9IndexBuffer::Unlock()
 {
+    D3D9DeviceLock lock(m_device);
     m_locked = FALSE;
     GetBuffer();
     return D3D_OK;
@@ -1422,6 +1508,7 @@ ULONG STDMETHODCALLTYPE D3D9SwapChain::Release()
 
 HRESULT STDMETHODCALLTYPE D3D9SwapChain::Present(const RECT *, const RECT *, HWND, const RGNDATA *, DWORD dwFlags)
 {
+    D3D9DeviceLock lock(m_device);
     if (!m_swapchain) return D3DERR_INVALIDCALL;
     UINT sync = (m_pp.PresentationInterval == D3DPRESENT_INTERVAL_IMMEDIATE || (dwFlags & D3DPRESENT_DONOTWAIT)) ? 0u : 1u;
     HRESULT hr = m_swapchain->Present(sync, 0);
@@ -1432,12 +1519,14 @@ HRESULT STDMETHODCALLTYPE D3D9SwapChain::Present(const RECT *, const RECT *, HWN
 
 HRESULT STDMETHODCALLTYPE D3D9SwapChain::GetFrontBufferData(IDirect3DSurface9 *pDestSurface)
 {
+    D3D9DeviceLock lock(m_device);
     if (!pDestSurface || !m_backbuffer) return D3DERR_INVALIDCALL;
     return m_device->GetRenderTargetData(m_backbuffer, pDestSurface);
 }
 
 HRESULT STDMETHODCALLTYPE D3D9SwapChain::GetBackBuffer(UINT iBackBuffer, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9 **ppBackBuffer)
 {
+    D3D9DeviceLock lock(m_device);
     if (!ppBackBuffer || Type != D3DBACKBUFFER_TYPE_MONO || iBackBuffer >= m_pp.BackBufferCount || !m_backbuffer)
         return D3DERR_INVALIDCALL;
     *ppBackBuffer = m_backbuffer;
@@ -1553,6 +1642,7 @@ DWORD STDMETHODCALLTYPE D3D9Query::GetDataSize()
 }
 HRESULT STDMETHODCALLTYPE D3D9Query::Issue(DWORD dwIssueFlags)
 {
+    D3D9DeviceLock lock(m_device);
     if (!m_query) return D3D_OK;
     if (dwIssueFlags & D3DISSUE_BEGIN)
         m_device->m_ctx->Begin(m_query);
@@ -1562,6 +1652,7 @@ HRESULT STDMETHODCALLTYPE D3D9Query::Issue(DWORD dwIssueFlags)
 }
 HRESULT STDMETHODCALLTYPE D3D9Query::GetData(void *pData, DWORD dwSize, DWORD dwFlags)
 {
+    D3D9DeviceLock lock(m_device);
     if (m_type == D3DQUERYTYPE_VCACHE)
     {
         if (pData && dwSize >= sizeof(D3DDEVINFO_VCACHE))
@@ -1693,6 +1784,7 @@ HRESULT STDMETHODCALLTYPE D3D9StateBlock::GetDevice(IDirect3DDevice9 **pp) { if 
 
 HRESULT STDMETHODCALLTYPE D3D9StateBlock::Capture()
 {
+    D3D9DeviceLock lock(m_device);
     const D3D9DeviceState &src = m_device->m_state;
     if (m_all)
     {
@@ -1749,6 +1841,7 @@ HRESULT STDMETHODCALLTYPE D3D9StateBlock::Capture()
 
 HRESULT STDMETHODCALLTYPE D3D9StateBlock::Apply()
 {
+    D3D9DeviceLock lock(m_device);
     D3D9DeviceState &dst = m_device->m_state;
     if (m_all)
     {

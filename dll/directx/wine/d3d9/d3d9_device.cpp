@@ -981,7 +981,7 @@ bool D3D9Device::PrepareDraw(bool is_up, const void *up_vb, UINT up_vb_bytes, UI
     PSMiscCB ps_misc = {};
     ps_misc.alphaTest[0] = m_state.rs[D3DRS_ALPHATESTENABLE] ? 1.0f : 0.0f;
     ps_misc.alphaTest[1] = (float)m_state.rs[D3DRS_ALPHAFUNC];
-    ps_misc.alphaTest[2] = (m_state.rs[D3DRS_ALPHAREF] & 0xFFu) / 255.0f;
+    ps_misc.alphaTest[2] = (float)(m_state.rs[D3DRS_ALPHAREF] & 0xFFu);
     UnpackD3DColor(m_state.rs[D3DRS_TEXTUREFACTOR], ps_misc.tfactor);
     UnpackD3DColor(m_state.rs[D3DRS_FOGCOLOR], ps_misc.fogColor);
     ps_misc.fogColor[3] = m_state.rs[D3DRS_FOGENABLE] ? 1.0f : 0.0f;
@@ -1293,10 +1293,11 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetCreationParameters(D3DDEVICE_CREATION_P
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::SetCursorProperties(UINT, UINT, IDirect3DSurface9 *) { return D3D_OK; }
 void STDMETHODCALLTYPE D3D9Device::SetCursorPosition(int, int, DWORD) {}
-BOOL STDMETHODCALLTYPE D3D9Device::ShowCursor(BOOL bShow) { BOOL prev = m_show_cursor; m_show_cursor = bShow; return prev; }
+BOOL STDMETHODCALLTYPE D3D9Device::ShowCursor(BOOL bShow) { D3D9DeviceLock lock(this); BOOL prev = m_show_cursor; m_show_cursor = bShow; return prev; }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS *pp, IDirect3DSwapChain9 **out)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !out) return D3DERR_INVALIDCALL;
     *out = NULL;
     D3D9SwapChain *sc = new (std::nothrow) D3D9SwapChain(this, *pp);
@@ -1311,6 +1312,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateAdditionalSwapChain(D3DPRESENT_PARAM
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetSwapChain(UINT iSC, IDirect3DSwapChain9 **out)
 {
+    D3D9DeviceLock lock(this);
     if (iSC != 0 || !out || !m_implicit_swapchain) return D3DERR_INVALIDCALL;
     *out = m_implicit_swapchain;
     m_implicit_swapchain->AddRef();
@@ -1320,8 +1322,8 @@ UINT STDMETHODCALLTYPE D3D9Device::GetNumberOfSwapChains() { return 1; }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::Reset(D3DPRESENT_PARAMETERS *pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !m_implicit_swapchain) return D3DERR_INVALIDCALL;
-    Lock();
     for (UINT i = 0; i < D3D9_MAX_RT; ++i)
     {
         if (m_rt[i] && m_rt[i] != m_implicit_swapchain->m_backbuffer)
@@ -1362,30 +1364,33 @@ HRESULT STDMETHODCALLTYPE D3D9Device::Reset(D3DPRESENT_PARAMETERS *pp)
         m_state.rs[D3DRS_ZENABLE] = pp->EnableAutoDepthStencil ? D3DZB_TRUE : D3DZB_FALSE;
         BindRenderTargets();
     }
-    Unlock();
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::Present(const RECT *s, const RECT *d, HWND h, const RGNDATA *rg)
 {
+    D3D9DeviceLock lock(this);
     return m_implicit_swapchain ? m_implicit_swapchain->Present(s, d, h, rg, 0) : D3DERR_INVALIDCALL;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetBackBuffer(UINT iSC, UINT iBB, D3DBACKBUFFER_TYPE Type, IDirect3DSurface9 **pp)
 {
+    D3D9DeviceLock lock(this);
     return (iSC == 0 && m_implicit_swapchain) ? m_implicit_swapchain->GetBackBuffer(iBB, Type, pp) : D3DERR_INVALIDCALL;
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetRasterStatus(UINT iSC, D3DRASTER_STATUS *p)
 {
+    D3D9DeviceLock lock(this);
     return (iSC == 0 && m_implicit_swapchain) ? m_implicit_swapchain->GetRasterStatus(p) : D3DERR_INVALIDCALL;
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::SetDialogBoxMode(BOOL) { return D3D_OK; }
-void STDMETHODCALLTYPE D3D9Device::SetGammaRamp(UINT, DWORD, const D3DGAMMARAMP *p) { if (p) m_gamma_ramp = *p; }
-void STDMETHODCALLTYPE D3D9Device::GetGammaRamp(UINT, D3DGAMMARAMP *p) { if (p) *p = m_gamma_ramp; }
+void STDMETHODCALLTYPE D3D9Device::SetGammaRamp(UINT, DWORD, const D3DGAMMARAMP *p) { D3D9DeviceLock lock(this); if (p) m_gamma_ramp = *p; }
+void STDMETHODCALLTYPE D3D9Device::GetGammaRamp(UINT, D3DGAMMARAMP *p) { D3D9DeviceLock lock(this); if (p) *p = m_gamma_ramp; }
 
 /* Resource creation */
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateTexture(UINT w, UINT h, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DTexture9 **pp, HANDLE *sh)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !w || !h) return D3DERR_INVALIDCALL;
     *pp = NULL;
     D3D9Texture *t = new (std::nothrow) D3D9Texture(this, w, h, levels, usage, fmt, pool);
@@ -1398,6 +1403,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateTexture(UINT w, UINT h, UINT levels,
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateVolumeTexture(UINT w, UINT h, UINT d, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DVolumeTexture9 **pp, HANDLE *)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !w || !h || !d) return D3DERR_INVALIDCALL;
     *pp = NULL;
     D3D9VolumeTexture *t = new (std::nothrow) D3D9VolumeTexture(this, w, h, d, levels, usage, fmt, pool);
@@ -1410,6 +1416,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateVolumeTexture(UINT w, UINT h, UINT d
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateCubeTexture(UINT edge, UINT levels, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DCubeTexture9 **pp, HANDLE *sh)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !edge) return D3DERR_INVALIDCALL;
     *pp = NULL;
     D3D9CubeTexture *t = new (std::nothrow) D3D9CubeTexture(this, edge, levels, usage, fmt, pool);
@@ -1422,6 +1429,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateCubeTexture(UINT edge, UINT levels, 
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateVertexBuffer(UINT len, DWORD usage, DWORD fvf, D3DPOOL pool, IDirect3DVertexBuffer9 **pp, HANDLE *)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !len) return D3DERR_INVALIDCALL;
     *pp = NULL;
     D3D9VertexBuffer *vb = new (std::nothrow) D3D9VertexBuffer(this, len, usage, fvf, pool);
@@ -1434,6 +1442,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateVertexBuffer(UINT len, DWORD usage, 
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateIndexBuffer(UINT len, DWORD usage, D3DFORMAT fmt, D3DPOOL pool, IDirect3DIndexBuffer9 **pp, HANDLE *)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !len) return D3DERR_INVALIDCALL;
     *pp = NULL;
     D3D9IndexBuffer *ib = new (std::nothrow) D3D9IndexBuffer(this, len, usage, fmt, pool);
@@ -1451,6 +1460,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateRenderTarget(UINT w, UINT h, D3DFORM
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateRenderTargetEx(UINT w, UINT h, D3DFORMAT fmt, D3DMULTISAMPLE_TYPE ms, DWORD msq, BOOL, IDirect3DSurface9 **pp, HANDLE *sh, DWORD usage)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !w || !h) return D3DERR_INVALIDCALL;
     *pp = NULL;
     ID3D11Texture2D *tex = NULL;
@@ -1501,6 +1511,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateDepthStencilSurface(UINT w, UINT h, 
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateDepthStencilSurfaceEx(UINT w, UINT h, D3DFORMAT fmt, D3DMULTISAMPLE_TYPE ms, DWORD msq, BOOL, IDirect3DSurface9 **pp, HANDLE *, DWORD usage)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !w || !h || !D3D9FormatIsDepthStencil(fmt)) return D3DERR_INVALIDCALL;
     *pp = NULL;
     DXGI_FORMAT df = D3D9FormatToDXGI(fmt, true);
@@ -1529,6 +1540,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateOffscreenPlainSurface(UINT w, UINT h
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateOffscreenPlainSurfaceEx(UINT w, UINT h, D3DFORMAT fmt, D3DPOOL pool, IDirect3DSurface9 **pp, HANDLE *, DWORD usage)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !w || !h || D3D9FormatToDXGI(fmt) == DXGI_FORMAT_UNKNOWN) return D3DERR_INVALIDCALL;
     *pp = NULL;
     ID3D11Texture2D *tex = NULL;
@@ -1556,6 +1568,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateOffscreenPlainSurfaceEx(UINT w, UINT
 /* Surface transfer operations */
 HRESULT STDMETHODCALLTYPE D3D9Device::UpdateSurface(IDirect3DSurface9 *pSrc, const RECT *pSrcRect, IDirect3DSurface9 *pDst, const POINT *pDstPt)
 {
+    D3D9DeviceLock lock(this);
     if (!pSrc || !pDst) return D3DERR_INVALIDCALL;
     D3D9Surface *s = (D3D9Surface *)pSrc;
     D3D9Surface *d = (D3D9Surface *)pDst;
@@ -1567,6 +1580,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::UpdateSurface(IDirect3DSurface9 *pSrc, con
 
 HRESULT STDMETHODCALLTYPE D3D9Device::UpdateTexture(IDirect3DBaseTexture9 *pSrc, IDirect3DBaseTexture9 *pDst)
 {
+    D3D9DeviceLock lock(this);
     if (!pSrc || !pDst || pSrc->GetType() != pDst->GetType()) return D3DERR_INVALIDCALL;
     if (pSrc->GetType() == D3DRTYPE_TEXTURE)
     {
@@ -1592,6 +1606,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::UpdateTexture(IDirect3DBaseTexture9 *pSrc,
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetRenderTargetData(IDirect3DSurface9 *pRT, IDirect3DSurface9 *pDst)
 {
+    D3D9DeviceLock lock(this);
     if (!pRT || !pDst) return D3DERR_INVALIDCALL;
     D3D9Surface *rt = (D3D9Surface *)pRT;
     D3D9Surface *dst = (D3D9Surface *)pDst;
@@ -1612,11 +1627,13 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetRenderTargetData(IDirect3DSurface9 *pRT
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetFrontBufferData(UINT iSC, IDirect3DSurface9 *pDst)
 {
+    D3D9DeviceLock lock(this);
     return (iSC == 0 && m_implicit_swapchain) ? m_implicit_swapchain->GetFrontBufferData(pDst) : D3DERR_INVALIDCALL;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::StretchRect(IDirect3DSurface9 *pSrc, const RECT *pSR, IDirect3DSurface9 *pDst, const RECT *pDR, D3DTEXTUREFILTERTYPE f)
 {
+    D3D9DeviceLock lock(this);
     if (!pSrc || !pDst) return D3DERR_INVALIDCALL;
     D3D9Surface *src = (D3D9Surface *)pSrc;
     D3D9Surface *dst = (D3D9Surface *)pDst;
@@ -1631,12 +1648,14 @@ HRESULT STDMETHODCALLTYPE D3D9Device::StretchRect(IDirect3DSurface9 *pSrc, const
 
 HRESULT STDMETHODCALLTYPE D3D9Device::ColorFill(IDirect3DSurface9 *pSurf, const RECT *pRect, D3DCOLOR col)
 {
+    D3D9DeviceLock lock(this);
     return FillSurfaceColor((D3D9Surface *)pSurf, pRect, col);
 }
 
 /* Render targets & Depth stencil */
 HRESULT STDMETHODCALLTYPE D3D9Device::SetRenderTarget(DWORD idx, IDirect3DSurface9 *pRT)
 {
+    D3D9DeviceLock lock(this);
     if (idx >= D3D9_MAX_RT) return D3DERR_INVALIDCALL;
     if (idx == 0 && !pRT) return D3DERR_INVALIDCALL;
     D3D9Surface *ns = (D3D9Surface *)pRT;
@@ -1660,6 +1679,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetRenderTarget(DWORD idx, IDirect3DSurfac
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetRenderTarget(DWORD idx, IDirect3DSurface9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (idx >= D3D9_MAX_RT || !pp) return D3DERR_INVALIDCALL;
     if (!m_rt[idx]) { *pp = NULL; return D3DERR_NOTFOUND; }
     *pp = m_rt[idx];
@@ -1669,6 +1689,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetRenderTarget(DWORD idx, IDirect3DSurfac
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetDepthStencilSurface(IDirect3DSurface9 *pDS)
 {
+    D3D9DeviceLock lock(this);
     D3D9Surface *ns = (D3D9Surface *)pDS;
     if (ns == m_ds) return D3D_OK;
     if (ns && ns != m_auto_ds) ns->AddIntRef();
@@ -1680,6 +1701,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetDepthStencilSurface(IDirect3DSurface9 *
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetDepthStencilSurface(IDirect3DSurface9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pp) return D3DERR_INVALIDCALL;
     if (!m_ds) { *pp = NULL; return D3DERR_NOTFOUND; }
     *pp = m_ds;
@@ -1689,6 +1711,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetDepthStencilSurface(IDirect3DSurface9 *
 
 HRESULT STDMETHODCALLTYPE D3D9Device::BeginScene()
 {
+    D3D9DeviceLock lock(this);
     if (m_in_scene) return D3DERR_INVALIDCALL;
     m_in_scene = TRUE;
     return D3D_OK;
@@ -1696,6 +1719,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::BeginScene()
 
 HRESULT STDMETHODCALLTYPE D3D9Device::EndScene()
 {
+    D3D9DeviceLock lock(this);
     if (!m_in_scene) return D3DERR_INVALIDCALL;
     m_in_scene = FALSE;
     return D3D_OK;
@@ -1703,10 +1727,10 @@ HRESULT STDMETHODCALLTYPE D3D9Device::EndScene()
 
 HRESULT STDMETHODCALLTYPE D3D9Device::Clear(DWORD Count, const D3DRECT *pRects, DWORD Flags, D3DCOLOR Color, float Z, DWORD Stencil)
 {
+    D3D9DeviceLock lock(this);
     if (Count > 0 && !pRects) return D3DERR_INVALIDCALL;
     if ((Flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && !m_ds)
         return D3DERR_INVALIDCALL;
-    Lock();
     float rgba[4];
     UnpackD3DColor(Color, rgba);
 
@@ -1774,13 +1798,13 @@ HRESULT STDMETHODCALLTYPE D3D9Device::Clear(DWORD Count, const D3DRECT *pRects, 
             }
         }
     }
-    Unlock();
     return D3D_OK;
 }
 
 /* Transforms, Viewport, Material, Lights, ClipPlanes */
 HRESULT STDMETHODCALLTYPE D3D9Device::SetTransform(D3DTRANSFORMSTATETYPE State, const D3DMATRIX *pMatrix)
 {
+    D3D9DeviceLock lock(this);
     if (!pMatrix) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_transforms = true;
@@ -1793,6 +1817,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetTransform(D3DTRANSFORMSTATETYPE State, 
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetTransform(D3DTRANSFORMSTATETYPE State, D3DMATRIX *pMatrix)
 {
+    D3D9DeviceLock lock(this);
     if (!pMatrix) return D3DERR_INVALIDCALL;
     if (State == D3DTS_VIEW) *pMatrix = m_state.view;
     else if (State == D3DTS_PROJECTION) *pMatrix = m_state.proj;
@@ -1804,6 +1829,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetTransform(D3DTRANSFORMSTATETYPE State, 
 
 HRESULT STDMETHODCALLTYPE D3D9Device::MultiplyTransform(D3DTRANSFORMSTATETYPE State, const D3DMATRIX *pMatrix)
 {
+    D3D9DeviceLock lock(this);
     if (!pMatrix) return D3DERR_INVALIDCALL;
     D3DMATRIX cur, res;
     GetTransform(State, &cur);
@@ -1813,26 +1839,29 @@ HRESULT STDMETHODCALLTYPE D3D9Device::MultiplyTransform(D3DTRANSFORMSTATETYPE St
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetViewport(const D3DVIEWPORT9 *vp)
 {
+    D3D9DeviceLock lock(this);
     if (!vp) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_viewport = true;
     st.viewport = *vp;
     return D3D_OK;
 }
-HRESULT STDMETHODCALLTYPE D3D9Device::GetViewport(D3DVIEWPORT9 *vp) { if (!vp) return D3DERR_INVALIDCALL; *vp = m_state.viewport; return D3D_OK; }
+HRESULT STDMETHODCALLTYPE D3D9Device::GetViewport(D3DVIEWPORT9 *vp) { D3D9DeviceLock lock(this); if (!vp) return D3DERR_INVALIDCALL; *vp = m_state.viewport; return D3D_OK; }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetMaterial(const D3DMATERIAL9 *m)
 {
+    D3D9DeviceLock lock(this);
     if (!m) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_material = true;
     st.material = *m;
     return D3D_OK;
 }
-HRESULT STDMETHODCALLTYPE D3D9Device::GetMaterial(D3DMATERIAL9 *m) { if (!m) return D3DERR_INVALIDCALL; *m = m_state.material; return D3D_OK; }
+HRESULT STDMETHODCALLTYPE D3D9Device::GetMaterial(D3DMATERIAL9 *m) { D3D9DeviceLock lock(this); if (!m) return D3DERR_INVALIDCALL; *m = m_state.material; return D3D_OK; }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetLight(DWORD idx, const D3DLIGHT9 *l)
 {
+    D3D9DeviceLock lock(this);
     if (!l || idx >= D3D9_MAX_LIGHTS) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_lights = true;
@@ -1842,12 +1871,14 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetLight(DWORD idx, const D3DLIGHT9 *l)
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetLight(DWORD idx, D3DLIGHT9 *l)
 {
+    D3D9DeviceLock lock(this);
     if (!l || idx >= D3D9_MAX_LIGHTS || !m_state.lights[idx].set) return D3DERR_INVALIDCALL;
     *l = m_state.lights[idx].light;
     return D3D_OK;
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::LightEnable(DWORD idx, BOOL en)
 {
+    D3D9DeviceLock lock(this);
     if (idx >= D3D9_MAX_LIGHTS) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_lights = true;
@@ -1856,6 +1887,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::LightEnable(DWORD idx, BOOL en)
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetLightEnable(DWORD idx, BOOL *en)
 {
+    D3D9DeviceLock lock(this);
     if (!en || idx >= D3D9_MAX_LIGHTS) return D3DERR_INVALIDCALL;
     *en = m_state.lights[idx].enabled;
     return D3D_OK;
@@ -1863,6 +1895,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetLightEnable(DWORD idx, BOOL *en)
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetClipPlane(DWORD idx, const float *p)
 {
+    D3D9DeviceLock lock(this);
     if (!p || idx >= D3D9_MAX_CLIP_PLANES) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_clip_planes = true;
@@ -1871,6 +1904,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetClipPlane(DWORD idx, const float *p)
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetClipPlane(DWORD idx, float *p)
 {
+    D3D9DeviceLock lock(this);
     if (!p || idx >= D3D9_MAX_CLIP_PLANES) return D3DERR_INVALIDCALL;
     memcpy(p, m_state.clip_planes[idx], 16);
     return D3D_OK;
@@ -1879,6 +1913,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetClipPlane(DWORD idx, float *p)
 /* Render / TSS / Sampler States */
 HRESULT STDMETHODCALLTYPE D3D9Device::SetRenderState(D3DRENDERSTATETYPE s, DWORD v)
 {
+    D3D9DeviceLock lock(this);
     if ((UINT)s >= D3D9_MAX_RS) return D3D_OK;
     if (m_recording_sb)
     {
@@ -1891,6 +1926,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetRenderState(D3DRENDERSTATETYPE s, DWORD
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetRenderState(D3DRENDERSTATETYPE s, DWORD *v)
 {
+    D3D9DeviceLock lock(this);
     if (!v || (UINT)s >= D3D9_MAX_RS) return D3DERR_INVALIDCALL;
     *v = m_state.rs[s];
     return D3D_OK;
@@ -1898,6 +1934,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetRenderState(D3DRENDERSTATETYPE s, DWORD
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateStateBlock(D3DSTATEBLOCKTYPE Type, IDirect3DStateBlock9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || m_recording_sb) return D3DERR_INVALIDCALL;
     if (Type != D3DSBT_ALL && Type != D3DSBT_PIXELSTATE && Type != D3DSBT_VERTEXSTATE)
         return D3DERR_INVALIDCALL;
@@ -1909,6 +1946,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateStateBlock(D3DSTATEBLOCKTYPE Type, I
 
 HRESULT STDMETHODCALLTYPE D3D9Device::BeginStateBlock()
 {
+    D3D9DeviceLock lock(this);
     if (m_recording_sb) return D3DERR_INVALIDCALL;
     m_recording_sb = new (std::nothrow) D3D9StateBlock(this, D3DSBT_ALL, true);
     return m_recording_sb ? D3D_OK : E_OUTOFMEMORY;
@@ -1916,6 +1954,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::BeginStateBlock()
 
 HRESULT STDMETHODCALLTYPE D3D9Device::EndStateBlock(IDirect3DStateBlock9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pp || !m_recording_sb) return D3DERR_INVALIDCALL;
     *pp = m_recording_sb;
     m_recording_sb = NULL;
@@ -1927,6 +1966,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetClipStatus(D3DCLIPSTATUS9 *p) { if (p) 
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetTexture(DWORD Stage, IDirect3DBaseTexture9 **pp)
 {
+    D3D9DeviceLock lock(this);
     int slot = D3D9SamplerToSlot(Stage);
     if (!pp || slot < 0) return D3DERR_INVALIDCALL;
     *pp = m_state.textures[slot];
@@ -1936,6 +1976,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetTexture(DWORD Stage, IDirect3DBaseTextu
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetTexture(DWORD Stage, IDirect3DBaseTexture9 *pTex)
 {
+    D3D9DeviceLock lock(this);
     int slot = D3D9SamplerToSlot(Stage);
     if (slot < 0) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
@@ -1948,6 +1989,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetTexture(DWORD Stage, IDirect3DBaseTextu
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD *v)
 {
+    D3D9DeviceLock lock(this);
     if (!v || Stage >= D3D9_MAX_TSS || (UINT)Type >= D3D9_MAX_TSS_STATES) return D3DERR_INVALIDCALL;
     *v = m_state.tss[Stage][Type];
     return D3D_OK;
@@ -1955,6 +1997,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetTextureStageState(DWORD Stage, D3DTEXTU
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetTextureStageState(DWORD Stage, D3DTEXTURESTAGESTATETYPE Type, DWORD v)
 {
+    D3D9DeviceLock lock(this);
     if (Stage >= D3D9_MAX_TSS || (UINT)Type >= D3D9_MAX_TSS_STATES) return D3DERR_INVALIDCALL;
     if (m_recording_sb)
     {
@@ -1968,6 +2011,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetTextureStageState(DWORD Stage, D3DTEXTU
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD *v)
 {
+    D3D9DeviceLock lock(this);
     int slot = D3D9SamplerToSlot(Sampler);
     if (!v || slot < 0 || (UINT)Type >= D3D9_MAX_SAMP_STATES) return D3DERR_INVALIDCALL;
     *v = m_state.samp[slot][Type];
@@ -1976,6 +2020,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetSamplerState(DWORD Sampler, D3DSAMPLERS
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetSamplerState(DWORD Sampler, D3DSAMPLERSTATETYPE Type, DWORD v)
 {
+    D3D9DeviceLock lock(this);
     int slot = D3D9SamplerToSlot(Sampler);
     if (slot < 0 || (UINT)Type >= D3D9_MAX_SAMP_STATES) return D3DERR_INVALIDCALL;
     if (m_recording_sb)
@@ -1996,6 +2041,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetCurrentTexturePalette(UINT *p) { if (p)
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetScissorRect(const RECT *pRect)
 {
+    D3D9DeviceLock lock(this);
     if (!pRect) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_scissor = true;
@@ -2003,17 +2049,17 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetScissorRect(const RECT *pRect)
     st.has_scissor = TRUE;
     return D3D_OK;
 }
-HRESULT STDMETHODCALLTYPE D3D9Device::GetScissorRect(RECT *pRect) { if (!pRect) return D3DERR_INVALIDCALL; *pRect = m_state.scissor; return D3D_OK; }
+HRESULT STDMETHODCALLTYPE D3D9Device::GetScissorRect(RECT *pRect) { D3D9DeviceLock lock(this); if (!pRect) return D3DERR_INVALIDCALL; *pRect = m_state.scissor; return D3D_OK; }
 HRESULT STDMETHODCALLTYPE D3D9Device::SetSoftwareVertexProcessing(BOOL) { return D3D_OK; }
 BOOL STDMETHODCALLTYPE D3D9Device::GetSoftwareVertexProcessing() { return (m_behavior_flags & D3DCREATE_SOFTWARE_VERTEXPROCESSING) != 0; }
-HRESULT STDMETHODCALLTYPE D3D9Device::SetNPatchMode(float n) { m_state.npatch_mode = n; return D3D_OK; }
-float STDMETHODCALLTYPE D3D9Device::GetNPatchMode() { return m_state.npatch_mode; }
+HRESULT STDMETHODCALLTYPE D3D9Device::SetNPatchMode(float n) { D3D9DeviceLock lock(this); m_state.npatch_mode = n; return D3D_OK; }
+float STDMETHODCALLTYPE D3D9Device::GetNPatchMode() { D3D9DeviceLock lock(this); return m_state.npatch_mode; }
 
 /* Drawing */
 HRESULT STDMETHODCALLTYPE D3D9Device::DrawPrimitive(D3DPRIMITIVETYPE pt, UINT StartVertex, UINT PrimitiveCount)
 {
+    D3D9DeviceLock lock(this);
     if (PrimitiveCount == 0) return D3DERR_INVALIDCALL;
-    Lock();
     UINT count = 0, vb_off = 0, ib_off = 0;
     ID3D11Buffer *ib_buf = NULL;
     DXGI_FORMAT ib_fmt = DXGI_FORMAT_R16_UINT;
@@ -2035,7 +2081,6 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DrawPrimitive(D3DPRIMITIVETYPE pt, UINT St
             m_ctx->IASetIndexBuffer(ib_buf, ib_fmt, ib_off);
             m_ctx->DrawIndexed((UINT)fan.count, 0, 0);
         }
-        Unlock();
         return ok ? D3D_OK : D3DERR_INVALIDCALL;
     }
 
@@ -2043,14 +2088,13 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DrawPrimitive(D3DPRIMITIVETYPE pt, UINT St
                           pt, PrimitiveCount, &count, &vb_off, &ib_off, &ib_buf, &ib_fmt);
     if (ok)
         m_ctx->Draw(count, StartVertex);
-    Unlock();
     return ok ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE pt, INT BaseVertexIndex, UINT, UINT, UINT startIndex, UINT primCount)
 {
+    D3D9DeviceLock lock(this);
     if (primCount == 0 || !m_state.ib) return D3DERR_INVALIDCALL;
-    Lock();
     UINT count = 0, vb_off = 0, ib_off = 0;
     ID3D11Buffer *ib_buf = NULL;
     DXGI_FORMAT ib_fmt = DXGI_FORMAT_R16_UINT;
@@ -2076,7 +2120,6 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE pt, 
             m_ctx->IASetIndexBuffer(ib_buf, ib_fmt, ib_off);
             m_ctx->DrawIndexed((UINT)fan.count, 0, BaseVertexIndex);
         }
-        Unlock();
         return ok ? D3D_OK : D3DERR_INVALIDCALL;
     }
 
@@ -2088,14 +2131,13 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE pt, 
         m_ctx->IASetIndexBuffer(m_state.ib->GetBuffer(), fmt, 0);
         m_ctx->DrawIndexed(count, startIndex, BaseVertexIndex);
     }
-    Unlock();
     return ok ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::DrawPrimitiveUP(D3DPRIMITIVETYPE pt, UINT PrimitiveCount, const void *pData, UINT Stride)
 {
+    D3D9DeviceLock lock(this);
     if (PrimitiveCount == 0 || !pData || Stride == 0) return D3DERR_INVALIDCALL;
-    Lock();
     UINT vcount = CalcVertexCount(pt, PrimitiveCount);
     UINT count = 0, vb_off = 0, ib_off = 0;
     ID3D11Buffer *ib_buf = NULL;
@@ -2122,7 +2164,6 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DrawPrimitiveUP(D3DPRIMITIVETYPE pt, UINT 
             m_ctx->IASetIndexBuffer(ib_buf, ib_fmt, ib_off);
             m_ctx->DrawIndexed((UINT)fan.count, 0, 0);
         }
-        Unlock();
         return ok ? D3D_OK : D3DERR_INVALIDCALL;
     }
 
@@ -2130,7 +2171,6 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DrawPrimitiveUP(D3DPRIMITIVETYPE pt, UINT 
                           pt, PrimitiveCount, &count, &vb_off, &ib_off, &ib_buf, &ib_fmt);
     if (ok)
         m_ctx->Draw(count, 0);
-    Unlock();
     return ok ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
@@ -2138,10 +2178,10 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE pt
                                                              UINT PrimitiveCount, const void *pIndexData, D3DFORMAT IndexFormat,
                                                              const void *pVertexData, UINT Stride)
 {
+    D3D9DeviceLock lock(this);
     if (PrimitiveCount == 0 || !pIndexData || !pVertexData || Stride == 0 ||
         (IndexFormat != D3DFMT_INDEX16 && IndexFormat != D3DFMT_INDEX32))
         return D3DERR_INVALIDCALL;
-    Lock();
     UINT icount = CalcVertexCount(pt, PrimitiveCount);
     UINT vb_bytes = (MinVertexIndex + NumVertices) * Stride;
     UINT count = 0, vb_off = 0, ib_off = 0;
@@ -2172,7 +2212,6 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE pt
             m_ctx->IASetIndexBuffer(ib_buf, ib_fmt, ib_off);
             m_ctx->DrawIndexed((UINT)fan.count, 0, 0);
         }
-        Unlock();
         return ok ? D3D_OK : D3DERR_INVALIDCALL;
     }
 
@@ -2184,7 +2223,6 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE pt
         m_ctx->IASetIndexBuffer(ib_buf, ib_fmt, ib_off);
         m_ctx->DrawIndexed(count, 0, 0);
     }
-    Unlock();
     return ok ? D3D_OK : D3DERR_INVALIDCALL;
 }
 
@@ -2196,6 +2234,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::ProcessVertices(UINT, UINT, UINT, IDirect3
 /* Vertex Declarations, FVF, Streams, Indices */
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateVertexDeclaration(const D3DVERTEXELEMENT9 *elems, IDirect3DVertexDeclaration9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!elems || !pp) return D3DERR_INVALIDCALL;
     D3D9VertexDeclaration *vd = new (std::nothrow) D3D9VertexDeclaration(this, elems);
     if (!vd) return E_OUTOFMEMORY;
@@ -2205,6 +2244,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateVertexDeclaration(const D3DVERTEXELE
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexDeclaration(IDirect3DVertexDeclaration9 *pDecl)
 {
+    D3D9DeviceLock lock(this);
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) { m_recording_sb->m_has_vdecl = true; m_recording_sb->m_has_fvf = true; }
     if (pDecl) pDecl->AddRef();
@@ -2216,6 +2256,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexDeclaration(IDirect3DVertexDeclar
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetVertexDeclaration(IDirect3DVertexDeclaration9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pp) return D3DERR_INVALIDCALL;
     *pp = m_state.vdecl;
     if (*pp) (*pp)->AddRef();
@@ -2224,6 +2265,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetVertexDeclaration(IDirect3DVertexDeclar
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetFVF(DWORD FVF)
 {
+    D3D9DeviceLock lock(this);
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) { m_recording_sb->m_has_fvf = true; m_recording_sb->m_has_vdecl = true; }
     SafeRelease(st.vdecl);
@@ -2233,6 +2275,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetFVF(DWORD FVF)
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetFVF(DWORD *pFVF)
 {
+    D3D9DeviceLock lock(this);
     if (!pFVF) return D3DERR_INVALIDCALL;
     *pFVF = m_state.fvf;
     return D3D_OK;
@@ -2240,6 +2283,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetFVF(DWORD *pFVF)
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetStreamSource(UINT num, IDirect3DVertexBuffer9 *vb, UINT off, UINT stride)
 {
+    D3D9DeviceLock lock(this);
     if (num >= D3D9_MAX_STREAMS) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_stream_mask[num] = true;
@@ -2253,6 +2297,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetStreamSource(UINT num, IDirect3DVertexB
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetStreamSource(UINT num, IDirect3DVertexBuffer9 **vb, UINT *off, UINT *stride)
 {
+    D3D9DeviceLock lock(this);
     if (num >= D3D9_MAX_STREAMS || !vb) return D3DERR_INVALIDCALL;
     *vb = m_state.streams[num].vb;
     if (*vb) (*vb)->AddRef();
@@ -2263,6 +2308,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetStreamSource(UINT num, IDirect3DVertexB
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetStreamSourceFreq(UINT num, UINT setting)
 {
+    D3D9DeviceLock lock(this);
     if (num >= D3D9_MAX_STREAMS) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_stream_mask[num] = true;
@@ -2272,6 +2318,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetStreamSourceFreq(UINT num, UINT setting
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetStreamSourceFreq(UINT num, UINT *setting)
 {
+    D3D9DeviceLock lock(this);
     if (num >= D3D9_MAX_STREAMS || !setting) return D3DERR_INVALIDCALL;
     *setting = m_state.streams[num].freq ? m_state.streams[num].freq : 1;
     return D3D_OK;
@@ -2279,6 +2326,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetStreamSourceFreq(UINT num, UINT *settin
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetIndices(IDirect3DIndexBuffer9 *ib)
 {
+    D3D9DeviceLock lock(this);
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_ib = true;
     if (ib) ib->AddRef();
@@ -2289,6 +2337,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetIndices(IDirect3DIndexBuffer9 *ib)
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetIndices(IDirect3DIndexBuffer9 **ib)
 {
+    D3D9DeviceLock lock(this);
     if (!ib) return D3DERR_INVALIDCALL;
     *ib = m_state.ib;
     if (*ib) (*ib)->AddRef();
@@ -2298,6 +2347,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetIndices(IDirect3DIndexBuffer9 **ib)
 /* Shaders & Constants */
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateVertexShader(const DWORD *pFunc, IDirect3DVertexShader9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pFunc || !pp) return D3DERR_INVALIDCALL;
     *pp = NULL;
     D3D9VertexShader *vs = new (std::nothrow) D3D9VertexShader(this, pFunc);
@@ -2310,6 +2360,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateVertexShader(const DWORD *pFunc, IDi
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexShader(IDirect3DVertexShader9 *pVS)
 {
+    D3D9DeviceLock lock(this);
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_vs = true;
     if (pVS) pVS->AddRef();
@@ -2320,6 +2371,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexShader(IDirect3DVertexShader9 *pV
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetVertexShader(IDirect3DVertexShader9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pp) return D3DERR_INVALIDCALL;
     *pp = m_state.vs;
     if (*pp) (*pp)->AddRef();
@@ -2328,6 +2380,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetVertexShader(IDirect3DVertexShader9 **p
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexShaderConstantF(UINT start, const float *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_VS_CONSTF || start + count > D3D9_MAX_VS_CONSTF) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_vs_const_f = true;
@@ -2336,12 +2389,14 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexShaderConstantF(UINT start, const
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetVertexShaderConstantF(UINT start, float *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_VS_CONSTF || start + count > D3D9_MAX_VS_CONSTF) return D3DERR_INVALIDCALL;
     memcpy(data, m_state.vs_const_f + start * 4, count * 16);
     return D3D_OK;
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexShaderConstantI(UINT start, const int *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_CONSTI || start + count > D3D9_MAX_CONSTI) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_vs_const_i = true;
@@ -2350,12 +2405,14 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexShaderConstantI(UINT start, const
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetVertexShaderConstantI(UINT start, int *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_CONSTI || start + count > D3D9_MAX_CONSTI) return D3DERR_INVALIDCALL;
     memcpy(data, m_state.vs_const_i + start * 4, count * 16);
     return D3D_OK;
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexShaderConstantB(UINT start, const BOOL *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_CONSTB || start + count > D3D9_MAX_CONSTB) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_vs_const_b = true;
@@ -2364,6 +2421,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetVertexShaderConstantB(UINT start, const
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetVertexShaderConstantB(UINT start, BOOL *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_CONSTB || start + count > D3D9_MAX_CONSTB) return D3DERR_INVALIDCALL;
     memcpy(data, m_state.vs_const_b + start, count * sizeof(BOOL));
     return D3D_OK;
@@ -2371,6 +2429,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetVertexShaderConstantB(UINT start, BOOL 
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreatePixelShader(const DWORD *pFunc, IDirect3DPixelShader9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pFunc || !pp) return D3DERR_INVALIDCALL;
     *pp = NULL;
     D3D9PixelShader *ps = new (std::nothrow) D3D9PixelShader(this, pFunc);
@@ -2383,6 +2442,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreatePixelShader(const DWORD *pFunc, IDir
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetPixelShader(IDirect3DPixelShader9 *pPS)
 {
+    D3D9DeviceLock lock(this);
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_ps = true;
     if (pPS) pPS->AddRef();
@@ -2393,6 +2453,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetPixelShader(IDirect3DPixelShader9 *pPS)
 
 HRESULT STDMETHODCALLTYPE D3D9Device::GetPixelShader(IDirect3DPixelShader9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pp) return D3DERR_INVALIDCALL;
     *pp = m_state.ps;
     if (*pp) (*pp)->AddRef();
@@ -2401,6 +2462,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::GetPixelShader(IDirect3DPixelShader9 **pp)
 
 HRESULT STDMETHODCALLTYPE D3D9Device::SetPixelShaderConstantF(UINT start, const float *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_PS_CONSTF || start + count > D3D9_MAX_PS_CONSTF) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_ps_const_f = true;
@@ -2409,12 +2471,14 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetPixelShaderConstantF(UINT start, const 
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetPixelShaderConstantF(UINT start, float *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_PS_CONSTF || start + count > D3D9_MAX_PS_CONSTF) return D3DERR_INVALIDCALL;
     memcpy(data, m_state.ps_const_f + start * 4, count * 16);
     return D3D_OK;
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::SetPixelShaderConstantI(UINT start, const int *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_CONSTI || start + count > D3D9_MAX_CONSTI) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_ps_const_i = true;
@@ -2423,12 +2487,14 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetPixelShaderConstantI(UINT start, const 
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetPixelShaderConstantI(UINT start, int *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_CONSTI || start + count > D3D9_MAX_CONSTI) return D3DERR_INVALIDCALL;
     memcpy(data, m_state.ps_const_i + start * 4, count * 16);
     return D3D_OK;
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::SetPixelShaderConstantB(UINT start, const BOOL *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_CONSTB || start + count > D3D9_MAX_CONSTB) return D3DERR_INVALIDCALL;
     D3D9DeviceState &st = m_recording_sb ? m_recording_sb->m_state : m_state;
     if (m_recording_sb) m_recording_sb->m_has_ps_const_b = true;
@@ -2437,6 +2503,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetPixelShaderConstantB(UINT start, const 
 }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetPixelShaderConstantB(UINT start, BOOL *data, UINT count)
 {
+    D3D9DeviceLock lock(this);
     if (!data || start >= D3D9_MAX_CONSTB || start + count > D3D9_MAX_CONSTB) return D3DERR_INVALIDCALL;
     memcpy(data, m_state.ps_const_b + start, count * sizeof(BOOL));
     return D3D_OK;
@@ -2448,6 +2515,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::DeletePatch(UINT) { return D3D_OK; }
 
 HRESULT STDMETHODCALLTYPE D3D9Device::CreateQuery(D3DQUERYTYPE Type, IDirect3DQuery9 **pp)
 {
+    D3D9DeviceLock lock(this);
     if (!pp)
     {
         switch (Type)
@@ -2473,17 +2541,19 @@ HRESULT STDMETHODCALLTYPE D3D9Device::SetConvolutionMonoKernel(UINT, UINT, float
 HRESULT STDMETHODCALLTYPE D3D9Device::ComposeRects(IDirect3DSurface9 *, IDirect3DSurface9 *, IDirect3DVertexBuffer9 *, UINT, IDirect3DVertexBuffer9 *, D3DCOMPOSERECTSOP, int, int) { return D3DERR_INVALIDCALL; }
 HRESULT STDMETHODCALLTYPE D3D9Device::PresentEx(const RECT *s, const RECT *d, HWND h, const RGNDATA *rg, DWORD f)
 {
+    D3D9DeviceLock lock(this);
     return m_implicit_swapchain ? m_implicit_swapchain->Present(s, d, h, rg, f) : D3DERR_INVALIDCALL;
 }
-HRESULT STDMETHODCALLTYPE D3D9Device::GetGPUThreadPriority(INT *p) { if (!p) return D3DERR_INVALIDCALL; *p = m_gpu_priority; return D3D_OK; }
-HRESULT STDMETHODCALLTYPE D3D9Device::SetGPUThreadPriority(INT p) { if (p < -7 || p > 7) return D3DERR_INVALIDCALL; m_gpu_priority = p; return D3D_OK; }
+HRESULT STDMETHODCALLTYPE D3D9Device::GetGPUThreadPriority(INT *p) { D3D9DeviceLock lock(this); if (!p) return D3DERR_INVALIDCALL; *p = m_gpu_priority; return D3D_OK; }
+HRESULT STDMETHODCALLTYPE D3D9Device::SetGPUThreadPriority(INT p) { D3D9DeviceLock lock(this); if (p < -7 || p > 7) return D3DERR_INVALIDCALL; m_gpu_priority = p; return D3D_OK; }
 HRESULT STDMETHODCALLTYPE D3D9Device::WaitForVBlank(UINT) { return D3D_OK; }
 HRESULT STDMETHODCALLTYPE D3D9Device::CheckResourceResidency(IDirect3DResource9 **, UINT32) { return S_OK; }
-HRESULT STDMETHODCALLTYPE D3D9Device::SetMaximumFrameLatency(UINT m) { m_max_frame_latency = m ? m : 3; return D3D_OK; }
-HRESULT STDMETHODCALLTYPE D3D9Device::GetMaximumFrameLatency(UINT *m) { if (!m) return D3DERR_INVALIDCALL; *m = m_max_frame_latency; return D3D_OK; }
+HRESULT STDMETHODCALLTYPE D3D9Device::SetMaximumFrameLatency(UINT m) { D3D9DeviceLock lock(this); m_max_frame_latency = m ? m : 3; return D3D_OK; }
+HRESULT STDMETHODCALLTYPE D3D9Device::GetMaximumFrameLatency(UINT *m) { D3D9DeviceLock lock(this); if (!m) return D3DERR_INVALIDCALL; *m = m_max_frame_latency; return D3D_OK; }
 HRESULT STDMETHODCALLTYPE D3D9Device::CheckDeviceState(HWND) { return S_OK; }
 HRESULT STDMETHODCALLTYPE D3D9Device::ResetEx(D3DPRESENT_PARAMETERS *pp, D3DDISPLAYMODEEX *) { return Reset(pp); }
 HRESULT STDMETHODCALLTYPE D3D9Device::GetDisplayModeEx(UINT iSC, D3DDISPLAYMODEEX *m, D3DDISPLAYROTATION *r)
 {
+    D3D9DeviceLock lock(this);
     return (iSC == 0 && m_implicit_swapchain) ? m_implicit_swapchain->GetDisplayModeEx(m, r) : D3DERR_INVALIDCALL;
 }

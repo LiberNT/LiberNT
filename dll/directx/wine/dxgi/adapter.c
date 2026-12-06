@@ -145,7 +145,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_EnumOutputs(IWineDXGIAdapter *ifac
         return E_INVALIDARG;
 
 #ifdef __REACTOS__
-    if (adapter->factory->software)
+    if (adapter->factory->software || adapter->wddm_warp_view)
     {
         *output = NULL;
         return DXGI_ERROR_NOT_FOUND;
@@ -210,7 +210,24 @@ static HRESULT dxgi_adapter_get_desc(struct dxgi_adapter *adapter, DXGI_ADAPTER_
         return S_OK;
     }
     desc->AdapterLuid = adapter->wddm_luid;
-    return dxgi_get_wddm_adapter_desc(desc->AdapterLuid, desc);
+    {
+        HRESULT hr = dxgi_get_wddm_adapter_desc(desc->AdapterLuid, desc);
+        if (SUCCEEDED(hr))
+        {
+            if (adapter->wddm_warp_view)
+            {
+                desc->Flags = DXGI_ADAPTER_FLAG3_SOFTWARE;
+            }
+            else if (desc->Flags & DXGI_ADAPTER_FLAG3_SOFTWARE)
+            {
+                WCHAR device_name[CCHDEVICENAME];
+                if (dxgi_get_wddm_output_device_name(adapter->factory, &adapter->wddm_luid,
+                        0, device_name) == S_OK)
+                    desc->Flags &= ~DXGI_ADAPTER_FLAG3_SOFTWARE;
+            }
+        }
+        return hr;
+    }
 #else
     char description[ARRAY_SIZE(desc->Description)];
     struct wined3d_adapter_identifier adapter_id;
@@ -577,6 +594,7 @@ static void dxgi_adapter_init(struct dxgi_adapter *adapter, struct dxgi_factory 
 #ifdef __REACTOS__
     memset(&adapter->wddm_luid, 0, sizeof(adapter->wddm_luid));
     adapter->wddm_foreign = FALSE;
+    adapter->wddm_warp_view = FALSE;
     adapter->wddm_memory_adapter = 0;
 #endif
     IWineDXGIFactory_AddRef(&adapter->factory->IWineDXGIFactory_iface);

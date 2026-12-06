@@ -245,6 +245,25 @@ bool D3D9FormatNeedsCPUConvert(D3DFORMAT fmt)
            fmt == D3DFMT_L8 || fmt == D3DFMT_A8L8;
 }
 
+bool D3D9FormatNeedsRB10Swap(D3DFORMAT fmt)
+{
+    return fmt == D3DFMT_A2R10G10B10;
+}
+
+void D3D9SwapRB10(const BYTE *src, UINT src_pitch, BYTE *dst, UINT dst_pitch, UINT width, UINT height)
+{
+    for (UINT y = 0; y < height; ++y)
+    {
+        const DWORD *s = (const DWORD *)(src + (size_t)y * src_pitch);
+        DWORD *d = (DWORD *)(dst + (size_t)y * dst_pitch);
+        for (UINT x = 0; x < width; ++x)
+        {
+            DWORD p = s[x];
+            d[x] = (p & 0xC00FFC00u) | ((p & 0x3FFu) << 20) | ((p >> 20) & 0x3FFu);
+        }
+    }
+}
+
 UINT D3D9FormatBytesPerPixel(D3DFORMAT fmt)
 {
     switch ((DWORD)fmt)

@@ -125,6 +125,8 @@ UINT D3D9CalcRowPitch(D3DFORMAT fmt, UINT width);
 UINT D3D9CalcSlicePitch(D3DFORMAT fmt, UINT width, UINT height);
 UINT D3D9CalcMipLevels(UINT width, UINT height, UINT depth);
 bool D3D9FormatNeedsCPUConvert(D3DFORMAT fmt);
+bool D3D9FormatNeedsRB10Swap(D3DFORMAT fmt);
+void D3D9SwapRB10(const BYTE *src, UINT src_pitch, BYTE *dst, UINT dst_pitch, UINT width, UINT height);
 void D3D9ConvertToRGBA8(D3DFORMAT fmt, const BYTE *src, UINT src_pitch, BYTE *dst, UINT dst_pitch, UINT width, UINT height);
 void D3D9ConvertFromRGBA8(D3DFORMAT fmt, const BYTE *src, UINT src_pitch, BYTE *dst, UINT dst_pitch, UINT width, UINT height);
 
@@ -983,4 +985,13 @@ public:
     STDMETHOD(CreateDepthStencilSurfaceEx)(UINT Width, UINT Height, D3DFORMAT Format, D3DMULTISAMPLE_TYPE MultiSample, DWORD MultisampleQuality, BOOL Discard, IDirect3DSurface9 **ppSurface, HANDLE *pSharedHandle, DWORD Usage) override;
     STDMETHOD(ResetEx)(D3DPRESENT_PARAMETERS *pPresentationParameters, D3DDISPLAYMODEEX *pFullscreenDisplayMode) override;
     STDMETHOD(GetDisplayModeEx)(UINT iSwapChain, D3DDISPLAYMODEEX *pMode, D3DDISPLAYROTATION *pRotation) override;
+};
+
+struct D3D9DeviceLock
+{
+    D3D9Device *m_dev;
+    explicit D3D9DeviceLock(D3D9Device *dev) : m_dev(dev) { if (m_dev) m_dev->Lock(); }
+    ~D3D9DeviceLock() { if (m_dev) m_dev->Unlock(); }
+    D3D9DeviceLock(const D3D9DeviceLock &) = delete;
+    D3D9DeviceLock &operator=(const D3D9DeviceLock &) = delete;
 };

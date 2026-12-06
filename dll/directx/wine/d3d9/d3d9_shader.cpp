@@ -107,15 +107,16 @@ static const char g_PSCommonHeader[] =
 "void ApplyAlphaTest(float a) {\n"
 "    if (alphaTest.x > 0.5) {\n"
 "        int f = (int)(alphaTest.y + 0.5);\n"
-"        float r = alphaTest.z;\n"
+"        int ai = (int)floor(saturate(a) * 255.0 + 0.5);\n"
+"        int ri = (int)(alphaTest.z + 0.5);\n"
 "        bool ok = true;\n"
 "        if (f == 1) ok = false;\n"
-"        else if (f == 2) ok = (a < r - 0.0005);\n"
-"        else if (f == 3) ok = (abs(a - r) < 0.002);\n"
-"        else if (f == 4) ok = (a <= r + 0.0005);\n"
-"        else if (f == 5) ok = (a > r + 0.0005);\n"
-"        else if (f == 6) ok = (abs(a - r) >= 0.002);\n"
-"        else if (f == 7) ok = (a >= r - 0.0005);\n"
+"        else if (f == 2) ok = (ai < ri);\n"
+"        else if (f == 3) ok = (ai == ri);\n"
+"        else if (f == 4) ok = (ai <= ri);\n"
+"        else if (f == 5) ok = (ai > ri);\n"
+"        else if (f == 6) ok = (ai != ri);\n"
+"        else if (f == 7) ok = (ai >= ri);\n"
 "        if (!ok) discard;\n"
 "    }\n"
 "}\n"
@@ -278,8 +279,41 @@ static bool HasRelativeAddr(DWORD tok, UINT major)
     return major >= 2 && (tok & D3DSHADER_ADDRMODE_RELATIVE) != 0;
 }
 
+static bool DecodeFloatConstReg(UINT rt, UINT rn, UINT *out_idx)
+{
+    switch (rt)
+    {
+        case D3DSPR_CONST:  *out_idx = rn; return true;
+        case D3DSPR_CONST2: *out_idx = rn + 2048u; return true;
+        case D3DSPR_CONST3: *out_idx = rn + 4096u; return true;
+        case D3DSPR_CONST4: *out_idx = rn + 6144u; return true;
+        default: return false;
+    }
+}
+
+static bool FindDefConstF(const SimpleVec<DefConstF> &defs_f, UINT idx)
+{
+    for (size_t i = 0; i < defs_f.count; ++i)
+    {
+        if (defs_f[i].reg == idx)
+            return true;
+    }
+    return false;
+}
+
+static void FormatConstRegAccess(bool is_ps, UINT idx, const SimpleVec<DefConstF> &defs_f, char out[64])
+{
+    UINT max_c = is_ps ? 224u : 256u;
+    if (FindDefConstF(defs_f, idx))
+        _snprintf(out, 63, "dc%u", idx);
+    else if (idx < max_c)
+        _snprintf(out, 63, "c[%u]", idx);
+    else
+        strcpy(out, "float4(0,0,0,0)");
+}
+
 static void FormatSrcReg(bool is_ps, UINT major, DWORD tok, DWORD rel_tok, bool has_rel,
-                         const bool *has_def_c, char out[128])
+                         const SimpleVec<DefConstF> &defs_f, char out[128])
 {
     UINT rt = RegType(tok);
     UINT rn = RegNum(tok);
@@ -305,16 +339,25 @@ static void FormatSrcReg(bool is_ps, UINT major, DWORD tok, DWORD rel_tok, bool 
             _snprintf(base, sizeof(base) - 1, "v%u", rn);
             break;
         case D3DSPR_CONST:
-            if (!has_rel && rn < 256 && has_def_c && has_def_c[rn])
-                _snprintf(base, sizeof(base) - 1, "dc%u", rn);
-            else if (has_rel)
-                _snprintf(base, sizeof(base) - 1, "c[clamp((int)(%u%s), 0, %u)]", rn, rel, is_ps ? 223u : 255u);
-            else
-                _snprintf(base, sizeof(base) - 1, "c[%u]", rn < (is_ps ? 224u : 256u) ? rn : 0u);
-            break;
         case D3DSPR_CONST2:
-            _snprintf(base, sizeof(base) - 1, "c[%u]", (rn + 2048u) < 256u ? rn : 0u);
+        case D3DSPR_CONST3:
+        case D3DSPR_CONST4:
+        {
+            UINT cidx = 0;
+            UINT max_c = is_ps ? 224u : 256u;
+            if (DecodeFloatConstReg(rt, rn, &cidx))
+            {
+                if (has_rel)
+                    _snprintf(base, sizeof(base) - 1, "c[clamp((int)(%u%s), 0, %u)]", cidx, rel, max_c - 1u);
+                else
+                    FormatConstRegAccess(is_ps, cidx, defs_f, base);
+            }
+            else
+            {
+                strcpy(base, "float4(0,0,0,0)");
+            }
             break;
+        }
         case D3DSPR_CONSTINT:
             _snprintf(base, sizeof(base) - 1, "float4(ci[%u])", rn < 16u ? rn : 0u);
             break;
@@ -444,7 +487,6 @@ static HRESULT TranslateShaderCommon(const DWORD *tokens, UINT token_count, bool
     ShaderDecl out_decls[12] = {};
     UINT sampler_type[16] = {}; /* 0=2D, 1=Cube, 2=Volume */
     UINT sampler_mask = 0;
-    bool has_def_c[256] = {};
     SimpleVec<DefConstF> defs_f;
     SimpleVec<DefConstI> defs_i;
     SimpleVec<DefConstB> defs_b;
@@ -504,14 +546,26 @@ static HRESULT TranslateShaderCommon(const DWORD *tokens, UINT token_count, bool
         }
         else if (op == D3DSIO_DEF && step >= 6)
         {
-            UINT rn = RegNum(tokens[pos + 1]);
-            if (rn < 256)
+            UINT cidx = 0;
+            if (DecodeFloatConstReg(RegType(tokens[pos + 1]), RegNum(tokens[pos + 1]), &cidx))
             {
-                DefConstF d = {};
-                d.reg = rn;
-                memcpy(d.v, &tokens[pos + 2], 16);
-                has_def_c[rn] = true;
-                defs_f.Push(d);
+                bool updated = false;
+                for (size_t di = 0; di < defs_f.count; ++di)
+                {
+                    if (defs_f[di].reg == cidx)
+                    {
+                        memcpy(defs_f[di].v, &tokens[pos + 2], 16);
+                        updated = true;
+                        break;
+                    }
+                }
+                if (!updated)
+                {
+                    DefConstF d = {};
+                    d.reg = cidx;
+                    memcpy(d.v, &tokens[pos + 2], 16);
+                    defs_f.Push(d);
+                }
             }
         }
         else if (op == D3DSIO_DEFI && step >= 6)
@@ -717,7 +771,7 @@ static HRESULT TranslateShaderCommon(const DWORD *tokens, UINT token_count, bool
                 hr = true;
             }
             stok[nsrc] = t;
-            FormatSrcReg(is_ps, major, t, rt, hr, has_def_c, s[nsrc]);
+            FormatSrcReg(is_ps, major, t, rt, hr, defs_f, s[nsrc]);
             nsrc++;
         }
 
@@ -848,15 +902,24 @@ static HRESULT TranslateShaderCommon(const DWORD *tokens, UINT token_count, bool
             case D3DSIO_M3x3:
             case D3DSIO_M3x2:
             {
-                UINT base_c = RegNum(stok[1]);
+                UINT base_c = 0;
+                bool valid_base = DecodeFloatConstReg(RegType(stok[1]), RegNum(stok[1]), &base_c);
                 UINT rows = (op == D3DSIO_M4x4 || op == D3DSIO_M3x4) ? 4u : (op == D3DSIO_M3x2 ? 2u : 3u);
                 bool d3 = (op == D3DSIO_M3x4 || op == D3DSIO_M3x3 || op == D3DSIO_M3x2);
-                const char *f = d3 ? "dot((%s).xyz, c[%u].xyz)" : "dot(%s, c[%u])";
-                char r0[96], r1[96], r2[96] = "0.0", r3[96] = "1.0";
-                _snprintf(r0, sizeof(r0) - 1, f, s[0], base_c);
-                _snprintf(r1, sizeof(r1) - 1, f, s[0], base_c + 1);
-                if (rows >= 3) _snprintf(r2, sizeof(r2) - 1, f, s[0], base_c + 2);
-                if (rows >= 4) _snprintf(r3, sizeof(r3) - 1, f, s[0], base_c + 3);
+                char mrow[4][64];
+                char r0[96] = "0.0", r1[96] = "0.0", r2[96] = "0.0", r3[96] = "1.0";
+                for (UINT ri = 0; ri < rows; ++ri)
+                {
+                    if (valid_base)
+                        FormatConstRegAccess(is_ps, base_c + ri, defs_f, mrow[ri]);
+                    else
+                        strcpy(mrow[ri], "float4(0,0,0,0)");
+                }
+                const char *f = d3 ? "dot((%s).xyz, (%s).xyz)" : "dot(%s, %s)";
+                _snprintf(r0, sizeof(r0) - 1, f, s[0], mrow[0]);
+                _snprintf(r1, sizeof(r1) - 1, f, s[0], mrow[1]);
+                if (rows >= 3) _snprintf(r2, sizeof(r2) - 1, f, s[0], mrow[2]);
+                if (rows >= 4) _snprintf(r3, sizeof(r3) - 1, f, s[0], mrow[3]);
                 _snprintf(rhs, sizeof(rhs) - 1, "float4(%s, %s, %s, %s)", r0, r1, r2, r3);
                 EmitAssign(hlsl, is_ps, major, dst_tok, rhs);
                 break;

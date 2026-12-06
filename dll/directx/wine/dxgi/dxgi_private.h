@@ -38,12 +38,8 @@
 #ifdef DXGI_INIT_GUID
 #include "initguid.h"
 #endif
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-#include "wine/wined3d.h"
-#else
 struct wined3d_resource;
 struct wined3d_texture;
-#endif
 #include "wine/winedxgi.h"
 #ifdef __REACTOS__
 #include "libernt/dxgi_dcomp.h"
@@ -241,6 +237,7 @@ struct dxgi_adapter
 #ifdef __REACTOS__
     LUID wddm_luid;
     BOOL wddm_foreign;
+    BOOL wddm_warp_view;
     LONG wddm_memory_adapter;
 #endif
 };

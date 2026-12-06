@@ -229,12 +229,12 @@ START_TEST(adapter_selection)
            WarpDesc.VendorId, WarpDesc.DeviceId);
         ok(WarpDesc.DedicatedVideoMemory == 0, "WARP DedicatedVideoMemory=%llu\n",
            (unsigned long long)WarpDesc.DedicatedVideoMemory);
+        ok(CountOutputs(WarpAdapter) == 0, "WARP adapter has %u outputs, expected 0\n", CountOutputs(WarpAdapter));
     }
 
     if (!HasHwRender && HasDisplayOnly)
     {
-        ok((Desc0.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0,
-           "Display-only system: Adapter0 flags 0x%x must set DXGI_ADAPTER_FLAG_SOFTWARE\n", Desc0.Flags);
+        ok(Desc0.Flags == 0, "Display-only system: Adapter0 flags 0x%x, expected 0\n", Desc0.Flags);
         ok(Desc0.VendorId == 0x1414 && Desc0.DeviceId == 0x008c,
            "Display-only system: Adapter0 %04x:%04x expected 1414:008c\n", Desc0.VendorId, Desc0.DeviceId);
         ok(Desc0.DedicatedVideoMemory == 0, "Display-only system: DedicatedVideoMemory=%llu\n",

@@ -759,6 +759,29 @@ BOOL HasNativeDriver(const LUID &Luid)
     return Status >= 0 && Name.UmdFileName[0] != 0;
 }
 
+BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)
+{
+    D3DKMT_OPENADAPTERFROMLUID Open = {};
+    Open.AdapterLuid = Luid;
+    if (D3DKMTOpenAdapterFromLuid(&Open) >= 0)
+    {
+        D3DKMT_ADAPTERTYPE Type = {};
+        D3DKMT_QUERYADAPTERINFO Query = {};
+        Query.hAdapter = Open.hAdapter;
+        Query.Type = KMTQAITYPE_ADAPTERTYPE;
+        Query.pPrivateDriverData = &Type;
+        Query.PrivateDriverDataSize = sizeof(Type);
+        NTSTATUS Status = D3DKMTQueryAdapterInfo(&Query);
+        D3DKMT_CLOSEADAPTER Close = {};
+        Close.hAdapter = Open.hAdapter;
+        D3DKMTCloseAdapter(&Close);
+        if (Status >= 0)
+            return Type.SoftwareDevice != 0;
+    }
+    return (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ||
+           (Desc.VendorId == 0x1414 && Desc.DeviceId == 0x008c);
+}
+
 BOOL ScansOutOutput(const WCHAR *DeviceName, const LUID &Luid)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
@@ -898,7 +921,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 break;
             DXGI_ADAPTER_DESC1 Desc = {};
             Status = Adapter->GetDesc1(&Desc);
-            BOOL IsSoftware = (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+            BOOL IsSoftware = IsSoftwareAdapter(Desc.AdapterLuid, Desc);
             BOOL OwnsOutput = FALSE;
             if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
                 (Pass < 2 ? !IsSoftware : IsSoftware) &&

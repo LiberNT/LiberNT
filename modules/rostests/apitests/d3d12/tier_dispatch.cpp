@@ -268,6 +268,66 @@ static void RunTierDispatch(void *)
         FreeLibrary(dzn_mod);
     }
 
+    HMODULE vk_mod = LoadLibraryW(L"vulkan-1.dll");
+    if (vk_mod)
+    {
+        PFN_VK_GET_INSTANCE_PROC_ADDR gipa = reinterpret_cast<PFN_VK_GET_INSTANCE_PROC_ADDR>(
+                GetProcAddress(vk_mod, "vkGetInstanceProcAddr"));
+        ok(gipa != NULL, "vulkan-1.dll missing vkGetInstanceProcAddr\n");
+        if (gipa)
+        {
+            PFN_VK_CREATE_INSTANCE create_inst = reinterpret_cast<PFN_VK_CREATE_INSTANCE>(
+                    gipa(NULL, "vkCreateInstance"));
+            if (create_inst)
+            {
+                struct vk_app_info_min app = {};
+                app.sType = 0;
+                app.pApplicationName = "tier_dispatch_loader";
+                app.apiVersion = (1u << 22) | (1u << 12);
+                struct vk_instance_create_info_min ici = {};
+                ici.sType = 1;
+                ici.pApplicationInfo = &app;
+                VK_INSTANCE inst = NULL;
+                VK_RESULT vres = create_inst(&ici, NULL, &inst);
+                ok(vres == 0 && inst != NULL, "vulkan-1 vkCreateInstance failed: %d\n", vres);
+                if (vres == 0 && inst)
+                {
+                    PFN_VK_ENUM_PDEVS enum_pdevs = reinterpret_cast<PFN_VK_ENUM_PDEVS>(
+                            gipa(inst, "vkEnumeratePhysicalDevices"));
+                    PFN_VK_GET_PDEV_PROPS get_props = reinterpret_cast<PFN_VK_GET_PDEV_PROPS>(
+                            gipa(inst, "vkGetPhysicalDeviceProperties"));
+                    PFN_VK_DESTROY_INSTANCE destroy_inst = reinterpret_cast<PFN_VK_DESTROY_INSTANCE>(
+                            gipa(inst, "vkDestroyInstance"));
+                    if (enum_pdevs && get_props)
+                    {
+                        UINT count = 0;
+                        vres = enum_pdevs(inst, &count, NULL);
+                        ok(vres == 0 && count >= 1,
+                           "vulkan-1 vkEnumeratePhysicalDevices returned %d (count=%u)\n", vres, count);
+                        if (vres == 0 && count > 0)
+                        {
+                            VK_PHYSICAL_DEVICE pdevs[8] = {};
+                            if (count > 8) count = 8;
+                            vres = enum_pdevs(inst, &count, pdevs);
+                            ok((vres == 0 || vres == 5) && count >= 1,
+                               "vulkan-1 vkEnumeratePhysicalDevices failed: %d\n", vres);
+                            for (UINT i = 0; i < count; ++i)
+                            {
+                                struct vk_pdev_props_min props = {};
+                                get_props(pdevs[i], &props);
+                                ok(props.deviceName[0] != '\0', "vulkan-1 device %u has empty name\n", i);
+                                trace("vulkan-1[%u] ptr=%u device=\"%s\" type=%u\n",
+                                      i, (unsigned)(sizeof(void *) * 8), props.deviceName, props.deviceType);
+                            }
+                        }
+                    }
+                    if (destroy_inst) destroy_inst(inst, NULL);
+                }
+            }
+        }
+        FreeLibrary(vk_mod);
+    }
+
     warp->Release();
     factory->Release();
 }

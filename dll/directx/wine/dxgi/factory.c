@@ -607,6 +607,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumWarpAdapter(IWineDXGIFactory *
         if (SUCCEEDED(hr) && dxgi_wddm_adapter_is_render_only_software(desc.AdapterLuid) &&
                 dxgi_wddm_adapter_has_d3d11_umd(desc.AdapterLuid))
         {
+            struct dxgi_adapter *impl = unsafe_impl_from_IDXGIAdapter((IDXGIAdapter *)adapter_object);
+            if (impl)
+                impl->wddm_warp_view = TRUE;
             hr = IDXGIAdapter1_QueryInterface(adapter_object, iid, adapter);
             IDXGIAdapter1_Release(adapter_object);
             return hr;
@@ -621,6 +624,9 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_EnumWarpAdapter(IWineDXGIFactory *
         if (SUCCEEDED(hr) && dxgi_wddm_adapter_is_software_render(desc.AdapterLuid) &&
                 dxgi_wddm_adapter_has_d3d11_umd(desc.AdapterLuid))
         {
+            struct dxgi_adapter *impl = unsafe_impl_from_IDXGIAdapter((IDXGIAdapter *)adapter_object);
+            if (impl)
+                impl->wddm_warp_view = TRUE;
             hr = IDXGIAdapter1_QueryInterface(adapter_object, iid, adapter);
             IDXGIAdapter1_Release(adapter_object);
             return hr;
