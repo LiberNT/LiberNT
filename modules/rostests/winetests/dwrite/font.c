@@ -9486,6 +9486,25 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                                     metrics[i].bottomSideBearing, bottom[i]);
                         }
                 }
+                if (bold)
+                {
+                    static const FLOAT sizes[] = {33.0f, 56.0f};
+                    static const INT32 bearings[] = {212, 179};
+                    unsigned int sample, mode;
+
+                    for (sample = 0; sample < ARRAY_SIZE(sizes); ++sample)
+                        for (mode = 0; mode < 2; ++mode)
+                        {
+                            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, sizes[sample], 1.0f, NULL,
+                                    mode, glyph_indices + 1, 1, metrics, FALSE);
+                            ok(hr == S_OK, "Reading bold GDI bottom bearing %u/%u returned %#lx.\n",
+                                    sample, mode, hr);
+                            if (SUCCEEDED(hr))
+                                ok(metrics[0].bottomSideBearing == bearings[sample],
+                                        "Bold GDI bottom bearing %u/%u was %d, expected %d.\n",
+                                        sample, mode, metrics[0].bottomSideBearing, bearings[sample]);
+                        }
+                }
                 for (sideways = 0; sideways < 2; ++sideways)
                 {
                     hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.25f, &double_width, FALSE,
