@@ -227,6 +227,7 @@ extern void func_secure_fmtout(void);
 extern void func_secure_strtime(void);
 extern void func_secure_streamout(void);
 extern void func_secure_searchenv(void);
+extern void func_secure_bulkcvt(void);
 extern void func_secure_scanstr(void);
 extern void func_secure_streamin(void);
 extern void func_secure_mbstok(void);
@@ -470,6 +471,7 @@ const struct test winetest_testlist[] =
     { "secure_strtime", func_secure_strtime },
     { "secure_streamout", func_secure_streamout },
     { "secure_searchenv", func_secure_searchenv },
+    { "secure_bulkcvt", func_secure_bulkcvt },
     { "secure_scanstr", func_secure_scanstr },
     { "secure_streamin", func_secure_streamin },
     { "secure_mbstok", func_secure_mbstok },
