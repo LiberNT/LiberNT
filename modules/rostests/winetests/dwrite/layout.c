@@ -5634,6 +5634,67 @@ static void test_system_fallback(void)
     IDWriteFactory2_Release(factory);
 }
 
+static void test_system_fallback_scripts(void)
+{
+    static const WCHAR *const scripts[] =
+    {
+        L"\x05d0\x05d1\x05d2\x05ea\xfb2a",
+    };
+    IDWriteFontFallback *fallback;
+    IDWriteFactory2 *factory;
+    unsigned int i;
+    HRESULT hr;
+
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory2)))
+    {
+        win_skip("System font fallback API is not supported.\n");
+        return;
+    }
+
+    hr = IDWriteFactory2_GetSystemFontFallback(factory, &fallback);
+    ok(hr == S_OK, "GetSystemFontFallback returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        for (i = 0; i < ARRAY_SIZE(scripts); ++i)
+        {
+            UINT32 position, length, count = lstrlenW(scripts[i]);
+
+            g_source = scripts[i];
+            winetest_push_context("script %u", i);
+            for (position = 0; position < count; position += length)
+            {
+                IDWriteFont *font = NULL;
+                UINT32 j;
+                FLOAT scale;
+
+                length = 0;
+                hr = IDWriteFontFallback_MapCharacters(fallback, &analysissource, position, count - position,
+                        NULL, NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                        DWRITE_FONT_STRETCH_NORMAL, &length, &font, &scale);
+                ok(hr == S_OK, "MapCharacters returned %#lx at %u.\n", hr, position);
+                ok(length && length <= count - position, "Unexpected mapped length %u at %u.\n", length, position);
+                ok(!!font, "No fallback font for U+%04x at %u.\n", g_source[position], position);
+                if (font)
+                {
+                    for (j = position; j < position + min(length, count - position); ++j)
+                    {
+                        BOOL exists = FALSE;
+
+                        hr = IDWriteFont_HasCharacter(font, g_source[j], &exists);
+                        ok(hr == S_OK && exists, "HasCharacter returned %#lx, %d for U+%04x.\n", hr, exists, g_source[j]);
+                    }
+                    IDWriteFont_Release(font);
+                }
+                if (!length || length > count - position)
+                    break;
+            }
+            winetest_pop_context();
+        }
+        IDWriteFontFallback_Release(fallback);
+    }
+    IDWriteFactory2_Release(factory);
+}
+
 static void test_FontFallbackBuilder(void)
 {
     IDWriteFontFallback *fallback, *fallback2;
@@ -7969,6 +8030,7 @@ START_TEST(layout)
     test_SetWordWrapping();
     test_MapCharacters();
     test_system_fallback();
+    test_system_fallback_scripts();
     test_FontFallbackBuilder();
     test_SetTypography();
     test_SetLastLineWrapping();

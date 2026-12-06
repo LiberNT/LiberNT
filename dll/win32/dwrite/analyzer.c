@@ -241,7 +241,11 @@ system_fallback_config[] =
 
     { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian" },
 
+#ifdef __REACTOS__
+    { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew, Tahoma, FreeSans" },
+#else
     { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew" },
+#endif
 
     { "0600-06FF, 0750-077F, "
       "08A0-08FF, FB50-FDCF, "
