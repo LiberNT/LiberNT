@@ -9369,6 +9369,53 @@ static void check_gdi_wide_placements(IDWriteFactory6 *factory, IDWriteFontResou
     IDWriteTextAnalyzer_Release(analyzer);
 }
 
+static void check_gdi_vertical_bearing_rounding(IDWriteFontFace5 *face, BOOL bold)
+{
+    static const struct bearing_case
+    {
+        UINT16 size;
+        UINT16 glyph;
+        INT32 top;
+        INT32 bottom;
+    }
+    regular_cases[] =
+    {
+        {80, 2, 200, 162},
+        {242, 1, 198, 360},
+        {398, 1, 199, 362},
+        {401, 2, 199, 160},
+        {409, 1, 200, 359},
+        {724, 1, 200, 360},
+    },
+    bold_cases[] =
+    {
+        {665, 0, 200, 802},
+        {796, 0, 200, 801},
+    };
+    const struct bearing_case *cases = bold ? bold_cases : regular_cases;
+    unsigned int i, mode, count = bold ? ARRAY_SIZE(bold_cases) : ARRAY_SIZE(regular_cases);
+    DWRITE_GLYPH_METRICS metric;
+    HRESULT hr;
+
+    for (i = 0; i < count; ++i)
+        for (mode = 0; mode < 2; ++mode)
+        {
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, cases[i].size, 1.0f, NULL, mode,
+                    &cases[i].glyph, 1, &metric, FALSE);
+            ok(hr == S_OK, "Reading GDI vertical bearing rounding %u/%u/%u returned %#lx.\n",
+                    bold, cases[i].size, mode, hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(metric.topSideBearing == cases[i].top,
+                        "Rounded GDI top bearing %u/%u/%u was %d, expected %d.\n",
+                        bold, cases[i].size, mode, metric.topSideBearing, cases[i].top);
+                ok(metric.bottomSideBearing == cases[i].bottom,
+                        "Rounded GDI bottom bearing %u/%u/%u was %d, expected %d.\n",
+                        bold, cases[i].size, mode, metric.bottomSideBearing, cases[i].bottom);
+            }
+        }
+}
+
 static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResource *resource, unsigned int variant)
 {
     static const WCHAR text[] = L"AB";
@@ -9478,6 +9525,7 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                 static const INT32 expected[2][2] = {{836, 727}, {836, 745}};
                 unsigned int transform, sideways;
 
+                check_gdi_vertical_bearing_rounding(face, bold);
                 if (!bold)
                 {
                     static const INT32 top[] = {212, 182};

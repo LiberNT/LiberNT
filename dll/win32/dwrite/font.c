@@ -1564,16 +1564,19 @@ static double fontface_scale_gdi_vertical_metric(double metric, float ppem, unsi
     return floor(metric * ppem * 64.0 / upem + 0.5) / 64.0;
 }
 
-static double fontface_quantize_gdi_em(double pixels, float ppem)
+static double fontface_quantize_gdi_em(double em)
 {
-    return floor(pixels * 65536.0 / ppem + 0.5) / 65536.0;
+    return floor(em * 65536.0 + 0.5) / 65536.0;
+}
+
+static INT32 fontface_round_gdi_vertical_metric(double em, unsigned int upem)
+{
+    return (INT32)floor(em * upem + 0.5);
 }
 
 static INT32 fontface_convert_gdi_vertical_metric(double pixels, float ppem, unsigned int upem)
 {
-    double em = fontface_quantize_gdi_em(pixels, ppem);
-
-    return (INT32)floor(em * upem + 0.5);
+    return fontface_round_gdi_vertical_metric(fontface_quantize_gdi_em(pixels / ppem), upem);
 }
 
 static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, float size, UINT32 height,
@@ -1626,19 +1629,19 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         params.bbox = &bounds;
         if (!UNIX_CALL(get_glyph_bbox, &params))
         {
+            float em_per_pixel = 1.0f / ppem;
+            double origin_em = fontface_quantize_gdi_em((float)pixels * em_per_pixel);
+            double advance_em = fontface_quantize_gdi_em((float)advance * em_per_pixel);
+            double bottom_em = fontface_quantize_gdi_em(bounds.bottom * em_per_pixel);
+
             if (fit_top)
             {
-                if (params.simulations)
-                {
-                    double em = fontface_quantize_gdi_em(pixels, ppem) -
-                            fontface_quantize_gdi_em(-(double)bounds.top, ppem);
-                    fit_metrics->topSideBearing = (INT32)floor(em * upem + 0.5);
-                }
-                else
-                    fit_metrics->topSideBearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top, ppem, upem);
+                double top_em = fontface_quantize_gdi_em(-(float)bounds.top * em_per_pixel);
+
+                fit_metrics->topSideBearing = fontface_round_gdi_vertical_metric(origin_em - top_em, upem);
             }
-            fit_metrics->bottomSideBearing = fontface_convert_gdi_vertical_metric(advance - pixels - bounds.bottom,
-                    ppem, upem);
+            fit_metrics->bottomSideBearing = fontface_round_gdi_vertical_metric(advance_em - origin_em - bottom_em,
+                    upem);
         }
     }
 
