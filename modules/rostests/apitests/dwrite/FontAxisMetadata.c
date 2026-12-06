@@ -5153,6 +5153,164 @@ static void test_colr_run_formats(IDWriteFactory7 *factory, const WCHAR *directo
     IDWriteFontFace5_Release(face);
 }
 
+struct expected_color_run
+{
+    DWRITE_GLYPH_IMAGE_FORMATS format;
+    UINT16 palette;
+    FLOAT x;
+    UINT32 count;
+    UINT16 glyphs[6];
+    FLOAT advances[6];
+};
+
+static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const UINT32 points[] = {'A', 'B', '!', 'A', 'B', '!'};
+    static const FLOAT advances[] = {17.0f, 9.0f, 30.0f, 14.0f, 22.0f, 12.0f};
+    static const DWRITE_GLYPH_OFFSET offsets[] =
+    {
+        {0.0f, 1.0f}, {2.0f, 3.0f}, {-4.0f, 5.0f}, {1.0f, 6.0f}, {-3.0f, 4.0f}, {8.0f, 2.0f},
+    };
+    static const struct expected_color_run svg[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_NONE, 0xffff, 40, 6, {1, 5, 1, 1, 5, 1}, {17, 9, 30, 14, 22, 12}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_SVG, 0xffff, 40, 4, {4, 3, 4, 3}, {26, 30, 36, 12}},
+    };
+    static const struct expected_color_run png[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 40, 6, {4, 5, 3, 4, 5, 3}, {17, 9, 30, 14, 22, 12}},
+    };
+    static const struct expected_color_run png_tiff[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 40, 1, {4}, {17}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_TIFF, 0xffff, 57, 2, {5, 3}, {9, 30}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 96, 1, {4}, {9}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_TIFF, 0xffff, 110, 2, {5, 3}, {22, 12}},
+    };
+    static const struct expected_color_run tiff[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_TIFF, 0xffff, 40, 6, {4, 5, 3, 4, 5, 3}, {17, 9, 30, 14, 22, 12}},
+    };
+    static const struct expected_color_run colr_svg[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_SVG, 0xffff, 40, 1, {4}, {17}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_COLR, 1, 57, 1, {7}, {17}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_SVG, 0xffff, 66, 2, {3, 4}, {30, 14}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_COLR, 1, 110, 1, {7}, {30}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_SVG, 0xffff, 132, 1, {3}, {30}},
+    };
+    static const struct expected_color_run bgra[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE, 0xffff, 40, 6, {1, 1, 3, 1, 1, 3}, {17, 9, 30, 14, 22, 12}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8, 0xffff, 40, 4, {4, 5, 4, 5}, {17, 39, 14, 22}},
+    };
+    static const struct expected_color_run png_jpeg[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE, 0xffff, 40, 6, {1, 5, 1, 1, 5, 1}, {17, 9, 30, 14, 22, 12}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 40, 1, {4}, {17}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 0xffff, 66, 1, {3}, {17}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 96, 1, {4}, {17}},
+        {DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 0xffff, 132, 1, {3}, {17}},
+    };
+    static const struct
+    {
+        const WCHAR *fixture;
+        DWRITE_GLYPH_IMAGE_FORMATS formats;
+        FLOAT em;
+        UINT32 bidi_level;
+        UINT32 palette;
+        const struct expected_color_run *runs;
+        UINT32 count;
+    } cases[] =
+    {
+        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, svg, ARRAYSIZE(svg)},
+        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_SVG,
+         24, 0, 1, png, ARRAYSIZE(png)},
+        {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+         24, 1, 0, png_tiff, ARRAYSIZE(png_tiff)},
+        {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+         48, 0, 0, tiff, ARRAYSIZE(tiff)},
+        {L"COLRSVG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_COLR |
+         DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, colr_svg, ARRAYSIZE(colr_svg)},
+        {L"BGRA1.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8,
+         24, 0, 0, bgra, ARRAYSIZE(bgra)},
+        {L"JPEG48.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_PNG |
+         DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 24, 0, 0, png_jpeg, ARRAYSIZE(png_jpeg)},
+    };
+    const D2D1_POINT_2F origin = {40.0f, 7.0f};
+    UINT32 i, j, g;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        IDWriteFontFace5 *face = create_color_run_face(factory, directory, cases[i].fixture);
+        IDWriteColorGlyphRunEnumerator1 *layers = NULL;
+        UINT16 glyphs[ARRAYSIZE(points)] = {0};
+        DWRITE_GLYPH_RUN run = {0};
+        BOOL has_run = FALSE;
+        HRESULT hr;
+
+        if (!face)
+            continue;
+        hr = IDWriteFontFace5_GetGlyphIndices(face, points, ARRAYSIZE(points), glyphs);
+        ok(hr == S_OK, "Mapping color-run glyphs for case %u returned %#lx.\n", i, hr);
+
+        run.fontFace = (IDWriteFontFace *)face;
+        run.fontEmSize = cases[i].em;
+        run.glyphCount = ARRAYSIZE(glyphs);
+        run.glyphIndices = glyphs;
+        run.glyphAdvances = advances;
+        run.glyphOffsets = offsets;
+        run.bidiLevel = cases[i].bidi_level;
+        hr = IDWriteFactory7_TranslateColorGlyphRun(factory, origin, &run, NULL, cases[i].formats,
+                DWRITE_MEASURING_MODE_NATURAL, NULL, cases[i].palette, &layers);
+        ok(hr == S_OK && layers, "Color-run case %u returned %#lx, enumerator %p.\n", i, hr, layers);
+
+        if (layers)
+        {
+            for (j = 0; j < cases[i].count; ++j)
+            {
+                const struct expected_color_run *expected = &cases[i].runs[j];
+                const DWRITE_COLOR_GLYPH_RUN1 *layer = NULL;
+                FLOAT x = cases[i].bidi_level ? 2 * origin.x - expected->x : expected->x;
+
+                hr = IDWriteColorGlyphRunEnumerator1_MoveNext(layers, &has_run);
+                ok(hr == S_OK && has_run, "Color-run case %u run %u returned %#lx, present %d.\n", i, j, hr, has_run);
+                if (FAILED(hr) || !has_run)
+                    break;
+                hr = IDWriteColorGlyphRunEnumerator1_GetCurrentRun(layers, &layer);
+                ok(hr == S_OK && layer, "Reading case %u run %u returned %#lx, layer %p.\n", i, j, hr, layer);
+                if (!layer)
+                    continue;
+
+                ok(layer->glyphImageFormat == expected->format && layer->paletteIndex == expected->palette,
+                   "Case %u run %u has format %#x and palette %u.\n", i, j, layer->glyphImageFormat, layer->paletteIndex);
+                ok(layer->baselineOriginX == x && layer->baselineOriginY == origin.y,
+                   "Case %u run %u has origin (%f, %f), expected (%f, %f).\n", i, j,
+                   layer->baselineOriginX, layer->baselineOriginY, x, origin.y);
+                ok(layer->glyphRun.glyphCount == expected->count && layer->glyphRun.glyphIndices &&
+                   layer->glyphRun.glyphAdvances && layer->glyphRun.glyphOffsets,
+                   "Case %u run %u has %u glyphs, expected %u with geometry.\n", i, j,
+                   layer->glyphRun.glyphCount, expected->count);
+                if (layer->glyphRun.glyphIndices && layer->glyphRun.glyphAdvances)
+                {
+                    for (g = 0; g < min(layer->glyphRun.glyphCount, expected->count); ++g)
+                    {
+                        ok(layer->glyphRun.glyphIndices[g] == expected->glyphs[g] &&
+                           layer->glyphRun.glyphAdvances[g] == expected->advances[g],
+                           "Case %u run %u glyph %u is %u with advance %f, expected %u and %f.\n", i, j, g,
+                           layer->glyphRun.glyphIndices[g], layer->glyphRun.glyphAdvances[g],
+                           expected->glyphs[g], expected->advances[g]);
+                    }
+                }
+            }
+            hr = IDWriteColorGlyphRunEnumerator1_MoveNext(layers, &has_run);
+            ok(hr == S_OK && !has_run, "Color-run case %u ended with %#lx, present %d.\n", i, hr, has_run);
+            IDWriteColorGlyphRunEnumerator1_Release(layers);
+        }
+        IDWriteFontFace5_Release(face);
+    }
+}
+
 START_TEST(FontAxisMetadata)
 {
     static const struct axis_fixture fixtures[] =
@@ -5363,7 +5521,10 @@ START_TEST(FontAxisMetadata)
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_COLOR_RUN_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
+    {
         test_colr_run_formats(factory, directory);
+        test_image_color_runs(factory, directory);
+    }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BGRA_BITMAP_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
         test_cbdt_bgra_glyph_images(factory, directory);
