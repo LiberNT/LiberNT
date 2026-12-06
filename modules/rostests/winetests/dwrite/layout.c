@@ -7505,6 +7505,92 @@ static void test_hit_clipped_wrapped_lines(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_draw_clipped_wrapped_lines(void)
+{
+    static const struct drawcall_entry expected[] =
+    {
+        {DRAW_GLYPHRUN, L"abcd", L"en-us", 4},
+        {DRAW_GLYPHRUN, L" ", L"en-us", 1},
+        {DRAW_GLYPHRUN, L"efgh", L"en-us", 4},
+        {DRAW_LAST_KIND},
+    };
+    static const WCHAR text[] = L"abcd efgh ijkl mnop";
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    IDWriteFactory *factory = create_factory();
+    struct renderer_context context = {0};
+    DWRITE_LINE_METRICS lines[4];
+    DWRITE_LINE_METRICS1 lines1[4];
+    DWRITE_TEXT_METRICS metrics;
+    DWRITE_HIT_TEST_METRICS hit;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout3 *layout3;
+    IDWriteTextLayout *layout;
+    FLOAT end, y;
+    UINT32 count = 0;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, text, ARRAY_SIZE(text) - 1, format, 48.0f, 60.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        context.snapping_disabled = TRUE;
+        flush_sequence(sequences, RENDERER_ID);
+        hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+        ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+        ok_sequence(sequences, RENDERER_ID, expected, "clipped wrapped lines", FALSE);
+        ok(context.originY == 53.0f, "Unexpected draw baseline %.8e.\n", context.originY);
+
+        hr = IDWriteTextLayout_GetLineMetrics(layout, lines, ARRAY_SIZE(lines), &count);
+        ok(hr == S_OK && count == 4, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 4)
+        {
+            ok(lines[0].length == 5 && !lines[0].isTrimmed && lines[0].height == 30.0f,
+                    "Unexpected first line %u, %d, %.8e.\n", lines[0].length, lines[0].isTrimmed, lines[0].height);
+            ok(lines[1].length == 5 && lines[1].isTrimmed && lines[1].height == 30.0f && lines[1].baseline == 23.0f,
+                    "Unexpected last visible line %u, %d, %.8e, %.8e.\n",
+                    lines[1].length, lines[1].isTrimmed, lines[1].height, lines[1].baseline);
+            ok(lines[2].length == 5 && lines[2].isTrimmed && lines[2].height == 0.0f && lines[2].baseline == 0.0f,
+                    "Unexpected hidden line %u, %d, %.8e, %.8e.\n",
+                    lines[2].length, lines[2].isTrimmed, lines[2].height, lines[2].baseline);
+        }
+        if (SUCCEEDED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+        {
+            hr = IDWriteTextLayout3_GetLineMetrics(layout3, lines1, ARRAY_SIZE(lines1), &count);
+            ok(hr == S_OK && count == 4, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+            if (SUCCEEDED(hr) && count == 4)
+                ok(lines1[3].length == 4 && lines1[3].isTrimmed && lines1[3].height == 0.0f && lines1[3].baseline == 0.0f,
+                        "Unexpected hidden line %u, %d, %.8e, %.8e.\n",
+                        lines1[3].length, lines1[3].isTrimmed, lines1[3].height, lines1[3].baseline);
+            IDWriteTextLayout3_Release(layout3);
+        }
+        hr = IDWriteTextLayout_GetMetrics(layout, &metrics);
+        ok(hr == S_OK, "GetMetrics returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(metrics.height == 60.0f && metrics.lineCount == 4, "Unexpected layout %.8e, %u.\n",
+                    metrics.height, metrics.lineCount);
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 3, TRUE, &end, &y, &hit);
+            ok(hr == S_OK && metrics.width == end, "Expected visible width %.8e, got %.8e, hr %#lx.\n",
+                    end, metrics.width, hr);
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_draw_clipped_hard_lines(void)
 {
     static const struct drawcall_entry expected[] =
@@ -8597,6 +8683,7 @@ START_TEST(layout)
     test_layout_range_length();
     test_draw_clipped_hard_lines();
     test_hit_clipped_wrapped_lines();
+    test_draw_clipped_wrapped_lines();
     test_HitTestEndPosition();
     test_HitTestPoint();
     test_HitTestPointInlineObject();
