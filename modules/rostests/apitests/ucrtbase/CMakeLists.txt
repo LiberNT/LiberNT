@@ -210,6 +210,8 @@ list(APPEND SOURCE
     strlwr_s.c
     strupr_s.c
     wcslwr_s.c
+    strnset_s.c
+    strset_s.c
     strerror_s.c
     atan2_quadrants.c
     strtok_s.c
