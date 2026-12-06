@@ -239,6 +239,9 @@ enum schan_funcs
     unix_set_dtls_mtu,
     unix_set_session_target,
     unix_set_dtls_timeouts,
+#ifdef __REACTOS__
+    unix_get_record_iv_size,
+#endif
     unix_funcs_count,
 };
 

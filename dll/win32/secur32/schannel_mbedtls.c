@@ -649,6 +649,32 @@ unsigned int schan_imp_get_session_cipher_block_size(schan_imp_session session)
     return cipher_block_size;
 }
 
+static unsigned int schan_imp_get_record_iv_size(schan_imp_session session)
+{
+    MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
+    const mbedtls_ssl_ciphersuite_t *ssl_cipher_suite;
+    const mbedtls_cipher_info_t *cipher_info;
+
+    if (mbedtls_ssl_get_version_number(&s->ssl) != MBEDTLS_SSL_VERSION_TLS1_2)
+        return 0;
+
+    ssl_cipher_suite = mbedtls_ssl_ciphersuite_from_id(mbedtls_ssl_get_ciphersuite_id_from_ssl(&s->ssl));
+    cipher_info = ssl_cipher_suite ? mbedtls_cipher_info_from_type(ssl_cipher_suite->cipher) : NULL;
+    if (!cipher_info)
+        return 0;
+
+    switch (mbedtls_cipher_info_get_mode(cipher_info))
+    {
+    case MBEDTLS_MODE_GCM:
+    case MBEDTLS_MODE_CCM:
+        return 8;
+    case MBEDTLS_MODE_CBC:
+        return mbedtls_cipher_info_get_iv_size(cipher_info);
+    default:
+        return 0;
+    }
+}
+
 unsigned int schan_imp_get_max_message_size(schan_imp_session session)
 {
     MBEDTLS_SESSION *s = (MBEDTLS_SESSION *)session;
@@ -1244,6 +1270,8 @@ NTSTATUS schan_backend_call(enum schan_funcs func, void *params)
         return backend_get_key_signature_algorithm(params);
     case unix_get_max_message_size:
         return schan_imp_get_max_message_size(session_from_handle(((struct session_params *)params)->session));
+    case unix_get_record_iv_size:
+        return schan_imp_get_record_iv_size(session_from_handle(((struct session_params *)params)->session));
     case unix_get_session_cipher_block_size:
         return schan_imp_get_session_cipher_block_size(session_from_handle(((struct session_params *)params)->session));
     case unix_get_session_peer_certificate:

@@ -1720,6 +1720,9 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
     int idx;
     unsigned char *buf_ptr;
     SecBufferDesc input_desc = { 0 };
+#ifdef __REACTOS__
+    SIZE_T header_size;
+#endif
 
     TRACE("context_handle %p, message %p, message_seq_no %ld, quality %p\n",
             context_handle, message, message_seq_no, quality);
@@ -1776,6 +1779,26 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
 
     TRACE("Received %lu bytes\n", received);
 
+#ifdef __REACTOS__
+    header_size = ctx->header_size;
+    if (!is_dtls_context(ctx))
+    {
+        struct session_params iv_params = { ctx->session };
+
+        header_size += GNUTLS_CALL( get_record_iv_size, &iv_params );
+        if (header_size + received > expected_size)
+            header_size = ctx->header_size;
+    }
+
+    memcpy(buf_ptr + header_size, data, received);
+    free(data);
+
+    schan_decrypt_fill_buffer(message, SECBUFFER_DATA,
+        buf_ptr + header_size, received);
+
+    schan_decrypt_fill_buffer(message, SECBUFFER_STREAM_TRAILER,
+        buf_ptr + header_size + received, buffer->cbBuffer - header_size - received);
+#else
     memcpy(buf_ptr + ctx->header_size, data, received);
     free(data);
 
@@ -1784,6 +1807,7 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
 
     schan_decrypt_fill_buffer(message, SECBUFFER_STREAM_TRAILER,
         buf_ptr + ctx->header_size + received, buffer->cbBuffer - ctx->header_size - received);
+#endif
 
     if (status == SEC_I_RENEGOTIATE)
     {
@@ -1795,7 +1819,11 @@ static SECURITY_STATUS SEC_ENTRY schan_DecryptMessage(PCtxtHandle context_handle
             buf_ptr + expected_size, buffer->cbBuffer - expected_size);
 
     buffer->BufferType = SECBUFFER_STREAM_HEADER;
+#ifdef __REACTOS__
+    buffer->cbBuffer = header_size;
+#else
     buffer->cbBuffer = ctx->header_size;
+#endif
 
     return status;
 }
