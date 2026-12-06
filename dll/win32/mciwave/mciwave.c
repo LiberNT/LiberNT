@@ -54,6 +54,8 @@ typedef struct {
     DWORD			dwMciTimeFormat;/* One of the supported MCI_FORMAT_xxxx */
     DWORD			dwPosition;	/* position in bytes in chunk */
     DWORD			dwRecordEnd;
+    DWORD			dwPlayStart;
+    BOOL			fCued;
     HANDLE			hEvent;		/* for synchronization */
     LONG			dwEventCount;	/* for synchronization */
     MMCKINFO                   	ckMainRIFF;     /* main RIFF chunk */
@@ -222,6 +224,33 @@ static void WAVE_mciNotify(DWORD_PTR hWndCallBack, WINE_MCIWAVE* wmw, UINT wStat
     HANDLE old = InterlockedExchangePointer(&wmw->hCallback, NULL);
     if (old) mciDriverNotify(old, wDevID, MCI_NOTIFY_SUPERSEDED);
     mciDriverNotify(HWND_32(LOWORD(hWndCallBack)), wDevID, wStatus);
+}
+
+static void WAVE_mciUncue(WINE_MCIWAVE* wmw)
+{
+    HANDLE old;
+
+    if (!wmw->fCued) return;
+    wmw->fCued = FALSE;
+    old = InterlockedExchangePointer(&wmw->hCallback, NULL);
+    if (old) mciDriverNotify(old, wmw->wNotifyDeviceID, MCI_NOTIFY_ABORTED);
+}
+
+static DWORD WAVE_mciPlayedPosition(WINE_MCIWAVE* wmw)
+{
+    HWAVEOUT	hwo = wmw->hWave;
+    MMTIME	mmt;
+    DWORD	position = wmw->dwPosition;
+
+    if (!hwo || wmw->fInput || position < wmw->dwPlayStart) return position;
+    if (wmw->dwStatus != MCI_MODE_PLAY && wmw->dwStatus != MCI_MODE_PAUSE) return position;
+
+    mmt.wType = TIME_BYTES;
+    if (waveOutGetPosition(hwo, &mmt, sizeof(mmt)) != MMSYSERR_NOERROR || mmt.wType != TIME_BYTES)
+	return position;
+    if (mmt.u.cb < position - wmw->dwPlayStart)
+	position = wmw->dwPlayStart + mmt.u.cb;
+    return position;
 }
 
 /**************************************************************************
@@ -476,8 +505,16 @@ static LRESULT WAVE_mciOpenFile(WINE_MCIWAVE* wmw, LPCWSTR filename)
 {
     LRESULT dwRet = MMSYSERR_NOERROR;
     LPWSTR fn;
+    DWORD len;
 
-    fn = wcsdup(filename);
+    len = filename[0] ? GetFullPathNameW(filename, 0, NULL, NULL) : 0;
+    if (len) {
+	fn = malloc(len * sizeof(WCHAR));
+	if (fn && !GetFullPathNameW(filename, len, fn, NULL)) {
+	    free(fn);
+	    fn = wcsdup(filename);
+	}
+    } else fn = wcsdup(filename);
     if (!fn) return MCIERR_OUT_OF_MEMORY;
     free(wmw->lpFileName);
     wmw->lpFileName = fn;
@@ -620,8 +657,10 @@ static DWORD WAVE_mciCue(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARMS 
     if (wmw == NULL)		return MCIERR_INVALID_DEVICE_ID;
     if (wmw->dwStatus != MCI_MODE_STOP) return MCIERR_NONAPPLICABLE_FUNCTION;
 
+    WAVE_mciUncue(wmw);
+    wmw->fCued = TRUE;
     if ((dwFlags & MCI_NOTIFY) && lpParms)
-	WAVE_mciNotify(lpParms->dwCallback,wmw,MCI_NOTIFY_SUCCESSFUL);
+	InterlockedExchangePointer(&wmw->hCallback, HWND_32(LOWORD(lpParms->dwCallback)));
 
     return MMSYSERR_NOERROR;
 }
@@ -631,13 +670,14 @@ static DWORD WAVE_mciCue(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARMS 
  */
 static DWORD WAVE_mciStop(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARMS lpParms)
 {
-    DWORD 		dwRet = 0;
+    DWORD 		dwRet = 0, position;
     WINE_MCIWAVE*	wmw = WAVE_mciGetOpenDev(wDevID);
 
     TRACE("(%u, %08lX, %p);\n", wDevID, dwFlags, lpParms);
 
     if (wmw == NULL)		return MCIERR_INVALID_DEVICE_ID;
 
+    WAVE_mciUncue(wmw);
     if (wmw->dwStatus != MCI_MODE_STOP) {
 	HANDLE old = InterlockedExchangePointer(&wmw->hCallback, NULL);
 	if (old) mciDriverNotify(old, wDevID, MCI_NOTIFY_ABORTED);
@@ -648,10 +688,13 @@ static DWORD WAVE_mciStop(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARMS
     case MCI_MODE_PAUSE:
     case MCI_MODE_PLAY:
     case MCI_MODE_RECORD:
+        position = WAVE_mciPlayedPosition(wmw);
         wmw->dwStatus = MCI_MODE_NOT_READY;
         dwRet = (wmw->fInput) ? waveInReset(wmw->hWave) : waveOutReset(wmw->hWave);
 	while (wmw->dwStatus != MCI_MODE_STOP)
 	    Sleep(10);
+	if (!wmw->fInput)
+	    wmw->dwPosition = position;
 	break;
     }
 
@@ -676,6 +719,7 @@ static DWORD WAVE_mciClose(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_GENERIC_PARM
 
     if (wmw == NULL)		return MCIERR_INVALID_DEVICE_ID;
 
+    WAVE_mciUncue(wmw);
     if (wmw->dwStatus != MCI_MODE_STOP) {
         /* mciStop handles MCI_NOTIFY_ABORTED */
 	dwRet = WAVE_mciStop(wDevID, MCI_WAIT, lpParms);
@@ -818,8 +862,13 @@ static DWORD WAVE_mciPlay(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt, 
 	wmw->dwPosition = position;
     }
     if (end < wmw->dwPosition) return MCIERR_OUTOFRANGE;
+    WAVE_mciUncue(wmw);
     left = end - wmw->dwPosition;
-    if (0==left) return MMSYSERR_NOERROR; /* FIXME: NOTIFY */
+    if (0==left) {
+	if (dwFlags & MCI_NOTIFY)
+	    WAVE_mciNotify(lpParms->dwCallback, wmw, MCI_NOTIFY_SUCCESSFUL);
+	return MMSYSERR_NOERROR;
+    }
 
     wmw->fInput = FALSE; /* FIXME: waveInOpen may have been called. */
     wmw->dwStatus = MCI_MODE_PLAY;
@@ -830,6 +879,7 @@ static DWORD WAVE_mciPlay(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt, 
     }
 
     TRACE("Playing from byte=%lu to byte=%lu\n", wmw->dwPosition, end);
+    wmw->dwPlayStart = wmw->dwPosition;
 
     oldcb = InterlockedExchangePointer(&wmw->hCallback,
 	(dwFlags & MCI_NOTIFY) ? HWND_32(LOWORD(lpParms->dwCallback)) : NULL);
@@ -1078,7 +1128,12 @@ static DWORD WAVE_mciRecord(MCIDEVICEID wDevID, DWORD_PTR dwFlags, DWORD_PTR pmt
 	position *= wmw->lpWaveFormat->nBlockAlign;
 	wmw->dwPosition = position;
     }
-    if (end==wmw->dwPosition) return MMSYSERR_NOERROR; /* FIXME: NOTIFY */
+    WAVE_mciUncue(wmw);
+    if (end==wmw->dwPosition) {
+	if (dwFlags & MCI_NOTIFY)
+	    WAVE_mciNotify(lpParms->dwCallback, wmw, MCI_NOTIFY_SUCCESSFUL);
+	return MMSYSERR_NOERROR;
+    }
     wmw->dwRecordEnd = end;
 
     TRACE("Recording from byte=%lu to byte=%lu\n", wmw->dwPosition, end);
@@ -1621,7 +1676,10 @@ static DWORD WAVE_mciStatus(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_STATUS_PARM
 	    break;
 	case MCI_STATUS_MODE:
 	    TRACE("MCI_STATUS_MODE => %u\n", wmw->dwStatus);
-	    lpParms->dwReturn = MAKEMCIRESOURCE(wmw->dwStatus, wmw->dwStatus);
+	    if (wmw->fCued && wmw->dwStatus == MCI_MODE_STOP)
+		lpParms->dwReturn = MAKEMCIRESOURCE(MCI_MODE_PAUSE, MCI_MODE_PAUSE);
+	    else
+		lpParms->dwReturn = MAKEMCIRESOURCE(wmw->dwStatus, wmw->dwStatus);
 	    ret = MCI_RESOURCE_RETURNED;
 	    break;
 	case MCI_STATUS_MEDIA_PRESENT:
@@ -1645,7 +1703,7 @@ static DWORD WAVE_mciStatus(MCIDEVICEID wDevID, DWORD dwFlags, LPMCI_STATUS_PARM
 	    }
 	    /* only one track in file is currently handled, so don't take care of MCI_TRACK flag */
 	    lpParms->dwReturn = WAVE_ConvertByteToTimeFormat(wmw,
-							     (dwFlags & MCI_STATUS_START) ? 0 : wmw->dwPosition);
+							     (dwFlags & MCI_STATUS_START) ? 0 : WAVE_mciPlayedPosition(wmw));
             TRACE("MCI_STATUS_POSITION %s => %Iu\n",
 		  (dwFlags & MCI_STATUS_START) ? "start" : "current", lpParms->dwReturn);
 	    break;

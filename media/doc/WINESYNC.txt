@@ -232,7 +232,7 @@ dll/win32/mciavi32            # Synced to Wine-11.14
 dll/win32/mcicda              # Synced to Wine-11.14
 dll/win32/mciqtz32            # Synced to Wine-11.14
 dll/win32/mciseq              # Synced to Wine-11.14
-dll/win32/mciwave             # Synced to Wine-11.14
+dll/win32/mciwave             # Forked from Wine-11.14
 dll/win32/mgmtapi             # Synced to Wine-11.14
 dll/win32/mf                  # Synced to Wine-11.14
 dll/win32/mf3216              # Synced to Wine-11.14
