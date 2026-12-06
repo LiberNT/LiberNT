@@ -482,6 +482,9 @@ ThemeDefWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, WNDPROC Re
     PWND_DATA pwndData;
     LRESULT Result;
 
+    if (!hWnd)
+        return RealDefProc(hWnd, Msg, wParam, lParam);
+
     if ((Msg == WM_CTLCOLORMSGBOX || Msg == WM_CTLCOLORBTN || Msg == WM_CTLCOLORSTATIC) &&
         UXTHEME_IsAppThemed() &&
         ThemeApplyDialogCtlColorBrush(hWnd, wParam, lParam, &Result))
