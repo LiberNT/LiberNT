@@ -79,6 +79,7 @@ list(APPEND SOURCE
     FatFileSecurity.c
     BatchShellPath.c
     JobCloseAssign.c
+    ProcessIdToSessionId.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeZeroLengthRead.c
