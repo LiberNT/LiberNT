@@ -200,6 +200,9 @@ list(APPEND SOURCE
     _ismbbgraph_l.c
     wcsicmp.c
     nextafter.c
+    strlwr_s.c
+    strupr_s.c
+    wcslwr_s.c
     strerror_s.c
     atan2_quadrants.c
     strtok_s.c
