@@ -589,6 +589,14 @@ struct bidi_char
 };
 
 extern HRESULT bidi_computelevels(struct bidi_char *chars, unsigned int count, UINT8 baselevel);
+enum dwrite_number_context
+{
+    DWRITE_NUMBER_CONTEXT_DEFAULT,
+    DWRITE_NUMBER_CONTEXT_ARABIC,
+    DWRITE_NUMBER_CONTEXT_OTHER,
+};
+
+extern enum dwrite_number_context bidi_get_number_context(UINT8 bidi_class, enum dwrite_number_context current);
 
 struct dwrite_glyphbitmap
 {
@@ -757,6 +765,14 @@ extern unsigned int shape_get_feature_1_mask(const struct shaping_features *feat
         unsigned int tag);
 extern void shape_start_next_stage(struct shaping_features *features, stage_func func);
 
+struct dwrite_number_glyphs
+{
+    WCHAR digits[11];
+    WCHAR decimal_separator;
+    WCHAR group_separator;
+    WCHAR percent_sign;
+};
+
 struct scriptshaping_context
 {
     struct scriptshaping_cache *cache;
@@ -788,10 +804,7 @@ struct scriptshaping_context
             p_apply_context_lookup apply_context_lookup;
             unsigned int max_glyph_count;
             unsigned int capacity;
-            WCHAR digits[11];
-            WCHAR decimal_separator;
-            WCHAR group_separator;
-            WCHAR percent_sign;
+            struct dwrite_number_glyphs numbers;
         } subst;
         struct
         {

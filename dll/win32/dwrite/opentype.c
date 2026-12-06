@@ -6180,14 +6180,14 @@ static void opentype_get_nominal_glyphs(struct scriptshaping_context *context, c
         }
 
         /* Glyph availability is not tested for a replacement digit. */
-        if (*context->u.subst.digits && codepoint >= '0' && codepoint <= '9')
-            codepoint = context->u.subst.digits[codepoint - '0'];
-        else if (codepoint == '.' && context->u.subst.decimal_separator)
-            codepoint = context->u.subst.decimal_separator;
-        else if (codepoint == ',' && context->u.subst.group_separator)
-            codepoint = context->u.subst.group_separator;
-        else if (codepoint == '%' && context->u.subst.percent_sign)
-            codepoint = context->u.subst.percent_sign;
+        if (context->u.subst.numbers.digits[0] && codepoint >= '0' && codepoint <= '9')
+            codepoint = context->u.subst.numbers.digits[codepoint - '0'];
+        else if (codepoint == '.' && context->u.subst.numbers.decimal_separator)
+            codepoint = context->u.subst.numbers.decimal_separator;
+        else if (codepoint == ',' && context->u.subst.numbers.group_separator)
+            codepoint = context->u.subst.numbers.group_separator;
+        else if (codepoint == '%' && context->u.subst.numbers.percent_sign)
+            codepoint = context->u.subst.numbers.percent_sign;
 
         context->glyph_infos[g].codepoint = codepoint;
         context->u.buffer.glyphs[g] = font->get_glyph(context->cache->context, codepoint);

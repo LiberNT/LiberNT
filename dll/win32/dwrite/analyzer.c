@@ -1564,35 +1564,133 @@ done:
     return hr;
 }
 
-static HRESULT WINAPI dwritetextanalyzer_AnalyzeNumberSubstitution(IDWriteTextAnalyzer2 *iface,
-    IDWriteTextAnalysisSource* source, UINT32 position, UINT32 length, IDWriteTextAnalysisSink* sink)
+static DWRITE_NUMBER_SUBSTITUTION_METHOD get_number_substitution_method(const struct dwrite_numbersubstitution *substitution)
 {
+    DWORD value, flags = substitution->ignore_user_override ? LOCALE_NOUSEROVERRIDE : 0;
+
+    if (substitution->method != DWRITE_NUMBER_SUBSTITUTION_METHOD_FROM_CULTURE)
+        return substitution->method;
+
+    if (!GetLocaleInfoEx(substitution->locale, flags | LOCALE_IDIGITSUBSTITUTION | LOCALE_RETURN_NUMBER, (WCHAR *)&value, 2))
+    {
+        WARN("Failed to get IDIGITSUBSTITUTION for locale %s.\n", debugstr_w(substitution->locale));
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
+    }
+    switch (value)
+    {
+    case 0:
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL;
+    case 1:
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
+    case 2:
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL;
+    default:
+        WARN("Unknown IDIGITSUBSTITUTION value %lu, locale %s.\n", value, debugstr_w(substitution->locale));
+        return DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
+    }
+}
+
+static void get_number_substitutes(const struct dwrite_numbersubstitution *substitution,
+        DWRITE_NUMBER_SUBSTITUTION_METHOD method, struct dwrite_number_glyphs *glyphs);
+
+struct number_analysis_context
+{
+    struct text_source_context text;
+    IDWriteTextAnalysisSink *sink;
+    UINT32 start;
+    enum dwrite_number_context direction;
+    BOOL paragraph_rtl;
+};
+
+static HRESULT analyze_number_substitution_span(struct number_analysis_context *context, UINT32 end,
+        IDWriteNumberSubstitution *substitution)
+{
+    const struct dwrite_numbersubstitution *object = unsafe_impl_from_IDWriteNumberSubstitution(substitution);
+    DWRITE_NUMBER_SUBSTITUTION_METHOD method = DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
+    struct dwrite_number_glyphs glyphs = {0};
+    UINT32 run_start = 0, run_end = 0;
+    BOOL separator = FALSE, localized, arabic_digits;
+    HRESULT hr;
+
+    if (object)
+    {
+        method = get_number_substitution_method(object);
+        get_number_substitutes(object, method, &glyphs);
+    }
+    localized = glyphs.digits[0] && glyphs.digits[0] != '0';
+    arabic_digits = glyphs.digits[0] == 0x0660 || glyphs.digits[0] == 0x06f0;
+
+    while (context->text.consumed < end && !text_source_get_next_u32_char(&context->text))
+    {
+        UINT32 character = context->text.ch;
+        UINT32 position = context->start + context->text.consumed - text_source_get_char_length(&context->text);
+        BOOL substitute = localized;
+
+        context->direction = bidi_get_number_context(get_char_bidi_class(character), context->direction);
+        if (method == DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL)
+            substitute = localized && (context->direction == DWRITE_NUMBER_CONTEXT_DEFAULT ? context->paragraph_rtl :
+                    context->direction == DWRITE_NUMBER_CONTEXT_ARABIC && arabic_digits);
+
+        if (substitute && character >= '0' && character <= '9')
+        {
+            if (run_start == run_end)
+                run_start = position;
+            run_end = position + 1;
+            separator = FALSE;
+            continue;
+        }
+        if (run_start == run_end)
+            continue;
+        if (substitute && !separator && (character == '.' || character == ','))
+        {
+            separator = TRUE;
+            continue;
+        }
+        if (substitute && !separator && character == '%')
+            run_end = position + 1;
+        if (FAILED(hr = IDWriteTextAnalysisSink_SetNumberSubstitution(context->sink,
+                run_start, run_end - run_start, substitution)))
+            return hr;
+        run_start = run_end;
+    }
+    if (FAILED(context->text.status))
+        return context->text.status;
+    if (run_start != run_end)
+        return IDWriteTextAnalysisSink_SetNumberSubstitution(context->sink, run_start, run_end - run_start, substitution);
+    return S_OK;
+}
+
+static HRESULT WINAPI dwritetextanalyzer_AnalyzeNumberSubstitution(IDWriteTextAnalyzer2 *iface,
+        IDWriteTextAnalysisSource *source, UINT32 position, UINT32 length, IDWriteTextAnalysisSink *sink)
+{
+    struct number_analysis_context context = {0};
+    HRESULT hr;
+
     TRACE("%p, %p, %u, %u, %p.\n", iface, source, position, length, sink);
 
-    while (length)
+    if (!length)
+        return S_OK;
+    if (FAILED(hr = text_source_context_init(&context.text, source, position, length)))
+        return hr;
+
+    context.sink = sink;
+    context.start = position;
+    context.paragraph_rtl = IDWriteTextAnalysisSource_GetParagraphReadingDirection(source) ==
+            DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+
+    while (context.text.consumed < length && !context.text.end)
     {
         IDWriteNumberSubstitution *substitution = NULL;
-        UINT32 span = 0;
-        HRESULT hr;
+        UINT32 consumed = context.text.consumed, span = 0;
 
-        if (FAILED(hr = IDWriteTextAnalysisSource_GetNumberSubstitution(source, position, &span, &substitution)))
+        if (FAILED(hr = IDWriteTextAnalysisSource_GetNumberSubstitution(source, position + consumed, &span, &substitution)))
             return hr;
-        span = min(span, length);
-        if (!span)
-        {
-            if (substitution)
-                IDWriteNumberSubstitution_Release(substitution);
-            return E_FAIL;
-        }
+        span = min(span, length - consumed);
+        hr = span ? analyze_number_substitution_span(&context, consumed + span, substitution) : E_FAIL;
         if (substitution)
-        {
-            hr = IDWriteTextAnalysisSink_SetNumberSubstitution(sink, position, span, substitution);
             IDWriteNumberSubstitution_Release(substitution);
-            if (FAILED(hr))
-                return hr;
-        }
-        position += span;
-        length -= span;
+        if (FAILED(hr))
+            return hr;
     }
     return S_OK;
 }
@@ -1632,54 +1730,21 @@ static UINT32 get_opentype_language(const WCHAR *locale)
     return language;
 }
 
-static void get_number_substitutes(IDWriteNumberSubstitution *substitution, struct scriptshaping_context *context)
+static void get_number_substitutes(const struct dwrite_numbersubstitution *substitution,
+        DWRITE_NUMBER_SUBSTITUTION_METHOD method, struct dwrite_number_glyphs *glyphs)
 {
-    struct dwrite_numbersubstitution *numbersubst = unsafe_impl_from_IDWriteNumberSubstitution(substitution);
-    DWRITE_NUMBER_SUBSTITUTION_METHOD method;
-    WCHAR *digits = context->u.subst.digits;
+    WCHAR *digits = glyphs->digits;
     WCHAR isolang[9];
-    DWORD lctype;
-
-    digits[0] = 0;
-
-    if (!numbersubst)
-        return;
-
-    lctype = numbersubst->ignore_user_override ? LOCALE_NOUSEROVERRIDE : 0;
-
-    if (numbersubst->method == DWRITE_NUMBER_SUBSTITUTION_METHOD_FROM_CULTURE) {
-        DWORD value;
-
-        method = DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
-        if (GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_IDIGITSUBSTITUTION | LOCALE_RETURN_NUMBER, (WCHAR *)&value, 2)) {
-            switch (value)
-            {
-            case 0:
-                method = DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL;
-                break;
-            case 2:
-                method = DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL;
-                break;
-            case 1:
-            default:
-                if (value != 1)
-                    WARN("Unknown IDIGITSUBSTITUTION value %lu, locale %s.\n", value, debugstr_w(numbersubst->locale));
-            }
-        }
-        else
-            WARN("Failed to get IDIGITSUBSTITUTION for locale %s\n", debugstr_w(numbersubst->locale));
-    }
-    else
-        method = numbersubst->method;
+    DWORD lctype = substitution->ignore_user_override ? LOCALE_NOUSEROVERRIDE : 0;
 
     switch (method)
     {
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL:
-        GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_SNATIVEDIGITS, digits, ARRAY_SIZE(context->u.subst.digits));
+        GetLocaleInfoEx(substitution->locale, lctype | LOCALE_SNATIVEDIGITS, digits, ARRAY_SIZE(glyphs->digits));
         break;
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL:
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL:
-        if (GetLocaleInfoEx(numbersubst->locale, LOCALE_SISO639LANGNAME, isolang, ARRAY_SIZE(isolang)))
+        if (GetLocaleInfoEx(substitution->locale, LOCALE_SISO639LANGNAME, isolang, ARRAY_SIZE(isolang)))
         {
              static const WCHAR arabic_digits[] =
              {
@@ -1693,14 +1758,14 @@ static void get_number_substitutes(IDWriteNumberSubstitution *substitution, stru
                  break;
              }
         }
-        GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_SNATIVEDIGITS, digits, ARRAY_SIZE(context->u.subst.digits));
+        GetLocaleInfoEx(substitution->locale, lctype | LOCALE_SNATIVEDIGITS, digits, ARRAY_SIZE(glyphs->digits));
         break;
     default:
         ;
     }
 
     if (method != DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE && !*digits) {
-        WARN("Failed to get number substitutes for locale %s, method %d\n", debugstr_w(numbersubst->locale), method);
+        WARN("Failed to get number substitutes for locale %s, method %d\n", debugstr_w(substitution->locale), method);
         method = DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
     }
 
@@ -1708,11 +1773,11 @@ static void get_number_substitutes(IDWriteNumberSubstitution *substitution, stru
         digits[0] = 0;
     if (digits[0] == 0x0660 || digits[0] == 0x06f0)
     {
-        context->u.subst.percent_sign = 0x066a;
+        glyphs->percent_sign = 0x066a;
         if (method != DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL)
         {
-            context->u.subst.decimal_separator = 0x066b;
-            context->u.subst.group_separator = 0x066c;
+            glyphs->decimal_separator = 0x066b;
+            glyphs->group_separator = 0x066c;
         }
     }
 }
@@ -1741,6 +1806,7 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphs(IDWriteTextAnalyzer2 *iface,
     UINT16* clustermap, DWRITE_SHAPING_TEXT_PROPERTIES* text_props, UINT16 *glyphs,
     DWRITE_SHAPING_GLYPH_PROPERTIES* glyph_props, UINT32* actual_glyph_count)
 {
+    const struct dwrite_numbersubstitution *number_substitution = unsafe_impl_from_IDWriteNumberSubstitution(substitution);
     const struct dwritescript_properties *scriptprops;
     struct scriptshaping_context context = { 0 };
     struct dwrite_fontface *font_obj;
@@ -1754,7 +1820,9 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphs(IDWriteTextAnalyzer2 *iface,
 
     analyzer_dump_user_features(features, feature_range_lengths, feature_ranges);
 
-    get_number_substitutes(substitution, &context);
+    if (number_substitution)
+        get_number_substitutes(number_substitution, get_number_substitution_method(number_substitution),
+                &context.u.subst.numbers);
     font_obj = unsafe_impl_from_IDWriteFontFace(fontface);
     glyph_count = max(max_glyph_count, length);
 
