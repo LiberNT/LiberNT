@@ -4173,11 +4173,30 @@ static HRESULT get_cbdt_glyph(const struct dwrite_fonttable *cblc, const struct 
     return S_FALSE;
 }
 
+static BOOL read_long_metric(const struct dwrite_fonttable *table, UINT16 glyph, UINT16 count,
+        UINT16 *advance, INT16 *bearing)
+{
+    const struct tt_long_metric *metric;
+
+    if (!(metric = table_read_ensure(table, min(glyph, count - 1) * sizeof(*metric), sizeof(*metric))))
+        return FALSE;
+
+    *advance = GET_BE_WORD(metric->advance);
+    if (bearing)
+    {
+        unsigned int bearing_offset = glyph < count
+                ? glyph * sizeof(*metric) + FIELD_OFFSET(struct tt_long_metric, bearing)
+                : count * sizeof(*metric) + (glyph - count) * sizeof(INT16);
+
+        *bearing = table_read_be_word(table, bearing_offset);
+    }
+    return TRUE;
+}
+
 static BOOL get_long_metric(IDWriteFontFace7 *fontface, UINT16 glyph, UINT32 header_tag,
         UINT32 metrics_tag, UINT16 *advance, INT16 *bearing)
 {
     struct dwrite_fonttable header = {.exists = TRUE}, metrics = {.exists = TRUE};
-    const struct tt_long_metric *metric;
     UINT16 count;
     BOOL found;
 
@@ -4189,19 +4208,7 @@ static BOOL get_long_metric(IDWriteFontFace7 *fontface, UINT16 glyph, UINT32 hea
     if (!count || !get_fontface_table(fontface, metrics_tag, &metrics))
         return FALSE;
 
-    metric = table_read_ensure(&metrics, min(glyph, count - 1) * sizeof(*metric), sizeof(*metric));
-    found = metric != NULL;
-    if (found)
-    {
-        *advance = GET_BE_WORD(metric->advance);
-        if (bearing)
-        {
-            unsigned int bearing_offset = glyph < count
-                    ? glyph * sizeof(*metric) + FIELD_OFFSET(struct tt_long_metric, bearing)
-                    : count * sizeof(*metric) + (glyph - count) * sizeof(INT16);
-            *bearing = table_read_be_word(&metrics, bearing_offset);
-        }
-    }
+    found = read_long_metric(&metrics, glyph, count, advance, bearing);
     IDWriteFontFace7_ReleaseFontTable(fontface, metrics.context);
     return found;
 }
@@ -4210,7 +4217,7 @@ UINT16 opentype_get_glyph_design_advance(struct dwrite_fontface *face, UINT16 gl
 {
     UINT16 advance = vertical ? face->metrics.designUnitsPerEm : 0;
 
-    get_long_metric(&face->IDWriteFontFace5_iface, glyph, vertical ? MS_VHEA_TAG : MS_HHEA_TAG,
+    get_long_metric(&face->IDWriteFontFace7_iface, glyph, vertical ? MS_VHEA_TAG : MS_HHEA_TAG,
             vertical ? MS_VMTX_TAG : MS_HMTX_TAG, &advance, NULL);
     return advance;
 }
@@ -4363,13 +4370,35 @@ release_cblc:
     return hr;
 }
 
+static BOOL get_truetype_glyph_range(const struct dwrite_fonttable *loca, UINT16 format,
+        UINT16 glyph, UINT32 *offset, UINT32 *end)
+{
+    UINT32 entry_size = format ? sizeof(UINT32) : sizeof(UINT16);
+
+    if (!table_read_ensure(loca, glyph * entry_size, 2 * entry_size))
+        return FALSE;
+
+    if (format)
+    {
+        *offset = table_read_be_dword(loca, glyph * entry_size);
+        *end = table_read_be_dword(loca, (glyph + 1) * entry_size);
+    }
+    else
+    {
+        *offset = 2 * table_read_be_word(loca, glyph * entry_size);
+        *end = 2 * table_read_be_word(loca, (glyph + 1) * entry_size);
+    }
+    return TRUE;
+}
+
 static BOOL get_truetype_glyph_top(IDWriteFontFace7 *fontface, UINT16 glyph, INT32 *top)
 {
     struct dwrite_fonttable head = {.exists = TRUE}, loca = {.exists = TRUE}, glyf = {.exists = TRUE};
-    UINT32 offset, end, entry_size;
+    UINT32 offset, end;
     struct tt_glyph_header glyph_header;
     const void *record;
     WORD format;
+    BOOL found;
 
     if (!get_fontface_table(fontface, MS_HEAD_TAG, &head))
         return FALSE;
@@ -4378,23 +4407,10 @@ static BOOL get_truetype_glyph_top(IDWriteFontFace7 *fontface, UINT16 glyph, INT
     if (format > 1 || !get_fontface_table(fontface, MS_LOCA_TAG, &loca))
         return FALSE;
 
-    entry_size = format ? sizeof(UINT32) : sizeof(UINT16);
-    if (!table_read_ensure(&loca, glyph * entry_size, 2 * entry_size))
-    {
-        IDWriteFontFace7_ReleaseFontTable(fontface, loca.context);
-        return FALSE;
-    }
-    if (format)
-    {
-        offset = table_read_be_dword(&loca, glyph * entry_size);
-        end = table_read_be_dword(&loca, (glyph + 1) * entry_size);
-    }
-    else
-    {
-        offset = 2 * table_read_be_word(&loca, glyph * entry_size);
-        end = 2 * table_read_be_word(&loca, (glyph + 1) * entry_size);
-    }
+    found = get_truetype_glyph_range(&loca, format, glyph, &offset, &end);
     IDWriteFontFace7_ReleaseFontTable(fontface, loca.context);
+    if (!found)
+        return FALSE;
     if (offset == end)
     {
         *top = 0;
@@ -4412,6 +4428,70 @@ static BOOL get_truetype_glyph_top(IDWriteFontFace7 *fontface, UINT16 glyph, INT
     }
     IDWriteFontFace7_ReleaseFontTable(fontface, glyf.context);
     return record != NULL;
+}
+
+void opentype_get_static_glyph_bearings(struct dwrite_fontface *face, const UINT16 *glyphs,
+        UINT32 glyph_count, DWRITE_GLYPH_METRICS *metrics)
+{
+    struct file_stream_desc desc = {face->stream, face->type, face->index};
+    static const UINT32 tags[] = {MS_HEAD_TAG, MS_LOCA_TAG, MS_GLYF_TAG, MS_HHEA_TAG, MS_HMTX_TAG};
+    struct dwrite_fonttable head, loca, glyf, hhea, hmtx;
+    struct dwrite_fonttable *const tables[] = {&head, &loca, &glyf, &hhea, &hmtx};
+    UINT32 loaded = 0, i, hmtx_glyph_count;
+    UINT16 format, count;
+
+    if (opentype_has_font_variations(&desc))
+        return;
+
+    for (i = 0; i < ARRAY_SIZE(tags); ++i)
+    {
+        opentype_get_font_table(&desc, tags[i], tables[i]);
+        ++loaded;
+        if (!tables[i]->data)
+            goto done;
+    }
+
+    if (!table_read_ensure(&head, 0, sizeof(struct tt_head)))
+        goto done;
+    format = table_read_be_word(&head, FIELD_OFFSET(struct tt_head, index_format));
+    count = table_read_be_word(&hhea, FIELD_OFFSET(struct tt_hhea, numberOfMetrics));
+    if (format > 1 || !count || count * sizeof(struct tt_long_metric) > hmtx.size)
+        goto done;
+    hmtx_glyph_count = count + (hmtx.size - count * sizeof(struct tt_long_metric)) / sizeof(INT16);
+
+    for (i = 0; i < glyph_count; ++i)
+    {
+        UINT32 offset, end;
+        struct tt_glyph_header glyph_header;
+        INT16 xmin, xmax, bearing;
+        UINT16 advance;
+
+        if (glyphs[i] >= hmtx_glyph_count ||
+                !get_truetype_glyph_range(&loca, format, glyphs[i], &offset, &end) ||
+                end < offset || end > glyf.size || end - offset < sizeof(glyph_header))
+            continue;
+
+        memcpy(&glyph_header, glyf.data + offset, sizeof(glyph_header));
+        if ((INT16)GET_BE_WORD(glyph_header.num_contours) <= 0)
+            continue;
+
+        xmin = GET_BE_WORD(glyph_header.xmin);
+        xmax = GET_BE_WORD(glyph_header.xmax);
+        if (xmax < xmin || !read_long_metric(&hmtx, glyphs[i], count, &advance, &bearing))
+            continue;
+
+        metrics[i].leftSideBearing = bearing;
+        metrics[i].rightSideBearing = advance - bearing - (xmax - xmin);
+    }
+
+done:
+    while (loaded)
+    {
+        const struct dwrite_fonttable *table = tables[--loaded];
+
+        if (table->context)
+            IDWriteFontFileStream_ReleaseFileFragment(desc.stream, table->context);
+    }
 }
 
 static HRESULT get_glyph_origin_metrics(struct dwrite_fontface *face, UINT16 glyph,
