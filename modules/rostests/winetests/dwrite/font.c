@@ -9407,6 +9407,26 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
         ok(hr == S_OK, "Creating the sideways face %u returned %#lx.\n", bold, hr);
         if (FAILED(hr)) continue;
 
+        if (variant == 1)
+        {
+            static const INT32 vertical_origins[] = {840, 740};
+            static const INT32 bottom_bearings[] = {360, 160};
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyph_indices)];
+
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyph_indices, ARRAY_SIZE(glyph_indices), metrics, TRUE);
+            ok(hr == S_OK, "Reading design vertical bearings %u returned %#lx.\n", bold, hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                {
+                    ok(metrics[i].verticalOriginY == vertical_origins[i] + 20 * bold,
+                            "Design vertical origin %u/%u was %d.\n", bold, i, metrics[i].verticalOriginY);
+                    ok(metrics[i].topSideBearing == 200,
+                            "Design top bearing %u/%u was %d.\n", bold, i, metrics[i].topSideBearing);
+                    ok(metrics[i].bottomSideBearing == bottom_bearings[i],
+                            "Design bottom bearing %u/%u was %d.\n", bold, i, metrics[i].bottomSideBearing);
+                }
+        }
+
         hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyph_indices), glyph_indices, advances, TRUE);
         ok(hr == S_OK, "Reading sideways design advances %u returned %#lx.\n", bold, hr);
         if (SUCCEEDED(hr))

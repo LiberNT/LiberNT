@@ -773,19 +773,19 @@ static HRESULT fontset_match_axis_values(struct dwrite_fontset *source, const DW
         BOOL hybrid, IDWriteFontSet4 **fontset);
 static HRESULT create_matched_font(const struct dwrite_fontlist *list, UINT32 index, IDWriteFont3 **font);
 
-static HRESULT get_cached_glyph_metrics(struct dwrite_fontface *fontface, UINT16 glyph, DWRITE_GLYPH_METRICS *metrics)
+static HRESULT get_cached_glyph_metrics(struct dwrite_fontface *fontface, UINT16 glyph, struct dwrite_glyph_metrics *metrics)
 {
-    static const DWRITE_GLYPH_METRICS nil;
-    DWRITE_GLYPH_METRICS *block = fontface->glyphs[glyph >> GLYPH_BLOCK_SHIFT];
+    static const struct dwrite_glyph_metrics nil;
+    struct dwrite_glyph_metrics *block = fontface->glyphs[glyph >> GLYPH_BLOCK_SHIFT];
 
-    if (!block || !memcmp(&block[glyph & GLYPH_BLOCK_MASK], &nil, sizeof(DWRITE_GLYPH_METRICS))) return S_FALSE;
+    if (!block || !memcmp(&block[glyph & GLYPH_BLOCK_MASK], &nil, sizeof(*metrics))) return S_FALSE;
     memcpy(metrics, &block[glyph & GLYPH_BLOCK_MASK], sizeof(*metrics));
     return S_OK;
 }
 
-static HRESULT set_cached_glyph_metrics(struct dwrite_fontface *fontface, UINT16 glyph, DWRITE_GLYPH_METRICS *metrics)
+static HRESULT set_cached_glyph_metrics(struct dwrite_fontface *fontface, UINT16 glyph, struct dwrite_glyph_metrics *metrics)
 {
-    DWRITE_GLYPH_METRICS **block = &fontface->glyphs[glyph >> GLYPH_BLOCK_SHIFT];
+    struct dwrite_glyph_metrics **block = &fontface->glyphs[glyph >> GLYPH_BLOCK_SHIFT];
 
     if (!*block)
     {
@@ -1128,27 +1128,22 @@ static UINT16 WINAPI dwritefontface_GetGlyphCount(IDWriteFontFace7 *iface)
     return count;
 }
 
-static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *iface,
-    UINT16 const *glyphs, UINT32 glyph_count, DWRITE_GLYPH_METRICS *ret, BOOL is_sideways)
+static HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
+        UINT16 const *glyphs, UINT32 glyph_count, DWRITE_GLYPH_METRICS *ret, BOOL gdi_compatible)
 {
-    struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     struct get_design_glyph_metrics_params params;
-    DWRITE_GLYPH_METRICS metrics;
+    struct dwrite_glyph_metrics metrics;
     HRESULT hr = S_OK;
     unsigned int i;
 
-    TRACE("%p, %p, %u, %p, %d.\n", iface, glyphs, glyph_count, ret, is_sideways);
-
     if (!glyphs)
         return E_INVALIDARG;
-
-    if (is_sideways)
-        FIXME("sideways metrics are not supported.\n");
 
     params.object = fontface->get_font_object(fontface);
     params.simulations = fontface->simulations;
     params.upem = fontface->metrics.designUnitsPerEm;
     params.ascent = fontface->typo_metrics.ascent;
+    params.has_truetype_outlines = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
     params.metrics = &metrics;
 
     EnterCriticalSection(&fontface->cs);
@@ -1161,11 +1156,34 @@ static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *ifa
             UNIX_CALL(get_design_glyph_metrics, &params);
             if (FAILED(hr = set_cached_glyph_metrics(fontface, glyphs[i], &metrics))) break;
         }
-        ret[i] = metrics;
+        ret[i] = metrics.design;
+        if (gdi_compatible)
+        {
+            INT32 bearing_offset = ret[i].topSideBearing - metrics.gdi_top_side_bearing;
+
+            if (!ret[i].advanceHeight)
+                bearing_offset = ret[i].verticalOriginY - (INT32)fontface->typo_metrics.ascent;
+            ret[i].bottomSideBearing += bearing_offset;
+            ret[i].topSideBearing = metrics.gdi_top_side_bearing;
+            ret[i].verticalOriginY = fontface->typo_metrics.ascent;
+        }
     }
     LeaveCriticalSection(&fontface->cs);
 
     return hr;
+}
+
+static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *iface,
+        UINT16 const *glyphs, UINT32 glyph_count, DWRITE_GLYPH_METRICS *ret, BOOL is_sideways)
+{
+    struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
+
+    TRACE("%p, %p, %u, %p, %d.\n", iface, glyphs, glyph_count, ret, is_sideways);
+
+    if (is_sideways)
+        FIXME("sideways metrics are not supported.\n");
+
+    return fontface_get_design_glyph_metrics(fontface, glyphs, glyph_count, ret, FALSE);
 }
 
 static HRESULT WINAPI dwritefontface_GetGlyphIndices(IDWriteFontFace7 *iface, UINT32 const *codepoints,
@@ -1525,7 +1543,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     {
         DWRITE_GLYPH_METRICS *ret = metrics + i;
         DWRITE_GLYPH_METRICS design;
-        hr = IDWriteFontFace7_GetDesignGlyphMetrics(iface, glyphs + i, 1, &design, is_sideways);
+        hr = fontface_get_design_glyph_metrics(fontface, glyphs + i, 1, &design, TRUE);
         if (FAILED(hr))
             break;
 

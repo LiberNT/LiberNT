@@ -95,6 +95,12 @@ struct get_glyph_bitmap_params
     unsigned int *is_1bpp;
 };
 
+struct dwrite_glyph_metrics
+{
+    DWRITE_GLYPH_METRICS design;
+    INT32 gdi_top_side_bearing;
+};
+
 struct get_design_glyph_metrics_params
 {
     UINT64 object;
@@ -102,7 +108,8 @@ struct get_design_glyph_metrics_params
     unsigned int glyph;
     unsigned int upem;
     unsigned int ascent;
-    DWRITE_GLYPH_METRICS *metrics;
+    BOOL has_truetype_outlines;
+    struct dwrite_glyph_metrics *metrics;
 };
 
 enum font_backend_funcs
