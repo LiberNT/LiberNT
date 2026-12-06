@@ -730,6 +730,16 @@ static HRESULT WINAPI wbem_services_GetObject(
         FIXME( "unsupported flags %#lx\n", lFlags );
     else if (lFlags) TRACE( "repeated unsupported flags %#lx\n", lFlags );
 
+#ifdef __REACTOS__
+    if (!ppObject)
+    {
+        IWbemClassObject *object = NULL;
+        HRESULT hr = wbem_services_GetObject( iface, strObjectPath, lFlags, pCtx, &object, ppCallResult );
+
+        if (object) IWbemClassObject_Release( object );
+        return hr;
+    }
+#endif
     if (!strObjectPath || !strObjectPath[0])
         return create_class_object( services->ns, NULL, NULL, 0, NULL, ppObject );
 

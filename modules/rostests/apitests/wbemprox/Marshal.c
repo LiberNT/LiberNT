@@ -226,6 +226,21 @@ TestServicesFromSta(IStream *Stream)
         }
         IEnumWbemClassObject_Release(Enum);
     }
+    Query = SysAllocString(L"Win32_OperatingSystem");
+    Object = NULL;
+    hr = IWbemServices_GetObject(Services, Query, 0, NULL, &Object, NULL);
+    ok(hr == S_OK, "services: GetObject returned 0x%08lx\n", hr);
+    ok(Object != NULL, "services: GetObject returned no object\n");
+    if (Object)
+        IWbemClassObject_Release(Object);
+    hr = IWbemServices_GetObject(Services, Query, 0, NULL, NULL, NULL);
+    ok(hr == S_OK, "services: GetObject without outputs returned 0x%08lx\n", hr);
+    SysFreeString(Query);
+    Query = SysAllocString(L"LiberNTNoSuchClass.Name=\"x\"");
+    hr = IWbemServices_DeleteInstance(Services, Query, 0, NULL, NULL);
+    ok(hr != RPC_X_NULL_REF_POINTER, "services: DeleteInstance returned 0x%08lx\n", hr);
+    todo_ros ok(hr == WBEM_E_INVALID_CLASS, "services: DeleteInstance returned 0x%08lx\n", hr);
+    SysFreeString(Query);
     IWbemServices_Release(Services);
 }
 
