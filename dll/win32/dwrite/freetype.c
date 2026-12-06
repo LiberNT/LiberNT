@@ -425,6 +425,8 @@ static NTSTATUS get_design_glyph_metrics(void *args)
         design->verticalOriginY = params->ascent;
         if (has_vertical_metrics)
             design->verticalOriginY = metrics->horiBearingY + metrics->vertBearingY;
+        params->metrics->gdi_vertical_origin = design->verticalOriginY;
+        params->metrics->has_vertical_metrics = has_vertical_metrics;
         params->metrics->gdi_top_side_bearing = (INT32)params->ascent - metrics->horiBearingY;
         design->topSideBearing = design->verticalOriginY - metrics->horiBearingY;
         design->bottomSideBearing = metrics->vertAdvance - metrics->height - design->topSideBearing;
