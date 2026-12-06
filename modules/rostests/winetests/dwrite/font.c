@@ -8784,7 +8784,7 @@ static void get_expected_glyph_origins(D2D1_POINT_2F baseline_origin, const DWRI
             if (run->isSideways)
             {
                 origins[i].x += get_scaled_metric(run, glyph_metrics[i].verticalOriginY, &metrics);
-                origins[i].y += metrics.designUnitsPerEm / (4.0f * run->fontEmSize);
+                origins[i].y += get_scaled_metric(run, glyph_metrics[i].advanceWidth, &metrics) * 0.5f;
             }
 
             origins[i].x -= run->glyphOffsets[i].advanceOffset;
@@ -8802,7 +8802,7 @@ static void get_expected_glyph_origins(D2D1_POINT_2F baseline_origin, const DWRI
             if (run->isSideways)
             {
                 origins[i].x += get_scaled_metric(run, glyph_metrics[i].verticalOriginY, &metrics);
-                origins[i].y += metrics.designUnitsPerEm / (4.0f * run->fontEmSize);
+                origins[i].y += get_scaled_metric(run, glyph_metrics[i].advanceWidth, &metrics) * 0.5f;
             }
 
             origins[i].x += run->glyphOffsets[i].advanceOffset;
@@ -8822,6 +8822,7 @@ static void test_ComputeGlyphOrigins(void)
         DWRITE_GLYPH_OFFSET offsets[2];
         unsigned int bidi_level;
         unsigned int sideways;
+        FLOAT em_size;
     }
     origins_tests[] =
     {
@@ -8833,6 +8834,8 @@ static void test_ComputeGlyphOrigins(void)
         { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 0, 1 },
         { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0 } }, 1, 1 },
         { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 1, 1 },
+        { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 0, 1, 16.0f },
+        { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 1, 1, 45.0f },
     };
     IDWriteFactory4 *factory;
     DWRITE_GLYPH_RUN run;
@@ -8857,7 +8860,7 @@ static void test_ComputeGlyphOrigins(void)
     for (i = 0; i < ARRAY_SIZE(origins_tests); ++i)
     {
         run.fontFace = fontface;
-        run.fontEmSize = 32.0f;
+        run.fontEmSize = origins_tests[i].em_size ? origins_tests[i].em_size : 32.0f;
         run.glyphCount = 2;
         run.glyphIndices = glyphs;
         run.glyphAdvances = origins_tests[i].advances;
