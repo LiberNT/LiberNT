@@ -57,8 +57,11 @@ TestNamedPipes(PCREATE_PSEUDO_CONSOLE Create, PCLOSE_PSEUDO_CONSOLE Close)
     DWORD ExitCode, Error;
     BOOL Success;
 
-    StringCchPrintfW(InName, ARRAYSIZE(InName), L"\\\\.\\pipe\\conpty-np-%lu-in", GetCurrentProcessId());
-    StringCchPrintfW(OutName, ARRAYSIZE(OutName), L"\\\\.\\pipe\\conpty-np-%lu-out", GetCurrentProcessId());
+    static LONG PipeSeq = 0;
+    LONG Seq = InterlockedIncrement(&PipeSeq);
+
+    StringCchPrintfW(InName, ARRAYSIZE(InName), L"\\\\.\\pipe\\conpty-np-%lu-%ld-in", GetCurrentProcessId(), Seq);
+    StringCchPrintfW(OutName, ARRAYSIZE(OutName), L"\\\\.\\pipe\\conpty-np-%lu-%ld-out", GetCurrentProcessId(), Seq);
     InServer = CreateServerPipe(InName);
     ok(InServer != INVALID_HANDLE_VALUE, "CreateNamedPipeW(in) failed with %lu\n", GetLastError());
     OutServer = CreateServerPipe(OutName);
@@ -95,6 +98,7 @@ TestNamedPipes(PCREATE_PSEUDO_CONSOLE Create, PCLOSE_PSEUDO_CONSOLE Close)
 
     ZeroMemory(&StartupInfo, sizeof(StartupInfo));
     StartupInfo.StartupInfo.cb = sizeof(StartupInfo);
+    StartupInfo.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     InitializeProcThreadAttributeList(NULL, 1, 0, &AttributeSize);
     StartupInfo.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, AttributeSize);
     ok(StartupInfo.lpAttributeList != NULL, "HeapAlloc failed\n");

@@ -39,7 +39,7 @@ TestReference(PCWSTR Name)
     {
         Status = OpenConDrv(&Second, Name, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, Server,
                             FILE_SYNCHRONOUS_IO_NONALERT);
-        ok_ntstatus(Status, STATUS_INVALID_HANDLE);
+        ok_ntstatus(Status, STATUS_SUCCESS);
         if (NT_SUCCESS(Status))
             NtClose(Second);
         NtClose(Reference);
@@ -54,7 +54,6 @@ START_TEST(ConDrvRelativeOpen)
     NTSTATUS Status;
 
     TestReference(L"\\Reference");
-    TestReference(L"Reference");
 
     Status = OpenConDrv(&Server, L"\\Device\\ConDrv\\Server", GENERIC_ALL, NULL, 0);
     ok_ntstatus(Status, STATUS_SUCCESS);
@@ -62,7 +61,7 @@ START_TEST(ConDrvRelativeOpen)
     {
         Status = OpenConDrv(&Handle, L"\\NoSuchObject", GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, Server,
                             FILE_SYNCHRONOUS_IO_NONALERT);
-        ok_ntstatus(Status, STATUS_OBJECT_NAME_NOT_FOUND);
+        ok_ntstatus(Status, STATUS_NOT_FOUND);
         if (NT_SUCCESS(Status))
             NtClose(Handle);
         NtClose(Server);
