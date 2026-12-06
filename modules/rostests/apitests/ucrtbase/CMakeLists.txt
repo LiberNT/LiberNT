@@ -231,6 +231,7 @@ list(APPEND SOURCE
     secure_fmtout.c
     secure_strtime.c
     secure_streamout.c
+    secure_searchenv.c
     secure_scanstr.c
     secure_streamin.c
     secure_mbstok.c
