@@ -223,6 +223,7 @@ extern void func__mbctohira_l(void);
 extern void func_wcschr(void);
 extern void func_secure_dupenv(void);
 extern void func_secure_time(void);
+extern void func_secure_charcvt(void);
 
 
 extern void func_makepath_s(void);
@@ -451,6 +452,7 @@ const struct test winetest_testlist[] =
     { "wcschr", func_wcschr },
     { "secure_dupenv", func_secure_dupenv },
     { "secure_time", func_secure_time },
+    { "secure_charcvt", func_secure_charcvt },
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },
