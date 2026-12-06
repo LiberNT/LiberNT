@@ -38,6 +38,7 @@ list(APPEND SOURCE
     math_norm.c
     rand.c
     mbstring_ncopy.c
+    mbstring_ncat.c
     memset.c
     runtime_fma3.c
     fpclass_helpers_classify.c
