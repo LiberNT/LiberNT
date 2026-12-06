@@ -24,6 +24,7 @@ list(APPEND SOURCE
     mbstring_nicollate.c
     mbstring_nbicollate.c
     mbstring_leadtrail.c
+    mbstring_mbctype.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
