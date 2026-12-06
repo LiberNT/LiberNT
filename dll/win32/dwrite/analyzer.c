@@ -358,7 +358,11 @@ system_fallback_config[] =
     { "1400-167F, 18B0-18FF",   L"FreeSans" },
 #endif
 
+#ifdef __REACTOS__
+    { "1680-169F",              L"Noto Sans Ogham, Verdana" },
+#else
     { "1680-169F",              L"Noto Sans Ogham" },
+#endif
 
     { "16A0-16FF",              L"Noto Sans Runic" },
 
