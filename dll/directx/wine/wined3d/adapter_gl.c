@@ -5051,6 +5051,7 @@ static void wined3d_sampler_gl_destroy_object(void *object)
     struct wined3d_sampler_gl *sampler_gl = object;
     const struct wined3d_gl_info *gl_info;
     struct wined3d_context *context;
+    unsigned int i;
 
     TRACE("sampler_gl %p.\n", sampler_gl);
 
@@ -5059,6 +5060,8 @@ static void wined3d_sampler_gl_destroy_object(void *object)
         context = context_acquire(sampler_gl->s.device, NULL, 0);
         gl_info = wined3d_context_gl(context)->gl_info;
         GL_EXTCALL(glDeleteSamplers(1, &sampler_gl->name));
+        for (i = 0; i < sampler_gl->variant_count; ++i)
+            GL_EXTCALL(glDeleteSamplers(1, &sampler_gl->variants[i].name));
         context_release(context);
     }
 
