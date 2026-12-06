@@ -7326,6 +7326,59 @@ static void test_HitTestPoint(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_HitTestPointInlineObject(void)
+{
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS position, result;
+    DWRITE_TEXT_RANGE range = {1, 1};
+    IDWriteInlineObject *object;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    BOOL trailing, inside;
+    FLOAT x, y;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateEllipsisTrimmingSign(factory, format, &object);
+    ok(hr == S_OK, "CreateEllipsisTrimmingSign returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFactory_CreateTextLayout(factory, L"abc", 3, format, 180.0f, 90.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_SetInlineObject(layout, object, range);
+            ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, FALSE, &x, &y, &position);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteTextLayout_HitTestPoint(layout, position.left + position.width * 0.75f,
+                        position.top, &trailing, &inside, &result);
+                ok(hr == S_OK, "HitTestPoint returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    ok(!inside && trailing && !result.isText && !result.isTrimmed,
+                            "Unexpected flags %d, %d, %d, %d.\n", inside, trailing, result.isText, result.isTrimmed);
+                    ok(result.textPosition == 1 && result.length == 1 && result.width == position.width &&
+                            result.top == position.top && result.height == 0.0f, "Unexpected inline object metrics.\n");
+                }
+            }
+            IDWriteTextLayout_Release(layout);
+        }
+        IDWriteInlineObject_Release(object);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_HitTestEndPosition(void)
 {
     IDWriteFactory *factory = create_factory();
@@ -8104,6 +8157,7 @@ START_TEST(layout)
     test_layout_range_length();
     test_HitTestEndPosition();
     test_HitTestPoint();
+    test_HitTestPointInlineObject();
     test_HitTestTextRange();
     test_HitTestTextPosition();
 

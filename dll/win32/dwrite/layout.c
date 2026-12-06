@@ -4559,10 +4559,16 @@ static void layout_consider_point_hit(FLOAT x, const DWRITE_HIT_TEST_METRICS *ca
 {
     FLOAT distance = max(0.0f, max(candidate->left - x, x - (candidate->left + candidate->width)));
 
-    if (hit->found && (distance > hit->distance || (distance == hit->distance &&
-            !(candidate->left == x && hit->metrics.left != x) && !(candidate->width == 0.0f &&
-            hit->metrics.width > 0.0f && x >= candidate->left))))
+    if (hit->found && distance > hit->distance)
         return;
+    if (hit->found && distance == hit->distance)
+    {
+        BOOL starts_here = candidate->left == x && hit->metrics.left != x;
+        BOOL empty_end = candidate->width == 0.0f && hit->metrics.width > 0.0f && x >= candidate->left;
+
+        if (!starts_here && !empty_end)
+            return;
+    }
     hit->metrics = *candidate;
     hit->distance = distance;
     hit->found = TRUE;
@@ -4605,7 +4611,19 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
         UINT32 cluster = run->first_cluster, position = run->start_position;
 
         if (run->object)
+        {
+            DWRITE_HIT_TEST_METRICS object = {0};
+
+            object.textPosition = run->start_position;
+            object.length = run->length;
+            object.left = left;
+            object.top = run->origin.y;
+            object.width = run->width;
+            object.bidiLevel = run->bidi_level;
+            object.isTrimmed = run->trimming;
+            layout_consider_point_hit(x, &object, &hit);
             continue;
+        }
         candidate.bidiLevel = run->bidi_level;
         for (; cluster < layout->cluster_count && position < run->start_position + run->length; ++cluster)
         {
