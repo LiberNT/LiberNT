@@ -208,6 +208,7 @@ extern void func_wcslwr_s(void);
 extern void func_strnset_s(void);
 extern void func_strset_s(void);
 extern void func_intcvt_s(void);
+extern void func_wintcvt_s(void);
 extern void func_strerror_s(void);
 extern void func_atan2_quadrants(void);
 extern void func_strtok_s(void);
@@ -426,6 +427,7 @@ const struct test winetest_testlist[] =
     { "strnset_s", func_strnset_s },
     { "strset_s", func_strset_s },
     { "intcvt_s", func_intcvt_s },
+    { "wintcvt_s", func_wintcvt_s },
     { "strerror_s", func_strerror_s },
     { "atan2_quadrants", func_atan2_quadrants },
     { "strtok_s", func_strtok_s },
