@@ -185,9 +185,23 @@ static BOOL add_cert_to_store(WINECRYPT_CERTSTORE *store, const CERT_CONTEXT *ce
     {
         BYTE hashToAdd[20];
         DWORD size = sizeof(hashToAdd);
+#ifdef __REACTOS__
+        CRYPT_DATA_BLOB stored;
 
+        /* A hash property set on the certificate is used as is, a missing one is computed but not kept */
+        if (ContextPropertyList_FindProperty(context_from_ptr(cert)->properties, CERT_HASH_PROP_ID, &stored))
+        {
+            ret = stored.cbData == sizeof(hashToAdd);
+            if (ret)
+                memcpy(hashToAdd, stored.pbData, sizeof(hashToAdd));
+        }
+        else
+            ret = CryptHashCertificate(0, CALG_SHA1, 0, cert->pbCertEncoded,
+             cert->cbCertEncoded, hashToAdd, &size);
+#else
         ret = CertGetCertificateContextProperty(cert, CERT_HASH_PROP_ID,
          hashToAdd, &size);
+#endif
         if (ret)
         {
             CRYPT_HASH_BLOB blob = { sizeof(hashToAdd), hashToAdd };
