@@ -1623,7 +1623,10 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
             SCALE_METRIC(advanceHeight);
         SCALE_METRIC(bottomSideBearing);
         if (use_design_origin && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
+        {
+            ret->advanceHeight = original.design.advanceHeight;
             ret->verticalOriginY = original.design.verticalOriginY;
+        }
         else if (original.has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
                 fontface->metrics.designUnitsPerEm)
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, height_size, glyphs[i], design.verticalOriginY,
