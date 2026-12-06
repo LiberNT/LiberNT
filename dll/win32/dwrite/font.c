@@ -131,7 +131,8 @@ static int fontface_get_glyph_advance(struct dwrite_fontface *fontface, float fo
     struct cache_entry *entry;
     unsigned int value;
 
-    *has_contours = FALSE;
+    if (has_contours)
+        *has_contours = FALSE;
 
     if (!(entry = fontface_get_cache_entry(fontface, 0, &key)))
         return 0;
@@ -151,7 +152,8 @@ static int fontface_get_glyph_advance(struct dwrite_fontface *fontface, float fo
         entry->has_advance = 1;
     }
 
-    *has_contours = entry->has_contours;
+    if (has_contours)
+        *has_contours = entry->has_contours;
     return entry->advance;
 }
 
@@ -1407,12 +1409,32 @@ static UINT32 fontface_get_horz_metric_adjustment(const struct dwrite_fontface *
     return (fontface->metrics.designUnitsPerEm + 49) / 50;
 }
 
+static float fontface_get_gdi_ppem(float size)
+{
+    float ppem = floorf(size + 0.5f);
+
+    return ppem > 0.0f ? ppem : size;
+}
+
+static int fontface_get_gdi_design_advance(struct dwrite_fontface *fontface, DWRITE_MEASURING_MODE mode,
+        float size, UINT16 glyph)
+{
+    float ppem = fontface_get_gdi_ppem(size);
+    int advance;
+
+    if (!ppem) return 0;
+    advance = fontface_get_glyph_advance(fontface, ppem, glyph, mode, NULL);
+    if (advance && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
+        ++advance;
+
+    return round_metric((float)advance * fontface->metrics.designUnitsPerEm / ppem);
+}
+
 static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFace5 *iface, FLOAT emSize, FLOAT ppdip,
     DWRITE_MATRIX const *m, BOOL use_gdi_natural, UINT16 const *glyphs, UINT32 glyph_count,
     DWRITE_GLYPH_METRICS *metrics, BOOL is_sideways)
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
-    UINT32 adjustment = fontface_get_horz_metric_adjustment(fontface);
     DWRITE_MEASURING_MODE mode;
     FLOAT scale, size;
     HRESULT hr = S_OK;
@@ -1433,17 +1455,11 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     {
         DWRITE_GLYPH_METRICS *ret = metrics + i;
         DWRITE_GLYPH_METRICS design;
-        BOOL has_contours;
-
         hr = IDWriteFontFace5_GetDesignGlyphMetrics(iface, glyphs + i, 1, &design, is_sideways);
         if (FAILED(hr))
             break;
 
-        ret->advanceWidth = fontface_get_glyph_advance(fontface, size, glyphs[i], mode, &has_contours);
-        if (has_contours)
-            ret->advanceWidth = round_metric(ret->advanceWidth * fontface->metrics.designUnitsPerEm / size + adjustment);
-        else
-            ret->advanceWidth = round_metric(ret->advanceWidth * fontface->metrics.designUnitsPerEm / size);
+        ret->advanceWidth = fontface_get_gdi_design_advance(fontface, mode, size, glyphs[i]);
 
 #define SCALE_METRIC(x) ret->x = round_metric(round_metric((design.x) * scale) / scale)
         SCALE_METRIC(leftSideBearing);
@@ -1581,20 +1597,10 @@ static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_
             return advance;
         case DWRITE_MEASURING_MODE_GDI_NATURAL:
         case DWRITE_MEASURING_MODE_GDI_CLASSIC:
-            emsize *= ppdip;
-            if (emsize == 0.0f)
-                return 0.0f;
-
             if (transform && memcmp(transform, &identity, sizeof(*transform)))
                 FIXME("Transform is not supported.\n");
 
-            advance = fontface_get_glyph_advance(fontface, emsize, glyph, measuring_mode, &has_contours);
-            if (has_contours)
-                advance = round_metric(advance * fontface->metrics.designUnitsPerEm / emsize + adjustment);
-            else
-                advance = round_metric(advance * fontface->metrics.designUnitsPerEm / emsize);
-
-            return advance;
+            return fontface_get_gdi_design_advance(fontface, measuring_mode, emsize * ppdip, glyph);
         default:
             WARN("Unknown measuring mode %u.\n", measuring_mode);
             return 0;
@@ -7211,7 +7217,7 @@ float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRIT
             return (float)advance * emsize / (float)upem;
         case DWRITE_MEASURING_MODE_GDI_NATURAL:
         case DWRITE_MEASURING_MODE_GDI_CLASSIC:
-            return ppdip > 0.0f ? floorf(advance * emsize * ppdip / upem + 0.5f) / ppdip : 0.0f;
+            return ppdip > 0.0f ? floorf(advance * emsize * ppdip / upem + 0.5f) * (1.0f / ppdip) : 0.0f;
         default:
             WARN("Unknown measuring mode %u.\n", measuring_mode);
             return 0.0f;
