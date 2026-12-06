@@ -240,6 +240,7 @@ list(APPEND SOURCE
     secure_mbscopy.c
     secure_mbscat.c
     secure_mbccpy.c
+    secure_controlfp.c
     testlist.c
     _mbctohira_l.c
 )
