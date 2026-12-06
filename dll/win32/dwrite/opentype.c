@@ -4444,16 +4444,28 @@ void opentype_adjust_design_glyph_metrics(struct dwrite_fontface *face, const UI
 
     if (opentype_has_font_variations(&desc))
     {
-        if (!oblique)
+        if (!metrics || (!oblique && !bold))
             return;
 
         for (i = 0; i < glyph_count; ++i)
         {
-            INT64 ymax = (INT64)metrics[i].verticalOriginY - metrics[i].topSideBearing;
-            INT64 right = metrics[i].rightSideBearing - ((ymax * 87) >> 8);
+            DWRITE_GLYPH_METRICS *glyph = metrics + i;
+            INT64 right = glyph->rightSideBearing;
 
-            if (metrics[i].advanceWidth && right >= INT32_MIN && right <= INT32_MAX)
-                metrics[i].rightSideBearing = right;
+            if (!glyph->advanceWidth)
+            {
+                if (!fontface_glyph_has_contours(face, glyphs[i]))
+                    continue;
+                right -= bold;
+            }
+            if (oblique)
+            {
+                INT64 ymax = (INT64)glyph->verticalOriginY - glyph->topSideBearing;
+
+                right -= (ymax * 87) >> 8;
+            }
+            if (right >= INT32_MIN && right <= INT32_MAX)
+                glyph->rightSideBearing = right;
         }
         return;
     }
@@ -4510,14 +4522,13 @@ void opentype_adjust_design_glyph_metrics(struct dwrite_fontface *face, const UI
 
         metrics[i].leftSideBearing = bearing;
         metrics[i].rightSideBearing = advance - bearing - (xmax - xmin);
+        if (!advance)
+            metrics[i].rightSideBearing -= adjustment;
         if (oblique)
         {
             INT32 ymax = (INT16)GET_BE_WORD(glyph_header.ymax);
 
-            ymax += adjustment;
-            if (!advance)
-                metrics[i].rightSideBearing -= adjustment;
-            metrics[i].rightSideBearing -= (ymax * 87) >> 8;
+            metrics[i].rightSideBearing -= ((ymax + adjustment) * 87) >> 8;
         }
     }
 

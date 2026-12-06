@@ -10009,6 +10009,73 @@ release_factory:
     IDWriteFactory_Release(factory);
 }
 
+static void test_zero_advance_bold_design(void)
+{
+    static const INT32 right[2][2] = {{-616, -616}, {-681, -616}};
+    static const UINT16 glyph = 2;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int oblique, sideways;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(5), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the zero advance fixture failed, error %lu.\n", GetLastError());
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the zero advance fixture loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the zero advance fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (oblique = 0; oblique < 2; ++oblique)
+    {
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_BOLD;
+        IDWriteFontFace *face;
+        IDWriteFontFace1 *face1;
+
+        if (oblique) simulations |= DWRITE_FONT_SIMULATIONS_OBLIQUE;
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0, simulations, &face);
+        ok(hr == S_OK, "Creating zero advance face %u returned %#lx.\n", oblique, hr);
+        if (FAILED(hr)) continue;
+
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            DWRITE_GLYPH_METRICS metrics;
+
+            hr = IDWriteFontFace_GetDesignGlyphMetrics(face, &glyph, 1, &metrics, sideways);
+            ok(hr == S_OK, "Reading zero advance metrics %u/%u returned %#lx.\n", oblique, sideways, hr);
+            if (FAILED(hr)) continue;
+            ok(!metrics.advanceWidth, "Bold zero advance width %u/%u was %u.\n", oblique, sideways, metrics.advanceWidth);
+            ok(metrics.rightSideBearing == right[oblique][sideways],
+                    "Bold zero advance right bearing %u/%u was %d, expected %d.\n",
+                    oblique, sideways, metrics.rightSideBearing, right[oblique][sideways]);
+        }
+
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+        if (SUCCEEDED(hr))
+        {
+            INT32 advance;
+
+            hr = IDWriteFontFace1_GetDesignGlyphAdvances(face1, 1, &glyph, &advance, FALSE);
+            ok(hr == S_OK, "Reading zero design advance %u returned %#lx.\n", oblique, hr);
+            if (SUCCEEDED(hr))
+                ok(!advance, "Bold zero design advance %u was %d.\n", oblique, advance);
+            IDWriteFontFace1_Release(face1);
+        }
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
 static void test_variable_glyph_advances(void)
 {
     static const float widths[] = {75.0f, 100.0f, 125.0f};
@@ -11728,6 +11795,7 @@ START_TEST(font)
     test_variable_glyph_advances();
     test_bold_design_width();
     test_design_glyph_bearings();
+    test_zero_advance_bold_design();
     test_IsMonospacedFont();
     test_GetGlyphRunOutline();
     test_GetEudcFontCollection();
