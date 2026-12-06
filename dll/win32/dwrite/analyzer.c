@@ -308,7 +308,11 @@ system_fallback_config[] =
 #endif
     { "0D80-0DFF",              L"Noto Sans Sinhala" },
 
+#ifdef __REACTOS__
+    { "0E00-0E7F",              L"Noto Sans Thai, Fixedsys Excelsior 3.01" },
+#else
     { "0E00-0E7F",              L"Noto Sans Thai" },
+#endif
     { "0E80-0EFF",              L"Noto Sans Lao" },
 
     { "0F00-0FFF",              L"Noto Serif Tibetan" },
