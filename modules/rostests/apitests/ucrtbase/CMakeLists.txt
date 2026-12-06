@@ -241,6 +241,7 @@ list(APPEND SOURCE
     secure_scanstr.c
     secure_streamin.c
     secure_mbstok.c
+    secure_mbsset.c
     testlist.c
     _mbctohira_l.c
 )
