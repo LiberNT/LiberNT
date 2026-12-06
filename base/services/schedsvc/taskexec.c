@@ -14,9 +14,11 @@
 #include <userenv.h>
 #include <rpc.h>
 #include <sddl.h>
+#include <assert.h>
 #include "taskschd.h"
 #include "taskexec.h"
 #include "wine/debug.h"
+#include "wine/list.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(schedsvc);
 
@@ -41,6 +43,7 @@ typedef struct _TASKEXEC_DEFINITION
     WCHAR *Arguments;
     WCHAR *WorkingDirectory;
     WCHAR *PrincipalUserId;
+    BOOL Scheduled;
     UINT LogonTriggerCount;
     TASKEXEC_LOGON_TRIGGER LogonTriggers[TASKEXEC_MAX_LOGON_TRIGGERS];
 } TASKEXEC_DEFINITION;
@@ -144,6 +147,9 @@ static HRESULT TaskExecWalk(IXmlReader *Reader, TASKEXEC_DEFINITION *Definition)
             BOOL Empty = IXmlReader_IsEmptyElement(Reader);
 
             hr = IXmlReader_GetLocalName(Reader, &Name, NULL);
+            if (SUCCEEDED(hr) && Depth != 0 && !wcscmp(Stack[Depth - 1], L"Triggers") &&
+                (!wcscmp(Name, L"TimeTrigger") || !wcscmp(Name, L"CalendarTrigger")))
+                Definition->Scheduled = TRUE;
             if (SUCCEEDED(hr) && Depth != 0 && !wcscmp(Stack[Depth - 1], L"Triggers") && !wcscmp(Name, L"LogonTrigger"))
             {
                 /* TODO: more than TASKEXEC_MAX_LOGON_TRIGGERS logon triggers in one task */
@@ -363,7 +369,215 @@ static WCHAR *TaskExecDirectory(const WCHAR *Directory)
     return Expanded;
 }
 
-static HRESULT TaskExecStart(BOOL SystemPrincipal, WCHAR *CommandLine, const WCHAR *Directory, DWORD Flags,
+typedef struct _TASKEXEC_HISTORY
+{
+    struct list Entry;
+    WCHAR *Path;
+    ULONG Run;
+    SYSTEMTIME Time;
+    DWORD Result;
+} TASKEXEC_HISTORY;
+
+typedef struct _TASKEXEC_WAITER
+{
+    HMODULE Module;
+    HANDLE Process;
+    WCHAR *Path;
+    ULONG Run;
+} TASKEXEC_WAITER;
+
+static struct list TaskExecHistoryList = LIST_INIT(TaskExecHistoryList);
+static ULONG TaskExecRunSerial;
+static CRITICAL_SECTION TaskExecHistoryLock;
+static CRITICAL_SECTION_DEBUG TaskExecHistoryLockDebug =
+{
+    0, 0, &TaskExecHistoryLock,
+    { &TaskExecHistoryLockDebug.ProcessLocksList, &TaskExecHistoryLockDebug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": TaskExecHistoryLock") }
+};
+static CRITICAL_SECTION TaskExecHistoryLock = { &TaskExecHistoryLockDebug, -1, 0, 0, 0, 0 };
+
+static BOOL TaskExecSamePath(const WCHAR *Left, const WCHAR *Right)
+{
+    for (;; Left++, Right++)
+    {
+        WCHAR A = *Left == '/' ? '\\' : towlower(*Left);
+        WCHAR B = *Right == '/' ? '\\' : towlower(*Right);
+
+        if (A != B)
+            return FALSE;
+        if (A == 0)
+            return TRUE;
+    }
+}
+
+static TASKEXEC_HISTORY *TaskExecFindHistory(const WCHAR *Path)
+{
+    TASKEXEC_HISTORY *History;
+
+    LIST_FOR_EACH_ENTRY(History, &TaskExecHistoryList, TASKEXEC_HISTORY, Entry)
+    {
+        if (TaskExecSamePath(History->Path, Path))
+            return History;
+    }
+    return NULL;
+}
+
+static ULONG TaskExecBeginRun(const WCHAR *Path)
+{
+    TASKEXEC_HISTORY *History;
+    ULONG Run = 0;
+
+    EnterCriticalSection(&TaskExecHistoryLock);
+    History = TaskExecFindHistory(Path);
+    if (History == NULL)
+    {
+        History = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*History));
+        if (History != NULL)
+            History->Path = TaskExecCopy(Path);
+        if (History != NULL && History->Path != NULL)
+            list_add_tail(&TaskExecHistoryList, &History->Entry);
+        else
+        {
+            HeapFree(GetProcessHeap(), 0, History);
+            History = NULL;
+        }
+    }
+    if (History != NULL)
+    {
+        if (++TaskExecRunSerial == 0)
+            TaskExecRunSerial = 1;
+        Run = TaskExecRunSerial;
+        History->Run = Run;
+        GetLocalTime(&History->Time);
+        History->Result = SCHED_S_TASK_RUNNING;
+    }
+    LeaveCriticalSection(&TaskExecHistoryLock);
+    return Run;
+}
+
+static void TaskExecEndRun(const WCHAR *Path, ULONG Run, DWORD Result)
+{
+    TASKEXEC_HISTORY *History;
+
+    assert(Run != 0);
+    EnterCriticalSection(&TaskExecHistoryLock);
+    History = TaskExecFindHistory(Path);
+    if (History != NULL && History->Run == Run)
+    {
+        assert(History->Result == SCHED_S_TASK_RUNNING);
+        History->Result = Result;
+    }
+    LeaveCriticalSection(&TaskExecHistoryLock);
+}
+
+static DWORD WINAPI TaskExecWait(void *Context)
+{
+    TASKEXEC_WAITER *Waiter = Context;
+    HMODULE Module = Waiter->Module;
+    DWORD Code;
+
+    if (WaitForSingleObject(Waiter->Process, INFINITE) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(Waiter->Process, &Code))
+        Code = HRESULT_FROM_WIN32(GetLastError());
+    if (Waiter->Run != 0)
+        TaskExecEndRun(Waiter->Path, Waiter->Run, Code);
+    CloseHandle(Waiter->Process);
+    HeapFree(GetProcessHeap(), 0, Waiter->Path);
+    HeapFree(GetProcessHeap(), 0, Waiter);
+    FreeLibraryAndExitThread(Module, 0);
+}
+
+static void TaskExecTrack(const WCHAR *Path, PROCESS_INFORMATION *Process)
+{
+    TASKEXEC_WAITER *Waiter;
+    HANDLE Thread = NULL;
+
+    assert(Path != NULL);
+    CloseHandle(Process->hThread);
+    Waiter = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Waiter));
+    if (Waiter != NULL)
+        Waiter->Path = TaskExecCopy(Path);
+    if (Waiter != NULL && Waiter->Path != NULL &&
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)TaskExecWait, &Waiter->Module))
+    {
+        Waiter->Process = Process->hProcess;
+        Thread = CreateThread(NULL, 0, TaskExecWait, Waiter, CREATE_SUSPENDED, NULL);
+        if (Thread == NULL)
+            FreeLibrary(Waiter->Module);
+    }
+    if (Thread == NULL)
+    {
+        WARN("run of %s not recorded, error %lu\n", debugstr_w(Path), GetLastError());
+        CloseHandle(Process->hProcess);
+        if (Waiter != NULL)
+            HeapFree(GetProcessHeap(), 0, Waiter->Path);
+        HeapFree(GetProcessHeap(), 0, Waiter);
+        return;
+    }
+    Waiter->Run = TaskExecBeginRun(Path);
+    ResumeThread(Thread);
+    CloseHandle(Thread);
+}
+
+HRESULT TaskExecGetLastRun(const WCHAR *Path, SYSTEMTIME *Time, DWORD *Result)
+{
+    TASKEXEC_HISTORY *History;
+    HRESULT hr = SCHED_S_TASK_HAS_NOT_RUN;
+
+    EnterCriticalSection(&TaskExecHistoryLock);
+    History = TaskExecFindHistory(Path);
+    if (History != NULL)
+    {
+        *Time = History->Time;
+        *Result = History->Result;
+        hr = S_OK;
+    }
+    LeaveCriticalSection(&TaskExecHistoryLock);
+    if (hr != S_OK)
+    {
+        memset(Time, 0, sizeof(*Time));
+        *Result = SCHED_S_TASK_HAS_NOT_RUN;
+    }
+    return hr;
+}
+
+void TaskExecForget(const WCHAR *Path)
+{
+    TASKEXEC_HISTORY *History;
+
+    EnterCriticalSection(&TaskExecHistoryLock);
+    History = TaskExecFindHistory(Path);
+    if (History != NULL)
+        list_remove(&History->Entry);
+    LeaveCriticalSection(&TaskExecHistoryLock);
+    if (History != NULL)
+    {
+        HeapFree(GetProcessHeap(), 0, History->Path);
+        HeapFree(GetProcessHeap(), 0, History);
+    }
+}
+
+HRESULT TaskExecMissedRuns(const WCHAR *Path, const WCHAR *Xml, DWORD *Runs)
+{
+    TASKEXEC_DEFINITION Definition;
+    SYSTEMTIME Time;
+    DWORD Result;
+    HRESULT hr;
+
+    *Runs = 0;
+    if (TaskExecGetLastRun(Path, &Time, &Result) != S_OK)
+        return SCHED_S_TASK_HAS_NOT_RUN;
+    memset(&Definition, 0, sizeof(Definition));
+    hr = TaskExecParse(Xml, &Definition);
+    if (SUCCEEDED(hr))
+        hr = Definition.Scheduled ? S_OK : SCHED_S_TASK_NOT_SCHEDULED;
+    TaskExecFree(&Definition);
+    /* TODO: count the runs that time triggers missed while the service was not running */
+    return hr;
+}
+
+static HRESULT TaskExecStart(const WCHAR *Path, BOOL SystemPrincipal, WCHAR *CommandLine, const WCHAR *Directory, DWORD Flags,
                              DWORD SessionId)
 {
     STARTUPINFOW Startup;
@@ -380,8 +594,7 @@ static HRESULT TaskExecStart(BOOL SystemPrincipal, WCHAR *CommandLine, const WCH
         Started = CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, Directory, &Startup, &Process);
         if (!Started)
             return HRESULT_FROM_WIN32(GetLastError());
-        CloseHandle(Process.hThread);
-        CloseHandle(Process.hProcess);
+        TaskExecTrack(Path, &Process);
         return S_OK;
     }
 
@@ -402,12 +615,11 @@ static HRESULT TaskExecStart(BOOL SystemPrincipal, WCHAR *CommandLine, const WCH
     CloseHandle(Token);
     if (!Started)
         return HRESULT_FROM_WIN32(Error);
-    CloseHandle(Process.hThread);
-    CloseHandle(Process.hProcess);
+    TaskExecTrack(Path, &Process);
     return S_OK;
 }
 
-HRESULT TaskExecRun(const WCHAR *Xml, DWORD ArgCount, const WCHAR **Args, DWORD Flags, DWORD SessionId, GUID *Guid)
+HRESULT TaskExecRun(const WCHAR *Path, const WCHAR *Xml, DWORD ArgCount, const WCHAR **Args, DWORD Flags, DWORD SessionId, GUID *Guid)
 {
     TASKEXEC_DEFINITION Definition;
     WCHAR *CommandLine, *Directory;
@@ -438,7 +650,7 @@ HRESULT TaskExecRun(const WCHAR *Xml, DWORD ArgCount, const WCHAR **Args, DWORD 
     if (CommandLine == NULL || (Definition.WorkingDirectory != NULL && Directory == NULL))
         hr = E_OUTOFMEMORY;
     else
-        hr = TaskExecStart(Definition.SystemPrincipal, CommandLine, Directory, Flags, SessionId);
+        hr = TaskExecStart(Path, Definition.SystemPrincipal, CommandLine, Directory, Flags, SessionId);
     TRACE("%s -> %#lx\n", debugstr_w(CommandLine), hr);
     if (SUCCEEDED(hr) && Guid != NULL && UuidCreate(Guid) != RPC_S_OK)
         memset(Guid, 0, sizeof(*Guid));
@@ -453,6 +665,7 @@ typedef struct _TASKEXEC_DELAYED_START
     BOOL SystemPrincipal;
     DWORD SessionId;
     DWORD DelayMs;
+    WCHAR *Path;
     WCHAR *CommandLine;
     WCHAR *Directory;
 } TASKEXEC_DELAYED_START;
@@ -463,9 +676,10 @@ static DWORD WINAPI TaskExecDelayedStart(void *Context)
     HRESULT hr;
 
     Sleep(Start->DelayMs);
-    hr = TaskExecStart(Start->SystemPrincipal, Start->CommandLine, Start->Directory, TASK_RUN_USE_SESSION_ID,
+    hr = TaskExecStart(Start->Path, Start->SystemPrincipal, Start->CommandLine, Start->Directory, TASK_RUN_USE_SESSION_ID,
                        Start->SessionId);
     TRACE("%s -> %#lx\n", debugstr_w(Start->CommandLine), hr);
+    HeapFree(GetProcessHeap(), 0, Start->Path);
     HeapFree(GetProcessHeap(), 0, Start->CommandLine);
     HeapFree(GetProcessHeap(), 0, Start->Directory);
     HeapFree(GetProcessHeap(), 0, Start);
@@ -504,7 +718,7 @@ static BOOL TaskExecUserMatches(const WCHAR *UserId, DWORD SessionId)
     return Match;
 }
 
-HRESULT TaskExecLogon(const WCHAR *Xml, DWORD SessionId)
+HRESULT TaskExecLogon(const WCHAR *Path, const WCHAR *Xml, DWORD SessionId)
 {
     TASKEXEC_DEFINITION Definition;
     TASKEXEC_DELAYED_START *Start;
@@ -537,16 +751,18 @@ HRESULT TaskExecLogon(const WCHAR *Xml, DWORD SessionId)
         Start->SystemPrincipal = Definition.SystemPrincipal;
         Start->SessionId = SessionId;
         Start->DelayMs = Trigger->DelayMs;
+        Start->Path = TaskExecCopy(Path);
         Start->CommandLine = TaskExecCommandLine(&Definition, 0, NULL);
         Start->Directory = TaskExecDirectory(Definition.WorkingDirectory);
     }
-    if (Start == NULL || Start->CommandLine == NULL || (Definition.WorkingDirectory != NULL && Start->Directory == NULL))
+    if (Start == NULL || Start->Path == NULL || Start->CommandLine == NULL || (Definition.WorkingDirectory != NULL && Start->Directory == NULL))
         hr = E_OUTOFMEMORY;
     TaskExecFree(&Definition);
     if (FAILED(hr))
     {
         if (Start != NULL)
         {
+            HeapFree(GetProcessHeap(), 0, Start->Path);
             HeapFree(GetProcessHeap(), 0, Start->CommandLine);
             HeapFree(GetProcessHeap(), 0, Start->Directory);
             HeapFree(GetProcessHeap(), 0, Start);
@@ -557,6 +773,7 @@ HRESULT TaskExecLogon(const WCHAR *Xml, DWORD SessionId)
     if (Thread == NULL)
     {
         hr = HRESULT_FROM_WIN32(GetLastError());
+        HeapFree(GetProcessHeap(), 0, Start->Path);
         HeapFree(GetProcessHeap(), 0, Start->CommandLine);
         HeapFree(GetProcessHeap(), 0, Start->Directory);
         HeapFree(GetProcessHeap(), 0, Start);

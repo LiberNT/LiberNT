@@ -10,7 +10,8 @@ list(APPEND SOURCE
     regtask.c
     runtask.c
     task.c
-    taskschd.c)
+    taskschd.c
+    trigger.c)
 
 add_library(taskschd MODULE
     ${SOURCE}
