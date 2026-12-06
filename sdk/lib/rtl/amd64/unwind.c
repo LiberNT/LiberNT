@@ -165,7 +165,11 @@ RtlLookupFunctionEntry(
         else
         {
             /* ControlPc is within limits, return entry */
-            /* TODO: follow RUNTIME_FUNCTION_INDIRECT entries */
+            if (FunctionEntry->UnwindData & RUNTIME_FUNCTION_INDIRECT)
+            {
+                FunctionEntry = (PRUNTIME_FUNCTION)(*ImageBase + (FunctionEntry->UnwindData & ~RUNTIME_FUNCTION_INDIRECT));
+                ASSERT(!(FunctionEntry->UnwindData & RUNTIME_FUNCTION_INDIRECT));
+            }
             return FunctionEntry;
         }
     }
