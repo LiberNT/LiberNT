@@ -2746,13 +2746,32 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
                 message queue instead of queue given for cleanup */
        if (IntGetSysCursorInfo()->CurrentCursorObject == pCursor)
        {
+           PCURICON_OBJECT pArrow = SYSTEMCUR(ARROW);
            HDC hdcScreen;
+           MSG Msg;
 
            /* Get the screen DC */
            hdcScreen = IntGetScreenDC();
-           if (hdcScreen)
-               GreMovePointer(hdcScreen, -1, -1);
-           IntSetCurrentCursorObject(NULL);
+           if (pCursor->head.ppi != NULL)
+           {
+               if (hdcScreen && pArrow)
+               {
+                   IntSetPointerShape(hdcScreen, IntGetPhysicalCursor(pArrow));
+               }
+               else
+               {
+                   if (hdcScreen)
+                       GreMovePointer(hdcScreen, -1, -1);
+                   IntSetCurrentCursorObject(NULL);
+               }
+           }
+
+           Msg.message = WM_MOUSEMOVE;
+           Msg.wParam = UserGetMouseButtonsState();
+           Msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
+           Msg.pt = gpsi->ptCursor;
+           Msg.time = EngGetTickCount32();
+           co_MsqInsertMouseMessage(&Msg, 0, 0, FALSE);
        }
 
        TRACE("DereferenceObject pCursor\n");
