@@ -22,6 +22,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <stdint.h>
 
 #define COBJMACROS
 
@@ -1189,6 +1190,37 @@ HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
     return hr;
 }
 
+static void fontface_adjust_sideways_oblique_metrics(struct dwrite_fontface *fontface, const UINT16 *glyphs,
+        UINT32 glyph_count, DWRITE_GLYPH_METRICS *metrics)
+{
+    INT64 bold = fontface_get_design_bold_adjustment(fontface);
+    UINT32 i;
+
+    for (i = 0; i < glyph_count; ++i)
+    {
+        DWRITE_GLYPH_METRICS *glyph = metrics + i;
+        INT64 width = glyph->advanceWidth, right_edge = width - glyph->rightSideBearing;
+        INT64 center, origin, top, bottom;
+
+        if (!fontface_glyph_has_contours(fontface, glyphs[i]))
+            continue;
+
+        if (!width)
+            right_edge += bold;
+        center = ((width / 2) * 87) >> 8;
+        origin = glyph->verticalOriginY - center;
+        top = glyph->topSideBearing - center + (((INT64)glyph->leftSideBearing * 87) >> 8);
+        bottom = glyph->bottomSideBearing + center - ((right_edge * 87) >> 8);
+        if (origin < INT32_MIN || origin > INT32_MAX || top < INT32_MIN || top > INT32_MAX ||
+                bottom < INT32_MIN || bottom > INT32_MAX)
+            continue;
+
+        glyph->verticalOriginY = origin;
+        glyph->topSideBearing = top;
+        glyph->bottomSideBearing = bottom;
+    }
+}
+
 static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *iface,
         UINT16 const *glyphs, UINT32 glyph_count, DWRITE_GLYPH_METRICS *ret, BOOL is_sideways)
 {
@@ -1202,7 +1234,11 @@ static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *ifa
 
     hr = fontface_get_design_glyph_metrics(fontface, glyphs, glyph_count, ret, FALSE, NULL);
     if (SUCCEEDED(hr) && glyph_count && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
+    {
         opentype_adjust_design_glyph_metrics(fontface, glyphs, glyph_count, is_sideways, ret, NULL);
+        if (is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+            fontface_adjust_sideways_oblique_metrics(fontface, glyphs, glyph_count, ret);
+    }
     return hr;
 }
 

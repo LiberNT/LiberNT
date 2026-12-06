@@ -9904,9 +9904,12 @@ release_factory:
 static void test_design_glyph_bearings(void)
 {
     static const UINT16 glyphs[] = {1, 2, 3, 4};
-    static const INT32 left[] = {20, 20, 34, 34}, right[] = {24, 24, -141, 89};
-    static const INT32 oblique_right[2][4] = {{-193, -159, -358, -128}, {-200, -166, -365, -135}};
-    static const UINT32 widths[] = {600, 600, 450, 680};
+    static const INT32 left[] = {20, 20, 34, -120}, right[] = {24, 24, -126, 246};
+    static const INT32 oblique_right[2][4] = {{-193, -159, -343, 29}, {-200, -166, -350, 22}};
+    static const INT32 oblique_top[2][4] = {{85, 185, 113, 24}, {81, 181, 109, 20}};
+    static const INT32 oblique_bottom[2][4] = {{86, 86, 58, 147}, {83, 83, 55, 144}};
+    static const INT32 oblique_origin[2][4] = {{719, 719, 742, 705}, {735, 735, 758, 721}};
+    static const UINT32 widths[] = {600, 600, 465, 683};
     IDWriteFactory *factory;
     IDWriteFontFile *file;
     unsigned int i, simulation, sideways;
@@ -9962,6 +9965,19 @@ static void test_design_glyph_bearings(void)
                     ok(metrics[i].rightSideBearing == right[i],
                             "Static right design bearing %u/%u/%u was %d, expected %d.\n",
                             simulation, sideways, i, metrics[i].rightSideBearing, right[i]);
+
+                if (sideways && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                {
+                    ok(metrics[i].topSideBearing == oblique_top[bold][i],
+                            "Sideways oblique top %u/%u was %d, expected %d.\n",
+                            simulation, i, metrics[i].topSideBearing, oblique_top[bold][i]);
+                    ok(metrics[i].bottomSideBearing == oblique_bottom[bold][i],
+                            "Sideways oblique bottom %u/%u was %d, expected %d.\n",
+                            simulation, i, metrics[i].bottomSideBearing, oblique_bottom[bold][i]);
+                    ok(metrics[i].verticalOriginY == oblique_origin[bold][i],
+                            "Sideways oblique origin %u/%u was %d, expected %d.\n",
+                            simulation, i, metrics[i].verticalOriginY, oblique_origin[bold][i]);
+                }
             }
         }
         hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
