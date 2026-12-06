@@ -4911,10 +4911,11 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
     struct layout_effective_run *run;
     struct layout_line *line;
+    struct layout_hit_clip clip;
     DWRITE_HIT_TEST_METRICS range;
-    UINT32 end, count = 0;
+    UINT32 end, count = 0, line_position = 0;
     FLOAT top;
-    BOOL pending;
+    BOOL pending, clipped;
     HRESULT hr;
 
     TRACE("%p, %u, %u, %f, %f, %p, %u, %p.\n", iface, textPosition, textLength, originX, originY, metrics,
@@ -4926,6 +4927,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
 
     if (FAILED(hr = layout_compute_effective_runs(layout)))
         return hr;
+    clipped = layout_get_hit_clip(layout, &clip);
 
     /* A range starting past the text is the empty box after the last run */
     if (textPosition >= layout->length)
@@ -4936,22 +4938,30 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
             return hr;
         line = LIST_ENTRY(list_tail(&layout->lines), struct layout_line, entry);
         range.left += originX;
-        range.top = originY + (layout->metrics.top + layout->metrics.height - line->metrics.height);
-        range.height = line->metrics.height;
+        if (clipped)
+            range.top += originY;
+        else
+        {
+            range.top = originY + (layout->metrics.top + layout->metrics.height - line->metrics.height);
+            range.height = line->metrics.height;
+        }
         layout_add_range_metrics(metrics, max_metricscount, &count, &range);
         *actual_metricscount = count;
         return count > max_metricscount ? E_NOT_SUFFICIENT_BUFFER : S_OK;
     }
 
     end = textPosition + min(textLength, layout->length - textPosition);
-    if (end < layout->length)
+    if (end < layout->length && (!clipped || end < clip.position))
         end = layout_get_range_boundary(layout, end);
-    textPosition = layout_get_range_boundary(layout, textPosition);
+    if (!clipped || textPosition < clip.position)
+        textPosition = layout_get_range_boundary(layout, textPosition);
 
     /* One box per line for each stretch of text or inline object with one bidi level */
-    top = layout->metrics.top;
+    top = clipped ? clip.paragraph_top : layout->metrics.top;
     LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
     {
+        BOOL hidden = clipped && line_position >= clip.position;
+
         pending = FALSE;
         LIST_FOR_EACH_ENTRY(run, &line->runs, struct layout_effective_run, line_entry)
         {
@@ -4964,7 +4974,14 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
                     (textPosition != end || textPosition < run->start_position || textPosition >= run_end))
                 continue;
 
-            if (run->object && first == last)
+            if (hidden)
+            {
+                first = run->start_position;
+                last = end >= run_end ? run_end : first;
+                left = clip.left;
+                width = 0.0f;
+            }
+            else if (run->object && first == last)
             {
                 if (run->bidi_level & 1)
                     left += width;
@@ -5000,17 +5017,18 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
             range.textPosition = first;
             range.length = last - first;
             range.left = originX + left;
-            range.top = originY + top;
+            range.top = originY + (hidden ? clip.top : top);
             range.width = width;
-            range.height = line->metrics.height;
+            range.height = hidden ? 0.0f : line->metrics.height;
             range.bidiLevel = run->bidi_level;
             range.isText = is_text;
-            range.isTrimmed = run->trimming;
+            range.isTrimmed = hidden || run->trimming;
             pending = TRUE;
         }
         if (pending)
             layout_add_range_metrics(metrics, max_metricscount, &count, &range);
         top += line->metrics.height;
+        line_position += line->metrics.length;
     }
 
     *actual_metricscount = count;

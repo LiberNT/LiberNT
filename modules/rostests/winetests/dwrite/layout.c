@@ -7491,6 +7491,7 @@ static void test_HitTestTextRange(void)
     };
     DWRITE_HIT_TEST_METRICS metrics[10];
     IDWriteInlineObject *inlineobj;
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     DWRITE_LINE_METRICS line;
     IDWriteTextFormat *format;
     IDWriteTextLayout *layout;
@@ -7633,6 +7634,24 @@ if (SUCCEEDED(hr))
         if (SUCCEEDED(hr) && count == 1)
             ok(metrics[0].top == 41.0f && metrics[0].height == 30.0f, "Unexpected end box %.8e, %.8e.\n",
                     metrics[0].top, metrics[0].height);
+
+        hr = IDWriteTextLayout_SetMaxHeight(layout, 45.0f);
+        ok(hr == S_OK, "SetMaxHeight returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextRange(layout, 2, 2, 7.0f, 11.0f, metrics, ARRAY_SIZE(metrics), &count);
+        ok(hr == S_OK && count == 2, "Expected two ranges, got %u, hr %#lx.\n", count, hr);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            ok(metrics[0].top == 11.0f && metrics[0].height == 30.0f && !metrics[0].isTrimmed,
+                    "Unexpected visible box %.8e, %.8e, %d.\n", metrics[0].top, metrics[0].height, metrics[0].isTrimmed);
+            ok(metrics[1].textPosition == 3 && metrics[1].length == 1 && metrics[1].isText && metrics[1].isTrimmed,
+                    "Unexpected clipped range %u, %u, %d, %d.\n",
+                    metrics[1].textPosition, metrics[1].length, metrics[1].isText, metrics[1].isTrimmed);
+            ok(metrics[1].left == 7.0f && metrics[1].top == 41.0f && !metrics[1].width && !metrics[1].height,
+                    "Unexpected clipped box %.8e, %.8e, %.8e, %.8e.\n",
+                    metrics[1].left, metrics[1].top, metrics[1].width, metrics[1].height);
+        }
         IDWriteTextLayout_Release(layout);
     }
 
