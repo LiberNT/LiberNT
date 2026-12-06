@@ -1434,7 +1434,7 @@ struct number_analysis
     IDWriteNumberSubstitution *substitution;
     DWRITE_TEXT_RANGE reported[2];
     UINT32 reads, writes;
-    BOOL source_fails, sink_fails;
+    BOOL source_fails, sink_fails, one_span;
 };
 
 static HRESULT WINAPI number_analysis_get_substitution(IDWriteTextAnalysisSource *iface,
@@ -1446,6 +1446,13 @@ static HRESULT WINAPI number_analysis_get_substitution(IDWriteTextAnalysisSource
     ++analysis->reads;
     if (analysis->source_fails && position >= 2)
         return E_ABORT;
+    if (analysis->one_span)
+    {
+        *length = analysis->source.text_length - position;
+        *substitution = analysis->substitution;
+        IDWriteNumberSubstitution_AddRef(*substitution);
+        return S_OK;
+    }
     *length = 2 - position % 2;
     *substitution = NULL;
     if (position < 2 || position >= 4)
@@ -1499,15 +1506,15 @@ static void test_analyze_number_substitution(void)
     ok(hr == S_OK, "CreateTextAnalyzer returned %#lx.\n", hr);
     if (FAILED(hr))
         return;
+    source_vtable.GetNumberSubstitution = number_analysis_get_substitution;
+    sink_vtable.SetNumberSubstitution = number_analysis_set_substitution;
+    analysis.source.IDWriteTextAnalysisSource_iface.lpVtbl = &source_vtable;
+    analysis.sink.lpVtbl = &sink_vtable;
     hr = IDWriteFactory_CreateNumberSubstitution(factory, DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL,
             L"ar-SA", TRUE, &analysis.substitution);
     ok(hr == S_OK, "CreateNumberSubstitution returned %#lx.\n", hr);
     if (SUCCEEDED(hr))
     {
-        source_vtable.GetNumberSubstitution = number_analysis_get_substitution;
-        sink_vtable.SetNumberSubstitution = number_analysis_set_substitution;
-        analysis.source.IDWriteTextAnalysisSource_iface.lpVtbl = &source_vtable;
-        analysis.sink.lpVtbl = &sink_vtable;
         init_textsource(&analysis.source, L"12ab34", 6, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
 
         for (i = 0; i < ARRAY_SIZE(cases); ++i)
@@ -1524,6 +1531,28 @@ static void test_analyze_number_substitution(void)
                 ok(analysis.reported[j].startPosition == cases[i].ranges[j].startPosition &&
                         analysis.reported[j].length == cases[i].ranges[j].length, "%u, %u: Unexpected range %u, %u.\n",
                         i, j, analysis.reported[j].startPosition, analysis.reported[j].length);
+        }
+        IDWriteNumberSubstitution_Release(analysis.substitution);
+    }
+    hr = IDWriteFactory_CreateNumberSubstitution(factory, DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL,
+            L"ar-SA", TRUE, &analysis.substitution);
+    ok(hr == S_OK, "CreateNumberSubstitution returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        analysis.one_span = TRUE;
+        analysis.source_fails = analysis.sink_fails = FALSE;
+        analysis.reads = analysis.writes = 0;
+        init_textsource(&analysis.source, L"\x0628 3,4.5% ab 67 \x0628 89", -1, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
+        hr = IDWriteTextAnalyzer_AnalyzeNumberSubstitution(analyzer, &analysis.source.IDWriteTextAnalysisSource_iface,
+                0, analysis.source.text_length, &analysis.sink);
+        ok(hr == S_OK && analysis.reads == 1 && analysis.writes == 2,
+                "Got %#lx, %u reads, %u writes.\n", hr, analysis.reads, analysis.writes);
+        if (SUCCEEDED(hr) && analysis.writes == 2)
+        {
+            ok(analysis.reported[0].startPosition == 2 && analysis.reported[0].length == 6,
+                    "Unexpected first range %u, %u.\n", analysis.reported[0].startPosition, analysis.reported[0].length);
+            ok(analysis.reported[1].startPosition == 17 && analysis.reported[1].length == 2,
+                    "Unexpected second range %u, %u.\n", analysis.reported[1].startPosition, analysis.reported[1].length);
         }
         IDWriteNumberSubstitution_Release(analysis.substitution);
     }
