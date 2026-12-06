@@ -2159,3 +2159,6 @@
 @ cdecl -arch=arm64 ChpeVsnwscanf_s(wstr long wstr ptr)
 @ stdcall -arch=arm64 ChpeVDbgPrintReturnControlC(str ptr)
 @ stdcall -version=0x602+ -ret64 RtlGetSystemTimePrecise()
+
+@ stdcall NtCompareSigningLevels(long long)
+@ stdcall ZwCompareSigningLevels(long long)

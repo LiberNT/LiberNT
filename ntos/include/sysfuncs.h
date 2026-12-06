@@ -436,6 +436,7 @@
     SVC_(QueryLicenseValue, 5)
     SVC_(TraceControl, 6)
     SVC_(CreateTimer2, 5)
+    SVC_(CompareSigningLevels, 2)
     SVC_(SetTimerEx, 4)
     SVC_(QuerySecurityAttributesToken, 6)
     SVC_(CopyFileChunk, 10)

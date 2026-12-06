@@ -301,7 +301,8 @@ list(APPEND SOURCE
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE
-        NtContinue.c
+        NtCompareSigningLevels.c
+    NtContinue.c
         UserModeException.c)
 endif()
 
