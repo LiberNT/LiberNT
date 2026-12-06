@@ -109,7 +109,7 @@ SetTcbPrivilege(BOOL Enable, BOOL *WasEnabled)
         return FALSE;
     New.PrivilegeCount = 1;
     New.Privileges[0].Attributes = Enable ? SE_PRIVILEGE_ENABLED : 0;
-    Ret = LookupPrivilegeValueW(NULL, SE_TCB_NAME, &New.Privileges[0].Luid) &&
+    Ret = LookupPrivilegeValueW(NULL, L"SeTcbPrivilege", &New.Privileges[0].Luid) &&
           AdjustTokenPrivileges(Token, FALSE, &New, sizeof(Old), &Old, &Len) &&
           GetLastError() == ERROR_SUCCESS;
     if (WasEnabled)
@@ -298,7 +298,7 @@ ServiceLogonRight(PSID Sid, BOOL Add)
     Status = LsaOpenPolicy(NULL, &Attributes, POLICY_LOOKUP_NAMES | POLICY_CREATE_ACCOUNT, &Policy);
     if (Status != STATUS_SUCCESS)
         return Status;
-    RtlInitUnicodeString(&Right, SE_SERVICE_LOGON_NAME);
+    RtlInitUnicodeString(&Right, L"SeServiceLogonRight");
     Status = Add ? LsaAddAccountRights(Policy, Sid, &Right, 1)
                  : LsaRemoveAccountRights(Policy, Sid, FALSE, &Right, 1);
     LsaClose(Policy);
