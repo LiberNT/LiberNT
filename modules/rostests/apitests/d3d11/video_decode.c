@@ -757,7 +757,6 @@ static void FillAv1Parameters(DXVA_PicParams_AV1 *Params)
     Params->tiles.heights[0] = AV1_SIZE / 64;
     Params->coding.intra_edge_filter = 1;
     Params->coding.masked_compound = 1;
-    Params->coding.warped_motion = 1;
     Params->coding.screen_content_tools = 1;
     Params->coding.integer_mv = 1;
     Params->coding.tx_mode = 2;
@@ -770,11 +769,7 @@ static void FillAv1Parameters(DXVA_PicParams_AV1 *Params)
     Params->primary_ref_frame = 7;
     Params->order_hint_bits = 7;
     for (i = 0; i < ARRAYSIZE(Params->frame_refs); ++i)
-    {
-        Params->frame_refs[i].wmmat[2] = 1 << 16;
-        Params->frame_refs[i].wmmat[5] = 1 << 16;
         Params->frame_refs[i].Index = 0xff;
-    }
     for (i = 0; i < ARRAYSIZE(Params->RefFrameMapTextureIndex); ++i)
         Params->RefFrameMapTextureIndex[i] = 0xff;
     Params->loop_filter.filter_level[0] = 16;
@@ -786,9 +781,9 @@ static void FillAv1Parameters(DXVA_PicParams_AV1 *Params)
     for (i = 0; i < ARRAYSIZE(Params->loop_filter.log2_restoration_unit_size); ++i)
         Params->loop_filter.log2_restoration_unit_size[i] = 8;
     Params->quantization.base_qindex = 200;
-    Params->quantization.qm_y = 15;
-    Params->quantization.qm_u = 15;
-    Params->quantization.qm_v = 15;
+    Params->quantization.qm_y = 0xff;
+    Params->quantization.qm_u = 0xff;
+    Params->quantization.qm_v = 0xff;
     Params->StatusReportFeedbackNumber = 1;
 }
 
@@ -797,7 +792,6 @@ static void DecodeAv1KeyFrame(ID3D11VideoDecoder *Decoder, ID3D11VideoDecoderOut
     D3D11_VIDEO_DECODER_BUFFER_DESC Buffers[3];
     DXVA_PicParams_AV1 Params;
     DXVA_Tile_AV1 Tile;
-    UINT Padded = (sizeof(Av1KeyFrameTile) + 127) & ~127u;
     BOOL Filled = TRUE;
     HRESULT hr;
 
@@ -813,8 +807,8 @@ static void DecodeAv1KeyFrame(ID3D11VideoDecoder *Decoder, ID3D11VideoDecoderOut
                          &Buffers[0]);
     Filled &= FillBuffer(Decoder, D3D11_VIDEO_DECODER_BUFFER_SLICE_CONTROL, &Tile, sizeof(Tile), sizeof(Tile),
                          &Buffers[1]);
-    Filled &= FillBuffer(Decoder, D3D11_VIDEO_DECODER_BUFFER_BITSTREAM, Av1KeyFrameTile, sizeof(Av1KeyFrameTile), Padded,
-                         &Buffers[2]);
+    Filled &= FillBuffer(Decoder, D3D11_VIDEO_DECODER_BUFFER_BITSTREAM, Av1KeyFrameTile, sizeof(Av1KeyFrameTile),
+                         sizeof(Av1KeyFrameTile), &Buffers[2]);
     if (Filled)
     {
         hr = ID3D11VideoContext_SubmitDecoderBuffers(VideoContext, Decoder, ARRAYSIZE(Buffers), Buffers);
