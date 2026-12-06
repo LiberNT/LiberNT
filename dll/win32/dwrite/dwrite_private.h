@@ -306,6 +306,7 @@ struct dwrite_fontface
     DWRITE_FONT_FACE_TYPE type;
     DWRITE_FONT_METRICS1 metrics;
     DWRITE_CARET_METRICS caret;
+    BOOL force_integer_ppem;
     UINT16 shared_hvar_glyph_count;
     UINT16 shared_hvar_advance;
     struct
@@ -441,7 +442,8 @@ extern void fontset_release_cached_set(IDWriteFontSet4 *iface);
 struct dwrite_fontface;
 
 extern float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRITE_MEASURING_MODE measuring_mode,
-        float emsize, float ppdip, const DWRITE_MATRIX *transform, UINT16 glyph, BOOL is_sideways);
+        float emsize, float ppdip, const DWRITE_MATRIX *transform, UINT16 glyph, BOOL is_sideways,
+        BOOL use_nonuniform_scale);
 extern struct dwrite_fontface *unsafe_impl_from_IDWriteFontFace(IDWriteFontFace *iface);
 
 struct dwrite_format_axes
@@ -581,7 +583,8 @@ extern HRESULT opentype_try_get_font_table(const struct file_stream_desc *stream
         void **context, UINT32 *size, BOOL *exists);
 extern void opentype_get_font_properties(const struct file_stream_desc *stream_desc,
         struct dwrite_font_props *props);
-extern void opentype_get_font_metrics(struct file_stream_desc*,DWRITE_FONT_METRICS1*,DWRITE_CARET_METRICS*);
+extern void opentype_get_font_metrics(struct file_stream_desc *, DWRITE_FONT_METRICS1 *, DWRITE_CARET_METRICS *,
+        BOOL *);
 extern void opentype_get_font_typo_metrics(struct file_stream_desc *stream_desc, unsigned int *ascent,
         unsigned int *descent);
 extern HRESULT opentype_get_font_info_strings(const struct file_stream_desc *stream_desc,
