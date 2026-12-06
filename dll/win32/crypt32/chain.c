@@ -2060,6 +2060,86 @@ static void CRYPT_CheckSimpleChain(CertificateChainEngine *engine,
 #endif
 }
 
+#ifdef __REACTOS__
+static BOOL CRYPT_IsSameCert(const CERT_CONTEXT *cert, const CERT_CONTEXT *other)
+{
+    return cert->cbCertEncoded == other->cbCertEncoded &&
+     !memcmp(cert->pbCertEncoded, other->pbCertEncoded, cert->cbCertEncoded);
+}
+
+static BOOL CRYPT_IsPreferredIssuer(const CERT_CONTEXT *issuer, DWORD index, const CERT_CONTEXT *other,
+        DWORD other_index)
+{
+    LONG cmp = CompareFileTime(&issuer->pCertInfo->NotBefore, &other->pCertInfo->NotBefore);
+
+    return cmp > 0 || (cmp == 0 && index < other_index);
+}
+
+static PCCERT_CONTEXT CRYPT_FindPreferredIssuer(const CERT_CONTEXT *cert, HCERTSTORE store, DWORD type,
+        void *para, PCCERT_CONTEXT prev_issuer)
+{
+    PCCERT_CONTEXT candidate = NULL, best = NULL, *candidates = NULL;
+    DWORD count = 0, capacity = 0, index, prev_index = 0, best_index = 0;
+    BOOL prev_found = FALSE;
+
+    while ((candidate = CertFindCertificateInStore(store, cert->dwCertEncodingType, 0, type, para, candidate)))
+    {
+        for (index = 0; index < count && !CRYPT_IsSameCert(candidates[index], candidate); index++)
+            ;
+        if (index < count)
+            continue;
+        if (count == capacity)
+        {
+            PCCERT_CONTEXT *grown;
+
+            capacity = capacity ? capacity * 2 : 4;
+            grown = candidates ? CryptMemRealloc(candidates, capacity * sizeof(*candidates)) :
+             CryptMemAlloc(capacity * sizeof(*candidates));
+            if (!grown)
+            {
+                CertFreeCertificateContext(candidate);
+                break;
+            }
+            candidates = grown;
+        }
+        candidates[count++] = CertDuplicateCertificateContext(candidate);
+    }
+
+    if (prev_issuer)
+    {
+        for (index = 0; !prev_found && index < count; index++)
+        {
+            if (CRYPT_IsSameCert(candidates[index], prev_issuer))
+            {
+                prev_found = TRUE;
+                prev_index = index;
+            }
+        }
+    }
+
+    if (!prev_issuer || prev_found)
+    {
+        for (index = 0; index < count; index++)
+        {
+            if (prev_found && !CRYPT_IsPreferredIssuer(candidates[prev_index], prev_index, candidates[index], index))
+                continue;
+            if (best && !CRYPT_IsPreferredIssuer(candidates[index], index, best, best_index))
+                continue;
+            best = candidates[index];
+            best_index = index;
+        }
+    }
+
+    for (index = 0; index < count; index++)
+    {
+        if (candidates[index] != best)
+            CertFreeCertificateContext(candidates[index]);
+    }
+    CryptMemFree(candidates);
+    return best;
+}
+
+#endif
 static PCCERT_CONTEXT CRYPT_FindIssuer(const CertificateChainEngine *engine, const CERT_CONTEXT *cert,
         HCERTSTORE store, DWORD type, void *para, DWORD flags, PCCERT_CONTEXT prev_issuer)
 {
@@ -2068,7 +2148,12 @@ static PCCERT_CONTEXT CRYPT_FindIssuer(const CertificateChainEngine *engine, con
     DWORD size;
     BOOL res;
 
+#ifdef __REACTOS__
+    issuer = CRYPT_FindPreferredIssuer(cert, store, type, para, prev_issuer);
+    if (prev_issuer) CertFreeCertificateContext(prev_issuer);
+#else
     issuer = CertFindCertificateInStore(store, cert->dwCertEncodingType, 0, type, para, prev_issuer);
+#endif
     if(issuer) {
         TRACE("Found in store %p\n", issuer);
         return issuer;
