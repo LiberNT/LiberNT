@@ -824,6 +824,125 @@ static void test_IWbemPath_SetNamespaceAt(void)
     IWbemPath_Release( path );
 }
 
+static IStream *marshal_stream;
+static IWbemPath *marshal_path;
+
+static DWORD WINAPI marshal_thread( void *param )
+{
+    WCHAR buf[64];
+    IWbemPath *path;
+    ULONG len = ARRAY_SIZE(buf);
+    HRESULT hr;
+
+    CoInitializeEx( NULL, (DWORD)(ULONG_PTR)param );
+    hr = CoGetInterfaceAndReleaseStream( marshal_stream, &IID_IWbemPath, (void **)&path );
+    ok( hr == S_OK, "got %#lx\n", hr );
+    if (hr == S_OK)
+    {
+        ok( path == marshal_path, "got a proxy %p for %p\n", path, marshal_path );
+        hr = IWbemPath_SetText( path, WBEMPATH_CREATE_ACCEPT_ALL, path17 );
+        ok( hr == S_OK, "got %#lx\n", hr );
+        hr = IWbemPath_GetClassName( path, &len, buf );
+        ok( hr == S_OK, "got %#lx\n", hr );
+        ok( !lstrcmpW( buf, L"Win32_LogicalDisk" ), "got %s\n", wine_dbgstr_w(buf) );
+        IWbemPath_Release( path );
+    }
+    CoUninitialize();
+    return 0;
+}
+
+static void test_marshal_apartments( DWORD from, DWORD to )
+{
+    HANDLE thread;
+    HRESULT hr;
+    MSG msg;
+
+    CoInitializeEx( NULL, from );
+    hr = CoCreateInstance( &CLSID_WbemDefPath, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemPath, (void **)&marshal_path );
+    ok( hr == S_OK, "got %#lx\n", hr );
+    if (hr == S_OK)
+    {
+        hr = CoMarshalInterThreadInterfaceInStream( &IID_IWbemPath, (IUnknown *)marshal_path, &marshal_stream );
+        ok( hr == S_OK, "got %#lx\n", hr );
+        if (hr == S_OK)
+        {
+            thread = CreateThread( NULL, 0, marshal_thread, (void *)(ULONG_PTR)to, 0, NULL );
+            while (MsgWaitForMultipleObjects( 1, &thread, FALSE, 10000, QS_ALLINPUT ) == WAIT_OBJECT_0 + 1)
+                while (PeekMessageW( &msg, 0, 0, 0, PM_REMOVE )) DispatchMessageW( &msg );
+            CloseHandle( thread );
+        }
+        IWbemPath_Release( marshal_path );
+    }
+    CoUninitialize();
+}
+
+static DWORD WINAPI marshal_test_thread( void *param )
+{
+    test_marshal_apartments( COINIT_MULTITHREADED, COINIT_APARTMENTTHREADED );
+    test_marshal_apartments( COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED );
+    return 0;
+}
+
+static void check_free_threaded_marshaler( IUnknown *obj, REFIID iid )
+{
+    IMarshal *marshal;
+    IUnknown *unk;
+    CLSID clsid;
+    HRESULT hr;
+
+    hr = IUnknown_QueryInterface( obj, &IID_IMarshal, (void **)&marshal );
+    ok( hr == S_OK, "got %#lx\n", hr );
+    if (hr != S_OK) return;
+    hr = IMarshal_GetUnmarshalClass( marshal, iid, obj, MSHCTX_INPROC, NULL, MSHLFLAGS_NORMAL, &clsid );
+    ok( hr == S_OK, "got %#lx\n", hr );
+    ok( IsEqualGUID( &clsid, &CLSID_InProcFreeMarshaler ), "got %s\n", wine_dbgstr_guid(&clsid) );
+    hr = IMarshal_QueryInterface( marshal, &IID_IUnknown, (void **)&unk );
+    ok( hr == S_OK, "got %#lx\n", hr );
+    ok( unk == obj, "IMarshal is not aggregated\n" );
+    IUnknown_Release( unk );
+    IMarshal_Release( marshal );
+}
+
+static void test_marshal(void)
+{
+    IWbemPathKeyList *keylist;
+    IWbemStatusCodeText *status;
+    IWbemPath *path;
+    IMarshal *marshal;
+    HANDLE thread;
+    HRESULT hr;
+
+    if (!(path = create_path())) return;
+
+    check_free_threaded_marshaler( (IUnknown *)path, &IID_IWbemPath );
+
+    hr = IWbemPath_SetText( path, WBEMPATH_CREATE_ACCEPT_ALL, path17 );
+    ok( hr == S_OK, "got %#lx\n", hr );
+    hr = IWbemPath_GetKeyList( path, &keylist );
+    ok( hr == S_OK, "got %#lx\n", hr );
+    if (hr == S_OK)
+    {
+        check_free_threaded_marshaler( (IUnknown *)keylist, &IID_IWbemPathKeyList );
+        IWbemPathKeyList_Release( keylist );
+    }
+    IWbemPath_Release( path );
+
+    hr = CoCreateInstance( &CLSID_WbemStatusCode, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemStatusCodeText,
+                           (void **)&status );
+    ok( hr == S_OK, "got %#lx\n", hr );
+    if (hr == S_OK)
+    {
+        hr = IWbemStatusCodeText_QueryInterface( status, &IID_IMarshal, (void **)&marshal );
+        ok( hr == E_NOINTERFACE, "got %#lx\n", hr );
+        if (hr == S_OK) IMarshal_Release( marshal );
+        IWbemStatusCodeText_Release( status );
+    }
+
+    thread = CreateThread( NULL, 0, marshal_test_thread, NULL, 0, NULL );
+    WaitForSingleObject( thread, INFINITE );
+    CloseHandle( thread );
+}
+
 START_TEST (path)
 {
     CoInitialize( NULL );
@@ -839,6 +958,7 @@ START_TEST (path)
     test_IWbemPath_RemoveAllNamespaces();
     test_IWbemPath_RemoveNamespaceAt();
     test_IWbemPath_SetNamespaceAt();
+    test_marshal();
 
     CoUninitialize();
 }
