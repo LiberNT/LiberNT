@@ -23,6 +23,7 @@
 #include <d3d12.h>
 #include <dxgi.h>
 #include <vkd3d.h>
+#include "../graphics_fallback.h"
 
 #ifdef REACTOS_D3D12_NATIVE_UMD
 HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent, UINT factory_flags,
@@ -177,6 +178,8 @@ d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feat
     if (hr != DXGI_ERROR_UNSUPPORTED || driver_found)
         return hr;
 #endif
+    if (graphics_api_fallback_disabled())
+        return DXGI_ERROR_UNSUPPORTED;
     return d3d12_create_vkd3d_device(adapter, minimum_feature_level, configuration, iid, device);
 }
 
