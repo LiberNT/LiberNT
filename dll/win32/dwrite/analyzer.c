@@ -279,7 +279,11 @@ system_fallback_config[] =
 
     { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar" },
 
+#ifdef __REACTOS__
+    { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian, FreeSans" },
+#else
     { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian" },
+#endif
 
     /* Hangul Jamo               - 1100-11FF
        Hangul Compatibility Jamo - 3130-318F
