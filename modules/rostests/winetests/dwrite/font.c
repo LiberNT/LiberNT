@@ -9845,8 +9845,9 @@ release_factory:
 static void test_design_glyph_bearings(void)
 {
     static const UINT16 glyphs[] = {1, 2, 3, 4};
-    static const INT32 left[] = {20, 20, 34, 34}, right[] = {24, 24, 9, 9};
-    static const INT32 oblique_right[2][4] = {{-193, -159, -208, -208}, {-200, -166, -215, -215}};
+    static const INT32 left[] = {20, 20, 34, 34}, right[] = {24, 24, -141, 89};
+    static const INT32 oblique_right[2][4] = {{-193, -159, -358, -128}, {-200, -166, -365, -135}};
+    static const UINT32 widths[] = {600, 600, 450, 680};
     IDWriteFactory *factory;
     IDWriteFontFile *file;
     unsigned int i, simulation, sideways;
@@ -9868,6 +9869,8 @@ static void test_design_glyph_bearings(void)
     for (simulation = 0; simulation < 4; ++simulation)
     {
         DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+        BOOL bold = !!(simulation & DWRITE_FONT_SIMULATIONS_BOLD);
+        IDWriteFontFace1 *face1;
         IDWriteFontFace *face;
 
         hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
@@ -9881,6 +9884,11 @@ static void test_design_glyph_bearings(void)
             if (FAILED(hr)) continue;
             for (i = 0; i < ARRAY_SIZE(metrics); ++i)
             {
+                UINT32 expected_width = widths[i] + (bold ? 20 : 0);
+
+                ok(metrics[i].advanceWidth == expected_width,
+                        "Static design width %u/%u/%u was %u, expected %u.\n",
+                        simulation, sideways, i, metrics[i].advanceWidth, expected_width);
                 ok(metrics[i].leftSideBearing == left[i], "Static left design bearing %u/%u/%u was %d, expected %d.\n",
                         simulation, sideways, i, metrics[i].leftSideBearing, left[i]);
                 if (!sideways && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE))
@@ -9896,6 +9904,25 @@ static void test_design_glyph_bearings(void)
                             "Static right design bearing %u/%u/%u was %d, expected %d.\n",
                             simulation, sideways, i, metrics[i].rightSideBearing, right[i]);
             }
+        }
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+        if (SUCCEEDED(hr))
+        {
+            INT32 advances[ARRAY_SIZE(glyphs)];
+
+            hr = IDWriteFontFace1_GetDesignGlyphAdvances(face1, ARRAY_SIZE(glyphs), glyphs, advances, FALSE);
+            ok(hr == S_OK, "Reading static design advances %u returned %#lx.\n", simulation, hr);
+            if (SUCCEEDED(hr))
+            {
+                for (i = 0; i < ARRAY_SIZE(advances); ++i)
+                {
+                    INT32 expected = widths[i] + (bold ? 20 : 0);
+
+                    ok(advances[i] == expected, "Static design advance %u/%u was %d, expected %d.\n",
+                            simulation, i, advances[i], expected);
+                }
+            }
+            IDWriteFontFace1_Release(face1);
         }
         IDWriteFontFace_Release(face);
     }
