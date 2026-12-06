@@ -4,6 +4,7 @@
 #include <string.h>
 
 static unsigned InvalidParameters;
+static volatile size_t ZeroSize;
 
 static void __cdecl CountInvalidParameter(const wchar_t *Expression,
                                           const wchar_t *Function,
@@ -82,7 +83,7 @@ START_TEST(strncat_s)
     CheckCountedAppend("count0-null", 1, 4, 1, "cdef", 0, 0, EINVAL, EINVAL, 1, "61620055555555555555");
     CheckCountedAppend("nulldest", 1, 6, 0, "cdef", 1, 0, EINVAL, EINVAL, 1, "61620055555555555555");
     CheckCountedAppend("nullsrc", 0, 6, 1, "cdef", 2, 0, EINVAL, EINVAL, 1, "00620055555555555555");
-    CheckCountedAppend("size0", 0, 0, 0, "cdef", 1, 0, EINVAL, EINVAL, 1, "61620055555555555555");
+    CheckCountedAppend("size0", 0, ZeroSize, 0, "cdef", 1, 0, EINVAL, EINVAL, 1, "61620055555555555555");
     CheckCountedAppend("noterm", 0, 4, 0, "cdef", 2, 1, EINVAL, EINVAL, 1, "00625555555555555555");
     CheckCountedAppend("tight", 0, 4, 0, "cdef", 2, 0, ERANGE, ERANGE, 1, "00626364555555555555");
     CheckCountedAppend("truncate", 0, 5, 0, "cdef", _TRUNCATE, 0, STRUNCATE, 7, 0, "61626364005555555555");
