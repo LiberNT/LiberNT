@@ -541,6 +541,44 @@ static void check_outline_glyph_image_formats(IDWriteFontFace5 *face)
     }
 }
 
+static void check_outline_glyph_image_data(IDWriteFontFace5 *face)
+{
+    static const struct
+    {
+        DWRITE_GLYPH_IMAGE_FORMATS format;
+        HRESULT result;
+    } requests[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_PNG, S_OK},
+        {DWRITE_GLYPH_IMAGE_FORMATS_JPEG, S_OK},
+        {DWRITE_GLYPH_IMAGE_FORMATS_SVG, S_OK},
+        {DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE, E_INVALIDARG},
+        {DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_SVG, E_INVALIDARG},
+        {DWRITE_GLYPH_IMAGE_FORMATS_NONE, E_INVALIDARG},
+    };
+    UINT32 i;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAYSIZE(requests); ++i)
+    {
+        DWRITE_GLYPH_IMAGE_DATA data = {0};
+        void *context = &data;
+
+        data.imageData = &data;
+        data.imageDataSize = 1;
+        data.pixelsPerEm = 1;
+        data.pixelSize.width = data.pixelSize.height = 1;
+        hr = IDWriteFontFace5_GetGlyphImageData(face, 0, 12, requests[i].format, &data, &context);
+        ok(hr == requests[i].result, "GetGlyphImageData format %#x returned %#lx, expected %#lx.\n",
+           requests[i].format, hr, requests[i].result);
+        ok(!context && !data.imageData && !data.imageDataSize && !data.pixelsPerEm &&
+           !data.pixelSize.width && !data.pixelSize.height, "Image data was not cleared for format %#x.\n",
+           requests[i].format);
+        if (SUCCEEDED(hr) && context && context != &data)
+            IDWriteFontFace5_ReleaseGlyphImageData(face, context);
+    }
+}
+
 static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDWriteFontResource *resource,
                             DWRITE_FONT_SIMULATIONS simulations)
 {
@@ -579,7 +617,10 @@ static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDW
     hr = IDWriteFontFace5_GetFontAxisValues(face, values, count + 1);
     ok(hr == S_OK, "GetFontAxisValues with a larger buffer returned %#lx.\n", hr);
     if (simulations == DWRITE_FONT_SIMULATIONS_NONE)
+    {
         check_outline_glyph_image_formats(face);
+        check_outline_glyph_image_data(face);
+    }
     IDWriteFontFace5_Release(face);
 }
 

@@ -2096,8 +2096,26 @@ static DWRITE_GLYPH_IMAGE_FORMATS WINAPI dwritefontface4_GetGlyphImageFormats(ID
 static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface, UINT16 glyph,
     UINT32 ppem, DWRITE_GLYPH_IMAGE_FORMATS format, DWRITE_GLYPH_IMAGE_DATA *data, void **context)
 {
-    FIXME("%p, %u, %u, %d, %p, %p: stub\n", iface, glyph, ppem, format, data, context);
+    struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
+    const UINT32 image_formats = DWRITE_GLYPH_IMAGE_FORMATS_SVG | DWRITE_GLYPH_IMAGE_FORMATS_PNG |
+            DWRITE_GLYPH_IMAGE_FORMATS_JPEG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
+            DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
+    UINT32 requested_format = format;
 
+    TRACE("%p, %u, %u, %d, %p, %p.\n", iface, glyph, ppem, format, data, context);
+
+    if (!data || !context)
+        return E_INVALIDARG;
+
+    memset(data, 0, sizeof(*data));
+    *context = NULL;
+    if (!(requested_format & image_formats) || (requested_format & (requested_format - 1)))
+        return E_INVALIDARG;
+
+    if (!(fontface->glyph_image_formats & image_formats))
+        return S_OK;
+
+    FIXME("Retrieving color glyph image data is not implemented.\n");
     return E_NOTIMPL;
 }
 
