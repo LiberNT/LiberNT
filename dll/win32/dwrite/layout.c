@@ -2837,7 +2837,11 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
         }
 
         while (end_cluster + 1 < layout->cluster_count && !layout->clustermetrics[end_cluster].isNewline
-                && layout->clustermetrics[end_cluster + 1].isWhitespace)
+                && layout->clustermetrics[end_cluster + 1].isWhitespace
+#ifdef __REACTOS__
+                && (wrap_mode != DWRITE_WORD_WRAPPING_WHOLE_WORD || !layout->clustermetrics[end_cluster].canWrapLineAfter)
+#endif
+                )
         {
             ++end_cluster;
         }

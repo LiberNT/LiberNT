@@ -6840,15 +6840,17 @@ static void test_whole_word_nonbreaking_space(void)
     {
         const WCHAR *text;
         DWRITE_WORD_WRAPPING wrapping;
-        UINT32 count, first_length, first_trailing;
+        UINT32 fit, count, first_length, first_trailing;
     }
     cases[] =
     {
-        {L"AA" L"\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 1, 5, 0},
-        {L"AA AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 3, 1},
-        {L"AA" L"\x00a0" L"AA", DWRITE_WORD_WRAPPING_EMERGENCY_BREAK, 2, 3, 1},
+        {L"AA" L"\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 3, 1, 5, 0},
+        {L"AA AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 3, 2, 3, 1},
+        {L"AA" L"\x00a0" L"AA", DWRITE_WORD_WRAPPING_EMERGENCY_BREAK, 3, 2, 3, 1},
+        {L"AA \x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 4, 2, 3, 1},
+        {L"A AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 5, 2, 2, 1},
     };
-    DWRITE_CLUSTER_METRICS clusters[5];
+    DWRITE_CLUSTER_METRICS clusters[7];
     DWRITE_LINE_METRICS lines[2];
     IDWriteTextLayout *layout;
     IDWriteTextFormat *format;
@@ -6863,13 +6865,18 @@ static void test_whole_word_nonbreaking_space(void)
     ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
     for (i = 0; i < ARRAY_SIZE(cases); ++i)
     {
+        UINT32 j, length = lstrlenW(cases[i].text);
+        FLOAT width;
+
         winetest_push_context("case %u", i);
-        hr = IDWriteFactory_CreateTextLayout(factory, cases[i].text, 5, format, 100.0f, 100.0f, &layout);
+        hr = IDWriteFactory_CreateTextLayout(factory, cases[i].text, length, format, 100.0f, 100.0f, &layout);
         ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
         hr = IDWriteTextLayout_GetClusterMetrics(layout, clusters, ARRAY_SIZE(clusters), &count);
-        ok(hr == S_OK && count == 5, "GetClusterMetrics returned %#lx with %u clusters.\n", hr, count);
-        hr = IDWriteTextLayout_SetMaxWidth(layout,
-                clusters[0].width + clusters[1].width + clusters[2].width + clusters[3].width * 0.25f);
+        ok(hr == S_OK && count == length, "GetClusterMetrics returned %#lx with %u clusters.\n", hr, count);
+        width = clusters[cases[i].fit].width * 0.25f;
+        for (j = 0; j < cases[i].fit; ++j)
+            width += clusters[j].width;
+        hr = IDWriteTextLayout_SetMaxWidth(layout, width);
         ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
         hr = IDWriteTextLayout_SetWordWrapping(layout, cases[i].wrapping);
         ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
