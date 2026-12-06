@@ -5097,6 +5097,13 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
                 line->metrics.baseline - line->baseline;
         metrics->width = 0.0f;
         metrics->height = line->height;
+#ifdef __REACTOS__
+        if (run && !run->object && !run->trimming)
+        {
+            metrics->top = run->origin.y - run->run->baseline;
+            metrics->height = run->run->height;
+        }
+#endif
         metrics->bidiLevel = level;
         metrics->isText = !run || run->trimming || !run->object;
         metrics->isTrimmed = run && run->trimming;

@@ -6724,7 +6724,7 @@ static void test_font_line_gap(void)
 static void test_mixed_height_hit_boxes(void)
 {
     DWRITE_LINE_METRICS normal, mixed;
-    DWRITE_HIT_TEST_METRICS hit;
+    DWRITE_HIT_TEST_METRICS hit, last;
     IDWriteTextLayout *layout;
     IDWriteTextFormat *format;
     IDWriteFactory *factory;
@@ -6766,6 +6766,19 @@ static void test_mixed_height_hit_boxes(void)
     ok(hr == S_OK && count == 1, "HitTestTextRange returned %#lx with %u rectangles.\n", hr, count);
     ok(hit.top == 0.0f && float_eq(hit.height, mixed.height),
             "Selection top %f height %f, expected 0.0 and %f.\n", hit.top, hit.height, mixed.height);
+
+    hr = IDWriteTextLayout_SetFontSize(layout, 30.0f, (DWRITE_TEXT_RANGE){0, 1});
+    ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_SetFontSize(layout, 20.0f, (DWRITE_TEXT_RANGE){1, 1});
+    ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, TRUE, &x, &y, &last);
+    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_HitTestTextPosition(layout, 2, FALSE, &x, &y, &hit);
+    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+    ok(hit.textPosition == 2 && hit.length == 0, "End caret returned position %u and length %u.\n",
+            hit.textPosition, hit.length);
+    ok(float_eq(hit.top, last.top) && float_eq(hit.height, last.height) && float_eq(hit.height, normal.height),
+            "End caret top %f height %f, expected %f and %f.\n", hit.top, hit.height, last.top, normal.height);
 
     IDWriteTextLayout_Release(layout);
     IDWriteTextFormat_Release(format);
