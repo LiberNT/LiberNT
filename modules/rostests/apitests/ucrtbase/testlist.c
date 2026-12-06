@@ -26,6 +26,8 @@ extern void func_mbstring_stringtype(void);
 
 
 extern void func_mbstring_jisconv(void);
+extern void func_mbstring_kanaconv(void);
+
 
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
@@ -321,6 +323,8 @@ const struct test winetest_testlist[] =
 
 
     { "mbstring_jisconv", func_mbstring_jisconv },
+    { "mbstring_kanaconv", func_mbstring_kanaconv },
+
 
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
