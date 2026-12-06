@@ -1706,10 +1706,14 @@ static void get_number_substitutes(IDWriteNumberSubstitution *substitution, stru
 
     if (method == DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE)
         digits[0] = 0;
-    if ((digits[0] == 0x0660 || digits[0] == 0x06f0) && method != DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL)
+    if (digits[0] == 0x0660 || digits[0] == 0x06f0)
     {
-        context->u.subst.decimal_separator = 0x066b;
-        context->u.subst.group_separator = 0x066c;
+        context->u.subst.percent_sign = 0x066a;
+        if (method != DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL)
+        {
+            context->u.subst.decimal_separator = 0x066b;
+            context->u.subst.group_separator = 0x066c;
+        }
     }
 }
 
