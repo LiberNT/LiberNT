@@ -197,6 +197,7 @@ list(APPEND SOURCE
     wcstoll_range.c
     ../crt/wcsstr.c
     ../crt/wctomb.c
+    strcpy_s.c
     strncpy_s.c
     wcstod_subject.c
     wcscspn.c
