@@ -1430,6 +1430,23 @@ static float fontface_get_gdi_ppem(float size)
     return ppem > 0.0f ? ppem : size;
 }
 
+static float fontface_get_gdi_transform_scale(const DWRITE_MATRIX *transform)
+{
+    float scale = 0.0f;
+
+    if (!transform) return 1.0f;
+
+    if (!transform->m12 && !transform->m21 && fabsf(transform->m11) == fabsf(transform->m22))
+        scale = fabsf(transform->m11);
+    else if (!transform->m11 && !transform->m22 && fabsf(transform->m12) == fabsf(transform->m21))
+        scale = fabsf(transform->m12);
+
+    if (scale > 0.0f && isfinite(scale)) return scale;
+
+    FIXME("Transform is not supported, %s.\n", debugstr_matrix(transform));
+    return 1.0f;
+}
+
 static int fontface_convert_gdi_advance(struct dwrite_fontface *fontface, int advance, float ppem)
 {
     if (advance && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
@@ -1464,17 +1481,15 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
     DWRITE_MEASURING_MODE mode;
-    FLOAT scale, size;
+    FLOAT scale, size, advance_size;
     HRESULT hr = S_OK;
     UINT32 i;
 
     TRACE("%p, %.8e, %.8e, %p, %d, %p, %u, %p, %d.\n", iface, emSize, ppdip, m, use_gdi_natural, glyphs,
         glyph_count, metrics, is_sideways);
 
-    if (m && memcmp(m, &identity, sizeof(*m)))
-        FIXME("transform is not supported, %s\n", debugstr_matrix(m));
-
     size = emSize * ppdip;
+    advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m));
     scale = size / fontface->metrics.designUnitsPerEm;
     mode = use_gdi_natural ? DWRITE_MEASURING_MODE_GDI_NATURAL : DWRITE_MEASURING_MODE_GDI_CLASSIC;
 
@@ -1487,7 +1502,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         if (FAILED(hr))
             break;
 
-        ret->advanceWidth = fontface_get_gdi_design_advance(fontface, mode, size, glyphs[i]);
+        ret->advanceWidth = fontface_get_gdi_design_advance(fontface, mode, advance_size, glyphs[i]);
 
 #define SCALE_METRIC(x) ret->x = round_metric(round_metric((design.x) * scale) / scale)
         SCALE_METRIC(leftSideBearing);
@@ -1603,7 +1618,7 @@ static BOOL WINAPI dwritefontface1_IsMonospacedFont(IDWriteFontFace5 *iface)
 }
 
 static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_MEASURING_MODE measuring_mode,
-        float emsize, float ppdip, const DWRITE_MATRIX *transform, UINT16 glyph, BOOL is_sideways)
+        float size, UINT16 glyph, BOOL is_sideways)
 {
     unsigned int adjustment = fontface_get_design_bold_adjustment(fontface);
     UINT32 height;
@@ -1628,15 +1643,12 @@ static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_
             return advance;
         case DWRITE_MEASURING_MODE_GDI_NATURAL:
         case DWRITE_MEASURING_MODE_GDI_CLASSIC:
-            if (transform && memcmp(transform, &identity, sizeof(*transform)))
-                FIXME("Transform is not supported.\n");
-
             if (is_sideways)
             {
                 if (FAILED(fontface_get_vertical_design_advance(fontface, glyph, FALSE, &height))) return 0;
-                return fontface_get_gdi_vertical_advance(fontface, emsize * ppdip, height);
+                return fontface_get_gdi_vertical_advance(fontface, size, height);
             }
-            return fontface_get_gdi_design_advance(fontface, measuring_mode, emsize * ppdip, glyph);
+            return fontface_get_gdi_design_advance(fontface, measuring_mode, size, glyph);
         default:
             WARN("Unknown measuring mode %u.\n", measuring_mode);
             return 0;
@@ -1668,7 +1680,7 @@ static HRESULT WINAPI dwritefontface1_GetDesignGlyphAdvances(IDWriteFontFace5 *i
     for (i = 0; i < glyph_count; ++i)
     {
         advances[i] = fontface_get_design_advance(fontface, DWRITE_MEASURING_MODE_NATURAL,
-                fontface->metrics.designUnitsPerEm, 1.0f, NULL, glyphs[i], is_sideways);
+                fontface->metrics.designUnitsPerEm, glyphs[i], is_sideways);
     }
     LeaveCriticalSection(&fontface->cs);
 
@@ -1682,6 +1694,7 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
     DWRITE_MEASURING_MODE measuring_mode;
     UINT32 i;
+    float size;
 
     TRACE("%p, %.8e, %.8e, %p, %d, %d, %u, %p, %p.\n", iface, em_size, ppdip, transform,
         use_gdi_natural, is_sideways, glyph_count, glyphs, advances);
@@ -1697,12 +1710,12 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
     }
 
     measuring_mode = use_gdi_natural ? DWRITE_MEASURING_MODE_GDI_NATURAL : DWRITE_MEASURING_MODE_GDI_CLASSIC;
+    size = em_size * (ppdip * fontface_get_gdi_transform_scale(transform));
 
     EnterCriticalSection(&fontface->cs);
     for (i = 0; i < glyph_count; ++i)
     {
-        advances[i] = fontface_get_design_advance(fontface, measuring_mode, em_size, ppdip, transform,
-                glyphs[i], is_sideways);
+        advances[i] = fontface_get_design_advance(fontface, measuring_mode, size, glyphs[i], is_sideways);
     }
     LeaveCriticalSection(&fontface->cs);
 
@@ -7233,8 +7246,11 @@ float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRIT
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     int advance;
 
+    if (measuring_mode != DWRITE_MEASURING_MODE_NATURAL)
+        ppdip *= fontface_get_gdi_transform_scale(transform);
+
     EnterCriticalSection(&fontface->cs);
-    advance = fontface_get_design_advance(fontface, measuring_mode, emsize, ppdip, transform, glyph, is_sideways);
+    advance = fontface_get_design_advance(fontface, measuring_mode, emsize * ppdip, glyph, is_sideways);
     LeaveCriticalSection(&fontface->cs);
 
     switch (measuring_mode)
@@ -7701,7 +7717,7 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
             if (!run->isSideways)
             {
                 EnterCriticalSection(&fontface->cs);
-                advance = fontface_get_design_advance(fontface, measuring_mode, run->fontEmSize, scale, NULL, glyph, FALSE);
+                advance = fontface_get_design_advance(fontface, measuring_mode, transformed_em, glyph, FALSE);
                 LeaveCriticalSection(&fontface->cs);
             }
 

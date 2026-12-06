@@ -9190,6 +9190,13 @@ static void check_gdi_bold_advances(IDWriteFontResource *resource)
 static void check_gdi_wide_placements(IDWriteFactory6 *factory, IDWriteFontResource *resource)
 {
     static const WCHAR text[] = L"AB";
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.5f, 0.0f, 0.0f, 1.5f, 0.0f, 0.0f},
+        {0.0f, 1.5f, -1.5f, 0.0f, 0.0f, 0.0f},
+        {-1.5f, 0.0f, 0.0f, 1.5f, 0.0f, 0.0f},
+    };
+    static const INT32 expected_advances[][2] = {{940, 1422}, {952, 1434}};
     const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
     const DWRITE_SCRIPT_ANALYSIS analysis = {0};
     DWRITE_SHAPING_TEXT_PROPERTIES text_props[2];
@@ -9198,7 +9205,7 @@ static void check_gdi_wide_placements(IDWriteFactory6 *factory, IDWriteFontResou
     UINT16 clusters[2], glyphs[2];
     IDWriteTextAnalyzer *analyzer;
     IDWriteFontFace5 *face;
-    UINT32 bold, natural, count;
+    UINT32 bold, natural, count, i;
     FLOAT advances[2];
     HRESULT hr;
 
@@ -9231,6 +9238,38 @@ static void check_gdi_wide_placements(IDWriteFactory6 *factory, IDWriteFontResou
                             bold, natural, advances[0]);
                     ok(float_eq(advances[1], (79 + bold) / 1.5f), "Placement %u/%u for B was %.8f.\n",
                             bold, natural, advances[1]);
+                }
+
+                for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+                {
+                    DWRITE_GLYPH_METRICS metrics[2];
+                    INT32 design[2];
+
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 37.0f, 1.5f, &transforms[i], natural,
+                            FALSE, count, glyphs, design);
+                    ok(hr == S_OK, "Transformed GDI advances %u/%u/%u returned %#lx.\n", bold, natural, i, hr);
+                    if (SUCCEEDED(hr))
+                        ok(design[0] == expected_advances[bold][0] && design[1] == expected_advances[bold][1],
+                                "Transformed GDI advances %u/%u/%u were %d and %d.\n", bold, natural, i,
+                                design[0], design[1]);
+
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 37.0f, 1.5f, &transforms[i], natural,
+                            glyphs, count, metrics, FALSE);
+                    ok(hr == S_OK, "Transformed GDI metrics %u/%u/%u returned %#lx.\n", bold, natural, i, hr);
+                    if (SUCCEEDED(hr))
+                        ok(metrics[0].advanceWidth == expected_advances[bold][0] &&
+                                metrics[1].advanceWidth == expected_advances[bold][1],
+                                "Transformed GDI widths %u/%u/%u were %u and %u.\n", bold, natural, i,
+                                metrics[0].advanceWidth, metrics[1].advanceWidth);
+
+                    hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                            2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 37.0f, 1.5f, &transforms[i],
+                            natural, FALSE, FALSE, &analysis, L"en-us", NULL, NULL, 0, advances, offsets);
+                    ok(hr == S_OK, "Transformed GDI placements %u/%u/%u returned %#lx.\n", bold, natural, i, hr);
+                    if (SUCCEEDED(hr))
+                        ok(float_eq(advances[0], (78 + bold) / 2.25f) && float_eq(advances[1], (118 + bold) / 2.25f),
+                                "Transformed GDI placements %u/%u/%u were %.8f and %.8f.\n", bold, natural, i,
+                                advances[0], advances[1]);
                 }
             }
         }
