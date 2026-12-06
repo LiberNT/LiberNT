@@ -420,8 +420,10 @@ HRESULT CDesktopFolder::_ParseDisplayNameByParent(
             WCHAR szPath[MAX_PATH];
             DWORD cchPath = _countof(szPath);
             HRESULT hr = PathCreateFromUrlW(lpszDisplayName, szPath, &cchPath, 0);
-            if (FAILED_UNEXPECTEDLY(hr))
-                return hr;
+            if (FAILED(hr))
+                return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+            if (!PathIsUNCW(szPath) && PathGetDriveNumberW(szPath) < 0)
+                return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 
             CComPtr<IShellFolder> psfDesktop;
             hr = SHGetDesktopFolder(&psfDesktop);

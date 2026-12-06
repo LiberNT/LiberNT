@@ -113,6 +113,10 @@ struct test_data Tests[] =
     {__LINE__, L"https://example.org/%.txt", NULL, 0, E_INVALIDARG, T_WIN10},
     {__LINE__, L"https://example.org/%00.txt", NULL, 0, E_INVALIDARG, T_WIN10},
     {__LINE__, L"mailto:%00.txt", NULL, 0, E_INVALIDARG, T_WIN10},
+    {__LINE__, L"file:///Windows", NULL, 0, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), T_WIN10},
+    {__LINE__, L"file:///nofile.txt", NULL, 0, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), T_WIN10},
+    {__LINE__, L"file:///%.txt", NULL, 0, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), T_WIN10},
+    {__LINE__, L"file:///%00.txt", NULL, 0, HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND), T_WIN10},
     /* Tests for CRegFolder */
     {__LINE__, L"::", NULL, 0, CO_E_CLASSSTRING, 0},
     {__LINE__, L"::{", NULL, 0, CO_E_CLASSSTRING, 0},
