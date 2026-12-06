@@ -233,6 +233,7 @@ list(APPEND SOURCE
     secure_wcsrtombs.c
     secure_localtime.c
     secure_fread.c
+    secure_caselocale.c
     secure_fmtout.c
     secure_strtime.c
     testlist.c
