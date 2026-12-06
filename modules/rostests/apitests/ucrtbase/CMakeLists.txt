@@ -61,6 +61,7 @@ list(APPEND SOURCE
     string_xfrm.c
     wstring_xfrm.c
     mbstring_to_mbc.c
+    mbstring_to_mbb.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
