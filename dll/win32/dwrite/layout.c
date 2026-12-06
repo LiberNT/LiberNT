@@ -2008,11 +2008,6 @@ struct layout_vertical_clip
 
 static BOOL layout_get_vertical_clip(struct dwrite_textlayout *layout, struct layout_vertical_clip *clip);
 
-static BOOL layout_get_hard_break_clip(struct dwrite_textlayout *layout, struct layout_vertical_clip *clip)
-{
-    return layout_get_vertical_clip(layout, clip) && clip->last_visible->metrics.newlineLength;
-}
-
 static void layout_apply_par_alignment(struct dwrite_textlayout *layout)
 {
     struct layout_effective_run *run;
@@ -4237,7 +4232,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     hr = layout_compute_effective_runs(layout);
     if (FAILED(hr))
         return hr;
-    clipped = layout_get_hard_break_clip(layout, &clip);
+    clipped = layout_get_vertical_clip(layout, &clip);
     if (clipped)
         origin_y += clip.paragraph_top - layout->metrics.top;
 
@@ -4272,7 +4267,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
         DWRITE_GLYPH_RUN_DESCRIPTION descr;
         DWRITE_GLYPH_RUN glyph_run;
 
-        if (clipped && run->start_position >= clip.position)
+        if (clipped && run->start_position >= clip.trim_position)
             continue;
         /* Everything but cluster map will be reused from nominal run, as we only need
            to adjust some pointers. Cluster map however is rebuilt when effective run is added,
@@ -4307,7 +4302,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 2. Inline objects */
     LIST_FOR_EACH_ENTRY(run, &layout->inlineobjects, struct layout_effective_run, draw_entry)
     {
-        if (clipped && run->start_position >= clip.position)
+        if (clipped && run->start_position >= clip.trim_position)
             continue;
         IDWriteTextRenderer_DrawInlineObject(renderer,
             context,
@@ -4322,7 +4317,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 3. Underlines */
     LIST_FOR_EACH_ENTRY(u, &layout->underlines, struct layout_underline, entry)
     {
-        if (clipped && u->run->start_position >= clip.position)
+        if (clipped && u->run->start_position >= clip.trim_position)
             continue;
         IDWriteTextRenderer_DrawUnderline(renderer,
             context,
@@ -4336,7 +4331,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 4. Strikethrough */
     LIST_FOR_EACH_ENTRY(s, &layout->strikethrough, struct layout_strikethrough, entry)
     {
-        if (clipped && s->run->start_position >= clip.position)
+        if (clipped && s->run->start_position >= clip.trim_position)
             continue;
         IDWriteTextRenderer_DrawStrikethrough(renderer,
             context,
@@ -4350,7 +4345,8 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     return S_OK;
 }
 
-static DWRITE_LINE_METRICS1 layout_get_reported_line_metrics(const struct layout_line *line, BOOL hidden)
+static DWRITE_LINE_METRICS1 layout_get_reported_line_metrics(const struct layout_line *line,
+        const struct layout_vertical_clip *clip, BOOL hidden)
 {
     DWRITE_LINE_METRICS1 metrics = line->metrics;
 
@@ -4362,6 +4358,8 @@ static DWRITE_LINE_METRICS1 layout_get_reported_line_metrics(const struct layout
         metrics.leadingAfter = 0.0f;
         metrics.isTrimmed = metrics.length != 0;
     }
+    else if (line == clip->last_visible && !metrics.newlineLength)
+        metrics.isTrimmed = TRUE;
     return metrics;
 }
 
@@ -4382,8 +4380,7 @@ static HRESULT WINAPI dwritetextlayout_GetLineMetrics(IDWriteTextLayout4 *iface,
 
     if (metrics)
     {
-        if (!layout_get_hard_break_clip(layout, &clip))
-            clip.first_hidden = NULL;
+        layout_get_vertical_clip(layout, &clip);
         line_count = min(max_count, layout->metrics.lineCount);
         LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
         {
@@ -4391,7 +4388,7 @@ static HRESULT WINAPI dwritetextlayout_GetLineMetrics(IDWriteTextLayout4 *iface,
 
             if (i >= line_count) break;
             hidden |= line == clip.first_hidden;
-            reported = layout_get_reported_line_metrics(line, hidden);
+            reported = layout_get_reported_line_metrics(line, &clip, hidden);
             memcpy(&metrics[i++], &reported, sizeof(*metrics));
         }
     }
@@ -4410,7 +4407,7 @@ static HRESULT layout_get_reported_metrics(struct dwrite_textlayout *layout, DWR
     if (FAILED(hr = layout_compute_effective_runs(layout)))
         return hr;
     *metrics = layout->metrics;
-    if (!layout_get_hard_break_clip(layout, &clip))
+    if (!layout_get_vertical_clip(layout, &clip))
         return S_OK;
 
     metrics->top = clip.paragraph_top;
@@ -4418,11 +4415,14 @@ static HRESULT layout_get_reported_metrics(struct dwrite_textlayout *layout, DWR
     metrics->width = metrics->widthIncludingTrailingWhitespace = 0.0f;
     LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
     {
+        FLOAT width;
+
         if (line == clip.first_hidden)
             break;
+        width = line == clip.last_visible && !line->metrics.newlineLength ?
+                line->width : line->width_with_whitespace;
         metrics->width = max(metrics->width, line->width);
-        metrics->widthIncludingTrailingWhitespace = max(metrics->widthIncludingTrailingWhitespace,
-                line->width_with_whitespace);
+        metrics->widthIncludingTrailingWhitespace = max(metrics->widthIncludingTrailingWhitespace, width);
     }
     switch (layout->format.textalignment)
     {
@@ -5490,14 +5490,13 @@ static HRESULT WINAPI dwritetextlayout3_GetLineMetrics(IDWriteTextLayout4 *iface
 
     if (metrics)
     {
-        if (!layout_get_hard_break_clip(layout, &clip))
-            clip.first_hidden = NULL;
+        layout_get_vertical_clip(layout, &clip);
         line_count = min(max_count, layout->metrics.lineCount);
         LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
         {
             if (i >= line_count) break;
             hidden |= line == clip.first_hidden;
-            metrics[i++] = layout_get_reported_line_metrics(line, hidden);
+            metrics[i++] = layout_get_reported_line_metrics(line, &clip, hidden);
         }
     }
 
