@@ -365,28 +365,15 @@ static HRESULT wdmaud_error_hresult(void)
     return HRESULT_FROM_WIN32(error ? error : ERROR_GEN_FAILURE);
 }
 
-HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin)
+static HRESULT wave_connector(EDataFlow flow, DWORD index, WCHAR **path, ULONG *pin)
 {
     WDMAUD_DEVICE_INFO info;
-    EDataFlow flow;
-    DWORD index;
-    char *device;
     WCHAR *buffer;
     ULONG size;
 
-    if (!guid || !path || !pin)
-        return E_POINTER;
+    assert(path && pin);
     *path = NULL;
     *pin = ~0u;
-
-    if (!get_device_name_from_guid(guid, &device, &flow))
-        return AUDCLNT_E_DEVICE_INVALIDATED;
-    if (!parse_device_name(device, &flow, &index) || is_loopback_device_name(device))
-    {
-        free(device);
-        return E_NOTFOUND;
-    }
-    free(device);
 
     if (!open_wdmaud())
         return AUDCLNT_E_DEVICE_INVALIDATED;
@@ -419,6 +406,236 @@ HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin)
     *path = buffer;
     *pin = info.u.Connector.PinId;
     return S_OK;
+}
+
+HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin)
+{
+    EDataFlow flow;
+    DWORD index;
+    char *device;
+
+    if (!guid || !path || !pin)
+        return E_POINTER;
+    *path = NULL;
+    *pin = ~0u;
+
+    if (!get_device_name_from_guid(guid, &device, &flow))
+        return AUDCLNT_E_DEVICE_INVALIDATED;
+    if (!parse_device_name(device, &flow, &index) || is_loopback_device_name(device))
+    {
+        free(device);
+        return E_NOTFOUND;
+    }
+    free(device);
+    return wave_connector(flow, index, path, pin);
+}
+
+static BOOL topology_property(HANDLE filter, void *request, ULONG request_size, void *data, ULONG data_size,
+                              ULONG *returned);
+
+struct connector_traits
+{
+    EndpointFormFactor form_factor;
+    BOOL jack_detect;
+};
+
+static const struct
+{
+    GUID category;
+    EndpointFormFactor form_factor;
+} category_form_factors[] =
+{
+    {{STATIC_KSNODETYPE_SPEAKER}, Speakers},
+    {{STATIC_KSNODETYPE_DESKTOP_SPEAKER}, Speakers},
+    {{STATIC_KSNODETYPE_ROOM_SPEAKER}, Speakers},
+    {{STATIC_KSNODETYPE_COMMUNICATION_SPEAKER}, Speakers},
+    {{STATIC_KSNODETYPE_LINE_CONNECTOR}, LineLevel},
+    {{STATIC_KSNODETYPE_HEADPHONES}, Headphones},
+    {{STATIC_KSNODETYPE_HEAD_MOUNTED_DISPLAY_AUDIO}, Headphones},
+    {{STATIC_KSNODETYPE_MICROPHONE}, Microphone},
+    {{STATIC_KSNODETYPE_DESKTOP_MICROPHONE}, Microphone},
+    {{STATIC_KSNODETYPE_PERSONAL_MICROPHONE}, Microphone},
+    {{STATIC_KSNODETYPE_OMNI_DIRECTIONAL_MICROPHONE}, Microphone},
+    {{STATIC_KSNODETYPE_MICROPHONE_ARRAY}, Microphone},
+    {{STATIC_KSNODETYPE_PROCESSING_MICROPHONE_ARRAY}, Microphone},
+    {{STATIC_KSNODETYPE_HEADSET}, Headset},
+    {{STATIC_KSNODETYPE_HANDSET}, Handset},
+    {{STATIC_KSNODETYPE_SPEAKERPHONE_NO_ECHO_REDUCTION}, Handset},
+    {{STATIC_KSNODETYPE_ECHO_SUPPRESSING_SPEAKERPHONE}, Handset},
+    {{STATIC_KSNODETYPE_ECHO_CANCELING_SPEAKERPHONE}, Handset},
+    {{STATIC_KSNODETYPE_SPDIF_INTERFACE}, SPDIF},
+    {{0xd1b9cc2a, 0xf519, 0x417f, {0x91, 0xc9, 0x55, 0xfa, 0x65, 0x48, 0x10, 0x01}}, DigitalAudioDisplayDevice},
+    {{0xe47e4031, 0x3ea6, 0x418d, {0x8f, 0x9b, 0xb7, 0x38, 0x43, 0xcc, 0xba, 0x97}}, DigitalAudioDisplayDevice},
+};
+
+static EndpointFormFactor form_factor_from_category(EDataFlow flow, const GUID *category)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(category_form_factors); i++)
+    {
+        if (IsEqualGUID(category, &category_form_factors[i].category))
+            return category_form_factors[i].form_factor;
+    }
+    return flow == eCapture ? Microphone : Speakers;
+}
+
+static void query_connector_traits(EDataFlow flow, DWORD index, struct connector_traits *traits)
+{
+    static const GUID pin_property_set = {STATIC_KSPROPSETID_Pin};
+    static const GUID jack_property_set = {STATIC_KSPROPSETID_Jack};
+    BYTE jack[sizeof(KSMULTIPLE_ITEM) + 4 * sizeof(KSJACK_DESCRIPTION2)];
+    KSMULTIPLE_ITEM *items = (KSMULTIPLE_ITEM *)jack;
+    KSJACK_DESCRIPTION2 *descriptions = (KSJACK_DESCRIPTION2 *)(items + 1);
+    GUID category;
+    KSP_PIN request;
+    HANDLE filter;
+    WCHAR *path;
+    ULONG pin, returned, i;
+
+    traits->form_factor = flow == eCapture ? Microphone : Speakers;
+    traits->jack_detect = FALSE;
+    if (FAILED(wave_connector(flow, index, &path, &pin)))
+        return;
+    filter = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(path);
+    if (filter == INVALID_HANDLE_VALUE)
+        return;
+
+    ZeroMemory(&request, sizeof(request));
+    request.Property.Set = pin_property_set;
+    request.Property.Id = KSPROPERTY_PIN_CATEGORY;
+    request.Property.Flags = KSPROPERTY_TYPE_GET;
+    request.PinId = pin;
+    if (topology_property(filter, &request, sizeof(request), &category, sizeof(category), &returned) &&
+        returned == sizeof(category))
+        traits->form_factor = form_factor_from_category(flow, &category);
+
+    request.Property.Set = jack_property_set;
+    request.Property.Id = KSPROPERTY_JACK_DESCRIPTION2;
+    if (topology_property(filter, &request, sizeof(request), jack, sizeof(jack), &returned) &&
+        returned >= sizeof(*items) && items->Size <= returned &&
+        items->Count <= (items->Size - sizeof(*items)) / sizeof(*descriptions))
+    {
+        for (i = 0; i < items->Count; i++)
+        {
+            if (descriptions[i].JackCapabilities & JACKDESC2_PRESENCE_DETECT_CAPABILITY)
+                traits->jack_detect = TRUE;
+        }
+    }
+    CloseHandle(filter);
+}
+
+static UINT query_device_count(EDataFlow flow);
+
+struct jack_watch
+{
+    HANDLE filter;
+    KSEVENTDATA data;
+};
+
+static UINT add_jack_watches(EDataFlow flow, struct jack_watch *watches, UINT count, UINT max)
+{
+    static const GUID pincaps_event_set = {STATIC_KSEVENTSETID_PinCapsChange};
+    UINT devices = query_device_count(flow), i;
+    struct jack_watch *watch;
+    KSE_PIN request;
+    WCHAR *path;
+    ULONG pin;
+    DWORD bytes;
+
+    for (i = 0; i < devices && count < max; i++)
+    {
+        if (FAILED(wave_connector(flow, i, &path, &pin)))
+            continue;
+        watch = &watches[count];
+        watch->filter = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                                    FILE_ATTRIBUTE_NORMAL, NULL);
+        free(path);
+        if (watch->filter == INVALID_HANDLE_VALUE)
+            continue;
+
+        ZeroMemory(&request, sizeof(request));
+        request.Event.Set = pincaps_event_set;
+        request.Event.Id = KSEVENT_PINCAPS_JACKINFOCHANGE;
+        request.Event.Flags = KSEVENT_TYPE_ENABLE;
+        request.PinId = pin;
+        ZeroMemory(&watch->data, sizeof(watch->data));
+        watch->data.NotificationType = KSEVENTF_EVENT_HANDLE;
+        watch->data.EventHandle.Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        if (!watch->data.EventHandle.Event ||
+            !DeviceIoControl(watch->filter, IOCTL_KS_ENABLE_EVENT, &request, sizeof(request), &watch->data,
+                             sizeof(watch->data), &bytes, NULL))
+        {
+            if (watch->data.EventHandle.Event)
+                CloseHandle(watch->data.EventHandle.Event);
+            CloseHandle(watch->filter);
+            continue;
+        }
+        count++;
+    }
+    return count;
+}
+
+/* Blocks until a jack of any endpoint reports a change of its information */
+HRESULT reactos_wait_jack_change(void)
+{
+    struct jack_watch watches[MAXIMUM_WAIT_OBJECTS];
+    HANDLE events[MAXIMUM_WAIT_OBJECTS];
+    UINT count, i;
+    DWORD bytes, wait;
+
+    if (!open_wdmaud())
+        return AUDCLNT_E_DEVICE_INVALIDATED;
+
+    count = add_jack_watches(eRender, watches, 0, ARRAY_SIZE(watches));
+    count = add_jack_watches(eCapture, watches, count, ARRAY_SIZE(watches));
+    if (!count)
+        return E_NOTIMPL;
+
+    for (i = 0; i < count; i++)
+        events[i] = watches[i].data.EventHandle.Event;
+    wait = WaitForMultipleObjects(count, events, FALSE, INFINITE);
+
+    for (i = 0; i < count; i++)
+    {
+        DeviceIoControl(watches[i].filter, IOCTL_KS_DISABLE_EVENT, &watches[i].data, sizeof(watches[i].data), NULL, 0,
+                        &bytes, NULL);
+        CloseHandle(watches[i].data.EventHandle.Event);
+        CloseHandle(watches[i].filter);
+    }
+    return wait < WAIT_OBJECT_0 + count ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+static unsigned int render_form_factor_rank(EndpointFormFactor form_factor)
+{
+    switch (form_factor)
+    {
+        case Headphones:
+        case Headset:
+            return 5;
+        case Speakers:
+            return 4;
+        case LineLevel:
+            return 3;
+        case DigitalAudioDisplayDevice:
+            return 2;
+        case SPDIF:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static unsigned int endpoint_rank(EDataFlow flow, const struct connector_traits *traits)
+{
+    unsigned int rank = traits->jack_detect ? 0x100 : 0;
+
+    /* TODO: rank capture endpoints by the capture form factor order */
+    /* TODO: rank equal endpoints by bus type, general location and geometric location */
+    if (flow == eRender)
+        rank |= render_form_factor_rank(traits->form_factor);
+    return rank;
 }
 
 static BOOL topology_property(HANDLE filter, void *request, ULONG request_size, void *data, ULONG data_size,
@@ -813,7 +1030,7 @@ static void fill_endpoint_ids(struct get_endpoint_ids_params *params)
 {
     static const unsigned int name_chars = MAXPNAMELEN + 40;
     UINT count = query_device_count(params->flow);
-    unsigned int needed, i;
+    unsigned int needed, i, best_rank = 0;
     BYTE *base;
 
     needed = count * sizeof(*params->endpoints);
@@ -860,10 +1077,18 @@ static void fill_endpoint_ids(struct get_endpoint_ids_params *params)
         needed += 32;
 
         params->endpoints[i].state = query_endpoint_state(params->flow, i);
-        if (params->default_idx == ~0u &&
-            params->endpoints[i].state == WDMAUD_ENDPOINT_STATE_ACTIVE)
+        if (params->endpoints[i].state == WDMAUD_ENDPOINT_STATE_ACTIVE)
         {
-            params->default_idx = i;
+            struct connector_traits traits;
+            unsigned int rank;
+
+            query_connector_traits(params->flow, i, &traits);
+            rank = endpoint_rank(params->flow, &traits);
+            if (params->default_idx == ~0u || rank > best_rank)
+            {
+                params->default_idx = i;
+                best_rank = rank;
+            }
         }
     }
 }
@@ -984,6 +1209,19 @@ static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
     unsigned int size;
 
     assert(params && params->prop && params->value && params->buffer_size);
+    if (IsEqualGUID(&params->prop->fmtid, &PKEY_AudioEndpoint_FormFactor.fmtid) &&
+        params->prop->pid == PKEY_AudioEndpoint_FormFactor.pid)
+    {
+        struct connector_traits traits;
+
+        if (!parse_device_name(params->device, &flow, &index) || is_loopback_device_name(params->device) ||
+            flow != params->flow)
+            return E_NOTIMPL;
+        query_connector_traits(flow, index, &traits);
+        params->value->vt = VT_UI4;
+        params->value->ulVal = traits.form_factor;
+        return S_OK;
+    }
     if (!IsEqualGUID(&params->prop->fmtid, &deviceinterface_key.fmtid) || params->prop->pid != deviceinterface_key.pid ||
         !parse_device_name(params->device, &flow, &index) || is_loopback_device_name(params->device) ||
         flow != params->flow)

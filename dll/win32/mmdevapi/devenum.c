@@ -544,6 +544,9 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
 
         cur->IMMDevice_iface.lpVtbl = &MMDeviceVtbl;
         cur->IMMEndpoint_iface.lpVtbl = &MMEndpointVtbl;
+#ifdef __REACTOS__
+        cur->notified_state = state;
+#endif
 
         list_add_tail(&device_list, &cur->entry);
     }else if(cur->ref > 0)
@@ -1613,6 +1616,58 @@ static DWORD WINAPI notif_thread_proc(void *user)
     return 0;
 }
 
+#ifdef __REACTOS__
+static HANDLE g_jack_thread;
+
+static void notify_state_changes(EDataFlow flow, const MMDevice *old_default)
+{
+    struct NotificationClientWrapper *wrapper;
+    MMDevice *device, *new_default;
+    WCHAR *id;
+
+    LIST_FOR_EACH_ENTRY(device, &device_list, MMDevice, entry)
+    {
+        if (device->flow != flow || device->state == device->notified_state)
+            continue;
+        device->notified_state = device->state;
+        if (FAILED(IMMDevice_GetId(&device->IMMDevice_iface, &id)))
+            continue;
+        LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients, struct NotificationClientWrapper, entry)
+            IMMNotificationClient_OnDeviceStateChanged(wrapper->client, id, device->state);
+        CoTaskMemFree(id);
+    }
+
+    new_default = flow == eRender ? MMDevice_def_play : MMDevice_def_rec;
+    if (new_default == old_default)
+        return;
+    /* TODO: keep a default the user chose while it stays active */
+    id = NULL;
+    if (new_default && FAILED(IMMDevice_GetId(&new_default->IMMDevice_iface, &id)))
+        return;
+    notify_clients(flow, eConsole, id);
+    notify_clients(flow, eCommunications, id);
+    CoTaskMemFree(id);
+}
+
+static DWORD WINAPI jack_thread_proc(void *user)
+{
+    MMDevice *old_render, *old_capture;
+
+    SetThreadDescription(GetCurrentThread(), L"mmdevapi_jack_notification");
+    while (SUCCEEDED(reactos_wait_jack_change()))
+    {
+        EnterCriticalSection(&g_notif_lock);
+        old_render = MMDevice_def_play;
+        old_capture = MMDevice_def_rec;
+        reactos_refresh_devices(eAll);
+        notify_state_changes(eRender, old_render);
+        notify_state_changes(eCapture, old_capture);
+        LeaveCriticalSection(&g_notif_lock);
+    }
+    return 0;
+}
+#endif
+
 static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
 {
     MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
@@ -1638,6 +1693,18 @@ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEn
         if(!g_notif_thread)
             ERR("CreateThread failed: %lu\n", GetLastError());
     }
+#ifdef __REACTOS__
+    if(!g_jack_thread){
+        MMDevice *device;
+
+        reactos_refresh_devices(eAll);
+        LIST_FOR_EACH_ENTRY(device, &device_list, MMDevice, entry)
+            device->notified_state = device->state;
+        g_jack_thread = CreateThread(NULL, 0, jack_thread_proc, NULL, 0, NULL);
+        if(!g_jack_thread)
+            ERR("CreateThread failed: %lu\n", GetLastError());
+    }
+#endif
 
     LeaveCriticalSection(&g_notif_lock);
 
