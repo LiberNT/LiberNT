@@ -785,7 +785,9 @@ CFunctionGroupNode::EnableUnsolicitedResponse(
     ULONG Response = 0;
     NTSTATUS Status;
 
-    Verb = (m_CodecAddress << 28) | (NodeId << 20) | (AC_VERB_SET_UNSOLICITED_ENABLE << 8) | Enable | Tag;
+    ASSERT(Tag <= AC_UNSOL_TAG);
+    Verb = (m_CodecAddress << 28) | (NodeId << 20) | (AC_VERB_SET_UNSOLICITED_ENABLE << 8) |
+           (Enable ? AC_UNSOL_ENABLED : 0) | (Tag & AC_UNSOL_TAG);
     Status = m_Adapter->TransferVerb(Verb, &Response);
     if (!NT_SUCCESS(Status))
     {
