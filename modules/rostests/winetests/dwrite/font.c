@@ -9522,7 +9522,7 @@ static void test_variable_glyph_advances(void)
     ok(hr == S_OK, "Creating the fixture reference returned %#lx.\n", hr);
     if (FAILED(hr)) goto unregister_loader;
 
-    for (index = 0; index < 8; ++index)
+    for (index = 0; index < 10; ++index)
     {
         IDWriteFontResource *font_resource;
 
@@ -9535,6 +9535,8 @@ static void test_variable_glyph_advances(void)
                 check_gdi_wide_placements(factory, font_resource);
             else if (index < 7)
                 check_sideways_advances(factory, font_resource, index - 4);
+            else if (index > 7)
+                check_sideways_advances(factory, font_resource, index == 8 ? 1 : 2);
             if (index == 5 || index == 7)
                 check_nonuniform_sideways_advances(factory, font_resource, index == 7);
             IDWriteFontResource_Release(font_resource);
