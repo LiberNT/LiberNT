@@ -585,6 +585,10 @@ system_fallback_config[] =
 #endif
 
     { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
+#ifdef __REACTOS__
+    { "10480-104AF",              L"FreeSans" },
+#endif
+
 };
 
 struct text_source_context

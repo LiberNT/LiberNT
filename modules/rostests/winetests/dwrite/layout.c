@@ -5658,6 +5658,7 @@ static void test_system_fallback_scripts(void)
         L"\x169b\x1691\x168c\x1690\x168b\x169c",
         L"\x16a0\x16a2\x16a6",
         L"\x2d5c\x2d30\x2d4e\x2d30\x2d63\x2d49\x2d56\x2d5c",
+        L"\xd801\xdc96\xd801\xdc81\xd801\xdc84",
     };
     IDWriteFontFallback *fallback;
     IDWriteFactory2 *factory;
@@ -5697,10 +5698,17 @@ static void test_system_fallback_scripts(void)
                 {
                     for (j = position; j < position + min(length, count - position); ++j)
                     {
+                        UINT32 codepoint = g_source[j];
                         BOOL exists = FALSE;
 
-                        hr = IDWriteFont_HasCharacter(font, g_source[j], &exists);
-                        ok(hr == S_OK && exists, "HasCharacter returned %#lx, %d for U+%04x.\n", hr, exists, g_source[j]);
+                        if (IS_HIGH_SURROGATE(codepoint) && j + 1 < position + min(length, count - position)
+                                && IS_LOW_SURROGATE(g_source[j + 1]))
+                        {
+                            codepoint = 0x10000 + ((codepoint - 0xd800) << 10) + g_source[j + 1] - 0xdc00;
+                            ++j;
+                        }
+                        hr = IDWriteFont_HasCharacter(font, codepoint, &exists);
+                        ok(hr == S_OK && exists, "HasCharacter returned %#lx, %d for U+%04x.\n", hr, exists, codepoint);
                     }
                     IDWriteFont_Release(font);
                 }
