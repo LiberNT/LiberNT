@@ -52,7 +52,7 @@ START_TEST(PsKernelExtras2)
     PCOMMAND_LINE pCommandLine = Routine(L"PsQueryProcessCommandLine");
     PCREATE_THREAD_EX pCreateThreadEx = Routine(L"PsCreateSystemThreadEx");
     TEST_CONTAINER_ID_INFO Info;
-    UCHAR Section;
+    UCHAR Level, Section;
     NTSTATUS Status;
 
     if (pThreadCount)
@@ -68,9 +68,15 @@ START_TEST(PsKernelExtras2)
     if (pSignatureLevel)
     {
         Section = 0xA5;
-        trace("system process signature level %u, section %u\n", pSignatureLevel(PsInitialSystemProcess, &Section), Section);
-        ok(Section != 0xA5, "the section signature level was not written\n");
-        pSignatureLevel(PsGetCurrentProcess(), NULL);
+        Level = pSignatureLevel(PsInitialSystemProcess, &Section);
+        trace("system process signature level %u, section %u\n", Level, Section);
+        ok(Section != 0xA5, "the system section signature level was not written\n");
+        ok_eq_uint(pSignatureLevel(PsInitialSystemProcess, NULL), Level);
+
+        Section = 0xA5;
+        Level = pSignatureLevel(PsGetCurrentProcess(), &Section);
+        ok(Section != 0xA5, "the current section signature level was not written\n");
+        ok_eq_uint(pSignatureLevel(PsGetCurrentProcess(), NULL), Level);
     }
     else
     {
