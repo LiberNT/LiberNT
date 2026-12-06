@@ -10668,6 +10668,14 @@ struct test_download_listener
 {
     IDWriteFontDownloadListener IDWriteFontDownloadListener_iface;
     LONG refcount;
+    unsigned int calls;
+    IDWriteFontDownloadQueue *queue;
+    IUnknown *context;
+    HRESULT result;
+    DWORD thread;
+    UINT64 generation;
+    UINT32 remove_token;
+    HRESULT remove_hr;
 };
 
 static ULONG WINAPI download_listener_AddRef(IDWriteFontDownloadListener *iface)
@@ -10699,6 +10707,20 @@ static HRESULT WINAPI download_listener_QueryInterface(IDWriteFontDownloadListen
 static void WINAPI download_listener_DownloadCompleted(IDWriteFontDownloadListener *iface,
         IDWriteFontDownloadQueue *queue, IUnknown *context, HRESULT result)
 {
+    struct test_download_listener *listener = CONTAINING_RECORD(iface, struct test_download_listener,
+            IDWriteFontDownloadListener_iface);
+
+    ++listener->calls;
+    listener->queue = queue;
+    listener->context = context;
+    listener->result = result;
+    listener->thread = GetCurrentThreadId();
+    listener->generation = IDWriteFontDownloadQueue_GetGenerationCount(queue);
+    if (listener->remove_token)
+    {
+        listener->remove_hr = IDWriteFontDownloadQueue_RemoveListener(queue, listener->remove_token);
+        listener->remove_token = 0;
+    }
 }
 
 static const IDWriteFontDownloadListenerVtbl download_listener_vtbl =
@@ -10711,7 +10733,10 @@ static const IDWriteFontDownloadListenerVtbl download_listener_vtbl =
 
 static void test_font_download_queue(void)
 {
-    struct test_download_listener listener = {{&download_listener_vtbl}, 1};
+    struct test_download_listener listener =
+    {
+        .IDWriteFontDownloadListener_iface = {&download_listener_vtbl}, .refcount = 1,
+    };
     IDWriteFontDownloadQueue *queue, *queue2;
     IDWriteFactory3 *factory, *factory2;
     UINT32 token = 0, duplicate = 0, reused = 0;
@@ -10773,6 +10798,64 @@ static void test_font_download_queue(void)
     ref = IDWriteFactory3_Release(factory);
     ok(ref == 0, "factory not released, %lu\n", ref);
     ok(listener.refcount == 1, "Factory teardown left %ld listener references.\n", listener.refcount);
+}
+
+static void test_font_download_notifications(void)
+{
+    struct test_download_listener first =
+    {
+        .IDWriteFontDownloadListener_iface = {&download_listener_vtbl}, .refcount = 1, .remove_hr = E_PENDING,
+    };
+    struct test_download_listener second =
+    {
+        .IDWriteFontDownloadListener_iface = {&download_listener_vtbl}, .refcount = 1,
+    };
+    IUnknown *context = (IUnknown *)&first.IDWriteFontDownloadListener_iface;
+    IDWriteFontDownloadQueue *queue;
+    IDWriteFactory3 *factory;
+    UINT32 first_token = 0, second_token = 0;
+    HRESULT hr;
+
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory3)))
+    {
+        win_skip("GetFontDownloadQueue() is not supported.\n");
+        return;
+    }
+    hr = IDWriteFactory3_GetFontDownloadQueue(factory, &queue);
+    ok(hr == S_OK, "GetFontDownloadQueue returned %#lx.\n", hr);
+    IDWriteFactory3_Release(factory);
+    if (FAILED(hr))
+        return;
+
+    hr = IDWriteFontDownloadQueue_AddListener(queue, &first.IDWriteFontDownloadListener_iface, &first_token);
+    ok(hr == S_OK, "Adding the first listener returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    hr = IDWriteFontDownloadQueue_BeginDownload(queue, context);
+    ok(hr == S_OK && first.calls == 2, "BeginDownload returned %#lx and made %u callbacks.\n", hr, first.calls);
+    ok(first.queue == queue && first.context == context && first.thread == GetCurrentThreadId() && first.result == S_OK,
+            "Unexpected callback queue %p, context %p, thread %lu and result %#lx.\n",
+            first.queue, first.context, first.thread, first.result);
+    ok(first.generation == 1, "Callback observed generation %I64u.\n", first.generation);
+
+    hr = IDWriteFontDownloadQueue_AddListener(queue, &second.IDWriteFontDownloadListener_iface, &second_token);
+    ok(hr == S_OK, "Adding the second listener returned %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    first.remove_token = second_token;
+    hr = IDWriteFontDownloadQueue_BeginDownload(queue, NULL);
+    ok(hr == S_OK && first.calls == 3 && second.calls == 0,
+            "BeginDownload returned %#lx with %u and %u callbacks.\n", hr, first.calls, second.calls);
+    ok(first.remove_hr == S_OK && second.refcount == 1 && first.generation == 2,
+            "Callback removal returned %#lx, references %ld, generation %I64u.\n",
+            first.remove_hr, second.refcount, first.generation);
+
+done:
+    IDWriteFontDownloadQueue_Release(queue);
+    ok(first.refcount == 1 && second.refcount == 1, "Listener references are %ld and %ld.\n",
+            first.refcount, second.refcount);
 }
 
 START_TEST(font)
@@ -10851,6 +10934,7 @@ START_TEST(font)
     test_CreateFontCollectionFromFontSet();
     test_GetMatchingFontsByLOGFONT();
     test_font_download_queue();
+    test_font_download_notifications();
 
     IDWriteFactory_Release(factory);
 }

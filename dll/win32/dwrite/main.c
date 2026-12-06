@@ -632,6 +632,7 @@ struct dwritefactory
     IDWriteFontDownloadListener **download_listeners;
     UINT32 download_listener_count;
     size_t download_listener_capacity;
+    UINT64 download_generation;
 
     CRITICAL_SECTION cs;
 };
@@ -2408,14 +2409,47 @@ static HRESULT WINAPI dwritefontdownloadqueue_RemoveListener(IDWriteFontDownload
 
 static BOOL WINAPI dwritefontdownloadqueue_IsEmpty(IDWriteFontDownloadQueue *iface)
 {
-    FIXME("%p stub!\n", iface);
+    TRACE("%p.\n", iface);
     return TRUE;
 }
 
 static HRESULT WINAPI dwritefontdownloadqueue_BeginDownload(IDWriteFontDownloadQueue *iface, IUnknown *context)
 {
-    FIXME("%p, %p stub!\n", iface, context);
-    return E_NOTIMPL;
+    struct dwritefactory *factory = impl_from_IDWriteFontDownloadQueue(iface);
+    IDWriteFontDownloadListener *listener;
+    UINT32 count, i;
+
+    TRACE("%p, %p.\n", iface, context);
+
+    IDWriteFontDownloadQueue_AddRef(iface);
+    EnterCriticalSection(&factory->cs);
+    ++factory->download_generation;
+    count = factory->download_listener_count;
+    LeaveCriticalSection(&factory->cs);
+
+    if (context && SUCCEEDED(IUnknown_QueryInterface(context, &IID_IDWriteFontDownloadListener, (void **)&listener)))
+    {
+        IDWriteFontDownloadListener_DownloadCompleted(listener, iface, context, S_OK);
+        IDWriteFontDownloadListener_Release(listener);
+    }
+
+    for (i = 0; i < count; ++i)
+    {
+        EnterCriticalSection(&factory->cs);
+        listener = factory->download_listeners[i];
+        if (listener)
+            IDWriteFontDownloadListener_AddRef(listener);
+        LeaveCriticalSection(&factory->cs);
+
+        if (listener)
+        {
+            IDWriteFontDownloadListener_DownloadCompleted(listener, iface, context, S_OK);
+            IDWriteFontDownloadListener_Release(listener);
+        }
+    }
+
+    IDWriteFontDownloadQueue_Release(iface);
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritefontdownloadqueue_CancelDownload(IDWriteFontDownloadQueue *iface)
@@ -2426,8 +2460,15 @@ static HRESULT WINAPI dwritefontdownloadqueue_CancelDownload(IDWriteFontDownload
 
 static UINT64 WINAPI dwritefontdownloadqueue_GetGenerationCount(IDWriteFontDownloadQueue *iface)
 {
-    FIXME("%p stub!\n", iface);
-    return 0;
+    struct dwritefactory *factory = impl_from_IDWriteFontDownloadQueue(iface);
+    UINT64 generation;
+
+    TRACE("%p.\n", iface);
+
+    EnterCriticalSection(&factory->cs);
+    generation = factory->download_generation;
+    LeaveCriticalSection(&factory->cs);
+    return generation;
 }
 
 static const struct IDWriteFontDownloadQueueVtbl dwritefontdownloadqueue_vtbl =
