@@ -9130,6 +9130,92 @@ static void testowner_init(struct testowner_object *object)
     object->ref = 1;
 }
 
+static void test_variable_glyph_advances(void)
+{
+    static const float widths[] = {75.0f, 100.0f, 125.0f};
+    static const UINT16 glyphs[] = {1, 2};
+    static const INT32 varied_advances[] = {450, 600, 750};
+    IDWriteInMemoryFontFileLoader *loader;
+    IDWriteFactory6 *factory;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HGLOBAL data_handle;
+    const void *data;
+    DWORD size;
+    unsigned int index, i, glyph;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(2), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the advance fixture failed, error %lu.\n", GetLastError());
+    if (!resource) return;
+    data_handle = LoadResource(NULL, resource);
+    data = data_handle ? LockResource(data_handle) : NULL;
+    size = SizeofResource(NULL, resource);
+    ok(!!data && !!size, "Loading the advance fixture failed.\n");
+    if (!data || !size) return;
+
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory6)))
+    {
+        win_skip("Font resources are unavailable.\n");
+        return;
+    }
+
+    hr = IDWriteFactory6_CreateInMemoryFontFileLoader(factory, &loader);
+    ok(hr == S_OK, "Creating a memory font loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory6_RegisterFontFileLoader(factory, (IDWriteFontFileLoader *)loader);
+    ok(hr == S_OK, "Registering the memory font loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_loader;
+    hr = IDWriteInMemoryFontFileLoader_CreateInMemoryFontFileReference(loader, (IDWriteFactory *)factory,
+            data, size, NULL, &file);
+    ok(hr == S_OK, "Creating the fixture reference returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (index = 0; index < 3; ++index)
+    {
+        IDWriteFontResource *font_resource;
+
+        hr = IDWriteFactory6_CreateFontResource(factory, file, index, &font_resource);
+        ok(hr == S_OK, "Opening fixture face %u returned %#lx.\n", index, hr);
+        if (FAILED(hr)) continue;
+        for (i = 0; i < ARRAY_SIZE(widths); ++i)
+        {
+            DWRITE_FONT_AXIS_VALUE axis = { DWRITE_FONT_AXIS_TAG_WIDTH, widths[i] };
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+            INT32 advances[ARRAY_SIZE(glyphs)];
+            IDWriteFontFace5 *face;
+
+            hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_NONE, &axis, 1, &face);
+            ok(hr == S_OK, "Creating face %u at width %.1f returned %#lx.\n", index, widths[i], hr);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, FALSE);
+            ok(hr == S_OK, "Reading design advances on face %u returned %#lx.\n", index, hr);
+            if (SUCCEEDED(hr))
+                for (glyph = 0; glyph < ARRAY_SIZE(glyphs); ++glyph)
+                    ok(advances[glyph] == (index ? varied_advances[i] : 600),
+                            "Face %u at width %.1f glyph %u returned design advance %d.\n",
+                            index, widths[i], glyphs[glyph], advances[glyph]);
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
+            ok(hr == S_OK, "Reading design metrics on face %u returned %#lx.\n", index, hr);
+            if (SUCCEEDED(hr))
+                for (glyph = 0; glyph < ARRAY_SIZE(glyphs); ++glyph)
+                    ok(metrics[glyph].advanceWidth == varied_advances[i],
+                            "Face %u at width %.1f glyph %u returned metric advance %u.\n",
+                            index, widths[i], glyphs[glyph], metrics[glyph].advanceWidth);
+            IDWriteFontFace5_Release(face);
+        }
+        IDWriteFontResource_Release(font_resource);
+    }
+    IDWriteFontFile_Release(file);
+
+unregister_loader:
+    IDWriteFactory6_UnregisterFontFileLoader(factory, (IDWriteFontFileLoader *)loader);
+release_loader:
+    IDWriteInMemoryFontFileLoader_Release(loader);
+release_factory:
+    IDWriteFactory6_Release(factory);
+}
+
 static void test_inmemory_file_loader(void)
 {
     IDWriteFontFileStream *stream, *stream2, *stream3;
@@ -10744,6 +10830,7 @@ START_TEST(font)
     test_ReadFileFragment();
     test_GetDesignGlyphMetrics();
     test_GetDesignGlyphAdvances();
+    test_variable_glyph_advances();
     test_IsMonospacedFont();
     test_GetGlyphRunOutline();
     test_GetEudcFontCollection();

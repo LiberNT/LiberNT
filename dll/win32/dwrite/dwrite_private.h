@@ -306,6 +306,8 @@ struct dwrite_fontface
     DWRITE_FONT_FACE_TYPE type;
     DWRITE_FONT_METRICS1 metrics;
     DWRITE_CARET_METRICS caret;
+    UINT16 shared_hvar_glyph_count;
+    UINT16 shared_hvar_advance;
     struct
     {
         unsigned int ascent;
@@ -631,6 +633,7 @@ struct dwrite_colorglyph {
 };
 
 extern UINT16 opentype_get_glyph_design_advance(struct dwrite_fontface *face, UINT16 glyph, BOOL vertical);
+extern UINT16 opentype_get_shared_hvar_advance(const struct file_stream_desc *desc, UINT16 *advance);
 extern HRESULT opentype_get_colr_glyph(const struct dwrite_fonttable *table, UINT16 glyph,
         struct dwrite_colorglyph *color_glyph);
 extern void opentype_colr_next_glyph(const struct dwrite_fonttable *table,

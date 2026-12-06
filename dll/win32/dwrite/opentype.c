@@ -30,6 +30,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 #define MS_HHEA_TAG DWRITE_MAKE_OPENTYPE_TAG('h','h','e','a')
 #define MS_VHEA_TAG DWRITE_MAKE_OPENTYPE_TAG('v','h','e','a')
 #define MS_HMTX_TAG DWRITE_MAKE_OPENTYPE_TAG('h','m','t','x')
+#define MS_HVAR_TAG DWRITE_MAKE_OPENTYPE_TAG('H','V','A','R')
 #define MS_VMTX_TAG DWRITE_MAKE_OPENTYPE_TAG('v','m','t','x')
 #define MS_OTTO_TAG DWRITE_MAKE_OPENTYPE_TAG('O','T','T','O')
 #define MS_OS2_TAG  DWRITE_MAKE_OPENTYPE_TAG('O','S','/','2')
@@ -4205,6 +4206,41 @@ UINT16 opentype_get_glyph_design_advance(struct dwrite_fontface *face, UINT16 gl
     get_long_metric(&face->IDWriteFontFace5_iface, glyph, vertical ? MS_VHEA_TAG : MS_HHEA_TAG,
             vertical ? MS_VMTX_TAG : MS_HMTX_TAG, &advance, NULL);
     return advance;
+}
+
+UINT16 opentype_get_shared_hvar_advance(const struct file_stream_desc *desc, UINT16 *advance)
+{
+    struct dwrite_fonttable table;
+    UINT16 count;
+    BOOL has_hvar;
+
+    opentype_get_font_table(desc, MS_HHEA_TAG, &table);
+    if (!table.data) return 0;
+    count = table_read_be_word(&table, FIELD_OFFSET(struct tt_hhea, numberOfMetrics));
+    IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+    if (count != 1) return 0;
+
+    opentype_get_font_table(desc, MS_HVAR_TAG, &table);
+    if (!table.data) return 0;
+    has_hvar = table_read_be_dword(&table, 0) == 0x00010000;
+    IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+    if (!has_hvar) return 0;
+
+    opentype_get_font_table(desc, MS_HMTX_TAG, &table);
+    if (!table.data) return 0;
+    if (table.size < sizeof(struct tt_long_metric))
+    {
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+        return 0;
+    }
+    *advance = table_read_be_word(&table, FIELD_OFFSET(struct tt_long_metric, advance));
+    IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+
+    opentype_get_font_table(desc, MS_MAXP_TAG, &table);
+    if (!table.data) return 0;
+    count = table_read_be_word(&table, FIELD_OFFSET(struct maxp, num_glyphs));
+    IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+    return count;
 }
 
 static HRESULT get_glyph_origin_metrics(struct dwrite_fontface *face, UINT16 glyph,

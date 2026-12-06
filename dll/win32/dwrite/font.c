@@ -1571,6 +1571,8 @@ static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_
     switch (measuring_mode)
     {
         case DWRITE_MEASURING_MODE_NATURAL:
+            if (!is_sideways && glyph < fontface->shared_hvar_glyph_count)
+                return fontface->shared_hvar_advance;
             advance = fontface_get_glyph_advance(fontface, fontface->metrics.designUnitsPerEm, glyph,
                     measuring_mode, &has_contours);
             if (has_contours)
@@ -6238,6 +6240,8 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
     stream_desc.face_index = desc->index;
     opentype_get_font_metrics(&stream_desc, &fontface->metrics, &fontface->caret);
     opentype_get_font_typo_metrics(&stream_desc, &fontface->typo_metrics.ascent, &fontface->typo_metrics.descent);
+    if (fontface->axis_value_count && !(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
+        fontface->shared_hvar_glyph_count = opentype_get_shared_hvar_advance(&stream_desc, &fontface->shared_hvar_advance);
     if (desc->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) {
         /* TODO: test what happens if caret is already slanted */
         if (fontface->caret.slopeRise == 1) {
