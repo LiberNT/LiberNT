@@ -1522,7 +1522,7 @@ static INT32 fontface_convert_gdi_vertical_metric(double pixels, float ppem, uns
 }
 
 static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, float size, UINT32 height,
-        BOOL nonuniform)
+        BOOL nonuniform, double *pixel_advance)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     float ppem = nonuniform ? size : fontface_get_gdi_ppem(size);
@@ -1533,18 +1533,19 @@ static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, f
     advance = ceil(fontface_scale_gdi_vertical_metric(height, scaler_ppem, upem) - 0.5);
     if (advance && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
         ++advance;
+    if (pixel_advance) *pixel_advance = advance;
     return fontface_convert_gdi_vertical_metric(advance, ppem, upem);
 }
 
 static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, float size, UINT16 glyph, INT32 origin,
-        BOOL nonuniform, INT32 *top_bearing)
+        BOOL nonuniform, double advance, DWRITE_GLYPH_METRICS *fit_metrics)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     float ppem = nonuniform ? size : fontface_get_gdi_ppem(size);
     float scaler_ppem = nonuniform && fontface->force_integer_ppem ? fontface_get_gdi_ppem(size) : ppem;
     double pixels = floor(fontface_scale_gdi_vertical_metric(origin, scaler_ppem, upem) + 0.5);
 
-    if (top_bearing && ppem >= 1.0f)
+    if (fit_metrics && ppem >= 1.0f)
     {
         struct get_glyph_bbox_params params;
         RECT bounds;
@@ -1559,7 +1560,11 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         params.m = identity_2x2;
         params.bbox = &bounds;
         if (!UNIX_CALL(get_glyph_bbox, &params))
-            *top_bearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top, ppem, upem);
+        {
+            fit_metrics->topSideBearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top, ppem, upem);
+            fit_metrics->bottomSideBearing = fontface_convert_gdi_vertical_metric(advance - pixels - bounds.bottom,
+                    ppem, upem);
+        }
     }
 
     return fontface_convert_gdi_vertical_metric(pixels, ppem, upem);
@@ -1572,7 +1577,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     DWRITE_MEASURING_MODE mode;
     FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f;
-    BOOL use_design_origin, fit_top_bearing, nonuniform = FALSE;
+    BOOL use_design_origin, fit_bearings, nonuniform = FALSE;
     HRESULT hr = S_OK;
     UINT32 i;
 
@@ -1583,7 +1588,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m, FALSE, NULL));
     use_design_origin = size > 0.0f && isfinite(size) && m && m->m11 && m->m12 && m->m21 && m->m22 &&
             isfinite(m->m11) && isfinite(m->m12) && isfinite(m->m21) && isfinite(m->m22);
-    fit_top_bearing = !is_sideways && !fontface->simulations &&
+    fit_bearings = !is_sideways && !fontface->simulations &&
             (!m || (!m->m12 && !m->m21 && m->m11 == m->m22 && m->m11 > 0.0f));
     if (fontface_get_gdi_transform_scales(m, &scale_x, &scale_y))
     {
@@ -1599,6 +1604,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         DWRITE_GLYPH_METRICS *ret = metrics + i;
         DWRITE_GLYPH_METRICS design;
         struct dwrite_glyph_metrics original;
+        double advance = 0.0;
 
         hr = fontface_get_design_glyph_metrics(fontface, glyphs + i, 1, &design, TRUE, &original);
         if (FAILED(hr))
@@ -1612,7 +1618,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         SCALE_METRIC(topSideBearing);
         if (height_size > 0.0f && isfinite(height_size))
             ret->advanceHeight = (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) ? design.advanceHeight :
-                    fontface_get_gdi_vertical_advance(fontface, height_size, design.advanceHeight, nonuniform);
+                    fontface_get_gdi_vertical_advance(fontface, height_size, design.advanceHeight, nonuniform, &advance);
         else
             SCALE_METRIC(advanceHeight);
         SCALE_METRIC(bottomSideBearing);
@@ -1621,7 +1627,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         else if (original.has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
                 fontface->metrics.designUnitsPerEm)
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, height_size, glyphs[i], design.verticalOriginY,
-                    nonuniform, fit_top_bearing ? &ret->topSideBearing : NULL);
+                    nonuniform, advance, fit_bearings ? ret : NULL);
         else
         {
             design.verticalOriginY = fontface->typo_metrics.ascent;
@@ -1763,7 +1769,7 @@ static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_
             {
                 if (FAILED(fontface_get_vertical_design_advance(fontface, glyph, FALSE, &height))) return 0;
                 if (use_design_height) return height;
-                return fontface_get_gdi_vertical_advance(fontface, size, height, nonuniform);
+                return fontface_get_gdi_vertical_advance(fontface, size, height, nonuniform, NULL);
             }
             return fontface_get_gdi_design_advance(fontface, measuring_mode, size, glyph);
         default:

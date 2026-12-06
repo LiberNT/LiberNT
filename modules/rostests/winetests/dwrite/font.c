@@ -9466,14 +9466,20 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                 if (!bold)
                 {
                     static const INT32 top[] = {212, 182};
+                    static const INT32 bottom[] = {364, 182};
 
                     hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.5f, NULL, FALSE,
                             glyph_indices, ARRAY_SIZE(glyph_indices), metrics, FALSE);
                     ok(hr == S_OK, "Reading GDI vertical top bearings returned %#lx.\n", hr);
                     if (SUCCEEDED(hr))
                         for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                        {
                             ok(metrics[i].topSideBearing == top[i], "GDI top bearing %u was %d, expected %d.\n",
                                     i, metrics[i].topSideBearing, top[i]);
+                            ok(metrics[i].bottomSideBearing == bottom[i],
+                                    "GDI bottom bearing %u was %d, expected %d.\n", i,
+                                    metrics[i].bottomSideBearing, bottom[i]);
+                        }
                 }
                 for (sideways = 0; sideways < 2; ++sideways)
                 {

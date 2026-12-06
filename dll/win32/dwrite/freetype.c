@@ -805,7 +805,7 @@ static NTSTATUS get_glyph_bbox(void *args)
     if (params->round_to_nearest)
     {
         bbox.xMin = (bbox.xMin + 32) >> 6;
-        bbox.yMin = (bbox.yMin + 32) >> 6;
+        bbox.yMin = (bbox.yMin + 31) >> 6;
         bbox.xMax = (bbox.xMax + 32) >> 6;
         bbox.yMax = (bbox.yMax + 32) >> 6;
     }
