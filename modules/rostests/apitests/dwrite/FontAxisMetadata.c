@@ -579,6 +579,89 @@ static void check_outline_glyph_image_data(IDWriteFontFace5 *face)
     }
 }
 
+static void test_png_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *path)
+{
+    static const UINT32 codepoints[] = {0x1f600, 0x2764};
+    static const UINT32 expected_sizes[] = {3390, 1145};
+    static const UINT32 sizes[] = {16, 109, 200};
+    static const BYTE signature[] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+    IDWriteFontFaceReference1 *reference;
+    DWRITE_GLYPH_IMAGE_FORMATS formats;
+    DWRITE_GLYPH_IMAGE_DATA data = {0};
+    IDWriteFontFace5 *face;
+    IDWriteFontFile *file;
+    UINT16 glyphs[ARRAYSIZE(codepoints)];
+    UINT32 ids[ARRAYSIZE(codepoints)] = {0}, i, j;
+    void *context = NULL;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating the bitmap fixture returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the bitmap font reference returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+    IDWriteFontFaceReference1_Release(reference);
+    ok(hr == S_OK, "Creating the bitmap font face returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    formats = IDWriteFontFace5_GetGlyphImageFormats(face);
+    ok(formats == (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_PNG),
+       "Unexpected bitmap face formats %#x.\n", formats);
+    hr = IDWriteFontFace5_GetGlyphIndices(face, codepoints, ARRAYSIZE(codepoints), glyphs);
+    ok(hr == S_OK && glyphs[0] && glyphs[1], "Mapping bitmap glyphs returned %#lx.\n", hr);
+    if (SUCCEEDED(hr) && glyphs[0] && glyphs[1])
+    {
+        for (i = 0; i < ARRAYSIZE(glyphs); ++i)
+        {
+            formats = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE;
+            hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[i], 100, 120, &formats);
+            ok(hr == S_OK && formats == DWRITE_GLYPH_IMAGE_FORMATS_PNG,
+               "Glyph %u in range returned %#lx, formats %#x.\n", glyphs[i], hr, formats);
+            hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[i], 108, 108, &formats);
+            ok(hr == S_OK && formats == DWRITE_GLYPH_IMAGE_FORMATS_NONE,
+               "Glyph %u outside the strike returned %#lx, formats %#x.\n", glyphs[i], hr, formats);
+
+            for (j = 0; j < ARRAYSIZE(sizes); ++j)
+            {
+                hr = IDWriteFontFace5_GetGlyphImageData(face, glyphs[i], sizes[j],
+                        DWRITE_GLYPH_IMAGE_FORMATS_PNG, &data, &context);
+                ok(hr == S_OK, "Glyph %u at %u ppem returned %#lx.\n", glyphs[i], sizes[j], hr);
+                if (FAILED(hr))
+                    continue;
+                ok(data.imageDataSize == expected_sizes[i] && data.imageData &&
+                   data.imageDataSize >= sizeof(signature) && !memcmp(data.imageData, signature, sizeof(signature)),
+                   "Glyph %u at %u ppem returned %u bytes of image data.\n", glyphs[i], sizes[j], data.imageDataSize);
+                ok(data.pixelsPerEm == 109 && data.pixelSize.width == 136 && data.pixelSize.height == 128,
+                   "Glyph %u returned %u ppem and pixel size %ux%u.\n", glyphs[i], data.pixelsPerEm,
+                   data.pixelSize.width, data.pixelSize.height);
+                ok(data.horizontalLeftOrigin.x == 0 && data.horizontalLeftOrigin.y == 101 &&
+                   data.horizontalRightOrigin.x == 136 && data.horizontalRightOrigin.y == 101 &&
+                   data.verticalTopOrigin.x == 68 && data.verticalTopOrigin.y == 101 &&
+                   data.verticalBottomOrigin.x == 68 && data.verticalBottomOrigin.y == 234,
+                   "Glyph %u returned unexpected bitmap origins.\n", glyphs[i]);
+                if (!j)
+                    ids[i] = data.uniqueDataId;
+                ok(data.uniqueDataId == ids[i], "Glyph %u changed its image ID at %u ppem.\n", glyphs[i], sizes[j]);
+                if (data.imageData)
+                    IDWriteFontFace5_ReleaseGlyphImageData(face, context);
+            }
+        }
+        ok(ids[0] != ids[1], "Distinct PNG images returned the same ID %u.\n", ids[0]);
+    }
+    hr = IDWriteFontFace5_GetGlyphImageData(face, 0, 109, DWRITE_GLYPH_IMAGE_FORMATS_PNG, &data, &context);
+    ok(hr == S_OK && !data.imageData && !data.imageDataSize && !context,
+       "The glyph without a PNG image returned %#lx and %u bytes.\n", hr, data.imageDataSize);
+    if (SUCCEEDED(hr) && data.imageData)
+        IDWriteFontFace5_ReleaseGlyphImageData(face, context);
+    IDWriteFontFace5_Release(face);
+}
+
 static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDWriteFontResource *resource,
                             DWRITE_FONT_SIMULATIONS simulations)
 {
@@ -4407,5 +4490,8 @@ START_TEST(FontAxisMetadata)
     test_system_font_set_lifetime(factory);
     test_system_font_set_late_view();
     test_system_font_expiration();
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_FIXTURE", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+        test_png_glyph_image_data(factory, directory);
     IDWriteFactory7_Release(factory);
 }
