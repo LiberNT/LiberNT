@@ -269,7 +269,11 @@ system_fallback_config[] =
 #else
     { "0780-07BF",              L"Noto Sans Thaana" },
 #endif
+#ifdef __REACTOS__
+    { "07C0-07FF",              L"Noto Sans NKo, Verdana" },
+#else
     { "07C0-07FF",              L"Noto Sans NKo" },
+#endif
     { "0800-083F",              L"Noto Sans Samaritan" },
     { "0840-085F",              L"Noto Sans Mandaic" },
 
