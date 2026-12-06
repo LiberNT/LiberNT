@@ -57,6 +57,8 @@ NTSTATUS ResetHDAController(PFDO_CONTEXT fdoCtx, BOOLEAN wakeup) {
 		return STATUS_DEVICE_POWER_FAILURE;
 	}
 
+	hda_write32(fdoCtx, GCTL, gctl | HDA_GCTL_UNSOL);
+
 	//Wait for codecs to finish their own reset sequence. Delay from VoodooHDA so it resets properly
 	udelay(1000);
 
