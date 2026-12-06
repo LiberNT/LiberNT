@@ -6595,7 +6595,7 @@ static void test_proportional_line_leading(void)
 
 static void test_font_line_gap(void)
 {
-    static const UINT32 uses_gap[] =
+    static const DWRITE_FONT_LINE_GAP_USAGE uses_gap[] =
     {
         DWRITE_FONT_LINE_GAP_USAGE_DISABLED, DWRITE_FONT_LINE_GAP_USAGE_ENABLED, DWRITE_FONT_LINE_GAP_USAGE_DEFAULT,
     };
@@ -6671,6 +6671,47 @@ static void test_font_line_gap(void)
     else
         win_skip("IDWriteTextLayout3 is not supported.\n");
     IDWriteTextLayout_Release(layout);
+
+    for (i = 0; i < 2; ++i)
+    {
+        DWRITE_LINE_SPACING spacing = {DWRITE_LINE_SPACING_METHOD_DEFAULT};
+        DWRITE_LINE_METRICS1 initial, explicit_gap;
+
+        hr = IDWriteFactory_CreateGdiCompatibleTextLayout(factory, L"A", 1, format, 100.0f, 100.0f,
+                1.0f, NULL, !!i, &layout);
+        ok(hr == S_OK, "CreateGdiCompatibleTextLayout returned %#lx.\n", hr);
+        if (FAILED(hr))
+            continue;
+        if (FAILED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+        {
+            win_skip("IDWriteTextLayout3 is not supported.\n");
+            IDWriteTextLayout_Release(layout);
+            break;
+        }
+        winetest_push_context("GDI natural %u", i);
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &initial, 1, &count);
+        ok(hr == S_OK && count == 1, "Initial GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        spacing.fontLineGapUsage = DWRITE_FONT_LINE_GAP_USAGE_ENABLED;
+        hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &explicit_gap, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(explicit_gap.height > initial.height && explicit_gap.baseline > initial.baseline,
+                "Expected a larger height and baseline with a gap, got %f and %f versus %f and %f.\n",
+                explicit_gap.height, explicit_gap.baseline, initial.height, initial.baseline);
+        spacing.fontLineGapUsage = DWRITE_FONT_LINE_GAP_USAGE_DISABLED;
+        hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &line, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(float_eq(line.height, initial.height) && float_eq(line.baseline, initial.baseline),
+                "Gap disabled gave height %f and baseline %f, expected %f and %f.\n",
+                line.height, line.baseline, initial.height, initial.baseline);
+        winetest_pop_context();
+        IDWriteTextLayout3_Release(layout3);
+        IDWriteTextLayout_Release(layout);
+    }
+
     IDWriteTextFormat_Release(format);
     IDWriteFontCollection_Release(collection);
     IDWriteFactory_UnregisterFontCollectionLoader(factory, collection_loader);

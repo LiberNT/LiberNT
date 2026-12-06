@@ -624,6 +624,14 @@ static void layout_set_cluster_metrics(struct dwrite_textlayout *layout, const s
 
 #define SCALE_FONT_METRIC(metric, emSize, metrics) ((FLOAT)(metric) * (emSize) / (FLOAT)(metrics)->designUnitsPerEm)
 
+#ifdef __REACTOS__
+static BOOL layout_uses_font_line_gap(const struct dwrite_textlayout *layout, DWRITE_FONT_LINE_GAP_USAGE usage)
+{
+    return usage != DWRITE_FONT_LINE_GAP_USAGE_DISABLED &&
+            (usage != DWRITE_FONT_LINE_GAP_USAGE_DEFAULT || !is_layout_gdi_compatible(layout));
+}
+#endif
+
 static void layout_get_font_metrics(const struct dwrite_textlayout *layout, IDWriteFontFace *fontface, float emsize,
     DWRITE_FONT_METRICS *fontmetrics)
 {
@@ -635,7 +643,7 @@ static void layout_get_font_metrics(const struct dwrite_textlayout *layout, IDWr
     else
         IDWriteFontFace_GetMetrics(fontface, fontmetrics);
 #ifdef __REACTOS__
-    if (layout->format.spacing.fontLineGapUsage == DWRITE_FONT_LINE_GAP_USAGE_DISABLED)
+    if (!layout_uses_font_line_gap(layout, layout->format.spacing.fontLineGapUsage))
         fontmetrics->lineGap = 0;
 #endif
 }
@@ -5560,8 +5568,8 @@ static HRESULT WINAPI dwritetextlayout3_SetLineSpacing(IDWriteTextLayout4 *iface
     HRESULT hr;
 
 #ifdef __REACTOS__
-    BOOL gap_changed = (layout->format.spacing.fontLineGapUsage == DWRITE_FONT_LINE_GAP_USAGE_DISABLED) !=
-            (spacing->fontLineGapUsage == DWRITE_FONT_LINE_GAP_USAGE_DISABLED);
+    BOOL gap_changed = layout_uses_font_line_gap(layout, layout->format.spacing.fontLineGapUsage) !=
+            layout_uses_font_line_gap(layout, spacing->fontLineGapUsage);
 #endif
 
     TRACE("%p, %p.\n", iface, spacing);
