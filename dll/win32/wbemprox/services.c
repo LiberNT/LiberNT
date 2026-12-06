@@ -1311,6 +1311,12 @@ static HRESULT WINAPI wbem_context_QueryInterface(
     {
         *obj = iface;
     }
+#ifdef __REACTOS__
+    else if ( IsEqualGUID( riid, &IID_IMarshal ) )
+    {
+        return WmiMarshalCreate( (IUnknown *)iface, WmiMarshalContext, obj );
+    }
+#endif
     else
     {
         FIXME("interface %s not implemented\n", debugstr_guid(riid));

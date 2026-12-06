@@ -18,6 +18,7 @@ list(APPEND SOURCE
     table.c
     wbemlocator.c
     wmidcpl.c
+    wmimarshal.c
     wmiobject.c
     wmipath.c
     wmistore.c

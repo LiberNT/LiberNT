@@ -930,6 +930,7 @@ windows/system32/wbem/mofcomp.exe
 windows/system32/wbem/mofd.dll
 windows/system32/wbem/wbemdisp.dll
 windows/system32/wbem/wbemprox.dll
+windows/system32/wbem/wbemsvc.dll
 windows/system32/wbem/wmic.exe
 windows/system32/wbem/wmisvc.dll
 windows/system32/wbem/wmiutils.dll
@@ -1450,6 +1451,7 @@ windows/syswow64/version.dll
 windows/syswow64/vssapi.dll
 windows/syswow64/wbem/wbemdisp.dll
 windows/syswow64/wbem/wbemprox.dll
+windows/syswow64/wbem/wbemsvc.dll
 windows/syswow64/wbem/wmiutils.dll
 windows/syswow64/wdmaud.drv
 windows/syswow64/webservices.dll
