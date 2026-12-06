@@ -236,6 +236,7 @@ extern void func_mbstring_bytecompare(void);
 extern void func_mbstring_casecompare(void);
 extern void func_mbstring_bytecasecompare(void);
 extern void func_string_case(void);
+extern void func_wstring_case(void);
 extern void func__ismbbkpunct_l(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
@@ -567,6 +568,7 @@ const struct test winetest_testlist[] =
     { "mbstring_casecompare", func_mbstring_casecompare },
     { "mbstring_bytecasecompare", func_mbstring_bytecasecompare },
     { "string_case", func_string_case },
+    { "wstring_case", func_wstring_case },
     { "_ismbbkpunct_l", func__ismbbkpunct_l },
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },
