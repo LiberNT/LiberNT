@@ -4521,14 +4521,6 @@ width_done:
     return S_OK;
 }
 
-static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
-    FLOAT pointX, FLOAT pointY, BOOL* is_trailinghit, BOOL* is_inside, DWRITE_HIT_TEST_METRICS *metrics)
-{
-    FIXME("%p, %.8e, %.8e, %p, %p, %p): stub\n", iface, pointX, pointY, is_trailinghit, is_inside, metrics);
-
-    return E_NOTIMPL;
-}
-
 static struct layout_effective_run *layout_get_effective_run_for_position(struct dwrite_textlayout *layout,
         UINT32 position)
 {
@@ -4554,6 +4546,95 @@ static FLOAT layout_get_empty_line_left(const struct dwrite_textlayout *layout)
     if (layout->format.textalignment == DWRITE_TEXT_ALIGNMENT_TRAILING)
         return rtl ? 0.0f : width;
     return rtl ? width : 0.0f;
+}
+
+struct layout_point_hit
+{
+    DWRITE_HIT_TEST_METRICS metrics;
+    FLOAT distance;
+    BOOL found;
+};
+
+static void layout_consider_point_hit(FLOAT x, const DWRITE_HIT_TEST_METRICS *candidate, struct layout_point_hit *hit)
+{
+    FLOAT distance = max(0.0f, max(candidate->left - x, x - (candidate->left + candidate->width)));
+
+    if (hit->found && (distance > hit->distance || (distance == hit->distance &&
+            !(candidate->left == x && hit->metrics.left != x) && !(candidate->width == 0.0f &&
+            hit->metrics.width > 0.0f && x >= candidate->left))))
+        return;
+    hit->metrics = *candidate;
+    hit->distance = distance;
+    hit->found = TRUE;
+}
+
+static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
+        FLOAT x, FLOAT y, BOOL *is_trailinghit, BOOL *is_inside, DWRITE_HIT_TEST_METRICS *metrics)
+{
+    struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    struct layout_effective_run *run;
+    DWRITE_HIT_TEST_METRICS candidate = {0};
+    struct layout_point_hit hit = {0};
+    struct layout_line *line;
+    FLOAT top;
+    HRESULT hr;
+
+    TRACE("%p, %.8e, %.8e, %p, %p, %p.\n", iface, x, y, is_trailinghit, is_inside, metrics);
+
+    if (!is_trailinghit || !is_inside || !metrics)
+        return E_INVALIDARG;
+    if (FAILED(hr = layout_compute_effective_runs(layout)))
+        return hr;
+    if (list_empty(&layout->lines))
+        return E_FAIL;
+
+    top = layout->metrics.top;
+    LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
+    {
+        if (y < top + line->metrics.height || !list_next(&layout->lines, &line->entry))
+            break;
+        top += line->metrics.height;
+    }
+
+    candidate.top = top + line->metrics.baseline - line->baseline;
+    candidate.height = line->height;
+    candidate.isText = TRUE;
+    LIST_FOR_EACH_ENTRY(run, &line->runs, struct layout_effective_run, line_entry)
+    {
+        FLOAT left = run->left + run->align_dx, before = 0.0f;
+        UINT32 cluster = run->first_cluster, position = run->start_position;
+
+        if (run->object)
+            continue;
+        candidate.bidiLevel = run->bidi_level;
+        for (; cluster < layout->cluster_count && position < run->start_position + run->length; ++cluster)
+        {
+            const DWRITE_CLUSTER_METRICS *cluster_metrics = &layout->clustermetrics[cluster];
+
+            candidate.textPosition = position;
+            candidate.length = cluster_metrics->isNewline ? 1 : cluster_metrics->length;
+            candidate.width = cluster_metrics->width;
+            candidate.left = run->bidi_level & 1 ? left + run->width - before - candidate.width : left + before;
+            layout_consider_point_hit(x, &candidate, &hit);
+            position += cluster_metrics->length;
+            before += cluster_metrics->width;
+        }
+    }
+
+    if (hit.found)
+        *metrics = hit.metrics;
+    else
+    {
+        candidate.textPosition = layout->length;
+        candidate.left = layout_get_empty_line_left(layout);
+        candidate.bidiLevel = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+        *metrics = candidate;
+    }
+    *is_inside = metrics->isText && x >= metrics->left && x <= metrics->left + metrics->width &&
+            y >= metrics->top && y <= metrics->top + metrics->height;
+    *is_trailinghit = metrics->width > 0.0f &&
+            ((x >= metrics->left + metrics->width * 0.5f) != !!(metrics->bidiLevel & 1));
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *iface,

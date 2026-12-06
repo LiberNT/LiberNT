@@ -7262,6 +7262,70 @@ static void test_layout_range_length(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_HitTestPoint(void)
+{
+    static const struct
+    {
+        FLOAT relative_x, relative_y;
+        BOOL inside, trailing;
+    } cases[] =
+    {
+        {0.25f, 0.50f, TRUE, FALSE},
+        {0.50f, 0.50f, TRUE, TRUE},
+        {0.75f, 0.50f, TRUE, TRUE},
+        {-0.50f, 0.50f, FALSE, FALSE},
+        {1.50f, 0.50f, FALSE, TRUE},
+        {0.25f, -0.50f, FALSE, FALSE},
+        {0.75f, 1.50f, FALSE, TRUE},
+    };
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS expected, result;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    BOOL trailing, inside;
+    FLOAT x, y;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a", 1, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &expected);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            for (i = 0; i < ARRAY_SIZE(cases); ++i)
+            {
+                x = expected.left + expected.width * cases[i].relative_x;
+                y = expected.top + expected.height * cases[i].relative_y;
+                hr = IDWriteTextLayout_HitTestPoint(layout, x, y, &trailing, &inside, &result);
+                ok(hr == S_OK, "%u: HitTestPoint returned %#lx.\n", i, hr);
+                if (FAILED(hr))
+                    continue;
+                ok(inside == cases[i].inside && trailing == cases[i].trailing,
+                        "%u: Unexpected flags %d, %d.\n", i, inside, trailing);
+                ok(result.textPosition == 0 && result.length == 1 && result.isText && !result.isTrimmed,
+                        "%u: Unexpected metrics %u, %u, %d, %d.\n", i, result.textPosition,
+                        result.length, result.isText, result.isTrimmed);
+                ok(result.left == expected.left && result.top == expected.top && result.width == expected.width &&
+                        result.height == expected.height, "%u: Unexpected hit geometry.\n", i);
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_HitTestEndPosition(void)
 {
     IDWriteFactory *factory = create_factory();
@@ -8039,6 +8103,7 @@ START_TEST(layout)
     test_text_format_axes();
     test_layout_range_length();
     test_HitTestEndPosition();
+    test_HitTestPoint();
     test_HitTestTextRange();
     test_HitTestTextPosition();
 
