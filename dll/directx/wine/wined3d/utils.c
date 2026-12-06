@@ -4070,6 +4070,11 @@ BOOL wined3d_adapter_no3d_init_format_info(struct wined3d_adapter *adapter)
     };
 
 #ifdef __REACTOS__
+    static const enum wined3d_format_id srgb_render_targets[] =
+    {
+        WINED3DFMT_B8G8R8A8_UNORM_SRGB,
+        WINED3DFMT_R8G8B8A8_UNORM_SRGB,
+    };
     static const enum wined3d_format_id vertex_formats[] =
     {
         WINED3DFMT_R32G32B32A32_FLOAT,
@@ -4102,6 +4107,15 @@ BOOL wined3d_adapter_no3d_init_format_info(struct wined3d_adapter *adapter)
     }
 
 #ifdef __REACTOS__
+    for (i = 0; i < ARRAY_SIZE(srgb_render_targets); ++i)
+    {
+        if (!(format = get_format_internal(adapter, srgb_render_targets[i])))
+            return FALSE;
+
+        format->caps[WINED3D_GL_RES_TYPE_TEX_2D] |= WINED3D_FORMAT_CAP_BLIT | WINED3D_FORMAT_CAP_RENDERTARGET;
+        format->caps[WINED3D_GL_RES_TYPE_RB] |= WINED3D_FORMAT_CAP_BLIT | WINED3D_FORMAT_CAP_RENDERTARGET;
+    }
+
     for (i = 0; i < ARRAY_SIZE(vertex_formats); ++i)
     {
         if (!(format = get_format_internal(adapter, vertex_formats[i])))
