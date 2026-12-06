@@ -142,6 +142,7 @@ extern void func_string_set(void);
 extern void func_wstring_set(void);
 extern void func_mbstring_length(void);
 extern void func_mbstring_search(void);
+extern void func_mbstring_span(void);
 extern void func__ismbbkpunct_l(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
@@ -407,6 +408,7 @@ const struct test winetest_testlist[] =
     { "wstring_set", func_wstring_set },
     { "mbstring_length", func_mbstring_length },
     { "mbstring_search", func_mbstring_search },
+    { "mbstring_span", func_mbstring_span },
     { "_ismbbkpunct_l", func__ismbbkpunct_l },
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },
