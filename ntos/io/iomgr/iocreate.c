@@ -603,7 +603,7 @@ IoCreateFileEx(
                          EaLength,
                          CreateFileType,
                          InternalParameters,
-                         Options,
+                         Options | IO_NO_PARAMETER_CHECKING,
                          (DriverContext != NULL && DriverContext->DeviceObjectHint != NULL) ?
                              IOP_USE_TOP_LEVEL_DEVICE_HINT : 0,
                          DriverContext);
