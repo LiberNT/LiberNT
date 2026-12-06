@@ -154,6 +154,7 @@ list(APPEND SOURCE
     mbstring_bytefill.c
     mbstring_reverse.c
     mbstring_token.c
+    mbstring_compare.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
