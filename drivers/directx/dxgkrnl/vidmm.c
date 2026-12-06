@@ -15339,9 +15339,12 @@ DxgkpVidMmRecoverAllocationOwned(
     if (Allocation->PersistentCpuMapping)
         return STATUS_SUCCESS;
 
-    CleanupStatus = DxgkpVidMmUnmapUserMappings(Allocation, TRUE);
+    CleanupStatus = DxgkpVidMmUnmapUserMappings(Allocation, FALSE);
     if (NT_SUCCESS(Status) && !NT_SUCCESS(CleanupStatus))
         Status = CleanupStatus;
+    /* A lock guarantees its address until the matching unlock, so a placement still locked from user mode stays owned. */
+    if (InterlockedCompareExchange(&Allocation->UserModeMappingCount, 0, 0) != 0)
+        return Status;
     /* CDD keeps painting through its permanent pointer into this placement, so the placement must stay owned. */
     if (InterlockedCompareExchangePointer((PVOID volatile *)&Allocation->RedirectionSurfaceHandle, NULL, NULL) != NULL &&
         Allocation->CpuAddress != NULL && Allocation->CpuAddress != Allocation->SystemMemory)
