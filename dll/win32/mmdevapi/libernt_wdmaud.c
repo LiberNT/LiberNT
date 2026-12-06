@@ -532,7 +532,42 @@ struct jack_watch
 {
     HANDLE filter;
     KSEVENTDATA data;
+    HCMNOTIFICATION notify;
 };
+
+static void release_jack_watch_filter(struct jack_watch *watch)
+{
+    HANDLE filter = InterlockedExchangePointer(&watch->filter, NULL);
+    DWORD bytes;
+
+    if (!filter)
+        return;
+    DeviceIoControl(filter, IOCTL_KS_DISABLE_EVENT, &watch->data, sizeof(watch->data), NULL, 0, &bytes, NULL);
+    CloseHandle(filter);
+}
+
+static DWORD CALLBACK jack_filter_changed(HCMNOTIFICATION notify, void *context, CM_NOTIFY_ACTION action,
+                                          CM_NOTIFY_EVENT_DATA *data, DWORD size)
+{
+    struct jack_watch *watch = context;
+
+    if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE)
+        release_jack_watch_filter(watch);
+    else if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED || action == CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE)
+        SetEvent(watch->data.EventHandle.Event);
+    return ERROR_SUCCESS;
+}
+
+static BOOL watch_jack_filter_removal(struct jack_watch *watch)
+{
+    CM_NOTIFY_FILTER filter;
+
+    ZeroMemory(&filter, sizeof(filter));
+    filter.cbSize = sizeof(filter);
+    filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE;
+    filter.u.DeviceHandle.hTarget = watch->filter;
+    return CM_Register_Notification(&filter, watch, jack_filter_changed, &watch->notify) == CR_SUCCESS;
+}
 
 static UINT add_jack_watches(EDataFlow flow, struct jack_watch *watches, UINT count, UINT max)
 {
@@ -563,6 +598,7 @@ static UINT add_jack_watches(EDataFlow flow, struct jack_watch *watches, UINT co
         ZeroMemory(&watch->data, sizeof(watch->data));
         watch->data.NotificationType = KSEVENTF_EVENT_HANDLE;
         watch->data.EventHandle.Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        watch->notify = NULL;
         if (!watch->data.EventHandle.Event ||
             !DeviceIoControl(watch->filter, IOCTL_KS_ENABLE_EVENT, &request, sizeof(request), &watch->data,
                              sizeof(watch->data), &bytes, NULL))
@@ -572,39 +608,81 @@ static UINT add_jack_watches(EDataFlow flow, struct jack_watch *watches, UINT co
             CloseHandle(watch->filter);
             continue;
         }
+        if (!watch_jack_filter_removal(watch))
+        {
+            release_jack_watch_filter(watch);
+            CloseHandle(watch->data.EventHandle.Event);
+            continue;
+        }
         count++;
     }
     return count;
 }
 
-/* Blocks until a jack of any endpoint reports a change of its information */
-HRESULT reactos_wait_jack_change(void)
+static const GUID audio_interface_category = {STATIC_KSCATEGORY_AUDIO};
+static HANDLE audio_interface_event;
+static HCMNOTIFICATION audio_interface_notify;
+
+static DWORD CALLBACK audio_interface_changed(HCMNOTIFICATION notify, void *context, CM_NOTIFY_ACTION action,
+                                              CM_NOTIFY_EVENT_DATA *data, DWORD size)
 {
-    struct jack_watch watches[MAXIMUM_WAIT_OBJECTS];
+    if (action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL || action == CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL)
+        SetEvent(context);
+    return ERROR_SUCCESS;
+}
+
+static BOOL watch_audio_interfaces(void)
+{
+    CM_NOTIFY_FILTER filter;
+    HANDLE event;
+
+    if (audio_interface_event)
+        return TRUE;
+    if (!(event = CreateEventW(NULL, FALSE, FALSE, NULL)))
+        return FALSE;
+    ZeroMemory(&filter, sizeof(filter));
+    filter.cbSize = sizeof(filter);
+    filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+    filter.u.DeviceInterface.ClassGuid = audio_interface_category;
+    if (CM_Register_Notification(&filter, event, audio_interface_changed, &audio_interface_notify) != CR_SUCCESS)
+    {
+        CloseHandle(event);
+        return FALSE;
+    }
+    audio_interface_event = event;
+    return TRUE;
+}
+
+/* Blocks until an audio device arrives or leaves, or a jack of any endpoint reports a change of its information */
+HRESULT reactos_wait_endpoint_change(void)
+{
+    struct jack_watch watches[MAXIMUM_WAIT_OBJECTS - 1];
     HANDLE events[MAXIMUM_WAIT_OBJECTS];
-    UINT count, i;
-    DWORD bytes, wait;
+    UINT count, waits, i;
+    DWORD wait;
 
     if (!open_wdmaud())
         return AUDCLNT_E_DEVICE_INVALIDATED;
 
     count = add_jack_watches(eRender, watches, 0, ARRAY_SIZE(watches));
     count = add_jack_watches(eCapture, watches, count, ARRAY_SIZE(watches));
-    if (!count)
-        return E_NOTIMPL;
 
     for (i = 0; i < count; i++)
         events[i] = watches[i].data.EventHandle.Event;
-    wait = WaitForMultipleObjects(count, events, FALSE, INFINITE);
+    waits = count;
+    if (watch_audio_interfaces())
+        events[waits++] = audio_interface_event;
+    if (!waits)
+        return E_NOTIMPL;
+    wait = WaitForMultipleObjects(waits, events, FALSE, INFINITE);
 
     for (i = 0; i < count; i++)
     {
-        DeviceIoControl(watches[i].filter, IOCTL_KS_DISABLE_EVENT, &watches[i].data, sizeof(watches[i].data), NULL, 0,
-                        &bytes, NULL);
+        CM_Unregister_Notification(watches[i].notify);
+        release_jack_watch_filter(&watches[i]);
         CloseHandle(watches[i].data.EventHandle.Event);
-        CloseHandle(watches[i].filter);
     }
-    return wait < WAIT_OBJECT_0 + count ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+    return wait < WAIT_OBJECT_0 + waits ? S_OK : HRESULT_FROM_WIN32(GetLastError());
 }
 
 static unsigned int render_form_factor_rank(EndpointFormFactor form_factor)

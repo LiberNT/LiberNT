@@ -191,7 +191,7 @@ struct reactos_endpoint_volume_state
 extern BOOL reactos_audio_driver_init(DriverFuncs *driver);
 extern void reactos_audio_driver_deinit(void);
 extern NTSTATUS reactos_mmdevapi_call(unsigned int code, void *args);
-extern HRESULT reactos_wait_jack_change(void);
+extern HRESULT reactos_wait_endpoint_change(void);
 extern HRESULT reactos_endpoint_volume_initialize(const GUID *guid,
                                                   struct reactos_endpoint_volume_state *state);
 extern void reactos_endpoint_volume_release(struct reactos_endpoint_volume_state *state);
