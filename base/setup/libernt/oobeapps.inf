@@ -7,7 +7,6 @@ ICU.x86
 LLVMpipe.amd64
 VCRedist.x64
 VCRedist.x86
-WineMono.x86
 WineGecko.x64
 WineGecko.wow64
 Chrome.x64
@@ -22,7 +21,6 @@ LLVMpipe.arm64
 VCRedist.arm64
 VCRedist.x64
 VCRedist.x86
-WineMono.arm64
 ; TODO: Wine Gecko for arm64 (WineHQ publishes no arm64 build of 2.47.4); mshtml cannot render HTML there
 Chrome.arm64
 Firefox.arm64
@@ -33,7 +31,6 @@ LLVMpipe.riscv64
 [Apps.x86]
 ICU.x86
 VCRedist.x86
-WineMono.x86
 WineGecko.x86
 Chrome.x86
 Firefox.x86
@@ -130,24 +127,6 @@ Type = "exe"
 Space = 41
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
-
-[WineMono.x86]
-Name = "Wine Mono 11.3.0 (.NET Framework)"
-Url = "https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-x86.msi"
-File = "wine-mono-11.3.0-x86.msi"
-Type = "msi"
-Space = 379
-Sha256 = "df2dfc1665c2511882e7cabd56eafd0c0a3d94e5a7e86f969277f6c189d418d3"
-Detect = "%10%\mono\mono-2.0\lib\mono\4.5\mscorlib.dll"
-
-[WineMono.arm64]
-Name = "Wine Mono 11.3.0 (.NET Framework, ARM64)"
-Url = "https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-arm64.msi"
-File = "wine-mono-11.3.0-arm64.msi"
-Type = "msi"
-Space = 404
-Sha256 = "b0c47d374efaf22cbff76cb10488ac2d1627b067e085aef7acec573884120e0f"
-Detect = "%10%\mono\mono-2.0\lib\mono\4.5\mscorlib.dll"
 
 ; Wine Gecko: the HTML engine of mshtml.dll. Without it, creating an HTML document (CLSID_HTMLDocument, the
 ; WebBrowser control's content) fails with CLASS_E_CLASSNOTAVAILABLE.
