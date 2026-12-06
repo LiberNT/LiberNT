@@ -24,13 +24,13 @@
 
 #include "config.h"
 
+#include <stdlib.h>
 #include <sys/types.h>
 #ifndef __REACTOS__
 #include <dlfcn.h>
 #else
 #include <stdarg.h>
 #include <stdio.h>
-#include <stdlib.h>
 #endif
 
 #if defined(HAVE_FT2BUILD_H) || defined(__REACTOS__)
@@ -40,6 +40,10 @@
 #include FT_OUTLINE_H
 #include FT_TRUETYPE_TABLES_H
 #include FT_SIZES_H
+#include FT_MULTIPLE_MASTERS_H
+#ifdef __REACTOS__
+#include FT_PARAMETER_TAGS_H
+#endif
 #endif /* HAVE_FT2BUILD_H */
 
 #include "ntstatus.h"
@@ -94,10 +98,12 @@ typedef struct
 #define pFT_Done_Face FT_Done_Face
 #define pFT_Done_FreeType FT_Done_FreeType
 #define pFT_Done_Glyph FT_Done_Glyph
+#define pFT_Done_MM_Var FT_Done_MM_Var
 #define pFT_Done_Size FT_Done_Size
 #define pFT_Get_First_Char FT_Get_First_Char
 #define pFT_Get_Glyph FT_Get_Glyph
 #define pFT_Get_Kerning FT_Get_Kerning
+#define pFT_Get_MM_Var FT_Get_MM_Var
 #define pFT_Get_Sfnt_Table FT_Get_Sfnt_Table
 #define pFT_Glyph_Copy FT_Glyph_Copy
 #define pFT_Glyph_Get_CBox FT_Glyph_Get_CBox
@@ -107,7 +113,6 @@ typedef struct
 #define pFT_Load_Glyph FT_Load_Glyph
 #define pFT_Matrix_Multiply FT_Matrix_Multiply
 #define pFT_MulDiv FT_MulDiv
-#define pFT_New_Memory_Face FT_New_Memory_Face
 #define pFT_New_Size FT_New_Size
 #define pFT_Outline_Copy FT_Outline_Copy
 #define pFT_Outline_Decompose FT_Outline_Decompose
@@ -118,6 +123,7 @@ typedef struct
 #define pFT_Outline_Transform FT_Outline_Transform
 #define pFT_Outline_Translate FT_Outline_Translate
 #define pFT_Set_Char_Size FT_Set_Char_Size
+#define pFT_Set_Var_Design_Coordinates FT_Set_Var_Design_Coordinates
 #define pFT_Set_Pixel_Sizes FT_Set_Pixel_Sizes
 #else
 static void *ft_handle = NULL;
@@ -126,10 +132,12 @@ MAKE_FUNCPTR(FT_Activate_Size);
 MAKE_FUNCPTR(FT_Done_Face);
 MAKE_FUNCPTR(FT_Done_FreeType);
 MAKE_FUNCPTR(FT_Done_Glyph);
+MAKE_FUNCPTR(FT_Done_MM_Var);
 MAKE_FUNCPTR(FT_Done_Size);
 MAKE_FUNCPTR(FT_Get_First_Char);
 MAKE_FUNCPTR(FT_Get_Glyph);
 MAKE_FUNCPTR(FT_Get_Kerning);
+MAKE_FUNCPTR(FT_Get_MM_Var);
 MAKE_FUNCPTR(FT_Get_Sfnt_Table);
 MAKE_FUNCPTR(FT_Glyph_Copy);
 MAKE_FUNCPTR(FT_Glyph_Get_CBox);
@@ -150,6 +158,7 @@ MAKE_FUNCPTR(FT_Outline_New);
 MAKE_FUNCPTR(FT_Outline_Transform);
 MAKE_FUNCPTR(FT_Outline_Translate);
 MAKE_FUNCPTR(FT_Set_Char_Size);
+MAKE_FUNCPTR(FT_Set_Var_Design_Coordinates);
 MAKE_FUNCPTR(FT_Set_Pixel_Sizes);
 #undef MAKE_FUNCPTR
 #endif
@@ -248,6 +257,9 @@ static NTSTATUS process_attach(void *args)
     LOAD_FUNCPTR(FT_Set_Char_Size)
     LOAD_FUNCPTR(FT_Set_Pixel_Sizes)
 #undef LOAD_FUNCPTR
+    pFT_Done_MM_Var = dlsym(ft_handle, "FT_Done_MM_Var");
+    pFT_Get_MM_Var = dlsym(ft_handle, "FT_Get_MM_Var");
+    pFT_Set_Var_Design_Coordinates = dlsym(ft_handle, "FT_Set_Var_Design_Coordinates");
 #endif
 
     if (pFT_Init_FreeType(&library) != 0)
@@ -289,6 +301,53 @@ static NTSTATUS process_detach(void *args)
     return STATUS_SUCCESS;
 }
 
+static FT_Error set_font_axis_coordinates(FT_Face face, const DWRITE_FONT_AXIS_VALUE *values, UINT32 count)
+{
+    FT_MM_Var *variation;
+    FT_Fixed *coords;
+    FT_Error error;
+    UINT32 i, j;
+
+#ifndef __REACTOS__
+    if (!pFT_Get_MM_Var || !pFT_Done_MM_Var || !pFT_Set_Var_Design_Coordinates)
+        return FT_Err_Unimplemented_Feature;
+#endif
+    if ((error = pFT_Get_MM_Var(face, &variation)))
+        return error;
+    if (!(coords = calloc(variation->num_axis, sizeof(*coords))))
+    {
+        pFT_Done_MM_Var(library, variation);
+        return FT_Err_Out_Of_Memory;
+    }
+
+    for (i = 0; i < variation->num_axis; ++i)
+    {
+        const FT_Var_Axis *axis = &variation->axis[i];
+
+        coords[i] = axis->def;
+        for (j = 0; j < count; ++j)
+        {
+            UINT32 tag = values[j].axisTag;
+            double scaled;
+            if (axis->tag != FT_MAKE_TAG(tag & 0xff, (tag >> 8) & 0xff, (tag >> 16) & 0xff, tag >> 24))
+                continue;
+
+            scaled = values[j].value * 65536.0;
+            if (scaled <= axis->minimum)
+                coords[i] = axis->minimum;
+            else if (scaled >= axis->maximum)
+                coords[i] = axis->maximum;
+            else
+                coords[i] = scaled < 0.0 ? (FT_Fixed)(scaled - 0.5) : (FT_Fixed)(scaled + 0.5);
+            break;
+        }
+    }
+    error = pFT_Set_Var_Design_Coordinates(face, variation->num_axis, coords);
+    free(coords);
+    pFT_Done_MM_Var(library, variation);
+    return error;
+}
+
 static NTSTATUS create_font_object(void *args)
 {
     struct create_font_object_params *params = args;
@@ -296,9 +355,27 @@ static NTSTATUS create_font_object(void *args)
     FT_Error fterror;
 
 #ifdef __REACTOS__
+    FT_Parameter parameter = {FT_PARAM_TAG_IGNORE_TRUETYPE_VVAR, NULL};
+    const FT_Open_Args open_args =
+    {
+        .flags = FT_OPEN_MEMORY | FT_OPEN_PARAMS,
+        .memory_base = params->data,
+        .memory_size = params->size,
+        .num_params = 1,
+        .params = &parameter,
+    };
+
     EnterCriticalSection(&library_cs);
-#endif
+    fterror = FT_Open_Face(library, &open_args, params->index, &face);
+#else
     fterror = pFT_New_Memory_Face(library, params->data, params->size, params->index, &face);
+#endif
+    if (!fterror && params->axis_value_count)
+    {
+        fterror = set_font_axis_coordinates(face, params->axis_values, params->axis_value_count);
+        if (fterror)
+            pFT_Done_Face(face);
+    }
 #ifdef __REACTOS__
     LeaveCriticalSection(&library_cs);
 #endif
@@ -975,6 +1052,8 @@ static NTSTATUS wow64_create_font_object(void *args)
         PTR32 data;
         UINT64 size;
         ULONG index;
+        PTR32 axis_values;
+        ULONG axis_value_count;
         PTR32 object;
     } const *params32 = args;
     struct create_font_object_params params =
@@ -982,6 +1061,8 @@ static NTSTATUS wow64_create_font_object(void *args)
         ULongToPtr(params32->data),
         params32->size,
         params32->index,
+        ULongToPtr(params32->axis_values),
+        params32->axis_value_count,
         ULongToPtr(params32->object),
     };
 

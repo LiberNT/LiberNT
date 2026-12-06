@@ -22,3 +22,5 @@
 
 /* @makedep: wine_test.ttf */
 1 RCDATA wine_test.ttf
+
+2 RCDATA variable_advance_test.ttc

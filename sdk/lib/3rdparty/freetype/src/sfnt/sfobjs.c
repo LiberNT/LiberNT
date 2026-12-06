@@ -28,6 +28,7 @@
 #include <freetype/tttags.h>
 #include <freetype/internal/services/svpscmap.h>
 #include <freetype/ftsnames.h>
+#include <freetype/ftparams.h>
 
 #ifdef TT_CONFIG_OPTION_GX_VAR_SUPPORT
 #include <freetype/internal/services/svmm.h>
@@ -898,6 +899,10 @@
           ignore_typographic_subfamily = TRUE;
         else if ( params[i].tag == FT_PARAM_TAG_IGNORE_SBIX )
           ignore_sbix = TRUE;
+        else if ( params[i].tag == FT_PARAM_TAG_IGNORE_TRUETYPE_VVAR &&
+                  tt_face_lookup_table( face, TTAG_glyf )           &&
+                  !tt_face_lookup_table( face, TTAG_CFF2 )          )
+          face->ignore_vvar = TRUE;
       }
     }
 

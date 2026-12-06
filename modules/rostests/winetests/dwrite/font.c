@@ -8872,7 +8872,7 @@ static void get_expected_glyph_origins(D2D1_POINT_2F baseline_origin, const DWRI
             if (run->isSideways)
             {
                 origins[i].x += get_scaled_metric(run, glyph_metrics[i].verticalOriginY, &metrics);
-                origins[i].y += metrics.designUnitsPerEm / (4.0f * run->fontEmSize);
+                origins[i].y += get_scaled_metric(run, glyph_metrics[i].advanceWidth, &metrics) * 0.5f;
             }
 
             origins[i].x -= run->glyphOffsets[i].advanceOffset;
@@ -8890,7 +8890,7 @@ static void get_expected_glyph_origins(D2D1_POINT_2F baseline_origin, const DWRI
             if (run->isSideways)
             {
                 origins[i].x += get_scaled_metric(run, glyph_metrics[i].verticalOriginY, &metrics);
-                origins[i].y += metrics.designUnitsPerEm / (4.0f * run->fontEmSize);
+                origins[i].y += get_scaled_metric(run, glyph_metrics[i].advanceWidth, &metrics) * 0.5f;
             }
 
             origins[i].x += run->glyphOffsets[i].advanceOffset;
@@ -8910,6 +8910,7 @@ static void test_ComputeGlyphOrigins(void)
         DWRITE_GLYPH_OFFSET offsets[2];
         unsigned int bidi_level;
         unsigned int sideways;
+        FLOAT em_size;
     }
     origins_tests[] =
     {
@@ -8921,6 +8922,8 @@ static void test_ComputeGlyphOrigins(void)
         { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 0, 1 },
         { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0 } }, 1, 1 },
         { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 1, 1 },
+        { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 0, 1, 16.0f },
+        { { 123.0f, 321.0f }, { 10.0f, 20.0f }, { { 0.3f, 0.5f }, { -0.1f, 0.9f } }, 1, 1, 45.0f },
     };
     IDWriteFactory4 *factory;
     DWRITE_GLYPH_RUN run;
@@ -8945,7 +8948,7 @@ static void test_ComputeGlyphOrigins(void)
     for (i = 0; i < ARRAY_SIZE(origins_tests); ++i)
     {
         run.fontFace = fontface;
-        run.fontEmSize = 32.0f;
+        run.fontEmSize = origins_tests[i].em_size ? origins_tests[i].em_size : 32.0f;
         run.glyphCount = 2;
         run.glyphIndices = glyphs;
         run.glyphAdvances = origins_tests[i].advances;
@@ -9216,6 +9219,463 @@ static void testowner_init(struct testowner_object *object)
 {
     object->IUnknown_iface.lpVtbl = &testownervtbl;
     object->ref = 1;
+}
+
+static void check_gdi_bold_advances(IDWriteFontResource *resource)
+{
+    static const struct
+    {
+        FLOAT size, ppdip;
+        INT32 regular, bold;
+    } cases[] =
+    {
+        {12.0f, 1.0f, 500, 583},
+        {20.0f, 1.0f, 550, 600},
+        {40.0f, 1.0f, 525, 550},
+        {64.0f, 1.0f, 531, 547},
+        {96.0f, 1.0f, 521, 531},
+        {128.0f, 1.0f, 523, 531},
+        {256.0f, 1.0f, 523, 527},
+        {37.0f, 1.5f, 518, 536},
+    };
+    const DWRITE_FONT_AXIS_VALUE width = { DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f };
+    const UINT16 glyph = 1;
+    unsigned int i, bold, natural;
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, bold ? DWRITE_FONT_SIMULATIONS_BOLD :
+                DWRITE_FONT_SIMULATIONS_NONE, &width, 1, &face);
+        ok(hr == S_OK, "Creating GDI advance face %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr)) continue;
+
+        for (i = 0; i < ARRAY_SIZE(cases); ++i)
+        {
+            for (natural = 0; natural < 2; ++natural)
+            {
+                INT32 expected = bold ? cases[i].bold : cases[i].regular;
+                DWRITE_GLYPH_METRICS metrics;
+                INT32 advance;
+
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, cases[i].size, cases[i].ppdip,
+                        NULL, natural, FALSE, 1, &glyph, &advance);
+                ok(hr == S_OK, "Reading GDI advance %u/%u/%u returned %#lx.\n", bold, i, natural, hr);
+                if (SUCCEEDED(hr))
+                    ok(advance == expected, "GDI advance %u/%u/%u was %d, expected %d.\n",
+                            bold, i, natural, advance, expected);
+
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, cases[i].size, cases[i].ppdip,
+                        NULL, natural, &glyph, 1, &metrics, FALSE);
+                ok(hr == S_OK, "Reading GDI metrics %u/%u/%u returned %#lx.\n", bold, i, natural, hr);
+                if (SUCCEEDED(hr))
+                    ok(metrics.advanceWidth == expected, "GDI metric advance %u/%u/%u was %u, expected %d.\n",
+                            bold, i, natural, metrics.advanceWidth, expected);
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+}
+
+static void check_gdi_wide_placements(IDWriteFactory6 *factory, IDWriteFontResource *resource)
+{
+    static const WCHAR text[] = L"AB";
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.5f, 0.0f, 0.0f, 1.5f, 0.0f, 0.0f},
+        {0.0f, 1.5f, -1.5f, 0.0f, 0.0f, 0.0f},
+        {-1.5f, 0.0f, 0.0f, 1.5f, 0.0f, 0.0f},
+    };
+    static const INT32 expected_advances[][2] = {{940, 1422}, {952, 1434}};
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    const DWRITE_SCRIPT_ANALYSIS analysis = {0};
+    DWRITE_SHAPING_TEXT_PROPERTIES text_props[2];
+    DWRITE_SHAPING_GLYPH_PROPERTIES glyph_props[2];
+    DWRITE_GLYPH_OFFSET offsets[2];
+    UINT16 clusters[2], glyphs[2];
+    IDWriteTextAnalyzer *analyzer;
+    IDWriteFontFace5 *face;
+    UINT32 bold, natural, count, i;
+    FLOAT advances[2];
+    HRESULT hr;
+
+    hr = IDWriteFactory6_CreateTextAnalyzer(factory, &analyzer);
+    ok(hr == S_OK, "Creating a text analyzer returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, bold ? DWRITE_FONT_SIMULATIONS_BOLD :
+                DWRITE_FONT_SIMULATIONS_NONE, &width, 1, &face);
+        ok(hr == S_OK, "Creating the wide advance face %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr)) continue;
+        count = 0;
+        hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, text, 2, (IDWriteFontFace *)face, FALSE, FALSE,
+                &analysis, L"en-us", NULL, NULL, NULL, 0, ARRAY_SIZE(glyphs), clusters, text_props,
+                glyphs, glyph_props, &count);
+        ok(hr == S_OK && count == 2, "Shaping the wide glyphs returned %#lx and %u glyphs.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            for (natural = 0; natural < 2; ++natural)
+            {
+                hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                        2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 37.0f, 1.5f, NULL, natural,
+                        FALSE, FALSE, &analysis, L"en-us", NULL, NULL, 0, advances, offsets);
+                ok(hr == S_OK, "Reading GDI placements %u/%u returned %#lx.\n", bold, natural, hr);
+                if (SUCCEEDED(hr))
+                {
+                    ok(float_eq(advances[0], (53 + bold) / 1.5f), "Placement %u/%u for A was %.8f.\n",
+                            bold, natural, advances[0]);
+                    ok(float_eq(advances[1], (79 + bold) / 1.5f), "Placement %u/%u for B was %.8f.\n",
+                            bold, natural, advances[1]);
+                }
+
+                for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+                {
+                    DWRITE_GLYPH_METRICS metrics[2];
+                    INT32 design[2];
+
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 37.0f, 1.5f, &transforms[i], natural,
+                            FALSE, count, glyphs, design);
+                    ok(hr == S_OK, "Transformed GDI advances %u/%u/%u returned %#lx.\n", bold, natural, i, hr);
+                    if (SUCCEEDED(hr))
+                        ok(design[0] == expected_advances[bold][0] && design[1] == expected_advances[bold][1],
+                                "Transformed GDI advances %u/%u/%u were %d and %d.\n", bold, natural, i,
+                                design[0], design[1]);
+
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 37.0f, 1.5f, &transforms[i], natural,
+                            glyphs, count, metrics, FALSE);
+                    ok(hr == S_OK, "Transformed GDI metrics %u/%u/%u returned %#lx.\n", bold, natural, i, hr);
+                    if (SUCCEEDED(hr))
+                        ok(metrics[0].advanceWidth == expected_advances[bold][0] &&
+                                metrics[1].advanceWidth == expected_advances[bold][1],
+                                "Transformed GDI widths %u/%u/%u were %u and %u.\n", bold, natural, i,
+                                metrics[0].advanceWidth, metrics[1].advanceWidth);
+
+                    hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                            2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 37.0f, 1.5f, &transforms[i],
+                            natural, FALSE, FALSE, &analysis, L"en-us", NULL, NULL, 0, advances, offsets);
+                    ok(hr == S_OK, "Transformed GDI placements %u/%u/%u returned %#lx.\n", bold, natural, i, hr);
+                    if (SUCCEEDED(hr))
+                        ok(float_eq(advances[0], (78 + bold) / 2.25f) && float_eq(advances[1], (118 + bold) / 2.25f),
+                                "Transformed GDI placements %u/%u/%u were %.8f and %.8f.\n", bold, natural, i,
+                                advances[0], advances[1]);
+                }
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteTextAnalyzer_Release(analyzer);
+}
+
+static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResource *resource, unsigned int variant)
+{
+    static const WCHAR text[] = L"AB";
+    static const DWRITE_MATRIX double_scale = {2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
+    static const UINT16 glyph_indices[] = {1, 2};
+    static const INT32 design_advances[][2] = {{1400, 1400}, {1200, 900}, {1150, 860}};
+    static const INT32 gdi_advances[][2][2] =
+    {
+        {{1393, 1393}, {1411, 1411}},
+        {{1196, 893}, {1214, 911}},
+        {{1143, 857}, {1161, 875}}
+    };
+    static const INT32 placement_pixels[][2] = {{77, 77}, {66, 50}, {63, 48}};
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    const DWRITE_SCRIPT_ANALYSIS analysis = {0};
+    DWRITE_SHAPING_TEXT_PROPERTIES text_props[2];
+    DWRITE_SHAPING_GLYPH_PROPERTIES glyph_props[2];
+    DWRITE_GLYPH_OFFSET offsets[2];
+    UINT16 clusters[2], glyphs[2];
+    IDWriteTextAnalyzer *analyzer;
+    IDWriteFontFace5 *face;
+    unsigned int bold, natural, i;
+    INT32 advances[2];
+    FLOAT placements[2];
+    UINT32 count;
+    HRESULT hr;
+
+    hr = IDWriteFactory6_CreateTextAnalyzer(factory, &analyzer);
+    ok(hr == S_OK, "Creating the sideways text analyzer returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, bold ? DWRITE_FONT_SIMULATIONS_BOLD :
+                DWRITE_FONT_SIMULATIONS_NONE, &width, 1, &face);
+        ok(hr == S_OK, "Creating the sideways face %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyph_indices), glyph_indices, advances, TRUE);
+        ok(hr == S_OK, "Reading sideways design advances %u returned %#lx.\n", bold, hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(advances); ++i)
+                ok(advances[i] == design_advances[variant][i] + 20 * bold,
+                        "Sideways design advance %u/%u was %d.\n", bold, i, advances[i]);
+
+        count = 0;
+        hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, text, 2, (IDWriteFontFace *)face, TRUE, FALSE, &analysis,
+                L"en-us", NULL, NULL, NULL, 0, ARRAY_SIZE(glyphs), clusters, text_props, glyphs, glyph_props, &count);
+        ok(hr == S_OK && count == 2, "Shaping the sideways glyphs returned %#lx and %u glyphs.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            hr = IDWriteTextAnalyzer_GetGlyphPlacements(analyzer, text, clusters, text_props, 2, glyphs,
+                    glyph_props, count, (IDWriteFontFace *)face, 20.0f, TRUE, FALSE, &analysis, L"en-us",
+                    NULL, NULL, 0, placements, offsets);
+            ok(hr == S_OK, "Reading natural sideways placements %u returned %#lx.\n", bold, hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < count; ++i)
+                    ok(float_eq(placements[i], (design_advances[variant][i] + 20 * bold) * 0.02f),
+                            "Natural sideways placement %u/%u was %.8f.\n", bold, i, placements[i]);
+
+            for (natural = 0; natural < 2; ++natural)
+            {
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 37.0f, 1.5f, NULL, natural, TRUE,
+                        count, glyphs, advances);
+                ok(hr == S_OK, "Reading sideways GDI advances %u/%u returned %#lx.\n", bold, natural, hr);
+                if (SUCCEEDED(hr))
+                    for (i = 0; i < count; ++i)
+                        ok(advances[i] == gdi_advances[variant][bold][i],
+                                "Sideways GDI advance %u/%u/%u was %d.\n", bold, natural, i, advances[i]);
+
+                hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                        2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 37.0f, 1.5f, NULL, natural,
+                        TRUE, FALSE, &analysis, L"en-us", NULL, NULL, 0, placements, offsets);
+                ok(hr == S_OK, "Reading sideways GDI placements %u/%u returned %#lx.\n", bold, natural, hr);
+                if (SUCCEEDED(hr))
+                    for (i = 0; i < count; ++i)
+                        ok(float_eq(placements[i], (placement_pixels[variant][i] + bold) / 1.5f),
+                                "Sideways GDI placement %u/%u/%u was %.8f.\n", bold, natural, i, placements[i]);
+
+                if (variant == 1)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 55.0f, 1.0f, NULL, natural, TRUE,
+                            count, glyphs, advances);
+                    ok(hr == S_OK, "Reading half-pixel GDI advances %u/%u returned %#lx.\n", bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(advances[1] == (bold ? 909 : 891), "Half-pixel GDI advance %u/%u was %d.\n",
+                                bold, natural, advances[1]);
+
+                    hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                            2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 22.0f, 1.25f, &double_scale,
+                            natural, TRUE, FALSE, &analysis, L"en-us", NULL, NULL, 0, placements, offsets);
+                    ok(hr == S_OK, "Reading half-pixel GDI placements %u/%u returned %#lx.\n", bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(float_eq(placements[1], (49 + bold) / 2.5f),
+                                "Half-pixel GDI placement %u/%u was %.8f.\n", bold, natural, placements[1]);
+                }
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteTextAnalyzer_Release(analyzer);
+}
+
+static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResource *resource,
+        unsigned int variant)
+{
+    static const WCHAR text[] = L"AB";
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.5f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {0.0f, 1.0f, -1.5f, 0.0f, 0.0f, 0.0f}
+    };
+    static const struct
+    {
+        INT32 advance;
+        float placement;
+    }
+    expected[][2][2] =
+    {
+        {{{1188, 26.4f}, {1200, 26.136f}}, {{1212, 27.192f}, {1236, 26.664f}}},
+        {{{2036, 22.3974609375f}, {2085, 21.87109375f}}, {{2085, 23.203125f}, {2160, 22.3974609375f}}},
+        {{{1150, 25.3f}, {1150, 25.3f}}, {{1150, 25.3f}, {1150, 25.3f}}},
+        {{{1200, 26.4f}, {1200, 26.4f}}, {{1200, 26.4f}, {1200, 26.4f}}}
+    };
+    static const UINT32 heights[][2][3][2] =
+    {
+        {{{1200, 1188}, {1188, 1200}, {1214, 1214}}, {{1236, 1212}, {1212, 1236}, {1250, 1250}}},
+        {{{2085, 2036}, {2036, 2085}, {2048, 2048}}, {{2160, 2085}, {2085, 2160}, {2121, 2121}}},
+        {{{1150, 1150}, {1150, 1150}, {1150, 1150}}, {{1150, 1150}, {1150, 1150}, {1150, 1150}}},
+        {{{1200, 1200}, {1200, 1200}, {1200, 1200}}, {{1200, 1200}, {1200, 1200}, {1200, 1200}}}
+    };
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    const DWRITE_SCRIPT_ANALYSIS analysis = {0};
+    DWRITE_SHAPING_TEXT_PROPERTIES text_props[2];
+    DWRITE_SHAPING_GLYPH_PROPERTIES glyph_props[2];
+    DWRITE_GLYPH_METRICS metrics[2];
+    DWRITE_GLYPH_OFFSET offsets[2];
+    UINT16 clusters[2], glyphs[2];
+    IDWriteTextAnalyzer *analyzer;
+    IDWriteFontFace5 *face;
+    unsigned int bold, natural, i, sideways;
+    INT32 advances[2];
+    FLOAT placements[2];
+    UINT32 count;
+    HRESULT hr;
+
+    hr = IDWriteFactory6_CreateTextAnalyzer(factory, &analyzer);
+    ok(hr == S_OK, "Creating the nonuniform text analyzer returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, bold ? DWRITE_FONT_SIMULATIONS_BOLD :
+                DWRITE_FONT_SIMULATIONS_NONE, variant == 3 ? NULL : &width, variant != 3, &face);
+        ok(hr == S_OK, "Creating the nonuniform test face %u/%u returned %#lx.\n", variant, bold, hr);
+        if (FAILED(hr)) continue;
+
+        count = 0;
+        hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, text, 2, (IDWriteFontFace *)face, TRUE, FALSE, &analysis,
+                L"en-us", NULL, NULL, NULL, 0, ARRAY_SIZE(glyphs), clusters, text_props, glyphs, glyph_props, &count);
+        ok(hr == S_OK && count == 2, "Shaping the nonuniform test glyphs returned %#lx and %u glyphs.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+            {
+                for (natural = 0; natural < 2; ++natural)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 22.0f, 1.25f, &transforms[i],
+                            natural, TRUE, count, glyphs, advances);
+                    ok(hr == S_OK, "Reading nonuniform GDI advances returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        ok(advances[0] == expected[variant][bold][i].advance,
+                                "Nonuniform GDI advance %u/%u/%u/%u was %d.\n",
+                                variant, bold, i, natural, advances[0]);
+
+                    hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                            2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 22.0f, 1.25f, &transforms[i],
+                            natural, TRUE, FALSE, &analysis, L"en-us", NULL, NULL, 0, placements, offsets);
+                    ok(hr == S_OK, "Reading nonuniform GDI placements returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        ok(float_eq(placements[0], expected[variant][bold][i].placement),
+                                "Nonuniform GDI placement %u/%u/%u/%u was %.8f.\n",
+                                variant, bold, i, natural, placements[0]);
+                }
+            }
+            for (i = 0; i < ARRAY_SIZE(heights[0][0]); ++i)
+            {
+                const DWRITE_MATRIX *transform = i < ARRAY_SIZE(transforms) ? &transforms[i] : NULL;
+
+                for (natural = 0; natural < 2; ++natural)
+                    for (sideways = 0; sideways < 2; ++sideways)
+                    {
+                        hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.25f, transform, natural,
+                                glyphs, count, metrics, sideways);
+                        ok(hr == S_OK, "Reading GDI advance heights returned %#lx.\n", hr);
+                        if (SUCCEEDED(hr))
+                            ok(metrics[0].advanceHeight == heights[variant][bold][i][sideways],
+                                    "GDI advance height %u/%u/%u/%u/%u was %u.\n",
+                                    variant, bold, i, natural, sideways, metrics[0].advanceHeight);
+                    }
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteTextAnalyzer_Release(analyzer);
+}
+
+static void test_variable_glyph_advances(void)
+{
+    static const float widths[] = {75.0f, 100.0f, 125.0f};
+    static const UINT16 glyphs[] = {1, 2};
+    static const INT32 varied_advances[] = {450, 600, 750};
+    IDWriteInMemoryFontFileLoader *loader;
+    IDWriteFactory6 *factory;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HGLOBAL data_handle;
+    const void *data;
+    DWORD size;
+    unsigned int index, i, glyph;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(2), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the advance fixture failed, error %lu.\n", GetLastError());
+    if (!resource) return;
+    data_handle = LoadResource(NULL, resource);
+    data = data_handle ? LockResource(data_handle) : NULL;
+    size = SizeofResource(NULL, resource);
+    ok(!!data && !!size, "Loading the advance fixture failed.\n");
+    if (!data || !size) return;
+
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory6)))
+    {
+        win_skip("Font resources are unavailable.\n");
+        return;
+    }
+
+    hr = IDWriteFactory6_CreateInMemoryFontFileLoader(factory, &loader);
+    ok(hr == S_OK, "Creating a memory font loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory6_RegisterFontFileLoader(factory, (IDWriteFontFileLoader *)loader);
+    ok(hr == S_OK, "Registering the memory font loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_loader;
+    hr = IDWriteInMemoryFontFileLoader_CreateInMemoryFontFileReference(loader, (IDWriteFactory *)factory,
+            data, size, NULL, &file);
+    ok(hr == S_OK, "Creating the fixture reference returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (index = 0; index < 12; ++index)
+    {
+        IDWriteFontResource *font_resource;
+
+        hr = IDWriteFactory6_CreateFontResource(factory, file, index, &font_resource);
+        ok(hr == S_OK, "Opening fixture face %u returned %#lx.\n", index, hr);
+        if (FAILED(hr)) continue;
+        if (index >= 3)
+        {
+            if (index == 3)
+                check_gdi_wide_placements(factory, font_resource);
+            else if (index < 7)
+                check_sideways_advances(factory, font_resource, index - 4);
+            else if (index == 8 || index == 9)
+                check_sideways_advances(factory, font_resource, index == 8 ? 1 : 2);
+            if (index == 5 || index == 7)
+                check_nonuniform_sideways_advances(factory, font_resource, index == 7);
+            else if (index >= 10)
+                check_nonuniform_sideways_advances(factory, font_resource, index - 8);
+            IDWriteFontResource_Release(font_resource);
+            continue;
+        }
+        for (i = 0; i < ARRAY_SIZE(widths); ++i)
+        {
+            DWRITE_FONT_AXIS_VALUE axis = { DWRITE_FONT_AXIS_TAG_WIDTH, widths[i] };
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+            INT32 advances[ARRAY_SIZE(glyphs)];
+            IDWriteFontFace5 *face;
+
+            hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_NONE, &axis, 1, &face);
+            ok(hr == S_OK, "Creating face %u at width %.1f returned %#lx.\n", index, widths[i], hr);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, FALSE);
+            ok(hr == S_OK, "Reading design advances on face %u returned %#lx.\n", index, hr);
+            if (SUCCEEDED(hr))
+                for (glyph = 0; glyph < ARRAY_SIZE(glyphs); ++glyph)
+                    ok(advances[glyph] == (index ? varied_advances[i] : 600),
+                            "Face %u at width %.1f glyph %u returned design advance %d.\n",
+                            index, widths[i], glyphs[glyph], advances[glyph]);
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
+            ok(hr == S_OK, "Reading design metrics on face %u returned %#lx.\n", index, hr);
+            if (SUCCEEDED(hr))
+                for (glyph = 0; glyph < ARRAY_SIZE(glyphs); ++glyph)
+                    ok(metrics[glyph].advanceWidth == varied_advances[i],
+                            "Face %u at width %.1f glyph %u returned metric advance %u.\n",
+                            index, widths[i], glyphs[glyph], metrics[glyph].advanceWidth);
+            IDWriteFontFace5_Release(face);
+        }
+        if (index == 2) check_gdi_bold_advances(font_resource);
+        IDWriteFontResource_Release(font_resource);
+    }
+    IDWriteFontFile_Release(file);
+
+unregister_loader:
+    IDWriteFactory6_UnregisterFontFileLoader(factory, (IDWriteFontFileLoader *)loader);
+release_loader:
+    IDWriteInMemoryFontFileLoader_Release(loader);
+release_factory:
+    IDWriteFactory6_Release(factory);
 }
 
 static void test_inmemory_file_loader(void)
@@ -10832,6 +11292,7 @@ START_TEST(font)
     test_ReadFileFragment();
     test_GetDesignGlyphMetrics();
     test_GetDesignGlyphAdvances();
+    test_variable_glyph_advances();
     test_IsMonospacedFont();
     test_GetGlyphRunOutline();
     test_GetEudcFontCollection();

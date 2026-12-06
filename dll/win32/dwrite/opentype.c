@@ -28,6 +28,10 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 
 #define MS_HEAD_TAG DWRITE_MAKE_OPENTYPE_TAG('h','e','a','d')
 #define MS_HHEA_TAG DWRITE_MAKE_OPENTYPE_TAG('h','h','e','a')
+#define MS_VHEA_TAG DWRITE_MAKE_OPENTYPE_TAG('v','h','e','a')
+#define MS_HMTX_TAG DWRITE_MAKE_OPENTYPE_TAG('h','m','t','x')
+#define MS_HVAR_TAG DWRITE_MAKE_OPENTYPE_TAG('H','V','A','R')
+#define MS_VMTX_TAG DWRITE_MAKE_OPENTYPE_TAG('v','m','t','x')
 #define MS_OTTO_TAG DWRITE_MAKE_OPENTYPE_TAG('O','T','T','O')
 #define MS_OS2_TAG  DWRITE_MAKE_OPENTYPE_TAG('O','S','/','2')
 #define MS_POST_TAG DWRITE_MAKE_OPENTYPE_TAG('p','o','s','t')
@@ -35,6 +39,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 #define MS_GDEF_TAG DWRITE_MAKE_OPENTYPE_TAG('G','D','E','F')
 #define MS_NAME_TAG DWRITE_MAKE_OPENTYPE_TAG('n','a','m','e')
 #define MS_GLYF_TAG DWRITE_MAKE_OPENTYPE_TAG('g','l','y','f')
+#define MS_LOCA_TAG DWRITE_MAKE_OPENTYPE_TAG('l','o','c','a')
 #define MS_CFF__TAG DWRITE_MAKE_OPENTYPE_TAG('C','F','F',' ')
 #define MS_CFF2_TAG DWRITE_MAKE_OPENTYPE_TAG('C','F','F','2')
 #define MS_CPAL_TAG DWRITE_MAKE_OPENTYPE_TAG('C','P','A','L')
@@ -43,14 +48,20 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 #define MS_SBIX_TAG DWRITE_MAKE_OPENTYPE_TAG('s','b','i','x')
 #define MS_MAXP_TAG DWRITE_MAKE_OPENTYPE_TAG('m','a','x','p')
 #define MS_CBLC_TAG DWRITE_MAKE_OPENTYPE_TAG('C','B','L','C')
+#define MS_CBDT_TAG DWRITE_MAKE_OPENTYPE_TAG('C','B','D','T')
 #define MS_CMAP_TAG DWRITE_MAKE_OPENTYPE_TAG('c','m','a','p')
 #define MS_META_TAG DWRITE_MAKE_OPENTYPE_TAG('m','e','t','a')
 #define MS_KERN_TAG DWRITE_MAKE_OPENTYPE_TAG('k','e','r','n')
 #define MS_FVAR_TAG DWRITE_MAKE_OPENTYPE_TAG('f','v','a','r')
+#define MS_STAT_TAG DWRITE_MAKE_OPENTYPE_TAG('S','T','A','T')
+#define STAT_AXIS_VALUE_ELIDABLE 0x2
+#define VARIATION_POSTSCRIPT_PREFIX_NAME_ID 25
 
 /* 'sbix' formats */
 #define MS_PNG__TAG DWRITE_MAKE_OPENTYPE_TAG('p','n','g',' ')
+#define MS_DUPE_TAG DWRITE_MAKE_OPENTYPE_TAG('d','u','p','e')
 #define MS_JPG__TAG DWRITE_MAKE_OPENTYPE_TAG('j','p','g',' ')
+#define MS_JPEG_TAG DWRITE_MAKE_OPENTYPE_TAG('j','p','e','g')
 #define MS_TIFF_TAG DWRITE_MAKE_OPENTYPE_TAG('t','i','f','f')
 
 #define MS_WOFF_TAG DWRITE_MAKE_OPENTYPE_TAG('w','O','F','F')
@@ -155,6 +166,12 @@ struct tt_head
     SHORT glyphdata_format;
 };
 
+struct tt_glyph_header
+{
+    int16_t num_contours;
+    int16_t xmin, ymin, xmax, ymax;
+};
+
 enum tt_head_macstyle
 {
     TT_HEAD_MACSTYLE_BOLD      = 1 << 0,
@@ -242,8 +259,24 @@ struct tt_hhea
     int16_t caretOffset;
     int16_t reserved[4];
     int16_t metricDataFormat;
-    uint16_t numberOfHMetrics;
+    uint16_t numberOfMetrics;
 };
+
+struct tt_long_metric
+{
+    uint16_t advance;
+    int16_t bearing;
+};
+
+struct svg_document_record
+{
+    uint16_t first_glyph;
+    uint16_t last_glyph;
+    uint32_t offset;
+    uint32_t length;
+};
+
+#pragma pack(push,1)
 
 struct sbix_header
 {
@@ -267,6 +300,8 @@ struct sbix_glyph_data
     uint32_t graphic_type;
     uint8_t data[1];
 };
+
+#pragma pack(pop)
 
 struct maxp
 {
@@ -311,6 +346,49 @@ struct cblc_bitmapsize_table
     uint8_t ppemY;
     uint8_t bit_depth;
     int8_t flags;
+};
+
+struct cblc_index_record
+{
+    uint16_t first_glyph;
+    uint16_t last_glyph;
+    uint32_t offset;
+};
+
+struct cblc_index_header
+{
+    uint16_t index_format;
+    uint16_t image_format;
+    uint32_t image_offset;
+};
+
+struct cblc_glyph_offset
+{
+    uint16_t glyph;
+    uint16_t offset;
+};
+
+struct cbdt_small_glyph_metrics
+{
+    uint8_t height;
+    uint8_t width;
+    int8_t bearing_x;
+    int8_t bearing_y;
+    uint8_t advance;
+};
+
+struct cbdt_big_glyph_metrics
+{
+    struct cbdt_small_glyph_metrics horizontal;
+    int8_t vertical_bearing_x;
+    int8_t vertical_bearing_y;
+    uint8_t vertical_advance;
+};
+
+struct cblc_fixed_index
+{
+    uint32_t image_size;
+    struct cbdt_big_glyph_metrics metrics;
 };
 
 struct gasp_range
@@ -1304,6 +1382,47 @@ struct var_axis_record
     uint16_t nameid;
 };
 
+#pragma pack(push,2)
+struct stat_header
+{
+    uint16_t major_version;
+    uint16_t minor_version;
+    uint16_t axis_size;
+    uint16_t axis_count;
+    uint32_t axes_offset;
+    uint16_t value_count;
+    uint32_t values_offset;
+};
+
+struct stat_axis_record
+{
+    uint32_t tag;
+    uint16_t name_id;
+    uint16_t ordering;
+};
+
+struct stat_axis_value
+{
+    uint16_t format;
+    uint16_t axis_index;
+    uint16_t flags;
+    uint16_t name_id;
+    uint32_t nominal;
+    uint32_t minimum;
+    uint32_t maximum;
+};
+#pragma pack(pop)
+
+struct stat_axis_value_info
+{
+    float nominal;
+    float minimum;
+    float maximum;
+    unsigned int name_id;
+    unsigned int table_index;
+    unsigned int flags;
+};
+
 static const void *table_read_ensure(const struct dwrite_fonttable *table, unsigned int offset, unsigned int size)
 {
     if (size > table->size || offset > table->size - size)
@@ -2090,7 +2209,10 @@ void opentype_get_font_typo_metrics(struct file_stream_desc *stream_desc, unsign
         IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, os2.context);
 }
 
-void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT_METRICS1 *metrics, DWRITE_CARET_METRICS *caret)
+#define HEAD_FORCE_INTEGER_PPEM (1 << 3)
+
+void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT_METRICS1 *metrics,
+        DWRITE_CARET_METRICS *caret, BOOL *force_integer_ppem)
 {
     struct dwrite_fonttable os2, head, post, hhea;
 
@@ -2100,6 +2222,9 @@ void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT
     opentype_get_font_table(stream_desc, MS_HEAD_TAG, &head);
     opentype_get_font_table(stream_desc, MS_POST_TAG, &post);
     opentype_get_font_table(stream_desc, MS_HHEA_TAG, &hhea);
+
+    if (force_integer_ppem)
+        *force_integer_ppem = !!(table_read_be_word(&head, FIELD_OFFSET(struct tt_head, flags)) & HEAD_FORCE_INTEGER_PPEM);
 
     if (head.data)
     {
@@ -2631,6 +2756,485 @@ static HRESULT opentype_get_font_strings_from_id(const struct dwrite_fonttable *
     return *strings ? S_OK : E_FAIL;
 }
 
+HRESULT opentype_get_font_axis_names(const struct file_stream_desc *desc, unsigned int name_id,
+        IDWriteLocalizedStrings **names)
+{
+    struct dwrite_fonttable name;
+    HRESULT hr;
+
+    if (name_id == ~0u)
+        return create_localizedstrings(names);
+
+    hr = opentype_get_font_table(desc, MS_NAME_TAG, &name);
+    if (SUCCEEDED(hr))
+        hr = opentype_get_font_strings_from_id(&name, name_id, names);
+    if (name.context)
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, name.context);
+    return hr == E_FAIL ? create_localizedstrings(names) : hr;
+}
+
+static const struct stat_header *opentype_get_stat_header(const struct dwrite_fonttable *stat)
+{
+    const struct stat_header *header;
+    unsigned int count, stride;
+
+    if (!(header = table_read_ensure(stat, 0, sizeof(*header))) || GET_BE_WORD(header->major_version) != 1)
+        return NULL;
+
+    count = GET_BE_WORD(header->axis_count);
+    stride = GET_BE_WORD(header->axis_size);
+    if (!count || stride < sizeof(struct stat_axis_record) ||
+            !table_read_ensure(stat, GET_BE_DWORD(header->axes_offset), count * stride))
+        return NULL;
+
+    return header;
+}
+
+static const struct stat_axis_record *opentype_find_stat_axis(const struct dwrite_fonttable *stat,
+        const struct stat_header *header, DWRITE_FONT_AXIS_TAG tag, unsigned int *index)
+{
+    unsigned int count = GET_BE_WORD(header->axis_count);
+    unsigned int stride = GET_BE_WORD(header->axis_size);
+    unsigned int offset = GET_BE_DWORD(header->axes_offset);
+    const struct stat_axis_record *record;
+    unsigned int i;
+
+    for (i = 0; i < count; ++i)
+    {
+        record = table_read_ensure(stat, offset + i * stride, sizeof(*record));
+        if (record->tag == tag)
+        {
+            *index = i;
+            return record;
+        }
+    }
+    return NULL;
+}
+
+static float opentype_stat_range_value(uint32_t fixed)
+{
+    const union { uint32_t bits; float value; } infinity = { 0x7f800000 };
+
+    if (fixed == 0x80000000) return -infinity.value;
+    if (fixed == 0x7fffffff) return infinity.value;
+    return (int32_t)fixed / 65536.0;
+}
+
+static const WORD *opentype_get_stat_value_offsets(const struct dwrite_fonttable *stat,
+        const struct stat_header *header)
+{
+    unsigned int count = GET_BE_WORD(header->value_count);
+
+    return count ? table_read_ensure(stat, GET_BE_DWORD(header->values_offset), count * sizeof(WORD)) : NULL;
+}
+
+static const struct stat_axis_value *opentype_get_stat_axis_value(const struct dwrite_fonttable *stat,
+        unsigned int base, unsigned int relative)
+{
+    static const unsigned int lengths[] = {0, 12, 20, 16};
+    unsigned int format;
+
+    if (relative > stat->size - base)
+        return NULL;
+    format = table_read_be_word(stat, base + relative);
+    if (!format || format >= ARRAY_SIZE(lengths))
+        return NULL;
+    return table_read_ensure(stat, base + relative, lengths[format]);
+}
+
+static void opentype_read_stat_axis_value(const struct stat_axis_value *value, unsigned int index,
+        struct stat_axis_value_info *info)
+{
+    info->name_id = GET_BE_WORD(value->name_id);
+    info->table_index = index;
+    info->flags = GET_BE_WORD(value->flags);
+    info->nominal = GET_BE_FIXED(value->nominal);
+    if (GET_BE_WORD(value->format) == 2)
+    {
+        info->minimum = opentype_stat_range_value(GET_BE_DWORD(value->minimum));
+        info->maximum = opentype_stat_range_value(GET_BE_DWORD(value->maximum));
+    }
+    else
+        info->minimum = info->maximum = info->nominal;
+}
+
+struct stat_name_axis
+{
+    struct stat_axis_value_info choice;
+    unsigned int ordering;
+    unsigned int index;
+    unsigned int rank;
+    float coordinate;
+    BOOL wss;
+    BOOL compound;
+    BOOL has_elided_link;
+};
+
+static int __cdecl stat_name_axis_compare(const void *left, const void *right)
+{
+    const struct stat_name_axis *a = left, *b = right;
+
+    return a->ordering != b->ordering ? (int)a->ordering - (int)b->ordering : (int)a->index - (int)b->index;
+}
+
+static void opentype_match_stat_compound(const struct dwrite_fonttable *stat, unsigned int offset,
+        struct stat_name_axis *axes, unsigned int axis_count)
+{
+    unsigned int count = table_read_be_word(stat, offset + 2);
+    unsigned int first = axis_count, i, index;
+    BOOL wss = FALSE;
+
+    if (!count || !table_read_ensure(stat, offset, 8 + 6 * count))
+        return;
+    for (i = 0; i < count; ++i)
+    {
+        index = table_read_be_word(stat, offset + 8 + i * 6);
+        if (index >= axis_count || axes[index].compound ||
+                axes[index].coordinate != table_read_be_fixed(stat, offset + 10 + i * 6))
+            return;
+        if (first == axis_count || axes[index].ordering < axes[first].ordering)
+            first = index;
+        wss |= axes[index].wss;
+    }
+    for (i = 0; i < count; ++i)
+    {
+        index = table_read_be_word(stat, offset + 8 + i * 6);
+        axes[index].compound = TRUE;
+        axes[index].rank = 0;
+    }
+    axes[first].wss = wss;
+    axes[first].rank = 4;
+    axes[first].choice.name_id = table_read_be_word(stat, offset + 6);
+    axes[first].choice.flags = table_read_be_word(stat, offset + 4);
+}
+
+static void opentype_select_stat_labels(const struct dwrite_fonttable *stat, const struct stat_header *header,
+        struct stat_name_axis *axes, unsigned int axis_count)
+{
+    unsigned int i, index, rank, offset = GET_BE_DWORD(header->values_offset);
+    unsigned int count = GET_BE_WORD(header->value_count);
+    const WORD *offsets = opentype_get_stat_value_offsets(stat, header);
+    const struct stat_axis_value *value;
+    struct stat_axis_value_info info;
+    struct stat_name_axis *axis;
+    float distance, previous;
+
+    if (!offsets)
+        return;
+    for (i = 0; i < count; ++i)
+    {
+        unsigned int relative = GET_BE_WORD(offsets[i]);
+
+        if (relative > stat->size - offset)
+            continue;
+        if (table_read_be_word(stat, offset + relative) == 4)
+        {
+            if (table_read_ensure(stat, offset + relative, 8))
+                opentype_match_stat_compound(stat, offset + relative, axes, axis_count);
+            continue;
+        }
+        if (!(value = opentype_get_stat_axis_value(stat, offset, relative)))
+            continue;
+        index = GET_BE_WORD(value->axis_index);
+        if (index >= axis_count || axes[index].compound)
+            continue;
+        axis = &axes[index];
+        opentype_read_stat_axis_value(value, i, &info);
+        if (GET_BE_WORD(value->format) == 3 && (info.flags & STAT_AXIS_VALUE_ELIDABLE) &&
+                axis->coordinate == GET_BE_FIXED(value->minimum))
+            axis->has_elided_link = TRUE;
+        distance = max(axis->coordinate, info.nominal) - min(axis->coordinate, info.nominal);
+        previous = max(axis->coordinate, axis->choice.nominal) - min(axis->coordinate, axis->choice.nominal);
+        if (!distance)
+            rank = 3;
+        else if (axis->coordinate >= info.minimum && axis->coordinate <= info.maximum)
+            rank = 2;
+        else
+            rank = 1;
+        if (rank > axis->rank || (rank == axis->rank &&
+                (distance < previous || (distance == previous && info.nominal > axis->choice.nominal))))
+        {
+            axis->choice = info;
+            axis->rank = rank;
+        }
+    }
+}
+
+static HRESULT opentype_join_localized_names(IDWriteLocalizedStrings **parts, unsigned int count,
+        const WCHAR *locale, BOOL postscript, IDWriteLocalizedStrings *names)
+{
+    UINT32 i, index, length;
+    BOOL exists;
+    size_t used = 0;
+    HRESULT hr;
+    WCHAR *buffer;
+    UINT32 *indices;
+
+    if (!(indices = calloc(count, sizeof(*indices))))
+        return E_OUTOFMEMORY;
+    for (i = 0; i < count; ++i)
+    {
+        IDWriteLocalizedStrings_FindLocaleName(parts[i], locale, &index, &exists);
+        if (!exists)
+            IDWriteLocalizedStrings_FindLocaleName(parts[i], L"en-us", &index, &exists);
+        indices[i] = exists ? index : 0;
+        IDWriteLocalizedStrings_GetStringLength(parts[i], indices[i], &length);
+        if (length >= SIZE_MAX / sizeof(*buffer) - used)
+        {
+            free(indices);
+            return E_OUTOFMEMORY;
+        }
+        used += length + 1;
+    }
+    if (!(buffer = calloc(used, sizeof(*buffer))))
+    {
+        free(indices);
+        return E_OUTOFMEMORY;
+    }
+
+    used = 0;
+    for (i = 0; i < count; ++i)
+    {
+        WCHAR *in, *out;
+
+        if (used)
+            buffer[used++] = postscript ? '-' : ' ';
+        IDWriteLocalizedStrings_GetStringLength(parts[i], indices[i], &length);
+        IDWriteLocalizedStrings_GetString(parts[i], indices[i], buffer + used, length + 1);
+        if (postscript)
+        {
+            for (in = out = buffer + used; *in; ++in)
+            {
+                if (*in > ' ' && *in <= '~' && !wcschr(L"[](){}<>/%", *in))
+                    *out++ = *in;
+            }
+            *out = 0;
+        }
+        used += wcslen(buffer + used);
+    }
+    hr = add_localizedstring_sorted(names, locale, buffer);
+    free(buffer);
+    free(indices);
+    return hr;
+}
+
+HRESULT opentype_get_variation_name(const struct file_stream_desc *desc, DWRITE_FONT_PROPERTY_ID property,
+        const DWRITE_FONT_AXIS_VALUE *coordinates, unsigned int coordinate_count, IDWriteLocalizedStrings **names)
+{
+    const BOOL postscript = property == DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME;
+    const BOOL wss_family = property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FAMILY_NAME;
+    const BOOL win32 = property == DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME;
+    const BOOL family = postscript || wss_family || win32 || property == DWRITE_FONT_PROPERTY_ID_FULL_NAME;
+    const BOOL wss = property == DWRITE_FONT_PROPERTY_ID_WEIGHT_STRETCH_STYLE_FACE_NAME;
+    struct dwrite_fonttable stat, name = {0};
+    struct stat_name_axis *axes = NULL;
+    const struct stat_header *header;
+    IDWriteLocalizedStrings **parts = NULL;
+    struct dwrite_var_axis *font_axes = NULL;
+    unsigned int axis_count, font_axis_count, used = 0, i, j;
+    HRESULT hr = E_FAIL;
+
+    *names = NULL;
+    if (!opentype_has_font_variations(desc))
+        return E_FAIL;
+    opentype_get_font_table(desc, MS_STAT_TAG, &stat);
+    if (!(header = opentype_get_stat_header(&stat)))
+        goto done;
+    axis_count = GET_BE_WORD(header->axis_count);
+    if (FAILED(hr = opentype_get_font_var_axis(desc, &font_axes, &font_axis_count)))
+        goto done;
+    if (!(axes = calloc(axis_count, sizeof(*axes))) || !(parts = calloc(axis_count + 1, sizeof(*parts))))
+    {
+        hr = E_OUTOFMEMORY;
+        goto done;
+    }
+    for (i = 0; i < font_axis_count; ++i)
+    {
+        const struct dwrite_var_axis *axis = &font_axes[i];
+        struct stat_name_axis *label;
+
+        if (axis->table_index >= axis_count)
+            continue;
+        label = &axes[axis->table_index];
+        label->index = axis->table_index;
+        label->ordering = axis->ordering;
+        label->wss = axis->tag == DWRITE_FONT_AXIS_TAG_WEIGHT || axis->tag == DWRITE_FONT_AXIS_TAG_WIDTH ||
+                axis->tag == DWRITE_FONT_AXIS_TAG_SLANT || axis->tag == DWRITE_FONT_AXIS_TAG_ITALIC;
+        label->coordinate = axis->default_value;
+        for (j = 0; j < coordinate_count; ++j)
+        {
+            if (coordinates[j].axisTag != axis->tag)
+                continue;
+            if (coordinates[j].value < axis->min_value)
+                label->coordinate = axis->min_value;
+            else if (coordinates[j].value > axis->max_value)
+                label->coordinate = axis->max_value;
+            else if (coordinates[j].value >= axis->min_value && coordinates[j].value <= axis->max_value)
+                label->coordinate = coordinates[j].value;
+            break;
+        }
+    }
+    opentype_select_stat_labels(&stat, header, axes, axis_count);
+    qsort(axes, axis_count, sizeof(*axes), stat_name_axis_compare);
+
+    if (FAILED(hr = opentype_get_font_table(desc, MS_NAME_TAG, &name)))
+        goto done;
+    if (family)
+    {
+        if (!postscript || FAILED(opentype_get_font_strings_from_id(&name, VARIATION_POSTSCRIPT_PREFIX_NAME_ID,
+                &parts[used])))
+            hr = opentype_get_font_familyname(desc, DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &parts[used]);
+        if (FAILED(hr) || !parts[used])
+            goto done;
+        ++used;
+    }
+    for (i = 0; i < axis_count; ++i)
+    {
+        if (!axes[i].rank || (axes[i].choice.flags & STAT_AXIS_VALUE_ELIDABLE) ||
+                (wss && !axes[i].wss) || (wss_family && axes[i].wss) || (win32 && axes[i].has_elided_link))
+            continue;
+        if (SUCCEEDED(opentype_get_font_strings_from_id(&name, axes[i].choice.name_id, &parts[used])))
+            ++used;
+    }
+    if (!used)
+    {
+        unsigned int fallback = GET_BE_WORD(header->minor_version) ?
+                table_read_be_word(&stat, sizeof(*header)) : 2;
+
+        hr = opentype_get_font_strings_from_id(&name, fallback, names);
+        goto done;
+    }
+
+    if (FAILED(hr = create_localizedstrings(names)))
+        goto done;
+    for (i = 0; i < used; ++i)
+    {
+        for (j = 0; j < get_localizedstrings_count(parts[i]); ++j)
+        {
+            WCHAR locale[LOCALE_NAME_MAX_LENGTH];
+            UINT32 index;
+            BOOL exists;
+
+            if (FAILED(IDWriteLocalizedStrings_GetLocaleName(parts[i], j, locale, ARRAY_SIZE(locale))))
+                continue;
+            IDWriteLocalizedStrings_FindLocaleName(*names, locale, &index, &exists);
+            if (!exists && FAILED(hr = opentype_join_localized_names(parts, used, locale, postscript, *names)))
+            {
+                IDWriteLocalizedStrings_Release(*names);
+                *names = NULL;
+                goto done;
+            }
+        }
+    }
+
+done:
+    for (i = 0; i < used; ++i)
+        IDWriteLocalizedStrings_Release(parts[i]);
+    if (stat.context)
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, stat.context);
+    if (name.context)
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, name.context);
+    free(font_axes);
+    free(axes);
+    free(parts);
+    return hr;
+}
+
+static unsigned int opentype_get_stat_axis_values(const struct dwrite_fonttable *stat,
+        const struct stat_header *header, unsigned int axis, struct stat_axis_value_info *values)
+{
+    unsigned int offset = GET_BE_DWORD(header->values_offset);
+    unsigned int count = GET_BE_WORD(header->value_count);
+    const struct stat_axis_value *value;
+    const WORD *offsets;
+    unsigned int i, matches = 0;
+
+    if (!(offsets = opentype_get_stat_value_offsets(stat, header)))
+        return 0;
+
+    for (i = 0; i < count; ++i)
+    {
+        value = opentype_get_stat_axis_value(stat, offset, GET_BE_WORD(offsets[i]));
+        if (!value || GET_BE_WORD(value->axis_index) != axis)
+            continue;
+
+        if (values)
+            opentype_read_stat_axis_value(value, i, &values[matches]);
+        ++matches;
+    }
+    return matches;
+}
+
+static int __cdecl opentype_stat_axis_value_compare(const void *left, const void *right)
+{
+    const struct stat_axis_value_info *a = left, *b = right;
+
+    if (a->nominal < b->nominal) return -1;
+    if (a->nominal > b->nominal) return 1;
+    return (int)a->table_index - (int)b->table_index;
+}
+
+static HRESULT opentype_get_font_stat_axis_values(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag,
+        unsigned int *count, struct stat_axis_value_info **values)
+{
+    const struct stat_header *header;
+    struct dwrite_fonttable stat;
+    unsigned int index;
+    HRESULT hr = S_OK;
+
+    *count = 0;
+    if (values)
+        *values = NULL;
+    opentype_get_font_table(desc, MS_STAT_TAG, &stat);
+    if ((header = opentype_get_stat_header(&stat)) && opentype_find_stat_axis(&stat, header, tag, &index))
+    {
+        *count = opentype_get_stat_axis_values(&stat, header, index, NULL);
+        if (values && *count)
+        {
+            if ((*values = calloc(*count, sizeof(**values))))
+                opentype_get_stat_axis_values(&stat, header, index, *values);
+            else
+                hr = E_OUTOFMEMORY;
+        }
+    }
+    if (stat.context)
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, stat.context);
+    return hr;
+}
+
+unsigned int opentype_get_font_axis_value_count(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag)
+{
+    unsigned int count;
+
+    opentype_get_font_stat_axis_values(desc, tag, &count, NULL);
+    return count;
+}
+
+HRESULT opentype_get_font_axis_value_names(const struct file_stream_desc *desc, DWRITE_FONT_AXIS_TAG tag,
+        unsigned int index, DWRITE_FONT_AXIS_RANGE *range, IDWriteLocalizedStrings **names)
+{
+    struct stat_axis_value_info *values;
+    unsigned int count;
+    HRESULT hr;
+
+    if (FAILED(hr = opentype_get_font_stat_axis_values(desc, tag, &count, &values)))
+        return hr;
+    if (index < count)
+    {
+        qsort(values, count, sizeof(*values), opentype_stat_axis_value_compare);
+        if (SUCCEEDED(hr = opentype_get_font_axis_names(desc, values[index].name_id, names)))
+        {
+            range->axisTag = tag;
+            range->minValue = values[index].minimum;
+            range->maxValue = values[index].maximum;
+        }
+    }
+    else
+        hr = E_INVALIDARG;
+    free(values);
+    return hr;
+}
+
 static WCHAR *meta_get_lng_name(WCHAR *str, WCHAR **ctx)
 {
     WCHAR *ret;
@@ -2779,7 +3383,6 @@ HRESULT opentype_get_font_familyname(const struct file_stream_desc *stream_desc,
     BOOL try_wws_name;
     HRESULT hr;
 
-    opentype_get_font_table(stream_desc, MS_OS2_TAG, &os2);
     opentype_get_font_table(stream_desc, MS_NAME_TAG, &name);
 
     *names = NULL;
@@ -3210,117 +3813,946 @@ static BOOL opentype_has_font_table(IDWriteFontFace5 *fontface, UINT32 tag)
     return exists;
 }
 
-static unsigned int opentype_get_sbix_formats(IDWriteFontFace5 *fontface)
+static const struct sbix_header *get_sbix_header(const struct dwrite_fonttable *table, UINT32 *count)
 {
-    unsigned int num_strikes, num_glyphs, i, j, ret = 0;
-    const struct sbix_header *sbix_header;
-    struct dwrite_fonttable table;
+    const UINT32 header_size = FIELD_OFFSET(struct sbix_header, strike_offset);
+    const struct sbix_header *header = table_read_ensure(table, 0, header_size);
 
-    memset(&table, 0, sizeof(table));
-    table.exists = TRUE;
+    if (!header || GET_BE_WORD(header->version) != 1)
+        return NULL;
+    *count = GET_BE_DWORD(header->num_strikes);
+    if (*count > (table->size - header_size) / sizeof(UINT32))
+        return NULL;
+    return header;
+}
 
-    if (!get_fontface_table(fontface, MS_MAXP_TAG, &table))
-        return 0;
+static const struct sbix_strike *get_sbix_strike(const struct dwrite_fonttable *table,
+        const struct sbix_header *header, UINT16 glyph_count, UINT32 index, struct dwrite_fonttable *strike)
+{
+    UINT32 offset = GET_BE_DWORD(header->strike_offset[index]);
+    UINT32 header_size = FIELD_OFFSET(struct sbix_strike, glyphdata_offsets) + (glyph_count + 1) * sizeof(UINT32);
 
-    num_glyphs = table_read_be_word(&table, FIELD_OFFSET(struct maxp, num_glyphs));
+    if (!(strike->data = table_read_ensure(table, offset, header_size)))
+        return NULL;
+    strike->size = table->size - offset;
+    return (const void *)strike->data;
+}
 
-    IDWriteFontFace5_ReleaseFontTable(fontface, table.context);
+static const struct sbix_glyph_data *get_sbix_glyph(const struct dwrite_fonttable *table,
+        UINT16 glyph_count, UINT16 glyph, BOOL follow_duplicates, UINT32 *size)
+{
+    const struct sbix_strike *strike = (const void *)table->data;
+    const UINT32 header_size = FIELD_OFFSET(struct sbix_glyph_data, data);
+    const UINT32 first_record = FIELD_OFFSET(struct sbix_strike, glyphdata_offsets) + (glyph_count + 1) * sizeof(UINT32);
+    unsigned int i;
 
-    memset(&table, 0, sizeof(table));
-    table.exists = TRUE;
-
-    if (!get_fontface_table(fontface, MS_SBIX_TAG, &table))
-        return 0;
-
-    num_strikes = table_read_be_dword(&table, FIELD_OFFSET(struct sbix_header, num_strikes));
-    sbix_header = table_read_ensure(&table, 0, FIELD_OFFSET(struct sbix_header, strike_offset[num_strikes]));
-
-    if (sbix_header)
+    for (i = 0; i < glyph_count && glyph < glyph_count; ++i)
     {
-        for (i = 0; i < num_strikes; ++i)
+        UINT32 offset = GET_BE_DWORD(strike->glyphdata_offsets[glyph]);
+        UINT32 end = GET_BE_DWORD(strike->glyphdata_offsets[glyph + 1]);
+        const struct sbix_glyph_data *record;
+        UINT16 duplicate;
+
+        if (offset < first_record || end <= offset || end - offset <= header_size ||
+                !(record = table_read_ensure(table, offset, end - offset)))
+            return NULL;
+
+        *size = end - offset - header_size;
+        if (!follow_duplicates || record->graphic_type != MS_DUPE_TAG)
+            return record;
+        if (*size != sizeof(duplicate))
+            return NULL;
+        memcpy(&duplicate, record->data, sizeof(duplicate));
+        glyph = GET_BE_WORD(duplicate);
+    }
+
+    return NULL;
+}
+
+static UINT32 opentype_get_sbix_formats(struct dwrite_fontface *face)
+{
+    IDWriteFontFace5 *fontface = &face->IDWriteFontFace5_iface;
+    struct dwrite_fonttable maxp = {.exists = TRUE};
+    const struct sbix_header *header;
+    UINT32 count, i, j, formats = 0;
+
+    if (!(header = get_sbix_header(&face->sbix, &count)) || !get_fontface_table(fontface, MS_MAXP_TAG, &maxp))
+        return 0;
+
+    face->sbix_glyph_count = table_read_be_word(&maxp, FIELD_OFFSET(struct maxp, num_glyphs));
+    IDWriteFontFace5_ReleaseFontTable(fontface, maxp.context);
+
+    for (i = 0; i < count; ++i)
+    {
+        struct dwrite_fonttable strike;
+
+        if (!get_sbix_strike(&face->sbix, header, face->sbix_glyph_count, i, &strike))
+            continue;
+
+        for (j = 0; j < face->sbix_glyph_count; ++j)
         {
-            unsigned int strike_offset = GET_BE_DWORD(sbix_header->strike_offset[i]);
-            const struct sbix_strike *strike = table_read_ensure(&table, strike_offset,
-                    FIELD_OFFSET(struct sbix_strike, glyphdata_offsets[num_glyphs + 1]));
+            const struct sbix_glyph_data *record;
+            UINT32 size;
 
-            if (!strike)
+            if (!(record = get_sbix_glyph(&strike, face->sbix_glyph_count, j, FALSE, &size)))
                 continue;
-
-            for (j = 0; j < num_glyphs; j++)
+            switch (record->graphic_type)
             {
-                unsigned int offset = GET_BE_DWORD(strike->glyphdata_offsets[j]);
-                unsigned int next_offset = GET_BE_DWORD(strike->glyphdata_offsets[j + 1]);
-                const struct sbix_glyph_data *glyph_data;
-
-                if (offset == next_offset)
-                    continue;
-
-                glyph_data = table_read_ensure(&table, strike_offset + offset, sizeof(*glyph_data));
-                if (!glyph_data)
-                    continue;
-
-                switch (glyph_data->graphic_type)
-                {
-                    case MS_PNG__TAG:
-                        ret |= DWRITE_GLYPH_IMAGE_FORMATS_PNG;
-                        break;
-                    case MS_JPG__TAG:
-                        ret |= DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
-                        break;
-                    case MS_TIFF_TAG:
-                        ret |= DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
-                        break;
-                    default:
-                        FIXME("unexpected bitmap format %s\n", debugstr_fourcc(GET_BE_DWORD(glyph_data->graphic_type)));
-                }
+                case MS_PNG__TAG:
+                    formats |= DWRITE_GLYPH_IMAGE_FORMATS_PNG;
+                    break;
+                case MS_JPEG_TAG:
+                    formats |= DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
+                    break;
+                case MS_TIFF_TAG:
+                    formats |= DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
+                    break;
+                case MS_DUPE_TAG:
+                case MS_JPG__TAG:
+                    break;
+                default:
+                    FIXME("unexpected bitmap format %s\n", debugstr_fourcc(record->graphic_type));
             }
         }
     }
 
-    IDWriteFontFace5_ReleaseFontTable(fontface, table.context);
+    return formats;
+}
 
-    return ret;
+static const struct cblc_bitmapsize_table *get_cblc_bitmap_sizes(const struct dwrite_fonttable *cblc,
+        unsigned int *count)
+{
+    const struct cblc_header *header = table_read_ensure(cblc, 0, sizeof(*header));
+
+    if (!header || GET_BE_WORD(header->major_version) != 3)
+        return NULL;
+
+    *count = GET_BE_DWORD(header->num_sizes);
+    if (*count > (cblc->size - sizeof(*header)) / sizeof(struct cblc_bitmapsize_table))
+        return NULL;
+
+    return (const void *)(header + 1);
+}
+
+static const struct cblc_index_record *get_cblc_index_records(const struct dwrite_fonttable *cblc,
+        const struct cblc_bitmapsize_table *strike, struct dwrite_fonttable *index, unsigned int *count)
+{
+    index->size = GET_BE_DWORD(strike->indexTablesSize);
+    index->data = table_read_ensure(cblc, GET_BE_DWORD(strike->indexSubTableArrayOffset), index->size);
+    *count = GET_BE_DWORD(strike->numberofIndexSubTables);
+    if (!index->data || *count > index->size / sizeof(struct cblc_index_record))
+        return NULL;
+
+    return (const void *)index->data;
 }
 
 static unsigned int opentype_get_cblc_formats(IDWriteFontFace5 *fontface)
 {
-    const unsigned int format_mask = DWRITE_GLYPH_IMAGE_FORMATS_PNG |
-            DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
-    const struct cblc_bitmapsize_table *sizes;
-    struct dwrite_fonttable cblc = { 0 };
-    unsigned int num_sizes, i, ret = 0;
-    const struct cblc_header *header;
+    struct dwrite_fonttable cblc = {.exists = TRUE};
+    const struct cblc_bitmapsize_table *strikes;
+    unsigned int count, i, ret = 0;
 
-    cblc.exists = TRUE;
     if (!get_fontface_table(fontface, MS_CBLC_TAG, &cblc))
         return 0;
 
-    num_sizes = table_read_be_dword(&cblc, FIELD_OFFSET(struct cblc_header, num_sizes));
-    sizes = table_read_ensure(&cblc, sizeof(*header), num_sizes * sizeof(*sizes));
-
-    if (sizes)
+    if ((strikes = get_cblc_bitmap_sizes(&cblc, &count)))
     {
-        for (i = 0; i < num_sizes; ++i)
+        for (i = 0; i < count; ++i)
         {
-            BYTE bpp = sizes[i].bit_depth;
+            const struct cblc_index_record *records;
+            struct dwrite_fonttable index;
+            unsigned int records_count, j;
 
-            if ((ret & format_mask) == format_mask)
-                break;
+            records = get_cblc_index_records(&cblc, &strikes[i], &index, &records_count);
+            if (!records)
+                continue;
 
-            if (bpp == 1 || bpp == 2 || bpp == 4 || bpp == 8)
-                ret |= DWRITE_GLYPH_IMAGE_FORMATS_PNG;
-            else if (bpp == 32)
-                ret |= DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
+            for (j = 0; j < records_count; ++j)
+            {
+                const struct cblc_index_header *header;
+                unsigned int format;
+
+                if (!(header = table_read_ensure(&index, GET_BE_DWORD(records[j].offset), sizeof(*header))))
+                    continue;
+                format = GET_BE_WORD(header->image_format);
+                if (format >= 17 && format <= 19)
+                    ret |= DWRITE_GLYPH_IMAGE_FORMATS_PNG;
+                else if (format >= 1 && format <= 9 && strikes[i].bit_depth == 32)
+                    ret |= DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
+            }
         }
     }
 
     IDWriteFontFace5_ReleaseFontTable(fontface, cblc.context);
-
     return ret;
 }
 
-UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface)
+struct cbdt_image
 {
+    const struct cbdt_small_glyph_metrics *horizontal;
+    const struct cbdt_big_glyph_metrics *vertical;
+    const BYTE *data;
+    UINT32 size;
+};
+
+static unsigned int find_cblc_sparse_glyph(const struct dwrite_fonttable *index, unsigned int offset,
+        unsigned int count, unsigned int stride, UINT16 glyph)
+{
+    unsigned int first = 0, last = count;
+
+    while (first < last)
+    {
+        unsigned int middle = first + (last - first) / 2;
+        UINT16 indexed_glyph = table_read_be_word(index, offset + middle * stride);
+
+        if (indexed_glyph == glyph)
+            return middle;
+        if (indexed_glyph < glyph)
+            first = middle + 1;
+        else
+            last = middle;
+    }
+
+    return count;
+}
+
+static HRESULT get_cbdt_glyph(const struct dwrite_fonttable *cblc, const struct dwrite_fonttable *cbdt,
+        const struct cblc_bitmapsize_table *strike, UINT16 glyph, BOOL bgra, BOOL read_data, struct cbdt_image *image)
+{
+    const struct cblc_index_record *records;
+    struct dwrite_fonttable index;
+    unsigned int count, i;
+
+    records = get_cblc_index_records(cblc, strike, &index, &count);
+    if (!records)
+        return S_FALSE;
+
+    for (i = 0; i < count; ++i)
+    {
+        unsigned int first = GET_BE_WORD(records[i].first_glyph);
+        unsigned int last = GET_BE_WORD(records[i].last_glyph);
+        unsigned int offset = GET_BE_DWORD(records[i].offset);
+        unsigned int format, index_format, base, position, stride, metrics_size;
+        const struct cblc_fixed_index *fixed = NULL;
+        const struct cblc_index_header *header;
+        const BYTE *record;
+        DWORD png_size = 0;
+        UINT64 start, end;
+
+        if (glyph < first || glyph > last)
+            continue;
+        if (!(header = table_read_ensure(&index, offset, sizeof(*header))))
+            return S_FALSE;
+
+        format = GET_BE_WORD(header->image_format);
+        if (bgra)
+        {
+            if (strike->bit_depth != 32 || (format != 1 && format != 2 && format != 5 && format != 6 && format != 7))
+                return S_FALSE;
+        }
+        else if (format < 17 || format > 19)
+            return S_FALSE;
+
+        offset += sizeof(*header);
+        index_format = GET_BE_WORD(header->index_format);
+        switch (index_format)
+        {
+            case 1:
+            case 3:
+                stride = index_format == 1 ? sizeof(DWORD) : sizeof(WORD);
+                position = (glyph - first) * stride;
+                if (!table_read_ensure(&index, offset, position + 2 * stride))
+                    return S_FALSE;
+                offset += position;
+                if (stride == sizeof(DWORD))
+                {
+                    start = table_read_be_dword(&index, offset);
+                    end = table_read_be_dword(&index, offset + stride);
+                }
+                else
+                {
+                    start = table_read_be_word(&index, offset);
+                    end = table_read_be_word(&index, offset + stride);
+                }
+                break;
+            case 2:
+            case 5:
+                if (!(fixed = table_read_ensure(&index, offset, sizeof(*fixed))))
+                    return S_FALSE;
+                position = glyph - first;
+                if (index_format == 5)
+                {
+                    unsigned int glyph_count;
+
+                    offset += sizeof(*fixed);
+                    if (!table_read_ensure(&index, offset, sizeof(DWORD)))
+                        return S_FALSE;
+                    glyph_count = table_read_be_dword(&index, offset);
+                    offset += sizeof(DWORD);
+                    if (glyph_count > (index.size - offset) / sizeof(WORD))
+                        return S_FALSE;
+                    position = find_cblc_sparse_glyph(&index, offset, glyph_count, sizeof(WORD), glyph);
+                    if (position == glyph_count)
+                        return S_FALSE;
+                }
+                stride = GET_BE_DWORD(fixed->image_size);
+                start = (UINT64)position * stride;
+                end = start + stride;
+                break;
+            case 4:
+            {
+                unsigned int glyph_count;
+
+                if (!table_read_ensure(&index, offset, sizeof(DWORD)))
+                    return S_FALSE;
+                glyph_count = table_read_be_dword(&index, offset);
+                offset += sizeof(DWORD);
+                stride = sizeof(struct cblc_glyph_offset);
+                if (glyph_count >= (index.size - offset) / stride)
+                    return S_FALSE;
+                position = find_cblc_sparse_glyph(&index, offset, glyph_count, stride, glyph);
+                if (position == glyph_count)
+                    return S_FALSE;
+                offset += position * stride + FIELD_OFFSET(struct cblc_glyph_offset, offset);
+                start = table_read_be_word(&index, offset);
+                end = table_read_be_word(&index, offset + stride);
+                break;
+            }
+            default:
+                return E_NOTIMPL;
+        }
+
+        base = GET_BE_DWORD(header->image_offset);
+        if (base > cbdt->size || end > cbdt->size - base || end <= start)
+            return S_FALSE;
+        if (!read_data)
+            return S_OK;
+
+        switch (format)
+        {
+            case 1:
+            case 2:
+            case 17:
+                if (!(strike->flags & 1))
+                    return E_NOTIMPL;
+                metrics_size = sizeof(struct cbdt_small_glyph_metrics);
+                break;
+            case 6:
+            case 7:
+            case 18:
+                metrics_size = sizeof(struct cbdt_big_glyph_metrics);
+                break;
+            default:
+                if (!fixed)
+                    return E_NOTIMPL;
+                metrics_size = 0;
+                break;
+        }
+
+        if (end - start < metrics_size ||
+                !(record = table_read_ensure(cbdt, base + (UINT32)start, (UINT32)(end - start))))
+            return S_FALSE;
+
+        image->horizontal = metrics_size ? (const void *)record : &fixed->metrics.horizontal;
+        image->vertical = metrics_size ? NULL : &fixed->metrics;
+        if (bgra)
+        {
+            unsigned int size = image->horizontal->width * image->horizontal->height * 4;
+
+            if (!size || size > end - start - metrics_size)
+                return S_FALSE;
+            if (metrics_size == sizeof(struct cbdt_big_glyph_metrics))
+                image->vertical = (const void *)record;
+            image->data = record + metrics_size;
+            image->size = size;
+            return S_OK;
+        }
+
+        if (end - start - metrics_size < sizeof(png_size))
+            return S_FALSE;
+        memcpy(&png_size, record + metrics_size, sizeof(png_size));
+        png_size = GET_BE_DWORD(png_size);
+        if (!png_size || png_size > end - start - metrics_size - sizeof(png_size))
+            return S_FALSE;
+        image->data = record + metrics_size + sizeof(png_size);
+        image->size = png_size;
+        return S_OK;
+    }
+
+    return S_FALSE;
+}
+
+static BOOL get_long_metric(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 header_tag,
+        UINT32 metrics_tag, UINT16 *advance, INT16 *bearing)
+{
+    struct dwrite_fonttable header = {.exists = TRUE}, metrics = {.exists = TRUE};
+    const struct tt_long_metric *metric;
+    UINT16 count;
+    BOOL found;
+
+    if (!get_fontface_table(fontface, header_tag, &header))
+        return FALSE;
+
+    count = table_read_be_word(&header, FIELD_OFFSET(struct tt_hhea, numberOfMetrics));
+    IDWriteFontFace5_ReleaseFontTable(fontface, header.context);
+    if (!count || !get_fontface_table(fontface, metrics_tag, &metrics))
+        return FALSE;
+
+    metric = table_read_ensure(&metrics, min(glyph, count - 1) * sizeof(*metric), sizeof(*metric));
+    found = metric != NULL;
+    if (found)
+    {
+        *advance = GET_BE_WORD(metric->advance);
+        if (bearing)
+        {
+            unsigned int bearing_offset = glyph < count
+                    ? glyph * sizeof(*metric) + FIELD_OFFSET(struct tt_long_metric, bearing)
+                    : count * sizeof(*metric) + (glyph - count) * sizeof(INT16);
+            *bearing = table_read_be_word(&metrics, bearing_offset);
+        }
+    }
+    IDWriteFontFace5_ReleaseFontTable(fontface, metrics.context);
+    return found;
+}
+
+UINT16 opentype_get_glyph_design_advance(struct dwrite_fontface *face, UINT16 glyph, BOOL vertical)
+{
+    UINT16 advance = vertical ? face->metrics.designUnitsPerEm : 0;
+
+    get_long_metric(&face->IDWriteFontFace5_iface, glyph, vertical ? MS_VHEA_TAG : MS_HHEA_TAG,
+            vertical ? MS_VMTX_TAG : MS_HMTX_TAG, &advance, NULL);
+    return advance;
+}
+
+UINT16 opentype_get_shared_hvar_advance(const struct file_stream_desc *desc, UINT16 *advance)
+{
+    struct dwrite_fonttable table;
+    UINT16 count;
+    BOOL has_hvar;
+
+    opentype_get_font_table(desc, MS_HHEA_TAG, &table);
+    if (!table.data) return 0;
+    count = table_read_be_word(&table, FIELD_OFFSET(struct tt_hhea, numberOfMetrics));
+    IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+    if (count != 1) return 0;
+
+    opentype_get_font_table(desc, MS_HVAR_TAG, &table);
+    if (!table.data) return 0;
+    has_hvar = table_read_be_dword(&table, 0) == 0x00010000;
+    IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+    if (!has_hvar) return 0;
+
+    opentype_get_font_table(desc, MS_HMTX_TAG, &table);
+    if (!table.data) return 0;
+    if (table.size < sizeof(struct tt_long_metric))
+    {
+        IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+        return 0;
+    }
+    *advance = table_read_be_word(&table, FIELD_OFFSET(struct tt_long_metric, advance));
+    IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+
+    opentype_get_font_table(desc, MS_MAXP_TAG, &table);
+    if (!table.data) return 0;
+    count = table_read_be_word(&table, FIELD_OFFSET(struct maxp, num_glyphs));
+    IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+    return count;
+}
+
+static HRESULT get_glyph_origin_metrics(struct dwrite_fontface *face, UINT16 glyph,
+        UINT16 *advance_width, UINT16 *advance_height, INT32 *vertical_origin);
+
+HRESULT opentype_get_cbdt_image(struct dwrite_fontface *face, UINT16 glyph, UINT32 first, UINT32 last,
+        DWRITE_GLYPH_IMAGE_FORMATS format, DWRITE_GLYPH_IMAGE_DATA *data, void **context)
+{
+    IDWriteFontFace5 *fontface = &face->IDWriteFontFace5_iface;
+    struct dwrite_fonttable cblc = {.exists = TRUE}, cbdt = {.exists = TRUE};
+    BOOL bgra = format == DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
+    const struct cblc_bitmapsize_table *strikes;
+    struct cbdt_image best = {0};
+    unsigned int count, i, best_ppem = 0;
+    HRESULT hr = E_NOTIMPL;
+
+    if (!get_fontface_table(fontface, MS_CBLC_TAG, &cblc))
+        return E_NOTIMPL;
+    if (!get_fontface_table(fontface, MS_CBDT_TAG, &cbdt))
+        goto release_cblc;
+
+    if (!(strikes = get_cblc_bitmap_sizes(&cblc, &count)) || table_read_be_word(&cbdt, 0) != 3)
+        goto release_tables;
+
+    hr = S_FALSE;
+    for (i = 0; i < count; ++i)
+    {
+        struct cbdt_image image = {0};
+        unsigned int ppem = strikes[i].ppemY;
+        HRESULT result;
+
+        if (!data && (ppem < first || ppem > last))
+            continue;
+        if (best.data)
+        {
+            if (best_ppem >= first && (ppem < first || ppem >= best_ppem))
+                continue;
+            if (best_ppem < first && ppem <= best_ppem)
+                continue;
+        }
+        if (glyph < GET_BE_WORD(strikes[i].startGlyphIndex) || glyph > GET_BE_WORD(strikes[i].endGlyphIndex))
+            continue;
+
+        result = get_cbdt_glyph(&cblc, &cbdt, &strikes[i], glyph, bgra, data != NULL, &image);
+        if (result == S_FALSE)
+            continue;
+        if (FAILED(result) || !data)
+        {
+            hr = result;
+            goto release_tables;
+        }
+
+        best = image;
+        best_ppem = ppem;
+    }
+
+    if (best.data)
+    {
+        UINT16 upem = face->metrics.designUnitsPerEm, advance_width, advance_height = 0;
+        INT32 vertical_origin = 0;
+
+        if (bgra && !best.vertical && upem &&
+                FAILED(hr = get_glyph_origin_metrics(face, glyph, &advance_width, &advance_height, &vertical_origin)))
+            goto release_tables;
+
+        data->imageData = best.data;
+        data->imageDataSize = best.size;
+        data->uniqueDataId = best.data - cbdt.data;
+        data->pixelsPerEm = best_ppem;
+        data->pixelSize.width = best.horizontal->width;
+        data->pixelSize.height = best.horizontal->height;
+        data->horizontalLeftOrigin.x = -best.horizontal->bearing_x;
+        data->horizontalLeftOrigin.y = best.horizontal->bearing_y;
+        data->horizontalRightOrigin.x = best.horizontal->advance - best.horizontal->bearing_x;
+        data->horizontalRightOrigin.y = best.horizontal->bearing_y;
+        if (best.vertical)
+        {
+            data->verticalTopOrigin.x = -best.vertical->vertical_bearing_x;
+            data->verticalTopOrigin.y = best.vertical->vertical_bearing_y;
+            data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
+            data->verticalBottomOrigin.y = data->verticalTopOrigin.y + best.vertical->vertical_advance;
+        }
+        else if (bgra && upem)
+        {
+            data->verticalTopOrigin.x = MulDiv(advance_width, best_ppem, 2 * upem);
+            data->verticalTopOrigin.y = data->horizontalLeftOrigin.y - MulDiv(vertical_origin, best_ppem, upem);
+            data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
+            data->verticalBottomOrigin.y = data->verticalTopOrigin.y + MulDiv(advance_height, best_ppem, upem);
+        }
+        else if (upem)
+        {
+            advance_width = upem;
+            get_long_metric(fontface, glyph, MS_HHEA_TAG, MS_HMTX_TAG, &advance_width, NULL);
+            data->verticalTopOrigin.x = MulDiv(advance_width, best_ppem, 2 * upem);
+            data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
+            if (get_long_metric(fontface, glyph, MS_VHEA_TAG, MS_VMTX_TAG, &advance_height, NULL))
+            {
+                data->verticalTopOrigin.y = data->horizontalLeftOrigin.y;
+                data->verticalBottomOrigin.y = data->verticalTopOrigin.y + MulDiv(advance_height, best_ppem, upem);
+            }
+            else
+                data->verticalBottomOrigin.y = data->pixelSize.height;
+        }
+        *context = cbdt.context;
+        hr = S_OK;
+        goto release_cblc;
+    }
+
+release_tables:
+    IDWriteFontFace5_ReleaseFontTable(fontface, cbdt.context);
+release_cblc:
+    IDWriteFontFace5_ReleaseFontTable(fontface, cblc.context);
+    return hr;
+}
+
+static BOOL get_truetype_glyph_top(IDWriteFontFace5 *fontface, UINT16 glyph, INT32 *top)
+{
+    struct dwrite_fonttable head = {.exists = TRUE}, loca = {.exists = TRUE}, glyf = {.exists = TRUE};
+    UINT32 offset, end, entry_size;
+    struct tt_glyph_header glyph_header;
+    const void *record;
+    WORD format;
+
+    if (!get_fontface_table(fontface, MS_HEAD_TAG, &head))
+        return FALSE;
+    format = table_read_be_word(&head, FIELD_OFFSET(struct tt_head, index_format));
+    IDWriteFontFace5_ReleaseFontTable(fontface, head.context);
+    if (format > 1 || !get_fontface_table(fontface, MS_LOCA_TAG, &loca))
+        return FALSE;
+
+    entry_size = format ? sizeof(UINT32) : sizeof(UINT16);
+    if (!table_read_ensure(&loca, glyph * entry_size, 2 * entry_size))
+    {
+        IDWriteFontFace5_ReleaseFontTable(fontface, loca.context);
+        return FALSE;
+    }
+    if (format)
+    {
+        offset = table_read_be_dword(&loca, glyph * entry_size);
+        end = table_read_be_dword(&loca, (glyph + 1) * entry_size);
+    }
+    else
+    {
+        offset = 2 * table_read_be_word(&loca, glyph * entry_size);
+        end = 2 * table_read_be_word(&loca, (glyph + 1) * entry_size);
+    }
+    IDWriteFontFace5_ReleaseFontTable(fontface, loca.context);
+    if (offset == end)
+    {
+        *top = 0;
+        return TRUE;
+    }
+    if (end < offset || end - offset < sizeof(glyph_header) ||
+            !get_fontface_table(fontface, MS_GLYF_TAG, &glyf))
+        return FALSE;
+
+    record = table_read_ensure(&glyf, offset, sizeof(glyph_header));
+    if (record)
+    {
+        memcpy(&glyph_header, record, sizeof(glyph_header));
+        *top = (INT16)GET_BE_WORD(glyph_header.ymax);
+    }
+    IDWriteFontFace5_ReleaseFontTable(fontface, glyf.context);
+    return record != NULL;
+}
+
+static HRESULT get_glyph_origin_metrics(struct dwrite_fontface *face, UINT16 glyph,
+        UINT16 *advance_width, UINT16 *advance_height, INT32 *vertical_origin)
+{
+    IDWriteFontFace5 *fontface = &face->IDWriteFontFace5_iface;
+    INT16 top_bearing;
+
+    *advance_width = 0;
+    *advance_height = face->metrics.designUnitsPerEm;
+    *vertical_origin = face->typo_metrics.ascent;
+    get_long_metric(fontface, glyph, MS_HHEA_TAG, MS_HMTX_TAG, advance_width, NULL);
+    if (get_long_metric(fontface, glyph, MS_VHEA_TAG, MS_VMTX_TAG, advance_height, &top_bearing))
+    {
+        INT32 glyph_top;
+
+        if (!(face->sbix.data || face->cbdt_formats) || !get_truetype_glyph_top(fontface, glyph, &glyph_top))
+        {
+            DWRITE_GLYPH_METRICS metrics = {0};
+            HRESULT hr;
+
+            if (FAILED(hr = IDWriteFontFace5_GetDesignGlyphMetrics(fontface, &glyph, 1, &metrics, FALSE)))
+                return hr;
+            glyph_top = metrics.verticalOriginY - metrics.topSideBearing;
+        }
+        *vertical_origin = glyph_top + top_bearing;
+    }
+
+    return S_OK;
+}
+
+static BOOL get_png_size(const BYTE *bytes, UINT32 size, D2D1_SIZE_U *result)
+{
+    static const BYTE signature[] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 'I', 'H', 'D', 'R'};
+    UINT32 dimensions[2];
+
+    if (size < sizeof(signature) + sizeof(dimensions) || memcmp(bytes, signature, sizeof(signature)))
+        return FALSE;
+    memcpy(dimensions, bytes + sizeof(signature), sizeof(dimensions));
+    result->width = GET_BE_DWORD(dimensions[0]);
+    result->height = GET_BE_DWORD(dimensions[1]);
+    return result->width && result->height && result->width <= INT32_MAX && result->height <= INT32_MAX;
+}
+
+static UINT16 read_bitmap_word(const BYTE *bytes, BOOL big_endian)
+{
+    UINT16 value;
+    memcpy(&value, bytes, sizeof(value));
+    return big_endian ? GET_BE_WORD(value) : value;
+}
+
+static UINT32 read_bitmap_dword(const BYTE *bytes, BOOL big_endian)
+{
+    UINT32 value;
+    memcpy(&value, bytes, sizeof(value));
+    return big_endian ? GET_BE_DWORD(value) : value;
+}
+
+static BOOL get_tiff_size(const BYTE *bytes, UINT32 size, D2D1_SIZE_U *result)
+{
+    enum
+    {
+        TIFF_SHORT = 3,
+        TIFF_LONG = 4,
+        TIFF_IMAGE_WIDTH = 256,
+        TIFF_IMAGE_LENGTH = 257,
+    };
+    UINT32 offset, count, i;
+    BOOL big_endian;
+    const BYTE *entry;
+
+    if (size < 8)
+        return FALSE;
+    big_endian = bytes[0] == 'M' && bytes[1] == 'M';
+    if ((!big_endian && (bytes[0] != 'I' || bytes[1] != 'I')) || read_bitmap_word(bytes + 2, big_endian) != 42)
+        return FALSE;
+    offset = read_bitmap_dword(bytes + 4, big_endian);
+    if (offset < 8 || offset > size - 2)
+        return FALSE;
+    count = read_bitmap_word(bytes + offset, big_endian);
+    if (count > (size - offset - 2) / 12)
+        return FALSE;
+
+    result->width = result->height = 0;
+    for (i = 0, entry = bytes + offset + 2; i < count; ++i, entry += 12)
+    {
+        UINT16 tag = read_bitmap_word(entry, big_endian);
+        UINT16 type;
+        UINT32 value;
+
+        if ((tag != TIFF_IMAGE_WIDTH && tag != TIFF_IMAGE_LENGTH) || read_bitmap_dword(entry + 4, big_endian) != 1)
+            continue;
+        type = read_bitmap_word(entry + 2, big_endian);
+        if (type == TIFF_SHORT)
+            value = read_bitmap_word(entry + 8, big_endian);
+        else if (type == TIFF_LONG)
+            value = read_bitmap_dword(entry + 8, big_endian);
+        else
+            continue;
+
+        if (tag == TIFF_IMAGE_WIDTH)
+            result->width = value;
+        else
+            result->height = value;
+        if (result->width && result->height)
+            break;
+    }
+
+    return result->width && result->height && result->width <= INT32_MAX && result->height <= INT32_MAX;
+}
+
+static BOOL get_jpeg_size(const BYTE *bytes, UINT32 size, D2D1_SIZE_U *result)
+{
+    UINT32 offset = 2;
+
+    if (size < offset || bytes[0] != 0xff || bytes[1] != 0xd8)
+        return FALSE;
+
+    while (offset < size)
+    {
+        UINT16 length;
+        BYTE marker;
+
+        if (bytes[offset++] != 0xff)
+            return FALSE;
+        while (offset < size && bytes[offset] == 0xff)
+            ++offset;
+        if (offset == size)
+            return FALSE;
+
+        marker = bytes[offset++];
+        if (!marker || marker == 0xd9 || marker == 0xda)
+            return FALSE;
+        if (marker == 1 || (marker >= 0xd0 && marker <= 0xd8))
+            continue;
+        if (size - offset < sizeof(length))
+            return FALSE;
+        length = read_bitmap_word(bytes + offset, TRUE);
+        if (length < sizeof(length) || length > size - offset)
+            return FALSE;
+
+        if (marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc)
+        {
+            if (length < 8)
+                return FALSE;
+            result->height = read_bitmap_word(bytes + offset + 3, TRUE);
+            result->width = read_bitmap_word(bytes + offset + 5, TRUE);
+            return result->width && result->height;
+        }
+        offset += length;
+    }
+
+    return FALSE;
+}
+
+HRESULT opentype_get_sbix_image(struct dwrite_fontface *face, UINT16 glyph, UINT32 first, UINT32 last,
+        DWRITE_GLYPH_IMAGE_FORMATS requested, DWRITE_GLYPH_IMAGE_FORMATS *formats, DWRITE_GLYPH_IMAGE_DATA *data)
+{
+    const UINT16 glyph_count = face->sbix_glyph_count;
+    const UINT16 upem = face->metrics.designUnitsPerEm;
+    const struct sbix_glyph_data *selected = NULL;
+    const struct sbix_header *header;
+    UINT32 count, i, selected_ppem = 0, selected_size = 0;
+    UINT16 advance_width, advance_height;
+    INT32 vertical_origin;
+    INT64 baseline, top, bottom;
+    D2D1_SIZE_U dimensions;
+    HRESULT hr;
+
+    if (formats)
+        *formats = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+    if (glyph >= glyph_count || !(header = get_sbix_header(&face->sbix, &count)))
+        return S_FALSE;
+
+    for (i = 0; i < count; ++i)
+    {
+        const struct sbix_glyph_data *record;
+        struct dwrite_fonttable strike;
+        const struct sbix_strike *entry;
+        DWRITE_GLYPH_IMAGE_FORMATS format;
+        UINT32 ppem, size;
+
+        if (!(entry = get_sbix_strike(&face->sbix, header, glyph_count, i, &strike)))
+            continue;
+        ppem = GET_BE_WORD(entry->ppem);
+        if (!data && (ppem < first || ppem > last))
+            continue;
+        if (selected && (selected_ppem >= first ? ppem < first || ppem >= selected_ppem : ppem <= selected_ppem))
+            continue;
+        if (!(record = get_sbix_glyph(&strike, glyph_count, glyph, TRUE, &size)))
+            continue;
+
+        switch (record->graphic_type)
+        {
+            case MS_PNG__TAG:
+                format = DWRITE_GLYPH_IMAGE_FORMATS_PNG;
+                break;
+            case MS_TIFF_TAG:
+                format = DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
+                break;
+            case MS_JPEG_TAG:
+                format = DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
+                break;
+            default:
+                continue;
+        }
+        if (!data)
+        {
+            *formats |= format;
+            continue;
+        }
+        if (requested != format)
+            continue;
+
+        selected = record;
+        selected_ppem = ppem;
+        selected_size = size;
+    }
+
+    if (!data)
+        return S_OK;
+    if (!selected || !upem)
+        return S_FALSE;
+    if (requested == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
+    {
+        if (!get_png_size(selected->data, selected_size, &dimensions))
+            return S_FALSE;
+    }
+    else if (requested == DWRITE_GLYPH_IMAGE_FORMATS_TIFF)
+    {
+        if (!get_tiff_size(selected->data, selected_size, &dimensions))
+            return S_FALSE;
+    }
+    else if (!get_jpeg_size(selected->data, selected_size, &dimensions))
+        return S_FALSE;
+    if (FAILED(hr = get_glyph_origin_metrics(face, glyph, &advance_width, &advance_height, &vertical_origin)))
+        return hr;
+
+    baseline = (INT64)dimensions.height + (INT16)GET_BE_WORD(selected->originOffsetY);
+    top = baseline - MulDiv(vertical_origin, selected_ppem, upem);
+    bottom = top + MulDiv(advance_height, selected_ppem, upem);
+    if (baseline > INT32_MAX || top < INT32_MIN || top > INT32_MAX || bottom > INT32_MAX)
+        return S_FALSE;
+
+    data->imageData = selected->data;
+    data->imageDataSize = selected_size;
+    data->uniqueDataId = selected->data - face->sbix.data;
+    data->pixelsPerEm = selected_ppem;
+    data->pixelSize = dimensions;
+    data->horizontalLeftOrigin.x = -(INT16)GET_BE_WORD(selected->originOffsetX);
+    data->horizontalLeftOrigin.y = baseline;
+    data->horizontalRightOrigin.x = data->horizontalLeftOrigin.x + MulDiv(advance_width, selected_ppem, upem);
+    data->horizontalRightOrigin.y = baseline;
+    data->verticalTopOrigin.x = MulDiv(advance_width, selected_ppem, 2 * upem);
+    data->verticalTopOrigin.y = top;
+    data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
+    data->verticalBottomOrigin.y = bottom;
+    return S_OK;
+}
+
+static const BYTE *get_svg_document(const struct dwrite_fonttable *table, UINT16 glyph, UINT32 *size)
+{
+    const struct svg_document_record *records;
+    UINT32 list_offset, count, lo = 0, hi;
+
+    if (!table->data || table_read_be_word(table, 0))
+        return NULL;
+    list_offset = table_read_be_dword(table, sizeof(UINT16));
+    if (list_offset > table->size || table->size - list_offset < sizeof(UINT16))
+        return NULL;
+
+    count = table_read_be_word(table, list_offset);
+    if (!(records = table_read_ensure(table, list_offset + sizeof(UINT16), count * sizeof(*records))))
+        return NULL;
+
+    hi = count;
+    while (lo < hi)
+    {
+        const struct svg_document_record *record = &records[lo + (hi - lo) / 2];
+        UINT32 offset;
+
+        if (glyph < GET_BE_WORD(record->first_glyph))
+        {
+            hi = record - records;
+            continue;
+        }
+        if (glyph > GET_BE_WORD(record->last_glyph))
+        {
+            lo = record - records + 1;
+            continue;
+        }
+
+        offset = GET_BE_DWORD(record->offset);
+        *size = GET_BE_DWORD(record->length);
+        if (!*size || offset > table->size - list_offset)
+            return NULL;
+        return table_read_ensure(table, list_offset + offset, *size);
+    }
+
+    return NULL;
+}
+
+HRESULT opentype_get_svg_glyph(struct dwrite_fontface *fontface, UINT16 glyph, DWRITE_GLYPH_IMAGE_DATA *data)
+{
+    UINT16 advance_width, advance_height;
+    INT32 vertical_origin;
+    const BYTE *document;
+    UINT32 size;
+    HRESULT hr;
+
+    if (!(document = get_svg_document(&fontface->svg, glyph, &size)))
+        return S_FALSE;
+    if (!data)
+        return S_OK;
+    if (FAILED(hr = get_glyph_origin_metrics(fontface, glyph, &advance_width, &advance_height, &vertical_origin)))
+        return hr;
+
+    data->imageData = document;
+    data->imageDataSize = size;
+    data->uniqueDataId = document - fontface->svg.data;
+    data->pixelsPerEm = fontface->metrics.designUnitsPerEm;
+    data->horizontalRightOrigin.x = advance_width;
+    data->verticalTopOrigin.x = advance_width / 2;
+    data->verticalTopOrigin.y = -vertical_origin;
+    data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
+    data->verticalBottomOrigin.y = advance_height - vertical_origin;
+    return S_OK;
+}
+
+UINT32 opentype_get_glyph_image_formats(struct dwrite_fontface *face)
+{
+    IDWriteFontFace5 *fontface = &face->IDWriteFontFace5_iface;
     UINT32 ret = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
 
     if (opentype_has_font_table(fontface, MS_GLYF_TAG))
@@ -3333,14 +4765,17 @@ UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface)
     if (opentype_has_font_table(fontface, MS_COLR_TAG))
         ret |= DWRITE_GLYPH_IMAGE_FORMATS_COLR;
 
-    if (opentype_has_font_table(fontface, MS_SVG__TAG))
+    face->svg.exists = TRUE;
+    if (get_fontface_table(fontface, MS_SVG__TAG, &face->svg))
         ret |= DWRITE_GLYPH_IMAGE_FORMATS_SVG;
 
-    if (opentype_has_font_table(fontface, MS_SBIX_TAG))
-        ret |= opentype_get_sbix_formats(fontface);
+    face->sbix.exists = TRUE;
+    if (get_fontface_table(fontface, MS_SBIX_TAG, &face->sbix))
+        ret |= opentype_get_sbix_formats(face);
 
-    if (opentype_has_font_table(fontface, MS_CBLC_TAG))
-        ret |= opentype_get_cblc_formats(fontface);
+    if (opentype_has_font_table(fontface, MS_CBDT_TAG))
+        face->cbdt_formats = opentype_get_cblc_formats(fontface);
+    ret |= face->cbdt_formats;
 
     return ret;
 }
@@ -6822,16 +8257,98 @@ HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsigned in
     return S_OK;
 }
 
-static void opentype_font_var_add_static_axis(struct dwrite_var_axis **axis, unsigned int *axis_count,
-        unsigned int tag, float value)
+static int __cdecl opentype_var_axis_compare_tag(const void *left, const void *right)
 {
-    struct dwrite_var_axis *entry = &(*axis)[(*axis_count)++];
-    entry->tag = tag;
-    entry->min_value = entry->max_value = entry->default_value = value;
-    entry->attributes = 0;
+    const struct dwrite_var_axis *a = left, *b = right;
+
+    return (a->tag > b->tag) - (a->tag < b->tag);
 }
 
-#ifdef __REACTOS__
+static int __cdecl opentype_var_axis_compare_order(const void *left, const void *right)
+{
+    const struct dwrite_var_axis *a = left, *b = right;
+
+    if (a->ordering != b->ordering)
+        return (int)a->ordering - (int)b->ordering;
+    return (int)a->table_index - (int)b->table_index;
+}
+
+static void opentype_init_stat_axes(const struct dwrite_fonttable *stat, const struct stat_header *header,
+        struct dwrite_var_axis *axes, unsigned int count)
+{
+    unsigned int stride = GET_BE_WORD(header->axis_size);
+    unsigned int offset = GET_BE_DWORD(header->axes_offset);
+    unsigned int total = GET_BE_WORD(header->value_count);
+    const struct stat_axis_record *record;
+    const struct stat_axis_value *value;
+    struct stat_axis_value_info info;
+    struct dwrite_var_axis *axis;
+    const WORD *offsets;
+    unsigned int i, index;
+
+    for (i = 0; i < count; ++i)
+    {
+        record = table_read_ensure(stat, offset + i * stride, sizeof(*record));
+        axes[i].tag = record->tag;
+        axes[i].name_id = GET_BE_WORD(record->name_id);
+        axes[i].ordering = GET_BE_WORD(record->ordering);
+        axes[i].table_index = i;
+    }
+    if (!(offsets = opentype_get_stat_value_offsets(stat, header)))
+        return;
+
+    offset = GET_BE_DWORD(header->values_offset);
+    for (i = 0; i < total; ++i)
+    {
+        if (!(value = opentype_get_stat_axis_value(stat, offset, GET_BE_WORD(offsets[i]))))
+            continue;
+        index = GET_BE_WORD(value->axis_index);
+        if (index >= count)
+            continue;
+
+        axis = &axes[index];
+        opentype_read_stat_axis_value(value, i, &info);
+        if (!axis->has_values)
+        {
+            axis->min_value = info.minimum;
+            axis->max_value = info.maximum;
+            axis->default_value = info.nominal;
+            axis->has_values = TRUE;
+        }
+        else
+        {
+            axis->min_value = min(axis->min_value, info.minimum);
+            axis->max_value = max(axis->max_value, info.maximum);
+            axis->default_value = min(axis->default_value, info.nominal);
+        }
+    }
+}
+
+static struct dwrite_var_axis *opentype_font_var_get_axis(struct dwrite_var_axis *axes, unsigned int *count,
+        unsigned int stat_count, unsigned int tag)
+{
+    struct dwrite_var_axis key = { .tag = tag };
+    struct dwrite_var_axis *axis;
+
+    if ((axis = bsearch(&key, axes, stat_count, sizeof(*axes), opentype_var_axis_compare_tag)))
+        return axis;
+    axis = &axes[*count];
+    axis->tag = tag;
+    axis->name_id = ~0u;
+    axis->ordering = 0x10000;
+    axis->table_index = (*count)++;
+    return axis;
+}
+
+static void opentype_font_var_add_static_axis(struct dwrite_var_axis *axes, unsigned int *axis_count,
+        unsigned int stat_count, unsigned int tag, float value)
+{
+    struct dwrite_var_axis *axis = opentype_font_var_get_axis(axes, axis_count, stat_count, tag);
+
+    if (!axis->has_values)
+        axis->min_value = axis->max_value = axis->default_value = value;
+}
+
 BOOL opentype_has_font_variations(const struct file_stream_desc *stream_desc)
 {
     const struct fvar_header *header;
@@ -6851,7 +8368,52 @@ BOOL opentype_has_font_variations(const struct file_stream_desc *stream_desc)
     return ret;
 }
 
-#endif
+void opentype_get_font_instances(const struct file_stream_desc *desc, struct dwrite_font_instances *instances)
+{
+    unsigned int axes_offset, axis_count, axis_size, count, instance_size, offset;
+    struct dwrite_fonttable *table = &instances->table;
+    const struct fvar_header *header;
+
+    memset(instances, 0, sizeof(*instances));
+    opentype_get_font_table(desc, MS_FVAR_TAG, table);
+    if (!(header = table_read_ensure(table, 0, sizeof(*header))) ||
+            GET_BE_WORD(header->major_version) != 1 || GET_BE_WORD(header->minor_version) != 0)
+        return;
+
+    axes_offset = GET_BE_WORD(header->axes_array_offset);
+    axis_count = GET_BE_WORD(header->axis_count);
+    axis_size = GET_BE_WORD(header->axis_size);
+    count = GET_BE_WORD(header->instance_count);
+    instance_size = GET_BE_WORD(header->instance_size);
+    if (!axis_count || axis_size != sizeof(struct var_axis_record) ||
+            (instance_size != 4 + 4 * axis_count && instance_size != 6 + 4 * axis_count))
+        return;
+
+    offset = axes_offset + axis_count * axis_size;
+    if (offset > table->size || count > (table->size - offset) / instance_size)
+        return;
+
+    instances->axes_offset = axes_offset;
+    instances->instances_offset = offset;
+    instances->axis_count = axis_count;
+    instances->instance_size = instance_size;
+    instances->count = count;
+}
+
+void opentype_get_font_instance_values(const struct dwrite_font_instances *instances, unsigned int index,
+        DWRITE_FONT_AXIS_VALUE *values)
+{
+    const struct dwrite_fonttable *table = &instances->table;
+    unsigned int offset = instances->instances_offset + index * instances->instance_size + 4;
+    unsigned int i;
+
+    for (i = 0; i < instances->axis_count; ++i)
+    {
+        values[i].axisTag = table_read_dword(table, instances->axes_offset + i * sizeof(struct var_axis_record));
+        values[i].value = table_read_be_fixed(table, offset + i * sizeof(uint32_t));
+    }
+}
+
 HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, struct dwrite_var_axis **axis,
         unsigned int *axis_count)
 {
@@ -6869,11 +8431,13 @@ HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, s
         200.0f, /* DWRITE_FONT_STRETCH_ULTRA_EXPANDED */
     };
     BOOL has_wght = FALSE, has_wdth = FALSE, has_slnt = FALSE, has_ital = FALSE;
-    const struct var_axis_record *records;
+    const struct var_axis_record *records = NULL;
     const struct fvar_header *header;
-    unsigned int i, count, tag, size;
+    const struct stat_header *stat_header;
+    struct dwrite_var_axis *entry;
+    unsigned int i, count = 0, fvar_count = 0, stat_count = 0, tag, size;
     struct dwrite_font_props props;
-    struct dwrite_fonttable fvar;
+    struct dwrite_fonttable fvar, stat;
     HRESULT hr = S_OK;
 
     *axis = NULL;
@@ -6881,34 +8445,51 @@ HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, s
 
     opentype_get_font_table(stream_desc, MS_FVAR_TAG, &fvar);
 
-    if (!(header = table_read_ensure(&fvar, 0, sizeof(*header)))) goto done;
-    if (!(GET_BE_WORD(header->major_version) == 1 && GET_BE_WORD(header->minor_version) == 0))
+    if ((header = table_read_ensure(&fvar, 0, sizeof(*header))))
     {
-        WARN("Unexpected fvar version.\n");
-        goto done;
+        if (GET_BE_WORD(header->major_version) == 1 && GET_BE_WORD(header->minor_version) == 0)
+        {
+            fvar_count = GET_BE_WORD(header->axis_count);
+            size = GET_BE_WORD(header->axis_size);
+            if (fvar_count && size == sizeof(*records))
+                records = table_read_ensure(&fvar, GET_BE_WORD(header->axes_array_offset), size * fvar_count);
+            if (!records)
+                fvar_count = 0;
+        }
+        else
+            WARN("Unexpected fvar version.\n");
     }
 
-    count = GET_BE_WORD(header->axis_count);
-    size = GET_BE_WORD(header->axis_size);
+    opentype_get_font_table(stream_desc, MS_STAT_TAG, &stat);
+    if ((stat_header = opentype_get_stat_header(&stat)))
+        stat_count = GET_BE_WORD(stat_header->axis_count);
 
-    if (!count || size != sizeof(*records)) goto done;
-    if (!(records = table_read_ensure(&fvar, GET_BE_WORD(header->axes_array_offset), size * count))) goto done;
-
-    if (!(*axis = calloc(count + 4, sizeof(**axis))))
+    if (!(*axis = calloc(fvar_count + stat_count + 4, sizeof(**axis))))
     {
         hr = E_OUTOFMEMORY;
         goto done;
     }
 
-    for (i = 0; i < count; ++i)
+    if (stat_count)
     {
-        (*axis)[i].tag = tag = records[i].tag;
-        (*axis)[i].default_value = GET_BE_FIXED(records[i].default_value);
-        (*axis)[i].min_value = GET_BE_FIXED(records[i].min_value);
-        (*axis)[i].max_value = GET_BE_FIXED(records[i].max_value);
-        if (GET_BE_WORD(records[i].flags & 0x1))
-            (*axis)[i].attributes |= DWRITE_FONT_AXIS_ATTRIBUTES_HIDDEN;
-        /* FIXME: set DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE */
+        opentype_init_stat_axes(&stat, stat_header, *axis, stat_count);
+        qsort(*axis, stat_count, sizeof(**axis), opentype_var_axis_compare_tag);
+        count = stat_count;
+    }
+
+    for (i = 0; i < fvar_count; ++i)
+    {
+        tag = records[i].tag;
+        entry = opentype_font_var_get_axis(*axis, &count, stat_count, tag);
+        entry->is_variation_axis = TRUE;
+        entry->name_id = GET_BE_WORD(records[i].nameid);
+        entry->default_value = GET_BE_FIXED(records[i].default_value);
+        entry->min_value = GET_BE_FIXED(records[i].min_value);
+        entry->max_value = GET_BE_FIXED(records[i].max_value);
+        if (GET_BE_WORD(records[i].flags) & 0x1)
+            entry->attributes |= DWRITE_FONT_AXIS_ATTRIBUTES_HIDDEN;
+        if (entry->min_value < entry->max_value)
+            entry->attributes |= DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE;
 
         if (tag == DWRITE_FONT_AXIS_TAG_WEIGHT) has_wght = TRUE;
         if (tag == DWRITE_FONT_AXIS_TAG_WIDTH) has_wdth = TRUE;
@@ -6919,17 +8500,23 @@ HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, s
     if (!has_wght || !has_wdth || !has_slnt || !has_ital)
     {
         opentype_get_font_properties(stream_desc, &props);
-        if (!has_wght) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_WEIGHT, props.weight);
-        if (!has_ital) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_ITALIC,
-                props.style == DWRITE_FONT_STYLE_ITALIC ? 1.0f : 0.0f);
-        if (!has_wdth) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_WIDTH,
+        if (!has_wght) opentype_font_var_add_static_axis(*axis, &count, stat_count,
+                DWRITE_FONT_AXIS_TAG_WEIGHT, props.weight);
+        if (!has_wdth) opentype_font_var_add_static_axis(*axis, &count, stat_count, DWRITE_FONT_AXIS_TAG_WIDTH,
                 width_axis_values[props.stretch]);
-        if (!has_slnt) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_SLANT, props.slant_angle);
+        if (!has_ital) opentype_font_var_add_static_axis(*axis, &count, stat_count, DWRITE_FONT_AXIS_TAG_ITALIC,
+                props.style == DWRITE_FONT_STYLE_ITALIC ? 1.0f : 0.0f);
+        if (!has_slnt) opentype_font_var_add_static_axis(*axis, &count, stat_count,
+                DWRITE_FONT_AXIS_TAG_SLANT, props.slant_angle);
     }
 
+    if (stat_count)
+        qsort(*axis, count, sizeof(**axis), opentype_var_axis_compare_order);
     *axis_count = count;
 
 done:
+    if (stat.context)
+        IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, stat.context);
     if (fvar.context)
         IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, fvar.context);
 

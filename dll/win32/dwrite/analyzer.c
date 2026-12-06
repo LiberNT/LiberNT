@@ -1800,7 +1800,7 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphPlacements(IDWriteTextAnalyzer2
             advances[i] = 0.0f;
         else
             advances[i] = fontface_get_scaled_design_advance(font_obj, DWRITE_MEASURING_MODE_NATURAL, emSize, 1.0f,
-                    NULL, glyphs[i], is_sideways);
+                    NULL, glyphs[i], is_sideways, FALSE);
         offsets[i].advanceOffset = 0.0f;
         offsets[i].ascenderOffset = 0.0f;
     }
@@ -1877,7 +1877,7 @@ static HRESULT WINAPI dwritetextanalyzer_GetGdiCompatibleGlyphPlacements(IDWrite
             advances[i] = 0.0f;
         else
             advances[i] = fontface_get_scaled_design_advance(font_obj, measuring_mode, emSize, ppdip,
-                    transform, glyphs[i], is_sideways);
+                    transform, glyphs[i], is_sideways, TRUE);
         offsets[i].advanceOffset = 0.0f;
         offsets[i].ascenderOffset = 0.0f;
     }
@@ -2691,12 +2691,33 @@ static struct fallback_locale *fallback_get_parent_locale(const struct list *loc
 }
 #endif
 
+static HRESULT fallback_get_mapping_span(const struct fallback_data *data, struct fallback_locale *locale,
+        IDWriteTextAnalysisSource *source, UINT32 position, UINT32 length,
+        const struct fallback_mapping **ret_mapping, UINT32 *mapped)
+{
+    const struct fallback_mapping *mapping;
+    struct text_source_context context;
+    HRESULT hr;
+
+    if (FAILED(hr = text_source_context_init(&context, source, position, length))) return hr;
+
+    text_source_get_next_u32_char(&context);
+    mapping = find_fallback_mapping(data, locale, context.ch);
+    *mapped = text_source_get_char_length(&context);
+    while (!text_source_get_next_u32_char(&context))
+    {
+        if (find_fallback_mapping(data, locale, context.ch) != mapping) break;
+        *mapped += text_source_get_char_length(&context);
+    }
+    *ret_mapping = mapping;
+    return S_OK;
+}
+
 static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallback, IDWriteTextAnalysisSource *source,
         UINT32 position, UINT32 text_length, DWRITE_FONT_WEIGHT weight, DWRITE_FONT_STYLE style,
         DWRITE_FONT_STRETCH stretch, IDWriteFont **ret_font, UINT32 *ret_length, float *scale)
 {
     const struct fallback_mapping *mapping = NULL;
-    struct text_source_context context;
     const struct fallback_data *data;
     const WCHAR *locale_name = NULL;
     struct fallback_locale *locale;
@@ -2730,17 +2751,9 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     /* Lookup locale entry once, if specific locale is missing neutral one will be returned. */
     locale = font_fallback_get_locale(&data->locales, locale_name, true);
 
-    if (FAILED(hr = text_source_context_init(&context, source, position, length))) return hr;
-
     /* Find a mapping for given locale. */
-    text_source_get_next_u32_char(&context);
-    mapping = find_fallback_mapping(data, locale, context.ch);
-    mapped = text_source_get_char_length(&context);
-    while (!text_source_get_next_u32_char(&context))
-    {
-        if (find_fallback_mapping(data, locale, context.ch) != mapping) break;
-        mapped += text_source_get_char_length(&context);
-    }
+    if (FAILED(hr = fallback_get_mapping_span(data, locale, source, position, length, &mapping, &mapped)))
+        return hr;
 
     if (!mapping)
     {
@@ -2852,15 +2865,134 @@ static HRESULT WINAPI fontfallback_MapCharacters(IDWriteFontFallback1 *iface, ID
     return fallback_map_characters(fallback, source, position, length, weight, style, stretch, ret_font, mapped_length, scale);
 }
 
+struct fallback_axis_request
+{
+    IDWriteTextAnalysisSource *source;
+    UINT32 position;
+    const DWRITE_FONT_AXIS_VALUE *values;
+    UINT32 count;
+};
+
+static UINT32 fallback_axis_get_length(IDWriteFontFace5 *face, const struct fallback_axis_request *request,
+        UINT32 length, BOOL supported)
+{
+    struct text_source_context context;
+    UINT32 mapped = 0;
+
+    if (FAILED(text_source_context_init(&context, request->source, request->position, length)))
+        return 0;
+    while (!text_source_get_next_u32_char(&context))
+    {
+        if (!(supported && mapped && fallback_is_uvs(&context)) &&
+                !!IDWriteFontFace5_HasCharacter(face, context.ch) != supported)
+            break;
+        mapped += text_source_get_char_length(&context);
+    }
+    return mapped;
+}
+
+static IDWriteFontFace5 *fallback_match_axis_font(IDWriteFontCollection *collection, const WCHAR *family,
+        const struct fallback_axis_request *request, UINT32 length, UINT32 *mapped, UINT32 *unmapped)
+{
+    IDWriteFontCollection2 *axis_collection;
+    IDWriteFontList2 *matches;
+    IDWriteFontSet1 *set;
+    IDWriteFontFace5 *face = NULL;
+    UINT32 count, i, prefix;
+    HRESULT hr;
+
+    if (FAILED(IDWriteFontCollection_QueryInterface(collection, &IID_IDWriteFontCollection2,
+            (void **)&axis_collection)))
+        return NULL;
+    hr = IDWriteFontCollection2_GetMatchingFonts(axis_collection, family, request->values, request->count, &matches);
+    IDWriteFontCollection2_Release(axis_collection);
+    if (FAILED(hr)) return NULL;
+
+    hr = IDWriteFontList2_GetFontSet(matches, &set);
+    IDWriteFontList2_Release(matches);
+    if (FAILED(hr)) return NULL;
+
+    count = IDWriteFontSet1_GetFontCount(set);
+    for (i = 0; i < count; ++i)
+    {
+        if (FAILED(IDWriteFontSet1_CreateFontFace(set, i, &face))) continue;
+        if (!length || (*mapped = fallback_axis_get_length(face, request, length, TRUE))) break;
+        if (unmapped && (prefix = fallback_axis_get_length(face, request, *unmapped, FALSE)))
+            *unmapped = prefix;
+        IDWriteFontFace5_Release(face);
+        face = NULL;
+    }
+    IDWriteFontSet1_Release(set);
+    return face;
+}
+
 static HRESULT WINAPI fontfallback1_MapCharacters(IDWriteFontFallback1 *iface, IDWriteTextAnalysisSource *source,
     UINT32 position, UINT32 length, IDWriteFontCollection *basecollection, const WCHAR *basefamily,
     DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 values_count, UINT32 *mapped_length, FLOAT *scale,
     IDWriteFontFace5 **ret_fontface)
 {
-    FIXME("%p, %p, %u, %u, %p, %s, %p, %u, %p, %p, %p.\n", iface, source, position, length, basecollection,
+    struct dwrite_fontfallback *fallback = impl_from_IDWriteFontFallback1(iface);
+    const struct fallback_axis_request request = {source, position, axis_values, values_count};
+    const struct fallback_data *data = fallback->data.count == ~0u ? &system_fallback : &fallback->data;
+    const struct fallback_mapping *mapping;
+    const WCHAR *locale_name = NULL;
+    struct fallback_locale *locale;
+    IDWriteFontCollection *collection;
+    UINT32 i, span, unmapped, locale_length = 0;
+    HRESULT hr;
+#ifdef __REACTOS__
+    WCHAR user_locale[LOCALE_NAME_MAX_LENGTH];
+#endif
+
+    TRACE("%p, %p, %u, %u, %p, %s, %p, %u, %p, %p, %p.\n", iface, source, position, length, basecollection,
             debugstr_w(basefamily), axis_values, values_count, mapped_length, scale, ret_fontface);
 
-    return E_NOTIMPL;
+    if (!mapped_length || !scale || !ret_fontface) return E_INVALIDARG;
+    *mapped_length = 0;
+    *scale = 1.0f;
+    *ret_fontface = NULL;
+    if (!source || (values_count && !axis_values)) return E_INVALIDARG;
+
+    if (basecollection && basefamily && *basefamily)
+    {
+        *ret_fontface = fallback_match_axis_font(basecollection, basefamily, &request, length, mapped_length, NULL);
+        if (*ret_fontface) return S_OK;
+    }
+    if (!length) return S_OK;
+
+    if (FAILED(hr = IDWriteTextAnalysisSource_GetLocaleName(source, position, &locale_length, &locale_name)))
+        return hr;
+    if (!locale_name) locale_name = L"";
+#ifdef __REACTOS__
+    if (data == &system_fallback)
+    {
+        if (!*locale_name && GetUserDefaultLocaleName(user_locale, ARRAY_SIZE(user_locale))) locale_name = user_locale;
+        locale = fallback_get_parent_locale(&data->locales, locale_name);
+    }
+    else
+#endif
+    locale = font_fallback_get_locale(&data->locales, locale_name, true);
+
+    if (locale_length) length = min(length, locale_length);
+    if (FAILED(hr = fallback_get_mapping_span(data, locale, source, position, length, &mapping, &span)))
+        return hr;
+    unmapped = span;
+    if (mapping)
+    {
+        collection = mapping->collection ? mapping->collection : fallback->systemcollection;
+        for (i = 0; i < mapping->families_count; ++i)
+        {
+            *ret_fontface = fallback_match_axis_font(collection, mapping->families[i], &request, span,
+                    mapped_length, &unmapped);
+            if (*ret_fontface)
+            {
+                *scale = mapping->scale;
+                return S_OK;
+            }
+        }
+    }
+    *mapped_length = unmapped;
+    return S_OK;
 }
 
 static const IDWriteFontFallback1Vtbl fontfallbackvtbl =
