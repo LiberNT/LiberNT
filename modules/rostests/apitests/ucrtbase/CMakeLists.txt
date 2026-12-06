@@ -246,6 +246,7 @@ list(APPEND SOURCE
     secure_mbslocale.c
     secure_mbscopy.c
     secure_mbscat.c
+    secure_mbccpy.c
     testlist.c
     _mbctohira_l.c
 )
