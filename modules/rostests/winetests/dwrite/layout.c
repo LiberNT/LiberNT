@@ -6592,6 +6592,102 @@ static void test_GetOverhangMetrics(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_clipped_layout_overhang(void)
+{
+    static const struct
+    {
+        DWRITE_INLINE_OBJECT_METRICS metrics;
+        DWRITE_OVERHANG_METRICS overhang;
+    } objects[] =
+    {
+        {{18.0f, 12.0f, 9.0f}, {2.0f, 1.0f, 2.0f, 1.0f}},
+        {{21.0f, 14.0f, 9.0f}, {4.0f, 2.0f, 5.0f, 3.0f}},
+        {{24.0f, 15.0f, 9.0f}, {6.0f, 3.0f, 8.0f, 6.0f}},
+    };
+    static const struct
+    {
+        DWRITE_READING_DIRECTION direction;
+        DWRITE_PARAGRAPH_ALIGNMENT alignment;
+        FLOAT height;
+        DWRITE_OVERHANG_METRICS expected;
+    } cases[] =
+    {
+        {DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, 45.0f, {2.0f, -13.0f, -5.0f, -18.0f}},
+        {DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, 64.0f, {4.0f, -13.0f, 1.0f, -3.0f}},
+        {DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, 120.0f, {6.0f, -13.0f, 7.0f, -25.0f}},
+        {DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, 45.0f, {-5.0f, -20.5f, 2.0f, -10.5f}},
+        {DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, 64.0f, {0.0f, -15.0f, 5.0f, -1.0f}},
+        {DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, 120.0f, {5.0f, -28.0f, 8.0f, -10.0f}},
+    };
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    IDWriteFactory *factory = create_factory();
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\nb\nc", 5, format, 25.0f, 120.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        for (i = 0; i < ARRAY_SIZE(objects); ++i)
+        {
+            struct test_inline_obj *object = create_test_inline_object(&testinlineobjvtbl3);
+            DWRITE_TEXT_RANGE range = {i * 2, 1};
+
+            ok(!!object, "Failed to create an inline object.\n");
+            if (!object)
+                break;
+            object->metrics = objects[i].metrics;
+            object->overhangs = objects[i].overhang;
+            hr = IDWriteTextLayout_SetInlineObject(layout, &object->IDWriteInlineObject_iface, range);
+            ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+            IDWriteInlineObject_Release(&object->IDWriteInlineObject_iface);
+            if (FAILED(hr))
+                break;
+        }
+        if (i == ARRAY_SIZE(objects))
+        {
+            for (i = 0; i < ARRAY_SIZE(cases); ++i)
+            {
+                const DWRITE_OVERHANG_METRICS *expected = &cases[i].expected;
+                DWRITE_OVERHANG_METRICS overhang;
+
+                winetest_push_context("case %u", i);
+                hr = IDWriteTextLayout_SetReadingDirection(layout, cases[i].direction);
+                ok(hr == S_OK, "SetReadingDirection returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetParagraphAlignment(layout, cases[i].alignment);
+                ok(hr == S_OK, "SetParagraphAlignment returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetMaxHeight(layout, cases[i].height);
+                ok(hr == S_OK, "SetMaxHeight returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_GetOverhangMetrics(layout, &overhang);
+                ok(hr == S_OK, "GetOverhangMetrics returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(overhang.left == expected->left && overhang.top == expected->top &&
+                            overhang.right == expected->right && overhang.bottom == expected->bottom,
+                            "Unexpected ink bounds %.8e, %.8e, %.8e, %.8e.\n",
+                            overhang.left, overhang.top, overhang.right, overhang.bottom);
+                winetest_pop_context();
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_tab_stops(void)
 {
     DWRITE_CLUSTER_METRICS clusters[4];
@@ -9024,6 +9120,7 @@ START_TEST(layout)
     test_InvalidateLayout();
     test_line_spacing();
     test_GetOverhangMetrics();
+    test_clipped_layout_overhang();
     test_tab_stops();
     test_automatic_font_axes();
     test_text_format_axes();

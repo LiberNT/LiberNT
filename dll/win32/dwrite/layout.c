@@ -1957,6 +1957,11 @@ struct layout_vertical_clip
 
 static BOOL layout_get_vertical_clip(struct dwrite_textlayout *layout, struct layout_vertical_clip *clip);
 
+static BOOL layout_run_is_clipped(const struct layout_vertical_clip *clip, const struct layout_effective_run *run)
+{
+    return run->start_position >= clip->trim_position && run != clip->last_visible->vertical_sign;
+}
+
 static void layout_apply_par_alignment(struct dwrite_textlayout *layout)
 {
     struct layout_effective_run *run;
@@ -4250,7 +4255,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
         DWRITE_GLYPH_RUN_DESCRIPTION descr;
         DWRITE_GLYPH_RUN glyph_run;
 
-        if (clipped && run->start_position >= clip.trim_position)
+        if (clipped && layout_run_is_clipped(&clip, run))
             continue;
         /* Everything but cluster map will be reused from nominal run, as we only need
            to adjust some pointers. Cluster map however is rebuilt when effective run is added,
@@ -4285,7 +4290,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 2. Inline objects */
     LIST_FOR_EACH_ENTRY(run, &layout->inlineobjects, struct layout_effective_run, draw_entry)
     {
-        if (clipped && run->start_position >= clip.trim_position && run != clip.last_visible->vertical_sign)
+        if (clipped && layout_run_is_clipped(&clip, run))
             continue;
         IDWriteTextRenderer_DrawInlineObject(renderer,
             context,
@@ -4300,7 +4305,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 3. Underlines */
     LIST_FOR_EACH_ENTRY(u, &layout->underlines, struct layout_underline, entry)
     {
-        if (clipped && u->run->start_position >= clip.trim_position)
+        if (clipped && layout_run_is_clipped(&clip, u->run))
             continue;
         IDWriteTextRenderer_DrawUnderline(renderer,
             context,
@@ -4314,7 +4319,7 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 4. Strikethrough */
     LIST_FOR_EACH_ENTRY(s, &layout->strikethrough, struct layout_strikethrough, entry)
     {
-        if (clipped && s->run->start_position >= clip.trim_position)
+        if (clipped && layout_run_is_clipped(&clip, s->run))
             continue;
         IDWriteTextRenderer_DrawStrikethrough(renderer,
             context,
@@ -4554,7 +4559,10 @@ static HRESULT WINAPI dwritetextlayout_GetOverhangMetrics(IDWriteTextLayout4 *if
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
     struct layout_effective_run *run;
+    struct layout_vertical_clip clip;
     D2D1_RECT_F bbox = { 0 };
+    FLOAT shift_y = 0.0f;
+    BOOL clipped;
     HRESULT hr;
 
     TRACE("%p, %p.\n", iface, overhangs);
@@ -4571,14 +4579,21 @@ static HRESULT WINAPI dwritetextlayout_GetOverhangMetrics(IDWriteTextLayout4 *if
     if (FAILED(hr))
         return hr;
 
+    clipped = layout_get_vertical_clip(layout, &clip);
+    if (clipped)
+        shift_y = clip.paragraph_top - layout->metrics.top;
     LIST_FOR_EACH_ENTRY(run, &layout->effective_runs, struct layout_effective_run, entry)
     {
         D2D1_RECT_F run_bbox;
 
+        if (clipped && layout_run_is_clipped(&clip, run))
+            continue;
         if (run->object)
             layout_get_inlineobj_bbox(run, &run_bbox);
         else
             layout_get_text_run_bbox(layout, run, &run_bbox);
+        if (clipped)
+            d2d_rect_offset(&run_bbox, 0.0f, shift_y);
         d2d_rect_union(&bbox, &run_bbox);
     }
 
