@@ -2075,10 +2075,16 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace7 *if
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     const UINT32 outlines = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF |
             DWRITE_GLYPH_IMAGE_FORMATS_COLR | DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE;
+    static const DWRITE_GLYPH_IMAGE_FORMATS cbdt_formats[] =
+    {
+        DWRITE_GLYPH_IMAGE_FORMATS_PNG,
+        DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8,
+    };
     const UINT32 sbix_formats = DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
             DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
     UINT32 image_formats = fontface->glyph_image_formats & ~outlines;
     DWRITE_GLYPH_IMAGE_FORMATS available = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+    unsigned int i;
     HRESULT hr;
 
     TRACE("%p, %u, %u, %u, %p.\n", iface, glyph, ppem_first, ppem_last, formats);
@@ -2105,14 +2111,18 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace7 *if
         image_formats &= ~sbix_formats;
     }
 
-    if (fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG)
+    for (i = 0; i < ARRAY_SIZE(cbdt_formats); ++i)
     {
-        hr = opentype_get_cbdt_png(iface, glyph, ppem_first, ppem_last, NULL, NULL);
+        DWRITE_GLYPH_IMAGE_FORMATS format = cbdt_formats[i];
+
+        if (!(fontface->cbdt_formats & format))
+            continue;
+        hr = opentype_get_cbdt_image(fontface, glyph, ppem_first, ppem_last, format, NULL, NULL);
         if (FAILED(hr))
             return hr;
         if (hr == S_OK)
-            available |= DWRITE_GLYPH_IMAGE_FORMATS_PNG;
-        image_formats &= ~DWRITE_GLYPH_IMAGE_FORMATS_PNG;
+            available |= format;
+        image_formats &= ~format;
     }
 
     if (image_formats)
@@ -2189,7 +2199,7 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace7 *iface,
                 return hr;
         }
 
-        hr = opentype_get_cbdt_png(iface, glyph, ppem, ppem, data, context);
+        hr = opentype_get_cbdt_image(fontface, glyph, ppem, ppem, format, data, context);
         if (sbix.imageData && (hr != S_OK || is_closer_bitmap_strike(sbix.pixelsPerEm, data->pixelsPerEm, ppem)))
         {
             IDWriteFontFace7_ReleaseFontTable(iface, *context);
@@ -2198,6 +2208,12 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace7 *iface,
             return S_OK;
         }
 
+        return hr == S_FALSE ? S_OK : hr;
+    }
+
+    if (format == DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8)
+    {
+        hr = opentype_get_cbdt_image(fontface, glyph, ppem, ppem, format, data, context);
         return hr == S_FALSE ? S_OK : hr;
     }
 
