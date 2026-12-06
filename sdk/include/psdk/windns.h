@@ -677,6 +677,7 @@ typedef struct _DnsRRSet {
 }
 
 #if !defined(USE_PRIVATE_DNS_ADDR) || defined(MIDL_PASS)
+#ifndef __WIDL__
 
 #define DNS_QUERY_RESULTS_VERSION1 0x1
 
@@ -710,6 +711,7 @@ typedef struct DECLSPEC_ALIGN(8) _DNS_QUERY_CANCEL {
   CHAR Reserved[32];
 } DNS_QUERY_CANCEL, *PDNS_QUERY_CANCEL;
 
+#endif
 #endif
 
 #ifndef __WIDL__
