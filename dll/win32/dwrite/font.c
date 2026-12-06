@@ -1531,9 +1531,14 @@ static double fontface_scale_gdi_vertical_metric(double metric, float ppem, unsi
     return floor(metric * ppem * 64.0 / upem + 0.5) / 64.0;
 }
 
+static double fontface_quantize_gdi_em(double pixels, float ppem)
+{
+    return floor(pixels * 65536.0 / ppem + 0.5) / 65536.0;
+}
+
 static INT32 fontface_convert_gdi_vertical_metric(double pixels, float ppem, unsigned int upem)
 {
-    double em = floor(pixels * 65536.0 / ppem + 0.5) / 65536.0;
+    double em = fontface_quantize_gdi_em(pixels, ppem);
 
     return (INT32)floor(em * upem + 0.5);
 }
@@ -1568,7 +1573,8 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         BOOL fit_top = !fontface->simulations;
         RECT bounds;
 
-        if (!fit_top && ppem <= 50.0f)
+        if (!fit_top && (ppem <= 50.0f ||
+                (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE)))
         {
             const struct dwrite_fonttable *gasp = get_fontface_gasp(fontface);
 
@@ -1577,7 +1583,7 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         }
 
         params.object = fontface->get_font_object(fontface);
-        params.simulations = DWRITE_FONT_SIMULATIONS_NONE;
+        params.simulations = fit_top && ppem > 50.0f ? fontface->simulations : DWRITE_FONT_SIMULATIONS_NONE;
         params.glyph = glyph;
         params.gridfit = TRUE;
         params.round_to_nearest = TRUE;
@@ -1588,7 +1594,16 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         if (!UNIX_CALL(get_glyph_bbox, &params))
         {
             if (fit_top)
-                fit_metrics->topSideBearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top, ppem, upem);
+            {
+                if (params.simulations)
+                {
+                    double em = fontface_quantize_gdi_em(pixels, ppem) -
+                            fontface_quantize_gdi_em(-(double)bounds.top, ppem);
+                    fit_metrics->topSideBearing = (INT32)floor(em * upem + 0.5);
+                }
+                else
+                    fit_metrics->topSideBearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top, ppem, upem);
+            }
             fit_metrics->bottomSideBearing = fontface_convert_gdi_vertical_metric(advance - pixels - bounds.bottom,
                     ppem, upem);
         }

@@ -9498,7 +9498,8 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                 }
                 if (bold)
                 {
-                    static const FLOAT sizes[] = {33.0f, 56.0f};
+                    static const FLOAT sizes[] = {33.0f, 56.0f, 50.0f, 101.0f, 151.0f, 201.0f};
+                    static const INT32 top[] = {182, 179, 200, 178, 179, 179};
                     static const INT32 bearings[] = {212, 179};
                     unsigned int sample, mode;
 
@@ -9511,13 +9512,13 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                                     sample, mode, hr);
                             if (SUCCEEDED(hr))
                             {
-                                ok(metrics[0].bottomSideBearing == bearings[sample],
-                                        "Bold GDI bottom bearing %u/%u was %d, expected %d.\n",
-                                        sample, mode, metrics[0].bottomSideBearing, bearings[sample]);
-                                if (!sample)
-                                    ok(metrics[0].topSideBearing == 182,
-                                            "Bold GDI top bearing %u was %d, expected 182.\n",
-                                            mode, metrics[0].topSideBearing);
+                                if (sample < ARRAY_SIZE(bearings))
+                                    ok(metrics[0].bottomSideBearing == bearings[sample],
+                                            "Bold GDI bottom bearing %u/%u was %d, expected %d.\n",
+                                            sample, mode, metrics[0].bottomSideBearing, bearings[sample]);
+                                ok(metrics[0].topSideBearing == top[sample],
+                                        "Bold GDI top bearing %u/%u was %d, expected %d.\n",
+                                        sample, mode, metrics[0].topSideBearing, top[sample]);
                             }
                         }
                 }
