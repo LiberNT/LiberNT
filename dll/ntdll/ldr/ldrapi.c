@@ -938,8 +938,13 @@ LdrGetProcedureAddress(
     _In_opt_ _When_(Name == NULL, _In_range_(>, 0)) ULONG Ordinal,
     _Out_ PVOID *ProcedureAddress)
 {
+    NTSTATUS Status;
+
     /* Call the internal routine and tell it to execute DllInit */
-    return LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, TRUE, NULL, NULL, BaseAddress);
+    Status = LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, TRUE, NULL, NULL, BaseAddress);
+    if (!NT_SUCCESS(Status))
+        *ProcedureAddress = NULL;
+    return Status;
 }
 
 NTSTATUS
@@ -953,7 +958,12 @@ LdrGetProcedureAddressEx(
 {
     /* Call the internal routine and execute DllInit depending of flags */
     BOOLEAN ExecuteInit = !(Flags & LDR_GET_PROCEDURE_ADDRESS_DONT_RECORD_FORWARDER);
-    return LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, ExecuteInit, NULL, NULL, BaseAddress);
+    NTSTATUS Status;
+
+    Status = LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, ExecuteInit, NULL, NULL, BaseAddress);
+    if (!NT_SUCCESS(Status))
+        *ProcedureAddress = NULL;
+    return Status;
 }
 
 PVOID

@@ -80,6 +80,7 @@ list(APPEND SOURCE
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrForwarderPath.c
+    LdrGetProcedureAddress.c
     LdrGetDllHandleByName.c
     LdrLoadDll.c
     LdrLoadILonlyLegacyStamp.c
