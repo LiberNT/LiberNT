@@ -1616,7 +1616,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         else
             SCALE_METRIC(advanceHeight);
         SCALE_METRIC(bottomSideBearing);
-        if (original.has_vertical_metrics && use_design_origin)
+        if (use_design_origin && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
             ret->verticalOriginY = original.design.verticalOriginY;
         else if (original.has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
                 fontface->metrics.designUnitsPerEm)

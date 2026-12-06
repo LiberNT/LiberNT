@@ -9432,6 +9432,26 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                     }
                 }
 
+            if (variant == 0 && SUCCEEDED(hr))
+            {
+                static const DWRITE_MATRIX transform = {0.5f, 0.5f, -0.5f, 0.5f, 0.0f, 0.0f};
+                INT32 origins[ARRAYSIZE(metrics)] = {metrics[0].verticalOriginY, metrics[1].verticalOriginY};
+                unsigned int sideways;
+
+                for (sideways = 0; sideways < 2; ++sideways)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.25f, &transform, FALSE,
+                            glyph_indices, ARRAY_SIZE(glyph_indices), metrics, sideways);
+                    ok(hr == S_OK, "Reading fallback affine GDI vertical origins %u/%u returned %#lx.\n",
+                            bold, sideways, hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                            ok(metrics[i].verticalOriginY == origins[i],
+                                    "Fallback affine GDI vertical origin %u/%u/%u was %d, expected %d.\n",
+                                    bold, sideways, i, metrics[i].verticalOriginY, origins[i]);
+                }
+            }
+
             if (variant == 1)
             {
                 static const DWRITE_MATRIX double_width = {2.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
