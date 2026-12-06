@@ -101,6 +101,7 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     LargeFileSize.c
     DeleteLongPath.c
+    ProgressDialog.c
     ModernShell.c
     StartMenuPin.c
     Win81Ordinals.c

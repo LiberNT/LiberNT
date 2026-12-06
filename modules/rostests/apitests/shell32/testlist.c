@@ -127,6 +127,7 @@ extern void func_StartMenuPin(void);
 extern void func_Win81Ordinals(void);
 
 extern void func_LargeFileSize(void);
+extern void func_ProgressDialog(void);
 extern void func_DeleteLongPath(void);
 extern void func_ModernShell(void);
 extern void func_Thumbnails(void);
@@ -139,6 +140,7 @@ extern void func_PreviewHandler(void);
 const struct test winetest_testlist[] =
 {
     { "LargeFileSize", func_LargeFileSize },
+    { "ProgressDialog", func_ProgressDialog },
     { "DeleteLongPath", func_DeleteLongPath },
     { "ModernShell", func_ModernShell },
     { "Thumbnails", func_Thumbnails },
