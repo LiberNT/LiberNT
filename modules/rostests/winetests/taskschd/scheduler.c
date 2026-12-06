@@ -2239,20 +2239,20 @@ static void test_run_info(void)
     format_local_time(10, soon, &soon_date);
 
     swprintf(triggers, ARRAY_SIZE(triggers), L"<TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>", future);
-    check_next_run(root, TRUE, triggers, TRUE, S_OK, future_date);
-    check_next_run(root, TRUE, triggers, FALSE, S_OK, future_date);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, future_date);
+    check_next_run(root, FALSE, triggers, FALSE, S_OK, future_date);
 
     swprintf(triggers, ARRAY_SIZE(triggers),
              L"<TimeTrigger><StartBoundary>%s</StartBoundary><Enabled>false</Enabled></TimeTrigger>", future);
-    check_next_run(root, TRUE, triggers, TRUE, S_OK, future_date);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, future_date);
 
     swprintf(triggers, ARRAY_SIZE(triggers), L"<TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>", past);
-    check_next_run(root, TRUE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
+    check_next_run(root, FALSE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
 
     swprintf(triggers, ARRAY_SIZE(triggers),
              L"<TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>"
              L"<TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>", future, soon);
-    check_next_run(root, TRUE, triggers, TRUE, S_OK, soon_date);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, soon_date);
 
     swprintf(triggers, ARRAY_SIZE(triggers),
              L"<CalendarTrigger><StartBoundary>%s</StartBoundary><EndBoundary>%s</EndBoundary>"
@@ -2299,25 +2299,45 @@ static void test_run_info(void)
              L"<TimeTrigger><StartBoundary>%s</StartBoundary>"
              L"<Repetition><Interval>PT7H</Interval></Repetition></TimeTrigger>", past);
     expected = past_date + 7.0 * 8 / 24;
-    check_next_run(root, TRUE, triggers, TRUE, S_OK, expected);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, expected);
 
     swprintf(triggers, ARRAY_SIZE(triggers),
              L"<TimeTrigger><StartBoundary>%s</StartBoundary>"
              L"<Repetition><Interval>PT7H</Interval><Duration>P1D</Duration></Repetition></TimeTrigger>", past);
-    check_next_run(root, TRUE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
+    check_next_run(root, FALSE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
 
     check_next_run(root, FALSE, L"<IdleTrigger/>", TRUE, SCHED_S_TASK_NOT_SCHEDULED, 0.0);
 
     swprintf(triggers, ARRAY_SIZE(triggers), L"<IdleTrigger/><TimeTrigger><StartBoundary>%s</StartBoundary></TimeTrigger>",
              past);
-    check_next_run(root, TRUE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
+    check_next_run(root, FALSE, triggers, TRUE, SCHED_S_TASK_NO_MORE_RUNS, 0.0);
 
     swprintf(triggers, ARRAY_SIZE(triggers),
              L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
              L"<ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek><Sunday/><Monday/><Tuesday/><Wednesday/>"
              L"<Thursday/><Friday/><Saturday/></DaysOfWeek></ScheduleByWeek></CalendarTrigger>", past);
     expected = past_date + 3.0;
-    check_next_run(root, TRUE, triggers, TRUE, S_OK, expected);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, expected);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
+             L"<ScheduleByMonth><DaysOfMonth><Day>1</Day><Day>2</Day><Day>3</Day><Day>4</Day><Day>5</Day><Day>6</Day>"
+             L"<Day>7</Day><Day>8</Day><Day>9</Day><Day>10</Day><Day>11</Day><Day>12</Day><Day>13</Day><Day>14</Day>"
+             L"<Day>15</Day><Day>16</Day><Day>17</Day><Day>18</Day><Day>19</Day><Day>20</Day><Day>21</Day>"
+             L"<Day>22</Day><Day>23</Day><Day>24</Day><Day>25</Day><Day>26</Day><Day>27</Day><Day>28</Day>"
+             L"<Day>29</Day><Day>30</Day><Day>31</Day></DaysOfMonth><Months><January/><February/><March/><April/>"
+             L"<May/><June/><July/><August/><September/><October/><November/><December/></Months>"
+             L"</ScheduleByMonth></CalendarTrigger>", past);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, expected);
+
+    swprintf(triggers, ARRAY_SIZE(triggers),
+             L"<CalendarTrigger><StartBoundary>%s</StartBoundary>"
+             L"<ScheduleByMonthDayOfWeek><Weeks><Week>1</Week><Week>2</Week><Week>3</Week><Week>4</Week>"
+             L"<Week>Last</Week></Weeks><DaysOfWeek><Sunday/><Monday/><Tuesday/><Wednesday/><Thursday/><Friday/>"
+             L"<Saturday/></DaysOfWeek><Months><January/><February/><March/><April/><May/><June/><July/><August/>"
+             L"<September/><October/><November/><December/></Months></ScheduleByMonthDayOfWeek>"
+             L"</CalendarTrigger>", past);
+    check_next_run(root, FALSE, triggers, TRUE, S_OK, expected);
 
     ITaskFolder_Release(root);
     ITaskService_Release(service);
@@ -3016,6 +3036,472 @@ static void test_v2_interfaces(void)
     ITaskService_Release(service);
 }
 
+static ITaskDefinition *new_trigger_task(ITaskService *service)
+{
+    ITaskSettings3 *settings;
+    IExecAction2 *exec_action;
+    IPrincipal *principal;
+    ITaskDefinition *taskdef;
+
+    taskdef = new_task(service, &settings, &principal, &exec_action);
+    ITaskSettings3_Release(settings);
+    IPrincipal_Release(principal);
+    IExecAction2_Release(exec_action);
+    return taskdef;
+}
+
+static ITrigger *create_trigger(ITaskDefinition *taskdef, TASK_TRIGGER_TYPE2 type, const IID *iid, void **specific)
+{
+    ITriggerCollection *triggers;
+    TASK_TRIGGER_TYPE2 got;
+    ITrigger *trigger = NULL;
+    HRESULT hr;
+
+    *specific = NULL;
+    hr = ITaskDefinition_get_Triggers(taskdef, &triggers);
+    ok(hr == S_OK, "get_Triggers error %#lx\n", hr);
+    if (hr != S_OK) return NULL;
+    hr = ITriggerCollection_Create(triggers, type, &trigger);
+    ok(hr == S_OK, "Create(%d) error %#lx\n", type, hr);
+    ITriggerCollection_Release(triggers);
+    if (hr != S_OK) return NULL;
+
+    got = 0xdead;
+    hr = ITrigger_get_Type(trigger, &got);
+    ok(hr == S_OK, "get_Type error %#lx\n", hr);
+    ok(got == type, "got type %d, expected %d\n", got, type);
+    hr = ITrigger_QueryInterface(trigger, iid, specific);
+    ok(hr == S_OK, "type %d: QueryInterface(%s) error %#lx\n", type, wine_dbgstr_guid(iid), hr);
+    if (hr == S_OK)
+        ok(*specific == (void *)trigger, "type %d: the specific interface is a different object\n", type);
+    return trigger;
+}
+
+static BOOL get_trigger(ITaskDefinition *taskdef, LONG index, TASK_TRIGGER_TYPE2 type, const IID *iid,
+                       void **specific)
+{
+    ITriggerCollection *triggers;
+    TASK_TRIGGER_TYPE2 got;
+    ITrigger *trigger = NULL;
+    HRESULT hr;
+
+    *specific = NULL;
+    hr = ITaskDefinition_get_Triggers(taskdef, &triggers);
+    ok(hr == S_OK, "get_Triggers error %#lx\n", hr);
+    if (hr != S_OK) return FALSE;
+    hr = ITriggerCollection_get_Item(triggers, index, &trigger);
+    ok(hr == S_OK, "get_Item(%ld) error %#lx\n", index, hr);
+    ITriggerCollection_Release(triggers);
+    if (hr != S_OK) return FALSE;
+
+    got = 0xdead;
+    hr = ITrigger_get_Type(trigger, &got);
+    ok(hr == S_OK, "get_Type error %#lx\n", hr);
+    ok(got == type, "trigger %ld: got type %d, expected %d\n", index, got, type);
+    hr = ITrigger_QueryInterface(trigger, iid, specific);
+    ok(hr == S_OK, "trigger %ld: QueryInterface(%s) error %#lx\n", index, wine_dbgstr_guid(iid), hr);
+    ITrigger_Release(trigger);
+    return hr == S_OK;
+}
+
+static void check_bstr(HRESULT hr, BSTR value, const WCHAR *expected, const char *name)
+{
+    ok(hr == S_OK, "%s: error %#lx\n", name, hr);
+    if (!expected)
+        ok(value == NULL, "%s: got %s, expected NULL\n", name, wine_dbgstr_w(value));
+    else
+        ok(value && !wcscmp(value, expected), "%s: got %s, expected %s\n", name, wine_dbgstr_w(value),
+           wine_dbgstr_w(expected));
+    SysFreeString(value);
+}
+
+static const WCHAR trigger_start[] = L"2030-01-02T03:04:05";
+static const WCHAR event_query[] =
+    L"<QueryList><Query Id=\"0\" Path=\"System\"><Select Path=\"System\">*</Select></Query></QueryList>";
+
+static void check_trigger_values(ITaskDefinition *taskdef)
+{
+    ISessionStateChangeTrigger *session;
+    ITaskNamedValueCollection *values;
+    IMonthlyDOWTrigger *monthly_dow;
+    ITaskNamedValuePair *pair;
+    IMonthlyTrigger *monthly;
+    IWeeklyTrigger *weekly;
+    IEventTrigger *event;
+    IBootTrigger *boot;
+    IIdleTrigger *idle;
+    ITimeTrigger *time;
+    TASK_SESSION_STATE_CHANGE_TYPE state;
+    VARIANT_BOOL bval;
+    LONG lval;
+    short sval;
+    HRESULT hr;
+    BSTR str;
+
+    if (get_trigger(taskdef, 1, TASK_TRIGGER_TIME, &IID_ITimeTrigger, (void **)&time))
+    {
+        str = NULL;
+        hr = ITimeTrigger_get_StartBoundary(time, &str);
+        check_bstr(hr, str, trigger_start, "ITimeTrigger StartBoundary");
+        str = NULL;
+        hr = ITimeTrigger_get_RandomDelay(time, &str);
+        check_bstr(hr, str, L"PT5M", "ITimeTrigger RandomDelay");
+        ITimeTrigger_Release(time);
+    }
+
+    if (get_trigger(taskdef, 2, TASK_TRIGGER_WEEKLY, &IID_IWeeklyTrigger, (void **)&weekly))
+    {
+        sval = 0;
+        hr = IWeeklyTrigger_get_DaysOfWeek(weekly, &sval);
+        ok(hr == S_OK && sval == 0x22, "IWeeklyTrigger DaysOfWeek: %#lx, %#x\n", hr, sval);
+        sval = 0;
+        hr = IWeeklyTrigger_get_WeeksInterval(weekly, &sval);
+        ok(hr == S_OK && sval == 2, "IWeeklyTrigger WeeksInterval: %#lx, %d\n", hr, sval);
+        str = NULL;
+        hr = IWeeklyTrigger_get_RandomDelay(weekly, &str);
+        check_bstr(hr, str, L"PT1H", "IWeeklyTrigger RandomDelay");
+        IWeeklyTrigger_Release(weekly);
+    }
+
+    if (get_trigger(taskdef, 3, TASK_TRIGGER_MONTHLY, &IID_IMonthlyTrigger, (void **)&monthly))
+    {
+        lval = 0;
+        hr = IMonthlyTrigger_get_DaysOfMonth(monthly, &lval);
+        ok(hr == S_OK && lval == 0x4001, "IMonthlyTrigger DaysOfMonth: %#lx, %#lx\n", hr, lval);
+        sval = 0;
+        hr = IMonthlyTrigger_get_MonthsOfYear(monthly, &sval);
+        ok(hr == S_OK && sval == 0x81, "IMonthlyTrigger MonthsOfYear: %#lx, %#x\n", hr, sval);
+        bval = VARIANT_FALSE;
+        hr = IMonthlyTrigger_get_RunOnLastDayOfMonth(monthly, &bval);
+        ok(hr == S_OK && bval == VARIANT_TRUE, "IMonthlyTrigger RunOnLastDayOfMonth: %#lx, %d\n", hr, bval);
+        IMonthlyTrigger_Release(monthly);
+    }
+
+    if (get_trigger(taskdef, 4, TASK_TRIGGER_MONTHLYDOW, &IID_IMonthlyDOWTrigger, (void **)&monthly_dow))
+    {
+        sval = 0;
+        hr = IMonthlyDOWTrigger_get_DaysOfWeek(monthly_dow, &sval);
+        ok(hr == S_OK && sval == 0x4, "IMonthlyDOWTrigger DaysOfWeek: %#lx, %#x\n", hr, sval);
+        sval = 0;
+        hr = IMonthlyDOWTrigger_get_WeeksOfMonth(monthly_dow, &sval);
+        ok(hr == S_OK && sval == 0x3, "IMonthlyDOWTrigger WeeksOfMonth: %#lx, %#x\n", hr, sval);
+        sval = 0;
+        hr = IMonthlyDOWTrigger_get_MonthsOfYear(monthly_dow, &sval);
+        ok(hr == S_OK && sval == 0xfff, "IMonthlyDOWTrigger MonthsOfYear: %#lx, %#x\n", hr, sval);
+        bval = VARIANT_FALSE;
+        hr = IMonthlyDOWTrigger_get_RunOnLastWeekOfMonth(monthly_dow, &bval);
+        ok(hr == S_OK && bval == VARIANT_TRUE, "IMonthlyDOWTrigger RunOnLastWeekOfMonth: %#lx, %d\n", hr, bval);
+        IMonthlyDOWTrigger_Release(monthly_dow);
+    }
+
+    if (get_trigger(taskdef, 5, TASK_TRIGGER_IDLE, &IID_IIdleTrigger, (void **)&idle))
+    {
+        bval = VARIANT_TRUE;
+        hr = IIdleTrigger_get_Enabled(idle, &bval);
+        ok(hr == S_OK && bval == VARIANT_FALSE, "IIdleTrigger Enabled: %#lx, %d\n", hr, bval);
+        IIdleTrigger_Release(idle);
+    }
+
+    if (get_trigger(taskdef, 6, TASK_TRIGGER_BOOT, &IID_IBootTrigger, (void **)&boot))
+    {
+        str = NULL;
+        hr = IBootTrigger_get_Delay(boot, &str);
+        check_bstr(hr, str, L"PT30S", "IBootTrigger Delay");
+        IBootTrigger_Release(boot);
+    }
+
+    if (get_trigger(taskdef, 7, TASK_TRIGGER_EVENT, &IID_IEventTrigger, (void **)&event))
+    {
+        str = NULL;
+        hr = IEventTrigger_get_Subscription(event, &str);
+        check_bstr(hr, str, event_query, "IEventTrigger Subscription");
+        str = NULL;
+        hr = IEventTrigger_get_Delay(event, &str);
+        check_bstr(hr, str, L"PT1M", "IEventTrigger Delay");
+        values = NULL;
+        hr = IEventTrigger_get_ValueQueries(event, &values);
+        ok(hr == S_OK && values != NULL, "IEventTrigger ValueQueries: %#lx, %p\n", hr, values);
+        if (values)
+        {
+            lval = 0;
+            hr = ITaskNamedValueCollection_get_Count(values, &lval);
+            ok(hr == S_OK && lval == 1, "ValueQueries Count: %#lx, %ld\n", hr, lval);
+            pair = NULL;
+            hr = ITaskNamedValueCollection_get_Item(values, 1, &pair);
+            ok(hr == S_OK, "ValueQueries get_Item error %#lx\n", hr);
+            if (pair)
+            {
+                str = NULL;
+                hr = ITaskNamedValuePair_get_Name(pair, &str);
+                check_bstr(hr, str, L"EventId", "ValueQueries Name");
+                str = NULL;
+                hr = ITaskNamedValuePair_get_Value(pair, &str);
+                check_bstr(hr, str, L"Event/System/EventID", "ValueQueries Value");
+                ITaskNamedValuePair_Release(pair);
+            }
+            ITaskNamedValueCollection_Release(values);
+        }
+        IEventTrigger_Release(event);
+    }
+
+    if (get_trigger(taskdef, 8, TASK_TRIGGER_SESSION_STATE_CHANGE, &IID_ISessionStateChangeTrigger,
+                    (void **)&session))
+    {
+        str = NULL;
+        hr = ISessionStateChangeTrigger_get_Delay(session, &str);
+        check_bstr(hr, str, L"PT2M", "ISessionStateChangeTrigger Delay");
+        state = 0;
+        hr = ISessionStateChangeTrigger_get_StateChange(session, &state);
+        ok(hr == S_OK && state == TASK_SESSION_LOCK, "ISessionStateChangeTrigger StateChange: %#lx, %d\n", hr,
+           state);
+        ISessionStateChangeTrigger_Release(session);
+    }
+}
+
+static void test_trigger_types(void)
+{
+    ISessionStateChangeTrigger *session;
+    ITaskNamedValueCollection *values;
+    IMonthlyDOWTrigger *monthly_dow;
+    ITaskDefinition *taskdef, *taskdef2;
+    ITaskNamedValuePair *pair;
+    IMonthlyTrigger *monthly;
+    IWeeklyTrigger *weekly;
+    IEventTrigger *event;
+    IBootTrigger *boot;
+    IIdleTrigger *idle;
+    ITimeTrigger *time;
+    ITaskService *service;
+    ITrigger *trigger;
+    TASK_SESSION_STATE_CHANGE_TYPE state;
+    VARIANT v_null;
+    VARIANT_BOOL bval;
+    LONG lval;
+    short sval;
+    HRESULT hr;
+    BSTR str, xml;
+
+    hr = CoCreateInstance(&CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskService, (void **)&service);
+    ok(hr == S_OK, "CoCreateInstance error %#lx\n", hr);
+    if (hr != S_OK) return;
+    V_VT(&v_null) = VT_NULL;
+    hr = ITaskService_Connect(service, v_null, v_null, v_null, v_null);
+    ok(hr == S_OK, "Connect error %#lx\n", hr);
+
+    taskdef = new_trigger_task(service);
+
+    trigger = create_trigger(taskdef, TASK_TRIGGER_TIME, &IID_ITimeTrigger, (void **)&time);
+    if (time)
+    {
+        str = (BSTR)0xdead;
+        hr = ITimeTrigger_get_RandomDelay(time, &str);
+        check_bstr(hr, str, NULL, "default ITimeTrigger RandomDelay");
+        hr = ITimeTrigger_put_StartBoundary(time, (BSTR)trigger_start);
+        ok(hr == S_OK, "put_StartBoundary error %#lx\n", hr);
+        hr = ITimeTrigger_put_RandomDelay(time, (BSTR)L"PT5M");
+        ok(hr == S_OK, "put_RandomDelay error %#lx\n", hr);
+        ITimeTrigger_Release(time);
+    }
+    if (trigger) ITrigger_Release(trigger);
+
+    trigger = create_trigger(taskdef, TASK_TRIGGER_WEEKLY, &IID_IWeeklyTrigger, (void **)&weekly);
+    if (weekly)
+    {
+        sval = 0x7ead;
+        hr = IWeeklyTrigger_get_DaysOfWeek(weekly, &sval);
+        ok(hr == S_OK && sval == 0, "default IWeeklyTrigger DaysOfWeek: %#lx, %#x\n", hr, sval);
+        sval = 0x7ead;
+        hr = IWeeklyTrigger_get_WeeksInterval(weekly, &sval);
+        ok(hr == S_OK && sval == 1, "default IWeeklyTrigger WeeksInterval: %#lx, %d\n", hr, sval);
+        hr = IWeeklyTrigger_put_StartBoundary(weekly, (BSTR)trigger_start);
+        ok(hr == S_OK, "put_StartBoundary error %#lx\n", hr);
+        hr = IWeeklyTrigger_put_DaysOfWeek(weekly, 0x22);
+        ok(hr == S_OK, "put_DaysOfWeek error %#lx\n", hr);
+        hr = IWeeklyTrigger_put_WeeksInterval(weekly, 2);
+        ok(hr == S_OK, "put_WeeksInterval error %#lx\n", hr);
+        hr = IWeeklyTrigger_put_RandomDelay(weekly, (BSTR)L"PT1H");
+        ok(hr == S_OK, "put_RandomDelay error %#lx\n", hr);
+        IWeeklyTrigger_Release(weekly);
+    }
+    if (trigger) ITrigger_Release(trigger);
+
+    trigger = create_trigger(taskdef, TASK_TRIGGER_MONTHLY, &IID_IMonthlyTrigger, (void **)&monthly);
+    if (monthly)
+    {
+        lval = 0xdead;
+        hr = IMonthlyTrigger_get_DaysOfMonth(monthly, &lval);
+        ok(hr == S_OK && lval == 0, "default IMonthlyTrigger DaysOfMonth: %#lx, %#lx\n", hr, lval);
+        sval = 0x7ead;
+        hr = IMonthlyTrigger_get_MonthsOfYear(monthly, &sval);
+        ok(hr == S_OK && sval == 0xfff, "default IMonthlyTrigger MonthsOfYear: %#lx, %#x\n", hr, sval);
+        bval = 0x7ead;
+        hr = IMonthlyTrigger_get_RunOnLastDayOfMonth(monthly, &bval);
+        ok(hr == S_OK && bval == VARIANT_FALSE, "default IMonthlyTrigger RunOnLastDayOfMonth: %#lx, %d\n", hr, bval);
+        hr = IMonthlyTrigger_put_StartBoundary(monthly, (BSTR)trigger_start);
+        ok(hr == S_OK, "put_StartBoundary error %#lx\n", hr);
+        hr = IMonthlyTrigger_put_DaysOfMonth(monthly, 0x4001);
+        ok(hr == S_OK, "put_DaysOfMonth error %#lx\n", hr);
+        hr = IMonthlyTrigger_put_MonthsOfYear(monthly, 0x81);
+        ok(hr == S_OK, "put_MonthsOfYear error %#lx\n", hr);
+        hr = IMonthlyTrigger_put_RunOnLastDayOfMonth(monthly, VARIANT_TRUE);
+        ok(hr == S_OK, "put_RunOnLastDayOfMonth error %#lx\n", hr);
+        IMonthlyTrigger_Release(monthly);
+    }
+    if (trigger) ITrigger_Release(trigger);
+
+    trigger = create_trigger(taskdef, TASK_TRIGGER_MONTHLYDOW, &IID_IMonthlyDOWTrigger, (void **)&monthly_dow);
+    if (monthly_dow)
+    {
+        sval = 0x7ead;
+        hr = IMonthlyDOWTrigger_get_DaysOfWeek(monthly_dow, &sval);
+        ok(hr == S_OK && sval == 1, "default IMonthlyDOWTrigger DaysOfWeek: %#lx, %#x\n", hr, sval);
+        sval = 0x7ead;
+        hr = IMonthlyDOWTrigger_get_WeeksOfMonth(monthly_dow, &sval);
+        ok(hr == S_OK && sval == 1, "default IMonthlyDOWTrigger WeeksOfMonth: %#lx, %#x\n", hr, sval);
+        sval = 0x7ead;
+        hr = IMonthlyDOWTrigger_get_MonthsOfYear(monthly_dow, &sval);
+        ok(hr == S_OK && sval == 1, "default IMonthlyDOWTrigger MonthsOfYear: %#lx, %#x\n", hr, sval);
+        bval = 0x7ead;
+        hr = IMonthlyDOWTrigger_get_RunOnLastWeekOfMonth(monthly_dow, &bval);
+        ok(hr == S_OK && bval == VARIANT_FALSE, "default IMonthlyDOWTrigger RunOnLastWeekOfMonth: %#lx, %d\n",
+           hr, bval);
+        hr = IMonthlyDOWTrigger_put_StartBoundary(monthly_dow, (BSTR)trigger_start);
+        ok(hr == S_OK, "put_StartBoundary error %#lx\n", hr);
+        hr = IMonthlyDOWTrigger_put_DaysOfWeek(monthly_dow, 0x4);
+        ok(hr == S_OK, "put_DaysOfWeek error %#lx\n", hr);
+        hr = IMonthlyDOWTrigger_put_WeeksOfMonth(monthly_dow, 0x3);
+        ok(hr == S_OK, "put_WeeksOfMonth error %#lx\n", hr);
+        hr = IMonthlyDOWTrigger_put_MonthsOfYear(monthly_dow, 0xfff);
+        ok(hr == S_OK, "put_MonthsOfYear error %#lx\n", hr);
+        hr = IMonthlyDOWTrigger_put_RunOnLastWeekOfMonth(monthly_dow, VARIANT_TRUE);
+        ok(hr == S_OK, "put_RunOnLastWeekOfMonth error %#lx\n", hr);
+        IMonthlyDOWTrigger_Release(monthly_dow);
+    }
+    if (trigger) ITrigger_Release(trigger);
+
+    trigger = create_trigger(taskdef, TASK_TRIGGER_IDLE, &IID_IIdleTrigger, (void **)&idle);
+    if (idle)
+    {
+        bval = 0x7ead;
+        hr = IIdleTrigger_get_Enabled(idle, &bval);
+        ok(hr == S_OK && bval == VARIANT_TRUE, "default IIdleTrigger Enabled: %#lx, %d\n", hr, bval);
+        hr = IIdleTrigger_put_Enabled(idle, VARIANT_FALSE);
+        ok(hr == S_OK, "put_Enabled error %#lx\n", hr);
+        IIdleTrigger_Release(idle);
+    }
+    if (trigger) ITrigger_Release(trigger);
+
+    trigger = create_trigger(taskdef, TASK_TRIGGER_BOOT, &IID_IBootTrigger, (void **)&boot);
+    if (boot)
+    {
+        str = (BSTR)0xdead;
+        hr = IBootTrigger_get_Delay(boot, &str);
+        check_bstr(hr, str, NULL, "default IBootTrigger Delay");
+        hr = IBootTrigger_put_Delay(boot, (BSTR)L"PT30S");
+        ok(hr == S_OK, "put_Delay error %#lx\n", hr);
+        IBootTrigger_Release(boot);
+    }
+    if (trigger) ITrigger_Release(trigger);
+
+    trigger = create_trigger(taskdef, TASK_TRIGGER_EVENT, &IID_IEventTrigger, (void **)&event);
+    if (event)
+    {
+        str = (BSTR)0xdead;
+        hr = IEventTrigger_get_Subscription(event, &str);
+        check_bstr(hr, str, NULL, "default IEventTrigger Subscription");
+        str = (BSTR)0xdead;
+        hr = IEventTrigger_get_Delay(event, &str);
+        check_bstr(hr, str, NULL, "default IEventTrigger Delay");
+        hr = IEventTrigger_put_Subscription(event, (BSTR)event_query);
+        ok(hr == S_OK, "put_Subscription error %#lx\n", hr);
+        hr = IEventTrigger_put_Delay(event, (BSTR)L"PT1M");
+        ok(hr == S_OK, "put_Delay error %#lx\n", hr);
+        values = NULL;
+        hr = IEventTrigger_get_ValueQueries(event, &values);
+        ok(hr == S_OK && values != NULL, "default IEventTrigger ValueQueries: %#lx, %p\n", hr, values);
+        if (values)
+        {
+            lval = 0xdead;
+            hr = ITaskNamedValueCollection_get_Count(values, &lval);
+            ok(hr == S_OK && lval == 0, "default ValueQueries Count: %#lx, %ld\n", hr, lval);
+            pair = NULL;
+            hr = ITaskNamedValueCollection_Create(values, (BSTR)L"EventId", (BSTR)L"Event/System/EventID", &pair);
+            ok(hr == S_OK, "ValueQueries Create error %#lx\n", hr);
+            if (pair) ITaskNamedValuePair_Release(pair);
+            ITaskNamedValueCollection_Release(values);
+        }
+        IEventTrigger_Release(event);
+    }
+    if (trigger) ITrigger_Release(trigger);
+
+    trigger = create_trigger(taskdef, TASK_TRIGGER_SESSION_STATE_CHANGE, &IID_ISessionStateChangeTrigger,
+                             (void **)&session);
+    if (session)
+    {
+        str = (BSTR)0xdead;
+        hr = ISessionStateChangeTrigger_get_Delay(session, &str);
+        check_bstr(hr, str, NULL, "default ISessionStateChangeTrigger Delay");
+        str = (BSTR)0xdead;
+        hr = ISessionStateChangeTrigger_get_UserId(session, &str);
+        check_bstr(hr, str, NULL, "default ISessionStateChangeTrigger UserId");
+        state = 0xdead;
+        hr = ISessionStateChangeTrigger_get_StateChange(session, &state);
+        ok(hr == S_OK && state == TASK_CONSOLE_CONNECT, "default ISessionStateChangeTrigger StateChange: %#lx, %d\n", hr, state);
+        hr = ISessionStateChangeTrigger_put_Delay(session, (BSTR)L"PT2M");
+        ok(hr == S_OK, "put_Delay error %#lx\n", hr);
+        hr = ISessionStateChangeTrigger_put_StateChange(session, TASK_SESSION_LOCK);
+        ok(hr == S_OK, "put_StateChange error %#lx\n", hr);
+        ISessionStateChangeTrigger_Release(session);
+    }
+    if (trigger) ITrigger_Release(trigger);
+
+    winetest_push_context("created");
+    check_trigger_values(taskdef);
+    winetest_pop_context();
+
+    ok(xml_contains(taskdef, L"<TimeTrigger>"), "TimeTrigger is not in the XML\n");
+    ok(xml_contains(taskdef, L"<RandomDelay>PT5M</RandomDelay>"), "the time RandomDelay is not in the XML\n");
+    ok(xml_contains(taskdef, L"<ScheduleByWeek>"), "ScheduleByWeek is not in the XML\n");
+    ok(xml_contains(taskdef, L"<WeeksInterval>2</WeeksInterval>"), "WeeksInterval is not in the XML\n");
+    ok(xml_contains(taskdef, L"<ScheduleByMonth>"), "ScheduleByMonth is not in the XML\n");
+    ok(xml_contains(taskdef, L"<Day>15</Day>"), "the day of month is not in the XML\n");
+    ok(xml_contains(taskdef, L"<Day>Last</Day>"), "the last day of month is not in the XML\n");
+    ok(xml_contains(taskdef, L"<ScheduleByMonthDayOfWeek>"), "ScheduleByMonthDayOfWeek is not in the XML\n");
+    ok(xml_contains(taskdef, L"<Week>Last</Week>"), "the last week is not in the XML\n");
+    ok(xml_contains(taskdef, L"<IdleTrigger>"), "IdleTrigger is not in the XML\n");
+    ok(xml_contains(taskdef, L"<BootTrigger>"), "BootTrigger is not in the XML\n");
+    ok(xml_contains(taskdef, L"<Delay>PT30S</Delay>"), "the boot Delay is not in the XML\n");
+    ok(xml_contains(taskdef, L"<EventTrigger>"), "EventTrigger is not in the XML\n");
+    ok(xml_contains(taskdef, L"<Value name=\"EventId\">Event/System/EventID</Value>"),
+       "the value query is not in the XML\n");
+    ok(xml_contains(taskdef, L"<SessionStateChangeTrigger>"), "SessionStateChangeTrigger is not in the XML\n");
+    ok(xml_contains(taskdef, L"<StateChange>SessionLock</StateChange>"), "StateChange is not in the XML\n");
+
+    xml = NULL;
+    hr = ITaskDefinition_get_XmlText(taskdef, &xml);
+    ok(hr == S_OK, "get_XmlText error %#lx\n", hr);
+    hr = ITaskService_NewTask(service, 0, &taskdef2);
+    ok(hr == S_OK, "NewTask error %#lx\n", hr);
+    hr = ITaskDefinition_put_XmlText(taskdef2, xml);
+    ok(hr == S_OK, "put_XmlText error %#lx\n", hr);
+    if (xml && (hr != S_OK || winetest_debug > 1))
+    {
+        UINT i, len = SysStringLen(xml);
+
+        for (i = 0; i < len; i += 100)
+            trace("%s\n", wine_dbgstr_wn(xml + i, min(100, len - i)));
+    }
+    SysFreeString(xml);
+
+    winetest_push_context("reloaded");
+    check_trigger_values(taskdef2);
+    winetest_pop_context();
+
+    ITaskDefinition_Release(taskdef2);
+    ITaskDefinition_Release(taskdef);
+    ITaskService_Release(service);
+}
+
 START_TEST(scheduler)
 {
     OleInitialize(NULL);
@@ -3031,6 +3517,7 @@ START_TEST(scheduler)
     test_run_info();
     test_run_times();
     test_v2_interfaces();
+    test_trigger_types();
 
     OleUninitialize();
 }

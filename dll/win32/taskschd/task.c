@@ -288,6 +288,13 @@ static HRESULT RepetitionPattern_create(IRepetitionPattern **out)
     return S_OK;
 }
 
+#ifdef __REACTOS__
+HRESULT taskschd_create_repetition(IRepetitionPattern **pattern)
+{
+    return RepetitionPattern_create(pattern);
+}
+#endif
+
 typedef struct {
     IDailyTrigger IDailyTrigger_iface;
     LONG ref;
@@ -1629,8 +1636,8 @@ static HRESULT WINAPI TriggerCollection_Create(ITriggerCollection *iface, TASK_T
     case TASK_TRIGGER_IDLE:
     case TASK_TRIGGER_BOOT:
     case TASK_TRIGGER_SESSION_STATE_CHANGE:
-        FIXME("Unimplemented type %d\n", type);
-        return E_NOTIMPL;
+        hr = Trigger_create(type, &created);
+        break;
     default:
         return E_INVALIDARG;
     }
@@ -5230,13 +5237,44 @@ static inline HRESULT write_element_end(IStream *stream, const WCHAR *name)
     return write_stringW(stream, L">\n");
 }
 
+#ifdef __REACTOS__
+static HRESULT write_escaped(IStream *stream, const WCHAR *str)
+{
+    HRESULT hr = S_OK;
+    const WCHAR *start;
+
+    while (SUCCEEDED(hr) && *str)
+    {
+        for (start = str; *str && *str != '&' && *str != '<' && *str != '>' && *str != '"'; str++);
+        if (str > start)
+            hr = IStream_Write(stream, start, (ULONG)((str - start) * sizeof(WCHAR)), NULL);
+        if (SUCCEEDED(hr) && *str)
+        {
+            switch (*str)
+            {
+            case '&': hr = write_stringW(stream, L"&amp;"); break;
+            case '<': hr = write_stringW(stream, L"&lt;"); break;
+            case '>': hr = write_stringW(stream, L"&gt;"); break;
+            default: hr = write_stringW(stream, L"&quot;"); break;
+            }
+            str++;
+        }
+    }
+    return hr;
+}
+#endif
+
 static inline HRESULT write_text_value(IStream *stream, const WCHAR *name, const WCHAR *value)
 {
     write_indent(stream);
     write_stringW(stream, L"<");
     write_stringW(stream, name);
     write_stringW(stream, L">");
+#ifdef __REACTOS__
+    write_escaped(stream, value);
+#else
     write_stringW(stream, value);
+#endif
     write_stringW(stream, L"</");
     write_stringW(stream, name);
     return write_stringW(stream, L">\n");
@@ -5995,7 +6033,7 @@ static HRESULT write_open_element(IStream *stream, const WCHAR *name, const WCHA
     write_stringW(stream, L" ");
     write_stringW(stream, attr);
     write_stringW(stream, L"=\"");
-    write_stringW(stream, value);
+    write_escaped(stream, value);
     return write_stringW(stream, L"\">\n");
 }
 
@@ -6007,6 +6045,253 @@ static HRESULT write_open_element(IStream *stream, const WCHAR *name, const WCHA
             hr = write_text_value(stream, name, str); \
         SysFreeString(str); \
     }
+
+static const WCHAR * const day_names[] =
+{
+    L"Sunday", L"Monday", L"Tuesday", L"Wednesday", L"Thursday", L"Friday", L"Saturday"
+};
+
+static const WCHAR * const month_names[] =
+{
+    L"January", L"February", L"March", L"April", L"May", L"June",
+    L"July", L"August", L"September", L"October", L"November", L"December"
+};
+
+static const struct
+{
+    TASK_SESSION_STATE_CHANGE_TYPE type;
+    const WCHAR *name;
+}
+state_change_names[] =
+{
+    { TASK_CONSOLE_CONNECT, L"ConsoleConnect" },
+    { TASK_CONSOLE_DISCONNECT, L"ConsoleDisconnect" },
+    { TASK_REMOTE_CONNECT, L"RemoteConnect" },
+    { TASK_REMOTE_DISCONNECT, L"RemoteDisconnect" },
+    { TASK_SESSION_LOCK, L"SessionLock" },
+    { TASK_SESSION_UNLOCK, L"SessionUnlock" },
+};
+
+static HRESULT write_name_list(IStream *stream, const WCHAR *element, const WCHAR * const *names, ULONG count,
+                               ULONG mask)
+{
+    HRESULT hr;
+    ULONG i;
+
+    if (FAILED(hr = write_element(stream, element)))
+        return hr;
+    push_indent();
+    for (i = 0; SUCCEEDED(hr) && i < count; i++)
+    {
+        if (mask & (1u << i))
+            hr = write_empty_element(stream, names[i]);
+    }
+    pop_indent();
+    if (SUCCEEDED(hr))
+        hr = write_element_end(stream, element);
+    return hr;
+}
+
+static HRESULT write_number_list(IStream *stream, const WCHAR *element, const WCHAR *item, ULONG count, ULONG mask,
+                                 BOOL last)
+{
+    WCHAR number[12];
+    HRESULT hr;
+    ULONG i;
+
+    if (FAILED(hr = write_element(stream, element)))
+        return hr;
+    push_indent();
+    for (i = 0; SUCCEEDED(hr) && i < count; i++)
+    {
+        if (!(mask & (1u << i))) continue;
+        swprintf(number, ARRAY_SIZE(number), L"%lu", i + 1);
+        hr = write_text_value(stream, item, number);
+    }
+    if (SUCCEEDED(hr) && last)
+        hr = write_text_value(stream, item, L"Last");
+    pop_indent();
+    if (SUCCEEDED(hr))
+        hr = write_element_end(stream, element);
+    return hr;
+}
+
+static HRESULT write_value_queries(IStream *stream, ITaskNamedValueCollection *queries)
+{
+    ITaskNamedValuePair *pair;
+    LONG count = 0, i;
+    BSTR name, value;
+    HRESULT hr;
+
+    if (FAILED(ITaskNamedValueCollection_get_Count(queries, &count)) || !count)
+        return S_OK;
+
+    if (FAILED(hr = write_element(stream, L"ValueQueries")))
+        return hr;
+    push_indent();
+    for (i = 1; SUCCEEDED(hr) && i <= count; i++)
+    {
+        if (FAILED(hr = ITaskNamedValueCollection_get_Item(queries, i, &pair)))
+            break;
+        name = value = NULL;
+        ITaskNamedValuePair_get_Name(pair, &name);
+        ITaskNamedValuePair_get_Value(pair, &value);
+        write_indent(stream);
+        write_stringW(stream, L"<Value name=\"");
+        write_escaped(stream, name ? name : L"");
+        write_stringW(stream, L"\">");
+        write_escaped(stream, value ? value : L"");
+        hr = write_stringW(stream, L"</Value>\n");
+        SysFreeString(name);
+        SysFreeString(value);
+        ITaskNamedValuePair_Release(pair);
+    }
+    pop_indent();
+    if (SUCCEEDED(hr))
+        hr = write_element_end(stream, L"ValueQueries");
+    return hr;
+}
+
+#define WRITE_DETAIL_TEXT(name, call) \
+    if (SUCCEEDED(hr)) \
+    { \
+        BSTR text = NULL; \
+        if ((call) == S_OK && text && *text) \
+            hr = write_text_value(stream, name, text); \
+        SysFreeString(text); \
+    }
+
+static HRESULT write_trigger_details(IStream *stream, ITrigger *trigger, TASK_TRIGGER_TYPE2 type)
+{
+    HRESULT hr = S_OK;
+    ULONG i;
+
+    switch (type)
+    {
+    case TASK_TRIGGER_TIME:
+    {
+        ITimeTrigger *time;
+
+        if (FAILED(ITrigger_QueryInterface(trigger, &IID_ITimeTrigger, (void **)&time))) break;
+        WRITE_DETAIL_TEXT(L"RandomDelay", ITimeTrigger_get_RandomDelay(time, &text));
+        ITimeTrigger_Release(time);
+        break;
+    }
+    case TASK_TRIGGER_WEEKLY:
+    {
+        IWeeklyTrigger *weekly;
+        short days = 0, weeks = 1;
+        WCHAR number[8];
+
+        if (FAILED(ITrigger_QueryInterface(trigger, &IID_IWeeklyTrigger, (void **)&weekly))) break;
+        WRITE_DETAIL_TEXT(L"RandomDelay", IWeeklyTrigger_get_RandomDelay(weekly, &text));
+        IWeeklyTrigger_get_DaysOfWeek(weekly, &days);
+        IWeeklyTrigger_get_WeeksInterval(weekly, &weeks);
+        IWeeklyTrigger_Release(weekly);
+        if (SUCCEEDED(hr)) hr = write_element(stream, L"ScheduleByWeek");
+        push_indent();
+        if (SUCCEEDED(hr)) hr = write_name_list(stream, L"DaysOfWeek", day_names, ARRAY_SIZE(day_names), days);
+        swprintf(number, ARRAY_SIZE(number), L"%d", weeks);
+        if (SUCCEEDED(hr)) hr = write_text_value(stream, L"WeeksInterval", number);
+        pop_indent();
+        if (SUCCEEDED(hr)) hr = write_element_end(stream, L"ScheduleByWeek");
+        break;
+    }
+    case TASK_TRIGGER_MONTHLY:
+    {
+        IMonthlyTrigger *monthly;
+        VARIANT_BOOL last = VARIANT_FALSE;
+        short months = 0;
+        LONG days = 0;
+
+        if (FAILED(ITrigger_QueryInterface(trigger, &IID_IMonthlyTrigger, (void **)&monthly))) break;
+        WRITE_DETAIL_TEXT(L"RandomDelay", IMonthlyTrigger_get_RandomDelay(monthly, &text));
+        IMonthlyTrigger_get_DaysOfMonth(monthly, &days);
+        IMonthlyTrigger_get_MonthsOfYear(monthly, &months);
+        IMonthlyTrigger_get_RunOnLastDayOfMonth(monthly, &last);
+        IMonthlyTrigger_Release(monthly);
+        if (SUCCEEDED(hr)) hr = write_element(stream, L"ScheduleByMonth");
+        push_indent();
+        if (SUCCEEDED(hr)) hr = write_number_list(stream, L"DaysOfMonth", L"Day", 31, days, last != VARIANT_FALSE);
+        if (SUCCEEDED(hr)) hr = write_name_list(stream, L"Months", month_names, ARRAY_SIZE(month_names), months);
+        pop_indent();
+        if (SUCCEEDED(hr)) hr = write_element_end(stream, L"ScheduleByMonth");
+        break;
+    }
+    case TASK_TRIGGER_MONTHLYDOW:
+    {
+        IMonthlyDOWTrigger *monthly_dow;
+        VARIANT_BOOL last = VARIANT_FALSE;
+        short days = 0, weeks = 0, months = 0;
+
+        if (FAILED(ITrigger_QueryInterface(trigger, &IID_IMonthlyDOWTrigger, (void **)&monthly_dow))) break;
+        WRITE_DETAIL_TEXT(L"RandomDelay", IMonthlyDOWTrigger_get_RandomDelay(monthly_dow, &text));
+        IMonthlyDOWTrigger_get_DaysOfWeek(monthly_dow, &days);
+        IMonthlyDOWTrigger_get_WeeksOfMonth(monthly_dow, &weeks);
+        IMonthlyDOWTrigger_get_MonthsOfYear(monthly_dow, &months);
+        IMonthlyDOWTrigger_get_RunOnLastWeekOfMonth(monthly_dow, &last);
+        IMonthlyDOWTrigger_Release(monthly_dow);
+        if (SUCCEEDED(hr)) hr = write_element(stream, L"ScheduleByMonthDayOfWeek");
+        push_indent();
+        if (SUCCEEDED(hr)) hr = write_number_list(stream, L"Weeks", L"Week", 4, weeks, last != VARIANT_FALSE);
+        if (SUCCEEDED(hr)) hr = write_name_list(stream, L"DaysOfWeek", day_names, ARRAY_SIZE(day_names), days);
+        if (SUCCEEDED(hr)) hr = write_name_list(stream, L"Months", month_names, ARRAY_SIZE(month_names), months);
+        pop_indent();
+        if (SUCCEEDED(hr)) hr = write_element_end(stream, L"ScheduleByMonthDayOfWeek");
+        break;
+    }
+    case TASK_TRIGGER_BOOT:
+    {
+        IBootTrigger *boot;
+
+        if (FAILED(ITrigger_QueryInterface(trigger, &IID_IBootTrigger, (void **)&boot))) break;
+        WRITE_DETAIL_TEXT(L"Delay", IBootTrigger_get_Delay(boot, &text));
+        IBootTrigger_Release(boot);
+        break;
+    }
+    case TASK_TRIGGER_EVENT:
+    {
+        ITaskNamedValueCollection *queries;
+        IEventTrigger *event;
+
+        if (FAILED(ITrigger_QueryInterface(trigger, &IID_IEventTrigger, (void **)&event))) break;
+        WRITE_DETAIL_TEXT(L"Subscription", IEventTrigger_get_Subscription(event, &text));
+        WRITE_DETAIL_TEXT(L"Delay", IEventTrigger_get_Delay(event, &text));
+        if (SUCCEEDED(hr) && IEventTrigger_get_ValueQueries(event, &queries) == S_OK)
+        {
+            hr = write_value_queries(stream, queries);
+            ITaskNamedValueCollection_Release(queries);
+        }
+        IEventTrigger_Release(event);
+        break;
+    }
+    case TASK_TRIGGER_SESSION_STATE_CHANGE:
+    {
+        TASK_SESSION_STATE_CHANGE_TYPE state = 0;
+        ISessionStateChangeTrigger *session;
+
+        if (FAILED(ITrigger_QueryInterface(trigger, &IID_ISessionStateChangeTrigger, (void **)&session))) break;
+        ISessionStateChangeTrigger_get_StateChange(session, &state);
+        for (i = 0; i < ARRAY_SIZE(state_change_names); i++)
+        {
+            if (state_change_names[i].type == state)
+            {
+                hr = write_text_value(stream, L"StateChange", state_change_names[i].name);
+                break;
+            }
+        }
+        WRITE_DETAIL_TEXT(L"Delay", ISessionStateChangeTrigger_get_Delay(session, &text));
+        WRITE_DETAIL_TEXT(L"UserId", ISessionStateChangeTrigger_get_UserId(session, &text));
+        ISessionStateChangeTrigger_Release(session);
+        break;
+    }
+    default:
+        break;
+    }
+
+    return hr;
+}
+#undef WRITE_DETAIL_TEXT
 
 static HRESULT write_trigger(IStream *stream, ITrigger *trigger)
 {
@@ -6037,6 +6322,26 @@ static HRESULT write_trigger(IStream *stream, ITrigger *trigger)
     case TASK_TRIGGER_REGISTRATION:
         element = L"RegistrationTrigger";
         if (FAILED(ITrigger_QueryInterface(trigger, &IID_IRegistrationTrigger, (void **)&registration))) registration = NULL;
+        break;
+    case TASK_TRIGGER_TIME:
+        element = L"TimeTrigger";
+        break;
+    case TASK_TRIGGER_WEEKLY:
+    case TASK_TRIGGER_MONTHLY:
+    case TASK_TRIGGER_MONTHLYDOW:
+        element = L"CalendarTrigger";
+        break;
+    case TASK_TRIGGER_IDLE:
+        element = L"IdleTrigger";
+        break;
+    case TASK_TRIGGER_BOOT:
+        element = L"BootTrigger";
+        break;
+    case TASK_TRIGGER_EVENT:
+        element = L"EventTrigger";
+        break;
+    case TASK_TRIGGER_SESSION_STATE_CHANGE:
+        element = L"SessionStateChangeTrigger";
         break;
     default:
         FIXME("unhandled trigger type %d\n", type);
@@ -6107,6 +6412,8 @@ static HRESULT write_trigger(IStream *stream, ITrigger *trigger)
         WRITE_OPTIONAL_TEXT(L"Delay", IRegistrationTrigger_get_Delay(registration, &str));
         IRegistrationTrigger_Release(registration);
     }
+    if (SUCCEEDED(hr))
+        hr = write_trigger_details(stream, trigger, type);
 
     pop_indent();
     if (SUCCEEDED(hr))
@@ -6439,9 +6746,8 @@ static WCHAR *read_attribute(IXmlReader *reader, const WCHAR *attr)
     return ret;
 }
 
-static HRESULT read_repetition(IXmlReader *reader, ITrigger *trigger)
+static HRESULT read_repetition(IXmlReader *reader, IRepetitionPattern *repetition)
 {
-    IRepetitionPattern *repetition;
     VARIANT_BOOL bool_val;
     const WCHAR *name;
     XmlNodeType type;
@@ -6450,9 +6756,6 @@ static HRESULT read_repetition(IXmlReader *reader, ITrigger *trigger)
 
     if (IXmlReader_IsEmptyElement(reader))
         return S_OK;
-
-    hr = ITrigger_get_Repetition(trigger, &repetition);
-    if (hr != S_OK) return hr;
 
     hr = SCHED_E_MALFORMEDXML;
     while (IXmlReader_Read(reader, &type) == S_OK)
@@ -6494,7 +6797,513 @@ static HRESULT read_repetition(IXmlReader *reader, ITrigger *trigger)
         }
     }
 
+    return hr;
+}
+
+static HRESULT read_trigger_repetition(IXmlReader *reader, ITrigger *trigger)
+{
+    IRepetitionPattern *repetition;
+    HRESULT hr;
+
+    if (IXmlReader_IsEmptyElement(reader))
+        return S_OK;
+
+    hr = ITrigger_get_Repetition(trigger, &repetition);
+    if (hr != S_OK) return hr;
+
+    hr = read_repetition(reader, repetition);
     IRepetitionPattern_Release(repetition);
+    return hr;
+}
+
+static HRESULT read_name_list(IXmlReader *reader, const WCHAR *element, const WCHAR * const *names, ULONG count,
+                              ULONG *mask)
+{
+    const WCHAR *name;
+    XmlNodeType type;
+    HRESULT hr;
+    ULONG i;
+
+    *mask = 0;
+    if (IXmlReader_IsEmptyElement(reader))
+        return S_OK;
+
+    hr = SCHED_E_MALFORMEDXML;
+    while (IXmlReader_Read(reader, &type) == S_OK)
+    {
+        if (type == XmlNodeType_EndElement)
+        {
+            hr = IXmlReader_GetLocalName(reader, &name, NULL);
+            if (hr != S_OK || !lstrcmpW(name, element)) break;
+            hr = SCHED_E_MALFORMEDXML;
+        }
+        else if (type == XmlNodeType_Element)
+        {
+            hr = IXmlReader_GetLocalName(reader, &name, NULL);
+            if (hr != S_OK) break;
+
+            for (i = 0; i < count; i++)
+                if (!lstrcmpW(name, names[i])) break;
+            if (i < count)
+                *mask |= 1u << i;
+            else
+            {
+                WARN("unexpected %s element %s\n", debugstr_w(element), debugstr_w(name));
+                hr = SCHED_E_INVALIDVALUE;
+                break;
+            }
+            if ((hr = skip_element(reader)) != S_OK) break;
+            hr = SCHED_E_MALFORMEDXML;
+        }
+    }
+    return hr;
+}
+
+static HRESULT read_number_list(IXmlReader *reader, const WCHAR *element, const WCHAR *item, ULONG count,
+                                ULONG *mask, VARIANT_BOOL *last)
+{
+    const WCHAR *name;
+    XmlNodeType type;
+    WCHAR *value, *end;
+    ULONG number;
+    HRESULT hr;
+
+    *mask = 0;
+    *last = VARIANT_FALSE;
+    if (IXmlReader_IsEmptyElement(reader))
+        return S_OK;
+
+    hr = SCHED_E_MALFORMEDXML;
+    while (IXmlReader_Read(reader, &type) == S_OK)
+    {
+        if (type == XmlNodeType_EndElement)
+        {
+            hr = IXmlReader_GetLocalName(reader, &name, NULL);
+            if (hr != S_OK || !lstrcmpW(name, element)) break;
+            hr = SCHED_E_MALFORMEDXML;
+        }
+        else if (type == XmlNodeType_Element)
+        {
+            hr = IXmlReader_GetLocalName(reader, &name, NULL);
+            if (hr != S_OK) break;
+            if (lstrcmpW(name, item))
+            {
+                WARN("unexpected %s element %s\n", debugstr_w(element), debugstr_w(name));
+                hr = SCHED_E_INVALIDVALUE;
+                break;
+            }
+            if ((hr = read_text_value(reader, &value)) != S_OK) break;
+            if (!lstrcmpW(value, L"Last"))
+                *last = VARIANT_TRUE;
+            else
+            {
+                number = wcstoul(value, &end, 10);
+                if (*end || number < 1 || number > count)
+                {
+                    WARN("unexpected %s value %s\n", debugstr_w(item), debugstr_w(value));
+                    hr = SCHED_E_INVALIDVALUE;
+                    break;
+                }
+                *mask |= 1u << (number - 1);
+            }
+            hr = SCHED_E_MALFORMEDXML;
+        }
+    }
+    return hr;
+}
+
+static HRESULT read_value_queries(IXmlReader *reader, IEventTrigger *event)
+{
+    ITaskNamedValueCollection *queries;
+    const WCHAR *name;
+    XmlNodeType type;
+    WCHAR *value, *query_name;
+    HRESULT hr;
+
+    hr = IEventTrigger_get_ValueQueries(event, &queries);
+    if (hr != S_OK) return hr;
+    ITaskNamedValueCollection_Clear(queries);
+
+    if (IXmlReader_IsEmptyElement(reader))
+    {
+        ITaskNamedValueCollection_Release(queries);
+        return S_OK;
+    }
+
+    hr = SCHED_E_MALFORMEDXML;
+    while (IXmlReader_Read(reader, &type) == S_OK)
+    {
+        if (type == XmlNodeType_EndElement)
+        {
+            hr = IXmlReader_GetLocalName(reader, &name, NULL);
+            if (hr != S_OK || !lstrcmpW(name, L"ValueQueries")) break;
+            hr = SCHED_E_MALFORMEDXML;
+        }
+        else if (type == XmlNodeType_Element)
+        {
+            hr = IXmlReader_GetLocalName(reader, &name, NULL);
+            if (hr != S_OK) break;
+            if (lstrcmpW(name, L"Value"))
+            {
+                FIXME("unhandled ValueQueries element %s\n", debugstr_w(name));
+                if ((hr = skip_element(reader)) != S_OK) break;
+                hr = SCHED_E_MALFORMEDXML;
+                continue;
+            }
+            query_name = read_attribute(reader, L"name");
+            if ((hr = read_text_value(reader, &value)) == S_OK)
+                hr = ITaskNamedValueCollection_Create(queries, query_name, value, NULL);
+            free(query_name);
+            if (hr != S_OK) break;
+            hr = SCHED_E_MALFORMEDXML;
+        }
+    }
+
+    ITaskNamedValueCollection_Release(queries);
+    return hr;
+}
+
+static HRESULT read_state_change(IXmlReader *reader, ISessionStateChangeTrigger *session)
+{
+    WCHAR *value;
+    HRESULT hr;
+    ULONG i;
+
+    if ((hr = read_text_value(reader, &value)) != S_OK) return hr;
+
+    for (i = 0; i < ARRAY_SIZE(state_change_names); i++)
+    {
+        if (!lstrcmpW(value, state_change_names[i].name))
+            return ISessionStateChangeTrigger_put_StateChange(session, state_change_names[i].type);
+    }
+
+    WARN("unexpected StateChange %s\n", debugstr_w(value));
+    return SCHED_E_INVALIDVALUE;
+}
+
+static HRESULT put_random_delay(ITrigger *trigger, BSTR value)
+{
+    TASK_TRIGGER_TYPE2 type;
+    void *specific;
+    HRESULT hr;
+
+    if (FAILED(hr = ITrigger_get_Type(trigger, &type))) return hr;
+
+    switch (type)
+    {
+    case TASK_TRIGGER_TIME:
+        if (FAILED(hr = ITrigger_QueryInterface(trigger, &IID_ITimeTrigger, &specific))) return hr;
+        hr = ITimeTrigger_put_RandomDelay((ITimeTrigger *)specific, value);
+        break;
+    case TASK_TRIGGER_DAILY:
+        if (FAILED(hr = ITrigger_QueryInterface(trigger, &IID_IDailyTrigger, &specific))) return hr;
+        hr = IDailyTrigger_put_RandomDelay((IDailyTrigger *)specific, value);
+        break;
+    case TASK_TRIGGER_WEEKLY:
+        if (FAILED(hr = ITrigger_QueryInterface(trigger, &IID_IWeeklyTrigger, &specific))) return hr;
+        hr = IWeeklyTrigger_put_RandomDelay((IWeeklyTrigger *)specific, value);
+        break;
+    case TASK_TRIGGER_MONTHLY:
+        if (FAILED(hr = ITrigger_QueryInterface(trigger, &IID_IMonthlyTrigger, &specific))) return hr;
+        hr = IMonthlyTrigger_put_RandomDelay((IMonthlyTrigger *)specific, value);
+        break;
+    case TASK_TRIGGER_MONTHLYDOW:
+        if (FAILED(hr = ITrigger_QueryInterface(trigger, &IID_IMonthlyDOWTrigger, &specific))) return hr;
+        hr = IMonthlyDOWTrigger_put_RandomDelay((IMonthlyDOWTrigger *)specific, value);
+        break;
+    default:
+        return SCHED_E_UNEXPECTEDNODE;
+    }
+
+    IUnknown_Release((IUnknown *)specific);
+    return hr;
+}
+
+static HRESULT copy_repetition(IRepetitionPattern *from, IRepetitionPattern *to)
+{
+    VARIANT_BOOL stop;
+    BSTR str = NULL;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = IRepetitionPattern_get_Interval(from, &str)))
+        hr = IRepetitionPattern_put_Interval(to, str);
+    SysFreeString(str);
+    str = NULL;
+    if (SUCCEEDED(hr) && SUCCEEDED(hr = IRepetitionPattern_get_Duration(from, &str)))
+        hr = IRepetitionPattern_put_Duration(to, str);
+    SysFreeString(str);
+    if (SUCCEEDED(hr) && SUCCEEDED(hr = IRepetitionPattern_get_StopAtDurationEnd(from, &stop)))
+        hr = IRepetitionPattern_put_StopAtDurationEnd(to, stop);
+    return hr;
+}
+
+static HRESULT copy_calendar_trigger(ITrigger *from, ITrigger *to)
+{
+    IRepetitionPattern *repetition, *target;
+    ITimeTrigger *time;
+    VARIANT_BOOL bval;
+    BSTR str;
+    HRESULT hr;
+
+#define COPY_TEXT(get, put) \
+    if (SUCCEEDED(hr)) \
+    { \
+        str = NULL; \
+        if (SUCCEEDED(hr = get(from, &str)) && str) \
+            hr = put(to, str); \
+        SysFreeString(str); \
+    }
+
+    hr = S_OK;
+    COPY_TEXT(ITrigger_get_Id, ITrigger_put_Id);
+    COPY_TEXT(ITrigger_get_StartBoundary, ITrigger_put_StartBoundary);
+    COPY_TEXT(ITrigger_get_EndBoundary, ITrigger_put_EndBoundary);
+    COPY_TEXT(ITrigger_get_ExecutionTimeLimit, ITrigger_put_ExecutionTimeLimit);
+#undef COPY_TEXT
+    if (SUCCEEDED(hr) && SUCCEEDED(hr = ITrigger_get_Enabled(from, &bval)))
+        hr = ITrigger_put_Enabled(to, bval);
+    if (SUCCEEDED(hr) && SUCCEEDED(hr = ITrigger_get_Repetition(from, &repetition)))
+    {
+        str = NULL;
+        IRepetitionPattern_get_Interval(repetition, &str);
+        if (str && *str && SUCCEEDED(hr = ITrigger_get_Repetition(to, &target)))
+        {
+            hr = copy_repetition(repetition, target);
+            IRepetitionPattern_Release(target);
+        }
+        SysFreeString(str);
+        IRepetitionPattern_Release(repetition);
+    }
+    if (SUCCEEDED(hr) && SUCCEEDED(hr = ITrigger_QueryInterface(from, &IID_ITimeTrigger, (void **)&time)))
+    {
+        str = NULL;
+        if (SUCCEEDED(hr = ITimeTrigger_get_RandomDelay(time, &str)) && str)
+            hr = put_random_delay(to, str);
+        SysFreeString(str);
+        ITimeTrigger_Release(time);
+    }
+    return hr;
+}
+
+static HRESULT read_schedule(IXmlReader *reader, ITrigger *trigger, TASK_TRIGGER_TYPE2 trigger_type,
+                             const WCHAR *element)
+{
+    VARIANT_BOOL last;
+    const WCHAR *name;
+    XmlNodeType type;
+    void *specific;
+    ULONG mask;
+    int int_val;
+    HRESULT hr;
+
+    if (IXmlReader_IsEmptyElement(reader))
+        return S_OK;
+
+    switch (trigger_type)
+    {
+    case TASK_TRIGGER_DAILY: hr = ITrigger_QueryInterface(trigger, &IID_IDailyTrigger, &specific); break;
+    case TASK_TRIGGER_WEEKLY: hr = ITrigger_QueryInterface(trigger, &IID_IWeeklyTrigger, &specific); break;
+    case TASK_TRIGGER_MONTHLY: hr = ITrigger_QueryInterface(trigger, &IID_IMonthlyTrigger, &specific); break;
+    case TASK_TRIGGER_MONTHLYDOW: hr = ITrigger_QueryInterface(trigger, &IID_IMonthlyDOWTrigger, &specific); break;
+    default: hr = E_INVALIDARG; break;
+    }
+    if (FAILED(hr)) return hr;
+
+    hr = SCHED_E_MALFORMEDXML;
+    while (IXmlReader_Read(reader, &type) == S_OK)
+    {
+        if (type == XmlNodeType_EndElement)
+        {
+            hr = IXmlReader_GetLocalName(reader, &name, NULL);
+            if (hr != S_OK || !lstrcmpW(name, element)) break;
+            hr = SCHED_E_MALFORMEDXML;
+        }
+        else if (type == XmlNodeType_Element)
+        {
+            hr = IXmlReader_GetLocalName(reader, &name, NULL);
+            if (hr != S_OK) break;
+
+            if (trigger_type == TASK_TRIGGER_DAILY && !lstrcmpW(name, L"DaysInterval"))
+            {
+                if ((hr = read_int_value(reader, &int_val)) == S_OK)
+                    hr = IDailyTrigger_put_DaysInterval((IDailyTrigger *)specific, (short)int_val);
+            }
+            else if (trigger_type == TASK_TRIGGER_WEEKLY && !lstrcmpW(name, L"WeeksInterval"))
+            {
+                if ((hr = read_int_value(reader, &int_val)) == S_OK)
+                    hr = IWeeklyTrigger_put_WeeksInterval((IWeeklyTrigger *)specific, (short)int_val);
+            }
+            else if (trigger_type == TASK_TRIGGER_WEEKLY && !lstrcmpW(name, L"DaysOfWeek"))
+            {
+                if ((hr = read_name_list(reader, name, day_names, ARRAY_SIZE(day_names), &mask)) == S_OK)
+                    hr = IWeeklyTrigger_put_DaysOfWeek((IWeeklyTrigger *)specific, (short)mask);
+            }
+            else if (trigger_type == TASK_TRIGGER_MONTHLY && !lstrcmpW(name, L"DaysOfMonth"))
+            {
+                if ((hr = read_number_list(reader, name, L"Day", 31, &mask, &last)) == S_OK &&
+                    (hr = IMonthlyTrigger_put_DaysOfMonth((IMonthlyTrigger *)specific, (LONG)mask)) == S_OK)
+                    hr = IMonthlyTrigger_put_RunOnLastDayOfMonth((IMonthlyTrigger *)specific, last);
+            }
+            else if (trigger_type == TASK_TRIGGER_MONTHLY && !lstrcmpW(name, L"Months"))
+            {
+                if ((hr = read_name_list(reader, name, month_names, ARRAY_SIZE(month_names), &mask)) == S_OK)
+                    hr = IMonthlyTrigger_put_MonthsOfYear((IMonthlyTrigger *)specific, (short)mask);
+            }
+            else if (trigger_type == TASK_TRIGGER_MONTHLYDOW && !lstrcmpW(name, L"Weeks"))
+            {
+                if ((hr = read_number_list(reader, name, L"Week", 4, &mask, &last)) == S_OK &&
+                    (hr = IMonthlyDOWTrigger_put_WeeksOfMonth((IMonthlyDOWTrigger *)specific, (short)mask)) == S_OK)
+                    hr = IMonthlyDOWTrigger_put_RunOnLastWeekOfMonth((IMonthlyDOWTrigger *)specific, last);
+            }
+            else if (trigger_type == TASK_TRIGGER_MONTHLYDOW && !lstrcmpW(name, L"DaysOfWeek"))
+            {
+                if ((hr = read_name_list(reader, name, day_names, ARRAY_SIZE(day_names), &mask)) == S_OK)
+                    hr = IMonthlyDOWTrigger_put_DaysOfWeek((IMonthlyDOWTrigger *)specific, (short)mask);
+            }
+            else if (trigger_type == TASK_TRIGGER_MONTHLYDOW && !lstrcmpW(name, L"Months"))
+            {
+                if ((hr = read_name_list(reader, name, month_names, ARRAY_SIZE(month_names), &mask)) == S_OK)
+                    hr = IMonthlyDOWTrigger_put_MonthsOfYear((IMonthlyDOWTrigger *)specific, (short)mask);
+            }
+            else
+            {
+                FIXME("unhandled %s element %s\n", debugstr_w(element), debugstr_w(name));
+                hr = skip_element(reader);
+            }
+
+            if (hr != S_OK) break;
+            hr = SCHED_E_MALFORMEDXML;
+        }
+    }
+
+    IUnknown_Release((IUnknown *)specific);
+    return hr;
+}
+
+static TASK_TRIGGER_TYPE2 schedule_type(const WCHAR *name)
+{
+    if (!lstrcmpW(name, L"ScheduleByDay")) return TASK_TRIGGER_DAILY;
+    if (!lstrcmpW(name, L"ScheduleByWeek")) return TASK_TRIGGER_WEEKLY;
+    if (!lstrcmpW(name, L"ScheduleByMonth")) return TASK_TRIGGER_MONTHLY;
+    if (!lstrcmpW(name, L"ScheduleByMonthDayOfWeek")) return TASK_TRIGGER_MONTHLYDOW;
+    return TASK_TRIGGER_EVENT;
+}
+
+static HRESULT add_calendar_trigger(ITriggerCollection *triggers, ITrigger *holder, TASK_TRIGGER_TYPE2 type,
+                                    ITrigger **trigger)
+{
+    VARIANT index;
+    LONG count;
+    HRESULT hr;
+
+    hr = ITriggerCollection_Create(triggers, type, trigger);
+    if (hr != S_OK) return hr;
+
+    hr = copy_calendar_trigger(holder, *trigger);
+    if (FAILED(hr))
+    {
+        ITrigger_Release(*trigger);
+        *trigger = NULL;
+        if (ITriggerCollection_get_Count(triggers, &count) == S_OK)
+        {
+            V_VT(&index) = VT_I4;
+            V_I4(&index) = count;
+            ITriggerCollection_Remove(triggers, index);
+        }
+    }
+    return hr;
+}
+
+static HRESULT read_calendar_trigger(IXmlReader *reader, ITriggerCollection *triggers)
+{
+    BOOL empty = IXmlReader_IsEmptyElement(reader), unsupported = FALSE;
+    ITrigger *holder, *trigger = NULL, *current;
+    TASK_TRIGGER_TYPE2 kind;
+    VARIANT_BOOL bool_val;
+    const WCHAR *name;
+    XmlNodeType type;
+    WCHAR *value, *id;
+    HRESULT hr;
+
+    hr = Trigger_create(TASK_TRIGGER_TIME, &holder);
+    if (hr != S_OK) return hr;
+
+    id = read_attribute(reader, L"id");
+    if (id) hr = ITrigger_put_Id(holder, id);
+    free(id);
+    if (hr != S_OK)
+    {
+        ITrigger_Release(holder);
+        return hr;
+    }
+
+    if (!empty)
+    {
+        hr = SCHED_E_MALFORMEDXML;
+        while (IXmlReader_Read(reader, &type) == S_OK)
+        {
+            if (type == XmlNodeType_EndElement)
+            {
+                hr = IXmlReader_GetLocalName(reader, &name, NULL);
+                if (hr != S_OK || !lstrcmpW(name, L"CalendarTrigger")) break;
+                hr = SCHED_E_MALFORMEDXML;
+            }
+            else if (type == XmlNodeType_Element)
+            {
+                hr = IXmlReader_GetLocalName(reader, &name, NULL);
+                if (hr != S_OK) break;
+
+                current = trigger ? trigger : holder;
+                if (!lstrcmpW(name, L"StartBoundary"))
+                {
+                    if ((hr = read_text_value(reader, &value)) == S_OK)
+                        hr = ITrigger_put_StartBoundary(current, value);
+                }
+                else if (!lstrcmpW(name, L"EndBoundary"))
+                {
+                    if ((hr = read_text_value(reader, &value)) == S_OK)
+                        hr = ITrigger_put_EndBoundary(current, value);
+                }
+                else if (!lstrcmpW(name, L"ExecutionTimeLimit"))
+                {
+                    if ((hr = read_text_value(reader, &value)) == S_OK)
+                        hr = ITrigger_put_ExecutionTimeLimit(current, value);
+                }
+                else if (!lstrcmpW(name, L"Enabled"))
+                {
+                    if ((hr = read_variantbool_value(reader, &bool_val)) == S_OK)
+                        hr = ITrigger_put_Enabled(current, bool_val);
+                }
+                else if (!lstrcmpW(name, L"Repetition"))
+                    hr = read_trigger_repetition(reader, current);
+                else if (!lstrcmpW(name, L"RandomDelay"))
+                {
+                    if ((hr = read_text_value(reader, &value)) == S_OK)
+                        hr = put_random_delay(current, value);
+                }
+                else if (!trigger && (kind = schedule_type(name)) != TASK_TRIGGER_EVENT)
+                {
+                    if ((hr = add_calendar_trigger(triggers, holder, kind, &trigger)) == S_OK)
+                        hr = read_schedule(reader, trigger, kind, name);
+                }
+                else
+                {
+                    FIXME("unhandled CalendarTrigger element %s\n", debugstr_w(name));
+                    if (!wcsncmp(name, L"ScheduleBy", 10)) unsupported = TRUE;
+                    hr = skip_element(reader);
+                }
+
+                if (hr != S_OK) break;
+                hr = SCHED_E_MALFORMEDXML;
+            }
+        }
+    }
+
+    if (hr == S_OK && !trigger && !unsupported)
+        hr = add_calendar_trigger(triggers, holder, TASK_TRIGGER_DAILY, &trigger);
+
+    if (trigger) ITrigger_Release(trigger);
+    ITrigger_Release(holder);
     return hr;
 }
 
@@ -6503,8 +7312,11 @@ static HRESULT read_trigger(IXmlReader *reader, ITriggerCollection *triggers,
 {
     BOOL empty = IXmlReader_IsEmptyElement(reader), unsupported = FALSE;
     IRegistrationTrigger *registration = NULL;
+    ISessionStateChangeTrigger *session = NULL;
     ILogonTrigger *logon = NULL;
     IDailyTrigger *daily = NULL;
+    IEventTrigger *event = NULL;
+    IBootTrigger *boot = NULL;
     VARIANT_BOOL bool_val;
     const WCHAR *name;
     ITrigger *trigger;
@@ -6535,6 +7347,12 @@ static HRESULT read_trigger(IXmlReader *reader, ITriggerCollection *triggers,
         FAILED(ITrigger_QueryInterface(trigger, &IID_IDailyTrigger, (void **)&daily))) daily = NULL;
     if (trigger_type == TASK_TRIGGER_REGISTRATION &&
         FAILED(ITrigger_QueryInterface(trigger, &IID_IRegistrationTrigger, (void **)&registration))) registration = NULL;
+    if (trigger_type == TASK_TRIGGER_BOOT &&
+        FAILED(ITrigger_QueryInterface(trigger, &IID_IBootTrigger, (void **)&boot))) boot = NULL;
+    if (trigger_type == TASK_TRIGGER_EVENT &&
+        FAILED(ITrigger_QueryInterface(trigger, &IID_IEventTrigger, (void **)&event))) event = NULL;
+    if (trigger_type == TASK_TRIGGER_SESSION_STATE_CHANGE &&
+        FAILED(ITrigger_QueryInterface(trigger, &IID_ISessionStateChangeTrigger, (void **)&session))) session = NULL;
 
     hr = SCHED_E_MALFORMEDXML;
     while (IXmlReader_Read(reader, &type) == S_OK)
@@ -6573,7 +7391,41 @@ static HRESULT read_trigger(IXmlReader *reader, ITriggerCollection *triggers,
                     hr = ITrigger_put_Enabled(trigger, bool_val);
             }
             else if (!lstrcmpW(name, L"Repetition"))
-                hr = read_repetition(reader, trigger);
+                hr = read_trigger_repetition(reader, trigger);
+            else if (!lstrcmpW(name, L"RandomDelay") && trigger_type == TASK_TRIGGER_TIME)
+            {
+                if ((hr = read_text_value(reader, &value)) == S_OK)
+                    hr = put_random_delay(trigger, value);
+            }
+            else if (!lstrcmpW(name, L"Delay") && boot)
+            {
+                if ((hr = read_text_value(reader, &value)) == S_OK)
+                    hr = IBootTrigger_put_Delay(boot, value);
+            }
+            else if (!lstrcmpW(name, L"Delay") && event)
+            {
+                if ((hr = read_text_value(reader, &value)) == S_OK)
+                    hr = IEventTrigger_put_Delay(event, value);
+            }
+            else if (!lstrcmpW(name, L"Subscription") && event)
+            {
+                if ((hr = read_text_value(reader, &value)) == S_OK)
+                    hr = IEventTrigger_put_Subscription(event, value);
+            }
+            else if (!lstrcmpW(name, L"ValueQueries") && event)
+                hr = read_value_queries(reader, event);
+            else if (!lstrcmpW(name, L"Delay") && session)
+            {
+                if ((hr = read_text_value(reader, &value)) == S_OK)
+                    hr = ISessionStateChangeTrigger_put_Delay(session, value);
+            }
+            else if (!lstrcmpW(name, L"UserId") && session)
+            {
+                if ((hr = read_text_value(reader, &value)) == S_OK)
+                    hr = ISessionStateChangeTrigger_put_UserId(session, value);
+            }
+            else if (!lstrcmpW(name, L"StateChange") && session)
+                hr = read_state_change(reader, session);
             else if (!lstrcmpW(name, L"Delay") && logon)
             {
                 if ((hr = read_text_value(reader, &value)) == S_OK)
@@ -6616,6 +7468,9 @@ static HRESULT read_trigger(IXmlReader *reader, ITriggerCollection *triggers,
     if (logon) ILogonTrigger_Release(logon);
     if (daily) IDailyTrigger_Release(daily);
     if (registration) IRegistrationTrigger_Release(registration);
+    if (boot) IBootTrigger_Release(boot);
+    if (event) IEventTrigger_Release(event);
+    if (session) ISessionStateChangeTrigger_Release(session);
     ITrigger_Release(trigger);
 
     if (hr == S_OK && unsupported)
@@ -6755,9 +7610,19 @@ static HRESULT read_triggers(IXmlReader *reader, ITaskDefinition *taskdef)
             if (!lstrcmpW(name, L"LogonTrigger"))
                 hr = read_trigger(reader, triggers, TASK_TRIGGER_LOGON, L"LogonTrigger");
             else if (!lstrcmpW(name, L"CalendarTrigger"))
-                hr = read_trigger(reader, triggers, TASK_TRIGGER_DAILY, L"CalendarTrigger");
+                hr = read_calendar_trigger(reader, triggers);
             else if (!lstrcmpW(name, L"RegistrationTrigger"))
                 hr = read_trigger(reader, triggers, TASK_TRIGGER_REGISTRATION, L"RegistrationTrigger");
+            else if (!lstrcmpW(name, L"TimeTrigger"))
+                hr = read_trigger(reader, triggers, TASK_TRIGGER_TIME, L"TimeTrigger");
+            else if (!lstrcmpW(name, L"IdleTrigger"))
+                hr = read_trigger(reader, triggers, TASK_TRIGGER_IDLE, L"IdleTrigger");
+            else if (!lstrcmpW(name, L"BootTrigger"))
+                hr = read_trigger(reader, triggers, TASK_TRIGGER_BOOT, L"BootTrigger");
+            else if (!lstrcmpW(name, L"EventTrigger"))
+                hr = read_trigger(reader, triggers, TASK_TRIGGER_EVENT, L"EventTrigger");
+            else if (!lstrcmpW(name, L"SessionStateChangeTrigger"))
+                hr = read_trigger(reader, triggers, TASK_TRIGGER_SESSION_STATE_CHANGE, L"SessionStateChangeTrigger");
             else
             {
                 FIXME("unhandled Triggers element %s\n", debugstr_w(name));
