@@ -194,6 +194,7 @@ list(APPEND SOURCE
     WindowStationAttributes.c
     WindowStationSecurity.c
     WindowPosInsertAfter.c
+    WindowCreateTerminate.c
     WndProc.c
     wsprintf.c)
 

@@ -2077,7 +2077,8 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
                               PWND OwnerWindow,
                               PVOID acbiBuffer,
                               PDESKTOP pdeskCreated,
-                              DWORD dwVer )
+                              DWORD dwVer,
+                              PUSER_REFERENCE_ENTRY CreationRef )
 {
    PWND pWnd = NULL;
    HWND hWnd;
@@ -2138,6 +2139,16 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    if (!pWnd)
    {
       goto AllocError;
+   }
+
+   InitializeListHead(&pWnd->PropListHead);
+   pWnd->PropListItems = 0;
+
+   /* A thread that ends inside a creation callout releases the co-reference in its cleanup */
+   if (CreationRef)
+   {
+      UserRefObjectCo(pWnd, CreationRef);
+      UserDereferenceObject(pWnd);
    }
 
    TRACE("Created window object with handle %p\n", hWnd);
@@ -2202,6 +2213,9 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    InitializeListHead(&pWnd->ThreadListEntry);
    pWnd->head.pti->cWindows++;
+
+   ASSERT(IsListEmpty(&pWnd->PropListHead));
+   ASSERT(pWnd->PropListItems == 0);
 
    if (Class->spicn && !Class->spicnSm)
    {
@@ -2326,9 +2340,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
       }
    }
 
-   InitializeListHead(&pWnd->PropListHead);
-   pWnd->PropListItems = 0;
-
    if (!(pWnd->style & (WS_CHILD | WS_POPUP)))
       pWnd->state |= WNDS_SENDSIZEMOVEMSGS;
 
@@ -2407,7 +2418,12 @@ AllocError:
    SetLastNtError(STATUS_INSUFFICIENT_RESOURCES);
 Error:
    if(pWnd)
-      UserDereferenceObject(pWnd);
+   {
+      if (CreationRef)
+         UserDerefObjectCo(pWnd);
+      else
+         UserDereferenceObject(pWnd);
+   }
    return NULL;
 }
 
@@ -2553,6 +2569,9 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
        IntFixWindowCoordinates(Cs, ParentWindow, &dwShowMode);
    }
 
+   /* The window keeps its handle reference and one co-reference on the creating thread */
+   ObDereferenceObject(WinSta);
+
    /* Allocate and initialize the new window */
    Window = IntCreateWindow(Cs,
                             WindowName,
@@ -2561,7 +2580,8 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
                             OwnerWindow,
                             acbiBuffer,
                             NULL,
-                            dwVer );
+                            dwVer,
+                            &Ref );
    if(!Window)
    {
        ERR("IntCreateWindow(%wZ) failed\n", ClassName);
@@ -2570,10 +2590,6 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
 
    hWnd = UserHMGetHandle(Window);
    hwndInsertAfter = HWND_TOP;
-
-   UserRefObjectCo(Window, &Ref);
-   UserDereferenceObject(Window);
-   ObDereferenceObject(WinSta);
 
    /* NCCREATE, WM_NCCALCSIZE and Hooks need the original values */
    Cs->lpszName = (LPCWSTR) WindowName;
