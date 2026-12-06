@@ -377,6 +377,44 @@ MiReferenceDataControlArea(
     return Control;
 }
 
+NTSTATUS
+NTAPI
+SeGetCachedSigningLevel(
+    _In_ PFILE_OBJECT FileObject,
+    _Out_ PULONG Flags,
+    _Out_ PSE_SIGNING_LEVEL SigningLevel,
+    _Out_opt_ PUCHAR Thumbprint,
+    _Inout_opt_ PULONG ThumbprintSize,
+    _Out_opt_ PULONG ThumbprintAlgorithm)
+{
+    PSECTION_OBJECT_POINTERS Pointers;
+    PMI_RWLOCK ControlLock;
+    PMI_CONTROL_AREA Control;
+    SE_SIGNING_LEVEL Level;
+
+    PAGED_CODE();
+
+    if (FileObject == NULL || Flags == NULL || SigningLevel == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Pointers = FileObject->SectionObjectPointer;
+    if (Pointers == NULL || Thumbprint != NULL || ThumbprintSize != NULL || ThumbprintAlgorithm != NULL)
+        return STATUS_NOT_FOUND;
+
+    ControlLock = MiControlLockFor(Pointers);
+    MI_RW_ACQUIRE_SHARED(ControlLock);
+    Control = Pointers->ImageSectionObject;
+    Level = Control != NULL ? MiGetImageCatalogLevel(Control) : SE_SIGNING_LEVEL_UNCHECKED;
+    MI_RW_RELEASE_SHARED(ControlLock);
+
+    if (Level == SE_SIGNING_LEVEL_UNCHECKED)
+        return STATUS_NOT_FOUND;
+
+    *Flags = 0x100;
+    *SigningLevel = Level;
+    return STATUS_SUCCESS;
+}
+
 static
 PMI_CONTROL_AREA
 MiAllocateControlArea(
@@ -2090,6 +2128,10 @@ MiCreateSectionWithMode(
                 MiDereferenceControlArea(Control);
                 Status = STATUS_SECTION_TOO_BIG;
             }
+            else if (!(AllocationAttributes & SEC_NOCACHE))
+            {
+                MiCacheImageBuildCatalog(File, &Control->SigningState);
+            }
         }
     }
     else
@@ -3095,6 +3137,77 @@ NtOpenSection(
 }
 
 static
+VOID
+MiNotifyUserImageMap(
+    _In_ PMI_SECTION_OBJECT Section,
+    _In_ PEPROCESS Process,
+    _In_ PVOID BaseAddress,
+    _In_ SIZE_T ViewSize,
+    _In_ BOOLEAN ReportCatalogLevel)
+{
+    POBJECT_NAME_INFORMATION Name = NULL;
+    IMAGE_INFO_EX Info = {0};
+
+    PAGED_CODE();
+
+    if (ReadULongNoFence(&PspLoadImageNotifyRoutineCount) == 0 || !Section->Control->Image ||
+        (Section->AllocationAttributes & SEC_NOCACHE) ||
+        Section->Control->FileObject == NULL)
+        return;
+
+    Info.Size = sizeof(Info);
+    Info.FileObject = Section->Control->FileObject;
+    Info.ImageInfo.ImageAddressingMode = IMAGE_ADDRESSING_MODE_32BIT;
+    Info.ImageInfo.ExtendedInfoPresent = TRUE;
+    Info.ImageInfo.ImageBase = BaseAddress;
+    Info.ImageInfo.ImageSize = ViewSize ? ViewSize : Section->Control->ImageSize;
+    Info.ImageInfo.ImagePartialMap = Info.ImageInfo.ImageSize < Section->Control->ImageSize;
+    if (ReportCatalogLevel)
+    {
+        Info.ImageInfo.ImageSignatureLevel = MiGetImageCatalogLevel(Section->Control);
+        if (Info.ImageInfo.ImageSignatureLevel != SE_SIGNING_LEVEL_UNCHECKED)
+            Info.ImageInfo.ImageSignatureType = SeImageSignatureCatalogCached;
+    }
+    MmGetFileNameForSection(Section, &Name);
+    KeEnterCriticalRegion();
+    PspRunLoadImageNotifyRoutines(Name ? &Name->Name : NULL, Process->UniqueProcessId, &Info.ImageInfo);
+    KeLeaveCriticalRegion();
+    if (Name != NULL)
+        ExFreePool(Name);
+}
+
+VOID
+MmRecordStartupDll(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Wow64,
+    _In_ PVOID BaseAddress,
+    _In_ SIZE_T ViewSize)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    ULONG Index = Wow64 ? 1 : 0;
+
+    Native->StartupDlls[Index].Base = BaseAddress;
+    Native->StartupDlls[Index].Size = ViewSize;
+}
+
+VOID
+MmNotifyStartupImages(_In_ PEPROCESS Process)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (!Native || !Process->SectionObject || !Process->SectionBaseAddress ||
+        ReadULongNoFence(&PspLoadImageNotifyRoutineCount) == 0)
+        return;
+    MiNotifyUserImageMap(Process->SectionObject, Process, Process->SectionBaseAddress, 0, FALSE);
+    if (Native->StartupDlls[0].Base)
+        MiNotifyUserImageMap(PspSystemDllSection, Process, Native->StartupDlls[0].Base,
+                             Native->StartupDlls[0].Size, FALSE);
+    if (Native->StartupDlls[1].Base)
+        MiNotifyUserImageMap(PspWow64SystemDllSection, Process, Native->StartupDlls[1].Base,
+                             Native->StartupDlls[1].Size, FALSE);
+}
+
+static
 NTSTATUS
 MiMapViewOfSectionNt(
     _In_ HANDLE SectionHandle,
@@ -3254,9 +3367,11 @@ MiMapViewOfSectionNt(
             Status = STATUS_IMAGE_MACHINE_TYPE_MISMATCH;
         }
 
-        if (NT_SUCCESS(Status) && Section->Control->Image && (Process == PsGetCurrentProcess()))
+        if (NT_SUCCESS(Status) && Section->Control->Image)
         {
-            DbgkMapViewOfSection(Section, SafeBase, SafeOffset.LowPart, SafeSize);
+            MiNotifyUserImageMap(Section, Process, SafeBase, SafeSize, TRUE);
+            if (Process == PsGetCurrentProcess())
+                DbgkMapViewOfSection(Section, SafeBase, SafeOffset.LowPart, SafeSize);
         }
     }
 

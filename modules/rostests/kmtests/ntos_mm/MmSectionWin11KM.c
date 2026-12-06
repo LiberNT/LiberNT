@@ -915,6 +915,57 @@ TestDisableModifiedWriteOfSection(VOID)
     ZwClose(FileHandle);
 }
 
+static
+VOID
+TestCachedSigningLevel(VOID)
+{
+    typedef NTSTATUS (NTAPI *QUERY_LEVEL)(PFILE_OBJECT, PULONG, PUCHAR, PUCHAR, PULONG, PULONG);
+    UNICODE_STRING Routine = RTL_CONSTANT_STRING(L"SeGetCachedSigningLevel");
+    UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\ntdll.dll");
+    QUERY_LEVEL Query = (QUERY_LEVEL)MmGetSystemRoutineAddress(&Routine);
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Io;
+    PFILE_OBJECT FileObject;
+    HANDLE Handle;
+    NTSTATUS Status;
+    ULONG Flags = 0, Algorithm = 0, Size;
+    UCHAR Level = 0, Thumbprint[256];
+
+    ok(Query != NULL, "Missing SeGetCachedSigningLevel export\n");
+    if (Query == NULL)
+        return;
+
+    InitializeObjectAttributes(&Attributes, &Path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenFile(&Handle, GENERIC_READ | SYNCHRONIZE, &Attributes, &Io,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Status = ObReferenceObjectByHandle(Handle, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = Query(FileObject, &Flags, &Level, NULL, NULL, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_hex(Flags, 0x100);
+        ok_eq_uint(Level, SE_SIGNING_LEVEL_WINDOWS);
+
+        Flags = 0;
+        Level = 0;
+        Size = sizeof(Thumbprint);
+        Status = Query(FileObject, &Flags, &Level, Thumbprint, &Size, &Algorithm);
+        ok_eq_hex(Status, STATUS_NOT_FOUND);
+        ok_eq_hex(Flags, 0);
+        ok_eq_uint(Level, 0);
+        ok_eq_hex(Algorithm, 0);
+        ok_eq_ulong(Size, sizeof(Thumbprint));
+        ObDereferenceObject(FileObject);
+    }
+    ZwClose(Handle);
+}
+
 START_TEST(MmSectionWin11KM)
 {
     trace("MmSectionWin11KM: NT version 0x%04x\n", GetNTVersion());
@@ -927,6 +978,7 @@ START_TEST(MmSectionWin11KM)
     TestMapViewInSessionSpaceEx();
     TestPrefetchVirtualAddresses();
     TestSectionObjectType();
+    TestCachedSigningLevel();
 
     /* Still-stubbed exports (file-backed SECTION_OBJECT_POINTERS, defensive). */
     TestDoesFileHaveUserWritableReferences();

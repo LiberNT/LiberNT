@@ -155,6 +155,7 @@ extern EX_CALLBACK PspThreadNotifyRoutine[PSP_MAX_CREATE_THREAD_NOTIFY];
 extern EX_CALLBACK PspProcessNotifyRoutine[PSP_MAX_CREATE_PROCESS_NOTIFY];
 
 extern EX_CALLBACK PspLoadImageNotifyRoutine[PSP_MAX_LOAD_IMAGE_NOTIFY];
+extern ULONG PspLoadImageNotifyRoutineCount;
 
 extern PLEGO_NOTIFY_ROUTINE PspLegoNotifyRoutine;
 
