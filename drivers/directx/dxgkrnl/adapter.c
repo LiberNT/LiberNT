@@ -3527,6 +3527,7 @@ DxgkpDrainDmaBufferCache(
     }
     if (InterlockedCompareExchange(&Adapter->SubmitDmaRetireActiveWorkers, 0, 0) != 0)
         KeWaitForSingleObject(&Adapter->SubmitDmaRetireDrainedEvent, Executive, KernelMode, FALSE, NULL);
+    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
 }
 
 NTSTATUS
@@ -4763,6 +4764,8 @@ DxgkpRetireSubmittedDmaBuffersWorker(
                      Adapter->State == DxgkAdapterStateStopping));
         }
 
+        DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
         if (!IsListEmpty(&Adapter->SubmitDmaRetireListHead) ||
             !IsListEmpty(&Adapter->DmaBufferDestroyListHead))
@@ -4933,6 +4936,7 @@ DxgkReleaseTrackedDmaBuffers(
     }
     if (InterlockedCompareExchange(&Adapter->SubmitDmaRetireActiveWorkers, 0, 0) != 0)
         KeWaitForSingleObject(&Adapter->SubmitDmaRetireDrainedEvent, Executive, KernelMode, FALSE, NULL);
+    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
 }
 
 /* ========================================================================
@@ -18416,6 +18420,9 @@ DxgkpAddDeviceRegistered(
     InitializeListHead(&Adapter->SubmitDmaListHead);
     InitializeListHead(&Adapter->SubmitDmaRetireListHead);
     InitializeListHead(&Adapter->DmaBufferDestroyListHead);
+    ExInitializeFastMutex(&Adapter->RetiredBackingLock);
+    InitializeListHead(&Adapter->RetiredBackingListHead);
+    Adapter->RetiredBackingBytes = 0;
     InitializeListHead(&Adapter->DmaBufferCacheListHead);
     InitializeListHead(&Adapter->MiniportAdapterListEntry);
     InitializeListHead(&Adapter->GlobalAdapterListEntry);

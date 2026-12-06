@@ -7378,6 +7378,35 @@ public:
     bool cross_adapter_primary = false;
     LUID primary_adapter_luid = {};
     D3DDDI_VIDEO_PRESENT_SOURCE_ID primary_source = 0;
+    ID3D11Query *primary_render_query = NULL;
+    bool primary_in_flight[16] = {};
+    UINT primary_slot = 0;
+    HRESULT WaitPrimaryRender()
+    {
+        if (!primary_render_query)
+        {
+            D3D11_QUERY_DESC qdesc = { D3D11_QUERY_EVENT, 0 };
+            HRESULT hr = device->CreateQuery(&qdesc, &primary_render_query);
+            if (FAILED(hr))
+                return hr;
+        }
+        device->context->End(primary_render_query);
+        device->context->Flush();
+        DWORD start = GetTickCount();
+        UINT spins = 0;
+        for (;;)
+        {
+            HRESULT hr = device->context->GetData(primary_render_query, NULL, 0, 0);
+            if (hr != S_FALSE)
+                return SUCCEEDED(hr) ? S_OK : hr;
+            if (GetTickCount() - start >= 2000)
+                return S_OK;
+            if (++spins <= 8)
+                SwitchToThread();
+            else
+                Sleep(1);
+        }
+    }
     bool composition = false;
     ULONGLONG dcomp_surface_token = 0;
     bool dcomp_published = false;
@@ -7457,6 +7486,7 @@ public:
         if (window_target) window_target->Drop();
         if (window_staging) window_staging->Drop();
         if (resolved) resolved->Drop();
+        if (primary_render_query) { primary_render_query->Release(); primary_render_query = NULL; }
         for (UINT i = 0; i < 16; ++i) if (buffers[i]) buffers[i]->Drop();
         if (device_child) device->ChildRelease();
         else device->Release();
@@ -8699,19 +8729,23 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
         present.SubRectCnt = context->parameters->DirtyRectsCount;
         present.pSrcSubRects = context->parameters->pDirtyRects;
     }
-    /* The UMD flushed before this callback, but its rendering and present
-     * contexts can use different GPU engines. Retire the producing work
-     * before the kernel may select this private compositor primary. */
-    D3DKMT_WAITFORIDLE ready = {};
-    ready.hDevice = device->km_device;
+    /* Retire this frame's rendering work with a per-frame EVENT query rather
+     * than a device-wide D3DKMTWaitForIdle, so unrelated client contexts on
+     * the same GPU keep pipelining. */
     NTSTATUS status = STATUS_SUCCESS;
     if (!swapchain->cross_adapter_primary || !device->software_render)
     {
-        status = D3DKMTWaitForIdle(&ready);
-        if (status != STATUS_SUCCESS)
+        HRESULT wait_hr = swapchain->WaitPrimaryRender();
+        if (FAILED(wait_hr))
         {
-            context->result = StatusToHresult(status);
-            return context->result;
+            D3DKMT_WAITFORIDLE ready = {};
+            ready.hDevice = device->km_device;
+            status = D3DKMTWaitForIdle(&ready);
+            if (status != STATUS_SUCCESS)
+            {
+                context->result = StatusToHresult(status);
+                return context->result;
+            }
         }
     }
     if (swapchain->overlay_count && !swapchain->cross_adapter_primary)
@@ -8747,10 +8781,19 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
     context->submitted = status == STATUS_SUCCESS;
     if (context->submitted && (!swapchain->cross_adapter_primary || !device->software_render))
     {
-        /* This private compositor chain reuses two primary buffers. Its GPU
-         * EVENT query only covers rendering: the accepted present still owns
-         * its source until the kernel's passive scanout step completes. */
-        status = D3DKMTWaitForIdle(&ready);
+        /* Mark this physical primary buffer in-flight instead of stalling the
+         * whole GPU immediately; we only wait if/when this exact buffer
+         * rotates back around for reuse. */
+        if (swapchain->desc.BufferCount <= 1)
+        {
+            D3DKMT_WAITFORIDLE ready = {};
+            ready.hDevice = device->km_device;
+            status = D3DKMTWaitForIdle(&ready);
+        }
+        else if (swapchain->primary_slot < ARRAYSIZE(swapchain->primary_in_flight))
+        {
+            swapchain->primary_in_flight[swapchain->primary_slot] = true;
+        }
     }
     /* Only the privately registered compositor output can be suspended by
      * source ownership. Ordinary client flip chains keep their DXGI contract. */
@@ -9425,7 +9468,13 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::ResizeBuffers(UINT count, UINT width,
     HRESULT hr = NativeResizeFlags(desc.Flags, flags);
     if (FAILED(hr)) return hr;
     requested.Flags = flags;
-    return AllocateBuffers(requested);
+    hr = AllocateBuffers(requested);
+    if (SUCCEEDED(hr))
+    {
+        primary_slot = 0;
+        ZeroMemory(primary_in_flight, sizeof(primary_in_flight));
+    }
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE NativeSwapChain::Present1(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
@@ -9718,6 +9767,16 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         hr = device->dxgi_functions.pfnRotateResourceIdentities(&rotate);
         if (SUCCEEDED(hr)) hr = device->rotate_resources(device->runtime_device, runtime_resources, desc.BufferCount);
         if (FAILED(hr)) { device->SetRemovedReason(DXGI_ERROR_DRIVER_INTERNAL_ERROR); return hr; }
+        if (primary && desc.BufferCount > 1)
+        {
+            primary_slot = (primary_slot + 1) % desc.BufferCount;
+            if (primary_slot < ARRAYSIZE(primary_in_flight) &&
+                primary_in_flight[primary_slot])
+            {
+                (void)WaitPrimaryRender();
+                primary_in_flight[primary_slot] = false;
+            }
+        }
         if (!interval && desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD &&
             window && !transports[0] && !exclusive && desc.BufferCount > 2 && !Released(buffers[0]))
         {

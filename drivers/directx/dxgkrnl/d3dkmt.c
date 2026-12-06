@@ -6230,9 +6230,27 @@ DxgkpBeginSynchronizedLock(
     BOOLEAN SkipSynchronization;
     NTSTATUS Status;
 
-    /* Discard only permits an unsynchronized lock when VidMm renames the
-     * backing store.  This implementation keeps the current backing, so it
-     * must still wait before granting CPU access. */
+    /* When Discard hits in-flight GPU references on an eligible non-shared
+     * allocation, rename its backing store so the CPU can write immediately
+     * while the old backing retires asynchronously against its node fences.
+     * Ineligible allocations fall back to the synchronized wait below. */
+    if (Flags.Discard &&
+        DxgkVidMmWaitForTrackedSubmissionsEx(Allocation, TRUE, FALSE) ==
+            STATUS_GRAPHICS_ALLOCATION_BUSY)
+    {
+        if (NT_SUCCESS(DxgkVidMmTryRenameForDiscard(Adapter, Allocation)))
+        {
+            if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                return STATUS_DELETE_PENDING;
+            if (!DxgkpDeviceExecutionActive(Device))
+            {
+                DxgkEndKmdTransaction(Adapter);
+                return STATUS_DEVICE_REMOVED;
+            }
+            return STATUS_SUCCESS;
+        }
+    }
+
     DoNotWait = (BOOLEAN)(Flags.DonotWait && !Flags.Discard);
     WriteOnlySync = (BOOLEAN)(!Flags.Discard && Flags.ReadOnly && Flags.IgnoreReadSync);
     SkipSynchronization = (BOOLEAN)(!Flags.Discard && Flags.IgnoreSync);

@@ -770,8 +770,6 @@ IntPresentGpuSurface(HDC hdc,
     }
 
     Result = DwmDxGetWindowGpuSurface(Window, CallbackData->AdapterLuid, &SharedSurface);
-    if (Result == S_FALSE || Result == E_PENDING)
-        return TRUE;
     if (FAILED(Result) || SharedSurface == NULL)
     {
         if (Unavailable != NULL)

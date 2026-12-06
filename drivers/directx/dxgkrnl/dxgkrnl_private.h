@@ -1438,6 +1438,9 @@ struct _DXGKRNL_ADAPTER
     LIST_ENTRY                  SubmitDmaListHead;
     LIST_ENTRY                  SubmitDmaRetireListHead;
     LIST_ENTRY                  DmaBufferDestroyListHead;
+    FAST_MUTEX                  RetiredBackingLock;
+    LIST_ENTRY                  RetiredBackingListHead;
+    SIZE_T                      RetiredBackingBytes;
     KSPIN_LOCK                  DmaBufferCacheLock;
     LIST_ENTRY                  DmaBufferCacheListHead;
     ULONG                       DmaBufferCacheCount;

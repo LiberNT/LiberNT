@@ -12,6 +12,7 @@
 typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(void);
 typedef BOOL (WINAPI *PFN_SET_PROCESS_DPI_AWARE)(void);
 typedef BOOL (WINAPI *PFN_SET_PROCESS_DPI_AWARENESS_CONTEXT)(HANDLE);
+typedef BOOL (WINAPI *PFN_WGL_SWAP_INTERVAL_EXT)(int);
 
 static void pump_messages(DWORD ms)
 {
@@ -142,6 +143,76 @@ static void verify_phase(HWND hwnd, HDC wgl_dc, PFN_DWM_FLUSH pDwmFlush,
        center_rgb[0], center_rgb[1], center_rgb[2]);
 }
 
+static void verify_vsync_off_burst(HWND hwnd, HDC wgl_dc, PFN_DWM_FLUSH pDwmFlush,
+                                   const char *tag,
+                                   const BYTE top_rgb[3],
+                                   const BYTE left_rgb[3],
+                                   const BYTE right_rgb[3],
+                                   const BYTE bottom_rgb[3],
+                                   const BYTE center_rgb[3])
+{
+    PFN_WGL_SWAP_INTERVAL_EXT pSwapInterval =
+        (PFN_WGL_SWAP_INTERVAL_EXT)wglGetProcAddress("wglSwapIntervalEXT");
+    RECT client;
+    POINT origin = {0, 0};
+    HDC screen_dc;
+    COLORREF px_top, px_left, px_right, px_bottom, px_center;
+    int i, w, h;
+
+    if (pSwapInterval != NULL)
+        (void)pSwapInterval(0);
+
+    ok(GetClientRect(hwnd, &client), "%s: GetClientRect failed\n", tag);
+    ok(ClientToScreen(hwnd, &origin), "%s: ClientToScreen failed\n", tag);
+    w = client.right - client.left;
+    h = client.bottom - client.top;
+
+    for (i = 0; i < 120; ++i)
+    {
+        draw_banded_frame(w, h, top_rgb, left_rgb, right_rgb, bottom_rgb, center_rgb);
+        ok(SwapBuffers(wgl_dc), "%s: SwapBuffers(%d) failed: %lu\n", tag, i, GetLastError());
+    }
+    for (i = 0; i < 4; ++i)
+    {
+        if (pDwmFlush != NULL)
+            (void)pDwmFlush();
+        pump_messages(20);
+    }
+
+    screen_dc = GetDC(NULL);
+    ok(screen_dc != NULL, "%s: GetDC(NULL) failed\n", tag);
+    if (screen_dc == NULL)
+        return;
+
+    px_top = GetPixel(screen_dc, origin.x + w / 2, origin.y + 4);
+    px_bottom = GetPixel(screen_dc, origin.x + w / 2, origin.y + h - 5);
+    px_left = GetPixel(screen_dc, origin.x + 3, origin.y + h / 2);
+    px_right = GetPixel(screen_dc, origin.x + w - 4, origin.y + h / 2);
+    px_center = GetPixel(screen_dc, origin.x + w / 2, origin.y + h / 2);
+    ReleaseDC(NULL, screen_dc);
+
+    ok(color_near(px_top, top_rgb[0], top_rgb[1], top_rgb[2]),
+       "%s top strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
+       GetRValue(px_top), GetGValue(px_top), GetBValue(px_top),
+       top_rgb[0], top_rgb[1], top_rgb[2]);
+    ok(color_near(px_bottom, bottom_rgb[0], bottom_rgb[1], bottom_rgb[2]),
+       "%s bottom strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
+       GetRValue(px_bottom), GetGValue(px_bottom), GetBValue(px_bottom),
+       bottom_rgb[0], bottom_rgb[1], bottom_rgb[2]);
+    ok(color_near(px_left, left_rgb[0], left_rgb[1], left_rgb[2]),
+       "%s left strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
+       GetRValue(px_left), GetGValue(px_left), GetBValue(px_left),
+       left_rgb[0], left_rgb[1], left_rgb[2]);
+    ok(color_near(px_right, right_rgb[0], right_rgb[1], right_rgb[2]),
+       "%s right strip got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
+       GetRValue(px_right), GetGValue(px_right), GetBValue(px_right),
+       right_rgb[0], right_rgb[1], right_rgb[2]);
+    ok(color_near(px_center, center_rgb[0], center_rgb[1], center_rgb[2]),
+       "%s center got (%u,%u,%u) expected (%u,%u,%u)\n", tag,
+       GetRValue(px_center), GetGValue(px_center), GetBValue(px_center),
+       center_rgb[0], center_rgb[1], center_rgb[2]);
+}
+
 START_TEST(wgl_window_offset)
 {
     static const WCHAR cls_name[] = L"WglWindowOffsetTestClass";
@@ -157,6 +228,11 @@ START_TEST(wgl_window_offset)
     static const BYTE p2_right[3] = {64, 216, 96};
     static const BYTE p2_bottom[3] = {216, 40, 96};
     static const BYTE p2_center[3] = {80, 96, 224};
+    static const BYTE p3_top[3] = {48, 224, 128};
+    static const BYTE p3_left[3] = {224, 96, 176};
+    static const BYTE p3_right[3] = {96, 176, 232};
+    static const BYTE p3_bottom[3] = {232, 200, 48};
+    static const BYTE p3_center[3] = {128, 64, 208};
 
     WNDCLASSW wc = {0};
     PIXELFORMATDESCRIPTOR pfd = {sizeof(pfd), 1};
@@ -231,6 +307,9 @@ START_TEST(wgl_window_offset)
 
     verify_phase(hwnd, dc, pDwmFlush, "resized_320x220",
                  p2_top, p2_left, p2_right, p2_bottom, p2_center);
+
+    verify_vsync_off_burst(hwnd, dc, pDwmFlush, "vsync_off_burst_320x220",
+                           p3_top, p3_left, p3_right, p3_bottom, p3_center);
 
 done:
     wglMakeCurrent(NULL, NULL);
