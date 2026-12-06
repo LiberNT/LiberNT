@@ -289,7 +289,11 @@ system_fallback_config[] =
     { "0B80-0BFF",              L"Noto Sans Tamil" },
     { "0C00-0C7F",              L"Noto Sans Telugu" },
     { "0C80-0CFF",              L"Noto Sans Kannada" },
+#ifdef __REACTOS__
+    { "0D00-0D7F",              L"Noto Sans Malayalam, FreeSans" },
+#else
     { "0D00-0D7F",              L"Noto Sans Malayalam" },
+#endif
     { "0D80-0DFF",              L"Noto Sans Sinhala" },
 
     { "0E00-0E7F",              L"Noto Sans Thai" },
