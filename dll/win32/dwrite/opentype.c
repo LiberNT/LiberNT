@@ -340,18 +340,28 @@ struct cblc_index_header
     uint32_t image_offset;
 };
 
-#pragma pack(push,1)
-struct cbdt_png_glyph
+struct cbdt_small_glyph_metrics
 {
     uint8_t height;
     uint8_t width;
     int8_t bearing_x;
     int8_t bearing_y;
     uint8_t advance;
-    uint32_t size;
-    uint8_t data[1];
 };
-#pragma pack(pop)
+
+struct cbdt_big_glyph_metrics
+{
+    struct cbdt_small_glyph_metrics horizontal;
+    int8_t vertical_bearing_x;
+    int8_t vertical_bearing_y;
+    uint8_t vertical_advance;
+};
+
+struct cblc_fixed_index
+{
+    uint32_t image_size;
+    struct cbdt_big_glyph_metrics metrics;
+};
 
 struct gasp_range
 {
@@ -3899,8 +3909,16 @@ static unsigned int opentype_get_cblc_formats(IDWriteFontFace5 *fontface)
     return ret;
 }
 
+struct cbdt_png_image
+{
+    const struct cbdt_small_glyph_metrics *horizontal;
+    const struct cbdt_big_glyph_metrics *vertical;
+    const BYTE *data;
+    UINT32 size;
+};
+
 static HRESULT get_cbdt_png_glyph(const struct dwrite_fonttable *cblc, const struct dwrite_fonttable *cbdt,
-        const struct cblc_bitmapsize_table *strike, UINT16 glyph, BOOL read_data, const struct cbdt_png_glyph **image)
+        const struct cblc_bitmapsize_table *strike, UINT16 glyph, BOOL read_data, struct cbdt_png_image *image)
 {
     const struct cblc_index_record *records;
     struct dwrite_fonttable index;
@@ -3915,8 +3933,12 @@ static HRESULT get_cbdt_png_glyph(const struct dwrite_fonttable *cblc, const str
         unsigned int first = GET_BE_WORD(records[i].first_glyph);
         unsigned int last = GET_BE_WORD(records[i].last_glyph);
         unsigned int offset = GET_BE_DWORD(records[i].offset);
-        unsigned int start, end, format, base, position, stride;
+        unsigned int format, index_format, base, position, stride, metrics_size;
+        const struct cblc_fixed_index *fixed = NULL;
         const struct cblc_index_header *header;
+        const BYTE *record;
+        DWORD png_size = 0;
+        UINT64 start, end;
 
         if (glyph < first || glyph > last)
             continue;
@@ -3927,27 +3949,37 @@ static HRESULT get_cbdt_png_glyph(const struct dwrite_fonttable *cblc, const str
         if (format < 17 || format > 19)
             return S_FALSE;
 
-        switch (GET_BE_WORD(header->index_format))
-        {
-            case 1: stride = sizeof(DWORD); break;
-            case 3: stride = sizeof(WORD); break;
-            default: return E_NOTIMPL;
-        }
-
         offset += sizeof(*header);
-        position = (glyph - first) * stride;
-        if (!table_read_ensure(&index, offset, position + 2 * stride))
-            return S_FALSE;
-        offset += position;
-        if (stride == sizeof(DWORD))
+        index_format = GET_BE_WORD(header->index_format);
+        switch (index_format)
         {
-            start = table_read_be_dword(&index, offset);
-            end = table_read_be_dword(&index, offset + stride);
-        }
-        else
-        {
-            start = table_read_be_word(&index, offset);
-            end = table_read_be_word(&index, offset + stride);
+            case 1:
+            case 3:
+                stride = index_format == 1 ? sizeof(DWORD) : sizeof(WORD);
+                position = (glyph - first) * stride;
+                if (!table_read_ensure(&index, offset, position + 2 * stride))
+                    return S_FALSE;
+                offset += position;
+                if (stride == sizeof(DWORD))
+                {
+                    start = table_read_be_dword(&index, offset);
+                    end = table_read_be_dword(&index, offset + stride);
+                }
+                else
+                {
+                    start = table_read_be_word(&index, offset);
+                    end = table_read_be_word(&index, offset + stride);
+                }
+                break;
+            case 2:
+                if (!(fixed = table_read_ensure(&index, offset, sizeof(*fixed))))
+                    return S_FALSE;
+                stride = GET_BE_DWORD(fixed->image_size);
+                start = (UINT64)(glyph - first) * stride;
+                end = start + stride;
+                break;
+            default:
+                return E_NOTIMPL;
         }
 
         base = GET_BE_DWORD(header->image_offset);
@@ -3955,14 +3987,36 @@ static HRESULT get_cbdt_png_glyph(const struct dwrite_fonttable *cblc, const str
             return S_FALSE;
         if (!read_data)
             return S_OK;
-        if (format != 17 || !(strike->flags & 1))
-            return E_NOTIMPL;
 
-        *image = table_read_ensure(cbdt, base + start, end - start);
-        if (!*image || end - start < FIELD_OFFSET(struct cbdt_png_glyph, data) ||
-                !GET_BE_DWORD((*image)->size) ||
-                GET_BE_DWORD((*image)->size) > end - start - FIELD_OFFSET(struct cbdt_png_glyph, data))
+        switch (format)
+        {
+            case 17:
+                if (!(strike->flags & 1))
+                    return E_NOTIMPL;
+                metrics_size = sizeof(struct cbdt_small_glyph_metrics);
+                break;
+            case 18:
+                metrics_size = sizeof(struct cbdt_big_glyph_metrics);
+                break;
+            default:
+                if (!fixed)
+                    return E_NOTIMPL;
+                metrics_size = 0;
+                break;
+        }
+
+        if (end - start < metrics_size + sizeof(png_size) ||
+                !(record = table_read_ensure(cbdt, base + (UINT32)start, (UINT32)(end - start))))
             return S_FALSE;
+        memcpy(&png_size, record + metrics_size, sizeof(png_size));
+        png_size = GET_BE_DWORD(png_size);
+        if (!png_size || png_size > end - start - metrics_size - sizeof(png_size))
+            return S_FALSE;
+
+        image->horizontal = metrics_size ? (const void *)record : &fixed->metrics.horizontal;
+        image->vertical = metrics_size ? NULL : &fixed->metrics;
+        image->data = record + metrics_size + sizeof(png_size);
+        image->size = png_size;
         return S_OK;
     }
 
@@ -3998,7 +4052,7 @@ HRESULT opentype_get_cbdt_png(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 f
 {
     struct dwrite_fonttable cblc = {.exists = TRUE}, cbdt = {.exists = TRUE};
     const struct cblc_bitmapsize_table *strikes;
-    const struct cbdt_png_glyph *best = NULL;
+    struct cbdt_png_image best = {0};
     unsigned int count, i, best_ppem = 0;
     HRESULT hr = E_NOTIMPL;
 
@@ -4013,13 +4067,13 @@ HRESULT opentype_get_cbdt_png(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 f
     hr = S_FALSE;
     for (i = 0; i < count; ++i)
     {
-        const struct cbdt_png_glyph *image = NULL;
+        struct cbdt_png_image image = {0};
         unsigned int ppem = strikes[i].ppemY;
         HRESULT result;
 
         if (!data && (ppem < first || ppem > last))
             continue;
-        if (best)
+        if (best.data)
         {
             if (best_ppem >= first && (ppem < first || ppem >= best_ppem))
                 continue;
@@ -4042,24 +4096,31 @@ HRESULT opentype_get_cbdt_png(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 f
         best_ppem = ppem;
     }
 
-    if (best)
+    if (best.data)
     {
         DWRITE_FONT_METRICS1 metrics = {0};
         UINT16 upem, advance_width, advance_height = 0;
 
         IDWriteFontFace5_GetMetrics(fontface, &metrics);
         upem = metrics.designUnitsPerEm;
-        data->imageData = best->data;
-        data->imageDataSize = GET_BE_DWORD(best->size);
-        data->uniqueDataId = best->data - cbdt.data;
+        data->imageData = best.data;
+        data->imageDataSize = best.size;
+        data->uniqueDataId = best.data - cbdt.data;
         data->pixelsPerEm = best_ppem;
-        data->pixelSize.width = best->width;
-        data->pixelSize.height = best->height;
-        data->horizontalLeftOrigin.x = -best->bearing_x;
-        data->horizontalLeftOrigin.y = best->bearing_y;
-        data->horizontalRightOrigin.x = best->advance - best->bearing_x;
-        data->horizontalRightOrigin.y = best->bearing_y;
-        if (upem)
+        data->pixelSize.width = best.horizontal->width;
+        data->pixelSize.height = best.horizontal->height;
+        data->horizontalLeftOrigin.x = -best.horizontal->bearing_x;
+        data->horizontalLeftOrigin.y = best.horizontal->bearing_y;
+        data->horizontalRightOrigin.x = best.horizontal->advance - best.horizontal->bearing_x;
+        data->horizontalRightOrigin.y = best.horizontal->bearing_y;
+        if (best.vertical)
+        {
+            data->verticalTopOrigin.x = -best.vertical->vertical_bearing_x;
+            data->verticalTopOrigin.y = best.vertical->vertical_bearing_y;
+            data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
+            data->verticalBottomOrigin.y = data->verticalTopOrigin.y + best.vertical->vertical_advance;
+        }
+        else if (upem)
         {
             advance_width = upem;
             get_bitmap_design_advance(fontface, glyph, MS_HHEA_TAG, MS_HMTX_TAG, &advance_width);

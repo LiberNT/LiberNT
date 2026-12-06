@@ -579,7 +579,13 @@ static void check_outline_glyph_image_data(IDWriteFontFace5 *face)
     }
 }
 
-static void test_png_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *path)
+struct glyph_image_origins
+{
+    D2D1_POINT_2L left, right, top, bottom;
+};
+
+static void test_png_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *path,
+        const struct glyph_image_origins *origins)
 {
     static const UINT32 codepoints[] = {0x1f600, 0x2764};
     static const UINT32 expected_sizes[] = {3390, 1145};
@@ -640,10 +646,13 @@ static void test_png_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *pat
                 ok(data.pixelsPerEm == 109 && data.pixelSize.width == 136 && data.pixelSize.height == 128,
                    "Glyph %u returned %u ppem and pixel size %ux%u.\n", glyphs[i], data.pixelsPerEm,
                    data.pixelSize.width, data.pixelSize.height);
-                ok(data.horizontalLeftOrigin.x == 0 && data.horizontalLeftOrigin.y == 101 &&
-                   data.horizontalRightOrigin.x == 136 && data.horizontalRightOrigin.y == 101 &&
-                   data.verticalTopOrigin.x == 68 && data.verticalTopOrigin.y == 101 &&
-                   data.verticalBottomOrigin.x == 68 && data.verticalBottomOrigin.y == 234,
+                ok(data.horizontalLeftOrigin.x == origins[i].left.x &&
+                   data.horizontalLeftOrigin.y == origins[i].left.y &&
+                   data.horizontalRightOrigin.x == origins[i].right.x &&
+                   data.horizontalRightOrigin.y == origins[i].right.y &&
+                   data.verticalTopOrigin.x == origins[i].top.x && data.verticalTopOrigin.y == origins[i].top.y &&
+                   data.verticalBottomOrigin.x == origins[i].bottom.x &&
+                   data.verticalBottomOrigin.y == origins[i].bottom.y,
                    "Glyph %u returned unexpected bitmap origins.\n", glyphs[i]);
                 if (!j)
                     ids[i] = data.uniqueDataId;
@@ -4413,6 +4422,22 @@ START_TEST(FontAxisMetadata)
          DWRITE_FONT_AXIS_ATTRIBUTES_NONE, L"Detail", 2, 3.0f, 3.0f, L"Plain"},
     };
     static const struct axis_fixture tahoma = {L"tahoma.ttf", 400.0f, 0.0f, 0.0f, FALSE, FALSE};
+    static const struct glyph_image_origins png_origins[] =
+    {
+        {{0, 101}, {136, 101}, {68, 101}, {68, 234}},
+        {{0, 101}, {136, 101}, {68, 101}, {68, 234}},
+    };
+    static const struct
+    {
+        const WCHAR *filename;
+        struct glyph_image_origins origins[2];
+    } bitmap_metrics[] =
+    {
+        {L"BIG.TTF", {{{3, 97}, {143, 97}, {68, 97}, {68, 230}},
+                      {{-5, 104}, {133, 104}, {68, 104}, {68, 237}}}},
+        {L"CONST.TTF", {{{3, 97}, {143, 97}, {66, 7}, {66, 154}},
+                        {{-5, 104}, {133, 104}, {62, 11}, {62, 162}}}},
+    };
     WCHAR directory[MAX_PATH], installed[2];
     IDWriteFactory7 *factory;
     UINT32 length, i;
@@ -4492,6 +4517,15 @@ START_TEST(FontAxisMetadata)
     test_system_font_expiration();
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_FIXTURE", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
-        test_png_glyph_image_data(factory, directory);
+        test_png_glyph_image_data(factory, directory, png_origins);
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_METRICS_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+    {
+        WCHAR path[MAX_PATH];
+
+        for (i = 0; i < ARRAYSIZE(bitmap_metrics); ++i)
+            if (make_font_path(path, ARRAYSIZE(path), directory, bitmap_metrics[i].filename))
+                test_png_glyph_image_data(factory, path, bitmap_metrics[i].origins);
+    }
     IDWriteFactory7_Release(factory);
 }
