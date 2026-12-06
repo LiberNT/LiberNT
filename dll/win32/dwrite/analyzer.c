@@ -1681,12 +1681,15 @@ static void get_number_substitutes(IDWriteNumberSubstitution *substitution, BOOL
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL:
         if (GetLocaleInfoEx(numbersubst->locale, LOCALE_SISO639LANGNAME, isolang, ARRAY_SIZE(isolang)))
         {
-             static const WCHAR arabicW[] = {0x640,0x641,0x642,0x643,0x644,0x645,0x646,0x647,0x648,0x649,0};
+             static const WCHAR arabic_digits[] =
+             {
+                 0x0660, 0x0661, 0x0662, 0x0663, 0x0664, 0x0665, 0x0666, 0x0667, 0x0668, 0x0669, 0
+             };
 
              /* For some Arabic locales Latin digits are returned for SNATIVEDIGITS */
              if (!wcscmp(L"ar", isolang))
              {
-                 wcscpy(digits, arabicW);
+                 wcscpy(digits, arabic_digits);
                  break;
              }
         }

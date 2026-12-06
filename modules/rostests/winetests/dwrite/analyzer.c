@@ -1530,6 +1530,62 @@ static void test_analyze_number_substitution(void)
     IDWriteTextAnalyzer_Release(analyzer);
 }
 
+static void test_number_glyphs(void)
+{
+    static const struct
+    {
+        const WCHAR *locale;
+        DWRITE_NUMBER_SUBSTITUTION_METHOD method;
+        UINT32 codepoint;
+    } cases[] =
+    {
+        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL, 0x0665},
+        {L"ar-DZ", DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL, 0x0665},
+    };
+    static const DWRITE_SCRIPT_ANALYSIS script = {0, DWRITE_SCRIPT_SHAPES_DEFAULT};
+    DWRITE_SHAPING_GLYPH_PROPERTIES glyph_properties[4];
+    DWRITE_SHAPING_TEXT_PROPERTIES text_properties;
+    IDWriteNumberSubstitution *substitution;
+    UINT16 expected, cluster, glyphs[4];
+    IDWriteTextAnalyzer *analyzer;
+    IDWriteFontFace *face;
+    UINT32 count;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextAnalyzer(factory, &analyzer);
+    ok(hr == S_OK, "CreateTextAnalyzer returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    face = create_fontface();
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        hr = IDWriteFontFace_GetGlyphIndices(face, &cases[i].codepoint, 1, &expected);
+        ok(hr == S_OK, "%u: GetGlyphIndices returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        if (!expected)
+        {
+            skip("%u: Font lacks U+%04x.\n", i, cases[i].codepoint);
+            continue;
+        }
+        hr = IDWriteFactory_CreateNumberSubstitution(factory, cases[i].method, cases[i].locale, TRUE, &substitution);
+        ok(hr == S_OK, "%u: CreateNumberSubstitution returned %#lx.\n", i, hr);
+        if (FAILED(hr))
+            continue;
+        count = 0;
+        hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, L"5", 1, face, FALSE, FALSE, &script, cases[i].locale,
+                substitution, NULL, NULL, 0, ARRAY_SIZE(glyphs), &cluster, &text_properties, glyphs,
+                glyph_properties, &count);
+        ok(hr == S_OK && count == 1, "%u: Got %#lx, count %u.\n", i, hr, count);
+        if (SUCCEEDED(hr) && count == 1)
+            ok(glyphs[0] == expected, "%u: Got glyph %u, expected %u.\n", i, glyphs[0], expected);
+        IDWriteNumberSubstitution_Release(substitution);
+    }
+    IDWriteFontFace_Release(face);
+    IDWriteTextAnalyzer_Release(analyzer);
+}
+
 static void get_fontface_glyphs(IDWriteFontFace *fontface, const WCHAR *str, UINT16 *glyphs)
 {
     while (*str) {
@@ -3084,6 +3140,7 @@ START_TEST(analyzer)
     test_GetGlyphs();
     test_numbersubstitution();
     test_analyze_number_substitution();
+    test_number_glyphs();
     test_GetTypographicFeatures();
     test_GetGlyphPlacements();
     test_ApplyCharacterSpacing();
