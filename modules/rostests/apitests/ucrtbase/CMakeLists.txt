@@ -236,6 +236,7 @@ list(APPEND SOURCE
     secure_mbstok.c
     secure_mbsset.c
     secure_vfmtout.c
+    secure_mbslocale.c
     testlist.c
     _mbctohira_l.c
 )
