@@ -489,6 +489,10 @@
 
     glyph->hint        = hinting;
     glyph->scaled      = scaled;
+#ifdef __REACTOS__
+    glyph->fractional  = FT_BOOL( scaled && !hinting &&
+                                 ( load_flags & FT_LOAD_CFF_FRACTIONAL ) );
+#endif
 
     if ( scaled )
     {
@@ -761,9 +765,17 @@
 
         if ( font_offset.x || font_offset.y )
         {
+#ifdef __REACTOS__
+          FT_Pos outline_scale = glyph->fractional ? 64 : 1;
+
+          FT_Outline_Translate( &glyph->root.outline,
+                                font_offset.x * outline_scale,
+                                font_offset.y * outline_scale );
+#else
           FT_Outline_Translate( &glyph->root.outline,
                                 font_offset.x,
                                 font_offset.y );
+#endif
 
           metrics->horiAdvance += font_offset.x;
           metrics->vertAdvance += font_offset.y;
@@ -781,11 +793,28 @@
 
           /* First of all, scale the points */
           if ( !hinting || !decoder.builder.hints_funcs )
+#ifdef __REACTOS__
+          {
+            if ( glyph->fractional )
+              for ( n = cur->n_points; n > 0; n--, vec++ )
+              {
+                vec->x = FT_MulDiv( vec->x, x_scale, 64L * 0x10000L );
+                vec->y = FT_MulDiv( vec->y, y_scale, 64L * 0x10000L );
+              }
+            else
+              for ( n = cur->n_points; n > 0; n--, vec++ )
+              {
+                vec->x = FT_MulFix( vec->x, x_scale );
+                vec->y = FT_MulFix( vec->y, y_scale );
+              }
+          }
+#else
             for ( n = cur->n_points; n > 0; n--, vec++ )
             {
               vec->x = FT_MulFix( vec->x, x_scale );
               vec->y = FT_MulFix( vec->y, y_scale );
             }
+#endif
 
           /* Then scale the metrics */
           metrics->horiAdvance = FT_MulFix( metrics->horiAdvance, x_scale );

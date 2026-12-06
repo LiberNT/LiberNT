@@ -403,36 +403,57 @@ static NTSTATUS release_font_object(void *args)
     return STATUS_SUCCESS;
 }
 
+static void freetype_round_cff_design_metrics(FT_Glyph_Metrics *metrics)
+{
+    INT64 right = ((INT64)metrics->horiBearingX + metrics->width + 63) >> 6;
+    INT64 bottom = ((INT64)metrics->horiBearingY - metrics->height) >> 6;
+
+    metrics->horiBearingX >>= 6;
+    metrics->horiBearingY = ((INT64)metrics->horiBearingY + 63) >> 6;
+    metrics->width = right - metrics->horiBearingX;
+    metrics->height = metrics->horiBearingY - bottom;
+    metrics->horiAdvance >>= 6;
+    metrics->vertAdvance >>= 6;
+    metrics->vertBearingY >>= 6;
+}
+
 static NTSTATUS get_design_glyph_metrics(void *args)
 {
     struct get_design_glyph_metrics_params *params = args;
     FT_Face face = FaceFromObject(params->object);
     DWRITE_GLYPH_METRICS *design = &params->metrics->design;
+    BOOL truetype = !!(params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
+    BOOL cff = !!(params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
+    FT_Int32 flags = cff ? FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP : FT_LOAD_NO_SCALE;
+#ifdef __REACTOS__
+    if (cff)
+        flags |= FT_LOAD_CFF_FRACTIONAL;
+#endif
 
     if (!freetype_set_face_size(face, params->upem))
         return STATUS_UNSUCCESSFUL;
 
-    if (!pFT_Load_Glyph(face, params->glyph, FT_LOAD_NO_SCALE))
+    if (!pFT_Load_Glyph(face, params->glyph, flags))
     {
-        FT_Glyph_Metrics *metrics = &face->glyph->metrics;
-        unsigned int formats = params->glyph_image_formats;
-        BOOL truetype = !!(formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
-        BOOL outlines = !!(formats & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF));
+        FT_Glyph_Metrics metrics = face->glyph->metrics;
+        BOOL outlines = truetype || cff;
         BOOL has_vertical_metrics = outlines && FT_HAS_VERTICAL(face);
 
-        design->leftSideBearing = metrics->horiBearingX;
-        design->advanceWidth = metrics->horiAdvance;
-        design->rightSideBearing = metrics->horiAdvance - metrics->horiBearingX - metrics->width;
+        if (cff)
+            freetype_round_cff_design_metrics(&metrics);
+        design->leftSideBearing = metrics.horiBearingX;
+        design->advanceWidth = metrics.horiAdvance;
+        design->rightSideBearing = metrics.horiAdvance - metrics.horiBearingX - metrics.width;
 
-        params->metrics->gdi_advance_height = design->advanceHeight = metrics->vertAdvance;
+        params->metrics->gdi_advance_height = design->advanceHeight = metrics.vertAdvance;
         design->verticalOriginY = params->ascent;
         if (has_vertical_metrics)
-            design->verticalOriginY = metrics->horiBearingY + metrics->vertBearingY;
+            design->verticalOriginY = metrics.horiBearingY + metrics.vertBearingY;
         params->metrics->gdi_vertical_origin = design->verticalOriginY;
         params->metrics->has_truetype_vertical_metrics = truetype && has_vertical_metrics;
-        params->metrics->gdi_top_side_bearing = (INT32)params->ascent - metrics->horiBearingY;
-        design->topSideBearing = design->verticalOriginY - metrics->horiBearingY;
-        design->bottomSideBearing = metrics->vertAdvance - metrics->height - design->topSideBearing;
+        params->metrics->gdi_top_side_bearing = (INT32)params->ascent - metrics.horiBearingY;
+        design->topSideBearing = design->verticalOriginY - metrics.horiBearingY;
+        design->bottomSideBearing = metrics.vertAdvance - metrics.height - design->topSideBearing;
 
         /* Adjust in case of bold simulation, glyphs without contours are ignored. */
         if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD && freetype_glyph_has_contours(face))

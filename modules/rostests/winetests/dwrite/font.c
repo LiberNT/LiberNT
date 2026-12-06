@@ -10230,6 +10230,79 @@ static void check_cff_vertical_design_metrics(IDWriteFontResource *resource, BOO
     }
 }
 
+static void test_cff_design_bounds(void)
+{
+    static const UINT16 glyphs[] = {0, 1, 2};
+    static const DWRITE_GLYPH_METRICS expected[][3] =
+    {
+        {{0, 650, 650, 0, 1000, 1000, 0}, {50, 650, -1, 75, 1200, 643, 546}, {50, 650, -1, 150, 900, 268, 621}},
+        {{0, 650, 650, 0, 1000, 1000, 0}, {50, 650, 200, 75, 1150, 664, 475}, {50, 650, 200, 150, 863, 301, 551}},
+    };
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    IDWriteFactory6 *factory;
+    IDWriteFontFile *file;
+    unsigned int i, j;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(7), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the CFF bounds fixture failed.\n");
+    if (!resource) return;
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory6)))
+    {
+        win_skip("Font resources are unavailable.\n");
+        return;
+    }
+
+    hr = IDWriteFactory6_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the CFF bounds fixture loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory6_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Reading the CFF bounds fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        IDWriteFontResource *font_resource;
+        IDWriteFontFace5 *face;
+
+        hr = IDWriteFactory6_CreateFontResource(factory, file, i, &font_resource);
+        ok(hr == S_OK, "Creating the CFF bounds resource %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_NONE,
+                i ? &width : NULL, i != 0, &face);
+        ok(hr == S_OK, "Creating the CFF bounds face %u returned %#lx.\n", i, hr);
+        IDWriteFontResource_Release(font_resource);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
+        ok(hr == S_OK, "Reading the CFF design bounds %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+            for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+            {
+                const DWRITE_GLYPH_METRICS *want = &expected[i][j];
+
+                ok(metrics[j].leftSideBearing == want->leftSideBearing && metrics[j].rightSideBearing == want->rightSideBearing,
+                        "CFF design horizontal bounds %u/%u were %d and %d, expected %d and %d.\n",
+                        i, j, metrics[j].leftSideBearing, metrics[j].rightSideBearing,
+                        want->leftSideBearing, want->rightSideBearing);
+                ok(metrics[j].advanceHeight == want->advanceHeight && metrics[j].verticalOriginY == want->verticalOriginY &&
+                        metrics[j].topSideBearing == want->topSideBearing && metrics[j].bottomSideBearing == want->bottomSideBearing,
+                        "CFF design vertical bounds %u/%u were %u, %d, %d, %d.\n", i, j, metrics[j].advanceHeight,
+                        metrics[j].verticalOriginY, metrics[j].topSideBearing, metrics[j].bottomSideBearing);
+            }
+
+        check_cff_gdi_vertical_metrics(face, glyphs, expected[i], 0, FALSE);
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory6_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory6_Release(factory);
+}
+
 static void test_variable_glyph_advances(void)
 {
     static const float widths[] = {75.0f, 100.0f, 125.0f};
@@ -11950,6 +12023,7 @@ START_TEST(font)
     test_GetDesignGlyphMetrics();
     test_GetDesignGlyphAdvances();
     test_variable_glyph_advances();
+    test_cff_design_bounds();
     test_bold_design_width(DWRITE_FONT_FACE_TYPE_TRUETYPE, 3);
     test_bold_design_width(DWRITE_FONT_FACE_TYPE_CFF, 6);
     test_design_glyph_bearings();

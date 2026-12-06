@@ -3519,6 +3519,10 @@ FT_BEGIN_HEADER
 #define FT_LOAD_BITMAP_METRICS_ONLY          ( 1L << 22 )
 #define FT_LOAD_NO_SVG                       ( 1L << 24 )
 
+#ifdef __REACTOS__
+#define FT_LOAD_CFF_FRACTIONAL               ( 1L << 25 )
+#endif
+
   /* */
 
   /* used internally only by certain font drivers */
