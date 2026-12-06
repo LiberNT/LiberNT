@@ -126,6 +126,7 @@ extern void func_memcmp(void);
 extern void func_ordinal_compare(void);
 extern void func_strftime_week(void);
 extern void func_scalbn(void);
+extern void func_string_search(void);
 extern void func__ismbbkpunct_l(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
@@ -332,6 +333,7 @@ const struct test winetest_testlist[] =
     { "ordinal_compare", func_ordinal_compare },
     { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },
+    { "string_search", func_string_search },
     { "_ismbbkpunct_l", func__ismbbkpunct_l },
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },
