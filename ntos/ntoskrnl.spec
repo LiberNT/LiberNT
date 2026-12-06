@@ -3180,7 +3180,7 @@
 @ stdcall -arch=win64 SeDeleteObjectAuditAlarmWithTransaction(ptr ptr ptr)
 @ stdcall -arch=win64 SeEtwWriteKMCveEvent(ptr ptr)
 @ stdcall -arch=win64 SeExamineSacl(ptr ptr ptr long long ptr ptr)
-@ stub -arch=win64 SeGetCachedSigningLevel
+@ stdcall SeGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr)
 @ stub -arch=win64 SeGetLinkedToken
 @ stub -arch=win64 SeGetLogonSessionToken
 @ stdcall SeIsParentOfChildAppContainer(ptr ptr)
@@ -3337,7 +3337,7 @@
 @ stdcall -version=0x602+ -arch=win64 ZwDeleteWnfStateName(ptr)
 @ stdcall ZwEnumerateTransactionObject(ptr long ptr long ptr)
 @ stdcall -arch=win64 ZwFlushBuffersFileEx(ptr long ptr long ptr)
-@ stub -arch=win64 ZwGetCachedSigningLevel
+@ stdcall ZwGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr)
 @ stub -arch=win64 ZwGetNextProcess
 @ stdcall -version=0x600+ ZwGetNextThread(ptr ptr long long long ptr)
 @ stdcall ZwGetNotificationResourceManager(ptr ptr long ptr ptr long ptr)

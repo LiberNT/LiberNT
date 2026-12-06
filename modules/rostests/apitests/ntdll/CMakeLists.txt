@@ -122,6 +122,7 @@ list(APPEND SOURCE
     NtFilterToken.c
     NtFlushInstructionCache.c
     NtFreeVirtualMemory.c
+    NtGetCachedSigningLevel.c
     NtGetContextThread.c
     NtGetCurrentProcessorNumberEx.c
     NtImpersonateAnonymousToken.c
