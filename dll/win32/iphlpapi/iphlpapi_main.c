@@ -5215,6 +5215,27 @@ DWORD WINAPI ConvertInterfaceNameToLuidW(const WCHAR *name, NET_LUID *luid)
 }
 
 /******************************************************************
+ *    ConvertIpv4MaskToLength (IPHLPAPI.@)
+ */
+DWORD WINAPI ConvertIpv4MaskToLength(ULONG mask, UINT8 *mask_length)
+{
+    UINT8 length = 0;
+
+    if (!mask_length) return ERROR_INVALID_PARAMETER;
+
+    mask = ntohl(mask);
+    while (mask & 0x80000000)
+    {
+        length++;
+        mask <<= 1;
+    }
+    if (mask) return ERROR_INVALID_PARAMETER;
+
+    *mask_length = length;
+    return NO_ERROR;
+}
+
+/******************************************************************
  *    ConvertLengthToIpv4Mask (IPHLPAPI.@)
  */
 DWORD WINAPI ConvertLengthToIpv4Mask(ULONG mask_len, ULONG *mask)

@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ConvertIpv4MaskToLength.c
     DeleteIpForwardEntry.c
     GetExtendedTcpTable.c
     GetExtendedUdpTable.c
