@@ -9844,7 +9844,8 @@ release_factory:
 
 static void test_design_glyph_bearings(void)
 {
-    static const UINT16 glyphs[] = {1, 2};
+    static const UINT16 glyphs[] = {1, 2, 3, 4};
+    static const INT32 left[] = {20, 20, 34, 34}, right[] = {24, 24, 9, 9};
     IDWriteFactory *factory;
     IDWriteFontFile *file;
     unsigned int i, bold, sideways;
@@ -9879,10 +9880,10 @@ static void test_design_glyph_bearings(void)
             if (FAILED(hr)) continue;
             for (i = 0; i < ARRAY_SIZE(metrics); ++i)
             {
-                ok(metrics[i].leftSideBearing == 20, "Static left design bearing %u/%u/%u was %d, expected 20.\n",
-                        bold, sideways, i, metrics[i].leftSideBearing);
-                ok(metrics[i].rightSideBearing == 24, "Static right design bearing %u/%u/%u was %d, expected 24.\n",
-                        bold, sideways, i, metrics[i].rightSideBearing);
+                ok(metrics[i].leftSideBearing == left[i], "Static left design bearing %u/%u/%u was %d, expected %d.\n",
+                        bold, sideways, i, metrics[i].leftSideBearing, left[i]);
+                ok(metrics[i].rightSideBearing == right[i], "Static right design bearing %u/%u/%u was %d, expected %d.\n",
+                        bold, sideways, i, metrics[i].rightSideBearing, right[i]);
             }
         }
         IDWriteFontFace_Release(face);
