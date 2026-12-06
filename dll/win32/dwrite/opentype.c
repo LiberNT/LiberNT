@@ -340,6 +340,12 @@ struct cblc_index_header
     uint32_t image_offset;
 };
 
+struct cblc_glyph_offset
+{
+    uint16_t glyph;
+    uint16_t offset;
+};
+
 struct cbdt_small_glyph_metrics
 {
     uint8_t height;
@@ -3917,6 +3923,27 @@ struct cbdt_png_image
     UINT32 size;
 };
 
+static unsigned int find_cblc_sparse_glyph(const struct dwrite_fonttable *index, unsigned int offset,
+        unsigned int count, unsigned int stride, UINT16 glyph)
+{
+    unsigned int first = 0, last = count;
+
+    while (first < last)
+    {
+        unsigned int middle = first + (last - first) / 2;
+        UINT16 indexed_glyph = table_read_be_word(index, offset + middle * stride);
+
+        if (indexed_glyph == glyph)
+            return middle;
+        if (indexed_glyph < glyph)
+            first = middle + 1;
+        else
+            last = middle;
+    }
+
+    return count;
+}
+
 static HRESULT get_cbdt_png_glyph(const struct dwrite_fonttable *cblc, const struct dwrite_fonttable *cbdt,
         const struct cblc_bitmapsize_table *strike, UINT16 glyph, BOOL read_data, struct cbdt_png_image *image)
 {
@@ -3972,12 +3999,48 @@ static HRESULT get_cbdt_png_glyph(const struct dwrite_fonttable *cblc, const str
                 }
                 break;
             case 2:
+            case 5:
                 if (!(fixed = table_read_ensure(&index, offset, sizeof(*fixed))))
                     return S_FALSE;
+                position = glyph - first;
+                if (index_format == 5)
+                {
+                    unsigned int glyph_count;
+
+                    offset += sizeof(*fixed);
+                    if (!table_read_ensure(&index, offset, sizeof(DWORD)))
+                        return S_FALSE;
+                    glyph_count = table_read_be_dword(&index, offset);
+                    offset += sizeof(DWORD);
+                    if (glyph_count > (index.size - offset) / sizeof(WORD))
+                        return S_FALSE;
+                    position = find_cblc_sparse_glyph(&index, offset, glyph_count, sizeof(WORD), glyph);
+                    if (position == glyph_count)
+                        return S_FALSE;
+                }
                 stride = GET_BE_DWORD(fixed->image_size);
-                start = (UINT64)(glyph - first) * stride;
+                start = (UINT64)position * stride;
                 end = start + stride;
                 break;
+            case 4:
+            {
+                unsigned int glyph_count;
+
+                if (!table_read_ensure(&index, offset, sizeof(DWORD)))
+                    return S_FALSE;
+                glyph_count = table_read_be_dword(&index, offset);
+                offset += sizeof(DWORD);
+                stride = sizeof(struct cblc_glyph_offset);
+                if (glyph_count >= (index.size - offset) / stride)
+                    return S_FALSE;
+                position = find_cblc_sparse_glyph(&index, offset, glyph_count, stride, glyph);
+                if (position == glyph_count)
+                    return S_FALSE;
+                offset += position * stride + FIELD_OFFSET(struct cblc_glyph_offset, offset);
+                start = table_read_be_word(&index, offset);
+                end = table_read_be_word(&index, offset + stride);
+                break;
+            }
             default:
                 return E_NOTIMPL;
         }
