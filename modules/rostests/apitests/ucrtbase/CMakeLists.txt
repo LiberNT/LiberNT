@@ -156,6 +156,7 @@ list(APPEND SOURCE
     mbstring_token.c
     mbstring_compare.c
     mbstring_bytecompare.c
+    mbstring_casecompare.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
