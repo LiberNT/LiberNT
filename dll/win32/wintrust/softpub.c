@@ -1648,7 +1648,7 @@ BOOL WINAPI SoftpubCheckCert(CRYPT_PROVIDER_DATA *data, DWORD idxSigner,
         DWORD i;
 
         ret = TRUE;
-        for (i = 0; i < simpleChain->cElement && i < sgnr->csCertChain; i++)
+        for (i = 0; !(data->dwProvFlags & WTD_NO_IE4_CHAIN_FLAG) && i < simpleChain->cElement && i < sgnr->csCertChain; i++)
         {
             sgnr->pasCertChain[i].dwConfidence =
              WINTRUST_TrustStatusToConfidence(simpleChain->rgpElement[i]->TrustStatus.dwErrorStatus);
@@ -1748,6 +1748,10 @@ static DWORD WINTRUST_CopyChain(CRYPT_PROVIDER_DATA *data, DWORD signerIdx)
     PCERT_SIMPLE_CHAIN simpleChain =
      data->pasSigners[signerIdx].pChainContext->rgpChain[0];
 
+#ifdef __REACTOS__
+    if (data->dwProvFlags & WTD_NO_IE4_CHAIN_FLAG)
+        return ERROR_SUCCESS;
+#endif
     data->pasSigners[signerIdx].pasCertChain[0].dwConfidence =
      WINTRUST_TrustStatusToConfidence(
      simpleChain->rgpElement[0]->TrustStatus.dwErrorStatus);
@@ -1848,16 +1852,19 @@ static DWORD SOFTPUB_CreateChainForCounterSigner(CRYPT_PROVIDER_DATA *data, DWOR
         return GetLastError();
 
     simpleChain = counter->pChainContext->rgpChain[0];
-    counter->pasCertChain[0].pChainElement = simpleChain->rgpElement[0];
-    for (i = 1; i < simpleChain->cElement; i++)
+    if (!(data->dwProvFlags & WTD_NO_IE4_CHAIN_FLAG))
     {
-        if (!data->psPfns->pfnAddCert2Chain(data, signerIdx, TRUE, counterIdx,
-         simpleChain->rgpElement[i]->pCertContext))
-            return GetLastError();
-        counter->pasCertChain[i].pChainElement = simpleChain->rgpElement[i];
+        counter->pasCertChain[0].pChainElement = simpleChain->rgpElement[0];
+        for (i = 1; i < simpleChain->cElement; i++)
+        {
+            if (!data->psPfns->pfnAddCert2Chain(data, signerIdx, TRUE, counterIdx,
+             simpleChain->rgpElement[i]->pCertContext))
+                return GetLastError();
+            counter->pasCertChain[i].pChainElement = simpleChain->rgpElement[i];
+        }
+        counter->pasCertChain[simpleChain->cElement - 1].dwError =
+         WINTRUST_TrustStatusToError(simpleChain->rgpElement[simpleChain->cElement - 1]->TrustStatus.dwErrorStatus);
     }
-    counter->pasCertChain[simpleChain->cElement - 1].dwError =
-     WINTRUST_TrustStatusToError(simpleChain->rgpElement[simpleChain->cElement - 1]->TrustStatus.dwErrorStatus);
     if (data->psPfns->pfnCertCheckPolicy &&
      !data->psPfns->pfnCertCheckPolicy(data, signerIdx, TRUE, counterIdx))
         return GetLastError();
