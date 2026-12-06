@@ -9761,8 +9761,7 @@ static HRESULT WINAPI dwritefontset1_GetMatchingFonts(IDWriteFontSet4 *iface, DW
             DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, (IDWriteFontSet4 **)fontset);
 }
 
-static UINT32 WINAPI dwritefontset4_ConvertWeightStretchStyleToFontAxisValues(IDWriteFontSet4 *iface,
-        DWRITE_FONT_AXIS_VALUE const *input, UINT32 input_count, DWRITE_FONT_WEIGHT weight,
+UINT32 font_get_derived_axis_values(const DWRITE_FONT_AXIS_VALUE *input, UINT32 input_count, DWRITE_FONT_WEIGHT weight,
         DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style, float size, DWRITE_FONT_AXIS_VALUE *output)
 {
     const DWRITE_FONT_AXIS_VALUE defaults[] =
@@ -9777,8 +9776,6 @@ static UINT32 WINAPI dwritefontset4_ConvertWeightStretchStyleToFontAxisValues(ID
     };
     unsigned int i, j, provided = 0, count = 0;
 
-    TRACE("%p, %p, %u, %u, %u, %u, %.8e, %p.\n", iface, input, input_count, weight, stretch, style, size, output);
-
     if (!output || (input_count && !input))
         return 0;
     for (i = 0; i < input_count; ++i)
@@ -9789,6 +9786,15 @@ static UINT32 WINAPI dwritefontset4_ConvertWeightStretchStyleToFontAxisValues(ID
         if (!(provided & (1u << i)) && (defaults[i].axisTag != DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE || size > 0.0f))
             output[count++] = defaults[i];
     return count;
+}
+
+static UINT32 WINAPI dwritefontset4_ConvertWeightStretchStyleToFontAxisValues(IDWriteFontSet4 *iface,
+        DWRITE_FONT_AXIS_VALUE const *input, UINT32 input_count, DWRITE_FONT_WEIGHT weight,
+        DWRITE_FONT_STRETCH stretch, DWRITE_FONT_STYLE style, float size, DWRITE_FONT_AXIS_VALUE *output)
+{
+    TRACE("%p, %p, %u, %u, %u, %u, %.8e, %p.\n", iface, input, input_count, weight, stretch, style, size, output);
+
+    return font_get_derived_axis_values(input, input_count, weight, stretch, style, size, output);
 }
 
 static HRESULT WINAPI dwritefontset4_GetMatchingFonts(IDWriteFontSet4 *iface, const WCHAR *family,

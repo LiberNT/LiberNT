@@ -7097,6 +7097,211 @@ release_factory:
     IDWriteFactory6_Release(factory);
 }
 
+struct axis_render_run
+{
+    UINT32 start, length;
+    FLOAT weight, width, optical_size;
+};
+
+struct axis_renderer_context
+{
+    struct renderer_context base;
+    const struct axis_render_run *runs;
+    UINT32 count, seen;
+};
+
+static HRESULT WINAPI axis_renderer_DrawGlyphRun(IDWriteTextRenderer *iface, void *context, FLOAT x, FLOAT y,
+        DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run, const DWRITE_GLYPH_RUN_DESCRIPTION *description,
+        IUnknown *effect)
+{
+    struct axis_renderer_context *ctxt = context;
+    const struct axis_render_run *expected;
+    DWRITE_FONT_AXIS_VALUE values[16];
+    FLOAT weight = -1.0f, width = -1.0f, optical_size = -1.0f;
+    IDWriteFontFace5 *face;
+    UINT32 index = ctxt->seen++, count, i;
+    HRESULT hr;
+
+    ok(index < ctxt->count, "Unexpected extra glyph run at %u.\n", description->textPosition);
+    if (index >= ctxt->count) return S_OK;
+    expected = &ctxt->runs[index];
+    ok(description->textPosition == expected->start && description->stringLength == expected->length,
+            "Run %u covers %u,%u, expected %u,%u.\n", index, description->textPosition, description->stringLength,
+            expected->start, expected->length);
+    hr = IDWriteFontFace_QueryInterface(run->fontFace, &IID_IDWriteFontFace5, (void **)&face);
+    ok(hr == S_OK, "Querying glyph run %u face returned %#lx.\n", index, hr);
+    if (FAILED(hr)) return S_OK;
+
+    count = IDWriteFontFace5_GetFontAxisValueCount(face);
+    ok(count <= ARRAY_SIZE(values), "Glyph run %u has %u axes.\n", index, count);
+    if (count <= ARRAY_SIZE(values))
+    {
+        hr = IDWriteFontFace5_GetFontAxisValues(face, values, count);
+        ok(hr == S_OK, "Reading glyph run %u axes returned %#lx.\n", index, hr);
+        if (SUCCEEDED(hr))
+        {
+            for (i = 0; i < count; ++i)
+            {
+                if (values[i].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT) weight = values[i].value;
+                if (values[i].axisTag == DWRITE_FONT_AXIS_TAG_WIDTH) width = values[i].value;
+                if (values[i].axisTag == DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE) optical_size = values[i].value;
+            }
+            ok(weight == expected->weight && width == expected->width,
+                    "Glyph run %u has weight %.2f and width %.2f, expected %.2f and %.2f.\n", index,
+                    weight, width, expected->weight, expected->width);
+            ok(optical_size == expected->optical_size, "Glyph run %u has optical size %.2f, expected %.2f.\n",
+                    index, optical_size, expected->optical_size);
+        }
+    }
+    IDWriteFontFace5_Release(face);
+    return S_OK;
+}
+
+static const IDWriteTextRendererVtbl axis_renderer_vtbl =
+{
+    testrenderer_QI,
+    testrenderer_AddRef,
+    testrenderer_Release,
+    testrenderer_IsPixelSnappingDisabled,
+    testrenderer_GetCurrentTransform,
+    testrenderer_GetPixelsPerDip,
+    axis_renderer_DrawGlyphRun,
+    testrenderer_DrawUnderline,
+    testrenderer_DrawStrikethrough,
+    testrenderer_DrawInlineObject,
+};
+
+static void check_layout_axis_draw(IDWriteTextLayout4 *layout, const struct axis_render_run *runs, UINT32 count)
+{
+    IDWriteTextRenderer renderer = {&axis_renderer_vtbl};
+    struct axis_renderer_context context = {.base = {.snapping_disabled = TRUE}, .runs = runs, .count = count};
+    HRESULT hr;
+
+    hr = IDWriteTextLayout4_Draw(layout, &context, &renderer, 0.0f, 0.0f);
+    ok(hr == S_OK, "Drawing the variable layout returned %#lx.\n", hr);
+    ok(context.seen == count, "Drew %u glyph runs, expected %u.\n", context.seen, count);
+}
+
+static void test_layout_axis_draw(void)
+{
+    static const DWRITE_FONT_AXIS_VALUE base[] =
+    {
+        {DWRITE_FONT_AXIS_TAG_WEIGHT, 650.0f},
+        {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f},
+    };
+    static const DWRITE_FONT_AXIS_VALUE override = {DWRITE_FONT_AXIS_TAG_WIDTH, 112.5f};
+    static const struct axis_render_run initial[] = {{0, 3, 650.0f, 87.5f, 14.0f}};
+    static const struct axis_render_run split[] =
+    {
+        {0, 1, 650.0f, 87.5f, 14.0f},
+        {1, 1, 400.0f, 112.5f, 14.0f},
+        {2, 1, 650.0f, 87.5f, 14.0f},
+    };
+    static const struct axis_render_run automatic[] =
+    {
+        {0, 1, 650.0f, 87.5f, 24.0f},
+        {1, 1, 400.0f, 112.5f, 24.0f},
+        {2, 1, 650.0f, 87.5f, 24.0f},
+    };
+    static const struct axis_render_run cleared[] = {{0, 3, 400.0f, 100.0f, 24.0f}};
+    static const struct axis_render_run resized[] =
+    {
+        {0, 1, 400.0f, 100.0f, 24.0f},
+        {1, 1, 400.0f, 100.0f, 12.0f},
+        {2, 1, 400.0f, 100.0f, 24.0f},
+    };
+    static const struct axis_render_run automatic_disabled[] =
+    {
+        {0, 1, 400.0f, 100.0f, 14.0f},
+        {1, 1, 400.0f, 100.0f, 14.0f},
+        {2, 1, 400.0f, 100.0f, 14.0f},
+    };
+    const DWRITE_TEXT_RANGE middle = {1, 1}, all = {0, 3};
+    static const WCHAR filename[] = L"\\VAR.TTF";
+    IDWriteFontCollection2 *collection;
+    IDWriteFontSetBuilder2 *builder;
+    IDWriteTextLayout *legacy;
+    IDWriteTextFormat3 *format;
+    IDWriteTextLayout4 *layout;
+    IDWriteFontSet *set;
+    IDWriteFactory6 *factory;
+    WCHAR path[MAX_PATH];
+    UINT32 length, model;
+    HRESULT hr;
+
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_AXIS_FIXTURES", path, ARRAY_SIZE(path));
+    if (!length || length > ARRAY_SIZE(path) - ARRAY_SIZE(filename))
+    {
+        win_skip("The variable font fixture is unavailable.\n");
+        return;
+    }
+    memcpy(path + length, filename, sizeof(filename));
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES)
+    {
+        win_skip("The variable font fixture is unavailable.\n");
+        return;
+    }
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory6)))
+    {
+        win_skip("Text layout does not support variable fonts.\n");
+        return;
+    }
+    hr = IDWriteFactory6_CreateFontSetBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating the variable font builder returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFontSetBuilder2_AddFontFile(builder, path);
+    ok(hr == S_OK, "Adding the variable font returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFontSetBuilder2_CreateFontSet(builder, &set);
+        ok(hr == S_OK, "Creating the variable font set returned %#lx.\n", hr);
+    }
+    IDWriteFontSetBuilder2_Release(builder);
+    if (FAILED(hr)) goto release_factory;
+
+    for (model = DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC; model <= DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE; ++model)
+    {
+        hr = IDWriteFactory6_CreateFontCollectionFromFontSet(factory, set, model, &collection);
+        ok(hr == S_OK, "Creating the variable font collection for model %u returned %#lx.\n", model, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteFactory6_CreateTextFormat(factory, L"Roboto Flex", (IDWriteFontCollection *)collection,
+                base, ARRAY_SIZE(base), 32.0f, L"en-us", &format);
+        ok(hr == S_OK, "Creating the variable font format returned %#lx.\n", hr);
+        IDWriteFontCollection2_Release(collection);
+        if (FAILED(hr)) continue;
+        hr = IDWriteFactory6_CreateTextLayout(factory, L"ABA", 3, (IDWriteTextFormat *)format, 500.0f, 100.0f, &legacy);
+        ok(hr == S_OK, "Creating the variable layout returned %#lx.\n", hr);
+        IDWriteTextFormat3_Release(format);
+        if (FAILED(hr)) continue;
+        hr = IDWriteTextLayout_QueryInterface(legacy, &IID_IDWriteTextLayout4, (void **)&layout);
+        ok(hr == S_OK, "Querying the variable layout returned %#lx.\n", hr);
+        IDWriteTextLayout_Release(legacy);
+        if (FAILED(hr)) continue;
+
+        check_layout_axis_draw(layout, initial, ARRAY_SIZE(initial));
+        hr = IDWriteTextLayout4_SetFontAxisValues(layout, &override, 1, middle);
+        ok(hr == S_OK, "Changing the variable layout axes returned %#lx.\n", hr);
+        check_layout_axis_draw(layout, split, ARRAY_SIZE(split));
+        hr = IDWriteTextLayout4_SetAutomaticFontAxes(layout, DWRITE_AUTOMATIC_FONT_AXES_OPTICAL_SIZE);
+        ok(hr == S_OK, "Enabling automatic optical size returned %#lx.\n", hr);
+        check_layout_axis_draw(layout, automatic, ARRAY_SIZE(automatic));
+        hr = IDWriteTextLayout4_SetFontAxisValues(layout, NULL, 0, all);
+        ok(hr == S_OK, "Clearing the variable layout axes returned %#lx.\n", hr);
+        check_layout_axis_draw(layout, cleared, ARRAY_SIZE(cleared));
+        hr = IDWriteTextLayout4_SetFontSize(layout, 16.0f, middle);
+        ok(hr == S_OK, "Changing the center font size returned %#lx.\n", hr);
+        check_layout_axis_draw(layout, resized, ARRAY_SIZE(resized));
+        hr = IDWriteTextLayout4_SetAutomaticFontAxes(layout, DWRITE_AUTOMATIC_FONT_AXES_NONE);
+        ok(hr == S_OK, "Disabling automatic optical size returned %#lx.\n", hr);
+        check_layout_axis_draw(layout, automatic_disabled, ARRAY_SIZE(automatic_disabled));
+        IDWriteTextLayout4_Release(layout);
+    }
+    IDWriteFontSet_Release(set);
+
+release_factory:
+    IDWriteFactory6_Release(factory);
+}
+
 static void test_layout_range_length(void)
 {
     IDWriteFontCollection *collection, *collection2;
@@ -8205,6 +8410,7 @@ START_TEST(layout)
     test_automatic_font_axes();
     test_text_format_axes();
     test_layout_range_axes();
+    test_layout_axis_draw();
     test_layout_range_length();
     test_HitTestTextRange();
     test_HitTestTextPosition();
