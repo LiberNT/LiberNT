@@ -237,6 +237,7 @@ list(APPEND SOURCE
     secure_caselocale.c
     secure_fmtout.c
     secure_strtime.c
+    secure_streamout.c
     testlist.c
     _mbctohira_l.c
 )
