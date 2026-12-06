@@ -34,6 +34,7 @@
 #include "wincrypt.h"
 #ifdef __REACTOS__
 #include "sddl.h"
+#include "userenv.h"
 #endif
 #include "wine/debug.h"
 #include "crypt32_private.h"
@@ -492,6 +493,38 @@ static LPWSTR CRYPT_CurrentServiceStoreBase(void)
 }
 #endif
 
+#ifdef __REACTOS__
+/* The current user "My" store keeps its contexts in files of the roaming profile */
+static LPWSTR CRYPT_RoamingStoreDirectory(LPCWSTR storeName)
+{
+    /* FIXME: assumes the default roaming application data folder of the profile, a redirected one is not followed */
+    static const WCHAR suffix[] = L"\\AppData\\Roaming\\Microsoft\\SystemCertificates\\";
+    HANDLE token;
+    DWORD len = 0;
+    LPWSTR dir = NULL;
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token) &&
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return NULL;
+    if (!GetUserProfileDirectoryW(token, NULL, &len) && GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
+        (dir = CryptMemAlloc((len + ARRAY_SIZE(suffix) + lstrlenW(storeName)) * sizeof(WCHAR))))
+    {
+        if (GetUserProfileDirectoryW(token, dir, &len))
+        {
+            lstrcatW(dir, suffix);
+            lstrcatW(dir, storeName);
+        }
+        else
+        {
+            CryptMemFree(dir);
+            dir = NULL;
+        }
+    }
+    CloseHandle(token);
+    return dir;
+}
+#endif
+
 static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
  DWORD dwFlags, const void *pvPara)
 {
@@ -632,7 +665,21 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         }
         if (!rc)
         {
+#ifdef __REACTOS__
+            CERT_REGISTRY_STORE_ROAMING_PARA roaming = { key, NULL };
+            DWORD reg_flags = dwFlags & ~CERT_SYSTEM_STORE_LOCATION_MASK;
+
+            if ((dwFlags & CERT_SYSTEM_STORE_LOCATION_MASK) == CERT_SYSTEM_STORE_CURRENT_USER &&
+                !lstrcmpiW(storeName, L"My"))
+                roaming.pwszStoreDirectory = CRYPT_RoamingStoreDirectory(L"My");
+            if (roaming.pwszStoreDirectory)
+                store = CRYPT_RegOpenStore(hCryptProv, reg_flags | CERT_REGISTRY_STORE_ROAMING_FLAG, &roaming);
+            else
+                store = CRYPT_RegOpenStore(hCryptProv, reg_flags, key);
+            CryptMemFree(roaming.pwszStoreDirectory);
+#else
             store = CRYPT_RegOpenStore(hCryptProv, dwFlags, key);
+#endif
             RegCloseKey(key);
 #ifdef __REACTOS__
             /* Deleting a system store removes its own key too, not only what it holds */
