@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include "host_aperture_core.h"
+
 /* =========================================================================
  * Pool tags (local to vidmm.c)
  * ========================================================================= */
@@ -177,6 +179,7 @@ typedef struct _DXGKRNL_SEGMENT
     RTL_BITMAP          HostApertureMap;
     PULONG              HostApertureMapBuffer;
     KMUTEX              HostApertureLock;
+    DXGK_HOST_APERTURE_REGISTRY HostApertureRuns;
 
 } DXGKRNL_SEGMENT, *PDXGKRNL_SEGMENT;
 
@@ -652,6 +655,10 @@ DxgkVidMmPrepareForExclusion(
 
 NTSTATUS
 DxgkVidMmRecoverFromTimeout(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+NTSTATUS
+DxgkVidMmRestoreHostApertures(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
