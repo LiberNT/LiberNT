@@ -128,6 +128,7 @@ list(APPEND SOURCE
     strrchr.c
     wcstol_status.c
     numeric_convert.c
+    numeric_atof.c
     numeric_float.c
     numeric_simple.c
     lround_boundary.c

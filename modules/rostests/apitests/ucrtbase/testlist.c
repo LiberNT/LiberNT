@@ -121,6 +121,7 @@ extern void func_modf(void);
 extern void func_strrchr(void);
 extern void func_wcstol_status(void);
 extern void func_numeric_convert(void);
+extern void func_numeric_atof(void);
 extern void func_numeric_float(void);
 extern void func_numeric_simple(void);
 extern void func_lround_boundary(void);
@@ -376,6 +377,7 @@ const struct test winetest_testlist[] =
     { "strrchr", func_strrchr },
     { "wcstol_status", func_wcstol_status },
     { "numeric_convert", func_numeric_convert },
+    { "numeric_atof", func_numeric_atof },
     { "numeric_float", func_numeric_float },
     { "numeric_simple", func_numeric_simple },
     { "lround_boundary", func_lround_boundary },
