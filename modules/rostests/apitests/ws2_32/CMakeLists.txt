@@ -13,6 +13,7 @@ list(APPEND SOURCE
     GetAddrInfoEx.c
     MulticastInterface.c
     MulticastLoopback.c
+    AcceptNullAddress.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
