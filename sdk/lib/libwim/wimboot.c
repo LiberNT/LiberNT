@@ -75,10 +75,11 @@ int WimBootOpen(WimCoreCtx* Wim, WIMBOOT_IMAGE* Image)
 int WimBootOpenImage(WimCoreCtx* Wim, uint32_t Index, WIMBOOT_IMAGE* Image)
 {
     const WimDentry* Root;
-    uint8_t Chunk[WIMBOOT_HASH_CHUNK];
+    uint8_t* Chunk;
     uint64_t Offset, Size, Done;
     uint32_t Bytes;
     Sha1Ctx Hash;
+    int Result = WIMBOOT_OK;
 
     if (Index == 0)
         Index = Wim->Header.boot_index ? Wim->Header.boot_index : 1;
@@ -95,14 +96,28 @@ int WimBootOpenImage(WimCoreCtx* Wim, uint32_t Index, WIMBOOT_IMAGE* Image)
     }
 
     sha1_init(&Hash);
-    for (Done = 0; Done < Size; Done += Bytes)
+    if (Wim->MemoryBase)
     {
-        Bytes = Size - Done < WIMBOOT_HASH_CHUNK ? (uint32_t)(Size - Done) : WIMBOOT_HASH_CHUNK;
-        if (Wim->MemoryBase)
-            memcpy(Chunk, Wim->MemoryBase + Offset + Done, Bytes);
-        else if (!Wim->Read || Wim->Read(Wim->ReadContext, Offset + Done, Chunk, Bytes) != 0)
+        sha1_update(&Hash, Wim->MemoryBase + Offset, Size);
+    }
+    else
+    {
+        if (!Wim->Read || !Wim->Allocator.Alloc || !Wim->Allocator.Free)
             return WIMBOOT_IO_ERROR;
-        sha1_update(&Hash, Chunk, Bytes);
+        Chunk = (uint8_t*)Wim->Allocator.Alloc(WIMBOOT_HASH_CHUNK, Wim->Allocator.Context);
+        if (!Chunk)
+            return WIMBOOT_NO_MEMORY;
+        for (Done = 0; Done < Size && Result == WIMBOOT_OK; Done += Bytes)
+        {
+            Bytes = Size - Done < WIMBOOT_HASH_CHUNK ? (uint32_t)(Size - Done) : WIMBOOT_HASH_CHUNK;
+            if (Wim->Read(Wim->ReadContext, Offset + Done, Chunk, Bytes) != 0)
+                Result = WIMBOOT_IO_ERROR;
+            else
+                sha1_update(&Hash, Chunk, Bytes);
+        }
+        Wim->Allocator.Free(Chunk, Wim->Allocator.Context);
+        if (Result != WIMBOOT_OK)
+            return Result;
     }
     sha1_final(&Hash, Image->BlobTableHash);
 
