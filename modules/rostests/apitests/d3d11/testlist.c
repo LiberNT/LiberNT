@@ -19,6 +19,8 @@ extern void func_query_rules(void);
 extern void func_so_rules(void);
 extern void func_state_rules(void);
 extern void func_stencil_ref(void);
+extern void func_texture_cube(void);
+extern void func_texture_interop(void);
 extern void func_texture_rules(void);
 extern void func_uav_slots(void);
 extern void func_va_bits(void);
@@ -47,6 +49,8 @@ const struct test winetest_testlist[] =
     { "so_rules", func_so_rules },
     { "state_rules", func_state_rules },
     { "stencil_ref", func_stencil_ref },
+    { "texture_cube", func_texture_cube },
+    { "texture_interop", func_texture_interop },
     { "texture_rules", func_texture_rules },
     { "uav_slots", func_uav_slots },
     { "va_bits", func_va_bits },
