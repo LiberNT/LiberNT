@@ -218,6 +218,7 @@ list(APPEND SOURCE
     secure_path.c
     secure_env.c
     secure_ftime.c
+    secure_mbscase.c
     secure_mbstring.c
     secure_file.c
     secure_runtime.c
