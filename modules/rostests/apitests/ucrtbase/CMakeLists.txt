@@ -215,6 +215,7 @@ list(APPEND SOURCE
     intcvt_s.c
     wintcvt_s.c
     secure_fltcvt.c
+    secure_path.c
     strerror_s.c
     atan2_quadrants.c
     strtok_s.c
