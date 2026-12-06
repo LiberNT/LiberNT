@@ -8094,6 +8094,24 @@ static void test_HitTestTextPosition(void)
 
     IDWriteTextLayout_Release(layout);
 
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\r\nb", 4, format, 1000.0f, 1000.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        for (count = 1; count <= 2; ++count)
+        {
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, count, FALSE, &posx, &posy, &metrics);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(metrics.textPosition == count && metrics.length == 1 && metrics.width == 0.0f,
+                        "Unexpected break position %u, length %u, width %.8e.\n",
+                        metrics.textPosition, metrics.length, metrics.width);
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+
     /* A few lines with mandatory breaks, some lines trimmed away */
     hr = IDWriteFactory_CreateTextLayout(factory, L"aaa\rbbb\rccc", 11, format, 1000.0f, 1000.0f, &layout);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);

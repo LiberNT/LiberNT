@@ -4771,7 +4771,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         }
 
         metrics->textPosition = layout->clustermetrics[cluster].isNewline ? position : cursor;
-        metrics->length = layout->clustermetrics[cluster].length;
+        metrics->length = layout->clustermetrics[cluster].isNewline ? 1 : layout->clustermetrics[cluster].length;
         metrics->bidiLevel = run->bidi_level;
 
         metrics->width = layout->clustermetrics[cluster].width;
