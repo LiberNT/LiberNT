@@ -5286,6 +5286,88 @@ static void utf32_to_utf16(UINT32 C, WCHAR **ptr)
     }
 }
 
+static void test_axis_fallback(IDWriteFactory2 *factory, IDWriteFontFallback *legacy,
+        IDWriteFontCollection *collection)
+{
+    static const WCHAR *family = L"wine_test";
+    static const DWRITE_UNICODE_RANGE range = {'A', 'A'};
+    static const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 80.0f};
+    IDWriteFontFallbackBuilder *builder;
+    IDWriteFontFallback1 *fallback;
+    IDWriteFontFace5 *face;
+    UINT32 length;
+    float scale;
+    HRESULT hr;
+
+    hr = IDWriteFontFallback_QueryInterface(legacy, &IID_IDWriteFontFallback1, (void **)&fallback);
+    if (FAILED(hr))
+    {
+        win_skip("Axis-aware font fallback is unavailable.\n");
+        return;
+    }
+
+    g_source = L"AA";
+    face = NULL;
+    length = 2;
+    scale = 0.0f;
+    hr = IDWriteFontFallback1_MapCharacters(fallback, &analysissource, 0, 0, NULL, NULL,
+            NULL, 0, &length, &scale, &face);
+    ok(hr == S_OK && !length && scale == 1.0f && !face, "Empty map returned %#lx, %u, %.2f, %p.\n",
+            hr, length, scale, face);
+    if (SUCCEEDED(hr) && face) IDWriteFontFace5_Release(face);
+
+    face = NULL;
+    hr = IDWriteFontFallback1_MapCharacters(fallback, &analysissource, 0, 0, collection, family,
+            NULL, 0, &length, &scale, &face);
+    ok(hr == S_OK && !length && scale == 1.0f && face, "Empty base map returned %#lx, %u, %.2f, %p.\n",
+            hr, length, scale, face);
+    if (SUCCEEDED(hr) && face) IDWriteFontFace5_Release(face);
+
+    face = NULL;
+    hr = IDWriteFontFallback1_MapCharacters(fallback, &analysissource, 0, 2, collection, family,
+            &width, 1, &length, &scale, &face);
+    ok(hr == S_OK && length == 2 && scale == 1.0f && face, "Base map returned %#lx, %u, %.2f, %p.\n",
+            hr, length, scale, face);
+    if (SUCCEEDED(hr) && face)
+    {
+        ok(IDWriteFontFace5_HasCharacter(face, 'A'), "Mapped face does not support A.\n");
+        ok(IDWriteFontFace5_GetStretch(face) == DWRITE_FONT_STRETCH_NORMAL, "Unexpected stretch %u.\n",
+                IDWriteFontFace5_GetStretch(face));
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteFontFallback1_Release(fallback);
+
+    hr = IDWriteFactory2_CreateFontFallbackBuilder(factory, &builder);
+    ok(hr == S_OK, "Creating custom fallback builder returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFontFallbackBuilder_AddMapping(builder, &range, 1, &family, 1, collection, NULL, NULL, 1.25f);
+    ok(hr == S_OK, "Adding a custom mapping returned %#lx.\n", hr);
+    hr = IDWriteFontFallbackBuilder_CreateFontFallback(builder, &legacy);
+    IDWriteFontFallbackBuilder_Release(builder);
+    ok(hr == S_OK, "Creating custom fallback returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFontFallback_QueryInterface(legacy, &IID_IDWriteFontFallback1, (void **)&fallback);
+    IDWriteFontFallback_Release(legacy);
+    ok(hr == S_OK, "Querying custom axis fallback returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    g_source = L"AA?";
+    face = NULL;
+    hr = IDWriteFontFallback1_MapCharacters(fallback, &analysissource, 0, 3, NULL, NULL,
+            NULL, 0, &length, &scale, &face);
+    ok(hr == S_OK && length == 2 && scale == 1.25f && face, "Custom map returned %#lx, %u, %.2f, %p.\n",
+            hr, length, scale, face);
+    if (SUCCEEDED(hr) && face) IDWriteFontFace5_Release(face);
+
+    face = NULL;
+    hr = IDWriteFontFallback1_MapCharacters(fallback, &analysissource, 2, 1, NULL, NULL,
+            NULL, 0, &length, &scale, &face);
+    ok(hr == S_OK && length == 1 && scale == 1.0f && !face, "Unmapped span returned %#lx, %u, %.2f, %p.\n",
+            hr, length, scale, face);
+    if (SUCCEEDED(hr) && face) IDWriteFontFace5_Release(face);
+    IDWriteFontFallback1_Release(fallback);
+}
+
 static void test_MapCharacters(void)
 {
     static const WCHAR str2W[] = {'a',0x3058,'b',0};
@@ -5464,6 +5546,7 @@ static void test_MapCharacters(void)
 
     hr = IDWriteFactory2_CreateCustomFontCollection(factory2, resource_collection_loader, &hrsrc, sizeof(hrsrc), &collection);
     ok(hr == S_OK, "Unexpected hr %#lx.\n",hr);
+    if (SUCCEEDED(hr)) test_axis_fallback(factory2, fallback, collection);
 
     /* Variation selectors are skipped. */
     for (i = 0; i < ARRAY_SIZE(variation_selectors); ++i)
