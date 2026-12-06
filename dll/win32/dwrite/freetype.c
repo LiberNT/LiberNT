@@ -421,7 +421,7 @@ static NTSTATUS get_design_glyph_metrics(void *args)
         design->advanceWidth = metrics->horiAdvance;
         design->rightSideBearing = metrics->horiAdvance - metrics->horiBearingX - metrics->width;
 
-        design->advanceHeight = metrics->vertAdvance;
+        params->metrics->gdi_advance_height = design->advanceHeight = metrics->vertAdvance;
         design->verticalOriginY = params->ascent;
         if (has_vertical_metrics)
             design->verticalOriginY = metrics->horiBearingY + metrics->vertBearingY;
@@ -436,13 +436,16 @@ static NTSTATUS get_design_glyph_metrics(void *args)
 
             if (design->advanceWidth)
                 design->advanceWidth += adjustment;
-            if (has_vertical_metrics)
+            if (params->has_truetype_outlines)
             {
                 unsigned int vertical_adjustment = (params->upem + 25) / 50;
 
                 if (design->advanceHeight)
+                {
+                    design->advanceHeight += vertical_adjustment;
                     design->verticalOriginY += vertical_adjustment;
-                else
+                }
+                else if (has_vertical_metrics)
                     design->topSideBearing -= vertical_adjustment;
             }
         }
