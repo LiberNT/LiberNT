@@ -7390,6 +7390,7 @@ static void test_HitTestEndPosition(void)
     DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     IDWriteTextFormat *format;
     IDWriteTextLayout *layout;
+    BOOL inside, trailing;
     FLOAT x, y;
     HRESULT hr;
 
@@ -7466,6 +7467,16 @@ static void test_HitTestEndPosition(void)
                     end.textPosition, end.length, end.isText, end.isTrimmed);
             ok(x == 0.0f && y == 37.5f && !end.width && !end.height,
                     "Unexpected clipped end box %.8e, %.8e, %.8e, %.8e.\n", x, y, end.width, end.height);
+        }
+        hr = IDWriteTextLayout_HitTestPoint(layout, 4.0f, 38.0f, &trailing, &inside, &end);
+        ok(hr == S_OK, "HitTestPoint returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(!inside && trailing && end.isText && end.isTrimmed, "Unexpected flags %d, %d, %d, %d.\n",
+                    inside, trailing, end.isText, end.isTrimmed);
+            ok(end.textPosition == 2 && end.length == 5 && end.top == 37.5f && !end.width && !end.height,
+                    "Unexpected clipped hit box %u, %u, %.8e, %.8e, %.8e.\n",
+                    end.textPosition, end.length, end.top, end.width, end.height);
         }
         IDWriteTextLayout_Release(layout);
     }

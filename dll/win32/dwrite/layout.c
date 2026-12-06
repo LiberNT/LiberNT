@@ -4630,7 +4630,8 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
     DWRITE_HIT_TEST_METRICS candidate = {0};
     struct layout_point_hit hit = {0};
     struct layout_line *line;
-    FLOAT top;
+    struct layout_hit_clip clip;
+    FLOAT top, shift_y;
     HRESULT hr;
 
     TRACE("%p, %.8e, %.8e, %p, %p, %p.\n", iface, x, y, is_trailinghit, is_inside, metrics);
@@ -4643,6 +4644,18 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
         return E_FAIL;
 
     top = layout->metrics.top;
+    if (layout_get_hit_clip(layout, &clip))
+    {
+        if (y >= clip.top)
+        {
+            *metrics = layout_clipped_hit_metrics(layout, &clip, clip.position);
+            *is_inside = FALSE;
+            *is_trailinghit = (x >= metrics->left) != !!(metrics->bidiLevel & 1);
+            return S_OK;
+        }
+        top = clip.paragraph_top;
+    }
+    shift_y = top - layout->metrics.top;
     LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
     {
         if (y < top + line->metrics.height || !list_next(&layout->lines, &line->entry))
@@ -4665,7 +4678,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
             object.textPosition = run->start_position;
             object.length = run->length;
             object.left = left;
-            object.top = run->origin.y;
+            object.top = run->origin.y + shift_y;
             object.width = run->width;
             object.bidiLevel = run->bidi_level;
             object.isTrimmed = run->trimming;
