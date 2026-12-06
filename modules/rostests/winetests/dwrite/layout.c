@@ -6592,6 +6592,85 @@ static void test_GetOverhangMetrics(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_natural_glyph_overhang(void)
+{
+    static const struct
+    {
+        WCHAR character;
+        FLOAT size;
+    } cases[] =
+    {
+        {'a', 10.0f},
+        {'a', 14.0f},
+        {'a', 24.0f},
+        {'j', 14.0f},
+        {'W', 14.0f},
+    };
+    IDWriteFactory *factory = create_factory();
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFontFace *fontface;
+    DWRITE_FONT_METRICS font_metrics;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+
+    fontface = get_fontface_from_format(format);
+    IDWriteFontFace_GetMetrics(fontface, &font_metrics);
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        UINT32 codepoint = cases[i].character;
+        FLOAT scale = cases[i].size / font_metrics.designUnitsPerEm;
+        DWRITE_GLYPH_METRICS glyph_metrics;
+        DWRITE_OVERHANG_METRICS ink, expected;
+        UINT16 glyph = 0;
+
+        winetest_push_context("case %u", i);
+        hr = IDWriteFontFace_GetGlyphIndices(fontface, &codepoint, 1, &glyph);
+        ok(hr == S_OK && glyph, "GetGlyphIndices returned %#lx with glyph %u.\n", hr, glyph);
+        hr = IDWriteFontFace_GetDesignGlyphMetrics(fontface, &glyph, 1, &glyph_metrics, FALSE);
+        ok(hr == S_OK, "GetDesignGlyphMetrics returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            expected.left = -glyph_metrics.leftSideBearing * scale;
+            expected.right = ((FLOAT)glyph_metrics.advanceWidth - glyph_metrics.rightSideBearing) * scale - 120.0f;
+            expected.top = -(23.0f + ((FLOAT)glyph_metrics.topSideBearing - glyph_metrics.verticalOriginY) * scale);
+            expected.bottom = 23.0f + ((FLOAT)glyph_metrics.advanceHeight - glyph_metrics.bottomSideBearing -
+                    glyph_metrics.verticalOriginY) * scale - 80.0f;
+            hr = IDWriteFactory_CreateTextLayout(factory, &cases[i].character, 1, format, 120.0f, 80.0f, &layout);
+            ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteTextLayout_SetFontSize(layout, cases[i].size, (DWRITE_TEXT_RANGE){0, 1});
+                ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+                ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_GetOverhangMetrics(layout, &ink);
+                ok(hr == S_OK, "GetOverhangMetrics returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(float_eq(ink.left, expected.left) && float_eq(ink.right, expected.right) &&
+                            float_eq(ink.top, expected.top) && float_eq(ink.bottom, expected.bottom),
+                            "Got ink %.8e, %.8e, %.8e, %.8e, expected %.8e, %.8e, %.8e, %.8e.\n",
+                            ink.left, ink.top, ink.right, ink.bottom, expected.left, expected.top,
+                            expected.right, expected.bottom);
+                IDWriteTextLayout_Release(layout);
+            }
+        }
+        winetest_pop_context();
+    }
+    IDWriteFontFace_Release(fontface);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_clipped_layout_overhang(void)
 {
     static const struct
@@ -9298,6 +9377,7 @@ START_TEST(layout)
     test_InvalidateLayout();
     test_line_spacing();
     test_GetOverhangMetrics();
+    test_natural_glyph_overhang();
     test_clipped_layout_overhang();
     test_tab_stops();
     test_automatic_font_axes();

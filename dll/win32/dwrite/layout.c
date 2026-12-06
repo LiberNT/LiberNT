@@ -4543,6 +4543,8 @@ static void layout_get_text_run_bbox(struct dwrite_textlayout *layout, struct la
     if (run->bbox.top == run->bbox.bottom)
     {
         struct dwrite_glyphbitmap glyph_bitmap;
+        DWRITE_FONT_METRICS font_metrics;
+        FLOAT scale = 0.0f;
 
         glyph_run = regular->run;
         glyph_run.glyphCount = run->glyphcount;
@@ -4553,6 +4555,13 @@ static void layout_get_text_run_bbox(struct dwrite_textlayout *layout, struct la
         memset(&glyph_bitmap, 0, sizeof(glyph_bitmap));
         glyph_bitmap.simulations = IDWriteFontFace_GetSimulations(glyph_run.fontFace);
         glyph_bitmap.emsize = glyph_run.fontEmSize;
+
+        if (layout->measuringmode == DWRITE_MEASURING_MODE_NATURAL && !glyph_run.isSideways)
+        {
+            IDWriteFontFace_GetMetrics(glyph_run.fontFace, &font_metrics);
+            if (font_metrics.designUnitsPerEm)
+                scale = glyph_run.fontEmSize / font_metrics.designUnitsPerEm;
+        }
 
         if (!(origins = calloc(glyph_run.glyphCount, sizeof(*origins))))
             return;
@@ -4567,14 +4576,26 @@ static void layout_get_text_run_bbox(struct dwrite_textlayout *layout, struct la
         for (i = 0; i < glyph_run.glyphCount; ++i)
         {
             D2D1_RECT_F glyph_bbox;
+            DWRITE_GLYPH_METRICS glyph_metrics;
 
-            glyph_bitmap.glyph = glyph_run.glyphIndices[i];
-            dwrite_fontface_get_glyph_bbox(glyph_run.fontFace, &glyph_bitmap);
-
-            glyph_bbox.left = glyph_bitmap.bbox.left;
-            glyph_bbox.top = glyph_bitmap.bbox.top;
-            glyph_bbox.right = glyph_bitmap.bbox.right;
-            glyph_bbox.bottom = glyph_bitmap.bbox.bottom;
+            if (scale && SUCCEEDED(IDWriteFontFace_GetDesignGlyphMetrics(glyph_run.fontFace,
+                    glyph_run.glyphIndices + i, 1, &glyph_metrics, FALSE)))
+            {
+                glyph_bbox.left = glyph_metrics.leftSideBearing * scale;
+                glyph_bbox.top = ((FLOAT)glyph_metrics.topSideBearing - glyph_metrics.verticalOriginY) * scale;
+                glyph_bbox.right = ((FLOAT)glyph_metrics.advanceWidth - glyph_metrics.rightSideBearing) * scale;
+                glyph_bbox.bottom = ((FLOAT)glyph_metrics.advanceHeight - glyph_metrics.bottomSideBearing -
+                        glyph_metrics.verticalOriginY) * scale;
+            }
+            else
+            {
+                glyph_bitmap.glyph = glyph_run.glyphIndices[i];
+                dwrite_fontface_get_glyph_bbox(glyph_run.fontFace, &glyph_bitmap);
+                glyph_bbox.left = glyph_bitmap.bbox.left;
+                glyph_bbox.top = glyph_bitmap.bbox.top;
+                glyph_bbox.right = glyph_bitmap.bbox.right;
+                glyph_bbox.bottom = glyph_bitmap.bbox.bottom;
+            }
 
             d2d_rect_offset(&glyph_bbox, origins[i].x, origins[i].y);
             d2d_rect_union(&run->bbox, &glyph_bbox);
