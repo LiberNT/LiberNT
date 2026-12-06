@@ -2076,6 +2076,7 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
     const UINT32 sbix_formats = DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
             DWRITE_GLYPH_IMAGE_FORMATS_JPEG;
     UINT32 image_formats = fontface->glyph_image_formats & ~outlines;
+    DWRITE_GLYPH_IMAGE_FORMATS vector = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
     HRESULT hr;
 
     TRACE("%p, %u, %u, %u, %p.\n", iface, glyph, ppem_first, ppem_last, formats);
@@ -2083,16 +2084,16 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
     if (!formats)
         return E_INVALIDARG;
 
-    if (!image_formats)
+    if (image_formats & DWRITE_GLYPH_IMAGE_FORMATS_SVG)
     {
-        *formats = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
-        return S_OK;
+        if (opentype_get_svg_glyph(fontface, glyph, NULL) == S_OK)
+            vector = DWRITE_GLYPH_IMAGE_FORMATS_SVG;
+        image_formats &= ~DWRITE_GLYPH_IMAGE_FORMATS_SVG;
     }
 
-    if (image_formats == DWRITE_GLYPH_IMAGE_FORMATS_SVG)
+    if (!image_formats)
     {
-        hr = opentype_get_svg_glyph(fontface, glyph, NULL);
-        *formats = hr == S_OK ? DWRITE_GLYPH_IMAGE_FORMATS_SVG : DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+        *formats = vector;
         return S_OK;
     }
 
@@ -2101,7 +2102,10 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
     {
         hr = opentype_get_sbix_image(fontface, glyph, ppem_first, ppem_last, DWRITE_GLYPH_IMAGE_FORMATS_NONE,
                 formats, NULL);
-        return hr == S_FALSE ? S_OK : hr;
+        if (FAILED(hr))
+            return hr;
+        *formats |= vector;
+        return S_OK;
     }
 
     if (image_formats == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
@@ -2109,7 +2113,7 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
         hr = opentype_get_cbdt_png(iface, glyph, ppem_first, ppem_last, NULL, NULL);
         if (FAILED(hr))
             return hr;
-        *formats = hr == S_OK ? DWRITE_GLYPH_IMAGE_FORMATS_PNG : DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+        *formats = vector | (hr == S_OK ? DWRITE_GLYPH_IMAGE_FORMATS_PNG : DWRITE_GLYPH_IMAGE_FORMATS_NONE);
         return S_OK;
     }
 

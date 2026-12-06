@@ -4338,7 +4338,7 @@ static HRESULT get_glyph_origin_metrics(struct dwrite_fontface *face, UINT16 gly
     {
         INT32 glyph_top;
 
-        if (!face->sbix.data || !get_truetype_glyph_top(fontface, glyph, &glyph_top))
+        if (!(face->sbix.data || face->cbdt_formats) || !get_truetype_glyph_top(fontface, glyph, &glyph_top))
         {
             DWRITE_GLYPH_METRICS metrics = {0};
             HRESULT hr;
