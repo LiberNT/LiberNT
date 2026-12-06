@@ -3434,6 +3434,7 @@ struct wined3d_texture
     unsigned int download_count;
     unsigned int sysmem_count;
     unsigned int lod;
+    float min_lod;
     uint32_t flags;
     DWORD update_map_binding;
 #ifdef __REACTOS__
@@ -3807,6 +3808,8 @@ void wined3d_device_context_emit_draw(struct wined3d_device_context *context,
         bool indexed);
 void wined3d_device_context_emit_execute_command_list(struct wined3d_device_context *context,
         struct wined3d_command_list *list, bool restore_state);
+void wined3d_device_context_emit_set_resource_min_lod(struct wined3d_device_context *context,
+        struct wined3d_resource *resource, float min_lod);
 void wined3d_device_context_emit_generate_mipmaps(struct wined3d_device_context *context,
         struct wined3d_shader_resource_view *view);
 HRESULT wined3d_device_context_emit_map(struct wined3d_device_context *context,
