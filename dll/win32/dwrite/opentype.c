@@ -4364,8 +4364,75 @@ static BOOL get_png_size(const BYTE *bytes, UINT32 size, D2D1_SIZE_U *result)
     return result->width && result->height && result->width <= INT32_MAX && result->height <= INT32_MAX;
 }
 
-HRESULT opentype_get_sbix_png(struct dwrite_fontface *face, UINT16 glyph, UINT32 first, UINT32 last,
-        DWRITE_GLYPH_IMAGE_DATA *data)
+static UINT16 read_tiff_word(const BYTE *bytes, BOOL big_endian)
+{
+    UINT16 value;
+    memcpy(&value, bytes, sizeof(value));
+    return big_endian ? GET_BE_WORD(value) : value;
+}
+
+static UINT32 read_tiff_dword(const BYTE *bytes, BOOL big_endian)
+{
+    UINT32 value;
+    memcpy(&value, bytes, sizeof(value));
+    return big_endian ? GET_BE_DWORD(value) : value;
+}
+
+static BOOL get_tiff_size(const BYTE *bytes, UINT32 size, D2D1_SIZE_U *result)
+{
+    enum
+    {
+        TIFF_SHORT = 3,
+        TIFF_LONG = 4,
+        TIFF_IMAGE_WIDTH = 256,
+        TIFF_IMAGE_LENGTH = 257,
+    };
+    UINT32 offset, count, i;
+    BOOL big_endian;
+    const BYTE *entry;
+
+    if (size < 8)
+        return FALSE;
+    big_endian = bytes[0] == 'M' && bytes[1] == 'M';
+    if ((!big_endian && (bytes[0] != 'I' || bytes[1] != 'I')) || read_tiff_word(bytes + 2, big_endian) != 42)
+        return FALSE;
+    offset = read_tiff_dword(bytes + 4, big_endian);
+    if (offset < 8 || offset > size - 2)
+        return FALSE;
+    count = read_tiff_word(bytes + offset, big_endian);
+    if (count > (size - offset - 2) / 12)
+        return FALSE;
+
+    result->width = result->height = 0;
+    for (i = 0, entry = bytes + offset + 2; i < count; ++i, entry += 12)
+    {
+        UINT16 tag = read_tiff_word(entry, big_endian);
+        UINT16 type;
+        UINT32 value;
+
+        if ((tag != TIFF_IMAGE_WIDTH && tag != TIFF_IMAGE_LENGTH) || read_tiff_dword(entry + 4, big_endian) != 1)
+            continue;
+        type = read_tiff_word(entry + 2, big_endian);
+        if (type == TIFF_SHORT)
+            value = read_tiff_word(entry + 8, big_endian);
+        else if (type == TIFF_LONG)
+            value = read_tiff_dword(entry + 8, big_endian);
+        else
+            continue;
+
+        if (tag == TIFF_IMAGE_WIDTH)
+            result->width = value;
+        else
+            result->height = value;
+        if (result->width && result->height)
+            break;
+    }
+
+    return result->width && result->height && result->width <= INT32_MAX && result->height <= INT32_MAX;
+}
+
+HRESULT opentype_get_sbix_image(struct dwrite_fontface *face, UINT16 glyph, UINT32 first, UINT32 last,
+        DWRITE_GLYPH_IMAGE_FORMATS requested, DWRITE_GLYPH_IMAGE_FORMATS *formats, DWRITE_GLYPH_IMAGE_DATA *data)
 {
     const UINT16 glyph_count = face->sbix_glyph_count;
     const UINT16 upem = face->metrics.designUnitsPerEm;
@@ -4378,6 +4445,8 @@ HRESULT opentype_get_sbix_png(struct dwrite_fontface *face, UINT16 glyph, UINT32
     D2D1_SIZE_U dimensions;
     HRESULT hr;
 
+    if (formats)
+        *formats = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
     if (glyph >= glyph_count || !(header = get_sbix_header(&face->sbix, &count)))
         return S_FALSE;
 
@@ -4386,6 +4455,7 @@ HRESULT opentype_get_sbix_png(struct dwrite_fontface *face, UINT16 glyph, UINT32
         const struct sbix_glyph_data *record;
         struct dwrite_fonttable strike;
         const struct sbix_strike *entry;
+        DWRITE_GLYPH_IMAGE_FORMATS format;
         UINT32 ppem, size;
 
         if (!(entry = get_sbix_strike(&face->sbix, header, glyph_count, i, &strike)))
@@ -4395,17 +4465,43 @@ HRESULT opentype_get_sbix_png(struct dwrite_fontface *face, UINT16 glyph, UINT32
             continue;
         if (selected && (selected_ppem >= first ? ppem < first || ppem >= selected_ppem : ppem <= selected_ppem))
             continue;
-        if (!(record = get_sbix_glyph(&strike, glyph_count, glyph, TRUE, &size)) || record->graphic_type != MS_PNG__TAG)
+        if (!(record = get_sbix_glyph(&strike, glyph_count, glyph, TRUE, &size)))
             continue;
+
+        switch (record->graphic_type)
+        {
+            case MS_PNG__TAG:
+                format = DWRITE_GLYPH_IMAGE_FORMATS_PNG;
+                break;
+            case MS_TIFF_TAG:
+                format = DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
+                break;
+            default:
+                continue;
+        }
         if (!data)
-            return S_OK;
+        {
+            *formats |= format;
+            continue;
+        }
+        if (requested != format)
+            continue;
 
         selected = record;
         selected_ppem = ppem;
         selected_size = size;
     }
 
-    if (!selected || !upem || !get_png_size(selected->data, selected_size, &dimensions))
+    if (!data)
+        return S_OK;
+    if (!selected || !upem)
+        return S_FALSE;
+    if (requested == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
+    {
+        if (!get_png_size(selected->data, selected_size, &dimensions))
+            return S_FALSE;
+    }
+    else if (!get_tiff_size(selected->data, selected_size, &dimensions))
         return S_FALSE;
     if (FAILED(hr = get_glyph_origin_metrics(face, glyph, &advance_width, &advance_height, &vertical_origin)))
         return hr;

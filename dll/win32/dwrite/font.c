@@ -2073,6 +2073,7 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
     const UINT32 outlines = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF |
             DWRITE_GLYPH_IMAGE_FORMATS_COLR | DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE;
+    const UINT32 sbix_formats = DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF;
     UINT32 image_formats = fontface->glyph_image_formats & ~outlines;
     HRESULT hr;
 
@@ -2094,12 +2095,17 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
         return S_OK;
     }
 
+    if (fontface->sbix.data && !(image_formats & ~sbix_formats) &&
+            !(fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG))
+    {
+        hr = opentype_get_sbix_image(fontface, glyph, ppem_first, ppem_last, DWRITE_GLYPH_IMAGE_FORMATS_NONE,
+                formats, NULL);
+        return hr == S_FALSE ? S_OK : hr;
+    }
+
     if (image_formats == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
     {
-        if (fontface->sbix.data && !(fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG))
-            hr = opentype_get_sbix_png(fontface, glyph, ppem_first, ppem_last, NULL);
-        else
-            hr = opentype_get_cbdt_png(iface, glyph, ppem_first, ppem_last, NULL, NULL);
+        hr = opentype_get_cbdt_png(iface, glyph, ppem_first, ppem_last, NULL, NULL);
         if (FAILED(hr))
             return hr;
         *formats = hr == S_OK ? DWRITE_GLYPH_IMAGE_FORMATS_PNG : DWRITE_GLYPH_IMAGE_FORMATS_NONE;
@@ -2148,12 +2154,16 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface,
         return hr == S_FALSE ? S_OK : hr;
     }
 
+    if (fontface->sbix.data && (format == DWRITE_GLYPH_IMAGE_FORMATS_TIFF ||
+            (format == DWRITE_GLYPH_IMAGE_FORMATS_PNG && !(fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG))))
+    {
+        hr = opentype_get_sbix_image(fontface, glyph, ppem, ppem, format, NULL, data);
+        return hr == S_FALSE ? S_OK : hr;
+    }
+
     if (format == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
     {
-        if (fontface->sbix.data && !(fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG))
-            hr = opentype_get_sbix_png(fontface, glyph, ppem, ppem, data);
-        else
-            hr = opentype_get_cbdt_png(iface, glyph, ppem, ppem, data, context);
+        hr = opentype_get_cbdt_png(iface, glyph, ppem, ppem, data, context);
         return hr == S_FALSE ? S_OK : hr;
     }
 

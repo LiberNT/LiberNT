@@ -586,8 +586,8 @@ extern HRESULT opentype_get_cpal_entries(const struct dwrite_fonttable *table, u
         unsigned int first_entry_index, unsigned int entry_count, DWRITE_COLOR_F *entries);
 extern UINT32 opentype_get_glyph_image_formats(struct dwrite_fontface *fontface);
 extern HRESULT opentype_get_svg_glyph(struct dwrite_fontface *fontface, UINT16 glyph, DWRITE_GLYPH_IMAGE_DATA *data);
-extern HRESULT opentype_get_sbix_png(struct dwrite_fontface *fontface, UINT16 glyph, UINT32 first, UINT32 last,
-        DWRITE_GLYPH_IMAGE_DATA *data);
+extern HRESULT opentype_get_sbix_image(struct dwrite_fontface *fontface, UINT16 glyph, UINT32 first, UINT32 last,
+        DWRITE_GLYPH_IMAGE_FORMATS requested, DWRITE_GLYPH_IMAGE_FORMATS *formats, DWRITE_GLYPH_IMAGE_DATA *data);
 extern HRESULT opentype_get_cbdt_png(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 first, UINT32 last,
         DWRITE_GLYPH_IMAGE_DATA *data, void **context);
 extern DWRITE_CONTAINER_TYPE opentype_analyze_container_type(void const *, UINT32);

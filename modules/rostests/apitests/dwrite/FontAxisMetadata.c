@@ -4506,6 +4506,131 @@ static void test_sbix_png_glyph_data(IDWriteFactory7 *factory, const WCHAR *path
     IDWriteFontFace5_Release(face);
 }
 
+static void test_sbix_tiff_glyph_data(IDWriteFactory7 *factory, const WCHAR *path, BOOL dual)
+{
+    static const UINT32 codepoints[] = {'A', '!', 'B'};
+    static const UINT32 requests[] = {12, 36, 72};
+    static const BYTE little_endian[] = {'I', 'I', 42, 0}, big_endian[] = {'M', 'M', 0, 42};
+    static const struct
+    {
+        UINT32 size, width, height;
+        BOOL big_endian;
+        struct glyph_image_origins origins;
+    } images[2][3] =
+    {
+        {
+            {265, 11, 13, FALSE, {{ 2,  9}, {14,  9}, { 6, -10}, { 6, 14}}},
+            {265, 11, 13, FALSE, {{ 2,  9}, { 2,  9}, { 0, -10}, { 0, 14}}},
+            {343, 13, 17, TRUE,  {{ 3, 23}, {27, 23}, {12,   4}, {12, 28}}},
+        },
+        {
+            {647, 21, 25, TRUE,  {{-4, 18}, {19, 18}, {12, -20}, {12, 28}}},
+            {647, 21, 25, TRUE,  {{-4, 18}, {-4, 18}, { 0, -20}, { 0, 28}}},
+            {284,  9, 18, FALSE, {{ 3, 24}, {51, 24}, {24, -14}, {24, 34}}},
+        },
+    };
+    IDWriteFontFaceReference1 *reference;
+    DWRITE_GLYPH_IMAGE_FORMATS formats;
+    UINT32 ids[ARRAYSIZE(codepoints)] = {0};
+    BOOL seen[ARRAYSIZE(codepoints)] = {0};
+    UINT16 glyphs[ARRAYSIZE(codepoints)] = {0};
+    IDWriteFontFace5 *face;
+    IDWriteFontFile *file;
+    unsigned int i, j;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating sbix TIFF fixture %ls returned %#lx.\n", path, hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the TIFF font reference returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+    IDWriteFontFaceReference1_Release(reference);
+    ok(hr == S_OK, "Creating the TIFF font face returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    formats = IDWriteFontFace5_GetGlyphImageFormats(face);
+    ok(formats == (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
+       (dual ? DWRITE_GLYPH_IMAGE_FORMATS_PNG : DWRITE_GLYPH_IMAGE_FORMATS_NONE)),
+       "Unexpected TIFF face formats %#x.\n", formats);
+    hr = IDWriteFontFace5_GetGlyphIndices(face, codepoints, ARRAYSIZE(codepoints), glyphs);
+    ok(hr == S_OK && glyphs[0] == 4 && glyphs[1] == 3 && glyphs[2] == 5,
+       "Mapping TIFF fixture glyphs returned %#lx and %u, %u, %u.\n", hr, glyphs[0], glyphs[1], glyphs[2]);
+
+    for (i = 0; i < ARRAYSIZE(glyphs); ++i)
+    {
+        const struct glyph_image_origins *origins = &images[dual][i].origins;
+        const BYTE *signature = images[dual][i].big_endian ? big_endian : little_endian;
+        BOOL has_png = dual && !i;
+        DWRITE_GLYPH_IMAGE_DATA png = {0};
+        void *png_context = NULL;
+
+        formats = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE;
+        hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[i], 24, 24, &formats);
+        ok(hr == S_OK && formats == (dual ? (has_png ? DWRITE_GLYPH_IMAGE_FORMATS_PNG :
+           DWRITE_GLYPH_IMAGE_FORMATS_NONE) : DWRITE_GLYPH_IMAGE_FORMATS_TIFF),
+           "TIFF glyph %u at 24 ppem returned %#lx, formats %#x.\n", glyphs[i], hr, formats);
+        hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[i], 48, 48, &formats);
+        ok(hr == S_OK && formats == (dual ? DWRITE_GLYPH_IMAGE_FORMATS_TIFF : DWRITE_GLYPH_IMAGE_FORMATS_NONE),
+           "TIFF glyph %u at 48 ppem returned %#lx, formats %#x.\n", glyphs[i], hr, formats);
+        hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[i], 24, 48, &formats);
+        ok(hr == S_OK && formats == (DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
+           (has_png ? DWRITE_GLYPH_IMAGE_FORMATS_PNG : DWRITE_GLYPH_IMAGE_FORMATS_NONE)),
+           "TIFF glyph %u from 24 to 48 ppem returned %#lx, formats %#x.\n", glyphs[i], hr, formats);
+
+        for (j = 0; j < ARRAYSIZE(requests); ++j)
+        {
+            DWRITE_GLYPH_IMAGE_DATA data = {0};
+            void *context = &data;
+
+            hr = IDWriteFontFace5_GetGlyphImageData(face, glyphs[i], requests[j],
+                    DWRITE_GLYPH_IMAGE_FORMATS_TIFF, &data, &context);
+            ok(hr == S_OK && !context, "TIFF glyph %u at %u ppem returned %#lx, context %p.\n",
+               glyphs[i], requests[j], hr, context);
+            if (FAILED(hr))
+                continue;
+            ok(data.imageData && data.imageDataSize == images[dual][i].size &&
+               !memcmp(data.imageData, signature, sizeof(little_endian)),
+               "TIFF glyph %u returned %u image bytes.\n", glyphs[i], data.imageDataSize);
+            ok(data.pixelsPerEm == (dual ? 48 : 24) && data.pixelSize.width == images[dual][i].width &&
+               data.pixelSize.height == images[dual][i].height,
+               "TIFF glyph %u returned %u ppem and pixel size %ux%u.\n", glyphs[i],
+               data.pixelsPerEm, data.pixelSize.width, data.pixelSize.height);
+            ok(data.horizontalLeftOrigin.x == origins->left.x && data.horizontalLeftOrigin.y == origins->left.y &&
+               data.horizontalRightOrigin.x == origins->right.x && data.horizontalRightOrigin.y == origins->right.y &&
+               data.verticalTopOrigin.x == origins->top.x && data.verticalTopOrigin.y == origins->top.y &&
+               data.verticalBottomOrigin.x == origins->bottom.x && data.verticalBottomOrigin.y == origins->bottom.y,
+               "TIFF glyph %u at %u ppem returned unexpected origins.\n", glyphs[i], requests[j]);
+            if (!seen[i])
+                ids[i] = data.uniqueDataId;
+            ok(data.uniqueDataId == ids[i], "TIFF glyph %u changed its image ID at %u ppem.\n",
+               glyphs[i], requests[j]);
+            seen[i] = TRUE;
+            if (data.imageData)
+                IDWriteFontFace5_ReleaseGlyphImageData(face, context);
+        }
+
+        hr = IDWriteFontFace5_GetGlyphImageData(face, glyphs[i], 36, DWRITE_GLYPH_IMAGE_FORMATS_PNG, &png, &png_context);
+        ok(hr == S_OK && !png_context, "Requesting PNG for TIFF glyph %u returned %#lx, context %p.\n",
+           glyphs[i], hr, png_context);
+        ok(has_png ? png.imageData != NULL && png.pixelsPerEm == 24 : !png.imageData && !png.imageDataSize,
+           "Glyph %u selected %u ppem and %u PNG bytes.\n", glyphs[i], png.pixelsPerEm, png.imageDataSize);
+        if (png.imageData)
+            IDWriteFontFace5_ReleaseGlyphImageData(face, png_context);
+    }
+    if (seen[0] && seen[1] && seen[2])
+    {
+        ok(ids[0] == ids[1], "A duplicate TIFF glyph changed the image ID.\n");
+        ok(ids[0] != ids[2], "Distinct TIFF records shared the image ID.\n");
+    }
+    IDWriteFontFace5_Release(face);
+}
+
 static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
@@ -4794,6 +4919,16 @@ START_TEST(FontAxisMetadata)
             test_sbix_png_glyph_data(factory, path, FALSE, TRUE);
         if (make_font_path(path, ARRAYSIZE(path), directory, L"SBIX48V.TTF"))
             test_sbix_png_glyph_data(factory, path, TRUE, TRUE);
+    }
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_TIFF_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+    {
+        WCHAR path[MAX_PATH];
+
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"TIFF24.TTF"))
+            test_sbix_tiff_glyph_data(factory, path, FALSE);
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"TIFF48.TTF"))
+            test_sbix_tiff_glyph_data(factory, path, TRUE);
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_SPARSE_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
