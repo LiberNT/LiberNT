@@ -1,0 +1,13 @@
+/*
+ * PROJECT:     LiberNT WMI .NET Utilities
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Version resource of wminet_utils.dll
+ * COPYRIGHT:   Copyright 2026 Anton Gerber <cagerber@gmail.com>
+ */
+
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION    "WMI .NET Utilities\0"
+#define REACTOS_STR_INTERNAL_NAME       "wminet_utils\0"
+#define REACTOS_STR_ORIGINAL_FILENAME   "wminet_utils.dll\0"
+
+#include <libernt/version.rc>
