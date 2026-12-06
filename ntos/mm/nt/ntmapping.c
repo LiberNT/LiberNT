@@ -75,28 +75,39 @@ MmMapLockedPagesWithReservedMapping(
     _In_ PMDL Mdl,
     _In_ MEMORY_CACHING_TYPE CacheType)
 {
-    ULONG64 Returned = (ULONG64)(ULONG_PTR)ALIGN_DOWN_POINTER_BY(MappingAddress, 16);
     ULONG64 Base = (ULONG64)(ULONG_PTR)PAGE_ALIGN(MappingAddress);
-    PMI_PTE Slot = MiPtLookup(&MiSystem.SystemSpace, Base - 2 * PAGE_SIZE, NULL);
-    PMI_PTE TagSlot = MiPtLookup(&MiSystem.SystemSpace, Base - PAGE_SIZE, NULL);
+    ULONG64 HeaderBase;
+    ULONG64 ReservationBase;
+    PMI_PTE Slot;
+    PMI_PTE TagSlot;
+    ULONG TotalPages;
     ULONG Count = ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), Mdl->ByteCount);
     ULONG Type = (ULONG)CacheType;
 
     if (Type >= MmMaximumCacheType)
         return NULL;
 
+    if (!MiFindSystemPteReservation(&MiSystem, Base, &HeaderBase, NULL))
+        return NULL;
+
+    ReservationBase = HeaderBase + 2 * PAGE_SIZE;
+    if (Base < ReservationBase)
+        return NULL;
+
+    Slot = MiPtLookup(&MiSystem.SystemSpace, HeaderBase, NULL);
+    TagSlot = MiPtLookup(&MiSystem.SystemSpace, HeaderBase + PAGE_SIZE, NULL);
     ASSERT(Slot != NULL && TagSlot != NULL);
     ASSERT(!MiArchPteIsValid(MiArchPteRead(Slot)) && !MiArchPteIsValid(MiArchPteRead(TagSlot)));
-    ASSERT((MiArchPteRead(Slot) >> 1) != 0);
+    TotalPages = (ULONG)(MiArchPteRead(Slot) >> 1);
+    ASSERT(TotalPages != 0);
     ASSERT(Mdl->ByteOffset < PAGE_SIZE);
-    /* FIXME: MappingAddress must be the reservation start; Windows also takes an address inside it */
     if ((ULONG)(MiArchPteRead(TagSlot) >> 1) != PoolTag)
         KeBugCheckEx(SYSTEM_PTE_MISUSE, 0x104, (ULONG_PTR)MappingAddress, PoolTag, MiArchPteRead(TagSlot) >> 1);
 
-    if (Count > (ULONG)(MiArchPteRead(Slot) >> 1))
+    if (((Base - ReservationBase) >> PAGE_SHIFT) >= TotalPages || Count > TotalPages)
         return NULL;
 
-    if (!NT_SUCCESS(MiSystemMapFrames(&MiSystem, Base, (const MI_FRAME_NUMBER *)MmGetMdlPfnArray(Mdl), Count,
+    if (!NT_SUCCESS(MiSystemMapFrames(&MiSystem, ReservationBase, (const MI_FRAME_NUMBER *)MmGetMdlPfnArray(Mdl), Count,
                                       MI_PROT_READWRITE,
                                       MI_LEAF_PFN_CACHE |
                                       ((Type == MmNonCached || Type == MmNonCachedUnordered) ? MI_LEAF_NOCACHE :
@@ -106,7 +117,7 @@ MmMapLockedPagesWithReservedMapping(
         return NULL;
     }
 
-    Mdl->MappedSystemVa = (PVOID)(ULONG_PTR)(Returned + Mdl->ByteOffset);
+    Mdl->MappedSystemVa = (PVOID)(ULONG_PTR)(ReservationBase + Mdl->ByteOffset);
     Mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
     return Mdl->MappedSystemVa;
 }
