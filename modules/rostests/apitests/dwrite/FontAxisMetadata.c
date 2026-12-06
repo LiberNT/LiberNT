@@ -5124,10 +5124,11 @@ static void test_colr_run_formats(IDWriteFactory7 *factory, const WCHAR *directo
     for (i = 0; i < ARRAYSIZE(cases); ++i)
     {
         IDWriteColorGlyphRunEnumerator1 *layers = NULL;
+        DWRITE_MEASURING_MODE mode = i == 1 ? DWRITE_MEASURING_MODE_GDI_CLASSIC : DWRITE_MEASURING_MODE_NATURAL;
         BOOL has_run = FALSE;
 
         hr = IDWriteFactory7_TranslateColorGlyphRun(factory, origin, &run, NULL, cases[i].request,
-                DWRITE_MEASURING_MODE_NATURAL, NULL, 0, &layers);
+                mode, NULL, 0, &layers);
         ok(hr == cases[i].result && !!layers == SUCCEEDED(cases[i].result),
            "Translating formats %#x returned %#lx, enumerator %p.\n", cases[i].request, hr, layers);
         if (!layers)
@@ -5142,9 +5143,10 @@ static void test_colr_run_formats(IDWriteFactory7 *factory, const WCHAR *directo
             if (FAILED(hr) || !has_run)
                 break;
             hr = IDWriteColorGlyphRunEnumerator1_GetCurrentRun(layers, &layer);
-            ok(hr == S_OK && layer && layer->glyphImageFormat == expected,
-               "Run %u for formats %#x returned %#lx and format %#x, expected %#x.\n", j, cases[i].request, hr,
-               layer ? layer->glyphImageFormat : 0, expected);
+            ok(hr == S_OK && layer && layer->glyphImageFormat == expected && layer->measuringMode == mode,
+               "Run %u for formats %#x returned %#lx, format %#x and mode %u, expected format %#x and mode %u.\n",
+               j, cases[i].request, hr, layer ? layer->glyphImageFormat : 0,
+               layer ? layer->measuringMode : 0, expected, mode);
         }
         hr = IDWriteColorGlyphRunEnumerator1_MoveNext(layers, &has_run);
         ok(hr == S_OK && !has_run, "Advancing past all color runs returned %#lx, present %d.\n", hr, has_run);
@@ -5216,6 +5218,15 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
         {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 96, 1, {4}, {17}},
         {DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 0xffff, 132, 1, {3}, {17}},
     };
+    static const struct expected_color_run gdi_tiff[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_TIFF, 0xffff, 40, 6, {4, 5, 3, 4, 5, 3},
+         {17.994140625f, 37, 0, 17.994140625f, 37, 0}},
+    };
+    static const struct expected_color_run sideways_gdi_tiff[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_TIFF, 0xffff, 40, 6, {4, 5, 3, 4, 5, 3}, {37, 37, 37, 37, 37, 37}},
+    };
     static const DWRITE_MATRIX vertical_scale = {1.0f, 0.0f, 0.0f, 2.0f, 11.0f, 13.0f};
     static const DWRITE_MATRIX shear = {1.0f, 0.4f, 0.0f, 1.0f, 0.0f, 0.0f};
     static const struct
@@ -5229,30 +5240,35 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
         const struct expected_color_run *runs;
         UINT32 count;
         const DWRITE_MATRIX *transform;
+        DWRITE_MEASURING_MODE measuring_mode;
     } cases[] =
     {
-        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, svg, ARRAYSIZE(svg), NULL},
+        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, svg, ARRAYSIZE(svg), NULL, DWRITE_MEASURING_MODE_NATURAL},
         {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_SVG,
-         24, 0, 1, FALSE, png, ARRAYSIZE(png), NULL},
-        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG, 24, 0, 0, TRUE, sideways_png, ARRAYSIZE(sideways_png), NULL},
+         24, 0, 1, FALSE, png, ARRAYSIZE(png), NULL, DWRITE_MEASURING_MODE_NATURAL},
+        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG, 24, 0, 0, TRUE, sideways_png, ARRAYSIZE(sideways_png), NULL, DWRITE_MEASURING_MODE_NATURAL},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         24, 3, 0, FALSE, png_tiff, ARRAYSIZE(png_tiff), NULL},
+         24, 3, 0, FALSE, png_tiff, ARRAYSIZE(png_tiff), NULL, DWRITE_MEASURING_MODE_NATURAL},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         48, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), NULL},
+         48, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), NULL, DWRITE_MEASURING_MODE_NATURAL},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         24.49f, 0, 0, FALSE, png_tiff, ARRAYSIZE(png_tiff), NULL},
+         24.49f, 0, 0, FALSE, png_tiff, ARRAYSIZE(png_tiff), NULL, DWRITE_MEASURING_MODE_NATURAL},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         24.5f, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), NULL},
+         24.5f, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), NULL, DWRITE_MEASURING_MODE_NATURAL},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         24, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), &vertical_scale},
+         24, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), &vertical_scale, DWRITE_MEASURING_MODE_NATURAL},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         21, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), &shear},
+         21, 0, 0, FALSE, tiff, ARRAYSIZE(tiff), &shear, DWRITE_MEASURING_MODE_NATURAL},
         {L"COLRSVG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_COLR |
-         DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, colr_svg, ARRAYSIZE(colr_svg), NULL},
+         DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, colr_svg, ARRAYSIZE(colr_svg), NULL, DWRITE_MEASURING_MODE_NATURAL},
         {L"BGRA1.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8,
-         24, 0, 0, FALSE, bgra, ARRAYSIZE(bgra), NULL},
+         24, 0, 0, FALSE, bgra, ARRAYSIZE(bgra), NULL, DWRITE_MEASURING_MODE_NATURAL},
         {L"JPEG48.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_PNG |
-         DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 24, 0, 0, FALSE, png_jpeg, ARRAYSIZE(png_jpeg), NULL},
+         DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 24, 0, 0, FALSE, png_jpeg, ARRAYSIZE(png_jpeg), NULL, DWRITE_MEASURING_MODE_NATURAL},
+        {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+         37, 0, 0, FALSE, gdi_tiff, ARRAYSIZE(gdi_tiff), NULL, DWRITE_MEASURING_MODE_GDI_NATURAL},
+        {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+         37, 0, 0, TRUE, sideways_gdi_tiff, ARRAYSIZE(sideways_gdi_tiff), NULL, DWRITE_MEASURING_MODE_GDI_CLASSIC},
     };
     const D2D1_POINT_2F origin = {40.0f, 7.0f};
     UINT32 i, j, g;
@@ -5275,12 +5291,13 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
         run.fontEmSize = cases[i].em;
         run.glyphCount = ARRAYSIZE(glyphs);
         run.glyphIndices = glyphs;
-        run.glyphAdvances = cases[i].sideways ? NULL : advances;
+        run.glyphAdvances = cases[i].sideways || cases[i].measuring_mode != DWRITE_MEASURING_MODE_NATURAL
+                ? NULL : advances;
         run.glyphOffsets = offsets;
         run.bidiLevel = cases[i].bidi_level;
         run.isSideways = cases[i].sideways;
         hr = IDWriteFactory7_TranslateColorGlyphRun(factory, origin, &run, NULL, cases[i].formats,
-                DWRITE_MEASURING_MODE_NATURAL, cases[i].transform, cases[i].palette, &layers);
+                cases[i].measuring_mode, cases[i].transform, cases[i].palette, &layers);
         ok(hr == S_OK && layers, "Color-run case %u returned %#lx, enumerator %p.\n", i, hr, layers);
 
         if (layers)
@@ -5305,9 +5322,10 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
                 ok(layer->baselineOriginX == x && layer->baselineOriginY == origin.y,
                    "Case %u run %u has origin (%f, %f), expected (%f, %f).\n", i, j,
                    layer->baselineOriginX, layer->baselineOriginY, x, origin.y);
-                ok(layer->glyphRun.bidiLevel == cases[i].bidi_level && layer->glyphRun.isSideways == cases[i].sideways,
-                   "Case %u run %u has bidi level %u and sideways flag %d.\n",
-                   i, j, layer->glyphRun.bidiLevel, layer->glyphRun.isSideways);
+                ok(layer->glyphRun.bidiLevel == cases[i].bidi_level && layer->glyphRun.isSideways == cases[i].sideways &&
+                   layer->measuringMode == DWRITE_MEASURING_MODE_NATURAL,
+                   "Case %u run %u has bidi level %u, sideways flag %d and measuring mode %d.\n",
+                   i, j, layer->glyphRun.bidiLevel, layer->glyphRun.isSideways, layer->measuringMode);
                 ok(layer->glyphRun.glyphCount == expected->count && layer->glyphRun.glyphIndices &&
                    layer->glyphRun.glyphAdvances && layer->glyphRun.glyphOffsets,
                    "Case %u run %u has %u glyphs, expected %u with geometry.\n", i, j,
