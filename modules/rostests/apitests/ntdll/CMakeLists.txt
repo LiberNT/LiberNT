@@ -109,6 +109,7 @@ list(APPEND SOURCE
     NtCreateFile.c
     NtCreateKey.c
     NtCreateKeyCached.c
+    ConDrvRelativeOpen.c
     NtCreateNamedPipeFile.c
     NtCreateProfile.c
     NtCreateSection.c
