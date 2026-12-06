@@ -164,6 +164,8 @@ typedef struct _ADDRESS_FILE {
     ULONG PendingKeepAliveCount;
     BOOLEAN PendingNoDelaySet;
     BOOLEAN PendingNoDelay;
+    KMUTEX ListenerCreation;
+    BOOLEAN ListenerAllowsReuse;
     struct _CONNECTION_ENDPOINT *Listener;
     /* Associated listener (see transport/tcp/accept.c) */
     IP_ADDRESS AddrCache;                 /* One entry address cache (destination
