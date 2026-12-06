@@ -9777,6 +9777,63 @@ static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWrite
     IDWriteTextAnalyzer_Release(analyzer);
 }
 
+static void check_variable_oblique_bearings(IDWriteFactory *factory, IDWriteFontFile *file)
+{
+    static const FLOAT weights[] = {400.0f, 100.0f, 900.0f};
+    static const INT32 right[][2][2] =
+    {
+        {{-192, -158}, {-199, -165}},
+        {{-182, -148}, {-189, -155}},
+        {{-209, -175}, {-216, -182}},
+    };
+    static const UINT16 glyphs[] = {1, 2};
+    IDWriteFontResource *resource;
+    IDWriteFactory6 *factory6;
+    unsigned int i, bold, glyph;
+    HRESULT hr;
+
+    hr = IDWriteFactory_QueryInterface(factory, &IID_IDWriteFactory6, (void **)&factory6);
+    if (FAILED(hr))
+    {
+        win_skip("Font resources are unavailable.\n");
+        return;
+    }
+    hr = IDWriteFactory6_CreateFontResource(factory6, file, 0, &resource);
+    ok(hr == S_OK, "Creating the variable oblique resource returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+
+    for (i = 0; i < ARRAY_SIZE(weights); ++i)
+    {
+        const DWRITE_FONT_AXIS_VALUE axis = {DWRITE_FONT_AXIS_TAG_WEIGHT, weights[i]};
+
+        for (bold = 0; bold < 2; ++bold)
+        {
+            DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_OBLIQUE;
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+            IDWriteFontFace5 *face;
+
+            if (bold) simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+            hr = IDWriteFontResource_CreateFontFace(resource, simulations, &axis, 1, &face);
+            ok(hr == S_OK, "Creating variable oblique face %u/%u returned %#lx.\n", i, bold, hr);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
+            ok(hr == S_OK, "Reading variable oblique bearings %u/%u returned %#lx.\n", i, bold, hr);
+            if (SUCCEEDED(hr))
+            {
+                for (glyph = 0; glyph < ARRAY_SIZE(glyphs); ++glyph)
+                    ok(metrics[glyph].rightSideBearing == right[i][bold][glyph],
+                            "Variable oblique right bearing %u/%u/%u was %d, expected %d.\n",
+                            i, bold, glyph, metrics[glyph].rightSideBearing, right[i][bold][glyph]);
+            }
+            IDWriteFontFace5_Release(face);
+        }
+    }
+
+    IDWriteFontResource_Release(resource);
+release_factory:
+    IDWriteFactory6_Release(factory6);
+}
+
 static void test_bold_design_width(void)
 {
     static const UINT16 glyph = 1;
@@ -9835,6 +9892,7 @@ static void test_bold_design_width(void)
         }
         IDWriteFontFace_Release(face);
     }
+    check_variable_oblique_bearings(factory, file);
     IDWriteFontFile_Release(file);
 
 unregister_loader:

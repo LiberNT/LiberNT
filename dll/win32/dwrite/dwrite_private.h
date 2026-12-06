@@ -643,7 +643,7 @@ struct dwrite_colorglyph {
 };
 
 extern UINT16 opentype_get_glyph_design_advance(struct dwrite_fontface *face, UINT16 glyph, BOOL vertical);
-extern void opentype_get_static_glyph_metrics(struct dwrite_fontface *face, const UINT16 *glyphs,
+extern void opentype_adjust_design_glyph_metrics(struct dwrite_fontface *face, const UINT16 *glyphs,
         UINT32 glyph_count, BOOL is_sideways, DWRITE_GLYPH_METRICS *metrics, INT32 *advances);
 extern BOOL fontface_glyph_has_contours(struct dwrite_fontface *fontface, UINT16 glyph);
 extern UINT32 fontface_get_design_bold_adjustment(const struct dwrite_fontface *fontface);
