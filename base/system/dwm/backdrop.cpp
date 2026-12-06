@@ -66,11 +66,47 @@ SetBrushColor(FLOAT *Dst, COLORREF Color, FLOAT Alpha)
     Dst[3] = Alpha;
 }
 
+static BOOL
+IsBackdropDark(const DWM_WIN *Window)
+{
+    if (Window->LayerFlags & DWM_WINDOW_DARK)
+        return TRUE;
+    if (Window->BackdropColor != 0)
+    {
+        ULONG Luma = (ULONG)GetRValue(Window->BackdropColor) * 299u +
+                     (ULONG)GetGValue(Window->BackdropColor) * 587u +
+                     (ULONG)GetBValue(Window->BackdropColor) * 114u;
+        return Luma < 128000u;
+    }
+    return FALSE;
+}
+
+static void
+InitBackdropConstants(DwmGpuConstants &Data, LONGLONG Left, LONGLONG Top,
+                      LONG Width, LONG Height, FLOAT WinAlpha, FLOAT CornerRadius)
+{
+    FLOAT HalfW = (FLOAT)Width * 0.5f;
+    FLOAT HalfH = (FLOAT)Height * 0.5f;
+
+    SetRectConstants(Data, Left, Top, Left + Width, Top + Height);
+    Data.ClientRect[0] = (FLOAT)Left + HalfW;
+    Data.ClientRect[1] = (FLOAT)Top + HalfH;
+    Data.ClientRect[2] = max(HalfW - CornerRadius, 0.0f);
+    Data.ClientRect[3] = max(HalfH - CornerRadius, 0.0f);
+    Data.SourceSize[0] = (FLOAT)Width;
+    Data.SourceSize[1] = (FLOAT)Height;
+    Data.SourceSize[2] = WinAlpha;
+    Data.SourceSize[3] = CornerRadius;
+    Data.Extra[1] = 1.0f;
+    Data.Extra[2] = 0.0f;
+    Data.Extra[3] = 1.0f;
+}
+
 static COLORREF
 ResolveSolidFallbackColor(const DWM_WIN *Window)
 {
     BOOL Active = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0;
-    BOOL Dark = (Window->LayerFlags & DWM_WINDOW_DARK) != 0;
+    BOOL Dark = IsBackdropDark(Window);
 
     if (Window->CaptionColor != DWM_COLOR_DEFAULT &&
         Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT)
@@ -415,27 +451,11 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         return FALSE;
 
     DwmGpuConstants Data = {};
-    LONG WinL = (LONG)Geometry.Left;
-    LONG WinT = (LONG)Geometry.Top;
-    LONG WinR = (LONG)(Geometry.Left + Geometry.Width);
-    LONG WinB = (LONG)(Geometry.Top + Geometry.Height);
-    FLOAT HalfW = (FLOAT)Geometry.Width * 0.5f;
-    FLOAT HalfH = (FLOAT)Geometry.Height * 0.5f;
     FLOAT CornerRadius = (FLOAT)min(Window->CornerRadius,
                                     (ULONG)min(Geometry.Width / 2, Geometry.Height / 2));
 
-    SetRectConstants(Data, WinL, WinT, WinR, WinB);
-    Data.ClientRect[0] = (FLOAT)Geometry.Left + HalfW;
-    Data.ClientRect[1] = (FLOAT)Geometry.Top + HalfH;
-    Data.ClientRect[2] = max(HalfW - CornerRadius, 0.0f);
-    Data.ClientRect[3] = max(HalfH - CornerRadius, 0.0f);
-    Data.SourceSize[0] = (FLOAT)Geometry.Width;
-    Data.SourceSize[1] = (FLOAT)Geometry.Height;
-    Data.SourceSize[2] = WinAlpha;
-    Data.SourceSize[3] = CornerRadius;
-    Data.Extra[1] = 1.0f;
-    Data.Extra[2] = 0.0f;
-    Data.Extra[3] = 1.0f;
+    InitBackdropConstants(Data, Geometry.Left, Geometry.Top,
+                          Geometry.Width, Geometry.Height, WinAlpha, CornerRadius);
 
     ID3D11ShaderResourceView *BackdropSrv = NULL;
 
@@ -453,7 +473,7 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         {
             LONG CanvasW = max(1L, DwmGpuInternalCanvasWidth());
             LONG CanvasH = max(1L, DwmGpuInternalCanvasHeight());
-            BOOL Dark = (Window->LayerFlags & DWM_WINDOW_DARK) != 0;
+            BOOL Dark = IsBackdropDark(Window);
             BOOL Alt = Plan.Effect == DwmBackdropEffectMicaAlt;
             COLORREF Tint = ResolveSolidFallbackColor(Window);
             FLOAT TintAlpha = Alt ? (Dark ? 0.72f : 0.76f) : (Dark ? 0.68f : 0.74f);
@@ -542,6 +562,33 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             continue;
         if (!DwmGpuInternalDraw(*Canvas, DwmShaderBackdrop, DwmGpuInternalClipDraw(Bands[i]),
                                 Data, BackdropSrv, BackdropSrv, TRUE, TRUE))
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+BOOL
+DwmBackdropRenderSolidBands(DwmGpuTexture &Canvas,
+                            LONGLONG Left, LONGLONG Top,
+                            LONG Width, LONG Height,
+                            const RECT *Bands, ULONG BandCount,
+                            COLORREF Color, FLOAT WinAlpha,
+                            FLOAT CornerRadius)
+{
+    if (BandCount == 0 || Bands == NULL || Width <= 0 || Height <= 0 || WinAlpha <= 0.0f)
+        return TRUE;
+
+    DwmGpuConstants Data = {};
+    InitBackdropConstants(Data, Left, Top, Width, Height, WinAlpha, CornerRadius);
+    SetBrushColor(Data.Brush, Color, 1.0f);
+
+    for (ULONG i = 0; i < BandCount; ++i)
+    {
+        if (DwmGpuInternalDrawIntersects(Bands[i]) &&
+            !DwmGpuInternalDraw(Canvas, DwmShaderBackdrop, DwmGpuInternalClipDraw(Bands[i]),
+                                Data, NULL, NULL, TRUE, TRUE))
         {
             return FALSE;
         }

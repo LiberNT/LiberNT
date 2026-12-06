@@ -1255,20 +1255,23 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
     iState = pcontext->Active ? FS_ACTIVE : FS_INACTIVE;
 
     /* Draw the caption background */
-    rcPart = *prcCurrent;
-    rcPart.bottom = rcPart.top + pcontext->CaptionHeight;
-    prcCurrent->top = rcPart.bottom;
-    if (GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL)
-        FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
-    else if (pcontext->DarkMode)
-        ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(pcontext));
-    else
-        DrawThemeBackground(pcontext->theme, pcontext->hDC, iPart, iState, &rcPart, NULL);
+    {
+        BOOL customTopCaption = !(pcontext->wi.dwStyle & WS_MINIMIZE) &&
+                                pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top <= (LONG)pcontext->wi.cyWindowBorders;
 
-    if (ThemeHasCustomCaptionInset(pcontext->hWnd, &pcontext->wi) ||
-        (!(pcontext->wi.dwStyle & WS_MINIMIZE) &&
-         pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top <= (LONG)pcontext->wi.cyWindowBorders))
-        return;
+        rcPart = *prcCurrent;
+        rcPart.bottom = rcPart.top + pcontext->CaptionHeight;
+        prcCurrent->top = rcPart.bottom;
+        if (GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL && customTopCaption)
+            FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
+        else if (pcontext->DarkMode)
+            ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(pcontext));
+        else
+            DrawThemeBackground(pcontext->theme, pcontext->hDC, iPart, iState, &rcPart, NULL);
+
+        if (ThemeHasCustomCaptionInset(pcontext->hWnd, &pcontext->wi) || customTopCaption)
+            return;
+    }
 
     rcContent = rcPart;
     rcContent.top += ThemeGetMaximizedTopOverhang(&pcontext->wi);

@@ -1332,7 +1332,6 @@ private:
         MARGINS margins = { 0, 0, 0, 0 };
         HICON icon = LoadIconW(m_Instance, MAKEINTRESOURCEW(IDI_LNTDRV));
         HMENU systemMenu = GetSystemMenu(m_hwnd, FALSE);
-        BITMAP bm;
         RECT rc;
         HDC hdc;
 
@@ -1356,13 +1355,7 @@ private:
             SendDlgItemMessageW(m_hwnd, IDC_FRAME_TITLE, WM_SETFONT, (WPARAM)m_TitleFont, FALSE);
         }
 
-        m_Watermark = (HBITMAP)LoadImageW(m_Instance, MAKEINTRESOURCEW(IDB_WATERMARK), IMAGE_BITMAP, 0, 0,
-                                          LR_CREATEDIBSECTION);
-        if (m_Watermark && GetObjectW(m_Watermark, sizeof(bm), &bm))
-        {
-            m_WatermarkSize.cx = bm.bmWidth;
-            m_WatermarkSize.cy = bm.bmHeight;
-        }
+        m_Watermark = LoadAlphaWatermark(m_Instance, IDB_WATERMARK, &m_WatermarkSize);
         hdc = GetDC(m_hwnd);
         m_Corner = MulDiv(8, hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96, 96);
         if (hdc)
@@ -1407,6 +1400,59 @@ private:
         GetWindowRect(m_hwnd, &window);
         SetWindowPos(m_hwnd, HWND_TOP, work.left + ((work.right - work.left) - (window.right - window.left)) / 2,
                      work.top + ((work.bottom - work.top) - (window.bottom - window.top)) / 2, 0, 0, SWP_NOSIZE);
+    }
+
+    static HBITMAP LoadAlphaWatermark(HINSTANCE instance, UINT resourceId, SIZE *outSize)
+    {
+        HBITMAP src = (HBITMAP)LoadImageW(instance, MAKEINTRESOURCEW(resourceId), IMAGE_BITMAP, 0, 0,
+                                          LR_CREATEDIBSECTION);
+        HBITMAP dst = NULL;
+        BITMAP bm = {};
+        BITMAPINFO bmi = {};
+        PULONG bits = NULL;
+        HDC hdc = NULL;
+
+        outSize->cx = 0;
+        outSize->cy = 0;
+        if (!src)
+            return NULL;
+        if (!GetObjectW(src, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0 ||
+            bm.bmWidth > 8192 || bm.bmHeight > 8192)
+        {
+            DeleteObject(src);
+            return NULL;
+        }
+
+        bmi.bmiHeader.biSize = sizeof(bmi.bmiHeader);
+        bmi.bmiHeader.biWidth = bm.bmWidth;
+        bmi.bmiHeader.biHeight = -bm.bmHeight;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        dst = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, (PVOID *)&bits, NULL, 0);
+        hdc = CreateCompatibleDC(NULL);
+        if (dst && bits && hdc &&
+            GetDIBits(hdc, src, 0, (UINT)bm.bmHeight, bits, &bmi, DIB_RGB_COLORS) == bm.bmHeight)
+        {
+            SIZE_T count = (SIZE_T)bm.bmWidth * (SIZE_T)bm.bmHeight;
+            for (SIZE_T i = 0; i < count; ++i)
+            {
+                ULONG px = bits[i] & 0x00FFFFFFu;
+                bits[i] = (px != 0) ? (0xFF000000u | px) : 0u;
+            }
+            outSize->cx = bm.bmWidth;
+            outSize->cy = bm.bmHeight;
+        }
+        else if (dst)
+        {
+            DeleteObject(dst);
+            dst = NULL;
+        }
+        if (hdc)
+            DeleteDC(hdc);
+        DeleteObject(src);
+        return dst;
     }
 
     void PaintColumn()

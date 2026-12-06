@@ -431,19 +431,6 @@ DrawCustomCaptionColorBands(DwmGpuTexture &Canvas, const DWM_WIN *Window,
     CliR += WinL;
     CliB += WinT;
 
-    DwmGpuConstants Data = {};
-    SetRectConstants(Data, WinL, WinT, WinR, WinB);
-    Data.ClientRect[0] = (FLOAT)WinL;
-    Data.ClientRect[1] = (FLOAT)WinT;
-    Data.ClientRect[2] = (FLOAT)WinR;
-    Data.ClientRect[3] = (FLOAT)WinB;
-    Data.SourceSize[0] = (FLOAT)Geometry.Width;
-    Data.SourceSize[1] = (FLOAT)Geometry.Height;
-    Data.SourceSize[2] = WinAlpha;
-    Data.SourceSize[3] = CornerRadius;
-    Data.Flags[0] = 0.0f;
-    SetBrushColor(Data.Brush, ResolveCaptionFrameColor(Window), 1.0f);
-
     RECT Bands[4];
     ULONG Count = 0;
     if (CliT > WinT && DwmGpuDamageBounds(&Bands[Count], CanvasW, CanvasH, WinL, WinT, WinR, CliT))
@@ -460,16 +447,9 @@ DrawCustomCaptionColorBands(DwmGpuTexture &Canvas, const DWM_WIN *Window,
             ++Count;
     }
 
-    for (ULONG i = 0; i < Count; ++i)
-    {
-        if (DwmGpuInternalDrawIntersects(Bands[i]) &&
-            !DwmGpuInternalDraw(Canvas, DwmShaderBackdrop, DwmGpuInternalClipDraw(Bands[i]),
-                                Data, NULL, NULL, TRUE, TRUE))
-        {
-            return FALSE;
-        }
-    }
-    return TRUE;
+    return DwmBackdropRenderSolidBands(Canvas, WinL, WinT, Geometry.Width, Geometry.Height,
+                                       Bands, Count, ResolveCaptionFrameColor(Window),
+                                       WinAlpha, CornerRadius);
 }
 
 static BOOL
@@ -615,7 +595,10 @@ DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
         BOOL HasLayer1Backdrop = Window->BackdropType >= DWM_BACKDROP_MAIN &&
                                  Window->BackdropType <= DWM_BACKDROP_TABBED &&
                                  Window->BackdropRegion != 0;
-        if ((Window->CaptionColor != DWM_COLOR_DEFAULT || !HasLayer1Backdrop) &&
+        BOOL Layer1CoversCaptionColor = HasLayer1Backdrop &&
+                                        Window->BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT;
+        if ((!HasLayer1Backdrop ||
+             (Window->CaptionColor != DWM_COLOR_DEFAULT && !Layer1CoversCaptionColor)) &&
             !DrawCustomCaptionColorBands(*Canvas, Window, Geometry, WinAlpha, CornerRadius))
         {
             return FALSE;
