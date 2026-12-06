@@ -10,7 +10,10 @@
 #include <stdio.h>
 #include <string.h>
 
+typedef size_t (__cdecl *ReadFn)(void *, size_t, size_t, size_t, FILE *);
+
 static unsigned InvalidParameters;
+static ReadFn CurrentRead;
 
 static void __cdecl CountInvalidParameter(const wchar_t *Expression,
                                           const wchar_t *Function,
@@ -82,8 +85,8 @@ static void CheckRead(const char *Label, size_t BufferSize, size_t ElementSize,
         fgetc(File);
     InvalidParameters = 0;
     errno = 7;
-    Result = fread_s(NullBuffer ? NULL : Buffer, BufferSize, ElementSize,
-                     ElementCount, NullStream ? NULL : File);
+    Result = CurrentRead(NullBuffer ? NULL : Buffer, BufferSize, ElementSize,
+                         ElementCount, NullStream ? NULL : File);
     Error = errno;
     Position = NullStream ? -9 : ftell(File);
     Eof = NullStream ? -9 : feof(File);
@@ -116,7 +119,7 @@ static void CheckSequence(void)
     memset(Buffer, 0x55, sizeof(Buffer));
     InvalidParameters = 0;
     errno = 7;
-    Result = fread_s(Buffer, 60, 4, 15, File);
+    Result = CurrentRead(Buffer, 60, 4, 15, File);
     Error = errno;
     ok(Result == 15, "seq-first result %lu\n", (unsigned long)Result);
     ok(Error == 7, "seq-first errno %d\n", Error);
@@ -129,7 +132,7 @@ static void CheckSequence(void)
     memset(Buffer, 0x55, sizeof(Buffer));
     InvalidParameters = 0;
     errno = 7;
-    Result = fread_s(Buffer, 4, 4, 1, File);
+    Result = CurrentRead(Buffer, 4, 4, 1, File);
     Error = errno;
     ok(Result == 1, "seq-exact result %lu\n", (unsigned long)Result);
     ok(Error == 7, "seq-exact errno %d\n", Error);
@@ -155,7 +158,7 @@ static void CheckPartialElement(void)
     fseek(File, 60, SEEK_SET);
     InvalidParameters = 0;
     errno = 7;
-    Result = fread_s(Buffer, 8, 8, 1, File);
+    Result = CurrentRead(Buffer, 8, 8, 1, File);
     Error = errno;
     ok(Result == 0, "partelem result %lu\n", (unsigned long)Result);
     ok(Error == 7, "partelem errno %d\n", Error);
@@ -167,10 +170,11 @@ static void CheckPartialElement(void)
     fclose(File);
 }
 
-START_TEST(secure_fread)
+static void RunSecureFreadMatrix(ReadFn Read)
 {
     _invalid_parameter_handler Previous;
 
+    CurrentRead = Read;
     Previous = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
     MakeInput();
     CheckRead("zero-size-null", 0, 0, 1, 1, 1, 0, 0,
@@ -206,4 +210,14 @@ START_TEST(secure_fread)
     CheckSequence();
     CheckPartialElement();
     _set_thread_local_invalid_parameter_handler(Previous);
+}
+
+START_TEST(secure_fread)
+{
+    RunSecureFreadMatrix(fread_s);
+}
+
+START_TEST(secure_fread_nolock)
+{
+    RunSecureFreadMatrix(_fread_nolock_s);
 }
