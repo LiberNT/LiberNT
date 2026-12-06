@@ -107,9 +107,12 @@ windows/inf/wmiacpi.inf
 windows/inf/wpdmtp.inf
 windows/microsoft.net/framework/v2.0.50727/fusion.dll
 windows/microsoft.net/framework/v4.0.30319/fusion.dll
+windows/microsoft.net/framework/v4.0.30319/wminet_utils.dll
 windows/microsoft.net/framework64/v2.0.50727/fusion.dll
 windows/microsoft.net/framework64/v4.0.30319/fusion.dll
+windows/microsoft.net/framework64/v4.0.30319/wminet_utils.dll
 windows/microsoft.net/frameworkarm64/v4.0.30319/fusion.dll
+windows/microsoft.net/frameworkarm64/v4.0.30319/wminet_utils.dll
 windows/notepad.exe
 windows/regedit.exe
 windows/resources/themes/aero/aero.msstyles
