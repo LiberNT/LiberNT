@@ -436,6 +436,7 @@ struct dwrite_colorglyphenum
     DWRITE_COLOR_GLYPH_RUN1 colorrun; /* returned with GetCurrentRun() */
     DWRITE_GLYPH_RUN run;             /* base run */
     UINT32 palette;                   /* palette index to get layer color from */
+    DWRITE_GLYPH_IMAGE_FORMATS outline_format;
     FLOAT *advances;                  /* original or measured advances for base glyphs */
     FLOAT *color_advances;            /* returned color run points to this */
     DWRITE_GLYPH_OFFSET *offsets;     /* original offsets, or NULL */
@@ -7383,6 +7384,7 @@ static BOOL colorglyphenum_build_color_run(struct dwrite_colorglyphenum *glyphen
         colorrun->baselineOriginY = glyphenum->origin.y;
         colorrun->glyphRun.glyphCount = glyphenum->run.glyphCount;
         colorrun->paletteIndex = 0xffff;
+        colorrun->glyphImageFormat = glyphenum->outline_format;
         memset(&colorrun->runColor, 0, sizeof(colorrun->runColor));
         glyphenum->has_regular_glyphs = FALSE;
         return TRUE;
@@ -7442,6 +7444,7 @@ static BOOL colorglyphenum_build_color_run(struct dwrite_colorglyphenum *glyphen
     if (colorrun->glyphRun.glyphCount)
         glyphenum->color_advances[colorrun->glyphRun.glyphCount-1] = 0.0f;
 
+    colorrun->glyphImageFormat = glyphenum->outline_format | DWRITE_GLYPH_IMAGE_FORMATS_COLR;
     return colorrun->glyphRun.glyphCount > 0;
 }
 
@@ -7528,6 +7531,7 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     if (!colorfont)
         return DWRITE_E_NOCOLOR;
 
+    formats &= fontface->glyph_image_formats;
     if (!(formats & (DWRITE_GLYPH_IMAGE_FORMATS_COLR |
                      DWRITE_GLYPH_IMAGE_FORMATS_SVG |
                      DWRITE_GLYPH_IMAGE_FORMATS_PNG |
@@ -7558,6 +7562,7 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     colorglyphenum->run.glyphAdvances = NULL;
     colorglyphenum->run.glyphOffsets = NULL;
     colorglyphenum->palette = palette;
+    colorglyphenum->outline_format = formats & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF);
     memset(&colorglyphenum->colr, 0, sizeof(colorglyphenum->colr));
     colorglyphenum->colr.exists = TRUE;
     get_fontface_table(&fontface->IDWriteFontFace5_iface, MS_COLR_TAG, &colorglyphenum->colr);
@@ -7600,7 +7605,6 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     colorglyphenum->colorrun.glyphRun.glyphOffsets = colorglyphenum->color_offsets;
     colorglyphenum->colorrun.glyphRunDescription = NULL; /* FIXME */
     colorglyphenum->colorrun.measuringMode = measuring_mode;
-    colorglyphenum->colorrun.glyphImageFormat = DWRITE_GLYPH_IMAGE_FORMATS_NONE; /* FIXME */
 
     if (run->glyphAdvances)
         memcpy(colorglyphenum->advances, run->glyphAdvances, run->glyphCount * sizeof(FLOAT));
