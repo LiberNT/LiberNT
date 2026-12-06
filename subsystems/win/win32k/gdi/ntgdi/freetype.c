@@ -7015,6 +7015,53 @@ IntGetRealGlyph(
     return realglyph;
 }
 
+static BOOL
+IntGetRealGlyphAdvance(
+    _Inout_ PFONT_CACHE_ENTRY Cache,
+    _Out_ FT_Pos *pAdvance64)
+{
+    FT_BitmapGlyph realglyph;
+    FT_GlyphSlot glyph;
+    FT_WinFNT_HeaderRec WinFNT;
+    LONG ScaleX = 1, ScaleY = 1;
+    FT_Int32 LoadFlags;
+    INT error;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+    ASSERT(pAdvance64 != NULL);
+    ASSERT(RtlEqualMemory(&Cache->Hashed.matTransform, &identityMat, sizeof(identityMat)));
+
+    Cache->dwHash = IntGetHash(&Cache->Hashed, sizeof(Cache->Hashed) / sizeof(DWORD));
+
+    realglyph = IntFindGlyphCache(Cache);
+    if (realglyph)
+    {
+        *pAdvance64 = realglyph->root.advance.x >> 10;
+        return TRUE;
+    }
+
+    LoadFlags = IntGetGlyphLoadFlags(Cache->Hashed.Face);
+    error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags);
+    if (error)
+        error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, LoadFlags | FT_LOAD_NO_HINTING);
+    if (error)
+    {
+        DPRINT1("WARNING: Failed to load glyph! [index: %d]\n", Cache->Hashed.GlyphIndex);
+        return FALSE;
+    }
+
+    glyph = Cache->Hashed.Face->glyph;
+    *pAdvance64 = IntGetGlyphAdvance64(glyph);
+    if (Cache->Hashed.Aspect.Emu.Bold)
+        *pAdvance64 += 1 << 6;
+
+    if (!FT_IS_SCALABLE(Cache->Hashed.Face) && !FT_Get_WinFNT_Header(Cache->Hashed.Face, &WinFNT))
+        IntGetRasterFontScale(&WinFNT, Cache->Hashed.lfHeight, Cache->Hashed.lfWidth, &ScaleX, &ScaleY);
+    ASSERT(ScaleX >= 1);
+    *pAdvance64 *= ScaleX;
+    return TRUE;
+}
+
 BOOL
 FASTCALL
 TextIntGetTextExtentPoint(
@@ -7029,7 +7076,7 @@ TextIntGetTextExtentPoint(
     _In_ FLONG fl)
 {
     PFONTGDI FontGDI;
-    FT_BitmapGlyph realglyph;
+    FT_Pos Advance64;
     INT glyph_index, i, nTenthsOfDegrees;
     ULONGLONG TotalWidth64 = 0;
     LOGFONTW *plf;
@@ -7123,12 +7170,12 @@ TextIntGetTextExtentPoint(
                                                (fl & GTEF_INDICES));
         Cache.Hashed.GlyphIndex = glyph_index;
 
-        realglyph = IntGetRealGlyph(&Cache);
-        if (!realglyph)
+        if (!IntGetRealGlyphAdvance(&Cache, &Advance64))
             break;
+        ASSERT(Advance64 >= 0);
 
         /* Retrieve kerning distance */
-        TotalWidth64 += realglyph->root.advance.x >> 10;
+        TotalWidth64 += Advance64;
         if (!Scale.bScaled)
             TotalWidth64 += (ULONGLONG)((LONGLONG)dc->pdcattr->lTextExtra * 64);
 
