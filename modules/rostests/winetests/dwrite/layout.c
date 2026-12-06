@@ -6680,6 +6680,57 @@ static void test_font_line_gap(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_mixed_height_hit_boxes(void)
+{
+    DWRITE_LINE_METRICS normal, mixed;
+    DWRITE_HIT_TEST_METRICS hit;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFactory *factory;
+    BOOL trailing, inside;
+    FLOAT x, y, top, hit_x;
+    UINT32 count;
+    HRESULT hr;
+
+    factory = create_factory();
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    hr = IDWriteFactory_CreateTextLayout(factory, L"AA", 2, format, 100.0f, 100.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_GetLineMetrics(layout, &normal, 1, &count);
+    ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+    hr = IDWriteTextLayout_SetFontSize(layout, 30.0f, (DWRITE_TEXT_RANGE){1, 1});
+    ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_GetLineMetrics(layout, &mixed, 1, &count);
+    ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+
+    top = mixed.baseline - normal.baseline;
+    hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &hit);
+    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+    ok(float_eq(hit.top, top) && float_eq(hit.height, normal.height),
+            "Short run top %f height %f, expected %f and %f.\n", hit.top, hit.height, top, normal.height);
+    hit_x = hit.left + hit.width * 0.5f;
+    hr = IDWriteTextLayout_HitTestPoint(layout, hit_x, top * 0.5f, &trailing, &inside, &hit);
+    ok(hr == S_OK && !inside, "HitTestPoint returned %#lx, inside %d.\n", hr, inside);
+    ok(hit.textPosition == 0 && float_eq(hit.top, top) && float_eq(hit.height, normal.height),
+            "Short run point returned position %u, top %f and height %f.\n", hit.textPosition, hit.top, hit.height);
+
+    hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, FALSE, &x, &y, &hit);
+    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+    ok(hit.top == 0.0f && float_eq(hit.height, mixed.height),
+            "Tall run top %f height %f, expected 0.0 and %f.\n", hit.top, hit.height, mixed.height);
+
+    hr = IDWriteTextLayout_HitTestTextRange(layout, 0, 2, 0.0f, 0.0f, &hit, 1, &count);
+    ok(hr == S_OK && count == 1, "HitTestTextRange returned %#lx with %u rectangles.\n", hr, count);
+    ok(hit.top == 0.0f && float_eq(hit.height, mixed.height),
+            "Selection top %f height %f, expected 0.0 and %f.\n", hit.top, hit.height, mixed.height);
+
+    IDWriteTextLayout_Release(layout);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_GetOverhangMetrics(void)
 {
     static const struct overhangs_test
@@ -9625,6 +9676,7 @@ START_TEST(layout)
     test_line_spacing();
     test_proportional_line_leading();
     test_font_line_gap();
+    test_mixed_height_hit_boxes();
     test_GetOverhangMetrics();
     test_natural_glyph_overhang();
     test_clipped_layout_overhang();

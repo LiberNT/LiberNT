@@ -4986,6 +4986,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
     candidate.isText = TRUE;
     LIST_FOR_EACH_ENTRY(run, &line->runs, struct layout_effective_run, line_entry)
     {
+        DWRITE_HIT_TEST_METRICS bounds = candidate;
         FLOAT left = run->left + run->align_dx, before = 0.0f;
         UINT32 cluster = run->first_cluster, position = run->start_position;
 
@@ -5006,16 +5007,20 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
             layout_consider_point_hit(x, &object, &hit);
             continue;
         }
-        candidate.bidiLevel = run->bidi_level;
+#ifdef __REACTOS__
+        bounds.top = run->origin.y + shift_y - run->run->baseline;
+        bounds.height = run->run->height;
+#endif
+        bounds.bidiLevel = run->bidi_level;
         for (; cluster < layout->cluster_count && position < run->start_position + run->length; ++cluster)
         {
             const DWRITE_CLUSTER_METRICS *cluster_metrics = &layout->clustermetrics[cluster];
 
-            candidate.textPosition = position;
-            candidate.length = cluster_metrics->isNewline ? 1 : cluster_metrics->length;
-            candidate.width = cluster_metrics->width;
-            candidate.left = run->bidi_level & 1 ? left + run->width - before - candidate.width : left + before;
-            layout_consider_point_hit(x, &candidate, &hit);
+            bounds.textPosition = position;
+            bounds.length = cluster_metrics->isNewline ? 1 : cluster_metrics->length;
+            bounds.width = cluster_metrics->width;
+            bounds.left = run->bidi_level & 1 ? left + run->width - before - bounds.width : left + before;
+            layout_consider_point_hit(x, &bounds, &hit);
             position += cluster_metrics->length;
             before += cluster_metrics->width;
         }
@@ -5146,8 +5151,13 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         {
             metrics->left += get_cluster_range_width(layout, run->first_cluster, cluster);
         }
+#ifdef __REACTOS__
+        metrics->top = run->origin.y - run->run->baseline;
+        metrics->height = run->run->height;
+#else
         metrics->top = run->origin.y - run->line->baseline;
         metrics->height = run->line->height;
+#endif
         metrics->isText = TRUE;
         metrics->isTrimmed = FALSE;
     }
