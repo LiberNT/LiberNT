@@ -239,6 +239,7 @@ list(APPEND SOURCE
     secure_strtime.c
     secure_streamout.c
     secure_searchenv.c
+    secure_bulkcvt.c
     secure_scanstr.c
     secure_streamin.c
     secure_mbstok.c
