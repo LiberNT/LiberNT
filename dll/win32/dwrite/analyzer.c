@@ -279,7 +279,11 @@ system_fallback_config[] =
 #else
     { "0980-09FF",              L"Noto Sans Bengali" },
 #endif
+#ifdef __REACTOS__
+    { "0A00-0A7F",              L"Noto Sans Gurmukhi, FreeSans" },
+#else
     { "0A00-0A7F",              L"Noto Sans Gurmukhi" },
+#endif
     { "0A80-0AFF",              L"Noto Sans Gujarati" },
     { "0B00-0B7F",              L"Noto Sans Oriya" },
     { "0B80-0BFF",              L"Noto Sans Tamil" },
