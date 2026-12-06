@@ -425,6 +425,13 @@ struct dwrite_glyphrunanalysis
     UINT32 max_glyph_bitmap_size;
 };
 
+struct color_run_glyph
+{
+    struct dwrite_colorglyph colr;
+    DWRITE_GLYPH_IMAGE_FORMATS format;
+    UINT16 index;
+};
+
 struct dwrite_colorglyphenum
 {
     IDWriteColorGlyphRunEnumerator1 IDWriteColorGlyphRunEnumerator1_iface;
@@ -434,7 +441,10 @@ struct dwrite_colorglyphenum
 
     IDWriteFontFace5 *fontface;       /* for convenience */
     DWRITE_COLOR_GLYPH_RUN1 colorrun; /* returned with GetCurrentRun() */
-    DWRITE_GLYPH_RUN run;             /* base run */
+    UINT32 glyph_count;
+    UINT32 bidi_level;
+    UINT32 position;
+    FLOAT distance;
     UINT32 palette;                   /* palette index to get layer color from */
     DWRITE_GLYPH_IMAGE_FORMATS outline_format;
     FLOAT *advances;                  /* original or measured advances for base glyphs */
@@ -442,10 +452,8 @@ struct dwrite_colorglyphenum
     DWRITE_GLYPH_OFFSET *offsets;     /* original offsets, or NULL */
     DWRITE_GLYPH_OFFSET *color_offsets; /* returned color run offsets, or NULL */
     UINT16 *glyphindices;             /* returned color run points to this */
-    struct dwrite_colorglyph *glyphs; /* current glyph color info */
+    struct color_run_glyph *glyphs;
     BOOL has_regular_glyphs;          /* TRUE if there's any glyph without a color */
-    UINT16 current_layer;             /* enumerator position, updated with MoveNext */
-    UINT16 max_layer_num;             /* max number of layers for this run */
     struct dwrite_fonttable colr;     /* used to access layers */
 };
 
@@ -7344,128 +7352,118 @@ static ULONG WINAPI colorglyphenum_Release(IDWriteColorGlyphRunEnumerator1 *ifac
     return refcount;
 }
 
-static FLOAT get_glyph_origin(const struct dwrite_colorglyphenum *glyphenum, UINT32 g)
-{
-    BOOL is_rtl = glyphenum->run.bidiLevel & 1;
-    FLOAT origin = 0.0f;
-
-    if (g == 0)
-        return 0.0f;
-
-    while (g--)
-        origin += is_rtl ? -glyphenum->advances[g] : glyphenum->advances[g];
-    return origin;
-}
-
-static BOOL colorglyphenum_build_color_run(struct dwrite_colorglyphenum *glyphenum)
+static void colorglyphenum_build_regular_run(struct dwrite_colorglyphenum *glyphenum)
 {
     DWRITE_COLOR_GLYPH_RUN1 *colorrun = &glyphenum->colorrun;
-    FLOAT advance_adj = 0.0f;
-    BOOL got_palette_index;
-    UINT32 g;
+    UINT32 i;
 
-    /* start with regular glyphs */
-    if (glyphenum->current_layer == 0 && glyphenum->has_regular_glyphs) {
-        UINT32 first_glyph = 0;
+    for (i = 0; i < glyphenum->glyph_count; ++i)
+        glyphenum->glyphindices[i] = glyphenum->glyphs[i].format ? 1 : glyphenum->glyphs[i].index;
+    memcpy(glyphenum->color_advances, glyphenum->advances, glyphenum->glyph_count * sizeof(*glyphenum->advances));
+    if (glyphenum->offsets)
+        memcpy(glyphenum->color_offsets, glyphenum->offsets, glyphenum->glyph_count * sizeof(*glyphenum->offsets));
 
-        for (g = 0; g < glyphenum->run.glyphCount; g++) {
-            if (glyphenum->glyphs[g].num_layers == 0) {
-                glyphenum->glyphindices[g] = glyphenum->glyphs[g].glyph;
-                first_glyph = min(first_glyph, g);
-            }
-            else
-                glyphenum->glyphindices[g] = 1;
-            glyphenum->color_advances[g] = glyphenum->advances[g];
-            if (glyphenum->color_offsets)
-                glyphenum->color_offsets[g] = glyphenum->offsets[g];
-        }
+    colorrun->baselineOriginX = glyphenum->origin.x;
+    colorrun->glyphRun.glyphCount = glyphenum->glyph_count;
+    colorrun->glyphImageFormat = glyphenum->outline_format;
+    glyphenum->has_regular_glyphs = FALSE;
+}
 
-        colorrun->baselineOriginX = glyphenum->origin.x + get_glyph_origin(glyphenum, first_glyph);
-        colorrun->baselineOriginY = glyphenum->origin.y;
-        colorrun->glyphRun.glyphCount = glyphenum->run.glyphCount;
-        colorrun->paletteIndex = 0xffff;
-        colorrun->glyphImageFormat = glyphenum->outline_format;
-        memset(&colorrun->runColor, 0, sizeof(colorrun->runColor));
-        glyphenum->has_regular_glyphs = FALSE;
-        return TRUE;
+static void colorglyphenum_build_colr_run(struct dwrite_colorglyphenum *glyphenum)
+{
+    DWRITE_COLOR_GLYPH_RUN1 *colorrun = &glyphenum->colorrun;
+    UINT32 i = glyphenum->position;
+    struct dwrite_colorglyph *glyph = &glyphenum->glyphs[i].colr;
+
+    colorrun->glyphImageFormat |= glyphenum->outline_format;
+    colorrun->paletteIndex = glyph->palette_index;
+    colorrun->glyphRun.glyphCount = 1;
+    glyphenum->glyphindices[0] = glyph->glyph;
+    if (glyphenum->offsets)
+        glyphenum->color_offsets[0] = glyphenum->offsets[i];
+    if (glyph->palette_index != 0xffff)
+        IDWriteFontFace5_GetPaletteEntries(glyphenum->fontface, glyphenum->palette,
+                glyph->palette_index, 1, &colorrun->runColor);
+
+    opentype_colr_next_glyph(&glyphenum->colr, glyph);
+    if (glyph->layer == glyph->num_layers)
+    {
+        glyphenum->distance += glyphenum->advances[i];
+        ++glyphenum->position;
     }
-    else {
-        colorrun->glyphRun.glyphCount = 0;
-        got_palette_index = FALSE;
-    }
+}
 
-    advance_adj = 0.0f;
-    for (g = 0; g < glyphenum->run.glyphCount; g++) {
+static void colorglyphenum_build_image_run(struct dwrite_colorglyphenum *glyphenum)
+{
+    DWRITE_COLOR_GLYPH_RUN1 *colorrun = &glyphenum->colorrun;
+    FLOAT first_advance = glyphenum->color_advances[0], gap = 0.0f;
+    UINT32 count = 0, i;
 
-        glyphenum->glyphindices[g] = 1;
+    for (i = glyphenum->position; i < glyphenum->glyph_count; ++i)
+    {
+        const struct color_run_glyph *glyph = &glyphenum->glyphs[i];
+        FLOAT advance = glyphenum->advances[i];
 
-        /* all glyph layers were returned */
-        if (glyphenum->glyphs[g].layer == glyphenum->glyphs[g].num_layers) {
-            advance_adj += glyphenum->advances[g];
+        if (glyph->format && glyph->format != colorrun->glyphImageFormat)
+            break;
+
+        glyphenum->distance += advance;
+        if (!glyph->format)
+        {
+            gap += advance;
             continue;
         }
 
-        if (glyphenum->current_layer == glyphenum->glyphs[g].layer && (!got_palette_index || colorrun->paletteIndex == glyphenum->glyphs[g].palette_index)) {
-            UINT32 index = colorrun->glyphRun.glyphCount;
-            if (!got_palette_index) {
-                colorrun->paletteIndex = glyphenum->glyphs[g].palette_index;
-                /* use foreground color or request one from the font */
-                memset(&colorrun->runColor, 0, sizeof(colorrun->runColor));
-                if (colorrun->paletteIndex != 0xffff)
-                {
-                    HRESULT hr = IDWriteFontFace5_GetPaletteEntries(glyphenum->fontface, glyphenum->palette,
-                            colorrun->paletteIndex, 1, &colorrun->runColor);
-                    if (FAILED(hr))
-                        WARN("failed to get palette entry, fontface %p, palette %u, index %u, 0x%08lx\n", glyphenum->fontface,
-                            glyphenum->palette, colorrun->paletteIndex, hr);
-                }
-                /* found a glyph position new color run starts from, origin is "original origin + distance to this glyph" */
-                colorrun->baselineOriginX = glyphenum->origin.x + get_glyph_origin(glyphenum, g);
-                colorrun->baselineOriginY = glyphenum->origin.y;
-                glyphenum->color_advances[index] = glyphenum->advances[g];
-                got_palette_index = TRUE;
-            }
-
-            glyphenum->glyphindices[index] = glyphenum->glyphs[g].glyph;
-            /* offsets are relative to glyph origin, nothing to fix up */
-            if (glyphenum->color_offsets)
-                glyphenum->color_offsets[index] = glyphenum->offsets[g];
-            opentype_colr_next_glyph(&glyphenum->colr, glyphenum->glyphs + g);
-            if (index)
-                glyphenum->color_advances[index-1] += advance_adj;
-            colorrun->glyphRun.glyphCount++;
-            advance_adj = 0.0f;
-        }
-        else
-            advance_adj += glyphenum->advances[g];
+        if (count)
+            glyphenum->color_advances[count - 1] += gap;
+        gap = 0.0f;
+        glyphenum->glyphindices[count] = glyph->index;
+        glyphenum->color_advances[count] = advance;
+        if (glyphenum->offsets)
+            glyphenum->color_offsets[count] = glyphenum->offsets[i];
+        ++count;
     }
 
-    /* reset last advance */
-    if (colorrun->glyphRun.glyphCount)
-        glyphenum->color_advances[colorrun->glyphRun.glyphCount-1] = 0.0f;
-
-    colorrun->glyphImageFormat = glyphenum->outline_format | DWRITE_GLYPH_IMAGE_FORMATS_COLR;
-    return colorrun->glyphRun.glyphCount > 0;
+    /* Single-glyph runs retain the first advance of the preceding run. */
+    if (count == 1)
+        glyphenum->color_advances[0] = first_advance;
+    colorrun->glyphRun.glyphCount = count;
+    glyphenum->position = i;
 }
 
 static HRESULT WINAPI colorglyphenum_MoveNext(IDWriteColorGlyphRunEnumerator1 *iface, BOOL *has_run)
 {
     struct dwrite_colorglyphenum *glyphenum = impl_from_IDWriteColorGlyphRunEnumerator1(iface);
+    DWRITE_COLOR_GLYPH_RUN1 *colorrun = &glyphenum->colorrun;
+    UINT32 i;
 
     TRACE("%p, %p.\n", iface, has_run);
 
-    *has_run = FALSE;
+    colorrun->glyphRun.glyphCount = 0;
+    colorrun->paletteIndex = 0xffff;
+    memset(&colorrun->runColor, 0, sizeof(colorrun->runColor));
 
-    glyphenum->colorrun.glyphRun.glyphCount = 0;
-    while (glyphenum->current_layer < glyphenum->max_layer_num)
+    if (glyphenum->has_regular_glyphs)
+        colorglyphenum_build_regular_run(glyphenum);
+    else
     {
-        if (colorglyphenum_build_color_run(glyphenum))
-            break;
-        else
-            glyphenum->current_layer++;
+        for (i = glyphenum->position; i < glyphenum->glyph_count && !glyphenum->glyphs[i].format; ++i)
+            glyphenum->distance += glyphenum->advances[i];
+        glyphenum->position = i;
+
+        if (i < glyphenum->glyph_count)
+        {
+            colorrun->baselineOriginX = glyphenum->origin.x + (glyphenum->bidi_level & 1 ?
+                    -glyphenum->distance : glyphenum->distance);
+            colorrun->glyphImageFormat = glyphenum->glyphs[i].format;
+            if (colorrun->glyphImageFormat == DWRITE_GLYPH_IMAGE_FORMATS_COLR)
+                colorglyphenum_build_colr_run(glyphenum);
+            else
+                colorglyphenum_build_image_run(glyphenum);
+        }
     }
 
-    *has_run = glyphenum->colorrun.glyphRun.glyphCount > 0;
+    *has_run = colorrun->glyphRun.glyphCount > 0;
 
     return S_OK;
 }
@@ -7513,40 +7511,73 @@ static const IDWriteColorGlyphRunEnumerator1Vtbl colorglyphenumvtbl =
     colorglyphenum1_GetCurrentRun,
 };
 
+static HRESULT get_color_run_image_format(struct dwrite_fontface *fontface, UINT16 glyph, UINT32 ppem,
+        DWRITE_GLYPH_IMAGE_FORMATS formats, DWRITE_GLYPH_IMAGE_FORMATS *result)
+{
+    static const DWRITE_GLYPH_IMAGE_FORMATS bitmap_formats[] =
+    {
+        DWRITE_GLYPH_IMAGE_FORMATS_PNG,
+        DWRITE_GLYPH_IMAGE_FORMATS_JPEG,
+        DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+        DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8,
+    };
+    IDWriteFontFace5 *face = &fontface->IDWriteFontFace5_iface;
+    UINT32 best_ppem = 0;
+    unsigned int i;
+
+    *result = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+
+    for (i = 0; i < ARRAY_SIZE(bitmap_formats); ++i)
+    {
+        DWRITE_GLYPH_IMAGE_DATA data;
+        void *context;
+        HRESULT hr;
+
+        if (!(formats & bitmap_formats[i]))
+            continue;
+        hr = IDWriteFontFace5_GetGlyphImageData(face, glyph, ppem, bitmap_formats[i], &data, &context);
+        if (SUCCEEDED(hr) && data.imageData && (!best_ppem || is_closer_bitmap_strike(data.pixelsPerEm, best_ppem, ppem)))
+        {
+            *result = bitmap_formats[i];
+            best_ppem = data.pixelsPerEm;
+        }
+        IDWriteFontFace5_ReleaseGlyphImageData(face, context);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    if (!*result && (formats & DWRITE_GLYPH_IMAGE_FORMATS_SVG) && opentype_get_svg_glyph(fontface, glyph, NULL) == S_OK)
+        *result = DWRITE_GLYPH_IMAGE_FORMATS_SVG;
+
+    return S_OK;
+}
+
 HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
         const DWRITE_GLYPH_RUN_DESCRIPTION *rundescr, DWRITE_GLYPH_IMAGE_FORMATS formats, DWRITE_MEASURING_MODE measuring_mode,
         const DWRITE_MATRIX *transform, unsigned int palette, IDWriteColorGlyphRunEnumerator1 **ret)
 {
+    const DWRITE_GLYPH_IMAGE_FORMATS outline_formats = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF;
     struct dwrite_colorglyphenum *colorglyphenum;
-    BOOL colorfont, has_colored_glyph;
     struct dwrite_fontface *fontface;
+    BOOL has_colored_glyph = FALSE;
     unsigned int i;
+    UINT32 ppem = 1;
+    HRESULT hr;
 
     *ret = NULL;
 
     fontface = unsafe_impl_from_IDWriteFontFace(run->fontFace);
-
-    colorfont = IDWriteFontFace5_IsColorFont(&fontface->IDWriteFontFace5_iface) &&
-            IDWriteFontFace5_GetColorPaletteCount(&fontface->IDWriteFontFace5_iface) > palette;
-    if (!colorfont)
-        return DWRITE_E_NOCOLOR;
-
     formats &= fontface->glyph_image_formats;
-    if (!(formats & (DWRITE_GLYPH_IMAGE_FORMATS_COLR |
-                     DWRITE_GLYPH_IMAGE_FORMATS_SVG |
-                     DWRITE_GLYPH_IMAGE_FORMATS_PNG |
-                     DWRITE_GLYPH_IMAGE_FORMATS_JPEG |
-                     DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
-                     DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8)))
-    {
+    if ((formats & DWRITE_GLYPH_IMAGE_FORMATS_COLR) &&
+            IDWriteFontFace5_GetColorPaletteCount(&fontface->IDWriteFontFace5_iface) <= palette)
+        formats &= ~DWRITE_GLYPH_IMAGE_FORMATS_COLR;
+    if (!(formats & ~outline_formats) || !run->glyphCount)
         return DWRITE_E_NOCOLOR;
-    }
 
-    if (formats & ~(DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF | DWRITE_GLYPH_IMAGE_FORMATS_COLR))
-    {
-        FIXME("Unimplemented formats requested %#x.\n", formats);
-        return E_NOTIMPL;
-    }
+    if (run->fontEmSize >= 4294967296.0f)
+        ppem = UINT_MAX;
+    else if (run->fontEmSize >= 1.0f)
+        ppem = ceilf(run->fontEmSize);
 
     if (!(colorglyphenum = calloc(1, sizeof(*colorglyphenum))))
         return E_OUTOFMEMORY;
@@ -7556,48 +7587,73 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     colorglyphenum->origin = origin;
     colorglyphenum->fontface = &fontface->IDWriteFontFace5_iface;
     IDWriteFontFace5_AddRef(colorglyphenum->fontface);
-    colorglyphenum->glyphs = NULL;
-    colorglyphenum->run = *run;
-    colorglyphenum->run.glyphIndices = NULL;
-    colorglyphenum->run.glyphAdvances = NULL;
-    colorglyphenum->run.glyphOffsets = NULL;
+    colorglyphenum->glyph_count = run->glyphCount;
+    colorglyphenum->bidi_level = run->bidiLevel;
     colorglyphenum->palette = palette;
-    colorglyphenum->outline_format = formats & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF);
-    memset(&colorglyphenum->colr, 0, sizeof(colorglyphenum->colr));
-    colorglyphenum->colr.exists = TRUE;
-    get_fontface_table(&fontface->IDWriteFontFace5_iface, MS_COLR_TAG, &colorglyphenum->colr);
-    colorglyphenum->current_layer = 0;
-    colorglyphenum->max_layer_num = 0;
+    colorglyphenum->outline_format = formats & outline_formats;
+    if (formats & DWRITE_GLYPH_IMAGE_FORMATS_COLR)
+    {
+        colorglyphenum->colr.exists = TRUE;
+        get_fontface_table(colorglyphenum->fontface, MS_COLR_TAG, &colorglyphenum->colr);
+    }
 
-    colorglyphenum->glyphs = calloc(run->glyphCount, sizeof(*colorglyphenum->glyphs));
+    if (!(colorglyphenum->glyphs = calloc(run->glyphCount, sizeof(*colorglyphenum->glyphs))))
+    {
+        hr = E_OUTOFMEMORY;
+        goto failed;
+    }
 
-    has_colored_glyph = FALSE;
-    colorglyphenum->has_regular_glyphs = FALSE;
-    for (i = 0; i < run->glyphCount; i++) {
-        if (opentype_get_colr_glyph(&colorglyphenum->colr, run->glyphIndices[i], colorglyphenum->glyphs + i) == S_OK) {
-            colorglyphenum->max_layer_num = max(colorglyphenum->max_layer_num, colorglyphenum->glyphs[i].num_layers);
+    for (i = 0; i < run->glyphCount; ++i)
+    {
+        struct color_run_glyph *glyph = &colorglyphenum->glyphs[i];
+
+        glyph->index = run->glyphIndices[i];
+        if (FAILED(hr = get_color_run_image_format(fontface, glyph->index, ppem, formats, &glyph->format)))
+            goto failed;
+        if (!glyph->format && colorglyphenum->colr.data &&
+                opentype_get_colr_glyph(&colorglyphenum->colr, glyph->index, &glyph->colr) == S_OK && glyph->colr.num_layers)
+            glyph->format = DWRITE_GLYPH_IMAGE_FORMATS_COLR;
+        if (glyph->format)
             has_colored_glyph = TRUE;
-        }
-        if (colorglyphenum->glyphs[i].num_layers == 0)
+        else
             colorglyphenum->has_regular_glyphs = TRUE;
     }
 
-    /* It's acceptable to have a subset of glyphs mapped to color layers, for regular runs client
-       is supposed to proceed normally, like if font had no color info at all. */
-    if (!has_colored_glyph) {
-        IDWriteColorGlyphRunEnumerator1_Release(&colorglyphenum->IDWriteColorGlyphRunEnumerator1_iface);
-        return DWRITE_E_NOCOLOR;
+    if (!has_colored_glyph)
+    {
+        hr = DWRITE_E_NOCOLOR;
+        goto failed;
     }
 
-    colorglyphenum->advances = calloc(run->glyphCount, sizeof(*colorglyphenum->advances));
-    colorglyphenum->color_advances = calloc(run->glyphCount, sizeof(*colorglyphenum->color_advances));
-    colorglyphenum->glyphindices = calloc(run->glyphCount, sizeof(*colorglyphenum->glyphindices));
-    if (run->glyphOffsets) {
-        colorglyphenum->offsets = calloc(run->glyphCount, sizeof(*colorglyphenum->offsets));
-        colorglyphenum->color_offsets = calloc(run->glyphCount, sizeof(*colorglyphenum->color_offsets));
+    if (!(colorglyphenum->advances = calloc(run->glyphCount, sizeof(*colorglyphenum->advances))) ||
+            !(colorglyphenum->color_advances = calloc(run->glyphCount, sizeof(*colorglyphenum->color_advances))) ||
+            !(colorglyphenum->glyphindices = calloc(run->glyphCount, sizeof(*colorglyphenum->glyphindices))))
+    {
+        hr = E_OUTOFMEMORY;
+        goto failed;
+    }
+    if (run->glyphOffsets)
+    {
+        if (!(colorglyphenum->offsets = calloc(run->glyphCount, sizeof(*colorglyphenum->offsets))) ||
+                !(colorglyphenum->color_offsets = calloc(run->glyphCount, sizeof(*colorglyphenum->color_offsets))))
+        {
+            hr = E_OUTOFMEMORY;
+            goto failed;
+        }
         memcpy(colorglyphenum->offsets, run->glyphOffsets, run->glyphCount * sizeof(*run->glyphOffsets));
     }
 
+    if (run->glyphAdvances)
+        memcpy(colorglyphenum->advances, run->glyphAdvances, run->glyphCount * sizeof(*run->glyphAdvances));
+    else
+    {
+        for (i = 0; i < run->glyphCount; ++i)
+            colorglyphenum->advances[i] = fontface_get_scaled_design_advance(fontface, measuring_mode,
+                    run->fontEmSize, 1.0f, transform, run->glyphIndices[i], run->isSideways);
+    }
+    colorglyphenum->color_advances[0] = colorglyphenum->advances[0];
+
+    colorglyphenum->colorrun.baselineOriginY = origin.y;
     colorglyphenum->colorrun.glyphRun.fontFace = run->fontFace;
     colorglyphenum->colorrun.glyphRun.fontEmSize = run->fontEmSize;
     colorglyphenum->colorrun.glyphRun.glyphIndices = colorglyphenum->glyphindices;
@@ -7606,18 +7662,12 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     colorglyphenum->colorrun.glyphRunDescription = NULL; /* FIXME */
     colorglyphenum->colorrun.measuringMode = measuring_mode;
 
-    if (run->glyphAdvances)
-        memcpy(colorglyphenum->advances, run->glyphAdvances, run->glyphCount * sizeof(FLOAT));
-    else
-    {
-        for (i = 0; i < run->glyphCount; ++i)
-            colorglyphenum->advances[i] = fontface_get_scaled_design_advance(fontface, measuring_mode,
-                    run->fontEmSize, 1.0f, transform, run->glyphIndices[i], run->isSideways);
-    }
-
     *ret = &colorglyphenum->IDWriteColorGlyphRunEnumerator1_iface;
-
     return S_OK;
+
+failed:
+    IDWriteColorGlyphRunEnumerator1_Release(&colorglyphenum->IDWriteColorGlyphRunEnumerator1_iface);
+    return hr;
 }
 
 /* IDWriteFontFaceReference */
