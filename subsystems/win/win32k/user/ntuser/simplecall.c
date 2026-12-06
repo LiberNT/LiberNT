@@ -986,6 +986,10 @@ NtUserCallTwoParam(
             Ret = (DWORD_PTR)UserSetCursorPos((int)Param1, (int)Param2, 0, 0, FALSE);
             break;
 
+        case TWOPARAM_ROUTINE_SETPHYSCURSORPOS:
+            Ret = (DWORD_PTR)UserSetCursorPos((int)Param1, (int)Param2, 0, 0, FALSE);
+            break;
+
         case TWOPARAM_ROUTINE_UNHOOKWINDOWSHOOK:
             Ret = IntUnhookWindowsHook((int)Param1, (HOOKPROC)Param2);
             break;
