@@ -5180,6 +5180,10 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
     {
         {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 40, 6, {4, 5, 3, 4, 5, 3}, {17, 9, 30, 14, 22, 12}},
     };
+    static const struct expected_color_run sideways_png[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 40, 6, {4, 5, 3, 4, 5, 3}, {24, 24, 24, 24, 24, 24}},
+    };
     static const struct expected_color_run png_tiff[] =
     {
         {DWRITE_GLYPH_IMAGE_FORMATS_PNG, 0xffff, 40, 1, {4}, {17}},
@@ -5219,23 +5223,25 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
         FLOAT em;
         UINT32 bidi_level;
         UINT32 palette;
+        BOOL sideways;
         const struct expected_color_run *runs;
         UINT32 count;
     } cases[] =
     {
-        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, svg, ARRAYSIZE(svg)},
+        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, svg, ARRAYSIZE(svg)},
         {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_SVG,
-         24, 0, 1, png, ARRAYSIZE(png)},
+         24, 0, 1, FALSE, png, ARRAYSIZE(png)},
+        {L"MIXPNG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG, 24, 0, 0, TRUE, sideways_png, ARRAYSIZE(sideways_png)},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         24, 1, 0, png_tiff, ARRAYSIZE(png_tiff)},
+         24, 3, 0, FALSE, png_tiff, ARRAYSIZE(png_tiff)},
         {L"MIXTIFF.TTF", DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
-         48, 0, 0, tiff, ARRAYSIZE(tiff)},
+         48, 0, 0, FALSE, tiff, ARRAYSIZE(tiff)},
         {L"COLRSVG.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_COLR |
-         DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, colr_svg, ARRAYSIZE(colr_svg)},
+         DWRITE_GLYPH_IMAGE_FORMATS_SVG, 24, 0, 0, FALSE, colr_svg, ARRAYSIZE(colr_svg)},
         {L"BGRA1.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8,
-         24, 0, 0, bgra, ARRAYSIZE(bgra)},
+         24, 0, 0, FALSE, bgra, ARRAYSIZE(bgra)},
         {L"JPEG48.TTF", DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_PNG |
-         DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 24, 0, 0, png_jpeg, ARRAYSIZE(png_jpeg)},
+         DWRITE_GLYPH_IMAGE_FORMATS_JPEG, 24, 0, 0, FALSE, png_jpeg, ARRAYSIZE(png_jpeg)},
     };
     const D2D1_POINT_2F origin = {40.0f, 7.0f};
     UINT32 i, j, g;
@@ -5258,9 +5264,10 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
         run.fontEmSize = cases[i].em;
         run.glyphCount = ARRAYSIZE(glyphs);
         run.glyphIndices = glyphs;
-        run.glyphAdvances = advances;
+        run.glyphAdvances = cases[i].sideways ? NULL : advances;
         run.glyphOffsets = offsets;
         run.bidiLevel = cases[i].bidi_level;
+        run.isSideways = cases[i].sideways;
         hr = IDWriteFactory7_TranslateColorGlyphRun(factory, origin, &run, NULL, cases[i].formats,
                 DWRITE_MEASURING_MODE_NATURAL, NULL, cases[i].palette, &layers);
         ok(hr == S_OK && layers, "Color-run case %u returned %#lx, enumerator %p.\n", i, hr, layers);
@@ -5287,6 +5294,9 @@ static void test_image_color_runs(IDWriteFactory7 *factory, const WCHAR *directo
                 ok(layer->baselineOriginX == x && layer->baselineOriginY == origin.y,
                    "Case %u run %u has origin (%f, %f), expected (%f, %f).\n", i, j,
                    layer->baselineOriginX, layer->baselineOriginY, x, origin.y);
+                ok(layer->glyphRun.bidiLevel == cases[i].bidi_level && layer->glyphRun.isSideways == cases[i].sideways,
+                   "Case %u run %u has bidi level %u and sideways flag %d.\n",
+                   i, j, layer->glyphRun.bidiLevel, layer->glyphRun.isSideways);
                 ok(layer->glyphRun.glyphCount == expected->count && layer->glyphRun.glyphIndices &&
                    layer->glyphRun.glyphAdvances && layer->glyphRun.glyphOffsets,
                    "Case %u run %u has %u glyphs, expected %u with geometry.\n", i, j,
