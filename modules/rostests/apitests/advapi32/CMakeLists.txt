@@ -3,6 +3,7 @@ include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl ${CMAKE_CURREN
 add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/seclogon.idl)
 
 list(APPEND SOURCE
+    RequiredPrivileges.c
     TokenRegLsaAppMgmt.c
     InstallTraceGuids.c
     AuditPolicy.c

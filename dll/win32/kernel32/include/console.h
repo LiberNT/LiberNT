@@ -20,6 +20,9 @@ typedef struct _BASE_PSEUDO_CONSOLE
     HANDLE Process;
 } BASE_PSEUDO_CONSOLE, *PBASE_PSEUDO_CONSOLE;
 
+/* Private attribute 10 that conhost uses to start its client on a console it created (OpenConsole winbasep.h) */
+#define PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE (10 | PROC_THREAD_ATTRIBUTE_INPUT)
+
 
 /* FUNCTION PROTOTYPES ********************************************************/
 

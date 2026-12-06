@@ -2795,6 +2795,15 @@ BasepCaptureExtendedAttributes(
             }
             Extended->PseudoConsole = ((PBASE_PSEUDO_CONSOLE)Attribute->Value)->Reference;
         }
+        else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE)
+        {
+            if (Attribute->Size != sizeof(HANDLE) || !Attribute->Value || !*(PHANDLE)Attribute->Value)
+            {
+                SetLastError(ERROR_INVALID_PARAMETER);
+                return FALSE;
+            }
+            Extended->PseudoConsole = *(PHANDLE)Attribute->Value;
+        }
         else if (Attribute->Attribute == PROC_THREAD_ATTRIBUTE_HANDLE_LIST)
         {
             SIZE_T ListSize;

@@ -6,6 +6,7 @@
  */
 
 #include "k32_api.h"
+#include "../include/console.h"
 
 typedef BASE_PROC_THREAD_ATTRIBUTE K32_PROC_THREAD_ATTRIBUTE;
 typedef PBASE_PROC_THREAD_ATTRIBUTE PK32_PROC_THREAD_ATTRIBUTE;
@@ -60,6 +61,7 @@ K32ValidateAttribute(
             return Size == sizeof(COMPONENT_FILTER) ? ERROR_SUCCESS : ERROR_BAD_LENGTH;
 
         case PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE:
+        case PROC_THREAD_ATTRIBUTE_CONSOLE_REFERENCE:
             return Size == sizeof(HANDLE) ? ERROR_SUCCESS : ERROR_BAD_LENGTH;
 
         default:
