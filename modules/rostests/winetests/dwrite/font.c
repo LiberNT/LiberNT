@@ -9435,8 +9435,13 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
             if (variant == 1)
             {
                 static const DWRITE_MATRIX double_width = {2.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+                static const DWRITE_MATRIX transforms[] =
+                {
+                    {0.5f, 0.5f, -0.5f, 0.5f, 0.0f, 0.0f},
+                    {1.0f, 0.25f, 0.5f, 1.0f, 0.0f, 0.0f},
+                };
                 static const INT32 expected[2][2] = {{836, 727}, {836, 745}};
-                unsigned int sideways;
+                unsigned int transform, sideways;
 
                 for (sideways = 0; sideways < 2; ++sideways)
                 {
@@ -9448,6 +9453,21 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                             ok(metrics[i].verticalOriginY == expected[sideways][i],
                                     "GDI vertical origin %u/%u/%u was %d, expected %d.\n",
                                     bold, sideways, i, metrics[i].verticalOriginY, expected[sideways][i]);
+
+                    for (transform = 0; transform < ARRAY_SIZE(transforms); ++transform)
+                    {
+                        hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 22.0f, 1.25f,
+                                &transforms[transform], FALSE, glyph_indices, ARRAY_SIZE(glyph_indices), metrics,
+                                sideways);
+                        ok(hr == S_OK, "Reading affine GDI vertical origins %u/%u/%u returned %#lx.\n",
+                                bold, sideways, transform, hr);
+                        if (SUCCEEDED(hr))
+                            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                                ok(metrics[i].verticalOriginY == vertical_origins[i] + 20 * bold,
+                                        "Affine GDI vertical origin %u/%u/%u/%u was %d, expected %d.\n",
+                                        bold, sideways, transform, i, metrics[i].verticalOriginY,
+                                        vertical_origins[i] + 20 * bold);
+                    }
                 }
             }
 

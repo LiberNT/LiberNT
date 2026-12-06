@@ -1130,7 +1130,7 @@ static UINT16 WINAPI dwritefontface_GetGlyphCount(IDWriteFontFace7 *iface)
 
 HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
         UINT16 const *glyphs, UINT32 glyph_count, DWRITE_GLYPH_METRICS *ret, BOOL gdi_compatible,
-        BOOL *has_vertical_metrics)
+        struct dwrite_glyph_metrics *original)
 {
     struct get_design_glyph_metrics_params params;
     struct dwrite_glyph_metrics metrics;
@@ -1158,8 +1158,8 @@ HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
             if (FAILED(hr = set_cached_glyph_metrics(fontface, glyphs[i], &metrics))) break;
         }
         ret[i] = metrics.design;
-        if (has_vertical_metrics)
-            *has_vertical_metrics = metrics.has_vertical_metrics;
+        if (original)
+            original[i] = metrics;
         if (gdi_compatible)
         {
             INT32 bearing_offset = ret[i].topSideBearing - metrics.gdi_top_side_bearing;
@@ -1552,7 +1552,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     DWRITE_MEASURING_MODE mode;
     FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f;
-    BOOL nonuniform = FALSE;
+    BOOL use_design_origin, nonuniform = FALSE;
     HRESULT hr = S_OK;
     UINT32 i;
 
@@ -1561,6 +1561,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
 
     size = emSize * ppdip;
     advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m, FALSE, NULL));
+    use_design_origin = size > 0.0f && isfinite(size) && m && m->m11 && m->m12 && m->m21 && m->m22 &&
+            isfinite(m->m11) && isfinite(m->m12) && isfinite(m->m21) && isfinite(m->m22);
     if (fontface_get_gdi_transform_scales(m, &scale_x, &scale_y))
     {
         nonuniform = scale_x != scale_y;
@@ -1574,9 +1576,9 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     {
         DWRITE_GLYPH_METRICS *ret = metrics + i;
         DWRITE_GLYPH_METRICS design;
-        BOOL has_vertical_metrics;
+        struct dwrite_glyph_metrics original;
 
-        hr = fontface_get_design_glyph_metrics(fontface, glyphs + i, 1, &design, TRUE, &has_vertical_metrics);
+        hr = fontface_get_design_glyph_metrics(fontface, glyphs + i, 1, &design, TRUE, &original);
         if (FAILED(hr))
             break;
 
@@ -1592,7 +1594,9 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         else
             SCALE_METRIC(advanceHeight);
         SCALE_METRIC(bottomSideBearing);
-        if (has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
+        if (original.has_vertical_metrics && use_design_origin)
+            ret->verticalOriginY = original.design.verticalOriginY;
+        else if (original.has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
                 fontface->metrics.designUnitsPerEm)
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, height_size, design.verticalOriginY, nonuniform);
         else
