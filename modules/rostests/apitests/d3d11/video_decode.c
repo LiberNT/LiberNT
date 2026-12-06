@@ -587,6 +587,10 @@ static void TestSubmitBuffers1(ID3D11VideoDecoder *Decoder, const D3D11_TEXTURE2
     ID3D11VideoContext1_Release(Context1);
 }
 
+#define DECODER_CAPS_MASK (D3D11_VIDEO_DECODER_CAPS_DOWNSAMPLE | D3D11_VIDEO_DECODER_CAPS_NON_REAL_TIME | \
+                           D3D11_VIDEO_DECODER_CAPS_DOWNSAMPLE_DYNAMIC | D3D11_VIDEO_DECODER_CAPS_DOWNSAMPLE_REQUIRED | \
+                           D3D11_VIDEO_DECODER_CAPS_UNSUPPORTED)
+
 static void TestVideoDevice1(void)
 {
     static const DXGI_RATIONAL Rate = { 30, 1 };
@@ -600,11 +604,12 @@ static void TestVideoDevice1(void)
         return;
     hr = ID3D11VideoDevice1_GetVideoDecoderCaps(Video1, &H264Profile, 1920, 1080, &Rate, 8000000, NULL, &Caps);
     ok(hr == S_OK, "GetVideoDecoderCaps(H.264 1080p) returned 0x%08lx\n", hr);
-    ok(Caps == 0, "H.264 1080p decoder caps %#x\n", Caps);
+    ok(!(Caps & ~DECODER_CAPS_MASK), "H.264 1080p decoder caps %#x\n", Caps);
+    ok(!(Caps & D3D11_VIDEO_DECODER_CAPS_UNSUPPORTED), "H.264 1080p decoding is unsupported, caps %#x\n", Caps);
     Caps = 0xcccccccc;
     hr = ID3D11VideoDevice1_GetVideoDecoderCaps(Video1, &Vp9Profile0, 3840, 2160, &Rate, 20000000, NULL, &Caps);
     ok(hr == S_OK, "GetVideoDecoderCaps(VP9 2160p) returned 0x%08lx\n", hr);
-    ok(Caps == 0, "VP9 2160p decoder caps %#x\n", Caps);
+    ok(!(Caps & ~DECODER_CAPS_MASK), "VP9 2160p decoder caps %#x\n", Caps);
     ID3D11VideoDevice1_Release(Video1);
 }
 

@@ -285,9 +285,10 @@ public:
     D3DWDDM2_0DDI_CORELAYER_DEVICECALLBACKS wddm20_callbacks = {};
     DXGI1_4_DDI_BASE_FUNCTIONS wddm20_dxgi = {};
     PFND3D10DDI_RETRIEVESUBOBJECT retrieve_subobject = NULL;
-    D3DWDDM2_0DDI_VIDEODEVICEFUNCS video_functions = {};
+    D3DWDDM2_1DDI_VIDEODEVICEFUNCS video_functions = {};
     bool video = false;
     bool video2_0 = false;
+    bool video2_1 = false;
     bool video_decoding = false;
     bool video_processing = false;
     void *driver_device_storage = NULL;
@@ -623,7 +624,7 @@ public:
 };
 
 class NativeContext final : public ID3D11DeviceContext4, public ID3D11Multithread,
-        public ID3D11VideoContext1, public NativeAllocation
+        public ID3D11VideoContext2, public NativeAllocation
 {
 public:
     NativeAnnotation annotation;
@@ -653,6 +654,14 @@ public:
     void STDMETHODCALLTYPE VideoProcessorGetStreamMirror(ID3D11VideoProcessor *, UINT, BOOL *, BOOL *, BOOL *) override;
     HRESULT STDMETHODCALLTYPE VideoProcessorGetBehaviorHints(ID3D11VideoProcessor *, UINT, UINT, DXGI_FORMAT, UINT,
             const D3D11_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT *, UINT *) override;
+    void STDMETHODCALLTYPE VideoProcessorSetOutputHDRMetaData(ID3D11VideoProcessor *, DXGI_HDR_METADATA_TYPE, UINT,
+            const void *) override;
+    void STDMETHODCALLTYPE VideoProcessorGetOutputHDRMetaData(ID3D11VideoProcessor *, DXGI_HDR_METADATA_TYPE *, UINT,
+            void *) override;
+    void STDMETHODCALLTYPE VideoProcessorSetStreamHDRMetaData(ID3D11VideoProcessor *, UINT, DXGI_HDR_METADATA_TYPE, UINT,
+            const void *) override;
+    void STDMETHODCALLTYPE VideoProcessorGetStreamHDRMetaData(ID3D11VideoProcessor *, UINT, DXGI_HDR_METADATA_TYPE *,
+            UINT, void *) override;
     void STDMETHODCALLTYPE VideoProcessorSetOutputTargetRect(ID3D11VideoProcessor *, BOOL, const RECT *) override;
     void STDMETHODCALLTYPE VideoProcessorSetOutputBackgroundColor(ID3D11VideoProcessor *, BOOL, const D3D11_VIDEO_COLOR *) override;
     void STDMETHODCALLTYPE VideoProcessorSetOutputColorSpace(ID3D11VideoProcessor *, const D3D11_VIDEO_PROCESSOR_COLOR_SPACE *) override;
@@ -2763,9 +2772,11 @@ HRESULT STDMETHODCALLTYPE NativeContext::QueryInterface(REFIID iid, void **out)
     else if (IsEqualGUID(iid, IID_ID3DUserDefinedAnnotation))
         *out = static_cast<ID3DUserDefinedAnnotation *>(&annotation);
     else if (IsEqualGUID(iid, IID_ID3D11VideoContext) && !deferred)
-        *out = static_cast<ID3D11VideoContext1 *>(this);
+        *out = static_cast<ID3D11VideoContext2 *>(this);
     else if (IsEqualGUID(iid, IID_ID3D11VideoContext1) && !deferred && device->video2_0)
-        *out = static_cast<ID3D11VideoContext1 *>(this);
+        *out = static_cast<ID3D11VideoContext2 *>(this);
+    else if (IsEqualGUID(iid, IID_ID3D11VideoContext2) && !deferred && device->video2_1)
+        *out = static_cast<ID3D11VideoContext2 *>(this);
     else return E_NOINTERFACE;
     AddRef();
     return S_OK;

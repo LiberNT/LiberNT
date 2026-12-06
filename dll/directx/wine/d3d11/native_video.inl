@@ -118,9 +118,21 @@ void NativeDevice::RetrieveVideoFunctions()
     HRESULT hr = E_NOINTERFACE;
     if (!ddi11_1)
     {
+        D3DWDDM2_1DDI_VIDEO_INPUT input = {};
+        D3DWDDM2_1DDI_VIDEO_OUTPUT output = {};
+        input.pWDDM2_1VideoDeviceFuncs = &video_functions;
+        BeginCall();
+        hr = retrieve_subobject(driver_device, D3DWDDM2_1DDI_VIDEO_FUNCTIONS, sizeof(input), &input,
+                sizeof(output), &output);
+        if (SUCCEEDED(hr)) hr = operation_error;
+        video2_1 = video2_0 = SUCCEEDED(hr);
+    }
+    if (!ddi11_1 && !video2_1)
+    {
         D3DWDDM2_0DDI_VIDEO_INPUT input = {};
         D3DWDDM2_0DDI_VIDEO_OUTPUT output = {};
-        input.pWDDM2_0VideoDeviceFuncs = &video_functions;
+        video_functions = {};
+        input.pWDDM2_0VideoDeviceFuncs = reinterpret_cast<D3DWDDM2_0DDI_VIDEODEVICEFUNCS *>(&video_functions);
         BeginCall();
         hr = retrieve_subobject(driver_device, D3DWDDM2_0DDI_VIDEO_FUNCTIONS, sizeof(input), &input,
                 sizeof(output), &output);
@@ -144,7 +156,7 @@ void NativeDevice::RetrieveVideoFunctions()
         video_functions = {};
         return;
     }
-    const D3DWDDM2_0DDI_VIDEODEVICEFUNCS &f = video_functions;
+    const D3DWDDM2_1DDI_VIDEODEVICEFUNCS &f = video_functions;
     video_decoding = f.pfnGetVideoDecoderProfileCount && f.pfnGetVideoDecoderProfile && f.pfnCheckVideoDecoderFormat
             && f.pfnGetVideoDecoderConfigCount && f.pfnGetVideoDecoderConfig && f.pfnGetVideoDecoderBufferTypeCount
             && f.pfnGetVideoDecoderBufferInfo && f.pfnCalcPrivateVideoDecoderSize && f.pfnCreateVideoDecoder
@@ -171,8 +183,8 @@ void NativeDevice::RetrieveVideoFunctions()
             && f.pfnDestroyVideoProcessorInputView && f.pfnCalcPrivateVideoProcessorOutputViewSize
             && f.pfnCreateVideoProcessorOutputView && f.pfnDestroyVideoProcessorOutputView;
     video = video_decoding || video_processing;
-    TRACE("Native UMD video device: decoding %d, processing %d, 2.0 table %d.\n", video_decoding, video_processing,
-            video2_0);
+    TRACE("Native UMD video device: decoding %d, processing %d, 2.0 table %d, 2.1 table %d.\n", video_decoding,
+            video_processing, video2_0, video2_1);
 }
 
 UINT STDMETHODCALLTYPE NativeDevice::GetVideoDecoderProfileCount()
@@ -488,6 +500,15 @@ static_assert(sizeof(D3D11_VIDEO_COLOR) == sizeof(D3D11_1DDI_VIDEO_COLOR), "Vide
 static_assert(sizeof(D3D11_VIDEO_PROCESSOR_COLOR_SPACE) == sizeof(D3D11_1DDI_VIDEO_PROCESSOR_COLOR_SPACE),
         "Video processor color space ABI");
 
+#define NATIVE_HDR_METADATA_BYTES 128
+
+struct NativeHdrMetadata
+{
+    DXGI_HDR_METADATA_TYPE type;
+    UINT size;
+    BYTE data[NATIVE_HDR_METADATA_BYTES];
+};
+
 #define NATIVE_VIDEO_FILTERS (D3D11_VIDEO_PROCESSOR_FILTER_STEREO_ADJUSTMENT + 1)
 #define NATIVE_VIDEO_PALETTE_ENTRIES 16
 
@@ -524,6 +545,7 @@ struct NativeVideoStreamState
     BOOL rotation_enable;
     D3D11_VIDEO_PROCESSOR_ROTATION rotation;
     DXGI_COLOR_SPACE_TYPE color_space1;
+    NativeHdrMetadata hdr;
     BOOL mirror_enable;
     BOOL flip_horizontal;
     BOOL flip_vertical;
@@ -658,6 +680,7 @@ public:
     BOOL stereo_mode = FALSE;
     DXGI_COLOR_SPACE_TYPE output_space1 = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     BOOL shader_usage = TRUE;
+    NativeHdrMetadata output_hdr = {};
     UINT stream_count = 0;
     NativeVideoStreamState *streams = NULL;
     explicit NativeVideoProcessor(NativeDevice *d) : NativeChild(d) {}
@@ -772,7 +795,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateVideoProcessorEnumerator(const D3D
 
 void NativeVideoProcessor::ApplyDefaults()
 {
-    const D3DWDDM2_0DDI_VIDEODEVICEFUNCS &f = device->video_functions;
+    const D3DWDDM2_1DDI_VIDEODEVICEFUNCS &f = device->video_functions;
     D3D10DDI_HDEVICE driver = device->driver_device;
     output_space.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255;
     background.RGBA.A = 1.0f;
@@ -1536,7 +1559,12 @@ HRESULT STDMETHODCALLTYPE NativeDevice::GetVideoDecoderCaps(const GUID *profile,
     video_functions.pfnQueryVideoCapabilities(driver_device, D3DWDDM2_0DDI_VIDEO_CAPABILITY_QUERY_DECODER_CAPS,
             sizeof(query), &query);
     if (FAILED(operation_error)) return operation_error;
-    *caps = query.Caps;
+    if (query.Caps & D3DWDDM2_0DDI_VIDEO_DECODER_CAP_DOWNSAMPLE) *caps |= D3D11_VIDEO_DECODER_CAPS_DOWNSAMPLE;
+    if (query.Caps & D3DWDDM2_0DDI_VIDEO_DECODER_CAP_NON_REAL_TIME) *caps |= D3D11_VIDEO_DECODER_CAPS_NON_REAL_TIME;
+    if (query.Caps & D3DWDDM2_0DDI_VIDEO_DECODER_CAP_DOWNSAMPLE_REQUIRED)
+        *caps |= D3D11_VIDEO_DECODER_CAPS_DOWNSAMPLE_REQUIRED;
+    if (query.Caps & D3DWDDM2_0DDI_VIDEO_DECODER_CAP_UNSUPPORTED) *caps |= D3D11_VIDEO_DECODER_CAPS_UNSUPPORTED;
+    /* TODO: D3D11_VIDEO_DECODER_CAPS_DOWNSAMPLE_DYNAMIC has no 2.0 DDI capability bit and is never reported */
     return S_OK;
 }
 
@@ -1772,4 +1800,62 @@ HRESULT STDMETHODCALLTYPE NativeContext::VideoProcessorGetBehaviorHints(ID3D11Vi
     return NativeDriverErrorToApi(device->video_functions.pfnVideoProcessorGetBehaviorHints(device->driver_device,
             native->handle, width, height, format, count,
             reinterpret_cast<const D3DWDDM2_0DDI_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT *>(streams), hints));
+}
+
+static bool NativeStoreHdr(NativeHdrMetadata *hdr, DXGI_HDR_METADATA_TYPE type, UINT size, const void *data)
+{
+    if (size && !data) return false;
+    hdr->type = type;
+    /* FIXME: getters return at most NATIVE_HDR_METADATA_BYTES of larger metadata */
+    hdr->size = min(size, static_cast<UINT>(NATIVE_HDR_METADATA_BYTES));
+    if (hdr->size) memcpy(hdr->data, data, hdr->size);
+    return true;
+}
+
+static void NativeLoadHdr(const NativeHdrMetadata &hdr, DXGI_HDR_METADATA_TYPE *type, UINT size, void *data)
+{
+    if (type) *type = hdr.type;
+    if (data && size) memcpy(data, hdr.data, min(size, hdr.size));
+}
+
+void STDMETHODCALLTYPE NativeContext::VideoProcessorSetOutputHDRMetaData(ID3D11VideoProcessor *processor,
+        DXGI_HDR_METADATA_TYPE type, UINT size, const void *data)
+{
+    NativeVideoProcessor *native = NativeVideoProcessorOf(processor, device);
+    if (!native || !device->video_functions.pfnVideoProcessorSetOutputHDRMetaData) return;
+    NativeLock guard(device);
+    if (!NativeStoreHdr(&native->output_hdr, type, size, data)) return;
+    device->video_functions.pfnVideoProcessorSetOutputHDRMetaData(device->driver_device, native->handle,
+            static_cast<D3DDDI_HDR_METADATA_TYPE>(type), size, data);
+}
+
+void STDMETHODCALLTYPE NativeContext::VideoProcessorGetOutputHDRMetaData(ID3D11VideoProcessor *processor,
+        DXGI_HDR_METADATA_TYPE *type, UINT size, void *data)
+{
+    NativeVideoProcessor *native = NativeVideoProcessorOf(processor, device);
+    if (!native) return;
+    NativeLock guard(device);
+    NativeLoadHdr(native->output_hdr, type, size, data);
+}
+
+void STDMETHODCALLTYPE NativeContext::VideoProcessorSetStreamHDRMetaData(ID3D11VideoProcessor *processor, UINT index,
+        DXGI_HDR_METADATA_TYPE type, UINT size, const void *data)
+{
+    NativeVideoProcessor *native = NativeVideoProcessorOf(processor, device);
+    NativeVideoStreamState *stream = native ? native->Stream(index) : NULL;
+    if (!stream || !device->video_functions.pfnVideoProcessorSetStreamHDRMetaData) return;
+    NativeLock guard(device);
+    if (!NativeStoreHdr(&stream->hdr, type, size, data)) return;
+    device->video_functions.pfnVideoProcessorSetStreamHDRMetaData(device->driver_device, native->handle, index,
+            static_cast<D3DDDI_HDR_METADATA_TYPE>(type), size, data);
+}
+
+void STDMETHODCALLTYPE NativeContext::VideoProcessorGetStreamHDRMetaData(ID3D11VideoProcessor *processor, UINT index,
+        DXGI_HDR_METADATA_TYPE *type, UINT size, void *data)
+{
+    NativeVideoProcessor *native = NativeVideoProcessorOf(processor, device);
+    NativeVideoStreamState *stream = native ? native->Stream(index) : NULL;
+    if (!stream) return;
+    NativeLock guard(device);
+    NativeLoadHdr(stream->hdr, type, size, data);
 }
