@@ -260,9 +260,11 @@ CheckStreamSlice(
     ok(Copied == sizeof(CopiedData) && RtlEqualMemory(CopiedData, Original->Data + 1, Copied),
        "stream slice copy returned %Iu bytes\n", Copied);
 
+    /* Moving the MDL cursor changes CopyStreamData. Windows still clones the
+       original NET_BUFFER prefix, trimmed to the requested stream length. */
     CaptureStreamClone(&Slice, &Clone);
     ok(Clone.CloneStatus == STATUS_SUCCESS && Clone.CloneLength == sizeof(CopiedData) &&
-       RtlEqualMemory(Clone.CloneData, Original->Data + 1, sizeof(CopiedData)),
+       RtlEqualMemory(Clone.CloneData, Original->Data, sizeof(CopiedData)),
        "stream slice clone returned %08lx with %Iu bytes\n", Clone.CloneStatus, Clone.CloneLength);
 }
 
