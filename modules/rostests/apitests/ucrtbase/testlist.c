@@ -32,6 +32,7 @@ extern void func_mbstring_mbccase(void);
 
 
 
+extern void func_mbstring_nlength(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -332,6 +333,7 @@ const struct test winetest_testlist[] =
 
 
 
+    { "mbstring_nlength", func_mbstring_nlength },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },
