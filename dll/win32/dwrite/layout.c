@@ -1674,6 +1674,12 @@ static HRESULT layout_add_effective_run(struct dwrite_textlayout *layout, const 
 
 static void layout_apply_line_spacing(struct dwrite_textlayout *layout, struct layout_line *line)
 {
+#ifdef __REACTOS__
+    FLOAT leading;
+
+    line->metrics.leadingBefore = 0.0f;
+    line->metrics.leadingAfter = 0.0f;
+#endif
     switch (layout->format.spacing.method)
     {
     case DWRITE_LINE_SPACING_METHOD_DEFAULT:
@@ -1687,6 +1693,12 @@ static void layout_apply_line_spacing(struct dwrite_textlayout *layout, struct l
     case DWRITE_LINE_SPACING_METHOD_PROPORTIONAL:
         line->metrics.height = line->height * layout->format.spacing.height;
         line->metrics.baseline = line->baseline * layout->format.spacing.baseline;
+#ifdef __REACTOS__
+        leading = line->metrics.height - (line->metrics.baseline + (line->height - line->baseline));
+        line->metrics.leadingBefore = leading * layout->format.spacing.leadingBefore;
+        line->metrics.leadingAfter = leading - line->metrics.leadingBefore;
+        line->metrics.baseline += line->metrics.leadingBefore;
+#endif
         break;
     default:
         WARN("Unknown spacing method %u\n", layout->format.spacing.method);

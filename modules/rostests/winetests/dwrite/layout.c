@@ -6517,6 +6517,82 @@ static void test_line_spacing(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_proportional_line_leading(void)
+{
+    static const struct
+    {
+        FLOAT height, baseline, before;
+    }
+    cases[] =
+    {
+        {2.0f, 1.0f, 0.0f},
+        {2.0f, 1.0f, 0.5f},
+        {2.0f, 1.0f, 1.0f},
+        {2.0f, 0.5f, 0.5f},
+        {0.5f, 1.0f, 0.5f},
+    };
+    DWRITE_LINE_METRICS1 natural, metrics;
+    IDWriteTextLayout3 *layout3;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFactory *factory;
+    unsigned int i;
+    UINT32 count;
+    HRESULT hr;
+
+    factory = create_factory();
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    hr = IDWriteFactory_CreateTextLayout(factory, L"A", 1, format, 100.0f, 100.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+    {
+        DWRITE_LINE_SPACING spacing = {DWRITE_LINE_SPACING_METHOD_PROPORTIONAL};
+
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &natural, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        for (i = 0; i < ARRAY_SIZE(cases); ++i)
+        {
+            FLOAT height = natural.height * cases[i].height;
+            FLOAT baseline = natural.baseline * cases[i].baseline;
+            FLOAT leading = height - (baseline + natural.height - natural.baseline);
+            FLOAT before = leading * cases[i].before;
+
+            spacing.height = cases[i].height;
+            spacing.baseline = cases[i].baseline;
+            spacing.leadingBefore = cases[i].before;
+            hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+            ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+            hr = IDWriteTextLayout3_GetLineMetrics(layout3, &metrics, 1, &count);
+            ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+            ok(float_eq(metrics.height, height), "%u: height %f, expected %f.\n", i, metrics.height, height);
+            ok(float_eq(metrics.baseline, baseline + before), "%u: baseline %f, expected %f.\n",
+                    i, metrics.baseline, baseline + before);
+            ok(float_eq(metrics.leadingBefore, before), "%u: leading before %f, expected %f.\n",
+                    i, metrics.leadingBefore, before);
+            ok(float_eq(metrics.leadingAfter, leading - before), "%u: leading after %f, expected %f.\n",
+                    i, metrics.leadingAfter, leading - before);
+        }
+
+        spacing = (DWRITE_LINE_SPACING){DWRITE_LINE_SPACING_METHOD_DEFAULT};
+        hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &metrics, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(float_eq(metrics.height, natural.height) && float_eq(metrics.baseline, natural.baseline),
+                "Unexpected default height %f and baseline %f.\n", metrics.height, metrics.baseline);
+        ok(metrics.leadingBefore == 0.0f && metrics.leadingAfter == 0.0f,
+                "Unexpected default leading %f and %f.\n", metrics.leadingBefore, metrics.leadingAfter);
+        IDWriteTextLayout3_Release(layout3);
+    }
+    else
+        win_skip("IDWriteTextLayout3 is not supported.\n");
+    IDWriteTextLayout_Release(layout);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_GetOverhangMetrics(void)
 {
     static const struct overhangs_test
@@ -9460,6 +9536,7 @@ START_TEST(layout)
     test_SetUnderline();
     test_InvalidateLayout();
     test_line_spacing();
+    test_proportional_line_leading();
     test_GetOverhangMetrics();
     test_natural_glyph_overhang();
     test_clipped_layout_overhang();
