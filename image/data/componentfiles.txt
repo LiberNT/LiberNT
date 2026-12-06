@@ -124,6 +124,7 @@ windows/system32/advapi32.dll
 windows/system32/advpack.dll
 windows/system32/amstream.dll
 windows/system32/apphelp.dll
+windows/system32/appresolver.dll
 windows/system32/appwiz.cpl
 windows/system32/appxalluserstore.dll
 windows/system32/appxdeploymentclient.dll
@@ -1054,6 +1055,7 @@ windows/syswow64/advapi32.dll
 windows/syswow64/advpack.dll
 windows/syswow64/amstream.dll
 windows/syswow64/apphelp.dll
+windows/syswow64/appresolver.dll
 windows/syswow64/appxalluserstore.dll
 windows/syswow64/arp.exe
 windows/syswow64/at.exe
