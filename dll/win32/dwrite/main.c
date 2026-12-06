@@ -2454,8 +2454,8 @@ static HRESULT WINAPI dwritefontdownloadqueue_BeginDownload(IDWriteFontDownloadQ
 
 static HRESULT WINAPI dwritefontdownloadqueue_CancelDownload(IDWriteFontDownloadQueue *iface)
 {
-    FIXME("%p stub!\n", iface);
-    return E_NOTIMPL;
+    TRACE("%p.\n", iface);
+    return S_OK;
 }
 
 static UINT64 WINAPI dwritefontdownloadqueue_GetGenerationCount(IDWriteFontDownloadQueue *iface)

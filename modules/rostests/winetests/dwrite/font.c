@@ -10851,6 +10851,10 @@ static void test_font_download_notifications(void)
     ok(first.remove_hr == S_OK && second.refcount == 1 && first.generation == 2,
             "Callback removal returned %#lx, references %ld, generation %I64u.\n",
             first.remove_hr, second.refcount, first.generation);
+    hr = IDWriteFontDownloadQueue_CancelDownload(queue);
+    ok(hr == S_OK && IDWriteFontDownloadQueue_IsEmpty(queue) &&
+            IDWriteFontDownloadQueue_GetGenerationCount(queue) == 2,
+            "CancelDownload returned %#lx or changed an empty queue.\n", hr);
 
 done:
     IDWriteFontDownloadQueue_Release(queue);
