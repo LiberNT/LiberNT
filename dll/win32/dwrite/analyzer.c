@@ -347,6 +347,10 @@ system_fallback_config[] =
 #endif
 
 #ifdef __REACTOS__
+    { "1200-137F",              L"Fixedsys Excelsior 3.01" },
+#endif
+
+#ifdef __REACTOS__
     { "13A0-13FF, AB70-ABBF",   L"FreeSans" },
 #endif
 
