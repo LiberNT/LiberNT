@@ -250,6 +250,7 @@ list(APPEND SOURCE
     ThreadpoolPriority.c
     TlsFree.c
     ToolhelpSnapshot.c
+    ProgramFilesShortName.c
     ExitedClientId.c
     ExitedProcessImage.c
     ThreadKernelStack.c

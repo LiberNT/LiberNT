@@ -727,6 +727,7 @@ add_custom_target(preinstall_partition
         ${_preinstall_ntfs_sectors_per_cluster}
         LiberNT
     COMMAND native-ntfsimg
+        --short-names
         --addfiles
         ${_preinstall_system_partition_file}
         ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -779,6 +780,7 @@ add_custom_target(liberntramimg
         -DLABEL=LiberNT
         -P ${REACTOS_SOURCE_DIR}/sdk/cmake/format_ram_partition.cmake
     COMMAND native-ntfsimg
+        --short-names
         --addfiles
         ${_preinstall_ram_partition_file}
         ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -903,6 +905,7 @@ add_custom_target(liberntvhd
         ${_preinstall_ntfs_sectors_per_cluster}
         LiberNT
     COMMAND native-ntfsimg
+        --short-names
         --addfiles
         ${_preinstall_vhd_partition_file}
         ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
