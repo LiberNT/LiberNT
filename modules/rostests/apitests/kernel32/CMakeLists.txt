@@ -107,6 +107,7 @@ list(APPEND SOURCE
     FileInfoByHandleEx.c
     FileObjectId.c
     FindFiles.c
+    FindFirstFileExFlags.c
     FindPackagesByPackageFamily.c
     FLS.c
     FlushProcessWriteBuffers.c

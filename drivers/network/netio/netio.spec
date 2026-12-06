@@ -43,6 +43,7 @@
 @ stdcall FwpmFreeMemory0(ptr)
 @ stdcall FwpsCalloutRegister3(ptr ptr ptr)
 @ stdcall FwpsFreeNetBufferList0(ptr)
+@ stdcall FwpsGetPacketListSecurityInformation0(ptr long ptr)
 @ stdcall FwpsQueryPacketInjectionState0(ptr ptr ptr)
 @ stdcall FwpsVirtualIfTunnelInfoSet0(ptr ptr)
 @ stdcall FwpmBfeStateGet0()
@@ -87,6 +88,7 @@
 @ stdcall IPsecSaEnum1(ptr ptr long ptr ptr)
 
 @ stdcall CancelMibChangeNotify2(ptr)
+@ stdcall ConvertInterfaceAliasToLuid(ptr ptr)
 @ stdcall ConvertInterfaceLuidToGuid(ptr ptr)
 @ stdcall CreateIpForwardEntry2(ptr)
 @ stdcall CreateUnicastIpAddressEntry(ptr)
@@ -96,6 +98,7 @@
 @ stdcall GetBestRoute2(ptr long ptr ptr long ptr ptr)
 @ stdcall GetIfEntry2(ptr)
 @ stdcall GetIfTable2(ptr)
+@ stdcall GetIfTable2Ex(long ptr)
 @ stdcall GetIpForwardTable2(long ptr)
 @ stdcall GetIpInterfaceEntry(ptr)
 @ stdcall GetIpInterfaceTable(long ptr)
