@@ -157,6 +157,25 @@ static RpcServerInterface* RPCRT4_find_interface(UUID* object,
   return cif;
 }
 
+#ifdef __REACTOS__
+static void RPCRT4_release_server_interface(RpcServerInterface *sif)
+{
+  HANDLE event = NULL;
+  BOOL last;
+
+  EnterCriticalSection(&server_cs);
+  last = !InterlockedDecrement(&sif->CurrentCalls) && sif->Delete;
+  if (last)
+    event = sif->CallsCompletedEvent;
+  LeaveCriticalSection(&server_cs);
+
+  if (!last)
+    return;
+  if (event)
+    SetEvent(event);
+  free(sif);
+}
+#else
 static void RPCRT4_release_server_interface(RpcServerInterface *sif)
 {
   if (!InterlockedDecrement(&sif->CurrentCalls) &&
@@ -168,6 +187,7 @@ static void RPCRT4_release_server_interface(RpcServerInterface *sif)
     free(sif);
   }
 }
+#endif
 
 static RpcPktHdr *handle_bind_error(RpcConnection *conn, RPC_STATUS error)
 {
