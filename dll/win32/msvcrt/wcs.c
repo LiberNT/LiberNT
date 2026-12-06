@@ -2272,22 +2272,23 @@ INT CDECL wcrtomb_s(size_t *len, char *mbchar,
         size_t size, wchar_t wch, mbstate_t *s)
 {
     char tmp[MB_LEN_MAX];
+    char *out = mbchar;
     int ilen, ret;
 
-    if (s) *s = 0;
     if (!MSVCRT_CHECK_PMT(mbchar || !size))
         return EINVAL;
 
+    if (s) *s = 0;
+
     if (!mbchar) {
-        mbchar = tmp;
         size = sizeof(tmp);
         wch = 0;
-    } else if (!MSVCRT_CHECK_PMT_ERR(size != 0, ERANGE)) {
-        if (len) *len = (size_t)-1;
-        return ERANGE;
-    }
+    } else if (!size)
+        size = sizeof(tmp);
 
-    ret = wctomb_s(&ilen, mbchar, min(size, (size_t)MB_LEN_MAX), wch);
+    ret = wctomb_s(&ilen, tmp, min(size, (size_t)MB_LEN_MAX), wch);
+    if (!ret && out)
+        memcpy(out, tmp, ilen);
     if (len) *len = ilen;
     return ret;
 }
