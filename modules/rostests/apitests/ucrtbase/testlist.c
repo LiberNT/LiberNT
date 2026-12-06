@@ -146,6 +146,7 @@ extern void func_mbstring_span(void);
 extern void func_mbstring_fill(void);
 extern void func_mbstring_bytefill(void);
 extern void func_mbstring_reverse(void);
+extern void func_mbstring_token(void);
 extern void func__ismbbkpunct_l(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
@@ -415,6 +416,7 @@ const struct test winetest_testlist[] =
     { "mbstring_fill", func_mbstring_fill },
     { "mbstring_bytefill", func_mbstring_bytefill },
     { "mbstring_reverse", func_mbstring_reverse },
+    { "mbstring_token", func_mbstring_token },
     { "_ismbbkpunct_l", func__ismbbkpunct_l },
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },

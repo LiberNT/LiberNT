@@ -153,6 +153,7 @@ list(APPEND SOURCE
     mbstring_fill.c
     mbstring_bytefill.c
     mbstring_reverse.c
+    mbstring_token.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
