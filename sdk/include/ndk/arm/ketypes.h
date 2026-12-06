@@ -395,9 +395,7 @@ typedef struct _KPRCB
         KAFFINITY SetMember;
         ULONG MultiThreadProcessorSet;
         ULONG CoreProcessorSet;
-        LONG DpcSetEventRequest;
         LONG Sleeping;
-        ULONG TimerHand;
         ULONG TimerRequest;
         };
         UCHAR PrcbRegion510[0x580 - 0x510];
@@ -483,11 +481,8 @@ typedef struct _KPRCB
         };
         UCHAR PrcbRegion6E0[0x700 - 0x6E0];
     };
-    union
-    {
-        KGATE DpcGate;
-        KEVENT DpcEvent;
-    };
+    /* FIXME: the Windows type is KGATE; the DPC thread waits on it as a synchronization event */
+    KEVENT DpcGate;
     /* FIXME: no symbol evidence places the fields of 0x710-0x743 */
     union
     {

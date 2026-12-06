@@ -261,6 +261,11 @@ FsVolCallback(
         }
 
         case ChangeSystemPartition:
+            if (InstallPartition && Param1 &&
+                ((PPARTENTRY)Param1)->DiskEntry == InstallPartition->DiskEntry)
+            {
+                return FSVOL_DOIT;
+            }
             return FSVOL_ABORT;
 
         default:

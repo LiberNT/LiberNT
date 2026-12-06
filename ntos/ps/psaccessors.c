@@ -522,6 +522,29 @@ PsGetThreadTeb(
     return Thread->Tcb.Teb;
 }
 
+BOOLEAN
+NTAPI
+PsSetCurrentThreadPrefetching(
+    _In_ BOOLEAN Prefetching)
+{
+    PETHREAD Thread = PsGetCurrentThread();
+    BOOLEAN Previous;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    Previous = (BOOLEAN)Thread->Prefetching;
+    Thread->Prefetching = (Prefetching != FALSE);
+    ASSERT(Thread->Prefetching == (Prefetching != FALSE));
+    return Previous;
+}
+
+BOOLEAN
+NTAPI
+PsIsCurrentThreadPrefetching(VOID)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    return (BOOLEAN)PsGetCurrentThread()->Prefetching;
+}
+
 PVOID
 NTAPI
 PsGetCurrentThreadTeb(VOID)
@@ -1490,4 +1513,33 @@ PspSetWorkingSetWatch(
 
     Process->WriteWatch = TRUE;
     return STATUS_SUCCESS;
+}
+
+LONGLONG
+NTAPI
+PsGetThreadCreateTime(
+    _In_ PETHREAD Thread)
+{
+    ASSERT(Thread != NULL);
+    return Thread->CreateTime.QuadPart;
+}
+
+NTSTATUS
+NTAPI
+PsGetThreadExitStatus(
+    _In_ PETHREAD Thread)
+{
+    ASSERT(Thread != NULL);
+    return Thread->ExitStatus;
+}
+
+ULONG64
+NTAPI
+PsQueryTotalCycleTimeProcess(
+    _Inout_ PEPROCESS Process,
+    _Out_ PULONG64 CycleTimeStamp)
+{
+    ASSERT(Process != NULL);
+    ASSERT(CycleTimeStamp != NULL);
+    return KeQueryTotalCycleTimeProcess(&Process->Pcb, CycleTimeStamp);
 }

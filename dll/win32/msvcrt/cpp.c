@@ -716,6 +716,7 @@ void CDECL terminate(void)
     if (data->terminate_handler) data->terminate_handler();
     abort();
 }
+#endif /* !__UCRTSUPPORT__ */
 
 /******************************************************************
  *		?unexpected@@YAXXZ (MSVCRT.@)
@@ -726,7 +727,6 @@ void CDECL unexpected(void)
     if (data->unexpected_handler) data->unexpected_handler();
     terminate();
 }
-#endif /* !__UCRTSUPPORT__ */
 
 
 /******************************************************************

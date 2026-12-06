@@ -82,6 +82,21 @@ WorldEnableFaults(TEST_WORLD *World)
 
 BOOLEAN WorldRegionRotation;
 
+ULONG
+TestNewTables(ULONG64 Mapped, ULONG64 Va)
+{
+    const MI_ARCH_DESCRIPTOR *Arch = MiArchDescribe();
+    ULONG Level, Tables = 0;
+
+    for (Level = 0; Level + 1 < Arch->PagingLevels; Level++)
+    {
+        ULONG Span = Arch->Level[Level].Shift + Arch->Level[Level].IndexBits;
+
+        Tables += (Mapped >> Span) != (Va >> Span);
+    }
+    return Tables;
+}
+
 void
 WorldCreate(TEST_WORLD *World, ULONG Frames, ULONG Cpus, LONG64 CommitLimit)
 {
@@ -352,6 +367,7 @@ static const TEST_ENTRY Tests[] =
     { "paging", TestPaging, 0 },
     { "section", TestSection, 0 },
     { "image", TestImage, 0 },
+    { "noexec", TestNoExecImage, 0 },
     { "stress", TestStress, 0 },
     { "ccmm", TestCcOnMm, 0 },
     { "ntfile", TestNtFile, 0 },
@@ -360,6 +376,7 @@ static const TEST_ENTRY Tests[] =
     { "async", TestAsync, 0 },
     { "sys", TestSys, 0 },
     { "process", TestProcess, 0 },
+    { "reclaim", TestReclaim, 0 },
     { "highmem", TestHighMem, 0 },
     { "lxmm", TestLxMm, 0 },
     { "benchsys", TestBenchSys, 1 },

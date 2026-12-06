@@ -43,6 +43,7 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define PAGE_SHIFT 12
 #define PAGE_SIZE  4096u
 
+#define NTAPI
 #define NT_HOST_BASE_ENVIRONMENT
 #define STATUS_SUCCESS                   0
 #define STATUS_PENDING                   ((NTSTATUS)0x00000103)
@@ -72,6 +73,7 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define STATUS_MEMORY_NOT_ALLOCATED      ((NTSTATUS)0xC00000A0)
 #define STATUS_COMMITMENT_LIMIT          ((NTSTATUS)0xC000012D)
 #define STATUS_INVALID_ADDRESS           ((NTSTATUS)0xC0000141)
+#define STATUS_NOT_LOCKED                ((NTSTATUS)0xC000002A)
 #define STATUS_WORKING_SET_QUOTA         ((NTSTATUS)0xC00000A1)
 #define STATUS_UNEXPECTED_IO_ERROR       ((NTSTATUS)0xC00000E9)
 #define STATUS_END_OF_FILE               ((NTSTATUS)0xC0000011)
@@ -204,6 +206,10 @@ static inline PVOID MiHostAllocate(SIZE_T Bytes)
 #define MI_ATOMIC_AND32(v, m)           __sync_fetch_and_and((v), (LONG)(m))
 static inline __attribute__((no_sanitize("thread"))) ULONG64 MiHostPeek(const void *Value, SIZE_T Size)
 {
+    if (Size == 1)
+        return *(const volatile UCHAR *)Value;
+    if (Size == 2)
+        return *(const volatile USHORT *)Value;
     return (Size == 8) ? *(const volatile ULONG64 *)Value : *(const volatile ULONG *)Value;
 }
 

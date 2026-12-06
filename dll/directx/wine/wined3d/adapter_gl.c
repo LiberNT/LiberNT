@@ -309,7 +309,19 @@ static BOOL wined3d_caps_gl_ctx_create_attribs(struct wined3d_caps_gl_ctx *caps_
     return TRUE;
 }
 
-static BOOL wined3d_caps_gl_ctx_create(struct wined3d_adapter_gl *adapter_gl, struct wined3d_caps_gl_ctx *ctx)
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+void wined3d_gl_use_software_icd(HWND window)
+{
+    BOOL (WINAPI *use_software_icd)(HWND);
+
+    use_software_icd = (void *)GetProcAddress(GetModuleHandleA("opengl32.dll"), "RosOpenGLUseSoftwareIcd");
+    if (!use_software_icd || !use_software_icd(window))
+        ERR("Failed to bind window %p to the software OpenGL driver.\n", window);
+}
+#endif
+
+static BOOL wined3d_caps_gl_ctx_create(struct wined3d_adapter_gl *adapter_gl, struct wined3d_caps_gl_ctx *ctx,
+        unsigned int wined3d_creation_flags)
 {
     PIXELFORMATDESCRIPTOR pfd;
     int iPixelFormat;
@@ -327,6 +339,10 @@ static BOOL wined3d_caps_gl_ctx_create(struct wined3d_adapter_gl *adapter_gl, st
         ERR("Failed to create a window.\n");
         goto fail;
     }
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+    if (wined3d_creation_flags & WINED3D_SOFTWARE_RASTERIZER)
+        wined3d_gl_use_software_icd(ctx->wnd);
+#endif
 
     ctx->dc = GetDC(ctx->wnd);
     if (!ctx->dc)
@@ -5329,7 +5345,7 @@ static BOOL wined3d_adapter_gl_init(struct wined3d_adapter_gl *adapter_gl,
     gl_info->p_glEnableWINE = gl_info->gl_ops.gl.p_glEnable;
     gl_info->p_glDisableWINE = gl_info->gl_ops.gl.p_glDisable;
 
-    if (!wined3d_caps_gl_ctx_create(adapter_gl, &caps_gl_ctx))
+    if (!wined3d_caps_gl_ctx_create(adapter_gl, &caps_gl_ctx, wined3d_creation_flags))
     {
         ERR("Failed to get a GL context for adapter %p.\n", adapter_gl);
         return FALSE;

@@ -587,6 +587,39 @@ DxgkpVidMmFlushCpuCache(
     }
 }
 
+static BOOLEAN
+DxgkpVidMmGpuSnoopsCachedBacking(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKRNL_ADAPTER Adapter = Allocation->Adapter;
+
+    ASSERT(Allocation->Cached);
+    if (Adapter == NULL || !Adapter->GpuMmuCapsValid || !Adapter->GpuMmuCaps.CacheCoherentMemorySupported)
+        return FALSE;
+    if (Allocation->SegmentId == 0)
+        return TRUE;
+    if (Adapter->Segments == NULL || Allocation->SegmentId > Adapter->SegmentCount)
+        return FALSE;
+    return ADAPTER_SEGMENTS(Adapter)[Allocation->SegmentId - 1].Flags.CacheCoherent != 0;
+}
+
+static VOID
+DxgkpVidMmPrepareBacking(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ SIZE_T Bytes)
+{
+    ASSERT(Allocation->SystemMemory != NULL);
+    ASSERT(Bytes != 0);
+    ASSERT(Allocation->SysMemPagesMdl == NULL || MmGetMdlByteCount(Allocation->SysMemPagesMdl) >= Bytes);
+
+    /* MmAllocatePagesForMdlEx zero-fills its pages, and write-combined ones leave the CPU cache when their caching changes */
+    if (Allocation->SysMemPagesMdl == NULL)
+        RtlZeroMemory(Allocation->SystemMemory, Bytes);
+    else if (!Allocation->Cached || DxgkpVidMmGpuSnoopsCachedBacking(Allocation))
+        return;
+    DxgkpVidMmFlushCpuCache(Allocation->SystemMemory, Bytes);
+}
+
 /*
  * VidMmSegmentIsCpuVisible
  * Returns TRUE if the segment can be mapped into CPU address space.
@@ -1421,8 +1454,7 @@ DxgkpVidMmCreateSystemAllocation(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    RtlZeroMemory(Alloc->SystemMemory, AllocSize);
-    DxgkpVidMmFlushCpuCache(Alloc->SystemMemory, AllocSize);
+    DxgkpVidMmPrepareBacking(Alloc, AllocSize);
 
     Alloc->Handle = DxgkpVidMmAllocateHandle(&DxgkVidMmNextAllocationHandle,
                                              DxgkVidMmAllocationHandleCookie);
@@ -1715,7 +1747,11 @@ DxgkVidMmMapVirtualPresentAllocation(
         return STATUS_INVALID_PARAMETER;
 
     Borrowed = UserAllocationHandle != NULL &&
-               DxgkGpuVaFindAllocationMapping(Device->ProcessRecord, UserAllocationHandle, Allocation->Size, &UserAddress);
+               DxgkGpuVaFindAllocationMapping(Device->ProcessRecord,
+                                              UserAllocationHandle,
+                                              Allocation->Size,
+                                              Allocation->CreationGpuVirtualAddress,
+                                              &UserAddress);
 
     /* Reuse the mapping of an earlier Present through the same binding.
      * The pin validates it: a binding destroyed since (allocation
@@ -2786,7 +2822,8 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     Binding->Initializing = TRUE;
 
     ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
-    if (InterlockedCompareExchange(&BackingAllocation->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&BackingAllocation->ReferenceCount, 0, 0) <= 0)
+    /* A destroying allocation the caller still references was queued before the destruction, which waits for it. */
+    if (InterlockedCompareExchange(&BackingAllocation->ReferenceCount, 0, 0) <= 0)
         Status = STATUS_DELETE_PENDING;
     else
     {
@@ -6535,9 +6572,7 @@ DxgkpVidMmCreateAllocationTracked(
             goto FailTrackedAllocation;
         }
 
-        /* Zero the backing memory so GPU sees a clean allocation. */
-        RtlZeroMemory(Alloc->SystemMemory, AllocSize);
-        DxgkpVidMmFlushCpuCache(Alloc->SystemMemory, AllocSize);
+        DxgkpVidMmPrepareBacking(Alloc, AllocSize);
 
         if (!Placed)
         {
@@ -9715,6 +9750,7 @@ DxgkpCreateAllocationCaptured(
             }
             if (!NT_SUCCESS(Status))
                 break;
+            Allocation->CreationGpuVirtualAddress = GpuVirtualAddress;
             pCreateAllocation->pAllocationInfo2[MapIndex].GpuVirtualAddress =
                 GpuVirtualAddress;
         }
@@ -10644,8 +10680,7 @@ DxgkpVidMmPrepareEvictionOwned(
             DPRINT1("DxgkVidMmEvict: cannot allocate backing store for allocation %p (%Iu bytes)\n", Allocation, BackingSize);
             return STATUS_NO_MEMORY;
         }
-        RtlZeroMemory(Allocation->SystemMemory, BackingSize);
-        DxgkpVidMmFlushCpuCache(Allocation->SystemMemory, BackingSize);
+        DxgkpVidMmPrepareBacking(Allocation, BackingSize);
     }
 
     Status = DxgkpVidMmTransferAllocationContent(Adapter, Allocation, FALSE);
@@ -11896,8 +11931,7 @@ DxgkVidMmReclaimReferencedAllocation3(
             KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        RtlZeroMemory(Allocation->SystemMemory, AllocSize);
-        DxgkpVidMmFlushCpuCache(Allocation->SystemMemory, AllocSize);
+        DxgkpVidMmPrepareBacking(Allocation, AllocSize);
         if (!Allocation->Resident)
             Allocation->PhysicalAddress = MmGetPhysicalAddress(Allocation->SystemMemory);
         if (Allocation->CpuVisible && Allocation->CpuAddress == NULL)
@@ -11971,8 +12005,7 @@ DxgkVidMmReclaimReferencedAllocation(
             KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
-        RtlZeroMemory(Allocation->SystemMemory, AllocSize);
-        DxgkpVidMmFlushCpuCache(Allocation->SystemMemory, AllocSize);
+        DxgkpVidMmPrepareBacking(Allocation, AllocSize);
         if (!Allocation->Resident)
             Allocation->PhysicalAddress =
                 MmGetPhysicalAddress(Allocation->SystemMemory);

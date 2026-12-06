@@ -666,8 +666,112 @@ PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest)
 
 NTSTATUS
 NTAPI
+EventHandler_JackInfoChange(IN PPCEVENT_REQUEST EventRequest)
+{
+    CMiniportTopology *Miniport;
+
+    if (EventRequest->Verb == PCEVENT_VERB_SUPPORT || EventRequest->Verb == PCEVENT_VERB_REMOVE)
+        return STATUS_SUCCESS;
+    if (EventRequest->Verb != PCEVENT_VERB_ADD)
+        return STATUS_INVALID_PARAMETER;
+    if (!EventRequest->MajorTarget || !EventRequest->EventEntry)
+        return STATUS_INVALID_PARAMETER;
+
+    Miniport = NULL;
+    NTSTATUS Status = EventRequest->MajorTarget->QueryInterface(IID_IMiniportTopology, (PVOID *)&Miniport);
+    if (!NT_SUCCESS(Status) || !Miniport)
+        return Status;
+    Status = STATUS_NOT_SUPPORTED;
+    if (Miniport->GetPortEvents())
+    {
+        Miniport->GetPortEvents()->AddEventToEventList(EventRequest->EventEntry);
+        Status = STATUS_SUCCESS;
+    }
+    Miniport->Release();
+    return Status;
+}
+
+NTSTATUS
+NTAPI
 EventHandler_Volume(IN PPCEVENT_REQUEST EventRequest)
 {
     UNIMPLEMENTED;
     return STATUS_NOT_IMPLEMENTED;
+}
+
+NTSTATUS
+NTAPI
+PropertyHandler_JackDescription2(IN PPCPROPERTY_REQUEST PropertyRequest)
+{
+    const ULONG JackDescriptionSize = sizeof(KSMULTIPLE_ITEM) + sizeof(KSJACK_DESCRIPTION2);
+    ULONG Capabilities = 0;
+
+    if (PropertyRequest->ValueSize == 0)
+    {
+        PropertyRequest->ValueSize = JackDescriptionSize;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    if (PropertyRequest->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
+    {
+        if (PropertyRequest->ValueSize < sizeof(ULONG))
+        {
+            PropertyRequest->ValueSize = sizeof(ULONG);
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+
+        *(PULONG)PropertyRequest->Value = KSPROPERTY_TYPE_BASICSUPPORT | KSPROPERTY_TYPE_GET;
+        PropertyRequest->ValueSize = sizeof(ULONG);
+        return STATUS_SUCCESS;
+    }
+
+    if (!(PropertyRequest->Verb & KSPROPERTY_TYPE_GET))
+        return STATUS_NOT_SUPPORTED;
+
+    if (PropertyRequest->ValueSize < JackDescriptionSize)
+    {
+        PropertyRequest->ValueSize = JackDescriptionSize;
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    PUNKNOWN UnknownMiniport = (PUNKNOWN)PropertyRequest->MajorTarget;
+    if (!UnknownMiniport)
+        return STATUS_INVALID_PARAMETER;
+
+    CMiniportTopology *Miniport = NULL;
+    NTSTATUS Status = UnknownMiniport->QueryInterface(IID_IMiniportTopology, (PVOID*)&Miniport);
+    if (!NT_SUCCESS(Status) || !Miniport)
+        return Status;
+
+    CFunctionGroupNode *Node = (CFunctionGroupNode*)Miniport->GetNode();
+    if (!Node)
+    {
+        Miniport->Release();
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    for (ULONG Index = 0; Index < Miniport->GetPinCount(); Index++)
+    {
+        PIN_CONFIGURATION_DEFAULT PinConfig;
+        PIN_CAPABILITIES PinCaps;
+        ULONG PinId = Miniport->GetPinId(Index);
+
+        if (NT_SUCCESS(Node->GetPinConfigurationDefault(PinId, &PinConfig)) && PinConfig.PortConnectivity != 0x1 &&
+            PinConfig.PortConnectivity != 0x2 && !(PinConfig.Misc & 0x1) &&
+            NT_SUCCESS(Node->GetPinCapabilities(PinId, &PinCaps)) && PinCaps.PresenceDetectCapable)
+        {
+            Capabilities |= JACKDESC2_PRESENCE_DETECT_CAPABILITY;
+        }
+    }
+
+    PKSMULTIPLE_ITEM MultipleItem = (PKSMULTIPLE_ITEM)PropertyRequest->Value;
+    MultipleItem->Size = JackDescriptionSize;
+    MultipleItem->Count = 1;
+    PKSJACK_DESCRIPTION2 JackDescription = (PKSJACK_DESCRIPTION2)(MultipleItem + 1);
+    JackDescription->DeviceStateInfo = 0;
+    JackDescription->JackCapabilities = Capabilities;
+    PropertyRequest->ValueSize = JackDescriptionSize;
+
+    Miniport->Release();
+    return STATUS_SUCCESS;
 }

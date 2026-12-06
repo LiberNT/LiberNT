@@ -7,7 +7,6 @@
  * REFERENCE:   http://babbage.cs.qc.cuny.edu/IEEE-754/References.xhtml
  */
 
-#include <precomp.h>
 #include <float.h>
 #include <internal/ieee.h>
 

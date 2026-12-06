@@ -43,7 +43,26 @@ EdidName(const BYTE *Edid, WCHAR *Name, UINT Capacity)
 }
 
 static void
-CheckMonitorDevice(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_TARGET_DEVICE_NAME *Name)
+CheckPreferredTiming(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MODE_INFO *Modes, UINT32 ModeCount,
+                     const BYTE *Edid)
+{
+    const DISPLAYCONFIG_VIDEO_SIGNAL_INFO *Signal;
+    const BYTE *Timing = &Edid[54];
+    UINT32 Width, Height;
+
+    if ((Timing[0] == 0 && Timing[1] == 0) || Path->targetInfo.modeInfoIdx >= ModeCount)
+        return;
+    Width = Timing[2] | ((Timing[4] & 0xF0) << 4);
+    Height = Timing[5] | ((Timing[7] & 0xF0) << 4);
+    Signal = &Modes[Path->targetInfo.modeInfoIdx].targetMode.targetVideoSignalInfo;
+    ok(Signal->activeSize.cx == Width && Signal->activeSize.cy == Height,
+       "target %u drives %ux%u, its monitor's preferred timing is %ux%u\n", Path->targetInfo.id,
+       Signal->activeSize.cx, Signal->activeSize.cy, Width, Height);
+}
+
+static void
+CheckMonitorDevice(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MODE_INFO *Modes, UINT32 ModeCount,
+                   const DISPLAYCONFIG_TARGET_DEVICE_NAME *Name)
 {
     BYTE Buffer[sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) + 512 * sizeof(WCHAR)];
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *Detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)Buffer;
@@ -92,6 +111,7 @@ CheckMonitorDevice(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_TARG
             if (RegQueryValueExW(Key, L"EDID", NULL, NULL, Edid, &Length) == ERROR_SUCCESS && Length >= 128)
             {
                 ok(Name->flags.edidIdsValid, "flags %#x without edidIdsValid for a monitor with an EDID\n", Name->flags.value);
+                CheckPreferredTiming(Path, Modes, ModeCount, Edid);
                 ok(Name->edidManufactureId == (UINT16)(Edid[8] | (Edid[9] << 8)),
                    "manufacture id %04x, EDID bytes %02x %02x\n", Name->edidManufactureId, Edid[8], Edid[9]);
                 ok(Name->edidProductCodeId == (UINT16)(Edid[10] | (Edid[11] << 8)),
@@ -174,7 +194,7 @@ CheckPath(const DISPLAYCONFIG_PATH_INFO *Path, const DISPLAYCONFIG_MODE_INFO *Mo
     ok(_wcsnicmp(Monitor.DeviceID, L"\\\\?\\DISPLAY#", 12) == 0, "monitor interface %ls\n", Monitor.DeviceID);
     ok(_wcsicmp(Monitor.DeviceID, Name.monitorDevicePath) == 0, "monitor interface %ls, target names %ls\n",
        Monitor.DeviceID, Name.monitorDevicePath);
-    CheckMonitorDevice(Path, &Name);
+    CheckMonitorDevice(Path, Modes, ModeCount, &Name);
 }
 
 START_TEST(DisplayConfigTarget)

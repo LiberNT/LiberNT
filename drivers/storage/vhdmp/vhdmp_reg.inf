@@ -1,0 +1,14 @@
+; PROJECT:     LiberNT VHD Loopback Controller
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Service of the CD and DVD image controller
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\vhdmp","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\vhdmp","Group",0x00000000,"SCSI miniport"
+HKLM,"SYSTEM\CurrentControlSet\Services\vhdmp","ImagePath",0x00020000,"\SystemRoot\System32\drivers\vhdmp.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\vhdmp","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\vhdmp","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\vhdmp","BootFlags",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\vhdmp\Parameters","BusType",0x00010001,0x0000000f
+HKLM,"SYSTEM\CurrentControlSet\Services\vhdmp\Parameters\PnpInterface","5",0x00010001,0x00000001

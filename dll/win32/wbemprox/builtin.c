@@ -33,6 +33,9 @@
 #include "tlhelp32.h"
 #include "winternl.h"
 #include "winioctl.h"
+#ifdef __REACTOS__
+#include "virtdisk.h"
+#endif
 #include "winsvc.h"
 #include "winver.h"
 #include "sddl.h"
@@ -309,6 +312,22 @@ static const struct column col_logicaldisktopartition[] =
     { L"Antecedent", CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
     { L"Dependent",  CIM_REFERENCE|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
 };
+#ifdef __REACTOS__
+static const struct column col_msft_diskimage[] =
+{
+    { L"Attached",          CIM_BOOLEAN|COL_FLAG_NULLABLE },
+    { L"BlockSize",         CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"DevicePath",        CIM_STRING|COL_FLAG_DYNAMIC },
+    { L"FileSize",          CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"ImagePath",         CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"LogicalSectorSize", CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"Number",            CIM_UINT32|COL_FLAG_NULLABLE },
+    { L"Size",              CIM_UINT64|COL_FLAG_NULLABLE },
+    { L"StorageType",       CIM_UINT32|COL_FLAG_KEY },
+    { L"Dismount",          CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+    { L"Mount",             CIM_FLAG_ARRAY|COL_FLAG_METHOD },
+};
+#endif
 static const struct column col_msft_phys_disk[] =
 {
     { L"AdapterSerialNumber",               CIM_STRING },
@@ -1152,6 +1171,22 @@ struct record_logicaldisktopartition
     const WCHAR *antecedent;
     const WCHAR *dependent;
 };
+#ifdef __REACTOS__
+struct record_msft_diskimage
+{
+    int           attached;
+    UINT64        block_size;
+    const WCHAR  *device_path;
+    UINT64        file_size;
+    const WCHAR  *image_path;
+    UINT64        logical_sector_size;
+    UINT32        number;
+    UINT64        size;
+    UINT32        storage_type;
+    class_method *dismount;
+    class_method *mount;
+};
+#endif
 struct record_msft_phys_disk
 {
     const WCHAR  *adapter_serial_number;
@@ -8593,9 +8628,134 @@ static enum fill_status fill_msft_phys_disk( struct table *table, const struct e
 }
 #endif
 
+#ifdef __REACTOS__
+static const struct record_param data_storage_param[] =
+{
+    { L"MSFT_DiskImage", L"Dismount", -1, L"DiskImage", CIM_OBJECT },
+    { L"MSFT_DiskImage", L"Dismount", -1, L"ReturnValue", CIM_UINT32 },
+    { L"MSFT_DiskImage", L"Mount", 1, L"Access", CIM_UINT16 },
+    { L"MSFT_DiskImage", L"Mount", 1, L"NoDriveLetter", CIM_BOOLEAN },
+    { L"MSFT_DiskImage", L"Mount", -1, L"DiskImage", CIM_OBJECT },
+    { L"MSFT_DiskImage", L"Mount", -1, L"ReturnValue", CIM_UINT32 },
+};
+
+static const struct record_qualifier data_storage_qualifier[] =
+{
+    { L"MSFT_DiskImage", L"ImagePath", CIM_BOOLEAN, FLAVOR_ID, L"key", 0, NULL, -1 },
+    { L"MSFT_DiskImage", L"StorageType", CIM_BOOLEAN, FLAVOR_ID, L"key", 0, NULL, -1 },
+};
+
+static BOOL diskimage_cond_key( const struct expr *cond, const WCHAR **path, UINT32 *storage_type )
+{
+    const struct expr *left, *right;
+
+    if (!cond || cond->type != EXPR_COMPLEX) return FALSE;
+    left = cond->u.expr.left;
+    right = cond->u.expr.right;
+    if (cond->u.expr.op == OP_AND)
+    {
+        BOOL found = diskimage_cond_key( left, path, storage_type );
+        return diskimage_cond_key( right, path, storage_type ) || found;
+    }
+    if (cond->u.expr.op != OP_EQ) return FALSE;
+    if (left->type != EXPR_PROPVAL)
+    {
+        const struct expr *swap = left;
+        left = right;
+        right = swap;
+    }
+    if (left->type != EXPR_PROPVAL) return FALSE;
+    if (!wcsicmp( left->u.propval->name, L"ImagePath" ) && right->type == EXPR_SVAL)
+    {
+        *path = right->u.sval;
+        return TRUE;
+    }
+    if (!wcsicmp( left->u.propval->name, L"StorageType" ) && right->type == EXPR_IVAL)
+        *storage_type = right->u.ival;
+    return FALSE;
+}
+
+static BOOL diskimage_add_row( struct table *table, UINT *row, const struct expr *cond, const WCHAR *path,
+                               UINT32 storage_type, BOOL keyed, enum fill_status *status )
+{
+    struct record_msft_diskimage *rec;
+    struct diskimage_state state;
+    BOOL known = diskimage_query( path, storage_type, &state );
+
+    if (!known && !keyed) return TRUE;
+    if (!resize_table( table, *row + 1, sizeof(*rec) ))
+    {
+        free( state.device_path );
+        return FALSE;
+    }
+    rec = (struct record_msft_diskimage *)(table->data + *row * sizeof(*rec));
+    if (!known)
+    {
+        state.attached = FALSE;
+        state.block_size = state.file_size = state.logical_sector_size = state.size = ~0ull;
+        state.number = WBEMPROX_NULL_UINT32;
+    }
+    rec->attached            = !known ? WBEMPROX_NULL_BOOLEAN : state.attached ? -1 : 0;
+    rec->block_size          = state.block_size;
+    rec->device_path         = state.device_path;
+    rec->file_size           = state.file_size;
+    rec->image_path          = wcsdup( path );
+    rec->logical_sector_size = state.logical_sector_size;
+    rec->number              = state.number;
+    rec->size                = state.size;
+    rec->storage_type        = storage_type;
+    rec->dismount            = diskimage_dismount;
+    rec->mount               = diskimage_mount;
+    if (!match_row( table, *row, cond, status )) free_row_values( table, *row );
+    else ++*row;
+    return TRUE;
+}
+
+static enum fill_status fill_msft_diskimage( struct table *table, const struct expr *cond )
+{
+    enum fill_status status = FILL_STATUS_UNFILTERED;
+    UINT32 storage_type = DISKIMAGE_STORAGE_UNKNOWN;
+    const WCHAR *path = NULL;
+    WCHAR *paths = NULL, *item;
+    ULONG size = 0;
+    UINT row = 0;
+
+    if (!resize_table( table, 1, sizeof(struct record_msft_diskimage) )) return FILL_STATUS_FAILED;
+    if (diskimage_cond_key( cond, &path, &storage_type ) && path)
+    {
+        if (storage_type == DISKIMAGE_STORAGE_UNKNOWN) storage_type = diskimage_type_from_path( path );
+        if (!diskimage_add_row( table, &row, cond, path, storage_type, TRUE, &status )) status = FILL_STATUS_FAILED;
+    }
+    else if (GetAllAttachedVirtualDiskPhysicalPaths( &size, NULL ) == ERROR_INSUFFICIENT_BUFFER && size &&
+             (paths = calloc( 1, size + sizeof(WCHAR) )) &&
+             !GetAllAttachedVirtualDiskPhysicalPaths( &size, paths ))
+    {
+        for (item = paths; *item; item += wcslen( item ) + 1)
+        {
+            if (!diskimage_add_row( table, &row, cond, item, diskimage_type_from_path( item ), FALSE, &status ))
+            {
+                status = FILL_STATUS_FAILED;
+                break;
+            }
+        }
+    }
+    free( paths );
+    TRACE("created %u rows\n", row);
+    table->num_rows = row;
+    return status;
+}
+#endif
+
 static struct table win_storage_builtin_classes[] =
 {
+#ifdef __REACTOS__
+    { L"MSFT_DiskImage", C(col_msft_diskimage), 0, 0, NULL, fill_msft_diskimage },
+#endif
     { L"MSFT_PhysicalDisk", C(col_msft_phys_disk), 0, 0, NULL, fill_msft_phys_disk },
+#ifdef __REACTOS__
+    { L"__PARAMETERS", C(col_param), D(data_storage_param) },
+    { L"__QUALIFIERS", C(col_qualifier), D(data_storage_qualifier) },
+#endif
 };
 
 #undef C

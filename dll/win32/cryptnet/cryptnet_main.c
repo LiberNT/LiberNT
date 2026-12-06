@@ -20,6 +20,7 @@
 
 #define CERT_REVOCATION_PARA_HAS_EXTRA_FIELDS
 
+#include <assert.h>
 #include <share.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -58,6 +59,21 @@ static HRESULT CryptnetSHGetKnownFolderPath(WCHAR **out)
     return hr;
 }
 #endif /* __REACTOS__ */
+
+#ifdef __REACTOS__
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
+{
+    HMODULE module;
+
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        DisableThreadLibraryCalls(instance);
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                           (LPCWSTR)instance, &module);
+    }
+    return TRUE;
+}
+#endif
 
 /***********************************************************************
  *    DllRegisterServer (CRYPTNET.@)
@@ -623,6 +639,9 @@ struct InetContext
     HANDLE event;
     DWORD  timeout;
     DWORD  error;
+#ifdef __REACTOS__
+    LONG   refs;
+#endif
 };
 
 static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
@@ -641,10 +660,33 @@ static struct InetContext *CRYPT_MakeInetContext(DWORD dwTimeout)
         {
             context->timeout = dwTimeout;
             context->error = ERROR_SUCCESS;
+#ifdef __REACTOS__
+            context->refs = 1;
+#endif
         }
     }
     return context;
 }
+
+#ifdef __REACTOS__
+static void CRYPT_AddRefInetContext(struct InetContext *context)
+{
+    LONG refs = InterlockedIncrement(&context->refs);
+
+    assert(refs > 1);
+}
+
+static void CRYPT_ReleaseInetContext(struct InetContext *context)
+{
+    LONG refs = InterlockedDecrement(&context->refs);
+
+    assert(refs >= 0);
+    if (refs)
+        return;
+    CloseHandle(context->event);
+    CryptMemFree(context);
+}
+#endif
 
 static BOOL CRYPT_DownloadObject(DWORD dwRetrievalFlags, HINTERNET hHttp,
  struct InetContext *context, PCRYPT_BLOB_ARRAY pObject,
@@ -699,6 +741,10 @@ static BOOL CRYPT_DownloadObject(DWORD dwRetrievalFlags, HINTERNET hHttp,
             if (WaitForSingleObject(context->event, context->timeout) ==
              WAIT_TIMEOUT)
                 SetLastError(ERROR_TIMEOUT);
+#ifdef __REACTOS__
+            else if (context->error)
+                SetLastError(context->error);
+#endif
             else
                 ret = TRUE;
         }
@@ -802,6 +848,12 @@ static void CALLBACK CRYPT_InetStatusCallback(HINTERNET hInt,
         result = statusInfo;
         context->error = result->dwError;
         SetEvent(context->event);
+#ifdef __REACTOS__
+        break;
+    case INTERNET_STATUS_HANDLE_CLOSING:
+        CRYPT_ReleaseInetContext(context);
+        break;
+#endif
     }
 }
 
@@ -837,6 +889,10 @@ static BOOL CRYPT_Connect(const URL_COMPONENTSW *components,
         /* FIXME: use pCredentials for username/password */
         *phHost = InternetConnectW(*phInt, components->lpszHostName,
          components->nPort, NULL, NULL, service, 0, (DWORD_PTR)context);
+#ifdef __REACTOS__
+        if (*phHost && context)
+            CRYPT_AddRefInetContext(context);
+#endif
         if (!*phHost)
         {
             InternetCloseHandle(*phInt);
@@ -917,6 +973,10 @@ static BOOL WINAPI HTTP_RetrieveEncodedObjectW(LPCWSTR pszURL,
                  INTERNET_FLAG_NO_COOKIES | INTERNET_FLAG_NO_UI,
                  (DWORD_PTR)context);
 
+#ifdef __REACTOS__
+                if (hHttp && context)
+                    CRYPT_AddRefInetContext(context);
+#endif
                 if (hHttp)
                 {
                     if (dwTimeout)
@@ -934,6 +994,10 @@ static BOOL WINAPI HTTP_RetrieveEncodedObjectW(LPCWSTR pszURL,
                         if (WaitForSingleObject(context->event,
                          context->timeout) == WAIT_TIMEOUT)
                             SetLastError(ERROR_TIMEOUT);
+#ifdef __REACTOS__
+                        else if (context->error)
+                            SetLastError(context->error);
+#endif
                         else
                             ret = TRUE;
                     }
@@ -944,6 +1008,10 @@ static BOOL WINAPI HTTP_RetrieveEncodedObjectW(LPCWSTR pszURL,
                         if (WaitForSingleObject(context->event,
                          context->timeout) == WAIT_TIMEOUT)
                             SetLastError(ERROR_TIMEOUT);
+#ifdef __REACTOS__
+                        else if (context->error)
+                            SetLastError(context->error);
+#endif
                         else
                             ret = TRUE;
                     }
@@ -967,8 +1035,12 @@ static BOOL WINAPI HTTP_RetrieveEncodedObjectW(LPCWSTR pszURL,
             }
             if (context)
             {
+#ifdef __REACTOS__
+                CRYPT_ReleaseInetContext(context);
+#else
                 CloseHandle(context->event);
                 CryptMemFree(context);
+#endif
             }
             CryptMemFree(components.lpszUrlPath);
             CryptMemFree(components.lpszHostName);

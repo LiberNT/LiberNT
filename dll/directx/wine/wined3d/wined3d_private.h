@@ -3177,8 +3177,8 @@ static inline struct wined3d_device_no3d *wined3d_device_no3d(struct wined3d_dev
     return CONTAINING_RECORD(device, struct wined3d_device_no3d, d);
 }
 
-#define WINED3D_ALLOCATOR_CHUNK_SIZE        (64 * 1024 * 1024)
-#define WINED3D_ALLOCATOR_CHUNK_ORDER_COUNT 15
+#define WINED3D_ALLOCATOR_CHUNK_SIZE        (4 * 1024 * 1024)
+#define WINED3D_ALLOCATOR_CHUNK_ORDER_COUNT 11
 #define WINED3D_ALLOCATOR_MIN_BLOCK_SIZE    (WINED3D_ALLOCATOR_CHUNK_SIZE >> (WINED3D_ALLOCATOR_CHUNK_ORDER_COUNT - 1))
 #define WINED3D_SLAB_BO_MIN_OBJECT_ALIGN    16
 #define WINED3D_RETIRED_BO_SIZE_THRESHOLD   (64 * 1024 * 1024)
@@ -3680,11 +3680,7 @@ enum wined3d_cs_queue_id
 };
 
 #define WINED3D_CS_QUERY_POLL_INTERVAL  100u
-#if defined(_WIN64)
-#define WINED3D_CS_QUEUE_SIZE           0x1000000u
-#else
 #define WINED3D_CS_QUEUE_SIZE           0x400000u
-#endif
 #define WINED3D_CS_SPIN_COUNT           2000u
 /* How long to wait for commands when there are active queries, in µs. */
 #define WINED3D_CS_COMMAND_WAIT_WITH_QUERIES_TIMEOUT 100
@@ -3693,6 +3689,7 @@ enum wined3d_cs_queue_id
 #define WINED3D_CS_QUEUE_MASK           (WINED3D_CS_QUEUE_SIZE - 1)
 
 C_ASSERT(!(WINED3D_CS_QUEUE_SIZE & (WINED3D_CS_QUEUE_SIZE - 1)));
+C_ASSERT(WINED3D_ALLOCATOR_MIN_BLOCK_SIZE == 4096);
 
 struct wined3d_cs_queue
 {

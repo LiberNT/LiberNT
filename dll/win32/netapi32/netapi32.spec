@@ -182,7 +182,7 @@
 @ stdcall NetMessageNameGetInfo(wstr wstr long ptr)
 @ stdcall NetQueryDisplayInformation(wstr long long long long ptr ptr)
 @ stdcall NetRegisterDomainNameChangeNotification(ptr)
-@ stub NetRemoteComputerSupports
+@ stdcall NetRemoteComputerSupports(wstr long ptr) netutils.NetRemoteComputerSupports
 @ stdcall NetRemoteTOD(wstr ptr)
 @ stdcall NetRemoveAlternateComputerName(wstr wstr wstr wstr long)
 @ stdcall NetRenameMachineInDomain(wstr wstr wstr wstr long)

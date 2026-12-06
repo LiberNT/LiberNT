@@ -1,5 +1,5 @@
 @ stub IsVolumeSnapshotted
-@ stub VssFreeSnapshotProperties
+@ stdcall VssFreeSnapshotProperties(ptr) VssFreeSnapshotPropertiesInternal
 @ stub ShouldBlockRevert
 @ stub -arch=arm ??0CVssJetWriter@@QAA@XZ
 @ stub -arch=i386 ??0CVssJetWriter@@QAE@XZ
@@ -213,4 +213,4 @@
 @ stub GetProviderMgmtInterfaceInternal
 @ stub IsVolumeSnapshottedInternal
 @ stub ShouldBlockRevertInternal
-@ stub VssFreeSnapshotPropertiesInternal
+@ stdcall VssFreeSnapshotPropertiesInternal(ptr)

@@ -584,10 +584,46 @@ SetupDiInstallDeviceInterfaces(
             goto cleanup;
         strcatW(SectionName, DotInterfaces);
 
+        {
+            static const WCHAR Include[] = {'I','n','c','l','u','d','e',0};
+            INFCONTEXT ContextInclude;
+            WCHAR IncludeName[MAX_PATH];
+            DWORD Field;
+
+            if (SetupFindFirstLineW(SelectedDriver->InfFileDetails->hInf, SectionName, Include, &ContextInclude))
+            {
+                for (Field = 1; Field <= SetupGetFieldCount(&ContextInclude); Field++)
+                {
+                    if (SetupGetStringFieldW(&ContextInclude, Field, IncludeName, ARRAY_SIZE(IncludeName), NULL))
+                        SetupOpenAppendInfFileW(IncludeName, SelectedDriver->InfFileDetails->hInf, NULL);
+                }
+            }
+        }
+
+        {
+            static const WCHAR Needs[] = {'N','e','e','d','s',0};
+            WCHAR NeedsSections[8][MAX_PATH];
+            INFCONTEXT ContextNeeds;
+            DWORD NeedsCount = 0;
+            DWORD SectionIndex;
+
+            if (SetupFindFirstLineW(SelectedDriver->InfFileDetails->hInf, SectionName, Needs, &ContextNeeds))
+            {
+                DWORD Field;
+
+                for (Field = 1; Field <= SetupGetFieldCount(&ContextNeeds) && NeedsCount < ARRAY_SIZE(NeedsSections); Field++)
+                {
+                    if (SetupGetStringFieldW(&ContextNeeds, Field, NeedsSections[NeedsCount], MAX_PATH, NULL))
+                        NeedsCount++;
+                }
+            }
+
         ret = TRUE;
+        for (SectionIndex = 0; ret && SectionIndex <= NeedsCount; SectionIndex++)
+        {
         Result = SetupFindFirstLineW(
             SelectedDriver->InfFileDetails->hInf,
-            SectionName,
+            SectionIndex < NeedsCount ? NeedsSections[SectionIndex] : SectionName,
             AddInterface,
             &ContextInterface);
         while (ret && Result)
@@ -649,6 +685,8 @@ cleanup:
             MyFree(InterfaceSection);
             InterfaceGuidString = ReferenceString = InterfaceSection = NULL;
             Result = SetupFindNextMatchLineW(&ContextInterface, AddInterface, &ContextInterface);
+        }
+        }
         }
     }
 

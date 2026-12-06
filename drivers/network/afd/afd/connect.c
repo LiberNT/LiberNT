@@ -699,7 +699,10 @@ AfdStreamSocketConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         RtlZeroMemory(FCB->ConnectedSource6, sizeof(FCB->ConnectedSource6));
         FCB->ConnectedSourceScope = 0;
 
-        if (AfdIsUnspecifiedIpAddress(&ConnectReq->RemoteAddress))
+        /* A zero-filled or AF_UNSPEC address dissolves a datagram association */
+        if (AfdIsUnspecifiedIpAddress(&ConnectReq->RemoteAddress) ||
+            (ConnectReq->RemoteAddress.TAAddressCount != 0 &&
+             ConnectReq->RemoteAddress.Address[0].AddressType == AF_UNSPEC))
             return UnlockAndMaybeComplete( FCB, STATUS_SUCCESS, Irp, 0 );
 
         FCB->RemoteAddress =
@@ -845,10 +848,10 @@ AfdStreamSocketSuperConnect(
     if (!ConnectReq)
         return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
 
-    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress) ||
+    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress) ||
         !TaIsValidTransportAddress(&ConnectReq->RemoteAddress,
                                    IrpSp->Parameters.DeviceIoControl.InputBufferLength -
-                                   FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress)))
+                                   FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress)))
     {
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
     }

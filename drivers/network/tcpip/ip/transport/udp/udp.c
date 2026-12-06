@@ -8,13 +8,34 @@
  *   CSH 01/08-2000 Created
  */
 
+#include <ntifs.h>
 #include "precomp.h"
+#include "udpqueue.h"
 
 #include <icmp.h>
 
 BOOLEAN UDPInitialized = FALSE;
 PORT_SET UDPPorts;
 
+typedef struct _UDP_DEFERRED_DELIVERY
+{
+    LIST_ENTRY ListEntry;
+    PADDRESS_FILE AddrFile;
+    PIP_INTERFACE Interface;
+    IP_PACKET Packet;
+    UINT DataSize;
+    ULONG QueueBytes;
+    USHORT SrcPort;
+    USHORT DstPort;
+    UCHAR Storage[1];
+} UDP_DEFERRED_DELIVERY, *PUDP_DEFERRED_DELIVERY;
+
+static LIST_ENTRY UdpDeliveryQueue;
+static KSPIN_LOCK UdpDeliveryLock;
+static KEVENT UdpDeliveryEvent;
+static HANDLE UdpDeliveryThread;
+static BOOLEAN UdpDeliverySynchronous;
+static BOOLEAN UdpDeliveryStop;
 static LONG UDPInDatagrams;
 static LONG UDPNoPorts;
 static LONG UDPInErrors;
@@ -987,6 +1008,151 @@ static NTSTATUS NTAPI UDPWfpInjectReceive(
 }
 
 
+static VOID NTAPI
+UdpDeliveryWorkerThread(PVOID Context)
+{
+    KIRQL OldIrql;
+    PLIST_ENTRY Entry;
+    PUDP_DEFERRED_DELIVERY Delivery;
+    BOOLEAN Stop;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    for (;;)
+    {
+        KeWaitForSingleObject(&UdpDeliveryEvent, Executive, KernelMode, FALSE, NULL);
+
+        for (;;)
+        {
+            KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
+            if (IsListEmpty(&UdpDeliveryQueue))
+            {
+                Stop = UdpDeliveryStop;
+                KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
+                break;
+            }
+
+            Entry = RemoveHeadList(&UdpDeliveryQueue);
+            Delivery = CONTAINING_RECORD(Entry, UDP_DEFERRED_DELIVERY, ListEntry);
+            /* The receiver can act on this datagram before DGDeliverData returns */
+            ASSERT(Delivery->AddrFile->DeferredReceiveBytes >= UDPReceiveCharge(Delivery->DataSize));
+            Delivery->AddrFile->DeferredReceiveBytes -= UDPReceiveCharge(Delivery->DataSize);
+            KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
+
+            DGDeliverData(Delivery->AddrFile,
+                          &Delivery->Packet.SrcAddr,
+                          &Delivery->Packet.DstAddr,
+                          Delivery->SrcPort,
+                          Delivery->DstPort,
+                          &Delivery->Packet,
+                          Delivery->DataSize,
+                          Delivery->Interface);
+
+            DereferenceObject(Delivery->AddrFile);
+            IPDereferenceInterface(Delivery->Interface);
+            ExFreePoolWithTag(Delivery, DATAGRAM_QUEUE_TAG);
+        }
+
+        if (Stop)
+            break;
+    }
+
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static VOID
+UDPStopDeliveryThread(VOID)
+{
+    KIRQL OldIrql;
+
+    if (UdpDeliverySynchronous)
+        return;
+
+    KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
+    UdpDeliveryStop = TRUE;
+    KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
+    KeSetEvent(&UdpDeliveryEvent, 0, FALSE);
+    ZwWaitForSingleObject(UdpDeliveryThread, FALSE, NULL);
+    ZwClose(UdpDeliveryThread);
+    UdpDeliveryThread = NULL;
+}
+
+typedef enum _UDP_DEFER_RESULT
+{
+    UdpDeferUnavailable,
+    UdpDeferQueued,
+    UdpDeferDropped
+} UDP_DEFER_RESULT;
+
+static UDP_DEFER_RESULT
+UDPDeferDelivery(
+    _In_ PADDRESS_FILE AddrFile,
+    _In_ PIP_INTERFACE Interface,
+    _In_ PIP_PACKET IPPacket,
+    _In_ UINT DataSize,
+    _In_ USHORT SrcPort,
+    _In_ USHORT DstPort)
+{
+    PUDP_DEFERRED_DELIVERY Delivery;
+    ULONG HeaderSize = IPPacket->HeaderSize;
+    ULONG QueueBytes = FIELD_OFFSET(UDP_DEFERRED_DELIVERY, Storage) + HeaderSize + DataSize;
+    KIRQL OldIrql;
+    BOOLEAN Drop = FALSE;
+
+    if (UdpDeliverySynchronous)
+        return UdpDeferUnavailable;
+
+    Delivery = ExAllocatePoolWithTag(NonPagedPool,
+                                     QueueBytes,
+                                     DATAGRAM_QUEUE_TAG);
+    if (!Delivery)
+        return UdpDeferDropped; /* UDP may drop under resource pressure. */
+
+    RtlCopyMemory(Delivery->Storage, IPPacket->Header, HeaderSize);
+    RtlCopyMemory(Delivery->Storage + HeaderSize, IPPacket->Data, DataSize);
+
+    Delivery->Packet = *IPPacket;
+    Delivery->Packet.Header = Delivery->Storage;
+    Delivery->Packet.Data = Delivery->Storage + HeaderSize;
+    Delivery->Packet.TotalSize = HeaderSize + DataSize;
+    Delivery->AddrFile = AddrFile;
+    Delivery->Interface = Interface;
+    Delivery->DataSize = DataSize;
+    Delivery->QueueBytes = QueueBytes;
+    Delivery->SrcPort = SrcPort;
+    Delivery->DstPort = DstPort;
+
+    ReferenceObject(AddrFile);
+    if (!IPReferenceInterface(Interface))
+    {
+        DereferenceObject(AddrFile);
+        ExFreePoolWithTag(Delivery, DATAGRAM_QUEUE_TAG);
+        return UdpDeferDropped;
+    }
+
+    KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
+    if (UdpDeliveryStop || !UDPChargeReceiveQueue(&AddrFile->DeferredReceiveBytes,
+                                                ReadULongNoFence(&AddrFile->ReceiveWindow), UDPReceiveCharge(DataSize)))
+    {
+        Drop = TRUE;
+    }
+    else
+    {
+        InsertTailList(&UdpDeliveryQueue, &Delivery->ListEntry);
+        KeSetEvent(&UdpDeliveryEvent, 0, FALSE);
+    }
+    KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
+
+    if (Drop)
+    {
+        DereferenceObject(AddrFile);
+        IPDereferenceInterface(Interface);
+        ExFreePoolWithTag(Delivery, DATAGRAM_QUEUE_TAG);
+    }
+
+    return Drop ? UdpDeferDropped : UdpDeferQueued;
+}
+
 static
 BOOLEAN
 UDPDeliverToAddrFile(
@@ -1014,14 +1180,26 @@ UDPDeliverToAddrFile(
     }
 
     IPPacket->WfpAccepted = TRUE;
-    DGDeliverData(AddrFile,
-                  &IPPacket->SrcAddr,
-                  &IPPacket->DstAddr,
-                  UDPHeader->SourcePort,
-                  UDPHeader->DestPort,
-                  IPPacket,
-                  DataSize,
-                  Interface);
+    switch (UDPDeferDelivery(AddrFile, Interface, IPPacket, DataSize,
+                             UDPHeader->SourcePort, UDPHeader->DestPort))
+    {
+        case UdpDeferUnavailable:
+            DGDeliverData(AddrFile,
+                          &IPPacket->SrcAddr,
+                          &IPPacket->DstAddr,
+                          UDPHeader->SourcePort,
+                          UDPHeader->DestPort,
+                          IPPacket,
+                          DataSize,
+                          Interface);
+            break;
+
+        case UdpDeferQueued:
+            break;
+
+        case UdpDeferDropped:
+            return FALSE;
+    }
     return TRUE;
 }
 
@@ -1259,12 +1437,28 @@ NTSTATUS UDPStartup(
  */
 {
   NTSTATUS Status;
+  OBJECT_ATTRIBUTES Attributes;
 
   RtlZeroMemory(&UDPStats, sizeof(UDP_STATISTICS));
 
+  InitializeListHead(&UdpDeliveryQueue);
+  KeInitializeSpinLock(&UdpDeliveryLock);
+  KeInitializeEvent(&UdpDeliveryEvent, SynchronizationEvent, FALSE);
+  UdpDeliveryStop = FALSE;
+  UdpDeliveryThread = NULL;
+
+  InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+  Status = PsCreateSystemThread(&UdpDeliveryThread, SYNCHRONIZE, &Attributes, NULL, NULL,
+                                UdpDeliveryWorkerThread, NULL);
+  UdpDeliverySynchronous = !NT_SUCCESS(Status);
+
   Status = PortsStartup( &UDPPorts, 1, UDP_STARTING_PORT + UDP_DYNAMIC_PORTS );
 
-  if( !NT_SUCCESS(Status) ) return Status;
+  if( !NT_SUCCESS(Status) )
+  {
+      UDPStopDeliveryThread();
+      return Status;
+  }
 
   /* Register this protocol with IP layer */
   IPRegisterProtocol(IPPROTO_UDP, UDPReceive);
@@ -1287,11 +1481,13 @@ NTSTATUS UDPShutdown(
   if (!UDPInitialized)
       return STATUS_SUCCESS;
 
-  PortsShutdown( &UDPPorts );
   WfpShimRegister(NULL);
 
   /* Deregister this protocol with IP layer */
   IPRegisterProtocol(IPPROTO_UDP, NULL);
+
+  UDPStopDeliveryThread();
+  PortsShutdown( &UDPPorts );
 
   UDPInitialized = FALSE;
 

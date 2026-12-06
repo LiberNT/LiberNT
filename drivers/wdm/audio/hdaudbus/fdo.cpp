@@ -95,6 +95,12 @@ HDAGraphicsPowerInterfaceCallback(
     PVOID Context
 );
 
+void
+NTAPI
+HDAGraphicsCodecWorkItem(
+    WDFWORKITEM WorkItem
+);
+
 NTSTATUS
 NTAPI
 Fdo_Initialize(
@@ -284,6 +290,22 @@ Fdo_Initialize(
         return status;
     }
 
+    WDF_WORKITEM_CONFIG codecWorkItemConfig;
+    WDF_OBJECT_ATTRIBUTES codecWorkItemAttributes;
+    WDF_WORKITEM_CONFIG_INIT(&codecWorkItemConfig, HDAGraphicsCodecWorkItem);
+    WDF_OBJECT_ATTRIBUTES_INIT(&codecWorkItemAttributes);
+    codecWorkItemAttributes.ParentObject = device;
+    FdoCtx->GraphicsCodecRequest = HDA_GRAPHICS_CODEC_REQUEST_NONE;
+    status = WdfWorkItemCreate(&codecWorkItemConfig, &codecWorkItemAttributes, &FdoCtx->GraphicsCodecWorkItem);
+    if (!NT_SUCCESS(status))
+    {
+        SklHdAudBusPrint(DEBUG_LEVEL_ERROR, DBG_PNP,
+            "Error creating WDF work item - %!STATUS!",
+            status);
+
+        return status;
+    }
+
     return STATUS_SUCCESS;
 }
 
@@ -333,6 +355,10 @@ Fdo_EvtInterruptEnable(
         return STATUS_DEVICE_HARDWARE_ERROR;
     }
 
+    fdoCtx->CodecWakeMask = fdoCtx->UseSGPCCodec ?
+        (UINT16)(1 << fdoCtx->GraphicsCodecAddress) : 0;
+    hda_write16(fdoCtx, WAKEEN, fdoCtx->CodecWakeMask);
+
     fdoCtx->InterruptConnected = TRUE;
 
     SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_PNP,
@@ -362,8 +388,11 @@ Fdo_EvtInterruptDisable(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (fdoCtx->m_BAR0.Base.Base != NULL)
+    if (fdoCtx->m_BAR0.Base.Base != NULL) {
+        hda_write16(fdoCtx, WAKEEN, 0);
         hda_write32(fdoCtx, INTCTL, 0);
+    }
+    fdoCtx->CodecWakeMask = 0;
 
     fdoCtx->InterruptConnected = FALSE;
     SklHdAudBusPrint(DEBUG_LEVEL_INFO, DBG_PNP,
@@ -1147,7 +1176,11 @@ Fdo_EnumerateCodec(
         return;
     }
 
-    fdoCtx->numCodecs += 1;
+    if ((fdoCtx->enumeratedCodecMask & (1 << addr)) == 0) {
+        fdoCtx->enumeratedCodecMask |= (UINT16)(1 << addr);
+        fdoCtx->numCodecs += 1;
+    }
+    ASSERT(fdoCtx->numCodecs <= HDA_MAX_CODECS);
 
     UINT8 startID = (nodeCount >> 16) & 0xFF;
     nodeCount = (nodeCount & 0x7FFF);
@@ -1233,6 +1266,7 @@ Fdo_EvtDeviceSelfManagedIoInit(
     WdfChildListBeginScan(WdfFdoGetDefaultChildList(Device));
 
     fdoCtx->numCodecs = 0;
+    fdoCtx->enumeratedCodecMask = 0;
 #if ENABLE_HDA
     for (UINT8 addr = 0; addr < HDA_MAX_CODECS; addr++) {
         fdoCtx->codecs[addr] = NULL;
@@ -1245,7 +1279,7 @@ Fdo_EvtDeviceSelfManagedIoInit(
         Fdo_EnumerateCodec(fdoCtx, addr);
     }
 
-    if (fdoCtx->mlcap) {
+    if (fdoCtx->UseSGPCCodec) {
         if (!NT_SUCCESS(IoRegisterPlugPlayNotification(
             EventCategoryDeviceInterfaceChange,
             PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES,

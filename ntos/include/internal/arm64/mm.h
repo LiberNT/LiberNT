@@ -266,7 +266,6 @@ MiArm64MapKseg0Page(
     _In_ PFN_NUMBER PageFrameNumber);
 
 VOID
-NTAPI
 MiArm64ForceKernelNonGlobal(VOID);
 
 ULONG64

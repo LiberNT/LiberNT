@@ -111,5 +111,9 @@ add_library(ucrt OBJECT
     ${UCRT_VCRUNTIME_SOURCES}
 )
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND NOT MSVC)
+    target_compile_options(ucrt PRIVATE -fno-auto-import)
+endif()
+
 target_link_libraries(ucrt vcruntime)
 add_dependencies(ucrt psdk asm)

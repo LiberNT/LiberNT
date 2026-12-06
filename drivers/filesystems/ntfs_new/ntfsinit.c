@@ -919,6 +919,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         LastHandle = TRUE;
         if (FileCB->StreamCB)
         {
+            FsRtlCheckOplock(&FileCB->StreamCB->Oplock, Irp, NULL, NULL, NULL);
             // Byte-range locks belong to the handle, so they end with it.
             FsRtlFastUnlockAll(&FileCB->StreamCB->FileLock,
                                IrpSp->FileObject,

@@ -2383,3 +2383,177 @@ HRESULT WINAPI MFCreateLegacyMediaBufferOnMFMediaBuffer(IMFSample *sample, IMFMe
     *obj = &buffer->IMediaBuffer_iface;
     return S_OK;
 }
+
+#ifdef __REACTOS__
+struct wrapper_buffer
+{
+    IMFMediaBuffer IMFMediaBuffer_iface;
+    LONG refcount;
+    IMFMediaBuffer *inner;
+    DWORD offset;
+    DWORD max_length;
+    LONG current_length;
+};
+
+static struct wrapper_buffer *impl_from_wrapper_IMFMediaBuffer(IMFMediaBuffer *iface)
+{
+    return CONTAINING_RECORD(iface, struct wrapper_buffer, IMFMediaBuffer_iface);
+}
+
+static HRESULT WINAPI wrapper_buffer_QueryInterface(IMFMediaBuffer *iface, REFIID riid, void **out)
+{
+    TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), out);
+
+    if (IsEqualIID(riid, &IID_IMFMediaBuffer) || IsEqualIID(riid, &IID_IUnknown))
+    {
+        *out = iface;
+        IMFMediaBuffer_AddRef(iface);
+        return S_OK;
+    }
+
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI wrapper_buffer_AddRef(IMFMediaBuffer *iface)
+{
+    struct wrapper_buffer *buffer = impl_from_wrapper_IMFMediaBuffer(iface);
+    ULONG refcount = InterlockedIncrement(&buffer->refcount);
+
+    TRACE("%p, refcount %lu.\n", iface, refcount);
+    return refcount;
+}
+
+static ULONG WINAPI wrapper_buffer_Release(IMFMediaBuffer *iface)
+{
+    struct wrapper_buffer *buffer = impl_from_wrapper_IMFMediaBuffer(iface);
+    ULONG refcount = InterlockedDecrement(&buffer->refcount);
+
+    TRACE("%p, refcount %lu.\n", iface, refcount);
+
+    if (!refcount)
+    {
+        IMFMediaBuffer_Release(buffer->inner);
+        free(buffer);
+    }
+    return refcount;
+}
+
+static HRESULT WINAPI wrapper_buffer_Lock(IMFMediaBuffer *iface, BYTE **data, DWORD *max_length, DWORD *current_length)
+{
+    struct wrapper_buffer *buffer = impl_from_wrapper_IMFMediaBuffer(iface);
+    BYTE *inner_data;
+    HRESULT hr;
+
+    TRACE("%p, %p, %p, %p.\n", iface, data, max_length, current_length);
+
+    if (!data)
+        return E_POINTER;
+
+    if (FAILED(hr = IMFMediaBuffer_Lock(buffer->inner, &inner_data, NULL, NULL)))
+        return hr;
+
+    *data = inner_data + buffer->offset;
+    if (max_length)
+        *max_length = buffer->max_length;
+    if (current_length)
+        *current_length = (DWORD)buffer->current_length;
+    return S_OK;
+}
+
+static HRESULT WINAPI wrapper_buffer_Unlock(IMFMediaBuffer *iface)
+{
+    struct wrapper_buffer *buffer = impl_from_wrapper_IMFMediaBuffer(iface);
+
+    TRACE("%p.\n", iface);
+    return IMFMediaBuffer_Unlock(buffer->inner);
+}
+
+static HRESULT WINAPI wrapper_buffer_GetCurrentLength(IMFMediaBuffer *iface, DWORD *current_length)
+{
+    struct wrapper_buffer *buffer = impl_from_wrapper_IMFMediaBuffer(iface);
+
+    TRACE("%p, %p.\n", iface, current_length);
+
+    if (!current_length)
+        return E_INVALIDARG;
+
+    *current_length = (DWORD)buffer->current_length;
+    return S_OK;
+}
+
+static HRESULT WINAPI wrapper_buffer_SetCurrentLength(IMFMediaBuffer *iface, DWORD current_length)
+{
+    struct wrapper_buffer *buffer = impl_from_wrapper_IMFMediaBuffer(iface);
+
+    TRACE("%p, %lu.\n", iface, current_length);
+
+    if (current_length > buffer->max_length)
+        return E_INVALIDARG;
+
+    InterlockedExchange(&buffer->current_length, (LONG)current_length);
+    return S_OK;
+}
+
+static HRESULT WINAPI wrapper_buffer_GetMaxLength(IMFMediaBuffer *iface, DWORD *max_length)
+{
+    struct wrapper_buffer *buffer = impl_from_wrapper_IMFMediaBuffer(iface);
+
+    TRACE("%p, %p.\n", iface, max_length);
+
+    if (!max_length)
+        return E_INVALIDARG;
+
+    *max_length = buffer->max_length;
+    return S_OK;
+}
+
+static const IMFMediaBufferVtbl wrapper_buffer_vtbl =
+{
+    wrapper_buffer_QueryInterface,
+    wrapper_buffer_AddRef,
+    wrapper_buffer_Release,
+    wrapper_buffer_Lock,
+    wrapper_buffer_Unlock,
+    wrapper_buffer_GetCurrentLength,
+    wrapper_buffer_SetCurrentLength,
+    wrapper_buffer_GetMaxLength,
+};
+
+/***********************************************************************
+ *      MFCreateMediaBufferWrapper (mfplat.@)
+ */
+HRESULT WINAPI MFCreateMediaBufferWrapper(IMFMediaBuffer *inner, DWORD offset, DWORD length, IMFMediaBuffer **out)
+{
+    struct wrapper_buffer *object;
+    DWORD inner_length;
+    HRESULT hr;
+
+    TRACE("%p, %lu, %lu, %p.\n", inner, offset, length, out);
+
+    if (!out || !inner)
+        return E_POINTER;
+
+    if (inner->lpVtbl == &wrapper_buffer_vtbl)
+    {
+        if (FAILED(hr = IMFMediaBuffer_GetMaxLength(inner, &inner_length)))
+            return hr;
+        if ((DWORD)(offset + length) > inner_length)
+            return E_OUTOFMEMORY;
+    }
+
+    if (!(object = calloc(1, sizeof(*object))))
+        return E_OUTOFMEMORY;
+
+    object->IMFMediaBuffer_iface.lpVtbl = &wrapper_buffer_vtbl;
+    object->refcount = 1;
+    object->inner = inner;
+    IMFMediaBuffer_AddRef(inner);
+    object->offset = offset;
+    object->max_length = length;
+    object->current_length = (LONG)length;
+
+    *out = &object->IMFMediaBuffer_iface;
+    return S_OK;
+}
+#endif

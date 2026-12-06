@@ -7,6 +7,7 @@
 #include <malloc.h>
 #define _USE_MATH_DEFINES
 #include <math.h>
+#include <string.h>
 
 // atexit is needed by libsupc++
 extern int __cdecl _crt_atexit(void (__cdecl*)(void));
@@ -48,6 +49,25 @@ static int scale_overflowed(double value, int scale, double result, double maxim
     return scale > maximum_exponent - exponent;
 }
 
+/* The overflow result is built from its bits: INFINITY is computed at run time and rounds to the largest finite value toward zero */
+static double scale_overflow_result(double value)
+{
+    uint64_t bits = value < 0.0 ? 0xfff0000000000000ULL : 0x7ff0000000000000ULL;
+    double result;
+
+    memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
+static float scale_overflow_resultf(float value)
+{
+    uint32_t bits = value < 0.0f ? 0xff800000U : 0x7f800000U;
+    float result;
+
+    memcpy(&result, &bits, sizeof(result));
+    return result;
+}
+
 double __cdecl ucrt_scalbn(double value, int scale)
 {
     double result = scalbn(value, scale);
@@ -55,7 +75,7 @@ double __cdecl ucrt_scalbn(double value, int scale)
     if (scale_overflowed(value, scale, result, DBL_MAX, DBL_MAX_EXP))
     {
         errno = ERANGE;
-        return value < 0.0 ? -INFINITY : INFINITY;
+        return scale_overflow_result(value);
     }
     return result;
 }
@@ -67,7 +87,7 @@ float __cdecl ucrt_scalbnf(float value, int scale)
     if (scale_overflowed(value, scale, result, FLT_MAX, FLT_MAX_EXP))
     {
         errno = ERANGE;
-        return value < 0.0f ? -INFINITY : INFINITY;
+        return scale_overflow_resultf(value);
     }
     return result;
 }

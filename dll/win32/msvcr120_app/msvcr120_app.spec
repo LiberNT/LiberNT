@@ -984,7 +984,7 @@
 @ extern __wargv msvcr120.__wargv
 @ cdecl __wcserror(wstr) msvcr120.__wcserror
 @ cdecl __wcserror_s(ptr long wstr) msvcr120.__wcserror_s
-@ stub __wcsncnt
+@ cdecl __wcsncnt(wstr long)
 @ cdecl __wgetmainargs(ptr ptr ptr long ptr) msvcr120.__wgetmainargs
 @ extern __winitenv msvcr120.__winitenv
 @ cdecl _abnormal_termination() msvcr120._abnormal_termination
@@ -1290,7 +1290,7 @@
 @ cdecl _lrotl(long long) msvcr120._lrotl
 @ cdecl _lrotr(long long) msvcr120._lrotr
 @ cdecl _lsearch(ptr ptr ptr long ptr) msvcr120._lsearch
-@ stub _lsearch_s
+@ cdecl _lsearch_s(ptr ptr ptr long ptr ptr)
 @ cdecl _lseek(long long long) msvcr120._lseek
 @ cdecl -ret64 _lseeki64(long int64 long) msvcr120._lseeki64
 @ cdecl _ltoa(long ptr long) msvcr120._ltoa
@@ -1307,8 +1307,8 @@
 @ cdecl _mbstowcs_s_l(ptr ptr long str long ptr) msvcr120._mbstowcs_s_l
 @ cdecl _mbstrlen(str) msvcr120._mbstrlen
 @ cdecl _mbstrlen_l(str ptr) msvcr120._mbstrlen_l
-@ stub _mbstrnlen
-@ stub _mbstrnlen_l
+@ cdecl _mbstrnlen(str long)
+@ cdecl _mbstrnlen_l(str long ptr)
 @ cdecl _mbtowc_l(ptr str long ptr) msvcr120._mbtowc_l
 @ cdecl _memccpy(ptr ptr long long) msvcr120._memccpy
 @ cdecl _memicmp(str str long) msvcr120._memicmp
@@ -1420,7 +1420,7 @@
 @ cdecl _strdate_s(ptr long) msvcr120._strdate_s
 @ cdecl _strdup(str) msvcr120._strdup
 @ cdecl _strerror(long) msvcr120._strerror
-@ stub _strerror_s
+@ cdecl _strerror_s(ptr long str)
 @ cdecl _strftime_l(ptr long str ptr ptr) msvcr120._strftime_l
 @ cdecl _stricmp(str str) msvcr120._stricmp
 @ cdecl _stricmp_l(str str ptr) msvcr120._stricmp_l
@@ -1440,7 +1440,7 @@
 @ cdecl _strnset_s(str long long long) msvcr120._strnset_s
 @ cdecl _strrev(str) msvcr120._strrev
 @ cdecl _strset(str long) msvcr120._strset
-@ stub _strset_s
+@ cdecl _strset_s(str long long)
 @ cdecl _strtime(ptr) msvcr120._strtime
 @ cdecl _strtime_s(ptr long) msvcr120._strtime_s
 @ cdecl _strtod_l(str ptr ptr) msvcr120._strtod_l
@@ -1495,7 +1495,7 @@
 @ cdecl _ultow(long ptr long) msvcr120._ultow
 @ cdecl _ultow_s(long ptr long long) msvcr120._ultow_s
 @ cdecl _umask(long) msvcr120._umask
-@ stub _umask_s
+@ cdecl _umask_s(long ptr)
 @ cdecl _ungetc_nolock(long ptr) msvcr120._ungetc_nolock
 @ cdecl _ungetwc_nolock(long ptr) msvcr120._ungetwc_nolock
 @ cdecl _unlink(str) msvcr120._unlink

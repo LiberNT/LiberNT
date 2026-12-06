@@ -134,6 +134,8 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/expushlock.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exresource.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exrundown.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exsecpool.c
+    ${REACTOS_SOURCE_DIR}/ntos/whea/wheaapi.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exsemaphore.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exshutdown.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exsyshandle.c
@@ -161,6 +163,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/exception.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fastpath.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/filesize.c
+    ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsrtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/kernelea.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsfilterctrl.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsinit.c
@@ -214,9 +217,11 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioecp.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioerrlog.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioevents.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/copychunk.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iofileinfo.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioinit.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iointr.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioextras.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iomisc.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/iopacket.c
     ${REACTOS_SOURCE_DIR}/ntos/io/iomgr/ioparse.c
@@ -267,6 +272,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/kd64/kdlog.c
     ${REACTOS_SOURCE_DIR}/ntos/kd64/kdlink.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/passint.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/kercu.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/procgrp.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/smpdbg.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/apcobj.c
@@ -320,11 +326,13 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/po/pep.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pobutton.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pofx.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/epm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/powerlimit.c
     ${REACTOS_SOURCE_DIR}/ntos/po/hiber.c
     ${REACTOS_SOURCE_DIR}/ntos/po/sleep.c
     ${REACTOS_SOURCE_DIR}/ntos/po/standby.c
     ${REACTOS_SOURCE_DIR}/ntos/po/thermal.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/thermzone.c
     ${REACTOS_SOURCE_DIR}/ntos/po/ttm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/podevice.c
     ${REACTOS_SOURCE_DIR}/ntos/po/poshutdown.c
@@ -339,6 +347,8 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ps/property.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/tls.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/psaccessors.c
+    ${REACTOS_SOURCE_DIR}/ntos/ps/psavailcpus.c
+    ${REACTOS_SOURCE_DIR}/ntos/ps/pssilo.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/pscallback.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/pscid.c
     ${REACTOS_SOURCE_DIR}/ntos/ps/pscpuset.c
@@ -362,6 +372,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ps/psw32callout.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/avltree.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/guid.c
+    ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/rtlsupp.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/locale.c
     ${REACTOS_SOURCE_DIR}/ntos/rtl/misc.c
@@ -375,6 +386,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/se/seaccesschk.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seacl.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seclient.c
+    ${REACTOS_SOURCE_DIR}/ntos/se/seextras.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seobjtype.c
     ${REACTOS_SOURCE_DIR}/ntos/se/seprivilege.c
     ${REACTOS_SOURCE_DIR}/ntos/se/sesd.c
@@ -395,6 +407,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/tm/tm.c
     ${REACTOS_SOURCE_DIR}/ntos/tm/tx.c
     ${REACTOS_SOURCE_DIR}/ntos/vf/vfddi.c
+    ${REACTOS_SOURCE_DIR}/ntos/wmi/etwenable.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/etwlog.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/etwreg.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/pcw.c
@@ -473,6 +486,7 @@ elseif(ARCH STREQUAL "amd64")
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/zeropage.c
         ${REACTOS_SOURCE_DIR}/ntos/kd64/amd64/kdx64.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/context.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/boundcb.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/cpu.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/except.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/amd64/freeze.c

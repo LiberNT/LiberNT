@@ -104,11 +104,11 @@ Unattended = yes
 
 [LLVMpipe.arm64]
 Name = "LLVMpipe and Lavapipe software OpenGL and Vulkan (ARM64)"
-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-2/libernt-mesa-llvmpipe-26.2.2-2-arm64.msi"
-File = "libernt-mesa-llvmpipe-26.2.2-2-arm64.msi"
+Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-3/libernt-mesa-llvmpipe-26.2.2-3-arm64.msi"
+File = "libernt-mesa-llvmpipe-26.2.2-3-arm64.msi"
 Type = "msi"
 Space = 200
-Sha256 = "34d3cbed994964d7fc302e3cd643ebab1481a6e658107de162c207d1a05bc743"
+Sha256 = "223262bbf9e9756f78f6c88b4088ca4f71103cbbce5b631aad8dcc4522374f81"
 Detect = "%11%\mesa_llvmpipe.dll"
 Unattended = yes
 

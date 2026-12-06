@@ -2476,7 +2476,11 @@ static unsigned int write_nonsimple_pointer(FILE *file, const attr_list_t *attrs
     out_attr = is_attr(attrs, ATTR_OUT);
     if (!in_attr && !out_attr) in_attr = 1;
 
+#ifdef __REACTOS__
+    if (!current_func || !is_interpreted_func(current_iface, current_func))
+#else
     if (!is_interpreted_func(current_iface, current_func))
+#endif
     {
         if (context == TYPE_CONTEXT_TOPLEVELPARAM && out_attr && !in_attr && pointer_type == FC_RP)
             flags |= FC_ALLOCED_ON_STACK;
@@ -2560,7 +2564,11 @@ static unsigned int write_simple_pointer(FILE *file, const attr_list_t *attrs, i
     else
         fc = get_basic_fc(ref);
 
+#ifdef __REACTOS__
+    if (!current_func || !is_interpreted_func(current_iface, current_func))
+#else
     if (!is_interpreted_func(current_iface, current_func))
+#endif
     {
         if (context == TYPE_CONTEXT_TOPLEVELPARAM && out_attr && !in_attr && pointer_fc == FC_RP)
             flags |= FC_ALLOCED_ON_STACK;

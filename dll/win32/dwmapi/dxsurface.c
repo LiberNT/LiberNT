@@ -85,6 +85,7 @@ static CRITICAL_SECTION g_DxLock;
 static DWM_DX_DEVICE g_DxDevices[DWM_DX_MAX_DEVICES];
 static DWM_DX_SURFACE g_DxSurfaces[DWM_DX_MAX_SURFACES];
 static DWM_DX_GPU_SURFACE g_DxGpuSurfaces[DWM_DX_MAX_SURFACES];
+static DWM_DX_GPU_SURFACE g_DxGpuRetired[DWM_DX_MAX_SURFACES];
 static HMODULE g_D3d11Module;
 static HANDLE g_DxGpuWorkEvent;
 static LONG g_DxFailureLogged;
@@ -246,6 +247,53 @@ static BOOL
 DwmDxGpuBufferReleased(const DWM_DX_GPU_SURFACE *Surface, ULONG Index)
 {
     return WaitForSingleObject(Surface->ReleaseEvent[Index], 0) != WAIT_TIMEOUT;
+}
+
+static BOOL
+DwmDxGpuSurfaceReleased(const DWM_DX_GPU_SURFACE *Surface)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < DWM_DX_GPU_BUFFERS; ++Index)
+    {
+        if (Surface->ReleaseEvent[Index] != NULL && !DwmDxGpuBufferReleased(Surface, Index))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static VOID
+DwmDxReapRetiredGpuSurfaces(VOID)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < DWM_DX_MAX_SURFACES; ++Index)
+    {
+        if (g_DxGpuRetired[Index].Window != NULL && DwmDxGpuSurfaceReleased(&g_DxGpuRetired[Index]))
+            DwmDxDestroyGpuSurface(&g_DxGpuRetired[Index]);
+    }
+}
+
+static BOOL
+DwmDxRetireGpuSurface(DWM_DX_GPU_SURFACE *Surface)
+{
+    ULONG Index;
+
+    ASSERT(Surface->Window != NULL);
+    ASSERT(Surface->Ready);
+    ASSERT(!Surface->Pending);
+    for (Index = 0; Index < DWM_DX_MAX_SURFACES; ++Index)
+    {
+        if (g_DxGpuRetired[Index].Window == NULL)
+        {
+            ASSERT(g_DxGpuRetired[Index].Texture[0] == NULL);
+            ASSERT(g_DxGpuRetired[Index].ReleaseEvent[0] == NULL);
+            g_DxGpuRetired[Index] = *Surface;
+            RtlZeroMemory(Surface, sizeof(*Surface));
+            return TRUE;
+        }
+    }
+    return FALSE;
 }
 
 static HRESULT
@@ -1328,6 +1376,7 @@ DwmpDxGetWindowGpuSurface(HWND Window,
         LeaveCriticalSection(&g_DxLock);
         return DwmDxStatusToHresult(Status);
     }
+    DwmDxReapRetiredGpuSurfaces();
     for (Index = 0; Index < DWM_DX_MAX_SURFACES; ++Index)
     {
         DWM_DX_GPU_SURFACE *Entry = &g_DxGpuSurfaces[Index];
@@ -1341,50 +1390,56 @@ DwmpDxGetWindowGpuSurface(HWND Window,
     }
     if (Surface == NULL)
     {
-        Result = FreeSurface != NULL ?
-            DwmDxQueueGpuSurface(FreeSurface, Window, DeviceIndex, Width, Height) :
-            E_OUTOFMEMORY;
+        if (FreeSurface == NULL)
+        {
+            LeaveCriticalSection(&g_DxLock);
+            return E_OUTOFMEMORY;
+        }
+        Surface = FreeSurface;
+        Result = DwmDxQueueGpuSurface(Surface, Window, DeviceIndex, Width, Height);
+    }
+    else if (Surface->DeviceIndex != DeviceIndex ||
+             Surface->Width != Width || Surface->Height != Height)
+    {
+        if (Surface->Ready && !DwmDxGpuSurfaceReleased(Surface) && !DwmDxRetireGpuSurface(Surface))
+        {
+            LeaveCriticalSection(&g_DxLock);
+            return S_FALSE;
+        }
+        Result = DwmDxQueueGpuSurface(Surface, Window, DeviceIndex, Width, Height);
+    }
+    else if (Surface->Pending)
+    {
+        Result = E_PENDING;
+    }
+    else if (!Surface->Ready)
+    {
+        Result = Surface->CreateResult;
+        ASSERT(FAILED(Result));
+    }
+    else
+    {
+        Result = S_OK;
+    }
+    if (Result != S_OK)
+    {
         LeaveCriticalSection(&g_DxLock);
         return Result;
     }
 
-    if (Surface->DeviceIndex == DeviceIndex &&
-        Surface->Width == Width && Surface->Height == Height)
+    ASSERT(Surface->Ready);
+    ASSERT(!Surface->Pending);
+    Index = (Surface->Current + 1) % DWM_DX_GPU_BUFFERS;
+    if (DwmDxGpuBufferReleased(Surface, Index))
     {
-        if (Surface->Pending)
-            Result = E_PENDING;
-        else if (!Surface->Ready)
-            Result = Surface->CreateResult;
-        else
-        {
-            Index = (Surface->Current + 1) % DWM_DX_GPU_BUFFERS;
-            if (DwmDxGpuBufferReleased(Surface, Index))
-            {
-                Surface->Current = Index;
-                *SharedSurface = Surface->SharedSurface[Index];
-                Result = S_OK;
-            }
-            else
-            {
-                Result = S_FALSE;
-            }
-        }
-        LeaveCriticalSection(&g_DxLock);
-        return Result;
+        Surface->Current = Index;
+        *SharedSurface = Surface->SharedSurface[Index];
+        Result = S_OK;
     }
-
-    if (Surface->Ready)
+    else
     {
-        for (Index = 0; Index < DWM_DX_GPU_BUFFERS; ++Index)
-        {
-            if (!DwmDxGpuBufferReleased(Surface, Index))
-            {
-                LeaveCriticalSection(&g_DxLock);
-                return S_FALSE;
-            }
-        }
+        Result = S_FALSE;
     }
-    Result = DwmDxQueueGpuSurface(Surface, Window, DeviceIndex, Width, Height);
     LeaveCriticalSection(&g_DxLock);
     return Result;
 }

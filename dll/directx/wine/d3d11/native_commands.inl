@@ -229,8 +229,8 @@ void NativeContext::CopyStateTo(NativeContext *destination)
     destination->DSSetShader(domain_shader, NULL, 0);
     destination->CSSetShader(compute_shader, NULL, 0);
     destination->OMSetRenderTargetsAndUnorderedAccessViews(render_target_count, render_targets, depth_view,
-            render_target_count, 8 - render_target_count, pixel_uavs + render_target_count, NULL);
-    destination->CSSetUnorderedAccessViews(0, device->feature_level >= D3D_FEATURE_LEVEL_11_0 ? 8 : 1, compute_uavs, NULL);
+            render_target_count, device->OutputUavSlots() - render_target_count, pixel_uavs + render_target_count, NULL);
+    destination->CSSetUnorderedAccessViews(0, device->ComputeUavSlots(), compute_uavs, NULL);
     const UINT append[4] = {~0u, ~0u, ~0u, ~0u};
     destination->SOSetTargets(4, stream_outputs, append);
     for (UINT stage = 0; stage < 6; ++stage)

@@ -2,17 +2,6 @@
 
 LANGUAGE LANG_TURKISH, SUBLANG_DEFAULT
 
-IDD_END_NOW DIALOGEX 0, 0, 200, 95
-STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Programı Sonlandır - "
-FONT 8, "MS Shell Dlg"
-BEGIN
-    LTEXT "Program sonlandırılıyor... Lütfen bekleyiniz.", IDC_STATIC, 7, 7, 186, 11
-    CONTROL "İlerleme", IDC_PROGRESS, "msctls_progress32", WS_BORDER, 7, 20, 186, 13
-    LTEXT "Programı hemen kapatmayı seçerseniz, bütün kaydedilmiş veriyi kaybedeceksiniz. Programdan şimdi çıkmak için ""Şimdi Sonlandır""'a tıklayınız.", IDC_STATIC, 7, 40, 186, 26
-    DEFPUSHBUTTON "&Şimdi Sonlandır", IDC_END_NOW, 130, 71, 63, 17
-END
-
 IDD_NOT_RESPONDING DIALOGEX 0, 0, 192, 122
 STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Programı Sonlandır - "

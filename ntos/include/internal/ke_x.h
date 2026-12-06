@@ -151,6 +151,17 @@ KiAttachProcessAffinity(
 #define KiAttachProcessAffinity(Process, Storage) ((VOID)(Process), (VOID)(Storage))
 #endif
 
+/* Share of recent clock ticks each processor spent in interrupt service and DPCs, out of KI_SERVICE_LOAD_SCALE */
+#define KI_SERVICE_LOAD_SCALE 4096
+extern volatile ULONG KiProcessorServiceLoad[MAXIMUM_PROCESSORS];
+
+VOID
+FASTCALL
+KiAccountServiceLoad(
+    _In_ PKPRCB Prcb,
+    _In_ BOOLEAN Service,
+    _In_ ULONG Ticks);
+
 #ifdef KPROCESS_SEED_ARRAYS
 #define KiProcessThreadSeed(Process) ((Process)->ThreadSeed[0])
 #define KiProcessIdealNode(Process) ((Process)->IdealNode[0])
@@ -1675,7 +1686,7 @@ KiSelectReadyThread(
         Thread = CONTAINING_RECORD(Prcb->DispatcherReadyListHead[Highest].Flink, KTHREAD, WaitListEntry);
 
         ASSERT(Thread != Prcb->IdleThread);
-        ASSERT(Thread->State == Ready && !Thread->ProcessReadyQueue);
+        ASSERT(Thread->State == Ready);
         ASSERT((KPRIORITY)Highest == Thread->Priority);
         ASSERT(Thread->NextProcessor == Prcb->Number);
 

@@ -17,6 +17,8 @@
 
 static ULONG IopNextOneCloseProcessor;
 
+#define IOP_RAW_LINE_INTERRUPT_AFFINITY ((KAFFINITY)0xFFFFFFFF)
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -59,7 +61,7 @@ IopInterruptPolicyAffinity(
 
     Targeted = Requirement->u.Interrupt.TargetedProcessors;
     if (Requirement->u.Interrupt.AffinityPolicy > IrqPolicyAllProcessorsInMachineWhenSteered)
-        return !Message && Targeted != 0;
+        return !Message && Targeted != 0 && !(Targeted & ~KeQueryActiveProcessors());
 
     if (Requirement->u.Interrupt.AffinityPolicy != IrqPolicySpecifiedProcessors || Targeted == 0)
         return TRUE;
@@ -807,7 +809,9 @@ IopPickOneDescriptor(
             return STATUS_CONFLICTING_ADDRESSES;
         }
 
-        Descriptor->u.Interrupt.Affinity = LineAffinity;
+        UNREFERENCED_PARAMETER(LineAffinity);
+        Descriptor->Flags &= ~CM_RESOURCE_INTERRUPT_POLICY_INCLUDED;
+        Descriptor->u.Interrupt.Affinity = IOP_RAW_LINE_INTERRUPT_AFFINITY;
     }
 
     if (Requirement->Type == CmResourceTypeDevicePrivate ||
@@ -1082,6 +1086,22 @@ IopMessageAffinity(
     return Affinity;
 }
 
+/* The translated affinity of a line interrupt: a valid override first, whatever the policy, then one close processor */
+static
+KAFFINITY
+IopLineAffinity(
+    _In_ ULONG Policy,
+    _In_ KAFFINITY Override)
+{
+    KAFFINITY Active = KeQueryActiveProcessors();
+
+    if (Override != 0 && !(Override & ~Active))
+        return Override;
+    if (Policy == IrqPolicyOneCloseProcessor)
+        return IopActiveProcessorAffinity(IopNextOneCloseProcessor++);
+    return Active;
+}
+
 /* Turns the bus-relative list into the one the processor uses, a copy of its own */
 static
 NTSTATUS
@@ -1173,7 +1193,8 @@ IopTranslateResourceList(
 
                     Descriptor->u.Interrupt.Level = Irql;
                     Descriptor->u.Interrupt.Vector = Vector;
-                    Descriptor->u.Interrupt.Affinity = Affinity;
+                    Descriptor->u.Interrupt.Affinity = Included ? IopLineAffinity(Policy, Override) : Affinity;
+                    ASSERT(Descriptor->u.Interrupt.Affinity != 0);
                     break;
 
                 case CmResourceTypePort:

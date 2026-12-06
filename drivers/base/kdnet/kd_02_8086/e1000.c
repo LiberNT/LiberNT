@@ -41,6 +41,7 @@ static const struct
 {
     { 0x15A0, E1kPchLpt },
     { 0x15F9, E1kPchTgp },
+    { 0x1A1C, E1kPchTgp },
 };
 
 static

@@ -352,7 +352,7 @@ MiAllocateVirtualMemoryNt(
     PVOID BaseAddress;
     SIZE_T RegionSize;
     BOOLEAN DenyDynamicCode;
-    BOOLEAN Relieved = FALSE;
+    ULONG FragmentationPass = 0;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -553,9 +553,8 @@ MiAllocateVirtualMemoryNt(
 
         if (Type & MI_MEM_LARGE_PAGES)
         {
-            if (Relieved || MiRelieveFragmentation(&MiSystem, &MiProcessManager) == 0)
+            if (!MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass))
                 break;
-            Relieved = TRUE;
         }
         else if (!NT_SUCCESS(MiWaitForMemory(Status, &Attempts)))
         {
@@ -2042,7 +2041,7 @@ MiLockUnlockVirtualMemory(
     PVOID BaseAddress;
     SIZE_T RegionSize;
     NTSTATUS Status;
-    ULONG64 Va, Start, End, Pages, Locked;
+    ULONG64 Va, Start, End, Pages;
 
     PAGED_CODE();
 
@@ -2127,20 +2126,7 @@ MiLockUnlockVirtualMemory(
     }
     else
     {
-        MI_RW_ACQUIRE_SHARED(&Space->Lock);
-        Locked = MiLockRangePages(Space, Start, End);
-        MI_RW_RELEASE_SHARED(&Space->Lock);
-
-        if (Locked != Pages)
-        {
-            MiTrimRange(Space, Start, End);
-            Status = STATUS_NOT_LOCKED;
-        }
-
-        MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
-        if (!NT_SUCCESS(MiLockRangeRemove(Space, Start, End)))
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-        MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+        Status = MiUnlockVirtualRange(Space, Start, End);
     }
 
     MiReleaseTargetProcess(&Target);

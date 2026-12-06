@@ -2,9 +2,11 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_DeleteIpForwardEntry(void);
 extern void func_GetExtendedTcpTable(void);
 extern void func_GetExtendedUdpTable(void);
 extern void func_GetIfEntry(void);
+extern void func_IfPacketCounters(void);
 extern void func_GetInterfaceName(void);
 extern void func_GetIpNetEntry2(void);
 extern void func_GetNetworkParams(void);
@@ -24,11 +26,14 @@ extern void func_TcpTableAccepted(void);
 extern void func_UnicastIpAddressChange(void);
 extern void func_UnicastIpAddressTimeChange(void);
 
+extern void func_PacketFilter(void);
 const struct test winetest_testlist[] =
 {
+    { "DeleteIpForwardEntry",       func_DeleteIpForwardEntry },
     { "GetExtendedTcpTable",        func_GetExtendedTcpTable },
     { "GetExtendedUdpTable",        func_GetExtendedUdpTable },
     { "GetIfEntry",                 func_GetIfEntry },
+    { "IfPacketCounters",           func_IfPacketCounters },
     { "GetInterfaceName",           func_GetInterfaceName },
     { "GetIpNetEntry2",             func_GetIpNetEntry2 },
     { "GetNetworkParams",           func_GetNetworkParams },
@@ -48,5 +53,6 @@ const struct test winetest_testlist[] =
     { "UnicastIpAddressChange",     func_UnicastIpAddressChange },
     { "UnicastIpAddressTimeChange", func_UnicastIpAddressTimeChange },
 
+    { "PacketFilter", func_PacketFilter },
     { 0, 0 }
 };

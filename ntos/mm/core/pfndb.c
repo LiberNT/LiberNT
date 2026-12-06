@@ -361,7 +361,7 @@ MiPfnSetCacheFrames(PMI_PFN_DATABASE Db, const MI_FRAME_NUMBER *Frames, ULONG Co
             Index++;
             continue;
         }
-        while (Run < MI_FRAME_CACHE_BATCH && Run < Count - Index && Run < Db->FrameCount - First &&
+        while (Run < Count - Index && Run < Db->FrameCount - First &&
                Frames[Index + Run] == (MI_FRAME_NUMBER)First + Run &&
                (First + Run < Db->DirectFrames) == (First < Db->DirectFrames) &&
                (ULONG)MI_ATOMIC_READ32(&Db->Pfn[First + Run].CacheFlags) != Flags)

@@ -1855,8 +1855,10 @@ WSPAccept(
     }
     if (!SocketAddressLength)
         SocketAddress = NULL;
+    /* A buffer too small for a peer address of the socket's family fails before a connection is taken */
     if ((SocketAddressLength && !SocketAddress) ||
-        (SocketAddressLength && *SocketAddressLength < sizeof(SOCKADDR)))
+        (SocketAddressLength && *SocketAddressLength < sizeof(SOCKADDR)) ||
+        (SocketAddressLength && *SocketAddressLength < Socket->SharedData->SizeOfRemoteAddress))
     {
        if (lpErrno) *lpErrno = WSAEFAULT;
        return INVALID_SOCKET;
@@ -2247,7 +2249,7 @@ MsafdCompleteConnect(
         if (IoStatusBlock->Status == STATUS_SUCCESS)
         {
             Socket->SharedData->SocketLastError = NO_ERROR;
-            Socket->SharedData->State = SocketConnected;
+            Socket->SharedData->State = Context->Disconnect ? SocketBound : SocketConnected;
             MsafdRefreshTdiHandles(Socket);
             Socket->SharedData->ConnectTime = GetCurrentTimeInSeconds();
             CreateContext(Socket);
@@ -2294,6 +2296,26 @@ MsafdConnectWorker(
     return 0;
 }
 
+static
+BOOLEAN
+MsafdIsDisconnectAddress(
+    _In_opt_ const struct sockaddr *Address,
+    _In_ int AddressLength)
+{
+    const SOCKADDR_IN *Address4 = (const SOCKADDR_IN *)Address;
+    const SOCKADDR_IN6 *Address6 = (const SOCKADDR_IN6 *)Address;
+
+    if (!Address || AddressLength < (int)sizeof(Address->sa_family))
+        return FALSE;
+    if (Address->sa_family == AF_UNSPEC)
+        return TRUE;
+    if (Address->sa_family == AF_INET && AddressLength >= (int)sizeof(SOCKADDR_IN))
+        return Address4->sin_addr.s_addr == INADDR_ANY && Address4->sin_port == 0;
+    if (Address->sa_family == AF_INET6 && AddressLength >= (int)sizeof(SOCKADDR_IN6))
+        return IN6_IS_ADDR_UNSPECIFIED(&Address6->sin6_addr) && Address6->sin6_port == 0;
+    return FALSE;
+}
+
 int
 WSPAPI
 WSPConnect(SOCKET Handle,
@@ -2318,6 +2340,7 @@ WSPConnect(SOCKET Handle,
     PMSAFD_CONNECT_CONTEXT     ConnectContext = NULL;
     UCHAR                      Buffer[256];
     BOOLEAN                    CompletionHandled = FALSE;
+    BOOLEAN                    Disconnect;
 
     TRACE("WSPConnect(%x)\n", Handle);
 
@@ -2328,6 +2351,9 @@ WSPConnect(SOCKET Handle,
         if (lpErrno) *lpErrno = WSAENOTSOCK;
         return SOCKET_ERROR;
     }
+
+    Disconnect = Socket->SharedData->SocketType == SOCK_DGRAM &&
+                 MsafdIsDisconnectAddress(SocketAddress, SocketAddressLength);
 
     /* Bind us First */
     if (Socket->SharedData->State == SocketOpen)
@@ -2461,6 +2487,7 @@ WSPConnect(SOCKET Handle,
         }
         ConnectContext->lpSocket = Handle;
         ConnectContext->Event = SockEvent;
+        ConnectContext->Disconnect = Disconnect;
 
         IOSB = &ConnectContext->IoStatusBlock;
     }
@@ -2517,7 +2544,7 @@ WSPConnect(SOCKET Handle,
         if (Status != STATUS_SUCCESS)
             goto Leave;
 
-        Socket->SharedData->State = SocketConnected;
+        Socket->SharedData->State = Disconnect ? SocketBound : SocketConnected;
         MsafdRefreshTdiHandles(Socket);
         Socket->SharedData->ConnectTime = GetCurrentTimeInSeconds();
         CreateContext(Socket);
@@ -2747,7 +2774,9 @@ WSPShutdown(SOCKET Handle,
             break;
     }
 
-    DisconnectInfo.Timeout.QuadPart = -1000000LL;
+    /* A stream half-close starts the FIN after accepted data has drained. */
+    DisconnectInfo.Timeout.QuadPart = HowTo == SD_SEND && Socket->SharedData->SocketType == SOCK_STREAM
+                                    ? 0 : -1000000LL;
 
     /* Send IOCTL */
     Status = NtDeviceIoControlFile((HANDLE)Handle,
@@ -2892,6 +2921,40 @@ WSPGetSockName(IN SOCKET Handle,
 }
 
 
+static
+BOOLEAN
+MsafdAfdReportsConnected(
+    _In_ PSOCKET_INFORMATION Socket)
+{
+    IO_STATUS_BLOCK IOSB;
+    SOCK_SHARED_INFO SharedData;
+    HANDLE SockEvent;
+    NTSTATUS Status;
+
+    Status = NtCreateEvent(&SockEvent, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    Status = NtDeviceIoControlFile((HANDLE)Socket->Handle,
+                                   SockEvent,
+                                   NULL,
+                                   NULL,
+                                   &IOSB,
+                                   IOCTL_AFD_GET_CONTEXT,
+                                   NULL,
+                                   0,
+                                   &SharedData,
+                                   sizeof(SharedData));
+    if (Status == STATUS_PENDING)
+    {
+        MsafdWaitForAlert(SockEvent);
+        Status = IOSB.Status;
+    }
+    NtClose(SockEvent);
+
+    return NT_SUCCESS(Status) && SharedData.State == SocketConnected;
+}
+
 INT
 WSPAPI
 WSPGetPeerName(IN SOCKET s,
@@ -2914,7 +2977,8 @@ WSPGetPeerName(IN SOCKET s,
         return SOCKET_ERROR;
     }
 
-    if (Socket->SharedData->State != SocketConnected)
+    /* A nonblocking connect completes in AFD before its completion reaches this thread */
+    if (Socket->SharedData->State != SocketConnected && !MsafdAfdReportsConnected(Socket))
     {
         if (lpErrno) *lpErrno = WSAENOTCONN;
         return SOCKET_ERROR;

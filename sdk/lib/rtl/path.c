@@ -1894,8 +1894,10 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
         FullPath.Length += sizeof(WCHAR);
     }
 
+    /* The current directory string always has room for MAX_PATH characters, as on Windows 11 */
     NewCurDir = RtlAllocateHeap(RtlGetProcessHeap(), 0,
-                                FIELD_OFFSET(RTLP_CURDIR_REF, Buffer) + FullPath.Length + sizeof(WCHAR));
+                                FIELD_OFFSET(RTLP_CURDIR_REF, Buffer) +
+                                max(FullPath.Length + sizeof(WCHAR), MAX_PATH * sizeof(WCHAR)));
     if (!NewCurDir)
     {
         Status = STATUS_NO_MEMORY;
@@ -1909,7 +1911,7 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
     RtlCopyMemory(NewCurDir->Buffer, FullPath.Buffer, FullPath.Length + sizeof(WCHAR));
     NewCurDir->Path.Buffer = NewCurDir->Buffer;
     NewCurDir->Path.Length = FullPath.Length;
-    NewCurDir->Path.MaximumLength = FullPath.Length + sizeof(WCHAR);
+    NewCurDir->Path.MaximumLength = (USHORT)max(FullPath.Length + sizeof(WCHAR), MAX_PATH * sizeof(WCHAR));
 
     OldCurDir = RtlpCurDirRef;
     RtlpCurDirRef = NewCurDir;

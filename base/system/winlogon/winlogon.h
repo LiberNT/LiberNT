@@ -233,6 +233,8 @@ typedef struct _WLSESSION
     BOOL SuppressStatus;
     BOOL TaskManHotkey;
     BOOL LockWkStaHotkey;
+    BOOL LiveSystem;
+    BOOL LiveSas;
     HWND SASWindow;
     HWINSTA InteractiveWindowStation;
     PWSTR InteractiveWindowStationName;
@@ -327,6 +329,10 @@ IsFirstLogon(
 BOOL
 CreateUserEnvironment(IN PWLSESSION Session);
 
+/* devnodes.c */
+VOID
+StartDeviceEventDelivery(VOID);
+
 /* notify.c */
 BOOL
 InitNotifications(VOID);
@@ -355,6 +361,10 @@ HandleShutdown(IN OUT PWLSESSION Session,
 
 BOOL
 InitializeSAS(IN OUT PWLSESSION Session);
+
+VOID
+RestartDesktopCompositor(
+    _Inout_ PWLSESSION Session);
 
 /* screensaver.c */
 BOOL
@@ -408,6 +418,9 @@ DWORD
 GetSetupType(VOID);
 
 BOOL
+IsLiveSystem(VOID);
+
+BOOL
 RunSetup(VOID);
 
 /* shutdown.h */
@@ -449,6 +462,10 @@ CloseAllDialogWindows(VOID);
 
 /* remote.c */
 struct _REMOTE_CONSOLE_MESSAGE;
+
+VOID
+SetSessionLogon(
+    _In_opt_ HANDLE UserToken);
 
 BOOL
 StartRemoteConsole(

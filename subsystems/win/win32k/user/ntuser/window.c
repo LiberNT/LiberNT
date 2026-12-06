@@ -1752,17 +1752,7 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
-      if (!bChildren && !bNonImmersive && Desktop->spwndMessage)
-      {
-         pwlMessage = IntBuildHwndList(Desktop->spwndMessage->spwndChild,
-                                       IACE_LIST,
-                                       pti);
-         if (!pwlMessage)
-         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Quit;
-         }
-      }
+      /* TODO: list immersive windows when bNonImmersive is FALSE */
    }
    else if (!Parent)
    {
@@ -1786,17 +1776,7 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
-      if (!bNonImmersive && Desktop->spwndMessage)
-      {
-         pwlMessage = IntBuildHwndList(Desktop->spwndMessage->spwndChild,
-                                       IACE_LIST,
-                                       pti);
-         if (!pwlMessage)
-         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Quit;
-         }
-      }
+      /* TODO: list immersive windows when bNonImmersive is FALSE */
    }
    else
    {
@@ -2202,7 +2182,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    pWnd->cbwndExtra = pWnd->pcls->cbwndExtra;
    pWnd->pActCtx = acbiBuffer;
 
-   if (pti->spDefaultImc && Class->atomClassName != gpsi->atomSysClass[ICLS_BUTTON])
+   if (pti->spDefaultImc && Class->atomNVClassName != gpsi->atomSysClass[ICLS_BUTTON])
       pWnd->hImc = UserHMGetHandle(pti->spDefaultImc);
 
    pWnd->InternalPos.MaxPos.x  = pWnd->InternalPos.MaxPos.y  = -1;
@@ -2221,6 +2201,8 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    }
 
    InitializeListHead(&pWnd->ThreadListEntry);
+   InitializeListHead(&pWnd->PropListHead);
+   pWnd->PropListItems = 0;
    pWnd->head.pti->cWindows++;
 
    if (Class->spicn && !Class->spicnSm)
@@ -2345,9 +2327,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
          UserAddCallProcToClass(pWnd->pcls, CallProc);
       }
    }
-
-   InitializeListHead(&pWnd->PropListHead);
-   pWnd->PropListItems = 0;
 
    if (!(pWnd->style & (WS_CHILD | WS_POPUP)))
       pWnd->state |= WNDS_SENDSIZEMOVEMSGS;
@@ -4318,7 +4297,8 @@ NtUserSetShellWindowEx(HWND hwndShell, HWND hwndListView)
 
    UserRegisterHotKey(WndShell, SC_TASKLIST, MOD_CONTROL, VK_ESCAPE);
 
-   UserReleaseBootDisplay();
+   if (WinStaObject == UserGetDisplayInputWindowStation())
+      UserReleaseBootDisplay();
 
    UserDerefObjectCo(WndShell);
 

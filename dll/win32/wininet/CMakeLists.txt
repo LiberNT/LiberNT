@@ -15,6 +15,7 @@ list(APPEND SOURCE
     gopher.c
     http.c
     internet.c
+    lntmisc.c
     utility.c)
 
 list(APPEND PCH_SKIP_SOURCE

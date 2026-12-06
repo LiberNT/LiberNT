@@ -34,6 +34,7 @@
 #include "wincrypt.h"
 #ifdef __REACTOS__
 #include "sddl.h"
+#include "userenv.h"
 #endif
 #include "wine/debug.h"
 #include "crypt32_private.h"
@@ -492,6 +493,38 @@ static LPWSTR CRYPT_CurrentServiceStoreBase(void)
 }
 #endif
 
+#ifdef __REACTOS__
+/* The current user "My" store keeps its contexts in files of the roaming profile */
+static LPWSTR CRYPT_RoamingStoreDirectory(LPCWSTR storeName)
+{
+    /* FIXME: assumes the default roaming application data folder of the profile, a redirected one is not followed */
+    static const WCHAR suffix[] = L"\\AppData\\Roaming\\Microsoft\\SystemCertificates\\";
+    HANDLE token;
+    DWORD len = 0;
+    LPWSTR dir = NULL;
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token) &&
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return NULL;
+    if (!GetUserProfileDirectoryW(token, NULL, &len) && GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
+        (dir = CryptMemAlloc((len + ARRAY_SIZE(suffix) + lstrlenW(storeName)) * sizeof(WCHAR))))
+    {
+        if (GetUserProfileDirectoryW(token, dir, &len))
+        {
+            lstrcatW(dir, suffix);
+            lstrcatW(dir, storeName);
+        }
+        else
+        {
+            CryptMemFree(dir);
+            dir = NULL;
+        }
+    }
+    CloseHandle(token);
+    return dir;
+}
+#endif
+
 static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
  DWORD dwFlags, const void *pvPara)
 {
@@ -632,7 +665,21 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         }
         if (!rc)
         {
+#ifdef __REACTOS__
+            CERT_REGISTRY_STORE_ROAMING_PARA roaming = { key, NULL };
+            DWORD reg_flags = dwFlags & ~CERT_SYSTEM_STORE_LOCATION_MASK;
+
+            if ((dwFlags & CERT_SYSTEM_STORE_LOCATION_MASK) == CERT_SYSTEM_STORE_CURRENT_USER &&
+                !lstrcmpiW(storeName, L"My"))
+                roaming.pwszStoreDirectory = CRYPT_RoamingStoreDirectory(L"My");
+            if (roaming.pwszStoreDirectory)
+                store = CRYPT_RegOpenStore(hCryptProv, reg_flags | CERT_REGISTRY_STORE_ROAMING_FLAG, &roaming);
+            else
+                store = CRYPT_RegOpenStore(hCryptProv, reg_flags, key);
+            CryptMemFree(roaming.pwszStoreDirectory);
+#else
             store = CRYPT_RegOpenStore(hCryptProv, dwFlags, key);
+#endif
             RegCloseKey(key);
 #ifdef __REACTOS__
             /* Deleting a system store removes its own key too, not only what it holds */
@@ -678,6 +725,66 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreA(HCRYPTPROV hCryptProv,
     }
     return ret;
 }
+
+#ifdef __REACTOS__
+/* Registry physical stores of a logical system store other than .Default and .LocalMachine */
+static const struct
+{
+    LPCWSTR logical_name;
+    DWORD location;
+    DWORD phys_location;
+    LPCWSTR phys_name;
+} physical_store_table[] =
+{
+    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, 0, L"AuthRoot" },
+    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_SYSTEM_STORE_LOCAL_MACHINE_GROUP_POLICY, NULL },
+    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE, NULL },
+};
+
+/* A physical store missing from the registry is empty, so it is never created */
+static void CRYPT_AddPhysicalStoresToCollection(HCERTSTORE collection,
+ DWORD dwFlags, LPCWSTR storeName)
+{
+    DWORD location = dwFlags & CERT_SYSTEM_STORE_LOCATION_MASK;
+    DWORD phys_flags;
+    unsigned int i;
+
+    if (!collection || (dwFlags & CERT_STORE_DELETE_FLAG))
+        return;
+
+    phys_flags = (dwFlags & ~(CERT_SYSTEM_STORE_LOCATION_MASK |
+      CERT_STORE_CREATE_NEW_FLAG | CERT_STORE_DELETE_FLAG)) |
+      CERT_STORE_OPEN_EXISTING_FLAG;
+
+    for (i = 0; i < ARRAY_SIZE(physical_store_table); i++)
+    {
+        DWORD flags;
+        LPCWSTR name;
+        HCERTSTORE physStore;
+
+        if (physical_store_table[i].location != location)
+            continue;
+        if (lstrcmpiW(storeName, physical_store_table[i].logical_name))
+            continue;
+
+        flags = phys_flags | (physical_store_table[i].phys_location ?
+         physical_store_table[i].phys_location : location);
+        name = physical_store_table[i].phys_name ?
+         physical_store_table[i].phys_name : storeName;
+
+        physStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_REGISTRY_W, 0, 0,
+         flags, name);
+        if (!physStore)
+        {
+            TRACE("physical store %s of %s is not present, treating as empty\n",
+             debugstr_w(name), debugstr_w(storeName));
+            continue;
+        }
+        CertAddStoreToCollection(collection, physStore, 0, 0);
+        CertCloseStore(physStore, 0);
+    }
+}
+#endif
 
 static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
  DWORD dwFlags, const void *pvPara)
@@ -725,6 +832,9 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
              dwFlags & CERT_STORE_READONLY_FLAG ? 0 :
              CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 0);
             CertCloseStore(regStore, 0);
+#ifdef __REACTOS__
+            CRYPT_AddPhysicalStoresToCollection(store, dwFlags, pvPara);
+#endif
             /* CERT_SYSTEM_STORE_CURRENT_USER returns both the HKCU and HKLM
              * stores.
              */
@@ -733,8 +843,14 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
             {
                 dwFlags &= ~CERT_SYSTEM_STORE_CURRENT_USER;
                 dwFlags |= CERT_SYSTEM_STORE_LOCAL_MACHINE;
+#ifdef __REACTOS__
+                /* .LocalMachine is the whole logical machine store, AuthRoot included */
+                regStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0,
+                 0, dwFlags, pvPara);
+#else
                 regStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_REGISTRY_W, 0,
                  0, dwFlags, pvPara);
+#endif
                 if (regStore)
                 {
                     CertAddStoreToCollection(store, regStore,

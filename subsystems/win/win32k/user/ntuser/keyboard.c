@@ -1867,7 +1867,7 @@ NtUserMapVirtualKeyEx(UINT uCode, UINT uType, DWORD keyboardId, HKL dwhkl)
     {
         PKL pKl;
 
-        pKl = UserHklToKbl(dwhkl);
+        pKl = UserHklToTranslationKbl(dwhkl);
         if (pKl)
             pKbdTbl = pKl->spkf->pKbdTbl;
     }
@@ -1944,7 +1944,7 @@ NtUserToUnicodeEx(
     BOOLEAN bDom1 = UserDomainLockExclusive(DLT_ASYNCKEYSTATE);
 
     if (dwhkl)
-        pKl = UserHklToKbl(dwhkl);
+        pKl = UserHklToTranslationKbl(dwhkl);
 
     if (!pKl)
     {
@@ -2012,7 +2012,7 @@ NtUserGetKeyNameText(LONG lParam, LPWSTR lpString, int cchSize)
 
     /* Get current keyboard layout */
     pti = PsGetCurrentThreadWin32Thread();
-    pKbdTbl = pti ? pti->KeyboardLayout->spkf->pKbdTbl : NULL;
+    pKbdTbl = (pti && pti->KeyboardLayout) ? pti->KeyboardLayout->spkf->pKbdTbl : NULL;
 
     if (!pKbdTbl || cchSize < 1)
     {
@@ -2138,7 +2138,7 @@ NtUserVkKeyScanEx(
     {
         // Use given keyboard layout
         if (dwhkl)
-            pKl = UserHklToKbl(dwhkl);
+            pKl = UserHklToTranslationKbl(dwhkl);
     }
     else
     {

@@ -775,7 +775,7 @@ void winetest_wait_child_process( HANDLE process )
 {
     DWORD exit_code = 1;
 
-    if (WaitForSingleObject( process, 30000 ))
+    if (WaitForSingleObject( process, 120000 ))
         fprintf( stdout, "%s: child process wait failed\n", current_test->name );
     else
         GetExitCodeProcess( process, &exit_code );

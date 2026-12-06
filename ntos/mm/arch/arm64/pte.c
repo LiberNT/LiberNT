@@ -36,7 +36,6 @@ C_ASSERT(A64_TABLE_ATTRIBUTES == 0x00E0000000000F03ULL);
 BOOLEAN MiArm64KernelNonGlobal;
 
 VOID
-NTAPI
 MiArm64ForceKernelNonGlobal(VOID)
 {
     MiArm64KernelNonGlobal = TRUE;

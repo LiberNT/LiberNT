@@ -602,6 +602,123 @@ static void TestOwnCalendarAdjust(void)
     ok_error(pAdjustCalendarDate(&Cal, EraUnit, 1), ERROR_INVALID_PARAMETER);
 }
 
+START_TEST(CalendarInfoOutput)
+{
+    static const CALTYPE Types[] = {CAL_ICALINTVALUE, CAL_ITWODIGITYEARMAX | CAL_NOUSEROVERRIDE};
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Types); ++Index)
+    {
+        static const WCHAR Sentinel = 0x5a5a;
+        WCHAR Buffer[16] = {0};
+        WCHAR *End;
+        DWORD Number = 0, LegacyNumber = 0;
+        UINT Parsed;
+        int Size, Result;
+
+        Result = GetCalendarInfoEx(L"en-US", CAL_GREGORIAN, NULL,
+                                   Types[Index] | CAL_RETURN_NUMBER, NULL, 0, &Number);
+        ok(Result == 2 && (Index != 0 || Number == CAL_GREGORIAN),
+           "Type %#lx: numeric query returned %d and %lu\n", Types[Index], Result, Number);
+
+        Result = GetCalendarInfoW(0x0409, CAL_GREGORIAN, Types[Index] | CAL_RETURN_NUMBER,
+                                  NULL, 0, &LegacyNumber);
+        ok(Result == 2 && LegacyNumber == Number,
+           "Type %#lx: legacy numeric query returned %d and %lu, expected %lu\n",
+           Types[Index], Result, LegacyNumber, Number);
+
+        Size = GetCalendarInfoEx(L"en-US", CAL_GREGORIAN, NULL, Types[Index], NULL, 0, NULL);
+        ok(Size > 1 && Size < ARRAYSIZE(Buffer), "Type %#lx: invalid size %d\n", Types[Index], Size);
+        if (Size <= 1 || Size >= ARRAYSIZE(Buffer))
+            continue;
+
+        Buffer[Size] = Sentinel;
+        Result = GetCalendarInfoEx(L"en-US", CAL_GREGORIAN, NULL, Types[Index], Buffer, Size, NULL);
+        Parsed = wcstoul(Buffer, &End, 10);
+        ok(Result == Size && End == Buffer + Size - 1 && !*End &&
+           Buffer[Size] == Sentinel && Parsed == Number,
+           "Type %#lx: text query returned %d and %lu, expected %d and %lu\n",
+           Types[Index], Result, (ULONG)Parsed, Size, Number);
+    }
+}
+
+START_TEST(LocalFileTimeConversion)
+{
+    static const LONGLONG Times[] = {0x01d0000000000010LL, 0x01d00000fffffff0LL};
+    TIME_ZONE_INFORMATION Zone;
+    DWORD ZoneId;
+    LONGLONG Bias;
+
+    ZoneId = GetTimeZoneInformation(&Zone);
+    if (ZoneId == TIME_ZONE_ID_INVALID)
+    {
+        skip("Current time zone is unavailable\n");
+        return;
+    }
+
+    Bias = Zone.Bias;
+    if (ZoneId == TIME_ZONE_ID_STANDARD)
+        Bias += Zone.StandardBias;
+    else if (ZoneId == TIME_ZONE_ID_DAYLIGHT)
+        Bias += Zone.DaylightBias;
+    Bias *= 600000000LL;
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Times); ++Index)
+    {
+        ULARGE_INTEGER UtcTicks, LocalTicks;
+        FILETIME Utc, Local, Result = {0};
+        BOOL Success;
+
+        UtcTicks.QuadPart = Times[Index];
+        LocalTicks.QuadPart = Times[Index] - Bias;
+        Utc.dwLowDateTime = UtcTicks.LowPart;
+        Utc.dwHighDateTime = UtcTicks.HighPart;
+        Local.dwLowDateTime = LocalTicks.LowPart;
+        Local.dwHighDateTime = LocalTicks.HighPart;
+
+        Success = FileTimeToLocalFileTime(&Utc, &Result);
+        ok(Success && Result.dwLowDateTime == Local.dwLowDateTime &&
+           Result.dwHighDateTime == Local.dwHighDateTime,
+           "Case %u: UTC to local returned %d and %08lx%08lx, expected %08lx%08lx\n",
+           Index, Success, Result.dwHighDateTime, Result.dwLowDateTime,
+           Local.dwHighDateTime, Local.dwLowDateTime);
+
+        Result.dwLowDateTime = 0;
+        Result.dwHighDateTime = 0;
+        Success = LocalFileTimeToFileTime(&Local, &Result);
+        ok(Success && Result.dwLowDateTime == Utc.dwLowDateTime &&
+           Result.dwHighDateTime == Utc.dwHighDateTime,
+           "Case %u: local to UTC returned %d and %08lx%08lx, expected %08lx%08lx\n",
+           Index, Success, Result.dwHighDateTime, Result.dwLowDateTime,
+           Utc.dwHighDateTime, Utc.dwLowDateTime);
+    }
+}
+
+START_TEST(FileTimeOrdering)
+{
+    static const struct
+    {
+        FILETIME Earlier;
+        FILETIME Later;
+    } Cases[] =
+    {
+        {{0x7fffffff, 0x01d00000}, {0x80000000, 0x01d00000}},
+        {{0xffffffff, 0x01d00000}, {0x00000000, 0x01d00001}},
+        {{0x12345678, 0x01d00000}, {0x12345678, 0x01d00001}},
+        {{0x00000001, 0x01cfffff}, {0x00000002, 0x01d00001}},
+    };
+
+    for (UINT i = 0; i < _countof(Cases); ++i)
+    {
+        FILETIME Copy = Cases[i].Earlier;
+        LONG Order = CompareFileTime(&Cases[i].Earlier, &Cases[i].Later);
+        ok(Order == -1, "Case %u: earlier vs later returned %ld\n", i, Order);
+        Order = CompareFileTime(&Cases[i].Later, &Cases[i].Earlier);
+        ok(Order == 1, "Case %u: later vs earlier returned %ld\n", i, Order);
+        Order = CompareFileTime(&Cases[i].Earlier, &Copy);
+        ok(Order == 0, "Case %u: equal times returned %ld\n", i, Order);
+    }
+}
+
 static void TestOwnCalendarRanges(void)
 {
     static const struct
@@ -813,6 +930,37 @@ static void TestOtherCalendarFormat(void)
     ok_error(Ret, ERROR_INVALID_PARAMETER);
 }
 
+START_TEST(InvalidFatDateTime)
+{
+    static const struct
+    {
+        WORD Date;
+        WORD Time;
+    } Cases[] =
+    {
+        {(1 << 5), 0},
+        {1, 0},
+        {(13 << 5) | 1, 0},
+        {(4 << 5) | 31, 0},
+        {(120 << 9) | (2 << 5) | 29, 0},
+        {(1 << 5) | 1, 24 << 11},
+        {(1 << 5) | 1, 60 << 5},
+        {(1 << 5) | 1, 30},
+    };
+    const FILETIME Sentinel = {0xdeadbeef, 0xbaadf00d};
+    for (UINT i = 0; i < _countof(Cases); ++i)
+    {
+        FILETIME Output = Sentinel;
+        SetLastError(0xdeadbeef);
+        BOOL Success = DosDateTimeToFileTime(Cases[i].Date, Cases[i].Time, &Output);
+        DWORD Error = GetLastError();
+        ok(!Success, "Case %u: invalid FAT fields were accepted\n", i);
+        ok(Error == ERROR_INVALID_PARAMETER, "Case %u: got error %lu\n", i, Error);
+        ok(Output.dwLowDateTime == Sentinel.dwLowDateTime && Output.dwHighDateTime == Sentinel.dwHighDateTime,
+           "Case %u: output changed to %08lx:%08lx\n", i, Output.dwHighDateTime, Output.dwLowDateTime);
+    }
+}
+
 START_TEST(GregorianUtcConversion)
 {
     static const struct
@@ -821,10 +969,21 @@ START_TEST(GregorianUtcConversion)
         FILETIME File;
     } Cases[] =
     {
+        {{1601, 1, 1, 1, 0, 0, 0, 0}, {0x00000000, 0x00000000}},
+        {{1970, 1, 4, 1, 0, 0, 0, 0}, {0xd53e8000, 0x019db1de}},
+        {{2038, 1, 2, 19, 3, 14, 7, 0}, {0xd4a5e980, 0x01e9fd1e}},
+        {{2038, 1, 2, 19, 3, 14, 8, 0}, {0xd53e8000, 0x01e9fd1e}},
         {{1900, 2, 3, 28, 23, 59, 59, 999}, {0xc43f58f0, 0x014f6598}},
         {{1900, 3, 4, 1, 0, 0, 0, 0}, {0xc43f8000, 0x014f6598}},
         {{2000, 2, 2, 29, 23, 59, 59, 999}, {0x163618f0, 0x01bf8311}},
         {{2000, 3, 3, 1, 0, 0, 0, 0}, {0x16364000, 0x01bf8311}},
+    };
+    static const SYSTEMTIME InvalidClock[] =
+    {
+        {2000, 2, 0, 29, 24, 0, 0, 0},
+        {2000, 2, 0, 29, 0, 60, 0, 0},
+        {2000, 2, 0, 29, 0, 0, 60, 0},
+        {2000, 2, 0, 29, 0, 0, 0, 1000},
     };
     const FILETIME SignBit = {0, 0x80000000};
     SYSTEMTIME Invalid = {1900, 2, 0, 29, 0, 0, 0, 0};
@@ -867,7 +1026,108 @@ START_TEST(GregorianUtcConversion)
     ok(!SystemTimeToFileTime(&Invalid, &File), "1900-02-29 was accepted\n");
     Invalid.wYear = 2023;
     ok(!SystemTimeToFileTime(&Invalid, &File), "2023-02-29 was accepted\n");
+    for (i = 0; i < ARRAY_SIZE(InvalidClock); ++i)
+    {
+        Ret = SystemTimeToFileTime(&InvalidClock[i], &File);
+        ok(!Ret, "case %u: an out-of-range clock field was accepted\n", i);
+    }
     ok(!FileTimeToSystemTime(&SignBit, &Output), "FILETIME 0x8000000000000000 was accepted\n");
+}
+
+START_TEST(FileTimeSystemTimePrecision)
+{
+    static const struct
+    {
+        DWORD Ticks;
+        WORD Second;
+        WORD Millisecond;
+    } Cases[] =
+    {
+        {       0, 0,   0},
+        {       1, 0,   0},
+        {    9999, 0,   0},
+        {   10000, 0,   1},
+        { 9999999, 0, 999},
+        {10000000, 1,   0},
+    };
+
+    for (UINT i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        const FILETIME Input = {Cases[i].Ticks, 0};
+        SYSTEMTIME Output;
+        FILETIME Rounded;
+        DWORD WholeMilliseconds = Cases[i].Ticks / 10000;
+        BOOL Ret = FileTimeToSystemTime(&Input, &Output);
+        ok(Ret, "case %u: FileTimeToSystemTime failed, error %lu\n", i, GetLastError());
+        if (!Ret)
+            continue;
+
+        ok(Output.wYear == 1601 && Output.wMonth == 1 && Output.wDay == 1 && Output.wDayOfWeek == 1 &&
+           Output.wHour == 0 && Output.wMinute == 0 && Output.wSecond == Cases[i].Second &&
+           Output.wMilliseconds == Cases[i].Millisecond,
+           "case %u: unexpected UTC output %u-%u-%u %u:%u:%u.%u (%u)\n", i,
+           (UINT)Output.wYear, (UINT)Output.wMonth, (UINT)Output.wDay,
+           (UINT)Output.wHour, (UINT)Output.wMinute, (UINT)Output.wSecond,
+           (UINT)Output.wMilliseconds, (UINT)Output.wDayOfWeek);
+
+        Ret = SystemTimeToFileTime(&Output, &Rounded);
+        ok(Ret, "case %u: SystemTimeToFileTime failed, error %lu\n", i, GetLastError());
+        if (Ret)
+            ok(Rounded.dwHighDateTime == 0 && Rounded.dwLowDateTime == WholeMilliseconds * 10000,
+               "case %u: round trip returned %08lx:%08lx\n", i, Rounded.dwHighDateTime, Rounded.dwLowDateTime);
+    }
+}
+
+START_TEST(FatDateTimeConversion)
+{
+    static const struct
+    {
+        SYSTEMTIME Time;
+        WORD Date;
+        WORD PackedTime;
+    } Cases[] =
+    {
+        {{1980,  1, 0,  1,  0,  0,  0, 0}, 0x0021, 0x0000},
+        {{2000,  2, 0, 29, 12, 34, 56, 0}, 0x285d, 0x645c},
+        {{2100,  3, 0,  1, 14,  0,  2, 0}, 0xf061, 0x7001},
+        {{2107, 12, 0, 31, 23, 59, 58, 0}, 0xff9f, 0xbf7d},
+    };
+    static const SYSTEMTIME OutOfRange[] =
+    {
+        {1979, 12, 0, 31, 23, 59, 58, 0},
+        {2108,  1, 0,  1,  0,  0,  0, 0},
+    };
+
+    for (UINT i = 0; i < _countof(Cases); ++i)
+    {
+        FILETIME Expected, Converted;
+        WORD Date = 0, Time = 0;
+        BOOL Valid = SystemTimeToFileTime(&Cases[i].Time, &Expected);
+        ok(Valid, "Case %u: could not prepare a FILETIME\n", i);
+        if (!Valid)
+            continue;
+
+        Valid = DosDateTimeToFileTime(Cases[i].Date, Cases[i].PackedTime, &Converted);
+        ok(Valid, "Case %u: could not unpack the FAT timestamp\n", i);
+        if (Valid)
+            ok(CompareFileTime(&Expected, &Converted) == 0, "Case %u: unpacked the wrong time\n", i);
+
+        Valid = FileTimeToDosDateTime(&Expected, &Date, &Time);
+        ok(Valid, "Case %u: could not pack the FILETIME\n", i);
+        if (Valid)
+            ok(Date == Cases[i].Date && Time == Cases[i].PackedTime,
+               "Case %u: packed timestamp %#x:%#x does not match %#x:%#x\n", i, Date, Time, Cases[i].Date, Cases[i].PackedTime);
+    }
+
+    for (UINT i = 0; i < _countof(OutOfRange); ++i)
+    {
+        FILETIME File;
+        WORD Date, Time;
+        BOOL Valid = SystemTimeToFileTime(&OutOfRange[i], &File);
+        ok(Valid, "Boundary %u: could not prepare a FILETIME\n", i);
+        if (Valid)
+            ok(!FileTimeToDosDateTime(&File, &Date, &Time), "Boundary %u: accepted an out-of-range FAT timestamp\n", i);
+    }
 }
 
 START_TEST(CalendarDateTime)
@@ -903,4 +1163,74 @@ START_TEST(CalendarDateTime)
     TestOwnCalendarRanges();
     TestHijriAdjustment();
     TestOtherCalendarFormat();
+}
+
+START_TEST(FatDateTimePrecision)
+{
+    static const SYSTEMTIME Start = {2000, 2, 0, 29, 12, 34, 0, 0};
+    static const struct
+    {
+        ULONGLONG Offset;
+        WORD PackedTime;
+    } Cases[] =
+    {
+        {        0, 0x6440},
+        {        1, 0x6441},
+        {  9999999, 0x6441},
+        { 10000000, 0x6441},
+        { 19999999, 0x6441},
+        { 20000000, 0x6441},
+        { 39999999, 0x6442},
+        {590000000, 0x6460},
+        {599999999, 0x6460},
+        {600000000, 0x6460},
+    };
+    FILETIME Base;
+    BOOL Valid = SystemTimeToFileTime(&Start, &Base);
+    ok(Valid, "Could not prepare the beginning of the minute\n");
+    if (!Valid)
+        return;
+    ULARGE_INTEGER Origin;
+    Origin.LowPart = Base.dwLowDateTime;
+    Origin.HighPart = Base.dwHighDateTime;
+
+    for (UINT i = 0; i < _countof(Cases); ++i)
+    {
+        ULARGE_INTEGER Offset;
+        Offset.QuadPart = Origin.QuadPart + Cases[i].Offset;
+        FILETIME Time = {Offset.LowPart, Offset.HighPart};
+        WORD Date = 0, PackedTime = 0;
+        Valid = FileTimeToDosDateTime(&Time, &Date, &PackedTime);
+        ok(Valid, "Case %u: could not pack the FILETIME\n", i);
+        if (Valid)
+            ok(Date == 0x285d && PackedTime == Cases[i].PackedTime,
+               "Case %u: packed %#x:%#x, expected 0x285d:%#x\n", i, Date, PackedTime, Cases[i].PackedTime);
+    }
+
+    static const struct
+    {
+        SYSTEMTIME Time;
+        LONGLONG Adjustment;
+    } Boundaries[] =
+    {
+        {{1980, 1, 0, 1, 0, 0, 0, 0}, -1},
+        {{2107, 12, 0, 31, 23, 59, 58, 0}, 1},
+    };
+    for (UINT i = 0; i < _countof(Boundaries); ++i)
+    {
+        FILETIME Time;
+        if (!SystemTimeToFileTime(&Boundaries[i].Time, &Time))
+            continue;
+        LARGE_INTEGER Adjusted;
+        Adjusted.HighPart = Time.dwHighDateTime;
+        Adjusted.LowPart = Time.dwLowDateTime;
+        Adjusted.QuadPart += Boundaries[i].Adjustment;
+        Time.dwHighDateTime = Adjusted.HighPart;
+        Time.dwLowDateTime = Adjusted.LowPart;
+        WORD Date = 0, PackedTime = 0;
+        Valid = FileTimeToDosDateTime(&Time, &Date, &PackedTime);
+        trace("Range edge %u: returned %d, packed %#x:%#x, error %lu\n",
+              i, Valid, Date, PackedTime, Valid ? 0 : GetLastError());
+    }
+
 }

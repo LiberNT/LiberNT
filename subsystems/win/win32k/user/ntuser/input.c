@@ -1004,6 +1004,57 @@ UserChangeConsoleInput(VOID)
     return Status == STATUS_SUCCESS;
 }
 
+/* A session that does not own the display and input still runs its own timers */
+static VOID
+RawInputThreadTimers(VOID)
+{
+    PVOID WaitObjects[2];
+    KWAIT_BLOCK WaitBlockArray[RTL_NUMBER_OF(WaitObjects)];
+    PVOID ShutdownEvent;
+    NTSTATUS Status;
+
+    ASSERT(MasterTimer != NULL);
+
+    UserEnterExclusive();
+    StartTheTimers();
+    UserLeave();
+
+    PoRequestShutdownEvent(&ShutdownEvent);
+    WaitObjects[0] = ShutdownEvent;
+    WaitObjects[1] = MasterTimer;
+    for (;;)
+    {
+        Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(WaitObjects),
+                                          WaitObjects,
+                                          WaitAny,
+                                          UserRequest,
+                                          KernelMode,
+                                          TRUE,
+                                          NULL,
+                                          WaitBlockArray);
+        if (Status == STATUS_WAIT_1)
+        {
+            UserEnterShared();
+            if (!ProcessTimers(FALSE))
+            {
+                UserLeave();
+                UserEnterExclusive();
+                ProcessTimers(TRUE);
+            }
+            UserLeave();
+        }
+        else if (Status == STATUS_WAIT_0)
+        {
+            break;
+        }
+        else if ((Status == STATUS_ALERTED || Status == STATUS_USER_APC) &&
+                 PsIsThreadTerminating(PsGetCurrentThread()))
+        {
+            break;
+        }
+    }
+}
+
 /*
  * RawInputThreadMain
  *
@@ -1020,6 +1071,7 @@ RawInputThreadMain(VOID)
     PVOID ShutdownEvent;
     HWINSTA hWinSta;
     BOOL SyncDisplay;
+    PUSER_SESSION Session;
 
     ptiRawInput = GetW32ThreadInfo();
     ptiRawInput->TIF_flags |= TIF_SYSTEMTHREAD;
@@ -1029,6 +1081,15 @@ RawInputThreadMain(VOID)
 
     KeSetPriorityThread(&PsGetCurrentThread()->Tcb,
                         LOW_REALTIME_PRIORITY + 3);
+
+    Session = UserGetCurrentSession();
+    ASSERT(Session != NULL);
+    if (Session != ReadPointerAcquire((PVOID volatile *)&gpDisplaySession))
+    {
+        RawInputThreadTimers();
+        TRACE("Raw Input Thread Exit!\n");
+        return;
+    }
 
     Status = ObOpenObjectByPointer(UserGetDisplayInputWindowStation(),
                                    0,

@@ -125,19 +125,65 @@ LibTCPRecvedChunked(PTCP_PCB pcb, u32_t Length)
     }
 }
 
+/* The gate drops before the credit is drained: a producer racing in between either has its credit drained here or queues a new flush */
+static
+LONG
+LibTCPRecvedDrainCredit(PCONNECTION_ENDPOINT Connection)
+{
+    InterlockedExchange(&Connection->CreditFlushQueued, 0);
+    return InterlockedExchange(&Connection->PendingRecvCredit, 0);
+}
+
+static
+void
+LibTCPRecvedFlush(void *arg)
+{
+    PCONNECTION_ENDPOINT Connection = arg;
+    LONG Credit;
+
+    ASSERT(LibTCPCoreHeld());
+    Credit = LibTCPRecvedDrainCredit(Connection);
+    ASSERT(Credit >= 0);
+    if (Credit > 0)
+        LibTCPRecvedChunked((PTCP_PCB)Connection->SocketContext, (u32_t)Credit);
+
+    DereferenceObject(Connection);
+}
+
 static
 void
 LibTCPRecved(PCONNECTION_ENDPOINT Connection, u32_t Length, const int safe)
 {
+    LONG Pending;
+
     if (safe)
     {
         LibTCPRecvedChunked((PTCP_PCB)Connection->SocketContext, Length);
         return;
     }
 
-    LOCK_TCPIP_CORE();
-    LibTCPRecvedChunked((PTCP_PCB)Connection->SocketContext, Length);
-    UNLOCK_TCPIP_CORE();
+    /* An application receive must not wait for the core lock the lwIP thread holds while it takes in segments */
+    ASSERT(Length <= MAXLONG);
+    Pending = InterlockedExchangeAdd(&Connection->PendingRecvCredit, (LONG)Length);
+    ASSERT(Pending >= 0);
+    if (InterlockedCompareExchange(&Connection->CreditFlushQueued, 1, 0) != 0)
+        return;
+
+    ReferenceObject(Connection);
+    if (tcpip_callback(LibTCPRecvedFlush, Connection) != ERR_OK)
+    {
+        /* With the window used up no more data arrives, so the credit has to reach lwIP now */
+        LONG Credit = LibTCPRecvedDrainCredit(Connection);
+
+        if (Credit > 0)
+        {
+            LOCK_TCPIP_CORE();
+            LibTCPRecvedChunked((PTCP_PCB)Connection->SocketContext, (u32_t)Credit);
+            UNLOCK_TCPIP_CORE();
+        }
+
+        DereferenceObject(Connection);
+    }
 }
 
 VOID

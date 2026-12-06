@@ -1,8 +1,13 @@
 
 list(APPEND SOURCE
     CounterSamples.c
+    DataSource.c
+    Defaults.c
+    ExpandPath.c
     FormatFromRawValue.c
+    ParsePath.c
     ProcessorFrequency.c
+    Statistics.c
     testlist.c)
 
 add_executable(pdh_apitest ${SOURCE})

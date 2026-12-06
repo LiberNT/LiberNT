@@ -142,6 +142,7 @@ list(APPEND IDL_SOURCES
     transact.idl
 #    trkadm.idl
 #    trkcom.idl
+    uianimation.idl
     unknwn.idl
 #    upnp.idl
 #    upnphost.idl

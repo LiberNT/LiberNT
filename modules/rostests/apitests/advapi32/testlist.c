@@ -14,6 +14,7 @@ extern void func_CreateProcessWithToken(void);
 extern void func_CreateProcessWithTokenChild(void);
 extern void func_CreateService(void);
 extern void func_CryptCreateHash(void);
+extern void func_DssSessionKeys(void);
 extern void func_DuplicateTokenEx(void);
 extern void func_EnableTraceEx(void);
 extern void func_EnumerateTraceGuidsEx(void);
@@ -68,7 +69,9 @@ extern void func_ServiceArgs(void);
 extern void func_ServiceControlPipe(void);
 extern void func_ServiceCrash(void);
 extern void func_ServiceDisplay(void);
+extern void func_LsaLookupPolicy(void);
 extern void func_SechostExports(void);
+extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
 extern void func_TriggerInfo(void);
@@ -82,6 +85,15 @@ extern void func_TraceEvents(void);
 extern void func_TraceGuids(void);
 extern void func_UserHiveAccess(void);
 
+extern void func_AuditPolicy(void);
+extern void func_EventAccess(void);
+extern void func_InstallTraceGuids(void);
+extern void func_ServiceDynamic(void);
+extern void func_ServiceWait(void);
+extern void func_TraceEnable(void);
+extern void func_TraceQueryInformation(void);
+extern void func_CredProtect(void);
+extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
     { "TraceCallback", func_TraceCallback },
@@ -96,6 +108,7 @@ const struct test winetest_testlist[] =
     { "CreateProcessWithTokenChild", func_CreateProcessWithTokenChild },
     { "CreateService", func_CreateService },
     { "CryptCreateHash", func_CryptCreateHash },
+    { "DssSessionKeys", func_DssSessionKeys },
     { "DuplicateTokenEx", func_DuplicateTokenEx },
     { "EnableTraceEx", func_EnableTraceEx },
     { "EnumerateTraceGuidsEx", func_EnumerateTraceGuidsEx },
@@ -150,7 +163,9 @@ const struct test winetest_testlist[] =
     { "ServiceControlPipe", func_ServiceControlPipe },
     { "ServiceCrash", func_ServiceCrash },
     { "ServiceDisplay", func_ServiceDisplay },
+    { "LsaLookupPolicy", func_LsaLookupPolicy },
     { "SechostExports", func_SechostExports },
+    { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
     { "TriggerInfo", func_TriggerInfo },
@@ -163,5 +178,14 @@ const struct test winetest_testlist[] =
     { "TraceEvents", func_TraceEvents },
     { "TraceGuids", func_TraceGuids },
     { "UserHiveAccess", func_UserHiveAccess },
+    { "AuditPolicy", func_AuditPolicy },
+    { "EventAccess", func_EventAccess },
+    { "InstallTraceGuids", func_InstallTraceGuids },
+    { "ServiceDynamic", func_ServiceDynamic },
+    { "ServiceWait", func_ServiceWait },
+    { "TraceEnable", func_TraceEnable },
+    { "TraceQueryInformation", func_TraceQueryInformation },
+    { "CredProtect", func_CredProtect },
+    { "TokenRegLsaAppMgmt", func_TokenRegLsaAppMgmt },
     { 0, 0 }
 };

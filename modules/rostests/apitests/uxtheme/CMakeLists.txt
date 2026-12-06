@@ -10,12 +10,15 @@ list(APPEND SOURCE
     NonClientBorder.c
     NonClientCaption.c
     NonClientHitTest.c
+    PanningFeedback.c
     PreferredAppMode.c
+    SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c
     TextScaling.c
     ThemeChangeRedraw.c
     ThemeDpi.c
+    ThemeParts.c
     SetThemeAppProperties.c
     ThemeRendering.c
     ThemeShellTransition.c

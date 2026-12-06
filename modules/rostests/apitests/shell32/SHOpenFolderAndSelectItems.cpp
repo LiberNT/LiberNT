@@ -7,6 +7,7 @@
 
 #include "shelltest.h"
 #include <tlhelp32.h>
+#include <strsafe.h>
 
 struct FOLDER_WINDOWS
 {
@@ -114,8 +115,54 @@ TestOpen(PCWSTR Path, UINT cidl, PCWSTR Child, DWORD ShellProcess)
     ILFree(Folder);
 }
 
+static VOID
+TestFromMediumIntegrity(VOID)
+{
+    SID_IDENTIFIER_AUTHORITY LabelAuthority = SECURITY_MANDATORY_LABEL_AUTHORITY;
+    TOKEN_MANDATORY_LABEL Label = { { NULL, SE_GROUP_INTEGRITY } };
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    WCHAR Self[MAX_PATH], CommandLine[MAX_PATH + 64];
+    HANDLE Token = NULL, Medium = NULL;
+    PSID MediumSid = NULL;
+
+    GetModuleFileNameW(NULL, Self, _countof(Self));
+    StringCchPrintfW(CommandLine, _countof(CommandLine), L"\"%s\" SHOpenFolderAndSelectItems medium", Self);
+
+    ok(OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &Token),
+       "OpenProcessToken failed with %lu\n", GetLastError());
+    ok(DuplicateTokenEx(Token, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, &Medium),
+       "DuplicateTokenEx failed with %lu\n", GetLastError());
+    ok(AllocateAndInitializeSid(&LabelAuthority, 1, SECURITY_MANDATORY_MEDIUM_RID, 0, 0, 0, 0, 0, 0, 0, &MediumSid),
+       "AllocateAndInitializeSid failed with %lu\n", GetLastError());
+    Label.Label.Sid = MediumSid;
+    ok(Medium && SetTokenInformation(Medium, TokenIntegrityLevel, &Label, sizeof(Label) + GetLengthSid(MediumSid)),
+       "SetTokenInformation failed with %lu\n", GetLastError());
+
+    if (Medium && CreateProcessAsUserW(Medium, Self, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL,
+                                       &StartupInfo, &ProcessInfo))
+    {
+        winetest_wait_child_process(ProcessInfo.hProcess);
+        CloseHandle(ProcessInfo.hProcess);
+        CloseHandle(ProcessInfo.hThread);
+    }
+    else
+    {
+        ok(FALSE, "CreateProcessAsUserW failed with %lu\n", GetLastError());
+    }
+
+    if (MediumSid)
+        FreeSid(MediumSid);
+    if (Medium)
+        CloseHandle(Medium);
+    if (Token)
+        CloseHandle(Token);
+}
+
 START_TEST(SHOpenFolderAndSelectItems)
 {
+    char **argv;
+    int argc = winetest_get_mainargs(&argv);
     WCHAR WindowsDir[MAX_PATH], SystemDir[MAX_PATH];
     FOLDER_WINDOWS Before = { { NULL }, 0 };
     PIDLIST_ABSOLUTE Folder;
@@ -151,6 +198,13 @@ START_TEST(SHOpenFolderAndSelectItems)
     hr = CoInitialize(NULL);
     ok(hr == S_OK, "CoInitialize: hr 0x%lx\n", hr);
     TestOpen(SystemDir, 0, NULL, ShellProcess);
+    if (argc >= 3 && !strcmp(argv[2], "medium"))
+    {
+        CoUninitialize();
+        return;
+    }
     TestOpen(WindowsDir, 1, SystemDir, ShellProcess);
     CoUninitialize();
+
+    TestFromMediumIntegrity();
 }

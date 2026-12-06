@@ -94,7 +94,8 @@ MI_TRIM_CLASS MiProcessTrimClass(_In_ PMI_PROCESS Process);
 ULONG MiProcessEmptyWorkingSet(_Inout_ PMI_PROCESS Process);
 
 ULONG MiBalanceMemory(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager);
-ULONG MiRelieveFragmentation(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager);
+BOOLEAN MiRelieveFragmentation(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager,
+                               _Inout_ PULONG Pass);
 
 NTSTATUS MiCopyVirtualMemory(_Inout_ PMI_ADDRESS_SPACE SourceSpace, _In_ ULONG64 SourceAddress,
                              _Inout_ PMI_ADDRESS_SPACE TargetSpace, _In_ ULONG64 TargetAddress, _In_ ULONG64 Size,

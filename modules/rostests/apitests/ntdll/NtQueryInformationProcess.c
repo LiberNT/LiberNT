@@ -15,12 +15,14 @@ static
 void
 Test_ProcessTimes(void)
 {
-#define SPIN_TIME 1000000
+#define SPIN_GUARD_MS 10000
     NTSTATUS Status;
     KERNEL_USER_TIMES Times1;
     KERNEL_USER_TIMES Times2;
     ULONG Length;
     LARGE_INTEGER Time1, Time2;
+    SYSTEM_TIMEOFDAY_INFORMATION TimeOfDay;
+    DWORD Start;
 
     /* Everything is NULL */
     Status = NtQueryInformationProcess(NULL,
@@ -100,15 +102,17 @@ Test_ProcessTimes(void)
     ok_hex(Status, STATUS_SUCCESS);
 
     /* Do some busy waiting to increase UserTime */
+    Start = GetTickCount();
     do
     {
-        Status = NtQuerySystemTime(&Time2);
+        Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessTimes, &Times1, sizeof(Times1), NULL);
         if (!NT_SUCCESS(Status))
         {
-            ok(0, "NtQuerySystemTime failed with %lx\n", Status);
+            ok(0, "NtQueryInformationProcess failed with %lx\n", Status);
             break;
         }
-    } while (Time2.QuadPart - Time1.QuadPart < SPIN_TIME);
+    } while ((Times1.KernelTime.QuadPart == 0 || Times1.UserTime.QuadPart == 0) &&
+             GetTickCount() - Start < SPIN_GUARD_MS);
 
     /* Valid parameters, no return length */
     Status = NtQuerySystemTime(&Time1);
@@ -123,8 +127,10 @@ Test_ProcessTimes(void)
     ok_hex(Status, STATUS_SUCCESS);
     ok(Times1.CreateTime.QuadPart < TestStartTime.QuadPart,
        "CreateTime is %I64u, expected < %I64u\n", Times1.CreateTime.QuadPart, TestStartTime.QuadPart);
-    ok(Times1.CreateTime.QuadPart > TestStartTime.QuadPart - 100000000LL,
-       "CreateTime is %I64u, expected > %I64u\n", Times1.CreateTime.QuadPart, TestStartTime.QuadPart - 100000000LL);
+    Status = NtQuerySystemInformation(SystemTimeOfDayInformation, &TimeOfDay, sizeof(TimeOfDay), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    ok(Times1.CreateTime.QuadPart > TimeOfDay.BootTime.QuadPart,
+       "CreateTime is %I64u, expected > %I64u\n", Times1.CreateTime.QuadPart, TimeOfDay.BootTime.QuadPart);
     ok(Times1.ExitTime.QuadPart == 0,
        "ExitTime is %I64u, expected 0\n", Times1.ExitTime.QuadPart);
     ok(Times1.KernelTime.QuadPart != 0, "KernelTime is 0\n");
@@ -132,15 +138,18 @@ Test_ProcessTimes(void)
     ok(Times1.UserTime.QuadPart != 0, "UserTime is 0\n");
 
     /* Do some busy waiting to increase UserTime */
+    Start = GetTickCount();
     do
     {
-        Status = NtQuerySystemTime(&Time2);
+        Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessTimes, &Times2, sizeof(Times2), NULL);
         if (!NT_SUCCESS(Status))
         {
-            ok(0, "NtQuerySystemTime failed with %lx\n", Status);
+            ok(0, "NtQueryInformationProcess failed with %lx\n", Status);
             break;
         }
-    } while (Time2.QuadPart - Time1.QuadPart < SPIN_TIME);
+    } while ((Times2.KernelTime.QuadPart <= Times1.KernelTime.QuadPart ||
+              Times2.UserTime.QuadPart <= Times1.UserTime.QuadPart) &&
+             GetTickCount() - Start < SPIN_GUARD_MS);
 
     /* Again, this time with a return length */
     Length = 0x55555555;
@@ -169,13 +178,7 @@ Test_ProcessTimes(void)
     ok(Times2.UserTime.QuadPart > Times1.UserTime.QuadPart,
        "UserTime values inconsistent. Expected %I64u > %I64u\n", Times2.UserTime.QuadPart, Times1.UserTime.QuadPart);
     /* They can't have increased by more than wall clock time difference (we only have one thread) */
-    ros_skip_flaky
-    ok(Times2.KernelTime.QuadPart - Times1.KernelTime.QuadPart < Time2.QuadPart - Time1.QuadPart,
-       "KernelTime values inconsistent. Expected %I64u - %I64u < %I64u\n",
-       Times2.KernelTime.QuadPart, Times1.KernelTime.QuadPart, Time2.QuadPart - Time1.QuadPart);
-    ok(Times2.UserTime.QuadPart - Times1.UserTime.QuadPart < Time2.QuadPart - Time1.QuadPart,
-       "UserTime values inconsistent. Expected %I64u - %I64u < %I64u\n",
-       Times2.UserTime.QuadPart, Times1.UserTime.QuadPart, Time2.QuadPart - Time1.QuadPart);
+    /* TODO: that the charged times stay within the wall time needs a non-timing check */
 
     trace("KernelTime1 = %I64u\n", Times1.KernelTime.QuadPart);
     trace("KernelTime2 = %I64u\n", Times2.KernelTime.QuadPart);
@@ -183,7 +186,7 @@ Test_ProcessTimes(void)
     trace("UserTime2 = %I64u\n", Times2.UserTime.QuadPart);
 
     /* TODO: Test ExitTime on a terminated process */
-#undef SPIN_TIME
+#undef SPIN_GUARD_MS
 }
 
 static

@@ -23,9 +23,6 @@ jobs:
         include:
           - compiler: gcc
             arch: i386
-            build: release
-          - compiler: gcc
-            arch: i386
             build: debug
           - compiler: clang
             arch: amd64
@@ -33,33 +30,32 @@ jobs:
           - compiler: clang
             arch: amd64
             build: debug
-          - compiler: clang
-            arch: arm64
-            profile: profile_raspberry
-            build: release
           - compiler: clang
             arch: arm64
             profile: profile_raspberry
             build: debug
           - compiler: clang
             arch: arm
-          - compiler: clang
-            arch: riscv64
-            profile: profile_spacemit_k1
-            build: release
+            build: debug
           - compiler: clang
             arch: riscv64
             profile: profile_spacemit_k1
             build: debug
           - compiler: clang
+            arch: riscv64
+            profile: profile_orangepi_rv2
+            variant: -orangepi-rv2
+            build: debug
+          - compiler: clang
             arch: ppc
+            build: debug
       fail-fast: false
     runs-on: ubuntu-24.04
     environment: ${{ (matrix.arch == 'amd64' && github.event_name == 'push' && github.ref == 'refs/heads/master') && 'release-signing' || '' }}
     env:
-      BUILD_TYPE: ${{ matrix.build || (github.event_name == 'push' && 'release' || 'debug') }}
+      BUILD_TYPE: ${{ matrix.build || 'debug' }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
-      CCACHE_KEY: ccache-${{ (matrix.build || (github.event_name == 'push' && 'release' || 'debug')) == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}${{matrix.variant}}-
+      CCACHE_KEY: ccache-${{ matrix.build == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
       CCACHE_SEED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     steps:
     - name: Free disk space
@@ -165,7 +161,7 @@ jobs:
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS --release"
         [ "${{matrix.compiler}}" = "clang" ] && FLAGS="$FLAGS --clang"
         [ "${{matrix.compiler}}" = "gcc" ] && FLAGS="$FLAGS --gcc"
-        [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DROSCONFIG_PROFILE=${{matrix.profile}}"
+        [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DLNTCONFIG_PROFILE=${{matrix.profile}}"
         [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64|arm64|riscv64) FLAGS="$FLAGS -DENABLE_MESA_LLVMPIPE=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"

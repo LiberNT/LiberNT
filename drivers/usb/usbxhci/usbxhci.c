@@ -839,6 +839,7 @@ static ULONG XHCI_CalculateAverageTrbLength(PUSBPORT_ENDPOINT_PROPERTIES Endpoin
                                             ULONG EndpointType,
                                             ULONG MaxPacketSize);
 static MEMORY_CACHING_TYPE XHCI_GetDmaCacheType(PXHCI_EXTENSION Extension);
+static ULONGLONG XHCI_GetDmaHighestAddress(PXHCI_EXTENSION Extension);
 static PXHCI_DEVICE_SLOT XHCI_FindSlotByAddress(PXHCI_EXTENSION Extension, USHORT DeviceAddress);
 static PXHCI_DEVICE_SLOT XHCI_FindSlotByPort(PXHCI_EXTENSION Extension, USHORT PortNumber);
 static PXHCI_DEVICE_SLOT XHCI_FindSlotByTopology(PXHCI_EXTENSION Extension, PUSBPORT_ENDPOINT_PROPERTIES EndpointProperties);
@@ -2988,15 +2989,7 @@ XHCI_AllocateStreamResources(
 
         LowAddress.QuadPart = 0;
         BoundaryAddress.QuadPart = 0;
-        if (Extension && Extension->Supports64Bit &&
-            !(Extension->Quirks & XHCI_QUIRK_FORCE_32BIT_DMA))
-        {
-            HighAddress.QuadPart = 0xFFFFFFFFFFFFFFFFULL;
-        }
-        else
-        {
-            HighAddress.QuadPart = 0xFFFFFFFFULL;
-        }
+        HighAddress.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
 
         StreamCtxBuffer = MmAllocateContiguousMemorySpecifyCache(AllocationSize,
                                                                 LowAddress,
@@ -3141,6 +3134,26 @@ XHCI_GetDmaCacheType(
     return MmCached;
 }
 
+static ULONGLONG
+XHCI_GetDmaHighestAddress(
+    _In_ PXHCI_EXTENSION Extension)
+{
+    ULONGLONG Highest;
+    ULONG Width;
+
+    ASSERT(Extension != NULL);
+    Highest = (Extension->Supports64Bit && !(Extension->Quirks & XHCI_QUIRK_FORCE_32BIT_DMA)) ?
+              0xFFFFFFFFFFFFFFFFULL : 0xFFFFFFFFULL;
+    if (!Extension->Resources)
+        return Highest;
+
+    Width = (ULONG)((Extension->Resources->Reserved & USBPORT_RES_DMA_WIDTH_MASK) >> USBPORT_RES_DMA_WIDTH_SHIFT);
+    ASSERT(Width < 64);
+    if (Width != 0 && Width < 64 && ((1ULL << Width) - 1) < Highest)
+        Highest = (1ULL << Width) - 1;
+    return Highest;
+}
+
 static MPSTATUS
 XHCI_AllocateTransferRing(
     _In_ PXHCI_EXTENSION Extension,
@@ -3180,15 +3193,7 @@ XHCI_AllocateTransferRing(
 
     LowAddress.QuadPart = 0;
     SkipBytes.QuadPart = 0;
-    if (Extension && Extension->Supports64Bit &&
-        !(Extension->Quirks & XHCI_QUIRK_FORCE_32BIT_DMA))
-    {
-        HighAddress.QuadPart = 0xFFFFFFFFFFFFFFFFULL;
-    }
-    else
-    {
-        HighAddress.QuadPart = 0xFFFFFFFFULL;
-    }
+    HighAddress.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
 
     XHCI_ASSERT_PASSIVE("XHCI_AllocateTransferRing before MmAllocateContiguousMemorySpecifyCache");
     XHCI_LOG_IRQL("AllocateTransferRing before MmAllocateContiguousMemorySpecifyCache");
@@ -3208,6 +3213,7 @@ XHCI_AllocateTransferRing(
     RtlZeroMemory(Buffer, Length);
     Ring->Base = Buffer;
     Ring->PhysicalAddress = MmGetPhysicalAddress(Buffer);
+    ASSERT((ULONGLONG)Ring->PhysicalAddress.QuadPart + Length - 1 <= XHCI_GetDmaHighestAddress(Extension));
 
     LinkTrb = &Ring->Base[TrbCount - 1];
     LinkTrb->Parameter1 = (ULONG)(Ring->PhysicalAddress.QuadPart & 0xFFFFFFFF);
@@ -4666,11 +4672,8 @@ XHCI_SgListBouncedByHal(
 
         Physical = MmGetPhysicalAddress((PUCHAR)SgList->MappedSystemVa +
                                         SgList->SgElement[Index].SgOffset);
-        if ((Physical.QuadPart >> 32) != 0 &&
-            (SgList->SgElement[Index].SgPhysicalAddress.QuadPart >> 32) == 0)
-        {
+        if (Physical.QuadPart != SgList->SgElement[Index].SgPhysicalAddress.QuadPart)
             return TRUE;
-        }
     }
 
     return FALSE;
@@ -4685,7 +4688,7 @@ XHCI_UsesNonCoherentBounce(
     if (!(Extension->Quirks & XHCI_QUIRK_NON_COHERENT_DMA))
         return FALSE;
 
-    return !(XHCI_Requires32BitDma(Extension) && XHCI_SgListBouncedByHal(SgList));
+    return !XHCI_SgListBouncedByHal(SgList);
 }
 
 static
@@ -4918,7 +4921,7 @@ XHCI_PrepareBounceBuffer(
     }
 
     Lowest.QuadPart = 0;
-    Highest.QuadPart = XHCI_Requires32BitDma(Extension) ? 0xFFFFFFFFull : 0xFFFFFFFFFFFFFFFFull;
+    Highest.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
     Boundary.QuadPart = 0;
 
     CacheType = XHCI_GetDmaCacheType(Extension);
@@ -5122,7 +5125,7 @@ XHCI_InitBouncePool(
     KeInitializeSpinLock(&Extension->BounceBufferLock);
 
     Low.QuadPart = 0;
-    High.QuadPart = XHCI_Requires32BitDma(Extension) ? 0xFFFFFFFFull : 0xFFFFFFFFFFFFFFFFull;
+    High.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
     Boundary.QuadPart = 0;
     CacheType = XHCI_GetDmaCacheType(Extension);
 
@@ -5143,6 +5146,9 @@ XHCI_InitBouncePool(
     if (Extension->BouncePoolBase)
     {
         PHYSICAL_ADDRESS Base = MmGetPhysicalAddress(Extension->BouncePoolBase);
+
+        ASSERT((ULONGLONG)Base.QuadPart + (ULONGLONG)Extension->BounceBufferSize * XHCI_BOUNCE_POOL_SLOTS - 1 <=
+               XHCI_GetDmaHighestAddress(Extension));
 
         for (Index = 0; Index < XHCI_BOUNCE_POOL_SLOTS; Index++)
         {
@@ -10370,15 +10376,7 @@ XHCI_BuildCommonBufferLayout(
             MEMORY_CACHING_TYPE CacheType = XHCI_GetDmaCacheType(Extension);
 
             Low.QuadPart = 0;
-            if (Extension && Extension->Supports64Bit &&
-                !(Extension->Quirks & XHCI_QUIRK_FORCE_32BIT_DMA))
-            {
-                High.QuadPart = 0xFFFFFFFFFFFFFFFFULL;
-            }
-            else
-            {
-                High.QuadPart = 0xFFFFFFFFULL;
-            }
+            High.QuadPart = (LONGLONG)XHCI_GetDmaHighestAddress(Extension);
             Skip.QuadPart = 0;
 
             /*
@@ -14686,7 +14684,6 @@ XHCI_StartController(PVOID MiniPortExtension,
         return Status;
 
     XHCI_ProgramInterrupterState(Extension);
-    XHCI_EnableInterrupts(Extension);
 
     Status = XHCI_RunController(Extension);
     if (Status != MP_STATUS_SUCCESS)
@@ -14717,7 +14714,6 @@ XHCI_StartController(PVOID MiniPortExtension,
             return Status;
 
         XHCI_ProgramInterrupterState(Extension);
-        XHCI_EnableInterrupts(Extension);
 
         Status = XHCI_RunController(Extension);
         if (Status != MP_STATUS_SUCCESS)
@@ -14760,7 +14756,6 @@ XHCI_StartController(PVOID MiniPortExtension,
             return Status;
 
         XHCI_ProgramInterrupterState(Extension);
-        XHCI_EnableInterrupts(Extension);
 
         Status = XHCI_RunController(Extension);
         if (Status != MP_STATUS_SUCCESS)

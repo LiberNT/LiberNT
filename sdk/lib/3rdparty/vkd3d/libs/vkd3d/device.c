@@ -1932,7 +1932,7 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
         WARN("Feature level %#x is not supported.\n", create_info->minimum_feature_level);
         vkd3d_free(*user_extension_supported);
         *user_extension_supported = NULL;
-        return E_INVALIDARG;
+        return DXGI_ERROR_UNSUPPORTED;
     }
 
     /* Shader extensions. */
@@ -3848,6 +3848,17 @@ static UINT STDMETHODCALLTYPE d3d12_device_GetNodeCount(ID3D12Device14 *iface)
     return 1;
 }
 
+static HRESULT d3d12_device_return_object(void *iface, REFIID iface_iid, REFIID requested_iid, void **object,
+        HRESULT no_output)
+{
+    if (!object)
+    {
+        IUnknown_Release((IUnknown *)iface);
+        return no_output;
+    }
+    return return_interface(iface, iface_iid, requested_iid, object);
+}
+
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandQueue(ID3D12Device14 *iface,
         const D3D12_COMMAND_QUEUE_DESC *desc, REFIID riid, void **command_queue)
 {
@@ -3858,13 +3869,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandQueue(ID3D12Device14 
     TRACE("iface %p, desc %p, riid %s, command_queue %p.\n",
             iface, desc, debugstr_guid(riid), command_queue);
 
-    if (FAILED(device->removed_reason))
-        return DXGI_ERROR_DEVICE_REMOVED;
+    if ((hr = d3d12_runtime_check_command_queue(&device->validation, desc, command_queue)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_command_queue_create(device, desc, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12CommandQueue_iface, &IID_ID3D12CommandQueue,
-            riid, command_queue);
+    return return_interface(&object->ID3D12CommandQueue_iface, &IID_ID3D12CommandQueue, riid, command_queue);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandAllocator(ID3D12Device14 *iface,
@@ -3877,11 +3887,47 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandAllocator(ID3D12Devic
     TRACE("iface %p, type %#x, riid %s, command_allocator %p.\n",
             iface, type, debugstr_guid(riid), command_allocator);
 
+    if ((hr = d3d12_runtime_check_command_allocator(&device->validation, type, command_allocator)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_command_allocator_create(device, type, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12CommandAllocator_iface, &IID_ID3D12CommandAllocator,
-            riid, command_allocator);
+    return return_interface(&object->ID3D12CommandAllocator_iface, &IID_ID3D12CommandAllocator, riid,
+            command_allocator);
+}
+
+static HRESULT d3d12_device_check_input_layout(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc)
+{
+    const struct vkd3d_shader_code dxbc = {desc->VS.pShaderBytecode, desc->VS.BytecodeLength};
+    struct d3d12_runtime_signature_element *elements;
+    struct d3d12_runtime_signature inputs = {0};
+    struct vkd3d_shader_signature signature;
+    struct d3d12_root_signature *root;
+    unsigned int i;
+    BOOL valid;
+
+    if (!(root = unsafe_impl_from_ID3D12RootSignature(desc->pRootSignature)))
+        return S_OK;
+    if (vkd3d_shader_parse_input_signature(&dxbc, &signature, NULL) < 0)
+        return S_OK;
+    if (!(elements = vkd3d_calloc(max(signature.element_count, 1), sizeof(*elements))))
+    {
+        vkd3d_shader_free_shader_signature(&signature);
+        return E_OUTOFMEMORY;
+    }
+    for (i = 0; i < signature.element_count; ++i)
+    {
+        elements[i].name = signature.elements[i].semantic_name;
+        elements[i].index = signature.elements[i].semantic_index;
+        elements[i].system_value = signature.elements[i].sysval_semantic;
+    }
+    inputs.count = signature.element_count;
+    inputs.elements = elements;
+    valid = d3d12_runtime_valid_input_layout(&desc->InputLayout, &inputs,
+            !!(root->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT));
+    vkd3d_free(elements);
+    vkd3d_shader_free_shader_signature(&signature);
+    return valid ? S_OK : E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateGraphicsPipelineState(ID3D12Device14 *iface,
@@ -3894,11 +3940,18 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateGraphicsPipelineState(ID3D12
     TRACE("iface %p, desc %p, riid %s, pipeline_state %p.\n",
             iface, desc, debugstr_guid(riid), pipeline_state);
 
+    if (!desc)
+        return E_INVALIDARG;
+    if (FAILED(hr = d3d12_runtime_check_graphics_pipeline(&device->validation, desc, FALSE, FALSE)))
+        return hr;
+    if (FAILED(hr = d3d12_device_check_input_layout(desc)))
+        return hr;
+
     if (FAILED(hr = d3d12_pipeline_state_create_graphics(device, desc, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12PipelineState_iface,
-            &IID_ID3D12PipelineState, riid, pipeline_state);
+    return d3d12_device_return_object(&object->ID3D12PipelineState_iface,
+            &IID_ID3D12PipelineState, riid, pipeline_state, S_FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateComputePipelineState(ID3D12Device14 *iface,
@@ -3911,11 +3964,14 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateComputePipelineState(ID3D12D
     TRACE("iface %p, desc %p, riid %s, pipeline_state %p.\n",
             iface, desc, debugstr_guid(riid), pipeline_state);
 
+    if (FAILED(hr = d3d12_runtime_check_compute_pipeline(&device->validation, desc)))
+        return hr;
+
     if (FAILED(hr = d3d12_pipeline_state_create_compute(device, desc, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12PipelineState_iface,
-            &IID_ID3D12PipelineState, riid, pipeline_state);
+    return d3d12_device_return_object(&object->ID3D12PipelineState_iface,
+            &IID_ID3D12PipelineState, riid, pipeline_state, S_FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList(ID3D12Device14 *iface,
@@ -3923,6 +3979,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList(ID3D12Device14 *
         ID3D12PipelineState *initial_pipeline_state, REFIID riid, void **command_list)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_command_allocator *allocator;
     struct d3d12_command_list *object;
     HRESULT hr;
 
@@ -3931,6 +3988,10 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList(ID3D12Device14 *
             iface, node_mask, type, command_allocator,
             initial_pipeline_state, debugstr_guid(riid), command_list);
 
+    allocator = unsafe_impl_from_ID3D12CommandAllocator(command_allocator);
+    if ((hr = d3d12_runtime_check_command_list(&device->validation, node_mask, type, !!allocator,
+            allocator ? allocator->type : type, command_list)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_command_list_create(device, node_mask, type, &object)))
         return hr;
 
@@ -3940,8 +4001,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList(ID3D12Device14 *
         return hr;
     }
 
-    return return_interface(&object->ID3D12GraphicsCommandList10_iface,
-            &IID_ID3D12GraphicsCommandList10, riid, command_list);
+    return return_interface(&object->ID3D12GraphicsCommandList10_iface, &IID_ID3D12GraphicsCommandList10, riid,
+            command_list);
 }
 
 /* Direct3D feature levels restrict which formats can be optionally supported. */
@@ -4127,27 +4188,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
         {
             struct vkd3d_vulkan_info *vulkan_info = &device->vk_info;
             D3D12_FEATURE_DATA_FEATURE_LEVELS *data = feature_data;
-            unsigned int i;
 
             if (feature_data_size != sizeof(*data))
             {
                 WARN("Invalid size %u.\n", feature_data_size);
                 return E_INVALIDARG;
             }
-            if (!data->NumFeatureLevels)
-                return E_INVALIDARG;
-
-            data->MaxSupportedFeatureLevel = 0;
-            for (i = 0; i < data->NumFeatureLevels; ++i)
-            {
-                D3D_FEATURE_LEVEL fl = data->pFeatureLevelsRequested[i];
-                TRACE("Requested feature level %#x.\n", fl);
-                if (data->MaxSupportedFeatureLevel < fl && fl <= vulkan_info->max_feature_level)
-                    data->MaxSupportedFeatureLevel = fl;
-            }
-
-            TRACE("Max supported feature level %#x.\n", data->MaxSupportedFeatureLevel);
-            return S_OK;
+            return d3d12_runtime_feature_levels(data, vulkan_info->max_feature_level);
         }
 
         case D3D12_FEATURE_FORMAT_SUPPORT:
@@ -4157,6 +4204,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             VkFormatFeatureFlagBits image_features;
             const struct vkd3d_format *format;
             VkFormatProperties properties;
+            HRESULT hr;
 
             if (feature_data_size != sizeof(*data))
             {
@@ -4166,17 +4214,15 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
 
             data->Support1 = D3D12_FORMAT_SUPPORT1_NONE;
             data->Support2 = D3D12_FORMAT_SUPPORT2_NONE;
-            if (data->Format == DXGI_FORMAT_UNKNOWN)
-            {
-                data->Support1 = D3D12_FORMAT_SUPPORT1_BUFFER;
-                return S_OK;
-            }
-            if (!(format = vkd3d_get_format(device, data->Format, false)))
+            format = NULL;
+            if (data->Format != DXGI_FORMAT_UNKNOWN && !(format = vkd3d_get_format(device, data->Format, false)))
                 format = vkd3d_get_format(device, data->Format, true);
             if (!format)
             {
-                FIXME("Unhandled format %#x.\n", data->Format);
-                return E_INVALIDARG;
+                if (data->Format != DXGI_FORMAT_UNKNOWN)
+                    WARN("Unhandled format %#x.\n", data->Format);
+                return d3d12_runtime_format_support(data, FALSE, 0, 0, FALSE,
+                        device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, 0);
             }
 
             VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, format->vk_format, &properties));
@@ -4186,8 +4232,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_BUFFER;
             if (properties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER;
-            if (data->Format == DXGI_FORMAT_R16_UINT || data->Format == DXGI_FORMAT_R32_UINT)
-                data->Support1 |= D3D12_FORMAT_SUPPORT1_IA_INDEX_BUFFER;
             if (image_features)
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_TEXTURE1D | D3D12_FORMAT_SUPPORT1_TEXTURE2D
                         | D3D12_FORMAT_SUPPORT1_TEXTURE3D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE;
@@ -4232,13 +4276,19 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
 
             vkd3d_restrict_format_support_for_feature_level(data);
 
+            hr = d3d12_runtime_format_support(data, TRUE, data->Support1, data->Support2,
+                    device->feature_options.OutputMergerLogicOp,
+                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, 0);
             TRACE("Format %#x, support1 %#x, support2 %#x.\n", data->Format, data->Support1, data->Support2);
-            return S_OK;
+            return hr;
         }
 
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
         {
             D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *data = feature_data;
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT format_support = {0};
+            BOOL query_driver;
+            HRESULT hr;
 
             if (feature_data_size != sizeof(*data))
             {
@@ -4246,6 +4296,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                 return E_INVALIDARG;
             }
 
+            format_support.Format = data->Format;
+            hr = d3d12_device_CheckFeatureSupport(iface, D3D12_FEATURE_FORMAT_SUPPORT,
+                    &format_support, sizeof(format_support));
+            hr = d3d12_runtime_multisample_levels(data, SUCCEEDED(hr),
+                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, &query_driver);
+            if (FAILED(hr) || !query_driver)
+                return hr;
             return d3d12_device_check_multisample_quality_levels(device, data);
         }
 
@@ -4358,7 +4415,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             }
 
             TRACE("Root signature requested %#x.\n", data->HighestVersion);
-            if (data->HighestVersion > D3D_ROOT_SIGNATURE_VERSION_1_2)
+            if (FAILED(d3d12_runtime_root_signature_feature(data)))
             {
                 WARN("Unknown root signature version %#x.\n", data->HighestVersion);
                 return E_INVALIDARG;
@@ -4444,20 +4501,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                 return E_INVALIDARG;
             }
 
-            switch (data->CommandListType)
-            {
-                case D3D12_COMMAND_LIST_TYPE_DIRECT:
-                case D3D12_COMMAND_LIST_TYPE_COMPUTE:
-                case D3D12_COMMAND_LIST_TYPE_COPY:
-                    data->PriorityForTypeIsSupported = FALSE;
-                    TRACE("Command list type %#x, priority %u, supported %#x.\n",
-                            data->CommandListType, data->Priority, data->PriorityForTypeIsSupported);
-                    return S_OK;
-
-                default:
-                    FIXME("Unhandled command list type %#x.\n", data->CommandListType);
-                    return E_INVALIDARG;
-            }
+            return d3d12_runtime_queue_priority(data);
         }
 
         case D3D12_FEATURE_D3D12_OPTIONS3:
@@ -4943,6 +4987,18 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             return S_OK;
         }
 
+        case D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_TYPES:
+        {
+            D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES *data = feature_data;
+
+            if (feature_data_size != sizeof(*data))
+            {
+                WARN("Invalid size %u.\n", feature_data_size);
+                return E_INVALIDARG;
+            }
+            return d3d12_runtime_session_types(&device->validation, data);
+        }
+
         case D3D12_FEATURE_DISPLAYABLE:
         {
             D3D12_FEATURE_DATA_DISPLAYABLE *data = feature_data;
@@ -4974,11 +5030,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateDescriptorHeap(ID3D12Device1
     TRACE("iface %p, desc %p, riid %s, descriptor_heap %p.\n",
             iface, desc, debugstr_guid(riid), descriptor_heap);
 
+    if ((hr = d3d12_runtime_check_descriptor_heap(&device->validation, desc, descriptor_heap)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_descriptor_heap_create(device, desc, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12DescriptorHeap_iface,
-            &IID_ID3D12DescriptorHeap, riid, descriptor_heap);
+    return return_interface(&object->ID3D12DescriptorHeap_iface, &IID_ID3D12DescriptorHeap, riid, descriptor_heap);
 }
 
 static UINT STDMETHODCALLTYPE d3d12_device_GetDescriptorHandleIncrementSize(ID3D12Device14 *iface,
@@ -5015,14 +5072,17 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateRootSignature(ID3D12Device14
     TRACE("iface %p, node_mask 0x%08x, bytecode %p, bytecode_length %"PRIuPTR", riid %s, root_signature %p.\n",
             iface, node_mask, bytecode, (uintptr_t)bytecode_length, debugstr_guid(riid), root_signature);
 
-    debug_ignored_node_mask(node_mask);
+    if ((hr = d3d12_runtime_check_root_signature_blob(&device->validation, node_mask, bytecode, bytecode_length,
+            root_signature)) != S_OK)
+        return hr;
 
     vkd3d_mutex_lock(&device->root_signature_cache_mutex);
     for (object = device->root_signature_cache; object; object = object->cache_next)
     {
         unsigned int refcount;
 
-        if (object->cache_blob_size != bytecode_length || memcmp(object->cache_blob, bytecode, bytecode_length))
+        if (object->cache_blob_size != bytecode_length
+                || !d3d12_runtime_same_root_signature(object->cache_blob, bytecode, bytecode_length))
             continue;
         do
         {
@@ -5033,7 +5093,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateRootSignature(ID3D12Device14
         if (refcount)
         {
             vkd3d_mutex_unlock(&device->root_signature_cache_mutex);
-            hr = ID3D12RootSignature_QueryInterface(&object->ID3D12RootSignature_iface, riid, root_signature);
+            hr = root_signature ? ID3D12RootSignature_QueryInterface(&object->ID3D12RootSignature_iface, riid,
+                    root_signature) : S_FALSE;
             ID3D12RootSignature_Release(&object->ID3D12RootSignature_iface);
             return hr;
         }
@@ -5053,8 +5114,20 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateRootSignature(ID3D12Device14
         vkd3d_mutex_unlock(&device->root_signature_cache_mutex);
     }
 
-    return return_interface(&object->ID3D12RootSignature_iface,
-            &IID_ID3D12RootSignature, riid, root_signature);
+    return d3d12_device_return_object(&object->ID3D12RootSignature_iface,
+            &IID_ID3D12RootSignature, riid, root_signature, S_FALSE);
+}
+
+static const struct d3d12_runtime_resource *d3d12_device_view_resource(ID3D12Resource *iface,
+        struct d3d12_runtime_resource *storage)
+{
+    struct d3d12_resource *resource;
+
+    if (!(resource = unsafe_impl_from_ID3D12Resource(iface)))
+        return NULL;
+    memcpy(&storage->desc, &resource->desc, sizeof(storage->desc));
+    storage->castable = FALSE;
+    return storage;
 }
 
 static void STDMETHODCALLTYPE d3d12_device_CreateConstantBufferView(ID3D12Device14 *iface,
@@ -5065,6 +5138,8 @@ static void STDMETHODCALLTYPE d3d12_device_CreateConstantBufferView(ID3D12Device
 
     TRACE("iface %p, desc %p, descriptor %s.\n", iface, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_cbv(&device->validation, desc))
+        return;
     d3d12_desc_create_cbv(&tmp, device, desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
 }
@@ -5074,11 +5149,14 @@ static void STDMETHODCALLTYPE d3d12_device_CreateShaderResourceView(ID3D12Device
         D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_resource view_resource;
     struct d3d12_desc tmp = {0};
 
     TRACE("iface %p, resource %p, desc %p, descriptor %s.\n",
             iface, resource, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_srv(&device->validation, d3d12_device_view_resource(resource, &view_resource), desc))
+        return;
     d3d12_desc_create_srv(&tmp, device, unsafe_impl_from_ID3D12Resource(resource), desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
 }
@@ -5088,11 +5166,15 @@ static void STDMETHODCALLTYPE d3d12_device_CreateUnorderedAccessView(ID3D12Devic
         const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_resource view_resource, view_counter;
     struct d3d12_desc tmp = {0};
 
     TRACE("iface %p, resource %p, counter_resource %p, desc %p, descriptor %s.\n",
             iface, resource, counter_resource, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_uav(&device->validation, d3d12_device_view_resource(resource, &view_resource),
+            d3d12_device_view_resource(counter_resource, &view_counter), desc))
+        return;
     d3d12_desc_create_uav(&tmp, device, unsafe_impl_from_ID3D12Resource(resource),
             unsafe_impl_from_ID3D12Resource(counter_resource), desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
@@ -5102,9 +5184,14 @@ static void STDMETHODCALLTYPE d3d12_device_CreateRenderTargetView(ID3D12Device14
         ID3D12Resource *resource, const D3D12_RENDER_TARGET_VIEW_DESC *desc,
         D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
+    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_resource view_resource;
+
     TRACE("iface %p, resource %p, desc %p, descriptor %s.\n",
             iface, resource, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_rtv(&device->validation, d3d12_device_view_resource(resource, &view_resource), desc))
+        return;
     d3d12_rtv_desc_create_rtv(d3d12_rtv_desc_from_cpu_handle(descriptor),
             impl_from_ID3D12Device14(iface), unsafe_impl_from_ID3D12Resource(resource), desc);
 }
@@ -5113,9 +5200,14 @@ static void STDMETHODCALLTYPE d3d12_device_CreateDepthStencilView(ID3D12Device14
         ID3D12Resource *resource, const D3D12_DEPTH_STENCIL_VIEW_DESC *desc,
         D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
+    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_resource view_resource;
+
     TRACE("iface %p, resource %p, desc %p, descriptor %s.\n",
             iface, resource, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_dsv(&device->validation, d3d12_device_view_resource(resource, &view_resource), desc))
+        return;
     d3d12_dsv_desc_create_dsv(d3d12_dsv_desc_from_cpu_handle(descriptor),
             impl_from_ID3D12Device14(iface), unsafe_impl_from_ID3D12Resource(resource), desc);
 }
@@ -5128,6 +5220,8 @@ static void STDMETHODCALLTYPE d3d12_device_CreateSampler(ID3D12Device14 *iface,
 
     TRACE("iface %p, desc %p, descriptor %s.\n", iface, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_sampler(&device->validation, desc))
+        return;
     d3d12_desc_create_sampler(&tmp, device, desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
 }
@@ -5229,6 +5323,17 @@ static void d3d12_resource_allocation_info1_from_vkd3d(D3D12_RESOURCE_ALLOCATION
     result->SizeInBytes = info->size_in_bytes;
 }
 
+static BOOL d3d12_device_valid_allocation_desc(const D3D12_RESOURCE_DESC1 *desc1)
+{
+    D3D12_RESOURCE_DESC desc;
+
+    memcpy(&desc, desc1, sizeof(desc));
+    desc.MipLevels = d3d12_resource_mip_levels(&desc);
+    if (!desc.Alignment)
+        desc.Alignment = d3d12_resource_default_alignment(&desc);
+    return SUCCEEDED(d3d12_runtime_validate_resource_desc(&desc));
+}
+
 static void d3d12_device_get_resource1_allocation_info(struct d3d12_device *device,
         D3D12_RESOURCE_ALLOCATION_INFO1 *infos1, unsigned int count, const D3D12_RESOURCE_DESC1 *resource_descs,
         D3D12_RESOURCE_ALLOCATION_INFO *result)
@@ -5247,7 +5352,7 @@ static void d3d12_device_get_resource1_allocation_info(struct d3d12_device *devi
     {
         desc = &resource_descs[i];
 
-        if (FAILED(d3d12_resource_validate_desc(desc, device, 0)))
+        if (!d3d12_device_valid_allocation_desc(desc) || FAILED(d3d12_resource_validate_desc(desc, device, 0)))
         {
             WARN("Invalid resource desc.\n");
             goto invalid;
@@ -5416,16 +5521,21 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource(ID3D12Devi
             iface, heap_properties, heap_flags, desc, initial_state,
             optimized_clear_value, debugstr_guid(iid), resource);
 
+    if ((hr = d3d12_runtime_check_committed_resource(&device->validation, heap_properties, heap_flags, desc,
+            initial_state, optimized_clear_value, resource)) != S_OK)
+        return hr;
+
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
     if (FAILED(hr = d3d12_committed_resource_create(device, heap_properties, heap_flags,
             &resource_desc, initial_state, optimized_clear_value, NULL, &object)))
     {
-        *resource = NULL;
+        if (resource)
+            *resource = NULL;
         return hr;
     }
 
-    return return_interface(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource);
+    return d3d12_device_return_object(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource, S_FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap(ID3D12Device14 *iface,
@@ -5438,13 +5548,31 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap(ID3D12Device14 *iface,
     TRACE("iface %p, desc %p, iid %s, heap %p.\n",
             iface, desc, debugstr_guid(iid), heap);
 
+    if ((hr = d3d12_runtime_check_heap(&device->validation, desc, heap)) != S_OK)
+        return hr;
+
     if (FAILED(hr = d3d12_heap_create(device, desc, NULL, NULL, &object)))
     {
-        *heap = NULL;
+        if (heap)
+            *heap = NULL;
         return hr;
     }
 
-    return return_interface(&object->ID3D12Heap_iface, &IID_ID3D12Heap, iid, heap);
+    return d3d12_device_return_object(&object->ID3D12Heap_iface, &IID_ID3D12Heap, iid, heap, S_FALSE);
+}
+
+static HRESULT d3d12_device_check_placement(struct d3d12_device *device, struct d3d12_heap *heap, UINT64 offset,
+        const D3D12_RESOURCE_DESC1 *desc)
+{
+    D3D12_RESOURCE_ALLOCATION_INFO info;
+    D3D12_RESOURCE_DESC desc0;
+    HRESULT hr;
+
+    memcpy(&desc0, desc, sizeof(desc0));
+    if (FAILED(hr = d3d12_runtime_check_placement(&heap->desc, offset, &desc0)))
+        return hr;
+    d3d12_device_get_resource1_allocation_info(device, NULL, 1, desc, &info);
+    return d3d12_runtime_check_placement_size(&heap->desc, offset, info.SizeInBytes);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource(ID3D12Device14 *iface,
@@ -5464,13 +5592,19 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource(ID3D12Device1
             optimized_clear_value, debugstr_guid(iid), resource);
 
     heap_object = unsafe_impl_from_ID3D12Heap(heap);
+    if (FAILED(hr = d3d12_runtime_check_placed_resource(&device->validation, !!heap_object,
+            heap_object ? heap_object->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT, desc, initial_state,
+            optimized_clear_value, resource)))
+        return hr;
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
+    if (FAILED(hr = d3d12_device_check_placement(device, heap_object, heap_offset, &resource_desc)))
+        return hr;
 
     if (FAILED(hr = d3d12_placed_resource_create(device, heap_object, heap_offset,
             &resource_desc, initial_state, optimized_clear_value, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource);
+    return d3d12_device_return_object(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource, E_UNEXPECTED);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateReservedResource(ID3D12Device14 *iface,
@@ -5485,13 +5619,17 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateReservedResource(ID3D12Devic
     TRACE("iface %p, desc %p, initial_state %#x, optimized_clear_value %p, iid %s, resource %p.\n",
             iface, desc, initial_state, optimized_clear_value, debugstr_guid(iid), resource);
 
+    if (FAILED(hr = d3d12_runtime_check_reserved_resource(&device->validation, desc, initial_state, optimized_clear_value,
+            resource)))
+        return hr;
+
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
     if (FAILED(hr = d3d12_reserved_resource_create(device,
             &resource_desc, initial_state, optimized_clear_value, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource);
+    return d3d12_device_return_object(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource, S_FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateSharedHandle(ID3D12Device14 *iface,
@@ -5563,10 +5701,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateFence(ID3D12Device14 *iface,
     TRACE("iface %p, initial_value %#"PRIx64", flags %#x, riid %s, fence %p.\n",
             iface, initial_value, flags, debugstr_guid(riid), fence);
 
+    if (flags & ~(D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER | D3D12_FENCE_FLAG_NON_MONITORED))
+        return E_INVALIDARG;
     if (FAILED(hr = d3d12_fence_create(device, initial_value, flags, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12Fence1_iface, &IID_ID3D12Fence1, riid, fence);
+    return d3d12_device_return_object(&object->ID3D12Fence1_iface, &IID_ID3D12Fence1, riid, fence, S_FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_GetDeviceRemovedReason(ID3D12Device14 *iface)
@@ -5578,111 +5718,18 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_GetDeviceRemovedReason(ID3D12Devic
     return device->removed_reason;
 }
 
-static void d3d12_device_get_copyable_footprints(struct d3d12_device *device,
-        const D3D12_RESOURCE_DESC1 *desc, unsigned int first_sub_resource, unsigned int sub_resource_count,
-        uint64_t base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *row_counts,
-        UINT64 *row_sizes, UINT64 *total_bytes)
-{
-    unsigned int i, sub_resource_idx, plane_idx, miplevel_idx, row_count, row_size, row_pitch;
-    unsigned int width, height, depth, plane_count, sub_resources_per_plane;
-    const struct vkd3d_format *format;
-    uint64_t offset, size, total;
-    DXGI_FORMAT plane_format;
-
-    if (layouts)
-        memset(layouts, 0xff, sizeof(*layouts) * sub_resource_count);
-    if (row_counts)
-        memset(row_counts, 0xff, sizeof(*row_counts) * sub_resource_count);
-    if (row_sizes)
-        memset(row_sizes, 0xff, sizeof(*row_sizes) * sub_resource_count);
-    if (total_bytes)
-        *total_bytes = ~(uint64_t)0;
-
-    if (!(format = vkd3d_get_format(device, desc->Format, true)))
-    {
-        WARN("Invalid format %#x.\n", desc->Format);
-        return;
-    }
-
-    if (FAILED(d3d12_resource_validate_desc(desc, device, VKD3D_VALIDATE_FORCE_ALLOW_DS)))
-    {
-        WARN("Invalid resource desc.\n");
-        return;
-    }
-
-    plane_count = format->plane_count;
-    sub_resources_per_plane = d3d12_resource_desc_get_sub_resource_count(desc);
-
-    if (!vkd3d_bound_range(first_sub_resource, sub_resource_count, sub_resources_per_plane * plane_count))
-    {
-        WARN("Invalid sub-resource range %u-%u for resource.\n", first_sub_resource, sub_resource_count);
-        return;
-    }
-
-    offset = 0;
-    total = 0;
-    plane_format = desc->Format;
-    for (i = 0; i < sub_resource_count; ++i)
-    {
-        sub_resource_idx = (first_sub_resource + i) % sub_resources_per_plane;
-        plane_idx = (first_sub_resource + i) / sub_resources_per_plane;
-        miplevel_idx = sub_resource_idx % desc->MipLevels;
-
-        if (plane_count > 1)
-        {
-            plane_format = !plane_idx ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_R8_TYPELESS;
-            format = vkd3d_get_format(device, plane_format, true);
-        }
-
-        width = align(d3d12_resource_desc_get_width(desc, miplevel_idx), format->block_width);
-        height = align(d3d12_resource_desc_get_height(desc, miplevel_idx), format->block_height);
-        depth = d3d12_resource_desc_get_depth(desc, miplevel_idx);
-        row_count = height / format->block_height;
-        row_size = (width / format->block_width) * format->byte_count * format->block_byte_count;
-        /* Direct3D 12 requires double the alignment for dual planes. */
-        row_pitch = align(row_size, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT * plane_count);
-
-        if (layouts)
-        {
-            layouts[i].Offset = base_offset + offset;
-            layouts[i].Footprint.Format = plane_format;
-            layouts[i].Footprint.Width = width;
-            layouts[i].Footprint.Height = height;
-            layouts[i].Footprint.Depth = depth;
-            layouts[i].Footprint.RowPitch = row_pitch;
-        }
-        if (row_counts)
-            row_counts[i] = row_count;
-        if (row_sizes)
-            row_sizes[i] = row_size;
-
-        size = max(0, row_count - 1) * row_pitch + row_size;
-        size = max(0, depth - 1) * align(size, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT * plane_count) + size;
-
-        total = offset + size;
-        offset = align(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
-    }
-    if (total_bytes)
-        *total_bytes = total;
-}
-
 static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints(ID3D12Device14 *iface,
         const D3D12_RESOURCE_DESC *desc, UINT first_sub_resource, UINT sub_resource_count,
         UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts,
         UINT *row_counts, UINT64 *row_sizes, UINT64 *total_bytes)
 {
-    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
-    D3D12_RESOURCE_DESC1 resource_desc;
-
     TRACE("iface %p, desc %p, first_sub_resource %u, sub_resource_count %u, base_offset %#"PRIx64", "
             "layouts %p, row_counts %p, row_sizes %p, total_bytes %p.\n",
             iface, desc, first_sub_resource, sub_resource_count, base_offset,
             layouts, row_counts, row_sizes, total_bytes);
 
-    d3d12_resource_desc1_from_desc(&resource_desc, desc);
-
-    d3d12_device_get_copyable_footprints(device, &resource_desc, first_sub_resource, sub_resource_count,
-            base_offset, layouts, row_counts, row_sizes, total_bytes);
+    d3d12_runtime_copyable_footprints(desc, first_sub_resource, sub_resource_count, base_offset, layouts, row_counts,
+            row_sizes, total_bytes);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateQueryHeap(ID3D12Device14 *iface,
@@ -5695,6 +5742,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateQueryHeap(ID3D12Device14 *if
     TRACE("iface %p, desc %p, iid %s, heap %p.\n",
             iface, desc, debugstr_guid(iid), heap);
 
+    if ((hr = d3d12_runtime_check_query_heap(&device->validation, desc, heap)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_query_heap_create(device, desc, &object)))
         return hr;
 
@@ -5708,22 +5757,44 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_SetStablePowerState(ID3D12Device14
     return E_NOTIMPL;
 }
 
+static const struct d3d12_runtime_root_signature *d3d12_device_runtime_root(ID3D12RootSignature *iface,
+        struct d3d12_runtime_root_signature *storage)
+{
+    struct d3d12_root_signature *root;
+    unsigned int i;
+
+    if (!(root = unsafe_impl_from_ID3D12RootSignature(iface)))
+        return NULL;
+    storage->parameter_count = min(root->parameter_count, ARRAY_SIZE(storage->parameter_types));
+    for (i = 0; i < storage->parameter_count; ++i)
+    {
+        storage->parameter_types[i] = root->parameters[i].parameter_type;
+        storage->parameter_constants[i] = root->parameters[i].parameter_type == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS
+                ? root->parameters[i].u.constant.count : 0;
+    }
+    return storage;
+}
+
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandSignature(ID3D12Device14 *iface,
         const D3D12_COMMAND_SIGNATURE_DESC *desc, ID3D12RootSignature *root_signature,
         REFIID iid, void **command_signature)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_root_signature root;
     struct d3d12_command_signature *object;
     HRESULT hr;
 
     TRACE("iface %p, desc %p, root_signature %p, iid %s, command_signature %p.\n",
             iface, desc, root_signature, debugstr_guid(iid), command_signature);
 
-    if (FAILED(hr = d3d12_command_signature_create(device, desc, &object)))
+    if ((hr = d3d12_runtime_check_command_signature(&device->validation, desc,
+            d3d12_device_runtime_root(root_signature, &root), command_signature)) != S_OK)
+        return hr;
+    if (FAILED(hr = d3d12_command_signature_create(device, desc, root_signature, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12CommandSignature_iface,
-            &IID_ID3D12CommandSignature, iid, command_signature);
+    return return_interface(&object->ID3D12CommandSignature_iface, &IID_ID3D12CommandSignature, iid,
+            command_signature);
 }
 
 static void STDMETHODCALLTYPE d3d12_device_GetResourceTiling(ID3D12Device14 *iface,
@@ -5912,6 +5983,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePipelineState(ID3D12Device14
 
     TRACE("iface %p, desc %p, iid %s, pipeline_state %p.\n", iface, desc, debugstr_guid(iid), pipeline_state);
 
+    if (!pipeline_state)
+        return E_INVALIDARG;
+    /* TODO: apply the shared pipeline description and input layout checks to pipeline state streams */
     if (FAILED(hr = d3d12_pipeline_state_create(device, desc, &object)))
     {
         if (pipeline_state)
@@ -5960,14 +6034,16 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList1(ID3D12Device14 
     TRACE("iface %p, node_mask 0x%08x, type %#x, flags %#x, iid %s, command_list %p.\n",
             iface, node_mask, type, flags, debugstr_guid(iid), command_list);
 
+    if ((hr = d3d12_runtime_check_command_list1(&device->validation, node_mask, type, command_list)) != S_OK)
+        return hr;
     if (flags)
         FIXME("Ignoring flags %#x.\n", flags);
 
     if (FAILED(hr = d3d12_command_list_create(device, node_mask, type, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12GraphicsCommandList10_iface,
-            &IID_ID3D12GraphicsCommandList10, iid, command_list);
+    return return_interface(&object->ID3D12GraphicsCommandList10_iface, &IID_ID3D12GraphicsCommandList10, iid,
+            command_list);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateProtectedResourceSession(ID3D12Device14 *iface,
@@ -5995,16 +6071,21 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource1(ID3D12Dev
             iface, heap_properties, heap_flags, desc, initial_state,
             optimized_clear_value, protected_session, debugstr_guid(iid), resource);
 
+    if ((hr = d3d12_runtime_check_committed_resource(&device->validation, heap_properties, heap_flags, desc,
+            initial_state, optimized_clear_value, resource)) != S_OK)
+        return hr;
+
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
     if (FAILED(hr = d3d12_committed_resource_create(device, heap_properties, heap_flags,
             &resource_desc, initial_state, optimized_clear_value, protected_session, &object)))
     {
-        *resource = NULL;
+        if (resource)
+            *resource = NULL;
         return hr;
     }
 
-    return return_interface(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource);
+    return d3d12_device_return_object(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource, S_FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap1(ID3D12Device14 *iface,
@@ -6018,13 +6099,17 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap1(ID3D12Device14 *iface,
     TRACE("iface %p, desc %p, protected_session %p, iid %s, heap %p.\n",
             iface, desc, protected_session, debugstr_guid(iid), heap);
 
+    if ((hr = d3d12_runtime_check_heap(&device->validation, desc, heap)) != S_OK)
+        return hr;
+
     if (FAILED(hr = d3d12_heap_create(device, desc, NULL, protected_session, &object)))
     {
-        *heap = NULL;
+        if (heap)
+            *heap = NULL;
         return hr;
     }
 
-    return return_interface(&object->ID3D12Heap_iface, &IID_ID3D12Heap, iid, heap);
+    return d3d12_device_return_object(&object->ID3D12Heap_iface, &IID_ID3D12Heap, iid, heap, S_FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateReservedResource1(ID3D12Device14 *iface,
@@ -6206,6 +6291,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource2(ID3D12Dev
         ID3D12ProtectedResourceSession *protected_session, REFIID iid, void **resource)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    D3D12_RESOURCE_DESC desc0;
     struct d3d12_resource *object;
     HRESULT hr;
 
@@ -6214,14 +6300,21 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource2(ID3D12Dev
             iface, heap_properties, heap_flags, desc, initial_state,
             optimized_clear_value, protected_session, debugstr_guid(iid), resource);
 
+    if (desc)
+        memcpy(&desc0, desc, sizeof(desc0));
+    if ((hr = d3d12_runtime_check_committed_resource(&device->validation, heap_properties, heap_flags,
+            desc ? &desc0 : NULL, initial_state, optimized_clear_value, resource)) != S_OK)
+        return hr;
+
     if (FAILED(hr = d3d12_committed_resource_create(device, heap_properties, heap_flags,
             desc, initial_state, optimized_clear_value, protected_session, &object)))
     {
-        *resource = NULL;
+        if (resource)
+            *resource = NULL;
         return hr;
     }
 
-    return return_interface(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource);
+    return d3d12_device_return_object(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource, S_FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource1(ID3D12Device14 *iface,
@@ -6231,6 +6324,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource1(ID3D12Device
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
     struct d3d12_heap *heap_object;
+    D3D12_RESOURCE_DESC desc0;
     struct d3d12_resource *object;
     HRESULT hr;
 
@@ -6240,12 +6334,20 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource1(ID3D12Device
             optimized_clear_value, debugstr_guid(iid), resource);
 
     heap_object = unsafe_impl_from_ID3D12Heap(heap);
+    if (resource_desc)
+        memcpy(&desc0, resource_desc, sizeof(desc0));
+    if (FAILED(hr = d3d12_runtime_check_placed_resource(&device->validation, !!heap_object,
+            heap_object ? heap_object->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT, resource_desc ? &desc0 : NULL,
+            initial_state, optimized_clear_value, resource)))
+        return hr;
+    if (FAILED(hr = d3d12_device_check_placement(device, heap_object, heap_offset, resource_desc)))
+        return hr;
 
     if (FAILED(hr = d3d12_placed_resource_create(device, heap_object, heap_offset,
             resource_desc, initial_state, optimized_clear_value, &object)))
         return hr;
 
-    return return_interface(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource);
+    return d3d12_device_return_object(&object->ID3D12Resource2_iface, &IID_ID3D12Resource2, iid, resource, E_UNEXPECTED);
 }
 
 static void STDMETHODCALLTYPE d3d12_device_CreateSamplerFeedbackUnorderedAccessView(ID3D12Device14 *iface,
@@ -6260,15 +6362,17 @@ static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints1(ID3D12Device14
         UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *row_counts,
         UINT64 *row_sizes, UINT64 *total_bytes)
 {
-    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    D3D12_RESOURCE_DESC desc0;
 
     TRACE("iface %p, desc %p, first_sub_resource %u, sub_resource_count %u, base_offset %#"PRIx64", "
             "layouts %p, row_counts %p, row_sizes %p, total_bytes %p.\n",
             iface, desc, first_sub_resource, sub_resource_count, base_offset,
             layouts, row_counts, row_sizes, total_bytes);
 
-    d3d12_device_get_copyable_footprints(device, desc, first_sub_resource, sub_resource_count,
-            base_offset, layouts, row_counts, row_sizes, total_bytes);
+    if (desc)
+        memcpy(&desc0, desc, sizeof(desc0));
+    d3d12_runtime_copyable_footprints(desc ? &desc0 : NULL, first_sub_resource, sub_resource_count, base_offset,
+            layouts, row_counts, row_sizes, total_bytes);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateShaderCacheSession(ID3D12Device14 *iface,
@@ -6931,6 +7035,8 @@ static void *device_worker_main(void *arg)
     return NULL;
 }
 
+static const struct d3d12_runtime_callbacks d3d12_device_runtime_callbacks = {0};
+
 static HRESULT d3d12_device_init(struct d3d12_device *device,
         struct vkd3d_instance *instance, const struct vkd3d_device_create_info *create_info)
 {
@@ -6954,6 +7060,8 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
 
     device->adapter_luid = create_info->adapter_luid;
     device->removed_reason = S_OK;
+    d3d12_runtime_init(&device->validation, &d3d12_device_runtime_callbacks, device, &device->removed_reason, 1);
+    device->validation.anisotropic_point_mip = TRUE;
 
     device->vk_device = VK_NULL_HANDLE;
 
@@ -6974,6 +7082,9 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
 
     if (FAILED(hr = vkd3d_create_vk_device(device, create_info)))
         goto out_free_instance;
+    device->validation.resource_heap_tier = device->feature_options.ResourceHeapTier;
+    device->validation.uma = d3d12_device_is_uma(device, NULL);
+    device->validation.gpu_upload_heaps = device->validation.uma;
 
     if (FAILED(hr = d3d12_device_init_pipeline_cache(device)))
         goto out_free_vk_resources;

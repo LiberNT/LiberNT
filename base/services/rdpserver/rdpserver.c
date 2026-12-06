@@ -494,18 +494,17 @@ static BOOL AnswerBusySession(DESKTOP_CONTEXT *ctx)
     return FALSE;
 }
 
+static BOOL ProbeOpenH264(void)
+{
+    BOOL enabled = OpenH264Enabled(), loaded = enabled && OpenH264Load() != NULL;
+    if (enabled && !loaded) Log("OpenH264 is turned on, but its library is not Cisco's binary");
+    return loaded;
+}
+
 static BOOL OpenH264Ready(void)
 {
     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
-    BOOL pending = FALSE, enabled, loaded;
-    PVOID context = NULL;
-    if (!InitOnceBeginInitialize(&once, 0, &pending, &context)) return FALSE;
-    if (!pending) return context != NULL;
-    enabled = OpenH264Enabled();
-    loaded = enabled && OpenH264Load() != NULL;
-    if (enabled && !loaded) Log("OpenH264 is turned on, but its library is not Cisco's binary");
-    InitOnceComplete(&once, 0, loaded ? (PVOID)1 : NULL);
-    return loaded;
+    return OpenH264Once(&once, ProbeOpenH264);
 }
 
 static BOOL StartTransfer(DESKTOP_CONTEXT *ctx)
@@ -723,6 +722,13 @@ static BOOL ComposeMove(DESKTOP_CONTEXT *ctx, const FRAME_MOVE *move)
     return FALSE;
 }
 
+static void QueueMove(DESKTOP_CONTEXT *ctx, FRAME_MOVE *move)
+{
+    if (!FrameMoveClip(move, ctx->Width, ctx->Height) || ComposeMove(ctx, move)) return;
+    if (ctx->MoveCount == RDPVDD_FRAME_MAX_MOVES) memmove(ctx->Moves, ctx->Moves + 1, --ctx->MoveCount * sizeof(*move));
+    ctx->Moves[ctx->MoveCount++] = *move;
+}
+
 static void QueueMoves(DESKTOP_CONTEXT *ctx, const RDPVDD_MOVE *moves, UINT32 count)
 {
     UINT32 i;
@@ -732,9 +738,23 @@ static void QueueMoves(DESKTOP_CONTEXT *ctx, const RDPVDD_MOVE *moves, UINT32 co
         move.SourceLeft = moves[i].SourcePoint.x;
         move.SourceTop = moves[i].SourcePoint.y;
         move.Dest = moves[i].DestRect;
-        if (!FrameMoveClip(&move, ctx->Width, ctx->Height) || ComposeMove(ctx, &move)) continue;
-        if (ctx->MoveCount == RDPVDD_FRAME_MAX_MOVES) memmove(ctx->Moves, ctx->Moves + 1, --ctx->MoveCount * sizeof(move));
-        ctx->Moves[ctx->MoveCount++] = move;
+        QueueMove(ctx, &move);
+    }
+}
+
+/* Windows 11 sends text scrolled inside a window as surface copies; the remote display only reports window moves */
+static void QueueScrolls(DESKTOP_CONTEXT *ctx, const RECT *rects, UINT32 count)
+{
+    UINT32 i, j;
+    for (i = 0; i < count && i < RDPVDD_FRAME_MAX_RECTS; ++i)
+    {
+        FRAME_MOVE move;
+        RECT rect, overlap;
+        BOOL moved = FALSE;
+        if (!IntersectRect(&rect, &rects[i], &(RECT){0, 0, ctx->Width, ctx->Height})) continue;
+        for (j = 0; j < ctx->MoveCount && !moved; ++j) moved = IntersectRect(&overlap, &rect, &ctx->Moves[j].Dest);
+        if (!moved && FrameMoveFindScroll(ctx->Previous, ctx->Pixels, (UINT32)ctx->Width * 4, &rect, &move))
+            QueueMove(ctx, &move);
     }
 }
 
@@ -935,6 +955,7 @@ static BOOL ShowAgentFrame(DESKTOP_CONTEXT *ctx, const AGENT_FRAME_REPLY *frame,
     if (!frame->RectCount && !ctx->Refresh && !ctx->Deferred && IsRectEmpty(&ctx->RefreshRect)) return TRUE;
     for (i = 0; i < frame->RectCount && i < RDPVDD_FRAME_MAX_RECTS; ++i) MarkTiles(ctx, &frame->Rects[i]);
     QueueMoves(ctx, frame->Moves, frame->MoveCount);
+    if (GfxActive(ctx->Gfx) && !ctx->Refresh) QueueScrolls(ctx, frame->Rects, frame->RectCount);
     return SendDesktop(ctx, TRUE);
 }
 

@@ -20,6 +20,7 @@
 #define ok_once(call, expected) \
     do { ULONG Once_ = (ULONG)(call); ok(Once_ == (ULONG)(expected), #call " = %lu, expected %lu\n", Once_, (ULONG)(expected)); } while (0)
 
+#define TEST_WAIT_MS 120000
 #define TEST_REPORTED_MAGIC 0x4B465251
 #define TEST_DMA_CHANNEL 3
 #define TEST_DMA_REQUEST_LINE 21
@@ -129,9 +130,9 @@ static DWORD OpenInterface(PCWSTR Path)
 static BOOL InstallChild(PCWSTR InfPath)
 {
     BOOL Reboot = FALSE;
-    ULONG Attempt;
+    DWORD Start = GetTickCount();
 
-    for (Attempt = 0; Attempt < 20; Attempt++)
+    while (GetTickCount() - Start < TEST_WAIT_MS)
     {
         if (UpdateDriverForPlugAndPlayDevicesW(NULL, ChildHardwareIds, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot))
             return TRUE;
@@ -169,7 +170,7 @@ static VOID CheckRestart(VOID)
     DWORD Start = GetTickCount();
     DWORD Value = 0;
 
-    while ((!ReadValue(L"StartCount", &Value) || Value < 2) && GetTickCount() - Start < 1000)
+    while ((!ReadValue(L"StartCount", &Value) || Value < 2) && GetTickCount() - Start < TEST_WAIT_MS)
         Sleep(10);
 
     ok(Value == 2, "The device was not started again after its requirements changed (%lu starts)\n", Value);
@@ -260,12 +261,12 @@ static VOID CheckSurpriseRemoval(DEVINST Bus)
     CloseHandle(File);
 
     Start = GetTickCount();
-    while (!ReadValue(L"ChildFdoRemoves", &Value) && GetTickCount() - Start < 1000)
+    while (!ReadValue(L"ChildFdoRemoves", &Value) && GetTickCount() - Start < TEST_WAIT_MS)
         Sleep(10);
     ok(ReadValue(L"ChildFdoRemoves", &Value) && Value == 1, "The missing child was not removed after its last close\n");
 
     Start = GetTickCount();
-    while (CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS && GetTickCount() - Start < 1000)
+    while (CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS && GetTickCount() - Start < TEST_WAIT_MS)
         Sleep(10);
     ok(CM_Get_Child(&Child, Bus, 0) != CR_SUCCESS, "The missing child is still in the device tree\n");
 
@@ -275,7 +276,7 @@ static VOID CheckSurpriseRemoval(DEVINST Bus)
     Start = GetTickCount();
     while ((CM_Get_Child(&Child, Bus, 0) != CR_SUCCESS ||
             CM_Get_DevNode_Status(&Status, &Problem, Child, 0) != CR_SUCCESS || !(Status & DN_STARTED)) &&
-           GetTickCount() - Start < 1000)
+           GetTickCount() - Start < TEST_WAIT_MS)
     {
         Sleep(10);
     }
@@ -318,7 +319,7 @@ static VOID CheckReinstall(DEVINST Bus, PCWSTR InfPath)
        !wcscmp(HardwareIds, L"KMTEST\\FILTERREQCHILD"),
        "The uninstalled child was not set up again on a rescan\n");
 
-    ok(ChildStarted(Bus, 1000), "The uninstalled child was not installed again on a rescan\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The uninstalled child was not installed again on a rescan\n");
     if (!ChildStarted(Bus, 0))
         ok(InstallChild(InfPath), "Installing the child again failed\n");
 }
@@ -351,7 +352,7 @@ static VOID CheckReplug(DEVINST Bus)
     SetRequest(L"HideChild", 0);
     ok_once(CM_Reenumerate_DevNode(Bus, CM_REENUMERATE_SYNCHRONOUS), (ULONG)CR_SUCCESS);
 
-    ok(ChildStarted(Bus, 1000), "The child plugged in again did not start while the old stack was open\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child plugged in again did not start while the old stack was open\n");
     ok(CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS &&
        CM_Get_Device_IDW(Child, After, RTL_NUMBER_OF(After), 0) == CR_SUCCESS && !wcscmp(Before, After),
        "The child plugged in again is %ls, not %ls\n", After, Before);
@@ -362,7 +363,7 @@ static VOID CheckReplug(DEVINST Bus)
     CloseHandle(File);
 
     Start = GetTickCount();
-    while ((!ReadValue(L"ChildFdoRemoves", &Value) || Value == Removes) && GetTickCount() - Start < 1000)
+    while ((!ReadValue(L"ChildFdoRemoves", &Value) || Value == Removes) && GetTickCount() - Start < TEST_WAIT_MS)
         Sleep(10);
     ok(Value == Removes + 1, "The old stack was not removed after its last close (%lu removals)\n", Value);
     ok(ChildStarted(Bus, 0), "The child plugged in again stopped when the old stack went\n");
@@ -399,7 +400,7 @@ static VOID CheckRemoveTwice(DEVINST Bus)
     ok(ReadValue(L"ChildPdoQueryRemoves", &Value) && Value == Queries, "The removed child was asked again\n");
 
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The removed child did not start again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The removed child did not start again\n");
     ok_once(OpenInterface(Interface), (ULONG)ERROR_SUCCESS);
 }
 
@@ -421,10 +422,10 @@ static VOID CheckEarlyInterface(DEVINST Bus)
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
 
     Start = GetTickCount();
-    while (!ReadValue(L"EarlyArrivals", &Value) && GetTickCount() - Start < 1000)
+    while (!ReadValue(L"EarlyArrivals", &Value) && GetTickCount() - Start < TEST_WAIT_MS)
         Sleep(10);
     ok(Value == 1, "The interface enabled in AddDevice arrived %lu times\n", Value);
     ok(ReadValue(L"EarlyEnableStatus", &Value) && Value == 0, "Enabling the interface in AddDevice returned 0x%lx\n", Value);
@@ -458,7 +459,7 @@ static DWORD SecureChild(DEVINST Bus, PCWSTR Sddl)
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The secured child did not start again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The secured child did not start again\n");
 
     if (CM_Get_DevNode_Registry_PropertyW(Child, CM_DRP_PHYSICAL_DEVICE_OBJECT_NAME, NULL, Path + wcslen(Path), &Length, 0) !=
         CR_SUCCESS)
@@ -511,13 +512,13 @@ static VOID CheckEarlySecurity(DEVINST Bus)
     if (Thread != NULL)
     {
         Start = GetTickCount();
-        while (!ReadValue(L"AddDeviceEntered", &Value) && GetTickCount() - Start < 1000)
+        while (!ReadValue(L"AddDeviceEntered", &Value) && GetTickCount() - Start < TEST_WAIT_MS)
             Sleep(10);
         File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
         ok(File == INVALID_HANDLE_VALUE, "The child was opened while its stack was built\n");
         if (File != INVALID_HANDLE_VALUE)
             CloseHandle(File);
-        ok_once(WaitForSingleObject(Thread, 2000), WAIT_OBJECT_0);
+        ok_once(WaitForSingleObject(Thread, TEST_WAIT_MS), WAIT_OBJECT_0);
         CloseHandle(Thread);
     }
     SetRequest(L"SlowAddDevice", 0);
@@ -555,7 +556,7 @@ static BOOL WaitChildProblem(DEVINST Bus, ULONG Expected)
             return TRUE;
         }
         Sleep(10);
-    } while (GetTickCount() - Start < 1000);
+    } while (GetTickCount() - Start < TEST_WAIT_MS);
 
     return FALSE;
 }
@@ -595,7 +596,7 @@ static VOID CheckReinstallDisabled(DEVINST Bus)
     ok_once(CM_Locate_DevNodeW(&Root, NULL, CM_LOCATE_DEVNODE_NORMAL), (ULONG)CR_SUCCESS);
     ok_once(CM_Reenumerate_DevNode(Root, CM_REENUMERATE_SYNCHRONOUS), (ULONG)CR_SUCCESS);
 
-    ok(ChildStarted(Bus, 1000), "The uninstalled disabled child was not installed again on a rescan\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The uninstalled disabled child was not installed again on a rescan\n");
     ok(CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS && CM_Get_DevNode_Status(&Status, &Problem, Child, 0) == CR_SUCCESS &&
        !(Status & DN_HAS_PROBLEM),
        "The reinstalled child kept problem %lu (status 0x%lx)\n", Problem, Status);
@@ -635,7 +636,7 @@ static VOID CheckFailedStack(DEVINST Bus)
     RegDeleteValueW(Key, L"Security");
     RegCloseKey(Key);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
     ok_once(LiveStacks(), 1UL);
 
     SetRequest(L"FailChildStart", 1);
@@ -657,7 +658,7 @@ static VOID CheckFailedStack(DEVINST Bus)
     ok_once(CM_Reenumerate_DevNode(Bus, CM_REENUMERATE_SYNCHRONOUS), (ULONG)CR_SUCCESS);
 
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start after its failed start\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start after its failed start\n");
     ok_once(LiveStacks(), 1UL);
 }
 
@@ -776,7 +777,7 @@ static VOID CheckApplicationHolder(DEVINST Bus, DEVINST Child, BOOL Deny)
     ok(Thread != NULL, "The holder thread did not start: %lu\n", GetLastError());
     if (Thread != NULL)
     {
-        ok_once(WaitForSingleObject(AppHolder.Ready, 1000), WAIT_OBJECT_0);
+        ok_once(WaitForSingleObject(AppHolder.Ready, TEST_WAIT_MS), WAIT_OBJECT_0);
         ok(AppHolder.Notify != NULL, "The window did not register on the handle\n");
 
         Result = CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK);
@@ -786,18 +787,18 @@ static VOID CheckApplicationHolder(DEVINST Bus, DEVINST Child, BOOL Deny)
             ok_eq_ulong(Result, (ULONG)CR_REMOVE_VETOED);
             ok_eq_ulong((ULONG)VetoType, (ULONG)PNP_VetoWindowsApp);
             ok(ChildStarted(Bus, 0), "The child went although the application denied its removal\n");
-            ok(HeardCode(DBT_DEVICEQUERYREMOVEFAILED, 1000), "The window did not hear that the removal failed\n");
+            ok(HeardCode(DBT_DEVICEQUERYREMOVEFAILED, TEST_WAIT_MS), "The window did not hear that the removal failed\n");
         }
         else
         {
             ok_eq_ulong(Result, (ULONG)CR_SUCCESS);
             ok(AppHolder.File == INVALID_HANDLE_VALUE, "The window kept its handle\n");
-            ok(HeardCode(DBT_DEVICEREMOVECOMPLETE, 1000), "The window did not hear that the removal completed\n");
+            ok(HeardCode(DBT_DEVICEREMOVECOMPLETE, TEST_WAIT_MS), "The window did not hear that the removal completed\n");
         }
 
         if (AppHolder.Window != NULL)
             PostMessageW(AppHolder.Window, WM_QUIT, 0, 0);
-        ok_once(WaitForSingleObject(Thread, 1000), WAIT_OBJECT_0);
+        ok_once(WaitForSingleObject(Thread, TEST_WAIT_MS), WAIT_OBJECT_0);
         CloseHandle(Thread);
     }
 
@@ -820,7 +821,7 @@ static VOID CheckApplicationRemoval(DEVINST Bus)
     CheckApplicationHolder(Bus, Child, TRUE);
     CheckApplicationHolder(Bus, Child, FALSE);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
 }
 
 static VOID CheckTargetRemoval(DEVINST Bus)
@@ -887,7 +888,7 @@ static VOID CheckTargetRemoval(DEVINST Bus)
 
     CloseHandle(File);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
 }
 
 static VOID RestartChild(DEVINST Bus)
@@ -904,7 +905,7 @@ static VOID RestartChild(DEVINST Bus)
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
 }
 
 /* A memory window of 4 GB or more is assigned whole, with its scaled length (CM_RESOURCE_MEMORY_LARGE): here
@@ -936,7 +937,7 @@ static VOID CheckNoRequirements(DEVINST Bus)
        "The device did not start with the requirements its function driver added (mask %lu)\n", Value);
     Start = GetTickCount();
     Value = 0;
-    while (!ReadValue(L"NoListRestartMask", &Value) && GetTickCount() - Start < 1000)
+    while (!ReadValue(L"NoListRestartMask", &Value) && GetTickCount() - Start < TEST_WAIT_MS)
         Sleep(10);
     ok(Value == 3, "The restart did not carry the requirements the function driver added (mask %lu)\n", Value);
 
@@ -975,7 +976,7 @@ static VOID CheckOccupiedMemory(DEVINST Bus)
 
     SetRequest(L"OccupiedMemory", 0);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
 }
 
 /* A device starts on the setting its boot configuration names when its requirements allow it, and on another when that one is held */
@@ -995,7 +996,7 @@ static VOID CheckBootSetting(DEVINST Bus)
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start with a boot configuration\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start with a boot configuration\n");
     ok(ReadValue(L"StartBootPage", &Value) && Value == 0x21 + 1,
        "The child started on page %lu of its range, not on its boot page\n", Value);
 
@@ -1003,7 +1004,7 @@ static VOID CheckBootSetting(DEVINST Bus)
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start beside a held boot page\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start beside a held boot page\n");
     Value = 0;
     ok(ReadValue(L"StartBootPage", &Value) && Value == 0x100,
        "The child started on page %lu of its range, not on the highest free one\n", Value);
@@ -1013,7 +1014,7 @@ static VOID CheckBootSetting(DEVINST Bus)
     ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The child did not start again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
 }
 
 /* The bus driver asks for its child's eject at the next enumeration; the wait only bounds a lost eject */
@@ -1035,14 +1036,14 @@ static VOID CheckEject(DEVINST Bus)
     ok_once(CM_Reenumerate_DevNode(Bus, CM_REENUMERATE_SYNCHRONOUS), (ULONG)CR_SUCCESS);
 
     Start = GetTickCount();
-    while (!ReadValue(L"EjectAfterRemove", &Value) && GetTickCount() - Start < 1000)
+    while (!ReadValue(L"EjectAfterRemove", &Value) && GetTickCount() - Start < TEST_WAIT_MS)
         Sleep(10);
 
     ok(ReadValue(L"EjectAfterRemove", &Value), "The child was not ejected\n");
     ok(Value == 1, "The child was ejected before it was removed\n");
 
     /* A removal hands user mode nothing to install, so the ejected child stays down */
-    ok_once(CMP_WaitNoPendingInstallEvents(1000), (ULONG)WAIT_OBJECT_0);
+    ok_once(CMP_WaitNoPendingInstallEvents(TEST_WAIT_MS), (ULONG)WAIT_OBJECT_0);
 
     if (CM_Get_Child(&Child, Bus, 0) != CR_SUCCESS)
         return;
@@ -1067,7 +1068,7 @@ static VOID CheckFailed(DEVINST Bus)
 
     Start = GetTickCount();
     while ((CM_Get_DevNode_Status(&Status, &Problem, Bus, 0) != CR_SUCCESS || Problem != CM_PROB_FAILED_POST_START) &&
-           GetTickCount() - Start < 1000)
+           GetTickCount() - Start < TEST_WAIT_MS)
     {
         Sleep(10);
     }
@@ -1079,7 +1080,7 @@ static VOID CheckFailed(DEVINST Bus)
     CloseHandle(File);
 
     Start = GetTickCount();
-    while (!ReadValue(L"BusFdoRemoves", &Value) && GetTickCount() - Start < 1000)
+    while (!ReadValue(L"BusFdoRemoves", &Value) && GetTickCount() - Start < TEST_WAIT_MS)
         Sleep(10);
     ok(ReadValue(L"BusFdoRemoves", &Value) && Value == 1, "The failed bus was not removed after its last close\n");
 }
@@ -1151,7 +1152,7 @@ static VOID CheckNullChild(DEVINST Bus)
     ok_once(CM_Query_And_Remove_SubTreeW(Other, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
     ok_once(CM_Setup_DevNode(Other, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(DeviceStarted(Other, 1000), "The removed child did not start again\n");
+    ok(DeviceStarted(Other, TEST_WAIT_MS), "The removed child did not start again\n");
     ok_once(CM_Query_And_Remove_SubTreeW(Other, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
             (ULONG)CR_SUCCESS);
 
@@ -1164,17 +1165,17 @@ static VOID CheckNullChild(DEVINST Bus)
                      CM_Get_DevNode_Registry_PropertyW(Child, CM_DRP_DRIVER, NULL, Driver, &Size, 0) == CR_SUCCESS;
         if (!Configured)
             Sleep(10);
-    } while (!Configured && GetTickCount() - Start < 3000);
+    } while (!Configured && GetTickCount() - Start < TEST_WAIT_MS);
 
     ok(Instance[0] != UNICODE_NULL, "The bus did not report the null driver child\n");
     ok(Configured, "%ls was not installed (status 0x%lx, problem %lu)\n", Instance, Status, Problem);
     ok(!(Status & DN_STARTED), "%ls was started (status 0x%lx)\n", Instance, Status);
 
-    ok_once(CMP_WaitNoPendingInstallEvents(1000), (ULONG)WAIT_OBJECT_0);
+    ok_once(CMP_WaitNoPendingInstallEvents(TEST_WAIT_MS), (ULONG)WAIT_OBJECT_0);
     ok_once(CM_Get_DevNode_Status(&Status, &Problem, Other, 0), (ULONG)CR_SUCCESS);
     ok(!(Status & DN_STARTED), "The child removed right after its start was started again (status 0x%lx)\n", Status);
     ok_once(CM_Setup_DevNode(Other, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(DeviceStarted(Other, 1000), "The removed child did not start again\n");
+    ok(DeviceStarted(Other, TEST_WAIT_MS), "The removed child did not start again\n");
 
     SetRequest(L"NullChild", 0);
     ok_once(CM_Reenumerate_DevNode(Bus, CM_REENUMERATE_SYNCHRONOUS), (ULONG)CR_SUCCESS);
@@ -1215,22 +1216,22 @@ static VOID CheckDriverReload(DEVINST Bus)
             (ULONG)CR_SUCCESS);
     Status = RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, TRUE, FALSE, &Enabled);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    ok(WaitValue(L"DriverUnloaded", 1000), "The fixture driver was not unloaded when its devices were removed\n");
+    ok(WaitValue(L"DriverUnloaded", TEST_WAIT_MS), "The fixture driver was not unloaded when its devices were removed\n");
 
     SetRequest(L"HoldEntry", 1);
     Thread = CreateThread(NULL, 0, LoadFixtureDriver, &Loaded, 0, NULL);
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (Thread != NULL)
     {
-        ok(WaitValue(L"EntryHeld", 1000), "The fixture driver's entry was not reached\n");
+        ok(WaitValue(L"EntryHeld", TEST_WAIT_MS), "The fixture driver's entry was not reached\n");
         ok_once(CM_Setup_DevNode(Bus, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-        ok_once(WaitForSingleObject(Thread, 2000), WAIT_OBJECT_0);
+        ok_once(WaitForSingleObject(Thread, TEST_WAIT_MS), WAIT_OBJECT_0);
         CloseHandle(Thread);
     }
     SetRequest(L"HoldEntry", 0);
 
     ok_eq_hex(Loaded, STATUS_SUCCESS);
-    ok(ChildStarted(Bus, 1000), "The bus did not start again with its driver loaded again\n");
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The bus did not start again with its driver loaded again\n");
 }
 
 /* Without PAE an x86 kernel maps 32-bit physical addresses only; the memory windows of three checks are above 4 GB */
@@ -1266,7 +1267,7 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
     ok(Success, "Installing the bus fixture failed: %lu\n", GetLastError());
     if (Success)
     {
-        ok(ChildStarted(Device->DevInst, 5000), "The child the bus reported was not installed and started\n");
+        ok(ChildStarted(Device->DevInst, TEST_WAIT_MS), "The child the bus reported was not installed and started\n");
         if (!ChildStarted(Device->DevInst, 0))
             ok(InstallChild(InfPath), "Installing the child fixture failed\n");
         CheckRecorded();

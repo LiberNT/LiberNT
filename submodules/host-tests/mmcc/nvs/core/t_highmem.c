@@ -332,6 +332,42 @@ HighMemCacheRuns(void)
 }
 
 static void
+HighMemCacheLongRun(void)
+{
+    static TEST_WORLD World;
+    MI_FRAME_NUMBER Frames[200];
+    PMI_PFN_DATABASE Db;
+    ULONG First, Calls, i;
+
+    WorldCreateZoned(&World, HM_FRAMES, HM_DIRECT, 1, 100000);
+    Db = &World.System.Pfn;
+    First = MiPfnAllocateContiguous(Db, RTL_NUMBER_OF(Frames), 0, HM_DIRECT - 1, 0);
+    CHECK(First != MI_FRAME_INVALID);
+    for (i = 0; i < RTL_NUMBER_OF(Frames); i++)
+        Frames[i] = First + i;
+
+    Calls = World.Machine.FrameCacheCalls;
+    CHECK(MiPfnSetCacheFrames(Db, Frames, RTL_NUMBER_OF(Frames), MI_LEAF_WRITECOMBINE) == STATUS_SUCCESS);
+    CHECK(World.Machine.FrameCacheCalls == Calls + 1);
+    for (i = 0; i < RTL_NUMBER_OF(Frames); i++)
+    {
+        CHECK((ULONG)Db->Pfn[Frames[i]].CacheFlags == MI_LEAF_WRITECOMBINE);
+        CHECK(World.Machine.FrameCache[Frames[i]] == MI_LEAF_WRITECOMBINE);
+    }
+    CHECK(World.Machine.FrameCache[First + RTL_NUMBER_OF(Frames)] == 0);
+
+    Calls = World.Machine.FrameCacheCalls;
+    CHECK(MiPfnSetCacheFrames(Db, Frames, RTL_NUMBER_OF(Frames), 0) == STATUS_SUCCESS);
+    CHECK(World.Machine.FrameCacheCalls == Calls + 1);
+
+    for (i = 0; i < RTL_NUMBER_OF(Frames); i++)
+        MiPfnShareDecrement(Db, (ULONG)Frames[i], TRUE);
+    CHECK(MiPfnDbCheck(Db) == 0);
+    WorldExpectClean(&World, HM_FRAMES);
+    WorldDestroy(&World);
+}
+
+static void
 HighMemCacheFailure(void)
 {
     static TEST_WORLD World;
@@ -522,6 +558,7 @@ TestHighMem(void)
     HighMemWindowConcurrent();
     HighMemUser();
     HighMemCacheRuns();
+    HighMemCacheLongRun();
     HighMemCacheFailure();
     HighMemCacheFailureOnReclaim();
     HighMemConcurrentFirstMapping();

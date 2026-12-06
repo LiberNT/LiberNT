@@ -1320,7 +1320,11 @@ HRESULT CThreadMgr::DispatchKey(WPARAM wParam, LPARAM lParam, BOOL *pfEaten, BOO
     ITfContext *context = NULL;
     HRESULT hr = document->GetTop(&context);
     document->Release();
-    if (SUCCEEDED(hr) && context)
+    if (SUCCEEDED(hr) && context && (lParam & (KF_ALTDOWN << 16)))
+    {
+        context->Release();
+    }
+    else if (SUCCEEDED(hr) && context)
     {
         if (test)
             hr = keyUp ? sink->OnTestKeyUp(context, wParam, lParam, pfEaten)

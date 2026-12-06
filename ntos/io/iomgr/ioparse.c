@@ -14,6 +14,59 @@
 
 static
 NTSTATUS
+IopCheckVolumeTraverse(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PACCESS_STATE AccessState,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    PSECURITY_DESCRIPTOR SecurityDescriptor;
+    SECURITY_SUBJECT_CONTEXT Subject;
+    ACCESS_MASK GrantedAccess = 0;
+    NTSTATUS AccessStatus = STATUS_SUCCESS;
+    BOOLEAN Allowed;
+
+    PAGED_CODE();
+    ASSERT(AccessMode != KernelMode);
+    ASSERT(DeviceObject->Vpb != NULL);
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&IopSecurityResource, TRUE);
+
+    SecurityDescriptor = DeviceObject->SecurityDescriptor;
+    /* Windows 11 checks this even for a caller holding SeChangeNotifyPrivilege (measured, VirtDiskLetters) */
+    if (SecurityDescriptor == NULL ||
+        SeFastTraverseCheck(SecurityDescriptor, AccessState, FILE_TRAVERSE, AccessMode))
+    {
+        ExReleaseResourceLite(&IopSecurityResource);
+        KeLeaveCriticalRegion();
+        return STATUS_SUCCESS;
+    }
+
+    SeCaptureSubjectContext(&Subject);
+    SeLockSubjectContext(&Subject);
+    Allowed = SeAccessCheck(SecurityDescriptor,
+                            &Subject,
+                            TRUE,
+                            FILE_TRAVERSE,
+                            0,
+                            NULL,
+                            &IopFileMapping,
+                            AccessMode,
+                            &GrantedAccess,
+                            &AccessStatus);
+    SeUnlockSubjectContext(&Subject);
+    SeReleaseSubjectContext(&Subject);
+
+    ExReleaseResourceLite(&IopSecurityResource);
+    KeLeaveCriticalRegion();
+
+    ASSERT(!Allowed || (GrantedAccess & FILE_TRAVERSE));
+    ASSERT(Allowed || !NT_SUCCESS(AccessStatus));
+    return Allowed ? STATUS_SUCCESS : AccessStatus;
+}
+
+static
+NTSTATUS
 IopCheckDeviceAccess(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PACCESS_STATE AccessState,
@@ -37,20 +90,24 @@ IopCheckDeviceAccess(
         return STATUS_ACCESS_DENIED;
     }
 
-    if (!DeviceOnlyOpen &&
-        (!(DeviceObject->Characteristics & FILE_DEVICE_SECURE_OPEN) ||
-         DeviceObject->Vpb != NULL))
+    if (!DeviceOnlyOpen && DeviceObject->Vpb != NULL)
     {
-        /* TODO: no traverse check against the device of a volume */
+        return IopCheckVolumeTraverse(DeviceObject, AccessState, AccessMode);
+    }
+
+    if (!DeviceOnlyOpen && !(DeviceObject->Characteristics & FILE_DEVICE_SECURE_OPEN))
+    {
         return STATUS_SUCCESS;
     }
 
+    KeEnterCriticalRegion();
     ExAcquireResourceSharedLite(&IopSecurityResource, TRUE);
 
     SecurityDescriptor = DeviceObject->SecurityDescriptor;
     if (SecurityDescriptor == NULL)
     {
         ExReleaseResourceLite(&IopSecurityResource);
+        KeLeaveCriticalRegion();
         return STATUS_SUCCESS;
     }
 
@@ -78,6 +135,7 @@ IopCheckDeviceAccess(
     SeReleaseSubjectContext(&Subject);
 
     ExReleaseResourceLite(&IopSecurityResource);
+    KeLeaveCriticalRegion();
 
     if (!Allowed) return AccessStatus;
 
@@ -567,7 +625,7 @@ IopResolveReparse(
 
 NTSTATUS
 IopCheckTopDeviceHint(
-    _In_ PEXTENDED_DEVOBJ_EXTENSION DeviceExtension,
+    _In_ PDEVICE_OBJECT StackBase,
     _Inout_ PDEVICE_OBJECT *DeviceObject,
     _In_ POPEN_PACKET OpenPacket)
 {
@@ -576,7 +634,7 @@ IopCheckTopDeviceHint(
     Hint = OpenPacket->DriverCreateContext.DeviceObjectHint;
     if (Hint == NULL) return STATUS_INVALID_PARAMETER;
 
-    if (!IopVerifyDeviceObjectOnStack(DeviceExtension->DeviceObject, Hint))
+    if (!IopVerifyDeviceObjectOnStack(StackBase, Hint))
     {
         return STATUS_INVALID_DEVICE_OBJECT_PARAMETER;
     }
@@ -697,8 +755,7 @@ IopSendCreateIrp(
     Irp->Tail.Overlay.Thread = PsGetCurrentThread();
     Irp->Tail.Overlay.OriginalFileObject = FileObject;
 
-    /* The parameter list travels in this cell for as long as the create runs */
-    Irp->UserBuffer = &OpenPacket->DriverCreateContext.ExtraCreateParameter;
+    Irp->UserBuffer = OpenPacket->DriverCreateContext.ExtraCreateParameter;
 
     StackPtr = IoGetNextIrpStackLocation(Irp);
     StackPtr->FileObject = FileObject;
@@ -1146,7 +1203,6 @@ IopParseDeviceEx(
     IN POB_EXTENDED_PARSE_PARAMETERS ExtendedParameters,
     OUT PVOID *Object)
 {
-    PEXTENDED_DEVOBJ_EXTENSION DeviceExtension;
     PDEVICE_OBJECT DeviceObject = ParseObject;
     PDEVICE_OBJECT TargetDevice;
     POPEN_PACKET OpenPacket = Context;
@@ -1202,22 +1258,7 @@ IopParseDeviceEx(
     Status = IopReferenceDeviceObject(DeviceObject, OpenPacket);
     if (!NT_SUCCESS(Status)) return Status;
 
-    DeviceExtension = IoGetDevObjExtension(DeviceObject);
-
-    if (OpenPacket->InternalFlags & IOP_USE_TOP_LEVEL_DEVICE_HINT)
-    {
-        TargetDevice = DeviceObject;
-
-        Status = IopCheckTopDeviceHint(DeviceExtension,
-                                       &TargetDevice,
-                                       OpenPacket);
-        if (!NT_SUCCESS(Status))
-        {
-            IopDecrementDeviceObjectRef(DeviceObject, FALSE);
-            return Status;
-        }
-    }
-    else if (DeviceOnlyOpen &&
+    if (DeviceOnlyOpen &&
              (OpenPacket->RelatedFileObject == NULL) &&
              !(OpenPacket->CreateOptions & FILE_DIRECTORY_FILE) &&
              !((AccessState->RemainingDesiredAccess |
@@ -1261,6 +1302,20 @@ IopParseDeviceEx(
         {
             TargetDevice = IoGetAttachedDevice(DeviceObject);
         }
+    }
+
+    if (OpenPacket->InternalFlags & IOP_USE_TOP_LEVEL_DEVICE_HINT)
+    {
+        Status = IopCheckTopDeviceHint((Vpb != NULL) ? Vpb->DeviceObject : DeviceObject,
+                                       &TargetDevice,
+                                       OpenPacket);
+        if (!NT_SUCCESS(Status))
+        {
+            IopDecrementDeviceObjectRef(DeviceObject, FALSE);
+            if (Vpb != NULL) IopDereferenceVpbAndFree(Vpb);
+            return Status;
+        }
+        DirectOpen = FALSE;
     }
 
     Status = IopReferenceCreateTransaction(OpenPacket, AccessMode, &TxnParameters);

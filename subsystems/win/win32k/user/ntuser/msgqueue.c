@@ -1238,6 +1238,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    PUSER_SENT_MESSAGE SaveMsg, Message;
    NTSTATUS WaitStatus;
    LARGE_INTEGER Timeout;
+   ULONGLONG Deadline;
    PLIST_ENTRY Entry;
    PWND pWnd;
    BOOLEAN SwapStateEnabled = FALSE;
@@ -1318,6 +1319,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    }
 
    Timeout.QuadPart = Int32x32To64(-10000,uTimeout); // Pass SMTO test with a TO of 0x80000000.
+   Deadline = KeQueryInterruptTime() - Timeout.QuadPart;
    TRACE("Timeout val %lld\n",Timeout.QuadPart);
 
    Message->Msg.hwnd = Wnd;
@@ -1414,6 +1416,12 @@ co_MsqSendMessage(PTHREADINFO ptirec,
 
       do
       {
+         if (uTimeout && Timeout.QuadPart <= 0)
+         {
+            ULONGLONG Now = KeQueryInterruptTime();
+            Timeout.QuadPart = (Now >= Deadline) ? 0 : -(LONGLONG)(Deadline - Now);
+         }
+
          UserLeaveCo();
 
          WaitStatus = KeWaitForMultipleObjects( 3,
@@ -1430,7 +1438,10 @@ co_MsqSendMessage(PTHREADINFO ptirec,
          if (WaitStatus == STATUS_TIMEOUT)
          {
             if ((Flags & SMTO_NOTIMEOUTIFNOTHUNG) && !MsqIsHung(ptirec, MSQ_HUNG))
+            {
+               Deadline = KeQueryInterruptTime() - Int32x32To64(-10000, uTimeout);
                continue;
+            }
 
             /* Look up if the message has not yet been dispatched, if so
                make sure it can't pass a result and it must not set the completion event anymore */
@@ -2735,13 +2746,32 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
                 message queue instead of queue given for cleanup */
        if (IntGetSysCursorInfo()->CurrentCursorObject == pCursor)
        {
+           PCURICON_OBJECT pArrow = SYSTEMCUR(ARROW);
            HDC hdcScreen;
+           MSG Msg;
 
            /* Get the screen DC */
            hdcScreen = IntGetScreenDC();
-           if (hdcScreen)
-               GreMovePointer(hdcScreen, -1, -1);
-           IntSetCurrentCursorObject(NULL);
+           if (pCursor->head.ppi != NULL)
+           {
+               if (hdcScreen && pArrow)
+               {
+                   IntSetPointerShape(hdcScreen, IntGetPhysicalCursor(pArrow));
+               }
+               else
+               {
+                   if (hdcScreen)
+                       GreMovePointer(hdcScreen, -1, -1);
+                   IntSetCurrentCursorObject(NULL);
+               }
+           }
+
+           Msg.message = WM_MOUSEMOVE;
+           Msg.wParam = UserGetMouseButtonsState();
+           Msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
+           Msg.pt = gpsi->ptCursor;
+           Msg.time = EngGetTickCount32();
+           co_MsqInsertMouseMessage(&Msg, 0, 0, FALSE);
        }
 
        TRACE("DereferenceObject pCursor\n");

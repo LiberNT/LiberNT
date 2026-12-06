@@ -470,6 +470,27 @@ MiLockRangeRemove(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+MiUnlockVirtualRange(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End)
+{
+    NTSTATUS Status;
+
+    MI_ASSERT(Start < End && ((Start | End) & (PAGE_SIZE - 1)) == 0);
+    MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
+    if (MiLockRangePages(Space, Start, End) == ((End - Start) >> PAGE_SHIFT))
+        Status = MiLockRangeRemove(Space, Start, End);
+    else
+        Status = STATUS_NOT_LOCKED;
+    MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+
+    if (Status == STATUS_NOT_LOCKED)
+        MiTrimRange(Space, Start, End);
+    return Status;
+}
+
 VOID
 MiLockRangeReset(
     _Inout_ PMI_ADDRESS_SPACE Space)
