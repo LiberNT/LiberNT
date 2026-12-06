@@ -142,6 +142,7 @@ list(APPEND SOURCE
     scalbn.c
     string_search.c
     wstring_search.c
+    string_copy.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
