@@ -1,0 +1,6 @@
+
+add_executable(wminet_utils_apitest wminet_utils.c testlist.c)
+target_link_libraries(wminet_utils_apitest uuid)
+set_module_type(wminet_utils_apitest win32cui)
+add_importlibs(wminet_utils_apitest oleaut32 ole32 advapi32 msvcrt kernel32)
+add_rostests_file(TARGET wminet_utils_apitest)
