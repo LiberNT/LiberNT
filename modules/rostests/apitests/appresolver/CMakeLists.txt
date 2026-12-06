@@ -1,0 +1,6 @@
+
+add_executable(appresolver_apitest GetAppIDForProcess.c testlist.c)
+target_link_libraries(appresolver_apitest uuid)
+set_module_type(appresolver_apitest win32cui)
+add_importlibs(appresolver_apitest ole32 shell32 user32 msvcrt kernel32)
+add_rostests_file(TARGET appresolver_apitest)

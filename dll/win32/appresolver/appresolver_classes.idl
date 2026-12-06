@@ -1,0 +1,15 @@
+/*
+ * PROJECT:     LiberNT Application Resolver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     COM class registration of the application resolver
+ * COPYRIGHT:   Copyright 2026 Anton Gerber <cagerber@gmail.com>
+ */
+
+#pragma makedep register
+
+[
+    helpstring("Start menu cache"),
+    threading(both),
+    uuid(660b90c8-73a9-4b58-8cae-355b7f55341b)
+]
+coclass ApplicationResolver { interface IUnknown; }
