@@ -1926,29 +1926,24 @@ static void layout_apply_text_alignment(struct dwrite_textlayout *layout)
     }
 }
 
+static FLOAT layout_get_paragraph_top(const struct dwrite_textlayout *layout, FLOAT height)
+{
+    switch (layout->format.paralign)
+    {
+    case DWRITE_PARAGRAPH_ALIGNMENT_FAR:
+        return layout->metrics.layoutHeight - height;
+    case DWRITE_PARAGRAPH_ALIGNMENT_CENTER:
+        return (layout->metrics.layoutHeight - height) / 2.0f;
+    default:
+        return 0.0f;
+    }
+}
+
 static void layout_apply_par_alignment(struct dwrite_textlayout *layout)
 {
     struct layout_effective_run *run;
     struct layout_line *line;
-    FLOAT origin_y = 0.0f;
-
-    /* alignment mode defines origin, after that all run origins are updated
-       the same way */
-
-    switch (layout->format.paralign)
-    {
-    case DWRITE_PARAGRAPH_ALIGNMENT_NEAR:
-        origin_y = 0.0f;
-        break;
-    case DWRITE_PARAGRAPH_ALIGNMENT_FAR:
-        origin_y = layout->metrics.layoutHeight - layout->metrics.height;
-        break;
-    case DWRITE_PARAGRAPH_ALIGNMENT_CENTER:
-        origin_y = (layout->metrics.layoutHeight - layout->metrics.height) / 2.0f;
-        break;
-    default:
-        ;
-    }
+    FLOAT origin_y = layout_get_paragraph_top(layout, layout->metrics.height);
 
     layout->metrics.top = origin_y;
 
@@ -4548,6 +4543,59 @@ static FLOAT layout_get_empty_line_left(const struct dwrite_textlayout *layout)
     return rtl ? width : 0.0f;
 }
 
+struct layout_hit_clip
+{
+    UINT32 position;
+    FLOAT paragraph_top;
+    FLOAT top;
+    FLOAT left;
+};
+
+static BOOL layout_get_hit_clip(struct dwrite_textlayout *layout, struct layout_hit_clip *clip)
+{
+    struct layout_line *line, *previous = NULL;
+    UINT32 position = 0;
+    FLOAT height = 0.0f;
+
+    if (layout->format.trimming.granularity == DWRITE_TRIMMING_GRANULARITY_NONE)
+        return FALSE;
+    LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
+    {
+        if (previous && height + line->metrics.height > layout->metrics.layoutHeight)
+        {
+            if (!previous->metrics.newlineLength)
+                return FALSE;
+            clip->position = position;
+            clip->paragraph_top = layout_get_paragraph_top(layout, height);
+            clip->top = clip->paragraph_top + height;
+            clip->left = layout_get_empty_line_left(layout);
+            return TRUE;
+        }
+        previous = line;
+        position += line->metrics.length;
+        height += line->metrics.height;
+    }
+    return FALSE;
+}
+
+static DWRITE_HIT_TEST_METRICS layout_clipped_hit_metrics(struct dwrite_textlayout *layout,
+        const struct layout_hit_clip *clip, UINT32 position)
+{
+    DWRITE_HIT_TEST_METRICS metrics = {0};
+    struct layout_effective_run *run;
+
+    metrics.textPosition = position == layout->length ? position : clip->position;
+    metrics.length = layout->length - metrics.textPosition;
+    metrics.left = clip->left;
+    metrics.top = clip->top;
+    run = position == layout->length ? layout_get_trailing_effective_run(layout) :
+            layout_get_effective_run_for_position(layout, clip->position);
+    metrics.bidiLevel = run ? run->bidi_level : layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    metrics.isText = TRUE;
+    metrics.isTrimmed = TRUE;
+    return metrics;
+}
+
 struct layout_point_hit
 {
     DWRITE_HIT_TEST_METRICS metrics;
@@ -4660,6 +4708,9 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
     struct layout_effective_run *run;
+    struct layout_hit_clip clip;
+    FLOAT shift_y = 0.0f;
+    BOOL clipped;
     HRESULT hr;
 
     TRACE("%p, %u, %d, %p, %p, %p.\n", iface, position, is_trailinghit, point_x, point_y, metrics);
@@ -4668,10 +4719,22 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         return hr;
 
     position = min(position, layout->length);
+    clipped = layout_get_hit_clip(layout, &clip);
+    if (clipped)
+    {
+        if (position >= clip.position)
+        {
+            *metrics = layout_clipped_hit_metrics(layout, &clip, position);
+            *point_x = metrics->left;
+            *point_y = metrics->top;
+            return S_OK;
+        }
+        shift_y = clip.paragraph_top - layout->metrics.top;
+    }
 
 #ifdef __REACTOS__
     /* Text on lines that do not fit in the layout height is trimmed away and reported as one box */
-    if (layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE && position < layout->length)
+    if (!clipped && layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE && position < layout->length)
     {
         struct layout_line *trim_line;
         UINT32 line_start = 0;
@@ -4792,6 +4855,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         metrics->isTrimmed = FALSE;
     }
 
+    metrics->top += shift_y;
     *point_x = !!(metrics->bidiLevel & 1) == !!is_trailinghit ? metrics->left : metrics->left + metrics->width;
     *point_y = metrics->top;
 

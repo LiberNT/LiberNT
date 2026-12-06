@@ -7387,6 +7387,7 @@ static void test_HitTestEndPosition(void)
 {
     IDWriteFactory *factory = create_factory();
     DWRITE_HIT_TEST_METRICS first, end;
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     IDWriteTextFormat *format;
     IDWriteTextLayout *layout;
     FLOAT x, y;
@@ -7434,6 +7435,38 @@ static void test_HitTestEndPosition(void)
             ok(end.textPosition == 0 && !end.length && !end.width && end.isText && x == 90.0f,
                     "Unexpected empty metrics %u, %u, %.8e, %d, x %.8e.\n",
                     end.textPosition, end.length, end.width, end.isText, x);
+        IDWriteTextLayout_Release(layout);
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\nbc\nxy", 7, format, 180.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetParagraphAlignment(layout, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        ok(hr == S_OK, "SetParagraphAlignment returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 3, FALSE, &x, &y, &first);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(first.isText && first.isTrimmed && first.textPosition == 2 && first.length == 5,
+                    "Unexpected clipped range %u, %u, flags %d, %d.\n",
+                    first.textPosition, first.length, first.isText, first.isTrimmed);
+            ok(x == 0.0f && y == 37.5f && !first.width && !first.height,
+                    "Unexpected clipped box %.8e, %.8e, %.8e, %.8e.\n", x, y, first.width, first.height);
+        }
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 7, FALSE, &x, &y, &end);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(end.isText && end.isTrimmed && end.textPosition == 7 && !end.length,
+                    "Unexpected clipped end %u, %u, flags %d, %d.\n",
+                    end.textPosition, end.length, end.isText, end.isTrimmed);
+            ok(x == 0.0f && y == 37.5f && !end.width && !end.height,
+                    "Unexpected clipped end box %.8e, %.8e, %.8e, %.8e.\n", x, y, end.width, end.height);
+        }
         IDWriteTextLayout_Release(layout);
     }
     IDWriteTextFormat_Release(format);
