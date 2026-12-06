@@ -220,8 +220,53 @@ void Test_DesktopAccess()
     //ok(curPoint.x ==  initialPoint.x && curPoint.y ==  initialPoint.y, "Mouse position changed\n");
 }
 
+typedef BOOL (WINAPI *PSETPHYSICALCURSORPOS)(INT, INT);
+typedef BOOL (WINAPI *PGETPHYSICALCURSORPOS)(LPPOINT);
+
+static void Test_SetPhysicalCursorPos(void)
+{
+    HMODULE User32 = GetModuleHandleW(L"user32.dll");
+    PSETPHYSICALCURSORPOS pSetPhysicalCursorPos = (PSETPHYSICALCURSORPOS)GetProcAddress(User32, "SetPhysicalCursorPos");
+    PGETPHYSICALCURSORPOS pGetPhysicalCursorPos = (PGETPHYSICALCURSORPOS)GetProcAddress(User32, "GetPhysicalCursorPos");
+    INT Left = GetSystemMetrics(SM_XVIRTUALSCREEN), Top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    INT Right = Left + GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1, Bottom = Top + GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1;
+    POINT Initial, Point;
+    BOOL ret;
+
+    ok(pSetPhysicalCursorPos != NULL, "SetPhysicalCursorPos is not exported\n");
+    ok(pGetPhysicalCursorPos != NULL, "GetPhysicalCursorPos is not exported\n");
+    if (!pSetPhysicalCursorPos || !pGetPhysicalCursorPos)
+        return;
+
+    ret = GetCursorPos(&Initial);
+    ok(ret, "GetCursorPos failed, error %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    ret = pSetPhysicalCursorPos(Left + 10, Top + 20);
+    ok(ret, "SetPhysicalCursorPos failed, error %lu\n", GetLastError());
+    ok(GetLastError() == 0xdeadbeef, "SetPhysicalCursorPos set the last error to %lu\n", GetLastError());
+    ret = pGetPhysicalCursorPos(&Point);
+    ok(ret, "GetPhysicalCursorPos failed, error %lu\n", GetLastError());
+    ok(Point.x == Left + 10 && Point.y == Top + 20, "Physical cursor at %ld,%ld, expected %d,%d\n",
+       Point.x, Point.y, Left + 10, Top + 20);
+
+    ret = pSetPhysicalCursorPos(Left - 100, Top - 100);
+    ok(ret, "SetPhysicalCursorPos before the screen failed, error %lu\n", GetLastError());
+    pGetPhysicalCursorPos(&Point);
+    ok(Point.x == Left && Point.y == Top, "Physical cursor at %ld,%ld, expected %d,%d\n", Point.x, Point.y, Left, Top);
+
+    ret = pSetPhysicalCursorPos(Right + 100, Bottom + 100);
+    ok(ret, "SetPhysicalCursorPos past the screen failed, error %lu\n", GetLastError());
+    pGetPhysicalCursorPos(&Point);
+    ok(Point.x == Right && Point.y == Bottom, "Physical cursor at %ld,%ld, expected %d,%d\n",
+       Point.x, Point.y, Right, Bottom);
+
+    SetCursorPos(Initial.x, Initial.y);
+}
+
 START_TEST(SetCursorPos)
 {
     Test_DesktopAccess();
     Test_SetCursorPos();
+    Test_SetPhysicalCursorPos();
 }
