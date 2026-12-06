@@ -512,6 +512,35 @@ done:
     free(bytes);
 }
 
+static void check_outline_glyph_image_formats(IDWriteFontFace5 *face)
+{
+    static const UINT32 ranges[][2] = {{12, 12}, {8, 24}, {0, 0}, {24, 8}};
+    const UINT32 letter = 'A';
+    DWRITE_GLYPH_IMAGE_FORMATS formats;
+    UINT16 glyphs[2] = {0};
+    UINT32 i, j;
+    HRESULT hr;
+
+    formats = IDWriteFontFace5_GetGlyphImageFormats(face);
+    ok(formats == DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE, "Unexpected face image formats %#x.\n", formats);
+    hr = IDWriteFontFace5_GetGlyphIndices(face, &letter, 1, &glyphs[1]);
+    ok(hr == S_OK && glyphs[1], "Getting the outline glyph returned %#lx, index %u.\n", hr, glyphs[1]);
+    if (FAILED(hr) || !glyphs[1])
+        return;
+
+    for (i = 0; i < ARRAYSIZE(glyphs); ++i)
+    {
+        for (j = 0; j < ARRAYSIZE(ranges); ++j)
+        {
+            formats = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE;
+            hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[i], ranges[j][0], ranges[j][1], &formats);
+            ok(hr == S_OK && formats == DWRITE_GLYPH_IMAGE_FORMATS_NONE,
+               "Glyph %u at %u to %u ppem returned %#lx, formats %#x.\n",
+               glyphs[i], ranges[j][0], ranges[j][1], hr, formats);
+        }
+    }
+}
+
 static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDWriteFontResource *resource,
                             DWRITE_FONT_SIMULATIONS simulations)
 {
@@ -549,6 +578,8 @@ static void check_face_axes(IDWriteFactory7 *factory, IDWriteFontFile *file, IDW
                i, values[i].axisTag, values[i].value, expected[i].axisTag, expected[i].value);
     hr = IDWriteFontFace5_GetFontAxisValues(face, values, count + 1);
     ok(hr == S_OK, "GetFontAxisValues with a larger buffer returned %#lx.\n", hr);
+    if (simulations == DWRITE_FONT_SIMULATIONS_NONE)
+        check_outline_glyph_image_formats(face);
     IDWriteFontFace5_Release(face);
 }
 

@@ -2066,9 +2066,22 @@ static HRESULT WINAPI dwritefontface3_AreGlyphsLocal(IDWriteFontFace5 *iface, UI
 static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *iface, UINT16 glyph,
     UINT32 ppem_first, UINT32 ppem_last, DWRITE_GLYPH_IMAGE_FORMATS *formats)
 {
-    FIXME("%p, %u, %u, %u, %p: stub\n", iface, glyph, ppem_first, ppem_last, formats);
+    struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
+    const UINT32 outlines = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF;
 
-    return E_NOTIMPL;
+    TRACE("%p, %u, %u, %u, %p.\n", iface, glyph, ppem_first, ppem_last, formats);
+
+    if (!formats)
+        return E_INVALIDARG;
+
+    if (fontface->glyph_image_formats & ~outlines)
+    {
+        FIXME("Per-glyph color image formats are not implemented.\n");
+        return E_NOTIMPL;
+    }
+
+    *formats = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+    return S_OK;
 }
 
 static DWRITE_GLYPH_IMAGE_FORMATS WINAPI dwritefontface4_GetGlyphImageFormats(IDWriteFontFace5 *iface)
