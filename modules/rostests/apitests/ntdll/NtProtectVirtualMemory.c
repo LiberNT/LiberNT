@@ -357,7 +357,7 @@ TraceRunnableThreads(
                   Process->ImageName.Buffer != NULL ? (int)(Process->ImageName.Length / sizeof(WCHAR)) : 4,
                   Process->ImageName.Buffer != NULL ? Process->ImageName.Buffer : L"Idle",
                   (ULONG)(ULONG_PTR)Process->UniqueProcessId, Tid, Thread->ThreadState, Thread->Priority,
-                  Thread->BasePriority, Thread->WaitReason, Basic.AffinityMask,
+                  Thread->BasePriority, Thread->WaitReason, (size_t)Basic.AffinityMask,
                   Thread->KernelTime.QuadPart / 10000, Thread->UserTime.QuadPart / 10000,
                   Thread->ContextSwitches, Thread->StartAddress);
         }
