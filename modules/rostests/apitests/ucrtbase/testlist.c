@@ -198,6 +198,8 @@ extern void func_nextafter(void);
 extern void func_strlwr_s(void);
 extern void func_strupr_s(void);
 extern void func_wcslwr_s(void);
+extern void func_strnset_s(void);
+extern void func_strset_s(void);
 extern void func_strerror_s(void);
 extern void func_atan2_quadrants(void);
 extern void func_strtok_s(void);
@@ -406,6 +408,8 @@ const struct test winetest_testlist[] =
     { "strlwr_s", func_strlwr_s },
     { "strupr_s", func_strupr_s },
     { "wcslwr_s", func_wcslwr_s },
+    { "strnset_s", func_strnset_s },
+    { "strset_s", func_strset_s },
     { "strerror_s", func_strerror_s },
     { "atan2_quadrants", func_atan2_quadrants },
     { "strtok_s", func_strtok_s },
