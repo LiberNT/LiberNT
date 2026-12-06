@@ -2438,8 +2438,7 @@ static HRESULT WINAPI dwritefactory6_CreateTextFormat(IDWriteFactory7 *iface, co
 
     *format = NULL;
 
-    if (axis_values)
-        FIXME("Axis values are ignored.\n");
+    if (num_axis && !axis_values) return E_INVALIDARG;
 
     if (collection)
     {
@@ -2454,6 +2453,11 @@ static HRESULT WINAPI dwritefactory6_CreateTextFormat(IDWriteFactory7 *iface, co
     hr = create_text_format(family_name, collection, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL, size, locale, &IID_IDWriteTextFormat3, (void **)format);
     IDWriteFontCollection_Release(collection);
+    if (SUCCEEDED(hr) && num_axis && FAILED(hr = IDWriteTextFormat3_SetFontAxisValues(*format, axis_values, num_axis)))
+    {
+        IDWriteTextFormat3_Release(*format);
+        *format = NULL;
+    }
     return hr;
 }
 
