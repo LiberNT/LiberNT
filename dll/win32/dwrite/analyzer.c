@@ -1800,7 +1800,7 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphPlacements(IDWriteTextAnalyzer2
             advances[i] = 0.0f;
         else
             advances[i] = fontface_get_scaled_design_advance(font_obj, DWRITE_MEASURING_MODE_NATURAL, emSize, 1.0f,
-                    NULL, glyphs[i], is_sideways);
+                    NULL, glyphs[i], is_sideways, FALSE);
         offsets[i].advanceOffset = 0.0f;
         offsets[i].ascenderOffset = 0.0f;
     }
@@ -1877,7 +1877,7 @@ static HRESULT WINAPI dwritetextanalyzer_GetGdiCompatibleGlyphPlacements(IDWrite
             advances[i] = 0.0f;
         else
             advances[i] = fontface_get_scaled_design_advance(font_obj, measuring_mode, emSize, ppdip,
-                    transform, glyphs[i], is_sideways);
+                    transform, glyphs[i], is_sideways, TRUE);
         offsets[i].advanceOffset = 0.0f;
         offsets[i].ascenderOffset = 0.0f;
     }

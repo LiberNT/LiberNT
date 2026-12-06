@@ -2199,7 +2199,10 @@ void opentype_get_font_typo_metrics(struct file_stream_desc *stream_desc, unsign
         IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, os2.context);
 }
 
-void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT_METRICS1 *metrics, DWRITE_CARET_METRICS *caret)
+#define HEAD_FORCE_INTEGER_PPEM (1 << 3)
+
+void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT_METRICS1 *metrics,
+        DWRITE_CARET_METRICS *caret, BOOL *force_integer_ppem)
 {
     struct dwrite_fonttable os2, head, post, hhea;
 
@@ -2209,6 +2212,9 @@ void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT
     opentype_get_font_table(stream_desc, MS_HEAD_TAG, &head);
     opentype_get_font_table(stream_desc, MS_POST_TAG, &post);
     opentype_get_font_table(stream_desc, MS_HHEA_TAG, &hhea);
+
+    if (force_integer_ppem)
+        *force_integer_ppem = !!(table_read_be_word(&head, FIELD_OFFSET(struct tt_head, flags)) & HEAD_FORCE_INTEGER_PPEM);
 
     if (head.data)
     {
