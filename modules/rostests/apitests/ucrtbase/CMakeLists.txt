@@ -49,6 +49,7 @@ list(APPEND SOURCE
     mbstring_ctypecategory.c
     mbstring_jcategory.c
     mbstring_plaincategory.c
+    mbstring_mbcclass.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
