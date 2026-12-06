@@ -1137,6 +1137,12 @@ RealDefWindowProcA(HWND hWnd,
     LRESULT Result = 0;
     PWND Wnd;
 
+    if (!hWnd)
+    {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+
 #ifdef WOW64_I386_RUNTIME
     /* The 32-bit side cannot read the shared handle table, so the lookup is
      * expected to fail here; the kernel fallback below reports bad handles. */
@@ -1392,6 +1398,12 @@ RealDefWindowProcW(HWND hWnd,
 {
     LRESULT Result = 0;
     PWND Wnd;
+
+    if (!hWnd)
+    {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
 
 #ifdef WOW64_I386_RUNTIME
     /* The 32-bit side cannot read the shared handle table, so the lookup is

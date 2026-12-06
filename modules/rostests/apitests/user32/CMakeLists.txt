@@ -49,6 +49,7 @@ list(APPEND SOURCE
     CrossThreadWindowPos.c
     DeferWindowPos.c
     DefFrameProc.c
+    DefWindowProcNull.c
     DeskWallpaper.c
     DestroyCursorIcon.c
     DestroyActiveWindow.c

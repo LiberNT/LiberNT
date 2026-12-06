@@ -719,6 +719,8 @@ IntDefWindowProc(
    LRESULT lResult = 0;
    USER_REFERENCE_ENTRY Ref;
 
+   ASSERT(Wnd != NULL);
+
    if (Msg > WM_USER) return 0;
 
    switch (Msg)

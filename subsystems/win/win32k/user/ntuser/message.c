@@ -3728,15 +3728,12 @@ NtUserMessageCall( HWND hWnd,
        }
     case FNID_DEFWINDOWPROC:
         /* Validate input */
-        if (hWnd)
+        Window = UserGetWindowObject(hWnd);
+        if (!Window)
         {
-           Window = UserGetWindowObject(hWnd);
-           if (!Window)
-           {
-               break;
-           }
-           UserRefObjectCo(Window, &Ref);
+            break;
         }
+        UserRefObjectCo(Window, &Ref);
         lResult = co_IntCallDefWindowProc(Window, Msg, wParam, lParam, Ansi);
         Ret = TRUE;
         if (hWnd)
@@ -3975,7 +3972,7 @@ NtUserMessageCall( HWND hWnd,
     case FNID_SCROLLBAR:
     case FNID_DESKTOP:
     case FNID_MENU:
-        if (ResultInfo)
+        if (ResultInfo && (dwType != FNID_DEFWINDOWPROC || Ret))
         {
             _SEH2_TRY
             {

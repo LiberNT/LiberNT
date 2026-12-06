@@ -4211,7 +4211,7 @@ NTSTATUS WINAPI wow64_NtUserMessageCall( UINT *args )
             NTSTATUS status;
 
             status = message_call_32to64( hwnd, msg, wparam, lparam, &result, type, ansi );
-            if (result_info) *(LONG *)result_info = result;
+            if (status && result_info) *(LONG *)result_info = result;
             return status;
         }
 #endif
