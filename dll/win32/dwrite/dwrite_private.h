@@ -325,7 +325,7 @@ struct dwrite_fontface
     struct dwrite_fonttable svg;
     struct dwrite_fonttable sbix;
     struct dwrite_fonttable kern;
-    DWRITE_GLYPH_METRICS *glyphs[GLYPH_MAX/GLYPH_BLOCK_SIZE];
+    struct dwrite_glyph_metrics *glyphs[GLYPH_MAX/GLYPH_BLOCK_SIZE];
 
     DWRITE_FONT_STYLE style;
     DWRITE_FONT_STRETCH stretch;

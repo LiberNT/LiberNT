@@ -2260,7 +2260,11 @@ HRESULT compute_glyph_origins(DWRITE_GLYPH_RUN const *run, DWRITE_MEASURING_MODE
             if (SUCCEEDED(IDWriteFontFace_GetDesignGlyphMetrics(run->fontFace, run->glyphIndices + i, 1,
                     &glyph_metrics, TRUE)) && font_metrics.designUnitsPerEm)
             {
-                origins[i].x += glyph_metrics.verticalOriginY * run->fontEmSize / font_metrics.designUnitsPerEm;
+                INT32 vertical_origin = glyph_metrics.verticalOriginY;
+
+                if (font_obj && measuring_mode != DWRITE_MEASURING_MODE_NATURAL)
+                    vertical_origin = font_obj->typo_metrics.ascent;
+                origins[i].x += vertical_origin * run->fontEmSize / font_metrics.designUnitsPerEm;
                 if (measuring_mode == DWRITE_MEASURING_MODE_NATURAL)
                     origins[i].y += glyph_metrics.advanceWidth * run->fontEmSize / (2.0f * font_metrics.designUnitsPerEm);
                 else

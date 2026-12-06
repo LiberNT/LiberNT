@@ -407,6 +407,7 @@ static NTSTATUS get_design_glyph_metrics(void *args)
 {
     struct get_design_glyph_metrics_params *params = args;
     FT_Face face = FaceFromObject(params->object);
+    DWRITE_GLYPH_METRICS *design = &params->metrics->design;
 
     if (!freetype_set_face_size(face, params->upem))
         return STATUS_UNSUCCESSFUL;
@@ -414,21 +415,36 @@ static NTSTATUS get_design_glyph_metrics(void *args)
     if (!pFT_Load_Glyph(face, params->glyph, FT_LOAD_NO_SCALE))
     {
         FT_Glyph_Metrics *metrics = &face->glyph->metrics;
+        BOOL has_vertical_metrics = params->has_truetype_outlines && FT_HAS_VERTICAL(face);
 
-        params->metrics->leftSideBearing = metrics->horiBearingX;
-        params->metrics->advanceWidth = metrics->horiAdvance;
-        params->metrics->rightSideBearing = metrics->horiAdvance - metrics->horiBearingX - metrics->width;
+        design->leftSideBearing = metrics->horiBearingX;
+        design->advanceWidth = metrics->horiAdvance;
+        design->rightSideBearing = metrics->horiAdvance - metrics->horiBearingX - metrics->width;
 
-        params->metrics->advanceHeight = metrics->vertAdvance;
-        params->metrics->verticalOriginY = params->ascent;
-        params->metrics->topSideBearing = params->ascent - metrics->horiBearingY;
-        params->metrics->bottomSideBearing = metrics->vertAdvance - metrics->height - params->metrics->topSideBearing;
+        design->advanceHeight = metrics->vertAdvance;
+        design->verticalOriginY = params->ascent;
+        if (has_vertical_metrics)
+            design->verticalOriginY = metrics->horiBearingY + metrics->vertBearingY;
+        params->metrics->gdi_top_side_bearing = (INT32)params->ascent - metrics->horiBearingY;
+        design->topSideBearing = design->verticalOriginY - metrics->horiBearingY;
+        design->bottomSideBearing = metrics->vertAdvance - metrics->height - design->topSideBearing;
 
         /* Adjust in case of bold simulation, glyphs without contours are ignored. */
         if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD && freetype_glyph_has_contours(face))
         {
-            if (params->metrics->advanceWidth)
-                params->metrics->advanceWidth += (params->upem + 49) / 50;
+            unsigned int adjustment = (params->upem + 49) / 50;
+
+            if (design->advanceWidth)
+                design->advanceWidth += adjustment;
+            if (has_vertical_metrics)
+            {
+                unsigned int vertical_adjustment = (params->upem + 25) / 50;
+
+                if (design->advanceHeight)
+                    design->verticalOriginY += vertical_adjustment;
+                else
+                    design->topSideBearing -= vertical_adjustment;
+            }
         }
     }
 
@@ -1254,6 +1270,7 @@ static NTSTATUS wow64_get_design_glyph_metrics(void *args)
         ULONG glyph;
         ULONG upem;
         ULONG ascent;
+        BOOL has_truetype_outlines;
         PTR32 metrics;
     } const *params32 = args;
     struct get_design_glyph_metrics_params params =
@@ -1263,6 +1280,7 @@ static NTSTATUS wow64_get_design_glyph_metrics(void *args)
         params32->glyph,
         params32->upem,
         params32->ascent,
+        params32->has_truetype_outlines,
         ULongToPtr(params32->metrics),
     };
 
