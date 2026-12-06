@@ -209,6 +209,7 @@ list(APPEND SOURCE
     wintcvt_s.c
     secure_fltcvt.c
     secure_path.c
+    secure_env.c
     strerror_s.c
     atan2_quadrants.c
     strtok_s.c
