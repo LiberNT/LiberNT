@@ -233,6 +233,7 @@ list(APPEND SOURCE
     secure_wcsrtombs.c
     secure_localtime.c
     secure_fread.c
+    secure_fmtout.c
     testlist.c
     _mbctohira_l.c
 )
