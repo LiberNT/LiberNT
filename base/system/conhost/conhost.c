@@ -4659,11 +4659,122 @@ static void teardown( struct console *console )
         teardown_window( console );
 }
 
+#ifdef __REACTOS__
+/* Private attribute 10 that starts a client on a console its host created (OpenConsole winbasep.h) */
+#define CONHOST_ATTRIBUTE_CONSOLE_REFERENCE (10 | PROC_THREAD_ATTRIBUTE_INPUT)
+
+static const WCHAR *skip_cmdline_args( const WCHAR *cmdline, int count )
+{
+    const WCHAR *p = cmdline;
+
+    while (count-- > 0)
+    {
+        BOOL quoted = FALSE;
+
+        while (*p == ' ' || *p == '\t') p++;
+        while (*p && (quoted || (*p != ' ' && *p != '\t')))
+        {
+            if (*p == '\\')
+            {
+                unsigned int slashes = 0;
+                while (*p == '\\') { p++; slashes++; }
+                if (*p == '"')
+                {
+                    if (!(slashes & 1)) quoted = !quoted;
+                    p++;
+                }
+                continue;
+            }
+            if (*p == '"') quoted = !quoted;
+            p++;
+        }
+    }
+    while (*p == ' ' || *p == '\t') p++;
+    return p;
+}
+
+static HANDLE create_host_server( void )
+{
+    OBJECT_ATTRIBUTES attr = {sizeof(attr)};
+    UNICODE_STRING string = RTL_CONSTANT_STRING( L"\\Device\\ConDrv\\Server" );
+    IO_STATUS_BLOCK iosb;
+    HANDLE handle;
+
+    attr.ObjectName = &string;
+    if (NtCreateFile( &handle, FILE_WRITE_PROPERTIES | FILE_READ_PROPERTIES | SYNCHRONIZE,
+                      &attr, &iosb, NULL, FILE_ATTRIBUTE_NORMAL, 0, FILE_OPEN,
+                      FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0 ))
+        return NULL;
+    return handle;
+}
+
+static BOOL start_client( HANDLE server, const WCHAR *client_cmdline )
+{
+    OBJECT_ATTRIBUTES attr = {sizeof(attr)};
+    UNICODE_STRING string = RTL_CONSTANT_STRING( L"Reference" );
+    WCHAR default_cmdline[] = L"%WINDIR%\\system32\\cmd.exe";
+    PROCESS_INFORMATION pi;
+    STARTUPINFOEXW si;
+    IO_STATUS_BLOCK iosb;
+    HANDLE reference;
+    SIZE_T attr_size;
+    WCHAR *cmdline;
+    DWORD len;
+    BOOL ret;
+
+    attr.RootDirectory = server;
+    attr.ObjectName = &string;
+    if (NtCreateFile( &reference, FILE_READ_DATA | FILE_WRITE_DATA | FILE_WRITE_PROPERTIES |
+                      FILE_READ_PROPERTIES | SYNCHRONIZE, &attr, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                      0, FILE_OPEN, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0 ))
+        return FALSE;
+
+    if (!client_cmdline || !*client_cmdline) client_cmdline = default_cmdline;
+    len = ExpandEnvironmentStringsW( client_cmdline, NULL, 0 );
+    if (!len || !(cmdline = malloc( len * sizeof(WCHAR) )))
+    {
+        NtClose( reference );
+        return FALSE;
+    }
+    ExpandEnvironmentStringsW( client_cmdline, cmdline, len );
+
+    memset( &si, 0, sizeof(si) );
+    si.StartupInfo.cb = sizeof(si);
+    InitializeProcThreadAttributeList( NULL, 1, 0, &attr_size );
+    if (!(si.lpAttributeList = malloc( attr_size )) ||
+        !InitializeProcThreadAttributeList( si.lpAttributeList, 1, 0, &attr_size ) ||
+        !UpdateProcThreadAttribute( si.lpAttributeList, 0, CONHOST_ATTRIBUTE_CONSOLE_REFERENCE,
+                                    &reference, sizeof(reference), NULL, NULL ))
+    {
+        free( si.lpAttributeList );
+        free( cmdline );
+        NtClose( reference );
+        return FALSE;
+    }
+
+    ret = CreateProcessW( NULL, cmdline, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT,
+                          NULL, NULL, &si.StartupInfo, &pi );
+    if (!ret) ERR( "failed to start %s: %lu\n", debugstr_w(cmdline), GetLastError() );
+    DeleteProcThreadAttributeList( si.lpAttributeList );
+    free( si.lpAttributeList );
+    free( cmdline );
+    NtClose( reference );
+    if (!ret) return FALSE;
+    CloseHandle( pi.hThread );
+    CloseHandle( pi.hProcess );
+    return TRUE;
+}
+#endif
+
 int __cdecl wmain(int argc, WCHAR *argv[])
 {
     int headless = 0, i, width = 0, height = 0, ret;
     HANDLE signal = NULL;
     WCHAR *end;
+#ifdef __REACTOS__
+    const WCHAR *client_cmdline = NULL;
+    BOOL own_server = FALSE;
+#endif
 
     static struct console console;
 
@@ -4704,14 +4815,22 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         {
             if (++i == argc) return 1;
             width = wcstol( argv[i], &end, 0 );
+#ifdef __REACTOS__
+            if (width < 0 || width > 0xffff || *end) return 1;
+#else
             if ((!width && !console.is_unix) || width > 0xffff || *end) return 1;
+#endif
             continue;
         }
         if (!wcscmp( argv[i], L"--height" ))
         {
             if (++i == argc) return 1;
             height = wcstol( argv[i], &end, 0 );
+#ifdef __REACTOS__
+            if (height < 0 || height > 0xffff || *end) return 1;
+#else
             if ((!height && !console.is_unix) || height > 0xffff || *end) return 1;
+#endif
             continue;
         }
         if (!wcscmp( argv[i], L"--signal" ))
@@ -4728,15 +4847,34 @@ int __cdecl wmain(int argc, WCHAR *argv[])
             if (*end) return 1;
             continue;
         }
+#ifdef __REACTOS__
+        if (!wcscmp( argv[i], L"--" ))
+        {
+            client_cmdline = skip_cmdline_args( GetCommandLineW(), i + 1 );
+            break;
+        }
+#endif
         FIXME( "unknown option %s\n", debugstr_w(argv[i]) );
         return 1;
     }
 
+#ifdef __REACTOS__
+    if (!console.server)
+    {
+        if (!(console.server = create_host_server()))
+        {
+            ERR( "cannot create a console server\n" );
+            return 1;
+        }
+        own_server = TRUE;
+    }
+#else
     if (!console.server)
     {
         ERR( "no server handle\n" );
         return 1;
     }
+#endif
 
     if (!width)  width = 80;
     if (!height) height = 150;
@@ -4778,6 +4916,9 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         ShowWindow( console.win, (si.dwFlags & STARTF_USESHOWWINDOW) ? si.wShowWindow : SW_SHOW );
     }
 
+#ifdef __REACTOS__
+    if (own_server && !start_client( console.server, client_cmdline )) return 1;
+#endif
     ret = main_loop( &console, signal );
     teardown( &console );
 

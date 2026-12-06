@@ -12,6 +12,7 @@ list(APPEND SOURCE
     misc.c
     name.c
     print.c
+    privs.c
     query.c
     sc.c
     sdset.c
