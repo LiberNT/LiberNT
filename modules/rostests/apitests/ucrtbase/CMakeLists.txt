@@ -238,6 +238,7 @@ list(APPEND SOURCE
     secure_fmtout.c
     secure_strtime.c
     secure_streamout.c
+    secure_scanstr.c
     testlist.c
     _mbctohira_l.c
 )
