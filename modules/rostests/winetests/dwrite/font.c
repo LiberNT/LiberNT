@@ -9382,7 +9382,7 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
 }
 
 static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResource *resource,
-        BOOL force_integer_ppem)
+        unsigned int variant)
 {
     static const WCHAR text[] = L"AB";
     static const DWRITE_MATRIX transforms[] =
@@ -9398,12 +9398,16 @@ static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWrite
     expected[][2][2] =
     {
         {{{1188, 26.4f}, {1200, 26.136f}}, {{1212, 27.192f}, {1236, 26.664f}}},
-        {{{2036, 22.3974609375f}, {2085, 21.87109375f}}, {{2085, 23.203125f}, {2160, 22.3974609375f}}}
+        {{{2036, 22.3974609375f}, {2085, 21.87109375f}}, {{2085, 23.203125f}, {2160, 22.3974609375f}}},
+        {{{1150, 25.3f}, {1150, 25.3f}}, {{1150, 25.3f}, {1150, 25.3f}}},
+        {{{1200, 26.4f}, {1200, 26.4f}}, {{1200, 26.4f}, {1200, 26.4f}}}
     };
     static const UINT32 heights[][2][3][2] =
     {
         {{{1200, 1188}, {1188, 1200}, {1214, 1214}}, {{1236, 1212}, {1212, 1236}, {1250, 1250}}},
-        {{{2085, 2036}, {2036, 2085}, {2048, 2048}}, {{2160, 2085}, {2085, 2160}, {2121, 2121}}}
+        {{{2085, 2036}, {2036, 2085}, {2048, 2048}}, {{2160, 2085}, {2085, 2160}, {2121, 2121}}},
+        {{{1150, 1150}, {1150, 1150}, {1150, 1150}}, {{1150, 1150}, {1150, 1150}, {1150, 1150}}},
+        {{{1200, 1200}, {1200, 1200}, {1200, 1200}}, {{1200, 1200}, {1200, 1200}, {1200, 1200}}}
     };
     const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
     const DWRITE_SCRIPT_ANALYSIS analysis = {0};
@@ -9427,8 +9431,8 @@ static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWrite
     for (bold = 0; bold < 2; ++bold)
     {
         hr = IDWriteFontResource_CreateFontFace(resource, bold ? DWRITE_FONT_SIMULATIONS_BOLD :
-                DWRITE_FONT_SIMULATIONS_NONE, &width, 1, &face);
-        ok(hr == S_OK, "Creating the nonuniform test face %u/%u returned %#lx.\n", force_integer_ppem, bold, hr);
+                DWRITE_FONT_SIMULATIONS_NONE, variant == 3 ? NULL : &width, variant != 3, &face);
+        ok(hr == S_OK, "Creating the nonuniform test face %u/%u returned %#lx.\n", variant, bold, hr);
         if (FAILED(hr)) continue;
 
         count = 0;
@@ -9445,18 +9449,18 @@ static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWrite
                             natural, TRUE, count, glyphs, advances);
                     ok(hr == S_OK, "Reading nonuniform GDI advances returned %#lx.\n", hr);
                     if (SUCCEEDED(hr))
-                        ok(advances[0] == expected[force_integer_ppem][bold][i].advance,
+                        ok(advances[0] == expected[variant][bold][i].advance,
                                 "Nonuniform GDI advance %u/%u/%u/%u was %d.\n",
-                                force_integer_ppem, bold, i, natural, advances[0]);
+                                variant, bold, i, natural, advances[0]);
 
                     hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
                             2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 22.0f, 1.25f, &transforms[i],
                             natural, TRUE, FALSE, &analysis, L"en-us", NULL, NULL, 0, placements, offsets);
                     ok(hr == S_OK, "Reading nonuniform GDI placements returned %#lx.\n", hr);
                     if (SUCCEEDED(hr))
-                        ok(float_eq(placements[0], expected[force_integer_ppem][bold][i].placement),
+                        ok(float_eq(placements[0], expected[variant][bold][i].placement),
                                 "Nonuniform GDI placement %u/%u/%u/%u was %.8f.\n",
-                                force_integer_ppem, bold, i, natural, placements[0]);
+                                variant, bold, i, natural, placements[0]);
                 }
             }
             for (i = 0; i < ARRAY_SIZE(heights[0][0]); ++i)
@@ -9470,9 +9474,9 @@ static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWrite
                                 glyphs, count, metrics, sideways);
                         ok(hr == S_OK, "Reading GDI advance heights returned %#lx.\n", hr);
                         if (SUCCEEDED(hr))
-                            ok(metrics[0].advanceHeight == heights[force_integer_ppem][bold][i][sideways],
+                            ok(metrics[0].advanceHeight == heights[variant][bold][i][sideways],
                                     "GDI advance height %u/%u/%u/%u/%u was %u.\n",
-                                    force_integer_ppem, bold, i, natural, sideways, metrics[0].advanceHeight);
+                                    variant, bold, i, natural, sideways, metrics[0].advanceHeight);
                     }
             }
         }
@@ -9522,7 +9526,7 @@ static void test_variable_glyph_advances(void)
     ok(hr == S_OK, "Creating the fixture reference returned %#lx.\n", hr);
     if (FAILED(hr)) goto unregister_loader;
 
-    for (index = 0; index < 10; ++index)
+    for (index = 0; index < 12; ++index)
     {
         IDWriteFontResource *font_resource;
 
@@ -9535,10 +9539,12 @@ static void test_variable_glyph_advances(void)
                 check_gdi_wide_placements(factory, font_resource);
             else if (index < 7)
                 check_sideways_advances(factory, font_resource, index - 4);
-            else if (index > 7)
+            else if (index == 8 || index == 9)
                 check_sideways_advances(factory, font_resource, index == 8 ? 1 : 2);
             if (index == 5 || index == 7)
                 check_nonuniform_sideways_advances(factory, font_resource, index == 7);
+            else if (index >= 10)
+                check_nonuniform_sideways_advances(factory, font_resource, index - 8);
             IDWriteFontResource_Release(font_resource);
             continue;
         }

@@ -1534,8 +1534,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         SCALE_METRIC(rightSideBearing);
         SCALE_METRIC(topSideBearing);
         if (height_size > 0.0f && isfinite(height_size))
-            ret->advanceHeight = fontface_get_gdi_vertical_advance(fontface, height_size, design.advanceHeight,
-                    nonuniform);
+            ret->advanceHeight = (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) ? design.advanceHeight :
+                    fontface_get_gdi_vertical_advance(fontface, height_size, design.advanceHeight, nonuniform);
         else
             SCALE_METRIC(advanceHeight);
         SCALE_METRIC(bottomSideBearing);
@@ -1647,7 +1647,7 @@ static BOOL WINAPI dwritefontface1_IsMonospacedFont(IDWriteFontFace5 *iface)
 }
 
 static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_MEASURING_MODE measuring_mode,
-        float size, UINT16 glyph, BOOL is_sideways, BOOL nonuniform)
+        float size, UINT16 glyph, BOOL is_sideways, BOOL nonuniform, BOOL use_design_height)
 {
     unsigned int adjustment = fontface_get_design_bold_adjustment(fontface);
     UINT32 height;
@@ -1675,6 +1675,7 @@ static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_
             if (is_sideways)
             {
                 if (FAILED(fontface_get_vertical_design_advance(fontface, glyph, FALSE, &height))) return 0;
+                if (use_design_height) return height;
                 return fontface_get_gdi_vertical_advance(fontface, size, height, nonuniform);
             }
             return fontface_get_gdi_design_advance(fontface, measuring_mode, size, glyph);
@@ -1709,7 +1710,7 @@ static HRESULT WINAPI dwritefontface1_GetDesignGlyphAdvances(IDWriteFontFace5 *i
     for (i = 0; i < glyph_count; ++i)
     {
         advances[i] = fontface_get_design_advance(fontface, DWRITE_MEASURING_MODE_NATURAL,
-                fontface->metrics.designUnitsPerEm, glyphs[i], is_sideways, FALSE);
+                fontface->metrics.designUnitsPerEm, glyphs[i], is_sideways, FALSE, FALSE);
     }
     LeaveCriticalSection(&fontface->cs);
 
@@ -1722,6 +1723,7 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
     DWRITE_MEASURING_MODE measuring_mode;
+    BOOL use_design_height = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
     BOOL nonuniform = FALSE;
     UINT32 i;
     float size;
@@ -1745,7 +1747,8 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
     EnterCriticalSection(&fontface->cs);
     for (i = 0; i < glyph_count; ++i)
     {
-        advances[i] = fontface_get_design_advance(fontface, measuring_mode, size, glyphs[i], is_sideways, nonuniform);
+        advances[i] = fontface_get_design_advance(fontface, measuring_mode, size, glyphs[i], is_sideways, nonuniform,
+                use_design_height);
     }
     LeaveCriticalSection(&fontface->cs);
 
@@ -7275,16 +7278,22 @@ float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRIT
         BOOL use_nonuniform_scale)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
-    BOOL nonuniform = FALSE;
+    BOOL nonuniform = FALSE, use_design_height = FALSE;
+    float scale_x, scale_y;
     int advance;
 
     use_nonuniform_scale = use_nonuniform_scale && is_sideways;
     if (measuring_mode != DWRITE_MEASURING_MODE_NATURAL)
+    {
         ppdip *= fontface_get_gdi_transform_scale(transform, use_nonuniform_scale,
                 use_nonuniform_scale ? &nonuniform : NULL);
+        use_design_height = use_nonuniform_scale && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) &&
+                fontface_get_gdi_transform_scales(transform, &scale_x, &scale_y);
+    }
 
     EnterCriticalSection(&fontface->cs);
-    advance = fontface_get_design_advance(fontface, measuring_mode, emsize * ppdip, glyph, is_sideways, nonuniform);
+    advance = fontface_get_design_advance(fontface, measuring_mode, emsize * ppdip, glyph, is_sideways, nonuniform,
+            use_design_height);
     LeaveCriticalSection(&fontface->cs);
 
     switch (measuring_mode)
@@ -7753,7 +7762,8 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
             if (!run->isSideways)
             {
                 EnterCriticalSection(&fontface->cs);
-                advance = fontface_get_design_advance(fontface, measuring_mode, transformed_em, glyph, FALSE, FALSE);
+                advance = fontface_get_design_advance(fontface, measuring_mode, transformed_em, glyph, FALSE, FALSE,
+                        FALSE);
                 LeaveCriticalSection(&fontface->cs);
             }
 
