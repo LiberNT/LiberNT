@@ -52,10 +52,16 @@ On an installed AMD64 system with a basic display adapter, select
 or install the matching AMD64 MSI from the Mesa payload release. Restart
 after installing it so applications see the new graphics driver registration.
 
-On QEMU standard VGA, the package restored Direct3D 10 and 11 device creation
-on an image without the Vulkan loader. After building and installing a
-separate AMD64 image with the loader, the Mesa 26.2.2-2 MSI and a restart
-enabled both default and WARP Direct3D 12 device creation through Lavapipe.
+On QEMU standard VGA, the Mesa 26.2.2-2 AMD64 MSI restored Direct3D 10 and 11
+device creation on an image without the Vulkan loader. On that image,
+Direct3D 11 hardware and WARP requests at feature level 11_0 both drew a
+test triangle and read back the expected pixels. The Direct3D 11 benchmark
+in the LiberX Diagnostic Tool also rendered and completed. Forcing the
+D3DWine Vulkan renderer returned `DXGI_ERROR_UNSUPPORTED` on that image.
+
+After building and installing a separate AMD64 image with the loader, the
+same MSI and a restart enabled both default and WARP Direct3D 12 device
+creation through Lavapipe.
 
 For a source-built image, run `scripts/feeds update mesa` before configuring
 the build to include `vulkan-1.dll`. If CMake prints that the Mesa feed is
