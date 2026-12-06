@@ -584,11 +584,19 @@ struct glyph_image_origins
     D2D1_POINT_2L left, right, top, bottom;
 };
 
+struct glyph_image_fixture
+{
+    const WCHAR *filename;
+    UINT32 sizes[2];
+    struct glyph_image_origins origins[2];
+    UINT32 missing_codepoint;
+};
+
 static void test_png_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *path,
-        const struct glyph_image_origins *origins)
+        const struct glyph_image_fixture *fixture)
 {
     static const UINT32 codepoints[] = {0x1f600, 0x2764};
-    static const UINT32 expected_sizes[] = {3390, 1145};
+    const struct glyph_image_origins *origins = fixture->origins;
     static const UINT32 sizes[] = {16, 109, 200};
     static const BYTE signature[] = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
     IDWriteFontFaceReference1 *reference;
@@ -596,7 +604,7 @@ static void test_png_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *pat
     DWRITE_GLYPH_IMAGE_DATA data = {0};
     IDWriteFontFace5 *face;
     IDWriteFontFile *file;
-    UINT16 glyphs[ARRAYSIZE(codepoints)];
+    UINT16 glyphs[ARRAYSIZE(codepoints)] = {0}, missing_glyph = 0;
     UINT32 ids[ARRAYSIZE(codepoints)] = {0}, i, j;
     void *context = NULL;
     HRESULT hr;
@@ -640,7 +648,7 @@ static void test_png_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *pat
                 ok(hr == S_OK, "Glyph %u at %u ppem returned %#lx.\n", glyphs[i], sizes[j], hr);
                 if (FAILED(hr))
                     continue;
-                ok(data.imageDataSize == expected_sizes[i] && data.imageData &&
+                ok(data.imageDataSize == fixture->sizes[i] && data.imageData &&
                    data.imageDataSize >= sizeof(signature) && !memcmp(data.imageData, signature, sizeof(signature)),
                    "Glyph %u at %u ppem returned %u bytes of image data.\n", glyphs[i], sizes[j], data.imageDataSize);
                 ok(data.pixelsPerEm == 109 && data.pixelSize.width == 136 && data.pixelSize.height == 128,
@@ -663,7 +671,20 @@ static void test_png_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *pat
         }
         ok(ids[0] != ids[1], "Distinct PNG images returned the same ID %u.\n", ids[0]);
     }
-    hr = IDWriteFontFace5_GetGlyphImageData(face, 0, 109, DWRITE_GLYPH_IMAGE_FORMATS_PNG, &data, &context);
+    if (fixture->missing_codepoint)
+    {
+        hr = IDWriteFontFace5_GetGlyphIndices(face, &fixture->missing_codepoint, 1, &missing_glyph);
+        ok(hr == S_OK && missing_glyph > min(glyphs[0], glyphs[1]) && missing_glyph < max(glyphs[0], glyphs[1]),
+           "Expected a glyph in the sparse range, got %u and HRESULT %#lx.\n", missing_glyph, hr);
+        if (SUCCEEDED(hr))
+        {
+            formats = DWRITE_GLYPH_IMAGE_FORMATS_PNG;
+            hr = IDWriteFontFace5_GetGlyphImageFormats_(face, missing_glyph, 109, 109, &formats);
+            ok(hr == S_OK && formats == DWRITE_GLYPH_IMAGE_FORMATS_NONE,
+               "Sparse glyph %u returned %#lx, formats %#x.\n", missing_glyph, hr, formats);
+        }
+    }
+    hr = IDWriteFontFace5_GetGlyphImageData(face, missing_glyph, 109, DWRITE_GLYPH_IMAGE_FORMATS_PNG, &data, &context);
     ok(hr == S_OK && !data.imageData && !data.imageDataSize && !context,
        "The glyph without a PNG image returned %#lx and %u bytes.\n", hr, data.imageDataSize);
     if (SUCCEEDED(hr) && data.imageData)
@@ -4422,21 +4443,24 @@ START_TEST(FontAxisMetadata)
          DWRITE_FONT_AXIS_ATTRIBUTES_NONE, L"Detail", 2, 3.0f, 3.0f, L"Plain"},
     };
     static const struct axis_fixture tahoma = {L"tahoma.ttf", 400.0f, 0.0f, 0.0f, FALSE, FALSE};
-    static const struct glyph_image_origins png_origins[] =
+    static const struct glyph_image_fixture png_fixture =
     {
-        {{0, 101}, {136, 101}, {68, 101}, {68, 234}},
-        {{0, 101}, {136, 101}, {68, 101}, {68, 234}},
+        NULL, {3390, 1145},
+        {{{0, 101}, {136, 101}, {68, 101}, {68, 234}}, {{0, 101}, {136, 101}, {68, 101}, {68, 234}}},
     };
-    static const struct
+    static const struct glyph_image_fixture bitmap_metrics[] =
     {
-        const WCHAR *filename;
-        struct glyph_image_origins origins[2];
-    } bitmap_metrics[] =
+        {L"BIG.TTF", {3390, 1145}, {{{3, 97}, {143, 97}, {68, 97}, {68, 230}},
+                                    {{-5, 104}, {133, 104}, {68, 104}, {68, 237}}}},
+        {L"CONST.TTF", {3390, 1145}, {{{3, 97}, {143, 97}, {66, 7}, {66, 154}},
+                                      {{-5, 104}, {133, 104}, {62, 11}, {62, 162}}}},
+    };
+    static const struct glyph_image_fixture bitmap_sparse[] =
     {
-        {L"BIG.TTF", {{{3, 97}, {143, 97}, {68, 97}, {68, 230}},
-                      {{-5, 104}, {133, 104}, {68, 104}, {68, 237}}}},
-        {L"CONST.TTF", {{{3, 97}, {143, 97}, {66, 7}, {66, 154}},
-                        {{-5, 104}, {133, 104}, {62, 11}, {62, 162}}}},
+        {L"SPARSE4.TTF", {3390, 1145}, {{{0, 101}, {136, 101}, {68, 101}, {68, 234}},
+                                        {{0, 101}, {136, 101}, {68, 101}, {68, 234}}}, 0x1f308},
+        {L"SPARSE5.TTF", {1145, 1145}, {{{3, 97}, {143, 97}, {66, 7}, {66, 154}},
+                                        {{3, 97}, {143, 97}, {66, 7}, {66, 154}}}, 0x1f308},
     };
     WCHAR directory[MAX_PATH], installed[2];
     IDWriteFactory7 *factory;
@@ -4517,7 +4541,7 @@ START_TEST(FontAxisMetadata)
     test_system_font_expiration();
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_FIXTURE", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
-        test_png_glyph_image_data(factory, directory, png_origins);
+        test_png_glyph_image_data(factory, directory, &png_fixture);
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_METRICS_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
     {
@@ -4525,7 +4549,16 @@ START_TEST(FontAxisMetadata)
 
         for (i = 0; i < ARRAYSIZE(bitmap_metrics); ++i)
             if (make_font_path(path, ARRAYSIZE(path), directory, bitmap_metrics[i].filename))
-                test_png_glyph_image_data(factory, path, bitmap_metrics[i].origins);
+                test_png_glyph_image_data(factory, path, &bitmap_metrics[i]);
+    }
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_SPARSE_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+    {
+        WCHAR path[MAX_PATH];
+
+        for (i = 0; i < ARRAYSIZE(bitmap_sparse); ++i)
+            if (make_font_path(path, ARRAYSIZE(path), directory, bitmap_sparse[i].filename))
+                test_png_glyph_image_data(factory, path, &bitmap_sparse[i]);
     }
     IDWriteFactory7_Release(factory);
 }
