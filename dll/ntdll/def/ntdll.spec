@@ -2116,6 +2116,7 @@
 @ cdecl strtol(str ptr long)
 @ cdecl strtoul(str ptr long)
 @ varargs swprintf(ptr wstr) _swprintf # Non-conforming swprintf
+@ varargs swprintf_s(ptr long wstr)
 @ varargs swscanf_s(wstr wstr)
 @ cdecl tan(double)
 @ cdecl tolower(long)
