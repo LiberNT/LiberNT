@@ -630,65 +630,23 @@ Done:
     return Status;
 }
 
-_Function_class_(IRP_MJ_SET_EA)
-_Function_class_(DRIVER_DISPATCH)
 NTSTATUS
-NTAPI
-NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
-            _Inout_ PIRP Irp)
+NtfsPrepareEaUpdates(_In_reads_bytes_(InputLength) PUCHAR Input,
+                     _In_ ULONG InputLength,
+                     _In_ BOOLEAN AllowKernelEa,
+                     _Out_ NtfsExtendedAttributeUpdate** Result,
+                     _Out_ PULONG Count,
+                     _Out_ PULONG ErrorOffset)
 {
-    /* Overview:
-     * Sets extended attributes of files.
-     * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-set-ea
-     */
-
     PFILE_FULL_EA_INFORMATION Entry;
-    PFileContextBlock FileCB;
-    PFILE_OBJECT FileObject;
-    PIO_STACK_LOCATION IrpSp;
-    PVolumeContextBlock VolCB;
     NtfsExtendedAttributeUpdate* Updates = NULL;
-    PUCHAR Input;
-    ULONG EntryCount = 0;
-    ULONG EntryIndex;
-    ULONG UpdateCount = 0;
-    ULONG ErrorOffset = 0;
-    ULONG InputLength;
-    ULONG NameIndex;
-    ULONG Offset;
-    BOOLEAN ResourceAcquired = FALSE;
+    ULONG EntryCount = 0, EntryIndex, UpdateCount = 0;
+    ULONG NameIndex, Offset;
     NTSTATUS Status;
 
-    PAGED_CODE();
-
-    Irp->IoStatus.Information = 0;
-    IrpSp = IoGetCurrentIrpStackLocation(Irp);
-    FileObject = IrpSp->FileObject;
-    FileCB = NtfsGetFileContext(FileObject);
-    VolCB = VolumeDeviceObject
-        ? (PVolumeContextBlock)
-            VolumeDeviceObject->DeviceExtension
-        : NULL;
-    if (!FileObject || !FileCB || !FileCB->FileRec ||
-        !VolCB || !VolCB->DiskVolume)
-    {
-        Status = STATUS_INVALID_PARAMETER;
-        goto Done;
-    }
-    if (Irp->RequestorMode == UserMode &&
-        !(FileCB->DesiredAccess & FILE_WRITE_EA))
-    {
-        Status = STATUS_ACCESS_DENIED;
-        goto Done;
-    }
-    if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
-    {
-        Status = STATUS_MEDIA_WRITE_PROTECTED;
-        goto Done;
-    }
-
-    InputLength = IrpSp->Parameters.SetEa.Length;
-    Input = (PUCHAR)GetBuffer(Irp);
+    *Result = NULL;
+    *Count = 0;
+    *ErrorOffset = 0;
     if (InputLength == 0)
     {
         Status = STATUS_EA_LIST_INCONSISTENT;
@@ -703,10 +661,9 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     Status = IoCheckEaBufferValidity(
         (PFILE_FULL_EA_INFORMATION)Input,
         InputLength,
-        &ErrorOffset);
+        ErrorOffset);
     if (!NT_SUCCESS(Status))
     {
-        Irp->IoStatus.Information = ErrorOffset;
         goto Done;
     }
 
@@ -748,14 +705,14 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Entry->EaNameLength == 0xff)
         {
             Status = STATUS_INVALID_EA_NAME;
-            Irp->IoStatus.Information = Offset;
+            *ErrorOffset = Offset;
             goto Done;
         }
         if (Entry->Flags != 0 &&
             Entry->Flags != FILE_NEED_EA)
         {
             Status = STATUS_INVALID_EA_NAME;
-            Irp->IoStatus.Information = Offset;
+            *ErrorOffset = Offset;
             goto Done;
         }
         for (NameIndex = 0;
@@ -766,7 +723,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                     (UCHAR)Entry->EaName[NameIndex]))
             {
                 Status = STATUS_INVALID_EA_NAME;
-                Irp->IoStatus.Information = Offset;
+                *ErrorOffset = Offset;
                 goto Done;
             }
         }
@@ -775,7 +732,7 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             Offset += Entry->NextEntryOffset;
 
         /* A kernel EA changes only through IRP_MN_KERNEL_CALL; anyone else's request for it succeeds without effect */
-        if (IrpSp->MinorFunction != IRP_MN_KERNEL_CALL &&
+        if (!AllowKernelEa &&
             NtfsIsKernelEaName((const UCHAR*)Entry->EaName, Entry->EaNameLength))
         {
             continue;
@@ -799,7 +756,78 @@ NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         UpdateCount++;
     }
 
-    Status = STATUS_SUCCESS;
+    *Result = Updates;
+    *Count = UpdateCount;
+    return STATUS_SUCCESS;
+
+Done:
+    if (Updates)
+        ExFreePoolWithTag(Updates, TAG_NTFS);
+    return Status;
+}
+
+_Function_class_(IRP_MJ_SET_EA)
+_Function_class_(DRIVER_DISPATCH)
+NTSTATUS
+NTAPI
+NtfsFsdSetEa(_In_ PDEVICE_OBJECT VolumeDeviceObject,
+            _Inout_ PIRP Irp)
+{
+    /* Overview:
+     * Sets extended attributes of files.
+     * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-set-ea
+     */
+
+    PFileContextBlock FileCB;
+    PFILE_OBJECT FileObject;
+    PIO_STACK_LOCATION IrpSp;
+    PVolumeContextBlock VolCB;
+    NtfsExtendedAttributeUpdate* Updates = NULL;
+    PUCHAR Input;
+    ULONG UpdateCount = 0;
+    ULONG ErrorOffset = 0;
+    ULONG InputLength;
+    BOOLEAN ResourceAcquired = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Irp->IoStatus.Information = 0;
+    IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    FileObject = IrpSp->FileObject;
+    FileCB = NtfsGetFileContext(FileObject);
+    VolCB = VolumeDeviceObject
+        ? (PVolumeContextBlock)
+            VolumeDeviceObject->DeviceExtension
+        : NULL;
+    if (!FileObject || !FileCB || !FileCB->FileRec ||
+        !VolCB || !VolCB->DiskVolume)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto Done;
+    }
+    if (Irp->RequestorMode == UserMode &&
+        !(FileCB->DesiredAccess & FILE_WRITE_EA))
+    {
+        Status = STATUS_ACCESS_DENIED;
+        goto Done;
+    }
+    if (NtfsVolumeIsReadOnly(VolCB->DiskVolume))
+    {
+        Status = STATUS_MEDIA_WRITE_PROTECTED;
+        goto Done;
+    }
+
+    InputLength = IrpSp->Parameters.SetEa.Length;
+    Input = (PUCHAR)GetBuffer(Irp);
+    Status = NtfsPrepareEaUpdates(Input, InputLength,
+                                  IrpSp->MinorFunction == IRP_MN_KERNEL_CALL,
+                                  &Updates, &UpdateCount, &ErrorOffset);
+    if (!NT_SUCCESS(Status))
+    {
+        Irp->IoStatus.Information = ErrorOffset;
+        goto Done;
+    }
     if (UpdateCount != 0)
     {
         KeEnterCriticalRegion();
