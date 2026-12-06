@@ -265,7 +265,11 @@ system_fallback_config[] =
     { "0800-083F",              L"Noto Sans Samaritan" },
     { "0840-085F",              L"Noto Sans Mandaic" },
 
+#ifdef __REACTOS__
+    { "0900-097F",              L"Noto Sans Devanagari, FreeSans" },
+#else
     { "0900-097F",              L"Noto Sans Devanagari" },
+#endif
     { "0980-09FF",              L"Noto Sans Bengali" },
     { "0A00-0A7F",              L"Noto Sans Gurmukhi" },
     { "0A80-0AFF",              L"Noto Sans Gujarati" },
