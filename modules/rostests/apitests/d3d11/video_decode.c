@@ -7,7 +7,7 @@
 
 #define COBJMACROS
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxva.h>
 #include <wine/test.h>
 
@@ -513,6 +513,101 @@ static void DecodeIdrFrame(ID3D11VideoDecoder *Decoder, ID3D11VideoDecoderOutput
         CheckDecodedFrame(Output, FRAME_SIZE, IDR_LUMA_CRC, IDR_CHROMA_CRC, "H.264");
 }
 
+static void DecodeIdrFrame1(ID3D11VideoContext1 *Context1, ID3D11VideoDecoder *Decoder,
+                            ID3D11VideoDecoderOutputView *View, ID3D11Texture2D *Output)
+{
+    D3D11_VIDEO_DECODER_BUFFER_DESC1 Buffers1[4];
+    D3D11_VIDEO_DECODER_BUFFER_DESC Buffers[4];
+    DXVA_PicParams_H264 Params;
+    DXVA_Qmatrix_H264 Matrix;
+    DXVA_Slice_H264_Short Slice;
+    UINT Padded = (sizeof(IdrSlice) + 127) & ~127u;
+    BOOL Filled = TRUE;
+    UINT i;
+    HRESULT hr;
+
+    FillPictureParameters(&Params);
+    Params.StatusReportFeedbackNumber = 2;
+    memset(&Matrix, 16, sizeof(Matrix));
+    ZeroMemory(&Slice, sizeof(Slice));
+    Slice.SliceBytesInBuffer = Padded;
+    hr = ID3D11VideoContext1_DecoderBeginFrame(Context1, Decoder, View, 0, NULL);
+    ok(hr == S_OK, "DecoderBeginFrame(context1) returned 0x%08lx\n", hr);
+    if (hr != S_OK)
+        return;
+    Filled &= FillBuffer(Decoder, D3D11_VIDEO_DECODER_BUFFER_PICTURE_PARAMETERS, &Params, sizeof(Params), sizeof(Params),
+                         &Buffers[0]);
+    Filled &= FillBuffer(Decoder, D3D11_VIDEO_DECODER_BUFFER_INVERSE_QUANTIZATION_MATRIX, &Matrix, sizeof(Matrix),
+                         sizeof(Matrix), &Buffers[1]);
+    Filled &= FillBuffer(Decoder, D3D11_VIDEO_DECODER_BUFFER_SLICE_CONTROL, &Slice, sizeof(Slice), sizeof(Slice),
+                         &Buffers[2]);
+    Filled &= FillBuffer(Decoder, D3D11_VIDEO_DECODER_BUFFER_BITSTREAM, IdrSlice, sizeof(IdrSlice), Padded, &Buffers[3]);
+    ZeroMemory(Buffers1, sizeof(Buffers1));
+    for (i = 0; i < ARRAYSIZE(Buffers1); ++i)
+    {
+        Buffers1[i].BufferType = Buffers[i].BufferType;
+        Buffers1[i].DataSize = Buffers[i].DataSize;
+    }
+    if (Filled)
+    {
+        hr = ID3D11VideoContext1_SubmitDecoderBuffers1(Context1, Decoder, ARRAYSIZE(Buffers1), Buffers1);
+        ok(hr == S_OK, "SubmitDecoderBuffers1 returned 0x%08lx\n", hr);
+    }
+    hr = ID3D11VideoContext1_DecoderEndFrame(Context1, Decoder);
+    ok(hr == S_OK, "DecoderEndFrame(context1) returned 0x%08lx\n", hr);
+    if (Filled)
+        CheckDecodedFrame(Output, FRAME_SIZE, IDR_LUMA_CRC, IDR_CHROMA_CRC, "H.264 SubmitDecoderBuffers1");
+}
+
+static void TestSubmitBuffers1(ID3D11VideoDecoder *Decoder, const D3D11_TEXTURE2D_DESC *TextureDesc,
+                               const D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC *ViewDesc)
+{
+    ID3D11VideoDecoderOutputView *View = NULL;
+    ID3D11VideoContext1 *Context1 = NULL;
+    ID3D11Texture2D *Texture = NULL;
+    HRESULT hr;
+
+    hr = ID3D11VideoContext_QueryInterface(VideoContext, &IID_ID3D11VideoContext1, (void **)&Context1);
+    ok(hr == S_OK, "QueryInterface(ID3D11VideoContext1) returned 0x%08lx\n", hr);
+    if (hr != S_OK)
+        return;
+    hr = ID3D11Device_CreateTexture2D(Device, TextureDesc, NULL, &Texture);
+    ok(hr == S_OK, "CreateTexture2D(second NV12 decoder) returned 0x%08lx\n", hr);
+    if (hr == S_OK)
+    {
+        hr = ID3D11VideoDevice_CreateVideoDecoderOutputView(Video, (ID3D11Resource *)Texture, ViewDesc, &View);
+        ok(hr == S_OK, "CreateVideoDecoderOutputView(second) returned 0x%08lx\n", hr);
+        if (hr == S_OK)
+        {
+            DecodeIdrFrame1(Context1, Decoder, View, Texture);
+            ID3D11VideoDecoderOutputView_Release(View);
+        }
+        ID3D11Texture2D_Release(Texture);
+    }
+    ID3D11VideoContext1_Release(Context1);
+}
+
+static void TestVideoDevice1(void)
+{
+    static const DXGI_RATIONAL Rate = { 30, 1 };
+    ID3D11VideoDevice1 *Video1 = NULL;
+    UINT Caps = 0xcccccccc;
+    HRESULT hr;
+
+    hr = ID3D11VideoDevice_QueryInterface(Video, &IID_ID3D11VideoDevice1, (void **)&Video1);
+    ok(hr == S_OK, "QueryInterface(ID3D11VideoDevice1) returned 0x%08lx\n", hr);
+    if (hr != S_OK)
+        return;
+    hr = ID3D11VideoDevice1_GetVideoDecoderCaps(Video1, &H264Profile, 1920, 1080, &Rate, 8000000, NULL, &Caps);
+    ok(hr == S_OK, "GetVideoDecoderCaps(H.264 1080p) returned 0x%08lx\n", hr);
+    ok(Caps == 0, "H.264 1080p decoder caps %#x\n", Caps);
+    Caps = 0xcccccccc;
+    hr = ID3D11VideoDevice1_GetVideoDecoderCaps(Video1, &Vp9Profile0, 3840, 2160, &Rate, 20000000, NULL, &Caps);
+    ok(hr == S_OK, "GetVideoDecoderCaps(VP9 2160p) returned 0x%08lx\n", hr);
+    ok(Caps == 0, "VP9 2160p decoder caps %#x\n", Caps);
+    ID3D11VideoDevice1_Release(Video1);
+}
+
 static void TestH264Decoder(void)
 {
     D3D11_VIDEO_DECODER_DESC Desc = { H264Profile, FRAME_SIZE, FRAME_SIZE, DXGI_FORMAT_NV12 }, OutDesc;
@@ -565,6 +660,7 @@ static void TestH264Decoder(void)
             ID3D11VideoDecoderOutputView_GetDesc(View, &OutViewDesc);
             ok(!memcmp(&OutViewDesc, &ViewDesc, sizeof(ViewDesc)), "output view description differs\n");
             DecodeIdrFrame(Decoder, View, Texture);
+            TestSubmitBuffers1(Decoder, &TextureDesc, &ViewDesc);
             ID3D11VideoDecoderOutputView_Release(View);
         }
         ID3D11Texture2D_Release(Texture);
@@ -825,6 +921,7 @@ START_TEST(video_decode)
         TestProfiles();
         TestFormats();
         TestH264Decoder();
+        TestVideoDevice1();
         TestKeyFrameDecoder(&Vp9Profile0, VP9_SIZE, "VP9", DecodeVp9KeyFrame);
         TestKeyFrameDecoder(&Av1Profile0, AV1_SIZE, "AV1", DecodeAv1KeyFrame);
         TestOptionalDecoder(&Vp9Profile0, "VP9 profile 0");
