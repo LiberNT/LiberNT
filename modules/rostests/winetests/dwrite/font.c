@@ -9853,6 +9853,17 @@ static void test_UnpackFontFile(void)
                 ok(!memcmp(fragment, header, sizeof(header)), "Unexpected sfnt header.\n");
                 IDWriteFontFileStream_ReleaseFileFragment(stream, context);
             }
+            if (size)
+            {
+                hr = IDWriteFontFileStream_ReadFileFragment(stream, &fragment, size - 1, 1, &context);
+                ok(hr == S_OK, "Reading the last byte returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    IDWriteFontFileStream_ReleaseFileFragment(stream, context);
+                hr = IDWriteFontFileStream_ReadFileFragment(stream, &fragment, size, 0, &context);
+                ok(hr == S_OK, "Reading an empty fragment at EOF returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    IDWriteFontFileStream_ReleaseFileFragment(stream, context);
+            }
             second = NULL;
             hr = IDWriteFactory5_UnpackFontFile(factory, cases[i].type, cases[i].data, cases[i].size, &second);
             ok(hr == S_OK && second && second != stream, "Second unpack returned %#lx, stream %p.\n", hr, second);
