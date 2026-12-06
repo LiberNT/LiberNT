@@ -156,6 +156,16 @@ foreach(_target IN LISTS WOW64_I386_AUXILIARY_MODULES)
     list(APPEND WOW64_I386_VALIDATION_FILES "${_file}")
 endforeach()
 
+# Catalog the i386 counterparts of the OS DLLs selected by add_cd_file.
+# The nested build declares these exact outputs as byproducts of wow64_i386.
+get_property(_wow64_catalog_targets GLOBAL PROPERTY CI_SYSTEM_TARGETS)
+foreach(_target IN LISTS _wow64_catalog_targets)
+    if(_target IN_LIST WOW64_I386_MODULES OR _target IN_LIST WOW64_I386_AUXILIARY_MODULES)
+        _wow64_get_target_file("${_target}" _file)
+        set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_FILES "${_file}")
+    endif()
+endforeach()
+
 set(WOW64_I386_ALIAS_FILES)
 set(WOW64_I386_ALIAS_SOURCES)
 set(WOW64_I386_ARCH_COMMAND_FILES)
