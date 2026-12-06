@@ -133,6 +133,7 @@ list(APPEND SOURCE
     ordinal_compare.c
     strftime_week.c
     scalbn.c
+    string_search.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
