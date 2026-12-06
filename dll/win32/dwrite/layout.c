@@ -4801,17 +4801,33 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
 #ifdef __REACTOS__
 /* Finds the cluster of a text run that holds a position, counting from the run's first cluster. */
 static UINT32 layout_get_run_cluster(const struct dwrite_textlayout *layout,
-        const struct layout_effective_run *run, UINT32 position)
+        const struct layout_effective_run *run, UINT32 position, UINT32 *start)
 {
     UINT32 cluster, cursor = run->start_position;
 
     for (cluster = run->first_cluster; cluster < layout->cluster_count; ++cluster)
     {
         if (position < cursor + layout->clustermetrics[cluster].length)
+        {
+            if (start)
+                *start = layout->clustermetrics[cluster].isNewline ? position : cursor;
             break;
+        }
         cursor += layout->clustermetrics[cluster].length;
     }
     return cluster;
+}
+
+static UINT32 layout_get_range_boundary(struct dwrite_textlayout *layout, UINT32 position)
+{
+    struct layout_effective_run *run = layout_get_effective_run_for_position(layout, position);
+
+    if (!run)
+        return position;
+    if (run->object)
+        return run->start_position;
+    layout_get_run_cluster(layout, run, position, &position);
+    return position;
 }
 
 static void layout_add_range_metrics(DWRITE_HIT_TEST_METRICS *metrics, UINT32 max_count, UINT32 *count,
@@ -4864,6 +4880,9 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
     }
 
     end = textPosition + min(textLength, layout->length - textPosition);
+    if (end < layout->length)
+        end = layout_get_range_boundary(layout, end);
+    textPosition = layout_get_range_boundary(layout, textPosition);
 
     /* One box per line for each stretch of text or inline object with one bidi level */
     top = layout->metrics.top;
@@ -4872,18 +4891,25 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
         pending = FALSE;
         LIST_FOR_EACH_ENTRY(run, &line->runs, struct layout_effective_run, line_entry)
         {
-            UINT32 first = max(run->start_position, textPosition);
-            UINT32 last = min(run->start_position + run->length, end);
+            UINT32 run_end = run->start_position + run->length;
+            UINT32 first = max(run->start_position, textPosition), last = min(run_end, end);
             BOOL is_text = !run->object || run->trimming;
             float left = run->left + run->align_dx, width = run->width;
 
-            if (first >= last)
+            if (first >= last &&
+                    (textPosition != end || textPosition < run->start_position || textPosition >= run_end))
                 continue;
 
-            if (!run->object && (first != run->start_position || last != run->start_position + run->length))
+            if (run->object && first == last)
             {
-                UINT32 c0 = layout_get_run_cluster(layout, run, first);
-                UINT32 c1 = layout_get_run_cluster(layout, run, last - 1) + 1;
+                if (run->bidi_level & 1)
+                    left += width;
+                width = 0.0f;
+            }
+            else if (!run->object && (first != run->start_position || last != run_end))
+            {
+                UINT32 c0 = layout_get_run_cluster(layout, run, first, NULL);
+                UINT32 c1 = first == last ? c0 : layout_get_run_cluster(layout, run, last - 1, NULL) + 1;
                 float before = get_cluster_range_width(layout, run->first_cluster, c0);
 
                 width = get_cluster_range_width(layout, c0, c1);

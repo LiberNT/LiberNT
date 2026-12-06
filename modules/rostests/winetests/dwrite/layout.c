@@ -7442,6 +7442,20 @@ static void test_HitTestEndPosition(void)
 
 static void test_HitTestTextRange(void)
 {
+    static const struct
+    {
+        UINT32 position, length;
+        UINT32 expected_position, expected_length;
+        BOOL is_text;
+    } cluster_ranges[] =
+    {
+        {0, 1, 0, 0, TRUE},
+        {1, 1, 0, 2, TRUE},
+        {1, 0, 0, 0, TRUE},
+        {2, 1, 2, 0, FALSE},
+        {3, 1, 2, 2, FALSE},
+        {3, 0, 2, 0, FALSE},
+    };
     DWRITE_HIT_TEST_METRICS metrics[10];
     IDWriteInlineObject *inlineobj;
     DWRITE_LINE_METRICS line;
@@ -7449,7 +7463,7 @@ static void test_HitTestTextRange(void)
     IDWriteTextLayout *layout;
     DWRITE_TEXT_RANGE range;
     IDWriteFactory *factory;
-    unsigned int count;
+    unsigned int count, i;
     HRESULT hr;
 
     factory = create_factory();
@@ -7538,8 +7552,33 @@ if (SUCCEEDED(hr))
             metrics[0].textPosition, metrics[0].length);
     ok(!metrics[0].isText, "Unexpected text range.\n");
 }
-    IDWriteInlineObject_Release(inlineobj);
     IDWriteTextLayout_Release(layout);
+
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\x0301" L"bcde", 6, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        range.startPosition = 2;
+        range.length = 2;
+        hr = IDWriteTextLayout_SetInlineObject(layout, inlineobj, range);
+        ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+        for (i = 0; i < ARRAY_SIZE(cluster_ranges); ++i)
+        {
+            hr = IDWriteTextLayout_HitTestTextRange(layout, cluster_ranges[i].position, cluster_ranges[i].length,
+                    0.0f, 0.0f, metrics, ARRAY_SIZE(metrics), &count);
+            ok(hr == S_OK && count == 1, "%u: Expected one range, got %u, hr %#lx.\n", i, count, hr);
+            if (FAILED(hr) || count != 1)
+                continue;
+            ok(metrics[0].textPosition == cluster_ranges[i].expected_position &&
+                    metrics[0].length == cluster_ranges[i].expected_length, "%u: Unexpected range %u, %u.\n",
+                    i, metrics[0].textPosition, metrics[0].length);
+            ok(metrics[0].isText == cluster_ranges[i].is_text &&
+                    (metrics[0].width > 0.0f) == (cluster_ranges[i].expected_length > 0),
+                    "%u: Unexpected text flag %d, width %.8e.\n", i, metrics[0].isText, metrics[0].width);
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteInlineObject_Release(inlineobj);
 
     hr = IDWriteFactory_CreateTextLayout(factory, L"a\r\nb", 4, format, 180.0f, 90.0f, &layout);
     ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
