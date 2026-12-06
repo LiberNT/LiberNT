@@ -285,6 +285,35 @@ CreateDynamicTarget(DWORD Protection, SIZE_T Offset, PVOID *AllocationBase)
 #endif
 }
 
+static PVOID
+CreateReservedViewTarget(VOID)
+{
+#if defined(_M_ARM64)
+    static const DWORD Code[] = { 0x52808fe0, 0xd65f03c0 };
+#elif defined(_M_AMD64)
+    static const BYTE Code[] = { 0xb8, 0x7f, 0x04, 0x00, 0x00, 0xc3 };
+#endif
+#if defined(_M_ARM64) || defined(_M_AMD64)
+    HANDLE Mapping;
+    BYTE *Writer, *Executable;
+
+    Mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_EXECUTE_READWRITE | SEC_RESERVE, 0, 0x10000, NULL);
+    if (Mapping == NULL)
+        return NULL;
+    Writer = MapViewOfFile(Mapping, FILE_MAP_WRITE, 0, 0, 0);
+    Executable = MapViewOfFile(Mapping, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 0, 0);
+    if (Writer == NULL || Executable == NULL)
+        return NULL;
+    if (VirtualAlloc(Writer, 0x1000, MEM_COMMIT, PAGE_READWRITE) == NULL)
+        return NULL;
+    CopyMemory(Writer, Code, sizeof(Code));
+    FlushInstructionCache(GetCurrentProcess(), Executable, sizeof(Code));
+    return Executable;
+#else
+    return NULL;
+#endif
+}
+
 int
 main(int argc, char **argv)
 {
@@ -357,6 +386,14 @@ main(int argc, char **argv)
         if (DynamicTarget == NULL)
             return 0x46;
         return CallIndirect((PFN_CFG_TARGET)DynamicTarget) == 0x47f ? 0 : 0x47;
+    }
+
+    if (!strcmp(argv[1], "mapped-reserved"))
+    {
+        DynamicTarget = CreateReservedViewTarget();
+        if (DynamicTarget == NULL)
+            return 0x52;
+        return CallIndirect((PFN_CFG_TARGET)DynamicTarget) == 0x47f ? 0 : 0x53;
     }
 
     if (!strcmp(argv[1], "dynamic-invalid"))

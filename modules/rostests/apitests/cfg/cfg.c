@@ -54,6 +54,7 @@ static const CFG_CHILD_EXPECTATION ChildExpectations[] =
     {L"invalid-aligned",   STATUS_STACK_BUFFER_OVERRUN},
     {L"invalid-misaligned", CFG_MISALIGNED_EXIT},
     {L"dynamic-default",   0},
+    {L"mapped-reserved",   0},
     {L"dynamic-invalid",   STATUS_STACK_BUFFER_OVERRUN},
     {L"dynamic-register",  0},
     {L"dynamic-marked",    0}
