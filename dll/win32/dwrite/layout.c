@@ -211,6 +211,8 @@ struct layout_line
     struct list runs;  /* Runs for this line, used mainly for reordering. */
     float height;      /* height based on content */
     float baseline;    /* baseline based on content */
+    FLOAT width;
+    FLOAT width_with_whitespace;
     DWRITE_LINE_METRICS1 metrics;
     struct
     {
@@ -2573,8 +2575,10 @@ static HRESULT layout_add_line(struct dwrite_textlayout *layout, UINT32 first_cl
         descent = max(descent, run->height - run->baseline);
     }
 
-    layout->metrics.width = max(width, layout->metrics.width);
-    layout->metrics.widthIncludingTrailingWhitespace = max(width + trailingspacewidth,
+    line->width = width;
+    line->width_with_whitespace = width + trailingspacewidth;
+    layout->metrics.width = max(line->width, layout->metrics.width);
+    layout->metrics.widthIncludingTrailingWhitespace = max(line->width_with_whitespace,
         layout->metrics.widthIncludingTrailingWhitespace);
 
     metrics.height = descent + metrics.baseline;
@@ -4307,21 +4311,58 @@ static HRESULT WINAPI dwritetextlayout_GetLineMetrics(IDWriteTextLayout4 *iface,
     return max_count >= layout->metrics.lineCount ? S_OK : E_NOT_SUFFICIENT_BUFFER;
 }
 
-static HRESULT layout_update_metrics(struct dwrite_textlayout *layout)
+static HRESULT layout_get_reported_metrics(struct dwrite_textlayout *layout, DWRITE_TEXT_METRICS1 *metrics)
 {
-    return layout_compute_effective_runs(layout);
+    BOOL rtl = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    struct layout_hard_break_clip clip;
+    struct layout_line *line;
+    HRESULT hr;
+
+    if (FAILED(hr = layout_compute_effective_runs(layout)))
+        return hr;
+    *metrics = layout->metrics;
+    if (!layout_get_hard_break_clip(layout, &clip))
+        return S_OK;
+
+    metrics->top = clip.paragraph_top;
+    metrics->height = clip.top - clip.paragraph_top;
+    metrics->width = metrics->widthIncludingTrailingWhitespace = 0.0f;
+    LIST_FOR_EACH_ENTRY(line, &layout->lines, struct layout_line, entry)
+    {
+        if (line == clip.first_hidden)
+            break;
+        metrics->width = max(metrics->width, line->width);
+        metrics->widthIncludingTrailingWhitespace = max(metrics->widthIncludingTrailingWhitespace,
+                line->width_with_whitespace);
+    }
+    switch (layout->format.textalignment)
+    {
+    case DWRITE_TEXT_ALIGNMENT_CENTER:
+        metrics->left = (metrics->layoutWidth - metrics->width) / 2.0f;
+        break;
+    case DWRITE_TEXT_ALIGNMENT_TRAILING:
+        metrics->left = rtl ? 0.0f : metrics->layoutWidth - metrics->width;
+        break;
+    default:
+        metrics->left = rtl ? metrics->layoutWidth - metrics->width : 0.0f;
+        break;
+    }
+    if (rtl)
+        metrics->left -= metrics->widthIncludingTrailingWhitespace - metrics->width;
+    return S_OK;
 }
 
 static HRESULT WINAPI dwritetextlayout_GetMetrics(IDWriteTextLayout4 *iface, DWRITE_TEXT_METRICS *metrics)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
+    DWRITE_TEXT_METRICS1 reported;
     HRESULT hr;
 
     TRACE("%p, %p.\n", iface, metrics);
 
-    hr = layout_update_metrics(layout);
+    hr = layout_get_reported_metrics(layout, &reported);
     if (hr == S_OK)
-        memcpy(metrics, &layout->metrics, sizeof(*metrics));
+        memcpy(metrics, &reported, sizeof(*metrics));
 
     return hr;
 }
@@ -5170,14 +5211,10 @@ static HRESULT WINAPI dwritetextlayout1_GetCharacterSpacing(IDWriteTextLayout4 *
 static HRESULT WINAPI dwritetextlayout2_GetMetrics(IDWriteTextLayout4 *iface, DWRITE_TEXT_METRICS1 *metrics)
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
-    HRESULT hr;
 
     TRACE("%p, %p.\n", iface, metrics);
 
-    if (SUCCEEDED(hr = layout_update_metrics(layout)))
-        *metrics = layout->metrics;
-
-    return hr;
+    return layout_get_reported_metrics(layout, metrics);
 }
 
 static HRESULT layout_set_vertical_orientation(struct dwrite_textlayout *layout,

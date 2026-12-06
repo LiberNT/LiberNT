@@ -7395,8 +7395,10 @@ static void test_draw_clipped_hard_lines(void)
     DWRITE_TEXT_RANGE inline_range = {2, 1}, decorated_range = {3, 1};
     IDWriteFactory *factory = create_factory();
     struct renderer_context context = {0};
+    DWRITE_CLUSTER_METRICS clusters[7];
     DWRITE_LINE_METRICS1 metrics1[3];
     DWRITE_LINE_METRICS metrics[3];
+    DWRITE_TEXT_METRICS text_metrics;
     IDWriteInlineObject *object;
     IDWriteTextFormat *format;
     IDWriteTextLayout3 *layout3;
@@ -7459,6 +7461,22 @@ static void test_draw_clipped_hard_lines(void)
                         "Unexpected clipped line %.8e, %.8e, %d, %u.\n",
                         metrics1[1].height, metrics1[1].baseline, metrics1[1].isTrimmed, metrics1[1].length);
             IDWriteTextLayout3_Release(layout3);
+        }
+        hr = IDWriteTextLayout_GetClusterMetrics(layout, clusters, ARRAY_SIZE(clusters), &count);
+        ok(hr == S_OK && count == 7, "GetClusterMetrics returned %#lx with %u clusters.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 7)
+        {
+            hr = IDWriteTextLayout_GetMetrics(layout, &text_metrics);
+            ok(hr == S_OK, "GetMetrics returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(text_metrics.top == 7.5f && text_metrics.height == 30.0f && text_metrics.lineCount == 3,
+                        "Unexpected clipped layout %.8e, %.8e, %u.\n",
+                        text_metrics.top, text_metrics.height, text_metrics.lineCount);
+                ok(text_metrics.width == clusters[0].width && text_metrics.widthIncludingTrailingWhitespace == clusters[0].width,
+                        "Unexpected visible widths %.8e, %.8e, expected %.8e.\n",
+                        text_metrics.width, text_metrics.widthIncludingTrailingWhitespace, clusters[0].width);
+            }
         }
         IDWriteTextLayout_Release(layout);
     }
