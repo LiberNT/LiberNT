@@ -7262,6 +7262,63 @@ static void test_layout_range_length(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_HitTestEndPosition(void)
+{
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS first, end;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    FLOAT x, y;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\r\n", 3, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &first);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 3, FALSE, &x, &y, &end);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(end.textPosition == 3 && !end.length && !end.width, "Unexpected end position %u, length %u, width %.8e.\n",
+                        end.textPosition, end.length, end.width);
+                ok(x == 0.0f && y == first.top + 30.0f && end.height == first.height,
+                        "Unexpected end geometry %.8e, %.8e, height %.8e.\n", x, y, end.height);
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"", 0, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetTextAlignment(layout, DWRITE_TEXT_ALIGNMENT_CENTER);
+        ok(hr == S_OK, "SetTextAlignment returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &end);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            ok(end.textPosition == 0 && !end.length && !end.width && end.isText && x == 90.0f,
+                    "Unexpected empty metrics %u, %u, %.8e, %d, x %.8e.\n",
+                    end.textPosition, end.length, end.width, end.isText, x);
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_HitTestTextRange(void)
 {
     DWRITE_HIT_TEST_METRICS metrics[10];
@@ -7981,6 +8038,7 @@ START_TEST(layout)
     test_automatic_font_axes();
     test_text_format_axes();
     test_layout_range_length();
+    test_HitTestEndPosition();
     test_HitTestTextRange();
     test_HitTestTextPosition();
 

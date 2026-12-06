@@ -4544,6 +4544,18 @@ static struct layout_effective_run *layout_get_effective_run_for_position(struct
     return NULL;
 }
 
+static FLOAT layout_get_empty_line_left(const struct dwrite_textlayout *layout)
+{
+    BOOL rtl = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
+    FLOAT width = layout->metrics.layoutWidth;
+
+    if (layout->format.textalignment == DWRITE_TEXT_ALIGNMENT_CENTER)
+        return width / 2.0f;
+    if (layout->format.textalignment == DWRITE_TEXT_ALIGNMENT_TRAILING)
+        return rtl ? 0.0f : width;
+    return rtl ? width : 0.0f;
+}
+
 static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *iface,
         UINT32 position, BOOL is_trailinghit, FLOAT *point_x, FLOAT *point_y, DWRITE_HIT_TEST_METRICS *metrics)
 {
@@ -4601,18 +4613,21 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         UINT8 level;
 
         run = layout_get_trailing_effective_run(layout);
-        level = run->bidi_level;
+        if (run && run->line != line)
+            run = NULL;
+        level = run ? run->bidi_level : layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT;
 
         metrics->textPosition = position;
         metrics->length = 0;
-        /* Empty box following the last run */
-        metrics->left = run->left + run->align_dx + (level & 1 ? 0.0f : run->width);
-        metrics->top = layout->metrics.height - line->metrics.height;
+        metrics->left = run ? run->left + run->align_dx + (level & 1 ? 0.0f : run->width) :
+                layout_get_empty_line_left(layout);
+        metrics->top = layout->metrics.top + layout->metrics.height - line->metrics.height +
+                line->metrics.baseline - line->baseline;
         metrics->width = 0.0f;
-        metrics->height = line->metrics.height;
+        metrics->height = line->height;
         metrics->bidiLevel = level;
-        metrics->isText = run->trimming || !run->object;
-        metrics->isTrimmed = run->trimming;
+        metrics->isText = !run || run->trimming || !run->object;
+        metrics->isTrimmed = run && run->trimming;
 
         *point_x = metrics->left;
         *point_y = metrics->top;
