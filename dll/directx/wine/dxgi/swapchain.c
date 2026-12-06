@@ -3398,10 +3398,10 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
             return DXGI_ERROR_INVALID_CALL;
         }
 
-        if (!width)
-            width = client_rect.right;
-        if (!height)
-            height = client_rect.bottom;
+        if (!width && !(width = client_rect.right))
+            width = 8;
+        if (!height && !(height = client_rect.bottom))
+            height = 8;
     }
     new_desc.Width = width;
     new_desc.Height = height;
