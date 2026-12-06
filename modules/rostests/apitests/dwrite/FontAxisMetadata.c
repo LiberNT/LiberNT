@@ -4301,7 +4301,8 @@ done:
         IDWriteFontFile_Release(file);
 }
 
-static void test_svg_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *path, BOOL compressed, BOOL vertical)
+static void test_vector_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *path, BOOL compressed, BOOL vertical,
+        DWRITE_GLYPH_IMAGE_FORMATS vector_formats)
 {
     static const UINT32 codepoints[] = {'A', '!', 'B'};
     static const UINT32 sizes[] = {0, 16, 2048};
@@ -4318,30 +4319,32 @@ static void test_svg_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *pat
     HRESULT hr;
 
     hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
-    ok(hr == S_OK, "Creating SVG fixture %ls returned %#lx.\n", path, hr);
+    ok(hr == S_OK, "Creating vector fixture %ls returned %#lx.\n", path, hr);
     if (FAILED(hr))
         return;
     hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
     IDWriteFontFile_Release(file);
-    ok(hr == S_OK, "Creating the SVG font reference returned %#lx.\n", hr);
+    ok(hr == S_OK, "Creating the vector font reference returned %#lx.\n", hr);
     if (FAILED(hr))
         return;
     hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
     IDWriteFontFaceReference1_Release(reference);
-    ok(hr == S_OK, "Creating the SVG font face returned %#lx.\n", hr);
+    ok(hr == S_OK, "Creating the vector font face returned %#lx.\n", hr);
     if (FAILED(hr))
         return;
 
     formats = IDWriteFontFace5_GetGlyphImageFormats(face);
-    ok(formats == (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_SVG),
-       "Unexpected SVG face formats %#x.\n", formats);
+    if (vector_formats & DWRITE_GLYPH_IMAGE_FORMATS_COLR)
+        formats &= ~DWRITE_GLYPH_IMAGE_FORMATS_COLR_PAINT_TREE;
+    ok(formats == (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | vector_formats),
+       "Unexpected vector face formats %#x.\n", formats);
     hr = IDWriteFontFace5_GetGlyphIndices(face, codepoints, ARRAYSIZE(codepoints), glyphs);
     ok(hr == S_OK && glyphs[0] == 4 && glyphs[1] == 3 && glyphs[2] == 5,
-       "Mapping SVG fixture glyphs returned %#lx and %u, %u, %u.\n", hr, glyphs[0], glyphs[1], glyphs[2]);
+       "Mapping vector fixture glyphs returned %#lx and %u, %u, %u.\n", hr, glyphs[0], glyphs[1], glyphs[2]);
 
     for (i = 0; i < ARRAYSIZE(glyphs); ++i)
     {
-        BOOL has_image = i < 2;
+        BOOL has_image = i < 2 && (vector_formats & DWRITE_GLYPH_IMAGE_FORMATS_SVG);
         INT32 advance = !i ? 1000 : 0;
         INT32 top = vertical ? (!i ? -1935 : -90) : -1638;
         INT32 bottom = vertical ? (!i ? 565 : 2310) : 410;
@@ -4759,13 +4762,24 @@ START_TEST(FontAxisMetadata)
         WCHAR path[MAX_PATH];
 
         if (make_font_path(path, ARRAYSIZE(path), directory, L"PLAIN.TTF"))
-            test_svg_glyph_image_data(factory, path, FALSE, FALSE);
+            test_vector_glyph_image_data(factory, path, FALSE, FALSE, DWRITE_GLYPH_IMAGE_FORMATS_SVG);
         if (make_font_path(path, ARRAYSIZE(path), directory, L"GZIP.TTF"))
-            test_svg_glyph_image_data(factory, path, TRUE, FALSE);
+            test_vector_glyph_image_data(factory, path, TRUE, FALSE, DWRITE_GLYPH_IMAGE_FORMATS_SVG);
         if (make_font_path(path, ARRAYSIZE(path), directory, L"VPLAIN.TTF"))
-            test_svg_glyph_image_data(factory, path, FALSE, TRUE);
+            test_vector_glyph_image_data(factory, path, FALSE, TRUE, DWRITE_GLYPH_IMAGE_FORMATS_SVG);
         if (make_font_path(path, ARRAYSIZE(path), directory, L"VGZIP.TTF"))
-            test_svg_glyph_image_data(factory, path, TRUE, TRUE);
+            test_vector_glyph_image_data(factory, path, TRUE, TRUE, DWRITE_GLYPH_IMAGE_FORMATS_SVG);
+    }
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_COLR_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+    {
+        WCHAR path[MAX_PATH];
+
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"COLR.TTF"))
+            test_vector_glyph_image_data(factory, path, FALSE, FALSE, DWRITE_GLYPH_IMAGE_FORMATS_COLR);
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"COLRSVG.TTF"))
+            test_vector_glyph_image_data(factory, path, FALSE, FALSE,
+                    DWRITE_GLYPH_IMAGE_FORMATS_COLR | DWRITE_GLYPH_IMAGE_FORMATS_SVG);
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_SBIX_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
