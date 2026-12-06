@@ -6222,6 +6222,7 @@ DxgkpBeginSynchronizedLock(
     _In_ D3DDDICB_LOCKFLAGS Flags)
 {
     BOOLEAN DoNotWait;
+    BOOLEAN WriteOnlySync;
     BOOLEAN SkipSynchronization;
     NTSTATUS Status;
 
@@ -6229,17 +6230,16 @@ DxgkpBeginSynchronizedLock(
      * backing store.  This implementation keeps the current backing, so it
      * must still wait before granting CPU access. */
     DoNotWait = (BOOLEAN)(Flags.DonotWait && !Flags.Discard);
-    SkipSynchronization =
-        (BOOLEAN)(!Flags.Discard &&
-                  (Flags.IgnoreSync ||
-                   (Flags.ReadOnly && Flags.IgnoreReadSync)));
+    WriteOnlySync = (BOOLEAN)(!Flags.Discard && Flags.ReadOnly && Flags.IgnoreReadSync);
+    SkipSynchronization = (BOOLEAN)(!Flags.Discard && Flags.IgnoreSync);
 
     for (;;)
     {
         if (!SkipSynchronization)
         {
-            Status = DxgkVidMmWaitForTrackedSubmissions(Allocation,
-                                                        DoNotWait);
+            Status = DxgkVidMmWaitForTrackedSubmissionsEx(Allocation,
+                                                          DoNotWait,
+                                                          WriteOnlySync);
             if (!NT_SUCCESS(Status))
                 return Status;
         }
@@ -6258,7 +6258,9 @@ DxgkpBeginSynchronizedLock(
         /* Submission admission is serialized by this adapter transaction.
          * Recheck after acquiring it to close the wait-to-map race, but do
          * not sleep while holding it: reset and retirement must keep moving. */
-        Status = DxgkVidMmWaitForTrackedSubmissions(Allocation, TRUE);
+        Status = DxgkVidMmWaitForTrackedSubmissionsEx(Allocation,
+                                                      TRUE,
+                                                      WriteOnlySync);
         if (NT_SUCCESS(Status))
             return STATUS_SUCCESS;
 

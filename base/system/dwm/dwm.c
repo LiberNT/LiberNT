@@ -781,6 +781,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     ULONG screenRead = 0;
     ULONG screenCaptureProbes = 0;
     LONG screenMirrorNeeded = 0;
+    BOOL screenMirrorPrimed = FALSE;
     BOOL gpuDeferred = FALSE;
     DWORD gpuLastOutputCheck = 0;
     DWORD gpuRetryLast = GetTickCount();
@@ -1061,6 +1062,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             g_pointer.GpuActive = FALSE;
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
+            screenMirrorPrimed = FALSE;
             continue;
         }
 
@@ -1080,6 +1082,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             g_pointer.GpuActive = FALSE;
             screenCaptureProbes = 0;
             screenMirrorNeeded = 0;
+            screenMirrorPrimed = FALSE;
             continue;
         }
 
@@ -1208,8 +1211,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                             RECT wr = {
                                 wins[i].x + wins[i].DxClientX,
                                 wins[i].y + wins[i].DxClientY,
-                                wins[i].x + wins[i].DxClientX + (LONG)wins[i].DxWidth,
-                                wins[i].y + wins[i].DxClientY + (LONG)wins[i].DxHeight
+                                wins[i].x + wins[i].DxClientX + (LONG)(wins[i].DxDrawWidth ? wins[i].DxDrawWidth : wins[i].DxWidth),
+                                wins[i].y + wins[i].DxClientY + (LONG)(wins[i].DxDrawHeight ? wins[i].DxDrawHeight : wins[i].DxHeight)
                             };
                             if (wr.right > wr.left && wr.bottom > wr.top)
                             {
@@ -1370,8 +1373,11 @@ DwmComposeLoop(HANDLE hStopEvent)
                     }
                 }
 
-                if (gpuFrame && screenRead != 0)
-                    DwmGpuComposeMirror(hdcScreen);
+                if (gpuFrame && (screenRead != 0 || (screenMirrorNeeded != 0 && !screenMirrorPrimed)))
+                {
+                    if (DwmGpuComposeMirror(hdcScreen))
+                        screenMirrorPrimed = TRUE;
+                }
                 if (gpuFrame && g_pointer.Composed && g_pointer.Valid)
                 {
                     RECT PointerRect = g_pointer.Rect;
@@ -1419,6 +1425,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                     {
                         ++screenCaptureProbes;
                         GetPixel(hdcScreen, 0, 0);
+                        ExtEscape(hdcScreen, CDD_ESCAPE_MIRROR_NEEDED, 0, NULL,
+                                  sizeof(screenMirrorNeeded), (LPSTR)&screenMirrorNeeded);
                     }
                     g_lastFrameQpc = (ULONGLONG)statFrameStart.QuadPart;
                     DwmFrameStat(
@@ -1431,7 +1439,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     ++g_frameSeq;
                     if ((g_frameSeq & 255) == 0)
                         DwmSweepViews();
-                    forceFull = FALSE;
+                    forceFull = screenMirrorNeeded != 0 && !screenMirrorPrimed;
                     continue;
                 }
                 DptEnd(&g_DwmPresentTrace, FrameTrace, FALSE, 0);

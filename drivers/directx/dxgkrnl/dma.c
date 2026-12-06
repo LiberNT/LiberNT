@@ -270,8 +270,10 @@ DxgkRender(
     PDXGKVMM_ALLOCATION *OpenBindings = InlineOpenBindings;
     PDXGKVMM_ALLOCATION InlineTrackReferences[VIDSCH_INLINE_ALLOCATIONS];
     PDXGKVMM_ALLOCATION InlineTrackBindings[VIDSCH_INLINE_ALLOCATIONS];
+    BOOLEAN InlineTrackWrites[VIDSCH_INLINE_ALLOCATIONS];
     PDXGKVMM_ALLOCATION *TrackReferences = InlineTrackReferences;
     PDXGKVMM_ALLOCATION *TrackBindings = InlineTrackBindings;
+    BOOLEAN *TrackWrites = InlineTrackWrites;
     UINT TrackCount = 0;
     UINT PlacementRestarts = 0;
     UINT AllocationCapacity = VIDSCH_INLINE_ALLOCATIONS;
@@ -389,7 +391,8 @@ DxgkRender(
         ListStorage = ExAllocatePoolWithTag(NonPagedPool,
                                             (SIZE_T)AllocationCapacity * (sizeof(DXGK_ALLOCATIONLIST) +
                                                                           4 * sizeof(PDXGKVMM_ALLOCATION) +
-                                                                          sizeof(D3DDDI_ALLOCATIONLIST)) +
+                                                                          sizeof(D3DDDI_ALLOCATIONLIST) +
+                                                                          sizeof(BOOLEAN)) +
                                             (SIZE_T)PatchCapacity * 2 * sizeof(D3DDDI_PATCHLOCATIONLIST),
                                             TAG_DXGK_SUBMITDMA);
         if (ListStorage == NULL)
@@ -413,6 +416,8 @@ DxgkRender(
         CapturedPatches = (D3DDDI_PATCHLOCATIONLIST *)Cursor;
         Cursor += (SIZE_T)PatchCapacity * sizeof(D3DDDI_PATCHLOCATIONLIST);
         PatchOut = (D3DDDI_PATCHLOCATIONLIST *)Cursor;
+        Cursor += (SIZE_T)PatchCapacity * sizeof(D3DDDI_PATCHLOCATIONLIST);
+        TrackWrites = (BOOLEAN *)Cursor;
     }
 
     if (DXGK_CB_FULL(Adapter, DxgkDdiRender) == NULL || DXGK_CB_FULL(Adapter, DxgkDdiSubmitCommand) == NULL)
@@ -498,6 +503,7 @@ DxgkRender(
         OpenBindings[Index] = Binding;
         TrackReferences[TrackCount] = Reference;
         TrackBindings[TrackCount] = Binding;
+        TrackWrites[TrackCount] = (BOOLEAN)(CapturedAllocations[Index].WriteOperation != 0);
         TrackCount++;
         ReferencedCount = Index + 1;
     }
@@ -663,6 +669,7 @@ DxgkRender(
             TrackArgs.EnforceSubmissionQuota = TRUE;
             TrackArgs.AllocationReferences = TrackReferences;
             TrackArgs.AllocationReferenceCount = TrackCount;
+            TrackArgs.AllocationWriteOperations = TrackWrites;
             TrackArgs.OpenBindingReferences = TrackBindings;
             TrackArgs.OpenBindingReferenceCount = TrackCount;
             BackpressureDeadline = 0;

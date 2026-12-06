@@ -760,11 +760,11 @@ START_TEST(noredirection_chrome_and_backdrop)
                     RedrawWindow(Glass, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
                     Pump(400);
 
-                    P0 = AbsoluteScreenPixel(280 - 40, 210);
-                    P3 = AbsoluteScreenPixel(280 + 40, 210);
-                    ok(!(ColorNear(P0, 0, 0, 0, 8) && ColorNear(P3, 255, 255, 255, 8)),
+                    P1 = AbsoluteScreenPixel(280 - 3, 210);
+                    P2 = AbsoluteScreenPixel(280 + 3, 210);
+                    ok(!(ColorNear(P1, 0, 0, 0, 8) && ColorNear(P2, 255, 255, 255, 8)),
                        "Acrylic window left an uncomposited transparent hole (%#lx vs %#lx)\n",
-                       P0, P3);
+                       P1, P2);
 
                     pRegSetValueExW(Key, L"ForceSoftwareBlur", 0, REG_DWORD,
                                     (const BYTE *)&One, sizeof(One));

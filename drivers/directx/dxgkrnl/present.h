@@ -355,6 +355,7 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     PDXGKVMM_ALLOCATION             MmioPendingAllocation;
     D3DKMT_HANDLE                   MmioCurrentHandle;
     D3DKMT_HANDLE                   MmioPendingHandle;
+    BOOLEAN                         DmaFlipActive;
     DXGKRNL_SCANOUT_OWNER           MmioCurrentOwner;
     DXGKRNL_SCANOUT_OWNER           MmioPendingOwner;
     /* Pinned overlay planes of the scanned and the armed flip. */

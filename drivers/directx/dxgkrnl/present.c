@@ -2387,7 +2387,7 @@ DxgkpCaptureDesktop(
     D3DKMT_DESTROYDEVICE DestroyDevice;
     KAPC_STATE ApcState;
     BOOLEAN Attached = FALSE, CddLocked = FALSE, MmioLocked = FALSE;
-    BOOLEAN Pinned = FALSE, DestroyCdd = FALSE;
+    BOOLEAN Pinned = FALSE, DestroyCdd = FALSE, MmioScanoutBlit = FALSE;
     PVOID CpuAddress;
     ULONG Row;
     ULONGLONG RequiredBytes, RegionOffset, RegionBytes, Generation;
@@ -2560,6 +2560,7 @@ DxgkpCaptureDesktop(
         HANDLE PrimaryBindingHandle = Entry.SourceOpenBindingHandle;
         ULONG Overlay;
 
+        MmioScanoutBlit = TRUE;
         Entry.SourceOpenBindingReference = NULL;
         Entry.SourceOpenBindingHandle = NULL;
         Entry.hSource = Queue->MmioCurrentHandle;
@@ -2606,6 +2607,12 @@ DxgkpCaptureDesktop(
             Status = STATUS_SUCCESS;
         }
     }
+    else if (Queue->DmaFlipActive)
+    {
+        Adapter->CddCaptureUnsupported = TRUE;
+        Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
+        Status = STATUS_SUCCESS;
+    }
     else
     {
         Entry.hSource = (D3DKMT_HANDLE)(ULONG_PTR)SharedSurface.PrimaryHandle;
@@ -2637,6 +2644,35 @@ DxgkpCaptureDesktop(
     {
         Status = STATUS_RETRY;
         goto Cleanup;
+    }
+    if (MmioScanoutBlit)
+    {
+        BOOLEAN AnyPopulated = FALSE;
+
+        for (Row = (ULONG)Capture->Region.top; !AnyPopulated && Row < (ULONG)Capture->Region.bottom; ++Row)
+        {
+            const ULONG *Pixels = (const ULONG *)((const UCHAR *)CpuAddress +
+                                                  (SIZE_T)Row * Cached->Surface.Pitch +
+                                                  (SIZE_T)Capture->Region.left * sizeof(ULONG));
+            ULONG Width = (ULONG)(Capture->Region.right - Capture->Region.left);
+            ULONG Col;
+
+            for (Col = 0; Col < Width; ++Col)
+            {
+                if (Pixels[Col] != 0)
+                {
+                    AnyPopulated = TRUE;
+                    break;
+                }
+            }
+        }
+        if (!AnyPopulated)
+        {
+            Adapter->CddCaptureUnsupported = TRUE;
+            Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
+            Status = STATUS_SUCCESS;
+            goto Cleanup;
+        }
     }
     for (Row = (ULONG)Capture->Region.top; Row < (ULONG)Capture->Region.bottom; ++Row)
     {
@@ -3104,6 +3140,7 @@ DxgkPresentRetireScanout(
         Queues[Index].MmioPendingAllocation = NULL;
         Queues[Index].MmioCurrentHandle = 0;
         Queues[Index].MmioPendingHandle = 0;
+        Queues[Index].DmaFlipActive = FALSE;
         DxgkpReleaseScanoutOwner(&Queues[Index].MmioCurrentOwner);
         DxgkpReleaseScanoutOwner(&Queues[Index].MmioPendingOwner);
         RtlZeroMemory(Queues[Index].MmioCurrentOverlays, sizeof(Queues[Index].MmioCurrentOverlays));
@@ -6193,6 +6230,7 @@ DxgkpExecuteMmioFlip(
         RtlZeroMemory(Queue->MmioPendingOverlays, sizeof(Queue->MmioPendingOverlays));
         Queue->MmioCurrentAllocation = Queue->MmioPendingAllocation;
         Queue->MmioCurrentHandle = Queue->MmioPendingHandle;
+        Queue->DmaFlipActive = FALSE;
         DxgkpReleaseScanoutOwner(&Queue->MmioCurrentOwner);
         Queue->MmioCurrentOwner = Queue->MmioPendingOwner;
         RtlZeroMemory(&Queue->MmioPendingOwner, sizeof(Queue->MmioPendingOwner));
@@ -6833,6 +6871,10 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
 
     if (NT_SUCCESS(Status))
     {
+        if (Entry.Type == DxgkPresentTypeFlip)
+            Queue->DmaFlipActive = TRUE;
+        else if (Entry.DestinationIsSharedPrimary)
+            Queue->DmaFlipActive = FALSE;
         InterlockedIncrement(&Queue->PresentedFrameCount);
         /* FIXME: a flip is counted when it is submitted, not when the flip reaches the screen */
         if (Entry.Device != NULL && Queue->VidPnSourceId < DXGKP_PRESENT_STATS_SOURCES)

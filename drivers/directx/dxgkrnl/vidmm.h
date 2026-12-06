@@ -323,6 +323,7 @@ typedef struct _DXGKVMM_ALLOCATION
      * read an unmapped page.
      */
     volatile ULONG      LastRefFenceId[DXGK_MAX_TRACKED_NODES];
+    volatile ULONG      LastWriteFenceId[DXGK_MAX_TRACKED_NODES];
 
     /* Fence identities are reset as a unit and the adapter bumps
      * SubmittedFenceIdentityEpoch when that happens.  References stamped in an
@@ -1058,6 +1059,12 @@ NTSTATUS
 DxgkVidMmWaitForTrackedSubmissions(
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _In_ BOOLEAN DoNotWait);
+
+NTSTATUS
+DxgkVidMmWaitForTrackedSubmissionsEx(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN DoNotWait,
+    _In_ BOOLEAN WriteOnly);
 
 NTSTATUS
 DxgkVidMmBeginSwizzledLock(

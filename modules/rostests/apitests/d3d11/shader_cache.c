@@ -259,3 +259,127 @@ START_TEST(shader_cache)
     ID3D10Blob_Release(psBlob);
     ID3D10Blob_Release(vsBlob);
 }
+
+static BOOL RenderPowNegativePixel(D3D_DRIVER_TYPE driverType, BOOL required, DWORD *outPixel)
+{
+    static const char kPowPs[] =
+        "cbuffer Params : register(b0) { float4 v; };\n"
+        "struct PSIn { float4 pos : SV_Position; float4 col : COLOR0; };\n"
+        "float4 main(PSIn i) : SV_Target {\n"
+        "    return float4(pow(v.x, 2.0f), 0.5f + pow(v.y, 3.0f), pow(v.z, 4.0f), 1.0f);\n"
+        "}\n";
+    static const FLOAT kNegInputs[4] = {-0.5f, -0.5f, -0.5f, 0.0f};
+    static const FLOAT kClear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    ID3DBlob *vsBlob = NULL, *psBlob = NULL;
+    ID3D11Device *dev = NULL;
+    ID3D11DeviceContext *ctx = NULL;
+    D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Texture2D *rt = NULL, *staging = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11Buffer *cb = NULL;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    D3D11_TEXTURE2D_DESC td = {0};
+    D3D11_BUFFER_DESC bd = {0};
+    D3D11_SUBRESOURCE_DATA initData = {0};
+    D3D11_VIEWPORT vp = {0.0f, 0.0f, 16.0f, 16.0f, 0.0f, 1.0f};
+    D3D11_MAPPED_SUBRESOURCE map;
+    HRESULT hr;
+
+    *outPixel = 0;
+    hr = D3D11CreateDevice(NULL, driverType, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &dev, &fl, &ctx);
+    if (FAILED(hr))
+    {
+        if (required)
+            ok(FALSE, "D3D11CreateDevice(%d) failed: 0x%08lx\n", driverType, hr);
+        return FALSE;
+    }
+
+    vsBlob = CompileShaderBlob(g_VsSource, "vs_4_0");
+    psBlob = CompileShaderBlob(kPowPs, "ps_4_0");
+    if (!vsBlob || !psBlob)
+        goto done;
+
+    td.Width = 16;
+    td.Height = 16;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    hr = ID3D11Device_CreateTexture2D(dev, &td, NULL, &rt);
+    ok(hr == S_OK, "CreateTexture2D(RT) returned 0x%08lx\n", hr);
+
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    hr = ID3D11Device_CreateTexture2D(dev, &td, NULL, &staging);
+    ok(hr == S_OK, "CreateTexture2D(staging) returned 0x%08lx\n", hr);
+
+    bd.ByteWidth = sizeof(kNegInputs);
+    bd.Usage = D3D11_USAGE_DEFAULT;
+    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    initData.pSysMem = kNegInputs;
+    hr = ID3D11Device_CreateBuffer(dev, &bd, &initData, &cb);
+    ok(hr == S_OK, "CreateBuffer(cb) returned 0x%08lx\n", hr);
+
+    if (rt)
+        hr = ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)rt, NULL, &rtv);
+    hr = ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(vsBlob),
+                                         ID3D10Blob_GetBufferSize(vsBlob), NULL, &vs);
+    hr = ID3D11Device_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(psBlob),
+                                        ID3D10Blob_GetBufferSize(psBlob), NULL, &ps);
+
+    if (rt && staging && rtv && cb && vs && ps)
+    {
+        ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL);
+        ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+        ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, kClear);
+        ID3D11DeviceContext_IASetInputLayout(ctx, NULL);
+        ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
+        ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &cb);
+        ID3D11DeviceContext_Draw(ctx, 3, 0);
+        ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)staging, (ID3D11Resource *)rt);
+        hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map);
+        ok(hr == S_OK, "Map staging returned 0x%08lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            *outPixel = ((const DWORD *)((const BYTE *)map.pData + 8 * map.RowPitch))[8];
+            ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0);
+        }
+    }
+
+done:
+    if (ps) ID3D11PixelShader_Release(ps);
+    if (vs) ID3D11VertexShader_Release(vs);
+    if (cb) ID3D11Buffer_Release(cb);
+    if (rtv) ID3D11RenderTargetView_Release(rtv);
+    if (staging) ID3D11Texture2D_Release(staging);
+    if (rt) ID3D11Texture2D_Release(rt);
+    if (psBlob) ID3D10Blob_Release(psBlob);
+    if (vsBlob) ID3D10Blob_Release(vsBlob);
+    if (ctx) ID3D11DeviceContext_Release(ctx);
+    if (dev) ID3D11Device_Release(dev);
+    return TRUE;
+}
+
+START_TEST(hlsl_pow_folding)
+{
+    DWORD px = 0;
+
+    if (RenderPowNegativePixel(D3D_DRIVER_TYPE_WARP, TRUE, &px))
+    {
+        ok(ChannelNear(px, 0, 64) && ChannelNear(px, 8, 96) &&
+           ChannelNear(px, 16, 16) && ChannelNear(px, 24, 255),
+           "WARP pow(negative, 2/3/4) pixel mismatch: 0x%08lx\n", px);
+    }
+    if (RenderPowNegativePixel(D3D_DRIVER_TYPE_HARDWARE, FALSE, &px))
+    {
+        ok(ChannelNear(px, 0, 64) && ChannelNear(px, 8, 96) &&
+           ChannelNear(px, 16, 16) && ChannelNear(px, 24, 255),
+           "HARDWARE pow(negative, 2/3/4) pixel mismatch: 0x%08lx\n", px);
+    }
+}

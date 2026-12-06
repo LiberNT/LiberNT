@@ -290,19 +290,19 @@ ComputeLowerSceneCaptureBounds(const DWM_WIN *Window, const DWM_BACKDROP_PLAN *P
 extern "C" void
 DwmBackdropReloadSettings(void)
 {
-    BOOL Force = TRUE;
+    BOOL Force = FALSE;
     WCHAR EnvBuf[16] = {};
     DWORD Len = GetEnvironmentVariableW(L"DWM_FORCE_SW_BLUR", EnvBuf, ARRAYSIZE(EnvBuf));
-    if (Len > 0 && EnvBuf[0] == L'0')
+    if (Len > 0)
     {
-        Force = FALSE;
+        Force = (EnvBuf[0] == L'1');
     }
-    else if (Len == 0)
+    else
     {
         HKEY Key = NULL;
         if (RegOpenKeyExW(HKEY_CURRENT_USER, DWM_SETTINGS_KEY, 0, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
         {
-            DWORD Value = 1, Type = 0, Size = sizeof(Value);
+            DWORD Value = 0, Type = 0, Size = sizeof(Value);
             if (RegQueryValueExW(Key, L"ForceSoftwareBlur", NULL, &Type,
                                  (BYTE *)&Value, &Size) == ERROR_SUCCESS &&
                 Type == REG_DWORD)

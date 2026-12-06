@@ -11463,9 +11463,10 @@ DxgkVidMmWaitForSubmissionSequence(
 }
 
 NTSTATUS
-DxgkVidMmWaitForTrackedSubmissions(
+DxgkVidMmWaitForTrackedSubmissionsEx(
     _In_ PDXGKVMM_ALLOCATION Allocation,
-    _In_ BOOLEAN DoNotWait)
+    _In_ BOOLEAN DoNotWait,
+    _In_ BOOLEAN WriteOnly)
 {
     PDXGKRNL_ADAPTER Adapter;
     LARGE_INTEGER Interval;
@@ -11506,7 +11507,8 @@ DxgkVidMmWaitForTrackedSubmissions(
         {
             for (Node = 0; Node < DXGK_MAX_TRACKED_NODES; ++Node)
             {
-                ULONG Reference = Allocation->LastRefFenceId[Node];
+                ULONG Reference = WriteOnly ? Allocation->LastWriteFenceId[Node]
+                                            : Allocation->LastRefFenceId[Node];
                 ULONG Completed = Adapter->NodeLastCompletedFenceId[Node];
 
                 if (Reference != 0 &&
@@ -11535,6 +11537,14 @@ DxgkVidMmWaitForTrackedSubmissions(
         }
         KeDelayExecutionThread(KernelMode, FALSE, &Interval);
     }
+}
+
+NTSTATUS
+DxgkVidMmWaitForTrackedSubmissions(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN DoNotWait)
+{
+    return DxgkVidMmWaitForTrackedSubmissionsEx(Allocation, DoNotWait, FALSE);
 }
 
 NTSTATUS

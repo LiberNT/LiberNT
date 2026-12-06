@@ -449,6 +449,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     PDXGKVMM_ALLOCATION        *OpenBindingReferenceList;
     UINT                        OpenBindingReferenceCount;
     PDXGKVMM_ALLOCATION        *AllocationReferenceList;
+    PBOOLEAN                    AllocationWriteList;
     UINT                        AllocationReferenceCount;
     /* Paging packets need object lifetime without pretending the allocation
      * is render-admitted at its not-yet-committed placement. */
@@ -4561,6 +4562,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     PDXGKVMM_ALLOCATION const      *AllocationReferences;
     UINT                            AllocationReferenceCount;
     const BOOLEAN                  *AllocationCpuDirty;
+    const BOOLEAN                  *AllocationWriteOperations;
     PDXGKVMM_ALLOCATION const      *LifetimeAllocationReferences;
     UINT                            LifetimeAllocationReferenceCount;
 } DXGKRNL_TRACK_DMA_ARGS, *PDXGKRNL_TRACK_DMA_ARGS;

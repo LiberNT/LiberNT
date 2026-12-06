@@ -70,42 +70,53 @@ Matrix4x4 MatMul(const Matrix4x4 &A, const Matrix4x4 &B)
     return R;
 }
 
-BOOL MatInvert2D(const Matrix4x4 &M, FLOAT Out[16])
+BOOL MatInvertClipHomography(const Matrix4x4 &M, FLOAT Out[16])
 {
-    FLOAT A = M.M[0], B = M.M[1];
-    FLOAT C = M.M[4], D = M.M[5];
-    FLOAT Tx = M.M[12], Ty = M.M[13];
-    FLOAT Det = A * D - B * C;
-    if (fabsf(Det) < 1e-6f)
+    FLOAT h00 = M.M[0], h01 = M.M[1], h02 = M.M[3];
+    FLOAT h10 = M.M[4], h11 = M.M[5], h12 = M.M[7];
+    FLOAT h20 = M.M[12], h21 = M.M[13], h22 = M.M[15];
+    FLOAT g00 = h11 * h22 - h12 * h21;
+    FLOAT g10 = h12 * h20 - h10 * h22;
+    FLOAT g20 = h10 * h21 - h11 * h20;
+    FLOAT Det = h00 * g00 + h01 * g10 + h02 * g20;
+    if (fabsf(Det) < 1e-8f)
         return FALSE;
     FLOAT InvDet = 1.0f / Det;
     Matrix4x4 Inv = MatIdentity();
-    Inv.M[0] = D * InvDet;
-    Inv.M[1] = -B * InvDet;
-    Inv.M[4] = -C * InvDet;
-    Inv.M[5] = A * InvDet;
-    Inv.M[12] = -(Tx * Inv.M[0] + Ty * Inv.M[4]);
-    Inv.M[13] = -(Tx * Inv.M[1] + Ty * Inv.M[5]);
+    Inv.M[0] = g00 * InvDet;
+    Inv.M[1] = (h02 * h21 - h01 * h22) * InvDet;
+    Inv.M[2] = (h01 * h12 - h02 * h11) * InvDet;
+    Inv.M[4] = g10 * InvDet;
+    Inv.M[5] = (h00 * h22 - h02 * h20) * InvDet;
+    Inv.M[6] = (h02 * h10 - h00 * h12) * InvDet;
+    Inv.M[12] = g20 * InvDet;
+    Inv.M[13] = (h01 * h20 - h00 * h21) * InvDet;
+    Inv.M[14] = (h00 * h11 - h01 * h10) * InvDet;
     memcpy(Out, Inv.M, sizeof(Inv.M));
     return TRUE;
 }
 
-void TransformPoint2D(const Matrix4x4 &M, FLOAT X, FLOAT Y, FLOAT *OutX, FLOAT *OutY)
+BOOL TransformPoint2D(const Matrix4x4 &M, FLOAT X, FLOAT Y, FLOAT *OutX, FLOAT *OutY)
 {
     FLOAT W = X * M.M[3] + Y * M.M[7] + M.M[15];
-    if (fabsf(W) < 1e-6f)
-        W = 1.0f;
+    if (W <= 1e-4f)
+        return FALSE;
     *OutX = (X * M.M[0] + Y * M.M[4] + M.M[12]) / W;
     *OutY = (X * M.M[1] + Y * M.M[5] + M.M[13]) / W;
+    return TRUE;
 }
 
 RECT TransformBounds(const Matrix4x4 &M, FLOAT L, FLOAT T, FLOAT R, FLOAT B)
 {
     FLOAT Xs[4], Ys[4];
-    TransformPoint2D(M, L, T, &Xs[0], &Ys[0]);
-    TransformPoint2D(M, R, T, &Xs[1], &Ys[1]);
-    TransformPoint2D(M, L, B, &Xs[2], &Ys[2]);
-    TransformPoint2D(M, R, B, &Xs[3], &Ys[3]);
+    if (!TransformPoint2D(M, L, T, &Xs[0], &Ys[0]) ||
+        !TransformPoint2D(M, R, T, &Xs[1], &Ys[1]) ||
+        !TransformPoint2D(M, L, B, &Xs[2], &Ys[2]) ||
+        !TransformPoint2D(M, R, B, &Xs[3], &Ys[3]))
+    {
+        RECT Wide = {-32768, -32768, 32767, 32767};
+        return Wide;
+    }
     FLOAT MinX = Xs[0], MaxX = Xs[0], MinY = Ys[0], MaxY = Ys[0];
     for (int i = 1; i < 4; ++i)
     {
@@ -1014,9 +1025,22 @@ BOOL HasRoundedRadii(const DWM_VISUAL_CLIP *Clip)
     return FALSE;
 }
 
+BOOL IsShaderClipNeeded(const Matrix4x4 &World, const DWM_VISUAL_CLIP *Clip)
+{
+    if (HasRoundedRadii(Clip))
+        return TRUE;
+    if (fabsf(World.M[1]) > 1e-6f || fabsf(World.M[4]) > 1e-6f ||
+        fabsf(World.M[3]) > 1e-6f || fabsf(World.M[7]) > 1e-6f ||
+        fabsf(World.M[15] - 1.0f) > 1e-6f)
+    {
+        return TRUE;
+    }
+    return FALSE;
+}
+
 BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
                 const Matrix4x4 &ParentWorld, const RECT &ParentScissor,
-                const DWM_VISUAL_CLIP *ActiveClip, const FLOAT ActiveClipMatrix[16],
+                const DWM_VISUAL_CLIP_STACK *ActiveClips,
                 FLOAT InheritedOpacity, ULONG Depth)
 {
     if (Visual == NULL || Visual->Type != DCOMP_RESOURCE_VISUAL || !Visual->Visible || Depth >= kMaxVisualDepth)
@@ -1043,14 +1067,17 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
     {
         memcpy(LocalTransform.M, Visual->InlineTransform, sizeof(LocalTransform.M));
     }
-    if (Effect != NULL && Effect->EffectTransform3DRef != 0)
+    if (Effect != NULL)
     {
-        const DCompResource *Tr3 = FindResource(Ch, Effect->EffectTransform3DRef);
-        if (Tr3 != NULL && Tr3->Type == DCOMP_RESOURCE_TRANSFORM_3D)
+        if (Effect->Type == DCOMP_RESOURCE_EFFECT_GROUP && Effect->EffectTransform3DRef != 0)
         {
-            Matrix4x4 T3;
-            memcpy(T3.M, Tr3->Matrix, sizeof(T3.M));
-            LocalTransform = MatMul(LocalTransform, T3);
+            const DCompResource *Tr3 = FindResource(Ch, Effect->EffectTransform3DRef);
+            if (Tr3 != NULL && (Tr3->Type == DCOMP_RESOURCE_TRANSFORM_3D || Tr3->Type == DCOMP_RESOURCE_TRANSFORM_2D))
+                LocalTransform = MatMul(LocalTransform, EvaluateTransformMatrix(Ch, Tr3, 0));
+        }
+        else if (Effect->Type == DCOMP_RESOURCE_TRANSFORM_3D || Effect->Type == DCOMP_RESOURCE_TRANSFORM_2D)
+        {
+            LocalTransform = MatMul(LocalTransform, EvaluateTransformMatrix(Ch, Effect, 0));
         }
     }
     Matrix4x4 World = MatMul(LocalTransform, OffsetMat);
@@ -1059,11 +1086,12 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
     BuildVisualClip(Ch, Visual, &LocalClip);
 
     RECT Scissor = ParentScissor;
-    const DWM_VISUAL_CLIP *ChildClip = ActiveClip;
-    FLOAT ChildClipMatrix[16];
-    if (ActiveClipMatrix != NULL)
-        memcpy(ChildClipMatrix, ActiveClipMatrix, sizeof(ChildClipMatrix));
+    DWM_VISUAL_CLIP_STACK OuterClips = {};
+    if (ActiveClips != NULL)
+        OuterClips = *ActiveClips;
 
+    BOOL HasLocalPlane = FALSE;
+    DWM_VISUAL_CLIP_PLANE LocalPlane = {};
     if (LocalClip.Enabled)
     {
         if (LocalClip.Right <= LocalClip.Left || LocalClip.Bottom <= LocalClip.Top)
@@ -1071,15 +1099,25 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
         RECT ClipBounds = TransformBounds(World, LocalClip.Left, LocalClip.Top, LocalClip.Right, LocalClip.Bottom);
         if (!IntersectRect(&Scissor, &Scissor, &ClipBounds))
             return TRUE;
-        if (HasRoundedRadii(&LocalClip) || !ActiveClip || !ActiveClip->Enabled)
+        if (IsShaderClipNeeded(World, &LocalClip))
         {
-            if (MatInvert2D(World, ChildClipMatrix))
-                ChildClip = &LocalClip;
+            if (!MatInvertClipHomography(World, LocalPlane.InvMatrix))
+                return TRUE;
+            LocalPlane.Left = LocalClip.Left;
+            LocalPlane.Top = LocalClip.Top;
+            LocalPlane.Right = LocalClip.Right;
+            LocalPlane.Bottom = LocalClip.Bottom;
+            memcpy(LocalPlane.RadiiX, LocalClip.RadiiX, sizeof(LocalPlane.RadiiX));
+            memcpy(LocalPlane.RadiiY, LocalClip.RadiiY, sizeof(LocalPlane.RadiiY));
+            HasLocalPlane = TRUE;
         }
     }
 
-    BOOL WantsBlurEffect = Effect != NULL && Effect->EffectMode == DCOMP_EFFECT_MODE_BLUR && Effect->EffectBlurRadius > 0.0f;
-    BOOL WantsLayer = (WantsBlurEffect || (LocalOpacity < 0.999f && Visual->OpacityMode == 0 && Visual->ChildCount != 0));
+    BOOL WantsBlurEffect = Effect != NULL && Effect->Type == DCOMP_RESOURCE_EFFECT_GROUP &&
+                           Effect->EffectMode == DCOMP_EFFECT_MODE_BLUR && Effect->EffectBlurRadius > 0.0f;
+    BOOL ClipOverflow = HasLocalPlane && OuterClips.Count >= DWM_VISUAL_MAX_SHADER_CLIPS;
+    BOOL WantsLayer = (WantsBlurEffect || ClipOverflow ||
+                       (LocalOpacity < 0.999f && Visual->OpacityMode == 0 && Visual->ChildCount != 0));
     FLOAT DrawOpacity = WantsLayer ? 1.0f : (InheritedOpacity * LocalOpacity);
     FLOAT LayerOpacity = InheritedOpacity * LocalOpacity;
     BOOL LayerOpened = FALSE;
@@ -1091,7 +1129,29 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
             DrawOpacity = LayerOpacity;
     }
 
-    if (Effect != NULL && Effect->EffectMode == DCOMP_EFFECT_MODE_BACKDROP)
+    DWM_VISUAL_CLIP_STACK InnerClips = {};
+    if (LayerOpened)
+    {
+        if (HasLocalPlane)
+        {
+            InnerClips.Count = 1;
+            InnerClips.Planes[0] = LocalPlane;
+        }
+    }
+    else
+    {
+        InnerClips = OuterClips;
+        if (HasLocalPlane)
+        {
+            if (InnerClips.Count < DWM_VISUAL_MAX_SHADER_CLIPS)
+                InnerClips.Planes[InnerClips.Count++] = LocalPlane;
+            else
+                InnerClips.Planes[DWM_VISUAL_MAX_SHADER_CLIPS - 1] = LocalPlane;
+        }
+    }
+
+    if (Effect != NULL && Effect->Type == DCOMP_RESOURCE_EFFECT_GROUP &&
+        Effect->EffectMode == DCOMP_EFFECT_MODE_BACKDROP)
     {
         FLOAT W = Visual->SizeX;
         FLOAT H = Visual->SizeY;
@@ -1103,7 +1163,7 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
         if (W > 0.0f && H > 0.0f)
         {
             DwmD3dVisualDrawBackdrop(World.M, W, H,
-                                     ChildClip, ChildClip ? ChildClipMatrix : NULL,
+                                     &InnerClips,
                                      &Scissor,
                                      Effect->EffectBlurRadius,
                                      Effect->EffectTint,
@@ -1123,12 +1183,12 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
                 BOOL Premul = (Surf->Desc.Flags & DWM_DCOMP_SURFACE_PREMULTIPLIED) != 0;
                 BOOL Nearest = Visual->InterpolationMode == 0;
                 if (!DwmD3dVisualDrawSurface(&Surf->Desc, World.M,
-                                             ChildClip, ChildClip ? ChildClipMatrix : NULL,
+                                             &InnerClips,
                                              &Scissor, DrawOpacity, Nearest, Premul,
                                              Visual->CompositeMode))
                 {
                     if (LayerOpened)
-                        DwmD3dVisualEndLayer(&Scissor, ChildClip, ChildClip ? ChildClipMatrix : NULL,
+                        DwmD3dVisualEndLayer(&Scissor, &OuterClips,
                                              &Scissor, LayerOpacity, WantsBlurEffect ? Effect->EffectBlurRadius : 0.0f);
                     return FALSE;
                 }
@@ -1139,10 +1199,10 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
     for (ULONG i = 0; i < Visual->ChildCount; ++i)
     {
         const DCompResource *Child = FindResource(Ch, Visual->Children[i]);
-        if (!RenderNode(Ch, Child, World, Scissor, ChildClip, ChildClip ? ChildClipMatrix : NULL, DrawOpacity, Depth + 1))
+        if (!RenderNode(Ch, Child, World, Scissor, &InnerClips, DrawOpacity, Depth + 1))
         {
             if (LayerOpened)
-                DwmD3dVisualEndLayer(&Scissor, ChildClip, ChildClip ? ChildClipMatrix : NULL,
+                DwmD3dVisualEndLayer(&Scissor, &OuterClips,
                                      &Scissor, LayerOpacity, WantsBlurEffect ? Effect->EffectBlurRadius : 0.0f);
             return FALSE;
         }
@@ -1150,7 +1210,7 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
 
     if (LayerOpened)
     {
-        if (!DwmD3dVisualEndLayer(&Scissor, ChildClip, ChildClip ? ChildClipMatrix : NULL,
+        if (!DwmD3dVisualEndLayer(&Scissor, &OuterClips,
                                   &Scissor, LayerOpacity, WantsBlurEffect ? Effect->EffectBlurRadius : 0.0f))
             return FALSE;
     }
@@ -1372,7 +1432,7 @@ DwmVisualTreeRenderWindow(ULONGLONG WindowHandle, BOOL Topmost,
             {
                 const DCompResource *Root = FindResource(Ch, Target->TargetRootRef);
                 Matrix4x4 RootWorld = MatTranslate((FLOAT)ClientScreenX, (FLOAT)ClientScreenY, 0.0f);
-                if (!RenderNode(Ch, Root, RootWorld, *ClientScreenClip, NULL, NULL, WindowAlpha, 0))
+                if (!RenderNode(Ch, Root, RootWorld, *ClientScreenClip, NULL, WindowAlpha, 0))
                     return FALSE;
             }
         }

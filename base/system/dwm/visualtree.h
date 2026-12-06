@@ -14,6 +14,8 @@
 extern "C" {
 #endif
 
+#define DWM_VISUAL_MAX_SHADER_CLIPS 2u
+
 typedef struct _DWM_VISUAL_CLIP
 {
     BOOL Enabled;
@@ -24,6 +26,23 @@ typedef struct _DWM_VISUAL_CLIP
     FLOAT RadiiX[4];
     FLOAT RadiiY[4];
 } DWM_VISUAL_CLIP;
+
+typedef struct _DWM_VISUAL_CLIP_PLANE
+{
+    FLOAT Left;
+    FLOAT Top;
+    FLOAT Right;
+    FLOAT Bottom;
+    FLOAT RadiiX[4];
+    FLOAT RadiiY[4];
+    FLOAT InvMatrix[16];
+} DWM_VISUAL_CLIP_PLANE;
+
+typedef struct _DWM_VISUAL_CLIP_STACK
+{
+    ULONG Count;
+    DWM_VISUAL_CLIP_PLANE Planes[DWM_VISUAL_MAX_SHADER_CLIPS];
+} DWM_VISUAL_CLIP_STACK;
 
 typedef struct _DWM_VISUAL_SURFACE_DESC
 {
@@ -50,8 +69,7 @@ BOOL DwmVisualTreeRenderWindow(ULONGLONG WindowHandle, BOOL Topmost,
 /* Implemented by gpud3d.cpp */
 BOOL DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *Surface,
                              const FLOAT WorldMatrix[16],
-                             const DWM_VISUAL_CLIP *Clip,
-                             const FLOAT ClipMatrix[16],
+                             const DWM_VISUAL_CLIP_STACK *Clips,
                              const RECT *ScissorClip,
                              FLOAT Opacity,
                              BOOL NearestFilter,
@@ -59,8 +77,7 @@ BOOL DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *Surface,
                              ULONG CompositeMode);
 BOOL DwmD3dVisualDrawBackdrop(const FLOAT WorldMatrix[16],
                               FLOAT Width, FLOAT Height,
-                              const DWM_VISUAL_CLIP *Clip,
-                              const FLOAT ClipMatrix[16],
+                              const DWM_VISUAL_CLIP_STACK *Clips,
                               const RECT *ScissorClip,
                               FLOAT BlurRadius,
                               const FLOAT TintRGBA[4],
@@ -68,8 +85,7 @@ BOOL DwmD3dVisualDrawBackdrop(const FLOAT WorldMatrix[16],
                               FLOAT Opacity);
 BOOL DwmD3dVisualBeginLayer(const RECT *Bounds);
 BOOL DwmD3dVisualEndLayer(const RECT *Bounds,
-                          const DWM_VISUAL_CLIP *Clip,
-                          const FLOAT ClipMatrix[16],
+                          const DWM_VISUAL_CLIP_STACK *Clips,
                           const RECT *ScissorClip,
                           FLOAT Opacity,
                           FLOAT BlurRadius);

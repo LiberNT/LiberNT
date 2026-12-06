@@ -1166,6 +1166,7 @@ static HRESULT APIENTRY D3DUmdRtLockCb(HANDLE hDevice, D3DDDICB_LOCK *pData)
     ZeroMemory(&Lock, sizeof(Lock));
     Lock.hDevice = Device->hDevice;
     Lock.hAllocation = pData->hAllocation;
+    Lock.PrivateDriverData = pData->PrivateDriverData;
     Lock.NumPages = pData->NumPages;
     Lock.pPages = (UINT *)pData->pPages;
     Lock.Flags = *(D3DDDICB_LOCKFLAGS *)&pData->Flags;
@@ -1178,6 +1179,7 @@ static HRESULT APIENTRY D3DUmdRtLockCb(HANDLE hDevice, D3DDDICB_LOCK *pData)
         return D3DUmdRtStatusToHresult(Status);
     }
 
+    pData->hAllocation = Lock.hAllocation;
     pData->pData = Lock.pData;
 #if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WIN7)
     pData->GpuVirtualAddress = Lock.GpuVirtualAddress;

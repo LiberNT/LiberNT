@@ -42,6 +42,10 @@ struct DwmGpuConstants
     FLOAT ClipRect[4];
     FLOAT ClipRadiiX[4];
     FLOAT ClipRadiiY[4];
+    FLOAT ClipMatrix2[16];
+    FLOAT ClipRect2[4];
+    FLOAT ClipRadiiX2[4];
+    FLOAT ClipRadiiY2[4];
 };
 
 enum DwmGpuShader

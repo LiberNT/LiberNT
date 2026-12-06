@@ -1300,6 +1300,8 @@ IntCompositionFreeDxSurface(_Inout_ PWND_REDIRECT r)
     RtlZeroMemory(&r->DxAdapterLuid, sizeof(r->DxAdapterLuid));
     r->DxWindow = 0;
     r->DxFlags = 0;
+    r->DxSourceX = 0;
+    r->DxSourceY = 0;
     r->DxSourceWidth = 0;
     r->DxSourceHeight = 0;
     r->DxClientX = 0;
@@ -3863,6 +3865,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         g_DwmFrameWindows[count].DxHeight = e->Redirect.DxInfo.Height;
         g_DwmFrameWindows[count].DxDrawWidth = e->Redirect.DxDrawWidth ? e->Redirect.DxDrawWidth : e->Redirect.DxInfo.Width;
         g_DwmFrameWindows[count].DxDrawHeight = e->Redirect.DxDrawHeight ? e->Redirect.DxDrawHeight : e->Redirect.DxInfo.Height;
+        g_DwmFrameWindows[count].DxSourceX = e->Redirect.DxSourceX;
+        g_DwmFrameWindows[count].DxSourceY = e->Redirect.DxSourceY;
         g_DwmFrameWindows[count].DxSourceWidth = e->Redirect.DxSourceWidth ? e->Redirect.DxSourceWidth : e->Redirect.DxInfo.Width;
         g_DwmFrameWindows[count].DxSourceHeight = e->Redirect.DxSourceHeight ? e->Redirect.DxSourceHeight : e->Redirect.DxInfo.Height;
         g_DwmFrameWindows[count].DxPitch = e->Redirect.DxInfo.Pitch;
@@ -5118,8 +5122,10 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                     ((Request.Flags & DWM_DX_PUBLISH_SOURCE_REGION) &&
                      ((Request.Flags & (DWM_DX_PUBLISH_LAYER | DWM_DX_PUBLISH_SCANOUT)) ||
                       Request.SourceWidth == 0 || Request.SourceHeight == 0 ||
-                      Request.SourceWidth > Request.Info.Width ||
-                      Request.SourceHeight > Request.Info.Height)) ||
+                      Request.SourceX >= Request.Info.Width ||
+                      Request.SourceY >= Request.Info.Height ||
+                      Request.SourceWidth > Request.Info.Width - Request.SourceX ||
+                      Request.SourceHeight > Request.Info.Height - Request.SourceY)) ||
                     ((Request.Flags & DWM_DX_PUBLISH_SCANOUT) &&
                      !(Request.Flags & DWM_DX_PUBLISH_RETAINED)) ||
                     (Request.Info.Format != DWM_DX_FORMAT_B8G8R8A8_UNORM &&
@@ -5258,8 +5264,14 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             Entry->Redirect.DxInfo = Request.Info;
             Entry->Redirect.DxDrawWidth = Layer ? (Entry->Redirect.Virtual ? (ULONG)UserDpiToPhysical(Request.Info.Width) : Request.Info.Width) : ClientWidth;
             Entry->Redirect.DxDrawHeight = Layer ? (Entry->Redirect.Virtual ? (ULONG)UserDpiToPhysical(Request.Info.Height) : Request.Info.Height) : ClientHeight;
+            Entry->Redirect.DxSourceX = (Request.Flags & DWM_DX_PUBLISH_SOURCE_REGION) ? Request.SourceX : 0;
+            Entry->Redirect.DxSourceY = (Request.Flags & DWM_DX_PUBLISH_SOURCE_REGION) ? Request.SourceY : 0;
             Entry->Redirect.DxSourceWidth = (Request.Flags & DWM_DX_PUBLISH_SOURCE_REGION) ? Request.SourceWidth : Request.Info.Width;
             Entry->Redirect.DxSourceHeight = (Request.Flags & DWM_DX_PUBLISH_SOURCE_REGION) ? Request.SourceHeight : Request.Info.Height;
+            ASSERT(Entry->Redirect.DxSourceX < Entry->Redirect.DxInfo.Width);
+            ASSERT(Entry->Redirect.DxSourceY < Entry->Redirect.DxInfo.Height);
+            ASSERT(Entry->Redirect.DxSourceWidth <= Entry->Redirect.DxInfo.Width - Entry->Redirect.DxSourceX);
+            ASSERT(Entry->Redirect.DxSourceHeight <= Entry->Redirect.DxInfo.Height - Entry->Redirect.DxSourceY);
             Entry->Redirect.DxFlags = Publish ? Request.Flags : 0;
             Entry->Redirect.DxWindow = Request.Window;
             IntCompositionSetDxLayer(SourceWnd, TopWnd, Layer ? &Request : NULL,

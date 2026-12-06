@@ -447,6 +447,8 @@ typedef struct _DWM_WIN
     ULONG CaptionState;
     ULONG DxDrawWidth;
     ULONG DxDrawHeight;
+    ULONG DxSourceX;
+    ULONG DxSourceY;
     ULONG DxSourceWidth; /* top-left texels shown over the draw size */
     ULONG DxSourceHeight;
     LONG  ResizeBorderLeft;
@@ -624,6 +626,8 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
     LONG LayerOffsetX;
     LONG LayerOffsetY;
     RECTL LayerClip;
+    ULONG SourceX;
+    ULONG SourceY;
     ULONG SourceWidth;
     ULONG SourceHeight;
 } DWM_DX_SURFACE_EXCHANGE, *PDWM_DX_SURFACE_EXCHANGE;

@@ -12,6 +12,8 @@ extern void func_visual_reset(void);
 extern void func_visual_tree_multi_surface(void);
 extern void func_visual_tree_transforms_clip_anim(void);
 extern void func_visual_tree_d3d12_composition(void);
+extern void func_visual_tree_nested_and_3d_clips(void);
+extern void func_visual_tree_cross_adapter_warp(void);
 
 const struct test winetest_testlist[] =
 {
@@ -26,5 +28,7 @@ const struct test winetest_testlist[] =
     { "visual_tree_multi_surface", func_visual_tree_multi_surface },
     { "visual_tree_transforms_clip_anim", func_visual_tree_transforms_clip_anim },
     { "visual_tree_d3d12_composition", func_visual_tree_d3d12_composition },
+    { "visual_tree_nested_and_3d_clips", func_visual_tree_nested_and_3d_clips },
+    { "visual_tree_cross_adapter_warp", func_visual_tree_cross_adapter_warp },
     { 0, 0 }
 };

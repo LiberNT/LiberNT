@@ -246,6 +246,7 @@ struct dcomp_visual
     struct dcomp_rectangle_clip *clip_object;
     struct dcomp_transform *transform_object;
     struct dcomp_effect_group *effect_object;
+    struct dcomp_transform *effect_transform_object;
 };
 
 struct dcomp_target
@@ -1715,6 +1716,15 @@ static void dcomp_visual_set_effect_obj(struct dcomp_visual *visual, struct dcom
     visual->effect_object = eff;
 }
 
+static void dcomp_visual_set_effect_transform_obj(struct dcomp_visual *visual, struct dcomp_transform *tr)
+{
+    if (tr)
+        dcomp_transform_addref(tr);
+    if (visual->effect_transform_object)
+        dcomp_transform_release(visual->effect_transform_object);
+    visual->effect_transform_object = tr;
+}
+
 static HRESULT STDMETHODCALLTYPE dcomp_visual_QueryInterface(IDCompositionVisual *iface,
         REFIID iid, void **out)
 {
@@ -1759,6 +1769,7 @@ static ULONG STDMETHODCALLTYPE dcomp_visual_Release(IDCompositionVisual *iface)
         dcomp_visual_set_clip_obj(visual, NULL);
         dcomp_visual_set_transform_obj(visual, NULL);
         dcomp_visual_set_effect_obj(visual, NULL);
+        dcomp_visual_set_effect_transform_obj(visual, NULL);
         dcomp_channel_release_resource(visual->device, visual->res_id);
         dcomp_device_release(visual->device);
         free(visual);
@@ -1847,6 +1858,7 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetEffect(IDCompositionVisual *ifa
     if (!effect)
     {
         dcomp_visual_set_effect_obj(visual, NULL);
+        dcomp_visual_set_effect_transform_obj(visual, NULL);
         return dcomp_channel_set_ref(visual->device, visual->res_id, DCOMP_REF_VISUAL_EFFECT, 0);
     }
     if (((IDCompositionEffectGroup *)effect)->lpVtbl == &dcomp_effect_group_vtbl)
@@ -1854,6 +1866,7 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetEffect(IDCompositionVisual *ifa
         struct dcomp_effect_group *eff = impl_from_IDCompositionEffectGroup((IDCompositionEffectGroup *)effect);
         if (eff->device != visual->device)
             return E_INVALIDARG;
+        dcomp_visual_set_effect_transform_obj(visual, NULL);
         dcomp_visual_set_effect_obj(visual, eff);
         return dcomp_channel_set_ref(visual->device, visual->res_id, DCOMP_REF_VISUAL_EFFECT, eff->res_id);
     }
@@ -1862,8 +1875,8 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetEffect(IDCompositionVisual *ifa
         if (tr && tr->device == visual->device)
         {
             dcomp_visual_set_effect_obj(visual, NULL);
-            dcomp_visual_set_transform_obj(visual, tr);
-            return dcomp_channel_set_ref(visual->device, visual->res_id, DCOMP_REF_VISUAL_TRANSFORM, tr->res_id);
+            dcomp_visual_set_effect_transform_obj(visual, tr);
+            return dcomp_channel_set_ref(visual->device, visual->res_id, DCOMP_REF_VISUAL_EFFECT, tr->res_id);
         }
     }
     return E_INVALIDARG;
@@ -2476,8 +2489,10 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_WaitForCommitCompletion(IDComposit
     req.CommitId = commit_id;
     req.TimeoutMs = 5000;
     status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
-    if (status == STATUS_DEVICE_NOT_READY || status == STATUS_TIMEOUT)
+    if (status == STATUS_DEVICE_NOT_READY)
         return S_OK;
+    if (status == STATUS_TIMEOUT)
+        return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
     return status >= 0 ? S_OK : HRESULT_FROM_NT(status);
 }
 
