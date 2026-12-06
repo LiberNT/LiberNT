@@ -52,6 +52,19 @@ START_TEST(NtGetCachedSigningLevel)
     ok_eq_hex(LevelBytes[2], 0xfe);
     ok_eq_hex(LevelBytes[3], 0x42);
 
+    Status = QueryNative(File, &Flags, LevelBytes, NULL, &Size, NULL);
+    ok_eq_hex(Status, 0);
+    ok_eq_uint(Size, 0);
+    ok_eq_uint(LevelBytes[0], 12);
+
+    Algorithm = 0x12345678;
+    Status = QueryNative(File, &Flags, LevelBytes, NULL, NULL, &Algorithm);
+    ok_eq_hex(Status, 0);
+    ok_eq_hex(Algorithm, 0x12345678);
+    ok_eq_uint(LevelBytes[0], 12);
+    Size = sizeof(Thumbprint);
+    Algorithm = 0;
+
     Flags = 0;
     LevelBytes[0] = 0;
     Status = QueryZw(File, &Flags, LevelBytes, NULL, NULL, NULL);
