@@ -211,6 +211,7 @@ list(APPEND SOURCE
     secure_path.c
     secure_env.c
     secure_ftime.c
+    secure_mbstring.c
     strerror_s.c
     atan2_quadrants.c
     strtok_s.c
