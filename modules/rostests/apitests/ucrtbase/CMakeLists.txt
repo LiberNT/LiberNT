@@ -161,6 +161,7 @@ list(APPEND SOURCE
     strpbrk.c
     mbtowc.c
     splitpath_s.c
+    strcat_s.c
     strncat_s.c
     wcstombs_s.c
     ../crt/sqrt.c
