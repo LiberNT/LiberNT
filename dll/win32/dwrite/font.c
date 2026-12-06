@@ -446,6 +446,7 @@ struct dwrite_colorglyphenum
     FLOAT distance;
     UINT32 palette;                   /* palette index to get layer color from */
     DWRITE_GLYPH_IMAGE_FORMATS outline_format;
+    DWRITE_MEASURING_MODE measuring_mode;
     FLOAT *advances;                  /* original or measured advances for base glyphs */
     FLOAT *color_advances;            /* returned color run points to this */
     DWRITE_GLYPH_OFFSET *offsets;     /* original offsets, or NULL */
@@ -7426,6 +7427,7 @@ static void colorglyphenum_build_image_run(struct dwrite_colorglyphenum *glyphen
     if (count == 1)
         glyphenum->color_advances[0] = previous_first_advance;
     colorrun->glyphRun.glyphCount = count;
+    colorrun->measuringMode = DWRITE_MEASURING_MODE_NATURAL;
     glyphenum->position = i;
 }
 
@@ -7439,6 +7441,7 @@ static HRESULT WINAPI colorglyphenum_MoveNext(IDWriteColorGlyphRunEnumerator1 *i
 
     colorrun->glyphRun.glyphCount = 0;
     colorrun->paletteIndex = 0xffff;
+    colorrun->measuringMode = glyphenum->measuring_mode;
     memset(&colorrun->runColor, 0, sizeof(colorrun->runColor));
 
     if (glyphenum->has_regular_glyphs)
@@ -7560,7 +7563,7 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     BOOL has_colored_glyph = FALSE;
     unsigned int i;
     UINT32 ppem = 1;
-    FLOAT transformed_em;
+    FLOAT scale, transformed_em;
     HRESULT hr;
 
     *ret = NULL;
@@ -7573,7 +7576,8 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     if (!(formats & ~outline_formats) || !run->glyphCount)
         return DWRITE_E_NOCOLOR;
 
-    transformed_em = run->fontEmSize * fontface_transform_scale(transform);
+    scale = fontface_transform_scale(transform);
+    transformed_em = run->fontEmSize * scale;
     if (transformed_em >= 4294967296.0f)
         ppem = UINT_MAX;
     else if (transformed_em >= 1.0f)
@@ -7590,6 +7594,7 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     colorglyphenum->glyph_count = run->glyphCount;
     colorglyphenum->palette = palette;
     colorglyphenum->outline_format = formats & outline_formats;
+    colorglyphenum->measuring_mode = measuring_mode;
     if (formats & DWRITE_GLYPH_IMAGE_FORMATS_COLR)
     {
         colorglyphenum->colr.exists = TRUE;
@@ -7644,17 +7649,38 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
 
     if (run->glyphAdvances)
         memcpy(colorglyphenum->advances, run->glyphAdvances, run->glyphCount * sizeof(*run->glyphAdvances));
-    else if (run->isSideways && measuring_mode == DWRITE_MEASURING_MODE_NATURAL)
-    {
-        for (i = 0; i < run->glyphCount; ++i)
-            colorglyphenum->advances[i] = (FLOAT)opentype_get_vertical_advance(fontface, run->glyphIndices[i]) *
-                    run->fontEmSize / fontface->metrics.designUnitsPerEm;
-    }
     else
     {
+        UINT16 upem = fontface->metrics.designUnitsPerEm;
+        BOOL use_bitmap_metrics = (fontface->sbix.data || fontface->cbdt_formats) &&
+                !IDWriteFontFace5_HasVariations(colorglyphenum->fontface);
+        BOOL gdi = measuring_mode == DWRITE_MEASURING_MODE_GDI_NATURAL ||
+                measuring_mode == DWRITE_MEASURING_MODE_GDI_CLASSIC;
+
         for (i = 0; i < run->glyphCount; ++i)
-            colorglyphenum->advances[i] = fontface_get_scaled_design_advance(fontface, measuring_mode,
-                    run->fontEmSize, 1.0f, transform, run->glyphIndices[i], run->isSideways);
+        {
+            UINT16 glyph = run->glyphIndices[i];
+            FLOAT advance = 0.0f;
+
+            if (!run->isSideways)
+            {
+                EnterCriticalSection(&fontface->cs);
+                advance = fontface_get_design_advance(fontface, measuring_mode, run->fontEmSize, scale, NULL, glyph, FALSE);
+                LeaveCriticalSection(&fontface->cs);
+            }
+
+            if (run->isSideways || (!advance && use_bitmap_metrics))
+            {
+                advance = opentype_get_glyph_design_advance(fontface, glyph, run->isSideways);
+                if (gdi && transformed_em > 0.0f)
+                {
+                    FLOAT pixels = floorf(advance * transformed_em / upem + 0.5f);
+                    advance = floorf(pixels * upem / transformed_em + 0.5f);
+                }
+            }
+
+            colorglyphenum->advances[i] = advance * run->fontEmSize / upem;
+        }
     }
     colorglyphenum->color_advances[0] = colorglyphenum->advances[0];
 
@@ -7666,7 +7692,6 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     colorglyphenum->colorrun.glyphRun.glyphOffsets = colorglyphenum->color_offsets;
     colorglyphenum->colorrun.glyphRun.isSideways = run->isSideways;
     colorglyphenum->colorrun.glyphRun.bidiLevel = run->bidiLevel;
-    colorglyphenum->colorrun.measuringMode = measuring_mode;
 
     *ret = &colorglyphenum->IDWriteColorGlyphRunEnumerator1_iface;
     return S_OK;

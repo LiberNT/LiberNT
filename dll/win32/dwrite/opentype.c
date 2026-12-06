@@ -4198,11 +4198,12 @@ static BOOL get_long_metric(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 hea
     return found;
 }
 
-UINT16 opentype_get_vertical_advance(struct dwrite_fontface *face, UINT16 glyph)
+UINT16 opentype_get_glyph_design_advance(struct dwrite_fontface *face, UINT16 glyph, BOOL vertical)
 {
-    UINT16 advance = face->metrics.designUnitsPerEm;
+    UINT16 advance = vertical ? face->metrics.designUnitsPerEm : 0;
 
-    get_long_metric(&face->IDWriteFontFace5_iface, glyph, MS_VHEA_TAG, MS_VMTX_TAG, &advance, NULL);
+    get_long_metric(&face->IDWriteFontFace5_iface, glyph, vertical ? MS_VHEA_TAG : MS_HHEA_TAG,
+            vertical ? MS_VMTX_TAG : MS_HMTX_TAG, &advance, NULL);
     return advance;
 }
 
