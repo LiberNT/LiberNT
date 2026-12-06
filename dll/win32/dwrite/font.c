@@ -1561,7 +1561,8 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         params.bbox = &bounds;
         if (!UNIX_CALL(get_glyph_bbox, &params))
         {
-            fit_metrics->topSideBearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top, ppem, upem);
+            if (!fontface->simulations)
+                fit_metrics->topSideBearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top, ppem, upem);
             fit_metrics->bottomSideBearing = fontface_convert_gdi_vertical_metric(advance - pixels - bounds.bottom,
                     ppem, upem);
         }
@@ -1588,7 +1589,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m, FALSE, NULL));
     use_design_origin = size > 0.0f && isfinite(size) && m && m->m11 && m->m12 && m->m21 && m->m22 &&
             isfinite(m->m11) && isfinite(m->m12) && isfinite(m->m21) && isfinite(m->m22);
-    fit_bearings = !is_sideways && !fontface->simulations &&
+    fit_bearings = !is_sideways &&
+            (!fontface->simulations || fontface->simulations == DWRITE_FONT_SIMULATIONS_BOLD) &&
             (!m || (!m->m12 && !m->m21 && m->m11 == m->m22 && m->m11 > 0.0f));
     if (fontface_get_gdi_transform_scales(m, &scale_x, &scale_y))
     {
