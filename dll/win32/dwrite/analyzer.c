@@ -408,7 +408,11 @@ system_fallback_config[] =
     { "2B00-2BFF, 1F800-1F8FF", L"Noto Sans Symbols2, Noto Sans Symbols 2" },
 
     { "2C80-2CFF",              L"Noto Sans Coptic" },
+#ifdef __REACTOS__
+    { "2D30-2D7F",              L"Noto Sans Tifinagh, FreeSans" },
+#else
     { "2D30-2D7F",              L"Noto Sans Tifinagh" },
+#endif
 
     /* CJK Radicals Supplement - 2E80-2EFF */
 #ifdef __REACTOS__
