@@ -120,6 +120,7 @@ extern void func_mkgmtime32(void);
 extern void func_modf(void);
 extern void func_strrchr(void);
 extern void func_wcstol_status(void);
+extern void func_numeric_convert(void);
 extern void func_lround_boundary(void);
 extern void func__ismbbpunct_l(void);
 extern void func_mbrtoc32split(void);
@@ -372,6 +373,7 @@ const struct test winetest_testlist[] =
     { "modf", func_modf },
     { "strrchr", func_strrchr },
     { "wcstol_status", func_wcstol_status },
+    { "numeric_convert", func_numeric_convert },
     { "lround_boundary", func_lround_boundary },
     { "_ismbbpunct_l", func__ismbbpunct_l },
     { "mbrtoc32split", func_mbrtoc32split },

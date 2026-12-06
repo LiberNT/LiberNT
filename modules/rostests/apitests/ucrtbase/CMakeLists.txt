@@ -127,6 +127,7 @@ list(APPEND SOURCE
     modf.c
     strrchr.c
     wcstol_status.c
+    numeric_convert.c
     lround_boundary.c
     _ismbbpunct_l.c
     mbrtoc32split.c
