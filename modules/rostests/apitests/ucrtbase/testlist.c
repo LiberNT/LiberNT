@@ -224,6 +224,7 @@ extern void func_secure_fread(void);
 extern void func_secure_caselocale(void);
 extern void func_secure_fmtout(void);
 extern void func_secure_strtime(void);
+extern void func_secure_streamout(void);
 
 
 extern void func_makepath_s(void);
@@ -453,6 +454,7 @@ const struct test winetest_testlist[] =
     { "secure_caselocale", func_secure_caselocale },
     { "secure_fmtout", func_secure_fmtout },
     { "secure_strtime", func_secure_strtime },
+    { "secure_streamout", func_secure_streamout },
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },
