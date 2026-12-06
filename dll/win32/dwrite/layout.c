@@ -1993,6 +1993,16 @@ static FLOAT layout_get_paragraph_top(const struct dwrite_textlayout *layout, FL
     }
 }
 
+struct layout_hard_break_clip
+{
+    UINT32 position;
+    FLOAT paragraph_top;
+    FLOAT top;
+    FLOAT left;
+};
+
+static BOOL layout_get_hard_break_clip(struct dwrite_textlayout *layout, struct layout_hard_break_clip *clip);
+
 static void layout_apply_par_alignment(struct dwrite_textlayout *layout)
 {
     struct layout_effective_run *run;
@@ -4204,8 +4214,10 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     struct layout_effective_run *run;
     struct layout_strikethrough *s;
     struct layout_underline *u;
+    struct layout_hard_break_clip clip;
     FLOAT det = 0.0f, ppdip = 0.0f;
     DWRITE_MATRIX m = { 0 };
+    BOOL clipped;
     HRESULT hr;
 
     TRACE("%p, %p, %p, %.8e, %.8e.\n", iface, context, renderer, origin_x, origin_y);
@@ -4213,6 +4225,9 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     hr = layout_compute_effective_runs(layout);
     if (FAILED(hr))
         return hr;
+    clipped = layout_get_hard_break_clip(layout, &clip);
+    if (clipped)
+        origin_y += clip.paragraph_top - layout->metrics.top;
 
     hr = IDWriteTextRenderer_IsPixelSnappingDisabled(renderer, context, &disabled);
     if (FAILED(hr))
@@ -4245,6 +4260,8 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
         DWRITE_GLYPH_RUN_DESCRIPTION descr;
         DWRITE_GLYPH_RUN glyph_run;
 
+        if (clipped && run->start_position >= clip.position)
+            continue;
         /* Everything but cluster map will be reused from nominal run, as we only need
            to adjust some pointers. Cluster map however is rebuilt when effective run is added,
            it can't be reused because it has to start with 0 index for each reported run. */
@@ -4278,6 +4295,8 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 2. Inline objects */
     LIST_FOR_EACH_ENTRY(run, &layout->inlineobjects, struct layout_effective_run, draw_entry)
     {
+        if (clipped && run->start_position >= clip.position)
+            continue;
         IDWriteTextRenderer_DrawInlineObject(renderer,
             context,
             run->origin.x + run->align_dx + origin_x,
@@ -4291,6 +4310,8 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 3. Underlines */
     LIST_FOR_EACH_ENTRY(u, &layout->underlines, struct layout_underline, entry)
     {
+        if (clipped && u->run->start_position >= clip.position)
+            continue;
         IDWriteTextRenderer_DrawUnderline(renderer,
             context,
             /* horizontal underline always grows from left to right, width is always added to origin regardless of run direction */
@@ -4303,6 +4324,8 @@ static HRESULT WINAPI dwritetextlayout_Draw(IDWriteTextLayout4 *iface,
     /* 4. Strikethrough */
     LIST_FOR_EACH_ENTRY(s, &layout->strikethrough, struct layout_strikethrough, entry)
     {
+        if (clipped && s->run->start_position >= clip.position)
+            continue;
         IDWriteTextRenderer_DrawStrikethrough(renderer,
             context,
             s->run->origin.x + s->run->align_dx + origin_x,
@@ -4624,15 +4647,7 @@ static FLOAT layout_get_empty_line_left(const struct dwrite_textlayout *layout)
     return rtl ? width : 0.0f;
 }
 
-struct layout_hit_clip
-{
-    UINT32 position;
-    FLOAT paragraph_top;
-    FLOAT top;
-    FLOAT left;
-};
-
-static BOOL layout_get_hit_clip(struct dwrite_textlayout *layout, struct layout_hit_clip *clip)
+static BOOL layout_get_hard_break_clip(struct dwrite_textlayout *layout, struct layout_hard_break_clip *clip)
 {
     struct layout_line *line, *previous = NULL;
     UINT32 position = 0;
@@ -4660,7 +4675,7 @@ static BOOL layout_get_hit_clip(struct dwrite_textlayout *layout, struct layout_
 }
 
 static DWRITE_HIT_TEST_METRICS layout_clipped_hit_metrics(struct dwrite_textlayout *layout,
-        const struct layout_hit_clip *clip, UINT32 position)
+        const struct layout_hard_break_clip *clip, UINT32 position)
 {
     DWRITE_HIT_TEST_METRICS metrics = {0};
     struct layout_effective_run *run;
@@ -4720,7 +4735,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
     DWRITE_HIT_TEST_METRICS candidate = {0};
     struct layout_point_hit hit = {0};
     struct layout_line *line;
-    struct layout_hit_clip clip;
+    struct layout_hard_break_clip clip;
     FLOAT top, shift_y;
     HRESULT hr;
 
@@ -4734,7 +4749,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestPoint(IDWriteTextLayout4 *iface,
         return E_FAIL;
 
     top = layout->metrics.top;
-    if (layout_get_hit_clip(layout, &clip))
+    if (layout_get_hard_break_clip(layout, &clip))
     {
         if (y >= clip.top)
         {
@@ -4812,7 +4827,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
 {
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
     struct layout_effective_run *run;
-    struct layout_hit_clip clip;
+    struct layout_hard_break_clip clip;
     FLOAT shift_y = 0.0f;
     BOOL clipped;
     HRESULT hr;
@@ -4823,7 +4838,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
         return hr;
 
     position = min(position, layout->length);
-    clipped = layout_get_hit_clip(layout, &clip);
+    clipped = layout_get_hard_break_clip(layout, &clip);
     if (clipped)
     {
         if (position >= clip.position)
@@ -5015,7 +5030,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
     struct dwrite_textlayout *layout = impl_from_IDWriteTextLayout4(iface);
     struct layout_effective_run *run;
     struct layout_line *line;
-    struct layout_hit_clip clip;
+    struct layout_hard_break_clip clip;
     DWRITE_HIT_TEST_METRICS range;
     UINT32 end, count = 0, line_position = 0;
     FLOAT top;
@@ -5031,7 +5046,7 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextRange(IDWriteTextLayout4 *ifac
 
     if (FAILED(hr = layout_compute_effective_runs(layout)))
         return hr;
-    clipped = layout_get_hit_clip(layout, &clip);
+    clipped = layout_get_hard_break_clip(layout, &clip);
 
     /* A range starting past the text is the empty box after the last run */
     if (textPosition >= layout->length)
