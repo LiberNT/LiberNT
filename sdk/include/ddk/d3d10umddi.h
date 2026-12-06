@@ -3146,10 +3146,467 @@ typedef struct D3D11_1DDI_VIDEO_OUTPUT
     UINT8 Reserved;
 } D3D11_1DDI_VIDEO_OUTPUT;
 
+typedef struct D3DWDDM2_0DDI_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK
+{
+    UINT   ClearSize;
+    UINT   EncryptedSize;
+} D3DWDDM2_0DDI_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK;
+
+typedef struct D3DWDDM2_0DDI_VIDEO_DECODER_BUFFER_DESC1
+{
+    D3D10DDI_HRESOURCE hResource;
+    D3D11_1DDI_VIDEO_DECODER_BUFFER_TYPE BufferType;
+    UINT DataOffset;
+    UINT DataSize;
+    _Field_size_opt_(IVSize) void* pIV;
+    UINT IVSize;
+    _Field_size_opt_(SubSampleMappingCount) D3DWDDM2_0DDI_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK* pSubSampleMappingBlock;
+    UINT SubSampleMappingCount;
+} D3DWDDM2_0DDI_VIDEO_DECODER_BUFFER_DESC1;
+
+DEFINE_GUID(D3DWDDM2_0DDI_DECODER_ENCRYPTION_HW_CENC, 0x89d6ac4f, 0x9f2, 0x4229, 0xb2, 0xcd, 0x37, 0x74, 0xa, 0x6d, 0xfd, 0x81);
+
+typedef struct D3DWDDM2_0DDI_VIDEO_DECODER_BEGIN_FRAME_CRYPTO_SESSION
+{
+    D3D11_1DDI_HCRYPTOSESSION hCryptoSession;
+    _Field_size_opt_(BlobSize) void* pBlob;
+    UINT  BlobSize;
+    GUID* pKeyInfoId;
+    _Field_size_opt_(PrivateDataSize) void* pPrivateData;
+    UINT  PrivateDataSize;
+} D3DWDDM2_0DDI_VIDEO_DECODER_BEGIN_FRAME_CRYPTO_SESSION;
+
+typedef enum D3DWDDM2_0DDI_CRYPTO_SESSION_STATUS
+{
+    D3DWDDM2_0DDI_CRYPTO_SESSION_STATUS_OK                    = 0,
+    D3DWDDM2_0DDI_CRYPTO_SESSION_STATUS_KEY_LOST              = 1,
+    D3DWDDM2_0DDI_CRYPTO_SESSION_STATUS_KEY_AND_CONTENT_LOST  = 2
+} D3DWDDM2_0DDI_CRYPTO_SESSION_STATUS;
+
+typedef struct D3DWDDM2_0DDI_CHECK_VIDEO_PROCESSOR_FORMAT_CONVERSION
+{
+    DXGI_FORMAT InputFormat;
+    D3DDDI_COLOR_SPACE_TYPE InputColorSpace;
+    DXGI_FORMAT OutputFormat;
+    D3DDDI_COLOR_SPACE_TYPE OutputColorSpace;
+    BOOL Supported;
+} D3DWDDM2_0DDI_CHECK_VIDEO_PROCESSOR_FORMAT_CONVERSION;
+
+typedef enum D3DWDDM2_0DDI_VIDEO_CAPABILITY_QUERY
+{
+    D3DWDDM2_0DDI_VIDEO_CAPABILITY_QUERY_DECODER_DOWNSAMPLING             = 2,
+    D3DWDDM2_0DDI_VIDEO_CAPABILITY_QUERY_RECOMMEND_DECODER_DOWNSAMPLING   = 3,
+    D3DWDDM2_0DDI_VIDEO_CAPABILITY_QUERY_DECODER_CAPS                     = 4,
+    D3DWDDM2_0DDI_VIDEO_CAPABILITY_QUERY_DECODER_DOWNSAMPLE_OUTPUT_FORMAT = 5,
+
+} D3DWDDM2_0DDI_VIDEO_CAPABILITY_QUERY;
+
+typedef enum D3DWDDM2_0DDI_VIDEO_DECODER_CAPS
+{
+    D3DWDDM2_0DDI_VIDEO_DECODER_CAP_DOWNSAMPLE           = 0x01,
+    D3DWDDM2_0DDI_VIDEO_DECODER_CAP_NON_REAL_TIME        = 0x02,
+    D3DWDDM2_0DDI_VIDEO_DECODER_CAP_DOWNSAMPLE_REQUIRED  = 0x04,
+    D3DWDDM2_0DDI_VIDEO_DECODER_CAP_UNSUPPORTED          = 0x08
+} D3DWDDM2_0DDI_VIDEO_DECODER_CAPS;
+
+typedef struct D3DWDDM2_0DDI_VIDEO_CAPABILITY_DECODER_CAPS
+{
+    GUID DecodeProfile;
+    UINT SampleWidth;
+    UINT SampleHeight;
+    DXGI_RATIONAL FrameRate;
+    UINT BitRate;
+    const GUID* pCryptoType;
+    UINT Caps;
+} D3DWDDM2_0DDI_VIDEO_CAPABILITY_DECODER_CAPS;
+
+typedef struct D3DWDDM2_0DDI_VIDEO_CAPABILITY_DECODER_DOWNSAMPLING
+{
+    CONST D3D11_1DDI_VIDEO_DECODER_DESC* pInputDesc;
+    D3DDDI_COLOR_SPACE_TYPE InputColorSpace;
+    CONST D3D11_1DDI_VIDEO_DECODER_CONFIG* pInputConfig;
+    CONST DXGI_RATIONAL* pFrameRate;
+    CONST D3D11_1DDI_VIDEO_DECODER_DESC* pOutputDesc;
+    D3DDDI_COLOR_SPACE_TYPE OutputColorSpace;
+    BOOL Supported;
+    BOOL RealTime;
+} D3DWDDM2_0DDI_VIDEO_CAPABILITY_DECODER_DOWNSAMPLING;
+
+typedef struct D3DWDDM2_0DDI_VIDEO_CAPABILITY_RECOMMEND_DECODER_DOWNSAMPLING
+{
+    CONST D3D11_1DDI_VIDEO_DECODER_DESC* pInputDesc;
+    D3DDDI_COLOR_SPACE_TYPE InputColorSpace;
+    CONST D3D11_1DDI_VIDEO_DECODER_CONFIG* pInputConfig;
+    CONST DXGI_RATIONAL* pFrameRate;
+    D3D11_1DDI_VIDEO_DECODER_DESC* pOutputDesc;
+    D3DDDI_COLOR_SPACE_TYPE OutputColorSpace;
+} D3DWDDM2_0DDI_VIDEO_CAPABILITY_RECOMMEND_DECODER_DOWNSAMPLING;
+
+typedef struct D3DWDDM2_0DDI_VIDEO_CAPABILITY_DECODER_DOWNSAMPLE_OUTPUT_FORMAT
+{
+    GUID DecodeProfile;
+    DXGI_FORMAT Format;
+    BOOL Supported;
+} D3DWDDM2_0DDI_VIDEO_CAPABILITY_DECODER_DOWNSAMPLE_OUTPUT_FORMAT;
+
+typedef struct D3DWDDM2_0DDI_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT
+{
+    BOOL Enable;
+    UINT Width;
+    UINT Height;
+    DXGI_FORMAT Format;
+} D3DWDDM2_0DDI_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT;
+
+typedef enum D3DWDDM2_0DDI_VIDEO_PROCESSOR_BEHAVIOR_HINTS
+{
+    D3DWDDM2_0DDI_VIDEO_PROCESSOR_BEHAVIOR_HINT_MULTIPLANE_OVERLAY_ROTATION               = 0x01,
+    D3DWDDM2_0DDI_VIDEO_PROCESSOR_BEHAVIOR_HINT_MULTIPLANE_OVERLAY_RESIZE                 = 0x02,
+    D3DWDDM2_0DDI_VIDEO_PROCESSOR_BEHAVIOR_HINT_MULTIPLANE_OVERLAY_COLOR_SPACE_CONVERSION = 0x04,
+} D3DWDDM2_0DDI_VIDEO_PROCESSOR_BEHAVIOR_HINTS;
+
+DEFINE_GUID(D3DWDDM2_0DDI_KEY_EXCHANGE_HW_PROTECTION, 0xb1170d8a, 0x628d, 0x4da3, 0xad, 0x3b, 0x82, 0xdd, 0xb0, 0x8b, 0x49, 0x70);
+
+typedef struct D3DWDDM2_0DDI_KEY_EXCHANGE_HW_PROTECTION_INPUT_DATA
+{
+    UINT PrivateDataSize;
+    UINT HWProtectionDataSize;
+    BYTE pbInput[4];
+} D3DWDDM2_0DDI_KEY_EXCHANGE_HW_PROTECTION_INPUT_DATA;
+
+typedef struct D3DWDDM2_0DDI_KEY_EXCHANGE_HW_PROTECTION_OUTPUT_DATA
+{
+    UINT PrivateDataSize;
+    UINT MaxHWProtectionDataSize;
+    UINT HWProtectionDataSize;
+    UINT64 TransportTime;
+    UINT64 ExecutionTime;
+    BYTE pbOutput[4];
+} D3DWDDM2_0DDI_KEY_EXCHANGE_HW_PROTECTION_OUTPUT_DATA;
+
+typedef struct D3DWDDM2_0DDI_KEY_EXCHANGE_HW_PROTECTION_DATA
+{
+    UINT HWProtectionFunctionID;
+    D3DWDDM2_0DDI_KEY_EXCHANGE_HW_PROTECTION_INPUT_DATA *pInputData;
+    D3DWDDM2_0DDI_KEY_EXCHANGE_HW_PROTECTION_OUTPUT_DATA *pOutputData;
+    HRESULT Status;
+} D3DWDDM2_0DDI_KEY_EXCHANGE_HW_PROTECTION_DATA;
+
+typedef HRESULT ( APIENTRY* PFND3DWDDM2_0DDI_GETDATAFORNEWHARDWAREKEY ) (
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HCRYPTOSESSION hCryptoSession,
+    _In_ UINT PrivateInputSize,
+    _In_reads_(PrivateInputSize) const void* pPrivatInputData,
+    _Out_ UINT64* pPrivateOutputData);
+typedef void ( APIENTRY* PFND3DWDDM2_0DDI_CHECKCRYPTOSESSIONSTATUS ) (
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HCRYPTOSESSION hCryptoSession,
+    _Out_ D3DWDDM2_0DDI_CRYPTO_SESSION_STATUS* pStatus);
+typedef HRESULT ( APIENTRY* PFND3DWDDM2_0DDI_VIDEODECODERSUBMITBUFFERS1 )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HDECODE hDecode,
+    _In_ UINT BufferCount,
+    _In_ CONST D3DWDDM2_0DDI_VIDEO_DECODER_BUFFER_DESC1* pBufferDesc);
+typedef VOID ( APIENTRY* PFND3DWDDM2_0DDI_QUERYVIDEOCAPABILITIES ) (
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3DWDDM2_0DDI_VIDEO_CAPABILITY_QUERY QueryType,
+    _In_ UINT DataSize,
+    _Inout_ VOID* pData);
+typedef HRESULT ( APIENTRY* PFND3DWDDM2_0DDI_VIDEODECODERENABLEDOWNSAMPLING )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HDECODE hDecoder,
+    _In_ D3DDDI_COLOR_SPACE_TYPE InputColorSpace,
+    _In_ CONST D3D11_1DDI_VIDEO_DECODER_DESC* pOutputDesc,
+    _In_ D3DDDI_COLOR_SPACE_TYPE OutputColorSpace,
+    _In_ UINT ReferenceFrameCount);
+typedef HRESULT ( APIENTRY* PFND3DWDDM2_0DDI_VIDEODECODERUPDATEDOWNSAMPLING )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HDECODE hDecoder,
+    _In_ CONST D3D11_1DDI_VIDEO_DECODER_DESC* pOutputDesc,
+    _In_ D3DDDI_COLOR_SPACE_TYPE OutputColorSpace);
+typedef VOID ( APIENTRY* PFND3DWDDM2_0DDI_CHECKVIDEOPROCESSORFORMATCONVERSION )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HVIDEOPROCESSORENUM hProcessorEnum,
+    _In_ D3DWDDM2_0DDI_CHECK_VIDEO_PROCESSOR_FORMAT_CONVERSION* pConversion);
+typedef VOID ( APIENTRY* PFND3DWDDM2_0DDI_VIDEOPROCESSORSETOUTPUTCOLORSPACE1 )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HVIDEOPROCESSOR hVideoProcessor,
+    _In_ D3DDDI_COLOR_SPACE_TYPE ColorSpace);
+typedef VOID ( APIENTRY* PFND3DWDDM2_0DDI_VIDEOPROCESSORSETOUTPUTSHADERUSAGE )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HVIDEOPROCESSOR hVideoProcessor,
+    _In_ BOOL ShaderUsage);
+typedef VOID ( APIENTRY* PFND3DWDDM2_0DDI_VIDEOPROCESSORSETSTREAMCOLORSPACE1 )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HVIDEOPROCESSOR hVideoProcessor,
+    _In_ UINT StreamIndex,
+    _In_ D3DDDI_COLOR_SPACE_TYPE ColorSpace);
+typedef VOID ( APIENTRY* PFND3DWDDM2_0DDI_VIDEOPROCESSORSETSTREAMMIRROR )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HVIDEOPROCESSOR hVideoProcessor,
+    _In_ UINT StreamIndex,
+    _In_ BOOL Enable,
+    _In_ BOOL FlipHorizontal,
+    _In_ BOOL FlipVertical);
+typedef HRESULT ( APIENTRY* PFND3DWDDM2_0DDI_VIDEOPROCESSORGETBEHAVIORHINTS )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HVIDEOPROCESSOR hVideoProcessor,
+    _In_ UINT OutputWidth,
+    _In_ UINT OutputHeight,
+    _In_ DXGI_FORMAT OutputFormat,
+    _In_ UINT StreamCount,
+    _In_reads_(StreamCount) const D3DWDDM2_0DDI_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT *pStreams,
+    _Out_ UINT* pBehaviorHints);
+typedef void ( APIENTRY* PFND3DWDDM2_0DDI_GETCRYPTOSESSIONPRIVATEDATASIZE ) (
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ CONST GUID* pCryptoType,
+    _In_opt_ CONST GUID* pDecoderProfile,
+    _In_ CONST GUID* pKeyExchangeType,
+    _Out_ UINT* pPrivateInputSize,
+    _Out_ UINT* pPrivateOutputSize);
+
+typedef struct D3DWDDM2_0DDI_VIDEODEVICEFUNCS
+{
+    PFND3D11_1DDI_GETVIDEODECODERPROFILECOUNT                 pfnGetVideoDecoderProfileCount;
+    PFND3D11_1DDI_GETVIDEODECODERPROFILE                      pfnGetVideoDecoderProfile;
+    PFND3D11_1DDI_CHECKVIDEODECODERFORMAT                     pfnCheckVideoDecoderFormat;
+    PFND3D11_1DDI_GETVIDEODECODERCONFIGCOUNT                  pfnGetVideoDecoderConfigCount;
+    PFND3D11_1DDI_GETVIDEODECODERCONFIG                       pfnGetVideoDecoderConfig;
+    PFND3D11_1DDI_GETVIDEODECODERBUFFERTYPECOUNT              pfnGetVideoDecoderBufferTypeCount;
+    PFND3D11_1DDI_GETVIDEODECODERBUFFERINFO                   pfnGetVideoDecoderBufferInfo;
+    PFND3D11_1DDI_CALCPRIVATEVIDEODECODERSIZE                 pfnCalcPrivateVideoDecoderSize;
+    PFND3D11_1DDI_CREATEVIDEODECODER                          pfnCreateVideoDecoder;
+    PFND3D11_1DDI_DESTROYVIDEODECODER                         pfnDestroyVideoDecoder;
+    PFND3D11_1DDI_VIDEODECODEREXTENSION                       pfnVideoDecoderExtension;
+    PFND3D11_1DDI_VIDEODECODERBEGINFRAME                      pfnVideoDecoderBeginFrame;
+    PFND3D11_1DDI_VIDEODECODERENDFRAME                        pfnVideoDecoderEndFrame;
+    PFND3D11_1DDI_VIDEODECODERSUBMITBUFFERS                   pfnVideoDecoderSubmitBuffers;
+    PFND3D11_1DDI_CALCPRIVATEVIDEOPROCESSORENUMSIZE           pfnCalcPrivateVideoProcessorEnumSize;
+    PFND3D11_1DDI_CREATEVIDEOPROCESSORENUM                    pfnCreateVideoProcessorEnum;
+    PFND3D11_1DDI_DESTROYVIDEOPROCESSORENUM                   pfnDestroyVideoProcessorEnum;
+    PFND3D11_1DDI_CHECKVIDEOPROCESSORFORMAT                   pfnCheckVideoProcessorFormat;
+    PFND3D11_1DDI_GETVIDEOPROCESSORCAPS                       pfnGetVideoProcessorCaps;
+    PFND3D11_1DDI_GETVIDEOPROCESSORRATECONVERSIONCAPS         pfnGetVideoProcessorRateConversionCaps;
+    PFND3D11_1DDI_GETVIDEOPROCESSORCUSTOMRATE                 pfnGetVideoProcessorCustomRate;
+    PFND3D11_1DDI_GETVIDEOPROCESSORFILTERRANGE                pfnGetVideoProcessorFilterRange;
+    PFND3D11_1DDI_CALCPRIVATEVIDEOPROCESSORSIZE               pfnCalcPrivateVideoProcessorSize;
+    PFND3D11_1DDI_CREATEVIDEOPROCESSOR                        pfnCreateVideoProcessor;
+    PFND3D11_1DDI_DESTROYVIDEOPROCESSOR                       pfnDestroyVideoProcessor;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTTARGETRECT           pfnVideoProcessorSetOutputTargetRect;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTBACKGROUNDCOLOR      pfnVideoProcessorSetOutputBackgroundColor;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTCOLORSPACE           pfnVideoProcessorSetOutputColorSpace;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTALPHAFILLMODE        pfnVideoProcessorSetOutputAlphaFillMode;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTCONSTRICTION         pfnVideoProcessorSetOutputConstriction;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTSTEREOMODE           pfnVideoProcessorSetOutputStereoMode;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTEXTENSION            pfnVideoProcessorSetOutputExtension;
+    PFND3D11_1DDI_VIDEOPROCESSORGETOUTPUTEXTENSION            pfnVideoProcessorGetOutputExtension;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMFRAMEFORMAT          pfnVideoProcessorSetStreamFrameFormat;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMCOLORSPACE           pfnVideoProcessorSetStreamColorSpace;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMOUTPUTRATE           pfnVideoProcessorSetStreamOutputRate;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMSOURCERECT           pfnVideoProcessorSetStreamSourceRect;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMDESTRECT             pfnVideoProcessorSetStreamDestRect;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMALPHA                pfnVideoProcessorSetStreamAlpha;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMPALETTE              pfnVideoProcessorSetStreamPalette;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMPIXELASPECTRATIO     pfnVideoProcessorSetStreamPixelAspectRatio;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMLUMAKEY              pfnVideoProcessorSetStreamLumaKey;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMSTEREOFORMAT         pfnVideoProcessorSetStreamStereoFormat;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMAUTOPROCESSINGMODE   pfnVideoProcessorSetStreamAutoProcessingMode;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMFILTER               pfnVideoProcessorSetStreamFilter;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMEXTENSION            pfnVideoProcessorSetStreamExtension;
+    PFND3D11_1DDI_VIDEOPROCESSORGETSTREAMEXTENSION            pfnVideoProcessorGetStreamExtension;
+    PFND3D11_1DDI_VIDEOPROCESSORBLT                           pfnVideoProcessorBlt;
+    PFND3D11_1DDI_CALCPRIVATEVIDEODECODEROUTPUTVIEWSIZE       pfnCalcPrivateVideoDecoderOutputViewSize;
+    PFND3D11_1DDI_CREATEVIDEODECODEROUTPUTVIEW                pfnCreateVideoDecoderOutputView;
+    PFND3D11_1DDI_DESTROYVIDEODECODEROUTPUTVIEW               pfnDestroyVideoDecoderOutputView;
+    PFND3D11_1DDI_CALCPRIVATEVIDEOPROCESSORINPUTVIEWSIZE      pfnCalcPrivateVideoProcessorInputViewSize;
+    PFND3D11_1DDI_CREATEVIDEOPROCESSORINPUTVIEW               pfnCreateVideoProcessorInputView;
+    PFND3D11_1DDI_DESTROYVIDEOPROCESSORINPUTVIEW              pfnDestroyVideoProcessorInputView;
+    PFND3D11_1DDI_CALCPRIVATEVIDEOPROCESSOROUTPUTVIEWSIZE     pfnCalcPrivateVideoProcessorOutputViewSize;
+    PFND3D11_1DDI_CREATEVIDEOPROCESSOROUTPUTVIEW              pfnCreateVideoProcessorOutputView;
+    PFND3D11_1DDI_DESTROYVIDEOPROCESSOROUTPUTVIEW             pfnDestroyVideoProcessorOutputView;
+    PFND3D11_1DDI_VIDEOPROCESSORINPUTVIEWREADAFTERWRITEHAZARD pfnVideoProcessorInputViewReadAfterWriteHazard;
+    PFND3D11_1DDI_GETCONTENTPROTECTIONCAPS                    pfnGetContentProtectionCaps;
+    PFND3D11_1DDI_GETCRYPTOKEYEXCHANGETYPE                    pfnGetCryptoKeyExchangeType;
+    PFND3D11_1DDI_CALCPRIVATECRYPTOSESSIONSIZE                pfnCalcPrivateCryptoSessionSize;
+    PFND3D11_1DDI_CREATECRYPTOSESSION                         pfnCreateCryptoSession;
+    PFND3D11_1DDI_DESTROYCRYPTOSESSION                        pfnDestroyCryptoSession;
+    PFND3D11_1DDI_GETCERTIFICATESIZE                          pfnGetCertificateSize;
+    PFND3D11_1DDI_GETCERTIFICATE                              pfnGetCertificate;
+    PFND3D11_1DDI_NEGOTIATECRYPTOSESSIONKEYESCHANGE           pfnNegotiateCryptoSessionKeyExchange;
+    PFND3D11_1DDI_ENCRYPTIONBLT                               pfnEncryptionBlt;
+    PFND3D11_1DDI_DECRYPTIONBLT                               pfnDecryptionBlt;
+    PFND3D11_1DDI_STARTSESSIONKEYREFRESH                      pfnStartSessionKeyRefresh;
+    PFND3D11_1DDI_FINISHSESSIONKEYREFRESH                     pfnFinishSessionKeyRefresh;
+    PFND3D11_1DDI_GETENCRYPTIONBLTKEY                         pfnGetEncryptionBltKey;
+    PFND3D11_1DDI_CALCPRIVATEAUTHENTICATEDCHANNELSIZE         pfnCalcPrivateAuthenticatedChannelSize;
+    PFND3D11_1DDI_CREATEAUTHENTICATEDCHANNEL                  pfnCreateAuthenticatedChannel;
+    PFND3D11_1DDI_DESTROYAUTHENTICATEDCHANNEL                 pfnDestroyAuthenticatedChannel;
+    PFND3D11_1DDI_NEGOTIATEAUTHENTICATEDCHANNELKEYEXCHANGE    pfnNegotiateAuthenticatedChannelKeyExchange;
+    PFND3D11_1DDI_QUERYAUTHENTICATEDCHANNEL                   pfnQueryAuthenticatedChannel;
+    PFND3D11_1DDI_CONFIGUREAUTHENTICATEDCHANNEL               pfnConfigureAuthenticatedChannel;
+    PFND3D11_1DDI_VIDEODECODERGETHANDLE                       pfnVideoDecoderGetHandle;
+    PFND3D11_1DDI_CRYPTOSESSIONGETHANDLE                      pfnCryptoSessionGetHandle;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMROTATION             pfnVideoProcessorSetStreamRotation;
+    PFND3D11_1DDI_GETCAPTUREHANDLE                            pfnGetCaptureHandle;
+
+    PFND3DWDDM2_0DDI_GETDATAFORNEWHARDWAREKEY                 pfnGetDataForNewHardwareKey;
+    PFND3DWDDM2_0DDI_CHECKCRYPTOSESSIONSTATUS                 pfnCheckCryptoSessionStatus;
+    PFND3DWDDM2_0DDI_VIDEODECODERSUBMITBUFFERS1               pfnVideoDecoderSubmitBuffers1;
+    PFND3DWDDM2_0DDI_QUERYVIDEOCAPABILITIES                   pfnQueryVideoCapabilities;
+    PFND3DWDDM2_0DDI_CHECKVIDEOPROCESSORFORMATCONVERSION      pfnCheckVideoProcessorFormatConversion;
+    PFND3DWDDM2_0DDI_VIDEODECODERENABLEDOWNSAMPLING           pfnVideoDecoderEnableDownsampling;
+    PFND3DWDDM2_0DDI_VIDEODECODERUPDATEDOWNSAMPLING           pfnVideoDecoderUpdateDownsampling;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORSETSTREAMMIRROR            pfnVideoProcessorSetStreamMirror;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORSETOUTPUTCOLORSPACE1       pfnVideoProcessorSetOutputColorSpace1;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORSETSTREAMCOLORSPACE1       pfnVideoProcessorSetStreamColorSpace1;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORSETOUTPUTSHADERUSAGE       pfnVideoProcessorSetOutputShaderUsage;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORGETBEHAVIORHINTS           pfnVideoProcessorGetBehaviorHints;
+    PFND3DWDDM2_0DDI_GETCRYPTOSESSIONPRIVATEDATASIZE          pfnGetCryptoSessionPrivateDataSize;
+} D3DWDDM2_0DDI_VIDEODEVICEFUNCS;
+
+typedef struct D3DWDDM2_0DDI_VIDEO_INPUT
+{
+   BOOL Relocate;
+   D3DWDDM2_0DDI_VIDEODEVICEFUNCS*           pWDDM2_0VideoDeviceFuncs;
+} D3DWDDM2_0DDI_VIDEO_INPUT;
+
+typedef struct D3DWDDM2_0DDI_VIDEO_OUTPUT
+{
+    UINT8 Reserved;
+} D3DWDDM2_0DDI_VIDEO_OUTPUT;
+
+typedef VOID ( APIENTRY* PFND3DWDDM2_1DDI_VIDEOPROCESSORSETOUTPUTHDRMETADATA )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HVIDEOPROCESSOR hVideoProcessor,
+    _In_ D3DDDI_HDR_METADATA_TYPE Type,
+    _In_ UINT Size,
+    _In_ CONST VOID* pMetaData);
+typedef VOID ( APIENTRY* PFND3DWDDM2_1DDI_VIDEOPROCESSORSETSTREAMHDRMETADATA )(
+    _In_ D3D10DDI_HDEVICE hDevice,
+    _In_ D3D11_1DDI_HVIDEOPROCESSOR hVideoProcessor,
+    _In_ UINT StreamIndex,
+    _In_ D3DDDI_HDR_METADATA_TYPE Type,
+    _In_ UINT Size,
+    _In_ CONST VOID* pMetaData);
+
+typedef struct D3DWDDM2_1DDI_VIDEODEVICEFUNCS
+{
+    PFND3D11_1DDI_GETVIDEODECODERPROFILECOUNT                 pfnGetVideoDecoderProfileCount;
+    PFND3D11_1DDI_GETVIDEODECODERPROFILE                      pfnGetVideoDecoderProfile;
+    PFND3D11_1DDI_CHECKVIDEODECODERFORMAT                     pfnCheckVideoDecoderFormat;
+    PFND3D11_1DDI_GETVIDEODECODERCONFIGCOUNT                  pfnGetVideoDecoderConfigCount;
+    PFND3D11_1DDI_GETVIDEODECODERCONFIG                       pfnGetVideoDecoderConfig;
+    PFND3D11_1DDI_GETVIDEODECODERBUFFERTYPECOUNT              pfnGetVideoDecoderBufferTypeCount;
+    PFND3D11_1DDI_GETVIDEODECODERBUFFERINFO                   pfnGetVideoDecoderBufferInfo;
+    PFND3D11_1DDI_CALCPRIVATEVIDEODECODERSIZE                 pfnCalcPrivateVideoDecoderSize;
+    PFND3D11_1DDI_CREATEVIDEODECODER                          pfnCreateVideoDecoder;
+    PFND3D11_1DDI_DESTROYVIDEODECODER                         pfnDestroyVideoDecoder;
+    PFND3D11_1DDI_VIDEODECODEREXTENSION                       pfnVideoDecoderExtension;
+    PFND3D11_1DDI_VIDEODECODERBEGINFRAME                      pfnVideoDecoderBeginFrame;
+    PFND3D11_1DDI_VIDEODECODERENDFRAME                        pfnVideoDecoderEndFrame;
+    PFND3D11_1DDI_VIDEODECODERSUBMITBUFFERS                   pfnVideoDecoderSubmitBuffers;
+    PFND3D11_1DDI_CALCPRIVATEVIDEOPROCESSORENUMSIZE           pfnCalcPrivateVideoProcessorEnumSize;
+    PFND3D11_1DDI_CREATEVIDEOPROCESSORENUM                    pfnCreateVideoProcessorEnum;
+    PFND3D11_1DDI_DESTROYVIDEOPROCESSORENUM                   pfnDestroyVideoProcessorEnum;
+    PFND3D11_1DDI_CHECKVIDEOPROCESSORFORMAT                   pfnCheckVideoProcessorFormat;
+    PFND3D11_1DDI_GETVIDEOPROCESSORCAPS                       pfnGetVideoProcessorCaps;
+    PFND3D11_1DDI_GETVIDEOPROCESSORRATECONVERSIONCAPS         pfnGetVideoProcessorRateConversionCaps;
+    PFND3D11_1DDI_GETVIDEOPROCESSORCUSTOMRATE                 pfnGetVideoProcessorCustomRate;
+    PFND3D11_1DDI_GETVIDEOPROCESSORFILTERRANGE                pfnGetVideoProcessorFilterRange;
+    PFND3D11_1DDI_CALCPRIVATEVIDEOPROCESSORSIZE               pfnCalcPrivateVideoProcessorSize;
+    PFND3D11_1DDI_CREATEVIDEOPROCESSOR                        pfnCreateVideoProcessor;
+    PFND3D11_1DDI_DESTROYVIDEOPROCESSOR                       pfnDestroyVideoProcessor;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTTARGETRECT           pfnVideoProcessorSetOutputTargetRect;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTBACKGROUNDCOLOR      pfnVideoProcessorSetOutputBackgroundColor;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTCOLORSPACE           pfnVideoProcessorSetOutputColorSpace;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTALPHAFILLMODE        pfnVideoProcessorSetOutputAlphaFillMode;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTCONSTRICTION         pfnVideoProcessorSetOutputConstriction;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTSTEREOMODE           pfnVideoProcessorSetOutputStereoMode;
+    PFND3D11_1DDI_VIDEOPROCESSORSETOUTPUTEXTENSION            pfnVideoProcessorSetOutputExtension;
+    PFND3D11_1DDI_VIDEOPROCESSORGETOUTPUTEXTENSION            pfnVideoProcessorGetOutputExtension;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMFRAMEFORMAT          pfnVideoProcessorSetStreamFrameFormat;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMCOLORSPACE           pfnVideoProcessorSetStreamColorSpace;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMOUTPUTRATE           pfnVideoProcessorSetStreamOutputRate;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMSOURCERECT           pfnVideoProcessorSetStreamSourceRect;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMDESTRECT             pfnVideoProcessorSetStreamDestRect;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMALPHA                pfnVideoProcessorSetStreamAlpha;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMPALETTE              pfnVideoProcessorSetStreamPalette;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMPIXELASPECTRATIO     pfnVideoProcessorSetStreamPixelAspectRatio;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMLUMAKEY              pfnVideoProcessorSetStreamLumaKey;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMSTEREOFORMAT         pfnVideoProcessorSetStreamStereoFormat;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMAUTOPROCESSINGMODE   pfnVideoProcessorSetStreamAutoProcessingMode;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMFILTER               pfnVideoProcessorSetStreamFilter;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMEXTENSION            pfnVideoProcessorSetStreamExtension;
+    PFND3D11_1DDI_VIDEOPROCESSORGETSTREAMEXTENSION            pfnVideoProcessorGetStreamExtension;
+    PFND3D11_1DDI_VIDEOPROCESSORBLT                           pfnVideoProcessorBlt;
+    PFND3D11_1DDI_CALCPRIVATEVIDEODECODEROUTPUTVIEWSIZE       pfnCalcPrivateVideoDecoderOutputViewSize;
+    PFND3D11_1DDI_CREATEVIDEODECODEROUTPUTVIEW                pfnCreateVideoDecoderOutputView;
+    PFND3D11_1DDI_DESTROYVIDEODECODEROUTPUTVIEW               pfnDestroyVideoDecoderOutputView;
+    PFND3D11_1DDI_CALCPRIVATEVIDEOPROCESSORINPUTVIEWSIZE      pfnCalcPrivateVideoProcessorInputViewSize;
+    PFND3D11_1DDI_CREATEVIDEOPROCESSORINPUTVIEW               pfnCreateVideoProcessorInputView;
+    PFND3D11_1DDI_DESTROYVIDEOPROCESSORINPUTVIEW              pfnDestroyVideoProcessorInputView;
+    PFND3D11_1DDI_CALCPRIVATEVIDEOPROCESSOROUTPUTVIEWSIZE     pfnCalcPrivateVideoProcessorOutputViewSize;
+    PFND3D11_1DDI_CREATEVIDEOPROCESSOROUTPUTVIEW              pfnCreateVideoProcessorOutputView;
+    PFND3D11_1DDI_DESTROYVIDEOPROCESSOROUTPUTVIEW             pfnDestroyVideoProcessorOutputView;
+    PFND3D11_1DDI_VIDEOPROCESSORINPUTVIEWREADAFTERWRITEHAZARD pfnVideoProcessorInputViewReadAfterWriteHazard;
+    PFND3D11_1DDI_GETCONTENTPROTECTIONCAPS                    pfnGetContentProtectionCaps;
+    PFND3D11_1DDI_GETCRYPTOKEYEXCHANGETYPE                    pfnGetCryptoKeyExchangeType;
+    PFND3D11_1DDI_CALCPRIVATECRYPTOSESSIONSIZE                pfnCalcPrivateCryptoSessionSize;
+    PFND3D11_1DDI_CREATECRYPTOSESSION                         pfnCreateCryptoSession;
+    PFND3D11_1DDI_DESTROYCRYPTOSESSION                        pfnDestroyCryptoSession;
+    PFND3D11_1DDI_GETCERTIFICATESIZE                          pfnGetCertificateSize;
+    PFND3D11_1DDI_GETCERTIFICATE                              pfnGetCertificate;
+    PFND3D11_1DDI_NEGOTIATECRYPTOSESSIONKEYESCHANGE           pfnNegotiateCryptoSessionKeyExchange;
+    PFND3D11_1DDI_ENCRYPTIONBLT                               pfnEncryptionBlt;
+    PFND3D11_1DDI_DECRYPTIONBLT                               pfnDecryptionBlt;
+    PFND3D11_1DDI_STARTSESSIONKEYREFRESH                      pfnStartSessionKeyRefresh;
+    PFND3D11_1DDI_FINISHSESSIONKEYREFRESH                     pfnFinishSessionKeyRefresh;
+    PFND3D11_1DDI_GETENCRYPTIONBLTKEY                         pfnGetEncryptionBltKey;
+    PFND3D11_1DDI_CALCPRIVATEAUTHENTICATEDCHANNELSIZE         pfnCalcPrivateAuthenticatedChannelSize;
+    PFND3D11_1DDI_CREATEAUTHENTICATEDCHANNEL                  pfnCreateAuthenticatedChannel;
+    PFND3D11_1DDI_DESTROYAUTHENTICATEDCHANNEL                 pfnDestroyAuthenticatedChannel;
+    PFND3D11_1DDI_NEGOTIATEAUTHENTICATEDCHANNELKEYEXCHANGE    pfnNegotiateAuthenticatedChannelKeyExchange;
+    PFND3D11_1DDI_QUERYAUTHENTICATEDCHANNEL                   pfnQueryAuthenticatedChannel;
+    PFND3D11_1DDI_CONFIGUREAUTHENTICATEDCHANNEL               pfnConfigureAuthenticatedChannel;
+    PFND3D11_1DDI_VIDEODECODERGETHANDLE                       pfnVideoDecoderGetHandle;
+    PFND3D11_1DDI_CRYPTOSESSIONGETHANDLE                      pfnCryptoSessionGetHandle;
+    PFND3D11_1DDI_VIDEOPROCESSORSETSTREAMROTATION             pfnVideoProcessorSetStreamRotation;
+    PFND3D11_1DDI_GETCAPTUREHANDLE                            pfnGetCaptureHandle;
+
+    PFND3DWDDM2_0DDI_GETDATAFORNEWHARDWAREKEY                 pfnGetDataForNewHardwareKey;
+    PFND3DWDDM2_0DDI_CHECKCRYPTOSESSIONSTATUS                 pfnCheckCryptoSessionStatus;
+    PFND3DWDDM2_0DDI_VIDEODECODERSUBMITBUFFERS1               pfnVideoDecoderSubmitBuffers1;
+    PFND3DWDDM2_0DDI_QUERYVIDEOCAPABILITIES                   pfnQueryVideoCapabilities;
+    PFND3DWDDM2_0DDI_CHECKVIDEOPROCESSORFORMATCONVERSION      pfnCheckVideoProcessorFormatConversion;
+    PFND3DWDDM2_0DDI_VIDEODECODERENABLEDOWNSAMPLING           pfnVideoDecoderEnableDownsampling;
+    PFND3DWDDM2_0DDI_VIDEODECODERUPDATEDOWNSAMPLING           pfnVideoDecoderUpdateDownsampling;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORSETSTREAMMIRROR            pfnVideoProcessorSetStreamMirror;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORSETOUTPUTCOLORSPACE1       pfnVideoProcessorSetOutputColorSpace1;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORSETSTREAMCOLORSPACE1       pfnVideoProcessorSetStreamColorSpace1;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORSETOUTPUTSHADERUSAGE       pfnVideoProcessorSetOutputShaderUsage;
+    PFND3DWDDM2_0DDI_VIDEOPROCESSORGETBEHAVIORHINTS           pfnVideoProcessorGetBehaviorHints;
+    PFND3DWDDM2_0DDI_GETCRYPTOSESSIONPRIVATEDATASIZE          pfnGetCryptoSessionPrivateDataSize;
+
+    PFND3DWDDM2_1DDI_VIDEOPROCESSORSETOUTPUTHDRMETADATA       pfnVideoProcessorSetOutputHDRMetaData;
+    PFND3DWDDM2_1DDI_VIDEOPROCESSORSETSTREAMHDRMETADATA       pfnVideoProcessorSetStreamHDRMetaData;
+} D3DWDDM2_1DDI_VIDEODEVICEFUNCS;
+
+typedef struct D3DWDDM2_1DDI_VIDEO_INPUT
+{
+   BOOL Relocate;
+   D3DWDDM2_1DDI_VIDEODEVICEFUNCS*           pWDDM2_1VideoDeviceFuncs;
+} D3DWDDM2_1DDI_VIDEO_INPUT;
+
+typedef struct D3DWDDM2_1DDI_VIDEO_OUTPUT
+{
+    UINT8 Reserved;
+} D3DWDDM2_1DDI_VIDEO_OUTPUT;
+
 typedef HRESULT (APIENTRY *PFND3D10DDI_RETRIEVESUBOBJECT)(D3D10DDI_HDEVICE,
     UINT, SIZE_T, void *, SIZE_T, void *);
 
 #define D3D11_1DDI_VIDEO_FUNCTIONS 2
+#define D3DWDDM2_0DDI_VIDEO_FUNCTIONS 3
+#define D3DWDDM2_1DDI_VIDEO_FUNCTIONS 5
 
 struct D3D10DDIARG_CREATEDEVICE
 {
