@@ -763,7 +763,7 @@ static HRESULT map_url_to_zone(LPCWSTR url, DWORD *zone, LPWSTR *ret_url)
     hres = CoInternetGetSecurityUrl(url, &secur_url, PSU_SECURITY_URL_ONLY, 0);
 #endif
     if(hres != S_OK) {
-        DWORD size = lstrlenW(url)*sizeof(WCHAR);
+        DWORD size = (lstrlenW(url)+1)*sizeof(WCHAR);
 
         secur_url = CoTaskMemAlloc(size);
         if(!secur_url)
