@@ -213,6 +213,7 @@ list(APPEND SOURCE
     strnset_s.c
     strset_s.c
     intcvt_s.c
+    wintcvt_s.c
     strerror_s.c
     atan2_quadrants.c
     strtok_s.c
