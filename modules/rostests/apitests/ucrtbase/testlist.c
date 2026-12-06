@@ -19,6 +19,8 @@ extern void func_mbstring_nbicollate(void);
 
 extern void func_mbstring_leadtrail(void);
 extern void func_mbstring_mbctype(void);
+extern void func_mbstring_stringtype(void);
+
 
 
 extern void func_wcsupr_s(void);
@@ -308,6 +310,8 @@ const struct test winetest_testlist[] =
 
     { "mbstring_leadtrail", func_mbstring_leadtrail },
     { "mbstring_mbctype", func_mbstring_mbctype },
+    { "mbstring_stringtype", func_mbstring_stringtype },
+
 
 
     { "wcsupr_s", func_wcsupr_s },
