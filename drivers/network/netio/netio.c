@@ -107,6 +107,10 @@ typedef struct _WSK_SOCKET_INTERNAL
     UINT Flags;                    /* SO_REUSEADDR, ... see ws2def.h */
     LONG RefCount;                 /* See ReferenceSocket/DereferenceSocket */
 
+    /* The listening socket owns one operation until shutdown. Each submitted
+     * listen owns another until its callback and temporary socket are retired. */
+    LONG ListenOperations;
+    PIRP ListenCloseIrp;
     PIRP ListenIrp;	           /* must be cancelled on close */
     volatile BOOLEAN ListenCancelled;
     HANDLE ListenThreadHandle;     /* needed to restart listening */
@@ -425,6 +429,7 @@ typedef struct _LISTEN_CONTEXT
     SOCKADDR_IN LocalAddress;
     PSOCKADDR RemoteAddress;
     BOOLEAN Requeue;
+    BOOLEAN Indicate;
 } LISTEN_CONTEXT, *PLISTEN_CONTEXT;
 
 static NTSTATUS NTAPI
@@ -552,6 +557,21 @@ static NTSTATUS QueryAcceptedLocalAddress(
     return Status;
 }
 
+static VOID
+ReleaseListenOperation(_In_ PWSK_SOCKET_INTERNAL Socket)
+{
+    if (InterlockedDecrement(&Socket->ListenOperations) == 0)
+    {
+        PIRP Irp = Socket->ListenCloseIrp;
+
+        /* Drop the caller's socket reference before reporting close. Accepted
+         * connections retain their own reference to the transport address. */
+        DereferenceSocket(Socket);
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        IoCompleteRequest(Irp, IO_NETWORK_INCREMENT);
+    }
+}
+
 static VOID NTAPI ListenEventWorker(_In_ PVOID Context)
 {
     PLISTEN_CONTEXT ListenContext = Context;
@@ -565,26 +585,29 @@ static VOID NTAPI ListenEventWorker(_In_ PVOID Context)
     BOOLEAN Accepted = FALSE;
     NTSTATUS Status;
 
-    Status = QueryAcceptedLocalAddress(AcceptSocket, &ListenContext->LocalAddress);
-    if (!NT_SUCCESS(Status))
+    if (ListenContext->Indicate)
     {
-        DPRINT1("QueryAcceptedLocalAddress failed with status 0x%08x\n", Status);
-    }
-    else
-    {
-        memcpy(&AcceptSocket->LocalAddress, &ListenContext->LocalAddress, sizeof(AcceptSocket->LocalAddress));
-        memcpy(&AcceptSocket->RemoteAddress, RemoteAddress, sizeof(AcceptSocket->RemoteAddress));
-        Status = ListenDispatch->WskAcceptEvent(ListenSocket->user_context,
-                                                0,
-                                                (PSOCKADDR)&ListenContext->LocalAddress,
-                                                RemoteAddress,
-                                                &AcceptSocket->Socket,
-                                                &AcceptSocketContext,
-                                                &AcceptSocketDispatch);
-        if (NT_SUCCESS(Status))
-            Accepted = TRUE;
+        Status = QueryAcceptedLocalAddress(AcceptSocket, &ListenContext->LocalAddress);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("QueryAcceptedLocalAddress failed with status 0x%08x\n", Status);
+        }
         else
-            DPRINT1("ListenDispatch->WskAcceptEvent failed with status 0x%08x\n", Status);
+        {
+            memcpy(&AcceptSocket->LocalAddress, &ListenContext->LocalAddress, sizeof(AcceptSocket->LocalAddress));
+            memcpy(&AcceptSocket->RemoteAddress, RemoteAddress, sizeof(AcceptSocket->RemoteAddress));
+            Status = ListenDispatch->WskAcceptEvent(ListenSocket->user_context,
+                                                    0,
+                                                    (PSOCKADDR)&ListenContext->LocalAddress,
+                                                    RemoteAddress,
+                                                    &AcceptSocket->Socket,
+                                                    &AcceptSocketContext,
+                                                    &AcceptSocketDispatch);
+            if (NT_SUCCESS(Status))
+                Accepted = TRUE;
+            else
+                DPRINT1("ListenDispatch->WskAcceptEvent failed with status 0x%08x\n", Status);
+        }
     }
 
     if (!Accepted)
@@ -599,6 +622,7 @@ static VOID NTAPI ListenEventWorker(_In_ PVOID Context)
     ExFreePoolWithTag(ListenContext->ReturnConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     ExFreePoolWithTag(ListenContext->RequestConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
     ExFreePoolWithTag(ListenContext, TAG_NETIO);
+    ReleaseListenOperation(ListenSocket);
 }
 
 static NTSTATUS NTAPI
@@ -606,7 +630,6 @@ ListenComplete(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PVOID Conte
 {
     PLISTEN_CONTEXT ListenContext = (PLISTEN_CONTEXT)Context;
     PWSK_SOCKET_INTERNAL ListenSocket = ListenContext->ListenSocket;
-    PWSK_SOCKET_INTERNAL AcceptSocket = ListenContext->AcceptSocket;
     PWSK_CLIENT_LISTEN_DISPATCH ListenDispatch =
         (PWSK_CLIENT_LISTEN_DISPATCH)ListenSocket->ListenDispatch;
     BOOLEAN Requeue = Irp->PendingReturned || NT_SUCCESS(Irp->IoStatus.Status);
@@ -621,39 +644,17 @@ ListenComplete(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In_ PVOID Conte
 
     FUNCTION_TRACE;
 
-    if (ListenSocket->CallbackMask & WSK_EVENT_ACCEPT &&
-        ListenDispatch->WskAcceptEvent != NULL &&
-        ListenSocket->ListenIrp != NULL &&
-        !ListenSocket->ListenCancelled &&
-        Irp->IoStatus.Status != STATUS_CANCELLED)
-    {
-        ListenSocket->ListenIrp = NULL;
-
-        ListenContext->Requeue = Requeue;
-        ExInitializeWorkItem(&ListenContext->WorkItem, ListenEventWorker, ListenContext);
-        ExQueueWorkItem(&ListenContext->WorkItem, DelayedWorkQueue);
-        return STATUS_SUCCESS;
-    }
-    else
-    {
-        DereferenceSocket(AcceptSocket);	/* close the AcceptSocket */
-    }
+    ListenContext->Indicate = (ListenSocket->CallbackMask & WSK_EVENT_ACCEPT) &&
+                              ListenDispatch->WskAcceptEvent != NULL &&
+                              ListenSocket->ListenIrp != NULL &&
+                              !ListenSocket->ListenCancelled &&
+                              Irp->IoStatus.Status != STATUS_CANCELLED;
     ListenSocket->ListenIrp = NULL;
-
-    DereferenceSocket(AcceptSocket);
-    DereferenceSocket(ListenSocket);
-
-    ExFreePoolWithTag(ListenContext->ReturnConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
-    ExFreePoolWithTag(ListenContext->RequestConnectionInfo, TAG_AFD_TDI_CONNECTION_INFORMATION);
-    ExFreePoolWithTag(ListenContext, TAG_NETIO);
-
-    /* And wait for the next incoming connection.
-     * This is done in a separate thread at IRQL = PASSIVE_LEVEL
-     */
-
-    if (Requeue)
-        QueueListening(ListenSocket);
-
+    ListenContext->Requeue = Requeue;
+    /* Retire the temporary accepted socket at PASSIVE_LEVEL, including when
+     * cancellation completes the transport IRP at DISPATCH_LEVEL. */
+    ExInitializeWorkItem(&ListenContext->WorkItem, ListenEventWorker, ListenContext);
+    ExQueueWorkItem(&ListenContext->WorkItem, DelayedWorkQueue);
     return STATUS_SUCCESS;
 }
 
@@ -720,12 +721,14 @@ StartListening(_In_ PWSK_SOCKET_INTERNAL ListenSocket)
     ReferenceSocket(ListenSocket);
     ReferenceSocket(AcceptSocket);
 
+    InterlockedIncrement(&ListenSocket->ListenOperations);
     ListenSocket->ListenCancelled = FALSE;
     /* pass the ConnectionFile from accept socket, not from ListenSocket ... */
     status = TdiListen(&tdiIrp, AcceptSocket->ConnectionFile, &lc->RequestConnectionInfo, &lc->ReturnConnectionInfo, ListenComplete, lc);
 
     if (tdiIrp == NULL)
     {
+        ReleaseListenOperation(ListenSocket);
         ExFreePoolWithTag(lc->ReturnConnectionInfo, TAG_NETIO);
         DereferenceSocket(ListenSocket);
         DereferenceSocket(AcceptSocket);
@@ -909,6 +912,12 @@ WskCloseSocket(_In_ PWSK_SOCKET SocketParam, _Inout_ PIRP Irp)
      */
 
     SocketShutdown(Socket);
+    if (Socket->WskFlags == WSK_FLAG_LISTEN_SOCKET)
+    {
+        Socket->ListenCloseIrp = Irp;
+        ReleaseListenOperation(Socket);
+        return STATUS_PENDING;
+    }
     DereferenceSocket(Socket);
 
     Irp->IoStatus.Status = status;
@@ -1590,6 +1599,7 @@ WskSocket(
             }
             else
             {
+                Socket->ListenOperations = 1;
                 KeInitializeEvent(&Socket->StartListenEvent, SynchronizationEvent, FALSE);
                 Socket->ListenThreadShouldRun = TRUE;
 
