@@ -7,6 +7,8 @@ extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memset(void);
 extern void func_mbstring_collate(void);
+extern void func_mbstring_ncollate(void);
+
 
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
@@ -283,6 +285,8 @@ const struct test winetest_testlist[] =
     { "C99Math", func_C99Math },
     { "memset", func_memset },
     { "mbstring_collate", func_mbstring_collate },
+    { "mbstring_ncollate", func_mbstring_ncollate },
+
 
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },

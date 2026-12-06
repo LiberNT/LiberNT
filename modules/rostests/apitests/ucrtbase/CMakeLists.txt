@@ -18,6 +18,7 @@ list(APPEND SOURCE
     C99Math.c
     memset.c
     mbstring_collate.c
+    mbstring_ncollate.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
