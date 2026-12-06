@@ -220,6 +220,7 @@ extern void func_secure_charcvt(void);
 extern void func_secure_wcsrtombs(void);
 extern void func_secure_localtime(void);
 extern void func_secure_fread(void);
+extern void func_secure_fmtout(void);
 
 
 extern void func_makepath_s(void);
@@ -445,6 +446,7 @@ const struct test winetest_testlist[] =
     { "secure_wcsrtombs", func_secure_wcsrtombs },
     { "secure_localtime", func_secure_localtime },
     { "secure_fread", func_secure_fread },
+    { "secure_fmtout", func_secure_fmtout },
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },
