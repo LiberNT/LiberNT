@@ -151,6 +151,7 @@ list(APPEND SOURCE
     mbstring_search.c
     mbstring_span.c
     mbstring_fill.c
+    mbstring_bytefill.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
