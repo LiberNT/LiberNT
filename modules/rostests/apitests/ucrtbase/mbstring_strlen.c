@@ -10,13 +10,13 @@
 #include <locale.h>
 #include <mbstring.h>
 
-static const unsigned char Ascii[] = "abc";
-static const unsigned char Empty[] = "";
-static const unsigned char Valid[] = { 0x82, 0xa0, 0x82, 0xa1, 0x41, 0 };
-static const unsigned char Orphan[] = { 0x41, 0x82, 0 };
-static const unsigned char BadTrail[] = { 0x82, 0x20, 0x41, 0 };
-static const unsigned char TrailFirst[] = { 0xa0, 0x82, 0xa0, 0 };
-static const unsigned char HalfWidth[] = { 0xa1, 0xb1, 0 };
+static const unsigned char Ascii[128] = "abc";
+static const unsigned char Empty[128] = "";
+static const unsigned char Valid[128] = { 0x82, 0xa0, 0x82, 0xa1, 0x41, 0 };
+static const unsigned char Orphan[128] = { 0x41, 0x82, 0 };
+static const unsigned char BadTrail[128] = { 0x82, 0x20, 0x41, 0 };
+static const unsigned char TrailFirst[128] = { 0xa0, 0x82, 0xa0, 0 };
+static const unsigned char HalfWidth[128] = { 0xa1, 0xb1, 0 };
 static const unsigned char *const Strings[] =
 {
     Ascii, Empty, Valid, Orphan, BadTrail, TrailFirst, HalfWidth
@@ -88,7 +88,7 @@ static const SL_ROW CountedRows[] =
     { 1, 0, 4, 3, 7 },
     { 1, 0, 5, 3, 7 },
     { 1, 0, 6, 3, 7 },
-    { 1, 0, 99, (size_t)-1, 42 },
+    { 1, 0, 99, 3, 7 },
     { 1, 1, 0, (size_t)-1, 42 },
     { 1, 1, 1, 0, 7 },
     { 1, 1, 2, 0, 7 },
@@ -96,7 +96,7 @@ static const SL_ROW CountedRows[] =
     { 1, 1, 4, 0, 7 },
     { 1, 1, 5, 0, 7 },
     { 1, 1, 6, 0, 7 },
-    { 1, 1, 99, (size_t)-1, 42 },
+    { 1, 1, 99, 0, 7 },
     { 1, 2, 0, (size_t)-1, 42 },
     { 1, 2, 1, (size_t)-1, 42 },
     { 1, 2, 2, 2, 7 },
@@ -104,7 +104,7 @@ static const SL_ROW CountedRows[] =
     { 1, 2, 4, 4, 7 },
     { 1, 2, 5, 5, 7 },
     { 1, 2, 6, 3, 7 },
-    { 1, 2, 99, (size_t)-1, 42 },
+    { 1, 2, 99, 3, 7 },
     { 1, 3, 0, (size_t)-1, 42 },
     { 1, 3, 1, 1, 7 },
     { 1, 3, 2, (size_t)-1, 42 },
@@ -136,7 +136,7 @@ static const SL_ROW CountedRows[] =
     { 1, 6, 4, 2, 7 },
     { 1, 6, 5, 2, 7 },
     { 1, 6, 6, 2, 7 },
-    { 1, 6, 99, (size_t)-1, 42 },
+    { 1, 6, 99, 2, 7 },
 };
 static const SL_ROW WholeRows[] =
 {
