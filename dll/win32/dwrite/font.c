@@ -1193,7 +1193,6 @@ HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
 static void fontface_adjust_sideways_oblique_metrics(struct dwrite_fontface *fontface, const UINT16 *glyphs,
         UINT32 glyph_count, DWRITE_GLYPH_METRICS *metrics)
 {
-    INT64 bold = fontface_get_design_bold_adjustment(fontface);
     UINT32 i;
 
     for (i = 0; i < glyph_count; ++i)
@@ -1205,8 +1204,6 @@ static void fontface_adjust_sideways_oblique_metrics(struct dwrite_fontface *fon
         if (!fontface_glyph_has_contours(fontface, glyphs[i]))
             continue;
 
-        if (!width)
-            right_edge += bold;
         center = ((width / 2) * 87) >> 8;
         origin = glyph->verticalOriginY - center;
         top = glyph->topSideBearing - center + (((INT64)glyph->leftSideBearing * 87) >> 8);
@@ -1827,13 +1824,25 @@ static BOOL WINAPI dwritefontface1_IsMonospacedFont(IDWriteFontFace7 *iface)
     return !!(fontface->flags & FONT_IS_MONOSPACED);
 }
 
+static int fontface_get_natural_design_advance(struct dwrite_fontface *fontface, UINT16 glyph, BOOL embolden_zero)
+{
+    BOOL has_contours;
+    int advance;
+
+    if (glyph < fontface->shared_hvar_glyph_count)
+        return fontface->shared_hvar_advance;
+    advance = fontface_get_glyph_advance(fontface, fontface->metrics.designUnitsPerEm, glyph,
+            DWRITE_MEASURING_MODE_NATURAL, &has_contours);
+    if (has_contours && (advance || embolden_zero))
+        advance += fontface_get_design_bold_adjustment(fontface);
+
+    return advance;
+}
+
 static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_MEASURING_MODE measuring_mode,
         float size, UINT16 glyph, BOOL is_sideways, BOOL nonuniform, BOOL use_design_height)
 {
-    unsigned int adjustment = fontface_get_design_bold_adjustment(fontface);
     UINT32 height;
-    BOOL has_contours;
-    int advance;
 
     switch (measuring_mode)
     {
@@ -1843,14 +1852,7 @@ static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_
                 if (FAILED(fontface_get_vertical_design_advance(fontface, glyph, TRUE, &height))) return 0;
                 return height;
             }
-            if (glyph < fontface->shared_hvar_glyph_count)
-                return fontface->shared_hvar_advance;
-            advance = fontface_get_glyph_advance(fontface, fontface->metrics.designUnitsPerEm, glyph,
-                    measuring_mode, &has_contours);
-            if (has_contours)
-                advance += adjustment;
-
-            return advance;
+            return fontface_get_natural_design_advance(fontface, glyph, TRUE);
         case DWRITE_MEASURING_MODE_GDI_NATURAL:
         case DWRITE_MEASURING_MODE_GDI_CLASSIC:
             if (is_sideways)
@@ -1870,6 +1872,7 @@ static HRESULT WINAPI dwritefontface1_GetDesignGlyphAdvances(IDWriteFontFace7 *i
     UINT32 glyph_count, UINT16 const *glyphs, INT32 *advances, BOOL is_sideways)
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
+    BOOL truetype = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
     unsigned int i;
 
     TRACE("%p, %u, %p, %p, %d.\n", iface, glyph_count, glyphs, advances, is_sideways);
@@ -1889,13 +1892,10 @@ static HRESULT WINAPI dwritefontface1_GetDesignGlyphAdvances(IDWriteFontFace7 *i
 
     EnterCriticalSection(&fontface->cs);
     for (i = 0; i < glyph_count; ++i)
-    {
-        advances[i] = fontface_get_design_advance(fontface, DWRITE_MEASURING_MODE_NATURAL,
-                fontface->metrics.designUnitsPerEm, glyphs[i], is_sideways, FALSE, FALSE);
-    }
+        advances[i] = fontface_get_natural_design_advance(fontface, glyphs[i], !truetype);
     LeaveCriticalSection(&fontface->cs);
 
-    if (glyph_count && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
+    if (glyph_count && truetype)
         opentype_adjust_design_glyph_metrics(fontface, glyphs, glyph_count, FALSE, NULL, advances);
 
     return S_OK;
