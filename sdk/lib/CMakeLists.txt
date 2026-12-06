@@ -7,6 +7,7 @@ add_subdirectory(libwim)
 if(CMAKE_CROSSCOMPILING)
 
 add_subdirectory(3rdparty)
+add_subdirectory(bcddev)
 add_subdirectory(bootfont)
 add_subdirectory(bootstatus)
 add_subdirectory(ci)

@@ -138,6 +138,7 @@ windows/system32/avifil32.dll
 windows/system32/avrt.dll
 windows/system32/basesrv.dll
 windows/system32/bcdboot.exe
+windows/system32/bcdedit.exe
 windows/system32/bcp47langs.dll
 windows/system32/bcrypt.dll
 windows/system32/bcryptprimitives.dll
