@@ -569,30 +569,49 @@ static HRESULT get_zone_from_domains(IUri *uri, DWORD *zone)
 }
 
 #ifdef __REACTOS__
-static BOOL is_intranet_name(IUri *uri)
+static BOOL zone_map_flag(const WCHAR *name)
 {
-    DWORD host_type, scheme_type, value, size;
-    BSTR host;
-    BOOL ret;
+    DWORD value, size = sizeof(value);
 
-    if(FAILED(IUri_GetScheme(uri, &scheme_type)) || scheme_type == URL_SCHEME_UNKNOWN ||
-       scheme_type == URL_SCHEME_FILE || !is_hierarchical_scheme(scheme_type))
-        return FALSE;
-    if(FAILED(IUri_GetHostType(uri, &host_type)) || host_type != Uri_HOST_DNS)
-        return FALSE;
-
-    size = sizeof(value);
-    if(RegGetValueW(HKEY_CURRENT_USER, zone_map_keyW, L"IntranetName", RRF_RT_REG_DWORD, NULL, &value, &size)) {
+    if(RegGetValueW(HKEY_CURRENT_USER, zone_map_keyW, name, RRF_RT_REG_DWORD, NULL, &value, &size)) {
         size = sizeof(value);
-        if(RegGetValueW(HKEY_LOCAL_MACHINE, zone_map_keyW, L"IntranetName", RRF_RT_REG_DWORD, NULL, &value, &size))
+        if(RegGetValueW(HKEY_LOCAL_MACHINE, zone_map_keyW, name, RRF_RT_REG_DWORD, NULL, &value, &size))
             value = 1;
     }
-    if(!value)
-        return FALSE;
+    return value != 0;
+}
 
+static BOOL is_intranet_name(IUri *uri)
+{
+    DWORD host_type, scheme_type;
+    const WCHAR *server, *end;
+    BSTR host, path = NULL;
+    BOOL ret;
+
+    if(FAILED(IUri_GetScheme(uri, &scheme_type)) || scheme_type == URL_SCHEME_UNKNOWN)
+        return FALSE;
     if(FAILED(IUri_GetHost(uri, &host)))
         return FALSE;
-    ret = *host && !wcschr(host, '.');
+
+    if(scheme_type == URL_SCHEME_FILE) {
+        server = host;
+        if(!*host && SUCCEEDED(IUri_GetPath(uri, &path)) && path[0] == '/' && path[1] == '/') {
+            for(server = path; *server == '/'; server++)
+                ;
+        }
+        ret = *server && *server != '/' && *server != '\\';
+        for(end = server; *end && *end != '/' && *end != '\\'; end++) {
+            if(*end == '.')
+                ret = FALSE;
+        }
+        ret = ret && zone_map_flag(L"UNCAsIntranet");
+        SysFreeString(path);
+        SysFreeString(host);
+        return ret;
+    }
+
+    ret = is_hierarchical_scheme(scheme_type) && SUCCEEDED(IUri_GetHostType(uri, &host_type)) &&
+          host_type == Uri_HOST_DNS && *host && !wcschr(host, '.') && zone_map_flag(L"IntranetName");
     SysFreeString(host);
     return ret;
 }
