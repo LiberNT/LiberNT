@@ -45,6 +45,7 @@ list(APPEND SOURCE
     CreateIconFromResourceEx.c
     CoveredWindow.c
     CreateWindowEx.c
+    CreateWindowThreadExit.c
     CrossThreadChildDestroy.c
     CrossThreadWindowPos.c
     DeferWindowPos.c
