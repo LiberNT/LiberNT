@@ -760,13 +760,39 @@ static void translate_glyph(FT_Glyph glyph, float offset_x, float offset_y)
             (FT_Pos)(offset_x * 64.0f + 0.5f), -(FT_Pos)(offset_y * 64.0f + 0.5f));
 }
 
+static FT_Pos get_grid_fitted_bold_top_growth(FT_Glyph glyph, FT_Pos top, unsigned int ppem)
+{
+    FT_Outline *outline;
+    unsigned int steps;
+    FT_Pos growth;
+
+    if (glyph->format != FT_GLYPH_FORMAT_OUTLINE || ppem <= 50)
+        return 0;
+
+    outline = &((FT_OutlineGlyph)glyph)->outline;
+    if (!outline->n_points)
+        return 0;
+
+    steps = (ppem - 1) / 50;
+    growth = steps & ~1;
+    if ((steps & 1) && !pFT_Outline_EmboldenXY(outline, 0, 64))
+    {
+        FT_BBox bold;
+
+        pFT_Glyph_Get_CBox(glyph, FT_GLYPH_BBOX_SUBPIXELS, &bold);
+        growth += (bold.yMax - top + 63) >> 6;
+    }
+    return growth;
+}
+
 static NTSTATUS get_glyph_bbox(void *args)
 {
     struct get_glyph_bbox_params *params = args;
     FT_Face face = FaceFromObject(params->object);
     FT_Glyph glyph = NULL;
     FT_BBox bbox = { 0 };
-    BOOL needs_transform;
+    BOOL needs_transform, fit_bold_top;
+    FT_Pos bold_top_growth = 0;
     FT_Int32 load_flags;
     FT_Matrix m;
 
@@ -776,6 +802,7 @@ static NTSTATUS get_glyph_bbox(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
+    fit_bold_top = params->round_to_nearest && params->simulations == DWRITE_FONT_SIMULATIONS_BOLD;
     load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
     if (params->round_to_nearest)
         load_flags |= FT_LOAD_NO_BITMAP;
@@ -790,7 +817,7 @@ static NTSTATUS get_glyph_bbox(void *args)
         return STATUS_UNSUCCESSFUL;
     if (needs_transform)
     {
-        if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD)
+        if ((params->simulations & DWRITE_FONT_SIMULATIONS_BOLD) && !fit_bold_top)
             embolden_glyph(glyph, params->emsize);
 
         /* Includes oblique and user transform. */
@@ -799,13 +826,15 @@ static NTSTATUS get_glyph_bbox(void *args)
 
     translate_glyph(glyph, params->offset_x, params->offset_y);
     pFT_Glyph_Get_CBox(glyph, params->round_to_nearest ? FT_GLYPH_BBOX_SUBPIXELS : FT_GLYPH_BBOX_PIXELS, &bbox);
+    if (fit_bold_top)
+        bold_top_growth = get_grid_fitted_bold_top_growth(glyph, bbox.yMax, face->size->metrics.y_ppem);
     pFT_Done_Glyph(glyph);
     if (params->round_to_nearest)
     {
         bbox.xMin = (bbox.xMin + 32) >> 6;
         bbox.yMin = (bbox.yMin + 31) >> 6;
         bbox.xMax = (bbox.xMax + 32) >> 6;
-        bbox.yMax = (bbox.yMax + 32) >> 6;
+        bbox.yMax = ((bbox.yMax + 32) >> 6) + bold_top_growth;
     }
 
     /* flip Y axis */
