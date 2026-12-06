@@ -215,14 +215,7 @@ InternetUrlParseDisplayName(IShellFolder *psfDesktop, HWND hwndOwner, LPBC pbc, 
 {
     CComHeapPtr<ITEMIDLIST> pidlInternet, pidlUrl;
     CComPtr<IShellFolder> psfInternet;
-    CComHeapPtr<WCHAR> pszCanonical;
-    DWORD cch = lstrlenW(pszUrl) * 3 + 16;
     HRESULT hr;
-
-    if (!pszCanonical.Allocate(cch))
-        return E_OUTOFMEMORY;
-    if (FAILED(UrlCanonicalizeW(pszUrl, pszCanonical, &cch, 0)))
-        StringCchCopyW(pszCanonical, lstrlenW(pszUrl) * 3 + 16, pszUrl);
 
     hr = psfDesktop->ParseDisplayName(hwndOwner, NULL, const_cast<LPWSTR>(L"::{871C5380-42A0-1069-A2EA-08002B30309D}"),
                                       NULL, &pidlInternet, NULL);
@@ -231,7 +224,7 @@ InternetUrlParseDisplayName(IShellFolder *psfDesktop, HWND hwndOwner, LPBC pbc, 
     hr = psfDesktop->BindToObject(pidlInternet, NULL, IID_PPV_ARG(IShellFolder, &psfInternet));
     if (FAILED(hr))
         return hr;
-    hr = psfInternet->ParseDisplayName(hwndOwner, pbc, pszCanonical, pchEaten, &pidlUrl, pdwAttributes);
+    hr = psfInternet->ParseDisplayName(hwndOwner, pbc, const_cast<LPWSTR>(pszUrl), pchEaten, &pidlUrl, pdwAttributes);
     if (FAILED(hr))
         return hr;
     *ppidl = ILCombine(pidlInternet, pidlUrl);
