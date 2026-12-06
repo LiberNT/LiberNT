@@ -22,6 +22,8 @@ extern void func_stencil_ref(void);
 extern void func_texture_rules(void);
 extern void func_uav_slots(void);
 extern void func_va_bits(void);
+extern void func_video_decode(void);
+extern void func_video_process(void);
 extern void func_viewport_rules(void);
 extern void func_warp_device(void);
 extern void func_winrt_interop(void);
@@ -50,6 +52,8 @@ const struct test winetest_testlist[] =
     { "texture_rules", func_texture_rules },
     { "uav_slots", func_uav_slots },
     { "va_bits", func_va_bits },
+    { "video_decode", func_video_decode },
+    { "video_process", func_video_process },
     { "viewport_rules", func_viewport_rules },
     { "warp_device", func_warp_device },
     { "winrt_interop", func_winrt_interop },
