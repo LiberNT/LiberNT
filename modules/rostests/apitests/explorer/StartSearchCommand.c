@@ -67,6 +67,17 @@ static BOOL StartMenuShown(PVOID Context)
     return VisibleStartMenu() != NULL;
 }
 
+static BOOL SearchBoxFocused(PVOID Context)
+{
+    HWND Menu = VisibleStartMenu();
+    GUITHREADINFO Info = { sizeof(Info) };
+
+    UNREFERENCED_PARAMETER(Context);
+    if (!Menu || GetForegroundWindow() != Menu || !GetGUIThreadInfo(GetWindowThreadProcessId(Menu, NULL), &Info))
+        return FALSE;
+    return Info.hwndFocus && Info.hwndFocus == FindWindowExW(Menu, NULL, L"EDIT", NULL);
+}
+
 static BOOL SearchTextIs(PVOID Context)
 {
     HWND Menu = VisibleStartMenu();
@@ -113,6 +124,7 @@ START_TEST(StartSearchCommand)
     ok(Shown, "the Windows key did not open the Start menu\n");
     if (!Shown)
         return;
+    ok(WaitFor(SearchBoxFocused, NULL, 10000), "the Start menu did not focus its search box\n");
 
     for (i = 0; Command[i]; i++)
     {
