@@ -1129,7 +1129,8 @@ static UINT16 WINAPI dwritefontface_GetGlyphCount(IDWriteFontFace7 *iface)
 }
 
 HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
-        UINT16 const *glyphs, UINT32 glyph_count, DWRITE_GLYPH_METRICS *ret, BOOL gdi_compatible)
+        UINT16 const *glyphs, UINT32 glyph_count, DWRITE_GLYPH_METRICS *ret, BOOL gdi_compatible,
+        BOOL *has_vertical_metrics)
 {
     struct get_design_glyph_metrics_params params;
     struct dwrite_glyph_metrics metrics;
@@ -1157,6 +1158,8 @@ HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
             if (FAILED(hr = set_cached_glyph_metrics(fontface, glyphs[i], &metrics))) break;
         }
         ret[i] = metrics.design;
+        if (has_vertical_metrics)
+            *has_vertical_metrics = metrics.has_vertical_metrics;
         if (gdi_compatible)
         {
             INT32 bearing_offset = ret[i].topSideBearing - metrics.gdi_top_side_bearing;
@@ -1166,7 +1169,7 @@ HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
             ret[i].advanceHeight = metrics.gdi_advance_height;
             ret[i].bottomSideBearing += bearing_offset;
             ret[i].topSideBearing = metrics.gdi_top_side_bearing;
-            ret[i].verticalOriginY = fontface->typo_metrics.ascent;
+            ret[i].verticalOriginY = metrics.gdi_vertical_origin;
         }
     }
     LeaveCriticalSection(&fontface->cs);
@@ -1184,7 +1187,7 @@ static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *ifa
     if (is_sideways)
         FIXME("sideways metrics are not supported.\n");
 
-    return fontface_get_design_glyph_metrics(fontface, glyphs, glyph_count, ret, FALSE);
+    return fontface_get_design_glyph_metrics(fontface, glyphs, glyph_count, ret, FALSE, NULL);
 }
 
 static HRESULT WINAPI dwritefontface_GetGlyphIndices(IDWriteFontFace7 *iface, UINT32 const *codepoints,
@@ -1436,7 +1439,7 @@ static HRESULT fontface_get_vertical_design_advance(struct dwrite_fontface *font
     DWRITE_GLYPH_METRICS metrics;
     HRESULT hr;
 
-    hr = fontface_get_design_glyph_metrics(fontface, &glyph, 1, &metrics, !natural);
+    hr = fontface_get_design_glyph_metrics(fontface, &glyph, 1, &metrics, !natural, NULL);
     if (FAILED(hr)) return hr;
 
     *advance = metrics.advanceHeight;
@@ -1516,6 +1519,19 @@ static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, f
     return fontface_convert_gdi_advance(fontface, (int)ceilf(height * scaler_ppem / upem - 0.5f), ppem);
 }
 
+static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, float size, INT32 origin, BOOL nonuniform)
+{
+    unsigned int upem = fontface->metrics.designUnitsPerEm;
+    float ppem = nonuniform ? size : fontface_get_gdi_ppem(size);
+    float scaler_ppem = nonuniform && fontface->force_integer_ppem ? fontface_get_gdi_ppem(size) : ppem;
+    double subpixels, pixels, em;
+
+    subpixels = floor((double)origin * scaler_ppem * 64.0 / upem + 0.5);
+    pixels = floor(subpixels / 64.0 + 0.5);
+    em = floor(pixels * 65536.0 / ppem + 0.5) / 65536.0;
+    return (INT32)floor(em * upem + 0.5);
+}
+
 static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFace7 *iface, FLOAT emSize, FLOAT ppdip,
     DWRITE_MATRIX const *m, BOOL use_gdi_natural, UINT16 const *glyphs, UINT32 glyph_count,
     DWRITE_GLYPH_METRICS *metrics, BOOL is_sideways)
@@ -1545,7 +1561,9 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     {
         DWRITE_GLYPH_METRICS *ret = metrics + i;
         DWRITE_GLYPH_METRICS design;
-        hr = fontface_get_design_glyph_metrics(fontface, glyphs + i, 1, &design, TRUE);
+        BOOL has_vertical_metrics;
+
+        hr = fontface_get_design_glyph_metrics(fontface, glyphs + i, 1, &design, TRUE, &has_vertical_metrics);
         if (FAILED(hr))
             break;
 
@@ -1561,7 +1579,14 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         else
             SCALE_METRIC(advanceHeight);
         SCALE_METRIC(bottomSideBearing);
-        SCALE_METRIC(verticalOriginY);
+        if (has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
+                fontface->metrics.designUnitsPerEm)
+            ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, height_size, design.verticalOriginY, nonuniform);
+        else
+        {
+            design.verticalOriginY = fontface->typo_metrics.ascent;
+            SCALE_METRIC(verticalOriginY);
+        }
 #undef  SCALE_METRIC
     }
     LeaveCriticalSection(&fontface->cs);
