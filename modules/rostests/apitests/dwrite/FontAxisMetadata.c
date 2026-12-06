@@ -5060,6 +5060,99 @@ static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *director
     IDWriteFontSetBuilder2_Release(builder);
 }
 
+static IDWriteFontFace5 *create_color_run_face(IDWriteFactory7 *factory, const WCHAR *directory, const WCHAR *name)
+{
+    WCHAR path[MAX_PATH];
+    IDWriteFontFaceReference1 *reference;
+    IDWriteFontFile *file;
+    IDWriteFontFace5 *face = NULL;
+    HRESULT hr;
+
+    if (!make_font_path(path, ARRAYSIZE(path), directory, name))
+        return NULL;
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating color-run fixture %ls returned %#lx.\n", path, hr);
+    if (FAILED(hr))
+        return NULL;
+    hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the color-run font reference returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return NULL;
+    hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+    IDWriteFontFaceReference1_Release(reference);
+    ok(hr == S_OK, "Creating the color-run font face returned %#lx.\n", hr);
+    return face;
+}
+
+static void test_colr_run_formats(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const UINT32 points[] = {'A', '!', 'B'};
+    static const FLOAT advances[] = {17.0f, 9.0f, 30.0f};
+    static const struct
+    {
+        DWRITE_GLYPH_IMAGE_FORMATS request, outline;
+        HRESULT result;
+    } cases[] =
+    {
+        {DWRITE_GLYPH_IMAGE_FORMATS_COLR, DWRITE_GLYPH_IMAGE_FORMATS_NONE, S_OK},
+        {DWRITE_GLYPH_IMAGE_FORMATS_COLR | DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE |
+         DWRITE_GLYPH_IMAGE_FORMATS_CFF | DWRITE_GLYPH_IMAGE_FORMATS_SVG | DWRITE_GLYPH_IMAGE_FORMATS_PNG |
+         DWRITE_GLYPH_IMAGE_FORMATS_TIFF, DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE, S_OK},
+        {DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE, DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_E_NOCOLOR},
+        {DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF,
+         DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_E_NOCOLOR},
+    };
+    const D2D1_POINT_2F origin = {40.0f, 7.0f};
+    IDWriteFontFace5 *face = create_color_run_face(factory, directory, L"COLR.TTF");
+    UINT16 glyphs[ARRAYSIZE(points)] = {0};
+    DWRITE_GLYPH_RUN run = {0};
+    unsigned int i, j;
+    HRESULT hr;
+
+    if (!face)
+        return;
+    hr = IDWriteFontFace5_GetGlyphIndices(face, points, ARRAYSIZE(points), glyphs);
+    ok(hr == S_OK && glyphs[0] == 4 && glyphs[1] == 3 && glyphs[2] == 5,
+       "Mapping COLR fixture glyphs returned %#lx and %u, %u, %u.\n", hr, glyphs[0], glyphs[1], glyphs[2]);
+
+    run.fontFace = (IDWriteFontFace *)face;
+    run.fontEmSize = 24.0f;
+    run.glyphCount = ARRAYSIZE(glyphs);
+    run.glyphIndices = glyphs;
+    run.glyphAdvances = advances;
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        IDWriteColorGlyphRunEnumerator1 *layers = NULL;
+        BOOL has_run = FALSE;
+
+        hr = IDWriteFactory7_TranslateColorGlyphRun(factory, origin, &run, NULL, cases[i].request,
+                DWRITE_MEASURING_MODE_NATURAL, NULL, 0, &layers);
+        ok(hr == cases[i].result && !!layers == SUCCEEDED(cases[i].result),
+           "Translating formats %#x returned %#lx, enumerator %p.\n", cases[i].request, hr, layers);
+        if (!layers)
+            continue;
+        for (j = 0; j < 4; ++j)
+        {
+            const DWRITE_COLOR_GLYPH_RUN1 *layer = NULL;
+            DWRITE_GLYPH_IMAGE_FORMATS expected = cases[i].outline | (j ? DWRITE_GLYPH_IMAGE_FORMATS_COLR : 0);
+
+            hr = IDWriteColorGlyphRunEnumerator1_MoveNext(layers, &has_run);
+            ok(hr == S_OK && has_run, "Advancing to color run %u returned %#lx, present %d.\n", j, hr, has_run);
+            if (FAILED(hr) || !has_run)
+                break;
+            hr = IDWriteColorGlyphRunEnumerator1_GetCurrentRun(layers, &layer);
+            ok(hr == S_OK && layer && layer->glyphImageFormat == expected,
+               "Run %u for formats %#x returned %#lx and format %#x, expected %#x.\n", j, cases[i].request, hr,
+               layer ? layer->glyphImageFormat : 0, expected);
+        }
+        hr = IDWriteColorGlyphRunEnumerator1_MoveNext(layers, &has_run);
+        ok(hr == S_OK && !has_run, "Advancing past all color runs returned %#lx, present %d.\n", hr, has_run);
+        IDWriteColorGlyphRunEnumerator1_Release(layers);
+    }
+    IDWriteFontFace5_Release(face);
+}
+
 START_TEST(FontAxisMetadata)
 {
     static const struct axis_fixture fixtures[] =
@@ -5268,6 +5361,9 @@ START_TEST(FontAxisMetadata)
         if (make_font_path(path, ARRAYSIZE(path), directory, L"CBDTTIE.TTF"))
             test_dual_bitmap_glyph_images(factory, path, TRUE);
     }
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_COLOR_RUN_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+        test_colr_run_formats(factory, directory);
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BGRA_BITMAP_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
         test_cbdt_bgra_glyph_images(factory, directory);
