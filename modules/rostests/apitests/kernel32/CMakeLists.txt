@@ -249,6 +249,7 @@ list(APPEND SOURCE
     TerminateThread.c
     ThreadpoolPriority.c
     TlsFree.c
+    ToolhelpSnapshot.c
     ExitedClientId.c
     ExitedProcessImage.c
     ThreadKernelStack.c
