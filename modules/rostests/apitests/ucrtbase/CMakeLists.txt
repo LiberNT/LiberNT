@@ -130,6 +130,7 @@ list(APPEND SOURCE
     numeric_convert.c
     numeric_atof.c
     numeric_float.c
+    numeric_imax.c
     numeric_simple.c
     lround_boundary.c
     _ismbbpunct_l.c
