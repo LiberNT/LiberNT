@@ -7383,6 +7383,65 @@ static void test_HitTestPointInlineObject(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_draw_clipped_hard_lines(void)
+{
+    static const struct drawcall_entry expected[] =
+    {
+        {DRAW_GLYPHRUN, L"a", L"en-us", 1},
+        {DRAW_GLYPHRUN, L"\n", L"en-us", 0},
+        {DRAW_LAST_KIND},
+    };
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    DWRITE_TEXT_RANGE inline_range = {2, 1}, decorated_range = {3, 1};
+    IDWriteFactory *factory = create_factory();
+    struct renderer_context context = {0};
+    IDWriteInlineObject *object;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\nbc\nxy", 7, format, 180.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetParagraphAlignment(layout, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        ok(hr == S_OK, "SetParagraphAlignment returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteFactory_CreateEllipsisTrimmingSign(factory, format, &object);
+        ok(hr == S_OK, "CreateEllipsisTrimmingSign returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_SetInlineObject(layout, object, inline_range);
+            ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+            IDWriteInlineObject_Release(object);
+        }
+        hr = IDWriteTextLayout_SetUnderline(layout, TRUE, decorated_range);
+        ok(hr == S_OK, "SetUnderline returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetStrikethrough(layout, TRUE, decorated_range);
+        ok(hr == S_OK, "SetStrikethrough returned %#lx.\n", hr);
+        context.snapping_disabled = TRUE;
+        flush_sequence(sequences, RENDERER_ID);
+        hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+        ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+        ok_sequence(sequences, RENDERER_ID, expected, "clipped hard lines", FALSE);
+        ok(context.originY == 30.5f, "Unexpected draw baseline %.8e.\n", context.originY);
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_HitTestEndPosition(void)
 {
     IDWriteFactory *factory = create_factory();
@@ -8372,6 +8431,7 @@ START_TEST(layout)
     test_automatic_font_axes();
     test_text_format_axes();
     test_layout_range_length();
+    test_draw_clipped_hard_lines();
     test_HitTestEndPosition();
     test_HitTestPoint();
     test_HitTestPointInlineObject();
