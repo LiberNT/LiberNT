@@ -2281,7 +2281,7 @@ HRESULT compute_glyph_origins(DWRITE_GLYPH_RUN const *run, DWRITE_MEASURING_MODE
         if (run->bidiLevel & 1)
         {
             advance = fontface_get_scaled_design_advance(font_obj, measuring_mode, run->fontEmSize,
-                    1.0f, transform, run->glyphIndices[i], run->isSideways);
+                    1.0f, transform, run->glyphIndices[i], run->isSideways, FALSE);
 
             origins[i].x -= advance;
 
@@ -2303,7 +2303,7 @@ HRESULT compute_glyph_origins(DWRITE_GLYPH_RUN const *run, DWRITE_MEASURING_MODE
 
             baseline_origin.x += run->glyphAdvances ? run->glyphAdvances[i] :
                     fontface_get_scaled_design_advance(font_obj, measuring_mode, run->fontEmSize, 1.0f, transform,
-                            run->glyphIndices[i], run->isSideways);
+                            run->glyphIndices[i], run->isSideways, FALSE);
 
         }
     }
