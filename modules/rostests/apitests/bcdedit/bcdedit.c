@@ -164,6 +164,21 @@ BuildPartitionDevice(
     return 0x48;
 }
 
+static DWORD
+QueryFirmwareModified(VOID)
+{
+    DWORD Value = 0, Size = sizeof(Value);
+    HKEY Hive;
+    LONG Error;
+
+    Error = RegLoadAppKeyW(Store, &Hive, KEY_READ, REG_PROCESS_APPKEY, 0);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Error = RegGetValueW(Hive, L"Description", L"FirmwareModified", RRF_RT_REG_DWORD, NULL, &Value, &Size);
+    RegCloseKey(Hive);
+    return Error == ERROR_SUCCESS ? Value : Error;
+}
+
 static VOID
 CheckStoredDevices(VOID)
 {
@@ -254,6 +269,7 @@ TestStoreCommands(VOID)
     DeleteStore();
     ok_long(Run(L"/createstore \"%s\"", Store), 0);
     ok_output(DONE);
+    ok_long(QueryFirmwareModified(), ERROR_FILE_NOT_FOUND);
     ok_long(Run(L"/createstore \"%s\"", Store), 1);
     ok_output("The store creation operation has failed.\nCannot create a file when that file already exists.\n");
     ok_long(Run(L"/store \"%s\" /enum all", Store), 0);
@@ -360,6 +376,7 @@ TestRamdiskEntry(VOID)
               "ramdisksdipath          \\boot\\boot.sdi\n");
 
     CheckStoredDevices();
+    ok_long(QueryFirmwareModified(), 1);
 }
 
 static VOID
@@ -547,6 +564,50 @@ TestBootManagerLists(VOID)
               "timeout                 5\n");
 }
 
+static VOID
+TestSystemStoreCommands(VOID)
+{
+    WCHAR Saved[MAX_PATH];
+    char Before[OUTPUT_SIZE];
+
+    ok_long(Run(L"/store \"%s\" /export \"%s.saved\"", Store, Store), 1);
+    ok_output("The store export command is invalid.\n" RUN_HELP "The parameter is incorrect.\n");
+    ok_long(Run(L"/store \"%s\" /import \"%s\"", Store, Store), 1);
+    ok_output("The store import command is invalid.\n" RUN_HELP "The parameter is incorrect.\n");
+    ok_long(Run(L"/sysstore C: /store \"%s\"", Store), 1);
+    ok_output("The set system store device command is invalid.\n" RUN_HELP "The parameter is incorrect.\n");
+    ok_long(Run(L"/export"), 1);
+    ok_output("The store export command is invalid.\n" RUN_HELP "The parameter is incorrect.\n");
+    ok_long(Run(L"/import"), 1);
+    ok_output("The store import command is invalid.\n" RUN_HELP "The parameter is incorrect.\n");
+    ok_long(Run(L"/sysstore"), 1);
+    ok_output("The set system store device command is invalid.\n" RUN_HELP "The parameter is incorrect.\n");
+    ok_long(Run(L"/sysstore Q:"), 1);
+    ok_output("The set system store device command has failed.\nA device attached to the system is not functioning.\n");
+
+    _snwprintf(Saved, ARRAYSIZE(Saved), L"%s.saved", Store);
+    DeleteFileW(Saved);
+    if (Run(L"/enum {bootmgr} /v") != 0)
+    {
+        skip("the system store cannot be opened: %s", Output);
+        return;
+    }
+    strcpy(Before, Output);
+    ok_long(Run(L"/export \"%s\"", Saved), 0);
+    ok_output(DONE);
+    ok_long(Run(L"/store \"%s\" /enum {bootmgr} /v", Saved), 0);
+    ok_output(Before);
+    ok_long(Run(L"/import \"%s\"", Saved), 0);
+    ok_output(DONE);
+    ok_long(Run(L"/enum {bootmgr} /v"), 0);
+    ok_output(Before);
+    DeleteFileW(Saved);
+    _snwprintf(Saved, ARRAYSIZE(Saved), L"%s.saved.LOG1", Store);
+    DeleteFileW(Saved);
+    _snwprintf(Saved, ARRAYSIZE(Saved), L"%s.saved.LOG2", Store);
+    DeleteFileW(Saved);
+}
+
 START_TEST(bcdedit)
 {
     WCHAR Temp[MAX_PATH];
@@ -563,5 +624,6 @@ START_TEST(bcdedit)
     TestRamdiskEntry();
     TestEntryCommands();
     TestBootManagerLists();
+    TestSystemStoreCommands();
     DeleteStore();
 }

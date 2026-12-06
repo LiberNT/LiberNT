@@ -336,6 +336,7 @@ static WCHAR DefaultId[ID_CHARS];
 static BCDDEV_PARTITION LetterVolumes[26];
 static BOOL LetterValid[26];
 static BOOL LettersScanned;
+static BOOL Modified;
 
 static VOID
 PrintSystemMessage(
@@ -571,6 +572,8 @@ WriteElement(
         return Error;
     Error = RegSetValueExW(Key, L"Element", 0, Type, Data, Size);
     RegCloseKey(Key);
+    if (Error == ERROR_SUCCESS)
+        Modified = TRUE;
     return Error;
 }
 
@@ -599,6 +602,8 @@ DeleteKeyTree(
     if (Error == ERROR_SUCCESS)
         Error = RtlNtStatusToDosError(NtDeleteKey(Key));
     RegCloseKey(Key);
+    if (Error == ERROR_SUCCESS)
+        Modified = TRUE;
     return Error;
 }
 
@@ -1791,6 +1796,8 @@ CreateObject(
         return Error;
     Error = RegSetValueExW(Key, L"Type", 0, REG_DWORD, (const BYTE*)&Type, sizeof(Type));
     RegCloseKey(Key);
+    if (Error == ERROR_SUCCESS)
+        Modified = TRUE;
     if (Error == ERROR_SUCCESS && SUCCEEDED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\Elements", Id)))
     {
         Error = CreateKey(Objects, Path, &Key);
@@ -2091,7 +2098,6 @@ CreateStoreCommand(
     Error = RegCreateKeyExW(Root, L"Description", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL);
     if (Error == ERROR_SUCCESS)
     {
-        /* TODO: FirmwareModified is not written to the store description */
         Error = RegSetValueExW(Key, L"KeyName", 0, REG_SZ, (const BYTE*)KeyName, sizeof(KeyName));
         RegCloseKey(Key);
     }
@@ -2163,12 +2169,175 @@ OpenStore(VOID)
 }
 
 static VOID
+MarkStoreModified(VOID)
+{
+    static const DWORD One = 1;
+    HKEY Key;
+
+    if (RegCreateKeyExW(Store, L"Description", 0, NULL, KeyOptions, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        return;
+    RegSetValueExW(Key, L"FirmwareModified", 0, REG_DWORD, (const BYTE*)&One, sizeof(One));
+    RegCloseKey(Key);
+}
+
+static VOID
+CloseStore(VOID)
+{
+    if (Modified)
+        MarkStoreModified();
+    RegFlushKey(Store);
+    RegCloseKey(Objects);
+    RegCloseKey(Store);
+    Objects = NULL;
+    Store = NULL;
+}
+
+static int
+ExportCommand(
+    _In_ PCWSTR Path)
+{
+    DWORD Error;
+
+    Error = OpenStore();
+    if (Error != ERROR_SUCCESS)
+        return Fail(L"The store export operation has failed.\n", Error);
+    /* FIXME: whether Windows replaces an existing export file is unverified; it is replaced */
+    SetFileAttributesW(Path, FILE_ATTRIBUTE_NORMAL);
+    if (!DeleteFileW(Path) && GetLastError() != ERROR_FILE_NOT_FOUND)
+        Error = GetLastError();
+    if (Error == ERROR_SUCCESS)
+        Error = RegSaveKeyExW(Store, Path, NULL, REG_LATEST_FORMAT);
+    CloseStore();
+    if (Error != ERROR_SUCCESS)
+        return Fail(L"The store export operation has failed.\n", Error);
+    return Succeed();
+}
+
+static LONG
+ClearKey(
+    _In_ HKEY Key)
+{
+    WCHAR Name[NAME_CHARS];
+    DWORD Chars;
+    LONG Error = ERROR_SUCCESS;
+
+    for (;;)
+    {
+        Chars = ARRAYSIZE(Name);
+        if (RegEnumKeyExW(Key, 0, Name, &Chars, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        Error = DeleteKeyTree(Key, Name);
+        if (Error != ERROR_SUCCESS)
+            break;
+    }
+    return Error;
+}
+
+static int
+ImportCommand(
+    _In_ PCWSTR Path)
+{
+    HKEY Source, From;
+    DWORD Error;
+
+    Error = OpenStore();
+    if (Error != ERROR_SUCCESS)
+        return Fail(L"The store import operation has failed.\n", Error);
+    Error = GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+    if (Error == ERROR_SUCCESS)
+        Error = RegLoadAppKeyW(Path, &Source, KEY_READ, REG_PROCESS_APPKEY, 0);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = RegOpenKeyExW(Source, L"Objects", 0, KEY_READ, &From);
+        if (Error == ERROR_SUCCESS)
+        {
+            Error = ClearKey(Objects);
+            if (Error == ERROR_SUCCESS)
+                Error = CopyKeyTree(From, Objects);
+            Modified = TRUE;
+            RegCloseKey(From);
+        }
+        RegCloseKey(Source);
+    }
+    CloseStore();
+    if (Error != ERROR_SUCCESS)
+        return Fail(L"The store import operation has failed.\n", Error);
+    return Succeed();
+}
+
+static int
+SysStoreCommand(
+    _In_ PCWSTR Device)
+{
+    static const PCWSTR StorePaths[] = { L"\\EFI\\LiberNT\\Boot\\BCD", L"\\Boot\\BCD" };
+    WCHAR Volume[MAX_PATH], File[MAX_PATH];
+    BCDDEV_PARTITION Partition;
+    DWORD Error = ERROR_INVALID_PARAMETER;
+    UINT i;
+
+    if (wcslen(Device) == 2 && iswalpha(Device[0]) && Device[1] == L':')
+        StringCchPrintfW(Volume, ARRAYSIZE(Volume), L"\\\\.\\%c:", Device[0]);
+    else if (Device[0] != L'\\' || FAILED(StringCchPrintfW(Volume, ARRAYSIZE(Volume), L"\\\\?\\GLOBALROOT%s", Device)))
+        return Fail(L"The set system store device command has failed.\n", ERROR_GEN_FAILURE);
+    if (BcdDevQueryVolume(Volume, &Partition) != ERROR_SUCCESS)
+        return Fail(L"The set system store device command has failed.\n", ERROR_GEN_FAILURE);
+
+    for (i = 0; i < ARRAYSIZE(StorePaths); i++)
+    {
+        if (FAILED(StringCchPrintfW(File, ARRAYSIZE(File), L"%s%s", Volume, StorePaths[i])) ||
+            GetFileAttributesW(File) == INVALID_FILE_ATTRIBUTES)
+        {
+            continue;
+        }
+        EnablePrivilege(SE_BACKUP_NAME);
+        EnablePrivilege(SE_RESTORE_NAME);
+        Error = RegUnLoadKeyW(HKEY_LOCAL_MACHINE, STORE_KEY_NAME);
+        if (Error == ERROR_FILE_NOT_FOUND || Error == ERROR_INVALID_PARAMETER)
+            Error = ERROR_SUCCESS;
+        if (Error == ERROR_SUCCESS)
+            Error = RegLoadKeyW(HKEY_LOCAL_MACHINE, STORE_KEY_NAME, File);
+        break;
+    }
+    /* TODO: the device is not checked to be a system partition */
+    if (Error != ERROR_SUCCESS)
+        return Fail(L"The set system store device command has failed.\n", Error);
+    return Succeed();
+}
+
+static int
+StoreCommand(
+    _In_ PCWSTR Command,
+    _In_ int Argc,
+    _In_reads_(Argc) PWSTR* Argv)
+{
+    if (IsSwitch(Command, L"export"))
+    {
+        if (Argc < 1 || !SystemStore)
+            return Fail(L"The store export command is invalid.\n" RUN_HELP, ERROR_INVALID_PARAMETER);
+        return ExportCommand(Argv[0]);
+    }
+    if (IsSwitch(Command, L"import"))
+    {
+        if (Argc < 1 || !SystemStore || (Argc > 1 && !IsSwitch(Argv[1], L"clean")))
+            return Fail(L"The store import command is invalid.\n" RUN_HELP, ERROR_INVALID_PARAMETER);
+        /* TODO: /clean has no firmware boot entries to remove */
+        return ImportCommand(Argv[0]);
+    }
+    if (Argc != 1 || !SystemStore)
+        return Fail(L"The set system store device command is invalid.\n" RUN_HELP, ERROR_INVALID_PARAMETER);
+    return SysStoreCommand(Argv[0]);
+}
+
+static VOID
 PrintUsage(VOID)
 {
     ConPuts(StdOut,
             L"\nBCDEDIT - Boot Configuration Data Store Editor\n\n"
             L"bcdedit [/store <file>] [/v] <command> [<arguments>]\n\n"
             L"/createstore <file>                      Creates a new and empty store.\n"
+            L"/export <file>                           Saves the system store to a file.\n"
+            L"/import <file> [/clean]                  Replaces the system store with a saved one.\n"
+            L"/sysstore <volume>                       Loads the system store of another system partition.\n"
             L"/enum [<type>|<id>]                      Lists entries: active, all, firmware, bootapp,\n"
             L"                                         bootmgr, osloader, resume, memdiag, inherit.\n"
             L"/create [<id>] /d <text> /application <type> | /inherit [<type>] | /device\n"
@@ -2213,7 +2382,7 @@ RunCommand(
         return ListCommand(ELEMENT_TOOLS_ORDER, Argc, Argv);
     if (IsSwitch(Command, L"bootsequence"))
         return ListCommand(ELEMENT_BOOT_SEQUENCE, Argc, Argv);
-    /* TODO: /export, /import, /mirror, /sysstore and the /bootdebug, /debug, /ems, /dbgsettings family are missing */
+    /* TODO: /mirror and the /bootdebug, /debug, /ems, /dbgsettings family are missing */
     return Fail(L"An unknown command was specified.\n" RUN_HELP, ERROR_SUCCESS);
 }
 
@@ -2277,6 +2446,13 @@ wmain(
         Command = Args[0];
     }
 
+    if (IsSwitch(Command, L"export") || IsSwitch(Command, L"import") || IsSwitch(Command, L"sysstore"))
+    {
+        Result = StoreCommand(Command, Count - 1, Args + 1);
+        HeapFree(GetProcessHeap(), 0, Args);
+        return Result;
+    }
+
     Error = OpenStore();
     if (Error != ERROR_SUCCESS)
     {
@@ -2289,9 +2465,7 @@ wmain(
 
     Result = RunCommand(Command, Count > 0 ? Count - 1 : 0, Args + 1);
 
-    RegFlushKey(Store);
-    RegCloseKey(Objects);
-    RegCloseKey(Store);
+    CloseStore();
     HeapFree(GetProcessHeap(), 0, Args);
     return Result;
 }
