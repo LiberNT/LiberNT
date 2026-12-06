@@ -1,0 +1,75 @@
+/*
+ * PROJECT:     LiberNT user32
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     sr-SP Latin resources, using the resource structure and untranslated terminology of Wine
+ * COPYRIGHT:   Copyright the authors of the Wine sr.po translation
+ *              Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_SERBIAN, SUBLANG_SERBIAN_LATIN
+
+SYSMENU MENU
+{
+    MENUITEM "&Povrati", 61728
+    MENUITEM "Pr&emesti", 61456
+    MENUITEM "&Veličina", 61440
+    MENUITEM "&Umanji", 61472
+    MENUITEM "Uve&ćaj", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Zatvori\tAlt+F4", 61536
+}
+
+SYSMENUMDI MENU
+{
+    MENUITEM "&Povrati", 61728
+    MENUITEM "Pr&emesti", 61456
+    MENUITEM "&Veličina", 61440
+    MENUITEM "&Umanji", 61472
+    MENUITEM "Uve&ćaj", 61488
+    MENUITEM SEPARATOR
+    MENUITEM "&Zatvori\tCtrl+F4", 61536
+    MENUITEM SEPARATOR
+    MENUITEM "&Sledeće\tCtrl+F6", 61504
+}
+
+EDITMENU MENU
+{
+    POPUP ""
+    BEGIN
+        MENUITEM "&Opozovi", EM_UNDO
+        MENUITEM SEPARATOR
+        MENUITEM "&Iseci", WM_CUT
+        MENUITEM "U&množi", WM_COPY
+        MENUITEM "&Ubaci", WM_PASTE
+        MENUITEM "Iz&briši", WM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Izaberi &sve", EM_SETSEL
+    END
+}
+
+STRINGTABLE
+{
+    IDS_ERROR "Greška"
+    IDS_MDI_MOREWINDOWS "&Više prozora..."
+    IDS_STRING_OK, "U redu"
+    IDS_STRING_CANCEL, "Otkaži"
+    IDS_STRING_ABORT, "&Prekini"
+    IDS_STRING_RETRY, "Pokušaj &ponovo"
+    IDS_STRING_IGNORE, "&Zanemari"
+    IDS_STRING_YES, "&Da"
+    IDS_STRING_NO, "&Ne"
+    IDS_STRING_CLOSE, "&Zatvori"
+    IDS_STRING_HELP, "Pomoć"
+    IDS_STRING_TRYAGAIN, "Pok&ušaj ponovo"
+    IDS_STRING_CONTINUE, "&Nastavi"
+}
+
+MDI_MOREWINDOWS DIALOG 20, 20, 232, 122
+STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Izbor prozora"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LISTBOX         MDI_IDC_LISTBOX, 5, 7, 222, 90, WS_VSCROLL | WS_HSCROLL
+    DEFPUSHBUTTON   "U redu", IDOK, 75, 100, 35, 14
+    PUSHBUTTON      "Otkaži", IDCANCEL, 120, 100, 35, 14
+END

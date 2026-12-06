@@ -11,7 +11,7 @@ SYSMENU MENU
 {
     MENUITEM "&Восстановить", 61728
     MENUITEM "&Переместить", 61456
-    MENUITEM "Раз&мер", 61440
+    MENUITEM "Разм&ер", 61440
     MENUITEM "&Свернуть", 61472
     MENUITEM "&Развернуть", 61488
     MENUITEM SEPARATOR
@@ -42,14 +42,14 @@ EDITMENU MENU
         MENUITEM "Вст&авить", WM_PASTE
         MENUITEM "&Удалить", WM_CLEAR
         MENUITEM SEPARATOR
-        MENUITEM "Выделить в&сё", EM_SETSEL
+        MENUITEM "Выделить в&се", EM_SETSEL
     END
 }
 
 STRINGTABLE
 {
     IDS_ERROR "Ошибка"
-    IDS_MDI_MOREWINDOWS "&Ещё окна..."
+    IDS_MDI_MOREWINDOWS "Вс&е окна..."
     IDS_STRING_OK, "ОК"
     IDS_STRING_CANCEL, "Отмена"
     IDS_STRING_ABORT, "&Отменить"
