@@ -3502,6 +3502,154 @@ static void test_trigger_types(void)
     ITaskService_Release(service);
 }
 
+static IRegisteredTask *register_history_task(ITaskFolder *root, const WCHAR *triggers)
+{
+    static const WCHAR head[] =
+        L"<?xml version=\"1.0\"?>\n"
+        L"<Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n"
+        L"  <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy></Settings>\n"
+        L"  <Triggers>";
+    static const WCHAR tail[] =
+        L"</Triggers>\n"
+        L"  <Actions><Exec><Command>cmd.exe</Command>"
+        L"<Arguments>/c ping -n 2 127.0.0.1 &gt;nul &amp; exit 3</Arguments></Exec></Actions>\n"
+        L"</Task>\n";
+    IRegisteredTask *task = NULL;
+    WCHAR xml[1024];
+    VARIANT v_null;
+    HRESULT hr;
+
+    swprintf(xml, ARRAY_SIZE(xml), L"%s%s%s", head, triggers, tail);
+    V_VT(&v_null) = VT_NULL;
+    hr = ITaskFolder_RegisterTask(root, (BSTR)L"winetest_run_history", xml, TASK_CREATE_OR_UPDATE, v_null, v_null,
+                                  TASK_LOGON_INTERACTIVE_TOKEN, v_null, &task);
+    ok(hr == S_OK, "RegisterTask error %#lx\n", hr);
+    return task;
+}
+
+static void check_not_run(IRegisteredTask *task)
+{
+    LONG value;
+    DATE date;
+    HRESULT hr;
+
+    value = 0xdead;
+    hr = IRegisteredTask_get_LastTaskResult(task, &value);
+    ok(hr == SCHED_S_TASK_HAS_NOT_RUN, "get_LastTaskResult returned %#lx\n", hr);
+    ok(value == SCHED_S_TASK_HAS_NOT_RUN, "got last result %#lx\n", value);
+    hr = IRegisteredTask_get_LastRunTime(task, &date);
+    ok(hr == SCHED_S_TASK_HAS_NOT_RUN, "get_LastRunTime returned %#lx\n", hr);
+    value = 0xdead;
+    hr = IRegisteredTask_get_NumberOfMissedRuns(task, &value);
+    ok(hr == SCHED_S_TASK_HAS_NOT_RUN, "get_NumberOfMissedRuns returned %#lx\n", hr);
+    ok(value == 0, "got %ld missed runs\n", value);
+}
+
+static void test_run_history_case(ITaskFolder *root, const WCHAR *triggers, HRESULT missed_hr)
+{
+    IRunningTask *running;
+    IRegisteredTask *task;
+    VARIANT v_null;
+    DATE before, after, date;
+    SYSTEMTIME st;
+    LONG value;
+    HRESULT hr;
+    int i;
+
+    winetest_push_context("%s", wine_dbgstr_w(triggers));
+    V_VT(&v_null) = VT_NULL;
+    task = register_history_task(root, triggers);
+    if (!task)
+    {
+        winetest_pop_context();
+        return;
+    }
+    check_not_run(task);
+
+    GetLocalTime(&st);
+    SystemTimeToVariantTime(&st, &before);
+    running = NULL;
+    hr = IRegisteredTask_Run(task, v_null, &running);
+    ok(hr == S_OK, "Run error %#lx\n", hr);
+    if (running) IRunningTask_Release(running);
+
+    value = 0xdead;
+    hr = IRegisteredTask_get_LastTaskResult(task, &value);
+    ok(hr == S_OK, "get_LastTaskResult while running returned %#lx\n", hr);
+    ok(value == SCHED_S_TASK_RUNNING, "got last result while running %#lx\n", value);
+
+    for (i = 0; i < 200 && value == SCHED_S_TASK_RUNNING; i++)
+    {
+        Sleep(50);
+        hr = IRegisteredTask_get_LastTaskResult(task, &value);
+    }
+    ok(hr == S_OK, "get_LastTaskResult error %#lx\n", hr);
+    ok(value == 3, "got last result %#lx\n", value);
+
+    GetLocalTime(&st);
+    SystemTimeToVariantTime(&st, &after);
+    date = 0.0;
+    hr = IRegisteredTask_get_LastRunTime(task, &date);
+    ok(hr == S_OK, "get_LastRunTime error %#lx\n", hr);
+    ok(date >= before - 2.0 / (24 * 3600) && date <= after + 2.0 / (24 * 3600),
+       "got last run time %f, expected between %f and %f\n", date, before, after);
+
+    value = 0xdead;
+    hr = IRegisteredTask_get_NumberOfMissedRuns(task, &value);
+    ok(hr == missed_hr, "get_NumberOfMissedRuns returned %#lx\n", hr);
+    ok(value == 0, "got %ld missed runs\n", value);
+    IRegisteredTask_Release(task);
+
+    task = register_history_task(root, triggers);
+    if (task)
+    {
+        value = 0xdead;
+        hr = IRegisteredTask_get_LastTaskResult(task, &value);
+        ok(hr == S_OK, "updated task: get_LastTaskResult returned %#lx\n", hr);
+        ok(value == 3, "updated task: got last result %#lx\n", value);
+        IRegisteredTask_Release(task);
+    }
+
+    hr = ITaskFolder_DeleteTask(root, (BSTR)L"winetest_run_history", 0);
+    ok(hr == S_OK, "DeleteTask error %#lx\n", hr);
+    task = register_history_task(root, triggers);
+    if (task)
+    {
+        check_not_run(task);
+        IRegisteredTask_Release(task);
+        ITaskFolder_DeleteTask(root, (BSTR)L"winetest_run_history", 0);
+    }
+    winetest_pop_context();
+}
+
+static void test_run_history(void)
+{
+    ITaskService *service;
+    ITaskFolder *root;
+    VARIANT v_null;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskService, (void **)&service);
+    ok(hr == S_OK, "CoCreateInstance error %#lx\n", hr);
+    if (hr != S_OK) return;
+    V_VT(&v_null) = VT_NULL;
+    hr = ITaskService_Connect(service, v_null, v_null, v_null, v_null);
+    ok(hr == S_OK, "Connect error %#lx\n", hr);
+    hr = ITaskService_GetFolder(service, (BSTR)L"\\", &root);
+    ok(hr == S_OK, "GetFolder error %#lx\n", hr);
+    if (hr == S_OK)
+    {
+        test_run_history_case(root, L"", SCHED_S_TASK_NOT_SCHEDULED);
+        test_run_history_case(root, L"<IdleTrigger/>", SCHED_S_TASK_NOT_SCHEDULED);
+        test_run_history_case(root, L"<TimeTrigger><StartBoundary>2035-01-01T10:00:00</StartBoundary>"
+                              L"<Enabled>false</Enabled></TimeTrigger>", S_OK);
+        test_run_history_case(root, L"<CalendarTrigger><StartBoundary>2035-01-01T10:00:00</StartBoundary>"
+                              L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>", S_OK);
+        ITaskFolder_Release(root);
+    }
+    ITaskService_Release(service);
+}
+
 START_TEST(scheduler)
 {
     OleInitialize(NULL);
@@ -3518,6 +3666,7 @@ START_TEST(scheduler)
     test_run_times();
     test_v2_interfaces();
     test_trigger_types();
+    test_run_history();
 
     OleUninitialize();
 }

@@ -873,7 +873,7 @@ static void run_logon_tasks_in(const WCHAR *folder, DWORD session_id, UINT depth
             run_logon_tasks_in(name, session_id, depth + 1);
         else if (read_xml(name, &xml) == S_OK)
         {
-            HRESULT hr = TaskExecLogon(xml, session_id);
+            HRESULT hr = TaskExecLogon(name, xml, session_id);
             if (hr == S_OK) TRACE("logon task %s started in session %lu\n", debugstr_w(name), session_id);
             else if (FAILED(hr)) WARN("logon task %s failed, hr %#lx\n", debugstr_w(name), hr);
             free(xml);
@@ -908,10 +908,12 @@ HRESULT __cdecl SchRpcRun(const WCHAR *path, DWORD n_args, const WCHAR **args, D
     full_name = get_full_name(path, NULL);
     if (!full_name) return E_OUTOFMEMORY;
     hr = read_xml(full_name, &xml);
+    if (hr == S_OK)
+    {
+        hr = TaskExecRun(full_name, xml, n_args, args, flags, session_id, guid);
+        free(xml);
+    }
     free(full_name);
-    if (hr != S_OK) return hr;
-    hr = TaskExecRun(xml, n_args, args, flags, session_id, guid);
-    free(xml);
     return hr;
 }
 
@@ -936,6 +938,9 @@ HRESULT __cdecl SchRpcDelete(const WCHAR *path, DWORD flags)
         if (hr == HRESULT_FROM_WIN32(ERROR_DIRECTORY))
             hr = DeleteFileW(full_name) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
     }
+#ifdef __REACTOS__
+    if (hr == S_OK) TaskExecForget(full_name);
+#endif
 
     free(full_name);
     return hr;
@@ -948,7 +953,7 @@ HRESULT __cdecl SchRpcRename(const WCHAR *path, const WCHAR *name, DWORD flags)
 }
 
 #ifdef __REACTOS__
-static HRESULT read_task_xml(const WCHAR *path, WCHAR **xml)
+static HRESULT read_task_xml(const WCHAR *path, WCHAR **xml, WCHAR **name)
 {
     WCHAR *full_name;
     HRESULT hr;
@@ -957,7 +962,10 @@ static HRESULT read_task_xml(const WCHAR *path, WCHAR **xml)
     if (!full_name) return E_OUTOFMEMORY;
 
     hr = read_xml(full_name, xml);
-    free(full_name);
+    if (hr == S_OK && name)
+        *name = full_name;
+    else
+        free(full_name);
     return hr;
 }
 
@@ -976,7 +984,7 @@ HRESULT __cdecl SchRpcScheduledRuntimes(const WCHAR *path, SYSTEMTIME *start, SY
     *n_runtimes = 0;
     *runtimes = NULL;
 
-    hr = read_task_xml(path, &xml);
+    hr = read_task_xml(path, &xml, NULL);
     if (hr != S_OK) return hr;
     hr = ScheduleRuntimes(xml, start, end, n_requested, n_runtimes, runtimes);
     free(xml);
@@ -991,19 +999,18 @@ HRESULT __cdecl SchRpcScheduledRuntimes(const WCHAR *path, SYSTEMTIME *start, SY
 HRESULT __cdecl SchRpcGetLastRunInfo(const WCHAR *path, SYSTEMTIME *last_runtime, DWORD *last_return_code)
 {
 #ifdef __REACTOS__
-    WCHAR *xml;
+    WCHAR *xml, *full_name;
     HRESULT hr;
 
     TRACE("%s,%p,%p\n", debugstr_w(path), last_runtime, last_return_code);
 
-    hr = read_task_xml(path, &xml);
+    hr = read_task_xml(path, &xml, &full_name);
     if (hr != S_OK) return hr;
     free(xml);
 
-    /* FIXME: the service records no run history, so every task reports that it has not run */
-    memset(last_runtime, 0, sizeof(*last_runtime));
-    *last_return_code = SCHED_S_TASK_HAS_NOT_RUN;
-    return SCHED_S_TASK_HAS_NOT_RUN;
+    hr = TaskExecGetLastRun(full_name, last_runtime, last_return_code);
+    free(full_name);
+    return hr;
 #else
     FIXME("%s,%p,%p: stub\n", debugstr_w(path), last_runtime, last_return_code);
     return E_NOTIMPL;
@@ -1039,18 +1046,19 @@ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled
 HRESULT __cdecl SchRpcGetNumberOfMissedRuns(const WCHAR *path, DWORD *runs)
 {
 #ifdef __REACTOS__
-    WCHAR *xml;
+    WCHAR *xml, *full_name;
     HRESULT hr;
 
     TRACE("%s,%p\n", debugstr_w(path), runs);
 
     *runs = 0;
-    hr = read_task_xml(path, &xml);
+    hr = read_task_xml(path, &xml, &full_name);
     if (hr != S_OK) return S_OK;
-    free(xml);
 
-    /* FIXME: the service records no run history, so no task has run or missed a run */
-    return SCHED_S_TASK_HAS_NOT_RUN;
+    hr = TaskExecMissedRuns(full_name, xml, runs);
+    free(xml);
+    free(full_name);
+    return hr;
 #else
     FIXME("%s,%p: stub\n", debugstr_w(path), runs);
     return E_NOTIMPL;
