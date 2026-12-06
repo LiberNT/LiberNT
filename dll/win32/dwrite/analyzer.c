@@ -239,39 +239,95 @@ system_fallback_config[] =
     /* Cyrillic, Cyrillic Supplement */
     { "0400-052F",              L"Tahoma" },
 
+#ifdef __REACTOS__
+    { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian, FreeSans" },
+#else
     { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian" },
+#endif
 
+#ifdef __REACTOS__
+    { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew, Tahoma, FreeSans" },
+#else
     { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew" },
+#endif
 
     { "0600-06FF, 0750-077F, "
       "08A0-08FF, FB50-FDCF, "
+#ifdef __REACTOS__
+      "FDF0-FDFF, FE70-FEFE",   L"Noto Sans Arabic, Tahoma" },
+#else
       "FDF0-FDFF, FE70-FEFE",   L"Noto Sans Arabic" },
+#endif
 
+#ifdef __REACTOS__
+    { "0700-074F",              L"Noto Sans Syriac, FreeSans" },
+#else
     { "0700-074F",              L"Noto Sans Syriac" },
+#endif
+#ifdef __REACTOS__
+    { "0780-07BF",              L"Noto Sans Thaana, Fixedsys Excelsior 3.01" },
+#else
     { "0780-07BF",              L"Noto Sans Thaana" },
+#endif
+#ifdef __REACTOS__
+    { "07C0-07FF",              L"Noto Sans NKo, Verdana" },
+#else
     { "07C0-07FF",              L"Noto Sans NKo" },
+#endif
     { "0800-083F",              L"Noto Sans Samaritan" },
     { "0840-085F",              L"Noto Sans Mandaic" },
 
+#ifdef __REACTOS__
+    { "0900-097F",              L"Noto Sans Devanagari, FreeSans" },
+#else
     { "0900-097F",              L"Noto Sans Devanagari" },
+#endif
+#ifdef __REACTOS__
+    { "0980-09FF",              L"Noto Sans Bengali, FreeSans" },
+#else
     { "0980-09FF",              L"Noto Sans Bengali" },
+#endif
+#ifdef __REACTOS__
+    { "0A00-0A7F",              L"Noto Sans Gurmukhi, FreeSans" },
+#else
     { "0A00-0A7F",              L"Noto Sans Gurmukhi" },
+#endif
     { "0A80-0AFF",              L"Noto Sans Gujarati" },
     { "0B00-0B7F",              L"Noto Sans Oriya" },
+#ifdef __REACTOS__
+    { "0B80-0BFF",              L"Noto Sans Tamil, Fixedsys Excelsior 3.01" },
+#else
     { "0B80-0BFF",              L"Noto Sans Tamil" },
+#endif
     { "0C00-0C7F",              L"Noto Sans Telugu" },
     { "0C80-0CFF",              L"Noto Sans Kannada" },
+#ifdef __REACTOS__
+    { "0D00-0D7F",              L"Noto Sans Malayalam, FreeSans" },
+#else
     { "0D00-0D7F",              L"Noto Sans Malayalam" },
+#endif
     { "0D80-0DFF",              L"Noto Sans Sinhala" },
 
+#ifdef __REACTOS__
+    { "0E00-0E7F",              L"Noto Sans Thai, Fixedsys Excelsior 3.01" },
+#else
     { "0E00-0E7F",              L"Noto Sans Thai" },
+#endif
+#ifdef __REACTOS__
+    { "0E80-0EFF",              L"Noto Sans Lao, Verdana" },
+#else
     { "0E80-0EFF",              L"Noto Sans Lao" },
+#endif
 
     { "0F00-0FFF",              L"Noto Serif Tibetan" },
 
     { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar" },
 
+#ifdef __REACTOS__
+    { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian, FreeSans" },
+#else
     { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian" },
+#endif
 
     /* Hangul Jamo               - 1100-11FF
        Hangul Compatibility Jamo - 3130-318F
@@ -290,9 +346,29 @@ system_fallback_config[] =
       "D7B0-D7FF",              L"Noto Sans CJK KR" },
 #endif
 
-    { "1680-169F",              L"Noto Sans Ogham" },
+#ifdef __REACTOS__
+    { "1200-137F",              L"Fixedsys Excelsior 3.01" },
+#endif
 
+#ifdef __REACTOS__
+    { "13A0-13FF, AB70-ABBF",   L"FreeSans" },
+#endif
+
+#ifdef __REACTOS__
+    { "1400-167F, 18B0-18FF",   L"FreeSans" },
+#endif
+
+#ifdef __REACTOS__
+    { "1680-169F",              L"Noto Sans Ogham, Verdana" },
+#else
+    { "1680-169F",              L"Noto Sans Ogham" },
+#endif
+
+#ifdef __REACTOS__
+    { "16A0-16FF",              L"Noto Sans Runic, Courier New" },
+#else
     { "16A0-16FF",              L"Noto Sans Runic" },
+#endif
 
     { "1700-171F",              L"Noto Sans Tagalog" },
     { "1720-173F",              L"Noto Sans Hanunoo" },
@@ -332,7 +408,11 @@ system_fallback_config[] =
     { "2B00-2BFF, 1F800-1F8FF", L"Noto Sans Symbols2, Noto Sans Symbols 2" },
 
     { "2C80-2CFF",              L"Noto Sans Coptic" },
+#ifdef __REACTOS__
+    { "2D30-2D7F",              L"Noto Sans Tifinagh, FreeSans" },
+#else
     { "2D30-2D7F",              L"Noto Sans Tifinagh" },
+#endif
 
     /* CJK Radicals Supplement - 2E80-2EFF */
 #ifdef __REACTOS__
@@ -505,6 +585,10 @@ system_fallback_config[] =
 #endif
 
     { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
+#ifdef __REACTOS__
+    { "10480-104AF",              L"FreeSans" },
+#endif
+
 };
 
 struct text_source_context
@@ -2657,6 +2741,23 @@ static UINT32 fallback_font_get_supported_length(IDWriteFont3 *font, IDWriteText
 }
 
 #ifdef __REACTOS__
+static UINT32 fallback_font_get_unsupported_length(IDWriteFont3 *font, IDWriteTextAnalysisSource *source,
+        UINT32 position, UINT32 length)
+{
+    struct text_source_context context;
+    UINT32 unmapped = 0;
+
+    if (FAILED(text_source_context_init(&context, source, position, length)))
+        return 0;
+    while (!text_source_get_next_u32_char(&context))
+    {
+        if (IDWriteFont3_HasCharacter(font, context.ch))
+            break;
+        unmapped += text_source_get_char_length(&context);
+    }
+    return unmapped;
+}
+
 static BOOL fallback_is_simplified_chinese(const WCHAR *name)
 {
     return !wcsicmp(name, L"zh") || !wcsicmp(name, L"zh-CN") || !wcsicmp(name, L"zh-SG") ||
@@ -2705,6 +2806,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     HRESULT hr;
 #ifdef __REACTOS__
     WCHAR user_locale[LOCALE_NAME_MAX_LENGTH];
+    UINT32 unmapped;
 #endif
 
     /* ~0u is a marker for system fallback data */
@@ -2750,6 +2852,9 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         return S_OK;
     }
 
+#ifdef __REACTOS__
+    unmapped = mapped;
+#endif
     /* Go through families in the mapping, use first family that supports some of the input. */
     for (i = 0; i < mapping->families_count; ++i)
     {
@@ -2758,6 +2863,15 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         {
             if (!(*ret_length = fallback_font_get_supported_length(font, source, position, mapped)))
             {
+#ifdef __REACTOS__
+                if (data == &system_fallback)
+                {
+                    UINT32 count = fallback_font_get_unsupported_length(font, source, position, unmapped);
+
+                    if (count)
+                        unmapped = count;
+                }
+#endif
                 IDWriteFont3_Release(font);
                 continue;
             }
@@ -2771,7 +2885,11 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
 
     /* Mapping was found, but either font couldn't be created or there's no font that supports given input. */
     *ret_font = NULL;
+#ifdef __REACTOS__
+    *ret_length = data == &system_fallback ? unmapped : length;
+#else
     *ret_length = length;
+#endif
 
     return S_OK;
 }
