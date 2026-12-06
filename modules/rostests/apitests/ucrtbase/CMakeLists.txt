@@ -234,6 +234,7 @@ list(APPEND SOURCE
     secure_scanstr.c
     secure_streamin.c
     secure_mbstok.c
+    secure_mktemp.c
     secure_mbsset.c
     secure_vfmtout.c
     secure_mbslocale.c
