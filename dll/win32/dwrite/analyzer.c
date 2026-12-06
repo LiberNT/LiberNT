@@ -264,7 +264,11 @@ system_fallback_config[] =
 #else
     { "0700-074F",              L"Noto Sans Syriac" },
 #endif
+#ifdef __REACTOS__
+    { "0780-07BF",              L"Noto Sans Thaana, Fixedsys Excelsior 3.01" },
+#else
     { "0780-07BF",              L"Noto Sans Thaana" },
+#endif
     { "07C0-07FF",              L"Noto Sans NKo" },
     { "0800-083F",              L"Noto Sans Samaritan" },
     { "0840-085F",              L"Noto Sans Mandaic" },
