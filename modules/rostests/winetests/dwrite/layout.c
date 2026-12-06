@@ -5651,6 +5651,7 @@ static void test_system_fallback_scripts(void)
         L"\x1403\x14c4\x1483\x144e\x1450\x1466",
         L"\x078b\x07a8\x0788\x07ac\x0780\x07a8",
         L"\x07d2\x07de\x07cf",
+        L"\x0ba4\x0bae\x0bbf\x0bb4\x0bcd",
     };
     IDWriteFontFallback *fallback;
     IDWriteFactory2 *factory;

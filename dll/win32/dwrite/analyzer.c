@@ -294,7 +294,11 @@ system_fallback_config[] =
 #endif
     { "0A80-0AFF",              L"Noto Sans Gujarati" },
     { "0B00-0B7F",              L"Noto Sans Oriya" },
+#ifdef __REACTOS__
+    { "0B80-0BFF",              L"Noto Sans Tamil, Fixedsys Excelsior 3.01" },
+#else
     { "0B80-0BFF",              L"Noto Sans Tamil" },
+#endif
     { "0C00-0C7F",              L"Noto Sans Telugu" },
     { "0C80-0CFF",              L"Noto Sans Kannada" },
 #ifdef __REACTOS__
