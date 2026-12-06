@@ -99,6 +99,7 @@ static const char DwmD3dShaderSource[] =
     "        f = buttons.Load(int3(int2(p-frameButtons.xy),0)).rgb;\n"
     "        content = false;\n"
     "      }\n"
+    "      if (content && !frameEdge && distanceRGB(s.rgb,brush.rgb) < 0.5/255.0) s.rgb = frameKey.rgb;\n"
     "      float3 c = content ? s.rgb : f;\n"
     "      if (flags.x != 0) c = materialColor(c, v.position.xy);\n"
     "      float3 o = content ? c : saturate(s.rgb + c*(1-s.a));\n"

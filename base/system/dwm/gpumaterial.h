@@ -94,6 +94,7 @@ static const char *const DwmGpuMaterialSource =
     "        }\n"
     "        vec3 o;\n"
     "        if (content) {\n"
+    "            if (!frameEdge && distanceRGB(s.rgb,uBrush) < 0.5/255.0) s.rgb = uFrameKey.rgb;\n"
     "            o = uGlass != 0 ? materialColor(s.rgb) : s.rgb;\n"
     "        } else {\n"
     "            if (uGlass != 0) f = materialColor(f);\n"

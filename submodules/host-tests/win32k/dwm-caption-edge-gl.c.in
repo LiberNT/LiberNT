@@ -19,6 +19,18 @@
 static unsigned char Source[WIDTH * HEIGHT * 4], Buttons[146 * 24 * 4];
 static int Failures;
 
+static void Draw(void)
+{
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBegin(GL_QUADS);
+    glTexCoord2f(0,0); glVertex2f(-1,-1);
+    glTexCoord2f(1,0); glVertex2f(1,-1);
+    glTexCoord2f(1,1); glVertex2f(1,1);
+    glTexCoord2f(0,1); glVertex2f(-1,1);
+    glEnd();
+    glFinish();
+}
+
 static GLuint Compile(GLenum type, const char *prefix, const char *body)
 {
     GLuint shader = glCreateShader(type);
@@ -128,14 +140,7 @@ int main(void)
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, textures[2]);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 146, 24, GL_RGBA, GL_UNSIGNED_BYTE, Buttons);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glBegin(GL_QUADS);
-        glTexCoord2f(0,0); glVertex2f(-1,-1);
-        glTexCoord2f(1,0); glVertex2f(1,-1);
-        glTexCoord2f(1,1); glVertex2f(1,1);
-        glTexCoord2f(0,1); glVertex2f(-1,1);
-        glEnd();
-        glFinish();
+        Draw();
         Pixel(165, 0, 149,149,149, "edge before buttons");
         Pixel(166, 0, 149,149,149, "edge at first button");
         Pixel(250, 1, 89,98,118, "inner edge under close");
@@ -144,6 +149,53 @@ int main(void)
         glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
         if (pixel[3] != 0) { fprintf(stderr, "FAIL GPU: corner alpha\n"); ++Failures; }
     }
+    glUniform3f(U("uBrush"),28.0f/255,32.0f/255,40.0f/255);
+    glUniform3f(U("uColorization"),39.0f/255,43.0f/255,51.0f/255);
+    for (unsigned y=0;y<32;++y)
+        for (unsigned x=8;x<166;++x) {
+            unsigned char *p=Source+(y*WIDTH+x)*4;
+            p[0]=28; p[1]=32; p[2]=40;
+        }
+    unsigned char *foreground=Source+(4*WIDTH+120)*4;
+    foreground[0]=17; foreground[1]=80; foreground[2]=140;
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,textures[0]);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,WIDTH,HEIGHT,GL_RGBA,GL_UNSIGNED_BYTE,Source);
+    for (unsigned state=0;state<3;++state) {
+        unsigned char r=state==1?39:28,g=state==1?43:32,b=state==1?51:40;
+        glUniform4f(U("uFrameKey"),r/255.0f,g/255.0f,b/255.0f,1);
+        for (unsigned i=0;i<146*24;++i) {
+            Buttons[4*i]=r; Buttons[4*i+1]=g; Buttons[4*i+2]=b; Buttons[4*i+3]=255;
+        }
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,textures[2]);
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,146,24,GL_RGBA,GL_UNSIGNED_BYTE,Buttons);
+        Draw();
+        Pixel(100,4,r,g,b,"active/inactive/reactivated client caption");
+        Pixel(250,4,r,g,b,"matching button background");
+        Pixel(120,4,17,80,140,"non-key foreground color");
+        glUniform1i(U("uGlass"),1);
+        glUniform1f(U("uOpacity"),222.0f/255);
+        glUniform1f(U("uSaturation"),1);
+        Draw();
+        unsigned char client[4],button[4];
+        glReadPixels(100,4,1,1,GL_RGBA,GL_UNSIGNED_BYTE,client);
+        glReadPixels(250,4,1,1,GL_RGBA,GL_UNSIGNED_BYTE,button);
+        if (memcmp(client,button,3)) {
+            fprintf(stderr,"FAIL GPU: caption and buttons differ with Huawei backdrop opacity\n");
+            ++Failures;
+        }
+        glUniform1i(U("uGlass"),0);
+        glUniform1f(U("uOpacity"),1);
+    }
+    glUniform3f(U("uBrush"),0,0,0);
+    for (unsigned y=0;y<HEIGHT;++y)
+        memset(Source+(y*WIDTH)*4,0,3);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,textures[0]);
+    glTexSubImage2D(GL_TEXTURE_2D,0,0,0,WIDTH,HEIGHT,GL_RGBA,GL_UNSIGNED_BYTE,Source);
+    Draw();
+    Pixel(165,0,0,0,0,"black frame outline remains distinct from brush-key fill");
     assert(glGetError() == GL_NO_ERROR);
     glDeleteTextures(3, textures);
     glDeleteProgram(program);
@@ -154,6 +206,6 @@ int main(void)
     eglDestroyContext(display, context);
     eglDestroySurface(display, surface);
     eglTerminate(display);
-    if (!Failures) puts("PASS: actual DWM GLSL edge and button rendering");
+    if (!Failures) puts("PASS: actual DWM GLSL edge, palette transitions and button rendering");
     return Failures ? 1 : 0;
 }

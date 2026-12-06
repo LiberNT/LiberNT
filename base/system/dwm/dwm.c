@@ -2934,6 +2934,8 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
         if (Content)
         {
             Out = s & 0x00FFFFFFu;
+            if (Edge == NULL && Out == BackdropKey)
+                Out = Frame;
             if (UseBackdrop)
                 Out = DwmFrameMaterial(Out, Under[Index], Window, BackdropKey, ColorizationKey,
                                        Wallpaper != NULL ? &Wallpaper[Index] : NULL);
@@ -3919,6 +3921,10 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                     blue = (s & 0xFFu) + (f & 0xFFu) * frameInverse / 255u;
 
                     s = (min(red, 255u) << 16) | (min(green, 255u) << 8) | min(blue, 255u);
+                }
+                else if (!edge && s == matKey)
+                {
+                    s = frameKey;
                 }
             }
             if (premultiplied)

@@ -143,12 +143,49 @@ static void Scaled(void) {
     DwmBlitScaled(out,320,0,0,320,96,(const BYTE*)pixels,320,96,w.Stride,
                   0,0,320,96,128,&w,NULL,8);
     CHECK(out[250]==DwmCoverPixel(under[250],edge,128), "premultiplied animated edge retains window alpha");
+    w.LayerFlags=DWM_WINDOW_FRAME_ALPHA;
+    w.BackdropType=DWM_BACKDROP_TRANSIENT; w.BackdropRegion=1;
+    w.BackdropColor=0x28201c; w.BackdropColorization=0x332b27; w.BackdropOpacity=255;
+    ButtonColor=0x272b33;
+    for (unsigned i=0;i<92*24;++i) close[i]=ButtonColor;
+    for (unsigned i=0;i<26*24;++i) maximize[i]=ButtonColor;
+    for (unsigned i=0;i<28*24;++i) minimize[i]=ButtonColor;
+    for (unsigned y=0;y<32;++y)
+        for (unsigned x=8;x<166;++x) pixels[y*320+x]=0x1c2028;
+    memcpy(out,under,sizeof(out));
+    DwmBlitScaled(out,320,0,0,320,96,(const BYTE*)pixels,320,96,w.Stride,
+                  0,0,320,96,255,&w,NULL,8);
+    CHECK(out[4*320+100]==ButtonColor && out[4*320+250]==ButtonColor,
+          "scaled inactive caption fill matches button palette");
+}
+static void Palette(void) {
+    DWM_WIN w = {{{50,0,100,10},{0},{0}},200,100,0,0};
+    ULONG source[200], under[200]={0}, dest[200], button[50*10];
+    const ULONG *buttons[3]={button,NULL,NULL};
+    const ULONG base[]={0x1c2028,0xfafafa};
+    const ULONG inactive[]={0x272b33,0xf3f3f3};
+    for (unsigned theme=0;theme<2;++theme)
+        for (unsigned transition=0;transition<3;++transition) {
+            ULONG key=transition==1 ? inactive[theme] : base[theme];
+            for (unsigned x=0;x<200;++x) source[x]=x>=50 && x<100 ? 0 : base[theme];
+            source[120]=0x658db7;
+            for (unsigned i=0;i<50*10;++i) button[i]=key;
+            DwmBlendFrameBand(dest,under,source,NULL,200,0,3,&w,FALSE,base[theme],inactive[theme],
+                              key,buttons,255,NULL,0);
+            CHECK(dest[20]==key && dest[70]==key, "active/inactive/reactivated caption matches button palette");
+            CHECK(dest[120]==0x658db7, "non-key caption content retains its color");
+            ULONG edge[]={base[theme]};
+            DwmBlendFrameBand(dest,under,source,NULL,200,0,0,&w,FALSE,base[theme],inactive[theme],
+                              key,buttons,255,edge,0);
+            CHECK(dest[20]==base[theme] && dest[70]==base[theme], "real edge is not recolored as client fill");
+        }
 }
 int main(void) {
     Band();
     Scaled();
+    Palette();
     free(g_animCols);
-    if (!Failures) puts("PASS: caption edge, hot/pressed interiors, clipping, alpha, corners and scaled frames");
+    if (!Failures) puts("PASS: caption edge, palette transitions, content colors, clipping, alpha, corners and scaled frames");
     return Failures ? 1 : 0;
 }
 '''
