@@ -6517,6 +6517,453 @@ static void test_line_spacing(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_proportional_line_leading(void)
+{
+    static const struct
+    {
+        FLOAT height, baseline, before;
+    }
+    cases[] =
+    {
+        {2.0f, 1.0f, 0.0f},
+        {2.0f, 1.0f, 0.5f},
+        {2.0f, 1.0f, 1.0f},
+        {2.0f, 0.5f, 0.5f},
+        {0.5f, 1.0f, 0.5f},
+    };
+    DWRITE_LINE_METRICS1 natural, metrics;
+    IDWriteTextLayout3 *layout3;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFactory *factory;
+    unsigned int i;
+    UINT32 count;
+    HRESULT hr;
+
+    factory = create_factory();
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    hr = IDWriteFactory_CreateTextLayout(factory, L"A", 1, format, 100.0f, 100.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+    {
+        DWRITE_LINE_SPACING spacing = {DWRITE_LINE_SPACING_METHOD_PROPORTIONAL};
+
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &natural, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        for (i = 0; i < ARRAY_SIZE(cases); ++i)
+        {
+            FLOAT height = natural.height * cases[i].height;
+            FLOAT baseline = natural.baseline * cases[i].baseline;
+            FLOAT leading = height - (baseline + natural.height - natural.baseline);
+            FLOAT before = leading * cases[i].before;
+
+            spacing.height = cases[i].height;
+            spacing.baseline = cases[i].baseline;
+            spacing.leadingBefore = cases[i].before;
+            hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+            ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+            hr = IDWriteTextLayout3_GetLineMetrics(layout3, &metrics, 1, &count);
+            ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+            ok(float_eq(metrics.height, height), "%u: height %f, expected %f.\n", i, metrics.height, height);
+            ok(float_eq(metrics.baseline, baseline + before), "%u: baseline %f, expected %f.\n",
+                    i, metrics.baseline, baseline + before);
+            ok(float_eq(metrics.leadingBefore, before), "%u: leading before %f, expected %f.\n",
+                    i, metrics.leadingBefore, before);
+            ok(float_eq(metrics.leadingAfter, leading - before), "%u: leading after %f, expected %f.\n",
+                    i, metrics.leadingAfter, leading - before);
+        }
+
+        spacing = (DWRITE_LINE_SPACING){DWRITE_LINE_SPACING_METHOD_DEFAULT};
+        hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &metrics, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(float_eq(metrics.height, natural.height) && float_eq(metrics.baseline, natural.baseline),
+                "Unexpected default height %f and baseline %f.\n", metrics.height, metrics.baseline);
+        ok(metrics.leadingBefore == 0.0f && metrics.leadingAfter == 0.0f,
+                "Unexpected default leading %f and %f.\n", metrics.leadingBefore, metrics.leadingAfter);
+        IDWriteTextLayout3_Release(layout3);
+    }
+    else
+        win_skip("IDWriteTextLayout3 is not supported.\n");
+    IDWriteTextLayout_Release(layout);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_font_line_gap(void)
+{
+    static const DWRITE_FONT_LINE_GAP_USAGE uses_gap[] =
+    {
+        DWRITE_FONT_LINE_GAP_USAGE_DISABLED, DWRITE_FONT_LINE_GAP_USAGE_ENABLED, DWRITE_FONT_LINE_GAP_USAGE_DEFAULT,
+    };
+    IDWriteFontCollectionLoader *collection_loader;
+    IDWriteFontFileLoader *resource_loader;
+    IDWriteFontCollection *collection;
+    IDWriteTextLayout3 *layout3;
+    IDWriteFontFamily *family;
+    DWRITE_LINE_METRICS1 line;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    DWRITE_FONT_METRICS font_metrics;
+    IDWriteFactory *factory;
+    IDWriteFont *font;
+    UINT32 index, count;
+    unsigned int i;
+    HRSRC resource;
+    BOOL exists;
+    HRESULT hr;
+
+    factory = create_factory();
+    resource_loader = create_resource_file_loader();
+    collection_loader = create_resource_collection_loader(resource_loader);
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, resource_loader);
+    ok(hr == S_OK, "RegisterFontFileLoader returned %#lx.\n", hr);
+    hr = IDWriteFactory_RegisterFontCollectionLoader(factory, collection_loader);
+    ok(hr == S_OK, "RegisterFontCollectionLoader returned %#lx.\n", hr);
+    resource = FindResourceA(GetModuleHandleA(NULL), (LPCSTR)MAKEINTRESOURCE(1), (LPCSTR)RT_RCDATA);
+    hr = IDWriteFactory_CreateCustomFontCollection(factory, collection_loader, &resource, sizeof(resource), &collection);
+    ok(hr == S_OK, "CreateCustomFontCollection returned %#lx.\n", hr);
+    hr = IDWriteFontCollection_FindFamilyName(collection, L"wine_test", &index, &exists);
+    ok(hr == S_OK && exists, "FindFamilyName returned %#lx, exists %d.\n", hr, exists);
+    hr = IDWriteFontCollection_GetFontFamily(collection, index, &family);
+    ok(hr == S_OK, "GetFontFamily returned %#lx.\n", hr);
+    hr = IDWriteFontFamily_GetFirstMatchingFont(family, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, &font);
+    ok(hr == S_OK, "GetFirstMatchingFont returned %#lx.\n", hr);
+    IDWriteFont_GetMetrics(font, &font_metrics);
+    IDWriteFont_Release(font);
+    IDWriteFontFamily_Release(family);
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"wine_test", collection, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    hr = IDWriteFactory_CreateTextLayout(factory, L"A", 1, format, 100.0f, 100.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+    {
+        DWRITE_LINE_SPACING spacing = {DWRITE_LINE_SPACING_METHOD_DEFAULT};
+
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &line, 1, &count);
+        ok(hr == S_OK && count == 1, "Initial GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        for (i = 0; i < ARRAY_SIZE(uses_gap); ++i)
+        {
+            FLOAT baseline = (FLOAT)font_metrics.ascent;
+            FLOAT descent = (FLOAT)font_metrics.descent;
+            FLOAT height;
+
+            if (uses_gap[i] != DWRITE_FONT_LINE_GAP_USAGE_DISABLED)
+                baseline += font_metrics.lineGap;
+            height = (baseline + descent) * 20.0f / font_metrics.designUnitsPerEm;
+            baseline = baseline * 20.0f / font_metrics.designUnitsPerEm;
+            spacing.fontLineGapUsage = uses_gap[i];
+            hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+            ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+            hr = IDWriteTextLayout3_GetLineMetrics(layout3, &line, 1, &count);
+            ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+            ok(float_eq(line.baseline, baseline), "%u: baseline %f, expected %f.\n", i, line.baseline, baseline);
+            ok(float_eq(line.height, height), "%u: height %f, expected %f.\n", i, line.height, height);
+        }
+        IDWriteTextLayout3_Release(layout3);
+    }
+    else
+        win_skip("IDWriteTextLayout3 is not supported.\n");
+    IDWriteTextLayout_Release(layout);
+
+    for (i = 0; i < 2; ++i)
+    {
+        DWRITE_LINE_SPACING spacing = {DWRITE_LINE_SPACING_METHOD_DEFAULT};
+        DWRITE_LINE_METRICS1 initial, explicit_gap;
+
+        hr = IDWriteFactory_CreateGdiCompatibleTextLayout(factory, L"A", 1, format, 100.0f, 100.0f,
+                1.0f, NULL, !!i, &layout);
+        ok(hr == S_OK, "CreateGdiCompatibleTextLayout returned %#lx.\n", hr);
+        if (FAILED(hr))
+            continue;
+        if (FAILED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+        {
+            win_skip("IDWriteTextLayout3 is not supported.\n");
+            IDWriteTextLayout_Release(layout);
+            break;
+        }
+        winetest_push_context("GDI natural %u", i);
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &initial, 1, &count);
+        ok(hr == S_OK && count == 1, "Initial GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        spacing.fontLineGapUsage = DWRITE_FONT_LINE_GAP_USAGE_ENABLED;
+        hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &explicit_gap, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(explicit_gap.height > initial.height && explicit_gap.baseline > initial.baseline,
+                "Expected a larger height and baseline with a gap, got %f and %f versus %f and %f.\n",
+                explicit_gap.height, explicit_gap.baseline, initial.height, initial.baseline);
+        spacing.fontLineGapUsage = DWRITE_FONT_LINE_GAP_USAGE_DISABLED;
+        hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &line, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(float_eq(line.height, initial.height) && float_eq(line.baseline, initial.baseline),
+                "Gap disabled gave height %f and baseline %f, expected %f and %f.\n",
+                line.height, line.baseline, initial.height, initial.baseline);
+        winetest_pop_context();
+        IDWriteTextLayout3_Release(layout3);
+        IDWriteTextLayout_Release(layout);
+    }
+
+    IDWriteTextFormat_Release(format);
+    IDWriteFontCollection_Release(collection);
+    IDWriteFactory_UnregisterFontCollectionLoader(factory, collection_loader);
+    IDWriteFactory_UnregisterFontFileLoader(factory, resource_loader);
+    IDWriteFontCollectionLoader_Release(collection_loader);
+    IDWriteFontFileLoader_Release(resource_loader);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_mixed_height_hit_boxes(void)
+{
+    DWRITE_LINE_METRICS normal, mixed;
+    DWRITE_HIT_TEST_METRICS hit, last;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFactory *factory;
+    BOOL trailing, inside;
+    FLOAT x, y, top, hit_x;
+    UINT32 count;
+    HRESULT hr;
+
+    factory = create_factory();
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    hr = IDWriteFactory_CreateTextLayout(factory, L"AA", 2, format, 100.0f, 100.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_GetLineMetrics(layout, &normal, 1, &count);
+    ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+    hr = IDWriteTextLayout_SetFontSize(layout, 30.0f, (DWRITE_TEXT_RANGE){1, 1});
+    ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_GetLineMetrics(layout, &mixed, 1, &count);
+    ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+
+    top = mixed.baseline - normal.baseline;
+    hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &hit);
+    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+    ok(float_eq(hit.top, top) && float_eq(hit.height, normal.height),
+            "Short run top %f height %f, expected %f and %f.\n", hit.top, hit.height, top, normal.height);
+    hit_x = hit.left + hit.width * 0.5f;
+    hr = IDWriteTextLayout_HitTestPoint(layout, hit_x, top * 0.5f, &trailing, &inside, &hit);
+    ok(hr == S_OK && !inside, "HitTestPoint returned %#lx, inside %d.\n", hr, inside);
+    ok(hit.textPosition == 0 && float_eq(hit.top, top) && float_eq(hit.height, normal.height),
+            "Short run point returned position %u, top %f and height %f.\n", hit.textPosition, hit.top, hit.height);
+
+    hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, FALSE, &x, &y, &hit);
+    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+    ok(hit.top == 0.0f && float_eq(hit.height, mixed.height),
+            "Tall run top %f height %f, expected 0.0 and %f.\n", hit.top, hit.height, mixed.height);
+
+    hr = IDWriteTextLayout_HitTestTextRange(layout, 0, 2, 0.0f, 0.0f, &hit, 1, &count);
+    ok(hr == S_OK && count == 1, "HitTestTextRange returned %#lx with %u rectangles.\n", hr, count);
+    ok(hit.top == 0.0f && float_eq(hit.height, mixed.height),
+            "Selection top %f height %f, expected 0.0 and %f.\n", hit.top, hit.height, mixed.height);
+
+    hr = IDWriteTextLayout_SetFontSize(layout, 30.0f, (DWRITE_TEXT_RANGE){0, 1});
+    ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_SetFontSize(layout, 20.0f, (DWRITE_TEXT_RANGE){1, 1});
+    ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, TRUE, &x, &y, &last);
+    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_HitTestTextPosition(layout, 2, FALSE, &x, &y, &hit);
+    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+    ok(hit.textPosition == 2 && hit.length == 0, "End caret returned position %u and length %u.\n",
+            hit.textPosition, hit.length);
+    ok(float_eq(hit.top, last.top) && float_eq(hit.height, last.height) && float_eq(hit.height, normal.height),
+            "End caret top %f height %f, expected %f and %f.\n", hit.top, hit.height, last.top, normal.height);
+
+    IDWriteTextLayout_Release(layout);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_overflow_line_state(void)
+{
+    static const DWRITE_WORD_WRAPPING modes[] =
+    {
+        DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WHOLE_WORD,
+    };
+    static const DWRITE_TRIMMING trimming = {DWRITE_TRIMMING_GRANULARITY_CHARACTER};
+    DWRITE_CLUSTER_METRICS clusters[4];
+    DWRITE_LINE_METRICS line;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFactory *factory;
+    unsigned int i;
+    UINT32 count;
+    HRESULT hr;
+
+    factory = create_factory();
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    hr = IDWriteFactory_CreateTextLayout(factory, L"AAAA", 4, format, 100.0f, 100.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_GetClusterMetrics(layout, clusters, ARRAY_SIZE(clusters), &count);
+    ok(hr == S_OK && count == 4, "GetClusterMetrics returned %#lx with %u clusters.\n", hr, count);
+    hr = IDWriteTextLayout_SetMaxWidth(layout, clusters[0].width + clusters[1].width + clusters[2].width * 0.25f);
+    ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+
+    for (i = 0; i < ARRAY_SIZE(modes); ++i)
+    {
+        hr = IDWriteTextLayout_SetWordWrapping(layout, modes[i]);
+        ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_GetLineMetrics(layout, &line, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(line.length == 4 && !line.isTrimmed, "Mode %u returned length %u and trimmed %d.\n",
+                modes[i], line.length, line.isTrimmed);
+    }
+
+    hr = IDWriteTextLayout_SetTrimming(layout, &trimming, NULL);
+    ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+    hr = IDWriteTextLayout_GetLineMetrics(layout, &line, 1, &count);
+    ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+    ok(line.length == 4 && line.isTrimmed, "Explicit trimming returned length %u and trimmed %d.\n",
+            line.length, line.isTrimmed);
+
+    IDWriteTextLayout_Release(layout);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_whole_word_nonbreaking_space(void)
+{
+    static const struct
+    {
+        const WCHAR *text;
+        DWRITE_WORD_WRAPPING wrapping;
+        UINT32 fit, count, first_length, first_trailing;
+    }
+    cases[] =
+    {
+        {L"AA" L"\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 3, 1, 5, 0},
+        {L"AA AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 3, 2, 3, 1},
+        {L"AA" L"\x00a0" L"AA", DWRITE_WORD_WRAPPING_EMERGENCY_BREAK, 3, 2, 3, 1},
+        {L"AA \x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 4, 2, 3, 1},
+        {L"A AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 5, 2, 2, 1},
+    };
+    DWRITE_CLUSTER_METRICS clusters[7];
+    DWRITE_LINE_METRICS lines[2];
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFactory *factory;
+    unsigned int i;
+    UINT32 count;
+    HRESULT hr;
+
+    factory = create_factory();
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        UINT32 j, length = lstrlenW(cases[i].text);
+        FLOAT width;
+
+        winetest_push_context("case %u", i);
+        hr = IDWriteFactory_CreateTextLayout(factory, cases[i].text, length, format, 100.0f, 100.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_GetClusterMetrics(layout, clusters, ARRAY_SIZE(clusters), &count);
+        ok(hr == S_OK && count == length, "GetClusterMetrics returned %#lx with %u clusters.\n", hr, count);
+        width = clusters[cases[i].fit].width * 0.25f;
+        for (j = 0; j < cases[i].fit; ++j)
+            width += clusters[j].width;
+        hr = IDWriteTextLayout_SetMaxWidth(layout, width);
+        ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetWordWrapping(layout, cases[i].wrapping);
+        ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_GetLineMetrics(layout, lines, ARRAY_SIZE(lines), &count);
+        ok(hr == S_OK && count == cases[i].count, "GetLineMetrics returned %#lx with %u lines, expected %u.\n",
+                hr, count, cases[i].count);
+        ok(lines[0].length == cases[i].first_length && lines[0].trailingWhitespaceLength == cases[i].first_trailing,
+                "Line length %u with %u trailing, expected %u and %u.\n", lines[0].length,
+                lines[0].trailingWhitespaceLength, cases[i].first_length, cases[i].first_trailing);
+        ok(!lines[0].isTrimmed, "Unexpected trimming.\n");
+        IDWriteTextLayout_Release(layout);
+        winetest_pop_context();
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_word_trim_nonbreaking_space(void)
+{
+    static const struct
+    {
+        const WCHAR *text;
+        DWRITE_WORD_WRAPPING mode;
+        UINT32 visible_clusters, fit;
+    }
+    cases[] =
+    {
+        {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 2},
+        {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 4},
+        {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_NO_WRAP, 2, 2},
+        {L"AA AA", DWRITE_WORD_WRAPPING_NO_WRAP, 2, 2},
+        {L"AA AA", DWRITE_WORD_WRAPPING_NO_WRAP, 2, 4},
+        {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WRAP, 2, 2},
+        {L"AA\x202f" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 2},
+        {L"AA\x2007" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 2},
+        {L"AAAAA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 1, 2},
+    };
+    static const DWRITE_TRIMMING trimming = {DWRITE_TRIMMING_GRANULARITY_WORD};
+    DWRITE_CLUSTER_METRICS clusters[5];
+    DWRITE_TEXT_METRICS metrics;
+    DWRITE_LINE_METRICS line;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFactory *factory;
+    unsigned int i;
+    UINT32 count;
+    HRESULT hr;
+
+    factory = create_factory();
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        FLOAT expected, width;
+        UINT32 j;
+
+        winetest_push_context("case %u", i);
+        hr = IDWriteFactory_CreateTextLayout(factory, cases[i].text, 5, format, 100.0f, 100.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_GetClusterMetrics(layout, clusters, ARRAY_SIZE(clusters), &count);
+        ok(hr == S_OK && count == 5, "GetClusterMetrics returned %#lx with %u clusters.\n", hr, count);
+        expected = clusters[0].width + (cases[i].visible_clusters == 2 ? clusters[1].width : 0.0f);
+        width = clusters[cases[i].fit].width * 0.25f;
+        for (j = 0; j < cases[i].fit; ++j)
+            width += clusters[j].width;
+        hr = IDWriteTextLayout_SetMaxWidth(layout, width);
+        ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetWordWrapping(layout, cases[i].mode);
+        ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trimming, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_GetLineMetrics(layout, &line, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(line.length == 5 && line.isTrimmed, "Unexpected length %u or trimming flag %d.\n",
+                line.length, line.isTrimmed);
+        hr = IDWriteTextLayout_GetMetrics(layout, &metrics);
+        ok(hr == S_OK, "GetMetrics returned %#lx.\n", hr);
+        ok(float_eq(metrics.width, expected) && float_eq(metrics.widthIncludingTrailingWhitespace, expected),
+                "Widths %f and %f, expected %f.\n", metrics.width, metrics.widthIncludingTrailingWhitespace, expected);
+        IDWriteTextLayout_Release(layout);
+        winetest_pop_context();
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_GetOverhangMetrics(void)
 {
     static const struct overhangs_test
@@ -6588,6 +7035,181 @@ static void test_GetOverhangMetrics(void)
 
     IDWriteInlineObject_Release(&inline_obj->IDWriteInlineObject_iface);
     IDWriteTextLayout_Release(layout);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_natural_glyph_overhang(void)
+{
+    static const struct
+    {
+        WCHAR character;
+        FLOAT size;
+    } cases[] =
+    {
+        {'a', 10.0f},
+        {'a', 14.0f},
+        {'a', 24.0f},
+        {'j', 14.0f},
+        {'W', 14.0f},
+    };
+    IDWriteFactory *factory = create_factory();
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFontFace *fontface;
+    DWRITE_FONT_METRICS font_metrics;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+
+    fontface = get_fontface_from_format(format);
+    IDWriteFontFace_GetMetrics(fontface, &font_metrics);
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        UINT32 codepoint = cases[i].character;
+        FLOAT scale = cases[i].size / font_metrics.designUnitsPerEm;
+        DWRITE_GLYPH_METRICS glyph_metrics;
+        DWRITE_OVERHANG_METRICS ink, expected;
+        UINT16 glyph = 0;
+
+        winetest_push_context("case %u", i);
+        hr = IDWriteFontFace_GetGlyphIndices(fontface, &codepoint, 1, &glyph);
+        ok(hr == S_OK && glyph, "GetGlyphIndices returned %#lx with glyph %u.\n", hr, glyph);
+        hr = IDWriteFontFace_GetDesignGlyphMetrics(fontface, &glyph, 1, &glyph_metrics, FALSE);
+        ok(hr == S_OK, "GetDesignGlyphMetrics returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            expected.left = -glyph_metrics.leftSideBearing * scale;
+            expected.right = ((FLOAT)glyph_metrics.advanceWidth - glyph_metrics.rightSideBearing) * scale - 120.0f;
+            expected.top = -(23.0f + ((FLOAT)glyph_metrics.topSideBearing - glyph_metrics.verticalOriginY) * scale);
+            expected.bottom = 23.0f + ((FLOAT)glyph_metrics.advanceHeight - glyph_metrics.bottomSideBearing -
+                    glyph_metrics.verticalOriginY) * scale - 80.0f;
+            hr = IDWriteFactory_CreateTextLayout(factory, &cases[i].character, 1, format, 120.0f, 80.0f, &layout);
+            ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteTextLayout_SetFontSize(layout, cases[i].size, (DWRITE_TEXT_RANGE){0, 1});
+                ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+                ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_GetOverhangMetrics(layout, &ink);
+                ok(hr == S_OK, "GetOverhangMetrics returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(float_eq(ink.left, expected.left) && float_eq(ink.right, expected.right) &&
+                            float_eq(ink.top, expected.top) && float_eq(ink.bottom, expected.bottom),
+                            "Got ink %.8e, %.8e, %.8e, %.8e, expected %.8e, %.8e, %.8e, %.8e.\n",
+                            ink.left, ink.top, ink.right, ink.bottom, expected.left, expected.top,
+                            expected.right, expected.bottom);
+                IDWriteTextLayout_Release(layout);
+            }
+        }
+        winetest_pop_context();
+    }
+    IDWriteFontFace_Release(fontface);
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_clipped_layout_overhang(void)
+{
+    static const struct
+    {
+        DWRITE_INLINE_OBJECT_METRICS metrics;
+        DWRITE_OVERHANG_METRICS overhang;
+    } objects[] =
+    {
+        {{18.0f, 12.0f, 9.0f}, {2.0f, 1.0f, 2.0f, 1.0f}},
+        {{21.0f, 14.0f, 9.0f}, {4.0f, 2.0f, 5.0f, 3.0f}},
+        {{24.0f, 15.0f, 9.0f}, {6.0f, 3.0f, 8.0f, 6.0f}},
+    };
+    static const struct
+    {
+        DWRITE_READING_DIRECTION direction;
+        DWRITE_PARAGRAPH_ALIGNMENT alignment;
+        FLOAT height;
+        DWRITE_OVERHANG_METRICS expected;
+    } cases[] =
+    {
+        {DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, 45.0f, {2.0f, -13.0f, -5.0f, -18.0f}},
+        {DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, 64.0f, {4.0f, -13.0f, 1.0f, -3.0f}},
+        {DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, 120.0f, {6.0f, -13.0f, 7.0f, -25.0f}},
+        {DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, 45.0f, {-5.0f, -20.5f, 2.0f, -10.5f}},
+        {DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, 64.0f, {0.0f, -15.0f, 5.0f, -1.0f}},
+        {DWRITE_READING_DIRECTION_RIGHT_TO_LEFT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, 120.0f, {5.0f, -28.0f, 8.0f, -10.0f}},
+    };
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    IDWriteFactory *factory = create_factory();
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\nb\nc", 5, format, 25.0f, 120.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        for (i = 0; i < ARRAY_SIZE(objects); ++i)
+        {
+            struct test_inline_obj *object = create_test_inline_object(&testinlineobjvtbl3);
+            DWRITE_TEXT_RANGE range = {i * 2, 1};
+
+            ok(!!object, "Failed to create an inline object.\n");
+            if (!object)
+                break;
+            object->metrics = objects[i].metrics;
+            object->overhangs = objects[i].overhang;
+            hr = IDWriteTextLayout_SetInlineObject(layout, &object->IDWriteInlineObject_iface, range);
+            ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+            IDWriteInlineObject_Release(&object->IDWriteInlineObject_iface);
+            if (FAILED(hr))
+                break;
+        }
+        if (i == ARRAY_SIZE(objects))
+        {
+            for (i = 0; i < ARRAY_SIZE(cases); ++i)
+            {
+                const DWRITE_OVERHANG_METRICS *expected = &cases[i].expected;
+                DWRITE_OVERHANG_METRICS overhang;
+
+                winetest_push_context("case %u", i);
+                hr = IDWriteTextLayout_SetReadingDirection(layout, cases[i].direction);
+                ok(hr == S_OK, "SetReadingDirection returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetParagraphAlignment(layout, cases[i].alignment);
+                ok(hr == S_OK, "SetParagraphAlignment returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetMaxHeight(layout, cases[i].height);
+                ok(hr == S_OK, "SetMaxHeight returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_GetOverhangMetrics(layout, &overhang);
+                ok(hr == S_OK, "GetOverhangMetrics returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(overhang.left == expected->left && overhang.top == expected->top &&
+                            overhang.right == expected->right && overhang.bottom == expected->bottom,
+                            "Unexpected ink bounds %.8e, %.8e, %.8e, %.8e.\n",
+                            overhang.left, overhang.top, overhang.right, overhang.bottom);
+                winetest_pop_context();
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
     IDWriteTextFormat_Release(format);
     IDWriteFactory_Release(factory);
 }
@@ -7262,16 +7884,1201 @@ static void test_layout_range_length(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_HitTestPoint(void)
+{
+    static const struct
+    {
+        FLOAT relative_x, relative_y;
+        BOOL inside, trailing;
+    } cases[] =
+    {
+        {0.25f, 0.50f, TRUE, FALSE},
+        {0.50f, 0.50f, TRUE, TRUE},
+        {0.75f, 0.50f, TRUE, TRUE},
+        {-0.50f, 0.50f, FALSE, FALSE},
+        {1.50f, 0.50f, FALSE, TRUE},
+        {0.25f, -0.50f, FALSE, FALSE},
+        {0.75f, 1.50f, FALSE, TRUE},
+    };
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS expected, result;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    BOOL trailing, inside;
+    FLOAT x, y;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a", 1, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &expected);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            for (i = 0; i < ARRAY_SIZE(cases); ++i)
+            {
+                x = expected.left + expected.width * cases[i].relative_x;
+                y = expected.top + expected.height * cases[i].relative_y;
+                hr = IDWriteTextLayout_HitTestPoint(layout, x, y, &trailing, &inside, &result);
+                ok(hr == S_OK, "%u: HitTestPoint returned %#lx.\n", i, hr);
+                if (FAILED(hr))
+                    continue;
+                ok(inside == cases[i].inside && trailing == cases[i].trailing,
+                        "%u: Unexpected flags %d, %d.\n", i, inside, trailing);
+                ok(result.textPosition == 0 && result.length == 1 && result.isText && !result.isTrimmed,
+                        "%u: Unexpected metrics %u, %u, %d, %d.\n", i, result.textPosition,
+                        result.length, result.isText, result.isTrimmed);
+                ok(result.left == expected.left && result.top == expected.top && result.width == expected.width &&
+                        result.height == expected.height, "%u: Unexpected hit geometry.\n", i);
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_HitTestPointInlineObject(void)
+{
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS position, result;
+    DWRITE_TEXT_RANGE range = {1, 1};
+    IDWriteInlineObject *object;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    BOOL trailing, inside;
+    FLOAT x, y;
+    int offset;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateEllipsisTrimmingSign(factory, format, &object);
+    ok(hr == S_OK, "CreateEllipsisTrimmingSign returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFactory_CreateTextLayout(factory, L"abc", 3, format, 180.0f, 90.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_SetInlineObject(layout, object, range);
+            ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, FALSE, &x, &y, &position);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                for (offset = -1; offset <= 1; ++offset)
+                {
+                    hr = IDWriteTextLayout_HitTestPoint(layout, position.left + position.width * 0.75f,
+                            position.top + offset, &trailing, &inside, &result);
+                    ok(hr == S_OK, "%d: HitTestPoint returned %#lx.\n", offset, hr);
+                    if (FAILED(hr))
+                        continue;
+                    ok(inside == !offset && trailing && !result.isText && !result.isTrimmed,
+                            "%d: Unexpected flags %d, %d, %d, %d.\n",
+                            offset, inside, trailing, result.isText, result.isTrimmed);
+                    ok(result.textPosition == 1 && result.length == 1 && result.width == position.width &&
+                            result.top == position.top && result.height == 0.0f, "%d: Unexpected inline object metrics.\n", offset);
+                }
+            }
+            IDWriteTextLayout_Release(layout);
+        }
+        IDWriteInlineObject_Release(object);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_hit_clipped_wrapped_lines(void)
+{
+    static const struct
+    {
+        FLOAT height;
+        UINT32 lines, start;
+    } cases[] =
+    {
+        {29.0f, 1, 4},
+        {45.0f, 1, 4},
+        {60.0f, 2, 9},
+    };
+    static const WCHAR text[] = L"abcd efgh ijkl mnop";
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS visible, hit, ranges[4];
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    UINT32 length = ARRAY_SIZE(text) - 1, count;
+    unsigned int i;
+    BOOL trailing, inside;
+    FLOAT x, y, cut;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, text, length, format, 48.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        for (i = 0; i < ARRAY_SIZE(cases); ++i)
+        {
+            UINT32 start = cases[i].start;
+
+            winetest_push_context("layout height %.1f", cases[i].height);
+            cut = cases[i].lines * 30.0f;
+            hr = IDWriteTextLayout_SetMaxHeight(layout, cases[i].height);
+            ok(hr == S_OK, "SetMaxHeight returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, start - 1, TRUE, &x, &y, &visible);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                FLOAT text_end = x;
+
+                hr = IDWriteTextLayout_HitTestPoint(layout, 45.0f, cut - 15.0f, &trailing, &inside, &hit);
+                ok(hr == S_OK, "HitTestPoint returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == start - 1 && hit.length == 1 && !hit.isTrimmed && trailing && !inside,
+                            "Unexpected visible hit %u, %u, %d, %d, %d.\n", hit.textPosition, hit.length,
+                            hit.isTrimmed, trailing, inside);
+                hr = IDWriteTextLayout_HitTestPoint(layout, 45.0f, cut, &trailing, &inside, &hit);
+                ok(hr == S_OK, "HitTestPoint returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    ok(hit.textPosition == start && hit.length == length - start && hit.isTrimmed && hit.isText,
+                            "Unexpected clipped hit %u, %u, %d, %d.\n", hit.textPosition, hit.length,
+                            hit.isTrimmed, hit.isText);
+                    ok(trailing && !inside && hit.left == 0.0f && hit.width == 0.0f &&
+                            hit.top == visible.top && hit.height == visible.height,
+                            "Unexpected clipped point geometry %.8e, %.8e, %.8e, %.8e, %d, %d.\n",
+                            hit.left, hit.top, hit.width, hit.height, trailing, inside);
+                }
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, start, FALSE, &x, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == start && hit.length == length - start && hit.isTrimmed &&
+                            hit.left == text_end && hit.width == 0.0f && x == hit.left &&
+                            y == visible.top && hit.height == visible.height,
+                            "Unexpected collapsed whitespace %u, %u, %d, %.8e, %.8e, %.8e, %.8e.\n",
+                            hit.textPosition, hit.length, hit.isTrimmed, hit.left, hit.width, y, hit.height);
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, start + 1, FALSE, &x, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == start && hit.length == length - start && hit.isTrimmed &&
+                            x == 0.0f && y == visible.top && hit.height == visible.height,
+                            "Unexpected hidden caret %u, %u, %d, %.8e, %.8e, %.8e.\n",
+                            hit.textPosition, hit.length, hit.isTrimmed, x, y, hit.height);
+            }
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, length, FALSE, &x, &y, &hit);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                ok(hit.textPosition == length && hit.length == 0 && hit.isTrimmed &&
+                        x == 0.0f && y == cut && hit.width == 0.0f && hit.height == 0.0f,
+                        "Unexpected end caret %u, %u, %d, %.8e, %.8e, %.8e, %.8e.\n", hit.textPosition,
+                        hit.length, hit.isTrimmed, x, y, hit.width, hit.height);
+            hr = IDWriteTextLayout_HitTestTextRange(layout, start - 1, 3, 7.0f, 11.0f,
+                    ranges, ARRAY_SIZE(ranges), &count);
+            ok(hr == S_OK && count == 3, "HitTestTextRange returned %#lx with %u boxes.\n", hr, count);
+            if (SUCCEEDED(hr) && count == 3)
+            {
+                ok(ranges[0].textPosition == start - 1 && ranges[0].length == 1 && !ranges[0].isTrimmed,
+                        "Unexpected visible range %u, %u, %d.\n", ranges[0].textPosition,
+                        ranges[0].length, ranges[0].isTrimmed);
+                ok(ranges[1].textPosition == start && ranges[1].length == 1 && ranges[1].isTrimmed &&
+                        ranges[1].width == 0.0f && ranges[1].height == 30.0f,
+                        "Unexpected collapsed whitespace range %u, %u, %d, %.8e, %.8e.\n", ranges[1].textPosition,
+                        ranges[1].length, ranges[1].isTrimmed, ranges[1].width, ranges[1].height);
+                ok(ranges[2].textPosition == start + 1 && ranges[2].length == 0 && ranges[2].isTrimmed &&
+                        ranges[2].left == 7.0f && ranges[2].top == cut + 11.0f &&
+                        ranges[2].width == 0.0f && ranges[2].height == 0.0f,
+                        "Unexpected hidden range %u, %u, %d, %.8e, %.8e, %.8e, %.8e.\n", ranges[2].textPosition,
+                        ranges[2].length, ranges[2].isTrimmed, ranges[2].left, ranges[2].top,
+                        ranges[2].width, ranges[2].height);
+            }
+            winetest_pop_context();
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_draw_clipped_wrapped_lines(void)
+{
+    static const struct drawcall_entry expected[] =
+    {
+        {DRAW_GLYPHRUN, L"abcd", L"en-us", 4},
+        {DRAW_GLYPHRUN, L" ", L"en-us", 1},
+        {DRAW_GLYPHRUN, L"efgh", L"en-us", 4},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry expected_character[] =
+    {
+        {DRAW_GLYPHRUN, L"abc", L"en-us", 3},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry expected_word[] =
+    {
+        {DRAW_GLYPHRUN, L"a", L"en-us", 1},
+        {DRAW_LAST_KIND},
+    };
+    static const WCHAR text[] = L"abcd efgh ijkl mnop";
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    IDWriteFactory *factory = create_factory();
+    struct renderer_context context = {0};
+    DWRITE_LINE_METRICS lines[5];
+    DWRITE_LINE_METRICS1 lines1[4];
+    DWRITE_TEXT_METRICS metrics;
+    DWRITE_HIT_TEST_METRICS hit;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout3 *layout3;
+    IDWriteTextLayout *layout;
+    FLOAT end = 0.0f, y;
+    UINT32 count = 0;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, text, ARRAY_SIZE(text) - 1, format, 48.0f, 60.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        context.snapping_disabled = TRUE;
+        flush_sequence(sequences, RENDERER_ID);
+        hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+        ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+        ok_sequence(sequences, RENDERER_ID, expected, "clipped wrapped lines", FALSE);
+        ok(context.originY == 53.0f, "Unexpected draw baseline %.8e.\n", context.originY);
+
+        hr = IDWriteTextLayout_GetLineMetrics(layout, lines, ARRAY_SIZE(lines), &count);
+        ok(hr == S_OK && count == 4, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 4)
+        {
+            ok(lines[0].length == 5 && !lines[0].isTrimmed && lines[0].height == 30.0f,
+                    "Unexpected first line %u, %d, %.8e.\n", lines[0].length, lines[0].isTrimmed, lines[0].height);
+            ok(lines[1].length == 5 && lines[1].isTrimmed && lines[1].height == 30.0f && lines[1].baseline == 23.0f,
+                    "Unexpected last visible line %u, %d, %.8e, %.8e.\n",
+                    lines[1].length, lines[1].isTrimmed, lines[1].height, lines[1].baseline);
+            ok(lines[2].length == 5 && lines[2].isTrimmed && lines[2].height == 0.0f && lines[2].baseline == 0.0f,
+                    "Unexpected hidden line %u, %d, %.8e, %.8e.\n",
+                    lines[2].length, lines[2].isTrimmed, lines[2].height, lines[2].baseline);
+        }
+        if (SUCCEEDED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+        {
+            hr = IDWriteTextLayout3_GetLineMetrics(layout3, lines1, ARRAY_SIZE(lines1), &count);
+            ok(hr == S_OK && count == 4, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+            if (SUCCEEDED(hr) && count == 4)
+                ok(lines1[3].length == 4 && lines1[3].isTrimmed && lines1[3].height == 0.0f && lines1[3].baseline == 0.0f,
+                        "Unexpected hidden line %u, %d, %.8e, %.8e.\n",
+                        lines1[3].length, lines1[3].isTrimmed, lines1[3].height, lines1[3].baseline);
+            IDWriteTextLayout3_Release(layout3);
+        }
+        hr = IDWriteTextLayout_GetMetrics(layout, &metrics);
+        ok(hr == S_OK, "GetMetrics returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(metrics.height == 60.0f && metrics.lineCount == 4, "Unexpected layout %.8e, %u.\n",
+                    metrics.height, metrics.lineCount);
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 3, TRUE, &end, &y, &hit);
+            ok(hr == S_OK && metrics.width == end, "Expected visible width %.8e, got %.8e, hr %#lx.\n",
+                    end, metrics.width, hr);
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"abcdefghijklmnopqrst", 20, format, 31.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetWordWrapping(layout, DWRITE_WORD_WRAPPING_CHARACTER);
+        ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        context.snapping_disabled = TRUE;
+        flush_sequence(sequences, RENDERER_ID);
+        hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+        ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+        ok_sequence(sequences, RENDERER_ID, expected_character, "clipped character wrap", FALSE);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 4, FALSE, &end, &y, &hit);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            ok(hit.textPosition == 3 && hit.length == 17 && hit.width == 0.0f && hit.isTrimmed,
+                    "Unexpected clipped character hit %u, %u, %.8e, %d.\n", hit.textPosition, hit.length, hit.width, hit.isTrimmed);
+        hr = IDWriteTextLayout_GetLineMetrics(layout, lines, ARRAY_SIZE(lines), &count);
+        ok(hr == S_OK && count == 5, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 5)
+            ok(lines[0].length == 4 && lines[0].isTrimmed, "Unexpected logical line %u, %d.\n",
+                    lines[0].length, lines[0].isTrimmed);
+        trim.granularity = DWRITE_TRIMMING_GRANULARITY_WORD;
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        flush_sequence(sequences, RENDERER_ID);
+        hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+        ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+        ok_sequence(sequences, RENDERER_ID, expected_word, "clipped character wrap with word trimming", FALSE);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 4, FALSE, &end, &y, &hit);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            ok(hit.textPosition == 1 && hit.length == 19 && hit.width == 0.0f && hit.isTrimmed,
+                    "Unexpected clipped word hit %u, %u, %.8e, %d.\n", hit.textPosition, hit.length, hit.width, hit.isTrimmed);
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_draw_wrapped_trimming_sign(void)
+{
+    static const WCHAR text[] = L"abcd efgh ijkl mnop";
+    static const struct drawcall_entry expected_narrow[] =
+    {
+        {DRAW_GLYPHRUN, L"a", L"en-us", 1},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry expected_first_and_sign[] =
+    {
+        {DRAW_GLYPHRUN, L"a", L"en-us", 1},
+        {DRAW_INLINE},
+        {DRAW_LAST_KIND},
+    };
+    static const struct
+    {
+        FLOAT width;
+        DWRITE_TRIMMING_GRANULARITY granularity;
+        const WCHAR *visible;
+        UINT32 length;
+    } cases[] =
+    {
+        {48.0f, DWRITE_TRIMMING_GRANULARITY_CHARACTER, L"abcd", 4},
+        {34.0f, DWRITE_TRIMMING_GRANULARITY_CHARACTER, L"abc", 3},
+        {34.0f, DWRITE_TRIMMING_GRANULARITY_WORD, L"a", 1},
+    };
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS hit, range[2];
+    DWRITE_INLINE_OBJECT_METRICS sign_metrics;
+    DWRITE_LINE_METRICS lines[4];
+    DWRITE_TRIMMING trim = {0};
+    IDWriteInlineObject *sign;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    UINT32 length = ARRAY_SIZE(text) - 1, count;
+    FLOAT x, y, visual_end;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateEllipsisTrimmingSign(factory, format, &sign);
+    ok(hr == S_OK, "CreateEllipsisTrimmingSign returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteInlineObject_GetMetrics(sign, &sign_metrics);
+        ok(hr == S_OK, "GetMetrics returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteFactory_CreateTextLayout(factory, text, length, format, 48.0f, 45.0f, &layout);
+            ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+                ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+                for (i = 0; i < ARRAY_SIZE(cases); ++i)
+                {
+                    const UINT32 start = cases[i].length;
+                    struct renderer_context context = {0};
+                    struct drawcall_entry sequence[] =
+                    {
+                        {DRAW_GLYPHRUN, L"", L"en-us", start},
+                        {DRAW_INLINE},
+                        {DRAW_LAST_KIND},
+                    };
+
+                    lstrcpyW(sequence[0].string, cases[i].visible);
+                    winetest_push_context("case %u", i);
+                    hr = IDWriteTextLayout_SetMaxWidth(layout, cases[i].width);
+                    ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+                    trim.granularity = cases[i].granularity;
+                    hr = IDWriteTextLayout_SetTrimming(layout, &trim, sign);
+                    ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+                    context.snapping_disabled = TRUE;
+                    flush_sequence(sequences, RENDERER_ID);
+                    hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+                    ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+                    ok_sequence(sequences, RENDERER_ID, sequence, "wrapped trimming sign", FALSE);
+
+                    hr = IDWriteTextLayout_HitTestTextPosition(layout, start - 1, TRUE, &visual_end, &y, &hit);
+                    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                    {
+                        hr = IDWriteTextLayout_HitTestTextPosition(layout, 5, TRUE, &x, &y, &hit);
+                        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                        if (SUCCEEDED(hr))
+                            ok(hit.textPosition == start && hit.length == length - start && hit.isText && hit.isTrimmed &&
+                                    hit.left == visual_end && hit.width == sign_metrics.width && x == hit.left + hit.width,
+                                    "Unexpected trimming sign hit %u, %u, %d, %d, %.8e, %.8e, %.8e.\n",
+                                    hit.textPosition, hit.length, hit.isText, hit.isTrimmed, hit.left, hit.width, x);
+                    }
+                    hr = IDWriteTextLayout_HitTestTextRange(layout, start, 1, 0.0f, 0.0f, range, ARRAY_SIZE(range), &count);
+                    ok(hr == S_OK && count == 2, "HitTestTextRange returned %#lx with %u boxes.\n", hr, count);
+                    if (SUCCEEDED(hr) && count == 2)
+                    {
+                        UINT32 selected = cases[i].granularity == DWRITE_TRIMMING_GRANULARITY_WORD ? 0 : 1;
+
+                        ok(range[0].textPosition == start && range[0].length == 0 && !range[0].isText &&
+                                !range[0].isTrimmed && range[0].width == sign_metrics.width,
+                                "Unexpected sign box %u, %u, %d, %d, %.8e.\n", range[0].textPosition, range[0].length,
+                                range[0].isText, range[0].isTrimmed, range[0].width);
+                        ok(range[1].textPosition == start && range[1].length == selected && range[1].isTrimmed &&
+                                range[1].width == 0.0f && range[1].left == range[0].left + range[0].width,
+                                "Unexpected trimmed box %u, %u, %d, %.8e, %.8e.\n", range[1].textPosition, range[1].length,
+                                range[1].isTrimmed, range[1].width, range[1].left);
+                    }
+                    if (cases[i].granularity == DWRITE_TRIMMING_GRANULARITY_WORD)
+                    {
+                        hr = IDWriteTextLayout_HitTestTextRange(layout, start, 0, 0.0f, 0.0f, range, ARRAY_SIZE(range), &count);
+                        ok(hr == S_OK && count == 1, "HitTestTextRange returned %#lx with %u boxes.\n", hr, count);
+                        if (SUCCEEDED(hr) && count == 1)
+                            ok(range[0].length == 0 && range[0].width == 0.0f && !range[0].isText && range[0].isTrimmed,
+                                    "Unexpected empty sign box %u, %.8e, %d, %d.\n",
+                                    range[0].length, range[0].width, range[0].isText, range[0].isTrimmed);
+                    }
+                    winetest_pop_context();
+                }
+                hr = IDWriteTextLayout_SetMaxWidth(layout, 48.0f);
+                ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_GetLineMetrics(layout, lines, ARRAY_SIZE(lines), &count);
+                ok(hr == S_OK && count == 4, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+                if (SUCCEEDED(hr) && count == 4)
+                    ok(lines[0].isTrimmed && lines[1].height == 0.0f, "Unexpected first two lines %d, %.8e.\n",
+                            lines[0].isTrimmed, lines[1].height);
+                hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 15.0f, 12.0f);
+                ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_GetLineMetrics(layout, lines, ARRAY_SIZE(lines), &count);
+                ok(hr == S_OK && count == 4, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+                if (SUCCEEDED(hr) && count == 4)
+                    ok(!lines[0].isTrimmed && lines[2].height == 15.0f && lines[2].isTrimmed && lines[3].height == 0.0f,
+                            "Unexpected lines after changing the spacing %d, %.8e, %d, %.8e.\n",
+                            lines[0].isTrimmed, lines[2].height, lines[2].isTrimmed, lines[3].height);
+                IDWriteTextLayout_Release(layout);
+            }
+            hr = IDWriteFactory_CreateTextLayout(factory, L"abcde", 5, format, 12.0f, 45.0f, &layout);
+            ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                struct renderer_context context = {0};
+
+                hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+                ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetWordWrapping(layout, DWRITE_WORD_WRAPPING_CHARACTER);
+                ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+                trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
+                hr = IDWriteTextLayout_SetTrimming(layout, &trim, sign);
+                ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+                context.snapping_disabled = TRUE;
+                flush_sequence(sequences, RENDERER_ID);
+                hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+                ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+                ok_sequence(sequences, RENDERER_ID, expected_narrow, "wrapped sign cannot fit", FALSE);
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, 2, FALSE, &x, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == 1 && hit.length == 4 && hit.isTrimmed &&
+                            hit.width == 0.0f && hit.height == 0.0f && y == 30.0f,
+                            "Unexpected sign-free hit %u, %u, %d, %.8e, %.8e, %.8e.\n",
+                            hit.textPosition, hit.length, hit.isTrimmed, hit.width, hit.height, y);
+                hr = IDWriteTextLayout_SetMaxWidth(layout, 16.0f);
+                ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+                flush_sequence(sequences, RENDERER_ID);
+                hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+                ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+                ok_sequence(sequences, RENDERER_ID, expected_first_and_sign, "first glyph and wrapped sign", FALSE);
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, 2, FALSE, &x, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == 1 && hit.length == 4 && hit.isTrimmed &&
+                            hit.width == sign_metrics.width && hit.height > 0.0f,
+                            "Unexpected overflowing sign hit %u, %u, %d, %.8e, %.8e.\n",
+                            hit.textPosition, hit.length, hit.isTrimmed, hit.width, hit.height);
+                hr = IDWriteTextLayout_SetMaxWidth(layout, 12.0f);
+                ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+                ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, FALSE, &x, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == 1 && hit.length == 4 && hit.isTrimmed &&
+                            hit.width == 0.0f && hit.height == 0.0f && y == 30.0f,
+                            "Unexpected clipped single glyph hit %u, %u, %d, %.8e, %.8e, %.8e.\n",
+                            hit.textPosition, hit.length, hit.isTrimmed, hit.width, hit.height, y);
+                IDWriteTextLayout_Release(layout);
+            }
+        }
+        IDWriteInlineObject_Release(sign);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_draw_horizontal_trimming_without_sign(void)
+{
+    static const WCHAR text[] = L"abcdefgh ij";
+    static const WCHAR hard_break[] = L"abcdefgh\r\nij";
+    static const struct
+    {
+        DWRITE_WORD_WRAPPING wrapping;
+        DWRITE_TRIMMING_GRANULARITY granularity;
+        const WCHAR *visible;
+        UINT32 visible_length;
+    } cases[] =
+    {
+        {DWRITE_WORD_WRAPPING_WRAP, DWRITE_TRIMMING_GRANULARITY_CHARACTER, L"ab", 2},
+        {DWRITE_WORD_WRAPPING_WRAP, DWRITE_TRIMMING_GRANULARITY_WORD, L"a", 1},
+        {DWRITE_WORD_WRAPPING_WHOLE_WORD, DWRITE_TRIMMING_GRANULARITY_WORD, L"a", 1},
+    };
+    IDWriteFactory *factory = create_factory();
+    DWRITE_CLUSTER_METRICS clusters[ARRAY_SIZE(text) - 1];
+    DWRITE_HIT_TEST_METRICS hit, ranges[4];
+    UINT32 cluster_count = 0, line_count, range_count;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    DWRITE_LINE_METRICS lines[4];
+    DWRITE_TEXT_METRICS metrics;
+    DWRITE_TRIMMING trim = {0};
+    unsigned int i;
+    FLOAT x, y;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFactory_CreateTextLayout(factory, text, ARRAY_SIZE(text) - 1, format, 20.0f, 300.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_GetClusterMetrics(layout, clusters, ARRAY_SIZE(clusters), &cluster_count);
+            ok(hr == S_OK && cluster_count == ARRAY_SIZE(clusters), "GetClusterMetrics returned %#lx with %u clusters.\n",
+                    hr, cluster_count);
+            for (i = 0; i < ARRAY_SIZE(cases); ++i)
+            {
+                const UINT32 visible_length = cases[i].visible_length;
+                struct renderer_context context = {0};
+                FLOAT visible_end;
+                BOOL trailing, inside;
+                struct drawcall_entry expected[] =
+                {
+                    {DRAW_GLYPHRUN, L"", L"en-us", visible_length},
+                    {DRAW_GLYPHRUN, L"ij", L"en-us", 2},
+                    {DRAW_LAST_KIND},
+                };
+
+                winetest_push_context("case %u", i);
+                hr = IDWriteTextLayout_SetWordWrapping(layout, cases[i].wrapping);
+                ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+                trim.granularity = cases[i].granularity;
+                hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+                ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_GetLineMetrics(layout, lines, ARRAY_SIZE(lines), &line_count);
+                ok(hr == S_OK && line_count == 2, "GetLineMetrics returned %#lx with %u lines.\n", hr, line_count);
+                if (SUCCEEDED(hr) && line_count == 2)
+                {
+                    ok(lines[0].length == 9 && lines[0].isTrimmed, "Unexpected first line %u, %d.\n",
+                            lines[0].length, lines[0].isTrimmed);
+                    ok(lines[1].length == 2 && !lines[1].isTrimmed, "Unexpected second line %u, %d.\n",
+                            lines[1].length, lines[1].isTrimmed);
+                }
+                hr = IDWriteTextLayout_GetMetrics(layout, &metrics);
+                ok(hr == S_OK, "GetMetrics returned %#lx.\n", hr);
+                if (SUCCEEDED(hr) && cluster_count == ARRAY_SIZE(clusters))
+                {
+                    FLOAT width = clusters[0].width;
+
+                    if (visible_length == 2)
+                        width += clusters[1].width;
+                    width = max(width, clusters[9].width + clusters[10].width);
+                    ok(float_eq(metrics.width, width), "Unexpected layout width %.8e, expected %.8e.\n",
+                            metrics.width, width);
+                }
+                lstrcpyW(expected[0].string, cases[i].visible);
+                context.snapping_disabled = TRUE;
+                flush_sequence(sequences, RENDERER_ID);
+                hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+                ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+                ok_sequence(sequences, RENDERER_ID, expected, "horizontal trimming without a sign", FALSE);
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, visible_length - 1, TRUE, &visible_end, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    hr = IDWriteTextLayout_HitTestPoint(layout, visible_end + 1.0f, y + 1.0f, &trailing, &inside, &hit);
+                    ok(hr == S_OK, "HitTestPoint returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        ok(!inside && trailing && hit.textPosition == visible_length - 1 && !hit.isTrimmed,
+                                "Unexpected point hit at %u, %d, %d, %d.\n", hit.textPosition,
+                                hit.isTrimmed, inside, trailing);
+                    hr = IDWriteTextLayout_HitTestTextPosition(layout, 8, FALSE, &x, &y, &hit);
+                    ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        ok(hit.textPosition == visible_length && hit.length == 9 - visible_length &&
+                                hit.isText && hit.isTrimmed && hit.width == 0.0f && x == visible_end,
+                                "Unexpected trimmed caret at %u, %u, %d, %d, %.8e, %.8e.\n",
+                                hit.textPosition, hit.length, hit.isText, hit.isTrimmed, hit.width, x);
+                }
+                hr = IDWriteTextLayout_HitTestTextRange(layout, 0, ARRAY_SIZE(text) - 1, 0.0f, 0.0f,
+                        ranges, ARRAY_SIZE(ranges), &range_count);
+                ok(hr == S_OK && range_count == 3, "HitTestTextRange returned %#lx with %u boxes.\n", hr, range_count);
+                if (SUCCEEDED(hr) && range_count == 3)
+                    ok(ranges[1].textPosition == visible_length && ranges[1].length == 9 - visible_length &&
+                            ranges[1].isText && ranges[1].isTrimmed && ranges[1].width == 0.0f,
+                            "Unexpected trimmed box %u, %u, %d, %d, %.8e.\n", ranges[1].textPosition,
+                            ranges[1].length, ranges[1].isText, ranges[1].isTrimmed, ranges[1].width);
+                hr = IDWriteTextLayout_HitTestTextRange(layout, 0, visible_length + 1, 0.0f, 0.0f,
+                        ranges, ARRAY_SIZE(ranges), &range_count);
+                ok(hr == S_OK && range_count == 2, "HitTestTextRange returned %#lx with %u boxes.\n", hr, range_count);
+                if (SUCCEEDED(hr) && range_count == 2)
+                    ok(ranges[1].textPosition == visible_length && ranges[1].length == 0 &&
+                            ranges[1].isText && ranges[1].isTrimmed && ranges[1].width == 0.0f,
+                            "Unexpected partial trimmed box %u, %u, %d, %d, %.8e.\n", ranges[1].textPosition,
+                            ranges[1].length, ranges[1].isText, ranges[1].isTrimmed, ranges[1].width);
+                winetest_pop_context();
+            }
+            hr = IDWriteTextLayout_SetReadingDirection(layout, DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+            ok(hr == S_OK, "SetReadingDirection returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 8, FALSE, &x, &y, &hit);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                ok(hit.textPosition == 1 && hit.length == 8 && hit.isTrimmed && hit.bidiLevel == 1 &&
+                        hit.width == 0.0f && x < 20.0f, "Unexpected RTL whitespace hit %u, %u, %d, %u, %.8e, %.8e.\n",
+                        hit.textPosition, hit.length, hit.isTrimmed, hit.bidiLevel, hit.width, x);
+            hr = IDWriteTextLayout_HitTestTextRange(layout, 0, ARRAY_SIZE(text) - 1, 0.0f, 0.0f,
+                    ranges, ARRAY_SIZE(ranges), &range_count);
+            ok(hr == S_OK && range_count == 4, "HitTestTextRange returned %#lx with %u boxes.\n", hr, range_count);
+            if (SUCCEEDED(hr) && range_count == 4)
+            {
+                ok(ranges[1].textPosition == 1 && ranges[1].length == 7 && ranges[1].bidiLevel == 2 &&
+                        ranges[1].isTrimmed && ranges[1].width == 0.0f, "Unexpected RTL text box %u, %u, %u, %d, %.8e.\n",
+                        ranges[1].textPosition, ranges[1].length, ranges[1].bidiLevel, ranges[1].isTrimmed, ranges[1].width);
+                ok(ranges[2].textPosition == 8 && ranges[2].length == 1 && ranges[2].bidiLevel == 1 &&
+                        ranges[2].isTrimmed && ranges[2].width == 0.0f && ranges[2].left == ranges[0].left,
+                        "Unexpected RTL whitespace box %u, %u, %u, %d, %.8e, %.8e.\n", ranges[2].textPosition,
+                        ranges[2].length, ranges[2].bidiLevel, ranges[2].isTrimmed, ranges[2].width, ranges[2].left);
+            }
+            IDWriteTextLayout_Release(layout);
+        }
+        hr = IDWriteFactory_CreateTextLayout(factory, hard_break, ARRAY_SIZE(hard_break) - 1,
+                format, 20.0f, 300.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_SetWordWrapping(layout, DWRITE_WORD_WRAPPING_NO_WRAP);
+            ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+            trim.granularity = DWRITE_TRIMMING_GRANULARITY_CHARACTER;
+            hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+            ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 8, FALSE, &x, &y, &hit);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                ok(hit.textPosition == 8 && hit.length == 1 && hit.isText && !hit.isTrimmed && hit.width == 0.0f,
+                        "Unexpected hard break hit %u, %u, %d, %d, %.8e.\n", hit.textPosition, hit.length,
+                        hit.isText, hit.isTrimmed, hit.width);
+            hr = IDWriteTextLayout_HitTestTextRange(layout, 0, ARRAY_SIZE(hard_break) - 1, 0.0f, 0.0f,
+                    ranges, ARRAY_SIZE(ranges), &range_count);
+            ok(hr == S_OK && range_count == 4, "HitTestTextRange returned %#lx with %u boxes.\n", hr, range_count);
+            if (SUCCEEDED(hr) && range_count == 4)
+                ok(ranges[2].textPosition == 8 && ranges[2].length == 2 && ranges[2].isText &&
+                        !ranges[2].isTrimmed && ranges[2].width == 0.0f,
+                        "Unexpected hard break box %u, %u, %d, %d, %.8e.\n", ranges[2].textPosition,
+                        ranges[2].length, ranges[2].isText, ranges[2].isTrimmed, ranges[2].width);
+            IDWriteTextLayout_Release(layout);
+        }
+        IDWriteTextFormat_Release(format);
+    }
+    IDWriteFactory_Release(factory);
+}
+
+static void test_draw_clipped_inline_wrap(void)
+{
+    static const struct drawcall_entry expected[] =
+    {
+        {DRAW_INLINE},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry mixed[] =
+    {
+        {DRAW_GLYPHRUN, L"a", L"en-us", 1},
+        {DRAW_INLINE},
+        {DRAW_LAST_KIND},
+    };
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    IDWriteFactory *factory = create_factory();
+    struct test_inline_obj *object, *sign;
+    struct renderer_context context = {0};
+    DWRITE_HIT_TEST_METRICS hit;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    unsigned int i;
+    FLOAT x, y;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"abc", 3, format, 25.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetWordWrapping(layout, DWRITE_WORD_WRAPPING_CHARACTER);
+        ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+        for (i = 0; i < 3; ++i)
+        {
+            DWRITE_TEXT_RANGE range = {i, 1};
+
+            object = create_test_inline_object(&testinlineobjvtbl3);
+            ok(!!object, "Failed to create inline object.\n");
+            if (!object)
+                break;
+            object->metrics = (DWRITE_INLINE_OBJECT_METRICS){18.0f + 3.0f * i, 12.0f, 9.0f};
+            hr = IDWriteTextLayout_SetInlineObject(layout, &object->IDWriteInlineObject_iface, range);
+            ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+            IDWriteInlineObject_Release(&object->IDWriteInlineObject_iface);
+            if (FAILED(hr))
+                break;
+        }
+        if (i == 3)
+        {
+            sign = create_test_inline_object(&testinlineobjvtbl3);
+            ok(!!sign, "Failed to create trimming sign.\n");
+            if (sign)
+            {
+                sign->metrics = (DWRITE_INLINE_OBJECT_METRICS){3.0f, 9.0f, 7.0f};
+                hr = IDWriteTextLayout_SetTrimming(layout, &trim, &sign->IDWriteInlineObject_iface);
+                ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+                IDWriteInlineObject_Release(&sign->IDWriteInlineObject_iface);
+                context.snapping_disabled = TRUE;
+                flush_sequence(sequences, RENDERER_ID);
+                hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+                ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+                ok_sequence(sequences, RENDERER_ID, expected, "clipped inline wrap", FALSE);
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, FALSE, &x, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == 1 && hit.length == 2 && hit.width == 0.0f && hit.isTrimmed,
+                            "Unexpected inline wrap hit %u, %u, %.8e, %d.\n",
+                            hit.textPosition, hit.length, hit.width, hit.isTrimmed);
+                hr = IDWriteTextLayout_SetMaxWidth(layout, 30.0f);
+                ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetInlineObject(layout, NULL, (DWRITE_TEXT_RANGE){0, 1});
+                ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+                hr = IDWriteTextLayout_SetInlineObject(layout, NULL, (DWRITE_TEXT_RANGE){2, 1});
+                ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+                flush_sequence(sequences, RENDERER_ID);
+                hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+                ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+                ok_sequence(sequences, RENDERER_ID, mixed, "trimming sign in place of an inline object", FALSE);
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, 2, FALSE, &x, &y, &hit);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(hit.textPosition == 1 && hit.length == 2 && hit.width == 3.0f && hit.isTrimmed,
+                            "Unexpected sign for clipped inline object %u, %u, %.8e, %d.\n",
+                            hit.textPosition, hit.length, hit.width, hit.isTrimmed);
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_draw_crlf(void)
+{
+    static const WCHAR text[] = L"ab\r\ncd";
+    static const struct drawcall_entry plain[] =
+    {
+        {DRAW_GLYPHRUN, L"ab", L"en-us", 2},
+        {DRAW_GLYPHRUN, L"\r\n", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"cd", L"en-us", 2},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry one_effect[] =
+    {
+        {DRAW_GLYPHRUN, L"ab", L"en-us", 2},
+        {DRAW_GLYPHRUN | DRAW_EFFECT, L"\r\n", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"cd", L"en-us", 2},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry split_effect[] =
+    {
+        {DRAW_GLYPHRUN, L"ab", L"en-us", 2},
+        {DRAW_GLYPHRUN | DRAW_EFFECT, L"\r", L"en-us", 0},
+        {DRAW_GLYPHRUN | DRAW_EFFECT, L"\n", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"cd", L"en-us", 2},
+        {DRAW_LAST_KIND},
+    };
+    static const struct drawcall_entry split_format[] =
+    {
+        {DRAW_GLYPHRUN, L"ab", L"en-us", 2},
+        {DRAW_GLYPHRUN, L"\r", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"\n", L"en-us", 0},
+        {DRAW_GLYPHRUN, L"cd", L"en-us", 2},
+        {DRAW_LAST_KIND},
+    };
+    IDWriteFactory *factory = create_factory();
+    const DWRITE_TEXT_RANGE newline = {2, 2}, linefeed = {3, 1};
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    IUnknown *first, *second;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFactory_CreateTextLayout(factory, text, ARRAY_SIZE(text) - 1, format, 120.0f, 300.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            first = create_test_effect();
+            second = create_test_effect();
+            flush_sequence(sequences, RENDERER_ID);
+            hr = IDWriteTextLayout_Draw(layout, NULL, &testrenderer, 0.0f, 0.0f);
+            ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+            ok_sequence(sequences, RENDERER_ID, plain, "CRLF with no effect", FALSE);
+
+            hr = IDWriteTextLayout_SetDrawingEffect(layout, first, newline);
+            ok(hr == S_OK, "SetDrawingEffect returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_Draw(layout, NULL, &testrenderer, 0.0f, 0.0f);
+            ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+            ok_sequence(sequences, RENDERER_ID, one_effect, "CRLF with a shared effect", FALSE);
+
+            hr = IDWriteTextLayout_SetDrawingEffect(layout, second, linefeed);
+            ok(hr == S_OK, "SetDrawingEffect returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_Draw(layout, NULL, &testrenderer, 0.0f, 0.0f);
+            ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+            ok_sequence(sequences, RENDERER_ID, split_effect, "CRLF with separate effects", FALSE);
+
+            hr = IDWriteTextLayout_SetDrawingEffect(layout, NULL, newline);
+            ok(hr == S_OK, "SetDrawingEffect returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_SetFontSize(layout, 18.0f, linefeed);
+            ok(hr == S_OK, "SetFontSize returned %#lx.\n", hr);
+            hr = IDWriteTextLayout_Draw(layout, NULL, &testrenderer, 0.0f, 0.0f);
+            ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+            ok_sequence(sequences, RENDERER_ID, split_format, "CRLF with separate formatting", FALSE);
+            IUnknown_Release(second);
+            IUnknown_Release(first);
+            IDWriteTextLayout_Release(layout);
+        }
+        IDWriteTextFormat_Release(format);
+    }
+    IDWriteFactory_Release(factory);
+}
+
+static void test_draw_clipped_hard_lines(void)
+{
+    static const struct drawcall_entry expected[] =
+    {
+        {DRAW_GLYPHRUN, L"a", L"en-us", 1},
+        {DRAW_GLYPHRUN, L"\n", L"en-us", 0},
+        {DRAW_LAST_KIND},
+    };
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    DWRITE_TEXT_RANGE inline_range = {2, 1}, decorated_range = {3, 1};
+    IDWriteFactory *factory = create_factory();
+    struct renderer_context context = {0};
+    DWRITE_CLUSTER_METRICS clusters[7];
+    DWRITE_LINE_METRICS1 metrics1[3];
+    DWRITE_LINE_METRICS metrics[3];
+    DWRITE_TEXT_METRICS text_metrics;
+    IDWriteInlineObject *object;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout3 *layout3;
+    IDWriteTextLayout *layout;
+    UINT32 count = 0;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\nbc\nxy", 7, format, 180.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetParagraphAlignment(layout, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        ok(hr == S_OK, "SetParagraphAlignment returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteFactory_CreateEllipsisTrimmingSign(factory, format, &object);
+        ok(hr == S_OK, "CreateEllipsisTrimmingSign returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_SetInlineObject(layout, object, inline_range);
+            ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+            IDWriteInlineObject_Release(object);
+        }
+        hr = IDWriteTextLayout_SetUnderline(layout, TRUE, decorated_range);
+        ok(hr == S_OK, "SetUnderline returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetStrikethrough(layout, TRUE, decorated_range);
+        ok(hr == S_OK, "SetStrikethrough returned %#lx.\n", hr);
+        context.snapping_disabled = TRUE;
+        flush_sequence(sequences, RENDERER_ID);
+        hr = IDWriteTextLayout_Draw(layout, &context, &testrenderer, 0.0f, 0.0f);
+        ok(hr == S_OK, "Draw returned %#lx.\n", hr);
+        ok_sequence(sequences, RENDERER_ID, expected, "clipped hard lines", FALSE);
+        ok(context.originY == 30.5f, "Unexpected draw baseline %.8e.\n", context.originY);
+        hr = IDWriteTextLayout_GetLineMetrics(layout, metrics, ARRAY_SIZE(metrics), &count);
+        ok(hr == S_OK && count == 3, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 3)
+        {
+            ok(metrics[0].height == 30.0f && metrics[0].baseline == 23.0f && !metrics[0].isTrimmed,
+                    "Unexpected visible line %.8e, %.8e, %d.\n", metrics[0].height, metrics[0].baseline, metrics[0].isTrimmed);
+            ok(!metrics[1].height && !metrics[1].baseline && metrics[1].isTrimmed && metrics[1].length == 3,
+                    "Unexpected clipped line %.8e, %.8e, %d, %u.\n",
+                    metrics[1].height, metrics[1].baseline, metrics[1].isTrimmed, metrics[1].length);
+        }
+        if (SUCCEEDED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+        {
+            hr = IDWriteTextLayout3_GetLineMetrics(layout3, metrics1, ARRAY_SIZE(metrics1), &count);
+            ok(hr == S_OK && count == 3, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+            if (SUCCEEDED(hr) && count == 3)
+                ok(!metrics1[1].height && !metrics1[1].baseline && metrics1[1].isTrimmed && metrics1[1].length == 3,
+                        "Unexpected clipped line %.8e, %.8e, %d, %u.\n",
+                        metrics1[1].height, metrics1[1].baseline, metrics1[1].isTrimmed, metrics1[1].length);
+            IDWriteTextLayout3_Release(layout3);
+        }
+        hr = IDWriteTextLayout_GetClusterMetrics(layout, clusters, ARRAY_SIZE(clusters), &count);
+        ok(hr == S_OK && count == 7, "GetClusterMetrics returned %#lx with %u clusters.\n", hr, count);
+        if (SUCCEEDED(hr) && count == 7)
+        {
+            hr = IDWriteTextLayout_GetMetrics(layout, &text_metrics);
+            ok(hr == S_OK, "GetMetrics returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(text_metrics.top == 7.5f && text_metrics.height == 30.0f && text_metrics.lineCount == 3,
+                        "Unexpected clipped layout %.8e, %.8e, %u.\n",
+                        text_metrics.top, text_metrics.height, text_metrics.lineCount);
+                ok(text_metrics.width == clusters[0].width && text_metrics.widthIncludingTrailingWhitespace == clusters[0].width,
+                        "Unexpected visible widths %.8e, %.8e, expected %.8e.\n",
+                        text_metrics.width, text_metrics.widthIncludingTrailingWhitespace, clusters[0].width);
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
+static void test_HitTestEndPosition(void)
+{
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS first, end;
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    BOOL inside, trailing;
+    FLOAT x, y;
+    UINT32 count;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory_Release(factory);
+        return;
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\r\n", 3, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &first);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 3, FALSE, &x, &y, &end);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(end.textPosition == 3 && !end.length && !end.width, "Unexpected end position %u, length %u, width %.8e.\n",
+                        end.textPosition, end.length, end.width);
+                ok(x == 0.0f && y == first.top + 30.0f && end.height == first.height,
+                        "Unexpected end geometry %.8e, %.8e, height %.8e.\n", x, y, end.height);
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"", 0, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetTextAlignment(layout, DWRITE_TEXT_ALIGNMENT_CENTER);
+        ok(hr == S_OK, "SetTextAlignment returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &end);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            ok(end.textPosition == 0 && !end.length && !end.width && end.isText && x == 90.0f,
+                    "Unexpected empty metrics %u, %u, %.8e, %d, x %.8e.\n",
+                    end.textPosition, end.length, end.width, end.isText, x);
+        IDWriteTextLayout_Release(layout);
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\nbc\nxy", 7, format, 180.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetParagraphAlignment(layout, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        ok(hr == S_OK, "SetParagraphAlignment returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 3, FALSE, &x, &y, &first);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(first.isText && first.isTrimmed && first.textPosition == 2 && first.length == 5,
+                    "Unexpected clipped range %u, %u, flags %d, %d.\n",
+                    first.textPosition, first.length, first.isText, first.isTrimmed);
+            ok(x == 0.0f && y == 37.5f && !first.width && !first.height,
+                    "Unexpected clipped box %.8e, %.8e, %.8e, %.8e.\n", x, y, first.width, first.height);
+        }
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 7, FALSE, &x, &y, &end);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(end.isText && end.isTrimmed && end.textPosition == 7 && !end.length,
+                    "Unexpected clipped end %u, %u, flags %d, %d.\n",
+                    end.textPosition, end.length, end.isText, end.isTrimmed);
+            ok(x == 0.0f && y == 37.5f && !end.width && !end.height,
+                    "Unexpected clipped end box %.8e, %.8e, %.8e, %.8e.\n", x, y, end.width, end.height);
+        }
+        hr = IDWriteTextLayout_HitTestPoint(layout, 4.0f, 38.0f, &trailing, &inside, &end);
+        ok(hr == S_OK, "HitTestPoint returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ok(!inside && trailing && end.isText && end.isTrimmed, "Unexpected flags %d, %d, %d, %d.\n",
+                    inside, trailing, end.isText, end.isTrimmed);
+            ok(end.textPosition == 2 && end.length == 5 && end.top == 37.5f && !end.width && !end.height,
+                    "Unexpected clipped hit box %u, %u, %.8e, %.8e, %.8e.\n",
+                    end.textPosition, end.length, end.top, end.width, end.height);
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\n", 2, format, 180.0f, 45.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, FALSE, &x, &y, &first);
+        ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 2, FALSE, &x, &y, &end);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(end.textPosition == 2 && !end.length && end.isText && !end.isTrimmed,
+                        "Unexpected empty end %u, %u, %d, %d.\n", end.textPosition, end.length, end.isText, end.isTrimmed);
+                ok(y == first.top + 7.0f && end.height == first.height,
+                        "Unexpected empty end geometry %.8e, %.8e.\n", y, end.height);
+            }
+        }
+        hr = IDWriteTextLayout_HitTestTextRange(layout, 2, 0, 7.0f, 11.0f, &end, 1, &count);
+        ok(hr == S_OK && count == 1, "Expected one end range, got %u, hr %#lx.\n", count, hr);
+        if (SUCCEEDED(hr) && count == 1)
+            ok(end.top == 41.0f && !end.height && !end.isTrimmed, "Unexpected empty end box %.8e, %.8e, %d.\n",
+                    end.top, end.height, end.isTrimmed);
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_HitTestTextRange(void)
 {
+    static const struct
+    {
+        UINT32 position, length;
+        UINT32 expected_position, expected_length;
+        BOOL is_text;
+    } cluster_ranges[] =
+    {
+        {0, 1, 0, 0, TRUE},
+        {1, 1, 0, 2, TRUE},
+        {1, 0, 0, 0, TRUE},
+        {2, 1, 2, 0, FALSE},
+        {3, 1, 2, 2, FALSE},
+        {3, 0, 2, 0, FALSE},
+    };
     DWRITE_HIT_TEST_METRICS metrics[10];
     IDWriteInlineObject *inlineobj;
+    DWRITE_TRIMMING trim = {DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     DWRITE_LINE_METRICS line;
     IDWriteTextFormat *format;
     IDWriteTextLayout *layout;
     DWRITE_TEXT_RANGE range;
     IDWriteFactory *factory;
-    unsigned int count;
+    unsigned int count, i;
     HRESULT hr;
 
     factory = create_factory();
@@ -7360,10 +9167,116 @@ if (SUCCEEDED(hr))
             metrics[0].textPosition, metrics[0].length);
     ok(!metrics[0].isText, "Unexpected text range.\n");
 }
-    IDWriteInlineObject_Release(inlineobj);
     IDWriteTextLayout_Release(layout);
+
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\x0301" L"bcde", 6, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        range.startPosition = 2;
+        range.length = 2;
+        hr = IDWriteTextLayout_SetInlineObject(layout, inlineobj, range);
+        ok(hr == S_OK, "SetInlineObject returned %#lx.\n", hr);
+        for (i = 0; i < ARRAY_SIZE(cluster_ranges); ++i)
+        {
+            hr = IDWriteTextLayout_HitTestTextRange(layout, cluster_ranges[i].position, cluster_ranges[i].length,
+                    0.0f, 0.0f, metrics, ARRAY_SIZE(metrics), &count);
+            ok(hr == S_OK && count == 1, "%u: Expected one range, got %u, hr %#lx.\n", i, count, hr);
+            if (FAILED(hr) || count != 1)
+                continue;
+            ok(metrics[0].textPosition == cluster_ranges[i].expected_position &&
+                    metrics[0].length == cluster_ranges[i].expected_length, "%u: Unexpected range %u, %u.\n",
+                    i, metrics[0].textPosition, metrics[0].length);
+            ok(metrics[0].isText == cluster_ranges[i].is_text &&
+                    (metrics[0].width > 0.0f) == (cluster_ranges[i].expected_length > 0),
+                    "%u: Unexpected text flag %d, width %.8e.\n", i, metrics[0].isText, metrics[0].width);
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+    IDWriteInlineObject_Release(inlineobj);
+
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\r\nb", 4, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextRange(layout, 1, 3, 7.0f, 11.0f, metrics, ARRAY_SIZE(metrics), &count);
+        ok(hr == S_OK && count == 2, "Expected two ranges, got %u, hr %#lx.\n", count, hr);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            ok(metrics[0].top == 11.0f && metrics[0].height == 30.0f, "Unexpected first box %.8e, %.8e.\n",
+                    metrics[0].top, metrics[0].height);
+            ok(metrics[1].top == 41.0f && metrics[1].height == 30.0f, "Unexpected second box %.8e, %.8e.\n",
+                    metrics[1].top, metrics[1].height);
+        }
+        hr = IDWriteTextLayout_HitTestTextRange(layout, 4, 0, 7.0f, 11.0f, metrics, ARRAY_SIZE(metrics), &count);
+        ok(hr == S_OK && count == 1, "Expected one end range, got %u, hr %#lx.\n", count, hr);
+        if (SUCCEEDED(hr) && count == 1)
+            ok(metrics[0].top == 41.0f && metrics[0].height == 30.0f, "Unexpected end box %.8e, %.8e.\n",
+                    metrics[0].top, metrics[0].height);
+
+        hr = IDWriteTextLayout_SetMaxHeight(layout, 45.0f);
+        ok(hr == S_OK, "SetMaxHeight returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trim, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextRange(layout, 2, 2, 7.0f, 11.0f, metrics, ARRAY_SIZE(metrics), &count);
+        ok(hr == S_OK && count == 2, "Expected two ranges, got %u, hr %#lx.\n", count, hr);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            ok(metrics[0].top == 11.0f && metrics[0].height == 30.0f && !metrics[0].isTrimmed,
+                    "Unexpected visible box %.8e, %.8e, %d.\n", metrics[0].top, metrics[0].height, metrics[0].isTrimmed);
+            ok(metrics[1].textPosition == 3 && metrics[1].length == 1 && metrics[1].isText && metrics[1].isTrimmed,
+                    "Unexpected clipped range %u, %u, %d, %d.\n",
+                    metrics[1].textPosition, metrics[1].length, metrics[1].isText, metrics[1].isTrimmed);
+            ok(metrics[1].left == 7.0f && metrics[1].top == 41.0f && !metrics[1].width && !metrics[1].height,
+                    "Unexpected clipped box %.8e, %.8e, %.8e, %.8e.\n",
+                    metrics[1].left, metrics[1].top, metrics[1].width, metrics[1].height);
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+
     IDWriteTextFormat_Release(format);
 
+    IDWriteFactory_Release(factory);
+}
+
+static void test_HitTestClusterPosition(void)
+{
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS first, second;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    FLOAT first_x, first_y, second_x, second_y;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFactory_CreateTextLayout(factory, L"a\x0301" L"b", 3, format, 180.0f, 90.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, TRUE, &first_x, &first_y, &first);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, TRUE, &second_x, &second_y, &second);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    ok(second.textPosition == 0 && second.length == 2, "Unexpected position %u, length %u.\n",
+                            second.textPosition, second.length);
+                    ok(second_x == first_x && second_y == first_y, "Unexpected caret %.8e, %.8e.\n",
+                            second_x, second_y);
+                }
+            }
+            IDWriteTextLayout_Release(layout);
+        }
+        IDWriteTextFormat_Release(format);
+    }
     IDWriteFactory_Release(factory);
 }
 
@@ -7877,6 +9790,24 @@ static void test_HitTestTextPosition(void)
 
     IDWriteTextLayout_Release(layout);
 
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\r\nb", 4, format, 1000.0f, 1000.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        for (count = 1; count <= 2; ++count)
+        {
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, count, FALSE, &posx, &posy, &metrics);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(metrics.textPosition == count && metrics.length == 1 && metrics.width == 0.0f,
+                        "Unexpected break position %u, length %u, width %.8e.\n",
+                        metrics.textPosition, metrics.length, metrics.width);
+            }
+        }
+        IDWriteTextLayout_Release(layout);
+    }
+
     /* A few lines with mandatory breaks, some lines trimmed away */
     hr = IDWriteFactory_CreateTextLayout(factory, L"aaa\rbbb\rccc", 11, format, 1000.0f, 1000.0f, &layout);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7976,11 +9907,30 @@ START_TEST(layout)
     test_SetUnderline();
     test_InvalidateLayout();
     test_line_spacing();
+    test_proportional_line_leading();
+    test_font_line_gap();
+    test_mixed_height_hit_boxes();
+    test_overflow_line_state();
+    test_whole_word_nonbreaking_space();
+    test_word_trim_nonbreaking_space();
     test_GetOverhangMetrics();
+    test_natural_glyph_overhang();
+    test_clipped_layout_overhang();
     test_tab_stops();
     test_automatic_font_axes();
     test_text_format_axes();
     test_layout_range_length();
+    test_draw_crlf();
+    test_draw_clipped_hard_lines();
+    test_hit_clipped_wrapped_lines();
+    test_draw_clipped_wrapped_lines();
+    test_draw_wrapped_trimming_sign();
+    test_draw_horizontal_trimming_without_sign();
+    test_draw_clipped_inline_wrap();
+    test_HitTestEndPosition();
+    test_HitTestPoint();
+    test_HitTestPointInlineObject();
+    test_HitTestClusterPosition();
     test_HitTestTextRange();
     test_HitTestTextPosition();
 
