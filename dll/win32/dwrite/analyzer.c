@@ -364,7 +364,11 @@ system_fallback_config[] =
     { "1680-169F",              L"Noto Sans Ogham" },
 #endif
 
+#ifdef __REACTOS__
+    { "16A0-16FF",              L"Noto Sans Runic, Courier New" },
+#else
     { "16A0-16FF",              L"Noto Sans Runic" },
+#endif
 
     { "1700-171F",              L"Noto Sans Tagalog" },
     { "1720-173F",              L"Noto Sans Hanunoo" },
