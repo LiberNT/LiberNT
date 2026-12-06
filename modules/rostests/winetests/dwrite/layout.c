@@ -6593,6 +6593,93 @@ static void test_proportional_line_leading(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_font_line_gap(void)
+{
+    static const UINT32 uses_gap[] =
+    {
+        DWRITE_FONT_LINE_GAP_USAGE_DISABLED, DWRITE_FONT_LINE_GAP_USAGE_ENABLED, DWRITE_FONT_LINE_GAP_USAGE_DEFAULT,
+    };
+    IDWriteFontCollectionLoader *collection_loader;
+    IDWriteFontFileLoader *resource_loader;
+    IDWriteFontCollection *collection;
+    IDWriteTextLayout3 *layout3;
+    IDWriteFontFamily *family;
+    DWRITE_LINE_METRICS1 line;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    DWRITE_FONT_METRICS font_metrics;
+    IDWriteFactory *factory;
+    IDWriteFont *font;
+    UINT32 index, count;
+    unsigned int i;
+    HRSRC resource;
+    BOOL exists;
+    HRESULT hr;
+
+    factory = create_factory();
+    resource_loader = create_resource_file_loader();
+    collection_loader = create_resource_collection_loader(resource_loader);
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, resource_loader);
+    ok(hr == S_OK, "RegisterFontFileLoader returned %#lx.\n", hr);
+    hr = IDWriteFactory_RegisterFontCollectionLoader(factory, collection_loader);
+    ok(hr == S_OK, "RegisterFontCollectionLoader returned %#lx.\n", hr);
+    resource = FindResourceA(GetModuleHandleA(NULL), (LPCSTR)MAKEINTRESOURCE(1), (LPCSTR)RT_RCDATA);
+    hr = IDWriteFactory_CreateCustomFontCollection(factory, collection_loader, &resource, sizeof(resource), &collection);
+    ok(hr == S_OK, "CreateCustomFontCollection returned %#lx.\n", hr);
+    hr = IDWriteFontCollection_FindFamilyName(collection, L"wine_test", &index, &exists);
+    ok(hr == S_OK && exists, "FindFamilyName returned %#lx, exists %d.\n", hr, exists);
+    hr = IDWriteFontCollection_GetFontFamily(collection, index, &family);
+    ok(hr == S_OK, "GetFontFamily returned %#lx.\n", hr);
+    hr = IDWriteFontFamily_GetFirstMatchingFont(family, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, &font);
+    ok(hr == S_OK, "GetFirstMatchingFont returned %#lx.\n", hr);
+    IDWriteFont_GetMetrics(font, &font_metrics);
+    IDWriteFont_Release(font);
+    IDWriteFontFamily_Release(family);
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"wine_test", collection, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    hr = IDWriteFactory_CreateTextLayout(factory, L"A", 1, format, 100.0f, 100.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(IDWriteTextLayout_QueryInterface(layout, &IID_IDWriteTextLayout3, (void **)&layout3)))
+    {
+        DWRITE_LINE_SPACING spacing = {DWRITE_LINE_SPACING_METHOD_DEFAULT};
+
+        hr = IDWriteTextLayout3_GetLineMetrics(layout3, &line, 1, &count);
+        ok(hr == S_OK && count == 1, "Initial GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        for (i = 0; i < ARRAY_SIZE(uses_gap); ++i)
+        {
+            FLOAT baseline = (FLOAT)font_metrics.ascent;
+            FLOAT descent = (FLOAT)font_metrics.descent;
+            FLOAT height;
+
+            if (uses_gap[i] != DWRITE_FONT_LINE_GAP_USAGE_DISABLED)
+                baseline += font_metrics.lineGap;
+            height = (baseline + descent) * 20.0f / font_metrics.designUnitsPerEm;
+            baseline = baseline * 20.0f / font_metrics.designUnitsPerEm;
+            spacing.fontLineGapUsage = uses_gap[i];
+            hr = IDWriteTextLayout3_SetLineSpacing(layout3, &spacing);
+            ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+            hr = IDWriteTextLayout3_GetLineMetrics(layout3, &line, 1, &count);
+            ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+            ok(float_eq(line.baseline, baseline), "%u: baseline %f, expected %f.\n", i, line.baseline, baseline);
+            ok(float_eq(line.height, height), "%u: height %f, expected %f.\n", i, line.height, height);
+        }
+        IDWriteTextLayout3_Release(layout3);
+    }
+    else
+        win_skip("IDWriteTextLayout3 is not supported.\n");
+    IDWriteTextLayout_Release(layout);
+    IDWriteTextFormat_Release(format);
+    IDWriteFontCollection_Release(collection);
+    IDWriteFactory_UnregisterFontCollectionLoader(factory, collection_loader);
+    IDWriteFactory_UnregisterFontFileLoader(factory, resource_loader);
+    IDWriteFontCollectionLoader_Release(collection_loader);
+    IDWriteFontFileLoader_Release(resource_loader);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_GetOverhangMetrics(void)
 {
     static const struct overhangs_test
@@ -9537,6 +9624,7 @@ START_TEST(layout)
     test_InvalidateLayout();
     test_line_spacing();
     test_proportional_line_leading();
+    test_font_line_gap();
     test_GetOverhangMetrics();
     test_natural_glyph_overhang();
     test_clipped_layout_overhang();

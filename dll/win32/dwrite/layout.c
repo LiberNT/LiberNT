@@ -634,6 +634,10 @@ static void layout_get_font_metrics(const struct dwrite_textlayout *layout, IDWr
     }
     else
         IDWriteFontFace_GetMetrics(fontface, fontmetrics);
+#ifdef __REACTOS__
+    if (layout->format.spacing.fontLineGapUsage == DWRITE_FONT_LINE_GAP_USAGE_DISABLED)
+        fontmetrics->lineGap = 0;
+#endif
 }
 
 static inline void layout_get_font_height(float emsize, const DWRITE_FONT_METRICS *fontmetrics, float *baseline, float *height)
@@ -5545,6 +5549,11 @@ static HRESULT WINAPI dwritetextlayout3_SetLineSpacing(IDWriteTextLayout4 *iface
     BOOL changed;
     HRESULT hr;
 
+#ifdef __REACTOS__
+    BOOL gap_changed = (layout->format.spacing.fontLineGapUsage == DWRITE_FONT_LINE_GAP_USAGE_DISABLED) !=
+            (spacing->fontLineGapUsage == DWRITE_FONT_LINE_GAP_USAGE_DISABLED);
+#endif
+
     TRACE("%p, %p.\n", iface, spacing);
 
     hr = format_set_linespacing(&layout->format, spacing, &changed);
@@ -5553,6 +5562,11 @@ static HRESULT WINAPI dwritetextlayout3_SetLineSpacing(IDWriteTextLayout4 *iface
 
     if (changed)
     {
+#ifdef __REACTOS__
+        if (gap_changed)
+            layout->recompute = RECOMPUTE_EVERYTHING;
+        else
+#endif
         if (layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE)
             layout->recompute |= RECOMPUTE_LINES;
         else if (!(layout->recompute & RECOMPUTE_LINES))
