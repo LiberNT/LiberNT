@@ -7395,7 +7395,7 @@ static void colorglyphenum_build_colr_run(struct dwrite_colorglyphenum *glyphenu
 static void colorglyphenum_build_image_run(struct dwrite_colorglyphenum *glyphenum)
 {
     DWRITE_COLOR_GLYPH_RUN1 *colorrun = &glyphenum->colorrun;
-    FLOAT first_advance = glyphenum->color_advances[0], gap = 0.0f;
+    FLOAT previous_first_advance = glyphenum->color_advances[0], gap = 0.0f;
     UINT32 count = 0, i;
 
     for (i = glyphenum->position; i < glyphenum->glyph_count; ++i)
@@ -7423,9 +7423,8 @@ static void colorglyphenum_build_image_run(struct dwrite_colorglyphenum *glyphen
         ++count;
     }
 
-    /* Single-glyph runs retain the first advance of the preceding run. */
     if (count == 1)
-        glyphenum->color_advances[0] = first_advance;
+        glyphenum->color_advances[0] = previous_first_advance;
     colorrun->glyphRun.glyphCount = count;
     glyphenum->position = i;
 }
@@ -7561,6 +7560,7 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     BOOL has_colored_glyph = FALSE;
     unsigned int i;
     UINT32 ppem = 1;
+    FLOAT transformed_em;
     HRESULT hr;
 
     *ret = NULL;
@@ -7573,10 +7573,11 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     if (!(formats & ~outline_formats) || !run->glyphCount)
         return DWRITE_E_NOCOLOR;
 
-    if (run->fontEmSize >= 4294967296.0f)
+    transformed_em = run->fontEmSize * fontface_transform_scale(transform);
+    if (transformed_em >= 4294967296.0f)
         ppem = UINT_MAX;
-    else if (run->fontEmSize >= 1.0f)
-        ppem = ceilf(run->fontEmSize);
+    else if (transformed_em >= 1.0f)
+        ppem = floorf(transformed_em + 0.5f);
 
     if (!(colorglyphenum = calloc(1, sizeof(*colorglyphenum))))
         return E_OUTOFMEMORY;
@@ -7665,7 +7666,6 @@ HRESULT create_colorglyphenum(D2D1_POINT_2F origin, const DWRITE_GLYPH_RUN *run,
     colorglyphenum->colorrun.glyphRun.glyphOffsets = colorglyphenum->color_offsets;
     colorglyphenum->colorrun.glyphRun.isSideways = run->isSideways;
     colorglyphenum->colorrun.glyphRun.bidiLevel = run->bidiLevel;
-    colorglyphenum->colorrun.glyphRunDescription = NULL; /* FIXME */
     colorglyphenum->colorrun.measuringMode = measuring_mode;
 
     *ret = &colorglyphenum->IDWriteColorGlyphRunEnumerator1_iface;
