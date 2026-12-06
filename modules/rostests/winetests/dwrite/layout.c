@@ -7541,6 +7541,45 @@ if (SUCCEEDED(hr))
     IDWriteFactory_Release(factory);
 }
 
+static void test_HitTestClusterPosition(void)
+{
+    IDWriteFactory *factory = create_factory();
+    DWRITE_HIT_TEST_METRICS first, second;
+    IDWriteTextFormat *format;
+    IDWriteTextLayout *layout;
+    FLOAT first_x, first_y, second_x, second_y;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Segoe UI", NULL, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 14.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteFactory_CreateTextLayout(factory, L"a\x0301" L"b", 3, format, 180.0f, 90.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteTextLayout_HitTestTextPosition(layout, 0, TRUE, &first_x, &first_y, &first);
+            ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteTextLayout_HitTestTextPosition(layout, 1, TRUE, &second_x, &second_y, &second);
+                ok(hr == S_OK, "HitTestTextPosition returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                {
+                    ok(second.textPosition == 0 && second.length == 2, "Unexpected position %u, length %u.\n",
+                            second.textPosition, second.length);
+                    ok(second_x == first_x && second_y == first_y, "Unexpected caret %.8e, %.8e.\n",
+                            second_x, second_y);
+                }
+            }
+            IDWriteTextLayout_Release(layout);
+        }
+        IDWriteTextFormat_Release(format);
+    }
+    IDWriteFactory_Release(factory);
+}
+
 static void test_HitTestTextPosition(void)
 {
     DWRITE_CLUSTER_METRICS clusters[10];
@@ -8158,6 +8197,7 @@ START_TEST(layout)
     test_HitTestEndPosition();
     test_HitTestPoint();
     test_HitTestPointInlineObject();
+    test_HitTestClusterPosition();
     test_HitTestTextRange();
     test_HitTestTextPosition();
 
