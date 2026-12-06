@@ -619,6 +619,7 @@ struct dwrite_colorglyph {
     UINT16 palette_index;
 };
 
+extern UINT16 opentype_get_vertical_advance(struct dwrite_fontface *face, UINT16 glyph);
 extern HRESULT opentype_get_colr_glyph(const struct dwrite_fonttable *table, UINT16 glyph,
         struct dwrite_colorglyph *color_glyph);
 extern void opentype_colr_next_glyph(const struct dwrite_fonttable *table,
