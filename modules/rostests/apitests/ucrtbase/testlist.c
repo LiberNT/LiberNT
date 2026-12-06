@@ -11,6 +11,8 @@ extern void func_mbstring_ncollate(void);
 extern void func_mbstring_nbcollate(void);
 extern void func_mbstring_icollate(void);
 extern void func_mbstring_nicollate(void);
+extern void func_mbstring_nbicollate(void);
+
 
 
 
@@ -295,6 +297,8 @@ const struct test winetest_testlist[] =
     { "mbstring_nbcollate", func_mbstring_nbcollate },
     { "mbstring_icollate", func_mbstring_icollate },
     { "mbstring_nicollate", func_mbstring_nicollate },
+    { "mbstring_nbicollate", func_mbstring_nbicollate },
+
 
 
 
