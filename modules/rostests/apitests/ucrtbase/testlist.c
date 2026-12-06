@@ -207,6 +207,7 @@ extern void func_secure_path(void);
 extern void func_secure_env(void);
 extern void func_secure_ftime(void);
 extern void func_secure_mbstring(void);
+extern void func_secure_file(void);
 extern void func_strerror_s(void);
 extern void func_atan2_quadrants(void);
 extern void func_strtok_s(void);
@@ -424,6 +425,7 @@ const struct test winetest_testlist[] =
     { "secure_env", func_secure_env },
     { "secure_ftime", func_secure_ftime },
     { "secure_mbstring", func_secure_mbstring },
+    { "secure_file", func_secure_file },
     { "strerror_s", func_strerror_s },
     { "atan2_quadrants", func_atan2_quadrants },
     { "strtok_s", func_strtok_s },
