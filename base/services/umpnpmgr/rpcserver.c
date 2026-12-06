@@ -3778,6 +3778,12 @@ EnableDeviceInstance(
         ClearDeviceStatus(pszDeviceInstance, DN_HAS_PROBLEM, ulProblem);
     }
 
+    if (GetDeviceStatus(pszDeviceInstance, &ulStatus, &ulProblem) == CR_SUCCESS &&
+        (ulStatus & DN_NEED_RESTART))
+    {
+        ClearDeviceStatus(pszDeviceInstance, DN_NEED_RESTART, 0);
+    }
+
     RtlInitUnicodeString(&ControlData.DeviceInstance, pszDeviceInstance);
     Status = NtPlugPlayControl(PlugPlayControlStartDevice, &ControlData, sizeof(ControlData));
     if (!NT_SUCCESS(Status))
