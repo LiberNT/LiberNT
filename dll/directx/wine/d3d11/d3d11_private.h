@@ -124,6 +124,7 @@ struct d3d_texture1d
     IUnknown *dxgi_resource;
     struct wined3d_texture *wined3d_texture;
     D3D11_TEXTURE1D_DESC desc;
+    FLOAT min_lod;
     ID3D11Device5 *device;
 };
 
@@ -143,6 +144,7 @@ struct d3d_texture2d
     struct wined3d_texture *wined3d_texture;
     struct wined3d_swapchain *swapchain;
     D3D11_TEXTURE2D_DESC desc;
+    FLOAT min_lod;
     ID3D11Device5 *device;
 };
 
@@ -167,6 +169,7 @@ struct d3d_texture3d
     IUnknown *dxgi_resource;
     struct wined3d_texture *wined3d_texture;
     D3D11_TEXTURE3D_DESC desc;
+    FLOAT min_lod;
     ID3D11Device5 *device;
 };
 

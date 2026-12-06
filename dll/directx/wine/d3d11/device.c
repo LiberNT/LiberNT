@@ -1599,18 +1599,65 @@ static void STDMETHODCALLTYPE d3d11_device_context_GenerateMips(ID3D11DeviceCont
     wined3d_device_context_generate_mipmaps(context->wined3d_context, srv->wined3d_view);
 }
 
+static FLOAT *d3d11_texture_min_lod(ID3D11Resource *resource)
+{
+    D3D11_RESOURCE_DIMENSION dimension;
+
+    ID3D11Resource_GetType(resource, &dimension);
+
+    switch (dimension)
+    {
+        case D3D11_RESOURCE_DIMENSION_TEXTURE1D:
+            return &unsafe_impl_from_ID3D11Texture1D((ID3D11Texture1D *)resource)->min_lod;
+
+        case D3D11_RESOURCE_DIMENSION_TEXTURE2D:
+            return &unsafe_impl_from_ID3D11Texture2D((ID3D11Texture2D *)resource)->min_lod;
+
+        case D3D11_RESOURCE_DIMENSION_TEXTURE3D:
+            return &unsafe_impl_from_ID3D11Texture3D((ID3D11Texture3D *)resource)->min_lod;
+
+        default:
+            return NULL;
+    }
+}
+
 static void STDMETHODCALLTYPE d3d11_device_context_SetResourceMinLOD(ID3D11DeviceContext4 *iface,
         ID3D11Resource *resource, FLOAT min_lod)
 {
-    FIXME("iface %p, resource %p, min_lod %f stub!\n", iface, resource, min_lod);
+    struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
+    FLOAT *texture_min_lod;
+
+    TRACE("iface %p, resource %p, min_lod %.8e.\n", iface, resource, min_lod);
+
+    if (context->type != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+    {
+        WARN("Ignoring the resource min LOD on a deferred context.\n");
+        return;
+    }
+
+    if (!(texture_min_lod = d3d11_texture_min_lod(resource)))
+    {
+        WARN("Ignoring the min LOD of non-texture resource %p.\n", resource);
+        return;
+    }
+
+    *texture_min_lod = min_lod;
+    wined3d_device_context_set_resource_min_lod(context->wined3d_context,
+            wined3d_resource_from_d3d11_resource(resource), min_lod);
 }
 
 static FLOAT STDMETHODCALLTYPE d3d11_device_context_GetResourceMinLOD(ID3D11DeviceContext4 *iface,
         ID3D11Resource *resource)
 {
-    FIXME("iface %p, resource %p stub!\n", iface, resource);
+    struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
+    const FLOAT *texture_min_lod;
 
-    return 0.0f;
+    TRACE("iface %p, resource %p.\n", iface, resource);
+
+    if (context->type != D3D11_DEVICE_CONTEXT_IMMEDIATE || !(texture_min_lod = d3d11_texture_min_lod(resource)))
+        return 0.0f;
+
+    return *texture_min_lod;
 }
 
 static void STDMETHODCALLTYPE d3d11_device_context_ResolveSubresource(ID3D11DeviceContext4 *iface,
