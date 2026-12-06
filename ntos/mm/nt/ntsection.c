@@ -468,7 +468,7 @@ NtGetCachedSigningLevel(
                 *SigningLevel = LevelValue;
                 if (ThumbprintSize != NULL)
                     *ThumbprintSize = SizeValue;
-                if (NT_SUCCESS(Status) && Thumbprint != NULL && ThumbprintAlgorithm != NULL)
+                if (Thumbprint != NULL && ThumbprintAlgorithm != NULL)
                     *ThumbprintAlgorithm = AlgorithmValue;
             }
         }

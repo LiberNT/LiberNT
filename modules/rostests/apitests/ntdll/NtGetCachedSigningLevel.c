@@ -9,6 +9,49 @@
 typedef LONG (WINAPI *QUERY_NATIVE_SIGNING)(HANDLE, PULONG, PUCHAR, PUCHAR, PULONG, PULONG);
 typedef BOOL (WINAPI *QUERY_WIN32_SIGNING)(HANDLE, PULONG, PULONG, PUCHAR, PULONG, PULONG);
 
+static void TestShortThumbprint(QUERY_NATIVE_SIGNING Query)
+{
+    WCHAR Path[MAX_PATH];
+    UCHAR Thumbprint[256], Byte = 0xa5, Level = 0, ShortLevel = 0xff;
+    ULONG Length, Size = sizeof(Thumbprint), ShortSize = 0;
+    ULONG Flags = 0, Algorithm = 0, ShortFlags, ShortAlgorithm;
+    HANDLE File;
+    LONG Status;
+
+    Length = GetModuleFileNameW(GetModuleHandleW(L"kernel32.dll"), Path, ARRAYSIZE(Path));
+    ok(Length && Length < ARRAYSIZE(Path), "Could not identify kernel32.dll\n");
+    if (!Length || Length >= ARRAYSIZE(Path))
+        return;
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Could not open kernel32.dll: %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+
+    Status = Query(File, &Flags, &Level, Thumbprint, &Size, &Algorithm);
+    if (Status == (LONG)0xc0000225)
+    {
+        skip("No persistent signing thumbprint on this kernel32.dll\n");
+    }
+    else
+    {
+        ok_eq_hex(Status, 0);
+        if (!Status && Size)
+        {
+            ShortFlags = ~Flags;
+            ShortAlgorithm = ~Algorithm;
+            Status = Query(File, &ShortFlags, &ShortLevel, &Byte, &ShortSize, &ShortAlgorithm);
+            ok_eq_hex(Status, 0xc0000023);
+            ok_eq_ulong(ShortSize, Size);
+            ok_eq_hex(ShortAlgorithm, Algorithm);
+            ok_eq_hex(ShortFlags, Flags);
+            ok_eq_uint(ShortLevel, Level);
+            ok_eq_uint(Byte, 0xa5);
+        }
+    }
+    CloseHandle(File);
+}
+
 START_TEST(NtGetCachedSigningLevel)
 {
     HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll");
@@ -101,4 +144,6 @@ START_TEST(NtGetCachedSigningLevel)
         ok_eq_hex(Status, 0xc0000022);
         CloseHandle(Metadata);
     }
+
+    TestShortThumbprint(QueryNative);
 }
