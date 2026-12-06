@@ -9281,6 +9281,7 @@ static void check_gdi_wide_placements(IDWriteFactory6 *factory, IDWriteFontResou
 static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResource *resource, unsigned int variant)
 {
     static const WCHAR text[] = L"AB";
+    static const DWRITE_MATRIX double_scale = {2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
     static const UINT16 glyph_indices[] = {1, 2};
     static const INT32 design_advances[][2] = {{1400, 1400}, {1200, 900}, {1150, 860}};
     static const INT32 gdi_advances[][2][2] =
@@ -9355,6 +9356,24 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                     for (i = 0; i < count; ++i)
                         ok(float_eq(placements[i], (placement_pixels[variant][i] + bold) / 1.5f),
                                 "Sideways GDI placement %u/%u/%u was %.8f.\n", bold, natural, i, placements[i]);
+
+                if (variant == 1)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 55.0f, 1.0f, NULL, natural, TRUE,
+                            count, glyphs, advances);
+                    ok(hr == S_OK, "Reading half-pixel GDI advances %u/%u returned %#lx.\n", bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(advances[1] == (bold ? 909 : 891), "Half-pixel GDI advance %u/%u was %d.\n",
+                                bold, natural, advances[1]);
+
+                    hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                            2, glyphs, glyph_props, count, (IDWriteFontFace *)face, 22.0f, 1.25f, &double_scale,
+                            natural, TRUE, FALSE, &analysis, L"en-us", NULL, NULL, 0, placements, offsets);
+                    ok(hr == S_OK, "Reading half-pixel GDI placements %u/%u returned %#lx.\n", bold, natural, hr);
+                    if (SUCCEEDED(hr))
+                        ok(float_eq(placements[1], (49 + bold) / 2.5f),
+                                "Half-pixel GDI placement %u/%u was %.8f.\n", bold, natural, placements[1]);
+                }
             }
         }
         IDWriteFontFace5_Release(face);

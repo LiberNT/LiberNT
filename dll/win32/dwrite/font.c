@@ -1472,7 +1472,7 @@ static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, f
     float ppem = fontface_get_gdi_ppem(size);
 
     if (!ppem || !upem) return 0;
-    return fontface_convert_gdi_advance(fontface, round_metric(height * ppem / upem), ppem);
+    return fontface_convert_gdi_advance(fontface, (int)ceilf(height * ppem / upem - 0.5f), ppem);
 }
 
 static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFace5 *iface, FLOAT emSize, FLOAT ppdip,
