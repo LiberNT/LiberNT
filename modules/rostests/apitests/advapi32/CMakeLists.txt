@@ -15,6 +15,7 @@ list(APPEND SOURCE
     FileSecurityOwner.c
     RedistributableFileOwner.c
     CreateProcessAsUserToken.c
+    CreateProcessWithLogon.c
     CreateProcessWithToken.c
     CreateProcessWithTokenChild.c
     CreateService.c
