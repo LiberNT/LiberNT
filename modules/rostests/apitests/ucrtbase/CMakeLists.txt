@@ -227,6 +227,7 @@ list(APPEND SOURCE
     secure_localtime.c
     secure_fread.c
     secure_fmtout.c
+    secure_strtime.c
     testlist.c
     _mbctohira_l.c
 )
