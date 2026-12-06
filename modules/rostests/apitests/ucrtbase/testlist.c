@@ -135,6 +135,7 @@ extern void func_strftime_week(void);
 extern void func_scalbn(void);
 extern void func_string_search(void);
 extern void func_wstring_search(void);
+extern void func_string_copy(void);
 extern void func__ismbbkpunct_l(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
@@ -393,6 +394,7 @@ const struct test winetest_testlist[] =
     { "scalbn", func_scalbn },
     { "string_search", func_string_search },
     { "wstring_search", func_wstring_search },
+    { "string_copy", func_string_copy },
     { "_ismbbkpunct_l", func__ismbbkpunct_l },
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },
