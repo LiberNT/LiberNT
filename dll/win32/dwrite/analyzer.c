@@ -1568,10 +1568,33 @@ done:
 static HRESULT WINAPI dwritetextanalyzer_AnalyzeNumberSubstitution(IDWriteTextAnalyzer2 *iface,
     IDWriteTextAnalysisSource* source, UINT32 position, UINT32 length, IDWriteTextAnalysisSink* sink)
 {
-    static int once;
+    TRACE("%p, %p, %u, %u, %p.\n", iface, source, position, length, sink);
 
-    if (!once++)
-        FIXME("(%p %u %u %p): stub\n", source, position, length, sink);
+    while (length)
+    {
+        IDWriteNumberSubstitution *substitution = NULL;
+        UINT32 span = 0;
+        HRESULT hr;
+
+        if (FAILED(hr = IDWriteTextAnalysisSource_GetNumberSubstitution(source, position, &span, &substitution)))
+            return hr;
+        span = min(span, length);
+        if (!span)
+        {
+            if (substitution)
+                IDWriteNumberSubstitution_Release(substitution);
+            return E_FAIL;
+        }
+        if (substitution)
+        {
+            hr = IDWriteTextAnalysisSink_SetNumberSubstitution(sink, position, span, substitution);
+            IDWriteNumberSubstitution_Release(substitution);
+            if (FAILED(hr))
+                return hr;
+        }
+        position += span;
+        length -= span;
+    }
     return S_OK;
 }
 
