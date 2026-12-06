@@ -71,6 +71,7 @@ struct get_glyph_bbox_params
     unsigned int simulations;
     unsigned int glyph;
     unsigned int gridfit;
+    unsigned int round_to_nearest;
     float emsize;
     float offset_x;
     float offset_y;

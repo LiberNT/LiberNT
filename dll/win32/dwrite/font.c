@@ -169,6 +169,7 @@ void dwrite_fontface_get_glyph_bbox(IDWriteFontFace *iface, struct dwrite_glyphb
     params.simulations = bitmap->simulations;
     params.glyph = bitmap->glyph;
     params.gridfit = bitmap->gridfit;
+    params.round_to_nearest = FALSE;
     params.emsize = bitmap->emsize;
     params.offset_x = bitmap->offset_x;
     params.offset_y = bitmap->offset_y;
@@ -1535,12 +1536,31 @@ static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, f
     return fontface_convert_gdi_vertical_metric(advance, ppem, upem);
 }
 
-static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, float size, INT32 origin, BOOL nonuniform)
+static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, float size, UINT16 glyph, INT32 origin,
+        BOOL nonuniform, INT32 *top_bearing)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     float ppem = nonuniform ? size : fontface_get_gdi_ppem(size);
     float scaler_ppem = nonuniform && fontface->force_integer_ppem ? fontface_get_gdi_ppem(size) : ppem;
     double pixels = floor(fontface_scale_gdi_vertical_metric(origin, scaler_ppem, upem) + 0.5);
+
+    if (top_bearing && ppem >= 1.0f)
+    {
+        struct get_glyph_bbox_params params;
+        RECT bounds;
+
+        params.object = fontface->get_font_object(fontface);
+        params.simulations = DWRITE_FONT_SIMULATIONS_NONE;
+        params.glyph = glyph;
+        params.gridfit = TRUE;
+        params.round_to_nearest = TRUE;
+        params.emsize = ppem;
+        params.offset_x = params.offset_y = 0.0f;
+        params.m = identity_2x2;
+        params.bbox = &bounds;
+        if (!UNIX_CALL(get_glyph_bbox, &params))
+            *top_bearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top, ppem, upem);
+    }
 
     return fontface_convert_gdi_vertical_metric(pixels, ppem, upem);
 }
@@ -1552,7 +1572,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     DWRITE_MEASURING_MODE mode;
     FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f;
-    BOOL use_design_origin, nonuniform = FALSE;
+    BOOL use_design_origin, fit_top_bearing, nonuniform = FALSE;
     HRESULT hr = S_OK;
     UINT32 i;
 
@@ -1563,6 +1583,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m, FALSE, NULL));
     use_design_origin = size > 0.0f && isfinite(size) && m && m->m11 && m->m12 && m->m21 && m->m22 &&
             isfinite(m->m11) && isfinite(m->m12) && isfinite(m->m21) && isfinite(m->m22);
+    fit_top_bearing = !is_sideways && !fontface->simulations &&
+            (!m || (!m->m12 && !m->m21 && m->m11 == m->m22 && m->m11 > 0.0f));
     if (fontface_get_gdi_transform_scales(m, &scale_x, &scale_y))
     {
         nonuniform = scale_x != scale_y;
@@ -1598,7 +1620,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
             ret->verticalOriginY = original.design.verticalOriginY;
         else if (original.has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
                 fontface->metrics.designUnitsPerEm)
-            ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, height_size, design.verticalOriginY, nonuniform);
+            ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, height_size, glyphs[i], design.verticalOriginY,
+                    nonuniform, fit_top_bearing ? &ret->topSideBearing : NULL);
         else
         {
             design.verticalOriginY = fontface->typo_metrics.ascent;

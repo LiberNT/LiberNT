@@ -769,6 +769,7 @@ static NTSTATUS get_glyph_bbox(void *args)
     FT_Glyph glyph = NULL;
     FT_BBox bbox = { 0 };
     BOOL needs_transform;
+    FT_Int32 load_flags;
     FT_Matrix m;
 
     SetRectEmpty(params->bbox);
@@ -777,14 +778,18 @@ static NTSTATUS get_glyph_bbox(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
+    load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
+    if (params->round_to_nearest)
+        load_flags |= FT_LOAD_NO_BITMAP;
 
-    if (pFT_Load_Glyph(face, params->glyph, get_glyph_load_flags(params->gridfit, needs_transform)))
+    if (pFT_Load_Glyph(face, params->glyph, load_flags))
     {
         WARN("Failed to load glyph %u.\n", params->glyph);
         return STATUS_UNSUCCESSFUL;
     }
 
-    pFT_Get_Glyph(face->glyph, &glyph);
+    if (pFT_Get_Glyph(face->glyph, &glyph))
+        return STATUS_UNSUCCESSFUL;
     if (needs_transform)
     {
         if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD)
@@ -795,8 +800,15 @@ static NTSTATUS get_glyph_bbox(void *args)
     }
 
     translate_glyph(glyph, params->offset_x, params->offset_y);
-    pFT_Glyph_Get_CBox(glyph, FT_GLYPH_BBOX_PIXELS, &bbox);
+    pFT_Glyph_Get_CBox(glyph, params->round_to_nearest ? FT_GLYPH_BBOX_SUBPIXELS : FT_GLYPH_BBOX_PIXELS, &bbox);
     pFT_Done_Glyph(glyph);
+    if (params->round_to_nearest)
+    {
+        bbox.xMin = (bbox.xMin + 32) >> 6;
+        bbox.yMin = (bbox.yMin + 32) >> 6;
+        bbox.xMax = (bbox.xMax + 32) >> 6;
+        bbox.yMax = (bbox.yMax + 32) >> 6;
+    }
 
     /* flip Y axis */
     SetRect(params->bbox, bbox.xMin, -bbox.yMax, bbox.xMax, -bbox.yMin);
@@ -1206,6 +1218,7 @@ static NTSTATUS wow64_get_glyph_bbox(void *args)
         ULONG simulations;
         ULONG glyph;
         ULONG gridfit;
+        ULONG round_to_nearest;
         float emsize;
         float offset_x;
         float offset_y;
@@ -1218,6 +1231,7 @@ static NTSTATUS wow64_get_glyph_bbox(void *args)
         params32->simulations,
         params32->glyph,
         params32->gridfit,
+        params32->round_to_nearest,
         params32->emsize,
         params32->offset_x,
         params32->offset_y,
