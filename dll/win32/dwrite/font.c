@@ -1550,7 +1550,16 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
     if (fit_metrics && ppem >= 1.0f)
     {
         struct get_glyph_bbox_params params;
+        BOOL fit_top = !fontface->simulations;
         RECT bounds;
+
+        if (!fit_top && ppem <= 50.0f)
+        {
+            const struct dwrite_fonttable *gasp = get_fontface_gasp(fontface);
+
+            fit_top = !gasp->exists || (opentype_get_gasp_flags(gasp, ppem) &
+                    (GASP_GRIDFIT | GASP_SYMMETRIC_GRIDFIT));
+        }
 
         params.object = fontface->get_font_object(fontface);
         params.simulations = DWRITE_FONT_SIMULATIONS_NONE;
@@ -1563,7 +1572,7 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         params.bbox = &bounds;
         if (!UNIX_CALL(get_glyph_bbox, &params))
         {
-            if (!fontface->simulations)
+            if (fit_top)
                 fit_metrics->topSideBearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top, ppem, upem);
             fit_metrics->bottomSideBearing = fontface_convert_gdi_vertical_metric(advance - pixels - bounds.bottom,
                     ppem, upem);
