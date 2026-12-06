@@ -117,6 +117,8 @@ _HalpAPEntry32:
     mov cr3, eax
     mov eax, [esi + PsSpecialRegisters + SrCr4]
     mov cr4, eax
+    mov eax, [esi + PsSpecialRegisters + SrCr0]
+    mov cr0, eax
 
     /* Load debug registers */
     mov eax, [esi + PsSpecialRegisters + SrKernelDr0]
