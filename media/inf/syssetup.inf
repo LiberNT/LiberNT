@@ -89,7 +89,6 @@ RegisterDlls = Wow64RegisterDlls
 11,,shell32.dll,3
 11,,softpub.dll,1
 11,,urlmon.dll,3
-11,wbem,wbemsvc.dll,1
 11,,windowscodecs.dll,1
 11,,wininet.dll,2
 11,,wintrust.dll,1
