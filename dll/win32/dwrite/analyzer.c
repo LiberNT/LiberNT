@@ -591,6 +591,10 @@ system_fallback_config[] =
 
     { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
 
+#ifdef __REACTOS__
+    { "10480-104AF",              L"FreeSans" },
+#endif
+
     { "1F004, 1F0CF, 1F170-1F171, 1F17E-1F17F, 1F202, 1F237", L"Segoe UI Symbol, Noto Color Emoji" },
     { "1F000-1F02F, 1F0A0-1F0FF, 1F100-1F1FF, 1F200-1F2FF, 1F300-1F5FF, 1F600-1F64F, 1F680-1F6FF, "
       "1F7E0-1F7FF, 1F900-1F9FF, 1FA70-1FAFF", L"Segoe UI Emoji, Noto Color Emoji" },
