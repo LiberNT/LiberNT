@@ -4431,7 +4431,7 @@ static BOOL get_truetype_glyph_top(IDWriteFontFace7 *fontface, UINT16 glyph, INT
 }
 
 void opentype_get_static_glyph_bearings(struct dwrite_fontface *face, const UINT16 *glyphs,
-        UINT32 glyph_count, DWRITE_GLYPH_METRICS *metrics)
+        UINT32 glyph_count, BOOL is_sideways, DWRITE_GLYPH_METRICS *metrics)
 {
     struct file_stream_desc desc = {face->stream, face->type, face->index};
     static const UINT32 tags[] = {MS_HEAD_TAG, MS_LOCA_TAG, MS_GLYF_TAG, MS_HHEA_TAG, MS_HMTX_TAG};
@@ -4439,6 +4439,8 @@ void opentype_get_static_glyph_bearings(struct dwrite_fontface *face, const UINT
     struct dwrite_fonttable *const tables[] = {&head, &loca, &glyf, &hhea, &hmtx};
     UINT32 loaded = 0, i, hmtx_glyph_count;
     UINT16 format, count;
+    BOOL oblique = !is_sideways && (face->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE);
+    INT32 bold = oblique ? fontface_get_design_bold_adjustment(face) : 0;
 
     if (opentype_has_font_variations(&desc))
         return;
@@ -4463,7 +4465,7 @@ void opentype_get_static_glyph_bearings(struct dwrite_fontface *face, const UINT
     {
         UINT32 offset, end;
         struct tt_glyph_header glyph_header;
-        INT16 xmin, xmax, bearing;
+        INT16 xmin, xmax, bearing, contours;
         UINT16 advance;
 
         if (glyphs[i] >= hmtx_glyph_count ||
@@ -4472,7 +4474,8 @@ void opentype_get_static_glyph_bearings(struct dwrite_fontface *face, const UINT
             continue;
 
         memcpy(&glyph_header, glyf.data + offset, sizeof(glyph_header));
-        if (!GET_BE_WORD(glyph_header.num_contours))
+        contours = GET_BE_WORD(glyph_header.num_contours);
+        if (!contours)
             continue;
 
         xmin = GET_BE_WORD(glyph_header.xmin);
@@ -4482,6 +4485,18 @@ void opentype_get_static_glyph_bearings(struct dwrite_fontface *face, const UINT
 
         metrics[i].leftSideBearing = bearing;
         metrics[i].rightSideBearing = advance - bearing - (xmax - xmin);
+        if (oblique)
+        {
+            INT32 ymax = (INT16)GET_BE_WORD(glyph_header.ymax);
+
+            if (bold && (contours > 0 || fontface_glyph_has_contours(face, glyphs[i])))
+            {
+                ymax += bold;
+                if (!advance)
+                    metrics[i].rightSideBearing -= bold;
+            }
+            metrics[i].rightSideBearing -= (ymax * 87) >> 8;
+        }
     }
 
 done:

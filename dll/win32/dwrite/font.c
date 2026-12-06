@@ -157,6 +157,17 @@ static int fontface_get_glyph_advance(struct dwrite_fontface *fontface, float fo
     return entry->advance;
 }
 
+BOOL fontface_glyph_has_contours(struct dwrite_fontface *fontface, UINT16 glyph)
+{
+    BOOL has_contours;
+
+    EnterCriticalSection(&fontface->cs);
+    fontface_get_glyph_advance(fontface, fontface->metrics.designUnitsPerEm, glyph,
+            DWRITE_MEASURING_MODE_NATURAL, &has_contours);
+    LeaveCriticalSection(&fontface->cs);
+    return has_contours;
+}
+
 void dwrite_fontface_get_glyph_bbox(IDWriteFontFace *iface, struct dwrite_glyphbitmap *bitmap)
 {
     struct cache_key key = { .size = bitmap->emsize, .glyph = bitmap->glyph,
@@ -1190,9 +1201,8 @@ static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *ifa
         FIXME("sideways metrics are not supported.\n");
 
     hr = fontface_get_design_glyph_metrics(fontface, glyphs, glyph_count, ret, FALSE, NULL);
-    if (SUCCEEDED(hr) && glyph_count && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE) &&
-            (is_sideways || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE)))
-        opentype_get_static_glyph_bearings(fontface, glyphs, glyph_count, ret);
+    if (SUCCEEDED(hr) && glyph_count && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
+        opentype_get_static_glyph_bearings(fontface, glyphs, glyph_count, is_sideways, ret);
     return hr;
 }
 
@@ -1431,7 +1441,7 @@ static inline int round_metric(FLOAT metric)
     return (int)floorf(metric + 0.5f);
 }
 
-static UINT32 fontface_get_design_bold_adjustment(const struct dwrite_fontface *fontface)
+UINT32 fontface_get_design_bold_adjustment(const struct dwrite_fontface *fontface)
 {
     if (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
         return 0;
