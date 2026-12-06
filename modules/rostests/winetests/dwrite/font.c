@@ -9510,9 +9510,15 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                             ok(hr == S_OK, "Reading bold GDI bottom bearing %u/%u returned %#lx.\n",
                                     sample, mode, hr);
                             if (SUCCEEDED(hr))
+                            {
                                 ok(metrics[0].bottomSideBearing == bearings[sample],
                                         "Bold GDI bottom bearing %u/%u was %d, expected %d.\n",
                                         sample, mode, metrics[0].bottomSideBearing, bearings[sample]);
+                                if (!sample)
+                                    ok(metrics[0].topSideBearing == 182,
+                                            "Bold GDI top bearing %u was %d, expected 182.\n",
+                                            mode, metrics[0].topSideBearing);
+                            }
                         }
                 }
                 for (sideways = 0; sideways < 2; ++sideways)
