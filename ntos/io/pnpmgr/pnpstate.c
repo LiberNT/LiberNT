@@ -1337,7 +1337,7 @@ PiReleaseDeviceResources(
         DeviceNode->ResourceListTranslated = NULL;
     }
 
-    IopUpdateResourceMapForPnPDevice(DeviceNode);
+    IopUpdateControlKeyWithResources(DeviceNode);
 }
 
 /* The drivers attached above a PDO, held across the remove request that may leave them without a device */
@@ -1449,6 +1449,7 @@ PiProcessStartDevice(
     if (!NT_SUCCESS(Status))
     {
         PiSetDevNodeProblem(DeviceNode, CM_PROB_NORMAL_CONFLICT);
+        IopDeviceNodeSetUserFlag(DeviceNode, DNUF_NEED_RESTART);
         PiRemoveFailedStack(DeviceNode);
         return;
     }
