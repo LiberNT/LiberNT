@@ -36,8 +36,9 @@ static void TestShortThumbprint(QUERY_NATIVE_SIGNING Query)
     else
     {
         ok_eq_hex(Status, 0);
-        if (!Status && Size)
+        if (!Status)
         {
+            ok(Size && Size <= sizeof(Thumbprint), "Invalid thumbprint length %lu\n", Size);
             ShortFlags = ~Flags;
             ShortAlgorithm = ~Algorithm;
             Status = Query(File, &ShortFlags, &ShortLevel, &Byte, &ShortSize, &ShortAlgorithm);
