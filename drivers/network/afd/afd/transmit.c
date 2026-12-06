@@ -393,10 +393,12 @@ AfdTransmitPackets(PDEVICE_OBJECT Device, PIRP Irp, PIO_STACK_LOCATION Stack)
             Info.ElementCount > MAXULONG / sizeof(Element) ||
             (Info.Flags & ~(AFD_TP_DISCONNECT | AFD_TP_REUSE | AFD_TP_WRITE_BEHIND | AFD_TP_SYSTEM | AFD_TP_APC)) ||
             ((Info.Flags & AFD_TP_REUSE) && !(Info.Flags & AFD_TP_DISCONNECT)) ||
-            ((Info.Flags & AFD_TP_WRITE_BEHIND) && (Info.Flags & AFD_TP_DISCONNECT)) ||
-            ((Info.Flags & (AFD_TP_SYSTEM | AFD_TP_APC)) == (AFD_TP_SYSTEM | AFD_TP_APC)))
+            ((Info.Flags & AFD_TP_WRITE_BEHIND) && (Info.Flags & AFD_TP_DISCONNECT)))
             ExRaiseStatus(STATUS_INVALID_PARAMETER);
-        if (Info.Flags & (AFD_TP_DISCONNECT | AFD_TP_APC))
+        /* TF_USE_SYSTEM_THREAD and TF_USE_KERNEL_APC only name the thread the
+         * provider prefers for long transfers; every worker-driven transfer
+         * already satisfies them, so they change nothing here. */
+        if (Info.Flags & AFD_TP_DISCONNECT)
             ExRaiseStatus(STATUS_NOT_IMPLEMENTED);
         if (Irp->RequestorMode != KernelMode && Info.ElementCount)
             ProbeForRead(Info.ElementArray, (SIZE_T)Info.ElementCount * sizeof(Element), sizeof(ULONG));
