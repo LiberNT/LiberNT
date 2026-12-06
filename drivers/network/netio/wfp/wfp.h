@@ -49,6 +49,9 @@ typedef struct _WFP_SUBLAYER
 {
     LIST_ENTRY Link;
     GUID Key;
+    LONG References;
+    SIZE_T CopySize;
+    FWPM_SUBLAYER0 Object;
     UINT16 Weight;
     PWFP_SESSION Owner;
     UCHAR State;
@@ -65,6 +68,7 @@ typedef struct _WFP_CALLOUT
     UCHAR State;
     PWFP_SESSION Owner;
     UINT16 LayerId;
+    struct _WFP_CALLOUT_MANAGEMENT *Management;
     UINT32 Flags;
     UCHAR Version;
     PVOID ClassifyFn;
@@ -94,6 +98,7 @@ typedef struct _WFP_FILTER
     BOOLEAN HasProvider;
     FWP_DATA_TYPE WeightType;
     UINT64 WeightValue;
+    UINT64 RawContext;
     PWSTR Name;
     PWSTR Description;
     FWP_BYTE_BLOB ProviderData;
