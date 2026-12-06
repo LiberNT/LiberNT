@@ -56,8 +56,6 @@ CheckImageEx(
     ok(Image.ImagePartialMap == 0, "%s: partial map\n", What);
     ok(Image.ImageNotExecutable == NotExecutable, "%s: not executable %lu, expected %lu\n", What,
        (ULONG)Image.ImageNotExecutable, NotExecutable);
-    if (NotExecutable)
-        ok_eq_uint(Image.ImageSigningLevel, SE_SIGNING_LEVEL_UNCHECKED);
 }
 
 static
@@ -108,6 +106,8 @@ static
 void
 TestImageView(
     _In_ ULONG Attributes,
+    _In_ PCWSTR FileName,
+    _In_ BOOLEAN CheckSigningLevel,
     _In_ PCSTR What)
 {
     WCHAR Path[MAX_PATH];
@@ -115,7 +115,7 @@ TestImageView(
     PVOID View;
 
     GetSystemDirectoryW(Path, RTL_NUMBER_OF(Path));
-    wcscat(Path, L"\\shell32.dll");
+    wcscat(Path, FileName);
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     ok(File != INVALID_HANDLE_VALUE, "%s: CreateFileW failed with %lu\n", What, GetLastError());
     if (File == INVALID_HANDLE_VALUE)
@@ -130,6 +130,16 @@ TestImageView(
         {
             CheckImageEx(View, View, (Attributes == SEC_IMAGE_NO_EXECUTE) ? 1 : 0, What);
             CheckSectionProtections(View, (BOOLEAN)(Attributes == SEC_IMAGE_NO_EXECUTE), What);
+            if (CheckSigningLevel)
+            {
+                MEMORY_IMAGE_INFORMATION Image;
+                SIZE_T Returned;
+                NTSTATUS Status = QueryImage(View, &Image, sizeof(Image), &Returned);
+
+                ok_eq_hex(Status, STATUS_SUCCESS);
+                if (NT_SUCCESS(Status))
+                    ok_eq_uint(Image.ImageSigningLevel, SE_SIGNING_LEVEL_WINDOWS);
+            }
             UnmapViewOfFile(View);
         }
         CloseHandle(Mapping);
@@ -157,6 +167,7 @@ CheckCatalogImage(VOID)
         ok_eq_uint(Image.ImageSigningLevel, SE_SIGNING_LEVEL_WINDOWS);
         ok_eq_uint(Image.ImageNotExecutable, 0);
     }
+    TestImageView(SEC_IMAGE_NO_EXECUTE, L"\\version.dll", TRUE, "passive version.dll");
     FreeLibrary(Module);
 }
 
@@ -243,8 +254,8 @@ START_TEST(MemoryImageInformation)
         NtClose(Section);
     }
 
-    TestImageView(SEC_IMAGE, "image view");
-    TestImageView(SEC_IMAGE_NO_EXECUTE, "no-execute image view");
+    TestImageView(SEC_IMAGE, L"\\shell32.dll", FALSE, "image view");
+    TestImageView(SEC_IMAGE_NO_EXECUTE, L"\\shell32.dll", FALSE, "no-execute image view");
 
     Length = GetSystemDirectoryW(SystemPath, ARRAYSIZE(SystemPath));
     if (!Length || Length + ARRAYSIZE(L"\\shell32.dll") > ARRAYSIZE(SystemPath))
