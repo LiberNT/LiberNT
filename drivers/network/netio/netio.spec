@@ -117,3 +117,9 @@
 @ stdcall -arch=win64 NsiSetParameterEx()
 @ stub -arch=win64 WfpNblInfoCleanup
 @ stub -arch=win64 WfpNblInfoClone
+@ stdcall FwpsAcquireClassifyHandle0(ptr long ptr)
+@ stdcall FwpsReleaseClassifyHandle0(int64)
+@ stdcall WfpShimRedirectBind(ptr)
+@ stdcall WfpShimRedirectBindV6(ptr ptr ptr)
+@ stdcall FwpsAcquireWritableLayerDataPointer0(int64 int64 long ptr ptr)
+@ stdcall FwpsApplyModifiedLayerData0(int64 ptr long)

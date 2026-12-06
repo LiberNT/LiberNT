@@ -683,19 +683,17 @@ VOID ControlChannelFree(
 }
 
 
-static BOOLEAN AddrAuthorizeBind(
+static BOOLEAN AddrClassifyBind(
   PIP_ADDRESS Address,
-  USHORT Port,
+  PUSHORT Port,
   BOOLEAN WildcardPort,
   BOOLEAN DualStack,
   USHORT Protocol,
   BOOLEAN Raw,
-  ULONG64 EndpointId)
+  ULONG64 EndpointId,
+  BOOLEAN Redirect)
 {
   WFP_SHIM_ENDPOINT Endpoint;
-
-  if (Address->Type == IP_ADDRESS_V6 && !(DualStack && AddrIsUnspecified(Address)))
-    return TRUE;
 
   RtlZeroMemory(&Endpoint, sizeof(Endpoint));
   Endpoint.EndpointId = EndpointId;
@@ -705,11 +703,37 @@ static BOOLEAN AddrAuthorizeBind(
   Endpoint.Protocol = (UCHAR)Protocol;
   if (Address->Type == IP_ADDRESS_V4)
     Endpoint.LocalAddress = DN2H(Address->Address.IPv4Address);
-  Endpoint.LocalPort = WN2H(Port);
+  Endpoint.LocalPort = WN2H(*Port);
   Endpoint.InterfaceType = (Endpoint.LocalAddress >> 24) == 127 ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
   Endpoint.ProcessId = PsGetCurrentProcessId();
 
-  return WfpShimAuthorizeBind(&Endpoint);
+  if (Address->Type == IP_ADDRESS_V6 && !(DualStack && Endpoint.WildcardAddress))
+  {
+    if (!Redirect)
+      return TRUE;
+
+    if (!WfpShimRedirectBindV6(&Endpoint, Address->Address.IPv6Address, &Address->ScopeId))
+      return FALSE;
+
+    *Port = WH2N(Endpoint.LocalPort);
+    return TRUE;
+  }
+
+  if (!Redirect)
+    return WfpShimAuthorizeBind(&Endpoint);
+
+  if (!WfpShimRedirectBind(&Endpoint))
+    return FALSE;
+
+  if (Address->Type == IP_ADDRESS_V4)
+  {
+    AddrInitIPv4(Address, DH2N(Endpoint.LocalAddress));
+  }
+  else if (Endpoint.LocalAddress != 0)
+    return FALSE;
+
+  *Port = WH2N(Endpoint.LocalPort);
+  return TRUE;
 }
 
 /*
@@ -739,6 +763,7 @@ NTSTATUS FileOpenAddress(
   USHORT BindPort;
   NTSTATUS Status;
   BOOLEAN DualStack, PortHeld = FALSE;
+  ULONG64 EndpointId;
 
   TI_DbgPrint(MID_TRACE, ("Called (Proto %d).\n", Protocol));
 
@@ -750,6 +775,10 @@ NTSTATUS FileOpenAddress(
   if (DualStack && TCPUnmapFromDualStack(&BindAddress))
       DualStack = FALSE;
 
+  EndpointId = InterlockedIncrement64(&NextWfpEndpointId);
+  if (!AddrClassifyBind(&BindAddress, &BindPort, BindPort == 0, DualStack, Protocol, Raw, EndpointId, TRUE))
+    return STATUS_ACCESS_DENIED;
+
   /* If it's shared and has a port specified, look for a match */
   if (BindPort != 0)
   {
@@ -758,7 +787,7 @@ NTSTATUS FileOpenAddress(
         return Status;
     if (SharedFile != NULL && Protocol != IPPROTO_UDP)
     {
-        if (!AddrAuthorizeBind(&BindAddress, BindPort, FALSE, DualStack, Protocol, SharedFile->Raw, SharedFile->WfpEndpointId))
+        if (!AddrClassifyBind(&BindAddress, &BindPort, FALSE, DualStack, Protocol, SharedFile->Raw, SharedFile->WfpEndpointId, FALSE))
         {
             DereferenceObject(SharedFile);
             return STATUS_ACCESS_DENIED;
@@ -796,7 +825,7 @@ NTSTATUS FileOpenAddress(
   AddrFile->BCast = 1;
   AddrFile->HeaderIncl = 0;
   AddrFile->ProcessId = PsGetCurrentProcessId();
-  AddrFile->WfpEndpointId = InterlockedIncrement64(&NextWfpEndpointId);
+  AddrFile->WfpEndpointId = EndpointId;
 
   _SEH2_TRY {
       PTEB Teb;
@@ -1000,7 +1029,7 @@ NTSTATUS FileOpenAddress(
   if (SharedFile != NULL)
       DereferenceObject(SharedFile);
 
-  if (!AddrAuthorizeBind(&AddrFile->Address, AddrFile->Port, BindPort == 0, DualStack, Protocol, Raw, AddrFile->WfpEndpointId))
+  if (!AddrClassifyBind(&AddrFile->Address, &AddrFile->Port, BindPort == 0, DualStack, Protocol, Raw, AddrFile->WfpEndpointId, FALSE))
   {
       Request->Handle.AddressHandle = NULL;
       DereferenceObject(AddrFile);

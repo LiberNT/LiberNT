@@ -554,23 +554,60 @@ WfpAuthorize(
     _In_ ULONG ValueCount,
     _In_ ULONG AppIdField,
     _In_ ULONG64 EndpointId,
-    _In_opt_ HANDLE ProcessId)
+    _In_opt_ HANDLE ProcessId,
+    _In_opt_ FWPS_BIND_REQUEST0 *BindRequest)
 {
     FWPS_INCOMING_METADATA_VALUES0 Metadata;
     FWPS_CLASSIFY_OUT0 ClassifyOut;
-    FWP_BYTE_BLOB ProcessPath;
+    FWP_BYTE_BLOB ProcessPath = {0};
+    HANDLE TokenHandle = NULL;
+    WCHAR SystemName[] = L"System";
+    FWP_BYTE_BLOB SystemAppId = {sizeof(SystemName), (UINT8 *)SystemName};
+    BOOLEAN BindRedirect = LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4 ||
+                           LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V6;
 
     RtlZeroMemory(&Metadata, sizeof(Metadata));
-    Metadata.currentMetadataValues = FWPS_METADATA_FIELD_COMPARTMENT_ID |
-                                     FWPS_METADATA_FIELD_TRANSPORT_ENDPOINT_HANDLE;
-    Metadata.compartmentId = WFP_COMPARTMENT_ID;
+    Metadata.currentMetadataValues = FWPS_METADATA_FIELD_TRANSPORT_ENDPOINT_HANDLE;
+    if (!BindRedirect)
+    {
+        Metadata.currentMetadataValues |= FWPS_METADATA_FIELD_COMPARTMENT_ID;
+        Metadata.compartmentId = WFP_COMPARTMENT_ID;
+    }
+    else if (KeGetCurrentIrql() == PASSIVE_LEVEL &&
+             ProcessId == PsGetCurrentProcessId() &&
+             ProcessId == PsGetProcessId(PsGetCurrentProcess()))
+    {
+        SECURITY_SUBJECT_CONTEXT Subject;
+        NTSTATUS Status;
+
+        SeCaptureSubjectContext(&Subject);
+        Status = ObOpenObjectByPointer(SeQuerySubjectContextToken(&Subject), OBJ_KERNEL_HANDLE,
+                                       NULL, TOKEN_QUERY, *SeTokenObjectType, KernelMode, &TokenHandle);
+        SeReleaseSubjectContext(&Subject);
+        if (NT_SUCCESS(Status))
+        {
+            Metadata.token = (UINT64)(ULONG_PTR)TokenHandle;
+            Metadata.currentMetadataValues |= FWPS_METADATA_FIELD_TOKEN;
+        }
+    }
     Metadata.transportEndpointHandle = EndpointId;
     if (ProcessId != NULL)
     {
         Metadata.currentMetadataValues |= FWPS_METADATA_FIELD_PROCESS_ID;
         Metadata.processId = (UINT64)(ULONG_PTR)ProcessId;
     }
-    if (WfpGetProcessPath(ProcessId, &ProcessPath))
+    if (BindRedirect && ProcessId == PsGetProcessId(PsInitialSystemProcess))
+    {
+        ULONG PackageIdField = LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4
+                               ? FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_PACKAGE_ID
+                               : FWPS_FIELD_ALE_BIND_REDIRECT_V6_ALE_PACKAGE_ID;
+
+        Values[AppIdField].value.type = FWP_BYTE_BLOB_TYPE;
+        Values[AppIdField].value.byteBlob = &SystemAppId;
+        Values[PackageIdField].value.type = FWP_SID;
+        Values[PackageIdField].value.sid = SeExports->SeNullSid;
+    }
+    else if (WfpGetProcessPath(ProcessId, &ProcessPath))
     {
         Metadata.currentMetadataValues |= FWPS_METADATA_FIELD_PROCESS_PATH;
         Metadata.processPath = &ProcessPath;
@@ -578,12 +615,90 @@ WfpAuthorize(
         Values[AppIdField].value.byteBlob = &ProcessPath;
     }
 
-    WfpClassify(LayerId, Values, ValueCount, &Metadata, 0, NULL, NULL, &ClassifyOut);
+    WfpClassify(LayerId, Values, ValueCount, &Metadata, 0, NULL, BindRequest, &ClassifyOut);
+    if (Metadata.currentMetadataValues & FWPS_METADATA_FIELD_TOKEN)
+        ZwClose(TokenHandle);
     if (ProcessPath.data != NULL)
     {
         ExFreePoolWithTag(ProcessPath.data, WFP_TAG);
     }
     return ClassifyOut.actionType != FWP_ACTION_BLOCK;
+}
+
+BOOLEAN
+NTAPI
+WfpShimRedirectBind(
+    _Inout_ PWFP_SHIM_ENDPOINT Endpoint)
+{
+    FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_MAX] = {0};
+    FWPS_BIND_REQUEST0 BindRequest = {0};
+    SOCKADDR_IN *Local = (SOCKADDR_IN *)&BindRequest.localAddressAndPort;
+    UINT32 Flags = 0;
+
+    if (WfpLayerFilters[FWPS_LAYER_ALE_BIND_REDIRECT_V4] == 0)
+        return TRUE;
+
+    Local->sin_family = AF_INET;
+    Local->sin_addr.s_addr = RtlUlongByteSwap(Endpoint->LocalAddress);
+    Local->sin_port = RtlUshortByteSwap(Endpoint->LocalPort);
+
+    if (Endpoint->WildcardPort)
+        Flags |= FWP_CONDITION_FLAG_IS_WILDCARD_BIND;
+    if (Endpoint->Raw)
+        Flags |= FWP_CONDITION_FLAG_IS_RAW_ENDPOINT;
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_IP_LOCAL_ADDRESS], Endpoint->LocalAddress);
+    WfpSetValue8(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_IP_LOCAL_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST);
+    WfpSetValue16(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_IP_LOCAL_PORT], Endpoint->LocalPort);
+    WfpSetValue8(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_IP_PROTOCOL], Endpoint->Protocol);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_FLAGS], Flags);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_COMPARTMENT_ID], WFP_COMPARTMENT_ID);
+    if (!WfpAuthorize(FWPS_LAYER_ALE_BIND_REDIRECT_V4, Values, RTL_NUMBER_OF(Values),
+                      FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_APP_ID, Endpoint->EndpointId, Endpoint->ProcessId,
+                      &BindRequest) || Local->sin_family != AF_INET)
+        return FALSE;
+
+    Endpoint->LocalAddress = RtlUlongByteSwap(Local->sin_addr.s_addr);
+    Endpoint->LocalPort = RtlUshortByteSwap(Local->sin_port);
+    return TRUE;
+}
+
+BOOLEAN
+NTAPI
+WfpShimRedirectBindV6(
+    _Inout_ PWFP_SHIM_ENDPOINT Endpoint,
+    _Inout_updates_all_(16) VOID *LocalAddress,
+    _Inout_ PULONG ScopeId)
+{
+    FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_MAX] = {0};
+    FWPS_BIND_REQUEST0 BindRequest = {0};
+    SOCKADDR_IN6 *Local = (SOCKADDR_IN6 *)&BindRequest.localAddressAndPort;
+    FWP_BYTE_ARRAY16 Address;
+
+    if (WfpLayerFilters[FWPS_LAYER_ALE_BIND_REDIRECT_V6] == 0)
+        return TRUE;
+
+    Local->sin6_family = AF_INET6;
+    Local->sin6_port = RtlUshortByteSwap(Endpoint->LocalPort);
+    Local->sin6_scope_id = *ScopeId;
+    RtlCopyMemory(&Local->sin6_addr, LocalAddress, sizeof(Local->sin6_addr));
+    RtlCopyMemory(Address.byteArray16, LocalAddress, sizeof(Address.byteArray16));
+    Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_LOCAL_ADDRESS].value.type = FWP_BYTE_ARRAY16_TYPE;
+    Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_LOCAL_ADDRESS].value.byteArray16 = &Address;
+    WfpSetValue8(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_LOCAL_ADDRESS_TYPE],
+                 Endpoint->WildcardAddress ? NlatUnspecified : NlatUnicast);
+    WfpSetValue16(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_LOCAL_PORT], Endpoint->LocalPort);
+    WfpSetValue8(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_PROTOCOL], Endpoint->Protocol);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_FLAGS], 0);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_COMPARTMENT_ID], WFP_COMPARTMENT_ID);
+    if (!WfpAuthorize(FWPS_LAYER_ALE_BIND_REDIRECT_V6, Values, RTL_NUMBER_OF(Values),
+                      FWPS_FIELD_ALE_BIND_REDIRECT_V6_ALE_APP_ID, Endpoint->EndpointId,
+                      Endpoint->ProcessId, &BindRequest) || Local->sin6_family != AF_INET6)
+        return FALSE;
+
+    RtlCopyMemory(LocalAddress, &Local->sin6_addr, sizeof(Local->sin6_addr));
+    *ScopeId = Local->sin6_scope_id;
+    Endpoint->LocalPort = RtlUshortByteSwap(Local->sin6_port);
+    return TRUE;
 }
 
 BOOLEAN
@@ -633,7 +748,8 @@ WfpShimAuthorizeBind(
                         FWPS_FIELD_ALE_RESOURCE_ASSIGNMENT_V4_MAX,
                         FWPS_FIELD_ALE_RESOURCE_ASSIGNMENT_V4_ALE_APP_ID,
                         Endpoint->EndpointId,
-                        Endpoint->ProcessId);
+                        Endpoint->ProcessId,
+                        NULL);
 }
 
 BOOLEAN
@@ -668,7 +784,8 @@ WfpShimAuthorizeListen(
                         FWPS_FIELD_ALE_AUTH_LISTEN_V4_MAX,
                         FWPS_FIELD_ALE_AUTH_LISTEN_V4_ALE_APP_ID,
                         Endpoint->EndpointId,
-                        Endpoint->ProcessId);
+                        Endpoint->ProcessId,
+                        NULL);
 }
 
 static
@@ -701,7 +818,8 @@ WfpAuthorizeConnect(
                         FWPS_FIELD_ALE_AUTH_CONNECT_V4_MAX,
                         FWPS_FIELD_ALE_AUTH_CONNECT_V4_ALE_APP_ID,
                         Flow->EndpointId,
-                        Flow->ProcessId);
+                        Flow->ProcessId,
+                        NULL);
 }
 
 static
@@ -733,7 +851,8 @@ WfpAuthorizeRecvAccept(
                         FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_MAX,
                         FWPS_FIELD_ALE_AUTH_RECV_ACCEPT_V4_ALE_APP_ID,
                         Flow->EndpointId,
-                        Flow->ProcessId);
+                        Flow->ProcessId,
+                        NULL);
 }
 
 static
