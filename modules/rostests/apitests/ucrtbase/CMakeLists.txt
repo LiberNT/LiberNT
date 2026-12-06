@@ -21,6 +21,7 @@ list(APPEND SOURCE
     mbstring_ncollate.c
     mbstring_nbcollate.c
     mbstring_icollate.c
+    mbstring_nicollate.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
