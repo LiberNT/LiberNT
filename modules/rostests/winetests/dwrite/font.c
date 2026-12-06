@@ -9745,6 +9745,72 @@ static void check_nonuniform_sideways_advances(IDWriteFactory6 *factory, IDWrite
     IDWriteTextAnalyzer_Release(analyzer);
 }
 
+static void test_bold_design_width(void)
+{
+    static const UINT16 glyph = 1;
+    HRSRC resource;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int bold;
+    UINT32 regular_width = 0;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(3), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the bold width fixture failed, error %lu.\n", GetLastError());
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the bold width fixture loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the bold width fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        DWRITE_GLYPH_METRICS metrics;
+        IDWriteFontFace *face;
+        IDWriteFontFace1 *face1;
+        INT32 advance;
+
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating the bold width face %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr)) break;
+        hr = IDWriteFontFace_GetDesignGlyphMetrics(face, &glyph, 1, &metrics, FALSE);
+        ok(hr == S_OK, "Reading design width %u returned %#lx.\n", bold, hr);
+        if (FAILED(hr))
+        {
+            IDWriteFontFace_Release(face);
+            break;
+        }
+        if (!bold) regular_width = metrics.advanceWidth;
+        else
+            ok(metrics.advanceWidth == regular_width + 20, "Simulated bold design width was %u, expected %u.\n",
+                    metrics.advanceWidth, regular_width + 20);
+
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+        ok(hr == S_OK, "Querying the bold width face %u returned %#lx.\n", bold, hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IDWriteFontFace1_GetDesignGlyphAdvances(face1, 1, &glyph, &advance, FALSE);
+            ok(hr == S_OK, "Reading design advance %u returned %#lx.\n", bold, hr);
+            if (SUCCEEDED(hr))
+                ok(advance == regular_width + bold * 20, "Design advance %u was %d, expected %u.\n",
+                        bold, advance, regular_width + bold * 20);
+            IDWriteFontFace1_Release(face1);
+        }
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
 static void test_variable_glyph_advances(void)
 {
     static const float widths[] = {75.0f, 100.0f, 125.0f};
@@ -11462,6 +11528,7 @@ START_TEST(font)
     test_GetDesignGlyphMetrics();
     test_GetDesignGlyphAdvances();
     test_variable_glyph_advances();
+    test_bold_design_width();
     test_IsMonospacedFont();
     test_GetGlyphRunOutline();
     test_GetEudcFontCollection();

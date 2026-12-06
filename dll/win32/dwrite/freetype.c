@@ -434,21 +434,19 @@ static NTSTATUS get_design_glyph_metrics(void *args)
         /* Adjust in case of bold simulation, glyphs without contours are ignored. */
         if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD && freetype_glyph_has_contours(face))
         {
-            unsigned int adjustment = (params->upem + 49) / 50;
+            unsigned int adjustment = (params->upem + (params->has_truetype_outlines ? 25 : 49)) / 50;
 
             if (design->advanceWidth)
                 design->advanceWidth += adjustment;
             if (params->has_truetype_outlines)
             {
-                unsigned int vertical_adjustment = (params->upem + 25) / 50;
-
                 if (design->advanceHeight)
                 {
-                    design->advanceHeight += vertical_adjustment;
-                    design->verticalOriginY += vertical_adjustment;
+                    design->advanceHeight += adjustment;
+                    design->verticalOriginY += adjustment;
                 }
                 else if (has_vertical_metrics)
-                    design->topSideBearing -= vertical_adjustment;
+                    design->topSideBearing -= adjustment;
             }
         }
     }

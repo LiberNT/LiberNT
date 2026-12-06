@@ -1431,6 +1431,8 @@ static UINT32 fontface_get_design_bold_adjustment(const struct dwrite_fontface *
     if (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
         return 0;
 
+    if (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE)
+        return (fontface->metrics.designUnitsPerEm + 25) / 50;
     return (fontface->metrics.designUnitsPerEm + 49) / 50;
 }
 
