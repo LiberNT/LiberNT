@@ -120,6 +120,7 @@ extern void func_MaximizedCaptionDrag(void);
 extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
 extern void func_MenuBarBackground(void);
+extern void func_MenuWindowBarInfo(void);
 extern void func_MessageStateAnalyzer(void);
 extern void func_MultiMonitor(void);
 extern void func_MinimizedPosition(void);
@@ -320,6 +321,7 @@ const struct test winetest_testlist[] =
     { "MenuUI", func_MenuUI },
     { "MenuItemData", func_MenuItemData },
     { "MenuBarBackground", func_MenuBarBackground },
+    { "MenuWindowBarInfo", func_MenuWindowBarInfo },
     { "MessageStateAnalyzer", func_MessageStateAnalyzer },
     { "MultiMonitor", func_MultiMonitor },
     { "MinimizedPosition", func_MinimizedPosition },

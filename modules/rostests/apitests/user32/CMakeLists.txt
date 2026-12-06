@@ -119,6 +119,7 @@ list(APPEND SOURCE
     MenuUI.c
     MenuItemData.c
     MenuBarBackground.c
+    MenuWindowBarInfo.c
     MessageStateAnalyzer.c
     MultiMonitor.c
     MinimizedPosition.c
