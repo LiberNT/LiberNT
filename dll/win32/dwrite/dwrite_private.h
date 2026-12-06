@@ -320,6 +320,7 @@ struct dwrite_fontface
     struct dwrite_fonttable cpal;
     struct dwrite_fonttable colr;
     struct dwrite_fonttable svg;
+    struct dwrite_fonttable sbix;
     struct dwrite_fonttable kern;
     DWRITE_GLYPH_METRICS *glyphs[GLYPH_MAX/GLYPH_BLOCK_SIZE];
 
@@ -329,6 +330,8 @@ struct dwrite_fontface
     DWRITE_PANOSE panose;
     FONTSIGNATURE fontsig;
     UINT32 glyph_image_formats;
+    UINT32 cbdt_formats;
+    UINT16 sbix_glyph_count;
 
     IDWriteLocalizedStrings *info_strings[DWRITE_INFORMATIONAL_STRING_SUPPORTED_SCRIPT_LANGUAGE_TAG + 1];
     IDWriteLocalizedStrings *family_names;
@@ -587,6 +590,8 @@ extern DWRITE_PAINT_FEATURE_LEVEL fontface_get_paint_feature_level(IDWriteFontFa
 extern HRESULT create_paint_reader(IDWriteFontFace7 *fontface, DWRITE_GLYPH_IMAGE_FORMATS format,
         DWRITE_PAINT_FEATURE_LEVEL level, IDWritePaintReader **reader);
 extern HRESULT opentype_get_svg_glyph(struct dwrite_fontface *fontface, UINT16 glyph, DWRITE_GLYPH_IMAGE_DATA *data);
+extern HRESULT opentype_get_sbix_png(struct dwrite_fontface *fontface, UINT16 glyph, UINT32 first, UINT32 last,
+        DWRITE_GLYPH_IMAGE_DATA *data);
 extern HRESULT opentype_get_cbdt_png(IDWriteFontFace7 *fontface, UINT16 glyph, UINT32 first, UINT32 last,
         DWRITE_GLYPH_IMAGE_DATA *data, void **context);
 extern DWRITE_CONTAINER_TYPE opentype_analyze_container_type(void const *, UINT32);

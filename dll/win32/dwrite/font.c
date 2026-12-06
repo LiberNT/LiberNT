@@ -995,6 +995,8 @@ static ULONG WINAPI dwritefontface_Release(IDWriteFontFace7 *iface)
             IDWriteFontFace7_ReleaseFontTable(iface, fontface->colr.context);
         if (fontface->svg.context)
             IDWriteFontFace7_ReleaseFontTable(iface, fontface->svg.context);
+        if (fontface->sbix.context)
+            IDWriteFontFace7_ReleaseFontTable(iface, fontface->sbix.context);
         if (fontface->kern.context)
             IDWriteFontFace7_ReleaseFontTable(iface, fontface->kern.context);
         if (fontface->file)
@@ -2095,7 +2097,10 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace7 *if
 
     if (image_formats == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
     {
-        hr = opentype_get_cbdt_png(iface, glyph, ppem_first, ppem_last, NULL, NULL);
+        if (fontface->sbix.data && !(fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG))
+            hr = opentype_get_sbix_png(fontface, glyph, ppem_first, ppem_last, NULL);
+        else
+            hr = opentype_get_cbdt_png(iface, glyph, ppem_first, ppem_last, NULL, NULL);
         if (FAILED(hr))
             return hr;
         *formats = hr == S_OK ? DWRITE_GLYPH_IMAGE_FORMATS_PNG : DWRITE_GLYPH_IMAGE_FORMATS_NONE;
@@ -2146,7 +2151,10 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace7 *iface,
 
     if (format == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
     {
-        hr = opentype_get_cbdt_png(iface, glyph, ppem, ppem, data, context);
+        if (fontface->sbix.data && !(fontface->cbdt_formats & DWRITE_GLYPH_IMAGE_FORMATS_PNG))
+            hr = opentype_get_sbix_png(fontface, glyph, ppem, ppem, data);
+        else
+            hr = opentype_get_cbdt_png(iface, glyph, ppem, ppem, data, context);
         return hr == S_FALSE ? S_OK : hr;
     }
 
