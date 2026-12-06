@@ -238,6 +238,7 @@ extern void func_secure_mbstok(void);
 extern void func_secure_mbsset(void);
 extern void func_secure_vfmtout(void);
 extern void func_secure_mbslocale(void);
+extern void func_secure_mbscopy(void);
 
 
 extern void func_makepath_s(void);
@@ -481,6 +482,7 @@ const struct test winetest_testlist[] =
     { "secure_mbsset", func_secure_mbsset },
     { "secure_vfmtout", func_secure_vfmtout },
     { "secure_mbslocale", func_secure_mbslocale },
+    { "secure_mbscopy", func_secure_mbscopy },
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },
