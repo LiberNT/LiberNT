@@ -415,7 +415,10 @@ static NTSTATUS get_design_glyph_metrics(void *args)
     if (!pFT_Load_Glyph(face, params->glyph, FT_LOAD_NO_SCALE))
     {
         FT_Glyph_Metrics *metrics = &face->glyph->metrics;
-        BOOL has_vertical_metrics = params->has_truetype_outlines && FT_HAS_VERTICAL(face);
+        unsigned int formats = params->glyph_image_formats;
+        BOOL truetype = !!(formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
+        BOOL outlines = !!(formats & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF));
+        BOOL has_vertical_metrics = outlines && FT_HAS_VERTICAL(face);
 
         design->leftSideBearing = metrics->horiBearingX;
         design->advanceWidth = metrics->horiAdvance;
@@ -426,7 +429,7 @@ static NTSTATUS get_design_glyph_metrics(void *args)
         if (has_vertical_metrics)
             design->verticalOriginY = metrics->horiBearingY + metrics->vertBearingY;
         params->metrics->gdi_vertical_origin = design->verticalOriginY;
-        params->metrics->has_vertical_metrics = has_vertical_metrics;
+        params->metrics->has_truetype_vertical_metrics = truetype && has_vertical_metrics;
         params->metrics->gdi_top_side_bearing = (INT32)params->ascent - metrics->horiBearingY;
         design->topSideBearing = design->verticalOriginY - metrics->horiBearingY;
         design->bottomSideBearing = metrics->vertAdvance - metrics->height - design->topSideBearing;
@@ -434,11 +437,11 @@ static NTSTATUS get_design_glyph_metrics(void *args)
         /* Adjust in case of bold simulation, glyphs without contours are ignored. */
         if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD && freetype_glyph_has_contours(face))
         {
-            unsigned int adjustment = (params->upem + (params->has_truetype_outlines ? 25 : 49)) / 50;
+            unsigned int adjustment = (params->upem + (outlines ? 25 : 49)) / 50;
 
             if (design->advanceWidth)
                 design->advanceWidth += adjustment;
-            if (params->has_truetype_outlines)
+            if (outlines)
             {
                 if (design->advanceHeight)
                 {
@@ -1316,7 +1319,7 @@ static NTSTATUS wow64_get_design_glyph_metrics(void *args)
         ULONG glyph;
         ULONG upem;
         ULONG ascent;
-        BOOL has_truetype_outlines;
+        ULONG glyph_image_formats;
         PTR32 metrics;
     } const *params32 = args;
     struct get_design_glyph_metrics_params params =
@@ -1326,7 +1329,7 @@ static NTSTATUS wow64_get_design_glyph_metrics(void *args)
         params32->glyph,
         params32->upem,
         params32->ascent,
-        params32->has_truetype_outlines,
+        params32->glyph_image_formats,
         ULongToPtr(params32->metrics),
     };
 

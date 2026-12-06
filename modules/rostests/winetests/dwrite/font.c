@@ -9882,7 +9882,7 @@ release_factory:
     IDWriteFactory6_Release(factory6);
 }
 
-static void test_bold_design_width(void)
+static void test_bold_design_width(DWRITE_FONT_FACE_TYPE type, unsigned int resource_id)
 {
     static const UINT16 glyph = 1;
     HRSRC resource;
@@ -9892,7 +9892,7 @@ static void test_bold_design_width(void)
     UINT32 regular_width = 0;
     HRESULT hr;
 
-    resource = FindResourceW(NULL, MAKEINTRESOURCEW(3), (LPCWSTR)RT_RCDATA);
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(resource_id), (LPCWSTR)RT_RCDATA);
     ok(!!resource, "Looking up the bold width fixture failed, error %lu.\n", GetLastError());
     if (!resource) return;
 
@@ -9911,7 +9911,7 @@ static void test_bold_design_width(void)
         IDWriteFontFace1 *face1;
         INT32 advance;
 
-        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+        hr = IDWriteFactory_CreateFontFace(factory, type, 1, &file, 0,
                 bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
         ok(hr == S_OK, "Creating the bold width face %u returned %#lx.\n", bold, hr);
         if (FAILED(hr)) break;
@@ -9924,8 +9924,15 @@ static void test_bold_design_width(void)
         }
         if (!bold) regular_width = metrics.advanceWidth;
         else
-            ok(metrics.advanceWidth == regular_width + 20, "Simulated bold design width was %u, expected %u.\n",
-                    metrics.advanceWidth, regular_width + 20);
+            ok(metrics.advanceWidth == regular_width + 20, "Simulated bold design width %u was %u, expected %u.\n",
+                    type, metrics.advanceWidth, regular_width + 20);
+
+        if (type == DWRITE_FONT_FACE_TYPE_CFF)
+        {
+            ok(metrics.advanceHeight == 1229 + 20 * bold && metrics.verticalOriginY == 487 + 20 * bold,
+                    "CFF bold design height and origin %u were %u and %d.\n",
+                    bold, metrics.advanceHeight, metrics.verticalOriginY);
+        }
 
         hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
         ok(hr == S_OK, "Querying the bold width face %u returned %#lx.\n", bold, hr);
@@ -9934,13 +9941,14 @@ static void test_bold_design_width(void)
             hr = IDWriteFontFace1_GetDesignGlyphAdvances(face1, 1, &glyph, &advance, FALSE);
             ok(hr == S_OK, "Reading design advance %u returned %#lx.\n", bold, hr);
             if (SUCCEEDED(hr))
-                ok(advance == regular_width + bold * 20, "Design advance %u was %d, expected %u.\n",
-                        bold, advance, regular_width + bold * 20);
+                ok(advance == regular_width + bold * 20, "Design advance %u/%u was %d, expected %u.\n",
+                        type, bold, advance, regular_width + bold * 20);
             IDWriteFontFace1_Release(face1);
         }
         IDWriteFontFace_Release(face);
     }
-    check_variable_oblique_bearings(factory, file);
+    if (type == DWRITE_FONT_FACE_TYPE_TRUETYPE)
+        check_variable_oblique_bearings(factory, file);
     IDWriteFontFile_Release(file);
 
 unregister_loader:
@@ -10124,6 +10132,67 @@ release_factory:
     IDWriteFactory_Release(factory);
 }
 
+static void check_cff_vertical_design_metrics(IDWriteFontResource *resource, BOOL variable)
+{
+    static const UINT16 glyphs[] = {0, 1, 2};
+    static const INT32 heights[][3] = {{1000, 1200, 900}, {1000, 1150, 863}};
+    static const INT32 bottoms[][3] = {{1000, 725, 350}, {1000, 675, 313}};
+    static const INT32 origins[] = {0, 475, 550};
+    static const INT32 tops[] = {0, 75, 150};
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    INT32 advances[ARRAY_SIZE(glyphs)];
+    unsigned int simulation, sideways, i;
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    for (simulation = 0; simulation < 4; ++simulation)
+    {
+        hr = IDWriteFontResource_CreateFontFace(resource, simulation, variable ? &width : NULL, variable, &face);
+        ok(hr == S_OK, "Creating CFF vertical design face %u/%u returned %#lx.\n", variable, simulation, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, TRUE);
+        ok(hr == S_OK, "Reading CFF vertical design advances %u/%u returned %#lx.\n", variable, simulation, hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+            {
+                INT32 height = heights[variable][i] + (i && (simulation & DWRITE_FONT_SIMULATIONS_BOLD) ? 20 : 0);
+
+                ok(advances[i] == height, "CFF design vertical advance %u/%u/%u was %d, expected %d.\n",
+                        variable, simulation, i, advances[i], height);
+            }
+
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, sideways);
+            ok(hr == S_OK, "Reading CFF vertical design glyphs %u/%u/%u returned %#lx.\n",
+                    variable, simulation, sideways, hr);
+            if (FAILED(hr)) continue;
+
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+            {
+                BOOL bold = i && (simulation & DWRITE_FONT_SIMULATIONS_BOLD);
+                INT32 height = heights[variable][i] + 20 * bold, origin = origins[i] + 20 * bold;
+                INT32 top = tops[i], bottom = bottoms[variable][i];
+
+                if (i && sideways && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                {
+                    origin -= 110 + 3 * bold;
+                    top -= 94 + 3 * bold;
+                    bottom -= (variable ? 38 : 42) + 4 * bold;
+                }
+                ok(metrics[i].advanceHeight == height && metrics[i].verticalOriginY == origin &&
+                        metrics[i].topSideBearing == top && metrics[i].bottomSideBearing == bottom,
+                        "CFF vertical design metrics %u/%u/%u/%u were %u, %d, %d, %d, expected %d, %d, %d, %d.\n",
+                        variable, simulation, sideways, i, metrics[i].advanceHeight, metrics[i].verticalOriginY,
+                        metrics[i].topSideBearing, metrics[i].bottomSideBearing, height, origin, top, bottom);
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+}
+
 static void test_variable_glyph_advances(void)
 {
     static const float widths[] = {75.0f, 100.0f, 125.0f};
@@ -10183,7 +10252,10 @@ static void test_variable_glyph_advances(void)
             if (index == 5 || index == 7)
                 check_nonuniform_sideways_advances(factory, font_resource, index == 7);
             else if (index >= 10)
+            {
                 check_nonuniform_sideways_advances(factory, font_resource, index - 8);
+                check_cff_vertical_design_metrics(font_resource, index == 10);
+            }
             IDWriteFontResource_Release(font_resource);
             continue;
         }
@@ -11841,7 +11913,8 @@ START_TEST(font)
     test_GetDesignGlyphMetrics();
     test_GetDesignGlyphAdvances();
     test_variable_glyph_advances();
-    test_bold_design_width();
+    test_bold_design_width(DWRITE_FONT_FACE_TYPE_TRUETYPE, 3);
+    test_bold_design_width(DWRITE_FONT_FACE_TYPE_CFF, 6);
     test_design_glyph_bearings();
     test_zero_advance_bold_design();
     test_IsMonospacedFont();
