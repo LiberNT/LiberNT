@@ -10,6 +10,7 @@
 #include <string>
 
 #include "vt.h"
+#include "settings.h"
 
 #define COLS 20
 #define ROWS 5
@@ -191,4 +192,54 @@ START_TEST(VtScreen)
         CheckEngine(i, Cases[i]);
         CheckConsole(i, Cases[i]);
     }
+}
+
+START_TEST(TerminalProfiles)
+{
+    const std::wstring path = L"C:\\Program Files\\PowerShell\\7\\pwsh.exe";
+    const std::wstring command = L"\"C:\\Program Files\\PowerShell\\7\\pwsh.exe\"";
+    Profile defaults, existing;
+    Settings settings;
+
+    defaults.Name = L"Command Prompt";
+    defaults.CommandLine = L"cmd.exe";
+    defaults.StartingDirectory = L"%USERPROFILE%";
+    defaults.ColorScheme = L"LiberNT Dark";
+    existing.Name = L"Work";
+    existing.CommandLine = L"work.exe";
+    existing.StartingDirectory = L"D:\\Work";
+    settings.DefaultProfile = existing.Name;
+    settings.Profiles.push_back(existing);
+
+    SettingsStore::MergePowerShellProfile(settings, defaults, L"");
+    ok(settings.Profiles.size() == 1, "An absent executable added a profile\n");
+
+    SettingsStore::MergePowerShellProfile(settings, defaults, L"C:\\%InstallRoot%\\PowerShell\\7\\pwsh.exe");
+    ok(settings.Profiles.size() == 1, "A command path subject to environment expansion added a profile\n");
+
+    SettingsStore::MergePowerShellProfile(settings, defaults, path);
+    ok(settings.Profiles.size() == 2, "Expected two profiles, got %u\n", (unsigned)settings.Profiles.size());
+    if (settings.Profiles.size() == 2)
+    {
+        const Profile &installed = settings.Profiles.back();
+        ok(installed.Name == L"PowerShell", "Unexpected installed profile name\n");
+        ok(installed.CommandLine == command, "The installed command line was not quoted\n");
+        ok(installed.StartingDirectory == defaults.StartingDirectory, "Unexpected default starting directory\n");
+        ok(installed.ColorScheme == defaults.ColorScheme, "Unexpected default color scheme\n");
+    }
+    ok(settings.DefaultProfile == existing.Name, "The selected default profile changed\n");
+    ok(settings.Profiles.front().CommandLine == existing.CommandLine, "The existing command line changed\n");
+    ok(settings.Profiles.front().StartingDirectory == existing.StartingDirectory, "The existing starting directory changed\n");
+    SettingsStore::MergePowerShellProfile(settings, defaults, path);
+    ok(settings.Profiles.size() == 2, "Merging a second time changed the profile count\n");
+
+    Profile custom;
+    custom.Name = L"pOwErShElL";
+    custom.CommandLine = L"custom.exe";
+    custom.Hidden = true;
+    settings.Profiles.assign(1, custom);
+    SettingsStore::MergePowerShellProfile(settings, defaults, path);
+    ok(settings.Profiles.size() == 1, "An existing hidden PowerShell profile was duplicated\n");
+    ok(settings.Profiles.front().CommandLine == custom.CommandLine, "The custom command line changed\n");
+    ok(settings.Profiles.front().Hidden, "The hidden profile became visible\n");
 }
