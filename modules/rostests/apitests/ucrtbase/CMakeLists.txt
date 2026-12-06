@@ -145,6 +145,7 @@ list(APPEND SOURCE
     string_copy.c
     wstring_copy.c
     string_duplicate.c
+    string_set.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
