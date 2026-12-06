@@ -1018,6 +1018,46 @@ ScmCreateServiceEnvironment(HANDLE hToken, LPVOID *lpEnvironment)
     return bResult;
 }
 
+static VOID
+ScmApplyServiceEnvironment(PSERVICE Service, LPVOID *lpEnvironment)
+{
+    HKEY hServiceKey;
+    DWORD dwType, dwSize = 0;
+    LPWSTR lpValues, lpEntry;
+
+    if (*lpEnvironment == NULL ||
+        ScmOpenServiceKey(Service->lpServiceName, KEY_READ, &hServiceKey) != ERROR_SUCCESS)
+        return;
+
+    if (RegQueryValueExW(hServiceKey, L"Environment", NULL, &dwType, NULL, &dwSize) != ERROR_SUCCESS ||
+        dwType != REG_MULTI_SZ || dwSize < 2 * sizeof(WCHAR) ||
+        (lpValues = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, dwSize + 2 * sizeof(WCHAR))) == NULL)
+    {
+        RegCloseKey(hServiceKey);
+        return;
+    }
+
+    if (RegQueryValueExW(hServiceKey, L"Environment", NULL, &dwType, (LPBYTE)lpValues, &dwSize) == ERROR_SUCCESS)
+    {
+        for (lpEntry = lpValues; *lpEntry; lpEntry += wcslen(lpEntry) + 1)
+        {
+            LPWSTR lpEqual = wcschr(lpEntry + 1, L'=');
+            UNICODE_STRING Name, Value;
+
+            if (lpEqual == NULL)
+                continue;
+            Name.Buffer = lpEntry;
+            Name.Length = Name.MaximumLength = (USHORT)((lpEqual - lpEntry) * sizeof(WCHAR));
+            RtlInitUnicodeString(&Value, lpEqual + 1);
+            if (!NT_SUCCESS(RtlSetEnvironmentVariable((PWSTR *)lpEnvironment, &Name, &Value)))
+                DPRINT1("Service '%S': environment entry '%S' not applied\n", Service->lpServiceName, lpEntry);
+        }
+    }
+
+    HeapFree(GetProcessHeap(), 0, lpValues);
+    RegCloseKey(hServiceKey);
+}
+
 /* A recovery program runs under the account of the service, like its processes. */
 DWORD
 ScmRunServiceCommand(PSERVICE pService, LPWSTR lpCommandLine)
@@ -1957,6 +1997,7 @@ ScmControlServiceEx(
     _In_ DWORD dwControl,
     _In_ DWORD hServiceStatus,
     _In_opt_ DWORD dwServiceTag,
+    _In_ DWORD dwStartReason,
     _In_opt_ DWORD argc,
     _In_reads_opt_(argc) const PCWSTR* argv)
 {
@@ -2003,6 +2044,7 @@ ScmControlServiceEx(
     ControlPacket->dwControl = dwControl;
     ControlPacket->hServiceStatus = hServiceStatus;
     ControlPacket->dwServiceTag = dwServiceTag;
+    ControlPacket->dwStartReason = dwStartReason;
 
     /* Copy the start command line */
     ControlPacket->dwServiceNameOffset = sizeof(SCM_CONTROL_PACKET);
@@ -2110,11 +2152,9 @@ ScmWaitForServiceConnect(PSERVICE Service)
     DWORD dwStart = GetTickCount();
     DWORD dwRemaining;
     ULONG ClientProcessId;
-#if 0
     LPCWSTR lpLogStrings[3];
     WCHAR szBuffer1[20];
     WCHAR szBuffer2[20];
-#endif
 
     DPRINT("ScmWaitForServiceConnect()\n");
 
@@ -2159,16 +2199,6 @@ Retry:
                     DPRINT1("CancelIo() failed (Error: %lu)\n", GetLastError());
                 }
 
-#if 0
-                _ultow(PipeTimeout, szBuffer1, 10);
-                lpLogStrings[0] = Service->lpDisplayName;
-                lpLogStrings[1] = szBuffer1;
-
-                ScmLogEvent(EVENT_CONNECTION_TIMEOUT,
-                            EVENTLOG_ERROR_TYPE,
-                            2,
-                            lpLogStrings);
-#endif
                 if (dwError == WAIT_OBJECT_0 + 1)
                 {
                     DPRINT1("Service %S exited without connecting the control pipe\n",
@@ -2176,6 +2206,14 @@ Retry:
                 }
                 else
                 {
+                    /* 7009: "A timeout was reached (%1 milliseconds) while waiting for the %2 service to connect." */
+                    _ultow(PipeTimeout, szBuffer1, 10);
+                    lpLogStrings[0] = szBuffer1;
+                    lpLogStrings[1] = Service->lpDisplayName;
+                    ScmLogEvent(EVENT_CONNECTION_TIMEOUT,
+                                EVENTLOG_ERROR_TYPE,
+                                2,
+                                lpLogStrings);
                     DPRINT1("Log EVENT_CONNECTION_TIMEOUT by %S\n", Service->lpDisplayName);
                 }
 
@@ -2291,19 +2329,17 @@ Retry:
     else if (!GetNamedPipeClientProcessId(Service->lpImage->hControlPipe, &ClientProcessId) ||
              ClientProcessId != Service->lpImage->dwProcessId)
     {
-#if 0
+        /* 7039: "... connected when starting the %1 service. The Service Control Manager launched process %2 and
+         * process %3 connected instead." */
         _ultow(Service->lpImage->dwProcessId, szBuffer1, 10);
-        _ultow(dwProcessId, szBuffer2, 10);
-
+        _ultow(ClientProcessId, szBuffer2, 10);
         lpLogStrings[0] = Service->lpDisplayName;
         lpLogStrings[1] = szBuffer1;
         lpLogStrings[2] = szBuffer2;
-
         ScmLogEvent(EVENT_SERVICE_DIFFERENT_PID_CONNECTED,
                     EVENTLOG_WARNING_TYPE,
                     3,
                     lpLogStrings);
-#endif
 
         DPRINT1("Process %lu connected to the control pipe of %S instead of process %lu\n",
                 ClientProcessId, Service->lpDisplayName, Service->lpImage->dwProcessId);
@@ -2350,6 +2386,7 @@ ScmStartUserModeService(PSERVICE Service,
                     GetLastError(), Service->lpServiceName);
             lpEnvironment = NULL;
         }
+        ScmApplyServiceEnvironment(Service, &lpEnvironment);
 
         /* Impersonate the new user */
         Result = ImpersonateLoggedOnUser(Service->lpImage->hToken);
@@ -2390,6 +2427,7 @@ ScmStartUserModeService(PSERVICE Service,
                     GetLastError(), Service->lpServiceName);
             lpEnvironment = NULL;
         }
+        ScmApplyServiceEnvironment(Service, &lpEnvironment);
 
         /* Use the interactive desktop if the service is interactive */
         if ((NoInteractiveServices == 0) &&
@@ -2476,6 +2514,7 @@ Quit:
                                      ? SERVICE_CONTROL_START_OWN : SERVICE_CONTROL_START_SHARE,
                                   Service->dwResumeCount,
                                   Service->dwServiceTag,
+                                  Service->dwStartReason,
                                   argc, argv);
     return dwError;
 }
@@ -2556,6 +2595,7 @@ ScmStartDependencies(
                 dwError = ERROR_SERVICE_DEPENDENCY_FAIL;
                 break;
             }
+            Dependency->dwStartReason = Service->dwStartReason;
             dwError = ScmLoadService(Dependency, 0, NULL);
             if (dwError != ERROR_SUCCESS && dwError != ERROR_SERVICE_ALREADY_RUNNING)
             {
@@ -2819,6 +2859,7 @@ ScmAutoStartServices(VOID)
         CurrentService->ServiceVisited == FALSE)
     {
         CurrentService->ServiceVisited = TRUE;
+        CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
         dwError = ScmLoadService(CurrentService, 0, NULL);
         if (dwError == ERROR_SUCCESS)
             dwError = ScmWaitForDependency(CurrentService);
@@ -2848,6 +2889,7 @@ ScmAutoStartServices(VOID)
                     (CurrentService->dwTag == CurrentGroup->TagArray[i]))
                 {
                     CurrentService->ServiceVisited = TRUE;
+                    CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
                     ScmLoadService(CurrentService, 0, NULL);
                 }
 
@@ -2866,6 +2908,7 @@ ScmAutoStartServices(VOID)
                 (CurrentService->ServiceVisited == FALSE))
             {
                 CurrentService->ServiceVisited = TRUE;
+                CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
                 ScmLoadService(CurrentService, 0, NULL);
             }
 
@@ -2886,6 +2929,7 @@ ScmAutoStartServices(VOID)
             (CurrentService->ServiceVisited == FALSE))
         {
             CurrentService->ServiceVisited = TRUE;
+            CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
             ScmLoadService(CurrentService, 0, NULL);
         }
 
@@ -2903,6 +2947,7 @@ ScmAutoStartServices(VOID)
             (CurrentService->ServiceVisited == FALSE))
         {
             CurrentService->ServiceVisited = TRUE;
+            CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
             ScmLoadService(CurrentService, 0, NULL);
         }
 

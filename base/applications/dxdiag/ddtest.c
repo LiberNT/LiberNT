@@ -8,9 +8,6 @@
 #include "precomp.h"
 
 #define DDTEST_SQUARE 100
-#define DDTEST_MODE_WIDTH 640
-#define DDTEST_MODE_HEIGHT 480
-#define DDTEST_MODE_BPP 32
 
 typedef struct
 {
@@ -19,7 +16,6 @@ typedef struct
     IDirectDrawSurface7 *Back;
     IDirectDrawClipper *Clipper;
     BOOL Fullscreen;
-    BOOL ModeSet;
     RECT Target;
     LONG Width;
     LONG Height;
@@ -88,17 +84,19 @@ static BOOL DDTestSetupWindowed(DDTEST *Test, HWND hWnd, PD3DTEST_RESULT Result)
 static BOOL DDTestSetupFullscreen(DDTEST *Test, HWND hWnd, PD3DTEST_RESULT Result)
 {
     DDSCAPS2 Caps = { DDSCAPS_BACKBUFFER };
+    DDSURFACEDESC2 Mode;
     HRESULT hr;
 
     hr = IDirectDraw7_SetCooperativeLevel(Test->DirectDraw, hWnd, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN);
     if (FAILED(hr))
         return D3DTestFail(Result, "DDRAW_FULLSCREEN", "set-cooperative-level", hr);
-    hr = IDirectDraw7_SetDisplayMode(Test->DirectDraw, DDTEST_MODE_WIDTH, DDTEST_MODE_HEIGHT, DDTEST_MODE_BPP, 0, 0);
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dwSize = sizeof(Mode);
+    hr = IDirectDraw7_GetDisplayMode(Test->DirectDraw, &Mode);
     if (FAILED(hr))
-        return D3DTestFail(Result, "DDRAW_FULLSCREEN", "set-display-mode", hr);
-    Test->ModeSet = TRUE;
-    Test->Width = DDTEST_MODE_WIDTH;
-    Test->Height = DDTEST_MODE_HEIGHT;
+        return D3DTestFail(Result, "DDRAW_FULLSCREEN", "get-display-mode", hr);
+    Test->Width = Mode.dwWidth;
+    Test->Height = Mode.dwHeight;
 
     Test->Primary = DDTestCreateSurface(Test->DirectDraw, DDSD_BACKBUFFERCOUNT, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX, 0, 0, 1, &hr);
     if (!Test->Primary)
@@ -107,6 +105,11 @@ static BOOL DDTestSetupFullscreen(DDTEST *Test, HWND hWnd, PD3DTEST_RESULT Resul
     if (FAILED(hr))
         return D3DTestFail(Result, "DDRAW_FULLSCREEN", "get-back-buffer", hr);
     return TRUE;
+}
+
+static HRESULT DDTestRestore(PVOID Context)
+{
+    return IDirectDraw7_RestoreAllSurfaces(((DDTEST *)Context)->DirectDraw);
 }
 
 static BOOL DDTestFrame(DDTEST *Test, DWORD Elapsed, PCSTR Api, PD3DTEST_RESULT Result)
@@ -120,15 +123,19 @@ static BOOL DDTestFrame(DDTEST *Test, DWORD Elapsed, PCSTR Api, PD3DTEST_RESULT 
     ZeroMemory(&Fill, sizeof(Fill));
     Fill.dwSize = sizeof(Fill);
     hr = IDirectDrawSurface7_Blt(Test->Back, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &Fill);
-    if (FAILED(hr))
+    if (!DDTestRecover(hr, DDTestRestore, Test, &hr))
         return D3DTestFail(Result, Api, "clear", hr);
+    if (hr == S_FALSE)
+        return TRUE;
 
     x = DDTestBounce(Elapsed, 300, Test->Width - DDTEST_SQUARE);
     y = DDTestBounce(Elapsed, 200, Test->Height - DDTEST_SQUARE);
     SetRect(&Square, x, y, x + DDTEST_SQUARE, y + DDTEST_SQUARE);
     hr = IDirectDrawSurface7_GetDC(Test->Back, &hdc);
-    if (FAILED(hr))
+    if (!DDTestRecover(hr, DDTestRestore, Test, &hr))
         return D3DTestFail(Result, Api, "get-dc", hr);
+    if (hr == S_FALSE)
+        return TRUE;
     FillRect(hdc, &Square, (HBRUSH)GetStockObject(WHITE_BRUSH));
     D3DTestDrawStats(hdc, Result, Test->Height);
     IDirectDrawSurface7_ReleaseDC(Test->Back, hdc);
@@ -137,7 +144,7 @@ static BOOL DDTestFrame(DDTEST *Test, DWORD Elapsed, PCSTR Api, PD3DTEST_RESULT 
         hr = IDirectDrawSurface7_Flip(Test->Primary, NULL, DDFLIP_WAIT);
     else
         hr = IDirectDrawSurface7_Blt(Test->Primary, &Test->Target, Test->Back, NULL, DDBLT_WAIT, NULL);
-    if (FAILED(hr))
+    if (!DDTestRecover(hr, DDTestRestore, Test, &hr))
         return D3DTestFail(Result, Api, Test->Fullscreen ? "flip" : "present", hr);
     return TRUE;
 }
@@ -164,8 +171,6 @@ static VOID DDTestRelease(DDTEST *Test)
         IDirectDrawSurface7_Release(Test->Primary);
     if (Test->Clipper)
         IDirectDrawClipper_Release(Test->Clipper);
-    if (Test->ModeSet)
-        IDirectDraw7_RestoreDisplayMode(Test->DirectDraw);
     if (Test->DirectDraw)
         IDirectDraw7_Release(Test->DirectDraw);
 }

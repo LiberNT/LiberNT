@@ -2,10 +2,13 @@ spec2def(d3d11.dll d3d11.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     d3d11_main.c
+    kmt.c
     native.cpp
     native_on12.cpp
     weakref.c
     winrt.c)
+set_source_files_properties(kmt.c PROPERTIES
+    INCLUDE_DIRECTORIES "${REACTOS_SOURCE_DIR}/sdk/include/ddk;${REACTOS_SOURCE_DIR}/sdk/include/psdk")
 set_source_files_properties(native.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${REACTOS_SOURCE_DIR}/sdk/include/ddk;${REACTOS_SOURCE_DIR}/sdk/include/psdk")
 set_source_files_properties(native_on12.cpp PROPERTIES

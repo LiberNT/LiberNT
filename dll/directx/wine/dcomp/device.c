@@ -21,9 +21,7 @@
 #include "dxgi.h"
 #include "wine/debug.h"
 
-#ifndef __REACTOS__
 WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
-#endif
 
 #ifdef __REACTOS__
 
@@ -3160,3 +3158,51 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
         DisableThreadLibraryCalls(instance);
     return TRUE;
 }
+
+#ifdef __REACTOS__
+#include "dcomptypes.h"
+#include "winternl.h"
+#include <libernt/ntdcomp.h>
+
+static HRESULT dcomp_surface_handle_status( NTSTATUS status )
+{
+    switch ((ULONG)status)
+    {
+    case 0x00000000: return S_OK;
+    case 0xc0000022: return E_ACCESSDENIED;
+    case 0xc0000001: return E_FAIL;
+    case 0xc0000002: return E_NOTIMPL;
+    case 0xc0000008:
+    case 0xc0000024: return E_HANDLE;
+    case 0xc000000d:
+    case 0xc00000bb: return E_INVALIDARG;
+    case 0xc0000017: return E_OUTOFMEMORY;
+    case 0x803e0006: return 0x88980800;
+    default: return HRESULT_FROM_NT(status);
+    }
+}
+
+HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES *security, HANDLE *handle)
+{
+    OBJECT_ATTRIBUTES attr;
+    HANDLE result = NULL;
+    NTSTATUS status;
+    HRESULT hr;
+
+    TRACE("%#lx, %p, %p.\n", access, security, handle);
+
+    if (!handle)
+        return E_INVALIDARG;
+    *handle = NULL;
+
+    if (security)
+        InitializeObjectAttributes(&attr, NULL, security->bInheritHandle ? OBJ_INHERIT : 0, NULL,
+                                   security->lpSecurityDescriptor);
+    status = NtCreateCompositionSurfaceHandle(security ? &attr : NULL, access, &result);
+    hr = dcomp_surface_handle_status(status);
+    if (FAILED(hr))
+        return hr;
+    *handle = result;
+    return hr;
+}
+#endif

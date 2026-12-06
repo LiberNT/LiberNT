@@ -43,6 +43,8 @@ typedef struct _RDPVDD_ADAPTER
     PKEVENT FrameEvent;
     ULONG DirtyCount;
     RECT Dirty[RDPVDD_FRAME_MAX_RECTS];
+    ULONG MoveCount;
+    RDPVDD_MOVE Moves[RDPVDD_FRAME_MAX_MOVES];
 } RDPVDD_ADAPTER, *PRDPVDD_ADAPTER;
 
 static
@@ -132,6 +134,7 @@ RdpVddAddDirty(
         Clipped.right = (LONG)Adapter->Width;
         Clipped.bottom = (LONG)Adapter->Height;
         Adapter->DirtyCount = 0;
+        Adapter->MoveCount = 0;
     }
     else
     {
@@ -175,6 +178,32 @@ RdpVddAddDirty(
 
 static
 VOID
+RdpVddAddMove(
+    _In_ PRDPVDD_ADAPTER Adapter,
+    _In_ const D3DKMT_MOVE_RECT *Move)
+{
+    LONG Width = (LONG)Adapter->Width, Height = (LONG)Adapter->Height;
+    RDPVDD_MOVE *Clipped;
+    LONG Dx, Dy;
+
+    ASSERT(Adapter->MoveCount <= RDPVDD_FRAME_MAX_MOVES);
+    if (Adapter->MoveCount == RDPVDD_FRAME_MAX_MOVES ||
+        Move->DestRect.left >= Move->DestRect.right || Move->DestRect.top >= Move->DestRect.bottom ||
+        Move->DestRect.left < 0 || Move->DestRect.top < 0 ||
+        Move->DestRect.right > Width || Move->DestRect.bottom > Height)
+        return;
+    Dx = Move->SourcePoint.x - Move->DestRect.left;
+    Dy = Move->SourcePoint.y - Move->DestRect.top;
+    if (Move->SourcePoint.x < 0 || Move->SourcePoint.y < 0 ||
+        Dx > Width - Move->DestRect.right || Dy > Height - Move->DestRect.bottom)
+        return;
+    Clipped = &Adapter->Moves[Adapter->MoveCount++];
+    Clipped->SourcePoint = Move->SourcePoint;
+    Clipped->DestRect = Move->DestRect;
+}
+
+static
+VOID
 RdpVddSignalFrame(
     _In_ PRDPVDD_ADAPTER Adapter)
 {
@@ -193,6 +222,7 @@ RdpVddCloseFrame(
     Event = Adapter->FrameEvent;
     Adapter->FrameEvent = NULL;
     Adapter->DirtyCount = 0;
+    Adapter->MoveCount = 0;
     RdpVddUnlockFrame(Adapter);
     if (Event != NULL)
     {
@@ -291,7 +321,7 @@ RdpVddDdiStartDevice(
 
     Adapter->SourceActive = FALSE;
     Adapter->SourceVisible = FALSE;
-    Adapter->Connected = TRUE;
+    Adapter->Connected = FALSE;
     Adapter->Started = TRUE;
     *NumberOfVideoPresentSources = RDPVDD_SOURCE_COUNT;
     *NumberOfChildren = RDPVDD_CHILD_COUNT;
@@ -515,6 +545,11 @@ RdpVddDdiQueryAdapterInfo(
             Caps->HighestAcceptableAddress.QuadPart = -1;
             Caps->SupportNonVGA = TRUE;
             Caps->SupportSurpriseRemoval = TRUE;
+            Caps->MaxPointerWidth = RDPVDD_POINTER_MAX;
+            Caps->MaxPointerHeight = RDPVDD_POINTER_MAX;
+            Caps->PointerCaps.Monochrome = 1;
+            Caps->PointerCaps.Color = 1;
+            Caps->PointerCaps.MaskedColor = 1;
             return STATUS_SUCCESS;
         }
 
@@ -543,7 +578,7 @@ RdpVddDdiSetPointerPosition(
 
     if (pSetPointerPosition->VidPnSourceId >= RDPVDD_SOURCE_COUNT)
         return STATUS_INVALID_PARAMETER;
-    return pSetPointerPosition->Flags.Visible ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -554,8 +589,13 @@ RdpVddDdiSetPointerShape(
     IN_CONST_PDXGKARG_SETPOINTERSHAPE pSetPointerShape)
 {
     UNREFERENCED_PARAMETER(hAdapter);
-    UNREFERENCED_PARAMETER(pSetPointerShape);
-    return STATUS_NOT_IMPLEMENTED;
+
+    if (pSetPointerShape->VidPnSourceId >= RDPVDD_SOURCE_COUNT ||
+        pSetPointerShape->Width > RDPVDD_POINTER_MAX ||
+        pSetPointerShape->Height > RDPVDD_POINTER_MAX)
+        return STATUS_INVALID_PARAMETER;
+    /* The remote client draws the pointer: the server sends it the cursor of the session */
+    return STATUS_SUCCESS;
 }
 
 static
@@ -587,18 +627,25 @@ RdpVddSetMode(
         return STATUS_INVALID_PARAMETER;
     if (!Adapter->Started)
         return STATUS_DEVICE_NOT_READY;
-    if (Request->Width == Adapter->PreferredWidth && Request->Height == Adapter->PreferredHeight)
+    if (Adapter->Connected && Adapter->PreferredWidth == Request->Width && Adapter->PreferredHeight == Request->Height)
         return STATUS_SUCCESS;
 
-    Status = RdpVddIndicateConnection(Adapter, FALSE);
-    if (!NT_SUCCESS(Status))
+    if (Adapter->Connected)
     {
-        Adapter->Connected = TRUE;
-        return Status;
+        Status = RdpVddIndicateConnection(Adapter, FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            Adapter->Connected = TRUE;
+            return Status;
+        }
     }
     Adapter->PreferredWidth = Request->Width;
     Adapter->PreferredHeight = Request->Height;
-    return RdpVddIndicateConnection(Adapter, TRUE);
+    Status = RdpVddIndicateConnection(Adapter, TRUE);
+    if (!NT_SUCCESS(Status))
+        Adapter->Connected = FALSE;
+    ASSERT(Adapter->Connected == NT_SUCCESS(Status));
+    return Status;
 }
 
 static
@@ -660,6 +707,7 @@ RdpVddReadFrame(
 
     RdpVddLockFrame(Adapter);
     Request->RectCount = 0;
+    Request->MoveCount = 0;
     if (!Adapter->SourceActive || Adapter->Scanout == NULL)
     {
         Request->Width = Request->Height = 0;
@@ -702,6 +750,9 @@ RdpVddReadFrame(
         Request->RectCount = Adapter->DirtyCount;
         RtlCopyMemory(Request->Rects, Adapter->Dirty, Adapter->DirtyCount * sizeof(Adapter->Dirty[0]));
         Adapter->DirtyCount = 0;
+        Request->MoveCount = Adapter->MoveCount;
+        RtlCopyMemory(Request->Moves, Adapter->Moves, Adapter->MoveCount * sizeof(Adapter->Moves[0]));
+        Adapter->MoveCount = 0;
     }
     RdpVddUnlockFrame(Adapter);
     return Status;
@@ -1318,6 +1369,7 @@ RdpVddDdiPresentDisplayOnly(
     {
         RdpVddCopyRect(Adapter, pPresentDisplayOnly->pSource, pPresentDisplayOnly->Pitch, 0, 0,
                        &pPresentDisplayOnly->pMoves[Index].DestRect);
+        RdpVddAddMove(Adapter, &pPresentDisplayOnly->pMoves[Index]);
         RdpVddAddDirty(Adapter, &pPresentDisplayOnly->pMoves[Index].DestRect);
     }
     for (Index = 0; Index < pPresentDisplayOnly->NumDirtyRects; Index++)

@@ -392,6 +392,14 @@ DxgkVidPnEnsurePinnedSourceMode(
     _In_ UINT FallbackWidth,
     _In_ UINT FallbackHeight);
 
+/* The active size of the preferred mode the monitor on TargetId describes in its own descriptor, if any. */
+BOOLEAN
+DxgkVidPnQueryTargetMonitorPreferredSize(
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_ PUINT Width,
+    _Out_ PUINT Height);
+
 /*
  * DxgkVidPnClone
  *

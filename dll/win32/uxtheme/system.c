@@ -397,10 +397,9 @@ static void UXTHEME_SaveUnthemedSystemMetrics(struct system_metrics *metrics)
  * loaded.
  * For efficiency reasons, only the last SystemParametersInfoW sets
  * SPIF_SENDWININICHANGE */
-static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_syscolor_change)
+static void UXTHEME_SaveSystemColors(const struct system_metrics *metrics)
 {
-    int i, length, index[NUM_SYS_COLORS];
-    DPI_AWARENESS_CONTEXT old_context;
+    int i, length;
     WCHAR string[13];
     HKEY hkey;
 
@@ -417,6 +416,14 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
         }
         RegCloseKey(hkey);
     }
+}
+
+static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_syscolor_change)
+{
+    int i, index[NUM_SYS_COLORS];
+    DPI_AWARENESS_CONTEXT old_context;
+
+    UXTHEME_SaveSystemColors(metrics);
 
     if (send_syscolor_change)
     {
@@ -953,6 +960,12 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
 
     if (flags & ~OTD_NONCLIENT)
         FIXME("unhandled flags: %lx\n", flags & ~OTD_NONCLIENT);
+
+    if (!pszClassList[0])
+    {
+        SetLastError(E_INVALIDARG);
+        return NULL;
+    }
 #else
     if (flags)
         FIXME("unhandled flags: %lx\n", flags);
@@ -1370,7 +1383,12 @@ HRESULT WINAPI ApplyTheme(HTHEMEFILE hThemeFile, char *unknown, HWND hWnd)
  *      ReapplyThemeSysMetrics                             (UXTHEME.@)
  *
  * Reapply the active theme's system colors to the live color table and
- * persist the resulting metrics, without a full theme activation
+ * persist them, without a full theme activation. Only the colors and the
+ * flat-menu flag come from the theme here: the non-client metrics and fonts
+ * are the per-user values already loaded at logon, and setting them again
+ * with SPI_SETNONCLIENTMETRICS would recalculate the frame of every window
+ * with a synchronous SetWindowPos, which a Windows logon never does and
+ * which waits on any window owner that is not pumping messages
  */
 HRESULT WINAPI ReapplyThemeSysMetrics(VOID)
 {
@@ -1389,7 +1407,11 @@ HRESULT WINAPI ReapplyThemeSysMetrics(VOID)
     }
 
     if (UXTHEME_GetSystemMetrics(&metrics))
-        UXTHEME_SaveSystemMetrics(&metrics, FALSE);
+    {
+        UXTHEME_SaveSystemColors(&metrics);
+        SystemParametersInfoW(SPI_SETFLATMENU, 0, (void *)(INT_PTR)metrics.flat_menu,
+                              SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    }
 
     return S_OK;
 }
@@ -1772,6 +1794,9 @@ BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
  */
 BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
 {
+    DWORD error;
+    BOOLEAN previous;
+
     TRACE("%p %d\n", hwnd, allow);
 
     if (!IsWindow(hwnd))
@@ -1779,10 +1804,18 @@ BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    error = GetLastError();
     if (allow)
-        return SetPropW(hwnd, szAllowDarkModeProp, (HANDLE)1);
-    RemovePropW(hwnd, szAllowDarkModeProp);
-    return TRUE;
+    {
+        previous = GetPropW(hwnd, szAllowDarkModeProp) != NULL;
+        if (!SetPropW(hwnd, szAllowDarkModeProp, (HANDLE)1))
+            return FALSE;
+    }
+    else
+        previous = RemovePropW(hwnd, szAllowDarkModeProp) != NULL;
+
+    SetLastError(error);
+    return previous;
 }
 
 /**********************************************************************
@@ -1816,9 +1849,12 @@ void WINAPI FlushMenuThemes(void)
  */
 BOOLEAN WINAPI IsDarkModeAllowedForWindow(HWND hwnd)
 {
+    LONG mode = ReadAcquire(&g_PreferredAppMode);
+
     TRACE("%p\n", hwnd);
 
-    return IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
+    return (mode == PreferredAppModeAllowDark || mode == PreferredAppModeForceDark) &&
+           IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
 }
 
 /**********************************************************************

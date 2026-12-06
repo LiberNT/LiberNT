@@ -61,6 +61,15 @@ static DWORD WINAPI QueryThread(LPVOID Parameter)
     return 0;
 }
 
+static VOID WaitQueries(DWORD Milliseconds)
+{
+    LONG Start = InterlockedCompareExchange(&Queries, 0, 0);
+    ULONGLONG Deadline = GetTickCount64() + Milliseconds;
+
+    while (InterlockedCompareExchange(&Queries, 0, 0) - Start < QUERY_THREADS * 4 && GetTickCount64() < Deadline)
+        Sleep(10);
+}
+
 START_TEST(WlanIfTableChurn)
 {
     HDEVINFO Devices;
@@ -80,9 +89,9 @@ START_TEST(WlanIfTableChurn)
     {
         if (!InstallVwifi(&Devices, &Device))
             break;
-        Sleep(1500);
+        WaitQueries(1500);
         RemoveVwifi(Devices, &Device);
-        Sleep(500);
+        WaitQueries(500);
     }
 
     InterlockedExchange(&StopQueries, 1);

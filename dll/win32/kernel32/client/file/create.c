@@ -148,6 +148,14 @@ HANDLE WINAPI CreateFileW (LPCWSTR			lpFileName,
    else
       Flags |= FILE_NON_DIRECTORY_FILE;
 
+   if (dwCreationDisposition == FILE_CREATE &&
+       (dwFlagsAndAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+       (dwFlagsAndAttributes & FILE_FLAG_BACKUP_SEMANTICS) &&
+       (dwFlagsAndAttributes & FILE_FLAG_POSIX_SEMANTICS))
+   {
+      Flags |= FILE_DIRECTORY_FILE;
+   }
+
    if(dwFlagsAndAttributes & FILE_FLAG_OPEN_REPARSE_POINT)
       Flags |= FILE_OPEN_REPARSE_POINT;
 
@@ -155,6 +163,8 @@ HANDLE WINAPI CreateFileW (LPCWSTR			lpFileName,
       Flags |= FILE_OPEN_NO_RECALL;
 
    FileAttributes = (dwFlagsAndAttributes & (FILE_ATTRIBUTE_VALID_FLAGS & ~FILE_ATTRIBUTE_DIRECTORY));
+   if (Flags & FILE_DIRECTORY_FILE)
+      FileAttributes |= FILE_ATTRIBUTE_DIRECTORY;
 
    /* handle may always be waited on and querying attributes are always allowed */
    dwDesiredAccess |= SYNCHRONIZE | FILE_READ_ATTRIBUTES;

@@ -210,15 +210,14 @@ VOID
 ExpTuneLookasideDepth(
     _Inout_ PGENERAL_LOOKASIDE_POOL Lookaside)
 {
-    ULONG Allocates;
-    ULONG Misses;
+    ULONG TotalAllocates = ReadULongNoFence(&Lookaside->TotalAllocates);
+    ULONG AllocateMisses = ReadULongNoFence(&Lookaside->AllocateMisses);
+    ULONG Allocates = TotalAllocates - Lookaside->LastTotalAllocates;
+    ULONG Misses = AllocateMisses - Lookaside->LastAllocateMisses;
     USHORT Depth;
 
-    Allocates = Lookaside->TotalAllocates - Lookaside->LastTotalAllocates;
-    Misses = Lookaside->AllocateMisses - Lookaside->LastAllocateMisses;
-
-    Lookaside->LastTotalAllocates = Lookaside->TotalAllocates;
-    Lookaside->LastAllocateMisses = Lookaside->AllocateMisses;
+    Lookaside->LastTotalAllocates = TotalAllocates;
+    Lookaside->LastAllocateMisses = AllocateMisses;
 
     if (Allocates < EXP_LOOKASIDE_MINIMUM_ALLOCATIONS)
     {
@@ -607,12 +606,12 @@ ExiAllocateFromLookasideListEx(
 {
     PVOID Entry;
 
-    Lookaside->L.TotalAllocates++;
+    InterlockedIncrement((PLONG)&Lookaside->L.TotalAllocates);
 
     Entry = InterlockedPopEntrySList(&Lookaside->L.ListHead);
     if (Entry == NULL)
     {
-        Lookaside->L.AllocateMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->L.AllocateMisses);
         Entry = Lookaside->L.AllocateEx(Lookaside->L.Type,
                                         Lookaside->L.Size,
                                         Lookaside->L.Tag,
@@ -628,11 +627,11 @@ ExpFreeToLookasideListExExport(
     _Inout_ PLOOKASIDE_LIST_EX Lookaside,
     _In_ PVOID Entry)
 {
-    Lookaside->L.TotalFrees++;
+    InterlockedIncrement((PLONG)&Lookaside->L.TotalFrees);
 
     if (ExQueryDepthSList(&Lookaside->L.ListHead) >= Lookaside->L.Depth)
     {
-        Lookaside->L.FreeMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->L.FreeMisses);
         Lookaside->L.FreeEx(Entry, Lookaside);
         return;
     }
@@ -647,12 +646,12 @@ ExiAllocateFromNPagedLookasideList(
 {
     PVOID Entry;
 
-    Lookaside->L.TotalAllocates++;
+    InterlockedIncrement((PLONG)&Lookaside->L.TotalAllocates);
 
     Entry = InterlockedPopEntrySList(&Lookaside->L.ListHead);
     if (Entry == NULL)
     {
-        Lookaside->L.AllocateMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->L.AllocateMisses);
         Entry = Lookaside->L.Allocate(Lookaside->L.Type,
                                       Lookaside->L.Size,
                                       Lookaside->L.Tag);
@@ -667,11 +666,11 @@ ExpFreeToNPagedLookasideListExport(
     _Inout_ PNPAGED_LOOKASIDE_LIST Lookaside,
     _In_ PVOID Entry)
 {
-    Lookaside->L.TotalFrees++;
+    InterlockedIncrement((PLONG)&Lookaside->L.TotalFrees);
 
     if (ExQueryDepthSList(&Lookaside->L.ListHead) >= Lookaside->L.Depth)
     {
-        Lookaside->L.FreeMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->L.FreeMisses);
         Lookaside->L.Free(Entry);
         return;
     }
@@ -686,12 +685,12 @@ ExiAllocateFromPagedLookasideList(
 {
     PVOID Entry;
 
-    Lookaside->L.TotalAllocates++;
+    InterlockedIncrement((PLONG)&Lookaside->L.TotalAllocates);
 
     Entry = InterlockedPopEntrySList(&Lookaside->L.ListHead);
     if (Entry == NULL)
     {
-        Lookaside->L.AllocateMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->L.AllocateMisses);
         Entry = Lookaside->L.Allocate(Lookaside->L.Type,
                                       Lookaside->L.Size,
                                       Lookaside->L.Tag);
@@ -706,11 +705,11 @@ ExiFreeToPagedLookasideList(
     _Inout_ PPAGED_LOOKASIDE_LIST Lookaside,
     _In_ PVOID Entry)
 {
-    Lookaside->L.TotalFrees++;
+    InterlockedIncrement((PLONG)&Lookaside->L.TotalFrees);
 
     if (ExQueryDepthSList(&Lookaside->L.ListHead) >= Lookaside->L.Depth)
     {
-        Lookaside->L.FreeMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->L.FreeMisses);
         Lookaside->L.Free(Entry);
         return;
     }

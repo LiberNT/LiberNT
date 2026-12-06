@@ -360,7 +360,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL fullscreen, IDXGIOutput *output) override
     {
-        if (!fullscreen && output) return DXGI_ERROR_INVALID_CALL;
+        if (composition || (!fullscreen && output)) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen && (static_cast<UINT>(fullscreen_desc.ScanlineOrdering) > DXGI_MODE_SCANLINE_ORDER_LOWER_FIELD_FIRST
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
@@ -428,6 +428,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetFullscreenState(BOOL *fullscreen, IDXGIOutput **output) override
     {
+        if (composition) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen) *fullscreen = !fullscreen_desc.Windowed;
         if (output)
         {
@@ -468,7 +469,7 @@ public:
             UINT flags) override;
     HRESULT STDMETHODCALLTYPE ResizeTarget(const DXGI_MODE_DESC *mode) override
     {
-        if (!mode) return DXGI_ERROR_INVALID_CALL;
+        if (!mode || composition) return DXGI_ERROR_INVALID_CALL;
         RECT current = {};
         GetWindowRect(window, &current);
         if (fullscreen_desc.Windowed)
@@ -501,6 +502,7 @@ public:
     {
         if (!out) return E_INVALIDARG;
         *out = NULL;
+        if (composition) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen_output)
         {
             fullscreen_output->AddRef();
@@ -544,14 +546,15 @@ public:
     HRESULT STDMETHODCALLTYPE GetFullscreenDesc(DXGI_SWAP_CHAIN_FULLSCREEN_DESC *out) override
     {
         if (!out) return E_INVALIDARG;
+        if (composition) return DXGI_ERROR_INVALID_CALL;
         *out = fullscreen_desc;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetHwnd(HWND *out) override
     {
         if (!out) return E_INVALIDARG;
-        *out = window;
-        return S_OK;
+        *out = composition ? NULL : window;
+        return composition ? DXGI_ERROR_INVALID_CALL : S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetCoreWindow(REFIID, void **out) override
     {
@@ -1016,9 +1019,9 @@ void Native12SwapChain::RestoreMode()
 bool Native12SwapChain::ForeignAdapter()
 {
     if (foreign_known) return foreign;
-    foreign_known = true;
     foreign = false;
     if (composition || !window || (GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP)) return false;
+    foreign_known = true;
     DXGI_ADAPTER_DESC adapter_desc;
     MONITORINFOEXW info = {};
     info.cbSize = sizeof(info);
@@ -1707,7 +1710,8 @@ void Native12SwapChain::CompleteRecord(UINT slot)
     {
         HANDLE release = release_events[record.buffer];
         NTSTATUS status = STATUS_CANCELLED;
-        if (completed)
+        if (completed && !record.exchange.Window) SetEvent(release);
+        else if (completed)
         {
             ResetEvent(release);
             if (record.composition)
@@ -1810,6 +1814,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     if (FAILED(device->removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
 
     AcquireSRWLockExclusive(&lock);
+    if (composition && window && !IsWindow(window)) window = NULL;
     UINT slot = 0;
     HRESULT hr = StartWorker();
     if (SUCCEEDED(hr)) hr = AcquireRecord(&slot);
@@ -1892,6 +1897,9 @@ HRESULT STDMETHODCALLTYPE Native12CommandQueue::create_swapchain(IDXGIFactory *f
             | DXGI_SWAP_CHAIN_FLAG_RESTRICTED_CONTENT | DXGI_SWAP_CHAIN_FLAG_RESTRICT_SHARED_RESOURCE_DRIVER
             | DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY | DXGI_SWAP_CHAIN_FLAG_FOREGROUND_LAYER
             | DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO | DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO)) return DXGI_ERROR_INVALID_CALL;
+
+    if (!window && (!desc->Width || !desc->Height || (fullscreen_desc && !fullscreen_desc->Windowed)))
+        return DXGI_ERROR_INVALID_CALL;
 
     Native12SwapChain *swapchain = new Native12SwapChain(this, factory, window);
     if (!swapchain) return E_OUTOFMEMORY;

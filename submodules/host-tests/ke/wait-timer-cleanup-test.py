@@ -22,6 +22,7 @@ fixture = kt.PRELUDE + r'''
 #define KI_WAIT_IN_PROGRESS 0
 #define KI_WAIT_COMMITTED 1
 #define KI_WAIT_ABORTED 2
+#define WaitDpc 4
 typedef char CHAR;
 typedef LONG KPRIORITY;
 struct _KTHREAD;
@@ -46,7 +47,7 @@ static void KiIncrementQueueCurrentCount(PKQUEUE Q) { Q->CurrentCount++; }
 /* Readying is the scheduler's business; here it is enough that the thread stops being a waiter */
 static void KiReadyThread(PKTHREAD T) { CHECK(T->ThreadLock); T->State = DeferredReady; }
 '''
-for file, name in [('ke_x.h', 'KiUnlinkTimerFromTable'), ('ke_x.h', 'KxRemoveTreeTimer'), ('dispatch.c', 'KiThreadWaitBlock'), ('dispatch.c', 'KiThreadWaitBlockCount'),
+for file, name in [('ke_x.h', 'KiUnlinkTimerFromTable'), ('ke_x.h', 'KxRemoveTreeTimer'), ('dispatch.c', 'KiWaitBlockObject'), ('dispatch.c', 'KiThreadWaitBlock'), ('dispatch.c', 'KiThreadWaitBlockCount'),
                    ('dispatch.c', 'KiUnlinkOneWaitBlock'), ('dispatch.c', 'KiUnlinkWaitBlocks'), ('dispatch.c', 'KiEndThreadWait'), ('dispatch.c', 'KiUnwaitThread')]:
     fixture += src.definition(file, name)
 fixture += r'''

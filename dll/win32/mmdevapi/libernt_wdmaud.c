@@ -22,6 +22,7 @@
 #include "winternl.h"
 #include "winioctl.h"
 #include "winreg.h"
+#include "devpropdef.h"
 #include "mmsystem.h"
 #include "mmreg.h"
 #include "audiopolicy.h"
@@ -49,7 +50,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 #define REACTOS_DEFAULT_PERIOD 100000
 #define REACTOS_MIN_PERIOD 30000
 #define REACTOS_DEFAULT_BUFFER_FRAMES 4096
-#define REACTOS_MIN_SHARED_BUFFER 220000
+#define REACTOS_SHARED_BUFFER_MARGIN 20000
+#define REACTOS_MAX_PACKET_ALIGNMENT 0x1ff
 #define REACTOS_RENDER_PACKET_COUNT 16
 
 #if defined(WOW64_I386_RUNTIME)
@@ -202,6 +204,9 @@ static DWORD WINAPI reactos_timer_thread(void *param);
 static const GUID wdmaud_category = {STATIC_KSCATEGORY_WDMAUD};
 static const GUID rt_audio_property_set = {STATIC_KSPROPSETID_RtAudio};
 static const GUID audio_property_set = {STATIC_KSPROPSETID_Audio};
+static const GUID topology_property_set = {STATIC_KSPROPSETID_Topology};
+static const GUID volume_node_type = {STATIC_KSNODETYPE_VOLUME};
+static const GUID mute_node_type = {STATIC_KSNODETYPE_MUTE};
 
 static struct reactos_stream *stream_from_handle(stream_handle handle)
 {
@@ -360,200 +365,6 @@ static HRESULT wdmaud_error_hresult(void)
     return HRESULT_FROM_WIN32(error ? error : ERROR_GEN_FAILURE);
 }
 
-static BOOL query_wave_mixer_id(EDataFlow flow, DWORD index, DWORD *mixer_index)
-{
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = device_type_from_flow(flow);
-    info.DeviceIndex = index;
-    if (!wdmaud_ioctl(IOCTL_GETWAVEMIXERID, &info))
-        return FALSE;
-
-    *mixer_index = info.u.MixerId;
-    return TRUE;
-}
-
-static BOOL query_mixer_line(DWORD mixer_index, DWORD component_type,
-                             MIXERLINEW *line)
-{
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(line, sizeof(*line));
-    line->cbStruct = sizeof(*line);
-    line->dwComponentType = component_type;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = MIXER_DEVICE_TYPE;
-    info.DeviceIndex = mixer_index;
-    info.Flags = MIXER_OBJECTF_MIXER | MIXER_GETLINEINFOF_COMPONENTTYPE;
-    info.u.MixLine = *line;
-    if (!wdmaud_ioctl(IOCTL_GETLINEINFO, &info))
-        return FALSE;
-
-    *line = info.u.MixLine;
-    return TRUE;
-}
-
-static BOOL query_render_mixer_line(DWORD mixer_index, MIXERLINEW *line)
-{
-    static const DWORD component_types[] =
-    {
-        MIXERLINE_COMPONENTTYPE_DST_SPEAKERS,
-        MIXERLINE_COMPONENTTYPE_DST_HEADPHONES,
-        MIXERLINE_COMPONENTTYPE_DST_DIGITAL,
-        MIXERLINE_COMPONENTTYPE_DST_LINE
-    };
-    UINT i;
-
-    for (i = 0; i < ARRAY_SIZE(component_types); ++i)
-    {
-        if (query_mixer_line(mixer_index, component_types[i], line))
-            return TRUE;
-    }
-
-    return FALSE;
-}
-
-static BOOL query_mixer_control(DWORD mixer_index, DWORD line_id,
-                                DWORD control_type, MIXERCONTROLW *control)
-{
-    MIXERLINECONTROLSW controls;
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(control, sizeof(*control));
-    control->cbStruct = sizeof(*control);
-
-    ZeroMemory(&controls, sizeof(controls));
-    controls.cbStruct = sizeof(controls);
-    controls.dwLineID = line_id;
-    controls.dwControlType = control_type;
-    controls.cControls = 1;
-    controls.cbmxctrl = sizeof(*control);
-    controls.pamxctrl = control;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = MIXER_DEVICE_TYPE;
-    info.DeviceIndex = mixer_index;
-    info.Flags = MIXER_OBJECTF_MIXER | MIXER_GETLINECONTROLSF_ONEBYTYPE;
-    info.u.MixControls = controls;
-    return wdmaud_ioctl(IOCTL_GETLINECONTROLS, &info);
-}
-
-static HRESULT endpoint_volume_details(
-    const struct reactos_endpoint_volume_state *state, BOOL set,
-    MIXERCONTROLDETAILS_UNSIGNED *values)
-{
-    MIXERCONTROLDETAILS details;
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(&details, sizeof(details));
-    details.cbStruct = sizeof(details);
-    details.dwControlID = state->volume_control_id;
-    details.cChannels = state->volume_control_channels;
-    details.cbDetails = sizeof(*values);
-    details.paDetails = values;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = MIXER_DEVICE_TYPE;
-    info.DeviceIndex = state->mixer_index;
-    info.Flags = MIXER_OBJECTF_MIXER;
-    info.u.MixDetails = details;
-    if (!wdmaud_ioctl(set ? IOCTL_SETCONTROLDETAILS : IOCTL_GETCONTROLDETAILS,
-                      &info))
-    {
-        return wdmaud_error_hresult();
-    }
-
-    return S_OK;
-}
-
-static HRESULT endpoint_mute_details(
-    const struct reactos_endpoint_volume_state *state, BOOL set,
-    MIXERCONTROLDETAILS_BOOLEAN *values)
-{
-    MIXERCONTROLDETAILS details;
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(&details, sizeof(details));
-    details.cbStruct = sizeof(details);
-    details.dwControlID = state->mute_control_id;
-    details.cChannels = state->mute_control_channels;
-    details.cbDetails = sizeof(*values);
-    details.paDetails = values;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = MIXER_DEVICE_TYPE;
-    info.DeviceIndex = state->mixer_index;
-    info.Flags = MIXER_OBJECTF_MIXER;
-    info.u.MixDetails = details;
-    if (!wdmaud_ioctl(set ? IOCTL_SETCONTROLDETAILS : IOCTL_GETCONTROLDETAILS,
-                      &info))
-    {
-        return wdmaud_error_hresult();
-    }
-
-    return S_OK;
-}
-
-HRESULT reactos_endpoint_volume_initialize(
-    const GUID *guid, struct reactos_endpoint_volume_state *state)
-{
-    MIXERCONTROLW volume_control;
-    MIXERCONTROLW mute_control;
-    MIXERLINEW line;
-    EDataFlow flow;
-    DWORD wave_index;
-    char *device;
-
-    if (!guid || !state)
-        return E_POINTER;
-
-    ZeroMemory(state, sizeof(*state));
-    if (!get_device_name_from_guid(guid, &device, &flow))
-        return AUDCLNT_E_DEVICE_INVALIDATED;
-
-    if (!parse_device_name(device, &flow, &wave_index) || flow != eRender)
-    {
-        free(device);
-        return E_NOINTERFACE;
-    }
-    free(device);
-
-    if (!open_wdmaud())
-        return AUDCLNT_E_DEVICE_INVALIDATED;
-    if (!query_wave_mixer_id(flow, wave_index, &state->mixer_index))
-        return wdmaud_error_hresult();
-    if (!query_render_mixer_line(state->mixer_index, &line))
-        return wdmaud_error_hresult();
-    if (!query_mixer_control(state->mixer_index, line.dwLineID,
-                             MIXERCONTROL_CONTROLTYPE_VOLUME,
-                             &volume_control))
-    {
-        return wdmaud_error_hresult();
-    }
-
-    state->channel_count = max(line.cChannels, 1);
-    state->volume_control_channels =
-        (volume_control.fdwControl & MIXERCONTROL_CONTROLF_UNIFORM) ?
-        1 : state->channel_count;
-    state->volume_control_id = volume_control.dwControlID;
-    state->step_count = max(volume_control.Metrics.cSteps, 2);
-
-    if (query_mixer_control(state->mixer_index, line.dwLineID,
-                            MIXERCONTROL_CONTROLTYPE_MUTE,
-                            &mute_control))
-    {
-        state->mute_control_id = mute_control.dwControlID;
-        state->mute_control_channels =
-            (mute_control.fdwControl & MIXERCONTROL_CONTROLF_UNIFORM) ?
-            1 : state->channel_count;
-        state->mute_supported = TRUE;
-    }
-
-    return S_OK;
-}
-
 HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin)
 {
     WDMAUD_DEVICE_INFO info;
@@ -610,12 +421,189 @@ HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin)
     return S_OK;
 }
 
+static BOOL topology_property(HANDLE filter, void *request, ULONG request_size, void *data, ULONG data_size,
+                              ULONG *returned)
+{
+    DWORD bytes = 0;
+    BOOL ret;
+
+    ret = DeviceIoControl(filter, IOCTL_KS_PROPERTY, request, request_size, data, data_size, &bytes, NULL);
+    if (returned)
+        *returned = bytes;
+    return ret;
+}
+
+static KSMULTIPLE_ITEM *topology_list(HANDLE filter, ULONG id, ULONG item_size)
+{
+    KSMULTIPLE_ITEM *items;
+    KSPROPERTY request;
+    ULONG size = 0;
+
+    request.Set = topology_property_set;
+    request.Id = id;
+    request.Flags = KSPROPERTY_TYPE_GET;
+    if (!topology_property(filter, &request, sizeof(request), NULL, 0, &size) && GetLastError() != ERROR_MORE_DATA)
+        size = 0;
+    if (size < sizeof(KSMULTIPLE_ITEM))
+        size = sizeof(KSMULTIPLE_ITEM) + 256 * item_size;
+    if (!(items = malloc(size)))
+        return NULL;
+    if (!topology_property(filter, &request, sizeof(request), items, size, &size) || size < sizeof(*items) ||
+        items->Size > size || items->Count > (items->Size - sizeof(*items)) / item_size)
+    {
+        free(items);
+        return NULL;
+    }
+    return items;
+}
+
+/* Follows the data path from the endpoint's jack pin: upstream for render, downstream for capture */
+static void find_path_nodes(const KSMULTIPLE_ITEM *nodes, const KSMULTIPLE_ITEM *connections, EDataFlow flow,
+                            ULONG pin, ULONG *volume, ULONG *mute)
+{
+    const KSTOPOLOGY_CONNECTION *conn = (const KSTOPOLOGY_CONNECTION *)(connections + 1);
+    const GUID *types = (const GUID *)(nodes + 1);
+    ULONG node = KSFILTER_NODE, node_pin = pin, steps, i;
+
+    *volume = *mute = ~0u;
+    for (steps = 0; steps <= nodes->Count; ++steps)
+    {
+        for (i = 0; i < connections->Count; ++i)
+        {
+            if (flow == eCapture && conn[i].FromNode == node && (node != KSFILTER_NODE || conn[i].FromNodePin == node_pin))
+                break;
+            if (flow == eRender && conn[i].ToNode == node && (node != KSFILTER_NODE || conn[i].ToNodePin == node_pin))
+                break;
+        }
+        if (i == connections->Count)
+            return;
+        node = flow == eCapture ? conn[i].ToNode : conn[i].FromNode;
+        if (node == KSFILTER_NODE || node >= nodes->Count)
+            return;
+        if (*volume == ~0u && IsEqualGUID(&types[node], &volume_node_type))
+            *volume = node;
+        if (*mute == ~0u && IsEqualGUID(&types[node], &mute_node_type))
+            *mute = node;
+    }
+}
+
+static HANDLE open_volume_filter(const struct reactos_endpoint_volume_state *state)
+{
+    assert(state->path);
+    return CreateFileW(state->path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+}
+
+static BOOL node_property(HANDLE filter, ULONG node, ULONG id, ULONG flags, LONG channel, void *data, ULONG size,
+                          ULONG *returned)
+{
+    KSNODEPROPERTY_AUDIO_CHANNEL request;
+
+    ZeroMemory(&request, sizeof(request));
+    request.NodeProperty.Property.Set = audio_property_set;
+    request.NodeProperty.Property.Id = id;
+    request.NodeProperty.Property.Flags = flags | KSPROPERTY_TYPE_TOPOLOGY;
+    request.NodeProperty.NodeId = node;
+    request.Channel = channel;
+    return topology_property(filter, &request, sizeof(request), data, size, returned);
+}
+
+static HRESULT query_volume_range(HANDLE filter, struct reactos_endpoint_volume_state *state)
+{
+    BYTE buffer[sizeof(KSPROPERTY_DESCRIPTION) + sizeof(KSPROPERTY_MEMBERSHEADER) + 8 * sizeof(KSPROPERTY_STEPPING_LONG)];
+    KSPROPERTY_DESCRIPTION *desc = (KSPROPERTY_DESCRIPTION *)buffer;
+    KSPROPERTY_MEMBERSHEADER *members = (KSPROPERTY_MEMBERSHEADER *)(desc + 1);
+    KSPROPERTY_STEPPING_LONG *range = (KSPROPERTY_STEPPING_LONG *)(members + 1);
+    ULONG returned = 0;
+
+    if (!node_property(filter, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_BASICSUPPORT, 0,
+                       buffer, sizeof(buffer), &returned))
+        return wdmaud_error_hresult();
+    if (returned < sizeof(*desc) + sizeof(*members) + sizeof(*range) || !desc->MembersListCount ||
+        members->MembersSize != sizeof(*range) || !members->MembersCount ||
+        !(members->MembersFlags & KSPROPERTY_MEMBER_STEPPEDRANGES) ||
+        range->Bounds.SignedMinimum >= range->Bounds.SignedMaximum || range->SteppingDelta <= 0)
+        return E_UNEXPECTED;
+
+    state->channel_count = (members->Flags & KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL) ? members->MembersCount : 1;
+    state->min_db = range->Bounds.SignedMinimum / 65536.0f;
+    state->max_db = range->Bounds.SignedMaximum / 65536.0f;
+    state->increment_db = range->SteppingDelta / 65536.0f;
+    return S_OK;
+}
+
+HRESULT reactos_endpoint_volume_initialize(
+    const GUID *guid, struct reactos_endpoint_volume_state *state)
+{
+    KSMULTIPLE_ITEM *nodes = NULL, *connections = NULL;
+    EDataFlow flow;
+    HANDLE filter;
+    char *device;
+    ULONG pin;
+    HRESULT hr;
+
+    if (!guid || !state)
+        return E_POINTER;
+
+    ZeroMemory(state, sizeof(*state));
+    if (!get_device_name_from_guid(guid, &device, &flow))
+        return AUDCLNT_E_DEVICE_INVALIDATED;
+    free(device);
+    if (FAILED(hr = reactos_wave_connector(guid, &state->path, &pin)))
+        return hr == E_NOTFOUND ? E_NOINTERFACE : hr;
+    if (state->path[0] == '\\' && state->path[1] == '?' && state->path[2] == '?' && state->path[3] == '\\')
+        state->path[1] = '\\';
+    /* No handle stays open on the filter: one would keep its device from being removed */
+    filter = open_volume_filter(state);
+    if (filter == INVALID_HANDLE_VALUE)
+    {
+        hr = wdmaud_error_hresult();
+        reactos_endpoint_volume_release(state);
+        return hr;
+    }
+
+    nodes = topology_list(filter, KSPROPERTY_TOPOLOGY_NODES, sizeof(GUID));
+    connections = topology_list(filter, KSPROPERTY_TOPOLOGY_CONNECTIONS, sizeof(KSTOPOLOGY_CONNECTION));
+    if (nodes && connections)
+        find_path_nodes(nodes, connections, flow, pin, &state->volume_node, &state->mute_node);
+    free(nodes);
+    free(connections);
+    if (!nodes || !connections)
+        hr = E_UNEXPECTED;
+    else if (state->volume_node == ~0u)
+        hr = E_NOINTERFACE;
+    else
+        hr = query_volume_range(filter, state);
+    CloseHandle(filter);
+    if (FAILED(hr))
+    {
+        reactos_endpoint_volume_release(state);
+        return hr;
+    }
+    state->mute_supported = state->mute_node != ~0u;
+    if (!(state->levels = calloc(state->channel_count, sizeof(*state->levels))))
+    {
+        reactos_endpoint_volume_release(state);
+        return E_OUTOFMEMORY;
+    }
+    assert(state->channel_count && state->min_db < state->max_db && state->increment_db > 0.0f);
+    return S_OK;
+}
+
+void reactos_endpoint_volume_release(struct reactos_endpoint_volume_state *state)
+{
+    free(state->path);
+    state->path = NULL;
+    free(state->levels);
+    state->levels = NULL;
+}
+
 HRESULT reactos_endpoint_volume_get(
     const struct reactos_endpoint_volume_state *state, float *levels,
     UINT count)
 {
-    MIXERCONTROLDETAILS_UNSIGNED *values;
-    HRESULT hr;
+    HRESULT hr = S_OK;
+    HANDLE filter;
+    LONG level;
     UINT i;
 
     if (!state || !levels)
@@ -623,30 +611,30 @@ HRESULT reactos_endpoint_volume_get(
     if (count != state->channel_count)
         return E_INVALIDARG;
 
-    values = calloc(state->volume_control_channels, sizeof(*values));
-    if (!values)
-        return E_OUTOFMEMORY;
-
-    hr = endpoint_volume_details(state, FALSE, values);
-    if (SUCCEEDED(hr))
+    if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
+        return wdmaud_error_hresult();
+    for (i = 0; i < count; ++i)
     {
-        for (i = 0; i < count; ++i)
+        if (!node_property(filter, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_GET, i,
+                           &level, sizeof(level), NULL))
         {
-            levels[i] = min(values[state->volume_control_channels == 1 ? 0 : i].dwValue,
-                            0xffff) / 65535.0f;
+            hr = wdmaud_error_hresult();
+            break;
         }
+        /* the node holds 16.16 dB: keep the caller's own float while the node still has it */
+        levels[i] = level == (LONG)(state->levels[i] * 65536.0f) ? state->levels[i] : level / 65536.0f;
     }
-
-    free(values);
+    CloseHandle(filter);
     return hr;
 }
 
 HRESULT reactos_endpoint_volume_set(
-    const struct reactos_endpoint_volume_state *state, const float *levels,
+    struct reactos_endpoint_volume_state *state, const float *levels,
     UINT count)
 {
-    MIXERCONTROLDETAILS_UNSIGNED *values;
-    HRESULT hr;
+    HRESULT hr = S_OK;
+    HANDLE filter;
+    LONG level;
     UINT i;
 
     if (!state || !levels)
@@ -656,71 +644,65 @@ HRESULT reactos_endpoint_volume_set(
 
     for (i = 0; i < count; ++i)
     {
-        if (levels[i] < 0.0f || levels[i] > 1.0f)
+        if (levels[i] < state->min_db || levels[i] > state->max_db)
             return E_INVALIDARG;
     }
-
-    values = calloc(state->volume_control_channels, sizeof(*values));
-    if (!values)
-        return E_OUTOFMEMORY;
-
-    for (i = 0; i < state->volume_control_channels; ++i)
-        values[i].dwValue = (DWORD)(levels[i] * 65535.0f + 0.5f);
-
-    hr = endpoint_volume_details(state, TRUE, values);
-    free(values);
+    if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
+        return wdmaud_error_hresult();
+    for (i = 0; i < count; ++i)
+    {
+        level = (LONG)(levels[i] * 65536.0f);
+        if (!node_property(filter, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_SET, i,
+                           &level, sizeof(level), NULL))
+        {
+            hr = wdmaud_error_hresult();
+            break;
+        }
+        state->levels[i] = levels[i];
+    }
+    CloseHandle(filter);
     return hr;
 }
 
 HRESULT reactos_endpoint_mute_get(
     const struct reactos_endpoint_volume_state *state, BOOL *mute)
 {
-    MIXERCONTROLDETAILS_BOOLEAN *values;
-    HRESULT hr;
-    UINT i;
+    BOOL value = FALSE;
+    HRESULT hr = S_OK;
+    HANDLE filter;
 
     if (!state || !mute)
         return E_POINTER;
     if (!state->mute_supported)
         return E_NOTIMPL;
-
-    values = calloc(state->mute_control_channels, sizeof(*values));
-    if (!values)
-        return E_OUTOFMEMORY;
-
-    hr = endpoint_mute_details(state, FALSE, values);
-    if (SUCCEEDED(hr))
-    {
-        *mute = FALSE;
-        for (i = 0; i < state->mute_control_channels; ++i)
-            *mute = *mute || values[i].fValue;
-    }
-
-    free(values);
+    if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
+        return wdmaud_error_hresult();
+    if (node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
+                      &value, sizeof(value), NULL))
+        *mute = value ? TRUE : FALSE;
+    else
+        hr = wdmaud_error_hresult();
+    CloseHandle(filter);
     return hr;
 }
 
 HRESULT reactos_endpoint_mute_set(
     const struct reactos_endpoint_volume_state *state, BOOL mute)
 {
-    MIXERCONTROLDETAILS_BOOLEAN *values;
-    HRESULT hr;
-    UINT i;
+    BOOL value = mute ? TRUE : FALSE;
+    HRESULT hr = S_OK;
+    HANDLE filter;
 
     if (!state)
         return E_POINTER;
     if (!state->mute_supported)
         return E_NOTIMPL;
-
-    values = calloc(state->mute_control_channels, sizeof(*values));
-    if (!values)
-        return E_OUTOFMEMORY;
-
-    for (i = 0; i < state->mute_control_channels; ++i)
-        values[i].fValue = mute;
-
-    hr = endpoint_mute_details(state, TRUE, values);
-    free(values);
+    if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
+        return wdmaud_error_hresult();
+    if (!node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, -1,
+                       &value, sizeof(value), NULL))
+        hr = wdmaud_error_hresult();
+    CloseHandle(filter);
     return hr;
 }
 
@@ -930,7 +912,11 @@ static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENS
         }
     }
 
-    preferred = RosSoundChooseBestLegacyFormat(formats);
+    /* Win11 opens capture endpoints at 44.1 kHz and render endpoints at 48 kHz when the pin admits both */
+    if (parsed_flow == eCapture && (formats & WAVE_FORMAT_4S16))
+        preferred = WAVE_FORMAT_4S16;
+    else
+        preferred = RosSoundChooseBestLegacyFormat(formats);
     if (preferred)
         RosSoundLegacyFlagToWaveFormatFields(preferred, &samples_per_sec, &bits_per_sample, &channels);
     else if (query_preferred_wave_format(parsed_flow, index, fmt))
@@ -949,6 +935,171 @@ static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENS
     fmt->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
 
     return TRUE;
+}
+
+static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
+{
+    WDMAUD_DEVICE_INFO info;
+    WCHAR *buffer;
+    ULONG size;
+
+    if (!open_wdmaud())
+        return NULL;
+
+    ZeroMemory(&info, sizeof(info));
+    info.DeviceType = device_type_from_flow(flow);
+    info.DeviceIndex = index;
+    if (!wdmaud_ioctl(IOCTL_QUERYDEVICEINTERFACESTRING, &info))
+        return NULL;
+    size = info.u.Interface.DeviceInterfaceStringSize;
+    if (size < 5 * sizeof(WCHAR) || size % sizeof(WCHAR) || !(buffer = malloc(size)))
+        return NULL;
+
+    ZeroMemory(&info, sizeof(info));
+    info.DeviceType = device_type_from_flow(flow);
+    info.DeviceIndex = index;
+    info.u.Interface.DeviceInterfaceString = buffer;
+    info.u.Interface.DeviceInterfaceStringSize = size;
+    if (!wdmaud_ioctl(IOCTL_QUERYDEVICEINTERFACESTRING, &info))
+    {
+        free(buffer);
+        return NULL;
+    }
+    buffer[size / sizeof(WCHAR) - 1] = 0;
+    /* wdmaud names the interface by its kernel link, \??\..., which SetupAPI only accepts as \\?\... */
+    if (buffer[0] == '\\' && buffer[1] == '?' && buffer[2] == '?' && buffer[3] == '\\')
+        buffer[1] = '\\';
+    return buffer;
+}
+
+static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
+{
+    static const PROPERTYKEY deviceinterface_key = {
+        {0x233164c8, 0x1b2c, 0x4c7d, {0xbc, 0x68, 0xb6, 0x71, 0x68, 0x7a, 0x25, 0x67}}, 1
+    };
+    static const WCHAR prefix[] = L"{2}.";
+    EDataFlow flow;
+    DWORD index;
+    WCHAR *path;
+    unsigned int size;
+
+    assert(params && params->prop && params->value && params->buffer_size);
+    if (!IsEqualGUID(&params->prop->fmtid, &deviceinterface_key.fmtid) || params->prop->pid != deviceinterface_key.pid ||
+        !parse_device_name(params->device, &flow, &index) || is_loopback_device_name(params->device) ||
+        flow != params->flow)
+        return E_NOTIMPL;
+    if (!(path = wave_filter_path(flow, index)))
+        return E_NOTIMPL;
+
+    size = (unsigned int)((ARRAY_SIZE(prefix) - 1 + wcslen(path) + 1) * sizeof(WCHAR));
+    if (!params->buffer || *params->buffer_size < size)
+    {
+        *params->buffer_size = size;
+        free(path);
+        return E_NOT_SUFFICIENT_BUFFER;
+    }
+    swprintf(params->buffer, size / sizeof(WCHAR), L"%ls%ls", prefix, path);
+    free(path);
+    params->value->vt = VT_LPWSTR;
+    params->value->pwszVal = params->buffer;
+    return S_OK;
+}
+
+static BOOL query_packet_constraints(EDataFlow flow, DWORD index, KSAUDIO_PACKETSIZE_CONSTRAINTS *constraints)
+{
+    SP_DEVICE_INTERFACE_DATA iface;
+    DEVPROPTYPE type = 0;
+    DWORD size = 0;
+    BYTE *data = NULL;
+    HDEVINFO set;
+    WCHAR *path;
+    BOOL ret = FALSE;
+
+    assert(constraints);
+    if (!(path = wave_filter_path(flow, index)))
+        return FALSE;
+    set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    if (set == INVALID_HANDLE_VALUE)
+    {
+        free(path);
+        return FALSE;
+    }
+    iface.cbSize = sizeof(iface);
+    if (SetupDiOpenDeviceInterfaceW(set, path, 0, &iface) &&
+        !SetupDiGetDeviceInterfacePropertyW(set, &iface, &DEVPKEY_KsAudio_PacketSize_Constraints, &type,
+                                            NULL, 0, &size, 0) &&
+        GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
+        size >= FIELD_OFFSET(KSAUDIO_PACKETSIZE_CONSTRAINTS, ProcessingModeConstraints) &&
+        (data = malloc(size)) &&
+        SetupDiGetDeviceInterfacePropertyW(set, &iface, &DEVPKEY_KsAudio_PacketSize_Constraints, &type,
+                                           data, size, &size, 0) &&
+        type == DEVPROP_TYPE_BINARY &&
+        size >= FIELD_OFFSET(KSAUDIO_PACKETSIZE_CONSTRAINTS, ProcessingModeConstraints))
+    {
+        ZeroMemory(constraints, sizeof(*constraints));
+        memcpy(constraints, data, FIELD_OFFSET(KSAUDIO_PACKETSIZE_CONSTRAINTS, ProcessingModeConstraints));
+        ret = constraints->MinPacketPeriodInHns &&
+              constraints->PacketSizeFileAlignment <= REACTOS_MAX_PACKET_ALIGNMENT &&
+              !(constraints->PacketSizeFileAlignment & (constraints->PacketSizeFileAlignment + 1));
+    }
+    if (!ret)
+        TRACE("No packet size constraints on %s, error %lu\n", debugstr_w(path), GetLastError());
+    free(data);
+    SetupDiDestroyDeviceInfoList(set);
+    free(path);
+    return ret;
+}
+
+static UINT32 align_packet_frames(UINT64 frames, ULONG alignment, UINT32 block_align)
+{
+    UINT64 bytes = (frames * block_align + alignment) & ~(UINT64)alignment;
+
+    return (UINT32)min((bytes + block_align - 1) / block_align, (UINT64)MAXDWORD);
+}
+
+static REFERENCE_TIME packet_frames_to_hns(UINT32 frames, UINT32 rate)
+{
+    return ((REFERENCE_TIME)frames * 10000000 + rate / 2) / rate;
+}
+
+static void get_packet_periods(EDataFlow flow, DWORD index, const WAVEFORMATEX *device_format,
+                               REFERENCE_TIME *def_period, REFERENCE_TIME *min_period)
+{
+    KSAUDIO_PACKETSIZE_CONSTRAINTS constraints;
+    UINT32 rate = device_format->nSamplesPerSec;
+    UINT32 block_align = device_format->nBlockAlign;
+    UINT64 min_frames;
+
+    assert(def_period && min_period);
+    *def_period = REACTOS_DEFAULT_PERIOD;
+    *min_period = REACTOS_MIN_PERIOD;
+    if (!rate || !block_align || !query_packet_constraints(flow, index, &constraints))
+        return;
+
+    min_frames = ((UINT64)constraints.MinPacketPeriodInHns * rate + 10000000 - 1) / 10000000;
+    *def_period = packet_frames_to_hns(
+        align_packet_frames((UINT64)rate * REACTOS_DEFAULT_PERIOD / 10000000, constraints.PacketSizeFileAlignment,
+                            block_align),
+        rate);
+    *min_period = packet_frames_to_hns(align_packet_frames(min_frames, constraints.PacketSizeFileAlignment, block_align),
+                                       rate);
+    *min_period = min(*min_period, *def_period);
+    assert(*min_period > 0 && *min_period <= *def_period);
+}
+
+static REFERENCE_TIME get_default_packet_period(EDataFlow flow, DWORD index, const WAVEFORMATEX *device_format)
+{
+    REFERENCE_TIME def_period, min_period;
+
+    get_packet_periods(flow, index, device_format, &def_period, &min_period);
+    return def_period;
+}
+
+static UINT32 period_hns_to_frames(REFERENCE_TIME period, UINT32 rate)
+{
+    UINT32 frames = (UINT32)(((UINT64)period * rate + 5000000) / 10000000);
+
+    return frames ? frames : 1;
 }
 
 static WORD valid_bits_from_format(const WAVEFORMATEX *fmt)
@@ -2602,9 +2753,8 @@ static HRESULT create_shared_capture_transport(
     stream->frame_size = format->Format.nBlockAlign;
     stream->device_frame_size = format->Format.nBlockAlign;
     stream->buffer_frames = REACTOS_DEFAULT_BUFFER_FRAMES;
-    stream->period_frames = (UINT32)((UINT64)format->Format.nSamplesPerSec * REACTOS_DEFAULT_PERIOD / 10000000ULL);
-    if (!stream->period_frames)
-        stream->period_frames = 1;
+    stream->period_frames = period_hns_to_frames(get_default_packet_period(eCapture, endpoint_index, &format->Format),
+                                                 format->Format.nSamplesPerSec);
     stream->device_period_frames = stream->period_frames;
     stream->volume_passthrough = TRUE;
     stream->capture_sink = sink;
@@ -2672,11 +2822,8 @@ static HRESULT create_shared_render_transport(
     stream->frame_size = format->Format.nBlockAlign;
     stream->device_frame_size = format->Format.nBlockAlign;
     stream->buffer_frames = REACTOS_DEFAULT_BUFFER_FRAMES;
-    stream->period_frames = (UINT32)(
-        (UINT64)format->Format.nSamplesPerSec * REACTOS_DEFAULT_PERIOD /
-        10000000ULL);
-    if (!stream->period_frames)
-        stream->period_frames = 1;
+    stream->period_frames = period_hns_to_frames(get_default_packet_period(eRender, endpoint_index, &format->Format),
+                                                 format->Format.nSamplesPerSec);
     stream->device_period_frames = stream->period_frames;
     stream->volume_passthrough = TRUE;
     stream->event = completion_event; /* Borrowed from the shared engine. */
@@ -2690,6 +2837,8 @@ static HRESULT create_shared_render_transport(
     }
     if (FAILED(hr = open_stream_pin(stream)))
         goto failed;
+    if (stream->rt_enabled)
+        stream->buffer_frames = stream->rt_buffer_frames;
     if (!initialize_render_queue(stream))
     {
         hr = E_OUTOFMEMORY;
@@ -2750,6 +2899,9 @@ static UINT32 shared_render_transport_writable_frames(void *transport)
     EnterCriticalSection(&stream->lock);
     writable = stream->padding < stream->buffer_frames ?
                    stream->buffer_frames - stream->padding : 0;
+    if (stream->rt_enabled && !stream->rt_refill_ready)
+        writable = stream->padding < stream->rt_period_frames ?
+                       min(writable, stream->rt_period_frames - stream->padding) : 0;
     LeaveCriticalSection(&stream->lock);
     return writable;
 }
@@ -2878,6 +3030,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     struct reactos_stream *stream;
     WAVEFORMATEXTENSIBLE mix;
     UINT64 duration_frames;
+    REFERENCE_TIME def_period;
     BOOL capture_conversion = FALSE;
     BOOL render_conversion = FALSE;
     BOOL shared_render;
@@ -2966,18 +3119,15 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
         stream->capture_conversion = capture_conversion;
         stream->render_conversion = render_conversion;
     }
-    stream->period_frames = (UINT32)(((UINT64)params->fmt->nSamplesPerSec *
-                                      REACTOS_DEFAULT_PERIOD) / 10000000);
-    if (!stream->period_frames)
-        stream->period_frames = 1;
-    stream->device_period_frames = (UINT32)(((UINT64)stream->device_format.Format.nSamplesPerSec *
-                                             REACTOS_DEFAULT_PERIOD) / 10000000);
+    def_period = get_default_packet_period(loopback ? eRender : flow, index, &stream->device_format.Format);
+    stream->period_frames = period_hns_to_frames(def_period, params->fmt->nSamplesPerSec);
+    stream->device_period_frames = period_hns_to_frames(def_period, stream->device_format.Format.nSamplesPerSec);
     if (exclusive_event)
         stream->device_period_frames = (UINT32)(((UINT64)stream->device_format.Format.nSamplesPerSec *
                                                  params->period + 5000000) / 10000000);
     if (!stream->device_period_frames)
         stream->device_period_frames = 1;
-    if (params->duration <= 0 ||
+    if (params->duration < 0 ||
         (UINT64)params->duration >
             (UINT64)MAXDWORD * 10000000ULL /
                 params->fmt->nSamplesPerSec)
@@ -2991,10 +3141,10 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
                                 (UINT32)duration_frames :
                                 REACTOS_DEFAULT_BUFFER_FRAMES;
 
-    if (shared_render)
+    if (shared_render || (flow == eCapture && params->share == AUDCLNT_SHAREMODE_SHARED && !loopback))
     {
         UINT32 minimum_frames = (UINT32)((UINT64)params->fmt->nSamplesPerSec *
-                                         REACTOS_MIN_SHARED_BUFFER / 10000000ULL);
+                                         (2 * def_period + REACTOS_SHARED_BUFFER_MARGIN) / 10000000ULL);
 
         stream->buffer_frames = duration_frames > minimum_frames ?
                                     (UINT32)duration_frames : minimum_frames;
@@ -3776,8 +3926,6 @@ static NTSTATUS reactos_release_render_buffer(struct release_render_buffer_param
             stream->render_device_frames += device_frames;
         }
         LeaveCriticalSection(&stream->lock);
-        if (stream->event)
-            SetEvent(stream->event);
         params->result = hr;
         return STATUS_SUCCESS;
     }
@@ -3812,8 +3960,6 @@ static NTSTATUS reactos_release_render_buffer(struct release_render_buffer_param
     LeaveCriticalSection(&stream->lock);
     if (params->written_frames && stream->render_wake_event)
         SetEvent(stream->render_wake_event);
-    if (stream->event)
-        SetEvent(stream->event);
     params->result = S_OK;
     return STATUS_SUCCESS;
 }
@@ -4080,6 +4226,10 @@ static void capture_ring_append(struct reactos_stream *stream, const BYTE *frame
     stream->capture_ring_frames += count;
     stream->capture_ring_qpc_100ns = query_performance_time_100ns();
     stream->padding = stream->capture_ring_frames + stream->capture_frames;
+}
+
+static void signal_capture_packet(struct reactos_stream *stream)
+{
     if (stream->event && stream->capture_ring_frames >= capture_packet_frames(stream))
         SetEvent(stream->event);
 }
@@ -4102,13 +4252,16 @@ static void capture_store_device_frames(struct reactos_stream *stream, const BYT
 
 static void reactos_shared_capture_timer_loop(struct reactos_stream *stream)
 {
+    HANDLE wait_handles[2] = {stream->stop_event, reactos_shared_capture_get_event(stream->shared_capture)};
     struct reactos_shared_capture_read_result result;
-    BOOL device_action;
+    BOOL device_action, appended;
     UINT32 frames;
+    DWORD wait;
 
-    while (WaitForSingleObject(stream->stop_event, 5) == WAIT_TIMEOUT)
+    while ((wait = WaitForMultipleObjects(2, wait_handles, FALSE, 5)) == WAIT_TIMEOUT || wait == WAIT_OBJECT_0 + 1)
     {
         device_action = FALSE;
+        appended = FALSE;
         EnterCriticalSection(&stream->lock);
         if (stream->closing || !stream->started)
         {
@@ -4125,8 +4278,13 @@ static void reactos_shared_capture_timer_loop(struct reactos_stream *stream)
             if (result.device_action)
                 device_action = TRUE;
             if (frames)
+            {
                 capture_store_device_frames(stream, stream->device_buffer, frames);
+                appended = TRUE;
+            }
         } while (frames == stream->device_period_frames);
+        if (appended)
+            signal_capture_packet(stream);
         if (result.invalidated)
         {
             stream->started = FALSE;
@@ -4168,6 +4326,7 @@ static void reactos_capture_timer_loop(struct reactos_stream *stream)
             break;
         }
         capture_store_device_frames(stream, stream->device_buffer, used / stream->device_frame_size);
+        signal_capture_packet(stream);
         LeaveCriticalSection(&stream->lock);
     }
 }
@@ -4176,6 +4335,7 @@ static void reactos_capture_rt_timer_loop(struct reactos_stream *stream)
 {
     HANDLE waits[2] = { stream->stop_event, stream->rt_event };
     UINT32 device_frame, available, frames, first;
+    BOOL appended;
 
     while (stream_from_handle((stream_handle)(ULONG_PTR)stream))
     {
@@ -4196,6 +4356,7 @@ static void reactos_capture_rt_timer_loop(struct reactos_stream *stream)
         MemoryBarrier();
 
         available = (device_frame + stream->rt_buffer_frames - stream->rt_capture_frame) % stream->rt_buffer_frames;
+        appended = available != 0;
         while (available)
         {
             frames = min(available, stream->device_period_frames);
@@ -4208,6 +4369,8 @@ static void reactos_capture_rt_timer_loop(struct reactos_stream *stream)
             capture_store_device_frames(stream, stream->device_buffer, frames);
             available -= frames;
         }
+        if (appended)
+            signal_capture_packet(stream);
         LeaveCriticalSection(&stream->lock);
     }
 }
@@ -4329,7 +4492,7 @@ static void reactos_shared_render_timer_loop(struct reactos_stream *stream)
             LeaveCriticalSection(&stream->lock);
             break;
         }
-        if (stream->event && (!stream->started || padding < stream->buffer_frames))
+        if (stream->event && (!stream->started || (wait == WAIT_OBJECT_0 + 1 && padding < stream->buffer_frames)))
             SetEvent(stream->event);
         LeaveCriticalSection(&stream->lock);
     }
@@ -4440,10 +4603,17 @@ static NTSTATUS reactos_get_mix_format(struct get_mix_format_params *params)
 
 static NTSTATUS reactos_get_device_period(struct get_device_period_params *params)
 {
+    REFERENCE_TIME def_period = REACTOS_DEFAULT_PERIOD, min_period = REACTOS_MIN_PERIOD;
+    WAVEFORMATEXTENSIBLE mix;
+    EDataFlow flow;
+    DWORD index;
+
+    if (parse_device_name(params->device, &flow, &index) && fill_mix_format(params->device, params->flow, &mix))
+        get_packet_periods(flow, index, &mix.Format, &def_period, &min_period);
     if (params->def_period)
-        *params->def_period = REACTOS_DEFAULT_PERIOD;
+        *params->def_period = def_period;
     if (params->min_period)
-        *params->min_period = REACTOS_MIN_PERIOD;
+        *params->min_period = min_period;
     params->result = S_OK;
     return STATUS_SUCCESS;
 }
@@ -4811,7 +4981,7 @@ NTSTATUS reactos_mmdevapi_call(unsigned int code, void *args)
         case get_prop_value:
         {
             struct get_prop_value_params *params = args;
-            params->result = E_NOTIMPL;
+            params->result = reactos_get_prop_value(params);
             return STATUS_SUCCESS;
         }
 

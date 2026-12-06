@@ -14,7 +14,8 @@ DxgkAdapterMapRangeAssigned(
     _In_opt_ PCM_RESOURCE_LIST TranslatedResources,
     _In_ PHYSICAL_ADDRESS TranslatedAddress,
     _In_ ULONG Length,
-    _In_ BOOLEAN InIoSpace);
+    _In_ BOOLEAN InIoSpace,
+    _In_ BOOLEAN RequireAssigned);
 
 BOOLEAN
 DxgkAdapterHasMemoryResources(

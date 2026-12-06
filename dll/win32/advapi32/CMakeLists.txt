@@ -16,8 +16,10 @@ add_rpc_files(client
     ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/winreg.idl)
 
 list(APPEND SOURCE
+    misc/appmgmt.c
+    misc/traceguids.c
     misc/dllmain.c
-    misc/efs.c
+    misc/encryption.c
     misc/evntrace.c
     misc/hwprofiles.c
     misc/logon.c
@@ -32,6 +34,7 @@ list(APPEND SOURCE
     sec/ac.c
     sec/audit.c
     sec/lsa.c
+    sec/credprotect.c
     sec/misc.c
     sec/safer.c
     sec/sec.c

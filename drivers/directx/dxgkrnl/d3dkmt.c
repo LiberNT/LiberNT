@@ -335,7 +335,10 @@ DxgkpInitializeSharedObjectTypes(VOID)
 
     if (!NT_SUCCESS(Status))
         return Status;
-    return DxgkSwapChainInitialize();
+    Status = DxgkSwapChainInitialize();
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return DxgkCompositionSurfaceInitialize();
 }
 
 NTSTATUS
@@ -688,6 +691,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE:
         case IOCTL_RXGK_OUTPUTDUPL:
         case IOCTL_RXGK_SWAPCHAIN:
+        case IOCTL_RXGK_COMPOSITIONSURFACE:
         case IOCTL_DXGKRNL_GET_DOD_INIT_ENTRY:
             return DXGK_CAPS_CORE_LEVEL_WDDM_1_2;
 
@@ -11513,28 +11517,48 @@ DxgkSubmitCommand(
          */
         ULONGLONG Deadline = KeQueryInterruptTime() +
                              (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
+        BOOLEAN ProgressArmed = FALSE;
 
         for (;;)
         {
+            NTSTATUS RoomStatus;
+
             Status = VidSchSubmitCommandVirtual(Adapter, Context, SubmitCommand->Commands, SubmitCommand->CommandLength, SubmitCommand->pPrivateDriverData, SubmitCommand->PrivateDriverDataSize, SubmitCommand->Flags.NullRendering != 0, SubmitCommand->Flags.PresentRedirected != 0, SubmitCommand->NumPrimaries, SubmitCommand->WrittenPrimaries);
             if (Status == STATUS_RETRY)
             {
+                ASSERT(KmdTransaction);
                 Status = DxgkYieldKmdTransactionForContextRoom(
                              Adapter,
                              Context,
                              Deadline,
                              &KmdTransaction);
-                if (!NT_SUCCESS(Status))
+                if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
                     break;
-                if (!DxgkpDeviceExecutionActive(Device) ||
-                    InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0)
+                RoomStatus = VidSchPolicySubmitRoomStatus(DxgkpDeviceExecutionActive(Device),
+                                                          InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0,
+                                                          PsIsThreadTerminating(PsGetCurrentThread()));
+                if (RoomStatus != STATUS_PENDING)
                 {
-                    Status = STATUS_DEVICE_REMOVED;
+                    Status = RoomStatus;
                     break;
                 }
+                if (Status == STATUS_DEVICE_BUSY)
+                {
+                    ASSERT(!KmdTransaction);
+                    Deadline = KeQueryInterruptTime() +
+                               (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
+                    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                    {
+                        Status = STATUS_DELETE_PENDING;
+                        break;
+                    }
+                    KmdTransaction = TRUE;
+                }
+                ASSERT(KmdTransaction);
+                ProgressArmed = FALSE;
                 continue;
             }
-            if (Status != STATUS_DEVICE_BUSY || KeQueryInterruptTime() >= Deadline)
+            if (Status != STATUS_DEVICE_BUSY)
                 break;
             /*
              * Back-pressure only makes sense while the device can still drain.
@@ -11544,12 +11568,33 @@ DxgkSubmitCommand(
              * submit, which is what dragged the post-failure scenes down to
              * 5 FPS.  Report the loss immediately instead.
              */
-            if (!DxgkpDeviceExecutionActive(Device))
+            RoomStatus = VidSchPolicySubmitRoomStatus(DxgkpDeviceExecutionActive(Device),
+                                                      InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0,
+                                                      PsIsThreadTerminating(PsGetCurrentThread()));
+            if (RoomStatus != STATUS_PENDING)
             {
-                Status = STATUS_DEVICE_REMOVED;
+                Status = RoomStatus;
                 break;
             }
             DxgkContextOrderKickContext(Context);
+            if (ProgressArmed)
+            {
+                LARGE_INTEGER Slice;
+
+                ASSERT(KmdTransaction);
+                DxgkEndKmdTransaction(Adapter);
+                KmdTransaction = FALSE;
+                Slice.QuadPart = -(LONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000LL;
+                (VOID)KeWaitForSingleObject(&Adapter->FenceProgressEvent, Executive, KernelMode, FALSE, &Slice);
+                if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                {
+                    Status = STATUS_DELETE_PENDING;
+                    break;
+                }
+                KmdTransaction = TRUE;
+            }
+            KeClearEvent(&Adapter->FenceProgressEvent);
+            ProgressArmed = TRUE;
         }
     }
     if (KmdTransaction)
@@ -14280,6 +14325,25 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
+        case IOCTL_RXGK_COMPOSITIONSURFACE:
+        {
+            if (!KmtRequest->Internal ||
+                KmtRequest->RequestorMode != KernelMode)
+            {
+                return STATUS_ACCESS_DENIED;
+            }
+            if (InputLength < RXGK_COMPOSITIONSURFACE_PACKET_V1_SIZE ||
+                OutputLength < RXGK_COMPOSITIONSURFACE_PACKET_V1_SIZE ||
+                SystemBuffer == NULL)
+            {
+                return STATUS_BUFFER_TOO_SMALL;
+            }
+            Status = DxgkCompositionSurfaceCreate((PRXGK_COMPOSITIONSURFACE_PACKET)SystemBuffer);
+            if (NT_SUCCESS(Status))
+                KmtRequest->Information = RXGK_COMPOSITIONSURFACE_PACKET_V1_SIZE;
+            return Status;
+        }
+
         case IOCTL_RXGK_OUTPUTDUPL:
         {
             if (!KmtRequest->Internal ||
@@ -15701,6 +15765,7 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_D3DKMT_SHAREOBJECTS:
         case IOCTL_RXGK_OUTPUTDUPL:
         case IOCTL_RXGK_SWAPCHAIN:
+        case IOCTL_RXGK_COMPOSITIONSURFACE:
         case IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE:
         case IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER:
         case IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER:
@@ -15913,6 +15978,24 @@ DxgkDispatchDeviceControl(
 
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_RXGK_QUERY_MONITOR_DESCRIPTOR)
         return DxgkpChildQueryMonitorDescriptor(DeviceObject, Irp);
+
+    if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_GRAPHICSPOWER_REGISTER)
+    {
+        if (Stack->MajorFunction != IRP_MJ_INTERNAL_DEVICE_CONTROL ||
+            Irp->RequestorMode != KernelMode ||
+            !DxgkpIsAdapterFdo(DeviceObject))
+        {
+            Status = STATUS_INVALID_DEVICE_REQUEST;
+            Irp->IoStatus.Information = 0;
+        }
+        else
+        {
+            Status = DxgkpSharedPowerRegister(DXGKRNL_ADAPTER_FROM_DEVOBJ(DeviceObject), Irp);
+        }
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
 
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_ACPI_EVAL_METHOD &&
         DeviceObject->DeviceExtension != NULL &&

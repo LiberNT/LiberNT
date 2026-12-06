@@ -139,6 +139,7 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
     VOID NTAPI GetResourceInformation();
     NTSTATUS NTAPI GetVendorRevisionId();
     NTSTATUS NTAPI TransferInitVerbs(IN PDEVICE_OBJECT DeviceObject);
+    NTSTATUS NTAPI EnableFullCodec(IN PDEVICE_OBJECT DeviceObject);
     NTSTATUS NTAPI ReadRegistryKey(IN PDEVICE_OBJECT DeviceObject, IN LPCWSTR KeyName, IN ULONG BufferLength, OUT PREGISTRYKEY * ParentKey, OUT PULONG Type, OUT PVOID Value);
     NTSTATUS NTAPI TransferVerb(ULONG Verb, PULONG Response);
     NTSTATUS NTAPI InstallDevice(
@@ -283,9 +284,15 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
         return m_CodecAddress;
     }
 
+    ULONG
+    GetPinWidgetConnections()
+    {
+        return m_PinWidgetConnections;
+    }
+
     IMP_IAdapterPowerManagement;
     CAdapterCommon(IUnknown* OuterUnknown) :
-        Interface(), m_CodecAddress(0), m_FunctionGroupStartNode(0), RevisionId(0), VendorId(0), m_Tags(),
+        Interface(), m_CodecAddress(0), m_FunctionGroupStartNode(0), m_PinWidgetConnections(0), RevisionId(0), VendorId(0), m_Tags(),
         m_TagIndex(0), m_WaveRTOutPortUnknown(NULL), m_WaveRTInPortUnknown(NULL), m_TopoOutPortUnknown(NULL),
         m_TopoInPortUnknown(NULL), m_WaveInDataRange(), m_WaveInDataRanges(), m_WaveOutDataRange(),
         m_WaveOutDataRanges(), m_ClaimedConverters(), m_ClaimedConverterCount(0), m_SubdeviceNames(),
@@ -319,6 +326,7 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
     HDAUDIO_BUS_INTERFACE_V2 Interface;
     UCHAR m_CodecAddress;
     UCHAR m_FunctionGroupStartNode;
+    ULONG m_PinWidgetConnections;
     UINT16 RevisionId;
     UINT16 VendorId;
     UCHAR m_Tags[64];
@@ -417,6 +425,10 @@ class CFunctionGroupNode
 
     NTSTATUS
     NTAPI
+    SetHdmiAudioInfoframe(IN ULONG PinId, IN ULONG ConverterId, IN UCHAR ChannelCount);
+
+    NTSTATUS
+    NTAPI
     SetConnectionSelect(IN ULONG NodeId, IN UCHAR Index);
 
     NTSTATUS
@@ -466,9 +478,11 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
         PULONG AssociatedPinIds,
         CFunctionGroupNode *Node,
         CAdapterCommon *Adapter,
-        PPCFILTER_DESCRIPTOR Filter)
-        : m_Port(0), m_Node(Node), m_FilterDescription(Filter), m_PinCount(0)
+        PPCFILTER_DESCRIPTOR Filter,
+        BOOLEAN Capture)
+        : m_Port(0), m_Node(Node), m_FilterDescription(Filter), m_PinCount(0), m_Capture(Capture), m_Levels()
     {
+        KeInitializeMutex(&m_LevelLock, 0);
         for (ULONG Index = 0; Index < AssociatedPinCount && Index < ARRAYSIZE(m_PinIds); Index++)
             m_PinIds[m_PinCount++] = AssociatedPinIds[Index];
     }
@@ -500,12 +514,41 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
         return m_PinIds[Index];
     }
 
+    BOOLEAN
+    IsCapture()
+    {
+        return m_Capture;
+    }
+
+    PKMUTEX
+    GetLevelLock()
+    {
+        return &m_LevelLock;
+    }
+
+    LONG
+    GetLevel(ULONG Channel)
+    {
+        ASSERT(Channel < RTL_NUMBER_OF(m_Levels));
+        return m_Levels[Channel];
+    }
+
+    VOID
+    SetLevel(ULONG Channel, LONG Level)
+    {
+        ASSERT(Channel < RTL_NUMBER_OF(m_Levels));
+        m_Levels[Channel] = Level;
+    }
+
   private:
     PPORTTOPOLOGY m_Port;
     CFunctionGroupNode *m_Node;
     PPCFILTER_DESCRIPTOR m_FilterDescription;
     ULONG m_PinCount;
     ULONG m_PinIds[16];
+    BOOLEAN m_Capture;
+    LONG m_Levels[2];
+    KMUTEX m_LevelLock;
 };
 
 class CMiniportWaveRT : public CUnknownImpl<IMiniportWaveRT>
@@ -562,7 +605,7 @@ class CMiniportWaveRTStream : public CUnknownImpl<IMiniportWaveRTStreamNotificat
         PULONG Nodes,
         PPCFILTER_DESCRIPTOR FilterDescription)
         : m_OutNode(OutNode), m_Capture(Capture), m_DmaEngine(DmaEngine),
-          m_BufferSize(0), m_NodeCount(NodeCount), m_Nodes(Nodes)
+          m_BufferSize(0), m_NodeCount(NodeCount), m_Nodes(Nodes), m_Started(0)
     {
        RtlCopyMemory(&m_Interface, Interface, sizeof(HDAUDIO_BUS_INTERFACE_V2));
        RtlCopyMemory(&m_StreamFormat, StreamFormat, sizeof(HDAUDIO_STREAM_FORMAT));
@@ -589,6 +632,7 @@ class CMiniportWaveRTStream : public CUnknownImpl<IMiniportWaveRTStreamNotificat
     ULONG m_BufferSize;
     ULONG m_NodeCount;
     PULONG m_Nodes;
+    volatile LONG m_Started;
 };
 
 NTSTATUS
@@ -616,7 +660,8 @@ HDAUDIO_NewMiniportTopology(
     IN PULONG AssociatedPinIds,
     IN CFunctionGroupNode * Node,
     IN CAdapterCommon * Adapter,
-    IN PPCFILTER_DESCRIPTOR FilterDescription);
+    IN PPCFILTER_DESCRIPTOR FilterDescription,
+    IN BOOLEAN Capture);
 
 VOID
 HDAUDIO_RestoreMasterSettings(

@@ -157,6 +157,7 @@ struct device_manager
     size_t capacity;
 
     HANDLE locking_handle;
+    struct dxva2_caps *caps;
 
     CRITICAL_SECTION cs;
     CONDITION_VARIABLE lock;
@@ -814,33 +815,45 @@ static HRESULT WINAPI device_manager_decoder_service_GetDecoderDeviceGuids(IDire
         UINT *count, GUID **guids)
 {
     struct device_manager *manager = impl_from_IDirectXVideoDecoderService(iface);
+    HRESULT hr;
 
     TRACE("%p, %p, %p.\n", iface, count, guids);
 
-    return dxva2_decoder_get_device_guids(manager->device, count, guids);
+    EnterCriticalSection(&manager->cs);
+    hr = dxva2_decoder_get_device_guids(&manager->caps, manager->device, count, guids);
+    LeaveCriticalSection(&manager->cs);
+    return hr;
 }
 
 static HRESULT WINAPI device_manager_decoder_service_GetDecoderRenderTargets(IDirectXVideoDecoderService *iface,
         REFGUID guid, UINT *count, D3DFORMAT **formats)
 {
     struct device_manager *manager = impl_from_IDirectXVideoDecoderService(iface);
+    HRESULT hr;
 
     TRACE("%p, %s, %p, %p.\n", iface, debugstr_guid(guid), count, formats);
 
-    return dxva2_decoder_get_render_targets(manager->device, guid, count, formats);
+    EnterCriticalSection(&manager->cs);
+    hr = dxva2_decoder_get_render_targets(&manager->caps, manager->device, guid, count, formats);
+    LeaveCriticalSection(&manager->cs);
+    return hr;
 }
 
 static HRESULT WINAPI device_manager_decoder_service_GetDecoderConfigurations(IDirectXVideoDecoderService *iface,
         REFGUID guid, const DXVA2_VideoDesc *video_desc, void *reserved, UINT *count, DXVA2_ConfigPictureDecode **configs)
 {
     struct device_manager *manager = impl_from_IDirectXVideoDecoderService(iface);
+    HRESULT hr;
 
     TRACE("%p, %s, %p, %p, %p, %p.\n", iface, debugstr_guid(guid), video_desc, reserved, count, configs);
 
     if (reserved)
         return E_INVALIDARG;
 
-    return dxva2_decoder_get_configurations(manager->device, guid, video_desc, count, configs);
+    EnterCriticalSection(&manager->cs);
+    hr = dxva2_decoder_get_configurations(&manager->caps, manager->device, guid, video_desc, count, configs);
+    LeaveCriticalSection(&manager->cs);
+    return hr;
 }
 
 static HRESULT WINAPI device_manager_decoder_service_CreateVideoDecoder(IDirectXVideoDecoderService *iface,
@@ -904,6 +917,7 @@ static ULONG WINAPI device_manager_Release(IDirect3DDeviceManager9 *iface)
 
     if (!refcount)
     {
+        dxva2_decoder_release_caps(&manager->caps);
         if (manager->device)
             IDirect3DDevice9_Release(manager->device);
         DeleteCriticalSection(&manager->cs);
@@ -943,6 +957,7 @@ static HRESULT WINAPI device_manager_ResetDevice(IDirect3DDeviceManager9 *iface,
         manager->locking_handle = NULL;
         IDirect3DDevice9_Release(manager->device);
     }
+    dxva2_decoder_release_caps(&manager->caps);
     manager->device = device;
     IDirect3DDevice9_AddRef(manager->device);
     LeaveCriticalSection(&manager->cs);

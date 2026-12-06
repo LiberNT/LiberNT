@@ -15,6 +15,16 @@ list(APPEND SOURCE
     bootloader.cpp
     ${REACTOS_SOURCE_DIR}/base/system/dwm/settings.c)
 
+if(ENABLE_RDPSERVER)
+    if(NOT RDPSERVER_FROM_SOURCE)
+        include(${REACTOS_SOURCE_DIR}/submodules/rdpserver-payload.cmake)
+    endif()
+    if(RDPSERVER_FROM_SOURCE OR RDPSERVER_PAYLOAD_ROOT)
+        list(APPEND SOURCE ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c)
+        set(_systemsettings_openh264 TRUE)
+    endif()
+endif()
+
 file(GLOB systemsettings_rc_deps res/*.* lang/*.rc)
 add_rc_deps(systemsettings.rc ${systemsettings_rc_deps})
 add_executable(systemsettings ${SOURCE} systemsettings.rc)
@@ -27,7 +37,12 @@ if(MSVC)
     set_target_cpp_properties(systemsettings WITH_EXCEPTIONS)
 endif()
 target_link_libraries(systemsettings shellframe cppstl cpprt uuid)
+if(_systemsettings_openh264)
+    target_compile_definitions(systemsettings PRIVATE SYSTEMSETTINGS_OPENH264)
+    target_include_directories(systemsettings PRIVATE ${REACTOS_SOURCE_DIR}/base/services/rdpserver)
+    target_link_libraries(systemsettings bzip2)
+endif()
 add_importlibs(systemsettings advapi32 user32 gdi32 gdiplus shell32 shlwapi comctl32 comdlg32 dwmapi uxtheme ole32
                oleaut32 secur32 netapi32 samlib powrprof wlanapi iphlpapi ws2_32 wininet bluetoothapis setupapi cfgmgr32 winspool winmm
-               version msvcrt kernel32 ntdll)
+               version bcrypt winhttp msvcrt kernel32 ntdll)
 add_cd_file(TARGET systemsettings DESTINATION reactos/ImmersiveControlPanel FOR all)

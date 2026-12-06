@@ -190,6 +190,13 @@ public:
 
     HWND Window() const override { return m_hwnd; }
 
+    void FocusInitialSearch()
+    {
+        if (m_Search && IsWindowVisible(m_Search) && IsWindowEnabled(m_Search) &&
+            GetForegroundWindow() == m_hwnd && !IsIconic(m_hwnd))
+            SetFocus(m_Search);
+    }
+
     void Refresh() override
     {
         Rebuild(FALSE);
@@ -242,6 +249,8 @@ protected:
     void OnCreate() override
     {
         WCHAR cue[64];
+
+        SetPropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME, (HANDLE)1);
 
         m_SmallIcon = CreateGlyphIcon(L"settings_20_regular", GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
                                       m_Theme.Colors().Accent);
@@ -514,6 +523,23 @@ protected:
                     return result;
                 if (header->hwndFrom == m_NavTree && header->code == NM_CUSTOMDRAW)
                     return DrawNavItem((NMTVCUSTOMDRAW *)lParam);
+                if (header->hwndFrom == m_NavTree && header->code == NM_CLICK)
+                {
+                    DWORD position = GetMessagePos();
+                    TVHITTESTINFO hit = { { GET_X_LPARAM(position), GET_Y_LPARAM(position) } };
+                    ScreenToClient(m_NavTree, &hit.pt);
+                    TreeView_HitTest(m_NavTree, &hit);
+                    if (hit.hItem && hit.hItem == TreeView_GetSelection(m_NavTree) &&
+                        (hit.flags & (TVHT_ONITEMICON | TVHT_ONITEMLABEL | TVHT_ONITEMINDENT | TVHT_ONITEMRIGHT)))
+                    {
+                        TVITEMW data = { TVIF_PARAM };
+                        data.hItem = hit.hItem;
+                        if (SendMessageW(m_NavTree, TVM_GETITEMW, 0, (LPARAM)&data) &&
+                            (PageId)data.lParam != PageId::Legacy)
+                            PostMessageW(m_hwnd, WM_SETTINGS_NAVIGATE, (WPARAM)data.lParam, 0);
+                    }
+                    return 0;
+                }
                 if (header->hwndFrom == m_NavTree && header->code == TVN_SELCHANGEDW)
                 {
                     NMTREEVIEWW *tree = (NMTREEVIEWW *)lParam;
@@ -668,6 +694,7 @@ protected:
                 return result;
             }
             case WM_DESTROY:
+                RemovePropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME);
                 if (m_AddressNotify)
                     CancelMibChangeNotify2(m_AddressNotify);
                 if (m_InterfaceNotify)
@@ -2073,7 +2100,7 @@ private:
             const PageInfo *parent;
             SearchEntry entry;
 
-            if (!table[i].Build || table[i].Id == PageId::Search)
+            if (!table[i].Build || table[i].Id == PageId::Search || !PageAvailable(&table[i]))
                 continue;
             table[i].Build(page);
             for (parent = FindPage(table[i].Parent); parent; parent = FindPage(parent->Parent))
@@ -2240,7 +2267,7 @@ PageFromCommandLine(LPCWSTR commandLine, PageId *page, std::wstring *param)
         return;
     for (UINT i = 0; i < count; i++)
     {
-        LPCWSTR list = table[i].Uri;
+        LPCWSTR list = PageAvailable(&table[i]) ? table[i].Uri : NULL;
         while (list && *list)
         {
             LPCWSTR end = StrChrW(list, L';');
@@ -2283,7 +2310,7 @@ DumpSettingRows(VOID)
     {
         PageBuilder page(&host, std::wstring(), false);
 
-        if (!pages[i].Build || pages[i].Id == PageId::BootEntry)
+        if (!pages[i].Build || pages[i].Id == PageId::BootEntry || !PageAvailable(&pages[i]))
             continue;
         pages[i].Build(page);
         for (const SettingGroup &group : page.Groups)
@@ -2325,6 +2352,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
     MSG msg;
     LPWSTR *argv;
     int argc;
+    bool focusHome = false;
 
     UNREFERENCED_PARAMETER(previous);
     Instance = instance;
@@ -2348,7 +2376,10 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         return failures;
     }
     if (argv)
+    {
+        focusHome = argc == 1 || (argc == 2 && !lstrcmpiW(argv[1], L"ms-settings:"));
         LocalFree(argv);
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     existing = FindWindowW(L"LiberNTSettingsWindow", NULL);
     if (existing)
@@ -2371,6 +2402,8 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         Shutdown();
         return 1;
     }
+    if (focusHome)
+        window.FocusInitialSearch();
     while (GetMessageW(&msg, NULL, 0, 0))
     {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && IsDialogMessageW(window.Window(), &msg))

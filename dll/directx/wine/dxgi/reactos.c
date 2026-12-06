@@ -282,7 +282,12 @@ HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
         desc->DedicatedSystemMemory = segments.DedicatedSystemMemorySize;
         desc->SharedSystemMemory = segments.SharedSystemMemorySize;
     }
-    if (type.SoftwareDevice)
+    /* Windows 11 pairs an adapter that displays but cannot render (and is not an indirect display) with the WARP
+     * render-only adapter (DxgkpGetPairingAdapters), and DXGI describes it as that renderer: "Microsoft Basic Render
+     * Driver" 1414:008c with the display adapter's LUID and outputs, whoever wrote its display-only driver. */
+    /* FIXME: the kernel has no WARP render-only adapter to pair with; DXGI applies the pairing's result here instead
+     * of reading the render adapter's description (KMTQAITYPE_DRIVER_DESCRIPTION_RENDER) and device ids. */
+    if (type.SoftwareDevice || (type.DisplaySupported && !type.RenderSupported && !type.IndirectDisplayDevice))
     {
         desc->VendorId = 0x1414;
         desc->DeviceId = 0x008c;

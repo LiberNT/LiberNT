@@ -489,6 +489,21 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
     }
 
 #ifdef __REACTOS__
+    if (flags & DXGI_PRESENT_ALLOW_TEARING)
+    {
+        BOOL windowed;
+
+        wined3d_mutex_lock();
+        windowed = wined3d_swapchain_state_is_windowed(wined3d_swapchain_get_state(swapchain->wined3d_swapchain));
+        wined3d_mutex_unlock();
+        if (sync_interval || !(swapchain->flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) || !windowed)
+        {
+            WARN("Tearing present with sync interval %u, flags %#x, windowed %#x.\n",
+                    sync_interval, swapchain->flags, windowed);
+            return DXGI_ERROR_INVALID_CALL;
+        }
+    }
+
     if (IsIconic(d3d11_swapchain_get_hwnd(swapchain)))
     {
         struct wined3d_swapchain_desc wined3d_desc;
@@ -514,6 +529,23 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
     }
 
 #ifdef __REACTOS__
+    if (swapchain->composition && !swapchain->composition_bound)
+    {
+        /* Until a committed visual shows the chain, a frame only waits to be shown; it stays in buffer 0 for the commit. */
+        if (swapchain->flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+        {
+            HANDLE waitable = wined3d_swapchain_get_frame_latency_waitable_object(swapchain->wined3d_swapchain);
+
+            if (waitable)
+            {
+                ReleaseSemaphore(waitable, 1, NULL);
+                CloseHandle(waitable);
+            }
+        }
+        swapchain->presented = TRUE;
+        InterlockedIncrement(&swapchain->present_count);
+        return S_OK;
+    }
     if (swapchain->composition && !dirty_count)
     {
         if (!d3d11_swapchain_composition_rects(swapchain, NULL, &composition_source, &composition_target))

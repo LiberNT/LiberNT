@@ -187,9 +187,14 @@ set(BOOTCD_HYBRID_COMMAND)
 if(DEFINED EFI_PLATFORM_ID)
     string(UUID _bootcd_disk NAMESPACE 354fa6e5-5e45-49af-91bf-1fd2754e470a NAME "LiberNT boot CD" TYPE SHA1)
     string(SUBSTRING "${_bootcd_disk}" 0 8 _bootcd_signature)
+    set(_bootcd_hybrid_mbr)
     set(BOOTCD_HYBRID_DEPENDS native-mkdiskimg)
+    if(BOOTLOADER_UEFI AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
+        set(_bootcd_hybrid_mbr -mbr ${REACTOS_BINARY_DIR}/bootloader/isombr.bin)
+        list(APPEND BOOTCD_HYBRID_DEPENDS biosisombr)
+    endif()
     set(BOOTCD_HYBRID_COMMAND
-        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/LiberNT.iso -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
+        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/LiberNT.iso ${_bootcd_hybrid_mbr} -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
 endif()
 
 
@@ -582,7 +587,7 @@ file(APPEND ${CMAKE_CURRENT_BINARY_DIR}/preinstall.cmake.lst
 # Both partitions start on 1-MB boundaries.
 set(_preinstall_boot_partition_size_mb 64)
 set(_preinstall_boot_partition_start_mb 1)
-if(SPACEMIT_K1_SUPPORT)
+if(SPACEMIT_K1_SUPPORT AND NOT ORANGEPI_RV2_SUPPORT)
     set(_preinstall_boot_partition_start_mb ${SPACEMIT_K1_BOOT_PARTITION_START_MB})
 endif()
 math(EXPR _preinstall_boot_partition_start "${_preinstall_boot_partition_start_mb} * 2048")
@@ -610,6 +615,21 @@ if(NOT SPACEMIT_K1_SUPPORT AND NOT STARFIVE_JH7110_SUPPORT AND NOT BOOTLOADER_OF
     file(GLOB _preinstall_rpi_firmware ${REACTOS_SOURCE_DIR}/media/boot/rpi/*)
     file(GLOB _preinstall_rpi_overlays ${REACTOS_SOURCE_DIR}/media/boot/rpi/overlays/*)
 endif()
+# The 32-bit Raspberry Pi 3 image boots through U-Boot instead of the 64-bit UEFI.
+if(_preinstall_rpi_firmware AND ARCH STREQUAL "arm" AND RPI3_SUPPORT)
+    set(_rpi_arm_dir ${REACTOS_SOURCE_DIR}/media/boot/rpi-arm)
+    file(READ ${REACTOS_SOURCE_DIR}/media/boot/rpi/config.txt _rpi_config)
+    file(READ ${_rpi_arm_dir}/config-arm.txt _rpi_config_arm)
+    string(REGEX REPLACE "(\\[pi3\\]\n[^\\[]*)armstub=RPI3_EFI\\.fd\n" "\\1" _rpi_config_32 "${_rpi_config}")
+    if(_rpi_config_32 STREQUAL _rpi_config)
+        message(FATAL_ERROR "media/boot/rpi/config.txt: no armstub line in the [pi3] section to drop for the 32-bit image")
+    endif()
+    file(WRITE ${CMAKE_BINARY_DIR}/rpi-arm/config.txt "${_rpi_config_32}${_rpi_config_arm}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        ${REACTOS_SOURCE_DIR}/media/boot/rpi/config.txt ${_rpi_arm_dir}/config-arm.txt)
+    list(REMOVE_ITEM _preinstall_rpi_firmware ${REACTOS_SOURCE_DIR}/media/boot/rpi/config.txt)
+    list(APPEND _preinstall_rpi_firmware ${CMAKE_BINARY_DIR}/rpi-arm/config.txt ${_rpi_arm_dir}/uboot-rpi3-32.bin)
+endif()
 foreach(_rpi_firmware_file ${_preinstall_rpi_firmware})
     if(NOT IS_DIRECTORY ${_rpi_firmware_file})
         get_filename_component(_rpi_firmware_name ${_rpi_firmware_file} NAME)
@@ -636,7 +656,7 @@ set(_liberntimg_deps native-mkdiskimg)
 set(_liberntimg_leading_args)
 set(_liberntimg_boot_partition_args)
 set(_liberntimg_system_partition_args)
-if(SPACEMIT_K1_SUPPORT)
+if(SPACEMIT_K1_SUPPORT AND NOT ORANGEPI_RV2_SUPPORT)
     list(APPEND _liberntimg_mbr_args -gpt -mbr ${SPACEMIT_K1_BOOTINFO})
     list(APPEND _liberntimg_leading_args
         -data ${SPACEMIT_K1_OPENSBI}
@@ -665,6 +685,16 @@ if(SPACEMIT_K1_SUPPORT)
         ${SPACEMIT_K1_UBOOT_ENV} ${SPACEMIT_K1_BOOT_SCRIPT} ${SPACEMIT_K1_RV2_DTB})
     list(APPEND _liberntimg_deps
         ${SPACEMIT_K1_BOOTINFO} ${SPACEMIT_K1_FSBL} ${SPACEMIT_K1_OPENSBI} ${SPACEMIT_K1_UBOOT})
+endif()
+if(ORANGEPI_RV2_SUPPORT)
+    set(_preinstall_boot_partition_fs fat32)
+    list(APPEND _preinstall_boot_partition_files
+        -add ${SPACEMIT_K1_UBOOT_ENV} env_k1-x.txt
+        -add ${SPACEMIT_K1_BOOT_SCRIPT} boot.scr
+        -mkdir dtb
+        -add ${SPACEMIT_K1_RV2_DTB} dtb/x1_orangepi-rv2.dtb)
+    list(APPEND _preinstall_partition_deps
+        ${SPACEMIT_K1_UBOOT_ENV} ${SPACEMIT_K1_BOOT_SCRIPT} ${SPACEMIT_K1_RV2_DTB})
 endif()
 if(STARFIVE_JH7110_SUPPORT)
     set(_preinstall_boot_partition_fs fat32)

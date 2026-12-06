@@ -21,9 +21,7 @@
  */
 
 #include "d3d10_private.h"
-#ifdef __REACTOS__
 #include "dxgi1_4.h"
-#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d10);
 
@@ -93,7 +91,6 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
         switch (driver_type)
         {
             case D3D10_DRIVER_TYPE_WARP:
-#ifdef __REACTOS__
             {
                 IDXGIFactory4 *factory4;
 
@@ -112,14 +109,12 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
                 hr = IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory, (void **)&factory);
                 if (FAILED(hr))
                 {
+                    WARN("Failed to get the WARP factory, returning %#lx.\n", hr);
                     IDXGIAdapter_Release(adapter);
                     return hr;
                 }
                 break;
             }
-#else
-                FIXME("WARP driver not implemented, falling back to hardware.\n");
-#endif
             case D3D10_DRIVER_TYPE_HARDWARE:
             {
                 hr = IDXGIFactory_EnumAdapters(factory, 0, &adapter);

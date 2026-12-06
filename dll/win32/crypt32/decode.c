@@ -2997,6 +2997,8 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
 {
     PCERT_ALT_NAME_ENTRY entry = pvStructInfo;
     DWORD dataLen, lenBytes, bytesNeeded = sizeof(CERT_ALT_NAME_ENTRY);
+    DWORD otherOidSize = 0, otherValueLen = 0;
+    const BYTE *otherValue = NULL;
     BOOL ret;
 
     TRACE("%p, %ld, %08lx, %p, %ld\n", pbEncoded, cbEncoded, dwFlags,
@@ -3044,10 +3046,43 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
             }
             break;
         case 0: /* otherName */
-            FIXME("%d: stub\n", pbEncoded[0] & ASN_TYPE_MASK);
-            SetLastError(CRYPT_E_ASN1_BADTAG);
-            ret = FALSE;
+        {
+            const BYTE *content = pbEncoded + 1 + lenBytes;
+            DWORD oidEncoded = 0, valueLen;
+
+            if (dataLen < 2 || content[0] != ASN_OBJECTIDENTIFIER)
+            {
+                SetLastError(CRYPT_E_ASN1_CORRUPT);
+                ret = FALSE;
+                break;
+            }
+            ret = CRYPT_AsnDecodeOidIgnoreTag(content, dataLen, 0, NULL,
+             &otherOidSize, &oidEncoded);
+            if (ret && (oidEncoded + 2 > dataLen ||
+             content[oidEncoded] != (ASN_CONTEXT | ASN_CONSTRUCTOR | 0)))
+            {
+                SetLastError(CRYPT_E_ASN1_CORRUPT);
+                ret = FALSE;
+            }
+            if (ret)
+                ret = CRYPT_GetLen(content + oidEncoded, dataLen - oidEncoded,
+                 &valueLen);
+            if (ret && oidEncoded + 1 + GET_LEN_BYTES(content[oidEncoded + 1]) +
+             valueLen != dataLen)
+            {
+                SetLastError(CRYPT_E_ASN1_CORRUPT);
+                ret = FALSE;
+            }
+            if (ret)
+            {
+                otherValue = content + oidEncoded + 1 +
+                 GET_LEN_BYTES(content[oidEncoded + 1]);
+                otherValueLen = valueLen;
+                bytesNeeded += sizeof(void *) - 1 + sizeof(CERT_OTHER_NAME) +
+                 otherOidSize - sizeof(LPSTR) + otherValueLen;
+            }
             break;
+        }
         case 3: /* x400Address, unimplemented */
         case 5: /* ediPartyName, unimplemented */
             TRACE("type %d unimplemented\n", pbEncoded[0] & ASN_TYPE_MASK);
@@ -3108,6 +3143,25 @@ static BOOL CRYPT_AsnDecodeAltNameEntry(const BYTE *pbEncoded, DWORD cbEncoded,
                     ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded, cbEncoded, 0,
                      &entry->pszRegisteredID, &dataLen, NULL);
                     break;
+                case 0: /* otherName */
+                {
+                    CERT_OTHER_NAME *other = (CERT_OTHER_NAME *)(((ULONG_PTR)entry->pwszURL +
+                     sizeof(void *) - 1) & ~(ULONG_PTR)(sizeof(void *) - 1));
+                    DWORD oidSize = otherOidSize;
+
+                    other->pszObjId = (LPSTR)(other + 1);
+                    ret = CRYPT_AsnDecodeOidIgnoreTag(pbEncoded + 1 + lenBytes,
+                     dataLen, 0, &other->pszObjId, &oidSize, NULL);
+                    if (ret)
+                    {
+                        other->Value.cbData = otherValueLen;
+                        other->Value.pbData = (BYTE *)other->pszObjId +
+                         otherOidSize - sizeof(LPSTR);
+                        memcpy(other->Value.pbData, otherValue, otherValueLen);
+                        entry->pOtherName = other;
+                    }
+                    break;
+                }
                 }
             }
         }
@@ -6812,6 +6866,55 @@ static BOOL WINAPI CRYPT_AsnDecodeOCSPBasicResponse(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __REACTOS__
+struct DECODED_PRIVATE_KEY_INFO
+{
+    CRYPT_PRIVATE_KEY_INFO info;
+    CRYPT_ATTRIBUTES attributes;
+};
+
+static BOOL WINAPI CRYPT_AsnDecodePrivateKeyInfo(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
+ PCRYPT_DECODE_PARA pDecodePara, void *pvStructInfo, DWORD *pcbStructInfo)
+{
+    BOOL ret = FALSE;
+
+    __TRY
+    {
+        struct AsnDecodeSequenceItem items[] = {
+         { ASN_INTEGER, offsetof(struct DECODED_PRIVATE_KEY_INFO, info.Version),
+           CRYPT_AsnDecodeIntInternal, sizeof(DWORD), FALSE, FALSE, 0, 0 },
+         { ASN_SEQUENCEOF, offsetof(struct DECODED_PRIVATE_KEY_INFO, info.Algorithm),
+           CRYPT_AsnDecodeAlgorithmId, sizeof(CRYPT_ALGORITHM_IDENTIFIER), FALSE, TRUE,
+           offsetof(struct DECODED_PRIVATE_KEY_INFO, info.Algorithm.pszObjId), 0 },
+         { ASN_OCTETSTRING, offsetof(struct DECODED_PRIVATE_KEY_INFO, info.PrivateKey),
+           CRYPT_AsnDecodeOctets, sizeof(CRYPT_DER_BLOB), FALSE, TRUE,
+           offsetof(struct DECODED_PRIVATE_KEY_INFO, info.PrivateKey.pbData), 0 },
+         { ASN_CONTEXT | ASN_CONSTRUCTOR | 0, offsetof(struct DECODED_PRIVATE_KEY_INFO, attributes),
+           CRYPT_AsnDecodePKCSAttributesInternal, sizeof(CRYPT_ATTRIBUTES), TRUE, TRUE,
+           offsetof(struct DECODED_PRIVATE_KEY_INFO, attributes.rgAttr), 0 },
+        };
+
+        ret = CRYPT_AsnDecodeSequence(items, ARRAY_SIZE(items), pbEncoded, cbEncoded, dwFlags, pDecodePara,
+         pvStructInfo, pcbStructInfo, NULL, NULL);
+        if (ret && pvStructInfo)
+        {
+            struct DECODED_PRIVATE_KEY_INFO *decoded = (dwFlags & CRYPT_DECODE_ALLOC_FLAG) ?
+             *(struct DECODED_PRIVATE_KEY_INFO **)pvStructInfo : pvStructInfo;
+
+            decoded->info.pAttributes = decoded->attributes.cAttr ? &decoded->attributes : NULL;
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(STATUS_ACCESS_VIOLATION);
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+#endif
+
 static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
  LPCSTR lpszStructType)
 {
@@ -6869,6 +6972,11 @@ static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
         case LOWORD(PKCS_RSA_PRIVATE_KEY):
             decodeFunc = CRYPT_AsnDecodeRsaPrivKey;
             break;
+#ifdef __REACTOS__
+        case LOWORD(PKCS_PRIVATE_KEY_INFO):
+            decodeFunc = CRYPT_AsnDecodePrivateKeyInfo;
+            break;
+#endif
         case LOWORD(X509_UNICODE_NAME):
             decodeFunc = CRYPT_AsnDecodeUnicodeName;
             break;

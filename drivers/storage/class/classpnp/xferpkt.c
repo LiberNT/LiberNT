@@ -952,26 +952,7 @@ TransferPktComplete(IN PDEVICE_OBJECT NullFdo, IN PIRP Irp, IN PVOID Context)
 
     completionTime = ClasspGetCurrentTime();
 
-    //
-    // Record the time at which the last IO completed while snapping the old
-    // value to be used later. This can occur on multiple threads and hence
-    // could be overwritten with an older value. This is OK because this value
-    // is maintained as a heuristic.
-    //
-
-#ifdef _WIN64
-#ifndef __REACTOS__
-    lastIoCompletionTime = ReadULong64NoFence((volatile ULONG64*)&fdoData->LastIoCompletionTime.QuadPart);
-    WriteULong64NoFence((volatile ULONG64*)&fdoData->LastIoCompletionTime.QuadPart,
-                        completionTime.QuadPart);
-#else
-    lastIoCompletionTime = *(volatile ULONG64*)&fdoData->LastIoCompletionTime.QuadPart;
-    *((volatile ULONG64*)&fdoData->LastIoCompletionTime.QuadPart) = completionTime.QuadPart;
-#endif
-#else
-    lastIoCompletionTime = InterlockedExchangeNoFence64((volatile LONG64*)&fdoData->LastIoCompletionTime.QuadPart,
-                                                        completionTime.QuadPart);
-#endif
+    lastIoCompletionTime = ClasspRecordIoTime(&fdoData->LastIoCompletionTime, completionTime);
 
     if (fdoData->IdlePrioritySupported == TRUE) {
         idleRequest = ClasspIsIdleRequest(pkt->OriginalIrp);
@@ -979,7 +960,7 @@ TransferPktComplete(IN PDEVICE_OBJECT NullFdo, IN PIRP Irp, IN PVOID Context)
             InterlockedDecrement(&fdoData->ActiveIdleIoCount);
             NT_ASSERT(fdoData->ActiveIdleIoCount >= 0);
         } else {
-            fdoData->LastNonIdleIoTime = completionTime;
+            ClasspRecordIoTime(&fdoData->LastNonIdleIoTime, completionTime);
             InterlockedDecrement(&fdoData->ActiveIoCount);
             NT_ASSERT(fdoData->ActiveIoCount >= 0);
         }
@@ -1404,7 +1385,7 @@ VOID SetupModeSenseTransferPacket(TRANSFER_PACKET *Pkt,
         pCdb->MODE_SENSE.OperationCode = SCSIOP_MODE_SENSE;
         pCdb->MODE_SENSE.PageCode = PageMode;
         pCdb->MODE_SENSE.SubPageCode = SubPage;
-        pCdb->MODE_SENSE.Pc = PageControl;
+        pCdb->MODE_SENSE.Pc = (PageControl > 3) ? (PageControl >> 6) : PageControl;
         pCdb->MODE_SENSE.AllocationLength = (UCHAR)ModeSenseBufferLen;
     }
 

@@ -15,10 +15,15 @@ DefaultDestDir=12
 Rpi3Vc4.Miniport_CopyFiles=12
 
 [Manufacturer]
-%LiberNT%=LiberNT,NTarm64
+%LiberNT%=LiberNT,NTarm,NTarm64
+
+[LiberNT.NTarm]
+%Rpi3Vc4.DeviceDesc%=Rpi3Vc4_Install,ACPI\BCM2850
+%Rpi3Vc4.DeviceDesc%=Rpi3Vc4_Install,FDT\brcm_vc4-v3d
 
 [LiberNT.NTarm64]
 %Rpi3Vc4.DeviceDesc%=Rpi3Vc4_Install,ACPI\BCM2850
+%Rpi3Vc4.DeviceDesc%=Rpi3Vc4_Install,FDT\brcm_vc4-v3d
 
 [Rpi3Vc4_Install]
 CopyFiles=Rpi3Vc4.Miniport_CopyFiles

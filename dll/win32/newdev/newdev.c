@@ -1253,10 +1253,14 @@ DiUninstallDriverW(
         }
 
         /* FIXME: the null driver cannot be installed yet; the device is removed and comes back without a driver */
-        if (!SetupDiCallClassInstaller(DIF_REMOVE, DevInstData.hDevInfo, &DevInstData.devInfoData) &&
-            Error == ERROR_SUCCESS)
+        if (!SetupDiCallClassInstaller(DIF_REMOVE, DevInstData.hDevInfo, &DevInstData.devInfoData))
         {
-            Error = GetLastError();
+            if (Error == ERROR_SUCCESS)
+                Error = GetLastError();
+        }
+        else if (NeedReboot && InstallNeedsReboot(&DevInstData))
+        {
+            *NeedReboot = TRUE;
         }
     }
 

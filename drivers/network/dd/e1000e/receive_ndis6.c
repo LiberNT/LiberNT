@@ -120,7 +120,11 @@ E1000InitializeRxQueue(
     }
 
     /* Program hardware registers for this queue */
-    if (QueueIndex == 0)
+    if (QueueIndex == 0 && Adapter->IsIgc)
+    {
+        RxQueue->Tail = RxQueue->Count - 1;
+    }
+    else if (QueueIndex == 0)
     {
         ULONG RctlValue;
 
@@ -342,6 +346,12 @@ E1000IndicateReceive(
     ULONG PacketsReceived = 0;
     ULONG WorkDone = 0;
     NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO ChecksumInfo;
+    volatile E1000_ADV_RECEIVE_DESCRIPTOR *AdvDesc;
+    ULONG StatusError;
+    BOOLEAN Failed;
+    BOOLEAN EndOfPacket;
+    UCHAR ChecksumStatus;
+    UCHAR ChecksumErrors;
 
     /* Ensure budget is at least 1 */
     if (Budget == 0)
@@ -371,33 +381,55 @@ E1000IndicateReceive(
     {
         RxDesc = &RxQueue->Descriptors[Head];
 
-        /* Check if descriptor is done (DD bit set) */
-        if (!(RxDesc->Status & E1000_RXDESC_STAT_DD))
+        if (Adapter->IsIgc)
         {
-            break;  /* No more completed descriptors */
+            AdvDesc = (volatile E1000_ADV_RECEIVE_DESCRIPTOR *)RxDesc;
+            StatusError = AdvDesc->StatusError;
+            if (!(StatusError & E1000_ADV_RXD_STAT_DD))
+                break;
+            KeMemoryBarrier();
+            PacketLength = AdvDesc->Length;
+            Failed = (StatusError & E1000_ADV_RXD_ERR_RXE) != 0;
+            EndOfPacket = (StatusError & E1000_ADV_RXD_STAT_EOP) != 0;
+            /* TODO: report the I225/I226 advanced write-back checksum results */
+            ChecksumStatus = 0;
+            ChecksumErrors = 0;
+        }
+        else
+        {
+            /* Check if descriptor is done (DD bit set) */
+            if (!(RxDesc->Status & E1000_RXDESC_STAT_DD))
+            {
+                break;  /* No more completed descriptors */
+            }
+
+            /*
+             * Read barrier after checking DD status.
+             * Ensures we read packet data only after confirming DD is set.
+             */
+            KeMemoryBarrier();
+
+            PacketLength = RxDesc->Length;
+            Failed = RxDesc->Errors != 0;
+            EndOfPacket = (RxDesc->Status & E1000_RXDESC_STAT_EOP) != 0;
+            ChecksumStatus = RxDesc->Status;
+            ChecksumErrors = RxDesc->Errors;
         }
 
-        /*
-         * Read barrier after checking DD status.
-         * Ensures we read packet data only after confirming DD is set.
-         */
-        KeMemoryBarrier();
-
         RxBuffer = &RxQueue->Buffers[Head];
-        PacketLength = RxDesc->Length;
 
         /* Count this as work done regardless of success/failure */
         WorkDone++;
 
         /* Check for errors */
-        if (RxDesc->Errors != 0)
+        if (Failed)
         {
             RxQueue->ReceiveErrors++;
             goto NextDescriptor;
         }
 
         /* Check for end-of-packet (we don't support multi-descriptor packets) */
-        if (!(RxDesc->Status & E1000_RXDESC_STAT_EOP))
+        if (!EndOfPacket)
         {
             RxQueue->ReceiveErrors++;
             goto NextDescriptor;
@@ -446,10 +478,10 @@ E1000IndicateReceive(
         /* Set checksum offload status */
         ChecksumInfo.Value = 0;
 
-        if (RxDesc->Status & E1000_RXDESC_STAT_IPCS)
+        if (ChecksumStatus & E1000_RXDESC_STAT_IPCS)
         {
             /* IP checksum was calculated */
-            if (RxDesc->Errors & E1000_RXDESC_ERR_IPE)
+            if (ChecksumErrors & E1000_RXDESC_ERR_IPE)
             {
                 ChecksumInfo.Receive.IpChecksumFailed = 1;
             }
@@ -459,10 +491,10 @@ E1000IndicateReceive(
             }
         }
 
-        if (RxDesc->Status & E1000_RXDESC_STAT_TCPCS)
+        if (ChecksumStatus & E1000_RXDESC_STAT_TCPCS)
         {
             /* TCP/UDP checksum was calculated */
-            if (RxDesc->Errors & E1000_RXDESC_ERR_TCPE)
+            if (ChecksumErrors & E1000_RXDESC_ERR_TCPE)
             {
                 ChecksumInfo.Receive.TcpChecksumFailed = 1;
             }
@@ -494,9 +526,20 @@ E1000IndicateReceive(
 
 NextDescriptor:
         /* Clear descriptor status for reuse */
-        RxDesc->Status = 0;
-        RxDesc->Errors = 0;
-        RxDesc->Length = 0;
+        if (Adapter->IsIgc)
+        {
+            AdvDesc = (volatile E1000_ADV_RECEIVE_DESCRIPTOR *)RxDesc;
+            AdvDesc->Address = RxBuffer->PhysicalAddress.QuadPart;
+            AdvDesc->StatusError = 0;
+            AdvDesc->Length = 0;
+            AdvDesc->Vlan = 0;
+        }
+        else
+        {
+            RxDesc->Status = 0;
+            RxDesc->Errors = 0;
+            RxDesc->Length = 0;
+        }
 
         /* Advance head */
         Head = (Head + 1) % RxQueue->Count;

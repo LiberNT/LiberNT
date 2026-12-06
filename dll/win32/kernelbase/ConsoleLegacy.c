@@ -13,6 +13,7 @@
 #include <winbase.h>
 #include <wincon.h>
 #include <wincon_undoc.h>
+#include <winbase_undoc.h>
 #include <winioctl.h>
 #include <winternl.h>
 #include "wine/kernelbase.h"
@@ -39,6 +40,19 @@ ConsoleNotImplemented(VOID)
     return FALSE;
 }
 
+static
+VOID
+ConsoleDropShellStartupFlags(VOID)
+{
+    PEB *Peb = NtCurrentTeb()->Peb;
+    IMAGE_NT_HEADERS *Headers = RtlImageNtHeader(Peb->ImageBaseAddress);
+
+    if (!Headers || Headers->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI)
+        return;
+
+    Peb->ProcessParameters->dwFlags &= ~(STARTF_USEHOTKEY | STARTF_HASSHELLDATA);
+}
+
 BOOLEAN
 WINAPI
 ConDllInitialize(
@@ -53,6 +67,8 @@ ConDllInitialize(
 
     if (Reason != DLL_PROCESS_ATTACH)
         return TRUE;
+
+    ConsoleDropShellStartupFlags();
 
     Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
     if (Length && Length < ARRAYSIZE(Path))
@@ -74,8 +90,12 @@ GetStdHandle(
     switch (nStdHandle)
     {
         case STD_INPUT_HANDLE:
+            if (Parameters->dwFlags & STARTF_USEHOTKEY)
+                return NULL;
             return Parameters->hStdInput;
         case STD_OUTPUT_HANDLE:
+            if (Parameters->dwFlags & STARTF_HASSHELLDATA)
+                return NULL;
             return Parameters->hStdOutput;
         case STD_ERROR_HANDLE:
             return Parameters->hStdError;

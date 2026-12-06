@@ -9,7 +9,7 @@ set_property(DIRECTORY . PROPERTY INCLUDE_DIRECTORIES ${INCLUDE_DIRS})
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/ucrt)
 
 add_definitions(-D_MSVCP_VER=140 -D__WINESRC__ -D_CRT_DECLARE_NONSTDC_NAMES=1)
-add_compile_options(-include ${CMAKE_CURRENT_SOURCE_DIR}/msvcp140_crt.h)
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-include${CMAKE_CURRENT_SOURCE_DIR}/msvcp140_crt.h>")
 
 spec2def(msvcp140.dll msvcp140.spec ADD_IMPORTLIB)
 

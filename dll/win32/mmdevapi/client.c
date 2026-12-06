@@ -132,8 +132,10 @@ static HRESULT adjust_timing(struct audio_client *client, const BOOLEAN force_de
             *period = def_period;
         else if (*period < min_period)
             return AUDCLNT_E_INVALID_DEVICE_PERIOD;
+#ifndef __REACTOS__
         if (*duration < 3 * *period)
             *duration = 3 * *period;
+#endif
     } else {
         const WAVEFORMATEXTENSIBLE *fmtex = (WAVEFORMATEXTENSIBLE *)fmt;
         if (fmtex->Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE &&

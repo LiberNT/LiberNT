@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -33,7 +34,7 @@ KdpSendFileIo(
         *FileIo = Request;
         Header.Length = sizeof(DBGKD_FILE_IO);
         Header.Buffer = (PCHAR)FileIo;
-        KdSendPacket(PACKET_TYPE_KD_FILE_IO, &Header, RequestData, &KdpContext);
+        KdpDebugLink->Send(PACKET_TYPE_KD_FILE_IO, &Header, RequestData, &KdpContext);
 
         Header.MaximumLength = sizeof(DBGKD_FILE_IO);
         if (ResponseData)
@@ -49,7 +50,7 @@ KdpSendFileIo(
 
         do
         {
-            Status = KdReceivePacket(PACKET_TYPE_KD_FILE_IO,
+            Status = KdpDebugLink->Receive(PACKET_TYPE_KD_FILE_IO,
                                      &Header,
                                      &Data,
                                      &Length,

@@ -240,10 +240,10 @@ static const DWM_NAMED_EXPORT DwmApiNamedExports[] =
     {206, "DwmUnregisterThumbnail"},
     {207, "DwmUpdateThumbnailProperties"},
     {208, "DwmpDxPublishWindowSurface"},
-    {209, "DwmpDxPublishWindowPixels"},
-    {210, "DwmpDxRetireWindowPixels"},
-    {211, "DwmpDxGetWindowGpuSurface"},
-    {212, "DwmpDxPublishWindowGpuSurface"},
+    {209, "DwmpDxGetWindowGpuSurface"},
+    {210, "DwmpDxPublishWindowGpuSurface"},
+    {211, "DwmpDxPublishWindowPixels"},
+    {212, "DwmpDxRetireWindowPixels"},
 };
 
 static const char * const DwmApiOrdinalNames[] =
@@ -357,10 +357,10 @@ static const char * const DwmApiOrdinalNames[] =
     "DwmUnregisterThumbnail",
     "DwmUpdateThumbnailProperties",
     "DwmpDxPublishWindowSurface",
-    "DwmpDxPublishWindowPixels",
-    "DwmpDxRetireWindowPixels",
     "DwmpDxGetWindowGpuSurface",
     "DwmpDxPublishWindowGpuSurface",
+    "DwmpDxPublishWindowPixels",
+    "DwmpDxRetireWindowPixels",
 };
 
 /* Windows' ordinals 100-207, then the LiberNT DwmpDx extensions from 208. */

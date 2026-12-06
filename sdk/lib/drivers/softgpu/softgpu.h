@@ -419,6 +419,7 @@ typedef struct _SOFTGPU_PLATFORM_CONFIG
     BOOLEAN             SystemDisplayDirect;
     PHYSICAL_ADDRESS    HighestFrameBufferAddress;
     SIZE_T              MinimumAllocationSlabSize;
+    SIZE_T              PreferredAllocationSlabSize;
     ULONG               ModeCount;
     ULONG               CurrentMode;
     SOFTGPU_DISPLAY_MODE Modes[SOFTGPU_MAX_DISPLAY_MODES];

@@ -67,6 +67,12 @@ struct HistoryEntry
     DWORD Reboot = 0;
 };
 
+struct FunctionState
+{
+    std::vector<std::wstring> Working;
+    std::vector<std::wstring> Driverless;
+};
+
 enum class DriverOrder
 {
     Missing,
@@ -79,6 +85,7 @@ DWORD EnumerateDevices(std::vector<DeviceInfo> &devices);
 bool FindDevice(const std::wstring &instanceId, DeviceInfo &device);
 bool HasDriver(const DeviceInfo &device);
 DWORD InstalledRank(const DeviceInfo &device);
+DWORD OfferedRank(const DeviceInfo &device, const std::vector<std::wstring> &ids);
 bool GenericDriver(const DeviceInfo &device);
 bool NeedsDriver(const DeviceInfo &device);
 bool NullDriver(const DeviceInfo &device);
@@ -86,11 +93,18 @@ bool WantsCatalogDriver(const DeviceInfo &device);
 std::wstring GroupKey(const DeviceInfo &device);
 std::vector<std::vector<DeviceInfo>> MissingGroups(const std::vector<DeviceInfo> &devices, bool searchable,
                                                    bool generic);
-std::vector<std::vector<DeviceInfo>> MissingInstallAllGroups(const std::vector<DeviceInfo> &devices);
+std::vector<std::vector<DeviceInfo>> MissingInstallAllGroups(const std::vector<DeviceInfo> &devices,
+                                                              bool generic = false);
 std::wstring DeviceStatus(const DeviceInfo &device);
 std::wstring DeviceDetails(const DeviceInfo &device, const std::vector<HistoryEntry> &history);
 std::vector<std::wstring> CatalogQueries(const DeviceInfo &device);
-DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version);
+DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version,
+                               const std::vector<std::wstring> &offeredIds = std::vector<std::wstring>());
+DWORD InstalledPackageRank(const DeviceInfo &device);
+std::wstring FunctionKey(const std::wstring &instanceId);
+FunctionState ChildFunctions(const std::wstring &instanceId);
+bool LeavesFunctionsDriverless(const FunctionState &before, const FunctionState &after);
+bool FunctionsSettled(const FunctionState &before, const FunctionState &after);
 DriverOrder CompareWithInstalled(const DeviceInfo &device, const PackageDriver &driver);
 std::wstring ReadInfText(const std::wstring &path);
 std::wstring CachedDeviceName(const DeviceInfo &device);
@@ -108,6 +122,7 @@ DWORD FindPackageDriver(const DeviceInfo &device, const std::vector<std::wstring
 std::vector<std::wstring> PackageInfs(const std::wstring &directory);
 DWORD InstallPackageDriver(HWND owner, const PackageDriver &driver, bool force, BOOL &reboot);
 DWORD FindProtectedFile(const PackageDriver &driver, std::wstring &file);
+DWORD QueuedFiles(const PackageDriver &driver, std::vector<std::wstring> &sources);
 DWORD RemoveCatalogDriver(const HistoryEntry &entry, BOOL &reboot);
 DWORD RollBackDriver(HWND owner, const HistoryEntry &entry, BOOL &reboot);
 

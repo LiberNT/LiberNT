@@ -28,7 +28,7 @@ NtfsUnlockVolumeForPnp(
     if (VolCB->VolumeLockOwner &&
         VolCB->VolumeLockOwner == VolCB->StreamFileObject)
     {
-        VolCB->VolumeLockOwner = NULL;
+        NtfsDropVolumeLock(VolCB);
         IoAcquireVpbSpinLock(&OldIrql);
         VolumeDeviceObject->Vpb->Flags &= ~VPB_LOCKED;
         IoReleaseVpbSpinLock(OldIrql);
@@ -49,13 +49,11 @@ NtfsLockVolumeForPnp(
     if (VolCB->Dismounted)
         Status = STATUS_VOLUME_DISMOUNTED;
     else if (VolCB->Dismounting ||
-             VolCB->VolumeLockOwner ||
-             VolCB->OpenHandleCount != 0 ||
-             !VolCB->StreamFileObject)
+             !VolCB->StreamFileObject ||
+             !NtfsClaimVolumeLock(VolCB, VolCB->StreamFileObject, 0))
         Status = STATUS_ACCESS_DENIED;
     else
     {
-        VolCB->VolumeLockOwner = VolCB->StreamFileObject;
         IoAcquireVpbSpinLock(&OldIrql);
         VolumeDeviceObject->Vpb->Flags |= VPB_LOCKED;
         IoReleaseVpbSpinLock(OldIrql);
@@ -83,7 +81,7 @@ NtfsMarkVolumeRemoved(
     KIRQL OldIrql;
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-    VolCB->Dismounted = TRUE;
+    WriteBooleanRelease(&VolCB->Dismounted, TRUE);
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
     KeEnterCriticalRegion();
@@ -106,13 +104,13 @@ NtfsReleaseDismountedVolume(
     KIRQL OldIrql;
 
     ExAcquireFastMutex(&VolCB->VolumeStateMutex);
-    if (VolCB->Dismounted && VolCB->OpenHandleCount == 0)
+    if (VolCB->Dismounted && ReadAcquire(&VolCB->OpenHandleCount) == 0)
     {
         StreamFileObject = VolCB->StreamFileObject;
         VolCB->StreamFileObject = NULL;
         if (StreamFileObject && VolCB->VolumeLockOwner == StreamFileObject)
         {
-            VolCB->VolumeLockOwner = NULL;
+            NtfsDropVolumeLock(VolCB);
             IoAcquireVpbSpinLock(&OldIrql);
             VolumeDeviceObject->Vpb->Flags &= ~VPB_LOCKED;
             IoReleaseVpbSpinLock(OldIrql);
@@ -154,8 +152,6 @@ NtfsFsdPnp(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
 
     VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-    NtfsBindVolumeDisk(VolCB);
-
     switch (IrpSp->MinorFunction)
     {
         case IRP_MN_QUERY_REMOVE_DEVICE:

@@ -70,6 +70,54 @@ static void TestGetInterface(PFN_D3D12_GET_INTERFACE_TEST get_interface)
     hr = get_interface(clsid_debug, __uuidof(ID3D12Debug), reinterpret_cast<void **>(&object));
     ok(hr == S_OK || hr == DXGI_ERROR_SDK_COMPONENT_MISSING, "debug layer: %#lx\n", hr);
     if (object) object->Release();
+
+    /* The debug class is the debug layer's: without it every interface is missing and the output is left alone. */
+    for (UINT i = 0; i < 2; ++i)
+    {
+        object = reinterpret_cast<IUnknown *>(0x1);
+        hr = get_interface(clsid_debug, i ? __uuidof(ID3D12DeviceRemovedExtendedDataSettings) : __uuidof(ID3D12Debug),
+                reinterpret_cast<void **>(&object));
+        if (hr == DXGI_ERROR_SDK_COMPONENT_MISSING)
+            ok(object == reinterpret_cast<IUnknown *>(0x1), "debug class %u: output %p\n", i, object);
+        else if (SUCCEEDED(hr))
+            object->Release();
+        ok(i == 0 || hr != S_OK, "debug class with the DRED settings interface: %#lx\n", hr);
+    }
+
+    /* Classes the runtime serves answer S_FALSE when no output is given, whatever the interface. */
+    hr = get_interface(clsid_dred, __uuidof(ID3D12DeviceRemovedExtendedDataSettings), NULL);
+    ok(hr == S_FALSE, "DRED settings without output: %#lx\n", hr);
+    hr = get_interface(clsid_dred, __uuidof(ID3D12Device), NULL);
+    ok(hr == S_FALSE, "DRED class with a foreign interface without output: %#lx\n", hr);
+    hr = get_interface(clsid_sdk_configuration, __uuidof(ID3D12SDKConfiguration), NULL);
+    ok(hr == S_FALSE, "SDK configuration without output: %#lx\n", hr);
+    hr = get_interface(clsid_sdk_configuration, __uuidof(ID3D12Device), NULL);
+    ok(hr == S_FALSE, "SDK configuration class with a foreign interface without output: %#lx\n", hr);
+    hr = get_interface(unknown_clsid, __uuidof(IUnknown), NULL);
+    ok(hr == E_NOINTERFACE, "unknown CLSID without output: %#lx\n", hr);
+    object = reinterpret_cast<IUnknown *>(0x1);
+    hr = get_interface(clsid_dred, __uuidof(ID3D12Device), reinterpret_cast<void **>(&object));
+    ok(hr == E_NOINTERFACE && !object, "DRED class with a foreign interface: %#lx, %p\n", hr, object);
+}
+
+static void TestGetDebugInterface(void)
+{
+    IUnknown *object;
+    HRESULT hr;
+
+    hr = D3D12GetDebugInterface(__uuidof(ID3D12DeviceRemovedExtendedDataSettings), NULL);
+    ok(hr == S_FALSE, "DRED settings without output: %#lx\n", hr);
+    hr = D3D12GetDebugInterface(__uuidof(ID3D12DeviceRemovedExtendedDataSettings1), NULL);
+    ok(hr == S_FALSE, "DRED settings 1 without output: %#lx\n", hr);
+    object = reinterpret_cast<IUnknown *>(0x1);
+    hr = D3D12GetDebugInterface(__uuidof(ID3D12Tools), reinterpret_cast<void **>(&object));
+    ok(hr == E_NOINTERFACE && !object, "ID3D12Tools: %#lx, %p\n", hr, object);
+    hr = D3D12GetDebugInterface(__uuidof(ID3D12Tools), NULL);
+    ok(hr == E_NOINTERFACE, "ID3D12Tools without output: %#lx\n", hr);
+    object = reinterpret_cast<IUnknown *>(0x1);
+    hr = D3D12GetDebugInterface(__uuidof(ID3D12Debug), reinterpret_cast<void **>(&object));
+    ok(hr == S_OK || (hr == DXGI_ERROR_SDK_COMPONENT_MISSING && !object), "debug layer: %#lx, %p\n", hr, object);
+    if (hr == S_OK) object->Release();
 }
 
 static void TestDeviceConfiguration(ID3D12Device *device, BOOL enabled)
@@ -189,6 +237,7 @@ static void RunInterfaces(void *)
             GetProcAddress(GetModuleHandleA("d3d12.dll"), "D3D12GetInterface"));
     ok(get_interface != NULL, "D3D12GetInterface is not exported\n");
     if (get_interface) TestGetInterface(get_interface);
+    TestGetDebugInterface();
 
     hr = D3D12GetDebugInterface(__uuidof(ID3D12DeviceRemovedExtendedDataSettings),
             reinterpret_cast<void **>(&settings));

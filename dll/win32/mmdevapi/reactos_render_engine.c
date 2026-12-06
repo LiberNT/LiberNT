@@ -740,17 +740,18 @@ static BOOL
 mix_one_chunk(struct local_render_endpoint *endpoint)
 {
     struct pending_consumption consumed[RENDER_CLIENT_CAPACITY];
-    UINT32 max_queued = 0, writable, period, frames;
+    UINT32 writable, period, frames;
+    BOOL started = FALSE;
     UINT32 frame, client_index;
     WORD sample_size, channel;
     BOOL queued;
 
-    writable = endpoint->transport_ops.writable_frames(endpoint->transport);
-    if (!writable)
-        return FALSE;
     period = endpoint->transport_ops.period_frames(endpoint->transport);
     if (!period)
         period = 1;
+    writable = endpoint->transport_ops.writable_frames(endpoint->transport);
+    if (writable < period)
+        return FALSE;
 
     if (!lock_endpoint(endpoint))
         return FALSE;
@@ -765,12 +766,12 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     {
         const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
 
-        if (slot->occupied && slot->started && slot->queued_frames > max_queued)
-            max_queued = slot->queued_frames;
+        if (slot->occupied && slot->started)
+            started = TRUE;
     }
 
-    frames = min(max_queued, min(writable, period));
-    if (!frames || !ensure_mix_buffer(endpoint, frames))
+    frames = period;
+    if (!started || !ensure_mix_buffer(endpoint, frames))
     {
         unlock_endpoint(endpoint);
         return FALSE;
@@ -841,12 +842,14 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
         struct shared_render_slot *slot = &endpoint->region->clients[client_index];
         const struct pending_consumption *entry = &consumed[client_index];
 
-        if (!entry->frames || !slot->occupied || slot->token != entry->token || slot->read_frame != entry->read_frame)
+        if (!slot->occupied || !slot->started)
             continue;
-
-        slot->read_frame = (slot->read_frame + entry->frames) % slot->capacity_frames;
-        slot->queued_frames -= entry->frames;
-        slot->pending_frames += entry->frames;
+        if (entry->frames && slot->token == entry->token && slot->read_frame == entry->read_frame)
+        {
+            slot->read_frame = (slot->read_frame + entry->frames) % slot->capacity_frames;
+            slot->queued_frames -= entry->frames;
+            slot->pending_frames += entry->frames;
+        }
         notify_render_client(endpoint, client_index);
     }
     unlock_endpoint(endpoint);

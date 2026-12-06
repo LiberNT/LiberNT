@@ -3223,8 +3223,27 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
 
     p = wcschr (s, '=');
     if (p == NULL) {
-      WCHAR *env = GetEnvironmentStringsW();
+      WCHAR *env;
+#ifdef __REACTOS__
+      WCHAR *end, *cut = NULL;
+
+      /* The name prefix ends at its last space when only tabs follow that space */
+      end = s + lstrlenW(s);
+      while (end > s && end[-1] == L'\t')
+        end--;
+      if (end > s && end[-1] == L' ')
+      {
+        cut = end - 1;
+        *cut = L'\0';
+      }
+#endif
+
+      env = GetEnvironmentStringsW();
       if (WCMD_setshow_sortenv( env, s ) == 0) {
+#ifdef __REACTOS__
+        /* The message names the filter as it was typed */
+        if (cut) *cut = L' ';
+#endif
         WCMD_output_stderr(WCMD_LoadMessage(WCMD_MISSINGENV), s);
         return_code = ERROR_INVALID_FUNCTION;
       }

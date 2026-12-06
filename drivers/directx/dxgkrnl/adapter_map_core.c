@@ -12,7 +12,8 @@ DxgkAdapterMapRangeAssigned(
     _In_opt_ PCM_RESOURCE_LIST TranslatedResources,
     _In_ PHYSICAL_ADDRESS TranslatedAddress,
     _In_ ULONG Length,
-    _In_ BOOLEAN InIoSpace)
+    _In_ BOOLEAN InIoSpace,
+    _In_ BOOLEAN RequireAssigned)
 {
     PCM_FULL_RESOURCE_DESCRIPTOR FullDescriptor;
     ULONGLONG RequestStart;
@@ -26,6 +27,9 @@ DxgkAdapterMapRangeAssigned(
     if (RequestStart > MAXULONGLONG - Length)
         return FALSE;
     RequestEnd = RequestStart + Length;
+
+    if (!RequireAssigned)
+        return TRUE;
 
     FullDescriptor = &TranslatedResources->List[0];
     for (FullIndex = 0; FullIndex < TranslatedResources->Count; ++FullIndex)
@@ -159,7 +163,7 @@ DxgkAdapterIsPostDevice(
         return TRUE;
     }
 
-    if (DxgkAdapterMapRangeAssigned(TranslatedResources, FrameBufferBase, (ULONG)FrameBufferLength, FALSE))
+    if (DxgkAdapterMapRangeAssigned(TranslatedResources, FrameBufferBase, (ULONG)FrameBufferLength, FALSE, TRUE))
         return TRUE;
 
     return AcpiEnumerated;

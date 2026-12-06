@@ -2650,89 +2650,30 @@ RtlpGrowBlockInPlace (IN PHEAP Heap,
     /* Get entry flags */
     EntryFlags = InUseEntry->Flags;
 
+    ASSERT(EntryFlags & HEAP_ENTRY_BUSY);
+    ASSERT(!(EntryFlags & HEAP_ENTRY_VIRTUAL_ALLOC));
+    ASSERT(Index > InUseEntry->Size);
+
+    /* Growing in place never commits pages: a block followed by reserved pages is moved instead */
     if (RtlpIsLastCommittedEntry(InUseEntry))
-    {
-        /* There is no next block, just uncommitted space. Calculate how much is needed */
-        FreeSize = (Index - InUseEntry->Size) << HEAP_ENTRY_SHIFT;
-        FreeSize = ROUND_UP(FreeSize, PAGE_SIZE);
+        return FALSE;
 
-        /* Find and commit those pages */
-        FreeEntry = RtlpFindAndCommitPages(Heap,
-                                           RtlpHeapSegmentFromAddress(Heap, InUseEntry),
-                                           &FreeSize,
-                                           (PVOID)PAGE_ROUND_UP(InUseEntry + InUseEntry->Size));
+    FreeEntry = (PHEAP_FREE_ENTRY)(InUseEntry + InUseEntry->Size);
+    ASSERT(FreeEntry->PreviousSize == InUseEntry->Size);
 
-        /* Fail if it failed... */
-        if (!FreeEntry) return FALSE;
+    /* The next block indeed exists. Check if it's free or in use */
+    if (FreeEntry->Flags & HEAP_ENTRY_BUSY) return FALSE;
 
-        /* It was successful, perform coalescing */
-        FreeSize = FreeSize >> HEAP_ENTRY_SHIFT;
-        FreeEntry = RtlpCoalesceFreeBlocks(Heap, FreeEntry, &FreeSize, FALSE);
+    /* Next entry is free, check if it can fit the block we need */
+    FreeSize = InUseEntry->Size + FreeEntry->Size;
+    if (FreeSize < Index) return FALSE;
 
-        /* Check if it's enough */
-        if (FreeSize + InUseEntry->Size < Index)
-        {
-            /* Still not enough */
-            RtlpInsertFreeBlock(Heap, FreeEntry, FreeSize);
-            Heap->TotalFreeSize += FreeSize;
-            return FALSE;
-        }
+    /* Remember flags of this free entry */
+    RememberFlags = FreeEntry->Flags;
 
-        /* Remember flags of this free entry */
-        RememberFlags = FreeEntry->Flags;
-
-        /* Sum up sizes */
-        FreeSize += InUseEntry->Size;
-    }
-    else
-    {
-        FreeEntry = (PHEAP_FREE_ENTRY)(InUseEntry + InUseEntry->Size);
-
-        /* The next block indeed exists. Check if it's free or in use */
-        if (FreeEntry->Flags & HEAP_ENTRY_BUSY) return FALSE;
-
-        /* Next entry is free, check if it can fit the block we need */
-        FreeSize = InUseEntry->Size + FreeEntry->Size;
-        if (FreeSize < Index)
-        {
-            SIZE_T CommitSize;
-            PHEAP_FREE_ENTRY CommittedEntry;
-
-            /* A free block that ends the committed range is followed by reserved pages */
-            if (!RtlpIsLastCommittedEntry((PHEAP_ENTRY)FreeEntry)) return FALSE;
-
-            CommitSize = ROUND_UP((Index - FreeSize) << HEAP_ENTRY_SHIFT, PAGE_SIZE);
-            CommittedEntry = RtlpFindAndCommitPages(Heap,
-                                                    RtlpHeapSegmentFromAddress(Heap, InUseEntry),
-                                                    &CommitSize,
-                                                    (PVOID)PAGE_ROUND_UP((PHEAP_ENTRY)FreeEntry + FreeEntry->Size));
-            if (!CommittedEntry) return FALSE;
-
-            CommitSize >>= HEAP_ENTRY_SHIFT;
-            FreeEntry = RtlpCoalesceFreeBlocks(Heap, CommittedEntry, &CommitSize, FALSE);
-            ASSERT(FreeEntry == (PHEAP_FREE_ENTRY)(InUseEntry + InUseEntry->Size));
-            ASSERT(!(FreeEntry->Flags & HEAP_ENTRY_BUSY));
-
-            if (CommitSize + InUseEntry->Size < Index)
-            {
-                RtlpInsertFreeBlock(Heap, FreeEntry, CommitSize);
-                Heap->TotalFreeSize += CommitSize;
-                return FALSE;
-            }
-
-            RememberFlags = FreeEntry->Flags;
-            FreeSize = CommitSize + InUseEntry->Size;
-        }
-        else
-        {
-            /* Remember flags of this free entry */
-            RememberFlags = FreeEntry->Flags;
-
-            /* Remove this block from the free list */
-            RtlpRemoveFreeBlock(Heap, FreeEntry, FALSE);
-            Heap->TotalFreeSize -= FreeEntry->Size;
-        }
-    }
+    /* Remove this block from the free list */
+    RtlpRemoveFreeBlock(Heap, FreeEntry, FALSE);
+    Heap->TotalFreeSize -= FreeEntry->Size;
 
     PrevSize = (InUseEntry->Size << HEAP_ENTRY_SHIFT) - InUseEntry->UnusedBytes;
     FreeSize -= Index;
@@ -2905,6 +2846,7 @@ PHEAP_ENTRY_EXTRA NTAPI
 RtlpGetExtraStuffPointer(PHEAP_ENTRY HeapEntry)
 {
     PHEAP_VIRTUAL_ALLOC_ENTRY VirtualEntry;
+    PHEAP_ENTRY_EXTRA Extra;
 
     /* Check if it's a big block */
     if (HeapEntry->Flags & HEAP_ENTRY_VIRTUAL_ALLOC)
@@ -2913,6 +2855,12 @@ RtlpGetExtraStuffPointer(PHEAP_ENTRY HeapEntry)
 
         /* Return a pointer to the extra stuff*/
         return &VirtualEntry->ExtraStuff;
+    }
+    else if (HeapEntry->SegmentOffset == HEAP_LFH_INDEX)
+    {
+        Extra = RtlpLfhExtraOfEntry(HeapEntry);
+        ASSERT(Extra != NULL);
+        return Extra;
     }
     else
     {

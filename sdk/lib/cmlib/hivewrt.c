@@ -138,33 +138,50 @@ HvpMergeUnreconciledVector(
 #endif
 
 static
+VOID
+HvpFreeLogEntry(
+    _In_ PHHIVE RegistryHive,
+    _Inout_ PHV_LOG_FLUSH Flush)
+{
+    if (Flush->Buffer)
+        RegistryHive->Free(Flush->Buffer, Flush->BufferSize);
+    if (Flush->PrimaryHeader)
+        RegistryHive->Free(Flush->PrimaryHeader, sizeof(HBASE_BLOCK));
+    Flush->Buffer = NULL;
+    Flush->PrimaryHeader = NULL;
+}
+
+static
 BOOLEAN
 CMAPI
-HvpWriteLog(
+HvpBuildLogEntry(
     _In_ PHHIVE RegistryHive,
-    _In_ BOOLEAN Append)
+    _In_ PRTL_BITMAP DirtyVector,
+    _In_ BOOLEAN Append,
+    _Out_ PHV_LOG_FLUSH Flush)
 {
     PHBASE_BLOCK BaseBlock = RegistryHive->BaseBlock;
     ULONG BlockCount = RegistryHive->Storage[Stable].Length / HBLOCK_SIZE;
-    ULONG BlockIndex, RunEnd, RunCount, DirtyBlocks, Sequence;
-    ULONG HeaderSize, EntrySize, BufferSize, FileOffset, LogOffset;
-    PUCHAR Buffer, Data;
+    ULONG BlockIndex, RunEnd, RunCount, DirtyBlocks;
+    ULONG HeaderSize, EntrySize;
+    PUCHAR Data;
     PHBASE_BLOCK LogBaseBlock;
     PHV_LOG_ENTRY Entry;
     PHV_LOG_DIRTY_PAGE Page;
-    BOOLEAN NewCycle, Success;
 
+    RtlZeroMemory(Flush, sizeof(*Flush));
     if (BaseBlock->Sequence1 != BaseBlock->Sequence2)
         return FALSE;
+    ASSERT(BlockCount <= DirtyVector->SizeOfBitMap);
 
     RunCount = 0;
     DirtyBlocks = 0;
     for (BlockIndex = 0; BlockIndex < BlockCount; BlockIndex = RunEnd + 1)
     {
         RunEnd = BlockIndex;
-        if (!RtlCheckBit(&RegistryHive->DirtyVector, BlockIndex))
+        if (!RtlCheckBit(DirtyVector, BlockIndex))
             continue;
-        while (RunEnd + 1 < BlockCount && RtlCheckBit(&RegistryHive->DirtyVector, RunEnd + 1))
+        while (RunEnd + 1 < BlockCount && RtlCheckBit(DirtyVector, RunEnd + 1))
             RunEnd++;
         RunCount++;
         DirtyBlocks += RunEnd - BlockIndex + 1;
@@ -172,38 +189,53 @@ HvpWriteLog(
     if (!RunCount)
         return TRUE;
 
-    NewCycle = !Append || !RegistryHive->CurrentLogOffset;
-    HeaderSize = NewCycle ? HSECTOR_SIZE : 0;
-    FileOffset = NewCycle ? 0 : RegistryHive->CurrentLogOffset;
-    LogOffset = FileOffset;
-    Sequence = Append ? BaseBlock->Sequence1 + 1 : BaseBlock->Sequence1;
-    BufferSize = ROUND_UP(HeaderSize + sizeof(HV_LOG_ENTRY) +
-                          RunCount * sizeof(HV_LOG_DIRTY_PAGE) +
-                          DirtyBlocks * HBLOCK_SIZE, HBLOCK_SIZE);
-    EntrySize = BufferSize - HeaderSize;
-    Buffer = RegistryHive->Allocate(BufferSize, TRUE, TAG_CM);
-    if (!Buffer)
+    Flush->Append = Append;
+    Flush->NewCycle = !Append || !RegistryHive->CurrentLogOffset;
+    HeaderSize = Flush->NewCycle ? HSECTOR_SIZE : 0;
+    Flush->FileOffset = Flush->NewCycle ? 0 : RegistryHive->CurrentLogOffset;
+    Flush->Sequence = Append ? BaseBlock->Sequence1 + 1 : BaseBlock->Sequence1;
+    Flush->BufferSize = ROUND_UP(HeaderSize + sizeof(HV_LOG_ENTRY) +
+                                 RunCount * sizeof(HV_LOG_DIRTY_PAGE) +
+                                 DirtyBlocks * HBLOCK_SIZE, HBLOCK_SIZE);
+    EntrySize = Flush->BufferSize - HeaderSize;
+    Flush->Buffer = RegistryHive->Allocate(Flush->BufferSize, TRUE, TAG_CM);
+    if (!Flush->Buffer)
     {
-        DPRINT1("Failed to allocate 0x%lx bytes for the hive log entry\n", (unsigned long)BufferSize);
+        DPRINT1("Failed to allocate 0x%lx bytes for the hive log entry\n", (unsigned long)Flush->BufferSize);
         return FALSE;
     }
-    RtlZeroMemory(Buffer, BufferSize);
+    RtlZeroMemory(Flush->Buffer, Flush->BufferSize);
+
+    if (Append && Flush->NewCycle)
+    {
+        Flush->PrimaryHeader = RegistryHive->Allocate(sizeof(HBASE_BLOCK), TRUE, TAG_CM);
+        if (!Flush->PrimaryHeader)
+        {
+            HvpFreeLogEntry(RegistryHive, Flush);
+            return FALSE;
+        }
+        RtlCopyMemory(Flush->PrimaryHeader, BaseBlock, sizeof(HBASE_BLOCK));
+        Flush->PrimaryHeader->Type = HFILE_TYPE_PRIMARY;
+        Flush->PrimaryHeader->Sequence1 = Flush->Sequence;
+        Flush->PrimaryHeader->Sequence2 = Flush->Sequence - 1;
+        Flush->PrimaryHeader->CheckSum = HvpHiveHeaderChecksum(Flush->PrimaryHeader);
+    }
 
     if (HeaderSize)
     {
-        LogBaseBlock = (PHBASE_BLOCK)Buffer;
+        LogBaseBlock = (PHBASE_BLOCK)Flush->Buffer;
         RtlCopyMemory(LogBaseBlock, BaseBlock, HSECTOR_SIZE);
         LogBaseBlock->Type = HV_LOG_INCREMENTAL_TYPE;
-        LogBaseBlock->Sequence1 = Sequence;
-        LogBaseBlock->Sequence2 = Sequence;
+        LogBaseBlock->Sequence1 = Flush->Sequence;
+        LogBaseBlock->Sequence2 = Flush->Sequence;
         LogBaseBlock->CheckSum = HvpHiveHeaderChecksum(LogBaseBlock);
     }
 
-    Entry = (PHV_LOG_ENTRY)(Buffer + HeaderSize);
+    Entry = (PHV_LOG_ENTRY)(Flush->Buffer + HeaderSize);
     Entry->Signature = HV_LOG_ENTRY_SIGNATURE;
     Entry->Size = EntrySize;
     Entry->Flags = BaseBlock->Flags & HV_LOG_ENTRY_FLAGS;
-    Entry->Sequence = Sequence;
+    Entry->Sequence = Flush->Sequence;
     Entry->Length = BaseBlock->Length;
     Entry->DirtyPageCount = RunCount;
 
@@ -211,9 +243,9 @@ HvpWriteLog(
     Data = (PUCHAR)(Page + RunCount);
     for (BlockIndex = 0; BlockIndex < BlockCount; BlockIndex++)
     {
-        if (!RtlCheckBit(&RegistryHive->DirtyVector, BlockIndex))
+        if (!RtlCheckBit(DirtyVector, BlockIndex))
             continue;
-        if (!BlockIndex || !RtlCheckBit(&RegistryHive->DirtyVector, BlockIndex - 1))
+        if (!BlockIndex || !RtlCheckBit(DirtyVector, BlockIndex - 1))
         {
             Page->Offset = BlockIndex * HBLOCK_SIZE;
             Page->Size = 0;
@@ -223,24 +255,36 @@ HvpWriteLog(
         RtlCopyMemory(Data, HvpLookupBlock(RegistryHive, Stable, BlockIndex), HBLOCK_SIZE);
         Data += HBLOCK_SIZE;
     }
+    ASSERT(Data <= Flush->Buffer + Flush->BufferSize);
 
     Entry->Hash1 = HvpComputeLogHash(Entry + 1, EntrySize - sizeof(HV_LOG_ENTRY));
     Entry->Hash2 = HvpComputeLogHash(Entry, FIELD_OFFSET(HV_LOG_ENTRY, Hash2));
+    return TRUE;
+}
 
-    Success = TRUE;
+static
+BOOLEAN
+CMAPI
+HvpWriteLogEntry(
+    _In_ PHHIVE RegistryHive,
+    _In_ PHV_LOG_FLUSH Flush)
+{
+    ULONG FileOffset = Flush->FileOffset;
+    BOOLEAN Success = TRUE;
+
+    ASSERT(Flush->Buffer != NULL);
 #if !defined(CMLIB_HOST) && !defined(_BLDR_)
-    if (Append)
-        Success = HvpReserveLog(RegistryHive, FileOffset + BufferSize);
+    if (Flush->Append)
+        Success = HvpReserveLog(RegistryHive, FileOffset + Flush->BufferSize);
 #endif
     if (Success)
     {
         Success = RegistryHive->FileWrite(RegistryHive, HFILE_TYPE_LOG,
-                                          &FileOffset, Buffer, BufferSize);
+                                          &FileOffset, Flush->Buffer, Flush->BufferSize);
     }
-    RegistryHive->Free(Buffer, BufferSize);
     if (!Success)
     {
-        DPRINT("Failed to write the hive log entry (sequence 0x%x)\n", Sequence);
+        DPRINT("Failed to write the hive log entry (sequence 0x%x)\n", Flush->Sequence);
         return FALSE;
     }
 
@@ -250,34 +294,63 @@ HvpWriteLog(
         return FALSE;
     }
 
-    if (!Append)
-        return TRUE;
-
-    if (NewCycle)
+    if (Flush->PrimaryHeader)
     {
-        BaseBlock->Type = HFILE_TYPE_PRIMARY;
-        BaseBlock->Sequence1 = Sequence;
-        BaseBlock->Sequence2 = Sequence - 1;
-        BaseBlock->CheckSum = HvpHiveHeaderChecksum(BaseBlock);
         FileOffset = 0;
-        Success = RegistryHive->FileWrite(RegistryHive, HFILE_TYPE_PRIMARY,
-                                          &FileOffset, BaseBlock, sizeof(HBASE_BLOCK)) &&
-                  CmpFileFlush(RegistryHive, HFILE_TYPE_PRIMARY, NULL, 0);
-        if (!Success)
+        if (!RegistryHive->FileWrite(RegistryHive, HFILE_TYPE_PRIMARY,
+                                     &FileOffset, Flush->PrimaryHeader, sizeof(HBASE_BLOCK)) ||
+            !CmpFileFlush(RegistryHive, HFILE_TYPE_PRIMARY, NULL, 0))
         {
             DPRINT("Failed to mark the primary hive as logged\n");
-            BaseBlock->Sequence1 = Sequence - 1;
-            BaseBlock->CheckSum = HvpHiveHeaderChecksum(BaseBlock);
             return FALSE;
         }
     }
-
-    BaseBlock->Sequence1 = Sequence;
-    BaseBlock->Sequence2 = Sequence;
-    BaseBlock->CheckSum = HvpHiveHeaderChecksum(BaseBlock);
-    RegistryHive->CurrentLogOffset = LogOffset + BufferSize;
-    RegistryHive->CurrentLogSequence = Sequence;
     return TRUE;
+}
+
+static
+VOID
+CMAPI
+HvpCommitLogEntry(
+    _In_ PHHIVE RegistryHive,
+    _In_ PHV_LOG_FLUSH Flush)
+{
+    PHBASE_BLOCK BaseBlock = RegistryHive->BaseBlock;
+
+    if (!Flush->Append)
+        return;
+
+    ASSERT(BaseBlock->Sequence1 == BaseBlock->Sequence2);
+    ASSERT(Flush->Sequence == BaseBlock->Sequence1 + 1);
+    if (Flush->PrimaryHeader)
+        BaseBlock->Type = HFILE_TYPE_PRIMARY;
+    BaseBlock->Sequence1 = Flush->Sequence;
+    BaseBlock->Sequence2 = Flush->Sequence;
+    BaseBlock->CheckSum = HvpHiveHeaderChecksum(BaseBlock);
+    RegistryHive->CurrentLogOffset = Flush->FileOffset + Flush->BufferSize;
+    RegistryHive->CurrentLogSequence = Flush->Sequence;
+}
+
+static
+BOOLEAN
+CMAPI
+HvpWriteLog(
+    _In_ PHHIVE RegistryHive,
+    _In_ BOOLEAN Append)
+{
+    HV_LOG_FLUSH Flush;
+    BOOLEAN Success;
+
+    if (!HvpBuildLogEntry(RegistryHive, &RegistryHive->DirtyVector, Append, &Flush))
+        return FALSE;
+    if (!Flush.Buffer)
+        return TRUE;
+
+    Success = HvpWriteLogEntry(RegistryHive, &Flush);
+    if (Success)
+        HvpCommitLogEntry(RegistryHive, &Flush);
+    HvpFreeLogEntry(RegistryHive, &Flush);
+    return Success;
 }
 
 /**
@@ -598,6 +671,127 @@ HvSyncHive(
 #endif
     return TRUE;
 }
+
+#if !defined(CMLIB_HOST) && !defined(_BLDR_)
+/* The blocks a log flush captured but did not get onto disk become dirty again */
+VOID
+CMAPI
+HvReturnCapturedDirtyVector(
+    _In_ PHHIVE RegistryHive)
+{
+    PCMHIVE CmHive = (PCMHIVE)RegistryHive;
+    ULONG Index;
+
+    if (!CmHive->FlushDirtyVector.Buffer || !RtlNumberOfSetBits(&CmHive->FlushDirtyVector))
+        return;
+
+    ASSERT(CmHive->FlushDirtyVector.SizeOfBitMap <= RegistryHive->DirtyVector.SizeOfBitMap);
+    for (Index = 0; Index < CmHive->FlushDirtyVector.SizeOfBitMap / 32; Index++)
+        RegistryHive->DirtyVector.Buffer[Index] |= CmHive->FlushDirtyVector.Buffer[Index];
+    RtlClearAllBits(&CmHive->FlushDirtyVector);
+    RegistryHive->DirtyCount = RtlNumberOfSetBits(&RegistryHive->DirtyVector);
+}
+
+/*
+ * Takes the hive's dirty blocks into a log entry that HvWriteLogFlush can write while writers change the hive.
+ * FALSE means the hive needs a flush that holds writers off (no log, log full, no memory).
+ */
+BOOLEAN
+CMAPI
+HvCaptureLogFlush(
+    _In_ PHHIVE RegistryHive,
+    _Out_ PHV_LOG_FLUSH Flush)
+{
+    PCMHIVE CmHive = (PCMHIVE)RegistryHive;
+    ULONG Bits = RegistryHive->DirtyVector.SizeOfBitMap;
+    ULONG Bytes = Bits / 8;
+    PULONG Buffer;
+
+    RtlZeroMemory(Flush, sizeof(*Flush));
+    ASSERT(!RegistryHive->ReadOnly);
+    ASSERT(!(RegistryHive->HiveFlags & HIVE_VOLATILE));
+    ASSERT((Bits % 32) == 0);
+
+    HvReturnCapturedDirtyVector(RegistryHive);
+    if (!RtlNumberOfSetBits(&RegistryHive->DirtyVector))
+        return TRUE;
+    if (!HvpIsLogOnlyHive(RegistryHive) || RegistryHive->CurrentLogOffset >= HV_LOG_FILE_SIZE_CAP)
+        return FALSE;
+    if (!HvpPrepareUnreconciledVector(RegistryHive))
+        return FALSE;
+
+    if (CmHive->FlushDirtyVectorSize < Bytes)
+    {
+        Buffer = RegistryHive->Allocate(Bytes, TRUE, TAG_CM);
+        if (!Buffer)
+            return FALSE;
+        if (CmHive->FlushDirtyVector.Buffer)
+            RegistryHive->Free(CmHive->FlushDirtyVector.Buffer, CmHive->FlushDirtyVectorSize);
+        CmHive->FlushDirtyVector.Buffer = Buffer;
+        CmHive->FlushDirtyVectorSize = Bytes;
+    }
+    RtlInitializeBitMap(&CmHive->FlushDirtyVector, CmHive->FlushDirtyVector.Buffer, Bits);
+    RtlCopyMemory(CmHive->FlushDirtyVector.Buffer, RegistryHive->DirtyVector.Buffer, Bytes);
+
+#if !defined(_BLDR_)
+    KeQuerySystemTime(&RegistryHive->BaseBlock->TimeStamp);
+#endif
+    if (!HvpBuildLogEntry(RegistryHive, &CmHive->FlushDirtyVector, TRUE, Flush))
+    {
+        RtlClearAllBits(&CmHive->FlushDirtyVector);
+        return FALSE;
+    }
+    ASSERT(Flush->Buffer != NULL);
+
+    RtlClearAllBits(&RegistryHive->DirtyVector);
+    RegistryHive->DirtyCount = 0;
+    return TRUE;
+}
+
+/* Writes a captured log entry; the caller holds the hive's flusher lock and needs no registry lock */
+BOOLEAN
+CMAPI
+HvWriteLogFlush(
+    _In_ PHHIVE RegistryHive,
+    _In_ PHV_LOG_FLUSH Flush)
+{
+    BOOLEAN HardErrors, Written;
+
+    if (!Flush->Buffer)
+        return TRUE;
+
+    HardErrors = IoSetThreadHardErrorMode(FALSE);
+    Written = HvpWriteLogEntry(RegistryHive, Flush);
+    IoSetThreadHardErrorMode(HardErrors);
+    return Written;
+}
+
+/* Records a written entry, or keeps its blocks for the next flush; touches only state the flusher lock owns */
+VOID
+CMAPI
+HvFinishLogFlush(
+    _In_ PHHIVE RegistryHive,
+    _Inout_ PHV_LOG_FLUSH Flush,
+    _In_ BOOLEAN Written)
+{
+    PCMHIVE CmHive = (PCMHIVE)RegistryHive;
+    ULONG Index;
+
+    if (!Flush->Buffer)
+        return;
+
+    if (Written)
+    {
+        ASSERT(CmHive->FlushDirtyVector.SizeOfBitMap <= RegistryHive->UnreconciledVector.SizeOfBitMap);
+        HvpCommitLogEntry(RegistryHive, Flush);
+        for (Index = 0; Index < CmHive->FlushDirtyVector.SizeOfBitMap / 32; Index++)
+            RegistryHive->UnreconciledVector.Buffer[Index] |= CmHive->FlushDirtyVector.Buffer[Index];
+        RegistryHive->UnreconciledCount = RtlNumberOfSetBits(&RegistryHive->UnreconciledVector);
+        RtlClearAllBits(&CmHive->FlushDirtyVector);
+    }
+    HvpFreeLogEntry(RegistryHive, Flush);
+}
+#endif
 
 /**
  * @brief

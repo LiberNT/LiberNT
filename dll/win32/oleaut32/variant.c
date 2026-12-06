@@ -1398,9 +1398,13 @@ HRESULT WINAPI VarDateFromUdateEx(UDATE *pUdateIn, LCID lcid, ULONG dwFlags, DAT
     double dateSign = (dateVal < 0.0) ? -1.0 : 1.0;
 
     /* Time */
+#ifdef __REACTOS__
+    dateVal += (ud.st.wHour * 3600 + ud.st.wMinute * 60 + ud.st.wSecond) / 86400.0 * dateSign;
+#else
     dateVal += ud.st.wHour / 24.0 * dateSign;
     dateVal += ud.st.wMinute / 1440.0 * dateSign;
     dateVal += ud.st.wSecond / 86400.0 * dateSign;
+#endif
   }
 
   TRACE("Returning %g\n", dateVal);
@@ -5248,7 +5252,15 @@ HRESULT WINAPI VarRound(LPVARIANT pVarIn, int deci, LPVARIANT pVarOut)
 	break;
     case VT_CY:
 	if (deci>3)
+#ifdef __REACTOS__
+	{
+	    V_CY(pVarOut) = V_CY(pVarIn);
+	    V_VT(pVarOut) = VT_CY;
+	    break;
+	}
+#else
 	    factor=1;
+#endif
 	else
 	    factor=pow(10, 4-deci);
 

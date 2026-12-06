@@ -1300,3 +1300,65 @@ FltEnumerateVolumeInformation(
     ExReleaseRundownProtection(&Volume->Base.RundownRef);
     return Status;
 }
+
+NTSTATUS
+FLTAPI
+FltOpenVolume(
+    _In_ PFLT_INSTANCE Instance,
+    _Out_ PHANDLE VolumeHandle,
+    _Outptr_opt_ PFILE_OBJECT *VolumeFileObject)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT FileObject;
+    PFLT_VOLUME Volume;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *VolumeHandle = NULL;
+    if (VolumeFileObject != NULL) *VolumeFileObject = NULL;
+
+    Volume = Instance->Volume;
+    if (Volume == NULL || (Volume->Flags & FLTP_VOLUME_DISMOUNTED))
+    {
+        return STATUS_FLT_VOLUME_NOT_FOUND;
+    }
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &Volume->DeviceName,
+                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
+                               NULL,
+                               NULL);
+    Status = FltCreateFileEx(Instance->Filter,
+                             Instance,
+                             VolumeHandle,
+                             &FileObject,
+                             SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+                             &ObjectAttributes,
+                             &IoStatus,
+                             NULL,
+                             0,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             FILE_OPEN,
+                             FILE_SYNCHRONOUS_IO_NONALERT,
+                             NULL,
+                             0,
+                             IO_IGNORE_SHARE_ACCESS_CHECK);
+    if (!NT_SUCCESS(Status))
+    {
+        *VolumeHandle = NULL;
+        return Status;
+    }
+    ASSERT(*VolumeHandle != NULL && FileObject != NULL);
+
+    if (VolumeFileObject != NULL)
+    {
+        *VolumeFileObject = FileObject;
+    }
+    else
+    {
+        ObDereferenceObject(FileObject);
+    }
+    return STATUS_SUCCESS;
+}

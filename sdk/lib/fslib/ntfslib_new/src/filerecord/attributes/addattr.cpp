@@ -1716,6 +1716,7 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
     PAttribute EaInformationCandidate = NULL;
     PAttribute FallbackCandidate = NULL;
     PAttribute IndexCandidate = NULL;
+    PAttribute IndexRootCandidate = NULL;
     PAttribute ListAttribute = NULL;
     PAttribute MovedAttributes[2] = {};
     PFileRecord Extension = NULL;
@@ -1805,10 +1806,13 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
 
         if (!Attribute->IsNonResident &&
             Attribute->AttributeType == TypeData &&
-            Attribute->NameLength != 0 &&
             Attribute->Flags == 0 &&
-            Attribute->Length >
-                CandidateRecordLength)
+            (GrowingData
+                 ? Attribute == GrowingData
+                 : Attribute->NameLength != 0) &&
+            (GrowingData ||
+             Attribute->Length >
+                 CandidateRecordLength))
         {
             Candidate = Attribute;
             CandidateRecordLength =
@@ -1837,6 +1841,13 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
                             DataCandidate->Length))
         {
             DataCandidate = Attribute;
+        }
+        else if (!Attribute->IsNonResident &&
+                 Attribute->AttributeType == TypeIndexRoot &&
+                 (!IndexRootCandidate ||
+                  Attribute->Length > IndexRootCandidate->Length))
+        {
+            IndexRootCandidate = Attribute;
         }
         else if (Attribute->IsNonResident &&
                  Attribute->AttributeType == TypeIndexAllocation &&
@@ -1880,10 +1891,24 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
         Status = STATUS_FILE_CORRUPT_ERROR;
         goto Done;
     }
-    ASSERT(!GrowingData || DataCandidate == GrowingData);
-    if (GrowingData && DataCandidate)
+    ASSERT(!GrowingData ||
+           DataCandidate == GrowingData ||
+           Candidate == GrowingData);
+    if (GrowingData)
     {
-        Candidates[CandidateCount++] = DataCandidate;
+        if (DataCandidate == GrowingData)
+        {
+            Candidates[CandidateCount++] = DataCandidate;
+        }
+        else if (Candidate == GrowingData)
+        {
+            Candidates[CandidateCount++] = Candidate;
+        }
+        else
+        {
+            Status = STATUS_FILE_CORRUPT_ERROR;
+            goto Done;
+        }
     }
     else if (Candidate)
     {
@@ -1924,6 +1949,13 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
     {
         Candidates[CandidateCount++] =
             IndexCandidate;
+    }
+    if (CandidateCount == 0 &&
+        BaseFull &&
+        IndexRootCandidate)
+    {
+        Candidates[CandidateCount++] =
+            IndexRootCandidate;
     }
     if (CandidateCount == 0 &&
         BaseFull)
@@ -2042,6 +2074,14 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
             }
             if (!NT_SUCCESS(Status))
                 goto Done;
+            MovedAttributes[Index]->Flags =
+                Candidates[Index]->Flags;
+            if (!Candidates[Index]->IsNonResident)
+            {
+                ASSERT(!MovedAttributes[Index]->IsNonResident);
+                MovedAttributes[Index]->Resident.IndexedFlag =
+                    Candidates[Index]->Resident.IndexedFlag;
+            }
             MovedCount++;
         }
         Status = DiskVolume->MFT->
@@ -2842,9 +2882,9 @@ FileRecord::ReplaceNonResidentMappingPairs(
         : GetAttributeOwner(Attribute);
     if (!AttributeOwner)
         return STATUS_FILE_CORRUPT_ERROR;
-    if ((!Attribute->IsNonResident || StagedOwner) &&
-        (Attribute->AttributeType != TypeSecurityDescriptor ||
-         Attribute->NameLength != 0 || Attribute->Flags != 0))
+    if ((!Attribute->IsNonResident && Attribute->Flags != 0) ||
+        (StagedOwner && (Attribute->AttributeType != TypeSecurityDescriptor ||
+                         Attribute->NameLength != 0 || Attribute->Flags != 0)))
     {
         return STATUS_NOT_IMPLEMENTED;
     }
@@ -3047,12 +3087,15 @@ FileRecord::ReplaceNonResidentMappingPairs(
              (((ULONGLONG)
                    Header->SequenceNumber << 48) |
               RecordNumber)) ||
-        !ListAttribute->IsNonResident ||
         ListAttribute->Flags != 0 ||
-        ListAttribute->NonResident.FirstVCN != 0)
+        (ListAttribute->IsNonResident &&
+         ListAttribute->NonResident.FirstVCN != 0))
     {
         return STATUS_NOT_IMPLEMENTED;
     }
+
+    if (!ListAttribute->IsNonResident)
+        return STATUS_BUFFER_TOO_SMALL;
 
     Status = LoadAttributeList();
     if (!NT_SUCCESS(Status) ||

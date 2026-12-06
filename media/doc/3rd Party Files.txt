@@ -318,6 +318,28 @@ Used Version: 2.2.0
 License: Modified BSD License (drivers/network/tcpip/lwip/COPYING)
 URL: https://savannah.nongnu.org/projects/lwip/
 
+Title: FluidSynth
+Path: sdk/lib/3rdparty/fluidsynth
+Used Version: 2.4.2 (as bundled in Wine-11.14 libs/fluidsynth)
+License: LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later.html)
+URL: https://www.fluidsynth.org/
+
+Title: bzip2
+Path: submodules/bzip2 (feed)
+Path: sdk/lib/3rdparty/bzip2
+Used Version: 1.0.8 (git tag bzip2-1.0.8)
+License: bzip2-1.0.6 (https://spdx.org/licenses/bzip2-1.0.6.html)
+URL: https://sourceware.org/bzip2/
+Modifications: none; only the library sources are built, with BZ_NO_STDIO, for the RDP server to unpack the OpenH264 binary Cisco publishes as .bz2
+
+Title: FreeRDP
+Path: submodules/freerdp (feed)
+Path: sdk/lib/3rdparty/freerdp
+Used Version: 3.32.0 (git tag 3.32.0)
+License: Apache-2.0 (https://spdx.org/licenses/Apache-2.0.html)
+URL: https://github.com/FreeRDP/FreeRDP
+Modifications: submodules/freerdp-libernt.patch: RDPDR read and write requests keep 64-bit offsets and a write acknowledgement is read as a length; bitmapLength of TS_BITMAP_DATA counts the TS_CD_HEADER (MS-RDPBCGR 2.2.9.1.1.3.1.2.2); zgfx_compress_segment implements RDP 8.0 bulk compression (MS-RDPEGFX 3.1.9.1) instead of sending raw segments; the graphics pipeline server gathers the PDUs of a frame into one compressed message; the password read from the Client Info PDU and from the CredSSP credentials is cleared from memory once copied; Windows SDK paths instead of the MinGW-w64 ones, an fgetpos _ftelli64, NAN for nan(""), memmove_s for wmemmove_s and an empty FREERDP_API under __REACTOS__. Only the WinPR, core library and server sources the RDP server uses are built, with the headers CMake generates for LiberNT in sdk/lib/3rdparty/freerdp
+
 Title: FreeType
 Path: sdk/lib/3rdparty/freetype
 Used Version: 2.15.0
@@ -365,6 +387,21 @@ Path: sdk/lib/3rdparty/libxml2
 Used Version: 2.12.10
 License: MIT (https://spdx.org/licenses/MIT.htmlf)
 URL: http://xmlsoft.org, ftp://xmlsoft.org/libxml2/
+
+Title: OpenH264 API headers
+Path: submodules/openh264 (feed)
+Used Version: 2.6.0 (git tag v2.6.0)
+License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
+URL: https://github.com/cisco/openh264
+Modifications: none. Only the codec/api/wels headers are used, by the FreeRDP OpenH264 backend that loads openh264.dll at run time; the codec itself is Cisco's binary, downloaded at run time when the user turns it on
+
+Title: OpenSSL
+Path: submodules/openssl (feed)
+Path: sdk/lib/3rdparty/openssl
+Used Version: 3.5.4 (git tag openssl-3.5.4)
+License: Apache-2.0 (https://spdx.org/licenses/Apache-2.0.html)
+URL: https://github.com/openssl/openssl
+Modifications: none; only libcrypto and libssl are built, from a no-asm, no-shared, no-module MinGW configuration without the algorithms and protocols the RDP server does not use, generated at configure time
 
 Title: STLport
 Path: sdk/lib/3rdparty/stlport

@@ -313,6 +313,18 @@ UserMonitorDeviceKey(
 
 static
 PGRAPHICS_DEVICE
+UserGetRemoteDisplayDevice(VOID)
+{
+    if (gulRemoteSessionId != PsGetCurrentProcessSessionId() || (!gppdevDetached && gbConsoleSession) ||
+        UserIsLogonProcess(PsGetCurrentProcessId()) || !gpmdev || !gpmdev->ppdevGlobal)
+    {
+        return NULL;
+    }
+    return gpmdev->ppdevGlobal->pGraphicsDevice;
+}
+
+static
+PGRAPHICS_DEVICE
 UserFindDisplaySettingsDevice(
     _In_opt_ PUNICODE_STRING pustrDevice)
 {
@@ -339,7 +351,7 @@ UserEnumDisplayDevices(
     PDISPLAY_DEVICEW pdispdev,
     DWORD dwFlags)
 {
-    PGRAPHICS_DEVICE pGraphicsDevice;
+    PGRAPHICS_DEVICE pGraphicsDevice, pRemoteDevice;
     PDEVICE_OBJECT pdo;
     VIDEO_MONITOR_DEVICE Monitor = { 0 };
     PWCHAR pHardwareId;
@@ -354,7 +366,13 @@ UserEnumDisplayDevices(
     }
 
     /* Ask gdi for the GRAPHICS_DEVICE */
-    pGraphicsDevice = EngpFindGraphicsDevice(pustrDevice, iDevNum);
+    pRemoteDevice = UserGetRemoteDisplayDevice();
+    if (pRemoteDevice && !pustrDevice)
+        pGraphicsDevice = iDevNum == 0 ? pRemoteDevice : NULL;
+    else
+        pGraphicsDevice = EngpFindGraphicsDevice(pustrDevice, iDevNum);
+    if (pRemoteDevice && pGraphicsDevice != pRemoteDevice)
+        pGraphicsDevice = NULL;
     if (!pGraphicsDevice)
     {
         /* No device found */
@@ -409,6 +427,8 @@ UserEnumDisplayDevices(
         RtlStringCbCopyW(pdispdev->DeviceName, sizeof(pdispdev->DeviceName), pGraphicsDevice->szWinDeviceName);
         RtlStringCbCopyW(pdispdev->DeviceString, sizeof(pdispdev->DeviceString), pGraphicsDevice->pwszDescription);
         pdispdev->StateFlags = pGraphicsDevice->StateFlags;
+        if (pRemoteDevice)
+            pdispdev->StateFlags |= DISPLAY_DEVICE_REMOTE;
     }
     else
     {
@@ -600,10 +620,15 @@ UserEnumCurrentDisplaySettings(
     PDEVMODEW *ppdm,
     PPOINTL pptlPosition)
 {
+    PGRAPHICS_DEVICE pRemoteDevice;
     PPDEVOBJ ppdev;
     PMONITOR pMonitor;
     PDEVMODEW pdmCurrent;
     SIZE_T cjMode;
+
+    pRemoteDevice = UserGetRemoteDisplayDevice();
+    if (pRemoteDevice && pustrDevice && EngpFindGraphicsDevice(pustrDevice, 0) != pRemoteDevice)
+        return STATUS_INVALID_PARAMETER_1;
 
     /* Get the PDEV for the device */
     ppdev = EngpGetPDEV(pustrDevice);
@@ -659,7 +684,7 @@ UserEnumDisplaySettings(
 
     /* Ask GDI for the GRAPHICS_DEVICE */
     pGraphicsDevice = UserFindDisplaySettingsDevice(pustrDevice);
-    if (!pGraphicsDevice)
+    if (!pGraphicsDevice || (UserGetRemoteDisplayDevice() && pGraphicsDevice != UserGetRemoteDisplayDevice()))
     {
         /* No device found */
         ERR("No device found!\n");
@@ -1320,6 +1345,7 @@ UserChangeDisplaySettings(
     WORD OrigBC;
     //PDESKTOP pdesk;
     PDEVMODEW newDevMode = NULL;
+    BOOL bSameMode;
 
     /* If no DEVMODE is given, use registry settings */
     if (!pdm)
@@ -1415,16 +1441,27 @@ UserChangeDisplaySettings(
     }
 
     /* Check if DEVMODE matches the current mode */
-    if (newDevMode->dmSize == ppdev->pdmwDev->dmSize &&
-        RtlCompareMemory(newDevMode, ppdev->pdmwDev, newDevMode->dmSize) == newDevMode->dmSize &&
-        !(flags & CDS_RESET))
+    bSameMode = newDevMode->dmSize == ppdev->pdmwDev->dmSize &&
+                newDevMode->dmDriverExtra == ppdev->pdmwDev->dmDriverExtra &&
+                RtlCompareMemory(newDevMode, ppdev->pdmwDev,
+                                 (SIZE_T)newDevMode->dmSize + newDevMode->dmDriverExtra) ==
+                    (SIZE_T)newDevMode->dmSize + newDevMode->dmDriverExtra;
+    if (bSameMode && !(flags & CDS_RESET))
     {
         ERR("DEVMODE matches, nothing to do\n");
         goto leave;
     }
 
+    if (!(flags & CDS_NORESET) && bSameMode)
+    {
+        /* The active mode already matches: the reset keeps the PDEV and the window surfaces */
+        ASSERT(flags & CDS_RESET);
+        lResult = DISP_CHANGE_SUCCESSFUL;
+        UserUpdateFullscreen(flags);
+        UserNotifyDisplayChange(OrigBC, flags);
+    }
     /* Shall we apply the settings? */
-    if (!(flags & CDS_NORESET) &&
+    else if (!(flags & CDS_NORESET) &&
         ((flags & CDS_RESET) ||
          newDevMode->dmPelsWidth != ppdev->pdmwDev->dmPelsWidth ||
          newDevMode->dmPelsHeight != ppdev->pdmwDev->dmPelsHeight ||
@@ -1500,6 +1537,7 @@ UserIsExternalDisplay(
 {
     return pGraphicsDevice != ppdev->pGraphicsDevice &&
            pGraphicsDevice != ppdev->pGraphicsDevice->pVgaDevice &&
+           pGraphicsDevice->DeviceObject != NULL &&
            !(pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_MIRRORING_DRIVER | DISPLAY_DEVICE_ATTACHED_TO_DESKTOP));
 }
 
@@ -1644,6 +1682,115 @@ leave:
     return lRet;
 }
 
+/* The session shown remotely gives the physical displays and input away; its desktop stays on the remote display */
+LONG
+NTAPI
+UserDetachConsole(VOID)
+{
+    ULONG SessionId = PsGetCurrentProcessSessionId();
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    PPDEVOBJ ppdevDetached, ppdev;
+    PDEVMODEW pdm;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (!gbConsoleSession)
+        return ERROR_INVALID_STATE;
+    ppdevDetached = EngpGetDetachedPDEV();
+    if (ppdevDetached)
+        PDEVOBJ_vRelease(ppdevDetached);
+    if (ppdevDetached ? gulRemoteSessionId != SessionId : gulRemoteSessionId != MAXULONG)
+        return ERROR_INVALID_STATE;
+
+    gbConsoleSession = FALSE;
+    UserChangeConsoleInput();
+    if (ppdevDetached)
+        PDEVOBJ_vReleaseDetachedDisplay();
+    if (RtlGetActiveConsoleId() == SessionId)
+        RtlSetActiveConsoleId(MAXULONG);
+    if (ppdevDetached)
+        EngpReleaseUnusedGraphicsDevices();
+
+    /* A disconnected session draws to the disconnected display, which the desktop returns to when the client leaves */
+    ppdev = EngpGetPDEV(NULL);
+    pGraphicsDevice = EngpGetDisconnectedGraphicsDevice();
+    pdm = ppdev && pGraphicsDevice ? UserSelectExternalDisplayMode(pGraphicsDevice, ppdev) : NULL;
+    if (!ppdevDetached)
+    {
+        /* Without a client the desktop itself leaves the console for the disconnected display */
+        if (!pdm || !UserMoveDesktopDisplay(ppdev, pGraphicsDevice, pdm))
+            ERR("Session %lu cannot move its desktop to the disconnected display\n", SessionId);
+        PDEVOBJ_vReleaseDetachedDisplay();
+        EngpReleaseUnusedGraphicsDevices();
+    }
+    else if (!pdm || !PDEVOBJ_bParkDetachedDisplay(pGraphicsDevice, pdm))
+        ERR("Session %lu has no disconnected display to return to\n", SessionId);
+    if (pdm)
+        ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
+    if (ppdev)
+        PDEVOBJ_vRelease(ppdev);
+    return ERROR_SUCCESS;
+}
+
+/* A session without the console takes the physical displays and input, and its desktop moves onto them */
+LONG
+NTAPI
+UserAttachConsole(VOID)
+{
+    ULONG SessionId = PsGetCurrentProcessSessionId();
+    ULONG PreviousConsole = RtlGetActiveConsoleId();
+    PGRAPHICS_DEVICE pGraphicsDevice = NULL;
+    PDEVMODEW pdm = NULL;
+    PPDEVOBJ ppdev;
+    LONG lRet = ERROR_SUCCESS;
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (gbConsoleSession)
+        return ERROR_INVALID_STATE;
+    ppdev = EngpGetPDEV(NULL);
+    if (!ppdev || !ppdev->pGraphicsDevice || gpmdev->cDev != 1)
+    {
+        /* TODO: a desktop that spans several displays */
+        if (ppdev)
+            PDEVOBJ_vRelease(ppdev);
+        return ERROR_NOT_SUPPORTED;
+    }
+
+    RtlSetActiveConsoleId(SessionId);
+    EngpUpdateGraphicsDeviceList();
+    for (i = 0; (pGraphicsDevice = EngpFindGraphicsDevice(NULL, i)) != NULL; i++)
+    {
+        if (pGraphicsDevice->DeviceObject && UserIsExternalDisplay(pGraphicsDevice, ppdev))
+            break;
+    }
+    if (pGraphicsDevice)
+        pdm = UserSelectExternalDisplayMode(pGraphicsDevice, ppdev);
+    if (!pdm)
+    {
+        RtlSetActiveConsoleId(PreviousConsole);
+        lRet = ERROR_BUSY;
+        goto leave;
+    }
+
+    PDEVOBJ_vReleaseDetachedDisplay();
+    if (!UserMoveDesktopDisplay(ppdev, pGraphicsDevice, pdm))
+    {
+        RtlSetActiveConsoleId(PreviousConsole);
+        lRet = ERROR_GEN_FAILURE;
+        goto leave;
+    }
+    PDEVOBJ_vReleaseDetachedDisplay();
+    gulRemoteSessionId = MAXULONG;
+    gbConsoleSession = TRUE;
+    UserChangeConsoleInput();
+
+leave:
+    if (pdm)
+        ExFreePoolWithTag(pdm, GDITAG_DEVMODE);
+    PDEVOBJ_vRelease(ppdev);
+    return lRet;
+}
+
 LONG
 APIENTRY
 NtUserSetDisplayConfig(
@@ -1668,7 +1815,10 @@ NtUserSetDisplayConfig(
         return ERROR_ACCESS_DENIED;
 
     UserEnterExclusive();
-    lRet = UserSetDisplayTopology(Topology, (flags & SDC_APPLY) != 0);
+    if (UserGetRemoteDisplayDevice())
+        lRet = ERROR_SUCCESS;
+    else
+        lRet = UserSetDisplayTopology(Topology, (flags & SDC_APPLY) != 0);
     UserLeave();
     return lRet;
 }
@@ -1904,7 +2054,10 @@ NtUserChangeDisplaySettings(
     /* Acquire global USER lock */
     UserEnterExclusive();
 
-    if (!(dwflags & CDS_NORESET) && GetW32ThreadInfo()->rpdesk != gpdeskInputDesktop)
+    /* A remote session keeps the display of its client */
+    if (UserGetRemoteDisplayDevice())
+        lRet = DISP_CHANGE_SUCCESSFUL;
+    else if (!(dwflags & CDS_NORESET) && GetW32ThreadInfo()->rpdesk != gpdeskInputDesktop)
         lRet = DISP_CHANGE_FAILED;
     else
         lRet = UserChangeDisplaySettings(pustrDevice, lpDevMode, dwflags, NULL);

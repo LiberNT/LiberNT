@@ -28,7 +28,7 @@
 #ifdef REACTOS_D3D12_NATIVE_UMD
 HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent, UINT factory_flags,
         D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration, REFIID iid,
-        void **device);
+        void **device, BOOL *driver_found);
 #endif
 
 static HRESULT
@@ -107,10 +107,11 @@ d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feat
         UINT factory_flags, REFIID iid, void **device)
 {
 #ifdef REACTOS_D3D12_NATIVE_UMD
+    BOOL driver_found = FALSE;
     HRESULT hr = d3d12_native_create_device(adapter, minimum_feature_level, independent, factory_flags,
-            auto_breadcrumbs, page_fault, configuration_flags, iid, device);
+            auto_breadcrumbs, page_fault, configuration_flags, iid, device, &driver_found);
 
-    if (hr != DXGI_ERROR_UNSUPPORTED)
+    if (hr != DXGI_ERROR_UNSUPPORTED || driver_found)
         return hr;
 #endif
     if (!independent)
@@ -425,14 +426,19 @@ d3d12_sdk_configuration_create(REFIID iid, void **out)
 HRESULT WINAPI
 D3D12GetDebugInterface(REFIID iid, void **debug)
 {
+    BOOL dred = IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings)
+            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings1)
+            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings2);
+    BOOL tools = IsEqualGUID(iid, &IID_ID3D12Tools);
+
     if (!debug)
-        return DXGI_ERROR_SDK_COMPONENT_MISSING;
+        return dred ? S_FALSE : tools ? E_NOINTERFACE : DXGI_ERROR_SDK_COMPONENT_MISSING;
     *debug = NULL;
 
-    if (IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings)
-            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings1)
-            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings2))
+    if (dred)
         return d3d12_dred_settings_create(&d3d12_dred, NULL, iid, debug);
+    if (tools)
+        return E_NOINTERFACE;
 
     return DXGI_ERROR_SDK_COMPONENT_MISSING;
 }
@@ -453,8 +459,15 @@ HRESULT WINAPI
 D3D12SerializeRootSignature(const D3D12_ROOT_SIGNATURE_DESC *root_signature_desc, D3D_ROOT_SIGNATURE_VERSION version,
                             ID3DBlob **blob, ID3DBlob **error_blob)
 {
+    UINT i;
+
     if (!root_signature_desc)
         return E_INVALIDARG;
+    for (i = 0; i < root_signature_desc->NumParameters; ++i)
+    {
+        if ((UINT)root_signature_desc->pParameters[i].ParameterType > D3D12_ROOT_PARAMETER_TYPE_UAV)
+            return E_INVALIDARG;
+    }
 
     return vkd3d_serialize_root_signature(root_signature_desc, version, blob, error_blob);
 }
@@ -711,12 +724,13 @@ static HRESULT d3d12_device_factory_create(REFIID iid, void **out)
 HRESULT WINAPI
 D3D12GetInterface(REFCLSID clsid, REFIID iid, void **debug)
 {
+    /* TODO: serve CLSID_D3D12Debug once a debug layer exists; it is reported missing without touching the output */
     if (IsEqualGUID(clsid, &CLSID_D3D12Debug))
-        return D3D12GetDebugInterface(iid, debug);
-    if (debug && IsEqualGUID(clsid, &CLSID_D3D12DeviceRemovedExtendedData))
-        return d3d12_dred_settings_create(&d3d12_dred, NULL, iid, debug);
-    if (debug && IsEqualGUID(clsid, &CLSID_D3D12SDKConfiguration))
-        return d3d12_sdk_configuration_create(iid, debug);
+        return DXGI_ERROR_SDK_COMPONENT_MISSING;
+    if (IsEqualGUID(clsid, &CLSID_D3D12DeviceRemovedExtendedData))
+        return debug ? d3d12_dred_settings_create(&d3d12_dred, NULL, iid, debug) : S_FALSE;
+    if (IsEqualGUID(clsid, &CLSID_D3D12SDKConfiguration))
+        return debug ? d3d12_sdk_configuration_create(iid, debug) : S_FALSE;
     if (debug && IsEqualGUID(clsid, &CLSID_D3D12DeviceFactory))
         return d3d12_device_factory_create(iid, debug);
 

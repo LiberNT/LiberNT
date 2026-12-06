@@ -8,6 +8,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control","CurrentUser",2,"USERNAME"
 HKLM,"SYSTEM\CurrentControlSet\Control","WaitToKillServiceTimeout",2,"20000"
 ;HKLM,"SYSTEM\CurrentControlSet\Control\Biosinfo","InfName",2,"biosinfo.inf"
 HKLM,"SYSTEM\CurrentControlSet\Control\PnP",,0x00000012
+HKLM,"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes","ActivePowerScheme",0x00000000,"381b4222-f694-41f0-9685-ff5bb260df2e"
 HKLM,"SYSTEM\CurrentControlSet\Control\Video",,0x00000012
 
 ; Critical Device Database
@@ -440,6 +441,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE103
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE10318}","NoInstallClass",0x00000000,"1"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE10318}","SilentInstall",0x00000000,"1"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE10318}","UpperFilters",0x00010000,"partmgr"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE10318}\Properties","Security",0x00000001,01,00,04,90,00,00,00,00,00,00,00,00,00,00,00,00,14,00,00,00,02,00,84,00,05,00,00,00,00,00,18,00,00,00,00,10,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,14,00,00,00,00,10,01,01,00,00,00,00,00,05,12,00,00,00,00,00,14,00,00,00,00,20,01,01,00,00,00,00,00,01,00,00,00,00,00,00,14,00,00,00,00,20,01,01,00,00,00,00,00,05,0c,00,00,00,00,00,28,00,00,00,00,c0,01,06,00,00,00,00,00,05,54,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E968-E325-11CE-BFC1-08002BE10318}",,0x00000000,"Display adapters"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E968-E325-11CE-BFC1-08002BE10318}","Class",0x00000000,"Display"
@@ -525,7 +527,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName","ComputerName"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default","Flags",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL","Flags",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001","",0x00000000,"CRYPT_CIPHER_INTERFACE"
-HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001","Functions",0x00010000,"AES","3DES","RC4","CHACHA20_POLY1305"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001","Functions",0x00010000,"AES","3DES","3DES_112","DESX","DES","RC2","RC4","CHACHA20_POLY1305"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002","",0x00000000,"CRYPT_HASH_INTERFACE"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002","Functions",0x00010000,"SHA256","SHA384","SHA512","SHA1","MD5","MD4","MD2","AES-GMAC"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000003","",0x00000000,"CRYPT_ASYMMETRIC_ENCRYPTION_INTERFACE"
@@ -542,6 +544,105 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00010001","Functions",0x00010000,"KEY_STORAGE"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00010002","",0x00000000,"NCRYPT_SCHANNEL_INTERFACE"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00010002","Functions",0x00010000,"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384","TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256","TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384","TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256","TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384","TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256","TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384","TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256","TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA","TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA","TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA","TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA","TLS_RSA_WITH_AES_256_GCM_SHA384","TLS_RSA_WITH_AES_128_GCM_SHA256","TLS_RSA_WITH_AES_256_CBC_SHA256","TLS_RSA_WITH_AES_128_CBC_SHA256","TLS_RSA_WITH_AES_256_CBC_SHA","TLS_RSA_WITH_AES_128_CBC_SHA"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\AES","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\AES","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\AES\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES_112","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES_112","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES_112\Properties","KeyLength",0x00000001,70,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DESX","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DESX","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DESX\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DES","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DES","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DES\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC2","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC2","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC2\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC4","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC4","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC4\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\CHACHA20_POLY1305","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\CHACHA20_POLY1305","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA256","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA256","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA384","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA384","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA512","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA512","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA1","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA1","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD5","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD5","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD4","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD4","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD2","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD2","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\AES-GMAC","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\AES-GMAC","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000003\RSA","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000003\RSA","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000003\RSA\Properties","KeyLength",0x00000001,00,04,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\DH","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\DH","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\DH\Properties","KeyLength",0x00000001,00,04,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P256","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P256","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P256\Properties","KeyLength",0x00000001,00,01,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P384","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P384","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P384\Properties","KeyLength",0x00000001,80,01,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P521","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P521","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P521\Properties","KeyLength",0x00000001,09,02,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\RSA_SIGN","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\RSA_SIGN","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\RSA_SIGN\Properties","KeyLength",0x00000001,00,04,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P256","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P256","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P256\Properties","KeyLength",0x00000001,00,01,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P384","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P384","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P384\Properties","KeyLength",0x00000001,80,01,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P521","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P521","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P521\Properties","KeyLength",0x00000001,09,02,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\DSA","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\DSA","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\DSA\Properties","KeyLength",0x00000001,00,04,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000006\RNG","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000006\RNG","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000007\PBKDF2","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000007\PBKDF2","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM","Image",0x00000000,"bcryptprimitives.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000001","",0x00000000,"CRYPT_CIPHER_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000001","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000001","Functions",0x00010000,"AES","3DES","3DES_112","DESX","DES","RC2","RC4","CHACHA20_POLY1305"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000002","",0x00000000,"CRYPT_HASH_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000002","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000002","Functions",0x00010000,"SHA256","SHA384","SHA512","SHA1","MD5","MD4","MD2","AES-GMAC"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000003","",0x00000000,"CRYPT_ASYMMETRIC_ENCRYPTION_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000003","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000003","Functions",0x00010000,"RSA"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000004","",0x00000000,"CRYPT_SECRET_AGREEMENT_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000004","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000004","Functions",0x00010000,"DH","ECDH_P256","ECDH_P384","ECDH_P521","ECDH"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000005","",0x00000000,"CRYPT_SIGNATURE_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000005","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000005","Functions",0x00010000,"RSA_SIGN","ECDSA_P256","ECDSA_P384","ECDSA_P521","ECDSA","DSA"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000006","",0x00000000,"CRYPT_RNG_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000006","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000006","Functions",0x00010000,"RNG"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000007","",0x00000000,"CRYPT_KEY_DERIVATION_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000007","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000007","Functions",0x00010000,"PBKDF2"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL\00010002","",0x00000000,"NCRYPT_SCHANNEL_INTERFACE"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL\00010002","Functions",0x00010000,"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384","TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256","TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384","TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256","TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384","TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256","TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384","TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256","TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA","TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA","TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA","TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA","TLS_RSA_WITH_AES_256_GCM_SHA384","TLS_RSA_WITH_AES_128_GCM_SHA256","TLS_RSA_WITH_AES_256_CBC_SHA256","TLS_RSA_WITH_AES_128_CBC_SHA256","TLS_RSA_WITH_AES_256_CBC_SHA","TLS_RSA_WITH_AES_128_CBC_SHA"
 HKLM,"SYSTEM\CurrentControlSet\Control\CrashControl","AutoReboot",0x00010003,1
@@ -758,6 +859,14 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000411","Layout Displa
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412","Layout File",0x00000000,"kbdkor.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412","Layout Text",0x00000000,%KOREAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5063"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404","Layout File",0x00000000,"kbdus.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404","Layout Text",0x00000000,%CHINESE_TRADITIONAL_US%
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5065"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804","Layout File",0x00000000,"kbdus.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804","Layout Text",0x00000000,%CHINESE_SIMPLIFIED_US%
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5072"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000413","Layout File",0x00000000,"kbdne.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000413","Layout Text",0x00000000,%DUTCH%
@@ -1688,6 +1797,8 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Terminal Server","fDenyTSConnections",0x0
 HKLM,"SYSTEM\CurrentControlSet\Control\Terminal Server","fSingleSessionPerUser",0x00010001,1
 HKLM,"SYSTEM\CurrentControlSet\Control\Terminal Server","TSUserEnabled",0x00010001,0
 
+HKLM,"SYSTEM\CurrentControlSet\Control\WMI\Security","0811c1af-7a07-4a06-82ed-869455cdf713",0x00000001,01,00,04,80,04,01,00,00,14,01,00,00,00,00,00,00,14,00,00,00,02,00,f0,00,09,00,00,00,00,00,14,00,00,18,00,00,01,01,00,00,00,00,00,01,00,00,00,00,00,00,14,00,ff,0f,12,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,14,00,ff,0f,12,00,01,01,00,00,00,00,00,05,13,00,00,00,00,00,14,00,ff,0f,12,00,01,01,00,00,00,00,00,05,14,00,00,00,00,00,18,00,ff,0f,12,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,18,00,e5,0e,00,00,01,02,00,00,00,00,00,05,20,00,00,00,2f,02,00,00,00,00,18,00,04,00,00,00,01,02,00,00,00,00,00,05,20,00,00,00,2e,02,00,00,00,00,18,00,00,18,00,00,01,02,00,00,00,00,00,0f,02,00,00,00,01,00,00,00,00,00,38,00,00,18,00,00,01,0a,00,00,00,00,00,0f,03,00,00,00,00,04,00,00,ed,bc,f6,bb,8f,9c,42,39,3f,0e,01,de,b0,4f,76,a2,0d,37,b9,00,53,69,6b,20,2b,f7,40,74,0b,c1,c2,f9,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00
+
 HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","Bias",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","StandardBias",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","DaylightBias",0x00010001,0x00000000
@@ -2023,6 +2134,12 @@ HKLM,"SYSTEM\CurrentControlSet\Services\ExFat","ImagePath",0x00020000,"system32\
 HKLM,"SYSTEM\CurrentControlSet\Services\ExFat","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\ExFat","Type",0x00010001,0x00000002
 
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","Group",0x00000000,"File System"
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","ImagePath",0x00020000,"system32\drivers\udfs.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","Type",0x00010001,0x00000002
+
 ; NTFS filesystem driver
 HKLM,"SYSTEM\CurrentControlSet\Services\Ntfs","ErrorControl",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\Ntfs","Group",0x00000000,"Boot File System"
@@ -2232,6 +2349,14 @@ HKLM,"SYSTEM\CurrentControlSet\Services\LSI_SAS","Start",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Services\LSI_SAS","Type",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\LSI_SAS","Tag",0x00010001,0x00000007
 HKLM,"SYSTEM\CurrentControlSet\Services\LSI_SAS\Parameters","BusType",0x00010001,0x0000000A
+
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","BootFlags",0x00010001,0x00000014
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","Group",0x00000000,"SCSI Miniport"
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","ImagePath",0x00020000,"system32\drivers\lntuas.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","Start",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas\Parameters","BusType",0x00010001,0x00000007
 
 ; SD Bus driver (bus FDO on SD Host Controller, creates child PDOs for cards)
 HKLM,"SYSTEM\CurrentControlSet\Services\sdbus","ErrorControl",0x00010001,0x00000001
@@ -2489,6 +2614,12 @@ HKLM,"SYSTEM\CurrentControlSet\Services\Pci\Parameters","10DE002F",0x00030003,00
 HKLM,"SYSTEM\CurrentControlSet\Services\Pci\Parameters","101300D6101880D6",0x00030003,00,00,00,00,00,00,00,00
 
 ; Plug and Play manager
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Library",0x00020000,"%SystemRoot%\System32\perfos.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Open",0x00000000,"OpenOSObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Collect",0x00000000,"CollectOSObjectData"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Close",0x00000000,"CloseOSObject"
+HKLM,"SYSTEM\CurrentControlSet\Services\PerfOS\Performance","Object List",0x00000000,"2 4 238"
+
 HKLM,"SYSTEM\CurrentControlSet\Services\PlugPlay","DisplayName",0x00000000,%PLUGPLAY_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\PlugPlay","Description",0x00000000,%PLUGPLAY_SERVICE_DESCRIPTION%
 HKLM,"SYSTEM\CurrentControlSet\Services\PlugPlay","ErrorControl",0x00010001,0x00000001
@@ -2593,6 +2724,466 @@ HKLM,"SYSTEM\CurrentControlSet\Services\NlaSvc","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\NlaSvc","Type",0x00010001,0x00000010
 HKLM,"SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters\Internet","",0x00000000,""
 
+; Winsock transports and catalogs
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\WinSock","UseDelayedAcceptance",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\WinSock","MaxSockAddrLength",0x00010001,0x00000010
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\WinSock","MinSockAddrLength",0x00010001,0x00000010
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\WinSock","HelperDllName",0x00000000,"%SystemRoot%\System32\wshtcpip.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\WinSock","Mapping",0x00000001,0e,00,00,00,03,00,00,00,02,00,00,00,01,00,00,00,06,00,00,00,02,00,00,00,01,00,00,00,00,00,00,00,02,00,00,00,00,00,00,00,06,00,00,00,00,00,00,00,00,00,00,00,06,00,00,00,00,00,00,00,01,00,00,00,06,00,00,00,02,00,00,00,02,00,00,00,11,00,00,00,02,00,00,00,02,00,00,00,00,00,00,00,02,00,00,00,00,00,00,00,11,00,00,00,00,00,00,00,00,00,00,00,11,00,00,00,00,00,00,00,02,00,00,00,11,00,00,00,02,00,00,00,03,00,00,00,00,00,00,00,02,00,00,00,03,00,00,00,01,00,00,00,02,00,00,00,03,00,00,00,ff,00,00,00,02,00,00,00,03,00,00,00,06,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Winsock","HelperDllName",0x00000000,"%SystemRoot%\System32\wshtcpip.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Winsock","MaxSockAddrLength",0x00010001,0x0000001c
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Winsock","MinSockAddrLength",0x00010001,0x0000001c
+HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters\Winsock","Mapping",0x00000001,06,00,00,00,03,00,00,00,17,00,00,00,01,00,00,00,06,00,00,00,17,00,00,00,01,00,00,00,00,00,00,00,17,00,00,00,00,00,00,00,06,00,00,00,17,00,00,00,02,00,00,00,11,00,00,00,17,00,00,00,02,00,00,00,00,00,00,00,17,00,00,00,00,00,00,00,11,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock\Parameters","Transports",0x00010000,"Tcpip","Tcpip6","Afunix","RFCOMM"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters","AutodialDLL",0x00000000,"rasadhlp.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters","Current_NameSpace_Catalog",0x00000000,"NameSpace_Catalog5"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters","Current_Protocol_Catalog",0x00000000,"Protocol_Catalog9"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5","Num_Catalog_Entries",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5","Serial_Access_Num",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000001","Enabled",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000001","StoresServiceClassInfo",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000001","SupportedNameSpace",0x00010001,0x0000000c
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000001","Version",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000001","ProviderInfo",0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000001","ProviderId",0x00000001,40,9D,05,22,9E,7E,CF,11,AE,5A,00,AA,00,A7,11,2B
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000001","LibraryPath",0x00000000,"%SystemRoot%\system32\mswsock.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000001","DisplayString",0x00000000,"mswsock.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000002","Enabled",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000002","StoresServiceClassInfo",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000002","SupportedNameSpace",0x00010001,0x0000000f
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000002","Version",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000002","ProviderInfo",0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000002","ProviderId",0x00000001,3A,24,42,66,A8,3B,A6,4A,BA,A5,2E,0B,D7,1F,DD,83
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000002","LibraryPath",0x00000000,"%SystemRoot%\system32\mswsock.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000002","DisplayString",0x00000000,"mswsock.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000003","Enabled",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000003","StoresServiceClassInfo",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000003","SupportedNameSpace",0x00010001,0x00000010
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000003","Version",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000003","ProviderInfo",0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000003","ProviderId",0x00000001,E0,63,AA,06,60,7D,FF,41,AF,B2,3E,E6,D2,D9,39,2D
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000003","LibraryPath",0x00000000,"%SystemRoot%\system32\wshbth.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\NameSpace_Catalog5\Catalog_Entries\000000000003","DisplayString",0x00000000,"Bluetooth Namespace"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9","Num_Catalog_Entries",0x00010001,0x00000007
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9","Next_Catalog_Entry_ID",0x00010001,0x000003f2
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9","Serial_Access_Num",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000001","ProtocolName",0x00000000,"msafd"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000001","PackedCatalogItem",0x00000001,\
+25,53,79,73,74,65,6D,52,6F,6F,74,25,5C,73,79,73,\
+74,65,6D,33,32,5C,6D,73,61,66,64,2E,64,6C,6C,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,66,00,02,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,08,00,00,00,A0,1A,0F,E7,8B,AB,CF,11,\
+8C,A3,00,80,5F,48,A1,92,EB,03,00,00,01,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,02,00,00,00,\
+02,00,00,00,10,00,00,00,10,00,00,00,01,00,00,00,\
+06,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,4D,00,53,00,41,00,46,00,\
+44,00,20,00,54,00,63,00,70,00,69,00,70,00,20,00,\
+5B,00,54,00,43,00,50,00,2F,00,49,00,50,00,5D,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000002","ProtocolName",0x00000000,"msafd"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000002","PackedCatalogItem",0x00000001,\
+25,53,79,73,74,65,6D,52,6F,6F,74,25,5C,73,79,73,\
+74,65,6D,33,32,5C,6D,73,61,66,64,2E,64,6C,6C,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,09,06,02,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,08,00,00,00,A0,1A,0F,E7,8B,AB,CF,11,\
+8C,A3,00,80,5F,48,A1,92,EC,03,00,00,01,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,02,00,00,00,\
+02,00,00,00,10,00,00,00,10,00,00,00,02,00,00,00,\
+11,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+BB,FF,00,00,00,00,00,00,4D,00,53,00,41,00,46,00,\
+44,00,20,00,54,00,63,00,70,00,69,00,70,00,20,00,\
+5B,00,55,00,44,00,50,00,2F,00,49,00,50,00,5D,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000003","ProtocolName",0x00000000,"msafd"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000003","PackedCatalogItem",0x00000001,\
+25,53,79,73,74,65,6D,52,6F,6F,74,25,5C,73,79,73,\
+74,65,6D,33,32,5C,6D,73,61,66,64,2E,64,6C,6C,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,09,06,02,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,0c,00,00,00,a0,1a,0f,e7,8b,ab,cf,11,\
+8c,a3,00,80,5f,48,a1,92,ed,03,00,00,01,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,02,00,00,00,\
+02,00,00,00,10,00,00,00,10,00,00,00,03,00,00,00,\
+00,00,00,00,ff,00,00,00,00,00,00,00,00,00,00,00,\
+00,80,00,00,00,00,00,00,40,00,25,00,53,00,79,00,\
+73,00,74,00,65,00,6d,00,52,00,6f,00,6f,00,74,00,\
+25,00,5c,00,53,00,79,00,73,00,74,00,65,00,6d,00,\
+33,00,32,00,5c,00,77,00,73,00,68,00,74,00,63,00,\
+70,00,69,00,70,00,2e,00,64,00,6c,00,6c,00,2c,00,\
+2d,00,36,00,30,00,31,00,30,00,32,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\Afunix\Parameters\Winsock","MaxSockAddrLength",0x00010001,0x0000006e
+HKLM,"SYSTEM\CurrentControlSet\Services\Afunix\Parameters\Winsock","MinSockAddrLength",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\Afunix\Parameters\Winsock","HelperDllName",0x00000000,"%SystemRoot%\System32\wshunix.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\Afunix\Parameters\Winsock","Mapping",0x00000001,01,00,00,00,03,00,00,00,01,00,00,00,01,00,00,00,00,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000004","ProtocolName",0x00000000,"msafd"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000004","PackedCatalogItem",0x00000001,\
+25,53,79,73,74,65,6D,52,6F,6F,74,25,5C,73,79,73,\
+74,65,6D,33,32,5C,6D,73,61,66,64,2E,64,6C,6C,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,26,00,02,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,08,00,00,00,D9,43,09,A0,2E,9C,33,46,\
+9B,59,00,57,A3,16,09,94,EE,03,00,00,01,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,02,00,00,00,\
+01,00,00,00,6E,00,00,00,02,00,00,00,01,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,41,00,46,00,5F,00,55,00,\
+4E,00,49,00,58,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000005","ProtocolName",0x00000000,"msafd"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000005","PackedCatalogItem",0x00000001,\
+25,53,79,73,74,65,6D,52,6F,6F,74,25,5C,73,79,73,\
+74,65,6D,33,32,5C,6D,73,61,66,64,2E,64,6C,6C,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,66,00,02,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,08,00,00,00,A0,1A,0F,E7,8B,AB,CF,11,\
+8C,A3,00,80,5F,48,A1,92,EF,03,00,00,01,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,02,00,00,00,\
+17,00,00,00,1C,00,00,00,1C,00,00,00,01,00,00,00,\
+06,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,4D,00,53,00,41,00,46,00,\
+44,00,20,00,54,00,63,00,70,00,69,00,70,00,20,00,\
+5B,00,54,00,43,00,50,00,2F,00,49,00,50,00,76,00,\
+36,00,5D,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000006","ProtocolName",0x00000000,"msafd"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000006","PackedCatalogItem",0x00000001,\
+25,53,79,73,74,65,6D,52,6F,6F,74,25,5C,73,79,73,\
+74,65,6D,33,32,5C,6D,73,61,66,64,2E,64,6C,6C,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,09,06,02,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,08,00,00,00,A0,1A,0F,E7,8B,AB,CF,11,\
+8C,A3,00,80,5F,48,A1,92,F0,03,00,00,01,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,02,00,00,00,\
+17,00,00,00,1C,00,00,00,1C,00,00,00,02,00,00,00,\
+11,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+BB,FF,00,00,00,00,00,00,4D,00,53,00,41,00,46,00,\
+44,00,20,00,54,00,63,00,70,00,69,00,70,00,20,00,\
+5B,00,55,00,44,00,50,00,2F,00,49,00,50,00,76,00,\
+36,00,5D,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\RFCOMM\Parameters\Winsock","MaxSockAddrLength",0x00010001,0x0000001e
+HKLM,"SYSTEM\CurrentControlSet\Services\RFCOMM\Parameters\Winsock","MinSockAddrLength",0x00010001,0x0000001e
+HKLM,"SYSTEM\CurrentControlSet\Services\RFCOMM\Parameters\Winsock","HelperDllName",0x00020000,"%SystemRoot%\System32\wshbth.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\RFCOMM\Parameters\Winsock","ProviderGUID",0x00000001,64,80,C4,9F,98,72,E4,43,B7,BD,18,1F,20,89,79,2A
+HKLM,"SYSTEM\CurrentControlSet\Services\RFCOMM\Parameters\Winsock","OfflineCapable",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\RFCOMM\Parameters\Winsock","Mapping",0x00000001,02,00,00,00,03,00,00,00,20,00,00,00,01,00,00,00,03,00,00,00,20,00,00,00,00,00,00,00,03,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000007","ProtocolName",0x00000000,"msafd"
+HKLM,"SYSTEM\CurrentControlSet\Services\Winsock2\Parameters\Protocol_Catalog9\Catalog_Entries\000000000007","PackedCatalogItem",0x00000001,\
+25,53,79,73,74,65,6D,52,6F,6F,74,25,5C,73,79,73,\
+74,65,6D,33,32,5C,6D,73,61,66,64,2E,64,6C,6C,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,26,00,02,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,08,00,00,00,64,80,C4,9F,98,72,E4,43,\
+B7,BD,18,1F,20,89,79,2A,F1,03,00,00,01,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,02,00,00,00,\
+20,00,00,00,1E,00,00,00,1E,00,00,00,01,00,00,00,\
+03,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,4D,00,53,00,41,00,46,00,\
+44,00,20,00,52,00,66,00,43,00,6F,00,6D,00,6D,00,\
+20,00,5B,00,42,00,6C,00,75,00,65,00,74,00,6F,00,\
+6F,00,74,00,68,00,5D,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,\
+00,00,00,00,00,00,00,00
+
 HKLM,"SYSTEM\CurrentControlSet\Services\SCardSvr","DependOnService",0x00010000,"RPCSS","PlugPlay"
 HKLM,"SYSTEM\CurrentControlSet\Services\SCardSvr","DisplayName",0x00000000,"Smart Card"
 HKLM,"SYSTEM\CurrentControlSet\Services\SCardSvr","Description",0x00000000,"Manages access to smart cards read by this computer."
@@ -2685,6 +3276,18 @@ HKLM,"SYSTEM\CurrentControlSet\Services\DcomLaunch","ObjectName",0x00000000,"Loc
 HKLM,"SYSTEM\CurrentControlSet\Services\DcomLaunch","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\DcomLaunch","Type",0x00010001,0x00000020
 HKLM,"SYSTEM\CurrentControlSet\Services\DcomLaunch\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\dcomlaunch.dll"
+
+; Local Session Manager
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM","DisplayName",0x00000000,"Local Session Manager"
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM","Description",0x00000000,"Keeps the user and the connection of each session."
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM","DependOnService",0x00010000,"DcomLaunch"
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM","Group",0x00000000,"COM Infrastructure"
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k DcomLaunch"
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM","Type",0x00010001,0x00000020
+HKLM,"SYSTEM\CurrentControlSet\Services\LSM\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\lsm.dll"
 
 ; Sound Blaster (NT4)
 ;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","Description",0x00000000,"Sound Blaster (NT4)"
@@ -2839,6 +3442,8 @@ CANADIAN_FRENCH = "Canadian French (Legacy)"
 CANADIAN_MULTILINGUAL = "Canadian Multilingual Standard"
 COLEMAK = "Colemak"
 CROATIAN = "Croatian"
+CHINESE_SIMPLIFIED_US = "Chinese (Simplified) - US Keyboard"
+CHINESE_TRADITIONAL_US = "Chinese (Traditional) - US Keyboard"
 CZECH = "Czech"
 CZECH_QWERTY = "Czech (QWERTY)"
 DANISH = "Danish"

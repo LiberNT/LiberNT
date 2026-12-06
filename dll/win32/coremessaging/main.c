@@ -304,3 +304,12 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
     if (*factory) return S_OK;
     return CLASS_E_CLASSNOTAVAILABLE;
 }
+
+/* Public symbols: CoreUICreate@4; the Windows App SDK framework imports it. */
+HRESULT WINAPI CoreUICreate(void *arg)
+{
+    /* TODO: create the CoreUI messaging object; the parameter is undocumented */
+    FIXME("(%p) stub\n", arg);
+    return E_NOTIMPL;
+}
+

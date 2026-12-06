@@ -60,7 +60,7 @@ list(APPEND SHADER_CORE_SOURCE
 
 add_library(vkd3d_shader_core STATIC ${SHADER_CORE_SOURCE})
 add_dependencies(vkd3d_shader_core psdk)
-target_link_libraries(vkd3d_shader_core PUBLIC libucrtbase)
+target_link_libraries(vkd3d_shader_core PUBLIC libucrtbase d3d12_runtime)
 target_compile_definitions(vkd3d_shader_core PRIVATE LIBVKD3D_SOURCE)
 target_include_directories(vkd3d_shader_core
     PUBLIC
@@ -79,7 +79,7 @@ list(APPEND SOURCE
 
 add_library(vkd3d STATIC ${SOURCE})
 add_dependencies(vkd3d psdk)
-target_link_libraries(vkd3d PUBLIC vkd3d_shader_core libucrtbase)
+target_link_libraries(vkd3d PUBLIC vkd3d_shader_core libucrtbase d3d12_runtime)
 target_compile_definitions(vkd3d PRIVATE
     LIBVKD3D_SOURCE
     LIBVKD3D_UTILS_SOURCE)

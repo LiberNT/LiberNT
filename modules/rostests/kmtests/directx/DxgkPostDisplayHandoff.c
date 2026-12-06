@@ -177,6 +177,16 @@ DxgkPostDisplayTestFirmwareScanout(VOID)
 
 static
 VOID
+DxgkPostDisplayTestDisplayOnlyCommitsAtStart(VOID)
+{
+    ok_bool_true(DxgkPostDisplayCoreDisplayOnlyCommitsAtStart(FALSE, FALSE), "no firmware mode: the display-only driver is committed");
+    ok_bool_true(DxgkPostDisplayCoreDisplayOnlyCommitsAtStart(FALSE, TRUE), "no firmware mode: a presenting display-only driver is committed");
+    ok_bool_true(DxgkPostDisplayCoreDisplayOnlyCommitsAtStart(TRUE, TRUE), "a presenting display-only driver is committed over the firmware mode");
+    ok_bool_false(DxgkPostDisplayCoreDisplayOnlyCommitsAtStart(TRUE, FALSE), "a display-only driver without PresentDisplayOnly keeps the firmware mode");
+}
+
+static
+VOID
 DxgkPostDisplayTestApertureRunTakesBootWindow(VOID)
 {
     const ULONGLONG Window = 0x70000000ULL;
@@ -377,6 +387,38 @@ DxgkPostDisplayTestBootScreenAction(VOID)
     ok_bool_false(DxgkPostDisplayCoreBootLogHoldsDisplay(FALSE, TRUE), "a boot log that gave the display up does not hold it, copy or not");
 }
 
+static
+VOID
+DxgkPostDisplayTestDesktopSourceSize(VOID)
+{
+    UINT Width, Height;
+
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 1080, FALSE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 1920UL);
+    ok_eq_ulong(Height, 1080UL);
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 1080, TRUE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 1080UL);
+    ok_eq_ulong(Height, 1920UL);
+    DxgkPostDisplayCoreDesktopSourceSize(0, 0, FALSE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 800UL);
+    ok_eq_ulong(Height, 600UL);
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 0, FALSE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 800UL);
+    ok_eq_ulong(Height, 600UL);
+    ok_bool_false(DxgkPostDisplayCoreKeepsFirmwareTiming(800, 600, 1920, 1080), "a firmware raster below the monitor's preferred one is replaced");
+    ok_bool_true(DxgkPostDisplayCoreKeepsFirmwareTiming(1920, 1080, 1920, 1080), "the firmware running the preferred raster keeps its timing");
+    ok_bool_true(DxgkPostDisplayCoreKeepsFirmwareTiming(800, 600, 0, 0), "without a preferred raster the firmware timing stands");
+}
+
+static
+VOID
+DxgkPostDisplayTestResetTakesDisplay(VOID)
+{
+    ok(!DxgkPostDisplayCoreResetTakesDisplay(PASSIVE_LEVEL), "A passive display reset, such as a reboot, must not take the display\n");
+    ok(!DxgkPostDisplayCoreResetTakesDisplay(DISPATCH_LEVEL), "A dispatch-level display reset must not take the display\n");
+    ok(DxgkPostDisplayCoreResetTakesDisplay(HIGH_LEVEL), "A stop at HIGH_LEVEL must take the display\n");
+}
+
 START_TEST(DxgkPostDisplayHandoff)
 {
     DxgkPostDisplayTestRestartableFailure();
@@ -386,8 +428,11 @@ START_TEST(DxgkPostDisplayHandoff)
     DxgkPostDisplayTestPciLocation();
     DxgkPostDisplayTestClaim();
     DxgkPostDisplayTestHeadlessSize();
+    DxgkPostDisplayTestDesktopSourceSize();
+    DxgkPostDisplayTestResetTakesDisplay();
     DxgkPostDisplayTestBootScreenAction();
     DxgkPostDisplayTestFirmwareScanout();
+    DxgkPostDisplayTestDisplayOnlyCommitsAtStart();
     DxgkPostDisplayTestApertureRunTakesBootWindow();
     DxgkPostDisplayTestUefiRangeSegment();
     DxgkPostDisplayTestFirmwareRequest();

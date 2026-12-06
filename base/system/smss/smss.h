@@ -87,6 +87,7 @@ extern ULONG SmpNextSessionId;
 extern BOOLEAN SmpNextSessionIdScanMode;
 extern BOOLEAN SmpDbgSsLoaded;
 extern HANDLE SmpWindowsSubSysProcess;
+extern HANDLE SmpWininitProcess;
 extern HANDLE SmpSessionsObjectDirectory;
 extern HANDLE SmpWindowsSubSysProcessId;
 extern BOOLEAN RegPosixSingleInstance;
@@ -102,7 +103,6 @@ extern LIST_ENTRY SmpSubSystemsToLoad;
 extern LIST_ENTRY SmpSubSystemsToDefer;
 extern LIST_ENTRY SmpExecuteList;
 extern ULONG AttachedSessionId;
-extern ULONG SmpBootMuSessionId;
 extern RTL_CRITICAL_SECTION SmpMuSessionLock;
 extern BOOLEAN SmpDebug;
 

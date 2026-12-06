@@ -91,6 +91,9 @@ USBPORT_FreePoolWithTagDbg(
 #define USBPORT_CONTROL_TRANSFER_TIMEOUT 5000
 
 #define USB_PORT_TAG 'pbsu'
+
+#define USBPORT_INTEGRATED_TT_HUB_ADDRESS 0
+
 /* Highest URB function code we recognize (Win8+ stream/chained MDL included). */
 #define URB_FUNCTION_MAX 0x38
 #define USBPORT_DEFAULT_ISOCH_PATH_DELAY_MS 1
@@ -1264,6 +1267,13 @@ USBPORT_Initialize20Hub(
   IN PUSBPORT_DEVICE_HANDLE HubDeviceHandle,
   IN ULONG TtCount);
 
+NTSTATUS
+NTAPI
+USBPORT_InitializeRootHubTts(
+  IN PDEVICE_OBJECT FdoDevice,
+  IN PUSBPORT_DEVICE_HANDLE RootHubDeviceHandle,
+  IN ULONG NumberOfPorts);
+
 /* endpoint.c */
 NTSTATUS
 NTAPI
@@ -1520,11 +1530,6 @@ USBPORT_ArmHcWake(
 VOID
 NTAPI
 USBPORT_DisarmHcWake(
-  IN PDEVICE_OBJECT FdoDevice);
-
-VOID
-NTAPI
-USBPORT_DoSetPowerD0(
   IN PDEVICE_OBJECT FdoDevice);
 
 VOID

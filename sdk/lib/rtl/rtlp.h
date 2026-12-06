@@ -407,6 +407,18 @@ WCHAR
 NTAPI
 RtlpDowncaseUnicodeChar(IN WCHAR Source);
 
+/* <arch>/: processor.c */
+BOOLEAN
+NTAPI
+RtlpGetCurrentProcessorNumberFast(
+    _Out_ PPROCESSOR_NUMBER ProcessorNumber);
+
+BOOLEAN
+NTAPI
+RtlpIsProcessorFeaturePresentArch(
+    _In_ ULONG ProcessorFeature,
+    _Out_ PBOOLEAN Present);
+
 #ifndef _BLDR_
 
 /* ReactOS only */

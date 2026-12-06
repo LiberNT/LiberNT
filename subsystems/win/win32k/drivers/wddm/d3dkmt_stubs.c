@@ -28,6 +28,7 @@
 #include <d3dkmthk.h>
 #include <libernt/rddm/rxgkinterface.h>
 #include <libernt/rddm/rxgkioctl.h>
+#include <libernt/ntdcomp.h>
 
 struct _D3DKMT_ISFEATUREENABLED;
 struct _D3DKMT_QUERYFSEBLOCK;
@@ -6703,6 +6704,64 @@ D3DKMTExtractBundleObject(_Inout_ D3DKMT_EXTRACTBUNDLEOBJECT *pData)
     ObDereferenceObject(Object);
     /* TODO: DxgkSharedBundleObject; no bundle can be created, so every valid handle names another object type */
     return STATUS_OBJECT_TYPE_MISMATCH;
+}
+
+NTSTATUS
+NTAPI
+NtCreateCompositionSurfaceHandle(
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_ ACCESS_MASK DesiredAccess,
+    _Out_ PHANDLE Handle)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    RXGK_COMPOSITIONSURFACE_PACKET Packet;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Handle == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForWrite(Handle, sizeof(*Handle), sizeof(*Handle));
+        *Handle = (HANDLE)(LONG_PTR)-1;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    RtlZeroMemory(&Packet, sizeof(Packet));
+    Packet.Size = sizeof(Packet);
+    Packet.Version = RXGK_WDDM_PACKET_VERSION_1;
+    Packet.DesiredAccess = DesiredAccess;
+    Packet.ObjectAttributes = (ULONGLONG)(ULONG_PTR)ObjectAttributes;
+    Packet.Result = STATUS_UNSUCCESSFUL;
+    Status = WddmBridgeSendIoctlWithInformation(IOCTL_RXGK_COMPOSITIONSURFACE, &Packet, sizeof(Packet),
+                                                &Packet, sizeof(Packet), &Information);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Information != sizeof(Packet))
+        return STATUS_INFO_LENGTH_MISMATCH;
+    ASSERT(NT_SUCCESS(Packet.Result) ? Packet.Handle != 0 && Packet.Handle != (ULONGLONG)(LONGLONG)-1 :
+                                       Packet.Handle == 0 || Packet.Handle == (ULONGLONG)(LONGLONG)-1);
+
+    _SEH2_TRY
+    {
+        *Handle = (HANDLE)(LONG_PTR)Packet.Handle;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        if (NT_SUCCESS(Packet.Result))
+            ZwClose((HANDLE)(ULONG_PTR)Packet.Handle);
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+    return Packet.Result;
 }
 
 /* EOF */

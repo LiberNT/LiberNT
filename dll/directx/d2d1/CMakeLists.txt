@@ -4,6 +4,7 @@ list(APPEND SOURCE
     bitmap.c
     bitmap_render_target.c
     brush.c
+    color_context.c
     command_list.c
     coverage.c
     dc_render_target.c
@@ -52,7 +53,7 @@ add_library(d2d1 MODULE
 
 set_module_type(d2d1 win32dll)
 target_compile_definitions(d2d1 PRIVATE __WINESRC__ _USE_MATH_DEFINES)
-target_link_libraries(d2d1 dx10guid uuid wine)
+target_link_libraries(d2d1 dx10guid uuid wine lcms2)
 add_importlibs(d2d1 d3d10_1 d3dcompiler_47 gdi32 user32 advapi32 msvcrt ucrtbase kernel32 ntdll)
 add_delay_importlibs(d2d1 dwrite xmllite ole32)
 add_dependencies(d2d1 d3d_idl_headers psdk)

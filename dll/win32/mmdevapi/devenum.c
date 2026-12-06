@@ -619,8 +619,12 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
                 CoTaskMemFree(pv.pwszVal);
             }
 
-            pv.pwszVal = guidstr;
-            MMDevice_SetPropValue(id, flow, &deviceinterface_key, &pv);
+            if (FAILED(set_driver_prop_value(id, flow, &deviceinterface_key)))
+            {
+                pv.vt = VT_LPWSTR;
+                pv.pwszVal = guidstr;
+                MMDevice_SetPropValue(id, flow, &deviceinterface_key, &pv);
+            }
 
             if (FAILED(set_driver_prop_value(id, flow, &PKEY_AudioEndpoint_FormFactor)))
             {
@@ -728,7 +732,7 @@ HRESULT load_devices_from_reg(void)
         if (ret != ERROR_SUCCESS)
             continue;
         if (SUCCEEDED(CLSIDFromString(guidvalue, &guid))
-            && SUCCEEDED(MMDevice_GetPropValue(&guid, curflow, (const PROPERTYKEY*)&DEVPKEY_Device_FriendlyName, &pv))
+            && SUCCEEDED(MMDevice_GetPropValue(&guid, curflow, (const PROPERTYKEY*)&DEVPKEY_DeviceInterface_FriendlyName, &pv))
             && pv.vt == VT_LPWSTR)
         {
             MMDevice_Create(pv.pwszVal, &guid, curflow,
@@ -778,8 +782,6 @@ static HRESULT set_format(MMDevice *dev)
     pv.blob.pBlobData = (BYTE*)fmt;
     MMDevice_SetPropValue(&dev->devguid, dev->flow,
             &PKEY_AudioEngine_DeviceFormat, &pv);
-    MMDevice_SetPropValue(&dev->devguid, dev->flow,
-            &PKEY_AudioEngine_OEMFormat, &pv);
     CoTaskMemFree(fmt);
 
     return S_OK;
@@ -1139,8 +1141,12 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD 
     if (This->devices_count)
     {
         This->devices = malloc(This->devices_count * sizeof(IMMDevice *));
-        if (!This->devices_count)
+        if (!This->devices)
+        {
+            *ppv = NULL;
+            free(This);
             return E_OUTOFMEMORY;
+        }
 
         LIST_FOR_EACH_ENTRY(cur, &device_list, MMDevice, entry)
         {

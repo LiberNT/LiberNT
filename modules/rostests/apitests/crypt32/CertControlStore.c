@@ -92,6 +92,8 @@ START_TEST(CertControlStore)
 
         Result = CertControlStore(Watched, 0, CERT_STORE_CTRL_CANCEL_NOTIFY, &Event);
         ok(Result, "CERT_STORE_CTRL_CANCEL_NOTIFY failed, error %lu\n", GetLastError());
+        /* The writes of one added certificate can signal the event again after the resync rearmed it */
+        ResetEvent(Event);
 
         if (Added)
             ok(CertDeleteCertificateFromStore(Added), "CertDeleteCertificateFromStore failed, error %lu\n", GetLastError());

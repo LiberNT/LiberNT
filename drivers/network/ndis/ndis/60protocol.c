@@ -1518,8 +1518,16 @@ NdisOpenAdapterEx(
                 return NDIS_STATUS_UNSUPPORTED_MEDIA;
             }
         }
-        /* FrameTypeArray: ignored — we deliver raw Ethernet II frames
-         * to the protocol and let it decode. */
+        if (AdapterMedium == NdisMedium802_3 &&
+            OpenParams->FrameTypeArray != NULL &&
+            OpenParams->FrameTypeArraySize != 0 &&
+            OpenParams->FrameTypeArraySize <= ARRAYSIZE(Binding->FrameTypes))
+        {
+            RtlCopyMemory(Binding->FrameTypes,
+                          OpenParams->FrameTypeArray,
+                          OpenParams->FrameTypeArraySize * sizeof(NET_FRAME_TYPE));
+            Binding->FrameTypeCount = OpenParams->FrameTypeArraySize;
+        }
     }
 
     /* Link this binding into the adapter and protocol ownership lists before

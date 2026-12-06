@@ -767,7 +767,7 @@ DxgkpSetBasicDisplayUiSuppressed(
         return;
 
     IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
-    DXGKRNL_INFO("BASICDISPLAY_UI: adapter %p device UI %s\n",
+    DXGKRNL_TRACE("BASICDISPLAY_UI: adapter %p device UI %s\n",
                  Adapter,
                  Suppressed ? "suppressed" : "restored");
 }
@@ -1343,7 +1343,9 @@ DxgkpInbvResetDisplay(
     UNREFERENCED_PARAMETER(Cols);
     UNREFERENCED_PARAMETER(Rows);
 
-    DxgkpEnableSystemDisplay();
+    /* Only a stop (debugger, NMI) takes the display; a reboot comes after the adapter was powered down */
+    if (DxgkPostDisplayCoreResetTakesDisplay(KeGetCurrentIrql()))
+        DxgkpEnableSystemDisplay();
     return TRUE;
 }
 
@@ -6361,12 +6363,16 @@ DxgkpSetPowerComponentFState(
     if (!DxgkAcquireKmdCall(Adapter))
         return STATUS_DEVICE_NOT_READY;
 
+    DxgkpSharedPowerNotifyFState(Adapter, Component, FState, TRUE);
     Status = DXGK_CB_FULL(Adapter, DxgkDdiSetPowerComponentFState)(
                  Adapter->MiniportDeviceContext, (UINT)Component, (UINT)FState);
     DxgkReleaseKmdCall(Adapter);
 
     if (NT_SUCCESS(Status))
+    {
         InterlockedExchange(&Adapter->PowerComponents[Component].LastFState, (LONG)FState);
+        DxgkpSharedPowerNotifyFState(Adapter, Component, FState, FALSE);
+    }
     return Status;
 }
 
@@ -6621,7 +6627,7 @@ DxgkpInitializePowerManagement(
         /* A miniport with no runtime power components answers with a failure
          * status; BasicDisplay returns STATUS_NOT_IMPLEMENTED.  That is not
          * an adapter-start error. */
-        DXGKRNL_INFO("PoFx: no runtime power components 0x%08lX\n", Status);
+        DXGKRNL_TRACE("PoFx: no runtime power components 0x%08lX\n", Status);
         return STATUS_SUCCESS;
     }
     if (ComponentCount == 0)
@@ -6859,6 +6865,8 @@ DxgkpStopRuntimePowerManagement(
     POHANDLE Handle;
 
     PAGED_CODE();
+
+    DxgkpSharedPowerShutdown(Adapter);
 
     Handle = Adapter->PoFxHandle;
     if (Handle == NULL)
@@ -11245,13 +11253,13 @@ DxgkCbMapMemory(
     Adapter = DxgkpHandleToAdapter(DeviceHandle);
     if (Adapter == NULL)
         return STATUS_INVALID_HANDLE;
-    if (CacheType < MmNonCached || CacheType > MmWriteCombined || !DxgkAdapterMapRangeAssigned(Adapter->TranslatedResources, TranslatedAddress, Length, InIoSpace))
+    if (CacheType < MmNonCached || CacheType > MmWriteCombined || !DxgkAdapterMapRangeAssigned(Adapter->TranslatedResources, TranslatedAddress, Length, InIoSpace, MapToUserMode))
     {
         /* A refused mapping is how a miniport loses an aperture it needs, and
          * the caller only sees STATUS_INVALID_PARAMETER. */
         DXGKRNL_ERR("DxgkCbMapMemory: refused adapter %p PA=0x%I64X len=0x%lX "
-                    "io=%d cache=%d (not in the adapter's translated resources)\n",
-                    Adapter, TranslatedAddress.QuadPart, Length, InIoSpace, CacheType);
+                    "io=%d user=%d cache=%d (invalid range or not in the adapter's translated resources)\n",
+                    Adapter, TranslatedAddress.QuadPart, Length, InIoSpace, MapToUserMode, CacheType);
         ExReleaseRundownProtection(&Adapter->ReverseCallbackRundownRef);
         return STATUS_INVALID_PARAMETER;
     }
@@ -13417,7 +13425,7 @@ Complete:
     AcquireCount = InterlockedIncrement(&Claimant->PostDisplayAcquireCount);
     if (AcquireCount <= 8 || !NT_SUCCESS(Status))
     {
-        DXGKRNL_INFO("DxgkCbAcquirePostDisplayOwnership #%ld: claimant=%p "
+        DXGKRNL_TRACE("DxgkCbAcquirePostDisplayOwnership #%ld: claimant=%p "
                     "owner=%p -> status=0x%08lx %lux%lu pitch=%lu fmt=%d "
                     "pa=0x%I64x fbstate=%d\n",
                     AcquireCount, Claimant, PreviousOwner, Status,
@@ -14128,7 +14136,10 @@ DxgkpCompleteAdapterStart(
     KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
     DxgkpCompletePostDisplayHandoff(Adapter, Status, Restartable);
     if (QueueHotPlug)
+    {
+        DxgkpSharedPowerEnableInterface(Adapter);
         (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
+    }
 }
 
 typedef struct _DXGKP_ADAPTER_START_PROGRESS
@@ -15386,7 +15397,10 @@ DxgkAdapterStart(
         NTSTATUS PowerStatus = DxgkpInitializePowerManagement(Adapter);
 
         if (NT_SUCCESS(PowerStatus))
+        {
+            DxgkpSharedPowerRegisterInterface(Adapter);
             DxgkpStartRuntimePowerManagement(Adapter);
+        }
         else
         {
             DXGKRNL_WARN("DxgkAdapterStart: runtime power management unavailable 0x%08lX\n",
@@ -18292,6 +18306,8 @@ DxgkpAddDeviceRegistered(
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeSpinLock(&Adapter->DmaBufferCacheLock);
     KeInitializeSpinLock(&Adapter->TdrHistoryLock);
+    KeInitializeSpinLock(&Adapter->SharedPowerLock);
+    InitializeListHead(&Adapter->SharedPowerRegistrations);
     KeInitializeMutex(&Adapter->AdapterMutex, 0);
     KeInitializeMutex(&Adapter->StablePowerMutex, 0);
     KeInitializeMutex(&Adapter->VidPnMutex, 0);

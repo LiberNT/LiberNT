@@ -1764,11 +1764,11 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
     RTL_PATH_TYPE PathType;
     IO_STATUS_BLOCK IoStatusBlock;
     UNICODE_STRING FullPath, NtName;
-    PRTLP_CURDIR_REF OldCurDir = NULL;
+    PRTLP_CURDIR_REF OldCurDir = NULL, NewCurDir;
     OBJECT_ATTRIBUTES ObjectAttributes;
     FILE_FS_DEVICE_INFORMATION FileFsDeviceInfo;
     ULONG SavedLength, CharLength, FullPathLength;
-    HANDLE OldHandle = NULL, CurDirHandle = NULL, OldCurDirHandle = NULL;
+    HANDLE OldHandle = NULL, CurDirHandle = NULL;
 
     DPRINT("RtlSetCurrentDirectory_U %wZ\n", Path);
 
@@ -1793,7 +1793,7 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
     }
 
     /* Allocate a buffer for full path (using max possible length */
-    FullPath.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, CurDir->DosPath.MaximumLength);
+    FullPath.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, MAX_PATH * sizeof(WCHAR));
     if (!FullPath.Buffer)
     {
         Status = STATUS_NO_MEMORY;
@@ -1802,7 +1802,7 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
 
     /* Init string */
     FullPath.Length = 0;
-    FullPath.MaximumLength = CurDir->DosPath.MaximumLength;
+    FullPath.MaximumLength = MAX_PATH * sizeof(WCHAR);
 
     /* Get new directory full path */
     FullPathLength = RtlGetFullPathName_Ustr(Path, FullPath.MaximumLength, FullPath.Buffer, NULL, NULL, &PathType);
@@ -1894,36 +1894,33 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
         FullPath.Length += sizeof(WCHAR);
     }
 
-    /* If we have previous current directory with only us as reference, save it */
-    if (RtlpCurDirRef != NULL && RtlpCurDirRef->RefCount == 1)
+    /* The current directory string always has room for MAX_PATH characters, as on Windows 11 */
+    NewCurDir = RtlAllocateHeap(RtlGetProcessHeap(), 0,
+                                FIELD_OFFSET(RTLP_CURDIR_REF, Buffer) +
+                                max(FullPath.Length + sizeof(WCHAR), MAX_PATH * sizeof(WCHAR)));
+    if (!NewCurDir)
     {
-        OldCurDirHandle = RtlpCurDirRef->Handle;
-    }
-    else
-    {
-        /* Allocate new current directory struct saving previous one */
-        OldCurDir = RtlpCurDirRef;
-        RtlpCurDirRef = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(RTLP_CURDIR_REF));
-        if (!RtlpCurDirRef)
-        {
-            RtlpCurDirRef = OldCurDir;
-            OldCurDir = NULL;
-            Status = STATUS_NO_MEMORY;
-            goto Leave;
-        }
-
-        /* Set reference to 1 (us) */
-        RtlpCurDirRef->RefCount = 1;
+        Status = STATUS_NO_MEMORY;
+        goto Leave;
     }
 
-    /* Save new data */
+    NewCurDir->RefCount = 1;
+    NewCurDir->Handle = CurDirHandle;
+    NewCurDir->OldDismountCount = SharedUserData->DismountCount;
+    NewCurDir->FSCharacteristics = (LONG)FileFsDeviceInfo.Characteristics;
+    RtlCopyMemory(NewCurDir->Buffer, FullPath.Buffer, FullPath.Length + sizeof(WCHAR));
+    NewCurDir->Path.Buffer = NewCurDir->Buffer;
+    NewCurDir->Path.Length = FullPath.Length;
+    NewCurDir->Path.MaximumLength = (USHORT)max(FullPath.Length + sizeof(WCHAR), MAX_PATH * sizeof(WCHAR));
+
+    OldCurDir = RtlpCurDirRef;
+    RtlpCurDirRef = NewCurDir;
     CurDir->Handle = CurDirHandle;
-    RtlpCurDirRef->Handle = CurDirHandle;
+    CurDir->DosPath = NewCurDir->Path;
     CurDirHandle = NULL;
 
-    /* Copy full path */
-    RtlCopyMemory(CurDir->DosPath.Buffer, FullPath.Buffer, FullPath.Length + sizeof(WCHAR));
-    CurDir->DosPath.Length = FullPath.Length;
+    ASSERT(CurDir->DosPath.Buffer == RtlpCurDirRef->Buffer);
+    ASSERT(CurDir->Handle == RtlpCurDirRef->Handle);
 
     Status = STATUS_SUCCESS;
 
@@ -1944,11 +1941,10 @@ Leave:
 
     if (OldHandle) NtClose(OldHandle);
 
-    if (OldCurDirHandle) NtClose(OldCurDirHandle);
-
     if (OldCurDir && InterlockedDecrement(&OldCurDir->RefCount) == 0)
     {
-        NtClose(OldCurDir->Handle);
+        if (OldCurDir->Handle != RtlpCurDirRef->Handle)
+            NtClose(OldCurDir->Handle);
         RtlFreeHeap(RtlGetProcessHeap(), 0, OldCurDir);
     }
 

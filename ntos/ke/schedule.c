@@ -11,20 +11,71 @@
 #define NDEBUG
 #include <debug.h>
 
-static
-VOID
-KiStallEmptyYield(VOID)
+#define KI_EMPTY_YIELD_FREE_NS 8000
+#define KI_EMPTY_YIELD_GAP_NS 1000
+
+typedef struct _KI_EMPTY_YIELD
 {
+    PKTHREAD Thread;
+    LONGLONG Start;
+    LONGLONG LastTime;
+} KI_EMPTY_YIELD;
+
+static KI_EMPTY_YIELD KiEmptyYields[KE_MAXIMUM_PROCESSORS];
+
+static
+ULONGLONG
+KiTrackEmptyYield(
+    _In_ PKPRCB Prcb,
+    _In_ PKTHREAD Thread)
+{
+    KI_EMPTY_YIELD *Slot;
     LARGE_INTEGER Frequency;
-    LARGE_INTEGER Start;
-    ULONGLONG Ticks;
+    LONGLONG Now;
+    LONGLONG Gap;
+    LONGLONG Free;
+    ULONGLONG Stall = 0;
+
+    ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+    ASSERT(Prcb == KeGetCurrentPrcb());
+    ASSERT(Thread == KeGetCurrentThread());
+    ASSERT(Prcb->Number < KE_MAXIMUM_PROCESSORS);
 
     if (KI_EMPTY_YIELD_STALL_NS == 0)
-        return;
-    Start = KeQueryPerformanceCounter(&Frequency);
+        return 0;
+
+    Slot = &KiEmptyYields[Prcb->Number];
+    Now = KeQueryPerformanceCounter(&Frequency).QuadPart;
     ASSERT(Frequency.QuadPart > 0);
-    Ticks = ((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_STALL_NS + 999999999ULL) / 1000000000ULL;
-    while ((ULONGLONG)(KeQueryPerformanceCounter(NULL).QuadPart - Start.QuadPart) < Ticks)
+    Gap = (LONGLONG)(((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_GAP_NS + 999999999ULL) / 1000000000ULL);
+    Free = (LONGLONG)(((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_FREE_NS + 999999999ULL) / 1000000000ULL);
+    ASSERT(Gap > 0 && Free >= Gap);
+
+    if ((Slot->Thread != Thread) || (Now - Slot->LastTime > Gap))
+    {
+        Slot->Thread = Thread;
+        Slot->Start = Now;
+    }
+    ASSERT(Slot->Thread == Thread);
+
+    if (Now - Slot->Start >= Free)
+        Stall = ((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_STALL_NS + 999999999ULL) / 1000000000ULL;
+
+    Slot->LastTime = Now + (LONGLONG)Stall;
+    return Stall;
+}
+
+static
+VOID
+KiStallEmptyYield(
+    _In_ ULONGLONG Ticks)
+{
+    LONGLONG Start;
+
+    if (Ticks == 0)
+        return;
+    Start = KeQueryPerformanceCounter(NULL).QuadPart;
+    while ((ULONGLONG)(KeQueryPerformanceCounter(NULL).QuadPart - Start) < Ticks)
         YieldProcessor();
 }
 
@@ -266,6 +317,71 @@ KiProcessorsNotRunningDpcs(
     return Any;
 }
 
+volatile ULONG KiProcessorServiceLoad[MAXIMUM_PROCESSORS];
+
+/* An idle processor whose recent ticks went this much to interrupts and DPCs is passed over for a lighter idle one */
+#define KI_SERVICE_LOAD_HEAVY (KI_SERVICE_LOAD_SCALE / 4)
+
+VOID
+FASTCALL
+KiAccountServiceLoad(
+    _In_ PKPRCB Prcb,
+    _In_ BOOLEAN Service,
+    _In_ ULONG Ticks)
+{
+    ULONG Load;
+    ULONG Tick;
+
+    ASSERT(Prcb == KeGetCurrentPrcb());
+    ASSERT(Prcb->Number < MAXIMUM_PROCESSORS);
+    ASSERT(Ticks != 0);
+
+    /* Only this processor writes its entry: an exponential average over about 16 ticks */
+    Load = KiProcessorServiceLoad[Prcb->Number];
+    ASSERT(Load <= KI_SERVICE_LOAD_SCALE);
+    for (Tick = 0; Tick < Ticks && Tick < 64; Tick++)
+    {
+        Load -= Load / 16;
+        if (Service)
+            Load += KI_SERVICE_LOAD_SCALE / 16;
+    }
+    ASSERT(Load <= KI_SERVICE_LOAD_SCALE);
+    KiProcessorServiceLoad[Prcb->Number] = Load;
+}
+
+static
+ULONG
+KiPreferLightProcessor(
+    _In_ ULONG Chosen,
+    _In_ const KAFFINITY *IdleSet)
+{
+    ULONG Best = Chosen;
+    ULONG BestLoad;
+    ULONG Processor;
+    ULONG Load;
+    BOOLEAN Found;
+
+    ASSERT(Chosen < MAXIMUM_PROCESSORS);
+    BestLoad = KiProcessorServiceLoad[Chosen];
+    if (BestLoad <= KI_SERVICE_LOAD_HEAVY)
+        return Chosen;
+
+    for (Found = KiFindProcessorInSet(IdleSet, 0, &Processor);
+         Found;
+         Found = KiFindProcessorInSet(IdleSet, Processor + 1, &Processor))
+    {
+        ASSERT(Processor < MAXIMUM_PROCESSORS);
+        Load = KiProcessorServiceLoad[Processor];
+        if (Load < BestLoad / 2)
+        {
+            Best = Processor;
+            BestLoad = Load;
+        }
+    }
+
+    return Best;
+}
+
 static
 ULONG
 KiSelectTargetProcessor(
@@ -286,14 +402,12 @@ KiSelectTargetProcessor(
     if (KiAndProcessorSets(IdleSet, Affinity, KiIdleSummary))
     {
         ULONG Current = KeGetCurrentPrcb()->Number;
+        BOOLEAN CurrentIdle;
+        ULONG Chosen;
 
-        /* An idle processor readying a thread from its own interrupt or DPC runs it next, without waking another */
-        if (KiIsProcessorInSet(IdleSet, Current) &&
-            (!KiDoProcessorSetsIntersect(IdleSet, KiHeteroPerformanceSet) ||
-             KiIsProcessorInSet(KiHeteroPerformanceSet, Current)))
-        {
-            return Current;
-        }
+        CurrentIdle = KiIsProcessorInSet(IdleSet, Current) &&
+                      (!KiDoProcessorSetsIntersect(IdleSet, KiHeteroPerformanceSet) ||
+                       KiIsProcessorInSet(KiHeteroPerformanceSet, Current));
 
         /* A processor in the middle of a DPC is idle only in name: a thread sent there waits for the routine to end */
         if (KiProcessorsNotRunningDpcs(Narrowed, IdleSet))
@@ -302,13 +416,17 @@ KiSelectTargetProcessor(
         if (KiAndProcessorSets(Narrowed, IdleSet, KiHeteroPerformanceSet))
             KiCopyProcessorSet(IdleSet, Narrowed);
 
-        if (KiIsProcessorInSet(IdleSet, Ideal))
-            return Ideal;
+        /* An idle processor readying a thread from its own interrupt or DPC runs it next, without waking another */
+        if (CurrentIdle)
+            Chosen = Current;
+        else if (KiIsProcessorInSet(IdleSet, Ideal))
+            Chosen = Ideal;
+        else if (KiAndProcessorSets(Narrowed, IdleSet, KiIdleSMTSummary))
+            Chosen = KiFirstSetProcessor(Narrowed);
+        else
+            Chosen = KiFirstSetProcessor(IdleSet);
 
-        if (KiAndProcessorSets(Narrowed, IdleSet, KiIdleSMTSummary))
-            return KiFirstSetProcessor(Narrowed);
-
-        return KiFirstSetProcessor(IdleSet);
+        return KiPreferLightProcessor(Chosen, IdleSet);
     }
 
     KiCheckProcessorUnpark(Thread);
@@ -571,6 +689,13 @@ KiReadyThread(
  *
  * Entered with the PRCB lock held.
  */
+_Requires_lock_held_(Prcb->PrcbLock)
+static
+PKTHREAD
+KiStealReadyThread(
+    _Inout_ PKPRCB Prcb,
+    _In_ KPRIORITY MinimumPriority);
+
 PKTHREAD
 FASTCALL
 KiSelectNextThread(
@@ -579,6 +704,25 @@ KiSelectNextThread(
     PKTHREAD Thread;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+
+    /* A thread queued elsewhere that outranks everything queued here runs here first */
+    if (Prcb->ReadySummary != 0)
+    {
+        LONG Highest;
+
+        BitScanReverse((PULONG)&Highest, Prcb->ReadySummary);
+        if (Highest < HIGH_PRIORITY)
+        {
+            Thread = KiStealReadyThread(Prcb, Highest + 1);
+            if (Thread != NULL)
+            {
+                ASSERT(Thread->State == Standby);
+                ASSERT(Thread->NextProcessor == Prcb->Number);
+                KiMarkProcessorBusy(Prcb);
+                return Thread;
+            }
+        }
+    }
 
     Thread = KiSelectReadyThread(0, Prcb);
     if (Thread != NULL)
@@ -723,6 +867,7 @@ KiYieldDelayExecution(VOID)
     PKPRCB Prcb;
     KIRQL OldIrql;
     BOOLEAN Yielded;
+    ULONGLONG Stall = 0;
 
     OldIrql = KeRaiseIrqlToSynchLevel();
     Prcb = KeGetCurrentPrcb();
@@ -745,12 +890,13 @@ KiYieldDelayExecution(VOID)
     }
 
     Yielded = (Prcb->NextThread != NULL);
+    if (!Yielded)
+        Stall = KiTrackEmptyYield(Prcb, Thread);
 
     KiReleasePrcbLock(Prcb);
     KiExitDispatcher(OldIrql);
 
-    if (!Yielded)
-        KiStallEmptyYield();
+    KiStallEmptyYield(Stall);
 }
 
 /*
@@ -1544,14 +1690,16 @@ NtYieldExecution(VOID)
     PKTHREAD Next;
     KIRQL OldIrql;
     NTSTATUS Status = STATUS_NO_YIELD_PERFORMED;
+    ULONGLONG Stall = 0;
 
     OldIrql = KeRaiseIrqlToSynchLevel();
     Prcb = KeGetCurrentPrcb();
 
     if (Prcb->ReadySummary == 0)
     {
+        Stall = KiTrackEmptyYield(Prcb, Thread);
         KeLowerIrql(OldIrql);
-        KiStallEmptyYield();
+        KiStallEmptyYield(Stall);
         return Status;
     }
 
@@ -1582,13 +1730,16 @@ NtYieldExecution(VOID)
         Thread->WaitReason = WrYieldExecution;
         Status = STATUS_SUCCESS;
     }
+    else
+    {
+        Stall = KiTrackEmptyYield(Prcb, Thread);
+    }
 
     KiReleasePrcbLock(Prcb);
 
     KiExitDispatcher(OldIrql);
 
-    if (Status == STATUS_NO_YIELD_PERFORMED)
-        KiStallEmptyYield();
+    KiStallEmptyYield(Stall);
 
     return Status;
 }

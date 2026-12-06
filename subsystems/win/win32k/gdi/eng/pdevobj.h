@@ -271,6 +271,16 @@ PDEVOBJ_bReturnToDetachedDisplay(
 
 extern PPDEVOBJ gppdevDetached;
 
+BOOL
+NTAPI
+PDEVOBJ_bParkDetachedDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm);
+
+VOID
+NTAPI
+PDEVOBJ_vReleaseDetachedDisplay(VOID);
+
 PPDEVOBJ
 NTAPI
 EngpGetDetachedPDEV(VOID);

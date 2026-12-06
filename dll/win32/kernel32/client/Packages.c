@@ -62,3 +62,37 @@ GetPackageApplicationIds(
     /* TODO: resolve package references once a package repository exists */
     return ERROR_INVALID_PARAMETER;
 }
+
+/* Public symbols: GetSystemMetadataPathForPackage@12 (kernel.appcore); the Windows App SDK framework imports it. */
+LONG
+WINAPI
+GetSystemMetadataPathForPackage(
+    _In_opt_ PVOID Arg1,
+    _In_opt_ PVOID Arg2,
+    _In_opt_ PVOID Arg3)
+{
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+    UNREFERENCED_PARAMETER(Arg3);
+
+    /* TODO: report the package's system metadata folder once a package repository exists; its parameters are
+     * undocumented */
+    return APPMODEL_ERROR_NO_PACKAGE;
+}
+
+/* Public symbols: GetEffectivePackageStatusForUserSid@12 (kernel.appcore). */
+LONG
+WINAPI
+GetEffectivePackageStatusForUserSid(
+    _In_opt_ PVOID Arg1,
+    _In_opt_ PVOID Arg2,
+    _In_opt_ PVOID Arg3)
+{
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+    UNREFERENCED_PARAMETER(Arg3);
+
+    /* TODO: report a package's status for a user once a package repository exists; its parameters are
+     * undocumented */
+    return APPMODEL_ERROR_NO_PACKAGE;
+}

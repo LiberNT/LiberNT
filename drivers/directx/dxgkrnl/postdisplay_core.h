@@ -61,6 +61,16 @@ DxgkPostDisplayCoreFirmwareScanout(
     return DisplayOnlyDriver || !VidPnCommitted;
 }
 
+/* A display-only driver that presents is committed at start even over a firmware mode; only one without PresentDisplayOnly keeps the firmware scanout */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreDisplayOnlyCommitsAtStart(
+    _In_ BOOLEAN FirmwareModeKnown,
+    _In_ BOOLEAN PresentsDisplayOnly)
+{
+    return !FirmwareModeKnown || PresentsDisplayOnly;
+}
+
 /* Who may hold the boot display, weakest first: a holder gives way to a stronger claimant. */
 typedef enum _DXGK_POST_DISPLAY_ROLE
 {
@@ -283,6 +293,52 @@ DxgkPostDisplayCoreFirmwareRequest(
     Args->pPrivateDriverData = Data;
     Args->PrivateDriverDataSize = sizeof(*Data);
     ASSERT(Args->pPrivateDriverData != NULL);
+}
+
+/* A monitor's desktop starts at its preferred timing; the POST size stands in only for a monitor without one. */
+FORCEINLINE
+VOID
+DxgkPostDisplayCoreDesktopSourceSize(
+    _In_ UINT MonitorWidth,
+    _In_ UINT MonitorHeight,
+    _In_ BOOLEAN Rotated,
+    _In_ UINT PostWidth,
+    _In_ UINT PostHeight,
+    _Out_ PUINT Width,
+    _Out_ PUINT Height)
+{
+    if (MonitorWidth == 0 || MonitorHeight == 0)
+    {
+        *Width = PostWidth;
+        *Height = PostHeight;
+        return;
+    }
+    *Width = Rotated ? MonitorHeight : MonitorWidth;
+    *Height = Rotated ? MonitorWidth : MonitorHeight;
+    ASSERT(*Width != 0);
+    ASSERT(*Height != 0);
+}
+
+/* The firmware's timing is kept at the hand-off only when it is the monitor's preferred raster. */
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreKeepsFirmwareTiming(
+    _In_ UINT TimingWidth,
+    _In_ UINT TimingHeight,
+    _In_ UINT MonitorWidth,
+    _In_ UINT MonitorHeight)
+{
+    if (MonitorWidth == 0 || MonitorHeight == 0)
+        return TRUE;
+    return TimingWidth == MonitorWidth && TimingHeight == MonitorHeight;
+}
+
+FORCEINLINE
+BOOLEAN
+DxgkPostDisplayCoreResetTakesDisplay(
+    _In_ KIRQL Irql)
+{
+    return Irql > DISPATCH_LEVEL;
 }
 
 FORCEINLINE

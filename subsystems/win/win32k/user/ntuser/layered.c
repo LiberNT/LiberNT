@@ -167,6 +167,19 @@ IntSetLayeredWindowAttributes(PWND pWnd,
    return TRUE;
 }
 
+PWND g_UpdateLayeredDrawWnd = NULL;
+
+BOOL FASTCALL
+IntIsUpdateLayeredWindow(_In_ PWND pWnd)
+{
+   PLRD_PROP p;
+
+   if (!(pWnd->ExStyle & WS_EX_LAYERED))
+      return FALSE;
+   p = IntGetLayeredProp(pWnd, FALSE);
+   return p != NULL && p->UpdateLayered;
+}
+
 static BOOL
 IntSetUpdateLayeredAttributes(PWND pWnd, const UPDATELAYEREDWINDOWINFO *info)
 {
@@ -269,8 +282,9 @@ IntUpdateLayeredWindowI( PWND pWnd,
 
       TRACE("H %d W %d\n",Rect.bottom - Rect.top,Rect.right - Rect.left);
 
-      if (!info->hdcDst) hdc = UserGetDCEx(pWnd, NULL, DCX_USESTYLE);
-      else hdc = info->hdcDst;
+      ASSERT(g_UpdateLayeredDrawWnd == NULL);
+      g_UpdateLayeredDrawWnd = pWnd;
+      hdc = UserGetDCEx(pWnd, NULL, DCX_WINDOW | DCX_CACHE);
 
       bComposited = IntCompositionIsEnabled();
       bDirect = bComposited ||
@@ -329,7 +343,11 @@ IntUpdateLayeredWindowI( PWND pWnd,
          TRACE("ULW_ALPHA bop %d Alpha %d aF %d\n", blend.BlendOp, blend.SourceConstantAlpha, blend.AlphaFormat);
       }
 
-      if (bComposited)
+      if (bComposited && IntCompositionCopyLayeredBits(pWnd, hdcBlend, (PRECTL)&Rect, SrcX, SrcY))
+      {
+         ret = TRUE;
+      }
+      else if (bComposited)
       {
          ret = NtGdiStretchBlt(hdc,
                                Rect.left,
@@ -363,12 +381,15 @@ IntUpdateLayeredWindowI( PWND pWnd,
       if (hdcBuffer) NtGdiSelectBitmap(hdcBuffer, hOldBitmap);
       if (hbmSrc) GreDeleteObject(hbmSrc);
       if (hdcBuffer) IntGdiDeleteDC(hdcBuffer, FALSE);
-      if (!info->hdcDst) UserReleaseDC(pWnd, hdc, FALSE);
+      UserReleaseDC(pWnd, hdc, FALSE);
+      g_UpdateLayeredDrawWnd = NULL;
       if (ret && !IntSetUpdateLayeredAttributes(pWnd, info))
       {
          EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
          ret = FALSE;
       }
+      if (ret)
+         DceResetActiveDCEs(pWnd);
    }
    else
       ret = TRUE;

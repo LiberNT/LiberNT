@@ -727,9 +727,8 @@ Rpi5Vc4DdiSystemDisplayEnable(
     Rpi5Vc4PointerRestore(DeviceExtension->SoftwarePointer);
     if (!Rpi5Vc4IsFixedFirmwareScanout(DeviceExtension))
     {
-        Rpi5HvsFlipScanout(DeviceExtension,
-                           DeviceExtension->FirmwareFrameBufferPhysical);
-        Rpi5HvsInstallScanout(DeviceExtension);
+        Rpi5HvsSystemDisplayScanout(DeviceExtension,
+                                    DeviceExtension->FirmwareFrameBufferPhysical);
     }
 
     *Width = DeviceExtension->ScreenWidth;

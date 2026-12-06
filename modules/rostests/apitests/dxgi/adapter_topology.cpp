@@ -210,6 +210,37 @@ static void CheckPreference(IDXGIFactory1 *Factory1, DXGI_GPU_PREFERENCE Prefere
     Factory->Release();
 }
 
+/* Windows 11 pairs every adapter that displays but cannot render (not an indirect display) with the WARP render-only
+ * adapter (DxgkpGetPairingAdapters), and DXGI describes it as that renderer, whoever wrote the display-only driver
+ * (VirtualBox's without 3D on vbox-gen2: Chrome took its vendor id for a GPU and lost its GPU process). */
+static void CheckDisplayOnlyIdentity(IDXGIFactory1 *Factory, const KMT_ADAPTER *Kmt, UINT Count)
+{
+    IDXGIAdapter1 *Adapter;
+    DXGI_ADAPTER_DESC1 Desc;
+    UINT i, Checked = 0;
+
+    for (i = 0; Factory->EnumAdapters1(i, &Adapter) == S_OK; ++i)
+    {
+        if (SUCCEEDED(Adapter->GetDesc1(&Desc)))
+        {
+            for (UINT k = 0; k < Count; ++k)
+            {
+                if (!LuidEqual(&Kmt[k].Luid, &Desc.AdapterLuid) || !Kmt[k].Type.DisplaySupported ||
+                    Kmt[k].Type.RenderSupported || Kmt[k].Type.IndirectDisplayDevice)
+                {
+                    continue;
+                }
+                winetest_push_context("display-only");
+                CheckBasicAdapter(Adapter, i, &Kmt[k].Luid, 0, CountOutputs(Adapter));
+                winetest_pop_context();
+                ++Checked;
+            }
+        }
+        Adapter->Release();
+    }
+    trace("%u display-only adapter(s) checked\n", Checked);
+}
+
 START_TEST(adapter_topology)
 {
     HMODULE Dxgi = LoadLibraryW(L"dxgi.dll");
@@ -231,6 +262,7 @@ START_TEST(adapter_topology)
     CheckOutputOrder(Factory);
 
     Count = GetKmtAdapters(Kmt);
+    CheckDisplayOnlyIdentity(Factory, Kmt, Count);
     for (i = 0; i < Count; ++i)
     {
         if (Kmt[i].Type.RenderSupported && !Kmt[i].Type.SoftwareDevice)

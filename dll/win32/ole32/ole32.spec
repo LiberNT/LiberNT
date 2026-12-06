@@ -74,7 +74,7 @@
 @ stdcall CoInitializeSecurity(ptr long ptr ptr long long ptr long ptr) combase.CoInitializeSecurity
 @ stdcall CoInitializeWOW(long long) combase.CoInitializeWOW
 @ stub CoInstall
-@ stub CoInvalidateRemoteMachineBindings
+@ stdcall CoInvalidateRemoteMachineBindings(wstr) combase.CoInvalidateRemoteMachineBindings
 @ stdcall CoIsHandlerConnected(ptr) combase.CoIsHandlerConnected
 @ stdcall CoIsOle1Class(ptr) combase.CoIsOle1Class
 @ stdcall CoLoadLibrary(wstr long)
@@ -84,7 +84,7 @@
 @ stdcall CoMarshalInterface(ptr ptr ptr long ptr long) combase.CoMarshalInterface
 @ stub CoPopServiceDomain
 @ stub CoPushServiceDomain
-@ stub CoQueryAuthenticationServices
+@ stdcall CoQueryAuthenticationServices(ptr ptr) combase.CoQueryAuthenticationServices
 @ stdcall CoQueryClientBlanket(ptr ptr ptr ptr ptr ptr ptr) combase.CoQueryClientBlanket
 @ stdcall CoQueryProxyBlanket(ptr ptr ptr ptr ptr ptr ptr ptr) combase.CoQueryProxyBlanket
 @ stub CoQueryReleaseObject
@@ -106,7 +106,7 @@
 @ stdcall CoRevokeClassObject(long) combase.CoRevokeClassObject
 @ stdcall CoRevokeInitializeSpy(int64) combase.CoRevokeInitializeSpy
 @ stdcall CoRevokeMallocSpy() combase.CoRevokeMallocSpy
-@ stub CoSetCancelObject
+@ stdcall CoSetCancelObject(ptr) combase.CoSetCancelObject
 @ stdcall CoSetProxyBlanket(ptr long long ptr long long ptr long) combase.CoSetProxyBlanket
 @ stdcall CoSetState(ptr)
 @ stdcall CoSuspendClassObjects() combase.CoSuspendClassObjects
@@ -114,7 +114,7 @@
 @ stdcall CoTaskMemAlloc(long) combase.CoTaskMemAlloc
 @ stdcall CoTaskMemFree(ptr) combase.CoTaskMemFree
 @ stdcall CoTaskMemRealloc(ptr long) combase.CoTaskMemRealloc
-@ stub CoTestCancel
+@ stdcall CoTestCancel() combase.CoTestCancel
 @ stdcall CoTreatAsClass(ptr ptr) combase.CoTreatAsClass
 @ stdcall CoUninitialize() combase.CoUninitialize
 @ stub CoUnloadingWOW
@@ -124,7 +124,7 @@
 @ stub CoVrfGetThreadState
 @ stub CoVrfReleaseThreadState
 @ stdcall CoWaitForMultipleHandles(long long long ptr ptr) combase.CoWaitForMultipleHandles
-@ stub CoWaitForMultipleObjects
+@ stdcall CoWaitForMultipleObjects(long long long ptr ptr) combase.CoWaitForMultipleObjects
 @ stub ComPs_NdrDllCanUnloadNow
 @ stub ComPs_NdrDllGetClassObject
 @ stub ComPs_NdrDllRegisterProxy
@@ -164,37 +164,37 @@
 @ stub GetHookInterface
 @ stdcall GetRunningObjectTable(long ptr)
 @ stdcall HACCEL_UserFree(ptr ptr) combase.HACCEL_UserFree
-@ stub -arch=win64 HACCEL_UserFree64
+@ stdcall -arch=win64 HACCEL_UserFree64(ptr ptr) combase.HACCEL_UserFree64
 @ stdcall HACCEL_UserMarshal(ptr ptr ptr) combase.HACCEL_UserMarshal
-@ stub -arch=win64 HACCEL_UserMarshal64
+@ stdcall -arch=win64 HACCEL_UserMarshal64(ptr ptr ptr) combase.HACCEL_UserMarshal64
 @ stdcall HACCEL_UserSize(ptr long ptr) combase.HACCEL_UserSize
-@ stub -arch=win64 HACCEL_UserSize64
+@ stdcall -arch=win64 HACCEL_UserSize64(ptr long ptr) combase.HACCEL_UserSize64
 @ stdcall HACCEL_UserUnmarshal(ptr ptr ptr) combase.HACCEL_UserUnmarshal
-@ stub -arch=win64 HACCEL_UserUnmarshal64
+@ stdcall -arch=win64 HACCEL_UserUnmarshal64(ptr ptr ptr) combase.HACCEL_UserUnmarshal64
 @ stdcall HBITMAP_UserFree(ptr ptr) combase.HBITMAP_UserFree
-@ stub -arch=win64 HBITMAP_UserFree64
+@ stdcall -arch=win64 HBITMAP_UserFree64(ptr ptr) combase.HBITMAP_UserFree64
 @ stdcall HBITMAP_UserMarshal(ptr ptr ptr) combase.HBITMAP_UserMarshal
-@ stub -arch=win64 HBITMAP_UserMarshal64
+@ stdcall -arch=win64 HBITMAP_UserMarshal64(ptr ptr ptr) combase.HBITMAP_UserMarshal64
 @ stdcall HBITMAP_UserSize(ptr long ptr) combase.HBITMAP_UserSize
-@ stub -arch=win64 HBITMAP_UserSize64
+@ stdcall -arch=win64 HBITMAP_UserSize64(ptr long ptr) combase.HBITMAP_UserSize64
 @ stdcall HBITMAP_UserUnmarshal(ptr ptr ptr) combase.HBITMAP_UserUnmarshal
-@ stub -arch=win64 HBITMAP_UserUnmarshal64
+@ stdcall -arch=win64 HBITMAP_UserUnmarshal64(ptr ptr ptr) combase.HBITMAP_UserUnmarshal64
 @ stdcall HBRUSH_UserFree(ptr ptr) combase.HBRUSH_UserFree
-@ stub -arch=win64 HBRUSH_UserFree64
+@ stdcall -arch=win64 HBRUSH_UserFree64(ptr ptr) combase.HBRUSH_UserFree64
 @ stdcall HBRUSH_UserMarshal(ptr ptr ptr) combase.HBRUSH_UserMarshal
-@ stub -arch=win64 HBRUSH_UserMarshal64
+@ stdcall -arch=win64 HBRUSH_UserMarshal64(ptr ptr ptr) combase.HBRUSH_UserMarshal64
 @ stdcall HBRUSH_UserSize(ptr long ptr) combase.HBRUSH_UserSize
-@ stub -arch=win64 HBRUSH_UserSize64
+@ stdcall -arch=win64 HBRUSH_UserSize64(ptr long ptr) combase.HBRUSH_UserSize64
 @ stdcall HBRUSH_UserUnmarshal(ptr ptr ptr) combase.HBRUSH_UserUnmarshal
-@ stub -arch=win64 HBRUSH_UserUnmarshal64
+@ stdcall -arch=win64 HBRUSH_UserUnmarshal64(ptr ptr ptr) combase.HBRUSH_UserUnmarshal64
 @ stdcall HDC_UserFree(ptr ptr) combase.HDC_UserFree
-@ stub -arch=win64 HDC_UserFree64
+@ stdcall -arch=win64 HDC_UserFree64(ptr ptr) combase.HDC_UserFree64
 @ stdcall HDC_UserMarshal(ptr ptr ptr) combase.HDC_UserMarshal
-@ stub -arch=win64 HDC_UserMarshal64
+@ stdcall -arch=win64 HDC_UserMarshal64(ptr ptr ptr) combase.HDC_UserMarshal64
 @ stdcall HDC_UserSize(ptr long ptr) combase.HDC_UserSize
-@ stub -arch=win64 HDC_UserSize64
+@ stdcall -arch=win64 HDC_UserSize64(ptr long ptr) combase.HDC_UserSize64
 @ stdcall HDC_UserUnmarshal(ptr ptr ptr) combase.HDC_UserUnmarshal
-@ stub -arch=win64 HDC_UserUnmarshal64
+@ stdcall -arch=win64 HDC_UserUnmarshal64(ptr ptr ptr) combase.HDC_UserUnmarshal64
 @ stdcall HENHMETAFILE_UserFree(ptr ptr)
 @ stub -arch=win64 HENHMETAFILE_UserFree64
 @ stdcall HENHMETAFILE_UserMarshal(ptr ptr ptr)
@@ -212,21 +212,21 @@
 @ stdcall HGLOBAL_UserUnmarshal(ptr ptr ptr) combase.HGLOBAL_UserUnmarshal
 @ stub -arch=win64 HGLOBAL_UserUnmarshal64
 @ stdcall HICON_UserFree(ptr ptr) combase.HICON_UserFree
-@ stub -arch=win64 HICON_UserFree64
+@ stdcall -arch=win64 HICON_UserFree64(ptr ptr) combase.HICON_UserFree64
 @ stdcall HICON_UserMarshal(ptr ptr ptr) combase.HICON_UserMarshal
-@ stub -arch=win64 HICON_UserMarshal64
+@ stdcall -arch=win64 HICON_UserMarshal64(ptr ptr ptr) combase.HICON_UserMarshal64
 @ stdcall HICON_UserSize(ptr long ptr) combase.HICON_UserSize
-@ stub -arch=win64 HICON_UserSize64
+@ stdcall -arch=win64 HICON_UserSize64(ptr long ptr) combase.HICON_UserSize64
 @ stdcall HICON_UserUnmarshal(ptr ptr ptr) combase.HICON_UserUnmarshal
-@ stub -arch=win64 HICON_UserUnmarshal64
+@ stdcall -arch=win64 HICON_UserUnmarshal64(ptr ptr ptr) combase.HICON_UserUnmarshal64
 @ stdcall HMENU_UserFree(ptr ptr) combase.HMENU_UserFree
-@ stub -arch=win64 HMENU_UserFree64
+@ stdcall -arch=win64 HMENU_UserFree64(ptr ptr) combase.HMENU_UserFree64
 @ stdcall HMENU_UserMarshal(ptr ptr ptr) combase.HMENU_UserMarshal
-@ stub -arch=win64 HMENU_UserMarshal64
+@ stdcall -arch=win64 HMENU_UserMarshal64(ptr ptr ptr) combase.HMENU_UserMarshal64
 @ stdcall HMENU_UserSize(ptr long ptr) combase.HMENU_UserSize
-@ stub -arch=win64 HMENU_UserSize64
+@ stdcall -arch=win64 HMENU_UserSize64(ptr long ptr) combase.HMENU_UserSize64
 @ stdcall HMENU_UserUnmarshal(ptr ptr ptr) combase.HMENU_UserUnmarshal
-@ stub -arch=win64 HMENU_UserUnmarshal64
+@ stdcall -arch=win64 HMENU_UserUnmarshal64(ptr ptr ptr) combase.HMENU_UserUnmarshal64
 @ stdcall HMETAFILE_UserFree(ptr ptr)
 @ stub -arch=win64 HMETAFILE_UserFree64
 @ stdcall HMETAFILE_UserMarshal(ptr ptr ptr)
@@ -256,13 +256,13 @@
 @ stub HRGN_UserSize
 @ stub HRGN_UserUnmarshal
 @ stdcall HWND_UserFree(ptr ptr) combase.HWND_UserFree
-@ stub -arch=win64 HWND_UserFree64
+@ stdcall -arch=win64 HWND_UserFree64(ptr ptr) combase.HWND_UserFree64
 @ stdcall HWND_UserMarshal(ptr ptr ptr) combase.HWND_UserMarshal
-@ stub -arch=win64 HWND_UserMarshal64
+@ stdcall -arch=win64 HWND_UserMarshal64(ptr ptr ptr) combase.HWND_UserMarshal64
 @ stdcall HWND_UserSize(ptr long ptr) combase.HWND_UserSize
-@ stub -arch=win64 HWND_UserSize64
+@ stdcall -arch=win64 HWND_UserSize64(ptr long ptr) combase.HWND_UserSize64
 @ stdcall HWND_UserUnmarshal(ptr ptr ptr) combase.HWND_UserUnmarshal
-@ stub -arch=win64 HWND_UserUnmarshal64
+@ stdcall -arch=win64 HWND_UserUnmarshal64(ptr ptr ptr) combase.HWND_UserUnmarshal64
 @ stub HkOleRegisterObject
 @ stdcall IIDFromString(wstr ptr) combase.IIDFromString
 @ stub I_RemoteMain

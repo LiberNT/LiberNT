@@ -156,6 +156,87 @@ static const WINDOWS11_STATUS Windows11X86SetThreadStatus[] =
     { 48, STATUS_ACCESS_VIOLATION, STATUS_INVALID_INFO_CLASS },
 };
 
+static const WINDOWS11_STATUS Windows11Wow64QueryProcessStatus[] =
+{
+    { 0, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 1, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 3, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 4, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 7, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 14, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 23, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 25, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 26, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 30, STATUS_DATATYPE_MISALIGNMENT, STATUS_PORT_NOT_SET },
+    { 30, STATUS_ACCESS_VIOLATION, STATUS_PORT_NOT_SET },
+    { 37, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 38, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 43, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 75, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 75, STATUS_ACCESS_VIOLATION, STATUS_INVALID_INFO_CLASS },
+    { 75, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+    { 76, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 76, STATUS_ACCESS_VIOLATION, STATUS_INVALID_INFO_CLASS },
+    { 76, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+};
+
+static const WINDOWS11_STATUS Windows11Wow64SetProcessStatus[] =
+{
+    { 1, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 8, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 9, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 17, STATUS_DATATYPE_MISALIGNMENT, STATUS_SUCCESS },
+    { 17, STATUS_ACCESS_VIOLATION, STATUS_SUCCESS },
+    { 21, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 23, STATUS_DATATYPE_MISALIGNMENT, STATUS_INFO_LENGTH_MISMATCH },
+    { 23, STATUS_ACCESS_VIOLATION, STATUS_INFO_LENGTH_MISMATCH },
+    { 47, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 47, STATUS_ACCESS_VIOLATION, STATUS_INVALID_INFO_CLASS },
+    { 47, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+    { 52, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 58, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 64, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 75, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 76, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+};
+
+static const WINDOWS11_STATUS Windows11Wow64QueryThreadStatus[] =
+{
+    { 0, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 1, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 6, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 9, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 11, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 21, STATUS_INFO_LENGTH_MISMATCH, STATUS_NO_MEMORY },
+    { 23, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 26, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 26, STATUS_INFO_LENGTH_MISMATCH, STATUS_ACCESS_VIOLATION },
+    { 30, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 31, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+    { 36, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 36, STATUS_ACCESS_VIOLATION, STATUS_INVALID_INFO_CLASS },
+    { 36, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+    { 38, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 40, STATUS_DATATYPE_MISALIGNMENT, STATUS_ACCESS_VIOLATION },
+    { 41, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 41, STATUS_ACCESS_VIOLATION, STATUS_INVALID_INFO_CLASS },
+    { 41, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+    { 43, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 43, STATUS_ACCESS_VIOLATION, STATUS_INVALID_INFO_CLASS },
+    { 43, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+    { 45, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 45, STATUS_ACCESS_VIOLATION, STATUS_INVALID_INFO_CLASS },
+    { 45, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+    { 46, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 47, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 49, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 49, STATUS_ACCESS_VIOLATION, STATUS_INVALID_INFO_CLASS },
+    { 49, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+    { 50, STATUS_DATATYPE_MISALIGNMENT, STATUS_INVALID_INFO_CLASS },
+    { 51, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+    { 52, STATUS_INFO_LENGTH_MISMATCH, STATUS_INVALID_INFO_CLASS },
+};
+
 static
 BOOLEAN
 IsWindows11Status(
@@ -185,6 +266,28 @@ IsWindows11X86Status(
     _In_ NTSTATUS Status)
 {
     return sizeof(PVOID) == sizeof(ULONG) && IsWindows11Status(Table, Count, InfoClass, ProbeStatus, Status);
+}
+
+BOOLEAN
+ProbeIsWow64(VOID)
+{
+    ULONG_PTR Peb32 = 0;
+
+    return sizeof(PVOID) == sizeof(ULONG) &&
+           NT_SUCCESS(NtQueryInformationProcess(NtCurrentProcess(), ProcessWow64Information, &Peb32, sizeof(Peb32), NULL)) &&
+           Peb32 != 0;
+}
+
+static
+BOOLEAN
+IsWindows11Wow64Status(
+    _In_reads_(Count) const WINDOWS11_STATUS *Table,
+    _In_ ULONG Count,
+    _In_ ULONG InfoClass,
+    _In_ NTSTATUS ProbeStatus,
+    _In_ NTSTATUS Status)
+{
+    return ProbeIsWow64() && IsWindows11Status(Table, Count, InfoClass, ProbeStatus, Status);
 }
 
 VOID
@@ -310,7 +413,8 @@ QuerySetProcessValidator(
             /* And probe the results we've got */
             ok(Status == ExpectedStatus || Status == SpecialStatus ||
                IsWindows11Status(Windows11QueryProcessStatus, RTL_NUMBER_OF(Windows11QueryProcessStatus), InfoClassIndex, ExpectedStatus, Status) ||
-               IsWindows11X86Status(Windows11X86QueryProcessStatus, RTL_NUMBER_OF(Windows11X86QueryProcessStatus), InfoClassIndex, ExpectedStatus, Status),
+               IsWindows11X86Status(Windows11X86QueryProcessStatus, RTL_NUMBER_OF(Windows11X86QueryProcessStatus), InfoClassIndex, ExpectedStatus, Status) ||
+               IsWindows11Wow64Status(Windows11Wow64QueryProcessStatus, RTL_NUMBER_OF(Windows11Wow64QueryProcessStatus), InfoClassIndex, ExpectedStatus, Status),
                 "0x%lx or special status (0x%lx) expected but got 0x%lx for class information %lu in query information process operation!\n", ExpectedStatus, SpecialStatus, Status, InfoClassIndex);
             break;
         }
@@ -425,7 +529,8 @@ QuerySetProcessValidator(
             /* And probe the results we've got */
             ok(Status == ExpectedStatus || Status == SpecialStatus ||
                IsWindows11Status(Windows11SetProcessStatus, RTL_NUMBER_OF(Windows11SetProcessStatus), InfoClassIndex, ExpectedStatus, Status) ||
-               IsWindows11X86Status(Windows11X86SetProcessStatus, RTL_NUMBER_OF(Windows11X86SetProcessStatus), InfoClassIndex, ExpectedStatus, Status),
+               IsWindows11X86Status(Windows11X86SetProcessStatus, RTL_NUMBER_OF(Windows11X86SetProcessStatus), InfoClassIndex, ExpectedStatus, Status) ||
+               IsWindows11Wow64Status(Windows11Wow64SetProcessStatus, RTL_NUMBER_OF(Windows11Wow64SetProcessStatus), InfoClassIndex, ExpectedStatus, Status),
                 "0x%lx or special status (0x%lx) expected but got 0x%lx for class information %lu in set information process operation!\n", ExpectedStatus, SpecialStatus, Status, InfoClassIndex);
             break;
         }
@@ -531,7 +636,8 @@ QuerySetThreadValidator(
             /* And probe the results we've got */
             ok(Status == ExpectedStatus || Status == SpecialStatus || Status == STATUS_DATATYPE_MISALIGNMENT ||
                IsWindows11Status(Windows11QueryThreadStatus, RTL_NUMBER_OF(Windows11QueryThreadStatus), InfoClassIndex, ExpectedStatus, Status) ||
-               IsWindows11X86Status(Windows11X86QueryThreadStatus, RTL_NUMBER_OF(Windows11X86QueryThreadStatus), InfoClassIndex, ExpectedStatus, Status),
+               IsWindows11X86Status(Windows11X86QueryThreadStatus, RTL_NUMBER_OF(Windows11X86QueryThreadStatus), InfoClassIndex, ExpectedStatus, Status) ||
+               IsWindows11Wow64Status(Windows11Wow64QueryThreadStatus, RTL_NUMBER_OF(Windows11Wow64QueryThreadStatus), InfoClassIndex, ExpectedStatus, Status),
                 "0x%lx or special status (0x%lx) expected but got 0x%lx for class information %lu in query information thread operation!\n", ExpectedStatus, SpecialStatus, Status, InfoClassIndex);
             break;
         }

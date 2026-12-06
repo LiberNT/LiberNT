@@ -569,6 +569,7 @@ BmStartSelectedApplication(
     PBM_STARTUP EntryStartup = Startup;
     PBM_ENTRY Fallback = NULL;
     BM_STARTUP Undo;
+    PCSTR Name;
     BOOLEAN Cancelled;
     ULONG Starts;
 
@@ -576,6 +577,13 @@ BmStartSelectedApplication(
     {
         FwDebugEnable();
         FwDebugAnnounce("LiberNT Boot Manager", TRUE);
+    }
+
+    if (FwDebugEnabled && Startup->Profile != 0)
+    {
+        Name = BmStartupName(Startup->Profile);
+        ASSERT(Name != NULL);
+        DbgPrint("Boot manager: starting %ls with %s\n", Entry->Description, Name);
     }
 
     if (BmIsUpdateEntry(Entry))
@@ -723,6 +731,10 @@ BmMenuKeyFilter(
     IN ULONG SelectedMenuItem,
     IN PVOID Context OPTIONAL)
 {
+    BM_STARTUP Startup = {0};
+    BM_ENTRY Entry;
+    WCHAR EditedOptions[BM_LOAD_OPTIONS_CHARS];
+
     UNREFERENCED_PARAMETER(Context);
 
     if (SelectedMenuItem < BmCount)
@@ -730,6 +742,14 @@ BmMenuKeyFilter(
 
     switch (KeyPress)
     {
+        case KEY_F10:
+            if (SelectedMenuItem >= BmStoreCount)
+                return FALSE;
+            Entry = BmEntries[SelectedMenuItem];
+            if (BmEditBootOptions(TRUE, &Entry, EditedOptions))
+                BmStartEntry(&Entry, &Startup);
+            return TRUE;
+
         case KEY_F2:
             BmSettingsMenu();
             return TRUE;
@@ -751,7 +771,7 @@ BmRunGuiMenu(
     for (;;)
     {
         if (!FbGuiVtbl.DisplayMenu("Choose boot option",
-                                   NULL,
+                                   BmStoreCount ? "F10  Edit boot options for the selected OS" : NULL,
                                    BmMenuNames,
                                    BmCount + BM_EXTRA_ITEMS,
                                    Item,
@@ -800,12 +820,15 @@ BmRunTextMenu(
 {
     BM_STARTUP Startup;
     PBM_ENTRY Entry;
+    BM_ENTRY EditedEntry;
+    WCHAR EditedOptions[BM_LOAD_OPTIONS_CHARS];
+    BOOLEAN EditRequested = FALSE;
     ULONG i;
 
     for (i = 0; i < BmCount; i++)
         BmTextNames[i] = BmEntries[i].Description;
 
-    if (Timeout >= 0 && !BmUiWaitForKey(Timeout))
+    if (Timeout >= 0 && !BmUiWaitForKey(Timeout, &EditRequested))
     {
         RtlZeroMemory(&Startup, sizeof(Startup));
         BmStartSelectedApplication(&BmEntries[BmSelected], &Startup);
@@ -820,8 +843,25 @@ BmRunTextMenu(
 
         RtlZeroMemory(&Startup, sizeof(Startup));
 
-        switch (BmUiChooseEntry(BmTitle, BmTextNames, BmCount, &BmSelected, Timeout))
+        switch (EditRequested ? BmUiActionEditOptions :
+                BmUiChooseEntry(BmTitle, BmTextNames, BmCount, &BmSelected, Timeout))
         {
+            case BmUiActionEditOptions:
+                EditRequested = FALSE;
+                if (BmSelected >= BmStoreCount)
+                {
+                    BmUiShutdown();
+                    continue;
+                }
+                EditedEntry = BmEntries[BmSelected];
+                if (!BmEditBootOptions(FALSE, &EditedEntry, EditedOptions))
+                {
+                    BmUiShutdown();
+                    continue;
+                }
+                Entry = &EditedEntry;
+                break;
+
             case BmUiActionExit:
                 BmUiShutdown();
                 return;

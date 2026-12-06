@@ -26,6 +26,7 @@ typedef struct _CC_BACKING_OPS
     NTSTATUS (*Extend)(_In_ PVOID Context, _In_ ULONG64 Size);
     NTSTATUS (*Prefetch)(_In_ PVOID Context, _In_ ULONG64 Offset, _In_ ULONG Length);
     NTSTATUS (*MakeViewResident)(_In_ PVOID Context, _In_ PVOID Base, _In_ ULONG Length);
+    VOID (*PrefaultView)(_In_ PVOID Context, _In_ PVOID Base, _In_ ULONG Length, _In_ BOOLEAN ForWrite);
 } CC_BACKING_OPS, *PCC_BACKING_OPS;
 
 struct _CC_MAP;

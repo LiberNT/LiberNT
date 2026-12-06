@@ -236,6 +236,17 @@ static void free_events(void)
     CloseHandle(request_sent_event);
 }
 
+#ifdef __REACTOS__
+static void collect_idle_connections(void)
+{
+    BOOL res;
+
+    /* A pooled connection the server closed may not have taken the close yet, and reusing it notifies its closing */
+    res = InternetSetOptionA(NULL, INTERNET_OPTION_SETTINGS_CHANGED, NULL, 0);
+    ok(res, "InternetSetOption(INTERNET_OPTION_SETTINGS_CHANGED) failed: %lu\n", GetLastError());
+}
+#endif
+
 static void reset_events(void)
 {
     ResetEvent(complete_event);
@@ -243,6 +254,9 @@ static void reset_events(void)
     ResetEvent(conn_wait_event);
     ResetEvent(server_req_rec_event);
     ResetEvent(request_sent_event);
+#ifdef __REACTOS__
+    collect_idle_connections();
+#endif
 }
 
 #define test_status_code(a,b) _test_status_code(__LINE__,a,b, FALSE)
@@ -2082,6 +2096,14 @@ static void InternetLockRequestFile_test(void)
 
     ret = HttpSendRequestA(req.request, NULL, 0, NULL, 0);
     ok(ret, "HttpSendRequest failed: %lu\n", GetLastError());
+#ifdef __REACTOS__
+    if (!ret)
+    {
+        skip("The request failed, so there is no file to lock\n");
+        close_request(&req);
+        return;
+    }
+#endif
 
     size = sizeof(file_name);
     ret = InternetQueryOptionA(req.request, INTERNET_OPTION_DATAFILE_NAME, file_name, &size);
@@ -2942,8 +2964,19 @@ static DWORD CALLBACK server_thread(LPVOID param)
         {
             const char *page1_mid = page1 + (sizeof page1 - 1)/2;
             const char *page1_end = page1 + sizeof page1 - 1;
+#ifdef __REACTOS__
+            char head[sizeof(okmsg) + sizeof(page1) + 32];
+            int head_len;
+
+            /* One segment carries the headers with the first part, and the length ends the body without waiting for the close */
+            head_len = sprintf(head, "HTTP/1.1 200 OK\r\nServer: winetest\r\nContent-Length: %u\r\n\r\n",
+                               (unsigned)(sizeof page1 - 1));
+            memcpy(head + head_len, page1, page1_mid - page1);
+            send(c, head, head_len + (int)(page1_mid - page1), 0);
+#else
             send(c, okmsg, sizeof okmsg-1, 0);
             send(c, page1, page1_mid - page1, 0);
+#endif
             WaitForSingleObject(conn_wait_event, INFINITE);
             send(c, page1_mid, page1_end - page1_mid, 0);
         }
@@ -3710,8 +3743,14 @@ static void test_connection_closing(int port)
     SET_EXPECT(INTERNET_STATUS_REQUEST_SENT);
     SET_EXPECT(INTERNET_STATUS_RECEIVING_RESPONSE);
     SET_EXPECT(INTERNET_STATUS_RESPONSE_RECEIVED);
+#ifdef __REACTOS__
+    /* The response carries one byte past its Content-Length, so the connection is closed */
+    SET_EXPECT(INTERNET_STATUS_CLOSING_CONNECTION);
+    SET_EXPECT(INTERNET_STATUS_CONNECTION_CLOSED);
+#else
     SET_OPTIONAL(INTERNET_STATUS_CLOSING_CONNECTION);
     SET_OPTIONAL(INTERNET_STATUS_CONNECTION_CLOSED);
+#endif
     SET_EXPECT(INTERNET_STATUS_REQUEST_COMPLETE);
 
     res = HttpSendRequestA(req, NULL, 0, NULL, 0);
@@ -3728,8 +3767,13 @@ static void test_connection_closing(int port)
     CHECK_NOTIFIED(INTERNET_STATUS_REQUEST_SENT);
     CHECK_NOTIFIED(INTERNET_STATUS_RECEIVING_RESPONSE);
     CHECK_NOTIFIED(INTERNET_STATUS_RESPONSE_RECEIVED);
+#ifdef __REACTOS__
+    CHECK_NOTIFIED(INTERNET_STATUS_CLOSING_CONNECTION);
+    CHECK_NOTIFIED(INTERNET_STATUS_CONNECTION_CLOSED);
+#else
     CLEAR_NOTIFIED(INTERNET_STATUS_CLOSING_CONNECTION);
     CLEAR_NOTIFIED(INTERNET_STATUS_CONNECTION_CLOSED);
+#endif
     CHECK_NOTIFIED(INTERNET_STATUS_REQUEST_COMPLETE);
 
     test_status_code(req, 200);
@@ -5600,6 +5644,9 @@ static void test_async_read(int port)
     ok( !strcmp(buffer, page1), "unexpected buffer content\n" );
     close_async_handle( ses, 2 );
     ResetEvent( conn_wait_event );
+#ifdef __REACTOS__
+    collect_idle_connections();
+#endif
 
     /* test asynchronous InternetReadFile */
     ses = InternetOpenA( "winetest", INTERNET_OPEN_TYPE_DIRECT, NULL, NULL, INTERNET_FLAG_ASYNC );

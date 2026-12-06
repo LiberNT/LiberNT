@@ -331,20 +331,20 @@ UefiSetVirtualAddressMap(
 VOID
 UefiLeaveBootServices(VOID)
 {
-    UINTN MapKey;
+    UINTN MapKey = 0;
     BOOLEAN MayAllocate = TRUE;
-    EFI_STATUS Status;
+    BOOLEAN MapRead = FALSE;
+    EFI_STATUS Status = EFI_SUCCESS;
+    EFI_STATUS FirstRefusal = EFI_SUCCESS;
     ULONG Retry;
 
     UdpLogClose();
     BootLogClose();
     for (Retry = 0; Retry < UEFI_MAP_RETRIES; Retry++)
     {
-        if (!UefiReadMemoryMap(MayAllocate, &MapKey, &UefiExitMapSize, &UefiExitDescriptorSize))
-        {
-            OslTrace("UEFI: the memory map could not be read on try %lu", Retry);
+        MapRead = UefiReadMemoryMap(MayAllocate, &MapKey, &UefiExitMapSize, &UefiExitDescriptorSize);
+        if (!MapRead)
             break;
-        }
 
         MayAllocate = FALSE;
 
@@ -352,15 +352,33 @@ UefiLeaveBootServices(VOID)
         if (!EFI_ERROR(Status))
         {
             BootServicesExitedFlag = TRUE;
+            if (Retry != 0)
+            {
+                OslTrace("UEFI: ExitBootServices refused %lu time(s), first with %p, then took map key %p",
+                         Retry,
+                         (PVOID)FirstRefusal,
+                         (PVOID)MapKey);
+            }
             return;
         }
 
+        if (Retry == 0)
+            FirstRefusal = Status;
+    }
+
+    ASSERT(!BootServicesExitedFlag);
+    if (MapRead)
+    {
         OslTrace("UEFI: ExitBootServices refused try %lu with %p, map key %p, map %lu bytes of %lu each",
                  Retry,
                  (PVOID)Status,
                  (PVOID)MapKey,
                  (ULONG)UefiExitMapSize,
                  (ULONG)UefiExitDescriptorSize);
+    }
+    else
+    {
+        OslTrace("UEFI: the memory map could not be read on try %lu", Retry);
     }
 
     /* The logs are closed by now; the firmware console still works because boot services were not left */

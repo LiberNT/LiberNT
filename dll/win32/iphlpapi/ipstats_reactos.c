@@ -145,7 +145,7 @@ tdiGetMibForIpEntity(
                              entry,
                              sizeof(*entry),
                              &returnSize,
-                             NULL);
+                             NULL) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 
     TRACE("TdiGetMibForIpEntity() => status = 0x%08lx, entry = {\n"
            "  ipsi_forwarding ............ %lu\n"
@@ -203,7 +203,7 @@ tdiGetMibForTcpEntity(
                              entry,
                              sizeof(*entry),
                              &returnSize,
-                             NULL);
+                             NULL) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 
     TRACE("TdiGetMibForTcpEntity() => status = 0x%08lx, entry = {\n"
            "  dwInSegs ............. %lu\n"
@@ -245,7 +245,7 @@ tdiGetMibForUdpEntity(
                              entry,
                              sizeof(*entry),
                              &returnSize,
-                             NULL);
+                             NULL) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 
     TRACE("TdiGetMibForUdpEntity() => status = 0x%08lx, entry = {\n"
            "  dwInDatagrams ....... %lu\n"

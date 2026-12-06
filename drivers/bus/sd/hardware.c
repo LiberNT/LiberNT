@@ -508,7 +508,7 @@ SdBusBcm2847GetSlotCapabilities(
     }
     if (HasCaps || HasCapsMask)
     {
-        DPRINT1("SDHCI: firmware _DSD sdhci-caps 0x%08lx mask 0x%08lx -> capabilities 0x%08lx\n",
+        DPRINT("SDHCI: firmware _DSD sdhci-caps 0x%08lx mask 0x%08lx -> capabilities 0x%08lx\n",
                 DsdCaps, DsdCapsMask, *Capabilities);
         return;
     }
@@ -923,12 +923,13 @@ SdBusHardwareAttach(
     }
 
     {
-        BUS_INTERFACE_STANDARD Bus;
+        GUID BusType;
+        ULONG Length;
 
-        if (NT_SUCCESS(SdBusQueryPciBusInterface(FdoExtension, &Bus)))
+        if (NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusTypeGuid, sizeof(BusType), &BusType, &Length)) &&
+            IsEqualGUID(&BusType, &GUID_BUS_TYPE_PCI))
         {
             FdoExtension->PciDevice = TRUE;
-            Bus.InterfaceDereference(Bus.Context);
         }
     }
 
@@ -961,7 +962,7 @@ SdBusHardwareAttach(
         Status = SdBusHardwareAttachOps(FdoExtension, &SdBusBcm2847Ops);
         if (NT_SUCCESS(Status))
         {
-            DPRINT1("SdBusHardwareAttach: BCM2847 hardware ops attached\n");
+            DPRINT("SdBusHardwareAttach: BCM2847 hardware ops attached\n");
         }
         return STATUS_SUCCESS;
     }
@@ -1015,4 +1016,311 @@ SdBusHardwareSetHs400EnhancedStrobe(
     }
 
     return HardwareExtension->Ops->SetHs400EnhancedStrobe(FdoExtension, Enable);
+}
+
+static
+NTSTATUS
+SdBusAcpiRequest(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG IoControlCode,
+    _In_reads_bytes_(InputSize) PVOID Input,
+    _In_ ULONG InputSize,
+    _Out_writes_bytes_(OutputSize) PVOID Output,
+    _In_ ULONG OutputSize,
+    _Out_ PULONG_PTR Information)
+{
+    IO_STATUS_BLOCK IoStatus;
+    KEVENT Event;
+    PIRP Irp;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *Information = 0;
+    if (FdoExtension->PhysicalDevice == NULL)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(IoControlCode, FdoExtension->PhysicalDevice, Input, InputSize,
+                                        Output, OutputSize, FALSE, &Event, &IoStatus);
+    if (Irp == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = IoCallDriver(FdoExtension->PhysicalDevice, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    *Information = IoStatus.Information;
+    return Status;
+}
+
+/* The ACPI companion of an SDIO function is the host's child whose _ADR is (slot << 16) | function. */
+static
+BOOLEAN
+SdBusFindAcpiCompanion(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG Address,
+    _Out_writes_z_(PathSize) PCHAR Path,
+    _In_ ULONG PathSize)
+{
+    ACPI_ENUM_CHILDREN_INPUT_BUFFER Input;
+    PACPI_ENUM_CHILDREN_OUTPUT_BUFFER Children;
+    PACPI_ENUM_CHILD Child;
+    ACPI_EVAL_INPUT_BUFFER_EX AddressInput;
+    ULONG AddressStorage[8];
+    PACPI_EVAL_OUTPUT_BUFFER AddressOutput = (PACPI_EVAL_OUTPUT_BUFFER)AddressStorage;
+    ULONG64 Value;
+    ULONG_PTR Information;
+    PUCHAR End;
+    ULONG Index;
+    BOOLEAN Found = FALSE;
+    NTSTATUS Status;
+
+    ASSERT(PathSize != 0);
+    Path[0] = ANSI_NULL;
+    Children = ExAllocatePoolWithTag(PagedPool, PAGE_SIZE, TAG_SDBUS);
+    if (Children == NULL)
+        return FALSE;
+
+    RtlZeroMemory(&Input, sizeof(Input));
+    Input.Signature = ACPI_ENUM_CHILDREN_INPUT_BUFFER_SIGNATURE;
+    Input.Flags = ENUM_CHILDREN_IMMEDIATE_ONLY;
+    Status = SdBusAcpiRequest(FdoExtension, IOCTL_ACPI_ENUM_CHILDREN, &Input, sizeof(Input),
+                              Children, PAGE_SIZE, &Information);
+    if (!NT_SUCCESS(Status) || Information < FIELD_OFFSET(ACPI_ENUM_CHILDREN_OUTPUT_BUFFER, Children) ||
+        Children->Signature != ACPI_ENUM_CHILDREN_OUTPUT_BUFFER_SIGNATURE)
+    {
+        ExFreePoolWithTag(Children, TAG_SDBUS);
+        return FALSE;
+    }
+
+    End = (PUCHAR)Children + min(Information, PAGE_SIZE);
+    Child = Children->Children;
+    for (Index = 0; Index < Children->NumberOfChildren && !Found; Index++)
+    {
+        if ((PUCHAR)Child + FIELD_OFFSET(ACPI_ENUM_CHILD, Name) > End ||
+            Child->NameLength == 0 || (PUCHAR)Child->Name + Child->NameLength > End ||
+            Child->Name[Child->NameLength - 1] != ANSI_NULL)
+        {
+            break;
+        }
+
+        RtlZeroMemory(&AddressInput, sizeof(AddressInput));
+        RtlZeroMemory(AddressStorage, sizeof(AddressStorage));
+        AddressInput.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE_EX;
+        Value = MAXULONG64;
+        if (NT_SUCCESS(RtlStringCbPrintfA(AddressInput.MethodName, sizeof(AddressInput.MethodName), "%s._ADR",
+                                          Child->Name)) &&
+            NT_SUCCESS(SdBusAcpiRequest(FdoExtension, IOCTL_ACPI_EVAL_METHOD_EX, &AddressInput, sizeof(AddressInput),
+                                        AddressStorage, sizeof(AddressStorage), &Information)) &&
+            Information >= FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument) +
+                               ACPI_METHOD_ARGUMENT_LENGTH(sizeof(ULONG)) &&
+            AddressOutput->Signature == ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE && AddressOutput->Count != 0 &&
+            AddressOutput->Argument[0].Type == ACPI_METHOD_ARGUMENT_INTEGER &&
+            (AddressOutput->Argument[0].DataLength == sizeof(ULONG) ||
+             AddressOutput->Argument[0].DataLength == sizeof(ULONG64)))
+        {
+            Value = 0;
+            RtlCopyMemory(&Value, AddressOutput->Argument[0].Data, AddressOutput->Argument[0].DataLength);
+        }
+        if (Value == Address)
+            Found = NT_SUCCESS(RtlStringCbCopyA(Path, PathSize, Child->Name));
+        Child = ACPI_ENUM_CHILD_NEXT(Child);
+    }
+
+    ExFreePoolWithTag(Children, TAG_SDBUS);
+    return Found;
+}
+
+/* The extended evaluation returns 8-byte integers; a child's plain evaluation returns 4-byte ones. */
+static
+NTSTATUS
+SdBusNarrowAcpiArguments(
+    _In_reads_bytes_(SourceLength) PUCHAR Source,
+    _In_ ULONG SourceLength,
+    _In_ ULONG Depth,
+    _Out_writes_bytes_to_opt_(TargetSize, *TargetLength) PUCHAR Target,
+    _In_ ULONG TargetSize,
+    _Out_ PULONG TargetLength)
+{
+    PUCHAR End = Source + SourceLength;
+    ULONG Length = 0;
+
+    *TargetLength = 0;
+    if (Depth > 8)
+        return STATUS_ACPI_INVALID_DATA;
+
+    while (Source < End)
+    {
+        PACPI_METHOD_ARGUMENT Argument = (PACPI_METHOD_ARGUMENT)Source;
+        PACPI_METHOD_ARGUMENT Out;
+        ULONG ArgumentLength;
+        ULONG OutLength;
+        ULONG64 Value;
+        NTSTATUS Status;
+
+        if (Source + FIELD_OFFSET(ACPI_METHOD_ARGUMENT, Data) > End)
+            return STATUS_ACPI_INVALID_DATA;
+        ArgumentLength = ACPI_METHOD_ARGUMENT_LENGTH(Argument->DataLength);
+        if (ArgumentLength > (ULONG)(End - Source))
+            return STATUS_ACPI_INVALID_DATA;
+
+        Out = Target != NULL ? (PACPI_METHOD_ARGUMENT)(Target + Length) : NULL;
+        if (Argument->Type == ACPI_METHOD_ARGUMENT_INTEGER)
+        {
+            if (Argument->DataLength != sizeof(ULONG) && Argument->DataLength != sizeof(ULONG64))
+                return STATUS_ACPI_INVALID_DATA;
+            Value = 0;
+            RtlCopyMemory(&Value, Argument->Data, Argument->DataLength);
+            if (Value > MAXULONG)
+                return STATUS_ACPI_INVALID_DATA;
+            OutLength = ACPI_METHOD_ARGUMENT_LENGTH(sizeof(ULONG));
+            if (Target != NULL && Length + OutLength <= TargetSize)
+            {
+                Out->Type = ACPI_METHOD_ARGUMENT_INTEGER;
+                Out->DataLength = sizeof(ULONG);
+                Out->Argument = (ULONG)Value;
+            }
+        }
+        else if (Argument->Type == ACPI_METHOD_ARGUMENT_PACKAGE)
+        {
+            ULONG Inner;
+            BOOLEAN Fits = Target != NULL && Length + FIELD_OFFSET(ACPI_METHOD_ARGUMENT, Data) <= TargetSize;
+
+            Status = SdBusNarrowAcpiArguments(Argument->Data, Argument->DataLength, Depth + 1,
+                                              Fits ? Out->Data : NULL,
+                                              Fits ? TargetSize - Length - FIELD_OFFSET(ACPI_METHOD_ARGUMENT, Data) : 0,
+                                              &Inner);
+            if (!NT_SUCCESS(Status))
+                return Status;
+            if (Inner > MAXUSHORT)
+                return STATUS_ACPI_INVALID_DATA;
+            OutLength = ACPI_METHOD_ARGUMENT_LENGTH(Inner);
+            if (Fits && Length + OutLength <= TargetSize)
+            {
+                Out->Type = ACPI_METHOD_ARGUMENT_PACKAGE;
+                Out->DataLength = (USHORT)Inner;
+            }
+        }
+        else
+        {
+            OutLength = ArgumentLength;
+            if (Target != NULL && Length + OutLength <= TargetSize)
+                RtlCopyMemory(Out, Argument, ArgumentLength);
+        }
+
+        Length += OutLength;
+        Source += ArgumentLength;
+    }
+
+    *TargetLength = Length;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+SdBusPdoEvaluateAcpiMethod(
+    _In_ PPDO_EXTENSION PdoExtension,
+    _Inout_ PIRP Irp)
+{
+    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
+    PACPI_EVAL_INPUT_BUFFER Input = Irp->AssociatedIrp.SystemBuffer;
+    ACPI_EVAL_INPUT_BUFFER_EX Method;
+    CHAR Companion[128];
+    PACPI_EVAL_OUTPUT_BUFFER Extended = NULL;
+    PACPI_EVAL_OUTPUT_BUFFER Output = Irp->AssociatedIrp.SystemBuffer;
+    ULONG OutputSize = IoStack->Parameters.DeviceIoControl.OutputBufferLength;
+    ULONG ExtendedSize;
+    ULONG Narrowed = 0;
+    ULONG_PTR Information = 0;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(PdoExtension->FdoExtension != NULL);
+
+    if (Input == NULL ||
+        IoStack->Parameters.DeviceIoControl.InputBufferLength < sizeof(ACPI_EVAL_INPUT_BUFFER) ||
+        Input->Signature != ACPI_EVAL_INPUT_BUFFER_SIGNATURE)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Status = IoAcquireRemoveLock(&PdoExtension->RemoveLock, Irp);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* TODO: SD hosts with more than one slot; these hosts expose slot 0 only */
+    if (!SdBusFindAcpiCompanion(PdoExtension->FdoExtension, PdoExtension->FunctionNumber,
+                                Companion, sizeof(Companion)))
+    {
+        Status = STATUS_NOT_FOUND;
+    }
+    else
+    {
+        RtlZeroMemory(&Method, sizeof(Method));
+        Method.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE_EX;
+        Status = RtlStringCbPrintfA(Method.MethodName, sizeof(Method.MethodName), "%s.%.4s",
+                                    Companion, (PCSTR)Input->MethodName);
+        ExtendedSize = 2 * OutputSize + PAGE_SIZE;
+        if (NT_SUCCESS(Status))
+        {
+            Extended = ExAllocatePoolWithTag(PagedPool, ExtendedSize, TAG_SDBUS);
+            if (Extended == NULL)
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+        }
+        if (NT_SUCCESS(Status))
+        {
+            Status = SdBusAcpiRequest(PdoExtension->FdoExtension, IOCTL_ACPI_EVAL_METHOD_EX, &Method,
+                                      sizeof(Method), Extended, ExtendedSize, &Information);
+            if (NT_SUCCESS(Status) &&
+                (Information < FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument) ||
+                 Extended->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE ||
+                 Extended->Length > Information || Extended->Length < FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument)))
+            {
+                Status = STATUS_ACPI_INVALID_DATA;
+            }
+        }
+        Information = 0;
+        if (NT_SUCCESS(Status))
+        {
+            ULONG ArgumentSpace = OutputSize > FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument) ?
+                                      OutputSize - FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument) : 0;
+            UCHAR Header[FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument)];
+
+            RtlCopyMemory(Header, Extended, sizeof(Header));
+            Status = SdBusNarrowAcpiArguments((PUCHAR)Extended->Argument,
+                                              Extended->Length - FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument), 0,
+                                              NULL, 0, &Narrowed);
+            if (NT_SUCCESS(Status) && OutputSize >= FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument))
+            {
+                Output->Signature = ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE;
+                Output->Length = FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument) + Narrowed;
+                Output->Count = ((PACPI_EVAL_OUTPUT_BUFFER)Header)->Count;
+                if (Narrowed <= ArgumentSpace)
+                {
+                    RtlZeroMemory(Output->Argument, Narrowed);
+                    Status = SdBusNarrowAcpiArguments((PUCHAR)Extended->Argument,
+                                                      Extended->Length -
+                                                          FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument),
+                                                      0, (PUCHAR)Output->Argument, ArgumentSpace, &Narrowed);
+                    Information = Output->Length;
+                }
+                else
+                {
+                    Status = STATUS_BUFFER_OVERFLOW;
+                    Information = FIELD_OFFSET(ACPI_EVAL_OUTPUT_BUFFER, Argument);
+                }
+            }
+            else if (NT_SUCCESS(Status))
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+            }
+        }
+        if (Extended != NULL)
+            ExFreePoolWithTag(Extended, TAG_SDBUS);
+    }
+
+    IoReleaseRemoveLock(&PdoExtension->RemoveLock, Irp);
+    ASSERT(Information <= OutputSize);
+    Irp->IoStatus.Information = Information;
+    return Status;
 }

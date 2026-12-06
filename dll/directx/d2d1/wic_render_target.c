@@ -209,6 +209,8 @@ HRESULT d2d_wic_render_target_init(struct d2d_wic_render_target *render_target, 
     }
 
     rt_desc = *desc;
+    if (rt_desc.type == D2D1_RENDER_TARGET_TYPE_DEFAULT)
+        rt_desc.type = D2D1_RENDER_TARGET_TYPE_SOFTWARE;
     if (FAILED(hr = d2d_wic_resolve_pixel_format(&rt_desc.pixelFormat, &bitmap_format)))
     {
         WARN("Unsupported WIC bitmap format %s.\n", debugstr_guid(&bitmap_format));

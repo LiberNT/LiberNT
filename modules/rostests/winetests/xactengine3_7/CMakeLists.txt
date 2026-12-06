@@ -1,0 +1,12 @@
+
+add_definitions(-DUSE_WINE_TODOS -DXACT3_VER=0x0307 -DXAUDIO2_VER=7)
+add_idl_headers(xactengine3_7_winetest_idlheader xact_classes.idl)
+include_directories(${CMAKE_CURRENT_BINARY_DIR})
+add_executable(xactengine3_7_winetest xact3.c testlist.c resource.rc)
+add_dependencies(xactengine3_7_winetest xactengine3_7_winetest_idlheader)
+target_compile_definitions(xactengine3_7_winetest PRIVATE COBJMACROS= CONST_VTABLE)
+target_compile_options(xactengine3_7_winetest PRIVATE -Wno-pragma-pack)
+target_link_libraries(xactengine3_7_winetest uuid)
+set_module_type(xactengine3_7_winetest win32cui)
+add_importlibs(xactengine3_7_winetest ole32 msvcrt kernel32)
+add_rostests_file(TARGET xactengine3_7_winetest)

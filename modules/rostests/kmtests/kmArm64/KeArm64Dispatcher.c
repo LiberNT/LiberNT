@@ -58,6 +58,17 @@ WaitSchedulerFlag(volatile LONG *Flag, LONG Value, LONGLONG Frequency)
 }
 
 static BOOLEAN
+WaitSchedulerThreadWaiting(PKTHREAD Thread, LONGLONG Frequency)
+{
+    LONGLONG Deadline = KeQueryPerformanceCounter(NULL).QuadPart + Frequency;
+
+    while (*(volatile UCHAR *)&Thread->State != Waiting && KeQueryPerformanceCounter(NULL).QuadPart < Deadline)
+        YieldProcessor();
+    KeMemoryBarrier();
+    return Thread->State == Waiting;
+}
+
+static BOOLEAN
 WaitSchedulerEvent(PKEVENT Event)
 {
     LARGE_INTEGER Timeout;
@@ -151,7 +162,7 @@ CheckSchedulerCpu(ULONG Controller, ULONG Cpu, ULONG OtherCpu, LONGLONG Frequenc
     PKTHREAD Threads[2] = {0};
     volatile LONG Sequence = 0;
     ULONG Index, Mode, Round, Completed, StateErrors, OrderErrors;
-    ULONG AffinityErrors, PriorityErrors, Timeouts;
+    ULONG AffinityErrors, PriorityErrors, Timeouts, HeldRunErrors, HoldExpired;
     ULONG NoRuntimeTick, LatencyErrors;
     LONGLONG Start = 0, DispatchTimes[SCHEDULER_ROUNDS], MigrationTimes[SCHEDULER_ROUNDS];
     ULONGLONG RuntimeBefore = 0;
@@ -180,9 +191,16 @@ CheckSchedulerCpu(ULONG Controller, ULONG Cpu, ULONG OtherCpu, LONGLONG Frequenc
     for (Mode = 0; Mode < SCHEDULER_MODES; Mode++)
     {
         Completed = StateErrors = OrderErrors = AffinityErrors = PriorityErrors = Timeouts = 0;
+        HeldRunErrors = HoldExpired = 0;
         NoRuntimeTick = LatencyErrors = 0;
         for (Round = 0; Round < SCHEDULER_ROUNDS; Round++)
         {
+            if (!WaitSchedulerThreadWaiting(Threads[0], Frequency) ||
+                !WaitSchedulerThreadWaiting(Threads[1], Frequency))
+            {
+                Timeouts++;
+                break;
+            }
             Sequence = 0;
             Hold.Entered = Hold.Release = Hold.Expired = 0;
             for (Index = 0; Index < 2; Index++)
@@ -214,15 +232,22 @@ CheckSchedulerCpu(ULONG Controller, ULONG Cpu, ULONG OtherCpu, LONGLONG Frequenc
                 if (Held)
                 {
                     /* A thread the held processor already runs at the second worker's priority or above is not preempted, so that worker stays ready too */
-                    if (Threads[0]->State != Ready ||
-                        Threads[1]->State != ((Hold.RunningPriority >= 27) ? Ready : Standby))
+                    UCHAR State0 = Threads[0]->State, State1 = Threads[1]->State;
+                    if (State0 != Ready || State1 != ((Hold.RunningPriority >= 27) ? Ready : Standby))
                     {
                         StateErrors++;
+                        trace("SCHED_STATE cpu=%lu mode=%lu round=%lu held states=%u/%u running_priority=%ld\n",
+                              Cpu, Mode, Round, State0, State1, Hold.RunningPriority);
                     }
                 }
-                else if (Threads[0]->State != Running || Threads[1]->State != Ready)
+                else
                 {
-                    StateErrors++;
+                    UCHAR State0 = Threads[0]->State, State1 = Threads[1]->State;
+                    if (State0 != Running || State1 != Ready)
+                    {
+                        StateErrors++;
+                        trace("SCHED_STATE cpu=%lu mode=%lu round=%lu states=%u/%u\n", Cpu, Mode, Round, State0, State1);
+                    }
                 }
                 if (!Held)
                 {
@@ -273,7 +298,8 @@ CheckSchedulerCpu(ULONG Controller, ULONG Cpu, ULONG OtherCpu, LONGLONG Frequenc
                 Timeouts++;
                 break;
             }
-            StateErrors += Workers[0].StateErrors + Workers[1].StateErrors + Hold.Expired;
+            HeldRunErrors += Workers[0].StateErrors + Workers[1].StateErrors;
+            HoldExpired += Hold.Expired;
             if (Workers[0].Order != (Migrating ? 2 : 1) ||
                 Workers[1].Order != (Migrating ? 1 : 2)) OrderErrors++;
             if (Workers[0].Cpu != Cpu || Workers[1].Cpu != (Migrating ? OtherCpu : Cpu))
@@ -292,12 +318,14 @@ CheckSchedulerCpu(ULONG Controller, ULONG Cpu, ULONG OtherCpu, LONGLONG Frequenc
         }
         ok_eq_ulong(Completed, SCHEDULER_ROUNDS);
         ok_eq_ulong(StateErrors, 0);
+        ok_eq_ulong(HeldRunErrors, 0);
+        ok_eq_ulong(HoldExpired, 0);
         ok_eq_ulong(OrderErrors, 0);
         ok_eq_ulong(AffinityErrors, 0);
         ok_eq_ulong(PriorityErrors, 0);
         ok_eq_ulong(Timeouts, 0);
-        trace("SCHED_TRANSITION controller=%lu cpu=%lu other=%lu mode=%lu rounds=%lu state_errors=%lu order_errors=%lu affinity_errors=%lu priority_errors=%lu timeouts=%lu\n",
-              Controller, Cpu, OtherCpu, Mode, Completed, StateErrors, OrderErrors,
+        trace("SCHED_TRANSITION controller=%lu cpu=%lu other=%lu mode=%lu rounds=%lu state_errors=%lu held_run_errors=%lu hold_expired=%lu order_errors=%lu affinity_errors=%lu priority_errors=%lu timeouts=%lu\n",
+              Controller, Cpu, OtherCpu, Mode, Completed, StateErrors, HeldRunErrors, HoldExpired, OrderErrors,
               AffinityErrors, PriorityErrors, Timeouts);
         if (Mode >= 4 && Completed)
         {

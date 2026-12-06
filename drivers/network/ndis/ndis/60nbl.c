@@ -169,6 +169,30 @@ typedef struct _NDIS6_DERIVED_NBL_CONTEXT
     PNDIS6_DERIVED_NB_RECORD NetBuffers;
 } NDIS6_DERIVED_NBL_CONTEXT, *PNDIS6_DERIVED_NBL_CONTEXT;
 
+static NPAGED_LOOKASIDE_LIST Ndis6InternalNblLookaside;
+static NPAGED_LOOKASIDE_LIST Ndis6DerivedNblLookaside;
+static NPAGED_LOOKASIDE_LIST Ndis6DerivedNbLookaside;
+
+VOID
+Ndis6InitializeNblLookasides(VOID)
+{
+    ExInitializeNPagedLookasideList(&Ndis6InternalNblLookaside, NULL, NULL, 0,
+                                    NDIS6_NBL_ALLOCATION_HEADER_SIZE + sizeof(NET_BUFFER_LIST) + sizeof(NET_BUFFER),
+                                    NBL_TAG, 0);
+    ExInitializeNPagedLookasideList(&Ndis6DerivedNblLookaside, NULL, NULL, 0,
+                                    sizeof(NDIS6_DERIVED_NBL_CONTEXT), DERIVED_NBL_TAG, 0);
+    ExInitializeNPagedLookasideList(&Ndis6DerivedNbLookaside, NULL, NULL, 0,
+                                    sizeof(NDIS6_DERIVED_NB_RECORD), DERIVED_NB_TAG, 0);
+}
+
+VOID
+Ndis6DeleteNblLookasides(VOID)
+{
+    ExDeleteNPagedLookasideList(&Ndis6InternalNblLookaside);
+    ExDeleteNPagedLookasideList(&Ndis6DerivedNblLookaside);
+    ExDeleteNPagedLookasideList(&Ndis6DerivedNbLookaside);
+}
+
 #define NDIS6_DERIVED_NBL_MAGIC 0xD16CB16C
 
 static BOOLEAN
@@ -684,6 +708,10 @@ NdisFreeNetBufferList(
     if (FromLookaside && Pool != NULL && Pool->LookasideValid)
     {
         ExFreeToNPagedLookasideList(&Pool->Lookaside, Allocation);
+    }
+    else if (FromLookaside && Pool == NULL)
+    {
+        ExFreeToNPagedLookasideList(&Ndis6InternalNblLookaside, Allocation);
     }
     else
     {
@@ -1875,19 +1903,19 @@ Ndis6AllocateInternalNetBufferList(VOID)
 {
     PNDIS6_NBL_ALLOCATION_HEADER Allocation;
     PNET_BUFFER_LIST NetBufferList;
-    ULONG AllocationSize;
 
-    AllocationSize = NDIS6_NBL_ALLOCATION_HEADER_SIZE +
-                     sizeof(NET_BUFFER_LIST);
-    Allocation = (PNDIS6_NBL_ALLOCATION_HEADER)ExAllocatePoolWithTag(NonPagedPool, AllocationSize, NBL_TAG);
+    Allocation = (PNDIS6_NBL_ALLOCATION_HEADER)ExAllocateFromNPagedLookasideList(&Ndis6InternalNblLookaside);
     if (Allocation == NULL)
         return NULL;
 
-    RtlZeroMemory(Allocation, AllocationSize);
+    /* The embedded net buffer is cleared when the derived NBL takes it */
+    RtlZeroMemory(Allocation, NDIS6_NBL_ALLOCATION_HEADER_SIZE + sizeof(NET_BUFFER_LIST));
     Allocation->Magic = NDIS6_NBL_ALLOCATION_MAGIC;
+    Allocation->FromLookaside = TRUE;
     Allocation->PoolTag = NBL_TAG;
     NetBufferList = (PNET_BUFFER_LIST)
         ((PUCHAR)Allocation + NDIS6_NBL_ALLOCATION_HEADER_SIZE);
+    NetBufferList->FirstNetBuffer = (PNET_BUFFER)(NetBufferList + 1);
     return NetBufferList;
 }
 
@@ -2136,7 +2164,7 @@ Ndis6AllocateDerivedNetBufferList(
     if (Pool != NULL && Pool->Magic != NDIS6_NBL_POOL_MAGIC)
         return NULL;
 
-    Context = (PNDIS6_DERIVED_NBL_CONTEXT)ExAllocatePoolWithTag(NonPagedPool, sizeof(*Context), DERIVED_NBL_TAG);
+    Context = (PNDIS6_DERIVED_NBL_CONTEXT)ExAllocateFromNPagedLookasideList(&Ndis6DerivedNblLookaside);
     if (Context == NULL)
         return NULL;
     RtlZeroMemory(Context, sizeof(*Context));
@@ -2147,7 +2175,7 @@ Ndis6AllocateDerivedNetBufferList(
         NetBufferList = Ndis6AllocateInternalNetBufferList();
     if (NetBufferList == NULL)
     {
-        ExFreePoolWithTag(Context, DERIVED_NBL_TAG);
+        ExFreeToNPagedLookasideList(&Ndis6DerivedNblLookaside, Context);
         return NULL;
     }
 
@@ -2155,7 +2183,7 @@ Ndis6AllocateDerivedNetBufferList(
     if (Allocation == NULL)
     {
         NdisFreeNetBufferList(NetBufferList);
-        ExFreePoolWithTag(Context, DERIVED_NBL_TAG);
+        ExFreeToNPagedLookasideList(&Ndis6DerivedNblLookaside, Context);
         return NULL;
     }
 
@@ -2194,7 +2222,7 @@ Ndis6AllocateDerivedNetBuffer(
         goto Failure;
     }
 
-    Record = (PNDIS6_DERIVED_NB_RECORD)ExAllocatePoolWithTag(NonPagedPool, sizeof(*Record), DERIVED_NB_TAG);
+    Record = (PNDIS6_DERIVED_NB_RECORD)ExAllocateFromNPagedLookasideList(&Ndis6DerivedNbLookaside);
     if (Record == NULL)
         goto Failure;
     RtlZeroMemory(Record, sizeof(*Record));
@@ -2221,7 +2249,7 @@ Ndis6AllocateDerivedNetBuffer(
 
     if (NetBuffer == NULL)
     {
-        ExFreePoolWithTag(Record, DERIVED_NB_TAG);
+        ExFreeToNPagedLookasideList(&Ndis6DerivedNbLookaside, Record);
         goto Failure;
     }
 
@@ -2237,7 +2265,7 @@ Ndis6AllocateDerivedNetBuffer(
                 Context->EmbeddedNetBuffer = NetBuffer;
             else
                 ExFreePoolWithTag(NetBuffer, INTERNAL_NB_TAG);
-            ExFreePoolWithTag(Record, DERIVED_NB_TAG);
+            ExFreeToNPagedLookasideList(&Ndis6DerivedNbLookaside, Record);
             goto Failure;
         }
         NetBuffer->DataLength = DataLength;
@@ -2307,7 +2335,7 @@ Ndis6FreeDerivedNetBufferList(
         else if (Record->Storage == Ndis6DerivedNbInternal)
             ExFreePoolWithTag(Record->NetBuffer, INTERNAL_NB_TAG);
 
-        ExFreePoolWithTag(Record, DERIVED_NB_TAG);
+        ExFreeToNPagedLookasideList(&Ndis6DerivedNbLookaside, Record);
         Record = Next;
     }
 
@@ -2315,7 +2343,7 @@ Ndis6FreeDerivedNetBufferList(
     Context->Magic = 0;
     Allocation->DerivedContext = NULL;
     NdisFreeNetBufferList(NetBufferList);
-    ExFreePoolWithTag(Context, DERIVED_NBL_TAG);
+    ExFreeToNPagedLookasideList(&Ndis6DerivedNblLookaside, Context);
 
     if (ParentNetBufferList != NULL)
     {

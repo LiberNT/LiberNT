@@ -31,6 +31,7 @@ static volatile LONG StartCallbacksBefore;
 static volatile LONG StartCallbacksAfter;
 static KMT_PO_FX_START_STATE StartState;
 static PDRIVER_DISPATCH volatile IrpHook;
+static KMT_PO_FX_POWER_OBSERVER *volatile PowerObserver;
 
 static VOID StartCallbackSeen(VOID)
 {
@@ -170,6 +171,7 @@ static NTSTATUS NTAPI TestDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     PTEST_PO_FX_EXTENSION Extension;
     PDRIVER_DISPATCH Hook;
+    KMT_PO_FX_POWER_OBSERVER *Observer;
     NTSTATUS Status;
     POWER_STATE Power;
 
@@ -301,7 +303,12 @@ static NTSTATUS NTAPI TestDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         }
     }
     if (Stack->MajorFunction == IRP_MJ_POWER)
+    {
+        Observer = (KMT_PO_FX_POWER_OBSERVER *)InterlockedCompareExchangePointer((PVOID volatile *)&PowerObserver, NULL, NULL);
+        if (Observer != NULL)
+            Observer(DeviceObject, Irp);
         PoStartNextPowerIrp(Irp);
+    }
     IoCopyCurrentIrpStackLocationToNext(Irp);
     IoSetCompletionRoutine(Irp, TestCompleteIrp, Extension, TRUE, TRUE, TRUE);
     if (Stack->MajorFunction == IRP_MJ_POWER)
@@ -377,4 +384,9 @@ VOID KmtPoFxReleaseDevice(PDEVICE_OBJECT Fdo)
 VOID KmtPoFxSetIrpHook(PDRIVER_DISPATCH Hook)
 {
     InterlockedExchangePointer((PVOID volatile *)&IrpHook, (PVOID)Hook);
+}
+
+VOID KmtPoFxSetPowerObserver(KMT_PO_FX_POWER_OBSERVER *Observer)
+{
+    InterlockedExchangePointer((PVOID volatile *)&PowerObserver, (PVOID)Observer);
 }

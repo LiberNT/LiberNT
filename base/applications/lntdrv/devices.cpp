@@ -265,9 +265,19 @@ DWORD ExtractCabinet(const std::wstring &cabinet, const std::wstring &directory)
     int created = SHCreateDirectoryExW(NULL, directory.c_str(), NULL);
 
     if (created != ERROR_SUCCESS && created != ERROR_ALREADY_EXISTS && created != ERROR_FILE_EXISTS)
+    {
+        Trace(L"unpack: cannot create " + directory + L": " + CodeText((DWORD)created));
         return (DWORD)created;
+    }
     if (!SetupIterateCabinetW(cabinet.c_str(), 0, CabinetCallback, &context))
-        return context.Error ? context.Error : (GetLastError() ? GetLastError() : ERROR_INVALID_DATA);
+    {
+        DWORD error = context.Error ? context.Error : (GetLastError() ? GetLastError() : ERROR_INVALID_DATA);
+
+        Trace(L"unpack: cabinet " + cabinet + L" into " + directory + L" failed: " + CodeText(error));
+        return error;
+    }
+    if (context.Error)
+        Trace(L"unpack: cabinet " + cabinet + L" stopped on a member: " + CodeText(context.Error));
     return context.Error;
 }
 
@@ -284,7 +294,11 @@ DWORD ExtractInstaller(const std::wstring &package, const std::wstring &director
     command = L"\"" + std::wstring(system) + L"\\msiexec.exe\" /a \"" + package + L"\" /qn TARGETDIR=\"" + directory +
               L"\"";
     if (!CreateProcessW(NULL, &command[0], NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &startup, &process))
-        return GetLastError();
+    {
+        code = GetLastError();
+        Trace(L"unpack: cannot start " + command + L": " + CodeText(code));
+        return code;
+    }
     wait = WaitForSingleObject(process.hProcess, MsiTimeout);
     if (wait != WAIT_OBJECT_0)
     {
@@ -297,6 +311,8 @@ DWORD ExtractInstaller(const std::wstring &package, const std::wstring &director
     }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
+    if (code != ERROR_SUCCESS && code != ERROR_SUCCESS_REBOOT_REQUIRED)
+        Trace(L"unpack: " + command + L" ended with " + CodeText(code) + (wait != WAIT_OBJECT_0 ? L" (timed out)" : L""));
     return code == ERROR_SUCCESS_REBOOT_REQUIRED ? ERROR_SUCCESS : code;
 }
 
@@ -379,15 +395,21 @@ DWORD InstalledDriverRank(const DeviceInfo &device)
     SP_DEVINSTALL_PARAMS_W params = { sizeof(params) };
     SP_DRVINFO_DATA_W driver = { sizeof(driver) };
     DWORD rank = MAXDWORD;
+    HINF hinf;
 
     if (device.Inf.empty() || device.InfSection.empty() || !GetWindowsDirectoryW(windows, _countof(windows)))
         return MAXDWORD;
     inf = std::wstring(windows) + L"\\INF\\" + device.Inf;
     if (inf.size() >= MAX_PATH)
         return MAXDWORD;
+    hinf = SetupOpenInfFileW(inf.c_str(), NULL, INF_STYLE_WIN4, NULL);
     set = SetupDiCreateDeviceInfoList(NULL, NULL);
     if (set == INVALID_HANDLE_VALUE)
+    {
+        if (hinf != INVALID_HANDLE_VALUE)
+            SetupCloseInfFile(hinf);
         return MAXDWORD;
+    }
     if (SetupDiOpenDeviceInfoW(set, device.InstanceId.c_str(), NULL, 0, &data) &&
         SetupDiGetDeviceInstallParamsW(set, &data, &params))
     {
@@ -401,8 +423,14 @@ DWORD InstalledDriverRank(const DeviceInfo &device)
                 SP_DRVINSTALL_PARAMS install = { sizeof(install) };
                 std::vector<BYTE> buffer;
                 SP_DRVINFO_DETAIL_DATA_W *detail = DriverDetail(set, &data, &driver, buffer);
+                WCHAR actual[LINE_LEN];
 
-                if (detail && _wcsicmp(detail->SectionName, device.InfSection.c_str()) == 0 &&
+                /* A device set up from the driver database names the decorated section, setupapi the model's */
+                if (detail && (_wcsicmp(detail->SectionName, device.InfSection.c_str()) == 0 ||
+                               (hinf != INVALID_HANDLE_VALUE &&
+                                SetupDiGetActualSectionToInstallW(hinf, detail->SectionName, actual, _countof(actual),
+                                                                  NULL, NULL) &&
+                                _wcsicmp(actual, device.InfSection.c_str()) == 0)) &&
                     SetupDiGetDriverInstallParamsW(set, &data, &driver, &install) && install.Rank < rank)
                 {
                     rank = install.Rank;
@@ -412,6 +440,8 @@ DWORD InstalledDriverRank(const DeviceInfo &device)
         }
     }
     SetupDiDestroyDeviceInfoList(set);
+    if (hinf != INVALID_HANDLE_VALUE)
+        SetupCloseInfFile(hinf);
     return rank;
 }
 
@@ -578,22 +608,41 @@ bool NullDriver(const DeviceInfo &device)
     return !device.Inf.empty() && device.Service.empty();
 }
 
-DWORD InstalledRank(const DeviceInfo &device)
+static DWORD IdRank(const DeviceInfo &device, const std::wstring &id)
 {
     const std::vector<std::wstring> *lists[] = { &device.HardwareIds, &device.CompatibleIds };
     const DWORD bases[] = { 0, 0x2000 };
 
-    if (device.MatchingId.empty())
+    if (id.empty())
         return MAXDWORD;
     for (size_t list = 0; list < _countof(lists); list++)
     {
         for (size_t i = 0; i < lists[list]->size(); i++)
         {
-            if (_wcsicmp((*lists[list])[i].c_str(), device.MatchingId.c_str()) == 0)
+            if (_wcsicmp((*lists[list])[i].c_str(), id.c_str()) == 0)
                 return bases[list] + (DWORD)i;
         }
     }
     return MAXDWORD;
+}
+
+DWORD InstalledRank(const DeviceInfo &device)
+{
+    return IdRank(device, device.MatchingId);
+}
+
+DWORD OfferedRank(const DeviceInfo &device, const std::vector<std::wstring> &ids)
+{
+    DWORD best = MAXDWORD;
+
+    for (const std::wstring &id : ids)
+    {
+        DWORD rank = IdRank(device, id);
+
+        if (rank < best)
+            best = rank;
+    }
+    return best;
 }
 
 bool GenericDriver(const DeviceInfo &device)
@@ -646,9 +695,9 @@ std::vector<std::vector<DeviceInfo>> MissingGroups(const std::vector<DeviceInfo>
     return groups;
 }
 
-std::vector<std::vector<DeviceInfo>> MissingInstallAllGroups(const std::vector<DeviceInfo> &devices)
+std::vector<std::vector<DeviceInfo>> MissingInstallAllGroups(const std::vector<DeviceInfo> &devices, bool generic)
 {
-    return MissingGroups(devices, true, false);
+    return MissingGroups(devices, true, generic);
 }
 
 std::wstring DeviceStatus(const DeviceInfo &device)
@@ -725,19 +774,104 @@ std::vector<std::wstring> CatalogQueries(const DeviceInfo &device)
     return queries;
 }
 
-DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version)
+DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version,
+                               const std::vector<std::wstring> &offeredIds)
 {
     DWORDLONG installed, offered;
+    DWORD installedRank, offeredRank;
 
     if (NeedsDriver(device) || device.Inf.empty() || device.DriverVersion.empty())
         return DriverOrder::Missing;
-    if (GenericDriver(device))
+    installedRank = InstalledRank(device);
+    offeredRank = OfferedRank(device, offeredIds);
+    if (installedRank != MAXDWORD && offeredRank != MAXDWORD && offeredRank != installedRank)
+        return offeredRank < installedRank ? DriverOrder::Newer : DriverOrder::Older;
+    if (offeredRank == MAXDWORD && GenericDriver(device))
         return DriverOrder::Newer;
     installed = ParseVersion(device.DriverVersion);
     offered = ParseVersion(version);
     if (offered == installed)
         return DriverOrder::Same;
     return offered > installed ? DriverOrder::Newer : DriverOrder::Older;
+}
+
+DWORD InstalledPackageRank(const DeviceInfo &device)
+{
+    return InstalledDriverRank(device);
+}
+
+std::wstring FunctionKey(const std::wstring &instanceId)
+{
+    size_t first = instanceId.find(L'\\'), second;
+
+    if (first == std::wstring::npos)
+        return instanceId;
+    second = instanceId.find(L'\\', first + 1);
+    return instanceId.substr(first + 1, second == std::wstring::npos ? std::wstring::npos : second - first - 1);
+}
+
+static bool HasFunction(const std::vector<std::wstring> &functions, const std::wstring &key)
+{
+    for (const std::wstring &function : functions)
+    {
+        if (_wcsicmp(function.c_str(), key.c_str()) == 0)
+            return true;
+    }
+    return false;
+}
+
+static void CountFunctions(DEVINST parent, FunctionState &state, unsigned depth)
+{
+    DEVINST child;
+
+    if (depth > 8 || CM_Get_Child(&child, parent, 0) != CR_SUCCESS)
+        return;
+    do
+    {
+        WCHAR id[MAX_DEVICE_ID_LEN];
+        ULONG status = 0, problem = 0;
+
+        if (CM_Get_Device_IDW(child, id, _countof(id), 0) == CR_SUCCESS &&
+            CM_Get_DevNode_Status(&status, &problem, child, 0) == CR_SUCCESS)
+        {
+            if ((status & DN_STARTED) && !(status & DN_HAS_PROBLEM))
+                state.Working.push_back(FunctionKey(id));
+            else if ((status & DN_HAS_PROBLEM) && (problem == CM_PROB_FAILED_INSTALL ||
+                                                  problem == CM_PROB_NOT_CONFIGURED || problem == CM_PROB_REINSTALL))
+                state.Driverless.push_back(FunctionKey(id));
+        }
+        CountFunctions(child, state, depth + 1);
+    } while (CM_Get_Sibling(&child, child, 0) == CR_SUCCESS);
+}
+
+FunctionState ChildFunctions(const std::wstring &instanceId)
+{
+    FunctionState state;
+    DEVINST node;
+
+    if (CM_Locate_DevNodeW(&node, (DEVINSTID_W)instanceId.c_str(), CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS)
+        CountFunctions(node, state, 0);
+    return state;
+}
+
+bool LeavesFunctionsDriverless(const FunctionState &before, const FunctionState &after)
+{
+    for (const std::wstring &function : after.Driverless)
+    {
+        if (HasFunction(before.Working, function))
+            return true;
+    }
+    return false;
+}
+
+bool FunctionsSettled(const FunctionState &before, const FunctionState &after)
+{
+    for (const std::wstring &function : before.Working)
+    {
+        if (!HasFunction(after.Working, function) && !HasFunction(after.Driverless, function))
+            return false;
+    }
+    return true;
 }
 
 DriverOrder CompareWithInstalled(const DeviceInfo &device, const PackageDriver &driver)
@@ -973,8 +1107,10 @@ DWORD ExtractPackage(const std::wstring &file, const std::wstring &directory)
             error = ExtractInstaller(file, directory);
             break;
         case PackageKind::Program:
+            Trace(L"unpack: " + file + L" is a program, not a driver package");
             return ERROR_LNTDRV_PROGRAM_PACKAGE;
         default:
+            Trace(L"unpack: " + file + L" is neither a cabinet nor an installer package");
             return ERROR_INVALID_DATA;
     }
     return error ? error : ExtractNested(directory, 0);
@@ -990,6 +1126,8 @@ std::vector<std::wstring> PackageInfs(const std::wstring &directory)
         if (HasExtension(file, L".inf"))
             infs.push_back(file);
     }
+    Trace(L"check: " + NumberText(infs.size()) + L" INF file(s) in " + directory + L" (" + NumberText(files.size()) +
+          L" files)");
     return infs;
 }
 
@@ -1028,10 +1166,15 @@ DWORD FindPackageDriver(const DeviceInfo &device, const std::vector<std::wstring
     DWORD error = ERROR_SUCCESS;
 
     if (set == INVALID_HANDLE_VALUE)
-        return GetLastError();
+    {
+        error = GetLastError();
+        Trace(L"check: " + device.InstanceId + L": cannot create a device list: " + CodeText(error));
+        return error;
+    }
     if (!SetupDiOpenDeviceInfoW(set, device.InstanceId.c_str(), NULL, 0, &data))
     {
         error = GetLastError();
+        Trace(L"check: cannot open device " + device.InstanceId + L": " + CodeText(error));
         SetupDiDestroyDeviceInfoList(set);
         return error;
     }
@@ -1042,41 +1185,81 @@ DWORD FindPackageDriver(const DeviceInfo &device, const std::vector<std::wstring
 
         /* TODO: extension and software component INFs of a package are not installed */
         SetupDiDestroyDriverInfoList(set, &data, SPDIT_COMPATDRIVER);
-        if (inf.size() >= MAX_PATH || !FunctionDriverInf(inf) || !SetupDiGetDeviceInstallParamsW(set, &data, &params))
+        if (inf.size() >= MAX_PATH)
+        {
+            Trace(L"check: " + inf + L": path too long, skipped");
             continue;
+        }
+        if (!FunctionDriverInf(inf))
+        {
+            Trace(L"check: " + inf + L": extension or software component INF, skipped");
+            continue;
+        }
+        if (!SetupDiGetDeviceInstallParamsW(set, &data, &params))
+        {
+            Trace(L"check: " + inf + L": cannot read the install parameters: " + CodeText(GetLastError()));
+            continue;
+        }
         params.Flags |= DI_ENUMSINGLEINF;
         memcpy(params.DriverPath, inf.c_str(), (inf.size() + 1) * sizeof(WCHAR));
         if (!SetupDiSetDeviceInstallParamsW(set, &data, &params) ||
             !SetupDiBuildDriverInfoList(set, &data, SPDIT_COMPATDRIVER))
         {
+            Trace(L"check: " + inf + L": cannot build its driver list: " + CodeText(GetLastError()));
             continue;
         }
+        DWORD listed = 0;
         for (DWORD i = 0; SetupDiEnumDriverInfoW(set, &data, SPDIT_COMPATDRIVER, i, &driver); i++)
         {
             SP_DRVINSTALL_PARAMS install = { sizeof(install) };
             PackageDriver candidate;
 
+            listed++;
             if (!SetupDiGetDriverInstallParamsW(set, &data, &driver, &install))
+            {
+                Trace(L"check: " + inf + L": " + driver.Description + L": cannot read its rank: " +
+                      CodeText(GetLastError()));
                 continue;
+            }
             candidate.HardwareId = MatchingId(set, &data, &driver, device);
             if (candidate.HardwareId.empty())
+            {
+                Trace(L"check: " + inf + L": " + driver.Description + L": no ID shared with the device, skipped");
                 continue;
+            }
             candidate.Inf = inf;
             candidate.Description = driver.Description;
             candidate.Date = driver.DriverDate;
             candidate.Version = driver.DriverVersion;
             candidate.Rank = install.Rank;
             candidate.Section = DriverSection(set, &data, &driver);
+            Trace(L"check: " + inf + L": " + driver.Description + L" matches " + candidate.HardwareId + L", section " +
+                  candidate.Section + L", rank 0x" + HexText(candidate.Rank));
             if (!found || BetterDriver(candidate, best))
             {
                 best = candidate;
                 found = true;
             }
         }
+        if (!listed)
+            Trace(L"check: " + inf + L": no model for this device or for this platform");
     }
     SetupDiDestroyDriverInfoList(set, &data, SPDIT_COMPATDRIVER);
     SetupDiDestroyDeviceInfoList(set);
-    return found ? ERROR_SUCCESS : ERROR_NO_COMPAT_DRIVERS;
+    if (!found)
+    {
+        std::wstring ids;
+
+        for (const std::wstring &id : device.HardwareIds)
+            ids += L" " + id;
+        for (const std::wstring &id : device.CompatibleIds)
+            ids += L" " + id;
+        Trace(L"check: no driver in " + NumberText(infs.size()) + L" INF file(s) for " + device.InstanceId +
+              L"; its IDs:" + ids);
+        return ERROR_NO_COMPAT_DRIVERS;
+    }
+    Trace(L"check: chose " + best.Inf + L" section " + best.Section + L" for " + best.HardwareId);
+    return ERROR_SUCCESS;
 }
 
 UINT CALLBACK ProtectedFileScan(PVOID context, UINT notification, UINT_PTR param1, UINT_PTR param2)
@@ -1129,15 +1312,71 @@ DWORD FindProtectedFile(const PackageDriver &driver, std::wstring &file)
     return file.empty() ? ERROR_SUCCESS : ERROR_LNTDRV_PROTECTED_FILE;
 }
 
+UINT CALLBACK QueuedFileScan(PVOID context, UINT notification, UINT_PTR param1, UINT_PTR param2)
+{
+    std::vector<std::wstring> *sources = (std::vector<std::wstring> *)context;
+    const FILEPATHS_W *paths = (const FILEPATHS_W *)param1;
+
+    UNREFERENCED_PARAMETER(param2);
+    if (notification == SPFILENOTIFY_QUEUESCAN_EX && paths && paths->Source)
+        sources->push_back(paths->Source);
+    return NO_ERROR;
+}
+
+/* The source paths of the files the driver's install section copies: the files Windows checks against the package's
+ * catalog (a package can ship another file of the same name, e.g. Intel's ocl\bin\x64\IntelOpenCL64.dll) */
+DWORD QueuedFiles(const PackageDriver &driver, std::vector<std::wstring> &sources)
+{
+    WCHAR section[MAX_PATH];
+    std::wstring source = driver.Inf.substr(0, driver.Inf.find_last_of(L'\\') + 1);
+    HSPFILEQ queue;
+    HINF inf;
+    DWORD result = 0, error = ERROR_SUCCESS;
+
+    sources.clear();
+    if (driver.Section.empty())
+        return ERROR_SECTION_NOT_FOUND;
+    inf = SetupOpenInfFileW(driver.Inf.c_str(), NULL, INF_STYLE_WIN4, NULL);
+    if (inf == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    if (!SetupDiGetActualSectionToInstallW(inf, driver.Section.c_str(), section, _countof(section), NULL, NULL))
+    {
+        error = GetLastError();
+        SetupCloseInfFile(inf);
+        return error;
+    }
+    queue = SetupOpenFileQueue();
+    if (queue == INVALID_HANDLE_VALUE)
+    {
+        error = GetLastError();
+        SetupCloseInfFile(inf);
+        return error;
+    }
+    if (!SetupInstallFilesFromInfSectionW(inf, NULL, queue, section, source.c_str(), 0))
+        error = GetLastError();
+    if (!error && !SetupScanFileQueueW(queue, SPQ_SCAN_USE_CALLBACKEX, NULL, QueuedFileScan, &sources, &result))
+        error = GetLastError();
+    SetupCloseFileQueue(queue);
+    SetupCloseInfFile(inf);
+    return error;
+}
+
 DWORD InstallPackageDriver(HWND owner, const PackageDriver &driver, bool force, BOOL &reboot)
 {
+    DWORD error;
+
     reboot = FALSE;
+    Trace(L"install: " + driver.Inf + L" section " + driver.Section + L" for " + driver.HardwareId +
+          (force ? L" (forced)" : L""));
     if (UpdateDriverForPlugAndPlayDevicesW(owner, driver.HardwareId.c_str(), driver.Inf.c_str(),
                                            force ? INSTALLFLAG_FORCE : 0, &reboot))
     {
+        Trace(L"install: " + driver.HardwareId + L" done" + (reboot ? L", restart required" : L""));
         return ERROR_SUCCESS;
     }
-    return GetLastError();
+    error = GetLastError();
+    Trace(L"install: " + driver.HardwareId + L" from " + driver.Inf + L" failed: " + CodeText(error));
+    return error;
 }
 
 DWORD RemoveCatalogDriver(const HistoryEntry &entry, BOOL &reboot)

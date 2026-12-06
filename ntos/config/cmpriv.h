@@ -95,7 +95,6 @@ VOID NTAPI InitializeKCBKeyBodyList(_Inout_ PCM_KEY_CONTROL_BLOCK Kcb);
 
 /* cmdelayclose.c */
 extern LIST_ENTRY CmpDelayedCloseListHead;
-extern ULONG CmpDelayedCloseElements;
 extern ULONG CmpDelayCloseIntervalInSeconds;
 extern KTIMER CmpDelayCloseTimer;
 extern KDPC CmpDelayCloseDpc;
@@ -299,6 +298,7 @@ CmpAssignSecurityToKcb(
 
 /* cmhivemgr.c */
 NTSTATUS NTAPI CmpFlushHiveToDisk(_In_ PCMHIVE Hive, _In_ BOOLEAN Force);
+NTSTATUS NTAPI CmpLazyFlushHive(_In_ PCMHIVE Hive);
 HCELL_INDEX NTAPI CmpHiveSecurityAnchor(_In_ PHHIVE Hive);
 
 /* cmhiveload.c */

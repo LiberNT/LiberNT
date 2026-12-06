@@ -10,6 +10,7 @@ list(APPEND SOURCE
     NotificationData.c
     PackageManager.c
     PenDevice.c
+    RoRegistration.c
     shortcut.c
     ToastHistory.c
     ToastNotification.c

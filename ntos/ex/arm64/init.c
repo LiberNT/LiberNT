@@ -19,6 +19,7 @@ ExArm64PostHalInitSystemPhase0(
      * timer PPI after MmArmInitSystem completes.
      */
     KiArm64DiscoverNumaTopology(KeLoaderBlock);
+    KiArm64InitializeBranchPredictorHardening();
 }
 
 CODE_SEG("INIT")

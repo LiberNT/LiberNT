@@ -200,7 +200,7 @@ AlpcpWaitForPortReferences(
 
     do
     {
-        Status = KeWaitForSingleObject(&WaitEvent, WrLpcReply, KernelMode, TRUE, NULL);
+        Status = KeWaitForSingleObject(&WaitEvent, WrUserRequest, KernelMode, TRUE, NULL);
 
         AlpcpAcquirePortLock(Port);
         if (Port->ReferenceCount == ReferenceCount)

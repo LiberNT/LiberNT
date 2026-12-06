@@ -7,42 +7,40 @@
 @ stdcall D3D11CreateDevice(ptr long ptr long ptr long long ptr ptr ptr)
 @ stdcall D3D11CreateDeviceAndSwapChain(ptr long ptr long ptr long long ptr ptr ptr ptr ptr)
 @ stdcall D3D11On12CreateDevice(ptr long ptr long ptr long long ptr ptr ptr)
-@ stdcall D3DKMTCheckVidPnExclusiveOwnership(ptr) gdi32.D3DKMTCheckVidPnExclusiveOwnership
-@ stdcall D3DKMTCloseAdapter(ptr) gdi32.D3DKMTCloseAdapter
-@ stub D3DKMTCreateAllocation
-@ stub D3DKMTCreateContext
-@ stdcall D3DKMTCreateDevice(ptr) gdi32.D3DKMTCreateDevice
-@ stub D3DKMTCreateSynchronizationObject
-@ stdcall D3DKMTDestroyAllocation(ptr) gdi32.D3DKMTDestroyAllocation
-@ stub D3DKMTDestroyContext
-@ stdcall D3DKMTDestroyDevice(ptr) gdi32.D3DKMTDestroyDevice
-@ stub D3DKMTDestroySynchronizationObject
-@ stub D3DKMTEscape
-@ stub D3DKMTGetContextSchedulingPriority
-@ stdcall D3DKMTGetDeviceState(ptr) gdi32.D3DKMTGetDeviceState
-@ stub D3DKMTGetDisplayModeList
-@ stub D3DKMTGetMultisampleMethodList
-@ stub D3DKMTGetRuntimeData
-@ stub D3DKMTGetSharedPrimaryHandle
-@ stub D3DKMTLock
-@ stdcall D3DKMTOpenAdapterFromGdiDisplayName(ptr) gdi32.D3DKMTOpenAdapterFromGdiDisplayName
-@ stub D3DKMTOpenAdapterFromHdc
-@ stdcall D3DKMTOpenResource(ptr) gdi32.D3DKMTOpenResource
-@ stdcall D3DKMTPresent(ptr) gdi32.D3DKMTPresent
-@ stdcall D3DKMTQueryAdapterInfo(ptr) gdi32.D3DKMTQueryAdapterInfo
-@ stub D3DKMTQueryAllocationResidency
-@ stdcall D3DKMTQueryResourceInfo(ptr) gdi32.D3DKMTQueryResourceInfo
-@ stub D3DKMTRender
-@ stub D3DKMTSetAllocationPriority
-@ stub D3DKMTSetContextSchedulingPriority
-@ stub D3DKMTSetDisplayMode
-@ stub D3DKMTSetDisplayPrivateDriverFormat
-@ stub D3DKMTSetGammaRamp
-@ stdcall D3DKMTSetVidPnSourceOwner(ptr) gdi32.D3DKMTSetVidPnSourceOwner
-@ stub D3DKMTSignalSynchronizationObject
-@ stub D3DKMTUnlock
-@ stub D3DKMTWaitForSynchronizationObject
-@ stub D3DKMTWaitForVerticalBlankEvent
+@ stdcall -private D3DKMTCloseAdapter(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTCreateAllocation(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTCreateContext(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTCreateDevice(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTCreateSynchronizationObject(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTDestroyAllocation(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTDestroyContext(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTDestroyDevice(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTDestroySynchronizationObject(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTEscape(ptr) d3d11_kmt_escape
+@ stdcall -private D3DKMTGetContextSchedulingPriority(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTGetDeviceState(ptr) d3d11_kmt_get_device_state
+@ stdcall -private D3DKMTGetDisplayModeList(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTGetMultisampleMethodList(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTGetRuntimeData(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTGetSharedPrimaryHandle(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTLock(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTOpenAdapterFromHdc(ptr) d3d11_kmt_open_adapter_from_hdc
+@ stdcall -private D3DKMTOpenResource(ptr) d3d11_kmt_invalid
+@ stdcall -private D3DKMTPresent(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTQueryAdapterInfo(ptr) d3d11_kmt_query_adapter_info
+@ stdcall -private D3DKMTQueryAllocationResidency(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTQueryResourceInfo(ptr) d3d11_kmt_invalid
+@ stdcall -private D3DKMTRender(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTSetAllocationPriority(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTSetContextSchedulingPriority(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTSetDisplayMode(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTSetDisplayPrivateDriverFormat(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTSetGammaRamp(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTSetVidPnSourceOwner(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTSignalSynchronizationObject(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTUnlock(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTWaitForSynchronizationObject(ptr) d3d11_kmt_inert
+@ stdcall -private D3DKMTWaitForVerticalBlankEvent(ptr) d3d11_kmt_inert
 @ stub OpenAdapter10
 @ stub OpenAdapter10_2
 @ stdcall -private RosD3D11CreateDeviceForAdapterLuid(ptr long ptr)

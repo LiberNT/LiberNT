@@ -34,6 +34,7 @@ enum SM2RCMD
 #ifdef REMOTE_ASSISTANCE
     SM2C_ASSIST,
 #endif
+    SM2C_RUN,
     SM2C_GAP
 };
 
@@ -787,6 +788,12 @@ SM2NetworkAssistanceEnabled(VOID)
 }
 #endif
 
+static BOOL
+SM2ShowRun(VOID)
+{
+    return !SHRestricted(REST_NORUN) && GetAdvancedBool(L"StartMenuRun", TRUE);
+}
+
 static VOID
 SM2ExecRightCmd(int nCmd)
 {
@@ -826,6 +833,7 @@ static const SM2RIGHTDEF g_SM2RightDefs[] =
 #ifdef REMOTE_ASSISTANCE
     { IDS_SM2_ASSIST,          SM2C_ASSIST },
 #endif
+    { 0,                       SM2C_RUN },
 };
 
 struct SM2ROW
@@ -1183,6 +1191,8 @@ public:
     ITrayWindow *m_Tray;
     HWND m_hwndTray;
     HWND m_hwndEdit;
+    WCHAR m_szRun[128];
+    int m_RightW;
     HFONT m_hFont;
     HFONT m_hFontCue;
     HFONT m_hFontUser;
@@ -1242,7 +1252,7 @@ public:
     CComPtr<IContextMenu3> m_ContextMenu3;
 
     CStartMenu2Wnd() :
-        m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL),
+        m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
         m_hFont(NULL), m_hFontCue(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
         m_hLiquidTheme(NULL), m_iDpi(96),
         m_pCommand(NULL), m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
@@ -1268,7 +1278,7 @@ public:
             CloseThemeData(m_hLiquidTheme);
         m_hLiquidTheme = OpenThemeData(m_hWnd, L"StartMenu");
     }
-    int MenuW() const { return Sc(430); }
+    int MenuW() const { return LeftW() + m_RightW; }
     int MenuH() const { return Sc(488); }
     int LeftW() const { return Sc(250); }
     int RecentRowH() const { return Sc(40); }
@@ -1279,6 +1289,13 @@ public:
     {
         m_Tray = pTray;
         m_hwndTray = hwndTray;
+        HMENU hMenu = LoadPopupMenu(hExplorerInstance, MAKEINTRESOURCEW(IDM_STARTMENU));
+        if (hMenu)
+        {
+            GetMenuStringW(hMenu, IDM_RUN, m_szRun, _countof(m_szRun), MF_BYCOMMAND);
+            SHStripMneumonicW(m_szRun);
+            DestroyMenu(hMenu);
+        }
 
         HDC hdc = ::GetDC(NULL);
         if (hdc)
@@ -1840,6 +1857,8 @@ public:
             if (g_SM2RightDefs[i].nCmd == SM2C_ASSIST && !SM2NetworkAssistanceEnabled())
                 continue;
 #endif
+            if (g_SM2RightDefs[i].nCmd == SM2C_RUN && (!m_szRun[0] || !SM2ShowRun()))
+                continue;
             RECT rc = { rx, y, rw, y + RightRowH() };
             AddRow(rc, SM2R_RIGHT, NULL, g_SM2RightDefs[i].nCmd);
             y += RightRowH();
@@ -1921,6 +1940,27 @@ public:
         HBRUSH hbr = CreateSolidBrush(clr);
         FillRect(hdc, &rc, hbr);
         DeleteObject(hbr);
+    }
+
+    int MeasureRightW()
+    {
+        int textW = 0;
+        HDC hdc = GetDC();
+        HGDIOBJ hFontOld = SelectObject(hdc, m_hFont);
+        for (UINT i = 0; i < _countof(g_SM2RightDefs); i++)
+        {
+            RECT rc = { 0, 0, 0, 0 };
+            if (g_SM2RightDefs[i].nCmd == SM2C_GAP)
+                continue;
+            if (g_SM2RightDefs[i].nCmd == SM2C_RUN)
+                DrawTextW(hdc, m_szRun, -1, &rc, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+            else if (g_SM2RightDefs[i].nLabel)
+                DrawTextW(hdc, SM2Str(g_SM2RightDefs[i].nLabel), -1, &rc, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+            textW = max(textW, (int)(rc.right - rc.left));
+        }
+        SelectObject(hdc, hFontOld);
+        ReleaseDC(hdc);
+        return max(Sc(180), textW + Sc(14) * 2 + Sc(8) + Sc(4) + 1);
     }
 
     VOID DrawItemText(HDC hdc, LPCWSTR psz, RECT rc, COLORREF clr)
@@ -2065,6 +2105,10 @@ public:
                         HGDIOBJ hPrev = SelectObject(hdc, m_hFontUser);
                         DrawItemText(hdc, m_szUser, rcText, SM2Mix(SM2_CLR_RIGHT_TEXT, SM2_CLR_RIGHT_HOT_TEXT, alpha));
                         SelectObject(hdc, hPrev);
+                    }
+                    else if (row.nData == SM2C_RUN)
+                    {
+                        DrawItemText(hdc, m_szRun, rcText, SM2Mix(SM2_CLR_RIGHT_TEXT, SM2_CLR_RIGHT_HOT_TEXT, alpha));
                     }
                     else
                     {
@@ -2277,6 +2321,7 @@ public:
         RefreshLiquidMaterial();
         RebuildData();
 
+        m_RightW = MeasureRightW();
         int w = MenuW(), h = MenuH();
         m_size.cx = w;
         m_size.cy = h;
@@ -2525,8 +2570,18 @@ public:
                 SwitchView(SM2V_MAIN, 1);
                 break;
             case SM2R_RIGHT:
-                SM2ExecRightCmd(row.nData);
-                Hide();
+                if (row.nData == SM2C_RUN)
+                {
+                    Hide();
+                    FinishHide();
+                    if (SM2ShowRun())
+                        ::PostMessageW(m_hwndTray, WM_COMMAND, TRAYCMD_RUN_DIALOG, 0);
+                }
+                else
+                {
+                    SM2ExecRightCmd(row.nData);
+                    Hide();
+                }
                 break;
             case SM2R_SHUTDOWN:
                 Hide();

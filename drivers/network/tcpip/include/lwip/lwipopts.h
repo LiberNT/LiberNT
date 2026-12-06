@@ -143,6 +143,8 @@ unsigned int Random(void);
 
 #define TCP_STATS                       0
 
+#define MIB2_STATS                      1
+
 #define SYS_STATS                       0
 
 #define ICMP_STATS                      0

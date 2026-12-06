@@ -1621,6 +1621,14 @@ HvFree(
             RegistryHive->Free(RegistryHive->UnreconciledVector.Buffer, 0);
         }
 
+#if !defined(CMLIB_HOST) && !defined(_BLDR_)
+        if (((PCMHIVE)RegistryHive)->FlushDirtyVector.Buffer)
+        {
+            RegistryHive->Free(((PCMHIVE)RegistryHive)->FlushDirtyVector.Buffer, 0);
+            ((PCMHIVE)RegistryHive)->FlushDirtyVector.Buffer = NULL;
+        }
+#endif
+
         HvpFreeHiveBins(RegistryHive);
 
         /* Free the BaseBlock */

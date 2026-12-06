@@ -182,6 +182,16 @@ CFunctionGroupNode::AddNode(ULONG NodeId)
         }
     }
 
+    ULONG PinWidgetConnections = (NodeType == 0x04 && HasConnectionList) ? m_Adapter->GetPinWidgetConnections() : 0;
+    ULONG OverrideCount = 0;
+    for (ULONG Byte = 0; Byte < sizeof(ULONG); Byte++)
+    {
+        if ((PinWidgetConnections >> (Byte * 8)) & 0x7F)
+            OverrideCount++;
+    }
+    if (OverrideCount)
+        ConnectionCount = OverrideCount;
+
     PNODE_CONTEXT NodeContext = (PNODE_CONTEXT)ExAllocatePoolZero(
         NonPagedPool, sizeof(NODE_CONTEXT) + (ConnectionCount * sizeof(USHORT)), TAG_HDAUDIO);
     if (!NodeContext)
@@ -199,7 +209,20 @@ CFunctionGroupNode::AddNode(ULONG NodeId)
     NodeContext->UnsolCapable = UnsolCapable;
     NodeContext->ConnectionCount = ConnectionCount;
 
-    if (NodeContext->ConnectionCount)
+    if (OverrideCount)
+    {
+        ULONG ConnectionIndex = 0;
+
+        for (ULONG Byte = 0; Byte < sizeof(ULONG); Byte++)
+        {
+            ULONG Widget = (PinWidgetConnections >> (Byte * 8)) & 0x7F;
+
+            if (Widget)
+                NodeContext->Connections[ConnectionIndex++] = (USHORT)Widget;
+        }
+        ASSERT(ConnectionIndex == NodeContext->ConnectionCount);
+    }
+    else if (NodeContext->ConnectionCount)
     {
         ULONG ConnectionIndex = 0;
         do
@@ -337,8 +360,13 @@ CFunctionGroupNode::GetAssociatedPinNodes(
     OUT PULONG NodeCount,
     OUT PULONG * Nodes)
 {
-    if (DefaultAssociation != 0xF)
+    PIN_CAPABILITIES PinCaps;
+
+    if (DefaultAssociation != 0xF &&
+        !(NT_SUCCESS(GetPinCapabilities(PinId, &PinCaps)) && (PinCaps.HdmiCapable || PinCaps.DisplayPortCapable)))
+    {
         return GetPinNodesWithDefaultAssociation(DefaultAssociation, Digital, NodeCount, Nodes);
+    }
 
     *Nodes = (PULONG)ExAllocatePoolZero(NonPagedPool, sizeof(ULONG), TAG_HDAUDIO);
     if (!*Nodes)
@@ -884,6 +912,57 @@ CFunctionGroupNode::EnableDigitalConverter(
     if (!NT_SUCCESS(Status))
         DPRINT1("HDAUDIO: node %lu digital converter enable failed with %x\n", NodeId, Status);
     return Status;
+}
+
+NTSTATUS
+NTAPI
+CFunctionGroupNode::SetHdmiAudioInfoframe(
+    IN ULONG PinId,
+    IN ULONG ConverterId,
+    IN UCHAR ChannelCount)
+{
+    UCHAR Frame[14] = {0x84, 0x01, 0x0A};
+    ULONG Response = 0;
+    ULONG Sum = 0;
+    ULONG Index;
+    NTSTATUS Status;
+
+    ASSERT(ChannelCount >= 1 && ChannelCount <= 8);
+    ASSERT(PinId <= 0x7F && ConverterId <= 0x7F);
+
+    Frame[4] = (UCHAR)(ChannelCount - 1);
+    for (Index = 0; Index < RTL_NUMBER_OF(Frame); Index++)
+        Sum += Frame[Index];
+    Frame[3] = (UCHAR)(0x100 - (Sum & 0xFF));
+
+    Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (PinId << 20) | (AC_VERB_SET_HDMI_DIP_XMIT << 8), &Response);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (PinId << 20) | (AC_VERB_SET_HDMI_DIP_INDEX << 8), &Response);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (Index = 0; Index < RTL_NUMBER_OF(Frame); Index++)
+    {
+        Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (PinId << 20) | (AC_VERB_SET_HDMI_DIP_DATA << 8) | Frame[Index],
+                                         &Response);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (ConverterId << 20) | (AC_VERB_SET_CVT_CHAN_COUNT << 8) |
+                                     (ChannelCount - 1), &Response);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (Index = 0; Index < ChannelCount; Index++)
+    {
+        Status = m_Adapter->TransferVerb((m_CodecAddress << 28) | (ConverterId << 20) | (AC_VERB_SET_HDMI_CHAN_SLOT << 8) |
+                                         (Index << 4) | Index, &Response);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    return m_Adapter->TransferVerb((m_CodecAddress << 28) | (PinId << 20) | (AC_VERB_SET_HDMI_DIP_XMIT << 8) | 0xC0,
+                                   &Response);
 }
 
 NTSTATUS

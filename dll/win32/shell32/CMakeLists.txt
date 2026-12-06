@@ -63,6 +63,8 @@ list(APPEND SOURCE
     systray.cpp
     CUserNotification.cpp
     CUserAssist.cpp
+    CDiscImageMount.cpp
+    explorercommand.cpp
     COperationsProgressDialog.cpp
     CISFBand.cpp
     autocomplete/ACLCustomMRU.cpp
@@ -177,7 +179,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 target_link_libraries(shell32 shellmenu shelldesktop shell32_shared wine uuid recyclebin cpprt atl_classes oldnames)
 target_link_libraries(shell32 evalcmd)
-add_delay_importlibs(shell32 powrprof shdocvw devmgr winspool.drv winmm mpr uxtheme ole32 oleaut32 userenv explorerframe version fmifs netapi32 secur32 gdiplus iphlpapi propsys oleacc windows.storage comctl32)
+add_delay_importlibs(shell32 dwmapi powrprof shdocvw devmgr winspool.drv winmm mpr uxtheme ole32 oleaut32 userenv explorerframe version fmifs netapi32 secur32 gdiplus iphlpapi propsys oleacc windows.storage comctl32)
 add_importlibs(shell32 advapi32 gdi32 user32 comdlg32 shlwapi shcore msvcrt kernel32 ntdll)
 add_dependencies(shell32 stdole2) # shell32_shldisp.tlb needs stdole2.tlb
 add_pch(shell32 precomp.h "${PCH_SKIP_SOURCE}")
