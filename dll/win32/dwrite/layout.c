@@ -2430,14 +2430,18 @@ struct layout_line_data
 };
 
 static void layout_trim_cluster_group(struct dwrite_textlayout *layout, UINT32 first_cluster,
-        UINT32 minimum, UINT32 *count, FLOAT *width)
+        UINT32 minimum, UINT32 *count, FLOAT *width, BOOL allow_whitespace)
 {
     do
     {
         const DWRITE_CLUSTER_METRICS *cluster = &layout->clustermetrics[first_cluster + --(*count)];
+        BOOL can_break = cluster->canWrapLineAfter;
+
+        if (allow_whitespace)
+            can_break = cluster->isWhitespace || (*count && layout->clustermetrics[first_cluster + *count - 1].canWrapLineAfter);
 
         *width -= cluster->width;
-        if (layout->format.trimming.granularity == DWRITE_TRIMMING_GRANULARITY_CHARACTER || cluster->canWrapLineAfter)
+        if (layout->format.trimming.granularity == DWRITE_TRIMMING_GRANULARITY_CHARACTER || can_break)
             break;
     } while (*count > minimum);
 }
@@ -2452,7 +2456,12 @@ static void layout_trim_line(struct dwrite_textlayout *layout, struct layout_lin
 #endif
     FLOAT width = data->width;
     UINT32 count = data->cluster_count;
+    BOOL allow_whitespace = FALSE;
     HRESULT hr;
+
+#ifdef __REACTOS__
+    allow_whitespace = !layout->format.trimmingsign;
+#endif
 
     if (layout->format.trimmingsign &&
             FAILED(hr = IDWriteInlineObject_GetMetrics(layout->format.trimmingsign, &data->sign_metrics)))
@@ -2462,7 +2471,7 @@ static void layout_trim_line(struct dwrite_textlayout *layout, struct layout_lin
     }
 
     while (count > minimum && width + data->sign_metrics.width > layout->metrics.layoutWidth)
-        layout_trim_cluster_group(layout, data->first_cluster, minimum, &count, &width);
+        layout_trim_cluster_group(layout, data->first_cluster, minimum, &count, &width, allow_whitespace);
     data->append_sign = layout->format.trimmingsign != NULL;
     data->cluster_count = count;
     data->width = width + data->sign_metrics.width;
@@ -2861,7 +2870,7 @@ static HRESULT layout_compute_lines(struct dwrite_textlayout *layout)
                         if (!previous.append_sign && !previous.horizontally_trimmed &&
                                 !previous.trailing_count && previous.cluster_count > 1)
                             layout_trim_cluster_group(layout, previous.first_cluster, 1,
-                                    &previous.cluster_count, &previous.width);
+                                    &previous.cluster_count, &previous.width, FALSE);
                         if (trims && !previous.append_sign && previous.content_count + previous.trailing_count > 1)
                             layout_trim_line(layout, &previous);
                         previous.vertically_trimmed = TRUE;

@@ -6894,6 +6894,73 @@ static void test_whole_word_nonbreaking_space(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_word_trim_nonbreaking_space(void)
+{
+    static const struct
+    {
+        const WCHAR *text;
+        DWRITE_WORD_WRAPPING mode;
+        UINT32 visible_clusters, fit;
+    }
+    cases[] =
+    {
+        {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 2},
+        {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 4},
+        {L"AA\x00a0" L"AA", DWRITE_WORD_WRAPPING_NO_WRAP, 2, 2},
+        {L"AA\x202f" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 2},
+        {L"AA\x2007" L"AA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 2, 2},
+        {L"AAAAA", DWRITE_WORD_WRAPPING_WHOLE_WORD, 1, 2},
+    };
+    static const DWRITE_TRIMMING trimming = {DWRITE_TRIMMING_GRANULARITY_WORD};
+    DWRITE_CLUSTER_METRICS clusters[5];
+    DWRITE_TEXT_METRICS metrics;
+    DWRITE_LINE_METRICS line;
+    IDWriteTextLayout *layout;
+    IDWriteTextFormat *format;
+    IDWriteFactory *factory;
+    unsigned int i;
+    UINT32 count;
+    HRESULT hr;
+
+    factory = create_factory();
+    hr = IDWriteFactory_CreateTextFormat(factory, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL, 20.0f, L"en-us", &format);
+    ok(hr == S_OK, "CreateTextFormat returned %#lx.\n", hr);
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        FLOAT expected, width;
+        UINT32 j;
+
+        winetest_push_context("case %u", i);
+        hr = IDWriteFactory_CreateTextLayout(factory, cases[i].text, 5, format, 100.0f, 100.0f, &layout);
+        ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_GetClusterMetrics(layout, clusters, ARRAY_SIZE(clusters), &count);
+        ok(hr == S_OK && count == 5, "GetClusterMetrics returned %#lx with %u clusters.\n", hr, count);
+        expected = clusters[0].width + (cases[i].visible_clusters == 2 ? clusters[1].width : 0.0f);
+        width = clusters[cases[i].fit].width * 0.25f;
+        for (j = 0; j < cases[i].fit; ++j)
+            width += clusters[j].width;
+        hr = IDWriteTextLayout_SetMaxWidth(layout, width);
+        ok(hr == S_OK, "SetMaxWidth returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetWordWrapping(layout, cases[i].mode);
+        ok(hr == S_OK, "SetWordWrapping returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_SetTrimming(layout, &trimming, NULL);
+        ok(hr == S_OK, "SetTrimming returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_GetLineMetrics(layout, &line, 1, &count);
+        ok(hr == S_OK && count == 1, "GetLineMetrics returned %#lx with %u lines.\n", hr, count);
+        ok(line.length == 5 && line.isTrimmed, "Unexpected length %u or trimming flag %d.\n",
+                line.length, line.isTrimmed);
+        hr = IDWriteTextLayout_GetMetrics(layout, &metrics);
+        ok(hr == S_OK, "GetMetrics returned %#lx.\n", hr);
+        ok(float_eq(metrics.width, expected) && float_eq(metrics.widthIncludingTrailingWhitespace, expected),
+                "Widths %f and %f, expected %f.\n", metrics.width, metrics.widthIncludingTrailingWhitespace, expected);
+        IDWriteTextLayout_Release(layout);
+        winetest_pop_context();
+    }
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(factory);
+}
+
 static void test_GetOverhangMetrics(void)
 {
     static const struct overhangs_test
@@ -9842,6 +9909,7 @@ START_TEST(layout)
     test_mixed_height_hit_boxes();
     test_overflow_line_state();
     test_whole_word_nonbreaking_space();
+    test_word_trim_nonbreaking_space();
     test_GetOverhangMetrics();
     test_natural_glyph_overhang();
     test_clipped_layout_overhang();
