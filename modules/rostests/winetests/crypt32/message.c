@@ -586,6 +586,40 @@ static void test_verify_message_signature(void)
     ok(!ret && GetLastError() == ERROR_MORE_DATA,
      "expected ERROR_MORE_DATA, got %ld (%08lx)\n", GetLastError(),
      GetLastError());
+#ifdef __REACTOS__
+    para.dwMsgAndCertEncodingType = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
+    cbDecoded = 0xdeadbeef;
+    cert = NULL;
+    ret = CryptVerifyMessageSignature(&para, 0,
+     signedWithCertWithValidPubKeyContent,
+     sizeof(signedWithCertWithValidPubKeyContent), NULL, &cbDecoded, &cert);
+    ok(ret, "CryptVerifyMessageSignature failed: %08lx\n", GetLastError());
+    ok(cbDecoded == sizeof(msgData), "expected 4, got %ld\n", cbDecoded);
+    ok(cert != NULL, "expected a signer certificate\n");
+    if (cert)
+    {
+        ok(cert->dwCertEncodingType == X509_ASN_ENCODING,
+         "expected X509_ASN_ENCODING, got %08lx\n", cert->dwCertEncodingType);
+        CertFreeCertificateContext(cert);
+    }
+    cbDecoded = 0xdeadbeef;
+    cert = (PCCERT_CONTEXT)0xdeadbeef;
+    ret = CryptVerifyMessageSignature(&para, 0, signedWithCertWithPubKeyContent,
+     sizeof(signedWithCertWithPubKeyContent), NULL, &cbDecoded, &cert);
+    ok(!ret, "expected failure\n");
+    ok(!cbDecoded, "expected 0, got %ld\n", cbDecoded);
+    ok(cert == NULL, "expected NULL cert\n");
+    cbDecoded = 0xdeadbeef;
+    ret = CryptVerifyMessageSignature(&para, 0, signedWithCertWithPubKeyContent,
+     sizeof(signedWithCertWithPubKeyContent), NULL, &cbDecoded, NULL);
+    ok(ret, "CryptVerifyMessageSignature failed: %08lx\n", GetLastError());
+    ok(!cbDecoded, "expected 0, got %ld\n", cbDecoded);
+    cbDecoded = 0xdeadbeef;
+    ret = CryptVerifyMessageSignature(&para, 0, signedContent,
+     sizeof(signedContent), NULL, &cbDecoded, NULL);
+    ok(ret, "CryptVerifyMessageSignature failed: %08lx\n", GetLastError());
+    ok(cbDecoded == sizeof(msgData), "expected 4, got %ld\n", cbDecoded);
+#endif
 }
 
 static const BYTE detachedHashBlob[] = {

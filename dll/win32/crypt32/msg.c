@@ -3702,8 +3702,14 @@ static BOOL CDecodeSignedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
     case CMSG_CONTENT_PARAM:
         if (msg->u.signed_data.info)
         {
+#ifdef __REACTOS__
+            if (msg->u.signed_data.info->content.pszObjId &&
+             !strcmp(msg->u.signed_data.info->content.pszObjId,
+             szOID_RSA_data))
+#else
             if (!strcmp(msg->u.signed_data.info->content.pszObjId,
              szOID_RSA_data))
+#endif
             {
                 CRYPT_DATA_BLOB *blob;
                 DWORD size;
@@ -3728,6 +3734,11 @@ static BOOL CDecodeSignedMsg_GetParam(CDecodeMsg *msg, DWORD dwParamType,
             SetLastError(CRYPT_E_INVALID_MSG_TYPE);
         break;
     case CMSG_INNER_CONTENT_TYPE_PARAM:
+#ifdef __REACTOS__
+        if (msg->u.signed_data.info && !msg->u.signed_data.info->content.pszObjId)
+            ret = CRYPT_CopyParam(pvData, pcbData, "", 1);
+        else
+#endif
         if (msg->u.signed_data.info)
             ret = CRYPT_CopyParam(pvData, pcbData,
              msg->u.signed_data.info->content.pszObjId,
