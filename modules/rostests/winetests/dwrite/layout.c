@@ -7540,6 +7540,30 @@ if (SUCCEEDED(hr))
 }
     IDWriteInlineObject_Release(inlineobj);
     IDWriteTextLayout_Release(layout);
+
+    hr = IDWriteFactory_CreateTextLayout(factory, L"a\r\nb", 4, format, 180.0f, 90.0f, &layout);
+    ok(hr == S_OK, "CreateTextLayout returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IDWriteTextLayout_SetLineSpacing(layout, DWRITE_LINE_SPACING_METHOD_UNIFORM, 30.0f, 23.0f);
+        ok(hr == S_OK, "SetLineSpacing returned %#lx.\n", hr);
+        hr = IDWriteTextLayout_HitTestTextRange(layout, 1, 3, 7.0f, 11.0f, metrics, ARRAY_SIZE(metrics), &count);
+        ok(hr == S_OK && count == 2, "Expected two ranges, got %u, hr %#lx.\n", count, hr);
+        if (SUCCEEDED(hr) && count == 2)
+        {
+            ok(metrics[0].top == 11.0f && metrics[0].height == 30.0f, "Unexpected first box %.8e, %.8e.\n",
+                    metrics[0].top, metrics[0].height);
+            ok(metrics[1].top == 41.0f && metrics[1].height == 30.0f, "Unexpected second box %.8e, %.8e.\n",
+                    metrics[1].top, metrics[1].height);
+        }
+        hr = IDWriteTextLayout_HitTestTextRange(layout, 4, 0, 7.0f, 11.0f, metrics, ARRAY_SIZE(metrics), &count);
+        ok(hr == S_OK && count == 1, "Expected one end range, got %u, hr %#lx.\n", count, hr);
+        if (SUCCEEDED(hr) && count == 1)
+            ok(metrics[0].top == 41.0f && metrics[0].height == 30.0f, "Unexpected end box %.8e, %.8e.\n",
+                    metrics[0].top, metrics[0].height);
+        IDWriteTextLayout_Release(layout);
+    }
+
     IDWriteTextFormat_Release(format);
 
     IDWriteFactory_Release(factory);
