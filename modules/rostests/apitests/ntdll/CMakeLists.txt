@@ -141,6 +141,7 @@ list(APPEND SOURCE
     NtLoadUnloadKey.c
     NtMapViewOfSection.c
     NtMapViewOfSection_ImageZeroBits.c
+    NtMapViewOfSection_KernelWriteCopy.c
     NtKeDispatcherTransitions.c
     NtKeHandoff.c
     NtKeyedEvent.c

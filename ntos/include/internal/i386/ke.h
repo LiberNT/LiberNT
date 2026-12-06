@@ -464,7 +464,7 @@ FORCEINLINE
 PRKTHREAD
 KeGetCurrentThread(VOID)
 {
-    return ((PKIPCR)KeGetPcr())->PrcbData.CurrentThread;
+    return (PRKTHREAD)(ULONG_PTR)__readfsdword(FIELD_OFFSET(KIPCR, PrcbData.CurrentThread));
 }
 
 CODE_SEG("INIT")
@@ -507,7 +507,20 @@ Ki386InitializeTss(
 CODE_SEG("INIT")
 VOID
 NTAPI
-KiSetCR0Bits(VOID);
+KiInitializeTSS2(
+    _In_ PKTSS Tss,
+    _In_opt_ PKGDTENTRY TssEntry);
+
+VOID
+NTAPI
+KiInitializeTSS(
+    _In_ PKTSS Tss);
+
+CODE_SEG("INIT")
+ULONG_PTR
+NTAPI
+KiSetCR0Bits(
+    _In_ ULONG_PTR Context);
 
 CODE_SEG("INIT")
 VOID
