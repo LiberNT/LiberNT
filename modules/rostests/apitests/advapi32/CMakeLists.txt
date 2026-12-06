@@ -81,6 +81,7 @@ list(APPEND SOURCE
     SaferRules.c
     SeclogonCaller.c
     SetSecurityInfoAcl.c
+    TreeSecurityReparse.c
     ServiceArgs.c
     ServiceCrash.c
     ServiceControlPipe.c
