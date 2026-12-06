@@ -1913,6 +1913,84 @@ static void test_multiple_signatures(void)
     DeleteFileW(pathW);
 }
 
+static void check_no_ie4_chain_signer(CRYPT_PROVIDER_SGNR *sgnr, BOOL no_ie4_chain)
+{
+    ok(sgnr->pChainContext != NULL, "got no chain context\n");
+    ok(sgnr->csCertChain >= 1, "got %lu certificates\n", sgnr->csCertChain);
+    if (!sgnr->pChainContext || !sgnr->csCertChain) return;
+    if (no_ie4_chain)
+    {
+        ok(sgnr->csCertChain == 1, "got %lu certificates\n", sgnr->csCertChain);
+        ok(!sgnr->pasCertChain[0].dwConfidence, "got confidence %#lx\n", sgnr->pasCertChain[0].dwConfidence);
+        ok(!sgnr->pasCertChain[0].pChainElement, "got chain element %p\n", sgnr->pasCertChain[0].pChainElement);
+    }
+    else
+    {
+        ok(sgnr->csCertChain == sgnr->pChainContext->rgpChain[0]->cElement, "got %lu certificates, %lu elements\n",
+           sgnr->csCertChain, sgnr->pChainContext->rgpChain[0]->cElement);
+        ok(sgnr->pasCertChain[0].dwConfidence != 0, "got confidence 0\n");
+        ok(sgnr->pasCertChain[0].pChainElement == sgnr->pChainContext->rgpChain[0]->rgpElement[0],
+           "got chain element %p\n", sgnr->pasCertChain[0].pChainElement);
+    }
+}
+
+static void test_no_ie4_chain_flag(void)
+{
+    static GUID WVTPolicyGUID = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    WINTRUST_FILE_INFO file_info = { sizeof(file_info) };
+    WINTRUST_SIGNATURE_SETTINGS settings = { sizeof(settings) };
+    WINTRUST_DATA data = { sizeof(data) };
+    CRYPT_PROVIDER_DATA *prov;
+    CRYPT_PROVIDER_SGNR *sgnr;
+    WCHAR pathW[MAX_PATH];
+    DWORD written, i;
+    HANDLE file;
+    BOOL bret;
+
+    file = create_temp_file(pathW);
+    ok(file != INVALID_HANDLE_VALUE, "Failed to create temporary file.\n");
+    bret = WriteFile(file, self_signed_3certs, sizeof(self_signed_3certs), &written, NULL);
+    ok(bret, "Failed, err %lu.\n", GetLastError());
+    CloseHandle(file);
+
+    file_info.pcwszFilePath = pathW;
+    data.dwUIChoice = WTD_UI_NONE;
+    data.fdwRevocationChecks = WTD_REVOKE_NONE;
+    data.dwUnionChoice = WTD_CHOICE_FILE;
+    data.pFile = &file_info;
+    data.pSignatureSettings = &settings;
+    settings.dwFlags = WSS_VERIFY_SPECIFIC;
+    settings.dwIndex = 0;
+    for (i = 0; i < 2; i++)
+    {
+        winetest_push_context("%s", i ? "WTD_NO_IE4_CHAIN_FLAG" : "no flags");
+        data.dwStateAction = WTD_STATEACTION_VERIFY;
+        data.hWVTStateData = NULL;
+        data.dwProvFlags = i ? WTD_NO_IE4_CHAIN_FLAG : 0;
+        WinVerifyTrust(NULL, &WVTPolicyGUID, &data);
+        prov = (CRYPT_PROVIDER_DATA *)data.hWVTStateData;
+        ok(prov != NULL, "got no state data\n");
+        if (prov && prov->csSigners)
+        {
+            sgnr = &prov->pasSigners[0];
+            check_no_ie4_chain_signer(sgnr, i);
+            ok(sgnr->csCounterSigners == 1, "got %lu counter signers\n", sgnr->csCounterSigners);
+            if (sgnr->csCounterSigners)
+            {
+                winetest_push_context("counter signer");
+                ok(sgnr->pasCounterSigners[0].pChainContext &&
+                   sgnr->pasCounterSigners[0].pChainContext->rgpChain[0]->cElement > 1, "got a one element chain\n");
+                check_no_ie4_chain_signer(&sgnr->pasCounterSigners[0], i);
+                winetest_pop_context();
+            }
+        }
+        data.dwStateAction = WTD_STATEACTION_CLOSE;
+        WinVerifyTrust(NULL, &WVTPolicyGUID, &data);
+        winetest_pop_context();
+    }
+    DeleteFileW(pathW);
+}
+
 static BOOL (WINAPI *pCryptCATAdminCalcHashFromFileHandle)(HANDLE,DWORD*,BYTE*,DWORD);
 
 static void test_pe_image_hash(void)
@@ -1955,5 +2033,6 @@ START_TEST(softpub)
     test_wintrust_digest();
     test_get_known_usages();
     test_multiple_signatures();
+    test_no_ie4_chain_flag();
     test_pe_image_hash();
 }
