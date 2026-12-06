@@ -113,7 +113,7 @@ BcdDevBuildRamdisk(
     _Inout_ PDWORD Size)
 {
     PBYTE Device = Element + BCDDEV_HEADER_SIZE;
-    SIZE_T PathChars;
+    size_t PathChars;
     DWORD ParentDevice, PathBytes, FileLength, Total;
 
     if (ParentSize < BCDDEV_HEADER_SIZE + DEV_DATA)
