@@ -129,7 +129,7 @@ static unsigned long long Bits64(long long Value)
     return (unsigned long long)Value;
 }
 
-static int EndOffset8(const char *Text, char *End, int NullEnd)
+static int EndOffset8(const char *Text, const char *End, int NullEnd)
 {
     if (NullEnd)
         return -2;
@@ -140,7 +140,7 @@ static int EndOffset8(const char *Text, char *End, int NullEnd)
     return (int)(End - Text);
 }
 
-static int EndOffsetW(const wchar_t *Text, wchar_t *End, int NullEnd)
+static int EndOffsetW(const wchar_t *Text, const wchar_t *End, int NullEnd)
 {
     if (NullEnd)
         return -2;
@@ -901,7 +901,7 @@ static void RunCase(const char *Prefix, int Function, int CaseIndex, const NUMER
 static void RunValidation(int Function, int Kind, _locale_t Locale, int UseLocale)
 {
     const NUMERIC_EXPECTED *Expected = &ValidationExpected[Function][Kind];
-    wchar_t WideOne[] = L"123";
+    const wchar_t WideOne[] = L"123";
     wchar_t *WideEnd = (wchar_t *)(uintptr_t)0x5555;
     char *End = (char *)(uintptr_t)0x5555;
     const char *Text = "123";

@@ -424,7 +424,6 @@ static const NUMERIC_EXPECTED *FindExpected(const char *Prefix, int Function, in
 static void RunCase(const char *Prefix, int Function, int CaseIndex, const char *Text, _locale_t Locale, int UseLocale)
 {
     const NUMERIC_EXPECTED *Expected = FindExpected(Prefix, Function, CaseIndex);
-    wchar_t WideText[128];
     unsigned long long Value;
     int Error;
 
@@ -432,6 +431,8 @@ static void RunCase(const char *Prefix, int Function, int CaseIndex, const char 
     errno = 7;
     if (IsWideFunction(Function))
     {
+        wchar_t WideText[128];
+
         WideCopy(WideText, Text);
         Value = CallWide(Function, WideText, Locale, UseLocale);
     }
