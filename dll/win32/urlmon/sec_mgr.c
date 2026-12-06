@@ -568,6 +568,36 @@ static HRESULT get_zone_from_domains(IUri *uri, DWORD *zone)
     return hres;
 }
 
+#ifdef __REACTOS__
+static BOOL is_intranet_name(IUri *uri)
+{
+    DWORD host_type, scheme_type, value, size;
+    BSTR host;
+    BOOL ret;
+
+    if(FAILED(IUri_GetScheme(uri, &scheme_type)) || scheme_type == URL_SCHEME_UNKNOWN ||
+       scheme_type == URL_SCHEME_FILE || !is_hierarchical_scheme(scheme_type))
+        return FALSE;
+    if(FAILED(IUri_GetHostType(uri, &host_type)) || host_type != Uri_HOST_DNS)
+        return FALSE;
+
+    size = sizeof(value);
+    if(RegGetValueW(HKEY_CURRENT_USER, zone_map_keyW, L"IntranetName", RRF_RT_REG_DWORD, NULL, &value, &size)) {
+        size = sizeof(value);
+        if(RegGetValueW(HKEY_LOCAL_MACHINE, zone_map_keyW, L"IntranetName", RRF_RT_REG_DWORD, NULL, &value, &size))
+            value = 1;
+    }
+    if(!value)
+        return FALSE;
+
+    if(FAILED(IUri_GetHost(uri, &host)))
+        return FALSE;
+    ret = *host && !wcschr(host, '.');
+    SysFreeString(host);
+    return ret;
+}
+
+#endif
 static HRESULT map_security_uri_to_zone(IUri *uri, DWORD *zone)
 {
     HRESULT hres;
@@ -626,6 +656,12 @@ static HRESULT map_security_uri_to_zone(IUri *uri, DWORD *zone)
 
     if(*zone == URLZONE_INVALID) {
         hres = get_zone_from_domains(uri, zone);
+#ifdef __REACTOS__
+        if(hres == S_FALSE && is_intranet_name(uri)) {
+            *zone = URLZONE_INTRANET;
+            hres = S_OK;
+        }
+#endif
         if(hres == S_FALSE)
             hres = get_zone_from_reg(scheme, zone);
     }
