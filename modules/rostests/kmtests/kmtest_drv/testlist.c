@@ -101,6 +101,41 @@ KMT_TESTFUNC Test_ExFastMutexExtra;
 KMT_TESTFUNC Test_ExLookaside;
 KMT_TESTFUNC Test_ExPoolExtra;
 KMT_TESTFUNC Test_ExProbeForWrite;
+KMT_TESTFUNC Test_ExAutoExpandPushLock;
+KMT_TESTFUNC Test_IoGenericIrpExtension;
+KMT_TESTFUNC Test_ExTryQueueWorkItem;
+KMT_TESTFUNC Test_ExUnblockPushLock;
+KMT_TESTFUNC Test_KeCalloutStack;
+KMT_TESTFUNC Test_SeQuerySecurityAttributes;
+KMT_TESTFUNC Test_SeAccessCheckVariants;
+KMT_TESTFUNC Test_PoCoalescingCallback;
+KMT_TESTFUNC Test_IoMiniCompletionPacket;
+KMT_TESTFUNC Test_KeSweepLocalCaches;
+KMT_TESTFUNC Test_PsSiloIdentifier;
+KMT_TESTFUNC Test_ExCacheAwarePushLock;
+KMT_TESTFUNC Test_EmErrataManager;
+KMT_TESTFUNC Test_HalFlushIoBuffers;
+KMT_TESTFUNC Test_ExPushLockConvert;
+KMT_TESTFUNC Test_RtlInterlockedBitRun;
+KMT_TESTFUNC Test_KdPowerHandler;
+KMT_TESTFUNC Test_IoActivityTracing;
+KMT_TESTFUNC Test_RtlProcessTrustLabelAce;
+KMT_TESTFUNC Test_ExFastResource;
+KMT_TESTFUNC Test_KeTimer2;
+KMT_TESTFUNC Test_RtlKernelExtras2;
+KMT_TESTFUNC Test_SeKernelExtras2;
+KMT_TESTFUNC Test_SeStringSid2;
+KMT_TESTFUNC Test_SeLinkedToken2;
+KMT_TESTFUNC Test_SeAccessInformation2;
+KMT_TESTFUNC Test_PsKernelExtras2;
+KMT_TESTFUNC Test_IoKernelExtras2;
+KMT_TESTFUNC Test_FsRtlNotifyLite;
+KMT_TESTFUNC Test_IoBoostAndBootDevice;
+KMT_TESTFUNC Test_PoFxDeviceRelation;
+KMT_TESTFUNC Test_SeStringSidNames2;
+KMT_TESTFUNC Test_WheaFatalReport;
+KMT_TESTFUNC Test_IoStartDependencyReserve;
+KMT_TESTFUNC Test_IoStartDependencyResolve;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -663,6 +698,41 @@ const KMT_TEST TestList[] =
     { "ExFastMutexExtra",                   Test_ExFastMutexExtra },
     { "ExPoolExtra",                        Test_ExPoolExtra },
     { "ExProbeForWrite",                    Test_ExProbeForWrite },
+    { "ExAutoExpandPushLock",          Test_ExAutoExpandPushLock },
+    { "IoGenericIrpExtension",         Test_IoGenericIrpExtension },
+    { "ExTryQueueWorkItem",            Test_ExTryQueueWorkItem },
+    { "ExUnblockPushLock",             Test_ExUnblockPushLock },
+    { "KeCalloutStack",                Test_KeCalloutStack },
+    { "SeQuerySecurityAttributes",     Test_SeQuerySecurityAttributes },
+    { "SeAccessCheckVariants",         Test_SeAccessCheckVariants },
+    { "PoCoalescingCallback",          Test_PoCoalescingCallback },
+    { "IoMiniCompletionPacket",        Test_IoMiniCompletionPacket },
+    { "KeSweepLocalCaches",            Test_KeSweepLocalCaches },
+    { "PsSiloIdentifier",              Test_PsSiloIdentifier },
+    { "ExCacheAwarePushLock",          Test_ExCacheAwarePushLock },
+    { "EmErrataManager",               Test_EmErrataManager },
+    { "HalFlushIoBuffers",             Test_HalFlushIoBuffers },
+    { "ExPushLockConvert",             Test_ExPushLockConvert },
+    { "RtlInterlockedBitRun",          Test_RtlInterlockedBitRun },
+    { "KdPowerHandler",                Test_KdPowerHandler },
+    { "IoActivityTracing",             Test_IoActivityTracing },
+    { "RtlProcessTrustLabelAce",       Test_RtlProcessTrustLabelAce },
+    { "ExFastResource",                Test_ExFastResource },
+    { "KeTimer2",                      Test_KeTimer2 },
+    { "RtlKernelExtras2",              Test_RtlKernelExtras2 },
+    { "SeKernelExtras2",               Test_SeKernelExtras2 },
+    { "SeStringSid2",                  Test_SeStringSid2 },
+    { "SeLinkedToken2",                Test_SeLinkedToken2 },
+    { "SeAccessInformation2",          Test_SeAccessInformation2 },
+    { "PsKernelExtras2",               Test_PsKernelExtras2 },
+    { "IoKernelExtras2",               Test_IoKernelExtras2 },
+    { "FsRtlNotifyLite",               Test_FsRtlNotifyLite },
+    { "IoBoostAndBootDevice",          Test_IoBoostAndBootDevice },
+    { "PoFxDeviceRelation",            Test_PoFxDeviceRelation },
+    { "SeStringSidNames2",             Test_SeStringSidNames2 },
+    { "-WheaFatalReport",              Test_WheaFatalReport },
+    { "-IoStartDependencyReserve",     Test_IoStartDependencyReserve },
+    { "-IoStartDependencyResolve",     Test_IoStartDependencyResolve },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },

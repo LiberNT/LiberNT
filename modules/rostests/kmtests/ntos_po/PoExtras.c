@@ -13,6 +13,7 @@
 static LONG ModeCalls;
 static PO_EFFECTIVE_POWER_MODE LastMode;
 static PVOID LastContext;
+static KEVENT ModeEvent;
 
 static
 VOID
@@ -24,6 +25,7 @@ TestModeCallback(
     InterlockedIncrement(&ModeCalls);
     LastMode = Mode;
     LastContext = Context;
+    KeSetEvent(&ModeEvent, IO_NO_INCREMENT, FALSE);
 }
 
 START_TEST(PoExtras)
@@ -32,13 +34,21 @@ START_TEST(PoExtras)
     NTSTATUS Status;
 
     ModeCalls = 0;
+    KeInitializeEvent(&ModeEvent, NotificationEvent, FALSE);
     Status = PoRegisterForEffectivePowerModeNotifications(1, TestModeCallback, (PVOID)0x1234, &Handle, NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
     ok(Handle != NULL, "no registration handle\n");
-    ok(ModeCalls == 0, "the callback ran %ld times on registration, context %p\n", ModeCalls, LastContext);
-    trace("effective power mode %d\n", LastMode);
     if (NT_SUCCESS(Status))
     {
+        LARGE_INTEGER Timeout;
+
+        Timeout.QuadPart = -5LL * 1000 * 1000 * 10;
+        ok_eq_hex(KeWaitForSingleObject(&ModeEvent, Executive, KernelMode, FALSE, &Timeout), STATUS_SUCCESS);
+        ok_eq_long(ModeCalls, 1L);
+        ok_eq_pointer(LastContext, (PVOID)0x1234);
+        ok(LastMode >= PoEffectivePowerModeBatterySaver && LastMode <= PoEffectivePowerModeMixedReality,
+           "effective power mode %d\n", LastMode);
+        trace("effective power mode %d\n", LastMode);
         ok_eq_hex(PoUnregisterFromEffectivePowerModeNotifications(Handle), STATUS_SUCCESS);
     }
 

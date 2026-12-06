@@ -50,7 +50,7 @@ SeCreateAccessStateEx(
         RtlMapGenericMask(&Remaining, GenericMapping);
     }
 
-    AccessState->OriginalDesiredAccess = Access;
+    AccessState->OriginalDesiredAccess = Remaining;
     AccessState->RemainingDesiredAccess = Remaining;
     AccessState->AuxData = AuxData;
 

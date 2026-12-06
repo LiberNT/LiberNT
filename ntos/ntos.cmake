@@ -116,6 +116,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/wddm.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/wnf.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exatom.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exbootdev.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/excallback.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exdbgctrl.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exevent.c
@@ -131,6 +132,9 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/exlocale.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exlookaside.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exprofile.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/expushauto.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/expushcache.c
+    ${REACTOS_SOURCE_DIR}/ntos/em/em.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/expushlock.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exresource.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exrundown.c
@@ -163,6 +167,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/exception.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fastpath.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/filesize.c
+    ${REACTOS_SOURCE_DIR}/ntos/fsrtl/eoflock.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsrtlextras.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/kernelea.c
     ${REACTOS_SOURCE_DIR}/ntos/fsrtl/fsfilterctrl.c
@@ -244,6 +249,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdetect.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpcontrol.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpevent.c
+    ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpdepend.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnode.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpnotif.c
     ${REACTOS_SOURCE_DIR}/ntos/io/pnpmgr/pnpquery.c
@@ -274,6 +280,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ke/passint.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/kercu.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/procgrp.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/timer2.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/smpdbg.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/apcobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/arcconfig.c
@@ -336,6 +343,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/po/ttm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/podevice.c
     ${REACTOS_SOURCE_DIR}/ntos/po/poshutdown.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/pocoalesce.c
     ${REACTOS_SOURCE_DIR}/ntos/po/posystem.c
     ${REACTOS_SOURCE_DIR}/ntos/po/popowerreq.c
     ${REACTOS_SOURCE_DIR}/ntos/po/povolumes.c

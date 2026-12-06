@@ -2510,8 +2510,7 @@ ObDuplicateObject(
         AccessState.PreviouslyGrantedAccess = SourceAccess;
         AccessState.RemainingDesiredAccess = 0;
     }
-    else if (PreviousMode != KernelMode &&
-             ObjectType == IoFileObjectType &&
+    else if (ObjectType == IoFileObjectType &&
              (AccessState.RemainingDesiredAccess & ~(SourceAccess | MAXIMUM_ALLOWED)) != 0)
     {
         /* What a file handle may do was settled when the file was opened */

@@ -16,6 +16,16 @@ VOID
 IopFreeMiniPacket(
     _In_ PIOP_MINI_COMPLETION_PACKET Packet)
 {
+    if (Packet->PacketType == IopCompletionPacketUser)
+    {
+        PIO_MINI_COMPLETION_PACKET_USER User = (PIO_MINI_COMPLETION_PACKET_USER)Packet;
+
+        /* The caller owns the packet: it is handed back through its routine once consumed */
+        ASSERT(User->MiniPacketCallback != NULL);
+        User->MiniPacketCallback(User, User->Context);
+        return;
+    }
+
     if (Packet->PacketType == IopCompletionPacketQuota)
     {
         ExFreePoolWithTag(Packet, TAG_IO);
@@ -184,6 +194,76 @@ IoSetIoCompletion(
     {
         IopFreeMiniPacket(Packet);
     }
+
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+IoInitializeMiniCompletionPacket(
+    _Inout_ PIO_MINI_COMPLETION_PACKET_USER MiniPacket,
+    _In_ PIO_MINI_PACKET_CALLBACK_ROUTINE CallbackRoutine,
+    _In_opt_ PVOID Context)
+{
+    ASSERT(CallbackRoutine != NULL);
+
+    MiniPacket->PacketType = IopCompletionPacketUser;
+    MiniPacket->MiniPacketCallback = CallbackRoutine;
+    MiniPacket->Context = Context;
+    MiniPacket->Allocated = FALSE;
+}
+
+PIO_MINI_COMPLETION_PACKET_USER
+NTAPI
+IoAllocateMiniCompletionPacket(
+    _In_ PIO_MINI_PACKET_CALLBACK_ROUTINE CallbackRoutine,
+    _In_opt_ PVOID Context)
+{
+    PIO_MINI_COMPLETION_PACKET_USER MiniPacket;
+
+    MiniPacket = ExAllocatePoolWithTag(NonPagedPool, sizeof(*MiniPacket), TAG_IO);
+    if (MiniPacket == NULL) return NULL;
+
+    IoInitializeMiniCompletionPacket(MiniPacket, CallbackRoutine, Context);
+    MiniPacket->Allocated = TRUE;
+    return MiniPacket;
+}
+
+VOID
+NTAPI
+IoFreeMiniCompletionPacket(
+    _Inout_ PIO_MINI_COMPLETION_PACKET_USER MiniPacket)
+{
+    ASSERT(MiniPacket->PacketType == IopCompletionPacketUser);
+    ASSERT(MiniPacket->Allocated);
+
+    if (MiniPacket->Allocated)
+        ExFreePoolWithTag(MiniPacket, TAG_IO);
+}
+
+NTSTATUS
+NTAPI
+IoSetIoCompletionEx(
+    _In_ PVOID IoCompletion,
+    _In_opt_ PVOID KeyContext,
+    _In_opt_ PVOID ApcContext,
+    _In_ NTSTATUS IoStatus,
+    _In_ ULONG_PTR IoStatusInformation,
+    _In_ BOOLEAN Quota,
+    _In_opt_ PIO_MINI_COMPLETION_PACKET_USER MiniPacket)
+{
+    if (MiniPacket == NULL)
+        return IoSetIoCompletion(IoCompletion, KeyContext, ApcContext, IoStatus, IoStatusInformation, Quota);
+
+    ASSERT(MiniPacket->PacketType == IopCompletionPacketUser);
+
+    MiniPacket->KeyContext = KeyContext;
+    MiniPacket->ApcContext = ApcContext;
+    MiniPacket->IoStatus = IoStatus;
+    MiniPacket->IoStatusInformation = IoStatusInformation;
+
+    if (!IopInsertPortEntry((PKQUEUE)IoCompletion, &MiniPacket->ListEntry))
+        IopFreeMiniPacket((PIOP_MINI_COMPLETION_PACKET)MiniPacket);
 
     return STATUS_SUCCESS;
 }
@@ -601,6 +681,74 @@ NtRemoveIoCompletion(
         *IoStatusBlock = KernelIosb;
     }
 
+    return Status;
+}
+
+/*
+ * Takes completions off a port for a caller that already holds it. The
+ * entries may be written to user memory, so every store is guarded.
+ */
+NTSTATUS
+NTAPI
+IoRemoveIoCompletion(
+    _In_ PVOID IoCompletion,
+    _Out_writes_to_(Count, *NumEntriesRemoved) PFILE_IO_COMPLETION_INFORMATION IoCompletionInformation,
+    _Out_writes_(Count) PLIST_ENTRY *Entries,
+    _In_ ULONG Count,
+    _Out_ PULONG NumEntriesRemoved,
+    _In_ KPROCESSOR_MODE WaitMode,
+    _In_opt_ PLARGE_INTEGER Timeout,
+    _In_ BOOLEAN Alertable)
+{
+    PKQUEUE Queue = IoCompletion;
+    NTSTATUS Status = STATUS_SUCCESS;
+    IO_STATUS_BLOCK KernelIosb;
+    LARGE_INTEGER NoWait;
+    ULONG Removed = 0;
+    PLIST_ENTRY Entry;
+    PVOID Context;
+    PVOID Key;
+
+    ASSERT(Count != 0);
+
+    NoWait.QuadPart = 0;
+
+    while (Removed < Count)
+    {
+        Entry = KiRemoveQueue(Queue,
+                              WaitMode,
+                              (Removed == 0) ? Alertable : FALSE,
+                              (Removed == 0) ? Timeout : &NoWait);
+        if ((NTSTATUS)(ULONG_PTR)Entry == STATUS_TIMEOUT ||
+            (NTSTATUS)(ULONG_PTR)Entry == STATUS_USER_APC ||
+            (NTSTATUS)(ULONG_PTR)Entry == STATUS_ALERTED ||
+            (NTSTATUS)(ULONG_PTR)Entry == STATUS_ABANDONED)
+        {
+            if (Removed == 0) Status = (NTSTATUS)(ULONG_PTR)Entry;
+            break;
+        }
+
+        Entries[Removed] = Entry;
+        IopUnpackCompletionEntry(Entry, &Key, &Context, &KernelIosb);
+
+        _SEH2_TRY
+        {
+            IoCompletionInformation[Removed].KeyContext = Key;
+            IoCompletionInformation[Removed].ApcContext = Context;
+            IoCompletionInformation[Removed].IoStatusBlock = KernelIosb;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        if (!NT_SUCCESS(Status)) break;
+
+        Removed++;
+    }
+
+    *NumEntriesRemoved = Removed;
     return Status;
 }
 

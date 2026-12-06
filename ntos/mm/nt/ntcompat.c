@@ -481,3 +481,51 @@ MiIsEcCodeAddress(
 #endif
 }
 #endif
+
+/* The request as the crash dump driver fills it and the kernel validates it; what the field at 0x10 carries is not known */
+typedef struct _MI_MEMORY_RANGES_REQUEST
+{
+    ULONG Version;
+    ULONG Flags;
+    HANDLE Partition;
+    ULONG_PTR Unknown10;
+    ULONG64 Granularity;
+    ULONG Node;
+    ULONG64 RangeCount;
+    PVOID Ranges;
+} MI_MEMORY_RANGES_REQUEST, *PMI_MEMORY_RANGES_REQUEST;
+
+#ifdef _WIN64
+C_ASSERT(FIELD_OFFSET(MI_MEMORY_RANGES_REQUEST, Granularity) == 0x18);
+C_ASSERT(FIELD_OFFSET(MI_MEMORY_RANGES_REQUEST, RangeCount) == 0x28);
+C_ASSERT(sizeof(MI_MEMORY_RANGES_REQUEST) == 0x38);
+#endif
+
+#define MI_MEMORY_RANGES_VERSION     1
+#define MI_MEMORY_RANGES_FLAGS_LIMIT 0x40
+#define MI_MEMORY_RANGES_REQUIRED    0x1
+#define MI_MEMORY_RANGES_GRANULARITY 0x40000000ULL
+
+NTSTATUS
+NTAPI
+MmQueryMemoryRanges(
+    _Inout_ PVOID Request)
+{
+    PMI_MEMORY_RANGES_REQUEST Asked = Request;
+
+    if (Asked->Version != MI_MEMORY_RANGES_VERSION ||
+        Asked->RangeCount != 0 ||
+        Asked->Flags >= MI_MEMORY_RANGES_FLAGS_LIMIT ||
+        KeGetCurrentIrql() != PASSIVE_LEVEL ||
+        (Asked->Node & 0x7FFFFFFF) >= KeNumberNodes ||
+        !(Asked->Flags & MI_MEMORY_RANGES_REQUIRED) ||
+        Asked->Granularity != MI_MEMORY_RANGES_GRANULARITY)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* TODO: no memory is tracked in ranges of this granularity, so the answer is that there are none */
+    Asked->RangeCount = 0;
+    Asked->Ranges = NULL;
+    return STATUS_SUCCESS;
+}

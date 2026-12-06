@@ -2018,6 +2018,73 @@ NtDuplicateToken(
     return Status;
 }
 
+NTSTATUS
+NTAPI
+SeGetLinkedToken(
+    _In_ TOKEN_ELEVATION_TYPE Type,
+    _In_ PACCESS_TOKEN Token,
+    _Outptr_ PACCESS_TOKEN *NewToken)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    PTOKEN New = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *NewToken = NULL;
+
+    if (Type != TokenElevationTypeFull && Type != TokenElevationTypeLimited)
+        return STATUS_INVALID_PARAMETER;
+
+    /* TODO: tokens are not made in pairs, so the token asked about answers for its partner */
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    Status = SepCloneToken(Token,
+                           FALSE,
+                           TokenPrimary,
+                           SecurityAnonymous,
+                           &ObjectAttributes,
+                           KernelMode,
+                           SepCopyKeepsModifiedId(Token, FALSE, TokenPrimary, SecurityAnonymous),
+                           &New);
+    if (NT_SUCCESS(Status))
+        *NewToken = New;
+
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+SeSetSessionIdTokenWithLinked(
+    _In_ HANDLE TokenHandle,
+    _In_ ULONG SessionId)
+{
+    PTOKEN Token;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(TokenHandle,
+                                       TOKEN_QUERY,
+                                       SeTokenObjectType,
+                                       ExGetPreviousMode(),
+                                       (PVOID *)&Token,
+                                       NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    SepAcquireTokenLockExclusive(Token);
+
+    /* TODO: tokens are not made in pairs, so there is no partner to move along */
+    if (Token->TokenInUse)
+        Status = STATUS_TOKEN_ALREADY_IN_USE;
+    else
+        Token->SessionId = SessionId;
+
+    SepReleaseTokenLock(Token);
+    ObDereferenceObject(Token);
+    return Status;
+}
+
 static
 NTSTATUS
 SepCaptureTokenGroups(

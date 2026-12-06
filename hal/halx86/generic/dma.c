@@ -3624,4 +3624,72 @@ HalAllocateCrashDumpRegisters(IN PADAPTER_OBJECT AdapterObject,
     return AdapterObject->MapRegisterBase;
 }
 
+typedef struct _HALP_CRASH_DUMP_REGISTER_SET
+{
+    PADAPTER_OBJECT Adapter;
+    ULONG MapRegisterNumber;
+    ULONG NumberOfMapRegisters;
+} HALP_CRASH_DUMP_REGISTER_SET;
+
+static HALP_CRASH_DUMP_REGISTER_SET HalpCrashDumpRegisterSets[HalDmaCrashDumpRegisterSetMax];
+
+NTSTATUS
+NTAPI
+HalDmaFreeCrashDumpRegistersEx(
+    _In_ PADAPTER_OBJECT Adapter,
+    _In_ HAL_DMA_CRASH_DUMP_REGISTER_TYPE Type)
+{
+    HALP_CRASH_DUMP_REGISTER_SET *Set;
+
+    if ((ULONG)Type >= HalDmaCrashDumpRegisterSetMax || Adapter == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Set = &HalpCrashDumpRegisterSets[Type];
+    if (Set->Adapter == Adapter && Set->NumberOfMapRegisters != 0)
+    {
+        ASSERT(Adapter->MasterAdapter != NULL);
+        RtlClearBits(Adapter->MasterAdapter->MapRegisters, Set->MapRegisterNumber, Set->NumberOfMapRegisters);
+    }
+
+    RtlZeroMemory(Set, sizeof(*Set));
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+HalDmaAllocateCrashDumpRegistersEx(
+    _In_ PADAPTER_OBJECT Adapter,
+    _In_ ULONG NumberOfMapRegisters,
+    _In_ HAL_DMA_CRASH_DUMP_REGISTER_TYPE Type,
+    _Out_ PVOID *MapRegisterBase,
+    _Out_ PULONG MapRegistersAvailable)
+{
+    HALP_CRASH_DUMP_REGISTER_SET *Set;
+    ULONG Count = NumberOfMapRegisters;
+    PROS_MAP_REGISTER_ENTRY Base;
+
+    if ((ULONG)Type >= HalDmaCrashDumpRegisterSetMax || Adapter == NULL || NumberOfMapRegisters == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    Set = &HalpCrashDumpRegisterSets[Type];
+    if (Set->Adapter != NULL)
+        HalDmaFreeCrashDumpRegistersEx(Set->Adapter, Type);
+
+    Base = HalAllocateCrashDumpRegisters(Adapter, &Count);
+    if (Adapter->NeedsMapRegisters)
+    {
+        if (Base == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
+
+        Set->MapRegisterNumber = (ULONG)((PROS_MAP_REGISTER_ENTRY)((ULONG_PTR)Base & ~MAP_BASE_SW_SG) -
+                                         Adapter->MasterAdapter->MapRegisterBase);
+        Set->NumberOfMapRegisters = Count;
+    }
+
+    Set->Adapter = Adapter;
+    *MapRegisterBase = Base;
+    *MapRegistersAvailable = Count;
+    return STATUS_SUCCESS;
+}
+
 /* EOF */

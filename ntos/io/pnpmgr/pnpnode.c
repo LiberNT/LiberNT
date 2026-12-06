@@ -278,6 +278,9 @@ IopFreeDeviceNode(
 
     PiUnlinkDevNode(DeviceNode);
 
+    if (DeviceNode->PhysicalDeviceObject != NULL)
+        PipDeleteDeviceDependencies(DeviceNode->PhysicalDeviceObject);
+
     if (DeviceNode->ResourceList != NULL)
     {
         ExFreePool(DeviceNode->ResourceList);

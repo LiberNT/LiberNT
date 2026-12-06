@@ -162,6 +162,7 @@ list(APPEND SOURCE
     NtQuerySection.c
     NtQuerySectionImageNoExecute.c
     NtQuerySecurityAttributesToken.c
+    NtSectionAndSigningServices.c
     NtQuerySecurityObject.c
     NtSetSecurityObjectStatus.c
     PipeMailslotSecurity.c
@@ -192,6 +193,7 @@ list(APPEND SOURCE
     NtWriteFileNonCached.c
     NtdllDefWindowProc.c
     probelib.c
+    RtlAceHelpers.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
     RtlBitmap.c

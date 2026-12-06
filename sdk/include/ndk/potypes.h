@@ -96,16 +96,31 @@ VOID
 typedef struct _PO_DEVICE_NOTIFY
 {
     LIST_ENTRY Link;
+    LIST_ENTRY PowerChildren;
+    LIST_ENTRY PowerParents;
     PDEVICE_OBJECT TargetDevice;
-    UCHAR WakeNeeded;
     UCHAR OrderLevel;
     PDEVICE_OBJECT DeviceObject;
-    PVOID Node;
-    PUSHORT DeviceName;
-    PUSHORT DriverName;
+    PWCHAR DeviceName;
+    PWCHAR DriverName;
     ULONG ChildCount;
     ULONG ActiveChild;
+    ULONG ParentCount;
+    ULONG ActiveParent;
 } PO_DEVICE_NOTIFY, *PPO_DEVICE_NOTIFY;
+
+//
+// Directed Runtime Idle State of a Device
+//
+typedef struct _PO_DIRECTED_DRIPS_STATE
+{
+    LIST_ENTRY QueueLink;
+    LIST_ENTRY VisitedQueueLink;
+    volatile ULONG Flags;
+    ULONG CachedFlags;
+    ULONG DeviceUsageCount;
+    PVOID Diagnostic;
+} PO_DIRECTED_DRIPS_STATE, *PPO_DIRECTED_DRIPS_STATE;
 
 //
 // Power IRP Queue
@@ -124,6 +139,99 @@ typedef struct _PO_IRP_MANAGER
     PO_IRP_QUEUE DeviceIrpQueue;
     PO_IRP_QUEUE SystemIrpQueue;
 } PO_IRP_MANAGER, *PPO_IRP_MANAGER;
+
+//
+// I/O Coalescing
+//
+typedef PVOID PO_COALESCING_REGISTRATION, *PPO_COALESCING_REGISTRATION;
+
+typedef enum _PO_COALESCING_MSG
+{
+    REGISTRY_FIRST_DIRTY_WRITE_AFTER_COMMAND_FLUSH,
+    PM_COALESCE_ON,
+    PM_COALESCE_OFF,
+    PM_COMMAND_FLUSH,
+    DISK_SPINUP,
+    CACHE_FIRST_DIRTY_WRITE_AFTER_COMMAND_FLUSH
+} PO_COALESCING_MSG;
+
+typedef
+VOID
+PO_COALESCING_CALLBACK(
+    _In_ PO_COALESCING_MSG Msg,
+    _In_opt_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context);
+typedef PO_COALESCING_CALLBACK *PPO_COALESCING_CALLBACK;
+
+//
+// Errata Manager
+//
+typedef enum
+{
+    STATE_FALSE,
+    STATE_UNKNOWN,
+    STATE_TRUE
+} EM_RULE_STATE, *PEM_RULE_STATE;
+
+typedef struct _EM_ENTRY_DATA
+{
+    PVOID Data;
+    ULONG DataLength;
+} EM_ENTRY_DATA, *PEM_ENTRY_DATA;
+typedef const EM_ENTRY_DATA *PCEM_ENTRY_DATA;
+
+typedef
+EM_RULE_STATE
+EM_CALLBACK_ROUTINE(
+    _In_reads_opt_(NumberofEntries) EM_ENTRY_DATA **InputEntries,
+    _In_ ULONG NumberofEntries,
+    _In_reads_opt_(NumberofStrings) LPCSTR *InputStrings,
+    _In_ ULONG NumberofStrings,
+    _In_reads_opt_(NumberofNumerics) PULONG InputNumerics,
+    _In_ ULONG NumberofNumerics,
+    _In_opt_ PVOID Context);
+typedef EM_CALLBACK_ROUTINE *PEM_CALLBACK_ROUTINE;
+typedef PEM_CALLBACK_ROUTINE EM_CALLBACK_FUNC;
+
+typedef
+VOID
+EM_LAZYENTRY_CALLBACK_ROUTINE(
+    _In_ LPCGUID EntryGuid,
+    _In_opt_ PVOID Context);
+typedef EM_LAZYENTRY_CALLBACK_ROUTINE *PEM_LAZYENTRY_CALLBACK_ROUTINE;
+typedef PEM_LAZYENTRY_CALLBACK_ROUTINE EM_LAZYENTRY_CALLBACK;
+
+typedef struct _EM_ENTRY_REGISTRATION
+{
+    LPCGUID EntryGuid;
+    EM_LAZYENTRY_CALLBACK LazyEntryCallback;
+    PVOID LazyCallbackContext;
+} EM_ENTRY_REGISTRATION, *PEM_ENTRY_REGISTRATION;
+typedef const EM_ENTRY_REGISTRATION *PCEM_ENTRY_REGISTRATION;
+
+typedef struct _EM_CALLBACK_REGISTRATION
+{
+    LPCGUID CallbackGuid;
+    EM_CALLBACK_FUNC CallbackFunction;
+    PVOID Context;
+} EM_CALLBACK_REGISTRATION, *PEM_CALLBACK_REGISTRATION;
+typedef const EM_CALLBACK_REGISTRATION *PCEM_CALLBACK_REGISTRATION;
+
+typedef
+VOID
+EM_RULE_STATE_NOTIFY_ROUTINE(
+    _In_ EM_RULE_STATE State,
+    _In_ LPCGUID RuleId,
+    _In_opt_ PVOID Context);
+typedef EM_RULE_STATE_NOTIFY_ROUTINE *PEM_RULE_STATE_NOTIFY_ROUTINE;
+typedef PEM_RULE_STATE_NOTIFY_ROUTINE EM_RULE_STATE_NOTIFY;
+
+typedef struct _EM_CLIENT_NOTIFICATION_REGISTRATION
+{
+    LPCGUID RuleId;
+    EM_RULE_STATE_NOTIFY RuleNotifyCallback;
+    PVOID Context;
+} EM_CLIENT_NOTIFICATION_REGISTRATION, *PEM_CLIENT_NOTIFICATION_REGISTRATION;
 
 #endif // !NTOS_MODE_USER
 
