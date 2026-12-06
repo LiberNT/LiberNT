@@ -140,6 +140,7 @@ extern void func_wstring_copy(void);
 extern void func_string_duplicate(void);
 extern void func_string_set(void);
 extern void func_wstring_set(void);
+extern void func_mbstring_length(void);
 extern void func__ismbbkpunct_l(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
@@ -403,6 +404,7 @@ const struct test winetest_testlist[] =
     { "string_duplicate", func_string_duplicate },
     { "string_set", func_string_set },
     { "wstring_set", func_wstring_set },
+    { "mbstring_length", func_mbstring_length },
     { "_ismbbkpunct_l", func__ismbbkpunct_l },
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },
