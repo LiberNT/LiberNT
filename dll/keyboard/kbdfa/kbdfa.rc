@@ -1,5 +1,11 @@
 #define REACTOS_VERSION_DLL
+#ifdef KBDFA_STANDARD
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Persian (Standard) Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdfar"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdfar.dll"
+#else
 #define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Persian Keyboard Layout"
 #define REACTOS_STR_INTERNAL_NAME     "kbdfa"
 #define REACTOS_STR_ORIGINAL_FILENAME "kbdfa.dll"
+#endif
 #include <libernt/version.rc>

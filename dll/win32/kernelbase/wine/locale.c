@@ -1155,6 +1155,13 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
         return locale_return_string( locale->snativectryname, type, buffer, len );
 
     case LOCALE_IDEFAULTLANGUAGE:
+#ifdef __REACTOS__
+        if (locale->idefaultlanguage == LOCALE_CUSTOM_UNSPECIFIED)
+        {
+            const NLS_LOCALE_LCNAME_INDEX *entry = find_lcname_entry( locale_strings + locale->ssortlocale + 1 );
+            if (entry) return locale_return_number( entry->id & ~0x80000000, type, buffer, len );
+        }
+#endif
         return locale_return_number( locale->idefaultlanguage, type, buffer, len );
 
     case LOCALE_IDEFAULTCOUNTRY:
@@ -7531,6 +7538,10 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
     }
 
     pos = locale ? (locale->inotneutral ? locale->sname : locale->ssortlocale) : 0;
+#ifdef __REACTOS__
+    if (locale && (lcid & ~0x80000000) == LOCALE_CUSTOM_UNSPECIFIED)
+        pos = locale->ssortlocale;
+#endif
     datalen = locale_strings[pos] + 1;
 
     if (!len) return datalen;

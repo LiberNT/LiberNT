@@ -769,6 +769,9 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000809","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000809","Layout Text",0x00000000,%UK%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000809","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5025"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001409","Layout File",0x00000000,"kbdnzl.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001409","Layout Text",0x00000000,"NZ Aotearoa"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001809","Layout File",0x00000000,"kbdir.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001809","Layout Text",0x00000000,%IRISH%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001809","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5014"
@@ -836,6 +839,30 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000100c","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000100c","Layout Text",0x00000000,%SWISS_FRENCH%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000100c","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5023"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000045c","Layout File",0x00000000,"kbdcher.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000045c","Layout Text",0x00000000,"Cherokee Nation"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c","Layout File",0x00000000,"kbdcherp.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c","Layout Id",0x00000000,"0037"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c","Layout Text",0x00000000,"Cherokee Nation Phonetic"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000085d","Layout File",0x00000000,"kbdiulat.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000085d","Layout Text",0x00000000,"Inuktitut - Latin"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045d","Layout File",0x00000000,"kbdinuk2.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045d","Layout Id",0x00000000,"00a7"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045d","Layout Text",0x00000000,"Inuktitut - Naqittaut"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002045d","Layout File",0x00000000,"kbdinuk3.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002045d","Layout Id",0x00000000,"00d4"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002045d","Layout Text",0x00000000,"Inuktitut - Nattilik"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000475","Layout File",0x00000000,"kbdhaw.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000475","Layout Text",0x00000000,"Hawaiian"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046e","Layout File",0x00000000,"kbdsf.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046e","Layout Text",0x00000000,"Luxembourgish"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040d","Layout File",0x00000000,"kbdheb.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040d","Layout Text",0x00000000,%HEBREW%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000040d","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5083"
@@ -876,6 +903,15 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000813","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000813","Layout Text",0x00000000,%BELGIAN_DUTCH%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000813","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5001"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043b","Layout File",0x00000000,"kbdsamno.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043b","Layout Text",0x00000000,"Norwegian with Sami"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000083b","Layout File",0x00000000,"kbdsamsw.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000083b","Layout Text",0x00000000,"Swedish with Sami"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001083b","Layout File",0x00000000,"kbdsamfi.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001083b","Layout Text",0x00000000,"Finnish with Sami"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000414","Layout File",0x00000000,"kbdno.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000414","Layout Text",0x00000000,%NORWEGIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000414","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5018"
@@ -888,6 +924,10 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010415","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010415","Layout Id",  0x00000000,"0007"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010415","Layout Text",0x00000000,%POLISH_214%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010415","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5036"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000416","Layout File",0x00000000,"kbdbr.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000416","Layout Text",0x00000000,%PORTUGESE_BRAZILIAN_ABNT%
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000416","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5003"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010416","Layout File",0x00000000,"kbdbr.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010416","Layout Id",  0x00000000,"001D"
@@ -910,10 +950,19 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000419","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000419","Layout Text",0x00000000,%RUSSIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000419","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5055"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000485","Layout File",0x00000000,"kbdyak.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000485","Layout Text",0x00000000,"Sakha"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000450","Layout File",0x00000000,"kbdmon.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000450","Layout Text",0x00000000,"Mongolian Cyrillic"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010419","Layout File",0x00000000,"kbdru1.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010419","Layout Id",  0x00000000,"0008"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010419","Layout Text",0x00000000,%RUSSIAN_TYPEWRITER%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010419","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5056"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046d","Layout File",0x00000000,"kbdbash.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046d","Layout Text",0x00000000,"Bashkir"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041a","Layout File",0x00000000,"kbdcr.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041a","Layout Text",0x00000000,%CROATIAN%
@@ -926,6 +975,9 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000081a","Layout Displa
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000c1a","Layout File",0x00000000,"kbdycc.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000c1a","Layout Text",0x00000000,%SERBIAN_CYRILLIC%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000c1a","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5057"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000201a","Layout File",0x00000000,"kbdbhc.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000201a","Layout Text",0x00000000,"Bosnian (Cyrillic)"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041b","Layout File",0x00000000,"kbdsl.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041b","Layout Text",0x00000000,%SLOVAK%
@@ -977,6 +1029,10 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010422","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010422","Layout Text",0x00000000,%UKRAINIAN_STUDENT%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010422","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5141"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020422","Layout File",0x00000000,"kbdur1.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020422","Layout Id",  0x00000000,"00A8"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020422","Layout Text",0x00000000,%UKRAINIAN_ENHANCED%
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000423","Layout File",0x00000000,"kbdblr.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000423","Layout Text",0x00000000,%BELARUSIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000423","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5052"
@@ -993,9 +1049,17 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000426","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000426","Layout Text",0x00000000,%LATVIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000426","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5043"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020426","Layout File",0x00000000,"kbdlvst.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020426","Layout Text",0x00000000,"Latvian (Standard)"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00020426","Layout Id",0x00000000,"00b1"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000429","Layout File",0x00000000,"kbdfa.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000429","Layout Text",0x00000000,%PERSIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000429","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5124"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00050429","Layout File",0x00000000,"kbdfar.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00050429","Layout Text",0x00000000,"Persian (Standard)"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00050429","Layout Id",0x00000000,"003a"
 
 ; HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010426","Layout File",0x00000000,"kbdlv1.dll"
 ; HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010426","Layout Text",0x00000000,%LATVIAN_QWERTY%
@@ -1015,18 +1079,33 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042b","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042b","Layout Text",0x00000000,%ARMENIAN_EASTERN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042b","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5120"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002042b","Layout File",0x00000000,"kbdarmph.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002042b","Layout Text",0x00000000,"Armenian Phonetic"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002042b","Layout Id",0x00000000,"0038"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042b","Layout File",0x00000000,"kbdarmw.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042b","Layout Text",0x00000000,%ARMENIAN_WESTERN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042b","Layout Id",0x00000000,"0025"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042b","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5121"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0003042b","Layout File",0x00000000,"kbdarmty.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0003042b","Layout Text",0x00000000,"Armenian Typewriter"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0003042b","Layout Id",0x00000000,"0039"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042c","Layout File",0x00000000,"kbdazel.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042c","Layout Text",0x00000000,%AZERI_LATIN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042c","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5117"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000442","Layout File",0x00000000,"kbdturme.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000442","Layout Text",0x00000000,"Turkmen"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c","Layout File",0x00000000,"kbdaze.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c","Layout Text",0x00000000,%AZERI_CYRILLIC%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5115"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042f","Layout File",0x00000000,"kbdmacst.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042f","Layout Text",0x00000000,"Macedonian (North Macedonia) - Standard"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042f","Layout Id",0x00000000,"00a4"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042f","Layout File",0x00000000,"kbdmac.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042f","Layout Text",0x00000000,%MACEDONIAN%
@@ -1035,6 +1114,10 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042f","Layout Displa
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000437","Layout File",0x00000000,"kbdgeo.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000437","Layout Text",0x00000000,%GEORGIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000437","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5119"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010437","Layout File",0x00000000,"kbdgeoqw.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010437","Layout Text",0x00000000,"Georgian (QWERTY)"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010437","Layout Id",0x00000000,"00ab"
 
 ;HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000438","Layout File",0x00000000,"kbdfo.dll"
 ;HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000438","Layout Text",0x00000000,%FAEROESE%
@@ -1048,13 +1131,23 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043f","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043f","Layout Text",0x00000000,%KAZAKH%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043f","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5113"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000428","Layout File",0x00000000,"kbdtajik.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000428","Layout Text",0x00000000,"Tajik"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000440","Layout File",0x00000000,"kbdkyr.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000440","Layout Text",0x00000000,"Kyrgyz Cyrillic"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000843","Layout File",0x00000000,"kbduzb.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000843","Layout Text",0x00000000,%UZBEK_CYRILLIC%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000843","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5114"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000444","Layout File",0x00000000,"kbdtat.dll"
-HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000444","Layout Text",0x00000000,%TATAR%
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000444","Layout Text",0x00000000,"Tatar (Legacy)"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000444","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5116"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010444","Layout File",0x00000000,"kbdtt102.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010444","Layout Text",0x00000000,"Tatar"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010444","Layout Id",0x00000000,"00bc"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000445","Layout File",0x00000000,"kbdinben.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000445","Layout Text",0x00000000,%BENGALI%
@@ -3482,6 +3575,7 @@ NORWEGIAN = "Norwegian"
 POLISH_214 = "Polish (214)"
 POLISH_PROGRAMMERS = "Polish (Programmers)"
 PORTUGESE = "Portuguese (Portugal)"
+PORTUGESE_BRAZILIAN_ABNT = "Portuguese (Brazilian ABNT)"
 PORTUGESE_BRAZILIAN = "Portuguese (Brazilian ABNT2)"
 ROMANIAN_LEGACY = "Romanian (Legacy)"
 ROMANIAN_STANDARD = "Romanian (Standard)"
@@ -3505,6 +3599,7 @@ TURKISH_Q = "Turkish Q"
 TURKISH_F = "Turkish F"
 UK = "United Kingdom"
 UKRAINIAN = "Ukrainian"
+UKRAINIAN_ENHANCED = "Ukrainian (Enhanced)"
 UKRAINIAN_STUDENT = "Ukrainian (Student)"
 US = "United States"
 US_ARABIC = "US English (IBM Arabic 238_L)"
@@ -3642,6 +3737,7 @@ NORWEGIAN = "Noruego"
 POLISH_214 = "Polaco (214)"
 POLISH_PROGRAMMERS = "Polaco (Programmers)"
 PORTUGESE = "Portugués (Portugal)"
+PORTUGESE_BRAZILIAN_ABNT = "Portugués (Brasil ABNT)"
 PORTUGESE_BRAZILIAN = "Portugués (Brasil ABNT2)"
 ROMANIAN_LEGACY = "Rumano (Legacy)"
 ROMANIAN_STANDARD = "Rumano (Standard)"
@@ -3665,6 +3761,7 @@ TURKISH_Q = "Turco Q"
 TURKISH_F = "Turco F"
 UK = "Reino Unido"
 UKRAINIAN = "Ucraniano"
+UKRAINIAN_ENHANCED = "Ucraniano (mejorado)"
 UKRAINIAN_STUDENT = "Ucraniano (Estudiantil)"
 US = "Estado Unidos"
 US_ARABIC = "Inglés EEUU (IBM Arabic 238_L)"
@@ -3802,6 +3899,7 @@ NORWEGIAN = "Norweski"
 POLISH_214 = "Polski (214)"
 POLISH_PROGRAMMERS = "Polski (Programisty)"
 PORTUGESE = "Portugalski"
+PORTUGESE_BRAZILIAN_ABNT = "Portugalski (Brazylijski ABNT)"
 PORTUGESE_BRAZILIAN = "Portugalski (Brazylijski ABNT2)"
 ROMANIAN_LEGACY = "Rumuński (Legacy)"
 ROMANIAN_STANDARD = "Rumuński (Standard)"
@@ -3825,6 +3923,7 @@ TURKISH_Q = "Turecki Q"
 TURKISH_F = "Turecki F"
 UK = "Angielski (Wielka Brytania)"
 UKRAINIAN = "Ukraiński"
+UKRAINIAN_ENHANCED = "Ukraiński (rozszerzony)"
 UKRAINIAN_STUDENT = "Ukraiński (Student)"
 US = "Angielski (USA)"
 US_ARABIC = "Tablica Angielska (US) dla Arabskiego (IBM 238_L)"
@@ -3962,6 +4061,7 @@ NORWEGIAN = "Norueguês"
 POLISH_214 = "Polaco (214)"
 POLISH_PROGRAMMERS = "Polaco (Programmers)"
 PORTUGESE = "Português (Portugal)"
+PORTUGESE_BRAZILIAN_ABNT = "Português (Brasil ABNT)"
 PORTUGESE_BRAZILIAN = "Português (Brasil ABNT2)"
 ROMANIAN_LEGACY = "Romano (Legacy)"
 ROMANIAN_STANDARD = "Romano (Standard)"
@@ -3985,6 +4085,7 @@ TURKISH_Q = "Turco Q"
 TURKISH_F = "Turco F"
 UK = "Reino Unido"
 UKRAINIAN = "Ucraniano"
+UKRAINIAN_ENHANCED = "Ucraniano (aprimorado)"
 UKRAINIAN_STUDENT = "Ucraniano (Estudantil)"
 US = "Estados Unidos"
 US_ARABIC = "Inglês EEUU (IBM Arabic 238_L)"
@@ -4119,6 +4220,7 @@ NORWEGIAN = "Norvegiană"
 POLISH_214 = "Poloneză (214)"
 POLISH_PROGRAMMERS = "Poloneză (programatori)"
 PORTUGESE = "Portugheză (Portugalia)"
+PORTUGESE_BRAZILIAN_ABNT = "Portugheză (Braziliană ABNT)"
 PORTUGESE_BRAZILIAN = "Portugheză (Braziliană ABNT2)"
 ROMANIAN_LEGACY = "Română (moștenire)"
 ROMANIAN_STANDARD = "Română (standard)"
@@ -4142,6 +4244,7 @@ TURKISH_Q = "Turcă Q"
 TURKISH_F = "Turcă F"
 UK = "Britanică"
 UKRAINIAN = "Ukraineană"
+UKRAINIAN_ENHANCED = "Ucraineană (îmbunătățită)"
 UKRAINIAN_STUDENT = "Ukraineană (studențească)"
 US = "Statele Unite"
 US_ARABIC = "Engleză SUA (IBM Arabic 238_L)"
@@ -4279,6 +4382,7 @@ NORWEGIAN = "Норвежская"
 POLISH_214 = "Польская (214)"
 POLISH_PROGRAMMERS = "Польская (программистская)"
 PORTUGESE = "Португальская (Португалия)"
+PORTUGESE_BRAZILIAN_ABNT = "Португальская (Бразилия ABNT)"
 PORTUGESE_BRAZILIAN = "Португальская (Бразилия ABNT2)"
 ROMANIAN_LEGACY = "Румынская (традиционная)"
 ROMANIAN_STANDARD = "Румынская (стандартная)"
@@ -4302,6 +4406,7 @@ TURKISH_Q = "Турецкая Q"
 TURKISH_F = "Турецкая F"
 UK = "Британская"
 UKRAINIAN = "Украинская"
+UKRAINIAN_ENHANCED = "Украинская (расширенная)"
 UKRAINIAN_STUDENT = "Украинская (студенческая)"
 US = "США"
 US_ARABIC = "США английская табличная для IBM арабского 238_L"
@@ -4439,6 +4544,7 @@ NORWEGIAN = "Norveççe"
 POLISH_214 = "Polonezce (214)"
 POLISH_PROGRAMMERS = "Polonezce (Programcılar)"
 PORTUGESE = "Portekizce (Portekiz)"
+PORTUGESE_BRAZILIAN_ABNT = "Portekizce (Brezilya ABNT)"
 PORTUGESE_BRAZILIAN = "Portekizce (Brezilya ABNT2)"
 ROMANIAN_LEGACY = "Rumence (Eski)"
 ROMANIAN_STANDARD = "Rumence (Standart)"
@@ -4462,6 +4568,7 @@ TURKISH_Q = "Türkçe Q"
 TURKISH_F = "Türkçe F"
 UK = "Birleşik Krallık"
 UKRAINIAN = "Ukraynaca"
+UKRAINIAN_ENHANCED = "Ukraynaca (Gelişmiş)"
 UKRAINIAN_STUDENT = "Ukraynaca (Öğrenci)"
 US = "Amerika Birleşik Devletleri"
 US_ARABIC = "ABD İngilizcesi (IBM Arapça 238_L)"
