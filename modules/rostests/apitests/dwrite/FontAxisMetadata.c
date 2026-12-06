@@ -4301,6 +4301,97 @@ done:
         IDWriteFontFile_Release(file);
 }
 
+static void test_svg_glyph_image_data(IDWriteFactory7 *factory, const WCHAR *path, BOOL compressed, BOOL vertical)
+{
+    static const UINT32 codepoints[] = {'A', '!', 'B'};
+    static const UINT32 sizes[] = {0, 16, 2048};
+    static const BYTE plain_signature[] = {'<', 's', 'v', 'g'};
+    static const BYTE gzip_signature[] = {0x1f, 0x8b, 8, 0};
+    const BYTE *signature = compressed ? gzip_signature : plain_signature;
+    UINT32 image_size = compressed ? 179 : 241;
+    IDWriteFontFaceReference1 *reference;
+    DWRITE_GLYPH_IMAGE_FORMATS formats;
+    UINT16 glyphs[ARRAYSIZE(codepoints)] = {0};
+    UINT32 id = 0, i, j;
+    IDWriteFontFace5 *face;
+    IDWriteFontFile *file;
+    HRESULT hr;
+
+    hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Creating SVG fixture %ls returned %#lx.\n", path, hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the SVG font reference returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+    IDWriteFontFaceReference1_Release(reference);
+    ok(hr == S_OK, "Creating the SVG font face returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    formats = IDWriteFontFace5_GetGlyphImageFormats(face);
+    ok(formats == (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_SVG),
+       "Unexpected SVG face formats %#x.\n", formats);
+    hr = IDWriteFontFace5_GetGlyphIndices(face, codepoints, ARRAYSIZE(codepoints), glyphs);
+    ok(hr == S_OK && glyphs[0] == 4 && glyphs[1] == 3 && glyphs[2] == 5,
+       "Mapping SVG fixture glyphs returned %#lx and %u, %u, %u.\n", hr, glyphs[0], glyphs[1], glyphs[2]);
+
+    for (i = 0; i < ARRAYSIZE(glyphs); ++i)
+    {
+        BOOL has_image = i < 2;
+        INT32 advance = !i ? 1000 : 0;
+        INT32 top = vertical ? (!i ? -1935 : -90) : -1638;
+        INT32 bottom = vertical ? (!i ? 565 : 2310) : 410;
+
+        formats = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE;
+        hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[i], 16, 0, &formats);
+        ok(hr == S_OK && formats == (has_image ? DWRITE_GLYPH_IMAGE_FORMATS_SVG : DWRITE_GLYPH_IMAGE_FORMATS_NONE),
+           "SVG glyph %u returned %#lx, formats %#x.\n", glyphs[i], hr, formats);
+        for (j = 0; j < ARRAYSIZE(sizes); ++j)
+        {
+            DWRITE_GLYPH_IMAGE_DATA data = {0};
+            void *context = &data;
+
+            hr = IDWriteFontFace5_GetGlyphImageData(face, glyphs[i], sizes[j],
+                    DWRITE_GLYPH_IMAGE_FORMATS_SVG, &data, &context);
+            ok(hr == S_OK && !context, "SVG glyph %u at %u ppem returned %#lx, context %p.\n",
+               glyphs[i], sizes[j], hr, context);
+            if (FAILED(hr))
+                continue;
+            if (!has_image)
+            {
+                ok(!data.imageData && !data.imageDataSize && !data.pixelsPerEm,
+                   "SVG glyph %u outside the document returned data.\n", glyphs[i]);
+            }
+            else
+            {
+                ok(data.imageData && data.imageDataSize == image_size &&
+                   !memcmp(data.imageData, signature, sizeof(plain_signature)),
+                   "SVG glyph %u returned %u bytes.\n", glyphs[i], data.imageDataSize);
+                ok(data.pixelsPerEm == 2048 && !data.pixelSize.width && !data.pixelSize.height,
+                   "SVG glyph %u returned %u ppem and pixel size %ux%u.\n", glyphs[i],
+                   data.pixelsPerEm, data.pixelSize.width, data.pixelSize.height);
+                ok(!data.horizontalLeftOrigin.x && !data.horizontalLeftOrigin.y &&
+                   data.horizontalRightOrigin.x == advance && !data.horizontalRightOrigin.y &&
+                   data.verticalTopOrigin.x == advance / 2 && data.verticalTopOrigin.y == top &&
+                   data.verticalBottomOrigin.x == advance / 2 && data.verticalBottomOrigin.y == bottom,
+                   "SVG glyph %u returned unexpected origins.\n", glyphs[i]);
+                if (!i && !j)
+                    id = data.uniqueDataId;
+                ok(data.uniqueDataId == id, "A shared SVG document returned ID %u, expected %u.\n",
+                   data.uniqueDataId, id);
+            }
+            if (data.imageData)
+                IDWriteFontFace5_ReleaseGlyphImageData(face, context);
+        }
+    }
+
+    IDWriteFontFace5_Release(face);
+}
+
 static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
@@ -4550,6 +4641,20 @@ START_TEST(FontAxisMetadata)
         for (i = 0; i < ARRAYSIZE(bitmap_metrics); ++i)
             if (make_font_path(path, ARRAYSIZE(path), directory, bitmap_metrics[i].filename))
                 test_png_glyph_image_data(factory, path, &bitmap_metrics[i]);
+    }
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_SVG_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+    {
+        WCHAR path[MAX_PATH];
+
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"PLAIN.TTF"))
+            test_svg_glyph_image_data(factory, path, FALSE, FALSE);
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"GZIP.TTF"))
+            test_svg_glyph_image_data(factory, path, TRUE, FALSE);
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"VPLAIN.TTF"))
+            test_svg_glyph_image_data(factory, path, FALSE, TRUE);
+        if (make_font_path(path, ARRAYSIZE(path), directory, L"VGZIP.TTF"))
+            test_svg_glyph_image_data(factory, path, TRUE, TRUE);
     }
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_SPARSE_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
