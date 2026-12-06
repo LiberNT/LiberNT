@@ -52,10 +52,16 @@
 #endif
 
 #ifdef CONSOLE
+#ifdef WIDE_SCANF
+#define _GETC_FUNC_(file) _getwch()
+#define _GETC_(file) (consumed++, _getwch())
+#define _UNGETC_(nch, file) do { _ungetwch(nch); consumed--; } while(0)
+#else
 #define _GETC_FUNC_(file) _getch()
-#define _STRTOD_NAME_(func) console_ ## func
 #define _GETC_(file) (consumed++, _getch())
 #define _UNGETC_(nch, file) do { _ungetch(nch); consumed--; } while(0)
+#endif
+#define _STRTOD_NAME_(func) console_ ## func
 #define _LOCK_FILE_(file) _lock_file(stdin)
 #define _UNLOCK_FILE_(file) _unlock_file(stdin)
 #ifdef WIDE_SCANF

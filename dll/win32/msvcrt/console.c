@@ -191,7 +191,7 @@ int CDECL _getch_nolock(void)
 
             if (ir.Event.KeyEvent.uChar.AsciiChar)
             {
-                retval = ir.Event.KeyEvent.uChar.AsciiChar;
+                retval = (unsigned char)ir.Event.KeyEvent.uChar.AsciiChar;
                 break;
             }
 
