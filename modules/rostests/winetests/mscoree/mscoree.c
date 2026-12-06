@@ -301,6 +301,106 @@ static void test_versioninfo(void)
     ok(hr == E_POINTER, "CorIsLatestSvc returned %08lx\n", hr);
 }
 
+static void test_requested_runtime_info_buffers(void)
+{
+    static const WCHAR v4_0cap[] = L"V4.0.30319";
+    WCHAR path[MAX_PATH], version[MAX_PATH], root[MAX_PATH];
+    DWORD path_len, size, root_size, root_len, version_len;
+    HRESULT hr;
+    LONG res;
+
+    root_size = sizeof(root);
+    res = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\.NETFramework", L"InstallRoot",
+                       RRF_RT_REG_SZ, NULL, root, &root_size);
+    if (res != ERROR_SUCCESS)
+    {
+        skip("No .NET install root: %ld\n", res);
+        return;
+    }
+    root_len = lstrlenW(root) + 1;
+    version_len = ARRAY_SIZE(v4_0);
+
+    path_len = size = 0xdeadbeef;
+    path[0] = version[0] = 0xffff;
+    hr = pGetRequestedRuntimeInfo(NULL, v4_0, NULL, 0, 0, path, MAX_PATH, &path_len, version, MAX_PATH, &size);
+    if (hr == CLR_E_SHIM_RUNTIME)
+    {
+        skip(".NET 4.0 runtime is not installed\n");
+        return;
+    }
+    ok(hr == S_OK, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+    ok(path_len == root_len, "path_len is %lu, expected %lu\n", path_len, root_len);
+    ok(size == version_len, "size is %lu, expected %lu\n", size, version_len);
+    ok(!wcscmp(path, root), "path is %s, expected %s\n", wine_dbgstr_w(path), wine_dbgstr_w(root));
+    ok(!wcscmp(version, v4_0), "version is %s\n", wine_dbgstr_w(version));
+
+    path_len = size = 0xdeadbeef;
+    path[0] = version[0] = 0xffff;
+    hr = pGetRequestedRuntimeInfo(NULL, v4_0cap, NULL, 0, 0, path, root_len, &path_len, version, version_len, &size);
+    ok(hr == S_OK, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+    ok(path_len == root_len, "path_len is %lu, expected %lu\n", path_len, root_len);
+    ok(size == version_len, "size is %lu, expected %lu\n", size, version_len);
+    ok(!wcscmp(path, root), "path is %s, expected %s\n", wine_dbgstr_w(path), wine_dbgstr_w(root));
+    ok(!wcscmp(version, v4_0cap), "version is %s\n", wine_dbgstr_w(version));
+
+    path_len = size = 0xdeadbeef;
+    path[0] = version[0] = 0xffff;
+    hr = pGetRequestedRuntimeInfo(NULL, v4_0, NULL, 0, 0, path, root_len - 1, &path_len, version, version_len - 1, &size);
+    ok(hr == E_NOT_SUFFICIENT_BUFFER, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+    ok(path_len == root_len, "path_len is %lu, expected %lu\n", path_len, root_len);
+    ok(size == version_len, "size is %lu, expected %lu\n", size, version_len);
+    ok(path[0] == 0xffff, "path was written: %s\n", wine_dbgstr_w(path));
+    ok(version[0] == 0xffff, "version was written: %s\n", wine_dbgstr_w(version));
+
+    path_len = size = 0xdeadbeef;
+    path[0] = version[0] = 0xffff;
+    hr = pGetRequestedRuntimeInfo(NULL, v4_0, NULL, 0, 0, path, 1, &path_len, version, MAX_PATH, &size);
+    ok(hr == E_NOT_SUFFICIENT_BUFFER, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+    ok(path_len == root_len, "path_len is %lu, expected %lu\n", path_len, root_len);
+    ok(size == version_len, "size is %lu, expected %lu\n", size, version_len);
+    ok(path[0] == 0xffff, "path was written: %s\n", wine_dbgstr_w(path));
+    ok(!wcscmp(version, v4_0), "version is %s\n", wine_dbgstr_w(version));
+
+    path_len = size = 0xdeadbeef;
+    path[0] = version[0] = 0xffff;
+    hr = pGetRequestedRuntimeInfo(NULL, v4_0, NULL, 0, 0, path, MAX_PATH, &path_len, version, 1, &size);
+    ok(hr == E_NOT_SUFFICIENT_BUFFER, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+    ok(path_len == root_len, "path_len is %lu, expected %lu\n", path_len, root_len);
+    ok(size == version_len, "size is %lu, expected %lu\n", size, version_len);
+    ok(!wcscmp(path, root), "path is %s, expected %s\n", wine_dbgstr_w(path), wine_dbgstr_w(root));
+    ok(version[0] == 0xffff, "version was written: %s\n", wine_dbgstr_w(version));
+
+    path_len = size = 0xdeadbeef;
+    hr = pGetRequestedRuntimeInfo(NULL, v4_0, NULL, 0, 0, NULL, MAX_PATH, &path_len, NULL, MAX_PATH, &size);
+    ok(hr == S_OK, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+    ok(path_len == root_len, "path_len is %lu, expected %lu\n", path_len, root_len);
+    ok(size == version_len, "size is %lu, expected %lu\n", size, version_len);
+
+    path_len = size = 0xdeadbeef;
+    hr = pGetRequestedRuntimeInfo(NULL, v4_0, NULL, 0, 0, NULL, 0, &path_len, NULL, 0, &size);
+    ok(hr == E_NOT_SUFFICIENT_BUFFER, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+    ok(path_len == root_len, "path_len is %lu, expected %lu\n", path_len, root_len);
+    ok(size == version_len, "size is %lu, expected %lu\n", size, version_len);
+
+    hr = pGetRequestedRuntimeInfo(NULL, v4_0, NULL, 0, 0, NULL, 0, NULL, NULL, 0, NULL);
+    ok(hr == E_NOT_SUFFICIENT_BUFFER, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+
+    path_len = size = 0xdeadbeef;
+    path[0] = version[0] = 0xffff;
+    hr = pGetRequestedRuntimeInfo(NULL, L"v9.9.9999", NULL, 0, 0, path, MAX_PATH, &path_len, version, MAX_PATH, &size);
+    ok(hr == CLR_E_SHIM_RUNTIME, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+    ok(path_len == 0, "path_len is %lu\n", path_len);
+    ok(size == 0, "size is %lu\n", size);
+    ok(path[0] == 0xffff, "path was written: %s\n", wine_dbgstr_w(path));
+    ok(version[0] == 0xffff, "version was written: %s\n", wine_dbgstr_w(version));
+
+    path_len = size = 0xdeadbeef;
+    hr = pGetRequestedRuntimeInfo(NULL, L".", NULL, 0, 0, NULL, 0, &path_len, NULL, 0, &size);
+    ok(hr == CLR_E_SHIM_RUNTIME, "GetRequestedRuntimeInfo returned %08lx\n", hr);
+    ok(path_len == 0, "path_len is %lu\n", path_len);
+    ok(size == 0, "size is %lu\n", size);
+}
+
 static void test_loadlibraryshim(void)
 {
     const WCHAR v2_0[] = {'v','2','.','0','.','5','0','7','2','7',0};
@@ -925,6 +1025,7 @@ START_TEST(mscoree)
     }
 
     test_versioninfo();
+    test_requested_runtime_info_buffers();
     test_loadlibraryshim();
     test_createconfigstream();
     test_createinstance();

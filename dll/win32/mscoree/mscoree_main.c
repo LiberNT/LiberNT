@@ -20,6 +20,9 @@
  */
 
 #include <stdarg.h>
+#ifdef __REACTOS__
+#include <assert.h>
+#endif
 
 #define COBJMACROS
 #include "windef.h"
@@ -413,11 +416,68 @@ HRESULT WINAPI GetRequestedRuntimeInfo(LPCWSTR pExe, LPCWSTR pwszVersion, LPCWST
     HRESULT ret;
     ICLRRuntimeInfo *info;
     DWORD length_dummy;
+#ifdef __REACTOS__
+    WCHAR root[MAX_PATH], version[MAX_PATH];
+    DWORD root_size, version_size;
+#endif
 
     TRACE("(%s, %s, %s, 0x%08lx, 0x%08lx, %p, 0x%08lx, %p, %p, 0x%08lx, %p)\n", debugstr_w(pExe),
           debugstr_w(pwszVersion), debugstr_w(pConfigurationFile), startupFlags, runtimeInfoFlags, pDirectory,
           dwDirectory, dwDirectoryLength, pVersion, cchBuffer, dwlength);
 
+#ifdef __REACTOS__
+    if (!dwDirectoryLength) dwDirectoryLength = &length_dummy;
+
+    if (!dwlength) dwlength = &length_dummy;
+
+    ret = get_runtime_info(pExe, pwszVersion, pConfigurationFile, NULL, startupFlags, runtimeInfoFlags, TRUE, &info);
+
+    if (FAILED(ret))
+    {
+        *dwDirectoryLength = 0;
+        *dwlength = 0;
+        return ret;
+    }
+
+    version_size = ARRAY_SIZE(version);
+    ret = ICLRRuntimeInfo_GetVersionString(info, version, &version_size);
+    ICLRRuntimeInfo_Release(info);
+
+    if (FAILED(ret))
+    {
+        *dwDirectoryLength = 0;
+        *dwlength = 0;
+        return ret;
+    }
+
+    if (!get_install_root(root))
+    {
+        ERR("error reading registry key for installroot\n");
+        *dwDirectoryLength = 0;
+        *dwlength = 0;
+        return E_FAIL;
+    }
+
+    if (pwszVersion)
+        version[0] = pwszVersion[0];
+
+    root_size = lstrlenW(root) + 1;
+    assert(version_size == lstrlenW(version) + 1);
+
+    if (pDirectory && dwDirectory >= root_size)
+        memcpy(pDirectory, root, root_size * sizeof(WCHAR));
+    if (pVersion && cchBuffer >= version_size)
+        memcpy(pVersion, version, version_size * sizeof(WCHAR));
+
+    *dwDirectoryLength = root_size;
+    *dwlength = version_size;
+
+    if (dwDirectory < root_size || cchBuffer < version_size)
+        return E_NOT_SUFFICIENT_BUFFER;
+
+    return S_OK;
+}
+#else
     if (!dwDirectoryLength) dwDirectoryLength = &length_dummy;
 
     if (!dwlength) dwlength = &length_dummy;
@@ -443,6 +503,7 @@ HRESULT WINAPI GetRequestedRuntimeInfo(LPCWSTR pExe, LPCWSTR pwszVersion, LPCWST
 
     return ret;
 }
+#endif
 
 HRESULT WINAPI GetRequestedRuntimeVersion(LPWSTR pExe, LPWSTR pVersion, DWORD cchBuffer, DWORD *dwlength)
 {
@@ -451,7 +512,23 @@ HRESULT WINAPI GetRequestedRuntimeVersion(LPWSTR pExe, LPWSTR pVersion, DWORD cc
     if(!dwlength)
         return E_POINTER;
 
+#ifdef __REACTOS__
+    {
+        ICLRRuntimeInfo *info;
+        HRESULT ret;
+
+        ret = get_runtime_info(pExe, NULL, NULL, NULL, 0, 0, TRUE, &info);
+        if (FAILED(ret))
+            return ret;
+
+        *dwlength = cchBuffer;
+        ret = ICLRRuntimeInfo_GetVersionString(info, pVersion, dwlength);
+        ICLRRuntimeInfo_Release(info);
+        return ret;
+    }
+#else
     return GetRequestedRuntimeInfo(pExe, NULL, NULL, 0, 0, NULL, 0, NULL, pVersion, cchBuffer, dwlength);
+#endif
 }
 
 HRESULT WINAPI GetRealProcAddress(LPCSTR procname, void **ppv)
