@@ -41,6 +41,9 @@
 #include FT_TRUETYPE_TABLES_H
 #include FT_SIZES_H
 #include FT_MULTIPLE_MASTERS_H
+#ifdef __REACTOS__
+#include FT_PARAMETER_TAGS_H
+#endif
 #endif /* HAVE_FT2BUILD_H */
 
 #include "ntstatus.h"
@@ -110,7 +113,6 @@ typedef struct
 #define pFT_Load_Glyph FT_Load_Glyph
 #define pFT_Matrix_Multiply FT_Matrix_Multiply
 #define pFT_MulDiv FT_MulDiv
-#define pFT_New_Memory_Face FT_New_Memory_Face
 #define pFT_New_Size FT_New_Size
 #define pFT_Outline_Copy FT_Outline_Copy
 #define pFT_Outline_Decompose FT_Outline_Decompose
@@ -353,9 +355,21 @@ static NTSTATUS create_font_object(void *args)
     FT_Error fterror;
 
 #ifdef __REACTOS__
+    FT_Parameter parameter = {FT_PARAM_TAG_IGNORE_TRUETYPE_VVAR, NULL};
+    const FT_Open_Args open_args =
+    {
+        .flags = FT_OPEN_MEMORY | FT_OPEN_PARAMS,
+        .memory_base = params->data,
+        .memory_size = params->size,
+        .num_params = 1,
+        .params = &parameter,
+    };
+
     EnterCriticalSection(&library_cs);
-#endif
+    fterror = FT_Open_Face(library, &open_args, params->index, &face);
+#else
     fterror = pFT_New_Memory_Face(library, params->data, params->size, params->index, &face);
+#endif
     if (!fterror && params->axis_value_count)
     {
         fterror = set_font_axis_coordinates(face, params->axis_values, params->axis_value_count);
