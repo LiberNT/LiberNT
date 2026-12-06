@@ -36,6 +36,7 @@ KMT_TESTFUNC Test_FsRtlUncProvider;
 KMT_TESTFUNC Test_NtfsTxfRecovery;
 KMT_TESTFUNC Test_FltMgrLoad;
 KMT_TESTFUNC Test_FltMgrReg;
+KMT_TESTFUNC Test_FltStab;
 KMT_TESTFUNC Test_HidPDescription;
 KMT_TESTFUNC Test_IoAddDeviceUnload;
 KMT_TESTFUNC Test_IoStartStateOrder;
@@ -171,6 +172,7 @@ const KMT_TEST TestList[] =
     { "NtfsTxfRecovery",              Test_NtfsTxfRecovery },
     { "-FltMgrLoad",                  Test_FltMgrLoad }, // TODO: WIP/untested/crashes.
     { "-FltMgrReg",                   Test_FltMgrReg }, // TODO: WIP/untested/crashes.
+    { "FltStab",                      Test_FltStab },
     { "HidPDescription",              Test_HidPDescription },
     { "IoAddDeviceUnload",            Test_IoAddDeviceUnload },
     { "IoStartStateOrder",            Test_IoStartStateOrder },
