@@ -65,6 +65,44 @@ EnablePrivilege(
     return NT_SUCCESS(NtAdjustPrivilegesToken(*Token, FALSE, &Privilege, sizeof(Privilege), NULL, &ReturnLength));
 }
 
+#define MISSING_NAME            L"LiberNTMissingVariable"
+#define MISSING_GUID            L"{5f2a6c1e-3b7d-4e19-9a41-6c0d2e8b715a}"
+
+static VOID
+TestDeleteMissing(VOID)
+{
+    static const ULONG Attributes[] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(MISSING_NAME);
+    UNICODE_STRING GuidText = RTL_CONSTANT_STRING(MISSING_GUID);
+    GUID Guid;
+    NTSTATUS Status;
+    BOOL Result;
+    DWORD Error;
+    ULONG i;
+
+    ok_hex(RtlGUIDFromString(&GuidText, &Guid), STATUS_SUCCESS);
+    for (i = 0; i < ARRAYSIZE(Attributes); i++)
+    {
+        Status = NtSetSystemEnvironmentValueEx(&Name, &Guid, NULL, 0, Attributes[i]);
+        SetLastError(0xdeadbeef);
+        Result = SetFirmwareEnvironmentVariableExW(MISSING_NAME, MISSING_GUID, NULL, 0, Attributes[i]);
+        Error = GetLastError();
+        if (Attributes[i] & VARIABLE_ATTRIBUTE_NON_VOLATILE)
+        {
+            ok(Status == STATUS_VARIABLE_NOT_FOUND, "attributes %lu: status 0x%08lx\n", Attributes[i], Status);
+            ok(!Result && Error == ERROR_ENVVAR_NOT_FOUND, "attributes %lu: %d/%lu\n", Attributes[i], Result, Error);
+        }
+        else
+        {
+            ok(Status == STATUS_INVALID_PARAMETER, "attributes %lu: status 0x%08lx\n", Attributes[i], Status);
+            ok(!Result && Error == ERROR_INVALID_PARAMETER, "attributes %lu: %d/%lu\n", Attributes[i], Result, Error);
+        }
+    }
+    SetLastError(0xdeadbeef);
+    ok(!SetFirmwareEnvironmentVariableW(MISSING_NAME, MISSING_GUID, NULL, 0), "deleting a missing variable succeeded\n");
+    ok_long(GetLastError(), ERROR_ENVVAR_NOT_FOUND);
+}
+
 START_TEST(UEFIBootOption)
 {
     USHORT Order[ORDER_MAX + 1], Updated[ORDER_MAX + 1], Read[ORDER_MAX + 1];
@@ -84,6 +122,7 @@ START_TEST(UEFIBootOption)
         skip("The system environment privilege cannot be enabled\n");
         return;
     }
+    TestDeleteMissing();
 
     Attributes = 0;
     OrderSize = GetFirmwareEnvironmentVariableExW(L"BootOrder", EFI_GLOBAL_GUID, Order, sizeof(Order) - sizeof(USHORT),

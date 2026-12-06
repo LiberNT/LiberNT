@@ -2733,7 +2733,8 @@ NtSetSystemEnvironmentValueEx(
         return STATUS_INVALID_PARAMETER_4;
     }
 
-    if ((VendorGuid == NULL) || ((Value == NULL) && (ValueLength != 0)))
+    if ((VendorGuid == NULL) || ((Value == NULL) && (ValueLength != 0)) ||
+        !(Attributes & VARIABLE_ATTRIBUTE_NON_VOLATILE))
     {
         return STATUS_INVALID_PARAMETER;
     }
