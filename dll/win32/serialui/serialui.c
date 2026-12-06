@@ -162,7 +162,7 @@ SerialPortExists(LPCWSTR lpszDevice, LPWSTR Key, SIZE_T Count)
 
 	for (Index = 0; !Found; Index++)
 	{
-		NameLength = _countof(Name);
+		NameLength = ARRAYSIZE(Name);
 		DataSize = sizeof(Data) - sizeof(WCHAR);
 		if (RegEnumValueW(hKey, Index, Name, &NameLength, NULL, &Type, (LPBYTE)Data, &DataSize) == ERROR_NO_MORE_ITEMS)
 			break;
@@ -196,7 +196,7 @@ DWORD WINAPI drvSetDefaultCommConfigW(LPCWSTR lpszDevice,
 		return ERROR_INSUFFICIENT_BUFFER;
 	}
 
-	if (!SerialPortExists(lpszDevice, Key, _countof(Key)))
+	if (!SerialPortExists(lpszDevice, Key, ARRAYSIZE(Key)))
 		return ERROR_BADKEY;
 
 	Dcb = &lpCommConfig->dcb;
@@ -222,7 +222,7 @@ DWORD WINAPI drvSetDefaultCommConfigW(LPCWSTR lpszDevice,
 	else
 		Flow = L"";
 
-	if (FAILED(StringCchPrintfW(Value, _countof(Value), L"%ld,%c,%d,%s,%s",
+	if (FAILED(StringCchPrintfW(Value, ARRAYSIZE(Value), L"%ld,%c,%d,%s,%s",
 	                            (LONG)Dcb->BaudRate, Parity, Dcb->ByteSize, StopBits, Flow)))
 	{
 		return ERROR_INVALID_PARAMETER;
@@ -256,7 +256,7 @@ DWORD WINAPI drvGetDefaultCommConfigW(LPCWSTR lpszDevice,
 		return ERROR_INSUFFICIENT_BUFFER;
 	}
 
-	if (!SerialPortExists(lpszDevice, Key, _countof(Key)))
+	if (!SerialPortExists(lpszDevice, Key, ARRAYSIZE(Key)))
 		return ERROR_BADKEY;
 
 	*lpdwSize = sizeof(COMMCONFIG);
@@ -266,7 +266,7 @@ DWORD WINAPI drvGetDefaultCommConfigW(LPCWSTR lpszDevice,
 	lpCommConfig->dwProviderOffset = 0;
 	lpCommConfig->dwProviderSize = 0;
 
-	GetProfileStringW(L"ports", Key, L"9600,n,8,1", Value, _countof(Value));
+	GetProfileStringW(L"ports", Key, L"9600,n,8,1", Value, ARRAYSIZE(Value));
 	if (!BuildCommDCBW(Value, &lpCommConfig->dcb))
 		return GetLastError();
 
