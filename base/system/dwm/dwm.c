@@ -2925,7 +2925,7 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
                 break;
             }
         }
-        if (Button == DWM_CAPTION_BUTTONS && Edge != NULL &&
+        if (Edge != NULL &&
             X >= EdgeInset && X < Window->cx - EdgeInset)
         {
             s = DwmClientTopEdgePixel(Edge, Window, X, Row);
@@ -2934,6 +2934,8 @@ DwmBlendFrameBand(ULONG *Dest, const ULONG *Under, const ULONG *Source,
         if (Content)
         {
             Out = s & 0x00FFFFFFu;
+            if (Edge == NULL && Out == BackdropKey)
+                Out = Frame;
             if (UseBackdrop)
                 Out = DwmFrameMaterial(Out, Under[Index], Window, BackdropKey, ColorizationKey,
                                        Wallpaper != NULL ? &Wallpaper[Index] : NULL);
@@ -3741,6 +3743,8 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
     ULONG frameKey = 0, button;
     RECTL frameInterior = { 0, 0, 0, 0 };
     const ULONG *frameButtons[DWM_CAPTION_BUTTONS] = { NULL };
+    const ULONG *frameEdge = NULL;
+    LONG frameEdgeLines = 0, frameEdgeInset = 0;
 
     if (useFrame)
     {
@@ -3776,6 +3780,12 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
     if ((ULONG)srcCx > ((ULONG)-1) / sizeof(ULONG) ||
         srcStride < (ULONG)srcCx * sizeof(ULONG))
         return;
+
+    if (useFrame)
+    {
+        frameEdgeLines = DwmClientTopEdge(pix, material, &frameEdge);
+        frameEdgeInset = (LONG)min(material->CornerRadius, (ULONG)min(srcCx / 2, srcCy / 2));
+    }
 
     y0 = (dstY < clipT) ? clipT : dstY;
     y1 = (dstY + dstCy > clipB) ? clipB : dstY + dstCy;
@@ -3881,8 +3891,17 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                 ULONG frameInverse = 255u - min(255u, sourceAlpha * recip >> 16);
                 ULONG f = frameKey, red, green, blue;
                 BOOL content = sourceAlpha == 0 && (s & 0x00FFFFFFu) != 0;
+                BOOL edge = frameEdge != NULL && sy0 < frameEdgeLines &&
+                            sx0 >= frameEdgeInset && sx0 < srcCx - frameEdgeInset;
 
-                for (button = 0; button < DWM_CAPTION_BUTTONS; ++button)
+                if (edge)
+                {
+                    s = DwmClientTopEdgePixel(frameEdge, material, sx0, sy0) & 0x00FFFFFFu;
+                    sourceAlpha = 255;
+                    recip = 65536u;
+                    content = TRUE;
+                }
+                for (button = 0; !edge && button < DWM_CAPTION_BUTTONS; ++button)
                 {
                     const RECTL *Rect = &material->CaptionButtons[button];
 
@@ -3902,6 +3921,10 @@ DwmBlitScaled(ULONG *comp, LONG scrW,
                     blue = (s & 0xFFu) + (f & 0xFFu) * frameInverse / 255u;
 
                     s = (min(red, 255u) << 16) | (min(green, 255u) << 8) | min(blue, 255u);
+                }
+                else if (!edge && s == matKey)
+                {
+                    s = frameKey;
                 }
             }
             if (premultiplied)
