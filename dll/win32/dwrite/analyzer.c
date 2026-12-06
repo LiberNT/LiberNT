@@ -2710,6 +2710,23 @@ static UINT32 fallback_font_get_supported_length(IDWriteFont3 *font, IDWriteText
 }
 
 #ifdef __REACTOS__
+static UINT32 fallback_font_get_unsupported_length(IDWriteFont3 *font, IDWriteTextAnalysisSource *source,
+        UINT32 position, UINT32 length)
+{
+    struct text_source_context context;
+    UINT32 unmapped = 0;
+
+    if (FAILED(text_source_context_init(&context, source, position, length)))
+        return 0;
+    while (!text_source_get_next_u32_char(&context))
+    {
+        if (IDWriteFont3_HasCharacter(font, context.ch))
+            break;
+        unmapped += text_source_get_char_length(&context);
+    }
+    return unmapped;
+}
+
 static BOOL fallback_is_simplified_chinese(const WCHAR *name)
 {
     return !wcsicmp(name, L"zh") || !wcsicmp(name, L"zh-CN") || !wcsicmp(name, L"zh-SG") ||
@@ -2758,6 +2775,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     HRESULT hr;
 #ifdef __REACTOS__
     WCHAR user_locale[LOCALE_NAME_MAX_LENGTH];
+    UINT32 unmapped;
 #endif
 
     /* ~0u is a marker for system fallback data */
@@ -2803,6 +2821,9 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         return S_OK;
     }
 
+#ifdef __REACTOS__
+    unmapped = mapped;
+#endif
     /* Go through families in the mapping, use first family that supports some of the input. */
     for (i = 0; i < mapping->families_count; ++i)
     {
@@ -2811,6 +2832,15 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         {
             if (!(*ret_length = fallback_font_get_supported_length(font, source, position, mapped)))
             {
+#ifdef __REACTOS__
+                if (data == &system_fallback)
+                {
+                    UINT32 count = fallback_font_get_unsupported_length(font, source, position, unmapped);
+
+                    if (count)
+                        unmapped = count;
+                }
+#endif
                 IDWriteFont3_Release(font);
                 continue;
             }
@@ -2824,7 +2854,11 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
 
     /* Mapping was found, but either font couldn't be created or there's no font that supports given input. */
     *ret_font = NULL;
+#ifdef __REACTOS__
+    *ret_length = data == &system_fallback ? unmapped : length;
+#else
     *ret_length = length;
+#endif
 
     return S_OK;
 }
