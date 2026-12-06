@@ -108,6 +108,7 @@ list(APPEND SOURCE
     FindFileNames.c
     FileInfoByHandleEx.c
     FileObjectId.c
+    FiberFloatSwitch.c
     FindFiles.c
     FindPackagesByPackageFamily.c
     FLS.c
