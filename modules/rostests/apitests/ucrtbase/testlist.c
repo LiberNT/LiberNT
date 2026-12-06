@@ -236,6 +236,7 @@ extern void func_secure_streamout(void);
 extern void func_secure_scanstr(void);
 extern void func_secure_streamin(void);
 extern void func_secure_mbstok(void);
+extern void func_secure_mktemp(void);
 extern void func_secure_mbsset(void);
 extern void func_secure_vfmtout(void);
 extern void func_secure_mbslocale(void);
@@ -484,6 +485,7 @@ const struct test winetest_testlist[] =
     { "secure_scanstr", func_secure_scanstr },
     { "secure_streamin", func_secure_streamin },
     { "secure_mbstok", func_secure_mbstok },
+    { "secure_mktemp", func_secure_mktemp },
     { "secure_mbsset", func_secure_mbsset },
     { "secure_vfmtout", func_secure_vfmtout },
     { "secure_mbslocale", func_secure_mbslocale },
