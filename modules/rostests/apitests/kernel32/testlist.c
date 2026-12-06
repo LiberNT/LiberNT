@@ -26,6 +26,7 @@ extern void func_AuditAlarmApis(void);
 extern void func_BaseSetLastNTError(void);
 extern void func_BaseThreadInitThunk(void);
 extern void func_BackupReadWrite(void);
+extern void func_AnsiDateFormatEnumeration(void);
 extern void func_CalendarDateTime(void);
 extern void func_FatDateTimeConversion(void);
 extern void func_GregorianUtcConversion(void);
@@ -73,6 +74,17 @@ extern void func_CreateDirectoryReparse(void);
 extern void func_CreateDirectoryRoot(void);
 extern void func_CreateFileDirectory(void);
 extern void func_CreateProcess(void);
+extern void func_CustomLocaleAnsiEnumerationContext(void);
+extern void func_CustomLocaleCalendarContext(void);
+extern void func_CustomLocaleConversionContext(void);
+extern void func_SyntheticLocaleContext(void);
+extern void func_CustomLocaleFallbackContext(void);
+extern void func_CustomLocaleFormattingContext(void);
+extern void func_CustomLocaleQueryContext(void);
+extern void func_CustomLocaleResolutionContext(void);
+extern void func_CustomLocaleShortBufferContext(void);
+extern void func_CustomLocaleThreadContext(void);
+extern void func_CustomLocaleValidationContext(void);
 extern void func_FatFileSecurity(void);
 extern void func_BatchShellPath(void);
 extern void func_JobCloseAssign(void);
@@ -92,6 +104,16 @@ extern void func_EmulatedProcess(void);
 extern void func_dosdev(void);
 extern void func_DateTimeBufferSizes(void);
 extern void func_DateTimeFormatFlags(void);
+extern void func_CalendarEnumerationArguments(void);
+extern void func_DateMonthDayEnumeration(void);
+extern void func_DefaultLocaleNameBuffers(void);
+extern void func_SystemLocaleEnumerationFlags(void);
+extern void func_SystemLocaleInvariantEnumeration(void);
+extern void func_InstalledUILanguageEnumeration(void);
+extern void func_LanguageGroupStatus(void);
+extern void func_LanguageGroupLocaleCallbackStop(void);
+extern void func_NamedFormatFallback(void);
+extern void func_TimeEnumerationInvalidFlags(void);
 extern void func_EnumDateTimeFormats(void);
 extern void func_EnumSystemCodePages(void);
 extern void func_FindActCtxSectionStringW(void);
@@ -171,6 +193,9 @@ extern void func_StdHandleStartupFlags(void);
 extern void func_StreamRename(void);
 extern void func_StrippedImageLayout(void);
 extern void func_PosixRename(void);
+extern void func_LocaleNameAliasToLCID(void);
+extern void func_LocaleIdToNameBuffer(void);
+extern void func_LocaleIdToNameFlags(void);
 extern void func_LocaleNameToLCID(void);
 extern void func_lstrcpynW(void);
 extern void func_lstrlen(void);
@@ -323,6 +348,7 @@ const struct test winetest_testlist[] =
     { "BaseSetLastNTError",          func_BaseSetLastNTError },
     { "BaseThreadInitThunk",         func_BaseThreadInitThunk },
     { "BackupReadWrite",             func_BackupReadWrite },
+    { "AnsiDateFormatEnumeration", func_AnsiDateFormatEnumeration },
     { "CalendarDateTime",            func_CalendarDateTime },
     { "FatDateTimeConversion",       func_FatDateTimeConversion },
     { "GregorianUtcConversion",     func_GregorianUtcConversion },
@@ -370,6 +396,17 @@ const struct test winetest_testlist[] =
     { "CreateDirectoryRoot",         func_CreateDirectoryRoot },
     { "CreateFileDirectory",         func_CreateFileDirectory },
     { "CreateProcess",               func_CreateProcess },
+    { "CustomLocaleAnsiEnumerationContext", func_CustomLocaleAnsiEnumerationContext },
+    { "CustomLocaleCalendarContext", func_CustomLocaleCalendarContext },
+    { "SyntheticLocaleContext",    func_SyntheticLocaleContext },
+    { "CustomLocaleConversionContext", func_CustomLocaleConversionContext },
+    { "CustomLocaleFallbackContext", func_CustomLocaleFallbackContext },
+    { "CustomLocaleFormattingContext", func_CustomLocaleFormattingContext },
+    { "CustomLocaleQueryContext",   func_CustomLocaleQueryContext },
+    { "CustomLocaleResolutionContext", func_CustomLocaleResolutionContext },
+    { "CustomLocaleShortBufferContext", func_CustomLocaleShortBufferContext },
+    { "CustomLocaleThreadContext",  func_CustomLocaleThreadContext },
+    { "CustomLocaleValidationContext", func_CustomLocaleValidationContext },
     { "FatFileSecurity",             func_FatFileSecurity },
     { "BatchShellPath",              func_BatchShellPath },
     { "JobCloseAssign",              func_JobCloseAssign },
@@ -389,6 +426,16 @@ const struct test winetest_testlist[] =
     { "dosdev",                      func_dosdev },
     { "DateTimeBufferSizes",          func_DateTimeBufferSizes },
     { "DateTimeFormatFlags",         func_DateTimeFormatFlags },
+    { "CalendarEnumerationArguments", func_CalendarEnumerationArguments },
+    { "DefaultLocaleNameBuffers",   func_DefaultLocaleNameBuffers },
+    { "SystemLocaleEnumerationFlags", func_SystemLocaleEnumerationFlags },
+    { "SystemLocaleInvariantEnumeration", func_SystemLocaleInvariantEnumeration },
+    { "InstalledUILanguageEnumeration", func_InstalledUILanguageEnumeration },
+    { "LanguageGroupStatus", func_LanguageGroupStatus },
+    { "LanguageGroupLocaleCallbackStop", func_LanguageGroupLocaleCallbackStop },
+    { "DateMonthDayEnumeration",  func_DateMonthDayEnumeration },
+    { "NamedFormatFallback",       func_NamedFormatFallback },
+    { "TimeEnumerationInvalidFlags", func_TimeEnumerationInvalidFlags },
     { "EnumDateTimeFormats",         func_EnumDateTimeFormats },
     { "EnumSystemCodePages",         func_EnumSystemCodePages },
     { "FindActCtxSectionStringW",    func_FindActCtxSectionStringW },
@@ -468,6 +515,9 @@ const struct test winetest_testlist[] =
     { "StreamRename",                func_StreamRename },
     { "StrippedImageLayout",         func_StrippedImageLayout },
     { "PosixRename",                 func_PosixRename },
+    { "LocaleNameAliasToLCID",       func_LocaleNameAliasToLCID },
+    { "LocaleIdToNameBuffer",       func_LocaleIdToNameBuffer },
+    { "LocaleIdToNameFlags",        func_LocaleIdToNameFlags },
     { "LocaleNameToLCID",            func_LocaleNameToLCID },
     { "lstrcpynW",                   func_lstrcpynW },
     { "lstrlen",                     func_lstrlen },

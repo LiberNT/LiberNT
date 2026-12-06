@@ -2083,6 +2083,9 @@ LCID WINAPI ConvertDefaultLocale( LCID lcid )
     case LOCALE_SYSTEM_DEFAULT:
         lcid = GetSystemDefaultLCID();
         break;
+    case LOCALE_CUSTOM_UNSPECIFIED:
+        NlsValidateLocale(&lcid, 0);
+        break;
     case LOCALE_USER_DEFAULT:
     case LOCALE_NEUTRAL:
         lcid = GetUserDefaultLCID();
@@ -3620,6 +3623,7 @@ static BOOL NLS_EnumSystemLanguageGroups(ENUMLANGUAGEGROUP_CALLBACKS *lpProcs)
                               szValue, sizeof(szValue) ))
         {
             BOOL bInstalled = szValue[0] == '1';
+            DWORD groupFlags = bInstalled ? LGRPID_INSTALLED : LGRPID_SUPPORTED;
             LGRPID lgrpid = strtoulW( szNumber, NULL, 16 );
 
             TRACE("grpid %s (%sinstalled)\n", debugstr_w(szNumber),
@@ -3633,7 +3637,7 @@ static BOOL NLS_EnumSystemLanguageGroups(ENUMLANGUAGEGROUP_CALLBACKS *lpProcs)
                     szGrpName[0] = '\0';
 
                 if (lpProcs->procW)
-                    bContinue = lpProcs->procW( lgrpid, szNumber, szGrpName, lpProcs->dwFlags,
+                    bContinue = lpProcs->procW( lgrpid, szNumber, szGrpName, groupFlags,
                                                 lpProcs->lParam );
                 else
                 {
@@ -3647,7 +3651,7 @@ static BOOL NLS_EnumSystemLanguageGroups(ENUMLANGUAGEGROUP_CALLBACKS *lpProcs)
                     WideCharToMultiByte(CP_ACP, 0, szNumber, -1, szNumberA, sizeof(szNumberA), 0, 0);
                     WideCharToMultiByte(CP_ACP, 0, szGrpName, -1, szGrpNameA, sizeof(szGrpNameA), 0, 0);
 
-                    bContinue = lpProcs->procA( lgrpid, szNumberA, szGrpNameA, lpProcs->dwFlags,
+                    bContinue = lpProcs->procA( lgrpid, szNumberA, szGrpNameA, groupFlags,
                                                 lpProcs->lParam );
                 }
             }
@@ -3737,6 +3741,7 @@ BOOL WINAPI IsValidLanguageGroup(LGRPID lgrpid, DWORD dwFlags)
     HANDLE hKey;
 
 
+    if (!dwFlags) dwFlags = LGRPID_INSTALLED;
     switch (dwFlags)
     {
     case LGRPID_INSTALLED:
@@ -3785,9 +3790,8 @@ static BOOL NLS_EnumLanguageGroupLocales(ENUMLANGUAGEGROUPLOCALE_CALLBACKS *lpPr
     };
     WCHAR szNumber[10], szValue[4];
     HANDLE hKey;
-    BOOL bContinue = TRUE, bAlternate = FALSE;
-    LGRPID lgrpid;
-    ULONG ulIndex = 1;  /* Ignore default entry of 1st key */
+    UINT pass;
+    ULONG ulIndex;
 
     if (!lpProcs || !lpProcs->lgrpid || lpProcs->lgrpid > LGRPID_ARMENIAN)
     {
@@ -3806,57 +3810,39 @@ static BOOL NLS_EnumLanguageGroupLocales(ENUMLANGUAGEGROUPLOCALE_CALLBACKS *lpPr
     if (!hKey)
         WARN("NLS registry key not found. Please apply the default registry file 'wine.inf'\n");
 
-    while (bContinue)
+    for (pass = 0; pass < 2 && hKey; ++pass)
     {
-        if (NLS_RegEnumValue( hKey, ulIndex, szNumber, sizeof(szNumber),
-                              szValue, sizeof(szValue) ))
+        for (ulIndex = !pass; NLS_RegEnumValue( hKey, ulIndex, szNumber, sizeof(szNumber),
+                                               szValue, sizeof(szValue) ); ++ulIndex)
         {
-            lgrpid = strtoulW( szValue, NULL, 16 );
+            LGRPID group = strtoulW( szValue, NULL, 16 );
+            LCID lcid;
+            BOOL proceed;
 
             TRACE("lcid %s, grpid %d (%smatched)\n", debugstr_w(szNumber),
-                   lgrpid, lgrpid == lpProcs->lgrpid ? "" : "not ");
+                  group, group == lpProcs->lgrpid ? "" : "not ");
+            if (group != lpProcs->lgrpid) continue;
 
-            if (lgrpid == lpProcs->lgrpid)
-            {
-                LCID lcid;
+            lcid = strtoulW( szNumber, NULL, 16 );
 
-                lcid = strtoulW( szNumber, NULL, 16 );
-
-                /* FIXME: native returns extra text for a few (17/150) locales, e.g:
-                 * '00000437          ;Georgian'
-                 * At present we only pass the LCID string.
-                 */
-
-                if (lpProcs->procW)
-                    bContinue = lpProcs->procW( lgrpid, lcid, szNumber, lpProcs->lParam );
-                else
-                {
-                    char szNumberA[sizeof(szNumber)/sizeof(WCHAR)];
-
-                    WideCharToMultiByte(CP_ACP, 0, szNumber, -1, szNumberA, sizeof(szNumberA), 0, 0);
-
-                    bContinue = lpProcs->procA( lgrpid, lcid, szNumberA, lpProcs->lParam );
-                }
-            }
-
-            ulIndex++;
-        }
-        else
-        {
-            /* Finished enumerating this key */
-            if (!bAlternate)
-            {
-                /* Enumerate alternate sorts also */
-                hKey = NLS_RegOpenKey( hKey, szAlternateSortsKeyName );
-                bAlternate = TRUE;
-                ulIndex = 0;
-            }
+            if (lpProcs->procW)
+                proceed = lpProcs->procW( group, lcid, szNumber, lpProcs->lParam );
             else
-                bContinue = FALSE; /* Finished both keys */
+            {
+                char number[ARRAY_SIZE(szNumber)];
+
+                WideCharToMultiByte( CP_ACP, 0, szNumber, -1, number, sizeof(number), NULL, NULL );
+                proceed = lpProcs->procA( group, lcid, number, lpProcs->lParam );
+            }
+            if (!proceed) break;
         }
 
-        if (!bContinue)
-            break;
+        if (!pass)
+        {
+            HANDLE alternate = NLS_RegOpenKey( hKey, szAlternateSortsKeyName );
+            NtClose( hKey );
+            hKey = alternate;
+        }
     }
 
     if (hKey)
@@ -4015,65 +4001,14 @@ BOOL WINAPI SetUserGeoID( GEOID GeoID )
     return TRUE;
 }
 
-typedef struct
-{
-    union
-    {
-        UILANGUAGE_ENUMPROCA procA;
-        UILANGUAGE_ENUMPROCW procW;
-    } u;
-    DWORD flags;
-    LONG_PTR param;
-} ENUM_UILANG_CALLBACK;
-
-static BOOL CALLBACK enum_uilang_proc_a( HMODULE hModule, LPCSTR type,
-                                         LPCSTR name, WORD LangID, LONG_PTR lParam )
-{
-    ENUM_UILANG_CALLBACK *enum_uilang = (ENUM_UILANG_CALLBACK *)lParam;
-    char buf[20];
-
-    sprintf(buf, "%08x", (UINT)LangID);
-    return enum_uilang->u.procA( buf, enum_uilang->param );
-}
-
-static BOOL CALLBACK enum_uilang_proc_w( HMODULE hModule, LPCWSTR type,
-                                         LPCWSTR name, WORD LangID, LONG_PTR lParam )
-{
-    static const WCHAR formatW[] = {'%','0','8','x',0};
-    ENUM_UILANG_CALLBACK *enum_uilang = (ENUM_UILANG_CALLBACK *)lParam;
-    WCHAR buf[20];
-
-    sprintfW( buf, formatW, (UINT)LangID );
-    return enum_uilang->u.procW( buf, enum_uilang->param );
-}
+BOOL WINAPI Internal_EnumUILanguages(UILANGUAGE_ENUMPROCW proc, DWORD flags, LONG_PTR param, BOOL unicode);
 
 /******************************************************************************
  *           EnumUILanguagesA (KERNEL32.@)
  */
 BOOL WINAPI EnumUILanguagesA(UILANGUAGE_ENUMPROCA pUILangEnumProc, DWORD dwFlags, LONG_PTR lParam)
 {
-    ENUM_UILANG_CALLBACK enum_uilang;
-
-    TRACE("%p, %x, %lx\n", pUILangEnumProc, dwFlags, lParam);
-
-    if(!pUILangEnumProc) {
-	SetLastError(ERROR_INVALID_PARAMETER);
-	return FALSE;
-    }
-    if(dwFlags) {
-	SetLastError(ERROR_INVALID_FLAGS);
-	return FALSE;
-    }
-
-    enum_uilang.u.procA = pUILangEnumProc;
-    enum_uilang.flags = dwFlags;
-    enum_uilang.param = lParam;
-
-    /* TODO: call kernelbase Internal_EnumUILanguages once it lists the installed UI languages; this lists the legacy kernel32 locale resources */
-    EnumResourceLanguagesA( kernel32_handle, (LPCSTR)RT_STRING,
-                            (LPCSTR)LOCALE_ILANGUAGE, enum_uilang_proc_a,
-                            (LONG_PTR)&enum_uilang);
-    return TRUE;
+    return Internal_EnumUILanguages((UILANGUAGE_ENUMPROCW)pUILangEnumProc, dwFlags, lParam, FALSE);
 }
 
 /******************************************************************************
@@ -4081,29 +4016,7 @@ BOOL WINAPI EnumUILanguagesA(UILANGUAGE_ENUMPROCA pUILangEnumProc, DWORD dwFlags
  */
 BOOL WINAPI EnumUILanguagesW(UILANGUAGE_ENUMPROCW pUILangEnumProc, DWORD dwFlags, LONG_PTR lParam)
 {
-    ENUM_UILANG_CALLBACK enum_uilang;
-
-    TRACE("%p, %x, %lx\n", pUILangEnumProc, dwFlags, lParam);
-
-
-    if(!pUILangEnumProc) {
-	SetLastError(ERROR_INVALID_PARAMETER);
-	return FALSE;
-    }
-    if(dwFlags) {
-	SetLastError(ERROR_INVALID_FLAGS);
-	return FALSE;
-    }
-
-    enum_uilang.u.procW = pUILangEnumProc;
-    enum_uilang.flags = dwFlags;
-    enum_uilang.param = lParam;
-
-    /* TODO: forward to kernelbase EnumUILanguagesW once it lists the installed UI languages; this lists the legacy kernel32 locale resources */
-    EnumResourceLanguagesW( kernel32_handle, (LPCWSTR)RT_STRING,
-                            (LPCWSTR)LOCALE_ILANGUAGE, enum_uilang_proc_w,
-                            (LONG_PTR)&enum_uilang);
-    return TRUE;
+    return Internal_EnumUILanguages(pUILangEnumProc, dwFlags, lParam, TRUE);
 }
 
 enum locationkind {
