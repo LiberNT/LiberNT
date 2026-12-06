@@ -1633,7 +1633,7 @@ static UINT32 get_opentype_language(const WCHAR *locale)
     return language;
 }
 
-static void get_number_substitutes(IDWriteNumberSubstitution *substitution, BOOL is_rtl, WCHAR *digits)
+static void get_number_substitutes(IDWriteNumberSubstitution *substitution, WCHAR *digits)
 {
     struct dwrite_numbersubstitution *numbersubst = unsafe_impl_from_IDWriteNumberSubstitution(substitution);
     DWRITE_NUMBER_SUBSTITUTION_METHOD method;
@@ -1704,7 +1704,7 @@ static void get_number_substitutes(IDWriteNumberSubstitution *substitution, BOOL
         method = DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE;
     }
 
-    if ((method == DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL && !is_rtl) || method == DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE)
+    if (method == DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE)
         digits[0] = 0;
 }
 
@@ -1746,7 +1746,7 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphs(IDWriteTextAnalyzer2 *iface,
 
     analyzer_dump_user_features(features, feature_range_lengths, feature_ranges);
 
-    get_number_substitutes(substitution, is_rtl, digits);
+    get_number_substitutes(substitution, digits);
     font_obj = unsafe_impl_from_IDWriteFontFace(fontface);
     glyph_count = max(max_glyph_count, length);
 
