@@ -9816,6 +9816,7 @@ static void test_UnpackFontFile(void)
     } cases[] =
     {
         {DWRITE_CONTAINER_TYPE_WOFF, container_fixture_woff, sizeof(container_fixture_woff)},
+        {DWRITE_CONTAINER_TYPE_WOFF2, container_fixture_woff2, sizeof(container_fixture_woff2)},
     };
     IDWriteFontFileStream *stream, *second;
     const void *fragment;

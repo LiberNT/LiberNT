@@ -2061,11 +2061,11 @@ static HRESULT WINAPI dwritefactory5_UnpackFontFile(IDWriteFactory7 *iface, DWRI
     *stream = NULL;
     if (container_type == DWRITE_CONTAINER_TYPE_UNKNOWN)
         return E_INVALIDARG;
-    if (container_type == DWRITE_CONTAINER_TYPE_WOFF)
+    if (container_type == DWRITE_CONTAINER_TYPE_WOFF || container_type == DWRITE_CONTAINER_TYPE_WOFF2)
     {
         if (!data || opentype_analyze_container_type(data, data_size) != container_type)
             return DWRITE_E_FILEFORMAT;
-        if (FAILED(hr = freetype_unpack_woff(data, data_size, &unpacked, &unpacked_size)))
+        if (FAILED(hr = freetype_unpack_font(data, data_size, &unpacked, &unpacked_size)))
             return hr;
         if (FAILED(hr = create_unpacked_fontfilestream(unpacked, unpacked_size, stream)))
             free(unpacked);
