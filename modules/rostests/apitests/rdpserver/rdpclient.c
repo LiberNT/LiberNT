@@ -210,6 +210,13 @@ SaveSessionInfo(rdpContext *Context, UINT32 Type, const void *Data)
 }
 
 static BOOL
+LoadChannel(freerdp *Instance)
+{
+    PRDP_CLIENT Client = ((PCLIENT_CONTEXT)Instance->context)->Client;
+    return Client->Channel(Instance->context, Client->ChannelData);
+}
+
+static BOOL
 StartDecoding(freerdp *Instance)
 {
     return gdi_init(Instance, PIXEL_FORMAT_BGRX32);
@@ -315,11 +322,13 @@ ClientThread(PVOID Parameter)
 
 static BOOL
 ClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser, const char *Password, UINT32 Width,
-            UINT32 Height)
+            UINT32 Height, RDP_CLIENT_CHANNEL Channel, void *ChannelData)
 {
     freerdp *Instance;
 
     ZeroMemory(Client, sizeof(*Client));
+    Client->Channel = Channel;
+    Client->ChannelData = ChannelData;
     Client->User = User;
     Client->RoutingUser = RoutingUser;
     Client->Password = Password;
@@ -347,6 +356,8 @@ ClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser, const
     {
         ((PCLIENT_CONTEXT)Instance->context)->Client = Client;
         Instance->context->update->SaveSessionInfo = SaveSessionInfo;
+        if (Client->Channel)
+            Instance->LoadChannels = LoadChannel;
         if (Client->Frame)
         {
             Instance->PostConnect = StartDecoding;
@@ -366,19 +377,25 @@ ClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser, const
 BOOL
 RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser)
 {
-    return ClientStart(Client, User, RoutingUser, NULL, 0, 0);
+    return ClientStart(Client, User, RoutingUser, NULL, 0, 0, NULL, NULL);
 }
 
 BOOL
 RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password)
 {
-    return ClientStart(Client, User, NULL, Password, 0, 0);
+    return ClientStart(Client, User, NULL, Password, 0, 0, NULL, NULL);
 }
 
 BOOL
 RdpClientStartSized(PRDP_CLIENT Client, const char *User, UINT32 Width, UINT32 Height)
 {
-    return ClientStart(Client, User, NULL, NULL, Width, Height);
+    return ClientStart(Client, User, NULL, NULL, Width, Height, NULL, NULL);
+}
+
+BOOL
+RdpClientStartWithChannel(PRDP_CLIENT Client, const char *User, RDP_CLIENT_CHANNEL Channel, void *Data)
+{
+    return ClientStart(Client, User, NULL, NULL, 0, 0, Channel, Data);
 }
 
 BOOL
