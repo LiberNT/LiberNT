@@ -1658,7 +1658,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     DWRITE_MEASURING_MODE mode;
     FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f, sheared_height_size = 0.0f;
-    BOOL use_design_origin, fit_bearings, nonuniform = FALSE;
+    BOOL use_design_origin, use_cff_design_metrics, fit_bearings, nonuniform = FALSE;
+    BOOL cff = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
     HRESULT hr = S_OK;
     UINT32 i;
 
@@ -1669,6 +1670,9 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m, FALSE, NULL));
     use_design_origin = size > 0.0f && isfinite(size) && m && m->m11 && m->m12 && m->m21 && m->m22 &&
             isfinite(m->m11) && isfinite(m->m12) && isfinite(m->m21) && isfinite(m->m22);
+    use_cff_design_metrics = cff && size > 0.0f && isfinite(size) &&
+            (use_design_origin || (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) &&
+            (!is_sideways || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))));
     fit_bearings = !is_sideways &&
             (!fontface->simulations || fontface->simulations == DWRITE_FONT_SIMULATIONS_BOLD) &&
             (!m || (!m->m12 && !m->m21 && m->m11 == m->m22 && m->m11 > 0.0f));
@@ -1700,9 +1704,19 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
 #define SCALE_METRIC(x) ret->x = round_metric(round_metric((design.x) * scale) / scale)
         SCALE_METRIC(leftSideBearing);
         SCALE_METRIC(rightSideBearing);
+        if (use_cff_design_metrics)
+        {
+            if (is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                fontface_adjust_sideways_oblique_metrics(fontface, glyphs + i, 1, &original.design);
+            ret->advanceHeight = original.design.advanceHeight;
+            ret->verticalOriginY = original.design.verticalOriginY;
+            ret->topSideBearing = original.design.topSideBearing;
+            ret->bottomSideBearing = original.design.bottomSideBearing;
+            continue;
+        }
         SCALE_METRIC(topSideBearing);
         if (height_size > 0.0f && isfinite(height_size))
-            ret->advanceHeight = (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) ? design.advanceHeight :
+            ret->advanceHeight = cff ? design.advanceHeight :
                     fontface_get_gdi_vertical_advance(fontface, height_size, design.advanceHeight, nonuniform, &advance);
         else if (original.has_truetype_vertical_metrics && sheared_height_size > 0.0f && isfinite(sheared_height_size))
             ret->advanceHeight = fontface_get_gdi_vertical_advance(fontface, sheared_height_size, design.advanceHeight,
