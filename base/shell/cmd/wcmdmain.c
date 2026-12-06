@@ -4432,6 +4432,15 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
           */
           if ((lexer_at_command_start(&builder) || node_builder_top(&builder, 0) == TKN_IN) &&
               lexer_white_space_only(curString, curStringLen)) {
+#ifdef __REACTOS__
+              if (curRedirsLen)
+              {
+                  curStringLen = 0;
+                  lexer_push_command(&builder, curString, &curStringLen,
+                                     curRedirs, &curRedirsLen,
+                                     &curCopyTo, &curLen);
+              }
+#endif
               node_builder_push_token(&builder, TKN_OPENPAR);
           } else {
               curCopyTo[(*curLen)++] = *curPos;
