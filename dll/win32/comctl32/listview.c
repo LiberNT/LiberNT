@@ -2828,7 +2828,12 @@ calc_label:
 #endif
 	    Label.right = Label.left + labelSize.cx;
 	    Label.bottom = Label.top + infoPtr->nItemHeight;
-	    if (!oversizedBox && labelSize.cy > infoPtr->ntmHeight)
+	    /* **A failed font-metrics query must not become a division by zero.**  `ntmHeight` is set by
+	     * LISTVIEW_SaveTextMetrics only when GetTextMetricsW succeeds; when it does not (a NULL DC or an
+	     * unusable font), the field stays 0 and this block divided by it.  Measured on an installed
+	     * LiberNT volume: explorer.exe crash-looped in the taskbar's listview with c0000094
+	     * (STATUS_INTEGER_DIVIDE_BY_ZERO) at exactly this division. */
+	    if (!oversizedBox && infoPtr->ntmHeight > 0 && labelSize.cy > infoPtr->ntmHeight)
 	    {
 		labelSize.cy = min(Box.bottom - Label.top, labelSize.cy);
 		labelSize.cy /= infoPtr->ntmHeight;

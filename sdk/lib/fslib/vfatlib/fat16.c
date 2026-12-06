@@ -297,8 +297,25 @@ Fat16Format(IN HANDLE FileHandle,
     BootSector.Sectors = (SectorCount < 0x10000) ? (unsigned short)SectorCount : 0;
     BootSector.Media = 0xf8;
     BootSector.FATSectors = 0;  /* Set later. See below. */
-    BootSector.SectorsPerTrack = DiskGeometry->SectorsPerTrack;
-    BootSector.Heads = DiskGeometry->TracksPerCylinder;
+    /* E4_BPB_GEOMETRY: the BPB's geometry is what the boot sector uses for its CHS reads, and above 1024
+     * cylinders the BIOS translates those calls with 255 heads.  Writing the *surface* geometry there (16 heads on a
+     * 1.5 GiB QEMU disk) makes the FreeLoader VBR read the wrong sectors and answer "Ldr not found"; the translated
+     * geometry boots (docs/vm-evidence.md, substage E3).  Small disks keep their surface geometry, which is what the
+     * measured 34 MiB fixture uses.  The test is on the *disk's* cylinder count, not the partition's size: a small
+     * partition on a large disk is still reached through the translated calls. */
+    DPRINT1("E4_BPB_GEOMETRY: cylinders=%I64d spt=%u heads=%u sectors=%u\n",
+            DiskGeometry->Cylinders.QuadPart, DiskGeometry->SectorsPerTrack,
+            DiskGeometry->TracksPerCylinder, SectorCount);
+    if (DiskGeometry->Cylinders.QuadPart > 1024)
+    {
+        BootSector.SectorsPerTrack = 63;
+        BootSector.Heads = 255;
+    }
+    else
+    {
+        BootSector.SectorsPerTrack = DiskGeometry->SectorsPerTrack;
+        BootSector.Heads = DiskGeometry->TracksPerCylinder;
+    }
     BootSector.HiddenSectors = (PartitionInfo->PartitionStyle == PARTITION_STYLE_MBR) ? PartitionInfo->Mbr.HiddenSectors : 0;
     BootSector.SectorsHuge = (SectorCount >= 0x10000) ? (unsigned long)SectorCount : 0;
     BootSector.Drive = (DiskGeometry->MediaType == FixedMedia) ? 0x80 : 0x00;

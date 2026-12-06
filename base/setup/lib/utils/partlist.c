@@ -4509,6 +4509,18 @@ SetActivePartition(
     if ((PartEntry == List->SystemPartition) ||
         ((PartEntry == OldActivePart) && IsPartitionActive(OldActivePart)))
     {
+        /* E4_ACTIVE_FLAG: make sure the flag really is in the table before calling this done.  A freshly created
+         * partition that is already recorded as the system partition used to return here with no active bit
+         * written, and an MBR with no active partition boots nothing (measured: the two-partition unattended
+         * layout produced a disk whose first partition was not bootable). */
+        if (PartEntry->DiskEntry && PartEntry->DiskEntry->LayoutBuffer && PartEntry->PartitionIndex < 4 &&
+            !PartEntry->DiskEntry->LayoutBuffer->PartitionEntry[PartEntry->PartitionIndex].BootIndicator)
+        {
+            PartEntry->BootIndicator = TRUE;
+            PartEntry->DiskEntry->LayoutBuffer->PartitionEntry[PartEntry->PartitionIndex].BootIndicator = TRUE;
+            PartEntry->DiskEntry->LayoutBuffer->PartitionEntry[PartEntry->PartitionIndex].RewritePartition = TRUE;
+            PartEntry->DiskEntry->Dirty = TRUE;
+        }
         return TRUE;
     }
 
@@ -4669,6 +4681,92 @@ WriteGptPartitions(
     RtlFreeHeap(ProcessHeap, 0, ReadBack);
     DiskEntry->Dirty = FALSE;
     return STATUS_SUCCESS;
+}
+
+/* E4_MBR_CHS: the CHS triples an MBR carries must describe where the BIOS will actually look.
+ *
+ * On a disk above 1024 cylinders the BIOS translates CHS calls with 255 heads and 63 sectors per track, so a table
+ * whose CHS bytes were computed from the *surface* geometry (16 heads on this QEMU disk) sends the boot loader to
+ * the wrong sector -- SeaBIOS answers "ERR" for such a disk before dosmbr even runs, while the same partition
+ * bytes reached through a table with the translated triples boot fine (measured, docs/vm-evidence.md substage E4).
+ * The LBA fields are already right, so this rewrites only the triples, and only for disks that need it.
+ */
+static VOID
+FixupMbrChsForTranslatedGeometry(
+    IN PDISKENTRY DiskEntry)
+{
+    WCHAR DiskPath[MAX_PATH];
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING Name;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE Handle;
+    UCHAR Sector[512];
+    LARGE_INTEGER Offset;
+    ULONG Heads, Spt, i;
+    NTSTATUS Status;
+
+    if (!DiskEntry || DiskEntry->DiskStyle != PARTITION_STYLE_MBR)
+        return;
+    if (DiskEntry->Cylinders <= 1024 || DiskEntry->TracksPerCylinder == 0 || DiskEntry->SectorsPerTrack == 0)
+        return;
+    Heads = 255;
+    Spt = 63;
+
+    RtlStringCchPrintfW(DiskPath, ARRAYSIZE(DiskPath), L"\\Device\\Harddisk%lu\\Partition0", DiskEntry->DiskNumber);
+    RtlInitUnicodeString(&Name, DiskPath);
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenFile(&Handle, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &ObjectAttributes, &Iosb,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("E4_MBR_CHS: opening %S failed (0x%08lx)\n", DiskPath, Status);
+        return;
+    }
+
+    Offset.QuadPart = 0;
+    Status = NtReadFile(Handle, NULL, NULL, NULL, &Iosb, Sector, sizeof(Sector), &Offset, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("E4_MBR_CHS: reading the MBR failed (0x%08lx)\n", Status);
+        NtClose(Handle);
+        return;
+    }
+
+    for (i = 0; i < 4; i++)
+    {
+        UCHAR *Entry = &Sector[0x1BE + i * 16];
+        ULONG Start, Count, End, Cyl, Head, Sec;
+
+        if (Entry[4] == 0)
+            continue;
+        Start = *(PULONG)&Entry[8];
+        Count = *(PULONG)&Entry[12];
+        if (Count == 0)
+            continue;
+        End = Start + Count - 1;
+
+        Cyl = Start / (Heads * Spt);
+        Head = (Start / Spt) % Heads;
+        Sec = (Start % Spt) + 1;
+        Entry[1] = (UCHAR)Head;
+        Entry[2] = (UCHAR)(Cyl & 0xFF);
+        Entry[3] = (UCHAR)((Sec & 0x3F) | ((Cyl >> 2) & 0xC0));
+
+        Cyl = End / (Heads * Spt);
+        Head = (End / Spt) % Heads;
+        Sec = (End % Spt) + 1;
+        Entry[5] = (UCHAR)Head;
+        Entry[6] = (UCHAR)(Cyl & 0xFF);
+        Entry[7] = (UCHAR)((Sec & 0x3F) | ((Cyl >> 2) & 0xC0));
+    }
+
+    Offset.QuadPart = 0;
+    Status = NtWriteFile(Handle, NULL, NULL, NULL, &Iosb, Sector, sizeof(Sector), &Offset, NULL);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("E4_MBR_CHS: writing the MBR failed (0x%08lx)\n", Status);
+    else
+        DPRINT1("E4_MBR_CHS: rewrote the CHS triples for %lu heads / %lu spt\n", Heads, Spt);
+    NtClose(Handle);
 }
 
 NTSTATUS
@@ -4859,6 +4957,11 @@ WritePartitions(
     /* The layout has been successfully updated, the disk is not dirty anymore */
     DiskEntry->Dirty = FALSE;
 
+    /* E4_MBR_CHS: and this is the only place the table reaches the disk (fsutil.c:972 calls this directly, not
+     * WritePartitionsToDisk), so the CHS triples are corrected here. */
+    if (NT_SUCCESS(Status))
+        FixupMbrChsForTranslatedGeometry(DiskEntry);
+
     return Status;
 }
 
@@ -4930,6 +5033,10 @@ WritePartitionsToDisk(
             {
                 DPRINT1("WritePartitionsToDisk() failed to update disk %lu, Status 0x%08lx\n",
                         DiskEntry->DiskNumber, Status);
+            }
+            else
+            {
+                FixupMbrChsForTranslatedGeometry(DiskEntry);
             }
         }
     }

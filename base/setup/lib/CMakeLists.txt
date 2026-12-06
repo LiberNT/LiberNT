@@ -49,6 +49,11 @@ target_link_libraries(setuplib setuplib_static)
 add_dependencies(setuplib xdk) # psdk
 set_module_type(setuplib nativedll)
 target_link_libraries(setuplib vfatlib ntfslib ${PSEH_LIB})
-add_importlibs(setuplib ntdll)
+# fsutil.c formats F2FS through its provider DLL (usit.dll), so the library
+# needs the loader and environment APIs: LoadLibraryW/GetProcAddress/GetLastError
+# and SetEnvironmentVariableW.  Every consumer of setuplib is a win32 module
+# (setup.exe and the libernt wizard both import kernel32), so this is not a
+# native-only dependency.
+add_importlibs(setuplib ntdll kernel32)
 add_cd_file(TARGET setuplib DESTINATION reactos/system32 NO_CAB FOR bootcd livecd)
 add_cd_file(TARGET setuplib DESTINATION ${ARCH}/system32 FOR preinstall)

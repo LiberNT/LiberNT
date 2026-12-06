@@ -351,6 +351,13 @@ CheckUnattendedSetup(
             pSetupData->FormatPartition = IntValue;
     }
 
+    /* Search for 'BootPartitionSize' (optional, MiB).  See SETUPDATA::BootPartitionSize. */
+    if (SpInfFindFirstLine(UnattendInf, L"Unattend", L"BootPartitionSize", &Context))
+    {
+        if (SpInfGetIntField(&Context, 1, &IntValue) && IntValue > 0)
+            pSetupData->BootPartitionSize = (ULONG)IntValue;
+    }
+
     /* Search for 'AutoPartition' (optional) */
     if (SpInfFindFirstLine(UnattendInf, L"Unattend", L"AutoPartition", &Context))
     {
@@ -1100,6 +1107,7 @@ InitializeSetup(
     pSetupData->FormatPartition = 0;
     pSetupData->AutoPartition = 0;
     pSetupData->FsType = 0;
+    pSetupData->BootPartitionSize = 0;
 
     /* Load 'txtsetup.sif' from the installation media */
     Error = LoadSetupInf(pSetupData);

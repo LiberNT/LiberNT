@@ -1440,6 +1440,137 @@ RestartComputer(VOID)
                               SHTDN_REASON_FLAG_PLANNED);
 }
 
+
+/*
+ * Development hook: load the F2FS driver from the installation media into the live environment.
+ *
+ * The live image boots from a RAM disk without the driver, so a volume formatted as F2FS could not be
+ * mounted to receive the installation.  Registering the service through the service control manager in the
+ * (in-RAM) registry and starting it is enough for the running session; nothing is persisted.
+ */
+/* User-mode ntdll registry and driver entry points the setup uses below; the wizard's headers do not
+ * declare them, and an implicit declaration of these shapes is not acceptable. */
+NTSYSAPI NTSTATUS NTAPI NtLoadDriver(PUNICODE_STRING DriverServiceName);
+
+/*
+ * Registers the F2FS driver the way the kernel wants to find it, then asks the kernel to load it.
+ *
+ * `NtLoadDriver` resolves its image through a service key: the kernel reads
+ * `HKLM\System\CurrentControlSet\Services\<name>\ImagePath` itself.  The live image has no Service Control
+ * Manager at all (`OpenSCManagerW` -> ERROR_PATH_NOT_FOUND, measured), which is why every SCM attempt answered
+ * `0x61`: nothing had registered the key.  The live hive is in RAM and writable, so the key is created here and
+ * the load retried.  A driver that loads brings the F2FS volume up **mounted**, which is what the installer
+ * needs before it can select the volume at all.  F2FS_REGISTER_AND_LOAD
+ */
+#if DBG
+/*
+ * Whether the driver's volume device exists: a successful open of `\\Device\\F2fsVolume0` means the kernel has
+ * the driver loaded and bound a volume.  Used only for the load report above.
+ */
+static
+BOOLEAN
+OpenF2fsVolumeProbe(VOID)
+{
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Iosb;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    RtlInitUnicodeString(&Name, L"\\Device\\F2fsVolume0");
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenFile(&Handle, FILE_READ_DATA | SYNCHRONIZE, &Attributes, &Iosb,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_SYNCHRONOUS_IO_NONALERT);
+    if (NT_SUCCESS(Status))
+    {
+        CloseHandle(Handle);
+        return TRUE;
+    }
+    return FALSE;
+}
+#endif
+
+/*
+ * `NtLoadDriver` requires SeLoadDriverPrivilege; without it the call answers STATUS_PRIVILEGE_NOT_HELD and the
+ * driver is never touched (which is what a report of `0x00000061` looks like once the severity bits are lost).
+ * The privilege is enabled for this process before the call and the outcome is reported, so the next failure is
+ * a different number rather than the same one.
+ */
+static
+VOID
+EnableLoadDriverPrivilege(VOID)
+{
+    HANDLE Token = NULL;
+    TOKEN_PRIVILEGES Privileges;
+    LUID Luid;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &Token))
+        return;
+    if (LookupPrivilegeValueW(NULL, L"SeLoadDriverPrivilege", &Luid))
+    {
+        Privileges.PrivilegeCount = 1;
+        Privileges.Privileges[0].Luid = Luid;
+        Privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        AdjustTokenPrivileges(Token, FALSE, &Privileges, 0, NULL, NULL);
+    }
+    CloseHandle(Token);
+}
+
+static ULONG
+RegisterAndLoadF2fsDriver(
+    _In_ PCWSTR ServiceName,
+    _In_ PCWSTR ImagePath)
+{
+    WCHAR KeyPath[300];
+    WCHAR Path[300];
+    HKEY Key = NULL;
+    DWORD Disposition = 0;
+    DWORD Type = 1, Start = 3, ErrorControl = 1;
+    LONG Error;
+    NTSTATUS Status;
+    UNICODE_STRING DriverPath;
+
+    /*
+     * The registry side uses the Win32 API on purpose: this binary already writes the fmifs provider key that
+     * way, so the path is known to work here, while the hand-declared `NtCreateKey`/`NtSetValueKey` pair
+     * answered `0x61` for the second attempt as well as the first -- a status of 0x61 is not a registry error
+     * at all, which is what a wrong prototype looks like.
+     */
+    StringCchPrintfW(KeyPath, ARRAYSIZE(KeyPath),
+                     L"SYSTEM\\CurrentControlSet\\Services\\%s", ServiceName);
+    Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, KeyPath, 0, NULL, REG_OPTION_VOLATILE,
+                            KEY_ALL_ACCESS, NULL, &Key, &Disposition);
+    if (Error != ERROR_SUCCESS)
+        return (ULONG)Error;
+
+    {
+        UNICODE_STRING Value;
+        Value.Buffer = (PWSTR)ImagePath;
+        Value.Length = (USHORT)(wcslen(ImagePath) * sizeof(WCHAR));
+        Value.MaximumLength = Value.Length;
+        Error = RegSetValueExW(Key, L"ImagePath", 0, REG_EXPAND_SZ, (const BYTE *)ImagePath,
+                               Value.Length + sizeof(WCHAR));
+    }
+    if (Error == ERROR_SUCCESS)
+        Error = RegSetValueExW(Key, L"Type", 0, REG_DWORD, (const BYTE *)&Type, sizeof(Type));
+    if (Error == ERROR_SUCCESS)
+        Error = RegSetValueExW(Key, L"Start", 0, REG_DWORD, (const BYTE *)&Start, sizeof(Start));
+    if (Error == ERROR_SUCCESS)
+        Error = RegSetValueExW(Key, L"ErrorControl", 0, REG_DWORD, (const BYTE *)&ErrorControl,
+                               sizeof(ErrorControl));
+    RegCloseKey(Key);
+    if (Error != ERROR_SUCCESS)
+        return (ULONG)Error;
+
+    EnableLoadDriverPrivilege();
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path),
+                     L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\%s", ServiceName);
+    RtlInitUnicodeString(&DriverPath, Path);
+    Status = NtLoadDriver(&DriverPath);
+    return (ULONG)Status;
+}
+
 int WINAPI
 wWinMain(
     HINSTANCE hInst,
@@ -1458,6 +1589,33 @@ wWinMain(
     SetupData.bUpgradeOnly = (wcsstr(lpszCmdLine, L"/upgrade") != NULL);
     if (IsSetupAlreadyRunning(hInst))
         return SetupData.bUpgradeOnly ? ERROR_ALREADY_EXISTS : 0;
+
+    /*
+     * Bring the F2FS driver up in the live session before anything looks at a disk: a volume the kernel has not
+     * mounted cannot be selected by the installer.  The service key is created in the in-RAM registry and
+     * `NtLoadDriver` is called on it.  A failure is not fatal: the driver may already have been loaded from the
+     * boot hive (boot/bootdata/hivesys.inf), and the load report is a debug channel, not something a user reads.
+     */
+    {
+        static const WCHAR *Images[] =
+        {
+            L"\\SystemRoot\\system32\\drivers\\f2fs.sys",
+            L"\\??\\C:\\reactos\\system32\\drivers\\f2fs.sys",
+        };
+        UINT Index;
+        ULONG Status = 0;
+
+        for (Index = 0; Index < ARRAYSIZE(Images); Index++)
+        {
+            Status = RegisterAndLoadF2fsDriver(L"f2fs", Images[Index]);
+            DPRINT1("f2fs.sys: NtLoadDriver(%S) -> 0x%08lx\n", Images[Index], Status);
+            if (Status == 0)
+                break;
+        }
+#if DBG
+        DPRINT1("f2fs.sys: volume device present: %s\n", OpenF2fsVolumeProbe() ? "yes" : "no");
+#endif
+    }
 
     ProcessHeap = GetProcessHeap();
     SetupData.hInstance = hInst;

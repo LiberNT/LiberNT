@@ -556,6 +556,7 @@ GetBcdPartitionElement(
     WCHAR Path[MAX_PATH];
     HANDLE Handle;
     NTSTATUS Status;
+    BOOLEAN PartitionKnown = FALSE;
 
     if (!TablePosition)
     {
@@ -568,8 +569,14 @@ GetBcdPartitionElement(
                                        IOCTL_DISK_GET_PARTITION_INFO_EX,
                                        NULL, 0, &Partition, sizeof(Partition));
         NtClose(Handle);
-        if (!NT_SUCCESS(Status))
-            return Status;
+        /* **A partition the filesystem has already mounted can refuse this query.**  Measured
+         * (2026-11-01): on a freshly formatted F2FS partition IOCTL_DISK_GET_PARTITION_INFO_EX answers
+         * STATUS_INVALID_DEVICE_REQUEST, and returning here failed the whole boot-configuration step and
+         * left the installed system without a BCD.  The drive layout below carries the same identity, so
+         * the failure only means "ask the layout". */
+        PartitionKnown = NT_SUCCESS(Status);
+        if (!PartitionKnown)
+            RtlZeroMemory(&Partition, sizeof(Partition));
     }
 
     RtlStringCchPrintfW(Path, ARRAYSIZE(Path), L"\\Device\\Harddisk%lu\\Partition0", DiskNumber);
@@ -584,8 +591,27 @@ GetBcdPartitionElement(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    if (TablePosition && !FindPartitionByTablePosition(&Drive.Layout, PartitionNumber, &Partition))
-        return STATUS_OBJECT_PATH_NOT_FOUND;
+    if (TablePosition)
+    {
+        if (!FindPartitionByTablePosition(&Drive.Layout, PartitionNumber, &Partition))
+            return STATUS_OBJECT_PATH_NOT_FOUND;
+        PartitionKnown = TRUE;
+    }
+    else if (!PartitionKnown)
+    {
+        ULONG Index;
+        for (Index = 0; Index < Drive.Layout.PartitionCount; Index++)
+        {
+            if (Drive.Layout.PartitionEntry[Index].PartitionNumber == PartitionNumber)
+            {
+                Partition = Drive.Layout.PartitionEntry[Index];
+                PartitionKnown = TRUE;
+                break;
+            }
+        }
+        if (!PartitionKnown)
+            return STATUS_OBJECT_PATH_NOT_FOUND;
+    }
 
     RtlZeroMemory(Element, BCD_DEVICE_ELEMENT_SIZE);
     *(PULONG)(Element + BCD_DEVICE_TYPE_OFFSET) = BCD_DEVICE_PARTITION;

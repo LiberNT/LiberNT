@@ -67,6 +67,15 @@ if(REACTOS_USE_WDDM)
 endif()
 add_subdirectory(rpi5gltest)
 add_subdirectory(wglgears)
-include(glmark2-reactos.cmake)
+# LOCAL BUILD FIX (f2fsnt work, not an upstream proposal): glmark2's C++ hits a GCC 13 libstdc++
+# conflict (std::copysign/std::hypot "conflicts with a previous declaration").  It is a benchmark
+# application and not needed on a boot CD that exists to load a filesystem driver — but the WoW64
+# and emulator target lists name it, so on a Clang build (where the GCC 13 conflict does not
+# exist) it has to be built.  Keep the GCC host on the disabled line instead.
+if(NOT MSVC AND CMAKE_C_COMPILER_ID MATCHES "GNU")
+    # GCC 13 host: drop glmark2 (it is not on the boot CD's path).
+else()
+    include(glmark2-reactos.cmake)
+endif()
 add_subdirectory(xcopy)
 add_subdirectory(i2cloop)
