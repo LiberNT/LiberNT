@@ -319,6 +319,7 @@ struct dwrite_fontface
     struct dwrite_fonttable gasp;
     struct dwrite_fonttable cpal;
     struct dwrite_fonttable colr;
+    struct dwrite_fonttable svg;
     struct dwrite_fonttable kern;
     DWRITE_GLYPH_METRICS *glyphs[GLYPH_MAX/GLYPH_BLOCK_SIZE];
 
@@ -580,7 +581,8 @@ extern unsigned int opentype_get_cpal_palettecount(const struct dwrite_fonttable
 extern unsigned int opentype_get_cpal_paletteentrycount(const struct dwrite_fonttable *table);
 extern HRESULT opentype_get_cpal_entries(const struct dwrite_fonttable *table, unsigned int palette,
         unsigned int first_entry_index, unsigned int entry_count, DWRITE_COLOR_F *entries);
-extern UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface);
+extern UINT32 opentype_get_glyph_image_formats(struct dwrite_fontface *fontface);
+extern HRESULT opentype_get_svg_glyph(struct dwrite_fontface *fontface, UINT16 glyph, DWRITE_GLYPH_IMAGE_DATA *data);
 extern HRESULT opentype_get_cbdt_png(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 first, UINT32 last,
         DWRITE_GLYPH_IMAGE_DATA *data, void **context);
 extern DWRITE_CONTAINER_TYPE opentype_analyze_container_type(void const *, UINT32);

@@ -258,6 +258,14 @@ struct tt_long_metric
     int16_t bearing;
 };
 
+struct svg_document_record
+{
+    uint16_t first_glyph;
+    uint16_t last_glyph;
+    uint32_t offset;
+    uint32_t length;
+};
+
 struct sbix_header
 {
     uint16_t version;
@@ -4086,8 +4094,8 @@ static HRESULT get_cbdt_png_glyph(const struct dwrite_fonttable *cblc, const str
     return S_FALSE;
 }
 
-static BOOL get_bitmap_design_advance(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 header_tag,
-        UINT32 metrics_tag, UINT16 *advance)
+static BOOL get_long_metric(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 header_tag,
+        UINT32 metrics_tag, UINT16 *advance, INT16 *bearing)
 {
     struct dwrite_fonttable header = {.exists = TRUE}, metrics = {.exists = TRUE};
     const struct tt_long_metric *metric;
@@ -4105,7 +4113,16 @@ static BOOL get_bitmap_design_advance(IDWriteFontFace5 *fontface, UINT16 glyph, 
     metric = table_read_ensure(&metrics, min(glyph, count - 1) * sizeof(*metric), sizeof(*metric));
     found = metric != NULL;
     if (found)
+    {
         *advance = GET_BE_WORD(metric->advance);
+        if (bearing)
+        {
+            unsigned int bearing_offset = glyph < count
+                    ? glyph * sizeof(*metric) + FIELD_OFFSET(struct tt_long_metric, bearing)
+                    : count * sizeof(*metric) + (glyph - count) * sizeof(INT16);
+            *bearing = table_read_be_word(&metrics, bearing_offset);
+        }
+    }
     IDWriteFontFace5_ReleaseFontTable(fontface, metrics.context);
     return found;
 }
@@ -4186,10 +4203,10 @@ HRESULT opentype_get_cbdt_png(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 f
         else if (upem)
         {
             advance_width = upem;
-            get_bitmap_design_advance(fontface, glyph, MS_HHEA_TAG, MS_HMTX_TAG, &advance_width);
+            get_long_metric(fontface, glyph, MS_HHEA_TAG, MS_HMTX_TAG, &advance_width, NULL);
             data->verticalTopOrigin.x = MulDiv(advance_width, best_ppem, 2 * upem);
             data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
-            if (get_bitmap_design_advance(fontface, glyph, MS_VHEA_TAG, MS_VMTX_TAG, &advance_height))
+            if (get_long_metric(fontface, glyph, MS_VHEA_TAG, MS_VMTX_TAG, &advance_height, NULL))
             {
                 data->verticalTopOrigin.y = data->horizontalLeftOrigin.y;
                 data->verticalBottomOrigin.y = data->verticalTopOrigin.y + MulDiv(advance_height, best_ppem, upem);
@@ -4209,8 +4226,88 @@ release_cblc:
     return hr;
 }
 
-UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface)
+static const BYTE *get_svg_document(const struct dwrite_fonttable *table, UINT16 glyph, UINT32 *size)
 {
+    const struct svg_document_record *records;
+    UINT32 list_offset, count, lo = 0, hi;
+
+    if (!table->data || table_read_be_word(table, 0))
+        return NULL;
+    list_offset = table_read_be_dword(table, sizeof(UINT16));
+    if (list_offset > table->size || table->size - list_offset < sizeof(UINT16))
+        return NULL;
+
+    count = table_read_be_word(table, list_offset);
+    if (!(records = table_read_ensure(table, list_offset + sizeof(UINT16), count * sizeof(*records))))
+        return NULL;
+
+    hi = count;
+    while (lo < hi)
+    {
+        const struct svg_document_record *record = &records[lo + (hi - lo) / 2];
+        UINT32 offset;
+
+        if (glyph < GET_BE_WORD(record->first_glyph))
+        {
+            hi = record - records;
+            continue;
+        }
+        if (glyph > GET_BE_WORD(record->last_glyph))
+        {
+            lo = record - records + 1;
+            continue;
+        }
+
+        offset = GET_BE_DWORD(record->offset);
+        *size = GET_BE_DWORD(record->length);
+        if (!*size || offset > table->size - list_offset)
+            return NULL;
+        return table_read_ensure(table, list_offset + offset, *size);
+    }
+
+    return NULL;
+}
+
+HRESULT opentype_get_svg_glyph(struct dwrite_fontface *fontface, UINT16 glyph, DWRITE_GLYPH_IMAGE_DATA *data)
+{
+    IDWriteFontFace5 *iface = &fontface->IDWriteFontFace5_iface;
+    UINT16 advance_width = 0, advance_height = fontface->metrics.designUnitsPerEm;
+    INT32 vertical_origin = fontface->typo_metrics.ascent;
+    const BYTE *document;
+    INT16 top_bearing;
+    UINT32 size;
+
+    if (!(document = get_svg_document(&fontface->svg, glyph, &size)))
+        return S_FALSE;
+    if (!data)
+        return S_OK;
+
+    get_long_metric(iface, glyph, MS_HHEA_TAG, MS_HMTX_TAG, &advance_width, NULL);
+    if (get_long_metric(iface, glyph, MS_VHEA_TAG, MS_VMTX_TAG, &advance_height, &top_bearing))
+    {
+        DWRITE_GLYPH_METRICS metrics = {0};
+        HRESULT hr;
+
+        if (FAILED(hr = IDWriteFontFace5_GetDesignGlyphMetrics(iface, &glyph, 1, &metrics, FALSE)))
+            return hr;
+        vertical_origin = metrics.verticalOriginY - metrics.topSideBearing + top_bearing;
+    }
+
+    data->imageData = document;
+    data->imageDataSize = size;
+    data->uniqueDataId = document - fontface->svg.data;
+    data->pixelsPerEm = fontface->metrics.designUnitsPerEm;
+    data->horizontalRightOrigin.x = advance_width;
+    data->verticalTopOrigin.x = advance_width / 2;
+    data->verticalTopOrigin.y = -vertical_origin;
+    data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
+    data->verticalBottomOrigin.y = advance_height - vertical_origin;
+    return S_OK;
+}
+
+UINT32 opentype_get_glyph_image_formats(struct dwrite_fontface *face)
+{
+    IDWriteFontFace5 *fontface = &face->IDWriteFontFace5_iface;
     UINT32 ret = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
 
     if (opentype_has_font_table(fontface, MS_GLYF_TAG))
@@ -4223,7 +4320,8 @@ UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface)
     if (opentype_has_font_table(fontface, MS_COLR_TAG))
         ret |= DWRITE_GLYPH_IMAGE_FORMATS_COLR;
 
-    if (opentype_has_font_table(fontface, MS_SVG__TAG))
+    face->svg.exists = TRUE;
+    if (get_fontface_table(fontface, MS_SVG__TAG, &face->svg))
         ret |= DWRITE_GLYPH_IMAGE_FORMATS_SVG;
 
     if (opentype_has_font_table(fontface, MS_SBIX_TAG))

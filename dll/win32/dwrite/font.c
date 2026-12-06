@@ -991,6 +991,8 @@ static ULONG WINAPI dwritefontface_Release(IDWriteFontFace5 *iface)
             IDWriteFontFace5_ReleaseFontTable(iface, fontface->cpal.context);
         if (fontface->colr.context)
             IDWriteFontFace5_ReleaseFontTable(iface, fontface->colr.context);
+        if (fontface->svg.context)
+            IDWriteFontFace5_ReleaseFontTable(iface, fontface->svg.context);
         if (fontface->kern.context)
             IDWriteFontFace5_ReleaseFontTable(iface, fontface->kern.context);
         if (fontface->file)
@@ -2082,6 +2084,13 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
         return S_OK;
     }
 
+    if (image_formats == DWRITE_GLYPH_IMAGE_FORMATS_SVG)
+    {
+        hr = opentype_get_svg_glyph(fontface, glyph, NULL);
+        *formats = hr == S_OK ? DWRITE_GLYPH_IMAGE_FORMATS_SVG : DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+        return S_OK;
+    }
+
     if (image_formats == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
     {
         hr = opentype_get_cbdt_png(iface, glyph, ppem_first, ppem_last, NULL, NULL);
@@ -2126,6 +2135,12 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface,
 
     if (!(fontface->glyph_image_formats & requested_format))
         return S_OK;
+
+    if (format == DWRITE_GLYPH_IMAGE_FORMATS_SVG)
+    {
+        hr = opentype_get_svg_glyph(fontface, glyph, data);
+        return hr == S_FALSE ? S_OK : hr;
+    }
 
     if (format == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
     {
@@ -6154,7 +6169,7 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
             fontface->caret.slopeRun = fontface->caret.slopeRise / 3;
         }
     }
-    fontface->glyph_image_formats = opentype_get_glyph_image_formats(&fontface->IDWriteFontFace5_iface);
+    fontface->glyph_image_formats = opentype_get_glyph_image_formats(fontface);
 
     /* Font properties are reused from font object when 'normal' face creation path is used:
        collection -> family -> matching font -> fontface.
