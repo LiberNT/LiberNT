@@ -227,6 +227,7 @@ extern void func_secure_strtime(void);
 extern void func_secure_streamout(void);
 extern void func_secure_scanstr(void);
 extern void func_secure_streamin(void);
+extern void func_secure_mbstok(void);
 
 
 extern void func_makepath_s(void);
@@ -459,6 +460,7 @@ const struct test winetest_testlist[] =
     { "secure_streamout", func_secure_streamout },
     { "secure_scanstr", func_secure_scanstr },
     { "secure_streamin", func_secure_streamin },
+    { "secure_mbstok", func_secure_mbstok },
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },
