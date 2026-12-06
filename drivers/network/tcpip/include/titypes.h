@@ -129,6 +129,7 @@ typedef struct _ADDRESS_FILE {
     UINT HeaderIncl;                      /* Include header in RawIP packets */
     ULONG MulticastInterface;             /* IPv4 address or network-order interface index */
     UCHAR MulticastTTL;
+    BOOLEAN MulticastLoop;
     ULONG UnicastInterface;
     BOOLEAN NoChecksum;
     ULONG SendMsgSize;

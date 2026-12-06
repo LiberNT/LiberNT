@@ -14,6 +14,7 @@ extern void func_UdpDisconnect(void);
 extern void func_DuplicateSocketInherit(void);
 extern void func_GetAddrInfoEx(void);
 extern void func_MulticastInterface(void);
+extern void func_MulticastLoopback(void);
 extern void func_ReuseDelivery(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
@@ -69,6 +70,7 @@ const struct test winetest_testlist[] =
     { "DuplicateSocketInherit", func_DuplicateSocketInherit },
     { "GetAddrInfoEx", func_GetAddrInfoEx },
     { "MulticastInterface", func_MulticastInterface },
+    { "MulticastLoopback", func_MulticastLoopback },
     { "ReuseDelivery", func_ReuseDelivery },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },

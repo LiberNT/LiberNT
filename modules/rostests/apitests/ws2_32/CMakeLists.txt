@@ -12,6 +12,7 @@ list(APPEND SOURCE
     DuplicateSocketInherit.c
     GetAddrInfoEx.c
     MulticastInterface.c
+    MulticastLoopback.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
