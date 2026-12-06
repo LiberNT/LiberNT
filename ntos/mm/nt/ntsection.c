@@ -1221,9 +1221,11 @@ MiCaptureImageGuardTargets(PMI_CONTROL_AREA Control, const IMAGE_DATA_DIRECTORY 
         return Status;
     if (Config.Size < Bytes || !(Config.GuardFlags & IMAGE_GUARD_CF_INSTRUMENTED))
         return STATUS_SUCCESS;
+    Count = Config.GuardCFFunctionCount;
+    if (!Count && !(Config.GuardFlags & IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT))
+        return STATUS_SUCCESS;
     Segment->CfgInstrumented = TRUE;
     Segment->CfgExportSuppression = (BOOLEAN)((Config.GuardFlags & IMAGE_GUARD_CF_ENABLE_EXPORT_SUPPRESSION) != 0);
-    Count = Config.GuardCFFunctionCount;
     if (!Count)
         return STATUS_SUCCESS;
     if (!(Config.GuardFlags & IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT) || Config.GuardCFFunctionTable < Preferred)

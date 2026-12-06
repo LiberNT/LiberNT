@@ -250,12 +250,16 @@ LoadTargetWithoutGuardTable(const char *ExportName)
 static PVOID
 CreateDynamicTarget(DWORD Protection, SIZE_T Offset, PVOID *AllocationBase)
 {
+#if defined(_M_ARM64) || defined(_M_AMD64)
 #if defined(_M_ARM64)
     static const DWORD Code[] =
     {
         0x52808fe0, /* mov w0, #0x47f */
         0xd65f03c0  /* ret */
     };
+#else
+    static const BYTE Code[] = { 0xb8, 0x7f, 0x04, 0x00, 0x00, 0xc3 };
+#endif
     PVOID Address, Target;
     DWORD OldProtection;
 
