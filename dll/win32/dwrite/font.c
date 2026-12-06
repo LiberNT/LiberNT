@@ -1403,7 +1403,7 @@ static inline int round_metric(FLOAT metric)
     return (int)floorf(metric + 0.5f);
 }
 
-static UINT32 fontface_get_horz_metric_adjustment(const struct dwrite_fontface *fontface)
+static UINT32 fontface_get_design_bold_adjustment(const struct dwrite_fontface *fontface)
 {
     if (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
         return 0;
@@ -1411,11 +1411,33 @@ static UINT32 fontface_get_horz_metric_adjustment(const struct dwrite_fontface *
     return (fontface->metrics.designUnitsPerEm + 49) / 50;
 }
 
+static HRESULT fontface_get_vertical_design_advance(struct dwrite_fontface *fontface, UINT16 glyph,
+        BOOL bold, UINT32 *advance)
+{
+    DWRITE_GLYPH_METRICS metrics;
+    HRESULT hr;
+
+    hr = IDWriteFontFace7_GetDesignGlyphMetrics(&fontface->IDWriteFontFace7_iface, &glyph, 1, &metrics, FALSE);
+    if (FAILED(hr)) return hr;
+
+    *advance = metrics.advanceHeight;
+    if (bold && *advance) *advance += fontface_get_design_bold_adjustment(fontface);
+    return S_OK;
+}
+
 static float fontface_get_gdi_ppem(float size)
 {
     float ppem = floorf(size + 0.5f);
 
     return ppem > 0.0f ? ppem : size;
+}
+
+static int fontface_convert_gdi_advance(struct dwrite_fontface *fontface, int advance, float ppem)
+{
+    if (advance && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
+        ++advance;
+
+    return round_metric((float)advance * fontface->metrics.designUnitsPerEm / ppem);
 }
 
 static int fontface_get_gdi_design_advance(struct dwrite_fontface *fontface, DWRITE_MEASURING_MODE mode,
@@ -1426,10 +1448,16 @@ static int fontface_get_gdi_design_advance(struct dwrite_fontface *fontface, DWR
 
     if (!ppem) return 0;
     advance = fontface_get_glyph_advance(fontface, ppem, glyph, mode, NULL);
-    if (advance && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
-        ++advance;
+    return fontface_convert_gdi_advance(fontface, advance, ppem);
+}
 
-    return round_metric((float)advance * fontface->metrics.designUnitsPerEm / ppem);
+static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, float size, UINT32 height)
+{
+    unsigned int upem = fontface->metrics.designUnitsPerEm;
+    float ppem = fontface_get_gdi_ppem(size);
+
+    if (!ppem || !upem) return 0;
+    return fontface_convert_gdi_advance(fontface, round_metric(height * ppem / upem), ppem);
 }
 
 static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFace7 *iface, FLOAT emSize, FLOAT ppdip,
@@ -1579,17 +1607,20 @@ static BOOL WINAPI dwritefontface1_IsMonospacedFont(IDWriteFontFace7 *iface)
 static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_MEASURING_MODE measuring_mode,
         float emsize, float ppdip, const DWRITE_MATRIX *transform, UINT16 glyph, BOOL is_sideways)
 {
-    unsigned int adjustment = fontface_get_horz_metric_adjustment(fontface);
+    unsigned int adjustment = fontface_get_design_bold_adjustment(fontface);
+    UINT32 height;
     BOOL has_contours;
     int advance;
-
-    if (is_sideways)
-        FIXME("Sideways mode is not supported.\n");
 
     switch (measuring_mode)
     {
         case DWRITE_MEASURING_MODE_NATURAL:
-            if (!is_sideways && glyph < fontface->shared_hvar_glyph_count)
+            if (is_sideways)
+            {
+                if (FAILED(fontface_get_vertical_design_advance(fontface, glyph, TRUE, &height))) return 0;
+                return height;
+            }
+            if (glyph < fontface->shared_hvar_glyph_count)
                 return fontface->shared_hvar_advance;
             advance = fontface_get_glyph_advance(fontface, fontface->metrics.designUnitsPerEm, glyph,
                     measuring_mode, &has_contours);
@@ -1602,6 +1633,11 @@ static int fontface_get_design_advance(struct dwrite_fontface *fontface, DWRITE_
             if (transform && memcmp(transform, &identity, sizeof(*transform)))
                 FIXME("Transform is not supported.\n");
 
+            if (is_sideways)
+            {
+                if (FAILED(fontface_get_vertical_design_advance(fontface, glyph, FALSE, &height))) return 0;
+                return fontface_get_gdi_vertical_advance(fontface, emsize * ppdip, height);
+            }
             return fontface_get_gdi_design_advance(fontface, measuring_mode, emsize * ppdip, glyph);
         default:
             WARN("Unknown measuring mode %u.\n", measuring_mode);
@@ -1617,25 +1653,18 @@ static HRESULT WINAPI dwritefontface1_GetDesignGlyphAdvances(IDWriteFontFace7 *i
 
     TRACE("%p, %u, %p, %p, %d.\n", iface, glyph_count, glyphs, advances, is_sideways);
 
-#ifdef __REACTOS__
-    /* A sideways glyph advances by its vertical advance */
     if (is_sideways)
     {
-        DWRITE_GLYPH_METRICS metrics;
-        HRESULT hr;
-
+        if (glyph_count && !glyphs) return E_INVALIDARG;
         for (i = 0; i < glyph_count; ++i)
         {
-            if (FAILED(hr = IDWriteFontFace7_GetDesignGlyphMetrics(iface, glyphs + i, 1, &metrics, TRUE)))
-                return hr;
-            advances[i] = metrics.advanceHeight;
+            UINT32 advance;
+            HRESULT hr = fontface_get_vertical_design_advance(fontface, glyphs[i], TRUE, &advance);
+            if (FAILED(hr)) return hr;
+            advances[i] = advance;
         }
         return S_OK;
     }
-#else
-    if (is_sideways)
-        FIXME("sideways mode not supported\n");
-#endif
 
     EnterCriticalSection(&fontface->cs);
     for (i = 0; i < glyph_count; ++i)
@@ -7255,9 +7284,6 @@ float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRIT
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     int advance;
-
-    if (is_sideways)
-        FIXME("Sideways mode is not supported.\n");
 
     EnterCriticalSection(&fontface->cs);
     advance = fontface_get_design_advance(fontface, measuring_mode, emsize, ppdip, transform, glyph, is_sideways);
