@@ -34,6 +34,7 @@ list(APPEND SOURCE
     mbstring_kanaconv.c
     mbstring_mbccase.c
     mbstring_nlength.c
+    mbstring_strlen.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
