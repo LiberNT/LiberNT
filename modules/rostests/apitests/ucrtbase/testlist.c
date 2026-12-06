@@ -220,6 +220,7 @@ extern void func_secure_charcvt(void);
 extern void func_secure_wcsrtombs(void);
 extern void func_secure_localtime(void);
 extern void func_secure_fread(void);
+extern void func_secure_caselocale(void);
 extern void func_secure_fmtout(void);
 extern void func_secure_strtime(void);
 
@@ -447,6 +448,7 @@ const struct test winetest_testlist[] =
     { "secure_wcsrtombs", func_secure_wcsrtombs },
     { "secure_localtime", func_secure_localtime },
     { "secure_fread", func_secure_fread },
+    { "secure_caselocale", func_secure_caselocale },
     { "secure_fmtout", func_secure_fmtout },
     { "secure_strtime", func_secure_strtime },
 
