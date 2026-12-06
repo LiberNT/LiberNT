@@ -28,6 +28,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 
 #define MS_HEAD_TAG DWRITE_MAKE_OPENTYPE_TAG('h','e','a','d')
 #define MS_HHEA_TAG DWRITE_MAKE_OPENTYPE_TAG('h','h','e','a')
+#define MS_VHEA_TAG DWRITE_MAKE_OPENTYPE_TAG('v','h','e','a')
+#define MS_HMTX_TAG DWRITE_MAKE_OPENTYPE_TAG('h','m','t','x')
+#define MS_VMTX_TAG DWRITE_MAKE_OPENTYPE_TAG('v','m','t','x')
 #define MS_OTTO_TAG DWRITE_MAKE_OPENTYPE_TAG('O','T','T','O')
 #define MS_OS2_TAG  DWRITE_MAKE_OPENTYPE_TAG('O','S','/','2')
 #define MS_POST_TAG DWRITE_MAKE_OPENTYPE_TAG('p','o','s','t')
@@ -43,6 +46,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 #define MS_SBIX_TAG DWRITE_MAKE_OPENTYPE_TAG('s','b','i','x')
 #define MS_MAXP_TAG DWRITE_MAKE_OPENTYPE_TAG('m','a','x','p')
 #define MS_CBLC_TAG DWRITE_MAKE_OPENTYPE_TAG('C','B','L','C')
+#define MS_CBDT_TAG DWRITE_MAKE_OPENTYPE_TAG('C','B','D','T')
 #define MS_CMAP_TAG DWRITE_MAKE_OPENTYPE_TAG('c','m','a','p')
 #define MS_META_TAG DWRITE_MAKE_OPENTYPE_TAG('m','e','t','a')
 #define MS_KERN_TAG DWRITE_MAKE_OPENTYPE_TAG('k','e','r','n')
@@ -245,7 +249,13 @@ struct tt_hhea
     int16_t caretOffset;
     int16_t reserved[4];
     int16_t metricDataFormat;
-    uint16_t numberOfHMetrics;
+    uint16_t numberOfMetrics;
+};
+
+struct tt_long_metric
+{
+    uint16_t advance;
+    int16_t bearing;
 };
 
 struct sbix_header
@@ -315,6 +325,33 @@ struct cblc_bitmapsize_table
     uint8_t bit_depth;
     int8_t flags;
 };
+
+struct cblc_index_record
+{
+    uint16_t first_glyph;
+    uint16_t last_glyph;
+    uint32_t offset;
+};
+
+struct cblc_index_header
+{
+    uint16_t index_format;
+    uint16_t image_format;
+    uint32_t image_offset;
+};
+
+#pragma pack(push,1)
+struct cbdt_png_glyph
+{
+    uint8_t height;
+    uint8_t width;
+    int8_t bearing_x;
+    int8_t bearing_y;
+    uint8_t advance;
+    uint32_t size;
+    uint8_t data[1];
+};
+#pragma pack(pop)
 
 struct gasp_range
 {
@@ -3794,41 +3831,258 @@ static unsigned int opentype_get_sbix_formats(IDWriteFontFace5 *fontface)
     return ret;
 }
 
+static const struct cblc_bitmapsize_table *get_cblc_bitmap_sizes(const struct dwrite_fonttable *cblc,
+        unsigned int *count)
+{
+    const struct cblc_header *header = table_read_ensure(cblc, 0, sizeof(*header));
+
+    if (!header || GET_BE_WORD(header->major_version) != 3)
+        return NULL;
+
+    *count = GET_BE_DWORD(header->num_sizes);
+    if (*count > (cblc->size - sizeof(*header)) / sizeof(struct cblc_bitmapsize_table))
+        return NULL;
+
+    return (const void *)(header + 1);
+}
+
+static const struct cblc_index_record *get_cblc_index_records(const struct dwrite_fonttable *cblc,
+        const struct cblc_bitmapsize_table *strike, struct dwrite_fonttable *index, unsigned int *count)
+{
+    index->size = GET_BE_DWORD(strike->indexTablesSize);
+    index->data = table_read_ensure(cblc, GET_BE_DWORD(strike->indexSubTableArrayOffset), index->size);
+    *count = GET_BE_DWORD(strike->numberofIndexSubTables);
+    if (!index->data || *count > index->size / sizeof(struct cblc_index_record))
+        return NULL;
+
+    return (const void *)index->data;
+}
+
 static unsigned int opentype_get_cblc_formats(IDWriteFontFace5 *fontface)
 {
-    const unsigned int format_mask = DWRITE_GLYPH_IMAGE_FORMATS_PNG |
-            DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
-    const struct cblc_bitmapsize_table *sizes;
-    struct dwrite_fonttable cblc = { 0 };
-    unsigned int num_sizes, i, ret = 0;
-    const struct cblc_header *header;
+    struct dwrite_fonttable cblc = {.exists = TRUE};
+    const struct cblc_bitmapsize_table *strikes;
+    unsigned int count, i, ret = 0;
 
-    cblc.exists = TRUE;
     if (!get_fontface_table(fontface, MS_CBLC_TAG, &cblc))
         return 0;
 
-    num_sizes = table_read_be_dword(&cblc, FIELD_OFFSET(struct cblc_header, num_sizes));
-    sizes = table_read_ensure(&cblc, sizeof(*header), num_sizes * sizeof(*sizes));
-
-    if (sizes)
+    if ((strikes = get_cblc_bitmap_sizes(&cblc, &count)))
     {
-        for (i = 0; i < num_sizes; ++i)
+        for (i = 0; i < count; ++i)
         {
-            BYTE bpp = sizes[i].bit_depth;
+            const struct cblc_index_record *records;
+            struct dwrite_fonttable index;
+            unsigned int records_count, j;
 
-            if ((ret & format_mask) == format_mask)
-                break;
+            records = get_cblc_index_records(&cblc, &strikes[i], &index, &records_count);
+            if (!records)
+                continue;
 
-            if (bpp == 1 || bpp == 2 || bpp == 4 || bpp == 8)
-                ret |= DWRITE_GLYPH_IMAGE_FORMATS_PNG;
-            else if (bpp == 32)
-                ret |= DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
+            for (j = 0; j < records_count; ++j)
+            {
+                const struct cblc_index_header *header;
+                unsigned int format;
+
+                if (!(header = table_read_ensure(&index, GET_BE_DWORD(records[j].offset), sizeof(*header))))
+                    continue;
+                format = GET_BE_WORD(header->image_format);
+                if (format >= 17 && format <= 19)
+                    ret |= DWRITE_GLYPH_IMAGE_FORMATS_PNG;
+                else if (format >= 1 && format <= 9 && strikes[i].bit_depth == 32)
+                    ret |= DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
+            }
         }
     }
 
     IDWriteFontFace5_ReleaseFontTable(fontface, cblc.context);
-
     return ret;
+}
+
+static HRESULT get_cbdt_png_glyph(const struct dwrite_fonttable *cblc, const struct dwrite_fonttable *cbdt,
+        const struct cblc_bitmapsize_table *strike, UINT16 glyph, BOOL read_data, const struct cbdt_png_glyph **image)
+{
+    const struct cblc_index_record *records;
+    struct dwrite_fonttable index;
+    unsigned int count, i;
+
+    records = get_cblc_index_records(cblc, strike, &index, &count);
+    if (!records)
+        return S_FALSE;
+
+    for (i = 0; i < count; ++i)
+    {
+        unsigned int first = GET_BE_WORD(records[i].first_glyph);
+        unsigned int last = GET_BE_WORD(records[i].last_glyph);
+        unsigned int offset = GET_BE_DWORD(records[i].offset);
+        unsigned int start, end, format, base, position, stride;
+        const struct cblc_index_header *header;
+
+        if (glyph < first || glyph > last)
+            continue;
+        if (!(header = table_read_ensure(&index, offset, sizeof(*header))))
+            return S_FALSE;
+
+        format = GET_BE_WORD(header->image_format);
+        if (format < 17 || format > 19)
+            return S_FALSE;
+
+        switch (GET_BE_WORD(header->index_format))
+        {
+            case 1: stride = sizeof(DWORD); break;
+            case 3: stride = sizeof(WORD); break;
+            default: return E_NOTIMPL;
+        }
+
+        offset += sizeof(*header);
+        position = (glyph - first) * stride;
+        if (!table_read_ensure(&index, offset, position + 2 * stride))
+            return S_FALSE;
+        offset += position;
+        if (stride == sizeof(DWORD))
+        {
+            start = table_read_be_dword(&index, offset);
+            end = table_read_be_dword(&index, offset + stride);
+        }
+        else
+        {
+            start = table_read_be_word(&index, offset);
+            end = table_read_be_word(&index, offset + stride);
+        }
+
+        base = GET_BE_DWORD(header->image_offset);
+        if (base > cbdt->size || end > cbdt->size - base || end <= start)
+            return S_FALSE;
+        if (!read_data)
+            return S_OK;
+        if (format != 17 || !(strike->flags & 1))
+            return E_NOTIMPL;
+
+        *image = table_read_ensure(cbdt, base + start, end - start);
+        if (!*image || end - start < FIELD_OFFSET(struct cbdt_png_glyph, data) ||
+                !GET_BE_DWORD((*image)->size) ||
+                GET_BE_DWORD((*image)->size) > end - start - FIELD_OFFSET(struct cbdt_png_glyph, data))
+            return S_FALSE;
+        return S_OK;
+    }
+
+    return S_FALSE;
+}
+
+static BOOL get_bitmap_design_advance(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 header_tag,
+        UINT32 metrics_tag, UINT16 *advance)
+{
+    struct dwrite_fonttable header = {.exists = TRUE}, metrics = {.exists = TRUE};
+    const struct tt_long_metric *metric;
+    UINT16 count;
+    BOOL found;
+
+    if (!get_fontface_table(fontface, header_tag, &header))
+        return FALSE;
+
+    count = table_read_be_word(&header, FIELD_OFFSET(struct tt_hhea, numberOfMetrics));
+    IDWriteFontFace5_ReleaseFontTable(fontface, header.context);
+    if (!count || !get_fontface_table(fontface, metrics_tag, &metrics))
+        return FALSE;
+
+    metric = table_read_ensure(&metrics, min(glyph, count - 1) * sizeof(*metric), sizeof(*metric));
+    found = metric != NULL;
+    if (found)
+        *advance = GET_BE_WORD(metric->advance);
+    IDWriteFontFace5_ReleaseFontTable(fontface, metrics.context);
+    return found;
+}
+
+HRESULT opentype_get_cbdt_png(IDWriteFontFace5 *fontface, UINT16 glyph, UINT32 first, UINT32 last,
+        DWRITE_GLYPH_IMAGE_DATA *data, void **context)
+{
+    struct dwrite_fonttable cblc = {.exists = TRUE}, cbdt = {.exists = TRUE};
+    const struct cblc_bitmapsize_table *strikes;
+    const struct cbdt_png_glyph *best = NULL;
+    unsigned int count, i, best_ppem = 0;
+    HRESULT hr = E_NOTIMPL;
+
+    if (!get_fontface_table(fontface, MS_CBLC_TAG, &cblc))
+        return E_NOTIMPL;
+    if (!get_fontface_table(fontface, MS_CBDT_TAG, &cbdt))
+        goto release_cblc;
+
+    if (!(strikes = get_cblc_bitmap_sizes(&cblc, &count)) || table_read_be_word(&cbdt, 0) != 3)
+        goto release_tables;
+
+    hr = S_FALSE;
+    for (i = 0; i < count; ++i)
+    {
+        const struct cbdt_png_glyph *image = NULL;
+        unsigned int ppem = strikes[i].ppemY;
+        HRESULT result;
+
+        if (!data && (ppem < first || ppem > last))
+            continue;
+        if (best)
+        {
+            if (best_ppem >= first && (ppem < first || ppem >= best_ppem))
+                continue;
+            if (best_ppem < first && ppem <= best_ppem)
+                continue;
+        }
+        if (glyph < GET_BE_WORD(strikes[i].startGlyphIndex) || glyph > GET_BE_WORD(strikes[i].endGlyphIndex))
+            continue;
+
+        result = get_cbdt_png_glyph(&cblc, &cbdt, &strikes[i], glyph, data != NULL, &image);
+        if (result == S_FALSE)
+            continue;
+        if (FAILED(result) || !data)
+        {
+            hr = result;
+            goto release_tables;
+        }
+
+        best = image;
+        best_ppem = ppem;
+    }
+
+    if (best)
+    {
+        DWRITE_FONT_METRICS1 metrics = {0};
+        UINT16 upem, advance_width, advance_height = 0;
+
+        IDWriteFontFace5_GetMetrics(fontface, &metrics);
+        upem = metrics.designUnitsPerEm;
+        data->imageData = best->data;
+        data->imageDataSize = GET_BE_DWORD(best->size);
+        data->uniqueDataId = best->data - cbdt.data;
+        data->pixelsPerEm = best_ppem;
+        data->pixelSize.width = best->width;
+        data->pixelSize.height = best->height;
+        data->horizontalLeftOrigin.x = -best->bearing_x;
+        data->horizontalLeftOrigin.y = best->bearing_y;
+        data->horizontalRightOrigin.x = best->advance - best->bearing_x;
+        data->horizontalRightOrigin.y = best->bearing_y;
+        if (upem)
+        {
+            advance_width = upem;
+            get_bitmap_design_advance(fontface, glyph, MS_HHEA_TAG, MS_HMTX_TAG, &advance_width);
+            data->verticalTopOrigin.x = MulDiv(advance_width, best_ppem, 2 * upem);
+            data->verticalBottomOrigin.x = data->verticalTopOrigin.x;
+            if (get_bitmap_design_advance(fontface, glyph, MS_VHEA_TAG, MS_VMTX_TAG, &advance_height))
+            {
+                data->verticalTopOrigin.y = data->horizontalLeftOrigin.y;
+                data->verticalBottomOrigin.y = data->verticalTopOrigin.y + MulDiv(advance_height, best_ppem, upem);
+            }
+            else
+                data->verticalBottomOrigin.y = data->pixelSize.height;
+        }
+        *context = cbdt.context;
+        hr = S_OK;
+        goto release_cblc;
+    }
+
+release_tables:
+    IDWriteFontFace5_ReleaseFontTable(fontface, cbdt.context);
+release_cblc:
+    IDWriteFontFace5_ReleaseFontTable(fontface, cblc.context);
+    return hr;
 }
 
 UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface)
@@ -3851,7 +4105,7 @@ UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface)
     if (opentype_has_font_table(fontface, MS_SBIX_TAG))
         ret |= opentype_get_sbix_formats(fontface);
 
-    if (opentype_has_font_table(fontface, MS_CBLC_TAG))
+    if (opentype_has_font_table(fontface, MS_CBDT_TAG))
         ret |= opentype_get_cblc_formats(fontface);
 
     return ret;

@@ -2068,20 +2068,31 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageFormats_(IDWriteFontFace5 *if
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace5(iface);
     const UINT32 outlines = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF;
+    UINT32 image_formats = fontface->glyph_image_formats & ~outlines;
+    HRESULT hr;
 
     TRACE("%p, %u, %u, %u, %p.\n", iface, glyph, ppem_first, ppem_last, formats);
 
     if (!formats)
         return E_INVALIDARG;
 
-    if (fontface->glyph_image_formats & ~outlines)
+    if (!image_formats)
     {
-        FIXME("Per-glyph color image formats are not implemented.\n");
-        return E_NOTIMPL;
+        *formats = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+        return S_OK;
     }
 
-    *formats = DWRITE_GLYPH_IMAGE_FORMATS_NONE;
-    return S_OK;
+    if (image_formats == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
+    {
+        hr = opentype_get_cbdt_png(iface, glyph, ppem_first, ppem_last, NULL, NULL);
+        if (FAILED(hr))
+            return hr;
+        *formats = hr == S_OK ? DWRITE_GLYPH_IMAGE_FORMATS_PNG : DWRITE_GLYPH_IMAGE_FORMATS_NONE;
+        return S_OK;
+    }
+
+    FIXME("Per-glyph color image formats are not implemented.\n");
+    return E_NOTIMPL;
 }
 
 static DWRITE_GLYPH_IMAGE_FORMATS WINAPI dwritefontface4_GetGlyphImageFormats(IDWriteFontFace5 *iface)
@@ -2101,6 +2112,7 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface,
             DWRITE_GLYPH_IMAGE_FORMATS_JPEG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
             DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
     UINT32 requested_format = format;
+    HRESULT hr;
 
     TRACE("%p, %u, %u, %d, %p, %p.\n", iface, glyph, ppem, format, data, context);
 
@@ -2112,8 +2124,14 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface,
     if (!(requested_format & image_formats) || (requested_format & (requested_format - 1)))
         return E_INVALIDARG;
 
-    if (!(fontface->glyph_image_formats & image_formats))
+    if (!(fontface->glyph_image_formats & requested_format))
         return S_OK;
+
+    if (format == DWRITE_GLYPH_IMAGE_FORMATS_PNG)
+    {
+        hr = opentype_get_cbdt_png(iface, glyph, ppem, ppem, data, context);
+        return hr == S_FALSE ? S_OK : hr;
+    }
 
     FIXME("Retrieving color glyph image data is not implemented.\n");
     return E_NOTIMPL;
@@ -2121,7 +2139,10 @@ static HRESULT WINAPI dwritefontface4_GetGlyphImageData(IDWriteFontFace5 *iface,
 
 static void WINAPI dwritefontface4_ReleaseGlyphImageData(IDWriteFontFace5 *iface, void *context)
 {
-    FIXME("%p, %p: stub\n", iface, context);
+    TRACE("%p, %p.\n", iface, context);
+
+    if (context)
+        IDWriteFontFace5_ReleaseFontTable(iface, context);
 }
 
 static UINT32 WINAPI dwritefontface5_GetFontAxisValueCount(IDWriteFontFace5 *iface)
