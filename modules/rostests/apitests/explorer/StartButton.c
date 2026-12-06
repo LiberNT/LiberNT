@@ -97,9 +97,9 @@ START_TEST(TrayContextMenu)
     RECT rect;
     DWORD start, process = 0;
 
-    if (!winetest_interactive || !tray || GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+    if (!tray || GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
     {
-        skip("an interactive English (United States) taskbar is required\n");
+        skip("an English (United States) taskbar is required\n");
         return;
     }
     if (!GetWindowRect(tray, &rect) || !GetCursorPos(&original))
@@ -171,9 +171,9 @@ START_TEST(TraySizing)
     BOOL moved = TRUE, pressed, released;
     LONG row, offset;
 
-    if (!winetest_interactive)
+    if (GetSystemMetrics(SM_CMONITORS) != 1)
     {
-        skip("requires an interactive single-display taskbar session\n");
+        skip("requires a single-display taskbar session\n");
         return;
     }
 
