@@ -292,11 +292,18 @@ unsigned char * WINAPI NdrInterfacePointerMarshall(PMIDL_STUB_MESSAGE pStubMsg,
   const IID *riid = get_ip_iid(pStubMsg, pMemory, pFormat);
   LPSTREAM stream;
   HRESULT hr;
+#ifdef __REACTOS__
+  unsigned char *start = pStubMsg->Buffer;
+  ULONG max_size = 0;
+#endif
 
   TRACE("(%p,%p,%p)\n", pStubMsg, pMemory, pFormat);
   pStubMsg->MaxCount = 0;
 #ifdef __REACTOS__
   if (pStubMsg->Buffer + sizeof(DWORD) <= ndr_buffer_end(pStubMsg)) {
+    if (pMemory && FAILED(CoGetMarshalSizeMax(&max_size, riid, (IUnknown *)pMemory, pStubMsg->dwDestContext,
+                                              pStubMsg->pvDestContext, MSHLFLAGS_NORMAL)))
+      max_size = 0;
 #else
   if (pStubMsg->Buffer + sizeof(DWORD) <= (unsigned char *)pStubMsg->RpcMsg->Buffer + pStubMsg->BufferLength) {
 #endif
@@ -311,6 +318,15 @@ unsigned char * WINAPI NdrInterfacePointerMarshall(PMIDL_STUB_MESSAGE pStubMsg,
 
     if (FAILED(hr))
       RpcRaiseException(hr);
+#ifdef __REACTOS__
+    /* Complex arrays and structures place what follows using the size counted by the buffer sizer */
+    if (*(ULONG *)start < max_size && start + sizeof(DWORD) + max_size <= ndr_buffer_end(pStubMsg))
+    {
+      memset(start + sizeof(DWORD) + *(ULONG *)start, 0, max_size - *(ULONG *)start);
+      *(ULONG *)start = max_size;
+      pStubMsg->Buffer = start + sizeof(DWORD) + max_size;
+    }
+#endif
   }
   return NULL;
 }

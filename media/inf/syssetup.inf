@@ -236,6 +236,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,wuapi.dll,1
 11,wbem,wbemdisp.dll,1
 11,wbem,wbemprox.dll,1
+11,wbem,wbemsvc.dll,1
 11,,xactengine2_0.dll,1
 11,,xactengine2_4.dll,1
 11,,xactengine2_7.dll,1

@@ -101,6 +101,16 @@ HRESULT WmiBuiltinNamespaceEnum(const WCHAR *Namespace, const WCHAR *Operation, 
 HRESULT WmiBuiltinNamespaceHook(const WCHAR *Namespace, const WCHAR *Operation, const WCHAR *Path,
                                 IWbemClassObject *Object, LONG Flags, IWbemClassObject **Result, BOOL *Handled);
 
+typedef enum _WMI_MARSHAL_KIND
+{
+    WmiMarshalObject,
+    WmiMarshalContext
+} WMI_MARSHAL_KIND;
+
+extern const CLSID CLSID_WmiObjectMarshaler;
+HRESULT WmiMarshalCreate(IUnknown *Object, WMI_MARSHAL_KIND Kind, void **Result);
+HRESULT WmiObjectUnmarshalerCreate(void **Result, REFIID Iid);
+
 /* Decoupled providers */
 HRESULT WmiDecoupledRegistrarCreate(void **Object, REFIID Iid);
 HRESULT WmiDecoupledEventProviderCreate(void **Object, REFIID Iid);
