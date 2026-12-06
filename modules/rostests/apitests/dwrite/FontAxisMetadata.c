@@ -4652,6 +4652,113 @@ static void test_sbix_encoded_glyph_data(IDWriteFactory7 *factory, const WCHAR *
     IDWriteFontFace5_Release(face);
 }
 
+static void test_mixed_glyph_image_formats(IDWriteFactory7 *factory, const WCHAR *directory)
+{
+    static const struct glyph_image_origins cbdt_svg_origins = {{0, 0}, {2550, 0}, {1275, 0}, {1275, 2500}};
+    static const struct
+    {
+        const WCHAR *filename;
+        UINT32 ppem[2];
+        UINT32 codepoints[3];
+        DWRITE_GLYPH_IMAGE_FORMATS formats;
+        struct
+        {
+            DWRITE_GLYPH_IMAGE_FORMATS vector, first_bitmap, last_bitmap;
+        } glyph[3];
+        const struct glyph_image_origins *svg_origins;
+    } fixtures[] =
+    {
+        {L"MIXPNG.TTF", {24, 48}, {'A', '!', 'B'}, DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_SVG,
+         {{DWRITE_GLYPH_IMAGE_FORMATS_SVG, DWRITE_GLYPH_IMAGE_FORMATS_PNG, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+          {DWRITE_GLYPH_IMAGE_FORMATS_SVG, DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_GLYPH_IMAGE_FORMATS_PNG},
+          {DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_GLYPH_IMAGE_FORMATS_PNG}}, NULL},
+        {L"MIXTIFF.TTF", {24, 48}, {'A', '!', 'B'},
+         DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_TIFF | DWRITE_GLYPH_IMAGE_FORMATS_SVG,
+         {{DWRITE_GLYPH_IMAGE_FORMATS_SVG, DWRITE_GLYPH_IMAGE_FORMATS_PNG, DWRITE_GLYPH_IMAGE_FORMATS_TIFF},
+          {DWRITE_GLYPH_IMAGE_FORMATS_SVG, DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_GLYPH_IMAGE_FORMATS_TIFF},
+          {DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_GLYPH_IMAGE_FORMATS_TIFF}}, NULL},
+        {L"CBDTSVG.TTF", {109, 110}, {0x1f600, 0x2764, 'A'}, DWRITE_GLYPH_IMAGE_FORMATS_PNG | DWRITE_GLYPH_IMAGE_FORMATS_SVG,
+         {{DWRITE_GLYPH_IMAGE_FORMATS_SVG, DWRITE_GLYPH_IMAGE_FORMATS_PNG, DWRITE_GLYPH_IMAGE_FORMATS_NONE},
+          {DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_GLYPH_IMAGE_FORMATS_PNG, DWRITE_GLYPH_IMAGE_FORMATS_NONE},
+          {DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_GLYPH_IMAGE_FORMATS_NONE, DWRITE_GLYPH_IMAGE_FORMATS_NONE}}, &cbdt_svg_origins},
+    };
+    unsigned int i, j, k;
+
+    for (i = 0; i < ARRAYSIZE(fixtures); ++i)
+    {
+        const UINT32 first = fixtures[i].ppem[0], last = fixtures[i].ppem[1];
+        const UINT32 ranges[][2] = {{0, 0}, {first, first}, {last, last}, {first, last}, {last, first}};
+        UINT16 glyphs[ARRAYSIZE(fixtures[i].codepoints)] = {0};
+        IDWriteFontFaceReference1 *reference;
+        DWRITE_GLYPH_IMAGE_FORMATS formats;
+        WCHAR path[MAX_PATH];
+        IDWriteFontFace5 *face;
+        IDWriteFontFile *file;
+        HRESULT hr;
+
+        if (!make_font_path(path, ARRAYSIZE(path), directory, fixtures[i].filename))
+            continue;
+
+        hr = IDWriteFactory7_CreateFontFileReference(factory, path, NULL, &file);
+        ok(hr == S_OK, "Creating mixed image fixture %ls returned %#lx.\n", path, hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFactory7_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, NULL, 0, &reference);
+        IDWriteFontFile_Release(file);
+        ok(hr == S_OK, "Creating the mixed image reference returned %#lx.\n", hr);
+        if (FAILED(hr))
+            continue;
+        hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+        IDWriteFontFaceReference1_Release(reference);
+        ok(hr == S_OK, "Creating the mixed image face returned %#lx.\n", hr);
+        if (FAILED(hr))
+            continue;
+
+        formats = IDWriteFontFace5_GetGlyphImageFormats(face);
+        ok(formats == (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | fixtures[i].formats),
+           "Unexpected mixed face formats %#x.\n", formats);
+        hr = IDWriteFontFace5_GetGlyphIndices(face, fixtures[i].codepoints, ARRAYSIZE(glyphs), glyphs);
+        ok(hr == S_OK && glyphs[0] && glyphs[1], "Mapping mixed image glyphs returned %#lx.\n", hr);
+        for (j = 0; j < ARRAYSIZE(glyphs); ++j)
+        {
+            DWRITE_GLYPH_IMAGE_FORMATS vector = fixtures[i].glyph[j].vector;
+            DWRITE_GLYPH_IMAGE_FORMATS first_bitmap = fixtures[i].glyph[j].first_bitmap;
+            DWRITE_GLYPH_IMAGE_FORMATS last_bitmap = fixtures[i].glyph[j].last_bitmap;
+            const DWRITE_GLYPH_IMAGE_FORMATS expected[] = {vector, vector | first_bitmap, vector | last_bitmap,
+                    vector | first_bitmap | last_bitmap, vector};
+
+            for (k = 0; k < ARRAYSIZE(ranges); ++k)
+            {
+                formats = DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE;
+                hr = IDWriteFontFace5_GetGlyphImageFormats_(face, glyphs[j], ranges[k][0], ranges[k][1], &formats);
+                ok(hr == S_OK && formats == expected[k],
+                   "Glyph %u of %ls at %u to %u ppem returned %#lx and %#x, expected %#x.\n",
+                   glyphs[j], fixtures[i].filename, ranges[k][0], ranges[k][1], hr, formats, expected[k]);
+            }
+        }
+        if (fixtures[i].svg_origins)
+        {
+            const struct glyph_image_origins *origins = fixtures[i].svg_origins;
+            DWRITE_GLYPH_IMAGE_DATA data = {0};
+            void *context = NULL;
+
+            hr = IDWriteFontFace5_GetGlyphImageData(face, glyphs[0], first, DWRITE_GLYPH_IMAGE_FORMATS_SVG,
+                    &data, &context);
+            ok(hr == S_OK && !context, "Retrieving the mixed SVG image returned %#lx, context %p.\n", hr, context);
+            ok(data.imageData && data.imageDataSize == 123 && data.pixelsPerEm == 2048,
+               "The mixed SVG image has %u bytes and %u ppem.\n", data.imageDataSize, data.pixelsPerEm);
+            ok(data.horizontalLeftOrigin.x == origins->left.x && data.horizontalLeftOrigin.y == origins->left.y &&
+               data.horizontalRightOrigin.x == origins->right.x && data.horizontalRightOrigin.y == origins->right.y &&
+               data.verticalTopOrigin.x == origins->top.x && data.verticalTopOrigin.y == origins->top.y &&
+               data.verticalBottomOrigin.x == origins->bottom.x && data.verticalBottomOrigin.y == origins->bottom.y,
+               "The mixed SVG image returned unexpected origins.\n");
+            if (data.imageData)
+                IDWriteFontFace5_ReleaseGlyphImageData(face, context);
+        }
+        IDWriteFontFace5_Release(face);
+    }
+}
+
 static void test_font_set_ranges(IDWriteFactory7 *factory, const WCHAR *directory)
 {
     static const WCHAR *const filenames[] = {L"STATIC.TTF", L"BOLD.TTF", L"ITALIC.TTF", L"VAR.TTF"};
@@ -4961,6 +5068,9 @@ START_TEST(FontAxisMetadata)
         if (make_font_path(path, ARRAYSIZE(path), directory, L"JPEG48.TTF"))
             test_sbix_encoded_glyph_data(factory, path, TRUE, TRUE);
     }
+    length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_MIXED_IMAGE_FIXTURES", directory, ARRAYSIZE(directory));
+    if (length && length < ARRAYSIZE(directory))
+        test_mixed_glyph_image_formats(factory, directory);
     length = GetEnvironmentVariableW(L"LIBERNT_DWRITE_BITMAP_SPARSE_FIXTURES", directory, ARRAYSIZE(directory));
     if (length && length < ARRAYSIZE(directory))
     {
