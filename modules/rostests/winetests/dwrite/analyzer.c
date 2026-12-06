@@ -1536,14 +1536,19 @@ static void test_number_glyphs(void)
     {
         const WCHAR *locale;
         DWRITE_NUMBER_SUBSTITUTION_METHOD method;
+        WCHAR character;
         UINT32 codepoint;
     } cases[] =
     {
-        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL, 0x0665},
-        {L"ar-DZ", DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL, 0x0665},
-        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL, 0x0665},
-        {L"fa-IR", DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL, 0x06f5},
-        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE, '5'},
+        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL, '5', 0x0665},
+        {L"ar-DZ", DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL, '5', 0x0665},
+        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL, '5', 0x0665},
+        {L"fa-IR", DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL, '5', 0x06f5},
+        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE, '5', '5'},
+        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL, '.', 0x066b},
+        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL, ',', 0x066c},
+        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL, '.', '.'},
+        {L"ar-SA", DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL, ',', ','},
     };
     static const DWRITE_SCRIPT_ANALYSIS script = {0, DWRITE_SCRIPT_SHAPES_DEFAULT};
     DWRITE_SHAPING_GLYPH_PROPERTIES glyph_properties[4];
@@ -1577,7 +1582,7 @@ static void test_number_glyphs(void)
         if (FAILED(hr))
             continue;
         count = 0;
-        hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, L"5", 1, face, FALSE, FALSE, &script, cases[i].locale,
+        hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, &cases[i].character, 1, face, FALSE, FALSE, &script, cases[i].locale,
                 substitution, NULL, NULL, 0, ARRAY_SIZE(glyphs), &cluster, &text_properties, glyphs,
                 glyph_properties, &count);
         ok(hr == S_OK && count == 1, "%u: Got %#lx, count %u.\n", i, hr, count);

@@ -33,7 +33,6 @@ extern const unsigned short wine_scripts_table[];
 extern const unsigned short bidi_direction_table[];
 
 /* Number of characters needed for LOCALE_SNATIVEDIGITS */
-#define NATIVE_DIGITS_LEN 11
 
 struct dwritescript_properties
 {
@@ -1633,10 +1632,11 @@ static UINT32 get_opentype_language(const WCHAR *locale)
     return language;
 }
 
-static void get_number_substitutes(IDWriteNumberSubstitution *substitution, WCHAR *digits)
+static void get_number_substitutes(IDWriteNumberSubstitution *substitution, struct scriptshaping_context *context)
 {
     struct dwrite_numbersubstitution *numbersubst = unsafe_impl_from_IDWriteNumberSubstitution(substitution);
     DWRITE_NUMBER_SUBSTITUTION_METHOD method;
+    WCHAR *digits = context->u.subst.digits;
     WCHAR isolang[9];
     DWORD lctype;
 
@@ -1675,7 +1675,7 @@ static void get_number_substitutes(IDWriteNumberSubstitution *substitution, WCHA
     switch (method)
     {
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL:
-        GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_SNATIVEDIGITS, digits, NATIVE_DIGITS_LEN);
+        GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_SNATIVEDIGITS, digits, ARRAY_SIZE(context->u.subst.digits));
         break;
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_CONTEXTUAL:
     case DWRITE_NUMBER_SUBSTITUTION_METHOD_TRADITIONAL:
@@ -1693,7 +1693,7 @@ static void get_number_substitutes(IDWriteNumberSubstitution *substitution, WCHA
                  break;
              }
         }
-        GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_SNATIVEDIGITS, digits, NATIVE_DIGITS_LEN);
+        GetLocaleInfoEx(numbersubst->locale, lctype | LOCALE_SNATIVEDIGITS, digits, ARRAY_SIZE(context->u.subst.digits));
         break;
     default:
         ;
@@ -1706,6 +1706,11 @@ static void get_number_substitutes(IDWriteNumberSubstitution *substitution, WCHA
 
     if (method == DWRITE_NUMBER_SUBSTITUTION_METHOD_NONE)
         digits[0] = 0;
+    if ((digits[0] == 0x0660 || digits[0] == 0x06f0) && method != DWRITE_NUMBER_SUBSTITUTION_METHOD_NATIONAL)
+    {
+        context->u.subst.decimal_separator = 0x066b;
+        context->u.subst.group_separator = 0x066c;
+    }
 }
 
 static void analyzer_dump_user_features(DWRITE_TYPOGRAPHIC_FEATURES const **features,
@@ -1735,7 +1740,6 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphs(IDWriteTextAnalyzer2 *iface,
     const struct dwritescript_properties *scriptprops;
     struct scriptshaping_context context = { 0 };
     struct dwrite_fontface *font_obj;
-    WCHAR digits[NATIVE_DIGITS_LEN];
     unsigned int glyph_count;
     HRESULT hr;
 
@@ -1746,7 +1750,7 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphs(IDWriteTextAnalyzer2 *iface,
 
     analyzer_dump_user_features(features, feature_range_lengths, feature_ranges);
 
-    get_number_substitutes(substitution, digits);
+    get_number_substitutes(substitution, &context);
     font_obj = unsafe_impl_from_IDWriteFontFace(fontface);
     glyph_count = max(max_glyph_count, length);
 
@@ -1762,7 +1766,6 @@ static HRESULT WINAPI dwritetextanalyzer_GetGlyphs(IDWriteTextAnalyzer2 *iface,
     context.u.subst.clustermap = clustermap;
     context.u.subst.max_glyph_count = max_glyph_count;
     context.u.subst.capacity = glyph_count;
-    context.u.subst.digits = digits;
     context.language_tag = get_opentype_language(locale);
     context.user_features.features = features;
     context.user_features.range_lengths = feature_range_lengths;

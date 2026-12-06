@@ -788,7 +788,9 @@ struct scriptshaping_context
             p_apply_context_lookup apply_context_lookup;
             unsigned int max_glyph_count;
             unsigned int capacity;
-            const WCHAR *digits;
+            WCHAR digits[11];
+            WCHAR decimal_separator;
+            WCHAR group_separator;
         } subst;
         struct
         {
