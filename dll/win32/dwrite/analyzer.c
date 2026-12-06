@@ -259,7 +259,11 @@ system_fallback_config[] =
       "FDF0-FDFF, FE70-FEFE",   L"Noto Sans Arabic" },
 #endif
 
+#ifdef __REACTOS__
+    { "0700-074F",              L"Noto Sans Syriac, FreeSans" },
+#else
     { "0700-074F",              L"Noto Sans Syriac" },
+#endif
     { "0780-07BF",              L"Noto Sans Thaana" },
     { "07C0-07FF",              L"Noto Sans NKo" },
     { "0800-083F",              L"Noto Sans Samaritan" },
