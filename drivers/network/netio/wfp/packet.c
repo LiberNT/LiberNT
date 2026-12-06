@@ -1069,8 +1069,9 @@ FwpsCloneStreamData0(FWPS_STREAM_DATA0 *Data, NDIS_HANDLE ListPool, NDIS_HANDLE 
                 goto invalid;
             if (!Started && List == Data->dataOffset.netBufferList && Original == Data->dataOffset.netBuffer)
             {
-                ULONG Offset;
-                if (!WfpStreamStartOffset(Original, &Data->dataOffset, &Offset))
+                /* NDIS starts the clone at the original NET_BUFFER's current data. */
+                ULONG Offset = Data->dataOffset.netBufferOffset;
+                if (Offset > NET_BUFFER_DATA_LENGTH(Buffer))
                     goto invalid;
                 NdisAdvanceNetBufferDataStart(Buffer, Offset, FALSE, NULL);
                 Started = TRUE;
