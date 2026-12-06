@@ -9465,6 +9465,16 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                     {0.5f, 0.5f, -0.5f, 0.5f, 0.0f, 0.0f},
                     {1.0f, 0.25f, 0.5f, 1.0f, 0.0f, 0.0f},
                 };
+                static const DWRITE_MATRIX shears[] =
+                {
+                    {1.5f, 0.5f, 0.0f, 0.75f, 0.0f, 0.0f},
+                    {1.5f, 0.0f, 0.5f, 0.75f, 0.0f, 0.0f},
+                };
+                static const UINT32 shear_heights[][2][2] =
+                {
+                    {{1190, 903}, {1190, 903}},
+                    {{1231, 944}, {1210, 923}},
+                };
                 static const INT32 expected[2][2] = {{836, 727}, {836, 745}};
                 unsigned int transform, sideways;
 
@@ -9536,6 +9546,21 @@ static void check_sideways_advances(IDWriteFactory6 *factory, IDWriteFontResourc
                                         design_advances[variant][i] + 20 * bold);
                             }
                     }
+
+                    for (transform = 0; transform < ARRAY_SIZE(shears); ++transform)
+                        for (natural = 0; natural < 2; ++natural)
+                        {
+                            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 26.0f, 1.25f,
+                                    &shears[transform], natural, glyph_indices, ARRAY_SIZE(glyph_indices), metrics, sideways);
+                            ok(hr == S_OK, "Reading sheared GDI advance height %u/%u/%u/%u returned %#lx.\n",
+                                    bold, sideways, transform, natural, hr);
+                            if (SUCCEEDED(hr))
+                                for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                                    ok(metrics[i].advanceHeight == shear_heights[bold][sideways][i],
+                                            "Sheared GDI advance height %u/%u/%u/%u/%u was %u, expected %u.\n",
+                                            bold, sideways, transform, natural, i, metrics[i].advanceHeight,
+                                            shear_heights[bold][sideways][i]);
+                        }
                 }
             }
 
