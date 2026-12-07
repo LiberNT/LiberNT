@@ -7023,12 +7023,11 @@ done:
 #define GASP_SYMMETRIC_SMOOTHING 0x0008
 
 static BOOL g_is_vista;
-static DWRITE_RENDERING_MODE get_expected_rendering_mode(FLOAT emsize, WORD gasp, WORD gasp_version, BOOL legacy,
+static DWRITE_RENDERING_MODE get_expected_rendering_mode(FLOAT emsize, WORD gasp, WORD gasp_version,
     DWRITE_MEASURING_MODE mode, DWRITE_OUTLINE_THRESHOLD threshold)
 {
     static const FLOAT aa_threshold = 100.0f;
     static const FLOAT a_threshold = 350.0f;
-    static const FLOAT naturalemsize = 20.0f;
     FLOAT v;
 
     /* outline threshold */
@@ -7043,7 +7042,7 @@ static DWRITE_RENDERING_MODE get_expected_rendering_mode(FLOAT emsize, WORD gasp
     switch (mode)
     {
     case DWRITE_MEASURING_MODE_NATURAL:
-        if (gasp_version == 1 && !(gasp & GASP_SYMMETRIC_SMOOTHING) && (!legacy || emsize <= naturalemsize))
+        if (gasp_version == 1 && !(gasp & GASP_SYMMETRIC_SMOOTHING))
             return DWRITE_RENDERING_MODE_NATURAL;
         else
             return DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
@@ -7309,8 +7308,8 @@ static void test_GetRecommendedRenderingMode(void)
 
             ppdip = 1.0f;
             mode = 10;
-            gasp = get_gasp_flags(fontface, emsize, ppdip, &gasp_version);
-            expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, TRUE, recmode_tests[i].measuring, recmode_tests[i].threshold);
+            gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+            expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests[i].measuring, recmode_tests[i].threshold);
             hr = IDWriteFontFace_GetRecommendedRenderingMode(fontface, emsize, ppdip, recmode_tests[i].measuring, params, &mode);
             ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
             ok(mode == expected, "got %d, ppdip %f, flags 0x%04x, expected %d.\n", mode, ppdip, gasp, expected);
@@ -7318,8 +7317,8 @@ static void test_GetRecommendedRenderingMode(void)
             /* some ppdip variants */
             ppdip = 0.5f;
             mode = 10;
-            gasp = get_gasp_flags(fontface, emsize, ppdip, &gasp_version);
-            expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, TRUE, recmode_tests[i].measuring, recmode_tests[i].threshold);
+            gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+            expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests[i].measuring, recmode_tests[i].threshold);
             hr = IDWriteFontFace_GetRecommendedRenderingMode(fontface, emsize, ppdip, recmode_tests[i].measuring, params, &mode);
             ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
             ok(mode == expected, "got %d, ppdip %f, flags 0x%04x, expected %d.\n", mode, ppdip, gasp, expected);
@@ -7330,16 +7329,16 @@ static void test_GetRecommendedRenderingMode(void)
             {
                 ppdip = 1.5f;
                 mode = 10;
-                gasp = get_gasp_flags(fontface, emsize, ppdip, &gasp_version);
-                expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, TRUE, recmode_tests[i].measuring, recmode_tests[i].threshold);
+                gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests[i].measuring, recmode_tests[i].threshold);
                 hr = IDWriteFontFace_GetRecommendedRenderingMode(fontface, emsize, ppdip, recmode_tests[i].measuring, params, &mode);
                 ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
                 ok(mode == expected, "got %d, ppdip %f, flags 0x%04x, expected %d.\n", mode, ppdip, gasp, expected);
 
                 ppdip = 2.0f;
                 mode = 10;
-                gasp = get_gasp_flags(fontface, emsize, ppdip, &gasp_version);
-                expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, TRUE, recmode_tests[i].measuring, recmode_tests[i].threshold);
+                gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
+                expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests[i].measuring, recmode_tests[i].threshold);
                 hr = IDWriteFontFace_GetRecommendedRenderingMode(fontface, emsize, ppdip, recmode_tests[i].measuring, params, &mode);
                 ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
                 ok(mode == expected, "got %d, ppdip %f, flags 0x%04x, expected %d.\n", mode, ppdip, gasp, expected);
@@ -7361,7 +7360,7 @@ static void test_GetRecommendedRenderingMode(void)
                 dpi = 96.0f * ppdip;
                 mode = 10;
                 gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
-                expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, FALSE, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                 hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi,
                     NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                 ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7375,7 +7374,7 @@ static void test_GetRecommendedRenderingMode(void)
                     dpi = 96.0f * ppdip;
                     mode = 10;
                     gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, FALSE, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7385,7 +7384,7 @@ static void test_GetRecommendedRenderingMode(void)
                     dpi = 96.0f * ppdip;
                     mode = 10;
                     gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, FALSE, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7396,7 +7395,7 @@ static void test_GetRecommendedRenderingMode(void)
                     dpi = 96.0f * ppdip;
                     mode = 10;
                     gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, FALSE, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi * 0.5f, dpi,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7406,7 +7405,7 @@ static void test_GetRecommendedRenderingMode(void)
                     dpi = 96.0f * ppdip;
                     mode = 10;
                     gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, FALSE, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi * 0.5f,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7416,7 +7415,7 @@ static void test_GetRecommendedRenderingMode(void)
                     dpi = 96.0f * ppdip;
                     mode = 10;
                     gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, FALSE, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi * 0.5f, dpi,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7426,7 +7425,7 @@ static void test_GetRecommendedRenderingMode(void)
                     dpi = 96.0f * ppdip;
                     mode = 10;
                     gasp = get_gasp_flags(fontface, floorf(emsize * ppdip + 0.5f), 1.0f, &gasp_version);
-                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, FALSE, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                    expected = get_expected_rendering_mode(emsize * ppdip, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                     hr = IDWriteFontFace1_GetRecommendedRenderingMode(fontface1, emsize, dpi, dpi * 0.5f,
                         NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, &mode);
                     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
@@ -7447,7 +7446,7 @@ static void test_GetRecommendedRenderingMode(void)
                 winetest_push_context("%u", i);
 
                 mode = 10;
-                expected = get_expected_rendering_mode(emsize, gasp, gasp_version, FALSE, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                expected = get_expected_rendering_mode(emsize, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                 expected_gridfit = get_expected_gridfit_mode(emsize, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                 hr = IDWriteFontFace2_GetRecommendedRenderingMode(fontface2, emsize, 96.0f, 96.0f,
                     NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, params, &mode, &gridfit);
@@ -7471,7 +7470,7 @@ static void test_GetRecommendedRenderingMode(void)
                 winetest_push_context("%u", i);
 
                 mode1 = 10;
-                expected1 = get_expected_rendering_mode(emsize, gasp, gasp_version, FALSE, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
+                expected1 = get_expected_rendering_mode(emsize, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                 expected_gridfit = get_expected_gridfit_mode(emsize, gasp, gasp_version, recmode_tests1[i].measuring, recmode_tests1[i].threshold);
                 hr = IDWriteFontFace3_GetRecommendedRenderingMode(fontface3, emsize, 96.0f, 96.0f,
                     NULL, FALSE, recmode_tests1[i].threshold, recmode_tests1[i].measuring, params, &mode1, &gridfit);
@@ -11705,6 +11704,17 @@ static void check_recommended_gasp_orientation(IDWriteFactory *factory, IDWriteF
         {{1.0f, 0.0f, 0.0f, 1.0f, 3.0f, -5.0f},
             40.5f, 96.0f, 96.0f, FALSE, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC},
     };
+    static const struct
+    {
+        float size, pixels_per_dip;
+        DWRITE_RENDERING_MODE mode;
+    } legacy_cases[] =
+    {
+        {20.125f, 2.0f, DWRITE_RENDERING_MODE_NATURAL},
+        {40.25f, 1.0f, DWRITE_RENDERING_MODE_NATURAL},
+        {40.5f, 1.0f, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC},
+    };
+    IDWriteRenderingParams *params;
     IDWriteFontFace *face;
     IDWriteFontFace3 *face3;
     unsigned int i;
@@ -11714,6 +11724,24 @@ static void check_recommended_gasp_orientation(IDWriteFactory *factory, IDWriteF
             DWRITE_FONT_SIMULATIONS_NONE, &face);
     ok(hr == S_OK, "Creating the GASP orientation fixture returned %#lx.\n", hr);
     if (FAILED(hr)) return;
+    hr = IDWriteFactory_CreateCustomRenderingParams(factory, 2.2f, 1.0f, 1.0f, DWRITE_PIXEL_GEOMETRY_RGB,
+            DWRITE_RENDERING_MODE_DEFAULT, &params);
+    ok(hr == S_OK, "Creating default legacy GASP size parameters returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        for (i = 0; i < ARRAY_SIZE(legacy_cases); ++i)
+        {
+            DWRITE_RENDERING_MODE mode;
+
+            hr = IDWriteFontFace_GetRecommendedRenderingMode(face, legacy_cases[i].size, legacy_cases[i].pixels_per_dip,
+                    DWRITE_MEASURING_MODE_NATURAL, params, &mode);
+            ok(hr == S_OK, "Reading legacy GASP size mode %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+                ok(mode == legacy_cases[i].mode, "Recommended legacy GASP size mode %u was %u, expected %u.\n",
+                        i, mode, legacy_cases[i].mode);
+        }
+        IDWriteRenderingParams_Release(params);
+    }
     hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace3, (void **)&face3);
     IDWriteFontFace_Release(face);
     if (FAILED(hr)) return;

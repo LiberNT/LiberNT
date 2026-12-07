@@ -1462,6 +1462,7 @@ static HRESULT WINAPI dwritefontface_GetRecommendedRenderingMode(IDWriteFontFace
     FLOAT ppdip, DWRITE_MEASURING_MODE measuring, IDWriteRenderingParams *params, DWRITE_RENDERING_MODE *mode)
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
+    BOOL valid_ppem;
     FLOAT ppem;
 
     TRACE("%p, %.8e, %.8e, %d, %p, %p.\n", iface, emSize, ppdip, measuring, params, mode);
@@ -1482,8 +1483,9 @@ static HRESULT WINAPI dwritefontface_GetRecommendedRenderingMode(IDWriteFontFace
         return S_OK;
     }
 
-    *mode = fontface_renderingmode_from_measuringmode(measuring, ppem, get_fontface_gasp(fontface),
-            ppem <= RECOMMENDED_NATURAL_PPEM);
+    valid_ppem = ppem > 0.0f && isfinite(ppem);
+    *mode = fontface_renderingmode_from_measuringmode(measuring, valid_ppem ? floorf(ppem + 0.5f) : ppem,
+            get_fontface_gasp(fontface), valid_ppem || ppem <= RECOMMENDED_NATURAL_PPEM);
     return S_OK;
 }
 
