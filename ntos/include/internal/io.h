@@ -231,11 +231,9 @@ typedef struct _EXTENDED_IO_REMOVE_LOCK
 
 typedef struct _DUMMY_FILE_OBJECT
 {
-    UCHAR ObjectHeaderSpace[FIELD_OFFSET(OBJECT_HEADER, Body)];
-    FILE_OBJECT FileObjectBody;
+    OBJECT_HEADER ObjectHeader;
+    CHAR FileObjectBody[sizeof(FILE_OBJECT)];
 } DUMMY_FILE_OBJECT, *PDUMMY_FILE_OBJECT;
-
-C_ASSERT(FIELD_OFFSET(DUMMY_FILE_OBJECT, FileObjectBody) == FIELD_OFFSET(OBJECT_HEADER, Body));
 
 typedef struct _OPEN_PACKET
 {

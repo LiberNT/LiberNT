@@ -285,8 +285,6 @@ typedef struct _FLTP_GLOBALS
     volatile LONG SectionCount;
     volatile LONG NameGeneration;
     EX_PUSH_LOCK NameLock;
-    LIST_ENTRY NameProviderStack;
-    EX_PUSH_LOCK NameProviderLock;
     FAST_MUTEX TransactionLock;
     KGUARDED_MUTEX TransactionCreateLock;
     LIST_ENTRY TransactionList;

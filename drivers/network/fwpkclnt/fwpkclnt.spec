@@ -32,7 +32,6 @@
 @ stdcall -thunk FwpsInjectNetworkSendAsync0(ptr ptr long long ptr ptr ptr) netio.FwpsInjectNetworkSendAsync0
 @ stdcall -thunk FwpsInjectionHandleCreate0(long long ptr) netio.FwpsInjectionHandleCreate0
 @ stdcall -thunk FwpsInjectionHandleDestroy0(ptr) netio.FwpsInjectionHandleDestroy0
-@ stdcall -thunk FwpsGetPacketListSecurityInformation0(ptr long ptr) netio.FwpsGetPacketListSecurityInformation0
 @ stdcall -thunk FwpsQueryPacketInjectionState0(ptr ptr ptr) netio.FwpsQueryPacketInjectionState0
 @ stdcall -thunk FwpsVirtualIfTunnelInfoSet0(ptr ptr) netio.FwpsVirtualIfTunnelInfoSet0
 @ stdcall -thunk IPsecGetStatistics0(ptr ptr) netio.IPsecGetStatistics0
@@ -205,6 +204,7 @@
 @ stdcall -thunk FwpsFlowRemoveContext0(int64 long long) netio.FwpsFlowRemoveContext0
 @ stub FwpsForceReclassifyLayer0
 @ stub FwpsFreeMemory0
+@ stub FwpsGetPacketListSecurityInformation0
 @ stub FwpsIPSecGetPacketListSecurityInformation
 @ stub FwpsInjectForwardAsync0
 @ stub FwpsInjectMacReceiveAsync0

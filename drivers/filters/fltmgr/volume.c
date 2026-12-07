@@ -1324,10 +1324,6 @@ FltOpenVolume(
     {
         return STATUS_FLT_VOLUME_NOT_FOUND;
     }
-    if (Volume->Flags & FLTP_VOLUME_NETWORK)
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
 
     InitializeObjectAttributes(&ObjectAttributes,
                                &Volume->DeviceName,
