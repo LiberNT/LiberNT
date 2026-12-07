@@ -93,6 +93,8 @@ LoopRegisterAdapter(PNDIS_STRING Name, PLAN_ADAPTER *Adapter)
     Loopback = IPCreateInterface(&Bind);
     if (!Loopback)
         return NDIS_STATUS_RESOURCES;
+    Loopback->Speed = 1073741824;
+    Loopback->TransmitLinkSpeed = 1073741824;
     RtlInitUnicodeString(&Loopback->Description, L"Software Loopback Interface 1");
     if (!IPRegisterInterface(Loopback))
     {
