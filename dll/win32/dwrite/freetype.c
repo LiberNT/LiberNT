@@ -1350,7 +1350,43 @@ static NTSTATUS freetype_get_aa_glyph_bitmap(struct get_glyph_bitmap_params *par
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params *params, FT_Glyph glyph)
+static void set_subsample_dropout_mode(FT_Outline *outline)
+{
+    unsigned int contour, first = 0;
+    unsigned char scan_mode = 2;
+
+    outline->flags |= FT_OUTLINE_IGNORE_DROPOUTS;
+    for (contour = 0; contour < outline->n_contours; ++contour)
+    {
+        unsigned int last = outline->contours[contour], i;
+        FT_Vector minimum = outline->points[first], maximum = minimum;
+        unsigned char tag = outline->tags[first], mode;
+
+        for (i = first + 1; i <= last; ++i)
+        {
+            const FT_Vector *point = &outline->points[i];
+            minimum.x = min(minimum.x, point->x);
+            maximum.x = max(maximum.x, point->x);
+            minimum.y = min(minimum.y, point->y);
+            maximum.y = max(maximum.y, point->y);
+        }
+        if (tag & FT_CURVE_TAG_HAS_SCANMODE)
+            scan_mode = tag >> 5;
+        /* Keep small contours that can fall between samples on either axis. */
+        if (maximum.x - (LONGLONG)minimum.x < 64 && maximum.y - (LONGLONG)minimum.y < 64)
+        {
+            outline->flags &= ~FT_OUTLINE_SINGLE_PASS;
+            mode = 4; /* Smart dropouts, including stubs. */
+        }
+        else
+            mode = scan_mode;
+        outline->tags[first] = (tag & 0x1f) | FT_CURVE_TAG_HAS_SCANMODE | (mode << 5);
+        first = last + 1;
+    }
+}
+
+static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params *params, FT_Glyph glyph,
+        BOOL transformed)
 {
     const RECT *bbox = &params->bbox;
     struct dwrite_sample_grid grid = dwrite_get_sample_grid(params->sampling);
@@ -1372,7 +1408,12 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     bitmap.buffer = params->bitmap;
     outline = &((FT_OutlineGlyph)glyph)->outline;
     if (grid.grayscale)
-        outline->flags |= FT_OUTLINE_IGNORE_DROPOUTS;
+    {
+        if (params->gridfit || transformed)
+            outline->flags |= FT_OUTLINE_IGNORE_DROPOUTS;
+        else
+            set_subsample_dropout_mode(outline);
+    }
     pFT_Outline_Translate(outline, dx, dy);
     if (pFT_Outline_Get_Bitmap(library, outline, &bitmap))
         return STATUS_UNSUCCESSFUL;
@@ -1423,7 +1464,7 @@ static NTSTATUS get_glyph_bitmap(void *args)
         }
 
         if (params->sampling)
-            status = freetype_get_sampled_glyph_bitmap(params, glyph);
+            status = freetype_get_sampled_glyph_bitmap(params, glyph, needs_transform);
         else
         {
             translate_glyph(glyph, params->offset_x, params->offset_y);
