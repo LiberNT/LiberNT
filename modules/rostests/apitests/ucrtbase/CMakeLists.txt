@@ -307,6 +307,7 @@ list(APPEND SOURCE
     stdio_wide_transfer.c
     stdio_buffering.c
     stdio_file_reopen.c
+    stdio_open_close.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
