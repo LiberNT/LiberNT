@@ -26,7 +26,7 @@ typedef struct _FIND_ENUMERATION
     DWORD FirstFile;
     DWORD SecondFile;
     DWORD EndError;
-} FIND_ENUMERATION;
+} FIND_ENUMERATION, *PFIND_ENUMERATION;
 
 static const FIND_EX_CASE TestCases[] =
 {
