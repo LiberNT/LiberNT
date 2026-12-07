@@ -1584,7 +1584,9 @@ static float fontface_get_upright_gdi_hint_ppem(const struct dwrite_fontface *fo
     if (scale_x == scale_y)
     {
         size = fontface_get_gdi_ppem(size);
-        if (size < 2.0f || size == fontface->metrics.designUnitsPerEm) return 0.0f;
+        if (size < 2.0f || (size == fontface->metrics.designUnitsPerEm &&
+                !(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD)))
+            return 0.0f;
     }
     return size;
 }
