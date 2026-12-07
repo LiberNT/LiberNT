@@ -11,6 +11,7 @@
 extern void func_Configuration(void);
 extern void func_DeriveKey(void);
 extern void func_KeyExport(void);
+extern void func_OpenProvider(void);
 extern void func_ResolveProviders(void);
 
 const struct test winetest_testlist[] =
@@ -18,6 +19,7 @@ const struct test winetest_testlist[] =
     { "Configuration", func_Configuration },
     { "DeriveKey", func_DeriveKey },
     { "KeyExport", func_KeyExport },
+    { "OpenProvider", func_OpenProvider },
     { "ResolveProviders", func_ResolveProviders },
     { 0, 0 }
 };
