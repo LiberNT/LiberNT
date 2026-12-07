@@ -39,6 +39,14 @@ RtlpCheckForActiveDebugger(VOID)
 
 BOOLEAN
 NTAPI
+RtlpWaitCouldDeadlock(VOID)
+{
+    return LdrpShutdownInProgress &&
+           LdrpShutdownThreadId == NtCurrentTeb()->RealClientId.UniqueThread;
+}
+
+BOOLEAN
+NTAPI
 RtlpKernelDebuggerEnabled(VOID)
 {
     return (SharedUserData->KdDebuggerEnabled & 1) != 0;

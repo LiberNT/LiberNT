@@ -22,7 +22,18 @@ typedef struct _EXIT_RESULT
     DWORD WaiterStackState;
     DWORD WaiterTebState;
     LONG WakeReturned;
+    LONG LockReached;
+    LONG LockAcquired;
 } EXIT_RESULT, *PEXIT_RESULT;
+
+typedef enum _EXIT_LOCK_MODE
+{
+    ExitLockNone,
+    ExitLockSrwExclusive,
+    ExitLockSrwShared,
+    ExitLockSrwExclusiveAfterShared,
+    ExitLockCriticalSection
+} EXIT_LOCK_MODE;
 
 static volatile LONG SpinCounter;
 static volatile LONG WaitValue;
@@ -31,6 +42,9 @@ static PVOID volatile WaiterStack;
 static PVOID volatile WaiterTeb;
 static HANDLE SpinThread, SleepThread, AddressThread;
 static PEXIT_RESULT Result;
+static RTL_SRWLOCK ExitLock;
+static RTL_CRITICAL_SECTION ExitCriticalSection;
+static EXIT_LOCK_MODE ExitLockMode;
 
 static DWORD WINAPI
 SpinInUserMode(LPVOID Parameter)
@@ -63,6 +77,20 @@ WaitOnAddressInKernel(LPVOID Parameter)
     return 0;
 }
 
+static DWORD WINAPI
+HoldLock(LPVOID Parameter)
+{
+    if (ExitLockMode == ExitLockCriticalSection)
+        RtlEnterCriticalSection(&ExitCriticalSection);
+    else if (ExitLockMode == ExitLockSrwExclusiveAfterShared)
+        RtlAcquireSRWLockShared(&ExitLock);
+    else
+        RtlAcquireSRWLockExclusive(&ExitLock);
+    SetEvent((HANDLE)Parameter);
+    Sleep(INFINITE);
+    return 0;
+}
+
 static DWORD
 QueryState(PVOID Address)
 {
@@ -80,6 +108,18 @@ ExitTlsCallback(PVOID Module, DWORD Reason, PVOID Reserved)
 
     UNREFERENCED_PARAMETER(Module);
     UNREFERENCED_PARAMETER(Reserved);
+    if (Reason == DLL_PROCESS_DETACH && Result != NULL && ExitLockMode != ExitLockNone)
+    {
+        InterlockedExchange(&Result->LockReached, 1);
+        if (ExitLockMode == ExitLockCriticalSection)
+            RtlEnterCriticalSection(&ExitCriticalSection);
+        else if (ExitLockMode == ExitLockSrwShared)
+            RtlAcquireSRWLockShared(&ExitLock);
+        else
+            RtlAcquireSRWLockExclusive(&ExitLock);
+        InterlockedExchange(&Result->LockAcquired, 1);
+        return;
+    }
     if (Reason != DLL_PROCESS_DETACH || Result == NULL || SpinThread == NULL)
         return;
     Result->SpinState = WaitForSingleObject(SpinThread, 0);
@@ -114,6 +154,27 @@ RunChild(const char *MappingName, const char *Mode)
     Result = MapViewOfFile(Mapping, FILE_MAP_WRITE, 0, 0, sizeof(*Result));
     if (Result == NULL || ExitUserProcess == NULL)
         ExitProcess(3);
+    if (strncmp(Mode, "lock-", 5) == 0)
+    {
+        HANDLE Held = CreateEventW(NULL, TRUE, FALSE, NULL);
+        HANDLE Holder;
+
+        RtlInitializeSRWLock(&ExitLock);
+        RtlInitializeCriticalSection(&ExitCriticalSection);
+        if (strcmp(Mode, "lock-srw-exclusive") == 0)
+            ExitLockMode = ExitLockSrwExclusive;
+        else if (strcmp(Mode, "lock-srw-shared") == 0)
+            ExitLockMode = ExitLockSrwShared;
+        else if (strcmp(Mode, "lock-srw-after-shared") == 0)
+            ExitLockMode = ExitLockSrwExclusiveAfterShared;
+        else
+            ExitLockMode = ExitLockCriticalSection;
+        Holder = (Held != NULL) ? CreateThread(NULL, 0, HoldLock, Held, 0, NULL) : NULL;
+        if (Holder == NULL)
+            ExitProcess(4);
+        WaitForSingleObject(Held, INFINITE);
+        ExitProcess(EXIT_CODE);
+    }
     SpinThread = CreateThread(NULL, 0, SpinInUserMode, NULL, 0, NULL);
     SleepThread = CreateThread(NULL, 0, SleepInKernel, NULL, 0, NULL);
     AddressThread = CreateThread(NULL, 0, WaitOnAddressInKernel, NULL, 0, NULL);
@@ -157,6 +218,8 @@ TestExit(const char *Mode)
     Shared->WaiterStackState = 0xdeadbeef;
     Shared->WaiterTebState = 0xdeadbeef;
     Shared->WakeReturned = 0;
+    Shared->LockReached = 0;
+    Shared->LockAcquired = 0;
     winetest_get_mainargs(&Argv);
     sprintf(Command, "\"%s\" RtlExitUserProcess child %s %s", Argv[0], Name, Mode);
     Startup.cb = sizeof(Startup);
@@ -170,6 +233,17 @@ TestExit(const char *Mode)
             TerminateProcess(Info.hProcess, 1);
         GetExitCodeProcess(Info.hProcess, &Code);
         ok(Code == EXIT_CODE, "%s: exit code %#lx\n", Mode, Code);
+        if (strncmp(Mode, "lock-", 5) == 0)
+        {
+            ok(Shared->LockReached == 1, "%s: DLL_PROCESS_DETACH did not reach the lock\n", Mode);
+            ok(Shared->LockAcquired == 0,
+               "%s: a lock owned by a thread ended by the exit was acquired during DLL_PROCESS_DETACH\n", Mode);
+            CloseHandle(Info.hThread);
+            CloseHandle(Info.hProcess);
+            UnmapViewOfFile(Shared);
+            CloseHandle(Mapping);
+            return;
+        }
         ok(Shared->Detached == 1, "%s: DLL_PROCESS_DETACH did not reach the executable\n", Mode);
         ok(Shared->SpinState == WAIT_OBJECT_0,
            "%s: a thread running in user mode was alive during DLL_PROCESS_DETACH: %lu\n", Mode, Shared->SpinState);
@@ -268,4 +342,8 @@ START_TEST(RtlExitUserProcess)
     TestWalkPastEndedThread();
     TestExit("rtl");
     TestExit("kernel32");
+    TestExit("lock-srw-exclusive");
+    TestExit("lock-srw-shared");
+    TestExit("lock-srw-after-shared");
+    TestExit("lock-critical-section");
 }
