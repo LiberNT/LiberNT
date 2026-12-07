@@ -1582,7 +1582,9 @@ ObClearProcessHandleTable(
         Attached = TRUE;
     }
 
+    KeEnterCriticalRegion();
     ExSweepHandleTable(HandleTable, ObpCloseHandleCallback, HandleTable);
+    KeLeaveCriticalRegion();
 
     if (Attached) KeUnstackDetachProcess(&ApcState);
 

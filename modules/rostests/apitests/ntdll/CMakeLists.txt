@@ -185,6 +185,7 @@ list(APPEND SOURCE
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c
     NtStartProfile.c
+    NtTerminateProcess.c
     NtTerminateThread.c
     NtUnloadDriver.c
     NtWnfState.c
