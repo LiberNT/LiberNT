@@ -10788,6 +10788,138 @@ release_factory:
     IDWriteFactory_Release(factory);
 }
 
+static void check_variable_composite_vertical_metrics(IDWriteFontResource *resource, unsigned int index)
+{
+    static const UINT16 glyphs[] = {2, 4, 6};
+    static const INT32 widths[] = {520, 550, 580};
+    static const struct
+    {
+        INT32 height, origin, top, bottom;
+    } expected[][3] =
+    {
+        {{1200, 630, 200, 630}, {0, 395, -35, -335}, {1300, 699, 234, 696}},
+        {{1300, 663, 220, 702}, {0, 417, -26, -352}, {1395, 744, 248, 769}},
+        {{1400, 695, 240, 775}, {0, 438, -17, -368}, {1490, 788, 263, 842}},
+    };
+    static const INT32 gdi_heights[][2][3] =
+    {
+        {{1214, 0, 1286}, {1286, 0, 1357}},
+        {{1286, 0, 1429}, {1357, 0, 1500}},
+        {{1429, 0, 1500}, {1500, 0, 1571}},
+    };
+    DWRITE_FONT_AXIS_VALUE axis = {DWRITE_MAKE_OPENTYPE_TAG('V','R','T','M'), 0.0f};
+    unsigned int position, bold, sideways, i;
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    for (position = 0; position < ARRAY_SIZE(expected); ++position)
+    {
+        axis.value = position * 50.0f;
+        for (bold = 0; bold < 2; ++bold)
+        {
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+            INT32 advances[ARRAY_SIZE(glyphs)];
+
+            hr = IDWriteFontResource_CreateFontFace(resource,
+                    bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &axis, 1, &face);
+            ok(hr == S_OK, "Creating the variable composite face %u/%u/%u returned %#lx.\n", index, position, bold, hr);
+            if (FAILED(hr)) continue;
+
+            for (sideways = 0; sideways < 2; ++sideways)
+            {
+                hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, sideways);
+                ok(hr == S_OK, "Reading variable composite glyph metrics returned %#lx.\n", hr);
+                if (FAILED(hr)) continue;
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                {
+                    INT32 height = expected[position][i].height;
+                    INT32 adjustment = height ? 20 * bold : 0;
+                    INT32 origin = expected[position][i].origin + adjustment;
+                    INT32 top = expected[position][i].top - (height ? 0 : 20 * bold);
+
+                    ok(metrics[i].advanceWidth == widths[position] + 20 * bold,
+                            "Variable composite horizontal advance %u/%u/%u/%u/%u was %u.\n",
+                            index, position, bold, sideways, i, metrics[i].advanceWidth);
+                    ok(metrics[i].advanceHeight == height + adjustment && metrics[i].verticalOriginY == origin,
+                            "Variable composite vertical height and origin %u/%u/%u/%u/%u were %u and %d.\n",
+                            index, position, bold, sideways, i, metrics[i].advanceHeight, metrics[i].verticalOriginY);
+                    ok(metrics[i].topSideBearing == top && metrics[i].bottomSideBearing == expected[position][i].bottom,
+                            "Variable composite vertical bearings %u/%u/%u/%u/%u were %d and %d.\n",
+                            index, position, bold, sideways, i, metrics[i].topSideBearing, metrics[i].bottomSideBearing);
+                }
+            }
+
+            hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, TRUE);
+            ok(hr == S_OK, "Reading variable composite design advances returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                {
+                    INT32 height = expected[position][i].height;
+
+                    ok(advances[i] == height + (height ? 20 * bold : 0),
+                            "Variable composite vertical design advance %u/%u/%u/%u was %d.\n",
+                            index, position, bold, i, advances[i]);
+                }
+
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 13.5f, 1.0f, NULL, FALSE,
+                    TRUE, ARRAY_SIZE(glyphs), glyphs, advances);
+            ok(hr == S_OK, "Reading variable composite GDI advances returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                    ok(advances[i] == gdi_heights[position][bold][i],
+                            "Variable composite vertical GDI advance %u/%u/%u/%u was %d.\n",
+                            index, position, bold, i, advances[i]);
+            IDWriteFontFace5_Release(face);
+        }
+    }
+}
+
+static void test_variable_composite_vertical_metrics(void)
+{
+    IDWriteFactory6 *factory6;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int i;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(12), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the variable composite vertical fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_QueryInterface(factory, &IID_IDWriteFactory6, (void **)&factory6);
+    if (FAILED(hr))
+    {
+        win_skip("IDWriteFactory6 is unavailable.\n");
+        goto release_factory;
+    }
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the variable composite vertical loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory6;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the variable composite vertical fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < 2; ++i)
+    {
+        IDWriteFontResource *font_resource;
+
+        hr = IDWriteFactory6_CreateFontResource(factory6, file, i, &font_resource);
+        ok(hr == S_OK, "Creating the variable composite vertical font resource %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        check_variable_composite_vertical_metrics(font_resource, i);
+        IDWriteFontResource_Release(font_resource);
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory6:
+    IDWriteFactory6_Release(factory6);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
 static void check_composite_outline_offsets(unsigned int resource_id, const D2D1_POINT_2F expected[][4])
 {
     static const float upem[] = {1000.0f, 2048.0f};
@@ -12851,6 +12983,7 @@ START_TEST(font)
     test_GetGlyphRunOutline();
     test_truetype_bold_outline();
     test_composite_vertical_metrics();
+    test_variable_composite_vertical_metrics();
     test_composite_outline_offsets();
     test_GetEudcFontCollection();
     test_GetCaretMetrics();

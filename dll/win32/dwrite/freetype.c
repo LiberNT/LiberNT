@@ -456,6 +456,8 @@ static NTSTATUS get_design_glyph_metrics(void *args)
 #ifdef __REACTOS__
     if (cff)
         flags |= FT_LOAD_CFF_FRACTIONAL;
+    else if (truetype && FT_HAS_MULTIPLE_MASTERS(face) && FT_HAS_VERTICAL(face))
+        flags |= FT_LOAD_TT_PARENT_VERTICAL_METRICS;
 #endif
 
     if (!freetype_set_face_size(face, params->upem))
