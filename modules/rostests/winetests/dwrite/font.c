@@ -7511,6 +7511,9 @@ static void test_GetRecommendedRenderingMode(void)
             DWRITE_RENDERING_MODE_OUTLINE, DWRITE_GRID_FIT_MODE_ENABLED, &params2);
         ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
 
+        gridfit = IDWriteRenderingParams2_GetGridFitMode(params2);
+        ok(gridfit == DWRITE_GRID_FIT_MODE_ENABLED, "Factory2 custom grid-fit was %u, expected enabled.\n", gridfit);
+
         mode = 10;
         gridfit = 10;
         hr = IDWriteFontFace2_GetRecommendedRenderingMode(fontface2, 5.0, 96.0, 96.0,
@@ -11677,6 +11680,104 @@ static void check_recommended_gasp_gridfit(IDWriteFactory *factory, IDWriteFontF
     IDWriteRenderingParams_Release(params);
 }
 
+static void check_recommended_gridfit_overrides(IDWriteFactory *factory, IDWriteFontFile *file)
+{
+    static const DWRITE_MATRIX scale = {0.5f, 0.0f, 0.0f, 2.0f, 3.0f, -5.0f};
+    static const struct
+    {
+        UINT32 fixture;
+        float size, dpi_x;
+        const DWRITE_MATRIX *transform;
+        DWRITE_RENDERING_MODE1 mode;
+        DWRITE_MEASURING_MODE measuring;
+        DWRITE_GRID_FIT_MODE requested_gridfit, expected_gridfit;
+    } cases[] =
+    {
+        {3, 13.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_OUTLINE, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_DISABLED},
+        {3, 13.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_OUTLINE, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 50.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_NATURAL, DWRITE_MEASURING_MODE_GDI_CLASSIC,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_DISABLED},
+        {3, 174.5f, 96.0f, NULL, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 99.5f, 192.0f, &scale, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 100.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_ALIASED, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 100.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_GDI_CLASSIC, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {3, 100.0f, 96.0f, NULL, DWRITE_RENDERING_MODE1_GDI_NATURAL, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+        {4, 174.5f, 96.0f, NULL, DWRITE_RENDERING_MODE1_NATURAL, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_GRID_FIT_MODE_DISABLED},
+        {4, 174.5f, 96.0f, NULL, DWRITE_RENDERING_MODE1_NATURAL, DWRITE_MEASURING_MODE_NATURAL,
+            DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_GRID_FIT_MODE_ENABLED},
+    };
+    IDWriteFactory3 *factory3;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory_QueryInterface(factory, &IID_IDWriteFactory3, (void **)&factory3);
+    if (FAILED(hr))
+    {
+        win_skip("IDWriteFactory3 is unavailable.\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        IDWriteRenderingParams3 *params;
+        DWRITE_RENDERING_MODE1 mode;
+        DWRITE_RENDERING_MODE old_mode, expected_old_mode;
+        DWRITE_GRID_FIT_MODE gridfit;
+        IDWriteFontFace *face;
+        IDWriteFontFace3 *face3;
+
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file,
+                cases[i].fixture, DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating the grid-fit override face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace3, (void **)&face3);
+        IDWriteFontFace_Release(face);
+        ok(hr == S_OK, "Querying the grid-fit override face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFactory3_CreateCustomRenderingParams(factory3, 2.2f, 1.0f, 1.0f, 1.0f, DWRITE_PIXEL_GEOMETRY_RGB,
+                cases[i].mode, cases[i].requested_gridfit, &params);
+        ok(hr == S_OK, "Creating grid-fit override parameters %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            expected_old_mode = cases[i].mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED ?
+                    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC : (DWRITE_RENDERING_MODE)cases[i].mode;
+            hr = IDWriteFontFace2_GetRecommendedRenderingMode((IDWriteFontFace2 *)face3, cases[i].size, cases[i].dpi_x,
+                    96.0f, cases[i].transform, FALSE, DWRITE_OUTLINE_THRESHOLD_ANTIALIASED, cases[i].measuring,
+                    (IDWriteRenderingParams *)params, &old_mode, &gridfit);
+            ok(hr == S_OK, "Reading the Face2 rendering override %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(old_mode == expected_old_mode, "Face2 rendering override %u was %u.\n", i, old_mode);
+                ok(gridfit == cases[i].expected_gridfit, "Face2 grid-fit override %u was %u, expected %u.\n",
+                        i, gridfit, cases[i].expected_gridfit);
+            }
+            hr = IDWriteFontFace3_GetRecommendedRenderingMode(face3, cases[i].size, cases[i].dpi_x,
+                    96.0f, cases[i].transform, FALSE, DWRITE_OUTLINE_THRESHOLD_ANTIALIASED, cases[i].measuring,
+                    (IDWriteRenderingParams *)params, &mode, &gridfit);
+            ok(hr == S_OK, "Reading the Face3 rendering override %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+            {
+                ok(mode == cases[i].mode, "Face3 rendering override %u was %u.\n", i, mode);
+                ok(gridfit == cases[i].expected_gridfit, "Face3 grid-fit override %u was %u, expected %u.\n",
+                        i, gridfit, cases[i].expected_gridfit);
+            }
+            IDWriteRenderingParams3_Release(params);
+        }
+        IDWriteFontFace3_Release(face3);
+    }
+    IDWriteFactory3_Release(factory3);
+}
+
 static void check_recommended_gasp_orientation(IDWriteFactory *factory, IDWriteFontFile *file)
 {
     static const struct
@@ -11901,6 +12002,7 @@ static void test_instructed_gdi_widths(void)
 
     check_tiny_instructed_gdi_widths(factory, file);
     check_recommended_gasp_gridfit(factory, file);
+    check_recommended_gridfit_overrides(factory, file);
     check_recommended_gasp_orientation(factory, file);
     IDWriteFontFile_Release(file);
 unregister_loader:
