@@ -200,6 +200,7 @@ list(APPEND SOURCE
     ParentHandleList.c
     PixeloramaCompat.c
     ProcessAffinityUpdateMode.c
+    ProcessIdReuse.c
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
     PseudoConsoleNamedPipe.c

@@ -406,6 +406,7 @@ PspInitPhase0(
      */
     PspCidTable = ExCreateHandleTable(NULL, FALSE);
     if (PspCidTable == NULL) return FALSE;
+    PspCidTable->StrictFIFO = TRUE;
 
     /* Dead threads are handed to this item once nothing runs on their stacks */
     ExInitializeWorkItem(&PspReaperWorkItem, PspReapRoutine, NULL);
