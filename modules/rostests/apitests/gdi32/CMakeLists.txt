@@ -74,6 +74,7 @@ list(APPEND SOURCE
     PenDelete.c
     Rectangle.c
     RealizePalette.c
+    RegionLockRace.c
     ScreenRows.c
     SelectObject.c
     SetBoundsRect.c
@@ -88,6 +89,8 @@ list(APPEND SOURCE
     SetWindowExtEx.c
     SetWorldTransform.c
     StretchBlt.c
+    StretchDIBitsLimits.c
+    StretchDIBitsRle.c
     TextTransform.c
     TypoMetrics.c)
 
@@ -96,6 +99,7 @@ list(APPEND PCH_SKIP_SOURCE
     FontLinkCjk.c
     ScriptGetFontTags.c
     ScriptGetLogicalWidths.c
+    ScriptIsComplex.c
     ScriptShapeCache.c
     testlist.c)
 

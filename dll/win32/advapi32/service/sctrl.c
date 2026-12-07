@@ -52,6 +52,7 @@ typedef struct _ACTIVE_SERVICE
     BOOL bUnicode;
     BOOL bOwnProcess;
     DWORD dwServiceTag;
+    DWORD dwStartReason;
 } ACTIVE_SERVICE, *PACTIVE_SERVICE;
 
 
@@ -248,17 +249,29 @@ ScConnectControlPipe(HANDLE *hPipe)
     _swprintf(NtControlPipeName, L"\\\\.\\pipe\\net\\NtControlPipe%u", dwServiceCurrent);
     TRACE("PipeName: %S\n", NtControlPipeName);
 
-    *hPipe = CreateFileW(NtControlPipeName,
-                         GENERIC_READ | GENERIC_WRITE,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE,
-                         NULL,
-                         OPEN_EXISTING,
-                         FILE_ATTRIBUTE_NORMAL,
-                         NULL);
-    if (*hPipe == INVALID_HANDLE_VALUE)
+    /* FIXME: the pipe is found through ServiceCurrent, so a process the service manager did not start can connect
+     * to it while a service starts (the manager drops it, event 7039); Windows 11 registers the dispatcher with the
+     * manager over RPC instead and has no such pipe. */
+    for (;;)
     {
-        ERR("CreateFileW() failed for pipe %S (Error %lu)\n", NtControlPipeName, GetLastError());
-        return ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
+        *hPipe = CreateFileW(NtControlPipeName,
+                             GENERIC_READ | GENERIC_WRITE,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL,
+                             OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL,
+                             NULL);
+        if (*hPipe != INVALID_HANDLE_VALUE)
+            break;
+
+        /* Busy: another process holds the pipe for a moment, until the manager sees that it is not the process it
+         * started and drops it. Wait for the pipe (the manager's connect timeout bounds the wait) and try again,
+         * rather than failing the start of the service that does own the pipe. */
+        if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(NtControlPipeName, NMPWAIT_USE_DEFAULT_WAIT))
+        {
+            ERR("CreateFileW() failed for pipe %S (Error %lu)\n", NtControlPipeName, GetLastError());
+            return ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
+        }
     }
 
     dwState = PIPE_READMODE_MESSAGE;
@@ -438,6 +451,7 @@ ScStartService(PACTIVE_SERVICE lpService,
     lpService->hServiceStatus = (SERVICE_STATUS_HANDLE)(ULONG_PTR)ControlPacket->hServiceStatus;
     /* Set the service tag */
     lpService->dwServiceTag = ControlPacket->dwServiceTag;
+    lpService->dwStartReason = ControlPacket->dwStartReason;
 
     /* Build the arguments vector */
     if (lpService->bUnicode != FALSE)
@@ -896,6 +910,113 @@ GetServiceRegistryStateKey(
 }
 
 
+static PACTIVE_SERVICE
+ScLookupServiceByStatusHandle(
+    _In_opt_ SERVICE_STATUS_HANDLE ServiceStatusHandle)
+{
+    DWORD i;
+
+    if (ServiceStatusHandle == NULL)
+        return NULL;
+    for (i = 0; lpActiveServices != NULL && i < dwActiveServiceCount; i++)
+    {
+        if (lpActiveServices[i].hServiceStatus == ServiceStatusHandle)
+            return &lpActiveServices[i];
+    }
+    return NULL;
+}
+
+
+BOOL
+WINAPI
+QueryServiceDynamicInformation(
+    _In_ SERVICE_STATUS_HANDLE hServiceStatus,
+    _In_ DWORD dwInfoLevel,
+    _Outptr_ PVOID *ppDynamicInfo)
+{
+    PSERVICE_START_REASON Reason;
+    PACTIVE_SERVICE Service;
+
+    TRACE("QueryServiceDynamicInformation(%p %lu %p)\n", hServiceStatus, dwInfoLevel, ppDynamicInfo);
+
+    Service = ScLookupServiceByStatusHandle(hServiceStatus);
+    if (Service == NULL)
+    {
+        SetLastError(ERROR_SERVICE_NOT_IN_EXE);
+        return FALSE;
+    }
+    if (dwInfoLevel != SERVICE_DYNAMIC_INFORMATION_LEVEL_START_REASON || ppDynamicInfo == NULL)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    Reason = LocalAlloc(LMEM_FIXED, sizeof(*Reason));
+    if (Reason == NULL)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    Reason->dwReason = Service->dwStartReason;
+    *ppDynamicInfo = Reason;
+    return TRUE;
+}
+
+
+DWORD
+WINAPI
+GetServiceDirectory(
+    _In_ SERVICE_STATUS_HANDLE hServiceStatus,
+    _In_ SERVICE_DIRECTORY_TYPE eDirectoryType,
+    _Out_writes_opt_(cchPathBufferLength) PWCHAR lpPathBuffer,
+    _In_ DWORD cchPathBufferLength,
+    _Out_ DWORD *lpcchRequiredBufferLength)
+{
+    WCHAR Path[MAX_PATH];
+    PACTIVE_SERVICE Service;
+    UINT Length, Index;
+    int Written;
+
+    TRACE("GetServiceDirectory(%p %d %p %lu %p)\n",
+          hServiceStatus, eDirectoryType, lpPathBuffer, cchPathBufferLength, lpcchRequiredBufferLength);
+
+    if (hServiceStatus == NULL || lpcchRequiredBufferLength == NULL || (ULONG)eDirectoryType >= ServiceDirectoryTypeMax)
+        return ERROR_INVALID_PARAMETER;
+    Service = ScLookupServiceByStatusHandle(hServiceStatus);
+    if (Service == NULL)
+        return ERROR_INVALID_HANDLE;
+    ASSERT(Service->ServiceName.Buffer != NULL);
+
+    Length = GetWindowsDirectoryW(Path, _countof(Path));
+    if (Length == 0 || Length >= _countof(Path))
+        return ERROR_BUFFER_OVERFLOW;
+    Written = _snwprintf(Path + Length, _countof(Path) - Length, L"\\ServiceState\\%.*s\\Data",
+                         (int)(Service->ServiceName.Length / sizeof(WCHAR)), Service->ServiceName.Buffer);
+    if (Written < 0 || (UINT)Written >= _countof(Path) - Length)
+        return ERROR_BUFFER_OVERFLOW;
+    Length += (UINT)Written;
+
+    *lpcchRequiredBufferLength = Length + 1;
+    if (lpPathBuffer == NULL || cchPathBufferLength < Length + 1)
+        return ERROR_INSUFFICIENT_BUFFER;
+
+    /* TODO: restrict the directory to LocalSystem and the service SID */
+    for (Index = 0; Index < Length; Index++)
+    {
+        if (Path[Index] == L'\\' && Index > 3)
+        {
+            Path[Index] = 0;
+            CreateDirectoryW(Path, NULL);
+            Path[Index] = L'\\';
+        }
+    }
+    if (!CreateDirectoryW(Path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
+        return GetLastError();
+    RtlCopyMemory(lpPathBuffer, Path, (Length + 1) * sizeof(WCHAR));
+    return ERROR_SUCCESS;
+}
+
+
 /**********************************************************************
  *  I_ScIsSecurityProcess
  *
@@ -934,7 +1055,14 @@ I_ScPnPGetServiceName(IN SERVICE_STATUS_HANDLE hServiceStatus,
     {
         if (lpActiveServices[i].hServiceStatus == hServiceStatus)
         {
-            wcscpy(lpServiceName, lpActiveServices[i].ServiceName.Buffer);
+            if (cchServiceName != 0)
+            {
+                SIZE_T Length = wcsnlen(lpActiveServices[i].ServiceName.Buffer, cchServiceName);
+                if (Length == cchServiceName)
+                    Length--;
+                RtlCopyMemory(lpServiceName, lpActiveServices[i].ServiceName.Buffer, Length * sizeof(WCHAR));
+                lpServiceName[Length] = UNICODE_NULL;
+            }
             return ERROR_SUCCESS;
         }
     }
@@ -957,28 +1085,14 @@ I_ScSetServiceBitsA(SERVICE_STATUS_HANDLE hServiceStatus,
                     BOOL bUpdateImmediately,
                     LPSTR lpString)
 {
-    BOOL bResult = FALSE;
+    UNREFERENCED_PARAMETER(hServiceStatus);
+    UNREFERENCED_PARAMETER(dwServiceBits);
+    UNREFERENCED_PARAMETER(bSetBitsOn);
+    UNREFERENCED_PARAMETER(bUpdateImmediately);
+    UNREFERENCED_PARAMETER(lpString);
 
-    TRACE("I_ScSetServiceBitsA(%lu %lx %u %u %s)\n",
-          hServiceStatus, dwServiceBits, bSetBitsOn, bUpdateImmediately,
-          debugstr_a(lpString));
-
-    RpcTryExcept
-    {
-        bResult = RI_ScSetServiceBitsA((RPC_SERVICE_STATUS_HANDLE)(ULONG_PTR)hServiceStatus,
-                                       dwServiceBits,
-                                       bSetBitsOn,
-                                       bUpdateImmediately,
-                                       lpString);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        SetLastError(ScmRpcStatusToWinError(RpcExceptionCode()));
-        bResult = FALSE;
-    }
-    RpcEndExcept;
-
-    return bResult;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
 }
 
 
@@ -996,7 +1110,7 @@ I_ScSetServiceBitsW(SERVICE_STATUS_HANDLE hServiceStatus,
                     BOOL bUpdateImmediately,
                     LPWSTR lpString)
 {
-    BOOL bResult = FALSE;
+    DWORD dwError;
 
     TRACE("I_ScSetServiceBitsW(%lu %lx %u %u %s)\n",
           hServiceStatus, dwServiceBits, bSetBitsOn, bUpdateImmediately,
@@ -1004,20 +1118,24 @@ I_ScSetServiceBitsW(SERVICE_STATUS_HANDLE hServiceStatus,
 
     RpcTryExcept
     {
-        bResult = RI_ScSetServiceBitsW((RPC_SERVICE_STATUS_HANDLE)(ULONG_PTR)hServiceStatus,
+        dwError = RI_ScSetServiceBitsW((RPC_SERVICE_STATUS_HANDLE)(ULONG_PTR)hServiceStatus,
                                        dwServiceBits,
-                                       bSetBitsOn,
-                                       bUpdateImmediately,
+                                       bSetBitsOn != FALSE,
+                                       bUpdateImmediately != FALSE,
                                        lpString);
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        SetLastError(ScmRpcStatusToWinError(RpcExceptionCode()));
-        bResult = FALSE;
+        dwError = ScmRpcStatusToWinError(RpcExceptionCode());
     }
     RpcEndExcept;
 
-    return bResult;
+    if (dwError != ERROR_SUCCESS)
+    {
+        SetLastError(dwError);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 

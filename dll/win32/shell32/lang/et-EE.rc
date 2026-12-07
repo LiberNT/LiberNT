@@ -947,6 +947,7 @@ BEGIN
     IDS_ANY_FILE "%s-fail"
 
     IDS_OPEN_VERB "&Ava"
+    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_EXPLORE_VERB "&Uuri"
     IDS_RUNAS_VERB "Käivita kasutajana..."
     IDS_EDIT_VERB "Muuda"

@@ -438,6 +438,15 @@ static HRESULT STDMETHODCALLTYPE dxgi_device_create_resource(IWineDXGIDevice *if
     return S_OK;
 }
 
+static UINT STDMETHODCALLTYPE dxgi_device_get_creation_flags(IWineDXGIDevice *iface)
+{
+    struct dxgi_device *device = impl_from_IWineDXGIDevice(iface);
+
+    TRACE("iface %p.\n", iface);
+
+    return device->creation_flags;
+}
+
 static const struct IWineDXGIDeviceVtbl dxgi_device_vtbl =
 {
     /* IUnknown methods */
@@ -466,6 +475,7 @@ static const struct IWineDXGIDeviceVtbl dxgi_device_vtbl =
     dxgi_device_Trim,
     /* IWineDXGIDevice methods */
     dxgi_device_create_resource,
+    dxgi_device_get_creation_flags,
 };
 
 static inline struct dxgi_device *impl_from_IWineDXGISwapChainFactory(IWineDXGISwapChainFactory *iface)
@@ -632,7 +642,7 @@ static const struct IWineDXGISwapChainFactoryVtbl dxgi_swapchain_factory_vtbl =
 };
 
 HRESULT dxgi_device_init(struct dxgi_device *device, struct dxgi_device_layer *layer,
-        IDXGIFactory *factory, IDXGIAdapter *adapter,
+        IDXGIFactory *factory, IDXGIAdapter *adapter, UINT flags,
         const D3D_FEATURE_LEVEL *feature_levels, unsigned int level_count)
 {
     struct wined3d_device_parent *wined3d_device_parent;
@@ -662,6 +672,7 @@ HRESULT dxgi_device_init(struct dxgi_device *device, struct dxgi_device_layer *l
     device->IWineDXGISwapChainFactory_iface.lpVtbl = &dxgi_swapchain_factory_vtbl;
     device->refcount = 1;
     device->max_frame_latency = DXGI_FRAME_LATENCY_DEFAULT;
+    device->creation_flags = flags;
 #ifdef __REACTOS__
     device->gpu_thread_priority = 0;
 #endif

@@ -158,7 +158,11 @@ static HRESULT find_decoder(IStream *pIStream, const GUID *pguidVendor,
             if (FAILED(res) || !IsEqualIID(&vendor, pguidVendor)) goto next;
         }
 
+#ifdef __REACTOS__
+        res = decoder_info_matches_pattern(decoderinfo, pIStream, TRUE, &matches);
+#else
         res = IWICBitmapDecoderInfo_MatchesPattern(decoderinfo, pIStream, &matches);
+#endif
         if (FAILED(res) || !matches) goto next;
 
         res = IWICBitmapDecoderInfo_CreateInstance(decoderinfo, decoder);
@@ -192,12 +196,27 @@ static HRESULT WINAPI ImagingFactory_CreateDecoderFromStream(
 {
     HRESULT res;
     IWICBitmapDecoder *decoder = NULL;
+#ifdef __REACTOS__
+    LARGE_INTEGER start;
+    ULARGE_INTEGER position;
+    BOOL restore;
+#endif
 
     TRACE("(%p,%p,%s,%u,%p)\n", iface, pIStream, debugstr_guid(pguidVendor),
         metadataOptions, ppIDecoder);
 
+#ifdef __REACTOS__
+    start.QuadPart = 0;
+    restore = SUCCEEDED(IStream_Seek(pIStream, start, STREAM_SEEK_CUR, &position));
+    start.QuadPart = restore ? position.QuadPart : 0;
+#endif
+
     if (pguidVendor)
         res = find_decoder(pIStream, pguidVendor, metadataOptions, &decoder);
+#ifdef __REACTOS__
+    if (!decoder && pguidVendor && restore)
+        IStream_Seek(pIStream, start, STREAM_SEEK_SET, NULL);
+#endif
     if (!decoder)
         res = find_decoder(pIStream, NULL, metadataOptions, &decoder);
 
@@ -223,6 +242,10 @@ static HRESULT WINAPI ImagingFactory_CreateDecoderFromStream(
                     WARN("first %li bytes of stream=%x %x %x %x\n", bytesread, data[0], data[1], data[2], data[3]);
             }
         }
+#ifdef __REACTOS__
+        if (restore)
+            IStream_Seek(pIStream, start, STREAM_SEEK_SET, NULL);
+#endif
         *ppIDecoder = NULL;
         return res;
     }

@@ -66,7 +66,7 @@ KdpSendManipulateReply(
     Header.MaximumLength = sizeof(DBGKD_MANIPULATE_STATE64);
     Header.Buffer = (PCHAR)State;
 
-    KdSendPacket(PACKET_TYPE_KD_STATE_MANIPULATE, &Header, Data, &KdpContext);
+    KdpDebugLink->Send(PACKET_TYPE_KD_STATE_MANIPULATE, &Header, Data, &KdpContext);
 }
 
 /*
@@ -100,6 +100,13 @@ KdpSetCommonState(
      * readable is exactly the case the host most needs to be told about, so a
      * short or empty window is reported instead of being treated as a failure.
      */
+    if (KdpExternalDebugger() && NewState == DbgKdExceptionStateChange)
+    {
+        ULONG_PTR Start = (ULONG_PTR)ProgramCounter;
+        ULONG_PTR Last = Start + DBGKD_MAXSTREAM - 1;
+        KdpDeleteBreakpointRange((PVOID)Start, (PVOID)(Last < Start ? MAXULONG_PTR : Last));
+    }
+
     KdpCopyMemoryChunks(ProgramCounter,
                         &WaitStateChange->ControlReport.InstructionStream[0],
                         DBGKD_MAXSTREAM,
@@ -274,14 +281,14 @@ KdpDispatchManipulate(
             return TRUE;
 
         case DbgKdContinueApi:
-            *WaitResult = (State->u.Continue.ContinueStatus == (NTSTATUS)DBG_CONTINUE)
+            *WaitResult = NT_SUCCESS(State->u.Continue.ContinueStatus)
                           ? ContinueSuccess : ContinueError;
             return FALSE;
 
         case DbgKdContinueApi2:
             /* The host may change how this processor runs on the way out */
             KdpGetStateChange(State, Context);
-            *WaitResult = (State->u.Continue2.ContinueStatus == (NTSTATUS)DBG_CONTINUE)
+            *WaitResult = NT_SUCCESS(State->u.Continue2.ContinueStatus)
                           ? ContinueSuccess : ContinueError;
             return FALSE;
 
@@ -339,7 +346,9 @@ KdpSendWaitContinue(
     {
         if (Announce)
         {
-            KdSendPacket(PacketType, MessageHeader, MessageData, &KdpContext);
+            KdpDebugLink->Send(PacketType, MessageHeader, MessageData, &KdpContext);
+            if (KdpExternalDebugger() && KdDebuggerNotPresent)
+                return ContinueError;
             Announce = FALSE;
         }
 
@@ -352,7 +361,7 @@ KdpSendWaitContinue(
         Data.Buffer = KdpResponseBuffer;
 
         Length = 0;
-        Status = KdReceivePacket(PACKET_TYPE_KD_STATE_MANIPULATE,
+        Status = KdpDebugLink->Receive(PACKET_TYPE_KD_STATE_MANIPULATE,
                                  &Header,
                                  &Data,
                                  &Length,
@@ -367,6 +376,8 @@ KdpSendWaitContinue(
 
         if (Status == KdPacketTimedOut)
         {
+            if (KdpExternalDebugger() && !KdDebuggerNotPresent)
+                continue;
             /*
              * Nothing came back. Either the host is slow or it is gone; the
              * state change is repeated a bounded number of times and then the

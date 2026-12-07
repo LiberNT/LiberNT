@@ -1583,7 +1583,7 @@
 #@ stub StrChrA_MB
 @ stdcall StrChrIA(str long) kernelbase.StrChrIA
 @ stdcall StrChrIW(wstr long) kernelbase.StrChrIW
-#@ stub StrChrNIW
+@ stdcall StrChrNIW(wstr long long) kernelbase.StrChrNIW
 @ stdcall StrChrNW(wstr long long) kernelbase.StrChrNW
 @ stdcall StrChrW(wstr long) kernelbase.StrChrW
 @ stdcall StrCmpCA(str str) kernelbase.StrCmpCA

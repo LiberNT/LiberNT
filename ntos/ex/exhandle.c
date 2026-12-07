@@ -488,7 +488,7 @@ ExpPushFreeEntry(
     _In_ PHANDLE_TABLE_ENTRY Entry,
     _In_ BOOLEAN ToTail)
 {
-    Entry->Value = 0;
+    WritePointerNoFence(&Entry->Object, NULL);
     Entry->NextFreeHandleEntry = NULL;
 
     if (ToTail)
@@ -851,7 +851,7 @@ ExpWalkHandleTable(
         Handle.Index = Index;
 
         Entry = ExpLookupEntry(HandleTable, Handle);
-        if ((Entry == NULL) || (Entry->Value == 0))
+        if ((Entry == NULL) || (ReadPointerNoFence(&Entry->Object) == NULL))
         {
             continue;
         }
@@ -1431,7 +1431,7 @@ ExDupHandleTable(
         Handle.Index = Index;
 
         Entry = ExpLookupEntry(HandleTable, Handle);
-        if ((Entry == NULL) || (Entry->Value == 0))
+        if ((Entry == NULL) || (ReadPointerNoFence(&Entry->Object) == NULL))
         {
             continue;
         }

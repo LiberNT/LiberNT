@@ -10,9 +10,11 @@ list(APPEND CRT_FLOAT_SOURCE
 )
 
 if(ARCH STREQUAL "i386")
-    list(REMOVE_ITEM CRT_FLOAT_SOURCE float/fpclass.c)
+    if(NOT MSVC)
+        # Loading the argument into x87 would quiet a signaling NaN before classification.
+        set_source_files_properties(float/fpclass.c PROPERTIES COMPILE_OPTIONS "-mno-80387")
+    endif()
     list(APPEND CRT_FLOAT_SOURCE
-        float/i386/fpclass.c
         float/i386/clearfp.c
         float/i386/cntrlfp.c
         float/i386/fpreset.c

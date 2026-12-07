@@ -496,7 +496,7 @@ KdpPrintString(
 
     Data = *Output;
 
-    KdSendPacket(PACKET_TYPE_KD_DEBUG_IO, &Header, &Data, &KdpContext);
+    KdpDebugLink->Send(PACKET_TYPE_KD_DEBUG_IO, &Header, &Data, &KdpContext);
 
     /* A break-in may have arrived while the host was being told */
     if (KdpContext.KdpControlCPending)
@@ -543,7 +543,7 @@ KdpPromptString(
 
             Data = *PromptString;
 
-            KdSendPacket(PACKET_TYPE_KD_DEBUG_IO, &Header, &Data, &KdpContext);
+            KdpDebugLink->Send(PACKET_TYPE_KD_DEBUG_IO, &Header, &Data, &KdpContext);
             Ask = FALSE;
         }
 
@@ -555,7 +555,7 @@ KdpPromptString(
         Data.MaximumLength = ResponseString->MaximumLength;
         Data.Buffer = ResponseString->Buffer;
 
-        Status = KdReceivePacket(PACKET_TYPE_KD_DEBUG_IO,
+        Status = KdpDebugLink->Receive(PACKET_TYPE_KD_DEBUG_IO,
                                  &Header,
                                  &Data,
                                  &Length,

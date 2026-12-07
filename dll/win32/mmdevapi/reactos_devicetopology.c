@@ -1044,16 +1044,262 @@ static HRESULT WINAPI part_GetTopologyObjects(IPart *iface, IDeviceTopology **to
     return S_OK;
 }
 
+struct jack_description
+{
+    IKsJackDescription IKsJackDescription_iface;
+    IKsJackDescription2 IKsJackDescription2_iface;
+    LONG ref;
+    WCHAR *path;
+    ULONG pin;
+};
+
+static inline struct jack_description *impl_from_IKsJackDescription(IKsJackDescription *iface)
+{
+    return CONTAINING_RECORD(iface, struct jack_description, IKsJackDescription_iface);
+}
+
+static inline struct jack_description *impl_from_IKsJackDescription2(IKsJackDescription2 *iface)
+{
+    return CONTAINING_RECORD(iface, struct jack_description, IKsJackDescription2_iface);
+}
+
+static HRESULT jack_query(const WCHAR *path, ULONG pin, ULONG id, ULONG item_size, KSMULTIPLE_ITEM **items)
+{
+    static const GUID jack_property_set = {STATIC_KSPROPSETID_Jack};
+    KSMULTIPLE_ITEM *buffer;
+    KSP_PIN request;
+    HANDLE filter;
+    DWORD size = 0;
+    HRESULT hr = S_OK;
+
+    *items = NULL;
+    filter = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+    if (filter == INVALID_HANDLE_VALUE)
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    ZeroMemory(&request, sizeof(request));
+    request.Property.Set = jack_property_set;
+    request.Property.Id = id;
+    request.Property.Flags = KSPROPERTY_TYPE_GET;
+    request.PinId = pin;
+    if (!DeviceIoControl(filter, IOCTL_KS_PROPERTY, &request, sizeof(request), NULL, 0, &size, NULL) &&
+        GetLastError() != ERROR_MORE_DATA && GetLastError() != ERROR_INSUFFICIENT_BUFFER)
+    {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+    }
+    else if (size < sizeof(KSMULTIPLE_ITEM))
+    {
+        hr = E_UNEXPECTED;
+    }
+    else if (!(buffer = malloc(size)))
+    {
+        hr = E_OUTOFMEMORY;
+    }
+    else if (!DeviceIoControl(filter, IOCTL_KS_PROPERTY, &request, sizeof(request), buffer, size, &size, NULL))
+    {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        free(buffer);
+    }
+    else if (size < sizeof(*buffer) || buffer->Size > size || buffer->Size < sizeof(*buffer) ||
+             buffer->Count > (buffer->Size - sizeof(*buffer)) / item_size)
+    {
+        hr = E_UNEXPECTED;
+        free(buffer);
+    }
+    else
+    {
+        *items = buffer;
+    }
+    CloseHandle(filter);
+    return hr;
+}
+
+static HRESULT WINAPI jack_QueryInterface(IKsJackDescription *iface, REFIID riid, void **ppv)
+{
+    struct jack_description *This = impl_from_IKsJackDescription(iface);
+
+    if (!ppv)
+        return E_POINTER;
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IKsJackDescription))
+        *ppv = &This->IKsJackDescription_iface;
+    else if (IsEqualIID(riid, &IID_IKsJackDescription2))
+        *ppv = &This->IKsJackDescription2_iface;
+    else
+    {
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+    IUnknown_AddRef((IUnknown *)*ppv);
+    return S_OK;
+}
+
+static ULONG WINAPI jack_AddRef(IKsJackDescription *iface)
+{
+    struct jack_description *This = impl_from_IKsJackDescription(iface);
+    ULONG ref = InterlockedIncrement(&This->ref);
+
+    assert(ref > 1);
+    return ref;
+}
+
+static ULONG WINAPI jack_Release(IKsJackDescription *iface)
+{
+    struct jack_description *This = impl_from_IKsJackDescription(iface);
+    ULONG ref = InterlockedDecrement(&This->ref);
+
+    assert(ref != ~0u);
+    if (!ref)
+    {
+        free(This->path);
+        free(This);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI jack_GetJackCount(IKsJackDescription *iface, UINT *count)
+{
+    struct jack_description *This = impl_from_IKsJackDescription(iface);
+    KSMULTIPLE_ITEM *items;
+    HRESULT hr;
+
+    if (!count)
+        return E_POINTER;
+    *count = 0;
+    if (FAILED(hr = jack_query(This->path, This->pin, KSPROPERTY_JACK_DESCRIPTION, sizeof(KSJACK_DESCRIPTION), &items)))
+        return hr;
+    *count = items->Count;
+    free(items);
+    return S_OK;
+}
+
+static HRESULT WINAPI jack_GetJackDescription(IKsJackDescription *iface, UINT index, KSJACK_DESCRIPTION *description)
+{
+    struct jack_description *This = impl_from_IKsJackDescription(iface);
+    KSMULTIPLE_ITEM *items;
+    HRESULT hr;
+
+    if (!description)
+        return E_POINTER;
+    if (FAILED(hr = jack_query(This->path, This->pin, KSPROPERTY_JACK_DESCRIPTION, sizeof(KSJACK_DESCRIPTION), &items)))
+        return hr;
+    if (index >= items->Count)
+        hr = E_INVALIDARG;
+    else
+        *description = ((KSJACK_DESCRIPTION *)(items + 1))[index];
+    free(items);
+    return hr;
+}
+
+static const IKsJackDescriptionVtbl jack_vtbl =
+{
+    jack_QueryInterface,
+    jack_AddRef,
+    jack_Release,
+    jack_GetJackCount,
+    jack_GetJackDescription,
+};
+
+static HRESULT WINAPI jack2_QueryInterface(IKsJackDescription2 *iface, REFIID riid, void **ppv)
+{
+    return jack_QueryInterface(&impl_from_IKsJackDescription2(iface)->IKsJackDescription_iface, riid, ppv);
+}
+
+static ULONG WINAPI jack2_AddRef(IKsJackDescription2 *iface)
+{
+    return jack_AddRef(&impl_from_IKsJackDescription2(iface)->IKsJackDescription_iface);
+}
+
+static ULONG WINAPI jack2_Release(IKsJackDescription2 *iface)
+{
+    return jack_Release(&impl_from_IKsJackDescription2(iface)->IKsJackDescription_iface);
+}
+
+static HRESULT WINAPI jack2_GetJackCount(IKsJackDescription2 *iface, UINT *count)
+{
+    struct jack_description *This = impl_from_IKsJackDescription2(iface);
+    KSMULTIPLE_ITEM *items;
+    HRESULT hr;
+
+    if (!count)
+        return E_POINTER;
+    *count = 0;
+    if (FAILED(hr = jack_query(This->path, This->pin, KSPROPERTY_JACK_DESCRIPTION2, sizeof(KSJACK_DESCRIPTION2), &items)))
+        return hr;
+    *count = items->Count;
+    free(items);
+    return S_OK;
+}
+
+static HRESULT WINAPI jack2_GetJackDescription2(IKsJackDescription2 *iface, UINT index, KSJACK_DESCRIPTION2 *description)
+{
+    struct jack_description *This = impl_from_IKsJackDescription2(iface);
+    KSMULTIPLE_ITEM *items;
+    HRESULT hr;
+
+    if (!description)
+        return E_POINTER;
+    if (FAILED(hr = jack_query(This->path, This->pin, KSPROPERTY_JACK_DESCRIPTION2, sizeof(KSJACK_DESCRIPTION2), &items)))
+        return hr;
+    if (index >= items->Count)
+        hr = E_INVALIDARG;
+    else
+        *description = ((KSJACK_DESCRIPTION2 *)(items + 1))[index];
+    free(items);
+    return hr;
+}
+
+static const IKsJackDescription2Vtbl jack2_vtbl =
+{
+    jack2_QueryInterface,
+    jack2_AddRef,
+    jack2_Release,
+    jack2_GetJackCount,
+    jack2_GetJackDescription2,
+};
+
+static HRESULT create_jack_description(const struct part *part, REFIID riid, void **ppv)
+{
+    struct jack_description *jack;
+    KSMULTIPLE_ITEM *items;
+    HRESULT hr;
+
+    if (FAILED(jack_query(part->topology->path, PART_INDEX(part->local_id), IsEqualIID(riid, &IID_IKsJackDescription2) ?
+                          KSPROPERTY_JACK_DESCRIPTION2 : KSPROPERTY_JACK_DESCRIPTION,
+                          IsEqualIID(riid, &IID_IKsJackDescription2) ? sizeof(KSJACK_DESCRIPTION2) :
+                          sizeof(KSJACK_DESCRIPTION), &items)))
+        return E_NOINTERFACE;
+    free(items);
+
+    if (!(jack = calloc(1, sizeof(*jack))))
+        return E_OUTOFMEMORY;
+    jack->IKsJackDescription_iface.lpVtbl = &jack_vtbl;
+    jack->IKsJackDescription2_iface.lpVtbl = &jack2_vtbl;
+    jack->ref = 1;
+    jack->pin = PART_INDEX(part->local_id);
+    if (!(jack->path = wcsdup(part->topology->path)))
+    {
+        free(jack);
+        return E_OUTOFMEMORY;
+    }
+    hr = jack_QueryInterface(&jack->IKsJackDescription_iface, riid, ppv);
+    jack_Release(&jack->IKsJackDescription_iface);
+    return hr;
+}
+
 static HRESULT WINAPI part_Activate(IPart *iface, DWORD clsctx, REFIID riid, void **ppv)
 {
     struct part *This = impl_from_IPart(iface);
 
-    FIXME("(%p)->(%#lx, %s, %p) - stub\n", This, clsctx, debugstr_guid(riid), ppv);
+    TRACE("(%p)->(%#lx, %s, %p)\n", This, clsctx, debugstr_guid(riid), ppv);
 
     if (!ppv)
         return E_POINTER;
     *ppv = NULL;
-    /* TODO: control interfaces (IAudioVolumeLevel, IAudioMute, IKsJackDescription, ...) */
+    if (part_is_connector(This) && !This->topology->endpoint && This->topology->path &&
+        (IsEqualIID(riid, &IID_IKsJackDescription) || IsEqualIID(riid, &IID_IKsJackDescription2)))
+        return create_jack_description(This, riid, ppv);
+    /* TODO: control interfaces (IAudioVolumeLevel, IAudioMute, IAudioPeakMeter, IKsFormatSupport, ...) */
     return E_NOINTERFACE;
 }
 

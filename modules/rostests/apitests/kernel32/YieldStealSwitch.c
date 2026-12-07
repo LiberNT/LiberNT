@@ -7,8 +7,8 @@
 
 #include "precomp.h"
 
-#define STRESS_WINDOW_MS 400
-#define JOIN_WAIT_MS 5000
+#define STRESS_ROUNDS 2000
+#define HANG_GUARD_MS 120000
 
 static HANDLE WakeEvent;
 static DWORD_PTR HomeMask, AnyMask;
@@ -38,7 +38,7 @@ Setter(_In_ PVOID Parameter)
 
     UNREFERENCED_PARAMETER(Parameter);
 
-    while (!ReadAcquire(&StopStress))
+    while (!ReadAcquire(&StopStress) && Local < STRESS_ROUNDS)
     {
         SetThreadAffinityMask(GetCurrentThread(), HomeMask);
         SetThreadAffinityMask(GetCurrentThread(), AnyMask);
@@ -66,7 +66,9 @@ START_TEST(YieldStealSwitch)
 {
     HANDLE Threads[MAXIMUM_WAIT_OBJECTS];
     DWORD_PTR ProcessMask, SystemMask, FirstMask;
-    DWORD Count = 0, Index, Bit;
+    DWORD Count = 0, Index, Bit, SetterIndex = MAXIMUM_WAIT_OBJECTS;
+    LONG WakesBefore;
+    ULONGLONG Deadline;
 
     if (!GetProcessAffinityMask(GetCurrentProcess(), &ProcessMask, &SystemMask))
     {
@@ -99,7 +101,7 @@ START_TEST(YieldStealSwitch)
 
     Threads[Count] = CreateThread(NULL, 0, Setter, NULL, CREATE_SUSPENDED, NULL);
     if (Threads[Count] != NULL)
-        Count++;
+        SetterIndex = Count++;
 
     for (Bit = 0; Bit < sizeof(DWORD_PTR) * 8 && Count < MAXIMUM_WAIT_OBJECTS; Bit++)
     {
@@ -121,15 +123,25 @@ START_TEST(YieldStealSwitch)
     for (Index = 0; Index < Count; Index++)
         ResumeThread(Threads[Index]);
 
-    Sleep(STRESS_WINDOW_MS);
+    ok(SetterIndex < Count && WaitForSingleObject(Threads[SetterIndex], HANG_GUARD_MS) == WAIT_OBJECT_0,
+       "The setter did not finish %u rounds\n", STRESS_ROUNDS);
+    ok(Mirror == STRESS_ROUNDS, "The setter counted %ld of %u rounds\n", Mirror, STRESS_ROUNDS);
+
+    WakesBefore = ReadAcquire(&Wakes);
+    SetEvent(WakeEvent);
+    Deadline = GetTickCount64() + HANG_GUARD_MS;
+    while (ReadAcquire(&Wakes) == WakesBefore && GetTickCount64() < Deadline)
+        Sleep(1);
+    ok(Wakes != WakesBefore, "The waiter did not answer a wake after the stress\n");
+
     InterlockedExchange(&StopStress, 1);
     SetEvent(WakeEvent);
 
-    ok(WaitForMultipleObjects(Count, Threads, TRUE, JOIN_WAIT_MS) == WAIT_OBJECT_0, "The stress threads did not stop\n");
+    ok(WaitForMultipleObjects(Count, Threads, TRUE, HANG_GUARD_MS) == WAIT_OBJECT_0, "The stress threads did not stop\n");
     for (Index = 0; Index < Count; Index++)
         CloseHandle(Threads[Index]);
     CloseHandle(WakeEvent);
 
     ok(Mismatches == 0, "The setter saw its own count %ld times out of step\n", Mismatches);
-    ok(Wakes > 0, "The waiter was never woken in %u ms\n", STRESS_WINDOW_MS);
+    ok(Wakes > 1, "The waiter was woken %ld times in %u rounds\n", Wakes, STRESS_ROUNDS);
 }

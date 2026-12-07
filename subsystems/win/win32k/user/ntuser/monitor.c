@@ -579,9 +579,9 @@ UserMonitorFromPoint(
 
     /* Fill rect (bottom-right exclusive) */
     rc.left = pt.x;
-    rc.right = pt.x + 1;
+    rc.right = (LONG)((ULONG)pt.x + 1);
     rc.top = pt.y;
-    rc.bottom = pt.y + 1;
+    rc.bottom = (LONG)((ULONG)pt.y + 1);
 
     /* Find intersecting monitor */
     IntGetMonitorsFromRect(&rc, &hMonitor, NULL, 1, dwFlags);
@@ -882,9 +882,9 @@ NtUserMonitorFromPoint(
 
     /* Fill rect (bottom-right exclusive) */
     rc.left = pt.x;
-    rc.right = pt.x + 1;
+    rc.right = (LONG)((ULONG)pt.x + 1);
     rc.top = pt.y;
-    rc.bottom = pt.y + 1;
+    rc.bottom = (LONG)((ULONG)pt.y + 1);
 
     UserEnterShared();
 

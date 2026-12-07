@@ -686,6 +686,8 @@ extern "C" {
 
 BOOL WINAPI WcsGetCalibrationManagementState(BOOL *pbIsEnabled);
 
+BOOL WINAPI WcsEnumColorProfiles(WCS_PROFILE_MANAGEMENT_SCOPE scope, PENUMTYPEW pEnumRecord, PBYTE pBuffer, DWORD dwSize, PDWORD pnProfiles);
+
 /* TODO: LiberNT does not implement the functions below yet */
 BOOL WINAPI CMCheckColors(HCMTRANSFORM hcmTransform, LPCOLOR lpaInputColors, DWORD nColors, COLORTYPE ctInput, LPBYTE lpaResult);
 BOOL WINAPI CMCheckColorsInGamut(HCMTRANSFORM hcmTransform, RGBTRIPLE *lpaRGBTriple, LPBYTE lpaResult, UINT nCount);
@@ -719,7 +721,6 @@ HRESULT WINAPI ColorProfileGetDisplayUserScope(LUID targetAdapterID, UINT32 sour
 HRESULT WINAPI ColorProfileRemoveDisplayAssociation(WCS_PROFILE_MANAGEMENT_SCOPE scope, PCWSTR profileName, LUID targetAdapterID, UINT32 sourceID, BOOL dissociateAdvancedColor);
 HRESULT WINAPI ColorProfileSetDisplayDefaultAssociation(WCS_PROFILE_MANAGEMENT_SCOPE scope, PCWSTR profileName, COLORPROFILETYPE profileType, COLORPROFILESUBTYPE profileSubType, LUID targetAdapterID, UINT32 sourceID);
 BOOL WINAPI WcsCheckColors(HTRANSFORM hColorTransform, DWORD nColors, DWORD nInputChannels, COLORDATATYPE cdtInput, DWORD cbInput, PVOID pInputData, PBYTE paResult);
-BOOL WINAPI WcsEnumColorProfiles(WCS_PROFILE_MANAGEMENT_SCOPE scope, PENUMTYPEW pEnumRecord, PBYTE pBuffer, DWORD dwSize, PDWORD pnProfiles);
 BOOL WINAPI WcsSetCalibrationManagementState(BOOL bIsEnabled);
 BOOL WINAPI WcsSetDefaultRenderingIntent(WCS_PROFILE_MANAGEMENT_SCOPE scope, DWORD dwRenderingIntent);
 BOOL WINAPI WcsSetUsePerUserProfiles(LPCWSTR pDeviceName, DWORD dwDeviceClass, BOOL usePerUserProfiles);

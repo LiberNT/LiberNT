@@ -1467,7 +1467,7 @@ FwpmFilterAdd0(
     PLIST_ENTRY Entry;
     BOOLEAN Implicit, IsCallout;
     UINT16 LayerId, FieldId;
-    SIZE_T Size, ValueSize;
+    SIZE_T Size, ValueSize, NameSize, DescriptionSize, DataSize;
     PUCHAR Cursor;
     UINT64 Weight;
     NTSTATUS Status;
@@ -1476,10 +1476,15 @@ FwpmFilterAdd0(
 
     UNREFERENCED_PARAMETER(sd);
 
-    if (filter == NULL || (filter->numFilterConditions != 0 && filter->filterCondition == NULL))
+    if (filter == NULL || (filter->numFilterConditions != 0 && filter->filterCondition == NULL) ||
+        (filter->providerData.size != 0 && filter->providerData.data == NULL))
     {
         return STATUS_INVALID_PARAMETER;
     }
+    NameSize = filter->displayData.name != NULL ? (wcslen(filter->displayData.name) + 1) * sizeof(WCHAR) : 0;
+    DescriptionSize = filter->displayData.description != NULL ?
+                      (wcslen(filter->displayData.description) + 1) * sizeof(WCHAR) : 0;
+    DataSize = filter->providerData.size;
 
     Status = WfpBeginOperation(engineHandle, &Session, &Implicit);
     if (!NT_SUCCESS(Status))
@@ -1570,7 +1575,9 @@ FwpmFilterAdd0(
         Status = STATUS_FWP_PROVIDER_CONTEXT_NOT_FOUND;
     }
 
-    Size = sizeof(*Filter) + filter->numFilterConditions * sizeof(FWPS_FILTER_CONDITION0);
+    Size = sizeof(*Filter) + filter->numFilterConditions * sizeof(FWPS_FILTER_CONDITION0) +
+           ALIGN_UP_BY(NameSize, sizeof(UINT64)) + ALIGN_UP_BY(DescriptionSize, sizeof(UINT64)) +
+           ALIGN_UP_BY(DataSize, sizeof(UINT64));
     for (Index = 0; NT_SUCCESS(Status) && Index < filter->numFilterConditions; Index++)
     {
         if (!WfpFindField(LayerId, &filter->filterCondition[Index].fieldKey, &FieldId))
@@ -1632,6 +1639,21 @@ FwpmFilterAdd0(
     Filter->Runtime.action.type = filter->action.type;
     Filter->Runtime.action.calloutId = Callout != NULL ? Callout->Id : 0;
     Filter->Runtime.context = filter->rawContext;
+    Filter->SubLayerKey = SubLayer->Key;
+    if (filter->providerKey != NULL)
+    {
+        Filter->HasProvider = TRUE;
+        Filter->ProviderKey = *filter->providerKey;
+    }
+    Filter->WeightType = filter->weight.type;
+    if (filter->weight.type == FWP_UINT8)
+    {
+        Filter->WeightValue = filter->weight.uint8;
+    }
+    else if (filter->weight.type == FWP_UINT64)
+    {
+        Filter->WeightValue = *filter->weight.uint64;
+    }
 
     Cursor = (PUCHAR)(Filter->Runtime.filterCondition + filter->numFilterConditions);
     for (Index = 0; Index < filter->numFilterConditions; Index++)
@@ -1643,6 +1665,27 @@ FwpmFilterAdd0(
                      &filter->filterCondition[Index].conditionValue,
                      &Cursor);
     }
+    Cursor = ALIGN_UP_POINTER_BY(Cursor, sizeof(UINT64));
+    if (NameSize != 0)
+    {
+        Filter->Name = (PWSTR)Cursor;
+        RtlCopyMemory(Cursor, filter->displayData.name, NameSize);
+        Cursor += ALIGN_UP_BY(NameSize, sizeof(UINT64));
+    }
+    if (DescriptionSize != 0)
+    {
+        Filter->Description = (PWSTR)Cursor;
+        RtlCopyMemory(Cursor, filter->displayData.description, DescriptionSize);
+        Cursor += ALIGN_UP_BY(DescriptionSize, sizeof(UINT64));
+    }
+    if (DataSize != 0)
+    {
+        Filter->ProviderData.size = (UINT32)DataSize;
+        Filter->ProviderData.data = Cursor;
+        RtlCopyMemory(Cursor, filter->providerData.data, DataSize);
+        Cursor += ALIGN_UP_BY(DataSize, sizeof(UINT64));
+    }
+    ASSERT(Cursor <= (PUCHAR)Filter + Size);
 
     KeAcquireSpinLock(&WfpLock, &OldIrql);
     for (Entry = WfpFilters.Flink; Entry != &WfpFilters; Entry = Entry->Flink)
@@ -1759,26 +1802,138 @@ FwpmFilterDeleteById0(
 }
 
 static
+SIZE_T
+WfpFilterCopySize(
+    _In_ PWFP_FILTER Filter)
+{
+    SIZE_T Size, ValueSize;
+    ULONG Index;
+
+    Size = ALIGN_UP_BY(sizeof(FWPM_FILTER0), sizeof(UINT64)) + 2 * sizeof(UINT64) + sizeof(GUID) +
+           Filter->Runtime.numFilterConditions * sizeof(FWPM_FILTER_CONDITION0);
+    for (Index = 0; Index < Filter->Runtime.numFilterConditions; Index++)
+    {
+        WfpValueSize(Filter->Runtime.filterCondition[Index].conditionValue.type,
+                     &Filter->Runtime.filterCondition[Index].conditionValue,
+                     &ValueSize);
+        Size += ValueSize;
+    }
+    if (Filter->Name != NULL)
+    {
+        Size += ALIGN_UP_BY((wcslen(Filter->Name) + 1) * sizeof(WCHAR), sizeof(UINT64));
+    }
+    if (Filter->Description != NULL)
+    {
+        Size += ALIGN_UP_BY((wcslen(Filter->Description) + 1) * sizeof(WCHAR), sizeof(UINT64));
+    }
+    return Size + ALIGN_UP_BY(Filter->ProviderData.size, sizeof(UINT64));
+}
+
+static
+VOID
+WfpBuildFilterCopy(
+    _In_ PWFP_FILTER Filter,
+    _Out_writes_bytes_(Size) FWPM_FILTER0 *Copy,
+    _In_ SIZE_T Size)
+{
+    FWPM_FILTER_CONDITION0 *Conditions;
+    PUCHAR Cursor;
+    SIZE_T Length;
+    ULONG Index;
+
+    ASSERT(Size == WfpFilterCopySize(Filter));
+
+    RtlZeroMemory(Copy, Size);
+    Cursor = (PUCHAR)Copy + ALIGN_UP_BY(sizeof(*Copy), sizeof(UINT64));
+    Copy->filterKey = Filter->Key;
+    Copy->flags = Filter->Flags;
+    Copy->layerKey = WfpLayers[Filter->LayerId].Key;
+    Copy->subLayerKey = Filter->SubLayerKey;
+    Copy->weight.type = Filter->WeightType;
+    if (Filter->WeightType == FWP_UINT8)
+    {
+        Copy->weight.uint8 = (UINT8)Filter->WeightValue;
+    }
+    else if (Filter->WeightType == FWP_UINT64)
+    {
+        Copy->weight.uint64 = (UINT64 *)Cursor;
+        *Copy->weight.uint64 = Filter->WeightValue;
+    }
+    Cursor += sizeof(UINT64);
+    Copy->effectiveWeight.type = FWP_UINT64;
+    Copy->effectiveWeight.uint64 = (UINT64 *)Cursor;
+    *Copy->effectiveWeight.uint64 = Filter->Weight;
+    Cursor += sizeof(UINT64);
+    if (Filter->HasProvider)
+    {
+        Copy->providerKey = (GUID *)Cursor;
+        *Copy->providerKey = Filter->ProviderKey;
+    }
+    Cursor += sizeof(GUID);
+    Copy->action.type = Filter->Runtime.action.type;
+    if (Filter->Callout != NULL)
+    {
+        Copy->action.calloutKey = Filter->Callout->Key;
+    }
+    Copy->rawContext = Filter->Runtime.context;
+    Copy->filterId = Filter->Runtime.filterId;
+
+    Copy->numFilterConditions = Filter->Runtime.numFilterConditions;
+    Conditions = (FWPM_FILTER_CONDITION0 *)Cursor;
+    Copy->filterCondition = Copy->numFilterConditions != 0 ? Conditions : NULL;
+    Cursor = (PUCHAR)(Conditions + Copy->numFilterConditions);
+    for (Index = 0; Index < Copy->numFilterConditions; Index++)
+    {
+        Conditions[Index].fieldKey = WfpLayers[Filter->LayerId].Fields[Filter->Runtime.filterCondition[Index].fieldId];
+        Conditions[Index].matchType = Filter->Runtime.filterCondition[Index].matchType;
+        WfpCopyValue(&Conditions[Index].conditionValue,
+                     &Filter->Runtime.filterCondition[Index].conditionValue,
+                     &Cursor);
+    }
+
+    Cursor = ALIGN_UP_POINTER_BY(Cursor, sizeof(UINT64));
+    if (Filter->Name != NULL)
+    {
+        Length = (wcslen(Filter->Name) + 1) * sizeof(WCHAR);
+        Copy->displayData.name = (PWSTR)Cursor;
+        RtlCopyMemory(Cursor, Filter->Name, Length);
+        Cursor += ALIGN_UP_BY(Length, sizeof(UINT64));
+    }
+    if (Filter->Description != NULL)
+    {
+        Length = (wcslen(Filter->Description) + 1) * sizeof(WCHAR);
+        Copy->displayData.description = (PWSTR)Cursor;
+        RtlCopyMemory(Cursor, Filter->Description, Length);
+        Cursor += ALIGN_UP_BY(Length, sizeof(UINT64));
+    }
+    if (Filter->ProviderData.size != 0)
+    {
+        Copy->providerData.size = Filter->ProviderData.size;
+        Copy->providerData.data = Cursor;
+        RtlCopyMemory(Cursor, Filter->ProviderData.data, Filter->ProviderData.size);
+        Cursor += ALIGN_UP_BY(Filter->ProviderData.size, sizeof(UINT64));
+    }
+    ASSERT(Cursor == (PUCHAR)Copy + Size);
+}
+
 NTSTATUS
-WfpGetFilter(
+WfpQueryFilter(
     _In_ HANDLE EngineHandle,
     _In_opt_ const GUID *Key,
     _In_ UINT64 Id,
-    _Out_ FWPM_FILTER0 **Result)
+    _Out_ FWPM_FILTER0 **Result,
+    _Out_ PSIZE_T Size)
 {
-    FWPM_FILTER_CONDITION0 *Conditions;
     PWFP_FILTER Filter;
     FWPM_FILTER0 *Copy;
-    SIZE_T Size, ValueSize;
-    PUCHAR Cursor;
     KIRQL OldIrql;
-    ULONG Index;
 
     if (Result == NULL)
     {
         return STATUS_INVALID_PARAMETER;
     }
     *Result = NULL;
+    *Size = 0;
 
     WfpInitialize();
     if (WfpFindSession(EngineHandle) == NULL)
@@ -1798,55 +1953,31 @@ WfpGetFilter(
         return STATUS_FWP_FILTER_NOT_FOUND;
     }
 
-    Size = sizeof(*Copy) + sizeof(UINT64) + Filter->Runtime.numFilterConditions * sizeof(*Conditions);
-    for (Index = 0; Index < Filter->Runtime.numFilterConditions; Index++)
-    {
-        WfpValueSize(Filter->Runtime.filterCondition[Index].conditionValue.type,
-                     &Filter->Runtime.filterCondition[Index].conditionValue,
-                     &ValueSize);
-        Size += ValueSize;
-    }
-
-    Copy = ExAllocatePoolWithTag(NonPagedPoolNx, Size, WFP_TAG);
+    *Size = WfpFilterCopySize(Filter);
+    Copy = ExAllocatePoolWithTag(NonPagedPoolNx, *Size, WFP_TAG);
     if (Copy == NULL)
     {
         WfpDereferenceFilter(Filter);
+        *Size = 0;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-
-    RtlZeroMemory(Copy, Size);
-    Copy->filterKey = Filter->Key;
-    Copy->flags = Filter->Flags;
-    Copy->layerKey = WfpLayers[Filter->LayerId].Key;
-    Copy->subLayerKey = Filter->SubLayer->Key;
-    Copy->weight.type = FWP_UINT64;
-    Copy->weight.uint64 = (UINT64 *)(Copy + 1);
-    *Copy->weight.uint64 = Filter->Weight;
-    Copy->effectiveWeight = Copy->weight;
-    Copy->numFilterConditions = Filter->Runtime.numFilterConditions;
-    Conditions = (FWPM_FILTER_CONDITION0 *)(Copy->weight.uint64 + 1);
-    Copy->filterCondition = Copy->numFilterConditions != 0 ? Conditions : NULL;
-    Copy->action.type = Filter->Runtime.action.type;
-    if (Filter->Callout != NULL)
-    {
-        Copy->action.calloutKey = Filter->Callout->Key;
-    }
-    Copy->rawContext = Filter->Runtime.context;
-    Copy->filterId = Filter->Runtime.filterId;
-
-    Cursor = (PUCHAR)(Conditions + Copy->numFilterConditions);
-    for (Index = 0; Index < Copy->numFilterConditions; Index++)
-    {
-        Conditions[Index].fieldKey = WfpLayers[Filter->LayerId].Fields[Filter->Runtime.filterCondition[Index].fieldId];
-        Conditions[Index].matchType = Filter->Runtime.filterCondition[Index].matchType;
-        WfpCopyValue(&Conditions[Index].conditionValue,
-                     &Filter->Runtime.filterCondition[Index].conditionValue,
-                     &Cursor);
-    }
-
+    WfpBuildFilterCopy(Filter, Copy, *Size);
     WfpDereferenceFilter(Filter);
     *Result = Copy;
     return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+WfpGetFilter(
+    _In_ HANDLE EngineHandle,
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id,
+    _Out_ FWPM_FILTER0 **Result)
+{
+    SIZE_T Size;
+
+    return WfpQueryFilter(EngineHandle, Key, Id, Result, &Size);
 }
 
 NTSTATUS

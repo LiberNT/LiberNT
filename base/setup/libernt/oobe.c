@@ -43,7 +43,10 @@ static const SETUP_PAGE_INFO ComponentPages[] =
 };
 
 static BOOL ComponentsOnly;
+/* oobe.exe /unattended: the first logon of an unattended install (target.c ScheduleFirstBootComponents) */
+static BOOL UnattendedComponents;
 static BOOL FirstBootRun;
+static BOOL OobeInProgress;
 
 static const SETUP_PAGE_INFO OobePages[] =
 {
@@ -258,6 +261,7 @@ WriteUserRegion(
         RegCloseKey(hKey);
     }
 
+    /* FIXME: Preload keeps only the chosen layout; a layout of another language loses the substitute pair Setup wrote */
     RegDeleteTreeW(hUser, L"Keyboard Layout\\Preload");
     if (RegCreateKeyExW(hUser, L"Keyboard Layout\\Preload", 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
     {
@@ -625,6 +629,31 @@ DisableSetupAccount(
     return NetUserSetInfo(NULL, Name, 1008, (LPBYTE)&Flags, NULL);
 }
 
+static BOOL
+IsOobeInProgress(VOID)
+{
+    DWORD Value = 0, cbValue = sizeof(Value);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\Setup", L"OOBEInProgress", RRF_RT_REG_DWORD,
+                     NULL, &Value, &cbValue) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    return Value != 0;
+}
+
+static VOID
+EndOobeInProgress(VOID)
+{
+    DWORD Value = 0;
+    LONG Error;
+
+    Error = RegSetKeyValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\Setup", L"OOBEInProgress", REG_DWORD,
+                            &Value, sizeof(Value));
+    if (Error != ERROR_SUCCESS)
+        DPRINT1("Could not end the OOBE state, error %ld\n", Error);
+}
+
 typedef struct _FINISH_CONTEXT
 {
     HWND hwndDlg;
@@ -661,7 +690,12 @@ FinishThread(
         DPRINT1("Could not rename the computer to %S, error %lu\n", pSetupData->ComputerName, Error);
 
     SetResText(Context->Progress.hwndActivity, IDS_OOBE_APPLY_ACCOUNT);
-    Error = pSetupData->UserName[0] ? CreateAccount(pSetupData) : EnableBuiltinAdministrator(pSetupData);
+    if (pSetupData->UserName[0])
+        Error = CreateAccount(pSetupData);
+    else if (OobeInProgress)
+        Error = EnableBuiltinAdministrator(pSetupData);
+    else
+        Error = NERR_Success;
     SecureZeroMemory(pSetupData->Password, sizeof(pSetupData->Password));
     pSetupData->bInstalled = (Error == NERR_Success);
     DPRINT1("Account %S created with result %lu\n", pSetupData->UserName, Error);
@@ -670,6 +704,8 @@ FinishThread(
         PostMessageW(Context->hwndDlg, PM_INSTALL_DONE, Error, 0);
         return Error;
     }
+    if (OobeInProgress)
+        EndOobeInProgress();
     if (FirstBootRun)
     {
         Error = DisableSetupAccount(pSetupData);
@@ -771,8 +807,7 @@ FinishPageProc(
 
         case WM_TIMER:
             KillTimer(hwndDlg, 1);
-            DPRINT1("First-boot settings not applied within %u ms\n", OOBE_APPLY_TIMEOUT);
-            EndDialog(GetParent(hwndDlg), IDCANCEL);
+            DPRINT1("First-boot settings are still being applied after %u ms\n", OOBE_APPLY_TIMEOUT);
             return TRUE;
 
         case PM_INSTALL_DONE:
@@ -1025,10 +1060,22 @@ wWinMain(
     INITCOMMONCONTROLSEX iccx;
     HRESULT hrCom;
     ULONG FirstPage;
+    DWORD cchName = ARRAYSIZE(SetupData.ComputerName);
 
     ComponentsOnly = (wcsstr(lpszCmdLine, L"/components") != NULL);
+    UnattendedComponents = (wcsstr(lpszCmdLine, L"/unattended") != NULL);
     ProcessHeap = GetProcessHeap();
     SetupData.hInstance = hInst;
+
+    /* An unattended install skips the components page and installs the components marked Unattended silently.
+     * The Run entry goes only once they are done, so a restart in the middle tries again at the next logon. */
+    if (UnattendedComponents)
+    {
+        if (!HasAutomationPayload())
+            InstallUnattendedComponents();
+        EndFirstBootSetup();
+        return OOBE_SKIPPED;
+    }
 
     FirstBootRun = EndFirstBootSetup();
     if (!ComponentsOnly)
@@ -1051,7 +1098,9 @@ wWinMain(
     SetSetupLanguage(SetupData.DefaultLanguage);
     if (!GetKeyboardLayoutNameW(SetupData.DefaultKBLayout))
         StringCchCopyW(SetupData.DefaultKBLayout, ARRAYSIZE(SetupData.DefaultKBLayout), L"00000409");
-    GenerateComputerName(SetupData.ComputerName);
+    OobeInProgress = IsOobeInProgress();
+    if (OobeInProgress || !GetComputerNameExW(ComputerNamePhysicalNetBIOS, SetupData.ComputerName, &cchName))
+        GenerateComputerName(SetupData.ComputerName);
     SetupData.TimeZoneIndex = (ULONG)-1;
     GetTimeZoneListIndex(&SetupData.TimeZoneIndex);
     SetupData.AutoDaylight = TRUE;

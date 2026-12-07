@@ -439,6 +439,8 @@ START_TEST(RemoteDisplayContent)
     ok(Adapter != 0, "Cannot open the remote display adapter\n");
     if (!Adapter)
         goto done;
+    ok_hex(SetMode(Adapter, 1024, 768), STATUS_SUCCESS);
+    PumpFor(2000);
 
     hFill = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"RemoteDisplayContentFill", L"",
                             WS_POPUP, 0, 0, 1, 1, NULL, NULL, Class.hInstance, NULL);

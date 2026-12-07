@@ -25,6 +25,7 @@
 
 #include "include/stdio.h"
 #include "include/limits.h"
+#include "include/ctype.h"
 #include "include/mbctype.h"
 #include "include/mbstring.h"
 
@@ -65,10 +66,10 @@ static const unsigned char mbbtombc_932[] = {
   0x40,0x49,0x68,0x94,0x90,0x93,0x95,0x66,0x69,0x6a,0x96,0x7b,0x43,0x7c,0x44,0x5e,
   0x4f,0x50,0x51,0x52,0x53,0x54,0x55,0x56,0x57,0x58,0x46,0x47,0x83,0x81,0x84,0x48,
   0x97,0x60,0x61,0x62,0x63,0x64,0x65,0x66,0x67,0x68,0x69,0x6a,0x6b,0x6c,0x6d,0x6e,
-  0x6f,0x70,0x71,0x72,0x73,0x74,0x75,0x76,0x77,0x78,0x79,0x6d,0x8f,0x6e,0x4f,0x76,
-  0x77,0x78,0x79,0x6d,0x8f,0x6e,0x4f,0x51,0x65,0x81,0x82,0x83,0x84,0x85,0x86,0x87,
-  0x88,0x89,0x8a,0x8b,0x8c,0x8d,0x8e,0x8f,0x90,0x91,0x92,0x93,0x94,0x95,0x50,
-       0x42,0x75,0x76,0x41,0x45,0x92,0x40,0x42,0x44,0x46,0x48,0x83,0x85,0x87,0x62,
+  0x6f,0x70,0x71,0x72,0x73,0x74,0x75,0x76,0x77,0x78,0x79,0x6d,0x8f,0x6e,0x4f,0x51,
+  0x65,0x81,0x82,0x83,0x84,0x85,0x86,0x87,0x88,0x89,0x8a,0x8b,0x8c,0x8d,0x8e,0x8f,
+  0x90,0x91,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9a,0x6f,0x62,0x70,0x50,
+  0x42,0x75,0x76,0x41,0x45,0x92,0x40,0x42,0x44,0x46,0x48,0x83,0x85,0x87,0x62,
   0x5b,0x41,0x43,0x45,0x47,0x49,0x4a,0x4c,0x4e,0x50,0x52,0x54,0x56,0x58,0x5a,0x5c,
   0x5e,0x60,0x63,0x65,0x67,0x69,0x6a,0x6b,0x6c,0x6d,0x6e,0x71,0x74,0x77,0x7a,0x7d,
   0x7e,0x80,0x81,0x82,0x84,0x86,0x88,0x89,0x8a,0x8b,0x8c,0x8d,0x8f,0x93,0x4a,0x4b };
@@ -224,6 +225,30 @@ int CDECL ___mb_cur_max_l_func(_locale_t locale)
 }
 #endif
 
+struct mbcinfo_cp_search {
+  UINT codepage;
+  LCID lcid;
+};
+
+static BOOL CALLBACK mbcinfo_cp_locale_proc(LPWSTR name, DWORD flags, LPARAM param)
+{
+  struct mbcinfo_cp_search *search = (struct mbcinfo_cp_search*)param;
+  DWORD codepage = 0;
+
+  if(!(flags & LOCALE_SPECIFICDATA))
+    return TRUE;
+
+  if(!GetLocaleInfoEx(name, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+          (WCHAR*)&codepage, sizeof(codepage)/sizeof(WCHAR)))
+    return TRUE;
+
+  if(codepage != search->codepage)
+    return TRUE;
+
+  search->lcid = LocaleNameToLCID(name, 0);
+  return FALSE;
+}
+
 threadmbcinfo* create_mbcinfo(int cp, LCID lcid, threadmbcinfo *old_mbcinfo)
 {
   threadmbcinfo *mbcinfo;
@@ -269,10 +294,28 @@ threadmbcinfo* create_mbcinfo(int cp, LCID lcid, threadmbcinfo *old_mbcinfo)
       break;
   }
 
+  if (!GetCPInfo(newcp, &cpi))
+  {
+    WARN("Codepage %d not found\n", newcp);
+    free(mbcinfo);
+    return NULL;
+  }
+
   if(lcid == -1) {
     WCHAR wbuf[LOCALE_NAME_MAX_LENGTH];
     sprintf(bufA, ".%d", newcp);
-    mbcinfo->mblcid = locale_to_sname(bufA, NULL, NULL, wbuf) ? LocaleNameToLCID(wbuf, LOCALE_ALLOW_NEUTRAL_NAMES) : -1;
+    mbcinfo->mblcid = -1;
+    if(cpi.MaxCharSize > 1)
+    {
+      struct mbcinfo_cp_search search;
+
+      search.codepage = newcp;
+      search.lcid = -1;
+      EnumSystemLocalesEx(mbcinfo_cp_locale_proc, LOCALE_WINDOWS, (LPARAM)&search, NULL);
+      mbcinfo->mblcid = search.lcid;
+    }
+    if(mbcinfo->mblcid == -1)
+      mbcinfo->mblcid = locale_to_sname(bufA, NULL, NULL, wbuf) ? LocaleNameToLCID(wbuf, LOCALE_ALLOW_NEUTRAL_NAMES) : -1;
   } else {
     mbcinfo->mblcid = lcid;
   }
@@ -281,13 +324,6 @@ threadmbcinfo* create_mbcinfo(int cp, LCID lcid, threadmbcinfo *old_mbcinfo)
   {
     WARN("Can't assign LCID to codepage (%d)\n", mbcinfo->mblcid);
     mbcinfo->mblcid = 0;
-  }
-
-  if (!GetCPInfo(newcp, &cpi))
-  {
-    WARN("Codepage %d not found\n", newcp);
-    free(mbcinfo);
-    return NULL;
   }
 
   /* setup the _mbctype */
@@ -451,7 +487,10 @@ int CDECL _getmbcp(void)
  */
 unsigned int CDECL _mbsnextc_l(const unsigned char* str, _locale_t locale)
 {
-  if(_ismbblead_l(*str, locale))
+  if (!MSVCRT_CHECK_PMT(str))
+    return 0;
+
+  if (_ismbblead_l(*str, locale) && str[1] != '\0')
     return *str << 8 | str[1];
   return *str;
 }
@@ -629,7 +668,10 @@ unsigned int CDECL _mbcjistojms_l(unsigned int c, _locale_t locale)
         c += 0x4000;
     }
     else
+    {
+      *_errno() = EILSEQ;
       return 0; /* Codepage is 932, but c can't be converted */
+    }
   }
 
   return c;
@@ -677,7 +719,10 @@ unsigned int CDECL _mbcjmstojis_l(unsigned int c, _locale_t locale)
         c -= 0x1f;
     }
     else
+    {
+      *_errno() = EILSEQ;
       return 0; /* Codepage is 932, but c can't be converted */
+    }
   }
 
   return c;
@@ -720,20 +765,27 @@ unsigned char* CDECL _mbsinc_l(const unsigned char* str, _locale_t locale)
  */
 unsigned char* CDECL _mbsinc(const unsigned char* str)
 {
+    if (!MSVCRT_CHECK_PMT(str != NULL))
+        return NULL;
+
     return _mbsinc_l(str, NULL);
 }
 
 /*********************************************************************
- *		_mbsninc(MSVCRT.@)
+ *		_mbsninc_l(MSVCRT.@)
  */
-unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
+unsigned char* CDECL _mbsninc_l(const unsigned char* str, size_t num, _locale_t locale)
 {
+  pthreadmbcinfo mbcinfo;
+
   if(!str)
     return NULL;
 
+  mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
+
   while (num > 0 && *str)
   {
-    if (_ismbblead(*str))
+    if (mbcinfo->ismbcodepage && (mbcinfo->mbctype[*str + 1] & _M1))
     {
       if (!*(str+1))
          break;
@@ -744,6 +796,14 @@ unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
   }
 
   return (unsigned char*)str;
+}
+
+/*********************************************************************
+ *		_mbsninc(MSVCRT.@)
+ */
+unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
+{
+  return _mbsninc_l(str, num, NULL);
 }
 
 /*********************************************************************
@@ -912,82 +972,34 @@ unsigned char* CDECL _mbsncpy_l(unsigned char* dst, const unsigned char* src, si
     return ret;
 }
 
-#if _MSVCR_VER>=80
 errno_t CDECL _mbsncpy_s_l(unsigned char* dst, size_t maxsize, const unsigned char* src, size_t n, _locale_t locale)
 {
-    BOOL truncate = (n == _TRUNCATE);
-    unsigned char *start = dst, *last;
-    pthreadmbcinfo mbcinfo;
-    unsigned int curlen;
-
     if (!dst && !maxsize && !n)
         return 0;
 
     if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(maxsize != 0)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(src != NULL))
-    {
-        *start = 0;
+    if (!n) {
+        *dst = 0;
+        return 0;
+    }
+    if (!MSVCRT_CHECK_PMT(src != NULL)) {
+        *dst = 0;
         return EINVAL;
     }
 
-    if (!n)
     {
-        *start = 0;
-        return 0;
+        errno_t ret = strncpy_s((char*)dst, maxsize, (const char*)src, n);
+        if (ret == ERANGE)
+            *_errno() = ERANGE;
+        return ret;
     }
-
-    if (locale)
-        mbcinfo = locale->mbcinfo;
-    else
-        mbcinfo = get_mbcinfo();
-
-    curlen = 0;
-    last = dst;
-    while (*src && n && maxsize)
-    {
-        if (curlen)
-        {
-            --maxsize;
-            *dst++ = *src++;
-            if (!--curlen) --n;
-            continue;
-        }
-        last = dst;
-        if (!(mbcinfo->ismbcodepage && _ismbblead_l(*src, locale)))
-        {
-            curlen = 1;
-            continue;
-        }
-        curlen = 2;
-        if (!truncate && maxsize <= curlen) maxsize = 0;
-    }
-
-    if (!maxsize && truncate)
-    {
-        *last = 0;
-        return STRUNCATE;
-    }
-    if (!truncate && curlen && !src[curlen - 1])
-    {
-        *_errno() = EILSEQ;
-        *start = 0;
-        return EILSEQ;
-    }
-    if (!maxsize)
-    {
-        *start = 0;
-        if (!MSVCRT_CHECK_PMT_ERR(FALSE, ERANGE)) return ERANGE;
-    }
-    *dst = 0;
-    return 0;
 }
 
 errno_t CDECL _mbsncpy_s(unsigned char* dst, size_t maxsize, const unsigned char* src, size_t n)
 {
     return _mbsncpy_s_l(dst, maxsize, src, n, NULL);
 }
-#endif
 
 /*********************************************************************
  *		_mbsncpy(MSVCRT.@)
@@ -1009,60 +1021,88 @@ unsigned char* CDECL _mbsncpy(unsigned char* dst, const unsigned char* src, size
 int CDECL _mbsnbcpy_s_l(unsigned char* dst, size_t size,
         const unsigned char* src, size_t n, _locale_t locale)
 {
-    size_t pos = 0;
+    size_t copied = 0;
+    size_t leadpos = (size_t)-1;
+    size_t remaining = n;
+    BOOL truncate = n == _TRUNCATE;
+    BOOL invalid_lead;
 
-    if(!dst || size == 0)
-        return EINVAL;
-    if(!src)
-    {
-        dst[0] = '\0';
-        return EINVAL;
-    }
-    if(!n)
+    if (!dst && !size && !n)
         return 0;
-
-    if((locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
-    {
-        BOOL is_lead = FALSE;
-        while (*src && n)
-        {
-            if(pos == size)
-            {
-                dst[0] = '\0';
-                return ERANGE;
-            }
-            is_lead = (!is_lead && _ismbblead(*src));
-            n--;
-            dst[pos++] = *src++;
-        }
-
-        if (is_lead) /* if string ends with a lead, remove it */
-            dst[pos - 1] = 0;
-    }
-    else
-    {
-        while (n)
-        {
-            n--;
-            if(pos == size)
-            {
-                dst[0] = '\0';
-                return ERANGE;
-            }
-
-            if(!(*src)) break;
-            dst[pos++] = *src++;
-        }
-    }
-
-    if(pos < size)
-        dst[pos] = '\0';
-    else
+    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if (!n)
     {
         dst[0] = '\0';
+        return 0;
+    }
+    if (!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        dst[0] = '\0';
+        return EINVAL;
+    }
+
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
+    {
+        int ret = strncpy_s((char *)dst, size, (const char *)src, n);
+
+        if (ret == ERANGE)
+            *_errno() = ERANGE;
+        return ret;
+    }
+
+    while (copied < size && *src && remaining)
+    {
+        unsigned char c = *src;
+
+        dst[copied] = c;
+        if (leadpos != (size_t)-1)
+            leadpos = (size_t)-1;
+        else if (_ismbblead_l(c, locale))
+            leadpos = copied;
+        copied++;
+        src++;
+        remaining--;
+    }
+
+    invalid_lead = leadpos != (size_t)-1 &&
+        (copied < size || !remaining || !*src);
+    if (invalid_lead)
+    {
+        dst[leadpos] = '\0';
+        if (leadpos + 1 < size)
+            dst[leadpos + 1] = '\0';
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    if (copied == size)
+    {
+        if (truncate)
+        {
+            size_t end = 0;
+
+            while (end + 1 < size)
+            {
+                if (_ismbblead_l(dst[end], locale))
+                {
+                    if (end + 2 >= size)
+                        break;
+                    end += 2;
+                }
+                else
+                    end++;
+            }
+            dst[end] = '\0';
+            return STRUNCATE;
+        }
+
+        dst[0] = '\0';
+        *_errno() = ERANGE;
         return ERANGE;
     }
 
+    dst[copied] = '\0';
     return 0;
 }
 
@@ -1074,13 +1114,74 @@ int CDECL _mbsnbcpy_s(unsigned char* dst, size_t size, const unsigned char* src,
     return _mbsnbcpy_s_l(dst, size, src, n, NULL);
 }
 
+static BOOL mbscpy_orphan_lead_before(const unsigned char *start,
+        const unsigned char *boundary, _locale_t locale)
+{
+    const unsigned char *p = start;
+
+    while (p < boundary)
+    {
+        if (_ismbblead_l(*p, locale))
+        {
+            if (p + 1 == boundary)
+                return TRUE;
+            p += 2;
+        }
+        else
+            p++;
+    }
+
+    return FALSE;
+}
+
 /*********************************************************************
  *              _mbscpy_s_l(MSVCRT.@)
  */
 int CDECL _mbscpy_s_l(unsigned char *dst, size_t size,
         const unsigned char *src, _locale_t locale)
 {
-    return _mbsnbcpy_s_l(dst, size, src, -1, locale);
+    unsigned char *p;
+    size_t available;
+
+    if(!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        dst[0] = '\0';
+        return EINVAL;
+    }
+
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
+        return strcpy_s((char *)dst, size, (const char *)src);
+
+    p = dst;
+    available = size;
+    while ((*p++ = *src++) != '\0' && --available > 0)
+    {
+    }
+
+    if (available == 0)
+    {
+        if (*src == '\0' && mbscpy_orphan_lead_before(dst, p, locale))
+        {
+            p[-1] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+
+        dst[0] = '\0';
+        *_errno() = ERANGE;
+        return ERANGE;
+    }
+
+    if (mbscpy_orphan_lead_before(dst, p - 1, locale))
+    {
+        p[-2] = '\0';
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    return 0;
 }
 
 /*********************************************************************
@@ -1160,14 +1261,13 @@ int CDECL _mbscmp_l(const unsigned char* str, const unsigned char* cmp, _locale_
 
   if(mbcinfo->ismbcodepage)
   {
-    unsigned int strc, cmpc;
     do {
-      if(!*str)
-        return *cmp ? -1 : 0;
-      if(!*cmp)
+      unsigned int strc = (_ismbblead_l(*str, locale) && !str[1]) ? 0 : _mbsnextc_l(str, locale);
+      unsigned int cmpc = (_ismbblead_l(*cmp, locale) && !cmp[1]) ? 0 : _mbsnextc_l(cmp, locale);
+      if (!strc)
+        return cmpc ? -1 : 0;
+      if (!cmpc)
         return 1;
-      strc = _mbsnextc_l(str, locale);
-      cmpc = _mbsnextc_l(cmp, locale);
       if(strc != cmpc)
         return strc < cmpc ? -1 : 1;
       str +=(strc > 255) ? 2 : 1;
@@ -1191,17 +1291,40 @@ int CDECL _mbscmp(const unsigned char* str, const unsigned char* cmp)
 int CDECL _mbsnbicoll_l(const unsigned char *str1, const unsigned char *str2, size_t len, _locale_t locale)
 {
     pthreadmbcinfo mbcinfo;
+    int result;
 
-    if(!locale)
+    if (!len)
+        return 0;
+
+    if (!MSVCRT_CHECK_PMT(str1 && str2))
+        return _NLSCMPERROR;
+
+    if (!locale)
         mbcinfo = get_mbcinfo();
     else
         mbcinfo = locale->mbcinfo;
 
-    if(!mbcinfo->ismbcodepage)
+    if (!mbcinfo->ismbcodepage)
         return _strnicoll_l((const char*)str1, (const char*)str2, len, locale);
-    return CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE,
-            (const char*)str1, strnlen((const char*)str1, len),
-            (const char*)str2, strnlen((const char*)str2, len)) - CSTR_EQUAL;
+
+    {
+        size_t len1 = strnlen((const char*)str1, len);
+        size_t len2 = strnlen((const char*)str2, len);
+
+        if ((len1 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+                (const char*)str1, len1, NULL, 0)) ||
+            (len2 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+                (const char*)str2, len2, NULL, 0)))
+        {
+            return _NLSCMPERROR;
+        }
+
+        result = CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE,
+                (const char*)str1, len1, (const char*)str2, len2);
+    }
+    if (!result)
+        return _NLSCMPERROR;
+    return result - CSTR_EQUAL;
 }
 
 /*********************************************************************
@@ -1239,6 +1362,13 @@ int CDECL _mbsicoll(const unsigned char* str, const unsigned char* cmp)
 int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, size_t len, _locale_t locale)
 {
     pthreadmbcinfo mbcinfo;
+    size_t len1, len2;
+    int ret;
+
+    if(!len)
+        return 0;
+    if(!MSVCRT_CHECK_PMT(str1 && str2 && len <= INT_MAX))
+        return _NLSCMPERROR;
 
     if(!locale)
         mbcinfo = get_mbcinfo();
@@ -1247,9 +1377,34 @@ int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, siz
 
     if(!mbcinfo->ismbcodepage)
         return _strncoll_l((const char*)str1, (const char*)str2, len, locale);
-    return CompareStringA(mbcinfo->mblcid, 0,
-            (const char*)str1, strnlen((const char*)str1, len),
-            (const char*)str2, strnlen((const char*)str2, len)) - CSTR_EQUAL;
+
+    len1 = strnlen((const char*)str1, len);
+    len2 = strnlen((const char*)str2, len);
+    if(len1 != len2)
+    {
+        if(!len1 && len2 == 1 && _ismbblead_l(str2[0], locale))
+            return 0;
+        if(!len2 && len1 == 1 && _ismbblead_l(str1[0], locale))
+            return 0;
+    }
+
+    if((len1 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+            (const char*)str1, len1, NULL, 0)) ||
+       (len2 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+            (const char*)str2, len2, NULL, 0)))
+    {
+        *_errno() = EINVAL;
+        return _NLSCMPERROR;
+    }
+
+    ret = CompareStringA(mbcinfo->mblcid, SORT_STRINGSORT,
+            (const char*)str1, len1, (const char*)str2, len2);
+    if(!ret)
+    {
+        *_errno() = EINVAL;
+        return _NLSCMPERROR;
+    }
+    return ret - CSTR_EQUAL;
 }
 
 /*********************************************************************
@@ -1257,6 +1412,8 @@ int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, siz
  */
 int CDECL _mbscoll_l(const unsigned char *str1, const unsigned char *str2, _locale_t locale)
 {
+    if(!MSVCRT_CHECK_PMT(str1 && str2))
+        return _NLSCMPERROR;
     return _mbsnbcoll_l(str1, str2, INT_MAX, locale);
 }
 
@@ -1353,8 +1510,8 @@ int CDECL _mbsncmp_l(const unsigned char* str, const unsigned char* cmp,
             return *cmp ? -1 : 0;
         if (!*cmp)
             return 1;
-        strc = _mbsnextc_l(str, locale);
-        cmpc = _mbsnextc_l(cmp, locale);
+        strc = (_ismbblead_l(*str, locale) && !str[1]) ? 0 : _mbsnextc_l(str, locale);
+        cmpc = (_ismbblead_l(*cmp, locale) && !cmp[1]) ? 0 : _mbsnextc_l(cmp, locale);
         if (strc != cmpc)
             return strc < cmpc ? -1 : 1;
         inc = (strc > 255) ? 2 : 1; /* Equal, use same increment */
@@ -1382,9 +1539,6 @@ int CDECL _mbsnbcmp_l(const unsigned char* str, const unsigned char* cmp, size_t
     if (!len)
         return 0;
 
-    if (!MSVCRT_CHECK_PMT(str && cmp))
-        return _NLSCMPERROR;
-
     if (locale)
         mbcinfo = locale->mbcinfo;
     else
@@ -1393,6 +1547,8 @@ int CDECL _mbsnbcmp_l(const unsigned char* str, const unsigned char* cmp, size_t
     if (mbcinfo->ismbcodepage)
     {
         unsigned int strc, cmpc;
+        if (!MSVCRT_CHECK_PMT(str && cmp))
+            return _NLSCMPERROR;
         while (len)
         {
             int clen;
@@ -1402,7 +1558,7 @@ int CDECL _mbsnbcmp_l(const unsigned char* str, const unsigned char* cmp, size_t
                 return 1;
             if (_ismbblead_l(*str, locale))
             {
-                strc = (len >= 2) ? _mbsnextc_l(str, locale) : 0;
+                strc = (len >= 2 && str[1]) ? _mbsnextc_l(str, locale) : 0;
                 clen = 2;
             }
             else
@@ -1411,11 +1567,13 @@ int CDECL _mbsnbcmp_l(const unsigned char* str, const unsigned char* cmp, size_t
                 clen = 1;
             }
             if (_ismbblead_l(*cmp, locale))
-                cmpc = (len >= 2) ? _mbsnextc_l(cmp, locale) : 0;
+                cmpc = (len >= 2 && cmp[1]) ? _mbsnextc_l(cmp, locale) : 0;
             else
                 cmpc = *cmp;
             if(strc != cmpc)
                 return strc < cmpc ? -1 : 1;
+            if (len < clen)
+                return 0;
             len -= clen;
             str += clen;
             cmp += clen;
@@ -1461,8 +1619,10 @@ int CDECL _mbsnicmp_l(const unsigned char* str, const unsigned char* cmp, size_t
                 return *cmp ? -1 : 0;
             if (!*cmp)
                 return 1;
-            strc = _mbctolower_l(_mbsnextc_l(str, locale), locale);
-            cmpc = _mbctolower_l(_mbsnextc_l(cmp, locale), locale);
+            strc = (_ismbblead_l(*str, locale) && !str[1]) ? 0 : _mbsnextc_l(str, locale);
+            cmpc = (_ismbblead_l(*cmp, locale) && !cmp[1]) ? 0 : _mbsnextc_l(cmp, locale);
+            strc = _mbctolower_l(strc, locale);
+            cmpc = _mbctolower_l(cmpc, locale);
             if (strc != cmpc)
                 return strc < cmpc ? -1 : 1;
             str += (strc > 255) ? 2 : 1;
@@ -1513,7 +1673,7 @@ int CDECL _mbsnbicmp_l(const unsigned char* str, const unsigned char* cmp, size_
                 return 1;
             if (_ismbblead_l(*str, locale))
             {
-                strc = (len >= 2) ? _mbsnextc_l(str, locale) : 0;
+                strc = (len >= 2 && str[1]) ? _mbsnextc_l(str, locale) : 0;
                 clen = 2;
             }
             else
@@ -1522,13 +1682,15 @@ int CDECL _mbsnbicmp_l(const unsigned char* str, const unsigned char* cmp, size_
                 clen = 1;
             }
             if (_ismbblead_l(*cmp, locale))
-                cmpc = (len >= 2) ? _mbsnextc_l(cmp, locale) : 0;
+                cmpc = (len >= 2 && cmp[1]) ? _mbsnextc_l(cmp, locale) : 0;
             else
                 cmpc = *cmp;
             strc = _mbctolower_l(strc, locale);
             cmpc = _mbctolower_l(cmpc, locale);
             if (strc != cmpc)
                 return strc < cmpc ? -1 : 1;
+            if (len < clen)
+                return 0;
             len -= clen;
             str += clen;
             cmp += clen;
@@ -1555,46 +1717,101 @@ unsigned char * CDECL _mbscat( unsigned char *dst, const unsigned char *src )
     return dst;
 }
 
+static BOOL mbscat_orphan_lead_before(const unsigned char *start,
+        const unsigned char *boundary, _locale_t locale)
+{
+    const unsigned char *p = start;
+
+    while (p < boundary)
+    {
+        if (_ismbblead_l(*p, locale))
+        {
+            if (p + 1 == boundary)
+                return TRUE;
+            p += 2;
+        }
+        else
+            p++;
+    }
+
+    return FALSE;
+}
+
 /*********************************************************************
  *		_mbscat_s_l (MSVCRT.@)
  */
 int CDECL _mbscat_s_l( unsigned char *dst, size_t size,
         const unsigned char *src, _locale_t locale )
 {
-    size_t i, j;
-    int ret = 0;
+    unsigned char *p;
+    size_t available;
+    BOOL invalid_mbc = FALSE;
 
     if(!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
-    if(!MSVCRT_CHECK_PMT(src != NULL)) return EINVAL;
-
-    for(i=0; i<size; i++)
-        if(!dst[i]) break;
-    if(i == size) {
-        MSVCRT_INVALID_PMT("dst is not NULL-terminated", EINVAL);
-        if(size) dst[0] = 0;
+    if(!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        *dst = '\0';
         return EINVAL;
     }
 
-    if(i && _ismbblead_l(dst[i-1], locale)) {
-        ret = EILSEQ;
-        i--;
+    p = dst;
+    available = size;
+    while (available > 0 && *p != '\0')
+    {
+        p++;
+        available--;
     }
 
-    for(j=0; src[j] && i+j<size; j++)
-        dst[i+j] = src[j];
-    if(i+j == size) {
-        MSVCRT_INVALID_PMT("dst buffer is too small", ERANGE);
-        dst[0] = 0;
+    if (available == 0)
+    {
+        *dst = '\0';
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
+        return strcat_s((char *)dst, size, (const char *)src);
+
+    if (p != dst && mbscat_orphan_lead_before(dst, p, locale))
+    {
+        p--;
+        *p = '\0';
+        available++;
+        invalid_mbc = TRUE;
+    }
+
+    while ((*p++ = *src++) != '\0' && --available > 0)
+    {
+    }
+
+    if (available == 0)
+    {
+        if (*src == '\0' && mbscat_orphan_lead_before(dst, p, locale))
+        {
+            p[-1] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+
+        *dst = '\0';
+        *_errno() = ERANGE;
         return ERANGE;
     }
 
-    if(j && _ismbblead_l(src[j-1], locale)) {
-        ret = EILSEQ;
-        j--;
+    if (mbscat_orphan_lead_before(dst, p - 1, locale))
+    {
+        p[-2] = '\0';
+        invalid_mbc = TRUE;
     }
 
-    dst[i+j] = 0;
-    return ret;
+    if (invalid_mbc)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    return 0;
 }
 
 /*********************************************************************
@@ -1612,6 +1829,14 @@ unsigned char* CDECL _mbscpy( unsigned char *dst, const unsigned char *src )
 {
     strcpy( (char *)dst, (const char *)src );
     return dst;
+}
+
+/*********************************************************************
+ *		_mbsstr_l (MSVCRT.@)
+ */
+unsigned char * CDECL _mbsstr_l(const unsigned char *haystack, const unsigned char *needle, _locale_t locale)
+{
+    return (unsigned char *)strstr( (const char *)haystack, (const char *)needle );
 }
 
 /*********************************************************************
@@ -1708,10 +1933,12 @@ unsigned char* CDECL _mbstok_s_l(unsigned char *str, const unsigned char *delim,
         unsigned char **ctx, _locale_t locale)
 {
     pthreadmbcinfo mbcinfo;
-    unsigned int c;
+    unsigned char *token;
+    const unsigned char *ctl;
+    int dbc;
 
-    if(!MSVCRT_CHECK_PMT(delim != NULL)) return NULL;
     if(!MSVCRT_CHECK_PMT(ctx != NULL)) return NULL;
+    if(!MSVCRT_CHECK_PMT(delim != NULL)) return NULL;
     if(!MSVCRT_CHECK_PMT(str || *ctx)) return NULL;
 
     if(locale)
@@ -1725,24 +1952,81 @@ unsigned char* CDECL _mbstok_s_l(unsigned char *str, const unsigned char *delim,
     if(!str)
         str = *ctx;
 
-    while((c=_mbsnextc(str)) && _mbschr(delim, c))
-        str += c>255 ? 2 : 1;
-    if(!*str)
+    for(; *str; str++)
     {
-        *ctx = str;
-        return NULL;
+        for(ctl = delim; *ctl; ctl++)
+        {
+            if(_ismbblead_l(*ctl, locale))
+            {
+                if(!ctl[1])
+                {
+                    ctl++;
+                    *_errno() = EILSEQ;
+                    break;
+                }
+                if(ctl[0] == str[0] && ctl[1] == str[1])
+                    break;
+                ctl++;
+            }
+            else if(*ctl == *str)
+                break;
+        }
+        if(!*ctl)
+            break;
+        if(_ismbblead_l(*str, locale))
+        {
+            str++;
+            if(!*str)
+            {
+                *_errno() = EILSEQ;
+                break;
+            }
+        }
     }
 
-    *ctx = str + (c>255 ? 2 : 1);
-    while((c=_mbsnextc(*ctx)) && !_mbschr(delim, c))
-        *ctx += c>255 ? 2 : 1;
-    if (**ctx) {
-        *(*ctx)++ = 0;
-        if(c > 255)
-            *(*ctx)++ = 0;
+    token = str;
+    for(; *str; str++)
+    {
+        dbc = 0;
+        for(ctl = delim; *ctl; ctl++)
+        {
+            if(_ismbblead_l(*ctl, locale))
+            {
+                if(!ctl[1])
+                {
+                    ctl++;
+                    break;
+                }
+                if(ctl[0] == str[0] && ctl[1] == str[1])
+                {
+                    dbc = 1;
+                    break;
+                }
+                ctl++;
+            }
+            else if(*ctl == *str)
+                break;
+        }
+        if(*ctl)
+        {
+            *str++ = 0;
+            if(dbc)
+                *str++ = 0;
+            break;
+        }
+        if(_ismbblead_l(str[0], locale))
+        {
+            if(!str[1])
+            {
+                *str = 0;
+                break;
+            }
+            str++;
+        }
     }
 
-    return str;
+    *ctx = str;
+    return token == str ? NULL : token;
 }
 
 
@@ -1770,11 +2054,6 @@ unsigned char* CDECL _mbstok_l(unsigned char *str,
 unsigned char* CDECL _mbstok(unsigned char *str, const unsigned char *delim)
 {
     thread_data_t *data = msvcrt_get_thread_data();
-
-#if _MSVCR_VER == 0
-    if(!str && !data->mbstok_next)
-        return NULL;
-#endif
 
     return _mbstok_s_l(str, delim, &data->mbstok_next, NULL);
 }
@@ -1850,7 +2129,20 @@ int CDECL _ismbbkana(unsigned int c)
  */
 int CDECL _ismbcdigit_l(unsigned int ch, _locale_t locale)
 {
-    return _iswdigit_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (ch <= 0xff)
+        return _isctype_l(ch, _DIGIT, locale);
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+        return 0;
+
+    return _iswdigit_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************
@@ -1866,7 +2158,35 @@ int CDECL _ismbcdigit(unsigned int ch)
  */
 int CDECL _ismbcgraph_l(unsigned int ch, _locale_t locale)
 {
-    return _iswgraph_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+    wchar_t chW;
+    char mbch[2];
+    int n_chars;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+    {
+        if (ch > 0xff)
+            return 0;
+        return _isctype_l(ch, _ALPHA | _DIGIT | _PUNCT, locale) != 0;
+    }
+
+    if (ch <= 0xff) {
+        mbch[0] = ch;
+        n_chars = 1;
+    } else {
+        mbch[0] = (ch >> 8) & 0xff;
+        mbch[1] = ch & 0xff;
+        n_chars = 2;
+    }
+    if (!MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS, mbch, n_chars, &chW, 1))
+        return 0;
+
+    return _iswgraph_l(chW, locale) != 0;
 }
 
 /*********************************************************************
@@ -1882,7 +2202,17 @@ int CDECL _ismbcgraph(unsigned int ch)
  */
 int CDECL _ismbcalpha_l(unsigned int ch, _locale_t locale)
 {
-    return _iswalpha_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+        return ch <= 0xff && _isctype_l(ch, _ALPHA, locale) != 0;
+
+    return _iswalpha_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************
@@ -1898,7 +2228,22 @@ int CDECL _ismbcalpha(unsigned int ch)
  */
 int CDECL _ismbclower_l(unsigned int ch, _locale_t locale)
 {
-    return _iswlower_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+    {
+        if (ch > 0xff)
+            return 0;
+        if (locale)
+            return _isctype_l(ch, _LOWER, locale) != 0;
+    }
+
+    return _iswlower_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************
@@ -1930,14 +2275,17 @@ int CDECL _ismbcupper(unsigned int ch)
  */
 int CDECL _ismbcsymbol_l(unsigned int ch, _locale_t locale)
 {
-    wchar_t wch = msvcrt_mbc_to_wc_l( ch, locale );
-    WORD ctype;
-    if (!GetStringTypeW(CT_CTYPE3, &wch, 1, &ctype))
-    {
-        WARN("GetStringTypeW failed on %x\n", ch);
-        return 0;
-    }
-    return ((ctype & C3_SYMBOL) != 0);
+    pthreadmbcinfo mbcinfo;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (mbcinfo->mbcodepage == 932)
+        return ch >= 0x8141 && ch <= 0x81ac && ch != 0x817f;
+
+    return 0;
 }
 
 /*********************************************************************
@@ -1953,7 +2301,17 @@ int CDECL _ismbcsymbol(unsigned int ch)
  */
 int CDECL _ismbcalnum_l(unsigned int ch, _locale_t locale)
 {
-    return _iswalnum_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+        return ch <= 0xff && _isctype_l(ch, _ALPHA | _DIGIT, locale) != 0;
+
+    return _iswalnum_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************
@@ -1969,8 +2327,20 @@ int CDECL _ismbcalnum(unsigned int ch)
  */
 int CDECL _ismbcspace_l(unsigned int ch, _locale_t locale)
 {
-    if (ch <= 0x7f) return MSVCRT__ctype[ch + 1] & _SPACE;
-    return _iswspace_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (ch <= 0xff)
+        return _isctype_l(ch, _SPACE, locale);
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+        return 0;
+
+    return _iswspace_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************
@@ -1986,7 +2356,35 @@ int CDECL _ismbcspace(unsigned int ch)
  */
 int CDECL _ismbcprint_l(unsigned int ch, _locale_t locale)
 {
-    return _iswprint_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+    wchar_t chW;
+    char mbch[2];
+    int n_chars;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+    {
+        if (ch > 0xff)
+            return 0;
+        return _isctype_l(ch, _ALPHA | _BLANK | _DIGIT | _PUNCT, locale) != 0;
+    }
+
+    if (ch <= 0xff) {
+        mbch[0] = ch;
+        n_chars = 1;
+    } else {
+        mbch[0] = (ch >> 8) & 0xff;
+        mbch[1] = ch & 0xff;
+        n_chars = 2;
+    }
+    if (!MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS, mbch, n_chars, &chW, 1))
+        return 0;
+
+    return _iswprint_l(chW, locale) != 0;
 }
 
 /*********************************************************************
@@ -2002,7 +2400,35 @@ int CDECL _ismbcprint(unsigned int ch)
  */
 int CDECL _ismbcpunct_l(unsigned int ch, _locale_t locale)
 {
-    return _iswpunct_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+    wchar_t chW;
+    char mbch[2];
+    int n_chars;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+    {
+        if (ch > 0xff)
+            return 0;
+        return _isctype_l(ch, _PUNCT, locale) != 0;
+    }
+
+    if (ch <= 0xff) {
+        mbch[0] = ch;
+        n_chars = 1;
+    } else {
+        mbch[0] = (ch >> 8) & 0xff;
+        mbch[1] = ch & 0xff;
+        n_chars = 2;
+    }
+    if (!MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS, mbch, n_chars, &chW, 1))
+        return 0;
+
+    return _iswpunct_l(chW, locale) != 0;
 }
 
 /*********************************************************************
@@ -2213,7 +2639,20 @@ unsigned char* CDECL _mbsdec_l(const unsigned char *start,
         mbcinfo = locale->mbcinfo;
 
     if (mbcinfo->ismbcodepage)
-        return (unsigned char *)(_ismbstrail_l(start, cur - 1, locale) ? cur - 2 : cur - 1);
+    {
+        const unsigned char *scan = cur - 1;
+        size_t lead_bytes = 0;
+
+        while (scan > start)
+        {
+            scan--;
+            if (!_ismbblead_l(*scan, locale))
+                break;
+            lead_bytes++;
+        }
+
+        return (unsigned char *)(cur - 1 - (lead_bytes & 1));
+    }
 
     return (unsigned char *)cur - 1; /* ASCII CP or SB char */
 }
@@ -2236,7 +2675,7 @@ int CDECL _mbbtype_l(unsigned char c, int type, _locale_t locale)
         return _ismbbtrail_l(c, locale) ? _MBC_TRAIL : _MBC_ILLEGAL;
     else
         return _ismbblead_l(c, locale) ? _MBC_LEAD
-                : _isprint_l(c, locale) ? _MBC_SINGLE : _MBC_ILLEGAL;
+                : (_isprint_l(c, locale) || _ismbbkana_l(c, locale)) ? _MBC_SINGLE : _MBC_ILLEGAL;
 }
 
 /*********************************************************************
@@ -2252,9 +2691,8 @@ int CDECL _mbbtype(unsigned char c, int type)
  */
 int CDECL _mbsbtype_l(const unsigned char *str, size_t count, _locale_t locale)
 {
-    int lead = 0;
+    int chartype = _MBC_ILLEGAL;
     pthreadmbcinfo mbcinfo;
-    const unsigned char *end = str + count;
 
     if (!MSVCRT_CHECK_PMT(str))
         return _MBC_ILLEGAL;
@@ -2264,31 +2702,18 @@ int CDECL _mbsbtype_l(const unsigned char *str, size_t count, _locale_t locale)
     else
         mbcinfo = get_mbcinfo();
 
-    /* Lead bytes can also be trail bytes so we need to analyse the string.
-    * Also we must return _MBC_ILLEGAL for chars past the end of the string
-    */
-    while (str < end) /* Note: we skip the last byte - will check after the loop */
+    if (!mbcinfo->ismbcodepage)
+        return _MBC_SINGLE;
+    do
     {
-        if (!*str)
+        if (!count && !*str)
             return _MBC_ILLEGAL;
-        lead = mbcinfo->ismbcodepage && !lead && _ismbblead_l(*str, locale);
-        str++;
-    }
+        if (!MSVCRT_CHECK_PMT(*str))
+            return _MBC_ILLEGAL;
+        chartype = _mbbtype_l(*str++, chartype, locale);
+    } while (count--);
 
-    if (lead)
-    {
-        if (_ismbbtrail_l(*str, locale))
-            return _MBC_TRAIL;
-        else
-            return _MBC_ILLEGAL;
-    }
-    else
-    {
-        if (_ismbblead_l(*str, locale))
-            return _MBC_LEAD;
-        else
-            return _MBC_SINGLE;
-    }
+    return chartype;
 }
 
 /*********************************************************************
@@ -2306,6 +2731,8 @@ int CDECL _mbsbtype(const unsigned char *str, size_t count)
 unsigned char* CDECL _mbsset_l(unsigned char* str, unsigned int c, _locale_t locale)
 {
     unsigned char* ret = str;
+    unsigned char highval;
+    unsigned char lowval;
     pthreadmbcinfo mbcinfo;
 
     if (!MSVCRT_CHECK_PMT(str))
@@ -2319,15 +2746,23 @@ unsigned char* CDECL _mbsset_l(unsigned char* str, unsigned int c, _locale_t loc
     if (!mbcinfo->ismbcodepage || c < 256)
         return u__strset(str, c); /* ASCII CP or SB char */
 
-    c &= 0xffff; /* Strip high bits */
-
-    while (str[0] && str[1])
+    highval = c >> 8;
+    lowval = c & 0xff;
+    if (!lowval)
     {
-        *str++ = c >> 8;
-        *str++ = c & 0xff;
+        errno = EINVAL;
+        highval = ' ';
+        lowval = ' ';
     }
-    if (str[0])
-        str[0] = '\0'; /* FIXME: OK to shorten? */
+
+    while (str[0])
+    {
+        *str++ = highval;
+        if (str[0])
+            *str++ = lowval;
+        else
+            str[-1] = ' ';
+    }
 
     return ret;
 }
@@ -2341,39 +2776,145 @@ unsigned char* CDECL _mbsset(unsigned char* str, unsigned int c)
 }
 
 /*********************************************************************
+ *		_mbsset_s_l(MSVCRT.@)
+ */
+static errno_t mbsset_s_common(unsigned char* str, size_t size, unsigned int c,
+                               _locale_t locale, BOOL use_locale, BOOL validate_sbcs)
+{
+    unsigned char *p, *end, *write_limit;
+    unsigned char lead, trail, byte;
+    BOOL dbcs = FALSE;
+
+    if (!str || !size)
+    {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    lead = (unsigned char)(c >> 8);
+    trail = (unsigned char)c;
+    byte = trail;
+
+    if (use_locale)
+    {
+        if (lead)
+        {
+            if (!locale->mbcinfo->ismbcodepage ||
+                !_ismbblead_l(lead, locale) || !trail)
+            {
+                str[0] = '\0';
+                *_errno() = EILSEQ;
+                return EILSEQ;
+            }
+            dbcs = TRUE;
+        }
+        else if (locale->mbcinfo->ismbcodepage && _ismbblead_l(trail, locale))
+        {
+            str[0] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+    }
+    else if (validate_sbcs && lead)
+    {
+        str[0] = '\0';
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    p = str;
+    end = str + size;
+    write_limit = end - 1;
+
+    while (*p && p < write_limit)
+    {
+        if (!dbcs)
+        {
+            *p++ = byte;
+            continue;
+        }
+
+        if (!p[1])
+        {
+            *p = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+
+        *p = lead;
+        if (p + 1 >= write_limit)
+            break;
+        p[1] = trail;
+        p += 2;
+    }
+
+    while (p < end && *p)
+        p++;
+    if (p == end)
+    {
+        str[0] = '\0';
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    return 0;
+}
+
+errno_t CDECL _mbsset_s_l(unsigned char* str, size_t size, unsigned int c, _locale_t locale)
+{
+    return mbsset_s_common(str, size, c, locale, locale != NULL, FALSE);
+}
+
+/*********************************************************************
+ *		_mbsset_s(MSVCRT.@)
+ */
+errno_t CDECL _mbsset_s(unsigned char* str, size_t size, unsigned int c)
+{
+    return mbsset_s_common(str, size, c, NULL, FALSE, TRUE);
+}
+
+/*********************************************************************
  *		_mbsnbset_l(MSVCRT.@)
  */
 unsigned char* CDECL _mbsnbset_l(unsigned char *str, unsigned int c, size_t len, _locale_t locale)
 {
     unsigned char *ret = str;
+    unsigned char highval;
+    unsigned char lowval;
     pthreadmbcinfo mbcinfo;
-
-    if (!len)
-        return ret;
-    if (!MSVCRT_CHECK_PMT(str))
-        return NULL;
 
     if (locale)
         mbcinfo = locale->mbcinfo;
     else
         mbcinfo = get_mbcinfo();
 
-    if (!mbcinfo->ismbcodepage || c < 256)
-        return u__strnset(str, c, len); /* ASCII CP or SB char */
+    if (!mbcinfo->ismbcodepage)
+        return u__strnset(str, c, len); /* ASCII CP */
 
-    c &= 0xffff; /* Strip high bits */
+    if (!MSVCRT_CHECK_PMT(str != NULL || len == 0))
+        return NULL;
 
-    while (str[0] && str[1] && (len > 1))
+    if (c < 256)
+        return u__strnset(str, c, len); /* SB char */
+
+    highval = c >> 8;
+    lowval = c & 0xff;
+    if (!lowval)
     {
-        *str++ = c >> 8;
-        len--;
-        *str++ = c & 0xff;
-        len--;
+        errno = EINVAL;
+        highval = ' ';
+        lowval = ' ';
     }
-    if (len && str[0])
+
+    while (len-- && str[0])
     {
-        /* as per msdn pad with a blank character */
-        str[0] = ' ';
+        if (!len-- || !str[1])
+        {
+            str[0] = ' ';
+            break;
+        }
+        *str++ = highval;
+        *str++ = lowval;
     }
 
     return ret;
@@ -2388,16 +2929,158 @@ unsigned char* CDECL _mbsnbset(unsigned char *str, unsigned int c, size_t len)
 }
 
 /*********************************************************************
+ *		_mbsnbset_s_l(MSVCRT.@)
+ */
+static errno_t mbsnbset_s_common(unsigned char* str, size_t size, unsigned int c,
+                                 size_t count, _locale_t locale, BOOL use_locale,
+                                 BOOL validate_sbcs)
+{
+    unsigned char *p;
+    unsigned char lead, trail, byte;
+    size_t available;
+    BOOL dbcs = FALSE, mbcs_error = FALSE, mblead = FALSE;
+
+    if (!count && !str && !size)
+        return 0;
+
+    if (!str || !size)
+    {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    lead = (unsigned char)(c >> 8);
+    trail = (unsigned char)c;
+    byte = trail;
+
+    if (use_locale)
+    {
+        if (lead)
+        {
+            if (!locale->mbcinfo->ismbcodepage ||
+                !_ismbblead_l(lead, locale) || !trail)
+            {
+                str[0] = '\0';
+                *_errno() = EILSEQ;
+                return EILSEQ;
+            }
+            dbcs = TRUE;
+        }
+        else if (locale->mbcinfo->ismbcodepage && _ismbblead_l(trail, locale))
+        {
+            str[0] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+    }
+    else if (validate_sbcs && lead)
+    {
+        str[0] = '\0';
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    p = str;
+    available = size;
+
+    if (dbcs)
+    {
+        if (count & 1)
+        {
+            count--;
+            mbcs_error = TRUE;
+        }
+        count /= 2;
+
+        while (*p && count && --available > 0)
+        {
+            if (!p[1])
+            {
+                *p = '\0';
+                available++;
+                mbcs_error = TRUE;
+                break;
+            }
+
+            *p++ = lead;
+            if (--available == 0)
+                break;
+            *p++ = trail;
+            count--;
+        }
+    }
+    else
+    {
+        while (*p && count && --available > 0)
+        {
+            if (use_locale && locale->mbcinfo->ismbcodepage)
+                mblead = mblead ? FALSE : (_ismbblead_l(*p, locale) != 0);
+            *p++ = byte;
+            count--;
+        }
+
+        if (!count && mblead && *p && --available > 0)
+        {
+            mbcs_error = TRUE;
+            if (!p[1])
+            {
+                *p = '\0';
+                available++;
+            }
+            else
+            {
+                *p++ = ' ';
+            }
+        }
+    }
+
+    while (*p && available)
+    {
+        if (--available == 0)
+            break;
+        p++;
+    }
+
+    if (*p || !available)
+    {
+        str[0] = '\0';
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    if (mbcs_error)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+    return 0;
+}
+
+errno_t CDECL _mbsnbset_s_l(unsigned char* str, size_t size, unsigned int c,
+                            size_t count, _locale_t locale)
+{
+    return mbsnbset_s_common(str, size, c, count, locale, locale != NULL, FALSE);
+}
+
+/*********************************************************************
+ *		_mbsnbset_s(MSVCRT.@)
+ */
+errno_t CDECL _mbsnbset_s(unsigned char* str, size_t size, unsigned int c, size_t count)
+{
+    return mbsnbset_s_common(str, size, c, count, NULL, FALSE, TRUE);
+}
+
+/*********************************************************************
  *		_mbsnset(MSVCRT.@)
  */
 unsigned char* CDECL _mbsnset_l(unsigned char* str, unsigned int c, size_t len, _locale_t locale)
 {
     unsigned char *ret = str;
+    unsigned char highval;
+    unsigned char lowval;
     pthreadmbcinfo mbcinfo;
 
-    if (!len)
-        return ret;
-    if (!MSVCRT_CHECK_PMT(str))
+    if (!MSVCRT_CHECK_PMT(str != NULL || len == 0))
         return NULL;
 
     if (locale)
@@ -2408,15 +3091,26 @@ unsigned char* CDECL _mbsnset_l(unsigned char* str, unsigned int c, size_t len, 
     if (!mbcinfo->ismbcodepage || c < 256)
         return u__strnset(str, c, len); /* ASCII CP or SB char */
 
-    c &= 0xffff; /* Strip high bits */
-
-    while (str[0] && str[1] && len--)
+    highval = c >> 8;
+    lowval = c & 0xff;
+    if (!lowval)
     {
-        *str++ = c >> 8;
-        *str++ = c & 0xff;
+        errno = EINVAL;
+        highval = ' ';
+        lowval = ' ';
     }
-    if (len && str[0])
-        str[0] = '\0'; /* FIXME: OK to shorten? */
+
+    while (len-- && str[0])
+    {
+        *str++ = highval;
+        if (str[0])
+            *str++ = lowval;
+        else
+        {
+            str[-1] = ' ';
+            break;
+        }
+    }
 
     return ret;
 }
@@ -2430,43 +3124,158 @@ unsigned char* CDECL _mbsnset(unsigned char* str, unsigned int c, size_t len)
 }
 
 /*********************************************************************
+ *		_mbsnset_s_l(MSVCRT.@)
+ */
+static errno_t mbsnset_s_common(unsigned char* str, size_t size, unsigned int c,
+                                size_t count, _locale_t locale, BOOL use_locale,
+                                BOOL validate_sbcs)
+{
+    unsigned char *p, *end, *write_limit;
+    unsigned char lead, trail, byte;
+    BOOL dbcs = FALSE, mbcs_error = FALSE, mblead = FALSE;
+
+    if (!count && !str && !size)
+        return 0;
+
+    if (!str || !size)
+    {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    lead = (unsigned char)(c >> 8);
+    trail = (unsigned char)c;
+    byte = trail;
+
+    if (use_locale)
+    {
+        if (lead)
+        {
+            if (!locale->mbcinfo->ismbcodepage ||
+                !_ismbblead_l(lead, locale) || !trail)
+            {
+                str[0] = '\0';
+                *_errno() = EILSEQ;
+                return EILSEQ;
+            }
+            dbcs = TRUE;
+        }
+        else if (locale->mbcinfo->ismbcodepage && _ismbblead_l(trail, locale))
+        {
+            str[0] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+    }
+    else if (validate_sbcs && lead)
+    {
+        str[0] = '\0';
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    p = str;
+    end = str + size;
+    write_limit = end - 1;
+
+    while (count && *p && p < write_limit)
+    {
+        if (!dbcs)
+        {
+            if (use_locale && locale->mbcinfo->ismbcodepage)
+                mblead = mblead ? FALSE : (_ismbblead_l(*p, locale) != 0);
+            *p++ = byte;
+            count--;
+            continue;
+        }
+
+        if (!p[1])
+        {
+            *p = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+
+        *p = lead;
+        if (p + 1 >= write_limit)
+            break;
+        p[1] = trail;
+        p += 2;
+        count--;
+    }
+
+    if (!count && mblead && *p && p < write_limit)
+    {
+        mbcs_error = TRUE;
+        if (!p[1])
+            *p = '\0';
+        else
+            *p++ = ' ';
+    }
+
+    while (p < end && *p)
+        p++;
+    if (p == end)
+    {
+        str[0] = '\0';
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    if (mbcs_error)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+    return 0;
+}
+
+errno_t CDECL _mbsnset_s_l(unsigned char* str, size_t size, unsigned int c,
+                           size_t count, _locale_t locale)
+{
+    return mbsnset_s_common(str, size, c, count, locale, locale != NULL, FALSE);
+}
+
+/*********************************************************************
+ *		_mbsnset_s(MSVCRT.@)
+ */
+errno_t CDECL _mbsnset_s(unsigned char* str, size_t size, unsigned int c, size_t count)
+{
+    return mbsnset_s_common(str, size, c, count, NULL, FALSE, TRUE);
+}
+
+/*********************************************************************
  *		_mbsnccnt_l(MSVCRT.@)
  * 'c' is for 'character'.
  */
 size_t CDECL _mbsnccnt_l(const unsigned char* str, size_t len, _locale_t locale)
 {
-    size_t ret;
-    pthreadmbcinfo mbcinfo;
+    size_t pos = 0, ret = 0;
 
     if (!len)
         return 0;
     if (!MSVCRT_CHECK_PMT(str))
         return 0;
 
-    if (locale)
-        mbcinfo = locale->mbcinfo;
-    else
-        mbcinfo = get_mbcinfo();
-
-    if (mbcinfo->ismbcodepage)
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
     {
-        ret = 0;
-        while (*str && len-- > 0)
-        {
-            if (_ismbblead_l(*str, locale))
-            {
-                if (!len)
-                    break;
-                len--;
-                str++;
-            }
-            str++;
-            ret++;
-        }
-        return ret;
+        ret = u_strlen(str);
+        return min(ret, len);
     }
-    ret = u_strlen(str);
-    return min(ret, len); /* ASCII CP */
+
+    while (pos < len && str[pos])
+    {
+        if (_ismbblead_l(str[pos], locale))
+        {
+            if (pos + 1 >= len || !str[pos + 1])
+                break;
+            pos += 2;
+        }
+        else
+            pos++;
+        ret++;
+    }
+    return ret;
 }
 
 /*********************************************************************
@@ -2485,29 +3294,32 @@ size_t CDECL _mbsnccnt(const unsigned char* str, size_t len)
 size_t CDECL _mbsnbcnt_l(const unsigned char* str, size_t len, _locale_t locale)
 {
     size_t ret;
-    pthreadmbcinfo mbcinfo;
+    size_t pos = 0, chars = 0;
 
     if (!len)
         return 0;
     if (!MSVCRT_CHECK_PMT(str))
         return 0;
 
-    if (locale)
-        mbcinfo = locale->mbcinfo;
-    else
-        mbcinfo = get_mbcinfo();
-    if (mbcinfo->ismbcodepage)
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
     {
-        const unsigned char* xstr = str;
-        while (*xstr && len-- > 0)
-        {
-            if (_ismbblead_l(*xstr++, locale))
-                xstr++;
-        }
-        return xstr - str;
+        ret = u_strlen(str);
+        return min(ret, len);
     }
-    ret = u_strlen(str);
-    return min(ret, len); /* ASCII CP */
+
+    while (chars < len && str[pos])
+    {
+        if (_ismbblead_l(str[pos], locale))
+        {
+            if (!str[pos + 1])
+                break;
+            pos += 2;
+        }
+        else
+            pos++;
+        chars++;
+    }
+    return pos;
 }
 
 /*********************************************************************
@@ -2541,27 +3353,44 @@ unsigned char* CDECL _mbsnbcat_l(unsigned char *dst, const unsigned char *src, s
 
     if (mbcinfo->ismbcodepage)
     {
-        unsigned char *res = dst;
+        unsigned char *start = dst;
 
-        while (*dst)
+        while (*dst++)
+            ;
+        dst--;
+
+        if (dst != start &&
+            _mbsbtype_l(start, (dst - start) - 1, locale) == _MBC_LEAD)
+            dst--;
+
+        while (len--)
         {
-            if (_ismbblead_l(*dst++, locale))
+            if (_ismbblead_l(*src, locale))
             {
-                if (*dst)
+                *dst++ = *src++;
+                if (!len)
                 {
-                    dst++;
+                    dst[-1] = '\0';
+                    break;
                 }
-                else
+                len--;
+                if ((*dst++ = *src++) == '\0')
                 {
-                    /* as per msdn overwrite the lead byte in front of '\0' */
-                    dst--;
+                    dst[-2] = '\0';
                     break;
                 }
             }
+            else if ((*dst++ = *src++) == '\0')
+                break;
         }
-        while (*src && len--) *dst++ = *src++;
-        *dst = '\0';
-        return res;
+
+        if (dst != start &&
+            _mbsbtype_l(start, (dst - start) - 1, locale) == _MBC_LEAD)
+            dst[-1] = '\0';
+        else
+            *dst = '\0';
+
+        return start;
     }
     return u_strncat(dst, src, len); /* ASCII CP */
 }
@@ -2574,60 +3403,130 @@ unsigned char* CDECL _mbsnbcat(unsigned char *dst, const unsigned char *src, siz
     return _mbsnbcat_l(dst, src, len, NULL);
 }
 
+static BOOL mbsnbcat_orphan_lead_before(const unsigned char *start,
+        const unsigned char *boundary, _locale_t locale)
+{
+    const unsigned char *p = start;
+
+    while (p < boundary)
+    {
+        if (_ismbblead_l(*p, locale))
+        {
+            if (p + 1 == boundary)
+                return TRUE;
+            p += 2;
+        }
+        else
+            p++;
+    }
+
+    return FALSE;
+}
+
 /*********************************************************************
  *		_mbsnbcat_s_l(MSVCRT.@)
  */
 int CDECL _mbsnbcat_s_l(unsigned char *dst, size_t size, const unsigned char *src, size_t len, _locale_t locale)
 {
-    unsigned char *ptr = dst;
-    size_t i;
-    pthreadmbcinfo mbcinfo;
+    unsigned char *p;
+    size_t available;
+    BOOL invalid_mbc = FALSE;
 
-    if (!dst && !size && !len)
+    if (len == 0 && dst == NULL && size == 0)
         return 0;
 
-    if (!MSVCRT_CHECK_PMT(dst && size && src))
+    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if (len != 0 && !MSVCRT_CHECK_PMT(src != NULL))
     {
-        if (dst && size)
-            *dst = '\0';
+        *dst = '\0';
         return EINVAL;
     }
 
-    /* Find the null terminator of the destination buffer. */
-    while (size && *ptr)
-        size--, ptr++;
+    p = dst;
+    available = size;
+    while (available > 0 && *p != 0)
+    {
+        p++;
+        available--;
+    }
 
-    if (!size)
+    if (available == 0)
     {
         *dst = '\0';
         *_errno() = EINVAL;
         return EINVAL;
     }
 
-    if (locale)
-        mbcinfo = locale->mbcinfo;
-    else
-        mbcinfo = get_mbcinfo();
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
+        return strncat_s((char *)dst, size, (const char *)src, len);
 
-    /* If necessary, check that the character preceding the null terminator is
-     * a lead byte and move the pointer back by one for later overwrite. */
-    if (ptr != dst && mbcinfo->ismbcodepage && _ismbblead_l(*(ptr - 1), locale))
-        size++, ptr--;
-
-    for (i = 0; *src && i < len; i++)
+    if (p != dst && mbsnbcat_orphan_lead_before(dst, p, locale))
     {
-        *ptr++ = *src++;
-        size--;
-
-        if (!size)
-        {
-            *dst = '\0';
-            *_errno() = ERANGE;
-            return ERANGE;
-        }
+        p--;
+        *p = '\0';
+        available++;
+        invalid_mbc = TRUE;
     }
 
-    *ptr = '\0';
+    if (len == _TRUNCATE)
+    {
+        while ((*p++ = *src++) != 0 && --available > 0)
+        {
+        }
+    }
+    else
+    {
+        while (len > 0 && (*p++ = *src++) != 0 && --available > 0)
+        {
+            len--;
+        }
+        if (len == 0)
+            *p++ = '\0';
+    }
+
+    if (available == 0)
+    {
+        if (len != _TRUNCATE && (*src == 0 || len == 1) &&
+                mbsnbcat_orphan_lead_before(dst, p, locale))
+        {
+            p[-1] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+
+        if (len == _TRUNCATE)
+        {
+            if (invalid_mbc)
+                *_errno() = EILSEQ;
+
+            if (size > 1 && mbsnbcat_orphan_lead_before(dst, dst + size - 1, locale))
+            {
+                dst[size - 2] = '\0';
+                return STRUNCATE;
+            }
+
+            dst[size - 1] = '\0';
+            return STRUNCATE;
+        }
+
+        *dst = '\0';
+        *_errno() = ERANGE;
+        return ERANGE;
+    }
+
+    if (available < size && mbsnbcat_orphan_lead_before(dst, p - 1, locale))
+    {
+        p[-2] = '\0';
+        invalid_mbc = TRUE;
+    }
+
+    if (invalid_mbc)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
     return 0;
 }
 
@@ -2637,6 +3536,151 @@ int CDECL _mbsnbcat_s_l(unsigned char *dst, size_t size, const unsigned char *sr
 int CDECL _mbsnbcat_s(unsigned char *dst, size_t size, const unsigned char *src, size_t len)
 {
     return _mbsnbcat_s_l(dst, size, src, len, NULL);
+}
+
+
+static BOOL mbsncat_ends_with_orphan_lead(const unsigned char *start,
+        const unsigned char *end, _locale_t locale)
+{
+    const unsigned char *p = start;
+
+    while (p < end)
+    {
+        if (_ismbblead_l(*p, locale))
+        {
+            if (p + 1 == end)
+                return TRUE;
+            p += 2;
+        }
+        else
+            p++;
+    }
+
+    return FALSE;
+}
+
+/*********************************************************************
+ *		_mbsncat_s_l(MSVCRT.@)
+ */
+int CDECL _mbsncat_s_l(unsigned char *dst, size_t size, const unsigned char *src,
+        size_t count, _locale_t locale)
+{
+    unsigned char *p;
+    size_t available;
+    BOOL invalid_mbc = FALSE;
+
+    if (count == 0 && dst == NULL && size == 0)
+        return 0;
+
+    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if (count != 0 && !MSVCRT_CHECK_PMT(src != NULL))
+    {
+        *dst = '\0';
+        return EINVAL;
+    }
+
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
+        return strncat_s((char *)dst, size, (const char *)src, count);
+
+    p = dst;
+    available = size;
+    while (available > 0 && *p != 0)
+    {
+        p++;
+        available--;
+    }
+
+    if (available == 0)
+    {
+        *dst = '\0';
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    if (p != dst && mbsncat_ends_with_orphan_lead(dst, p, locale))
+    {
+        p--;
+        *p = '\0';
+        available++;
+        invalid_mbc = TRUE;
+    }
+
+    if (count == _TRUNCATE)
+    {
+        while ((*p++ = *src++) != 0 && --available > 0)
+        {
+        }
+    }
+    else
+    {
+        while (count > 0)
+        {
+            if (_ismbblead_l(*src, locale))
+            {
+                if (src[1] == 0)
+                {
+                    *p = '\0';
+                    invalid_mbc = TRUE;
+                    break;
+                }
+                if (available <= 2)
+                {
+                    available = 0;
+                    break;
+                }
+                *p++ = *src++;
+                *p++ = *src++;
+                available -= 2;
+            }
+            else
+            {
+                if ((*p++ = *src++) == 0 || --available == 0)
+                    break;
+            }
+            count--;
+        }
+        if (count == 0)
+            *p++ = '\0';
+    }
+
+    if (available == 0)
+    {
+        if (count == _TRUNCATE)
+        {
+            if (invalid_mbc)
+                *_errno() = EILSEQ;
+
+            if (size > 1 && mbsncat_ends_with_orphan_lead(dst, dst + size - 1, locale))
+            {
+                dst[size - 2] = '\0';
+                return STRUNCATE;
+            }
+
+            dst[size - 1] = '\0';
+            return STRUNCATE;
+        }
+
+        *dst = '\0';
+        *_errno() = ERANGE;
+        return ERANGE;
+    }
+
+    if (invalid_mbc)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    return 0;
+}
+
+/*********************************************************************
+ *		_mbsncat_s(MSVCRT.@)
+ */
+int CDECL _mbsncat_s(unsigned char *dst, size_t size, const unsigned char *src, size_t count)
+{
+    return _mbsncat_s_l(dst, size, src, count, NULL);
 }
 
 /*********************************************************************
@@ -2659,20 +3703,37 @@ unsigned char* CDECL _mbsncat_l(unsigned char* dst, const unsigned char* src, si
 
     if (mbcinfo->ismbcodepage)
     {
-        unsigned char *res = dst;
-        while (*dst)
+        unsigned char *start = dst;
+
+        while (*dst++)
+            ;
+        dst--;
+
+        if (_ismbslead_l(start, dst, locale))
+            dst--;
+
+        while (len--)
         {
-            if (_ismbblead_l(*dst++, locale))
-                dst++;
-        }
-        while (*src && len--)
-        {
-            *dst++ = *src;
-            if (_ismbblead_l(*src++, locale))
+            if (_ismbblead_l(*src, locale))
+            {
                 *dst++ = *src++;
+                if ((*dst++ = *src++) == '\0')
+                {
+                    dst[-2] = '\0';
+                    break;
+                }
+            }
+            else if ((*dst++ = *src++) == '\0')
+                break;
         }
-        *dst = '\0';
-        return res;
+
+        if (dst != start &&
+            _mbsbtype_l(start, (dst - start) - 1, locale) == _MBC_LEAD)
+            dst[-1] = '\0';
+        else
+            *dst = '\0';
+
+        return start;
     }
     return u_strncat(dst, src, len); /* ASCII CP */
 }
@@ -2732,52 +3793,65 @@ unsigned char* CDECL _mbslwr(unsigned char *s)
     return _mbslwr_l(s, NULL);
 }
 
+static int mbscase_s_l(unsigned char *s, size_t len, _locale_t locale, BOOL upper)
+{
+    unsigned char *cp, *dst;
+    pthreadmbcinfo mbcinfo;
+    size_t stringlen;
+
+    if (!s && !len)
+        return 0;
+    if (!MSVCRT_CHECK_PMT(s && len))
+        return EINVAL;
+
+    stringlen = strnlen((const char *)s, len);
+    if (!MSVCRT_CHECK_PMT(stringlen < len))
+    {
+        s[0] = '\0';
+        return EINVAL;
+    }
+
+    mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
+
+    for (cp = s, dst = s; *cp; cp++)
+    {
+        if (_ismbblead_l(*cp, locale))
+        {
+            unsigned char ret[2];
+            int retlen;
+
+            retlen = __crtLCMapStringA(mbcinfo->mblcid,
+                    upper ? LCMAP_UPPERCASE : LCMAP_LOWERCASE,
+                    (const char *)cp, 2, (char *)ret, sizeof(ret),
+                    mbcinfo->mbcodepage, 1);
+            if (!retlen)
+            {
+                s[0] = '\0';
+                *_errno() = EILSEQ;
+                return EILSEQ;
+            }
+
+            *dst++ = ret[0];
+            cp++;
+            if (retlen > 1)
+                *dst++ = ret[1];
+        }
+        else if (upper)
+            *dst++ = _mbctoupper_l(*cp, locale);
+        else
+            *dst++ = _mbctolower_l(*cp, locale);
+    }
+
+    *dst = '\0';
+    return 0;
+}
+
 /*********************************************************************
  *              _mbslwr_s_l(MSVCRT.@)
  */
 int CDECL _mbslwr_s_l(unsigned char* s, size_t len, _locale_t locale)
 {
-  unsigned char *p = s;
-  pthreadmbcinfo mbcinfo;
-
-  if (!s && !len)
-    return 0;
-  if (!MSVCRT_CHECK_PMT(s && len))
-    return EINVAL;
-
-  if (locale)
-    mbcinfo = locale->mbcinfo;
-  else
-    mbcinfo = get_mbcinfo();
-
-  if (mbcinfo->ismbcodepage)
-  {
-    unsigned int c;
-    for ( ; *s && len > 0; len--)
-    {
-      c = _mbctolower_l(_mbsnextc_l(s, locale), locale);
-      /* Note that I assume that the size of the character is unchanged */
-      if (c > 255)
-      {
-          *s++=(c>>8);
-          c=c & 0xff;
-      }
-      *s++=c;
-    }
-  }
-  else
-  {
-    for ( ; *s && len > 0; s++, len--)
-      *s = _mbctolower_l(*s, locale);
-  }
-
-  if (!MSVCRT_CHECK_PMT(len))
-  {
-    *p = 0;
-    return EINVAL;
-  }
-  *s = 0;
-  return 0;
+  return mbscase_s_l(s, len, locale, FALSE);
 }
 
 /*********************************************************************
@@ -2837,41 +3911,7 @@ unsigned char* CDECL _mbsupr(unsigned char* s)
  */
 int CDECL _mbsupr_s_l(unsigned char* s, size_t len, _locale_t locale)
 {
-  unsigned char *p = s;
-
-  if (!s && !len)
-    return 0;
-  if (!MSVCRT_CHECK_PMT(s && len))
-    return EINVAL;
-
-  if (get_mbcinfo()->ismbcodepage)
-  {
-    unsigned int c;
-    for ( ; *s && len > 0; len--)
-    {
-      c = _mbctoupper_l(_mbsnextc_l(s, locale), locale);
-      /* Note that I assume that the size of the character is unchanged */
-      if (c > 255)
-      {
-          *s++=(c>>8);
-          c=c & 0xff;
-      }
-      *s++=c;
-    }
-  }
-  else
-  {
-    for ( ; *s && len > 0; s++, len--)
-      *s = _mbctoupper_l(*s, locale);
-  }
-
-  if (!MSVCRT_CHECK_PMT(len))
-  {
-    *p = 0;
-    return EINVAL;
-  }
-  *s = 0;
-  return 0;
+  return mbscase_s_l(s, len, locale, TRUE);
 }
 
 /*********************************************************************
@@ -2889,9 +3929,6 @@ size_t CDECL _mbsspn_l(const unsigned char* string,
         const unsigned char* set, _locale_t locale)
 {
     const unsigned char *p, *q;
-
-    if (!MSVCRT_CHECK_PMT(string && set))
-        return 0;
 
     for (p = string; *p; p++)
     {
@@ -2932,9 +3969,6 @@ size_t CDECL _mbsspn(const unsigned char* string, const unsigned char* set)
  */
 unsigned char* CDECL _mbsspnp_l(const unsigned char* string, const unsigned char* set, _locale_t locale)
 {
-    if (!MSVCRT_CHECK_PMT(string && set))
-        return 0;
-
     string += _mbsspn_l(string, set, locale);
     return *string ? (unsigned char*)string : NULL;
 }
@@ -3017,6 +4051,7 @@ unsigned char* CDECL _mbsrev_l(unsigned char* str, _locale_t locale)
             {
                 /* drop trailing lead char */
                 p[0] = 0;
+                *_errno() = EINVAL;
             }
         }
     }
@@ -3055,6 +4090,10 @@ unsigned char* CDECL _mbspbrk_l(const unsigned char *str,
     {
         for (p = accept; *p; p += (_ismbblead_l(*p, locale) ? 2 : 1))
         {
+            /* duplicate a bug in native implementation */
+            if (_ismbblead_l(*p, locale) && !p[1])
+                return (unsigned char*)str;
+
             if (*p == *str)
                 if (!_ismbblead_l(*p, locale) || p[1] == str[1])
                     return (unsigned char*)str;
@@ -3137,6 +4176,72 @@ size_t CDECL mbrlen(const char *str, size_t len, mbstate_t *state)
     if(state)
         *state = s;
     return ret;
+}
+
+size_t CDECL _mbstrnlen_l(const char *str, size_t maxsize, _locale_t locale)
+{
+    pthreadlocinfo locinfo;
+    CPINFO cpi;
+    size_t size = 0, len = 0;
+    int i;
+
+    if(!MSVCRT_CHECK_PMT(str != NULL)) return -1;
+    if(!MSVCRT_CHECK_PMT(maxsize <= INT_MAX)) return -1;
+
+    if(!locale)
+        locinfo = get_locinfo();
+    else
+        locinfo = locale->locinfo;
+
+    if(locinfo->mb_cur_max == 1)
+        return strnlen(str, maxsize);
+
+    if(!maxsize) {
+        *_errno() = EILSEQ;
+        return -1;
+    }
+
+    if(!MultiByteToWideChar(locinfo->lc_codepage, MB_PRECOMPOSED | MB_ERR_INVALID_CHARS,
+                            str, (int)maxsize, NULL, 0)) {
+        *_errno() = EILSEQ;
+        return -1;
+    }
+
+    if(!GetCPInfo(locinfo->lc_codepage, &cpi)) {
+        *_errno() = EILSEQ;
+        return -1;
+    }
+
+    while(size < maxsize && str[size])
+    {
+        BOOL lead = FALSE;
+
+        for(i=0; i<MAX_LEADBYTES && (cpi.LeadByte[i] || cpi.LeadByte[i+1]); i+=2)
+            if((unsigned char)str[size] >= cpi.LeadByte[i] &&
+               (unsigned char)str[size] <= cpi.LeadByte[i+1])
+            {
+                lead = TRUE;
+                break;
+            }
+
+        if(lead)
+        {
+            size++;
+            if(size >= maxsize)
+                break;
+            if(!str[size])
+                break;
+        }
+        size++;
+        len++;
+    }
+
+    return size >= maxsize ? maxsize : len;
+}
+
+size_t CDECL _mbstrnlen(const char *str, size_t maxsize)
+{
+    return _mbstrnlen_l(str, maxsize, NULL);
 }
 
 /*********************************************************************
@@ -3392,17 +4497,16 @@ int CDECL _mbstowcs_s_l(size_t *ret, wchar_t *wcstr,
     size_t conv;
     int err = 0;
 
-    if(!wcstr && !size) {
-        conv = _mbstowcs_l(NULL, mbstr, 0, locale);
-        if(ret)
-            *ret = conv+1;
-        return 0;
-    }
+    if (!MSVCRT_CHECK_PMT((wcstr && size) || (!wcstr && !size))) return EINVAL;
+    if (ret) *ret = 0;
+    if (wcstr) wcstr[0] = '\0';
+    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) return EINVAL;
 
-    if (!MSVCRT_CHECK_PMT(wcstr != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) {
-        if(size) wcstr[0] = '\0';
-        return EINVAL;
+    if (!wcstr) {
+        conv = _mbstowcs_l(NULL, mbstr, 0, locale);
+        if (conv == (size_t)-1) return *_errno();
+        if (ret) *ret = conv + 1;
+        return 0;
     }
 
     if(count==_TRUNCATE || size<count)
@@ -3411,15 +4515,17 @@ int CDECL _mbstowcs_s_l(size_t *ret, wchar_t *wcstr,
         conv = count;
 
     conv = _mbstowcs_l(wcstr, mbstr, conv, locale);
-    if(conv<size)
+    if(conv == (size_t)-1) {
+        conv = 0;
+        err = *_errno();
+    }else if(conv<size)
         wcstr[conv++] = '\0';
     else if(conv==size && count==_TRUNCATE && wcstr[conv-1]!='\0') {
         wcstr[conv-1] = '\0';
         err = STRUNCATE;
     }else if(conv==size && wcstr[conv-1]!='\0') {
         MSVCRT_INVALID_PMT("wcstr[size] is too small", ERANGE);
-        if(size)
-            wcstr[0] = '\0';
+        wcstr[0] = '\0';
         return ERANGE;
     }
 
@@ -3628,3 +4734,233 @@ int CDECL _ismbcl2(unsigned int c)
 {
     return _ismbcl2_l(c, NULL);
 }
+
+#ifdef __REACTOS__
+int CDECL _isalnum_l(int c, _locale_t locale);
+int CDECL _isalpha_l(int c, _locale_t locale);
+int CDECL _isgraph_l(int c, _locale_t locale);
+int CDECL _ispunct_l(int c, _locale_t locale);
+
+static int ismbb_flags(unsigned int c, unsigned char flags, _locale_t locale)
+{
+    pthreadmbcinfo mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
+
+    return (mbcinfo->mbctype[(c & 0xff) + 1] & flags) != 0;
+}
+
+/*********************************************************************
+ *		_ismbbkalnum_l(MSVCRT.@)
+ */
+int CDECL _ismbbkalnum_l(unsigned int c, _locale_t locale)
+{
+    return ismbb_flags(c, _MS, locale);
+}
+
+/*********************************************************************
+ *		_ismbbkalnum(MSVCRT.@)
+ */
+int CDECL _ismbbkalnum(unsigned int c)
+{
+    return _ismbbkalnum_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbkpunct_l(MSVCRT.@)
+ */
+int CDECL _ismbbkpunct_l(unsigned int c, _locale_t locale)
+{
+    return ismbb_flags(c, _MP, locale);
+}
+
+/*********************************************************************
+ *		_ismbbkpunct(MSVCRT.@)
+ */
+int CDECL _ismbbkpunct(unsigned int c)
+{
+    return _ismbbkpunct_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbkprint_l(MSVCRT.@)
+ */
+int CDECL _ismbbkprint_l(unsigned int c, _locale_t locale)
+{
+    return ismbb_flags(c, _MS | _MP, locale);
+}
+
+/*********************************************************************
+ *		_ismbbkprint(MSVCRT.@)
+ */
+int CDECL _ismbbkprint(unsigned int c)
+{
+    return _ismbbkprint_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbalnum_l(MSVCRT.@)
+ */
+int CDECL _ismbbalnum_l(unsigned int c, _locale_t locale)
+{
+    return _isalnum_l(c & 0xff, locale) || _ismbbkalnum_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbalnum(MSVCRT.@)
+ */
+int CDECL _ismbbalnum(unsigned int c)
+{
+    return _ismbbalnum_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbalpha_l(MSVCRT.@)
+ */
+int CDECL _ismbbalpha_l(unsigned int c, _locale_t locale)
+{
+    return _isalpha_l(c & 0xff, locale) || _ismbbkalnum_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbalpha(MSVCRT.@)
+ */
+int CDECL _ismbbalpha(unsigned int c)
+{
+    return _ismbbalpha_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbgraph_l(MSVCRT.@)
+ */
+int CDECL _ismbbgraph_l(unsigned int c, _locale_t locale)
+{
+    return _isgraph_l(c & 0xff, locale) || _ismbbkprint_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbgraph(MSVCRT.@)
+ */
+int CDECL _ismbbgraph(unsigned int c)
+{
+    return _ismbbgraph_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbprint_l(MSVCRT.@)
+ */
+int CDECL _ismbbprint_l(unsigned int c, _locale_t locale)
+{
+    return _isprint_l(c & 0xff, locale) || _ismbbkprint_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbprint(MSVCRT.@)
+ */
+int CDECL _ismbbprint(unsigned int c)
+{
+    return _ismbbprint_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbpunct_l(MSVCRT.@)
+ */
+int CDECL _ismbbpunct_l(unsigned int c, _locale_t locale)
+{
+    return _ispunct_l(c & 0xff, locale) || _ismbbkpunct_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbpunct(MSVCRT.@)
+ */
+int CDECL _ismbbpunct(unsigned int c)
+{
+    return _ismbbpunct_l(c, NULL);
+}
+
+static size_t mbsncoll_byte_count(const unsigned char *str, size_t count, _locale_t locale)
+{
+    const unsigned char *p = str;
+
+    while (count-- && *p)
+    {
+        if (_ismbblead_l(*p, locale))
+        {
+            p++;
+            if (!*p)
+            {
+                p--;
+                break;
+            }
+        }
+        p++;
+    }
+    return p - str;
+}
+
+static int mbsncoll_flags(const unsigned char *str1, const unsigned char *str2, size_t count, DWORD flags, _locale_t locale)
+{
+    pthreadmbcinfo mbcinfo;
+    size_t len1, len2;
+    int ret;
+
+    if (!count) return 0;
+    if (!MSVCRT_CHECK_PMT(str1 != NULL)) return _NLSCMPERROR;
+    if (!MSVCRT_CHECK_PMT(str2 != NULL)) return _NLSCMPERROR;
+    if (!MSVCRT_CHECK_PMT(count <= INT_MAX)) return _NLSCMPERROR;
+
+    mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
+    if (!mbcinfo->ismbcodepage)
+        return flags ? _strnicoll_l((const char *)str1, (const char *)str2, count, locale)
+                     : _strncoll_l((const char *)str1, (const char *)str2, count, locale);
+
+    len1 = mbsncoll_byte_count(str1, count, locale);
+    len2 = mbsncoll_byte_count(str2, count, locale);
+    if ((len1 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+            (const char *)str1, (int)len1, NULL, 0)) ||
+        (len2 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+            (const char *)str2, (int)len2, NULL, 0)))
+    {
+        *_errno() = EINVAL;
+        return _NLSCMPERROR;
+    }
+
+    ret = CompareStringA(mbcinfo->mblcid, SORT_STRINGSORT | flags, (const char *)str1, (int)len1, (const char *)str2, (int)len2);
+    if (!ret)
+    {
+        *_errno() = EINVAL;
+        return _NLSCMPERROR;
+    }
+    return ret - CSTR_EQUAL;
+}
+
+/*********************************************************************
+ *		_mbsncoll_l(MSVCRT.@)
+ */
+int CDECL _mbsncoll_l(const unsigned char *str1, const unsigned char *str2, size_t count, _locale_t locale)
+{
+    return mbsncoll_flags(str1, str2, count, 0, locale);
+}
+
+/*********************************************************************
+ *		_mbsncoll(MSVCRT.@)
+ */
+int CDECL _mbsncoll(const unsigned char *str1, const unsigned char *str2, size_t count)
+{
+    return mbsncoll_flags(str1, str2, count, 0, NULL);
+}
+
+/*********************************************************************
+ *		_mbsnicoll_l(MSVCRT.@)
+ */
+int CDECL _mbsnicoll_l(const unsigned char *str1, const unsigned char *str2, size_t count, _locale_t locale)
+{
+    return mbsncoll_flags(str1, str2, count, NORM_IGNORECASE, locale);
+}
+
+/*********************************************************************
+ *		_mbsnicoll(MSVCRT.@)
+ */
+int CDECL _mbsnicoll(const unsigned char *str1, const unsigned char *str2, size_t count)
+{
+    return mbsncoll_flags(str1, str2, count, NORM_IGNORECASE, NULL);
+}
+#endif

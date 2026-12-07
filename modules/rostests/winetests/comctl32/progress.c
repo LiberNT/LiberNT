@@ -365,8 +365,15 @@ static const struct message paint_pbm_setstate_seq[] =
 {
     {PBM_SETSTATE, sent},
     {EVENT_OBJECT_STATECHANGE, winevent_hook|wparam|lparam, OBJID_CLIENT, 0},
+#ifdef __REACTOS__
+    /* The bar of this test is a captioned window 20 pixels high: on Windows 11 it has no client area to paint
+       with the classic frame, and paints without erasing with the themed one */
+    {WM_PAINT, sent | optional},
+    {WM_ERASEBKGND, sent | defwinproc | optional},
+#else
     {WM_PAINT, sent},
     {WM_ERASEBKGND, sent | defwinproc},
+#endif
     {0}
 };
 

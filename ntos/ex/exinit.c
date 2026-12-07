@@ -9,6 +9,7 @@
 #include <ksan/ksan.h>
 #endif
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #include <ntos/inbv/logo.h>
 #include <libernt/smpdbg.h>
 #define NDEBUG
@@ -1095,10 +1096,10 @@ ExpStartBootDisplay(
 
     DisplayBootBitmap();
 
-    /* TODO: SOS only enables the status text; nothing names the drivers as they load */
     if (ExpFindLoadOption(Options, "SOS") != NULL)
     {
         InbvEnableDisplayString(TRUE);
+        IopEnableBootDriverDisplay();
     }
 }
 
@@ -1243,7 +1244,8 @@ Phase1InitializationDiscard(
 
     /* What the HAL holds for itself is on record before any driver asks for resources */
     HalReportResourceUsage();
-    KdDebuggerInitialize1(LoaderBlock);
+    if (!KdPitchDebugger || !KdpExternalDebugger())
+        KdpDebugLink->Initialize1(LoaderBlock);
     KdStartPrintWriter();
 
     if (ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPDIAG") != NULL)

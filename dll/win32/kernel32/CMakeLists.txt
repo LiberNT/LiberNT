@@ -74,6 +74,7 @@ list(APPEND SOURCE
     client/privatens.c
     client/proc.c
     client/procansi.c
+    client/loadstring.c
     client/resntfy.c
     client/session.c
     client/synch.c

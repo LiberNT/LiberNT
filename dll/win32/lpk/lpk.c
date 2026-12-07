@@ -376,8 +376,7 @@ LpkExtTextOut(
     LPWORD glyphs = NULL;
     LPWSTR reordered_str = NULL;
     INT cGlyphs;
-    DWORD dwSICFlags = SIC_COMPLEX;
-    BOOL bResult, bReorder;
+    BOOL bResult, bReorder, bComplex;
     HFONT fallback;
     HGDIOBJ old_font;
 
@@ -389,12 +388,12 @@ LpkExtTextOut(
     if ((GetLayout(hdc) & LAYOUT_RTL) || (GetTextAlign(hdc) & TA_RTLREADING))
         fuOptions |= ETO_RTLREADING;
 
-    /* If text direction is RTL change flag to account neutral characters */
-    if (fuOptions & ETO_RTLREADING)
-        dwSICFlags |= SIC_NEUTRAL;
+    /* Text read right to left is always reordered, whatever its characters are */
+    bComplex = ScriptIsComplex(lpString, uCount, SIC_COMPLEX) == S_OK ||
+               ((fuOptions & ETO_RTLREADING) && lpString && (INT)uCount > 0);
 
     /* Check if the string requires complex script processing and not a "glyph indices" array */
-    if (ScriptIsComplex(lpString, uCount, dwSICFlags) == S_OK && !(fuOptions & ETO_GLYPH_INDEX))
+    if (bComplex && !(fuOptions & ETO_GLYPH_INDEX))
     {
         /* reordered_str is used as fallback in case the glyphs array fails to generate,
            BIDI_Reorder() doesn't attempt to write into reordered_str if memory allocation fails */

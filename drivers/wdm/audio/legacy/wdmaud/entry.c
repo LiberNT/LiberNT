@@ -102,6 +102,22 @@ done:
 }
 
 VOID
+WdmAudSynchronizeDevices(
+    IN PDEVICE_OBJECT DeviceObject)
+{
+    PWDMAUD_DEVICE_EXTENSION DeviceExtension = (PWDMAUD_DEVICE_EXTENSION)DeviceObject->DeviceExtension;
+
+    PAGED_CODE();
+
+    if (WdmAudAcquireInitialization(DeviceExtension))
+    {
+        WdmAudInitWorkerRoutine(DeviceObject, NULL);
+        return;
+    }
+    KeWaitForSingleObject(&DeviceExtension->InitializationCompletionEvent, Executive, KernelMode, FALSE, NULL);
+}
+
+VOID
 NTAPI
 WdmAudTimerRoutine(
     IN PDEVICE_OBJECT DeviceObject,
@@ -258,20 +274,7 @@ WdmAudCreate(
 #endif
 
     if (DeviceExtension->FileObject == NULL)
-    {
-        if (WdmAudAcquireInitialization(DeviceExtension))
-        {
-            WdmAudInitWorkerRoutine(DeviceObject, NULL);
-        }
-        else
-        {
-            KeWaitForSingleObject(&DeviceExtension->InitializationCompletionEvent,
-                                  Executive,
-                                  KernelMode,
-                                  FALSE,
-                                  NULL);
-        }
-    }
+        WdmAudSynchronizeDevices(DeviceObject);
 
 
     Status = WdmAudOpenSysaudio(DeviceObject, &pClient);

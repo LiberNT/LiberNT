@@ -131,3 +131,43 @@ IoQueueWorkItemEx(
 
     ExQueueWorkItem(&IoWorkItem->WorkItem, QueueType);
 }
+
+static
+VOID
+NTAPI
+IopTryWorkItemCallback(
+    _In_ PVOID Parameter)
+{
+    PIO_WORKITEM WorkItem = Parameter;
+    PDEVICE_OBJECT DeviceObject = WorkItem->IoObject;
+    PIO_WORKITEM_ROUTINE_EX Routine = (PIO_WORKITEM_ROUTINE_EX)WorkItem->Routine;
+    PVOID Context = WorkItem->Context;
+
+    InterlockedExchange((PLONG)&WorkItem->Type, 0);
+    Routine(DeviceObject, Context, WorkItem);
+
+    if (DeviceObject != NULL) ObDereferenceObject(DeviceObject);
+}
+
+BOOLEAN
+NTAPI
+IoTryQueueWorkItem(
+    _Inout_ PIO_WORKITEM IoWorkItem,
+    _In_ PIO_WORKITEM_ROUTINE_EX WorkerRoutine,
+    _In_ WORK_QUEUE_TYPE QueueType,
+    _In_opt_ PVOID Context)
+{
+    ASSERT(IoWorkItem->IoObject != NULL);
+
+    if (InterlockedCompareExchange((PLONG)&IoWorkItem->Type, 1, 0) != 0)
+        return FALSE;
+
+    IoWorkItem->Routine = (PIO_WORKITEM_ROUTINE)WorkerRoutine;
+    IoWorkItem->Context = Context;
+
+    ObReferenceObject(IoWorkItem->IoObject);
+
+    ExInitializeWorkItem(&IoWorkItem->WorkItem, IopTryWorkItemCallback, IoWorkItem);
+    ExQueueWorkItem(&IoWorkItem->WorkItem, QueueType);
+    return TRUE;
+}

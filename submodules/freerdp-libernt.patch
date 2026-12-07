@@ -288,6 +288,23 @@ diff -ruN a/include/freerdp/server/rdpdr.h b/include/freerdp/server/rdpdr.h
  	typedef UINT (*psRdpdrDriveCloseFile)(RdpdrServerContext* context, void* callbackData,
  	                                      UINT32 deviceId, UINT32 fileId);
  	typedef UINT (*psRdpdrDriveDeleteFile)(RdpdrServerContext* context, void* callbackData,
+diff -ruN a/libfreerdp/codec/h264_openh264.c b/libfreerdp/codec/h264_openh264.c
+--- a/libfreerdp/codec/h264_openh264.c
++++ b/libfreerdp/codec/h264_openh264.c
+@@ -266,6 +266,13 @@
+ 		sys->EncParamExt.sSpatialLayers[0].iVideoWidth = sys->EncParamExt.iPicWidth;
+ 		sys->EncParamExt.sSpatialLayers[0].iVideoHeight = sys->EncParamExt.iPicHeight;
+ 		sys->EncParamExt.sSpatialLayers[0].iMaxSpatialBitrate = sys->EncParamExt.iMaxBitrate;
++		sys->EncParamExt.sSpatialLayers[0].bVideoSignalTypePresent = true;
++		sys->EncParamExt.sSpatialLayers[0].uiVideoFormat = VF_UNDEF;
++		sys->EncParamExt.sSpatialLayers[0].bFullRange = true;
++		sys->EncParamExt.sSpatialLayers[0].bColorDescriptionPresent = true;
++		sys->EncParamExt.sSpatialLayers[0].uiColorPrimaries = CP_BT709;
++		sys->EncParamExt.sSpatialLayers[0].uiTransferCharacteristics = TRC_BT709;
++		sys->EncParamExt.sSpatialLayers[0].uiColorMatrix = CM_BT709;
+ 
+ 		switch (h264->RateControlMode)
+ 		{
 diff -ruN a/libfreerdp/codec/zgfx.c b/libfreerdp/codec/zgfx.c
 --- a/libfreerdp/codec/zgfx.c
 +++ b/libfreerdp/codec/zgfx.c
@@ -697,10 +714,38 @@ diff -ruN a/libfreerdp/core/info.c b/libfreerdp/core/info.c
  	Stream_Seek(s, cbLenNonNull);
  
  	terminator.w = L'\0';
-diff -ruN a/libfreerdp/core/nla.c b/libfreerdp/core/nla.c
 --- a/libfreerdp/core/nla.c
 +++ b/libfreerdp/core/nla.c
-@@ -1199,7 +1199,7 @@
+@@ -627,14 +627,12 @@
+ 	return 1;
+ }
+ 
+-WINPR_ATTR_NODISCARD
+-static BOOL nla_send_early_user_auth(rdpNla* nla, BOOL success)
++BOOL nla_send_early_user_auth(rdpNla* nla, BOOL success)
+ {
+-	WINPR_ASSERT(nla);
+-
+ 	BOOL rc = FALSE;
+ 
+ 	WINPR_ASSERT(nla);
++	WINPR_ASSERT(nla->earlyUserAuth);
+ 
+ 	WLog_DBG(TAG, "----->> sending %s", success ? "AUTHZ_SUCCESS" : "AUTHZ_ACCESS_DENIED");
+ 	wStream* s = Stream_New(nullptr, 32);
+@@ -938,11 +936,6 @@
+ 
+ 		if (res == 1)
+ 		{
+-			if (nla->earlyUserAuth)
+-			{
+-				if (!nla_send_early_user_auth(nla, TRUE))
+-					goto fail;
+-			}
+ 			ret = 1;
+ 			break;
+ 		}
+@@ -1199,7 +1192,7 @@
  	const BOOL rc = freerdp_settings_set_string_from_utf16N(
  	    settings, settingId, WINPR_PACKED_ALIGN_CAST(const WCHAR*, value.data),
  	    value.len / sizeof(WCHAR));
@@ -709,6 +754,38 @@ diff -ruN a/libfreerdp/core/nla.c b/libfreerdp/core/nla.c
  	return rc;
  }
  
+--- a/libfreerdp/core/nla.h
++++ b/libfreerdp/core/nla.h
+@@ -95,6 +95,8 @@
+ FREERDP_LOCAL rdpNla* nla_new(rdpContext* context, rdpTransport* transport);
+ 
+ FREERDP_LOCAL void nla_set_early_user_auth(rdpNla* nla, BOOL earlyUserAuth);
++WINPR_ATTR_NODISCARD
++FREERDP_LOCAL BOOL nla_send_early_user_auth(rdpNla* nla, BOOL success);
+ 
+ WINPR_ATTR_NODISCARD
+ FREERDP_LOCAL BOOL nla_encrypt(rdpNla* nla, const SecBuffer* inBuffer, SecBuffer* outBuffer);
+--- a/libfreerdp/core/peer.c
++++ b/libfreerdp/core/peer.c
+@@ -827,7 +827,7 @@
+ 				settings->RdpSecurity = (SelectedProtocol == PROTOCOL_RDP) != 0;
+ 
+ 				client->authenticated = FALSE;
+-				if (SelectedProtocol & PROTOCOL_HYBRID)
++				if (SelectedProtocol & (PROTOCOL_HYBRID | PROTOCOL_HYBRID_EX))
+ 				{
+ 					SEC_WINNT_AUTH_IDENTITY_INFO* identity =
+ 					    (SEC_WINNT_AUTH_IDENTITY_INFO*)nego_get_identity(rdp->nego);
+@@ -836,6 +836,9 @@
+ 						client->authenticated =
+ 						    IFCALLRESULT(TRUE, client->Logon, client, &client->identity, TRUE);
+ 					}
++					if ((SelectedProtocol & PROTOCOL_HYBRID_EX) &&
++					    !nla_send_early_user_auth(transport_get_nla(rdp->transport), client->authenticated))
++						client->authenticated = FALSE;
+ 					nego_free_nla(rdp->nego);
+ 				}
+ 				else
 diff -ruN a/libfreerdp/core/update.c b/libfreerdp/core/update.c
 --- a/libfreerdp/core/update.c
 +++ b/libfreerdp/core/update.c

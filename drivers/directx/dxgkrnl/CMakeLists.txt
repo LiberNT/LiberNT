@@ -47,6 +47,7 @@ list(APPEND SOURCE
     ntgdi_exports.c
     outputdupl.c
     swapchain.c
+    compsurf.c
     sync.c
     keyedmutex.c
     overlay.c
@@ -56,6 +57,8 @@ list(APPEND SOURCE
     vidpn.c
     d3dkmt.c
     blocklist.c
+    sharedpower.c
+    sharedpower_core.c
     display.c
     debug.c)
 

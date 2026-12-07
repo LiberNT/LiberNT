@@ -190,6 +190,10 @@ MiniAdapterHasAddress(
     PLOGICAL_ADAPTER Adapter,
     PNDIS_PACKET Packet);
 
+BOOLEAN
+MiniHasReceiveBindings(
+    PLOGICAL_ADAPTER Adapter);
+
 PLOGICAL_ADAPTER
 MiniLocateDevice(
     PNDIS_STRING AdapterName);

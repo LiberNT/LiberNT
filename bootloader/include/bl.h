@@ -156,12 +156,14 @@ typedef struct _BM_ENTRY
     PVOID FirmwareDevice;
     PCWSTR FirmwarePath;
     PCWSTR FirmwareOptions;
+    PCWSTR EditedOptions;
 } BM_ENTRY, *PBM_ENTRY;
 
 #define BM_FILE_NAME_CHARS 64
 #define BM_STARTUP_OPTION  L"STARTUP="
 #define BM_UNDO_UPDATE_OPTION L"UNDOUPDATE"
 #define BM_START_DEFAULT_OPTION L"STARTDEFAULT"
+#define BM_LOAD_OPTIONS_PREFIX L"LOADOPTIONS="
 
 typedef struct _BM_STARTUP
 {
@@ -188,6 +190,11 @@ BmEnumerateEntries(
     _Out_ PULONG DefaultEntry);
 
 ULONG
+BmEnumerateBootSequence(
+    _Out_writes_(MaxEntries) PBM_ENTRY Entries,
+    _In_ ULONG MaxEntries);
+
+ULONG
 BmEnumerateToolEntries(
     _Out_writes_(MaxEntries) PBM_ENTRY Entries,
     _In_ ULONG MaxEntries,
@@ -204,6 +211,22 @@ BOOLEAN
 BmGetDescription(
     _Out_writes_z_(Chars) PWSTR Description,
     _In_ ULONG Chars);
+
+PCSTR
+BmStartupName(
+    _In_ ULONG Profile);
+
+BOOLEAN
+BmEditBootOptions(
+    _In_ BOOLEAN Graphical,
+    _Inout_ PBM_ENTRY Entry,
+    _Out_writes_z_(BM_LOAD_OPTIONS_CHARS) PWSTR EditedOptions);
+
+BOOLEAN
+OslNarrow(
+    _Out_writes_z_(Chars) PSTR Buffer,
+    _In_ ULONG Chars,
+    _In_ PCWSTR Text);
 
 BOOLEAN
 BmChooseStartupSettings(

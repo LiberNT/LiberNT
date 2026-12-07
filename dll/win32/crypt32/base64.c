@@ -299,6 +299,49 @@ static BOOL BinaryToHexRawA(const BYTE *bin, DWORD nbin, DWORD flags, char *str,
     return TRUE;
 }
 
+#ifdef __REACTOS__
+static BOOL binary_to_hexW(const BYTE *bin, DWORD nbin, DWORD flags, LPWSTR str, DWORD *nstr);
+static BOOL binary_to_hex_dumpW(const BYTE *bin, DWORD nbin, DWORD flags, LPWSTR str, DWORD *nstr);
+
+static BOOL binary_to_hex_formatA(const BYTE *bin, DWORD nbin, DWORD flags, LPSTR str, DWORD *nstr)
+{
+    BinaryToStringWFunc encoder = (flags & 0x0fffffff) == CRYPT_STRING_HEX ? binary_to_hexW : binary_to_hex_dumpW;
+    DWORD needed = 0, written, i;
+    WCHAR *wide;
+
+    if (!encoder(bin, nbin, flags, NULL, &needed))
+        return FALSE;
+    if (!str)
+    {
+        *nstr = needed;
+        return TRUE;
+    }
+    if (needed > *nstr)
+    {
+        SetLastError(ERROR_MORE_DATA);
+        return FALSE;
+    }
+    wide = CryptMemAlloc(needed * sizeof(WCHAR));
+    if (!wide)
+    {
+        SetLastError(ERROR_OUTOFMEMORY);
+        return FALSE;
+    }
+    written = needed;
+    if (!encoder(bin, nbin, flags, wide, &written))
+    {
+        CryptMemFree(wide);
+        return FALSE;
+    }
+    for (i = 0; i < written; i++)
+        str[i] = (char)wide[i];
+    str[written] = 0;
+    *nstr = written;
+    CryptMemFree(wide);
+    return TRUE;
+}
+#endif
+
 BOOL WINAPI CryptBinaryToStringA(const BYTE *pbBinary,
  DWORD cbBinary, DWORD dwFlags, LPSTR pszString, DWORD *pcchString)
 {
@@ -332,16 +375,32 @@ BOOL WINAPI CryptBinaryToStringA(const BYTE *pbBinary,
     case CRYPT_STRING_HEXRAW:
         encoder = BinaryToHexRawA;
         break;
+#ifdef __REACTOS__
+    case CRYPT_STRING_HEX:
+    case CRYPT_STRING_HEXASCII:
+    case CRYPT_STRING_HEXADDR:
+    case CRYPT_STRING_HEXASCIIADDR:
+        encoder = binary_to_hex_formatA;
+        break;
+#else
     case CRYPT_STRING_HEX:
     case CRYPT_STRING_HEXASCII:
     case CRYPT_STRING_HEXADDR:
     case CRYPT_STRING_HEXASCIIADDR:
         FIXME("Unimplemented type %ld\n", dwFlags & 0x0fffffff);
         /* fall through */
+#endif
     default:
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+#ifdef __REACTOS__
+    if (!cbBinary && (encoder == BinaryToHexRawA || encoder == binary_to_hex_formatA))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+#endif
     return encoder(pbBinary, cbBinary, dwFlags, pszString, pcchString);
 }
 
@@ -641,6 +700,87 @@ static BOOL binary_to_hexW(const BYTE *bin, DWORD nbin, DWORD flags, LPWSTR str,
     return TRUE;
 }
 
+#ifdef __REACTOS__
+static DWORD hex_dump_emit(WCHAR *str, DWORD pos, WCHAR c)
+{
+    if (str)
+        str[pos] = c;
+    return pos + 1;
+}
+
+static BOOL binary_to_hex_dumpW(const BYTE *bin, DWORD nbin, DWORD flags, LPWSTR str, DWORD *nstr)
+{
+    static const WCHAR hex[] = L"0123456789abcdef";
+    DWORD format = flags & 0x0fffffff;
+    BOOL address = format == CRYPT_STRING_HEXADDR || format == CRYPT_STRING_HEXASCIIADDR;
+    BOOL ascii = format == CRYPT_STRING_HEXASCII || format == CRYPT_STRING_HEXASCIIADDR;
+    DWORD pass, pos = 0, line, j, k;
+
+    for (pass = 0; pass < 2; pass++)
+    {
+        WCHAR *out = pass ? str : NULL;
+
+        if (pass)
+        {
+            if (!str)
+            {
+                *nstr = pos + 1;
+                return TRUE;
+            }
+            if (pos + 1 > *nstr)
+            {
+                SetLastError(ERROR_MORE_DATA);
+                return FALSE;
+            }
+        }
+        pos = 0;
+        for (line = 0; line < nbin; line += 16)
+        {
+            DWORD count = min(16, nbin - line);
+
+            if (address)
+            {
+                DWORD digits = 4;
+
+                while (digits < 8 && (line >> (digits * 4)))
+                    ++digits;
+                for (k = digits; k-- > 0;)
+                    pos = hex_dump_emit(out, pos, hex[(line >> (k * 4)) & 0xf]);
+                pos = hex_dump_emit(out, pos, '\t');
+            }
+            for (j = 0; j < count; j++)
+            {
+                if (j)
+                    pos = hex_dump_emit(out, pos, ' ');
+                if (j == 8)
+                    pos = hex_dump_emit(out, pos, ' ');
+                pos = hex_dump_emit(out, pos, hex[bin[line + j] >> 4]);
+                pos = hex_dump_emit(out, pos, hex[bin[line + j] & 0xf]);
+            }
+            if (ascii)
+            {
+                for (k = count * 3 - 1 + (count > 8 ? 1 : 0); k < 51; k++)
+                    pos = hex_dump_emit(out, pos, ' ');
+                for (j = 0; j < count; j++)
+                {
+                    BYTE c = bin[line + j];
+
+                    pos = hex_dump_emit(out, pos, (c >= 0x20 && c <= 0x7e) ? c : '.');
+                }
+            }
+            if (flags & CRYPT_STRING_NOCRLF)
+                continue;
+            if (!(flags & CRYPT_STRING_NOCR))
+                pos = hex_dump_emit(out, pos, '\r');
+            pos = hex_dump_emit(out, pos, '\n');
+        }
+    }
+    str[pos] = 0;
+    *nstr = pos;
+    return TRUE;
+}
+#endif
+
 BOOL WINAPI CryptBinaryToStringW(const BYTE *pbBinary,
  DWORD cbBinary, DWORD dwFlags, LPWSTR pszString, DWORD *pcchString)
 {
@@ -677,15 +817,30 @@ BOOL WINAPI CryptBinaryToStringW(const BYTE *pbBinary,
     case CRYPT_STRING_HEX:
         encoder = binary_to_hexW;
         break;
+#ifdef __REACTOS__
+    case CRYPT_STRING_HEXASCII:
+    case CRYPT_STRING_HEXADDR:
+    case CRYPT_STRING_HEXASCIIADDR:
+        encoder = binary_to_hex_dumpW;
+        break;
+#else
     case CRYPT_STRING_HEXASCII:
     case CRYPT_STRING_HEXADDR:
     case CRYPT_STRING_HEXASCIIADDR:
         FIXME("Unimplemented type %ld\n", dwFlags & 0x0fffffff);
         /* fall through */
+#endif
     default:
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+#ifdef __REACTOS__
+    if (!cbBinary && (encoder == BinaryToHexRawW || encoder == binary_to_hexW || encoder == binary_to_hex_dumpW))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+#endif
     return encoder(pbBinary, cbBinary, dwFlags, pszString, pcchString);
 }
 
@@ -1049,7 +1204,11 @@ static LONG string_to_hex(const void* str, BOOL wide, DWORD len, BYTE *hex, DWOR
         do
         {
             c = wchar_from_str(wide, &str, &len);
+#ifdef __REACTOS__
+        } while (is_hex_string_special_char(c));
+#else
         } while (c == '-' || c == ',');
+#endif
     }
 
     while (c)
@@ -1078,6 +1237,188 @@ static LONG string_to_hexA(const char *str, DWORD len, BYTE *hex, DWORD *hex_len
 {
     return string_to_hex(str, FALSE, len, hex, hex_len, skipped, ret_flags);
 }
+
+#ifdef __REACTOS__
+static WCHAR hex_dump_char(const void *str, BOOL wide, DWORD index)
+{
+    return wide ? ((const WCHAR *)str)[index] : (WCHAR)(BYTE)((const char *)str)[index];
+}
+
+static BOOL hex_dump_separator(WCHAR c)
+{
+    return c == ' ' || c == '\t' || c == ',' || c == '-';
+}
+
+static LONG hex_dump_fail(BYTE *hex, DWORD *hex_len)
+{
+    if (!hex)
+        *hex_len = 0;
+    return ERROR_INVALID_DATA;
+}
+
+static LONG string_to_hex_dump(const void *str, BOOL wide, DWORD len, DWORD format, BYTE *hex, DWORD *hex_len,
+        DWORD *skipped, DWORD *ret_flags)
+{
+    BOOL address = format == CRYPT_STRING_HEXADDR || format == CRYPT_STRING_HEXASCIIADDR;
+    BOOL ascii = format == CRYPT_STRING_HEXASCII || format == CRYPT_STRING_HEXASCIIADDR;
+    BOOL first_line = TRUE, have_base = FALSE;
+    ULONGLONG base = 0;
+    DWORD i = 0, count = 0;
+
+    if (!str || !hex_len)
+        return ERROR_INVALID_PARAMETER;
+    if (!len)
+        len = wide ? wcslen(str) : strlen(str);
+    if (skipped)
+        *skipped = 0;
+    if (ret_flags)
+        *ret_flags = 0;
+
+    while (i < len)
+    {
+        DWORD line_end = i;
+
+        while (line_end < len && hex_dump_char(str, wide, line_end) != '\r' &&
+               hex_dump_char(str, wide, line_end) != '\n')
+            ++line_end;
+        while (i < line_end && (hex_dump_char(str, wide, i) == ' ' || hex_dump_char(str, wide, i) == '\t'))
+            ++i;
+        if (i < line_end)
+        {
+            if (address)
+            {
+                DWORD start = i;
+                ULONGLONG value = 0;
+                BYTE digit;
+
+                while (i < line_end && (digit = digit_from_char(hex_dump_char(str, wide, i))) != 0xff)
+                {
+                    value = (value << 4) | digit;
+                    ++i;
+                }
+                if (i - start >= 4 && (i == line_end || hex_dump_char(str, wide, i) == ' ' ||
+                                       hex_dump_char(str, wide, i) == '\t'))
+                {
+                    if (!have_base)
+                    {
+                        base = value;
+                        have_base = TRUE;
+                    }
+                    else if (value != base + count)
+                    {
+                        return hex_dump_fail(hex, hex_len);
+                    }
+                }
+                else if (first_line)
+                {
+                    return hex_dump_fail(hex, hex_len);
+                }
+                else
+                {
+                    i = start;
+                }
+            }
+            first_line = FALSE;
+            for (;;)
+            {
+                DWORD gap = 0;
+                BYTE d1, d2;
+
+                while (i < line_end && hex_dump_separator(hex_dump_char(str, wide, i)))
+                {
+                    if (hex_dump_char(str, wide, i) == ' ' || hex_dump_char(str, wide, i) == '\t')
+                        ++gap;
+                    ++i;
+                }
+                if (i >= line_end)
+                    break;
+                d1 = digit_from_char(hex_dump_char(str, wide, i));
+                d2 = i + 1 < line_end ? digit_from_char(hex_dump_char(str, wide, i + 1)) : 0xff;
+                if (d1 != 0xff && d2 != 0xff &&
+                    (i + 2 >= line_end || hex_dump_separator(hex_dump_char(str, wide, i + 2))))
+                {
+                    if (hex && count < *hex_len)
+                        hex[count] = (d1 << 4) | d2;
+                    ++count;
+                    i += 2;
+                    continue;
+                }
+                if (ascii && gap >= 2)
+                {
+                    i = line_end;
+                    break;
+                }
+                return hex_dump_fail(hex, hex_len);
+            }
+        }
+        i = line_end;
+        while (i < len && (hex_dump_char(str, wide, i) == '\r' || hex_dump_char(str, wide, i) == '\n'))
+            ++i;
+    }
+
+    if ((address && !have_base) || !count)
+        return hex_dump_fail(hex, hex_len);
+    if (hex && count > *hex_len)
+        return ERROR_MORE_DATA;
+    *hex_len = count;
+    if (ret_flags)
+        *ret_flags = format;
+    return ERROR_SUCCESS;
+}
+
+static LONG string_to_hex_any(const void *str, BOOL wide, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped,
+        DWORD *ret_flags)
+{
+    static const DWORD dump_formats[] = { CRYPT_STRING_HEXADDR, CRYPT_STRING_HEXASCIIADDR };
+    DWORD size = *hex_len;
+    LONG ret;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(dump_formats); ++i)
+    {
+        *hex_len = size;
+        ret = string_to_hex_dump(str, wide, len, dump_formats[i], hex, hex_len, skipped, ret_flags);
+        if (ret != ERROR_INVALID_DATA)
+            return ret;
+    }
+    *hex_len = size;
+    ret = string_to_hex(str, wide, len, hex, hex_len, skipped, ret_flags);
+    if (ret != ERROR_INVALID_DATA)
+        return ret;
+    *hex_len = size;
+    return string_to_hex_dump(str, wide, len, CRYPT_STRING_HEXASCII, hex, hex_len, skipped, ret_flags);
+}
+
+static LONG string_to_hexrawA(const char *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped, DWORD *ret_flags)
+{
+    LONG ret = string_to_hex(str, FALSE, len, hex, hex_len, skipped, ret_flags);
+
+    if (ret == ERROR_SUCCESS && ret_flags)
+        *ret_flags = CRYPT_STRING_HEXRAW;
+    return ret;
+}
+
+static LONG string_to_hexasciiA(const char *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped, DWORD *ret_flags)
+{
+    return string_to_hex_dump(str, FALSE, len, CRYPT_STRING_HEXASCII, hex, hex_len, skipped, ret_flags);
+}
+
+static LONG string_to_hexaddrA(const char *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped, DWORD *ret_flags)
+{
+    return string_to_hex_dump(str, FALSE, len, CRYPT_STRING_HEXADDR, hex, hex_len, skipped, ret_flags);
+}
+
+static LONG string_to_hexasciiaddrA(const char *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped,
+        DWORD *ret_flags)
+{
+    return string_to_hex_dump(str, FALSE, len, CRYPT_STRING_HEXASCIIADDR, hex, hex_len, skipped, ret_flags);
+}
+
+static LONG string_to_hexanyA(const char *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped, DWORD *ret_flags)
+{
+    return string_to_hex_any(str, FALSE, len, hex, hex_len, skipped, ret_flags);
+}
+#endif
 
 BOOL WINAPI CryptStringToBinaryA(LPCSTR pszString,
  DWORD cchString, DWORD dwFlags, BYTE *pbBinary, DWORD *pcbBinary,
@@ -1134,11 +1475,29 @@ BOOL WINAPI CryptStringToBinaryA(LPCSTR pszString,
     case CRYPT_STRING_HEX:
         decoder = string_to_hexA;
         break;
+#ifdef __REACTOS__
+    case CRYPT_STRING_HEXRAW:
+        decoder = string_to_hexrawA;
+        break;
+    case CRYPT_STRING_HEXASCII:
+        decoder = string_to_hexasciiA;
+        break;
+    case CRYPT_STRING_HEXADDR:
+        decoder = string_to_hexaddrA;
+        break;
+    case CRYPT_STRING_HEXASCIIADDR:
+        decoder = string_to_hexasciiaddrA;
+        break;
+    case CRYPT_STRING_HEX_ANY:
+        decoder = string_to_hexanyA;
+        break;
+#else
     case CRYPT_STRING_HEXASCII:
     case CRYPT_STRING_HEXADDR:
     case CRYPT_STRING_HEXASCIIADDR:
         FIXME("Unimplemented type %ld\n", dwFlags & 0x7fffffff);
         /* fall through */
+#endif
     default:
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -1313,6 +1672,41 @@ static LONG string_to_hexW(const WCHAR *str, DWORD len, BYTE *hex, DWORD *hex_le
     return string_to_hex(str, TRUE, len, hex, hex_len, skipped, ret_flags);
 }
 
+#ifdef __REACTOS__
+static LONG string_to_hexrawW(const WCHAR *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped, DWORD *ret_flags)
+{
+    LONG ret = string_to_hex(str, TRUE, len, hex, hex_len, skipped, ret_flags);
+
+    if (ret == ERROR_SUCCESS && ret_flags)
+        *ret_flags = CRYPT_STRING_HEXRAW;
+    return ret;
+}
+
+static LONG string_to_hexasciiW(const WCHAR *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped,
+        DWORD *ret_flags)
+{
+    return string_to_hex_dump(str, TRUE, len, CRYPT_STRING_HEXASCII, hex, hex_len, skipped, ret_flags);
+}
+
+static LONG string_to_hexaddrW(const WCHAR *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped,
+        DWORD *ret_flags)
+{
+    return string_to_hex_dump(str, TRUE, len, CRYPT_STRING_HEXADDR, hex, hex_len, skipped, ret_flags);
+}
+
+static LONG string_to_hexasciiaddrW(const WCHAR *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped,
+        DWORD *ret_flags)
+{
+    return string_to_hex_dump(str, TRUE, len, CRYPT_STRING_HEXASCIIADDR, hex, hex_len, skipped, ret_flags);
+}
+
+static LONG string_to_hexanyW(const WCHAR *str, DWORD len, BYTE *hex, DWORD *hex_len, DWORD *skipped,
+        DWORD *ret_flags)
+{
+    return string_to_hex_any(str, TRUE, len, hex, hex_len, skipped, ret_flags);
+}
+#endif
+
 BOOL WINAPI CryptStringToBinaryW(LPCWSTR pszString,
  DWORD cchString, DWORD dwFlags, BYTE *pbBinary, DWORD *pcbBinary,
  DWORD *pdwSkip, DWORD *pdwFlags)
@@ -1368,11 +1762,29 @@ BOOL WINAPI CryptStringToBinaryW(LPCWSTR pszString,
     case CRYPT_STRING_HEX:
         decoder = string_to_hexW;
         break;
+#ifdef __REACTOS__
+    case CRYPT_STRING_HEXRAW:
+        decoder = string_to_hexrawW;
+        break;
+    case CRYPT_STRING_HEXASCII:
+        decoder = string_to_hexasciiW;
+        break;
+    case CRYPT_STRING_HEXADDR:
+        decoder = string_to_hexaddrW;
+        break;
+    case CRYPT_STRING_HEXASCIIADDR:
+        decoder = string_to_hexasciiaddrW;
+        break;
+    case CRYPT_STRING_HEX_ANY:
+        decoder = string_to_hexanyW;
+        break;
+#else
     case CRYPT_STRING_HEXASCII:
     case CRYPT_STRING_HEXADDR:
     case CRYPT_STRING_HEXASCIIADDR:
         FIXME("Unimplemented type %ld\n", dwFlags & 0x7fffffff);
         /* fall through */
+#endif
     default:
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;

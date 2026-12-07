@@ -150,6 +150,20 @@ TestShortModuleBuffer(VOID)
 
 static
 VOID
+TestBootIdentifier(VOID)
+{
+    SYSTEM_BOOT_ENVIRONMENT_INFORMATION Environment;
+    static const GUID Zero;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Environment, sizeof(Environment));
+    Status = NtQuerySystemInformation(SystemBootEnvironmentInformation, &Environment, sizeof(Environment), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    ok(!IsEqualGUID(&Environment.BootIdentifier, &Zero), "the boot entry identifier is missing\n");
+}
+
+static
+VOID
 TestBootGraphics(VOID)
 {
     SYSTEM_BOOT_ENVIRONMENT_INFORMATION Environment;
@@ -219,8 +233,223 @@ TestCodeIntegrityAndEdid(void)
     ok_long(Length, SYSTEM_EDID_INFORMATION_SIZE);
 }
 
+static
+BOOLEAN
+QueryOwnProcessMemory(
+    _Out_ PLONGLONG PrivateWorkingSet,
+    _Out_ PSIZE_T WorkingSet,
+    _Out_ PSIZE_T PrivateCommit)
+{
+    PSYSTEM_PROCESS_INFORMATION Info, Buffer;
+    ULONG Length = 0x100000;
+    BOOLEAN Found = FALSE;
+    NTSTATUS Status;
+
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (!Buffer)
+        return FALSE;
+
+    Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Length, &Length);
+    ok_hex(Status, STATUS_SUCCESS);
+    for (Info = Buffer; NT_SUCCESS(Status);
+         Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Info + Info->NextEntryOffset))
+    {
+        if (Info->UniqueProcessId == UlongToHandle(GetCurrentProcessId()))
+        {
+            *PrivateWorkingSet = Info->WorkingSetPrivateSize.QuadPart;
+            *WorkingSet = Info->WorkingSetSize;
+            *PrivateCommit = Info->PagefileUsage;
+            Found = TRUE;
+            break;
+        }
+        if (!Info->NextEntryOffset)
+            break;
+    }
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+    return Found;
+}
+
+static
+BOOLEAN
+QueryIdleAndSystemKernelTime(
+    _Out_ PLONGLONG IdleTime,
+    _Out_ PLONGLONG SystemTime)
+{
+    PSYSTEM_PROCESS_INFORMATION Info, Buffer;
+    ULONG Length = 0x100000;
+    ULONG Found = 0;
+    NTSTATUS Status;
+
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (!Buffer)
+        return FALSE;
+
+    Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Length, &Length);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        SYSTEM_INFO SystemInfo;
+
+        GetSystemInfo(&SystemInfo);
+        ok(Buffer->UniqueProcessId == NULL, "first process %p\n", Buffer->UniqueProcessId);
+        ok(Buffer->ImageName.Length == 0, "first process name length %u\n", Buffer->ImageName.Length);
+        ok(Buffer->ImageName.Buffer == NULL, "first process name buffer %p\n", Buffer->ImageName.Buffer);
+        ok(Buffer->NumberOfThreads >= SystemInfo.dwNumberOfProcessors,
+           "first process has %lu threads, %lu processors\n", Buffer->NumberOfThreads, SystemInfo.dwNumberOfProcessors);
+    }
+    for (Info = Buffer; NT_SUCCESS(Status);
+         Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Info + Info->NextEntryOffset))
+    {
+        if (Info->UniqueProcessId == NULL)
+        {
+            *IdleTime = Info->KernelTime.QuadPart;
+            Found |= 1;
+        }
+        else if (Info->UniqueProcessId == UlongToHandle(4))
+        {
+            *SystemTime = Info->KernelTime.QuadPart;
+            Found |= 2;
+        }
+        if (!Info->NextEntryOffset)
+            break;
+    }
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+    return Found == 3;
+}
+
+static
+LONGLONG
+FileTimeToQuad(
+    _In_ FILETIME Time)
+{
+    return ((LONGLONG)Time.dwHighDateTime << 32) | Time.dwLowDateTime;
+}
+
+static
+VOID
+TestIdleProcessTime(VOID)
+{
+    LONGLONG Idle0 = 0, Idle1 = 0, System0 = 0, System1 = 0;
+    FILETIME IdleFt0, IdleFt1, KernelFt, UserFt;
+
+    ok(GetSystemTimes(&IdleFt0, &KernelFt, &UserFt), "GetSystemTimes failed %lu\n", GetLastError());
+    ok(QueryIdleAndSystemKernelTime(&Idle0, &System0), "Idle or System process missing\n");
+    ok(QueryIdleAndSystemKernelTime(&Idle1, &System1), "Idle or System process missing\n");
+    ok(GetSystemTimes(&IdleFt1, &KernelFt, &UserFt), "GetSystemTimes failed %lu\n", GetLastError());
+
+    ok(Idle1 >= Idle0, "Idle process time went back from %I64d to %I64d\n", Idle0, Idle1);
+    ok(System1 >= System0, "System process time went back from %I64d to %I64d\n", System0, System1);
+    ok(FileTimeToQuad(IdleFt1) >= FileTimeToQuad(IdleFt0), "Processor idle time went back from %I64d to %I64d\n",
+       FileTimeToQuad(IdleFt0), FileTimeToQuad(IdleFt1));
+    /* TODO: that idle time is charged to the Idle process, not the System process, needs a non-timing check */
+}
+
+static
+VOID
+TestPrivateWorkingSet(VOID)
+{
+    const SIZE_T Size = 16 * 1024 * 1024;
+    LONGLONG PrivateWorkingSet;
+    SIZE_T WorkingSet, PrivateCommit, Offset;
+    PUCHAR Block;
+
+    Block = VirtualAlloc(NULL, Size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!Block)
+    {
+        skip("VirtualAlloc failed with %lu\n", GetLastError());
+        return;
+    }
+    for (Offset = 0; Offset < Size; Offset += 4096)
+        Block[Offset] = 1;
+
+    ok(QueryOwnProcessMemory(&PrivateWorkingSet, &WorkingSet, &PrivateCommit), "Own process not listed\n");
+    ok(PrivateWorkingSet >= (LONGLONG)Size, "Private working set %I64d below %I64u touched bytes\n",
+       PrivateWorkingSet, (ULONGLONG)Size);
+    ok(PrivateWorkingSet <= (LONGLONG)WorkingSet, "Private working set %I64d above working set %I64u\n",
+       PrivateWorkingSet, (ULONGLONG)WorkingSet);
+    ok(PrivateCommit >= Size, "Private commit %I64u below %I64u\n", (ULONGLONG)PrivateCommit, (ULONGLONG)Size);
+
+    ok(SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1),
+       "SetProcessWorkingSetSize failed with %lu\n", GetLastError());
+
+    ok(QueryOwnProcessMemory(&PrivateWorkingSet, &WorkingSet, &PrivateCommit), "Own process not listed\n");
+    ok(PrivateWorkingSet < (LONGLONG)Size / 4, "Private working set %I64d still counts trimmed pages\n",
+       PrivateWorkingSet);
+    ok(PrivateWorkingSet <= (LONGLONG)WorkingSet, "Private working set %I64d above working set %I64u\n",
+       PrivateWorkingSet, (ULONGLONG)WorkingSet);
+    ok(PrivateCommit >= Size, "Private commit %I64u dropped below %I64u after trimming\n", (ULONGLONG)PrivateCommit, (ULONGLONG)Size);
+
+    VirtualFree(Block, 0, MEM_RELEASE);
+}
+
+static
+VOID
+TestCommitLimit(VOID)
+{
+    SYSTEM_PERFORMANCE_INFORMATION Performance;
+    SYSTEM_BASIC_INFORMATION Basic;
+    PSYSTEM_PAGEFILE_INFORMATION PageFile, Buffer;
+    MEMORYSTATUSEX Memory = { sizeof(Memory) };
+    ULONGLONG PageFilePages = 0;
+    ULONG Length = 0x10000;
+    NTSTATUS Status;
+
+    Status = NtQuerySystemInformation(SystemBasicInformation, &Basic, sizeof(Basic), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, Length);
+    if (!NT_SUCCESS(Status) || !Buffer)
+    {
+        skip("No basic information or buffer\n");
+        return;
+    }
+
+    Status = NtQuerySystemInformation(SystemPageFileInformation, Buffer, Length, &Length);
+    ok(Status == STATUS_SUCCESS, "SystemPageFileInformation: 0x%lx\n", Status);
+    for (PageFile = Buffer; NT_SUCCESS(Status) && Length && PageFile->TotalSize;
+         PageFile = (PSYSTEM_PAGEFILE_INFORMATION)((PUCHAR)PageFile + PageFile->NextEntryOffset))
+    {
+        trace("Paging file %.*ls: %lu pages, %lu in use\n", (int)(PageFile->PageFileName.Length / sizeof(WCHAR)), PageFile->PageFileName.Buffer, PageFile->TotalSize,
+              PageFile->TotalInUse);
+        ok(PageFile->TotalInUse <= PageFile->TotalSize, "%lu pages in use of %lu\n", PageFile->TotalInUse,
+           PageFile->TotalSize);
+        PageFilePages += PageFile->TotalSize;
+        if (!PageFile->NextEntryOffset)
+            break;
+    }
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+
+    Status = NtQuerySystemInformation(SystemPerformanceInformation, &Performance, sizeof(Performance), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    trace("Commit %lu of %lu pages, %lu physical, %I64u in paging files, paged pool %lu, nonpaged pool %lu\n",
+          Performance.CommittedPages, Performance.CommitLimit, Basic.NumberOfPhysicalPages, PageFilePages,
+          Performance.PagedPoolPages, Performance.NonPagedPoolPages);
+    ok(Performance.CommitLimit > PageFilePages, "Commit limit %lu does not exceed %I64u paging file pages\n",
+       Performance.CommitLimit, PageFilePages);
+    ok(Performance.CommitLimit - PageFilePages <= Basic.NumberOfPhysicalPages,
+       "Commit limit %lu exceeds %lu physical and %I64u paging file pages\n", Performance.CommitLimit,
+       Basic.NumberOfPhysicalPages, PageFilePages);
+    ok(Performance.CommitLimit - PageFilePages >= Basic.NumberOfPhysicalPages / 2,
+       "Commit limit %lu leaves out the physical memory beside %I64u paging file pages\n",
+       Performance.CommitLimit, PageFilePages);
+    ok(Performance.CommittedPages <= Performance.CommitLimit, "Committed %lu above limit %lu\n",
+       Performance.CommittedPages, Performance.CommitLimit);
+    ok(Performance.PagedPoolPages != 0, "No paged pool reported\n");
+    ok(Performance.NonPagedPoolPages != 0, "No nonpaged pool reported\n");
+
+    ok(GlobalMemoryStatusEx(&Memory), "GlobalMemoryStatusEx failed with %lu\n", GetLastError());
+    ok(Memory.ullTotalPageFile / Basic.PageSize >= (ULONGLONG)Performance.CommitLimit * 15 / 16 &&
+       Memory.ullTotalPageFile / Basic.PageSize <= (ULONGLONG)Performance.CommitLimit * 17 / 16,
+       "Total page file %I64u bytes, commit limit %lu pages\n", Memory.ullTotalPageFile, Performance.CommitLimit);
+}
+
 START_TEST(NtQuerySystemInformation)
 {
+    TestBootIdentifier();
     TestBootGraphics();
     TestCodeIntegrityAndEdid();
     NTSTATUS Status;
@@ -248,6 +477,9 @@ START_TEST(NtQuerySystemInformation)
     }
 
     TestProcessImageName();
+    TestPrivateWorkingSet();
+    TestCommitLimit();
+    TestIdleProcessTime();
     TestHandleCount();
     TestShortModuleBuffer();
 

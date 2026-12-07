@@ -92,7 +92,7 @@ WerpReadSetting(
 
     for (Index = 0; Index < ARRAYSIZE(Roots); Index++)
     {
-        if (RegOpenKeyExW(Roots[Index], WER_SETTINGS_KEY, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        if (RegOpenKeyExW(Roots[Index], WER_SETTINGS_KEY, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &Key) != ERROR_SUCCESS)
             continue;
 
         Size = sizeof(Value);
@@ -110,12 +110,13 @@ BOOL
 WerpHasValue(
     _In_ HKEY Root,
     _In_ PCWSTR KeyName,
-    _In_ PCWSTR ValueName)
+    _In_ PCWSTR ValueName,
+    _In_ REGSAM View)
 {
     LONG Error;
     HKEY Key;
 
-    if (!ValueName[0] || RegOpenKeyExW(Root, KeyName, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+    if (!ValueName[0] || RegOpenKeyExW(Root, KeyName, 0, KEY_QUERY_VALUE | View, &Key) != ERROR_SUCCESS)
         return FALSE;
 
     Error = RegQueryValueExW(Key, ValueName, NULL, NULL, NULL, NULL);
@@ -275,8 +276,8 @@ WerpIsReportingEnabled(
     PCWSTR Image = WerpFileName(Target->ImagePath);
 
     return !WerpReadSetting(L"Disabled", 0) &&
-           !WerpHasValue(HKEY_LOCAL_MACHINE, WER_EXCLUDED_KEY, Image) &&
-           !WerpHasValue(HKEY_CURRENT_USER, WER_EXCLUDED_KEY, Image);
+           !WerpHasValue(HKEY_LOCAL_MACHINE, WER_EXCLUDED_KEY, Image, KEY_WOW64_64KEY) &&
+           !WerpHasValue(HKEY_CURRENT_USER, WER_EXCLUDED_KEY, Image, KEY_WOW64_64KEY);
 }
 
 static
@@ -324,7 +325,7 @@ WerpReadLocalDumpSettings(
     Settings->Count = 10;
     Settings->Type = 1;
     Settings->CustomFlags = MiniDumpWithDataSegs | MiniDumpWithUnloadedModules | MiniDumpWithProcessThreadData;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, WER_LOCAL_DUMPS_KEY, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, WER_LOCAL_DUMPS_KEY, 0, KEY_QUERY_VALUE | KEY_WOW64_64KEY, &Key) != ERROR_SUCCESS)
         return FALSE;
 
     WerpApplyLocalDumpValues(Key, Settings);
@@ -436,31 +437,28 @@ static
 VOID
 WerpWriteLocalDump(
     _In_ PWER_TARGET Target,
+    _In_ PWER_LOCAL_DUMPS Settings,
     _In_ ULONG64 PointersAddress,
     _In_ BOOL HaveException)
 {
     MINIDUMP_EXCEPTION_INFORMATION Exception;
     WCHAR Partial[MAX_PATH], Path[MAX_PATH];
-    WER_LOCAL_DUMPS Settings;
     MINIDUMP_TYPE Type;
     PWSTR Cursor;
     HANDLE File;
     BOOL Success;
 
-    if (!WerpReadLocalDumpSettings(WerpFileName(Target->ImagePath), &Settings) || WerpIsAutoDebugging())
-        return;
-
     /* FIXME: the flag sets of the mini and full LocalDumps types are undocumented: the WER minidump set and full memory are used */
-    if (Settings.Type == 0)
-        Type = Settings.CustomFlags;
-    else if (Settings.Type == 2)
+    if (Settings->Type == 0)
+        Type = Settings->CustomFlags;
+    else if (Settings->Type == 2)
         Type = MiniDumpWithFullMemory | MiniDumpWithHandleData | MiniDumpWithUnloadedModules |
                MiniDumpWithProcessThreadData | MiniDumpWithFullMemoryInfo | MiniDumpWithThreadInfo;
     else
         Type = MiniDumpWithDataSegs | MiniDumpWithUnloadedModules | MiniDumpWithProcessThreadData |
                MiniDumpWithTokenInformation;
 
-    StringCchCopyW(Partial, ARRAYSIZE(Partial), Settings.Folder);
+    StringCchCopyW(Partial, ARRAYSIZE(Partial), Settings->Folder);
     for (Cursor = wcschr(Partial, L'\\'); Cursor; Cursor = wcschr(Cursor + 1, L'\\'))
     {
         if (Cursor - Partial <= 2)
@@ -471,8 +469,8 @@ WerpWriteLocalDump(
     }
     CreateDirectoryW(Partial, NULL);
 
-    WerpPruneLocalDumps(Settings.Folder, max(Settings.Count, 1) - 1);
-    if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s.%lu.dmp", Settings.Folder,
+    WerpPruneLocalDumps(Settings->Folder, max(Settings->Count, 1) - 1);
+    if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s.%lu.dmp", Settings->Folder,
                                 WerpFileName(Target->ImagePath), Target->ProcessId)))
     {
         return;
@@ -490,6 +488,86 @@ WerpWriteLocalDump(
     CloseHandle(File);
     if (!Success)
         DeleteFileW(Path);
+}
+
+static
+VOID
+WerpDisplayName(
+    _In_ PCWSTR Path,
+    _Out_writes_(Size) PWSTR Text,
+    _In_ DWORD Size)
+{
+    struct
+    {
+        WORD Language;
+        WORD CodePage;
+    } *Translation;
+    WCHAR Query[64];
+    PWSTR Description;
+    DWORD Handle, Length;
+    UINT ItemSize;
+    PVOID Data;
+
+    StringCchCopyW(Text, Size, WerpFileName(Path));
+    if (!Path[0] || !(Length = GetFileVersionInfoSizeW(Path, &Handle)))
+        return;
+
+    Data = HeapAlloc(GetProcessHeap(), 0, Length);
+    if (!Data)
+        return;
+
+    if (GetFileVersionInfoW(Path, 0, Length, Data) &&
+        VerQueryValueW(Data, L"\\VarFileInfo\\Translation", (PVOID *)&Translation, &ItemSize) &&
+        ItemSize >= sizeof(*Translation) &&
+        SUCCEEDED(StringCchPrintfW(Query, ARRAYSIZE(Query), L"\\StringFileInfo\\%04x%04x\\FileDescription",
+                                   Translation->Language, Translation->CodePage)) &&
+        VerQueryValueW(Data, Query, (PVOID *)&Description, &ItemSize) && ItemSize > 1 && Description[0])
+    {
+        StringCchCopyW(Text, Size, Description);
+    }
+
+    HeapFree(GetProcessHeap(), 0, Data);
+}
+
+static
+BOOL
+WerpCanPrompt(
+    _In_ PWER_TARGET Target)
+{
+    USEROBJECTFLAGS Flags;
+    ULONG ErrorMode = 0;
+
+    if ((Target->Flags & WER_FAULT_REPORTING_NO_UI) || WerpReadSetting(L"DontShowUI", 0) || WerpIsAutoDebugging())
+        return FALSE;
+
+    if (NT_SUCCESS(NtQueryInformationProcess(Target->Process, ProcessDefaultHardErrorMode, &ErrorMode,
+                                             sizeof(ErrorMode), NULL)) &&
+        (ErrorMode & SEM_NOGPFAULTERRORBOX))
+    {
+        return FALSE;
+    }
+
+    return GetUserObjectInformationW(GetProcessWindowStation(), UOI_FLAGS, &Flags, sizeof(Flags), NULL) &&
+           (Flags.dwFlags & WSF_VISIBLE);
+}
+
+static
+BOOL
+WerpPromptCrash(
+    _In_ PWER_TARGET Target,
+    _In_ PCWSTR DumpFolder)
+{
+    WCHAR Name[MAX_PATH], Format[512], Text[MAX_PATH * 2 + 512];
+
+    WerpDisplayName(Target->ImagePath, Name, ARRAYSIZE(Name));
+    if (!LoadStringW(GetModuleHandleW(NULL), IDS_STOPPED_WORKING, Format, ARRAYSIZE(Format)) ||
+        FAILED(StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Name, DumpFolder)))
+    {
+        return FALSE;
+    }
+
+    return MessageBoxW(NULL, Text, Name,
+                       MB_YESNO | MB_ICONERROR | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST) == IDYES;
 }
 
 static
@@ -664,7 +742,7 @@ WerpRunExceptionModules(
 
     for (Module = 0; Module < Count && !Claim->Claimed; Module++)
     {
-        if (!WerpHasValue(HKEY_LOCAL_MACHINE, WER_HELPERS_KEY, Modules[Module].Name))
+        if (!WerpHasValue(HKEY_LOCAL_MACHINE, WER_HELPERS_KEY, Modules[Module].Name, 0))
             continue;
 
         Library = LoadLibraryW(Modules[Module].Name);
@@ -810,10 +888,11 @@ WerpReportCrash(
     RPC_WSTR UuidText;
     HMODULE ClaimingModule = NULL;
     PWER_CLAIM Claim;
+    WER_LOCAL_DUMPS Dumps;
     WER_TARGET Target;
     HREPORT Report;
-    DWORD Verdict = frrvErr, Index;
-    BOOL HaveException, Queued = FALSE;
+    DWORD Verdict = frrvErr, Index, Length;
+    BOOL HaveException, Queued = FALSE, DumpConfigured, DumpRequested;
     UUID Uuid;
 
     if (!WerpOpenTarget(ProcessId, ThreadId, &Target))
@@ -825,7 +904,16 @@ WerpReportCrash(
     Information.hProcess = Target.Process;
     Information.hThread = Target.Thread;
     HaveException = WerpReadException(&Target, PointersAddress, &Information.exceptionRecord, &Information.context);
-    WerpWriteLocalDump(&Target, PointersAddress, HaveException);
+    DumpConfigured = WerpReadLocalDumpSettings(WerpFileName(Target.ImagePath), &Dumps);
+    if (!DumpConfigured)
+    {
+        Length = ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\CrashDumps", Dumps.Folder, ARRAYSIZE(Dumps.Folder));
+        if (!Length || Length > ARRAYSIZE(Dumps.Folder))
+            Dumps.Folder[0] = UNICODE_NULL;
+    }
+    DumpRequested = Dumps.Folder[0] && WerpCanPrompt(&Target) && WerpPromptCrash(&Target, Dumps.Folder);
+    if ((DumpConfigured || DumpRequested) && !WerpIsAutoDebugging())
+        WerpWriteLocalDump(&Target, &Dumps, PointersAddress, HaveException);
 
     if (!WerpIsReportingEnabled(&Target))
     {
@@ -950,14 +1038,14 @@ WerpRunHangRecovery(
     HWND Dialog = NULL;
     MSG Message;
 
-    if (GetApplicationRecoveryCallback(Target->Process, &Callback, NULL, &PingInterval, NULL) != S_OK ||
+    if (GetApplicationRecoveryCallback(Target->Process, &Callback, NULL, &PingInterval, NULL) != S_OK || !Callback ||
         WerRemoteReadRegistration(Target->Process, &Target->RegistrationAddress, &Target->Registration) != S_OK ||
         !Target->Registration.RemoteRecoveryRoutine)
     {
         return;
     }
 
-    PingInterval = max(PingInterval / 10000, 1);
+    PingInterval = max(PingInterval, 1);
     Events[0] = Target->Process;
     Events[1] = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!Events[1])

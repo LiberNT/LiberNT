@@ -28,6 +28,7 @@ DECLSPEC_ALIGN(8) volatile KSYSTEM_TIME KeTickCount;
    firmware keeps and the one the system reports. */
 LARGE_INTEGER KeBootTime;
 ULONGLONG KeBootTimeBias;
+static BOOLEAN KiSystemTimeKnown;
 
 /* The longest and shortest clock period the platform offers, and the one it is
    running at now, all in hundreds of nanoseconds. */
@@ -950,7 +951,11 @@ KiChargeRunTime(
     if (Thread == NULL)
         return;
 
-    Process = Thread->ApcState.Process;
+    Process = (Thread == Prcb->IdleThread) ? Thread->Process : Thread->ApcState.Process;
+    ASSERT((Thread != Prcb->IdleThread) || (Process != NULL));
+
+    if (Ticks != 0)
+        KiAccountServiceLoad(Prcb, (Irql > DISPATCH_LEVEL) || Prcb->DpcRoutineActive, Ticks);
 
     if (Irql > DISPATCH_LEVEL)
     {
@@ -969,14 +974,14 @@ KiChargeRunTime(
         Thread->UserTime += Ticks;
         Prcb->UserTime += Ticks;
         if (Process != NULL)
-            Process->UserTime += Ticks;
+            InterlockedExchangeAdd((PLONG)&Process->UserTime, (LONG)Ticks);
     }
     else
     {
         Thread->KernelTime += Ticks;
         Prcb->KernelTime += Ticks;
         if (Process != NULL)
-            Process->KernelTime += Ticks;
+            InterlockedExchangeAdd((PLONG)&Process->KernelTime, (LONG)Ticks);
     }
 
     /* DPCs queued here without an interrupt of their own are drained on the tick */
@@ -1146,7 +1151,17 @@ KiChangeSystemTime(
 
     /* The moment the machine started moves with the clock it is measured on */
     KeBootTime.QuadPart += Difference.QuadPart;
-    KeBootTimeBias += (ULONGLONG)Difference.QuadPart;
+
+    /* The setting that first gives the clock a wall time is no change since boot */
+    if (KiSystemTimeKnown)
+    {
+        KeBootTimeBias += (ULONGLONG)Difference.QuadPart;
+    }
+    else
+    {
+        ASSERT(KeBootTimeBias == 0);
+        KiSystemTimeKnown = TRUE;
+    }
 
     /*
      * Every absolute timer has to be taken out of the table, recomputed and

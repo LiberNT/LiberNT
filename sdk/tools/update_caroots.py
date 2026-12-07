@@ -55,25 +55,8 @@ CERT_HASH_PROP_ID = 3
 CERT_CERT_PROP_ID = 32
 CERT_CRL_PROP_ID = 33
 
-# Certificates and CRLs Windows ships in the intermediate certification authorities
-# (CA) store of a fresh installation.  Windows 11 black-box observation of the local
-# machine store (HKLM\SOFTWARE\Microsoft\SystemCertificates\CA): the certificates are
-# the legacy VeriSign and Microsoft intermediates that have shipped in the box since
-# the NT4 era, and the CRL expired in 2004, so none of them can be a runtime download
-# and all of them are install-time state.  They are public CA certificates, static by
-# now, so there is no download source to update them from.
+# Third-party public objects of the CA store of a fresh installation; the Microsoft-internal ones are not shipped
 WINDOWS_INBOX_CA_CERTIFICATES = {
-    "Root Agency": (
-        "MIIByjCCAXSgAwIBAgIQBjdsAKoAZIoRz7jUqlw19DANBgkqhkiG9w0BAQQFADAWMRQwEgYDVQQD"
-        "EwtSb290IEFnZW5jeTAeFw05NjA1MjgyMjAyNTlaFw0zOTEyMzEyMzU5NTlaMBYxFDASBgNVBAMT"
-        "C1Jvb3QgQWdlbmN5MFswDQYJKoZIhvcNAQEBBQADSgAwRwJAgVUiuYqkb+3W59lmD1W8183VvE5A"
-        "AiGisfeHMIVe0vJEudybdbb7Rl9Ctp0jNgveVA/NvR+ZKhBYEctAy7WnQQIDAQABo4GeMIGbMFAG"
-        "A1UEAwRJE0dGb3IgVGVzdGluZyBQdXJwb3NlcyBPbmx5IFNhbXBsZSBTb2Z0d2FyZSBQdWJsaXNo"
-        "aW5nIENyZWRlbnRpYWxzIEFnZW5jeTBHBgNVHQEEQDA+gBAS5AktBh0dTwCNYSHcFmRjoRgwFjEU"
-        "MBIGA1UEAxMLUm9vdCBBZ2VuY3mCEAY3bACqAGSKEc+41KpcNfQwDQYJKoZIhvcNAQEEBQADQQAt"
-        "Lj57iUKJP6ghF/rw9cOV22JpW8ncwbP68MRvb2SavecbJWhyg2e9VrCNAb0q98xLvYeluocgTEIR"
-        "Qa0QFzuM"
-    ),
     "VeriSign International Server CA - Class 3": (
         "MIIDgzCCAuygAwIBAgIQRvzrurTQLw+SYJgjP5MHjzANBgkqhkiG9w0BAQUFADBfMQswCQYDVQQG"
         "EwJVUzEXMBUGA1UEChMOVmVyaVNpZ24sIEluYy4xNzA1BgNVBAsTLkNsYXNzIDMgUHVibGljIFBy"
@@ -91,27 +74,6 @@ WINDOWS_INBOX_CA_CERTIFICATES = {
         "Z24uY29tL3BjYTMuY3JsMA0GCSqGSIb3DQEBBQUAA4GBAECOSZeWinPdjk3vPmG3yqBirfQOCrt1"
         "PeJu2CzHv/S5jDabyqLQnHJGOfamggNlEcS8vy2m9dk7CrWY+rN4uR7yK0xi1f2yeh3fM/1z+aXY"
         "LYwq6tH8sCi26UlIE0uDihtIeyT3ON5vQVS4q1drBt/HotSp9vE2YoCI8ot11oBx"
-    ),
-    "Microsoft Windows Hardware Compatibility": (
-        "MIIEDzCCAvegAwIBAgIKGYsR0T+aj/5poDANBgkqhkiG9w0BAQQFADBwMSswKQYDVQQLEyJDb3B5"
-        "cmlnaHQgKGMpIDE5OTcgTWljcm9zb2Z0IENvcnAuMR4wHAYDVQQLExVNaWNyb3NvZnQgQ29ycG9y"
-        "YXRpb24xITAfBgNVBAMTGE1pY3Jvc29mdCBSb290IEF1dGhvcml0eTAeFw05NzEwMDEwNzAwMDBa"
-        "Fw0wMjEyMzEwNzAwMDBaMIHDMSswKQYDVQQLEyJDb3B5cmlnaHQgKGMpIDE5OTcgTWljcm9zb2Z0"
-        "IENvcnAuMUEwPwYDVQQLEzhNaWNyb3NvZnQgV2luZG93cyBIYXJkd2FyZSBDb21wYXRpYmlsaXR5"
-        "IEludGVybWVkaWF0ZSBDQTEeMBwGA1UECxMVTWljcm9zb2Z0IENvcnBvcmF0aW9uMTEwLwYDVQQD"
-        "EyhNaWNyb3NvZnQgV2luZG93cyBIYXJkd2FyZSBDb21wYXRpYmlsaXR5MIGfMA0GCSqGSIb3DQEB"
-        "AQUAA4GNADCBiQKBgQDgThAOuKfvIcpgWtyfHj6Dd1opLvlO5Qhd3uHPCcAfRLcHqEukIjA7GQaD"
-        "7vOsJ3iuytZAK855AeGdVos2crFjkF+gssBmpknFPPomomLD07XMYRVM8j+050UIQ4l/ao3VZvvX"
-        "/2QAxBH9LKMLdbD75awmZaOB5mZJPR1zeptx1wIDAQABo4HaMIHXMA8GA1UdEwEB/wQFMAMBAf8w"
-        "HwYDVR0lBBgwFgYIKwYBBQUHAwMGCisGAQQBgjcKAwUwgaIGA1UdAQSBmjCBl4AQW9Bw72lyniNR"
-        "fhSyTY7/y6FyMHAxKzApBgNVBAsTIkNvcHlyaWdodCAoYykgMTk5NyBNaWNyb3NvZnQgQ29ycC4x"
-        "HjAcBgNVBAsTFU1pY3Jvc29mdCBDb3Jwb3JhdGlvbjEhMB8GA1UEAxMYTWljcm9zb2Z0IFJvb3Qg"
-        "QXV0aG9yaXR5gg8AwQCLPDyIEdE+9mPs30AwDQYJKoZIhvcNAQEEBQADggEBABbYWHaDYIvoSVgs"
-        "BQtkTUCtLU3C/F99ljzQr7lUUigo1WVej3EOswgOFQnJ1ZLMJBFEJC1R369UREt71nHU1zo1fNGG"
-        "tAXcpwl0mLIbFm05p0RqrXnqos3/Wypj0YSEIquYxodiYhtTlhVgRzFXHuABYa0278UtCrTQGFPz"
-        "Vpy0t7cFBDOtKSeTUQcMnr6A/xW8JsdB82ziwuqvtK5eCLuoyVtQm0oIQwzO3P+7KqeBb1+svHUo"
-        "6jY+vAqURQtczbXjnyOMtQeBPVl4UUY5vKf2bRcDf+5Smjm8CfLSuqjXlQXrRlJUcY7ofs2abudK"
-        "86RJ8MrGlaVRYFW9dB7LLAE="
     ),
 }
 WINDOWS_INBOX_CA_CRLS = {

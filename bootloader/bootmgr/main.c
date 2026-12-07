@@ -42,6 +42,7 @@ static const PCWSTR BmStorePaths[] =
 };
 
 static BM_ENTRY BmEntries[BM_MAX_ENTRIES];
+static BM_ENTRY BmSequence[BM_MAX_ENTRIES];
 static CHAR BmNames[BM_MAX_ENTRIES][BM_NAME_CHARS];
 static PCSTR BmMenuNames[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
 static UI_MENU_ICON BmMenuIcons[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
@@ -569,6 +570,7 @@ BmStartSelectedApplication(
     PBM_STARTUP EntryStartup = Startup;
     PBM_ENTRY Fallback = NULL;
     BM_STARTUP Undo;
+    PCSTR Name;
     BOOLEAN Cancelled;
     ULONG Starts;
 
@@ -576,6 +578,13 @@ BmStartSelectedApplication(
     {
         FwDebugEnable();
         FwDebugAnnounce("LiberNT Boot Manager", TRUE);
+    }
+
+    if (FwDebugEnabled && Startup->Profile != 0)
+    {
+        Name = BmStartupName(Startup->Profile);
+        ASSERT(Name != NULL);
+        DbgPrint("Boot manager: starting %ls with %s\n", Entry->Description, Name);
     }
 
     if (BmIsUpdateEntry(Entry))
@@ -723,6 +732,10 @@ BmMenuKeyFilter(
     IN ULONG SelectedMenuItem,
     IN PVOID Context OPTIONAL)
 {
+    BM_STARTUP Startup = {0};
+    BM_ENTRY Entry;
+    WCHAR EditedOptions[BM_LOAD_OPTIONS_CHARS];
+
     UNREFERENCED_PARAMETER(Context);
 
     if (SelectedMenuItem < BmCount)
@@ -730,6 +743,14 @@ BmMenuKeyFilter(
 
     switch (KeyPress)
     {
+        case KEY_F10:
+            if (SelectedMenuItem >= BmStoreCount)
+                return FALSE;
+            Entry = BmEntries[SelectedMenuItem];
+            if (BmEditBootOptions(TRUE, &Entry, EditedOptions))
+                BmStartEntry(&Entry, &Startup);
+            return TRUE;
+
         case KEY_F2:
             BmSettingsMenu();
             return TRUE;
@@ -751,7 +772,7 @@ BmRunGuiMenu(
     for (;;)
     {
         if (!FbGuiVtbl.DisplayMenu("Choose boot option",
-                                   NULL,
+                                   BmStoreCount ? "F10  Edit boot options for the selected OS" : NULL,
                                    BmMenuNames,
                                    BmCount + BM_EXTRA_ITEMS,
                                    Item,
@@ -800,12 +821,15 @@ BmRunTextMenu(
 {
     BM_STARTUP Startup;
     PBM_ENTRY Entry;
+    BM_ENTRY EditedEntry;
+    WCHAR EditedOptions[BM_LOAD_OPTIONS_CHARS];
+    BOOLEAN EditRequested = FALSE;
     ULONG i;
 
     for (i = 0; i < BmCount; i++)
         BmTextNames[i] = BmEntries[i].Description;
 
-    if (Timeout >= 0 && !BmUiWaitForKey(Timeout))
+    if (Timeout >= 0 && !BmUiWaitForKey(Timeout, &EditRequested))
     {
         RtlZeroMemory(&Startup, sizeof(Startup));
         BmStartSelectedApplication(&BmEntries[BmSelected], &Startup);
@@ -820,8 +844,25 @@ BmRunTextMenu(
 
         RtlZeroMemory(&Startup, sizeof(Startup));
 
-        switch (BmUiChooseEntry(BmTitle, BmTextNames, BmCount, &BmSelected, Timeout))
+        switch (EditRequested ? BmUiActionEditOptions :
+                BmUiChooseEntry(BmTitle, BmTextNames, BmCount, &BmSelected, Timeout))
         {
+            case BmUiActionEditOptions:
+                EditRequested = FALSE;
+                if (BmSelected >= BmStoreCount)
+                {
+                    BmUiShutdown();
+                    continue;
+                }
+                EditedEntry = BmEntries[BmSelected];
+                if (!BmEditBootOptions(FALSE, &EditedEntry, EditedOptions))
+                {
+                    BmUiShutdown();
+                    continue;
+                }
+                Entry = &EditedEntry;
+                break;
+
             case BmUiActionExit:
                 BmUiShutdown();
                 return;
@@ -921,6 +962,31 @@ BmDebugEntries(
         DbgPrint("  Tool %lu: %ls%s\n", i + 1, BmTools[i].Description, i == DefaultTool ? " (default)" : "");
 }
 
+static
+ULONG
+BmTakeBootSequence(VOID)
+{
+    BCD_OBJECT BootMgr;
+    PVOID Image;
+    ULONG Count, Size;
+
+    if (!BcdOpenObject(BCD_ID_BOOTMGR, &BootMgr))
+        return 0;
+    Count = BmEnumerateBootSequence(BmSequence, RTL_NUMBER_OF(BmSequence));
+    if (!BcdDeleteElement(&BootMgr, BcdBootMgrObjectList_BootSequence))
+        return 0;
+
+    Image = BcdGetStoreImage(&Size);
+    if (!FwRewriteBootFile(BmStorePath, Image, Size))
+    {
+        FwPrint(L"The one-time boot sequence could not be removed from %s; it is ignored.\r\n", BmStorePath);
+        return 0;
+    }
+    if (FwDebugEnabled)
+        DbgPrint("Boot manager: one-time boot sequence of %lu entries taken from %ls\n", Count, BmStorePath);
+    return Count;
+}
+
 VOID
 BlMain(VOID)
 {
@@ -928,7 +994,7 @@ BlMain(VOID)
     BCD_OBJECT BootMgr;
     BOOLEAN Debug;
     PVOID Store;
-    ULONG Size, Default = 0, DefaultTool = MAXULONG, i;
+    ULONG Size, Default = 0, DefaultTool = MAXULONG, Sequence, i;
     LONG Timeout;
 
     FwDebugAnnounce("LiberNT Boot Manager", TRUE);
@@ -953,6 +1019,13 @@ BlMain(VOID)
         BmStoreSize = Size;
         BmGetDescription(BmTitle, RTL_NUMBER_OF(BmTitle));
         BmCount = BmEnumerateEntries(BmEntries, RTL_NUMBER_OF(BmEntries), &Default);
+        Sequence = BmTakeBootSequence();
+        if (Sequence != 0)
+        {
+            RtlCopyMemory(BmEntries, BmSequence, Sequence * sizeof(BmEntries[0]));
+            BmCount = Sequence;
+            Default = 0;
+        }
         BmStoreCount = BmCount;
         if (BmCount == 0)
             FwPrint(L"The Boot Configuration Data store has no operating system entry.\r\n");

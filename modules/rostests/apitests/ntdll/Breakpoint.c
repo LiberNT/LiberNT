@@ -70,7 +70,12 @@ START_TEST(Breakpoint)
     ok_hex(SeenRecord.ExceptionFlags, 0);
     ok_size_t(SeenPc, (ULONG_PTR)SeenRecord.ExceptionAddress);
     ok(IsBreakpointInstruction(SeenRecord.ExceptionAddress), "No breakpoint instruction at %p\n", SeenRecord.ExceptionAddress);
+#if defined(_M_IX86)
+    /* A native x86 breakpoint carries the three debug service parameters; under WoW64 it carries one */
+    ok_dec(SeenRecord.NumberParameters, ProbeIsWow64() ? 1 : 3);
+#else
     ok_dec(SeenRecord.NumberParameters, 1);
+#endif
     ok_size_t(SeenRecord.ExceptionInformation[0], 0);
 }
 

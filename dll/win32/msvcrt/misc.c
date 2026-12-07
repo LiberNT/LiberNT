@@ -155,6 +155,35 @@ void* CDECL _lsearch(const void* match, void* start,
 }
 
 /*********************************************************************
+ *		_lsearch_s (MSVCRT.@)
+ */
+void* CDECL _lsearch_s(const void* match, void* start,
+                       unsigned int* array_size, size_t elem_size,
+                       int (CDECL *cf)(void*,const void*,const void*), void *context)
+{
+  unsigned int size;
+
+  if (!MSVCRT_CHECK_PMT(match != NULL)) return NULL;
+  if (!MSVCRT_CHECK_PMT(array_size != NULL)) return NULL;
+  if (!MSVCRT_CHECK_PMT(start != NULL)) return NULL;
+  if (!MSVCRT_CHECK_PMT(elem_size != 0)) return NULL;
+  if (!MSVCRT_CHECK_PMT(cf != NULL)) return NULL;
+
+  size = *array_size;
+  if (size)
+    do
+    {
+      if (cf(context, match, start) == 0)
+        return start;
+      start = (char*)start + elem_size;
+    } while (--size);
+
+  memcpy(start, match, elem_size);
+  array_size[0]++;
+  return start;
+}
+
+/*********************************************************************
  *                  bsearch_s (msvcrt.@)
  */
 void* CDECL bsearch_s(const void *key, const void *base, size_t nmemb, size_t size,
@@ -163,6 +192,7 @@ void* CDECL bsearch_s(const void *key, const void *base, size_t nmemb, size_t si
     ssize_t min = 0;
     ssize_t max = nmemb - 1;
 
+    if (!MSVCRT_CHECK_PMT(base != NULL || nmemb == 0)) return NULL;
     if (!MSVCRT_CHECK_PMT(size != 0)) return NULL;
     if (!MSVCRT_CHECK_PMT(compare != NULL)) return NULL;
 

@@ -105,6 +105,7 @@ struct ProcessesPage : Page, ITreeListOwner
     int  sortCol;
     BOOL sortDesc;
     BOOL catCollapsed[3];
+    int  catCount[3];
     Vec<CollapsedProc> collapsedProcs; /* parents the user collapsed */
     Vec<TLRow> rows;
     Vec<ProcRow*> byPid;
@@ -114,6 +115,7 @@ struct ProcessesPage : Page, ITreeListOwner
     ProcessesPage() : tl(NULL), sortCol(PC_NAME), sortDesc(FALSE)
     {
         catCollapsed[0] = catCollapsed[1] = catCollapsed[2] = FALSE;
+        catCount[0] = catCount[1] = catCount[2] = 0;
     }
 
     const WCHAR* Title() { return L"Processes"; }
@@ -202,9 +204,9 @@ struct ProcessesPage : Page, ITreeListOwner
         double d = 0;
         switch (s_sc.col)
         {
-        case PC_CPU:  d = pa->cpuPct - pb->cpuPct; break;
-        case PC_MEM:  d = (double)pa->memBytes - (double)pb->memBytes; break;
-        case PC_DISK: d = pa->diskBps - pb->diskBps; break;
+        case PC_CPU:  d = pa->grpCpuPct - pb->grpCpuPct; break;
+        case PC_MEM:  d = (double)pa->grpMemBytes - (double)pb->grpMemBytes; break;
+        case PC_DISK: d = pa->grpDiskBps - pb->grpDiskBps; break;
         case PC_NET:  d = pa->netBps - pb->netBps; break;
         case PC_STATUS:
         {
@@ -363,8 +365,27 @@ struct ProcessesPage : Page, ITreeListOwner
         }
         if (byPid.n > 1)
             qsort(byPid.p, byPid.n, sizeof(ProcRow*), CmpPid);
+        for (int i = 0; i < byPid.n; i++)
+        {
+            byPid[i]->grpCpuPct = byPid[i]->cpuPct;
+            byPid[i]->grpMemBytes = byPid[i]->memBytes;
+            byPid[i]->grpDiskBps = byPid[i]->diskBps;
+        }
         if (children.n > 1)
             qsort(children.p, children.n, sizeof(ProcRow*), CmpChild);
+        if (!g_app.search[0])
+        {
+            for (int i = 0; i < children.n; i++)
+            {
+                ProcRow* child = children[i];
+                ProcRow* parent = FindPid(child->ppid);
+                if (!parent || parent->category != CAT_APP || !IsChildOf(*child, *parent))
+                    continue;
+                parent->grpCpuPct += child->cpuPct;
+                parent->grpMemBytes += child->memBytes;
+                parent->grpDiskBps += child->diskBps;
+            }
+        }
 
         /* A process identity owns its collapsed state. Drop dead identities
            so PID reuse cannot inherit UI state and the vector cannot grow. */
@@ -379,6 +400,7 @@ struct ProcessesPage : Page, ITreeListOwner
         for (int cat = 0; cat < 3; cat++)
         {
             top.Clear();
+            catCount[cat] = 0;
             for (int i = 0; i < Data::g.procs.n; i++)
             {
                 ProcRow& p = Data::g.procs[i];
@@ -393,6 +415,7 @@ struct ProcessesPage : Page, ITreeListOwner
                     top.Push(&Data::g.procs[i]);
             }
 
+            catCount[cat] = top.n;
             if (!top.n) continue;
 
             static const WCHAR* catNames[3] = { L"Apps", L"Background processes",
@@ -451,13 +474,7 @@ struct ProcessesPage : Page, ITreeListOwner
             {
                 static const WCHAR* catNames[3] = { L"Apps", L"Background processes",
                                                     L"Windows processes" };
-                int count = 0;
-                for (int i = 0; i < Data::g.procs.n; i++)
-                    if (Data::g.procs[i].pid != 0 &&
-                        Data::g.procs[i].category == cat &&
-                        MatchesSearch(Data::g.procs[i]))
-                        count++;
-                StringCchPrintfW(buf, cch, L"%s (%d)", catNames[cat], count);
+                StringCchPrintfW(buf, cch, L"%s (%d)", catNames[cat], catCount[cat]);
             }
             return;
         }
@@ -488,14 +505,14 @@ struct ProcessesPage : Page, ITreeListOwner
                 StringCchCopyW(buf, cch, L"Not responding");
             break;
         case PC_CPU:
-            FmtPct(p->cpuPct, buf, cch);
+            FmtPct(p->grpCpuPct, buf, cch);
             break;
         case PC_MEM:
-            FmtMemMB(p->memBytes, buf, cch);
+            FmtMemMB(p->grpMemBytes, buf, cch);
             break;
         case PC_DISK:
         {
-            double mbs = p->diskBps / (1024.0 * 1024.0);
+            double mbs = p->grpDiskBps / (1024.0 * 1024.0);
             StringCchPrintfW(buf, cch, L"%.1f MB/s", mbs < 0.05 ? 0.0 : mbs);
             break;
         }
@@ -511,10 +528,10 @@ struct ProcessesPage : Page, ITreeListOwner
         if (!p) return (RowCat(data) >= 0) ? -1.0 : 0.0;
         switch (col)
         {
-        case PC_CPU:  return p->cpuPct / 100.0;
+        case PC_CPU:  return p->grpCpuPct / 100.0;
         case PC_MEM:  return Data::g.memTotal ?
-                             (double)p->memBytes * 4.0 / Data::g.memTotal : 0;
-        case PC_DISK: return p->diskBps / (100.0 * 1024.0 * 1024.0);
+                             (double)p->grpMemBytes * 4.0 / Data::g.memTotal : 0;
+        case PC_DISK: return p->grpDiskBps / (100.0 * 1024.0 * 1024.0);
         case PC_NET:  return 0.0;
         }
         return -1.0;

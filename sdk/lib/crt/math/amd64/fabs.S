@@ -35,11 +35,9 @@ fabs:
     /* Clear sign bit in rax */
     btr rax, 63
 
-    /* Check for NAN */
-    mov r8, HEX(7FF0000000000000)
-    cmp rax, r8
-
-    /* If it is NAN, copy original value back to rax */
+    /* A NaN is returned as it came, sign included */
+    mov rdx, HEX(7FF0000000000000)
+    cmp rax, rdx
     cmova rax, rcx
 
 #if !defined(_MSC_VER) || (_MSC_VER >= 1916)

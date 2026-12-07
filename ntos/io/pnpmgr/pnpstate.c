@@ -1086,6 +1086,52 @@ PiAttachDeviceDrivers(
 
 #define SDDL_REVISION_1 1
 
+static
+PKEY_VALUE_FULL_INFORMATION
+PiQueryClassSecurity(
+    _In_ HANDLE InstanceKey)
+{
+    UNICODE_STRING ClassRootName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\Class");
+    UNICODE_STRING PropertiesName = RTL_CONSTANT_STRING(L"Properties");
+    PKEY_VALUE_FULL_INFORMATION ClassGuid, Security = NULL;
+    UNICODE_STRING GuidName;
+    HANDLE ClassRoot, ClassKey, PropertiesKey;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(IopGetRegistryValue(InstanceKey, REGSTR_VAL_CLASSGUID, &ClassGuid)))
+        return NULL;
+    if (ClassGuid->Type != REG_SZ || ClassGuid->DataLength < sizeof(WCHAR) || ClassGuid->DataLength > MAXUSHORT)
+    {
+        ExFreePool(ClassGuid);
+        return NULL;
+    }
+    GuidName.Buffer = (PWCHAR)((PUCHAR)ClassGuid + ClassGuid->DataOffset);
+    GuidName.Length = (USHORT)(ClassGuid->DataLength - sizeof(WCHAR));
+    GuidName.MaximumLength = (USHORT)ClassGuid->DataLength;
+    while (GuidName.Length && !GuidName.Buffer[GuidName.Length / sizeof(WCHAR) - 1])
+        GuidName.Length -= sizeof(WCHAR);
+
+    Status = IopOpenRegistryKeyEx(&ClassRoot, NULL, &ClassRootName, KEY_READ);
+    if (NT_SUCCESS(Status))
+    {
+        Status = IopOpenRegistryKeyEx(&ClassKey, ClassRoot, &GuidName, KEY_READ);
+        ZwClose(ClassRoot);
+    }
+    ExFreePool(ClassGuid);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+    Status = IopOpenRegistryKeyEx(&PropertiesKey, ClassKey, &PropertiesName, KEY_READ);
+    ZwClose(ClassKey);
+    if (!NT_SUCCESS(Status))
+        return NULL;
+    if (!NT_SUCCESS(IopGetRegistryValue(PropertiesKey, REGSTR_VAL_DEVICE_SECURITY_DESCRIPTOR, &Security)))
+        Security = NULL;
+    ZwClose(PropertiesKey);
+    return Security;
+}
+
 /* A security descriptor the device's registry holds covers every device object of its stack once its drivers are
  * added: its DACL, and its integrity label when it has one (SPDRP_SECURITY) */
 static
@@ -1120,8 +1166,9 @@ PiApplyDeviceSecurity(
     if (Information == NULL &&
         !NT_SUCCESS(IopGetRegistryValue(InstanceKey, REGSTR_VAL_DEVICE_SECURITY_DESCRIPTOR, &Information)))
     {
-        /* TODO: the class-wide security of Control\Class\{guid}\Properties is applied only by IoCreateDeviceSecure */
-        return STATUS_SUCCESS;
+        Information = PiQueryClassSecurity(InstanceKey);
+        if (Information == NULL)
+            return STATUS_SUCCESS;
     }
 
     Descriptor = (PUCHAR)Information + Information->DataOffset;
@@ -1290,7 +1337,7 @@ PiReleaseDeviceResources(
         DeviceNode->ResourceListTranslated = NULL;
     }
 
-    IopUpdateResourceMapForPnPDevice(DeviceNode);
+    IopUpdateControlKeyWithResources(DeviceNode);
 }
 
 /* The drivers attached above a PDO, held across the remove request that may leave them without a device */
@@ -1402,6 +1449,7 @@ PiProcessStartDevice(
     if (!NT_SUCCESS(Status))
     {
         PiSetDevNodeProblem(DeviceNode, CM_PROB_NORMAL_CONFLICT);
+        IopDeviceNodeSetUserFlag(DeviceNode, DNUF_NEED_RESTART);
         PiRemoveFailedStack(DeviceNode);
         return;
     }

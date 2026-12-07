@@ -8,14 +8,22 @@ add_subdirectory(werhandler)
 add_message_headers(ANSI FormatMessage.mc)
 
 list(APPEND SOURCE
+    CheckForReadOnlyResource.c
+    CommReadTimeout.c
     HeapGrowInPlace.c
+    LoadStringByReference.c
     ApiSetHosts.c
     ExportForwarders.c
+    IsValidRelativeSecurityDescriptor.c
+    LoadStringBase.c
+    NamedPipeAttribute.c
+    ObjectCreation.c
     PackageInfo.c
     BackupSemanticsAccess.c
     FileSecurityCache.c
     ActCtxDependencyVersions.c
     AlternateComputerNames.c
+    ReplacePartitionUnit.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c
@@ -48,14 +56,19 @@ list(APPEND SOURCE
     ConsoleCtrlCRead.c
     ConsoleFontInfo.c
     ConsoleInputSignal.c
+    ConsoleRepaintRate.c
     ConsoleRequestStress.c
     ConsoleDbcsCells.c
     ConsoleEchoWide.c
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
     ConsoleReadSharedInput.c
+    ConsoleScrollFill.c
     ConsoleVirtualTerminal.c
     CopyContext.c
+    CopyFile.c
+    ZeroFillExtend.c
+    OplockCreate.c
     CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
@@ -63,8 +76,12 @@ list(APPEND SOURCE
     CreateDirectoryRoot.c
     CreateFileDirectory.c
     CreateProcess.c
+    FatFileSecurity.c
+    BatchShellPath.c
+    JobCloseAssign.c
     ProcessImageRename.c
     PipeRelisten.c
+    PipeZeroLengthRead.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
@@ -113,6 +130,7 @@ list(APPEND SOURCE
     GetSystemWow64Directory.c
     GetTempFileName.c
     GetTempPath2.c
+    GetThreadSelectorEntry.c
     GetThreadTimes.c
     GetUILanguageInfo.c
     GetVolumeInformation.c
@@ -143,6 +161,7 @@ list(APPEND SOURCE
     ProcessMitigationPolicy.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
+    VirtualUnlock.c
     SataDiskAddress.c
     SandboxLaunch.c
     SecurityBaseApis.c
@@ -156,6 +175,7 @@ list(APPEND SOURCE
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c
     StdHandleInheritance.c
+    StdHandleStartupFlags.c
     StreamRename.c
     StrippedImageLayout.c
     PosixRename.c
@@ -163,6 +183,7 @@ list(APPEND SOURCE
     lstrcpynW.c
     lstrlen.c
     MaximumProcessorCount.c
+    MulDiv.c
     MuiResources.c
     MultiByteToWideChar.c
     NamedPipeClientComputerName.c
@@ -180,7 +201,9 @@ list(APPEND SOURCE
     ProcessAffinityUpdateMode.c
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
+    PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
+    PseudoConsoleVtOutput.c
     PssSnapshot.c
     PssWalk.c
     PrivMoveFileIdentityW.c
@@ -219,12 +242,16 @@ list(APPEND SOURCE
     SystemFirmwareAcpi.c
     AcpiRegistryTables.c
     ProcessTokenSession.c
+    IsProcessCritical.c
     LimitedProcessQueries.c
     SystemFileCacheSize.c
     SecureBootFlag.c
     TerminateProcess.c
     TerminateThread.c
+    ThreadpoolPriority.c
     TlsFree.c
+    ToolhelpSnapshot.c
+    ProgramFilesShortName.c
     ExitedClientId.c
     ExitedProcessImage.c
     ThreadKernelStack.c
@@ -243,11 +270,13 @@ list(APPEND SOURCE
     TransactedFileApis.c
     ProcessorEfficiency.c
     TunnelCache.c
+    UEFIBootOption.c
     UEFIFirmware.c
     VolumeMountPoints.c
     WaitFileHandle.c
     WaitForMultipleObjects.c
     WakeIdleProcessor.c
+    WorkItemException.c
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c
@@ -277,7 +306,7 @@ add_executable(kernel32_apitest
 target_link_libraries(kernel32_apitest wine ${PSEH_LIB})
 set_module_type(kernel32_apitest win32cui)
 add_delay_importlibs(kernel32_apitest advapi32 shlwapi)
-add_importlibs(kernel32_apitest advapi32 netapi32 user32 msvcrt kernel32 ntdll)
+add_importlibs(kernel32_apitest advapi32 netapi32 user32 gdi32 msvcrt kernel32 ntdll)
 add_dependencies(kernel32_apitest FormatMessage)
 add_pch(kernel32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET kernel32_apitest)

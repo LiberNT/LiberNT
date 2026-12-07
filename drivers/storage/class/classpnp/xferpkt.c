@@ -1385,7 +1385,7 @@ VOID SetupModeSenseTransferPacket(TRANSFER_PACKET *Pkt,
         pCdb->MODE_SENSE.OperationCode = SCSIOP_MODE_SENSE;
         pCdb->MODE_SENSE.PageCode = PageMode;
         pCdb->MODE_SENSE.SubPageCode = SubPage;
-        pCdb->MODE_SENSE.Pc = PageControl;
+        pCdb->MODE_SENSE.Pc = (PageControl > 3) ? (PageControl >> 6) : PageControl;
         pCdb->MODE_SENSE.AllocationLength = (UCHAR)ModeSenseBufferLen;
     }
 

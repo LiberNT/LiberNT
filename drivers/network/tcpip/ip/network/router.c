@@ -551,7 +551,8 @@ VOID RouterRemoveRoutesForInterface(PIP_INTERFACE Interface)
     TcpipReleaseSpinLock(&FIBLock, OldIrql);
 }
 
-NTSTATUS RouterRemoveRoute(PIP_ADDRESS Target, PIP_ADDRESS Router)
+NTSTATUS RouterRemoveRoute(PIP_INTERFACE Interface, PIP_ADDRESS Target,
+                           PIP_ADDRESS Mask, PIP_ADDRESS Router)
 /*
  * FUNCTION: Removes a route from the Forward Information Base (FIB)
  * ARGUMENTS:
@@ -583,8 +584,8 @@ NTSTATUS RouterRemoveRoute(PIP_ADDRESS Target, PIP_ADDRESS Router)
 
         NCE   = Current->Router;
 
-	if( AddrIsEqual( &Current->NetworkAddress, Target ) &&
-	    AddrIsEqual( &NCE->Address, Router ) ) {
+	if (NCE->Interface == Interface && AddrIsEqual(&Current->Netmask, Mask) &&
+            AddrIsEqual(&Current->NetworkAddress, Target) && AddrIsEqual(&NCE->Address, Router)) {
 	    Found = TRUE;
 	    break;
 	}
@@ -605,7 +606,7 @@ NTSTATUS RouterRemoveRoute(PIP_ADDRESS Target, PIP_ADDRESS Router)
     TI_DbgPrint(DEBUG_ROUTER, ("Leaving\n"));
 
     if (!Found)
-        return STATUS_UNSUCCESSFUL;
+        return STATUS_NOT_FOUND;
     TiSignalChange();
     return STATUS_SUCCESS;
 }

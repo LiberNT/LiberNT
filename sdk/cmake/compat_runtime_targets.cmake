@@ -380,6 +380,7 @@ set(COMPAT_RUNTIME_MODULES
     vcruntime140
     verifier
     version
+    virtdisk
     vssapi
     vulkan-1
     wbemdisp

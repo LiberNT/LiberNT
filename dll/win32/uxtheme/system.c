@@ -960,6 +960,12 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
 
     if (flags & ~OTD_NONCLIENT)
         FIXME("unhandled flags: %lx\n", flags & ~OTD_NONCLIENT);
+
+    if (!pszClassList[0])
+    {
+        SetLastError(E_INVALIDARG);
+        return NULL;
+    }
 #else
     if (flags)
         FIXME("unhandled flags: %lx\n", flags);
@@ -1788,6 +1794,9 @@ BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
  */
 BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
 {
+    DWORD error;
+    BOOLEAN previous;
+
     TRACE("%p %d\n", hwnd, allow);
 
     if (!IsWindow(hwnd))
@@ -1795,10 +1804,18 @@ BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    error = GetLastError();
     if (allow)
-        return SetPropW(hwnd, szAllowDarkModeProp, (HANDLE)1);
-    RemovePropW(hwnd, szAllowDarkModeProp);
-    return TRUE;
+    {
+        previous = GetPropW(hwnd, szAllowDarkModeProp) != NULL;
+        if (!SetPropW(hwnd, szAllowDarkModeProp, (HANDLE)1))
+            return FALSE;
+    }
+    else
+        previous = RemovePropW(hwnd, szAllowDarkModeProp) != NULL;
+
+    SetLastError(error);
+    return previous;
 }
 
 /**********************************************************************
@@ -1832,9 +1849,12 @@ void WINAPI FlushMenuThemes(void)
  */
 BOOLEAN WINAPI IsDarkModeAllowedForWindow(HWND hwnd)
 {
+    LONG mode = ReadAcquire(&g_PreferredAppMode);
+
     TRACE("%p\n", hwnd);
 
-    return IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
+    return (mode == PreferredAppModeAllowDark || mode == PreferredAppModeForceDark) &&
+           IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
 }
 
 /**********************************************************************

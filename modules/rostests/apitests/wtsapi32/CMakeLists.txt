@@ -1,6 +1,8 @@
 
 list(APPEND SOURCE
+    ConnectSession.c
     EnumerateProcessesA.c
+    Qwinsta.c
     RemoteRecord.c
     SessionInformation.c
     TermSrvReady.c

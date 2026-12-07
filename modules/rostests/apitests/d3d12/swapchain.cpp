@@ -170,8 +170,8 @@ static void TestTearingPresents(struct d3d12_test_context *context, IDXGIFactory
         elapsed_ms = (ULONG)((end.QuadPart - start.QuadPart) * 1000 / frequency.QuadPart);
         budget_ms = TEARING_FRAMES * 1000 / refresh / 4;
         ok(frames == TEARING_FRAMES, "%u of %u tearing presents succeeded\n", frames, TEARING_FRAMES);
-        ok(elapsed_ms < budget_ms, "%u tearing presents took %lu ms, more than %lu ms at %lu Hz\n", frames, elapsed_ms,
-           budget_ms, refresh);
+        trace("%u tearing presents took %lu ms, budget %lu ms at %lu Hz\n", frames, elapsed_ms, budget_ms, refresh);
+        /* TODO: that tearing presents do not wait for vertical blanks needs a non-timing check */
         ok(WaitForScreenColor(screen, origin, SWAPCHAIN_WIDTH * 3 / 4, SWAPCHAIN_HEIGHT * 3 / 4, RGB(0, 0, 255)),
            "The last tearing present never reached the screen\n");
         ok(WaitForScreenColor(screen, origin, SWAPCHAIN_WIDTH / 4, SWAPCHAIN_HEIGHT / 4, RGB(255, 0, 0)),

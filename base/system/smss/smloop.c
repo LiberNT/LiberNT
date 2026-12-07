@@ -270,8 +270,7 @@ SmpStopCsr(IN PSM_API_MSG SmApiMsg,
     ULONG MuSessionId = SmApiMsg->u.StopCsr.MuSessionId;
     NTSTATUS Status;
 
-    /* TODO: the boot session cannot be stopped while _main waits on its processes */
-    if (MuSessionId == 0 || MuSessionId == SmpBootMuSessionId)
+    if (MuSessionId == 0)
         return STATUS_INVALID_PARAMETER;
 
     RtlEnterCriticalSection(&SmpMuSessionLock);

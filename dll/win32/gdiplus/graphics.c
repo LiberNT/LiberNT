@@ -52,6 +52,15 @@ GpStatus gdi_dc_acquire(GpGraphics *graphics, HDC *hdc)
     if (graphics->hdc != NULL)
     {
         *hdc = graphics->hdc;
+#ifdef __REACTOS__
+        /* Drawing goes to the DIB the graphics was made over, even after the DC selected another bitmap */
+        if (!graphics->hdc_refs && graphics->dib_bitmap && GetObjectType(graphics->dib_bitmap) == OBJ_BITMAP &&
+            GetCurrentObject(graphics->hdc, OBJ_BITMAP) != graphics->dib_bitmap)
+        {
+            assert(!graphics->dib_restore);
+            graphics->dib_restore = SelectObject(graphics->hdc, graphics->dib_bitmap);
+        }
+#endif
         graphics->hdc_refs++;
         return Ok;
     }
@@ -72,6 +81,13 @@ void gdi_dc_release(GpGraphics *graphics, HDC hdc)
 {
     assert(graphics->hdc_refs > 0);
     graphics->hdc_refs--;
+#ifdef __REACTOS__
+    if (!graphics->hdc_refs && graphics->dib_restore)
+    {
+        SelectObject(hdc, graphics->dib_restore);
+        graphics->dib_restore = NULL;
+    }
+#endif
 
     if (graphics->owndc && !graphics->hdc_refs)
     {
@@ -438,6 +454,10 @@ static GpStatus get_graphics_device_bounds(GpGraphics* graphics, GpRectF* rect)
         rect->Y = 0;
 
         hbmp = GetCurrentObject(graphics->hdc, OBJ_BITMAP);
+#ifdef __REACTOS__
+        if (graphics->dib_bitmap && GetObjectType(graphics->dib_bitmap) == OBJ_BITMAP)
+            hbmp = graphics->dib_bitmap;
+#endif
         if (hbmp && GetObjectW(hbmp, sizeof(bmp), &bmp))
         {
             rect->Width = bmp.bmWidth;
@@ -2957,6 +2977,11 @@ GpStatus WINGDIPAPI GdipCreateFromHDC2(HDC hdc, HANDLE hDevice, GpGraphics **gra
     {
         (*graphics)->alpha_hdc = 1;
     }
+#ifdef __REACTOS__
+    /* FIXME: the DIB is kept by handle, so a handle reused after the app deletes it would be drawn into */
+    if (hbitmap && GetObjectType(hdc) == OBJ_MEMDC && GetObjectW(hbitmap, sizeof(dib), &dib) == sizeof(dib))
+        (*graphics)->dib_bitmap = hbitmap;
+#endif
 
     (*graphics)->hdc = hdc;
     (*graphics)->hwnd = WindowFromDC(hdc);
@@ -6594,6 +6619,11 @@ GpStatus gdip_format_string(GpGraphics *graphics, HDC hdc,
 
     while(sum < length){
         font_link_get_text_extent_point(&info, sum, length - sum, nwidth, &fit, &line_width);
+#ifdef __REACTOS__
+        /* A line holds at least its first character, even when the layout is narrower than it */
+        if (fit == 0 && rect->Width > 0.0f)
+            fit = (IS_HIGH_SURROGATE(stringdup[sum]) && sum + 1 < length && IS_LOW_SURROGATE(stringdup[sum + 1])) ? 2 : 1;
+#endif
         fitcpy = fit;
 
         if(fit == 0)
@@ -6768,6 +6798,10 @@ void transform_properties(GpGraphics *graphics, GDIPCONST GpMatrix *matrix, BOOL
 struct measure_ranges_args {
     GpRegion **regions;
     REAL rel_width, rel_height;
+#ifdef __REACTOS__
+    BOOL clip;
+    REAL clip_left, clip_right;
+#endif
 };
 
 static GpStatus measure_ranges_callback(struct gdip_format_string_info *info)
@@ -6794,6 +6828,19 @@ static GpStatus measure_ranges_callback(struct gdip_format_string_info *info)
 
             font_link_get_text_extent_point(info, info->index, range_end - info->index, (REAL)INT_MAX, NULL, &range_width);
             range_rect.Width = (info->bounds->X + range_width) / args->rel_width - range_rect.X;
+#ifdef __REACTOS__
+            /* With clipping, a range is cut to the layout rectangle */
+            if (args->clip)
+            {
+                REAL left = max(range_rect.X, args->clip_left);
+                REAL right = min(range_rect.X + range_rect.Width, args->clip_right);
+
+                if (right <= left)
+                    continue;
+                range_rect.X = left;
+                range_rect.Width = right - left;
+            }
+#endif
 
             stat = GdipCombineRegionRect(args->regions[i], &range_rect, CombineModeUnion);
             if (stat != Ok)
@@ -6849,6 +6896,11 @@ GpStatus WINGDIPAPI GdipMeasureCharacterRanges(GpGraphics* graphics,
 
         TRACE("bounds %s\n", debugstr_rectf(&bounds));
 
+#ifdef __REACTOS__
+        /* Ranges are aligned by the height of their lines, without the bottom margin of the measured bounds */
+        if (bounds.Height > 0.0f && !stringFormat->generic_typographic)
+            bounds.Height -= get_font_em_world(graphics, font) / 8.0f;
+#endif
         if (stringFormat->line_align == StringAlignmentCenter)
             offsety = (layoutRect->Height - bounds.Height) / 2.0f;
         else if (stringFormat->line_align == StringAlignmentFar)
@@ -6866,6 +6918,9 @@ GpStatus WINGDIPAPI GdipMeasureCharacterRanges(GpGraphics* graphics,
     if (scaled_rect.Width == 0.0f &&
         (stringFormat->align == StringAlignmentCenter || stringFormat->align == StringAlignmentFar))
         scaled_rect.X -= margin_x * args.rel_width * stringFormat->align;
+    /* Far-aligned ranges end at the far edge of the layout, without the trailing margin */
+    if (stringFormat->align == StringAlignmentFar)
+        scaled_rect.X += margin_x * args.rel_width;
 #endif
     if (scaled_rect.Width >= 0.5f)
     {
@@ -6894,6 +6949,11 @@ GpStatus WINGDIPAPI GdipMeasureCharacterRanges(GpGraphics* graphics,
     }
 
     args.regions = regions;
+#ifdef __REACTOS__
+    args.clip = !(stringFormat->attr & StringFormatFlagsNoClip) && layoutRect->Width > 0.0f;
+    args.clip_left = layoutRect->X;
+    args.clip_right = layoutRect->X + layoutRect->Width;
+#endif
 
     gdi_transform_acquire(graphics);
 
@@ -6997,8 +7057,14 @@ GpStatus WINGDIPAPI GdipMeasureString(GpGraphics *graphics,
     if (scaled_rect.Width >= 0.5)
     {
         scaled_rect.Width -= margin_x * 2.0 * args.rel_width;
+#ifdef __REACTOS__
+        /* Narrower than the margins still lays out the first character of each line */
+        if (scaled_rect.Width < 0.5)
+            scaled_rect.Width = 0.5;
+#else
         if (scaled_rect.Width < 0.5) /* doesn't fit */
             goto end;
+#endif
     }
 
     if (scaled_rect.Width >= 1 << 23) scaled_rect.Width = 1 << 23;
@@ -7037,6 +7103,11 @@ GpStatus WINGDIPAPI GdipMeasureString(GpGraphics *graphics,
         if (rect->Height > 0.0f && bounds->Height > rect->Height &&
             !(format && (format->attr & StringFormatFlagsNoClip)))
             bounds->Height = rect->Height;
+#ifdef __REACTOS__
+        if (rect->Width > 0.0f && bounds->Width > rect->Width &&
+            !(format && (format->attr & StringFormatFlagsNoClip)))
+            bounds->Width = rect->Width;
+#endif
     }
 
     if (lines && format)
@@ -7068,7 +7139,9 @@ GpStatus WINGDIPAPI GdipMeasureString(GpGraphics *graphics,
 
     SelectObject(hdc, oldfont);
     DeleteObject(gdifont);
+#ifndef __REACTOS__
 end:
+#endif
     if (temp_hdc)
         DeleteDC(temp_hdc);
     else
@@ -8653,7 +8726,11 @@ GpStatus WINGDIPAPI GdipMeasureDriverString(GpGraphics *graphics, GDIPCONST UINT
             y = positions[i].Y;
         }
 
+#ifdef __REACTOS__
+        GetCharABCWidthsI(hdc, glyph_indices[i], 1, NULL, &abc);
+#else
         GetCharABCWidthsW(hdc, glyph_indices[i], glyph_indices[i], &abc);
+#endif
         char_width = abc.abcA + abc.abcB + abc.abcC;
 
         if (min_y > y - ascent) min_y = y - ascent;

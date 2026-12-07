@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #include <internal/dump.h>
 #include <ntdddisk.h>
 #include <ntddstor.h>
@@ -212,7 +213,7 @@ static VOID KdpDisplayCrashDumpProgress(_In_ ULONG Percent)
 static VOID KdpPollBreakInDuringDump(_In_ ULONG64 PagesWritten)
 {
 #ifndef _WINKD_
-    if (((PagesWritten % KDP_DUMP_BREAKIN_POLL_PAGES) == 0) && KdBugCheckBreakInPending())
+    if (((PagesWritten % KDP_DUMP_BREAKIN_POLL_PAGES) == 0) && !KdpExternalDebugger() && KdBugCheckBreakInPending())
         DbgBreakPointWithStatus(DBG_STATUS_BUGCHECK_FIRST);
 #else
     UNREFERENCED_PARAMETER(PagesWritten);

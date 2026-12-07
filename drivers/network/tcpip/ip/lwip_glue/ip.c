@@ -45,7 +45,8 @@ LibIPInsertPacket(void *ifarg,
 
         RtlCopyMemory(p->payload, data, p->len);
 
-        ((PNETIF)ifarg)->input(p, (PNETIF)ifarg);
+        if (((PNETIF)ifarg)->input(p, (PNETIF)ifarg) != ERR_OK)
+            pbuf_free(p);
     }
 }
 

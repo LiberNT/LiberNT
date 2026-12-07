@@ -1043,6 +1043,9 @@ PAGER_StyleChanged(PAGER_INFO *infoPtr, WPARAM wStyleType, const STYLESTRUCT *lp
     {
         PAGER_RecalcSize(infoPtr);
     }
+#ifdef __REACTOS__
+    RedrawWindow(infoPtr->hwndSelf, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+#endif
 
     return 0;
 }

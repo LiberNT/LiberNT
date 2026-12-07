@@ -33,8 +33,8 @@
 #include "wtsapi32.h"
 #include <libernt/wtssession.h>
 #ifdef __REACTOS__
-#include <ntsecapi.h>
 #include "winreg.h"
+#include "winsvc.h"
 #include <remoteconsole.h>
 #endif
 #include "wine/debug.h"
@@ -55,13 +55,109 @@ void WINAPI WTSCloseServer(HANDLE hServer)
  */
 BOOL WINAPI WTSConnectSessionA(ULONG LogonId, ULONG TargetLogonId, PSTR pPassword, BOOL bWait)
 {
-   FIXME("Stub %ld %ld (%s) %d\n", LogonId, TargetLogonId, debugstr_a(pPassword), bWait);
-   return TRUE;
+    WCHAR *password = NULL;
+    BOOL ret;
+    int len = 0;
+
+    TRACE("%ld %ld %d\n", LogonId, TargetLogonId, bWait);
+    if (pPassword)
+    {
+        len = MultiByteToWideChar(CP_ACP, 0, pPassword, -1, NULL, 0);
+        if (!len)
+            return FALSE;
+        if (!(password = malloc(len * sizeof(WCHAR))))
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+        MultiByteToWideChar(CP_ACP, 0, pPassword, -1, password, len);
+    }
+    ret = WTSConnectSessionW(LogonId, TargetLogonId, password, bWait);
+    if (password)
+    {
+        SecureZeroMemory(password, len * sizeof(WCHAR));
+        free(password);
+    }
+    return ret;
 }
 
 /************************************************************
  *                WTSConnectSessionW  (WTSAPI32.@)
  */
+#ifdef __REACTOS__
+/* The RDP server, which runs in session 0, decides from the caller's identity */
+static BOOL wts_session_control(SESSION_CONTROL_MESSAGE *message)
+{
+    DWORD bytes, mode = PIPE_READMODE_MESSAGE;
+    ULONG server_session = MAXDWORD;
+    HANDLE pipe;
+    BOOL done;
+
+    pipe = CreateFileW(SESSION_CONTROL_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                       SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+    if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(SESSION_CONTROL_PIPE, 60000))
+        pipe = CreateFileW(SESSION_CONTROL_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+    if (pipe == INVALID_HANDLE_VALUE)
+    {
+        SecureZeroMemory(message->Password, sizeof(message->Password));
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    done = GetNamedPipeServerSessionId(pipe, &server_session) && server_session == 0 &&
+           SetNamedPipeHandleState(pipe, &mode, NULL, NULL) &&
+           WriteFile(pipe, message, sizeof(*message), &bytes, NULL) &&
+           ReadFile(pipe, message, sizeof(*message), &bytes, NULL) && bytes == sizeof(*message);
+    CloseHandle(pipe);
+    SecureZeroMemory(message->Password, sizeof(message->Password));
+    if (!done)
+    {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (message->Status != ERROR_SUCCESS)
+    {
+        SetLastError(message->Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL WINAPI WTSConnectSessionW(ULONG LogonId, ULONG TargetLogonId, PWSTR pPassword, BOOL bWait)
+{
+    SESSION_CONTROL_MESSAGE message = { SESSION_CONTROL_CONNECT };
+
+    TRACE("%ld %ld %d\n", LogonId, TargetLogonId, bWait);
+    message.Session = LogonId;
+    message.Target = TargetLogonId;
+    if (TargetLogonId == WTS_CURRENT_SESSION && !ProcessIdToSessionId(GetCurrentProcessId(), &message.Target))
+        return FALSE;
+    if (pPassword)
+        lstrcpynW(message.Password, pPassword, ARRAY_SIZE(message.Password));
+    else
+        message.Flags = SESSION_CONTROL_NO_PASSWORD;
+    return wts_session_control(&message);
+}
+
+/************************************************************
+ *                WTSDisconnectSession  (WTSAPI32.@)
+ */
+BOOL WINAPI WTSDisconnectSession(HANDLE hServer, DWORD SessionId, BOOL bWait)
+{
+    SESSION_CONTROL_MESSAGE message = { SESSION_CONTROL_DISCONNECT };
+
+    TRACE("%p 0x%08lx %d\n", hServer, SessionId, bWait);
+    if (hServer != WTS_CURRENT_SERVER_HANDLE)
+    {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    message.Session = SessionId;
+    if (SessionId == WTS_CURRENT_SESSION && !ProcessIdToSessionId(GetCurrentProcessId(), &message.Session))
+        return FALSE;
+    return wts_session_control(&message);
+}
+#else
 BOOL WINAPI WTSConnectSessionW(ULONG LogonId, ULONG TargetLogonId, PWSTR pPassword, BOOL bWait)
 {
    FIXME("Stub %ld %ld (%s) %d\n", LogonId, TargetLogonId, debugstr_w(pPassword), bWait);
@@ -76,6 +172,7 @@ BOOL WINAPI WTSDisconnectSession(HANDLE hServer, DWORD SessionId, BOOL bWait)
     FIXME("Stub %p 0x%08lx %d\n", hServer, SessionId, bWait);
     return TRUE;
 }
+#endif
 
 /************************************************************
  *                WTSEnableChildSessions  (WTSAPI32.@)
@@ -529,74 +626,52 @@ static BOOL wts_session_exists(DWORD session_id)
     return FALSE;
 }
 
-static BOOL wts_is_session_user_sid(PSID sid)
+/* The local session manager in session 0 keeps the user and the remote connection of each session */
+static BOOL wts_session_state_call(SESSION_STATE_MESSAGE *message)
 {
-    static const SID_IDENTIFIER_AUTHORITY nt_authority = { SECURITY_NT_AUTHORITY };
+    DWORD bytes, mode = PIPE_READMODE_MESSAGE;
+    ULONG server_session = MAXDWORD;
+    HANDLE pipe;
+    BOOL done;
 
-    if (!sid || !IsValidSid(sid))
+    pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                       SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+    if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(SESSION_STATE_PIPE, 5000))
+        pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+    if (pipe == INVALID_HANDLE_VALUE)
         return FALSE;
-    if (memcmp(GetSidIdentifierAuthority(sid), &nt_authority, sizeof(nt_authority)))
-        return TRUE;
-    if (!*GetSidSubAuthorityCount(sid))
-        return FALSE;
+    done = GetNamedPipeServerSessionId(pipe, &server_session) && server_session == 0 &&
+           SetNamedPipeHandleState(pipe, &mode, NULL, NULL) &&
+           WriteFile(pipe, message, sizeof(*message), &bytes, NULL) &&
+           ReadFile(pipe, message, sizeof(*message), &bytes, NULL) && bytes == sizeof(*message);
+    CloseHandle(pipe);
+    return done;
+}
 
-    switch (*GetSidSubAuthority(sid, 0))
-    {
-        case SECURITY_LOCAL_SYSTEM_RID:
-        case SECURITY_LOCAL_SERVICE_RID:
-        case SECURITY_NETWORK_SERVICE_RID:
-        case SECURITY_WINDOW_MANAGER_BASE_RID:
-        case SECURITY_UMFD_BASE_RID:
-            return FALSE;
-    }
+static BOOL wts_query_session_state(DWORD session_id, SESSION_STATE_MESSAGE *message)
+{
+    memset(message, 0, sizeof(*message));
+    message->Code = SESSION_STATE_QUERY;
+    message->Session = session_id;
+    if (!session_id || !wts_session_state_call(message) || message->Status != ERROR_SUCCESS)
+        return FALSE;
+    message->UserName[ARRAY_SIZE(message->UserName) - 1] = 0;
+    message->Domain[ARRAY_SIZE(message->Domain) - 1] = 0;
     return TRUE;
 }
 
-static void wts_copy_lsa_string(WCHAR *dst, SIZE_T dst_count, const LSA_UNICODE_STRING *src)
-{
-    SIZE_T length = src->Buffer ? src->Length / sizeof(WCHAR) : 0;
-
-    if (length >= dst_count)
-        length = dst_count - 1;
-    if (length)
-        memcpy(dst, src->Buffer, length * sizeof(WCHAR));
-    dst[length] = 0;
-}
-
-/* FIXME: the interactive user of a session comes from the LSA logon sessions; Windows keeps it in the local session manager */
 static BOOL wts_get_session_user(DWORD session_id, WTS_SESSION_USER *user)
 {
-    PSECURITY_LOGON_SESSION_DATA data;
-    PLUID logon_ids = NULL;
-    ULONG logon_count = 0, i;
-    BOOL found = FALSE;
+    SESSION_STATE_MESSAGE message;
 
-    if (LsaEnumerateLogonSessions(&logon_count, &logon_ids) != STATUS_SUCCESS)
+    if (!wts_query_session_state(session_id, &message) || !(message.Flags & SESSION_STATE_HAS_USER))
         return FALSE;
-
-    for (i = 0; i < logon_count; ++i)
-    {
-        data = NULL;
-        if (LsaGetLogonSessionData(&logon_ids[i], &data) != STATUS_SUCCESS || !data)
-            continue;
-        if (data->Session == session_id &&
-            (data->LogonType == Interactive ||
-             data->LogonType == RemoteInteractive ||
-             data->LogonType == CachedInteractive ||
-             data->LogonType == CachedRemoteInteractive) &&
-            wts_is_session_user_sid(data->Sid) &&
-            (!found || data->LogonTime.QuadPart > user->LogonTime.QuadPart))
-        {
-            user->LogonId = data->LogonId;
-            user->LogonTime = data->LogonTime;
-            wts_copy_lsa_string(user->UserName, ARRAY_SIZE(user->UserName), &data->UserName);
-            wts_copy_lsa_string(user->Domain, ARRAY_SIZE(user->Domain), &data->LogonDomain);
-            found = TRUE;
-        }
-        LsaFreeReturnBuffer(data);
-    }
-    LsaFreeReturnBuffer(logon_ids);
-    return found;
+    user->LogonId = message.LogonId;
+    user->LogonTime = message.LogonTime;
+    lstrcpynW(user->UserName, message.UserName, ARRAY_SIZE(user->UserName));
+    lstrcpynW(user->Domain, message.Domain, ARRAY_SIZE(user->Domain));
+    return TRUE;
 }
 
 typedef struct
@@ -606,30 +681,18 @@ typedef struct
     DWORD state;
 } WTS_REMOTE_RECORD;
 
-/* FIXME: Windows keeps the state of a remote connection in the local session manager; here Winlogon records it */
 static BOOL wts_get_remote_record(DWORD session_id, WTS_REMOTE_RECORD *record)
 {
-    WCHAR key_name[MAX_PATH];
-    DWORD size, type;
-    HKEY key;
-    BOOL found;
+    SESSION_STATE_MESSAGE message;
 
-    swprintf(key_name, ARRAY_SIZE(key_name), L"%s\\%lu", REMOTE_CONSOLE_KEY, session_id);
-    if (!session_id || RegOpenKeyExW(HKEY_LOCAL_MACHINE, key_name, 0, KEY_QUERY_VALUE, &key))
-        return FALSE;
     memset(record, 0, sizeof(*record));
-    size = sizeof(record->station) - sizeof(WCHAR);
-    found = !RegQueryValueExW(key, L"WinStationName", NULL, &type, (BYTE *)record->station, &size) && type == REG_SZ;
-    size = sizeof(record->protocol);
-    found = found && !RegQueryValueExW(key, L"ProtocolType", NULL, &type, (BYTE *)&record->protocol, &size) &&
-            type == REG_DWORD && size == sizeof(record->protocol);
-    size = sizeof(record->state);
-    found = found && !RegQueryValueExW(key, L"ConnectState", NULL, &type, (BYTE *)&record->state, &size) &&
-            type == REG_DWORD && size == sizeof(record->state);
-    RegCloseKey(key);
-    if (!found)
-        memset(record, 0, sizeof(*record));
-    return found;
+    if (!wts_query_session_state(session_id, &message) || !(message.Flags & SESSION_STATE_REMOTE_PRESENT))
+        return FALSE;
+    if (message.Flags & SESSION_STATE_REMOTE_CONNECTED)
+        swprintf(record->station, ARRAY_SIZE(record->station), L"RDP-Tcp#%lu", message.Connection);
+    record->protocol = 2;
+    record->state = (message.Flags & SESSION_STATE_REMOTE_CONNECTED) ? WTSActive : WTSDisconnected;
+    return TRUE;
 }
 
 static WTS_CONNECTSTATE_CLASS wts_session_state(DWORD session_id, BOOL has_user)
@@ -657,10 +720,36 @@ static void wts_session_station(DWORD session_id, WCHAR *station, DWORD count)
         lstrcpynW(station, L"", count);
 }
 
+#define WTS_RDP_LISTENER_ID 65536
+
+/* The Remote Desktop listener is listed while the RDP server takes connections */
+static BOOL wts_rdp_listening(void)
+{
+    SERVICE_STATUS status = { 0 };
+    SC_HANDLE manager, service;
+    DWORD deny = 1, size = sizeof(deny);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", L"fDenyTSConnections",
+                     RRF_RT_REG_DWORD, NULL, &deny, &size) || deny)
+        return FALSE;
+    manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (!manager)
+        return FALSE;
+    service = OpenServiceW(manager, L"LiberNTRDPServer", SERVICE_QUERY_STATUS);
+    if (service)
+    {
+        QueryServiceStatus(service, &status);
+        CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
+    return status.dwCurrentState == SERVICE_RUNNING;
+}
+
 BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
         PWTS_SESSION_INFOW *session_info, DWORD *count)
 {
     ULONG sessions[64], session_count = 0, i;
+    BOOL listening;
     WTS_SESSION_USER user;
     WTS_SESSION_INFOW *info;
     WCHAR *name;
@@ -671,14 +760,15 @@ BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
 
     if (!wts_get_session_ids(sessions, ARRAY_SIZE(sessions), &session_count))
         return FALSE;
+    listening = wts_rdp_listening();
 
-    if (!(info = malloc(session_count * (sizeof(*info) + (WINSTATIONNAME_LENGTH + 1) * sizeof(WCHAR)))))
+    if (!(info = malloc((session_count + listening) * (sizeof(*info) + (WINSTATIONNAME_LENGTH + 1) * sizeof(WCHAR)))))
     {
         SetLastError(ERROR_OUTOFMEMORY);
         return FALSE;
     }
 
-    name = (WCHAR *)(info + session_count);
+    name = (WCHAR *)(info + session_count + listening);
     for (i = 0; i < session_count; ++i)
     {
         info[i].SessionId = sessions[i];
@@ -687,9 +777,16 @@ BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
         wts_session_station(sessions[i], name, WINSTATIONNAME_LENGTH + 1);
         name += WINSTATIONNAME_LENGTH + 1;
     }
+    if (listening)
+    {
+        info[i].SessionId = WTS_RDP_LISTENER_ID;
+        info[i].State = WTSListen;
+        info[i].pWinStationName = name;
+        lstrcpynW(name, L"RDP-Tcp", WINSTATIONNAME_LENGTH + 1);
+    }
 
     *session_info = info;
-    *count = session_count;
+    *count = session_count + listening;
     return TRUE;
 }
 #else
@@ -1042,49 +1139,12 @@ static BOOL wts_caller_has_tcb(void)
     return enabled;
 }
 
-/* FIXME: Windows hands out the token the local session manager kept at logon; here it is duplicated from a process of that logon */
-static BOOL wts_duplicate_logon_token(DWORD session_id, const LUID *logon_id, PHANDLE token)
-{
-    SYSTEM_PROCESS_INFORMATION *nt_info, *nt_process;
-    TOKEN_STATISTICS statistics;
-    HANDLE process, process_token;
-    DWORD size;
-    BOOL found = FALSE;
-
-    if (!(nt_info = wts_query_processes()))
-        return FALSE;
-
-    for (nt_process = nt_info; nt_process && !found; nt_process = wts_next_process(nt_process))
-    {
-        if (nt_process->SessionId != session_id || !nt_process->UniqueProcessId)
-            continue;
-        if (!(process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, HandleToUlong(nt_process->UniqueProcessId))))
-            continue;
-        if (OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &process_token))
-        {
-            if (GetTokenInformation(process_token, TokenStatistics, &statistics, sizeof(statistics), &size) &&
-                statistics.AuthenticationId.LowPart == logon_id->LowPart &&
-                statistics.AuthenticationId.HighPart == logon_id->HighPart)
-            {
-                found = DuplicateTokenEx(process_token, MAXIMUM_ALLOWED, NULL, SecurityImpersonation, TokenPrimary, token);
-            }
-            CloseHandle(process_token);
-        }
-        CloseHandle(process);
-    }
-    free(nt_info);
-
-    if (!found)
-        SetLastError(ERROR_NO_TOKEN);
-    return found;
-}
-
 /************************************************************
  *                WTSQueryUserToken (WTSAPI32.@)
  */
 BOOL WINAPI WTSQueryUserToken(ULONG session_id, PHANDLE token)
 {
-    WTS_SESSION_USER user;
+    SESSION_STATE_MESSAGE message;
 
     TRACE("%lu %p\n", session_id, token);
 
@@ -1100,12 +1160,21 @@ BOOL WINAPI WTSQueryUserToken(ULONG session_id, PHANDLE token)
     }
     if (session_id == WTS_CURRENT_SESSION && !ProcessIdToSessionId(GetCurrentProcessId(), &session_id))
         return FALSE;
-    if (!session_id || !wts_get_session_user(session_id, &user))
+    memset(&message, 0, sizeof(message));
+    message.Code = SESSION_STATE_TOKEN;
+    message.Session = session_id;
+    if (!session_id || !wts_session_state_call(&message))
     {
         SetLastError(ERROR_NO_TOKEN);
         return FALSE;
     }
-    return wts_duplicate_logon_token(session_id, &user.LogonId, token);
+    if (message.Status != ERROR_SUCCESS)
+    {
+        SetLastError(message.Status);
+        return FALSE;
+    }
+    *token = (HANDLE)(ULONG_PTR)message.Token;
+    return TRUE;
 }
 #else
 BOOL WINAPI WTSQuerySessionInformationW(HANDLE server, DWORD session_id, WTS_INFO_CLASS class, WCHAR **buffer, DWORD *count)

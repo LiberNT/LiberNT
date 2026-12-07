@@ -567,7 +567,7 @@ MiSegmentCreateEx(
 
     *SegmentOut = NULL;
 
-    if (SizeInBytes == 0 || PageCount > (1ULL << 40))
+    if (SizeInBytes == 0 || PageCount > MI_MAXIMUM_SEGMENT_PAGES)
         return STATUS_SECTION_TOO_BIG;
 
     if (!MI_PROT_IS_ACCESSIBLE(Protection))
@@ -2502,6 +2502,7 @@ MiMapViewInternal(
     _Inout_ PULONG64 ViewSize,
     _In_ ULONG Protection,
     _In_ ULONG AllocationType,
+    _In_ ULONG64 LowestAddress,
     _In_ ULONG64 HighestAddress,
     _In_ ULONG MaximumProtection,
     _In_ BOOLEAN Inherit,
@@ -2554,6 +2555,8 @@ MiMapViewInternal(
     {
         if (Segment->LargeFrames == NULL)
             return STATUS_INVALID_PARAMETER;
+        if (LowestAddress != 0)
+            return STATUS_NOT_SUPPORTED;
         return MiMapLargeSection(Space, Segment, BaseAddress, SectionOffset, ViewSize,
                                  Protection | (TargetsInvalid ? MI_PROT_CFG_NO_UPDATE : 0),
                                  AllocationType, HighestAddress, MaximumProtection, Inherit);
@@ -2577,8 +2580,8 @@ MiMapViewInternal(
     if (Start == 0)
     {
         ULONG64 Vpn;
-        BOOLEAN Found = MiSpaceFindEmptyRange(Space, Pages, Space->Granularity >> PAGE_SHIFT, 0,
-                                              HighestAddress >> PAGE_SHIFT,
+        BOOLEAN Found = MiSpaceFindEmptyRange(Space, Pages, Space->Granularity >> PAGE_SHIFT,
+                                              LowestAddress >> PAGE_SHIFT, HighestAddress >> PAGE_SHIFT,
                                               (BOOLEAN)((AllocationType & MI_MEM_TOP_DOWN) != 0), &Vpn);
 
         if (!Found)
@@ -2604,8 +2607,8 @@ MiMapViewInternal(
         MiAssertPlaceholderVad(Placeholder);
         MiVadRemove(&Space->VadRoot, &Placeholder->Node);
     }
-    else if (Start < Space->LowestVa || Start + Size - 1 > Space->HighestVa || Start + Size < Start ||
-             Start + Size - 1 > HighestAddress ||
+    else if (Start < Space->LowestVa || Start < LowestAddress || Start + Size - 1 > Space->HighestVa ||
+             Start + Size < Start || Start + Size - 1 > HighestAddress ||
              MiVadFindOverlap(&Space->VadRoot, Start >> PAGE_SHIFT, (Start + Size - 1) >> PAGE_SHIFT) != NULL)
     {
         MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
@@ -2651,7 +2654,7 @@ MiMapViewInternal(
         else
         {
             MiCfgFillRangeLocked(Space, Start, Start + Size, 0);
-            if (Vad->Type == MiVadMapped && MI_PROT_IS_EXECUTE(Protection) && !Segment->Reserved)
+            if (Vad->Type == MiVadMapped && MI_PROT_IS_EXECUTE(Protection))
             {
                 Status = MiCfgPrepareRangeLocked(Space, Start, Start + Size);
                 if (NT_SUCCESS(Status) && !TargetsInvalid)
@@ -2706,7 +2709,26 @@ MiMapViewEx(
     _In_ BOOLEAN Inherit)
 {
     return MiMapViewInternal(Space, Segment, BaseAddress, SectionOffset, ViewSize,
-                             Protection, AllocationType, HighestAddress, MaximumProtection, Inherit, FALSE);
+                             Protection, AllocationType, 0, HighestAddress, MaximumProtection, Inherit, FALSE);
+}
+
+NTSTATUS
+MiMapViewBounded(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _Inout_ PMI_SEGMENT Segment,
+    _Inout_ PULONG64 BaseAddress,
+    _In_ ULONG64 SectionOffset,
+    _Inout_ PULONG64 ViewSize,
+    _In_ ULONG Protection,
+    _In_ ULONG AllocationType,
+    _In_ ULONG64 LowestAddress,
+    _In_ ULONG64 HighestAddress,
+    _In_ ULONG MaximumProtection,
+    _In_ BOOLEAN Inherit)
+{
+    return MiMapViewInternal(Space, Segment, BaseAddress, SectionOffset, ViewSize,
+                             Protection, AllocationType, LowestAddress, HighestAddress, MaximumProtection, Inherit,
+                             FALSE);
 }
 
 NTSTATUS
@@ -2717,7 +2739,7 @@ MiMapCacheView(
     _Inout_ PULONG64 ViewSize)
 {
     return MiMapViewInternal(&Segment->System->SystemSpace, Segment, BaseAddress, SectionOffset, ViewSize,
-                             MI_PROT_READWRITE, MI_MEM_RESERVE, ~0ULL, 0, FALSE, TRUE);
+                             MI_PROT_READWRITE, MI_MEM_RESERVE, 0, ~0ULL, 0, FALSE, TRUE);
 }
 
 static
@@ -3097,7 +3119,7 @@ MiSegmentExtend(
     if (Segment->Kind == MiSegmentImage || Segment->LargeFrames != NULL)
         return STATUS_INVALID_PARAMETER;
 
-    if (NewSizeInBytes > (1ULL << 40) * PAGE_SIZE)
+    if (NewSizeInBytes > MI_MAXIMUM_SEGMENT_PAGES * PAGE_SIZE)
         return STATUS_SECTION_TOO_BIG;
 
     MI_MUTEX_ACQUIRE(&Segment->Lock);

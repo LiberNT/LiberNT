@@ -618,9 +618,43 @@ WCHAR *query_from_path( const struct path *path )
 
     if (path->filter)
     {
+#ifdef __REACTOS__
+        WCHAR *filter, *out;
+        const WCHAR *in;
+        BOOL quoted = FALSE;
+
+        if (!(filter = malloc( (path->filter_len * 5 + 1) * sizeof(WCHAR) ))) return NULL;
+        for (in = path->filter, out = filter; *in; in++)
+        {
+            if (*in == '\\' && quoted && in[1])
+            {
+                *out++ = *in++;
+                *out++ = *in;
+                continue;
+            }
+            if (*in == '"') quoted = !quoted;
+            if (*in == ',' && !quoted)
+            {
+                lstrcpyW( out, L" AND " );
+                out += 5;
+                continue;
+            }
+            *out++ = *in;
+        }
+        *out = 0;
+        len = path->class_len + lstrlenW( filter ) + ARRAY_SIZE(selectW);
+        if (!(query = malloc( len * sizeof(WCHAR) )))
+        {
+            free( filter );
+            return NULL;
+        }
+        swprintf( query, len, selectW, path->class, filter );
+        free( filter );
+#else
         len = path->class_len + path->filter_len + ARRAY_SIZE(selectW);
         if (!(query = malloc( len * sizeof(WCHAR) ))) return NULL;
         swprintf( query, len, selectW, path->class, path->filter );
+#endif
     }
     else
     {
@@ -663,6 +697,11 @@ HRESULT get_object( enum wbm_namespace ns, const WCHAR *object_path, IWbemClassO
         return hr;
     }
     hr = IEnumWbemClassObject_Next( iter, WBEM_INFINITE, 1, obj, &count );
+#ifdef __REACTOS__
+    /* FIXME: a class path with instances returns the first instance instead of the class definition */
+    if (hr == WBEM_S_FALSE && !path->filter)
+        hr = create_class_object( ns, path->class, iter, 0, NULL, obj );
+#endif
     if (hr == WBEM_S_FALSE)
     {
         hr = WBEM_E_NOT_FOUND;

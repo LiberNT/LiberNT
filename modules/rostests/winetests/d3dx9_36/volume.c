@@ -543,7 +543,11 @@ static void test_d3dx_save_volume_to_file(IDirect3DDevice9 *device)
 
             hr = D3DXSaveVolumeToFileInMemory(&buffer, tests[i].iff, volume, NULL, &box);
             todo_wine_if(tests[i].wine_todo) ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+#ifdef __REACTOS__
+            if (!strcmp(winetest_platform, "reactos") && tests[i].wine_todo)
+#else
             if (!strcmp(winetest_platform, "wine") && tests[i].wine_todo)
+#endif
             {
                 winetest_pop_context();
                 continue;

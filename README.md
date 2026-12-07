@@ -115,21 +115,23 @@ Release builds also include PowerPC images.
 
 ### Step 1: Download a Build
 
-Every build on the [LiberNT download](https://libernt.com/download) and [Releases](https://github.com/LiberNT/LiberNT/releases) pages comes as one file per architecture:
+Choose the setup CD or a preinstalled disk image for your architecture on the [LiberNT download](https://libernt.com/download) or [Releases](https://github.com/LiberNT/LiberNT/releases) page.
 
 | File | What it is |
 | --- | --- |
-| `LiberNT-…-<arch>-….iso` | For x86 and x64: a CD image that runs LiberNT or starts LiberNT Setup |
-| `LiberNT-img-…-<arch>-…zip` | For the other architectures: a ZIP file that holds `LiberNT.img`, a disk with LiberNT already installed |
+| `.iso` (sometimes inside a `bootcd-iso-….zip` download) | A CD image that runs LiberNT or starts LiberNT Setup |
+| `LiberNT-img-….zip` | A ZIP file that holds `LiberNT.img`, a disk with LiberNT already installed |
 
 > [!NOTE]
 > These are Clang Debug builds, made by GitHub Actions from the `master` branch.
+
+If the download ends in `.zip`, extract it once. On Windows, right-click the ZIP and choose **Extract All**. On Linux with `unzip` installed, run `unzip "name-of-your-download.zip"` using the actual filename. Use the resulting image file in the steps below.
 
 ### Step 2: Boot It
 
 The quickest way to try LiberNT is the preinstalled disk:
 
-1. Unzip `LiberNT.img` (or `LiberNT.vhd`)
+1. Locate the preinstalled disk image (`LiberNT.img`, `LiberNT.vhd`, or `LiberNT.vhdx`).
 2. Start it in a virtual machine such as **QEMU**, or use the VHD in **VirtualBox** or a **Hyper-V** Generation 1 virtual machine. Hyper-V Generation 2 takes only `LiberNT.vhdx`, with Secure Boot turned off
 3. Or write `LiberNT.img` to a USB drive or an SD card and boot the machine from it. It boots with UEFI or BIOS
 
@@ -138,7 +140,7 @@ The quickest way to try LiberNT is the preinstalled disk:
 
 ### Step 3: Install LiberNT
 
-Boot `LiberNT.iso` in a virtual machine or on a PC, and follow the instructions of **LiberNT Setup**.
+In a virtual machine, attach the intact `.iso` file to the virtual CD/DVD drive and boot from it. On a PC, boot from media created from the ISO. Follow the instructions of **LiberNT Setup**.
 
 The preinstalled disk also carries LiberNT Setup. Run `C:\<architecture>\libernt.exe`, for example `C:\arm64\libernt.exe`, to install LiberNT on another disk from the running system.
 

@@ -3778,6 +3778,12 @@ EnableDeviceInstance(
         ClearDeviceStatus(pszDeviceInstance, DN_HAS_PROBLEM, ulProblem);
     }
 
+    if (GetDeviceStatus(pszDeviceInstance, &ulStatus, &ulProblem) == CR_SUCCESS &&
+        (ulStatus & DN_NEED_RESTART))
+    {
+        ClearDeviceStatus(pszDeviceInstance, DN_NEED_RESTART, 0);
+    }
+
     RtlInitUnicodeString(&ControlData.DeviceInstance, pszDeviceInstance);
     Status = NtPlugPlayControl(PlugPlayControlStartDevice, &ControlData, sizeof(ControlData));
     if (!NT_SUCCESS(Status))
@@ -4540,6 +4546,10 @@ PNP_RequestDeviceEject(
     if (pszVetoName != NULL && ulNameLength > 0)
         *pszVetoName = UNICODE_NULL;
 
+    ret = CheckDeviceEjectable(pszDeviceID, pVetoType, pszVetoName, ulNameLength);
+    if (ret != CR_SUCCESS)
+        return ret;
+
     ret = QueryRemovalApplications(pszDeviceID, &Devices, pVetoType, pszVetoName, ulNameLength);
     if (ret != CR_SUCCESS)
         return ret;
@@ -4554,6 +4564,8 @@ PNP_RequestDeviceEject(
     Status = NtPlugPlayControl(PlugPlayControlQueryAndRemoveDevice,
                                &PlugPlayData,
                                sizeof(PlugPlayData));
+    if (pVetoType != NULL)
+        *pVetoType = PlugPlayData.VetoType;
     if (!NT_SUCCESS(Status))
     {
         ret = NtStatusToCrError(Status);

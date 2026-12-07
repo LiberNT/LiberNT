@@ -40,6 +40,8 @@ static WCHAR RemoteDisplayInstance[MAX_DEVICE_ID_LEN];
 static BOOL RemoteDisplayShown;
 static BYTE RemoteDisplaySid[SECURITY_MAX_SID_SIZE];
 static HANDLE RemoteConsole;
+static HANDLE BusyThread;
+static volatile LONG BusyAnswer;
 static ULONG ConnectionNumber;
 static int Width, Height, FrameWidth, FrameHeight;
 static HANDLE Section;
@@ -309,11 +311,10 @@ static BOOL CallRemoteConsole(REMOTE_CONSOLE_MESSAGE *message)
     return FALSE;
 }
 
-static BOOL ConnectRemoteConsole(AGENT_ATTACH_REQUEST *request, ULONG *consoleStatus)
+static BOOL OpenRemoteConsole(ULONG *consoleStatus)
 {
-    REMOTE_CONSOLE_MESSAGE message = {0};
     WCHAR pipe[64];
-    DWORD session = 0, server = 0, bytes, mode = PIPE_READMODE_MESSAGE;
+    DWORD session = 0, server = 0, mode = PIPE_READMODE_MESSAGE;
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
     _snwprintf(pipe, ARRAYSIZE(pipe), REMOTE_CONSOLE_PIPE_FORMAT, session);
     pipe[ARRAYSIZE(pipe) - 1] = 0;
@@ -337,6 +338,14 @@ static BOOL ConnectRemoteConsole(AGENT_ATTACH_REQUEST *request, ULONG *consoleSt
         return FALSE;
     }
     SetNamedPipeHandleState(RemoteConsole, &mode, NULL, NULL);
+    return TRUE;
+}
+
+static BOOL ConnectRemoteConsole(AGENT_ATTACH_REQUEST *request, ULONG *consoleStatus)
+{
+    REMOTE_CONSOLE_MESSAGE message = {0};
+    DWORD bytes;
+    if (!OpenRemoteConsole(consoleStatus)) return FALSE;
     message.Code = REMOTE_CONSOLE_CONNECT;
     message.Connection = ConnectionNumber++;
     memcpy(message.UserName, request->UserName, sizeof(message.UserName));
@@ -351,6 +360,53 @@ static BOOL ConnectRemoteConsole(AGENT_ATTACH_REQUEST *request, ULONG *consoleSt
     CloseHandle(RemoteConsole);
     RemoteConsole = NULL;
     return FALSE;
+}
+
+static DWORD WINAPI BusyQuestionThread(void *parameter)
+{
+    REMOTE_CONSOLE_MESSAGE *message = parameter;
+    DWORD bytes;
+    LONG answer = AGENT_BUSY_TIMEOUT;
+    if (WriteFile(RemoteConsole, message, sizeof(*message), &bytes, NULL) && CallRemoteConsole(message))
+        answer = message->Status == ERROR_SUCCESS ? AGENT_BUSY_YES :
+                 message->Status == ERROR_CANCELLED ? AGENT_BUSY_NO : AGENT_BUSY_TIMEOUT;
+    Log("Answer to the busy session question: %ld (%lu)", answer, message->Status);
+    InterlockedExchange(&BusyAnswer, answer);
+    HeapFree(GetProcessHeap(), 0, message);
+    return 0;
+}
+
+static BOOL AskSessionBusy(AGENT_ATTACH_REQUEST *request, ULONG *consoleStatus)
+{
+    REMOTE_CONSOLE_MESSAGE *message;
+    if (!OpenRemoteConsole(consoleStatus)) return FALSE;
+    message = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*message));
+    if (message)
+    {
+        message->Code = REMOTE_CONSOLE_BUSY;
+        message->Status = request->BusyMinutes;
+        memcpy(message->UserName, request->UserName, sizeof(message->UserName));
+        memcpy(message->Domain, request->Domain, sizeof(message->Domain));
+        InterlockedExchange(&BusyAnswer, AGENT_BUSY_ASKING);
+        BusyThread = CreateThread(NULL, 0, BusyQuestionThread, message, 0, NULL);
+        if (!BusyThread) HeapFree(GetProcessHeap(), 0, message);
+    }
+    if (BusyThread) return TRUE;
+    Log("Cannot ask the busy session question");
+    CloseHandle(RemoteConsole);
+    RemoteConsole = NULL;
+    return FALSE;
+}
+
+static void EndBusyQuestion(void)
+{
+    if (!BusyThread) return;
+    CancelSynchronousIo(BusyThread);
+    WaitForSingleObject(BusyThread, INFINITE);
+    CloseHandle(BusyThread);
+    BusyThread = NULL;
+    CloseHandle(RemoteConsole);
+    RemoteConsole = NULL;
 }
 
 static void DisconnectRemoteConsole(void)
@@ -380,7 +436,6 @@ static UINT32 ShowRemoteDisplay(AGENT_ATTACH_REQUEST *request, ULONG *consoleSta
     SW_DEVICE_CREATE_INFO info = {0};
     WCHAR instance[64];
     DWORD session = 0;
-    int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
     UINT32 error = ERRINFO_SUCCESS;
     HRESULT hr;
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
@@ -412,12 +467,12 @@ static UINT32 ShowRemoteDisplay(AGENT_ATTACH_REQUEST *request, ULONG *consoleSta
         RemoteDisplay = NULL;
         error = ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE;
     }
-    else if (WaitForSingleObject(RemoteDisplayReady, 15000) == WAIT_OBJECT_0 && WaitForRemoteDisplay(0, 0))
+    else if (WaitForSingleObject(RemoteDisplayReady, 15000) == WAIT_OBJECT_0 &&
+             SetRemoteDisplayMode(request->ClientWidth, request->ClientHeight) &&
+             WaitForRemoteDisplay(request->ClientWidth, request->ClientHeight))
     {
-        if (!RemoteDisplayListsMode(width, height) && SetRemoteDisplayMode(width, height) &&
-            !WaitForRemoteDisplay(width, height))
-            Log("The remote display does not list %dx%d", width, height);
-        RemoteDisplayShown = ConnectRemoteConsole(request, consoleStatus);
+        RemoteDisplayShown = (request->Flags & AGENT_ATTACH_BUSY) ? AskSessionBusy(request, consoleStatus) :
+                                                                    ConnectRemoteConsole(request, consoleStatus);
         if (RemoteDisplayShown)
             CopySid(sizeof(RemoteDisplaySid), RemoteDisplaySid, request->Sid);
         if (!RemoteDisplayShown)
@@ -478,6 +533,7 @@ static void Detach(void)
     if (!ExperienceRestore(&Experience)) Log("Cannot restore the console's visual settings");
     RemoteDisplayShown = FALSE;
     ZeroMemory(RemoteDisplaySid, sizeof(RemoteDisplaySid));
+    EndBusyQuestion();
     DisconnectRemoteConsole();
     CloseRemoteDisplay();
 }
@@ -785,6 +841,7 @@ static BOOL Serve(BYTE *message, DWORD size)
     ULONG code = size >= sizeof(ULONG) ? *(ULONG *)message : 0;
     ZeroMemory(&reply, sizeof(reply));
     reply.Code = code;
+    reply.BusyAnswer = (ULONG)InterlockedCompareExchange(&BusyAnswer, 0, 0);
     switch (code)
     {
         case AGENT_ATTACH:

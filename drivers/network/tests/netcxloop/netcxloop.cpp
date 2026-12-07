@@ -9,6 +9,7 @@
 #include <wdf.h>
 #include <netadaptercx.h>
 #include <net/virtualaddress.h>
+#include <net/returncontext.h>
 #ifdef NETCXLOOP_WIFI
 #include <wificx.h>
 #endif
@@ -17,6 +18,7 @@
 #define LOOP_MAX_FRAME (LOOP_MTU + 14)
 #define LOOP_PEER_FRAMES 64
 #define LOOP_LINK_SPEED 1000000000ULL
+#define LOOP_RX_BUFFER_TAG 'BxRL'
 
 #ifdef NETCXLOOP_WIFI
 static const UCHAR LoopAdapterAddress[6] = { 0x02, 0x00, 0x4C, 0x4F, 0x4F, 0x57 };
@@ -56,6 +58,7 @@ typedef struct _LOOP_QUEUE
     LOOP_ADAPTER *Adapter;
     NET_RING_COLLECTION const *Rings;
     NET_EXTENSION VirtualAddress;
+    NET_EXTENSION ReturnContext;
     volatile LONG Cancelled;
     UCHAR Scratch[LOOP_MAX_FRAME];
 } LOOP_QUEUE;
@@ -74,6 +77,9 @@ static EVT_PACKET_QUEUE_CANCEL LoopTxCancel;
 static EVT_PACKET_QUEUE_ADVANCE LoopRxAdvance;
 static EVT_PACKET_QUEUE_SET_NOTIFICATION_ENABLED LoopRxSetNotificationEnabled;
 static EVT_PACKET_QUEUE_CANCEL LoopRxCancel;
+#ifdef NETCXLOOP_DRIVER_RX
+static EVT_NET_ADAPTER_RETURN_RX_BUFFER LoopReturnRxBuffer;
+#endif
 
 static
 USHORT
@@ -355,7 +361,22 @@ LoopRxAdvance(
         UINT32 FragmentIndex = FragmentRing->BeginIndex;
         NET_FRAGMENT *Fragment = NetRingGetFragmentAtIndex(FragmentRing, FragmentIndex);
         NET_PACKET *Packet = NetRingGetPacketAtIndex(PacketRing, PacketRing->BeginIndex);
-        UCHAR *Data = (UCHAR *)NetExtensionGetFragmentVirtualAddress(&Queue->VirtualAddress, FragmentIndex)->VirtualAddress;
+        UCHAR *Data;
+
+#ifdef NETCXLOOP_DRIVER_RX
+        Data = (UCHAR *)ExAllocatePool2(POOL_FLAG_NON_PAGED, LOOP_MAX_FRAME, LOOP_RX_BUFFER_TAG);
+        if (Data == NULL)
+        {
+            InterlockedIncrement64(&Adapter->Dropped);
+            break;
+        }
+        NetExtensionGetFragmentVirtualAddress(&Queue->VirtualAddress, FragmentIndex)->VirtualAddress = Data;
+        NetExtensionGetFragmentReturnContext(&Queue->ReturnContext, FragmentIndex)->Handle =
+            (NET_FRAGMENT_RETURN_CONTEXT_HANDLE)Data;
+        Fragment->Capacity = LOOP_MAX_FRAME;
+#else
+        Data = (UCHAR *)NetExtensionGetFragmentVirtualAddress(&Queue->VirtualAddress, FragmentIndex)->VirtualAddress;
+#endif
 
         if (Frame->Length <= Fragment->Capacity)
         {
@@ -373,6 +394,9 @@ LoopRxAdvance(
         }
         else
         {
+#ifdef NETCXLOOP_DRIVER_RX
+            ExFreePoolWithTag(Data, LOOP_RX_BUFFER_TAG);
+#endif
             InterlockedIncrement64(&Adapter->Dropped);
         }
         Adapter->Head = (Adapter->Head + 1) % LOOP_PEER_FRAMES;
@@ -434,8 +458,33 @@ LoopInitializeQueue(
         NetRxQueueGetExtension(PacketQueue, &Query, &Queue->VirtualAddress);
     if (!Queue->VirtualAddress.Enabled)
         return STATUS_NOT_SUPPORTED;
+#ifdef NETCXLOOP_DRIVER_RX
+    if (!Transmit)
+    {
+        NET_EXTENSION_QUERY_INIT(&Query,
+                                 NET_FRAGMENT_EXTENSION_RETURN_CONTEXT_NAME,
+                                 NET_FRAGMENT_EXTENSION_RETURN_CONTEXT_VERSION_1,
+                                 NetExtensionTypeFragment);
+        NetRxQueueGetExtension(PacketQueue, &Query, &Queue->ReturnContext);
+        if (!Queue->ReturnContext.Enabled)
+            return STATUS_NOT_SUPPORTED;
+    }
+#endif
     return STATUS_SUCCESS;
 }
+
+#ifdef NETCXLOOP_DRIVER_RX
+static
+void
+LoopReturnRxBuffer(
+    _In_ NETADAPTER NetAdapter,
+    _In_ NET_FRAGMENT_RETURN_CONTEXT_HANDLE RxReturnContext)
+{
+    UNREFERENCED_PARAMETER(NetAdapter);
+    NT_ASSERT(RxReturnContext != NULL);
+    ExFreePoolWithTag(RxReturnContext, LOOP_RX_BUFFER_TAG);
+}
+#endif
 
 static
 NTSTATUS
@@ -512,7 +561,11 @@ LoopStartAdapter(
     NetAdapterSetCurrentLinkLayerAddress(NetAdapter, &Address);
 
     NET_ADAPTER_TX_CAPABILITIES_INIT(&TxCapabilities, 1);
+#ifdef NETCXLOOP_DRIVER_RX
+    NET_ADAPTER_RX_CAPABILITIES_INIT_DRIVER_MANAGED(&RxCapabilities, LoopReturnRxBuffer, LOOP_MAX_FRAME, 1);
+#else
     NET_ADAPTER_RX_CAPABILITIES_INIT_SYSTEM_MANAGED(&RxCapabilities, LOOP_MAX_FRAME, 1);
+#endif
     NetAdapterSetDataPathCapabilities(NetAdapter, &TxCapabilities, &RxCapabilities);
 
     NET_ADAPTER_RECEIVE_FILTER_CAPABILITIES_INIT(&ReceiveFilter, LoopSetReceiveFilter);

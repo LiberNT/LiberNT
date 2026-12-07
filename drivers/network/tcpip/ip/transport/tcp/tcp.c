@@ -510,7 +510,7 @@ TCPDisconnectDeliveredWorker(PVOID Context)
     PCONNECTION_ENDPOINT Connection = Context;
 
     LockObject(Connection);
-    FlushShutdownQueue(Connection, STATUS_SUCCESS);
+    CompleteShutdownRequestsInState(Connection, STATUS_SUCCESS);
     UnlockObject(Connection);
 
     DereferenceObject(Connection);
@@ -566,6 +566,7 @@ NTSTATUS TCPDisconnect
                 {
                     Bucket->Request.RequestNotifyObject = (PVOID)Complete;
                     Bucket->Request.RequestContext = Context;
+                    Bucket->Status = STATUS_SUCCESS;
                     InsertTailList(&Connection->ShutdownRequest, &Bucket->Entry);
 
                     ReferenceObject(Connection);
@@ -613,6 +614,7 @@ NTSTATUS TCPDisconnect
 
                 Bucket->Request.RequestNotifyObject = (PVOID)Complete;
                 Bucket->Request.RequestContext = Context;
+                Bucket->Status = STATUS_PENDING;
 
                 InsertTailList(&Connection->ShutdownRequest, &Bucket->Entry);
 

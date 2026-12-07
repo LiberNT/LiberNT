@@ -37,6 +37,21 @@
 @ stdcall -thunk AllocateLocallyUniqueId(ptr) kernelbase.AllocateLocallyUniqueId
 @ stdcall -thunk AreAllAccessesGranted(long long) kernelbase.AreAllAccessesGranted
 @ stdcall -thunk AreAnyAccessesGranted(long long) kernelbase.AreAnyAccessesGranted
+@ stdcall -version=0x600+ AuditComputeEffectivePolicyBySid(ptr ptr long ptr) sechost.AuditComputeEffectivePolicyBySid
+@ stdcall -version=0x600+ AuditEnumerateCategories(ptr ptr) sechost.AuditEnumerateCategories
+@ stdcall -version=0x600+ AuditEnumeratePerUserPolicy(ptr) sechost.AuditEnumeratePerUserPolicy
+@ stdcall -version=0x600+ AuditEnumerateSubCategories(ptr long ptr ptr) sechost.AuditEnumerateSubCategories
+@ stdcall -version=0x600+ AuditFree(ptr) sechost.AuditFree
+@ stdcall -version=0x600+ AuditLookupCategoryNameW(ptr ptr) sechost.AuditLookupCategoryNameW
+@ stdcall -version=0x600+ AuditLookupSubCategoryNameW(ptr ptr) sechost.AuditLookupSubCategoryNameW
+@ stdcall -version=0x600+ AuditQueryGlobalSaclW(wstr ptr) sechost.AuditQueryGlobalSaclW
+@ stdcall -version=0x600+ AuditQueryPerUserPolicy(ptr ptr long ptr) sechost.AuditQueryPerUserPolicy
+@ stdcall -version=0x600+ AuditQuerySecurity(long ptr) sechost.AuditQuerySecurity
+@ stdcall -version=0x600+ AuditQuerySystemPolicy(ptr long ptr) sechost.AuditQuerySystemPolicy
+@ stdcall -version=0x600+ AuditSetGlobalSaclW(wstr ptr) sechost.AuditSetGlobalSaclW
+@ stdcall -version=0x600+ AuditSetPerUserPolicy(ptr ptr long) sechost.AuditSetPerUserPolicy
+@ stdcall -version=0x600+ AuditSetSecurity(long ptr) sechost.AuditSetSecurity
+@ stdcall -version=0x600+ AuditSetSystemPolicy(ptr long) sechost.AuditSetSystemPolicy
 @ stdcall BackupEventLogA(long str)
 @ stdcall BackupEventLogW(long wstr)
 @ stdcall BuildExplicitAccessWithNameA(ptr str long long long)
@@ -117,11 +132,15 @@
 @ stdcall CredDeleteW(wstr long long)
 @ stdcall CredEnumerateA(str long ptr ptr)
 @ stdcall CredEnumerateW(wstr long ptr ptr)
+@ stdcall CredFindBestCredentialA(str long long ptr)
+@ stdcall CredFindBestCredentialW(wstr long long ptr)
 @ stdcall CredFree(ptr)
 @ stdcall CredGetSessionTypes(long ptr)
-@ stub CredGetTargetInfoA
-@ stub CredGetTargetInfoW
+@ stdcall CredGetTargetInfoA(str long ptr)
+@ stdcall CredGetTargetInfoW(wstr long ptr)
 @ stdcall CredIsMarshaledCredentialA(str)
+@ stdcall CredIsProtectedA(str ptr)
+@ stdcall CredIsProtectedW(wstr ptr)
 @ stdcall CredIsMarshaledCredentialW(wstr)
 @ stdcall CredMarshalCredentialA(long ptr str)
 @ stdcall CredMarshalCredentialW(long ptr wstr)
@@ -129,14 +148,18 @@
 @ stdcall CredReadA(str long long ptr)
 @ stdcall CredReadDomainCredentialsA(ptr long ptr ptr)
 @ stdcall CredReadDomainCredentialsW(ptr long ptr ptr)
+@ stdcall CredProtectA(long str long ptr ptr ptr)
+@ stdcall CredProtectW(long wstr long ptr ptr ptr)
 @ stdcall CredReadW(wstr long long ptr)
-@ stub CredRenameA
-@ stub CredRenameW
+@ stdcall CredRenameA(str str long long)
+@ stdcall CredRenameW(wstr wstr long long)
 @ stdcall CredUnmarshalCredentialA(str ptr ptr)
 @ stdcall CredUnmarshalCredentialW(wstr ptr ptr)
+@ stdcall CredUnprotectA(long str long ptr ptr)
+@ stdcall CredUnprotectW(long wstr long ptr ptr)
 @ stdcall CredWriteA(ptr long)
-@ stub CredWriteDomainCredentialsA
-@ stub CredWriteDomainCredentialsW
+@ stdcall CredWriteDomainCredentialsA(ptr ptr long)
+@ stdcall CredWriteDomainCredentialsW(ptr ptr long)
 @ stdcall CredWriteW(ptr long)
 @ stub CredpConvertCredential
 @ stub CredpConvertTargetInfo
@@ -228,11 +251,14 @@
 @ stdcall EnumServicesStatusExW(long long long long ptr long ptr ptr ptr wstr)
 @ stdcall EnumServicesStatusW(long long long ptr long ptr ptr ptr)
 @ stdcall -version=0x502 EnumerateTraceGuids(ptr long ptr) ntdll.EtwEnumerateTraceGuids
-@ stdcall -stub -version=0x600+ EnumerateTraceGuids(ptr long ptr) # EtwEnumerateTraceGuids
+@ stdcall -version=0x600+ EnumerateTraceGuids(ptr long ptr)
 @ stdcall -thunk -version=0x600+ EnumerateTraceGuidsEx(long ptr long ptr long ptr) sechost.EnumerateTraceGuidsEx
 @ stdcall -thunk EqualDomainSid(ptr ptr ptr) kernelbase.EqualDomainSid
 @ stdcall -thunk EqualPrefixSid(ptr ptr) kernelbase.EqualPrefixSid
 @ stdcall -thunk EqualSid(ptr ptr) kernelbase.EqualSid
+@ stdcall -version=0x600+ EventAccessControl(ptr long ptr long long) sechost.EventAccessControl
+@ stdcall -version=0x600+ EventAccessQuery(ptr ptr ptr) sechost.EventAccessQuery
+@ stdcall -version=0x600+ EventAccessRemove(ptr) sechost.EventAccessRemove
 @ stdcall -version=0x600+ EventActivityIdControl(long ptr) ntdll.EtwEventActivityIdControl
 @ stdcall -version=0x600+ EventEnabled(int64 ptr) ntdll.EtwEventEnabled
 @ stdcall -version=0x600+ EventProviderEnabled(int64 long int64) ntdll.EtwEventProviderEnabled
@@ -275,10 +301,10 @@
 @ stdcall GetInheritanceSourceW(wstr long long long ptr long ptr ptr ptr ptr)
 @ stdcall -thunk GetKernelObjectSecurity(long long ptr long ptr) kernelbase.GetKernelObjectSecurity
 @ stdcall -thunk GetLengthSid(ptr) kernelbase.GetLengthSid
-@ stub GetLocalManagedApplicationData
-@ stub GetLocalManagedApplications
-@ stub GetManagedApplicationCategories
-@ stub GetManagedApplications
+@ stdcall GetLocalManagedApplicationData(wstr ptr ptr)
+@ stdcall GetLocalManagedApplications(long ptr ptr)
+@ stdcall GetManagedApplicationCategories(long ptr)
+@ stdcall GetManagedApplications(ptr long long ptr ptr)
 @ stdcall GetMultipleTrusteeA(ptr)
 @ stdcall GetMultipleTrusteeOperationA(ptr)
 @ stdcall GetMultipleTrusteeOperationW(ptr)
@@ -345,10 +371,10 @@
 @ stdcall InitiateSystemShutdownExA(str str long long long long)
 @ stdcall InitiateSystemShutdownExW(wstr wstr long long long long)
 @ stdcall InitiateSystemShutdownW(str str long long long)
-@ stub InstallApplication
+@ stdcall InstallApplication(ptr)
 @ stdcall IsTextUnicode(ptr long ptr)
 @ stdcall -thunk IsTokenRestricted(long) kernelbase.IsTokenRestricted
-@ stub IsTokenUntrusted
+@ stdcall IsTokenUntrusted(long)
 @ stdcall -thunk IsValidAcl(ptr) kernelbase.IsValidAcl
 @ stdcall -thunk IsValidSecurityDescriptor(ptr) kernelbase.IsValidSecurityDescriptor
 @ stdcall -thunk IsValidSid(ptr) kernelbase.IsValidSid
@@ -361,6 +387,8 @@
 @ stdcall LogonUserW(wstr wstr wstr long long ptr)
 @ stdcall LookupAccountNameA(str str ptr ptr ptr ptr ptr)
 @ stdcall LookupAccountNameW(wstr wstr ptr ptr ptr ptr ptr)
+@ stdcall -version=0x600+ LookupAccountNameLocalA(str ptr ptr ptr ptr ptr)
+@ stdcall -version=0x600+ LookupAccountNameLocalW(wstr ptr ptr ptr ptr ptr)
 @ stdcall LookupAccountSidA(ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall LookupAccountSidW(ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall LookupPrivilegeDisplayNameA(str str str ptr ptr)
@@ -403,6 +431,7 @@
 @ stdcall LsaLookupPrivilegeName(ptr ptr ptr)
 @ stdcall LsaLookupPrivilegeValue(ptr ptr ptr)
 @ stdcall LsaLookupSids(ptr long ptr ptr ptr)
+@ stdcall LsaLookupSids2(ptr long long ptr ptr ptr)
 @ stdcall LsaManageSidNameMapping(long ptr ptr)
 @ stdcall LsaNtStatusToWinError(long)
 @ stdcall LsaOpenAccount(ptr ptr long ptr)
@@ -516,6 +545,7 @@
 @ stdcall QueryServiceConfig2W(long long ptr long ptr)
 @ stdcall QueryServiceConfigA(long ptr long ptr)
 @ stdcall QueryServiceConfigW(long ptr long ptr)
+@ stdcall QueryServiceDynamicInformation(ptr long ptr)
 @ stdcall QueryServiceLockStatusA(long ptr long ptr)
 @ stdcall QueryServiceLockStatusW(long ptr long ptr)
 @ stdcall QueryServiceObjectSecurity(long long ptr long ptr)
@@ -525,14 +555,15 @@
 @ stdcall -version=0x600+ QueryTraceA(double str ptr) EtwQueryTraceA
 @ stdcall -version=0x502 QueryTraceW(double str ptr) ntdll.EtwQueryTraceW
 @ stdcall -version=0x600+ QueryTraceW(double str ptr) EtwQueryTraceW
+@ stdcall QueryTraceProcessingHandle(int64 long ptr long ptr long ptr)
 @ stdcall QueryUsersOnEncryptedFile(wstr ptr)
 @ stdcall ReadEncryptedFileRaw(ptr ptr ptr)
 @ stdcall ReadEventLogA(long long long ptr long ptr ptr)
 @ stdcall ReadEventLogW(long long long ptr long ptr ptr)
 @ stdcall -thunk RegCloseKey(long) kernelbase.RegCloseKey
 @ stdcall RegConnectRegistryA(str long ptr)
-@ stub RegConnectRegistryExA
-@ stub RegConnectRegistryExW
+@ stdcall RegConnectRegistryExA(str long long ptr)
+@ stdcall RegConnectRegistryExW(wstr long long ptr)
 @ stdcall RegConnectRegistryW(wstr long ptr)
 @ stdcall -version=0x600+ RegCopyTreeA(ptr str ptr)
 @ stdcall -thunk -version=0x600+ RegCopyTreeW(ptr wstr ptr) kernelbase.RegCopyTreeW
@@ -734,7 +765,7 @@
 @ stdcall TreeSetNamedSecurityInfoW(wstr long long ptr ptr ptr ptr long ptr long ptr) ntmarta.TreeSetNamedSecurityInfoW
 @ stub TrusteeAccessToObjectA
 @ stub TrusteeAccessToObjectW
-@ stub UninstallApplication
+@ stdcall UninstallApplication(wstr long)
 @ stdcall UnlockServiceDatabase(ptr)
 @ stub UnregisterIdleTask
 @ stdcall UnregisterTraceGuids(double) ntdll.EtwUnregisterTraceGuids
@@ -746,8 +777,8 @@
 @ stdcall WmiCloseBlock(ptr)
 @ stub WmiCloseTraceWithCursor
 @ stub WmiConvertTimestamp
-@ stub WmiDevInstToInstanceNameA
-@ stub WmiDevInstToInstanceNameW
+@ stdcall WmiDevInstToInstanceNameA(ptr long str long)
+@ stdcall WmiDevInstToInstanceNameW(ptr long wstr long)
 @ stub WmiEnumerateGuids
 @ stdcall WmiExecuteMethodA(ptr str long long ptr ptr ptr)
 @ stdcall WmiExecuteMethodW(ptr wstr long long ptr ptr ptr)
@@ -788,4 +819,6 @@
 @ stdcall -thunk -version=0x600+ RegLoadMUIStringW(ptr wstr wstr long ptr long wstr) kernelbase.RegLoadMUIStringW
 @ stdcall -thunk -version=0x600+ RegLoadMUIStringA(ptr str str long ptr long str) kernelbase.RegLoadMUIStringA
 1000 stdcall -noname GetServiceRegistryStateKey(ptr long long ptr)
+1001 stdcall -noname GetServiceDirectory(ptr long ptr long ptr)
+@ stdcall TraceQueryInformation(int64 long ptr long ptr) sechost.TraceQueryInformation
 @ stdcall TraceSetInformation(int64 long ptr long) sechost.TraceSetInformation

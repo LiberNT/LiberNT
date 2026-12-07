@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -892,9 +893,9 @@ PopSleepSystem(
         Call.Number = 0;
         Call.Status = STATUS_UNSUCCESSFUL;
         InterlockedExchange64(&PopLastSleepTime, (LONG64)KeQueryInterruptTime());
-        KdSave(TRUE);
+        KdpDebugLink->Save(TRUE);
         KeIpiGenericCall(PopSleepIpiWorker, (ULONG_PTR)&Call);
-        KdRestore(TRUE);
+        KdpDebugLink->Restore(TRUE);
         Status = Call.Status;
         if (NT_SUCCESS(Status))
         {

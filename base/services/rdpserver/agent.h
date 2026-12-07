@@ -28,6 +28,13 @@
 #define AGENT_POINTER_SHAPE  2
 #define AGENT_POINTER_CACHED 3
 
+#define AGENT_ATTACH_BUSY 0x00000001
+
+#define AGENT_BUSY_ASKING  0
+#define AGENT_BUSY_YES     1
+#define AGENT_BUSY_NO      2
+#define AGENT_BUSY_TIMEOUT 3
+
 #define AGENT_FRAME_NONE    0
 #define AGENT_FRAME_CHANGED 1
 #define AGENT_FRAME_GONE    2
@@ -37,6 +44,8 @@ typedef struct AGENT_ATTACH_REQUEST
     ULONG Code;
     LONG ClientWidth, ClientHeight;
     UINT32 PerformanceFlags, ConnectionType;
+    ULONG Flags;
+    ULONG BusyMinutes;
     BYTE Sid[SECURITY_MAX_SID_SIZE];
     WCHAR UserName[257];
     WCHAR Domain[256];
@@ -73,6 +82,7 @@ typedef struct AGENT_FRAME_REPLY
     ULONG Status;
     UINT32 Error;
     ULONG ConsoleStatus;
+    ULONG BusyAnswer;
     ULONG Serial;
     ULONG64 Section;
     LONG Width, Height;

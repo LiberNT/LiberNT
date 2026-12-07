@@ -320,15 +320,20 @@ START_TEST(RemoteDisplayResize)
     if (!Adapter)
         goto done;
 
+    PumpFor(1000);
+    ok(MonitorArrivals == 0, "The remote display brought %ld monitor arrivals before it had a mode\n", MonitorArrivals);
+    ok_hex(SetMode(Adapter, 1024, 768), STATUS_SUCCESS);
     for (Start = GetTickCount(); MonitorArrivals == 0 && GetTickCount() - Start < 10000; PumpFor(50));
-    ok(MonitorArrivals >= 1, "The remote display brought %ld monitor arrivals\n", MonitorArrivals);
+    PumpFor(1000);
+    ok(MonitorArrivals == 1 && MonitorRemovals == 0, "The first mode brought %ld monitor arrivals and %ld removals\n",
+       MonitorArrivals, MonitorRemovals);
     ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_EXTERNAL), ERROR_SUCCESS);
     ok(WaitForPrimary(Remote.DeviceName), "%ls did not become the primary\n", Remote.DeviceName);
     PumpFor(2000);
 
     for (Index = 0; Index < ARRAYSIZE(Modes); Index++)
         TestResize(Adapter, Remote.DeviceName, Modes[Index][0], Modes[Index][1], 1);
-    TestResize(Adapter, Remote.DeviceName, Modes[ARRAYSIZE(Modes) - 1][0], Modes[ARRAYSIZE(Modes) - 1][1], 1);
+    TestResize(Adapter, Remote.DeviceName, Modes[ARRAYSIZE(Modes) - 1][0], Modes[ARRAYSIZE(Modes) - 1][1], 0);
 
     ok_long(SetDisplayConfig(0, NULL, 0, NULL, SDC_APPLY | SDC_TOPOLOGY_INTERNAL), ERROR_SUCCESS);
     PumpFor(2000);

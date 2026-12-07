@@ -3811,13 +3811,12 @@ IoRequestDpc(
                                    _Tag) \
   IoReleaseRemoveLockAndWaitEx(_RemoveLock, _Tag, sizeof(IO_REMOVE_LOCK))
 
-#if defined(_WIN64)
 _IRQL_requires_max_(DISPATCH_LEVEL)
 NTKERNELAPI
 BOOLEAN
+NTAPI
 IoIs32bitProcess(
   _In_opt_ PIRP Irp);
-#endif
 
 #define PLUGPLAY_REGKEY_DEVICE                            1
 #define PLUGPLAY_REGKEY_DRIVER                            2

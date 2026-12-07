@@ -45,6 +45,14 @@ SysWorldCreate(TEST_WORLD *World, ULONG Frames, ULONG Cpus)
 }
 
 static
+BOOLEAN
+SysPteTablesPrebuilt(TEST_WORLD *World, ULONG64 Pages)
+{
+    return MiPtLookup(&World->System.SystemSpace, World->System.SystemPtes->Chunk[0].Base + (Pages - 1) * PAGE_SIZE,
+                      NULL) != NULL;
+}
+
+static
 void
 SysWorldDestroy(TEST_WORLD *World, ULONG Frames)
 {
@@ -69,13 +77,14 @@ SysPteAllocator(void)
 
     SysWorldCreate(&World, 1024, 2);
     Ptes = World.System.SystemPtes;
-    CHECK(MI_ATOMIC_READ64(&World.System.SystemSpace.PageTablePages) <= 8);
-    CHECK(Ptes->Base >= World.System.Arch->SystemAddressStart);
+    CHECK(MI_ATOMIC_READ64(&World.System.SystemSpace.PageTablePages) <=
+          (SysPteTablesPrebuilt(&World, SYSPTE_PAGES) ? (LONG64)(SYSPTE_PAGES / (PAGE_SIZE / sizeof(MI_PTE))) : 8));
+    CHECK(Ptes->Chunk[0].Base >= World.System.Arch->SystemAddressStart);
 
     for (i = 0; i < RTL_NUMBER_OF(Sizes); i++)
     {
         Va[i] = MiReserveSystemPtes(&World.System, Sizes[i]);
-        CHECK(Va[i] >= Ptes->Base && Va[i] + (ULONG64)Sizes[i] * PAGE_SIZE <= Ptes->Base + SYSPTE_PAGES * 4096ULL);
+        CHECK(Va[i] >= Ptes->Chunk[0].Base && Va[i] + (ULONG64)Sizes[i] * PAGE_SIZE <= Ptes->Chunk[0].Base + SYSPTE_PAGES * 4096ULL);
         CHECK((Va[i] & (PAGE_SIZE - 1)) == 0);
 
         for (j = 0; j < i; j++)
@@ -111,6 +120,69 @@ SysPteAllocator(void)
 }
 
 static void
+SysPteGrowth(void)
+{
+    static TEST_WORLD World;
+    static ULONG64 Held[64];
+    PMI_SYSTEM_PTES Ptes;
+    ULONG64 Va, Large, StackTop;
+    ULONG Count = 0;
+    KIRQL OldIrql;
+    ULONG i;
+
+    WorldCreate(&World, 1024, 2, 1000000);
+    World.Machine.StrictTlb = TRUE;
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, 1024, 2)));
+    MiSystemPtesAllowGrowth(&World.System, 8192, 2048);
+    Ptes = World.System.SystemPtes;
+    CHECK(Ptes->PageCount == 1024 && Ptes->ChunkCount == 1 && Ptes->FreePages == 1024);
+
+    while (Count < 4 && (Held[Count] = MiReserveSystemPtes(&World.System, 256)) != 0)
+        Count++;
+    CHECK(Count == 4 && Ptes->ChunkCount == 1);
+
+    MI_RAISE_TO_DISPATCH(&OldIrql);
+    CHECK(MiReserveSystemPtes(&World.System, 256) == 0);
+    CHECK(MiReserveSystemPtesEx(&World.System, 256, &Va) == STATUS_INSUFFICIENT_RESOURCES && Va == 0);
+    MI_RESTORE_IRQL(OldIrql);
+    CHECK(Ptes->ChunkCount == 1 && Ptes->PageCount == 1024);
+
+    Held[Count] = MiReserveSystemPtes(&World.System, 256);
+    CHECK(Held[Count] != 0);
+    CHECK(Ptes->ChunkCount == 2 && Ptes->PageCount == 1024 + 2048);
+    CHECK(Ptes->Chunk[1].Base != Ptes->Chunk[0].Base);
+    CHECK(MiSystemPtesContain(&World.System, Held[Count], 256));
+    CHECK(!MiSystemPtesContain(&World.System, Ptes->Chunk[0].Base + 1024ULL * PAGE_SIZE, 1) ||
+          Ptes->Chunk[0].Base + 1024ULL * PAGE_SIZE == Ptes->Chunk[1].Base);
+    CHECK(!MiSystemPtesContain(&World.System, Ptes->Chunk[0].Base + 1000ULL * PAGE_SIZE, 100) ||
+          Ptes->Chunk[0].Base + 1024ULL * PAGE_SIZE == Ptes->Chunk[1].Base);
+    Count++;
+
+    Large = MiReserveSystemPtes(&World.System, 3000);
+    CHECK(Large != 0 && Ptes->ChunkCount == 3 && Ptes->PageCount == 1024 + 2048 + 3000);
+    CHECK(MiSystemPtesContain(&World.System, Large, 3000));
+    CHECK(Ptes->FreePages == (LONG64)(Ptes->PageCount - 5 * 256 - 3000));
+
+    CHECK(MiReserveSystemPtes(&World.System, 8192 - Ptes->PageCount + 1) == 0);
+    CHECK(Ptes->ChunkCount == 3);
+
+    CHECK(NT_SUCCESS(MiCreateKernelStack(&World.System, 6, 6, &StackTop)));
+    CHECK(MiSystemPtesContain(&World.System, StackTop - 7ULL * PAGE_SIZE, 7));
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 0, StackTop - 8, 0x5354)));
+    MiDeleteKernelStack(&World.System, StackTop, 6);
+
+    MiReleaseSystemPtes(&World.System, Large, 3000);
+    for (i = 0; i < Count; i++)
+        MiReleaseSystemPtes(&World.System, Held[i], 256);
+    Va = MiReserveSystemPtes(&World.System, 3000);
+    CHECK(Va == Large && Ptes->ChunkCount == 3);
+    MiReleaseSystemPtes(&World.System, Va, 3000);
+
+    SysWorldDestroy(&World, 1024);
+}
+
+static void
 SysReservedMapping(void)
 {
     static TEST_WORLD World;
@@ -124,17 +196,17 @@ SysReservedMapping(void)
 
     SysWorldCreate(&World, 1024, 1);
     MiMappingTestSystem = &World.System;
-    Prefix = MiReserveSystemPtes(&World.System, 511);
+    Prefix = MiReserveSystemPtes(&World.System, PAGE_SIZE / sizeof(MI_PTE) - 1);
     Spacer = MiPfnAllocatePage(&World.System.Pfn, 0);
     CHECK(Spacer != MI_FRAME_INVALID);
     Address = MmAllocateMappingAddress(256 * PAGE_SIZE, Tag);
     CHECK(Address != NULL);
     Header = (ULONG64)(ULONG_PTR)Address - 2 * PAGE_SIZE;
-    CHECK(Header == Prefix + 511 * PAGE_SIZE);
+    CHECK(Header == Prefix + (PAGE_SIZE / sizeof(MI_PTE) - 1) * PAGE_SIZE);
     First = MiPtLookup(&World.System.SystemSpace, Header, NULL);
     Second = MiPtLookup(&World.System.SystemSpace, Header + PAGE_SIZE, NULL);
     CHECK(((ULONG_PTR)First & (PAGE_SIZE - 1)) == PAGE_SIZE - sizeof(MI_PTE));
-    CHECK(Second != First + 1);
+    CHECK(SysPteTablesPrebuilt(&World, SYSPTE_PAGES) || Second != First + 1);
     CHECK(MiArchPteRead(First) == (256 << 1));
     CHECK(MiArchPteRead(Second) == (MI_PTE)Tag << 1);
 
@@ -171,7 +243,7 @@ SysReservedMapping(void)
     for (i = 0; i < 2; i++)
         MiPfnShareDecrement(&World.System.Pfn, (ULONG)Buffer.Frames[i], TRUE);
     MiPfnShareDecrement(&World.System.Pfn, Spacer, TRUE);
-    MiReleaseSystemPtes(&World.System, Prefix, 511);
+    MiReleaseSystemPtes(&World.System, Prefix, PAGE_SIZE / sizeof(MI_PTE) - 1);
     SysWorldDestroy(&World, 1024);
     MiMappingTestSystem = NULL;
 }
@@ -187,8 +259,10 @@ SysPtePopulationFailure(void)
     ULONG64 Va;
     LONG64 Tables;
     KIRQL OldIrql;
+    BOOLEAN Prebuilt;
 
     SysWorldCreate(&World, RTL_NUMBER_OF(Held), 1);
+    Prebuilt = SysPteTablesPrebuilt(&World, SYSPTE_PAGES);
     Tables = World.System.SystemSpace.PageTablePages;
     while ((Frame = MiPfnAllocatePage(&World.System.Pfn, TEST_ANY_FRAME)) != MI_FRAME_INVALID)
         Held[Count++] = Frame;
@@ -197,30 +271,41 @@ SysPtePopulationFailure(void)
 
     MI_RAISE_TO_DISPATCH(&OldIrql);
     Va = ~0ULL;
-    CHECK(MiReserveSystemPtesEx(&World.System, 2048, &Va) == STATUS_NO_MEMORY);
-    CHECK(Va == 0);
+    if (Prebuilt)
+    {
+        CHECK(NT_SUCCESS(MiReserveSystemPtesEx(&World.System, 2048, &Va)));
+        MiReleaseSystemPtes(&World.System, Va, 2048);
+    }
+    else
+    {
+        CHECK(MiReserveSystemPtesEx(&World.System, 2048, &Va) == STATUS_NO_MEMORY);
+        CHECK(Va == 0);
+    }
     Va = ~0ULL;
     CHECK(MiCreateKernelStack(&World.System, 2048, 6, &Va) == STATUS_NO_MEMORY);
     CHECK(Va == 0);
     /* The MDL path must preserve physical exhaustion so eligible callers
      * can retry it, without confusing it with exhausted virtual capacity. */
     Va = ~0ULL;
-    CHECK(MiMapFrames(&World.System, NULL, 2048, MiCacheFull, MI_PROT_READWRITE, &Va) == STATUS_NO_MEMORY);
-    CHECK(Va == 0);
+    if (!Prebuilt)
+    {
+        CHECK(MiMapFrames(&World.System, NULL, 2048, MiCacheFull, MI_PROT_READWRITE, &Va) == STATUS_NO_MEMORY);
+        CHECK(Va == 0);
+    }
     Va = ~0ULL;
     CHECK(MiReserveSystemPtesEx(&World.System, SYSPTE_PAGES + 1, &Va) == STATUS_INSUFFICIENT_RESOURCES);
     CHECK(Va == 0);
     CHECK(MiHostIrql == 2);
     MI_RESTORE_IRQL(OldIrql);
-    CHECK(World.System.SystemPtes->Allocations.NodeCount == 0);
+    CHECK(World.System.SystemPtes->Chunk[0].Allocations.NodeCount == 0);
     CHECK(World.System.SystemPtes->FreePages == SYSPTE_PAGES);
-    CHECK(World.System.SystemSpace.PageTablePages > Tables);
+    CHECK(Prebuilt ? World.System.SystemSpace.PageTablePages == Tables : World.System.SystemSpace.PageTablePages > Tables);
 
     while (Count != 0)
         MiPfnShareDecrement(&World.System.Pfn, Held[--Count], TRUE);
     MI_RAISE_TO_DISPATCH(&OldIrql);
     Va = MiReserveSystemPtes(&World.System, 2048);
-    CHECK(Va == World.System.SystemPtes->Base);
+    CHECK(Va == World.System.SystemPtes->Chunk[0].Base);
     CHECK(MiPtLookup(&World.System.SystemSpace, Va + 2047ULL * PAGE_SIZE, NULL) != NULL);
     MiReleaseSystemPtes(&World.System, Va, 2048);
     CHECK(MiHostIrql == 2);
@@ -236,7 +321,9 @@ void
 SysGraphicsMappingCapacity(void)
 {
     static TEST_WORLD World;
-    const ULONG64 Capacities[] = { (468ULL << 20) >> PAGE_SHIFT, MI_SYSPTE_64BIT_PAGES };
+    const ULONG64 Capacities[] = { (468ULL << 20) >> PAGE_SHIFT,
+                                   MiArchDescribe()->VirtualAddressBits > 32 ? MI_SYSPTE_64BIT_PAGES
+                                                                             : (512ULL << 20) >> PAGE_SHIFT };
     const ULONG BasicPages = (0x5EEC000 >> PAGE_SHIFT) + 1;
     const ULONG SlabPages = (192UL << 20) >> PAGE_SHIFT;
     const ULONG64 Physical = 0x1DFA9000;
@@ -251,7 +338,9 @@ SysGraphicsMappingCapacity(void)
         WorldCreate(&World, 4096, 1, 1000000);
         WorldAttach(&World, 0, NULL);
         CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, Capacities[Case], 1)));
-        CHECK(World.System.SystemSpace.PageTablePages <= 8 + World.WindowTables);
+        CHECK(World.System.SystemSpace.PageTablePages <=
+              (SysPteTablesPrebuilt(&World, Capacities[Case])
+                   ? (LONG64)(Capacities[Case] / (PAGE_SIZE / sizeof(MI_PTE))) : 8) + World.WindowTables);
         Basic = MiReserveSystemPtes(&World.System, BasicPages);
         Slab = MiReserveSystemPtes(&World.System, SlabPages + 1);
         CHECK(Basic != 0 && Slab != 0);
@@ -307,7 +396,7 @@ SysKernelStacks(void)
     CHECK(Status == STATUS_ACCESS_VIOLATION);
     CHECK(MachineAccessMemory(&World.Machine, 0, Top - 8, NULL, 1, MachineRead, TRUE) == STATUS_ACCESS_VIOLATION);
     CHECK(MachineAccessMemory(&World.Machine, 0, Top - 8, NULL, 1, MachineExecute, FALSE) ==
-          STATUS_ACCESS_VIOLATION);
+          (World.System.Arch->HasExecuteNever ? STATUS_ACCESS_VIOLATION : STATUS_SUCCESS));
 
     MiDeleteKernelStack(&World.System, Top, 6);
     CHECK(NT_SUCCESS(MiCreateKernelStack(&World.System, 6, 6, &Again)));
@@ -338,7 +427,8 @@ SysKernelStacks(void)
         KIRQL OldIrql;
 
         CHECK(NT_SUCCESS(MiSystemRegionCreate(&World.System, 2048, TRUE, &Region, &RegionBase)));
-        CHECK(MI_ATOMIC_READ64(&World.System.SystemSpace.PageTablePages) >= Tables + 4);
+        CHECK(MI_ATOMIC_READ64(&World.System.SystemSpace.PageTablePages) >=
+              Tables + (LONG64)(2048 / (PAGE_SIZE / sizeof(MI_PTE))));
         Tables = MI_ATOMIC_READ64(&World.System.SystemSpace.PageTablePages);
         OldIrql = MiHostRaiseIrql(2);
         CHECK(NT_SUCCESS(MiSystemCommitPinned(&World.System, RegionBase + 0x5000, 64, MI_PROT_READWRITE)));
@@ -360,7 +450,8 @@ SysKernelStacks(void)
         CHECK(MiArchPteIsValid(MiArchPteRead(MiPtLookup(&World.System.SystemSpace, RegionBase + 0x5000, NULL))));
         CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == Commit + 6 + 64);
         CHECK(NT_SUCCESS(KernelWrite64(&World, 0, RegionBase + 0x5000 + 63 * 4096, 0xF00)));
-        CHECK(KernelRead64(&World, 0, RegionBase + 0x5000, &Status) == 0 && NT_SUCCESS(Status));
+        CHECK(NT_SUCCESS(KernelWrite64(&World, 0, RegionBase + 0x5000, 0xF01)));
+        CHECK(KernelRead64(&World, 0, RegionBase + 0x5000, &Status) == 0xF01 && NT_SUCCESS(Status));
         KernelRead64(&World, 0, RegionBase + 0x4000, &Status);
         CHECK(Status == STATUS_ACCESS_VIOLATION);
         CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == Commit + 6 + 64);
@@ -380,13 +471,13 @@ SysKernelStacks(void)
             CHECK(MachineAccessMemory(&World.Machine, Cpu, RegionBase, NULL, 1, MachineExecute, TRUE) ==
                   STATUS_ACCESS_VIOLATION);
             CHECK(MachineAccessMemory(&World.Machine, Cpu, RegionBase + PAGE_SIZE, NULL, 1, MachineExecute, FALSE) ==
-                  STATUS_ACCESS_VIOLATION);
+                  (World.System.Arch->HasExecuteNever ? STATUS_ACCESS_VIOLATION : STATUS_SUCCESS));
         }
         MiSystemDecommitPinned(&World.System, RegionBase, 2);
         CHECK(NT_SUCCESS(MiSystemCommitPinned(&World.System, RegionBase, 1, MI_PROT_READWRITE)));
         for (ULONG Cpu = 0; Cpu < 2; Cpu++)
             CHECK(MachineAccessMemory(&World.Machine, Cpu, RegionBase, NULL, 1, MachineExecute, FALSE) ==
-                  STATUS_ACCESS_VIOLATION);
+                  (World.System.Arch->HasExecuteNever ? STATUS_ACCESS_VIOLATION : STATUS_SUCCESS));
         MiSystemDecommitPinned(&World.System, RegionBase, 1);
         WorldAttach(&World, 0, NULL);
         CHECK(MI_ATOMIC_READ64(&World.System.CommittedPages) == Commit + 6);
@@ -430,6 +521,9 @@ SysIoAndContiguous(void)
     CHECK(MiMapIoSpace(&World.System, 0x1000, 0, MiCacheNone, MI_PROT_READWRITE, &Va) == STATUS_INVALID_PARAMETER);
     CHECK(MiMapIoSpace(&World.System, 0x2000, ~0ULL - 0x1000, MiCacheNone, MI_PROT_READWRITE, &Va) ==
           STATUS_INVALID_PARAMETER);
+    CHECK(MiMapIoSpace(&World.System, 1ULL << (44 + PAGE_SHIFT), 0x1000, MiCacheNone, MI_PROT_READWRITE, &Va) ==
+          STATUS_INVALID_PARAMETER);
+    CHECK(Va == 0);
     CHECK(NT_SUCCESS(MiMapIoSpace(&World.System, (ULONG64)Device << PAGE_SHIFT, 0x1000, MiCacheNone,
                                   MI_PROT_READONLY, &Va)));
     KernelRead64(&World, 0, Va, &Status);
@@ -442,7 +536,7 @@ SysIoAndContiguous(void)
         const MI_ARCH_DESCRIPTOR *Arch = World.System.Arch;
         ULONG64 BlockSpan = 1ULL << Arch->Level[1].Shift;
         ULONG64 BlockVa = Arch->SystemAddressStart + 64 * BlockSpan;
-        ULONG64 BlockFrame = 512;
+        ULONG64 BlockFrame = BlockSpan >> PAGE_SHIFT;
         ULONG64 Physical;
         ULONG TableFrame, UpperFrame;
         PMI_PTE Probe = MiPtEnsure(&World.System.SystemSpace, BlockVa + BlockSpan, &TableFrame);
@@ -896,7 +990,7 @@ SysBootAdoption(void)
     const MI_ARCH_DESCRIPTOR *Arch;
     PMI_SYSTEM System = &World.System;
     ULONG64 TopSpan, BlockSpan, BootVa, BlockVa;
-    ULONG Top, TopIndex;
+    ULONG Top, TopIndex, BlockFrame, Populated, Prefilled, Self;
     PMI_PTE Table;
     NTSTATUS Status;
     ULONG64 Value;
@@ -914,6 +1008,7 @@ SysBootAdoption(void)
     Top = Arch->PagingLevels - 1;
     TopSpan = 1ULL << Arch->Level[Top].Shift;
     BlockSpan = 1ULL << Arch->Level[1].Shift;
+    BlockFrame = (ULONG)(BlockSpan >> PAGE_SHIFT);
     BootVa = Arch->SystemAddressStart + 5 * TopSpan + 0x1000;
     BlockVa = Arch->SystemAddressStart + 5 * TopSpan + 3 * BlockSpan;
     TopIndex = (ULONG)((BootVa >> Arch->Level[Top].Shift) & Arch->Level[Top].IndexMask);
@@ -929,7 +1024,7 @@ SysBootAdoption(void)
             Table[((BootVa >> Arch->Level[1].Shift) & Arch->Level[1].IndexMask) + 1] =
                 MiArchPteMakeTable(Frame + 1, 0);
             Table[(BlockVa >> Arch->Level[1].Shift) & Arch->Level[1].IndexMask] =
-                MiArchPteMakeBlock(512, MI_PROT_READWRITE, MI_LEAF_GLOBAL | MI_LEAF_DIRTY);
+                MiArchPteMakeBlock(BlockFrame, MI_PROT_READWRITE, MI_LEAF_GLOBAL | MI_LEAF_DIRTY);
         }
 
         Frame++;
@@ -947,19 +1042,35 @@ SysBootAdoption(void)
     CHECK(NT_SUCCESS(MiAddressSpaceAdopt(System, &System->SystemSpace, 2, TRUE)));
     CHECK(System->SystemSpace.Granularity == MI_ALLOCATION_GRANULARITY);
     MiPfnMarkInUse(&System->Pfn, 1, 15);
-    MiPfnMarkInUse(&System->Pfn, 512, 512);
-    MiPfnDbAddRange(&System->Pfn, 16, 512 - 16);
-    MiPfnDbAddRange(&System->Pfn, 1024, Frames - 1024);
+    MiPfnMarkInUse(&System->Pfn, BlockFrame, BlockFrame);
+    MiPfnDbAddRange(&System->Pfn, 16, BlockFrame - 16);
+    MiPfnDbAddRange(&System->Pfn, 2 * BlockFrame, Frames - 2 * BlockFrame);
     CHECK(NT_SUCCESS(MiSystemAdoptBootMappings(System)));
     CHECK(NT_SUCCESS(MiSystemPopulateTopLevel(System)));
     WorldEnableFaults(&World);
     WorldAttach(&World, 0, NULL);
 
-    CHECK(System->SystemSpace.VadRoot.NodeCount == 2);
+    {
+        ULONG64 Slots[] = { TopIndex - 2, TopIndex, (BootVa + BlockSpan) >> Arch->Level[Top].Shift,
+                            BlockVa >> Arch->Level[Top].Shift };
+        ULONG Distinct = 0, j;
+
+        for (i = 0; i < RTL_NUMBER_OF(Slots); i++)
+        {
+            Slots[i] &= Arch->Level[Top].IndexMask;
+            for (j = 0; j < i && Slots[j] != Slots[i]; j++)
+                ;
+            Distinct += (j == i);
+        }
+        CHECK(System->SystemSpace.VadRoot.NodeCount == Distinct);
+    }
+    Populated = (ULONG)((Arch->SystemAddressStart >> Arch->Level[Top].Shift) & Arch->Level[Top].IndexMask) +
+                (ULONG)((Arch->SystemReservedEnd > Arch->SystemAddressStart)
+                            ? (Arch->SystemReservedEnd - Arch->SystemAddressStart) / TopSpan
+                            : 0);
+    Prefilled = (TopIndex >= Populated) + (TopIndex - 2 >= Populated);
     CHECK(MI_ATOMIC_READ64(&System->SystemSpace.PageTablePages) ==
-          (LONG64)(Top + 254) - (LONG64)((Arch->SystemReservedEnd > Arch->SystemAddressStart)
-                                             ? (Arch->SystemReservedEnd - Arch->SystemAddressStart) / TopSpan
-                                             : 0));
+          (LONG64)Top + (LONG64)(Arch->Level[Top].IndexMask + 1) - Populated - Prefilled);
     CHECK(MiArchPteFrame(Table[TopIndex - 2]) == 2);
     for (i = 3; i <= 2 + Top; i++)
     {
@@ -981,12 +1092,12 @@ SysBootAdoption(void)
     CHECK(NT_SUCCESS(MachineAccessMemory(&World.Machine, 0, BootVa, &Value, 8, MachineRead, FALSE)));
     CHECK(Value == 0xB007B007);
     CHECK(NT_SUCCESS(KernelWrite64(&World, 0, BlockVa + 0x3008, 0xB10C)));
-    CHECK(*(ULONG64 *)(MachineFrame(&World.Machine, 515) + 8) == 0xB10C);
-    CHECK(MiGetPhysicalAddress(&System->SystemSpace, BlockVa + 0x3008) == (515ULL << PAGE_SHIFT) + 8);
+    CHECK(*(ULONG64 *)(MachineFrame(&World.Machine, BlockFrame + 3) + 8) == 0xB10C);
+    CHECK(MiGetPhysicalAddress(&System->SystemSpace, BlockVa + 0x3008) == ((ULONG64)(BlockFrame + 3) << PAGE_SHIFT) + 8);
     CHECK(MiFault(&System->SystemSpace, BootVa + 0x5000, MiFaultRead, FALSE) == STATUS_ACCESS_VIOLATION);
 
     CHECK(NT_SUCCESS(MiSystemPtesInitialize(System, 2048, 2)));
-    CHECK((System->SystemPtes->Base >> Arch->Level[Top].Shift) != (BootVa >> Arch->Level[Top].Shift));
+    CHECK((System->SystemPtes->Chunk[0].Base >> Arch->Level[Top].Shift) != (BootVa >> Arch->Level[Top].Shift));
     CHECK(NT_SUCCESS(MiProcessManagerInitialize(System, &Manager)));
     CHECK(NT_SUCCESS(MiProcessCreate(System, &Manager, &Process)));
     WorldAttach(&World, 1, &Process.Space);
@@ -996,12 +1107,18 @@ SysBootAdoption(void)
         PMI_PTE ProcessRoot = MiArchMapFrame(Process.Space.RootFrame);
         ULONG First = (ULONG)((Arch->SystemAddressStart >> Arch->Level[Top].Shift) & Arch->Level[Top].IndexMask);
 
+        for (Self = First; Self <= Arch->Level[Top].IndexMask; Self++)
+        {
+            if (MiArchIsSelfMapAddress(Arch->SystemAddressStart + (ULONG64)(Self - First) * TopSpan))
+                break;
+        }
+        CHECK(Self < Arch->Level[Top].IndexMask);
         CHECK(ProcessRoot[TopIndex] == SystemRoot[TopIndex] && SystemRoot[TopIndex] != 0);
-        CHECK(ProcessRoot[First + 100] == SystemRoot[First + 100] && SystemRoot[First + 100] != 0);
-        CHECK(MiArchPteIsValid(ProcessRoot[493]));
-        CHECK(MiArchPteFrame(ProcessRoot[493]) == Process.Space.RootFrame);
-        CHECK(!MiArchPteIsUser(ProcessRoot[493]));
-        CHECK(ProcessRoot[494] == 0);
+        CHECK(ProcessRoot[Populated + 100] == SystemRoot[Populated + 100] && SystemRoot[Populated + 100] != 0);
+        CHECK(MiArchPteIsValid(ProcessRoot[Self]));
+        CHECK(MiArchPteFrame(ProcessRoot[Self]) == Process.Space.RootFrame);
+        CHECK(!MiArchPteIsUser(ProcessRoot[Self]));
+        CHECK(ProcessRoot[Self + 1] == 0);
     }
 
     CHECK(UserWrite64(&World, 1, MI_SHARED_USER_DATA_VA, 0) == STATUS_ACCESS_VIOLATION);
@@ -1016,6 +1133,79 @@ SysBootAdoption(void)
     CHECK(MiPtCheck(&System->SystemSpace) == 0);
     CHECK(WorldCheck(&World) == 0);
     WorldDestroy(&World);
+}
+
+static
+void
+SysRetiredMappings(void)
+{
+    static TEST_WORLD World;
+    MI_FRAME_NUMBER Frame;
+    ULONG64 Allocation, Physical, First, Va, Seen[MI_SYSPTE_CACHE_DEPTH];
+    PMI_SYSPTE_CPU_CACHE Cache;
+    LONG64 Invalidations, Free;
+    NTSTATUS Status;
+    MI_PTE Pte;
+    ULONG i, j;
+
+    SysWorldCreate(&World, 1024, 2);
+    Cache = &World.System.SystemPtes->Cache[0];
+    CHECK(NT_SUCCESS(MiAllocateContiguousMemory(&World.System, PAGE_SIZE, 0, ~0ULL, 0,
+                                                MiCacheFull, MI_PROT_READWRITE, &Allocation)));
+    CHECK(MiPtTranslate(&World.System.SystemSpace, Allocation, &Physical, &Pte));
+    Frame = Physical >> PAGE_SHIFT;
+
+    CHECK(NT_SUCCESS(MiMapFrames(&World.System, &Frame, 1, MiCacheFull, MI_PROT_READWRITE, &First)));
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 1, First, 0x1111)));
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 0, First, 0x2222)));
+    Invalidations = World.Machine.TlbInvalidations;
+    MiUnmapFrames(&World.System, First, 1);
+    CHECK(World.Machine.TlbInvalidations == Invalidations + 1);
+    CHECK(MiGetPhysicalAddress(&World.System.SystemSpace, First) == 0);
+    KernelRead64(&World, 0, First, &Status);
+    CHECK(!NT_SUCCESS(Status));
+
+    Seen[0] = First;
+    for (i = 1; i < MI_SYSPTE_CACHE_DEPTH; i++)
+    {
+        CHECK(Cache->RetiredDepth[0] == i);
+        CHECK(NT_SUCCESS(MiMapFrames(&World.System, &Frame, 1, MiCacheFull, MI_PROT_READWRITE, &Va)));
+        for (j = 0; j < i; j++)
+            CHECK(Va != Seen[j]);
+        Seen[i] = Va;
+        MiUnmapFrames(&World.System, Va, 1);
+    }
+
+    CHECK(Cache->RetiredDepth[0] == 0);
+    CHECK(World.Machine.TlbInvalidations == Invalidations + MI_SYSPTE_CACHE_DEPTH + 1);
+    KernelRead64(&World, 1, First, &Status);
+    CHECK(!NT_SUCCESS(Status));
+    KernelRead64(&World, 0, First, &Status);
+    CHECK(!NT_SUCCESS(Status));
+    CHECK(World.Machine.StaleTlbUses == 0);
+
+    CHECK(NT_SUCCESS(MiMapFrames(&World.System, &Frame, 1, MiCacheFull, MI_PROT_READWRITE, &Va)));
+    for (j = 0; j < MI_SYSPTE_CACHE_DEPTH && Va != Seen[j]; j++)
+        ;
+    CHECK(j < MI_SYSPTE_CACHE_DEPTH);
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 1, Va, 0x3333)));
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 0, Va, 0x4444)));
+    MiUnmapFrames(&World.System, Va, 1);
+    CHECK(Cache->RetiredDepth[0] == 1);
+    KernelRead64(&World, 0, Va, &Status);
+    CHECK(!NT_SUCCESS(Status));
+
+    Invalidations = World.Machine.TlbInvalidations;
+    Free = MI_ATOMIC_READ64(&World.System.SystemPtes->FreePages);
+    CHECK(MiReserveSystemPtes(&World.System, SYSPTE_PAGES) == 0);
+    CHECK(Cache->RetiredDepth[0] == 0 && World.Machine.TlbInvalidations == Invalidations + 1);
+    CHECK(MI_ATOMIC_READ64(&World.System.SystemPtes->FreePages) == Free + 1);
+    CHECK(MiReserveSystemPtes(&World.System, SYSPTE_PAGES) == 0);
+    CHECK(World.Machine.TlbInvalidations == Invalidations + 1);
+    CHECK(MI_ATOMIC_READ64(&World.System.SystemPtes->FreePages) == Free + 1);
+
+    MiFreeContiguousMemory(&World.System, Allocation);
+    SysWorldDestroy(&World, 1024);
 }
 
 /* The host models PTE attributes explicitly: checking just shared contents
@@ -1246,6 +1436,7 @@ TestSys(void)
     SysSelfMapFault();
     SysBootAdoption();
     SysPteAllocator();
+    SysPteGrowth();
     SysReservedMapping();
     SysPtePopulationFailure();
     SysGraphicsMappingCapacity();
@@ -1253,6 +1444,7 @@ TestSys(void)
     SysIoAndContiguous();
     SysMdl();
     SysMdlCacheAttributes();
+    SysRetiredMappings();
     SysDumpUserFrames();
     SysSmp();
 }

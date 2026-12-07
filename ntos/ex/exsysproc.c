@@ -34,12 +34,25 @@ ExpWriteProcessExtension(
     if (Process->DiskCounters != NULL)
         Extension->DiskCounters = *Process->DiskCounters;
 
-    /* FIXME: switches of threads that already ended are not counted */
-    for (Thread = PsGetNextProcessThread(Process, NULL);
-         Thread != NULL;
-         Thread = PsGetNextProcessThread(Process, Thread))
+    if (Process == PsIdleProcess)
     {
-        Extension->ContextSwitches += Thread->Tcb.ContextSwitches;
+        ULONG Index;
+
+        for (Index = 0; Index < (ULONG)KeNumberProcessors; Index++)
+        {
+            ASSERT((KiProcessorBlock[Index] != NULL) && (KiProcessorBlock[Index]->IdleThread != NULL));
+            Extension->ContextSwitches += KiProcessorBlock[Index]->IdleThread->ContextSwitches;
+        }
+    }
+    else
+    {
+        /* FIXME: switches of threads that already ended are not counted */
+        for (Thread = PsGetNextProcessThread(Process, NULL);
+             Thread != NULL;
+             Thread = PsGetNextProcessThread(Process, Thread))
+        {
+            Extension->ContextSwitches += Thread->Tcb.ContextSwitches;
+        }
     }
 
     /* TODO: only the system process is classified; secure system, memory compression and registry processes are not */
@@ -193,6 +206,35 @@ ExpWriteThreadInformation(
 
 static
 VOID
+ExpWriteThreadRecord(
+    _In_ PETHREAD Thread,
+    _Out_ PUCHAR ThreadRecord,
+    _In_ BOOLEAN Extended,
+    _Inout_ PSYSTEM_PROCESS_INFORMATION Info)
+{
+    ExpWriteThreadInformation(Thread, (PSYSTEM_THREAD_INFORMATION)ThreadRecord);
+
+    if (Extended)
+    {
+        PSYSTEM_EXTENDED_THREAD_INFORMATION Ext =
+            (PSYSTEM_EXTENDED_THREAD_INFORMATION)ThreadRecord;
+
+        Ext->StackBase = (PVOID)Thread->Tcb.StackBase;
+        Ext->StackLimit = (PVOID)Thread->Tcb.StackLimit;
+        Ext->Win32StartAddress = (Thread->Win32StartAddress != NULL) ?
+                                 Thread->Win32StartAddress :
+                                 Thread->StartAddress;
+        Ext->TebBase = Thread->Tcb.Teb;
+        Ext->Reserved2 = 0;
+        Ext->Reserved3 = 0;
+        Ext->Reserved4 = 0;
+    }
+
+    Info->CycleTime += Thread->Tcb.CycleTime;
+}
+
+static
+VOID
 ExpWriteProcessInformation(
     _In_ PEPROCESS Process,
     _Out_ PSYSTEM_PROCESS_INFORMATION Info,
@@ -202,6 +244,7 @@ ExpWriteProcessInformation(
 {
     PMMSUPPORT_INSTANCE Vm = &Process->Vm.Instance;
 
+    MmUpdateProcessCounters(Process);
     RtlZeroMemory(Info, sizeof(*Info));
 
     Info->NumberOfThreads = ThreadCount;
@@ -216,7 +259,7 @@ ExpWriteProcessInformation(
     Info->NumberOfThreadsHighWatermark = ThreadCount;
     Info->HardFaultCount = 0;
     Info->WorkingSetPrivateSize.QuadPart =
-        (LONGLONG)(Process->CommitCharge << PAGE_SHIFT);
+        (LONGLONG)((ULONGLONG)Vm->WorkingSetPrivateSize << PAGE_SHIFT);
 
     Info->PeakVirtualSize = Process->PeakVirtualSize;
     Info->VirtualSize = Process->VirtualSize;
@@ -287,10 +330,11 @@ ExpQueryProcessInformation(
 
     PAGED_CODE();
 
-    for (Process = PsGetNextProcess(NULL);
+    for (Process = PsIdleProcess;
          Process != NULL;
-         Process = PsGetNextProcess(Process))
+         Process = PsGetNextProcess((Process == PsIdleProcess) ? NULL : Process))
     {
+        BOOLEAN Idle = (Process == PsIdleProcess);
         ULONG ThreadCount;
         ULONG NameLength;
         ULONG Needed;
@@ -300,8 +344,8 @@ ExpQueryProcessInformation(
             continue;
         }
 
-        ThreadCount = ExpCountProcessThreads(Process);
-        NameLength = ExpProcessNameLength(Process);
+        ThreadCount = Idle ? (ULONG)KeNumberProcessors : ExpCountProcessThreads(Process);
+        NameLength = Idle ? 0 : ExpProcessNameLength(Process);
 
         /*
          * A record is followed by its threads and then by its name, and the
@@ -330,7 +374,26 @@ ExpQueryProcessInformation(
                                             ExtensionSize),
                                    ThreadCount);
 
-        if (ThreadCount != 0)
+        if (Idle)
+        {
+            PUCHAR ThreadRecord = Current +
+                                  sizeof(SYSTEM_PROCESS_INFORMATION);
+            ULONG Index;
+
+            for (Index = 0; Index < ThreadCount; Index++)
+            {
+                PKPRCB Prcb = KiProcessorBlock[Index];
+
+                ASSERT((Prcb != NULL) && (Prcb->IdleThread != NULL));
+                ASSERT(Prcb->IdleThread->Process == &PsIdleProcess->Pcb);
+                ExpWriteThreadRecord(CONTAINING_RECORD(Prcb->IdleThread, ETHREAD, Tcb),
+                                     ThreadRecord,
+                                     Extended,
+                                     Info);
+                ThreadRecord += ThreadSize;
+            }
+        }
+        else if (ThreadCount != 0)
         {
             PUCHAR ThreadRecord = Current +
                                   sizeof(SYSTEM_PROCESS_INFORMATION);
@@ -340,27 +403,7 @@ ExpQueryProcessInformation(
                  (Thread != NULL) && (Written < ThreadCount);
                  Thread = PsGetNextProcessThread(Process, Thread))
             {
-                ExpWriteThreadInformation(
-                    Thread,
-                    (PSYSTEM_THREAD_INFORMATION)ThreadRecord);
-
-                if (Extended)
-                {
-                    PSYSTEM_EXTENDED_THREAD_INFORMATION Ext =
-                        (PSYSTEM_EXTENDED_THREAD_INFORMATION)ThreadRecord;
-
-                    Ext->StackBase = (PVOID)Thread->Tcb.StackBase;
-                    Ext->StackLimit = (PVOID)Thread->Tcb.StackLimit;
-                    Ext->Win32StartAddress = (Thread->Win32StartAddress != NULL) ?
-                                             Thread->Win32StartAddress :
-                                             Thread->StartAddress;
-                    Ext->TebBase = Thread->Tcb.Teb;
-                    Ext->Reserved2 = 0;
-                    Ext->Reserved3 = 0;
-                    Ext->Reserved4 = 0;
-                }
-
-                Info->CycleTime += Thread->Tcb.CycleTime;
+                ExpWriteThreadRecord(Thread, ThreadRecord, Extended, Info);
 
                 ThreadRecord += ThreadSize;
                 Written++;

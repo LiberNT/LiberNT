@@ -880,6 +880,9 @@ typedef struct _FCB {
 
     CLONG OpenCount;
 
+    // Creates still using the FCB before they establish or abandon the open.
+    CLONG OpenInProgressCount;
+
     //
     //  A count of how many of "UncleanCount" handles were opened for
     //  non-cached I/O.

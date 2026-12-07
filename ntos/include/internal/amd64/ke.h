@@ -123,6 +123,7 @@ KiClearDpcThreadState(
 #define HV_ACCESS_INTR_CTRL_REGS      0x00000010
 #define HV_APIC_ACCESS_RECOMMENDED    0x00000008
 #define HV_RELAXED_TIMING_RECOMMENDED 0x00000020
+#define HV_X2APIC_MSRS_RECOMMENDED    0x00000100
 
 #define KD_BREAKPOINT_TYPE        UCHAR
 #define KD_BREAKPOINT_SIZE        sizeof(UCHAR)
@@ -489,6 +490,7 @@ KiIpiSendProcessor(
 #define KiIpiSendProcessor KiIpiSendProcessor
 ULONG64 KiQueryFreezeEpoch(VOID);
 BOOLEAN KiIsFreezeActive(VOID);
+VOID KiWakeFrozenProcessor(_In_ PKPRCB Prcb);
 
 VOID
 NTAPI

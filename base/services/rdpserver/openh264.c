@@ -160,6 +160,19 @@ BOOL OpenH264Enabled(void)
     return value && LibraryPath(path, temporary) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
+static BOOL CALLBACK RunProbe(PINIT_ONCE once, PVOID parameter, PVOID *context)
+{
+    *context = ((OPENH264_PROBE)parameter)() ? once : NULL;
+    return TRUE;
+}
+
+BOOL OpenH264Once(INIT_ONCE *once, OPENH264_PROBE probe)
+{
+    PVOID context = NULL;
+    assert(once && probe);
+    return InitOnceExecuteOnce(once, RunProbe, (PVOID)probe, &context) && context;
+}
+
 HMODULE OpenH264Load(void)
 {
     SYSTEM_INFO system;

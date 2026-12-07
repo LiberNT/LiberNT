@@ -9,6 +9,14 @@ extern void func_revokeforeign(void);
 extern void func_storagestat(void);
 extern void func_uninitquit(void);
 
+extern void func_CancelObject(void);
+extern void func_CoMisc(void);
+extern void func_CoWaitForMultipleObjects(void);
+extern void func_BitmapMarshal(void);
+extern void func_HandleMarshal(void);
+extern void func_HStringMarshal(void);
+extern void func_ProxyThunks(void);
+extern void func_ObjectCollectionMta(void);
 const struct test winetest_testlist[] =
 {
     { "globaloptions", func_globaloptions },
@@ -18,5 +26,13 @@ const struct test winetest_testlist[] =
     { "storagestat", func_storagestat },
     { "uninitquit", func_uninitquit },
 
+    { "CancelObject", func_CancelObject },
+    { "CoMisc", func_CoMisc },
+    { "CoWaitForMultipleObjects", func_CoWaitForMultipleObjects },
+    { "ObjectCollectionMta", func_ObjectCollectionMta },
+    { "BitmapMarshal", func_BitmapMarshal },
+    { "HandleMarshal", func_HandleMarshal },
+    { "HStringMarshal", func_HStringMarshal },
+    { "ProxyThunks", func_ProxyThunks },
     { 0, 0 }
 };

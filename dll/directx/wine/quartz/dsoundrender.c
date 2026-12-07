@@ -18,6 +18,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
+
 #include "quartz_private.h"
 
 #include "uuids.h"
@@ -398,13 +400,19 @@ static DWORD WINAPI render_thread_run(void *arg)
         }
 
         sample = filter->queued_samples[0];
-        if (--filter->queued_sample_count)
-            memmove(filter->queued_samples, filter->queued_samples + 1,
-                    filter->queued_sample_count * sizeof(*filter->queued_samples));
 
         LeaveCriticalSection(&filter->render_cs);
 
         render_sample(filter, sample);
+
+        EnterCriticalSection(&filter->render_cs);
+        assert(filter->queued_sample_count);
+        assert(filter->queued_samples[0] == sample);
+        if (--filter->queued_sample_count)
+            memmove(filter->queued_samples, filter->queued_samples + 1,
+                    filter->queued_sample_count * sizeof(*filter->queued_samples));
+        LeaveCriticalSection(&filter->render_cs);
+
         IMediaSample_Release(sample);
 
         EnterCriticalSection(&filter->render_cs);
@@ -683,6 +691,7 @@ static HRESULT dsound_render_start_stream(struct strmbase_filter *iface, REFEREN
     struct dsound_render *filter = impl_from_strmbase_filter(iface);
     IFilterGraph *graph = filter->filter.graph;
     IMediaEventSink *event_sink;
+    BOOL complete;
 
     filter->stream_start = start;
 
@@ -691,7 +700,13 @@ static HRESULT dsound_render_start_stream(struct strmbase_filter *iface, REFEREN
     if (filter->sink.pin.peer)
         IDirectSoundBuffer_Play(filter->dsbuffer, 0, 0, DSBPLAY_LOOPING);
 
-    if ((filter->eos || !filter->sink.pin.peer) && graph
+    EnterCriticalSection(&filter->render_cs);
+    complete = filter->eos && !filter->queued_sample_count;
+    if (filter->eos && filter->queued_sample_count)
+        filter->eos_complete_pending = TRUE;
+    LeaveCriticalSection(&filter->render_cs);
+
+    if ((complete || !filter->sink.pin.peer) && graph
             && SUCCEEDED(IFilterGraph_QueryInterface(graph,
             &IID_IMediaEventSink, (void **)&event_sink)))
     {

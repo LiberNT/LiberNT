@@ -1556,6 +1556,7 @@ static void EDIT_UpdateScrollInfo(EDITSTATE *es)
 	si.cbSize	= sizeof(SCROLLINFO);
 	si.fMask	= SIF_PAGE | SIF_POS | SIF_RANGE | SIF_DISABLENOSCROLL;
 	si.nMin		= 0;
+	/* FIXME: Windows keeps the vertical range at 0..100 and scales the position into it */
 	si.nMax		= es->line_count - 1;
 	si.nPage	= es->line_height ? (es->format_rect.bottom - es->format_rect.top) / es->line_height : 0;
 	si.nPos		= es->y_offset;
@@ -3903,6 +3904,10 @@ static void EDIT_WM_SetFont(EDITSTATE *es, HFONT font, BOOL redraw)
 		ShowCaret(es->hwndSelf);
 	}
 
+#ifdef __REACTOS__
+	/* The input context takes the font of the control that has the focus only */
+	if (es->flags & EF_FOCUSED)
+#endif
 	EDIT_UpdateImmCompositionFont(es);
 }
 
@@ -4562,6 +4567,12 @@ static LRESULT EDIT_WM_Create(EDITSTATE *es, const WCHAR *name)
          * update caret
          */
         es->selection_start = es->selection_end = 0;
+#ifdef __REACTOS__
+        /* A single-line control tells its parent of the text it is created with, as Windows 11 does */
+        if (!(es->style & ES_MULTILINE) &&
+            (!notify_parent(es, EN_UPDATE) || !notify_parent(es, EN_CHANGE)))
+            return -1;
+#endif
         /* Adobe Photoshop does NOT like this. and MSDN says that EN_CHANGE
          * Messages are only to be sent when the USER does something to
          * change the contents. So I am removing this EN_CHANGE
@@ -4850,6 +4861,11 @@ static LRESULT CALLBACK EDIT_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
     case WM_NCCREATE:
         result = EDIT_WM_NCCreate(hwnd, (LPCREATESTRUCTW)lParam);
+#ifdef __REACTOS__
+        /* The window keeps the title it was created with, whatever text the control holds later */
+        if (result)
+            result = DefWindowProcW(hwnd, msg, wParam, lParam);
+#endif
         break;
 
     case WM_NCDESTROY:
@@ -5043,7 +5059,16 @@ static LRESULT CALLBACK EDIT_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
     case WM_SIZE:
         EDIT_WM_Size(es, (UINT)wParam);
+#ifdef __REACTOS__
+        result = 1;
+#endif
         break;
+
+#ifdef __REACTOS__
+    case WM_DESTROY:
+        result = 1;
+        break;
+#endif
 
     case WM_STYLECHANGED:
         result = EDIT_WM_StyleChanged(es, wParam, (const STYLESTRUCT *)lParam);

@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fenv.h>
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 
 START_TEST(scalbn)
@@ -80,4 +81,41 @@ START_TEST(scalbn)
     Error = errno;
     ok(ResultF == -FLT_MAX && Error == 0, "scalbnf did not preserve -FLT_MAX or errno for exponent zero\n");
     ok_int(fesetround(Rounding), 0);
+}
+
+START_TEST(scalbln)
+{
+    static const struct
+    {
+        double Input;
+        long Exponent;
+        double Expected;
+        float InputF;
+        long ExponentF;
+        float ExpectedF;
+    } LongExponentCases[] =
+    {
+        { 1.5, -4, 0x1.8p-4, 1.5f, -4, 0x1.8p-4f },
+        { -DBL_MIN, -1, -0x1p-1023, -FLT_MIN, -1, -0x1p-127f },
+        { -0.0, LONG_MAX, -0.0, -0.0f, LONG_MAX, -0.0f },
+        { 0.0, LONG_MIN, 0.0, 0.0f, LONG_MIN, 0.0f },
+        { 1.0, LONG_MAX, INFINITY, 1.0f, LONG_MAX, INFINITY },
+        { -1.0, LONG_MIN, -0.0, -1.0f, LONG_MIN, -0.0f },
+        { INFINITY, LONG_MIN, INFINITY, INFINITY, LONG_MIN, INFINITY },
+        { -INFINITY, LONG_MAX, -INFINITY, -INFINITY, LONG_MAX, -INFINITY },
+    };
+    unsigned int Index;
+
+    for (Index = 0; Index < ARRAYSIZE(LongExponentCases); Index++)
+    {
+        const double Expected = LongExponentCases[Index].Expected;
+        const float ExpectedF = LongExponentCases[Index].ExpectedF;
+
+        double Result = scalbln(LongExponentCases[Index].Input, LongExponentCases[Index].Exponent);
+        float ResultF = scalblnf(LongExponentCases[Index].InputF, LongExponentCases[Index].ExponentF);
+        ok(Result == Expected && (!signbit(Result) == !signbit(Expected)),
+           "scalbln case %u returned %.17g, expected %.17g with the same sign\n", Index, Result, Expected);
+        ok(ResultF == ExpectedF && (!signbit(ResultF) == !signbit(ExpectedF)),
+           "scalblnf case %u returned %.9g, expected %.9g with the same sign\n", Index, ResultF, ExpectedF);
+    }
 }
