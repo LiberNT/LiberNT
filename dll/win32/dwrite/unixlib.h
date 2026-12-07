@@ -103,6 +103,8 @@ struct dwrite_glyph_metrics
     INT32 gdi_top_side_bearing;
     UINT32 gdi_advance_height;
     INT32 gdi_vertical_origin;
+    INT32 cff_oblique_ymin;
+    INT32 cff_oblique_ymax;
     BOOL has_vertical_metrics;
 };
 
