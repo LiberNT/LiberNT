@@ -63,13 +63,16 @@ START_TEST(SystemStoreLowIntegrityChild)
         for (j = 0; j < ARRAYSIZE(OpenFlags); j++)
         {
             LONG Count = CountStore(Stores[i].Location, OpenFlags[j], Stores[i].Name);
+            LONG Wanted = OpenFlags[j] ? Expected : -ERROR_ACCESS_DENIED;
 
-            ok(Count == Expected, "Low integrity %ls store %lx with flags %lx: got %ld, expected %ld certificates\n",
-               Stores[i].Name, Stores[i].Location >> CERT_SYSTEM_STORE_LOCATION_SHIFT, OpenFlags[j], Count, Expected);
+            ok(Count == Wanted, "Low integrity %ls store %lx with flags %lx: got %ld, expected %ld\n",
+               Stores[i].Name, Stores[i].Location >> CERT_SYSTEM_STORE_LOCATION_SHIFT, OpenFlags[j], Count, Wanted);
         }
     }
+    SetLastError(0xdeadbeef);
     Root = CertOpenSystemStoreW(0, L"ROOT");
-    ok(Root != NULL, "Low integrity CertOpenSystemStore(ROOT) failed with %lu\n", GetLastError());
+    ok(Root == NULL, "Low integrity CertOpenSystemStore(ROOT) opened the store for writing\n");
+    ok_dec(GetLastError(), ERROR_ACCESS_DENIED);
     if (Root)
         CertCloseStore(Root, 0);
 }
@@ -78,6 +81,7 @@ START_TEST(SystemStoreLowIntegrity)
 {
     WCHAR Counts[256] = L"", Command[MAX_PATH + 64], Path[MAX_PATH];
     TOKEN_MANDATORY_LABEL Label = { { 0 } };
+    TOKEN_MANDATORY_POLICY Policy = { TOKEN_MANDATORY_POLICY_NO_WRITE_UP };
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Process;
     HANDLE Token, LowToken;
@@ -116,6 +120,11 @@ START_TEST(SystemStoreLowIntegrity)
         Ok = SetTokenInformation(LowToken, TokenIntegrityLevel, &Label, sizeof(Label) + GetLengthSid(LowSid));
         ok(Ok, "Setting the low integrity level failed with %lu\n", GetLastError());
         LocalFree(LowSid);
+    }
+    if (Ok)
+    {
+        Ok = SetTokenInformation(LowToken, TokenMandatoryPolicy, &Policy, sizeof(Policy));
+        ok(Ok, "Setting the no-write-up policy failed with %lu\n", GetLastError());
     }
 
     GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
