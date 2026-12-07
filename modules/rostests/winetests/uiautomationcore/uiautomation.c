@@ -14634,6 +14634,406 @@ static void test_get_focused_elem_(IUIAutomation *uia_iface, IUIAutomationCacheR
         ok_(file, line)(!element, "element != NULL\n");
 }
 
+static const WCHAR test_value_pattern_text[] = L"Pattern text";
+
+static HRESULT WINAPI test_value_pattern_QueryInterface(IValueProvider *iface, REFIID riid, void **ppv)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IValueProvider))
+    {
+        *ppv = iface;
+        return S_OK;
+    }
+
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI test_value_pattern_AddRef(IValueProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI test_value_pattern_Release(IValueProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI test_value_pattern_SetValue(IValueProvider *iface, LPCWSTR val)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI test_value_pattern_get_Value(IValueProvider *iface, BSTR *ret_val)
+{
+    *ret_val = SysAllocString(test_value_pattern_text);
+    return S_OK;
+}
+
+static HRESULT WINAPI test_value_pattern_get_IsReadOnly(IValueProvider *iface, BOOL *ret_val)
+{
+    *ret_val = FALSE;
+    return S_OK;
+}
+
+static const IValueProviderVtbl test_value_pattern_vtbl = {
+    test_value_pattern_QueryInterface,
+    test_value_pattern_AddRef,
+    test_value_pattern_Release,
+    test_value_pattern_SetValue,
+    test_value_pattern_get_Value,
+    test_value_pattern_get_IsReadOnly,
+};
+
+static IValueProvider test_value_pattern_iface = { &test_value_pattern_vtbl };
+
+static HRESULT WINAPI test_scroll_pattern_QueryInterface(IScrollProvider *iface, REFIID riid, void **ppv)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IScrollProvider))
+    {
+        *ppv = iface;
+        return S_OK;
+    }
+
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI test_scroll_pattern_AddRef(IScrollProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI test_scroll_pattern_Release(IScrollProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI test_scroll_pattern_Scroll(IScrollProvider *iface, enum ScrollAmount h, enum ScrollAmount v)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI test_scroll_pattern_SetScrollPercent(IScrollProvider *iface, double h, double v)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI test_scroll_pattern_get_HorizontalScrollPercent(IScrollProvider *iface, double *ret_val)
+{
+    *ret_val = 25.0;
+    return S_OK;
+}
+
+static HRESULT WINAPI test_scroll_pattern_get_VerticalScrollPercent(IScrollProvider *iface, double *ret_val)
+{
+    *ret_val = 50.0;
+    return S_OK;
+}
+
+static HRESULT WINAPI test_scroll_pattern_get_HorizontalViewSize(IScrollProvider *iface, double *ret_val)
+{
+    *ret_val = 10.0;
+    return S_OK;
+}
+
+static HRESULT WINAPI test_scroll_pattern_get_VerticalViewSize(IScrollProvider *iface, double *ret_val)
+{
+    *ret_val = 20.0;
+    return S_OK;
+}
+
+static HRESULT WINAPI test_scroll_pattern_get_HorizontallyScrollable(IScrollProvider *iface, BOOL *ret_val)
+{
+    *ret_val = FALSE;
+    return S_OK;
+}
+
+static HRESULT WINAPI test_scroll_pattern_get_VerticallyScrollable(IScrollProvider *iface, BOOL *ret_val)
+{
+    *ret_val = TRUE;
+    return S_OK;
+}
+
+static const IScrollProviderVtbl test_scroll_pattern_vtbl = {
+    test_scroll_pattern_QueryInterface,
+    test_scroll_pattern_AddRef,
+    test_scroll_pattern_Release,
+    test_scroll_pattern_Scroll,
+    test_scroll_pattern_SetScrollPercent,
+    test_scroll_pattern_get_HorizontalScrollPercent,
+    test_scroll_pattern_get_VerticalScrollPercent,
+    test_scroll_pattern_get_HorizontalViewSize,
+    test_scroll_pattern_get_VerticalViewSize,
+    test_scroll_pattern_get_HorizontallyScrollable,
+    test_scroll_pattern_get_VerticallyScrollable,
+};
+
+static IScrollProvider test_scroll_pattern_iface = { &test_scroll_pattern_vtbl };
+
+static HRESULT WINAPI test_selection_item_QueryInterface(ISelectionItemProvider *iface, REFIID riid, void **ppv)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_ISelectionItemProvider))
+    {
+        *ppv = iface;
+        return S_OK;
+    }
+
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI test_selection_item_AddRef(ISelectionItemProvider *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI test_selection_item_Release(ISelectionItemProvider *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI test_selection_item_Select(ISelectionItemProvider *iface)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI test_selection_item_AddToSelection(ISelectionItemProvider *iface)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI test_selection_item_RemoveFromSelection(ISelectionItemProvider *iface)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI test_selection_item_get_IsSelected(ISelectionItemProvider *iface, BOOL *ret_val)
+{
+    *ret_val = TRUE;
+    return S_OK;
+}
+
+static HRESULT WINAPI test_selection_item_get_SelectionContainer(ISelectionItemProvider *iface,
+        IRawElementProviderSimple **ret_val)
+{
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static const ISelectionItemProviderVtbl test_selection_item_vtbl = {
+    test_selection_item_QueryInterface,
+    test_selection_item_AddRef,
+    test_selection_item_Release,
+    test_selection_item_Select,
+    test_selection_item_AddToSelection,
+    test_selection_item_RemoveFromSelection,
+    test_selection_item_get_IsSelected,
+    test_selection_item_get_SelectionContainer,
+};
+
+static ISelectionItemProvider test_selection_item_iface = { &test_selection_item_vtbl };
+
+static HRESULT WINAPI test_value_raw_QueryInterface(IRawElementProviderSimple *iface, REFIID riid, void **ppv)
+{
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IRawElementProviderSimple))
+    {
+        *ppv = iface;
+        return S_OK;
+    }
+
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI test_value_raw_AddRef(IRawElementProviderSimple *iface)
+{
+    return 2;
+}
+
+static ULONG WINAPI test_value_raw_Release(IRawElementProviderSimple *iface)
+{
+    return 1;
+}
+
+static HRESULT WINAPI test_value_raw_get_ProviderOptions(IRawElementProviderSimple *iface, enum ProviderOptions *ret_val)
+{
+    *ret_val = ProviderOptions_ServerSideProvider;
+    return S_OK;
+}
+
+static HRESULT WINAPI test_value_raw_GetPatternProvider(IRawElementProviderSimple *iface, PATTERNID pattern_id,
+        IUnknown **ret_val)
+{
+    *ret_val = NULL;
+    switch (pattern_id)
+    {
+    case UIA_ValuePatternId:
+        *ret_val = (IUnknown *)&test_value_pattern_iface;
+        break;
+    case UIA_ScrollPatternId:
+        *ret_val = (IUnknown *)&test_scroll_pattern_iface;
+        break;
+    case UIA_SelectionItemPatternId:
+        *ret_val = (IUnknown *)&test_selection_item_iface;
+        break;
+    default:
+        break;
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI test_value_raw_GetPropertyValue(IRawElementProviderSimple *iface, PROPERTYID prop_id,
+        VARIANT *ret_val)
+{
+    VariantInit(ret_val);
+    if (prop_id == UIA_ControlTypePropertyId)
+    {
+        V_VT(ret_val) = VT_I4;
+        V_I4(ret_val) = UIA_EditControlTypeId;
+    }
+    else if (prop_id == UIA_NamePropertyId)
+    {
+        V_VT(ret_val) = VT_BSTR;
+        V_BSTR(ret_val) = SysAllocString(L"value test");
+    }
+    return S_OK;
+}
+
+static HRESULT WINAPI test_value_raw_get_HostRawElementProvider(IRawElementProviderSimple *iface,
+        IRawElementProviderSimple **ret_val)
+{
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static const IRawElementProviderSimpleVtbl test_value_raw_vtbl = {
+    test_value_raw_QueryInterface,
+    test_value_raw_AddRef,
+    test_value_raw_Release,
+    test_value_raw_get_ProviderOptions,
+    test_value_raw_GetPatternProvider,
+    test_value_raw_GetPropertyValue,
+    test_value_raw_get_HostRawElementProvider,
+};
+
+static IRawElementProviderSimple test_value_raw_iface = { &test_value_raw_vtbl };
+
+static LRESULT WINAPI test_value_pattern_wnd_proc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_GETOBJECT && lParam == (LPARAM)UiaRootObjectId)
+        return UiaReturnRawElementProvider(hwnd, wParam, lParam, &test_value_raw_iface);
+
+    return DefWindowProcA(hwnd, message, wParam, lParam);
+}
+
+static void test_uia_element_current_patterns(IUIAutomation *uia_iface)
+{
+    IUIAutomationElement *elem = NULL;
+    IUIAutomationValuePattern *value = NULL;
+    IUnknown *unk = NULL;
+    WNDCLASSA cls = { 0 };
+    BOOL readonly = TRUE;
+    HWND hwnd = NULL;
+    BSTR str = NULL;
+    HRESULT hr;
+
+    cls.lpfnWndProc = test_value_pattern_wnd_proc;
+    cls.hInstance = GetModuleHandleA(NULL);
+    cls.lpszClassName = "test_uia_value_pattern class";
+    RegisterClassA(&cls);
+
+    hwnd = CreateWindowA(cls.lpszClassName, "Value pattern test", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            0, 0, 100, 100, NULL, NULL, NULL, NULL);
+    ok(hwnd != NULL, "CreateWindowA failed: %lu\n", GetLastError());
+    if (!hwnd)
+        goto done;
+
+    hr = IUIAutomation_ElementFromHandle(uia_iface, hwnd, &elem);
+    ok(hr == S_OK && elem != NULL, "ElementFromHandle failed: %#lx\n", hr);
+    if (FAILED(hr) || !elem)
+        goto done;
+
+    hr = IUIAutomationElement_GetCurrentPattern(elem, UIA_ValuePatternId, &unk);
+    ok(hr == S_OK && unk != NULL, "GetCurrentPattern(ValuePattern) returned %#lx, pattern %p\n", hr, unk);
+    if (FAILED(hr) || !unk)
+        goto done;
+
+    hr = IUnknown_QueryInterface(unk, &IID_IUIAutomationValuePattern, (void **)&value);
+    ok(hr == S_OK && value != NULL, "QueryInterface(IUIAutomationValuePattern) returned %#lx\n", hr);
+    if (FAILED(hr) || !value)
+        goto done;
+
+    hr = IUIAutomationValuePattern_get_CurrentValue(value, &str);
+    ok(hr == S_OK && str && !lstrcmpW(str, L"Pattern text"), "get_CurrentValue returned %#lx, %s\n", hr,
+            str ? wine_dbgstr_w(str) : "(null)");
+    SysFreeString(str);
+
+    hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readonly);
+    ok(hr == S_OK && !readonly, "get_CurrentIsReadOnly returned %#lx, readonly %d\n", hr, readonly);
+
+    {
+        IUIAutomationScrollPattern *scroll = NULL;
+        IUnknown *scroll_unk = NULL;
+        double dval;
+        BOOL bval;
+
+        hr = IUIAutomationElement_GetCurrentPattern(elem, UIA_ScrollPatternId, &scroll_unk);
+        ok(hr == S_OK && scroll_unk != NULL, "GetCurrentPattern(ScrollPattern) returned %#lx, pattern %p\n", hr, scroll_unk);
+        if (SUCCEEDED(hr) && scroll_unk)
+            hr = IUnknown_QueryInterface(scroll_unk, &IID_IUIAutomationScrollPattern, (void **)&scroll);
+        ok(hr == S_OK && scroll != NULL, "QueryInterface(IUIAutomationScrollPattern) returned %#lx\n", hr);
+        if (scroll)
+        {
+            hr = IUIAutomationScrollPattern_get_CurrentHorizontalScrollPercent(scroll, &dval);
+            ok(hr == S_OK && dval == 25.0, "get_CurrentHorizontalScrollPercent returned %#lx, %f\n", hr, dval);
+            hr = IUIAutomationScrollPattern_get_CurrentVerticalScrollPercent(scroll, &dval);
+            ok(hr == S_OK && dval == 50.0, "get_CurrentVerticalScrollPercent returned %#lx, %f\n", hr, dval);
+            hr = IUIAutomationScrollPattern_get_CurrentHorizontalViewSize(scroll, &dval);
+            ok(hr == S_OK && dval == 10.0, "get_CurrentHorizontalViewSize returned %#lx, %f\n", hr, dval);
+            hr = IUIAutomationScrollPattern_get_CurrentVerticalViewSize(scroll, &dval);
+            ok(hr == S_OK && dval == 20.0, "get_CurrentVerticalViewSize returned %#lx, %f\n", hr, dval);
+            hr = IUIAutomationScrollPattern_get_CurrentHorizontallyScrollable(scroll, &bval);
+            ok(hr == S_OK && !bval, "get_CurrentHorizontallyScrollable returned %#lx, %d\n", hr, bval);
+            hr = IUIAutomationScrollPattern_get_CurrentVerticallyScrollable(scroll, &bval);
+            ok(hr == S_OK && bval, "get_CurrentVerticallyScrollable returned %#lx, %d\n", hr, bval);
+            IUIAutomationScrollPattern_Release(scroll);
+        }
+        if (scroll_unk)
+            IUnknown_Release(scroll_unk);
+    }
+
+    {
+        IUIAutomationSelectionItemPattern *sel = NULL;
+        IUnknown *sel_unk = NULL;
+        BOOL bval = FALSE;
+
+        hr = IUIAutomationElement_GetCurrentPattern(elem, UIA_SelectionItemPatternId, &sel_unk);
+        ok(hr == S_OK && sel_unk != NULL, "GetCurrentPattern(SelectionItemPattern) returned %#lx, pattern %p\n", hr, sel_unk);
+        if (SUCCEEDED(hr) && sel_unk)
+            hr = IUnknown_QueryInterface(sel_unk, &IID_IUIAutomationSelectionItemPattern, (void **)&sel);
+        ok(hr == S_OK && sel != NULL, "QueryInterface(IUIAutomationSelectionItemPattern) returned %#lx\n", hr);
+        if (sel)
+        {
+            hr = IUIAutomationSelectionItemPattern_get_CurrentIsSelected(sel, &bval);
+            ok(hr == S_OK && bval, "get_CurrentIsSelected returned %#lx, %d\n", hr, bval);
+            IUIAutomationSelectionItemPattern_Release(sel);
+        }
+        if (sel_unk)
+            IUnknown_Release(sel_unk);
+    }
+
+done:
+    if (value)
+        IUIAutomationValuePattern_Release(value);
+    if (unk)
+        IUnknown_Release(unk);
+    if (elem)
+        IUIAutomationElement_Release(elem);
+    if (hwnd)
+        DestroyWindow(hwnd);
+    UnregisterClassA(cls.lpszClassName, NULL);
+}
+
 static void test_GetFocusedElement(IUIAutomation *uia_iface)
 {
     struct Provider_prop_override prop_override;
@@ -16426,6 +16826,7 @@ static void test_CUIAutomation(void)
     test_Element_Find(uia_iface);
     test_GetRootElement(uia_iface);
     test_uia_find_string_property_condition(uia_iface);
+    test_uia_element_current_patterns(uia_iface);
     test_GetFocusedElement(uia_iface);
     test_CUIAutomation_event_handlers(uia_iface);
 

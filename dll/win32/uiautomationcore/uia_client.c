@@ -1703,6 +1703,19 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
 
     switch (prop_info->prop_id)
     {
+    case UIA_ValueValuePropertyId:
+    {
+        BSTR val;
+
+        hr = IValueProvider_get_Value((IValueProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_BSTR;
+            V_BSTR(ret_val) = val;
+        }
+        break;
+    }
+
     case UIA_ValueIsReadOnlyPropertyId:
     {
         BOOL val;
@@ -1730,6 +1743,88 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         hr = ILegacyIAccessibleProvider_get_Role((ILegacyIAccessibleProvider *)pattern_prov, &val);
         if (SUCCEEDED(hr))
             variant_init_i4(ret_val, val);
+        break;
+    }
+
+    case UIA_ScrollHorizontalScrollPercentPropertyId:
+    {
+        double val;
+
+        hr = IScrollProvider_get_HorizontalScrollPercent((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_R8;
+            V_R8(ret_val) = val;
+        }
+        break;
+    }
+
+    case UIA_ScrollVerticalScrollPercentPropertyId:
+    {
+        double val;
+
+        hr = IScrollProvider_get_VerticalScrollPercent((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_R8;
+            V_R8(ret_val) = val;
+        }
+        break;
+    }
+
+    case UIA_ScrollHorizontalViewSizePropertyId:
+    {
+        double val;
+
+        hr = IScrollProvider_get_HorizontalViewSize((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_R8;
+            V_R8(ret_val) = val;
+        }
+        break;
+    }
+
+    case UIA_ScrollVerticalViewSizePropertyId:
+    {
+        double val;
+
+        hr = IScrollProvider_get_VerticalViewSize((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+        {
+            V_VT(ret_val) = VT_R8;
+            V_R8(ret_val) = val;
+        }
+        break;
+    }
+
+    case UIA_ScrollHorizontallyScrollablePropertyId:
+    {
+        BOOL val;
+
+        hr = IScrollProvider_get_HorizontallyScrollable((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+            variant_init_bool(ret_val, val);
+        break;
+    }
+
+    case UIA_ScrollVerticallyScrollablePropertyId:
+    {
+        BOOL val;
+
+        hr = IScrollProvider_get_VerticallyScrollable((IScrollProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+            variant_init_bool(ret_val, val);
+        break;
+    }
+
+    case UIA_SelectionItemIsSelectedPropertyId:
+    {
+        BOOL val;
+
+        hr = ISelectionItemProvider_get_IsSelected((ISelectionItemProvider *)pattern_prov, &val);
+        if (SUCCEEDED(hr))
+            variant_init_bool(ret_val, val);
         break;
     }
 
