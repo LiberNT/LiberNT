@@ -3655,9 +3655,14 @@ done:
     return flags;
 }
 
+unsigned int opentype_get_gasp_version(const struct dwrite_fonttable *gasp)
+{
+    return gasp->exists ? table_read_be_word(gasp, FIELD_OFFSET(struct gasp_header, version)) : 0;
+}
+
 BOOL opentype_get_recommended_gridfit(const struct dwrite_fonttable *gasp, float ppem)
 {
-    if (!gasp->exists || !table_read_be_word(gasp, FIELD_OFFSET(struct gasp_header, version)))
+    if (!opentype_get_gasp_version(gasp))
         return TRUE;
 
     return !!(opentype_get_gasp_flags(gasp, ppem) & GASP_SYMMETRIC_GRIDFIT);

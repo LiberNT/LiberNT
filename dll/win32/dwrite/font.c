@@ -1430,7 +1430,7 @@ static HRESULT WINAPI dwritefontface_GetGlyphRunOutline(IDWriteFontFace7 *iface,
 }
 
 static DWRITE_RENDERING_MODE fontface_renderingmode_from_measuringmode(DWRITE_MEASURING_MODE measuring,
-        float ppem, unsigned int gasp)
+        float ppem, const struct dwrite_fonttable *gasp)
 {
     DWRITE_RENDERING_MODE mode = DWRITE_RENDERING_MODE_DEFAULT;
 
@@ -1438,7 +1438,8 @@ static DWRITE_RENDERING_MODE fontface_renderingmode_from_measuringmode(DWRITE_ME
     {
     case DWRITE_MEASURING_MODE_NATURAL:
     {
-        if (!(gasp & GASP_SYMMETRIC_SMOOTHING) && (ppem <= RECOMMENDED_NATURAL_PPEM))
+        if (opentype_get_gasp_version(gasp) && ppem <= RECOMMENDED_NATURAL_PPEM &&
+                !(opentype_get_gasp_flags(gasp, ppem) & GASP_SYMMETRIC_SMOOTHING))
             mode = DWRITE_RENDERING_MODE_NATURAL;
         else
             mode = DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC;
@@ -1461,7 +1462,6 @@ static HRESULT WINAPI dwritefontface_GetRecommendedRenderingMode(IDWriteFontFace
     FLOAT ppdip, DWRITE_MEASURING_MODE measuring, IDWriteRenderingParams *params, DWRITE_RENDERING_MODE *mode)
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
-    unsigned int flags;
     FLOAT ppem;
 
     TRACE("%p, %.8e, %.8e, %d, %p, %p.\n", iface, emSize, ppdip, measuring, params, mode);
@@ -1482,8 +1482,7 @@ static HRESULT WINAPI dwritefontface_GetRecommendedRenderingMode(IDWriteFontFace
         return S_OK;
     }
 
-    flags = opentype_get_gasp_flags(get_fontface_gasp(fontface), ppem);
-    *mode = fontface_renderingmode_from_measuringmode(measuring, ppem, flags);
+    *mode = fontface_renderingmode_from_measuringmode(measuring, ppem, get_fontface_gasp(fontface));
     return S_OK;
 }
 
@@ -2423,7 +2422,6 @@ static HRESULT WINAPI dwritefontface2_GetRecommendedRenderingMode(IDWriteFontFac
     DWRITE_GRID_FIT_MODE *gridfitmode)
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
-    unsigned int flags;
     FLOAT emthreshold, ppem, outline_ppem;
 
     TRACE("%p, %.8e, %.8e, %.8e, %p, %d, %d, %d, %p, %p, %p.\n", iface, emSize, dpiX, dpiY, m, is_sideways, threshold,
@@ -2454,13 +2452,11 @@ static HRESULT WINAPI dwritefontface2_GetRecommendedRenderingMode(IDWriteFontFac
 
     emthreshold = threshold == DWRITE_OUTLINE_THRESHOLD_ANTIALIASED ? RECOMMENDED_OUTLINE_AA_THRESHOLD : RECOMMENDED_OUTLINE_A_THRESHOLD;
 
-    flags = opentype_get_gasp_flags(get_fontface_gasp(fontface), ppem);
-
     if (*renderingmode == DWRITE_RENDERING_MODE_DEFAULT) {
         if (outline_ppem >= emthreshold)
             *renderingmode = DWRITE_RENDERING_MODE_OUTLINE;
         else
-            *renderingmode = fontface_renderingmode_from_measuringmode(measuringmode, ppem, flags);
+            *renderingmode = fontface_renderingmode_from_measuringmode(measuringmode, ppem, get_fontface_gasp(fontface));
     }
 
     if (*gridfitmode == DWRITE_GRID_FIT_MODE_DEFAULT) {
@@ -2609,7 +2605,7 @@ static HRESULT WINAPI dwritefontface3_GetRecommendedRenderingMode(IDWriteFontFac
     IDWriteRenderingParams *params, DWRITE_RENDERING_MODE1 *rendering_mode, DWRITE_GRID_FIT_MODE *gridfit_mode)
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
-    unsigned int flags, mode;
+    unsigned int mode;
     FLOAT emthreshold, ppem, outline_ppem;
 
     TRACE("%p, %.8e, %.8e, %.8e, %p, %d, %d, %d, %p, %p, %p.\n", iface, emSize, dpiX, dpiY, m, is_sideways, threshold,
@@ -2641,13 +2637,11 @@ static HRESULT WINAPI dwritefontface3_GetRecommendedRenderingMode(IDWriteFontFac
 
     emthreshold = threshold == DWRITE_OUTLINE_THRESHOLD_ANTIALIASED ? RECOMMENDED_OUTLINE_AA_THRESHOLD : RECOMMENDED_OUTLINE_A_THRESHOLD;
 
-    flags = opentype_get_gasp_flags(get_fontface_gasp(fontface), ppem);
-
     if (*rendering_mode == DWRITE_RENDERING_MODE1_DEFAULT) {
         if (outline_ppem >= emthreshold)
             mode = DWRITE_RENDERING_MODE1_OUTLINE;
         else
-            mode = fontface_renderingmode_from_measuringmode(measuring_mode, ppem, flags);
+            mode = fontface_renderingmode_from_measuringmode(measuring_mode, ppem, get_fontface_gasp(fontface));
         *rendering_mode = mode;
     }
 
