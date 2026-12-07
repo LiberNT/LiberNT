@@ -382,6 +382,47 @@ IntSendChildNCPaint(PWND pWnd)
     }
 }
 
+/* After the background of an unprocessed WM_PAINT is erased, Windows drops an update region that lies outside the client area, unless it is the whole window */
+static
+VOID
+IntDropUpdateRgnOutsideClient(PWND Window)
+{
+   PREGION RgnUpdate, RgnClient;
+   RECT Update, WindowRect;
+   INT RgnType = ERROR;
+
+   ASSERT(Window->head.pti == PsGetCurrentThreadWin32Thread());
+
+   if (Window->hrgnUpdate == NULL || Window->hrgnUpdate == HRGN_WINDOW)
+      return;
+
+   IntGetWindowRect(Window, &WindowRect);
+   if (IntGdiGetRgnBox(Window->hrgnUpdate, &Update) == SIMPLEREGION &&
+       IntEqualRect(&WindowRect, &Update))
+   {
+      return;
+   }
+
+   RgnClient = IntSysCreateRectpRgnIndirect(&Window->rcClient);
+   RgnUpdate = REGION_LockRgn(Window->hrgnUpdate);
+   if (RgnClient && RgnUpdate)
+      RgnType = IntGdiCombineRgn(RgnUpdate, RgnUpdate, RgnClient, RGN_AND);
+   if (RgnUpdate)
+      REGION_UnlockRgn(RgnUpdate);
+   if (RgnClient)
+      REGION_Delete(RgnClient);
+
+   if (RgnType != NULLREGION)
+      return;
+
+   IntGdiSetRegionOwner(Window->hrgnUpdate, GDI_OBJ_HMGR_POWNED);
+   GreDeleteObject(Window->hrgnUpdate);
+   Window->hrgnUpdate = NULL;
+   Window->state &= ~(WNDS_UPDATEDIRTY|WNDS_ERASEBACKGROUND);
+   if (!(Window->state & WNDS_INTERNALPAINT) && (Window->style & WS_VISIBLE))
+      MsqDecPaintCountQueue(Window->head.pti);
+}
+
 /*
  * IntPaintWindows
  *
@@ -650,6 +691,7 @@ IntInvalidateWindows(PWND Wnd, PREGION Rgn, ULONG Flags)
       /*
        * Clip the given region with window rectangle (or region)
        */
+      /* FIXME: without RDW_FRAME Windows clips the region to the client area, a region outside it is kept here */
 
       if (!Wnd->hrgnClip || (Wnd->style & WS_MINIMIZE))
       {
@@ -1195,38 +1237,19 @@ VOID FASTCALL
 IntPaintWindow( PWND Window )
 {
    USER_REFERENCE_ENTRY Ref;
-   PREGION RgnUpdate, RgnClient;
-   INT RgnType = ERROR;
-
-   ASSERT(Window->state & WNDS_PAINTNOTPROCESSED);
+   BOOL Erase;
 
    UserRefObjectCo(Window, &Ref);
+
+   Erase = (Window->state & WNDS_SENDERASEBACKGROUND) &&
+           (Window->style & WS_VISIBLE) &&
+           Window->hrgnUpdate != NULL;
 
    // Handle normal painting.
    co_IntPaintWindows( Window, RDW_NOCHILDREN, FALSE );
 
-   /* A WM_PAINT the window did not process drops the part of the update region outside its client area */
-   if (!(Window->state & WNDS_DESTROYED) && Window->hrgnUpdate > HRGN_WINDOW)
-   {
-      RgnClient = IntSysCreateRectpRgnIndirect(&Window->rcClient);
-      RgnUpdate = REGION_LockRgn(Window->hrgnUpdate);
-      if (RgnClient && RgnUpdate)
-         RgnType = IntGdiCombineRgn(RgnUpdate, RgnUpdate, RgnClient, RGN_AND);
-      if (RgnUpdate)
-         REGION_UnlockRgn(RgnUpdate);
-      if (RgnClient)
-         REGION_Delete(RgnClient);
-
-      if (RgnType == NULLREGION)
-      {
-         IntGdiSetRegionOwner(Window->hrgnUpdate, GDI_OBJ_HMGR_POWNED);
-         GreDeleteObject(Window->hrgnUpdate);
-         Window->hrgnUpdate = NULL;
-         Window->state &= ~(WNDS_UPDATEDIRTY|WNDS_SENDERASEBACKGROUND|WNDS_ERASEBACKGROUND);
-         if (!(Window->state & WNDS_INTERNALPAINT) && (Window->style & WS_VISIBLE))
-            MsqDecPaintCountQueue(Window->head.pti);
-      }
-   }
+   if (Erase && !(Window->state & (WNDS_DESTROYED|WNDS_SENDERASEBACKGROUND)))
+      IntDropUpdateRgnOutsideClient(Window);
 
    UserDerefObjectCo(Window);
 }
