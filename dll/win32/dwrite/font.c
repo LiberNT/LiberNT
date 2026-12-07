@@ -1218,6 +1218,26 @@ static void fontface_adjust_sideways_oblique_metrics(struct dwrite_fontface *fon
     }
 }
 
+static void fontface_adjust_cff_oblique_bearings(DWRITE_GLYPH_METRICS *metrics, UINT32 count)
+{
+    UINT32 i;
+
+    for (i = 0; i < count; ++i)
+    {
+        DWRITE_GLYPH_METRICS *glyph = metrics + i;
+        INT64 maximum = (INT64)glyph->verticalOriginY - glyph->topSideBearing;
+        INT64 minimum = (INT64)glyph->verticalOriginY + glyph->bottomSideBearing - glyph->advanceHeight;
+        INT64 left = glyph->leftSideBearing + ((minimum * 87) >> 8);
+        INT64 right = glyph->rightSideBearing - ((maximum * 87) >> 8);
+
+        if (left >= INT32_MIN && left <= INT32_MAX && right >= INT32_MIN && right <= INT32_MAX)
+        {
+            glyph->leftSideBearing = left;
+            glyph->rightSideBearing = right;
+        }
+    }
+}
+
 static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *iface,
         UINT16 const *glyphs, UINT32 glyph_count, DWRITE_GLYPH_METRICS *ret, BOOL is_sideways)
 {
@@ -1237,6 +1257,9 @@ static HRESULT WINAPI dwritefontface_GetDesignGlyphMetrics(IDWriteFontFace7 *ifa
         if (is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) &&
                 (fontface->glyph_image_formats & (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF)))
             fontface_adjust_sideways_oblique_metrics(fontface, glyphs, glyph_count, ret);
+        if (!is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) &&
+                (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF))
+            fontface_adjust_cff_oblique_bearings(ret, glyph_count);
     }
     return hr;
 }

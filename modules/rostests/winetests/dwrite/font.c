@@ -10300,6 +10300,55 @@ static void check_cff_bold_gdi_metrics(IDWriteFontFace5 *face, const UINT16 glyp
             }
 }
 
+static void check_cff_oblique_design_bearings(IDWriteFontResource *resource, unsigned int variant,
+        const DWRITE_FONT_AXIS_VALUE *axis, const UINT16 glyphs[3])
+{
+    static const INT32 expected_right[][2][2] =
+    {
+        {{-161, -161}, {-167, -167}},
+        {{65, 64}, {58, 57}},
+    };
+    DWRITE_GLYPH_METRICS metrics[3];
+    IDWriteFontFace5 *face;
+    unsigned int bold, sideways, i;
+    HRESULT hr;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_OBLIQUE;
+
+        if (bold)
+            simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+        hr = IDWriteFontResource_CreateFontFace(resource, simulations, axis, !!axis, &face);
+        ok(hr == S_OK, "Creating the oblique CFF face %u/%u returned %#lx.\n", variant, bold, hr);
+        if (FAILED(hr)) continue;
+
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(metrics), metrics, sideways);
+            ok(hr == S_OK, "Reading oblique CFF design bearings %u/%u/%u returned %#lx.\n",
+                    variant, bold, sideways, hr);
+            if (FAILED(hr)) continue;
+
+            ok(!metrics[0].leftSideBearing && metrics[0].advanceWidth == 650 && metrics[0].rightSideBearing == 650,
+                    "Oblique CFF design bearings for the blank glyph were %d, %u, %d.\n",
+                    metrics[0].leftSideBearing, metrics[0].advanceWidth, metrics[0].rightSideBearing);
+            for (i = 1; i < ARRAY_SIZE(metrics); ++i)
+            {
+                INT32 right = sideways ? (variant ? 200 : -1) : expected_right[variant][bold][i - 1];
+
+                ok(metrics[i].leftSideBearing == (sideways ? 50 : 46) &&
+                        metrics[i].advanceWidth == (bold ? 670 : 650) && metrics[i].rightSideBearing == right,
+                        "Oblique CFF design bearings %u/%u/%u/%u were %d, %u, %d, expected right %d.\n",
+                        variant, bold, sideways, i, metrics[i].leftSideBearing, metrics[i].advanceWidth,
+                        metrics[i].rightSideBearing, right);
+            }
+        }
+
+        IDWriteFontFace5_Release(face);
+    }
+}
+
 static void test_cff_design_bounds(void)
 {
     static const UINT16 glyphs[] = {0, 1, 2};
@@ -10373,6 +10422,8 @@ static void test_cff_design_bounds(void)
         hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_BOLD,
                 i == 1 ? &width : NULL, i == 1, &face);
         ok(hr == S_OK, "Creating the bold CFF bounds face %u returned %#lx.\n", i, hr);
+        if (i < 2)
+            check_cff_oblique_design_bearings(font_resource, i, i ? &width : NULL, glyphs);
         IDWriteFontResource_Release(font_resource);
         if (SUCCEEDED(hr))
         {
