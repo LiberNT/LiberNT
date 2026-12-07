@@ -191,7 +191,8 @@ void dwrite_fontface_get_glyph_bbox(IDWriteFontFace *iface, struct dwrite_glyphb
 
     EnterCriticalSection(&fontface->cs);
     /* For now bypass cache for transformed cases. */
-    if ((bitmap->m && memcmp(&params.m, &identity_2x2, sizeof(params.m))) || bitmap->offset_x || bitmap->offset_y)
+    if (bitmap->simulations != fontface->simulations ||
+            (bitmap->m && memcmp(&params.m, &identity_2x2, sizeof(params.m))) || bitmap->offset_x || bitmap->offset_y)
     {
         params.bbox = &bitmap->bbox;
         UNIX_CALL(get_glyph_bbox, &params);
@@ -229,7 +230,7 @@ static HRESULT dwrite_fontface_get_glyph_bitmap(struct dwrite_fontface *fontface
             (bbox->bottom - bbox->top);
 
     params.object = fontface->get_font_object(fontface);
-    params.simulations = fontface->simulations;
+    params.simulations = bitmap->simulations;
     params.glyph = bitmap->glyph;
     params.mode = rendering_mode;
     params.gridfit = bitmap->gridfit;
@@ -244,7 +245,8 @@ static HRESULT dwrite_fontface_get_glyph_bitmap(struct dwrite_fontface *fontface
 
     EnterCriticalSection(&fontface->cs);
     /* For now bypass cache for transformed cases. */
-    if ((bitmap->m && memcmp(&params.m, &identity_2x2, sizeof(params.m))) || bitmap->offset_x || bitmap->offset_y)
+    if (bitmap->simulations != fontface->simulations ||
+            (bitmap->m && memcmp(&params.m, &identity_2x2, sizeof(params.m))) || bitmap->offset_x || bitmap->offset_y)
     {
         UNIX_CALL(get_glyph_bitmap, &params);
     }
@@ -430,6 +432,7 @@ struct dwrite_glyphrunanalysis
 
     DWRITE_RENDERING_MODE1 rendering_mode;
     DWRITE_TEXT_ANTIALIAS_MODE aa_mode;
+    DWRITE_FONT_SIMULATIONS simulations;
     unsigned int gridfit;
     DWRITE_TEXTURE_TYPE texture_type; /* derived from rendering mode specified on creation */
     DWRITE_GLYPH_RUN run; /* glyphAdvances and glyphOffsets are not used */
@@ -7603,11 +7606,8 @@ static void glyphrunanalysis_get_texturebounds(struct dwrite_glyphrunanalysis *a
         return;
     }
 
-    if (analysis->run.isSideways)
-        FIXME("sideways runs are not supported.\n");
-
     memset(&glyph_bitmap, 0, sizeof(glyph_bitmap));
-    glyph_bitmap.simulations = IDWriteFontFace_GetSimulations(analysis->run.fontFace);
+    glyph_bitmap.simulations = analysis->simulations;
     glyph_bitmap.emsize = analysis->run.fontEmSize;
     glyph_bitmap.gridfit = analysis->gridfit;
     if (analysis->flags & RUNANALYSIS_USE_TRANSFORM)
@@ -7689,7 +7689,7 @@ static HRESULT glyphrunanalysis_render(struct dwrite_glyphrunanalysis *analysis)
     origin.x = origin.y = 0.0f;
 
     memset(&glyph_bitmap, 0, sizeof(glyph_bitmap));
-    glyph_bitmap.simulations = fontface->simulations;
+    glyph_bitmap.simulations = analysis->simulations;
     glyph_bitmap.emsize = analysis->run.fontEmSize;
     glyph_bitmap.gridfit = analysis->gridfit;
     if (analysis->flags & RUNANALYSIS_USE_TRANSFORM)
@@ -8017,6 +8017,7 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
     analysis->refcount = 1;
     analysis->rendering_mode = desc->rendering_mode;
     analysis->aa_mode = desc->aa_mode;
+    analysis->simulations = IDWriteFontFace_GetSimulations(desc->run->fontFace);
     if (desc->gridfit_mode == DWRITE_GRID_FIT_MODE_DEFAULT)
     {
         const struct dwrite_fonttable *gasp = get_fontface_gasp(unsafe_impl_from_IDWriteFontFace(desc->run->fontFace));
@@ -8067,6 +8068,16 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
     {
         for (i = 0; i < desc->run->glyphCount; ++i)
             transform_point(&analysis->origins[i], &analysis->m);
+    }
+
+    if (desc->run->isSideways)
+    {
+        const DWRITE_MATRIX m = analysis->flags & RUNANALYSIS_USE_TRANSFORM ? analysis->m : identity;
+        const float slope = analysis->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE ? 87.0f / 256.0f : 0.0f;
+
+        analysis->m = (DWRITE_MATRIX){ slope * m.m11 - m.m21, slope * m.m12 - m.m22, m.m11, m.m12, 0.0f, 0.0f };
+        analysis->flags |= RUNANALYSIS_USE_TRANSFORM;
+        analysis->simulations &= ~DWRITE_FONT_SIMULATIONS_OBLIQUE;
     }
 
     *ret = &analysis->IDWriteGlyphRunAnalysis_iface;

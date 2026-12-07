@@ -6008,6 +6008,105 @@ static void test_downsampled_cleartype_analysis(IDWriteFactory3 *factory, const 
         free(textures[i]);
 }
 
+static void test_sideways_alpha_sample(IDWriteFactory3 *factory, IDWriteFontFace *upright,
+        IDWriteFontFace *sideways, float slope)
+{
+    const DWRITE_TEXTURE_TYPE type = DWRITE_TEXTURE_ALIASED_1x1;
+    IDWriteGlyphRunAnalysis *analysis;
+    const UINT32 character = 'A';
+    UINT16 glyph = 0;
+    DWRITE_GLYPH_RUN sample = { .fontFace = sideways, .fontEmSize = 24.0f, .glyphCount = 1, .glyphIndices = &glyph };
+    DWRITE_FONT_METRICS font_metrics;
+    DWRITE_GLYPH_METRICS glyph_metrics;
+    DWRITE_MATRIX rotation = {slope, -1, 1, 0, 0, 0};
+    const DWRITE_MATRIX *transforms[] = {NULL, &rotation};
+    BYTE textures[ARRAY_SIZE(transforms)][4096];
+    RECT bounds[ARRAY_SIZE(transforms)];
+    unsigned int sizes[ARRAY_SIZE(transforms)];
+    unsigned int i;
+    float scale;
+    HRESULT hr;
+
+    hr = IDWriteFontFace_GetGlyphIndices(sideways, &character, 1, &glyph);
+    ok(hr == S_OK && glyph, "Sideways analysis glyph %u returned %#lx.\n", glyph, hr);
+    if (FAILED(hr) || !glyph) return;
+    IDWriteFontFace_GetMetrics(sample.fontFace, &font_metrics);
+    hr = IDWriteFontFace_GetDesignGlyphMetrics(sample.fontFace, sample.glyphIndices, 1, &glyph_metrics, TRUE);
+    ok(hr == S_OK, "Sideways analysis metrics returned %#lx.\n", hr);
+    if (FAILED(hr) || !font_metrics.designUnitsPerEm) return;
+    scale = sample.fontEmSize / font_metrics.designUnitsPerEm;
+    rotation.dx = glyph_metrics.verticalOriginY * scale;
+    rotation.dy = glyph_metrics.advanceWidth * scale / 2.0f;
+
+    for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+    {
+        sample.isSideways = !i;
+        sample.fontFace = i ? upright : sideways;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &sample, transforms[i],
+                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0.0f, 0.0f, &analysis);
+        ok(hr == S_OK, "Sideways analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) return;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, type, &bounds[i]);
+        ok(hr == S_OK && !IsRectEmpty(&bounds[i]), "Sideways texture bounds %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr) && !IsRectEmpty(&bounds[i]))
+        {
+            sizes[i] = (bounds[i].right - bounds[i].left) * (bounds[i].bottom - bounds[i].top);
+            ok(sizes[i] <= sizeof(textures[i]), "Sideways texture %u was too large (size %u).\n", i, sizes[i]);
+            if (sizes[i] <= sizeof(textures[i]))
+                hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &bounds[i], textures[i], sizes[i]);
+            else
+                hr = E_FAIL;
+            ok(hr == S_OK, "Sideways texture %u returned %#lx.\n", i, hr);
+        }
+        else hr = E_FAIL;
+        IDWriteGlyphRunAnalysis_Release(analysis);
+        if (FAILED(hr)) return;
+    }
+
+    ok(EqualRect(&bounds[0], &bounds[1]), "Sideways texture bounds differed from the rotated glyph.\n");
+    ok(sizes[0] == sizes[1] && !memcmp(textures[0], textures[1], sizes[0]),
+            "Sideways texture differed from the rotated glyph.\n");
+}
+
+static void test_sideways_alpha_analysis(IDWriteFactory3 *factory)
+{
+    IDWriteFontFace *regular, *oblique;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(1), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Sideways analysis fixture is missing.\n");
+    if (!resource) return;
+    hr = IDWriteFactory3_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the sideways analysis font loader returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFactory3_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the sideways analysis font returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    hr = IDWriteFactory3_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+            DWRITE_FONT_SIMULATIONS_NONE, &regular);
+    ok(hr == S_OK, "Creating the regular analysis face returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        test_sideways_alpha_sample(factory, regular, regular, 0.0f);
+        hr = IDWriteFactory3_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                DWRITE_FONT_SIMULATIONS_OBLIQUE, &oblique);
+        ok(hr == S_OK, "Creating the oblique analysis face returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            test_sideways_alpha_sample(factory, regular, oblique, 87.0f / 256.0f);
+            IDWriteFontFace_Release(oblique);
+        }
+        IDWriteFontFace_Release(regular);
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
+}
+
 static void test_CreateGlyphRunAnalysis(void)
 {
     static const DWRITE_RENDERING_MODE rendermodes[] = {
@@ -6474,6 +6573,7 @@ static void test_CreateGlyphRunAnalysis(void)
         IDWriteGlyphRunAnalysis_Release(analysis);
 
         test_downsampled_cleartype_analysis(factory3, &run);
+        test_sideways_alpha_analysis(factory3);
 
         IDWriteFactory3_Release(factory3);
     }
