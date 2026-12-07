@@ -6,6 +6,9 @@
 extern void func_splitpath(void);
 extern void func_splitpath_invalid(void);
 extern void func_splitpath_dbcs(void);
+extern void func_makepath(void);
+extern void func_makepath_invalid(void);
+extern void func_makepath_dbcs(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
@@ -330,6 +333,7 @@ extern void func_secure_mbccpy(void);
 extern void func_secure_controlfp(void);
 
 
+extern void func_makepath_s(void);
 extern void func_complex_math(void);
 extern void func_unexpected_handler(void);
 
@@ -658,10 +662,14 @@ const struct test winetest_testlist[] =
     { "secure_mbccpy", func_secure_mbccpy },
     { "secure_controlfp", func_secure_controlfp },
 
+    { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },
     { "unexpected_handler", func_unexpected_handler },
     { "splitpath", func_splitpath },
     { "splitpath_invalid", func_splitpath_invalid },
     { "splitpath_dbcs", func_splitpath_dbcs },
+    { "makepath", func_makepath },
+    { "makepath_invalid", func_makepath_invalid },
+    { "makepath_dbcs", func_makepath_dbcs },
     { 0, 0 }
 };
