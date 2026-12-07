@@ -40,6 +40,7 @@ list(APPEND SOURCE
     mbstring_bytecat.c
     mbstring_charcopy.c
     mbstring_lowercase.c
+    mbstring_uppercase.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
