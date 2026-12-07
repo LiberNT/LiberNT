@@ -1168,6 +1168,8 @@ HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
         {
             params.glyph = glyphs[i];
             UNIX_CALL(get_design_glyph_metrics, &params);
+            if (metrics.has_vertical_metrics && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
+                opentype_adjust_composite_vertical_metrics(fontface, glyphs[i], &metrics);
             if (FAILED(hr = set_cached_glyph_metrics(fontface, glyphs[i], &metrics))) break;
         }
         ret[i] = metrics.design;
@@ -1175,12 +1177,8 @@ HRESULT fontface_get_design_glyph_metrics(struct dwrite_fontface *fontface,
             original[i] = metrics;
         if (gdi_compatible)
         {
-            INT32 bearing_offset = ret[i].topSideBearing - metrics.gdi_top_side_bearing;
-
-            if (!metrics.gdi_advance_height)
-                bearing_offset = ret[i].verticalOriginY - (INT32)fontface->typo_metrics.ascent;
             ret[i].advanceHeight = metrics.gdi_advance_height;
-            ret[i].bottomSideBearing += bearing_offset;
+            ret[i].bottomSideBearing = metrics.gdi_bottom_side_bearing;
             ret[i].topSideBearing = metrics.gdi_top_side_bearing;
             ret[i].verticalOriginY = metrics.gdi_vertical_origin;
         }

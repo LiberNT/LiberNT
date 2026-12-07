@@ -10673,6 +10673,8 @@ static void test_composite_vertical_metrics(void)
         {{1157, 653, 171, 543}, {1177, 673, 171, 543}},
         {{0, 455, -27, -416}, {0, 455, -68, -416}},
     };
+    static const UINT32 gdi_heights[][2][3] = {{{1143, 1152, 1157}, {1214, 1182, 1158}}, {{0}, {0}}};
+    static const INT32 gdi_origins[][3] = {{643, 667, 653}, {439, 434, 455}};
     static const float upem[] = {1000.0f, 2048.0f};
     const UINT16 glyph = 9;
     IDWriteFactory *factory;
@@ -10698,7 +10700,11 @@ static void test_composite_vertical_metrics(void)
         for (bold = 0; bold < 2; ++bold)
         {
             struct cff_outline_sink upright = {{&cff_outline_vtbl}}, rotated = {{&cff_outline_vtbl}};
+            float sizes[] = {13.5f, 33.0f, upem[i]};
+            unsigned int natural, size;
+            IDWriteFontFace1 *face1;
             IDWriteFontFace *face;
+            INT32 advance;
 
             hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
                     bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
@@ -10731,6 +10737,47 @@ static void test_composite_vertical_metrics(void)
             ok(upright.count && rotated.count && fabsf(rotated.points[0].x - upright.points[0].y -
                     expected[i][bold].origin) < 0.03125f, "Composite sideways outline origin %u/%u was %.6f.\n",
                     i, bold, rotated.points[0].x - upright.points[0].y);
+
+            hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+            ok(hr == S_OK, "Querying the composite vertical metrics face returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteFontFace1_GetDesignGlyphAdvances(face1, 1, &glyph, &advance, TRUE);
+                ok(hr == S_OK, "Reading the composite sideways design advance returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(advance == expected[i][bold].height, "Composite sideways design advance %u/%u was %d.\n",
+                            i, bold, advance);
+
+                for (natural = 0; natural < 2; ++natural)
+                {
+                    for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+                    {
+                        UINT32 height = gdi_heights[i][bold][size];
+                        INT32 origin = gdi_origins[i][size];
+
+                        hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, sizes[size], 1.0f, NULL,
+                                natural, TRUE, 1, &glyph, &advance);
+                        ok(hr == S_OK, "Reading the composite GDI advance returned %#lx.\n", hr);
+                        if (SUCCEEDED(hr))
+                            ok(advance == height, "Composite sideways GDI advance %u/%u/%u/%u was %d.\n",
+                                    i, bold, natural, size, advance);
+
+                        for (sideways = 0; sideways < 2; ++sideways)
+                        {
+                            DWRITE_GLYPH_METRICS metrics;
+
+                            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, NULL,
+                                    natural, &glyph, 1, &metrics, sideways);
+                            ok(hr == S_OK, "Reading the composite GDI metrics returned %#lx.\n", hr);
+                            if (SUCCEEDED(hr))
+                                ok(metrics.advanceHeight == height && metrics.verticalOriginY == origin,
+                                        "Composite GDI height and origin %u/%u/%u/%u/%u were %u and %d.\n",
+                                        i, bold, natural, size, sideways, metrics.advanceHeight, metrics.verticalOriginY);
+                        }
+                    }
+                }
+                IDWriteFontFace1_Release(face1);
+            }
             IDWriteFontFace_Release(face);
         }
     }

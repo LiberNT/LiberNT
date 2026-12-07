@@ -23,6 +23,7 @@
 #include <stdint.h>
 #include <intrin.h>
 #include "dwrite_private.h"
+#include "unixlib.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 
@@ -4391,11 +4392,10 @@ static BOOL get_truetype_glyph_range(const struct dwrite_fonttable *loca, UINT16
     return TRUE;
 }
 
-static BOOL get_truetype_glyph_top(IDWriteFontFace7 *fontface, UINT16 glyph, INT32 *top)
+static BOOL get_truetype_glyph_header(IDWriteFontFace7 *fontface, UINT16 glyph, struct tt_glyph_header *header)
 {
     struct dwrite_fonttable head = {.exists = TRUE}, loca = {.exists = TRUE}, glyf = {.exists = TRUE};
     UINT32 offset, end;
-    struct tt_glyph_header glyph_header;
     const void *record;
     WORD format;
     BOOL found;
@@ -4413,21 +4413,50 @@ static BOOL get_truetype_glyph_top(IDWriteFontFace7 *fontface, UINT16 glyph, INT
         return FALSE;
     if (offset == end)
     {
-        *top = 0;
+        memset(header, 0, sizeof(*header));
         return TRUE;
     }
-    if (end < offset || end - offset < sizeof(glyph_header) ||
+    if (end < offset || end - offset < sizeof(*header) ||
             !get_fontface_table(fontface, MS_GLYF_TAG, &glyf))
         return FALSE;
 
-    record = table_read_ensure(&glyf, offset, sizeof(glyph_header));
+    record = table_read_ensure(&glyf, offset, sizeof(*header));
     if (record)
-    {
-        memcpy(&glyph_header, record, sizeof(glyph_header));
-        *top = (INT16)GET_BE_WORD(glyph_header.ymax);
-    }
+        memcpy(header, record, sizeof(*header));
     IDWriteFontFace7_ReleaseFontTable(fontface, glyf.context);
     return record != NULL;
+}
+
+void opentype_adjust_composite_vertical_metrics(struct dwrite_fontface *face, UINT16 glyph,
+        struct dwrite_glyph_metrics *metrics)
+{
+    struct file_stream_desc desc = {face->stream, face->type, face->index};
+    IDWriteFontFace7 *fontface = &face->IDWriteFontFace7_iface;
+    struct tt_glyph_header header;
+    INT32 adjustment, ymin, ymax;
+    INT16 top;
+    UINT16 height;
+
+    if (!get_truetype_glyph_header(fontface, glyph, &header) || (INT16)GET_BE_WORD(header.num_contours) >= 0 ||
+            opentype_has_font_variations(&desc))
+        return;
+
+    ymin = (INT16)GET_BE_WORD(header.ymin);
+    ymax = (INT16)GET_BE_WORD(header.ymax);
+    if (ymax < ymin || !get_long_metric(fontface, glyph, MS_VHEA_TAG, MS_VMTX_TAG, &height, &top))
+        return;
+
+    adjustment = fontface_get_design_bold_adjustment(face);
+    if (adjustment && !fontface_glyph_has_contours(face, glyph))
+        adjustment = 0;
+
+    metrics->gdi_bottom_side_bearing += height - (INT32)metrics->gdi_advance_height;
+    metrics->gdi_advance_height = height;
+    metrics->gdi_vertical_origin = ymax + top;
+    metrics->design.advanceHeight = height + (height ? adjustment : 0);
+    metrics->design.verticalOriginY = metrics->gdi_vertical_origin + (height ? adjustment : 0);
+    metrics->design.topSideBearing = top - (height ? 0 : adjustment);
+    metrics->design.bottomSideBearing = height - top - (ymax - ymin);
 }
 
 void opentype_adjust_design_glyph_metrics(struct dwrite_fontface *face, const UINT16 *glyphs,
@@ -4520,20 +4549,6 @@ void opentype_adjust_design_glyph_metrics(struct dwrite_fontface *face, const UI
         if (!metrics)
             continue;
 
-        if (contours < 0)
-        {
-            INT16 top_bearing, ymin = GET_BE_WORD(glyph_header.ymin), ymax = GET_BE_WORD(glyph_header.ymax);
-            UINT16 height;
-
-            if (ymax >= ymin && get_long_metric(&face->IDWriteFontFace5_iface, glyphs[i],
-                    MS_VHEA_TAG, MS_VMTX_TAG, &height, &top_bearing))
-            {
-                metrics[i].advanceHeight = height + (height ? adjustment : 0);
-                metrics[i].verticalOriginY = ymax + top_bearing + (height ? adjustment : 0);
-                metrics[i].topSideBearing = top_bearing - (height ? 0 : adjustment);
-                metrics[i].bottomSideBearing = height - top_bearing - (ymax - ymin);
-            }
-        }
         metrics[i].leftSideBearing = bearing;
         metrics[i].rightSideBearing = advance - bearing - (xmax - xmin);
         if (!advance)
@@ -4568,9 +4583,12 @@ static HRESULT get_glyph_origin_metrics(struct dwrite_fontface *face, UINT16 gly
     get_long_metric(fontface, glyph, MS_HHEA_TAG, MS_HMTX_TAG, advance_width, NULL);
     if (get_long_metric(fontface, glyph, MS_VHEA_TAG, MS_VMTX_TAG, advance_height, &top_bearing))
     {
+        struct tt_glyph_header header;
         INT32 glyph_top;
 
-        if (!(face->sbix.data || face->cbdt_formats) || !get_truetype_glyph_top(fontface, glyph, &glyph_top))
+        if ((face->sbix.data || face->cbdt_formats) && get_truetype_glyph_header(fontface, glyph, &header))
+            glyph_top = (INT16)GET_BE_WORD(header.ymax);
+        else
         {
             DWRITE_GLYPH_METRICS metrics = {0};
             HRESULT hr;
