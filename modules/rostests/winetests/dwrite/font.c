@@ -10920,6 +10920,79 @@ release_factory:
     IDWriteFactory_Release(factory);
 }
 
+static void check_sideways_gdi_transformed_bearings(IDWriteFontFace *face, unsigned int index, BOOL bold)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {0.75f, 0.0f, 0.0f, 0.75f, 17.0f, -8.0f},
+        {1.25f, 0.0f, 0.0f, 0.75f, 0.0f, 0.0f},
+        {0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f},
+        {-1.25f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f},
+        {0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f},
+    };
+    static const struct
+    {
+        INT32 top, bottom;
+    } expected[][2][6][3] =
+    {
+        {
+            {
+                {{179, 607}, {-107, -333}, {167, 560}},
+                {{167, 600}, {-100, -333}, {167, 617}},
+                {{227, 514}, {-109, -336}, {198, 563}},
+                {{247, 494}, {-99, -329}, {165, 609}},
+                {{225, 510}, {-108, -333}, {196, 559}},
+                {{143, 571}, {-143, -357}, {143, 571}},
+            },
+            {
+                {{179, 679}, {-107, -333}, {167, 631}},
+                {{167, 700}, {-100, -333}, {167, 717}},
+                {{227, 573}, {-109, -336}, {198, 622}},
+                {{247, 593}, {-99, -329}, {165, 708}},
+                {{225, 569}, {-108, -333}, {196, 618}},
+                {{143, 643}, {-143, -357}, {143, 643}},
+            },
+        },
+        {
+            {
+                {{195, 536}, {-98, -341}, {98, 634}},
+                {{273, 512}, {-102, -341}, {68, 717}},
+                {{182, 587}, {-101, -324}, {142, 647}},
+                {{270, 506}, {-101, -337}, {67, 708}},
+                {{181, 582}, {-100, -341}, {141, 643}},
+                {{146, 585}, {-146, -293}, {146, 585}},
+            },
+            {
+                {{195, 683}, {-98, -341}, {98, 780}},
+                {{273, 717}, {-102, -341}, {68, 922}},
+                {{182, 708}, {-101, -324}, {142, 769}},
+                {{270, 708}, {-101, -337}, {67, 910}},
+                {{181, 703}, {-100, -341}, {141, 763}},
+                {{146, 731}, {-146, -293}, {146, 731}},
+            },
+        },
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    unsigned int i, j;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(transforms); ++i)
+    {
+        DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, 13.5f, 1.0f, &transforms[i],
+                FALSE, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+        ok(hr == S_OK, "Reading transformed sideways GDI metrics %u/%u/%u returned %#lx.\n", index, bold, i, hr);
+        if (FAILED(hr)) continue;
+        for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+            ok(metrics[j].topSideBearing == expected[index][bold][i][j].top &&
+                    metrics[j].bottomSideBearing == expected[index][bold][i][j].bottom,
+                    "Transformed sideways GDI vertical bearings %u/%u/%u/%u were %d and %d.\n",
+                    index, bold, i, j, metrics[j].topSideBearing, metrics[j].bottomSideBearing);
+    }
+}
+
 static void test_sideways_gdi_bearings(void)
 {
     static const struct sideways_bearings
@@ -11003,6 +11076,7 @@ static void test_sideways_gdi_bearings(void)
                                     i, bold, size, scale, natural, j, metrics[j].topSideBearing, metrics[j].bottomSideBearing);
                         }
                     }
+            check_sideways_gdi_transformed_bearings(face, i, bold);
             IDWriteFontFace_Release(face);
         }
     }
