@@ -447,6 +447,7 @@ search_lfind.c
     stdio_vformat_in.c
     stdio_vformat_out.c
     stdio_secure_vformat_out.c
+    stdio_secure_vformat_in.c
     stdlib_integer_locale.c
     stdlib_numeric_locale.c
     stdlib_simple_numeric.c
