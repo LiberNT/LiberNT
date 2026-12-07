@@ -552,7 +552,7 @@ DwmChromeResetResources(void)
 }
 
 extern "C" BOOL
-DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
+DwmChromeRenderExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
 {
     if (!DwmGpuInternalIsActive() || Window == NULL)
         return FALSE;
@@ -563,10 +563,87 @@ DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
     BOOL HasExtendedButtons = !HasNoRedirCaption &&
                               ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0 ||
                                (NoRedirection && (Window->CaptionState & DWM_CAPTION_STATE_VALID) != 0));
+    if (!HasExtendedButtons)
+        return TRUE;
+
+    DWM_GPU_WINDOW_GEOMETRY Geometry;
+    if (!DwmGpuWindowGeometry(Window, OriginX, OriginY, &Geometry))
+        return TRUE;
+
+    FLOAT WinAlpha = (Window->LayerFlags & DWM_LWA_ALPHA) ? min(Window->Alpha, 255u) / 255.0f : 1.0f;
+    if (WinAlpha <= 0.0f)
+        return TRUE;
+
+    DwmGpuTexture *Canvas = DwmGpuInternalCanvas();
+    if (Canvas == NULL)
+        return FALSE;
+
+    RECTL BtnBounds;
+    if (!DwmFrameButtonBounds(Window, &BtnBounds))
+        return TRUE;
+
+    LONG CanvasW = DwmGpuInternalCanvasWidth();
+    LONG CanvasH = DwmGpuInternalCanvasHeight();
+    LONGLONG WinL = Geometry.Left;
+    LONGLONG WinT = Geometry.Top;
+    LONGLONG WinR = Geometry.Left + Geometry.Width;
+    LONGLONG WinB = Geometry.Top + Geometry.Height;
+    FLOAT CornerRadius = (FLOAT)min(Window->CornerRadius,
+                                    (ULONG)min(Geometry.Width / 2, Geometry.Height / 2));
+
+    LONGLONG BtnL = BtnBounds.left;
+    LONGLONG BtnT = BtnBounds.top;
+    LONGLONG BtnR = BtnBounds.right;
+    LONGLONG BtnB = BtnBounds.bottom;
+    if (DwmGpuAnimationScales(Window))
+    {
+        BtnL = DwmGpuScaleWindowEdge(BtnL, Window->cx, Geometry.Width);
+        BtnT = DwmGpuScaleWindowEdge(BtnT, Window->cy, Geometry.Height);
+        BtnR = DwmGpuScaleWindowEdge(BtnR, Window->cx, Geometry.Width);
+        BtnB = DwmGpuScaleWindowEdge(BtnB, Window->cy, Geometry.Height);
+    }
+    BtnL += WinL;
+    BtnT += WinT;
+    BtnR += WinL;
+    BtnB += WinT;
+    RECT BtnClip;
+    if (DwmGpuDamageBounds(&BtnClip, CanvasW, CanvasH, BtnL, BtnT, BtnR, BtnB) &&
+        DwmGpuInternalDrawIntersects(BtnClip))
+    {
+        ID3D11ShaderResourceView *BtnView = AcquireButtonAtlasView(Window, &BtnBounds);
+        if (BtnView != NULL)
+        {
+            DwmGpuConstants Data = {};
+            SetRectConstants(Data, BtnL, BtnT, BtnR, BtnB);
+            Data.ClientRect[0] = (FLOAT)WinL;
+            Data.ClientRect[1] = (FLOAT)WinT;
+            Data.ClientRect[2] = (FLOAT)WinR;
+            Data.ClientRect[3] = (FLOAT)WinB;
+            Data.SourceSize[2] = WinAlpha;
+            Data.SourceSize[3] = CornerRadius;
+            if (!DwmGpuInternalDraw(*Canvas, DwmShaderChrome, DwmGpuInternalClipDraw(BtnClip),
+                                    Data, BtnView, NULL, TRUE, TRUE))
+            {
+                return FALSE;
+            }
+        }
+    }
+    return TRUE;
+}
+
+extern "C" BOOL
+DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
+{
+    if (!DwmGpuInternalIsActive() || Window == NULL)
+        return FALSE;
+
+    BOOL NoRedirection = (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0;
+    BOOL HasNoRedirCaption = NoRedirection && (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) != 0 &&
+                             Window->ClientY > 0;
     BOOL HasBorder = (Window->ChromeFlags & DWM_CHROME_HAS_BORDER) != 0 &&
                      Window->BorderColor != DWM_COLOR_NONE;
 
-    if (!HasNoRedirCaption && !HasExtendedButtons && !HasBorder)
+    if (!HasNoRedirCaption && !HasBorder)
         return TRUE;
 
     DWM_GPU_WINDOW_GEOMETRY Geometry;
@@ -627,50 +704,6 @@ DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
                                         Data, CaptionView, NULL, TRUE, TRUE))
                 {
                     return FALSE;
-                }
-            }
-        }
-    }
-    else if (HasExtendedButtons)
-    {
-        RECTL BtnBounds;
-        if (DwmFrameButtonBounds(Window, &BtnBounds))
-        {
-            LONGLONG BtnL = BtnBounds.left;
-            LONGLONG BtnT = BtnBounds.top;
-            LONGLONG BtnR = BtnBounds.right;
-            LONGLONG BtnB = BtnBounds.bottom;
-            if (DwmGpuAnimationScales(Window))
-            {
-                BtnL = DwmGpuScaleWindowEdge(BtnL, Window->cx, Geometry.Width);
-                BtnT = DwmGpuScaleWindowEdge(BtnT, Window->cy, Geometry.Height);
-                BtnR = DwmGpuScaleWindowEdge(BtnR, Window->cx, Geometry.Width);
-                BtnB = DwmGpuScaleWindowEdge(BtnB, Window->cy, Geometry.Height);
-            }
-            BtnL += WinL;
-            BtnT += WinT;
-            BtnR += WinL;
-            BtnB += WinT;
-            RECT BtnClip;
-            if (DwmGpuDamageBounds(&BtnClip, CanvasW, CanvasH, BtnL, BtnT, BtnR, BtnB) &&
-                DwmGpuInternalDrawIntersects(BtnClip))
-            {
-                ID3D11ShaderResourceView *BtnView = AcquireButtonAtlasView(Window, &BtnBounds);
-                if (BtnView != NULL)
-                {
-                    DwmGpuConstants Data = {};
-                    SetRectConstants(Data, BtnL, BtnT, BtnR, BtnB);
-                    Data.ClientRect[0] = (FLOAT)WinL;
-                    Data.ClientRect[1] = (FLOAT)WinT;
-                    Data.ClientRect[2] = (FLOAT)WinR;
-                    Data.ClientRect[3] = (FLOAT)WinB;
-                    Data.SourceSize[2] = WinAlpha;
-                    Data.SourceSize[3] = CornerRadius;
-                    if (!DwmGpuInternalDraw(*Canvas, DwmShaderChrome, DwmGpuInternalClipDraw(BtnClip),
-                                            Data, BtnView, NULL, TRUE, TRUE))
-                    {
-                        return FALSE;
-                    }
                 }
             }
         }

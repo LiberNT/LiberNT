@@ -90,6 +90,7 @@ BOOL DwmD3dVisualEndLayer(const RECT *Bounds,
                           FLOAT Opacity,
                           FLOAT BlurRadius);
 void DwmD3dVisualDropSurface(ULONGLONG SurfaceToken);
+BOOL DwmD3dVisualRetainSurface(ULONGLONG FromToken, ULONGLONG ToToken);
 
 #ifdef __cplusplus
 }

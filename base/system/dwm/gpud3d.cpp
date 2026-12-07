@@ -141,6 +141,7 @@ struct DCompGpuSurface
     LONG Width, Height;
     DXGI_FORMAT Format;
     BOOL Foreign;
+    BOOL Retained;
     BOOL Used;
 
     void Reset()
@@ -153,6 +154,7 @@ struct DCompGpuSurface
         Width = Height = 0;
         Format = DXGI_FORMAT_UNKNOWN;
         Foreign = FALSE;
+        Retained = FALSE;
         Used = FALSE;
     }
 };
@@ -2647,6 +2649,16 @@ OpenDCompSurface(const DWM_VISUAL_SURFACE_DESC *Desc)
     if (Slot == NULL)
         return NULL;
 
+    if (Desc->GlobalShare == 0)
+    {
+        if (Slot->Used && Slot->Token == Desc->SurfaceToken && Slot->Retained && Slot->View != NULL)
+        {
+            Slot->LastFrame = State.Frame;
+            return Slot;
+        }
+        return NULL;
+    }
+
     BOOL IsForeign = (Desc->AdapterLuid.LowPart != 0 || Desc->AdapterLuid.HighPart != 0) &&
                      (Desc->AdapterLuid.LowPart != State.AdapterLuid.LowPart ||
                       Desc->AdapterLuid.HighPart != State.AdapterLuid.HighPart);
@@ -2655,7 +2667,7 @@ OpenDCompSurface(const DWM_VISUAL_SURFACE_DESC *Desc)
     {
         if (Desc->Width == 0 || Desc->Height == 0 || Desc->UpdateId == 0)
             return NULL;
-        if (Slot->Used && Slot->Foreign && Slot->Token == Desc->SurfaceToken &&
+        if (Slot->Used && Slot->Foreign && !Slot->Retained && Slot->Token == Desc->SurfaceToken &&
             Slot->Share == Desc->GlobalShare && Slot->Generation == Desc->Generation &&
             Slot->UpdateId == Desc->UpdateId && Slot->View != NULL)
         {
@@ -2683,7 +2695,7 @@ OpenDCompSurface(const DWM_VISUAL_SURFACE_DESC *Desc)
         {
             TargetFmt = DXGI_FORMAT_B8G8R8A8_UNORM;
         }
-        if (!Slot->Used || !Slot->Foreign || Slot->Resource == NULL || Slot->View == NULL ||
+        if (!Slot->Used || !Slot->Foreign || Slot->Retained || Slot->Resource == NULL || Slot->View == NULL ||
             Slot->Width != (LONG)Desc->Width || Slot->Height != (LONG)Desc->Height ||
             Slot->Format != TargetFmt)
         {
@@ -2716,11 +2728,12 @@ OpenDCompSurface(const DWM_VISUAL_SURFACE_DESC *Desc)
         Slot->Format = TargetFmt;
         Slot->LastFrame = State.Frame;
         Slot->Foreign = TRUE;
+        Slot->Retained = FALSE;
         Slot->Used = TRUE;
         return Slot;
     }
 
-    if (Slot->Used && !Slot->Foreign && Slot->Token == Desc->SurfaceToken &&
+    if (Slot->Used && !Slot->Foreign && !Slot->Retained && Slot->Token == Desc->SurfaceToken &&
         Slot->Share == Desc->GlobalShare && Slot->Generation == Desc->Generation &&
         Slot->View != NULL)
     {
@@ -2758,6 +2771,7 @@ OpenDCompSurface(const DWM_VISUAL_SURFACE_DESC *Desc)
     Slot->Format = TexDesc.Format;
     Slot->LastFrame = State.Frame;
     Slot->Foreign = FALSE;
+    Slot->Retained = FALSE;
     Slot->Used = TRUE;
     return Slot;
 }
@@ -2830,6 +2844,112 @@ DwmD3dVisualDropSurface(ULONGLONG SurfaceToken)
         if (State.DCompSurfaces[i].Used && State.DCompSurfaces[i].Token == SurfaceToken)
             State.DCompSurfaces[i].Reset();
     }
+}
+
+extern "C" BOOL
+DwmD3dVisualRetainSurface(ULONGLONG FromToken, ULONGLONG ToToken)
+{
+    if (!State.Active || State.Device == NULL || State.Context == NULL ||
+        FromToken == 0 || ToToken == 0)
+    {
+        return FALSE;
+    }
+
+    DCompGpuSurface *FromSlot = NULL;
+    for (ULONG i = 0; i < ARRAYSIZE(State.DCompSurfaces); ++i)
+    {
+        DCompGpuSurface *Cur = &State.DCompSurfaces[i];
+        if (Cur->Used && Cur->Token == FromToken && Cur->Resource != NULL && Cur->View != NULL)
+        {
+            FromSlot = Cur;
+            break;
+        }
+    }
+    if (FromSlot == NULL)
+        return FALSE;
+
+    if (FromToken == ToToken && FromSlot->Foreign)
+    {
+        FromSlot->Share = 0;
+        FromSlot->Generation = 0;
+        FromSlot->UpdateId = 0;
+        FromSlot->Retained = TRUE;
+        FromSlot->LastFrame = State.Frame;
+        return TRUE;
+    }
+
+    D3D11_TEXTURE2D_DESC SrcDesc = {};
+    FromSlot->Resource->GetDesc(&SrcDesc);
+    if (SrcDesc.Width == 0 || SrcDesc.Height == 0)
+        return FALSE;
+
+    D3D11_TEXTURE2D_DESC PrivDesc = {};
+    PrivDesc.Width = SrcDesc.Width;
+    PrivDesc.Height = SrcDesc.Height;
+    PrivDesc.MipLevels = 1;
+    PrivDesc.ArraySize = 1;
+    PrivDesc.Format = SrcDesc.Format;
+    PrivDesc.SampleDesc.Count = 1;
+    PrivDesc.Usage = D3D11_USAGE_DEFAULT;
+    PrivDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    ID3D11Texture2D *PrivTex = NULL;
+    ID3D11ShaderResourceView *PrivView = NULL;
+    if (FAILED(State.Device->CreateTexture2D(&PrivDesc, NULL, &PrivTex)) || PrivTex == NULL)
+        return FALSE;
+    if (FAILED(State.Device->CreateShaderResourceView(PrivTex, NULL, &PrivView)) || PrivView == NULL)
+    {
+        Release(PrivTex);
+        return FALSE;
+    }
+
+    UnbindTextures();
+    State.Context->CopyResource(PrivTex, FromSlot->Resource);
+    State.WorkPending = TRUE;
+
+    DCompGpuSurface *ToSlot = (FromToken == ToToken) ? FromSlot : NULL;
+    if (ToSlot == NULL)
+    {
+        DCompGpuSurface *Oldest = NULL;
+        for (ULONG i = 0; i < ARRAYSIZE(State.DCompSurfaces); ++i)
+        {
+            DCompGpuSurface *Cur = &State.DCompSurfaces[i];
+            if (Cur->Used && Cur->Token == ToToken)
+            {
+                ToSlot = Cur;
+                break;
+            }
+            if (!Cur->Used && ToSlot == NULL)
+                ToSlot = Cur;
+            else if (Cur->Used && Cur != FromSlot &&
+                     (Oldest == NULL || Cur->LastFrame < Oldest->LastFrame))
+                Oldest = Cur;
+        }
+        if (ToSlot == NULL)
+            ToSlot = Oldest;
+    }
+    if (ToSlot == NULL)
+    {
+        Release(PrivView);
+        Release(PrivTex);
+        return FALSE;
+    }
+
+    ToSlot->Reset();
+    ToSlot->Resource = PrivTex;
+    ToSlot->View = PrivView;
+    ToSlot->Token = ToToken;
+    ToSlot->Share = 0;
+    ToSlot->Generation = 0;
+    ToSlot->UpdateId = 0;
+    ToSlot->Width = (LONG)SrcDesc.Width;
+    ToSlot->Height = (LONG)SrcDesc.Height;
+    ToSlot->Format = SrcDesc.Format;
+    ToSlot->LastFrame = State.Frame;
+    ToSlot->Foreign = TRUE;
+    ToSlot->Retained = TRUE;
+    ToSlot->Used = TRUE;
+    return TRUE;
 }
 
 extern "C" BOOL
@@ -3245,6 +3365,12 @@ DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
                  LONG OriginX, LONG OriginY, ULONG Radius)
 {
     return DwmBackdropRenderWindow(Window, Rectangles, OriginX, OriginY, Radius);
+}
+
+BOOL
+DwmD3dWindowExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
+{
+    return DwmChromeRenderExtendedButtons(Window, OriginX, OriginY);
 }
 
 BOOL

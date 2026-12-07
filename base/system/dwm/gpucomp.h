@@ -59,6 +59,8 @@ BOOL DwmGpuComposeCaptureBackdrop(const struct _DWM_WIN *Window,
 BOOL DwmGpuComposeBlurWindow(const struct _DWM_WIN *Window,
                              const RECTL *Rectangles,
                              LONG OriginX, LONG OriginY, ULONG Radius);
+BOOL DwmGpuComposeWindowExtendedButtons(const struct _DWM_WIN *Window,
+                                        LONG OriginX, LONG OriginY);
 BOOL DwmGpuComposeWindowChrome(const struct _DWM_WIN *Window,
                                LONG OriginX, LONG OriginY);
 

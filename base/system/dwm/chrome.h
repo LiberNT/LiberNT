@@ -15,6 +15,7 @@ extern "C" {
 #endif
 
 void DwmChromeResetResources(void);
+BOOL DwmChromeRenderExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY);
 BOOL DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY);
 
 #ifdef __cplusplus

@@ -2307,25 +2307,67 @@ IntDCompositionOnWindowDestroy(_In_ PWND Wnd)
     DCompUnlock();
 }
 
+static BOOLEAN
+DCompWindowMatchesTarget(
+    _In_ PWND TopWnd,
+    _In_ PWND DesktopWnd,
+    _In_ ULONGLONG TopWindowHandle,
+    _In_ ULONGLONG TargetWindow)
+{
+    PWND Cur;
+    ULONG Depth;
+
+    if (TargetWindow == 0)
+        return FALSE;
+    if (TargetWindow == TopWindowHandle)
+        return TRUE;
+
+    Cur = (PWND)UserGetObjectNoErr(gHandleTable,
+                                   (HANDLE)(ULONG_PTR)TargetWindow,
+                                   TYPE_WINDOW);
+    for (Depth = 0; Cur != NULL && Depth < 64; ++Depth)
+    {
+        if (Cur == TopWnd)
+            return TRUE;
+        if (Cur->spwndParent == NULL || Cur->spwndParent == DesktopWnd)
+            break;
+        Cur = Cur->spwndParent;
+    }
+    return FALSE;
+}
+
 ULONG
 IntDCompositionQueryWindowTargets(_In_ PWND Wnd)
 {
     ULONGLONG WindowHandle;
+    PWND DesktopWnd;
     PLIST_ENTRY Entry;
     ULONG Flags = 0;
 
     if (Wnd == NULL)
         return 0;
+    ASSERT(UserIsEnteredExclusive());
+
     WindowHandle = (ULONGLONG)(ULONG_PTR)UserHMGetHandle(Wnd);
     if (WindowHandle == 0)
         return 0;
+    DesktopWnd = UserGetDesktopWindow();
 
     DCompLock();
     for (Entry = g_DCompTargets.Flink; Entry != &g_DCompTargets; Entry = Entry->Flink)
     {
         DCOMP_TARGET_BINDING *Binding = CONTAINING_RECORD(Entry, DCOMP_TARGET_BINDING, GlobalEntry);
-        if (!Binding->Detached && Binding->Window == WindowHandle)
+        if (Binding->Detached)
+            continue;
+        if (DCompWindowMatchesTarget(Wnd, DesktopWnd, WindowHandle, Binding->Window))
+        {
             Flags |= Binding->Topmost ? DWM_DCOMP_TARGET_TOPMOST : DWM_DCOMP_TARGET_NORMAL;
+            if ((Flags & (DWM_DCOMP_TARGET_TOPMOST | DWM_DCOMP_TARGET_NORMAL)) ==
+                (DWM_DCOMP_TARGET_TOPMOST | DWM_DCOMP_TARGET_NORMAL))
+            {
+                break;
+            }
+        }
     }
     DCompUnlock();
     return Flags;

@@ -211,6 +211,7 @@ struct DCompSurfaceEntry
 {
     DWM_VISUAL_SURFACE_DESC Desc;
     BOOL HasData;
+    BOOL HasRetained;
     BOOL Destroyed;
     ULONGLONG PendingReleaseUpdateId;
 };
@@ -507,11 +508,21 @@ void ApplySurfaceUpdate(const DWM_DCOMP_SURFACE_UPDATE_RECORD *Rec)
         S->Destroyed = TRUE;
         S->PendingReleaseUpdateId = Rec->UpdateId ? Rec->UpdateId : (S->HasData ? S->Desc.UpdateId : 0);
         S->HasData = FALSE;
+        S->HasRetained = FALSE;
         return;
     }
 
     if (Rec->Flags & DWM_DCOMP_SURFACE_CLEAR)
     {
+        if ((S->HasData || S->HasRetained) && !S->Destroyed &&
+            DwmD3dVisualRetainSurface(S->Desc.SurfaceToken, S->Desc.SurfaceToken))
+        {
+            S->HasRetained = TRUE;
+        }
+        else
+        {
+            S->HasRetained = FALSE;
+        }
         if (S->HasData && S->Desc.UpdateId > S->PendingReleaseUpdateId)
             S->PendingReleaseUpdateId = S->Desc.UpdateId;
         if (Rec->UpdateId > S->PendingReleaseUpdateId)
@@ -536,6 +547,8 @@ void ApplySurfaceUpdate(const DWM_DCOMP_SURFACE_UPDATE_RECORD *Rec)
     S->Desc.Format = Rec->Format;
     S->Desc.Flags = Rec->Flags;
     S->HasData = Rec->GlobalShare != 0 && Rec->Width != 0 && Rec->Height != 0;
+    if (S->HasData)
+        S->HasRetained = FALSE;
 }
 
 void ApplyTargetDetached(const DWM_DCOMP_TARGET_DETACHED_RECORD *Rec)
@@ -676,7 +689,40 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                     {
                         switch (Payload[0])
                         {
-                            case DCOMP_REF_VISUAL_CONTENT: Res->ContentRef = Payload[1]; break;
+                            case DCOMP_REF_VISUAL_CONTENT:
+                                if (Payload[1] != 0 && Payload[1] != Res->ContentRef && Res->ContentRef != 0)
+                                {
+                                    const DCompResource *OldSurfRes = FindResource(Ch, Res->ContentRef);
+                                    const DCompResource *NewSurfRes = FindResource(Ch, Payload[1]);
+                                    if (OldSurfRes != NULL && OldSurfRes->Type == DCOMP_RESOURCE_SURFACE &&
+                                        OldSurfRes->SurfaceToken != 0 &&
+                                        NewSurfRes != NULL && NewSurfRes->Type == DCOMP_RESOURCE_SURFACE &&
+                                        NewSurfRes->SurfaceToken != 0 &&
+                                        NewSurfRes->SurfaceToken != OldSurfRes->SurfaceToken)
+                                    {
+                                        const DCompSurfaceEntry *OldSurf = FindSurface(OldSurfRes->SurfaceToken);
+                                        if (OldSurf != NULL && (OldSurf->HasData || OldSurf->HasRetained) && !OldSurf->Destroyed)
+                                        {
+                                            DWM_VISUAL_SURFACE_DESC OldDesc = OldSurf->Desc;
+                                            DCompSurfaceEntry *NewSurf = EnsureSurface(NewSurfRes->SurfaceToken);
+                                            if (NewSurf != NULL && !NewSurf->HasData && !NewSurf->HasRetained && !NewSurf->Destroyed &&
+                                                DwmD3dVisualRetainSurface(OldDesc.SurfaceToken, NewSurf->Desc.SurfaceToken))
+                                            {
+                                                NewSurf->Desc.AdapterLuid = OldDesc.AdapterLuid;
+                                                NewSurf->Desc.GlobalShare = 0;
+                                                NewSurf->Desc.Generation = 0;
+                                                NewSurf->Desc.UpdateId = 0;
+                                                NewSurf->Desc.Width = OldDesc.Width;
+                                                NewSurf->Desc.Height = OldDesc.Height;
+                                                NewSurf->Desc.Format = OldDesc.Format;
+                                                NewSurf->Desc.Flags = OldDesc.Flags;
+                                                NewSurf->HasRetained = TRUE;
+                                            }
+                                        }
+                                    }
+                                }
+                                Res->ContentRef = Payload[1];
+                                break;
                             case DCOMP_REF_VISUAL_CLIP: Res->ClipRef = Payload[1]; break;
                             case DCOMP_REF_VISUAL_TRANSFORM: Res->TransformRef = Payload[1]; break;
                             case DCOMP_REF_VISUAL_EFFECT: Res->EffectRef = Payload[1]; break;
@@ -1178,7 +1224,7 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
         if (SurfRes != NULL && SurfRes->Type == DCOMP_RESOURCE_SURFACE && SurfRes->SurfaceToken != 0)
         {
             const DCompSurfaceEntry *Surf = FindSurface(SurfRes->SurfaceToken);
-            if (Surf != NULL && Surf->HasData && !Surf->Destroyed)
+            if (Surf != NULL && (Surf->HasData || Surf->HasRetained) && !Surf->Destroyed)
             {
                 BOOL Premul = (Surf->Desc.Flags & DWM_DCOMP_SURFACE_PREMULTIPLIED) != 0;
                 BOOL Nearest = Visual->InterpolationMode == 0;
@@ -1381,6 +1427,34 @@ DwmVisualTreeShutdown(void)
     ZeroMemory(&g_Tree, sizeof(g_Tree));
 }
 
+static BOOL
+TargetMatchesTopWindow(
+    ULONGLONG TargetWindow,
+    ULONGLONG TopWindowHandle,
+    BOOL *IsChildOut)
+{
+    HWND Child;
+    HWND Top;
+
+    if (TargetWindow == 0 || TopWindowHandle == 0)
+        return FALSE;
+    if (TargetWindow == TopWindowHandle)
+    {
+        if (IsChildOut != NULL)
+            *IsChildOut = FALSE;
+        return TRUE;
+    }
+
+    Child = (HWND)(ULONG_PTR)TargetWindow;
+    Top = (HWND)(ULONG_PTR)TopWindowHandle;
+    if (!IsWindow(Child) || GetAncestor(Child, GA_ROOT) != Top)
+        return FALSE;
+
+    if (IsChildOut != NULL)
+        *IsChildOut = TRUE;
+    return TRUE;
+}
+
 extern "C" BOOL
 DwmVisualTreeHasTarget(ULONGLONG WindowHandle, BOOL Topmost)
 {
@@ -1393,10 +1467,13 @@ DwmVisualTreeHasTarget(ULONGLONG WindowHandle, BOOL Topmost)
         for (ULONG r = 0; r < Ch->Count; ++r)
         {
             const DCompResource *Res = &Ch->Resources[r];
+            BOOL IsChild = FALSE;
             if (Res->Type == DCOMP_RESOURCE_HWND_TARGET && !Res->TargetDetached &&
-                Res->TargetWindow == WindowHandle && Res->TargetTopmost == Want &&
-                Res->TargetRootRef != 0)
+                Res->TargetTopmost == Want && Res->TargetRootRef != 0 &&
+                TargetMatchesTopWindow(Res->TargetWindow, WindowHandle, &IsChild))
             {
+                if (IsChild && !IsWindowVisible((HWND)(ULONG_PTR)Res->TargetWindow))
+                    continue;
                 return TRUE;
             }
         }
@@ -1417,22 +1494,59 @@ DwmVisualTreeRenderWindow(ULONGLONG WindowHandle, BOOL Topmost,
                           const RECT *ClientScreenClip, FLOAT WindowAlpha)
 {
     ULONG Want = Topmost ? 1u : 0u;
+    HWND Top = (HWND)(ULONG_PTR)WindowHandle;
     if (WindowHandle == 0 || ClientScreenClip == NULL || WindowAlpha <= 0.0f)
         return TRUE;
 
-    for (ULONG c = 0; c < g_Tree.ChannelCount; ++c)
+    for (ULONG Pass = 0; Pass < 2; ++Pass)
     {
-        DCompChannel *Ch = &g_Tree.Channels[c];
-        for (ULONG r = 0; r < Ch->Count; ++r)
+        BOOL WantChild = (Pass == 1);
+        for (ULONG c = 0; c < g_Tree.ChannelCount; ++c)
         {
-            const DCompResource *Target = &Ch->Resources[r];
-            if (Target->Type == DCOMP_RESOURCE_HWND_TARGET && !Target->TargetDetached &&
-                Target->TargetWindow == WindowHandle && Target->TargetTopmost == Want &&
-                Target->TargetRootRef != 0)
+            DCompChannel *Ch = &g_Tree.Channels[c];
+            for (ULONG r = 0; r < Ch->Count; ++r)
             {
-                const DCompResource *Root = FindResource(Ch, Target->TargetRootRef);
-                Matrix4x4 RootWorld = MatTranslate((FLOAT)ClientScreenX, (FLOAT)ClientScreenY, 0.0f);
-                if (!RenderNode(Ch, Root, RootWorld, *ClientScreenClip, NULL, WindowAlpha, 0))
+                const DCompResource *Target = &Ch->Resources[r];
+                BOOL IsChild = FALSE;
+                LONG OriginX = ClientScreenX;
+                LONG OriginY = ClientScreenY;
+                RECT EffectiveClip = *ClientScreenClip;
+                const DCompResource *Root;
+                Matrix4x4 RootWorld;
+
+                if (Target->Type != DCOMP_RESOURCE_HWND_TARGET || Target->TargetDetached ||
+                    Target->TargetTopmost != Want || Target->TargetRootRef == 0)
+                {
+                    continue;
+                }
+                if (!TargetMatchesTopWindow(Target->TargetWindow, WindowHandle, &IsChild) ||
+                    IsChild != WantChild)
+                {
+                    continue;
+                }
+
+                if (IsChild)
+                {
+                    HWND Child = (HWND)(ULONG_PTR)Target->TargetWindow;
+                    RECT ChildRect;
+                    RECT ChildScreenClip;
+
+                    if (!IsWindowVisible(Child) || !GetClientRect(Child, &ChildRect))
+                        continue;
+                    MapWindowPoints(Child, Top, (LPPOINT)&ChildRect, 2);
+                    OriginX = ClientScreenX + ChildRect.left;
+                    OriginY = ClientScreenY + ChildRect.top;
+                    ChildScreenClip.left = OriginX;
+                    ChildScreenClip.top = OriginY;
+                    ChildScreenClip.right = ClientScreenX + ChildRect.right;
+                    ChildScreenClip.bottom = ClientScreenY + ChildRect.bottom;
+                    if (!IntersectRect(&EffectiveClip, ClientScreenClip, &ChildScreenClip))
+                        continue;
+                }
+
+                Root = FindResource(Ch, Target->TargetRootRef);
+                RootWorld = MatTranslate((FLOAT)OriginX, (FLOAT)OriginY, 0.0f);
+                if (!RenderNode(Ch, Root, RootWorld, EffectiveClip, NULL, WindowAlpha, 0))
                     return FALSE;
             }
         }
