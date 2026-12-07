@@ -10661,6 +10661,86 @@ static void test_truetype_bold_outline(void)
     IDWriteFactory_Release(factory);
 }
 
+static void test_composite_vertical_metrics(void)
+{
+    static const struct
+    {
+        UINT32 height;
+        INT32 origin, top, bottom;
+    }
+    expected[][2] =
+    {
+        {{1157, 653, 171, 543}, {1177, 673, 171, 543}},
+        {{0, 455, -27, -416}, {0, 455, -68, -416}},
+    };
+    static const float upem[] = {1000.0f, 2048.0f};
+    const UINT16 glyph = 9;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int i, bold, sideways;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(9), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the composite vertical metrics fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the composite vertical metrics loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the composite vertical metrics fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        for (bold = 0; bold < 2; ++bold)
+        {
+            struct cff_outline_sink upright = {{&cff_outline_vtbl}}, rotated = {{&cff_outline_vtbl}};
+            IDWriteFontFace *face;
+
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
+                    bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
+            ok(hr == S_OK, "Creating the composite vertical metrics face %u/%u returned %#lx.\n", i, bold, hr);
+            if (FAILED(hr)) continue;
+            for (sideways = 0; sideways < 2; ++sideways)
+            {
+                DWRITE_GLYPH_METRICS metrics;
+
+                hr = IDWriteFontFace_GetDesignGlyphMetrics(face, &glyph, 1, &metrics, sideways);
+                ok(hr == S_OK, "Reading the composite vertical metrics %u/%u/%u returned %#lx.\n",
+                        i, bold, sideways, hr);
+                if (FAILED(hr)) continue;
+                ok(metrics.advanceHeight == expected[i][bold].height && metrics.verticalOriginY == expected[i][bold].origin,
+                        "Composite vertical advance and origin %u/%u/%u were %u and %d.\n",
+                        i, bold, sideways, metrics.advanceHeight, metrics.verticalOriginY);
+                ok(metrics.topSideBearing == expected[i][bold].top && metrics.bottomSideBearing == expected[i][bold].bottom,
+                        "Composite vertical bearings %u/%u/%u were %d and %d.\n",
+                        i, bold, sideways, metrics.topSideBearing, metrics.bottomSideBearing);
+            }
+
+            SET_EXPECT(setfillmode);
+            hr = IDWriteFontFace_GetGlyphRunOutline(face, upem[i], &glyph, NULL, NULL, 1, FALSE, FALSE, &upright.iface);
+            ok(hr == S_OK, "Reading the upright composite outline returned %#lx.\n", hr);
+            CHECK_CALLED(setfillmode);
+            SET_EXPECT(setfillmode);
+            hr = IDWriteFontFace_GetGlyphRunOutline(face, upem[i], &glyph, NULL, NULL, 1, TRUE, FALSE, &rotated.iface);
+            ok(hr == S_OK, "Reading the sideways composite outline returned %#lx.\n", hr);
+            CHECK_CALLED(setfillmode);
+            ok(upright.count && rotated.count && fabsf(rotated.points[0].x - upright.points[0].y -
+                    expected[i][bold].origin) < 0.03125f, "Composite sideways outline origin %u/%u was %.6f.\n",
+                    i, bold, rotated.points[0].x - upright.points[0].y);
+            IDWriteFontFace_Release(face);
+        }
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
 static void check_cff_fractional_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
 {
     static const struct
@@ -12633,6 +12713,7 @@ START_TEST(font)
     test_IsMonospacedFont();
     test_GetGlyphRunOutline();
     test_truetype_bold_outline();
+    test_composite_vertical_metrics();
     test_GetEudcFontCollection();
     test_GetCaretMetrics();
     test_GetGlyphCount();

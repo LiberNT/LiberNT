@@ -4520,6 +4520,20 @@ void opentype_adjust_design_glyph_metrics(struct dwrite_fontface *face, const UI
         if (!metrics)
             continue;
 
+        if (contours < 0)
+        {
+            INT16 top_bearing, ymin = GET_BE_WORD(glyph_header.ymin), ymax = GET_BE_WORD(glyph_header.ymax);
+            UINT16 height;
+
+            if (ymax >= ymin && get_long_metric(&face->IDWriteFontFace5_iface, glyphs[i],
+                    MS_VHEA_TAG, MS_VMTX_TAG, &height, &top_bearing))
+            {
+                metrics[i].advanceHeight = height + (height ? adjustment : 0);
+                metrics[i].verticalOriginY = ymax + top_bearing + (height ? adjustment : 0);
+                metrics[i].topSideBearing = top_bearing - (height ? 0 : adjustment);
+                metrics[i].bottomSideBearing = height - top_bearing - (ymax - ymin);
+            }
+        }
         metrics[i].leftSideBearing = bearing;
         metrics[i].rightSideBearing = advance - bearing - (xmax - xmin);
         if (!advance)
