@@ -78,6 +78,7 @@ enum dwrite_glyph_bbox_rounding
     DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL,
     DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC,
     DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL,
+    DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC,
 };
 
 enum
@@ -94,6 +95,7 @@ struct dwrite_sample_grid
     unsigned int horizontal;
     unsigned int vertical;
     unsigned int padding;
+    BOOL grayscale;
 };
 
 static inline struct dwrite_sample_grid dwrite_get_sample_grid(unsigned int rounding)
@@ -107,7 +109,9 @@ static inline struct dwrite_sample_grid dwrite_get_sample_grid(unsigned int roun
         return (struct dwrite_sample_grid){CLEARTYPE_HORIZONTAL_SAMPLES, CLEARTYPE_SYMMETRIC_VERTICAL_SAMPLES,
                 CLEARTYPE_CHANNEL_STEP};
     case DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL:
-        return (struct dwrite_sample_grid){GRAYSCALE_NATURAL_HORIZONTAL_SAMPLES, 1, 0};
+        return (struct dwrite_sample_grid){GRAYSCALE_NATURAL_HORIZONTAL_SAMPLES, 1, 0, TRUE};
+    case DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC:
+        return (struct dwrite_sample_grid){4, 4, 0, TRUE};
     default:
         return (struct dwrite_sample_grid){0};
     }

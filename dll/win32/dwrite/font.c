@@ -7719,21 +7719,27 @@ static void filter_cleartype_samples(const BYTE *samples, int pitch, unsigned in
     }
 }
 
-static void filter_grayscale_samples(const BYTE *samples, int pitch, unsigned int width, unsigned int height, BYTE *dst)
+static void filter_grayscale_samples(const BYTE *samples, int pitch, unsigned int width, unsigned int height,
+        struct dwrite_sample_grid grid, BYTE *dst)
 {
-    const unsigned int count = GRAYSCALE_NATURAL_HORIZONTAL_SAMPLES;
-    unsigned int x, y, i;
+    const unsigned int count = grid.horizontal * grid.vertical;
+    unsigned int x, y, row, sample;
 
     for (y = 0; y < height; ++y)
     {
-        const BYTE *src = samples + (size_t)y * pitch;
+        const BYTE *src = samples + (size_t)y * grid.vertical * pitch;
 
         for (x = 0; x < width; ++x)
         {
             unsigned int alpha = 0;
 
-            for (i = 0; i < count; ++i)
-                alpha += *src++;
+            for (row = 0; row < grid.vertical; ++row)
+            {
+                const BYTE *coverage = src + (size_t)row * pitch + x * grid.horizontal;
+
+                for (sample = 0; sample < grid.horizontal; ++sample)
+                    alpha += coverage[sample];
+            }
             *dst++ = (alpha + count / 2) / count;
         }
     }
@@ -7809,7 +7815,7 @@ static HRESULT glyphrunanalysis_render_sampled(struct dwrite_glyphrunanalysis *a
     if (channels == 3)
         filter_cleartype_samples(samples, pitch, width, height, grid.vertical, analysis->bitmap);
     else
-        filter_grayscale_samples(samples, pitch, width, height, analysis->bitmap);
+        filter_grayscale_samples(samples, pitch, width, height, grid, analysis->bitmap);
     free(glyph.buf);
     free(samples);
     return S_OK;
@@ -8205,9 +8211,9 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
         if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL)
             analysis->sampling = analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1 ?
                     DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL : DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL;
-        else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC &&
-                analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1)
-            analysis->sampling = DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC;
+        else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC)
+            analysis->sampling = analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1 ?
+                    DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC : DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC;
     }
 
     analysis->run = *desc->run;
