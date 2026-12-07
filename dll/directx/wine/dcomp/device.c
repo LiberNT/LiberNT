@@ -846,12 +846,12 @@ static const IDCompositionVisualVtbl dcomp_visual_vtbl =
     dcomp_visual_EnableRedrawRegions,
     dcomp_visual_DisableRedrawRegions,
     dcomp_visual_SetDepthMode,
-    dcomp_visual_SetOffsetZ,
     dcomp_visual_SetOffsetZAnimation,
-    dcomp_visual_SetOpacity,
+    dcomp_visual_SetOffsetZ,
     dcomp_visual_SetOpacityAnimation,
-    dcomp_visual_SetTransform4x4,
+    dcomp_visual_SetOpacity,
     dcomp_visual_SetTransform3DObject,
+    dcomp_visual_SetTransform4x4,
     dcomp_visual_SetVisible,
 };
 

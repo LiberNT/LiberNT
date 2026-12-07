@@ -69,12 +69,12 @@ typedef struct IDCompositionVisualVtbl
     HRESULT (STDMETHODCALLTYPE *DisableRedrawRegions)(IDCompositionVisual *);
     /* IDCompositionVisual3 */
     HRESULT (STDMETHODCALLTYPE *SetDepthMode)(IDCompositionVisual *, UINT);
-    HRESULT (STDMETHODCALLTYPE *SetOffsetZ)(IDCompositionVisual *, float);
     HRESULT (STDMETHODCALLTYPE *SetOffsetZAnimation)(IDCompositionVisual *, IDCompositionAnimation *);
-    HRESULT (STDMETHODCALLTYPE *SetOpacity)(IDCompositionVisual *, float);
+    HRESULT (STDMETHODCALLTYPE *SetOffsetZ)(IDCompositionVisual *, float);
     HRESULT (STDMETHODCALLTYPE *SetOpacityAnimation)(IDCompositionVisual *, IDCompositionAnimation *);
-    HRESULT (STDMETHODCALLTYPE *SetTransform4x4)(IDCompositionVisual *, const void *);
+    HRESULT (STDMETHODCALLTYPE *SetOpacity)(IDCompositionVisual *, float);
     HRESULT (STDMETHODCALLTYPE *SetTransform3DObject)(IDCompositionVisual *, IDCompositionTransform3D *);
+    HRESULT (STDMETHODCALLTYPE *SetTransform4x4)(IDCompositionVisual *, const void *);
     HRESULT (STDMETHODCALLTYPE *SetVisible)(IDCompositionVisual *, BOOL);
 } IDCompositionVisualVtbl;
 
