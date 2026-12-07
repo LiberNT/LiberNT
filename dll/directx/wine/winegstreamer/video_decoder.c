@@ -24,6 +24,7 @@
 #include "mferror.h"
 #include "mfobjects.h"
 #include "mftransform.h"
+#include "d3d11.h"
 #include "mediaerr.h"
 #include "wmcodecdsp.h"
 
@@ -172,6 +173,8 @@ static ULONG WINAPI unknown_Release(IUnknown *iface)
             IMFMediaBuffer_Release(decoder->temp_buffer);
         if (decoder->wg_transform)
             wg_transform_destroy(decoder->wg_transform);
+        if (decoder->wg_transform_attrs.dxgi_manager)
+            IUnknown_Release(decoder->wg_transform_attrs.dxgi_manager);
         if (decoder->input_type)
             IMFMediaType_Release(decoder->input_type);
         if (decoder->output_type)
@@ -438,8 +441,29 @@ done:
     return hr;
 }
 
+static HRESULT copy_output_attributes(IMFAttributes *source, IMFAttributes *target)
+{
+    PROPVARIANT value;
+    UINT32 count, i;
+    HRESULT hr;
+    GUID key;
+
+    if (FAILED(hr = IMFAttributes_GetCount(source, &count)))
+        return hr;
+    for (i = 0; i < count && SUCCEEDED(hr); ++i)
+    {
+        PropVariantInit(&value);
+        if (SUCCEEDED(hr = IMFAttributes_GetItemByIndex(source, i, &key, &value)))
+            hr = IMFAttributes_SetItem(target, &key, &value);
+        PropVariantClear(&value);
+    }
+    return hr;
+}
+
 static HRESULT init_allocator(struct video_decoder *decoder)
 {
+    IMFAttributes *attributes;
+    UINT32 bind_flags;
     HRESULT hr;
 
     if (decoder->allocator_initialized)
@@ -450,8 +474,29 @@ static HRESULT init_allocator(struct video_decoder *decoder)
     if (FAILED(hr = IMFTransform_SetOutputType(decoder->copier, 0, decoder->output_type, 0)))
         return hr;
 
-    if (FAILED(hr = IMFVideoSampleAllocatorEx_InitializeSampleAllocatorEx(decoder->allocator, 10, 10,
-            decoder->attributes, decoder->output_type)))
+    if (FAILED(hr = MFCreateAttributes(&attributes, 0)))
+        return hr;
+    if (FAILED(hr = IMFAttributes_CopyAllItems(decoder->attributes, attributes))
+            || FAILED(hr = copy_output_attributes(decoder->output_attributes, attributes)))
+    {
+        IMFAttributes_Release(attributes);
+        return hr;
+    }
+    if (decoder->wg_transform_attrs.dxgi_manager)
+    {
+        if (FAILED(IMFAttributes_GetUINT32(attributes, &MF_SA_D3D11_BINDFLAGS, &bind_flags)))
+            bind_flags = 0;
+        if (FAILED(hr = IMFAttributes_SetUINT32(attributes, &MF_SA_D3D11_BINDFLAGS, bind_flags | D3D11_BIND_DECODER)))
+        {
+            IMFAttributes_Release(attributes);
+            return hr;
+        }
+    }
+
+    hr = IMFVideoSampleAllocatorEx_InitializeSampleAllocatorEx(decoder->allocator, 10, 10,
+            attributes, decoder->output_type);
+    IMFAttributes_Release(attributes);
+    if (FAILED(hr))
         return hr;
     decoder->allocator_initialized = TRUE;
     return S_OK;
@@ -849,6 +894,13 @@ static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_
             decoder->output_info.dwFlags |= MFT_OUTPUT_STREAM_PROVIDES_SAMPLES;
         else
             decoder->output_info.dwFlags &= ~MFT_OUTPUT_STREAM_PROVIDES_SAMPLES;
+
+        if (decoder->wg_transform_attrs.dxgi_manager)
+            IUnknown_Release(decoder->wg_transform_attrs.dxgi_manager);
+        if ((decoder->wg_transform_attrs.dxgi_manager = (IUnknown *)param))
+            IUnknown_AddRef(decoder->wg_transform_attrs.dxgi_manager);
+        if (decoder->wg_transform && FAILED(hr = try_create_wg_transform(decoder, decoder->output_type)))
+            return hr;
         return S_OK;
 
     case MFT_MESSAGE_COMMAND_DRAIN:
@@ -915,6 +967,28 @@ static HRESULT output_sample(struct video_decoder *decoder, IMFSample **out, IMF
     return S_OK;
 }
 
+static HRESULT read_d3d11_sample(struct video_decoder *decoder, IMFSample **out, bool *preserve_timestamps)
+{
+    IMFSample *sample;
+    HRESULT hr;
+
+    *out = NULL;
+    if (FAILED(hr = init_allocator(decoder)))
+    {
+        ERR("Failed to initialize allocator, hr %#lx.\n", hr);
+        return hr;
+    }
+    if (FAILED(hr = IMFVideoSampleAllocatorEx_AllocateSample(decoder->allocator, &sample)))
+        return hr;
+
+    hr = wg_transform_read_d3d11(decoder->wg_transform, sample, preserve_timestamps);
+    if (hr == S_FALSE || FAILED(hr))
+        IMFSample_Release(sample);
+    else
+        *out = sample;
+    return hr;
+}
+
 static HRESULT handle_stream_type_change(struct video_decoder *decoder)
 {
     UINT64 frame_size, frame_rate;
@@ -950,6 +1024,7 @@ static HRESULT WINAPI transform_ProcessOutput(IMFTransform *iface, DWORD flags, 
     IMFSample *sample;
     UINT64 frame_size, frame_rate;
     bool preserve_timestamps;
+    BOOL gpu_output = FALSE;
     GUID subtype;
     DWORD size;
     HRESULT hr;
@@ -973,7 +1048,12 @@ static HRESULT WINAPI transform_ProcessOutput(IMFTransform *iface, DWORD flags, 
     if (FAILED(hr = MFCalculateImageSize(&subtype, frame_size >> 32, (UINT32)frame_size, &sample_size)))
         return hr;
 
-    if (decoder->output_info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES)
+    hr = S_FALSE;
+    if ((decoder->output_info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES) && decoder->wg_transform_attrs.dxgi_manager)
+        hr = read_d3d11_sample(decoder, &samples->pSample, &preserve_timestamps);
+    if ((gpu_output = hr != S_FALSE))
+        sample = samples->pSample;
+    else if (decoder->output_info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES)
     {
         if (decoder->temp_buffer)
         {
@@ -994,8 +1074,9 @@ static HRESULT WINAPI transform_ProcessOutput(IMFTransform *iface, DWORD flags, 
         }
     }
 
-    if (SUCCEEDED(hr = wg_transform_read_mf(decoder->wg_transform, sample,
-            sample_size, &samples->dwStatus, &preserve_timestamps)))
+    if (!gpu_output)
+        hr = wg_transform_read_mf(decoder->wg_transform, sample, sample_size, &samples->dwStatus, &preserve_timestamps);
+    if (SUCCEEDED(hr))
     {
         wg_sample_queue_flush(decoder->wg_sample_queue, false);
 
@@ -1030,7 +1111,15 @@ static HRESULT WINAPI transform_ProcessOutput(IMFTransform *iface, DWORD flags, 
         hr = handle_stream_type_change(decoder);
     }
 
-    if (decoder->output_info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES)
+    if (gpu_output)
+    {
+        if (hr != S_OK && samples->pSample)
+        {
+            IMFSample_Release(samples->pSample);
+            samples->pSample = NULL;
+        }
+    }
+    else if (decoder->output_info.dwFlags & MFT_OUTPUT_STREAM_PROVIDES_SAMPLES)
     {
         if (hr == S_OK && FAILED(hr = output_sample(decoder, &samples->pSample, sample)))
             ERR("Failed to output sample, hr %#lx.\n", hr);

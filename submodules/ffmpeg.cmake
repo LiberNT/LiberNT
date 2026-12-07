@@ -129,8 +129,10 @@ ExternalProject_Add(ffmpeg
         --disable-swscale
         --disable-everything
         --enable-swresample
+        --enable-d3d11va
         --enable-decoder=h264,aac,aac_latm
         --enable-parser=h264,aac,aac_latm,mpegaudio
+        --enable-hwaccel=h264_d3d11va,h264_d3d11va2
         --enable-demuxer=mov,avi,wav,asf,mpegps,mp3,aac,h264
         --enable-bsf=h264_mp4toannexb,aac_adtstoasc,null
         --enable-protocol=file

@@ -14,7 +14,10 @@
 
 #include <libavcodec/avcodec.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_d3d11va.h>
 #include <libavutil/mem.h>
+#include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 
 #include "ffmpeg_imports.h"
@@ -35,6 +38,12 @@ struct transform
     AVCodecContext *context;
     AVFrame *frame;
     BOOL frame_pending;
+
+    IMFDXGIDeviceManager *dxgi_manager;
+    HANDLE dxgi_handle;
+    AVBufferRef *hw_device;
+    ID3D11Device *d3d11_device;
+    ID3D11DeviceContext *d3d11_context;
     BOOL draining;
     BOOL drain_sent;
 
@@ -118,6 +127,11 @@ static void free_transform(struct transform *transform)
     free(transform->queue);
     av_frame_free(&transform->frame);
     avcodec_free_context(&transform->context);
+    av_buffer_unref(&transform->hw_device);
+    if (transform->dxgi_handle)
+        IMFDXGIDeviceManager_CloseDeviceHandle(transform->dxgi_manager, transform->dxgi_handle);
+    if (transform->dxgi_manager)
+        IMFDXGIDeviceManager_Release(transform->dxgi_manager);
     swr_free(&transform->converter);
     av_channel_layout_uninit(&transform->converter_layout);
     av_channel_layout_uninit(&transform->output_layout);
@@ -210,6 +224,94 @@ static HRESULT get_video_output(IMFMediaType *type, GUID *subtype, MFVideoInfo *
     return S_OK;
 }
 
+static void lock_d3d11_device(void *context)
+{
+    struct transform *transform = context;
+    ID3D11Device *device;
+    HRESULT hr;
+
+    if (FAILED(hr = IMFDXGIDeviceManager_LockDevice(transform->dxgi_manager, transform->dxgi_handle,
+            &IID_ID3D11Device, (void **)&device, TRUE)))
+    {
+        WARN("Failed to lock the device, hr %#lx.\n", hr);
+        return;
+    }
+    ID3D11Device_Release(device);
+}
+
+static void unlock_d3d11_device(void *context)
+{
+    struct transform *transform = context;
+
+    IMFDXGIDeviceManager_UnlockDevice(transform->dxgi_manager, transform->dxgi_handle, FALSE);
+}
+
+static enum AVPixelFormat get_hw_format(AVCodecContext *context, const enum AVPixelFormat *formats)
+{
+    const AVPixFmtDescriptor *desc;
+    const enum AVPixelFormat *format;
+
+    for (format = formats; *format != AV_PIX_FMT_NONE; ++format)
+        if (*format == AV_PIX_FMT_D3D11)
+            return *format;
+    for (format = formats; *format != AV_PIX_FMT_NONE; ++format)
+        if ((desc = av_pix_fmt_desc_get(*format)) && !(desc->flags & AV_PIX_FMT_FLAG_HWACCEL))
+            return *format;
+    return AV_PIX_FMT_NONE;
+}
+
+static HRESULT init_hw_device(struct transform *transform, AVCodecContext *context)
+{
+    AVD3D11VADeviceContext *device_context;
+    ID3D11Device *device = NULL;
+    AVBufferRef *hw_device;
+    HRESULT hr;
+    int ret;
+
+    if (!transform->attrs.dxgi_manager || !IsEqualGUID(&transform->output_subtype, &MFVideoFormat_NV12))
+        return S_FALSE;
+
+    if (FAILED(hr = IUnknown_QueryInterface(transform->attrs.dxgi_manager, &IID_IMFDXGIDeviceManager,
+            (void **)&transform->dxgi_manager)))
+        return hr;
+    if (FAILED(hr = IMFDXGIDeviceManager_OpenDeviceHandle(transform->dxgi_manager, &transform->dxgi_handle)))
+    {
+        transform->dxgi_handle = NULL;
+        return hr;
+    }
+    if (FAILED(hr = IMFDXGIDeviceManager_GetVideoService(transform->dxgi_manager, transform->dxgi_handle,
+            &IID_ID3D11Device, (void **)&device)))
+        return hr;
+
+    if (!(hw_device = av_hwdevice_ctx_alloc(AV_HWDEVICE_TYPE_D3D11VA)))
+    {
+        ID3D11Device_Release(device);
+        return E_OUTOFMEMORY;
+    }
+    device_context = ((AVHWDeviceContext *)hw_device->data)->hwctx;
+    device_context->device = device;
+    device_context->lock = lock_d3d11_device;
+    device_context->unlock = unlock_d3d11_device;
+    device_context->lock_ctx = transform;
+    if ((ret = av_hwdevice_ctx_init(hw_device)) < 0)
+    {
+        WARN("Failed to initialize the D3D11VA device, error %d.\n", ret);
+        av_buffer_unref(&hw_device);
+        return E_FAIL;
+    }
+    if (!(context->hw_device_ctx = av_buffer_ref(hw_device)))
+    {
+        av_buffer_unref(&hw_device);
+        return E_OUTOFMEMORY;
+    }
+
+    transform->hw_device = hw_device;
+    transform->d3d11_device = device_context->device;
+    transform->d3d11_context = device_context->device_context;
+    context->get_format = get_hw_format;
+    return S_OK;
+}
+
 static HRESULT create_video(struct transform *transform, IMFMediaType *input_type, IMFMediaType *output_type)
 {
     AVCodecContext *context;
@@ -254,6 +356,11 @@ static HRESULT create_video(struct transform *transform, IMFMediaType *input_typ
     context->thread_count = transform->attrs.low_latency ? 2 : 0;
     if (IsEqualGUID(&subtype, &MFVideoFormat_H264_ES))
         context->flags2 |= AV_CODEC_FLAG2_CHUNKS;
+
+    if (FAILED(hr = init_hw_device(transform, context)))
+        WARN("Decoding without the device, hr %#lx.\n", hr);
+    else if (hr == S_OK)
+        context->thread_count = 1;
 
     if (SUCCEEDED(IMFMediaType_GetAllocatedBlob(input_type, &MF_MT_MPEG_SEQUENCE_HEADER, &header, &header_size)))
     {
@@ -738,6 +845,98 @@ static HRESULT read_video(struct transform *transform, struct wg_sample *sample)
 
     release_frame(transform);
     return S_OK;
+}
+
+static HRESULT copy_d3d11_frame(struct transform *transform, const AVFrame *frame, IMFSample *sample)
+{
+    ID3D11Texture2D *source = (ID3D11Texture2D *)frame->data[0], *target = NULL;
+    UINT source_index = (UINT)(intptr_t)frame->data[1], target_index;
+    D3D11_TEXTURE2D_DESC source_desc, target_desc;
+    IMFDXGIBuffer *dxgi_buffer = NULL;
+    IMFMediaBuffer *buffer = NULL;
+    ID3D11Device *device;
+    D3D11_BOX box;
+    DWORD length;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = IMFSample_GetBufferByIndex(sample, 0, &buffer))
+            && SUCCEEDED(hr = IMFMediaBuffer_QueryInterface(buffer, &IID_IMFDXGIBuffer, (void **)&dxgi_buffer))
+            && SUCCEEDED(hr = IMFDXGIBuffer_GetResource(dxgi_buffer, &IID_ID3D11Texture2D, (void **)&target)))
+        hr = IMFDXGIBuffer_GetSubresourceIndex(dxgi_buffer, &target_index);
+
+    if (SUCCEEDED(hr))
+    {
+        ID3D11Texture2D_GetDevice(target, &device);
+        ID3D11Device_Release(device);
+        ID3D11Texture2D_GetDesc(source, &source_desc);
+        ID3D11Texture2D_GetDesc(target, &target_desc);
+        if (device != transform->d3d11_device || source_desc.Format != target_desc.Format)
+        {
+            WARN("Sample texture device %p format %#x, decoder device %p format %#x.\n", device,
+                    target_desc.Format, transform->d3d11_device, source_desc.Format);
+            hr = MF_E_UNEXPECTED;
+        }
+    }
+
+    if (SUCCEEDED(hr))
+    {
+        box.left = box.top = box.front = 0;
+        box.right = min(source_desc.Width, target_desc.Width) & ~1u;
+        box.bottom = min(source_desc.Height, target_desc.Height) & ~1u;
+        box.back = 1;
+        lock_d3d11_device(transform);
+        ID3D11DeviceContext_CopySubresourceRegion(transform->d3d11_context, (ID3D11Resource *)target, target_index,
+                0, 0, 0, (ID3D11Resource *)source, source_index, &box);
+        unlock_d3d11_device(transform);
+        if (SUCCEEDED(hr = IMFMediaBuffer_GetMaxLength(buffer, &length)))
+            hr = IMFMediaBuffer_SetCurrentLength(buffer, length);
+    }
+
+    if (target)
+        ID3D11Texture2D_Release(target);
+    if (dxgi_buffer)
+        IMFDXGIBuffer_Release(dxgi_buffer);
+    if (buffer)
+        IMFMediaBuffer_Release(buffer);
+    return hr;
+}
+
+HRESULT wg_transform_read_d3d11(wg_transform_t handle, IMFSample *sample, bool *preserve_timestamps)
+{
+    struct transform *transform = get_transform(handle);
+    const AVFrame *frame = transform->frame;
+    HRESULT hr = S_FALSE;
+
+    TRACE("transform %p, sample %p.\n", transform, sample);
+
+    EnterCriticalSection(&transform->cs);
+
+    if (transform->hw_device && SUCCEEDED(hr = receive_frame(transform)))
+    {
+        if (frame->format != AV_PIX_FMT_D3D11)
+            hr = S_FALSE;
+        else if (update_stream_geometry(transform, frame) && transform->attrs.allow_format_change)
+            hr = MF_E_TRANSFORM_STREAM_CHANGE;
+        else
+        {
+            if (SUCCEEDED(hr = copy_d3d11_frame(transform, frame, sample)))
+            {
+                *preserve_timestamps = FALSE;
+                if (frame->best_effort_timestamp != AV_NOPTS_VALUE)
+                {
+                    IMFSample_SetSampleTime(sample, frame->best_effort_timestamp);
+                    *preserve_timestamps = !!transform->attrs.preserve_timestamps;
+                }
+                if (frame->duration > 0)
+                    IMFSample_SetSampleDuration(sample, frame->duration);
+                IMFSample_SetUINT32(sample, &MFSampleExtension_CleanPoint, 1);
+            }
+            release_frame(transform);
+        }
+    }
+
+    LeaveCriticalSection(&transform->cs);
+    return hr;
 }
 
 static HRESULT convert_audio_frame(struct transform *transform, const AVFrame *frame)
