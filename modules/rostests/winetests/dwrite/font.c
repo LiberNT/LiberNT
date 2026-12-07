@@ -10741,13 +10741,8 @@ release_factory:
     IDWriteFactory_Release(factory);
 }
 
-static void test_composite_outline_offsets(void)
+static void check_composite_outline_offsets(unsigned int resource_id, const D2D1_POINT_2F expected[][4])
 {
-    static const D2D1_POINT_2F expected[][4] =
-    {
-        {{-38.53125f, 9.5625f}, {38.53125f, -9.5625f}, {-38.53125f, -9.5625f}, {-25.6875f, 14.34375f}},
-        {{-68.4375f, 25.5f}, {68.4375f, -25.5f}, {-68.421875f, -25.5f}, {-68.5f, 25.5f}},
-    };
     static const float upem[] = {1000.0f, 2048.0f};
     IDWriteFactory *factory;
     IDWriteFontFile *file;
@@ -10755,7 +10750,7 @@ static void test_composite_outline_offsets(void)
     HRSRC resource;
     HRESULT hr;
 
-    resource = FindResourceW(NULL, MAKEINTRESOURCEW(10), (LPCWSTR)RT_RCDATA);
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(resource_id), (LPCWSTR)RT_RCDATA);
     ok(!!resource, "Looking up the composite outline offset fixture failed.\n");
     if (!resource) return;
 
@@ -10767,7 +10762,7 @@ static void test_composite_outline_offsets(void)
     ok(hr == S_OK, "Opening the composite outline offset fixture returned %#lx.\n", hr);
     if (FAILED(hr)) goto unregister_loader;
 
-    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    for (i = 0; i < ARRAY_SIZE(upem); ++i)
     {
         IDWriteFontFace *face;
 
@@ -10805,7 +10800,8 @@ static void test_composite_outline_offsets(void)
 
                     ok(fabsf(x - expected[i][pair].x * scale) <= scale / 64.0f &&
                             fabsf(y - expected[i][pair].y * scale) <= scale / 64.0f,
-                            "Composite outline offset %u/%u/%u/%u was (%.6f, %.6f).\n", i, size, pair, j, x, y);
+                            "Composite outline offset %u/%u/%u/%u/%u was (%.6f, %.6f).\n",
+                            resource_id, i, size, pair, j, x, y);
                 }
             }
         }
@@ -10816,6 +10812,23 @@ unregister_loader:
     IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
 release_factory:
     IDWriteFactory_Release(factory);
+}
+
+static void test_composite_outline_offsets(void)
+{
+    static const D2D1_POINT_2F expected[][4] =
+    {
+        {{-38.53125f, 9.5625f}, {38.53125f, -9.5625f}, {-38.53125f, -9.5625f}, {-25.6875f, 14.34375f}},
+        {{-68.4375f, 25.5f}, {68.4375f, -25.5f}, {-68.421875f, -25.5f}, {-68.5f, 25.5f}},
+    };
+    static const D2D1_POINT_2F rounded[][4] =
+    {
+        {{0.25f, -0.375f}, {-0.25f, 0.375f}, {0.5f, -0.5f}, {0.5f, -0.5f}},
+        {{0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, -0.5f}},
+    };
+
+    check_composite_outline_offsets(10, expected);
+    check_composite_outline_offsets(11, rounded);
 }
 
 static void check_cff_fractional_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])

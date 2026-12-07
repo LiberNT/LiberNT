@@ -1108,6 +1108,11 @@
                        x_scale );
         y = FT_MulFix( FT_MulFix( y, loader->size->metrics->y_scale ),
                        y_scale );
+        if ( subglyph->flags & ROUND_XY_TO_GRID )
+        {
+          x = FT_PIX_ROUND( x );
+          y = FT_PIX_ROUND( y );
+        }
         FT_Outline_Translate( &current, x, y );
         return FT_Err_Ok;
       }
