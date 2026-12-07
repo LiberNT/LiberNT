@@ -663,6 +663,9 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
                 rc = ERROR_FILE_EXISTS;
             }
         }
+        if (rc == ERROR_ACCESS_DENIED && sam != KEY_READ &&
+            !(dwFlags & (CERT_STORE_CREATE_NEW_FLAG | CERT_STORE_DELETE_FLAG)))
+            rc = RegOpenKeyExW(root, storePath, 0, KEY_READ, &key);
         if (!rc)
         {
 #ifdef __REACTOS__
