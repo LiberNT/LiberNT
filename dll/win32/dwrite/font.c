@@ -1832,8 +1832,13 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         else if (!cff && original.has_vertical_metrics && is_sideways &&
                 !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) && sheared_height_size > 0.0f &&
                 isfinite(sheared_height_size) && fontface->metrics.designUnitsPerEm)
+        {
+            DWRITE_GLYPH_METRICS fitted = {.topSideBearing = ret->topSideBearing};
+
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, sheared_height_size, glyphs[i],
-                    design.verticalOriginY, TRUE, advance, TRUE, m, NULL);
+                    design.verticalOriginY, TRUE, advance, TRUE, m, fit_bearings && !m->m21 ? &fitted : NULL);
+            ret->topSideBearing = fitted.topSideBearing;
+        }
         else
         {
             design.verticalOriginY = fontface->typo_metrics.ascent;

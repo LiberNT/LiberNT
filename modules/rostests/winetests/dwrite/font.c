@@ -11144,6 +11144,17 @@ static void check_sheared_sideways_gdi_origins(IDWriteFontFace *face, BOOL bold)
         {{790, 0, 494}, {727, 0, 485}, {747, -13, 504}},
         {{770, 0, 533}, {752, -24, 509}, {746, -14, 504}},
     };
+    static const INT32 expected_top[][2][3][3] =
+    {
+        {
+            {{198, -111, 185}, {217, -106, 182}, {207, -121, 171}},
+            {{247, -99, 165}, {189, -108, 155}, {208, -120, 171}},
+        },
+        {
+            {{198, -111, 185}, {217, -106, 182}, {188, -140, 152}},
+            {{247, -99, 165}, {189, -108, 155}, {189, -139, 152}},
+        },
+    };
     unsigned int matrix, size, i;
     HRESULT hr;
 
@@ -11157,9 +11168,15 @@ static void check_sheared_sideways_gdi_origins(IDWriteFontFace *face, BOOL bold)
             ok(hr == S_OK, "Reading sheared sideways GDI metrics %u/%u/%u returned %#lx.\n", bold, matrix, size, hr);
             if (FAILED(hr)) continue;
             for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+            {
                 ok(metrics[i].verticalOriginY == expected[matrix][size][i],
                         "Sheared sideways GDI vertical origin %u/%u/%u/%u was %d.\n",
                         bold, matrix, size, i, metrics[i].verticalOriginY);
+                if (!transforms[matrix].m21)
+                    ok(metrics[i].topSideBearing == expected_top[bold][matrix / 2][size][i],
+                            "Sheared sideways GDI top bearing %u/%u/%u/%u was %d.\n",
+                            bold, matrix, size, i, metrics[i].topSideBearing);
+            }
         }
 }
 
