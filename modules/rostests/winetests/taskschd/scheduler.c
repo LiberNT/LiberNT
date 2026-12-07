@@ -2425,6 +2425,8 @@ static void test_run_times(void)
         check_run_times(task, &start, &end, 0, S_OK, &next, 5, __LINE__);
         check_run_times(task, NULL, &end, 1, S_FALSE, &past, 1, __LINE__);
         check_run_times(task, &start, NULL, 1, S_FALSE, &next, 1, __LINE__);
+        check_run_times(task, &start, NULL, 5000, S_FALSE, &next, 4096, __LINE__);
+        check_run_times(task, &start, NULL, 0, S_FALSE, &next, 4096, __LINE__);
 
         count = 1;
         hr = IRegisteredTask_GetRunTimes(task, &start, &end, NULL, NULL);

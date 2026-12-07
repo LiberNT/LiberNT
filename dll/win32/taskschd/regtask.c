@@ -440,8 +440,7 @@ static HRESULT WINAPI regtask_GetRunTimes(IRegisteredTask *iface, const LPSYSTEM
     {
         hr = SchRpcScheduledRuntimes(regtask->path, start ? &start_utc : NULL, end ? &end_utc : NULL, 0,
                                      requested, &returned, &runtimes);
-        /* FIXME: a request for every run time stops at 65536 runs */
-        if (*count || hr != S_FALSE || requested >= 65536) break;
+        if (*count || hr != S_FALSE || returned < requested) break;
         MIDL_user_free(runtimes);
         runtimes = NULL;
         requested *= 2;

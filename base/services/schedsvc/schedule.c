@@ -559,6 +559,8 @@ static ULONGLONG ScheduleNext(const SCHEDULE *Schedule, ULONGLONG Time)
     return Next;
 }
 
+#define SCHEDULE_MAX_RUNTIMES (65536 / sizeof(SYSTEMTIME))
+
 HRESULT ScheduleRuntimes(const WCHAR *Xml, const SYSTEMTIME *Start, const SYSTEMTIME *End, DWORD Requested,
                          DWORD *Count, SYSTEMTIME **Runtimes)
 {
@@ -593,6 +595,8 @@ HRESULT ScheduleRuntimes(const WCHAR *Xml, const SYSTEMTIME *Start, const SYSTEM
         return SCHED_S_TASK_NOT_SCHEDULED;
     }
 
+    if (Requested > SCHEDULE_MAX_RUNTIMES)
+        Requested = SCHEDULE_MAX_RUNTIMES;
     hr = S_OK;
     Total = 0;
     for (Next = Time; Total < Requested; Total++, Next = Run + 1)
@@ -613,6 +617,7 @@ HRESULT ScheduleRuntimes(const WCHAR *Xml, const SYSTEMTIME *Start, const SYSTEM
         return hr == S_FALSE ? S_FALSE : SCHED_S_TASK_NO_MORE_RUNS;
     }
 
+    assert(Total <= SCHEDULE_MAX_RUNTIMES);
     Times = MIDL_user_allocate(Total * sizeof(*Times));
     if (!Times)
     {
