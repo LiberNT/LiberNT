@@ -11440,6 +11440,14 @@ static void test_instructed_gdi_widths(void)
             {{485, 941, 485, 334}, {485, 941, 941, 303}}},
         {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 33.5f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, TRUE,
             {{468, 758, 507, 168}, {468, 758, 758, 156}}},
+        {{0}, 13.5f, DWRITE_FONT_SIMULATIONS_NONE, FALSE, FALSE,
+            {{439, 878, 293, 293}, {439, 878, 878, 293}}},
+        {{0}, 14.0f, DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, FALSE,
+            {{439, 878, 293, 293}, {439, 878, 878, 293}}},
+        {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 14.0f, DWRITE_FONT_SIMULATIONS_BOLD, FALSE, TRUE,
+            {{585, 975, 585, 390}, {585, 975, 975, 390}}},
+        {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 33.5f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, TRUE,
+            {{489, 815, 489, 245}, {489, 815, 815, 245}}},
     };
     UINT16 glyphs[ARRAY_SIZE(characters)];
     DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
@@ -11499,7 +11507,8 @@ static void test_instructed_gdi_widths(void)
                 {
                     INT32 advances[ARRAY_SIZE(characters)];
 
-                    hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, cases[i].size, 1.0f, &cases[i].transform,
+                    hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, cases[i].size, 1.0f,
+                            cases[i].transform.m11 ? &cases[i].transform : NULL,
                             cases[i].natural, FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
                     ok(hr == S_OK, "Reading instructed GDI advances for case %u returned %#lx.\n", i, hr);
                     if (SUCCEEDED(hr))
