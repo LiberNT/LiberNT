@@ -154,6 +154,7 @@ list(APPEND SOURCE
     gmtime32.c
     heap_alloc.c
     heap_resize.c
+    heap_aligned_alloc.c
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
