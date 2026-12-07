@@ -930,9 +930,8 @@ static NTSTATUS get_glyph_outline(void *args)
     BOOL bold = !!(params->simulations & DWRITE_FONT_SIMULATIONS_BOLD);
     BOOL cff = !!(params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
     BOOL truetype = !!(params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
-    BOOL truetype_bold = truetype && params->simulations == DWRITE_FONT_SIMULATIONS_BOLD;
     BOOL design = face && face->units_per_EM && params->emsize > 0.0f &&
-            (cff || (truetype && (!bold || truetype_bold)));
+            (cff || truetype);
 
     if (design)
     {
@@ -963,7 +962,7 @@ static NTSTATUS get_glyph_outline(void *args)
                     embolden_cff_glyph(ft_outline, face->units_per_EM, oblique, params->sideways);
                     oblique = 0;
                 }
-                else if (truetype_bold && design)
+                else if (truetype && design)
                     embolden_truetype_outline(ft_outline, face->units_per_EM);
                 else
                     embolden_glyph_outline(ft_outline, params->emsize);

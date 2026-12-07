@@ -10534,6 +10534,49 @@ static const ID2D1SimplifiedGeometrySinkVtbl cff_outline_vtbl =
     test_geometrysink_Close,
 };
 
+static void check_truetype_bold_oblique_outline(IDWriteFontFace *bold, IDWriteFontFace *oblique, UINT16 glyph,
+        float emsize, float upem, BOOL sideways)
+{
+    struct cff_outline_sink regular = {{&cff_outline_vtbl}}, slanted = {{&cff_outline_vtbl}};
+    float scale = emsize / upem, tolerance = scale / 32.0f, offset_x = 0.0f;
+    DWRITE_GLYPH_METRICS metrics;
+    unsigned int i;
+    HRESULT hr;
+
+    if (sideways)
+    {
+        hr = IDWriteFontFace_GetDesignGlyphMetrics(bold, &glyph, 1, &metrics, TRUE);
+        ok(hr == S_OK, "Reading the bold sideways TrueType metrics returned %#lx.\n", hr);
+        if (FAILED(hr)) return;
+        offset_x = (metrics.advanceWidth * (87.0f / 512.0f) - ((metrics.advanceWidth / 2 * 87) >> 8)) * scale;
+    }
+
+    SET_EXPECT(setfillmode);
+    hr = IDWriteFontFace_GetGlyphRunOutline(bold, emsize, &glyph, NULL, NULL, 1, sideways, FALSE, &regular.iface);
+    ok(hr == S_OK, "Reading the reference bold TrueType outline returned %#lx.\n", hr);
+    CHECK_CALLED(setfillmode);
+    if (FAILED(hr)) return;
+    SET_EXPECT(setfillmode);
+    hr = IDWriteFontFace_GetGlyphRunOutline(oblique, emsize, &glyph, NULL, NULL, 1, sideways, FALSE, &slanted.iface);
+    ok(hr == S_OK, "Reading the bold oblique TrueType outline returned %#lx.\n", hr);
+    CHECK_CALLED(setfillmode);
+    if (FAILED(hr)) return;
+
+    ok(slanted.count == regular.count && regular.count && regular.count <= ARRAY_SIZE(regular.points),
+            "Bold oblique TrueType outline %u at %.2f has %u points, expected %u.\n",
+            sideways, emsize, slanted.count, regular.count);
+    if (slanted.count != regular.count || regular.count > ARRAY_SIZE(regular.points)) return;
+    for (i = 0; i < regular.count; ++i)
+    {
+        float expected_x = regular.points[i].x - regular.points[i].y * (87.0f / 256.0f) + offset_x;
+
+        ok(fabsf(slanted.points[i].x - expected_x) <= tolerance &&
+                fabsf(slanted.points[i].y - regular.points[i].y) <= tolerance,
+                "Bold oblique TrueType outline %u at %.2f point %u is (%.6f, %.6f), expected (%.6f, %.6f).\n",
+                sideways, emsize, i, slanted.points[i].x, slanted.points[i].y, expected_x, regular.points[i].y);
+    }
+}
+
 static void test_truetype_bold_outline(void)
 {
     static const struct
@@ -10558,7 +10601,7 @@ static void test_truetype_bold_outline(void)
             HRSRC resource = FindResourceW(NULL, MAKEINTRESOURCEW(fixtures[i].resource), (LPCWSTR)RT_RCDATA);
             const UINT32 codepoint = 'A';
             IDWriteFontFile *file;
-            IDWriteFontFace *face;
+            IDWriteFontFace *face, *oblique;
             UINT16 glyph;
 
             ok(!!resource, "Looking up the TrueType outline fixture %u failed.\n", i);
@@ -10569,8 +10612,16 @@ static void test_truetype_bold_outline(void)
             hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
                     DWRITE_FONT_SIMULATIONS_BOLD, &face);
             ok(hr == S_OK, "Creating the bold TrueType face %u returned %#lx.\n", i, hr);
+            if (FAILED(hr))
+            {
+                IDWriteFontFile_Release(file);
+                continue;
+            }
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                    DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, &oblique);
+            ok(hr == S_OK, "Creating the bold oblique TrueType face %u returned %#lx.\n", i, hr);
             IDWriteFontFile_Release(file);
-            if (FAILED(hr)) continue;
+            if (FAILED(hr)) oblique = NULL;
             hr = IDWriteFontFace_GetGlyphIndices(face, &codepoint, 1, &glyph);
             ok(hr == S_OK && glyph, "Reading the bold TrueType glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
 
@@ -10596,7 +10647,13 @@ static void test_truetype_bold_outline(void)
                         fabsf(sink.max.y - fixtures[i].bottom * scale) <= tolerance,
                         "Bold TrueType outline %u/%u has vertical bounds %.6f, %.6f.\n",
                         i, j, sink.min.y, sink.max.y);
+                if (oblique)
+                {
+                    check_truetype_bold_oblique_outline(face, oblique, glyph, emsize, fixtures[i].upem, FALSE);
+                    check_truetype_bold_oblique_outline(face, oblique, glyph, emsize, fixtures[i].upem, TRUE);
+                }
             }
+            if (oblique) IDWriteFontFace_Release(oblique);
             IDWriteFontFace_Release(face);
         }
         IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
