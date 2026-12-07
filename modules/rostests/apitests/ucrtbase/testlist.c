@@ -18,6 +18,7 @@ extern void func_directory(void);
 extern void func_environment(void);
 extern void func_stdio_position(void);
 extern void func_stdio_block_transfer(void);
+extern void func_stdio_character_transfer(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
@@ -689,5 +690,6 @@ const struct test winetest_testlist[] =
     { "environment", func_environment },
     { "stdio_position", func_stdio_position },
     { "stdio_block_transfer", func_stdio_block_transfer },
+    { "stdio_character_transfer", func_stdio_character_transfer },
     { 0, 0 }
 };
