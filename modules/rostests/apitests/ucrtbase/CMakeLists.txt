@@ -294,6 +294,7 @@ list(APPEND SOURCE
     atan2_quadrants.c
     strtok_s.c
     makepath_s.c
+    splitpath.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
