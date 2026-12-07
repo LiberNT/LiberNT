@@ -10938,10 +10938,21 @@ static void test_sideways_gdi_bearings(void)
             {{{207, 555}, {-121, -317}, {171, 566}}, {{207, 555}, {-121, -317}, {171, 566}}},
         },
     };
+    static const struct sideways_bearings bold_expected[][2][2][3] =
+    {
+        {
+            {{{179, 679}, {-107, -333}, {167, 631}}, {{225, 569}, {-108, -333}, {196, 618}}},
+            {{{217, 586}, {-106, -333}, {182, 581}}, {{215, 565}, {-130, -305}, {179, 573}}},
+        },
+        {
+            {{{195, 683}, {-98, -341}, {98, 780}}, {{181, 703}, {-100, -341}, {141, 763}}},
+            {{{207, 600}, {-103, -331}, {166, 662}}, {{208, 599}, {-108, -333}, {167, 616}}},
+        },
+    };
     static const UINT16 glyphs[] = {2, 4, 5};
     static const float upem[] = {1000.0f, 2048.0f};
     static const float pixels_per_dip[] = {1.0f, 1.25f};
-    unsigned int i, size, scale, natural, j;
+    unsigned int i, bold, size, scale, natural, j;
     IDWriteFactory *factory;
     IDWriteFontFile *file;
     HRSRC resource;
@@ -10961,34 +10972,39 @@ static void test_sideways_gdi_bearings(void)
 
     for (i = 0; i < ARRAY_SIZE(expected); ++i)
     {
-        float sizes[] = {13.5f, 33.0f, upem[i]};
-        IDWriteFontFace *face;
+        for (bold = 0; bold < 2; ++bold)
+        {
+            unsigned int size_count = bold ? ARRAY_SIZE(bold_expected[i]) : ARRAY_SIZE(expected[i]);
+            const struct sideways_bearings (*bearings)[2][3] = bold ? bold_expected[i] : expected[i];
+            float sizes[] = {13.5f, 33.0f, upem[i]};
+            IDWriteFontFace *face;
 
-        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
-                DWRITE_FONT_SIMULATIONS_NONE, &face);
-        ok(hr == S_OK, "Creating the sideways GDI bearing face %u returned %#lx.\n", i, hr);
-        if (FAILED(hr)) continue;
-        for (size = 0; size < ARRAY_SIZE(sizes); ++size)
-            for (scale = 0; scale < ARRAY_SIZE(pixels_per_dip); ++scale)
-                for (natural = 0; natural < 2; ++natural)
-                {
-                    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
-
-                    hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], pixels_per_dip[scale],
-                            NULL, natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
-                    ok(hr == S_OK, "Reading sideways GDI metrics %u/%u/%u/%u returned %#lx.\n",
-                            i, size, scale, natural, hr);
-                    if (FAILED(hr)) continue;
-                    for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
+                    bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
+            ok(hr == S_OK, "Creating the sideways GDI bearing face %u/%u returned %#lx.\n", i, bold, hr);
+            if (FAILED(hr)) continue;
+            for (size = 0; size < size_count; ++size)
+                for (scale = 0; scale < ARRAY_SIZE(pixels_per_dip); ++scale)
+                    for (natural = 0; natural < 2; ++natural)
                     {
-                        const struct sideways_bearings *bearing = &expected[i][size][scale][j];
+                        DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
 
-                        ok(metrics[j].topSideBearing == bearing->top && metrics[j].bottomSideBearing == bearing->bottom,
-                                "Sideways GDI vertical bearings %u/%u/%u/%u/%u were %d and %d.\n",
-                                i, size, scale, natural, j, metrics[j].topSideBearing, metrics[j].bottomSideBearing);
+                        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], pixels_per_dip[scale],
+                                NULL, natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+                        ok(hr == S_OK, "Reading sideways GDI metrics %u/%u/%u/%u/%u returned %#lx.\n",
+                                i, bold, size, scale, natural, hr);
+                        if (FAILED(hr)) continue;
+                        for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+                        {
+                            const struct sideways_bearings *bearing = &bearings[size][scale][j];
+
+                            ok(metrics[j].topSideBearing == bearing->top && metrics[j].bottomSideBearing == bearing->bottom,
+                                    "Sideways GDI vertical bearings %u/%u/%u/%u/%u/%u were %d and %d.\n",
+                                    i, bold, size, scale, natural, j, metrics[j].topSideBearing, metrics[j].bottomSideBearing);
+                        }
                     }
-                }
-        IDWriteFontFace_Release(face);
+            IDWriteFontFace_Release(face);
+        }
     }
     IDWriteFontFile_Release(file);
 unregister_loader:
