@@ -48,16 +48,28 @@ MmMapIoSpaceEx(
     _In_ ULONG Protect)
 {
     MI_CACHE_TYPE CacheType;
+    ULONG WaitAttempts = 0;
     ULONG Protection;
+    NTSTATUS Status;
     ULONG64 Va;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
     if (!MiIoSpaceProtection(Protect, &Protection, &CacheType))
         return NULL;
 
-    if (!NT_SUCCESS(MiMapIoSpace(&MiSystem, (ULONG64)PhysicalAddress.QuadPart, NumberOfBytes, CacheType,
-                                 Protection, &Va)))
+    /* TODO: at DISPATCH_LEVEL a mapping that needs a new page table gets only spare tables and free pages */
+    do
+    {
+        Status = MiMapIoSpace(&MiSystem, (ULONG64)PhysicalAddress.QuadPart, NumberOfBytes, CacheType, Protection,
+                              &Va);
+    } while (Status == STATUS_NO_MEMORY && NT_SUCCESS(MiWaitForMemory(Status, &WaitAttempts)));
+
+    if (!NT_SUCCESS(Status))
         return NULL;
 
+    ASSERT(Va != 0);
+    ASSERT(BYTE_OFFSET(Va) == BYTE_OFFSET(PhysicalAddress.QuadPart));
     return (PVOID)(ULONG_PTR)Va;
 }
 

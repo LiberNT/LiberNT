@@ -37,6 +37,7 @@ typedef ULONG_PTR MI_FRAME_NUMBER, *PMI_FRAME_NUMBER;
 #define MI_ALLOCATE_ZEROED        0x01
 #define MI_ALLOCATE_NO_RECLAIM    0x02
 #define MI_ALLOCATE_HIGH          0x04
+#define MI_ALLOCATE_RESERVE       0x08
 #define MI_PFN_CACHE_UNASSIGNED   (-1L)
 
 typedef enum _MI_PAGE_STATE

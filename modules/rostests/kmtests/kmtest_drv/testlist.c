@@ -511,6 +511,7 @@ KMT_TESTFUNC Test_RtlGetVersion;
 KMT_TESTFUNC Test_RtlIntSafe;
 KMT_TESTFUNC Test_RtlIsValidOemCharacter;
 KMT_TESTFUNC Test_MmDriverMemory;
+KMT_TESTFUNC Test_MmMapIoSpaceLowMemory;
 KMT_TESTFUNC Test_MmMemoryNotification;
 KMT_TESTFUNC Test_MmMapReserve;
 KMT_TESTFUNC Test_MmPhysical;
@@ -947,6 +948,7 @@ const KMT_TEST TestList[] =
     { "MmWddmRotateValid",                  Test_MmWddmRotateValid },
     { "MmMapReserve",                       Test_MmMapReserve },
     { "MmDriverMemory",                     Test_MmDriverMemory },
+    { "MmMapIoSpaceLowMemory",              Test_MmMapIoSpaceLowMemory },
     { "MmMemoryNotification",               Test_MmMemoryNotification },
     { "MmPhysical",                         Test_MmPhysical },
     { "MmPrefetchPages",                    Test_MmPrefetchPages },

@@ -695,7 +695,8 @@ Retry:
             Frame = MiPfnReclaimStandby(Db, Cpu, MI_PFN_SHARDS);
     }
 
-    if (Frame == MI_FRAME_INVALID && Db->ReserveFloor != NULL && !MiPfnAboveFloor(Db, Db->ReserveFloor(Db)))
+    if (Frame == MI_FRAME_INVALID && !(Flags & MI_ALLOCATE_RESERVE) && Db->ReserveFloor != NULL &&
+        !MiPfnAboveFloor(Db, Db->ReserveFloor(Db)))
         return MI_FRAME_INVALID;
 
     if (Frame == MI_FRAME_INVALID)
@@ -964,6 +965,9 @@ MiPfnAllocatePageInRange(
         LowestFrame = Db->FirstFrame;
 
     if (LowestFrame > HighestFrame)
+        return MI_FRAME_INVALID;
+
+    if (Db->ReserveFloor != NULL && !MiPfnAboveFloor(Db, Db->ReserveFloor(Db)))
         return MI_FRAME_INVALID;
 
     Span = HighestFrame - LowestFrame + 1;

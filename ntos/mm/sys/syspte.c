@@ -490,7 +490,7 @@ MiSystemPtesRefillTables(
 
     while (MI_PEEK(Ptes->SpareTableCount) < MI_SYSPTE_SPARE_TABLES)
     {
-        ULONG Frame = MiPfnAllocatePage(&System->Pfn, MI_ALLOCATE_ZEROED);
+        ULONG Frame = MiPfnAllocatePage(&System->Pfn, MI_ALLOCATE_ZEROED | MI_ALLOCATE_RESERVE);
         BOOLEAN Stored = FALSE;
         KIRQL OldIrql;
 

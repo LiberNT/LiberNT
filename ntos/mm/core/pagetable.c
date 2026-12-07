@@ -589,6 +589,8 @@ MiPtPinSystemRange(
     ULONG64 End = VirtualAddress + Length;
     ULONG64 Va = VirtualAddress;
 
+    MI_ASSERT(Space->IsSystem);
+    MI_ASSERT((SpareFrames == NULL) == (SpareCount == NULL));
     while (Va < End)
     {
         ULONG TableFrame;

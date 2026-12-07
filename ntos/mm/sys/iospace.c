@@ -35,6 +35,7 @@ MiMapIoSpace(
     ULONG64 Offset = PhysicalAddress & (PAGE_SIZE - 1);
     ULONG64 Pages = (Offset + Bytes + PAGE_SIZE - 1) >> PAGE_SHIFT;
     ULONG Flags = MiCacheTypeLeafFlags(CacheType);
+    NTSTATUS ReserveStatus;
     ULONG64 Base;
     ULONG64 i;
 
@@ -44,9 +45,12 @@ MiMapIoSpace(
         (PhysicalAddress + Bytes < PhysicalAddress && PhysicalAddress + Bytes != 0))
         return STATUS_INVALID_PARAMETER;
 
-    Base = MiReserveSystemPtes(System, (ULONG)Pages);
-    if (Base == 0)
-        return STATUS_INSUFFICIENT_RESOURCES;
+    ReserveStatus = MiReserveSystemPtesEx(System, (ULONG)Pages, &Base);
+    if (!NT_SUCCESS(ReserveStatus))
+        return ReserveStatus;
+
+    MI_ASSERT(Base != 0);
+    MI_ASSERT((Base & (PAGE_SIZE - 1)) == 0);
 
     for (i = 0; i < Pages; i++)
     {
