@@ -10341,9 +10341,6 @@ static void check_cff_sideways_gdi_widths(IDWriteFontFace5 *face, const UINT16 g
     for (sample = 0; sample < ARRAY_SIZE(cases); ++sample)
         for (natural = 0; natural < 2; ++natural)
         {
-            if (bold && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE) && !cff2 && !cases[sample].design_bold)
-                continue;
-
             hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, cases[sample].size, 1.0f, cases[sample].transform,
                     natural, glyphs, ARRAY_SIZE(metrics), metrics, TRUE);
             ok(hr == S_OK, "Reading sideways CFF GDI widths returned %#lx.\n", hr);
@@ -10356,7 +10353,11 @@ static void check_cff_sideways_gdi_widths(IDWriteFontFace5 *face, const UINT16 g
                 if (bold && !cases[sample].design_bold)
                 {
                     if (cff2 && i) expected -= 20;
-                    if (!cff2 && !i) expected += 20;
+                    if (!cff2)
+                    {
+                        if (!i) expected += 20;
+                        if (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE) expected += 3;
+                    }
                 }
                 ok(metrics[i].advanceWidth == expected, "Sideways CFF GDI width %u/%u/%u/%u/%u was %u, expected %u.\n",
                         cff2, simulation, sample, natural, i, metrics[i].advanceWidth, expected);
@@ -12078,6 +12079,42 @@ static void check_cff_outline_extrema(IDWriteFactory6 *factory)
     IDWriteFontFile_Release(file);
 }
 
+static void check_cff_gdi_bold_oblique_limits(IDWriteFactory6 *factory)
+{
+    static const UINT16 glyphs[] = {1, 2, 3};
+    static const UINT32 widths[][ARRAY_SIZE(glyphs)] = {{0, 3378, 2112}, {0, 3478, 2174}, {0, 3261, 1956}};
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    IDWriteFontFile *file;
+    IDWriteFontFace *face;
+    unsigned int i, j;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(15), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the CFF advance limit fixture failed.\n");
+    if (!resource) return;
+    hr = IDWriteFactory6_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the CFF advance limit fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (i = 0; i < ARRAY_SIZE(widths); ++i)
+    {
+        hr = IDWriteFactory6_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
+                DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, &face);
+        ok(hr == S_OK, "Creating CFF advance limit face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, 13.0f, 1.0f, NULL, FALSE,
+                glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+        ok(hr == S_OK, "Reading CFF advance limit metrics %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+            for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+                ok(metrics[j].advanceWidth == widths[i][j], "Sideways CFF GDI width at limit %u/%u was %u, expected %u.\n",
+                        i, j, metrics[j].advanceWidth, widths[i][j]);
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+}
+
 static void test_cff_design_bounds(void)
 {
     static const UINT16 glyphs[] = {0, 1, 2};
@@ -12176,6 +12213,7 @@ static void test_cff_design_bounds(void)
     }
     IDWriteFontFile_Release(file);
     check_cff_outline_extrema(factory);
+    check_cff_gdi_bold_oblique_limits(factory);
 unregister_loader:
     IDWriteFactory6_UnregisterFontFileLoader(factory, &rloader);
 release_factory:
