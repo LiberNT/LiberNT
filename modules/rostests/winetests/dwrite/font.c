@@ -11449,6 +11449,10 @@ static void test_instructed_gdi_widths(void)
             {{585, 975, 585, 390}, {585, 975, 975, 390}}},
         {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 33.5f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, TRUE,
             {{489, 815, 489, 245}, {489, 815, 815, 245}}},
+        {{1.46875f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f}, 14.0f, DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, FALSE,
+            {{421, 896, 219, 311}, {421, 896, 896, 238}}},
+        {{1.375f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f}, 14.0f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, TRUE,
+            {{713, 1189, 512, 603}, {713, 1189, 1189, 530}}},
     };
     UINT16 glyphs[ARRAY_SIZE(characters)];
     DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];

@@ -1878,7 +1878,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         if (is_sideways && (fontface->instructed_advance || oblique) &&
                 (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE) &&
                 (!m || (!m->m12 && !m->m21 && m->m11 > 0.0f && m->m22 > 0.0f)) &&
-                (!fontface->instructed_advance || !oblique || scale_x <= scale_y))
+                (!fontface->instructed_advance || !oblique || scale_x * (87.0 / 512.0) < 0.5 * scale_y))
         {
             fitted_width_size = emSize * (ppdip * scale_y);
             if (!nonuniform)
