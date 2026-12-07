@@ -298,6 +298,7 @@ list(APPEND SOURCE
     makepath.c
     fullpath.c
     searchenv.c
+    cwd.c
     directory.c
     environment.c
     wcschr.c
