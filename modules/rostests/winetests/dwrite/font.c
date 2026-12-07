@@ -10808,8 +10808,28 @@ static void check_variable_composite_vertical_metrics(IDWriteFontResource *resou
         {{1286, 0, 1429}, {1357, 0, 1500}},
         {{1429, 0, 1500}, {1500, 0, 1571}},
     };
+    static const DWRITE_MATRIX identity = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX translated = {1.0f, 0.0f, 0.0f, 1.0f, 17.0f, -8.0f};
+    static const DWRITE_MATRIX double_scale = {2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX vertical_scale = {1.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
+    static const struct
+    {
+        float size, ppdip;
+        const DWRITE_MATRIX *transform;
+        BOOL uses_hvar;
+    } horizontal_gdi_cases[] =
+    {
+        {1000.0f, 1.0f, NULL, TRUE},
+        {1000.0f, 1.0f, &identity, TRUE},
+        {1000.0f, 1.0f, &translated, TRUE},
+        {999.5f, 1.0f, NULL, FALSE},
+        {1000.5f, 1.0f, NULL, FALSE},
+        {500.0f, 2.0f, NULL, FALSE},
+        {500.0f, 1.0f, &double_scale, FALSE},
+        {1000.0f, 1.0f, &vertical_scale, FALSE},
+    };
     DWRITE_FONT_AXIS_VALUE axis = {DWRITE_MAKE_OPENTYPE_TAG('V','R','T','M'), 0.0f};
-    unsigned int position, bold, sideways, i;
+    unsigned int position, bold, sideways, natural, sample, i;
     IDWriteFontFace5 *face;
     HRESULT hr;
 
@@ -10882,6 +10902,25 @@ static void check_variable_composite_vertical_metrics(IDWriteFontResource *resou
                     ok(advances[i] == gdi_heights[position][bold][i],
                             "Variable composite vertical GDI advance %u/%u/%u/%u was %d.\n",
                             index, position, bold, i, advances[i]);
+            for (natural = 0; natural < 2; ++natural)
+                for (sample = 0; sample < ARRAY_SIZE(horizontal_gdi_cases); ++sample)
+                {
+                    hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, horizontal_gdi_cases[sample].size,
+                            horizontal_gdi_cases[sample].ppdip, horizontal_gdi_cases[sample].transform,
+                            natural, FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                    ok(hr == S_OK, "Reading variable composite horizontal GDI advances returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                        {
+                            INT32 expected_width = !index && !bold && horizontal_gdi_cases[sample].uses_hvar ?
+                                    hvar_advances[position][i] : widths[position] + bold;
+
+                            ok(advances[i] == expected_width,
+                                    "Variable composite horizontal GDI advance %u/%u/%u/%u/%u/%u was %d, expected %d.\n",
+                                    index, position, bold, natural, sample, i, advances[i], expected_width);
+                        }
+                }
+
             IDWriteFontFace5_Release(face);
         }
     }
