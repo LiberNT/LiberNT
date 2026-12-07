@@ -333,6 +333,8 @@ MiProcessQueryCounters(
     MiProcessUpdatePeaks(Process);
 
     Counters->PageFaultCount = (ULONG64)MI_ATOMIC_READ64(&Process->Space.Faults);
+    /* FIXME: in-page reads of mapped files and clone pages are not counted as hard faults */
+    Counters->HardFaultCount = (ULONG64)MI_ATOMIC_READ64(&Process->Space.PageFileFaults);
     Counters->WorkingSetSize = (ULONG64)MI_ATOMIC_READ64(&Process->Space.ResidentPages) << PAGE_SHIFT;
     Counters->PrivateWorkingSetSize = (ULONG64)MI_ATOMIC_READ64(&Process->Space.ResidentPrivatePages) << PAGE_SHIFT;
     Counters->PeakWorkingSetSize = (ULONG64)MI_ATOMIC_READ64(&Process->PeakWorkingSet) << PAGE_SHIFT;

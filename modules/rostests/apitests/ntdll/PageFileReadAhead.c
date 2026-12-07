@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <psapi.h>
 
 #define FILL_CHUNK (16 * 1024 * 1024)
 #define FILL_MAX_CHUNKS 192
@@ -29,13 +30,45 @@ static BOOLEAN HasPagingFile(void)
     return Found;
 }
 
-static BOOLEAN QueryPerformance(PSYSTEM_PERFORMANCE_INFORMATION Performance)
+static BOOLEAN QueryHardFaults(PVOID Buffer, ULONG Length, PULONG HardFaults)
 {
+    PSYSTEM_PROCESS_INFORMATION Process = Buffer;
     NTSTATUS Status;
 
-    Status = NtQuerySystemInformation(SystemPerformanceInformation, Performance, sizeof(*Performance), NULL);
+    Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Length, NULL);
     ok_hex(Status, STATUS_SUCCESS);
-    return NT_SUCCESS(Status);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+    for (;;)
+    {
+        if (Process->UniqueProcessId == UlongToHandle(GetCurrentProcessId()))
+        {
+            *HardFaults = Process->HardFaultCount;
+            return TRUE;
+        }
+        if (Process->NextEntryOffset == 0)
+            break;
+        Process = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Process + Process->NextEntryOffset);
+    }
+    ok(FALSE, "Current process not listed\n");
+    return FALSE;
+}
+
+static ULONG CountNonResidentPages(PPSAPI_WORKING_SET_EX_INFORMATION Pages, ULONG Count)
+{
+    NTSTATUS Status;
+    ULONG Index, NonResident = 0;
+
+    Status = NtQueryVirtualMemory(NtCurrentProcess(), NULL, MemoryWorkingSetExList, Pages, Count * sizeof(*Pages), NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return 0;
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (!Pages[Index].VirtualAttributes.Valid)
+            NonResident++;
+    }
+    return NonResident;
 }
 
 static ULONG FillPhysicalMemory(void)
@@ -62,9 +95,13 @@ static ULONG FillPhysicalMemory(void)
 
 static void Test_ReadBack(void)
 {
-    SYSTEM_PERFORMANCE_INFORMATION Before, After;
-    ULONG Chunk, Count, Wrong = 0, Pages, Ios;
+    const ULONG PageCount = READ_BACK_CHUNKS * (FILL_CHUNK / PAGE_SIZE);
+    PPSAPI_WORKING_SET_EX_INFORMATION Pages;
+    PVOID ProcessBuffer;
+    ULONG ProcessLength = 0;
+    ULONG Chunk, Count, Wrong = 0, NonResident, Before, After, HardFaults;
     SIZE_T Offset;
+    NTSTATUS Status;
 
     if (!HasPagingFile())
     {
@@ -72,31 +109,57 @@ static void Test_ReadBack(void)
         return;
     }
 
+    Pages = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, PageCount * sizeof(*Pages));
+    ok(Pages != NULL, "No memory for %lu working set entries\n", PageCount);
+    if (Pages == NULL)
+        return;
+
     Count = FillPhysicalMemory();
     ok(Count > READ_BACK_CHUNKS, "Only %lu chunks committed\n", Count);
-    if (Count > READ_BACK_CHUNKS && QueryPerformance(&Before))
+    Status = NtQuerySystemInformation(SystemProcessInformation, NULL, 0, &ProcessLength);
+    ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+    ProcessLength += 0x10000;
+    ProcessBuffer = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, ProcessLength);
+    ok(ProcessBuffer != NULL, "No memory for %lu bytes of process information\n", ProcessLength);
+    if (Count > READ_BACK_CHUNKS && ProcessBuffer != NULL)
     {
         for (Chunk = 0; Chunk < READ_BACK_CHUNKS; Chunk++)
         {
             for (Offset = 0; Offset < FILL_CHUNK; Offset += PAGE_SIZE)
-            {
-                if (*(volatile ULONG *)(FillChunks[Chunk] + Offset) != (ULONG)(Offset ^ Chunk))
-                    Wrong++;
-            }
+                Pages[Chunk * (FILL_CHUNK / PAGE_SIZE) + Offset / PAGE_SIZE].VirtualAddress = FillChunks[Chunk] + Offset;
         }
-        if (QueryPerformance(&After))
+        NonResident = CountNonResidentPages(Pages, PageCount);
+        if (QueryHardFaults(ProcessBuffer, ProcessLength, &Before))
         {
-            Pages = After.PageReadCount - Before.PageReadCount;
-            Ios = After.PageReadIoCount - Before.PageReadIoCount;
-            trace("%lu pages read in %lu I/Os for %lu MB read back\n", Pages, Ios, (ULONG)(READ_BACK_CHUNKS * (FILL_CHUNK >> 20)));
-            ok(Wrong == 0, "%lu pages read back wrong\n", Wrong);
-            if (Pages < (READ_BACK_CHUNKS * FILL_CHUNK / PAGE_SIZE) / 4)
-                skip("Only %lu pages came back from the paging file\n", Pages);
-            else
-                ok(Pages >= 2 * Ios, "%lu pages read in %lu I/Os\n", Pages, Ios);
+            for (Chunk = 0; Chunk < READ_BACK_CHUNKS; Chunk++)
+            {
+                for (Offset = 0; Offset < FILL_CHUNK; Offset += PAGE_SIZE)
+                {
+                    if (*(volatile ULONG *)(FillChunks[Chunk] + Offset) != (ULONG)(Offset ^ Chunk))
+                        Wrong++;
+                }
+            }
+            if (QueryHardFaults(ProcessBuffer, ProcessLength, &After))
+            {
+                HardFaults = After - Before;
+                trace("%lu hard faults for %lu of %lu pages not resident\n", HardFaults, NonResident, PageCount);
+                ok(Wrong == 0, "%lu pages read back wrong\n", Wrong);
+                if (NonResident < PageCount / 4)
+                {
+                    skip("Only %lu of %lu pages were out of the working set\n", NonResident, PageCount);
+                }
+                else
+                {
+                    ok(HardFaults != 0, "No hard fault for %lu pages not resident\n", NonResident);
+                    ok(NonResident >= 2 * HardFaults, "%lu hard faults for %lu pages not resident\n", HardFaults, NonResident);
+                }
+            }
         }
     }
 
+    if (ProcessBuffer != NULL)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, ProcessBuffer);
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Pages);
     while (Count > 0)
     {
         Count--;
