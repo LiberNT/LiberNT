@@ -140,29 +140,55 @@ OpenReadbackSurface(ReadbackSurface *Surface, const DWM_WIN *Window)
 {
     D3D11_TEXTURE2D_DESC Desc;
     ReadbackDevice *Owner;
+    ID3D11Texture2D *Opened = NULL;
 
-    ResetReadbackSurface(Surface);
-    Surface->Share = Window->DxGlobalShare;
-    Surface->Generation = Window->DxGeneration;
     Owner = GetReadbackDevice(Window->DxAdapterLuid);
     if (Owner == NULL ||
         FAILED(Owner->Device->OpenSharedResource((HANDLE)(ULONG_PTR)Window->DxGlobalShare,
-                                                 IID_ID3D11Texture2D, (void **)&Surface->Opened)))
+                                                 IID_ID3D11Texture2D, (void **)&Opened)))
+    {
+        ResetReadbackSurface(Surface);
         return FALSE;
-    Surface->Opened->GetDesc(&Desc);
+    }
+    Opened->GetDesc(&Desc);
     if (Desc.Width != Window->DxWidth || Desc.Height != Window->DxHeight ||
         Desc.MipLevels != 1 || Desc.ArraySize != 1 || Desc.SampleDesc.Count != 1 ||
         Desc.Format != (DXGI_FORMAT)Window->DxFormat)
+    {
+        ReleaseObject(Opened);
+        ResetReadbackSurface(Surface);
         return FALSE;
+    }
+    if (Surface->Owner == Owner && Surface->Staging != NULL && Surface->Pixels != NULL &&
+        Surface->Width == Desc.Width && Surface->Height == Desc.Height &&
+        Surface->Format == Window->DxFormat)
+    {
+        ReleaseObject(Surface->Opened);
+        Surface->Opened = Opened;
+        Surface->Share = Window->DxGlobalShare;
+        Surface->Generation = Window->DxGeneration;
+        Surface->UpdateId = 0;
+        return TRUE;
+    }
+    ResetReadbackSurface(Surface);
+    Surface->Opened = Opened;
+    Surface->Share = Window->DxGlobalShare;
+    Surface->Generation = Window->DxGeneration;
     Desc.Usage = D3D11_USAGE_STAGING;
     Desc.BindFlags = 0;
     Desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     Desc.MiscFlags = 0;
     if (FAILED(Owner->Device->CreateTexture2D(&Desc, NULL, &Surface->Staging)))
+    {
+        ResetReadbackSurface(Surface);
         return FALSE;
+    }
     Surface->Pixels = (BYTE *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Desc.Width * Desc.Height * sizeof(ULONG));
     if (Surface->Pixels == NULL)
+    {
+        ResetReadbackSurface(Surface);
         return FALSE;
+    }
     Surface->Owner = Owner;
     Surface->Width = Desc.Width;
     Surface->Height = Desc.Height;

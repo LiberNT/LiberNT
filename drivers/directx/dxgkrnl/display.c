@@ -4327,6 +4327,7 @@ DxgkpClipMove(
 static NTSTATUS
 DxgkpPresentSourceRects(
     _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
     _In_opt_ PVOID Source,
     _In_ ULONG SourcePitch,
     _In_ SIZE_T SourceSize,
@@ -4334,6 +4335,7 @@ DxgkpPresentSourceRects(
     _In_ ULONG Count,
     _In_reads_opt_(MoveCount) const DWM_MOVE_RECT *Moves,
     _In_ ULONG MoveCount,
+    _In_ ULONG64 CompositorGeneration,
     _In_ PCSTR TraceReason)
 {
     DXGKARG_PRESENT_DISPLAYONLY PresentArgs;
@@ -4354,6 +4356,15 @@ DxgkpPresentSourceRects(
         return STATUS_INVALID_PARAMETER;
     if (DxgkpBootLogHoldsDisplay())
         return STATUS_SUCCESS;
+    if (CompositorGeneration == 0)
+    {
+        if (DxgkVidPnGetCompositorGeneration(Adapter, VidPnSourceId) != 0)
+            return STATUS_SUCCESS;
+    }
+    else if (DxgkVidPnGetCompositorGeneration(Adapter, VidPnSourceId) != CompositorGeneration)
+    {
+        return STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
+    }
     Status = DxgkpAcquireSharedSurfaceSnapshot(Adapter, &SharedSurface);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -4465,7 +4476,7 @@ DxgkpPresentSourceRects(
     }
 
     RtlZeroMemory(&PresentArgs, sizeof(PresentArgs));
-    PresentArgs.VidPnSourceId = 0;
+    PresentArgs.VidPnSourceId = VidPnSourceId;
     PresentArgs.pSource       = SharedSurface.ShadowFb;
     PresentArgs.BytesPerPixel = 4;
     PresentArgs.Pitch         = ShadowPitch;
@@ -4494,7 +4505,8 @@ DxgkpPresentSourceRects(
         Status = DxgkpPresentDisplayOnlyToSharedPrimary(
                      Adapter,
                      &SharedSurface,
-                     &PresentArgs);
+                     &PresentArgs,
+                     CompositorGeneration);
         if (Status != STATUS_NOT_SUPPORTED)
         {
             Handled = TRUE;
@@ -4592,7 +4604,7 @@ DxgkDisplayPresentBootScreen(
     Rect.top = 0;
     Rect.right = (LONG)Adapter->CommittedWidth;
     Rect.bottom = (LONG)Adapter->CommittedHeight;
-    Status = DxgkpPresentSourceRects(Adapter, Pixels, Pitch, Size, &Rect, 1, NULL, 0, "boot");
+    Status = DxgkpPresentSourceRects(Adapter, 0, Pixels, Pitch, Size, &Rect, 1, NULL, 0, 0, "boot");
     DXGKRNL_TRACE("DxgkDisplayPresentBootScreen: adapter %p %lux%lu status 0x%08lX\n",
                   Adapter, Adapter->CommittedWidth, Adapter->CommittedHeight, Status);
     ExFreePoolWithTag(Pixels, TAG_DXGK_PRESENT);
@@ -4606,6 +4618,7 @@ DxgkpPresentShadowFbRects(
     _In_ PCSTR TraceReason)
 {
     return DxgkpPresentSourceRects(Adapter,
+                                   0,
                                    NULL,
                                    0,
                                    0,
@@ -4613,7 +4626,42 @@ DxgkpPresentShadowFbRects(
                                    Count,
                                    NULL,
                                    0,
+                                   0,
                                    TraceReason);
+}
+
+NTSTATUS
+DxgkDisplayPresentCrossAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ PVOID Source,
+    _In_ ULONG SourcePitch,
+    _In_ SIZE_T SourceSize,
+    _In_reads_opt_(RectCount) const RECT *Rects,
+    _In_ ULONG RectCount,
+    _In_ ULONG64 CompositorGeneration)
+{
+    C_ASSERT(sizeof(RECT) == sizeof(RECTL));
+    C_ASSERT(FIELD_OFFSET(RECT, left) == FIELD_OFFSET(RECTL, left));
+    C_ASSERT(FIELD_OFFSET(RECT, top) == FIELD_OFFSET(RECTL, top));
+    C_ASSERT(FIELD_OFFSET(RECT, right) == FIELD_OFFSET(RECTL, right));
+    C_ASSERT(FIELD_OFFSET(RECT, bottom) == FIELD_OFFSET(RECTL, bottom));
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Source != NULL);
+    ASSERT(CompositorGeneration != 0);
+
+    return DxgkpPresentSourceRects(Adapter,
+                                   VidPnSourceId,
+                                   Source,
+                                   SourcePitch,
+                                   SourceSize,
+                                   (const RECTL *)Rects,
+                                   RectCount,
+                                   NULL,
+                                   0,
+                                   CompositorGeneration,
+                                   "cross-adapter");
 }
 
 static NTSTATUS
@@ -5750,6 +5798,7 @@ DxgkpDisplayDispatch(
             if (Flags & DXGK_PRESENT_DIRTY_FLUSH)
             {
                 Status = DxgkpPresentSourceRects(Adapter,
+                                                 0,
                                                  Source,
                                                  SourcePitch,
                                                  SourceSize,
@@ -5757,6 +5806,7 @@ DxgkpDisplayDispatch(
                                                  RectCount,
                                                  Moves,
                                                  MoveCount,
+                                                 0,
                                                  "cdd");
                 if (!NT_SUCCESS(Status))
                 {
@@ -6529,8 +6579,8 @@ DxgkpSourceDisplayControl(
             {
                 if ((Input->Flags & DXGK_PRESENT_DIRTY_FLUSH) == 0)
                     return STATUS_SUCCESS;
-                return DxgkpPresentSourceRects(Adapter, (PVOID)Input->Source, Input->SourcePitch, Input->SourceSize,
-                                               Input->Rects, Input->RectCount, NULL, 0, "source");
+                return DxgkpPresentSourceRects(Adapter, Display->VidPnSourceId, (PVOID)Input->Source, Input->SourcePitch, Input->SourceSize,
+                                               Input->Rects, Input->RectCount, NULL, 0, 0, "source");
             }
             /* FIXME: GDI drawing on a further source reaches its screen only through the compositor */
             return STATUS_SUCCESS;

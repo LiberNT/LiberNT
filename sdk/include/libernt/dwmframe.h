@@ -22,7 +22,7 @@
  */
 #pragma once
 
-#define DWM_FRAME_MAGIC   0x364d5744u
+#define DWM_FRAME_MAGIC   0x384d5744u
 #define DWM_MAX_WINDOWS    256
 #define DWM_MAX_SURFACES   512          /* every DWM_WIN SurfaceId is below */
 
@@ -37,6 +37,10 @@
 #define DWM_ROUTINE_SETGPUOUTPUT 0xfffe0019
 #define DWM_ROUTINE_FLUSH        0xfffe001b
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
+#define DWM_ROUTINE_DCOMP        0xfffe0022
+
+#define DWM_DCOMP_TARGET_NORMAL  0x00000001u
+#define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
 
 /* DWM_ROUTINE_PRESENTED parameter: the frame was presented, or the output is occluded and nothing was presented */
 #define DWM_PRESENTED_FRAME      0
@@ -278,11 +282,17 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 
 /* Private window properties shared by UXTheme, win32k and the compositor. */
 #define DWM_PROP_SYSTEM_BACKDROP_TYPE L"ReactOS.Dwm.SystemBackdropType"
+#define DWM_PROP_UXTHEME_BACKDROP_TYPE L"ReactOS.Dwm.UxthemeBackdropType"
 #define DWM_PROP_BACKDROP_OPACITY     L"ReactOS.Dwm.BackdropOpacity"
 #define DWM_PROP_BACKDROP_COLOR       L"ReactOS.Dwm.BackdropColor"
 #define DWM_PROP_BACKDROP_COLORIZATION L"ReactOS.Dwm.BackdropColorization"
 #define DWM_PROP_BACKDROP_REGION      L"ReactOS.Dwm.BackdropRegion"
 #define DWM_PROP_CONTENT_BACKDROP     L"ReactOS.Dwm.ContentBackdrop"
+#define DWM_PROP_BORDER_COLOR         L"ReactOS.Dwm.BorderColor"
+#define DWM_PROP_CAPTION_COLOR        L"ReactOS.Dwm.CaptionColor"
+#define DWM_PROP_TEXT_COLOR           L"ReactOS.Dwm.TextColor"
+#define DWM_PROP_MICA_EFFECT          L"ReactOS.Dwm.MicaEffect"
+#define DWM_PROP_NC_RTL_LAYOUT        L"ReactOS.Dwm.NcRtlLayout"
 #define DWM_PROP_BACKDROP_NC_EXTEND   L"ReactOS.Dwm.BackdropNcExtend"
 #define DWM_PROP_BACKDROP_NC_EXTEND_LEFT L"ReactOS.Dwm.BackdropNcExtendLeft"
 #define DWM_PROP_BACKDROP_NC_EXTEND_RIGHT L"ReactOS.Dwm.BackdropNcExtendRight"
@@ -346,9 +356,18 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_BACKDROP_REGION_NONCLIENT 1u
 #define DWM_BACKDROP_REGION_WINDOW    2u
 
-/* Per-channel distance from the material key within which a painted pixel is
- * still composited as full glass plus the difference as additive light. */
-#define DWM_MATERIAL_TINT_BAND 48u
+#define DWM_COLOR_DEFAULT      0xFFFFFFFFu
+#define DWM_COLOR_NONE         0xFFFFFFFEu
+#define DWM_COLOR_PROP_RGB_BIT 0x01000000u
+
+#define DWM_CHROME_HAS_BORDER     0x00000001u
+#define DWM_CHROME_HAS_CAPTION    0x00000002u
+#define DWM_CHROME_NO_REDIRECTION 0x00000004u
+#define DWM_CHROME_SYSMENU        0x00000008u
+#define DWM_CHROME_TOOLWINDOW     0x00000010u
+#define DWM_CHROME_RTL_LAYOUT     0x00000020u
+#define DWM_CHROME_MAXIMIZED      0x00000040u
+#define DWM_CHROME_THEMED         0x00000080u
 
 #define DWM_ANIM_MINIMIZE 1u
 #define DWM_ANIM_RESTORE  2u
@@ -428,6 +447,8 @@ typedef struct _DWM_WIN
     ULONG CaptionState;
     ULONG DxDrawWidth;
     ULONG DxDrawHeight;
+    ULONG DxSourceX;
+    ULONG DxSourceY;
     ULONG DxSourceWidth; /* top-left texels shown over the draw size */
     ULONG DxSourceHeight;
     LONG  ResizeBorderLeft;
@@ -435,6 +456,14 @@ typedef struct _DWM_WIN
     LONG  ResizeBorderBottom;
     LONG  SourceX;
     LONG  SourceY;
+    ULONGLONG WindowHandle;
+    ULONG DCompTargetFlags;
+    ULONG ChromeFlags;
+    ULONG CaptionColor;
+    ULONG BorderColor;
+    ULONG TextColor;
+    ULONG TitleStamp;
+    ULONGLONG IconHandle;
 } DWM_WIN, *PDWM_WIN;
 
 typedef struct _DWM_FRAME_HEADER
@@ -462,6 +491,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONG ScreenReadServed;   /* in : last request mirrored, 0 = none */
     ULONG ScreenReadRequest;  /* out: a screen read waits for a mirror */
     ULONG IdleRetryMs;
+    ULONG DCompPending;
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200
@@ -596,9 +626,87 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
     LONG LayerOffsetX;
     LONG LayerOffsetY;
     RECTL LayerClip;
+    ULONG SourceX;
+    ULONG SourceY;
     ULONG SourceWidth;
     ULONG SourceHeight;
 } DWM_DX_SURFACE_EXCHANGE, *PDWM_DX_SURFACE_EXCHANGE;
+
+#define DWM_DCOMP_OP_WAIT_CHANNEL     1u
+#define DWM_DCOMP_OP_BIND_TARGET      2u
+#define DWM_DCOMP_OP_UNBIND_TARGET    3u
+#define DWM_DCOMP_OP_SURFACE_CREATE   4u
+#define DWM_DCOMP_OP_SURFACE_DESTROY  5u
+#define DWM_DCOMP_OP_SURFACE_PUBLISH  6u
+#define DWM_DCOMP_OP_SURFACE_RELEASE  7u
+#define DWM_DCOMP_OP_PULL_BATCHES     8u
+#define DWM_DCOMP_OP_COMPLETE_BATCHES 9u
+#define DWM_DCOMP_OP_SURFACE_OPEN     10u
+
+#define DWM_DCOMP_SURFACE_PREMULTIPLIED  0x00000001u
+#define DWM_DCOMP_SURFACE_RETAINED       0x00000002u
+#define DWM_DCOMP_SURFACE_DESTROYED      0x00000004u
+#define DWM_DCOMP_SURFACE_STRAIGHT_ALPHA 0x00000008u
+#define DWM_DCOMP_SURFACE_CLEAR          0x00000010u
+
+typedef struct _DWM_DCOMP_EXCHANGE
+{
+    ULONG StructSize;
+    ULONG Op;
+    ULONG ChannelId;
+    ULONG CommitId;
+    ULONG Flags;
+    ULONG BindingId;
+    ULONGLONG Window;
+    ULONGLONG SurfaceToken;
+    LUID AdapterLuid;
+    ULONG GlobalShare;
+    ULONG Generation;
+    ULONGLONG UpdateId;
+    ULONGLONG ReadyEvent;
+    DWM_DX_SHARED_SURFACE_INFO Info;
+    ULONGLONG Buffer;
+    ULONG BufferBytes;
+    ULONG BytesWritten;
+    ULONGLONG BatchSeq;
+    ULONG HasMore;
+    ULONG TimeoutMs;
+} DWM_DCOMP_EXCHANGE, *PDWM_DCOMP_EXCHANGE;
+
+#define DWM_DCOMP_RECORD_BATCH_OPEN      1u
+#define DWM_DCOMP_RECORD_BATCH_CLOSE     2u
+#define DWM_DCOMP_RECORD_BATCH_COMMANDS  3u
+#define DWM_DCOMP_RECORD_SURFACE_UPDATE  4u
+#define DWM_DCOMP_RECORD_TARGET_DETACHED 5u
+
+typedef struct _DWM_DCOMP_RECORD_HEADER
+{
+    ULONG Type;
+    ULONG ByteCount;
+    ULONG ChannelId;
+    ULONG CommitId;
+    ULONGLONG Sequence;
+} DWM_DCOMP_RECORD_HEADER, *PDWM_DCOMP_RECORD_HEADER;
+
+typedef struct _DWM_DCOMP_SURFACE_UPDATE_RECORD
+{
+    ULONGLONG SurfaceToken;
+    LUID AdapterLuid;
+    ULONG GlobalShare;
+    ULONG Generation;
+    ULONGLONG UpdateId;
+    ULONG Width;
+    ULONG Height;
+    ULONG Format;
+    ULONG Flags;
+} DWM_DCOMP_SURFACE_UPDATE_RECORD, *PDWM_DCOMP_SURFACE_UPDATE_RECORD;
+
+typedef struct _DWM_DCOMP_TARGET_DETACHED_RECORD
+{
+    ULONGLONG Window;
+    ULONG BindingId;
+    ULONG Topmost;
+} DWM_DCOMP_TARGET_DETACHED_RECORD, *PDWM_DCOMP_TARGET_DETACHED_RECORD;
 
 #pragma pack(pop)
 

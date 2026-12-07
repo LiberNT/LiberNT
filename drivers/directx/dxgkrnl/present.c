@@ -1118,6 +1118,8 @@ NTSTATUS DxgkPresentSetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _In_ ULONG Reque
         return STATUS_INVALID_PARAMETER;
     if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
         return STATUS_DEVICE_REMOVED;
+    if (Device->Adapter->NumberOfVideoPresentSources == 0)
+        return DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
     Status = DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
@@ -1131,6 +1133,11 @@ NTSTATUS DxgkPresentGetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _Out_ PUINT Queu
         return STATUS_INVALID_PARAMETER;
     if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
         return STATUS_DEVICE_REMOVED;
+    if (Device->Adapter->NumberOfVideoPresentSources == 0)
+    {
+        *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
+        return STATUS_SUCCESS;
+    }
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
     *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
@@ -2009,7 +2016,8 @@ NTSTATUS
 DxgkpPresentDisplayOnlyToSharedPrimary(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ const DXGKRNL_SHARED_SURFACE_SNAPSHOT *SharedSurface,
-    _In_ const DXGKARG_PRESENT_DISPLAYONLY *PresentDisplayOnly)
+    _In_ const DXGKARG_PRESENT_DISPLAYONLY *PresentDisplayOnly,
+    _In_ ULONG64 CompositorGeneration)
 {
     PDXGKVMM_ALLOCATION Allocation;
     DXGKRNL_PRESENT_ENTRY Entry;
@@ -2060,8 +2068,15 @@ DxgkpPresentDisplayOnlyToSharedPrimary(
     /* GPU composition owns publication of the desktop. GDI has already
      * updated its CPU drawing surface; presenting that background over the
      * compositor's output would erase the composed windows. */
-    if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != 0)
-        return STATUS_SUCCESS;
+    if (CompositorGeneration == 0)
+    {
+        if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != 0)
+            return STATUS_SUCCESS;
+    }
+    else if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != CompositorGeneration)
+    {
+        return STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
+    }
 
     Width = SharedSurface->CommittedWidth;
     Height = SharedSurface->CommittedHeight;
@@ -2103,9 +2118,17 @@ DxgkpPresentDisplayOnlyToSharedPrimary(
 
     /* A compositor claim takes CddPresentMutex too, draining the previous
      * background copy before it gains desktop publication ownership. */
-    if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != 0)
+    if (CompositorGeneration == 0)
     {
-        Status = STATUS_SUCCESS;
+        if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != 0)
+        {
+            Status = STATUS_SUCCESS;
+            goto CleanupCdd;
+        }
+    }
+    else if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != CompositorGeneration)
+    {
+        Status = STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
         goto CleanupCdd;
     }
 
@@ -2467,7 +2490,7 @@ DxgkpCaptureDesktop(
     D3DKMT_DESTROYDEVICE DestroyDevice;
     KAPC_STATE ApcState;
     BOOLEAN Attached = FALSE, CddLocked = FALSE, MmioLocked = FALSE;
-    BOOLEAN Pinned = FALSE, DestroyCdd = FALSE;
+    BOOLEAN Pinned = FALSE, DestroyCdd = FALSE, MmioScanoutBlit = FALSE;
     PVOID CpuAddress;
     ULONG Row;
     ULONGLONG RequiredBytes, RegionOffset, RegionBytes, Generation;
@@ -2642,6 +2665,7 @@ DxgkpCaptureDesktop(
         HANDLE PrimaryBindingHandle = Entry.SourceOpenBindingHandle;
         ULONG Overlay;
 
+        MmioScanoutBlit = TRUE;
         Entry.SourceOpenBindingReference = NULL;
         Entry.SourceOpenBindingHandle = NULL;
         Entry.hSource = Queue->MmioCurrentHandle;
@@ -2694,6 +2718,12 @@ DxgkpCaptureDesktop(
             Status = STATUS_SUCCESS;
         }
     }
+    else if (Queue->DmaFlipActive)
+    {
+        Adapter->CddCaptureUnsupported = TRUE;
+        Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
+        Status = STATUS_SUCCESS;
+    }
     else
     {
         Entry.hSource = (D3DKMT_HANDLE)(ULONG_PTR)SharedSurface.PrimaryHandle;
@@ -2725,6 +2755,35 @@ DxgkpCaptureDesktop(
     {
         Status = STATUS_RETRY;
         goto Cleanup;
+    }
+    if (MmioScanoutBlit)
+    {
+        BOOLEAN AnyPopulated = FALSE;
+
+        for (Row = (ULONG)Capture->Region.top; !AnyPopulated && Row < (ULONG)Capture->Region.bottom; ++Row)
+        {
+            const ULONG *Pixels = (const ULONG *)((const UCHAR *)CpuAddress +
+                                                  (SIZE_T)Row * Cached->Surface.Pitch +
+                                                  (SIZE_T)Capture->Region.left * sizeof(ULONG));
+            ULONG Width = (ULONG)(Capture->Region.right - Capture->Region.left);
+            ULONG Col;
+
+            for (Col = 0; Col < Width; ++Col)
+            {
+                if (Pixels[Col] != 0)
+                {
+                    AnyPopulated = TRUE;
+                    break;
+                }
+            }
+        }
+        if (!AnyPopulated)
+        {
+            Adapter->CddCaptureUnsupported = TRUE;
+            Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
+            Status = STATUS_SUCCESS;
+            goto Cleanup;
+        }
     }
     for (Row = (ULONG)Capture->Region.top; Row < (ULONG)Capture->Region.bottom; ++Row)
     {
@@ -3192,6 +3251,7 @@ DxgkPresentRetireScanout(
         Queues[Index].MmioPendingAllocation = NULL;
         Queues[Index].MmioCurrentHandle = 0;
         Queues[Index].MmioPendingHandle = 0;
+        Queues[Index].DmaFlipActive = FALSE;
         DxgkpReleaseScanoutOwner(&Queues[Index].MmioCurrentOwner);
         DxgkpReleaseScanoutOwner(&Queues[Index].MmioPendingOwner);
         RtlZeroMemory(Queues[Index].MmioCurrentOverlays, sizeof(Queues[Index].MmioCurrentOverlays));
@@ -6281,6 +6341,7 @@ DxgkpExecuteMmioFlip(
         RtlZeroMemory(Queue->MmioPendingOverlays, sizeof(Queue->MmioPendingOverlays));
         Queue->MmioCurrentAllocation = Queue->MmioPendingAllocation;
         Queue->MmioCurrentHandle = Queue->MmioPendingHandle;
+        Queue->DmaFlipActive = FALSE;
         DxgkpReleaseScanoutOwner(&Queue->MmioCurrentOwner);
         Queue->MmioCurrentOwner = Queue->MmioPendingOwner;
         RtlZeroMemory(&Queue->MmioPendingOwner, sizeof(Queue->MmioPendingOwner));
@@ -6921,6 +6982,10 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
 
     if (NT_SUCCESS(Status))
     {
+        if (Entry.Type == DxgkPresentTypeFlip)
+            Queue->DmaFlipActive = TRUE;
+        else if (Entry.DestinationIsSharedPrimary)
+            Queue->DmaFlipActive = FALSE;
         InterlockedIncrement(&Queue->PresentedFrameCount);
         /* FIXME: a flip is counted when it is submitted, not when the flip reaches the screen */
         if (Entry.Device != NULL && Queue->VidPnSourceId < DXGKP_PRESENT_STATS_SOURCES)

@@ -53,6 +53,7 @@
 #include "dxgkrnl_private.h"
 #include "vidmm.h"
 #include "init_data_core.h"
+#include "gpuva_core.h"
 #include "vidsch.h"
 #include "present.h"
 #include "pnp.h"
@@ -3554,6 +3555,7 @@ DxgkpDrainDmaBufferCache(
     }
     if (InterlockedCompareExchange(&Adapter->SubmitDmaRetireActiveWorkers, 0, 0) != 0)
         KeWaitForSingleObject(&Adapter->SubmitDmaRetireDrainedEvent, Executive, KernelMode, FALSE, NULL);
+    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
 }
 
 NTSTATUS
@@ -3971,6 +3973,7 @@ DxgkPrepareTrackedDmaBuffer(
     Entry->OpenBindingReferenceList = NULL;
     Entry->AllocationReferenceCount = 0;
     Entry->AllocationReferenceList = NULL;
+    Entry->AllocationWriteList = NULL;
     Entry->LifetimeAllocationReferenceCount = 0;
     Entry->LifetimeAllocationReferenceList = NULL;
 
@@ -4025,6 +4028,17 @@ DxgkPrepareTrackedDmaBuffer(
             return STATUS_INSUFFICIENT_RESOURCES;
         }
         RtlZeroMemory(Entry->AllocationReferenceList, (SIZE_T)Args->AllocationReferenceCount * sizeof(*Entry->AllocationReferenceList));
+        if (Args->AllocationWriteOperations != NULL)
+        {
+            Entry->AllocationWriteList = ExAllocatePoolWithTag(NonPagedPool, (SIZE_T)Args->AllocationReferenceCount * sizeof(*Entry->AllocationWriteList), TAG_DXGK_SUBMITDMA);
+            if (Entry->AllocationWriteList == NULL)
+            {
+                DxgkCancelTrackedDmaBuffer(Entry);
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            for (Index = 0; Index < Args->AllocationReferenceCount; ++Index)
+                Entry->AllocationWriteList[Index] = (BOOLEAN)(Args->AllocationWriteOperations[Index] != FALSE);
+        }
         for (Index = 0; Index < Args->AllocationReferenceCount; ++Index)
         {
             Status = DxgkpReferenceTrackedAllocation(Adapter, Args->AllocationReferences[Index], &Entry->AllocationReferenceList[Index]);
@@ -4121,6 +4135,8 @@ DxgkpStampTrackedDmaReferencesLocked(
             /* Older stamps name fence ids from a reset timeline. */
             RtlZeroMemory((PVOID)Referenced->LastRefFenceId,
                           sizeof(Referenced->LastRefFenceId));
+            RtlZeroMemory((PVOID)Referenced->LastWriteFenceId,
+                          sizeof(Referenced->LastWriteFenceId));
             Referenced->LastRefEpoch = Epoch;
         }
         if (Referenced->LastRefFenceId[Entry->NodeOrdinal] == 0 ||
@@ -4128,6 +4144,15 @@ DxgkpStampTrackedDmaReferencesLocked(
                                  Entry->SubmissionFenceId))
         {
             Referenced->LastRefFenceId[Entry->NodeOrdinal] =
+                Entry->SubmissionFenceId;
+        }
+        if ((Entry->AllocationWriteList == NULL ||
+             Entry->AllocationWriteList[RefIndex]) &&
+            (Referenced->LastWriteFenceId[Entry->NodeOrdinal] == 0 ||
+             !DxgkpFenceIdReached(Referenced->LastWriteFenceId[Entry->NodeOrdinal],
+                                  Entry->SubmissionFenceId)))
+        {
+            Referenced->LastWriteFenceId[Entry->NodeOrdinal] =
                 Entry->SubmissionFenceId;
         }
     }
@@ -4668,6 +4693,8 @@ DxgkpFreeTrackedDmaBufferEntry(
         }
         ExFreePoolWithTag(Entry->AllocationReferenceList, TAG_DXGK_SUBMITDMA);
     }
+    if (Entry->AllocationWriteList != NULL)
+        ExFreePoolWithTag(Entry->AllocationWriteList, TAG_DXGK_SUBMITDMA);
     if (Entry->LifetimeAllocationReferenceList != NULL)
     {
         UINT Index;
@@ -4764,6 +4791,8 @@ DxgkpRetireSubmittedDmaBuffersWorker(
                     (Adapter->State == DxgkAdapterStateStarted ||
                      Adapter->State == DxgkAdapterStateStopping));
         }
+
+        DxgkVidMmReapRetiredBackings(Adapter, FALSE);
 
         KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
         if (!IsListEmpty(&Adapter->SubmitDmaRetireListHead) ||
@@ -4935,6 +4964,7 @@ DxgkReleaseTrackedDmaBuffers(
     }
     if (InterlockedCompareExchange(&Adapter->SubmitDmaRetireActiveWorkers, 0, 0) != 0)
         KeWaitForSingleObject(&Adapter->SubmitDmaRetireDrainedEvent, Executive, KernelMode, FALSE, NULL);
+    DxgkVidMmReapRetiredBackings(Adapter, TRUE);
 }
 
 /* ========================================================================
@@ -13743,6 +13773,7 @@ DxgkpCacheGpuMmuGeometry(
     ULONG TotalIndexBits = 0;
     ULONG Level;
 
+    ASSERT(Adapter != NULL);
     if (Adapter->GpuMmuCaps.PageTableLevelCount == 0 ||
         Adapter->GpuMmuCaps.PageTableLevelCount > DXGK_MAX_PAGE_TABLE_LEVELS)
     {
@@ -13763,6 +13794,61 @@ DxgkpCacheGpuMmuGeometry(
                     QueryStatus);
             return FALSE;
         }
+        /* Zero alignment means the memory segment's page size. */
+        if (Desc->PageTableAlignmentInBytes == 0)
+            Desc->PageTableAlignmentInBytes = PAGE_SIZE;
+        if ((Desc->PageTableAlignmentInBytes & (Desc->PageTableAlignmentInBytes - 1)) != 0)
+        {
+            DPRINT1("DxgkpCacheGpuMmuGeometry: invalid level %lu alignment\n", Level);
+            return FALSE;
+        }
+        if (Adapter->GpuMmuCaps.PageTableLevelCount == 2 &&
+            Level == 1 &&
+            (Desc->PageTableIndexBitCount == 0 ||
+             Desc->PageTableSizeInBytes == 0 ||
+             TotalIndexBits + Desc->PageTableIndexBitCount + 12 != Adapter->GpuMmuCaps.VirtualAddressBitCount))
+        {
+            ULONG FullRootBits = 0;
+            UINT RootEntries;
+            SIZE_T RootBytes;
+
+            if (!DxgkGpuVaCoreResizableRootIndexBits(Adapter->GpuMmuCaps.PageTableLevelCount,
+                                                     Adapter->GpuMmuCaps.VirtualAddressBitCount,
+                                                     TotalIndexBits,
+                                                     Desc->PageTableIndexBitCount,
+                                                     &FullRootBits))
+            {
+                DPRINT1("DxgkpCacheGpuMmuGeometry: invalid resizable root level 1 "
+                        "(declared-bits=%u leaf-bits=%lu va-bits=%u)\n",
+                        Desc->PageTableIndexBitCount,
+                        TotalIndexBits,
+                        Adapter->GpuMmuCaps.VirtualAddressBitCount);
+                return FALSE;
+            }
+            if (DXGK_CB_FULL(Adapter, DxgkDdiGetRootPageTableSize) == NULL)
+            {
+                DPRINT1("DxgkpCacheGpuMmuGeometry: resizable root requires DxgkDdiGetRootPageTableSize\n");
+                return FALSE;
+            }
+            RootEntries = (UINT)(1ULL << FullRootBits);
+            RootBytes = DxgkGpuVaGetRootPageTableSize(Adapter, RootEntries, 0);
+            if (RootBytes == 0 || RootBytes > MAXULONG || (RootBytes & (PAGE_SIZE - 1)) != 0)
+            {
+                DPRINT1("DxgkpCacheGpuMmuGeometry: invalid resizable root size %Iu for %u entries\n",
+                        RootBytes,
+                        RootEntries);
+                return FALSE;
+            }
+            DXGKRNL_INFO("DxgkpCacheGpuMmuGeometry: resolved 2-level resizable root: "
+                         "declared=(bits=%u bytes=%u) -> full=(bits=%lu entries=%u bytes=%Iu)\n",
+                         Desc->PageTableIndexBitCount,
+                         Desc->PageTableSizeInBytes,
+                         FullRootBits,
+                         RootEntries,
+                         RootBytes);
+            Desc->PageTableIndexBitCount = FullRootBits;
+            Desc->PageTableSizeInBytes = (UINT)RootBytes;
+        }
         if (Desc->PageTableIndexBitCount == 0 || Desc->PageTableIndexBitCount >= 32)
         {
             DPRINT1("DxgkpCacheGpuMmuGeometry: invalid level %lu index bits\n", Level);
@@ -13771,14 +13857,6 @@ DxgkpCacheGpuMmuGeometry(
         if (Desc->PageTableSizeInBytes == 0)
         {
             DPRINT1("DxgkpCacheGpuMmuGeometry: invalid level %lu table size\n", Level);
-            return FALSE;
-        }
-        /* Zero alignment means the memory segment's page size. */
-        if (Desc->PageTableAlignmentInBytes == 0)
-            Desc->PageTableAlignmentInBytes = PAGE_SIZE;
-        if ((Desc->PageTableAlignmentInBytes & (Desc->PageTableAlignmentInBytes - 1)) != 0)
-        {
-            DPRINT1("DxgkpCacheGpuMmuGeometry: invalid level %lu alignment\n", Level);
             return FALSE;
         }
         Entries = 1ULL << Desc->PageTableIndexBitCount;
@@ -14249,11 +14327,9 @@ DxgkpRollbackAdapterStart(
         BeginStatus = DxgkpMms2BeginStop(Adapter, Dxgmms2StopReasonStartRollback);
     VidSchPrepareForStop(Adapter);
     DxgkpDisablePeriodicInterruptHandoff(Adapter);
-    DxgkpDisconnectAdapterInterrupt(Adapter);
     KeRemoveQueueDpc(&Adapter->DpcObject);
     KeRemoveQueueDpc(&Adapter->NotifyDpcObject);
     KeFlushQueuedDpcs();
-    DxgkpWaitForVidSchCallbacks(Adapter);
     if (Progress->PagingSystemContextCreated)
     {
         StopStatus = DxgkDestroyPagingSystemContext(Adapter);
@@ -14272,6 +14348,11 @@ DxgkpRollbackAdapterStart(
         return StopStatus;
     }
 
+    DxgkpDisconnectAdapterInterrupt(Adapter);
+    KeRemoveQueueDpc(&Adapter->DpcObject);
+    KeRemoveQueueDpc(&Adapter->NotifyDpcObject);
+    KeFlushQueuedDpcs();
+    DxgkpWaitForVidSchCallbacks(Adapter);
     ResourceStatus = DxgkpCloseAndRetireReverseCallbacks(Adapter);
     if (!NT_SUCCESS(BeginStatus))
     {
@@ -15209,6 +15290,7 @@ DxgkAdapterStart(
         Adapter->SupportMultiPlaneOverlay = FALSE;
         Adapter->MaxOverlayPlanes = 0;
         Adapter->GdiHardwareAcceleration = FALSE;
+        Adapter->SupportSoftwareDeviceBitmaps = FALSE;
         Adapter->DisplayableSupport = FALSE;
         Adapter->DriverCapsWddmVersion = 0;
         Caps = ExAllocatePoolWithTag(NonPagedPool, DXGKP_DRIVERCAPS_QUERY_SIZE, TAG_DXGK_ADAPTER);
@@ -15278,6 +15360,9 @@ DxgkAdapterStart(
                 Adapter->GdiHardwareAcceleration =
                     Caps->PresentationCaps.SupportKernelModeCommandBuffer &&
                     DXGK_CB_FULL(Adapter, DxgkDdiRenderKm) != NULL;
+                Adapter->SupportSoftwareDeviceBitmaps =
+                    DxgkCapsCoreInterfaceVersionAtLeast(Adapter->MiniportContext->InitData.s.Version, DXGK_CAPS_CORE_LEVEL_WDDM_1_2) &&
+                    Caps->PresentationCaps.SupportSoftwareDeviceBitmaps != 0;
                 if (DxgkCapsCoreInterfaceVersionAtLeast(Adapter->MiniportContext->InitData.s.Version, DXGK_CAPS_CORE_LEVEL_WDDM_2_0))
                     Adapter->SupportSurpriseRemoval = Caps->SupportSurpriseRemoval;
                 Adapter->SupportPerEngineTdr =
@@ -15385,6 +15470,7 @@ DxgkAdapterStart(
                  &Adapter->MiniportContext->RegistryPath,
                  Adapter->NumberOfVideoPresentSources,
                  Adapter->IsBasicDisplayFallback ? "(basic display fallback)" :
+                 Adapter->MiniportContext->IsBasicRenderAdapter ? "(basic render)" :
                  Adapter->MiniportContext->IsDisplayOnlyDriver ? "(display only)" : "(full)");
     if (!Adapter->MiniportContext->IsDisplayOnlyDriver &&
         DXGK_CB_FULL(Adapter, DxgkDdiQueryAdapterInfo) != NULL)
@@ -18417,6 +18503,9 @@ DxgkpAddDeviceRegistered(
     InitializeListHead(&Adapter->SubmitDmaListHead);
     InitializeListHead(&Adapter->SubmitDmaRetireListHead);
     InitializeListHead(&Adapter->DmaBufferDestroyListHead);
+    ExInitializeFastMutex(&Adapter->RetiredBackingLock);
+    InitializeListHead(&Adapter->RetiredBackingListHead);
+    Adapter->RetiredBackingBytes = 0;
     InitializeListHead(&Adapter->DmaBufferCacheListHead);
     InitializeListHead(&Adapter->MiniportAdapterListEntry);
     InitializeListHead(&Adapter->GlobalAdapterListEntry);
@@ -19199,6 +19288,7 @@ DxgkpInitializeMiniport(
         if (ServiceName.Length > 0)
         {
             UNICODE_STRING FallbackName = RTL_CONSTANT_STRING(L"BasicDisplay");
+            UNICODE_STRING RenderName   = RTL_CONSTANT_STRING(L"BasicRender");
 
             if (RtlEqualUnicodeString(&ServiceName, &FallbackName, TRUE))
             {
@@ -19210,6 +19300,12 @@ DxgkpInitializeMiniport(
                 MpCtx->BasicDisplayNegotiatesModes =
                     GetFirmwareType != NULL && GetFirmwareType() == FirmwareTypeBios;
                 DXGKRNL_TRACE("DxgkInitializeEx: basic-display fallback "
+                              "miniport (%wZ)\n", &ServiceName);
+            }
+            else if (RtlEqualUnicodeString(&ServiceName, &RenderName, TRUE))
+            {
+                MpCtx->IsBasicRenderAdapter = TRUE;
+                DXGKRNL_TRACE("DxgkInitializeEx: basic-render software "
                               "miniport (%wZ)\n", &ServiceName);
             }
         }

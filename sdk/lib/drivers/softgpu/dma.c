@@ -151,15 +151,15 @@ SoftGpuReadStablePte(
         LONG64 FlagsAfter;
         LONG64 AddressAfter;
 
-        FlagsBefore = InterlockedCompareExchange64(
-            (volatile LONG64 *)&Source->Flags, 0, 0);
-        AddressBefore = InterlockedCompareExchange64(
-            (volatile LONG64 *)&Source->PageAddress, 0, 0);
+        FlagsBefore = ReadAcquire64(
+            (const volatile LONG64 *)&Source->Flags);
+        AddressBefore = ReadAcquire64(
+            (const volatile LONG64 *)&Source->PageAddress);
         KeMemoryBarrier();
-        FlagsAfter = InterlockedCompareExchange64(
-            (volatile LONG64 *)&Source->Flags, 0, 0);
-        AddressAfter = InterlockedCompareExchange64(
-            (volatile LONG64 *)&Source->PageAddress, 0, 0);
+        FlagsAfter = ReadAcquire64(
+            (const volatile LONG64 *)&Source->Flags);
+        AddressAfter = ReadAcquire64(
+            (const volatile LONG64 *)&Source->PageAddress);
         if (FlagsBefore == FlagsAfter && AddressBefore == AddressAfter)
         {
             Snapshot->Flags = (ULONGLONG)FlagsBefore;
@@ -1829,8 +1829,9 @@ SoftGpuValidateSurfaceOpen(
 
     RequiredSize = (ULONGLONG)Open->Pitch * Open->Height;
     if (RequiredSize == 0 ||
-        RequiredSize > (ULONGLONG)MAXULONG_PTR ||
-        Open->Size != (SIZE_T)RequiredSize)
+        RequiredSize > (ULONGLONG)MAXULONG_PTR - (PAGE_SIZE - 1) ||
+        (Open->Size != (SIZE_T)RequiredSize &&
+         Open->Size != (((SIZE_T)RequiredSize + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1))))
     {
         return STATUS_INVALID_BUFFER_SIZE;
     }
@@ -2416,10 +2417,14 @@ SoftGpuDdiBuildPagingBuffer(
                 volatile DXGK_PTE *Target = &Entries[Update->StartIndex + Index];
 
                 /* Publish the address before its valid/protection bits.
-                 * Interlocked operations also order CPU table walkers. */
-                InterlockedExchange64((volatile LONG64 *)&Target->Flags, 0);
-                InterlockedExchange64((volatile LONG64 *)&Target->PageAddress, Entry.PageAddress);
-                InterlockedExchange64((volatile LONG64 *)&Target->Flags, Entry.Flags);
+                 * Local-memory page tables may be mapped write-combined, where
+                 * ARM64 LSE atomics fault with STATUS_HARDWARE_MEMORY_ERROR, so
+                 * use ordered plain 64-bit stores instead of RMW atomics. */
+                WriteRelease64((volatile LONG64 *)&Target->Flags, 0);
+                KeMemoryBarrier();
+                WriteRelease64((volatile LONG64 *)&Target->PageAddress, (LONG64)Entry.PageAddress);
+                WriteRelease64((volatile LONG64 *)&Target->Flags, (LONG64)Entry.Flags);
+                KeMemoryBarrier();
             }
             if (BuildPagingBuffer->pDmaBuffer != NULL)
                 SoftGpuEndPagingCommand(BuildPagingBuffer);

@@ -91,5 +91,54 @@ START_TEST(scene_cache)
     ++Windows[0].DxUpdateId;
     DwmGpuCacheScene(&Cache, Windows, 2, NULL, 0, &Space, FALSE, Same);
     ok(!Same[1], "Overlapping client updates must refresh taskbar blur\n");
+
+    {
+        DWM_BACKDROP_PLAN Plan;
+        DWM_WIN BackdropWin = {0};
+        RECT Damage;
+        ULONG CaptureRadius = 0;
+
+        BackdropWin.x = 100;
+        BackdropWin.y = 100;
+        BackdropWin.cx = 300;
+        BackdropWin.cy = 200;
+        BackdropWin.Alpha = 255;
+        BackdropWin.LayerFlags = DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_ACTIVE;
+        BackdropWin.BackdropType = DWM_BACKDROP_MAIN;
+        BackdropWin.BackdropRegion = DWM_BACKDROP_REGION_WINDOW;
+
+        DwmBackdropEvaluatePlan(&BackdropWin, FALSE, 16, &Plan);
+        ok_eq_int(Plan.Policy, DwmBackdropPolicyFullBlur);
+        ok_eq_int(Plan.Source, DwmBackdropSourceWallpaper);
+        ok_eq_int(Plan.Effect, DwmBackdropEffectMica);
+        ok(!DwmBackdropPlanNeedsLowerSceneCapture(&BackdropWin, FALSE, 16, &CaptureRadius),
+           "Mica samples wallpaper and must not capture lower scene\n");
+
+        SetRect(&Damage, 120, 120, 140, 140);
+        DwmGpuDamageExpandBlur(&Damage, 1280, 720, &BackdropWin, 1, 0, 0, 16, FALSE, NULL);
+        ok(Damage.left == 120 && Damage.right == 140,
+           "Mica expanded lower-scene blur damage\n");
+
+        BackdropWin.LayerFlags &= ~DWM_WINDOW_ACTIVE;
+        DwmBackdropEvaluatePlan(&BackdropWin, FALSE, 16, &Plan);
+        ok_eq_int(Plan.Policy, DwmBackdropPolicySolidFallback);
+        ok_eq_int(Plan.Effect, DwmBackdropEffectSolidFallback);
+
+        BackdropWin.LayerFlags |= DWM_WINDOW_ACTIVE;
+        BackdropWin.BackdropType = DWM_BACKDROP_TRANSIENT;
+        DwmBackdropEvaluatePlan(&BackdropWin, FALSE, 16, &Plan);
+        ok_eq_int(Plan.Policy, DwmBackdropPolicyFullBlur);
+        ok_eq_int(Plan.Source, DwmBackdropSourceLowerScene);
+        ok_eq_int(Plan.Effect, DwmBackdropEffectGaussianAcrylic);
+        ok(DwmBackdropPlanNeedsLowerSceneCapture(&BackdropWin, FALSE, 16, &CaptureRadius) &&
+           CaptureRadius > 0,
+           "Acrylic under FullBlur must capture lower scene\n");
+
+        DwmBackdropEvaluatePlan(&BackdropWin, TRUE, 16, &Plan);
+        ok_eq_int(Plan.Policy, DwmBackdropPolicySolidFallback);
+        ok_eq_int(Plan.Effect, DwmBackdropEffectSolidFallback);
+        ok(!DwmBackdropPlanNeedsLowerSceneCapture(&BackdropWin, TRUE, 16, &CaptureRadius),
+           "Acrylic under SolidFallback policy must not capture lower scene\n");
+    }
 #undef SAME
 }

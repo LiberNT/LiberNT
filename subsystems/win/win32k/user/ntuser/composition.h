@@ -83,6 +83,8 @@ typedef struct _WND_REDIRECT
     LONG      DxClientY;
     ULONG     DxDrawWidth;
     ULONG     DxDrawHeight;
+    ULONG     DxSourceX;
+    ULONG     DxSourceY;
     ULONG     DxSourceWidth;
     ULONG     DxSourceHeight;
     LONG      DxLayerX;

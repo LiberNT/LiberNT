@@ -385,6 +385,7 @@ struct _DXGKRNL_MINIPORT_CONTEXT
      * miniport-visible contract is attached to it. */
     BOOLEAN                     IsBasicDisplayFallback;
     BOOLEAN                     BasicDisplayNegotiatesModes;
+    BOOLEAN                     IsBasicRenderAdapter;
 
     /*
      * Copy of the miniport's RegistryPath (NUL-terminated buffer
@@ -448,6 +449,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     PDXGKVMM_ALLOCATION        *OpenBindingReferenceList;
     UINT                        OpenBindingReferenceCount;
     PDXGKVMM_ALLOCATION        *AllocationReferenceList;
+    PBOOLEAN                    AllocationWriteList;
     UINT                        AllocationReferenceCount;
     /* Paging packets need object lifetime without pretending the allocation
      * is render-admitted at its not-yet-committed placement. */
@@ -1434,6 +1436,9 @@ struct _DXGKRNL_ADAPTER
     LIST_ENTRY                  SubmitDmaListHead;
     LIST_ENTRY                  SubmitDmaRetireListHead;
     LIST_ENTRY                  DmaBufferDestroyListHead;
+    FAST_MUTEX                  RetiredBackingLock;
+    LIST_ENTRY                  RetiredBackingListHead;
+    SIZE_T                      RetiredBackingBytes;
     KSPIN_LOCK                  DmaBufferCacheLock;
     LIST_ENTRY                  DmaBufferCacheListHead;
     ULONG                       DmaBufferCacheCount;
@@ -1477,6 +1482,7 @@ struct _DXGKRNL_ADAPTER
     struct _DXGKRNL_CDD_CAPTURE *CddCapture;
     BOOLEAN CddCaptureUnsupported;
     BOOLEAN                     GdiHardwareAcceleration;
+    BOOLEAN                     SupportSoftwareDeviceBitmaps;
     KMUTEX                      GdiBltTextureMutex;
     LIST_ENTRY                  GdiBltTextureList;
     /* Set by an adapter reset and by a miniport Present that rejects the
@@ -4373,6 +4379,17 @@ DxgkDisplayPresentRect(
     _In_opt_ const RECT *DirtyRect);
 
 NTSTATUS
+DxgkDisplayPresentCrossAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ PVOID Source,
+    _In_ ULONG SourcePitch,
+    _In_ SIZE_T SourceSize,
+    _In_reads_opt_(RectCount) const RECT *Rects,
+    _In_ ULONG RectCount,
+    _In_ ULONG64 CompositorGeneration);
+
+NTSTATUS
 DxgkPresentQueryVidPnSourceStats(
     _In_  PDXGKRNL_ADAPTER               Adapter,
     _In_  D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
@@ -4580,6 +4597,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     PDXGKVMM_ALLOCATION const      *AllocationReferences;
     UINT                            AllocationReferenceCount;
     const BOOLEAN                  *AllocationCpuDirty;
+    const BOOLEAN                  *AllocationWriteOperations;
     PDXGKVMM_ALLOCATION const      *LifetimeAllocationReferences;
     UINT                            LifetimeAllocationReferenceCount;
 } DXGKRNL_TRACK_DMA_ARGS, *PDXGKRNL_TRACK_DMA_ARGS;

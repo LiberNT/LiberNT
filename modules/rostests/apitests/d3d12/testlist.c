@@ -57,6 +57,7 @@ extern void func_stablepower(void);
 extern void func_swapchain(void);
 extern void func_swapformat(void);
 extern void func_swizzle(void);
+extern void func_tier_dispatch(void);
 extern void func_topology(void);
 extern void func_uav(void);
 extern void func_uavclear(void);
@@ -120,6 +121,7 @@ const struct test winetest_testlist[] =
     { "swapchain", func_swapchain },
     { "swapformat", func_swapformat },
     { "swizzle", func_swizzle },
+    { "tier_dispatch", func_tier_dispatch },
     { "topology", func_topology },
     { "uav", func_uav },
     { "uavclear", func_uavclear },

@@ -4,7 +4,6 @@ Signature = "$Windows NT$"
 [Apps.amd64]
 ICU.amd64
 ICU.x86
-LLVMpipe.amd64
 VCRedist.x64
 VCRedist.x86
 Chrome.x64
@@ -15,7 +14,6 @@ Steam.x64
 FFmpeg.arm64
 ICU.arm64
 ICU.x86
-LLVMpipe.arm64
 VCRedist.arm64
 VCRedist.x64
 VCRedist.x86
@@ -23,7 +21,6 @@ Chrome.arm64
 Firefox.arm64
 
 [Apps.riscv64]
-LLVMpipe.riscv64
 
 [Apps.x86]
 ICU.x86
@@ -84,36 +81,6 @@ Type = "msi"
 Space = 36
 Sha256 = "2f82a946f0d3c7a9650334202be9469eb8d66b13c08e5242a39af7858af6a31a"
 Detect = "%10%\3rdParty\ICU-LICENSE-x86"
-
-[LLVMpipe.amd64]
-Name = "LLVMpipe and Lavapipe software OpenGL and Vulkan (x64)"
-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-2/libernt-mesa-llvmpipe-26.2.2-2-amd64.msi"
-File = "libernt-mesa-llvmpipe-26.2.2-2-amd64.msi"
-Type = "msi"
-Space = 150
-Sha256 = "5c9f9694aad9340320816a3257a63a5516003426645e3dbdd5dedd163af54b47"
-Detect = "%11%\mesa_llvmpipe.dll"
-Unattended = yes
-
-[LLVMpipe.arm64]
-Name = "LLVMpipe and Lavapipe software OpenGL and Vulkan (ARM64)"
-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-3/libernt-mesa-llvmpipe-26.2.2-3-arm64.msi"
-File = "libernt-mesa-llvmpipe-26.2.2-3-arm64.msi"
-Type = "msi"
-Space = 200
-Sha256 = "223262bbf9e9756f78f6c88b4088ca4f71103cbbce5b631aad8dcc4522374f81"
-Detect = "%11%\mesa_llvmpipe.dll"
-Unattended = yes
-
-[LLVMpipe.riscv64]
-Name = "LLVMpipe and Lavapipe software OpenGL and Vulkan (RISC-V64)"
-Url = "https://github.com/LiberNT/LiberNT/releases/download/mesa-llvmpipe-26.2.2-2/libernt-mesa-llvmpipe-26.2.2-2-riscv64.msi"
-File = "libernt-mesa-llvmpipe-26.2.2-2-riscv64.msi"
-Type = "msi"
-Space = 150
-Sha256 = "62b28422d3008ba6937964ceeb191d83e554e368bc1c81f0f9652f7120f094ba"
-Detect = "%11%\mesa_llvmpipe.dll"
-Unattended = yes
 
 [VCRedist.arm64]
 Name = "Microsoft Visual C++ Redistributable (ARM64)"

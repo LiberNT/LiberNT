@@ -6,10 +6,16 @@ extern void func_composition_modechange(void);
 extern void func_composition_present(void);
 extern void func_noredirection_style(void);
 extern void func_noredirection_transparency(void);
+extern void func_noredirection_chrome_and_backdrop(void);
 extern void func_surface_handle(void);
 extern void func_target_lifetime(void);
 extern void func_target_commit(void);
 extern void func_visual_reset(void);
+extern void func_visual_tree_multi_surface(void);
+extern void func_visual_tree_transforms_clip_anim(void);
+extern void func_visual_tree_d3d12_composition(void);
+extern void func_visual_tree_nested_and_3d_clips(void);
+extern void func_visual_tree_cross_adapter_warp(void);
 extern void func_visual3_overloads(void);
 
 const struct test winetest_testlist[] =
@@ -19,10 +25,16 @@ const struct test winetest_testlist[] =
     { "composition_present", func_composition_present },
     { "noredirection_style", func_noredirection_style },
     { "noredirection_transparency", func_noredirection_transparency },
+    { "noredirection_chrome_and_backdrop", func_noredirection_chrome_and_backdrop },
     { "surface_handle", func_surface_handle },
     { "target_lifetime", func_target_lifetime },
     { "target_commit", func_target_commit },
     { "visual_reset", func_visual_reset },
+    { "visual_tree_multi_surface", func_visual_tree_multi_surface },
+    { "visual_tree_transforms_clip_anim", func_visual_tree_transforms_clip_anim },
+    { "visual_tree_d3d12_composition", func_visual_tree_d3d12_composition },
+    { "visual_tree_nested_and_3d_clips", func_visual_tree_nested_and_3d_clips },
+    { "visual_tree_cross_adapter_warp", func_visual_tree_cross_adapter_warp },
     { "visual3_overloads", func_visual3_overloads },
     { 0, 0 }
 };

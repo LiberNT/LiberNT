@@ -59,7 +59,6 @@ set(COMPAT_RUNTIME_MODULES
     d3dcompiler_46
     d3dim
     d3dim700
-    d3dwine
     d3dx10_33
     d3dx10_34
     d3dx10_35
@@ -80,6 +79,7 @@ set(COMPAT_RUNTIME_MODULES
     d3d10core
     d3d11
     d3d12
+    d3d12vk
     d3d8
     d3d9
     d2d1

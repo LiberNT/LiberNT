@@ -52,6 +52,19 @@ static const char *debug_d3d_driver_type(D3D_DRIVER_TYPE driver_type)
     }
 }
 
+#if defined(__REACTOS__) && defined(REACTOS_D3D11_NATIVE_UMD)
+HRESULT WINAPI D3D11CoreRegisterLayers(void)
+{
+    return S_OK;
+}
+
+HRESULT WINAPI D3D11CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapter, UINT flags,
+        const D3D_FEATURE_LEVEL *feature_levels, UINT levels, ID3D11Device **device)
+{
+    (void)factory;
+    return d3d11_native_create_device(adapter, flags, feature_levels, levels, device);
+}
+#else
 static HRESULT WINAPI layer_init(enum dxgi_device_layer_id id, DWORD *count, DWORD *values)
 {
     TRACE("id %#x, count %p, values %p\n", id, count, values);
@@ -151,6 +164,7 @@ HRESULT WINAPI D3D11CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
 
     return S_OK;
 }
+#endif
 
 #ifdef __REACTOS__
 static HRESULT d3d11_create_null_adapter(IDXGIAdapter **adapter)
@@ -208,6 +222,11 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
     if (!adapter && driver_type == D3D_DRIVER_TYPE_UNKNOWN)
     {
         WARN("No adapter for D3D_DRIVER_TYPE_UNKNOWN.\n");
+        return E_INVALIDARG;
+    }
+    if (adapter && driver_type != D3D_DRIVER_TYPE_UNKNOWN)
+    {
+        WARN("Non-NULL adapter requires D3D_DRIVER_TYPE_UNKNOWN.\n");
         return E_INVALIDARG;
     }
 #endif
@@ -352,13 +371,18 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
     }
 #if defined(__REACTOS__) && defined(REACTOS_D3D11_NATIVE_UMD)
     if (driver_type == D3D_DRIVER_TYPE_HARDWARE || driver_type == D3D_DRIVER_TYPE_UNKNOWN
-            || (driver_type == D3D_DRIVER_TYPE_WARP && d3d11_native_adapter_is_software_render(adapter)))
-        hr = d3d11_native_create_device(adapter, flags, feature_levels, levels, &device);
+            || driver_type == D3D_DRIVER_TYPE_WARP || driver_type == D3D_DRIVER_TYPE_NULL)
+    {
+        if (driver_type == D3D_DRIVER_TYPE_WARP && !d3d11_native_adapter_is_software_render(adapter))
+            hr = DXGI_ERROR_UNSUPPORTED;
+        else
+            hr = d3d11_native_create_device(adapter, flags, feature_levels, levels, &device);
+    }
     else
         hr = DXGI_ERROR_UNSUPPORTED;
-    if (hr == DXGI_ERROR_UNSUPPORTED)
+#else
+    hr = D3D11CoreCreateDevice(factory, adapter, flags, feature_levels, levels, &device);
 #endif
-        hr = D3D11CoreCreateDevice(factory, adapter, flags, feature_levels, levels, &device);
     IDXGIAdapter_Release(adapter);
     IDXGIFactory_Release(factory);
     if (FAILED(hr))
@@ -485,14 +509,12 @@ HRESULT WINAPI D3D11On12CreateDevice(IUnknown *device, UINT flags,
 {
 #ifdef __REACTOS__
 #ifdef REACTOS_D3D11_NATIVE_UMD
-    HRESULT hr = d3d11_native_on12_create_device(device, flags, feature_levels, feature_level_count, queues,
+    return d3d11_native_on12_create_device(device, flags, feature_levels, feature_level_count, queues,
             queue_count, node_mask, d3d11_device, d3d11_immediate_context, obtained_feature_level);
-
-    if (hr != E_NOINTERFACE)
-        return hr;
-#endif
+#else
     return d3d11_on12_create_device(device, flags, feature_levels, feature_level_count, queues,
             queue_count, node_mask, d3d11_device, d3d11_immediate_context, obtained_feature_level);
+#endif
 #endif
     FIXME("device %p, flags %#x, feature_levels %p, feature_level_count %u, "
             "queues %p, queue_count %u, node_mask 0x%08x, "

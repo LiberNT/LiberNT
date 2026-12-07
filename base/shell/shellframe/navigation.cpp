@@ -37,7 +37,8 @@ NavigationButtons::NavigationButtons() :
     m_Glyph(0),
     m_PadX(0),
     m_PadY(0),
-    m_Radius(0.0f)
+    m_Radius(0.0f),
+    m_GlyphColor(RGB(0, 0, 0))
 {
 }
 
@@ -59,6 +60,7 @@ NavigationButtons::Create(HWND parent, const Theme &theme, UINT backId, UINT for
     m_PadX = theme.Scale(8);
     m_PadY = theme.Scale(6);
     m_Radius = theme.ScaleF(4.0f);
+    m_GlyphColor = glyph;
     m_hwnd = CreateWindowExW(0, TOOLBARCLASSNAMEW, L"", WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TRANSPARENT |
                              TBSTYLE_TOOLTIPS | CCS_NODIVIDER | CCS_NOPARENTALIGN | CCS_NORESIZE, 0, 0, 0, 0, parent, NULL,
                              (HINSTANCE)GetWindowLongPtrW(parent, GWLP_HINSTANCE), NULL);
@@ -92,6 +94,7 @@ NavigationButtons::SetColors(COLORREF glyph, COLORREF disabled)
 
     if (!m_hwnd)
         return;
+    m_GlyphColor = glyph;
     images = CreateArrowList(m_Glyph, glyph);
     disabledImages = CreateArrowList(m_Glyph, disabled);
     SendMessageW(m_hwnd, TB_SETIMAGELIST, 0, (LPARAM)images);
@@ -163,15 +166,21 @@ NavigationButtons::OnNotify(const NMHDR *header, LRESULT *result, COLORREF backg
         {
             RECT pill = { x - m_Glyph / 2 - m_PadX, y - m_Glyph / 2 - m_PadY, x + m_Glyph / 2 + m_PadX,
                           y + m_Glyph / 2 + m_PadY };
+            BYTE opacity = (state & CDIS_SELECTED) ? 26 : 16;
 
-            COLORREF ink = GetRValue(background) * 299 + GetGValue(background) * 587 +
-                           GetBValue(background) * 114 < 128000 ? RGB(255, 255, 255) : RGB(0, 0, 0);
-            int opacity = (state & CDIS_SELECTED) ? 26 : 13;
-
-            FillRoundSmooth(hdc, pill, m_Radius,
-                            RGB((GetRValue(ink) * opacity + GetRValue(background) * (255 - opacity)) / 255,
-                                (GetGValue(ink) * opacity + GetGValue(background) * (255 - opacity)) / 255,
-                                (GetBValue(ink) * opacity + GetBValue(background) * (255 - opacity)) / 255));
+            if (background == SHELLFRAME_TRANSPARENT)
+            {
+                FillRoundGlass(hdc, pill, m_Radius, m_GlyphColor, opacity);
+            }
+            else
+            {
+                COLORREF ink = GetRValue(background) * 299 + GetGValue(background) * 587 +
+                               GetBValue(background) * 114 < 128000 ? RGB(255, 255, 255) : RGB(0, 0, 0);
+                FillRoundSmooth(hdc, pill, m_Radius,
+                                RGB((GetRValue(ink) * opacity + GetRValue(background) * (255 - opacity)) / 255,
+                                    (GetGValue(ink) * opacity + GetGValue(background) * (255 - opacity)) / 255,
+                                    (GetBValue(ink) * opacity + GetBValue(background) * (255 - opacity)) / 255));
+            }
         }
         if (index >= 0)
             ImageList_Draw((state & CDIS_DISABLED) ? m_Disabled : m_Images, index, hdc, x - m_Glyph / 2,

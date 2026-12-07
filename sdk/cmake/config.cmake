@@ -262,6 +262,12 @@ cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
                        "Build the Mesa Gallium OpenGL ICD from source" ON
                        "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
 unset(ENABLE_MESA_SOFTPIPE CACHE)
+if(MESA_GALLIUM_FROM_SOURCE)
+    set(ENABLE_MESA_LLVMPIPE ON CACHE BOOL
+        "Package the LLVMpipe OpenGL and Lavapipe Vulkan software ICDs." FORCE)
+    set(MESA_LLVMPIPE_FROM_SOURCE ON CACHE BOOL
+        "Build LLVM and LLVMpipe into mesa_gallium.dll instead of using the LiberNT release payload." FORCE)
+endif()
 
 cmake_dependent_option(ENABLE_FFMPEG
                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON

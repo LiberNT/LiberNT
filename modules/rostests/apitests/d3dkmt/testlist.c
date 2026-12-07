@@ -97,6 +97,7 @@ extern void func_terminalstubs(void);
 extern void func_public27(void);
 extern void func_cle(void);
 extern void func_v3dsmoke(void);
+extern void func_soft_icd(void);
 #ifdef REACTOS_D3DKMT_VC4KMT_TEST
 extern void func_vc4kmt_smoke(void);
 #endif
@@ -199,6 +200,7 @@ const struct test winetest_testlist[] =
     { "public27",      func_public27 },
     { "cle",           func_cle },
     { "v3dsmoke",      func_v3dsmoke },
+    { "soft_icd",      func_soft_icd },
 #ifdef REACTOS_D3DKMT_VC4KMT_TEST
     { "vc4kmt_smoke",  func_vc4kmt_smoke },
 #endif

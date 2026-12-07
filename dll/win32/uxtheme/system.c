@@ -743,7 +743,7 @@ static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
     if (region == DWM_BACKDROP_REGION_NONCLIENT &&
         currentRegion == DWM_BACKDROP_REGION_WINDOW)
         return;
-    RemovePropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    RemovePropW(hwnd, DWM_PROP_UXTHEME_BACKDROP_TYPE);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_OPACITY);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLOR);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION);
@@ -835,7 +835,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     if (flags & OTD_NONCLIENT)
     {
         role = L"NonClient";
-        backdropType = DWM_BACKDROP_TRANSIENT;
+        backdropType = DWM_BACKDROP_MAIN;
         region = DWM_BACKDROP_REGION_NONCLIENT;
         shell = FALSE;
     }
@@ -908,7 +908,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     if (region == DWM_BACKDROP_REGION_NONCLIENT &&
         (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) == DWM_BACKDROP_REGION_WINDOW)
         region = DWM_BACKDROP_REGION_WINDOW;
-    if (!SetPropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE,
+    if (!SetPropW(hwnd, DWM_PROP_UXTHEME_BACKDROP_TYPE,
                   (HANDLE)(ULONG_PTR)backdropType) ||
         !SetPropW(hwnd, DWM_PROP_BACKDROP_OPACITY,
                   (HANDLE)(ULONG_PTR)(opacity + 1)) ||

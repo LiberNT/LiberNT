@@ -4598,6 +4598,43 @@ static bool intrinsic_pow(struct hlsl_ctx *ctx,
     if (!elementwise_intrinsic_float_convert_args(ctx, params, loc))
         return false;
 
+    if (params->args[1]->type == HLSL_IR_CONSTANT &&
+        params->args[1]->data_type->e.numeric.type == HLSL_TYPE_FLOAT)
+    {
+        struct hlsl_ir_constant *exp_const = hlsl_ir_constant(params->args[1]);
+        unsigned int dimx = params->args[1]->data_type->e.numeric.dimx;
+        float exp_val = exp_const->value.u[0].f;
+        bool uniform_exp = dimx > 0;
+        unsigned int k;
+
+        for (k = 1; k < dimx; ++k)
+        {
+            if (exp_const->value.u[k].f != exp_val)
+            {
+                uniform_exp = false;
+                break;
+            }
+        }
+        if (uniform_exp)
+        {
+            struct hlsl_ir_node *x = params->args[0];
+            if (exp_val == 1.0f)
+                return !!add_binary_arithmetic_expr(ctx, params->instrs, HLSL_OP2_MUL, x, params->args[1], loc);
+            if (exp_val == 2.0f)
+                return !!add_binary_arithmetic_expr(ctx, params->instrs, HLSL_OP2_MUL, x, x, loc);
+            if (exp_val == 3.0f)
+            {
+                struct hlsl_ir_node *x2 = add_binary_arithmetic_expr(ctx, params->instrs, HLSL_OP2_MUL, x, x, loc);
+                return x2 && add_binary_arithmetic_expr(ctx, params->instrs, HLSL_OP2_MUL, x2, x, loc);
+            }
+            if (exp_val == 4.0f)
+            {
+                struct hlsl_ir_node *x2 = add_binary_arithmetic_expr(ctx, params->instrs, HLSL_OP2_MUL, x, x, loc);
+                return x2 && add_binary_arithmetic_expr(ctx, params->instrs, HLSL_OP2_MUL, x2, x2, loc);
+            }
+        }
+    }
+
     if (!(log = add_unary_arithmetic_expr(ctx, params->instrs, HLSL_OP1_LOG2, params->args[0], loc)))
         return NULL;
 

@@ -159,6 +159,7 @@ const char *debug_dxgi_format(DXGI_FORMAT format)
 
 #undef WINE_DXGI_TO_STR
 
+#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 DXGI_FORMAT dxgi_format_from_wined3dformat(enum wined3d_format_id format)
 {
     switch(format)
@@ -390,6 +391,7 @@ enum wined3d_format_id wined3dformat_from_dxgi_format(DXGI_FORMAT format)
             return WINED3DFMT_UNKNOWN;
     }
 }
+#endif
 
 const char *debug_dxgi_mode(const DXGI_MODE_DESC *desc)
 {
@@ -428,6 +430,167 @@ void dump_feature_levels(const D3D_FEATURE_LEVEL *feature_levels, unsigned int l
         TRACE("    [%u] = %s.\n", i, debug_feature_level(feature_levels[i]));
 }
 
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+struct dxgi_private_data_entry
+{
+    struct list entry;
+    GUID guid;
+    UINT size;
+    BOOL is_interface;
+    union
+    {
+        IUnknown *object;
+        BYTE data[1];
+    } u;
+};
+
+void dxgi_private_store_init(struct dxgi_private_store *store)
+{
+    list_init(&store->entries);
+}
+
+static struct dxgi_private_data_entry *dxgi_private_store_find(struct dxgi_private_store *store, REFGUID guid)
+{
+    struct dxgi_private_data_entry *item;
+
+    LIST_FOR_EACH_ENTRY(item, &store->entries, struct dxgi_private_data_entry, entry)
+    {
+        if (IsEqualGUID(&item->guid, guid))
+            return item;
+    }
+    return NULL;
+}
+
+static void dxgi_private_data_entry_free(struct dxgi_private_data_entry *item)
+{
+    list_remove(&item->entry);
+    if (item->is_interface && item->u.object)
+        IUnknown_Release(item->u.object);
+    free(item);
+}
+
+void dxgi_private_store_cleanup(struct dxgi_private_store *store)
+{
+    struct dxgi_private_data_entry *item, *next;
+
+    dxgi_lock();
+    LIST_FOR_EACH_ENTRY_SAFE(item, next, &store->entries, struct dxgi_private_data_entry, entry)
+    {
+        dxgi_private_data_entry_free(item);
+    }
+    dxgi_unlock();
+}
+
+HRESULT dxgi_get_private_data(struct dxgi_private_store *store,
+        REFGUID guid, UINT *data_size, void *data)
+{
+    struct dxgi_private_data_entry *item;
+    UINT size_in;
+
+    if (!data_size)
+        return E_INVALIDARG;
+
+    dxgi_lock();
+    if (!(item = dxgi_private_store_find(store, guid)))
+    {
+        *data_size = 0;
+        dxgi_unlock();
+        return DXGI_ERROR_NOT_FOUND;
+    }
+
+    size_in = *data_size;
+    *data_size = item->size;
+    if (!data)
+    {
+        dxgi_unlock();
+        return S_OK;
+    }
+    if (size_in < item->size)
+    {
+        dxgi_unlock();
+        return DXGI_ERROR_MORE_DATA;
+    }
+
+    if (item->is_interface)
+    {
+        if (item->u.object)
+            IUnknown_AddRef(item->u.object);
+        memcpy(data, &item->u.object, sizeof(item->u.object));
+    }
+    else if (item->size)
+    {
+        memcpy(data, item->u.data, item->size);
+    }
+    dxgi_unlock();
+    return S_OK;
+}
+
+HRESULT dxgi_set_private_data(struct dxgi_private_store *store,
+        REFGUID guid, UINT data_size, const void *data)
+{
+    struct dxgi_private_data_entry *item, *old;
+
+    if (!data)
+    {
+        dxgi_lock();
+        if (!(old = dxgi_private_store_find(store, guid)))
+        {
+            dxgi_unlock();
+            return S_FALSE;
+        }
+        dxgi_private_data_entry_free(old);
+        dxgi_unlock();
+        return S_OK;
+    }
+
+    item = calloc(1, FIELD_OFFSET(struct dxgi_private_data_entry, u.data[data_size ? data_size : 1]));
+    if (!item)
+        return E_OUTOFMEMORY;
+    item->guid = *guid;
+    item->size = data_size;
+    item->is_interface = FALSE;
+    if (data_size)
+        memcpy(item->u.data, data, data_size);
+
+    dxgi_lock();
+    if ((old = dxgi_private_store_find(store, guid)))
+        dxgi_private_data_entry_free(old);
+    list_add_tail(&store->entries, &item->entry);
+    dxgi_unlock();
+    return S_OK;
+}
+
+HRESULT dxgi_set_private_data_interface(struct dxgi_private_store *store,
+        REFGUID guid, const IUnknown *object)
+{
+    struct dxgi_private_data_entry *item, *old;
+
+    if (!object)
+    {
+        dxgi_lock();
+        if ((old = dxgi_private_store_find(store, guid)))
+            dxgi_private_data_entry_free(old);
+        dxgi_unlock();
+        return S_OK;
+    }
+
+    item = calloc(1, sizeof(*item));
+    if (!item)
+        return E_OUTOFMEMORY;
+    item->guid = *guid;
+    item->size = sizeof(IUnknown *);
+    item->is_interface = TRUE;
+    item->u.object = (IUnknown *)object;
+    IUnknown_AddRef(item->u.object);
+
+    dxgi_lock();
+    if ((old = dxgi_private_store_find(store, guid)))
+        dxgi_private_data_entry_free(old);
+    list_add_tail(&store->entries, &item->entry);
+    dxgi_unlock();
+    return S_OK;
+}
+#else
 static unsigned int dxgi_rational_to_uint(const DXGI_RATIONAL *rational)
 {
     if (rational->Denominator)
@@ -748,3 +911,4 @@ HRESULT dxgi_set_private_data_interface(struct wined3d_private_store *store,
 
     return hr;
 }
+#endif

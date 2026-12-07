@@ -2935,8 +2935,28 @@ DxgkCreateCddContext(
     DxgkReleaseKmdCall(Adapter);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (!Metadata.GpuMmuSupported && !Metadata.IoMmuSupported)
+    BOOLEAN HasAperture = FALSE;
+    ULONG SegIndex;
+
+    for (SegIndex = 0; Adapter->Segments != NULL && SegIndex < Adapter->SegmentCount; ++SegIndex)
+    {
+        const DXGKRNL_SEGMENT *Segment = &((const DXGKRNL_SEGMENT *)Adapter->Segments)[SegIndex];
+
+        if (Segment->Flags.Aperture || Segment->Flags.Agp)
+        {
+            HasAperture = TRUE;
+            break;
+        }
+    }
+    if (!DxgkContextCreateCoreCddUsesVirtualAddressing(
+            Metadata.GpuMmuSupported != FALSE,
+            Metadata.IoMmuSupported != FALSE,
+            Adapter->GpuMmuCapsValid,
+            Adapter->PageTableLevelsValid,
+            HasAperture))
+    {
         return DxgkCreateContext(CreateContext);
+    }
     /* GDI must use the node's addressing contract, just like user contexts.
      * The GPUVA context creator installs the process root page table. */
     RtlZeroMemory(&VirtualContext, sizeof(VirtualContext));

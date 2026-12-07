@@ -496,3 +496,512 @@ Cleanup:
     if (D3d11)
         FreeLibrary(D3d11);
 }
+
+typedef HRESULT (WINAPI *PFN_DWM_IS_COMP_ENABLED)(BOOL *);
+typedef HRESULT (WINAPI *PFN_DWM_SET_WIN_ATTR)(HWND, DWORD, LPCVOID, DWORD);
+typedef HRESULT (WINAPI *PFN_DWM_EXTEND_FRAME)(HWND, const void *);
+typedef LONG (WINAPI *PFN_REG_CREATE_KEY_EX_W)(HKEY, LPCWSTR, DWORD, LPWSTR, DWORD, REGSAM,
+                                               LPSECURITY_ATTRIBUTES, PHKEY, LPDWORD);
+typedef LONG (WINAPI *PFN_REG_QUERY_VALUE_EX_W)(HKEY, LPCWSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
+typedef LONG (WINAPI *PFN_REG_SET_VALUE_EX_W)(HKEY, LPCWSTR, DWORD, DWORD, const BYTE *, DWORD);
+typedef LONG (WINAPI *PFN_REG_DELETE_VALUE_W)(HKEY, LPCWSTR);
+typedef LONG (WINAPI *PFN_REG_CLOSE_KEY)(HKEY);
+
+typedef struct _TEST_DWM_MARGINS
+{
+    int cxLeftWidth;
+    int cxRightWidth;
+    int cyTopHeight;
+    int cyBottomHeight;
+} TEST_DWM_MARGINS;
+
+static COLORREF
+AbsoluteScreenPixel(
+    _In_ int ScreenX,
+    _In_ int ScreenY)
+{
+    HDC Screen = GetDC(NULL);
+    COLORREF Color = GetPixel(Screen, ScreenX, ScreenY);
+
+    ReleaseDC(NULL, Screen);
+    return Color;
+}
+
+static LRESULT CALLBACK
+SplitPatternProc(
+    _In_ HWND Window,
+    _In_ UINT Message,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    if (Message == WM_ERASEBKGND)
+        return 1;
+    if (Message == WM_PAINT)
+    {
+        PAINTSTRUCT Paint;
+        RECT Rect, LeftHalf;
+        HDC Dc = BeginPaint(Window, &Paint);
+
+        GetClientRect(Window, &Rect);
+        FillRect(Dc, &Rect, (HBRUSH)GetStockObject(WHITE_BRUSH));
+        LeftHalf = Rect;
+        LeftHalf.right = (Rect.left + Rect.right) / 2;
+        FillRect(Dc, &LeftHalf, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        EndPaint(Window, &Paint);
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static LRESULT CALLBACK
+TransparentGlassProc(
+    _In_ HWND Window,
+    _In_ UINT Message,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    if (Message == WM_ERASEBKGND)
+        return 1;
+    if (Message == WM_PAINT)
+    {
+        PAINTSTRUCT Paint;
+        RECT Rect;
+        HDC Dc = BeginPaint(Window, &Paint);
+
+        GetClientRect(Window, &Rect);
+        FillRect(Dc, &Rect, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        EndPaint(Window, &Paint);
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static LRESULT CALLBACK
+StdExtendFrameProc(
+    _In_ HWND Window,
+    _In_ UINT Message,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    if (Message == WM_ERASEBKGND)
+        return 1;
+    if (Message == WM_PAINT)
+    {
+        PAINTSTRUCT Paint;
+        RECT Rect, LeftStrip, RightPanel;
+        BITMAPINFO Bmi = {{sizeof(BITMAPINFOHEADER), 40, -32, 1, 32, BI_RGB}};
+        PULONG Bits = NULL;
+        HBITMAP Dib;
+        HDC Dc = BeginPaint(Window, &Paint);
+
+        GetClientRect(Window, &Rect);
+        LeftStrip = Rect;
+        LeftStrip.right = min(Rect.right, 64);
+        FillRect(Dc, &LeftStrip, (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+        RightPanel = Rect;
+        RightPanel.left = LeftStrip.right;
+        if (RightPanel.right > RightPanel.left)
+        {
+            HBRUSH Brush = CreateSolidBrush(RGB(200, 200, 200));
+            FillRect(Dc, &RightPanel, Brush);
+            DeleteObject(Brush);
+        }
+
+        Dib = CreateDIBSection(NULL, &Bmi, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+        if (Dib != NULL && Bits != NULL)
+        {
+            HDC MemDc = CreateCompatibleDC(Dc);
+            UINT i;
+
+            for (i = 0; i < 40u * 32u; ++i)
+                Bits[i] = 0xFF0161B6u;
+            if (MemDc != NULL)
+            {
+                HGDIOBJ Old = SelectObject(MemDc, Dib);
+                BitBlt(Dc, 8, 12, 40, 32, MemDc, 0, 0, SRCCOPY);
+                SelectObject(MemDc, Old);
+                DeleteDC(MemDc);
+            }
+            DeleteObject(Dib);
+        }
+        EndPaint(Window, &Paint);
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+START_TEST(noredirection_chrome_and_backdrop)
+{
+    static const WCHAR GreenClassName[] = L"DCompChromeGreenBgClass";
+    static const WCHAR FramedClassName[] = L"DCompNoRedirFramedClass";
+    static const WCHAR PatternClassName[] = L"DCompBackdropPatternClass";
+    static const WCHAR GlassClassName[] = L"DCompBackdropGlassClass";
+    static const WCHAR StdExtendClassName[] = L"DCompStdExtendFrameClass";
+    HINSTANCE Instance = GetModuleHandleW(NULL);
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
+    HMODULE AdvApi = LoadLibraryW(L"advapi32.dll");
+    PFN_DWM_IS_COMP_ENABLED IsCompEnabled = NULL;
+    PFN_DWM_SET_WIN_ATTR SetWinAttr = NULL;
+    PFN_DWM_EXTEND_FRAME ExtendFrame = NULL;
+    BOOL Composed = FALSE;
+    HBRUSH GreenBrush = NULL;
+    WNDCLASSW Wc;
+    ATOM GreenAtom = 0, FramedAtom = 0, PatternAtom = 0, GlassAtom = 0, StdExtendAtom = 0;
+    HWND GreenBg = NULL, Framed = NULL, Pattern = NULL, Glass = NULL, StdExtend = NULL;
+
+    if (DwmApi != NULL)
+    {
+        IsCompEnabled = (PFN_DWM_IS_COMP_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled");
+        SetWinAttr = (PFN_DWM_SET_WIN_ATTR)GetProcAddress(DwmApi, "DwmSetWindowAttribute");
+        ExtendFrame = (PFN_DWM_EXTEND_FRAME)GetProcAddress(DwmApi, "DwmExtendFrameIntoClientArea");
+    }
+    if (!IsCompEnabled || !SetWinAttr || !ExtendFrame || FAILED(IsCompEnabled(&Composed)) || !Composed)
+    {
+        skip("Desktop composition is not active\n");
+        goto Cleanup;
+    }
+
+    GreenBrush = CreateSolidBrush(RGB(0, 255, 0));
+    ZeroMemory(&Wc, sizeof(Wc));
+    Wc.lpfnWndProc = NoRedirectionDefProc;
+    Wc.hInstance = Instance;
+    Wc.hbrBackground = GreenBrush;
+    Wc.lpszClassName = GreenClassName;
+    GreenAtom = RegisterClassW(&Wc);
+
+    ZeroMemory(&Wc, sizeof(Wc));
+    Wc.lpfnWndProc = NoRedirectionTopProc;
+    Wc.hInstance = Instance;
+    Wc.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
+    Wc.lpszClassName = FramedClassName;
+    FramedAtom = RegisterClassW(&Wc);
+
+    ZeroMemory(&Wc, sizeof(Wc));
+    Wc.lpfnWndProc = SplitPatternProc;
+    Wc.hInstance = Instance;
+    Wc.lpszClassName = PatternClassName;
+    PatternAtom = RegisterClassW(&Wc);
+
+    ZeroMemory(&Wc, sizeof(Wc));
+    Wc.lpfnWndProc = TransparentGlassProc;
+    Wc.hInstance = Instance;
+    Wc.lpszClassName = GlassClassName;
+    GlassAtom = RegisterClassW(&Wc);
+
+    ZeroMemory(&Wc, sizeof(Wc));
+    Wc.lpfnWndProc = StdExtendFrameProc;
+    Wc.hInstance = Instance;
+    Wc.lpszClassName = StdExtendClassName;
+    StdExtendAtom = RegisterClassW(&Wc);
+
+    ok(GreenAtom && FramedAtom && PatternAtom && GlassAtom && StdExtendAtom,
+       "RegisterClassW failed: %lu\n", GetLastError());
+    if (!GreenAtom || !FramedAtom || !PatternAtom || !GlassAtom || !StdExtendAtom)
+        goto Cleanup;
+
+    GreenBg = CreateWindowExW(WS_EX_TOPMOST, GreenClassName, L"green-bg",
+                              WS_POPUP | WS_VISIBLE, 120, 120, 320, 220,
+                              NULL, NULL, Instance, NULL);
+    Framed = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
+                             FramedClassName, L"NoRedir Chrome Test",
+                             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             150, 145, 260, 160,
+                             NULL, NULL, Instance, NULL);
+    ok(GreenBg != NULL && Framed != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+    if (GreenBg != NULL && Framed != NULL)
+    {
+        RECT WinRect = {0};
+        POINT ClientOrigin = {0, 0};
+        COLORREF CapPixel, ClientPixel;
+        COLORREF CustomCap = RGB(20, 60, 180);
+        COLORREF CustomBorder = RGB(220, 40, 30);
+        DWORD NoRound = 1; /* DWMWCP_DONOTROUND */
+        HRESULT Hr;
+
+        SetWindowPos(Framed, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        SetForegroundWindow(Framed);
+        Pump(350);
+
+        GetWindowRect(Framed, &WinRect);
+        ClientToScreen(Framed, &ClientOrigin);
+        ok(ClientOrigin.y > WinRect.top + 12,
+           "expected non-empty caption height (%ld..%ld)\n", WinRect.top, ClientOrigin.y);
+
+        CapPixel = AbsoluteScreenPixel(WinRect.left + 120,
+                                       (WinRect.top + ClientOrigin.y) / 2);
+        ClientPixel = ScreenPixel(Framed, 60, 40);
+        ok(!ColorNear(CapPixel, 0, 255, 0, 16),
+           "WS_EX_NOREDIRECTIONBITMAP caption was not rendered (pixel %#lx)\n", CapPixel);
+        ok(ColorNear(ClientPixel, 0, 255, 0, 8),
+           "uncovered NoRedirection client interior is %#lx, expected green\n", ClientPixel);
+
+        Hr = SetWinAttr(Framed, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &NoRound, sizeof(NoRound));
+        ok(Hr == S_OK, "DWMWA_WINDOW_CORNER_PREFERENCE failed: %#lx\n", Hr);
+        Hr = SetWinAttr(Framed, 35 /* DWMWA_CAPTION_COLOR */, &CustomCap, sizeof(CustomCap));
+        ok(Hr == S_OK, "DWMWA_CAPTION_COLOR failed: %#lx\n", Hr);
+        Hr = SetWinAttr(Framed, 34 /* DWMWA_BORDER_COLOR */, &CustomBorder, sizeof(CustomBorder));
+        ok(Hr == S_OK, "DWMWA_BORDER_COLOR failed: %#lx\n", Hr);
+        Pump(350);
+
+        CapPixel = AbsoluteScreenPixel(WinRect.left + 135, WinRect.top + 4);
+        ClientPixel = ScreenPixel(Framed, 60, 40);
+        ok(ColorNear(CapPixel, 20, 60, 180, 16),
+           "custom caption pixel is %#lx (r %u g %u b %u)\n",
+           CapPixel, GetRValue(CapPixel), GetGValue(CapPixel), GetBValue(CapPixel));
+        ok(ColorNear(ClientPixel, 0, 255, 0, 8),
+           "client interior after custom caption color is %#lx\n", ClientPixel);
+
+        {
+            DWORD DefaultColor = 0xFFFFFFFFu;
+            DWORD BackdropNone = 1; /* DWMSBT_NONE */
+            DWORD BackdropMain = 2; /* DWMSBT_MAINWINDOW */
+            DWORD Round = 2; /* DWMWCP_ROUND */
+            TEST_DWM_MARGINS SheetMargins = {-1, -1, -1, -1};
+            COLORREF SheetCap = RGB(180, 40, 20);
+            COLORREF CornerPixel;
+
+            Hr = SetWinAttr(Framed, 35 /* DWMWA_CAPTION_COLOR */, &DefaultColor, sizeof(DefaultColor));
+            ok(Hr == S_OK, "DWMWA_CAPTION_COLOR default failed: %#lx\n", Hr);
+            Hr = SetWinAttr(Framed, 34 /* DWMWA_BORDER_COLOR */, &DefaultColor, sizeof(DefaultColor));
+            ok(Hr == S_OK, "DWMWA_BORDER_COLOR default failed: %#lx\n", Hr);
+            Hr = SetWinAttr(Framed, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &Round, sizeof(Round));
+            ok(Hr == S_OK, "DWMWA_WINDOW_CORNER_PREFERENCE round failed: %#lx\n", Hr);
+            Hr = SetWinAttr(Framed, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &BackdropNone, sizeof(BackdropNone));
+            ok(Hr == S_OK, "DWMWA_SYSTEMBACKDROP_TYPE none failed: %#lx\n", Hr);
+            Pump(350);
+
+            CapPixel = AbsoluteScreenPixel(WinRect.left + 135, (WinRect.top + ClientOrigin.y) / 2);
+            CornerPixel = AbsoluteScreenPixel(WinRect.left, WinRect.top);
+            ok(!ColorNear(CapPixel, 0, 255, 0, 16),
+               "DWMSBT_NONE NoRedirection caption became transparent (%#lx)\n", CapPixel);
+            ok(ColorNear(CornerPixel, 0, 255, 0, 16),
+               "DWMSBT_NONE NoRedirection outer corner was not rounded (%#lx)\n", CornerPixel);
+
+            Hr = SetWinAttr(Framed, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &NoRound, sizeof(NoRound));
+            ok(Hr == S_OK, "DWMWA_WINDOW_CORNER_PREFERENCE donotround failed: %#lx\n", Hr);
+            Hr = SetWinAttr(Framed, 35 /* DWMWA_CAPTION_COLOR */, &CustomCap, sizeof(CustomCap));
+            ok(Hr == S_OK, "DWMWA_CAPTION_COLOR with DWMSBT_NONE failed: %#lx\n", Hr);
+            Pump(350);
+
+            CapPixel = AbsoluteScreenPixel(WinRect.left + 135, WinRect.top + 4);
+            ClientPixel = ScreenPixel(Framed, 60, 40);
+            ok(ColorNear(CapPixel, 20, 60, 180, 16),
+               "DWMSBT_NONE custom caption pixel is %#lx (r %u g %u b %u)\n",
+               CapPixel, GetRValue(CapPixel), GetGValue(CapPixel), GetBValue(CapPixel));
+            ok(ColorNear(ClientPixel, 0, 255, 0, 8),
+               "client interior after DWMSBT_NONE custom caption is %#lx\n", ClientPixel);
+
+            ExtendFrame(Framed, &SheetMargins);
+            Hr = SetWinAttr(Framed, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &BackdropMain, sizeof(BackdropMain));
+            ok(Hr == S_OK, "DWMWA_SYSTEMBACKDROP_TYPE main failed: %#lx\n", Hr);
+            Hr = SetWinAttr(Framed, 35 /* DWMWA_CAPTION_COLOR */, &SheetCap, sizeof(SheetCap));
+            ok(Hr == S_OK, "DWMWA_CAPTION_COLOR on SheetOfGlass failed: %#lx\n", Hr);
+            Pump(350);
+
+            CapPixel = AbsoluteScreenPixel(WinRect.left + 135, WinRect.top + 4);
+            ok(ColorNear(CapPixel, 180, 40, 20, 16),
+               "SheetOfGlass custom caption pixel is %#lx (r %u g %u b %u)\n",
+               CapPixel, GetRValue(CapPixel), GetGValue(CapPixel), GetBValue(CapPixel));
+        }
+    }
+
+    if (Framed)
+    {
+        DestroyWindow(Framed);
+        Framed = NULL;
+    }
+    if (GreenBg)
+    {
+        DestroyWindow(GreenBg);
+        GreenBg = NULL;
+    }
+
+    /* LiberNT policy check when ReactOS.Dwm.Settings message window is present. */
+    {
+        HWND SettingsWnd = FindWindowExW(HWND_MESSAGE, NULL, L"ReactOS.Dwm.Settings", NULL);
+        PFN_REG_CREATE_KEY_EX_W pRegCreateKeyExW = AdvApi ?
+            (PFN_REG_CREATE_KEY_EX_W)GetProcAddress(AdvApi, "RegCreateKeyExW") : NULL;
+        PFN_REG_QUERY_VALUE_EX_W pRegQueryValueExW = AdvApi ?
+            (PFN_REG_QUERY_VALUE_EX_W)GetProcAddress(AdvApi, "RegQueryValueExW") : NULL;
+        PFN_REG_SET_VALUE_EX_W pRegSetValueExW = AdvApi ?
+            (PFN_REG_SET_VALUE_EX_W)GetProcAddress(AdvApi, "RegSetValueExW") : NULL;
+        PFN_REG_DELETE_VALUE_W pRegDeleteValueW = AdvApi ?
+            (PFN_REG_DELETE_VALUE_W)GetProcAddress(AdvApi, "RegDeleteValueW") : NULL;
+        PFN_REG_CLOSE_KEY pRegCloseKey = AdvApi ?
+            (PFN_REG_CLOSE_KEY)GetProcAddress(AdvApi, "RegCloseKey") : NULL;
+
+        if (SettingsWnd != NULL && pRegCreateKeyExW && pRegQueryValueExW &&
+            pRegSetValueExW && pRegDeleteValueW && pRegCloseKey)
+        {
+            HKEY Key = NULL;
+            DWORD OrigVal = 0, OrigType = 0, OrigSize = sizeof(OrigVal);
+            BOOL HadOrig = FALSE;
+            DWORD Zero = 0, One = 1;
+            DWORD Transient = 3; /* DWMSBT_TRANSIENTWINDOW */
+            TEST_DWM_MARGINS Margins = {-1, -1, -1, -1};
+            ULONG_PTR Reply = 0;
+
+            if (pRegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\ReactOS\\DWM", 0, NULL, 0,
+                                 KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
+            {
+                HadOrig = (pRegQueryValueExW(Key, L"ForceSoftwareBlur", NULL, &OrigType,
+                                             (BYTE *)&OrigVal, &OrigSize) == ERROR_SUCCESS &&
+                           OrigType == REG_DWORD);
+                pRegSetValueExW(Key, L"ForceSoftwareBlur", 0, REG_DWORD,
+                                (const BYTE *)&Zero, sizeof(Zero));
+                SendMessageTimeoutW(SettingsWnd, WM_SETTINGCHANGE, 0, 0,
+                                    SMTO_ABORTIFHUNG, 500, &Reply);
+
+                Pattern = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, PatternClassName,
+                                          L"backdrop-pattern", WS_POPUP | WS_VISIBLE,
+                                          120, 120, 320, 180, NULL, NULL, Instance, NULL);
+                Glass = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, GlassClassName,
+                                        L"backdrop-glass", WS_POPUP | WS_OVERLAPPED,
+                                        200, 150, 160, 120, Pattern, NULL, Instance, NULL);
+                if (Pattern != NULL && Glass != NULL)
+                {
+                    COLORREF P0, P1, P2, P3;
+
+                    ExtendFrame(Glass, &Margins);
+                    SetWinAttr(Glass, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */,
+                               &Transient, sizeof(Transient));
+                    SetPropW(Glass, L"ReactOS.Dwm.BackdropOpacity", (HANDLE)(ULONG_PTR)1);
+                    SetPropW(Glass, L"ReactOS.Dwm.BackdropColor",
+                             (HANDLE)(ULONG_PTR)(RGB(48, 64, 96) + 1));
+                    ShowWindow(Glass, SW_SHOW);
+                    SetForegroundWindow(Glass);
+                    RedrawWindow(Pattern, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                    RedrawWindow(Glass, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                    Pump(400);
+
+                    P1 = AbsoluteScreenPixel(280 - 3, 210);
+                    P2 = AbsoluteScreenPixel(280 + 3, 210);
+                    ok(!(ColorNear(P1, 0, 0, 0, 8) && ColorNear(P2, 255, 255, 255, 8)),
+                       "Acrylic window left an uncomposited transparent hole (%#lx vs %#lx)\n",
+                       P1, P2);
+
+                    pRegSetValueExW(Key, L"ForceSoftwareBlur", 0, REG_DWORD,
+                                    (const BYTE *)&One, sizeof(One));
+                    SendMessageTimeoutW(SettingsWnd, WM_SETTINGCHANGE, 0, 0,
+                                        SMTO_ABORTIFHUNG, 500, &Reply);
+                    RedrawWindow(Pattern, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                    RedrawWindow(Glass, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+                    Pump(500);
+
+                    P0 = AbsoluteScreenPixel(280 - 45, 210);
+                    P1 = AbsoluteScreenPixel(280 - 3, 210);
+                    P2 = AbsoluteScreenPixel(280 + 3, 210);
+                    P3 = AbsoluteScreenPixel(280 + 45, 210);
+                    ok(GetRValue(P0) < GetRValue(P1) &&
+                       GetRValue(P1) < GetRValue(P2) &&
+                       GetRValue(P2) < GetRValue(P3),
+                       "ForceSoftwareBlur=1 did not produce Gaussian gradient (%u, %u, %u, %u)\n",
+                       GetRValue(P0), GetRValue(P1), GetRValue(P2), GetRValue(P3));
+                }
+
+                if (HadOrig)
+                {
+                    pRegSetValueExW(Key, L"ForceSoftwareBlur", 0, REG_DWORD,
+                                    (const BYTE *)&OrigVal, sizeof(OrigVal));
+                }
+                else
+                {
+                    pRegDeleteValueW(Key, L"ForceSoftwareBlur");
+                }
+                SendMessageTimeoutW(SettingsWnd, WM_SETTINGCHANGE, 0, 0,
+                                    SMTO_ABORTIFHUNG, 500, &Reply);
+
+                StdExtend = CreateWindowExW(WS_EX_TOPMOST, StdExtendClassName, L" ",
+                                            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                            160, 140, 260, 160, NULL, NULL, Instance, NULL);
+                ok(StdExtend != NULL, "StdExtend CreateWindowExW failed: %lu\n", GetLastError());
+                if (StdExtend != NULL)
+                {
+                    TEST_DWM_MARGINS ExtMargins = {64, 0, 8, 0};
+                    RECT ExtRect = {0};
+                    POINT ExtClient = {0, 0};
+                    DWORD MainType = 2; /* DWMSBT_MAINWINDOW */
+                    COLORREF CapPx, LogoPx, DarkRailPx;
+
+                    pRegSetValueExW(Key, L"ForceSoftwareBlur", 0, REG_DWORD,
+                                    (const BYTE *)&Zero, sizeof(Zero));
+                    SendMessageTimeoutW(SettingsWnd, WM_SETTINGCHANGE, 0, 0,
+                                        SMTO_ABORTIFHUNG, 500, &Reply);
+
+                    ExtendFrame(StdExtend, &ExtMargins);
+                    SetWinAttr(StdExtend, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */,
+                               &MainType, sizeof(MainType));
+                    SetPropW(StdExtend, L"ReactOS.Dwm.BackdropColor",
+                             (HANDLE)(ULONG_PTR)(RGB(28, 32, 40) + 1));
+                    SetPropW(StdExtend, L"ReactOS.Dwm.BackdropColorization",
+                             (HANDLE)(ULONG_PTR)(RGB(39, 43, 51) + 1));
+                    SetForegroundWindow(StdExtend);
+                    RedrawWindow(StdExtend, NULL, NULL,
+                                 RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+                    Pump(400);
+
+                    GetWindowRect(StdExtend, &ExtRect);
+                    ClientToScreen(StdExtend, &ExtClient);
+                    CapPx = AbsoluteScreenPixel(ExtRect.left + 90,
+                                                (ExtRect.top + ExtClient.y) / 2);
+                    LogoPx = ScreenPixel(StdExtend, 24, 24);
+                    DarkRailPx = ScreenPixel(StdExtend, 56, 24);
+                    ok(!ColorNear(CapPx, 0, 0, 0, 8),
+                       "standard caption with DwmExtendFrameIntoClientArea rendered pitch black (%#lx)\n",
+                       CapPx);
+                    ok(ColorNear(LogoPx, 1, 97, 182, 10),
+                       "32bpp extended-frame watermark pixel is %#lx (r %u g %u b %u), expected (1, 97, 182)\n",
+                       LogoPx, GetRValue(LogoPx), GetGValue(LogoPx), GetBValue(LogoPx));
+                    ok((int)GetRValue(DarkRailPx) + GetGValue(DarkRailPx) + GetBValue(DarkRailPx) < 180,
+                       "dark BackdropColor extended rail fell back to light %#lx (r %u g %u b %u)\n",
+                       DarkRailPx, GetRValue(DarkRailPx), GetGValue(DarkRailPx), GetBValue(DarkRailPx));
+
+                    DestroyWindow(StdExtend);
+                    StdExtend = NULL;
+                }
+
+                if (HadOrig)
+                {
+                    pRegSetValueExW(Key, L"ForceSoftwareBlur", 0, REG_DWORD,
+                                    (const BYTE *)&OrigVal, sizeof(OrigVal));
+                }
+                else
+                {
+                    pRegDeleteValueW(Key, L"ForceSoftwareBlur");
+                }
+                SendMessageTimeoutW(SettingsWnd, WM_SETTINGCHANGE, 0, 0,
+                                    SMTO_ABORTIFHUNG, 500, &Reply);
+                pRegCloseKey(Key);
+            }
+        }
+    }
+
+Cleanup:
+    if (StdExtend)
+        DestroyWindow(StdExtend);
+    if (Glass)
+        DestroyWindow(Glass);
+    if (Pattern)
+        DestroyWindow(Pattern);
+    if (Framed)
+        DestroyWindow(Framed);
+    if (GreenBg)
+        DestroyWindow(GreenBg);
+    if (StdExtendAtom)
+        UnregisterClassW(StdExtendClassName, Instance);
+    if (GlassAtom)
+        UnregisterClassW(GlassClassName, Instance);
+    if (PatternAtom)
+        UnregisterClassW(PatternClassName, Instance);
+    if (FramedAtom)
+        UnregisterClassW(FramedClassName, Instance);
+    if (GreenAtom)
+        UnregisterClassW(GreenClassName, Instance);
+    if (GreenBrush)
+        DeleteObject(GreenBrush);
+    if (AdvApi)
+        FreeLibrary(AdvApi);
+    if (DwmApi)
+        FreeLibrary(DwmApi);
+}

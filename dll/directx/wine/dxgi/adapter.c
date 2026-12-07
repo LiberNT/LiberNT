@@ -21,6 +21,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
 
+#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 static void dxgi_video_memory_info_from_wined3d(DXGI_QUERY_VIDEO_MEMORY_INFO *info,
         const struct wined3d_video_memory_info *wined3d_info)
 {
@@ -29,6 +30,7 @@ static void dxgi_video_memory_info_from_wined3d(DXGI_QUERY_VIDEO_MEMORY_INFO *in
     info->CurrentReservation = wined3d_info->current_reservation;
     info->AvailableForReservation = wined3d_info->available_reservation;
 }
+#endif
 
 static inline struct dxgi_adapter *impl_from_IWineDXGIAdapter(IWineDXGIAdapter *iface)
 {
@@ -82,7 +84,7 @@ static ULONG STDMETHODCALLTYPE dxgi_adapter_Release(IWineDXGIAdapter *iface)
         if (adapter->wddm_memory_adapter)
             dxgi_close_wddm_adapter(adapter->wddm_memory_adapter);
 #endif
-        wined3d_private_store_cleanup(&adapter->private_store);
+        dxgi_private_store_cleanup(&adapter->private_store);
         IWineDXGIFactory_Release(&adapter->factory->IWineDXGIFactory_iface);
         free(adapter);
     }
@@ -143,7 +145,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_EnumOutputs(IWineDXGIAdapter *ifac
         return E_INVALIDARG;
 
 #ifdef __REACTOS__
-    if (adapter->factory->software)
+    if (adapter->factory->software || adapter->wddm_warp_view)
     {
         *output = NULL;
         return DXGI_ERROR_NOT_FOUND;
@@ -151,14 +153,26 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_EnumOutputs(IWineDXGIAdapter *ifac
 #endif
 
 #if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-    if (!adapter->factory->software && FAILED(hr = dxgi_get_wddm_output_index(adapter->factory,
-            adapter->wined3d_adapter, adapter->wddm_foreign ? &adapter->wddm_luid : NULL, output_idx, &output_idx)))
     {
-        *output = NULL;
-        return hr;
-    }
-#endif
+        WCHAR device_name[CCHDEVICENAME];
 
+        (void)output_count;
+        if (FAILED(hr = dxgi_get_wddm_output_device_name(adapter->factory, &adapter->wddm_luid,
+                output_idx, device_name)))
+        {
+            *output = NULL;
+            return hr;
+        }
+        if (FAILED(hr = dxgi_output_create_wddm(adapter, device_name, &output_object)))
+        {
+            *output = NULL;
+            return hr;
+        }
+        *output = (IDXGIOutput *)&output_object->IDXGIOutput6_iface;
+        TRACE("Returning output %p.\n", *output);
+        return S_OK;
+    }
+#else
     output_count = wined3d_adapter_get_output_count(adapter->wined3d_adapter);
     if (output_idx >= output_count)
     {
@@ -177,22 +191,47 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_EnumOutputs(IWineDXGIAdapter *ifac
     TRACE("Returning output %p.\n", *output);
 
     return S_OK;
+#endif
 }
 
 static HRESULT dxgi_adapter_get_desc(struct dxgi_adapter *adapter, DXGI_ADAPTER_DESC3 *desc)
 {
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    memset(desc, 0, sizeof(*desc));
+    if (adapter->factory->software)
+    {
+        desc->Flags = DXGI_ADAPTER_FLAG3_SOFTWARE;
+        if (!adapter->factory->null_driver)
+        {
+            desc->VendorId = 0x1414;
+            desc->DeviceId = 0x008c;
+            lstrcpynW(desc->Description, L"LiberNT Basic Render Driver", ARRAY_SIZE(desc->Description));
+        }
+        return S_OK;
+    }
+    desc->AdapterLuid = adapter->wddm_luid;
+    {
+        HRESULT hr = dxgi_get_wddm_adapter_desc(desc->AdapterLuid, desc);
+        if (SUCCEEDED(hr))
+        {
+            if (adapter->wddm_warp_view)
+            {
+                desc->Flags = DXGI_ADAPTER_FLAG3_SOFTWARE;
+            }
+            else if (desc->Flags & DXGI_ADAPTER_FLAG3_SOFTWARE)
+            {
+                WCHAR device_name[CCHDEVICENAME];
+                if (dxgi_get_wddm_output_device_name(adapter->factory, &adapter->wddm_luid,
+                        0, device_name) == S_OK)
+                    desc->Flags &= ~DXGI_ADAPTER_FLAG3_SOFTWARE;
+            }
+        }
+        return hr;
+    }
+#else
     char description[ARRAY_SIZE(desc->Description)];
     struct wined3d_adapter_identifier adapter_id;
     HRESULT hr;
-
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-    if (adapter->factory->driver_call && adapter->wddm_foreign)
-    {
-        memset(desc, 0, sizeof(*desc));
-        desc->AdapterLuid = adapter->wddm_luid;
-        return dxgi_get_wddm_adapter_desc(desc->AdapterLuid, desc);
-    }
-#endif
 
     adapter_id.driver_size = 0;
     adapter_id.description = description;
@@ -216,41 +255,12 @@ static HRESULT dxgi_adapter_get_desc(struct dxgi_adapter *adapter, DXGI_ADAPTER_
     desc->DedicatedSystemMemory = 0; /* FIXME */
     desc->SharedSystemMemory = adapter_id.shared_system_memory;
     desc->AdapterLuid = adapter_id.adapter_luid;
-#ifdef __REACTOS__
-    if (adapter->wddm_foreign)
-        desc->AdapterLuid = adapter->wddm_luid;
-    if (adapter->factory->software)
-    {
-        desc->VendorId = 0x1414;
-        desc->DeviceId = 0x008c;
-        desc->Flags = DXGI_ADAPTER_FLAG3_SOFTWARE;
-        if (adapter->factory->null_driver)
-        {
-            memset(desc->Description, 0, sizeof(desc->Description));
-            desc->VendorId = 0;
-            desc->DeviceId = 0;
-            desc->DedicatedVideoMemory = 0;
-            desc->SharedSystemMemory = 0;
-        }
-    }
-    else if (adapter_id.vendor_id == 0x1414 && adapter_id.device_id == 0x008c)
-    {
-        desc->DedicatedVideoMemory = 0;
-        desc->Flags = 0;
-    }
-    else
-#endif
     desc->Flags = 0;
     desc->GraphicsPreemptionGranularity = 0; /* FIXME */
     desc->ComputePreemptionGranularity = 0; /* FIXME */
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-    if (!adapter->factory->software
-            && (adapter->wddm_foreign || !(adapter_id.vendor_id == 0x1414 && adapter_id.device_id == 0x008c)))
-        dxgi_get_wddm_adapter_desc(desc->AdapterLuid, desc);
-#endif
-
     return hr;
+#endif
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_adapter_GetDesc(IWineDXGIAdapter *iface, DXGI_ADAPTER_DESC *desc)
@@ -274,9 +284,11 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_CheckInterfaceSupport(IWineDXGIAda
         REFGUID guid, LARGE_INTEGER *umd_version)
 {
     struct dxgi_adapter *adapter = impl_from_IWineDXGIAdapter(iface);
+#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     struct wined3d_adapter_identifier adapter_id;
     struct wined3d_caps caps;
     HRESULT hr;
+#endif
 
     TRACE("iface %p, guid %s, umd_version %p.\n", iface, debugstr_guid(guid), umd_version);
 
@@ -289,22 +301,23 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_CheckInterfaceSupport(IWineDXGIAda
         return DXGI_ERROR_UNSUPPORTED;
     }
 
-    adapter_id.driver_size = 0;
-    adapter_id.description_size = 0;
-
 #if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-    dxgi_factory_lock(adapter->factory);
-    hr = wined3d_adapter_get_identifier(adapter->wined3d_adapter, 0, &adapter_id);
-    dxgi_factory_unlock(adapter->factory);
-    if (SUCCEEDED(hr) && !adapter->factory->software && dxgi_wddm_adapter_has_d3d11_umd(
-            adapter->wddm_foreign ? adapter->wddm_luid : adapter_id.adapter_luid))
+    if (adapter->factory->null_driver)
     {
-        if (umd_version && FAILED(dxgi_get_wddm_umd_version(
-                adapter->wddm_foreign ? adapter->wddm_luid : adapter_id.adapter_luid, umd_version)))
-            *umd_version = adapter_id.driver_version;
+        if (umd_version)
+            umd_version->QuadPart = 0;
         return S_OK;
     }
-#endif
+    if (!adapter->factory->software && dxgi_wddm_adapter_has_d3d11_umd(adapter->wddm_luid))
+    {
+        if (umd_version && FAILED(dxgi_get_wddm_umd_version(adapter->wddm_luid, umd_version)))
+            umd_version->QuadPart = 0;
+        return S_OK;
+    }
+    return DXGI_ERROR_UNSUPPORTED;
+#else
+    adapter_id.driver_size = 0;
+    adapter_id.description_size = 0;
 
     dxgi_factory_lock(adapter->factory);
     hr = wined3d_get_device_caps(adapter->wined3d_adapter, WINED3D_DEVICE_TYPE_HAL, &caps);
@@ -321,6 +334,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_CheckInterfaceSupport(IWineDXGIAda
         *umd_version = adapter_id.driver_version;
 
     return S_OK;
+#endif
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_adapter_GetDesc1(IWineDXGIAdapter *iface, DXGI_ADAPTER_DESC1 *desc)
@@ -375,45 +389,39 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_QueryVideoMemoryInfo(IWineDXGIAdap
         UINT node_index, DXGI_MEMORY_SEGMENT_GROUP segment_group, DXGI_QUERY_VIDEO_MEMORY_INFO *info)
 {
     struct dxgi_adapter *adapter = impl_from_IWineDXGIAdapter(iface);
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    LONG kmt_adapter;
+
+    TRACE("iface %p, node_index %u, segment_group %#x, info %p.\n",
+            iface, node_index, segment_group, info);
+
+    if (!info || segment_group > DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)
+        return E_INVALIDARG;
+    if (adapter->factory->software)
+    {
+        memset(info, 0, sizeof(*info));
+        return S_OK;
+    }
+
+    kmt_adapter = InterlockedCompareExchange(&adapter->wddm_memory_adapter, 0, 0);
+    if (!kmt_adapter && (kmt_adapter = dxgi_open_wddm_adapter(adapter->wddm_luid)))
+    {
+        LONG published = InterlockedCompareExchange(&adapter->wddm_memory_adapter, kmt_adapter, 0);
+        if (published)
+        {
+            dxgi_close_wddm_adapter(kmt_adapter);
+            kmt_adapter = published;
+        }
+    }
+    if (!kmt_adapter)
+        return E_FAIL;
+    return dxgi_query_wddm_video_memory_info(kmt_adapter, node_index, segment_group, info);
+#else
     struct wined3d_video_memory_info wined3d_info;
     HRESULT hr;
 
     TRACE("iface %p, node_index %u, segment_group %#x, info %p.\n",
             iface, node_index, segment_group, info);
-
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-    if (!adapter->factory->software && segment_group <= DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL)
-    {
-        LONG kmt_adapter = InterlockedCompareExchange(&adapter->wddm_memory_adapter, 0, 0);
-
-        if (!kmt_adapter)
-        {
-            struct wined3d_adapter_identifier adapter_id = {0};
-
-            hr = S_OK;
-            if (!adapter->wddm_foreign)
-            {
-                dxgi_factory_lock(adapter->factory);
-                hr = wined3d_adapter_get_identifier(adapter->wined3d_adapter, 0, &adapter_id);
-                dxgi_factory_unlock(adapter->factory);
-            }
-            if (SUCCEEDED(hr) && (kmt_adapter = dxgi_open_wddm_adapter(
-                    adapter->wddm_foreign ? adapter->wddm_luid : adapter_id.adapter_luid)))
-            {
-                LONG published = InterlockedCompareExchange(&adapter->wddm_memory_adapter, kmt_adapter, 0);
-
-                if (published)
-                {
-                    dxgi_close_wddm_adapter(kmt_adapter);
-                    kmt_adapter = published;
-                }
-            }
-        }
-        if (kmt_adapter && (hr = dxgi_query_wddm_video_memory_info(kmt_adapter,
-                node_index, segment_group, info)) != E_FAIL)
-            return hr;
-    }
-#endif
 
     if (SUCCEEDED(hr = wined3d_adapter_get_video_memory_info(adapter->wined3d_adapter, node_index,
             (enum wined3d_memory_segment_group)segment_group, &wined3d_info)))
@@ -427,6 +435,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_QueryVideoMemoryInfo(IWineDXGIAdap
     }
 
     return hr;
+#endif
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_adapter_SetVideoMemoryReservation(IWineDXGIAdapter *iface,
@@ -448,7 +457,16 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_RegisterVideoMemoryBudgetChangeNot
     if (!event || !cookie)
         return DXGI_ERROR_INVALID_CALL;
 
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    {
+        static LONG next_budget_cookie;
+        (void)adapter;
+        *cookie = (DWORD)InterlockedIncrement(&next_budget_cookie);
+        return S_OK;
+    }
+#else
     return wined3d_adapter_register_budget_change_notification(adapter->wined3d_adapter, event, cookie);
+#endif
 }
 
 static void STDMETHODCALLTYPE dxgi_adapter_UnregisterVideoMemoryBudgetChangeNotification(
@@ -456,7 +474,11 @@ static void STDMETHODCALLTYPE dxgi_adapter_UnregisterVideoMemoryBudgetChangeNoti
 {
     TRACE("iface %p, cookie %#lx.\n", iface, cookie);
 
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    (void)cookie;
+#else
     wined3d_adapter_unregister_budget_change_notification(cookie);
+#endif
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_adapter_GetDesc3(IWineDXGIAdapter *iface, DXGI_ADAPTER_DESC3 *desc)
@@ -475,6 +497,22 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_get_adapter_info(IWineDXGIAdapter 
         struct wine_dxgi_adapter_info *info)
 {
     struct dxgi_adapter *adapter = impl_from_IWineDXGIAdapter(iface);
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    DXGI_ADAPTER_DESC3 desc;
+    HRESULT hr;
+
+    TRACE("iface %p, info %p.\n", iface, info);
+
+    if (!info)
+        return E_INVALIDARG;
+    memset(info, 0, sizeof(*info));
+    if (FAILED(hr = dxgi_adapter_get_desc(adapter, &desc)))
+        return hr;
+    info->vendor_id = desc.VendorId;
+    info->device_id = desc.DeviceId;
+    info->luid = desc.AdapterLuid;
+    return S_OK;
+#else
     struct wined3d_adapter_identifier adapter_id;
     HRESULT hr;
 
@@ -488,22 +526,10 @@ static HRESULT STDMETHODCALLTYPE dxgi_adapter_get_adapter_info(IWineDXGIAdapter 
         info->vendor_id = adapter_id.vendor_id;
         info->device_id = adapter_id.device_id;
         info->luid = adapter_id.adapter_luid;
-#ifdef __REACTOS__
-        if (adapter->wddm_foreign)
-        {
-            DXGI_ADAPTER_DESC3 desc;
-
-            if (SUCCEEDED(dxgi_adapter_get_desc(adapter, &desc)))
-            {
-                info->vendor_id = desc.VendorId;
-                info->device_id = desc.DeviceId;
-                info->luid = desc.AdapterLuid;
-            }
-        }
-#endif
     }
 
     return hr;
+#endif
 }
 
 static const struct IWineDXGIAdapterVtbl dxgi_adapter_vtbl =
@@ -559,13 +585,16 @@ static void dxgi_adapter_init(struct dxgi_adapter *adapter, struct dxgi_factory 
 {
     adapter->IWineDXGIAdapter_iface.lpVtbl = &dxgi_adapter_vtbl;
     adapter->refcount = 1;
+#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     adapter->wined3d_adapter = wined3d_get_adapter(factory->wined3d, ordinal);
-    wined3d_private_store_init(&adapter->private_store);
+#endif
+    dxgi_private_store_init(&adapter->private_store);
     adapter->ordinal = ordinal;
     adapter->factory = factory;
 #ifdef __REACTOS__
     memset(&adapter->wddm_luid, 0, sizeof(adapter->wddm_luid));
     adapter->wddm_foreign = FALSE;
+    adapter->wddm_warp_view = FALSE;
     adapter->wddm_memory_adapter = 0;
 #endif
     IWineDXGIFactory_AddRef(&adapter->factory->IWineDXGIFactory_iface);

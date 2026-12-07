@@ -23,6 +23,7 @@
 #include <d3d12.h>
 #include <dxgi.h>
 #include <vkd3d.h>
+#include <dll/directx/d3d12vk.h>
 
 #ifdef REACTOS_D3D12_NATIVE_UMD
 HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent, UINT factory_flags,
@@ -31,159 +32,102 @@ HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_
 #endif
 
 static HRESULT
-d3d12_signal_event(HANDLE event)
-{
-    return SetEvent(event) ? S_OK : E_FAIL;
-}
-
-static HRESULT
-d3d12_get_adapter(IUnknown *adapter, IDXGIAdapter **dxgi_adapter, LUID *luid)
+d3d12_get_adapter(IUnknown *adapter, IDXGIAdapter **dxgi_adapter)
 {
     IDXGIFactory1 *factory;
-    DXGI_ADAPTER_DESC desc;
     HRESULT hr;
 
     *dxgi_adapter = NULL;
     if (adapter)
-    {
-        hr = IUnknown_QueryInterface(adapter, &IID_IDXGIAdapter, (void **)dxgi_adapter);
-    }
-    else
-    {
-        if (FAILED(hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory)))
-            return hr;
-        hr = IDXGIFactory1_EnumAdapters(factory, 0, dxgi_adapter);
-        IDXGIFactory1_Release(factory);
-    }
-    if (FAILED(hr))
-        return hr;
+        return IUnknown_QueryInterface(adapter, &IID_IDXGIAdapter, (void **)dxgi_adapter);
 
-    if (FAILED(hr = IDXGIAdapter_GetDesc(*dxgi_adapter, &desc)))
-    {
-        IDXGIAdapter_Release(*dxgi_adapter);
-        *dxgi_adapter = NULL;
+    if (FAILED(hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory)))
         return hr;
-    }
-    *luid = desc.AdapterLuid;
-    return S_OK;
+    hr = IDXGIFactory1_EnumAdapters(factory, 0, dxgi_adapter);
+    IDXGIFactory1_Release(factory);
+    return hr;
 }
 
-static const char * const d3d12_instance_extensions[] =
+static PFN_D3D12VK_CREATE_DEVICE d3d12_bridge_create_device;
+static INIT_ONCE d3d12_bridge_once = INIT_ONCE_STATIC_INIT;
+
+static BOOL CALLBACK
+d3d12_load_bridge(INIT_ONCE *once, void *param, void **context)
 {
-    VK_KHR_SURFACE_EXTENSION_NAME,
-    "VK_KHR_win32_surface",
-};
+    HMODULE module;
 
-static INIT_ONCE d3d12_vkd3d_instance_once = INIT_ONCE_STATIC_INIT;
-static struct vkd3d_instance *d3d12_vkd3d_instance;
-
-static void d3d12_fill_instance_create_info(struct vkd3d_instance_create_info *instance_create_info,
-        struct vkd3d_optional_instance_extensions_info *optional_instance_extensions_info,
-        struct vkd3d_application_info *application_info)
-{
-    memset(application_info, 0, sizeof(*application_info));
-    application_info->type = VKD3D_STRUCTURE_TYPE_APPLICATION_INFO;
-    application_info->api_version = VKD3D_API_VERSION_1_2;
-
-    memset(optional_instance_extensions_info, 0, sizeof(*optional_instance_extensions_info));
-    optional_instance_extensions_info->type = VKD3D_STRUCTURE_TYPE_OPTIONAL_INSTANCE_EXTENSIONS_INFO;
-    optional_instance_extensions_info->next = application_info;
-    optional_instance_extensions_info->extensions = d3d12_instance_extensions;
-    optional_instance_extensions_info->extension_count = ARRAYSIZE(d3d12_instance_extensions);
-
-    memset(instance_create_info, 0, sizeof(*instance_create_info));
-    instance_create_info->type = VKD3D_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    instance_create_info->next = optional_instance_extensions_info;
-    instance_create_info->pfn_signal_event = d3d12_signal_event;
-    instance_create_info->wchar_size = sizeof(WCHAR);
-}
-
-static BOOL CALLBACK d3d12_create_vkd3d_instance(INIT_ONCE *once, void *parameter, void **context)
-{
-    struct vkd3d_optional_instance_extensions_info optional_instance_extensions_info;
-    struct vkd3d_instance_create_info instance_create_info;
-    struct vkd3d_application_info application_info;
-    struct vkd3d_instance *instance;
-
-    d3d12_fill_instance_create_info(&instance_create_info, &optional_instance_extensions_info, &application_info);
-    if (FAILED(vkd3d_create_instance(&instance_create_info, &instance)))
-        return FALSE;
-    d3d12_vkd3d_instance = instance;
+    if (!(module = LoadLibraryW(D3D12VK_DLL_NAME)))
+        return TRUE;
+    d3d12_bridge_create_device = (PFN_D3D12VK_CREATE_DEVICE)GetProcAddress(module, D3D12VK_CREATE_DEVICE_NAME);
+    if (!d3d12_bridge_create_device)
+        FreeLibrary(module);
     return TRUE;
 }
 
+/* Tier 3: a hardware adapter without a native D3D12 driver runs D3D12 on its own Vulkan driver.
+ * Software adapters never take it: they carry their own D3D12 driver. */
 static HRESULT
-d3d12_create_vkd3d_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
-        const struct vkd3d_device_configuration_info *configuration, REFIID iid, void **device)
+d3d12_create_bridge_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent,
+        D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
+        REFIID iid, void **device)
 {
-    static const char * const device_extensions[] =
-    {
-        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-    };
-    struct vkd3d_optional_instance_extensions_info optional_instance_extensions_info;
-    struct vkd3d_optional_device_extensions_info optional_device_extensions_info;
-    struct vkd3d_device_configuration_info device_configuration;
-    struct vkd3d_instance_create_info instance_create_info;
-    struct vkd3d_device_create_info device_create_info;
-    struct vkd3d_application_info application_info;
     IDXGIAdapter *dxgi_adapter;
-    LUID luid;
+    IDXGIAdapter1 *adapter1;
+    DXGI_ADAPTER_DESC1 desc = {0};
     HRESULT hr;
 
-    if (FAILED(hr = d3d12_get_adapter(adapter, &dxgi_adapter, &luid)))
+    if (FAILED(hr = d3d12_get_adapter(adapter, &dxgi_adapter)))
         return hr;
-
-    d3d12_fill_instance_create_info(&instance_create_info, &optional_instance_extensions_info, &application_info);
-
-    memset(&optional_device_extensions_info, 0, sizeof(optional_device_extensions_info));
-    optional_device_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_DEVICE_EXTENSIONS_INFO;
-    optional_device_extensions_info.extensions = device_extensions;
-    optional_device_extensions_info.extension_count = ARRAYSIZE(device_extensions);
-
-    memset(&device_create_info, 0, sizeof(device_create_info));
-    device_create_info.type = VKD3D_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    device_create_info.next = &optional_device_extensions_info;
-    device_create_info.minimum_feature_level = minimum_feature_level;
-    if (InitOnceExecuteOnce(&d3d12_vkd3d_instance_once, d3d12_create_vkd3d_instance, NULL, NULL))
-        device_create_info.instance = d3d12_vkd3d_instance;
-    else
-        device_create_info.instance_create_info = &instance_create_info;
-    device_create_info.parent = (IUnknown *)dxgi_adapter;
-    device_create_info.adapter_luid = luid;
-    if (configuration)
+    if (SUCCEEDED(hr = IDXGIAdapter_QueryInterface(dxgi_adapter, &IID_IDXGIAdapter1, (void **)&adapter1)))
     {
-        device_configuration = *configuration;
-        device_configuration.next = device_create_info.next;
-        device_create_info.next = &device_configuration;
+        hr = IDXGIAdapter1_GetDesc1(adapter1, &desc);
+        IDXGIAdapter1_Release(adapter1);
     }
-
-    hr = vkd3d_create_device(&device_create_info, iid, device);
+    if (SUCCEEDED(hr) && ((desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+            || (desc.VendorId == 0x1414 && desc.DeviceId == 0x008c)))
+        hr = DXGI_ERROR_UNSUPPORTED;
+    if (SUCCEEDED(hr))
+    {
+        InitOnceExecuteOnce(&d3d12_bridge_once, d3d12_load_bridge, NULL, NULL);
+        hr = d3d12_bridge_create_device
+                ? d3d12_bridge_create_device(dxgi_adapter, minimum_feature_level, independent, auto_breadcrumbs,
+                        page_fault, configuration_flags, iid, device)
+                : DXGI_ERROR_UNSUPPORTED;
+    }
     IDXGIAdapter_Release(dxgi_adapter);
     return hr;
 }
 
+void d3d12_dred_enablement(D3D12_DRED_ENABLEMENT *auto_breadcrumbs, D3D12_DRED_ENABLEMENT *page_fault);
+UINT d3d12_device_configuration_flags(void);
+
 static HRESULT
-d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
-        const struct vkd3d_device_configuration_info *configuration, UINT factory_flags, REFIID iid, void **device)
+d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent,
+        D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
+        UINT factory_flags, REFIID iid, void **device)
 {
 #ifdef REACTOS_D3D12_NATIVE_UMD
     BOOL driver_found = FALSE;
-    HRESULT hr = configuration
-            ? d3d12_native_create_device(adapter, minimum_feature_level, TRUE, factory_flags, configuration->dred_auto_breadcrumbs,
-                    configuration->dred_page_fault, configuration->configuration_flags, iid, device, &driver_found)
-            : d3d12_native_create_device(adapter, minimum_feature_level, FALSE, 0, D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
-                    D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED, 0, iid, device, &driver_found);
+    HRESULT hr = d3d12_native_create_device(adapter, minimum_feature_level, independent, factory_flags,
+            auto_breadcrumbs, page_fault, configuration_flags, iid, device, &driver_found);
 
     if (hr != DXGI_ERROR_UNSUPPORTED || driver_found)
         return hr;
 #endif
-    return d3d12_create_vkd3d_device(adapter, minimum_feature_level, configuration, iid, device);
+    if (!independent)
+    {
+        d3d12_dred_enablement(&auto_breadcrumbs, &page_fault);
+        configuration_flags = d3d12_device_configuration_flags();
+    }
+    return d3d12_create_bridge_device(adapter, minimum_feature_level, independent, auto_breadcrumbs, page_fault,
+            configuration_flags, iid, device);
 }
 
 HRESULT WINAPI
 d3d12_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, REFIID iid, void **device)
 {
-    return d3d12_create_configured_device(adapter, minimum_feature_level, NULL, 0, iid, device);
+    return d3d12_create_configured_device(adapter, minimum_feature_level, FALSE, D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
+            D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED, 0, 0, iid, device);
 }
 
 struct d3d12_dred_state
@@ -225,12 +169,6 @@ UINT d3d12_device_configuration_flags(void)
     return d3d12_dred_flags(&d3d12_dred);
 }
 
-static void d3d12_dred_update(void)
-{
-    vkd3d_set_dred_enablement(d3d12_dred.auto_breadcrumbs, d3d12_dred.page_fault);
-    vkd3d_set_device_configuration_flags(d3d12_device_configuration_flags());
-}
-
 struct d3d12_dred_settings
 {
     ID3D12DeviceRemovedExtendedDataSettings2 ID3D12DeviceRemovedExtendedDataSettings2_iface;
@@ -238,12 +176,6 @@ struct d3d12_dred_settings
     struct d3d12_dred_state *state;
     IUnknown *owner;
 };
-
-static void d3d12_dred_settings_changed(struct d3d12_dred_settings *settings)
-{
-    if (settings->state == &d3d12_dred)
-        d3d12_dred_update();
-}
 
 static struct d3d12_dred_settings *impl_from_ID3D12DeviceRemovedExtendedDataSettings2(
         ID3D12DeviceRemovedExtendedDataSettings2 *iface)
@@ -299,7 +231,6 @@ d3d12_dred_settings_SetAutoBreadcrumbsEnablement(ID3D12DeviceRemovedExtendedData
     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
 
     InterlockedExchange(&settings->state->auto_breadcrumbs, enablement);
-    d3d12_dred_settings_changed(settings);
 }
 
 static void STDMETHODCALLTYPE
@@ -309,7 +240,6 @@ d3d12_dred_settings_SetPageFaultEnablement(ID3D12DeviceRemovedExtendedDataSettin
     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
 
     InterlockedExchange(&settings->state->page_fault, enablement);
-    d3d12_dred_settings_changed(settings);
 }
 
 static void STDMETHODCALLTYPE
@@ -319,7 +249,6 @@ d3d12_dred_settings_SetWatsonDumpEnablement(ID3D12DeviceRemovedExtendedDataSetti
     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
 
     InterlockedExchange(&settings->state->watson_dump, enablement);
-    d3d12_dred_settings_changed(settings);
 }
 
 static void STDMETHODCALLTYPE
@@ -329,7 +258,6 @@ d3d12_dred_settings_SetBreadcrumbContextEnablement(ID3D12DeviceRemovedExtendedDa
     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
 
     InterlockedExchange(&settings->state->breadcrumb_context, enablement);
-    d3d12_dred_settings_changed(settings);
 }
 
 static void STDMETHODCALLTYPE
@@ -338,7 +266,6 @@ d3d12_dred_settings_UseMarkersOnlyAutoBreadcrumbs(ID3D12DeviceRemovedExtendedDat
     struct d3d12_dred_settings *settings = impl_from_ID3D12DeviceRemovedExtendedDataSettings2(iface);
 
     InterlockedExchange(&settings->state->markers_only, markers_only);
-    d3d12_dred_settings_changed(settings);
 }
 
 static const ID3D12DeviceRemovedExtendedDataSettings2Vtbl d3d12_dred_settings_vtbl =
@@ -647,7 +574,6 @@ d3d12_device_factory_ApplyToGlobalState(ID3D12DeviceFactory *iface)
     InterlockedExchange(&d3d12_dred.watson_dump, factory->dred.watson_dump);
     InterlockedExchange(&d3d12_dred.breadcrumb_context, factory->dred.breadcrumb_context);
     InterlockedExchange(&d3d12_dred.markers_only, factory->dred.markers_only);
-    d3d12_dred_update();
     return S_OK;
 }
 
@@ -698,14 +624,9 @@ d3d12_device_factory_CreateDevice(ID3D12DeviceFactory *iface, IUnknown *adapter,
         REFIID iid, void **device)
 {
     struct d3d12_device_factory *factory = impl_from_ID3D12DeviceFactory(iface);
-    struct vkd3d_device_configuration_info configuration;
 
-    memset(&configuration, 0, sizeof(configuration));
-    configuration.type = VKD3D_STRUCTURE_TYPE_DEVICE_CONFIGURATION_INFO;
-    configuration.dred_auto_breadcrumbs = factory->dred.auto_breadcrumbs;
-    configuration.dred_page_fault = factory->dred.page_fault;
-    configuration.configuration_flags = d3d12_dred_flags(&factory->dred);
-    return d3d12_create_configured_device(adapter, feature_level, &configuration, factory->flags, iid, device);
+    return d3d12_create_configured_device(adapter, feature_level, TRUE, factory->dred.auto_breadcrumbs,
+            factory->dred.page_fault, d3d12_dred_flags(&factory->dred), factory->flags, iid, device);
 }
 
 static const ID3D12DeviceFactoryVtbl d3d12_device_factory_vtbl =

@@ -20,8 +20,8 @@
 #include "initguid.h"
 #include "d3d10_1.h"
 #include "d3dx10.h"
-#include "wine/wined3d.h"
 #include "wine/test.h"
+#include <stdbool.h>
 #include <stdint.h>
 #include <assert.h>
 
@@ -8159,16 +8159,7 @@ static void test_preprocess_shader(void)
 
 START_TEST(d3dx10)
 {
-    HMODULE wined3d;
-
-    if ((wined3d = GetModuleHandleA("wined3d.dll")))
-    {
-        enum wined3d_renderer (CDECL *p_wined3d_get_renderer)(void);
-
-        if ((p_wined3d_get_renderer = (void *)GetProcAddress(wined3d, "wined3d_get_renderer"))
-                && p_wined3d_get_renderer() == WINED3D_RENDERER_OPENGL)
-            wined3d_opengl = true;
-    }
+    /* LiberNT has no wined3d.dll; wined3d_opengl stays false. */
 
     test_D3DX10UnsetAllDeviceObjects();
     test_D3DX10CreateAsyncMemoryLoader();

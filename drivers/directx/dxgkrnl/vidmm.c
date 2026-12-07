@@ -11621,9 +11621,10 @@ DxgkVidMmWaitForSubmissionSequence(
 }
 
 NTSTATUS
-DxgkVidMmWaitForTrackedSubmissions(
+DxgkVidMmWaitForTrackedSubmissionsEx(
     _In_ PDXGKVMM_ALLOCATION Allocation,
-    _In_ BOOLEAN DoNotWait)
+    _In_ BOOLEAN DoNotWait,
+    _In_ BOOLEAN WriteOnly)
 {
     PDXGKRNL_ADAPTER Adapter;
     LARGE_INTEGER Interval;
@@ -11664,7 +11665,8 @@ DxgkVidMmWaitForTrackedSubmissions(
         {
             for (Node = 0; Node < DXGK_MAX_TRACKED_NODES; ++Node)
             {
-                ULONG Reference = Allocation->LastRefFenceId[Node];
+                ULONG Reference = WriteOnly ? Allocation->LastWriteFenceId[Node]
+                                            : Allocation->LastRefFenceId[Node];
                 ULONG Completed = Adapter->NodeLastCompletedFenceId[Node];
 
                 if (Reference != 0 &&
@@ -11693,6 +11695,268 @@ DxgkVidMmWaitForTrackedSubmissions(
         }
         KeDelayExecutionThread(KernelMode, FALSE, &Interval);
     }
+}
+
+NTSTATUS
+DxgkVidMmWaitForTrackedSubmissions(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN DoNotWait)
+{
+    return DxgkVidMmWaitForTrackedSubmissionsEx(Allocation, DoNotWait, FALSE);
+}
+
+static VOID
+DxgkpVidMmFreeRetiredBacking(
+    _In_ PDXGKVMM_RETIRED_BACKING Retired)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Retired != NULL);
+
+    if (Retired->SysMemContiguousWc && Retired->SystemMemory != NULL)
+    {
+        MmFreeContiguousMemorySpecifyCache(Retired->SystemMemory,
+                                           Retired->Size,
+                                           MmWriteCombined);
+    }
+    else if (Retired->SysMemContiguousCached && Retired->SystemMemory != NULL)
+    {
+        MmFreeContiguousMemorySpecifyCache(Retired->SystemMemory,
+                                           Retired->Size,
+                                           MmCached);
+    }
+    else if (Retired->SysMemPagesMdl != NULL)
+    {
+        if (Retired->SystemMemory != NULL)
+            MmUnmapLockedPages(Retired->SystemMemory, Retired->SysMemPagesMdl);
+        MmFreePagesFromMdl(Retired->SysMemPagesMdl);
+        ExFreePool(Retired->SysMemPagesMdl);
+    }
+    else if (Retired->SystemMemory != NULL)
+    {
+        ExFreePoolWithTag(Retired->SystemMemory, TAG_VIDMM_ALLOC);
+    }
+
+    ExFreePoolWithTag(Retired, TAG_VIDMM_ALLOC);
+}
+
+VOID
+DxgkVidMmReapRetiredBackings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Force)
+{
+    LIST_ENTRY FreeList;
+    ULONG CompletedFence[DXGK_MAX_TRACKED_NODES];
+    LONG CurrentEpoch = 0;
+    KIRQL OldIrql;
+    PLIST_ENTRY Link;
+
+    PAGED_CODE();
+    if (Adapter == NULL)
+        return;
+
+    InitializeListHead(&FreeList);
+
+    if (!Force)
+    {
+        KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+        CurrentEpoch = InterlockedCompareExchange(&Adapter->SubmittedFenceIdentityEpoch, 0, 0);
+        RtlCopyMemory(CompletedFence,
+                      (const VOID *)Adapter->NodeLastCompletedFenceId,
+                      sizeof(CompletedFence));
+        KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+    }
+
+    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
+    Link = Adapter->RetiredBackingListHead.Flink;
+    while (Link != &Adapter->RetiredBackingListHead)
+    {
+        PDXGKVMM_RETIRED_BACKING Retired =
+            CONTAINING_RECORD(Link, DXGKVMM_RETIRED_BACKING, ListEntry);
+        PLIST_ENTRY Next = Link->Flink;
+        BOOLEAN Ready = Force;
+
+        if (!Ready)
+        {
+            if (Retired->RefEpoch != CurrentEpoch)
+            {
+                Ready = TRUE;
+            }
+            else
+            {
+                ULONG Node;
+                Ready = TRUE;
+                for (Node = 0; Node < DXGK_MAX_TRACKED_NODES; ++Node)
+                {
+                    ULONG Ref = Retired->LastRefFenceId[Node];
+                    ULONG Done = CompletedFence[Node];
+                    if (Ref != 0 && (Done == 0 || (LONG)(Done - Ref) < 0))
+                    {
+                        Ready = FALSE;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (Ready)
+        {
+            RemoveEntryList(Link);
+            ASSERT(Adapter->RetiredBackingBytes >= Retired->Size);
+            Adapter->RetiredBackingBytes -= Retired->Size;
+            InsertTailList(&FreeList, Link);
+        }
+
+        Link = Next;
+    }
+    if (Force)
+    {
+        ASSERT(IsListEmpty(&Adapter->RetiredBackingListHead));
+        ASSERT(Adapter->RetiredBackingBytes == 0);
+    }
+    ExReleaseFastMutex(&Adapter->RetiredBackingLock);
+
+    while (!IsListEmpty(&FreeList))
+    {
+        PDXGKVMM_RETIRED_BACKING Retired =
+            CONTAINING_RECORD(RemoveHeadList(&FreeList),
+                              DXGKVMM_RETIRED_BACKING,
+                              ListEntry);
+        DxgkpVidMmFreeRetiredBacking(Retired);
+    }
+}
+
+NTSTATUS
+DxgkVidMmTryRenameForDiscard(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKVMM_RETIRED_BACKING Retired;
+    PVOID OldSystemMemory;
+    PMDL OldPagesMdl;
+    BOOLEAN OldContiguousWc;
+    BOOLEAN OldContiguousCached;
+    BOOLEAN OldSysMem64K;
+    PVOID NewSystemMemory;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Allocation != NULL);
+
+    if (Allocation->BackingAllocation != NULL)
+        return STATUS_NOT_SUPPORTED;
+    if (Allocation->Resource != NULL &&
+        (Allocation->Resource->GlobalShareHandle != 0 ||
+         Allocation->Resource->SharedAccessRestricted))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (Allocation->PrimaryVidPnSourceId != D3DDDI_ID_UNINITIALIZED ||
+        Allocation->Swizzled ||
+        Allocation->SysMemMdl != NULL ||
+        Allocation->ContextAllocation ||
+        Allocation->Size == 0 ||
+        Allocation->Size > DXGK_VIDMM_MAX_RENAME_ALLOC_BYTES)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    DxgkVidMmReapRetiredBackings(Adapter, FALSE);
+
+    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
+    if (Adapter->RetiredBackingBytes + Allocation->Size >
+        DXGK_VIDMM_MAX_RETIRED_BACKING_BYTES)
+    {
+        ExReleaseFastMutex(&Adapter->RetiredBackingLock);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ExReleaseFastMutex(&Adapter->RetiredBackingLock);
+
+    Status = DxgkpVidMmLockResidencyForExternalOperation(Allocation);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Allocation->Resident ||
+        Allocation->PendingPlacement ||
+        Allocation->ApertureMdl != NULL ||
+        Allocation->ApertureMapped ||
+        Allocation->SystemMemory == NULL ||
+        InterlockedCompareExchange(&Allocation->SubmissionResidencyPinCount, 0, 0) != 0 ||
+        InterlockedCompareExchange(&Allocation->UserModeMappingCount, 0, 0) != 0)
+    {
+        KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    Retired = ExAllocatePoolWithTag(NonPagedPool,
+                                    sizeof(*Retired),
+                                    TAG_VIDMM_ALLOC);
+    if (Retired == NULL)
+    {
+        KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    RtlZeroMemory(Retired, sizeof(*Retired));
+
+    /* Drop any dormant user-mode mappings referencing the old backing. */
+    (VOID)DxgkpVidMmUnmapUserMappings(Allocation, TRUE);
+    ASSERT(InterlockedCompareExchange(&Allocation->UserModeMappingCount, 0, 0) == 0);
+
+    OldSystemMemory = Allocation->SystemMemory;
+    OldPagesMdl = Allocation->SysMemPagesMdl;
+    OldContiguousWc = Allocation->SysMemContiguousWc;
+    OldContiguousCached = Allocation->SysMemContiguousCached;
+    OldSysMem64K = Allocation->SysMem64KBacking;
+
+    Allocation->SysMemPagesMdl = NULL;
+    Allocation->SysMemContiguousWc = FALSE;
+    Allocation->SysMemContiguousCached = FALSE;
+    Allocation->SysMem64KBacking = FALSE;
+
+    NewSystemMemory = DxgkpVidMmAllocateBacking(Allocation, Allocation->Size);
+    if (NewSystemMemory == NULL)
+    {
+        Allocation->SystemMemory = OldSystemMemory;
+        Allocation->SysMemPagesMdl = OldPagesMdl;
+        Allocation->SysMemContiguousWc = OldContiguousWc;
+        Allocation->SysMemContiguousCached = OldContiguousCached;
+        Allocation->SysMem64KBacking = OldSysMem64K;
+        KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
+        ExFreePoolWithTag(Retired, TAG_VIDMM_ALLOC);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    ASSERT(NewSystemMemory != OldSystemMemory);
+
+    Retired->SystemMemory = OldSystemMemory;
+    Retired->SysMemPagesMdl = OldPagesMdl;
+    Retired->Size = Allocation->Size;
+    Retired->SysMemContiguousWc = OldContiguousWc;
+    Retired->SysMemContiguousCached = OldContiguousCached;
+
+    KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
+    Retired->RefEpoch = Allocation->LastRefEpoch;
+    RtlCopyMemory(Retired->LastRefFenceId,
+                  (const VOID *)Allocation->LastRefFenceId,
+                  sizeof(Retired->LastRefFenceId));
+    RtlZeroMemory((PVOID)Allocation->LastRefFenceId,
+                  sizeof(Allocation->LastRefFenceId));
+    RtlZeroMemory((PVOID)Allocation->LastWriteFenceId,
+                  sizeof(Allocation->LastWriteFenceId));
+    KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+
+    Allocation->SystemMemory = NewSystemMemory;
+    Allocation->CpuAddress = NewSystemMemory;
+    Allocation->PhysicalAddress = MmGetPhysicalAddress(NewSystemMemory);
+    KeReleaseMutex(&Allocation->ResidencyLock, FALSE);
+
+    ExAcquireFastMutex(&Adapter->RetiredBackingLock);
+    InsertTailList(&Adapter->RetiredBackingListHead, &Retired->ListEntry);
+    Adapter->RetiredBackingBytes += Retired->Size;
+    ExReleaseFastMutex(&Adapter->RetiredBackingLock);
+
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS

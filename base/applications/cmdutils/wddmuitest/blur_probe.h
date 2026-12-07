@@ -17,7 +17,12 @@ BlurProbeWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         RECT Rect;
         HDC Dc = BeginPaint(Window, &Paint);
         GetClientRect(Window, &Rect);
-        if (GetWindowLongPtrW(Window, GWLP_USERDATA))
+        LONG_PTR Mode = GetWindowLongPtrW(Window, GWLP_USERDATA);
+        if (Mode == 2 && GetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE) != NULL)
+        {
+            FillRect(Dc, &Rect, GetStockObject(BLACK_BRUSH));
+        }
+        else if (Mode != 0)
         {
             HBRUSH Brush = CreateSolidBrush(RGB(32, 32, 32));
             FillRect(Dc, &Rect, Brush);
@@ -71,11 +76,12 @@ RunBlurProbe(const RECT *WorkArea)
         Background, NULL, Class.hInstance, (PVOID)1);
     Glass = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, ClassName,
         L"GPU blur sample", WS_POPUP, Left + 192, Top + 64, 128, 128,
-        Background, NULL, Class.hInstance, (PVOID)1);
+        Background, NULL, Class.hInstance, (PVOID)2);
     Screen = GetDC(NULL);
     if (!Background || !Glass || !Occluder || !Screen)
         goto Cleanup;
-    if (!SetPropW(Glass, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)DWM_BACKDROP_TRANSIENT) ||
+    if (!SetPropW(Glass, DWM_PROP_SHEET_OF_GLASS, (HANDLE)1) ||
+        !SetPropW(Glass, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)DWM_BACKDROP_TRANSIENT) ||
         !SetPropW(Glass, DWM_PROP_BACKDROP_REGION, (HANDLE)DWM_BACKDROP_REGION_WINDOW) ||
         !SetPropW(Glass, DWM_PROP_BACKDROP_OPACITY, (HANDLE)1) ||
         !SetPropW(Glass, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)(RGB(32,32,32) + 1)))
@@ -103,6 +109,7 @@ RunBlurProbe(const RECT *WorkArea)
                 if (DwmApi)
                     EnableBlur = (void *)GetProcAddress(DwmApi, "DwmEnableBlurBehindWindow");
             }
+            RemovePropW(Glass, DWM_PROP_SHEET_OF_GLASS);
             RemovePropW(Glass, DWM_PROP_SYSTEM_BACKDROP_TYPE);
             Blur.dwFlags = DWM_BB_ENABLE | DWM_BB_BLURREGION;
             Blur.fEnable = Phase != 9;

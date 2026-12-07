@@ -23,6 +23,7 @@ extern void func_wgl_gears(void);
 extern void func_wgl_monitor_off(void);
 extern void func_wgl_quiet_init(void);
 extern void func_wgl_destroyed_window(void);
+extern void func_wgl_window_offset(void);
 extern void func_wgl_resize(void);
 
 const struct test winetest_testlist[] =
@@ -48,6 +49,7 @@ const struct test winetest_testlist[] =
     { "wgl_monitor_off", func_wgl_monitor_off },
     { "wgl_quiet_init", func_wgl_quiet_init },
     { "wgl_destroyed_window", func_wgl_destroyed_window },
+    { "wgl_window_offset", func_wgl_window_offset },
     { "wgl_resize", func_wgl_resize },
 
     { 0, 0 }

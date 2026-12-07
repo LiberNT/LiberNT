@@ -79,7 +79,8 @@ list(APPEND SOURCE
     present_test.c
     dwm_test.c
     cursor_test.c
-    display_test.c)
+    display_test.c
+    d3dkmt_soft_icd.c)
 
 if(REACTOS_D3DKMT_PRIVATE_DWM_TEST)
     list(APPEND SOURCE dwmdx_test.c)

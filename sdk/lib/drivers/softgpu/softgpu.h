@@ -260,9 +260,10 @@ typedef struct _SOFTGPU_DEVICE
      */
     PDEVICE_OBJECT      PhysicalDeviceObject;
 
-    /* Number of VidPN sources / child devices (both 1 for softgpu) */
+    /* Number of VidPN sources / child devices (both 1 for softgpu, 0 for BasicRender) */
     ULONG               NumSources;
     ULONG               NumChildren;
+    BOOLEAN             RenderOnly;
 
     /*
      * Mode-sized write-combined contiguous framebuffer segment.
@@ -426,6 +427,7 @@ typedef struct _SOFTGPU_PLATFORM_CONFIG
     PSOFTGPU_PLATFORM_SET_MODE SetMode;
     UCHAR               Edid[SOFTGPU_EDID_SIZE];
     ULONG               EdidLength;
+    BOOLEAN             RenderOnly;
 } SOFTGPU_PLATFORM_CONFIG, *PSOFTGPU_PLATFORM_CONFIG;
 
 /*

@@ -56,25 +56,17 @@ Theme::~Theme()
     DestroyFonts();
 }
 
-static COLORREF
-AvoidKey(COLORREF color, COLORREF key)
-{
-    if (color != key)
-        return color;
-    return RGB(GetRValue(color) ^ 1, GetGValue(color) ^ 1, GetBValue(color) ^ 1);
-}
-
 BOOL
 Theme::UpdateMaterial(HWND hwnd)
 {
-    BOOL active = hwnd && GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP) && GetPropW(hwnd, DWM_PROP_BACKDROP_COLOR);
-    COLORREF key = active ? (COLORREF)((ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_COLOR) - 1) : 0;
+    BOOL active = hwnd && GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP) != NULL;
+    COLORREF fill = active ? (COLORREF)((ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_COLOR) - 1) : 0;
 
-    if (active == m_Material && (!active || key == m_MaterialKey))
+    if (active == m_Material && (!active || fill == m_MaterialKey))
         return FALSE;
     m_Material = active;
-    m_MaterialKey = key;
-    m_MaterialDark = active && GetRValue(key) * 299 + GetGValue(key) * 587 + GetBValue(key) * 114 < 128000;
+    m_MaterialKey = fill;
+    m_MaterialDark = active && GetRValue(fill) * 299 + GetGValue(fill) * 587 + GetBValue(fill) * 114 < 128000;
     BuildPalette();
     return TRUE;
 }
@@ -181,26 +173,25 @@ Theme::BuildPalette()
 
     if (m_Material)
     {
-        COLORREF k = m_MaterialKey, ink = m_MaterialDark ? white : black;
+        COLORREF base = m_MaterialKey, ink = m_MaterialDark ? white : black;
 
-        c.Window = c.TabStrip = c.ToolbarBand = c.Content = k;
-        c.Text = AvoidKey(m_MaterialDark ? white : Blend(0xE4, black, k), k);
+        c.Text = m_MaterialDark ? white : Blend(0xE4, black, base);
         c.Glyph = c.Text;
-        c.TextSecondary = AvoidKey(Blend(m_MaterialDark ? 0xC5 : 0x9E, ink, k), k);
-        c.TextTertiary = AvoidKey(Blend(m_MaterialDark ? 0x8B : 0x72, ink, k), k);
-        c.TextDisabled = AvoidKey(Blend(0x5D, ink, k), k);
-        c.SubtleHover = AvoidKey(Blend(0x14, ink, k), k);
-        c.SubtlePressed = AvoidKey(Blend(0x0C, ink, k), k);
-        c.Selected = AvoidKey(Blend(0x14, ink, k), k);
-        c.TabSelected = AvoidKey(Blend(m_MaterialDark ? 0x14 : 0x80, white, k), k);
-        c.Card = AvoidKey(Blend(m_MaterialDark ? 0x0D : 0xB3, white, k), k);
-        c.CardHover = AvoidKey(Blend(m_MaterialDark ? 0x15 : 0xD0, white, k), k);
-        c.CardBorder = AvoidKey(Blend(0x19, ink, k), k);
-        c.Divider = AvoidKey(Blend(0x19, ink, k), k);
-        c.ControlFill = AvoidKey(Blend(m_MaterialDark ? 0x14 : 0xB3, white, k), k);
-        c.ControlFillFocus = AvoidKey(m_MaterialDark ? Blend(0xB3, RGB(0x1E, 0x1E, 0x1E), k) : white, k);
-        c.ControlStroke = AvoidKey(Blend(0x19, ink, k), k);
-        c.ControlStrongStroke = AvoidKey(Blend(0x8B, ink, k), k);
+        c.TextSecondary = Blend(m_MaterialDark ? 0xC5 : 0x9E, ink, base);
+        c.TextTertiary = Blend(m_MaterialDark ? 0x8B : 0x72, ink, base);
+        c.TextDisabled = Blend(0x5D, ink, base);
+        c.SubtleHover = Blend(0x14, ink, base);
+        c.SubtlePressed = Blend(0x0C, ink, base);
+        c.Selected = Blend(0x14, ink, base);
+        c.TabSelected = Blend(m_MaterialDark ? 0x14 : 0x80, white, base);
+        c.Card = Blend(m_MaterialDark ? 0x0D : 0xB3, white, base);
+        c.CardHover = Blend(m_MaterialDark ? 0x15 : 0xD0, white, base);
+        c.CardBorder = Blend(0x19, ink, base);
+        c.Divider = Blend(0x19, ink, base);
+        c.ControlFill = Blend(m_MaterialDark ? 0x14 : 0xB3, white, base);
+        c.ControlFillFocus = m_MaterialDark ? Blend(0xB3, RGB(0x1E, 0x1E, 0x1E), base) : white;
+        c.ControlStroke = Blend(0x19, ink, base);
+        c.ControlStrongStroke = Blend(0x8B, ink, base);
     }
 }
 

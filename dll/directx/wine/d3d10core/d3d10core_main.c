@@ -50,18 +50,16 @@ HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
     {
         HRESULT (WINAPI *create_native)(IDXGIAdapter *, UINT, D3D_FEATURE_LEVEL, ID3D10Device **);
 
+        (void)factory;
+        (void)dxgi_device;
         d3d11 = LoadLibraryA("d3d11.dll");
         create_native = d3d11 ? (void *)GetProcAddress(d3d11, "RosD3D11CreateD3D10Device") : NULL;
         hr = create_native ? create_native(adapter, flags, feature_level, device) : DXGI_ERROR_UNSUPPORTED;
-        if (SUCCEEDED(hr))
-            return hr;
-        if (d3d11)
+        if (FAILED(hr) && d3d11)
             FreeLibrary(d3d11);
-        if (hr != DXGI_ERROR_UNSUPPORTED)
-            return hr;
+        return hr;
     }
-#endif
-
+#else
     d3d11 = LoadLibraryA("d3d11.dll");
     hr = DXGID3D10CreateDevice(d3d11, factory, adapter, flags, &feature_level, 1, (void **)&dxgi_device);
     FreeLibrary(d3d11);
@@ -75,7 +73,7 @@ HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
     IUnknown_Release(dxgi_device);
     if (FAILED(hr))
     {
-        ERR("Failed to query ID3D10Device interface, returning E_FAIL.\n");
+        ERR("Failed to query ID3D10Device interface, returning E_FAIL.\n", hr);
         return E_FAIL;
     }
 
@@ -93,4 +91,5 @@ HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
 #endif
 
     return S_OK;
+#endif
 }

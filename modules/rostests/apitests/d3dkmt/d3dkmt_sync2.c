@@ -314,7 +314,7 @@ D3dkmtTestIsSoftGpuAdapter(
     const WCHAR *Cursor;
 
     memset(&Name, 0, sizeof(Name));
-    Name.Version = KMTUMDVERSION_DX9;
+    Name.Version = KMTUMDVERSION_DX11;
     memset(&Query, 0, sizeof(Query));
     Query.hAdapter = hAdapter;
     Query.Type = KMTQAITYPE_UMDRIVERNAME;
@@ -334,7 +334,7 @@ D3dkmtTestIsSoftGpuAdapter(
         if (*Cursor == L'\\' || *Cursor == L'/')
             Base = Cursor + 1;
     }
-    return lstrcmpiW(Base, L"softgpuum.dll") == 0;
+    return lstrcmpiW(Base, L"softgpud3d.dll") == 0;
 }
 
 static void

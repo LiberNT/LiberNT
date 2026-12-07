@@ -326,6 +326,7 @@ typedef struct _DXGKVMM_ALLOCATION
      * read an unmapped page.
      */
     volatile ULONG      LastRefFenceId[DXGK_MAX_TRACKED_NODES];
+    volatile ULONG      LastWriteFenceId[DXGK_MAX_TRACKED_NODES];
 
     /* Fence identities are reset as a unit and the adapter bumps
      * SubmittedFenceIdentityEpoch when that happens.  References stamped in an
@@ -1069,6 +1070,37 @@ NTSTATUS
 DxgkVidMmWaitForTrackedSubmissions(
     _In_ PDXGKVMM_ALLOCATION Allocation,
     _In_ BOOLEAN DoNotWait);
+
+NTSTATUS
+DxgkVidMmWaitForTrackedSubmissionsEx(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN DoNotWait,
+    _In_ BOOLEAN WriteOnly);
+
+#define DXGK_VIDMM_MAX_RENAME_ALLOC_BYTES     (16ULL * 1024ULL * 1024ULL)
+#define DXGK_VIDMM_MAX_RETIRED_BACKING_BYTES  (64ULL * 1024ULL * 1024ULL)
+
+typedef struct _DXGKVMM_RETIRED_BACKING
+{
+    LIST_ENTRY  ListEntry;
+    PVOID       SystemMemory;
+    PMDL        SysMemPagesMdl;
+    SIZE_T      Size;
+    BOOLEAN     SysMemContiguousWc;
+    BOOLEAN     SysMemContiguousCached;
+    LONG        RefEpoch;
+    ULONG       LastRefFenceId[DXGK_MAX_TRACKED_NODES];
+} DXGKVMM_RETIRED_BACKING, *PDXGKVMM_RETIRED_BACKING;
+
+VOID
+DxgkVidMmReapRetiredBackings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Force);
+
+NTSTATUS
+DxgkVidMmTryRenameForDiscard(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Allocation);
 
 NTSTATUS
 DxgkVidMmBeginSwizzledLock(

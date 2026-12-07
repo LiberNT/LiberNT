@@ -1,8 +1,9 @@
 /*
- * PROJECT:     ReactOS DirectComposition
+ * PROJECT:     LiberNT DirectComposition
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     DirectComposition interface declarations used by the ReactOS backend
+ * PURPOSE:     DirectComposition interface declarations aligned with Win11 dcomp.idl
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif.ing@outlook.com>
+ *              Copyright 2026 Earzu Chan <contact@earzuchan.me>
  */
 
 #pragma once
@@ -34,8 +35,25 @@ typedef struct IDCompositionDevice IDCompositionDevice;
 typedef struct IDCompositionDevice3 IDCompositionDevice3;
 typedef struct IDCompositionDesktopDevice IDCompositionDesktopDevice;
 
-/* Device2 is the ABI prefix of both Device3 and DesktopDevice. */
 typedef IDCompositionDevice3 IDCompositionDevice2;
+
+typedef struct IDCompositionAnimationVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionAnimation *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionAnimation *);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *Reset)(IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetAbsoluteBeginTime)(IDCompositionAnimation *, LARGE_INTEGER);
+    HRESULT (STDMETHODCALLTYPE *AddCubic)(IDCompositionAnimation *, double, float, float, float, float);
+    HRESULT (STDMETHODCALLTYPE *AddSinusoidal)(IDCompositionAnimation *, double, float, float, float, float);
+    HRESULT (STDMETHODCALLTYPE *AddRepeat)(IDCompositionAnimation *, double, double);
+    HRESULT (STDMETHODCALLTYPE *End)(IDCompositionAnimation *, double, float);
+} IDCompositionAnimationVtbl;
+
+struct IDCompositionAnimation
+{
+    const IDCompositionAnimationVtbl *lpVtbl;
+};
 
 typedef struct IDCompositionVisualVtbl
 {
@@ -119,6 +137,80 @@ struct IDCompositionRectangleClip
     const IDCompositionRectangleClipVtbl *lpVtbl;
 };
 
+typedef struct IDCompositionTranslateTransformVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionTranslateTransform *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionTranslateTransform *);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionTranslateTransform *);
+    HRESULT (STDMETHODCALLTYPE *SetOffsetXAnimation)(IDCompositionTranslateTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetOffsetX)(IDCompositionTranslateTransform *, float);
+    HRESULT (STDMETHODCALLTYPE *SetOffsetYAnimation)(IDCompositionTranslateTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetOffsetY)(IDCompositionTranslateTransform *, float);
+} IDCompositionTranslateTransformVtbl;
+
+struct IDCompositionTranslateTransform
+{
+    const IDCompositionTranslateTransformVtbl *lpVtbl;
+};
+
+typedef struct IDCompositionScaleTransformVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionScaleTransform *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionScaleTransform *);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionScaleTransform *);
+    HRESULT (STDMETHODCALLTYPE *SetScaleXAnimation)(IDCompositionScaleTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetScaleX)(IDCompositionScaleTransform *, float);
+    HRESULT (STDMETHODCALLTYPE *SetScaleYAnimation)(IDCompositionScaleTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetScaleY)(IDCompositionScaleTransform *, float);
+    HRESULT (STDMETHODCALLTYPE *SetCenterXAnimation)(IDCompositionScaleTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetCenterX)(IDCompositionScaleTransform *, float);
+    HRESULT (STDMETHODCALLTYPE *SetCenterYAnimation)(IDCompositionScaleTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetCenterY)(IDCompositionScaleTransform *, float);
+} IDCompositionScaleTransformVtbl;
+
+struct IDCompositionScaleTransform
+{
+    const IDCompositionScaleTransformVtbl *lpVtbl;
+};
+
+typedef struct IDCompositionRotateTransformVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionRotateTransform *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionRotateTransform *);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionRotateTransform *);
+    HRESULT (STDMETHODCALLTYPE *SetAngleAnimation)(IDCompositionRotateTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetAngle)(IDCompositionRotateTransform *, float);
+    HRESULT (STDMETHODCALLTYPE *SetCenterXAnimation)(IDCompositionRotateTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetCenterX)(IDCompositionRotateTransform *, float);
+    HRESULT (STDMETHODCALLTYPE *SetCenterYAnimation)(IDCompositionRotateTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetCenterY)(IDCompositionRotateTransform *, float);
+} IDCompositionRotateTransformVtbl;
+
+struct IDCompositionRotateTransform
+{
+    const IDCompositionRotateTransformVtbl *lpVtbl;
+};
+
+typedef struct IDCompositionSkewTransformVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionSkewTransform *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionSkewTransform *);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionSkewTransform *);
+    HRESULT (STDMETHODCALLTYPE *SetAngleXAnimation)(IDCompositionSkewTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetAngleX)(IDCompositionSkewTransform *, float);
+    HRESULT (STDMETHODCALLTYPE *SetAngleYAnimation)(IDCompositionSkewTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetAngleY)(IDCompositionSkewTransform *, float);
+    HRESULT (STDMETHODCALLTYPE *SetCenterXAnimation)(IDCompositionSkewTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetCenterX)(IDCompositionSkewTransform *, float);
+    HRESULT (STDMETHODCALLTYPE *SetCenterYAnimation)(IDCompositionSkewTransform *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetCenterY)(IDCompositionSkewTransform *, float);
+} IDCompositionSkewTransformVtbl;
+
+struct IDCompositionSkewTransform
+{
+    const IDCompositionSkewTransformVtbl *lpVtbl;
+};
+
 typedef struct IDCompositionMatrixTransformVtbl
 {
     HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionMatrixTransform *, REFIID, void **);
@@ -132,6 +224,36 @@ typedef struct IDCompositionMatrixTransformVtbl
 struct IDCompositionMatrixTransform
 {
     const IDCompositionMatrixTransformVtbl *lpVtbl;
+};
+
+typedef struct IDCompositionMatrixTransform3DVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionMatrixTransform3D *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionMatrixTransform3D *);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionMatrixTransform3D *);
+    HRESULT (STDMETHODCALLTYPE *SetMatrix)(IDCompositionMatrixTransform3D *, const void *);
+    HRESULT (STDMETHODCALLTYPE *SetMatrixElementAnimation)(IDCompositionMatrixTransform3D *, int, int, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetMatrixElement)(IDCompositionMatrixTransform3D *, int, int, float);
+} IDCompositionMatrixTransform3DVtbl;
+
+struct IDCompositionMatrixTransform3D
+{
+    const IDCompositionMatrixTransform3DVtbl *lpVtbl;
+};
+
+typedef struct IDCompositionEffectGroupVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionEffectGroup *, REFIID, void **);
+    ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionEffectGroup *);
+    ULONG (STDMETHODCALLTYPE *Release)(IDCompositionEffectGroup *);
+    HRESULT (STDMETHODCALLTYPE *SetOpacityAnimation)(IDCompositionEffectGroup *, IDCompositionAnimation *);
+    HRESULT (STDMETHODCALLTYPE *SetOpacity)(IDCompositionEffectGroup *, float);
+    HRESULT (STDMETHODCALLTYPE *SetTransform3D)(IDCompositionEffectGroup *, IDCompositionTransform3D *);
+} IDCompositionEffectGroupVtbl;
+
+struct IDCompositionEffectGroup
+{
+    const IDCompositionEffectGroupVtbl *lpVtbl;
 };
 
 typedef struct IDCompositionTargetVtbl
@@ -205,7 +327,6 @@ typedef struct IDCompositionDevice3Vtbl
     HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionDevice3 *, REFIID, void **);
     ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionDevice3 *);
     ULONG (STDMETHODCALLTYPE *Release)(IDCompositionDevice3 *);
-    /* IDCompositionDevice2 */
     HRESULT (STDMETHODCALLTYPE *Commit)(IDCompositionDevice3 *);
     HRESULT (STDMETHODCALLTYPE *WaitForCommitCompletion)(IDCompositionDevice3 *);
     HRESULT (STDMETHODCALLTYPE *GetFrameStatistics)(IDCompositionDevice3 *, void *);
@@ -253,7 +374,6 @@ typedef struct IDCompositionDesktopDeviceVtbl
     HRESULT (STDMETHODCALLTYPE *QueryInterface)(IDCompositionDesktopDevice *, REFIID, void **);
     ULONG (STDMETHODCALLTYPE *AddRef)(IDCompositionDesktopDevice *);
     ULONG (STDMETHODCALLTYPE *Release)(IDCompositionDesktopDevice *);
-    /* IDCompositionDevice2 */
     HRESULT (STDMETHODCALLTYPE *Commit)(IDCompositionDesktopDevice *);
     HRESULT (STDMETHODCALLTYPE *WaitForCommitCompletion)(IDCompositionDesktopDevice *);
     HRESULT (STDMETHODCALLTYPE *GetFrameStatistics)(IDCompositionDesktopDevice *, void *);

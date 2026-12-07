@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func_adapter_selection(void);
 extern void func_cb_offset(void);
 extern void func_clear_view(void);
 extern void func_format_rules(void);
@@ -18,6 +19,8 @@ extern void func_om_uavs(void);
 extern void func_optional_get(void);
 extern void func_query_rules(void);
 extern void func_render_formats(void);
+extern void func_shader_cache(void);
+extern void func_hlsl_pow_folding(void);
 extern void func_shared_flags(void);
 extern void func_so_rules(void);
 extern void func_state_rules(void);
@@ -31,11 +34,13 @@ extern void func_video_decode(void);
 extern void func_video_process(void);
 extern void func_viewport_rules(void);
 extern void func_warp_device(void);
+extern void func_warp_fl11(void);
 extern void func_winrt_interop(void);
 
 extern void func_kmt_forwards(void);
 const struct test winetest_testlist[] =
 {
+    { "adapter_selection", func_adapter_selection },
     { "cb_offset", func_cb_offset },
     { "clear_view", func_clear_view },
     { "format_rules", func_format_rules },
@@ -53,6 +58,8 @@ const struct test winetest_testlist[] =
     { "optional_get", func_optional_get },
     { "query_rules", func_query_rules },
     { "render_formats", func_render_formats },
+    { "shader_cache", func_shader_cache },
+    { "hlsl_pow_folding", func_hlsl_pow_folding },
     { "shared_flags", func_shared_flags },
     { "so_rules", func_so_rules },
     { "state_rules", func_state_rules },
@@ -66,6 +73,7 @@ const struct test winetest_testlist[] =
     { "video_process", func_video_process },
     { "viewport_rules", func_viewport_rules },
     { "warp_device", func_warp_device },
+    { "warp_fl11", func_warp_fl11 },
     { "winrt_interop", func_winrt_interop },
 
     { "kmt_forwards", func_kmt_forwards },

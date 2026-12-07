@@ -13,6 +13,9 @@ add_library(dwmcore MODULE
     ../../../base/system/dwm/dxreadback.cpp
     ../../../base/system/dwm/gpucomp.c
     ../../../base/system/dwm/gpud3d.cpp
+    ../../../base/system/dwm/backdrop.cpp
+    ../../../base/system/dwm/chrome.cpp
+    ../../../base/system/dwm/visualtree.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/dwmcore.def)
 
 target_include_directories(dwmcore PRIVATE
@@ -26,5 +29,5 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang")
         -Wl,--minor-subsystem-version,0)
 endif()
 target_link_libraries(dwmcore uuid dx10guid)
-add_importlibs(dwmcore win32u opengl32 advapi32 user32 gdi32 msvcrt kernel32 ntdll)
+add_importlibs(dwmcore win32u advapi32 user32 gdi32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET dwmcore DESTINATION reactos/system32 FOR all)

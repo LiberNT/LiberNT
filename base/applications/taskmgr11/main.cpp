@@ -620,9 +620,7 @@ static void PaintFrame(HWND hwnd, HDC dc, const RECT& rcPaint)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
-    ULONG_PTR key = GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP) ?
-                    (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_COLOR) : 0;
-    FillRect32(dc, rcPaint, key ? (COLORREF)(key - 1) : g_t.winBg);
+    FillRect32(dc, rcPaint, g_t.winBg);
 
     /* ---- nav rail ---- */
     RECT nav = { rc.left, rc.top, rc.left + RailW(), rc.bottom };

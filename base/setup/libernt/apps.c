@@ -308,6 +308,10 @@ AppsPageProc(
             return FALSE;
         }
 
+        case SPN_QUERYSKIP:
+            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, OobeAppCount == 0);
+            return TRUE;
+
         case WM_NOTIFY:
             if (((LPNMHDR)lParam)->idFrom == IDC_APPLIST && ((LPNMHDR)lParam)->code == LVN_ITEMCHANGED)
                 ShowAppSpace(hwndDlg);

@@ -1277,6 +1277,13 @@ co_IntSetActiveWindow(
 
    /* set the current thread active window */
    ThreadQueue->spwndActive = Wnd;
+   if (ThreadQueue == gpqForeground && WndPrev != Wnd)
+   {
+      if (WndPrev)
+         IntCompositionDamageWindowMetadata(WndPrev);
+      if (Wnd)
+         IntCompositionDamageWindowMetadata(Wnd);
+   }
 
    if (ThreadQueue == gpqForeground && hWnd != ghwndForeground)
    {

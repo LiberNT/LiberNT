@@ -128,7 +128,7 @@ static void TestCommit(ID2D1Factory *Factory, IWICImagingFactory *Wic, IDWriteTe
     After = GetCommit();
     ok(Before != 0, "GetProcessMemoryInfo failed with %lu\n", GetLastError());
     ok(After - Before < COMMIT_LIMIT, "%u render targets with one run each commit %Iu bytes\n",
-       TARGET_COUNT, After - Before);
+       TARGET_COUNT, (size_t)(After - Before));
 
     for (Index = 0; Index <= TARGET_COUNT; Index++)
         DestroyTextTarget(&Targets[Index]);

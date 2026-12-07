@@ -181,6 +181,16 @@ DxgkVidPnCaptureCompositorGeneration(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
     _In_ ULONG_PTR Window);
 
+NTSTATUS
+DxgkVidPnFindCompositorOutputByWindow(
+    _In_ PEPROCESS Process,
+    _In_ ULONG_PTR Window,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
+    _Out_ PDXGKRNL_ADAPTER *OutAdapter,
+    _Out_ PULONG64 OutGeneration,
+    _Out_ PULONG OutWidth,
+    _Out_ PULONG OutHeight);
+
 BOOLEAN
 DxgkVidPnCompositorOccluded(
     _In_ PDXGKRNL_ADAPTER Adapter,
