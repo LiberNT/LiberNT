@@ -11,6 +11,7 @@ list(APPEND SOURCE
     ForeignBootManager.c
     IsValidInstallDirectory.c
     KeyboardLayoutRegistry.c
+    PartitionCommitFailure.c
     PartitionListRegions.c
     PrepareUpgradeFileCopy.c
     SystemPartitionChoice.c

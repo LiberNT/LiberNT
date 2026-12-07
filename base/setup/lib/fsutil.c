@@ -983,6 +983,7 @@ FsVolCommitOpsQueue(
     _In_opt_ PVOID Context)
 {
     BOOLEAN Success = TRUE; // Suppose success originally.
+    NTSTATUS Status;
     FSVOL_OP Result;
     PLIST_ENTRY Entry;
     PVOLENTRY Volume;
@@ -1008,12 +1009,13 @@ FsVolCommitOpsQueue(
     ASSERT(PartitionList && SystemVolume && InstallVolume);
 
     /* Commit all partition changes to all the disks */
-    if (!WritePartitionsToDisk(PartitionList))
+    Status = WritePartitionsToDisk(PartitionList);
+    if (!NT_SUCCESS(Status))
     {
         DPRINT("WritePartitionsToDisk() failed\n");
         /* Result = */ FsVolCallback(Context,
                             FSVOLNOTIFY_PARTITIONERROR,
-                            STATUS_PARTITION_FAILURE, // FIXME
+                            Status,
                             0);
         return FALSE;
     }
