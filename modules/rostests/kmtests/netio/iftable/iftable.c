@@ -164,6 +164,7 @@ TestRun(VOID)
 {
     TestBadArguments();
     TestTable(MibIfTableNormal, TRUE);
+    TestTable(MibIfTableRaw, TRUE);
     TestTable(MibIfTableNormalWithoutStatistics, FALSE);
 }
 
