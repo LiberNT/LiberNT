@@ -137,6 +137,7 @@ list(APPEND SOURCE
     NtQueryDirectoryObject.c
     NtDuplicateTokenQos.c
     NtWaitForObjects.c
+    PendingRenameMutex.c
     NtMutant.c
     NtNotifyChangeMultipleKeys.c
     NtOpenKey.c
