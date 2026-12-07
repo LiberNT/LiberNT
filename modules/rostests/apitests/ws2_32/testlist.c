@@ -57,6 +57,7 @@ extern void func_WSASendMsg(void);
 extern void func_WSASendMsgAutoBind(void);
 extern void func_WSABufferArray(void);
 extern void func_WSAStartup(void);
+extern void func_WSAStringToAddress(void);
 
 const struct test winetest_testlist[] =
 {
@@ -115,6 +116,7 @@ const struct test winetest_testlist[] =
     { "WSASendMsgAutoBind", func_WSASendMsgAutoBind },
     { "WSABufferArray", func_WSABufferArray },
     { "WSAStartup", func_WSAStartup },
+    { "WSAStringToAddress", func_WSAStringToAddress },
     { 0, 0 }
 };
 

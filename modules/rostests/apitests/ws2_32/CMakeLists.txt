@@ -54,7 +54,8 @@ list(APPEND SOURCE
     WSARecv.c
     WSASendMsg.c
     WSASendMsgAutoBind.c
-    WSAStartup.c)
+    WSAStartup.c
+    WSAStringToAddress.c)
 
 list(APPEND PCH_SKIP_SOURCE
     testlist.c)
