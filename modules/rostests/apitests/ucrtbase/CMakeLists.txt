@@ -218,6 +218,7 @@ list(APPEND SOURCE
     ../crt/sin.c
     stdio_fdopen.c
     stdio_fdopen_append.c
+    stdio_fdopen_translation.c
     _wcsncoll_l.c
     mbrtowc.c
     cosh_range.c
