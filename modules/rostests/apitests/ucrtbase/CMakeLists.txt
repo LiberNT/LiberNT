@@ -295,6 +295,7 @@ list(APPEND SOURCE
     strtok_s.c
     makepath_s.c
     splitpath.c
+    makepath.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
