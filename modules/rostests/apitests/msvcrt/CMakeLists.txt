@@ -180,6 +180,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/mbstowcs.c
     ../crt/mbtowc.c
     ../crt/rand_s.c
+    ../crt/scanf_endinput.c
     ../crt/setjmp.c
     ../crt/sin.c
     ../crt/sqrt.c
