@@ -19,6 +19,7 @@ extern void func_NonClientHitTest(void);
 extern void func_ContextHelpCaption(void);
 extern void func_PreferredAppMode(void);
 extern void func_SettingsBorderPaint(void);
+extern void func_SettingsFrameSteady(void);
 extern void func_SetThemeAppProperties(void);
 extern void func_SetWindowTheme(void);
 extern void func_StatusBarTheme(void);
@@ -50,6 +51,7 @@ const struct test winetest_testlist[] =
     { "ContextHelpCaption", func_ContextHelpCaption },
     { "PreferredAppMode", func_PreferredAppMode },
     { "SettingsBorderPaint", func_SettingsBorderPaint },
+    { "SettingsFrameSteady", func_SettingsFrameSteady },
     { "SetWindowTheme", func_SetWindowTheme },
     { "StatusBarTheme", func_StatusBarTheme },
     { "TextScaling",    func_TextScaling },
