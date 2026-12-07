@@ -236,6 +236,71 @@ static void CheckWideUI64(const IntegerCase *Case, _locale_t CLocale, _locale_t 
        Case->Label, errno, Case->UI64Errno);
 }
 
+static unsigned InvalidParameters;
+
+static void __cdecl CountInvalidParameter(const wchar_t *Expression, const wchar_t *Function,
+                                          const wchar_t *File, unsigned int Line, uintptr_t Reserved)
+{
+    UNREFERENCED_PARAMETER(Expression);
+    UNREFERENCED_PARAMETER(Function);
+    UNREFERENCED_PARAMETER(File);
+    UNREFERENCED_PARAMETER(Line);
+    UNREFERENCED_PARAMETER(Reserved);
+    ++InvalidParameters;
+}
+
+static void CheckInvalidBase(int Base, _locale_t CLocale)
+{
+    const char *Input = "123x";
+    wchar_t WideInput[] = L"123x";
+    char *End;
+    wchar_t *WideEnd;
+
+#define CHECK_INVALID_NARROW(Call, Name) \
+    do \
+    { \
+        unsigned long long Value; \
+        End = NULL; \
+        ResetState(); \
+        InvalidParameters = 0; \
+        Value = (unsigned long long)(Call); \
+        ok(Value == 0, "base %d: " Name " bits are %llx, expected 0\n", Base, Value); \
+        ok(End == Input, "base %d: " Name " end is %ld, expected 0\n", Base, \
+           End ? (long)(End - Input) : -1L); \
+        ok(errno == EINVAL, "base %d: " Name " errno is %d, expected EINVAL\n", Base, errno); \
+        ok(InvalidParameters == 1, "base %d: " Name " invalid parameter count is %u\n", \
+           Base, InvalidParameters); \
+    } while (0)
+
+#define CHECK_INVALID_WIDE(Call, Name) \
+    do \
+    { \
+        unsigned long long Value; \
+        WideEnd = NULL; \
+        ResetState(); \
+        InvalidParameters = 0; \
+        Value = (unsigned long long)(Call); \
+        ok(Value == 0, "base %d: " Name " bits are %llx, expected 0\n", Base, Value); \
+        ok(WideEnd == WideInput, "base %d: " Name " end is %ld, expected 0\n", Base, \
+           WideEnd ? (long)(WideEnd - WideInput) : -1L); \
+        ok(errno == EINVAL, "base %d: " Name " errno is %d, expected EINVAL\n", Base, errno); \
+        ok(InvalidParameters == 1, "base %d: " Name " invalid parameter count is %u\n", \
+           Base, InvalidParameters); \
+    } while (0)
+
+    CHECK_INVALID_NARROW(_strtol_l(Input, &End, Base, CLocale), "_strtol_l");
+    CHECK_INVALID_NARROW(_strtoul_l(Input, &End, Base, CLocale), "_strtoul_l");
+    CHECK_INVALID_NARROW(_strtoi64_l(Input, &End, Base, CLocale), "_strtoi64_l");
+    CHECK_INVALID_NARROW(_strtoui64_l(Input, &End, Base, CLocale), "_strtoui64_l");
+    CHECK_INVALID_WIDE(_wcstol_l(WideInput, &WideEnd, Base, CLocale), "_wcstol_l");
+    CHECK_INVALID_WIDE(_wcstoul_l(WideInput, &WideEnd, Base, CLocale), "_wcstoul_l");
+    CHECK_INVALID_WIDE(_wcstoi64_l(WideInput, &WideEnd, Base, CLocale), "_wcstoi64_l");
+    CHECK_INVALID_WIDE(_wcstoui64_l(WideInput, &WideEnd, Base, CLocale), "_wcstoui64_l");
+
+#undef CHECK_INVALID_NARROW
+#undef CHECK_INVALID_WIDE
+}
+
 static void CheckNullEndPointers(_locale_t German)
 {
     wchar_t Input[16];
@@ -280,6 +345,14 @@ START_TEST(stdlib_integer_locale)
             CheckWideUI64(&Cases[Index], CLocale, German);
         }
         CheckNullEndPointers(German);
+        {
+            static const int InvalidBases[] = { 1, 37, -1 };
+            _invalid_parameter_handler Previous = _set_thread_local_invalid_parameter_handler(CountInvalidParameter);
+
+            for (Index = 0; Index < sizeof(InvalidBases) / sizeof(InvalidBases[0]); ++Index)
+                CheckInvalidBase(InvalidBases[Index], CLocale);
+            _set_thread_local_invalid_parameter_handler(Previous);
+        }
     }
     if (German)
         _free_locale(German);
