@@ -11,7 +11,7 @@ static HHOOK hKbdHook, hKbdLLHook;
 
 LRESULT CALLBACK KeyboardProc(int code, WPARAM wParam,  LPARAM lParam)
 {
-    BOOL pressed = !(lParam & (1<<31));
+    BOOL pressed = !(lParam & (1U << 31));
 	BOOL altPressed = lParam & (1<<29);
 
     if(pressed)
@@ -127,7 +127,60 @@ void Test_GetKeyState()
 	UnhookWindowsHookEx (hKbdLLHook);
 }
 
+static void Test_GetKeyState_CharPeek(void)
+{
+    INPUT Inputs[6];
+    HWND hwnd;
+    MSG msg, CharMsg;
+    UINT Sent, i;
+    WCHAR Chars[8];
+    UINT CharCount = 0;
+    BOOL ShiftDownWithB = FALSE;
+
+    hwnd = CreateTestWindow();
+
+    ZeroMemory(Inputs, sizeof(Inputs));
+    for (i = 0; i < ARRAYSIZE(Inputs); i++)
+        Inputs[i].type = INPUT_KEYBOARD;
+    Inputs[0].ki.wVk = VK_LSHIFT;
+    Inputs[1].ki.wVk = 'A';
+    Inputs[2].ki.wVk = 'A';
+    Inputs[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    Inputs[3].ki.wVk = 'B';
+    Inputs[4].ki.wVk = 'B';
+    Inputs[4].ki.dwFlags = KEYEVENTF_KEYUP;
+    Inputs[5].ki.wVk = VK_LSHIFT;
+    Inputs[5].ki.dwFlags = KEYEVENTF_KEYUP;
+
+    Sent = SendInput(ARRAYSIZE(Inputs), Inputs, sizeof(INPUT));
+    ok(Sent == ARRAYSIZE(Inputs), "SendInput sent %u inputs, error %lu\n", Sent, GetLastError());
+    Sleep(300);
+
+    while (PeekMessageW(&msg, NULL, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE))
+    {
+        if (msg.message != WM_KEYDOWN)
+            continue;
+        if (msg.wParam == 'B')
+            ShiftDownWithB = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        TranslateMessage(&msg);
+        while (PeekMessageW(&CharMsg, NULL, WM_CHAR, WM_DEADCHAR, PM_REMOVE))
+        {
+            if (CharMsg.message == WM_CHAR && CharCount < ARRAYSIZE(Chars) - 1)
+                Chars[CharCount++] = (WCHAR)CharMsg.wParam;
+        }
+    }
+    Chars[CharCount] = UNICODE_NULL;
+
+    ok(ShiftDownWithB, "Shift was not down when WM_KEYDOWN for B was read\n");
+    ok(CharCount == 2 && Chars[0] == L'A' && Chars[1] == L'B', "Got %u characters '%ls' instead of 'AB'\n", CharCount, Chars);
+    ok(!(GetKeyState(VK_SHIFT) & 0x8000), "Shift is still down after its key up was read\n");
+
+    DestroyWindow(hwnd);
+    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+}
+
 START_TEST(GetKeyState)
 {
     Test_GetKeyState();
+    Test_GetKeyState_CharPeek();
 }
