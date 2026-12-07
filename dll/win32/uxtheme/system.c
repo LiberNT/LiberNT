@@ -810,6 +810,12 @@ static PTHEME_CLASS UXTHEME_OpenShellMaterial(DWORD scheme, UINT dpi)
     return liquid;
 }
 
+BOOL UXTHEME_HasStableDarkFrame(HWND hwnd)
+{
+    return GetPropW(hwnd, UXTHEME_PROP_STABLE_DARK_FRAME) != NULL &&
+           DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK;
+}
+
 static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
                                           DWORD flags, UINT dpi)
 {
@@ -892,7 +898,7 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
             color = shellColor;
         MSSTYLES_CloseThemeClass(liquid);
     }
-    if (FAILED(colorizationResult))
+    if (FAILED(colorizationResult) || UXTHEME_HasStableDarkFrame(hwnd))
         colorization = color;
     if (region == DWM_BACKDROP_REGION_NONCLIENT && GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP))
     {
