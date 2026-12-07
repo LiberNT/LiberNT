@@ -306,6 +306,7 @@ extern void func_SystemProcessExtension(void);
 extern void func_SystemTimeAtBoot(void);
 extern void func_RtlSecondsSince1970ToTime(void);
 extern void func_TimerResolution(void);
+extern void func_SectionCommitRelease(void);
 extern void func_SehHandlerLocals(void);
 extern void func_UserHiveLinks(void);
 extern void func_WorkingSetWatch(void);
@@ -626,6 +627,7 @@ const struct test winetest_testlist[] =
     { "SystemTimeAtBoot",               func_SystemTimeAtBoot },
     { "RtlSecondsSince1970ToTime", func_RtlSecondsSince1970ToTime },
     { "TimerResolution",                func_TimerResolution },
+    { "SectionCommitRelease",           func_SectionCommitRelease },
     { "SehHandlerLocals",               func_SehHandlerLocals },
     { "UserHiveLinks",                  func_UserHiveLinks },
     { "WorkingSetWatch",                func_WorkingSetWatch },

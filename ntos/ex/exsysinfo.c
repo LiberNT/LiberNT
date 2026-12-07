@@ -1582,7 +1582,7 @@ NtQuerySystemInformation(
                 /* TODO: the memory manager keeps no free count per node, so a machine with several nodes reports all of it on node 0 */
                 for (Node = 0; Node < Room; Node++)
                 {
-                    Numa->AvailableMemory[Node] = (Node == 0) ? ((ULONGLONG)MmAvailablePages << PAGE_SHIFT) : 0;
+                    Numa->AvailableMemory[Node] = (Node == 0) ? ((ULONGLONG)MmQueryAvailablePages() << PAGE_SHIFT) : 0;
                 }
 
                 ResultLength = Header + Room * sizeof(Numa->AvailableMemory[0]);

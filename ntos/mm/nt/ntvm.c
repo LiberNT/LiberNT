@@ -22,6 +22,16 @@ SIZE_T MmTotalCommittedPages;
 SIZE_T MmSharedCommit;
 SIZE_T MmPeakCommitment;
 
+PFN_NUMBER
+NTAPI
+MmQueryAvailablePages(VOID)
+{
+    PFN_NUMBER Available = (PFN_NUMBER)MiPfnAvailablePages(&MiSystem.Pfn);
+
+    MmAvailablePages = Available;
+    return Available;
+}
+
 SIZE_T
 NTAPI
 MmQuerySystemCommitCharge(
