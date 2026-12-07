@@ -67,6 +67,7 @@ typedef struct _RpcConnection_np
     IO_STATUS_BLOCK io_status;
     HANDLE event_cache;
     BOOL read_closed;
+    PSECURITY_DESCRIPTOR security;
 } RpcConnection_np;
 
 static RpcConnection *rpcrt4_conn_np_alloc(void)
@@ -284,6 +285,30 @@ Quit:
 }
 #endif
 
+static PSECURITY_DESCRIPTOR rpcrt4_copy_security(void *security)
+{
+    PSECURITY_DESCRIPTOR copy;
+    DWORD size = 0;
+
+    if (!security || !IsValidSecurityDescriptor(security))
+        return NULL;
+    MakeSelfRelativeSD(security, NULL, &size);
+    if (size)
+    {
+        if (!(copy = HeapAlloc(GetProcessHeap(), 0, size)))
+            return NULL;
+        if (MakeSelfRelativeSD(security, copy, &size))
+            return copy;
+        HeapFree(GetProcessHeap(), 0, copy);
+        return NULL;
+    }
+    size = GetSecurityDescriptorLength(security);
+    if (!(copy = HeapAlloc(GetProcessHeap(), 0, size)))
+        return NULL;
+    memcpy(copy, security, size);
+    return copy;
+}
+
 static RPC_STATUS rpcrt4_conn_create_pipe(RpcConnection *conn)
 {
     RpcConnection_np *connection = (RpcConnection_np *) conn;
@@ -296,15 +321,18 @@ static RPC_STATUS rpcrt4_conn_create_pipe(RpcConnection *conn)
     TRACE("listening on %s\n", connection->listen_pipe);
 
 #ifdef __REACTOS__
-    ErrCode = rpcrt4_create_pipe_security(&PipeSecDesc);
-    if (ErrCode != ERROR_SUCCESS)
+    if (!connection->security)
     {
-        ERR("rpcrt4_conn_create_pipe(): Pipe security descriptor creation failed\n");
-        return RPC_S_CANT_CREATE_ENDPOINT;
+        ErrCode = rpcrt4_create_pipe_security(&PipeSecDesc);
+        if (ErrCode != ERROR_SUCCESS)
+        {
+            ERR("rpcrt4_conn_create_pipe(): Pipe security descriptor creation failed\n");
+            return RPC_S_CANT_CREATE_ENDPOINT;
+        }
     }
 
     SecurityAttributes.nLength = sizeof(SECURITY_ATTRIBUTES);
-    SecurityAttributes.lpSecurityDescriptor = PipeSecDesc;
+    SecurityAttributes.lpSecurityDescriptor = connection->security ? connection->security : PipeSecDesc;
     SecurityAttributes.bInheritHandle = FALSE;
 
     connection->pipe = CreateNamedPipeA(connection->listen_pipe, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
@@ -430,7 +458,7 @@ static RPC_STATUS rpcrt4_ncalrpc_open(RpcConnection* Connection)
   return r;
 }
 
-static RPC_STATUS rpcrt4_protseq_ncalrpc_open_endpoint(RpcServerProtseq* protseq, const char *endpoint)
+static RPC_STATUS rpcrt4_protseq_ncalrpc_open_endpoint(RpcServerProtseq* protseq, const char *endpoint, void *security)
 {
   RPC_STATUS r;
   RpcConnection *Connection;
@@ -452,6 +480,7 @@ static RPC_STATUS rpcrt4_protseq_ncalrpc_open_endpoint(RpcServerProtseq* protseq
       return r;
 
   ((RpcConnection_np*)Connection)->listen_pipe = ncalrpc_pipe_name(Connection->Endpoint);
+  ((RpcConnection_np*)Connection)->security = rpcrt4_copy_security(security);
   r = rpcrt4_conn_create_pipe(Connection);
 
   EnterCriticalSection(&protseq->cs);
@@ -533,7 +562,7 @@ static RPC_STATUS rpcrt4_ncacn_np_open(RpcConnection* Connection)
   return r;
 }
 
-static RPC_STATUS rpcrt4_protseq_ncacn_np_open_endpoint(RpcServerProtseq *protseq, const char *endpoint)
+static RPC_STATUS rpcrt4_protseq_ncacn_np_open_endpoint(RpcServerProtseq *protseq, const char *endpoint, void *security)
 {
   RPC_STATUS r;
   RpcConnection *Connection;
@@ -559,6 +588,7 @@ static RPC_STATUS rpcrt4_protseq_ncacn_np_open_endpoint(RpcServerProtseq *protse
 #else
   ((RpcConnection_np*)Connection)->listen_pipe = ncacn_pipe_name(Connection->Endpoint);
 #endif
+  ((RpcConnection_np*)Connection)->security = rpcrt4_copy_security(security);
   r = rpcrt4_conn_create_pipe(Connection);
 
   EnterCriticalSection(&protseq->cs);
@@ -723,6 +753,11 @@ static int rpcrt4_conn_np_close(RpcConnection *conn)
     {
         CloseHandle(connection->event_cache);
         connection->event_cache = 0;
+    }
+    if (connection->security)
+    {
+        HeapFree(GetProcessHeap(), 0, connection->security);
+        connection->security = NULL;
     }
     return 0;
 }
@@ -1514,7 +1549,7 @@ static RPC_STATUS rpcrt4_ncacn_ip_tcp_open(RpcConnection* Connection)
   return RPC_S_SERVER_UNAVAILABLE;
 }
 
-static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *protseq, const char *endpoint)
+static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *protseq, const char *endpoint, void *security)
 {
     RPC_STATUS status = RPC_S_CANT_CREATE_ENDPOINT;
     int sock;
