@@ -1439,7 +1439,7 @@ static HRESULT WINAPI dwritefactory_CreateMonitorRenderingParams(IDWriteFactory7
         gamma = monitor_rendering_value(HKEY_CURRENT_USER, key, L"GammaLevel", gamma, 1000, 2200);
         geometry = monitor_rendering_value(HKEY_LOCAL_MACHINE, key, L"PixelStructure", geometry, 0, 2);
         geometry = monitor_rendering_value(HKEY_CURRENT_USER, key, L"PixelStructure", geometry, 0, 2);
-        contrast = monitor_rendering_value(HKEY_CURRENT_USER, key, L"EnhancedContrastLevel", contrast, 0, 1000);
+        contrast = monitor_rendering_value(HKEY_CURRENT_USER, key, L"EnhancedContrastLevel", contrast, 0, 400);
         cleartype = monitor_rendering_value(HKEY_CURRENT_USER, key, L"ClearTypeLevel", cleartype, 0, 100);
     }
 

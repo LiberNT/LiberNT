@@ -9,6 +9,64 @@
 #include "dwrite.h"
 #include "wine/test.h"
 
+static BOOL read_monitor_contrast(HMONITOR monitor, float *contrast)
+{
+    IDWriteRenderingParams *params = NULL;
+    IDWriteFactory *factory = NULL;
+    HRESULT hr;
+
+    hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory, (IUnknown **)&factory);
+    ok(hr == S_OK && factory, "contrast factory: %#lx\n", hr);
+    if (!factory) return FALSE;
+    hr = IDWriteFactory_CreateMonitorRenderingParams(factory, monitor, &params);
+    ok(hr == S_OK && params, "contrast monitor parameters: %#lx\n", hr);
+    IDWriteFactory_Release(factory);
+    if (!params) return FALSE;
+    *contrast = IDWriteRenderingParams_GetEnhancedContrast(params);
+    IDWriteRenderingParams_Release(params);
+    return TRUE;
+}
+
+static void test_monitor_contrast_limit(HKEY key, HMONITOR monitor)
+{
+    static const WCHAR name[] = L"EnhancedContrastLevel";
+    static const DWORD samples[] = {400, 401};
+    BYTE saved[1024];
+    DWORD size = sizeof(saved), type;
+    float fallback;
+    unsigned int i;
+    LONG original, status;
+
+    original = RegQueryValueExW(key, name, NULL, &type, saved, &size);
+    if (original && original != ERROR_FILE_NOT_FOUND)
+    {
+        skip("cannot preserve monitor contrast: %ld\n", original);
+        return;
+    }
+    status = RegDeleteValueW(key, name);
+    ok(!status || status == ERROR_FILE_NOT_FOUND, "cannot clear monitor contrast: %ld\n", status);
+    if (status && status != ERROR_FILE_NOT_FOUND) return;
+
+    if (read_monitor_contrast(monitor, &fallback))
+    {
+        for (i = 0; i < ARRAY_SIZE(samples); ++i)
+        {
+            float actual, expected = i ? fallback : 4.0f;
+
+            status = RegSetValueExW(key, name, 0, REG_DWORD, (const BYTE *)&samples[i], sizeof(samples[i]));
+            ok(!status, "cannot set monitor contrast %lu: %ld\n", samples[i], status);
+            if (!status && read_monitor_contrast(monitor, &actual))
+                ok(actual == expected, "Monitor contrast limit %lu was %.9g, expected %.9g.\n",
+                        samples[i], actual, expected);
+        }
+    }
+
+    if (!original) status = RegSetValueExW(key, name, 0, type, saved, size);
+    else status = RegDeleteValueW(key, name);
+    ok(!status || (original == ERROR_FILE_NOT_FOUND && status == ERROR_FILE_NOT_FOUND),
+            "failed to restore monitor contrast: %ld\n", status);
+}
+
 START_TEST(rendering)
 {
     static const struct
@@ -95,6 +153,7 @@ START_TEST(rendering)
         else status = RegDeleteValueW(key, settings[i].name);
         ok(!status, "failed to restore monitor setting %u: %ld\n", i, status);
     }
+    test_monitor_contrast_limit(key, monitor);
     RegCloseKey(key);
     if (disposition == REG_CREATED_NEW_KEY) RegDeleteKeyW(HKEY_CURRENT_USER, path);
 done:
