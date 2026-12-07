@@ -110,6 +110,7 @@ CheckFromAppAndNuma(HMODULE KernelBase, PFN_MAP_VIEW_OF_FILE3 pMapViewOfFile3, H
     PFN_MAP_VIEW_OF_FILE3 pMapViewOfFile3FromApp;
     PFN_MAP_VIEW_OF_FILE_NUMA2 pMapViewOfFileNuma2;
     PFN_VIRTUAL_ALLOC2 pVirtualAlloc2FromApp;
+    MEM_EXTENDED_PARAMETER Parameter = { 0 };
     HANDLE ExecSection;
     PUCHAR View;
     ULONG i;
@@ -149,6 +150,15 @@ CheckFromAppAndNuma(HMODULE KernelBase, PFN_MAP_VIEW_OF_FILE3 pMapViewOfFile3, H
         if (View)
             UnmapViewOfFile(View);
     }
+
+    Parameter.Type = MemExtendedParameterNumaNode;
+    Parameter.ULong64 = 0x100000000ULL;
+    SetLastError(0xdeadbeef);
+    View = pMapViewOfFile3(Section, GetCurrentProcess(), NULL, 0x20000, 0x1000, 0, PAGE_READONLY, &Parameter, 1);
+    ok(View == NULL, "node 0x100000000 mapped at %p\n", View);
+    ok_long(GetLastError(), ERROR_INVALID_PARAMETER);
+    if (View)
+        UnmapViewOfFile(View);
 
     if (pMapViewOfFile3FromApp)
     {
