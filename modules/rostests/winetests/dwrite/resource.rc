@@ -38,3 +38,5 @@
 8 RCDATA cff_outline_extrema_test.otf
 
 9 RCDATA composite_vertical_test.ttc
+
+10 RCDATA composite_offset_test.ttc
