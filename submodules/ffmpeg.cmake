@@ -89,6 +89,13 @@ foreach(_ffmpeg_dll IN LISTS FFMPEG_DLLS)
 endforeach()
 cmake_host_system_information(RESULT _ffmpeg_jobs QUERY NUMBER_OF_LOGICAL_CORES)
 
+set(_ffmpeg_cc ${_ffmpeg_llvm}/clang)
+set(_ffmpeg_cxx ${_ffmpeg_llvm}/clang++)
+if(ENABLE_CCACHE)
+    set(_ffmpeg_cc "ccache ${_ffmpeg_cc}")
+    set(_ffmpeg_cxx "ccache ${_ffmpeg_cxx}")
+endif()
+
 include(ExternalProject)
 # The configuration is LGPL-2.1-or-later: no GPL, version3 or nonfree parts.
 ExternalProject_Add(ffmpeg
@@ -106,8 +113,8 @@ ExternalProject_Add(ffmpeg
         --target-os=mingw32
         --arch=${_ffmpeg_cpu}
         --cross-prefix=${_ffmpeg_llvm}/llvm-
-        --cc=${_ffmpeg_llvm}/clang
-        --cxx=${_ffmpeg_llvm}/clang++
+        "--cc=${_ffmpeg_cc}"
+        "--cxx=${_ffmpeg_cxx}"
         "--windres=${_ffmpeg_llvm}/llvm-windres --target=${_ffmpeg_triple} ${_ffmpeg_sdk_RC_FLAGS}"
         "--extra-cflags=--target=${_ffmpeg_triple} ${_ffmpeg_sdk_C_FLAGS}"
         "--extra-cxxflags=--target=${_ffmpeg_triple} ${_ffmpeg_sdk_CXX_FLAGS}"

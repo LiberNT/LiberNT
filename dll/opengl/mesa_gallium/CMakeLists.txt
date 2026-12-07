@@ -53,6 +53,7 @@ elseif(ARCH STREQUAL "riscv64")
     set(_mesa_triple riscv64-w64-mingw32)
     set(_mesa_arch_flags -march=${OARCH} -mabi=lp64 -mcmodel=medany -mno-relax)
     if(RV64X_COMPILER_LAUNCHER)
+        # FIXME: the RV64X launcher replaces ccache for this sub-build; ccache would hash the wrapper, not the compiler it runs
         list(APPEND _mesa_arch_flags -mllvm -riscv-rv64x)
         set(_mesa_compiler_launcher
             -DCMAKE_C_COMPILER_LAUNCHER:FILEPATH=${RV64X_COMPILER_LAUNCHER}
