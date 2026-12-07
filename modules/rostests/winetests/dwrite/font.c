@@ -10993,6 +10993,65 @@ static void check_sideways_gdi_transformed_bearings(IDWriteFontFace *face, unsig
     }
 }
 
+static void check_mixed_transform_gdi_bearings(IDWriteFactory *factory, IDWriteFontFile *file, unsigned int index)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {0.70710678f, 0.70710678f, -0.70710678f, 0.70710678f, 0.0f, 0.0f},
+        {1.25f, -0.25f, 0.375f, 0.75f, 0.0f, 0.0f},
+    };
+    static const struct
+    {
+        INT32 origin, top, bottom;
+    } expected[][4][2][3] =
+    {
+        {
+            {{{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}, {{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}},
+            {{{766, 207, 555}, {-14, -141, -317}, {524, 171, 566}}, {{766, 207, 555}, {-14, -141, -317}, {524, 171, 566}}},
+            {{{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}, {{643, 113, 547}, {-117, -215, -325}, {401, 77, 558}}},
+            {{{766, 207, 555}, {-14, -141, -317}, {524, 171, 566}}, {{659, 109, 545}, {-121, -239, -327}, {417, 73, 556}}},
+        },
+        {
+            {{{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}, {{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}},
+            {{{787, 207, 555}, {-14, -162, -317}, {545, 171, 566}}, {{787, 207, 555}, {-14, -162, -317}, {545, 171, 566}}},
+            {{{746, 207, 555}, {-14, -121, -317}, {504, 171, 566}}, {{643, 113, 547}, {-117, -215, -325}, {401, 77, 558}}},
+            {{{787, 207, 555}, {-14, -162, -317}, {545, 171, 566}}, {{677, 106, 540}, {-124, -263, -332}, {435, 70, 551}}},
+        },
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    unsigned int simulation, matrix, side, i;
+    IDWriteFontFace *face;
+    HRESULT hr;
+
+    for (simulation = 0; simulation < ARRAY_SIZE(expected[index]); ++simulation)
+    {
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, index,
+                simulation, &face);
+        ok(hr == S_OK, "Creating the mixed-transform GDI face %u/%u returned %#lx.\n", index, simulation, hr);
+        if (FAILED(hr)) continue;
+
+        for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+            for (side = 0; side < 2; ++side)
+            {
+                DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, 13.5f, 1.0f, &transforms[matrix],
+                        FALSE, glyphs, ARRAY_SIZE(glyphs), metrics, side);
+                ok(hr == S_OK, "Reading mixed-transform GDI metrics %u/%u/%u/%u returned %#lx.\n",
+                        index, simulation, matrix, side, hr);
+                if (FAILED(hr)) continue;
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                    ok(metrics[i].verticalOriginY == expected[index][simulation][side][i].origin &&
+                            metrics[i].topSideBearing == expected[index][simulation][side][i].top &&
+                            metrics[i].bottomSideBearing == expected[index][simulation][side][i].bottom,
+                            "Mixed-transform vertical bearings and origin %u/%u/%u/%u/%u were %d, %d and %d.\n",
+                            index, simulation, matrix, side, i, metrics[i].topSideBearing, metrics[i].bottomSideBearing,
+                            metrics[i].verticalOriginY);
+            }
+        IDWriteFontFace_Release(face);
+    }
+}
+
 static void test_sideways_gdi_bearings(void)
 {
     static const struct sideways_bearings
@@ -11079,6 +11138,7 @@ static void test_sideways_gdi_bearings(void)
             check_sideways_gdi_transformed_bearings(face, i, bold);
             IDWriteFontFace_Release(face);
         }
+        check_mixed_transform_gdi_bearings(factory, file, i);
     }
     IDWriteFontFile_Release(file);
 unregister_loader:
