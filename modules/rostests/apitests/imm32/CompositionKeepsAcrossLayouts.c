@@ -52,6 +52,7 @@ static void Check(HWND hwndEdit, LPCSTR pszWhen)
     ok(ImmGetCompositionFontW(hIMC, &lf), "%s: ImmGetCompositionFontW failed\n", pszWhen);
     ok(lf.lfHeight == -32, "%s: composition font height %ld\n", pszWhen, lf.lfHeight);
     ok(!lstrcmpW(lf.lfFaceName, L"Arial"), "%s: composition font %ls\n", pszWhen, lf.lfFaceName);
+    ok(lf.lfCharSet == DEFAULT_CHARSET, "%s: composition font charset %u\n", pszWhen, lf.lfCharSet);
     ImmReleaseContext(hwndEdit, hIMC);
 }
 
