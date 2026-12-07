@@ -1628,13 +1628,16 @@ static int fontface_get_gdi_design_advance(struct dwrite_fontface *fontface, DWR
     return fontface_convert_gdi_metric(advance, ppem, fontface->metrics.designUnitsPerEm);
 }
 
-static INT32 fontface_get_fitted_gdi_width(struct dwrite_fontface *fontface, float size, INT32 advance,
-        BOOL fractional)
+static INT32 fontface_get_fitted_gdi_width(struct dwrite_fontface *fontface, float size, UINT16 glyph,
+        INT32 advance, BOOL fractional)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     unsigned int grid = fractional ? 16 : 1;
     float scaler_ppem = fontface->force_integer_ppem ? fontface_get_gdi_ppem(size) : size;
     double pixels = floor(fontface_scale_gdi_metric(advance, scaler_ppem, upem) * grid + 0.5) / grid;
+
+    if (fontface->instructed_advance)
+        pixels += fontface_get_glyph_advance(fontface, scaler_ppem, glyph, DWRITE_GLYPH_ADVANCE_HINT_DELTA, NULL) / 64.0;
 
     if (pixels && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
         ++pixels;
@@ -1855,8 +1858,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         if (use_cff_advance)
             ret->advanceWidth = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_origin);
         else if (fitted_width_size > 0.0f && isfinite(fitted_width_size) && fontface->metrics.designUnitsPerEm)
-            ret->advanceWidth = fontface_get_fitted_gdi_width(fontface, fitted_width_size, original.gdi_advance_width,
-                    fractional_width);
+            ret->advanceWidth = fontface_get_fitted_gdi_width(fontface, fitted_width_size, glyphs[i],
+                    original.gdi_advance_width, fractional_width);
         else
             ret->advanceWidth = fontface_get_gdi_design_advance(fontface, mode, advance_size, glyphs[i], is_sideways);
 
@@ -2158,8 +2161,8 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
             DWRITE_GLYPH_METRICS metrics;
             HRESULT hr = fontface_get_design_glyph_metrics(fontface, glyphs + i, 1, &metrics, TRUE, &original);
 
-            advances[i] = FAILED(hr) ? 0 : fontface_get_fitted_gdi_width(fontface, size, original.gdi_advance_width,
-                    use_gdi_natural || transform->m12 != 0.0f);
+            advances[i] = FAILED(hr) ? 0 : fontface_get_fitted_gdi_width(fontface, size, glyphs[i],
+                    original.gdi_advance_width, use_gdi_natural || transform->m12 != 0.0f);
         }
         else
             advances[i] = fontface_get_design_advance(fontface, measuring_mode, size, glyphs[i], is_sideways,

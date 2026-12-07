@@ -3523,6 +3523,7 @@ FT_BEGIN_HEADER
 #define FT_LOAD_CFF_FRACTIONAL               ( 1L << 25 )
 #define FT_LOAD_TT_FRACTIONAL_OFFSETS        ( 1L << 26 )
 #define FT_LOAD_TT_PARENT_VERTICAL_METRICS  ( 1L << 27 )
+#define FT_LOAD_TT_HINT_ADVANCE_DELTA        ( 1L << 28 )
 #endif
 
   /* */

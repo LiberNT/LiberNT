@@ -11408,6 +11408,110 @@ static void check_design_sized_sideways_shear(IDWriteFontFace *face, float upem,
     }
 }
 
+static void test_instructed_gdi_widths(void)
+{
+    static const UINT32 characters[] = {'A', 'B', 'C', 'D'};
+    static const struct
+    {
+        DWRITE_MATRIX transform;
+        float size;
+        BOOL bold, sideways, natural;
+        UINT32 widths[2][ARRAY_SIZE(characters)];
+    } cases[] =
+    {
+        {{1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f}, 13.5f, FALSE, FALSE, FALSE,
+            {{417, 787, 360, 199}, {417, 787, 787, 161}}},
+        {{1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f}, 9.5f, FALSE, FALSE, TRUE,
+            {{418, 835, 296, 243}, {418, 835, 835, 189}}},
+        {{0.75f, -0.375f, 0.0f, 1.25f, 0.0f, 0.0f}, 9.5f, FALSE, TRUE, FALSE,
+            {{345, 819, 345, 129}, {345, 819, 819, 86}}},
+        {{1.0f, 0.0f, -0.5f, 1.75f, 0.0f, 0.0f}, 13.5f, FALSE, TRUE, TRUE,
+            {{417, 737, 423, 146}, {417, 737, 737, 125}}},
+        {{1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f}, 13.5f, TRUE, FALSE, FALSE,
+            {{607, 872, 455, 417}, {607, 872, 872, 379}}},
+        {{1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f}, 9.5f, TRUE, TRUE, TRUE,
+            {{647, 1024, 431, 377}, {647, 1024, 1024, 323}}},
+    };
+    UINT16 glyphs[ARRAY_SIZE(characters)];
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
+    unsigned int i, j, bold, fixture;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(14), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the instructed width fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the instructed width loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the instructed width fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (fixture = 0; fixture < ARRAY_SIZE(cases[0].widths); ++fixture)
+    {
+        for (bold = 0; bold < 2; ++bold)
+        {
+            IDWriteFontFace1 *face1;
+            IDWriteFontFace *face;
+
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, fixture,
+                    bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
+            ok(hr == S_OK, "Creating the instructed width face %u/%u returned %#lx.\n", fixture, bold, hr);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
+            ok(hr == S_OK, "Reading the instructed width glyph indices returned %#lx.\n", hr);
+            if (FAILED(hr))
+            {
+                IDWriteFontFace_Release(face);
+                continue;
+            }
+            hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+            if (FAILED(hr)) face1 = NULL;
+
+            for (i = 0; i < ARRAY_SIZE(cases); ++i)
+            {
+                if (cases[i].bold != bold) continue;
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, cases[i].size, 1.0f, &cases[i].transform,
+                        cases[i].natural, glyphs, ARRAY_SIZE(glyphs), metrics, cases[i].sideways);
+                ok(hr == S_OK, "Reading instructed GDI widths for case %u returned %#lx.\n", i, hr);
+                if (SUCCEEDED(hr))
+                    for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+                        ok(metrics[j].advanceWidth == cases[i].widths[fixture][j],
+                                "Instructed GDI width %u/%u/%u was %u, expected %u.\n", fixture, i, j,
+                                metrics[j].advanceWidth, cases[i].widths[fixture][j]);
+
+                if (face1 && !cases[i].sideways)
+                {
+                    INT32 advances[ARRAY_SIZE(characters)];
+
+                    hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, cases[i].size, 1.0f, &cases[i].transform,
+                            cases[i].natural, FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                    ok(hr == S_OK, "Reading instructed GDI advances for case %u returned %#lx.\n", i, hr);
+                    if (SUCCEEDED(hr))
+                        for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+                            ok(advances[j] == (INT32)cases[i].widths[fixture][j],
+                                    "Instructed GDI advance %u/%u/%u was %d, expected %u.\n", fixture, i, j, advances[j],
+                                    cases[i].widths[fixture][j]);
+                }
+            }
+
+            if (face1) IDWriteFontFace1_Release(face1);
+            IDWriteFontFace_Release(face);
+        }
+    }
+
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
 static void check_sheared_gdi_width(IDWriteFontFace *face, unsigned int variant, BOOL bold)
 {
     static const DWRITE_MATRIX transforms[] =
@@ -13750,6 +13854,7 @@ START_TEST(font)
     test_composite_vertical_metrics();
     test_variable_composite_vertical_metrics();
     test_sideways_gdi_bearings();
+    test_instructed_gdi_widths();
     test_composite_outline_offsets();
     test_GetEudcFontCollection();
     test_GetCaretMetrics();
