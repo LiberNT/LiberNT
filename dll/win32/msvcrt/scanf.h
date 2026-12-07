@@ -47,7 +47,7 @@
 #define _BITMAPSIZE_ 256
 #endif /* WIDE_SCANF */
 
-#if defined(WIDE_SCANF) && defined(SECURE) && !defined(CONSOLE)
+#if defined(WIDE_SCANF) && !defined(CONSOLE)
 #define _EOF_INPUT_RET 0
 #else
 #define _EOF_INPUT_RET _EOF_RET
@@ -244,9 +244,7 @@ _FUNCTION_ {
     pthreadlocinfo locinfo;
     int rd = 0, consumed = 0, conversion_done = 0;
     int nch;
-#if defined(STRING)
     int input_eof_at_start;
-#endif
 #ifdef __REACTOS__
 #if defined(SECURE) && !defined(STRING) && !defined(CONSOLE)
     if (!MSVCRT_CHECK_PMT(file != NULL)) return EOF;
@@ -268,14 +266,7 @@ _FUNCTION_ {
     _LOCK_FILE_(file);
 
     nch = _GETC_(file);
-#if defined(STRING)
     input_eof_at_start = nch == _EOF_;
-#else
-    if (nch == _EOF_) {
-        _UNLOCK_FILE_(file);
-        return _EOF_INPUT_RET;
-    }
-#endif
 
     if(!locale)
         locinfo = get_locinfo();
@@ -490,7 +481,7 @@ _FUNCTION_ {
                     }
 		    /* okay, done! */
 		    if (!seendigit) {
-                        if (!rd && (width != 0 || !signonly) && nch == _EOF_) {
+                        if (!rd && !conversion_done && (width != 0 || !signonly) && nch == _EOF_) {
                             _UNLOCK_FILE_(file);
                             return _EOF_INPUT_RET;
                         }
@@ -525,8 +516,13 @@ _FUNCTION_ {
                     /* skip initial whitespace */
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
-                    if (nch == _EOF_)
+                    if (nch == _EOF_) {
+                        if (!rd && !conversion_done) {
+                            _UNLOCK_FILE_(file);
+                            return _EOF_INPUT_RET;
+                        }
                         break;
+                    }
                     ctx.pushback[0] = nch;
                     ctx.stored = 1;
                     ctx.back = 1;
@@ -649,7 +645,7 @@ _FUNCTION_ {
 			if (width>0) width--;
                     }
                     /* if we have reached the EOF and output nothing then report EOF */
-                    if (nch==_EOF_ && rd==0 && !input_consumed) {
+                    if (nch==_EOF_ && rd==0 && !conversion_done && !input_consumed) {
                         _UNLOCK_FILE_(file);
                         return _EOF_RET;
                     }
@@ -789,12 +785,10 @@ _FUNCTION_ {
                         width--;
                         nch = _GETC_(file);
                     }
-#if defined(STRING)
                     if (nch == _EOF_ && !st && input_eof_at_start && !rd && !conversion_done) {
                         _UNLOCK_FILE_(file);
                         return _EOF_INPUT_RET;
                     }
-#endif
                 }
 		break;
 	  widecharacter: { /* read single character into a wchar_t */
@@ -849,12 +843,10 @@ _FUNCTION_ {
                         width--;
                         nch = _GETC_(file);
                     }
-#if defined(STRING)
                     if (nch == _EOF_ && !st && input_eof_at_start && !rd && !conversion_done) {
                         _UNLOCK_FILE_(file);
                         return _EOF_INPUT_RET;
                     }
-#endif
 	        }
 		break;
 	    case 'n': {
@@ -1095,11 +1087,7 @@ _FUNCTION_ {
                     st = 1; /* but we got what we expected */
                     nch = _GETC_(file);
                 } else if (nch == _EOF_) {
-#if defined(STRING)
                     if ((*format != '%' || width_specified || input_eof_at_start) && !rd && !conversion_done) {
-#else
-                    if (*format != '%' && !rd) {
-#endif
                         _UNLOCK_FILE_(file);
                         return _EOF_INPUT_RET;
                     }
@@ -1119,12 +1107,10 @@ _FUNCTION_ {
             if ((_CHAR_)nch == *format) {
 		nch = _GETC_(file);
             } else {
-#if defined(STRING)
                 if (nch == _EOF_ && input_eof_at_start && !rd && !conversion_done) {
                     _UNLOCK_FILE_(file);
                     return _EOF_INPUT_RET;
                 }
-#endif
                 break;
             }
         }
