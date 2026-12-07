@@ -216,7 +216,7 @@ IntCharSetSortKey(BYTE CharSet)
     return (CharSet == g_AcpCharSet) ? -1 : CharSet;
 }
 
-FORCEINLINE int FASTCALL
+static inline int FASTCALL
 IntFontFamilyCompareEx(const FONTFAMILYINFO *ffi1,
                        const FONTFAMILYINFO *ffi2, DWORD dwCompareFlags)
 {
