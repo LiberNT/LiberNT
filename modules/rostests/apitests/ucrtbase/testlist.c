@@ -24,6 +24,7 @@ extern void func_stdio_buffering(void);
 extern void func_stdio_file_reopen(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
+extern void func_stdio_stream_state(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
@@ -701,5 +702,6 @@ const struct test winetest_testlist[] =
     { "stdio_file_reopen", func_stdio_file_reopen },
     { "stdio_open_close", func_stdio_open_close },
     { "stdio_file_management", func_stdio_file_management },
+    { "stdio_stream_state", func_stdio_stream_state },
     { 0, 0 }
 };
