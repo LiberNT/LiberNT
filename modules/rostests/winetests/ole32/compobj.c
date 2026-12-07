@@ -4392,7 +4392,11 @@ static void test_implicit_mta(void)
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
 
     thread = CreateThread(NULL, 0, implicit_mta_proc, NULL, 0, NULL);
+#ifdef __REACTOS__
+    cowait_wait_thread(thread);
+#else
     ok(!WaitForSingleObject(thread, 1000), "wait failed\n");
+#endif
 
     CoUninitialize();
 }

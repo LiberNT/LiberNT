@@ -1,0 +1,43 @@
+; PROJECT:     LiberNT VHD Loopback Controller
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Installs the controller that surfaces CD and DVD image files
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+[Version]
+Signature  = "$Windows NT$"
+Class      = SCSIAdapter
+ClassGUID  = {4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider   = %MSFT%
+DriverVer  = 11/29/2026,1.0
+
+[DestinationDirs]
+vhdmp_copyfiles = 12
+
+[ControlFlags]
+BasicDriverOk = *
+
+[Manufacturer]
+%MSFT% = vhdmp_device,NT
+
+[vhdmp_device.NT]
+%VHDMP.Description% = vhdmp_inst,{8e7bd593-6e6c-4c52-86a6-77175494dd8e}\MsVhdHba
+
+[vhdmp_inst]
+CopyFiles = vhdmp_copyfiles
+
+[vhdmp_copyfiles]
+vhdmp.sys,,,0x100
+
+[vhdmp_inst.Services]
+AddService = vhdmp,0x00000002,vhdmp_service_inst
+
+[vhdmp_service_inst]
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\vhdmp.sys
+LoadOrderGroup = SCSI miniport
+
+[Strings]
+MSFT               = "Microsoft"
+VHDMP.Description  = "Microsoft VHD Loopback Controller"

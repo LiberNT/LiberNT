@@ -54,6 +54,10 @@ struct apartment
 
     /* MTA-only */
     struct list usage_cookies; /* Used for refcount control with CoIncrementMTAUsage()/CoDecrementMTAUsage(). */
+#ifdef __REACTOS__
+    UINT64 identifier;       /* RoGetApartmentIdentifier value (RO) */
+    struct list shutdown_registrations; /* RoRegisterForApartmentShutdown callbacks (CS cs) */
+#endif
 };
 
 HRESULT open_key_for_clsid(REFCLSID clsid, const WCHAR *keyname, REGSAM access, HKEY *subkey);
@@ -169,6 +173,9 @@ struct class_reg_data
 HRESULT enter_apartment(struct tlsdata *data, DWORD model);
 void leave_apartment(struct tlsdata *data);
 void apartment_release(struct apartment *apt);
+#ifdef __REACTOS__
+void apartment_notify_shutdown(struct apartment *apt);
+#endif
 struct apartment * apartment_get_current_or_mta(void);
 HRESULT apartment_increment_mta_usage(CO_MTA_USAGE_COOKIE *cookie);
 void apartment_decrement_mta_usage(CO_MTA_USAGE_COOKIE cookie);

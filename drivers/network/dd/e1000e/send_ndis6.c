@@ -188,7 +188,7 @@ E1000InitializeTxQueue(
     KeInitializeDpc(&TxQueue->CompletionDpc, E1000TxCompletionDpc, TxQueue);
 
     /* Program hardware registers for this queue */
-    if (QueueIndex == 0)
+    if (QueueIndex == 0 && !Adapter->IsIgc)
     {
         /* TX Descriptor Base Address */
         E1000_WRITE_REG(Adapter, E1000_REG_TDBAL, (ULONG)TxQueue->DescriptorsPa.LowPart);
@@ -465,6 +465,7 @@ E1000TransmitNetBuffer(
     UCHAR ChecksumOffset = 0;
     UCHAR ChecksumStart = 0;
     NDIS_TCP_IP_CHECKSUM_NET_BUFFER_LIST_INFO ChecksumInfo;
+    volatile E1000_ADV_TRANSMIT_DESCRIPTOR *AdvDesc;
 
     /* Get data length */
     DataLength = NET_BUFFER_DATA_LENGTH(NetBuffer);
@@ -558,13 +559,27 @@ E1000TransmitNetBuffer(
 
         /* Setup TX descriptor */
         TxDesc = &TxQueue->Descriptors[TxIndex];
-        TxDesc->Address = PhysicalAddress.QuadPart;
-        TxDesc->Length = (USHORT)SegmentLength;
-        TxDesc->ChecksumOffset = ChecksumOffset;
-        TxDesc->ChecksumStartField = ChecksumStart;
-        TxDesc->Status = 0;
-        TxDesc->Special = 0;
-        TxDesc->Command = Command;
+        if (Adapter->IsIgc)
+        {
+            ASSERT(SegmentLength <= DataLength);
+            AdvDesc = (volatile E1000_ADV_TRANSMIT_DESCRIPTOR *)TxDesc;
+            AdvDesc->Address = PhysicalAddress.QuadPart;
+            AdvDesc->CommandTypeLength = SegmentLength | E1000_ADV_TXD_DTYP_DATA | E1000_ADV_TXD_DCMD_DEXT |
+                                         E1000_ADV_TXD_DCMD_IFCS | E1000_ADV_TXD_DCMD_RS;
+            if (Descriptor + 1 == DescriptorsNeeded)
+                AdvDesc->CommandTypeLength |= E1000_ADV_TXD_DCMD_EOP;
+            AdvDesc->OffloadStatus = DataLength << E1000_ADV_TXD_PAYLEN_SHIFT;
+        }
+        else
+        {
+            TxDesc->Address = PhysicalAddress.QuadPart;
+            TxDesc->Length = (USHORT)SegmentLength;
+            TxDesc->ChecksumOffset = ChecksumOffset;
+            TxDesc->ChecksumStartField = ChecksumStart;
+            TxDesc->Status = 0;
+            TxDesc->Special = 0;
+            TxDesc->Command = Command;
+        }
 
         if (Descriptor == 0)
         {
@@ -575,7 +590,8 @@ E1000TransmitNetBuffer(
         {
             TxBuffer->NetBufferList = NetBufferList;
             TxBuffer->Flags |= E1000_TX_BUFFER_LAST_SEG;
-            TxDesc->Command |= E1000_TXDESC_EOP;    /* End of Packet */
+            if (!Adapter->IsIgc)
+                TxDesc->Command |= E1000_TXDESC_EOP;    /* End of Packet */
         }
 
         TxQueue->Tail = (TxIndex + 1) % TxQueue->Count;

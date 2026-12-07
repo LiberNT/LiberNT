@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Điều &chỉnh Ngày/Giờ", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Tùy chỉnh Thông báo...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Sắp xếp cửa sổ dạng &thác nước", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Sắp xếp cửa sổ theo chiều &ngang", ID_SHELL_CMD_TILE_WND_H

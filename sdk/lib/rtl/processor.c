@@ -23,6 +23,11 @@ NTAPI
 RtlIsProcessorFeaturePresent(
     _In_ ULONG ProcessorFeature)
 {
+    BOOLEAN Present;
+
+    if (RtlpIsProcessorFeaturePresentArch(ProcessorFeature, &Present))
+        return Present;
+
     if (ProcessorFeature >= RTL_NUMBER_OF(SharedUserData->ProcessorFeatures))
     {
         return FALSE;

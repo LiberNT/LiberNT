@@ -3322,6 +3322,23 @@ CMAPI CONFIGRET WINAPI CM_Set_Device_Interface_PropertyW(const WCHAR *, const DE
 CMAPI CONFIGRET WINAPI CM_Set_DevNode_Property_ExW(DEVINST, const DEVPROPKEY *, DEVPROPTYPE, const BYTE *, ULONG, ULONG, HMACHINE);
 CMAPI CONFIGRET WINAPI CM_Set_DevNode_PropertyW(DEVINST, const DEVPROPKEY *, DEVPROPTYPE, const BYTE *, ULONG, ULONG);
 
+#ifdef UNICODE
+#define CM_Get_Class_Property                    CM_Get_Class_PropertyW
+#define CM_Get_Class_Property_Ex                 CM_Get_Class_Property_ExW
+#define CM_Get_Device_Interface_Property         CM_Get_Device_Interface_PropertyW
+#define CM_Get_Device_Interface_Property_Ex      CM_Get_Device_Interface_Property_ExW
+#define CM_Get_Device_Interface_Property_Keys    CM_Get_Device_Interface_Property_KeysW
+#define CM_Get_Device_Interface_Property_Keys_Ex CM_Get_Device_Interface_Property_Keys_ExW
+#define CM_Get_DevNode_Property                  CM_Get_DevNode_PropertyW
+#define CM_Get_DevNode_Property_Ex               CM_Get_DevNode_Property_ExW
+#define CM_Set_Class_Property                    CM_Set_Class_PropertyW
+#define CM_Set_Class_Property_Ex                 CM_Set_Class_Property_ExW
+#define CM_Set_Device_Interface_Property         CM_Set_Device_Interface_PropertyW
+#define CM_Set_Device_Interface_Property_Ex      CM_Set_Device_Interface_Property_ExW
+#define CM_Set_DevNode_Property                  CM_Set_DevNode_PropertyW
+#define CM_Set_DevNode_Property_Ex               CM_Set_DevNode_Property_ExW
+#endif
+
 CMAPI
 CONFIGRET
 WINAPI

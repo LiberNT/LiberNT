@@ -78,9 +78,9 @@ static void ProfileNameOf(HANDLE Client, const GUID *Interface, WCHAR *Out, DWOR
 
 static BOOL WaitConnectedTo(HANDLE Client, const GUID *Interface, const WCHAR *Ssid, DWORD Ms)
 {
-    DWORD elapsed = 0;
+    ULONGLONG Deadline = GetTickCount64() + Ms;
     WCHAR name[64];
-    while (elapsed < Ms)
+    while (GetTickCount64() < Deadline)
     {
         if (QueryState(Client, Interface) == wlan_interface_state_connected)
         {
@@ -88,8 +88,7 @@ static BOOL WaitConnectedTo(HANDLE Client, const GUID *Interface, const WCHAR *S
             if (Ssid == NULL || lstrcmpW(name, Ssid) == 0)
                 return TRUE;
         }
-        Sleep(250);
-        elapsed += 250;
+        Sleep(50);
     }
     return FALSE;
 }

@@ -295,25 +295,58 @@ NtSetInformationVirtualMemory(
         if (VirtualAddresses == NULL)
             return STATUS_ACCESS_VIOLATION;
 
+        Bytes = NumberOfEntries * sizeof(MEMORY_RANGE_ENTRY);
+        Ranges = NULL;
         Status = STATUS_SUCCESS;
         _SEH2_TRY
         {
             if (ExGetPreviousMode() != KernelMode)
-                ProbeForRead(VirtualAddresses, NumberOfEntries * sizeof(MEMORY_RANGE_ENTRY), sizeof(PVOID));
-            for (Index = 0; Index < NumberOfEntries; Index++)
-            {
-                if (VirtualAddresses[Index].NumberOfBytes == 0)
-                {
-                    Status = STATUS_INVALID_PARAMETER_4;
-                    break;
-                }
-            }
+                ProbeForRead(VirtualAddresses, Bytes, sizeof(PVOID));
+            Ranges = ExAllocatePoolWithQuotaTag(PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, Bytes, 'rMvN');
+            if (Ranges != NULL)
+                RtlCopyMemory(Ranges, VirtualAddresses, Bytes);
+            else
+                Status = STATUS_INSUFFICIENT_RESOURCES;
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
             Status = _SEH2_GetExceptionCode();
         }
         _SEH2_END;
+        if (Ranges == NULL)
+        {
+            MI_ASSERT(!NT_SUCCESS(Status));
+            return Status;
+        }
+
+        for (Index = 0; NT_SUCCESS(Status) && Index < NumberOfEntries; Index++)
+        {
+            ULONG_PTR Start = (ULONG_PTR)Ranges[Index].VirtualAddress;
+            SIZE_T Length = Ranges[Index].NumberOfBytes;
+
+            if (Length == 0 || Start + Length - 1 < Start ||
+                Start + Length - 1 > (ULONG_PTR)MM_HIGHEST_USER_ADDRESS)
+            {
+                Status = STATUS_INVALID_PARAMETER_4;
+            }
+        }
+
+        if (NT_SUCCESS(Status))
+            Status = MiReferenceTargetProcess(ProcessHandle, PROCESS_VM_OPERATION, &Target);
+        if (NT_SUCCESS(Status))
+        {
+            for (Index = 0; Index < NumberOfEntries; Index++)
+            {
+                Status = MiPrefetchVirtualRange(MiSpaceOfProcess(Target.Process),
+                                                (ULONG64)(ULONG_PTR)Ranges[Index].VirtualAddress,
+                                                (ULONG64)Ranges[Index].NumberOfBytes);
+                if (!NT_SUCCESS(Status))
+                    break;
+            }
+            MiReleaseTargetProcess(&Target);
+        }
+
+        ExFreePoolWithTag(Ranges, 'rMvN');
         return Status;
     }
 

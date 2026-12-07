@@ -126,7 +126,7 @@ START_TEST(LdrBaseAddressIndex)
         if (!Root)
             Root = n;
         else if (Root != n)
-            ok(0, "%wZ: its index node leads to another root\n", &e->BaseDllName);
+            ok(0, "%.*ls: its index node leads to another root\n", (int)(e->BaseDllName.Length / sizeof(WCHAR)), e->BaseDllName.Buffer);
     }
     lastBase = 0; order = 1;
     count = WalkLdr(Root, &lastBase, &order, 0);

@@ -892,6 +892,7 @@
 @ stdcall NtGdiDrawStream(ptr long ptr)
 
 @ stdcall NtDCompositionCreateConnection(long ptr ptr)
+@ stdcall NtCreateCompositionSurfaceHandle(ptr long ptr)
 @ stdcall NtDCompositionDestroyConnection(ptr)
 @ stdcall NtDCompositionCreateChannel(ptr ptr ptr)
 @ stdcall NtDCompositionDestroyChannel(long)

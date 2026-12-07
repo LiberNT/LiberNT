@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -166,7 +167,7 @@ PoDisableSleepStates(
     PopUpdateSleepCapabilities();
     KeReleaseGuardedMutex(&PopStateHandlerLock);
 
-    DPRINT1("Sleep states 0x%lx disabled, reason %u\n", SleepMask, Reason);
+    DPRINT("Sleep states 0x%lx disabled, reason %u\n", SleepMask, Reason);
     *Token = Disable;
     return STATUS_SUCCESS;
 }
@@ -185,7 +186,7 @@ PoReenableSleepStates(
     PopUpdateSleepCapabilities();
     KeReleaseGuardedMutex(&PopStateHandlerLock);
 
-    DPRINT1("Sleep states 0x%lx reenabled, reason %lu\n",
+    DPRINT("Sleep states 0x%lx reenabled, reason %lu\n",
             Disable->Information[1], Disable->Information[0]);
     ExFreePoolWithTag(Disable, POP_SLEEP_TAG);
 }
@@ -892,9 +893,9 @@ PopSleepSystem(
         Call.Number = 0;
         Call.Status = STATUS_UNSUCCESSFUL;
         InterlockedExchange64(&PopLastSleepTime, (LONG64)KeQueryInterruptTime());
-        KdSave(TRUE);
+        KdpDebugLink->Save(TRUE);
         KeIpiGenericCall(PopSleepIpiWorker, (ULONG_PTR)&Call);
-        KdRestore(TRUE);
+        KdpDebugLink->Restore(TRUE);
         Status = Call.Status;
         if (NT_SUCCESS(Status))
         {

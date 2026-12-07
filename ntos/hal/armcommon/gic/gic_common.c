@@ -256,12 +256,17 @@ HalpArm64InvalidateDcacheRange(
 {
     ULONG_PTR Start;
     ULONG_PTR End;
+    ULONG_PTR Granule;
     ULONG Line;
+    ULONG Cwg;
 
     if (!Base || Length == 0)
         return;
 
     Line = HalpArm64GetCacheLineSize();
+    Cwg = (ULONG)((ARM64_READ_SYSREG(CTR_EL0) >> 24) & 0xF);
+    Granule = (Cwg != 0) ? ((ULONG_PTR)4 << Cwg) : 2048;
+    ASSERT(Granule >= Line);
     Start = (ULONG_PTR)Base & ~((ULONG_PTR)Line - 1);
     End = (ULONG_PTR)Base + Length;
 
@@ -269,7 +274,12 @@ HalpArm64InvalidateDcacheRange(
 
     for (ULONG_PTR Address = Start; Address < End; Address += Line)
     {
-        ARM64_DC(IVAC, Address);
+        ULONG_PTR First = Address & ~(Granule - 1);
+
+        if ((First >= (ULONG_PTR)Base) && (First + Granule <= End))
+            ARM64_DC(IVAC, Address);
+        else
+            ARM64_DC(CIVAC, Address);
     }
 
     ARM64_DSB(ISH);

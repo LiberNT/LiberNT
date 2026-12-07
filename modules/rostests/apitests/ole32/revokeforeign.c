@@ -107,7 +107,7 @@ START_TEST(revokeforeign)
     ok(hr == S_OK, "RegisterDragDrop returned %#lx\n", hr);
     ok(target_refs == 2, "target holds %ld references after RegisterDragDrop\n", target_refs);
 
-    sprintf(cmd, "\"%s\" revokeforeign %p", argv[0], (void *)hwnd);
+    sprintf(cmd, "\"%s\" revokeforeign child %p", argv[0], (void *)hwnd);
     ok(CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "CreateProcessA failed %lu\n",
        GetLastError());
     winetest_wait_child_process(pi.hProcess);

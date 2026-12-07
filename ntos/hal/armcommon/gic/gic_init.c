@@ -542,7 +542,8 @@ HalpArm64SelectGicInterface(
             }
         }
     }
-    else if (!HalpForceLegacyGic && Pfr0Gic >= 1)
+    else if (!HalpForceLegacyGic && Pfr0Gic >= 1 &&
+             (HalpArm64GicInfo.GicVersion == 0 || HalpArm64GicInfo.GicVersion >= 3))
     {
         /* Auto-detect: try to enable system registers if CPU supports them */
         ULONG Sre = HalpReadIccSre();

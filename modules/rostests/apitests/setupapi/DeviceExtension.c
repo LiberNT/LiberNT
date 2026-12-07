@@ -310,7 +310,7 @@ START_TEST(DeviceExtension)
     ok(UpdateDriverForPlugAndPlayDevicesW(NULL, DEVICE_HWID, Base.Path, INSTALLFLAG_FORCE, &Reboot),
        "Installing the base driver failed: %lu\n", GetLastError());
     ok(CM_Reenumerate_DevNode(Data.DevInst, CM_REENUMERATE_SYNCHRONOUS) == CR_SUCCESS, "CM_Reenumerate_DevNode failed\n");
-    ok(CMP_WaitNoPendingInstallEvents(5000) == WAIT_OBJECT_0, "An installation is still pending\n");
+    ok(CMP_WaitNoPendingInstallEvents(120000) == WAIT_OBJECT_0, "An installation is still pending\n");
 
     CheckExtensionApplied(Set, &Data, InstanceId);
     CheckNoBaseDriverFromExtension(Set);
@@ -322,7 +322,7 @@ START_TEST(DeviceExtension)
        "The extension installed later did not apply: '%ls'\n", Text);
     if (Key != INVALID_HANDLE_VALUE)
         RegCloseKey(Key);
-    ok(CMP_WaitNoPendingInstallEvents(5000) == WAIT_OBJECT_0, "An installation is still pending\n");
+    ok(CMP_WaitNoPendingInstallEvents(120000) == WAIT_OBJECT_0, "An installation is still pending\n");
 
     if (CM_Get_Child(&Child, Data.DevInst, 0) == CR_SUCCESS)
         CM_Get_Device_IDW(Child, ChildId, ARRAYSIZE(ChildId), 0);

@@ -768,6 +768,7 @@ ImmGetImeMenuItemsAW(
     if (!hIMC)
     {
         ERR("!hIMC\n");
+        SetLastError(ERROR_INVALID_HANDLE);
         return 0;
     }
 

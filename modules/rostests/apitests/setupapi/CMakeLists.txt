@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ClassPropertyAndLog.c
     AcpiDeviceCapabilities.c
     ClassAddProperty.c
     CfgMgr32EnumSubkeys.c
@@ -9,12 +10,17 @@ list(APPEND SOURCE
     DeviceDescription.c
     DeviceExtension.c
     DeviceInterfaceAlias.c
+    DeviceSecurityAlias.c
     DisabledService.c
+    NewClassInstall.c
+    InterfaceNeedsSection.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c
     DriverFilesNeedReboot.c
+    DriverInfoDetailIds.c
     DriverPackageSignerScore.c
+    DriverStoreDestination.c
     HalDeviceIds.c
     DevicePdoName.c
     DisableableParents.c
@@ -30,7 +36,9 @@ list(APPEND SOURCE
     NetInterfaceNames.c
     NewDeviceInstall.c
     ParentIdPrefix.c
+    PciBridgeInterrupt.c
     PciBridgeWindows.c
+    PciPortResources.c
     PciDebuggerDevice.c
     PciDeviceIds.c
     ProcessorDeviceIds.c

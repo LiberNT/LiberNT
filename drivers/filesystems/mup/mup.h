@@ -80,8 +80,11 @@ typedef struct _MUP_UNC
     PDEVICE_OBJECT DeviceObject;
     PFILE_OBJECT FileObject;
     ULONG ProviderOrder;
+    ULONG ProviderFlags;        /* FSRTL_UNC_PROVIDER_FLAGS of the registration */
     BOOLEAN MailslotsSupported;
     BOOLEAN Registered;
+    BOOLEAN QueryPathEx;        /* registered with its device object (FsRtlRegisterUncProviderEx/Ex2): queried with
+                                   IOCTL_REDIR_QUERY_PATH_EX on DeviceObject, which MUP references; no handle */
 } MUP_UNC, *PMUP_UNC;
 
 typedef struct _MUP_PFX

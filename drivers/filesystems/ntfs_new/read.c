@@ -35,7 +35,7 @@ NtfsInitializeStreamCache(_In_ PFileContextBlock FileCB,
                          FileCB);
     CcSetFileSizes(FileObject, FileSizes);
     CcSetReadAheadGranularity(FileObject, 0x40000);
-    FileObject->Flags |= FO_CACHE_SUPPORTED;
+    InterlockedOr((volatile LONG *)&FileObject->Flags, FO_CACHE_SUPPORTED);
 }
 
 /*
@@ -574,6 +574,155 @@ NtfsPostAsyncRead(
     return TRUE;
 }
 
+#define NTFS_ASYNC_READ_OWNER(Irp) ((ERESOURCE_THREAD)((ULONG_PTR)(Irp) | 3))
+
+static IO_COMPLETION_ROUTINE NtfsAsyncDirectReadCompletion;
+
+static
+NTSTATUS
+NTAPI
+NtfsAsyncDirectReadCompletion(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context)
+{
+    PERESOURCE Resource = (PERESOURCE)Context;
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    ASSERT(Resource != NULL);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Irp->IoStatus.Status != STATUS_PENDING);
+    ASSERT(IrpSp->MajorFunction == IRP_MJ_READ);
+
+    if (NT_SUCCESS(Irp->IoStatus.Status) && Irp->IoStatus.Information != IrpSp->Parameters.Read.Length)
+        Irp->IoStatus.Status = STATUS_DATA_ERROR;
+    if (!NT_SUCCESS(Irp->IoStatus.Status))
+        Irp->IoStatus.Information = 0;
+    ExReleaseResourceForThreadLite(Resource, NTFS_ASYNC_READ_OWNER(Irp));
+    return STATUS_CONTINUE_COMPLETION;
+}
+
+/*
+ * An overlapped non-cached read of a data stream that maps to one run of valid
+ * data goes to the device from the caller's thread and completes from the
+ * device's completion, so a caller can keep many reads in flight. The stream
+ * resource stays held shared, owned by the IRP, until the device completes it.
+ * Every other read takes the ordinary path.
+ */
+static
+BOOLEAN
+NtfsAsyncDirectRead(
+    _In_ PDEVICE_OBJECT VolumeDeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
+    PIO_STACK_LOCATION NextSp;
+    PFILE_OBJECT FileObject = IrpSp->FileObject;
+    PVolumeContextBlock VolCB;
+    PFileContextBlock FileCB;
+    PERESOURCE Resource;
+    NTFS_DIRECT_IO_MAP Map;
+    BOOLEAN Direct = FALSE;
+    NTSTATUS Status;
+    ULONG Length = IrpSp->Parameters.Read.Length;
+    LONGLONG Offset = IrpSp->Parameters.Read.ByteOffset.QuadPart;
+
+    if (VolumeDeviceObject == NtfsDiskFileSystemDeviceObject ||
+        Irp->Tail.Overlay.DriverContext[0] == NTFS_POSTED_READ ||
+        BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) ||
+        IrpSp->MinorFunction != IRP_MN_NORMAL ||
+        Length == 0 ||
+        Offset < 0 ||
+        !FileObject ||
+        !(BooleanFlagOn(Irp->Flags, IRP_NOCACHE) ||
+          BooleanFlagOn(FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING)) ||
+        IoIsOperationSynchronous(Irp))
+    {
+        return FALSE;
+    }
+
+    VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
+    FileCB = NtfsGetFileContext(FileObject);
+    if (!VolCB || !VolCB->DiskVolume || !VolCB->StorageDevice ||
+        !FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec ||
+        FileCB->RequestedType != TypeData ||
+        FileCB->LastAccessStampPending ||
+        ((NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY) && !FileCB->RequestedStream))
+    {
+        return FALSE;
+    }
+    if (FileCB->StreamCB && !FsRtlCheckLockForReadAccess(&FileCB->StreamCB->FileLock, Irp))
+        return FALSE;
+    if (!NT_SUCCESS(NtfsLockTransferBuffer(Irp, Length, IoWriteAccess)))
+        return FALSE;
+
+    Resource = NtfsGetMainResource(FileCB);
+    KeEnterCriticalRegion();
+    if (!ExAcquireResourceSharedLite(Resource, FALSE))
+    {
+        KeLeaveCriticalRegion();
+        return FALSE;
+    }
+
+    if (FileObject->SectionObjectPointer != NULL && FileObject->SectionObjectPointer->DataSectionObject != NULL)
+    {
+        IO_STATUS_BLOCK FlushIoStatus;
+        LARGE_INTEGER FlushOffset;
+
+        FlushOffset.QuadPart = Offset;
+        CcFlushCache(FileObject->SectionObjectPointer, &FlushOffset, Length, &FlushIoStatus);
+        if (!NT_SUCCESS(FlushIoStatus.Status))
+        {
+            ExReleaseResourceLite(Resource);
+            KeLeaveCriticalRegion();
+            return FALSE;
+        }
+    }
+
+    NtfsAcquireMetadata(VolCB);
+    Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+    if (NT_SUCCESS(Status))
+        Status = NtfsMapDirectIo(VolCB, FileCB, Irp, (ULONGLONG)Offset, Length, IoWriteAccess, TRUE, &Map, &Direct);
+    NtfsReleaseMetadata(VolCB);
+
+    if (NT_SUCCESS(Status) && Direct && Map.RunCount == 1 && Map.Runs[0].Length == Length &&
+        Map.TransferLength == Length && Map.ValidLength == Length && Map.DataLength == Length)
+    {
+        Status = NtfsFlushDirectIoMap(VolCB, &Map);
+    }
+    else
+    {
+        Status = STATUS_UNSUCCESSFUL;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ExReleaseResourceLite(Resource);
+        KeLeaveCriticalRegion();
+        return FALSE;
+    }
+
+    ASSERT(ExIsResourceAcquiredSharedLite(Resource));
+    ASSERT(Map.Runs[0].DiskOffset % VolCB->BytesPerSector == 0);
+    ASSERT(MmGetMdlByteCount(Irp->MdlAddress) >= Length);
+    ExSetResourceOwnerPointer(Resource, (PVOID)NTFS_ASYNC_READ_OWNER(Irp));
+    KeLeaveCriticalRegion();
+
+    NextSp = IoGetNextIrpStackLocation(Irp);
+    NextSp->MajorFunction = IRP_MJ_READ;
+    NextSp->MinorFunction = 0;
+    NextSp->Flags = SL_OVERRIDE_VERIFY_VOLUME;
+    NextSp->Control = 0;
+    NextSp->FileObject = NULL;
+    NextSp->Parameters.Read.Length = Length;
+    NextSp->Parameters.Read.Key = 0;
+    NextSp->Parameters.Read.ByteOffset.QuadPart = (LONGLONG)Map.Runs[0].DiskOffset;
+    IoSetCompletionRoutine(Irp, NtfsAsyncDirectReadCompletion, Resource, TRUE, TRUE, TRUE);
+    IoMarkIrpPending(Irp);
+    (VOID)IoCallDriver(VolCB->StorageDevice, Irp);
+    return TRUE;
+}
+
 /* FUNCTIONS ****************************************************************/
 _Function_class_(IRP_MJ_READ)
 _Function_class_(DRIVER_DISPATCH)
@@ -582,8 +731,8 @@ NTAPI
 NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
+    if (NtfsAsyncDirectRead(VolumeDeviceObject, Irp))
+        return STATUS_PENDING;
     if (NtfsPostAsyncRead(VolumeDeviceObject, Irp))
         return STATUS_PENDING;
     /* Overview:

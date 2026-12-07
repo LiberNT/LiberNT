@@ -637,7 +637,7 @@ BootUiDialog(PCSTR Message, PCHAR Edit, ULONG Length)
     }
     UiKeepFirmwareScreen = FALSE;
     UiProgressBar.Show = FALSE;
-    Timer = MachSetInputTimer(300);
+    Timer = !Edit && MachSetInputTimer(300);
     while (Timer && !MachInputTimerExpired())
     {
         if (MachConsKbHit())
@@ -650,7 +650,7 @@ BootUiDialog(PCSTR Message, PCHAR Edit, ULONG Length)
     }
     MachSetInputTimer(0);
     Timer = FALSE;
-    while (MachConsKbHit())
+    while (!Edit && MachConsKbHit())
         MachConsGetCh();
     BootUiReadPointer(&Previous);
     Lines = BootUiParagraph(Message, 0, 0, Width - 48, 0, 0);
@@ -684,14 +684,14 @@ BootUiDialog(PCSTR Message, PCHAR Edit, ULONG Length)
         if (Edit)
         {
             BootUiRect(Left + 40 + ButtonWidth, ButtonY, ButtonWidth, 40, 6, BOOTUI_TEXT, Accept ? 40 : 14);
-            BootUiText(Left + 56 + ButtonWidth, ButtonY + 8, "Save", Size,
+            BootUiText(Left + 56 + ButtonWidth, ButtonY + 8, "Start", Size,
                        BOOTUI_TEXT, ButtonWidth - 32, MAXULONG);
         }
         if (Remaining > 0)
         {
             CHAR Countdown[80];
             RtlStringCbPrintfA(Countdown, sizeof(Countdown), "%s in %ld seconds",
-                               Accept ? "Save" : (Edit ? "Cancel" : "Back"), Remaining);
+                               Accept ? "Start" : (Edit ? "Cancel" : "Back"), Remaining);
             BootUiCentered(ButtonY - LineHeight - 4, Countdown, Size, BOOTUI_ACCENT);
         }
         else if (Lines > Visible)
@@ -790,32 +790,9 @@ BootUiDialog(PCSTR Message, PCHAR Edit, ULONG Length)
                 --Offset;
             if (Key == KEY_DOWN && Offset + Visible < Lines)
                 ++Offset;
-            if (!Edit)
-                continue;
-            if (Key == KEY_LEFT && Cursor)
-                --Cursor;
-            if (Key == KEY_RIGHT && Edit[Cursor])
-                ++Cursor;
-            if (Key == KEY_HOME)
-                Cursor = 0;
-            if (Key == KEY_END)
-                Cursor = (ULONG)strlen(Edit);
-            if (Key == KEY_DELETE && Edit[Cursor])
-                memmove(Edit + Cursor, Edit + Cursor + 1, strlen(Edit + Cursor));
         }
-        else if (Edit)
-        {
-            if (Key == KEY_BACKSPACE && Cursor)
-            {
-                --Cursor;
-                memmove(Edit + Cursor, Edit + Cursor + 1, strlen(Edit + Cursor));
-            }
-            else if (Key >= 32 && Key < 127 && strlen(Edit) + 1 < Length)
-            {
-                memmove(Edit + Cursor + 1, Edit + Cursor, strlen(Edit + Cursor) + 1);
-                Edit[Cursor++] = (CHAR)Key;
-            }
-        }
+        if (Edit)
+            BmUiEditKey(Edit, Length, &Cursor, Key, Extended);
     }
 }
 
@@ -1193,7 +1170,8 @@ BootUiDisplayMenu(PCSTR Header, PCSTR Footer, PCSTR Items[], ULONG Count,
             if (UiKeepFirmwareScreen)
             {
                 UiKeepFirmwareScreen = FALSE;
-                continue;
+                if (!Extended || Key != KEY_F10)
+                    continue;
             }
             if (Filter && Extended && Filter(Key, Menu.SelectedMenuItem, Context))
             {

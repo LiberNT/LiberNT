@@ -395,6 +395,84 @@ RtlpArm64DoPacAuth(
 #endif
 }
 
+static ULONG64
+RtlpArm64FpcsrFromMxcsr(
+    _In_ ULONG MxCsr)
+{
+    ULONG Fpcr = 0, Fpsr = 0;
+
+    if (MxCsr & 0x0001) Fpsr |= 0x0001;
+    if (MxCsr & 0x0002) Fpsr |= 0x0080;
+    if (MxCsr & 0x0004) Fpsr |= 0x0002;
+    if (MxCsr & 0x0008) Fpsr |= 0x0004;
+    if (MxCsr & 0x0010) Fpsr |= 0x0008;
+    if (MxCsr & 0x0020) Fpsr |= 0x0010;
+
+    if (MxCsr & 0x0040) Fpcr |= 0x00080000;
+    if (!(MxCsr & 0x0080)) Fpcr |= 0x00000100;
+    if (!(MxCsr & 0x0100)) Fpcr |= 0x00008000;
+    if (!(MxCsr & 0x0200)) Fpcr |= 0x00000200;
+    if (!(MxCsr & 0x0400)) Fpcr |= 0x00000400;
+    if (!(MxCsr & 0x0800)) Fpcr |= 0x00000800;
+    if (!(MxCsr & 0x1000)) Fpcr |= 0x00001000;
+    if (MxCsr & 0x2000) Fpcr |= 0x00800000;
+    if (MxCsr & 0x4000) Fpcr |= 0x00400000;
+    if (MxCsr & 0x8000) Fpcr |= 0x01000000;
+    return Fpcr | ((ULONG64)Fpsr << 32);
+}
+
+static VOID
+RtlpArm64ContextFromEcContext(
+    _Out_ PCONTEXT Context,
+    _In_ const ARM64EC_NT_CONTEXT *EcContext)
+{
+    ULONG64 FpCsr;
+    ULONG Flags = CONTEXT_ARM64;
+
+    if (EcContext->ContextFlags & CONTEXT_AMD64_CONTROL & ~CONTEXT_AMD64) Flags |= CONTEXT_ARM64_CONTROL;
+    if (EcContext->ContextFlags & CONTEXT_AMD64_INTEGER & ~CONTEXT_AMD64) Flags |= CONTEXT_ARM64_INTEGER;
+    if (EcContext->ContextFlags & CONTEXT_AMD64_FLOATING_POINT & ~CONTEXT_AMD64) Flags |= CONTEXT_ARM64_FLOATING_POINT;
+
+    RtlZeroMemory(Context, sizeof(*Context));
+    Context->ContextFlags = Flags;
+    if (EcContext->AMD64_EFlags & 0x0001) Context->Cpsr |= 0x20000000;
+    if (EcContext->AMD64_EFlags & 0x0040) Context->Cpsr |= 0x40000000;
+    if (EcContext->AMD64_EFlags & 0x0080) Context->Cpsr |= 0x80000000;
+    if (EcContext->AMD64_EFlags & 0x0100) Context->Cpsr |= 0x00200000;
+    if (EcContext->AMD64_EFlags & 0x0800) Context->Cpsr |= 0x10000000;
+    Context->X0 = EcContext->X0;
+    Context->X1 = EcContext->X1;
+    Context->X2 = EcContext->X2;
+    Context->X3 = EcContext->X3;
+    Context->X4 = EcContext->X4;
+    Context->X5 = EcContext->X5;
+    Context->X6 = EcContext->X6;
+    Context->X7 = EcContext->X7;
+    Context->X8 = EcContext->X8;
+    Context->X9 = EcContext->X9;
+    Context->X10 = EcContext->X10;
+    Context->X11 = EcContext->X11;
+    Context->X12 = EcContext->X12;
+    Context->X15 = EcContext->X15;
+    Context->X16 = EcContext->X16_0 | ((ULONG64)EcContext->X16_1 << 16) | ((ULONG64)EcContext->X16_2 << 32) | ((ULONG64)EcContext->X16_3 << 48);
+    Context->X17 = EcContext->X17_0 | ((ULONG64)EcContext->X17_1 << 16) | ((ULONG64)EcContext->X17_2 << 32) | ((ULONG64)EcContext->X17_3 << 48);
+    Context->X19 = EcContext->X19;
+    Context->X20 = EcContext->X20;
+    Context->X21 = EcContext->X21;
+    Context->X22 = EcContext->X22;
+    Context->X25 = EcContext->X25;
+    Context->X26 = EcContext->X26;
+    Context->X27 = EcContext->X27;
+    Context->Fp = EcContext->Fp;
+    Context->Lr = EcContext->Lr;
+    Context->Sp = EcContext->Sp;
+    Context->Pc = EcContext->Pc;
+    RtlCopyMemory(Context->V, EcContext->V, sizeof(EcContext->V));
+    FpCsr = RtlpArm64FpcsrFromMxcsr(EcContext->AMD64_MxCsr);
+    Context->Fpcr = (ULONG)FpCsr;
+    Context->Fpsr = (ULONG)(FpCsr >> 32);
+}
+
 static VOID
 RtlpArm64ProcessUnwindCodes(
     _In_ PBYTE Ptr,
@@ -497,6 +575,20 @@ RtlpArm64ProcessUnwindCodes(
             }
             *Context = *SrcContext;
             Context->ContextFlags = Flags | (SrcContext->ContextFlags & CONTEXT_UNWOUND_TO_CALL);
+            *FinalPcFromLr = FALSE;
+        }
+        else if (*Ptr == 0xeb)
+        {
+            ULONG Flags = Context->ContextFlags & ~CONTEXT_UNWOUND_TO_CALL;
+            PARM64EC_NT_CONTEXT SrcContext = (PARM64EC_NT_CONTEXT)(ULONG_PTR)Context->Sp;
+
+            RtlpArm64ContextFromEcContext(Context, SrcContext);
+            Context->ContextFlags = Flags | (SrcContext->ContextFlags & CONTEXT_UNWOUND_TO_CALL);
+            if (ContextPointers)
+            {
+                for (i = 0; i < 8; i++)
+                    (&ContextPointers->D8)[i] = &SrcContext->V[8 + i].Low;
+            }
             *FinalPcFromLr = FALSE;
         }
         else if (*Ptr == 0xec)

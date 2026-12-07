@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Muokkaa päivämäärää/&aikaa", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "Muokkaa ilmo&ituksia...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "&Limitä ikkunat", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Näytä ikkunat &päällekkäin", ID_SHELL_CMD_TILE_WND_H

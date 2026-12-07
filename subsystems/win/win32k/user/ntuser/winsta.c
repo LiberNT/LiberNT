@@ -21,6 +21,7 @@ DBG_DEFAULT_CHANNEL(UserWinsta);
 
 /* Winlogon SAS window */
 HWND hwndSAS = NULL;
+ULONG gulRemoteSessionId = MAXULONG;
 
 /* Full path to WindowStations directory */
 
@@ -125,6 +126,21 @@ IntNotifySessionChange(ULONG Event, ULONG SessionId)
         return FALSE;
     }
 
+    switch (Event)
+    {
+        case WTS_CONSOLE_CONNECT:
+            gulRemoteSessionId = MAXULONG;
+            RtlSetActiveConsoleId(SessionId);
+            break;
+        case WTS_CONSOLE_DISCONNECT:
+            if (RtlGetActiveConsoleId() == SessionId)
+                RtlSetActiveConsoleId(MAXULONG);
+            break;
+        case WTS_REMOTE_CONNECT:
+            gulRemoteSessionId = SessionId;
+            break;
+    }
+
     for (Entry = SessionNotificationList.Flink; Entry != &SessionNotificationList; Entry = Entry->Flink)
     {
         PSESSION_NOTIFICATION Notification = CONTAINING_RECORD(Entry, SESSION_NOTIFICATION, Entry);
@@ -133,7 +149,7 @@ IntNotifySessionChange(ULONG Event, ULONG SessionId)
         if ((Window->state & WNDS_DESTROYED) || (Window->head.pti->TIF_flags & TIF_INCLEANUP))
             continue;
         if (Notification->Flags || PsGetProcessSessionId(Window->head.pti->ppi->peProcess) == SessionId)
-            UserPostMessage(UserHMGetHandle(Window), WM_WTSSESSION_CHANGE, Event, SessionId);
+            UserSendNotifyMessage(UserHMGetHandle(Window), WM_WTSSESSION_CHANGE, Event, SessionId);
     }
     return TRUE;
 }
@@ -1000,8 +1016,7 @@ IntCreateWindowStation(
             InitCursorImpl();
 
         UserCreateSystemThread(ST_DESKTOP_THREAD);
-        if (Session == gpDisplaySession)
-            UserCreateSystemThread(ST_RIT);
+        UserCreateSystemThread(ST_RIT);
 
         /* Desktop functions require the desktop thread running so wait for it to initialize */
         UserLeaveCo();

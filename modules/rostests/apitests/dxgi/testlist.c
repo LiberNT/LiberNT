@@ -19,6 +19,7 @@ extern void func_kmt_outputdupl(void);
 extern void func_offer_resources(void);
 extern void func_subresource_surface(void);
 extern void func_feature_support(void);
+extern void func_share_rules(void);
 extern void func_shared_dimensions(void);
 extern void func_keyedmutex_kill(void);
 extern void func_d3d10_bindings(void);
@@ -32,6 +33,7 @@ extern void func_composition(void);
 extern void func_composition_damage(void);
 extern void func_composition_source(void);
 extern void func_hwnd_source(void);
+extern void func_frameless_present(void);
 extern void func_hwnd_damage(void);
 extern void func_composition_lifetime(void);
 extern void func_texture_dimensions(void);
@@ -49,6 +51,7 @@ extern void func_software_adapter(void);
 extern void func_first_adapter(void);
 extern void func_adapter_topology(void);
 extern void func_swapchain_upload(void);
+extern void func_tearing_present(void);
 
 const struct test winetest_testlist[] =
 {
@@ -70,6 +73,7 @@ const struct test winetest_testlist[] =
     { "offer_resources", func_offer_resources },
     { "subresource_surface", func_subresource_surface },
     { "feature_support", func_feature_support },
+    { "share_rules", func_share_rules },
     { "shared_dimensions", func_shared_dimensions },
     { "keyedmutex_kill", func_keyedmutex_kill },
     { "d3d10_bindings", func_d3d10_bindings },
@@ -83,6 +87,7 @@ const struct test winetest_testlist[] =
     { "composition_damage", func_composition_damage },
     { "composition_source", func_composition_source },
     { "hwnd_source", func_hwnd_source },
+    { "frameless_present", func_frameless_present },
     { "hwnd_damage", func_hwnd_damage },
     { "composition_lifetime", func_composition_lifetime },
     { "texture_dimensions", func_texture_dimensions },
@@ -100,5 +105,6 @@ const struct test winetest_testlist[] =
     { "first_adapter", func_first_adapter },
     { "adapter_topology", func_adapter_topology },
     { "swapchain_upload", func_swapchain_upload },
+    { "tearing_present", func_tearing_present },
     { 0, 0 }
 };

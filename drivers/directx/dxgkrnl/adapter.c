@@ -110,6 +110,13 @@ NTAPI
 InbvGetGopFrameBufferInfo(
     _Out_ PLOADER_PARAMETER_FRAMEBUFFER FrameBufferInfo);
 
+BOOLEAN
+NTAPI
+InbvGetGopPciLocation(
+    _Out_ PULONG Segment,
+    _Out_ PULONG BusNumber,
+    _Out_ PULONG Address);
+
 NTSTATUS
 NTAPI
 InbvSetVirtualFrameBuffer(
@@ -760,7 +767,7 @@ DxgkpSetBasicDisplayUiSuppressed(
         return;
 
     IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
-    DXGKRNL_INFO("BASICDISPLAY_UI: adapter %p device UI %s\n",
+    DXGKRNL_TRACE("BASICDISPLAY_UI: adapter %p device UI %s\n",
                  Adapter,
                  Suppressed ? "suppressed" : "restored");
 }
@@ -1336,7 +1343,9 @@ DxgkpInbvResetDisplay(
     UNREFERENCED_PARAMETER(Cols);
     UNREFERENCED_PARAMETER(Rows);
 
-    DxgkpEnableSystemDisplay();
+    /* Only a stop (debugger, NMI) takes the display; a reboot comes after the adapter was powered down */
+    if (DxgkPostDisplayCoreResetTakesDisplay(KeGetCurrentIrql()))
+        DxgkpEnableSystemDisplay();
     return TRUE;
 }
 
@@ -6329,12 +6338,16 @@ DxgkpSetPowerComponentFState(
     if (!DxgkAcquireKmdCall(Adapter))
         return STATUS_DEVICE_NOT_READY;
 
+    DxgkpSharedPowerNotifyFState(Adapter, Component, FState, TRUE);
     Status = DXGK_CB_FULL(Adapter, DxgkDdiSetPowerComponentFState)(
                  Adapter->MiniportDeviceContext, (UINT)Component, (UINT)FState);
     DxgkReleaseKmdCall(Adapter);
 
     if (NT_SUCCESS(Status))
+    {
         InterlockedExchange(&Adapter->PowerComponents[Component].LastFState, (LONG)FState);
+        DxgkpSharedPowerNotifyFState(Adapter, Component, FState, FALSE);
+    }
     return Status;
 }
 
@@ -6589,7 +6602,7 @@ DxgkpInitializePowerManagement(
         /* A miniport with no runtime power components answers with a failure
          * status; BasicDisplay returns STATUS_NOT_IMPLEMENTED.  That is not
          * an adapter-start error. */
-        DXGKRNL_INFO("PoFx: no runtime power components 0x%08lX\n", Status);
+        DXGKRNL_TRACE("PoFx: no runtime power components 0x%08lX\n", Status);
         return STATUS_SUCCESS;
     }
     if (ComponentCount == 0)
@@ -6827,6 +6840,8 @@ DxgkpStopRuntimePowerManagement(
     POHANDLE Handle;
 
     PAGED_CODE();
+
+    DxgkpSharedPowerShutdown(Adapter);
 
     Handle = Adapter->PoFxHandle;
     if (Handle == NULL)
@@ -11213,13 +11228,13 @@ DxgkCbMapMemory(
     Adapter = DxgkpHandleToAdapter(DeviceHandle);
     if (Adapter == NULL)
         return STATUS_INVALID_HANDLE;
-    if (CacheType < MmNonCached || CacheType > MmWriteCombined || !DxgkAdapterMapRangeAssigned(Adapter->TranslatedResources, TranslatedAddress, Length, InIoSpace))
+    if (CacheType < MmNonCached || CacheType > MmWriteCombined || !DxgkAdapterMapRangeAssigned(Adapter->TranslatedResources, TranslatedAddress, Length, InIoSpace, MapToUserMode))
     {
         /* A refused mapping is how a miniport loses an aperture it needs, and
          * the caller only sees STATUS_INVALID_PARAMETER. */
         DXGKRNL_ERR("DxgkCbMapMemory: refused adapter %p PA=0x%I64X len=0x%lX "
-                    "io=%d cache=%d (not in the adapter's translated resources)\n",
-                    Adapter, TranslatedAddress.QuadPart, Length, InIoSpace, CacheType);
+                    "io=%d user=%d cache=%d (invalid range or not in the adapter's translated resources)\n",
+                    Adapter, TranslatedAddress.QuadPart, Length, InIoSpace, MapToUserMode, CacheType);
         ExReleaseRundownProtection(&Adapter->ReverseCallbackRundownRef);
         return STATUS_INVALID_PARAMETER;
     }
@@ -12935,7 +12950,16 @@ DxgkpIsPostDisplayDevice(
     ULONG BytesPerPixel;
     ULONG ResultLength;
     GUID BusType;
+    BOOLEAN HasBusType;
     BOOLEAN AcpiEnumerated;
+    BOOLEAN FirmwareKnown;
+    BOOLEAN AdapterKnown = FALSE;
+    ULONG FirmwareSegment = 0;
+    ULONG FirmwareBus = 0;
+    ULONG FirmwareAddress = 0;
+    ULONG AdapterBus = 0;
+    ULONG AdapterAddress = 0;
+    DXGK_POST_LOCATION Location;
 
     PAGED_CODE();
 
@@ -12947,15 +12971,49 @@ DxgkpIsPostDisplayDevice(
     }
 
     BytesPerPixel = (Fb.PixelFormat < 8) ? 4 : (Fb.PixelFormat + 7) / 8;
-    AcpiEnumerated = Adapter->PhysicalDeviceObject != NULL &&
-                     NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject,
-                                                    DevicePropertyBusTypeGuid,
-                                                    sizeof(BusType),
-                                                    &BusType,
-                                                    &ResultLength)) &&
+    HasBusType = Adapter->PhysicalDeviceObject != NULL &&
+                 NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject,
+                                                DevicePropertyBusTypeGuid,
+                                                sizeof(BusType),
+                                                &BusType,
+                                                &ResultLength));
+    AcpiEnumerated = HasBusType &&
                      (IsEqualGUID(&BusType, &GUID_BUS_TYPE_ACPI) ||
                       /* Device-tree platform devices are enumerated by the HAL the way ACPI ones are on Windows. */
                       IsEqualGUID(&BusType, &GUID_BUS_TYPE_INTERNAL));
+    FirmwareKnown = InbvGetGopPciLocation(&FirmwareSegment, &FirmwareBus, &FirmwareAddress);
+    if (FirmwareKnown && HasBusType && IsEqualGUID(&BusType, &GUID_BUS_TYPE_PCI))
+    {
+        AdapterKnown = NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject,
+                                                      DevicePropertyBusNumber,
+                                                      sizeof(AdapterBus),
+                                                      &AdapterBus,
+                                                      &ResultLength)) &&
+                       NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject,
+                                                      DevicePropertyAddress,
+                                                      sizeof(AdapterAddress),
+                                                      &AdapterAddress,
+                                                      &ResultLength));
+    }
+    Location = DxgkAdapterPostLocation(FirmwareKnown,
+                                       FirmwareSegment,
+                                       FirmwareBus,
+                                       FirmwareAddress,
+                                       AdapterKnown,
+                                       AdapterBus,
+                                       AdapterAddress);
+    DXGKRNL_INFO("DxgkpIsPostDisplayDevice: adapter %p firmware %lu:%02lx:%02lx.%lx (%d) adapter %02lx:%02lx.%lx (%d) location %d\n",
+                  Adapter,
+                  FirmwareSegment,
+                  FirmwareBus,
+                  FirmwareAddress >> 16,
+                  FirmwareAddress & 0xFFFF,
+                  FirmwareKnown,
+                  AdapterBus,
+                  AdapterAddress >> 16,
+                  AdapterAddress & 0xFFFF,
+                  AdapterKnown,
+                  Location);
     if (AcpiEnumerated)
     {
         RTL_QUERY_REGISTRY_TABLE QueryTable[2];
@@ -12975,7 +13033,8 @@ DxgkpIsPostDisplayDevice(
     return DxgkAdapterIsPostDevice(Adapter->TranslatedResources,
                                    Fb.FrameBufferBase,
                                    (ULONGLONG)Fb.PixelsPerScanLine * BytesPerPixel * Fb.VerticalResolution,
-                                   AcpiEnumerated);
+                                   AcpiEnumerated,
+                                   Location);
 }
 
 /*
@@ -13341,7 +13400,7 @@ Complete:
     AcquireCount = InterlockedIncrement(&Claimant->PostDisplayAcquireCount);
     if (AcquireCount <= 8 || !NT_SUCCESS(Status))
     {
-        DXGKRNL_INFO("DxgkCbAcquirePostDisplayOwnership #%ld: claimant=%p "
+        DXGKRNL_TRACE("DxgkCbAcquirePostDisplayOwnership #%ld: claimant=%p "
                     "owner=%p -> status=0x%08lx %lux%lu pitch=%lu fmt=%d "
                     "pa=0x%I64x fbstate=%d\n",
                     AcquireCount, Claimant, PreviousOwner, Status,
@@ -14052,7 +14111,10 @@ DxgkpCompleteAdapterStart(
     KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
     DxgkpCompletePostDisplayHandoff(Adapter, Status, Restartable);
     if (QueueHotPlug)
+    {
+        DxgkpSharedPowerEnableInterface(Adapter);
         (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
+    }
 }
 
 typedef struct _DXGKP_ADAPTER_START_PROGRESS
@@ -15305,7 +15367,10 @@ DxgkAdapterStart(
         NTSTATUS PowerStatus = DxgkpInitializePowerManagement(Adapter);
 
         if (NT_SUCCESS(PowerStatus))
+        {
+            DxgkpSharedPowerRegisterInterface(Adapter);
             DxgkpStartRuntimePowerManagement(Adapter);
+        }
         else
         {
             DXGKRNL_WARN("DxgkAdapterStart: runtime power management unavailable 0x%08lX\n",
@@ -18211,6 +18276,8 @@ DxgkpAddDeviceRegistered(
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeSpinLock(&Adapter->DmaBufferCacheLock);
     KeInitializeSpinLock(&Adapter->TdrHistoryLock);
+    KeInitializeSpinLock(&Adapter->SharedPowerLock);
+    InitializeListHead(&Adapter->SharedPowerRegistrations);
     KeInitializeMutex(&Adapter->AdapterMutex, 0);
     KeInitializeMutex(&Adapter->StablePowerMutex, 0);
     KeInitializeMutex(&Adapter->VidPnMutex, 0);

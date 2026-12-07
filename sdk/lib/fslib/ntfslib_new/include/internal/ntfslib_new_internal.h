@@ -2052,6 +2052,12 @@ public:
                     _In_ INT8   ClustersPerFileRecord);
     ~MasterFileTable();
 
+    BOOLEAN
+    IsInitialized() const
+    {
+        return MFTFile != NULL && MFTDataAttr != NULL;
+    }
+
     NTSTATUS
     WriteFileRecordToMFT(_In_ PFileRecord File);
 

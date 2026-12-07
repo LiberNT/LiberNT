@@ -295,8 +295,8 @@ static void Native12CopyLocation(const D3D12_TEXTURE_COPY_LOCATION *location,
     if (location->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT)
     {
         const D3D12_SUBRESOURCE_FOOTPRINT &footprint = location->PlacedFootprint.Footprint;
-        Native12FormatInfo format = {};
-        Native12GetFormatInfo(footprint.Format, &format);
+        struct d3d12_format_info format = {};
+        d3d12_format_get_info(footprint.Format, &format);
         if (!format.block_width) format.block_width = 1;
         if (!format.block_height) format.block_height = 1;
         UINT rows = (footprint.Height + format.block_height - 1) / format.block_height;
@@ -1236,12 +1236,12 @@ void STDMETHODCALLTYPE Native12CommandList::IASetIndexBufferStripCutValue(D3D12_
 void STDMETHODCALLTYPE Native12CommandList::SetProgram(const D3D12_SET_PROGRAM_DESC *) {}
 void STDMETHODCALLTYPE Native12CommandList::DispatchGraph(const D3D12_DISPATCH_GRAPH_DESC *) {}
 
-HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList(UINT, D3D12_COMMAND_LIST_TYPE type,
+HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList(UINT node_mask, D3D12_COMMAND_LIST_TYPE type,
         ID3D12CommandAllocator *allocator, ID3D12PipelineState *initial_state, REFIID iid, void **out)
 {
-    if (!allocator || !out) return E_INVALIDARG;
-    *out = NULL;
-    if (static_cast<Native12CommandAllocator *>(allocator)->type != type) return E_INVALIDARG;
+    HRESULT check = d3d12_runtime_check_command_list(&validation, node_mask, type, allocator != NULL,
+            allocator ? static_cast<Native12CommandAllocator *>(allocator)->type : type, out);
+    if (check != S_OK) return check;
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
     {
         Native12VideoDecodeCommandList *video = new Native12VideoDecodeCommandList(this);
@@ -1279,16 +1279,12 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList(UINT, D3D12_COMMAND_
 
 HRESULT STDMETHODCALLTYPE Native12Device::CreateHeap(const D3D12_HEAP_DESC *desc, REFIID iid, void **out)
 {
-    if (out) *out = NULL;
-    if (!desc || !desc->SizeInBytes || (desc->Flags & D3D12_HEAP_FLAG_ALLOW_DISPLAY)) return E_INVALIDARG;
-    if (FAILED(ValidateHeapProperties(&desc->Properties, desc->Flags))) return E_INVALIDARG;
-    if (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT
-            && desc->Alignment != D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT)
-        return E_INVALIDARG;
+    HRESULT hr = d3d12_runtime_check_heap(&validation, desc, out);
+    if (hr != S_OK) return hr;
     Native12Heap *heap = new Native12Heap(this);
     if (!heap) return E_OUTOFMEMORY;
-    HRESULT hr = heap->Initialize(desc);
-    if (SUCCEEDED(hr)) hr = out ? heap->QueryInterface(iid, out) : S_FALSE;
+    hr = heap->Initialize(desc);
+    if (SUCCEEDED(hr)) hr = heap->QueryInterface(iid, out);
     heap->Release();
     return hr;
 }
@@ -1304,10 +1300,9 @@ HRESULT Native12Device::CreatePlacedResourceRegion(ID3D12Heap *heap, UINT64 offs
         D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE *clear_value, const D3D12_MIP_REGION *mip_region,
         REFIID iid, void **out, const Native12CreationLayout *layout)
 {
-    if (out) *out = NULL;
-    if (!heap || !desc) return E_INVALIDARG;
-    HRESULT hr = Native12ValidateResource(static_cast<Native12Heap *>(heap)->desc.Properties.Type, desc,
-            initial_state, clear_value);
+    HRESULT hr = d3d12_runtime_check_placed_resource(&validation, heap != NULL,
+            heap ? static_cast<Native12Heap *>(heap)->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT, desc, initial_state,
+            clear_value, out);
     if (FAILED(hr)) return hr;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
@@ -1317,7 +1312,7 @@ HRESULT Native12Device::CreatePlacedResourceRegion(ID3D12Heap *heap, UINT64 offs
             clear_value);
     resource->creation_layout = NULL;
     if (SUCCEEDED(hr)) DredTrack(resource);
-    if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : S_FALSE;
+    if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : E_UNEXPECTED;
     resource->Release();
     return hr;
 }
@@ -1332,11 +1327,7 @@ HRESULT Native12Device::CreateReservedResourceRegion(const D3D12_RESOURCE_DESC *
         D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE *clear_value, REFIID iid, void **out,
         const Native12CreationLayout *layout)
 {
-    if (out) *out = NULL;
-    if (!desc) return E_INVALIDARG;
-    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc->Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE)
-        return E_INVALIDARG;
-    HRESULT hr = Native12ValidateResource(D3D12_HEAP_TYPE_DEFAULT, desc, initial_state, clear_value);
+    HRESULT hr = d3d12_runtime_check_reserved_resource(&validation, desc, initial_state, clear_value, out);
     if (FAILED(hr)) return hr;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
@@ -1607,12 +1598,12 @@ HRESULT STDMETHODCALLTYPE Native12QueryHeap::QueryInterface(REFIID iid, void **o
 HRESULT STDMETHODCALLTYPE Native12Device::CreateQueryHeap(const D3D12_QUERY_HEAP_DESC *desc, REFIID iid,
         void **out)
 {
-    if (out) *out = NULL;
-    if (!desc || !desc->Count) return E_INVALIDARG;
+    HRESULT check = d3d12_runtime_check_query_heap(&validation, desc, out);
+    if (check != S_OK) return check;
     Native12QueryHeap *heap = new Native12QueryHeap(this);
     if (!heap) return E_OUTOFMEMORY;
     HRESULT hr = heap->Initialize(desc);
-    if (SUCCEEDED(hr)) hr = out ? heap->QueryInterface(iid, out) : S_FALSE;
+    if (SUCCEEDED(hr)) hr = heap->QueryInterface(iid, out);
     heap->Release();
     return hr;
 }
@@ -1701,27 +1692,42 @@ HRESULT STDMETHODCALLTYPE Native12CommandSignature::QueryInterface(REFIID iid, v
     return E_NOINTERFACE;
 }
 
+static const struct d3d12_runtime_root_signature *Native12RuntimeRoot(const Native12RootSignature *root,
+        struct d3d12_runtime_root_signature *storage)
+{
+    if (!root) return NULL;
+    storage->parameter_count = root->parameter_count;
+    for (UINT i = 0; i < root->parameter_count; ++i)
+    {
+        storage->parameter_types[i] = root->parameter_types[i];
+        storage->parameter_constants[i] = root->parameter_constants[i];
+    }
+    return storage;
+}
+
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *desc,
         ID3D12RootSignature *root_signature, REFIID iid, void **out)
 {
-    if (out) *out = NULL;
-    if (!desc || !desc->NumArgumentDescs || !desc->pArgumentDescs) return E_INVALIDARG;
+    struct d3d12_runtime_root_signature root;
+    HRESULT check = d3d12_runtime_check_command_signature(&validation, desc,
+            Native12RuntimeRoot(static_cast<Native12RootSignature *>(root_signature), &root), out);
+    if (check != S_OK) return check;
     Native12CommandSignature *signature = new Native12CommandSignature(this);
     if (!signature) return E_OUTOFMEMORY;
     HRESULT hr = signature->Initialize(desc, root_signature);
-    if (SUCCEEDED(hr)) hr = out ? signature->QueryInterface(iid, out) : S_FALSE;
+    if (SUCCEEDED(hr)) hr = signature->QueryInterface(iid, out);
     signature->Release();
     return hr;
 }
 
 static void Native12TileShape(const D3D12_RESOURCE_DESC *desc, D3D12_TILE_SHAPE *shape)
 {
-    Native12FormatInfo format = {};
+    struct d3d12_format_info format = {};
     shape->WidthInTexels = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
     shape->HeightInTexels = 1;
     shape->DepthInTexels = 1;
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) return;
-    Native12GetFormatInfo(desc->Format, &format);
+    d3d12_format_get_info(desc->Format, &format);
     UINT block_bits = format.block_bytes * 8;
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
     {

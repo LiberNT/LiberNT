@@ -83,7 +83,7 @@ typedef struct _MI_PFN_LIST
 {
     ULONG Head;
     ULONG Tail;
-    ULONG64 Count;
+    volatile LONG64 Count;
 } MI_PFN_LIST, *PMI_PFN_LIST;
 
 typedef struct MI_CACHE_ALIGNED _MI_PFN_SHARD
@@ -222,6 +222,8 @@ NTSTATUS MiPfnSetCacheFrames(_Inout_ PMI_PFN_DATABASE Db, _In_reads_(Count) cons
                          _In_ ULONG Flags);
 KIRQL MiPfnLock(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame);
 VOID MiPfnUnlock(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame, _In_ KIRQL OldIrql);
+VOID MiPfnLockAtDispatch(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame);
+VOID MiPfnUnlockAtDispatch(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame);
 VOID MiPfnSetModified(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame);
 ULONG MiPfnMarkMappedPagesModified(_Inout_ PMI_PFN_DATABASE Db, _In_ PMI_PTE *Slots, _In_ ULONG Count);
 VOID MiPfnShareIncrement(_Inout_ PMI_PFN_DATABASE Db, _In_ ULONG Frame);

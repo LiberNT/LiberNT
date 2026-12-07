@@ -190,7 +190,7 @@ TestCaptionButtons(VOID)
         if (Hit == HTCLOSE || Hit == HTSYSMENU || Hit == HTMAXBUTTON || Hit == HTMINBUTTON)
             First = Hit;
     }
-    todo_ros ok(First == HTCLOSE, "The first caption control from the left is %Id, expected HTCLOSE\n", First);
+    todo_ros ok(First == HTCLOSE, "The first caption control from the left is %Id, expected HTCLOSE\n", (INT_PTR)First);
     DestroyWindow(Window);
 }
 

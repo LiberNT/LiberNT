@@ -436,6 +436,41 @@ static void test_math(void)
     release_test_context(&test_context);
 }
 
+static void test_cast_vectorization(void)
+{
+    static const int uniforms[4] = {1000, 0, 0, 0};
+    struct test_context test_context;
+    ID3D10Blob *ps_code = NULL;
+    ID3D11Buffer *cb;
+    struct vec4 v;
+
+    static const char ps_source[] =
+        "uniform int4 i;\n"
+        "float4 main() : SV_TARGET\n"
+        "{\n"
+        "    int v = i.x;\n"
+        "    float f = (float)v;\n"
+        "    uint u = (uint)v;\n"
+        "    return float4(f, (float)(u % 512u), (float)(u / 512u), 0.0);\n"
+        "}";
+
+    if (!init_test_context(&test_context))
+        return;
+
+    ps_code = compile_shader(ps_source, "ps_4_0");
+    cb = create_buffer(test_context.device, D3D11_BIND_CONSTANT_BUFFER, sizeof(uniforms), uniforms);
+    ID3D11DeviceContext_PSSetConstantBuffers(test_context.immediate_context, 0, 1, &cb);
+    draw_quad(&test_context, ps_code);
+
+    v = get_color_vec4(&test_context, 0, 0);
+    ok(compare_vec4(&v, 1000.0f, 488.0f, 1.0f, 0.0f, 0),
+            "Got unexpected value {%.8e, %.8e, %.8e, %.8e}.\n", v.x, v.y, v.z, v.w);
+
+    ID3D11Buffer_Release(cb);
+    ID3D10Blob_Release(ps_code);
+    release_test_context(&test_context);
+}
+
 static void test_conditionals(void)
 {
     struct test_context test_context;
@@ -1217,6 +1252,7 @@ START_TEST(hlsl_d3d11)
 
     test_swizzle();
     test_math();
+    test_cast_vectorization();
     test_conditionals();
     test_trig();
     test_sampling();

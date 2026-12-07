@@ -470,6 +470,19 @@ LdrpResolveDllName(PWSTR DllPath,
                                 BufSize,
                                 FullDllName->Buffer,
                                 &BaseDllName->Buffer);
+    if (Length > BufSize && Length < UNICODE_STRING_MAX_BYTES)
+    {
+        RtlFreeHeap(LdrpHeap, 0, FullDllName->Buffer);
+        BufSize = Length;
+        FullDllName->Buffer = RtlAllocateHeap(LdrpHeap, 0, BufSize + sizeof(UNICODE_NULL));
+        if (!FullDllName->Buffer) return FALSE;
+        Length = RtlDosSearchPath_U(DllPath ? DllPath : LdrpDefaultPath.Buffer,
+                                    DllName,
+                                    NULL,
+                                    BufSize + sizeof(UNICODE_NULL),
+                                    FullDllName->Buffer,
+                                    &BaseDllName->Buffer);
+    }
 
     if (!Length || Length > BufSize)
     {
@@ -1030,8 +1043,6 @@ LdrpMapDll(IN PWSTR SearchPath OPTIONAL,
     PLDR_DATA_TABLE_ENTRY CandidateEntry, LdrEntry;
     ULONG_PTR CandidateBase, CandidateEnd;
     UNICODE_STRING OverlapDll;
-    BOOLEAN RelocatableDll = TRUE;
-    UNICODE_STRING IllegalDll;
     PVOID RelocData;
     ULONG RelocDataSize = 0;
     SECTION_IMAGE_INFORMATION ImageInformation;
@@ -1236,6 +1247,23 @@ SkipCheck:
     {
         DataImage = TRUE;
         Status = STATUS_SUCCESS;
+    }
+
+    if (sizeof(PVOID) == sizeof(ULONG64) &&
+        !DataImage &&
+        NtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
+    {
+        ULONG CorSize;
+        PIMAGE_COR20_HEADER CorHeader;
+
+        CorHeader = RtlImageDirectoryEntryToData(ViewBase, TRUE, IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR, &CorSize);
+        if (CorHeader && CorSize >= sizeof(*CorHeader) &&
+            CorHeader->cb >= sizeof(*CorHeader) &&
+            (CorHeader->Flags & (COMIMAGE_FLAGS_ILONLY | COMIMAGE_FLAGS_32BITREQUIRED | COMIMAGE_FLAGS_NATIVE_ENTRYPOINT)) == COMIMAGE_FLAGS_ILONLY)
+        {
+            DataImage = TRUE;
+            Status = STATUS_SUCCESS;
+        }
     }
 
 #ifdef _WIN64
@@ -1459,48 +1487,6 @@ SkipCheck:
                 }
             }
 
-            /* See if this is an Illegal DLL - IE: user32 and kernel32 */
-            RtlInitUnicodeString(&IllegalDll,L"user32.dll");
-            if (RtlEqualUnicodeString(&BaseDllName, &IllegalDll, TRUE))
-            {
-                /* Can't relocate user32 */
-                RelocatableDll = FALSE;
-            }
-            else
-            {
-                RtlInitUnicodeString(&IllegalDll, L"kernel32.dll");
-                if (RtlEqualUnicodeString(&BaseDllName, &IllegalDll, TRUE))
-                {
-                    /* Can't relocate kernel32 */
-                    RelocatableDll = FALSE;
-                }
-            }
-
-            /* Known DLLs are not allowed to be relocated */
-            if (KnownDll && !RelocatableDll)
-            {
-                /* Setup for hard error */
-                HardErrorParameters[0] = (ULONG_PTR)&IllegalDll;
-                HardErrorParameters[1] = (ULONG_PTR)&OverlapDll;
-
-                DPRINT1("Illegal DLL relocation! %wZ overlaps %wZ\n", &OverlapDll, &IllegalDll);
-
-                /* Raise the error */
-                ZwRaiseHardError(STATUS_ILLEGAL_DLL_RELOCATION,
-                                 2,
-                                 3,
-                                 HardErrorParameters,
-                                 OptionOk,
-                                 &Response);
-
-                /* If initializing, increase the error count */
-                if (LdrpInLdrInit) LdrpFatalHardErrorCount++;
-
-                /* Don't do relocation */
-                Status = STATUS_CONFLICTING_ADDRESSES;
-                goto FailRelocate;
-            }
-
             /* Change the protection to prepare for relocation */
             Status = LdrpSetProtection(ViewBase, FALSE);
 
@@ -1536,7 +1522,6 @@ SkipCheck:
                     Status = LdrpSetProtection(ViewBase, TRUE);
                 }
             }
-FailRelocate:
             /* Show debug message */
             if (ShowSnaps)
             {
@@ -2113,6 +2098,7 @@ LdrpCheckForLoadedDll(IN PWSTR DllPath,
     PLDR_DATA_TABLE_ENTRY CurEntry;
     BOOLEAN FullPath = FALSE;
     PWCHAR wc;
+    /* FIXME: a full path longer than NameBuf is never matched against the loaded modules */
     WCHAR NameBuf[266];
     UNICODE_STRING FullDllName, NtPathName, Wow64Suffix, LoadedSuffix;
     BOOLEAN HasWow64Suffix;
@@ -2672,14 +2658,25 @@ LdrpLoadDll(IN BOOLEAN Redirected,
     BOOLEAN GotExtension;
     WCHAR c;
     WCHAR NameBuffer[MAX_PATH + 6];
+    ULONG NameSize;
     UNICODE_STRING RawDllName;
     PLDR_DATA_TABLE_ENTRY LdrEntry;
     BOOLEAN OperationReference = FALSE;
 
     /* Save the Raw DLL Name */
-    if (DllName->Length >= sizeof(NameBuffer)) return STATUS_NAME_TOO_LONG;
-    RtlInitEmptyUnicodeString(&RawDllName, NameBuffer, sizeof(NameBuffer));
+    NameSize = DllName->Length + LdrApiDefaultExtension.Length + sizeof(UNICODE_NULL);
+    if (NameSize > UNICODE_STRING_MAX_BYTES) return STATUS_NAME_TOO_LONG;
+    if (NameSize <= sizeof(NameBuffer))
+    {
+        RtlInitEmptyUnicodeString(&RawDllName, NameBuffer, sizeof(NameBuffer));
+    }
+    else
+    {
+        RtlInitEmptyUnicodeString(&RawDllName, RtlAllocateHeap(RtlGetProcessHeap(), 0, NameSize), (USHORT)NameSize);
+        if (!RawDllName.Buffer) return STATUS_NO_MEMORY;
+    }
     RtlCopyUnicodeString(&RawDllName, DllName);
+    ASSERT(RawDllName.Length == DllName->Length);
 
     /* Find the extension, if present */
     /* NOTE: Access violation is expected here in some cases (Buffer[-1]) */
@@ -2703,8 +2700,8 @@ LdrpLoadDll(IN BOOLEAN Redirected,
     if (!GotExtension)
     {
         /* Check that we have space to add one */
-        if ((DllName->Length + LdrApiDefaultExtension.Length + sizeof(UNICODE_NULL)) >=
-            sizeof(NameBuffer))
+        if ((DllName->Length + LdrApiDefaultExtension.Length + sizeof(UNICODE_NULL)) >
+            RawDllName.MaximumLength)
         {
             /* No space to add the extension */
             DbgPrintEx(DPFLTR_LDR_ID,
@@ -2717,6 +2714,8 @@ LdrpLoadDll(IN BOOLEAN Redirected,
                        DllName,
                        DllName,
                        DllName->Length);
+            if (RawDllName.Buffer != NameBuffer)
+                RtlFreeHeap(RtlGetProcessHeap(), 0, RawDllName.Buffer);
             return STATUS_NAME_TOO_LONG;
         }
 
@@ -2748,7 +2747,7 @@ LdrpLoadDll(IN BOOLEAN Redirected,
             /* Map it */
             Status = LdrpMapDll(DllPath,
                                 DllPath,
-                                NameBuffer,
+                                RawDllName.Buffer,
                                 DllCharacteristics,
                                 Importer,
                                 LoadReason,
@@ -2887,6 +2886,9 @@ Done:
         /* Nothing found */
         *BaseAddress = NULL;
     }
+
+    if (RawDllName.Buffer != NameBuffer)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, RawDllName.Buffer);
 
     /* Return status */
     return Status;

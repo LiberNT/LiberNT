@@ -10,6 +10,7 @@
  */
 
 #include <precomp.h>
+#include <winreg.h>
 
 #include <math.h>
 #include <strsafe.h>
@@ -290,6 +291,120 @@ IntFontFamilyListUnique(FONTFAMILYINFO *InfoList, INT nCount,
     return nCount;
 }
 
+/* Split a FontSubstitutes name "Face,charset"; FALSE when no charset is given */
+static BOOL
+IntSplitSubstituteName(const WCHAR *pszEntry, WCHAR *pszFace, BYTE *pjCharSet)
+{
+    const WCHAR *pszComma = wcsrchr(pszEntry, L',');
+    SIZE_T cch;
+
+    if (!pszComma)
+        return FALSE;
+    cch = pszComma - pszEntry;
+    if (cch == 0 || cch >= LF_FACESIZE)
+        return FALSE;
+    RtlCopyMemory(pszFace, pszEntry, cch * sizeof(WCHAR));
+    pszFace[cch] = UNICODE_NULL;
+    *pjCharSet = (BYTE)wcstoul(pszComma + 1, NULL, 10);
+    return TRUE;
+}
+
+/* EnumFontFamilies also lists, right after a TrueType face, every FontSubstitutes alias whose target
+   is that face and whose two sides both name a charset ("Arial CYR,204" = "Arial,204"), under the
+   alias name and charset */
+static PFONTFAMILYINFO
+IntAddFontSubstituteAliases(PFONTFAMILYINFO Info, int *pCount)
+{
+    struct
+    {
+        WCHAR szFrom[LF_FACESIZE];
+        WCHAR szTo[LF_FACESIZE];
+        BYTE jCharSet;
+    } *pAliases = NULL;
+    WCHAR szName[2 * LF_FACESIZE], szData[2 * LF_FACESIZE], szTo[LF_FACESIZE];
+    DWORD cAliases = 0, cMax = 0, cchName, cbData, dwType, iValue;
+    PFONTFAMILYINFO NewInfo;
+    BYTE jToCharSet;
+    HKEY hKey;
+    int i, cNew, iOut;
+    DWORD j;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes",
+                      0, KEY_READ, &hKey) != ERROR_SUCCESS)
+    {
+        return Info;
+    }
+    for (iValue = 0;; iValue++)
+    {
+        cchName = _countof(szName);
+        cbData = sizeof(szData) - sizeof(WCHAR);
+        if (RegEnumValueW(hKey, iValue, szName, &cchName, NULL, &dwType, (LPBYTE)szData, &cbData) != ERROR_SUCCESS)
+            break;
+        if (dwType != REG_SZ)
+            continue;
+        szData[cbData / sizeof(WCHAR)] = UNICODE_NULL;
+        if (cAliases == cMax)
+        {
+            PVOID pNew;
+
+            cMax = cMax ? cMax * 2 : 32;
+            pNew = pAliases ? RtlReAllocateHeap(GetProcessHeap(), 0, pAliases, cMax * sizeof(*pAliases))
+                            : RtlAllocateHeap(GetProcessHeap(), 0, cMax * sizeof(*pAliases));
+            if (!pNew)
+                break;
+            pAliases = pNew;
+        }
+        if (IntSplitSubstituteName(szName, pAliases[cAliases].szFrom, &pAliases[cAliases].jCharSet) &&
+            IntSplitSubstituteName(szData, szTo, &jToCharSet))
+        {
+            StringCchCopyW(pAliases[cAliases].szTo, LF_FACESIZE, szTo);
+            cAliases++;
+        }
+    }
+    RegCloseKey(hKey);
+
+    cNew = 0;
+    for (i = 0; i < *pCount; i++)
+    {
+        if (!(Info[i].FontType & TRUETYPE_FONTTYPE))
+            continue;
+        for (j = 0; j < cAliases; j++)
+        {
+            if (!_wcsicmp(Info[i].EnumLogFontEx.elfLogFont.lfFaceName, pAliases[j].szTo))
+                cNew++;
+        }
+    }
+
+    NewInfo = cNew ? RtlAllocateHeap(GetProcessHeap(), 0, (*pCount + cNew) * sizeof(*Info)) : NULL;
+    if (NewInfo)
+    {
+        for (i = 0, iOut = 0; i < *pCount; i++)
+        {
+            NewInfo[iOut++] = Info[i];
+            if (!(Info[i].FontType & TRUETYPE_FONTTYPE))
+                continue;
+            for (j = 0; j < cAliases; j++)
+            {
+                if (_wcsicmp(Info[i].EnumLogFontEx.elfLogFont.lfFaceName, pAliases[j].szTo))
+                    continue;
+                ASSERT(iOut < *pCount + cNew);
+                NewInfo[iOut] = Info[i];
+                StringCchCopyW(NewInfo[iOut].EnumLogFontEx.elfLogFont.lfFaceName, LF_FACESIZE, pAliases[j].szFrom);
+                NewInfo[iOut].EnumLogFontEx.elfLogFont.lfCharSet = pAliases[j].jCharSet;
+                NewInfo[iOut].NewTextMetricEx.ntmTm.tmCharSet = pAliases[j].jCharSet;
+                iOut++;
+            }
+        }
+        ASSERT(iOut == *pCount + cNew);
+        RtlFreeHeap(GetProcessHeap(), 0, Info);
+        Info = NewInfo;
+        *pCount = iOut;
+    }
+    if (pAliases)
+        RtlFreeHeap(GetProcessHeap(), 0, pAliases);
+    return Info;
+}
+
 static int FASTCALL
 IntEnumFontFamilies(HDC Dc, const LOGFONTW *LogFont, PVOID EnumProc, LPARAM lParam,
                     DWORD dwFlags)
@@ -361,6 +476,8 @@ IntEnumFontFamilies(HDC Dc, const LOGFONTW *LogFont, PVOID EnumProc, LPARAM lPar
     /* Sort and remove redundant information */
     qsort(Info, FontFamilyCount, sizeof(*Info), IntFontFamilyCompare);
     FontFamilyCount = IntFontFamilyListUnique(Info, FontFamilyCount, &lfW, dwFlags);
+    if (!(dwFlags & IEFF_EXTENDED))
+        Info = IntAddFontSubstituteAliases(Info, &FontFamilyCount);
 
     /* call the callback */
     for (i = 0; i < FontFamilyCount; i++)

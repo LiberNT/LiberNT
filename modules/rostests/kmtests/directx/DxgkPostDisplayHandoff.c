@@ -62,20 +62,60 @@ DxgkPostDisplayTestPostDevice(VOID)
 
     FrameBuffer.QuadPart = 0xA0000000;
     ok_bool_true(DxgkAdapterIsPostDevice(DxgkPostDisplayTestBars(&Resources, 2, IntelBases, IntelLengths),
-                                         FrameBuffer, FrameBufferLength, FALSE),
+                                         FrameBuffer, FrameBufferLength, FALSE, DxgkPostLocationUnknown),
                  "the adapter whose BAR holds the firmware framebuffer is the POST device");
     ok_bool_false(DxgkAdapterIsPostDevice(DxgkPostDisplayTestBars(&Resources, 3, NvidiaBases, NvidiaLengths),
-                                          FrameBuffer, FrameBufferLength, FALSE),
+                                          FrameBuffer, FrameBufferLength, FALSE, DxgkPostLocationUnknown),
                   "a PCI adapter whose BARs miss the firmware framebuffer is not the POST device");
     ok_bool_true(DxgkAdapterIsPostDevice(DxgkPostDisplayTestBars(&Resources, 3, NvidiaBases, NvidiaLengths),
-                                         FrameBuffer, FrameBufferLength, TRUE),
+                                         FrameBuffer, FrameBufferLength, TRUE, DxgkPostLocationUnknown),
                  "an ACPI-enumerated display without a matching BAR is the POST device");
-    ok_bool_true(DxgkAdapterIsPostDevice(NULL, FrameBuffer, FrameBufferLength, FALSE),
+    ok_bool_true(DxgkAdapterIsPostDevice(NULL, FrameBuffer, FrameBufferLength, FALSE, DxgkPostLocationUnknown),
                  "an adapter without memory resources cannot be matched and stays a POST candidate");
     FrameBuffer.QuadPart = 0xAFFFF000;
     ok_bool_false(DxgkAdapterIsPostDevice(DxgkPostDisplayTestBars(&Resources, 2, IntelBases, IntelLengths),
-                                          FrameBuffer, FrameBufferLength, FALSE),
+                                          FrameBuffer, FrameBufferLength, FALSE, DxgkPostLocationUnknown),
                   "a framebuffer that runs past the end of the BAR is not inside it");
+}
+
+static
+VOID
+DxgkPostDisplayTestPciLocation(VOID)
+{
+    /* Meteor Lake mini PC: GOP 1920x1080 at 0x70800000 in stolen memory, outside every iGPU BAR. */
+    static const ULONGLONG MeteorLakeBases[] = { 0x6000000000ULL, 0x4000000000ULL };
+    static const ULONG MeteorLakeLengths[] = { 0x01000000, 0x10000000 };
+    static const ULONGLONG IntelBases[] = { 0xC3000000, 0xA0000000 };
+    static const ULONG IntelLengths[] = { 0x01000000, 0x10000000 };
+    POST_TEST_RESOURCES Resources;
+    PHYSICAL_ADDRESS FrameBuffer;
+    ULONGLONG FrameBufferLength = 7680ULL * 1080;
+
+    ok_eq_int(DxgkAdapterPostLocation(TRUE, 0, 0, 2 << 16, TRUE, 0, 2 << 16), DxgkPostLocationMatch);
+    ok_eq_int(DxgkAdapterPostLocation(TRUE, 0, 0, 2 << 16, TRUE, 0x55, 0), DxgkPostLocationMismatch);
+    ok_eq_int(DxgkAdapterPostLocation(TRUE, 0, 0, 2 << 16, TRUE, 0, (2 << 16) | 1), DxgkPostLocationMismatch);
+    ok_eq_int(DxgkAdapterPostLocation(TRUE, 0, 0, 2 << 16, TRUE, 0, 3 << 16), DxgkPostLocationMismatch);
+    ok_eq_int(DxgkAdapterPostLocation(FALSE, 0, 0, 2 << 16, TRUE, 0, 2 << 16), DxgkPostLocationUnknown);
+    ok_eq_int(DxgkAdapterPostLocation(TRUE, 0, 0, 2 << 16, FALSE, 0, 0), DxgkPostLocationUnknown);
+    ok_eq_int(DxgkAdapterPostLocation(TRUE, 1, 0, 2 << 16, TRUE, 0, 2 << 16), DxgkPostLocationUnknown);
+
+    FrameBuffer.QuadPart = 0x70800000;
+    ok_bool_false(DxgkAdapterIsPostDevice(DxgkPostDisplayTestBars(&Resources, 2, MeteorLakeBases, MeteorLakeLengths),
+                                          FrameBuffer, FrameBufferLength, FALSE, DxgkPostLocationUnknown),
+                  "without a firmware location a stolen-memory framebuffer matches no BAR");
+    ok_bool_true(DxgkAdapterIsPostDevice(DxgkPostDisplayTestBars(&Resources, 2, MeteorLakeBases, MeteorLakeLengths),
+                                         FrameBuffer, FrameBufferLength, FALSE, DxgkPostLocationMatch),
+                 "the adapter at the GOP controller's PCI location is the POST device");
+    ok_bool_false(DxgkAdapterIsPostDevice(DxgkPostDisplayTestBars(&Resources, 2, MeteorLakeBases, MeteorLakeLengths),
+                                          FrameBuffer, FrameBufferLength, TRUE, DxgkPostLocationMismatch),
+                  "a PCI adapter at another location is not the POST device");
+
+    FrameBuffer.QuadPart = 0xA0000000;
+    ok_bool_false(DxgkAdapterIsPostDevice(DxgkPostDisplayTestBars(&Resources, 2, IntelBases, IntelLengths),
+                                          FrameBuffer, FrameBufferLength, FALSE, DxgkPostLocationMismatch),
+                  "the firmware location wins over a BAR that happens to hold the framebuffer");
+    ok_bool_true(DxgkAdapterIsPostDevice(NULL, FrameBuffer, FrameBufferLength, FALSE, DxgkPostLocationUnknown),
+                 "a root-enumerated adapter keeps inheriting the boot framebuffer");
 }
 
 static
@@ -347,14 +387,49 @@ DxgkPostDisplayTestBootScreenAction(VOID)
     ok_bool_false(DxgkPostDisplayCoreBootLogHoldsDisplay(FALSE, TRUE), "a boot log that gave the display up does not hold it, copy or not");
 }
 
+static
+VOID
+DxgkPostDisplayTestDesktopSourceSize(VOID)
+{
+    UINT Width, Height;
+
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 1080, FALSE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 1920UL);
+    ok_eq_ulong(Height, 1080UL);
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 1080, TRUE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 1080UL);
+    ok_eq_ulong(Height, 1920UL);
+    DxgkPostDisplayCoreDesktopSourceSize(0, 0, FALSE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 800UL);
+    ok_eq_ulong(Height, 600UL);
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 0, FALSE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 800UL);
+    ok_eq_ulong(Height, 600UL);
+    ok_bool_false(DxgkPostDisplayCoreKeepsFirmwareTiming(800, 600, 1920, 1080), "a firmware raster below the monitor's preferred one is replaced");
+    ok_bool_true(DxgkPostDisplayCoreKeepsFirmwareTiming(1920, 1080, 1920, 1080), "the firmware running the preferred raster keeps its timing");
+    ok_bool_true(DxgkPostDisplayCoreKeepsFirmwareTiming(800, 600, 0, 0), "without a preferred raster the firmware timing stands");
+}
+
+static
+VOID
+DxgkPostDisplayTestResetTakesDisplay(VOID)
+{
+    ok(!DxgkPostDisplayCoreResetTakesDisplay(PASSIVE_LEVEL), "A passive display reset, such as a reboot, must not take the display\n");
+    ok(!DxgkPostDisplayCoreResetTakesDisplay(DISPATCH_LEVEL), "A dispatch-level display reset must not take the display\n");
+    ok(DxgkPostDisplayCoreResetTakesDisplay(HIGH_LEVEL), "A stop at HIGH_LEVEL must take the display\n");
+}
+
 START_TEST(DxgkPostDisplayHandoff)
 {
     DxgkPostDisplayTestRestartableFailure();
     DxgkPostDisplayTestSuccessfulClaimant();
     DxgkPostDisplayTestNonRestartableFailure();
     DxgkPostDisplayTestPostDevice();
+    DxgkPostDisplayTestPciLocation();
     DxgkPostDisplayTestClaim();
     DxgkPostDisplayTestHeadlessSize();
+    DxgkPostDisplayTestDesktopSourceSize();
+    DxgkPostDisplayTestResetTakesDisplay();
     DxgkPostDisplayTestBootScreenAction();
     DxgkPostDisplayTestFirmwareScanout();
     DxgkPostDisplayTestDisplayOnlyCommitsAtStart();

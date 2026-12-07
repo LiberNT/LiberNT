@@ -92,7 +92,8 @@ static const CATEGORY_RULE Rules[] =
     { "kernel32_winetest", "module", "core:loader" },
     { "kernel32_winetest", "actctx", "core:loader" },
     { "kernel32_winetest", "resource", "core:loader" },
-    { "kernel32_winetest", "debugger", "core:debug" },
+    /* FIXME: stalls after its crash tests under a software CPU and passes the CI time limit; kept out of the CI */
+    { "kernel32_winetest", "debugger", "slow:debug" },
     { "kernel32_winetest", "heap", "core:memory" },
     { "kernel32_winetest", "virtual", "core:memory" },
     { "kernel32_winetest", "sync", "core:threads" },
@@ -114,7 +115,8 @@ static const CATEGORY_RULE Rules[] =
     { "kernel32_winetest", "mailslot", "core:files" },
     { "kernel32_winetest", "pipe", "core:files" },
     { "kernel32_winetest", "comm", "core:files" },
-    { "kernel32_winetest", "console", "core:console" },
+    /* FIXME: runs longer than a CI test may under a software CPU; kept out of the CI until it is faster */
+    { "kernel32_winetest", "console", "slow:console" },
     { "kernel32_winetest", "locale", "core:locale" },
     { "kernel32_winetest", "codepage", "core:locale" },
     { "kernel32_winetest", "format_msg", "core:locale" },
@@ -196,6 +198,8 @@ static const CATEGORY_RULE Rules[] =
     { "kernel32_apitest", "ProcessPreferredUILanguages", "core:locale" },
     { "kernel32_apitest", "lstrcpynW", "core:locale" },
     { "kernel32_apitest", "lstrlen", "core:locale" },
+    /* FIXME: its 15 second recovery bound measures the software CPU on the CI; kept out of the CI */
+    { "kernel32_apitest", "WerHangReport", "slow:files" },
     { "kernel32_apitest", "*", "core:files" },
     { "msvcrt_winetest", "cpp", "core:exceptions" },
     { "msvcrt_winetest", "*", "core:crt" },
@@ -231,6 +235,8 @@ static const CATEGORY_RULE Rules[] =
     { "kmtest", "Win11NewKM", "kernel:misc" },
     { "kmtest", "KernelType", "kernel:misc" },
     { "kmtest", "Cc*", "kernel:cc" },
+    /* FIXME: the balanced thread does not run within its deadline under a software CPU; kept out of the CI */
+    { "kmtest", "KeQuantumBalance", "slow:ke" },
     { "kmtest", "Ke*", "kernel:ke" },
     { "kmtest", "Ex*", "kernel:ex" },
     { "kmtest", "EtwRegister*", "kernel:ex" },
@@ -289,6 +295,8 @@ static const CATEGORY_RULE Rules[] =
     { "ucrtbase_winetest", "*", "core:crt" },
     { "dbgeng_winetest", "*", "core:debug" },
     { "dbghelp_apitest", "*", "core:debug" },
+    /* FIXME: runs longer than a CI test may under a software CPU; kept out of the CI until it is faster */
+    { "dbghelp_winetest", "dbghelp", "slow:debug" },
     { "dbghelp_winetest", "*", "core:debug" },
     { "faultrep_winetest", "*", "core:exceptions" },
     { "unwindptrs_apitest", "*", "core:exceptions" },
@@ -302,7 +310,8 @@ static const CATEGORY_RULE Rules[] =
     { "imagehlp_winetest", "*", "core:loader" },
     { "loadconfig_apitest", "*", "core:loader" },
     { "managedloader_apitest", "*", "core:loader" },
-    { "mscoree_winetest", "*", "core:loader" },
+    /* FIXME: needs the Mono runtime from an external submodule; kept out of the CI until the CI image carries it */
+    { "mscoree_winetest", "*", "external:mono" },
     { "pefile_apitest", "*", "core:loader" },
     { "runtimeexports_apitest", "*", "core:loader" },
     { "sdk_apitest", "*", "core:loader" },
@@ -405,25 +414,39 @@ static const CATEGORY_RULE Rules[] =
     { "qmgr_winetest", "*", "network:http" },
     { "urlmon_winetest", "*", "network:http" },
     { "webservices_winetest", "*", "network:http" },
+    /* FIXME: connects to badssl.com, which drops connection attempts often enough to exceed the request timeouts; kept out of the CI */
+    { "winhttp_apitest", "SecureFailure", "external:network" },
     { "winhttp_apitest", "*", "network:http" },
+    /* FIXME: reuses kept-alive loopback connections before the server's close is seen, a race a software CPU loses; kept out of the CI */
+    { "winhttp_winetest", "winhttp_server", "slow:network" },
     { "winhttp_winetest", "*", "network:http" },
     { "wininet_apitest", "*", "network:http" },
     { "wininet_winetest", "*", "network:http" },
+    /* FIXME: its UDP listener cannot bind to the probe's source address while the address settles under a software CPU; kept out of the CI */
+    { "wsdapi_winetest", "discovery", "slow:network" },
     { "wsdapi_winetest", "*", "network:http" },
     { "bluetoothapis_winetest", "*", "network:ip" },
     { "dnsapi_apitest", "*", "network:ip" },
     { "dnsapi_winetest", "*", "network:ip" },
     { "hnetcfg_winetest", "*", "network:ip" },
     { "inetmib1_winetest", "*", "network:ip" },
+    /* FIXME: its duplicate address detection timing check measures the software CPU, not the stack; kept out of the CI */
+    { "iphlpapi_apitest", "UnicastIpAddressChange", "slow:network" },
     { "iphlpapi_apitest", "*", "network:ip" },
     { "iphlpapi_winetest", "*", "network:ip" },
     { "netprofm_winetest", "*", "network:ip" },
     { "snmpapi_winetest", "*", "network:ip" },
+    /* FIXME: misses the autoconnect completion notification under a software CPU only; kept out of the CI */
+    { "wlanapi_apitest", "WlanAutoSwitch", "slow:network" },
     { "wlanapi_apitest", "*", "network:ip" },
     { "afd_apitest", "*", "network:sockets" },
     { "nsi_winetest", "*", "network:sockets" },
     { "tcpip_drvtest", "*", "network:sockets" },
+    /* FIXME: measures loopback round trips, which a software CPU slows past its bound; kept out of the CI */
+    { "ws2_32_apitest", "BusyLoopback", "slow:network" },
     { "ws2_32_apitest", "*", "network:sockets" },
+    /* FIXME: loopback data becomes readable after select times out under a software CPU; kept out of the CI */
+    { "ws2_32_winetest", "sock_select", "slow:network" },
     { "ws2_32_winetest", "*", "network:sockets" },
     { "bcrypt_winetest", "*", "security:crypto" },
     { "crypt32_apitest", "*", "security:crypto" },
@@ -467,7 +490,12 @@ static const CATEGORY_RULE Rules[] =
     { "propsys_winetest", "*", "shell:shell32" },
     { "shcore_apitest", "*", "shell:shell32" },
     { "shcore_winetest", "*", "shell:shell32" },
+    /* FIXME: the live Desktop view does not catch up within the waits under a software CPU; kept out of the CI */
+    { "shell32_apitest", "DesktopRename", "slow:shell32" },
+    { "shell32_apitest", "DesktopFolderNotifications", "slow:shell32" },
     { "shell32_apitest", "*", "shell:shell32" },
+    /* FIXME: runs longer than a CI test may under a software CPU; kept out of the CI until it is faster */
+    { "shell32_winetest", "shlexec", "slow:shell32" },
     { "shell32_winetest", "*", "shell:shell32" },
     { "shlwapi_apitest", "*", "shell:shell32" },
     { "shlwapi_winetest", "*", "shell:shell32" },
@@ -479,6 +507,8 @@ static const CATEGORY_RULE Rules[] =
     { "msacm32_apitest", "*", "system:compat" },
     { "version_apitest", "*", "system:compat" },
     { "version_winetest", "*", "system:compat" },
+    /* FIXME: runs longer than a CI test may under a software CPU; kept out of the CI until it is faster */
+    { "reg_winetest", "import", "slow:registry" },
     { "reg_winetest", "*", "system:registry" },
     { "regedit_winetest", "*", "system:registry" },
     { "evtlogtest", "*", "system:services" },

@@ -202,6 +202,8 @@ CachedWrite(CCMM_FILE *File, ULONG Cpu, ULONG64 Offset, PVOID Buffer, ULONG Leng
     return CcmmCopy(File, Offset, Length, TRUE, &Move);
 }
 
+static PSECTION_OBJECT_POINTERS CcmmPointersFreedOnRelease;
+
 static
 void
 CcmmFileRelease(PVOID Context)
@@ -209,6 +211,8 @@ CcmmFileRelease(PVOID Context)
     CCMM_FILE *File = CONTAINING_RECORD(Context, CCMM_FILE, File);
 
     MI_ATOMIC_ADD32(&File->Released, 1);
+    if (CcmmPointersFreedOnRelease != NULL)
+        memset(CcmmPointersFreedOnRelease, 0xC0, sizeof(*CcmmPointersFreedOnRelease));
 }
 
 static NTSTATUS
@@ -1067,8 +1071,8 @@ CcmmNtCloseRead(NTSTATUS ReadStatus, BOOLEAN WithEvent, BOOLEAN Concurrent)
     if (Concurrent)
         CHECK(pthread_join(Closer, NULL) == 0);
     CHECK(Event.State == WithEvent && Object.References == 0);
-    CHECK(File.Released == WithEvent);
-    CHECK(World.System.UnusedSegmentCount == !WithEvent);
+    CHECK(File.Released == (WithEvent || !NT_SUCCESS(ReadStatus)));
+    CHECK(World.System.UnusedSegmentCount == (!WithEvent && NT_SUCCESS(ReadStatus)));
     if (!WithEvent && File.Released == 0)
     {
         CHECK(MiSegmentTryReference(File.Segment));
@@ -1329,10 +1333,18 @@ MiDereferenceControlArea(PMI_CONTROL_AREA Control)
     MiSegmentDereference(Control->Segment);
 }
 
+static
+BOOLEAN
+CcmmPointersIntact(PSECTION_OBJECT_POINTERS Pointers)
+{
+    return (ULONG_PTR)Pointers->ImageSectionObject != (ULONG_PTR)0xC0C0C0C0C0C0C0C0ULL;
+}
+
 BOOLEAN
 MmFlushImageSection(PSECTION_OBJECT_POINTERS Pointers, ULONG Type)
 {
     CHECK(Type == MmFlushForWrite);
+    CHECK(Pointers != CcmmPointersFreedOnRelease || CcmmPointersIntact(Pointers));
     return Pointers->ImageSectionObject == NULL;
 }
 
@@ -1407,6 +1419,43 @@ CcmmCachedReopen(BOOLEAN Purge)
 
 static
 void
+CcmmClosedWithoutFrames(void)
+{
+    TEST_WORLD World;
+    CCMM_FILE File;
+    CC_CACHE Cache;
+    FILE_OBJECT Object = { .References = 1, .FsContext = &File };
+    MI_CONTROL_AREA Control;
+    PCC_NT_MAP NtMap = calloc(1, sizeof(*NtMap));
+    SECTION_OBJECT_POINTERS Pointers = { .DataSectionObject = &Control, .SharedCacheMap = NtMap };
+
+    WorldCreate(&World, 256, 1, 10000);
+    World.System.UnusedSegmentLimit = 4;
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(CcCacheInitialize(&Cache, CC_MIN_VIEWS, 1024)));
+    CcmmFileCreate(&File, &World, &Cache, PAGE_SIZE);
+    CHECK(CcMapUninitialize(&File.Map));
+    Control.Segment = File.Segment;
+    NtMap->Control = &Control;
+    NtMap->Pointers = &Pointers;
+    NtMap->FileObject = &Object;
+    NtMap->ReferenceCount = 1;
+    CcNtLinkMap(NtMap);
+    CcMapInitialize(&NtMap->Map, &Cache, &CcNtBackingOps, NtMap, PAGE_SIZE, PAGE_SIZE, PAGE_SIZE);
+    NtMap->Map.Ops.MakeViewResident = CcmmNtMakeViewResident;
+    CHECK(!MiSegmentHoldsFrames(File.Segment));
+    CcNtDereferenceMap(NtMap);
+    CHECK(Pointers.SharedCacheMap == NULL && CcNtIsMapTableEmpty());
+    CHECK(Object.References == 0 && File.Released == 1);
+    CHECK(World.System.UnusedSegmentCount == 0);
+    CcCacheUninitialize(&Cache);
+    WorldExpectClean(&World, 256);
+    FileDestroy(&File.File);
+    WorldDestroy(&World);
+}
+
+static
+void
 CcmmPurgeCached(ULONG Flags, BOOLEAN Partial)
 {
     TEST_WORLD World;
@@ -1445,8 +1494,8 @@ CcmmPurgeCached(ULONG Flags, BOOLEAN Partial)
     CHECK(CcPurgeCacheSection(&Pointers, Partial ? &Offset : NULL, 0, Flags));
     CHECK(NtMap->PurgeOnClose == Close);
     CcNtDestroyMap(NtMap);
-    CHECK(Object.References == 0 && File.Released == Close);
-    CHECK(World.System.UnusedSegmentCount == !Close);
+    CHECK(Object.References == 0 && File.Released == !Partial);
+    CHECK(World.System.UnusedSegmentCount == Partial);
     CHECK(File.File.Writes == Partial);
     if (Partial)
         CHECK(memcmp(File.File.Data, Data, PAGE_SIZE) == 0);
@@ -1534,7 +1583,9 @@ CcmmPurgeWithoutCache(void)
     CHECK(World.System.UnusedSegmentCount == 1);
     CHECK(CcPurgeCacheSection(&Pointers, &Offset, PAGE_SIZE, 0));
     CHECK(File.Released == 0 && World.System.UnusedSegmentCount == 1);
+    CcmmPointersFreedOnRelease = &Pointers;
     CHECK(CcPurgeCacheSection(&Pointers, NULL, 0, 0));
+    CcmmPointersFreedOnRelease = NULL;
     CHECK(File.Released == 1 && World.System.UnusedSegmentCount == 0);
     if (File.Released == 0)
         CHECK(MiSegmentPurgeUnused(&World.System, 1) == 1);
@@ -1575,6 +1626,7 @@ TestCcOnMm(void)
     CcmmPurgeCached(0, FALSE);
     CcmmCachedReopen(FALSE);
     CcmmCachedReopen(TRUE);
+    CcmmClosedWithoutFrames();
     CcmmBasic();
     CcmmGrow();
     CcmmNtClose(0, FALSE, FALSE);

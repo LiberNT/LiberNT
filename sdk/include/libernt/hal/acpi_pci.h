@@ -218,7 +218,7 @@ HalGetMsiMessageAddress(
     _Out_ PUSHORT Data
     );
 
-#if defined(_M_ARM64) || defined(__aarch64__)
+#if defined(_M_ARM64) || defined(__aarch64__) || defined(_M_ARM) || defined(__arm__)
 NTHALAPI
 BOOLEAN
 NTAPI

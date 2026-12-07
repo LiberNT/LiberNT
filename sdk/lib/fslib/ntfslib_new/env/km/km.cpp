@@ -11,9 +11,6 @@
 #include <ntfs_km.h>
 #include <ntfslib_new_internal.h>
 
-PDEVICE_OBJECT PartDeviceObj = NULL;
-ULONG BytesPerSector = 0;
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -752,27 +749,6 @@ NtfsCacheInstall(_In_ PDEVICE_OBJECT Owner,
     ExReleaseFastMutex(&NtfsCacheMutex);
 }
 
-NTSTATUS
-NtfsDiskInitializeKm(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ ULONG SectorBytes)
-{
-    if (!DeviceObject ||
-        (SectorBytes != 512 && SectorBytes != 4096))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-
-    /* Mount probes re-point the library at other volumes constantly. Blocks
-     * remember which device they came from, so switching device keeps them
-     * and simply stops them matching; nothing is discarded and no write is
-     * lost. */
-    NtfsCacheInitialize();
-    PartDeviceObj = DeviceObject;
-    BytesPerSector = SectorBytes;
-    return STATUS_SUCCESS;
-}
-
 static
 VOID
 NtfsCacheDiscardOwner(_In_ PDEVICE_OBJECT DeviceObject)
@@ -806,12 +782,10 @@ NtfsDiskPrepareMountKm(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ ULONG SectorBytes)
 {
-    NTSTATUS Status;
+    if (!DeviceObject || (SectorBytes != 512 && SectorBytes != 4096))
+        return STATUS_INVALID_PARAMETER;
 
-    Status = NtfsDiskInitializeKm(DeviceObject, SectorBytes);
-    if (!NT_SUCCESS(Status))
-        return Status;
-
+    NtfsCacheInitialize();
     NtfsCacheDiscardOwner(DeviceObject);
     return STATUS_SUCCESS;
 }
@@ -1183,7 +1157,7 @@ NtfsReadVolumeContext(_In_opt_ void* Context,
     ULONG SectorAlignedLength;
 
     ASSERT(Length);
-    DeviceObject = Context ? static_cast<PDEVICE_OBJECT>(Context) : PartDeviceObj;
+    DeviceObject = static_cast<PDEVICE_OBJECT>(Context);
     if (!DeviceObject ||
         (SectorBytes != 512 && SectorBytes != 4096))
     {
@@ -1310,7 +1284,7 @@ NtfsFlushVolumeContext(_In_opt_ void* Context)
 {
     PDEVICE_OBJECT DeviceObject;
 
-    DeviceObject = Context ? static_cast<PDEVICE_OBJECT>(Context) : PartDeviceObj;
+    DeviceObject = static_cast<PDEVICE_OBJECT>(Context);
     if (!DeviceObject)
         return STATUS_INVALID_PARAMETER;
 
@@ -1326,7 +1300,7 @@ NtfsWriteVolumeContext(_In_opt_ void* Context,
 {
     PDEVICE_OBJECT DeviceObject;
 
-    DeviceObject = Context ? static_cast<PDEVICE_OBJECT>(Context) : PartDeviceObj;
+    DeviceObject = static_cast<PDEVICE_OBJECT>(Context);
     if (!DeviceObject ||
         (SectorBytes != 512 && SectorBytes != 4096))
     {
@@ -1513,18 +1487,6 @@ NtfsWriteDiskRangeKm(_In_opt_ void *Context, _In_ ULONG SectorBytes,
     else
         NtfsCacheDropCleanRange(Device, Offset, Length);
     return Status;
-}
-
-NTSTATUS
-NtfsWriteVolume(_In_ ULONGLONG Offset,
-                _In_ ULONG Length,
-                _Inout_ PUCHAR Buffer)
-{
-    return NtfsWriteVolumeContext(PartDeviceObj,
-                                  BytesPerSector,
-                                  Offset,
-                                  Length,
-                                  Buffer);
 }
 
 BOOLEAN

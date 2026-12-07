@@ -112,19 +112,19 @@ START_TEST(SettingsChoiceCommit)
 
     Before = LogPixels();
     Start = SendMessageW(Search.Combo, CB_GETCURSEL, 0, 0);
-    ok(Start == 0, "the Scale choice starts at %Id\n", Start);
+    ok(Start == 0, "the Scale choice starts at %Id\n", (INT_PTR)Start);
 
     SendMessageW(Search.Combo, CB_SHOWDROPDOWN, TRUE, 0);
     ok(SendMessageW(Search.Combo, CB_GETDROPPEDSTATE, 0, 0), "the list did not open\n");
     Key(Search.Combo, VK_DOWN);
     Browsed = SendMessageW(Search.Combo, CB_GETCURSEL, 0, 0);
-    ok(Browsed == Start + 1, "browsing moved the selection to %Id\n", Browsed);
+    ok(Browsed == Start + 1, "browsing moved the selection to %Id\n", (INT_PTR)Browsed);
     ok(LogPixels() == Before, "browsing the open list applied the scale: LogPixels %lu, was %lu\n", LogPixels(), Before);
 
     Key(Search.Combo, VK_ESCAPE);
     ok(!SendMessageW(Search.Combo, CB_GETDROPPEDSTATE, 0, 0), "Escape did not close the list\n");
     ok(SendMessageW(Search.Combo, CB_GETCURSEL, 0, 0) == Start, "cancelling left the selection at %Id\n",
-       SendMessageW(Search.Combo, CB_GETCURSEL, 0, 0));
+       (INT_PTR)SendMessageW(Search.Combo, CB_GETCURSEL, 0, 0));
     ok(LogPixels() == Before, "cancelling applied the scale: LogPixels %lu, was %lu\n", LogPixels(), Before);
 
     SendMessageW(Search.Combo, CB_SHOWDROPDOWN, TRUE, 0);

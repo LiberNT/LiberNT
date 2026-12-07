@@ -165,6 +165,9 @@ typedef struct MMDevice {
 
     EDataFlow flow;
     DWORD state;
+#ifdef __REACTOS__
+    DWORD notified_state;
+#endif
     GUID devguid;
     WCHAR *drv_id;
 
@@ -174,24 +177,27 @@ typedef struct MMDevice {
 #ifdef __REACTOS__
 struct reactos_endpoint_volume_state
 {
-    DWORD mixer_index;
-    DWORD volume_control_id;
-    DWORD mute_control_id;
+    WCHAR *path;
+    ULONG volume_node;
+    ULONG mute_node;
     UINT channel_count;
-    UINT volume_control_channels;
-    UINT mute_control_channels;
-    UINT step_count;
+    float min_db;
+    float max_db;
+    float increment_db;
+    float *levels;
     BOOL mute_supported;
 };
 
 extern BOOL reactos_audio_driver_init(DriverFuncs *driver);
 extern void reactos_audio_driver_deinit(void);
 extern NTSTATUS reactos_mmdevapi_call(unsigned int code, void *args);
+extern HRESULT reactos_wait_endpoint_change(void);
 extern HRESULT reactos_endpoint_volume_initialize(const GUID *guid,
                                                   struct reactos_endpoint_volume_state *state);
+extern void reactos_endpoint_volume_release(struct reactos_endpoint_volume_state *state);
 extern HRESULT reactos_endpoint_volume_get(const struct reactos_endpoint_volume_state *state,
                                            float *levels, UINT count);
-extern HRESULT reactos_endpoint_volume_set(const struct reactos_endpoint_volume_state *state,
+extern HRESULT reactos_endpoint_volume_set(struct reactos_endpoint_volume_state *state,
                                            const float *levels, UINT count);
 extern HRESULT reactos_endpoint_mute_get(const struct reactos_endpoint_volume_state *state,
                                          BOOL *mute);

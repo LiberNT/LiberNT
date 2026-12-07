@@ -138,6 +138,7 @@ typedef struct _PDO_DEVICE_EXTENSION
     LONG WaitWakeState;
     // Spinlock protecting WaitWakeIrp and WaitWakeState
     KSPIN_LOCK WaitWakeSpinLock;
+    SYSTEM_POWER_STATE WaitWakeSystemState;
     PIRP AcpiWakeIrp;
     PIO_WORKITEM AcpiWakeWorkItem;
     BOOLEAN AcpiWakeActive;

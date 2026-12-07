@@ -32,6 +32,8 @@ typedef LONG SECURITY_STATUS;
 #define __SECSTATUS_DEFINED__
 #endif
 
+#include <bcrypt.h>
+
 #ifndef HCRYPTPROV_DEFINED
 #define HCRYPTPROV_DEFINED
 typedef ULONG_PTR HCRYPTPROV;
@@ -46,17 +48,10 @@ typedef struct _NCryptAlgorithmName {
     DWORD dwFlags;
 } NCryptAlgorithmName;
 
-typedef struct _NCryptBuffer {
-    ULONG cbBuffer;
-    ULONG BufferType;
-    PVOID pvBuffer;
-} NCryptBuffer, *PNCryptBuffer;
-
-typedef struct _NCryptBufferDesc {
-    ULONG ulVersion;
-    ULONG cBuffers;
-    PNCryptBuffer pBuffers;
-} NCryptBufferDesc, *PNCryptBufferDesc;
+typedef BCryptBuffer NCryptBuffer;
+typedef BCryptBuffer *PNCryptBuffer;
+typedef BCryptBufferDesc NCryptBufferDesc;
+typedef BCryptBufferDesc *PNCryptBufferDesc;
 
 typedef struct NCryptKeyName {
     LPWSTR pszName;

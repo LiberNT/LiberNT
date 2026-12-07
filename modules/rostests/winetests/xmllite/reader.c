@@ -2671,6 +2671,68 @@ static void test_attribute_by_name(void)
     IXmlReader_Release(reader);
 }
 
+static void test_large_utf16_stream(void)
+{
+    static const WCHAR element_fmt[] = L"<e a=\"v%04u\"/>";
+    unsigned int count = 3000, elements = 0, values = 0, i;
+    const WCHAR *value;
+    IXmlReader *reader;
+    XmlNodeType type;
+    IStream *stream;
+    HGLOBAL global;
+    WCHAR *text;
+    SIZE_T size;
+    HRESULT hr;
+
+    size = (count * 16 + 32) * sizeof(WCHAR);
+    global = GlobalAlloc(GMEM_MOVEABLE, size);
+    text = GlobalLock(global);
+    text[0] = 0xfeff;
+    wcscpy(text + 1, L"<root>");
+    for (i = 0; i < count; i++)
+        swprintf(text + wcslen(text), size / sizeof(WCHAR) - wcslen(text), element_fmt, i);
+    wcscat(text, L"</root>");
+    size = wcslen(text) * sizeof(WCHAR);
+    GlobalUnlock(global);
+    ok(size > 0x8000, "Unexpected document size %Iu.\n", size);
+
+    hr = CreateStreamOnHGlobal(global, TRUE, &stream);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IStream_SetSize(stream, *(ULARGE_INTEGER *)&size);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    hr = CreateXmlReader(&IID_IXmlReader, (void **)&reader, NULL);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IXmlReader_SetInput(reader, (IUnknown *)stream);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    while ((hr = IXmlReader_Read(reader, &type)) == S_OK)
+    {
+        WCHAR expected[8];
+
+        if (type != XmlNodeType_Element)
+            continue;
+        elements++;
+        if (elements == 1)
+            continue;
+        hr = IXmlReader_MoveToFirstAttribute(reader);
+        ok(hr == S_OK, "Unexpected hr %#lx at element %u.\n", hr, elements);
+        if (hr != S_OK)
+            break;
+        hr = IXmlReader_GetValue(reader, &value, NULL);
+        ok(hr == S_OK, "Unexpected hr %#lx at element %u.\n", hr, elements);
+        swprintf(expected, ARRAY_SIZE(expected), L"v%04u", elements - 2);
+        if (hr == S_OK && !wcscmp(value, expected))
+            values++;
+    }
+    ok(hr == S_FALSE, "Unexpected hr %#lx after %u elements.\n", hr, elements);
+    ok(elements == count + 1, "Read %u elements, expected %u.\n", elements, count + 1);
+    ok(values == count, "%u attribute values in order, expected %u.\n", values, count);
+
+    IXmlReader_Release(reader);
+    IStream_Release(stream);
+}
+
 START_TEST(reader)
 {
     test_reader_create();
@@ -2699,4 +2761,5 @@ START_TEST(reader)
     test_reader_position();
     test_string_pointers();
     test_attribute_by_name();
+    test_large_utf16_stream();
 }

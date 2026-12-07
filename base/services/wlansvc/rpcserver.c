@@ -376,6 +376,8 @@ DWORD _RpcSetInterface(
             WlanSvcIndicateAcm(iface, iface->AutoConfigEnabled ?
                                wlan_notification_acm_autoconf_enabled :
                                wlan_notification_acm_autoconf_disabled);
+            if (iface->AutoConfigEnabled)
+                WlanSvcKickAutoConfig();
             break;
         }
 
@@ -526,14 +528,18 @@ WlanSvcScanInterface(const GUID *pInterfaceGuid, PDOT11_SSID pDot11Ssid)
 }
 
 static HANDLE WlanSvcAutoStopEvent = NULL;
+static HANDLE WlanSvcAutoKickEvent = NULL;
 static HANDLE WlanSvcAutoThread = NULL;
 
 static DWORD WINAPI
 WlanSvcAutoConfigThread(PVOID Context)
 {
+    HANDLE Events[2] = { WlanSvcAutoStopEvent, WlanSvcAutoKickEvent };
+    DWORD Wait;
+
     UNREFERENCED_PARAMETER(Context);
 
-    while (WaitForSingleObject(WlanSvcAutoStopEvent, 15000) == WAIT_TIMEOUT)
+    while ((Wait = WaitForMultipleObjects(2, Events, FALSE, 15000)) == WAIT_TIMEOUT || Wait == WAIT_OBJECT_0 + 1)
     {
         GUID guids[8];
         DWORD count = 0, i;
@@ -553,7 +559,7 @@ WlanSvcAutoConfigThread(PVOID Context)
                 iface->State == wlan_interface_state_associating ||
                 iface->State == wlan_interface_state_authenticating)
                 continue;
-            if (now - iface->LastAutoConnectTick < 30000)
+            if (Wait == WAIT_TIMEOUT && now - iface->LastAutoConnectTick < 30000)
                 continue;
             iface->LastAutoConnectTick = now;
             guids[count++] = iface->InterfaceGuid;
@@ -574,12 +580,30 @@ WlanSvcStartAutoConfig(VOID)
     WlanSvcAutoStopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (WlanSvcAutoStopEvent == NULL)
         return;
-    WlanSvcAutoThread = CreateThread(NULL, 0, WlanSvcAutoConfigThread, NULL, 0, NULL);
-    if (WlanSvcAutoThread == NULL)
+    WlanSvcAutoKickEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (WlanSvcAutoKickEvent == NULL)
     {
         CloseHandle(WlanSvcAutoStopEvent);
         WlanSvcAutoStopEvent = NULL;
+        return;
     }
+    WlanSvcAutoThread = CreateThread(NULL, 0, WlanSvcAutoConfigThread, NULL, 0, NULL);
+    if (WlanSvcAutoThread == NULL)
+    {
+        CloseHandle(WlanSvcAutoKickEvent);
+        CloseHandle(WlanSvcAutoStopEvent);
+        WlanSvcAutoKickEvent = NULL;
+        WlanSvcAutoStopEvent = NULL;
+    }
+}
+
+VOID
+WlanSvcKickAutoConfig(VOID)
+{
+    HANDLE Kick = WlanSvcAutoKickEvent;
+
+    if (Kick != NULL)
+        SetEvent(Kick);
 }
 
 VOID
@@ -590,8 +614,10 @@ WlanSvcStopAutoConfig(VOID)
     SetEvent(WlanSvcAutoStopEvent);
     WaitForSingleObject(WlanSvcAutoThread, 5000);
     CloseHandle(WlanSvcAutoThread);
+    CloseHandle(WlanSvcAutoKickEvent);
     CloseHandle(WlanSvcAutoStopEvent);
     WlanSvcAutoThread = NULL;
+    WlanSvcAutoKickEvent = NULL;
     WlanSvcAutoStopEvent = NULL;
 }
 
@@ -760,6 +786,8 @@ DWORD _RpcDisconnect(
 
     dwResult = WlanSvcDisconnect(iface);
     LeaveCriticalSection(&WlanSvcLock);
+    if (dwResult == ERROR_SUCCESS)
+        WlanSvcKickAutoConfig();
     return dwResult;
 }
 
@@ -860,6 +888,8 @@ DWORD _RpcSetProfile(
     dwResult = WlanSvcSetProfile(iface, dwFlags, strProfileXml, bOverwrite,
                                  pdwReasonCode);
     LeaveCriticalSection(&WlanSvcLock);
+    if (dwResult == ERROR_SUCCESS)
+        WlanSvcKickAutoConfig();
     return dwResult;
 }
 

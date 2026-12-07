@@ -62,6 +62,7 @@
 #define IDC_DISKERASE        2218
 #define IDC_DISKREFRESH      2219
 #define IDC_DISKNOTE         2220
+#define IDC_DISKSHOWEXT      2221
 
 #define IDD_NEWPARTITION     2230
 #define IDC_NEWSIZE          2231

@@ -854,6 +854,11 @@ tcp_process(struct tcp_pcb *pcb)
     if (acceptable) {
       LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_process: Connection RESET\n"));
       LWIP_ASSERT("tcp_input: pcb->state != CLOSED", pcb->state != CLOSED);
+#ifdef __REACTOS__
+      if (pcb->state == ESTABLISHED || pcb->state == CLOSE_WAIT) {
+        MIB2_STATS_INC(mib2.tcpestabresets);
+      }
+#endif
       recv_flags |= TF_RESET;
       tcp_clear_flags(pcb, TF_ACK_DELAY);
       return ERR_RST;
@@ -2028,7 +2033,7 @@ tcp_parseopt(struct tcp_pcb *pcb)
           tsval = tcp_get_next_optbyte();
           tsval |= (tcp_get_next_optbyte() << 8);
           tsval |= (tcp_get_next_optbyte() << 16);
-          tsval |= (tcp_get_next_optbyte() << 24);
+          tsval |= ((u32_t)tcp_get_next_optbyte() << 24);
           if (flags & TCP_SYN) {
             pcb->ts_recent = lwip_ntohl(tsval);
             /* Enable sending timestamps in every segment now that we know

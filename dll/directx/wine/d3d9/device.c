@@ -339,6 +339,32 @@ static BOOL wined3d_swapchain_desc_from_d3d9(struct wined3d_swapchain_desc *swap
             WARN("Invalid presentation interval %#x.\n", present_parameters->PresentationInterval);
             return FALSE;
     }
+    /* TODO: the conditions under which D3DPRESENTFLAG_RESTRICT_SHARED_RESOURCE_DRIVER is accepted */
+    if (present_parameters->Flags & ~(D3DPRESENTFLAG_LOCKABLE_BACKBUFFER | D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL
+            | D3DPRESENTFLAG_DEVICECLIP | D3DPRESENTFLAG_VIDEO | D3DPRESENTFLAG_NOAUTOROTATE
+            | D3DPRESENTFLAG_UNPRUNEDMODE | D3DPRESENTFLAG_OVERLAY_LIMITEDRGB | D3DPRESENTFLAG_OVERLAY_YCbCr_BT709
+            | D3DPRESENTFLAG_OVERLAY_YCbCr_xvYCC | D3DPRESENTFLAG_RESTRICTED_CONTENT
+            | D3DPRESENTFLAG_RESTRICT_SHARED_RESOURCE_DRIVER))
+    {
+        WARN("Invalid flags %#lx.\n", present_parameters->Flags);
+        return FALSE;
+    }
+    if ((present_parameters->Flags & D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL)
+            && !present_parameters->EnableAutoDepthStencil)
+    {
+        WARN("Depth stencil discard without an automatic depth stencil.\n");
+        return FALSE;
+    }
+    if (present_parameters->Windowed
+            && (present_parameters->FullScreen_RefreshRateInHz
+            || (present_parameters->Flags & D3DPRESENTFLAG_NOAUTOROTATE)
+            || present_parameters->PresentationInterval == D3DPRESENT_INTERVAL_TWO
+            || present_parameters->PresentationInterval == D3DPRESENT_INTERVAL_THREE
+            || present_parameters->PresentationInterval == D3DPRESENT_INTERVAL_FOUR))
+    {
+        WARN("Invalid windowed parameters.\n");
+        return FALSE;
+    }
 
     swapchain_desc->output = output;
     swapchain_desc->backbuffer_width = present_parameters->BackBufferWidth;
@@ -366,9 +392,6 @@ static BOOL wined3d_swapchain_desc_from_d3d9(struct wined3d_swapchain_desc *swap
         swapchain_desc->flags |= WINED3D_SWAPCHAIN_GDI_COMPATIBLE;
     swapchain_desc->refresh_rate = present_parameters->FullScreen_RefreshRateInHz;
     swapchain_desc->auto_restore_display_mode = TRUE;
-
-    if (present_parameters->Flags & ~D3DPRESENTFLAGS_MASK)
-        FIXME("Unhandled flags %#lx.\n", present_parameters->Flags & ~D3DPRESENTFLAGS_MASK);
 
     return TRUE;
 }
@@ -5065,6 +5088,14 @@ HRESULT device_init(struct d3d9_device *device, struct d3d9 *parent, struct wine
     if (device_type != D3DDEVTYPE_HAL && device_type != D3DDEVTYPE_REF && device_type != D3DDEVTYPE_NULLREF)
         return D3DERR_INVALIDCALL;
 
+    /* The three top bits have no meaning but are accepted. */
+    if (flags & ~(D3DCREATE_FPU_PRESERVE | D3DCREATE_MULTITHREADED | D3DCREATE_PUREDEVICE
+            | D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_HARDWARE_VERTEXPROCESSING
+            | D3DCREATE_MIXED_VERTEXPROCESSING | D3DCREATE_DISABLE_DRIVER_MANAGEMENT | D3DCREATE_ADAPTERGROUP_DEVICE
+            | D3DCREATE_DISABLE_DRIVER_MANAGEMENT_EX | D3DCREATE_NOWINDOWCHANGES | D3DCREATE_DISABLE_PSGP_THREADING
+            | D3DCREATE_ENABLE_PRESENTSTATS | D3DCREATE_DISABLE_PRINTSCREEN | D3DCREATE_SCREENSAVER | 0xe0000000))
+        return D3DERR_INVALIDCALL;
+
     vertex_processing = flags & (D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_HARDWARE_VERTEXPROCESSING
             | D3DCREATE_MIXED_VERTEXPROCESSING);
     if (vertex_processing != D3DCREATE_SOFTWARE_VERTEXPROCESSING
@@ -5073,6 +5104,11 @@ HRESULT device_init(struct d3d9_device *device, struct d3d9 *parent, struct wine
         return D3DERR_INVALIDCALL;
 
     if ((flags & D3DCREATE_PUREDEVICE) && vertex_processing != D3DCREATE_HARDWARE_VERTEXPROCESSING)
+        return D3DERR_INVALIDCALL;
+
+    if ((focus_window && !IsWindow(focus_window))
+            || (parameters->hDeviceWindow && !IsWindow(parameters->hDeviceWindow))
+            || (!focus_window && !parameters->hDeviceWindow))
         return D3DERR_INVALIDCALL;
 
     if (mode)

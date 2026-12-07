@@ -272,10 +272,14 @@ UserProcessDestroy(PEPROCESS Process)
 
     if (ppiCurrent->hdeskStartup)
     {
-        /* A process that created its startup desktop holds it protected from close, as CreateDesktop returned it */
-        IntSetDesktopHandleProtection(ppiCurrent->hdeskStartup, FALSE);
-        ZwClose(ppiCurrent->hdeskStartup);
+        HDESK hdeskStartup = ppiCurrent->hdeskStartup;
+
+        IntLockDesktopHandles();
         ppiCurrent->hdeskStartup = NULL;
+        IntUnlockDesktopHandles();
+        /* A process that created its startup desktop holds it protected from close, as CreateDesktop returned it */
+        IntSetDesktopHandleProtection(hdeskStartup, FALSE);
+        ZwClose(hdeskStartup);
     }
 
     /* Clean up the process icon cache */
@@ -723,8 +727,11 @@ InitThreadCallback(PETHREAD Thread)
     {
         InitializeListHead(&ptiCurrent->aphkStart[i]);
     }
+    ASSERT(ptiCurrent->hdesk == NULL);
+    IntLockDesktopHandles();
     ptiCurrent->ptiSibling = ptiCurrent->ppi->ptiList;
     ptiCurrent->ppi->ptiList = ptiCurrent;
+    IntUnlockDesktopHandles();
     ptiCurrent->ppi->cThreads++;
 
     ptiCurrent->hEventQueueClient = NULL;
@@ -756,6 +763,7 @@ InitThreadCallback(PETHREAD Thread)
         goto error;
     }
 
+    co_UserInitFallbackKeyLayout();
     pDefKL = W32kGetDefaultKeyLayout();
     UserAssignmentLock((PVOID*)&(ptiCurrent->KeyboardLayout), pDefKL);
 
@@ -900,7 +908,9 @@ InitThreadCallback(PETHREAD Thread)
         /* Store the parsed desktop as the initial desktop */
         ASSERT(ptiCurrent->ppi->hdeskStartup == NULL);
         ASSERT(!UserIsLogonProcess(PsGetProcessId(Process)));
+        IntLockDesktopHandles();
         ptiCurrent->ppi->hdeskStartup = hDesk;
+        IntUnlockDesktopHandles();
         ptiCurrent->ppi->rpdeskStartup = pdesk;
     }
 
@@ -1113,7 +1123,9 @@ ExitThreadCallback(PETHREAD Thread)
     ASSERT(*ppti == ptiCurrent);
 
     /* Remove it from the list */
+    IntLockDesktopHandles();
     *ppti = ptiCurrent->ptiSibling;
+    IntUnlockDesktopHandles();
 
     if (!UserAssignmentUnlock((PVOID*)&(ptiCurrent->KeyboardLayout)))
         ptiCurrent->pClientInfo->hKL = NULL;

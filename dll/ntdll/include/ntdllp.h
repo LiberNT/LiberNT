@@ -79,6 +79,7 @@ extern ULONG LdrpNumberOfProcessors;
 extern ULONG LdrpFatalHardErrorCount;
 extern PUNICODE_STRING LdrpTopLevelDllBeingLoaded;
 extern PLDR_DATA_TABLE_ENTRY LdrpCurrentDllInitializer;
+extern PLDR_DATA_TABLE_ENTRY LdrpNtDllDataTableEntry;
 extern UNICODE_STRING LdrApiDefaultExtension;
 extern BOOLEAN LdrpLdrDatabaseIsSetup;
 extern ULONG LdrpActiveUnloadCount;
@@ -222,10 +223,9 @@ VOID
 LdrpRemoveImageRange(
     _In_ PLDR_DATA_TABLE_ENTRY Entry);
 
-BOOLEAN
+PLDR_DATA_TABLE_ENTRY
 LdrpFindImageByAddress(
-    _In_ PVOID Address,
-    _Out_ PLDR_DATA_TABLE_ENTRY *Entry);
+    _In_ PVOID Address);
 
 FORCEINLINE
 BOOLEAN
@@ -278,6 +278,7 @@ BOOLEAN LdrpInitializeNode(PLDR_DATA_TABLE_ENTRY Entry);
 VOID LdrpDestroyNode(PLDR_DATA_TABLE_ENTRY Entry);
 BOOLEAN LdrpAdjustReference(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Release, BOOLEAN AllowLast);
 BOOLEAN LdrpReferenceModule(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin);
+BOOLEAN LdrpReferenceModuleLocked(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin);
 BOOLEAN LdrpHasDependency(PLDR_DATA_TABLE_ENTRY Owner, PLDR_DATA_TABLE_ENTRY Target);
 NTSTATUS LdrpAddDependency(PLDR_DATA_TABLE_ENTRY Owner, PLDR_DATA_TABLE_ENTRY Target, LDR_DLL_LOAD_REASON Reason);
 

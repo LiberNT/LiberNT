@@ -144,9 +144,6 @@ static WCHAR* WINAPI SdbpGetStringAttr(LPWSTR translation, LPCWSTR attr, PVOID f
     PVOID buffer;
     WCHAR value[128] = {0};
 
-    if (!file_info)
-        return NULL;
-
     StringCchPrintfW(value, ARRAYSIZE(value), translation, attr);
     if (VerQueryValueW(file_info, value, &buffer, &size) && size != 0)
         return (WCHAR*)buffer;
@@ -182,7 +179,8 @@ static void SdbpReadFileVersion(PATTRINFO attr_info, PVOID file_info)
 
     VS_FIXEDFILEINFO* fixed_info;
     UINT size;
-    if (file_info && VerQueryValueW(file_info, str_root, (LPVOID*)&fixed_info, &size) && size)
+    if (VerQueryValueW(file_info, str_root, (LPVOID*)&fixed_info, &size) &&
+        fixed_info && size >= sizeof(*fixed_info))
     {
         if (fixed_info->dwSignature == VS_FFI_SIGNATURE)
         {
@@ -204,6 +202,50 @@ static void SdbpReadFileVersion(PATTRINFO attr_info, PVOID file_info)
             SdbpSetDWORDAttr(&attr_info[ATTR_VERFILETYPE], TAG_VERFILETYPE, fixed_info->dwFileType);
         }
     }
+}
+
+static void SdbpReadTranslatedFileVersion(PATTRINFO attr_info, PVOID file_info)
+{
+    static const WCHAR str_tinfo[] = {'\\','V','a','r','F','i','l','e','I','n','f','o','\\','T','r','a','n','s','l','a','t','i','o','n',0};
+    static const WCHAR str_trans[] = {'\\','S','t','r','i','n','g','F','i','l','e','I','n','f','o','\\','%','0','4','x','%','0','4','x','\\','%','%','s',0};
+    static const WCHAR str_CompanyName[] = {'C','o','m','p','a','n','y','N','a','m','e',0};
+    static const WCHAR str_FileDescription[] = {'F','i','l','e','D','e','s','c','r','i','p','t','i','o','n',0};
+    static const WCHAR str_FileVersion[] = {'F','i','l','e','V','e','r','s','i','o','n',0};
+    static const WCHAR str_InternalName[] = {'I','n','t','e','r','n','a','l','N','a','m','e',0};
+    static const WCHAR str_LegalCopyright[] = {'L','e','g','a','l','C','o','p','y','r','i','g','h','t',0};
+    static const WCHAR str_OriginalFilename[] = {'O','r','i','g','i','n','a','l','F','i','l','e','n','a','m','e',0};
+    static const WCHAR str_ProductName[] = {'P','r','o','d','u','c','t','N','a','m','e',0};
+    static const WCHAR str_ProductVersion[] = {'P','r','o','d','u','c','t','V','e','r','s','i','o','n',0};
+
+    struct LANGANDCODEPAGE {
+        WORD language;
+        WORD code_page;
+    } *lang_page;
+    UINT page_size;
+    WCHAR translation[128];
+    WCHAR *string;
+
+    if (!VerQueryValueW(file_info, str_tinfo, (LPVOID*)&lang_page, &page_size) ||
+        !lang_page || page_size < sizeof(*lang_page))
+        return;
+
+    SdbpSetDWORDAttr(&attr_info[ATTR_VER_LANGUAGE], TAG_VER_LANGUAGE, lang_page->language);
+    StringCchPrintfW(translation, ARRAYSIZE(translation), str_trans, lang_page->language, lang_page->code_page);
+
+    SdbpSetStringAttr(&attr_info[ATTR_PRODUCT_NAME], TAG_PRODUCT_NAME, SdbpGetStringAttr(translation, str_ProductName, file_info));
+    string = SdbpGetStringAttr(translation, str_ProductVersion, file_info);
+    SdbpSetStringAttr(&attr_info[ATTR_PRODUCT_VERSION], TAG_PRODUCT_VERSION, string);
+    SdbpSetStringAttr(&attr_info[ATTR_FROM_PRODUCT_VERSION], TAG_FROM_PRODUCT_VERSION, string);
+    SdbpSetStringAttr(&attr_info[ATTR_UPTO_PRODUCT_VERSION], TAG_UPTO_PRODUCT_VERSION, string);
+    string = SdbpGetStringAttr(translation, str_FileVersion, file_info);
+    SdbpSetStringAttr(&attr_info[ATTR_FILE_VERSION], TAG_FILE_VERSION, string);
+    SdbpSetStringAttr(&attr_info[ATTR_FROM_FILE_VERSION], TAG_FROM_FILE_VERSION, string);
+    SdbpSetStringAttr(&attr_info[ATTR_UPTO_FILE_VERSION], TAG_UPTO_FILE_VERSION, string);
+    SdbpSetStringAttr(&attr_info[ATTR_FILE_DESCRIPTION], TAG_FILE_DESCRIPTION, SdbpGetStringAttr(translation, str_FileDescription, file_info));
+    SdbpSetStringAttr(&attr_info[ATTR_COMPANY_NAME], TAG_COMPANY_NAME, SdbpGetStringAttr(translation, str_CompanyName, file_info));
+    SdbpSetStringAttr(&attr_info[ATTR_ORIGINAL_FILENAME], TAG_ORIGINAL_FILENAME, SdbpGetStringAttr(translation, str_OriginalFilename, file_info));
+    SdbpSetStringAttr(&attr_info[ATTR_INTERNAL_NAME], TAG_INTERNAL_NAME, SdbpGetStringAttr(translation, str_InternalName, file_info));
+    SdbpSetStringAttr(&attr_info[ATTR_LEGAL_COPYRIGHT], TAG_LEGAL_COPYRIGHT, SdbpGetStringAttr(translation, str_LegalCopyright, file_info));
 }
 
 static void SdbpSetFileKindDetail(PATTRINFO attr, PMEMMAPPED mapping, DWORD module_type, PIMAGE_NT_HEADERS headers)
@@ -330,31 +372,12 @@ BOOL WINAPI SdbFreeFileAttributes(PATTRINFO attr_info)
  */
 BOOL WINAPI SdbGetFileAttributes(LPCWSTR path, PATTRINFO *attr_info_ret, LPDWORD attr_count)
 {
-    static const WCHAR str_tinfo[] = {'\\','V','a','r','F','i','l','e','I','n','f','o','\\','T','r','a','n','s','l','a','t','i','o','n',0};
-    static const WCHAR str_trans[] = {'\\','S','t','r','i','n','g','F','i','l','e','I','n','f','o','\\','%','0','4','x','%','0','4','x','\\','%','%','s',0};
-    static const WCHAR str_CompanyName[] = {'C','o','m','p','a','n','y','N','a','m','e',0};
-    static const WCHAR str_FileDescription[] = {'F','i','l','e','D','e','s','c','r','i','p','t','i','o','n',0};
-    static const WCHAR str_FileVersion[] = {'F','i','l','e','V','e','r','s','i','o','n',0};
-    static const WCHAR str_InternalName[] = {'I','n','t','e','r','n','a','l','N','a','m','e',0};
-    static const WCHAR str_LegalCopyright[] = {'L','e','g','a','l','C','o','p','y','r','i','g','h','t',0};
-    static const WCHAR str_OriginalFilename[] = {'O','r','i','g','i','n','a','l','F','i','l','e','n','a','m','e',0};
-    static const WCHAR str_ProductName[] = {'P','r','o','d','u','c','t','N','a','m','e',0};
-    static const WCHAR str_ProductVersion[] = {'P','r','o','d','u','c','t','V','e','r','s','i','o','n',0};
-
     PIMAGE_NT_HEADERS headers;
     MEMMAPPED mapped;
     PBYTE mapping_end;
-    PVOID file_info = 0;
     DWORD module_type;
-    WCHAR translation[128] = {0};
     PATTRINFO attr_info;
-    WCHAR *string;
     DWORD n;
-
-    struct LANGANDCODEPAGE {
-        WORD language;
-        WORD code_page;
-    } *lang_page;
 
     if (!SdbpOpenMemMappedFile(path, &mapped))
     {
@@ -403,29 +426,17 @@ BOOL WINAPI SdbGetFileAttributes(LPCWSTR path, PATTRINFO *attr_info_ret, LPDWORD
         info_size = GetFileVersionInfoSizeW(dos_path, NULL);
         if (info_size != 0)
         {
-            UINT page_size = 0;
-            file_info = SdbAlloc(info_size);
-            GetFileVersionInfoW(dos_path, 0, info_size, file_info);
-            VerQueryValueW(file_info, str_tinfo, (LPVOID)&lang_page, &page_size);
-            StringCchPrintfW(translation, ARRAYSIZE(translation), str_trans, lang_page->language, lang_page->code_page);
+            PVOID file_info = SdbAlloc(info_size);
+            if (file_info)
+            {
+                if (GetFileVersionInfoW(dos_path, 0, info_size, file_info))
+                {
+                    SdbpReadFileVersion(attr_info, file_info);
+                    SdbpReadTranslatedFileVersion(attr_info, file_info);
+                }
+                SdbFree(file_info);
+            }
         }
-
-        SdbpReadFileVersion(attr_info, file_info);
-
-        SdbpSetStringAttr(&attr_info[ATTR_PRODUCT_NAME], TAG_PRODUCT_NAME, SdbpGetStringAttr(translation, str_ProductName, file_info));
-        string = SdbpGetStringAttr(translation, str_ProductVersion, file_info);
-        SdbpSetStringAttr(&attr_info[ATTR_PRODUCT_VERSION], TAG_PRODUCT_VERSION, string);
-        SdbpSetStringAttr(&attr_info[ATTR_FROM_PRODUCT_VERSION], TAG_FROM_PRODUCT_VERSION, string);
-        SdbpSetStringAttr(&attr_info[ATTR_UPTO_PRODUCT_VERSION], TAG_UPTO_PRODUCT_VERSION, string);
-        string = SdbpGetStringAttr(translation, str_FileVersion, file_info);
-        SdbpSetStringAttr(&attr_info[ATTR_FILE_VERSION], TAG_FILE_VERSION, string);
-        SdbpSetStringAttr(&attr_info[ATTR_FROM_FILE_VERSION], TAG_FROM_FILE_VERSION, string);
-        SdbpSetStringAttr(&attr_info[ATTR_UPTO_FILE_VERSION], TAG_UPTO_FILE_VERSION, string);
-        SdbpSetStringAttr(&attr_info[ATTR_FILE_DESCRIPTION], TAG_FILE_DESCRIPTION, SdbpGetStringAttr(translation, str_FileDescription, file_info));
-        SdbpSetStringAttr(&attr_info[ATTR_COMPANY_NAME], TAG_COMPANY_NAME, SdbpGetStringAttr(translation, str_CompanyName, file_info));
-        SdbpSetStringAttr(&attr_info[ATTR_ORIGINAL_FILENAME], TAG_ORIGINAL_FILENAME, SdbpGetStringAttr(translation, str_OriginalFilename, file_info));
-        SdbpSetStringAttr(&attr_info[ATTR_INTERNAL_NAME], TAG_INTERNAL_NAME, SdbpGetStringAttr(translation, str_InternalName, file_info));
-        SdbpSetStringAttr(&attr_info[ATTR_LEGAL_COPYRIGHT], TAG_LEGAL_COPYRIGHT, SdbpGetStringAttr(translation, str_LegalCopyright, file_info));
 
         /* https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-image_optional_header32 */
 
@@ -448,9 +459,6 @@ BOOL WINAPI SdbGetFileAttributes(LPCWSTR path, PATTRINFO *attr_info_ret, LPDWORD
                 SdbpSetStringAttrFromAnsiString(&attr_info[ATTR_EXPORT_NAME], TAG_EXPORT_NAME, export_name, strlen((char*)export_name));
         }
 
-        if (info_size)
-            SdbpSetDWORDAttr(&attr_info[ATTR_VER_LANGUAGE], TAG_VER_LANGUAGE, lang_page->language);
-
         SdbpSetDWORDAttr(&attr_info[ATTR_EXE_WRAPPER], TAG_EXE_WRAPPER, 0); /* boolean */
     }
     else if (module_type == MODTYPE_NE)
@@ -471,7 +479,6 @@ BOOL WINAPI SdbGetFileAttributes(LPCWSTR path, PATTRINFO *attr_info_ret, LPDWORD
     *attr_info_ret = attr_info;
     *attr_count = NUM_ATTRIBUTES;
 
-    SdbFree(file_info);
     SdbpCloseMemMappedFile(&mapped);
     return TRUE;
 }

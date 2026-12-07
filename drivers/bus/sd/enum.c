@@ -227,7 +227,7 @@ SdBusSendAppCommandPrefix(
                               &AppCmdResp);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("SdBusSendAppCommand: CMD55 failed (0x%08lx)\n", Status);
+        DPRINT("SdBusSendAppCommand: CMD55 failed (0x%08lx)\n", Status);
         return Status;
     }
 
@@ -1402,7 +1402,7 @@ SdBusEnumerateCard(
     else
     {
         /* CMD8 timeout is expected for SD v1.x, MMC, and SDIO cards */
-        DPRINT1("SdBusEnumerateCard: CMD8 not supported (SD v1.x, MMC, or SDIO)\n");
+        DPRINT("SdBusEnumerateCard: CMD8 not supported (SD v1.x, MMC, or SDIO)\n");
     }
 
     /*
@@ -1420,7 +1420,7 @@ SdBusEnumerateCard(
     {
         HasSdio = TRUE;
         HasMemory = (Response[0] & SDIO_OCR_MEMORY_PRESENT) ? TRUE : FALSE;
-        DPRINT1("SdBusEnumerateCard: CMD5 detected SDIO funcs=%lu memory=%u OCR=0x%08lx\n",
+        DPRINT("SdBusEnumerateCard: CMD5 detected SDIO funcs=%lu memory=%u OCR=0x%08lx\n",
                 (Response[0] & SDIO_OCR_NUM_FUNCTIONS_MASK) >> SDIO_OCR_NUM_FUNCTIONS_SHIFT,
                 HasMemory,
                 Response[0]);
@@ -1461,7 +1461,7 @@ SdBusEnumerateCard(
         if (!HasMemory)
         {
             CardType = SdCardTypeSdio;
-            DPRINT1("SdBusEnumerateCard: SDIO card ready, OCR=0x%08lx funcs=%lu\n",
+            DPRINT("SdBusEnumerateCard: SDIO card ready, OCR=0x%08lx funcs=%lu\n",
                     SdioOcr, NumSdioFunctions);
         }
     }
@@ -1609,7 +1609,7 @@ SdBusEnumerateCard(
                 return Status;
             }
 
-            DPRINT1("SdBusEnumerateCard: ACMD41 failed, trying CMD1 (MMC)\n");
+            DPRINT("SdBusEnumerateCard: ACMD41 failed, trying CMD1 (MMC)\n");
 
             /* Send CMD0 again to reset after failed ACMD41 */
             SdBusSendCommand(FdoExtension,
@@ -1627,7 +1627,7 @@ SdBusEnumerateCard(
             }
             if (!NT_SUCCESS(Status))
             {
-                DPRINT1("SdBusEnumerateCard: CMD1 failed (0x%08lx)\n", Status);
+                DPRINT("SdBusEnumerateCard: CMD1 failed (0x%08lx)\n", Status);
                 return STATUS_SD_CARD_NOT_DETECTED;
             }
 
@@ -1798,7 +1798,7 @@ SdBusEnumerateCard(
     }
 
     PdoExtension->RelativeAddress = Rca;
-    DPRINT1("SdBusEnumerateCard: RCA = 0x%04lX\n", Rca);
+    DPRINT("SdBusEnumerateCard: RCA = 0x%04lX\n", Rca);
 
     /*
      * Step 7: CMD7 -- SELECT_CARD
@@ -2114,7 +2114,7 @@ SdBusEnumerateCard(
         }
     }
 
-    DPRINT1("SdBusEnumerateCard: Enumeration complete, CardType=%d, HighCapacity=%u, TotalSectors=%I64u\n",
+    DPRINT("SdBusEnumerateCard: Enumeration complete, CardType=%d, HighCapacity=%u, TotalSectors=%I64u\n",
             CardType, IsHighCapacity, PdoExtension->TotalSectors);
 
     return STATUS_SUCCESS;
@@ -2170,7 +2170,7 @@ SdBusProgramClock(
         TargetClockKhz = FdoExtension->MaxClockFrequency;
     }
 
-    DPRINT1("SdBusProgramClock: Setting transfer clock to %lu kHz\n",
+    DPRINT("SdBusProgramClock: Setting transfer clock to %lu kHz\n",
             TargetClockKhz);
 
     /* Disable SD clock output */

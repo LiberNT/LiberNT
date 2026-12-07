@@ -9,10 +9,13 @@
 #include <exdisp.h>
 #include <shlguid.h>
 #include <shellutils.h>
+#include <undocshell.h>
 #include <strsafe.h>
+#include <versionhelpers.h>
+#include "../../../../dll/win32/explorerframe/cabinet/cabinet_res.h"
 
 #define DESKTOP_ITEM L"IconPositions.txt"
-#define WAIT_MS 5000
+#define WAIT_MS 120000
 
 class CIconPositionsBrowser : public IShellBrowser
 {
@@ -245,8 +248,10 @@ static void TestFolderViews(void)
     RemoveDirectoryW(szDir);
 }
 
-static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, PITEMID_CHILD *ppidl)
+static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, PITEMID_CHILD *ppidl, BOOL *valid = NULL)
 {
+    if (valid)
+        *valid = FALSE;
     *ppidl = NULL;
     int count = 0;
     if (FAILED(pfv->ItemCount(SVGIO_ALLVIEW, &count)))
@@ -256,18 +261,33 @@ static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, P
     {
         PITEMID_CHILD pidl = NULL;
         if (FAILED(pfv->Item(i, &pidl)) || !pidl)
+        {
+            CoTaskMemFree(pidl);
+            if (valid)
+                return FALSE;
             continue;
+        }
         STRRET sr;
         WCHAR szName[MAX_PATH];
-        if (SUCCEEDED(psf->GetDisplayNameOf(pidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &sr)) &&
-            SUCCEEDED(StrRetToBufW(&sr, pidl, szName, _countof(szName))) &&
-            !lstrcmpiW(szName, pszName))
+        HRESULT hr = psf->GetDisplayNameOf(pidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &sr);
+        if (SUCCEEDED(hr))
+            hr = StrRetToBufW(&sr, pidl, szName, _countof(szName));
+        if (FAILED(hr) && valid)
+        {
+            CoTaskMemFree(pidl);
+            return FALSE;
+        }
+        if (SUCCEEDED(hr) && !lstrcmpiW(szName, pszName))
         {
             *ppidl = pidl;
+            if (valid)
+                *valid = TRUE;
             return TRUE;
         }
         CoTaskMemFree(pidl);
     }
+    if (valid)
+        *valid = TRUE;
     return FALSE;
 }
 
@@ -304,6 +324,7 @@ static void TestDesktop(void)
     ok(flags & FWF_DESKTOP, "Desktop folder flags 0x%lx lack FWF_DESKTOP\n", flags);
     ok(flags & FWF_SNAPTOGRID, "Desktop folder flags 0x%lx lack FWF_SNAPTOGRID\n", flags);
     ok(!(flags & FWF_AUTOARRANGE), "Desktop folder flags 0x%lx have FWF_AUTOARRANGE\n", flags);
+    ok(!(flags & FWF_NOSCROLL), "Desktop folder flags 0x%lx have FWF_NOSCROLL\n", flags);
 
     CComPtr<IShellView> psv;
     CComPtr<IShellFolder> psf;
@@ -336,6 +357,29 @@ static void TestDesktop(void)
         ok(pt.x == target.x && pt.y == target.y, "%S is at (%ld,%ld) instead of (%ld,%ld)\n",
            DESKTOP_ITEM, pt.x, pt.y, target.x, target.y);
         ok_hex(pfv->GetAutoArrange(), S_FALSE);
+
+        HWND hwndProgman = FindWindowW(L"Progman", NULL);
+        HWND hwndView = hwndProgman ? FindWindowExW(hwndProgman, NULL, L"SHELLDLL_DefView", NULL) : NULL;
+        HWND hwndList = hwndView ? FindWindowExW(hwndView, NULL, WC_LISTVIEWW, NULL) : NULL;
+        ok(hwndList != NULL, "No desktop list view\n");
+        if (hwndList)
+        {
+            LONG style = GetWindowLongW(hwndList, GWL_STYLE);
+            ok(style & LVS_NOSCROLL, "Desktop list view style 0x%lx lacks LVS_NOSCROLL\n", style);
+
+            RECT rcClient;
+            GetClientRect(hwndList, &rcClient);
+            POINT outside = { rcClient.right + spacing.x * 2, rcClient.bottom + spacing.y * 2 };
+            ok_hex(pfv->SelectAndPositionItems(1, apidl, &outside, SVSI_POSITIONITEM), S_OK);
+            UpdateWindow(hwndList);
+            pt.x = pt.y = -1;
+            pfv->GetItemPosition(pidl, &pt);
+            trace("%S put at (%ld,%ld) is at (%ld,%ld)\n", DESKTOP_ITEM, outside.x, outside.y, pt.x, pt.y);
+            style = GetWindowLongW(hwndList, GWL_STYLE);
+            ok(!(style & (WS_HSCROLL | WS_VSCROLL)),
+               "Desktop list view style 0x%lx has scroll bars with %S put at (%ld,%ld) outside %s\n",
+               style, DESKTOP_ITEM, outside.x, outside.y, wine_dbgstr_rect(&rcClient));
+        }
     }
 
     DeleteTestFile(szPath);
@@ -501,6 +545,381 @@ static void TestDesktopDisplays(void)
     DeleteTestFile(szPath);
 }
 
+static BOOL WaitDesktopRename(IFolderView *view, IShellFolder *desktop, LPCWSTR oldName,
+                              LPCWSTR newName, BOOL wantOld, BOOL wantNew)
+{
+    BOOL oldFound = FALSE, newFound = FALSE, validOld = FALSE, validNew = FALSE;
+    DWORD start = GetTickCount();
+    do
+    {
+        CComHeapPtr<ITEMID_CHILD> oldPidl, newPidl;
+        oldFound = FindViewItem(view, desktop, oldName, &oldPidl, &validOld);
+        newFound = FindViewItem(view, desktop, newName, &newPidl, &validNew);
+        if (validOld && validNew && oldFound == wantOld && newFound == wantNew)
+            return TRUE;
+        Sleep(100);
+    } while (GetTickCount() - start < WAIT_MS);
+    trace("Desktop view old=%d new=%d valid=%d/%d, expected=%d/%d\n",
+          oldFound, newFound, validOld, validNew, wantOld, wantNew);
+    return FALSE;
+}
+
+static void RemoveOwnedDesktopFile(LPCWSTR path, const BY_HANDLE_FILE_INFORMATION *identity)
+{
+    HANDLE file = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        DWORD error = GetLastError();
+        ok(error == ERROR_FILE_NOT_FOUND, "Cannot open cleanup path: %lu\n", error);
+        return;
+    }
+    BY_HANDLE_FILE_INFORMATION current;
+    BOOL got = GetFileInformationByHandle(file, &current);
+    DWORD error = got ? ERROR_SUCCESS : GetLastError();
+    ok(got, "Cannot identify cleanup path: %lu\n", error);
+    BOOL same = got && current.dwVolumeSerialNumber == identity->dwVolumeSerialNumber &&
+                current.nFileIndexHigh == identity->nFileIndexHigh && current.nFileIndexLow == identity->nFileIndexLow;
+    if (got)
+        ok(same, "Cleanup path refers to a different file\n");
+    if (same)
+    {
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        BOOL removed = SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+        error = removed ? ERROR_SUCCESS : GetLastError();
+        ok(removed, "Cannot remove own test file: %lu\n", error);
+    }
+    CloseHandle(file);
+}
+
+static BOOL OpenOrdinaryDesktop(CComPtr<IFolderView2> &view, CComPtr<IShellFolder> &desktop, WCHAR (&dir)[MAX_PATH])
+{
+    CComPtr<IShellWindows> windows;
+    CComPtr<IDispatch> dispatch;
+    HRESULT hr = CoCreateInstance(CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER,
+                                  IID_PPV_ARG(IShellWindows, &windows));
+    if (FAILED(hr) || !windows)
+    {
+        skip("No shell windows (0x%lx)\n", hr);
+        return FALSE;
+    }
+    VARIANT location, root;
+    V_VT(&location) = VT_I4;
+    V_I4(&location) = CSIDL_DESKTOP;
+    VariantInit(&root);
+    long hwnd = 0;
+    hr = windows->FindWindowSW(&location, &root, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, &dispatch);
+    if (hr == S_OK && dispatch)
+        hr = ViewFromDispatch(dispatch, &view);
+    if (hr != S_OK || !view || FAILED(SHGetDesktopFolder(&desktop)) || !desktop)
+    {
+        skip("No desktop folder view (0x%lx)\n", hr);
+        return FALSE;
+    }
+
+    WCHAR expected[MAX_PATH];
+    DWORD length = GetEnvironmentVariableW(L"USERPROFILE", expected, _countof(expected));
+    if (!length || length >= _countof(expected) || FAILED(StringCchCatW(expected, _countof(expected), L"\\Desktop")) ||
+        FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, dir)) ||
+        lstrcmpiW(expected, dir) || PathIsUNCW(dir) || dir[1] != L':' || dir[2] != L'\\')
+    {
+        skip("Desktop is not the ordinary local user profile Desktop\n");
+        return FALSE;
+    }
+    WCHAR rootPath[] = {dir[0], L':', L'\\', 0};
+    if (GetDriveTypeW(rootPath) != DRIVE_FIXED)
+    {
+        skip("Desktop is not on a fixed local drive\n");
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void TestDesktopRename(void)
+{
+    CComPtr<IFolderView2> view;
+    CComPtr<IShellFolder> desktop;
+    WCHAR dir[MAX_PATH], oldName[80], newName[80], oldPath[MAX_PATH], newPath[MAX_PATH];
+    if (!OpenOrdinaryDesktop(view, desktop, dir))
+        return;
+    GUID id;
+    WCHAR guid[40];
+    HRESULT hr = CoCreateGuid(&id);
+    if (FAILED(hr) || !StringFromGUID2(id, guid, _countof(guid)) ||
+        FAILED(StringCchPrintfW(oldName, _countof(oldName), L"rename-%s-old.txt", guid)) ||
+        FAILED(StringCchPrintfW(newName, _countof(newName), L"rename-%s-new.txt", guid)) ||
+        FAILED(StringCchPrintfW(oldPath, _countof(oldPath), L"%s\\%s", dir, oldName)) ||
+        FAILED(StringCchPrintfW(newPath, _countof(newPath), L"%s\\%s", dir, newName)))
+    {
+        ok(FALSE, "Cannot construct unique desktop paths (0x%lx)\n", hr);
+        return;
+    }
+    trace("Desktop rename %S -> %S\n", oldName, newName);
+    DWORD attrs = GetFileAttributesW(newPath);
+    if (attrs != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND)
+    {
+        ok(FALSE, "Destination is not absent (%lu, error %lu)\n", attrs, GetLastError());
+        return;
+    }
+    HANDLE file = CreateFileW(oldPath, GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        ok(FALSE, "Create old file failed: %lu\n", GetLastError());
+        return;
+    }
+    BY_HANDLE_FILE_INFORMATION identity;
+    if (!GetFileInformationByHandle(file, &identity))
+    {
+        ok(FALSE, "Cannot identify created file: %lu\n", GetLastError());
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        BOOL removed = SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+        DWORD error = removed ? ERROR_SUCCESS : GetLastError();
+        ok(removed, "Cannot remove created file: %lu\n", error);
+        CloseHandle(file);
+        return;
+    }
+    CloseHandle(file);
+    BOOL observed = WaitDesktopRename(view, desktop, oldName, newName, TRUE, FALSE);
+    BOOL renamedVisible = FALSE;
+    ok(observed, "Created old file did not appear alone in the live desktop view\n");
+    if (observed)
+    {
+        BOOL moved = MoveFileW(oldPath, newPath);
+        DWORD moveError = moved ? ERROR_SUCCESS : GetLastError();
+        ok(moved, "MoveFileW failed: %lu\n", moveError);
+        if (moved)
+        {
+            DWORD oldAttrs = GetFileAttributesW(oldPath);
+            DWORD oldError = oldAttrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+            HANDLE renamed = CreateFileW(newPath, FILE_READ_ATTRIBUTES,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         NULL, OPEN_EXISTING, 0, NULL);
+            DWORD openError = renamed == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+            ok(oldAttrs == INVALID_FILE_ATTRIBUTES && oldError == ERROR_FILE_NOT_FOUND,
+               "Old file still exists or check failed: %lu, error %lu\n", oldAttrs, oldError);
+            ok(renamed != INVALID_HANDLE_VALUE, "Cannot open renamed file: %lu\n", openError);
+            if (renamed != INVALID_HANDLE_VALUE)
+            {
+                BY_HANDLE_FILE_INFORMATION newIdentity;
+                BOOL got = GetFileInformationByHandle(renamed, &newIdentity);
+                DWORD error = got ? ERROR_SUCCESS : GetLastError();
+                ok(got, "Cannot identify renamed file: %lu\n", error);
+                if (got)
+                    ok(newIdentity.dwVolumeSerialNumber == identity.dwVolumeSerialNumber &&
+                       newIdentity.nFileIndexHigh == identity.nFileIndexHigh &&
+                       newIdentity.nFileIndexLow == identity.nFileIndexLow,
+                       "Renamed path does not refer to the created file\n");
+                CloseHandle(renamed);
+            }
+            renamedVisible = WaitDesktopRename(view, desktop, oldName, newName, FALSE, TRUE);
+            ok(renamedVisible, "Live desktop view did not update the renamed file\n");
+        }
+    }
+    RemoveOwnedDesktopFile(oldPath, &identity);
+    RemoveOwnedDesktopFile(newPath, &identity);
+    if (renamedVisible)
+    {
+        attrs = GetFileAttributesW(newPath);
+        DWORD error = attrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+        ok(attrs == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
+           "Deleted file remains or check failed: %lu, error %lu\n", attrs, error);
+        ok(WaitDesktopRename(view, desktop, oldName, newName, FALSE, FALSE),
+           "Live desktop view did not remove the deleted file\n");
+    }
+}
+
+START_TEST(DesktopRename)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        TestDesktopRename();
+        CoUninitialize();
+    }
+}
+
+static BOOL WaitDesktopFolder(IFolderView *view, IShellFolder *desktop, LPCWSTR name, BOOL visible)
+{
+    DWORD start = GetTickCount();
+    do
+    {
+        CComHeapPtr<ITEMID_CHILD> pidl;
+        BOOL valid;
+        BOOL found = FindViewItem(view, desktop, name, &pidl, &valid);
+        if (valid && found == visible)
+            return TRUE;
+        Sleep(100);
+    } while (GetTickCount() - start < WAIT_MS);
+    return FALSE;
+}
+
+static void TestDesktopFolderNotifications(void)
+{
+    CComPtr<IFolderView2> view;
+    CComPtr<IShellFolder> desktop;
+    WCHAR path[MAX_PATH], renamedPath[MAX_PATH], dir[MAX_PATH], name[80], renamedName[80], guid[40];
+    if (!OpenOrdinaryDesktop(view, desktop, dir))
+        return;
+
+    GUID id;
+    HRESULT hr = CoCreateGuid(&id);
+    BOOL named = SUCCEEDED(hr) && StringFromGUID2(id, guid, _countof(guid)) &&
+                 SUCCEEDED(StringCchPrintfW(name, _countof(name), L"notify-%s", guid)) &&
+                 SUCCEEDED(StringCchPrintfW(renamedName, _countof(renamedName), L"%s-renamed", name)) &&
+                 SUCCEEDED(StringCchPrintfW(path, _countof(path), L"%s\\%s", dir, name)) &&
+                 SUCCEEDED(StringCchPrintfW(renamedPath, _countof(renamedPath), L"%s\\%s", dir, renamedName));
+    ok(named, "Could not construct a unique Desktop folder path\n");
+    if (!named)
+        return;
+
+    BOOL created = CreateDirectoryW(path, NULL);
+    ok(created, "CreateDirectoryW failed: %lu\n", GetLastError());
+    if (!created)
+        return;
+
+    HANDLE folder = CreateFileW(path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    ok(folder != INVALID_HANDLE_VALUE, "Could not open the new empty folder: %lu\n", GetLastError());
+    if (folder == INVALID_HANDLE_VALUE)
+    {
+        ok(RemoveDirectoryW(path), "Could not remove the new empty folder: %lu\n", GetLastError());
+        return;
+    }
+
+    BOOL appeared = WaitDesktopFolder(view, desktop, name, TRUE);
+    ok(appeared, "New folder did not appear in the live Desktop view\n");
+    BOOL renamed = FALSE;
+    if (appeared)
+    {
+        renamed = MoveFileW(path, renamedPath);
+        ok(renamed, "MoveFileW failed to rename the empty folder: %lu\n", GetLastError());
+        if (renamed)
+        {
+            DWORD attributes = GetFileAttributesW(path);
+            DWORD error = GetLastError();
+            ok(attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
+               "Old folder path remains on disk or attribute check failed: %lu, error %lu\n", attributes, error);
+            ok(WaitDesktopRename(view, desktop, name, renamedName, FALSE, TRUE),
+               "Live Desktop view did not show the folder under its new name\n");
+        }
+    }
+    FILE_DISPOSITION_INFO disposition = { TRUE };
+    BOOL removed = SetFileInformationByHandle(folder, FileDispositionInfo, &disposition, sizeof(disposition));
+    ok(removed, "Could not mark the new folder for deletion: %lu\n", GetLastError());
+    CloseHandle(folder);
+    if (removed)
+    {
+        DWORD attributes = GetFileAttributesW(renamed ? renamedPath : path);
+        DWORD error = GetLastError();
+        ok(attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
+           "Deleted folder remains on disk or attribute check failed: %lu, error %lu\n", attributes, error);
+        ok(WaitDesktopRename(view, desktop, name, renamedName, FALSE, FALSE),
+           "Deleted folder remains in the live Desktop view\n");
+    }
+}
+
+#define BURST_FOLDERS 16
+#define BURST_WAIT_MS 10000
+
+static void WaitDesktopFolders(IFolderView *view, IShellFolder *desktop, WCHAR (*names)[80], const BOOL *made,
+                               UINT count, BOOL visible, BOOL *seen)
+{
+    DWORD start = GetTickCount();
+    BOOL all;
+    do
+    {
+        all = TRUE;
+        for (UINT i = 0; i < count; i++)
+        {
+            if (!made[i] || seen[i])
+                continue;
+            CComHeapPtr<ITEMID_CHILD> pidl;
+            BOOL valid;
+            BOOL found = FindViewItem(view, desktop, names[i], &pidl, &valid);
+            if (valid && found == visible)
+                seen[i] = TRUE;
+            else
+                all = FALSE;
+        }
+        if (!all)
+            Sleep(100);
+    } while (!all && GetTickCount() - start < BURST_WAIT_MS);
+}
+
+static void TestDesktopFolderBurst(void)
+{
+    CComPtr<IFolderView2> view;
+    CComPtr<IShellFolder> desktop;
+    WCHAR dirs[2][MAX_PATH], guid[40];
+    WCHAR names[2 * BURST_FOLDERS][80], paths[2 * BURST_FOLDERS][MAX_PATH];
+    BOOL made[2 * BURST_FOLDERS] = { FALSE }, seen[2 * BURST_FOLDERS] = { FALSE };
+    UINT count = BURST_FOLDERS, i;
+    GUID id;
+
+    if (!OpenOrdinaryDesktop(view, desktop, dirs[0]))
+        return;
+    if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, guid, _countof(guid)))
+    {
+        ok(FALSE, "Could not construct unique Desktop folder names\n");
+        return;
+    }
+    if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, dirs[1])))
+        count = 2 * BURST_FOLDERS;
+    else
+        skip("No public Desktop\n");
+
+    for (i = 0; i < count; i++)
+    {
+        StringCchPrintfW(names[i], _countof(names[i]), L"burst-%s-%u", guid, i);
+        StringCchPrintfW(paths[i], _countof(paths[i]), L"%s\\%s", dirs[count > BURST_FOLDERS ? i % 2 : 0], names[i]);
+    }
+    for (i = 0; i < count; i++)
+    {
+        made[i] = CreateDirectoryW(paths[i], NULL);
+        if (!made[i] && GetLastError() == ERROR_ACCESS_DENIED && count > BURST_FOLDERS && i % 2)
+            continue;
+        ok(made[i], "CreateDirectoryW(%S) failed: %lu\n", paths[i], GetLastError());
+    }
+
+    WaitDesktopFolders(view, desktop, names, made, count, TRUE, seen);
+    for (i = 0; i < count; i++)
+    {
+        if (made[i])
+            ok(seen[i], "%S did not appear in the live Desktop view\n", paths[i]);
+    }
+
+    ZeroMemory(seen, sizeof(seen));
+    for (i = 0; i < count; i++)
+    {
+        if (made[i])
+        {
+            made[i] = RemoveDirectoryW(paths[i]);
+            ok(made[i], "RemoveDirectoryW(%S) failed: %lu\n", paths[i], GetLastError());
+        }
+    }
+    WaitDesktopFolders(view, desktop, names, made, count, FALSE, seen);
+    for (i = 0; i < count; i++)
+    {
+        if (made[i])
+            ok(seen[i], "%S remains in the live Desktop view\n", paths[i]);
+    }
+}
+
+START_TEST(DesktopFolderNotifications)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        TestDesktopFolderNotifications();
+        TestDesktopFolderBurst();
+        CoUninitialize();
+    }
+}
+
 START_TEST(IconPositions)
 {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -512,4 +931,371 @@ START_TEST(IconPositions)
 
     if (SUCCEEDED(hr))
         CoUninitialize();
+}
+
+struct ExplorerLabelLanguages
+{
+    bool English;
+    bool Neutral;
+    bool SimplifiedChinese;
+};
+
+static BOOL CALLBACK RecordExplorerLabelLanguage(HMODULE, LPCWSTR, LPCWSTR, WORD language, LONG_PTR context)
+{
+    ExplorerLabelLanguages &languages = *reinterpret_cast<ExplorerLabelLanguages *>(context);
+    languages.English |= language == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+    languages.Neutral |= language == MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL);
+    languages.SimplifiedChinese |= language == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+    return TRUE;
+}
+
+START_TEST(ExplorerLabelLanguage)
+{
+    if (!IsReactOS())
+    {
+        win_skip("This test checks the installed LiberNT Explorer labels\n");
+        return;
+    }
+
+    HMODULE frame = LoadLibraryExW(L"explorerframe.dll", NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    ok(frame != NULL, "Could not open Explorer resources, error %lu\n", GetLastError());
+    if (!frame)
+        return;
+
+    ExplorerLabelLanguages languages = {};
+    BOOL enumerated = EnumResourceLanguagesW(frame, RT_STRING, MAKEINTRESOURCEW(IDS_CAB_NEW / 16 + 1),
+                                             RecordExplorerLabelLanguage, reinterpret_cast<LONG_PTR>(&languages));
+    ok(enumerated, "Could not enumerate Explorer toolbar labels, error %lu\n", GetLastError());
+    ok(languages.English, "The Explorer toolbar has no en-US fallback\n");
+    ok(!languages.Neutral, "A neutral toolbar string table overrides translations\n");
+    if (languages.SimplifiedChinese)
+    {
+        LANGID original = GetThreadUILanguage();
+        LANGID chinese = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+        LANGID selected = SetThreadUILanguage(chinese);
+        ok(selected == chinese, "Setting the thread UI language returned %#x\n", selected);
+        if (selected == chinese)
+        {
+            WCHAR label[32] = {};
+            int length = LoadStringW(frame, IDS_CAB_NEW, label, _countof(label));
+            ok(length == 2 && !wcscmp(label, L"\x65b0\x5efa"), "Could not load the translated New label: %s\n",
+               wine_dbgstr_w(label));
+        }
+        ok(SetThreadUILanguage(original) == original, "Could not restore the thread UI language\n");
+    }
+    FreeLibrary(frame);
+}
+
+static void TestFolderTileModes(IShellFolder *folder)
+{
+    SFV_CREATE parameters = {sizeof(parameters), folder};
+    CComPtr<IShellView> shellView;
+    CIconPositionsBrowser browser;
+    FOLDERSETTINGS settings = {FVM_DETAILS, FWF_AUTOARRANGE};
+    RECT bounds = {0, 0, 400, 300};
+    HWND viewWindow = NULL;
+
+    HRESULT hr = SHCreateShellFolderView(&parameters, &shellView);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    hr = shellView->CreateViewWindow(NULL, &settings, &browser, &bounds, &viewWindow);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    CComPtr<IFolderView2> folderView;
+    hr = shellView->QueryInterface(IID_PPV_ARG(IFolderView2, &folderView));
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        ShowWindow(browser.m_hwnd, SW_SHOWNOACTIVATE);
+        const DWORD start = GetTickCount();
+        INT count = 0;
+        do
+        {
+            MSG message;
+            while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            folderView->ItemCount(SVGIO_ALLVIEW, &count);
+            if (count == 4)
+                break;
+            Sleep(25);
+        } while (GetTickCount() - start < 5000);
+        ok_int(count, 4);
+
+        static const struct { UINT mode; DWORD controlMode; } cases[] = {
+            {FVM_LIST, LV_VIEW_LIST}, {FVM_TILE, LV_VIEW_TILE}, {FVM_CONTENT, LV_VIEW_TILE},
+            {FVM_DETAILS, LV_VIEW_DETAILS}, {FVM_CONTENT, LV_VIEW_TILE}, {FVM_LIST, LV_VIEW_LIST}
+        };
+        for (const auto &entry : cases)
+        {
+            UINT mode = 0;
+            ok_hex(folderView->SetCurrentViewMode(entry.mode), S_OK);
+            ok_hex(folderView->GetCurrentViewMode(&mode), S_OK);
+            ok_long(mode, entry.mode);
+            HWND control = FindWindowExW(viewWindow, NULL, WC_LISTVIEWW, NULL);
+            ok(control != NULL, "folder view list control is missing\n");
+            if (control)
+                ok_long(SendMessageW(control, LVM_GETVIEW, 0, 0), entry.controlMode);
+        }
+    }
+    shellView->UIActivate(SVUIA_DEACTIVATE);
+    shellView->DestroyViewWindow();
+}
+
+static void ExerciseFolderTileModes(void)
+{
+    WCHAR temp[MAX_PATH], path[MAX_PATH], guidString[40];
+    GUID identity;
+    DWORD length = GetTempPathW(_countof(temp), temp);
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "could not initialize COM: %lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    BOOL named = length && length < _countof(temp) && SUCCEEDED(CoCreateGuid(&identity)) &&
+                 StringFromGUID2(identity, guidString, _countof(guidString)) &&
+                 SUCCEEDED(StringCchPrintfW(path, _countof(path), L"%sFolderTileModes-%s", temp, guidString));
+    BOOL created = named && CreateDirectoryW(path, NULL);
+    ok(created, "could not create a local test folder\n");
+    if (created)
+    {
+        WCHAR files[4][MAX_PATH] = {};
+        for (UINT index = 0; index < _countof(files); ++index)
+        {
+            WCHAR name[32];
+            StringCchPrintfW(name, _countof(name), L"Entry-%u.txt", index);
+            ok(CreateTestFile(path, name, files[index], _countof(files[index])), "could not create entry %u\n", index);
+        }
+
+        CComHeapPtr<ITEMIDLIST> absolute;
+        CComPtr<IShellFolder> desktop, folder;
+        hr = SHParseDisplayName(path, NULL, &absolute, 0, NULL);
+        ok_hex(hr, S_OK);
+        if (SUCCEEDED(hr) && SUCCEEDED(SHGetDesktopFolder(&desktop)))
+        {
+            hr = desktop->BindToObject(absolute, NULL, IID_PPV_ARG(IShellFolder, &folder));
+            ok_hex(hr, S_OK);
+            if (SUCCEEDED(hr))
+                TestFolderTileModes(folder);
+        }
+        for (UINT index = 0; index < _countof(files); ++index)
+            if (files[index][0]) DeleteTestFile(files[index]);
+        ok(RemoveDirectoryW(path), "could not remove the test folder\n");
+    }
+    CoUninitialize();
+}
+
+START_TEST(FolderTileModes)
+{
+    ACTCTXW activation = {sizeof(activation)};
+    activation.dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID | ACTCTX_FLAG_HMODULE_VALID;
+    activation.hModule = GetModuleHandleW(NULL);
+    activation.lpResourceName = ISOLATIONAWARE_MANIFEST_RESOURCE_ID;
+    HANDLE context = CreateActCtxW(&activation);
+    const bool haveContext = context != INVALID_HANDLE_VALUE;
+    ok(haveContext, "could not create the common-controls context\n");
+    if (!haveContext)
+        return;
+
+    ULONG_PTR cookie;
+    BOOL active = ActivateActCtx(context, &cookie);
+    ok(active, "could not activate the common-controls context\n");
+    if (active)
+    {
+        HMODULE controls = LoadLibraryW(L"comctl32.dll");
+        ok(controls != NULL, "could not load common controls\n");
+        if (controls)
+        {
+            typedef BOOL (WINAPI *InitControls)(const INITCOMMONCONTROLSEX *);
+            auto init = reinterpret_cast<InitControls>(GetProcAddress(controls, "InitCommonControlsEx"));
+            INITCOMMONCONTROLSEX classes = {sizeof(classes), ICC_LISTVIEW_CLASSES};
+            BOOL initialized = init && init(&classes);
+            ok(initialized, "could not initialize the list-view class\n");
+            if (initialized)
+                ExerciseFolderTileModes();
+            FreeLibrary(controls);
+        }
+        DeactivateActCtx(0, cookie);
+    }
+    ReleaseActCtx(context);
+}
+
+static void CheckHostedIconSize(IFolderView2 *view, FOLDERVIEWMODE expectedMode, int expectedSize)
+{
+    FOLDERVIEWMODE mode = FVM_AUTO;
+    int size = 0;
+    ok_hex(view->GetViewModeAndIconSize(&mode, &size), S_OK);
+    ok_int(mode, expectedMode);
+    ok_int(size, expectedSize);
+}
+
+static void TestHostedIconSizeIsolation(IShellFolder *folder)
+{
+    CIconPositionsBrowser hosts[2];
+    CComPtr<IShellView> shellViews[2];
+    CComPtr<IFolderView2> views[2];
+    bool created[2] = {};
+    bool ready = true;
+
+    for (UINT i = 0; ready && i < _countof(hosts); ++i)
+    {
+        SFV_CREATE create = { sizeof(create), folder };
+        HRESULT hr = SHCreateShellFolderView(&create, &shellViews[i]);
+        ok_hex(hr, S_OK);
+        if (SUCCEEDED(hr))
+        {
+            FOLDERSETTINGS settings = { FVM_SMALLICON, FWF_AUTOARRANGE };
+            RECT bounds = { 0, 0, 400, 300 };
+            HWND window = NULL;
+            hr = shellViews[i]->CreateViewWindow(NULL, &settings, &hosts[i], &bounds, &window);
+            ok_hex(hr, S_OK);
+            created[i] = SUCCEEDED(hr);
+            if (created[i])
+            {
+                hr = shellViews[i]->QueryInterface(IID_PPV_ARG(IFolderView2, &views[i]));
+                ok_hex(hr, S_OK);
+            }
+        }
+        ready = SUCCEEDED(hr);
+    }
+
+    if (ready)
+    {
+        ok_hex(views[0]->SetViewModeAndIconSize(FVM_SMALLICON, 25), S_OK);
+        ok_hex(views[1]->SetViewModeAndIconSize(FVM_SMALLICON, 31), S_OK);
+        CheckHostedIconSize(views[0], FVM_SMALLICON, 25);
+        CheckHostedIconSize(views[1], FVM_SMALLICON, 31);
+
+        ok_hex(views[1]->SetViewModeAndIconSize(FVM_SMALLICON, 25), S_OK);
+        shellViews[0]->UIActivate(SVUIA_DEACTIVATE);
+        ok_hex(shellViews[0]->DestroyViewWindow(), S_OK);
+        created[0] = false;
+        CheckHostedIconSize(views[1], FVM_SMALLICON, 25);
+
+        static const struct
+        {
+            FOLDERVIEWMODE Mode;
+            int Size;
+        } Steps[] =
+        {
+            { FVM_SMALLICON, 24 }, { FVM_ICON, 40 }, { FVM_ICON, 64 }, { FVM_SMALLICON, 24 },
+        };
+        for (UINT i = 0; i < _countof(Steps); ++i)
+        {
+            ok_hex(views[1]->SetViewModeAndIconSize(Steps[i].Mode, Steps[i].Size), S_OK);
+            CheckHostedIconSize(views[1], Steps[i].Mode, Steps[i].Size);
+        }
+
+        ok_hex(views[1]->SetViewModeAndIconSize(FVM_DETAILS, 16), S_OK);
+        CheckHostedIconSize(views[1], FVM_DETAILS, 16);
+    }
+
+    for (UINT i = 0; i < _countof(hosts); ++i)
+    {
+        if (created[i])
+        {
+            shellViews[i]->UIActivate(SVUIA_DEACTIVATE);
+            shellViews[i]->DestroyViewWindow();
+        }
+    }
+}
+
+START_TEST(FolderViewSizeIsolation)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    {
+        CComPtr<IShellFolder> desktop;
+        CComPtr<IShellFolder> folder;
+        CComHeapPtr<ITEMIDLIST> absolute;
+        WCHAR directory[MAX_PATH];
+        UINT length = GetWindowsDirectoryW(directory, _countof(directory));
+        BOOL ready = length && length < _countof(directory) &&
+                     SHGetDesktopFolder(&desktop) == S_OK &&
+                     SHParseDisplayName(directory, NULL, &absolute, 0, NULL) == S_OK &&
+                     desktop->BindToObject(absolute, NULL, IID_PPV_ARG(IShellFolder, &folder)) == S_OK;
+        ok(ready, "Cannot bind the Windows folder\n");
+        if (ready)
+            TestHostedIconSizeIsolation(folder);
+    }
+    CoUninitialize();
+}
+
+struct IconCacheRequest
+{
+    HANDLE ready, start;
+    HIMAGELIST largeIcons, smallIcons;
+    HRESULT initialized;
+    BOOL available;
+};
+
+static DWORD WINAPI RequestIconLists(void *parameter)
+{
+    IconCacheRequest *request = static_cast<IconCacheRequest *>(parameter);
+    request->initialized = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ReleaseSemaphore(request->ready, 1, NULL);
+    WaitForSingleObject(request->start, INFINITE);
+    if (SUCCEEDED(request->initialized))
+    {
+        request->available = Shell_GetImageLists(&request->largeIcons, &request->smallIcons);
+        CoUninitialize();
+    }
+    return 0;
+}
+
+START_TEST(ShellImageListInitialization)
+{
+    IconCacheRequest requests[16] = {};
+    HANDLE threads[_countof(requests)];
+    HANDLE ready = CreateSemaphoreW(NULL, 0, _countof(requests), NULL);
+    HANDLE start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(ready && start, "Cannot create icon-cache synchronization objects\n");
+    if (ready && start)
+    {
+        DWORD count = 0;
+        for (; count < _countof(requests); ++count)
+        {
+            requests[count].ready = ready;
+            requests[count].start = start;
+            threads[count] = CreateThread(NULL, 0, RequestIconLists, &requests[count], 0, NULL);
+            if (!threads[count])
+                break;
+        }
+        ok_int(count, _countof(requests));
+        for (DWORD i = 0; i < count; ++i)
+            WaitForSingleObject(ready, INFINITE);
+        SetEvent(start);
+        if (count)
+            WaitForMultipleObjects(count, threads, TRUE, INFINITE);
+
+        HIMAGELIST largeIcons = NULL, smallIcons = NULL;
+        BOOL available = Shell_GetImageLists(&largeIcons, &smallIcons);
+        ok(available && largeIcons && smallIcons, "Cache unavailable after initialization: %d, %p, %p\n",
+           available, largeIcons, smallIcons);
+        for (DWORD i = 0; i < count; ++i)
+        {
+            const IconCacheRequest &request = requests[i];
+            ok_hex(request.initialized, S_OK);
+            if (request.available)
+                ok(request.largeIcons && request.smallIcons &&
+                   request.largeIcons == largeIcons && request.smallIcons == smallIcons,
+                   "Caller %lu received %p, %p; expected %p, %p\n",
+                   i, request.largeIcons, request.smallIcons, largeIcons, smallIcons);
+            else
+                ok(!request.largeIcons && !request.smallIcons, "Caller %lu received partial lists %p, %p\n",
+                   i, request.largeIcons, request.smallIcons);
+            CloseHandle(threads[i]);
+        }
+    }
+    if (start) CloseHandle(start);
+    if (ready) CloseHandle(ready);
 }

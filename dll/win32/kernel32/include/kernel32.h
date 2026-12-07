@@ -245,8 +245,7 @@ BasepArchUnwindFrame(
 
 VOID
 WINAPI
-BasepRunApplicationRecovery(
-    _In_ NTSTATUS ExitStatus);
+BasepRunApplicationRecovery(VOID);
 
 VOID
 NTAPI

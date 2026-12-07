@@ -1990,6 +1990,19 @@ SaveDefaultUserHive(VOID)
 
     RegCloseKey(hUserKey);
 
+    if (dwError == ERROR_SUCCESS)
+    {
+        DWORD Attributes = GetFileAttributesW(szDefaultUserHive);
+
+        if (Attributes == INVALID_FILE_ATTRIBUTES ||
+            (!(Attributes & FILE_ATTRIBUTE_HIDDEN) &&
+             !SetFileAttributesW(szDefaultUserHive,
+                                 (Attributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_HIDDEN)))
+        {
+            DPRINT1("Could not hide the default user hive (Error %lu)\n", GetLastError());
+        }
+    }
+
     return dwError;
 }
 

@@ -2,7 +2,9 @@
 list(APPEND LIBCNTPR_STRING_SOURCE
     string/secure_nt.c
     string/string_s.c
+    string/_makepath_s.c
     string/_splitpath.c
+    string/_splitpath_s.c
     string/_stricmp_nt.c
     string/_strlwr_nt.c
     string/_strnicmp_nt.c
@@ -45,6 +47,8 @@ list(APPEND LIBCNTPR_STRING_SOURCE
 )
 
 if(ARCH STREQUAL "i386")
+    # The x86 NT CRT _strnicmp returns the sign of the difference
+    set_source_files_properties(string/_strnicmp_nt.c PROPERTIES COMPILE_DEFINITIONS _STRNICMP_RETURNS_SIGN)
     list(APPEND LIBCNTPR_STRING_ASM_SOURCE
         string/i386/strcat_asm.s
         string/i386/strchr_asm.s

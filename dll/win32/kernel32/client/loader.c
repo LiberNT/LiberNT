@@ -414,6 +414,14 @@ BasepIsMissingPrivateDll(IN LPCWSTR lpLibFileName,
         return FALSE;
 
     RtlInitUnicodeString(&FileName, lpLibFileName);
+    RtlInitEmptyUnicodeString(&Prefix, Buffer, sizeof(Buffer));
+    if (NT_SUCCESS(RtlAppendUnicodeToString(&Prefix, SharedUserData->NtSystemRoot)) &&
+        NT_SUCCESS(RtlAppendUnicodeToString(&Prefix, L"\\System32\\DriverStore\\")) &&
+        RtlPrefixUnicodeString(&Prefix, &FileName, TRUE))
+    {
+        return TRUE;
+    }
+
     for (Index = 0; Index < RTL_NUMBER_OF(SystemDirectories); Index++)
     {
         RtlInitEmptyUnicodeString(&Prefix, Buffer, sizeof(Buffer));
@@ -507,6 +515,16 @@ LoadLibraryExW(LPCWSTR lpLibFileName,
     ULONG DllCharacteristics = 0;
     PWSTR UnknownPath;
     BOOL FreeString = FALSE;
+    ULONG SearchFlags = dwFlags & (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                                   LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
+                                   LOAD_LIBRARY_SEARCH_USER_DIRS |
+                                   LOAD_LIBRARY_SEARCH_SYSTEM32 |
+                                   LOAD_LIBRARY_SEARCH_DEFAULT_DIRS |
+                                   LOAD_WITH_ALTERED_SEARCH_PATH);
+
+    /* Windows 11 reads the altered search path as the DLL load directory once a search flag is given */
+    if ((SearchFlags & LOAD_WITH_ALTERED_SEARCH_PATH) && (SearchFlags & ~LOAD_WITH_ALTERED_SEARCH_PATH))
+        SearchFlags = (SearchFlags & ~LOAD_WITH_ALTERED_SEARCH_PATH) | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
 
     /* Check for any flags LdrLoadDll might be interested in */
     if (dwFlags & DONT_RESOLVE_DLL_REFERENCES)
@@ -553,15 +571,7 @@ LoadLibraryExW(LPCWSTR lpLibFileName,
         FreeString = TRUE;
     }
 
-    Status = LdrGetDllPath(DllName.Buffer,
-                           dwFlags & (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
-                                      LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
-                                      LOAD_LIBRARY_SEARCH_USER_DIRS |
-                                      LOAD_LIBRARY_SEARCH_SYSTEM32 |
-                                      LOAD_LIBRARY_SEARCH_DEFAULT_DIRS |
-                                      LOAD_WITH_ALTERED_SEARCH_PATH),
-                           &SearchPath,
-                           &UnknownPath);
+    Status = LdrGetDllPath(DllName.Buffer, SearchFlags, &SearchPath, &UnknownPath);
     if (Status == STATUS_INVALID_PARAMETER)
     {
         /* Windows still returns a loaded module or a KnownDLL for a bare name */
@@ -953,8 +963,7 @@ BOOLEAN
 WINAPI
 BasepGetModuleHandleExW(BOOLEAN NoLock, DWORD dwPublicFlags, LPCWSTR lpwModuleName, HMODULE *phModule)
 {
-    ULONG_PTR Cookie;
-    NTSTATUS Status = STATUS_SUCCESS, Status2;
+    NTSTATUS Status = STATUS_SUCCESS;
     HANDLE hModule = NULL;
     UNICODE_STRING ModuleNameU;
     DWORD dwValid;
@@ -964,21 +973,7 @@ BasepGetModuleHandleExW(BOOLEAN NoLock, DWORD dwPublicFlags, LPCWSTR lpwModuleNa
     dwValid = BasepGetModuleHandleExParameterValidation(dwPublicFlags, lpwModuleName, phModule);
     ASSERT(dwValid == BASEP_GET_MODULE_HANDLE_EX_PARAMETER_VALIDATION_CONTINUE);
 
-    if (dwPublicFlags & GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT)
-        NoLock = TRUE;
-
-    /* Acquire lock if necessary */
-    if (!NoLock)
-    {
-        Status = LdrLockLoaderLock(0, NULL, &Cookie);
-        if (!NT_SUCCESS(Status))
-        {
-            /* Fail */
-            BaseSetLastNTError(Status);
-            if (phModule) *phModule = NULL;
-            return NT_SUCCESS(Status);
-        }
-    }
+    UNREFERENCED_PARAMETER(NoLock);
 
     if (!(dwPublicFlags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS))
     {
@@ -1029,13 +1024,6 @@ quickie:
     /* Set last error in case of failure */
     if (!NT_SUCCESS(Status))
         BaseSetLastNTError(Status);
-
-    /* Unlock loader lock if it was acquired */
-    if (!NoLock)
-    {
-        Status2 = LdrUnlockLoaderLock(0, Cookie);
-        ASSERT(NT_SUCCESS(Status2));
-    }
 
     /* Set the module handle to the caller */
     if (phModule) *phModule = hModule;

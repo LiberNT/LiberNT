@@ -1,6 +1,7 @@
 add_subdirectory(makeimg)
 
 list(APPEND SOURCE
+    LayeredWindowAlpha.c
     TouchProximity.c
     AltTabHook.c
     AnimatedCursor.c
@@ -8,9 +9,13 @@ list(APPEND SOURCE
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
+    CallWndProcHookThread.c
+    MinimizeSizeMessage.c
+    MinimizeZOrder.c
     CallWindowProc.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
+    CaptionMetrics.c
     CharFuncs.c
     CloseWindow.c
     ClipboardAccess.c
@@ -24,6 +29,7 @@ list(APPEND SOURCE
     CursorPresentation.c
     CreateDialog.c
     CreateStructHook.c
+    DesktopClassClone.c
     DesktopCloseWindows.c
     DisplayChangeBroadcast.c
     DisplayChangeDesktops.c
@@ -39,6 +45,7 @@ list(APPEND SOURCE
     CreateIconFromResourceEx.c
     CoveredWindow.c
     CreateWindowEx.c
+    CreateWindowThreadExit.c
     CrossThreadChildDestroy.c
     CrossThreadWindowPos.c
     DeferWindowPos.c
@@ -61,6 +68,7 @@ list(APPEND SOURCE
     desktop.c
     EditCompositionForm.c
     EmptyClipboard.c
+    EditCreationTitle.c
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterHide.c
@@ -76,12 +84,14 @@ list(APPEND SOURCE
     RetainedDCResize.c
     WindowRegionDC.c
     GetIconInfo.c
+    GetKeyboardLayoutName.c
     GetKeyState.c
     GetMessageTime.c
     GetPeekMessage.c
     GetPointerDevices.c
     GetSetWindowInt.c
     GetSystemMetrics.c
+    GetTitleBarInfo.c
     GetTitleBarInfoEx.c
     GetUserObjectInformation.c
     GetWindowPlacement.c
@@ -100,6 +110,7 @@ list(APPEND SOURCE
     KbdLayout.c
     LargeMessageBuffers.c
     keybd_event.c
+    ListBoxSort.c
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
@@ -108,6 +119,7 @@ list(APPEND SOURCE
     MenuUI.c
     MenuItemData.c
     MenuBarBackground.c
+    MenuWindowBarInfo.c
     MessageStateAnalyzer.c
     MultiMonitor.c
     MinimizedPosition.c
@@ -140,6 +152,8 @@ list(APPEND SOURCE
     ScrollBarRedraw.c
     ScrollBarWndExtra.c
     ScrollDC.c
+    ScrollBarValueRedraw.c
+    ScrollRangeDefault.c
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
@@ -170,6 +184,7 @@ list(APPEND SOURCE
     SystemParametersInfo.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
+    UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c
     UpdateRegion.c

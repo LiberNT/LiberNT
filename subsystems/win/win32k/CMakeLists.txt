@@ -143,6 +143,7 @@ list(APPEND SOURCE
     user/ntuser/kbdlayout.c
     user/ntuser/layered.c
     user/ntuser/menu.c
+    user/ntuser/broadcast.c
     user/ntuser/message.c
     user/ntuser/metric.c
     user/ntuser/misc.c

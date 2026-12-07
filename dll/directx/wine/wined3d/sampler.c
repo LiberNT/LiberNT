@@ -81,21 +81,14 @@ static void wined3d_sampler_init(struct wined3d_sampler *sampler, struct wined3d
     sampler->desc = *desc;
 }
 
-static void wined3d_sampler_gl_cs_init(void *object)
+static GLuint wined3d_sampler_gl_create_name(const struct wined3d_sampler_desc *desc, float min_lod,
+        const struct wined3d_context *context)
 {
-    struct wined3d_sampler_gl *sampler_gl = object;
-    const struct wined3d_sampler_desc *desc;
-    const struct wined3d_gl_info *gl_info;
-    struct wined3d_context *context;
+    const struct wined3d_gl_info *gl_info = wined3d_context_gl_const(context)->gl_info;
     GLenum reduction_mode;
     GLuint name;
 
-    TRACE("sampler_gl %p.\n", sampler_gl);
-
-    context = context_acquire(sampler_gl->s.device, NULL, 0);
-    gl_info = wined3d_context_gl(context)->gl_info;
-
-    desc = &sampler_gl->s.desc;
+    assert(min_lod >= desc->min_lod);
     GL_EXTCALL(glGenSamplers(1, &name));
     GL_EXTCALL(glSamplerParameteri(name, GL_TEXTURE_WRAP_S,
             gl_info->wrap_lookup[desc->address_u - WINED3D_TADDRESS_WRAP]));
@@ -109,7 +102,7 @@ static void wined3d_sampler_gl_cs_init(void *object)
     GL_EXTCALL(glSamplerParameteri(name, GL_TEXTURE_MIN_FILTER,
             wined3d_gl_min_mip_filter(desc->min_filter, desc->mip_filter)));
     GL_EXTCALL(glSamplerParameterf(name, GL_TEXTURE_LOD_BIAS, desc->lod_bias));
-    GL_EXTCALL(glSamplerParameterf(name, GL_TEXTURE_MIN_LOD, desc->min_lod));
+    GL_EXTCALL(glSamplerParameterf(name, GL_TEXTURE_MIN_LOD, min_lod));
     GL_EXTCALL(glSamplerParameterf(name, GL_TEXTURE_MAX_LOD, desc->max_lod));
     if (gl_info->supported[ARB_TEXTURE_FILTER_ANISOTROPIC])
         GL_EXTCALL(glSamplerParameteri(name, GL_TEXTURE_MAX_ANISOTROPY, desc->max_anisotropy));
@@ -127,10 +120,56 @@ static void wined3d_sampler_gl_cs_init(void *object)
         GL_EXTCALL(glSamplerParameteri(name, GL_TEXTURE_SRGB_DECODE_EXT, GL_SKIP_DECODE_EXT));
     checkGLcall("sampler creation");
 
-    TRACE("Created sampler %u.\n", name);
-    sampler_gl->name = name;
+    TRACE("Created sampler %u with min LOD %.8e.\n", name, min_lod);
+    return name;
+}
 
+static void wined3d_sampler_gl_cs_init(void *object)
+{
+    struct wined3d_sampler_gl *sampler_gl = object;
+    struct wined3d_context *context;
+
+    TRACE("sampler_gl %p.\n", sampler_gl);
+
+    context = context_acquire(sampler_gl->s.device, NULL, 0);
+    sampler_gl->name = wined3d_sampler_gl_create_name(&sampler_gl->s.desc, sampler_gl->s.desc.min_lod, context);
     context_release(context);
+}
+
+static GLuint wined3d_sampler_gl_get_name(struct wined3d_sampler_gl *sampler_gl, float resource_min_lod,
+        const struct wined3d_context_gl *context_gl)
+{
+    const struct wined3d_gl_info *gl_info = context_gl->gl_info;
+    struct wined3d_sampler_gl_variant *variant;
+    unsigned int i;
+
+    assert(sampler_gl->variant_count <= ARRAY_SIZE(sampler_gl->variants));
+    assert(sampler_gl->next_variant < ARRAY_SIZE(sampler_gl->variants));
+    if (!(resource_min_lod > sampler_gl->s.desc.min_lod))
+        return sampler_gl->name;
+
+    for (i = 0; i < sampler_gl->variant_count; ++i)
+    {
+        if (sampler_gl->variants[i].min_lod == resource_min_lod)
+            return sampler_gl->variants[i].name;
+    }
+
+    if (sampler_gl->variant_count < ARRAY_SIZE(sampler_gl->variants))
+    {
+        variant = &sampler_gl->variants[sampler_gl->variant_count];
+        if (!(variant->name = wined3d_sampler_gl_create_name(&sampler_gl->s.desc, resource_min_lod, &context_gl->c)))
+            return sampler_gl->name;
+        variant->min_lod = resource_min_lod;
+        ++sampler_gl->variant_count;
+        return variant->name;
+    }
+
+    variant = &sampler_gl->variants[sampler_gl->next_variant];
+    sampler_gl->next_variant = (sampler_gl->next_variant + 1) % ARRAY_SIZE(sampler_gl->variants);
+    GL_EXTCALL(glSamplerParameterf(variant->name, GL_TEXTURE_MIN_LOD, resource_min_lod));
+    checkGLcall("sampler min LOD");
+    variant->min_lod = resource_min_lod;
+    return variant->name;
 }
 
 void wined3d_sampler_gl_init(struct wined3d_sampler_gl *sampler_gl, struct wined3d_device *device,
@@ -357,13 +396,13 @@ static void texture_gl_apply_base_level(struct wined3d_texture_gl *texture_gl,
 
 /* This function relies on the correct texture being bound and loaded. */
 void wined3d_sampler_gl_bind(struct wined3d_sampler_gl *sampler_gl, unsigned int unit,
-        struct wined3d_texture_gl *texture_gl, const struct wined3d_context_gl *context_gl)
+        struct wined3d_texture_gl *texture_gl, float resource_min_lod, const struct wined3d_context_gl *context_gl)
 {
     const struct wined3d_gl_info *gl_info = context_gl->gl_info;
 
     if (gl_info->supported[ARB_SAMPLER_OBJECTS])
     {
-        GL_EXTCALL(glBindSampler(unit, sampler_gl->name));
+        GL_EXTCALL(glBindSampler(unit, wined3d_sampler_gl_get_name(sampler_gl, resource_min_lod, context_gl)));
         checkGLcall("bind sampler");
     }
     else if (texture_gl)

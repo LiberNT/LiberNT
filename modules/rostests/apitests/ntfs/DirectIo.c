@@ -335,6 +335,132 @@ TestPastValidData(
     ok(DeleteFileW(Path), "Deleting %ls failed: %lu\n", Path, GetLastError());
 }
 
+#define OVERLAPPED_BLOCK 4096
+#define OVERLAPPED_COUNT 16
+
+static
+BOOL
+MatchesAt(
+    _In_reads_bytes_(Length) const UCHAR *Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG Seed,
+    _In_ ULONG Start)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Length; Index++)
+    {
+        ULONG At = Start + Index;
+
+        if (Buffer[Index] != (UCHAR)(Seed * 131 + At * 7 + (At >> 9)))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static
+VOID
+TestOverlappedReads(
+    _Inout_updates_bytes_(CHUNK_SIZE * CHUNK_COUNT) PUCHAR Buffer)
+{
+    OVERLAPPED Requests[OVERLAPPED_COUNT];
+    WCHAR Path[MAX_PATH];
+    HANDLE Cached, Direct;
+    DWORD Done;
+    ULONG Chunk, Index;
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%sdirectio_overlapped.dat", VolumeRoot);
+    Cached = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(Cached != INVALID_HANDLE_VALUE, "Creating %ls failed: %lu\n", Path, GetLastError());
+    if (Cached == INVALID_HANDLE_VALUE)
+        return;
+    for (Chunk = 0; Chunk < CHUNK_COUNT; Chunk++)
+    {
+        Fill(Buffer, CHUNK_SIZE, 500 + Chunk);
+        ok(WriteFile(Cached, Buffer, CHUNK_SIZE, &Done, NULL) && Done == CHUNK_SIZE,
+           "Cached write %lu wrote %lu bytes, error %lu\n", Chunk, Done, GetLastError());
+    }
+    ok(FlushFileBuffers(Cached), "Flushing %ls failed: %lu\n", Path, GetLastError());
+
+    Direct = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                         FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED, NULL);
+    ok(Direct != INVALID_HANDLE_VALUE, "Opening %ls unbuffered and overlapped failed: %lu\n", Path, GetLastError());
+    if (Direct == INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(Cached);
+        DeleteFileW(Path);
+        return;
+    }
+
+    /* Every request is issued before any is waited for, so all of them can be in flight together. */
+    for (Index = 0; Index < OVERLAPPED_COUNT; Index++)
+    {
+        ULONG Offset = ((Index * 7) % (CHUNK_SIZE * CHUNK_COUNT / OVERLAPPED_BLOCK)) * OVERLAPPED_BLOCK;
+
+        ZeroMemory(&Requests[Index], sizeof(Requests[Index]));
+        Requests[Index].Offset = Offset;
+        Requests[Index].hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+        ok(ReadFile(Direct, Buffer + Index * OVERLAPPED_BLOCK, OVERLAPPED_BLOCK, NULL, &Requests[Index]) ||
+           GetLastError() == ERROR_IO_PENDING,
+           "Overlapped read %lu at %lu failed: %lu\n", Index, Offset, GetLastError());
+    }
+    for (Index = 0; Index < OVERLAPPED_COUNT; Index++)
+    {
+        ULONG Offset = Requests[Index].Offset;
+
+        Done = 0;
+        ok(GetOverlappedResult(Direct, &Requests[Index], &Done, TRUE) && Done == OVERLAPPED_BLOCK,
+           "Overlapped read %lu returned %lu bytes, error %lu\n", Index, Done, GetLastError());
+        ok(MatchesAt(Buffer + Index * OVERLAPPED_BLOCK, OVERLAPPED_BLOCK, 500 + Offset / CHUNK_SIZE, Offset % CHUNK_SIZE),
+           "Overlapped read %lu at %lu holds the wrong data\n", Index, Offset);
+        CloseHandle(Requests[Index].hEvent);
+    }
+
+    /* A cached write that is not flushed yet is what an unbuffered read must return. */
+    Fill(Buffer, CHUNK_SIZE, 600);
+    ok(SetFilePointer(Cached, 2 * CHUNK_SIZE, NULL, FILE_BEGIN) == 2 * CHUNK_SIZE, "Seeking failed: %lu\n", GetLastError());
+    ok(WriteFile(Cached, Buffer, CHUNK_SIZE, &Done, NULL) && Done == CHUNK_SIZE,
+       "Rewriting chunk 2 wrote %lu bytes, error %lu\n", Done, GetLastError());
+    ZeroMemory(&Requests[0], sizeof(Requests[0]));
+    Requests[0].Offset = 2 * CHUNK_SIZE + OVERLAPPED_BLOCK;
+    Requests[0].hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(ReadFile(Direct, Buffer, OVERLAPPED_BLOCK, NULL, &Requests[0]) || GetLastError() == ERROR_IO_PENDING,
+       "Reading the rewritten chunk failed: %lu\n", GetLastError());
+    Done = 0;
+    ok(GetOverlappedResult(Direct, &Requests[0], &Done, TRUE) && Done == OVERLAPPED_BLOCK,
+       "Reading the rewritten chunk returned %lu bytes, error %lu\n", Done, GetLastError());
+    ok(MatchesAt(Buffer, OVERLAPPED_BLOCK, 600, OVERLAPPED_BLOCK), "The unbuffered read missed the cached write\n");
+
+    /* A request that crosses the end of the file returns the bytes up to it; one at the end fails. */
+    ok(SetFilePointer(Cached, CHUNK_SIZE * CHUNK_COUNT - 1024, NULL, FILE_BEGIN) == CHUNK_SIZE * CHUNK_COUNT - 1024,
+       "Seeking failed: %lu\n", GetLastError());
+    ok(SetEndOfFile(Cached), "Truncating %ls failed: %lu\n", Path, GetLastError());
+    ResetEvent(Requests[0].hEvent);
+    Requests[0].Offset = CHUNK_SIZE * CHUNK_COUNT - OVERLAPPED_BLOCK;
+    ok(ReadFile(Direct, Buffer, OVERLAPPED_BLOCK, NULL, &Requests[0]) || GetLastError() == ERROR_IO_PENDING,
+       "Reading across the end failed: %lu\n", GetLastError());
+    Done = 0;
+    ok(GetOverlappedResult(Direct, &Requests[0], &Done, TRUE) && Done == OVERLAPPED_BLOCK - 1024,
+       "Reading across the end returned %lu bytes, error %lu\n", Done, GetLastError());
+    ok(MatchesAt(Buffer, OVERLAPPED_BLOCK - 1024, 500 + CHUNK_COUNT - 1, CHUNK_SIZE - OVERLAPPED_BLOCK),
+       "Reading across the end returned the wrong data\n");
+    ResetEvent(Requests[0].hEvent);
+    Requests[0].Offset = CHUNK_SIZE * CHUNK_COUNT;
+    Done = 0;
+    SetLastError(0xdeadbeef);
+    ok(!ReadFile(Direct, Buffer, OVERLAPPED_BLOCK, NULL, &Requests[0]) &&
+       (GetLastError() == ERROR_HANDLE_EOF ||
+        (GetLastError() == ERROR_IO_PENDING && !GetOverlappedResult(Direct, &Requests[0], &Done, TRUE) &&
+         GetLastError() == ERROR_HANDLE_EOF)),
+       "Reading at the end returned %lu bytes, error %lu\n", Done, GetLastError());
+    CloseHandle(Requests[0].hEvent);
+
+    CloseHandle(Direct);
+    CloseHandle(Cached);
+    ok(DeleteFileW(Path), "Deleting %ls failed: %lu\n", Path, GetLastError());
+}
+
 START_TEST(DirectIo)
 {
     PUCHAR Buffer;
@@ -353,6 +479,7 @@ START_TEST(DirectIo)
     TestExtendingWrites(Buffer);
     TestFragmentedTransfers(Buffer);
     TestPastValidData(Buffer);
+    TestOverlappedReads(Buffer);
     VirtualFree(Buffer, 0, MEM_RELEASE);
 }
 

@@ -1219,7 +1219,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
          * mastering and the HAL provides the DMA window, so tolerate this and
          * continue with zeroed identity fields instead of failing the start.
          * Modelled on the null-guard in USBPORT_GetSetConfigSpaceData. */
-        DPRINT1("USBPORT_StartDevice: no PCI config space (ACPI-enumerated controller), continuing\n");
+        DPRINT("USBPORT_StartDevice: no PCI config space (ACPI-enumerated controller), continuing\n");
         FdoExtension->VendorID = 0;
         FdoExtension->DeviceID = 0;
         FdoExtension->RevisionID = 0;
@@ -1271,6 +1271,40 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
         DmaAdapter->DmaOperations->GetDmaAlignment(DmaAdapter) > 1)
     {
         UsbPortResources->Reserved |= USBPORT_RES_DMA_NONCOHERENT;
+    }
+
+    UsbPortResources->Reserved &= ~(ULONG_PTR)USBPORT_RES_DMA_WIDTH_MASK;
+    if (DmaAdapter->DmaOperations->Size > FIELD_OFFSET(DMA_OPERATIONS, GetDmaAdapterInfo) &&
+        DmaAdapter->DmaOperations->GetDmaAdapterInfo)
+    {
+        DMA_ADAPTER_INFO AdapterInfo;
+
+        RtlZeroMemory(&AdapterInfo, sizeof(AdapterInfo));
+        AdapterInfo.Version = DMA_ADAPTER_INFO_VERSION1;
+        if (NT_SUCCESS(DmaAdapter->DmaOperations->GetDmaAdapterInfo(DmaAdapter, &AdapterInfo)) &&
+            AdapterInfo.V1.DmaAddressWidth != 0 &&
+            AdapterInfo.V1.DmaAddressWidth < 64)
+        {
+            UsbPortResources->Reserved |= (ULONG_PTR)AdapterInfo.V1.DmaAddressWidth << USBPORT_RES_DMA_WIDTH_SHIFT;
+        }
+    }
+
+    UsbPortResources->Reserved &= ~(ULONG_PTR)USBPORT_RES_INTEGRATED_TT;
+    if (Packet->MiniPortVersion == USB_MINIPORT_VERSION_EHCI)
+    {
+        ULONG IntegratedTt = 0;
+
+        if (NT_SUCCESS(USBPORT_GetRegistryKeyValueFullInfo(FdoDevice,
+                                                           FdoExtension->CommonExtension.LowerPdoDevice,
+                                                           FALSE,
+                                                           L"IntegratedTT",
+                                                           sizeof(L"IntegratedTT"),
+                                                           &IntegratedTt,
+                                                           sizeof(IntegratedTt))) &&
+            IntegratedTt != 0)
+        {
+            UsbPortResources->Reserved |= USBPORT_RES_INTEGRATED_TT;
+        }
     }
 
     Status = USBPORT_CreateWorkerThread(FdoDevice);

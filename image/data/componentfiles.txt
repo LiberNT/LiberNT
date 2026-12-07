@@ -78,6 +78,7 @@ windows/inf/input.inf
 windows/inf/keyboard.inf
 windows/inf/ks.inf
 windows/inf/kscaptur.inf
+windows/inf/lntuas.inf
 windows/inf/lsi_sas.inf
 windows/inf/machine.inf
 windows/inf/monitor.inf
@@ -137,6 +138,7 @@ windows/system32/avifil32.dll
 windows/system32/avrt.dll
 windows/system32/basesrv.dll
 windows/system32/bcdboot.exe
+windows/system32/bcdedit.exe
 windows/system32/bcp47langs.dll
 windows/system32/bcrypt.dll
 windows/system32/bcryptprimitives.dll
@@ -387,6 +389,7 @@ windows/system32/drivers/knetpwrdepbroker.sys
 windows/system32/drivers/ks.sys
 windows/system32/drivers/ksecdd.sys
 windows/system32/drivers/lltdio.sys
+windows/system32/drivers/lntuas.sys
 windows/system32/drivers/lxcore.sys
 windows/system32/drivers/mmcss.sys
 windows/system32/drivers/monitor.sys
@@ -905,6 +908,7 @@ windows/system32/tzres.dll
 windows/system32/ucrtbase.dll
 windows/system32/udwm.dll
 windows/system32/ufat.dll
+windows/system32/uianimation.dll
 windows/system32/uiautomationcore.dll
 windows/system32/umpnpmgr.dll
 windows/system32/unlodctr.exe
@@ -1430,6 +1434,7 @@ windows/syswow64/tree.com
 windows/syswow64/twinapi.dll
 windows/syswow64/tzres.dll
 windows/syswow64/ucrtbase.dll
+windows/syswow64/uianimation.dll
 windows/syswow64/uiautomationcore.dll
 windows/syswow64/url.dll
 windows/syswow64/urlmon.dll

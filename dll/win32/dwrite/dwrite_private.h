@@ -384,6 +384,13 @@ extern HRESULT compute_glyph_origins(DWRITE_GLYPH_RUN const *run, DWRITE_MEASURI
 extern HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet *set,
         DWRITE_FONT_FAMILY_MODEL family_model, REFGUID riid, void **ret);
 extern HRESULT create_system_fontset(IDWriteFactory7 *factory, REFIID riid, void **obj);
+#ifdef __REACTOS__
+extern void factory_internal_addref(IDWriteFactory7 *factory);
+extern void factory_internal_release(IDWriteFactory7 *factory);
+extern void factory_detach_system_fontset(IDWriteFactory7 *factory, IDWriteFontSet *fontset);
+extern void fontset_mark_cached(IDWriteFontSet *fontset);
+extern void fontset_undo_revival(IDWriteFontSet *fontset);
+#endif
 
 struct dwrite_fontset_entry;
 extern void release_fontset_entry(struct dwrite_fontset_entry *);

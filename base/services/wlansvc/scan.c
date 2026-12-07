@@ -13,16 +13,22 @@
 #define NDEBUG
 #include <debug.h>
 
-VOID
-WlanSvcFlushBssList(PWLANSVC_INTERFACE Iface)
+static VOID
+WlanSvcFreeBssList(PLIST_ENTRY Head)
 {
-    while (!IsListEmpty(&Iface->BssListHead))
+    while (!IsListEmpty(Head))
     {
-        PLIST_ENTRY entry = RemoveHeadList(&Iface->BssListHead);
+        PLIST_ENTRY entry = RemoveHeadList(Head);
         PWLANSVC_BSS_ENTRY bss =
             CONTAINING_RECORD(entry, WLANSVC_BSS_ENTRY, ListEntry);
         HeapFree(GetProcessHeap(), 0, bss);
     }
+}
+
+VOID
+WlanSvcFlushBssList(PWLANSVC_INTERFACE Iface)
+{
+    WlanSvcFreeBssList(&Iface->BssListHead);
     Iface->BssCount = 0;
 }
 
@@ -308,6 +314,7 @@ WlanSvcApplyBssCache(PWLANSVC_INTERFACE Iface,
 {
     PNWIFI_BSS_ENTRY entry;
     ULONG off, i;
+    LIST_ENTRY pending;
 
     if (Results == NULL || Results->Size < sizeof(*Results) ||
         Results->FirstEntryOffset < sizeof(*Results) ||
@@ -316,7 +323,7 @@ WlanSvcApplyBssCache(PWLANSVC_INTERFACE Iface,
         return ERROR_INVALID_DATA;
     }
 
-    WlanSvcFlushBssList(Iface);
+    InitializeListHead(&pending);
 
     off = Results->FirstEntryOffset;
     for (i = 0; i < Results->NumberOfItems && i < NWIFI_MAX_BSS_ENTRIES; i++)
@@ -343,19 +350,25 @@ WlanSvcApplyBssCache(PWLANSVC_INTERFACE Iface,
         bss = WlanSvcImportBss(entry);
         if (bss == NULL)
         {
-            WlanSvcFlushBssList(Iface);
+            WlanSvcFreeBssList(&pending);
             return ERROR_NOT_ENOUGH_MEMORY;
         }
-        InsertTailList(&Iface->BssListHead, &bss->ListEntry);
-        Iface->BssCount++;
+        InsertTailList(&pending, &bss->ListEntry);
 
         off += entry->Size;
     }
 
+    WlanSvcFlushBssList(Iface);
+    while (!IsListEmpty(&pending))
+    {
+        PLIST_ENTRY item = RemoveHeadList(&pending);
+        InsertTailList(&Iface->BssListHead, item);
+    }
+    Iface->BssCount = i;
     return ERROR_SUCCESS;
 
 InvalidList:
-    WlanSvcFlushBssList(Iface);
+    WlanSvcFreeBssList(&pending);
     return ERROR_INVALID_DATA;
 }
 

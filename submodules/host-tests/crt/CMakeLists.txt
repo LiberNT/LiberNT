@@ -19,3 +19,16 @@ add_executable(ke_chkstk_arm64 t_chkstk.c ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/ar
 target_compile_options(ke_chkstk_arm64 PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra>)
 target_link_libraries(ke_chkstk_arm64 PRIVATE Threads::Threads)
 add_test(NAME ke.chkstk_arm64 COMMAND ke_chkstk_arm64)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+find_program(CRT_OBJDUMP NAMES llvm-objdump objdump)
+if(Python3_Interpreter_FOUND AND CRT_OBJDUMP)
+    add_test(NAME crt.lse_atomics COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/lse-atomics-test.py
+        --source ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/vcruntime/arm64/lse.S --cc ${CMAKE_C_COMPILER} --objdump ${CRT_OBJDUMP})
+    add_test(NAME crt.a53_erratum_835769 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/a53-erratum-835769-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --objdump ${CRT_OBJDUMP})
+    add_test(NAME crt.arm64_register_access COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arm64-register-access-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+    add_test(NAME crt.a53_erratum_843419 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/a53-erratum-843419-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()

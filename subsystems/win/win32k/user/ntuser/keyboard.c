@@ -1354,6 +1354,15 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
        TRACE("Alt-Tab/Esc Pressed wParam %x\n",wVk);
     }
 
+    /* Another key pressed while the toggle combination is held makes it a different shortcut */
+    if (bIsDown && wSimpleVk != VK_SHIFT)
+    {
+        if (wSimpleVk != (gdwLanguageToggleKey == 1 ? VK_MENU : VK_CONTROL))
+            gLanguageToggleKeyState = 0;
+        if (wSimpleVk != (gdwLayoutToggleKey == 1 ? VK_MENU : VK_CONTROL))
+            gLayoutToggleKeyState = 0;
+    }
+
     /*
      * Check Language/Layout Toggle by [Left Alt]+Shift or Ctrl+Shift.
      * @see https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-2000-server/cc976564%28v=technet.10%29
@@ -1858,7 +1867,7 @@ NtUserMapVirtualKeyEx(UINT uCode, UINT uType, DWORD keyboardId, HKL dwhkl)
     {
         PKL pKl;
 
-        pKl = UserHklToKbl(dwhkl);
+        pKl = UserHklToTranslationKbl(dwhkl);
         if (pKl)
             pKbdTbl = pKl->spkf->pKbdTbl;
     }
@@ -1935,7 +1944,7 @@ NtUserToUnicodeEx(
     BOOLEAN bDom1 = UserDomainLockExclusive(DLT_ASYNCKEYSTATE);
 
     if (dwhkl)
-        pKl = UserHklToKbl(dwhkl);
+        pKl = UserHklToTranslationKbl(dwhkl);
 
     if (!pKl)
     {
@@ -2003,7 +2012,7 @@ NtUserGetKeyNameText(LONG lParam, LPWSTR lpString, int cchSize)
 
     /* Get current keyboard layout */
     pti = PsGetCurrentThreadWin32Thread();
-    pKbdTbl = pti ? pti->KeyboardLayout->spkf->pKbdTbl : NULL;
+    pKbdTbl = (pti && pti->KeyboardLayout) ? pti->KeyboardLayout->spkf->pKbdTbl : NULL;
 
     if (!pKbdTbl || cchSize < 1)
     {
@@ -2129,7 +2138,7 @@ NtUserVkKeyScanEx(
     {
         // Use given keyboard layout
         if (dwhkl)
-            pKl = UserHklToKbl(dwhkl);
+            pKl = UserHklToTranslationKbl(dwhkl);
     }
     else
     {

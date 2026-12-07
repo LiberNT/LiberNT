@@ -68,11 +68,11 @@ BEGIN
         MENUITEM "&Copy", IDM_COPY
         MENUITEM "Paste", IDM_INSERT //FIXME: accel is missing, check the comment in "context menus" comment-section on how to proceed
         MENUITEM SEPARATOR
-        MENUITEM "Create &Link", IDM_CREATELINK
+        MENUITEM "Create &shortcut", IDM_CREATELINK
         MENUITEM "&Delete", IDM_DELETE
-        MENUITEM "&Rename", IDM_RENAME //FIXME: accel is wrong, check the comment in "context menus" comment-section on how to proceed
+        MENUITEM "Rena&me", IDM_RENAME
         MENUITEM SEPARATOR
-        MENUITEM "&Properties", IDM_PROPERTIES  //FIXME: accel is wrong, check the comment in "context menus" comment-section on how to proceed
+        MENUITEM "P&roperties", IDM_PROPERTIES
     END
 END
 
@@ -762,16 +762,22 @@ BEGIN
     IDS_VIEW_DETAILS "&Details"
     IDS_SELECT "Select"
     IDS_OPEN "Open"
-    IDS_CREATELINK "Create &Link"
+    IDS_CREATELINK "Create &shortcut"
     IDS_COPY "&Copy"
     IDS_DELETE "Delete"
-    IDS_PROPERTIES "Properties" //FIXME: 3rd: must be changed to &R for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_PROPERTIES. This will free &P for 4th step for &Paste
+    IDS_PROPERTIES "P&roperties"
     IDS_CUT "C&ut" //FIXME: 1st: This must be changed FIRST to &T for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). It must match IDM_CUT and is already offsync.
     IDS_RESTORE "Restore"
     IDS_FORMATDRIVE "Format..."
-    IDS_RENAME "Rename" //FIXME: 2nd: This must be changed to &M for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_RENAME. This will free &R for P&roperties.
+    IDS_RENAME "Rena&me"
     IDS_PASTE "Paste" //FIXME: 4th: must be changed to &P for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_INSERT.
     IDS_EJECT "Eject"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT_VERB "Mount"
+    IDS_MOUNT_ERROR_TITLE "Couldn't Mount File"
+    IDS_MOUNT_ERROR_TEXT "Sorry, there was a problem mounting the file."
+    IDS_VHDFILE "Disk Image File"
+    IDS_MOUNT_NO_VOLUME_TEXT "The disk image was mounted, but it has no volume with a drive letter. Use Disk Management to initialize the disk or to assign a drive letter to its volumes."
     IDS_DISCONNECT "Disconnect"
     IDS_OPENFILELOCATION "Open f&ile location"
     IDS_SENDTO_MENU "Se&nd To"
@@ -942,6 +948,7 @@ BEGIN
     IDS_ANY_FILE "%s File"
 
     IDS_OPEN_VERB "&Open"
+    IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
     IDS_EXPLORE_VERB "E&xplore"
     IDS_RUNAS_VERB "Run as..."
     IDS_EDIT_VERB "Edit"

@@ -71,6 +71,12 @@ typedef struct _CM_FRAMEBUF_DEVICE_DATA
     ULONG LogicalWidth;
     ULONG LogicalHeight;
 
+    ULONG PciLocationValid;
+    ULONG PciSegment;
+    ULONG PciBus;
+    ULONG PciDevice;
+    ULONG PciFunction;
+
 } CM_FRAMEBUF_DEVICE_DATA, *PCM_FRAMEBUF_DEVICE_DATA;
 
 /* Size of the revision 3 structure, before the Dpi member was added. */

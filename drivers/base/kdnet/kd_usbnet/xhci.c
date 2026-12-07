@@ -229,7 +229,7 @@ XhciHandleEvent(
         return;
     }
 
-    if (Type != TRB_TRANSFER_EVENT)
+    if (Type != TRB_TRANSFER_EVENT || (Code >= XHCI_CC_STOPPED && Code <= XHCI_CC_STOPPED_SHORT))
         return;
 
     Endpoint = XhciFindEndpoint(Adapter, Event[3] >> TRB_SLOT_SHIFT, (Event[3] >> TRB_ENDPOINT_SHIFT) & 0x1F);

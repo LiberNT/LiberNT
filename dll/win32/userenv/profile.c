@@ -2244,7 +2244,7 @@ LoadUserProfileW(
     /* Don't load a profile twice */
     if (CheckForLoadedProfile(hToken))
     {
-        DPRINT1("Profile %S already loaded\n", SidString.Buffer);
+        DPRINT("Profile %S already loaded\n", SidString.Buffer);
     }
     else
     {

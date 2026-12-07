@@ -71,6 +71,97 @@ CreateAudioChild(
 }
 #endif
 
+#ifdef __REACTOS__
+/* GSI of GPU interrupt 27, which DMA channels 11 to 14 share */
+#define PWM_DMA_CHANNEL11_GSI 59
+
+/* FIXME: a device tree gives the PWM node only its registers; the interrupt of DMA channel 11 is requested here */
+static
+NTSTATUS
+PwmFilterAddResourceRequirements(
+    _In_ WDFDEVICE Device,
+    _In_ WDFIORESREQLIST Requirements)
+{
+    UNREFERENCED_PARAMETER(Device);
+
+    for (ULONG i = 0; i < WdfIoResourceRequirementsListGetCount(Requirements); ++i)
+    {
+        WDFIORESLIST list = WdfIoResourceRequirementsListGetIoResList(Requirements, i);
+        ULONG memory = 0;
+        ULONG others = 0;
+
+        for (ULONG j = 0; j < WdfIoResourceListGetCount(list); ++j)
+        {
+            PIO_RESOURCE_DESCRIPTOR descriptor = WdfIoResourceListGetDescriptor(list, j);
+
+            if (descriptor->Option & IO_RESOURCE_ALTERNATIVE)
+                continue;
+            if (descriptor->Type == CmResourceTypeMemory)
+                memory++;
+            else if (descriptor->Type != CmResourceTypeConfigData)
+                others++;
+        }
+        if (memory == 1 && others == 0)
+        {
+            IO_RESOURCE_DESCRIPTOR interrupt;
+            NTSTATUS status;
+
+            RtlZeroMemory(&interrupt, sizeof(interrupt));
+            interrupt.Type = CmResourceTypeInterrupt;
+            interrupt.ShareDisposition = CmResourceShareDeviceExclusive;
+            interrupt.Flags = CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE;
+            interrupt.u.Interrupt.MinimumVector = PWM_DMA_CHANNEL11_GSI;
+            interrupt.u.Interrupt.MaximumVector = PWM_DMA_CHANNEL11_GSI;
+            status = WdfIoResourceListAppendDescriptor(list, &interrupt);
+            if (!NT_SUCCESS(status))
+                return status;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+PwmRemoveAddedInterrupt(
+    _In_ WDFCMRESLIST List)
+{
+    ULONG memory = 0;
+    ULONG interrupts = 0;
+    ULONG interruptIndex = 0;
+
+    for (ULONG i = 0; i < WdfCmResourceListGetCount(List); ++i)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR descriptor = WdfCmResourceListGetDescriptor(List, i);
+
+        if (descriptor->Type == CmResourceTypeMemory)
+        {
+            memory++;
+        }
+        else if (descriptor->Type == CmResourceTypeInterrupt)
+        {
+            interrupts++;
+            interruptIndex = i;
+        }
+    }
+    if (memory == 1 && interrupts == 1 && WdfCmResourceListGetCount(List) == 2)
+        WdfCmResourceListRemove(List, interruptIndex);
+}
+
+static
+NTSTATUS
+PwmRemoveAddedResources(
+    _In_ WDFDEVICE Device,
+    _In_ WDFCMRESLIST ResourcesRaw,
+    _In_ WDFCMRESLIST ResourcesTranslated)
+{
+    UNREFERENCED_PARAMETER(Device);
+
+    PwmRemoveAddedInterrupt(ResourcesRaw);
+    PwmRemoveAddedInterrupt(ResourcesTranslated);
+    return STATUS_SUCCESS;
+}
+#endif
+
 
 #pragma code_seg("PAGE")
 _Use_decl_annotations_
@@ -115,6 +206,16 @@ Return Value:
     pnpPowerCallbacks.EvtDevicePrepareHardware = PrepareHardware;
     pnpPowerCallbacks.EvtDeviceReleaseHardware = ReleaseHardware;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpPowerCallbacks);
+#ifdef __REACTOS__
+    {
+        WDF_FDO_EVENT_CALLBACKS fdoCallbacks;
+
+        WDF_FDO_EVENT_CALLBACKS_INIT(&fdoCallbacks);
+        fdoCallbacks.EvtDeviceFilterAddResourceRequirements = PwmFilterAddResourceRequirements;
+        fdoCallbacks.EvtDeviceRemoveAddedResources = PwmRemoveAddedResources;
+        WdfFdoInitSetEventCallbacks(DeviceInit, &fdoCallbacks);
+    }
+#endif
 
     //
     // PWM only allows exclusive access.
@@ -286,15 +387,66 @@ Return Value:
     ULONG memoryResources = 0;
     ULONG interruptResources = 0;
     ULONG dmaResources = 0;
+#ifdef __REACTOS__
+    CM_PARTIAL_RESOURCE_DESCRIPTOR dtResources[7];
+    BOOLEAN dtResourcesUsed = FALSE;
+#endif
 
     deviceContext = GetContext(Device);
 
     resourceCount = WdfCmResourceListGetCount(ResourceListTranslated);
+#ifdef __REACTOS__
+    if (resourceCount == 2)
+    {
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR pwm = WdfCmResourceListGetDescriptor(ResourceListTranslated, 0);
+        PCM_PARTIAL_RESOURCE_DESCRIPTOR dmaInterrupt = WdfCmResourceListGetDescriptor(ResourceListTranslated, 1);
+
+        if (pwm->Type == CmResourceTypeMemory &&
+            pwm->u.Memory.Length >= sizeof(PWM_REGS) &&
+            pwm->u.Memory.Start.QuadPart >= 0x20C000 &&
+            dmaInterrupt->Type == CmResourceTypeInterrupt)
+        {
+            /* FIXME: a device tree has no composite PWM audio node; DMA channel 11, the PWM clock and the bus aliases are taken at their BCM2836 offsets */
+            LONGLONG soc = pwm->u.Memory.Start.QuadPart - 0x20C000;
+
+            RtlZeroMemory(dtResources, sizeof(dtResources));
+            for (ULONG j = 0; j < 5; ++j)
+            {
+                dtResources[j].Type = CmResourceTypeMemory;
+                dtResources[j].ShareDisposition = CmResourceShareDeviceExclusive;
+                dtResources[j].Flags = CM_RESOURCE_MEMORY_READ_WRITE;
+            }
+            dtResources[0].u.Memory.Start.QuadPart = soc + 0x7B00;
+            dtResources[0].u.Memory.Length = 0x100;
+            dtResources[1].u.Memory.Start = pwm->u.Memory.Start;
+            dtResources[1].u.Memory.Length = sizeof(PWM_REGS);
+            dtResources[2].u.Memory.Start.QuadPart = 0x7E20C000;
+            dtResources[2].u.Memory.Length = sizeof(PWM_REGS);
+            dtResources[3].u.Memory.Start.QuadPart = pwm->u.Memory.Start.QuadPart + 0xC0000000;
+            dtResources[3].u.Memory.Length = sizeof(PWM_REGS);
+            dtResources[4].u.Memory.Start.QuadPart = soc + 0x1010A0;
+            dtResources[4].u.Memory.Length = sizeof(CM_PWM_REGS);
+            dtResources[5] = *dmaInterrupt;
+            dtResources[6].Type = CmResourceTypeDma;
+            dtResources[6].ShareDisposition = CmResourceShareDeviceExclusive;
+            dtResources[6].Flags = CM_RESOURCE_DMA_V3;
+            dtResources[6].u.DmaV3.Channel = 11;
+            dtResources[6].u.DmaV3.RequestLine = DMA_DREQ_PWM;
+            dtResources[6].u.DmaV3.TransferWidth = Width32Bits;
+            resourceCount = RTL_NUMBER_OF(dtResources);
+            dtResourcesUsed = TRUE;
+        }
+    }
+#endif
     for (ULONG i = 0; i < resourceCount && NT_SUCCESS(status); ++i)
     {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR res;
 
+#ifdef __REACTOS__
+        res = dtResourcesUsed ? &dtResources[i] : WdfCmResourceListGetDescriptor(ResourceListTranslated, i);
+#else
         res = WdfCmResourceListGetDescriptor(ResourceListTranslated, i);
+#endif
 
         switch (res->Type)
         {

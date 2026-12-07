@@ -124,6 +124,7 @@ struct d3d_texture1d
     IUnknown *dxgi_resource;
     struct wined3d_texture *wined3d_texture;
     D3D11_TEXTURE1D_DESC desc;
+    FLOAT min_lod;
     ID3D11Device5 *device;
 };
 
@@ -143,6 +144,7 @@ struct d3d_texture2d
     struct wined3d_texture *wined3d_texture;
     struct wined3d_swapchain *swapchain;
     D3D11_TEXTURE2D_DESC desc;
+    FLOAT min_lod;
     ID3D11Device5 *device;
 };
 
@@ -167,6 +169,7 @@ struct d3d_texture3d
     IUnknown *dxgi_resource;
     struct wined3d_texture *wined3d_texture;
     D3D11_TEXTURE3D_DESC desc;
+    FLOAT min_lod;
     ID3D11Device5 *device;
 };
 
@@ -522,6 +525,8 @@ struct d3d_query
 #endif
 };
 
+UINT d3d_query_data_size(struct d3d_query *query);
+HRESULT d3d_query_get_data(struct d3d_query *query, void *data, UINT data_size, unsigned int wined3d_flags);
 HRESULT d3d_query_create(struct d3d_device *device, const D3D11_QUERY_DESC *desc, BOOL predicate,
         struct d3d_query **query);
 struct d3d_query *unsafe_impl_from_ID3D11Query(ID3D11Query *iface);

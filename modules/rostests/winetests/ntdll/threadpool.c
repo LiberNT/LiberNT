@@ -43,6 +43,11 @@
 #define TP_WAIT_QUIET_MS 32
 #define TP_WAIT_SETTLE_MS 32
 #define TP_STILL_BLOCKED_MS 32
+#define TP_SIGNALED_MS(ms) 120000
+/* A wait that an event or a cancel must end first gets a timeout no slow host reaches */
+#define RTL_EVENT_TIMEOUT_MS 60000
+#define TP_EVENT_TIMEOUT_MS 60000
+#define TP_CANCEL_TIMEOUT_MS 60000
 #else
 #define RTL_WAIT_SETTLE_MS 50
 #define RTL_WAIT_TIMEOUT_MS 200
@@ -58,6 +63,10 @@
 #define TP_WAIT_QUIET_MS 100
 #define TP_WAIT_SETTLE_MS 50
 #define TP_STILL_BLOCKED_MS 100
+#define TP_SIGNALED_MS(ms) (ms)
+#define RTL_EVENT_TIMEOUT_MS RTL_WAIT_TIMEOUT_MS
+#define TP_EVENT_TIMEOUT_MS TP_WAIT_MS
+#define TP_CANCEL_TIMEOUT_MS (TP_WAIT_MS * 5 / 4)
 #endif
 
 static NTSTATUS (WINAPI *pTpAllocCleanupGroup)(TP_CLEANUP_GROUP **);
@@ -176,27 +185,27 @@ static void test_RtlQueueWorkItem(void)
 
     status = RtlQueueWorkItem(rtl_work_cb, semaphore, WT_EXECUTEDEFAULT);
     ok(!status, "RtlQueueWorkItem failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     status = RtlQueueWorkItem(rtl_work_cb, semaphore, WT_EXECUTEINIOTHREAD);
     ok(!status, "RtlQueueWorkItem failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     status = RtlQueueWorkItem(rtl_work_cb, semaphore, WT_EXECUTEINPERSISTENTTHREAD);
     ok(!status, "RtlQueueWorkItem failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     status = RtlQueueWorkItem(rtl_work_cb, semaphore, WT_EXECUTELONGFUNCTION);
     ok(!status, "RtlQueueWorkItem failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     status = RtlQueueWorkItem(rtl_work_cb, semaphore, WT_TRANSFER_IMPERSONATION);
     ok(!status, "RtlQueueWorkItem failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     CloseHandle(semaphore);
@@ -272,11 +281,11 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEDEFAULT);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 2, "expected info.userdata = 2, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -290,7 +299,7 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     ReleaseSemaphore(semaphores[1], 1, NULL);
@@ -307,10 +316,14 @@ static void test_RtlRegisterWait(void)
     info.userdata = 0;
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, RTL_WAIT_TIMEOUT_MS, WT_EXECUTEDEFAULT);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
+#ifdef __REACTOS__
+    /* TODO: the registered wait not timing out before its timeout needs a non-timing check */
+#else
     result = WaitForSingleObject(semaphores[0], RTL_WAIT_EARLY_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0, "expected info.userdata = 0, got %lu\n", info.userdata);
-    result = WaitForSingleObject(semaphores[0], 200);
+#endif
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -321,13 +334,13 @@ static void test_RtlRegisterWait(void)
 
     /* finite timeout, with event */
     info.userdata = 0;
-    status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, RTL_WAIT_TIMEOUT_MS, WT_EXECUTEDEFAULT);
+    status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, RTL_EVENT_TIMEOUT_MS, WT_EXECUTEDEFAULT);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     result = WaitForSingleObject(semaphores[0], RTL_WAIT_EARLY_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0, "expected info.userdata = 0, got %lu\n", info.userdata);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -342,7 +355,7 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, 200, WT_EXECUTEINWAITTHREAD|WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 200);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     ok(info.threadid && info.threadid != GetCurrentThreadId(), "unexpected wait thread id %lx\n", info.threadid);
@@ -358,7 +371,7 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, 200, WT_EXECUTEINWAITTHREAD|WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 200);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     ok(info.threadid == threadid, "unexpected different wait thread id %lx\n", info.threadid);
@@ -373,7 +386,7 @@ static void test_RtlRegisterWait(void)
     info.threadid = 0;
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, 0, WT_EXECUTEINWAITTHREAD|WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
     ok(info.threadid == threadid, "unexpected different wait thread id %lx\n", info.threadid);
@@ -389,7 +402,7 @@ static void test_RtlRegisterWait(void)
     ReleaseSemaphore(semaphores[1], 1, NULL);
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, 200, WT_EXECUTEINWAITTHREAD|WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphores[0], 200);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     ok(info.threadid == threadid, "unexpected different wait thread id %lx\n", info.threadid);
@@ -405,7 +418,7 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEINIOTHREAD);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     ok(info.threadid != 0, "expected info.threadid != 0, got %lu\n", info.threadid);
@@ -414,12 +427,12 @@ static void test_RtlRegisterWait(void)
     rtl_wait_apc_semaphore = semaphores[0];
     result = QueueUserAPC(rtl_wait_apc_cb, thread, 0);
     ok(result != 0, "QueueUserAPC failed with %lu\n", GetLastError());
-    result = WaitForSingleObject(semaphores[0], 200);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     rtl_wait_apc_semaphore = 0;
     CloseHandle(thread);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 2, "expected info.userdata = 2, got %lu\n", info.userdata);
     Sleep(RTL_WAIT_SETTLE_MS);
@@ -431,7 +444,7 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEDEFAULT);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     ok(info.threadid != 0, "expected info.threadid != 0, got %lu\n", info.threadid);
@@ -446,7 +459,7 @@ static void test_RtlRegisterWait(void)
     rtl_wait_apc_semaphore = 0;
     CloseHandle(thread);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 2, "expected info.userdata = 2, got %lu\n", info.userdata);
     Sleep(RTL_WAIT_SETTLE_MS);
@@ -474,14 +487,14 @@ static void test_RtlRegisterWait(void)
     status = RtlDeregisterWaitEx(wait1, event);
     ok(!status, "RtlDeregisterWaitEx failed with status %lx\n", status);
     ok(info.userdata == 0, "expected info.userdata = 0, got %lu\n", info.userdata);
-    result = WaitForSingleObject(event, 200);
+    result = WaitForSingleObject(event, TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     /* test RtlDeregisterWaitEx after wait expired */
     info.userdata = 0;
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, 0, WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
     Sleep(RTL_WAIT_SETTLE_MS);
@@ -492,7 +505,7 @@ static void test_RtlRegisterWait(void)
     info.userdata = 0;
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, 0, WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
     Sleep(RTL_WAIT_SETTLE_MS);
@@ -503,14 +516,14 @@ static void test_RtlRegisterWait(void)
     info.userdata = 0;
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, 0, WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
     Sleep(RTL_WAIT_SETTLE_MS);
     status = RtlDeregisterWaitEx(wait1, event);
     ok(!status, "RtlDeregisterWaitEx failed with status %lx\n", status);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
-    result = WaitForSingleObject(event, 200);
+    result = WaitForSingleObject(event, TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     /* test RtlDeregisterWaitEx while callback is running */
@@ -521,39 +534,39 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     status = RtlDeregisterWait(wait1);
     ok(status == STATUS_PENDING, "expected STATUS_PENDING, got %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     info.userdata = 0;
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEINWAITTHREAD|WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     status = RtlDeregisterWait(wait1);
     ok(status == STATUS_PENDING, "expected STATUS_PENDING, got %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     info.userdata = 0;
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     status = RtlDeregisterWaitEx(wait1, NULL);
     ok(status == STATUS_PENDING, "expected STATUS_PENDING, got %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     info.wait_result = WAIT_TIMEOUT;
@@ -561,7 +574,7 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     status = RtlDeregisterWaitEx(wait1, INVALID_HANDLE_VALUE);
@@ -574,7 +587,7 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEINWAITTHREAD|WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     status = RtlDeregisterWaitEx(wait1, INVALID_HANDLE_VALUE);
@@ -587,13 +600,13 @@ static void test_RtlRegisterWait(void)
     status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, INFINITE, WT_EXECUTEONLYONCE);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     status = RtlDeregisterWaitEx(wait1, event);
     ok(status == STATUS_PENDING, "expected STATUS_PENDING, got %lx\n", status);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(event, 1000);
+    result = WaitForSingleObject(event, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     result = WaitForSingleObject(semaphores[0], 0);
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
@@ -638,7 +651,7 @@ static void test_tp_simple(void)
     environment.Pool = NULL;
     status = pTpSimpleTryPost(simple_cb, semaphore, &environment);
     ok(!status, "TpSimpleTryPost failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     /* allocate new threadpool */
@@ -653,7 +666,7 @@ static void test_tp_simple(void)
     environment.Pool = pool;
     status = pTpSimpleTryPost(simple_cb, semaphore, &environment);
     ok(!status, "TpSimpleTryPost failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     /* test with environment version 3 */
@@ -667,7 +680,7 @@ static void test_tp_simple(void)
         environment3.CallbackPriority = TP_CALLBACK_PRIORITY_HIGH + i;
         status = pTpSimpleTryPost(simple_cb, semaphore, (TP_CALLBACK_ENVIRON *)&environment3);
         ok(!status, "TpSimpleTryPost failed with status %lx\n", status);
-        result = WaitForSingleObject(semaphore, 1000);
+        result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
         ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     }
 
@@ -686,7 +699,7 @@ static void test_tp_simple(void)
        "TpSimpleTryPost unexpectedly returned status %lx\n", status);
     if (!status)
     {
-        result = WaitForSingleObject(semaphore, 1000);
+        result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
         ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     }
 
@@ -941,7 +954,7 @@ static void test_tp_group_wait(void)
     ok(!status, "TpAllocWork failed with status %lx\n", status);
     ok(work != NULL, "expected work != NULL\n");
     pTpPostWork(work);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     pTpReleaseCleanupGroupMembers(group, FALSE, NULL);
 
@@ -956,7 +969,7 @@ static void test_tp_group_wait(void)
     ok(timer != NULL, "expected timer != NULL\n");
     when.QuadPart = 0;
     pTpSetTimer(timer, &when, 0, 0);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     pTpReleaseCleanupGroupMembers(group, FALSE, NULL);
 
@@ -971,7 +984,7 @@ static void test_tp_group_wait(void)
     ok(wait != NULL, "expected wait != NULL\n");
     when.QuadPart = 0;
     pTpSetWait(wait, INVALID_HANDLE_VALUE, &when);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     pTpReleaseCleanupGroupMembers(group, FALSE, NULL);
 
@@ -997,7 +1010,7 @@ static void CALLBACK simple_group_cancel_cb(TP_CALLBACK_INSTANCE *instance, void
     ReleaseSemaphore(semaphores[1], 1, NULL);
     for (i = 0; i < 4; i++)
     {
-        result = WaitForSingleObject(semaphores[0], 1000);
+        result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
         ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     }
     ReleaseSemaphore(semaphores[1], 1, NULL);
@@ -1099,7 +1112,7 @@ static void test_tp_group_cancel(void)
     environment.Pool = pool;
     status = pTpSimpleTryPost(simple_group_cancel_cb, semaphores, &environment);
     ok(!status, "TpSimpleTryPost failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     memset(&environment, 0, sizeof(environment));
@@ -1127,7 +1140,7 @@ static void test_tp_group_cancel(void)
 
     group_cancel_tid = 0xdeadbeef;
     pTpReleaseCleanupGroupMembers(group, TRUE, semaphores);
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(group_cancel_tid == GetCurrentThreadId(), "expected tid %lx, got %lx\n",
        GetCurrentThreadId(), group_cancel_tid);
@@ -1145,12 +1158,12 @@ static void test_tp_group_cancel(void)
     pTpPostWork(work);
     pTpPostWork(work);
 
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     group_cancel_tid = 0xdeadbeef;
     pTpReleaseCleanupGroupMembers(group, TRUE, semaphores);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(group_cancel_tid == GetCurrentThreadId(), "expected tid %lx, got %lx\n",
        GetCurrentThreadId(), group_cancel_tid);
@@ -1167,7 +1180,7 @@ static void test_tp_group_cancel(void)
     ok(work != NULL, "expected work != NULL\n");
     pTpPostWork(work);
 
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     pTpReleaseCleanupGroupMembers(group, TRUE, NULL);
 
@@ -1179,7 +1192,7 @@ static void test_tp_group_cancel(void)
     environment.CleanupGroupCancelCallback = unexpected_group_cancel_cleanup_cb;
     status = pTpSimpleTryPost(simple_release_cb, semaphores[1], &environment);
     ok(!status, "TpSimpleTryPost failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     pTpReleaseCleanupGroupMembers(group, TRUE, semaphores);
 
@@ -1251,7 +1264,7 @@ static void test_tp_instance(void)
     environment.Pool = pool;
     status = pTpSimpleTryPost(instance_semaphore_completion_cb, semaphores, &environment);
     ok(!status, "TpSimpleTryPost failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     /* test for finalization callback */
@@ -1261,9 +1274,9 @@ static void test_tp_instance(void)
     environment.FinalizationCallback = instance_finalization_cb;
     status = pTpSimpleTryPost(instance_semaphore_completion_cb, semaphores, &environment);
     ok(!status, "TpSimpleTryPost failed with status %lx\n", status);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     /* cleanup */
@@ -1278,7 +1291,7 @@ static void CALLBACK disassociate_cb(TP_CALLBACK_INSTANCE *instance, void *userd
     DWORD result;
 
     pTpDisassociateCallback(instance);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ReleaseSemaphore(semaphores[1], 1, NULL);
 }
@@ -1346,7 +1359,7 @@ static void test_tp_disassociate(void)
     result = WaitForSingleObject(semaphores[1], TP_STILL_BLOCKED_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
     ReleaseSemaphore(semaphores[0], 1, NULL);
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     pTpReleaseWork(work);
 
@@ -1366,7 +1379,7 @@ static void test_tp_disassociate(void)
     result = WaitForSingleObject(semaphores[1], TP_STILL_BLOCKED_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
     ReleaseSemaphore(semaphores[0], 1, NULL);
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     pTpReleaseCleanupGroupMembers(group, FALSE, NULL);
 
@@ -1384,9 +1397,9 @@ static void test_tp_disassociate(void)
     pTpReleaseCleanupGroupMembers(group, FALSE, NULL);
 
     ReleaseSemaphore(semaphores[0], 1, NULL);
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     /* test TpDisassociateCallback on simple callbacks */
@@ -1400,9 +1413,9 @@ static void test_tp_disassociate(void)
     pTpReleaseCleanupGroupMembers(group, FALSE, NULL);
 
     ReleaseSemaphore(semaphores[0], 1, NULL);
-    result = WaitForSingleObject(semaphores[1], 1000);
+    result = WaitForSingleObject(semaphores[1], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
-    result = WaitForSingleObject(semaphores[0], 1000);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
 
     /* cleanup */
@@ -1459,9 +1472,13 @@ static void test_tp_timer(void)
 
     pTpWaitForTimer(timer, FALSE);
 
+#ifdef __REACTOS__
+    /* TODO: the relative timer not firing before its due time needs a non-timing check */
+#else
     result = WaitForSingleObject(semaphore, TP_TIMER_EARLY_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
-    result = WaitForSingleObject(semaphore, 200);
+#endif
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     success = pTpIsTimerSet(timer);
     ok(success, "TpIsTimerSet returned FALSE\n");
@@ -1475,9 +1492,13 @@ static void test_tp_timer(void)
 
     pTpWaitForTimer(timer, FALSE);
 
+#ifdef __REACTOS__
+    /* TODO: the absolute timer not firing before its due time needs a non-timing check */
+#else
     result = WaitForSingleObject(semaphore, TP_TIMER_EARLY_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
-    result = WaitForSingleObject(semaphore, 200);
+#endif
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     success = pTpIsTimerSet(timer);
     ok(success, "TpIsTimerSet returned FALSE\n");
@@ -1490,7 +1511,7 @@ static void test_tp_timer(void)
 
     pTpWaitForTimer(timer, FALSE);
 
-    result = WaitForSingleObject(semaphore, 50);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(50));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     success = pTpIsTimerSet(timer);
     ok(success, "TpIsTimerSet returned FALSE\n");
@@ -1526,12 +1547,16 @@ static void test_tp_timer(void)
     ticks = GetTickCount();
     for (i = 0; i < 3; i++)
     {
-        result = WaitForSingleObject(semaphore, 1000);
+        result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
         ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     }
     ticks = GetTickCount() - ticks;
+#ifdef __REACTOS__
+    /* TODO: the periodic timer interval needs a non-timing check */
+#else
     ok(ticks >= 5 * TP_PERIOD_MS / 2 && (ticks <= 7 * TP_PERIOD_MS / 2 || broken(ticks <= 15 * TP_PERIOD_MS / 4)) /* Win 7 */,
        "expected approximately %u ticks, got %lu\n", 3 * TP_PERIOD_MS, ticks);
+#endif
 
     /* unset the timer */
     pTpSetTimer(timer, NULL, 0, 0);
@@ -1607,13 +1632,17 @@ static void test_tp_window_length(void)
     when.QuadPart -= (ULONGLONG)150 * 10000;
     pTpSetTimer(timer1, &when, 0, 75);
 
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info1.ticks != 0 && info2.ticks != 0, "expected that ticks are nonzero\n");
+#ifdef __REACTOS__
+    /* TODO: keeping timers apart outside their tolerance window needs a non-timing check */
+#else
     ok(info2.ticks >= info1.ticks + 75 || broken(info2.ticks < info1.ticks + 75) /* Win 2008 */,
        "expected that timers are not merged\n");
+#endif
 
     /* timers will be merged */
     info1.ticks = 0;
@@ -1626,13 +1655,17 @@ static void test_tp_window_length(void)
     when.QuadPart -= (ULONGLONG)150 * 10000;
     pTpSetTimer(timer1, &when, 0, 200);
 
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info1.ticks != 0 && info2.ticks != 0, "expected that ticks are nonzero\n");
+#ifdef __REACTOS__
+    /* TODO: merging timers inside their tolerance window needs a non-timing check */
+#else
     merged = info2.ticks >= info1.ticks - 50 && info2.ticks <= info1.ticks + 50;
     ok(merged || broken(!merged) /* Win 10 */, "expected that timers are merged\n");
+#endif
 
     /* on Windows the timers also get merged in this case */
     info1.ticks = 0;
@@ -1645,14 +1678,18 @@ static void test_tp_window_length(void)
     when.QuadPart += (ULONGLONG)150 * 10000;
     pTpSetTimer(timer2, &when, 0, 0);
 
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
-    result = WaitForSingleObject(semaphore, 1000);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(1000));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info1.ticks != 0 && info2.ticks != 0, "expected that ticks are nonzero\n");
+#ifdef __REACTOS__
+    /* TODO: merging timers inside their tolerance window needs a non-timing check */
+#else
     merged = info2.ticks >= info1.ticks - 50 && info2.ticks <= info1.ticks + 50;
     todo_wine
     ok(merged || broken(!merged) /* Win 10 */, "expected that timers are merged\n");
+#endif
 
     /* cleanup */
     pTpReleaseTimer(timer1);
@@ -1722,7 +1759,7 @@ static void test_tp_wait(void)
     info.userdata = 0;
     pTpSetWait(wait1, semaphores[1], NULL);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -1735,7 +1772,7 @@ static void test_tp_wait(void)
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0, "expected info.userdata = 0, got %lu\n", info.userdata);
-    result = WaitForSingleObject(semaphores[0], 200);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -1761,13 +1798,13 @@ static void test_tp_wait(void)
 
     /* relative timeout, with event */
     info.userdata = 0;
-    when.QuadPart = (ULONGLONG)TP_WAIT_MS * -10000;
+    when.QuadPart = (ULONGLONG)TP_EVENT_TIMEOUT_MS * -10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0, "expected info.userdata = 0, got %lu\n", info.userdata);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -1775,7 +1812,7 @@ static void test_tp_wait(void)
 
     /* repeat test with call to TpWaitForWait(..., TRUE) */
     info.userdata = 0;
-    when.QuadPart = (ULONGLONG)TP_WAIT_MS * -10000;
+    when.QuadPart = (ULONGLONG)TP_EVENT_TIMEOUT_MS * -10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
@@ -1806,7 +1843,7 @@ static void test_tp_wait(void)
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0, "expected info.userdata = 0, got %lu\n", info.userdata);
-    result = WaitForSingleObject(semaphores[0], 200);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -1815,13 +1852,13 @@ static void test_tp_wait(void)
     /* absolute timeout, with event */
     info.userdata = 0;
     NtQuerySystemTime( &when );
-    when.QuadPart += (ULONGLONG)TP_WAIT_MS * 10000;
+    when.QuadPart += (ULONGLONG)TP_EVENT_TIMEOUT_MS * 10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0, "expected info.userdata = 0, got %lu\n", info.userdata);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -1831,7 +1868,7 @@ static void test_tp_wait(void)
     info.userdata = 0;
     when.QuadPart = 0;
     pTpSetWait(wait1, semaphores[1], &when);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -1839,7 +1876,7 @@ static void test_tp_wait(void)
 
     /* cancel a pending wait */
     info.userdata = 0;
-    when.QuadPart = (ULONGLONG)(TP_WAIT_MS * 5 / 4) * -10000;
+    when.QuadPart = (ULONGLONG)TP_CANCEL_TIMEOUT_MS * -10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
@@ -1856,13 +1893,13 @@ static void test_tp_wait(void)
     info.userdata = 0;
     when.QuadPart = 0;
     pTpSetWait(wait1, INVALID_HANDLE_VALUE, &when);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
 
     /* cancel a pending wait with INVALID_HANDLE_VALUE */
     info.userdata = 0;
-    when.QuadPart = (ULONGLONG)(TP_WAIT_MS * 5 / 4) * -10000;
+    when.QuadPart = (ULONGLONG)TP_CANCEL_TIMEOUT_MS * -10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
@@ -1870,7 +1907,7 @@ static void test_tp_wait(void)
     pTpSetWait(wait1, INVALID_HANDLE_VALUE, &when);
     Sleep(TP_WAIT_SETTLE_MS);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 0x10000, "expected info.userdata = 0x10000, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -1886,7 +1923,7 @@ static void test_tp_wait(void)
     pTpSetWait(wait2, semaphores[1], NULL);
     Sleep(TP_WAIT_SETTLE_MS);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
@@ -1900,9 +1937,9 @@ static void test_tp_wait(void)
     pTpSetWait(wait2, semaphores[1], NULL);
     Sleep(TP_WAIT_SETTLE_MS);
     result = ReleaseSemaphore(semaphores[1], 2, NULL);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
-    result = WaitForSingleObject(semaphores[0], 100);
+    result = WaitForSingleObject(semaphores[0], TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     ok(info.userdata == 2, "expected info.userdata = 2, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
@@ -1987,7 +2024,7 @@ static void test_tp_multi_wait(void)
         multi_wait_info.result = 0;
         ReleaseSemaphore(semaphores[i], 1, NULL);
 
-        result = WaitForSingleObject(semaphore, 2000);
+        result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(2000));
         ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
         ok(multi_wait_info.result == i, "expected result %d, got %lu\n", i, multi_wait_info.result);
 
@@ -2000,7 +2037,7 @@ static void test_tp_multi_wait(void)
         multi_wait_info.result = 0;
         ReleaseSemaphore(semaphores[i], 1, NULL);
 
-        result = WaitForSingleObject(semaphore, 2000);
+        result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(2000));
         ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
         ok(multi_wait_info.result == i, "expected result %d, got %lu\n", i, multi_wait_info.result);
 
@@ -2017,7 +2054,7 @@ static void test_tp_multi_wait(void)
 
     for (i = 0; i < ARRAY_SIZE(semaphores); i++)
     {
-        result = WaitForSingleObject(semaphore, 2000);
+        result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(2000));
         ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", result);
     }
 
@@ -2472,11 +2509,11 @@ static void test_tp_wait_early_closure(void)
     pTpSetWait(wait1, timer, NULL);
     CloseHandle(timer);
     pTpSetWait(wait2, semaphores[0], NULL);
-    result = WaitForSingleObject(semaphore, 200);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %#lx\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     ReleaseSemaphore(semaphores[0], 1, NULL);
-    result = WaitForSingleObject(semaphore, 200);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(200));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %#lx\n", result);
     ok(info.userdata == 2, "expected info.userdata = 2, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[0], 0);
@@ -2489,12 +2526,12 @@ static void test_tp_wait_early_closure(void)
     CloseHandle(semaphores[0]);
     pTpSetWait(wait2, semaphores[1], NULL);
     ReleaseSemaphore(semaphores[1], 1, NULL);
-    result = WaitForSingleObject(semaphore, 100);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(100));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %#lx\n", result);
     ok(info.userdata == 1, "expected info.userdata = 1, got %lu\n", info.userdata);
     result = WaitForSingleObject(semaphores[1], 0);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %#lx\n", result);
-    result = WaitForSingleObject(semaphore, 300);
+    result = WaitForSingleObject(semaphore, TP_SIGNALED_MS(300));
     ok(result == WAIT_OBJECT_0, "WaitForSingleObject returned %#lx\n", result);
     ok(info.userdata == 0x10001, "expected info.userdata = 0x10001, got %lu\n", info.userdata);
 

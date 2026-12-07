@@ -820,6 +820,57 @@ IopApplyDriverDatabaseFilters(
 
 static
 VOID
+IopApplyDriverDatabaseSecurity(
+    _In_ HANDLE InstanceKey,
+    _In_ HANDLE Configuration)
+{
+    UNICODE_STRING SecurityKeyU = RTL_CONSTANT_STRING(L"Properties\\{a45c254e-df1c-4efd-8020-67d146a850e0}\\0019");
+    UNICODE_STRING SecurityU = RTL_CONSTANT_STRING(REGSTR_VAL_DEVICE_SECURITY_DESCRIPTOR);
+    UNICODE_STRING ParametersU = RTL_CONSTANT_STRING(L"Device Parameters");
+    UNICODE_STRING EmptyU = RTL_CONSTANT_STRING(L"");
+    PKEY_VALUE_FULL_INFORMATION Value;
+    HANDLE Property, Parameters;
+    PSECURITY_DESCRIPTOR Descriptor;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(InstanceKey != NULL);
+    ASSERT(Configuration != NULL);
+
+    if (!NT_SUCCESS(IopOpenRegistryKeyEx(&Property, Configuration, &SecurityKeyU, KEY_READ)))
+        return;
+    Status = IopGetRegistryValue(Property, EmptyU.Buffer, &Value);
+    ZwClose(Property);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Descriptor = (PUCHAR)Value + Value->DataOffset;
+    if (Value->Type != (0xFFFF0000 | DEVPROP_TYPE_SECURITY_DESCRIPTOR) ||
+        !RtlValidRelativeSecurityDescriptor(Descriptor, Value->DataLength, DACL_SECURITY_INFORMATION))
+    {
+        DPRINT1("PnP: the driver database holds no valid device security (type 0x%lx, %lu bytes)\n",
+                Value->Type, Value->DataLength);
+        ExFreePool(Value);
+        return;
+    }
+
+    Status = ZwSetValueKey(InstanceKey, &SecurityU, 0, REG_BINARY, Descriptor, Value->DataLength);
+    ExFreePool(Value);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("PnP: the device security cannot be stored (%lx)\n", Status);
+        return;
+    }
+
+    if (NT_SUCCESS(IopOpenRegistryKeyEx(&Parameters, InstanceKey, &ParametersU, KEY_SET_VALUE)))
+    {
+        ZwDeleteValueKey(Parameters, &SecurityU);
+        ZwClose(Parameters);
+    }
+}
+
+static
+VOID
 IopApplyDriverDatabaseInterface(
     _In_ PCUNICODE_STRING InstancePath,
     _In_ HANDLE Interface,
@@ -963,6 +1014,30 @@ IopApplyDriverDatabaseInterfaces(
 }
 
 
+/* The database carries only a service's relative registry: the service itself comes from a full device install */
+static
+BOOLEAN
+IopDriverDatabaseServiceInstalled(
+    _In_ PCWSTR Service)
+{
+    HANDLE Key;
+
+    PAGED_CODE();
+    ASSERT(Service[0] != UNICODE_NULL);
+
+    if (!NT_SUCCESS(IopOpenDriverDatabaseKey(&Key,
+                                             NULL,
+                                             L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\%s",
+                                             Service,
+                                             KEY_READ)))
+    {
+        return FALSE;
+    }
+
+    ZwClose(Key);
+    return TRUE;
+}
+
 static
 BOOLEAN
 IopApplyDriverDatabaseMatch(
@@ -991,7 +1066,8 @@ IopApplyDriverDatabaseMatch(
         !NT_SUCCESS(IopOpenDriverDatabaseKey(&Descriptor, Package, L"Descriptors\\%s", Match->DeviceId, KEY_READ)) ||
         !IopGetDriverDatabaseString(Descriptor, L"Configuration", Config->Configuration, RTL_NUMBER_OF(Config->Configuration)) ||
         !NT_SUCCESS(IopOpenDriverDatabaseKey(&Configuration, Package, L"Configurations\\%s", Config->Configuration, KEY_READ)) ||
-        !IopGetDriverDatabaseString(Configuration, L"Service", Config->Service, RTL_NUMBER_OF(Config->Service)))
+        !IopGetDriverDatabaseString(Configuration, L"Service", Config->Service, RTL_NUMBER_OF(Config->Service)) ||
+        !IopDriverDatabaseServiceInstalled(Config->Service))
     {
         goto Cleanup;
     }
@@ -1049,6 +1125,7 @@ IopApplyDriverDatabaseMatch(
         }
         ZwClose(Source);
     }
+    IopApplyDriverDatabaseSecurity(InstanceKey, Configuration);
 
     IopApplyDriverDatabaseFilters(InstanceKey, Configuration);
     IopApplyDriverDatabaseInterfaces(InstancePath, Configuration);

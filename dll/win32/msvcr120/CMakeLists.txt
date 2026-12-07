@@ -106,6 +106,11 @@ if(ASM_SOURCE)
     add_asm_files(msvcr120_asm ${ASM_SOURCE})
 endif()
 
+if(ARCH STREQUAL "arm" AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    # FIXME: clang's ARM backend reads an undefined r6 in the inlined __except filter of execute_chore
+    set_source_files_properties(${MSVCRT_DIR}/concurrency.c PROPERTIES COMPILE_OPTIONS "-fno-inline-functions")
+endif()
+
 add_library(msvcr120 MODULE
     ${SOURCE}
     ${msvcr120_asm}

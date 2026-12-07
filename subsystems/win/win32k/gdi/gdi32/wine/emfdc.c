@@ -654,12 +654,65 @@ static BOOL emfdc_select_font( WINEDC *dc_attr, HFONT font )
     return emfdc_record( emf, &emr.emr );
 }
 
+#ifdef __REACTOS__
+static DWORD emfdc_ext_create_pen( struct emf *emf, HPEN pen )
+{
+    EMREXTCREATEPEN *emr = NULL;
+    EXTLOGPEN *elp = NULL;
+    int size, emr_size;
+    unsigned int i;
+    DWORD ret = 0;
+
+    if (!(size = GetObjectW( pen, 0, NULL )))
+        return 0;
+
+    elp = HeapAlloc( GetProcessHeap(), 0, size );
+    if (!elp)
+        return 0;
+
+    /* The record carries one more style entry than the pen, and a 32-bit hatch */
+    emr_size = sizeof(*emr) - sizeof(*elp) + sizeof(emr->elp.elpStyleEntry) + size;
+    emr = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, emr_size );
+    if (emr && GetObjectW( pen, size, elp ) == size &&
+        elp->elpBrushStyle != BS_DIBPATTERN && elp->elpBrushStyle != BS_DIBPATTERNPT &&
+        elp->elpBrushStyle != BS_PATTERN)
+    {
+        emr->offBmi = emr->offBits = emr_size;
+        emr->elp.elpPenStyle = elp->elpPenStyle;
+        emr->elp.elpWidth = elp->elpWidth;
+        emr->elp.elpBrushStyle = elp->elpBrushStyle;
+        emr->elp.elpColor = elp->elpColor;
+        emr->elp.elpHatch = (DWORD)elp->elpHatch;
+        emr->elp.elpNumEntries = elp->elpNumEntries;
+        for (i = 0; i < elp->elpNumEntries; ++i)
+            emr->elp.elpStyleEntry[i] = elp->elpStyleEntry[i];
+
+        emr->emr.iType = EMR_EXTCREATEPEN;
+        emr->emr.nSize = emr_size;
+        emr->ihPen = emfdc_add_handle( emf, pen );
+        ret = emfdc_record_object( emf, &emr->emr, emr->ihPen );
+    }
+    else if (emr)
+    {
+        /* TODO: pattern brushes in extended pens */
+        FIXME( "elpBrushStyle = %d\n", elp->elpBrushStyle );
+    }
+
+    HeapFree( GetProcessHeap(), 0, emr );
+    HeapFree( GetProcessHeap(), 0, elp );
+    return ret;
+}
+#endif
+
 static DWORD emfdc_create_pen( struct emf *emf, HPEN hPen )
 {
     EMRCREATEPEN emr;
     DWORD index = 0;
 
     if (!GetObjectW( hPen, sizeof(emr.lopn), &emr.lopn ))
+#ifdef __REACTOS__
+        return emfdc_ext_create_pen( emf, hPen );
+#else
     {
         /* must be an extended pen */
         EXTLOGPEN *elp;
@@ -678,6 +731,7 @@ static DWORD emfdc_create_pen( struct emf *emf, HPEN hPen )
 
         HeapFree( GetProcessHeap(), 0, elp );
     }
+#endif
 
     emr.emr.iType = EMR_CREATEPEN;
     emr.emr.nSize = sizeof(emr);
@@ -2415,6 +2469,17 @@ BOOL EMFDC_SetMapMode( WINEDC *dc_attr, INT mode )
 }
 
 #ifdef __REACTOS__
+BOOL EMFDC_SetMiterLimit( WINEDC *dc_attr, FLOAT limit )
+{
+    EMRSETMITERLIMIT emr;
+
+    emr.emr.iType = EMR_SETMITERLIMIT;
+    emr.emr.nSize = sizeof(emr);
+    /* The limit is stored as an integer */
+    *(DWORD *)&emr.eMiterLimit = (DWORD)limit;
+    return emfdc_record( dc_attr->emf, &emr.emr );
+}
+
 BOOL EMFDC_SetICMMode( WINEDC *dc_attr, DWORD mode )
 {
     EMRSETICMMODE emr;

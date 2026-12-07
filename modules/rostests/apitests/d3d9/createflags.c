@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     IDirect3D9::CreateDevice checks the device type and the vertex processing flags
+ * PURPOSE:     IDirect3D9::CreateDevice checks the device type and its behavior flags
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -63,6 +63,26 @@ START_TEST(createflags)
                                      &device);
         ok(hr == tests[i].expected, "%s: CreateDevice returned %#lx\n", tests[i].name, hr);
         ok(!device == FAILED(tests[i].expected), "%s: device %p\n", tests[i].name, device);
+        if (device)
+            IDirect3DDevice9_Release(device);
+    }
+
+    for (i = 0; i < 32; i++)
+    {
+        DWORD bit = 1u << i;
+
+        if (bit & (D3DCREATE_PUREDEVICE | D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_HARDWARE_VERTEXPROCESSING
+                | D3DCREATE_MIXED_VERTEXPROCESSING))
+            continue;
+        memset(&parameters, 0, sizeof(parameters));
+        parameters.Windowed = TRUE;
+        parameters.SwapEffect = D3DSWAPEFFECT_DISCARD;
+        parameters.hDeviceWindow = window;
+        device = NULL;
+        hr = IDirect3D9_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, window,
+                                     D3DCREATE_HARDWARE_VERTEXPROCESSING | bit, &parameters, &device);
+        ok(hr == ((bit & 0x0fff1009) ? D3DERR_INVALIDCALL : D3D_OK), "behavior bit %#lx: CreateDevice returned %#lx\n",
+           bit, hr);
         if (device)
             IDirect3DDevice9_Release(device);
     }

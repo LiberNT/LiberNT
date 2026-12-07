@@ -1636,13 +1636,25 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
         if (overrides)
             pItems[index].a.s.fOverrideDirection = (overrides[cnt] != 0);
         pItems[index].a.fRTL = odd(levels[cnt]);
+#ifdef __REACTOS__
+        /* Arabic numbers keep their right-to-left layout unless an override applies */
+        if (pItems[index].a.eScript == Script_Arabic_Numeric && !(overrides && overrides[cnt]))
+            pItems[index].a.fLayoutRTL = TRUE;
+        else
+#endif
         if (script_is_numeric(pItems[index].a.eScript))
             pItems[index].a.fLayoutRTL = layoutRTL;
         else
             pItems[index].a.fLayoutRTL = pItems[index].a.fRTL;
         pItems[index].a.s.uBidiLevel = levels[cnt];
     }
+#ifdef __REACTOS__
+    /* An override also brings a script whose own level is not the base one down to it */
+    else if (!pItems[index].a.s.uBidiLevel || (overrides && overrides[cnt]) ||
+             (psState && psState->fOverrideDirection))
+#else
     else if (!pItems[index].a.s.uBidiLevel || (overrides && overrides[cnt]))
+#endif
     {
         if (pItems[index].a.s.uBidiLevel != baselevel)
             pItems[index].a.s.fOverrideDirection = TRUE;
@@ -1734,13 +1746,23 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                 else
                     layoutRTL = (layoutRTL || odd(layout_levels[cnt]));
                 pItems[index].a.fRTL = odd(levels[cnt]);
+#ifdef __REACTOS__
+                if (pItems[index].a.eScript == Script_Arabic_Numeric && !(overrides && overrides[cnt]))
+                    pItems[index].a.fLayoutRTL = TRUE;
+                else
+#endif
                 if (script_is_numeric(pItems[index].a.eScript))
                     pItems[index].a.fLayoutRTL = layoutRTL;
                 else
                     pItems[index].a.fLayoutRTL = pItems[index].a.fRTL;
                 pItems[index].a.s.uBidiLevel = levels[cnt];
             }
+#ifdef __REACTOS__
+            else if (!pItems[index].a.s.uBidiLevel || (overrides && overrides[cnt]) ||
+                     (psState && psState->fOverrideDirection))
+#else
             else if (!pItems[index].a.s.uBidiLevel || (overrides && overrides[cnt]))
+#endif
             {
                 if (pItems[index].a.s.uBidiLevel != baselevel)
                     pItems[index].a.s.fOverrideDirection = TRUE;
@@ -3155,9 +3177,15 @@ HRESULT WINAPI ScriptIsComplex(const WCHAR *chars, int len, DWORD flag)
             return S_OK;
 
         script = get_char_script(chars,i,len, &consumed);
+#ifdef __REACTOS__
+        if ((scriptInformation[script].props.fComplex && (flag & SIC_COMPLEX)) ||
+            ((flag & SIC_NEUTRAL) && BIDI_IsNeutral(chars[i])))
+            return S_OK;
+#else
         if ((scriptInformation[script].props.fComplex && (flag & SIC_COMPLEX))||
             (!scriptInformation[script].props.fComplex && (flag & SIC_NEUTRAL)))
             return S_OK;
+#endif
     }
     return S_FALSE;
 }

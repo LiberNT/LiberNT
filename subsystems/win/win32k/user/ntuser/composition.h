@@ -92,6 +92,7 @@ typedef struct _WND_REDIRECT
     ULONG     DxFrameHeight;     /* frame reported to the compositor        */
     LONG      DxFrameClientX;
     LONG      DxFrameClientY;
+    RECTL     DxRestoreClient;
     ULONG     DxPublication;     /* 1 + g_DxPublications slot of the current
                                   * publication, or 0                      */
     ULONGLONG DxIssuedUpdateId;
@@ -136,6 +137,9 @@ NTSTATUS IntCompositionDwmSetGpuOutput(_In_ PVOID pUser);
 
 /* Layered-window alpha/colorkey for the dwm frame descriptor (layered.c). */
 BOOL FASTCALL IntCompositionGetLayered(PWND pWnd, BYTE *pAlpha, COLORREF *pKey, DWORD *pFlags);
+BOOL IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *Dest, _In_ LONG SrcX, _In_ LONG SrcY);
+BOOL FASTCALL IntIsUpdateLayeredWindow(_In_ PWND pWnd);
+extern PWND g_UpdateLayeredDrawWnd;
 
 /* Redirection surface for a window (NULL when composition is off or the window
  * is not redirected — callers then fall back to the primary). */

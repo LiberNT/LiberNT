@@ -225,6 +225,7 @@ CfgmgrIsValidMachine(
 }
 
 
+
 BOOL
 CfgmgrIsKernelDevNodeProperty(
     _In_ ULONG ulProperty)
@@ -330,6 +331,36 @@ RpcStatusToCmStatus(
     _In_ RPC_STATUS Status)
 {
     return CR_FAILURE;
+}
+
+
+/* A device is present when the PnP manager can locate it the way CM_LOCATE_DEVNODE_NORMAL does */
+BOOL
+CfgmgrIsDevicePresent(
+    _In_ PCWSTR pszDeviceID)
+{
+    WCHAR DeviceIdBuffer[MAX_DEVICE_ID_LEN];
+    RPC_BINDING_HANDLE BindingHandle = NULL;
+    CONFIGRET ret;
+
+    if (pszDeviceID == NULL || lstrlenW(pszDeviceID) >= ARRAYSIZE(DeviceIdBuffer) ||
+        !PnpGetLocalHandles(&BindingHandle))
+    {
+        return FALSE;
+    }
+    lstrcpyW(DeviceIdBuffer, pszDeviceID);
+
+    RpcTryExcept
+    {
+        ret = PNP_ValidateDeviceInstance(BindingHandle, DeviceIdBuffer, CM_LOCATE_DEVNODE_NORMAL);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        ret = RpcStatusToCmStatus(RpcExceptionCode());
+    }
+    RpcEndExcept;
+
+    return ret == CR_SUCCESS;
 }
 
 
@@ -920,7 +951,7 @@ CmpHandleNotifyWorker(
                                 WM_DEVICECHANGE,
                                 (WPARAM)pEvent->dwEventType,
                                 (LPARAM)&pEvent->Header,
-                                SMTO_ABORTIFHUNG,
+                                SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG,
                                 2000,
                                 NULL);
         }

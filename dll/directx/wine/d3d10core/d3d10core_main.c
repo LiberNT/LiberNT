@@ -79,5 +79,18 @@ HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
         return E_FAIL;
     }
 
+#if defined(__REACTOS__)
+    if (!(flags & D3D10_CREATE_DEVICE_SINGLETHREADED))
+    {
+        ID3D10Multithread *multithread;
+
+        if (SUCCEEDED(ID3D10Device_QueryInterface(*device, &IID_ID3D10Multithread, (void **)&multithread)))
+        {
+            ID3D10Multithread_SetMultithreadProtected(multithread, TRUE);
+            ID3D10Multithread_Release(multithread);
+        }
+    }
+#endif
+
     return S_OK;
 }

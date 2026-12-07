@@ -597,6 +597,12 @@ HalpQueryAcpiResourceRequirements(
 
 BOOLEAN
 NTAPI
+HalpIsCmosRtcPresent(VOID);
+
+extern PHYSICAL_ADDRESS HalpHpetPhysicalAddress;
+
+BOOLEAN
+NTAPI
 HalpGetPmTimer(
     OUT PULONG Port,
     OUT PULONG Mask
@@ -741,7 +747,7 @@ extern BOOLEAN HalBootViaEfi;
 #endif
 #endif
 
-extern BOOLEAN HalpNMIInProgress;
+extern volatile LONG HalpNMIInProgress;
 
 extern ADDRESS_USAGE HalpDefaultIoSpace;
 
@@ -766,6 +772,12 @@ NTSTATUS
 HalpSecondaryQueryInformation(
     _In_ ULONG BufferSize,
     _Out_ PVOID Buffer,
+    _Out_opt_ PULONG ReturnedLength);
+
+NTSTATUS
+HalpQueryProfileSourceInformation(
+    _In_ ULONG BufferSize,
+    _Inout_ PVOID Buffer,
     _Out_opt_ PULONG ReturnedLength);
 
 NTSTATUS

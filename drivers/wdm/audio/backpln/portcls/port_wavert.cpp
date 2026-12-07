@@ -80,6 +80,11 @@ static GUID InterfaceGuids[3] =
     }
 };
 
+KSPIN_INTERFACE WaveRTStreamingInterface =
+{
+    { STATICGUIDOF(KSINTERFACESETID_Standard) }, KSINTERFACE_STANDARD_LOOPED_STREAMING, 0
+};
+
 DEFINE_KSPROPERTY_TOPOLOGYSET(PortFilterWaveRTTopologySet, TopologyPropertyHandler);
 DEFINE_KSPROPERTY_PINPROPOSEDATAFORMAT(PortFilterWaveRTPinSet, PinPropertyHandler, PinPropertyHandler, PinPropertyHandler);
 
@@ -416,8 +421,8 @@ CPortWaveRT::Init(
     Status = PcCreateSubdeviceDescriptor(&m_SubDeviceDescriptor,
                                          3,
                                          InterfaceGuids,
-                                         0,
-                                         NULL,
+                                         1,
+                                         &WaveRTStreamingInterface,
                                          2,
                                          WaveRTPropertySet,
                                          0,

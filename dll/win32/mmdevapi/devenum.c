@@ -619,8 +619,12 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
                 CoTaskMemFree(pv.pwszVal);
             }
 
-            pv.pwszVal = guidstr;
-            MMDevice_SetPropValue(id, flow, &deviceinterface_key, &pv);
+            if (FAILED(set_driver_prop_value(id, flow, &deviceinterface_key)))
+            {
+                pv.vt = VT_LPWSTR;
+                pv.pwszVal = guidstr;
+                MMDevice_SetPropValue(id, flow, &deviceinterface_key, &pv);
+            }
 
             if (FAILED(set_driver_prop_value(id, flow, &PKEY_AudioEndpoint_FormFactor)))
             {
@@ -728,7 +732,7 @@ HRESULT load_devices_from_reg(void)
         if (ret != ERROR_SUCCESS)
             continue;
         if (SUCCEEDED(CLSIDFromString(guidvalue, &guid))
-            && SUCCEEDED(MMDevice_GetPropValue(&guid, curflow, (const PROPERTYKEY*)&DEVPKEY_Device_FriendlyName, &pv))
+            && SUCCEEDED(MMDevice_GetPropValue(&guid, curflow, (const PROPERTYKEY*)&DEVPKEY_DeviceInterface_FriendlyName, &pv))
             && pv.vt == VT_LPWSTR)
         {
             MMDevice_Create(pv.pwszVal, &guid, curflow,
@@ -778,8 +782,6 @@ static HRESULT set_format(MMDevice *dev)
     pv.blob.pBlobData = (BYTE*)fmt;
     MMDevice_SetPropValue(&dev->devguid, dev->flow,
             &PKEY_AudioEngine_DeviceFormat, &pv);
-    MMDevice_SetPropValue(&dev->devguid, dev->flow,
-            &PKEY_AudioEngine_OEMFormat, &pv);
     CoTaskMemFree(fmt);
 
     return S_OK;
@@ -789,6 +791,10 @@ HRESULT load_driver_devices(EDataFlow flow)
 {
     struct get_endpoint_ids_params params;
     UINT i;
+#ifdef __REACTOS__
+    MMDevice *stale;
+    GUID *present = NULL;
+#endif
 
     params.flow = flow;
     params.size = 1024;
@@ -811,6 +817,10 @@ HRESULT load_driver_devices(EDataFlow flow)
     else
         MMDevice_def_rec = NULL;
 
+#ifdef __REACTOS__
+    present = calloc(params.num ? params.num : 1, sizeof(*present));
+#endif
+
     for (i = 0; i < params.num; i++) {
         GUID guid;
         MMDevice *dev;
@@ -821,6 +831,8 @@ HRESULT load_driver_devices(EDataFlow flow)
         get_device_guid( flow, dev_name, &guid );
 
 #ifdef __REACTOS__
+        if (present)
+            present[i] = guid;
         state = params.endpoints[i].state;
 #else
         state = DEVICE_STATE_ACTIVE;
@@ -830,26 +842,50 @@ HRESULT load_driver_devices(EDataFlow flow)
             set_format(dev);
     }
 
+#ifdef __REACTOS__
+    LIST_FOR_EACH_ENTRY(stale, &device_list, MMDevice, entry)
+    {
+        WCHAR *name;
+
+        if (!present || stale->flow != flow || stale->state == DEVICE_STATE_NOTPRESENT)
+            continue;
+        for (i = 0; i < params.num && !IsEqualGUID(&present[i], &stale->devguid); i++)
+            ;
+        if (i < params.num || !(name = wcsdup(stale->drv_id)))
+            continue;
+        MMDevice_Create(name, &stale->devguid, flow, DEVICE_STATE_NOTPRESENT, FALSE);
+        free(name);
+    }
+#endif
+
 end:
+#ifdef __REACTOS__
+    free(present);
+#endif
     free(params.endpoints);
 
     return params.result;
 }
 
 #ifdef __REACTOS__
+static CRITICAL_SECTION g_notif_lock;
+
 static void reactos_refresh_devices(EDataFlow flow)
 {
     if (!drvs.module && !reactos_ensure_driver())
         return;
 
+    EnterCriticalSection(&g_notif_lock);
     if (flow == eRender || flow == eCapture)
     {
         load_driver_devices(flow);
-        return;
     }
-
-    load_driver_devices(eRender);
-    load_driver_devices(eCapture);
+    else
+    {
+        load_driver_devices(eRender);
+        load_driver_devices(eCapture);
+    }
+    LeaveCriticalSection(&g_notif_lock);
 }
 #endif
 
@@ -1139,8 +1175,12 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD 
     if (This->devices_count)
     {
         This->devices = malloc(This->devices_count * sizeof(IMMDevice *));
-        if (!This->devices_count)
+        if (!This->devices)
+        {
+            *ppv = NULL;
+            free(This);
             return E_OUTOFMEMORY;
+        }
 
         LIST_FOR_EACH_ENTRY(cur, &device_list, MMDevice, entry)
         {
@@ -1607,6 +1647,65 @@ static DWORD WINAPI notif_thread_proc(void *user)
     return 0;
 }
 
+#ifdef __REACTOS__
+static HANDLE g_jack_thread;
+
+static void notify_state_changes(EDataFlow flow, const MMDevice *old_default)
+{
+    struct NotificationClientWrapper *wrapper;
+    MMDevice *device, *new_default;
+    BOOL added;
+    WCHAR *id;
+
+    LIST_FOR_EACH_ENTRY(device, &device_list, MMDevice, entry)
+    {
+        if (device->flow != flow || device->state == device->notified_state)
+            continue;
+        added = !device->notified_state;
+        device->notified_state = device->state;
+        if (FAILED(IMMDevice_GetId(&device->IMMDevice_iface, &id)))
+            continue;
+        LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients, struct NotificationClientWrapper, entry)
+        {
+            if (added)
+                IMMNotificationClient_OnDeviceAdded(wrapper->client, id);
+            else
+                IMMNotificationClient_OnDeviceStateChanged(wrapper->client, id, device->state);
+        }
+        CoTaskMemFree(id);
+    }
+
+    new_default = flow == eRender ? MMDevice_def_play : MMDevice_def_rec;
+    if (new_default == old_default)
+        return;
+    /* TODO: keep a default the user chose while it stays active */
+    id = NULL;
+    if (new_default && FAILED(IMMDevice_GetId(&new_default->IMMDevice_iface, &id)))
+        return;
+    notify_clients(flow, eConsole, id);
+    notify_clients(flow, eCommunications, id);
+    CoTaskMemFree(id);
+}
+
+static DWORD WINAPI jack_thread_proc(void *user)
+{
+    MMDevice *old_render, *old_capture;
+
+    SetThreadDescription(GetCurrentThread(), L"mmdevapi_jack_notification");
+    while (SUCCEEDED(reactos_wait_endpoint_change()))
+    {
+        EnterCriticalSection(&g_notif_lock);
+        old_render = MMDevice_def_play;
+        old_capture = MMDevice_def_rec;
+        reactos_refresh_devices(eAll);
+        notify_state_changes(eRender, old_render);
+        notify_state_changes(eCapture, old_capture);
+        LeaveCriticalSection(&g_notif_lock);
+    }
+    return 0;
+}
+#endif
+
 static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
 {
     MMDevEnumImpl *This = impl_from_IMMDeviceEnumerator(iface);
@@ -1632,6 +1731,18 @@ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEn
         if(!g_notif_thread)
             ERR("CreateThread failed: %lu\n", GetLastError());
     }
+#ifdef __REACTOS__
+    if(!g_jack_thread){
+        MMDevice *device;
+
+        reactos_refresh_devices(eAll);
+        LIST_FOR_EACH_ENTRY(device, &device_list, MMDevice, entry)
+            device->notified_state = device->state;
+        g_jack_thread = CreateThread(NULL, 0, jack_thread_proc, NULL, 0, NULL);
+        if(!g_jack_thread)
+            ERR("CreateThread failed: %lu\n", GetLastError());
+    }
+#endif
 
     LeaveCriticalSection(&g_notif_lock);
 

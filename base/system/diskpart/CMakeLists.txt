@@ -7,7 +7,6 @@ list(APPEND SOURCE
     active.c
     add.c
     assign.c
-    attach.c
     attributes.c
     automount.c
     break.c
@@ -16,7 +15,6 @@ list(APPEND SOURCE
     convert.c
     create.c
     delete.c
-    detach.c
     detail.c
     diskpart.c
     dump.c
@@ -47,6 +45,7 @@ list(APPEND SOURCE
     setid.c
     shrink.c
     uniqueid.c
+    vdisk.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/storageutils/mountmgrutil.c
     diskpart.h)
 
@@ -57,7 +56,7 @@ add_dependencies(diskpart diskpart_msg)
 
 set_module_type(diskpart win32cui UNICODE)
 target_link_libraries(diskpart conutils volresize ${PSEH_LIB})
-add_importlibs(diskpart fmifs advapi32 msvcrt user32 kernel32 ntdll)
+add_importlibs(diskpart fmifs virtdisk advapi32 msvcrt user32 kernel32 ntdll)
 
 if(MSVC)
     add_importlibs(diskpart ntdll)

@@ -211,8 +211,12 @@ static INT CBGetTextAreaHeight(HEADCOMBO *lphc, BOOL clip_item_height)
   if (clip_item_height && !CB_OWNERDRAWN(lphc))
   {
       text_height = combo_get_text_height(lphc);
+#ifdef __REACTOS__
+      lphc->item_height = text_height;
+#else
       if (lphc->item_height < text_height)
           lphc->item_height = text_height;
+#endif
   }
   item_height = lphc->item_height;
 
@@ -355,7 +359,11 @@ static void CBCalcPlacement(HEADCOMBO *combo)
     if (CB_GETTYPE(combo) == CBS_SIMPLE)
     {
         GetClientRect(combo->self, &combo->droppedRect);
+#ifdef __REACTOS__
+        combo->droppedRect.top = CBGetTextAreaHeight(combo, FALSE) + 2 * COMBO_YBORDERSIZE();
+#else
         combo->droppedRect.top = combo->textRect.bottom + COMBO_YBORDERSIZE();
+#endif
     }
     else
     {
@@ -381,6 +389,37 @@ static void CBCalcPlacement(HEADCOMBO *combo)
             wine_dbgstr_rect(&combo->droppedRect));
 }
 
+#ifdef __REACTOS__
+static INT CBGetSelectionHeight(HEADCOMBO *lphc)
+{
+    return CBGetTextAreaHeight(lphc, FALSE) + 2 * COMBO_YBORDERSIZE();
+}
+
+static INT CBGetListHeight(HEADCOMBO *lphc)
+{
+    INT height = lphc->droppedRect.bottom - lphc->droppedRect.top;
+    INT items, item_height;
+    RECT r;
+
+    if (CB_GETTYPE(lphc) == CBS_SIMPLE)
+        return height;
+
+    GetWindowRect(lphc->hWndLBox, &r);
+    if (height < r.bottom - r.top)
+        height = r.bottom - r.top;
+
+    items = (INT)SendMessageW(lphc->hWndLBox, LB_GETCOUNT, 0, 0);
+    if (items <= 0)
+        return height;
+
+    item_height = (INT)SendMessageW(lphc->hWndLBox, LB_GETITEMHEIGHT, 0, 0);
+    if (lphc->dwStyle & CBS_NOINTEGRALHEIGHT)
+        return min(items * item_height + COMBO_YBORDERSIZE(), height);
+
+    return min(items, lphc->visibleItems) * item_height + COMBO_YBORDERSIZE();
+}
+#endif
+
 /***********************************************************************
  *           CBGetDroppedControlRect
  */
@@ -392,7 +431,11 @@ static void CBGetDroppedControlRect( LPHEADCOMBO lphc, LPRECT lpRect)
     GetWindowRect(lphc->self, lpRect);
 
     lpRect->right =  lpRect->left + lphc->droppedRect.right - lphc->droppedRect.left;
+#ifdef __REACTOS__
+    lpRect->bottom = lpRect->top + CBGetSelectionHeight(lphc) + CBGetListHeight(lphc);
+#else
     lpRect->bottom = lpRect->top + lphc->droppedRect.bottom - lphc->droppedRect.top;
+#endif
 
 }
 
@@ -445,7 +488,11 @@ static LRESULT COMBO_Create( HWND hwnd, LPHEADCOMBO lphc, HWND hwndParent, LONG 
        */
       if ( CB_GETTYPE(lphc) != CBS_SIMPLE )
       {
+#ifdef __REACTOS__
+	lphc->droppedRect.top   = CBGetSelectionHeight(lphc);
+#else
 	lphc->droppedRect.top   = lphc->textRect.bottom + COMBO_YBORDERSIZE();
+#endif
 
 	/*
 	 * If it's a dropdown, the listbox is offset
@@ -1016,7 +1063,9 @@ static void CBDropDown( LPHEADCOMBO lphc )
     HMONITOR monitor;
     MONITORINFO mon_info;
    RECT rect,r;
+#ifndef __REACTOS__
    int nItems;
+#endif
    int nDroppedHeight;
 
    TRACE("[%p]: drop down\n", lphc->self);
@@ -1057,6 +1106,9 @@ static void CBDropDown( LPHEADCOMBO lphc )
      of the items in the dropped list */
 
   /* And Remove any extra space (Best Fit) */
+#ifdef __REACTOS__
+   nDroppedHeight = CBGetListHeight(lphc);
+#else
    nDroppedHeight = lphc->droppedRect.bottom - lphc->droppedRect.top;
   /* if listbox length has been set directly by its handle */
    GetWindowRect(lphc->hWndLBox, &r);
@@ -1079,6 +1131,7 @@ static void CBDropDown( LPHEADCOMBO lphc )
             nDroppedHeight = nItems * nIHeight + COMBO_YBORDERSIZE();
         }
    }
+#endif
 
    r.left = rect.left;
    r.top = rect.bottom;
@@ -1093,7 +1146,11 @@ static void CBDropDown( LPHEADCOMBO lphc )
    if (r.bottom > mon_info.rcWork.bottom)
    {
        r.top = max( rect.top - nDroppedHeight, mon_info.rcWork.top );
+#ifdef __REACTOS__
+       r.bottom = r.top + nDroppedHeight;
+#else
        r.bottom = min( r.top + nDroppedHeight, mon_info.rcWork.bottom );
+#endif
    }
 
    SetWindowPos( lphc->hWndLBox, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top,
@@ -1612,7 +1669,11 @@ static LRESULT COMBO_SetItemHeight( LPHEADCOMBO lphc, INT index, INT height )
 	   CBForceDummyResize(lphc);
 	 }
 
+#ifdef __REACTOS__
+	   lRet = CB_OKAY;
+#else
 	   lRet = height;
+#endif
        }
    }
    else if ( CB_OWNERDRAWN(lphc) )	/* set listbox item height */
@@ -1944,6 +2005,13 @@ static LRESULT CALLBACK COMBO_WindowProc( HWND hwnd, UINT message, WPARAM wParam
     case WM_MEASUREITEM:
         return COMBO_ItemOp(lphc, message, lParam);
 
+#ifdef __REACTOS__
+    case WM_STYLECHANGED:
+        if (wParam == GWL_STYLE)
+            RedrawWindow( lphc->self, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW );
+        break;
+#endif
+
     case WM_ENABLE:
         if (lphc->wState & CBF_EDIT)
             EnableWindow( lphc->hWndEdit, (BOOL)wParam );
@@ -2116,7 +2184,11 @@ static LRESULT CALLBACK COMBO_WindowProc( HWND hwnd, UINT message, WPARAM wParam
     case CB_GETITEMHEIGHT:
         if ((INT)wParam >= 0) /* listbox item */
             return SendMessageW(lphc->hWndLBox, LB_GETITEMHEIGHT, wParam, 0);
+#ifdef __REACTOS__
+        return CBGetTextAreaHeight(lphc, FALSE) - 2;
+#else
         return CBGetTextAreaHeight(lphc, FALSE);
+#endif
 
     case CB_RESETCONTENT:
         SendMessageW(lphc->hWndLBox, LB_RESETCONTENT, 0, 0);

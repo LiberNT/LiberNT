@@ -1977,6 +1977,9 @@ tcp_output_control_segment_netif(const struct tcp_pcb *pcb, struct pbuf *p,
     tos = 0;
   }
   TCP_STATS_INC(tcp.xmit);
+#ifdef __REACTOS__
+  MIB2_STATS_INC(mib2.tcpoutsegs);
+#endif
   err = ip_output_if(p, src, dst, ttl, tos, IP_PROTO_TCP, netif);
   NETIF_RESET_HINTS(netif);
 

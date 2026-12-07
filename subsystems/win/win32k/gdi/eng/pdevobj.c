@@ -1249,6 +1249,44 @@ PDEVOBJ_bReturnToDetachedDisplay(
     return bRet;
 }
 
+BOOL
+NTAPI
+PDEVOBJ_bParkDetachedDisplay(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ PDEVMODEW pdm)
+{
+    PPDEVOBJ ppdevNew;
+    DWORD StateFlags;
+    BOOL bRet = FALSE;
+
+    EngAcquireSemaphore(ghsemPDEV);
+    if (!gppdevDetached)
+    {
+        StateFlags = pGraphicsDevice->StateFlags;
+        ppdevNew = PDEVOBJ_Create(pGraphicsDevice, pdm, 0, LDEV_DEVICE_DISPLAY);
+        pGraphicsDevice->StateFlags = StateFlags;
+        gppdevDetached = ppdevNew;
+        bRet = ppdevNew != NULL;
+    }
+    EngReleaseSemaphore(ghsemPDEV);
+    return bRet;
+}
+
+VOID
+NTAPI
+PDEVOBJ_vReleaseDetachedDisplay(VOID)
+{
+    PPDEVOBJ ppdevOld;
+
+    EngAcquireSemaphore(ghsemPDEV);
+    ppdevOld = gppdevDetached;
+    gppdevDetached = NULL;
+    EngReleaseSemaphore(ghsemPDEV);
+
+    if (ppdevOld)
+        PDEVOBJ_vRelease(ppdevOld);
+}
+
 PPDEVOBJ
 NTAPI
 EngpGetDetachedPDEV(VOID)

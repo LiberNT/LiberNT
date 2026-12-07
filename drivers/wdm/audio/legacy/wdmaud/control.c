@@ -359,6 +359,8 @@ WdmAudControlDeviceType(
 {
     ULONG Result = 0;
 
+    WdmAudSynchronizeDevices(DeviceObject);
+
     if (DeviceInfo->DeviceType == MIXER_DEVICE_TYPE)
     {
         Result = WdmAudGetMixerDeviceCount();

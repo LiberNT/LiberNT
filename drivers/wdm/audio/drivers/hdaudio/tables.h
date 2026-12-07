@@ -9,11 +9,13 @@
 #define _TABLES_H_
 
 NTSTATUS NTAPI PropertyHandler_JackDescription(IN PPCPROPERTY_REQUEST PropertyRequest);
+NTSTATUS NTAPI PropertyHandler_JackDescription2(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_ChannelConfig(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_SpeakerGeometry(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI PropertyHandler_Mute(IN PPCPROPERTY_REQUEST PropertyRequest);
 NTSTATUS NTAPI EventHandler_Volume(IN PPCEVENT_REQUEST EventRequest);
+NTSTATUS NTAPI EventHandler_JackInfoChange(IN PPCEVENT_REQUEST EventRequest);
 
 static PCPROPERTY_ITEM WaveProperty[] = 
 {
@@ -79,6 +81,32 @@ static PCAUTOMATION_TABLE VolumeAutomationTable[] =
     }
 };
 
+static PCEVENT_ITEM JackEvent[] =
+{
+    {
+        &KSEVENTSETID_PinCapsChange,
+        KSEVENT_PINCAPS_JACKINFOCHANGE,
+        KSEVENT_TYPE_ENABLE | KSEVENT_TYPE_BASICSUPPORT,
+        EventHandler_JackInfoChange
+    }
+};
+
+static PCAUTOMATION_TABLE JackAutomationTable[] =
+{
+    {
+        sizeof(PCPROPERTY_ITEM),
+        0,
+        NULL,
+        sizeof(PCMETHOD_ITEM),
+        0,
+        NULL,
+        sizeof(PCEVENT_ITEM),
+        1,
+        JackEvent,
+        0
+    }
+};
+
 static PCAUTOMATION_TABLE MuteAutomationTable[] =
 {
     {
@@ -102,6 +130,12 @@ static PCPROPERTY_ITEM TopologyProperty[] =
         KSPROPERTY_JACK_DESCRIPTION,
         KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
         PropertyHandler_JackDescription
+    },
+    {
+        &KSPROPSETID_Jack,
+        KSPROPERTY_JACK_DESCRIPTION2,
+        KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
+        PropertyHandler_JackDescription2
     }
 };
 
@@ -293,6 +327,20 @@ static PCPIN_DESCRIPTOR TopoOutPins[] =
     }
 };
 
+static const GUID WaveInCategories[] =
+{
+    { STATIC_KSCATEGORY_AUDIO },
+    { STATIC_KSCATEGORY_CAPTURE },
+    { 0xEB115FFC, 0x10C8, 0x4964, { 0x83, 0x1D, 0x6D, 0xCB, 0x02, 0xE6, 0xF2, 0x3F } }
+};
+
+static const GUID WaveOutCategories[] =
+{
+    { STATIC_KSCATEGORY_AUDIO },
+    { STATIC_KSCATEGORY_RENDER },
+    { 0xEB115FFC, 0x10C8, 0x4964, { 0x83, 0x1D, 0x6D, 0xCB, 0x02, 0xE6, 0xF2, 0x3F } }
+};
+
 static PCFILTER_DESCRIPTOR WaveInFilterDescription[] =
 {
     {
@@ -306,8 +354,8 @@ static PCFILTER_DESCRIPTOR WaveInFilterDescription[] =
         AdcNode,                            // Nodes
         2,                                  // ConnectionCount
         AdcConnections,                     // Connections
-        0,                                  // CategoryCount
-        NULL                                // Categories: NULL->use defaults (audio, render, capture)
+        ARRAYSIZE(WaveInCategories),         // CategoryCount
+        WaveInCategories                     // Categories
     }
 };
 
@@ -324,8 +372,8 @@ static PCFILTER_DESCRIPTOR WaveOutFilterDescription[] =
         DacNode,                            // Nodes
         2,                                  // ConnectionCount
         DacConnections,                     // Connections
-        0,                                  // CategoryCount
-        NULL                                // Categories: NULL->use defaults (audio, render, capture)
+        ARRAYSIZE(WaveOutCategories),         // CategoryCount
+        WaveOutCategories                     // Categories
     }
 };
 

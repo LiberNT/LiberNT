@@ -29,14 +29,28 @@ typedef struct _MI_PROCESS
     BOOLEAN HardWorkingSetMaximum;
     BOOLEAN SessionLeader;
     BOOLEAN SessionLive;
+    volatile BOOLEAN Interactive;
+    volatile BOOLEAN Foreground;
+    volatile BOOLEAN Critical;
     volatile LONG SecureRangeCount;
     LIST_ENTRY SecureRanges;
 } MI_PROCESS, *PMI_PROCESS;
+
+typedef enum _MI_TRIM_CLASS
+{
+    MiTrimClassNonInteractive,
+    MiTrimClassBackground,
+    MiTrimClassForeground,
+    MiTrimClassCritical,
+    MiTrimClassSystem,
+    MiTrimClassMaximum
+} MI_TRIM_CLASS;
 
 typedef struct _MI_PROCESS_COUNTERS
 {
     ULONG64 PageFaultCount;
     ULONG64 WorkingSetSize;
+    ULONG64 PrivateWorkingSetSize;
     ULONG64 PeakWorkingSetSize;
     ULONG64 PagefileUsage;
     ULONG64 PeakPagefileUsage;
@@ -74,10 +88,14 @@ NTSTATUS MiProcessDeleteTeb(_Inout_ PMI_PROCESS Process, _In_ ULONG64 Teb);
 NTSTATUS MiProcessSetWorkingSetLimits(_Inout_ PMI_PROCESS Process, _In_ ULONG64 Minimum, _In_ ULONG64 Maximum,
                                       _In_ BOOLEAN HardMaximum);
 VOID MiProcessQueryCounters(_Inout_ PMI_PROCESS Process, _Out_ PMI_PROCESS_COUNTERS Counters);
+VOID MiProcessSetForeground(_Inout_ PMI_PROCESS Process, _In_ BOOLEAN Foreground);
+VOID MiProcessSetCritical(_Inout_ PMI_PROCESS Process, _In_ BOOLEAN Critical);
+MI_TRIM_CLASS MiProcessTrimClass(_In_ PMI_PROCESS Process);
 ULONG MiProcessEmptyWorkingSet(_Inout_ PMI_PROCESS Process);
 
 ULONG MiBalanceMemory(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager);
-ULONG MiRelieveFragmentation(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager);
+BOOLEAN MiRelieveFragmentation(_Inout_ PMI_SYSTEM System, _Inout_ PMI_PROCESS_MANAGER Manager,
+                               _Inout_ PULONG Pass);
 
 NTSTATUS MiCopyVirtualMemory(_Inout_ PMI_ADDRESS_SPACE SourceSpace, _In_ ULONG64 SourceAddress,
                              _Inout_ PMI_ADDRESS_SPACE TargetSpace, _In_ ULONG64 TargetAddress, _In_ ULONG64 Size,

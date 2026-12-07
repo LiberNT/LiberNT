@@ -23,6 +23,8 @@
 #define NSP_CALLID_HOSTBYNAME 0x0003
 #define NSP_CALLID_SERVICEBYNAME 0x0004
 #define NSP_CALLID_NLA 0x0005
+#define NSP_CALLID_HOSTBYADDR 0x0006
+#define NSP_CALLID_DNSPTR 0x0007
 
 #ifndef BUFSIZ
 #define BUFSIZ 1024
@@ -57,6 +59,7 @@ typedef struct {
   DWORD CallIDCounter; /* call-count of the current CallID. */
   WCHAR* hostnameW; /* hostbyname */
   DWORD families;
+  DWORD addr4;
 #ifdef NSP_REDIRECT
   HANDLE rdrLookup;
   NSP_ROUTINE rdrproc;
@@ -68,6 +71,7 @@ static const GUID guid_HOSTNAME = SVCID_HOSTNAME;
 static const GUID guid_INET_HOSTADDRBYINETSTRING = SVCID_INET_HOSTADDRBYINETSTRING;
 static const GUID guid_INET_HOSTADDRBYNAME = SVCID_INET_HOSTADDRBYNAME;
 static const GUID guid_INET_SERVICEBYNAME = SVCID_INET_SERVICEBYNAME;
+static const GUID guid_DNS_TYPE_PTR = SVCID_DNS_TYPE_PTR;
 
 /* GUIDs - maybe they should be loaded from registry? */
 /* Namespace: 32 */
@@ -129,6 +133,12 @@ INT
 NSP_GetHostByNameHeapAllocW(
   _In_ PWSHANDLEINTERN data,
   _In_ DWORD dwControlFlags,
+  _Out_ PWSHOSTINFOINTERN hostinfo);
+
+static
+INT
+NSP_GetHostByAddrHeapAllocW(
+  _In_ PWSHANDLEINTERN data,
   _Out_ PWSHOSTINFOINTERN hostinfo);
 
 INT
@@ -284,7 +294,42 @@ mwsNSPLookupServiceBegin(_In_ LPGUID lpProviderId,
     else if (IsEqualGUID(lpqsRestrictions->lpServiceClassId,
                          &guid_INET_HOSTADDRBYINETSTRING))
     {
-        wsaErr = ERROR_CALL_NOT_IMPLEMENTED;
+        IN_ADDR Address;
+        WCHAR ReverseName[32];
+
+        if (lpqsRestrictions->lpszServiceInstanceName == NULL ||
+            InetPtonW(AF_INET, lpqsRestrictions->lpszServiceInstanceName, &Address) != 1)
+        {
+            wsaErr = WSAHOST_NOT_FOUND;
+        }
+        else if (FAILED(StringCchPrintfW(ReverseName,
+                                         ARRAYSIZE(ReverseName),
+                                         L"%u.%u.%u.%u.in-addr.arpa.",
+                                         Address.S_un.S_un_b.s_b4,
+                                         Address.S_un.S_un_b.s_b3,
+                                         Address.S_un.S_un_b.s_b2,
+                                         Address.S_un.S_un_b.s_b1)))
+        {
+            wsaErr = WSAHOST_NOT_FOUND;
+        }
+        else
+        {
+            pLook->families = NSP_FAMILY_INET;
+            pLook->addr4 = Address.S_un.S_addr;
+            wsaErr = NSP_LookupServiceBeginW(pLook,
+                                             NULL,
+                                             ReverseName,
+                                             NSP_CALLID_HOSTBYADDR);
+        }
+    }
+    else if (IsEqualGUID(lpqsRestrictions->lpServiceClassId,
+                         &guid_DNS_TYPE_PTR))
+    {
+        pLook->families = NSP_FAMILY_INET;
+        wsaErr = NSP_LookupServiceBeginW(pLook,
+                                         NULL,
+                                         lpqsRestrictions->lpszServiceInstanceName,
+                                         NSP_CALLID_DNSPTR);
     }
 
 #endif /* NSP_REDIRECT */
@@ -533,7 +578,9 @@ NSP_LookupServiceBeginW(PWSHANDLEINTERN data,
     data->CallID = CallID;
 
     if ((CallID == NSP_CALLID_HOSTBYNAME) ||
-        (CallID == NSP_CALLID_SERVICEBYNAME))
+        (CallID == NSP_CALLID_SERVICEBYNAME) ||
+        (CallID == NSP_CALLID_HOSTBYADDR) ||
+        (CallID == NSP_CALLID_DNSPTR))
     {
         hHeap = GetProcessHeap();
 
@@ -1108,6 +1155,146 @@ NSP_QueryFamilies(_In_ PWSHANDLEINTERN data,
     return ERROR_SUCCESS;
 }
 
+static
+BOOL
+NSP_IsIpv4LoopbackReverseName(_In_ PCWSTR Name)
+{
+    return !_wcsicmp(Name, L"1.0.0.127.in-addr.arpa") ||
+           !_wcsicmp(Name, L"1.0.0.127.in-addr.arpa.");
+}
+
+static
+INT
+NSP_CopyMachineNameHeapAllocW(_Out_ PWCHAR *Copy)
+{
+    WCHAR Host[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD Length = ARRAYSIZE(Host);
+
+    if (!GetComputerNameExW(ComputerNameDnsHostname, Host, &Length))
+        return WSAHOST_NOT_FOUND;
+
+    *Copy = StrCpyHeapAllocW(GetProcessHeap(), Host);
+    return *Copy ? ERROR_SUCCESS : WSA_NOT_ENOUGH_MEMORY;
+}
+
+static
+INT
+NSP_GetHostByAddrHeapAllocW(_In_ PWSHANDLEINTERN data,
+                            _Out_ PWSHOSTINFOINTERN hostinfo)
+{
+    PDNS_RECORDW Records = NULL, Current;
+    DNS_STATUS Status;
+    PCWSTR FirstName = NULL;
+    PWCHAR Aliases[WS2_INTERNAL_MAX_ALIAS] = {0};
+    int AliasIndex = 0, i;
+    INT Result = WSAHOST_NOT_FOUND;
+
+    if (data->hostnameW == NULL)
+        return ERROR_INVALID_PARAMETER;
+
+    if (NSP_IsIpv4LoopbackReverseName(data->hostnameW))
+    {
+        Result = NSP_CopyMachineNameHeapAllocW(&hostinfo->hostnameW);
+        if (Result != ERROR_SUCCESS)
+            return Result;
+
+        if (data->CallID == NSP_CALLID_HOSTBYADDR)
+        {
+            SOCKADDR_IN Address = {AF_INET};
+
+            Address.sin_addr.s_addr = data->addr4;
+            if (!NSP_AddAddress(hostinfo, (SOCKADDR *)&Address, sizeof(Address)))
+                return WSA_NOT_ENOUGH_MEMORY;
+        }
+        return ERROR_SUCCESS;
+    }
+
+    Status = DnsQuery_W(data->hostnameW,
+                        DNS_TYPE_PTR,
+                        DNS_QUERY_STANDARD,
+                        NULL,
+                        (PDNS_RECORD *)&Records,
+                        NULL);
+    if (Status != ERROR_SUCCESS)
+    {
+        return (Status == ERROR_TIMEOUT || Status == DNS_ERROR_RCODE_SERVER_FAILURE) ?
+               WSATRY_AGAIN : WSAHOST_NOT_FOUND;
+    }
+
+    for (Current = Records; Current; Current = Current->pNext)
+    {
+        PCWSTR PtrName;
+        BOOL Known;
+
+        if (Current->wType != DNS_TYPE_PTR)
+            continue;
+        PtrName = Current->Data.PTR.pNameHost;
+        if (PtrName == NULL || *PtrName == L'\0')
+            continue;
+
+        if (FirstName == NULL)
+        {
+            FirstName = PtrName;
+            hostinfo->hostnameW = StrCpyHeapAllocW(GetProcessHeap(), (WCHAR *)PtrName);
+            Result = hostinfo->hostnameW ? ERROR_SUCCESS : WSA_NOT_ENOUGH_MEMORY;
+            if (Result != ERROR_SUCCESS)
+                goto End;
+            continue;
+        }
+
+        Known = !_wcsicmp(PtrName, FirstName);
+        for (i = 0; i < AliasIndex && !Known; i++)
+            Known = !_wcsicmp(PtrName, Aliases[i]);
+        if (Known || AliasIndex >= WS2_INTERNAL_MAX_ALIAS - 1)
+            continue;
+
+        Aliases[AliasIndex] = StrCpyHeapAllocW(GetProcessHeap(), (WCHAR *)PtrName);
+        if (Aliases[AliasIndex] == NULL)
+        {
+            Result = WSA_NOT_ENOUGH_MEMORY;
+            goto End;
+        }
+        AliasIndex++;
+    }
+
+    if (hostinfo->hostnameW == NULL)
+    {
+        Result = WSAHOST_NOT_FOUND;
+        goto End;
+    }
+
+    if (data->CallID == NSP_CALLID_HOSTBYADDR)
+    {
+        SOCKADDR_IN Address = {AF_INET};
+
+        Address.sin_addr.s_addr = data->addr4;
+        if (!NSP_AddAddress(hostinfo, (SOCKADDR *)&Address, sizeof(Address)))
+        {
+            Result = WSA_NOT_ENOUGH_MEMORY;
+            goto End;
+        }
+    }
+
+    if (AliasIndex)
+    {
+        hostinfo->servaliasesA = StrAryCpyHeapAllocWToA(GetProcessHeap(), Aliases);
+        if (hostinfo->servaliasesA == NULL)
+        {
+            Result = WSA_NOT_ENOUGH_MEMORY;
+            goto End;
+        }
+    }
+
+    Result = ERROR_SUCCESS;
+
+End:
+    for (i = 0; i < AliasIndex; i++)
+        HeapFree(GetProcessHeap(), 0, Aliases[i]);
+    if (Records)
+        DnsRecordListFree((PDNS_RECORD)Records, DnsFreeRecordList);
+    return Result;
+}
+
 INT
 NSP_GetHostByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
                             _In_ DWORD dwControlFlags,
@@ -1332,55 +1519,21 @@ OpenNetworkDatabase(_In_ LPCWSTR Name)
     return ret;
 }
 
+static
 INT
-NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
-                               _In_ DWORD dwControlFlags,
-                               _Out_ PWSHOSTINFOINTERN hostinfo)
+NSP_ReadServiceEntry(_In_ HANDLE ServicesFile,
+                     _In_ PCHAR nameA,
+                     _In_ PCHAR nameProtoA,
+                     _Out_ PWSHOSTINFOINTERN hostinfo)
 {
     BOOL Found = FALSE;
-    HANDLE ServicesFile;
     CHAR ServiceDBData[BUFSIZ * sizeof(WCHAR)] = {0};
     PCHAR ThisLine = 0, NextLine = 0, ServiceName = 0, PortNumberStr = 0,
     ProtocolStr = 0, Comment = 0, EndValid;
     PCHAR Aliases[WS2_INTERNAL_MAX_ALIAS] = {0};
     PCHAR* AliasPtr;
-    UINT i = 0;
     DWORD ReadSize = 0;
-    HANDLE hHeap;
-    PCHAR nameA = NULL;
-    PCHAR nameServiceA = NULL;
-    PCHAR nameProtoA = NULL;
-    INT res = WSANO_RECOVERY;
-
-    if (!data->hostnameW)
-    {
-        res = WSANO_RECOVERY;
-        goto End;
-    }
-
-    hHeap = GetProcessHeap();
-    nameA = StrW2AHeapAlloc(hHeap, data->hostnameW);
-
-    /* nameA has the form <service-name>/<protocol>
-       we split these now */
-    nameProtoA = strchr(nameA, '/');
-    if (nameProtoA == NULL)
-    {
-        res = WSANO_RECOVERY;
-        goto End;
-    }
-
-    nameProtoA++;
-    i = (DWORD)(nameProtoA - nameA - 1);
-    nameServiceA = (PCHAR)HeapAlloc(hHeap, 0, i + 1);
-    StringCbCopyA(nameServiceA, i + 1, nameA);
-    nameServiceA[i] = '\0';
-
-    ServicesFile = OpenNetworkDatabase(L"services");
-    if (ServicesFile == INVALID_HANDLE_VALUE)
-    {
-        return WSANO_RECOVERY;
-    }
+    HANDLE hHeap = GetProcessHeap();
 
     /* Scan the services file ...
     *
@@ -1444,11 +1597,11 @@ NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
                                     WS2_INTERNAL_MAX_ALIAS) &&
             (strlen(nameProtoA) == 0 || strcmp(ProtocolStr, nameProtoA) == 0))
         {
-            Found = (strcmp(ServiceName, nameServiceA) == 0 || strcmp(PortNumberStr, nameServiceA) == 0);
+            Found = (strcmp(ServiceName, nameA) == 0 || strcmp(PortNumberStr, nameA) == 0);
             AliasPtr = Aliases;
             while ((!Found) && (*AliasPtr != NULL))
             {
-                Found = (strcmp(*AliasPtr, nameServiceA) == 0);
+                Found = (strcmp(*AliasPtr, nameA) == 0);
                 AliasPtr++;
             }
             if (Found)
@@ -1458,13 +1611,8 @@ NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
         ThisLine = NextLine;
     }
 
-    /* This we'll do no matter what */
-    CloseHandle(ServicesFile);
-
     if (!Found)
-    {
         return WSANO_DATA;
-    }
 
     hostinfo->addr4 = 0;
     hostinfo->servnameW = StrA2WHeapAlloc(hHeap, ServiceName);
@@ -1472,15 +1620,50 @@ NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
     hostinfo->servaliasesA = StrAryCpyHeapAllocA(hHeap, (char**)&Aliases);
     hostinfo->servport = atoi(PortNumberStr);
 
-    res = NO_ERROR;
+    return hostinfo->servnameW && hostinfo->servprotoW && hostinfo->servaliasesA ?
+           NO_ERROR : WSA_NOT_ENOUGH_MEMORY;
+}
 
-End:
-    if (nameA != NULL)
+INT
+NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
+                               _In_ DWORD dwControlFlags,
+                               _Out_ PWSHOSTINFOINTERN hostinfo)
+{
+    HANDLE ServicesFile;
+    HANDLE hHeap;
+    PCHAR nameA;
+    PCHAR nameProtoA;
+    INT res;
+
+    if (!data->hostnameW)
+        return WSANO_RECOVERY;
+
+    hHeap = GetProcessHeap();
+    nameA = StrW2AHeapAlloc(hHeap, data->hostnameW);
+    if (!nameA)
+        return WSA_NOT_ENOUGH_MEMORY;
+
+    /* nameA has the form <service-name>/<protocol>
+       we split these now */
+    nameProtoA = strchr(nameA, '/');
+    if (nameProtoA == NULL)
+    {
         HeapFree(hHeap, 0, nameA);
+        return WSANO_RECOVERY;
+    }
 
-    if (nameServiceA != NULL)
-        HeapFree(hHeap, 0, nameServiceA);
+    *nameProtoA++ = '\0';
 
+    ServicesFile = OpenNetworkDatabase(L"services");
+    if (ServicesFile == INVALID_HANDLE_VALUE)
+    {
+        HeapFree(hHeap, 0, nameA);
+        return WSANO_RECOVERY;
+    }
+
+    res = NSP_ReadServiceEntry(ServicesFile, nameA, nameProtoA, hostinfo);
+    CloseHandle(ServicesFile);
+    HeapFree(hHeap, 0, nameA);
     return res;
 }
 
@@ -1511,7 +1694,9 @@ NSP_LookupServiceNextW(_In_ PWSHANDLEINTERN data,
 
     if ((data->CallID == NSP_CALLID_HOSTNAME) ||
         (data->CallID == NSP_CALLID_HOSTBYNAME) ||
-        (data->CallID == NSP_CALLID_SERVICEBYNAME))
+        (data->CallID == NSP_CALLID_SERVICEBYNAME) ||
+        (data->CallID == NSP_CALLID_HOSTBYADDR) ||
+        (data->CallID == NSP_CALLID_DNSPTR))
     {
         if (data->CallIDCounter >= 1)
         {
@@ -1543,6 +1728,14 @@ NSP_LookupServiceNextW(_In_ PWSHANDLEINTERN data,
         if (result != ERROR_SUCCESS)
             goto End;
     }
+    else if (data->CallID == NSP_CALLID_HOSTBYADDR ||
+             data->CallID == NSP_CALLID_DNSPTR)
+    {
+        result = NSP_GetHostByAddrHeapAllocW(data,
+                                             &hostinfo);
+        if (result != ERROR_SUCCESS)
+            goto End;
+    }
     else
     {
         ASSERT(data->CallID == NSP_CALLID_SERVICEBYNAME);
@@ -1556,7 +1749,10 @@ NSP_LookupServiceNextW(_In_ PWSHANDLEINTERN data,
     if (((LUP_RETURN_BLOB & data->dwControlFlags) != 0) ||
         ((LUP_RETURN_NAME & data->dwControlFlags) != 0))
     {
-        if (data->CallID == NSP_CALLID_HOSTNAME || data->CallID == NSP_CALLID_HOSTBYNAME)
+        if (data->CallID == NSP_CALLID_HOSTNAME ||
+            data->CallID == NSP_CALLID_HOSTBYNAME ||
+            data->CallID == NSP_CALLID_HOSTBYADDR ||
+            data->CallID == NSP_CALLID_DNSPTR)
         {
             ServiceInstanceNameW = hostinfo.hostnameW;
             ServiceInstanceNameA = StrW2AHeapAlloc(hHeap, ServiceInstanceNameW);
@@ -1601,7 +1797,8 @@ NSP_LookupServiceNextW(_In_ PWSHANDLEINTERN data,
 
     if ((LUP_RETURN_BLOB & data->dwControlFlags) != 0)
     {
-        if (data->CallID == NSP_CALLID_HOSTBYNAME)
+        if (data->CallID == NSP_CALLID_HOSTBYNAME ||
+            data->CallID == NSP_CALLID_HOSTBYADDR)
         {
             /* Write data for PBLOB (hostent) */
             if (!mswBufferAppendBlob_HostentList(&buf,
@@ -1674,6 +1871,9 @@ End:
 
     if (hostinfo.servprotoW != NULL)
         HeapFree(hHeap, 0, hostinfo.servprotoW);
+
+    if (hostinfo.servaliasesA != NULL)
+        HeapFree(hHeap, 0, hostinfo.servaliasesA);
 
     if (hostinfo.addresses != NULL)
         HeapFree(hHeap, 0, hostinfo.addresses);

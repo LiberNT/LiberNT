@@ -11551,7 +11551,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_NETWORK_UNREACHABLE
 Language=English
-The network location cannot be reached. For information about network troubleshooting, see ReactOS Help.
+The network location cannot be reached. For information about network troubleshooting, see LiberNT Help.
 .
 Language=Russian
 Сетевая папка недоступна. За информацией о разрешении проблем в сети обратитесь к справочной системе LiberNT.
@@ -11560,7 +11560,7 @@ Language=Polish
 Lokalizacja sieciowa jest nieosiągalna. Informacje na temat rozwiązywania problemów z siecią można znaleźć w Pomocy systemu LiberNT.
 .
 Language=Romanian
-The network location cannot be reached. For information about network troubleshooting, see ReactOS Help.
+The network location cannot be reached. For information about network troubleshooting, see LiberNT Help.
 .
 Language=Japanese
 ネットワークの場所にアクセスできません。ネットワークのトラブルシューティングについては、LiberNTヘルプを参照してください。
@@ -11571,7 +11571,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_HOST_UNREACHABLE
 Language=English
-The network location cannot be reached. For information about network troubleshooting, see ReactOS Help.
+The network location cannot be reached. For information about network troubleshooting, see LiberNT Help.
 .
 Language=Russian
 Сетевая папка недоступна. За информацией о разрешении проблем в сети обратитесь к справочной системе LiberNT.
@@ -11580,7 +11580,7 @@ Language=Polish
 Lokalizacja sieciowa jest nieosiągalna. Informacje na temat rozwiązywania problemów z siecią można znaleźć w Pomocy systemu LiberNT.
 .
 Language=Romanian
-The network location cannot be reached. For information about network troubleshooting, see ReactOS Help.
+The network location cannot be reached. For information about network troubleshooting, see LiberNT Help.
 .
 Language=Japanese
 ネットワークの場所にアクセスできません。ネットワークのトラブルシューティングについては、LiberNTヘルプを参照してください。
@@ -11591,7 +11591,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_PROTOCOL_UNREACHABLE
 Language=English
-The network location cannot be reached. For information about network troubleshooting, see ReactOS Help.
+The network location cannot be reached. For information about network troubleshooting, see LiberNT Help.
 .
 Language=Russian
 Сетевая папка недоступна. За информацией о разрешении проблем в сети обратитесь к справочной системе LiberNT.
@@ -11600,7 +11600,7 @@ Language=Polish
 Lokalizacja sieciowa jest nieosiągalna. Informacje na temat rozwiązywania problemów z siecią można znaleźć w Pomocy systemu LiberNT.
 .
 Language=Romanian
-The network location cannot be reached. For information about network troubleshooting, see ReactOS Help.
+The network location cannot be reached. For information about network troubleshooting, see LiberNT Help.
 .
 Language=Japanese
 ネットワークの場所にアクセスできません。ネットワークのトラブルシューティングについては、LiberNTヘルプを参照してください。
@@ -12051,7 +12051,7 @@ Severity=Success
 Facility=System
 SymbolicName=ERROR_HOST_DOWN
 Language=English
-The remote system is not available. For information about network troubleshooting, see ReactOS Help.
+The remote system is not available. For information about network troubleshooting, see LiberNT Help.
 .
 Language=Russian
 Удаленная система недоступна. За информацией о разрешении проблем в сети, обратитесь к справочной системе LiberNT.
@@ -12060,7 +12060,7 @@ Language=Polish
 System zdalny jest niedostępny. Aby uzyskać informacje dotyczące rozwiązywania problemów z siecią, zobacz Pomoc systemu LiberNT.
 .
 Language=Romanian
-The remote system is not available. For information about network troubleshooting, see ReactOS Help.
+The remote system is not available. For information about network troubleshooting, see LiberNT Help.
 .
 Language=Japanese
 リモート システムが使用できません。ネットワークのトラブルシューティングについては、LiberNTヘルプを参照してください。

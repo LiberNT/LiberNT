@@ -1599,12 +1599,32 @@ FailurePath:
                                              FALSE,
                                              DllPath,
                                              StaticImporter, ForwarderOwner);
+#if LDRP_CHPE_IMPORT_REDIRECTION
+            /* The exports ntdll has only for ARM64EC code are in its bridge, which stays loaded for the life of the process */
+            if ((Status == STATUS_ENTRYPOINT_NOT_FOUND || Status == STATUS_PROCEDURE_NOT_FOUND) &&
+                ChpeIsChpeProcess() && LdrpNtDllDataTableEntry && ForwarderHandle == LdrpNtDllDataTableEntry->DllBase)
+            {
+                UNICODE_STRING BridgeName = RTL_CONSTANT_STRING(L"ntdll_chpe.dll");
+                PVOID BridgeHandle;
+
+                if (NT_SUCCESS(LdrGetDllHandle(NULL, NULL, &BridgeName, &BridgeHandle)))
+                {
+                    Status = LdrpGetProcedureAddress(BridgeHandle,
+                                                     ForwardName,
+                                                     ForwardOrdinal,
+                                                     (PVOID*)&Thunk->u1.Function,
+                                                     FALSE,
+                                                     DllPath,
+                                                     StaticImporter, ForwarderOwner);
+                }
+            }
+#endif
             if (!NT_SUCCESS(Status)) goto ForwarderFailure;
         }
         else
         {
             /* It's not within the exports, let's hope it's valid */
-            if (!AddressOfFunctions[Ordinal]) goto FailurePath;
+            if (!AddressOfFunctions[Ordinal] && Static) goto FailurePath;
             LdrpArchSnapExport(ExportBase, Static ? ImportBase : NULL, &Thunk->u1.Function);
         }
 

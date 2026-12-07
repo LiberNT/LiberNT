@@ -755,6 +755,16 @@ NtUserCallTwoParam(
             Ret = IntNotifySessionChange((ULONG)Param1, (ULONG)Param2);
             break;
 
+        case ROS_CONSOLE_ATTACH:
+        case ROS_CONSOLE_DETACH:
+            if (!UserIsLogonProcess(PsGetCurrentProcessId()) || Param1 != PsGetCurrentProcessSessionId())
+            {
+                Ret = ERROR_ACCESS_DENIED;
+                break;
+            }
+            Ret = Routine == ROS_CONSOLE_ATTACH ? UserAttachConsole() : UserDetachConsole();
+            break;
+
         case ROS_TOUCH_REGISTER:
         case ROS_TOUCH_UNREGISTER:
         case ROS_TOUCH_QUERY:
@@ -1568,7 +1578,9 @@ NtUserCallHwndParam(
                     Ret = (LONG_PTR)IntGetWindowProc(Window, Ansi);
                     break;
                 case GWLP_HWNDPARENT:
-                    RelatedWindow = (Window->style & WS_CHILD) ? Window->spwndParent : Window->spwndOwner;
+                    RelatedWindow = Window->spwndParent;
+                    if (!RelatedWindow || UserHMGetHandle(RelatedWindow) == IntGetDesktopWindow())
+                        RelatedWindow = Window->spwndOwner;
                     Ret = RelatedWindow ? (LONG_PTR)UserHMGetHandle(RelatedWindow) : 0;
                     break;
                 default:

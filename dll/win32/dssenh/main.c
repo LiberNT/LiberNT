@@ -17,6 +17,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <stdarg.h>
 #include <stdlib.h>
 
@@ -36,6 +37,9 @@ WINE_DEFAULT_DEBUG_CHANNEL(dssenh);
 
 #define MAGIC_DSS1 ('D' | ('S' << 8) | ('S' << 16) | ('1' << 24))
 #define MAGIC_DSS2 ('D' | ('S' << 8) | ('S' << 16) | ('2' << 24))
+#ifdef __REACTOS__
+#define MAGIC_DH1 (('D' << 8) | ('H' << 16) | ('1' << 24))
+#endif
 
 #define MAGIC_KEY (('K' << 24) | ('E' << 16) | ('Y' << 8) | '0')
 struct key
@@ -46,7 +50,78 @@ struct key
     DWORD             bitlen;
     SYMCRYPT_DLGROUP *group;
     SYMCRYPT_DLKEY   *handle;
+#ifdef __REACTOS__
+    BYTE             *prime;
+    DWORD             prime_len;
+    BYTE             *generator;
+    DWORD             generator_len;
+#endif
 };
+
+#ifdef __REACTOS__
+struct sym_alg
+{
+    ALG_ID algid;
+    DWORD  default_bits;
+    DWORD  min_bits;
+    DWORD  max_bits;
+};
+
+/* TODO: CALG_CYLINK_MEK, which the providers also list */
+static const struct sym_alg enh_sym_algs[] =
+{
+    { CALG_RC2, 128, 40, 128 },
+    { CALG_RC4, 128, 40, 128 },
+    { CALG_DES, 56, 56, 56 },
+    { CALG_3DES_112, 112, 112, 112 },
+    { CALG_3DES, 168, 168, 168 },
+};
+
+static const struct sym_alg base_sym_algs[] =
+{
+    { CALG_RC2, 40, 40, 56 },
+    { CALG_RC4, 40, 40, 56 },
+    { CALG_DES, 56, 56, 56 },
+};
+
+static const struct sym_alg schannel_sym_algs[] =
+{
+    { CALG_RC2, 40, 40, 128 },
+    { CALG_RC4, 40, 40, 128 },
+    { CALG_DES, 56, 56, 56 },
+    { CALG_3DES_112, 112, 112, 112 },
+    { CALG_3DES, 168, 168, 168 },
+};
+
+#define SYMKEY_MAX_SECRET 512
+#define SYMKEY_BLOCK_SIZE 8
+
+#define MAGIC_SYMKEY (('S' << 24) | ('K' << 16) | ('E' << 8) | 'Y')
+struct sym_key
+{
+    DWORD                  magic;
+    ALG_ID                 algid;
+    DWORD                  flags;
+    const struct sym_alg  *algs;
+    DWORD                  alg_count;
+    DWORD                  key_len;
+    DWORD                  salt_len;
+    DWORD                  effective_bits;
+    DWORD                  block_len;
+    DWORD                  mode;
+    BYTE                   iv[SYMKEY_BLOCK_SIZE];
+    BYTE                   chain[SYMKEY_BLOCK_SIZE];
+    DWORD                  secret_len;
+    BYTE                   secret[SYMKEY_MAX_SECRET];
+    union
+    {
+        SYMCRYPT_DES_EXPANDED_KEY  des;
+        SYMCRYPT_3DES_EXPANDED_KEY des3;
+        SYMCRYPT_RC2_EXPANDED_KEY  rc2;
+        SYMCRYPT_RC4_STATE         rc4;
+    } ctx;
+};
+#endif
 
 #define MAGIC_CONTAINER (('C' << 24) | ('O' << 16) | ('N' << 8) | 'T')
 struct container
@@ -58,6 +133,11 @@ struct container
     struct key *sign_key;
     char        name[MAX_PATH];
     DWORD       alg_idx;
+#ifdef __REACTOS__
+    DWORD       max_exch_bits;
+    const struct sym_alg *sym_algs;
+    DWORD       sym_count;
+#endif
 };
 
 #define MAGIC_HASH (('H' << 24) | ('A' << 16) | ('S' << 8) | 'H')
@@ -208,6 +288,9 @@ static struct key *create_key( ALG_ID algid, DWORD bitlen, DWORD flags )
     {
     case CALG_DSS_SIGN:
     case CALG_DH_SF:
+#ifdef __REACTOS__
+    case CALG_DH_EPHEM:
+#endif
         break;
 
     default:
@@ -230,6 +313,10 @@ static void destroy_key( struct key *key )
     if (!key) return;
     if (key->handle) SymCryptDlkeyFree( key->handle );
     if (key->group) SymCryptDlgroupFree( key->group );
+#ifdef __REACTOS__
+    free( key->prime );
+    free( key->generator );
+#endif
     /* Ensure compiler doesn't optimize out the assignment with 0. */
     SecureZeroMemory( &key->magic, sizeof(key->magic) );
     free( key );
@@ -425,6 +512,26 @@ BOOL WINAPI CPAcquireContext( HCRYPTPROV *ret_prov, LPSTR container, DWORD flags
     }
 
     if (!ret) return FALSE;
+#ifdef __REACTOS__
+    /* The enhanced and the Schannel providers take key exchange keys of up to 4096 bits, the base one 1024 */
+    ret->max_exch_bits = (vtable->dwProvType == PROV_DH_SCHANNEL ||
+                          (vtable->pszProvName && !strcmp( vtable->pszProvName, MS_ENH_DSS_DH_PROV_A ))) ? 4096 : 1024;
+    if (vtable->dwProvType == PROV_DH_SCHANNEL)
+    {
+        ret->sym_algs = schannel_sym_algs;
+        ret->sym_count = ARRAY_SIZE(schannel_sym_algs);
+    }
+    else if (vtable->dwProvType == PROV_DSS_DH && ret->max_exch_bits == 4096)
+    {
+        ret->sym_algs = enh_sym_algs;
+        ret->sym_count = ARRAY_SIZE(enh_sym_algs);
+    }
+    else if (vtable->dwProvType == PROV_DSS_DH)
+    {
+        ret->sym_algs = base_sym_algs;
+        ret->sym_count = ARRAY_SIZE(base_sym_algs);
+    }
+#endif
     *ret_prov = (HCRYPTPROV)ret;
     return TRUE;
 }
@@ -665,8 +772,22 @@ static BOOL generate_key( struct container *container, ALG_ID algid, DWORD bitle
     else if (algid == AT_KEYEXCHANGE) algid = CALG_DH_SF;
 
     if (!(key = create_key( algid, bitlen, flags ))) return FALSE;
+#ifdef __REACTOS__
+    /* FIPS 186-2 stops at 1024 bits; a longer key keeps the 160-bit subgroup the key blobs of this provider hold */
+    if (bitlen > 1024)
+    {
+        if (!(key->group = SymCryptDlgroupAllocate( bitlen, 160 ))) goto error;
+        if (SymCryptDlgroupGenerate( SymCryptSha1Algorithm, SYMCRYPT_DLGROUP_FIPS_NONE, key->group )) goto error;
+    }
+    else
+    {
+        if (!(key->group = SymCryptDlgroupAllocate( bitlen, 0 ))) goto error;
+        if (SymCryptDlgroupGenerate( NULL, SYMCRYPT_DLGROUP_FIPS_186_2, key->group )) goto error;
+    }
+#else
     if (!(key->group = SymCryptDlgroupAllocate( bitlen, 0 ))) goto error;
     if (SymCryptDlgroupGenerate( NULL, SYMCRYPT_DLGROUP_FIPS_186_2, key->group )) goto error;
+#endif
     if (!(key->handle = SymCryptDlkeyAllocate( key->group ))) goto error;
     if (SymCryptDlkeyGenerate( generate_flags, key->handle )) goto error;
 
@@ -692,6 +813,13 @@ static BOOL generate_key( struct container *container, ALG_ID algid, DWORD bitle
         container->exch_key = exch_key;
         break;
 
+#ifdef __REACTOS__
+    case CALG_DH_EPHEM:
+        /* An ephemeral key is not kept in the container */
+        *ret_key = (HCRYPTKEY)key;
+        return TRUE;
+
+#endif
     default:
         FIXME( "unhandled algorithm %08x\n", algid );
         SetLastError( NTE_BAD_ALGID );
@@ -709,15 +837,499 @@ error:
     return FALSE;
 }
 
+#ifdef __REACTOS__
+static const struct sym_alg *find_sym_alg( const struct sym_alg *algs, DWORD count, ALG_ID algid )
+{
+    DWORD i;
+
+    for (i = 0; algs && i < count; i++)
+        if (algs[i].algid == algid) return &algs[i];
+    return NULL;
+}
+
+static struct sym_key *get_sym_key( HCRYPTKEY hkey )
+{
+    struct sym_key *key = (struct sym_key *)hkey;
+
+    return key && key->magic == MAGIC_SYMKEY ? key : NULL;
+}
+
+static void setup_sym_key( struct sym_key *key )
+{
+    assert( key->key_len + key->salt_len <= sizeof(key->secret) );
+    memcpy( key->chain, key->iv, sizeof(key->chain) );
+    switch (key->algid)
+    {
+    case CALG_RC4:
+        SymCryptRc4Init( &key->ctx.rc4, key->secret, key->key_len + key->salt_len );
+        break;
+    case CALG_RC2:
+        SymCryptRc2ExpandKeyEx( &key->ctx.rc2, key->secret, key->key_len + key->salt_len, key->effective_bits );
+        break;
+    case CALG_DES:
+        SymCryptDesExpandKey( &key->ctx.des, key->secret, 8 );
+        break;
+    case CALG_3DES_112:
+        SymCrypt3DesExpandKey( &key->ctx.des3, key->secret, 16 );
+        break;
+    case CALG_3DES:
+        SymCrypt3DesExpandKey( &key->ctx.des3, key->secret, 24 );
+        break;
+    default:
+        assert( key->algid == CALG_AGREEDKEY_ANY );
+        break;
+    }
+}
+
+static BOOL sym_key_lengths( struct sym_key *key, const struct sym_alg *alg, DWORD bits )
+{
+    switch (alg->algid)
+    {
+    case CALG_DES:
+        if (bits != 56 && bits != 64) return FALSE;
+        key->key_len = 8;
+        key->effective_bits = 56;
+        key->block_len = SYMKEY_BLOCK_SIZE;
+        return TRUE;
+    case CALG_3DES_112:
+        if (bits != 112 && bits != 128) return FALSE;
+        key->key_len = 16;
+        key->effective_bits = 112;
+        key->block_len = SYMKEY_BLOCK_SIZE;
+        return TRUE;
+    case CALG_3DES:
+        if (bits != 168 && bits != 192) return FALSE;
+        key->key_len = 24;
+        key->effective_bits = 168;
+        key->block_len = SYMKEY_BLOCK_SIZE;
+        return TRUE;
+    case CALG_RC2:
+    case CALG_RC4:
+        if (bits % 8 || bits < alg->min_bits || bits > alg->max_bits) return FALSE;
+        key->key_len = bits / 8;
+        key->effective_bits = bits;
+        key->block_len = alg->algid == CALG_RC2 ? SYMKEY_BLOCK_SIZE : 0;
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static BOOL init_sym_key( struct sym_key *key, const struct sym_alg *alg, DWORD flags )
+{
+    DWORD bits = HIWORD(flags) ? HIWORD(flags) : alg->default_bits;
+
+    if (!sym_key_lengths( key, alg, bits ))
+    {
+        SetLastError( NTE_BAD_FLAGS );
+        return FALSE;
+    }
+    key->algid = alg->algid;
+    key->salt_len = ((alg->algid == CALG_RC2 || alg->algid == CALG_RC4) && bits == 40 && !(flags & CRYPT_NO_SALT)) ? 11 : 0;
+    key->mode = key->block_len ? CRYPT_MODE_CBC : 0;
+    memset( key->iv, 0, sizeof(key->iv) );
+    assert( key->key_len + key->salt_len <= sizeof(key->secret) );
+    return TRUE;
+}
+
+static void encrypt_sym_block( struct sym_key *key, const BYTE *in, BYTE *out )
+{
+    switch (key->algid)
+    {
+    case CALG_RC2:
+        SymCryptRc2Encrypt( &key->ctx.rc2, in, out );
+        break;
+    case CALG_DES:
+        SymCryptDesEncrypt( &key->ctx.des, in, out );
+        break;
+    default:
+        assert( key->algid == CALG_3DES || key->algid == CALG_3DES_112 );
+        SymCrypt3DesEncrypt( &key->ctx.des3, in, out );
+        break;
+    }
+}
+
+static void decrypt_sym_block( struct sym_key *key, const BYTE *in, BYTE *out )
+{
+    switch (key->algid)
+    {
+    case CALG_RC2:
+        SymCryptRc2Decrypt( &key->ctx.rc2, in, out );
+        break;
+    case CALG_DES:
+        SymCryptDesDecrypt( &key->ctx.des, in, out );
+        break;
+    default:
+        assert( key->algid == CALG_3DES || key->algid == CALG_3DES_112 );
+        SymCrypt3DesDecrypt( &key->ctx.des3, in, out );
+        break;
+    }
+}
+
+static BOOL crypt_sym_block( struct sym_key *key, BOOL encrypt, BYTE *data )
+{
+    BYTE out[SYMKEY_BLOCK_SIZE], stream[SYMKEY_BLOCK_SIZE];
+    DWORD i, j;
+
+    assert( key->block_len == SYMKEY_BLOCK_SIZE );
+    switch (key->mode)
+    {
+    case CRYPT_MODE_ECB:
+        if (encrypt) encrypt_sym_block( key, data, out );
+        else decrypt_sym_block( key, data, out );
+        break;
+    case CRYPT_MODE_CBC:
+        if (encrypt)
+        {
+            for (i = 0; i < SYMKEY_BLOCK_SIZE; i++) data[i] ^= key->chain[i];
+            encrypt_sym_block( key, data, out );
+            memcpy( key->chain, out, SYMKEY_BLOCK_SIZE );
+        }
+        else
+        {
+            decrypt_sym_block( key, data, out );
+            for (i = 0; i < SYMKEY_BLOCK_SIZE; i++) out[i] ^= key->chain[i];
+            memcpy( key->chain, data, SYMKEY_BLOCK_SIZE );
+        }
+        break;
+    case CRYPT_MODE_CFB:
+        for (i = 0; i < SYMKEY_BLOCK_SIZE; i++)
+        {
+            encrypt_sym_block( key, key->chain, stream );
+            out[i] = data[i] ^ stream[0];
+            for (j = 0; j < SYMKEY_BLOCK_SIZE - 1; j++) key->chain[j] = key->chain[j + 1];
+            key->chain[j] = encrypt ? out[i] : data[i];
+        }
+        break;
+    default:
+        SetLastError( NTE_BAD_ALGID );
+        return FALSE;
+    }
+    memcpy( data, out, SYMKEY_BLOCK_SIZE );
+    return TRUE;
+}
+
+static BOOL derive_hash_material( struct hash *hash, DWORD needed, BYTE *material, DWORD *material_len )
+{
+    BYTE pad1[64], pad2[64];
+    DWORD i;
+
+    assert( hash->len <= 64 );
+    if (!hash->finished)
+    {
+        SymCryptHashResult( hash->desc, &hash->state, hash->value, hash->len );
+        hash->finished = TRUE;
+    }
+    if (hash->len >= needed)
+    {
+        memcpy( material, hash->value, hash->len );
+        *material_len = hash->len;
+        return TRUE;
+    }
+    for (i = 0; i < sizeof(pad1); i++)
+    {
+        pad1[i] = 0x36 ^ (i < hash->len ? hash->value[i] : 0);
+        pad2[i] = 0x5c ^ (i < hash->len ? hash->value[i] : 0);
+    }
+    SymCryptHash( hash->desc, pad1, sizeof(pad1), material, hash->len );
+    SymCryptHash( hash->desc, pad2, sizeof(pad2), material + hash->len, hash->len );
+    *material_len = 2 * hash->len;
+    return TRUE;
+}
+
+static BOOL generate_dh_secret( struct key *key )
+{
+    if (!key->prime || !key->generator || key->handle)
+    {
+        SetLastError( NTE_BAD_KEY_STATE );
+        return FALSE;
+    }
+    if (!(key->group = SymCryptDlgroupAllocate( key->bitlen, 0 ))) return FALSE;
+    if (SymCryptDlgroupSetValue( key->prime, key->prime_len, NULL, 0, key->generator, key->generator_len,
+                                 SYMCRYPT_NUMBER_FORMAT_LSB_FIRST, NULL, NULL, 0, 0, SYMCRYPT_DLGROUP_FIPS_NONE,
+                                 key->group ) ||
+        !(key->handle = SymCryptDlkeyAllocate( key->group )) ||
+        SymCryptDlkeyGenerate( SYMCRYPT_FLAG_KEY_NO_FIPS | SYMCRYPT_FLAG_DLKEY_DH, key->handle ))
+    {
+        if (key->handle) SymCryptDlkeyFree( key->handle );
+        SymCryptDlgroupFree( key->group );
+        key->handle = NULL;
+        key->group = NULL;
+        SetLastError( NTE_BAD_DATA );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL set_dh_param( BYTE **dst, DWORD *dst_len, const CRYPT_DATA_BLOB *blob )
+{
+    BYTE *copy;
+
+    if (!blob || !blob->cbData || !blob->pbData)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (!(copy = malloc( blob->cbData ))) return FALSE;
+    memcpy( copy, blob->pbData, blob->cbData );
+    free( *dst );
+    *dst = copy;
+    *dst_len = blob->cbData;
+    return TRUE;
+}
+
+static BOOL is_dh_alg( ALG_ID algid )
+{
+    return algid == CALG_DH_SF || algid == CALG_DH_EPHEM;
+}
+
+static BOOL export_dh_public( const struct key *key, BYTE *data, DWORD *len )
+{
+    DWORD key_size = key->bitlen / 8, size = sizeof(BLOBHEADER) + sizeof(DHPUBKEY) + key_size;
+    BLOBHEADER *hdr = (BLOBHEADER *)data;
+    DHPUBKEY *dh = (DHPUBKEY *)(hdr + 1);
+
+    if (!key->handle)
+    {
+        SetLastError( NTE_BAD_KEY_STATE );
+        return FALSE;
+    }
+    if (!data)
+    {
+        *len = size;
+        return TRUE;
+    }
+    if (*len < size)
+    {
+        *len = size;
+        SetLastError( ERROR_MORE_DATA );
+        return FALSE;
+    }
+    hdr->bType = PUBLICKEYBLOB;
+    hdr->bVersion = 2;
+    hdr->reserved = 0;
+    hdr->aiKeyAlg = key->algid;
+    dh->magic = MAGIC_DH1;
+    dh->bitlen = key->bitlen;
+    if (SymCryptDlkeyGetValue( key->handle, NULL, 0, (BYTE *)(dh + 1), key_size, SYMCRYPT_NUMBER_FORMAT_LSB_FIRST, 0 ))
+    {
+        SetLastError( NTE_BAD_KEY );
+        return FALSE;
+    }
+    *len = size;
+    return TRUE;
+}
+
+static BOOL import_dh_agreement( struct container *container, const BYTE *data, DWORD len, const struct key *priv,
+                                 HCRYPTKEY *ret_key )
+{
+    const BLOBHEADER *hdr = (const BLOBHEADER *)data;
+    const DHPUBKEY *dh = (const DHPUBKEY *)(hdr + 1);
+    DWORD key_size;
+    SYMCRYPT_DLKEY *pub;
+    struct sym_key *key;
+    SYMCRYPT_ERROR err;
+
+    if (len < sizeof(*hdr) + sizeof(*dh) || dh->magic != MAGIC_DH1 || dh->bitlen != priv->bitlen)
+    {
+        SetLastError( NTE_BAD_DATA );
+        return FALSE;
+    }
+    key_size = dh->bitlen / 8;
+    if (len != sizeof(*hdr) + sizeof(*dh) + key_size || key_size > SYMKEY_MAX_SECRET)
+    {
+        SetLastError( NTE_BAD_DATA );
+        return FALSE;
+    }
+    if (!priv->handle || !priv->group || !SymCryptDlkeyHasPrivateKey( priv->handle ))
+    {
+        SetLastError( NTE_BAD_KEY );
+        return FALSE;
+    }
+    if (!(pub = SymCryptDlkeyAllocate( priv->group ))) return FALSE;
+    if (!(key = calloc( 1, sizeof(*key) )))
+    {
+        SymCryptDlkeyFree( pub );
+        return FALSE;
+    }
+    err = SymCryptDlkeySetValue( NULL, 0, (const BYTE *)(dh + 1), key_size, SYMCRYPT_NUMBER_FORMAT_LSB_FIRST,
+                                 SYMCRYPT_FLAG_KEY_NO_FIPS | SYMCRYPT_FLAG_DLKEY_DH, pub );
+    if (!err)
+        err = SymCryptDhSecretAgreement( priv->handle, pub, SYMCRYPT_NUMBER_FORMAT_LSB_FIRST, 0, key->secret, key_size );
+    SymCryptDlkeyFree( pub );
+    if (err)
+    {
+        SecureZeroMemory( key, sizeof(*key) );
+        free( key );
+        SetLastError( NTE_BAD_DATA );
+        return FALSE;
+    }
+    key->magic = MAGIC_SYMKEY;
+    key->algid = CALG_AGREEDKEY_ANY;
+    key->algs = container->sym_algs;
+    key->alg_count = container->sym_count;
+    key->secret_len = key_size;
+    *ret_key = (HCRYPTKEY)key;
+    return TRUE;
+}
+
+static BOOL set_agreed_algid( struct sym_key *key, ALG_ID algid )
+{
+    const struct sym_alg *alg;
+
+    if (key->algid != CALG_AGREEDKEY_ANY)
+    {
+        SetLastError( NTE_BAD_KEY_STATE );
+        return FALSE;
+    }
+    if (!(alg = find_sym_alg( key->algs, key->alg_count, algid )) &&
+        !(alg = find_sym_alg( enh_sym_algs, ARRAY_SIZE(enh_sym_algs), algid )))
+    {
+        SetLastError( NTE_BAD_ALGID );
+        return FALSE;
+    }
+    if (!init_sym_key( key, alg, 0 )) return FALSE;
+    if (key->key_len > key->secret_len)
+    {
+        key->algid = CALG_AGREEDKEY_ANY;
+        SetLastError( NTE_BAD_KEY );
+        return FALSE;
+    }
+    memset( key->secret + key->key_len, 0, sizeof(key->secret) - key->key_len );
+    setup_sym_key( key );
+    return TRUE;
+}
+
+static BOOL get_sym_key_param( struct sym_key *key, DWORD param, BYTE *data, DWORD *len )
+{
+    DWORD value;
+
+    if (param == KP_ALGID) return copy_param( data, len, &key->algid, sizeof(key->algid) );
+    if (key->algid == CALG_AGREEDKEY_ANY)
+    {
+        SetLastError( NTE_BAD_ALGID );
+        return FALSE;
+    }
+    switch (param)
+    {
+    case KP_KEYLEN:
+        value = key->key_len * 8;
+        break;
+    case KP_EFFECTIVE_KEYLEN:
+        if (key->algid == CALG_RC4)
+        {
+            SetLastError( NTE_BAD_KEY );
+            return FALSE;
+        }
+        value = key->effective_bits;
+        break;
+    case KP_BLOCKLEN:
+        value = key->block_len * 8;
+        break;
+    case KP_PADDING:
+        value = key->block_len ? PKCS5_PADDING : 0;
+        break;
+    case KP_PERMISSIONS:
+        value = CRYPT_ENCRYPT | CRYPT_DECRYPT | CRYPT_READ | CRYPT_WRITE;
+        break;
+    case KP_MODE:
+        if (!key->block_len)
+        {
+            SetLastError( NTE_BAD_TYPE );
+            return FALSE;
+        }
+        value = key->mode;
+        break;
+    case KP_MODE_BITS:
+        if (!key->block_len)
+        {
+            SetLastError( NTE_BAD_TYPE );
+            return FALSE;
+        }
+        value = 1;
+        break;
+    case KP_IV:
+        if (!key->block_len)
+        {
+            SetLastError( NTE_BAD_TYPE );
+            return FALSE;
+        }
+        return copy_param( data, len, key->iv, key->block_len );
+    default:
+        SetLastError( NTE_BAD_TYPE );
+        return FALSE;
+    }
+    return copy_param( data, len, &value, sizeof(value) );
+}
+
+static BOOL set_sym_key_param( struct sym_key *key, DWORD param, const BYTE *data )
+{
+    switch (param)
+    {
+    case KP_ALGID:
+        if (!data)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+        return set_agreed_algid( key, *(const ALG_ID *)data );
+    case KP_MODE:
+        if (!key->block_len)
+        {
+            SetLastError( NTE_BAD_TYPE );
+            return FALSE;
+        }
+        if (!data)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+        if (*(const DWORD *)data != CRYPT_MODE_ECB && *(const DWORD *)data != CRYPT_MODE_CBC &&
+            *(const DWORD *)data != CRYPT_MODE_CFB)
+        {
+            SetLastError( NTE_BAD_DATA );
+            return FALSE;
+        }
+        key->mode = *(const DWORD *)data;
+        setup_sym_key( key );
+        return TRUE;
+    case KP_IV:
+        if (!key->block_len)
+        {
+            SetLastError( NTE_BAD_TYPE );
+            return FALSE;
+        }
+        if (!data)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+        memcpy( key->iv, data, key->block_len );
+        setup_sym_key( key );
+        return TRUE;
+    default:
+        FIXME( "param %lu not supported\n", param );
+        SetLastError( NTE_BAD_TYPE );
+        return FALSE;
+    }
+}
+#endif
+
 BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *ret_key )
 {
+#ifndef __REACTOS__
     static const unsigned int supported_key_lengths[] = { 512, 768, 1024 };
+#endif
     struct container *container = (struct container *)hprov;
     ULONG i, bitlen = HIWORD(flags) ? HIWORD(flags) : 1024;
 
     TRACE( "%IX, %08x, %08lx, %p\n", hprov, algid, flags, ret_key );
 
+#ifdef __REACTOS__
+    if (!container || container->magic != MAGIC_CONTAINER || !ret_key)
+#else
     if (!container || container->magic != MAGIC_CONTAINER || bitlen % 2 || !ret_key)
+#endif
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
@@ -729,6 +1341,24 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
         return FALSE;
     }
 
+#ifdef __REACTOS__
+    /* Windows 11 reports an odd length of a signature key with a status code, and of any other key as a bad flag below */
+    if ((bitlen % 2) && (algid == AT_SIGNATURE || algid == CALG_DSS_SIGN))
+    {
+        SetLastError( STATUS_INVALID_PARAMETER );
+        return FALSE;
+    }
+#endif
+
+#ifdef __REACTOS__
+    /* 512 bits and up in steps of 64: to 1024 for a signature key, to the provider's limit for the others */
+    i = (algid == AT_SIGNATURE || algid == CALG_DSS_SIGN) ? 1024 : container->max_exch_bits;
+    if (bitlen < 512 || bitlen > i || bitlen % 64)
+    {
+        SetLastError( NTE_BAD_FLAGS );
+        return FALSE;
+    }
+#else
     for (i = 0; i < ARRAY_SIZE(supported_key_lengths); i++)
     {
         if (bitlen == supported_key_lengths[i]) break;
@@ -738,7 +1368,19 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
         SetLastError( NTE_BAD_FLAGS );
         return FALSE;
     }
+#endif
 
+#ifdef __REACTOS__
+    /* A key generated in parts takes its group with KP_P and KP_G and its secret with KP_X */
+    if ((flags & CRYPT_PREGEN) && (algid == AT_KEYEXCHANGE || is_dh_alg( algid )))
+    {
+        struct key *key;
+
+        if (!(key = create_key( algid == AT_KEYEXCHANGE ? CALG_DH_SF : algid, bitlen, LOWORD(flags) ))) return FALSE;
+        *ret_key = (HCRYPTKEY)key;
+        return TRUE;
+    }
+#endif
     return generate_key( container, algid, bitlen, LOWORD(flags), ret_key );
 }
 
@@ -748,6 +1390,14 @@ BOOL WINAPI CPDestroyKey( HCRYPTPROV hprov, HCRYPTKEY hkey )
 
     TRACE( "%IX, %IX\n", hprov, hkey );
 
+#ifdef __REACTOS__
+    if (get_sym_key( hkey ))
+    {
+        SecureZeroMemory( (void *)hkey, sizeof(struct sym_key) );
+        free( (void *)hkey );
+        return TRUE;
+    }
+#endif
     if (!key || key->magic != MAGIC_KEY)
     {
         SetLastError( NTE_BAD_KEY );
@@ -822,6 +1472,19 @@ BOOL WINAPI CPImportKey( HCRYPTPROV hprov, const BYTE *data, DWORD len, HCRYPTKE
     }
 
     hdr = (const BLOBHEADER *)data;
+#ifdef __REACTOS__
+    if (hdr->bType == PUBLICKEYBLOB && is_dh_alg( hdr->aiKeyAlg ) && hpubkey)
+    {
+        const struct key *priv = (const struct key *)hpubkey;
+
+        if (priv->magic != MAGIC_KEY || !is_dh_alg( priv->algid ))
+        {
+            SetLastError( NTE_BAD_KEY );
+            return FALSE;
+        }
+        return import_dh_agreement( container, data, len, priv, ret_key );
+    }
+#endif
     if ((hdr->bType != PRIVATEKEYBLOB && hdr->bType != PUBLICKEYBLOB) || hdr->aiKeyAlg != CALG_DSS_SIGN)
     {
         FIXME( "bType %u aiKeyAlg %08x not supported\n", hdr->bType, hdr->aiKeyAlg );
@@ -865,6 +1528,15 @@ BOOL WINAPI CPExportKey( HCRYPTPROV hprov, HCRYPTKEY hkey, HCRYPTKEY hexpkey, DW
         return FALSE;
     }
 
+#ifdef __REACTOS__
+    if (type == PUBLICKEYBLOB && is_dh_alg( key->algid ))
+        return export_dh_public( key, data, len );
+    if (!key->handle)
+    {
+        SetLastError( NTE_BAD_KEY_STATE );
+        return FALSE;
+    }
+#endif
     return export_key( key, type, data, *len, len );
 }
 
@@ -874,11 +1546,42 @@ BOOL WINAPI CPDuplicateKey( HCRYPTPROV hprov, HCRYPTKEY hkey, DWORD *reserved, D
 
     TRACE( "%IX, %IX, %p, %08lx, %p\n", hprov, hkey, reserved, flags, ret_key );
 
+#ifdef __REACTOS__
+    if (get_sym_key( hkey ) && ret_key)
+    {
+        struct sym_key *copy;
+
+        if (!(copy = malloc( sizeof(*copy) ))) return FALSE;
+        memcpy( copy, (const void *)hkey, sizeof(*copy) );
+        switch (copy->algid)
+        {
+        case CALG_RC4:
+            SYMCRYPT_SET_MAGIC( &copy->ctx.rc4 );
+            break;
+        case CALG_RC2:
+            SYMCRYPT_SET_MAGIC( &copy->ctx.rc2 );
+            break;
+        case CALG_3DES:
+        case CALG_3DES_112:
+            SYMCRYPT_SET_MAGIC( &copy->ctx.des3 );
+            break;
+        }
+        *ret_key = (HCRYPTKEY)copy;
+        return TRUE;
+    }
+#endif
     if (!src || src->magic != MAGIC_KEY || !ret_key)
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
+#ifdef __REACTOS__
+    if (!src->handle)
+    {
+        SetLastError( NTE_BAD_KEY_STATE );
+        return FALSE;
+    }
+#endif
 
     if (!(dst = duplicate_key( src ))) return FALSE;
     *ret_key = (HCRYPTKEY)dst;
@@ -920,10 +1623,205 @@ BOOL WINAPI CPGetUserKey( HCRYPTPROV hprov, DWORD keyspec, HCRYPTKEY *ret_key )
 
 BOOL WINAPI CPSetKeyParam( HCRYPTPROV hprov, HCRYPTKEY hkey, DWORD param, BYTE *data, DWORD flags )
 {
+#ifdef __REACTOS__
+    struct sym_key *sym = get_sym_key( hkey );
+    struct key *key = (struct key *)hkey;
+
+    TRACE( "%IX, %IX, %lu, %p, %08lx\n", hprov, hkey, param, data, flags );
+
+    if (sym) return set_sym_key_param( sym, param, data );
+    if (!key || key->magic != MAGIC_KEY)
+    {
+        SetLastError( NTE_BAD_KEY );
+        return FALSE;
+    }
+    if (is_dh_alg( key->algid ) && (param == KP_P || param == KP_G || param == KP_X) && key->handle)
+    {
+        SetLastError( NTE_BAD_KEY_STATE );
+        return FALSE;
+    }
+    if (is_dh_alg( key->algid ) && param == KP_P)
+        return set_dh_param( &key->prime, &key->prime_len, (const CRYPT_DATA_BLOB *)data );
+    if (is_dh_alg( key->algid ) && param == KP_G)
+        return set_dh_param( &key->generator, &key->generator_len, (const CRYPT_DATA_BLOB *)data );
+    if (is_dh_alg( key->algid ) && param == KP_X && !data)
+        return generate_dh_secret( key );
+    /* TODO: KP_X with a secret value, KP_Q and the other key parameters */
+    FIXME( "%IX, %IX, %lu, %p, %08lx\n", hprov, hkey, param, data, flags );
+    SetLastError( NTE_BAD_TYPE );
+    return FALSE;
+#else
     FIXME( "%IX, %IX, %lu, %p, %08lx\n", hprov, hkey, param, data, flags );
     SetLastError( ERROR_INVALID_PARAMETER );
     return FALSE;
+#endif
 }
+
+#ifdef __REACTOS__
+BOOL WINAPI CPHashData( HCRYPTPROV hprov, HCRYPTHASH hhash, const BYTE *data, DWORD len, DWORD flags );
+
+BOOL WINAPI CPGetKeyParam( HCRYPTPROV hprov, HCRYPTKEY hkey, DWORD param, BYTE *data, DWORD *len, DWORD flags )
+{
+    struct sym_key *sym = get_sym_key( hkey );
+    struct key *key = (struct key *)hkey;
+
+    TRACE( "%IX, %IX, %lu, %p, %p, %08lx\n", hprov, hkey, param, data, len, flags );
+
+    if (!len)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (sym) return get_sym_key_param( sym, param, data, len );
+    if (!key || key->magic != MAGIC_KEY)
+    {
+        SetLastError( NTE_BAD_KEY );
+        return FALSE;
+    }
+    switch (param)
+    {
+    case KP_ALGID:
+        return copy_param( data, len, &key->algid, sizeof(key->algid) );
+    case KP_KEYLEN:
+        return copy_param( data, len, &key->bitlen, sizeof(key->bitlen) );
+    default:
+        /* TODO: the other parameters of a key pair */
+        FIXME( "param %lu not supported\n", param );
+        SetLastError( NTE_BAD_TYPE );
+        return FALSE;
+    }
+}
+
+BOOL WINAPI CPEncrypt( HCRYPTPROV hprov, HCRYPTKEY hkey, HCRYPTHASH hhash, BOOL final, DWORD flags, BYTE *data,
+                       DWORD *len, DWORD buf_len )
+{
+    struct sym_key *key = get_sym_key( hkey );
+    DWORD i, out_len;
+
+    TRACE( "%IX, %IX, %IX, %d, %08lx, %p, %p, %lu\n", hprov, hkey, hhash, final, flags, data, len, buf_len );
+
+    if (!key)
+    {
+        /* TODO: encryption with a key exchange key */
+        SetLastError( NTE_BAD_KEY );
+        return FALSE;
+    }
+    if (!len)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (flags)
+    {
+        SetLastError( NTE_BAD_FLAGS );
+        return FALSE;
+    }
+    if (key->algid == CALG_AGREEDKEY_ANY)
+    {
+        SetLastError( NTE_BAD_ALGID );
+        return FALSE;
+    }
+    if (hhash && data && !CPHashData( hprov, hhash, data, *len, 0 )) return FALSE;
+
+    if (!key->block_len)
+    {
+        if (data) SymCryptRc4Crypt( &key->ctx.rc4, data, data, *len );
+        if (data && final) setup_sym_key( key );
+        return TRUE;
+    }
+
+    if (!final && *len % key->block_len)
+    {
+        SetLastError( NTE_BAD_DATA );
+        return FALSE;
+    }
+    out_len = (*len / key->block_len + (final ? 1 : 0)) * key->block_len;
+    if (!data)
+    {
+        *len = out_len;
+        return TRUE;
+    }
+    if (out_len > buf_len)
+    {
+        *len = out_len;
+        SetLastError( ERROR_MORE_DATA );
+        return FALSE;
+    }
+    for (i = *len; i < out_len; i++) data[i] = (BYTE)(out_len - *len);
+    *len = out_len;
+    for (i = 0; i < out_len; i += key->block_len)
+        if (!crypt_sym_block( key, TRUE, data + i )) return FALSE;
+    if (final) setup_sym_key( key );
+    return TRUE;
+}
+
+BOOL WINAPI CPDecrypt( HCRYPTPROV hprov, HCRYPTKEY hkey, HCRYPTHASH hhash, BOOL final, DWORD flags, BYTE *data,
+                       DWORD *len )
+{
+    struct sym_key *key = get_sym_key( hkey );
+    DWORD i, pad;
+
+    TRACE( "%IX, %IX, %IX, %d, %08lx, %p, %p\n", hprov, hkey, hhash, final, flags, data, len );
+
+    if (!key)
+    {
+        /* TODO: decryption with a key exchange key */
+        SetLastError( NTE_BAD_KEY );
+        return FALSE;
+    }
+    if (!len || (*len && !data))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (flags)
+    {
+        SetLastError( NTE_BAD_FLAGS );
+        return FALSE;
+    }
+    if (key->algid == CALG_AGREEDKEY_ANY)
+    {
+        SetLastError( NTE_BAD_ALGID );
+        return FALSE;
+    }
+    if (final && !*len)
+    {
+        SetLastError( NTE_BAD_LEN );
+        return FALSE;
+    }
+
+    if (!key->block_len)
+    {
+        SymCryptRc4Crypt( &key->ctx.rc4, data, data, *len );
+    }
+    else
+    {
+        if (*len % key->block_len)
+        {
+            SetLastError( NTE_BAD_DATA );
+            return FALSE;
+        }
+        for (i = 0; i < *len; i += key->block_len)
+            if (!crypt_sym_block( key, FALSE, data + i )) return FALSE;
+        if (final)
+        {
+            pad = data[*len - 1];
+            for (i = 1; pad && pad <= key->block_len && pad <= *len && i < pad; i++)
+                if (data[*len - 1 - i] != pad) break;
+            if (!pad || pad > key->block_len || pad > *len || i < pad)
+            {
+                setup_sym_key( key );
+                SetLastError( NTE_BAD_DATA );
+                return FALSE;
+            }
+            *len -= pad;
+        }
+    }
+    if (final) setup_sym_key( key );
+    if (hhash && !CPHashData( hprov, hhash, data, *len, 0 )) return FALSE;
+    return TRUE;
+}
+#endif
 
 BOOL WINAPI CPGenRandom( HCRYPTPROV hprov, DWORD len, BYTE *buffer )
 {
@@ -1156,8 +2054,58 @@ BOOL WINAPI CPSetHashParam( HCRYPTPROV hprov, HCRYPTHASH hhash, DWORD param, con
 
 BOOL WINAPI CPDeriveKey( HCRYPTPROV hprov, ALG_ID algid, HCRYPTHASH hhash, DWORD flags, HCRYPTKEY *ret_key )
 {
+#ifdef __REACTOS__
+    struct container *container = (struct container *)hprov;
+    struct hash *hash = (struct hash *)hhash;
+    const struct sym_alg *alg;
+    struct sym_key *key;
+    BYTE material[2 * sizeof(hash->value)];
+    DWORD material_len, copy_len;
+
+    TRACE( "%IX, %08x, %IX, %08lx, %p\n", hprov, algid, hhash, flags, ret_key );
+
+    if (!container || container->magic != MAGIC_CONTAINER)
+    {
+        SetLastError( NTE_BAD_UID );
+        return FALSE;
+    }
+    if (!hash || hash->magic != MAGIC_HASH)
+    {
+        SetLastError( NTE_BAD_HASH );
+        return FALSE;
+    }
+    if (!ret_key)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (!(alg = find_sym_alg( container->sym_algs, container->sym_count, algid )))
+    {
+        SetLastError( NTE_BAD_ALGID );
+        return FALSE;
+    }
+    if (!(key = calloc( 1, sizeof(*key) ))) return FALSE;
+    if (!init_sym_key( key, alg, flags ))
+    {
+        free( key );
+        return FALSE;
+    }
+    derive_hash_material( hash, key->key_len, material, &material_len );
+    copy_len = key->key_len + ((flags & CRYPT_CREATE_SALT) ? key->salt_len : 0);
+    memcpy( key->secret, material, min( copy_len, material_len ) );
+    SecureZeroMemory( material, sizeof(material) );
+    key->magic = MAGIC_SYMKEY;
+    key->flags = LOWORD(flags);
+    key->algs = container->sym_algs;
+    key->alg_count = container->sym_count;
+    key->secret_len = key->key_len + key->salt_len;
+    setup_sym_key( key );
+    *ret_key = (HCRYPTKEY)key;
+    return TRUE;
+#else
     FIXME( "%p, %p, %08lx, %p\n", (void *)hprov, (void *)hhash, flags, ret_key );
     return FALSE;
+#endif
 }
 
 static DWORD get_signature_length( DWORD algid )

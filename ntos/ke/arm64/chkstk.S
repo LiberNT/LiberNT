@@ -8,7 +8,6 @@
     .text
     .align 2
 
-/* x15 holds the frame size / 16 and is preserved; x16 and x17 are the only scratch registers */
     .global __chkstk
     .global __alloca_probe
 __chkstk:

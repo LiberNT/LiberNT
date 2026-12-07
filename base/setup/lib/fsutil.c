@@ -15,6 +15,7 @@
 /* INCLUDES *****************************************************************/
 
 #include "precomp.h"
+#include <diskguid.h>
 
 #include "partlist.h"
 #include "fsrec.h"
@@ -774,6 +775,11 @@ FormatPartition(
     {
         if (!IsOEMPartition(PartEntry->PartitionType))
             SetMBRPartitionType(PartEntry, PartitionType);
+    }
+    else if (DiskEntry->DiskStyle == PARTITION_STYLE_GPT &&
+             !IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_SYSTEM_GUID))
+    {
+        SetGptPartitionType(PartEntry, &PARTITION_BASIC_DATA_GUID);
     }
 
     /*

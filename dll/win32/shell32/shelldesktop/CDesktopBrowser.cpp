@@ -60,6 +60,7 @@ private:
     HWND                       m_hwndChangeNotifyServer;
     DWORD m_dwDrives;
     HDEVNOTIFY m_hPortableDeviceNotify;
+    PDESKTOP_VOLUMES m_Volumes;
     LONG m_lShellWindowsCookie;
     CComPtr<IShellWindows> m_pShellWindows;
     CComObject<CDesktopAutomation> *m_pAutomation;
@@ -335,6 +336,7 @@ CDesktopBrowser::CDesktopBrowser():
     m_hwndChangeNotifyServer(NULL),
     m_dwDrives(::GetLogicalDrives()),
     m_hPortableDeviceNotify(NULL),
+    m_Volumes(NULL),
     m_lShellWindowsCookie(0),
     m_pAutomation(NULL)
 {
@@ -429,10 +431,12 @@ HRESULT CDesktopBrowser::Initialize(IShellDesktopTray *ShellDesk)
     Create(NULL, NULL, szProgmanWindowName, WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW);
     if (!m_hWnd)
         return E_FAIL;
+    ChangeWindowMessageFilterEx(m_hWnd, WM_EXPLORER_OPEN_NEW_WINDOW, MSGFLT_ALLOW, NULL);
 
     DEV_BROADCAST_DEVICEINTERFACE_W Filter = { sizeof(Filter), DBT_DEVTYP_DEVICEINTERFACE };
     Filter.dbcc_classguid = GUID_DEVINTERFACE_WPD_SHELL;
     m_hPortableDeviceNotify = RegisterDeviceNotificationW(m_hWnd, &Filter, DEVICE_NOTIFY_WINDOW_HANDLE);
+    m_Volumes = DesktopVolumesStart(m_hWnd);
 
     hRet = psfDesktop->CreateViewObject(m_hWnd, IID_PPV_ARG(IShellView, &m_ShellView));
     if (FAILED_UNEXPECTEDLY(hRet))
@@ -446,7 +450,7 @@ HRESULT CDesktopBrowser::Initialize(IShellDesktopTray *ShellDesk)
     FOLDERSETTINGS fs;
     RECT rcShellView = {0,0,0,0};
     fs.ViewMode = FVM_ICON;
-    fs.fFlags = FWF_DESKTOP | FWF_NOCLIENTEDGE | FWF_NOSCROLL | FWF_TRANSPARENT |
+    fs.fFlags = FWF_DESKTOP | FWF_NOCLIENTEDGE | FWF_TRANSPARENT |
                 FWF_SNAPTOGRID | (fHideIcons ? FWF_NOICONS : 0);
     hRet = m_ShellView->CreateViewWindow(NULL, &fs, (IShellBrowser *)this, &rcShellView, &m_hWndShellView);
     if (FAILED_UNEXPECTEDLY(hRet))
@@ -1276,6 +1280,8 @@ LRESULT CDesktopBrowser::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
         UnregisterDeviceNotification(m_hPortableDeviceNotify);
         m_hPortableDeviceNotify = NULL;
     }
+    DesktopVolumesStop(m_Volumes);
+    m_Volumes = NULL;
     bHandled = FALSE;
     return 0;
 }
@@ -1288,7 +1294,11 @@ LRESULT CDesktopBrowser::OnClose(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
 LRESULT CDesktopBrowser::OnOpenNewWindow(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     TRACE("Proxy Desktop message 1035 received.\n");
-    SHOnCWMCommandLine((HANDLE)lParam);
+    HANDLE hData = (HANDLE)lParam;
+    if (wParam)
+        hData = SHMapHandle(hData, (DWORD)wParam, GetCurrentProcessId(), FILE_MAP_ALL_ACCESS, 0);
+    if (hData)
+        SHOnCWMCommandLine(hData);
     return 0;
 }
 
@@ -1334,24 +1344,10 @@ LRESULT CDesktopBrowser::OnDeviceChange(UINT uMsg, WPARAM wParam, LPARAM lParam,
         return 0;
     }
 
-    DWORD dwDrives = ::GetLogicalDrives();
-    for (INT iDrive = 0; iDrive <= 'Z' - 'A'; ++iDrive)
-    {
-        WCHAR szPath[MAX_PATH];
-        DWORD dwBit = (1 << iDrive);
-        if (!(m_dwDrives & dwBit) && (dwDrives & dwBit)) // The drive is added
-        {
-            PathBuildRootW(szPath, iDrive);
-            SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW, szPath, NULL);
-        }
-        else if ((m_dwDrives & dwBit) && !(dwDrives & dwBit)) // The drive is removed
-        {
-            PathBuildRootW(szPath, iDrive);
-            SHChangeNotify(SHCNE_DRIVEREMOVED, SHCNF_PATHW, szPath, NULL);
-        }
-    }
-
-    m_dwDrives = dwDrives;
+    if (DesktopVolumeInterfaceChange(m_Volumes, wParam, pHeader))
+        return 0;
+    if (pHeader && pHeader->dbch_devicetype == DBT_DEVTYP_VOLUME)
+        return DesktopVolumeChange(wParam, (PDEV_BROADCAST_VOLUME)pHeader, &m_dwDrives);
     return 0;
 }
 

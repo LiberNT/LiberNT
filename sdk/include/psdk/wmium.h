@@ -58,18 +58,23 @@ ULONG WMIAPI WmiSetSingleItemW(_In_ WMIHANDLE DataBlockHandle, _In_ LPCWSTR Inst
 ULONG WMIAPI WmiExecuteMethodA(_In_ WMIHANDLE MethodDataBlockHandle, _In_ LPCSTR MethodInstanceName, _In_ ULONG MethodId, _In_ ULONG InputValueBufferSize, _In_reads_bytes_opt_(InputValueBufferSize) PVOID InputValueBuffer, _Inout_opt_ ULONG *OutputBufferSize, _Out_writes_bytes_opt_(*OutputBufferSize) PVOID OutputBuffer);
 ULONG WMIAPI WmiExecuteMethodW(_In_ WMIHANDLE MethodDataBlockHandle, _In_ LPCWSTR MethodInstanceName, _In_ ULONG MethodId, _In_ ULONG InputValueBufferSize, _In_reads_bytes_opt_(InputValueBufferSize) PVOID InputValueBuffer, _Inout_opt_ ULONG *OutputBufferSize, _Out_writes_bytes_opt_(*OutputBufferSize) PVOID OutputBuffer);
 
+ULONG WMIAPI WmiDevInstToInstanceNameA(_Out_writes_opt_(InstanceNameLength) PSTR InstanceName, _In_ ULONG InstanceNameLength, _In_ PSTR DevInst, _In_ ULONG InstanceIndex);
+ULONG WMIAPI WmiDevInstToInstanceNameW(_Out_writes_opt_(InstanceNameLength) PWSTR InstanceName, _In_ ULONG InstanceNameLength, _In_ PWSTR DevInst, _In_ ULONG InstanceIndex);
+
 #ifdef UNICODE
 #define WmiQueryAllData WmiQueryAllDataW
 #define WmiQuerySingleInstance WmiQuerySingleInstanceW
 #define WmiSetSingleInstance WmiSetSingleInstanceW
 #define WmiSetSingleItem WmiSetSingleItemW
 #define WmiExecuteMethod WmiExecuteMethodW
+#define WmiDevInstToInstanceName WmiDevInstToInstanceNameW
 #else
 #define WmiQueryAllData WmiQueryAllDataA
 #define WmiQuerySingleInstance WmiQuerySingleInstanceA
 #define WmiSetSingleInstance WmiSetSingleInstanceA
 #define WmiSetSingleItem WmiSetSingleItemA
 #define WmiExecuteMethod WmiExecuteMethodA
+#define WmiDevInstToInstanceName WmiDevInstToInstanceNameA
 #endif
 
 #ifdef __cplusplus

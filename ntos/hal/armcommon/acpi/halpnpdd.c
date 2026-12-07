@@ -15,6 +15,8 @@
 
 #include "../halext.h"
 #include "../devtree.h"
+#include <halfdt.h>
+#include <libernt/hal/acpi_pci.h>
 
 #ifndef NonPagedPoolNx
 #define NonPagedPoolNx NonPagedPool
@@ -314,6 +316,79 @@ HalpPortRangeFreeRange(
     KeReleaseSpinLock(&HalpPortRangeLock, OldIrql);
 }
 
+/* A device-tree child's resources are CPU physical addresses already. */
+static
+BOOLEAN
+NTAPI
+HalpFdtTranslateBusAddress(
+    _In_opt_ PVOID Context,
+    _In_ PHYSICAL_ADDRESS BusAddress,
+    _In_ ULONG Length,
+    _Inout_ PULONG AddressSpace,
+    _Out_ PPHYSICAL_ADDRESS TranslatedAddress)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Length);
+
+    if (!AddressSpace || !TranslatedAddress)
+        return FALSE;
+
+    *TranslatedAddress = BusAddress;
+    return TRUE;
+}
+
+static
+PDMA_ADAPTER
+NTAPI
+HalpFdtGetDmaAdapter(
+    _In_opt_ PVOID Context,
+    _In_ PDEVICE_DESCRIPTION DeviceDescription,
+    _Out_ PULONG NumberOfMapRegisters)
+{
+    HAL_ACPI_DMA_WINDOW Windows[HAL_ACPI_MAX_DMA_WINDOWS];
+    PDMA_ADAPTER DmaAdapter;
+    ULONG Node, Bus, WindowCount;
+    BOOLEAN Coherent;
+
+    if (!Context || !HalpPnpGetFdtNode(Context, &Node, &Bus) ||
+        !HalpFdtQueryDma(Node, Bus, Windows, RTL_NUMBER_OF(Windows), &WindowCount, &Coherent))
+    {
+        return NULL;
+    }
+    ASSERT(WindowCount <= RTL_NUMBER_OF(Windows));
+
+    DmaAdapter = (PDMA_ADAPTER)HalGetAdapter(DeviceDescription, NumberOfMapRegisters);
+    if (!DmaAdapter)
+        return NULL;
+
+    if ((WindowCount && !HalpConfigureDmaAdapter(DmaAdapter, Windows, WindowCount)) ||
+        !HalpSetDmaAdapterCoherency(DmaAdapter, Coherent))
+    {
+        DmaAdapter->DmaOperations->PutDmaAdapter(DmaAdapter);
+        return NULL;
+    }
+
+    return DmaAdapter;
+}
+
+static
+ULONG
+NTAPI
+HalpFdtBusData(
+    _In_opt_ PVOID Context,
+    _In_ ULONG DataType,
+    _In_ PVOID Buffer,
+    _In_ ULONG Offset,
+    _In_ ULONG Length)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(DataType);
+    UNREFERENCED_PARAMETER(Buffer);
+    UNREFERENCED_PARAMETER(Offset);
+    UNREFERENCED_PARAMETER(Length);
+    return 0;
+}
+
 NTSTATUS
 NTAPI
 HalpQueryBusInterface(
@@ -326,7 +401,41 @@ HalpQueryBusInterface(
 {
     PACPI_REGS_INTERFACE_STANDARD RegInterface;
     PHAL_PORT_RANGE_INTERFACE PortRangeInterface;
+    PBUS_INTERFACE_STANDARD BusInterface;
     const USHORT ProvidedVersion = 1;
+    ULONG Node, Bus;
+
+    if (IsEqualIID(InterfaceType, &GUID_BUS_INTERFACE_STANDARD) && HalpPnpGetFdtNode(DeviceObject, &Node, &Bus))
+    {
+        if (InterfaceBufferSize < sizeof(*BusInterface))
+        {
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+
+        if ((Version != 0) && (Version != ProvidedVersion))
+        {
+            return STATUS_NOT_SUPPORTED;
+        }
+
+        BusInterface = (PBUS_INTERFACE_STANDARD)Interface;
+        RtlZeroMemory(BusInterface, sizeof(*BusInterface));
+        BusInterface->Size = sizeof(*BusInterface);
+        BusInterface->Version = ProvidedVersion;
+        BusInterface->Context = DeviceObject;
+        BusInterface->InterfaceReference = HalpPnpInterfaceReference;
+        BusInterface->InterfaceDereference = HalpPnpInterfaceDereference;
+        BusInterface->TranslateBusAddress = HalpFdtTranslateBusAddress;
+        BusInterface->GetDmaAdapter = HalpFdtGetDmaAdapter;
+        BusInterface->SetBusData = HalpFdtBusData;
+        BusInterface->GetBusData = HalpFdtBusData;
+        BusInterface->InterfaceReference(BusInterface->Context);
+        if (Length)
+        {
+            *Length = sizeof(*BusInterface);
+        }
+
+        return STATUS_SUCCESS;
+    }
 
     if (IsEqualIID(InterfaceType, &GUID_ACPI_REGS_INTERFACE_STANDARD))
     {
@@ -536,10 +645,13 @@ HalQueryPciRoutedInterrupt(
     ULONG BlobSize;
 
     *Gsi = 0;
-    if (HalpAcpiFirmwareDescribesDevices() || !HalpArm64GetDeviceTree(&Blob, &BlobSize) || !Blob ||
+    if (Pin < 1 || Pin > 4 || Device > 31 || Function > 7 || Bus > 255)
+        return FALSE;
+    if (HalpAcpiFirmwareDescribesDevices())
+        return HalpArm64QueryPciRoute(Segment, (UCHAR)Bus, (UCHAR)Device, (UCHAR)Function, (UCHAR)Pin, Gsi, NULL, NULL) && *Gsi != 0;
+    if (!HalpArm64GetDeviceTree(&Blob, &BlobSize) || !Blob ||
         !FdtOpen(Blob, BlobSize, &Fdt) ||
-        !HalpArm64FindDeviceTreeNode(&Fdt, Compatibles, RTL_NUMBER_OF(Compatibles), &Node, &Parent, &Match) ||
-        Pin < 1 || Pin > 4 || Device > 31 || Function > 7 || Bus > 255)
+        !HalpArm64FindDeviceTreeNode(&Fdt, Compatibles, RTL_NUMBER_OF(Compatibles), &Node, &Parent, &Match))
         return FALSE;
     if (FdtReadU32(&Fdt, Node, "linux,pci-domain", &Domain) && Domain != Segment)
         return FALSE;

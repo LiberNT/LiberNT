@@ -1221,9 +1221,11 @@ MiCaptureImageGuardTargets(PMI_CONTROL_AREA Control, const IMAGE_DATA_DIRECTORY 
         return Status;
     if (Config.Size < Bytes || !(Config.GuardFlags & IMAGE_GUARD_CF_INSTRUMENTED))
         return STATUS_SUCCESS;
+    Count = Config.GuardCFFunctionCount;
+    if (!Count && !(Config.GuardFlags & IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT))
+        return STATUS_SUCCESS;
     Segment->CfgInstrumented = TRUE;
     Segment->CfgExportSuppression = (BOOLEAN)((Config.GuardFlags & IMAGE_GUARD_CF_ENABLE_EXPORT_SUPPRESSION) != 0);
-    Count = Config.GuardCFFunctionCount;
     if (!Count)
         return STATUS_SUCCESS;
     if (!(Config.GuardFlags & IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT) || Config.GuardCFFunctionTable < Preferred)
@@ -1930,6 +1932,7 @@ MiCreateSectionWithMode(
     BOOLEAN FileReferenced = FALSE;
     ULONG64 Size = 0;
     ULONG Protection;
+    ULONG FragmentationPass = 0;
     NTSTATUS Status;
 
     if (!(AllocationAttributes & (SEC_COMMIT | SEC_RESERVE | SEC_IMAGE)))
@@ -2052,8 +2055,8 @@ MiCreateSectionWithMode(
                                       &Control->Segment)
             : MiSegmentCreate(&MiSystem, MiSegmentPageFileBacked, Size, SegmentProtection,
                                &MiControlAnonymousOps, Control, NULL, 0, &Control->Segment);
-        if (Status == STATUS_NO_MEMORY && (AllocationAttributes & SEC_LARGE_PAGES) &&
-            MiRelieveFragmentation(&MiSystem, &MiProcessManager) != 0)
+        while (Status == STATUS_NO_MEMORY && (AllocationAttributes & SEC_LARGE_PAGES) &&
+               MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass))
         {
             Status = MiSegmentCreateLarge(&MiSystem, Size, Protection, &MiControlAnonymousOps, Control,
                                           &Control->Segment);
@@ -2072,7 +2075,9 @@ MiCreateSectionWithMode(
         Status = MiCreateImageControlAreaWaiting(File, SystemDll, &Control);
         if (NT_SUCCESS(Status))
         {
-            Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
+            /* An image section that cannot execute gets no signature check. */
+            if (!(AllocationAttributes & SEC_NOCACHE))
+                Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
             if (!NT_SUCCESS(Status))
                 MiDereferenceControlArea(Control);
             else if (SystemDll)
@@ -2103,7 +2108,7 @@ MiCreateSectionWithMode(
         }
         else if (NT_SUCCESS(Status) && Size > (ULONG64)FileSize.QuadPart)
         {
-            if (!MI_PROT_IS_WRITABLE(Protection) || ((Size - 1) >> PAGE_SHIFT) >= (1ULL << 40))
+            if (!MI_PROT_IS_WRITABLE(Protection) || ((Size - 1) >> PAGE_SHIFT) >= MI_MAXIMUM_SEGMENT_PAGES)
             {
                 Status = STATUS_SECTION_TOO_BIG;
             }
@@ -2286,7 +2291,9 @@ MiMapSectionView(
     _Inout_ PSIZE_T ViewSize,
     _In_ ULONG AllocationType,
     _In_ ULONG Win32Protect,
-    _In_ BOOLEAN Inherit)
+    _In_ BOOLEAN Inherit,
+    _In_ ULONG64 LowestAddress,
+    _In_ ULONG64 HighestEndingAddress)
 {
     PMI_CONTROL_AREA Control = Section->Control;
     ULONG64 Offset = (SectionOffset != NULL) ? (ULONG64)SectionOffset->QuadPart : 0;
@@ -2336,6 +2343,9 @@ MiMapSectionView(
 
             Highest = min(Highest, Mask);
         }
+
+        if (HighestEndingAddress != 0)
+            Highest = min(Highest, HighestEndingAddress);
     }
 
     if (Control->Image)
@@ -2407,13 +2417,13 @@ MiMapSectionView(
         ULONG64 TryBase = Base;
         ULONG64 TrySize = Size;
 
-        Status = MiMapViewEx(Space, Control->Segment, &TryBase, Offset, &TrySize,
-                             Protection | ((Win32Protect & PAGE_TARGETS_INVALID) ? MI_PROT_CFG_NO_UPDATE : 0),
-                             (AllocationType & (MEM_TOP_DOWN | MEM_RESERVE | MEM_LARGE_PAGES)) |
-                             ((AllocationType & MEM_REPLACE_PLACEHOLDER) ? MI_MEM_REPLACE_PLACEHOLDER : 0) |
-                             ((AllocationType & MEM_DOS_LIM) ? MI_MEM_PAGE_GRANULAR : 0) |
-                             (NoExecute ? MI_MEM_NO_EXECUTE_IMAGE : 0) | (CfgScp ? MI_MEM_CFG_SCP : 0),
-                             Highest, Control->Image ? 0 : Section->Protection, Inherit);
+        Status = MiMapViewBounded(Space, Control->Segment, &TryBase, Offset, &TrySize,
+                                  Protection | ((Win32Protect & PAGE_TARGETS_INVALID) ? MI_PROT_CFG_NO_UPDATE : 0),
+                                  (AllocationType & (MEM_TOP_DOWN | MEM_RESERVE | MEM_LARGE_PAGES)) |
+                                  ((AllocationType & MEM_REPLACE_PLACEHOLDER) ? MI_MEM_REPLACE_PLACEHOLDER : 0) |
+                                  ((AllocationType & MEM_DOS_LIM) ? MI_MEM_PAGE_GRANULAR : 0) |
+                                  (NoExecute ? MI_MEM_NO_EXECUTE_IMAGE : 0) | (CfgScp ? MI_MEM_CFG_SCP : 0),
+                                  LowestAddress, Highest, Control->Image ? 0 : Section->Protection, Inherit);
 
         if (NT_SUCCESS(Status))
         {
@@ -2453,9 +2463,9 @@ MiMapSectionView(
     return STATUS_SUCCESS;
 }
 
+static
 NTSTATUS
-NTAPI
-MmMapViewOfSection(
+MiMapViewOfSectionInProcess(
     _In_ PVOID SectionObject,
     _In_ PEPROCESS Process,
     _Inout_ PVOID *BaseAddress,
@@ -2465,7 +2475,9 @@ MmMapViewOfSection(
     _Inout_ PSIZE_T ViewSize,
     _In_ SECTION_INHERIT InheritDisposition,
     _In_ ULONG AllocationType,
-    _In_ ULONG Protect)
+    _In_ ULONG Protect,
+    _In_ ULONG64 LowestAddress,
+    _In_ ULONG64 HighestEndingAddress)
 {
     PMI_SECTION_OBJECT Section = SectionObject;
     BOOLEAN Attached = FALSE;
@@ -2495,7 +2507,8 @@ MmMapViewOfSection(
     }
 
     Status = MiMapSectionView(Section, MiSpaceOfProcess(Process), BaseAddress, ZeroBits, SectionOffset, ViewSize,
-                              AllocationType, Protect, (BOOLEAN)(InheritDisposition == ViewShare));
+                              AllocationType, Protect, (BOOLEAN)(InheritDisposition == ViewShare), LowestAddress,
+                              HighestEndingAddress);
 
     if (NT_SUCCESS(Status) && !(AllocationType & MEM_REPLACE_PLACEHOLDER))
     {
@@ -2508,6 +2521,24 @@ MmMapViewOfSection(
         KeUnstackDetachProcess(&ApcState);
 
     return Status;
+}
+
+NTSTATUS
+NTAPI
+MmMapViewOfSection(
+    _In_ PVOID SectionObject,
+    _In_ PEPROCESS Process,
+    _Inout_ PVOID *BaseAddress,
+    _In_ ULONG_PTR ZeroBits,
+    _In_ SIZE_T CommitSize,
+    _Inout_opt_ PLARGE_INTEGER SectionOffset,
+    _Inout_ PSIZE_T ViewSize,
+    _In_ SECTION_INHERIT InheritDisposition,
+    _In_ ULONG AllocationType,
+    _In_ ULONG Protect)
+{
+    return MiMapViewOfSectionInProcess(SectionObject, Process, BaseAddress, ZeroBits, CommitSize, SectionOffset,
+                                       ViewSize, InheritDisposition, AllocationType, Protect, 0, 0);
 }
 
 static
@@ -2564,7 +2595,7 @@ MmMapViewInSystemSpaceEx(
 
     *MappedBase = NULL;
     return MiMapSectionView(Section, &MiSystem.SystemSpace, MappedBase, 0, SectionOffset, ViewSize, 0,
-                            MI_PROT_IS_WRITABLE(Section->Protection) ? PAGE_READWRITE : PAGE_READONLY, FALSE);
+                            MI_PROT_IS_WRITABLE(Section->Protection) ? PAGE_READWRITE : PAGE_READONLY, FALSE, 0, 0);
 }
 
 NTSTATUS
@@ -3065,9 +3096,9 @@ NtOpenSection(
     return Status;
 }
 
+static
 NTSTATUS
-NTAPI
-NtMapViewOfSection(
+MiMapViewOfSectionNt(
     _In_ HANDLE SectionHandle,
     _In_ HANDLE ProcessHandle,
     _Inout_ PVOID *BaseAddress,
@@ -3077,9 +3108,11 @@ NtMapViewOfSection(
     _Inout_ PSIZE_T ViewSize,
     _In_ SECTION_INHERIT InheritDisposition,
     _In_ ULONG AllocationType,
-    _In_ ULONG Protect)
+    _In_ ULONG Protect,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _In_ ULONG64 LowestAddress,
+    _In_ ULONG64 HighestEndingAddress)
 {
-    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PMI_SECTION_OBJECT Section;
     LARGE_INTEGER SafeOffset;
     ACCESS_MASK DesiredAccess;
@@ -3207,8 +3240,9 @@ NtMapViewOfSection(
     }
     else
     {
-        Status = MmMapViewOfSection(Section, Process, &SafeBase, ZeroBits, CommitSize, &SafeOffset, &SafeSize,
-                                    InheritDisposition, AllocationType, Protect);
+        Status = MiMapViewOfSectionInProcess(Section, Process, &SafeBase, ZeroBits, CommitSize, &SafeOffset, &SafeSize,
+                                             InheritDisposition, AllocationType, Protect, LowestAddress,
+                                             HighestEndingAddress);
         if (RundownAcquired)
             ExReleaseRundownProtection(&Process->RundownProtect);
         if (NT_SUCCESS(Status) && Section->Control->Image &&
@@ -3247,6 +3281,158 @@ NtMapViewOfSection(
     _SEH2_END;
 
     return Status;
+}
+
+NTSTATUS
+NTAPI
+NtMapViewOfSection(
+    _In_ HANDLE SectionHandle,
+    _In_ HANDLE ProcessHandle,
+    _Inout_ PVOID *BaseAddress,
+    _In_ ULONG_PTR ZeroBits,
+    _In_ SIZE_T CommitSize,
+    _Inout_opt_ PLARGE_INTEGER SectionOffset,
+    _Inout_ PSIZE_T ViewSize,
+    _In_ SECTION_INHERIT InheritDisposition,
+    _In_ ULONG AllocationType,
+    _In_ ULONG Protect)
+{
+    return MiMapViewOfSectionNt(SectionHandle, ProcessHandle, BaseAddress, ZeroBits, CommitSize, SectionOffset,
+                                ViewSize, InheritDisposition, AllocationType, Protect, ExGetPreviousMode(), 0, 0);
+}
+
+NTSTATUS
+NTAPI
+NtMapViewOfSectionEx(
+    _In_ HANDLE SectionHandle,
+    _In_ HANDLE ProcessHandle,
+    _Inout_ PVOID *BaseAddress,
+    _Inout_opt_ PLARGE_INTEGER SectionOffset,
+    _Inout_ PSIZE_T ViewSize,
+    _In_ ULONG AllocationType,
+    _In_ ULONG PageProtection,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    PMI_SECTION_OBJECT Section;
+    MEM_EXTENDED_PARAMETER Parameter;
+    MEM_ADDRESS_REQUIREMENTS Requirements;
+    ULONG64 LowestAddress = 0;
+    ULONG64 HighestEndingAddress = 0;
+    PVOID RequestedBase = NULL;
+    USHORT Machine = 0;
+    ULONG Present = 0;
+    ULONG Index;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(SectionHandle, 0, MmSectionObjectType, PreviousMode, (PVOID *)&Section, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if ((ExtendedParameterCount == 0) != (ExtendedParameters == NULL) ||
+        ExtendedParameterCount > MemExtendedParameterMax)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+    }
+
+    _SEH2_TRY
+    {
+        if (NT_SUCCESS(Status) && PreviousMode != KernelMode)
+        {
+            ProbeForWritePointer(BaseAddress);
+            if (ExtendedParameterCount != 0)
+                ProbeForRead(ExtendedParameters, ExtendedParameterCount * sizeof(MEM_EXTENDED_PARAMETER), sizeof(ULONG64));
+        }
+        if (NT_SUCCESS(Status))
+            RequestedBase = *BaseAddress;
+
+        for (Index = 0; NT_SUCCESS(Status) && Index < ExtendedParameterCount; Index++)
+        {
+            Parameter = ExtendedParameters[Index];
+            if (Parameter.Reserved != 0 || Parameter.Type >= MemExtendedParameterMax ||
+                (Present & (1u << Parameter.Type)) != 0)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            Present |= 1u << Parameter.Type;
+
+            switch (Parameter.Type)
+            {
+                case MemExtendedParameterAddressRequirements:
+                    if (Parameter.Pointer == NULL)
+                    {
+                        Status = STATUS_INVALID_PARAMETER;
+                        break;
+                    }
+                    if (PreviousMode != KernelMode)
+                        ProbeForRead(Parameter.Pointer, sizeof(MEM_ADDRESS_REQUIREMENTS), sizeof(PVOID));
+                    Requirements = *(PMEM_ADDRESS_REQUIREMENTS)Parameter.Pointer;
+                    if (Requirements.Alignment != 0)
+                    {
+                        Status = STATUS_INVALID_PARAMETER;
+                        break;
+                    }
+                    LowestAddress = (ULONG64)(ULONG_PTR)Requirements.LowestStartingAddress;
+                    HighestEndingAddress = (ULONG64)(ULONG_PTR)Requirements.HighestEndingAddress;
+                    if ((LowestAddress & (MI_ALLOCATION_GRANULARITY - 1)) != 0 ||
+                        (HighestEndingAddress != 0 &&
+                         (((HighestEndingAddress + 1) & (PAGE_SIZE - 1)) != 0 ||
+                          HighestEndingAddress > (ULONG64)(ULONG_PTR)MmHighestUserAddress ||
+                          HighestEndingAddress < LowestAddress)))
+                    {
+                        Status = STATUS_INVALID_PARAMETER;
+                    }
+                    break;
+
+                case MemExtendedParameterNumaNode:
+                    if (Parameter.ULong64 >= KeNumberNodes)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemExtendedParameterAttributeFlags:
+                    if (Parameter.ULong64 != 0)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemExtendedParameterImageMachine:
+                    Machine = (USHORT)Parameter.ULong;
+                    break;
+
+                default:
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (NT_SUCCESS(Status) && Machine != 0)
+    {
+        /* TODO: an ARM64X image cannot be mapped as its other machine's view */
+        if (!Section->Control->Image)
+            Status = STATUS_INVALID_PARAMETER;
+        else if (Machine != Section->Control->ImageInformation.Machine)
+            Status = STATUS_NOT_SUPPORTED;
+    }
+
+    ObDereferenceObject(Section);
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (RequestedBase != NULL && (LowestAddress | HighestEndingAddress) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    return MiMapViewOfSectionNt(SectionHandle, ProcessHandle, BaseAddress, 0, 0, SectionOffset, ViewSize, ViewUnmap,
+                                AllocationType, PageProtection, PreviousMode, LowestAddress, HighestEndingAddress);
 }
 
 static

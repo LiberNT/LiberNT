@@ -19,6 +19,9 @@
 #include <stdarg.h>
 #include "windef.h"
 #include "winbase.h"
+#ifdef __REACTOS__
+#include "objbase.h"
+#endif
 #include "vss.h"
 #include "vswriter.h"
 #include "vsbackup.h"
@@ -86,6 +89,22 @@ HRESULT __thiscall VSSAPI_CVssWriter_Unsubscribe( struct CVssWriter *writer )
     FIXME( "%p\n", writer );
     return S_OK;
 }
+
+#ifdef __REACTOS__
+void WINAPI VssFreeSnapshotPropertiesInternal(VSS_SNAPSHOT_PROP *prop)
+{
+    TRACE("(%p)\n", prop);
+
+    if (!prop)
+        return;
+    CoTaskMemFree(prop->m_pwszSnapshotDeviceObject);
+    CoTaskMemFree(prop->m_pwszOriginalVolumeName);
+    CoTaskMemFree(prop->m_pwszOriginatingMachine);
+    CoTaskMemFree(prop->m_pwszServiceMachine);
+    CoTaskMemFree(prop->m_pwszExposedName);
+    CoTaskMemFree(prop->m_pwszExposedPath);
+}
+#endif
 
 HRESULT WINAPI CreateVssBackupComponentsInternal(IVssBackupComponents **backup)
 {

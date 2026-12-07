@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&ضبط التاريخ/الوقت", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&تخصيص الإعلامات...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "&تتالي النوافذ", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "تجانب النوافذ &أفقيًا", ID_SHELL_CMD_TILE_WND_H

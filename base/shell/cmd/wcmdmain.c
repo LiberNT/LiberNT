@@ -82,6 +82,9 @@ static int line_count;
 static int max_height;
 
 static HANDLE control_c_event;
+#ifdef __REACTOS__
+static volatile LONG at_prompt;
+#endif
 
 #define MAX_WRITECONSOLE_SIZE 65535
 
@@ -595,10 +598,21 @@ BOOL WCMD_read_console(const HANDLE hInput, WCHAR *inputBuffer, const DWORD inpu
         inputControl.dwControlKeyState = 0;
 
         /* Allow room for NULL terminator. inputBufferLength is at least 1 due to check above. */
+#ifdef __REACTOS__
+        SetLastError(NO_ERROR);
+#endif
         ret = ReadConsoleW(hInput, inputBuffer, inputBufferLength - 1, numRead, &inputControl);
         if (!ret) {
             break;
         }
+#ifdef __REACTOS__
+        if (!*numRead && GetLastError() == ERROR_OPERATION_ABORTED && ReadAcquire(&at_prompt))
+        {
+            /* Ctrl+C abandoned the typed line: leave it on screen and start the next prompt below it */
+            WCMD_output_asis(L"\r\n");
+            if (echo_mode) WCMD_output_asis(L"\r\n");
+        }
+#endif
 
         inputBuffer[*numRead] = L'\0';
         TRACE("ReadConsole: [%lu][%s]\n", *numRead, wine_dbgstr_w(inputBuffer));
@@ -2000,7 +2014,7 @@ static CMD_NODE *node_create_binary(CMD_OPERATOR op, CMD_NODE *l, CMD_NODE *r)
     new->left = l;
     new->right = r;
     new->redirects = NULL;
-    new->do_echo = TRUE; /* always TRUE */
+    new->do_echo = l->do_echo;
 
     return new;
 }
@@ -3529,7 +3543,7 @@ static void lexer_push_command(struct node_builder *builder,
                 unsigned fd = 1;
                 unsigned op = REDIR_WRITE_TO;
 
-                if (p > redirs && p[-1] >= L'2' && p[-1] <= L'9') fd = p[-1] - L'0';
+                if (p > redirs && p[-1] >= L'0' && p[-1] <= L'9') fd = p[-1] - L'0';
                 if (*++p == L'>') {p++; op = REDIR_WRITE_APPEND;}
                 if (*p == L'&' && (p[1] >= L'0' && p[1] <= L'9'))
                 {
@@ -3558,12 +3572,38 @@ static void lexer_push_command(struct node_builder *builder,
     *copyTo       = command;
 }
 
+static BOOL lexer_is_redirection_handle_digit(const WCHAR *line_start, const WCHAR *redir_pos,
+                                              const WCHAR *command, int command_len)
+{
+    const WCHAR *digit;
+    const WCHAR *before;
+
+    if (!command_len || redir_pos <= line_start)
+        return FALSE;
+
+    digit = redir_pos - 1;
+    if (*digit < L'0' || *digit > L'9' || command[command_len - 1] != *digit)
+        return FALSE;
+
+    if (digit == line_start)
+        return command_len == 1;
+
+    if (command_len == 1)
+        return digit[-1] != L'^';
+
+    before = digit - 1;
+    return iswspace(*before) || wcschr(L",;=()\"&|", *before) != NULL;
+}
+
 static WCHAR *fetch_next_line(BOOL first_line, WCHAR* buffer)
 {
     BOOL ret;
 
     if (!context) /* interactive mode */
     {
+#ifdef __REACTOS__
+        InterlockedExchange(&at_prompt, TRUE);
+#endif
         /* native does is this way... not symmetrical wrt. echo_mode */
         if (!first_line)
             WCMD_output_asis(WCMD_LoadMessage(WCMD_MOREPROMPT));
@@ -3631,7 +3671,8 @@ struct rebuild_flags
     unsigned in_echo : 1,
              depth;
 #ifdef __REACTOS__
-    unsigned show_noecho : 1;
+    unsigned show_noecho : 1,
+             noecho_shown : 1;
 #endif
 };
 
@@ -3775,8 +3816,11 @@ static BOOL rebuild_command_binary(struct command_rebuild *rb, const CMD_NODE *n
     if (rbflags.in_echo)
     {
         new_rbflags.depth = rbflags.depth;
+        new_rbflags.show_noecho = rbflags.show_noecho;
+        new_rbflags.noecho_shown = rbflags.show_noecho && !node->do_echo;
         ret = rebuild_append_command(rb, node->left, new_rbflags);
-        if (rebuild_shall_echo(node->left))
+        new_rbflags.noecho_shown = 0;
+        if (rbflags.show_noecho || rebuild_shall_echo(node->left))
             ret = ret && rebuild_append(rb, L" ") && rebuild_append(rb, op_string) &&
                 rebuild_append(rb, L" ") && rebuild_append_command(rb, node->right, new_rbflags);
         return ret;
@@ -3969,10 +4013,11 @@ static BOOL rebuild_append_command(struct command_rebuild *rb, const CMD_NODE *n
     {
 #ifdef __REACTOS__
         if (rbflags.in_echo && !rbflags.show_noecho) return TRUE;
+        if (!rbflags.noecho_shown && !rebuild_append(rb, L"@")) return FALSE;
 #else
         if (rbflags.in_echo) return TRUE;
-#endif
         if (!rebuild_append(rb, L"@")) return FALSE;
+#endif
     }
     switch (node->op)
     {
@@ -4311,14 +4356,10 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
           curLen = &curRedirsLen;
 
 #ifdef __REACTOS__
-          redirStart = (curStringLen && curPos[-1] >= L'1' && curPos[-1] <= L'9' &&
-                        (curStringLen == 1 || iswspace(curPos[-2]))) ? curPos - 1 : curPos;
+          redirStart = lexer_is_redirection_handle_digit(extraSpace, curPos, curString, curStringLen) ? curPos - 1 : curPos;
 #endif
-          /* See if 1>, 2> etc, in which case we have some patching up
-             to do (provided there's a preceding whitespace, and enough
-             chars read so far) */
-          if (curStringLen && curPos[-1] >= L'1' && curPos[-1] <= L'9' &&
-              (curStringLen == 1 || iswspace(curPos[-2])))
+          /* A single-digit parameter before the operator is a handle number. */
+          if (lexer_is_redirection_handle_digit(extraSpace, curPos, curString, curStringLen))
           {
               curStringLen--;
               curString[curStringLen] = L'\0';
@@ -5176,6 +5217,8 @@ static RETURN_CODE node_execute_with_echo(CMD_NODE *node, BOOL with_echo)
         WCHAR buffer[MAXSTRING];
         struct command_rebuild rb = {buffer, ARRAY_SIZE(buffer), 0};
         struct rebuild_flags rbflags = {.depth = 0, .in_echo = 1};
+
+        buffer[0] = L'\0';
 #ifdef __REACTOS__
         BOOL saved_delayed = delayedsubst;
         BOOL rebuilt;
@@ -5261,6 +5304,9 @@ RETURN_CODE WCMD_ctrlc_status(void)
 
 static BOOL WINAPI my_event_handler(DWORD ctrl)
 {
+#ifdef __REACTOS__
+    if (ctrl != CTRL_C_EVENT || !ReadAcquire(&at_prompt))
+#endif
     WCMD_output(L"\n");
     if (ctrl == CTRL_C_EVENT)
     {
@@ -5583,6 +5629,9 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
     {
         if (rpl_status == RPL_SUCCESS && toExecute)
         {
+#ifdef __REACTOS__
+            InterlockedExchange(&at_prompt, FALSE);
+#endif
             ResetEvent(control_c_event);
             node_execute(toExecute);
             node_dispose_tree(toExecute);

@@ -641,7 +641,8 @@ open_client_event(DWORD endpoint_index, DWORD process_id, DWORD slot_index, BOOL
 
     /* The slot identity survives Reset, which changes the queued-data token. */
     swprintf(name, ARRAY_SIZE(name), L"Local\\ReactOS.CoreAudio.Render.%lu.v2.Client.%lu.%lu", endpoint_index, process_id, slot_index);
-    return create ? CreateEventW(NULL, FALSE, FALSE, name) : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    return create ? CreateEventW(reactos_shared_object_security(), FALSE, FALSE, name)
+                  : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
 }
 
 static void
@@ -740,17 +741,18 @@ static BOOL
 mix_one_chunk(struct local_render_endpoint *endpoint)
 {
     struct pending_consumption consumed[RENDER_CLIENT_CAPACITY];
-    UINT32 max_queued = 0, writable, period, frames;
+    UINT32 writable, period, frames;
+    BOOL started = FALSE;
     UINT32 frame, client_index;
     WORD sample_size, channel;
     BOOL queued;
 
-    writable = endpoint->transport_ops.writable_frames(endpoint->transport);
-    if (!writable)
-        return FALSE;
     period = endpoint->transport_ops.period_frames(endpoint->transport);
     if (!period)
         period = 1;
+    writable = endpoint->transport_ops.writable_frames(endpoint->transport);
+    if (writable < period)
+        return FALSE;
 
     if (!lock_endpoint(endpoint))
         return FALSE;
@@ -765,12 +767,12 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     {
         const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
 
-        if (slot->occupied && slot->started && slot->queued_frames > max_queued)
-            max_queued = slot->queued_frames;
+        if (slot->occupied && slot->started)
+            started = TRUE;
     }
 
-    frames = min(max_queued, min(writable, period));
-    if (!frames || !ensure_mix_buffer(endpoint, frames))
+    frames = period;
+    if (!started || !ensure_mix_buffer(endpoint, frames))
     {
         unlock_endpoint(endpoint);
         return FALSE;
@@ -841,12 +843,14 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
         struct shared_render_slot *slot = &endpoint->region->clients[client_index];
         const struct pending_consumption *entry = &consumed[client_index];
 
-        if (!entry->frames || !slot->occupied || slot->token != entry->token || slot->read_frame != entry->read_frame)
+        if (!slot->occupied || !slot->started)
             continue;
-
-        slot->read_frame = (slot->read_frame + entry->frames) % slot->capacity_frames;
-        slot->queued_frames -= entry->frames;
-        slot->pending_frames += entry->frames;
+        if (entry->frames && slot->token == entry->token && slot->read_frame == entry->read_frame)
+        {
+            slot->read_frame = (slot->read_frame + entry->frames) % slot->capacity_frames;
+            slot->queued_frames -= entry->frames;
+            slot->pending_frames += entry->frames;
+        }
         notify_render_client(endpoint, client_index);
     }
     unlock_endpoint(endpoint);
@@ -1053,12 +1057,13 @@ create_local_endpoint(
     swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
     swprintf(wake_name, ARRAY_SIZE(wake_name), L"%s.Wake", mapping_name);
 
-    endpoint->mutex = CreateMutexW(NULL, FALSE, mutex_name);
-    endpoint->wake_event = CreateEventW(NULL, FALSE, FALSE, wake_name);
+    endpoint->mutex = CreateMutexW(reactos_shared_object_security(), FALSE, mutex_name);
+    endpoint->wake_event = CreateEventW(reactos_shared_object_security(), FALSE, FALSE, wake_name);
     endpoint->completion_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     endpoint->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     endpoint->mapping =
-        CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(*endpoint->region), mapping_name);
+        CreateFileMappingW(INVALID_HANDLE_VALUE, reactos_shared_object_security(), PAGE_READWRITE, 0,
+                           sizeof(*endpoint->region), mapping_name);
     if (!endpoint->mutex || !endpoint->wake_event || !endpoint->completion_event || !endpoint->stop_event || !endpoint->mapping)
     {
         hr = HRESULT_FROM_WIN32(GetLastError());

@@ -5488,7 +5488,8 @@ intGetTitleBarInfo(PWND pWindowObject, PTITLEBARINFO bti)
         {
             /* FIXME: Note this value should exists in pWindowObject for UserGetSystemMetrics(SM_CYCAPTION) and UserGetSystemMetrics(SM_CXSIZE) */
             bti->rcTitleBar.bottom += UserGetSystemMetrics(SM_CYCAPTION);
-            bti->rcTitleBar.left += UserGetSystemMetrics(SM_CXSIZE);
+            if (dwStyle & WS_SYSMENU)
+                bti->rcTitleBar.left += UserGetSystemMetrics(SM_CYSIZE);
         }
 
         if (dwStyle & WS_CAPTION)
@@ -6556,7 +6557,7 @@ NtUserGetMenuBarInfo(
 
    TRACE("Enter NtUserGetMenuBarInfo\n");
    RtlZeroMemory(&kmbi, sizeof(kmbi));
-   UserEnterShared();
+   UserEnterExclusive();
 
    if (!(pWnd = UserGetWindowObject(hwnd)))
    {

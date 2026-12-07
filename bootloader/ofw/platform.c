@@ -831,6 +831,19 @@ FwReadBootFile(
 }
 
 BOOLEAN
+FwRewriteBootFile(
+    _In_ PCWSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size)
+{
+    UNREFERENCED_PARAMETER(Path);
+    UNREFERENCED_PARAMETER(Data);
+    UNREFERENCED_PARAMETER(Size);
+    /* TODO: rewrite files on Open Firmware; until then a boot sequence in the store is not consumed */
+    return FALSE;
+}
+
+BOOLEAN
 FwWriteBootFile(
     _In_ PCWSTR Path,
     _In_reads_bytes_(Size) const VOID* Data,
@@ -1376,6 +1389,7 @@ OfwDetectMachine(VOID)
 
 BOOLEAN
 FwStartImage(
+    _In_z_ PCWSTR Path,
     _In_reads_bytes_(Size) PVOID Image,
     _In_ ULONG Size,
     _In_ PCWSTR LoadOptions,
@@ -1387,6 +1401,8 @@ FwStartImage(
     POFW_APPLICATION_ENTRY Entry;
     PUCHAR Base;
     ULONG ImageSize, Copy, i;
+
+    UNREFERENCED_PARAMETER(Path);
 
     *Cancelled = FALSE;
 

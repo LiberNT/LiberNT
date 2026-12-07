@@ -16,6 +16,7 @@
 typedef double (__cdecl *PUNARY_DOUBLE)(double);
 typedef float (__cdecl *PUNARY_FLOAT)(float);
 typedef double (__cdecl *PBINARY_DOUBLE)(double, double);
+typedef double (__cdecl *PCABS)(struct _complex);
 typedef float (__cdecl *PBINARY_FLOAT)(float, float);
 typedef void (__cdecl *PSET_USER_MATHERR)(int (__cdecl *)(struct _exception *));
 
@@ -112,36 +113,228 @@ static void CheckDomainErrors(HMODULE Module)
         errno = -1;
         Result = Log1p(-2.0);
         ok(Result != Result, "log1p(-2) returned %.17g instead of NaN\n", Result);
+        ok(!signbit(Result), "log1p(-2) returned a negative NaN\n");
         ok_long(errno, EDOM);
     }
 }
 
-static void CheckMatherrIsolation(HMODULE Module)
+static void CheckExpm1Matherr(HMODULE Module)
 {
     PSET_USER_MATHERR SetUserMatherr = (PSET_USER_MATHERR)(PVOID)RequireExport(Module, "__setusermatherr");
     PUNARY_DOUBLE Expm1 = (PUNARY_DOUBLE)(PVOID)RequireExport(Module, "expm1");
     double Result;
 
     if (!SetUserMatherr || !Expm1) return;
+    SetUserMatherr(MatherrCallback);
+
     ZeroMemory(&LastException, sizeof(LastException));
     MatherrCalls = 0;
     MatherrReturn = 0;
-    SetUserMatherr(MatherrCallback);
     errno = -1;
     Result = Expm1(1000.0);
     ok(Result > DBL_MAX, "expm1(1000) returned %.17g instead of infinity\n", Result);
     ok_long(errno, ERANGE);
-    ok_long(MatherrCalls, 0);
+    ok_long(MatherrCalls, 1);
+    ok_long(LastException.type, _OVERFLOW);
+    ok(LastException.name && !strcmp(LastException.name, "exp"), "expm1(1000) reported %s\n",
+       LastException.name ? LastException.name : "(null)");
+    ok(LastException.arg1 == 1000.0, "expm1(1000) reported arg1 %.17g\n", LastException.arg1);
+    ok(LastException.retval > DBL_MAX, "expm1(1000) reported retval %.17g\n", LastException.retval);
 
     MatherrCalls = 0;
     MatherrReturn = 1;
     MatherrResult = 42.0;
     errno = -1;
     Result = Expm1(1000.0);
-    ok(Result > DBL_MAX, "expm1 invoked the legacy matherr replacement and returned %.17g\n", Result);
-    ok_long(errno, ERANGE);
+    ok(Result > DBL_MAX, "expm1(1000) returned %.17g after a handled overflow\n", Result);
+    ok_long(errno, -1);
+    ok_long(MatherrCalls, 1);
+
+    ZeroMemory(&LastException, sizeof(LastException));
+    MatherrCalls = 0;
+    MatherrReturn = 0;
+    errno = -1;
+    Result = Expm1(-1000.0);
+    ok(Result == -1.0, "expm1(-1000) returned %.17g\n", Result);
+    ok_long(errno, -1);
+    ok_long(MatherrCalls, 1);
+    ok_long(LastException.type, _UNDERFLOW);
+    ok(LastException.name && !strcmp(LastException.name, "exp"), "expm1(-1000) reported %s\n",
+       LastException.name ? LastException.name : "(null)");
+    ok(LastException.retval == 0.0, "expm1(-1000) reported retval %.17g\n", LastException.retval);
+
+    MatherrCalls = 0;
+    MatherrReturn = 1;
+    errno = -1;
+    Result = Expm1(-1000.0);
+    ok(Result == -1.0, "expm1(-1000) returned %.17g after a handled underflow\n", Result);
+    ok_long(MatherrCalls, 1);
+
+    MatherrCalls = 0;
+    MatherrReturn = 0;
+    errno = -1;
+    Result = Expm1(-745.0);
+    ok(Result == -1.0, "expm1(-745) returned %.17g\n", Result);
+    ok_long(errno, -1);
+    ok_long(MatherrCalls, 0);
+
+    errno = -1;
+    Result = Expm1(709.78);
+    ok(Result > 1.79e308 && Result <= DBL_MAX, "expm1(709.78) returned %.17g\n", Result);
+    ok_long(errno, -1);
     ok_long(MatherrCalls, 0);
     SetUserMatherr(NULL);
+}
+
+static double DoubleFromBits(unsigned long long Bits)
+{
+    union
+    {
+        unsigned long long Bits;
+        double Value;
+    } Convert;
+
+    Convert.Bits = Bits;
+    return Convert.Value;
+}
+
+static void CheckLegacyCabs(HMODULE Module)
+{
+    PCABS Cabs = (PCABS)(PVOID)RequireExport(Module, "_cabs");
+    PSET_USER_MATHERR SetUserMatherr = (PSET_USER_MATHERR)(PVOID)RequireExport(Module, "__setusermatherr");
+    struct _complex Input;
+    double Result;
+
+    if (!Cabs) return;
+
+    Input.x = 3.0;
+    Input.y = 4.0;
+    errno = -1;
+    Result = Cabs(Input);
+    ok(Result == 5.0, "_cabs(3+4i) returned %.17g instead of 5\n", Result);
+    ok_long(errno, -1);
+
+    Input.x = -0.0;
+    Input.y = -0.0;
+    errno = -1;
+    Result = Cabs(Input);
+    ok(Result == 0.0, "_cabs(-0-0i) returned %.17g instead of zero\n", Result);
+    ok(!_dsign(Result), "_cabs(-0-0i) returned negative zero\n");
+    ok_long(errno, -1);
+
+    Input.x = DoubleFromBits(0x7fefffffffffffffULL);
+    Input.y = Input.x;
+    errno = 0;
+    Result = Cabs(Input);
+    ok(Result > DBL_MAX, "_cabs(DBL_MAX+DBL_MAXi) returned %.17g instead of infinity\n", Result);
+    ok_long(errno, ERANGE);
+
+    Input.x = DoubleFromBits(0x7ff0000000000000ULL);
+    Input.y = DoubleFromBits(0x7ff8000000000000ULL);
+    errno = -1;
+    Result = Cabs(Input);
+    ok(Result > DBL_MAX, "_cabs(inf+NaNi) returned %.17g instead of infinity\n", Result);
+    ok_long(errno, -1);
+
+    Input.x = DoubleFromBits(0x7ff8000000000000ULL);
+    Input.y = 1.0;
+    errno = -1;
+    Result = Cabs(Input);
+    ok(Result != Result, "_cabs(NaN+1i) returned %.17g instead of NaN\n", Result);
+    ok_long(errno, -1);
+
+    if (SetUserMatherr)
+    {
+        Input.x = DoubleFromBits(0x7fe8000000000000ULL);
+        Input.y = Input.x;
+        ZeroMemory(&LastException, sizeof(LastException));
+        MatherrCalls = 0;
+        MatherrReturn = 1;
+        MatherrResult = 42.0;
+        SetUserMatherr(MatherrCallback);
+        errno = -1;
+        Result = Cabs(Input);
+        SetUserMatherr(NULL);
+        ok(Result == 42.0, "_cabs returned %.17g instead of the matherr result\n", Result);
+        ok_long(errno, -1);
+        ok_long(MatherrCalls, 1);
+        ok(LastException.type == _OVERFLOW, "_cabs matherr type %d, expected _OVERFLOW\n", LastException.type);
+        ok(LastException.name != NULL && strcmp(LastException.name, "_hypot") == 0,
+           "_cabs matherr name %s, expected _hypot\n", LastException.name ? LastException.name : "(null)");
+    }
+}
+
+static float FloatFromBits(unsigned int Bits)
+{
+    union
+    {
+        unsigned int Bits;
+        float Value;
+    } Convert;
+
+    Convert.Bits = Bits;
+    return Convert.Value;
+}
+
+static unsigned int FloatBits(float Value)
+{
+    union
+    {
+        unsigned int Bits;
+        float Value;
+    } Convert;
+
+    Convert.Value = Value;
+    return Convert.Bits;
+}
+
+static void CheckFloatExpSpecials(HMODULE Module)
+{
+    PUNARY_FLOAT Exp;
+    PUNARY_FLOAT Exp2 = (PUNARY_FLOAT)(PVOID)RequireExport(Module, "exp2f");
+    unsigned int Bits;
+    float Input;
+    float Result;
+
+#ifdef _M_IX86
+    /* The x86 headers define expf inline over exp, so the DLL does not export it */
+    Exp = (PUNARY_FLOAT)(PVOID)GetProcAddress(Module, "expf");
+    ok(Exp == NULL, "expf is exported\n");
+    Exp = NULL;
+#else
+    Exp = (PUNARY_FLOAT)(PVOID)RequireExport(Module, "expf");
+#endif
+
+    if (Exp)
+    {
+        Input = FloatFromBits(0xff800000u);
+        errno = -1;
+        Result = Exp(Input);
+        ok(Result == 0.0f, "expf(-inf) returned %.9g instead of zero\n", Result);
+        ok(!_fdsign(Result), "expf(-inf) returned negative zero\n");
+        ok_long(errno, -1);
+    }
+
+    if (Exp2)
+    {
+        Input = FloatFromBits(0x7fc00000u);
+        _clearfp();
+        errno = -1;
+        Result = Exp2(Input);
+        ok_hex(FloatBits(Result), 0x7fc00000u);
+        ok_long(errno, -1);
+        ok_long(_statusfp(), 0);
+
+        /* The signaling NaN is copied as bits: returning it from a helper loads it into st(0) on x86, which quiets it */
+        Bits = 0x7f800001u;
+        memcpy(&Input, &Bits, sizeof(Input));
+        _clearfp();
+        errno = -1;
+        Result = Exp2(Input);
+        ok_hex(FloatBits(Result), 0x7fc00001u);
+        ok_long(errno, -1);
+        ok((_statusfp() & _SW_INVALID) != 0, "exp2f(sNaN) did not raise invalid\n");
+    }
 }
 
 START_TEST(C99Math)
@@ -191,5 +384,7 @@ START_TEST(C99Math)
     if (CopySignFloat) ok(CopySignFloat(3.0f, -0.0f) == -3.0f, "copysignf did not copy the sign\n");
 
     CheckDomainErrors(Module);
-    CheckMatherrIsolation(Module);
+    CheckExpm1Matherr(Module);
+    CheckLegacyCabs(Module);
+    CheckFloatExpSpecials(Module);
 }

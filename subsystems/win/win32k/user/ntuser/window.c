@@ -1752,17 +1752,7 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
-      if (!bChildren && !bNonImmersive && Desktop->spwndMessage)
-      {
-         pwlMessage = IntBuildHwndList(Desktop->spwndMessage->spwndChild,
-                                       IACE_LIST,
-                                       pti);
-         if (!pwlMessage)
-         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Quit;
-         }
-      }
+      /* TODO: list immersive windows when bNonImmersive is FALSE */
    }
    else if (!Parent)
    {
@@ -1786,17 +1776,7 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
-      if (!bNonImmersive && Desktop->spwndMessage)
-      {
-         pwlMessage = IntBuildHwndList(Desktop->spwndMessage->spwndChild,
-                                       IACE_LIST,
-                                       pti);
-         if (!pwlMessage)
-         {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Quit;
-         }
-      }
+      /* TODO: list immersive windows when bNonImmersive is FALSE */
    }
    else
    {
@@ -1954,7 +1934,7 @@ IntDefaultHeightMargin(BOOL Virtual)
 void FASTCALL
 IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
 {
-#define IS_DEFAULT(x)  ((x) == CW_USEDEFAULT || (x) == (SHORT)0x8000)
+#define IS_DEFAULT(x)  ((x) == CW_USEDEFAULT || (x) == 0x8000)
 
    /* default positioning for overlapped windows */
     if(!(Cs->style & (WS_POPUP | WS_CHILD)))
@@ -2202,7 +2182,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    pWnd->cbwndExtra = pWnd->pcls->cbwndExtra;
    pWnd->pActCtx = acbiBuffer;
 
-   if (pti->spDefaultImc && Class->atomClassName != gpsi->atomSysClass[ICLS_BUTTON])
+   if (pti->spDefaultImc && Class->atomNVClassName != gpsi->atomSysClass[ICLS_BUTTON])
       pWnd->hImc = UserHMGetHandle(pti->spDefaultImc);
 
    pWnd->InternalPos.MaxPos.x  = pWnd->InternalPos.MaxPos.y  = -1;
@@ -2215,11 +2195,14 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    }
    else
    {
-       pWnd->HideFocus = !SPITESTPREF(UPM_KEYBOARDCUES);
-       pWnd->HideAccel = !SPITESTPREF(UPM_KEYBOARDCUES);
+       /* A window that is no child starts with its cues shown: a dialog hides them itself */
+       pWnd->HideFocus = FALSE;
+       pWnd->HideAccel = FALSE;
    }
 
    InitializeListHead(&pWnd->ThreadListEntry);
+   InitializeListHead(&pWnd->PropListHead);
+   pWnd->PropListItems = 0;
    pWnd->head.pti->cWindows++;
 
    if (Class->spicn && !Class->spicnSm)
@@ -2344,9 +2327,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
          UserAddCallProcToClass(pWnd->pcls, CallProc);
       }
    }
-
-   InitializeListHead(&pWnd->PropListHead);
-   pWnd->PropListItems = 0;
 
    if (!(pWnd->style & (WS_CHILD | WS_POPUP)))
       pWnd->state |= WNDS_SENDSIZEMOVEMSGS;
@@ -2711,10 +2691,13 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    {
       if (ParentWindow != co_GetDesktopWindow(Window))
       {
-         Position.x += ParentWindow->rcClient.left;
-         Position.y += ParentWindow->rcClient.top;
+         Position.x = (LONG)((ULONG)Position.x + (ULONG)ParentWindow->rcClient.left);
+         Position.y = (LONG)((ULONG)Position.y + (ULONG)ParentWindow->rcClient.top);
       }
    }
+
+   Position.x = max(SHRT_MIN, min(Position.x, SHRT_MAX));
+   Position.y = max(SHRT_MIN, min(Position.y, SHRT_MAX));
 
    /* Send the WM_GETMINMAXINFO message */
    Size.cx = Cs->cx;
@@ -2728,6 +2711,9 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
       if (Size.cx < MinTrack.x) Size.cx = MinTrack.x;
       if (Size.cy < MinTrack.y) Size.cy = MinTrack.y;
    }
+
+   Size.cx = max(0, min(Size.cx, MAXUSHORT));
+   Size.cy = max(0, min(Size.cy, MAXUSHORT));
 
    Window->rcWindow.left = Position.x;
    Window->rcWindow.top = Position.y;
@@ -4311,7 +4297,8 @@ NtUserSetShellWindowEx(HWND hwndShell, HWND hwndListView)
 
    UserRegisterHotKey(WndShell, SC_TASKLIST, MOD_CONTROL, VK_ESCAPE);
 
-   UserReleaseBootDisplay();
+   if (WinStaObject == UserGetDisplayInputWindowStation())
+      UserReleaseBootDisplay();
 
    UserDerefObjectCo(WndShell);
 

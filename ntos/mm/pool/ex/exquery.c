@@ -32,6 +32,10 @@ ExQueryPoolBlockSize(
     if (Heap == NULL || !PoolHeapQuery(Heap, PoolBlock, &Info))
         return PAGE_SIZE;
 
+#ifdef KERNEL_ASAN
+    *QuotaCharged = (Info.Flags & EX_POOL_BLOCK_QUOTA) != 0;
+    return *((SIZE_T *)((UCHAR *)PoolBlock + Info.Size) - 2);
+#else
     if (Info.Flags & EX_POOL_BLOCK_QUOTA)
     {
         *QuotaCharged = TRUE;
@@ -39,6 +43,7 @@ ExQueryPoolBlockSize(
     }
 
     return Info.Size;
+#endif
 }
 
 VOID

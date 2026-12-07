@@ -3778,6 +3778,12 @@ EnableDeviceInstance(
         ClearDeviceStatus(pszDeviceInstance, DN_HAS_PROBLEM, ulProblem);
     }
 
+    if (GetDeviceStatus(pszDeviceInstance, &ulStatus, &ulProblem) == CR_SUCCESS &&
+        (ulStatus & DN_NEED_RESTART))
+    {
+        ClearDeviceStatus(pszDeviceInstance, DN_NEED_RESTART, 0);
+    }
+
     RtlInitUnicodeString(&ControlData.DeviceInstance, pszDeviceInstance);
     Status = NtPlugPlayControl(PlugPlayControlStartDevice, &ControlData, sizeof(ControlData));
     if (!NT_SUCCESS(Status))
@@ -4540,6 +4546,10 @@ PNP_RequestDeviceEject(
     if (pszVetoName != NULL && ulNameLength > 0)
         *pszVetoName = UNICODE_NULL;
 
+    ret = CheckDeviceEjectable(pszDeviceID, pVetoType, pszVetoName, ulNameLength);
+    if (ret != CR_SUCCESS)
+        return ret;
+
     ret = QueryRemovalApplications(pszDeviceID, &Devices, pVetoType, pszVetoName, ulNameLength);
     if (ret != CR_SUCCESS)
         return ret;
@@ -4554,6 +4564,8 @@ PNP_RequestDeviceEject(
     Status = NtPlugPlayControl(PlugPlayControlQueryAndRemoveDevice,
                                &PlugPlayData,
                                sizeof(PlugPlayData));
+    if (pVetoType != NULL)
+        *pVetoType = PlugPlayData.VetoType;
     if (!NT_SUCCESS(Status))
     {
         ret = NtStatusToCrError(Status);
@@ -6517,7 +6529,7 @@ PNP_RegisterNotification(
     PNOTIFY_ENTRY pNotifyData = NULL;
     DWORD ret = CR_SUCCESS;
 
-    DPRINT1("PNP_RegisterNotification(%p %p '%S' %p %lu 0x%lx %p %lx %p)\n",
+    DPRINT("PNP_RegisterNotification(%p %p '%S' %p %lu 0x%lx %p %lx %p)\n",
            hBinding, hRecipient, pszName, pNotificationFilter,
            ulNotificationFilterSize, ulFlags, pNotifyHandle, ulProcessId, pulUnknown9);
 
@@ -6539,7 +6551,7 @@ PNP_RegisterNotification(
 
     if (((PDEV_BROADCAST_HDR)pNotificationFilter)->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE)
     {
-        DPRINT1("DBT_DEVTYP_DEVICEINTERFACE\n");
+        DPRINT("DBT_DEVTYP_DEVICEINTERFACE\n");
         pBroadcastDeviceInterface = (PDEV_BROADCAST_DEVICEINTERFACE_W)pNotificationFilter;
 
         if ((ulNotificationFilterSize < sizeof(DEV_BROADCAST_DEVICEINTERFACE_W)) ||

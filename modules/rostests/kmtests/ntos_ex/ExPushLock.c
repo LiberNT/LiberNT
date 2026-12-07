@@ -6,7 +6,7 @@
 
 #include <kmt_test.h>
 
-#ifdef _M_ARM64
+#ifdef _WIN64
 
 #define ADDRESS_PUSH_LOCK_WAKE_ROUNDS 16
 
@@ -210,10 +210,10 @@ TestAddressPushLockWake(VOID)
 
 START_TEST(ExPushLock)
 {
-#ifdef _M_ARM64
+#ifdef _WIN64
     TestAddressPushLockImmediateBehavior();
     TestAddressPushLockWake();
 #else
-    skip(TRUE, "ExBlockOnAddressPushLock is currently exposed for ARM64\n");
+    skip(TRUE, "ExBlockOnAddressPushLock is exported by 64-bit kernels only\n");
 #endif
 }
