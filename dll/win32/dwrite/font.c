@@ -1621,11 +1621,13 @@ static int fontface_get_gdi_design_advance(struct dwrite_fontface *fontface, DWR
     return fontface_convert_gdi_metric(advance, ppem, fontface->metrics.designUnitsPerEm);
 }
 
-static INT32 fontface_get_sheared_gdi_width(struct dwrite_fontface *fontface, float size, INT32 advance)
+static INT32 fontface_get_sheared_gdi_width(struct dwrite_fontface *fontface, float size, INT32 advance,
+        BOOL fractional)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
+    unsigned int grid = fractional ? 16 : 1;
     float scaler_ppem = fontface->force_integer_ppem ? fontface_get_gdi_ppem(size) : size;
-    double pixels = floor(fontface_scale_gdi_metric(advance, scaler_ppem, upem) * 16.0 + 0.5) / 16.0;
+    double pixels = floor(fontface_scale_gdi_metric(advance, scaler_ppem, upem) * grid + 0.5) / grid;
 
     if (pixels && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
         ++pixels;
@@ -1767,7 +1769,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f;
     FLOAT sheared_height_size = 0.0f, sheared_width_size = 0.0f;
     BOOL use_design_origin, use_cff_design_metrics, use_cff_simulated_metrics, use_cff_advance, fit_bearings;
-    BOOL nonuniform = FALSE;
+    BOOL nonuniform = FALSE, fractional_width = FALSE;
     BOOL cff = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
     BOOL cff_sideways_oblique = cff && is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE);
     HRESULT hr = S_OK;
@@ -1799,9 +1801,12 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
             m->m11 > 0.0f && m->m22 > 0.0f && isfinite(m->m11) && isfinite(m->m22))
     {
         sheared_height_size = emSize * (ppdip * (is_sideways ? m->m11 : m->m22));
-        if ((fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE) &&
-                (is_sideways ? m->m21 : m->m12))
-            sheared_width_size = emSize * (ppdip * (is_sideways ? m->m22 : m->m11));
+        if (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE)
+        {
+            if (!is_sideways || m->m21 || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                sheared_width_size = emSize * (ppdip * (is_sideways ? m->m22 : m->m11));
+            fractional_width = is_sideways ? m->m21 != 0.0f : m->m12 != 0.0f || use_gdi_natural;
+        }
     }
     scale = size / fontface->metrics.designUnitsPerEm;
     mode = use_gdi_natural ? DWRITE_MEASURING_MODE_GDI_NATURAL : DWRITE_MEASURING_MODE_GDI_CLASSIC;
@@ -1821,7 +1826,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         if (use_cff_advance)
             ret->advanceWidth = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_origin);
         else if (sheared_width_size > 0.0f && isfinite(sheared_width_size) && fontface->metrics.designUnitsPerEm)
-            ret->advanceWidth = fontface_get_sheared_gdi_width(fontface, sheared_width_size, original.gdi_advance_width);
+            ret->advanceWidth = fontface_get_sheared_gdi_width(fontface, sheared_width_size, original.gdi_advance_width,
+                    fractional_width);
         else
             ret->advanceWidth = fontface_get_gdi_design_advance(fontface, mode, advance_size, glyphs[i], is_sideways);
 
