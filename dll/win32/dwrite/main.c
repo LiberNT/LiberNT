@@ -1443,7 +1443,7 @@ static HRESULT WINAPI dwritefactory_CreateMonitorRenderingParams(IDWriteFactory7
         cleartype = monitor_rendering_value(HKEY_CURRENT_USER, key, L"ClearTypeLevel", cleartype, 0, 100);
     }
 
-    hr = IDWriteFactory7_CreateCustomRenderingParams(iface, gamma / 1000.0f, contrast / 100.0f,
+    hr = IDWriteFactory7_CreateCustomRenderingParams(iface, gamma * 0.001f, contrast / 100.0f,
         1.0f, cleartype / 100.0f, geometry, DWRITE_RENDERING_MODE1_DEFAULT,
         DWRITE_GRID_FIT_MODE_DEFAULT, &params3);
     if (SUCCEEDED(hr)) *params = (IDWriteRenderingParams *)params3;

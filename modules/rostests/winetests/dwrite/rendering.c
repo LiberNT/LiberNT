@@ -60,7 +60,7 @@ START_TEST(rendering)
             if (params)
             {
                 float actual = IDWriteRenderingParams_GetGamma(params);
-                ok(actual > 1.799f && actual < 1.801f, "monitor gamma %f, expected 1.8\n", actual);
+                ok(actual == 1.80000007f, "monitor gamma %.9g, expected %.9g\n", actual, 1.80000007f);
                 IDWriteRenderingParams_Release(params);
             }
         }
