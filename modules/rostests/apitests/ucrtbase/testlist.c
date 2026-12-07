@@ -56,6 +56,7 @@ extern void func_stdio_wformat_out(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
 extern void func_stdio_vformat_out(void);
+extern void func_stdio_secure_vformat_out(void);
 extern void func_stdlib_integer_locale(void);
 extern void func_stdlib_numeric_locale(void);
 extern void func_stdlib_simple_numeric(void);
@@ -984,6 +985,7 @@ const struct test winetest_testlist[] =
     { "stdio_wformat_in", func_stdio_wformat_in },
     { "stdio_vformat_in", func_stdio_vformat_in },
     { "stdio_vformat_out", func_stdio_vformat_out },
+    { "stdio_secure_vformat_out", func_stdio_secure_vformat_out },
     { "stdlib_integer_locale", func_stdlib_integer_locale },
     { "stdlib_numeric_locale", func_stdlib_numeric_locale },
     { "stdlib_simple_numeric", func_stdlib_simple_numeric },
