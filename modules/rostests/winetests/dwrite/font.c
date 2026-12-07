@@ -6069,6 +6069,107 @@ static void test_sideways_alpha_sample(IDWriteFactory3 *factory, IDWriteFontFace
             "Sideways texture differed from the rotated glyph.\n");
 }
 
+static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
+{
+    static const BYTE top[] = {38, 113, 189, 227, 227, 227, 227, 227, 151, 76, 0, 0};
+    static const BYTE bottom[] = {5, 14, 24, 28, 28, 28, 28, 28, 19, 9, 0, 0};
+    static const struct
+    {
+        UINT32 character;
+        float origin_x, origin_y;
+        RECT bounds;
+        BYTE row[12];
+        const BYTE *top, *bottom;
+        UINT32 second_character;
+        float second_offset;
+    }
+    cases[] =
+    {
+        {'A', 0.0f, 0.0f, {0, -8, 4, 0}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0}},
+        {'A', 0.1875f, 0.0f, {0, -8, 4, 0}, {0, 85, 170, 255, 255, 255, 255, 255, 213, 128, 43, 0}},
+        {'A', 0.75f, 0.0f, {1, -8, 5, 0}, {85, 170, 255, 255, 255, 255, 255, 213, 128, 43, 0, 0}},
+        {'g', 0.03125f, 0.0f, {0, -8, 1, 0}, {85, 85, 85}},
+        {'g', 0.53125f, 0.0f, {0, -8, 2, 0}, {0, 43, 85, 85, 43, 0}},
+        {'A', 0.0f, 0.1875f, {0, -8, 4, 1}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0}, top, bottom},
+        {'A', 0.0f, 0.0f, {0, -8, 4, 0}, {43, 128, 213, 255, 255, 255, 255, 255, 255, 170, 85, 0},
+                NULL, NULL, 'g', 2.625f},
+    };
+    const DWRITE_TEXTURE_TYPE type = DWRITE_TEXTURE_CLEARTYPE_3x1;
+    const float advances[2] = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    IDWriteFontFile *file;
+    IDWriteFontFace *face;
+    DWRITE_GLYPH_OFFSET offsets[2] = {{0}};
+    DWRITE_GLYPH_RUN run;
+    unsigned int i, row, width, height;
+    BYTE pixels[108];
+    BOOL match;
+    UINT16 glyphs[2];
+    HRSRC resource;
+    RECT bounds;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(16), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "ClearType rectangle fixture is missing.\n");
+    if (!resource) return;
+    hr = IDWriteFactory3_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the ClearType rectangle loader returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFactory3_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the ClearType rectangle font returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+    hr = IDWriteFactory3_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+            DWRITE_FONT_SIMULATIONS_NONE, &face);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the ClearType rectangle face returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    run = (DWRITE_GLYPH_RUN){ .fontFace = face, .fontEmSize = 16.0f, .glyphIndices = glyphs,
+            .glyphAdvances = advances, .glyphOffsets = offsets };
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const UINT32 characters[] = {cases[i].character, cases[i].second_character};
+
+        run.glyphCount = cases[i].second_character ? 2 : 1;
+        offsets[1].advanceOffset = cases[i].second_offset;
+        memset(glyphs, 0, sizeof(glyphs));
+        hr = IDWriteFontFace_GetGlyphIndices(face, characters, run.glyphCount, glyphs);
+        ok(hr == S_OK && glyphs[0] && (run.glyphCount == 1 || glyphs[1]),
+                "ClearType rectangle case %u glyphs %u and %u returned %#lx.\n", i, glyphs[0], glyphs[1], hr);
+        if (FAILED(hr) || !glyphs[0] || (run.glyphCount == 2 && !glyphs[1])) continue;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
+                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE, cases[i].origin_x, cases[i].origin_y, &analysis);
+        ok(hr == S_OK, "ClearType rectangle case %u analysis returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, type, &bounds);
+        ok(hr == S_OK && EqualRect(&bounds, &cases[i].bounds),
+                "ClearType rectangle case %u bounds %s returned %#lx.\n", i, wine_dbgstr_rect(&bounds), hr);
+        width = (cases[i].bounds.right - cases[i].bounds.left) * 3;
+        height = cases[i].bounds.bottom - cases[i].bounds.top;
+        hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &cases[i].bounds, pixels, width * height);
+        ok(hr == S_OK, "ClearType rectangle case %u texture returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            match = TRUE;
+            for (row = 0; row < height; ++row)
+            {
+                const BYTE *expected = cases[i].row;
+
+                if (!row && cases[i].top) expected = cases[i].top;
+                if (row == height - 1 && cases[i].bottom) expected = cases[i].bottom;
+                match &= !memcmp(pixels + row * width, expected, width);
+            }
+            ok(match, "ClearType rectangle case %u had unexpected channel coverage.\n", i);
+        }
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+    IDWriteFontFace_Release(face);
+
+unregister_loader:
+    IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
+}
+
 static void test_sideways_alpha_analysis(IDWriteFactory3 *factory)
 {
     IDWriteFontFace *regular, *oblique;
@@ -6574,6 +6675,7 @@ static void test_CreateGlyphRunAnalysis(void)
 
         test_downsampled_cleartype_analysis(factory3, &run);
         test_sideways_alpha_analysis(factory3);
+        test_cleartype_rectangle_coverage(factory3);
 
         IDWriteFactory3_Release(factory3);
     }
