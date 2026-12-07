@@ -451,6 +451,7 @@ search_lfind.c
     stdio_secure_counted_in.c
     stdio_secure_vformat_out_locale.c
     stdio_secure_vformat_in_locale.c
+    stdio_secure_counted_in_locale.c
     stdlib_integer_locale.c
     stdlib_numeric_locale.c
     stdlib_simple_numeric.c
