@@ -6069,6 +6069,89 @@ static void test_sideways_alpha_sample(IDWriteFactory3 *factory, IDWriteFontFace
             "Sideways texture differed from the rotated glyph.\n");
 }
 
+static void test_cff_downsampled_origin(IDWriteFactory3 *factory)
+{
+    static const struct
+    {
+        FLOAT x;
+        RECT bounds;
+        BYTE first, last;
+    }
+    cases[] =
+    {
+        {-0.75f, {1, -18, 20, 0}, 64, 64},
+        {-0.25f, {2, -18, 20, 0}, 191, 191},
+        {0.0f, {2, -18, 20, 0}, 191, 191},
+        {0.25f, {2, -18, 21, 0}, 64, 64},
+        {0.75f, {3, -18, 21, 0}, 191, 191},
+    };
+    const UINT32 character = 'A';
+    const FLOAT advance = 0.0f;
+    IDWriteGlyphRunAnalysis *analysis;
+    IDWriteFontFile *file;
+    IDWriteFontFace *face;
+    DWRITE_GLYPH_RUN run = {0};
+    BYTE pixels[19 * 18];
+    HRSRC resource;
+    RECT bounds = {0};
+    UINT16 glyph = 0;
+    unsigned int i, width;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(6), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "CFF fixture is missing.\n");
+    if (!resource) return;
+    hr = IDWriteFactory3_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the CFF loader returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IDWriteFactory3_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the CFF fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+    hr = IDWriteFactory3_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_CFF, 1, &file, 0,
+            DWRITE_FONT_SIMULATIONS_NONE, &face);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the CFF fixture face returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    hr = IDWriteFontFace_GetGlyphIndices(face, &character, 1, &glyph);
+    ok(hr == S_OK && glyph, "Getting the CFF glyph returned %#lx, glyph %u.\n", hr, glyph);
+    if (FAILED(hr) || !glyph) goto release_face;
+
+    run.fontFace = face;
+    run.fontEmSize = 44.0f;
+    run.glyphCount = 1;
+    run.glyphIndices = &glyph;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
+                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, cases[i].x, 0.0f, &analysis);
+        ok(hr == S_OK, "Creating the CFF analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds);
+        ok(hr == S_OK && EqualRect(&bounds, &cases[i].bounds),
+                "CFF texture %u returned %#lx, bounds %s, expected %s.\n", i, hr,
+                wine_dbgstr_rect(&bounds), wine_dbgstr_rect(&cases[i].bounds));
+        hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1,
+                &cases[i].bounds, pixels, sizeof(pixels));
+        ok(hr == S_OK, "Reading the CFF texture %u returned %#lx.\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            width = cases[i].bounds.right - cases[i].bounds.left;
+            ok(pixels[width] == cases[i].first && pixels[2 * width - 1] == cases[i].last,
+                    "CFF texture %u had edge alpha %u/%u, expected %u/%u.\n",
+                    i, pixels[width], pixels[2 * width - 1], cases[i].first, cases[i].last);
+        }
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+
+release_face:
+    IDWriteFontFace_Release(face);
+unregister_loader:
+    IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
+}
+
 static void test_rectangle_coverage(IDWriteFactory3 *factory)
 {
     static const BYTE top[] = {38, 113, 189, 227, 227, 227, 227, 227, 151, 76, 0, 0};
@@ -6734,6 +6817,7 @@ static void test_CreateGlyphRunAnalysis(void)
         test_downsampled_cleartype_analysis(factory3, &run);
         test_sideways_alpha_analysis(factory3);
         test_rectangle_coverage(factory3);
+        test_cff_downsampled_origin(factory3);
 
         IDWriteFactory3_Release(factory3);
     }
