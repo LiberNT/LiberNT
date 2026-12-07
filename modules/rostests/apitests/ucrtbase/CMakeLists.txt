@@ -310,6 +310,7 @@ list(APPEND SOURCE
     stdio_open_close.c
     stdio_file_management.c
     stdio_stream_state.c
+    stdio_format_out.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
