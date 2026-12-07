@@ -44,6 +44,7 @@ static const WCHAR KsecSp800108Algorithm[] = L"SP800_108_CTR_HMAC";
 typedef enum _KSEC_BCRYPT_ALGORITHM_ID
 {
     KsecAlgInvalid,
+    KsecAlgSha1,
     KsecAlgSha256,
     KsecAlgSha384,
     KsecAlgSha512,
@@ -144,6 +145,7 @@ typedef struct _KSEC_BCRYPT_ALLOCATION
     ULONG Magic;
 } KSEC_BCRYPT_ALLOCATION;
 
+extern const SYMCRYPT_OID SymCryptSha1OidList[2];
 extern const SYMCRYPT_OID SymCryptSha256OidList[2];
 extern const SYMCRYPT_OID SymCryptSha384OidList[2];
 extern const SYMCRYPT_OID SymCryptSha512OidList[2];
@@ -426,6 +428,7 @@ KsecAlgorithmName(
 {
     switch (Id)
     {
+        case KsecAlgSha1: return BCRYPT_SHA1_ALGORITHM;
         case KsecAlgSha256: return BCRYPT_SHA256_ALGORITHM;
         case KsecAlgSha384: return BCRYPT_SHA384_ALGORITHM;
         case KsecAlgSha512: return BCRYPT_SHA512_ALGORITHM;
@@ -448,7 +451,7 @@ KsecAlgorithmIdFromName(
 {
     KSEC_BCRYPT_ALGORITHM_ID Id;
 
-    for (Id = KsecAlgSha256; Id <= KsecAlgEcdhP256; ++Id)
+    for (Id = KsecAlgSha1; Id <= KsecAlgEcdhP256; ++Id)
     {
         if (KsecEqualWideString(Name, KsecAlgorithmName(Id)))
             return Id;
@@ -462,6 +465,7 @@ KsecSymCryptHash(
 {
     switch (Id)
     {
+        case KsecAlgSha1: return SymCryptSha1Algorithm;
         case KsecAlgSha256: return SymCryptSha256Algorithm;
         case KsecAlgSha384: return SymCryptSha384Algorithm;
         case KsecAlgSha512: return SymCryptSha512Algorithm;
@@ -474,6 +478,8 @@ KsecSymCryptMacFromName(
     _In_reads_bytes_(Size) PCWSTR Name,
     _In_ ULONG Size)
 {
+    if (KsecEqualWideBuffer(Name, Size, BCRYPT_SHA1_ALGORITHM))
+        return SymCryptHmacSha1Algorithm;
     if (KsecEqualWideBuffer(Name, Size, BCRYPT_SHA256_ALGORITHM))
         return SymCryptHmacSha256Algorithm;
     if (KsecEqualWideBuffer(Name, Size, BCRYPT_SHA384_ALGORITHM))
@@ -489,6 +495,7 @@ KsecHashLength(
 {
     switch (Id)
     {
+        case KsecAlgSha1: return SYMCRYPT_SHA1_RESULT_SIZE;
         case KsecAlgSha256: return SYMCRYPT_SHA256_RESULT_SIZE;
         case KsecAlgSha384: return SYMCRYPT_SHA384_RESULT_SIZE;
         case KsecAlgSha512: return SYMCRYPT_SHA512_RESULT_SIZE;
@@ -503,6 +510,7 @@ KsecHashBlockLength(
 {
     switch (Id)
     {
+        case KsecAlgSha1: return SYMCRYPT_SHA1_INPUT_BLOCK_SIZE;
         case KsecAlgSha256: return SYMCRYPT_SHA256_INPUT_BLOCK_SIZE;
         case KsecAlgSha384: return SYMCRYPT_SHA384_INPUT_BLOCK_SIZE;
         case KsecAlgSha512: return SYMCRYPT_SHA512_INPUT_BLOCK_SIZE;
@@ -511,12 +519,16 @@ KsecHashBlockLength(
     }
 }
 
+static const KSEC_BCRYPT_ALGORITHM KsecPseudoSha1 =
+    {{KSEC_MAGIC_ALGORITHM, 0}, KsecAlgSha1, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoSha256 =
     {{KSEC_MAGIC_ALGORITHM, 0}, KsecAlgSha256, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoSha384 =
     {{KSEC_MAGIC_ALGORITHM, 0}, KsecAlgSha384, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoSha512 =
     {{KSEC_MAGIC_ALGORITHM, 0}, KsecAlgSha512, KsecChainCbc};
+static const KSEC_BCRYPT_ALGORITHM KsecPseudoHmacSha1 =
+    {{KSEC_MAGIC_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG}, KsecAlgSha1, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoHmacSha256 =
     {{KSEC_MAGIC_ALGORITHM, BCRYPT_ALG_HANDLE_HMAC_FLAG}, KsecAlgSha256, KsecChainCbc};
 static const KSEC_BCRYPT_ALGORITHM KsecPseudoHmacSha384 =
@@ -550,9 +562,11 @@ KsecGetPseudoAlgorithm(
 {
     switch ((ULONG_PTR)Handle)
     {
+        case (ULONG_PTR)BCRYPT_SHA1_ALG_HANDLE: return &KsecPseudoSha1;
         case (ULONG_PTR)BCRYPT_SHA256_ALG_HANDLE: return &KsecPseudoSha256;
         case (ULONG_PTR)BCRYPT_SHA384_ALG_HANDLE: return &KsecPseudoSha384;
         case (ULONG_PTR)BCRYPT_SHA512_ALG_HANDLE: return &KsecPseudoSha512;
+        case (ULONG_PTR)BCRYPT_HMAC_SHA1_ALG_HANDLE: return &KsecPseudoHmacSha1;
         case (ULONG_PTR)BCRYPT_HMAC_SHA256_ALG_HANDLE: return &KsecPseudoHmacSha256;
         case (ULONG_PTR)BCRYPT_HMAC_SHA384_ALG_HANDLE: return &KsecPseudoHmacSha384;
         case (ULONG_PTR)BCRYPT_HMAC_SHA512_ALG_HANDLE: return &KsecPseudoHmacSha512;
@@ -1357,6 +1371,8 @@ static PCSYMCRYPT_HASH
 KsecHashFromWideString(
     _In_opt_ PCWSTR Name)
 {
+    if (KsecEqualWideString(Name, BCRYPT_SHA1_ALGORITHM))
+        return SymCryptSha1Algorithm;
     if (KsecEqualWideString(Name, BCRYPT_SHA256_ALGORITHM))
         return SymCryptSha256Algorithm;
     if (KsecEqualWideString(Name, BCRYPT_SHA384_ALGORITHM))
@@ -2177,7 +2193,9 @@ KsecGetRsaOid(
     *OidCount = 0;
     if (HashName == NULL)
         return STATUS_SUCCESS;
-    if (KsecEqualWideString(HashName, BCRYPT_SHA256_ALGORITHM))
+    if (KsecEqualWideString(HashName, BCRYPT_SHA1_ALGORITHM))
+        *Oids = SymCryptSha1OidList;
+    else if (KsecEqualWideString(HashName, BCRYPT_SHA256_ALGORITHM))
         *Oids = SymCryptSha256OidList;
     else if (KsecEqualWideString(HashName, BCRYPT_SHA384_ALGORITHM))
         *Oids = SymCryptSha384OidList;
@@ -2604,6 +2622,18 @@ NTSTATUS
 NTAPI
 KsecInitializeBCrypt(VOID)
 {
+    static const UCHAR Sha1Abc[] =
+    {
+        0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a,
+        0xba, 0x3e, 0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c,
+        0x9c, 0xd0, 0xd8, 0x9d
+    };
+    static const UCHAR HmacSha1QuickFox[] =
+    {
+        0xde, 0x7c, 0x9b, 0x85, 0xb8, 0xb7, 0x8a, 0xa6,
+        0xbc, 0x8a, 0x7a, 0x36, 0xf7, 0x0a, 0x90, 0x70,
+        0x1c, 0x9d, 0xb4, 0xd9
+    };
     static const UCHAR Sha256Abc[] =
     {
         0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
@@ -2635,6 +2665,28 @@ KsecInitializeBCrypt(VOID)
     NTSTATUS Status;
 
     SymCryptInit();
+
+    Status = KsecBcryptHashKnownAnswer(BCRYPT_SHA1_ALGORITHM,
+                                       0,
+                                       NULL,
+                                       0,
+                                       Abc,
+                                       sizeof(Abc),
+                                       Sha1Abc,
+                                       sizeof(Sha1Abc));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = KsecBcryptHashKnownAnswer(BCRYPT_SHA1_ALGORITHM,
+                                       BCRYPT_ALG_HANDLE_HMAC_FLAG,
+                                       HmacKey,
+                                       sizeof(HmacKey),
+                                       QuickFox,
+                                       sizeof(QuickFox) - 1,
+                                       HmacSha1QuickFox,
+                                       sizeof(HmacSha1QuickFox));
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Status = KsecBcryptHashKnownAnswer(BCRYPT_SHA256_ALGORITHM,
                                        0,
@@ -2680,6 +2732,6 @@ KsecInitializeBCrypt(VOID)
     if (!NT_SUCCESS(Status))
         return Status;
 
-    DPRINT("KSECDD: kernel BCrypt provider initialized; SHA-256, HMAC-SHA-256 and AES-CMAC (plain/MAC flag) KATs passed\n");
+    DPRINT("KSECDD: kernel BCrypt provider initialized; SHA-1, SHA-256, HMAC and AES-CMAC KATs passed\n");
     return STATUS_SUCCESS;
 }
