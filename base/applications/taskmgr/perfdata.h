@@ -58,6 +58,7 @@ ULONG	PerfDataGetProcessorUsage(void);
 ULONG	PerfDataGetProcessorSystemUsage(void);
 ULONG	PerfDataGetProcessorCount(void);
 ULONG	PerfDataGetProcessorUsagePerCpu(ULONG Cpu);
+ULONG	PerfDataGetProcessorSystemUsagePerCpu(ULONG Cpu);
 
 BOOL	PerfDataGetImageName(ULONG Index, LPWSTR lpImageName, ULONG nMaxCount);
 ULONG	PerfDataGetProcessId(ULONG Index);

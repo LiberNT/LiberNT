@@ -32,6 +32,7 @@ typedef struct _SHOT
     INT Edges;
     BOOL LeftIsGap;
     BOOL HighUsage;
+    BOOL KernelPlot;
 } SHOT;
 
 static const WCHAR g_SettingsKey[] = L"Software\\ReactOS\\TaskManager";
@@ -248,6 +249,18 @@ Capture(SHOT *Shot)
             }
         }
 
+        for (x = 0; x < Client.right && !Shot->KernelPlot; x++)
+        {
+            for (y = Client.bottom / 2; y < Client.bottom; y++)
+            {
+                if (GetPixel(Memory, x, y) == KERNEL_PLOT_COLOR)
+                {
+                    Shot->KernelPlot = TRUE;
+                    break;
+                }
+            }
+        }
+
         SelectObject(Memory, Previous);
     }
 
@@ -317,6 +330,12 @@ RecordBusyProcessors(DWORD Processors)
         CloseHandle(Threads[i]);
 }
 
+static BOOL
+KernelTimesShown(VOID)
+{
+    return (GetMenuState(GetMenu(g_Main), ID_VIEW_SHOWKERNELTIMES, MF_BYCOMMAND) & MF_CHECKED) != 0;
+}
+
 static VOID
 ResizeMainWindow(INT Wider, INT Taller)
 {
@@ -368,7 +387,13 @@ START_TEST(cpuhistory)
     ok(!Shot.LeftIsGap, "one graph per CPU: the first graph does not start at the left edge\n");
     ok(PerCpuEdges != 0, "one graph per CPU: the graphs have no edge\n");
 
+    if (!KernelTimesShown())
+        Command(ID_VIEW_SHOWKERNELTIMES);
+    ok(KernelTimesShown(), "the kernel times are not shown\n");
+
     RecordBusyProcessors(System.dwNumberOfProcessors);
+    Capture(&Shot);
+    ok(Shot.KernelPlot, "one graph per CPU: the kernel times of busy processors are not drawn\n");
 
     Command(ID_VIEW_CPUHISTORY_ONEGRAPHALL);
     ok(WaitForGaps(FALSE, &Shot), "one graph, all CPUs: %d pixels of the separations are left\n", Shot.Gaps);

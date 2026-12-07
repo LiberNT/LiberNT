@@ -52,6 +52,7 @@ typedef struct _PERF_USAGE_SAMPLE
     BYTE  AvailableMemory;
     ULONG CpuCount;
     BYTE  PerCpu[64];
+    BYTE  PerCpuKernel[64];
 } PERF_USAGE_SAMPLE;
 
 static int nPerformancePageWidth;
@@ -128,7 +129,8 @@ PerformancePageWndProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
             if (Sample->CpuCount > 1)
             {
                 GraphCtrl_AddPointsPerCpu(&PerformancePageCpuUsageHistoryGraph,
-                                          Sample->CpuUsage, Sample->CpuKernelUsage, Sample->PerCpu, Sample->CpuCount,
+                                          Sample->CpuUsage, Sample->CpuKernelUsage, Sample->PerCpu, Sample->PerCpuKernel,
+                                          Sample->CpuCount,
                                           TaskManagerSettings.CPUHistory_OneGraphPerCPU);
             }
             else
@@ -481,7 +483,10 @@ DWORD WINAPI PerformancePageRefreshThread(PVOID Parameter)
             Sample.AvailableMemory = (BYTE)nBarsUsed2;
             Sample.CpuCount = min(PerfDataGetProcessorCount(), (ULONG)_countof(Sample.PerCpu));
             for (Cpu = 0; Cpu < Sample.CpuCount; Cpu++)
+            {
                 Sample.PerCpu[Cpu] = (BYTE)PerfDataGetProcessorUsagePerCpu(Cpu);
+                Sample.PerCpuKernel[Cpu] = (BYTE)PerfDataGetProcessorSystemUsagePerCpu(Cpu);
+            }
 
             SendMessageW(hPerformancePage, PM_ADD_USAGE, 0, (LPARAM)&Sample);
         }

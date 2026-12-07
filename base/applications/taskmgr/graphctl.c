@@ -228,7 +228,7 @@ GraphCtrl_EnablePerCpu(PTM_GRAPH_CONTROL inst, UINT32 nCpus)
         HeapFree(GetProcessHeap(), 0, inst->CpuBuffer);
 
     inst->CpuBuffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
-                                inst->NumberOfPoints * nCpus);
+                                inst->NumberOfPoints * nCpus * NUM_PLOTS);
     if (!inst->CpuBuffer)
     {
         inst->CpuSeries = 0;
@@ -307,6 +307,30 @@ GraphCtrl_PerCpuDrawPaneStatic(PTM_GRAPH_CONTROL inst, const RECT *pc)
 }
 
 static void
+GraphCtrl_PerCpuDrawPlot(PTM_GRAPH_CONTROL inst, const BYTE *t, const RECT *pc, HPEN hPen)
+{
+    HDC  hdcg = inst->hdcGraph;
+    INT  CellH = pc->bottom - pc->top;
+    INT  x, y;
+    UINT j, i;
+
+    SelectObject(hdcg, hPen);
+    x = pc->right - 2;
+    j = inst->CurrIndex;
+    y = pc->bottom - 2 - (*(t + j) * (CellH - 3)) / 100;
+    MoveToEx(hdcg, x, y, NULL);
+    for (i = 0; i < inst->NumberOfPoints && x > pc->left + 1; i++)
+    {
+        j = (j ? j : inst->NumberOfPoints) - 1;
+        y = pc->bottom - 2 - (*(t + j) * (CellH - 3)) / 100;
+        x -= PLOT_SHIFT;
+        if (x < pc->left + 1)
+            x = pc->left + 1;
+        LineTo(hdcg, x, y);
+    }
+}
+
+static void
 GraphCtrl_RedrawPerCpu(PTM_GRAPH_CONTROL inst)
 {
     HDC    hdcg = inst->hdcGraph;
@@ -323,35 +347,19 @@ GraphCtrl_RedrawPerCpu(PTM_GRAPH_CONTROL inst)
     for (Cpu = 0; Cpu < inst->CpuSeries; Cpu++)
     {
         RECT pc;
-        INT  ColL, ColR, Top, Bot, CellH, x, y;
-        UINT j, i;
         PBYTE t = inst->CpuBuffer + Cpu * inst->NumberOfPoints;
 
         GraphCtrl_PerCpuPane(inst, Cpu, &pc);
         GraphCtrl_PerCpuDrawPaneStatic(inst, &pc);
 
-        ColL = pc.left; ColR = pc.right; Top = pc.top; Bot = pc.bottom;
-        CellH = Bot - Top;
-
-        SelectObject(hdcg, inst->hPen0);
-        x = ColR - 2;
-        j = inst->CurrIndex;
-        y = Bot - 2 - (*(t + j) * (CellH - 3)) / 100;
-        MoveToEx(hdcg, x, y, NULL);
-        for (i = 0; i < inst->NumberOfPoints && x > ColL + 1; i++)
-        {
-            j = (j ? j : inst->NumberOfPoints) - 1;
-            y = Bot - 2 - (*(t + j) * (CellH - 3)) / 100;
-            x -= PLOT_SHIFT;
-            if (x < ColL + 1)
-                x = ColL + 1;
-            LineTo(hdcg, x, y);
-        }
+        if (inst->DrawSecondaryPlot)
+            GraphCtrl_PerCpuDrawPlot(inst, t + inst->CpuSeries * inst->NumberOfPoints, &pc, inst->hPen1);
+        GraphCtrl_PerCpuDrawPlot(inst, t, &pc, inst->hPen0);
     }
 }
 
 void
-GraphCtrl_AddPointsPerCpu(PTM_GRAPH_CONTROL inst, BYTE val0, BYTE val1, const BYTE *vals, UINT32 nCpus, BOOL PerCpu)
+GraphCtrl_AddPointsPerCpu(PTM_GRAPH_CONTROL inst, BYTE val0, BYTE val1, const BYTE *vals, const BYTE *kernelVals, UINT32 nCpus, BOOL PerCpu)
 {
     HDC    hdcg;
     RECT   rc;
@@ -384,7 +392,10 @@ GraphCtrl_AddPointsPerCpu(PTM_GRAPH_CONTROL inst, BYTE val0, BYTE val1, const BY
     }
 
     for (Cpu = 0; Cpu < nCpus; Cpu++)
+    {
         *(inst->CpuBuffer + Cpu * inst->NumberOfPoints + inst->CurrIndex) = vals[Cpu];
+        *(inst->CpuBuffer + (nCpus + Cpu) * inst->NumberOfPoints + inst->CurrIndex) = kernelVals[Cpu];
+    }
 
     if (!PerCpu)
     {
@@ -453,6 +464,16 @@ GraphCtrl_AddPointsPerCpu(PTM_GRAPH_CONTROL inst, BYTE val0, BYTE val1, const BY
         }
 
         PrevIdx = inst->CurrIndex ? (inst->CurrIndex - 1) : (inst->NumberOfPoints - 1);
+        if (inst->DrawSecondaryPlot)
+        {
+            PrevY = Bot - 2 - (*(t + nCpus * inst->NumberOfPoints + PrevIdx) * (CellH - 3)) / 100;
+            CurrY = Bot - 2 - (kernelVals[Cpu] * (CellH - 3)) / 100;
+
+            SelectObject(hdcg, inst->hPen1);
+            MoveToEx(hdcg, InR - PLOT_SHIFT - 1, PrevY, NULL);
+            LineTo(hdcg, InR - 1, CurrY);
+        }
+
         PrevY = Bot - 2 - (*(t + PrevIdx) * (CellH - 3)) / 100;
         CurrY = Bot - 2 - (vals[Cpu] * (CellH - 3)) / 100;
 
