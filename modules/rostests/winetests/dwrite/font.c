@@ -11334,7 +11334,11 @@ static void check_sheared_gdi_width(IDWriteFontFace *face, unsigned int variant,
     };
     unsigned int mode, matrix, size, i;
     DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    IDWriteFontFace1 *face1;
     HRESULT hr;
+
+    hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+    if (FAILED(hr)) face1 = NULL;
 
     for (mode = 0; mode < 2; ++mode)
         for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
@@ -11349,7 +11353,22 @@ static void check_sheared_gdi_width(IDWriteFontFace *face, unsigned int variant,
                     ok(metrics[i].advanceWidth == widths[variant][bold][matrix][size],
                             "Sheared GDI width %u/%u/%u/%u/%u/%u was %u, expected %u.\n", variant, bold, mode,
                             matrix, size, i, metrics[i].advanceWidth, widths[variant][bold][matrix][size]);
+                if (face1 && !(matrix & 1))
+                {
+                    INT32 advances[ARRAY_SIZE(glyphs)];
+
+                    hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, sizes[size], 1.0f, &transforms[matrix],
+                            mode, FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                    ok(hr == S_OK, "Reading upright GDI shear advances returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                            ok(advances[i] == (INT32)widths[variant][bold][matrix][size],
+                                    "Upright GDI shear advance %u/%u/%u/%u/%u/%u was %d, expected %u.\n",
+                                    variant, bold, mode, matrix, size, i, advances[i], widths[variant][bold][matrix][size]);
+                }
             }
+
+    if (face1) IDWriteFontFace1_Release(face1);
 }
 
 static void check_gdi_width_grid(IDWriteFontFace *face, unsigned int variant, BOOL bold)
@@ -11396,7 +11415,11 @@ static void check_gdi_width_grid(IDWriteFontFace *face, unsigned int variant, BO
     };
     DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
     unsigned int matrix, natural, size, i;
+    IDWriteFontFace1 *face1;
     HRESULT hr;
+
+    hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+    if (FAILED(hr)) face1 = NULL;
 
     for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
         for (natural = 0; natural < 2; ++natural)
@@ -11411,7 +11434,22 @@ static void check_gdi_width_grid(IDWriteFontFace *face, unsigned int variant, BO
                     ok(metrics[i].advanceWidth == widths[variant][bold][matrix][natural][size],
                             "GDI width grid %u/%u/%u/%u/%u/%u was %u, expected %u.\n", variant, bold, matrix, natural,
                             size, i, metrics[i].advanceWidth, widths[variant][bold][matrix][natural][size]);
+                if (face1 && !(matrix & 1))
+                {
+                    INT32 advances[ARRAY_SIZE(glyphs)];
+
+                    hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, sizes[size], 1.0f, &transforms[matrix],
+                            natural, FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                    ok(hr == S_OK, "Reading upright GDI shear advances returned %#lx.\n", hr);
+                    if (SUCCEEDED(hr))
+                        for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                            ok(advances[i] == (INT32)widths[variant][bold][matrix][natural][size],
+                                    "Upright GDI shear advance %u/%u/%u/%u/%u/%u was %d, expected %u.\n",
+                                    variant, bold, natural, matrix, size, i, advances[i], widths[variant][bold][matrix][natural][size]);
+                }
             }
+
+    if (face1) IDWriteFontFace1_Release(face1);
 }
 
 static void test_sideways_gdi_bearings(void)
