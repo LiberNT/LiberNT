@@ -67,13 +67,20 @@ struct get_glyph_advance_params
     unsigned int *has_contours;
 };
 
+enum dwrite_glyph_bbox_rounding
+{
+    DWRITE_GLYPH_BBOX_DEFAULT,
+    DWRITE_GLYPH_BBOX_PIXEL,
+    DWRITE_GLYPH_BBOX_SIXTH_PIXEL,
+};
+
 struct get_glyph_bbox_params
 {
     UINT64 object;
     unsigned int simulations;
     unsigned int glyph;
     unsigned int gridfit;
-    unsigned int round_to_nearest;
+    unsigned int rounding;
     float emsize;
     float offset_x;
     float offset_y;

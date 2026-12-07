@@ -1112,9 +1112,9 @@ static NTSTATUS get_glyph_bbox(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
-    fit_bold_top = params->round_to_nearest && params->simulations == DWRITE_FONT_SIMULATIONS_BOLD;
+    fit_bold_top = params->rounding && params->simulations == DWRITE_FONT_SIMULATIONS_BOLD;
     load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
-    if (params->round_to_nearest)
+    if (params->rounding)
         load_flags |= FT_LOAD_NO_BITMAP;
 
     if (pFT_Load_Glyph(face, params->glyph, load_flags))
@@ -1135,16 +1135,18 @@ static NTSTATUS get_glyph_bbox(void *args)
     }
 
     translate_glyph(glyph, params->offset_x, params->offset_y);
-    pFT_Glyph_Get_CBox(glyph, params->round_to_nearest ? FT_GLYPH_BBOX_SUBPIXELS : FT_GLYPH_BBOX_PIXELS, &bbox);
+    pFT_Glyph_Get_CBox(glyph, params->rounding ? FT_GLYPH_BBOX_SUBPIXELS : FT_GLYPH_BBOX_PIXELS, &bbox);
     if (fit_bold_top)
         bold_top_growth = get_grid_fitted_bold_top_growth(glyph, bbox.yMax, face->size->metrics.y_ppem);
     pFT_Done_Glyph(glyph);
-    if (params->round_to_nearest)
+    if (params->rounding)
     {
-        bbox.xMin = (bbox.xMin + 32) >> 6;
-        bbox.yMin = (bbox.yMin + 31) >> 6;
-        bbox.xMax = (bbox.xMax + 32) >> 6;
-        bbox.yMax = ((bbox.yMax + 32) >> 6) + bold_top_growth;
+        int scale = params->rounding == DWRITE_GLYPH_BBOX_SIXTH_PIXEL ? 6 : 1;
+
+        bbox.xMin = ((LONGLONG)bbox.xMin * scale + 32) >> 6;
+        bbox.yMin = ((LONGLONG)bbox.yMin * scale + 31) >> 6;
+        bbox.xMax = ((LONGLONG)bbox.xMax * scale + 32) >> 6;
+        bbox.yMax = (((LONGLONG)bbox.yMax * scale + 32) >> 6) + bold_top_growth * scale;
     }
 
     /* flip Y axis */
@@ -1559,7 +1561,7 @@ static NTSTATUS wow64_get_glyph_bbox(void *args)
         ULONG simulations;
         ULONG glyph;
         ULONG gridfit;
-        ULONG round_to_nearest;
+        ULONG rounding;
         float emsize;
         float offset_x;
         float offset_y;
@@ -1572,7 +1574,7 @@ static NTSTATUS wow64_get_glyph_bbox(void *args)
         params32->simulations,
         params32->glyph,
         params32->gridfit,
-        params32->round_to_nearest,
+        params32->rounding,
         params32->emsize,
         params32->offset_x,
         params32->offset_y,
