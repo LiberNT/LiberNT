@@ -27,6 +27,7 @@ extern void func_stdio_file_management(void);
 extern void func_stdio_stream_state(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
+extern void func_stdio_fdopen(void);
 extern void func_stdio_wformat_out(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
@@ -685,6 +686,7 @@ const struct test winetest_testlist[] =
     { "secure_controlfp", func_secure_controlfp },
 
     { "makepath_s", func_makepath_s },
+    { "stdio_fdopen", func_stdio_fdopen },
     { "complex_math", func_complex_math },
     { "unexpected_handler", func_unexpected_handler },
     { "splitpath", func_splitpath },
