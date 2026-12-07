@@ -139,8 +139,18 @@ START_TEST(SddlOutput)
     }
     if (GetFileAttributesW(szCacls) == INVALID_FILE_ATTRIBUTES)
     {
-        skip("cacls.exe not found next to the test binary\n");
-        goto Cleanup;
+        /* Not next to the test binary: Windows keeps cacls in system32 */
+        if (!GetSystemDirectoryW(szCacls, _countof(szCacls)))
+        {
+            skip("no system directory\n");
+            goto Cleanup;
+        }
+        StringCchCatW(szCacls, _countof(szCacls), L"\\cacls.exe");
+        if (GetFileAttributesW(szCacls) == INVALID_FILE_ATTRIBUTES)
+        {
+            skip("cacls.exe not found\n");
+            goto Cleanup;
+        }
     }
 
     ok(ApplyFixtureDacl(szDir), "cannot write the fixture DACL on the dir (%lu)\n", GetLastError());
