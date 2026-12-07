@@ -318,6 +318,7 @@ list(APPEND SOURCE
     stdio_vformat_out.c
     stdio_secure_vformat_out.c
     stdio_secure_vformat_in.c
+    stdio_secure_counted_in.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
