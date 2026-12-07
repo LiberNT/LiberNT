@@ -2443,6 +2443,33 @@ static DWRITE_RENDERING_MODE fontface_get_transformed_rendering_mode(struct dwri
     return fontface_renderingmode_from_measuringmode(measuring, ppem, get_fontface_gasp(fontface), natural);
 }
 
+static DWRITE_GRID_FIT_MODE fontface_get_recommended_gridfit(struct dwrite_fontface *fontface,
+        DWRITE_RENDERING_MODE1 mode, DWRITE_MEASURING_MODE measuring, float ppem, float outline_threshold)
+{
+    switch (mode)
+    {
+    case DWRITE_RENDERING_MODE1_OUTLINE:
+        return DWRITE_GRID_FIT_MODE_DISABLED;
+    case DWRITE_RENDERING_MODE1_ALIASED:
+    case DWRITE_RENDERING_MODE1_GDI_CLASSIC:
+    case DWRITE_RENDERING_MODE1_GDI_NATURAL:
+        return DWRITE_GRID_FIT_MODE_ENABLED;
+    case DWRITE_RENDERING_MODE1_NATURAL:
+    case DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC:
+    case DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED:
+        break;
+    default:
+        if (ppem >= outline_threshold)
+            return DWRITE_GRID_FIT_MODE_DISABLED;
+        if (measuring == DWRITE_MEASURING_MODE_GDI_CLASSIC || measuring == DWRITE_MEASURING_MODE_GDI_NATURAL)
+            return DWRITE_GRID_FIT_MODE_ENABLED;
+        break;
+    }
+
+    return opentype_get_recommended_gridfit(get_fontface_gasp(fontface), floorf(ppem + 0.5f)) ?
+            DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
+}
+
 static HRESULT WINAPI dwritefontface2_GetRecommendedRenderingMode(IDWriteFontFace7 *iface, FLOAT emSize,
     FLOAT dpiX, FLOAT dpiY, DWRITE_MATRIX const *m, BOOL is_sideways, DWRITE_OUTLINE_THRESHOLD threshold,
     DWRITE_MEASURING_MODE measuringmode, IDWriteRenderingParams *params, DWRITE_RENDERING_MODE *renderingmode,
@@ -2475,22 +2502,16 @@ static HRESULT WINAPI dwritefontface2_GetRecommendedRenderingMode(IDWriteFontFac
 
     emthreshold = threshold == DWRITE_OUTLINE_THRESHOLD_ANTIALIASED ? RECOMMENDED_OUTLINE_AA_THRESHOLD : RECOMMENDED_OUTLINE_A_THRESHOLD;
 
+    if (*gridfitmode == DWRITE_GRID_FIT_MODE_DEFAULT)
+        *gridfitmode = fontface_get_recommended_gridfit(fontface, (DWRITE_RENDERING_MODE1)*renderingmode,
+                measuringmode, outline_ppem, emthreshold);
+
     if (*renderingmode == DWRITE_RENDERING_MODE_DEFAULT) {
         if (outline_ppem >= emthreshold)
             *renderingmode = DWRITE_RENDERING_MODE_OUTLINE;
         else
             *renderingmode = fontface_get_transformed_rendering_mode(fontface, measuringmode, ppem, outline_ppem,
                     dpiX, dpiY, m, is_sideways);
-    }
-
-    if (*gridfitmode == DWRITE_GRID_FIT_MODE_DEFAULT) {
-        if (outline_ppem >= emthreshold)
-            *gridfitmode = DWRITE_GRID_FIT_MODE_DISABLED;
-        else if (measuringmode == DWRITE_MEASURING_MODE_GDI_CLASSIC || measuringmode == DWRITE_MEASURING_MODE_GDI_NATURAL)
-            *gridfitmode = DWRITE_GRID_FIT_MODE_ENABLED;
-        else
-            *gridfitmode = opentype_get_recommended_gridfit(get_fontface_gasp(fontface), floorf(outline_ppem + 0.5f)) ?
-                    DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
     }
 
     return S_OK;
@@ -2657,6 +2678,9 @@ static HRESULT WINAPI dwritefontface3_GetRecommendedRenderingMode(IDWriteFontFac
 
     emthreshold = threshold == DWRITE_OUTLINE_THRESHOLD_ANTIALIASED ? RECOMMENDED_OUTLINE_AA_THRESHOLD : RECOMMENDED_OUTLINE_A_THRESHOLD;
 
+    if (*gridfit_mode == DWRITE_GRID_FIT_MODE_DEFAULT)
+        *gridfit_mode = fontface_get_recommended_gridfit(fontface, *rendering_mode, measuring_mode, outline_ppem, emthreshold);
+
     if (*rendering_mode == DWRITE_RENDERING_MODE1_DEFAULT) {
         if (outline_ppem >= emthreshold)
             mode = DWRITE_RENDERING_MODE1_OUTLINE;
@@ -2664,16 +2688,6 @@ static HRESULT WINAPI dwritefontface3_GetRecommendedRenderingMode(IDWriteFontFac
             mode = fontface_get_transformed_rendering_mode(fontface, measuring_mode, ppem, outline_ppem,
                     dpiX, dpiY, m, is_sideways);
         *rendering_mode = mode;
-    }
-
-    if (*gridfit_mode == DWRITE_GRID_FIT_MODE_DEFAULT) {
-        if (outline_ppem >= emthreshold)
-            *gridfit_mode = DWRITE_GRID_FIT_MODE_DISABLED;
-        else if (measuring_mode == DWRITE_MEASURING_MODE_GDI_CLASSIC || measuring_mode == DWRITE_MEASURING_MODE_GDI_NATURAL)
-            *gridfit_mode = DWRITE_GRID_FIT_MODE_ENABLED;
-        else
-            *gridfit_mode = opentype_get_recommended_gridfit(get_fontface_gasp(fontface), floorf(outline_ppem + 0.5f)) ?
-                    DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
     }
 
     return S_OK;

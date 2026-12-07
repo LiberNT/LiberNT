@@ -1773,7 +1773,7 @@ static HRESULT WINAPI dwritefactory2_CreateCustomRenderingParams(IDWriteFactory7
     }
 
     hr = IDWriteFactory7_CreateCustomRenderingParams(iface, gamma, contrast, grayscalecontrast,
-        cleartype_level, geometry, (DWRITE_RENDERING_MODE1)mode, DWRITE_GRID_FIT_MODE_DEFAULT, &params3);
+        cleartype_level, geometry, (DWRITE_RENDERING_MODE1)mode, gridfit, &params3);
     *params = (IDWriteRenderingParams2*)params3;
     return hr;
 }
