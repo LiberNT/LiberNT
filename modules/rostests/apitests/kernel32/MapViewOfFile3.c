@@ -20,6 +20,7 @@
 typedef PVOID (WINAPI *PFN_VIRTUAL_ALLOC2)(HANDLE, PVOID, SIZE_T, ULONG, ULONG, PVOID, ULONG);
 typedef PVOID (WINAPI *PFN_MAP_VIEW_OF_FILE3)(HANDLE, HANDLE, PVOID, ULONG64, SIZE_T, ULONG, ULONG, PVOID, ULONG);
 typedef BOOL (WINAPI *PFN_UNMAP_VIEW_OF_FILE2)(HANDLE, PVOID, ULONG);
+typedef PVOID (WINAPI *PFN_MAP_VIEW_OF_FILE_NUMA2)(HANDLE, HANDLE, ULONG64, PVOID, SIZE_T, ULONG, ULONG, ULONG);
 
 #define SECTION_SIZE 0x40000
 #define RANGE_HALF 0x40000000ULL
@@ -91,6 +92,123 @@ CheckNtdllExports(void)
         ok(GetProcAddress(Ntdll, Names[i]) != NULL, "ntdll does not export %s\n", Names[i]);
 }
 
+static
+void
+CheckFromAppAndNuma(HMODULE KernelBase, PFN_MAP_VIEW_OF_FILE3 pMapViewOfFile3, HANDLE Section)
+{
+    static const struct
+    {
+        ULONG Protection;
+        BOOL FromAppMaps;
+    } ExecProtections[] =
+    {
+        { PAGE_EXECUTE, TRUE },
+        { PAGE_EXECUTE_READ, TRUE },
+        { PAGE_EXECUTE_READWRITE, FALSE },
+        { PAGE_EXECUTE_WRITECOPY, FALSE },
+    };
+    PFN_MAP_VIEW_OF_FILE3 pMapViewOfFile3FromApp;
+    PFN_MAP_VIEW_OF_FILE_NUMA2 pMapViewOfFileNuma2;
+    PFN_VIRTUAL_ALLOC2 pVirtualAlloc2FromApp;
+    HANDLE ExecSection;
+    PUCHAR View;
+    ULONG i;
+
+    pMapViewOfFile3FromApp = (PFN_MAP_VIEW_OF_FILE3)GetProcAddress(KernelBase, "MapViewOfFile3FromApp");
+    pMapViewOfFileNuma2 = (PFN_MAP_VIEW_OF_FILE_NUMA2)GetProcAddress(KernelBase, "MapViewOfFileNuma2");
+    pVirtualAlloc2FromApp = (PFN_VIRTUAL_ALLOC2)GetProcAddress(KernelBase, "VirtualAlloc2FromApp");
+    ok(pMapViewOfFile3FromApp != NULL, "kernelbase does not export MapViewOfFile3FromApp\n");
+    ok(pMapViewOfFileNuma2 != NULL, "kernelbase does not export MapViewOfFileNuma2\n");
+    ok(pVirtualAlloc2FromApp != NULL, "kernelbase does not export VirtualAlloc2FromApp\n");
+
+    if (pMapViewOfFileNuma2)
+    {
+        SetLastError(0xdeadbeef);
+        View = pMapViewOfFileNuma2(Section, GetCurrentProcess(), 0x10000, NULL, 0x1000, 0, PAGE_READONLY,
+                                   NUMA_NO_PREFERRED_NODE);
+        ok(View != NULL, "MapViewOfFileNuma2 without a node failed %lu\n", GetLastError());
+        if (View)
+        {
+            ok(View[0] == 0x50, "view holds %#x, expected 0x50\n", View[0]);
+            ok(UnmapViewOfFile(View), "UnmapViewOfFile failed %lu\n", GetLastError());
+        }
+
+        SetLastError(0xdeadbeef);
+        View = pMapViewOfFileNuma2(Section, GetCurrentProcess(), 0x20000, NULL, 0x1000, 0, PAGE_READONLY, 0);
+        ok(View != NULL, "MapViewOfFileNuma2 on node 0 failed %lu\n", GetLastError());
+        if (View)
+        {
+            ok(View[0] == 0x60, "view holds %#x, expected 0x60\n", View[0]);
+            ok(UnmapViewOfFile(View), "UnmapViewOfFile failed %lu\n", GetLastError());
+        }
+
+        SetLastError(0xdeadbeef);
+        View = pMapViewOfFileNuma2(Section, GetCurrentProcess(), 0x20000, NULL, 0x1000, 0, PAGE_READONLY, 0x3f);
+        ok(View == NULL, "MapViewOfFileNuma2 on node 0x3f mapped at %p\n", View);
+        ok_long(GetLastError(), ERROR_INVALID_PARAMETER);
+        if (View)
+            UnmapViewOfFile(View);
+    }
+
+    if (pMapViewOfFile3FromApp)
+    {
+        SetLastError(0xdeadbeef);
+        View = pMapViewOfFile3FromApp(Section, GetCurrentProcess(), NULL, 0x10000, 0x1000, 0, PAGE_READONLY, NULL, 0);
+        ok(View != NULL, "MapViewOfFile3FromApp failed %lu\n", GetLastError());
+        if (View)
+        {
+            ok(View[0] == 0x50, "view holds %#x, expected 0x50\n", View[0]);
+            ok(UnmapViewOfFile(View), "UnmapViewOfFile failed %lu\n", GetLastError());
+        }
+
+        ExecSection = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_EXECUTE_READWRITE, 0, 0x10000, NULL);
+        ok(ExecSection != NULL, "CreateFileMappingW failed %lu\n", GetLastError());
+        if (ExecSection)
+        {
+            for (i = 0; i < RTL_NUMBER_OF(ExecProtections); i++)
+            {
+                SetLastError(0xdeadbeef);
+                View = pMapViewOfFile3FromApp(ExecSection, GetCurrentProcess(), NULL, 0, 0x1000, 0,
+                                              ExecProtections[i].Protection, NULL, 0);
+                if (ExecProtections[i].FromAppMaps)
+                {
+                    ok(View != NULL, "MapViewOfFile3FromApp(%#lx) failed %lu\n", ExecProtections[i].Protection,
+                       GetLastError());
+                }
+                else
+                {
+                    ok(View == NULL, "MapViewOfFile3FromApp(%#lx) mapped at %p\n", ExecProtections[i].Protection, View);
+                    ok_long(GetLastError(), ERROR_INVALID_PARAMETER);
+                }
+                if (View)
+                    UnmapViewOfFile(View);
+
+                SetLastError(0xdeadbeef);
+                View = pMapViewOfFile3(ExecSection, GetCurrentProcess(), NULL, 0, 0x1000, 0,
+                                       ExecProtections[i].Protection, NULL, 0);
+                ok(View != NULL, "MapViewOfFile3(%#lx) failed %lu\n", ExecProtections[i].Protection, GetLastError());
+                if (View)
+                    UnmapViewOfFile(View);
+            }
+            CloseHandle(ExecSection);
+        }
+    }
+
+    if (pVirtualAlloc2FromApp)
+    {
+        for (i = 0; i < RTL_NUMBER_OF(ExecProtections); i++)
+        {
+            SetLastError(0xdeadbeef);
+            View = pVirtualAlloc2FromApp(GetCurrentProcess(), NULL, 0x1000, MEM_RESERVE | MEM_COMMIT,
+                                         ExecProtections[i].Protection, NULL, 0);
+            ok(View == NULL, "VirtualAlloc2FromApp(%#lx) allocated %p\n", ExecProtections[i].Protection, View);
+            ok_long(GetLastError(), ERROR_INVALID_PARAMETER);
+            if (View)
+                VirtualFree(View, 0, MEM_RELEASE);
+        }
+    }
+}
+
 START_TEST(MapViewOfFile3)
 {
     HMODULE KernelBase = GetModuleHandleW(L"kernelbase.dll");
@@ -157,6 +275,7 @@ START_TEST(MapViewOfFile3)
         ok(VirtualFree(Placeholder, 0, MEM_RELEASE), "VirtualFree failed %lu\n", GetLastError());
     }
 
+    CheckFromAppAndNuma(KernelBase, pMapViewOfFile3, Section);
     CheckAddressRange(pMapViewOfFile3, pUnmapViewOfFile2, Section, GetCurrentProcess(), "current");
     {
         WCHAR Path[MAX_PATH];

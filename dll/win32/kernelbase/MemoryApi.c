@@ -194,6 +194,76 @@ MapViewOfFile3(
     return BaseAddress;
 }
 
+PVOID
+WINAPI
+MapViewOfFile3FromApp(
+    _In_ HANDLE FileMapping,
+    _In_opt_ HANDLE Process,
+    _In_opt_ PVOID BaseAddress,
+    _In_ ULONG64 Offset,
+    _In_ SIZE_T ViewSize,
+    _In_ ULONG AllocationType,
+    _In_ ULONG PageProtection,
+    _Inout_updates_opt_(ParameterCount) MEM_EXTENDED_PARAMETER *ExtendedParameters,
+    _In_ ULONG ParameterCount)
+{
+    if ((PageProtection & (PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    return MapViewOfFile3(FileMapping,
+                          Process,
+                          BaseAddress,
+                          Offset,
+                          ViewSize,
+                          AllocationType,
+                          PageProtection,
+                          ExtendedParameters,
+                          ParameterCount);
+}
+
+PVOID
+WINAPI
+MapViewOfFileNuma2(
+    _In_ HANDLE FileMappingHandle,
+    _In_ HANDLE ProcessHandle,
+    _In_ ULONG64 Offset,
+    _In_opt_ PVOID BaseAddress,
+    _In_ SIZE_T ViewSize,
+    _In_ ULONG AllocationType,
+    _In_ ULONG PageProtection,
+    _In_ ULONG PreferredNode)
+{
+    MEM_EXTENDED_PARAMETER Parameter = { 0 };
+
+    if (PreferredNode == NUMA_NO_PREFERRED_NODE)
+    {
+        return MapViewOfFile3(FileMappingHandle,
+                              ProcessHandle,
+                              BaseAddress,
+                              Offset,
+                              ViewSize,
+                              AllocationType,
+                              PageProtection,
+                              NULL,
+                              0);
+    }
+
+    Parameter.Type = MemExtendedParameterNumaNode;
+    Parameter.ULong64 = PreferredNode;
+    return MapViewOfFile3(FileMappingHandle,
+                          ProcessHandle,
+                          BaseAddress,
+                          Offset,
+                          ViewSize,
+                          AllocationType,
+                          PageProtection,
+                          &Parameter,
+                          1);
+}
+
 BOOL
 WINAPI
 UnmapViewOfFile2(
