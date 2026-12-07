@@ -2659,6 +2659,8 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                                                        IrpSp->Parameters.MountVolume.Vpb,
                                                        IrpSp->DeviceObject);
                 Status = Irp->IoStatus.Status;
+                if (NT_SUCCESS(Status))
+                    ObDereferenceObject(IrpSp->Parameters.MountVolume.DeviceObject);
                 break;
             case IRP_MN_VERIFY_VOLUME:
                 Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
