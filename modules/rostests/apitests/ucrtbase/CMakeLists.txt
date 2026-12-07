@@ -55,6 +55,7 @@ list(APPEND SOURCE
     string_collate.c
     wstring_collate.c
     string_xfrm.c
+    wstring_xfrm.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
