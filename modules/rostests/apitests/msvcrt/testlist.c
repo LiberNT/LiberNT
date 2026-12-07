@@ -183,6 +183,7 @@ extern void func_mbstowcs(void);
 extern void func_mbtowc(void);
 extern void func_onexit_export(void);
 extern void func_rand_s(void);
+extern void func_scanf_endinput(void);
 extern void func_setjmp(void);
 extern void func_sin(void);
 extern void func_sqrt(void);
@@ -395,6 +396,7 @@ const struct test winetest_testlist[] =
     { "mbtowc", func_mbtowc },
     { "onexit_export", func_onexit_export },
     { "rand_s", func_rand_s },
+    { "scanf_endinput", func_scanf_endinput },
     { "setjmp", func_setjmp },
     { "sin", func_sin },
     { "sqrt", func_sqrt },
