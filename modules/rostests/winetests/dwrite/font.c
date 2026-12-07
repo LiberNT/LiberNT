@@ -10230,6 +10230,47 @@ static void check_cff_vertical_design_metrics(IDWriteFontResource *resource, BOO
     }
 }
 
+static void check_cff_bold_gdi_metrics(IDWriteFontFace5 *face, const UINT16 glyphs[3], unsigned int variant)
+{
+    static const struct
+    {
+        UINT32 height;
+        INT32 origin;
+        INT32 top;
+        INT32 bottom;
+    }
+    expected[][3] =
+    {
+        {{1000, 0, 0, 1000}, {1200, 565, 75, 624}, {900, 640, 150, 249}},
+        {{1000, 0, 0, 1000}, {1150, 494, 75, 645}, {863, 570, 150, 282}},
+        {{950, 650, 650, 300}, {950, 650, 231, 300}, {950, 650, 231, 300}},
+    };
+    static const FLOAT sizes[] = {22.0f, 33.0f};
+    DWRITE_GLYPH_METRICS metrics[3];
+    unsigned int size, sideways, natural, i;
+    HRESULT hr;
+
+    for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+        for (sideways = 0; sideways < 2; ++sideways)
+            for (natural = 0; natural < 2; ++natural)
+            {
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.25f, NULL,
+                        natural, glyphs, ARRAY_SIZE(metrics), metrics, sideways);
+                ok(hr == S_OK, "Reading bold CFF GDI metrics %u/%u/%u/%u returned %#lx.\n",
+                        variant, size, sideways, natural, hr);
+                if (FAILED(hr)) continue;
+
+                for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                    ok(metrics[i].advanceHeight == expected[variant][i].height &&
+                            metrics[i].verticalOriginY == expected[variant][i].origin &&
+                            metrics[i].topSideBearing == expected[variant][i].top &&
+                            metrics[i].bottomSideBearing == expected[variant][i].bottom,
+                            "Bold CFF GDI vertical metrics %u/%u/%u/%u/%u were %u, %d, %d, %d.\n",
+                            variant, size, sideways, natural, i, metrics[i].advanceHeight,
+                            metrics[i].verticalOriginY, metrics[i].topSideBearing, metrics[i].bottomSideBearing);
+            }
+}
+
 static void test_cff_design_bounds(void)
 {
     static const UINT16 glyphs[] = {0, 1, 2};
@@ -10237,6 +10278,7 @@ static void test_cff_design_bounds(void)
     {
         {{0, 650, 650, 0, 1000, 1000, 0}, {50, 650, -1, 75, 1200, 643, 546}, {50, 650, -1, 150, 900, 268, 621}},
         {{0, 650, 650, 0, 1000, 1000, 0}, {50, 650, 200, 75, 1150, 664, 475}, {50, 650, 200, 150, 863, 301, 551}},
+        {{0, 650, 650, 650, 950, 300, 650}, {50, 650, 200, 250, 950, 300, 650}, {50, 650, 200, 250, 950, 300, 650}},
     };
     const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 87.5f};
     DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
@@ -10271,10 +10313,13 @@ static void test_cff_design_bounds(void)
         ok(hr == S_OK, "Creating the CFF bounds resource %u returned %#lx.\n", i, hr);
         if (FAILED(hr)) continue;
         hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_NONE,
-                i ? &width : NULL, i != 0, &face);
+                i == 1 ? &width : NULL, i == 1, &face);
         ok(hr == S_OK, "Creating the CFF bounds face %u returned %#lx.\n", i, hr);
-        IDWriteFontResource_Release(font_resource);
-        if (FAILED(hr)) continue;
+        if (FAILED(hr))
+        {
+            IDWriteFontResource_Release(font_resource);
+            continue;
+        }
 
         hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
         ok(hr == S_OK, "Reading the CFF design bounds %u returned %#lx.\n", i, hr);
@@ -10295,6 +10340,16 @@ static void test_cff_design_bounds(void)
 
         check_cff_gdi_vertical_metrics(face, glyphs, expected[i], 0, FALSE);
         IDWriteFontFace5_Release(face);
+
+        hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_BOLD,
+                i == 1 ? &width : NULL, i == 1, &face);
+        ok(hr == S_OK, "Creating the bold CFF bounds face %u returned %#lx.\n", i, hr);
+        IDWriteFontResource_Release(font_resource);
+        if (SUCCEEDED(hr))
+        {
+            check_cff_bold_gdi_metrics(face, glyphs, i);
+            IDWriteFontFace5_Release(face);
+        }
     }
     IDWriteFontFile_Release(file);
 unregister_loader:
