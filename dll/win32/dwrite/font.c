@@ -1659,12 +1659,15 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
             if (bounds.top != bounds.bottom)
             {
                 double units_per_pixel = subpixel ? 6.0 : 1.0;
+                double bottom = bounds.bottom;
 
+                if (subpixel && transform && transform->m12 && !transform->m21)
+                    bottom -= 1.0;
                 if (fit_top)
                     fit_metrics->topSideBearing = fontface_convert_gdi_metric(
                             pixels + bounds.top / units_per_pixel, ppem, upem);
                 fit_metrics->bottomSideBearing = fontface_convert_gdi_metric(
-                        advance - pixels - bounds.bottom / units_per_pixel, ppem, upem);
+                        advance - pixels - bottom / units_per_pixel, ppem, upem);
             }
         }
         else if (!status)
@@ -1805,7 +1808,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
                     fontface_get_gdi_vertical_advance(fontface, height_size, design.advanceHeight, nonuniform, &advance);
         else if (!cff && original.has_vertical_metrics && sheared_height_size > 0.0f && isfinite(sheared_height_size))
             ret->advanceHeight = fontface_get_gdi_vertical_advance(fontface, sheared_height_size, design.advanceHeight,
-                    TRUE, NULL);
+                    TRUE, &advance);
         else
             SCALE_METRIC(advanceHeight);
         SCALE_METRIC(bottomSideBearing);
@@ -1832,13 +1835,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         else if (!cff && original.has_vertical_metrics && is_sideways &&
                 !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) && sheared_height_size > 0.0f &&
                 isfinite(sheared_height_size) && fontface->metrics.designUnitsPerEm)
-        {
-            DWRITE_GLYPH_METRICS fitted = {.topSideBearing = ret->topSideBearing};
-
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, sheared_height_size, glyphs[i],
-                    design.verticalOriginY, TRUE, advance, TRUE, m, fit_bearings && !m->m21 ? &fitted : NULL);
-            ret->topSideBearing = fitted.topSideBearing;
-        }
+                    design.verticalOriginY, TRUE, advance, TRUE, m, fit_bearings && !m->m21 ? ret : NULL);
         else
         {
             design.verticalOriginY = fontface->typo_metrics.ascent;
