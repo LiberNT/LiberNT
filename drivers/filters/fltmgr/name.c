@@ -627,8 +627,12 @@ FltpNameQueryInstance(
             continue;
         }
 
-        if (Frame->Provider->Volume == Instance->Volume &&
-            FltpCompareAltitude(&Instance->Altitude, &Frame->Provider->Altitude) >= 0)
+        if (Frame->Provider->Volume != Instance->Volume)
+        {
+            continue;
+        }
+
+        if (FltpCompareAltitude(&Instance->Altitude, &Frame->Provider->Altitude) >= 0)
         {
             Result = Frame->Provider;
         }
