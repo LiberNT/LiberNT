@@ -193,6 +193,7 @@ extern void func_time_conversion(void);
 extern void func_wcsstr(void);
 extern void func_wcstombs(void);
 extern void func_wcstoul(void);
+extern void func_wcrtomb(void);
 extern void func_wctomb(void);
 #if defined(_M_IX86)
 extern void func___getmainargs(void);
@@ -399,6 +400,7 @@ const struct test winetest_testlist[] =
     { "wcsstr", func_wcsstr },
     { "wcstombs", func_wcstombs },
     { "wcstoul", func_wcstoul },
+    { "wcrtomb", func_wcrtomb },
     { "wctomb", func_wctomb },
 
 #if defined(_M_IX86)
