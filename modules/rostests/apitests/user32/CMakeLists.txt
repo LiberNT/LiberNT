@@ -9,6 +9,7 @@ list(APPEND SOURCE
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
+    CharLowerUpper.c
     CallWndProcHookThread.c
     MinimizeSizeMessage.c
     MinimizeZOrder.c

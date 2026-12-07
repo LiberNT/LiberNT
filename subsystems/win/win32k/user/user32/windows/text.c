@@ -78,10 +78,8 @@ DWORD
 WINAPI
 CharLowerBuffW(LPWSTR str, DWORD len)
 {
-    DWORD ret = len;
     if (!str) return 0; /* YES */
-    for (; len; len--, str++) *str = towlower(*str);
-    return ret;
+    return LCMapStringW(LOCALE_USER_DEFAULT, LCMAP_LOWERCASE, str, len, str, len);
 }
 
 /*
@@ -91,8 +89,16 @@ LPWSTR
 WINAPI
 CharLowerW(LPWSTR x)
 {
-    if (HIWORD(x)) return strlwrW(x);
-    else return (LPWSTR)((UINT_PTR)tolowerW(LOWORD(x)));
+    WCHAR Char;
+
+    if (!IS_INTRESOURCE(x))
+    {
+        CharLowerBuffW(x, lstrlenW(x));
+        return x;
+    }
+    Char = LOWORD(x);
+    CharLowerBuffW(&Char, 1);
+    return (LPWSTR)(UINT_PTR)Char;
 }
 
 static BOOL
@@ -320,10 +326,8 @@ DWORD
 WINAPI
 CharUpperBuffW(LPWSTR str, DWORD len)
 {
-    DWORD ret = len;
     if (!str) return 0; /* YES */
-    for (; len; len--, str++) *str = towupper(*str);
-    return ret;
+    return LCMapStringW(LOCALE_USER_DEFAULT, LCMAP_UPPERCASE, str, len, str, len);
 }
 
 /*
@@ -333,8 +337,16 @@ LPWSTR
 WINAPI
 CharUpperW(LPWSTR x)
 {
-    if (HIWORD(x)) return struprW(x);
-    else return (LPWSTR)((UINT_PTR)toupperW(LOWORD(x)));
+    WCHAR Char;
+
+    if (!IS_INTRESOURCE(x))
+    {
+        CharUpperBuffW(x, lstrlenW(x));
+        return x;
+    }
+    Char = LOWORD(x);
+    CharUpperBuffW(&Char, 1);
+    return (LPWSTR)(UINT_PTR)Char;
 }
 
 /*
