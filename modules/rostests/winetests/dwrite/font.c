@@ -6073,6 +6073,7 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
 {
     static const BYTE top[] = {38, 113, 189, 227, 227, 227, 227, 227, 151, 76, 0, 0};
     static const BYTE bottom[] = {5, 14, 24, 28, 28, 28, 28, 28, 19, 9, 0, 0};
+    static const BYTE body[] = {255, 0, 0};
     static const struct
     {
         UINT32 character;
@@ -6108,6 +6109,8 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
                 NULL, NULL, 0, 0.0f, FALSE, TRUE, 20.0f},
         {'A', 0.03125f, 0.03125f, {0, -14, 6, 0}, {64, 255, 255, 255, 255, 64},
                 NULL, NULL, 0, 0.0f, FALSE, TRUE, 28.0f},
+        {'i', 0.0f, 0.0f, {0, -3, 3, 0}, {0}, body, NULL, 0, 0.0f, TRUE, TRUE},
+        {'i', 0.0f, 0.0f, {0, -3, 3, 1}, {0}, body, NULL, 0, 0.0f, FALSE, TRUE},
     };
     const float advances[2] = {0};
     IDWriteGlyphRunAnalysis *analysis;

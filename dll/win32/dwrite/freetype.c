@@ -1124,83 +1124,10 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
     return TRUE;
 }
 
-static BOOL test_mono_sample(const BYTE *row, unsigned int column)
-{
-    return !!(row[column / 8] & (0x80 >> (column % 8)));
-}
-
-static NTSTATUS rasterize_sampled_glyph(FT_Outline *outline, const RECT *bbox, struct dwrite_sample_grid grid,
-        FT_Bitmap *bitmap)
-{
-    LONGLONG dx = ((LONGLONG)grid.padding - (LONGLONG)bbox->left * grid.horizontal) * 64;
-    LONGLONG dy = (LONGLONG)bbox->bottom * grid.vertical * 64;
-
-    if (dx < LONG_MIN || dx > LONG_MAX || dy < LONG_MIN || dy > LONG_MAX)
-        return STATUS_UNSUCCESSFUL;
-    if (grid.grayscale)
-    {
-        outline->flags |= FT_OUTLINE_IGNORE_DROPOUTS;
-        bitmap->pixel_mode = FT_PIXEL_MODE_MONO;
-        bitmap->num_grays = 2;
-    }
-    else
-    {
-        bitmap->pixel_mode = FT_PIXEL_MODE_GRAY;
-        bitmap->num_grays = 256;
-    }
-    pFT_Outline_Translate(outline, dx, dy);
-    return pFT_Outline_Get_Bitmap(library, outline, bitmap) ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
-}
-
-static NTSTATUS get_grayscale_sample_bounds(FT_Outline *outline, struct dwrite_sample_grid grid, RECT *bounds)
-{
-    unsigned int left, top, right = 0, bottom = 0, y;
-    FT_Bitmap bitmap = {0};
-    NTSTATUS status;
-
-    if (IsRectEmpty(bounds))
-        return STATUS_SUCCESS;
-    bitmap.width = (bounds->right - bounds->left) * grid.horizontal;
-    bitmap.rows = (bounds->bottom - bounds->top) * grid.vertical;
-    bitmap.pitch = (bitmap.width + 15) / 16 * 2;
-    if (bitmap.rows > SIZE_MAX / bitmap.pitch || !(bitmap.buffer = calloc(bitmap.rows, bitmap.pitch)))
-        return STATUS_NO_MEMORY;
-
-    status = rasterize_sampled_glyph(outline, bounds, grid, &bitmap);
-    if (!status)
-    {
-        left = bitmap.width;
-        top = bitmap.rows;
-        for (y = 0; y < bitmap.rows; ++y)
-        {
-            const BYTE *row = bitmap.buffer + (size_t)y * bitmap.pitch;
-            unsigned int first = 0, last = bitmap.width;
-
-            while (first < bitmap.width && !test_mono_sample(row, first))
-                ++first;
-            if (first == bitmap.width)
-                continue;
-            while (!test_mono_sample(row, last - 1))
-                --last;
-            left = min(left, first);
-            top = min(top, y);
-            right = max(right, last);
-            bottom = y + 1;
-        }
-        if (!bottom)
-            SetRectEmpty(bounds);
-        else
-            SetRect(bounds, bounds->left + (LONG)(left / grid.horizontal), bounds->top + (LONG)(top / grid.vertical),
-                    bounds->left + (LONG)((right + grid.horizontal - 1) / grid.horizontal),
-                    bounds->top + (LONG)((bottom + grid.vertical - 1) / grid.vertical));
-    }
-    free(bitmap.buffer);
-    return status;
-}
-
 static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bbox_params *params,
         struct dwrite_sample_grid grid)
 {
+    LONGLONG left, top, right, bottom;
     FT_Outline *outline;
     FT_BBox bbox;
 
@@ -1213,12 +1140,22 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
     if (pFT_Outline_Get_BBox(outline, &bbox))
         return STATUS_UNSUCCESSFUL;
 
-    SetRect(params->bbox,
-            floor_divide((LONGLONG)bbox.xMin - grid.padding * 64, grid.horizontal * 64),
-            floor_divide(-(LONGLONG)bbox.yMax, grid.vertical * 64),
-            -floor_divide(-(LONGLONG)bbox.xMax - grid.padding * 64, grid.horizontal * 64),
-            -floor_divide(bbox.yMin, grid.vertical * 64));
-    return grid.grayscale ? get_grayscale_sample_bounds(outline, grid, params->bbox) : STATUS_SUCCESS;
+    left = bbox.xMin;
+    top = -(LONGLONG)bbox.yMax;
+    right = bbox.xMax;
+    bottom = -(LONGLONG)bbox.yMin;
+    if (grid.grayscale)
+    {
+        left = -64ll * floor_divide(32 - left, 64);
+        top = -64ll * floor_divide(32 - top, 64);
+        right = 64ll * floor_divide(right + 32, 64);
+        bottom = 64ll * floor_divide(bottom + 32, 64);
+    }
+    SetRect(params->bbox, floor_divide(left - grid.padding * 64, grid.horizontal * 64),
+            floor_divide(top, grid.vertical * 64),
+            -floor_divide(-right - grid.padding * 64, grid.horizontal * 64),
+            -floor_divide(-bottom, grid.vertical * 64));
+    return STATUS_SUCCESS;
 }
 
 static FT_Pos get_grid_fitted_bold_top_growth(FT_Glyph glyph, FT_Pos top, unsigned int ppem)
@@ -1417,20 +1354,29 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
 {
     const RECT *bbox = &params->bbox;
     struct dwrite_sample_grid grid = dwrite_get_sample_grid(params->sampling);
+    LONGLONG dx = ((LONGLONG)grid.padding - (LONGLONG)bbox->left * grid.horizontal) * 64;
+    LONGLONG dy = (LONGLONG)bbox->bottom * grid.vertical * 64;
     FT_Outline *outline;
     FT_Bitmap bitmap = {0};
-    NTSTATUS status;
     unsigned int y;
 
+    if (dx < LONG_MIN || dx > LONG_MAX || dy < LONG_MIN || dy > LONG_MAX)
+        return STATUS_UNSUCCESSFUL;
     if (!prepare_sampled_glyph(glyph, params->offset_x, params->offset_y, grid))
         return STATUS_UNSUCCESSFUL;
 
     bitmap.width = bitmap.pitch = params->pitch;
     bitmap.rows = (bbox->bottom - bbox->top) * grid.vertical;
+    bitmap.pixel_mode = grid.grayscale ? FT_PIXEL_MODE_MONO : FT_PIXEL_MODE_GRAY;
+    bitmap.num_grays = grid.grayscale ? 2 : 256;
     bitmap.buffer = params->bitmap;
     outline = &((FT_OutlineGlyph)glyph)->outline;
-    status = rasterize_sampled_glyph(outline, bbox, grid, &bitmap);
-    if (!status && grid.grayscale)
+    if (grid.grayscale)
+        outline->flags |= FT_OUTLINE_IGNORE_DROPOUTS;
+    pFT_Outline_Translate(outline, dx, dy);
+    if (pFT_Outline_Get_Bitmap(library, outline, &bitmap))
+        return STATUS_UNSUCCESSFUL;
+    if (grid.grayscale)
     {
         for (y = 0; y < bitmap.rows; ++y)
         {
@@ -1438,10 +1384,10 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
             unsigned int x = bitmap.width;
 
             while (x--)
-                row[x] = test_mono_sample(row, x) ? 255 : 0;
+                row[x] = row[x / 8] & (0x80 >> (x % 8)) ? 255 : 0;
         }
     }
-    return status;
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS get_glyph_bitmap(void *args)
