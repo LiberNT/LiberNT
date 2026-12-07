@@ -35,6 +35,7 @@
 
 #if defined(HAVE_FT2BUILD_H) || defined(__REACTOS__)
 #include <ft2build.h>
+#include FT_ADVANCES_H
 #include FT_GLYPH_H
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
@@ -101,6 +102,7 @@ typedef struct
 #define pFT_Done_Glyph FT_Done_Glyph
 #define pFT_Done_MM_Var FT_Done_MM_Var
 #define pFT_Done_Size FT_Done_Size
+#define pFT_Get_Advance FT_Get_Advance
 #define pFT_Get_First_Char FT_Get_First_Char
 #define pFT_Get_Glyph FT_Get_Glyph
 #define pFT_Get_Kerning FT_Get_Kerning
@@ -137,6 +139,7 @@ MAKE_FUNCPTR(FT_Done_FreeType);
 MAKE_FUNCPTR(FT_Done_Glyph);
 MAKE_FUNCPTR(FT_Done_MM_Var);
 MAKE_FUNCPTR(FT_Done_Size);
+MAKE_FUNCPTR(FT_Get_Advance);
 MAKE_FUNCPTR(FT_Get_First_Char);
 MAKE_FUNCPTR(FT_Get_Glyph);
 MAKE_FUNCPTR(FT_Get_Kerning);
@@ -237,6 +240,7 @@ static NTSTATUS process_attach(void *args)
     LOAD_FUNCPTR(FT_Done_FreeType)
     LOAD_FUNCPTR(FT_Done_Glyph)
     LOAD_FUNCPTR(FT_Done_Size)
+    LOAD_FUNCPTR(FT_Get_Advance)
     LOAD_FUNCPTR(FT_Get_First_Char)
     LOAD_FUNCPTR(FT_Get_Glyph)
     LOAD_FUNCPTR(FT_Get_Kerning)
@@ -1307,7 +1311,13 @@ static NTSTATUS get_glyph_advance(void *args)
 
     if (!pFT_Load_Glyph(face, params->glyph, params->mode == DWRITE_MEASURING_MODE_NATURAL ? FT_LOAD_NO_HINTING : FT_LOAD_NO_AUTOHINT))
     {
-        *params->advance = face->glyph->advance.x >> 6;
+        FT_Fixed advance;
+
+        if (params->use_hvar && !pFT_Get_Advance(face, params->glyph,
+                FT_LOAD_NO_SCALE | FT_ADVANCE_FLAG_FAST_ONLY, &advance))
+            *params->advance = advance;
+        else
+            *params->advance = face->glyph->advance.x >> 6;
         *params->has_contours = freetype_glyph_has_contours(face);
     }
 
@@ -1537,6 +1547,7 @@ static NTSTATUS wow64_get_glyph_advance(void *args)
         ULONG glyph;
         ULONG mode;
         float emsize;
+        BOOL use_hvar;
         PTR32 advance;
         PTR32 has_contours;
     } const *params32 = args;
@@ -1546,6 +1557,7 @@ static NTSTATUS wow64_get_glyph_advance(void *args)
         params32->glyph,
         params32->mode,
         params32->emsize,
+        params32->use_hvar,
         ULongToPtr(params32->advance),
         ULongToPtr(params32->has_contours),
     };

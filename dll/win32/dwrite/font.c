@@ -144,6 +144,8 @@ static int fontface_get_glyph_advance(struct dwrite_fontface *fontface, float fo
         params.glyph = glyph;
         params.mode = mode;
         params.emsize = fontsize;
+        params.use_hvar = fontface->has_hvar && mode == DWRITE_MEASURING_MODE_NATURAL &&
+                (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
         params.advance = &entry->advance;
         params.has_contours = &value;
 
@@ -6678,8 +6680,14 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
     stream_desc.face_index = desc->index;
     opentype_get_font_metrics(&stream_desc, &fontface->metrics, &fontface->caret, &fontface->force_integer_ppem);
     opentype_get_font_typo_metrics(&stream_desc, &fontface->typo_metrics.ascent, &fontface->typo_metrics.descent);
-    if (fontface->axis_value_count && !(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
-        fontface->shared_hvar_glyph_count = opentype_get_shared_hvar_advance(&stream_desc, &fontface->shared_hvar_advance);
+    if (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
+    {
+        UINT16 shared_count = opentype_get_shared_hvar_advance(&stream_desc,
+                &fontface->has_hvar, &fontface->shared_hvar_advance);
+
+        if (fontface->axis_value_count)
+            fontface->shared_hvar_glyph_count = shared_count;
+    }
     if (desc->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) {
         /* TODO: test what happens if caret is already slanted */
         if (fontface->caret.slopeRise == 1) {

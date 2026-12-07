@@ -63,6 +63,7 @@ struct get_glyph_advance_params
     unsigned int glyph;
     unsigned int mode;
     float emsize;
+    BOOL use_hvar;
     int *advance;
     unsigned int *has_contours;
 };

@@ -4223,23 +4223,22 @@ UINT16 opentype_get_glyph_design_advance(struct dwrite_fontface *face, UINT16 gl
     return advance;
 }
 
-UINT16 opentype_get_shared_hvar_advance(const struct file_stream_desc *desc, UINT16 *advance)
+UINT16 opentype_get_shared_hvar_advance(const struct file_stream_desc *desc, BOOL *has_hvar, UINT16 *advance)
 {
     struct dwrite_fonttable table;
     UINT16 count;
-    BOOL has_hvar;
+
+    opentype_get_font_table(desc, MS_HVAR_TAG, &table);
+    *has_hvar = table_read_be_dword(&table, 0) == 0x00010000;
+    if (table.context) IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
+    *has_hvar = *has_hvar && opentype_has_font_variations(desc);
+    if (!*has_hvar) return 0;
 
     opentype_get_font_table(desc, MS_HHEA_TAG, &table);
     if (!table.data) return 0;
     count = table_read_be_word(&table, FIELD_OFFSET(struct tt_hhea, numberOfMetrics));
     IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
     if (count != 1) return 0;
-
-    opentype_get_font_table(desc, MS_HVAR_TAG, &table);
-    if (!table.data) return 0;
-    has_hvar = table_read_be_dword(&table, 0) == 0x00010000;
-    IDWriteFontFileStream_ReleaseFileFragment(desc->stream, table.context);
-    if (!has_hvar) return 0;
 
     opentype_get_font_table(desc, MS_HMTX_TAG, &table);
     if (!table.data) return 0;

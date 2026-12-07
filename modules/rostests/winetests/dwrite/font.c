@@ -10792,6 +10792,7 @@ static void check_variable_composite_vertical_metrics(IDWriteFontResource *resou
 {
     static const UINT16 glyphs[] = {2, 4, 6};
     static const INT32 widths[] = {520, 550, 580};
+    static const INT32 hvar_advances[][3] = {{700, 640, 720}, {765, 640, 773}, {830, 640, 825}};
     static const struct
     {
         INT32 height, origin, top, bottom;
@@ -10848,6 +10849,18 @@ static void check_variable_composite_vertical_metrics(IDWriteFontResource *resou
                             index, position, bold, sideways, i, metrics[i].topSideBearing, metrics[i].bottomSideBearing);
                 }
             }
+
+            hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, FALSE);
+            ok(hr == S_OK, "Reading variable composite horizontal design advances returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                {
+                    INT32 expected_width = !index && !bold ? hvar_advances[position][i] : widths[position] + 20 * bold;
+
+                    ok(advances[i] == expected_width,
+                            "Variable composite horizontal design advance %u/%u/%u/%u was %d, expected %d.\n",
+                            index, position, bold, i, advances[i], expected_width);
+                }
 
             hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(glyphs), glyphs, advances, TRUE);
             ok(hr == S_OK, "Reading variable composite design advances returned %#lx.\n", hr);
