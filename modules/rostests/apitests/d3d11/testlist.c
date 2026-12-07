@@ -5,6 +5,7 @@ extern void func_adapter_selection(void);
 extern void func_block_precision(void);
 extern void func_border_colors(void);
 extern void func_cb_getters(void);
+extern void func_buffer_snorm(void);
 extern void func_cb_offset(void);
 extern void func_cb_ranges(void);
 extern void func_clear_rules(void);
@@ -104,6 +105,7 @@ const struct test winetest_testlist[] =
     { "block_precision", func_block_precision },
     { "border_colors", func_border_colors },
     { "cb_getters", func_cb_getters },
+    { "buffer_snorm", func_buffer_snorm },
     { "cb_offset", func_cb_offset },
     { "cb_ranges", func_cb_ranges },
     { "clear_rules", func_clear_rules },
