@@ -6,6 +6,7 @@ include_directories(
 list(APPEND SOURCE
     CatalogRules.cpp
     DeviceRules.cpp
+    PageLayout.cpp
     ProtectedFile.cpp
     RemoveDriver.cpp
     TrustRules.cpp

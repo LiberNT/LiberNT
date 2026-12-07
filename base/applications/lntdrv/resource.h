@@ -47,7 +47,6 @@
 #define IDS_ABOUT_MENU               2008
 #define IDS_ABOUT_TEXT               2009
 #define IDS_INSTALL_TITLE            2012
-#define IDS_INSTALL_SUBTITLE         2013
 #define IDS_DONE_TITLE               2014
 #define IDS_DONE_SUBTITLE            2015
 #define IDS_HISTORY_TITLE            2016
