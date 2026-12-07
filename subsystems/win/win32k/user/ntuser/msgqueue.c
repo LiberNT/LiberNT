@@ -87,7 +87,7 @@ IntTopLevelWindowFromPoint(INT x, INT y)
     PWND pWnd, pwndDesktop;
 
     /* Get the desktop window */
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     if (!pwndDesktop)
         return NULL;
 
@@ -753,7 +753,7 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
    }
 
    /* Get the desktop window */
-   pwndDesktop = UserGetDesktopWindow();
+   pwndDesktop = UserGetInputDesktopWindow();
    if (!pwndDesktop) return TRUE;
 //   pDesk = pwndDesktop->head.rpdesk;
 
@@ -1651,7 +1651,7 @@ MsqPostQuitMessage(PTHREADINFO pti, ULONG ExitCode)
  */
 static void MsqSendParentNotify( PWND pwnd, WORD event, WORD idChild, POINT pt )
 {
-    PWND pwndDesktop = UserGetDesktopWindow();
+    PWND pwndDesktop = UserGetInputDesktopWindow();
 
     /* pt has to be in the client coordinates of the parent window */
     pt.x += pwndDesktop->rcClient.left - pwnd->rcClient.left;
@@ -1744,7 +1744,7 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
     PDESKTOP pDesk;
 
     pti = PsGetCurrentThreadWin32Thread();
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     if (pwndDesktop == NULL)
     {
         ERR("No desktop window!\n");
@@ -2093,7 +2093,7 @@ BOOL co_IntProcessKeyboardMessage(MSG* Msg, BOOL* RemoveMessages)
     if (*RemoveMessages)
     {
         if ((uMsg == WM_KEYDOWN) &&
-            (Msg->hwnd != IntGetDesktopWindow()))
+            (Msg->hwnd != IntGetInputDesktopWindow()))
         {
             /* Handle F1 key by sending out WM_HELP message */
             if (Msg->wParam == VK_F1)

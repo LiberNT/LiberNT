@@ -1295,7 +1295,7 @@ ReplaceWallpaper:
     gspv.bWallpaperApplied = TRUE;
 
     NtUserRedrawWindow(UserGetShellWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
-    IntCompositionDamageWindow(UserGetDesktopWindow());
+    IntCompositionDamageWindow(UserGetInputDesktopWindow());
 
 
     return (UINT_PTR)KEY_DESKTOP;
@@ -1356,7 +1356,7 @@ SpiNotifyNCMetricsChanged(VOID)
     if (!MenuUpdateFont())
         return FALSE;
 
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     ASSERT(pwndDesktop);
 
     ahwnd = IntWinListChildren(pwndDesktop);

@@ -854,7 +854,7 @@ SnapWindow(HWND hWnd)
 
     /* If no windows is given, make snapshot of desktop window */
     if (!hWnd)
-        hWnd = IntGetDesktopWindow();
+        hWnd = IntGetInputDesktopWindow();
 
     pWnd = UserGetWindowObject(hWnd);
     if (!pWnd)

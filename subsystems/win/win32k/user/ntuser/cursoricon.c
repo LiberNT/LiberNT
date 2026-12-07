@@ -530,7 +530,7 @@ BOOL UserSetCursorPos( INT x, INT y, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Ho
     RECTL rcClip;
     POINT pt;
 
-    if (!(DesktopWindow = UserGetDesktopWindow()))
+    if (!(DesktopWindow = UserGetInputDesktopWindow()))
     {
         return FALSE;
     }
@@ -1134,7 +1134,7 @@ UserClipCursor(
 
     CurInfo = IntGetSysCursorInfo();
 
-    DesktopWindow = UserGetDesktopWindow();
+    DesktopWindow = UserGetInputDesktopWindow();
 
     if (prcl != NULL && DesktopWindow != NULL)
     {

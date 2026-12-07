@@ -119,6 +119,12 @@ PWND FASTCALL
 UserGetDesktopWindow(VOID);
 
 HWND FASTCALL
+IntGetInputDesktopWindow(VOID);
+
+PWND FASTCALL
+UserGetInputDesktopWindow(VOID);
+
+HWND FASTCALL
 IntGetCurrentThreadDesktopWindow(VOID);
 
 PUSER_MESSAGE_QUEUE FASTCALL

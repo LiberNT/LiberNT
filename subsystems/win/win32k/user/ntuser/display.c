@@ -1311,7 +1311,7 @@ UserNotifyDisplayChange(
                           WM_DISPLAYCHANGE,
                           gpsi->BitCount,
                           MAKELONG(gpsi->aiSysMet[SM_CXSCREEN], gpsi->aiSysMet[SM_CYSCREEN]));
-    IntUpdateMaximizedWindows(UserGetDesktopWindow());
+    IntUpdateMaximizedWindows(UserGetInputDesktopWindow());
 
     ERR("BitCount New %d Orig %d\n", gpsi->BitCount, OrigBC);
 

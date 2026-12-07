@@ -1195,7 +1195,7 @@ IntCompositionIsDying(_In_ PWND Wnd)
 static PWND
 IntCompositionTopLevel(_In_ PWND Wnd)
 {
-    PWND ancestor = Wnd, desktop = UserGetDesktopWindow();
+    PWND ancestor = Wnd, desktop = (Wnd != NULL) ? co_GetDesktopWindow(Wnd) : NULL;
 
     if (Wnd == NULL || desktop == NULL || IntCompositionIsDying(Wnd))
         return NULL;
@@ -1279,10 +1279,10 @@ IntCompositionIsCompositable(_In_ PWND Wnd)
     if (!(Wnd->style & WS_VISIBLE))
         return FALSE;
     /* Top-level: parent is the desktop. */
-    if (Wnd->spwndParent == NULL || Wnd->spwndParent != UserGetDesktopWindow())
+    if (Wnd->spwndParent == NULL || Wnd->spwndParent != co_GetDesktopWindow(Wnd))
         return FALSE;
     /* The desktop window itself is the composition backdrop, not a layer. */
-    if (Wnd == UserGetDesktopWindow())
+    if (Wnd == co_GetDesktopWindow(Wnd))
         return FALSE;
     return TRUE;
 }
@@ -2004,7 +2004,7 @@ IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *
 
     ASSERT(Wnd != NULL);
     ASSERT(Dest != NULL);
-    if (!gbCompositionEnabled || Wnd->spwndParent != UserGetDesktopWindow() || Wnd == UserGetDesktopWindow())
+    if (!gbCompositionEnabled || Wnd->spwndParent != co_GetDesktopWindow(Wnd) || Wnd == co_GetDesktopWindow(Wnd))
         return FALSE;
 
     e = IntCompositionFind(Wnd);
@@ -3693,7 +3693,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
      * publication even when its old-tuple acknowledgement raced destruction. */
     IntCompositionDrainDxPublications(g_DwmProcess, TRUE);
 
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     if (pwndDesktop == NULL || ScreenDeviceContext == NULL)
         return STATUS_DEVICE_NOT_READY;
 
@@ -3843,7 +3843,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         }
         if (w->style & WS_MINIMIZE)
         {
-            PWND Desktop = UserGetDesktopWindow();
+            PWND Desktop = UserGetInputDesktopWindow();
             RECTL Visible;
 
             HiddenMinimized = Desktop != NULL &&
@@ -4698,7 +4698,7 @@ IntCompositionCleanupProcess(_In_ PEPROCESS Process)
         return;
     IntCompositionDwmTeardown();
     IntCompositionSetEnabled(FALSE);
-    Desktop = UserGetDesktopWindow();
+    Desktop = UserGetInputDesktopWindow();
     if (Desktop != NULL)
         co_UserRedrawWindow(Desktop, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
@@ -4841,7 +4841,7 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
         IntCompositionSetEnabled(TRUE);
         DceRedirectAllDCs();
         {
-            PWND pwndDesktop = UserGetDesktopWindow();
+            PWND pwndDesktop = UserGetInputDesktopWindow();
             if (pwndDesktop != NULL)
             {
                 co_UserRedrawWindow(pwndDesktop, NULL, NULL,
@@ -4873,7 +4873,7 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
     }
 
     {
-        PWND pwndDesktop = UserGetDesktopWindow();
+        PWND pwndDesktop = UserGetInputDesktopWindow();
         if (pwndDesktop != NULL)
             co_UserRedrawWindow(pwndDesktop, NULL, NULL,
                                 RDW_INVALIDATE | RDW_ERASE | RDW_FRAME |
@@ -6055,7 +6055,7 @@ IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
 
     if (gbCompositionEnabled || g_PrintRedirectWnd != NULL)
         return FALSE;
-    if (Wnd == UserGetDesktopWindow() || Wnd->spwndParent != UserGetDesktopWindow())
+    if (Wnd == co_GetDesktopWindow(Wnd) || Wnd->spwndParent != co_GetDesktopWindow(Wnd))
         return FALSE;
 
     e = IntCompositionFind(Wnd);
@@ -6151,8 +6151,8 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
                  * keeps drawing into a direct DC with a stale VisRgn after
                  * the window is shown — an eternally black GL window. */
                 if (ancestor->head.pti != NULL &&
-                    ancestor->spwndParent == UserGetDesktopWindow() &&
-                    ancestor != UserGetDesktopWindow())
+                    ancestor->spwndParent == co_GetDesktopWindow(ancestor) &&
+                    ancestor != co_GetDesktopWindow(ancestor))
                 {
                     if (e == NULL)
                         e = IntCompositionAlloc(ancestor);
@@ -6390,7 +6390,7 @@ IntCompositionWatchdog(VOID)
     IntCompositionSetEnabled(FALSE);
 
     {
-        PWND pwndDesktop = UserGetDesktopWindow();
+        PWND pwndDesktop = UserGetInputDesktopWindow();
         if (pwndDesktop != NULL)
             co_UserRedrawWindow(pwndDesktop, NULL, NULL,
                                 RDW_INVALIDATE | RDW_ERASE | RDW_FRAME |

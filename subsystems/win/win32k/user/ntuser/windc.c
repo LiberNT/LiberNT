@@ -1183,7 +1183,7 @@ DceResetActiveDCEs(PWND Window)
          {
             if (!pDCE->hwndCurrent)
             {
-               if (Window == UserGetDesktopWindow() && !(pDCE->DCXFlags & DCX_PARENTCLIP))
+               if (Window == UserGetInputDesktopWindow() && !(pDCE->DCXFlags & DCX_PARENTCLIP))
                   DceUpdateVisRgn(pDCE, NULL, pDCE->DCXFlags);
                continue;
             }

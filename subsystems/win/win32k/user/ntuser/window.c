@@ -5396,7 +5396,7 @@ UserCaptureForeignWindowRegion(
     hwnd = IntWindowFromDC(hdcSrc);
     pwnd = (hwnd != NULL) ? ValidateHwndNoErr(hwnd) : NULL;
     pwndRoot = (pwnd != NULL) ? UserGetAncestor(pwnd, GA_ROOT) : NULL;
-    if (pwndRoot != NULL && pwndRoot != UserGetDesktopWindow() && pwndRoot->head.pti != NULL &&
+    if (pwndRoot != NULL && pwndRoot != UserGetInputDesktopWindow() && pwndRoot->head.pti != NULL &&
         pwndRoot->head.pti->ppi->peProcess != PsGetCurrentProcess() &&
         IntGetWindowDisplayAffinity(pwndRoot) != WDA_NONE)
     {
@@ -5432,7 +5432,7 @@ UserCaptureAffinityRegion(
         return (Direct && !ExcludeFromCaptureOnly) ? UserCaptureForeignWindowRegion(hdcSrc) : NULL;
 
     UserEnterShared();
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     for (pwnd = pwndDesktop ? pwndDesktop->spwndChild : NULL; pwnd != NULL; pwnd = pwnd->spwndNext)
     {
         if (IntGetWindowDisplayAffinity(pwnd) == WDA_NONE ||
@@ -5495,7 +5495,7 @@ UserCaptureRestoreExcluded(
         return;
 
     UserEnterExclusive();
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     for (pwnd = pwndDesktop ? pwndDesktop->spwndChild : NULL; pwnd != NULL && pwnd->spwndNext != NULL; pwnd = pwnd->spwndNext)
         ;
 
@@ -5556,7 +5556,7 @@ UserCaptureExcludedPixel(
         return Color;
 
     UserEnterExclusive();
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     for (pwnd = pwndDesktop ? pwndDesktop->spwndChild : NULL; pwnd != NULL; pwnd = pwnd->spwndNext)
     {
         if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE))
