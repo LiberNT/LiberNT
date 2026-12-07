@@ -562,6 +562,32 @@ static void shader_delete_constant_list(struct list *clist)
     list_init(clist);
 }
 
+static BOOL shader_constant_is_defined(const struct wined3d_shader *shader, unsigned int reg)
+{
+    const struct wined3d_shader_lconst *lconst;
+
+    LIST_FOR_EACH_ENTRY(lconst, &shader->constantsF, struct wined3d_shader_lconst, entry)
+    {
+        if (lconst->idx == reg)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+static BOOL shader_local_constants_exceed(const struct wined3d_shader *shader, unsigned int count)
+{
+    const struct wined3d_shader_lconst *lconst;
+
+    LIST_FOR_EACH_ENTRY(lconst, &shader->constantsF, struct wined3d_shader_lconst, entry)
+    {
+        if (lconst->idx >= count)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 static void shader_set_limits(struct wined3d_shader *shader)
 {
     static const struct limits_entry
@@ -581,6 +607,16 @@ static void shader_set_limits(struct wined3d_shader *shader)
          * wined3d-advertised maximum. Clamp the constant limit for <= 3.0
          * shaders to 256. */
         {WINED3D_SHADER_VERSION(3, 0), WINED3D_SHADER_VERSION(3, 0), { 4, 16, 256, 16, 12,  0}},
+        {WINED3D_SHADER_VERSION(4, 0), WINED3D_SHADER_VERSION(4, 0), {16,  0,   0,  0, 16,  0}},
+        {WINED3D_SHADER_VERSION(4, 1), WINED3D_SHADER_VERSION(5, 0), {16,  0,   0,  0, 32,  0}},
+        {0}
+    },
+    vs_swvp_limits[] =
+    {
+        /* min_version, max_version, sampler, constant_int, constant_float, constant_bool, packed_output, packed_input */
+        {WINED3D_SHADER_VERSION(1, 0), WINED3D_SHADER_VERSION(1, 1), { 0,  0, 8192,  0, 12,  0}},
+        {WINED3D_SHADER_VERSION(2, 0), WINED3D_SHADER_VERSION(2, 1), { 0, 16, 8192, 16, 12,  0}},
+        {WINED3D_SHADER_VERSION(3, 0), WINED3D_SHADER_VERSION(3, 0), { 4, 16, 8192, 16, 12,  0}},
         {WINED3D_SHADER_VERSION(4, 0), WINED3D_SHADER_VERSION(4, 0), {16,  0,   0,  0, 16,  0}},
         {WINED3D_SHADER_VERSION(4, 1), WINED3D_SHADER_VERSION(5, 0), {16,  0,   0,  0, 32,  0}},
         {0}
@@ -630,6 +666,8 @@ static void shader_set_limits(struct wined3d_shader *shader)
             /* Fall-through. */
         case WINED3D_SHADER_TYPE_VERTEX:
             limits_array = vs_limits;
+            if (shader->device->create_parms.flags & WINED3DCREATE_SOFTWARE_VERTEXPROCESSING)
+                limits_array = vs_swvp_limits;
             break;
         case WINED3D_SHADER_TYPE_HULL:
             limits_array = hs_limits;
@@ -731,14 +769,20 @@ static BOOL shader_record_register_usage(struct wined3d_shader *shader, struct w
             }
             else
             {
-                if (reg->idx[0].offset >= min(shader->limits->constant_float, constf_size))
+                if (reg->idx[0].offset >= shader->limits->constant_float)
                 {
                     WARN("Shader using float constant %u which is not supported.\n", reg->idx[0].offset);
                     return FALSE;
                 }
-                else
+                if (reg->idx[0].offset < constf_size)
                 {
                     wined3d_insert_bits(reg_maps->constf, reg->idx[0].offset, 1, 0x1);
+                }
+                else if (!shader_constant_is_defined(shader, reg->idx[0].offset))
+                {
+                    /* TODO: uniform storage for software vertex processing constants above the uniform count */
+                    FIXME("Float constant %u has no uniform storage.\n", reg->idx[0].offset);
+                    return FALSE;
                 }
             }
             break;
@@ -2447,6 +2491,12 @@ static HRESULT shader_set_function(struct wined3d_shader *shader, const struct w
 
             if (reg_maps->usesrelconstF && !list_empty(&shader->constantsF))
                 shader->load_local_constsF = TRUE;
+            if (shader->load_local_constsF && shader_local_constants_exceed(shader, float_const_count))
+            {
+                /* TODO: uniform storage for software vertex processing constants above the uniform count */
+                FIXME("Local float constants above %u need uniform storage.\n", float_const_count);
+                return WINED3DERR_INVALIDCALL;
+            }
 
             backend_version = d3d_info->limits.vs_version;
             break;
