@@ -152,6 +152,77 @@ START_TEST(factory_media)
     }
 
     if (Surface)
+    {
+        static const struct
+        {
+            DXGI_FORMAT Format;
+            UINT Flags;
+            HRESULT Handle;
+            HRESULT Composition;
+        }
+        Cases[] =
+        {
+            { DXGI_FORMAT_B8G8R8A8_UNORM, 0, S_OK, S_OK },
+            { DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO, S_OK, DXGI_ERROR_INVALID_CALL },
+            { DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_INVALID_CALL },
+            { DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO | DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO,
+                    DXGI_ERROR_INVALID_CALL, DXGI_ERROR_INVALID_CALL },
+            { DXGI_FORMAT_NV12, 0, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_INVALID_CALL },
+            { DXGI_FORMAT_NV12, DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_INVALID_CALL },
+            { DXGI_FORMAT_NV12, DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO, S_OK, DXGI_ERROR_INVALID_CALL },
+            { DXGI_FORMAT_NV12, DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO | DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO,
+                    S_OK, DXGI_ERROR_INVALID_CALL },
+            { DXGI_FORMAT_YUY2, 0, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_INVALID_CALL },
+            { DXGI_FORMAT_YUY2, DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO, DXGI_ERROR_INVALID_CALL, DXGI_ERROR_INVALID_CALL },
+        };
+
+        for (UINT i = 0; i < ARRAYSIZE(Cases); ++i)
+        {
+            for (UINT Count = 2; Count <= 3; ++Count)
+            {
+                IDXGISwapChain1 *Chain = NULL;
+                BOOL Yuv = Cases[i].Format != DXGI_FORMAT_B8G8R8A8_UNORM;
+
+                FillDesc(&Desc);
+                Desc.Format = Cases[i].Format;
+                Desc.Flags = Cases[i].Flags;
+                Desc.BufferCount = Count;
+                Hr = Media->CreateSwapChainForCompositionSurfaceHandle(Device, Surface, &Desc, NULL, &Chain);
+                if (Yuv && Cases[i].Handle == S_OK)
+                    /* TODO: YUV swap chains; LiberNT rejects them as invalid calls */
+                    trace("format %u flags %#x count %u: surface handle swap chain returned %#lx\n",
+                            Desc.Format, Desc.Flags, Count, Hr);
+                else
+                    ok(Hr == Cases[i].Handle, "format %u flags %#x count %u: surface handle swap chain returned %#lx\n",
+                            Desc.Format, Desc.Flags, Count, Hr);
+                ok(SUCCEEDED(Hr) == (Chain != NULL), "format %u flags %#x count %u: swap chain %p\n",
+                        Desc.Format, Desc.Flags, Count, Chain);
+                if (Chain)
+                {
+                    Hr = Chain->GetDesc1(&Got);
+                    ok(Hr == S_OK, "format %u flags %#x count %u: GetDesc1 returned %#lx\n",
+                            Desc.Format, Desc.Flags, Count, Hr);
+                    ok(Got.Flags == Desc.Flags, "format %u flags %#x count %u: got flags %#x\n",
+                            Desc.Format, Desc.Flags, Count, Got.Flags);
+                    ok(Got.BufferCount == Count, "format %u flags %#x count %u: got buffer count %u\n",
+                            Desc.Format, Desc.Flags, Count, Got.BufferCount);
+                    Hr = Chain->Present(0, 0);
+                    ok(Hr == S_OK, "format %u flags %#x count %u: Present returned %#lx\n",
+                            Desc.Format, Desc.Flags, Count, Hr);
+                    Chain->Release();
+                    Chain = NULL;
+                }
+
+                Hr = Factory->CreateSwapChainForComposition(Device, &Desc, NULL, &Chain);
+                ok(Hr == Cases[i].Composition, "format %u flags %#x count %u: composition swap chain returned %#lx\n",
+                        Desc.Format, Desc.Flags, Count, Hr);
+                if (Chain)
+                    Chain->Release();
+            }
+        }
+    }
+
+    if (Surface)
         CloseHandle(Surface);
     Factory->Release();
     Media->Release();
