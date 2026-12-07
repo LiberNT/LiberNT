@@ -295,9 +295,7 @@ HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
         desc->Revision = 0;
         desc->DedicatedVideoMemory = 0;
         desc->DedicatedSystemMemory = 0;
-        lstrcpynW(desc->Description,
-                  type.DisplaySupported ? L"LiberNT Basic Display Adapter" : L"LiberNT Basic Render Driver",
-                  ARRAY_SIZE(desc->Description));
+        lstrcpynW(desc->Description, L"Microsoft Basic Render Driver", ARRAY_SIZE(desc->Description));
         desc->Flags = DXGI_ADAPTER_FLAG3_SOFTWARE;
     }
     hr = S_OK;
