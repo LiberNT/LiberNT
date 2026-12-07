@@ -469,10 +469,14 @@ BOOL WINAPI CPAcquireContext( HCRYPTPROV *ret_prov, LPSTR container, DWORD flags
         if (lstrlenA( container ) >= sizeof(name)) return FALSE;
         lstrcpyA( name, container );
     }
-    else
+    else if (!(flags & CRYPT_VERIFYCONTEXT))
     {
         DWORD len = sizeof(name);
         if (!GetUserNameA( name, &len )) return FALSE;
+    }
+    else
+    {
+        name[0] = '\0';
     }
 
     switch (flags)
