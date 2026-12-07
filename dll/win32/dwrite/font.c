@@ -1628,7 +1628,7 @@ static int fontface_get_gdi_design_advance(struct dwrite_fontface *fontface, DWR
     return fontface_convert_gdi_metric(advance, ppem, fontface->metrics.designUnitsPerEm);
 }
 
-static INT32 fontface_get_sheared_gdi_width(struct dwrite_fontface *fontface, float size, INT32 advance,
+static INT32 fontface_get_fitted_gdi_width(struct dwrite_fontface *fontface, float size, INT32 advance,
         BOOL fractional)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
@@ -1785,7 +1785,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     DWRITE_MEASURING_MODE mode;
     FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f;
-    FLOAT sheared_height_size = 0.0f, sheared_width_size = 0.0f;
+    FLOAT sheared_height_size = 0.0f, fitted_width_size = 0.0f;
     BOOL use_design_origin, use_cff_design_metrics, use_cff_simulated_metrics, use_cff_advance, fit_bearings;
     BOOL nonuniform = FALSE, fractional_width = FALSE;
     BOOL cff = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
@@ -1816,6 +1816,16 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     {
         nonuniform = scale_x != scale_y;
         height_size = emSize * (ppdip * (is_sideways ? scale_x : scale_y));
+        if (is_sideways && !fontface->instructed_advance &&
+                (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) &&
+                (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE) &&
+                (!m || (!m->m12 && !m->m21 && m->m11 > 0.0f && m->m22 > 0.0f)))
+        {
+            fitted_width_size = emSize * (ppdip * scale_y);
+            if (!nonuniform)
+                fitted_width_size = fontface_get_gdi_ppem(fitted_width_size);
+            fractional_width = TRUE;
+        }
     }
     else if (fontface_has_gdi_one_axis_shear(m))
     {
@@ -1823,7 +1833,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         if (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE)
         {
             if (!is_sideways || m->m21 || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))
-                sheared_width_size = emSize * (ppdip * (is_sideways ? m->m22 : m->m11));
+                fitted_width_size = emSize * (ppdip * (is_sideways ? m->m22 : m->m11));
             fractional_width = is_sideways ? m->m21 != 0.0f : m->m12 != 0.0f || use_gdi_natural;
         }
     }
@@ -1844,8 +1854,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
 
         if (use_cff_advance)
             ret->advanceWidth = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_origin);
-        else if (sheared_width_size > 0.0f && isfinite(sheared_width_size) && fontface->metrics.designUnitsPerEm)
-            ret->advanceWidth = fontface_get_sheared_gdi_width(fontface, sheared_width_size, original.gdi_advance_width,
+        else if (fitted_width_size > 0.0f && isfinite(fitted_width_size) && fontface->metrics.designUnitsPerEm)
+            ret->advanceWidth = fontface_get_fitted_gdi_width(fontface, fitted_width_size, original.gdi_advance_width,
                     fractional_width);
         else
             ret->advanceWidth = fontface_get_gdi_design_advance(fontface, mode, advance_size, glyphs[i], is_sideways);
@@ -1904,8 +1914,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         {
             double origin_offset = 0.0;
 
-            if (m->m21 && m->m11 == 1.0f && m->m22 == 1.0f && sheared_width_size > 0.0f && isfinite(sheared_width_size))
-                origin_offset = fontface_get_sheared_gdi_origin_offset(fontface, sheared_width_size,
+            if (m->m21 && m->m11 == 1.0f && m->m22 == 1.0f && fitted_width_size > 0.0f && isfinite(fitted_width_size))
+                origin_offset = fontface_get_sheared_gdi_origin_offset(fontface, fitted_width_size,
                         original.gdi_advance_width, m->m21);
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, sheared_height_size, glyphs[i],
                     design.verticalOriginY, TRUE, advance, origin_offset, TRUE, m,
@@ -2148,7 +2158,7 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
             DWRITE_GLYPH_METRICS metrics;
             HRESULT hr = fontface_get_design_glyph_metrics(fontface, glyphs + i, 1, &metrics, TRUE, &original);
 
-            advances[i] = FAILED(hr) ? 0 : fontface_get_sheared_gdi_width(fontface, size, original.gdi_advance_width,
+            advances[i] = FAILED(hr) ? 0 : fontface_get_fitted_gdi_width(fontface, size, original.gdi_advance_width,
                     use_gdi_natural || transform->m12 != 0.0f);
         }
         else
@@ -5614,7 +5624,7 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
     stream_desc.face_type = desc->face_type;
     stream_desc.face_index = desc->index;
     opentype_get_font_properties(&stream_desc, &props);
-    opentype_get_font_metrics(&stream_desc, &data->metrics, NULL, NULL);
+    opentype_get_font_metrics(&stream_desc, &data->metrics, NULL, NULL, NULL);
     opentype_get_font_facename(&stream_desc, props.lf.lfFaceName, &data->names);
 #ifdef __REACTOS__
     if (!data->names && FAILED(hr = create_localizedstrings(&data->names)))
@@ -6774,7 +6784,8 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
     stream_desc.stream = fontface->stream;
     stream_desc.face_type = desc->face_type;
     stream_desc.face_index = desc->index;
-    opentype_get_font_metrics(&stream_desc, &fontface->metrics, &fontface->caret, &fontface->force_integer_ppem);
+    opentype_get_font_metrics(&stream_desc, &fontface->metrics, &fontface->caret, &fontface->force_integer_ppem,
+            &fontface->instructed_advance);
     opentype_get_font_typo_metrics(&stream_desc, &fontface->typo_metrics.ascent, &fontface->typo_metrics.descent);
     if (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
     {

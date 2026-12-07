@@ -2202,11 +2202,13 @@ void opentype_get_font_typo_metrics(struct file_stream_desc *stream_desc, unsign
 }
 
 #define HEAD_FORCE_INTEGER_PPEM (1 << 3)
+#define HEAD_INSTRUCTED_ADVANCE  (1 << 4)
 
 void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT_METRICS1 *metrics,
-        DWRITE_CARET_METRICS *caret, BOOL *force_integer_ppem)
+        DWRITE_CARET_METRICS *caret, BOOL *force_integer_ppem, BOOL *instructed_advance)
 {
     struct dwrite_fonttable os2, head, post, hhea;
+    UINT16 flags;
 
     memset(metrics, 0, sizeof(*metrics));
 
@@ -2215,8 +2217,11 @@ void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT
     opentype_get_font_table(stream_desc, MS_POST_TAG, &post);
     opentype_get_font_table(stream_desc, MS_HHEA_TAG, &hhea);
 
+    flags = table_read_be_word(&head, FIELD_OFFSET(struct tt_head, flags));
     if (force_integer_ppem)
-        *force_integer_ppem = !!(table_read_be_word(&head, FIELD_OFFSET(struct tt_head, flags)) & HEAD_FORCE_INTEGER_PPEM);
+        *force_integer_ppem = !!(flags & HEAD_FORCE_INTEGER_PPEM);
+    if (instructed_advance)
+        *instructed_advance = !!(flags & HEAD_INSTRUCTED_ADVANCE);
 
     if (head.data)
     {
