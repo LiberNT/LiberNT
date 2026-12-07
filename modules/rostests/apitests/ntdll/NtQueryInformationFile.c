@@ -273,6 +273,52 @@ static void TestUnwritableBuffer(HANDLE hFile)
     VirtualFree(Reserved, 0, MEM_RELEASE);
 }
 
+static void TestNumaNodeNoDevice(PCSTR Label, HANDLE hFile)
+{
+    IO_STATUS_BLOCK IoStatusBlock;
+    USHORT Node[2];
+    NTSTATUS Status;
+
+    ok(hFile != INVALID_HANDLE_VALUE, "%s: open failed (%lu)\n", Label, GetLastError());
+    if (hFile == INVALID_HANDLE_VALUE)
+        return;
+    Node[0] = Node[1] = 0xcccc;
+    IoStatusBlock.Status = 0x12345678;
+    IoStatusBlock.Information = 0x87654321;
+    Status = NtQueryInformationFile(hFile, &IoStatusBlock, Node, sizeof(Node), FileNumaNodeInformation);
+    ok(Status == STATUS_NO_SUCH_DEVICE, "%s: Status = %lx\n", Label, Status);
+    ok(IoStatusBlock.Status == 0x12345678, "%s: IoStatusBlock.Status = %lx\n", Label, IoStatusBlock.Status);
+    ok(IoStatusBlock.Information == 0x87654321, "%s: Information = %Ix\n", Label, IoStatusBlock.Information);
+    ok(Node[0] == 0xcccc && Node[1] == 0xcccc, "%s: buffer written %x %x\n", Label, Node[0], Node[1]);
+    CloseHandle(hFile);
+}
+
+static void TestNumaNode(HANDLE hFile)
+{
+    IO_STATUS_BLOCK IoStatusBlock;
+    USHORT Node[2];
+    NTSTATUS Status;
+
+    Node[0] = Node[1] = 0xcccc;
+    IoStatusBlock.Status = 0x12345678;
+    IoStatusBlock.Information = 0x87654321;
+    Status = NtQueryInformationFile(hFile, &IoStatusBlock, Node, sizeof(Node), FileNumaNodeInformation);
+    ok(Status == STATUS_SUCCESS, "file: Status = %lx\n", Status);
+    ok(IoStatusBlock.Status == STATUS_SUCCESS, "file: IoStatusBlock.Status = %lx\n", IoStatusBlock.Status);
+    ok(IoStatusBlock.Information == sizeof(FILE_NUMA_NODE_INFORMATION), "file: Information = %Ix\n", IoStatusBlock.Information);
+    ok(Node[1] == 0xcccc, "file: wrote past the node %x\n", Node[1]);
+
+    IoStatusBlock.Status = 0x12345678;
+    IoStatusBlock.Information = 0x87654321;
+    Status = NtQueryInformationFile(hFile, &IoStatusBlock, Node, 1, FileNumaNodeInformation);
+    ok(Status == STATUS_INFO_LENGTH_MISMATCH, "file short: Status = %lx\n", Status);
+    ok(IoStatusBlock.Status == 0x12345678, "file short: IoStatusBlock.Status = %lx\n", IoStatusBlock.Status);
+
+    TestNumaNodeNoDevice("nul", CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL));
+    TestNumaNodeNoDevice("pipe", CreateNamedPipeA("\\\\.\\pipe\\NtQueryInformationFileNuma", PIPE_ACCESS_DUPLEX, 0, 1, 64, 64, 0, NULL));
+    TestNumaNodeNoDevice("mailslot", CreateMailslotA("\\\\.\\mailslot\\NtQueryInformationFileNuma", 0, 0, NULL));
+}
+
 START_TEST(NtQueryInformationFile)
 {
     NTSTATUS Status;
@@ -339,6 +385,7 @@ START_TEST(NtQueryInformationFile)
 
     TestAllInformationLength(hFile, IsOnNtfs(Path));
     TestUnwritableBuffer(hFile);
+    TestNumaNode(hFile);
     CloseHandle(hFile);
 
     TestProcessIdsUsingFile(Path);
