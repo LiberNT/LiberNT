@@ -2271,26 +2271,37 @@ INT CDECL wctob( wint_t wchar )
 INT CDECL wcrtomb_s(size_t *len, char *mbchar,
         size_t size, wchar_t wch, mbstate_t *s)
 {
-    char tmp[MB_LEN_MAX];
-    char *out = mbchar;
-    int ilen, ret;
+    pthreadlocinfo locinfo;
+    BOOL error = FALSE;
+    int mblen;
 
     if (!MSVCRT_CHECK_PMT(mbchar || !size))
         return EINVAL;
 
     if (s) *s = 0;
 
-    if (!mbchar) {
-        size = sizeof(tmp);
-        wch = 0;
-    } else if (!size)
-        size = sizeof(tmp);
+    locinfo = get_locinfo();
+    if (!locinfo->lc_codepage) {
+        if (wch > 0xff) {
+            if (len) *len = -1;
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+        if (mbchar) *mbchar = wch;
+        if (len) *len = 1;
+        return 0;
+    }
 
-    ret = wctomb_s(&ilen, tmp, min(size, (size_t)MB_LEN_MAX), wch);
-    if (!ret && out)
-        memcpy(out, tmp, ilen);
-    if (len) *len = ilen;
-    return ret;
+    mblen = WideCharToMultiByte(locinfo->lc_codepage, 0, &wch, 1, mbchar, (int)size, NULL,
+            locinfo->lc_codepage != CP_UTF8 ? &error : NULL);
+    if (!mblen || error) {
+        if (len) *len = -1;
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    if (len) *len = mblen;
+    return 0;
 }
 
 /*********************************************************************
@@ -2298,19 +2309,10 @@ INT CDECL wcrtomb_s(size_t *len, char *mbchar,
  */
 size_t CDECL wcrtomb( char *dst, wchar_t ch, mbstate_t *s)
 {
-#ifdef __REACTOS__
-    int len;
-#endif
-    if(s)
-        *s = 0;
-#ifdef __REACTOS__
-    if(!dst)
-    {
-        _wctomb_s_l(&len, NULL, 0, ch, NULL);
-        return len;
-    }
-#endif
-    return wctomb(dst, ch);
+    size_t len;
+
+    wcrtomb_s(&len, dst, dst ? get_locinfo()->mb_cur_max : 0, ch, s);
+    return len;
 }
 
 /*********************************************************************
