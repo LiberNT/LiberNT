@@ -41,6 +41,7 @@ extern void func_mbstring_charcopy(void);
 extern void func_mbstring_lowercase(void);
 extern void func_mbstring_uppercase(void);
 extern void func_mbstring_plaincase(void);
+extern void func_mbstring_charinspect(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -350,6 +351,7 @@ const struct test winetest_testlist[] =
     { "mbstring_lowercase", func_mbstring_lowercase },
     { "mbstring_uppercase", func_mbstring_uppercase },
     { "mbstring_plaincase", func_mbstring_plaincase },
+    { "mbstring_charinspect", func_mbstring_charinspect },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },

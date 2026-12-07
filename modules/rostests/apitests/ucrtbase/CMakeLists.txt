@@ -42,6 +42,7 @@ list(APPEND SOURCE
     mbstring_lowercase.c
     mbstring_uppercase.c
     mbstring_plaincase.c
+    mbstring_charinspect.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
