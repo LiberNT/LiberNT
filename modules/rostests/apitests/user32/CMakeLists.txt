@@ -102,6 +102,7 @@ list(APPEND SOURCE
     ImeWindow.c
     ImeWindowZOrder.c
     InitializeLpkHooks.c
+    KeyboardAttachedThread.c
     InjectTouchInput.c
     InputMessageSource.c
     InvalidHandles.c
