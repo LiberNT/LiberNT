@@ -1092,6 +1092,27 @@
       if ( !x && !y )
         return FT_Err_Ok;
 
+#ifdef __REACTOS__
+      if ( have_scale && ( subglyph->flags & SCALED_COMPONENT_OFFSET ) &&
+           ( loader->load_flags & FT_LOAD_TT_FRACTIONAL_OFFSETS ) &&
+           !( loader->load_flags & FT_LOAD_NO_SCALE ) )
+      {
+        FT_Matrix*  transform = &subglyph->transform;
+        FT_Fixed    x_scale = FT_MAX( FT_ABS( transform->xx ),
+                                     FT_ABS( transform->yx ) );
+        FT_Fixed    y_scale = FT_MAX( FT_ABS( transform->xy ),
+                                     FT_ABS( transform->yy ) );
+
+
+        x = FT_MulFix( FT_MulFix( x, loader->size->metrics->x_scale ),
+                       x_scale );
+        y = FT_MulFix( FT_MulFix( y, loader->size->metrics->y_scale ),
+                       y_scale );
+        FT_Outline_Translate( &current, x, y );
+        return FT_Err_Ok;
+      }
+#endif
+
       /* Use a default value dependent on                                  */
       /* TT_CONFIG_OPTION_COMPONENT_OFFSET_SCALED.  This is useful for old */
       /* TT fonts which don't set the xxx_COMPONENT_OFFSET bit.            */

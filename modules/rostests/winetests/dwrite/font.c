@@ -10741,6 +10741,83 @@ release_factory:
     IDWriteFactory_Release(factory);
 }
 
+static void test_composite_outline_offsets(void)
+{
+    static const D2D1_POINT_2F expected[][4] =
+    {
+        {{-38.53125f, 9.5625f}, {38.53125f, -9.5625f}, {-38.53125f, -9.5625f}, {-25.6875f, 14.34375f}},
+        {{-68.4375f, 25.5f}, {68.4375f, -25.5f}, {-68.421875f, -25.5f}, {-68.5f, 25.5f}},
+    };
+    static const float upem[] = {1000.0f, 2048.0f};
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    unsigned int i, size, pair, j;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(10), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the composite outline offset fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the composite outline offset loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the composite outline offset fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        IDWriteFontFace *face;
+
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
+                DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating the composite outline offset face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        for (size = 0; size < 2; ++size)
+        {
+            float emsize = size ? 13.5f : upem[i];
+            float scale = emsize / upem[i];
+
+            for (pair = 0; pair < ARRAY_SIZE(expected[i]); ++pair)
+            {
+                struct cff_outline_sink scaled = {{&cff_outline_vtbl}}, unscaled = {{&cff_outline_vtbl}};
+                UINT16 scaled_glyph = 2 + pair * 2, unscaled_glyph = scaled_glyph + 1;
+
+                SET_EXPECT(setfillmode);
+                hr = IDWriteFontFace_GetGlyphRunOutline(face, emsize, &scaled_glyph, NULL, NULL, 1, FALSE, FALSE,
+                        &scaled.iface);
+                ok(hr == S_OK, "Reading the scaled composite outline returned %#lx.\n", hr);
+                CHECK_CALLED(setfillmode);
+                SET_EXPECT(setfillmode);
+                hr = IDWriteFontFace_GetGlyphRunOutline(face, emsize, &unscaled_glyph, NULL, NULL, 1, FALSE, FALSE,
+                        &unscaled.iface);
+                ok(hr == S_OK, "Reading the unscaled composite outline returned %#lx.\n", hr);
+                CHECK_CALLED(setfillmode);
+                ok(scaled.count == 5 && unscaled.count == 5, "Composite outline point counts were %u and %u.\n",
+                        scaled.count, unscaled.count);
+                if (scaled.count != 5 || unscaled.count != 5) continue;
+                for (j = 0; j < scaled.count; ++j)
+                {
+                    float x = scaled.points[j].x - unscaled.points[j].x;
+                    float y = scaled.points[j].y - unscaled.points[j].y;
+
+                    ok(fabsf(x - expected[i][pair].x * scale) <= scale / 64.0f &&
+                            fabsf(y - expected[i][pair].y * scale) <= scale / 64.0f,
+                            "Composite outline offset %u/%u/%u/%u was (%.6f, %.6f).\n", i, size, pair, j, x, y);
+                }
+            }
+        }
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
 static void check_cff_fractional_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
 {
     static const struct
@@ -12714,6 +12791,7 @@ START_TEST(font)
     test_GetGlyphRunOutline();
     test_truetype_bold_outline();
     test_composite_vertical_metrics();
+    test_composite_outline_offsets();
     test_GetEudcFontCollection();
     test_GetCaretMetrics();
     test_GetGlyphCount();
