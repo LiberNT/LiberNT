@@ -4445,6 +4445,9 @@ static NTSTATUS process_console_ioctls( struct console *console )
             return status;
         }
 
+        /* FIXME: start tty input when a client attaches; condrv does not report attaches, so the first request stands in */
+        if (!console->is_unix && !ensure_tty_input_thread( console )) return STATUS_NO_MEMORY;
+
         if (code == IOCTL_CONDRV_INIT_OUTPUT)
         {
             TRACE( "initializing output %x\n", output );
@@ -4574,12 +4577,15 @@ static int main_loop( struct console *console, HANDLE signal )
 
     if (!alloc_ioctl_buffer( 4096 )) return 1;
 
-    wait_handles[wait_cnt++] = console->server;
-    if (signal) wait_handles[wait_cnt++] = signal_event;
-    if (console->input_thread) wait_handles[wait_cnt++] = console->input_thread;
-
     for (;;)
     {
+        wait_cnt = 0;
+        wait_handles[wait_cnt++] = console->server;
+        if (signal) wait_handles[wait_cnt++] = signal_event;
+        EnterCriticalSection( &console_section );
+        if (console->input_thread) wait_handles[wait_cnt++] = console->input_thread;
+        LeaveCriticalSection( &console_section );
+
         if (console->win)
             res = MsgWaitForMultipleObjects( wait_cnt, wait_handles, FALSE, INFINITE, QS_ALLINPUT );
         else
@@ -4620,6 +4626,11 @@ static int main_loop( struct console *console, HANDLE signal )
             break;
 
         case WAIT_OBJECT_0 + 1:
+            if (!signal)
+            {
+                TRACE( "input closed, quit\n" );
+                return 0;
+            }
 #ifdef __REACTOS__
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
@@ -4750,7 +4761,6 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         if (console.tty_input || console.tty_output)
         {
             init_tty_output( &console );
-            if (!console.is_unix && !ensure_tty_input_thread( &console )) return 1;
         }
         else console.no_window = TRUE;
     }

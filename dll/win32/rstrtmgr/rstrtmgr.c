@@ -14,6 +14,7 @@
 #include <psapi.h>
 #include <rpc.h>
 #define NTOS_MODE_USER
+#include <ndk/iofuncs.h>
 #include <ndk/psfuncs.h>
 #include <ndk/rtlfuncs.h>
 #include <restartmanager.h>
@@ -624,6 +625,49 @@ RmpProcessUsesFile(HANDLE Process, PRM_SESSION Session)
 }
 
 static DWORD
+RmpCollectFileHandleUsers(LPCWSTR FileName, PRM_LIST List)
+{
+    PFILE_PROCESS_IDS_USING_FILE_INFORMATION Info;
+    IO_STATUS_BLOCK IoStatusBlock;
+    ULONG Length = sizeof(FILE_PROCESS_IDS_USING_FILE_INFORMATION) + 15 * sizeof(ULONG_PTR);
+    DWORD Error = ERROR_SUCCESS;
+    NTSTATUS Status;
+    HANDLE File;
+    ULONG i;
+
+    File = CreateFileW(FileName, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return ERROR_SUCCESS;
+
+    for (;;)
+    {
+        Info = HeapAlloc(GetProcessHeap(), 0, Length);
+        if (!Info)
+        {
+            CloseHandle(File);
+            return ERROR_OUTOFMEMORY;
+        }
+        IoStatusBlock.Information = 0;
+        Status = NtQueryInformationFile(File, &IoStatusBlock, Info, Length, FileProcessIdsUsingFileInformation);
+        if (Status != STATUS_INFO_LENGTH_MISMATCH || IoStatusBlock.Information <= Length)
+            break;
+        Length = (ULONG)IoStatusBlock.Information;
+        HeapFree(GetProcessHeap(), 0, Info);
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        for (i = 0; i < Info->NumberOfProcessIdsInList && Error == ERROR_SUCCESS; i++)
+            Error = RmpAddProcess(List, (DWORD)Info->ProcessIdList[i], NULL, NULL, NULL);
+    }
+
+    HeapFree(GetProcessHeap(), 0, Info);
+    CloseHandle(File);
+    return Error;
+}
+
+static DWORD
 RmpCollectFileUsers(PRM_SESSION Session, PRM_LIST List)
 {
     DWORD *ProcessIds, Needed = 0, Size = 256 * sizeof(DWORD), i;
@@ -632,6 +676,11 @@ RmpCollectFileUsers(PRM_SESSION Session, PRM_LIST List)
 
     if (!Session->FileCount)
         return ERROR_SUCCESS;
+
+    for (i = 0; i < Session->FileCount && Error == ERROR_SUCCESS; i++)
+        Error = RmpCollectFileHandleUsers(Session->Files[i], List);
+    if (Error != ERROR_SUCCESS)
+        return Error;
 
     for (;;)
     {

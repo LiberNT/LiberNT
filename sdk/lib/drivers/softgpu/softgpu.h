@@ -370,6 +370,7 @@ typedef struct _SOFTGPU_DEVICE
      * StopDevice with four gates to close instead of one.
      */
     KSPIN_LOCK          FenceLock;
+    LIST_ENTRY          ProcessListHead;
     volatile LONG       Stopped;
     volatile LONG       Resetting;
 
@@ -740,6 +741,7 @@ typedef struct _SOFTGPU_PROCESS
     ULONG               Magic;        /* must equal SOFTGPU_PROCESS_MAGIC   */
     HANDLE              hDxgkProcess; /* opaque dxgkrnl process handle (in) */
     PSOFTGPU_DEVICE     Adapter;
+    LIST_ENTRY          ListEntry;
     /*
      * Non-MultiEngineAware SubmitCommand receives hDevice rather than
      * hContext. All devices and contexts in one process use this same GPUVA
@@ -1042,6 +1044,20 @@ APIENTRY
 SoftGpuDdiPresent(
     _In_    PVOID            hContext,
     _Inout_ DXGKARG_PRESENT *pPresent);
+
+VOID
+SoftGpuDiscardLocalPageTables(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG RootPhysical,
+    _In_ ULONG RootEntryCount);
+
+BOOLEAN
+SoftGpuPageTableAddressToPhysical(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONG SegmentId,
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Length,
+    _Out_ PULONGLONG PhysicalAddress);
 
 BOOLEAN
 SoftGpuValidateGpuVaRange(

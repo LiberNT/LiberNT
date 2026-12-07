@@ -45,6 +45,9 @@
 #include "wine/debug.h"
 
 #include "msxml_private.h"
+#ifdef __REACTOS__
+#include "domdoc_runtime.h"
+#endif
 #include "xpath.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(msxml);
@@ -127,6 +130,7 @@ struct domdoc
     IOleCommandTarget IOleCommandTarget_iface;
     IStream IStream_iface;
     IStream *stream;
+    IXMLDOMDocumentRuntime IXMLDOMDocumentRuntime_iface;
 #endif
 };
 
@@ -427,6 +431,10 @@ static HRESULT WINAPI domdoc_QueryInterface(IXMLDOMDocument3 *iface, REFIID riid
     else if (IsEqualGUID(riid, &IID_IProvideClassInfo))
     {
         *obj = &doc->IProvideClassInfo_iface;
+    }
+    else if (IsEqualGUID(riid, &IID_IXMLDOMDocumentRuntime))
+    {
+        *obj = &doc->IXMLDOMDocumentRuntime_iface;
     }
     else if (IsEqualGUID(riid, &IID_IPersistMoniker))
     {
@@ -3232,6 +3240,47 @@ static const IStreamVtbl domdocStreamVtbl =
     domdoc_Stream_Clone,
 };
 
+static inline domdoc *impl_from_IXMLDOMDocumentRuntime(IXMLDOMDocumentRuntime *iface)
+{
+    return CONTAINING_RECORD(iface, domdoc, IXMLDOMDocumentRuntime_iface);
+}
+
+static HRESULT WINAPI domdoc_Runtime_QueryInterface(IXMLDOMDocumentRuntime *iface, REFIID riid, void **obj)
+{
+    domdoc *doc = impl_from_IXMLDOMDocumentRuntime(iface);
+    return IXMLDOMDocument3_QueryInterface(&doc->IXMLDOMDocument3_iface, riid, obj);
+}
+
+static ULONG WINAPI domdoc_Runtime_AddRef(IXMLDOMDocumentRuntime *iface)
+{
+    domdoc *doc = impl_from_IXMLDOMDocumentRuntime(iface);
+    return IXMLDOMDocument3_AddRef(&doc->IXMLDOMDocument3_iface);
+}
+
+static ULONG WINAPI domdoc_Runtime_Release(IXMLDOMDocumentRuntime *iface)
+{
+    domdoc *doc = impl_from_IXMLDOMDocumentRuntime(iface);
+    return IXMLDOMDocument3_Release(&doc->IXMLDOMDocument3_iface);
+}
+
+static HRESULT WINAPI domdoc_Runtime_EnableRuntimeValues(IXMLDOMDocumentRuntime *iface)
+{
+    domdoc *doc = impl_from_IXMLDOMDocumentRuntime(iface);
+
+    assert(doc->node->type == NODE_DOCUMENT);
+    assert(doc->node->properties != NULL);
+    doc->node->properties->runtime = true;
+    return S_OK;
+}
+
+static const IXMLDOMDocumentRuntimeVtbl domdocRuntimeVtbl =
+{
+    domdoc_Runtime_QueryInterface,
+    domdoc_Runtime_AddRef,
+    domdoc_Runtime_Release,
+    domdoc_Runtime_EnableRuntimeValues,
+};
+
 static inline domdoc *impl_from_IProvideClassInfo(IProvideClassInfo *iface)
 {
     return CONTAINING_RECORD(iface, domdoc, IProvideClassInfo_iface);
@@ -3582,6 +3631,7 @@ HRESULT create_domdoc(struct domnode *node, IUnknown **obj)
     object->IPersistMoniker_iface.lpVtbl = &domdocPersistMonikerVtbl;
     object->IOleCommandTarget_iface.lpVtbl = &domdocOleCommandTargetVtbl;
     object->IStream_iface.lpVtbl = &domdocStreamVtbl;
+    object->IXMLDOMDocumentRuntime_iface.lpVtbl = &domdocRuntimeVtbl;
 #endif
     object->refcount = 1;
     object->async = VARIANT_TRUE;

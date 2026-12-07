@@ -982,6 +982,7 @@ typedef struct _CSignedMsgData
     CSignerHandles    *signerHandles;
 #ifdef __REACTOS__
     LPCSTR             innerOID;
+    CRYPT_DATA_BLOB   *authAttrsEncoded;
 #endif
 } CSignedMsgData;
 
@@ -1215,6 +1216,17 @@ static BOOL CSignedMsgData_UpdateAuthenticatedAttributes(
                 LPBYTE encodedAttrs;
                 DWORD size;
 
+#ifdef __REACTOS__
+                if (flag == Verify && msg_data->authAttrsEncoded &&
+                 msg_data->authAttrsEncoded[i].cbData)
+                {
+                    ret = CryptHashData(
+                     msg_data->signerHandles[i].authAttrHash,
+                     msg_data->authAttrsEncoded[i].pbData,
+                     msg_data->authAttrsEncoded[i].cbData, 0);
+                    continue;
+                }
+#endif
                 ret = CryptEncodeObjectEx(X509_ASN_ENCODING, PKCS_ATTRIBUTES,
                  &msg_data->info->rgSignerInfo[i].AuthAttrs,
                  CRYPT_ENCODE_ALLOC_FLAG, NULL, &encodedAttrs, &size);
@@ -1582,6 +1594,7 @@ static HCRYPTMSG CSignedEncodeMsg_Open(DWORD dwFlags,
         msg->data.pbData = NULL;
 #ifdef __REACTOS__
         msg->msg_data.innerOID = msg->innerOID;
+        msg->msg_data.authAttrsEncoded = NULL;
 #endif
         if (ret)
             msg->msg_data.info = CryptMemAlloc(sizeof(CRYPT_SIGNED_INFO));
@@ -2391,6 +2404,9 @@ static void CDecodeMsg_Close(HCRYPTMSG hCryptMsg)
                 if (msg->unauth_owned[i])
                     CRYPT_FreeAttributes(&msg->u.signed_data.info->rgSignerInfo[i].UnauthAttrs);
             CryptMemFree(msg->unauth_owned);
+            if (msg->u.signed_data.authAttrsEncoded)
+                CRYPT_FreeBlobArray(msg->u.signed_data.info->cSignerInfo,
+                 msg->u.signed_data.authAttrsEncoded);
 #endif
             LocalFree(msg->u.signed_data.info);
             CSignedMsgData_CloseHandles(&msg->u.signed_data);
@@ -2536,6 +2552,100 @@ static BOOL CDecodeMsg_DecodeEnvelopedContent(CDecodeMsg *msg,
     return ret;
 }
 
+#ifdef __REACTOS__
+static BOOL CRYPT_NextElement(const BYTE **ptr, const BYTE *end, BYTE *tag,
+ const BYTE **content, DWORD *len)
+{
+    const BYTE *p = *ptr;
+    DWORD dataLen, lenBytes;
+
+    if (end - p < 2 || (p[0] & 0x1f) == 0x1f)
+        return FALSE;
+    *tag = p[0];
+    dataLen = p[1];
+    p += 2;
+    if (dataLen & 0x80)
+    {
+        lenBytes = dataLen & 0x7f;
+        if (!lenBytes || lenBytes > sizeof(DWORD) || (DWORD)(end - p) < lenBytes)
+            return FALSE;
+        for (dataLen = 0; lenBytes; lenBytes--)
+            dataLen = (dataLen << 8) | *p++;
+    }
+    if ((DWORD)(end - p) < dataLen)
+        return FALSE;
+    *content = p;
+    *len = dataLen;
+    *ptr = p + dataLen;
+    return TRUE;
+}
+
+/* A signature covers the authenticated attributes as the signer encoded them, which need not be DER */
+static void CDecodeMsg_SaveEncodedAuthAttrs(CDecodeMsg *msg,
+ const CRYPT_DER_BLOB *blob)
+{
+    const BYTE *ptr = blob->pbData, *end = blob->pbData + blob->cbData;
+    const BYTE *content, *signers = NULL, *signer, *start;
+    DWORD len, signersLen = 0, i, count = msg->u.signed_data.info->cSignerInfo;
+    CRYPT_DATA_BLOB *blobs;
+    BYTE tag;
+
+    if (!count)
+        return;
+    if (!CRYPT_NextElement(&ptr, end, &tag, &content, &len) || tag != ASN_SEQUENCE)
+        return;
+    ptr = content;
+    end = content + len;
+    for (i = 0; ptr < end; i++)
+    {
+        if (!CRYPT_NextElement(&ptr, end, &tag, &content, &len))
+            return;
+        if (i >= 3 && tag == (ASN_CONSTRUCTOR | ASN_SETOF))
+        {
+            signers = content;
+            signersLen = len;
+        }
+    }
+    if (!signers)
+        return;
+    if (!(blobs = CryptMemAlloc(count * sizeof(*blobs))))
+        return;
+    memset(blobs, 0, count * sizeof(*blobs));
+
+    ptr = signers;
+    end = signers + signersLen;
+    for (i = 0; ptr < end; i++)
+    {
+        const BYTE *signerEnd;
+
+        if (i >= count || !CRYPT_NextElement(&ptr, end, &tag, &signer, &len) ||
+         tag != ASN_SEQUENCE)
+            break;
+        signerEnd = signer + len;
+        if (!CRYPT_NextElement(&signer, signerEnd, &tag, &content, &len) ||
+         !CRYPT_NextElement(&signer, signerEnd, &tag, &content, &len) ||
+         !CRYPT_NextElement(&signer, signerEnd, &tag, &content, &len))
+            break;
+        start = signer;
+        if (!CRYPT_NextElement(&signer, signerEnd, &tag, &content, &len))
+            break;
+        if (tag != (ASN_CONTEXT | ASN_CONSTRUCTOR | 0))
+            continue;
+        if (!(blobs[i].pbData = CryptMemAlloc((DWORD)(signer - start))))
+            break;
+        blobs[i].cbData = (DWORD)(signer - start);
+        memcpy(blobs[i].pbData, start, blobs[i].cbData);
+        blobs[i].pbData[0] = ASN_CONSTRUCTOR | ASN_SETOF;
+    }
+    if (ptr != end || i != count)
+    {
+        CRYPT_FreeBlobArray(count, blobs);
+        return;
+    }
+    msg->u.signed_data.authAttrsEncoded = blobs;
+}
+#endif
+
 static BOOL CDecodeMsg_DecodeSignedContent(CDecodeMsg *msg,
  const CRYPT_DER_BLOB *blob)
 {
@@ -2547,7 +2657,14 @@ static BOOL CDecodeMsg_DecodeSignedContent(CDecodeMsg *msg,
      CRYPT_DECODE_ALLOC_FLAG, NULL, (CRYPT_SIGNED_INFO *)&signedInfo,
      &size);
     if (ret)
+#ifdef __REACTOS__
+    {
         msg->u.signed_data.info = signedInfo;
+        CDecodeMsg_SaveEncodedAuthAttrs(msg, blob);
+    }
+#else
+        msg->u.signed_data.info = signedInfo;
+#endif
     return ret;
 }
 
@@ -4973,6 +5090,7 @@ static BOOL CRYPT_CountersignSignerInfo(const CMSG_SIGNER_INFO *signer,
     msgData.cSignerHandle = 0;
     msgData.signerHandles = NULL;
     msgData.innerOID = NULL;
+    msgData.authAttrsEncoded = NULL;
 
     ret = CSignerInfo_Construct(&info, in) &&
      CRYPT_AppendAttribute(&info.AuthAttrs, &contentTypeAttr) &&

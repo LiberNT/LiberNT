@@ -792,6 +792,7 @@ NTSTATUS FileOpenAddress(
   /* Set our default options */
   AddrFile->TTL = 128;
   AddrFile->MulticastTTL = 1;
+  AddrFile->MulticastLoop = TRUE;
   AddrFile->DF = 0;
   AddrFile->BCast = 1;
   AddrFile->HeaderIncl = 0;

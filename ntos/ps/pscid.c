@@ -101,6 +101,7 @@ PspRemoveCid(
 
     if (Cid == NULL) return;
 
+    ASSERT(PspCidTable->StrictFIFO);
     KeEnterCriticalRegion();
     ExDestroyHandle(PspCidTable, Cid, NULL);
     KeLeaveCriticalRegion();

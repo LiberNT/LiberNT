@@ -776,6 +776,39 @@ DxgkpFindProcessRecordLocked(
     return NULL;
 }
 
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID
+DxgkMarkAdapterProcessTablesLost(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+
+    ExAcquireFastMutex(&DxgkProcessListLock);
+    for (Entry = DxgkProcessListHead.Flink;
+         Entry != &DxgkProcessListHead;
+         Entry = Entry->Flink)
+    {
+        PDXGKRNL_PROCESS ProcessRecord =
+            CONTAINING_RECORD(Entry,
+                              DXGKRNL_PROCESS,
+                              GlobalProcessListEntry);
+
+        if (ProcessRecord->Adapter != Adapter ||
+            ProcessRecord->PagingProcess ||
+            ProcessRecord->Lifetime.State != DxgkProcessLifetimeReady)
+        {
+            continue;
+        }
+        DxgkGpuVaMarkProcessTablesLost(Adapter, ProcessRecord);
+    }
+    ExReleaseFastMutex(&DxgkProcessListLock);
+}
+#endif
+
 /*
  * Validate the opaque hDxgkProcess token passed to the miniport without ever
  * dereferencing an untrusted pointer.  The CreateProcess owner retains the

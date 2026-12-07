@@ -169,6 +169,7 @@ endif()
 
 # Debugging
 if(WITH_DEBUG_SYMBOLS)
+    # TODO: name the PDB in the CodeView record of each image, as the Clang build does
     if(SEPARATE_DBG)
         add_compile_options(-gdwarf-2 -ggdb)
     else()

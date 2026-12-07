@@ -300,6 +300,7 @@ IopSendMountVolume(
 {
     PIO_STACK_LOCATION StackPtr;
     IO_STATUS_BLOCK IoStatusBlock;
+    PDEVICE_OBJECT TargetDevice;
     KEVENT Event;
     NTSTATUS Status;
     PIRP Irp;
@@ -310,6 +311,10 @@ IopSendMountVolume(
 
     Irp = IoAllocateIrp(FileSystemDeviceObject->StackSize, FALSE);
     if (Irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    /* A file system that mounts the volume keeps this reference; a failed mount leaves it to us */
+    TargetDevice = IoGetAttachedDevice(DeviceObject);
+    ObReferenceObject(TargetDevice);
 
     Irp->UserIosb = &IoStatusBlock;
     Irp->UserEvent = &Event;
@@ -322,7 +327,7 @@ IopSendMountVolume(
     StackPtr->MinorFunction = IRP_MN_MOUNT_VOLUME;
     StackPtr->Flags = AllowRawMount ? SL_ALLOW_RAW_MOUNT : 0;
     StackPtr->Parameters.MountVolume.Vpb = DeviceObject->Vpb;
-    StackPtr->Parameters.MountVolume.DeviceObject = IoGetAttachedDevice(DeviceObject);
+    StackPtr->Parameters.MountVolume.DeviceObject = TargetDevice;
 
     Status = IoCallDriver(FileSystemDeviceObject, Irp);
     if (Status == STATUS_PENDING)
@@ -330,6 +335,8 @@ IopSendMountVolume(
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = IoStatusBlock.Status;
     }
+
+    if (!NT_SUCCESS(Status)) ObDereferenceObject(TargetDevice);
 
     return Status;
 }

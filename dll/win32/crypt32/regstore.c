@@ -1020,6 +1020,8 @@ WINECRYPT_CERTSTORE *CRYPT_RegOpenStore(HCRYPTPROV hCryptProv, DWORD dwFlags,
             LONG rc = RegOpenKeyExW((HKEY)pvPara, NULL, 0,
              dwFlags & CERT_STORE_READONLY_FLAG ? KEY_READ : KEY_ALL_ACCESS, &key);
 
+            if (rc == ERROR_ACCESS_DENIED && !(dwFlags & CERT_STORE_READONLY_FLAG))
+                rc = RegOpenKeyExW((HKEY)pvPara, NULL, 0, KEY_READ, &key);
             opened = rc == ERROR_SUCCESS;
             if (!opened) SetLastError(rc);
         }
@@ -1027,8 +1029,8 @@ WINECRYPT_CERTSTORE *CRYPT_RegOpenStore(HCRYPTPROV hCryptProv, DWORD dwFlags,
         {
             opened = DuplicateHandle(GetCurrentProcess(), (HANDLE)pvPara,
              GetCurrentProcess(), (LPHANDLE)&key,
-             dwFlags & CERT_STORE_READONLY_FLAG ? KEY_READ : KEY_ALL_ACCESS,
-             TRUE, 0);
+             dwFlags & CERT_STORE_READONLY_FLAG ? KEY_READ : 0,
+             TRUE, dwFlags & CERT_STORE_READONLY_FLAG ? 0 : DUPLICATE_SAME_ACCESS);
         }
         if (opened)
 #else

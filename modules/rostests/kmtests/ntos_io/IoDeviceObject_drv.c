@@ -210,6 +210,9 @@ TestDriverObject(
         ok(DriverObject->DriverInit == DriverEntry,
            "DriverInit is %p, expected %p\n",
            (PVOID)DriverObject->DriverInit, (PVOID)DriverEntry);
+        ok_eq_pointer(PsGetCurrentProcess(), PsInitialSystemProcess);
+        ok(PsIsSystemThread(PsGetCurrentThread()), "DriverEntry runs in a user thread\n");
+        ok_eq_int(ExGetPreviousMode(), KernelMode);
     }
     else if (DriverStatus == DriverStatusIrp)
     {
@@ -224,6 +227,9 @@ TestDriverObject(
         ok (DriverObject->Flags == (DRVO_LEGACY_DRIVER | DRVO_INITIALIZED | DRVO_UNLOAD_INVOKED),
             "Expected Flags to be DRVO_LEGACY_DRIVER | DRVO_INITIALIZED | DRVO_UNLOAD_INVOKED, got %lu\n",
             DriverObject->Flags);
+        ok_eq_pointer(PsGetCurrentProcess(), PsInitialSystemProcess);
+        ok(PsIsSystemThread(PsGetCurrentThread()), "DriverUnload runs in a user thread\n");
+        ok_eq_int(ExGetPreviousMode(), KernelMode);
     }
     else
         ASSERT(FALSE);

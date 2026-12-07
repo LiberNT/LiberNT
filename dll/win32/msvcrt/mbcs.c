@@ -1412,8 +1412,18 @@ int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, siz
  */
 int CDECL _mbscoll_l(const unsigned char *str1, const unsigned char *str2, _locale_t locale)
 {
+    pthreadmbcinfo mbcinfo;
+
     if(!MSVCRT_CHECK_PMT(str1 && str2))
         return _NLSCMPERROR;
+
+    if(!locale)
+        mbcinfo = get_mbcinfo();
+    else
+        mbcinfo = locale->mbcinfo;
+
+    if(!mbcinfo->ismbcodepage)
+        return _strcoll_l((const char*)str1, (const char*)str2, locale);
     return _mbsnbcoll_l(str1, str2, INT_MAX, locale);
 }
 
@@ -1434,7 +1444,7 @@ int CDECL _mbscoll(const unsigned char* str, const unsigned char* cmp)
     return CompareStringA(get_mbcinfo()->mblcid, 0,
             (const char*)str, -1, (const char*)cmp, -1)-CSTR_EQUAL;
 #else
-    return _mbsnbcoll_l(str, cmp, INT_MAX, NULL);
+    return _mbscoll_l(str, cmp, NULL);
 #endif
 }
 

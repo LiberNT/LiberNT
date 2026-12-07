@@ -2285,6 +2285,28 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
             ( is_mouse_message(CurrentMessage->Msg.message) ) ) && // Null window for anything mouse.
             ( QSflags & QS_INPUT ) )
       {
+         if (IS_KBD_MESSAGE(CurrentMessage->Msg.message) &&
+             (MsgFilterLow != 0 || MsgFilterHigh != 0) &&
+             (CurrentMessage->Msg.message < MsgFilterLow || CurrentMessage->Msg.message > MsgFilterHigh))
+         {
+            continue;
+         }
+
+         if (IS_KBD_MESSAGE(CurrentMessage->Msg.message))
+         {
+            PWND pwndKey = ValidateHwndNoErr(CurrentMessage->Msg.hwnd);
+
+            if (pwndKey && pwndKey->head.pti != pti &&
+                pwndKey->head.pti->MessageQueue == MessageQueue &&
+                !(pwndKey->head.pti->TIF_flags & TIF_INCLEANUP))
+            {
+               ASSERT(MessageQueue->ptiSysLock == pti);
+               ASSERT(MessageQueue->cThreads > 1);
+               Ret = FALSE;
+               break;
+            }
+         }
+
          idSave = MessageQueue->idSysPeek;
          MessageQueue->idSysPeek = (ULONG_PTR)CurrentMessage;
 

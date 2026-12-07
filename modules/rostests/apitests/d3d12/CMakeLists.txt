@@ -16,6 +16,7 @@ list(APPEND SOURCE
     device.cpp
     devlevel.cpp
     dred.cpp
+    emptyclient.cpp
     factory.cpp
     fencekill.cpp
     mesh.cpp

@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <ndk/setypes.h>
 
 typedef BOOL (WINAPI *IS_PROCESS_CRITICAL)(HANDLE, PBOOL);
 typedef HANDLE (NTAPI *CSR_GET_PROCESS_ID)(VOID);
@@ -36,6 +37,8 @@ START_TEST(IsProcessCritical)
     IS_PROCESS_CRITICAL IsCritical;
     CSR_GET_PROCESS_ID CsrGetProcessId;
     HANDLE Process;
+    BOOLEAN WasEnabled = FALSE;
+    NTSTATUS Status;
 
     IsCritical = (IS_PROCESS_CRITICAL)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsProcessCritical");
     ok(IsCritical != NULL, "kernel32 does not export IsProcessCritical\n");
@@ -67,8 +70,15 @@ START_TEST(IsProcessCritical)
     if (!CsrGetProcessId)
         return;
 
+    Status = RtlAdjustPrivilege(SE_DEBUG_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("The debug privilege is not held: 0x%lx\n", Status);
+        return;
+    }
     Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, HandleToUlong(CsrGetProcessId()));
     ok(Process != NULL, "OpenProcess csrss failed %lu\n", GetLastError());
+    RtlAdjustPrivilege(SE_DEBUG_PRIVILEGE, WasEnabled, FALSE, &WasEnabled);
     if (Process)
     {
         TestHandle(IsCritical, Process, TRUE, "csrss");

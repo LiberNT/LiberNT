@@ -12,6 +12,7 @@ extern void func_hal_resource(void);
 extern void func_hazards(void);
 extern void func_indirect_rules(void);
 extern void func_map_default(void);
+extern void func_multithread(void);
 extern void func_null_output(void);
 extern void func_null_swapchain_desc(void);
 extern void func_om_uavs(void);
@@ -19,12 +20,17 @@ extern void func_optional_get(void);
 extern void func_query_rules(void);
 extern void func_shader_cache(void);
 extern void func_hlsl_pow_folding(void);
+extern void func_shared_flags(void);
 extern void func_so_rules(void);
 extern void func_state_rules(void);
 extern void func_stencil_ref(void);
+extern void func_texture_cube(void);
+extern void func_texture_interop(void);
 extern void func_texture_rules(void);
 extern void func_uav_slots(void);
 extern void func_va_bits(void);
+extern void func_video_decode(void);
+extern void func_video_process(void);
 extern void func_viewport_rules(void);
 extern void func_warp_device(void);
 extern void func_warp_fl11(void);
@@ -44,6 +50,7 @@ const struct test winetest_testlist[] =
     { "hazards", func_hazards },
     { "indirect_rules", func_indirect_rules },
     { "map_default", func_map_default },
+    { "multithread", func_multithread },
     { "null_output", func_null_output },
     { "null_swapchain_desc", func_null_swapchain_desc },
     { "om_uavs", func_om_uavs },
@@ -51,12 +58,17 @@ const struct test winetest_testlist[] =
     { "query_rules", func_query_rules },
     { "shader_cache", func_shader_cache },
     { "hlsl_pow_folding", func_hlsl_pow_folding },
+    { "shared_flags", func_shared_flags },
     { "so_rules", func_so_rules },
     { "state_rules", func_state_rules },
     { "stencil_ref", func_stencil_ref },
+    { "texture_cube", func_texture_cube },
+    { "texture_interop", func_texture_interop },
     { "texture_rules", func_texture_rules },
     { "uav_slots", func_uav_slots },
     { "va_bits", func_va_bits },
+    { "video_decode", func_video_decode },
+    { "video_process", func_video_process },
     { "viewport_rules", func_viewport_rules },
     { "warp_device", func_warp_device },
     { "warp_fl11", func_warp_fl11 },

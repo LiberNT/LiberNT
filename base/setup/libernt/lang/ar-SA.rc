@@ -255,6 +255,7 @@ BEGIN
     IDS_FORMAT_FAILED "تعذّر على برنامج الإعداد تهيئة %s بنظام %s.\n%s"
     IDS_CHECK_FAILED "عثر برنامج الإعداد على أخطاء في %s تعذّر إصلاحها (الحالة 0x%08lx). يستمر الإعداد."
     IDS_SETUPLIB_MISSING "لا يستطيع برنامج الإعداد تحميل %s. شغّل libernt.exe من المجلد الذي يحتوي على مجلد system32 الخاص به وعلى txtsetup.sif."
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE

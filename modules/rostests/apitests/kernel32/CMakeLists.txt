@@ -33,6 +33,7 @@ list(APPEND SOURCE
     MessageWaitingIndicator.c
     TermsrvAppInstallMode.c
     ConsoleAlias.c
+    ConsoleAllocHandles.c
     ConsoleCharInput.c
     ApiSetCoreSynch.c
     ApplicationRecovery.c
@@ -199,8 +200,10 @@ list(APPEND SOURCE
     ParentHandleList.c
     PixeloramaCompat.c
     ProcessAffinityUpdateMode.c
+    ProcessIdReuse.c
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
+    PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
     PssSnapshot.c
@@ -249,6 +252,9 @@ list(APPEND SOURCE
     TerminateThread.c
     ThreadpoolPriority.c
     TlsFree.c
+    ToolhelpSnapshot.c
+    ProgramFilesShortName.c
+    ThreadAbsolutePriority.c
     ExitedClientId.c
     ExitedProcessImage.c
     ThreadKernelStack.c
@@ -267,6 +273,7 @@ list(APPEND SOURCE
     TransactedFileApis.c
     ProcessorEfficiency.c
     TunnelCache.c
+    UEFIBootOption.c
     UEFIFirmware.c
     VolumeMountPoints.c
     WaitFileHandle.c

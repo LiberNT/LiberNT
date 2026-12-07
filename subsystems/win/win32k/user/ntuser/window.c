@@ -3303,6 +3303,13 @@ BOOLEAN co_UserDestroyWindow(PVOID Object)
          co_WinPosSetWindowPos(Window, 0, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_HIDEWINDOW );
       }
    }
+   else if (!(Window->style & WS_CHILD) && UserIsDesktopWindow(Window->spwndParent) &&
+            ((Window->ExStyle & WS_EX_APPWINDOW) ||
+             (!(Window->ExStyle & WS_EX_TOOLWINDOW) && !Window->spwndOwner)))
+   {
+      /* FIXME: Windows 11 also reports a window that got its owner after it was created */
+      co_IntShellHookNotify(HSHELL_WINDOWDESTROYED, (WPARAM)hWnd, 0);
+   }
 
    if (IntIsWindow(hWnd) && Window->head.pti == ti && ti->MessageQueue->spwndActive == Window)
    {

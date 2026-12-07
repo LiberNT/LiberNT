@@ -373,6 +373,8 @@ MiCloneMakeResident(PMI_CLONE_PAGE Page)
             goto Done;
         }
         MI_ATOMIC_ADD64(&PageFile->PagesRead, 1);
+        MI_COUNT_EVENT(MmPageReadCount, 1);
+        MI_COUNT_EVENT(MmPageReadIoCount, 1);
     }
     if (MI_PROT_LEAF_CACHE(MiSoftProtection(Pte)) != 0)
     {
@@ -529,6 +531,7 @@ MiCloneFault(PMI_ADDRESS_SPACE Space, ULONG64 Va, ULONG Access, BOOLEAN ConsumeG
             MiMakePageValid(Space, Va, Slot, TableFrame, NewFrame, Protection, TRUE);
             MI_ATOMIC_ADD64(&Space->PrivatePages, 1);
             MI_ATOMIC_ADD64(&Space->CopyOnWriteFaults, 1);
+            MI_COUNT_EVENT(MmCopyOnWriteCount, 1);
             MiCloneForget(Space, Va);
             MiCloneDereference(Page);
         }

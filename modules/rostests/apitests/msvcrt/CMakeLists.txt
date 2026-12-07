@@ -26,6 +26,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_atodbl.c
     ../crt/_atoldbl.c
     ../crt/_ecvt_s.c
+    ../crt/secure_fltcvt.c
     ../crt/_strtoi64.c
     ../crt/_itoa_s.c
     ../crt/isascii.c
@@ -130,7 +131,12 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/secure_error.c
     ../crt/secure_token.c
     ../crt/secure_printf.c
+    ../crt/secure_vprintf.c
+    ../crt/secure_streamprintf.c
+    ../crt/secure_consoleprintf.c
     ../crt/secure_scanf.c
+    ../crt/secure_consoleinput.c
+    ../crt/secure_streaminput.c
     ../crt/secure_path.c
     ../crt/secure_file.c
     ../crt/secure_time.c
@@ -174,6 +180,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/mbstowcs.c
     ../crt/mbtowc.c
     ../crt/rand_s.c
+    ../crt/scanf_endinput.c
     ../crt/setjmp.c
     ../crt/sin.c
     ../crt/sqrt.c
@@ -189,6 +196,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/wcsstr.c
     ../crt/wcstombs.c
     ../crt/wcstoul.c
+    ../crt/wcrtomb.c
     ../crt/wctomb.c
     ../crt/_mbstrnlen.c
     ../crt/_mbsstr_l.c

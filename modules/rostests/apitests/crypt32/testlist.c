@@ -26,6 +26,9 @@ extern void func_StrToName(void);
 extern void func_SystemStoreCa(void);
 extern void func_SerializedStore(void);
 extern void func_SystemStoreService(void);
+extern void func_SystemStoreLowIntegrity(void);
+extern void func_SystemStoreLowIntegrityChild(void);
+extern void func_SystemStoreReadOnly(void);
 
 extern void func_MessageKeys(void);
 const struct test winetest_testlist[] =
@@ -54,6 +57,9 @@ const struct test winetest_testlist[] =
     { "SystemStoreCa", func_SystemStoreCa },
     { "SerializedStore", func_SerializedStore },
     { "SystemStoreService", func_SystemStoreService },
+    { "SystemStoreLowIntegrity", func_SystemStoreLowIntegrity },
+    { "SystemStoreLowIntegrityChild", func_SystemStoreLowIntegrityChild },
+    { "SystemStoreReadOnly", func_SystemStoreReadOnly },
 
     { "MessageKeys", func_MessageKeys },
     { 0, 0 }

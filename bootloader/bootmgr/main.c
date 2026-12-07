@@ -42,6 +42,7 @@ static const PCWSTR BmStorePaths[] =
 };
 
 static BM_ENTRY BmEntries[BM_MAX_ENTRIES];
+static BM_ENTRY BmSequence[BM_MAX_ENTRIES];
 static CHAR BmNames[BM_MAX_ENTRIES][BM_NAME_CHARS];
 static PCSTR BmMenuNames[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
 static UI_MENU_ICON BmMenuIcons[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
@@ -895,6 +896,8 @@ BmRunMenu(
     if (GuiInitialize())
     {
         UiKeepFirmwareScreen = (Timeout > 0);
+        if (UiKeepFirmwareScreen)
+            GuiShowFirmwareLogo();
         UiMenuIdle = BmMenuIdle;
         UiMenuImages = BmMenuImages;
         BmRunGuiMenu(Timeout);
@@ -961,6 +964,31 @@ BmDebugEntries(
         DbgPrint("  Tool %lu: %ls%s\n", i + 1, BmTools[i].Description, i == DefaultTool ? " (default)" : "");
 }
 
+static
+ULONG
+BmTakeBootSequence(VOID)
+{
+    BCD_OBJECT BootMgr;
+    PVOID Image;
+    ULONG Count, Size;
+
+    if (!BcdOpenObject(BCD_ID_BOOTMGR, &BootMgr))
+        return 0;
+    Count = BmEnumerateBootSequence(BmSequence, RTL_NUMBER_OF(BmSequence));
+    if (!BcdDeleteElement(&BootMgr, BcdBootMgrObjectList_BootSequence))
+        return 0;
+
+    Image = BcdGetStoreImage(&Size);
+    if (!FwRewriteBootFile(BmStorePath, Image, Size))
+    {
+        FwPrint(L"The one-time boot sequence could not be removed from %s; it is ignored.\r\n", BmStorePath);
+        return 0;
+    }
+    if (FwDebugEnabled)
+        DbgPrint("Boot manager: one-time boot sequence of %lu entries taken from %ls\n", Count, BmStorePath);
+    return Count;
+}
+
 VOID
 BlMain(VOID)
 {
@@ -968,7 +996,7 @@ BlMain(VOID)
     BCD_OBJECT BootMgr;
     BOOLEAN Debug;
     PVOID Store;
-    ULONG Size, Default = 0, DefaultTool = MAXULONG, i;
+    ULONG Size, Default = 0, DefaultTool = MAXULONG, Sequence, i;
     LONG Timeout;
 
     FwDebugAnnounce("LiberNT Boot Manager", TRUE);
@@ -993,6 +1021,13 @@ BlMain(VOID)
         BmStoreSize = Size;
         BmGetDescription(BmTitle, RTL_NUMBER_OF(BmTitle));
         BmCount = BmEnumerateEntries(BmEntries, RTL_NUMBER_OF(BmEntries), &Default);
+        Sequence = BmTakeBootSequence();
+        if (Sequence != 0)
+        {
+            RtlCopyMemory(BmEntries, BmSequence, Sequence * sizeof(BmEntries[0]));
+            BmCount = Sequence;
+            Default = 0;
+        }
         BmStoreCount = BmCount;
         if (BmCount == 0)
             FwPrint(L"The Boot Configuration Data store has no operating system entry.\r\n");

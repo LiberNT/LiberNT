@@ -24,6 +24,7 @@ extern void func_descheap(void);
 extern void func_device(void);
 extern void func_devlevel(void);
 extern void func_dred(void);
+extern void func_emptyclient(void);
 extern void func_factory(void);
 extern void func_fencekill(void);
 extern void func_mesh(void);
@@ -87,6 +88,7 @@ const struct test winetest_testlist[] =
     { "device", func_device },
     { "devlevel", func_devlevel },
     { "dred", func_dred },
+    { "emptyclient", func_emptyclient },
     { "factory", func_factory },
     { "fencekill", func_fencekill },
     { "mesh", func_mesh },

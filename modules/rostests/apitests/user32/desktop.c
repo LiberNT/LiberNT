@@ -580,6 +580,44 @@ static void Test_DesktopWindowThread(void)
         UnhookWindowsHookEx(Hook);
 }
 
+static ACCESS_MASK GrantedAccess(HANDLE Handle)
+{
+    OBJECT_BASIC_INFORMATION Info;
+    NTSTATUS Status;
+
+    Status = NtQueryObject(Handle, ObjectBasicInformation, &Info, sizeof(Info), NULL);
+    ok(Status == STATUS_SUCCESS, "NtQueryObject returned 0x%lx\n", Status);
+    return NT_SUCCESS(Status) ? Info.GrantedAccess : 0;
+}
+
+static void Test_OpenDesktopAccess(void)
+{
+    WCHAR Name[MAX_PATH];
+    HDESK Opened;
+
+    if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, Name, sizeof(Name), NULL))
+    {
+        skip("GetUserObjectInformationW failed: %lu\n", GetLastError());
+        return;
+    }
+
+    Opened = OpenDesktopW(Name, 0, FALSE, DESKTOP_ENUMERATE);
+    ok(Opened != NULL, "OpenDesktopW(%S) failed: %lu\n", Name, GetLastError());
+    if (Opened)
+    {
+        ok(GrantedAccess(Opened) == DESKTOP_ENUMERATE, "OpenDesktopW granted 0x%lx\n", GrantedAccess(Opened));
+        CloseDesktop(Opened);
+    }
+
+    Opened = OpenDesktopW(Name, 0, FALSE, DESKTOP_READOBJECTS);
+    ok(Opened != NULL, "OpenDesktopW(%S) failed: %lu\n", Name, GetLastError());
+    if (Opened)
+    {
+        ok(GrantedAccess(Opened) == DESKTOP_READOBJECTS, "OpenDesktopW granted 0x%lx\n", GrantedAccess(Opened));
+        CloseDesktop(Opened);
+    }
+}
+
 START_TEST(desktop)
 {
     char **test_argv;
@@ -604,4 +642,5 @@ START_TEST(desktop)
     Test_References();
     Test_CloseThreadDesktop();
     Test_DesktopWindowThread();
+    Test_OpenDesktopAccess();
 }

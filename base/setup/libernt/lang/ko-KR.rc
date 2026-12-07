@@ -262,6 +262,7 @@ BEGIN
     IDS_FORMAT_FAILED "%s 파티션을 %s 형식으로 포맷하지 못했습니다.\n%s"
     IDS_CHECK_FAILED "%s에서 복구할 수 없는 오류를 발견했습니다(상태 0x%08lx). 설치를 계속합니다."
     IDS_SETUPLIB_MISSING "%s 파일을 로드할 수 없습니다. system32 폴더와 txtsetup.sif가 있는 폴더에서 libernt.exe를 실행하세요."
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE

@@ -8,12 +8,33 @@
 
 #include <apitest.h>
 #include <sys/timeb.h>
+#include <stddef.h>
 
 typedef int (CDECL *FTIME32FN)(struct __timeb32 *);
 typedef int (CDECL *FTIME64FN)(struct __timeb64 *);
 
 static FTIME32FN pftime32_s;
 static FTIME64FN pftime64_s;
+
+static void check_timeb32_tail(struct __timeb32 *timebuf, unsigned char fill)
+{
+    unsigned char *bytes = (unsigned char *)timebuf;
+    size_t tail = offsetof(struct __timeb32, dstflag) + sizeof(timebuf->dstflag);
+    size_t i;
+
+    for (i = tail; i < sizeof(*timebuf); i++)
+        ok(bytes[i] == fill, "timeb32 tail %u=%02x fill=%02x\n", (unsigned)i, bytes[i], fill);
+}
+
+static void check_timeb64_tail(struct __timeb64 *timebuf, unsigned char fill)
+{
+    unsigned char *bytes = (unsigned char *)timebuf;
+    size_t tail = offsetof(struct __timeb64, dstflag) + sizeof(timebuf->dstflag);
+    size_t i;
+
+    for (i = tail; i < sizeof(*timebuf); i++)
+        ok(bytes[i] == fill, "timeb64 tail %u=%02x fill=%02x\n", (unsigned)i, bytes[i], fill);
+}
 
 START_TEST(secure_ftime)
 {
@@ -35,10 +56,10 @@ START_TEST(secure_ftime)
         return;
     }
 
-    errno = 0;
+    errno = 7;
     r32 = pftime32_s(NULL);
     e32 = errno;
-    errno = 0;
+    errno = 7;
     r64 = pftime64_s(NULL);
     e64 = errno;
     ok(r32 == EINVAL, "null32 ret=%d\n", r32);
@@ -48,16 +69,16 @@ START_TEST(secure_ftime)
 
     memset(&t32a, 0x55, sizeof(t32a));
     memset(&t64a, 0x55, sizeof(t64a));
-    errno = 0;
+    errno = 7;
     r32 = pftime32_s(&t32a);
     e32 = errno;
-    errno = 0;
+    errno = 7;
     r64 = pftime64_s(&t64a);
     e64 = errno;
     ok(r32 == 0, "valid32 ret=%d\n", r32);
-    ok(e32 == 0, "valid32 errno=%d\n", e32);
+    ok(e32 == 7, "valid32 errno=%d\n", e32);
     ok(r64 == 0, "valid64 ret=%d\n", r64);
-    ok(e64 == 0, "valid64 errno=%d\n", e64);
+    ok(e64 == 7, "valid64 errno=%d\n", e64);
     ok(t32a.time > 0, "time32 not positive\n");
     ok(t64a.time > 0, "time64 not positive\n");
     ok(t32a.millitm < 1000, "millitm32=%u\n", t32a.millitm);
@@ -66,23 +87,27 @@ START_TEST(secure_ftime)
     ok(t64a.dstflag == 0 || t64a.dstflag == 1, "dst64=%d\n", t64a.dstflag);
     ok(t32a.timezone == t64a.timezone, "timezone mismatch %d/%d\n", t32a.timezone, t64a.timezone);
     ok(t32a.dstflag == t64a.dstflag, "dst mismatch %d/%d\n", t32a.dstflag, t64a.dstflag);
+    check_timeb32_tail(&t32a, 0x55);
+    check_timeb64_tail(&t64a, 0x55);
     delta = (long long)t64a.time - (long long)t32a.time;
     ok(delta >= -2 && delta <= 2, "time delta=%d\n", (int)delta);
 
-    memset(&t32b, 0x55, sizeof(t32b));
-    memset(&t64b, 0x55, sizeof(t64b));
-    errno = 0;
+    memset(&t32b, 0xa5, sizeof(t32b));
+    memset(&t64b, 0xa5, sizeof(t64b));
+    errno = 7;
     r32 = pftime32_s(&t32b);
     e32 = errno;
-    errno = 0;
+    errno = 7;
     r64 = pftime64_s(&t64b);
     e64 = errno;
     ok(r32 == 0, "second32 ret=%d\n", r32);
-    ok(e32 == 0, "second32 errno=%d\n", e32);
+    ok(e32 == 7, "second32 errno=%d\n", e32);
     ok(r64 == 0, "second64 ret=%d\n", r64);
-    ok(e64 == 0, "second64 errno=%d\n", e64);
+    ok(e64 == 7, "second64 errno=%d\n", e64);
     ok(t32b.time >= t32a.time, "time32 went backwards\n");
     ok(t64b.time >= t64a.time, "time64 went backwards\n");
     ok(t32b.millitm < 1000, "second millitm32=%u\n", t32b.millitm);
     ok(t64b.millitm < 1000, "second millitm64=%u\n", t64b.millitm);
+    check_timeb32_tail(&t32b, 0xa5);
+    check_timeb64_tail(&t64b, 0xa5);
 }

@@ -171,6 +171,104 @@ SoftGpuReadStablePte(
     return FALSE;
 }
 
+BOOLEAN
+SoftGpuPageTableAddressToPhysical(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONG SegmentId,
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Length,
+    _Out_ PULONGLONG PhysicalAddress)
+{
+    *PhysicalAddress = 0;
+    if (SegmentId == 0)
+    {
+        *PhysicalAddress = Address;
+        return Address != 0;
+    }
+    if (Device == NULL || SegmentId != SOFTGPU_SEGMENT_ID || Length == 0 ||
+        Length > Device->FrameBufferSize ||
+        Address > Device->FrameBufferSize - Length ||
+        (ULONGLONG)Device->FrameBufferPhys.QuadPart > MAXULONGLONG - Address - (Length - 1))
+    {
+        return FALSE;
+    }
+    *PhysicalAddress = (ULONGLONG)Device->FrameBufferPhys.QuadPart + Address;
+    return TRUE;
+}
+
+static VOID
+SoftGpuDiscardLocalPageTable(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG TablePhysical,
+    _In_ ULONG EntryCount,
+    _In_ LONG Level)
+{
+    ULONGLONG TableSize = (ULONGLONG)EntryCount * sizeof(DXGK_PTE);
+    ULONGLONG LocalOffset;
+    DXGK_PTE *Entries;
+    ULONG Index;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(Level >= 0 && Level < SOFTGPU_GPUVA_LEVELS);
+    ASSERT(EntryCount != 0 && EntryCount <= (1u << SOFTGPU_GPUVA_INDEX_BITS));
+
+    if (Device->FrameBuffer == NULL ||
+        TablePhysical < (ULONGLONG)Device->FrameBufferPhys.QuadPart)
+    {
+        return;
+    }
+    LocalOffset = TablePhysical - (ULONGLONG)Device->FrameBufferPhys.QuadPart;
+    if (TableSize > Device->FrameBufferSize ||
+        LocalOffset > Device->FrameBufferSize - TableSize)
+    {
+        return;
+    }
+    Entries = (DXGK_PTE *)((PUCHAR)Device->FrameBuffer + LocalOffset);
+
+    for (Index = 0; Level != 0 && Index < EntryCount; Index++)
+    {
+        DXGK_PTE Entry = Entries[Index];
+        ULONGLONG ChildPhysical;
+
+        if (!Entry.Valid || Entry.Zero || Entry.LargePage ||
+            Entry.PageTablePageSize != DXGK_PTE_PAGE_TABLE_PAGE_4KB ||
+            Entry.Segment != SOFTGPU_SEGMENT_ID)
+        {
+            continue;
+        }
+        if (SoftGpuPageTableAddressToPhysical(Device,
+                                              Entry.Segment,
+                                              Entry.PageTableAddress << PAGE_SHIFT,
+                                              (1u << SOFTGPU_GPUVA_INDEX_BITS) * sizeof(DXGK_PTE),
+                                              &ChildPhysical))
+        {
+            SoftGpuDiscardLocalPageTable(Device,
+                                         ChildPhysical,
+                                         1u << SOFTGPU_GPUVA_INDEX_BITS,
+                                         Level - 1);
+        }
+    }
+    RtlZeroMemory(Entries, (SIZE_T)TableSize);
+}
+
+VOID
+SoftGpuDiscardLocalPageTables(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG RootPhysical,
+    _In_ ULONG RootEntryCount)
+{
+    ASSERT(Device != NULL);
+    if (RootPhysical == 0 || RootEntryCount == 0 ||
+        RootEntryCount > (1u << SOFTGPU_GPUVA_INDEX_BITS))
+    {
+        return;
+    }
+    SoftGpuDiscardLocalPageTable(Device,
+                                 RootPhysical,
+                                 RootEntryCount,
+                                 SOFTGPU_GPUVA_LEVELS - 1);
+}
+
 static BOOLEAN
 SoftGpuWalkGpuVaPage(
     _In_ PSOFTGPU_DEVICE Device,
@@ -250,8 +348,14 @@ SoftGpuWalkGpuVaPage(
             {
                 return FALSE;
             }
-            TablePhysical =
-                Entry.PageTableAddress << PAGE_SHIFT;
+            if (!SoftGpuPageTableAddressToPhysical(Device,
+                                                   Entry.Segment,
+                                                   Entry.PageTableAddress << PAGE_SHIFT,
+                                                   (1u << SOFTGPU_GPUVA_INDEX_BITS) * sizeof(DXGK_PTE),
+                                                   &TablePhysical))
+            {
+                return FALSE;
+            }
             continue;
         }
 

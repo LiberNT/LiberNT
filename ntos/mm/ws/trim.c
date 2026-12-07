@@ -558,9 +558,54 @@ MiWritePageFileCluster(
     }
 
     if (NT_SUCCESS(Status))
+    {
         MI_ATOMIC_ADD64(&PageFile->PagesWritten, Count);
+        MI_COUNT_EVENT(MmDirtyPagesWriteCount, Count);
+        MI_COUNT_EVENT(MmDirtyWriteIoCount, 1);
+    }
 
     return Status;
+}
+
+static
+ULONG
+MiTakeModifiedNeighbor(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG Frame)
+{
+    PMI_PFN Entry = &System->Pfn.Pfn[Frame];
+    ULONG64 PteAddress;
+    ULONG64 Next;
+    PVOID Mapping;
+    ULONG Neighbor;
+    UCHAR Flags;
+    MI_PTE Pte;
+    KIRQL OldIrql;
+
+    MI_ASSERT(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_IN_FLIGHT);
+    OldIrql = MiPfnLock(&System->Pfn, Frame);
+    PteAddress = Entry->PteAddress;
+    Flags = MI_PFN_FLAGS(Entry);
+    MiPfnUnlock(&System->Pfn, Frame, OldIrql);
+
+    if (PteAddress == 0 || (Flags & MI_PFN_FLAG_PROTOTYPE))
+        return MI_FRAME_INVALID;
+
+    Next = PteAddress + sizeof(MI_PTE);
+    if ((Next & (PAGE_SIZE - 1)) == 0 || !MiPfnTracked(&System->Pfn, (ULONG)(Next >> PAGE_SHIFT)))
+        return MI_FRAME_INVALID;
+
+    Mapping = MiArchMapFrame(Next >> PAGE_SHIFT);
+    Pte = MiArchPteRead((PMI_PTE)((PUCHAR)Mapping + (Next & (PAGE_SIZE - 1))));
+    MiArchUnmapFrame(Mapping);
+    if (MiArchPteIsValid(Pte) || MiSoftKind(Pte) != MiSoftTransition)
+        return MI_FRAME_INVALID;
+
+    Neighbor = (ULONG)MiSoftValue(Pte);
+    if (Neighbor == Frame || !MiPfnTakeModifiedFrame(&System->Pfn, Neighbor, Next))
+        return MI_FRAME_INVALID;
+
+    return Neighbor;
 }
 
 ULONG
@@ -579,7 +624,7 @@ MiWriteModifiedPages(
 
     while (Written + Count < MaximumPages && Attempts++ < MaximumPages)
     {
-        ULONG Frame = MiPfnTakeModified(&System->Pfn);
+        ULONG Frame = (Count != 0) ? MiTakeModifiedNeighbor(System, Frames[Count - 1]) : MI_FRAME_INVALID;
         PMI_PFN Entry;
         ULONG64 Slot;
         BOOLEAN Reused;
@@ -587,6 +632,8 @@ MiWriteModifiedPages(
         MI_PTE Original;
         KIRQL OldIrql;
 
+        if (Frame == MI_FRAME_INVALID)
+            Frame = MiPfnTakeModified(&System->Pfn);
         if (Frame == MI_FRAME_INVALID)
             break;
 

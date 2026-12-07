@@ -109,6 +109,7 @@ HRESULT wg_transform_create_quartz(const AM_MEDIA_TYPE *input_format, const AM_M
 void wg_transform_destroy(wg_transform_t transform);
 HRESULT wg_transform_get_output_type(wg_transform_t transform, IMFMediaType **media_type);
 HRESULT wg_transform_set_output_type(wg_transform_t transform, IMFMediaType *media_type);
+HRESULT wg_transform_read_d3d11(wg_transform_t transform, IMFSample *sample, bool *preserve_timestamps);
 bool wg_transform_get_status(wg_transform_t transform, bool *accepts_input);
 HRESULT wg_transform_drain(wg_transform_t transform);
 HRESULT wg_transform_flush(wg_transform_t transform);

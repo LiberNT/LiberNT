@@ -80,6 +80,7 @@ list(APPEND SOURCE
     LdrEnumResources.c
     LdrFindResource_U.c
     LdrForwarderPath.c
+    LdrGetProcedureAddress.c
     LdrGetDllHandleByName.c
     LdrLoadDll.c
     LdrLoadILonlyLegacyStamp.c
@@ -163,6 +164,7 @@ list(APPEND SOURCE
     NtQuerySecurityAttributesToken.c
     NtQuerySecurityObject.c
     NtSetSecurityObjectStatus.c
+    PageFileReadAhead.c
     PipeMailslotSecurity.c
     NtQuerySystemEnvironmentValue.c
     NtQueryLicenseValue.c
@@ -184,11 +186,13 @@ list(APPEND SOURCE
     NtSetTimerEx.c
     NtSetVolumeInformationFile.c
     NtStartProfile.c
+    NtTerminateProcess.c
     NtTerminateThread.c
     NtUnloadDriver.c
     NtWnfState.c
     NtWriteFile.c
     NtWriteFileNonCached.c
+    NtWriteVirtualMemory.c
     NtdllDefWindowProc.c
     probelib.c
     RtlAllocateHeap.c
@@ -312,7 +316,7 @@ if(ARCH STREQUAL "i386")
         i386/NtCreateThread.S
     )
 elseif(ARCH STREQUAL "amd64")
-    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
+    list(APPEND SOURCE LdrScp.c NullGsSelector.c RtlLookupFunctionEntryIndirect.c RtlRestoreContextConsolidate.c RtlVirtualUnwindFragment.c RtlVirtualUnwindTailJump.c SyscallStub.c x87Exception.c)
     add_asm_files(ntdll_apitest_asm
         ../crt/amd64/setjmp_helper.s
         amd64/LdrScp.S

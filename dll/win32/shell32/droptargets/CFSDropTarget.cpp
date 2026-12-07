@@ -1264,6 +1264,9 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
         {
             bool useWorker = fromClipboard && pDataObject->QueryGetData(&fmt2) == S_OK;
             hr = _CopyItems(pDataObject, psfFrom, lpcida->cidl, (LPCITEMIDLIST*)apidl, bCopy, useWorker);
+            /* TODO: also report the optimized move through CFSTR_PERFORMEDDROPEFFECT */
+            if (hr == S_OK && !bCopy && !useWorker && pdwEffect)
+                *pdwEffect = DROPEFFECT_NONE;
         }
 
         SHFree(pidl);
@@ -1296,7 +1299,11 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
         operation.hwnd = m_hwndSite;
         operation.wFunc = bCopy ? FO_COPY : FO_MOVE;
         operation.fFlags = GetDefaultFileOpFlags(pDataObject);
-        return RunFileDrop(operation, destination, fromClipboard && !bLinking);
+        bool useWorker = fromClipboard && !bLinking;
+        hr = RunFileDrop(operation, destination, useWorker);
+        if (hr == S_OK && !bCopy && !useWorker && pdwEffect)
+            *pdwEffect = DROPEFFECT_NONE;
+        return hr;
     }
     else
     {

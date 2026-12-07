@@ -3,6 +3,11 @@
 include(${CMAKE_SOURCE_DIR}/media/boot/arm64_boot_media.cmake)
 include(${CMAKE_SOURCE_DIR}/media/boot/riscv64_boot_media.cmake)
 
+file(STRINGS ${REACTOS_SOURCE_DIR}/bootloader/include/bios.h _pcat_image REGEX "^#define BIOS_PCAT_IMAGE_NAME +\"[^\"]+\"")
+string(REGEX REPLACE "^.*\"([^\"]+)\".*$" "\\1" _pcat_image "${_pcat_image}")
+string(TOLOWER "${_pcat_image}" BOOTLOADER_PCAT_IMAGE)
+set_property(GLOBAL PROPERTY BOOTLOADER_PCAT_IMAGE ${BOOTLOADER_PCAT_IMAGE})
+
 option(LATTEPANDAMU_SUPPORT "Enable the LattePanda Mu board profile" OFF)
 if(LATTEPANDAMU_SUPPORT AND NOT ARCH STREQUAL "amd64")
     message(FATAL_ERROR "The LattePanda Mu profile requires ARCH=amd64")
@@ -365,7 +370,7 @@ if(BOOTLOADER_UEFI AND BOOTLOADER_WIM_RAMDISK)
         COMMAND ${_preinstall_list_command}
         COMMAND ${CMAKE_COMMAND}
             -DLIST=${CMAKE_CURRENT_BINARY_DIR}/bootcd.effective.lst
-            "-DKEEP=^/?(loader/|efi/|boot/|bootmgr=|setup[.]exe=)"
+            "-DKEEP=^/?(loader/|efi/|boot/|bootmgr=|${BOOTLOADER_PCAT_IMAGE}=|setup[.]exe=)"
             -DWIM=${CMAKE_CURRENT_BINARY_DIR}/bootcd.wim
             -DSTAGE=${CMAKE_CURRENT_BINARY_DIR}/bootcd.stage
             -DINSTALL_LIST=${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -474,85 +479,6 @@ if(PREINSTALL_EXTRA_FILE_LIST)
         list(APPEND _preinstall_overlay_deps "${_preinstall_extra_source}")
     endforeach()
     list(APPEND _preinstall_overlay_deps "${_preinstall_extra_file_list}")
-endif()
-
-option(PREINSTALL_WINE_MONO
-       "Preinstall the Wine Mono runtime that mscoree uses in the preinstalled disk image" OFF)
-if(PREINSTALL_WINE_MONO)
-    set(_wine_mono_version 11.3.0)
-    if(ARCH STREQUAL "arm64")
-        set(_wine_mono_package arm64)
-        set(_wine_mono_sha256 227cbeef943c71d9bbcbd9d00ea026decbc4ecfb758346f13d2a34a7fd8ecfcf)
-    else()
-        set(_wine_mono_package x86)
-        set(_wine_mono_sha256 54a1b0111c3fe4b785eae688af94d27e64995707ad648b6fee8000381b80d298)
-    endif()
-    set(_wine_mono_dir "${REACTOS_BINARY_DIR}/wine-mono")
-    set(_wine_mono_name "wine-mono-${_wine_mono_version}")
-    set(_wine_mono_archive "${_wine_mono_dir}/${_wine_mono_name}-${_wine_mono_package}.tar.xz")
-    set(_wine_mono_stamp "${_wine_mono_dir}/${_wine_mono_name}.extracted")
-    file(DOWNLOAD "https://dl.winehq.org/wine/wine-mono/${_wine_mono_version}/${_wine_mono_name}-${_wine_mono_package}.tar.xz"
-         "${_wine_mono_archive}" EXPECTED_HASH SHA256=${_wine_mono_sha256} STATUS _wine_mono_status)
-    list(GET _wine_mono_status 0 _wine_mono_result)
-    if(NOT _wine_mono_result EQUAL 0)
-        message(FATAL_ERROR "Downloading ${_wine_mono_name}-${_wine_mono_package}.tar.xz failed: ${_wine_mono_status}. "
-                            "Set PREINSTALL_WINE_MONO=OFF to build the image without Wine Mono.")
-    endif()
-    set(_wine_mono_extracted)
-    if(EXISTS "${_wine_mono_stamp}")
-        file(READ "${_wine_mono_stamp}" _wine_mono_extracted)
-    endif()
-    if(NOT _wine_mono_extracted STREQUAL _wine_mono_sha256)
-        file(REMOVE_RECURSE "${_wine_mono_dir}/${_wine_mono_name}" "${_wine_mono_stamp}")
-        execute_process(COMMAND ${CMAKE_COMMAND} -E tar xf "${_wine_mono_archive}"
-                        WORKING_DIRECTORY "${_wine_mono_dir}" RESULT_VARIABLE _wine_mono_result)
-        if(NOT _wine_mono_result EQUAL 0)
-            message(FATAL_ERROR "Extracting ${_wine_mono_name}-${_wine_mono_package}.tar.xz failed: ${_wine_mono_result}")
-        endif()
-        file(WRITE "${_wine_mono_stamp}" "${_wine_mono_sha256}")
-    endif()
-    file(GLOB_RECURSE _wine_mono_files RELATIVE "${_wine_mono_dir}/${_wine_mono_name}"
-         "${_wine_mono_dir}/${_wine_mono_name}/*")
-    foreach(_wine_mono_file IN LISTS _wine_mono_files)
-        set(_wine_mono_source "${_wine_mono_dir}/${_wine_mono_name}/${_wine_mono_file}")
-        set_property(GLOBAL APPEND PROPERTY PREINSTALL_OVERLAY_FILE_LIST
-            "reactos/mono/mono-2.0/${_wine_mono_file}=${_wine_mono_source}")
-        list(APPEND _preinstall_overlay_deps "${_wine_mono_source}")
-    endforeach()
-
-    find_program(MKMONOSUPPORT_PYTHON_EXECUTABLE NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-    set(_wine_mono_support_dir "${_wine_mono_dir}/support-${ARCH}")
-    set(_wine_mono_support_stamp "${_wine_mono_support_dir}.generated")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/sdk/tools/mkmonosupport.py")
-    file(SHA256 "${CMAKE_SOURCE_DIR}/sdk/tools/mkmonosupport.py" _mkmonosupport_sha256)
-    set(_wine_mono_support_key "${_wine_mono_sha256}-${ARCH}-${_mkmonosupport_sha256}")
-    set(_wine_mono_support_done)
-    if(EXISTS "${_wine_mono_support_stamp}")
-        file(READ "${_wine_mono_support_stamp}" _wine_mono_support_done)
-    endif()
-    if(NOT _wine_mono_support_done STREQUAL _wine_mono_support_key)
-        file(REMOVE_RECURSE "${_wine_mono_support_dir}")
-        file(MAKE_DIRECTORY "${_wine_mono_support_dir}")
-        execute_process(
-            COMMAND ${MKMONOSUPPORT_PYTHON_EXECUTABLE} ${CMAKE_SOURCE_DIR}/sdk/tools/mkmonosupport.py
-                    "${_wine_mono_dir}/${_wine_mono_name}/support/winemono-support.msi" ${ARCH} "C:\\Windows"
-                    "${_wine_mono_support_dir}"
-            RESULT_VARIABLE _wine_mono_result)
-        if(NOT _wine_mono_result EQUAL 0)
-            message(FATAL_ERROR "Preparing the Wine Mono support package failed (msitools is required). "
-                                "Set PREINSTALL_WINE_MONO=OFF to build the image without Wine Mono.")
-        endif()
-        file(WRITE "${_wine_mono_support_stamp}" "${_wine_mono_support_key}")
-    endif()
-    file(STRINGS "${_wine_mono_support_dir}/monosupport.lst" _wine_mono_support_entries)
-    foreach(_wine_mono_entry IN LISTS _wine_mono_support_entries)
-        string(FIND "${_wine_mono_entry}" "=" _wine_mono_separator)
-        math(EXPR _wine_mono_start "${_wine_mono_separator} + 1")
-        string(SUBSTRING "${_wine_mono_entry}" ${_wine_mono_start} -1 _wine_mono_source)
-        set_property(GLOBAL APPEND PROPERTY PREINSTALL_OVERLAY_FILE_LIST "reactos/${_wine_mono_entry}")
-        list(APPEND _preinstall_overlay_deps "${_wine_mono_source}")
-    endforeach()
-    set_property(GLOBAL APPEND PROPERTY PREINSTALL_REGISTRY_INF_LIST "${_wine_mono_support_dir}/monosupport.inf")
 endif()
 
 # Disk image size configuration (in MiB). The 1.5-GiB default provides a
@@ -806,6 +732,7 @@ add_custom_target(preinstall_partition
         ${_preinstall_ntfs_sectors_per_cluster}
         LiberNT
     COMMAND native-ntfsimg
+        --short-names
         --addfiles
         ${_preinstall_system_partition_file}
         ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -858,6 +785,7 @@ add_custom_target(liberntramimg
         -DLABEL=LiberNT
         -P ${REACTOS_SOURCE_DIR}/sdk/cmake/format_ram_partition.cmake
     COMMAND native-ntfsimg
+        --short-names
         --addfiles
         ${_preinstall_ram_partition_file}
         ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -982,6 +910,7 @@ add_custom_target(liberntvhd
         ${_preinstall_ntfs_sectors_per_cluster}
         LiberNT
     COMMAND native-ntfsimg
+        --short-names
         --addfiles
         ${_preinstall_vhd_partition_file}
         ${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -1013,7 +942,8 @@ if(DEFINED EFI_PLATFORM_ID)
         add_cd_file(TARGET winload DESTINATION efi/LiberNT/Boot NO_CAB NAME_ON_CD winload.efi FOR bootcd)
     endif()
     if(BOOTLOADER_UEFI AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
-        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr DESTINATION root NO_CAB FOR bootcd)
+        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr_media DESTINATION root NO_CAB NAME_ON_CD bootmgr FOR bootcd)
+        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr DESTINATION root NO_CAB NAME_ON_CD ${BOOTLOADER_PCAT_IMAGE} FOR bootcd)
         add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/etfsboot.com DESTINATION boot NO_CAB FOR bootcd)
         add_cd_file(TARGET bootloader${_uefi_media_store}pcatbcd
                     FILE ${REACTOS_BINARY_DIR}/bootloader/image/${_uefi_media_store}/pcat/BCD

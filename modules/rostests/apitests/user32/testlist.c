@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_LayeredHitTest(void);
 extern void func_LayeredWindowAlpha(void);
 extern void func_CallWndProcHookThread(void);
 extern void func_MinimizeSizeMessage(void);
@@ -14,6 +15,7 @@ extern void func_AnimatedCursor(void);
 extern void func_AttachThreadInput(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
+extern void func_CharLowerUpper(void);
 extern void func_CallbackNesting(void);
 extern void func_ChangeDisplaySettingsReset(void);
 extern void func_CaptionMetrics(void);
@@ -72,6 +74,7 @@ extern void func_EditCreationTitle(void);
 extern void func_DisplayConfigTarget(void);
 extern void func_EnumDisplaySettings(void);
 extern void func_ForegroundAfterHide(void);
+extern void func_ForegroundConsoleMessageBox(void);
 extern void func_ForegroundHideLaunch(void);
 extern void func_ForegroundRetake(void);
 extern void func_ForegroundRight(void);
@@ -102,6 +105,7 @@ extern void func_HiddenChildWindowPos(void);
 extern void func_ImeWindow(void);
 extern void func_ImeWindowZOrder(void);
 extern void func_InitializeLpkHooks(void);
+extern void func_KeyboardAttachedThread(void);
 extern void func_InjectTouchInput(void);
 extern void func_InputMessageSource(void);
 extern void func_InvalidHandles(void);
@@ -120,6 +124,7 @@ extern void func_MaximizedCaptionDrag(void);
 extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
 extern void func_MenuBarBackground(void);
+extern void func_MenuWindowBarInfo(void);
 extern void func_MessageStateAnalyzer(void);
 extern void func_MultiMonitor(void);
 extern void func_MinimizedPosition(void);
@@ -169,6 +174,7 @@ extern void func_SetScrollInfo(void);
 extern void func_SetScrollRange(void);
 extern void func_SetWindowPlacement(void);
 extern void func_SharedInputLanguage(void);
+extern void func_ShellHookDestroy(void);
 extern void func_ShellHookShowActive(void);
 extern void func_SetWindowPosOwnerTree(void);
 extern void func_SetWindowPosZOrder(void);
@@ -202,6 +208,7 @@ extern void func_wsprintfApi(void);
 
 const struct test winetest_testlist[] =
 {
+    { "LayeredHitTest", func_LayeredHitTest },
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
     { "CallWndProcHookThread", func_CallWndProcHookThread },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
@@ -214,6 +221,7 @@ const struct test winetest_testlist[] =
     { "AttachThreadInput", func_AttachThreadInput },
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
+    { "CharLowerUpper", func_CharLowerUpper },
     { "CallbackNesting", func_CallbackNesting },
     { "ChangeDisplaySettingsReset", func_ChangeDisplaySettingsReset },
     { "CaptionMetrics", func_CaptionMetrics },
@@ -272,6 +280,7 @@ const struct test winetest_testlist[] =
     { "DisplayConfigTarget", func_DisplayConfigTarget },
     { "EnumDisplaySettings", func_EnumDisplaySettings },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
+    { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
     { "ForegroundHideLaunch", func_ForegroundHideLaunch },
     { "ForegroundRetake", func_ForegroundRetake },
     { "ForegroundRight", func_ForegroundRight },
@@ -302,6 +311,7 @@ const struct test winetest_testlist[] =
     { "ImeWindow", func_ImeWindow },
     { "ImeWindowZOrder", func_ImeWindowZOrder },
     { "InitializeLpkHooks", func_InitializeLpkHooks },
+    { "KeyboardAttachedThread", func_KeyboardAttachedThread },
     { "InjectTouchInput", func_InjectTouchInput },
     { "InputMessageSource", func_InputMessageSource },
     { "InvalidHandles", func_InvalidHandles },
@@ -320,6 +330,7 @@ const struct test winetest_testlist[] =
     { "MenuUI", func_MenuUI },
     { "MenuItemData", func_MenuItemData },
     { "MenuBarBackground", func_MenuBarBackground },
+    { "MenuWindowBarInfo", func_MenuWindowBarInfo },
     { "MessageStateAnalyzer", func_MessageStateAnalyzer },
     { "MultiMonitor", func_MultiMonitor },
     { "MinimizedPosition", func_MinimizedPosition },
@@ -369,6 +380,7 @@ const struct test winetest_testlist[] =
     { "SetScrollRange", func_SetScrollRange },
     { "SetWindowPlacement", func_SetWindowPlacement },
     { "SharedInputLanguage", func_SharedInputLanguage },
+    { "ShellHookDestroy", func_ShellHookDestroy },
     { "ShellHookShowActive", func_ShellHookShowActive },
     { "SetWindowPosOwnerTree", func_SetWindowPosOwnerTree },
     { "SetWindowPosZOrder", func_SetWindowPosZOrder },

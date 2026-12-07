@@ -1026,6 +1026,10 @@ CAdapterCommon::Initialize(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp, IN PRESO
     PowerState.DeviceState = PowerDeviceD0;
     PowerChangeState(PowerState);
 
+    m_InfoframeWorkItem = IoAllocateWorkItem(DeviceObject);
+    if (!m_InfoframeWorkItem)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
     // transfer init verbs
     Status = TransferInitVerbs(DeviceObject);
     if (!NT_SUCCESS(Status))
@@ -1352,10 +1356,149 @@ CAdapterCommon::ProcessAdcNodes(
     return STATUS_SUCCESS;
 }
 
+IO_WORKITEM_ROUTINE HDAUDIO_InfoframeWorker;
+
+VOID
+CAdapterCommon::RegisterJackTopology(IN PLIST_ENTRY Entry)
+{
+    KIRQL OldIrql;
+
+    ASSERT(IsListEmpty(Entry));
+    KeAcquireSpinLock(&m_JackLock, &OldIrql);
+    InsertTailList(&m_JackTopologies, Entry);
+    KeReleaseSpinLock(&m_JackLock, OldIrql);
+}
+
+VOID
+CAdapterCommon::UnregisterJackTopology(IN PLIST_ENTRY Entry)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&m_JackLock, &OldIrql);
+    ASSERT(!IsListEmpty(Entry));
+    RemoveEntryList(Entry);
+    InitializeListHead(Entry);
+    KeReleaseSpinLock(&m_JackLock, OldIrql);
+}
+
+VOID
+CAdapterCommon::OnJackChange(IN UCHAR Tag)
+{
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    UCHAR PinNode;
+
+    if (Tag >= RTL_NUMBER_OF(m_TagPins) || m_TagPins[Tag] == 0xFF)
+        return;
+
+    PinNode = m_TagPins[Tag];
+    KeAcquireSpinLock(&m_JackLock, &OldIrql);
+    for (Entry = m_JackTopologies.Flink; Entry != &m_JackTopologies; Entry = Entry->Flink)
+        CMiniportTopology::FromJackEntry(Entry)->NotifyJackChange(PinNode);
+    KeReleaseSpinLock(&m_JackLock, OldIrql);
+
+    if (PinNode >= RTL_NUMBER_OF(m_DisplayConverters) || !m_DisplayConverters[PinNode])
+        return;
+    InterlockedOr64(&m_PendingInfoframePins, 1LL << PinNode);
+    if (InterlockedCompareExchange(&m_InfoframeQueued, 1, 0) == 0)
+    {
+        AddRef();
+        IoQueueWorkItem(m_InfoframeWorkItem, HDAUDIO_InfoframeWorker, DelayedWorkQueue, this);
+    }
+}
+
+VOID
+CAdapterCommon::SendDisplayInfoframes()
+{
+    CFunctionGroupNode *Node = (CFunctionGroupNode *)m_DisplayNode;
+    LONG64 Pins;
+    LONG Queued;
+    ULONG Sense, PinNode;
+
+    PAGED_CODE();
+    ASSERT(Node != NULL);
+
+    Queued = InterlockedExchange(&m_InfoframeQueued, 0);
+    ASSERT(Queued == 1);
+    Pins = InterlockedExchange64(&m_PendingInfoframePins, 0);
+    for (PinNode = 0; PinNode < RTL_NUMBER_OF(m_DisplayConverters); PinNode++)
+    {
+        if (!(Pins & (1LL << PinNode)))
+            continue;
+        ASSERT(m_DisplayConverters[PinNode] != 0);
+        Sense = 0;
+        if (!NT_SUCCESS(Node->GetPinSense(PinNode, &Sense)) || !Sense)
+            continue;
+        /* FIXME: the infoframe is sent for 2-channel LPCM instead of the format of the running stream */
+        if (!NT_SUCCESS(Node->SetHdmiAudioInfoframe(PinNode, m_DisplayConverters[PinNode], 2)))
+            DPRINT1("HDAUDIO: display pin %lu infoframe failed\n", PinNode);
+    }
+}
+
+VOID
+NTAPI
+HDAUDIO_InfoframeWorker(IN PDEVICE_OBJECT DeviceObject, IN PVOID Context)
+{
+    CAdapterCommon *Adapter = (CAdapterCommon *)Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Adapter->SendDisplayInfoframes();
+    Adapter->Release();
+}
+
 VOID NTAPI
 HDAUDIO_UnsolicitedResponseCallback(HDAUDIO_CODEC_RESPONSE Param, PVOID Context)
 {
-    UNIMPLEMENTED;
+    CAdapterCommon *Adapter = (CAdapterCommon *)Context;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (!Param.IsUnsolicitedResponse)
+        return;
+    Adapter->OnJackChange((UCHAR)Param.Unsolicited.Tag);
+}
+
+VOID
+CAdapterCommon::EnableJackEvents(IN PVOID Node, IN ULONG PinNode)
+{
+    CFunctionGroupNode *PinOwner = (CFunctionGroupNode *)Node;
+    PNODE_CONTEXT PinContext;
+    UCHAR Tag;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(PinNode < 0xFF);
+
+    if (m_TagIndex >= RTL_NUMBER_OF(m_Tags))
+    {
+        DPRINT1("HDAUDIO: no unsolicited response tag left for pin %lu\n", PinNode);
+        return;
+    }
+    PinContext = PinOwner->FindNodeId(PinNode);
+    if (!PinContext || !PinContext->UnsolCapable)
+        return;
+
+    Status = Interface.RegisterEventCallback(Interface.Context, HDAUDIO_UnsolicitedResponseCallback, (PVOID)this, &Tag);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("HDAUDIO: RegisterEventCallback failed with %x\n", Status);
+        return;
+    }
+    ASSERT(Tag < RTL_NUMBER_OF(m_TagPins));
+    ASSERT(m_TagPins[Tag] == 0xFF);
+    m_TagPins[Tag] = (UCHAR)PinNode;
+
+    Status = PinOwner->EnableUnsolicitedResponse(PinNode, 1, Tag);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("HDAUDIO: EnableUnsolicitedResponse failed with %x\n", Status);
+        m_TagPins[Tag] = 0xFF;
+        Status = Interface.UnregisterEventCallback(Interface.Context, Tag);
+        ASSERT(NT_SUCCESS(Status));
+        return;
+    }
+    m_Tags[m_TagIndex++] = Tag;
 }
 
 NTSTATUS
@@ -1372,23 +1515,6 @@ CAdapterCommon::ProcessOutputNodes(
 {
     CFunctionGroupNode *OutNode = (CFunctionGroupNode *)Node;
     NTSTATUS Status;
-    ULONG Connected = 0;
-
-    for (ULONG NodeIndex = 0; NodeIndex < PinNodeCount; NodeIndex++)
-    {
-        PIN_CAPABILITIES Caps;
-        ULONG Sense = 0;
-
-        if (NT_SUCCESS(OutNode->GetPinCapabilities(PinNodes[NodeIndex], &Caps)) &&
-            (Caps.HdmiCapable || Caps.DisplayPortCapable) && Caps.PresenceDetectCapable &&
-            NT_SUCCESS(OutNode->GetPinSense(PinNodes[NodeIndex], &Sense)) && Sense)
-        {
-            ULONG Pin = PinNodes[NodeIndex];
-
-            RtlMoveMemory(&PinNodes[Connected + 1], &PinNodes[Connected], (NodeIndex - Connected) * sizeof(ULONG));
-            PinNodes[Connected++] = Pin;
-        }
-    }
 
     for (ULONG NodeIndex = 0; NodeIndex < PinNodeCount; NodeIndex++)
     {
@@ -1462,32 +1588,7 @@ CAdapterCommon::ProcessOutputNodes(
                 if (NT_SUCCESS(Status))
                 {
                     DPRINT("HDAUDIO: PinNode %u DevicePresent %x\n", PinNodes[NodeIndex], DevicePresent);
-                    if (!DevicePresent)
-                    {
-                        UCHAR UnsolCapable, NodeType;
-                        Status = OutNode->GetFunctionGroupType(PinNodes[NodeIndex], &UnsolCapable, &NodeType);
-                        DPRINT("HDAUDIO: GetFunctionGroupType Status %x Unsolicited %x, NodeType %x\n", Status, UnsolCapable, NodeType);
-                        if (NT_SUCCESS(Status) && UnsolCapable)
-                        {
-                            Status = Interface.RegisterEventCallback(
-                            Interface.Context, HDAUDIO_UnsolicitedResponseCallback, (PVOID)this, &m_Tags[m_TagIndex]);
-                            if (!NT_SUCCESS(Status))
-                            {
-                                DPRINT1("Warning: RegisterEventCallback failed with %x\n", Status);
-                                continue;
-                            }
-
-                            // enable Unsolicited Response
-                            DPRINT("Enable Unsolicited Response...\n");
-                            Status = OutNode->EnableUnsolicitedResponse(PinNodes[NodeIndex], 1, m_Tags[m_TagIndex]);
-                            if (!NT_SUCCESS(Status))
-                            {
-                                DPRINT1("Warning: EnableUnsolicitedResponse failed with %x\n", Status);
-                                continue;
-                            }
-                            m_TagIndex++;
-                        }
-                    }
+                    EnableJackEvents(OutNode, PinNodes[NodeIndex]);
                 }
             }
 
@@ -1605,6 +1706,11 @@ CAdapterCommon::ProcessOutputNodes(
             {
                 ASSERT(DacNodeCount == 1);
                 /* FIXME: the infoframe is sent once for 2-channel LPCM instead of for each stream format */
+                ASSERT(PinNodes[NodeIndex] < RTL_NUMBER_OF(m_DisplayConverters));
+                ASSERT(DacNodes[0] != 0 && DacNodes[0] < 0xFF);
+                ASSERT(m_DisplayNode == NULL || m_DisplayNode == OutNode);
+                m_DisplayConverters[PinNodes[NodeIndex]] = (UCHAR)DacNodes[0];
+                m_DisplayNode = OutNode;
                 NTSTATUS InfoframeStatus = OutNode->SetHdmiAudioInfoframe(PinNodes[NodeIndex], DacNodes[0], 2);
                 if (!NT_SUCCESS(InfoframeStatus))
                     DPRINT1("HDAUDIO: display pin %u infoframe failed %x\n", PinNodes[NodeIndex], InfoframeStatus);
@@ -1779,32 +1885,7 @@ CAdapterCommon::ProcessInputNodes(
             if (NT_SUCCESS(Status))
             {
                 DPRINT("HDAUDIO: PinNode %u DevicePresent %x\n", PinNodes[NodeIndex], DevicePresent);
-                if (!DevicePresent)
-                {
-                    UCHAR UnsolCapable, NodeType;
-                    Status = OutNode->GetFunctionGroupType(PinNodes[NodeIndex], &UnsolCapable, &NodeType);
-                    DPRINT("HDAUDIO: GetFunctionGroupType Status %x Unsolicited %x, NodeType %x\n", Status, UnsolCapable, NodeType);
-                    if (NT_SUCCESS(Status) && UnsolCapable)
-                    {
-                        Status = Interface.RegisterEventCallback(
-                        Interface.Context, HDAUDIO_UnsolicitedResponseCallback, (PVOID)this, &m_Tags[m_TagIndex]);
-                        if (!NT_SUCCESS(Status))
-                        {
-                            DPRINT1("Warning: RegisterEventCallback failed with %x\n", Status);
-                            continue;
-                        }
-
-                        // enable Unsolicited Response
-                        DPRINT("Enable Unsolicited Response...\n");
-                        Status = OutNode->EnableUnsolicitedResponse(PinNodes[NodeIndex], 1, m_Tags[m_TagIndex]);
-                        if (!NT_SUCCESS(Status))
-                        {
-                            DPRINT1("Warning: EnableUnsolicitedResponse failed with %x\n", Status);
-                            continue;
-                        }
-                        m_TagIndex++;
-                    }
-                }
+                EnableJackEvents(OutNode, PinNodes[NodeIndex]);
             }
         }
 

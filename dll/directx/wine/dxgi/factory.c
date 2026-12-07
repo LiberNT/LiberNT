@@ -52,6 +52,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_QueryInterface(IWineDXGIFactory *i
         *out = iface;
         return S_OK;
     }
+#ifdef __REACTOS__
+    if (IsEqualGUID(iid, &IID_IDXGIFactoryMedia))
+    {
+        IUnknown_AddRef(iface);
+        *out = &factory->IDXGIFactoryMedia_iface;
+        return S_OK;
+    }
+#endif
 
     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
 
@@ -500,22 +508,29 @@ static void STDMETHODCALLTYPE dxgi_factory_UnregisterOcclusionStatus(IWineDXGIFa
     FIXME("iface %p, cookie %#lx stub!\n", iface, cookie);
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
-        IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
-{
 #ifdef __REACTOS__
+static HRESULT dxgi_factory_create_composition_swapchain(IWineDXGIFactory *iface, IUnknown *device,
+        const DXGI_SWAP_CHAIN_DESC1 *desc, UINT video_flags, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+{
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc = {0};
     IWineDXGISwapChainFactory *swapchain_factory;
+    DXGI_SWAP_CHAIN_DESC1 checked_desc;
     HRESULT hr;
+
+    assert(!(video_flags & ~DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO));
 
     if (!swapchain)
         return DXGI_ERROR_INVALID_CALL;
     *swapchain = NULL;
-    if (!device || !desc || !desc->Width || !desc->Height ||
+    if (!device || !desc)
+        return DXGI_ERROR_INVALID_CALL;
+    checked_desc = *desc;
+    checked_desc.Flags &= ~video_flags;
+    if (!desc->Width || !desc->Height ||
             desc->Scaling != DXGI_SCALING_STRETCH ||
             (desc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL &&
              desc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD) ||
-            !dxgi_validate_swapchain_desc(desc))
+            !dxgi_validate_swapchain_desc(&checked_desc))
         return DXGI_ERROR_INVALID_CALL;
     if (output)
         return DXGI_ERROR_UNSUPPORTED;
@@ -530,6 +545,16 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWin
             (IDXGIFactory *)iface, NULL, desc, &fullscreen_desc, NULL, swapchain);
     IWineDXGISwapChainFactory_Release(swapchain_factory);
     return hr;
+}
+#endif
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChainForComposition(IWineDXGIFactory *iface,
+        IUnknown *device, const DXGI_SWAP_CHAIN_DESC1 *desc, IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+{
+#ifdef __REACTOS__
+    TRACE("iface %p, device %p, desc %p, output %p, swapchain %p.\n", iface, device, desc, output, swapchain);
+
+    return dxgi_factory_create_composition_swapchain(iface, device, desc, 0, output, swapchain);
 #else
     FIXME("iface %p, device %p, desc %p, output %p, swapchain %p stub!\n",
             iface, device, desc, output, swapchain);
@@ -714,6 +739,72 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_UnregisterAdaptersChangedEvent(IWi
     return E_NOTIMPL;
 }
 
+#ifdef __REACTOS__
+static inline struct dxgi_factory *impl_from_IDXGIFactoryMedia(IDXGIFactoryMedia *iface)
+{
+    return CONTAINING_RECORD(iface, struct dxgi_factory, IDXGIFactoryMedia_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_media_QueryInterface(IDXGIFactoryMedia *iface, REFIID iid, void **out)
+{
+    struct dxgi_factory *factory = impl_from_IDXGIFactoryMedia(iface);
+
+    return dxgi_factory_QueryInterface(&factory->IWineDXGIFactory_iface, iid, out);
+}
+
+static ULONG STDMETHODCALLTYPE dxgi_factory_media_AddRef(IDXGIFactoryMedia *iface)
+{
+    struct dxgi_factory *factory = impl_from_IDXGIFactoryMedia(iface);
+
+    return dxgi_factory_AddRef(&factory->IWineDXGIFactory_iface);
+}
+
+static ULONG STDMETHODCALLTYPE dxgi_factory_media_Release(IDXGIFactoryMedia *iface)
+{
+    struct dxgi_factory *factory = impl_from_IDXGIFactoryMedia(iface);
+
+    return dxgi_factory_Release(&factory->IWineDXGIFactory_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_media_CreateSwapChainForCompositionSurfaceHandle(
+        IDXGIFactoryMedia *iface, IUnknown *device, HANDLE surface, const DXGI_SWAP_CHAIN_DESC1 *desc,
+        IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+{
+    struct dxgi_factory *factory = impl_from_IDXGIFactoryMedia(iface);
+
+    TRACE("iface %p, device %p, surface %p, desc %p, output %p, swapchain %p.\n",
+            iface, device, surface, desc, output, swapchain);
+
+    /* TODO: YUV swap chains (DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO with a YUV format); they fail as invalid calls */
+    /* TODO: ResizeBuffers of a surface handle swap chain accepts DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO; it fails as an invalid call */
+    /* TODO: bind the swap chain to the composition surface object so that IDCompositionDevice::CreateSurfaceFromHandle can present it */
+    return dxgi_factory_create_composition_swapchain(&factory->IWineDXGIFactory_iface, device, desc,
+            DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO, output, swapchain);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_media_CreateDecodeSwapChainForCompositionSurfaceHandle(
+        IDXGIFactoryMedia *iface, IUnknown *device, HANDLE surface, DXGI_DECODE_SWAP_CHAIN_DESC *desc,
+        IDXGIResource *yuv_decode_buffers, IDXGIOutput *output, IDXGIDecodeSwapChain **swapchain)
+{
+    FIXME("iface %p, device %p, surface %p, desc %p, buffers %p, output %p, swapchain %p stub!\n",
+            iface, device, surface, desc, yuv_decode_buffers, output, swapchain);
+
+    /* TODO: decode swap chains */
+    if (swapchain)
+        *swapchain = NULL;
+    return E_NOTIMPL;
+}
+
+static const struct IDXGIFactoryMediaVtbl dxgi_factory_media_vtbl =
+{
+    dxgi_factory_media_QueryInterface,
+    dxgi_factory_media_AddRef,
+    dxgi_factory_media_Release,
+    dxgi_factory_media_CreateSwapChainForCompositionSurfaceHandle,
+    dxgi_factory_media_CreateDecodeSwapChainForCompositionSurfaceHandle,
+};
+#endif
+
 static const struct IWineDXGIFactoryVtbl dxgi_factory_vtbl =
 {
     dxgi_factory_QueryInterface,
@@ -828,6 +919,7 @@ void dxgi_factory_unlock(const struct dxgi_factory *factory)
 static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
 {
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+    factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
     factory->refcount = 1;
     dxgi_private_store_init(&factory->private_store);
     factory->extended = extended;
@@ -846,6 +938,7 @@ static HRESULT dxgi_factory_create_warp_adapter(unsigned int flags, REFIID iid, 
         return E_OUTOFMEMORY;
 
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+    factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
     factory->refcount = 1;
     dxgi_private_store_init(&factory->private_store);
     factory->extended = TRUE;
@@ -910,6 +1003,9 @@ static BOOL dxgi_is_icd_initializing(void)
 static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
 {
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+#ifdef __REACTOS__
+    factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
+#endif
     factory->refcount = 1;
     wined3d_private_store_init(&factory->private_store);
 
@@ -967,6 +1063,9 @@ static HRESULT dxgi_factory_init_software(struct dxgi_factory *factory, unsigned
         return DXGI_ERROR_UNSUPPORTED;
 
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+#ifdef __REACTOS__
+    factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
+#endif
     factory->refcount = 1;
     wined3d_private_store_init(&factory->private_store);
 

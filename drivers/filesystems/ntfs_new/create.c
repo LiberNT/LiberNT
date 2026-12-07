@@ -3811,6 +3811,15 @@ LookupName:
         ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
         NtfsAcquireMetadata(VolCB);
         Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, 0);
+        if (NT_SUCCESS(Status))
+        {
+            PFSRTL_ADVANCED_FCB_HEADER OverwriteHeader = NtfsGetCommonFcbHeader(FileCB);
+
+            ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetPagingIoResource(FileCB)));
+            /* A paging write let in once PagingIoResource drops clamps to these sizes */
+            OverwriteHeader->FileSize.QuadPart = 0;
+            OverwriteHeader->ValidDataLength.QuadPart = 0;
+        }
         if (NT_SUCCESS(Status) && !FileCB->RequestedStream)
         {
             NtfsFileBasicInformation OverwriteBasic;

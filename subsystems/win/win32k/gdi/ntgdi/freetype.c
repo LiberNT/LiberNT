@@ -4304,13 +4304,11 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
 {
     TT_OS2 *pOS2;
     FONTSIGNATURE fs;
-    CHARSETINFO CharSetInfo;
     unsigned i, Size;
     OUTLINETEXTMETRICW *Otm;
     LOGFONTW *Lf;
     TEXTMETRICW *TM;
     NEWTEXTMETRICW *Ntm;
-    DWORD fs0;
     PSHARED_FACE SharedFace = FontGDI->SharedFace;
     FT_Face Face = SharedFace->Face;
     UNICODE_STRING NameW;
@@ -4402,6 +4400,15 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
                      sizeof(Info->EnumLogFontEx.elfStyle),
                      (WCHAR*)((ULONG_PTR)Otm + (ULONG_PTR)Otm->otmpStyleName));
     Info->EnumLogFontEx.elfScript[0] = UNICODE_NULL;
+    for (i = 0; i < MAXTCIINDEX; i++)
+    {
+        if (g_ElfScripts[i] && g_FontTci[i].ciCharset == Lf->lfCharSet)
+        {
+            RtlStringCbCopyW(Info->EnumLogFontEx.elfScript, sizeof(Info->EnumLogFontEx.elfScript),
+                             g_ElfScripts[i]);
+            break;
+        }
+    }
 
     pOS2 = FT_Get_Sfnt_Table(Face, ft_sfnt_os2);
 
@@ -4481,26 +4488,6 @@ FontFamilyFillInfo(PFONTFAMILYINFO Info, LPCWSTR FaceName,
         }
     }
 
-    for (i = 0; i < MAXTCIINDEX; i++)
-    {
-        fs0 = 1UL << i;
-        if (fs.fsCsb[0] & fs0)
-        {
-            if (!IntTranslateCharsetInfo(&fs0, &CharSetInfo, TCI_SRCFONTSIG))
-            {
-                CharSetInfo.ciCharset = DEFAULT_CHARSET;
-            }
-            if (DEFAULT_CHARSET != CharSetInfo.ciCharset)
-            {
-                if (g_ElfScripts[i])
-                    wcscpy(Info->EnumLogFontEx.elfScript, g_ElfScripts[i]);
-                else
-                {
-                    DPRINT1("Unknown elfscript for bit %u\n", i);
-                }
-            }
-        }
-    }
     Info->NewTextMetricEx.ntmFontSig = fs;
 }
 
@@ -4610,6 +4597,13 @@ GetFontFamilyInfoForList(const LOGFONTW *LogFont,
 
         /* get one info entry */
         FontFamilyFillInfo(&InfoEntry, NULL, NULL, FontGDI);
+
+        /* TrueType fonts are listed only under the charsets of their code page bits, not the Mac or OEM ones */
+        if ((InfoEntry.FontType & TRUETYPE_FONTTYPE) &&
+            (FontGDI->CharSet == MAC_CHARSET || FontGDI->CharSet == OEM_CHARSET))
+        {
+            continue;
+        }
 
         if (LogFont->lfFaceName[0] != UNICODE_NULL)
         {

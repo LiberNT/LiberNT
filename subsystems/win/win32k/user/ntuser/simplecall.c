@@ -984,13 +984,23 @@ NtUserCallTwoParam(
             break;
 
         case TWOPARAM_ROUTINE_SETCURSORPOS:
-            if (UserDpiIsVirtualCaller())
+        case TWOPARAM_ROUTINE_SETPHYSCURSORPOS:
+        {
+            PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+
+            if (pti->rpdesk != IntGetActiveDesktop())
+            {
+                Ret = FALSE;
+                break;
+            }
+            if (Routine == TWOPARAM_ROUTINE_SETCURSORPOS && UserDpiIsVirtualCaller())
             {
                 Param1 = (DWORD_PTR)(INT)UserDpiToPhysical((INT)Param1);
                 Param2 = (DWORD_PTR)(INT)UserDpiToPhysical((INT)Param2);
             }
             Ret = (DWORD_PTR)UserSetCursorPos((int)Param1, (int)Param2, 0, 0, FALSE);
             break;
+        }
 
         case TWOPARAM_ROUTINE_UNHOOKWINDOWSHOOK:
             Ret = IntUnhookWindowsHook((int)Param1, (HOOKPROC)Param2);

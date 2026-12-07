@@ -205,7 +205,9 @@ typedef struct _REVOKE_CONTEXT
     REVOKE_SNAPSHOT After;
 } REVOKE_CONTEXT, *PREVOKE_CONTEXT;
 
+/* FIXME: clang -O1 -fasync-exceptions keeps a caller's loop counter in a volatile register across an inlined faulting store, so the write stays in its own frame */
 static
+DECLSPEC_NOINLINE
 BOOLEAN
 TryWrite(
     _In_ volatile UCHAR *Address)

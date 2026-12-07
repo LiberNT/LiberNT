@@ -5154,6 +5154,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_SetEventOnMultipleFenceCompletion(
     struct vkd3d_null_event null_event;
     struct waiting_event_semaphore *s;
     PFN_vkd3d_signal_event signal;
+    bool null_wait = false;
     struct d3d12_fence *fence;
     HRESULT hr = S_OK;
     unsigned int i;
@@ -5182,9 +5183,14 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_SetEventOnMultipleFenceCompletion(
     signal = device->signal_event;
     if (!event)
     {
-        vkd3d_null_event_init(&null_event);
-        event = &null_event;
+        if (!vkd3d_null_event_init(&null_event))
+        {
+            vkd3d_free(s);
+            return E_OUTOFMEMORY;
+        }
+        event = vkd3d_null_event_handle(&null_event);
         signal = vkd3d_signal_null_event;
+        null_wait = true;
     }
     s->event = event;
     s->signal = signal;
@@ -5222,7 +5228,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_SetEventOnMultipleFenceCompletion(
         vkd3d_mutex_unlock(&fence->mutex);
     }
 
-    if (event == &null_event)
+    if (null_wait)
     {
         vkd3d_null_event_wait(&null_event);
         vkd3d_null_event_cleanup(&null_event);

@@ -24,6 +24,8 @@ list(APPEND SOURCE
     SerializedStore.c
     StrToName.c
     SystemStoreCa.c
+    SystemStoreLowIntegrity.c
+    SystemStoreReadOnly.c
     SystemStoreService.c
     testlist.c)
 

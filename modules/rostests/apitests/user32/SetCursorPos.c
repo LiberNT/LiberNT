@@ -174,8 +174,12 @@ void Test_SetCursorPos()
 
 }
 
+typedef BOOL (WINAPI *PSETPHYSICALCURSORPOS)(INT, INT);
+typedef BOOL (WINAPI *PGETPHYSICALCURSORPOS)(LPPOINT);
+
 void Test_DesktopAccess()
 {
+    PSETPHYSICALCURSORPOS pSetPhysicalCursorPos;
     HDESK hDesk, hDeskInitial;
     POINT curPoint, initialPoint;
     BOOL ret;
@@ -203,9 +207,18 @@ void Test_DesktopAccess()
     SetLastError(0xdeadbeef);
 
     ret = SetCursorPos(2,2);
-    //ok(ret == FALSE, "SetCursorPos should fail\n"); // FIXME: fails on WHS testbot
+    ok(ret == FALSE, "SetCursorPos should fail\n");
 
     ok(GetLastError() == 0xdeadbeef, "Wrong last error, got 0x%lx\n", GetLastError());
+
+    pSetPhysicalCursorPos = (PSETPHYSICALCURSORPOS)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetPhysicalCursorPos");
+    if (pSetPhysicalCursorPos)
+    {
+        SetLastError(0xdeadbeef);
+        ret = pSetPhysicalCursorPos(2, 2);
+        ok(ret == FALSE, "SetPhysicalCursorPos should fail\n");
+        ok(GetLastError() == 0xdeadbeef, "Wrong last error, got 0x%lx\n", GetLastError());
+    }
 
     ret = GetCursorPos(&curPoint);
     ok(ret == FALSE, "GetCursorPos should fail\n");
@@ -220,8 +233,86 @@ void Test_DesktopAccess()
     //ok(curPoint.x ==  initialPoint.x && curPoint.y ==  initialPoint.y, "Mouse position changed\n");
 }
 
+static void Test_SetPhysicalCursorPos(void)
+{
+    HMODULE User32 = GetModuleHandleW(L"user32.dll");
+    PSETPHYSICALCURSORPOS pSetPhysicalCursorPos = (PSETPHYSICALCURSORPOS)GetProcAddress(User32, "SetPhysicalCursorPos");
+    PGETPHYSICALCURSORPOS pGetPhysicalCursorPos = (PGETPHYSICALCURSORPOS)GetProcAddress(User32, "GetPhysicalCursorPos");
+    INT Left = GetSystemMetrics(SM_XVIRTUALSCREEN), Top = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    INT Right = Left + GetSystemMetrics(SM_CXVIRTUALSCREEN) - 1, Bottom = Top + GetSystemMetrics(SM_CYVIRTUALSCREEN) - 1;
+    POINT Initial, Point;
+    RECT Clip;
+    BOOL ret;
+
+    ok(pSetPhysicalCursorPos != NULL, "SetPhysicalCursorPos is not exported\n");
+    ok(pGetPhysicalCursorPos != NULL, "GetPhysicalCursorPos is not exported\n");
+    if (!pSetPhysicalCursorPos || !pGetPhysicalCursorPos)
+        return;
+
+    ret = GetCursorPos(&Initial);
+    ok(ret, "GetCursorPos failed, error %lu\n", GetLastError());
+
+    SetLastError(0xdeadbeef);
+    ret = pSetPhysicalCursorPos(Left + 10, Top + 20);
+    ok(ret, "SetPhysicalCursorPos failed, error %lu\n", GetLastError());
+    ok(GetLastError() == 0xdeadbeef, "SetPhysicalCursorPos set the last error to %lu\n", GetLastError());
+    ret = pGetPhysicalCursorPos(&Point);
+    ok(ret, "GetPhysicalCursorPos failed, error %lu\n", GetLastError());
+    ok(Point.x == Left + 10 && Point.y == Top + 20, "Physical cursor at %ld,%ld, expected %d,%d\n",
+       Point.x, Point.y, Left + 10, Top + 20);
+
+    ret = pSetPhysicalCursorPos(Left - 100, Top - 100);
+    ok(ret, "SetPhysicalCursorPos before the screen failed, error %lu\n", GetLastError());
+    pGetPhysicalCursorPos(&Point);
+    ok(Point.x == Left && Point.y == Top, "Physical cursor at %ld,%ld, expected %d,%d\n", Point.x, Point.y, Left, Top);
+
+    ret = pSetPhysicalCursorPos(Right + 100, Bottom + 100);
+    ok(ret, "SetPhysicalCursorPos past the screen failed, error %lu\n", GetLastError());
+    pGetPhysicalCursorPos(&Point);
+    ok(Point.x == Right && Point.y == Bottom, "Physical cursor at %ld,%ld, expected %d,%d\n",
+       Point.x, Point.y, Right, Bottom);
+
+    ret = pSetPhysicalCursorPos(Left + 30, Top + 40);
+    ok(ret, "SetPhysicalCursorPos failed, error %lu\n", GetLastError());
+    ret = GetCursorPos(&Point);
+    ok(ret, "GetCursorPos failed, error %lu\n", GetLastError());
+    ok(Point.x == Left + 30 && Point.y == Top + 40, "Cursor at %ld,%ld, expected %d,%d\n",
+       Point.x, Point.y, Left + 30, Top + 40);
+    ret = pSetPhysicalCursorPos(Left + 30, Top + 40);
+    ok(ret, "SetPhysicalCursorPos to the same position failed, error %lu\n", GetLastError());
+
+    SetRect(&Clip, Left + 50, Top + 60, Left + 150, Top + 160);
+    ret = ClipCursor(&Clip);
+    ok(ret, "ClipCursor failed, error %lu\n", GetLastError());
+    pGetPhysicalCursorPos(&Point);
+    ok(Point.x == Left + 50 && Point.y == Top + 60, "Physical cursor at %ld,%ld after ClipCursor, expected %d,%d\n",
+       Point.x, Point.y, Left + 50, Top + 60);
+    SetLastError(0xdeadbeef);
+    ret = pSetPhysicalCursorPos(Left + 500, Top + 500);
+    ok(ret, "SetPhysicalCursorPos past the clip rectangle failed, error %lu\n", GetLastError());
+    ok(GetLastError() == 0xdeadbeef, "SetPhysicalCursorPos set the last error to %lu\n", GetLastError());
+    pGetPhysicalCursorPos(&Point);
+    ok(Point.x == Left + 149 && Point.y == Top + 159, "Physical cursor at %ld,%ld, expected %d,%d\n",
+       Point.x, Point.y, Left + 149, Top + 159);
+    ret = pSetPhysicalCursorPos(Left + 10, Top + 10);
+    ok(ret, "SetPhysicalCursorPos before the clip rectangle failed, error %lu\n", GetLastError());
+    pGetPhysicalCursorPos(&Point);
+    ok(Point.x == Left + 50 && Point.y == Top + 60, "Physical cursor at %ld,%ld, expected %d,%d\n",
+       Point.x, Point.y, Left + 50, Top + 60);
+    ret = pSetPhysicalCursorPos(Left + 100, Top + 100);
+    ok(ret, "SetPhysicalCursorPos inside the clip rectangle failed, error %lu\n", GetLastError());
+    pGetPhysicalCursorPos(&Point);
+    ok(Point.x == Left + 100 && Point.y == Top + 100, "Physical cursor at %ld,%ld, expected %d,%d\n",
+       Point.x, Point.y, Left + 100, Top + 100);
+    ret = ClipCursor(NULL);
+    ok(ret, "ClipCursor failed, error %lu\n", GetLastError());
+
+    SetCursorPos(Initial.x, Initial.y);
+}
+
 START_TEST(SetCursorPos)
 {
     Test_DesktopAccess();
     Test_SetCursorPos();
+    Test_SetPhysicalCursorPos();
 }

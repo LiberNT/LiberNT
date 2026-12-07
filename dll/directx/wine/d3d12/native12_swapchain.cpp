@@ -1900,8 +1900,8 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::ResizeBuffers(UINT count, UINT widt
     }
     RECT client = {};
     if (!composition) GetClientRect(window, &client);
-    requested.Width = width ? width : max(1, client.right - client.left);
-    requested.Height = height ? height : max(1, client.bottom - client.top);
+    requested.Width = width ? width : client.right - client.left > 0 ? client.right - client.left : 8;
+    requested.Height = height ? height : client.bottom - client.top > 0 ? client.bottom - client.top : 8;
     hr = AllocateBuffers(requested);
     ReleaseSRWLockExclusive(&lock);
     return hr;

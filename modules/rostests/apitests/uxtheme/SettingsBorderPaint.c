@@ -8,6 +8,9 @@
 #include <apitest.h>
 #include <windows.h>
 #include <dwmapi.h>
+#include <uxtheme.h>
+#include <libernt/dwmframe.h>
+#include <libernt/colorscheme.h>
 
 #define EDGE_COUNT 3
 #define CHANNEL_COUNT 3
@@ -164,4 +167,73 @@ START_TEST(SettingsBorderPaint)
             bands[2].Median[edge][0], bands[2].Median[edge][1], bands[2].Median[edge][2], stable);
         ok(stable, "The %s interior frame band changed color during the focus round trip\n", edges[edge]);
     }
+}
+
+static COLORREF SampleFrame(HWND window, BOOL active, POINT point)
+{
+    DefWindowProcW(window, WM_NCACTIVATE, active, 0);
+    HDC dc = GetWindowDC(window);
+    GdiFlush();
+    COLORREF color = GetPixel(dc, point.x, point.y);
+    ReleaseDC(window, dc);
+    return color;
+}
+
+START_TEST(SettingsFrameSteady)
+{
+    if (!IsThemeActive())
+    {
+        skip("Visual styles are not active\n");
+        return;
+    }
+    HWND window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                  80, 80, 420, 240, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!window)
+        return;
+    UpdateWindow(window);
+    if (!GetPropW(window, DWM_PROP_BACKDROP_COLOR) || DwmSettingsReadColorScheme() != DWM_COLOR_SCHEME_DARK)
+    {
+        skip("Requires the dark color scheme and a frame that publishes its backdrop brush\n");
+        DestroyWindow(window);
+        return;
+    }
+
+    RECT rect;
+    POINT origin = {0, 0};
+    GetWindowRect(window, &rect);
+    ClientToScreen(window, &origin);
+    LONG left = origin.x - rect.left, top = origin.y - rect.top;
+    LONG width = rect.right - rect.left, height = rect.bottom - rect.top;
+    ok(left > 1 && top > left, "Unexpected frame widths: left %ld, top %ld\n", left, top);
+    static const char *names[] = {"caption", "left", "bottom"};
+    POINT points[ARRAYSIZE(names)] = {{left / 2, top / 2}, {left / 2, height / 2}, {width / 2, height - 1 - left / 2}};
+
+    COLORREF plainActive = SampleFrame(window, TRUE, points[0]);
+    COLORREF plainInactive = SampleFrame(window, FALSE, points[0]);
+    ok(plainActive != CLR_INVALID && plainInactive != CLR_INVALID, "Unable to read the frame\n");
+    trace("plain caption active=%06lx inactive=%06lx brush=%p inactive brush=%p\n", plainActive, plainInactive,
+          GetPropW(window, DWM_PROP_BACKDROP_COLOR), GetPropW(window, DWM_PROP_BACKDROP_COLORIZATION));
+    if (plainActive == plainInactive)
+        skip("The theme paints the active and the inactive caption alike\n");
+
+    ok(SetPropW(window, UXTHEME_PROP_STABLE_DARK_FRAME, (HANDLE)1), "SetPropW failed, error %lu\n", GetLastError());
+    for (UINT index = 0; index < ARRAYSIZE(names); ++index)
+    {
+        COLORREF active = SampleFrame(window, TRUE, points[index]);
+        COLORREF inactive = SampleFrame(window, FALSE, points[index]);
+        COLORREF reactivated = SampleFrame(window, TRUE, points[index]);
+        ok(active != CLR_INVALID, "Unable to read the %s band\n", names[index]);
+        ok(inactive == active, "The %s band changed when the window lost the focus: %06lx -> %06lx\n",
+           names[index], active, inactive);
+        ok(reactivated == active, "The %s band changed across the focus round trip: %06lx -> %06lx\n",
+           names[index], active, reactivated);
+    }
+    SampleFrame(window, FALSE, points[0]);
+    ok(GetPropW(window, DWM_PROP_BACKDROP_COLORIZATION) == GetPropW(window, DWM_PROP_BACKDROP_COLOR),
+       "The inactive backdrop brush %p differs from the base brush %p\n",
+       GetPropW(window, DWM_PROP_BACKDROP_COLORIZATION), GetPropW(window, DWM_PROP_BACKDROP_COLOR));
+
+    RemovePropW(window, UXTHEME_PROP_STABLE_DARK_FRAME);
+    DestroyWindow(window);
 }

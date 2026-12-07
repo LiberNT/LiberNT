@@ -130,8 +130,11 @@ list(APPEND SOURCE
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    ordinal_compare.c
     strftime_week.c
     scalbn.c
+    string_search.c
+    wstring_search.c
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c

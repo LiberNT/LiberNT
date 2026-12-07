@@ -17,6 +17,13 @@
 
 static ULONG IopNextOneCloseProcessor;
 
+#define IOP_RAW_LINE_INTERRUPT_AFFINITY ((KAFFINITY)0xFFFFFFFF)
+
+/* Raw message interrupts carry tokens counting down from CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN; slot i holds the HAL vector of token TOKEN - i, 0 when free */
+#define IOP_MESSAGE_TOKEN_COUNT 256
+static ULONG IopMessageTokenVector[IOP_MESSAGE_TOKEN_COUNT];
+static KSPIN_LOCK IopMessageTokenLock;
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -59,7 +66,7 @@ IopInterruptPolicyAffinity(
 
     Targeted = Requirement->u.Interrupt.TargetedProcessors;
     if (Requirement->u.Interrupt.AffinityPolicy > IrqPolicyAllProcessorsInMachineWhenSteered)
-        return !Message && Targeted != 0;
+        return !Message && Targeted != 0 && !(Targeted & ~KeQueryActiveProcessors());
 
     if (Requirement->u.Interrupt.AffinityPolicy != IrqPolicySpecifiedProcessors || Targeted == 0)
         return TRUE;
@@ -465,6 +472,119 @@ IopAdvanceCandidate(
     }
 }
 
+static
+BOOLEAN
+IopMessageTokenSlot(
+    _In_ ULONG Token,
+    _Out_ PULONG Slot)
+{
+    if (Token > CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN ||
+        CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - Token >= IOP_MESSAGE_TOKEN_COUNT)
+    {
+        return FALSE;
+    }
+
+    *Slot = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - Token;
+    return TRUE;
+}
+
+static
+VOID
+IopReleaseHalMessageVectors(
+    _In_ ULONG Vector,
+    _In_ ULONG MessageCount)
+{
+    HAL_MESSAGE_ROUTING_INFO RoutingInfo;
+    ULONG Message;
+
+    for (Message = 0; Message < MessageCount; Message++)
+    {
+        RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
+        RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
+        RoutingInfo.Flags = HAL_MSI_ROUTING_RELEASE_VECTOR;
+        RoutingInfo.MessageCount = 1;
+        RoutingInfo.Vector = Vector + Message;
+        HalpGetMessageRoutingInfo(&RoutingInfo);
+    }
+}
+
+/* The highest free run of tokens, one per message, for the vector block that starts at Vector */
+static
+BOOLEAN
+IopClaimMessageTokens(
+    _In_ ULONG MessageCount,
+    _In_ ULONG Vector,
+    _Out_ PULONG Token)
+{
+    ULONG Start;
+    ULONG Message;
+    KIRQL OldIrql;
+
+    ASSERT(MessageCount != 0);
+    ASSERT(Vector != 0 && Vector + MessageCount - 1 <= MAXUCHAR);
+
+    KeAcquireSpinLock(&IopMessageTokenLock, &OldIrql);
+    for (Start = 0; Start + MessageCount <= IOP_MESSAGE_TOKEN_COUNT; Start++)
+    {
+        for (Message = 0; Message < MessageCount; Message++)
+        {
+            if (IopMessageTokenVector[Start + Message] != 0) break;
+        }
+        if (Message != MessageCount) continue;
+
+        for (Message = 0; Message < MessageCount; Message++)
+            IopMessageTokenVector[Start + Message] = Vector + Message;
+        KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
+
+        *Token = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - Start;
+        return TRUE;
+    }
+    KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
+
+    return FALSE;
+}
+
+/* The HAL vector a raw message token stands for, 0 for a value that is no token in use */
+static
+ULONG
+IopMessageTokenToVector(
+    _In_ ULONG Token)
+{
+    ULONG Vector;
+    ULONG Slot;
+    KIRQL OldIrql;
+
+    if (!IopMessageTokenSlot(Token, &Slot)) return 0;
+
+    KeAcquireSpinLock(&IopMessageTokenLock, &OldIrql);
+    Vector = IopMessageTokenVector[Slot];
+    KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
+
+    return Vector;
+}
+
+static
+VOID
+IopFreeMessageTokens(
+    _In_ ULONG Token,
+    _In_ ULONG MessageCount)
+{
+    ULONG Message;
+    ULONG Slot;
+    KIRQL OldIrql;
+
+    if (!IopMessageTokenSlot(Token, &Slot)) return;
+    ASSERT(Slot + MessageCount <= IOP_MESSAGE_TOKEN_COUNT);
+
+    KeAcquireSpinLock(&IopMessageTokenLock, &OldIrql);
+    for (Message = 0; Message < MessageCount && Slot + Message < IOP_MESSAGE_TOKEN_COUNT; Message++)
+    {
+        ASSERT(IopMessageTokenVector[Slot + Message] != 0);
+        IopMessageTokenVector[Slot + Message] = 0;
+    }
+    KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
+}
+
 /* A message interrupt is a block of vectors the HAL hands out; the requirement's
  * range below the message token gives the number of messages */
 static
@@ -477,6 +597,7 @@ IopAllocateMessageInterrupt(
     KAFFINITY PolicyAffinity;
     ULONG MessageCount = 1;
     NTSTATUS Status;
+    ULONG Token;
 
     if (!IopInterruptPolicyAffinity(Requirement, TRUE, 0, &PolicyAffinity))
         return STATUS_CONFLICTING_ADDRESSES;
@@ -498,13 +619,20 @@ IopAllocateMessageInterrupt(
     Status = HalpGetMessageRoutingInfo(&RoutingInfo);
     if (!NT_SUCCESS(Status)) return Status;
 
+    /* TODO: the tokens of an MSI block with several messages are unmeasured; one token per message, counting down, is assumed */
+    if (!IopClaimMessageTokens(MessageCount, RoutingInfo.Vector, &Token))
+    {
+        IopReleaseHalMessageVectors(RoutingInfo.Vector, MessageCount);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ASSERT(IopMessageTokenToVector(Token) == RoutingInfo.Vector);
+
     RtlZeroMemory(Descriptor, sizeof(*Descriptor));
     Descriptor->Type = CmResourceTypeInterrupt;
     Descriptor->ShareDisposition = Requirement->ShareDisposition;
     Descriptor->Flags = Requirement->Flags;
     Descriptor->u.MessageInterrupt.Raw.MessageCount = (USHORT)MessageCount;
-    /* FIXME: the raw value is the HAL vector, where Windows 11 gives a message token below CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN */
-    Descriptor->u.MessageInterrupt.Raw.Vector = RoutingInfo.Vector;
+    Descriptor->u.MessageInterrupt.Raw.Vector = Token;
     Descriptor->u.MessageInterrupt.Raw.Affinity = RoutingInfo.TargetProcessors;
 
     return STATUS_SUCCESS;
@@ -807,7 +935,9 @@ IopPickOneDescriptor(
             return STATUS_CONFLICTING_ADDRESSES;
         }
 
-        Descriptor->u.Interrupt.Affinity = LineAffinity;
+        UNREFERENCED_PARAMETER(LineAffinity);
+        Descriptor->Flags &= ~CM_RESOURCE_INTERRUPT_POLICY_INCLUDED;
+        Descriptor->u.Interrupt.Affinity = IOP_RAW_LINE_INTERRUPT_AFFINITY;
     }
 
     if (Requirement->Type == CmResourceTypeDevicePrivate ||
@@ -1082,6 +1212,22 @@ IopMessageAffinity(
     return Affinity;
 }
 
+/* The translated affinity of a line interrupt: a valid override first, whatever the policy, then one close processor */
+static
+KAFFINITY
+IopLineAffinity(
+    _In_ ULONG Policy,
+    _In_ KAFFINITY Override)
+{
+    KAFFINITY Active = KeQueryActiveProcessors();
+
+    if (Override != 0 && !(Override & ~Active))
+        return Override;
+    if (Policy == IrqPolicyOneCloseProcessor)
+        return IopActiveProcessorAffinity(IopNextOneCloseProcessor++);
+    return Active;
+}
+
 /* Turns the bus-relative list into the one the processor uses, a copy of its own */
 static
 NTSTATUS
@@ -1143,7 +1289,12 @@ IopTranslateResourceList(
                         RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
                         RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
                         RoutingInfo.MessageCount = Descriptor->u.MessageInterrupt.Raw.MessageCount;
-                        RoutingInfo.Vector = Descriptor->u.MessageInterrupt.Raw.Vector;
+                        RoutingInfo.Vector = IopMessageTokenToVector(Descriptor->u.MessageInterrupt.Raw.Vector);
+                        if (RoutingInfo.Vector == 0)
+                        {
+                            ExFreePoolWithTag(List, TAG_IO_RESOURCE);
+                            return STATUS_UNSUCCESSFUL;
+                        }
                         RoutingInfo.TargetProcessors = Affinity;
 
                         if (!NT_SUCCESS(HalpGetMessageRoutingInfo(&RoutingInfo)))
@@ -1173,7 +1324,8 @@ IopTranslateResourceList(
 
                     Descriptor->u.Interrupt.Level = Irql;
                     Descriptor->u.Interrupt.Vector = Vector;
-                    Descriptor->u.Interrupt.Affinity = Affinity;
+                    Descriptor->u.Interrupt.Affinity = Included ? IopLineAffinity(Policy, Override) : Affinity;
+                    ASSERT(Descriptor->u.Interrupt.Affinity != 0);
                     break;
 
                 case CmResourceTypePort:
@@ -1371,8 +1523,9 @@ IopReleaseNewMessageVectors(
     _In_ ULONG OldCount)
 {
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
-    HAL_MESSAGE_ROUTING_INFO RoutingInfo;
-    ULONG Message;
+    ULONG MessageCount;
+    ULONG Vector;
+    ULONG Token;
     ULONG Seen = 0;
     ULONG Index;
 
@@ -1388,21 +1541,18 @@ IopReleaseNewMessageVectors(
          Index++)
     {
         if (Descriptor->Type == CmResourceTypeInterrupt &&
-            (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE) &&
+            ++Seen > OldCount)
         {
-            Seen++;
-
-            for (Message = 0;
-                 Seen > OldCount && Message < Descriptor->u.MessageInterrupt.Raw.MessageCount;
-                 Message++)
+            Token = Descriptor->u.MessageInterrupt.Raw.Vector;
+            MessageCount = Descriptor->u.MessageInterrupt.Raw.MessageCount;
+            Vector = IopMessageTokenToVector(Token);
+            ASSERT(MessageCount != 0);
+            ASSERT(Vector != 0);
+            if (Vector != 0 && MessageCount != 0)
             {
-                RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
-                RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
-                RoutingInfo.Flags = HAL_MSI_ROUTING_RELEASE_VECTOR;
-                RoutingInfo.MessageCount = 1;
-                RoutingInfo.Vector = Descriptor->u.MessageInterrupt.Raw.Vector + Message;
-
-                HalpGetMessageRoutingInfo(&RoutingInfo);
+                IopReleaseHalMessageVectors(Vector, MessageCount);
+                IopFreeMessageTokens(Token, MessageCount);
             }
         }
 

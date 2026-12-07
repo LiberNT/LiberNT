@@ -3,6 +3,7 @@ list(APPEND SOURCE
     clientimc.c
     coinit.c
     CompositionFollowsFocus.c
+    CompositionKeepsAcrossLayouts.c
     cuas.cpp
     cuascompwnd.cpp
     ../msctf/testtip.cpp

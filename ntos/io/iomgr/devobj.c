@@ -220,11 +220,31 @@ IopDecrementDeviceObjectHandleCount(
     if (Closed) PiDeviceObjectClosed(DeviceObject);
 }
 
+/* fast-io-detach-device: the driver of a device attached to one being deleted is told to detach it */
+static
+VOID
+IopNotifyAttachedOfDelete(
+    _In_ PDEVICE_OBJECT Attached,
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    PFAST_IO_DISPATCH FastIoDispatch = Attached->DriverObject->FastIoDispatch;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    if (FastIoDispatch != NULL &&
+        FastIoDispatch->SizeOfFastIoDispatch > FIELD_OFFSET(FAST_IO_DISPATCH, FastIoDetachDevice) &&
+        FastIoDispatch->FastIoDetachDevice != NULL)
+    {
+        FastIoDispatch->FastIoDetachDevice(Attached, DeviceObject);
+    }
+}
+
 VOID
 NTAPI
 IopUnloadDevice(
     IN PDEVICE_OBJECT DeviceObject)
 {
+    PDEVICE_OBJECT Attached;
     PEXTENDED_DEVOBJ_EXTENSION Extension = IoGetDevObjExtension(DeviceObject);
     PDRIVER_OBJECT DriverObject = DeviceObject->DriverObject;
     BOOLEAN UnloadWaiting;
@@ -238,6 +258,17 @@ IopUnloadDevice(
                                        DOE_UNLOAD_PENDING)))
     {
         KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+        return;
+    }
+
+    Attached = DeviceObject->AttachedDevice;
+    if ((Extension->ExtensionFlags & DOE_DELETE_PENDING) && Attached != NULL)
+    {
+        ASSERT(IoGetDevObjExtension(Attached)->AttachedTo == DeviceObject);
+        ObReferenceObject(Attached);
+        KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+        IopNotifyAttachedOfDelete(Attached, DeviceObject);
+        ObDereferenceObject(Attached);
         return;
     }
 
@@ -750,6 +781,7 @@ IoDeleteDevice(
 {
     PEXTENDED_DEVOBJ_EXTENSION Extension;
     PDRIVER_OBJECT DriverObject;
+    PDEVICE_OBJECT Attached;
     BOOLEAN Unload = FALSE;
     KIRQL OldIrql;
     PVPB Vpb;
@@ -773,10 +805,20 @@ IoDeleteDevice(
     DriverObject = DeviceObject->DriverObject;
     Extension->ExtensionFlags |= DOE_DELETE_PENDING;
 
-    if (DeviceObject->ReferenceCount != 0 ||
-        DeviceObject->AttachedDevice != NULL)
+    if (DeviceObject->ReferenceCount != 0)
     {
         KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+        return;
+    }
+
+    Attached = DeviceObject->AttachedDevice;
+    if (Attached != NULL)
+    {
+        ASSERT(IoGetDevObjExtension(Attached)->AttachedTo == DeviceObject);
+        ObReferenceObject(Attached);
+        KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+        IopNotifyAttachedOfDelete(Attached, DeviceObject);
+        ObDereferenceObject(Attached);
         return;
     }
 

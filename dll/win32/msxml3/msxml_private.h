@@ -242,6 +242,7 @@ struct domdoc_properties
     IUri *uri;
 #ifdef __REACTOS__
     bool free_threaded;
+    bool runtime;
 #endif
 };
 

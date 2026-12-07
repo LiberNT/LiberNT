@@ -130,6 +130,8 @@ template <typename... Interfaces> class CUnknownImpl : public Interfaces...
     }
 };
 
+class CMiniportTopology;
+
 class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
 {
   public:
@@ -310,12 +312,43 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
         m_WaveOutFilterDescription.Pins = m_WaveOutPins;
         m_WaveOutPins[0].KsPinDescriptor.DataRanges = m_WaveOutDataRanges;
         m_WaveOutPins[0].KsPinDescriptor.DataRangesCount = 0;
+
+        InitializeListHead(&m_JackTopologies);
+        KeInitializeSpinLock(&m_JackLock);
+        RtlFillMemory(m_TagPins, sizeof(m_TagPins), 0xFF);
+        RtlZeroMemory(m_DisplayConverters, sizeof(m_DisplayConverters));
+        m_DisplayNode = NULL;
+        m_InfoframeWorkItem = NULL;
+        m_PendingInfoframePins = 0;
+        m_InfoframeQueued = 0;
     }
     virtual ~CAdapterCommon()
     {
+        NTSTATUS Status = STATUS_SUCCESS;
+
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
+        ASSERT(IsListEmpty(&m_JackTopologies));
+        ASSERT(m_TagIndex <= RTL_NUMBER_OF(m_Tags));
+        for (ULONG Index = 0; Index < m_TagIndex; Index++)
+        {
+            ASSERT(m_Tags[Index] < RTL_NUMBER_OF(m_TagPins));
+            Status = Interface.UnregisterEventCallback(Interface.Context, m_Tags[Index]);
+            ASSERT(NT_SUCCESS(Status));
+            m_TagPins[m_Tags[Index]] = 0xFF;
+        }
+        ASSERT(m_InfoframeQueued == 0);
+        if (m_InfoframeWorkItem)
+            IoFreeWorkItem(m_InfoframeWorkItem);
     }
 
+    VOID RegisterJackTopology(IN PLIST_ENTRY Entry);
+    VOID UnregisterJackTopology(IN PLIST_ENTRY Entry);
+    VOID OnJackChange(IN UCHAR Tag);
+    VOID EnableJackEvents(IN PVOID Node, IN ULONG PinNode);
+    VOID SendDisplayInfoframes();
+
     friend NTSTATUS NTAPI PropertyHandler_JackDescription(IN PPCPROPERTY_REQUEST PropertyRequest);
+    friend NTSTATUS NTAPI PropertyHandler_JackDescription2(IN PPCPROPERTY_REQUEST PropertyRequest);
     friend NTSTATUS NTAPI PropertyHandler_ChannelConfig(IN PPCPROPERTY_REQUEST PropertyRequest);
     friend NTSTATUS NTAPI PropertyHandler_SpeakerGeometry(IN PPCPROPERTY_REQUEST PropertyRequest);
     friend NTSTATUS NTAPI PropertyHandler_Volume(IN PPCPROPERTY_REQUEST PropertyRequest);
@@ -331,6 +364,14 @@ class CAdapterCommon : public CUnknownImpl<IAdapterPowerManagement>
     UINT16 VendorId;
     UCHAR m_Tags[64];
     ULONG m_TagIndex;
+    UCHAR m_TagPins[64];
+    LIST_ENTRY m_JackTopologies;
+    KSPIN_LOCK m_JackLock;
+    UCHAR m_DisplayConverters[64];
+    PVOID m_DisplayNode;
+    PIO_WORKITEM m_InfoframeWorkItem;
+    LONG64 m_PendingInfoframePins;
+    LONG m_InfoframeQueued;
     PUNKNOWN m_WaveRTOutPortUnknown;
     PUNKNOWN m_WaveRTInPortUnknown;
     PUNKNOWN m_TopoOutPortUnknown;
@@ -480,14 +521,46 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
         CAdapterCommon *Adapter,
         PPCFILTER_DESCRIPTOR Filter,
         BOOLEAN Capture)
-        : m_Port(0), m_Node(Node), m_FilterDescription(Filter), m_PinCount(0), m_Capture(Capture), m_Levels()
+        : m_Port(0), m_Node(Node), m_Adapter(Adapter), m_PortEvents(NULL), m_FilterDescription(Filter), m_PinCount(0),
+          m_Capture(Capture), m_Levels()
     {
+        InitializeListHead(&m_JackEntry);
         KeInitializeMutex(&m_LevelLock, 0);
         for (ULONG Index = 0; Index < AssociatedPinCount && Index < ARRAYSIZE(m_PinIds); Index++)
             m_PinIds[m_PinCount++] = AssociatedPinIds[Index];
+        if (!Capture && Filter && Filter->PinCount == ARRAYSIZE(m_Pins))
+        {
+            m_Filter = *Filter;
+            RtlCopyMemory(m_Pins, Filter->Pins, sizeof(m_Pins));
+            m_Pins[1].KsPinDescriptor.Category = BridgeCategory();
+            m_Pins[1].AutomationTable = JackAutomationTable;
+            m_Filter.Pins = m_Pins;
+            m_FilterDescription = &m_Filter;
+        }
     }
     virtual ~CMiniportTopology()
     {
+        if (!IsListEmpty(&m_JackEntry))
+        {
+            m_Adapter->UnregisterJackTopology(&m_JackEntry);
+            m_Adapter->Release();
+        }
+        if (m_PortEvents)
+            m_PortEvents->Release();
+    }
+
+    static CMiniportTopology *
+    FromJackEntry(IN PLIST_ENTRY Entry)
+    {
+        return CONTAINING_RECORD(Entry, CMiniportTopology, m_JackEntry);
+    }
+
+    VOID NotifyJackChange(IN ULONG PinNode);
+
+    PPORTEVENTS
+    GetPortEvents()
+    {
+        return m_PortEvents;
     }
 
     CFunctionGroupNode*
@@ -541,9 +614,16 @@ class CMiniportTopology : public CUnknownImpl<IMiniportTopology>
     }
 
   private:
+    const GUID *BridgeCategory();
+
     PPORTTOPOLOGY m_Port;
     CFunctionGroupNode *m_Node;
+    CAdapterCommon *m_Adapter;
+    PPORTEVENTS m_PortEvents;
+    LIST_ENTRY m_JackEntry;
     PPCFILTER_DESCRIPTOR m_FilterDescription;
+    PCFILTER_DESCRIPTOR m_Filter;
+    PCPIN_DESCRIPTOR m_Pins[2];
     ULONG m_PinCount;
     ULONG m_PinIds[16];
     BOOLEAN m_Capture;

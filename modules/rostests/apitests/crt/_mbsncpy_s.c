@@ -21,7 +21,7 @@ static int run_case(unsigned char *buf, size_t size, const unsigned char *src,
     int ret;
 
     memset(buf, 0xaa, 8);
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn(buf, size, src, count);
     *err = *_errno();
     return ret;
@@ -46,7 +46,7 @@ static void test_copy(const unsigned char *src, size_t count, size_t size,
 
     ret = run_case(buf, size, src, count, &err);
     ok_int(ret, expected_ret);
-    ok_int(err, expected_err);
+    ok_int(err, expected_err == 0 ? 7 : expected_err);
     expect_buf(buf, b0, b1, b2, b3);
 }
 
@@ -55,7 +55,7 @@ static void test_invalid_dest(unsigned char *dst, size_t size,
 {
     int ret, err;
 
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn(dst, size, src, count);
     err = *_errno();
     ok_int(ret, EINVAL);
@@ -100,11 +100,11 @@ START_TEST(_mbsncpy_s)
     test_copy(abcdef, (size_t)-1, 4, STRUNCATE, 0, 'a', 'b', 'c', 0);
     test_copy(NULL, 1, 8, EINVAL, EINVAL, 0, 0xaa, 0xaa, 0xaa);
 
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn(NULL, 0, NULL, 0);
     err = *_errno();
     ok_int(ret, 0);
-    ok_int(err, 0);
+    ok_int(err, 7);
     test_invalid_dest(NULL, 0, abc, 1);
     test_invalid_dest(NULL, 1, NULL, 0);
     test_invalid_dest(NULL, 1, abc, 1);
@@ -115,11 +115,11 @@ START_TEST(_mbsncpy_s)
     ok_int(buf[0], 0xaa);
 
     memset(buf, 0xaa, sizeof(buf));
-    *_errno() = 0;
+    *_errno() = 7;
     ret = pfn_l(buf, sizeof(buf), abc, 2, NULL);
     err = *_errno();
     ok_int(ret, 0);
-    ok_int(err, 0);
+    ok_int(err, 7);
     expect_buf(buf, 'a', 'b', 0, 0xaa);
 
     ok(pfn_setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale Japanese failed\n");

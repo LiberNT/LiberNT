@@ -1438,6 +1438,8 @@ VfatFileSystemControl(
 
         case IRP_MN_MOUNT_VOLUME:
             Status = VfatMount(IrpContext);
+            if (NT_SUCCESS(Status))
+                ObDereferenceObject(IrpContext->Stack->Parameters.MountVolume.DeviceObject);
             break;
 
         case IRP_MN_VERIFY_VOLUME:

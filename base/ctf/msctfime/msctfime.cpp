@@ -77,9 +77,9 @@ InternalSelectEx(
         ::ReleaseDC(imcLock.get().hWnd, hDC);
 
         imcLock.get().lfFont.W = lf;
+        imcLock.get().lfFont.W.lfCharSet = GetCharsetFromLangId(LangID);
         imcLock.get().fdwInit |= INIT_LOGFONT;
     }
-    imcLock.get().lfFont.W.lfCharSet = GetCharsetFromLangId(LangID);
 
     imcLock.InitContext();
 

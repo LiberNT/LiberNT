@@ -190,6 +190,11 @@ BmEnumerateEntries(
     _Out_ PULONG DefaultEntry);
 
 ULONG
+BmEnumerateBootSequence(
+    _Out_writes_(MaxEntries) PBM_ENTRY Entries,
+    _In_ ULONG MaxEntries);
+
+ULONG
 BmEnumerateToolEntries(
     _Out_writes_(MaxEntries) PBM_ENTRY Entries,
     _In_ ULONG MaxEntries,

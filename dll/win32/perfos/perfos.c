@@ -15,10 +15,12 @@
 #include <ndk/rtlfuncs.h>
 #include <ndk/psfuncs.h>
 #include <ndk/pstypes.h>
+#include <ndk/pofuncs.h>
 
 #define PERFOS_SYSTEM 2
 #define PERFOS_MEMORY 4
 #define PERFOS_PROCESSOR 238
+#define PERFOS_PROCESSOR_INFORMATION 2738
 
 typedef struct _PERFOS_COUNTER
 {
@@ -116,6 +118,46 @@ static const PERFOS_COUNTER ProcessorCounters[] =
 };
 #define PROCESSOR_DATA_SIZE 120
 
+static const PERFOS_COUNTER ProcessorInformationCounters[] =
+{
+    { 2740, 2741, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER_INV, 8, 4 },
+    { 2742, 2743, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 12 },
+    { 2744, 2745, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 20 },
+    { 2746, 2747, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_COUNTER, 4, 28 },
+    { 2748, 2749, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 36 },
+    { 2750, 2751, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 44 },
+    { 2752, 2753, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_COUNTER, 4, 52 },
+    { 2754, 2755, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 60 },
+    { 2756, 2757, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 68 },
+    { 2758, 2759, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 76 },
+    { 2760, 2761, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 84 },
+    { 2762, 2763, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 92 },
+    { 2764, 2765, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_BULK_COUNT, 8, 100 },
+    { 2766, 2767, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_BULK_COUNT, 8, 108 },
+    { 2768, 2769, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_BULK_COUNT, 8, 116 },
+    { 2770, 2771, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER_INV, 8, 124 },
+    { 2772, 2773, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 132 },
+    { 2774, 2775, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 140 },
+    { 2776, 2777, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 148 },
+    { 2778, 2779, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 156 },
+    { 2780, 2781, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_COUNTER, 4, 164 },
+    { 2782, 2783, 0, PERF_DETAIL_NOVICE, PERF_PRECISION_100NS_TIMER, 8, 172 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_PRECISION_TIMESTAMP, 8, 180 },
+    { 2786, 2787, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_BULK_COUNT, 8, 188 },
+    { 2788, 2789, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BULK, 8, 196 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BASE, 4, 204 },
+    { 2792, 2793, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BULK, 8, 212 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BASE, 4, 220 },
+    { 2796, 2797, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BULK, 8, 228 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BASE, 4, 236 },
+    { 2800, 2801, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 244 },
+    { 2802, 2803, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 252 },
+    { 2804, 2805, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 260 },
+    { 2806, 2807, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BULK, 8, 268 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BASE, 4, 276 },
+};
+#define PROCESSOR_INFORMATION_DATA_SIZE 288
+
 static LONG OpenCount;
 
 static BOOL
@@ -190,6 +232,12 @@ PerfOsWriteObject(BYTE *Out, DWORD Index, DWORD DefaultCounter, LONG Instances, 
 
 #define PUT32(Block, Offset, Value) (*(DWORD *)((BYTE *)(Block) + (Offset)) = (DWORD)(Value))
 #define PUT64(Block, Offset, Value) (*(ULONGLONG *)((BYTE *)(Block) + (Offset)) = (ULONGLONG)(Value))
+
+static void
+PUT64U(BYTE *Block, DWORD Offset, ULONGLONG Value)
+{
+    RtlCopyMemory(Block + Offset, &Value, sizeof(Value));
+}
 
 static void
 PerfOsCountThreads(ULONG *Processes, ULONG *Threads, ULONG *ReadyThreads)
@@ -447,6 +495,194 @@ PerfOsProcessor(BYTE **Cursor, BYTE *End, LARGE_INTEGER Counter, LARGE_INTEGER F
     return ERROR_SUCCESS;
 }
 
+typedef struct _PERFOS_POWER_INFORMATION
+{
+    ULONG Number;
+    ULONG MaxMhz;
+    ULONG CurrentMhz;
+    ULONG MhzLimit;
+    ULONG MaxIdleState;
+    ULONG CurrentIdleState;
+} PERFOS_POWER_INFORMATION;
+
+typedef struct _PERFOS_PROCESSOR_SAMPLE
+{
+    SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION Time;
+    ULONGLONG DpcCount;
+    ULONGLONG DpcRate;
+    ULONGLONG CurrentMhz;
+    ULONGLONG MaxMhz;
+    ULONGLONG MhzLimit;
+} PERFOS_PROCESSOR_SAMPLE;
+
+static DWORD
+PerfOsProcessorInformationNameSize(const WCHAR *Name)
+{
+    return (DWORD)(((wcslen(Name) + 1) * sizeof(WCHAR) + 7) & ~7);
+}
+
+static void
+PerfOsProcessorInformationName(DWORD Slot, DWORD Processors, WCHAR *Name, SIZE_T Count)
+{
+    ASSERT(Slot < Processors + 2);
+    if (Slot == 0)
+        _snwprintf(Name, Count, L"_Total");
+    else if (Slot == 1)
+        _snwprintf(Name, Count, L"0,_Total");
+    else
+        _snwprintf(Name, Count, L"0,%lu", Processors + 1 - Slot);
+    Name[Count - 1] = UNICODE_NULL;
+}
+
+static void
+PerfOsWriteProcessorInformation(BYTE *Block, const PERFOS_PROCESSOR_SAMPLE *Sample)
+{
+    const SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION *Time = &Sample->Time;
+    ULONGLONG Idle = Time->IdleTime.QuadPart;
+    ULONGLONG Privileged = (Time->KernelTime.QuadPart > Time->IdleTime.QuadPart) ? Time->KernelTime.QuadPart - Idle : 0;
+    ULONGLONG BusyUs = (Privileged + Time->UserTime.QuadPart) / 10;
+    ULONGLONG ElapsedUs = (Time->KernelTime.QuadPart + Time->UserTime.QuadPart) / 10;
+    ULONGLONG MaxMhz = Sample->MaxMhz ? Sample->MaxMhz : 1;
+
+    ASSERT(Time->KernelTime.QuadPart >= 0);
+    ASSERT(Time->UserTime.QuadPart >= 0);
+    PUT32(Block, 0, PROCESSOR_INFORMATION_DATA_SIZE);
+    PUT64U(Block, 4, Idle);
+    PUT64U(Block, 12, Time->UserTime.QuadPart);
+    PUT64U(Block, 20, Privileged);
+    PUT32(Block, 28, Time->InterruptCount);
+    PUT64U(Block, 36, Time->DpcTime.QuadPart);
+    PUT64U(Block, 44, Time->InterruptTime.QuadPart);
+    PUT32(Block, 52, Sample->DpcCount);
+    PUT32(Block, 60, Sample->DpcRate);
+    PUT64U(Block, 68, Idle);
+    PUT64U(Block, 76, Idle);
+    /* TODO: C2 and C3 residency, C-state transitions, clock interrupts, average idle time and idle break events */
+    /* FIXME: % Priority Time reports all idle time as time outside normal-priority threads */
+    PUT64U(Block, 124, Idle);
+    PUT32(Block, 140, Sample->CurrentMhz);
+    PUT32(Block, 148, Sample->CurrentMhz * 100 / MaxMhz);
+    /* FIXME: performance and actual frequency accumulate at the maximum frequency; there is no per-interval performance accounting */
+    PUT64U(Block, 196, BusyUs * 100);
+    PUT32(Block, 204, BusyUs);
+    PUT64U(Block, 212, BusyUs * 100);
+    PUT32(Block, 220, ElapsedUs);
+    PUT64U(Block, 228, Privileged / 10 * 100);
+    PUT32(Block, 236, ElapsedUs);
+    PUT32(Block, 244, Sample->MhzLimit ? Sample->MhzLimit * 100 / MaxMhz : 100);
+    PUT64U(Block, 268, BusyUs * MaxMhz);
+    PUT32(Block, 276, BusyUs);
+}
+
+static void
+PerfOsAverageProcessors(PERFOS_PROCESSOR_SAMPLE *Average, const PERFOS_PROCESSOR_SAMPLE *Samples, DWORD Processors)
+{
+    DWORD i;
+
+    ASSERT(Processors != 0);
+    RtlZeroMemory(Average, sizeof(*Average));
+    for (i = 0; i < Processors; i++)
+    {
+        Average->Time.IdleTime.QuadPart += Samples[i].Time.IdleTime.QuadPart;
+        Average->Time.KernelTime.QuadPart += Samples[i].Time.KernelTime.QuadPart;
+        Average->Time.UserTime.QuadPart += Samples[i].Time.UserTime.QuadPart;
+        Average->Time.DpcTime.QuadPart += Samples[i].Time.DpcTime.QuadPart;
+        Average->Time.InterruptTime.QuadPart += Samples[i].Time.InterruptTime.QuadPart;
+        Average->Time.InterruptCount += Samples[i].Time.InterruptCount;
+        Average->DpcCount += Samples[i].DpcCount;
+        Average->DpcRate += Samples[i].DpcRate;
+        Average->CurrentMhz += Samples[i].CurrentMhz;
+        Average->MaxMhz += Samples[i].MaxMhz;
+        Average->MhzLimit += Samples[i].MhzLimit;
+    }
+    Average->Time.IdleTime.QuadPart /= Processors;
+    Average->Time.KernelTime.QuadPart /= Processors;
+    Average->Time.UserTime.QuadPart /= Processors;
+    Average->Time.DpcTime.QuadPart /= Processors;
+    Average->Time.InterruptTime.QuadPart /= Processors;
+    Average->CurrentMhz /= Processors;
+    Average->MaxMhz /= Processors;
+    Average->MhzLimit /= Processors;
+}
+
+static DWORD
+PerfOsProcessorInformation(BYTE **Cursor, BYTE *End, LARGE_INTEGER Counter, LARGE_INTEGER Frequency)
+{
+    SYSTEM_BASIC_INFORMATION Basic;
+    PSYSTEM_PROCESSOR_PERFORMANCE_INFORMATION Times;
+    PSYSTEM_INTERRUPT_INFORMATION Interrupts;
+    PERFOS_POWER_INFORMATION *Power;
+    PERFOS_PROCESSOR_SAMPLE *Samples, Average;
+    WCHAR Name[16];
+    DWORD Total, Processors, i;
+    BYTE *Out;
+
+    RtlZeroMemory(&Basic, sizeof(Basic));
+    NtQuerySystemInformation(SystemBasicInformation, &Basic, sizeof(Basic), NULL);
+    Processors = Basic.NumberOfProcessors ? Basic.NumberOfProcessors : 1;
+    Total = (DWORD)PerfOsDefinitionLength(ARRAYSIZE(ProcessorInformationCounters));
+    for (i = 0; i < Processors + 2; i++)
+    {
+        PerfOsProcessorInformationName(i, Processors, Name, ARRAYSIZE(Name));
+        Total += sizeof(PERF_INSTANCE_DEFINITION) + PerfOsProcessorInformationNameSize(Name) +
+                 PROCESSOR_INFORMATION_DATA_SIZE;
+    }
+    if (End - *Cursor < (SSIZE_T)Total)
+        return ERROR_MORE_DATA;
+
+    Times = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Processors * sizeof(*Times));
+    Interrupts = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Processors * sizeof(*Interrupts));
+    Power = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Processors * sizeof(*Power));
+    Samples = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Processors * sizeof(*Samples));
+    if (!Times || !Interrupts || !Power || !Samples)
+    {
+        HeapFree(GetProcessHeap(), 0, Times);
+        HeapFree(GetProcessHeap(), 0, Interrupts);
+        HeapFree(GetProcessHeap(), 0, Power);
+        HeapFree(GetProcessHeap(), 0, Samples);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    NtQuerySystemInformation(SystemProcessorPerformanceInformation, Times, Processors * sizeof(*Times), NULL);
+    NtQuerySystemInformation(SystemInterruptInformation, Interrupts, Processors * sizeof(*Interrupts), NULL);
+    NtPowerInformation(ProcessorInformation, NULL, 0, Power, Processors * sizeof(*Power));
+    for (i = 0; i < Processors; i++)
+    {
+        Samples[i].Time = Times[i];
+        Samples[i].DpcCount = Interrupts[i].DpcCount;
+        Samples[i].DpcRate = Interrupts[i].DpcRate;
+        Samples[i].CurrentMhz = Power[i].CurrentMhz;
+        Samples[i].MaxMhz = Power[i].MaxMhz;
+        Samples[i].MhzLimit = Power[i].MhzLimit;
+    }
+    PerfOsAverageProcessors(&Average, Samples, Processors);
+
+    Out = PerfOsWriteObject(*Cursor, PERFOS_PROCESSOR_INFORMATION, 0, (LONG)Processors + 2, ProcessorInformationCounters,
+                            ARRAYSIZE(ProcessorInformationCounters), Total, Counter, Frequency);
+    for (i = 0; i < Processors + 2; i++)
+    {
+        PERF_INSTANCE_DEFINITION *Instance = (PERF_INSTANCE_DEFINITION *)Out;
+        DWORD NameSize;
+
+        PerfOsProcessorInformationName(i, Processors, Name, ARRAYSIZE(Name));
+        NameSize = PerfOsProcessorInformationNameSize(Name);
+        RtlZeroMemory(Out, sizeof(*Instance) + NameSize + PROCESSOR_INFORMATION_DATA_SIZE);
+        wcscpy((WCHAR *)(Instance + 1), Name);
+        Instance->ByteLength = sizeof(*Instance) + NameSize;
+        Instance->UniqueID = PERF_NO_UNIQUE_ID;
+        Instance->NameOffset = sizeof(*Instance);
+        Instance->NameLength = (DWORD)((wcslen(Name) + 1) * sizeof(WCHAR));
+        PerfOsWriteProcessorInformation(Out + Instance->ByteLength, (i < 2) ? &Average : &Samples[Processors + 1 - i]);
+        Out += Instance->ByteLength + PROCESSOR_INFORMATION_DATA_SIZE;
+    }
+    ASSERT(Out == *Cursor + Total);
+    *Cursor += Total;
+    HeapFree(GetProcessHeap(), 0, Times);
+    HeapFree(GetProcessHeap(), 0, Interrupts);
+    HeapFree(GetProcessHeap(), 0, Power);
+    HeapFree(GetProcessHeap(), 0, Samples);
+    return ERROR_SUCCESS;
+}
+
 DWORD WINAPI
 OpenOSObject(LPWSTR DeviceNames)
 {
@@ -489,6 +725,11 @@ CollectOSObjectData(LPWSTR ValueName, LPVOID *Data, LPDWORD TotalBytes, LPDWORD 
     if (Status == ERROR_SUCCESS && PerfOsWanted(ValueName, PERFOS_PROCESSOR))
     {
         Status = PerfOsProcessor(&Cursor, End, Counter, Frequency);
+        Objects += (Status == ERROR_SUCCESS);
+    }
+    if (Status == ERROR_SUCCESS && PerfOsWanted(ValueName, PERFOS_PROCESSOR_INFORMATION))
+    {
+        Status = PerfOsProcessorInformation(&Cursor, End, Counter, Frequency);
         Objects += (Status == ERROR_SUCCESS);
     }
     if (Status != ERROR_SUCCESS)

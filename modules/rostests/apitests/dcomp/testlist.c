@@ -16,6 +16,7 @@ extern void func_visual_tree_transforms_clip_anim(void);
 extern void func_visual_tree_d3d12_composition(void);
 extern void func_visual_tree_nested_and_3d_clips(void);
 extern void func_visual_tree_cross_adapter_warp(void);
+extern void func_visual3_overloads(void);
 
 const struct test winetest_testlist[] =
 {
@@ -34,5 +35,6 @@ const struct test winetest_testlist[] =
     { "visual_tree_d3d12_composition", func_visual_tree_d3d12_composition },
     { "visual_tree_nested_and_3d_clips", func_visual_tree_nested_and_3d_clips },
     { "visual_tree_cross_adapter_warp", func_visual_tree_cross_adapter_warp },
+    { "visual3_overloads", func_visual3_overloads },
     { 0, 0 }
 };

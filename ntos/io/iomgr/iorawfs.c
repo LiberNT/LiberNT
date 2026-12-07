@@ -833,6 +833,7 @@ RawFileSystemControl(
     {
         case IRP_MN_MOUNT_VOLUME:
             Status = RawMountVolume(StackPtr);
+            if (NT_SUCCESS(Status)) ObDereferenceObject(StackPtr->Parameters.MountVolume.DeviceObject);
             break;
 
         case IRP_MN_VERIFY_VOLUME:

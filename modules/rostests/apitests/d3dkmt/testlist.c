@@ -15,6 +15,8 @@ extern void func_gpuva_parallel(void);
 extern void func_softgpu_lifetime(void);
 extern void func_softgpu_occlusion(void);
 extern void func_softgpu_tdr(void);
+extern void func_softgpu_tdr_held_lock(void);
+extern void func_softgpu_tdr_gpuva(void);
 extern void func_hwqueue(void);
 extern void func_sync2(void);
 extern void func_syncver(void);
@@ -116,6 +118,8 @@ const struct test winetest_testlist[] =
     { "softgpu_lifetime", func_softgpu_lifetime },
     { "softgpu_occlusion", func_softgpu_occlusion },
     { "softgpu_tdr", func_softgpu_tdr },
+    { "softgpu_tdr_held_lock", func_softgpu_tdr_held_lock },
+    { "softgpu_tdr_gpuva", func_softgpu_tdr_gpuva },
     { "hwqueue",       func_hwqueue },
     { "sync2",         func_sync2 },
     { "syncver",       func_syncver },

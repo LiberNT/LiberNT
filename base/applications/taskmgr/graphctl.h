@@ -43,6 +43,7 @@ typedef struct _TM_GRAPH_CONTROL
     PBYTE    CpuBuffer;
     UINT32   CpuSeries;
     UINT32   CpuRegionWidth;
+    BOOL     PerCpu;
 }
 TM_GRAPH_CONTROL, *PTM_GRAPH_CONTROL;
 
@@ -65,7 +66,7 @@ BOOL GraphCtrl_Create(PTM_GRAPH_CONTROL inst, HWND hWnd, HWND hParentWnd, PTM_FO
 void GraphCtrl_Dispose(PTM_GRAPH_CONTROL inst);
 void GraphCtrl_AddPoint(PTM_GRAPH_CONTROL inst, BYTE val0, BYTE val1);
 BOOL GraphCtrl_EnablePerCpu(PTM_GRAPH_CONTROL inst, UINT32 nCpus);
-void GraphCtrl_AddPointsPerCpu(PTM_GRAPH_CONTROL inst, const BYTE *vals, UINT32 nCpus);
+void GraphCtrl_AddPointsPerCpu(PTM_GRAPH_CONTROL inst, BYTE val0, BYTE val1, const BYTE *vals, UINT32 nCpus, BOOL PerCpu);
 void GraphCtrl_RedrawOnHeightChange(PTM_GRAPH_CONTROL inst, INT nh);
 void GraphCtrl_RedrawBitmap(PTM_GRAPH_CONTROL inst, INT h);
 

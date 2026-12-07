@@ -129,8 +129,10 @@ ExternalProject_Add(ffmpeg
         --disable-swscale
         --disable-everything
         --enable-swresample
+        --enable-d3d11va
         --enable-decoder=h264,aac,aac_latm
         --enable-parser=h264,aac,aac_latm,mpegaudio
+        --enable-hwaccel=h264_d3d11va,h264_d3d11va2
         --enable-demuxer=mov,avi,wav,asf,mpegps,mp3,aac,h264
         --enable-bsf=h264_mp4toannexb,aac_adtstoasc,null
         --enable-protocol=file
@@ -145,3 +147,8 @@ ExternalProject_Add(ffmpeg
 # A feed update to another release reconfigures and rebuilds it.
 ExternalProject_Add_StepDependencies(ffmpeg configure "${FFMPEG_SOURCE_DIR}/RELEASE" ffmpeg_sdk_libs)
 
+foreach(_ffmpeg_dll IN LISTS FFMPEG_DLLS)
+    add_cd_file(FILE "${FFMPEG_ROOT}/bin/${_ffmpeg_dll}.dll" TARGET ffmpeg DESTINATION reactos/system32 FOR all)
+    set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_FILES "${FFMPEG_ROOT}/bin/${_ffmpeg_dll}.dll")
+endforeach()
+add_cd_file(FILE "${FFMPEG_LICENSE}" TARGET ffmpeg DESTINATION reactos/3rdParty FOR all)

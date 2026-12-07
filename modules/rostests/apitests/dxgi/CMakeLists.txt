@@ -47,6 +47,7 @@ add_executable(dxgi_apitest
     adapter_topology.cpp
     swapchain_upload.cpp
     tearing_present.cpp
+    factory_media.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)

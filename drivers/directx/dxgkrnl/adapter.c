@@ -1797,10 +1797,16 @@ DxgkpTdrWorker(
         DxgkEndKmdExclusive(Adapter, FALSE);
         goto Exit;
     }
+    Status = DxgkVidMmRestoreHostApertures(Adapter);
+    if (!NT_SUCCESS(Status))
+        DXGKRNL_ERR("DxgkpTdrWorker: host aperture restore after reset failed 0x%08lX\n", Status);
     DxgkVidMmResumeAdapter(Adapter);
     Status = DxgkGpuVaRestorePagingProcess(Adapter);
     if (!NT_SUCCESS(Status))
         DXGKRNL_ERR("DxgkpTdrWorker: paging address space restore after reset failed 0x%08lX\n", Status);
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+    DxgkMarkAdapterProcessTablesLost(Adapter);
+#endif
     if (SchedulerPrepared)
     {
         Status = VidSchResumeScheduler(Adapter);

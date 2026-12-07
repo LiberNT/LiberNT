@@ -817,10 +817,12 @@
 @ stdcall MapGenericMask(ptr ptr)
 @ stdcall -thunk MapUserPhysicalPages(ptr long ptr) kernel32.MapUserPhysicalPages
 @ stdcall -thunk MapViewOfFile(long long long long long) kernel32.MapViewOfFile
-@ stdcall -arch=win64 MapViewOfFile3(long long ptr int64 long long long ptr long)
+@ stdcall MapViewOfFile3(long long ptr int64 long long long ptr long)
+@ stdcall MapViewOfFile3FromApp(long long ptr int64 long long long ptr long)
 @ stdcall -thunk MapViewOfFileEx(long long long long long ptr) kernel32.MapViewOfFileEx
 @ stdcall -thunk -version=0x600+ MapViewOfFileExNuma(long long long long long ptr long) kernel32.MapViewOfFileExNuma
 @ stdcall MapViewOfFileFromApp(long long int64 long)
+@ stdcall MapViewOfFileNuma2(long long int64 ptr long long long long)
 @ stdcall -thunk MoveFileExW(wstr wstr long) kernel32.MoveFileExW
 @ stdcall -thunk MoveFileWithProgressW(wstr wstr ptr ptr long) kernel32.MoveFileWithProgressW
 @ stdcall -thunk MulDiv(long long long) kernel32.MulDiv
@@ -1361,7 +1363,7 @@
 @ stdcall -thunk UnlockFile(long long long long long) kernel32.UnlockFile
 @ stdcall -thunk UnlockFileEx(long long long long ptr) kernel32.UnlockFileEx
 @ stdcall -thunk UnmapViewOfFile(ptr) kernel32.UnmapViewOfFile
-@ stdcall -arch=win64 UnmapViewOfFile2(long ptr long)
+@ stdcall UnmapViewOfFile2(long ptr long)
 @ stdcall -thunk -version=0x602+ UnmapViewOfFileEx(ptr long) kernel32.UnmapViewOfFileEx
 @ stdcall UnregisterTraceGuids(int64) ntdll.EtwUnregisterTraceGuids
 @ stdcall -thunk UnregisterWaitEx(long long) kernel32.UnregisterWaitEx

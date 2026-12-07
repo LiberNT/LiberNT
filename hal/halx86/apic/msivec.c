@@ -225,7 +225,7 @@ HalpGetMessageRoutingInfo(
     }
     else
     {
-        if (RoutingInfo->Vector == 0)
+        if (RoutingInfo->Vector == 0 || RoutingInfo->Vector > MAXUCHAR)
             return STATUS_INVALID_PARAMETER;
 
         if (RoutingInfo->TargetProcessors == 0)

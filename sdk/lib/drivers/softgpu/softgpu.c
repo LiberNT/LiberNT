@@ -605,6 +605,7 @@ SoftGpuDdiAddDevice(
     Device->PhysicalDeviceObject = PhysicalDeviceObject;
 
     KeInitializeSpinLock(&Device->FenceLock);
+    InitializeListHead(&Device->ProcessListHead);
     KeInitializeSpinLock(&Device->ShadowPresentInterfaceLock);
     KeInitializeEvent(&Device->ShadowPresentInterfaceZeroEvent,
                       NotificationEvent,
@@ -1892,7 +1893,7 @@ SoftGpuDdiQueryAdapterInfo(
         Desc = (DXGK_PAGE_TABLE_LEVEL_DESC *)pQueryAdapterInfo->pOutputData;
         RtlZeroMemory(Desc, sizeof(*Desc));
         Desc->PageTableIndexBitCount = SOFTGPU_GPUVA_INDEX_BITS;
-        Desc->PageTableSegmentId = 0;
+        Desc->PageTableSegmentId = SOFTGPU_SEGMENT_ID;
         Desc->PagingProcessPageTableSegmentId = 0;
         Desc->PageTableSizeInBytes = (1u << SOFTGPU_GPUVA_INDEX_BITS) * (UINT)sizeof(DXGK_PTE);
         Desc->PageTableAlignmentInBytes = PAGE_SIZE;
@@ -3382,6 +3383,7 @@ SoftGpuDdiResetFromTimeout(
     _In_ PVOID MiniportDeviceContext)
 {
     PSOFTGPU_DEVICE Device = (PSOFTGPU_DEVICE)MiniportDeviceContext;
+    PLIST_ENTRY ProcessEntry;
     KIRQL OldIrql;
     ULONG NodeOrdinal;
 
@@ -3409,6 +3411,20 @@ SoftGpuDdiResetFromTimeout(
         Engine->CompletedFence = Engine->CurrentFence;
         Engine->NotifiedFence = Engine->CurrentFence;
         Engine->EngineActive = 0;
+    }
+
+    /* Page tables in local memory do not survive an adapter reset; VidMm rewrites them. */
+    for (ProcessEntry = Device->ProcessListHead.Flink;
+         ProcessEntry != &Device->ProcessListHead;
+         ProcessEntry = ProcessEntry->Flink)
+    {
+        PSOFTGPU_PROCESS Process = CONTAINING_RECORD(ProcessEntry, SOFTGPU_PROCESS, ListEntry);
+
+        ASSERT(Process->Magic == SOFTGPU_PROCESS_MAGIC);
+        ASSERT(Process->Adapter == Device);
+        SoftGpuDiscardLocalPageTables(Device,
+                                      Process->Root.PhysicalAddress,
+                                      Process->Root.EntryCount);
     }
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
 

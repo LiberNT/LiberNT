@@ -1631,6 +1631,9 @@ MiCopyAddressSpace(
 {
     PMI_MDL Mdl;
     NTSTATUS _SEH2_VOLATILE Status;
+    ULONG Attempts = 0;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
 
     Mdl = MiMdlAllocate(Space, (ULONG64)(ULONG_PTR)Address, Size);
     if (Mdl == NULL)
@@ -1638,7 +1641,20 @@ MiCopyAddressSpace(
 
     _SEH2_TRY
     {
-        Status = MiMapPagesForCopy(Mdl, UserMode, WriteAccess);
+        for (;;)
+        {
+            Status = MiMapPagesForCopy(Mdl, UserMode, WriteAccess);
+            if (Status != STATUS_NO_MEMORY)
+                break;
+
+            ASSERT(!Mdl->Locked);
+            ASSERT(Mdl->MappedSystemVa == 0);
+            if (MiPfnAvailablePages(&MiSystem.Pfn) < MiProcessManager.AvailableLow)
+                Attempts = 0;
+            if (!NT_SUCCESS(MiWaitForMemory(Status, &Attempts)))
+                break;
+        }
+
         if (NT_SUCCESS(Status))
         {
             PVOID Mapping = (PVOID)(ULONG_PTR)(Mdl->MappedSystemVa + Mdl->ByteOffset);
