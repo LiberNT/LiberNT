@@ -250,6 +250,27 @@ IntIsLockUpdateSuppressed(PWND Wnd, ULONG DcxFlags)
            IntIsChildWindow(gspwndLockUpdate, Wnd));
 }
 
+static PDESKTOP
+DceGetDesktop(_In_ PDCE Dce)
+{
+   PTHREADINFO pti;
+
+   if (Dce->DCXFlags & DCX_CREATEDC)
+   {
+      ASSERT(Dce->ptiOwner == NULL);
+      if (Dce->ppiOwner != NULL && IntCompositionIsCompositorProcess(Dce->ppiOwner->peProcess))
+         return gpdeskInputDesktop;
+      return (Dce->pwndOrg != NULL) ? Dce->pwndOrg->head.rpdesk : NULL;
+   }
+   pti = (Dce->ptiOwner != NULL) ? Dce->ptiOwner : PsGetCurrentThreadWin32Thread();
+   if (pti == NULL)
+      return NULL;
+   /* The compositor presents the input desktop, whatever desktop its own threads are on */
+   if (IntCompositionIsCompositorProcess(pti->ppi->peProcess))
+      return gpdeskInputDesktop;
+   return pti->rpdesk;
+}
+
 VOID FASTCALL
 DceUpdateVisRgn(DCE *Dce, PWND Window, ULONG Flags)
 {
@@ -291,8 +312,14 @@ DceUpdateVisRgn(DCE *Dce, PWND Window, ULONG Flags)
    }
    else if (Window == NULL)
    {
-      DesktopWindow = UserGetWindowObject(IntGetDesktopWindow());
-      if (NULL != DesktopWindow)
+      PDESKTOP pdesk = DceGetDesktop(Dce);
+
+      DesktopWindow = (pdesk != NULL) ? pdesk->pDeskInfo->spwnd : NULL;
+      if (pdesk == NULL || pdesk != gpdeskInputDesktop || ScreenDeviceContext == NULL)
+      {
+         RgnVisible = IntSysCreateRectpRgn(0, 0, 0, 0);
+      }
+      else if (!(Dce->DCXFlags & DCX_CREATEDC) && DesktopWindow != NULL)
       {
          RgnVisible = IntSysCreateRectpRgnIndirect(&DesktopWindow->rcWindow);
       }
@@ -457,6 +484,8 @@ UserGetDCEx(PWND Wnd OPTIONAL, HANDLE ClipRegion, ULONG Flags)
    HDC hDC = NULL;
    PPROCESSINFO ppi;
    PLIST_ENTRY ListEntry;
+
+   Flags &= ~DCX_CREATEDC;
 
    if (NULL == Wnd)
    {
@@ -845,6 +874,14 @@ DceFreeWindowDCE(PWND Window)
   {
      pDCE = CONTAINING_RECORD(ListEntry, DCE, List);
      ListEntry = ListEntry->Flink;
+     if ((pDCE->DCXFlags & DCX_CREATEDC) && pDCE->pwndOrg == Window)
+     {
+        ASSERT(pDCE->hwndCurrent == NULL);
+        pDCE->pwndOrg = NULL;
+        if (GreIsHandleValid(pDCE->hDC))
+           DceUpdateVisRgn(pDCE, NULL, pDCE->DCXFlags);
+        continue;
+     }
      if ( pDCE->hwndCurrent == UserHMGetHandle(Window) &&
           !(pDCE->DCXFlags & DCX_DCEEMPTY) )
      {
@@ -928,6 +965,121 @@ DceFreeThreadDCE(PTHREADINFO pti)
              DceFreeDCE(pDCE, TRUE);
           }
        }
+   }
+}
+
+BOOL FASTCALL
+DceRegisterCreateDC(HDC hdc)
+{
+   PDCE pDce;
+   PTHREADINFO pti;
+
+   ASSERT(hdc != NULL);
+   pDce = ExAllocatePoolZero(PagedPool, sizeof(DCE), USERTAG_DCE);
+   if (pDce == NULL)
+      return FALSE;
+
+   UserEnterExclusive();
+   pti = PsGetCurrentThreadWin32Thread();
+   pDce->hDC = hdc;
+   pDce->pwndOrg = (pti != NULL && pti->rpdesk != NULL) ? pti->rpdesk->pDeskInfo->spwnd : NULL;
+   pDce->ppiOwner = PsGetCurrentProcessWin32Process();
+   pDce->DCXFlags = DCX_CREATEDC;
+   pDce->CompositionDcState = COMPOSITION_DC_NONE;
+   ASSERT(pDce->hwndCurrent == NULL && pDce->ptiOwner == NULL);
+   InsertTailList(&LEDce, &pDce->List);
+   DCECount++;
+   DceUpdateVisRgn(pDce, NULL, pDce->DCXFlags);
+   UserLeave();
+   return TRUE;
+}
+
+static VOID
+DceRemoveCreateDC(_In_ PDCE pDce)
+{
+   ASSERT(UserIsEnteredExclusive());
+   ASSERT(pDce->DCXFlags & DCX_CREATEDC);
+   ASSERT(pDce->CompositionDcState == COMPOSITION_DC_NONE);
+   ASSERT(DCECount > 0);
+   RemoveEntryList(&pDce->List);
+   DCECount--;
+   ExFreePoolWithTag(pDce, USERTAG_DCE);
+}
+
+VOID FASTCALL
+DceUnregisterCreateDC(HDC hdc)
+{
+   PDCE pDCE;
+   PLIST_ENTRY ListEntry;
+
+   UserEnterExclusive();
+   ListEntry = LEDce.Flink;
+   while (ListEntry != &LEDce)
+   {
+      pDCE = CONTAINING_RECORD(ListEntry, DCE, List);
+      ListEntry = ListEntry->Flink;
+      if ((pDCE->DCXFlags & DCX_CREATEDC) && pDCE->hDC == hdc)
+      {
+         DceRemoveCreateDC(pDCE);
+         break;
+      }
+   }
+   UserLeave();
+}
+
+VOID FASTCALL
+DceFreeProcessCreateDCs(PPROCESSINFO ppi)
+{
+   PDCE pDCE;
+   PLIST_ENTRY ListEntry;
+
+   ASSERT(UserIsEnteredExclusive());
+   ListEntry = LEDce.Flink;
+   while (ListEntry != &LEDce)
+   {
+      pDCE = CONTAINING_RECORD(ListEntry, DCE, List);
+      ListEntry = ListEntry->Flink;
+      if ((pDCE->DCXFlags & DCX_CREATEDC) && pDCE->ppiOwner == ppi)
+         DceRemoveCreateDC(pDCE);
+   }
+}
+
+/* The input desktop changed: the display DCs of every desktop take the visibility of their desktop */
+VOID FASTCALL
+DceUpdateDesktopVisRgns(VOID)
+{
+   PDCE pDCE;
+   PDC pdc;
+   PWND pWnd;
+   BOOL bRedirected;
+   PLIST_ENTRY ListEntry;
+
+   ASSERT(UserIsEnteredExclusive());
+   ListEntry = LEDce.Flink;
+   while (ListEntry != &LEDce)
+   {
+      pDCE = CONTAINING_RECORD(ListEntry, DCE, List);
+      ListEntry = ListEntry->Flink;
+      if (pDCE->DCXFlags & (DCX_DCEEMPTY | DCX_INDESTROY))
+         continue;
+      if (!(pDCE->DCXFlags & (DCX_DCEBUSY | DCX_CREATEDC)))
+         continue;
+      pdc = DC_LockDcAnyOwner(pDCE->hDC);
+      if (pdc == NULL)
+         continue;
+      bRedirected = !!(pdc->fs & DC_REDIRECTION);
+      DC_UnlockDc(pdc);
+      if (bRedirected)
+         continue;
+      if (pDCE->hwndCurrent == NULL)
+      {
+         if (!(pDCE->DCXFlags & DCX_PARENTCLIP))
+            DceUpdateVisRgn(pDCE, NULL, pDCE->DCXFlags);
+         continue;
+      }
+      pWnd = UserGetWindowObject(pDCE->hwndCurrent);
+      if (pWnd != NULL)
+         DceUpdateVisRgn(pDCE, pWnd, pDCE->DCXFlags);
    }
 }
 

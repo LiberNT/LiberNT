@@ -1658,6 +1658,7 @@ IntReleaseInputDesktop(VOID)
     gpdeskInputDesktop = NULL;
     if (pdesk->rpwinstaParent->ActiveDesktop == pdesk)
         pdesk->rpwinstaParent->ActiveDesktop = NULL;
+    DceUpdateDesktopVisRgns();
     ObDereferenceObject(pdesk);
 }
 
@@ -3445,6 +3446,7 @@ NtUserSwitchDesktop(HDESK hdesk)
 
     if (!gpmdev)
         co_IntGraphicsCheck(TRUE);
+    DceUpdateDesktopVisRgns();
 
     // TODO: Request hard-error popups to be respawned to the new desktop.
 
