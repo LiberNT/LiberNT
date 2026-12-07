@@ -441,7 +441,7 @@ NetioFillInterfaceRow(
     Row->InterfaceAndOperStatusFlags.NotMediaConnected = Row->MediaConnectState == MediaConnectStateDisconnected;
     Row->ConnectionType = NET_IF_CONNECTION_DEDICATED;
 
-    LinkSpeed = (ULONG64)Entry->if_speed * 100;
+    LinkSpeed = Entry->if_speed;
     Row->TransmitLinkSpeed = LinkSpeed;
     Row->ReceiveLinkSpeed = LinkSpeed;
 
