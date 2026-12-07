@@ -8110,6 +8110,7 @@ static void test_empty_alpha_texture(IDWriteGlyphRunAnalysis *analysis, DWRITE_T
 static void test_CreateAlphaTexture(void)
 {
     static const BYTE zeros[1024];
+    const BOOL allow_unsupported_alias = !is_reactos() && broken(TRUE);
     IDWriteGlyphRunAnalysis *analysis;
     DWRITE_GLYPH_METRICS metrics;
     DWRITE_GLYPH_OFFSET offset;
@@ -8174,14 +8175,14 @@ static void test_CreateAlphaTexture(void)
 
     memset(buff, 0xcf, sizeof(buff));
     hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds, buff, sizeof(buff));
-    ok(hr == S_OK || broken(hr == DWRITE_E_UNSUPPORTEDOPERATION), "Unexpected hr %#lx.\n", hr);
-    ok(!memcmp(buff, zeros, sizeof(buff)) || broken(hr == DWRITE_E_UNSUPPORTEDOPERATION && buff[0] == 0xcf),
+    ok(hr == S_OK || (allow_unsupported_alias && hr == DWRITE_E_UNSUPPORTEDOPERATION), "Unexpected hr %#lx.\n", hr);
+    ok(!memcmp(buff, zeros, sizeof(buff)) || (allow_unsupported_alias && hr == DWRITE_E_UNSUPPORTEDOPERATION && buff[0] == 0xcf),
             "Aliased request did not clear the supplied buffer.\n");
 
     memset(buff, 0xcf, sizeof(buff));
     hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds, buff, size / 3);
-    ok(hr == S_OK || broken(hr == DWRITE_E_UNSUPPORTEDOPERATION), "Unexpected hr %#lx.\n", hr);
-    ok(!memcmp(buff, zeros, size / 3) || broken(hr == DWRITE_E_UNSUPPORTEDOPERATION && buff[0] == 0xcf),
+    ok(hr == S_OK || (allow_unsupported_alias && hr == DWRITE_E_UNSUPPORTEDOPERATION), "Unexpected hr %#lx.\n", hr);
+    ok(!memcmp(buff, zeros, size / 3) || (allow_unsupported_alias && hr == DWRITE_E_UNSUPPORTEDOPERATION && buff[0] == 0xcf),
             "Aliased request did not clear the required bytes.\n");
     ok(buff[size / 3] == 0xcf, "Aliased request modified the byte after the supplied range.\n");
 
