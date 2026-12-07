@@ -116,6 +116,8 @@ FormatCallback(
         SendMessageW(UiContext.hWndProgress, PBM_SETPOS, *(PULONG)Argument, 0);
     else if (Command == OUTPUT)
         StringCchPrintfW(FormatOutput, ARRAYSIZE(FormatOutput), L"%S", ((PTEXTOUTPUT)Argument)->Output);
+    else if (Command == VOLUMEINUSE)
+        StringCchPrintfW(FormatOutput, ARRAYSIZE(FormatOutput), L"0x%08lx", STATUS_SHARING_VIOLATION);
     return TRUE;
 }
 
