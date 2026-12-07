@@ -126,6 +126,7 @@ static inline struct dwrite_sample_grid dwrite_get_sample_grid(unsigned int roun
 struct get_glyph_bbox_params
 {
     UINT64 object;
+    unsigned int glyph_image_formats;
     unsigned int simulations;
     unsigned int glyph;
     unsigned int gridfit;
@@ -140,6 +141,7 @@ struct get_glyph_bbox_params
 struct get_glyph_bitmap_params
 {
     UINT64 object;
+    unsigned int glyph_image_formats;
     unsigned int simulations;
     unsigned int glyph;
     unsigned int mode;

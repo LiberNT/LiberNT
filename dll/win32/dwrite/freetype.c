@@ -1092,8 +1092,14 @@ static LONGLONG round_subpixel(LONGLONG scaled)
     return base + (fraction > 32 || (fraction == 32 && (base & 1)));
 }
 
+static BOOL use_cff_downsampled_origin(unsigned int sampling, unsigned int formats, BOOL transformed)
+{
+    return sampling == DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED &&
+            (formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !transformed;
+}
+
 static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y,
-        struct dwrite_sample_grid grid, BOOL run, unsigned int *phase)
+        struct dwrite_sample_grid grid, BOOL run, BOOL cff_origin, unsigned int *phase)
 {
     LONG origin_x = offset_x * grid.horizontal + 0.5f;
     LONG origin_y = offset_y * grid.vertical + 0.5f;
@@ -1115,7 +1121,7 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
             return FALSE;
         left = floor_divide((LONGLONG)bounds.xMin * grid.horizontal + 31, 64);
         /* Place the first sample on the half-pixel grid. */
-        origin_x = 2 * half_x - (left & 1);
+        origin_x = 2 * half_x - (!cff_origin && (left & 1));
         origin_y = 2 * half_y;
         if (phase)
         {
@@ -1151,13 +1157,16 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
 }
 
 static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bbox_params *params,
-        struct dwrite_sample_grid grid)
+        struct dwrite_sample_grid grid, BOOL transformed)
 {
+    BOOL cff_origin = use_cff_downsampled_origin(params->rounding, params->glyph_image_formats, transformed);
     LONGLONG left, top, right, bottom;
+    LONG x_phase = cff_origin ? params->offset_x * 2.0f + 0.5f : 0;
     FT_Outline *outline;
     FT_BBox bbox;
 
-    if (!prepare_sampled_glyph(glyph, params->offset_x, params->offset_y, grid, FALSE, NULL))
+    if (!prepare_sampled_glyph(glyph, cff_origin ? 0.0f : params->offset_x, params->offset_y,
+            grid, FALSE, cff_origin, NULL))
         return STATUS_UNSUCCESSFUL;
 
     outline = &((FT_OutlineGlyph)glyph)->outline;
@@ -1177,9 +1186,9 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
         right = 64ll * floor_divide(right + 32, 64);
         bottom = 64ll * floor_divide(bottom + 32, 64);
     }
-    SetRect(params->bbox, floor_divide(left - grid.padding * 64, grid.horizontal * 64),
+    SetRect(params->bbox, floor_divide(left - grid.padding * 64, grid.horizontal * 64) + x_phase / 2,
             floor_divide(top, grid.vertical * 64),
-            -floor_divide(-right - grid.padding * 64, grid.horizontal * 64),
+            -floor_divide(-right - grid.padding * 64, grid.horizontal * 64) + (x_phase + 1) / 2,
             -floor_divide(-bottom, grid.vertical * 64));
     return STATUS_SUCCESS;
 }
@@ -1252,7 +1261,7 @@ static NTSTATUS get_glyph_bbox(void *args)
 
     if (grid.horizontal)
     {
-        NTSTATUS status = get_sampled_glyph_bbox(glyph, params, grid);
+        NTSTATUS status = get_sampled_glyph_bbox(glyph, params, grid, needs_transform);
 
         pFT_Done_Glyph(glyph);
         return status;
@@ -1457,7 +1466,8 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     if (dx < LONG_MIN || dx > LONG_MAX || dy < LONG_MIN || dy > LONG_MAX)
         return STATUS_UNSUCCESSFUL;
     if (!prepare_sampled_glyph(glyph, params->offset_x, params->offset_y, grid,
-            params->sampling == DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN, &phase))
+            params->sampling == DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN,
+            use_cff_downsampled_origin(params->sampling, params->glyph_image_formats, transformed), &phase))
         return STATUS_UNSUCCESSFUL;
 
     bitmap.width = bitmap.pitch = params->pitch;

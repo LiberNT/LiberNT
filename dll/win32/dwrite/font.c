@@ -181,6 +181,7 @@ void dwrite_fontface_get_glyph_bbox(IDWriteFontFace *iface, struct dwrite_glyphb
     struct cache_entry *entry;
 
     params.object = fontface->get_font_object(fontface);
+    params.glyph_image_formats = fontface->glyph_image_formats;
     params.simulations = bitmap->simulations;
     params.glyph = bitmap->glyph;
     params.gridfit = bitmap->gridfit;
@@ -243,6 +244,7 @@ static HRESULT dwrite_fontface_get_glyph_bitmap(struct dwrite_fontface *fontface
     bitmap_size = bitmap->sampling ? 0 : bitmap->pitch * (bbox->bottom - bbox->top);
 
     params.object = fontface->get_font_object(fontface);
+    params.glyph_image_formats = fontface->glyph_image_formats;
     params.simulations = bitmap->simulations;
     params.glyph = bitmap->glyph;
     params.mode = rendering_mode;
@@ -1800,6 +1802,7 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         }
 
         params.object = fontface->get_font_object(fontface);
+        params.glyph_image_formats = fontface->glyph_image_formats;
         params.simulations = fit_top && ppem > 50.0f ? fontface->simulations : DWRITE_FONT_SIMULATIONS_NONE;
         params.glyph = glyph;
         params.gridfit = !sideways;
