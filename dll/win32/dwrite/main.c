@@ -1804,6 +1804,12 @@ static HRESULT WINAPI dwritefactory2_CreateGlyphRunAnalysis(IDWriteFactory7 *ifa
     TRACE("%p, %p, %p, %d, %d, %d, %d, %.8e, %.8e, %p.\n", iface, run, transform, rendering_mode, measuring_mode,
         gridfit_mode, aa_mode, originX, originY, analysis);
 
+    if ((UINT32)rendering_mode > DWRITE_RENDERING_MODE_OUTLINE)
+    {
+        *analysis = NULL;
+        return E_INVALIDARG;
+    }
+
     return factory_create_glyphrun_analysis(run, transform, (DWRITE_RENDERING_MODE1)rendering_mode, measuring_mode,
         gridfit_mode, aa_mode, originX, originY, analysis);
 }

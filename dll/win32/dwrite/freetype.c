@@ -1093,7 +1093,7 @@ static LONGLONG round_subpixel(LONGLONG scaled)
 }
 
 static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y,
-        struct dwrite_sample_grid grid)
+        struct dwrite_sample_grid grid, BOOL run, unsigned int *phase)
 {
     LONG origin_x = offset_x * grid.horizontal + 0.5f;
     LONG origin_y = offset_y * grid.vertical + 0.5f;
@@ -1104,6 +1104,32 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
         return FALSE;
 
     outline = &((FT_OutlineGlyph)glyph)->outline;
+    if (grid.downsampled)
+    {
+        LONG half_x = offset_x * 2.0f + 0.5f;
+        LONG half_y = offset_y * 2.0f + 0.5f;
+        FT_BBox bounds;
+        LONG left;
+
+        if (pFT_Outline_Get_BBox(outline, &bounds))
+            return FALSE;
+        left = floor_divide((LONGLONG)bounds.xMin * grid.horizontal + 31, 64);
+        /* Place the first sample on the half-pixel grid. */
+        origin_x = 2 * half_x - (left & 1);
+        origin_y = 2 * half_y;
+        if (phase)
+        {
+            /* Runs align the filter to each outline. A single glyph uses its fractional origin. */
+            if (run)
+            {
+                LONG top = floor_divide(31 - (LONGLONG)bounds.yMax * grid.vertical, 64);
+
+                *phase = (floor_divide(left, 2) ^ floor_divide(top, 2)) & 1;
+            }
+            else
+                *phase = (half_x ^ half_y) & 1;
+        }
+    }
     for (i = 0; i < outline->n_points; ++i)
     {
         LONGLONG x = (LONGLONG)outline->points[i].x * grid.horizontal;
@@ -1131,7 +1157,7 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
     FT_Outline *outline;
     FT_BBox bbox;
 
-    if (!prepare_sampled_glyph(glyph, params->offset_x, params->offset_y, grid))
+    if (!prepare_sampled_glyph(glyph, params->offset_x, params->offset_y, grid, FALSE, NULL))
         return STATUS_UNSUCCESSFUL;
 
     outline = &((FT_OutlineGlyph)glyph)->outline;
@@ -1385,6 +1411,38 @@ static void set_subsample_dropout_mode(FT_Outline *outline)
     }
 }
 
+static void downsample_glyph(const FT_Bitmap *bitmap, unsigned int phase)
+{
+    unsigned int x, y, column, row;
+
+    for (y = 0; y < bitmap->rows; y += 4)
+    {
+        BYTE *samples = bitmap->buffer + (size_t)y * bitmap->pitch;
+
+        for (x = 0; x < bitmap->width; x += 4)
+        {
+            BYTE quadrants[4];
+
+            /* Store independent quarter-pixel coverage in the first row for run blending. */
+            for (row = 0; row < 2; ++row)
+            {
+                const BYTE *upper = samples + (size_t)row * 2 * bitmap->pitch + x;
+                const BYTE *lower = upper + bitmap->pitch;
+
+                for (column = 0; column < 2; ++column)
+                {
+                    unsigned int i = column * 2;
+                    unsigned int minimum = 2 + !((row + column + phase) & 1);
+                    unsigned int sum = upper[i] + upper[i + 1] + lower[i] + lower[i + 1];
+
+                    quadrants[row * 2 + column] = sum >= minimum * 255 ? 255 : 0;
+                }
+            }
+            memcpy(samples + x, quadrants, sizeof(quadrants));
+        }
+    }
+}
+
 static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params *params, FT_Glyph glyph,
         BOOL transformed)
 {
@@ -1394,11 +1452,12 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     LONGLONG dy = (LONGLONG)bbox->bottom * grid.vertical * 64;
     FT_Outline *outline;
     FT_Bitmap bitmap = {0};
-    unsigned int y;
+    unsigned int y, phase = 0;
 
     if (dx < LONG_MIN || dx > LONG_MAX || dy < LONG_MIN || dy > LONG_MAX)
         return STATUS_UNSUCCESSFUL;
-    if (!prepare_sampled_glyph(glyph, params->offset_x, params->offset_y, grid))
+    if (!prepare_sampled_glyph(glyph, params->offset_x, params->offset_y, grid,
+            params->sampling == DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN, &phase))
         return STATUS_UNSUCCESSFUL;
 
     bitmap.width = bitmap.pitch = params->pitch;
@@ -1409,7 +1468,7 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     outline = &((FT_OutlineGlyph)glyph)->outline;
     if (grid.grayscale)
     {
-        if (params->gridfit || transformed)
+        if (grid.downsampled || params->gridfit || transformed)
             outline->flags |= FT_OUTLINE_IGNORE_DROPOUTS;
         else
             set_subsample_dropout_mode(outline);
@@ -1428,6 +1487,8 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
                 row[x] = row[x / 8] & (0x80 >> (x % 8)) ? 255 : 0;
         }
     }
+    if (grid.downsampled)
+        downsample_glyph(&bitmap, phase);
     return STATUS_SUCCESS;
 }
 

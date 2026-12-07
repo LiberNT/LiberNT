@@ -6078,6 +6078,9 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
     static const BYTE gray_bottom[] = {16, 64, 64, 16};
     static const BYTE natural_dot[] = {0, 32};
     static const BYTE symmetric_dot[] = {0, 0, 16};
+    static const BYTE downsampled_left_top[] = {64, 128, 128, 128};
+    static const BYTE downsampled_right_top[] = {128, 128, 128, 64};
+    static const BYTE downsampled_pair_bottom[] = {64, 128, 128, 64};
     static const struct
     {
         UINT32 character;
@@ -6091,6 +6094,7 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
         BOOL grayscale;
         float emsize;
         BOOL gridfit;
+        BOOL downsampled;
     }
     cases[] =
     {
@@ -6121,6 +6125,12 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
                 FALSE, TRUE, 16.0f, TRUE},
         {'j', 0.0f, 0.0f, {0, -3, 2, 1}, {0}, body, natural_dot, 0, 0.0f, TRUE, TRUE},
         {'k', 0.0f, 0.0f, {0, -3, 3, 0}, {0}, body, symmetric_dot, 0, 0.0f, FALSE, TRUE},
+        {'A', 0.03125f, 0.03125f, {0, -12, 4, 0}, {128, 255, 255, 255}, downsampled_left_top,
+                NULL, 0, 0.0f, FALSE, TRUE, 23.0f, FALSE, TRUE},
+        {'A', 0.53125f, 0.03125f, {1, -12, 5, 0}, {255, 255, 255, 128}, downsampled_right_top,
+                NULL, 0, 0.0f, FALSE, TRUE, 23.0f, FALSE, TRUE},
+        {'A', 0.03125f, -0.46875f, {0, -11, 4, 0}, {128, 255, 255, 191}, downsampled_left_top,
+                downsampled_pair_bottom, 'g', 3.1875f, FALSE, TRUE, 20.0f, FALSE, TRUE},
     };
     const float advances[2] = {0};
     IDWriteGlyphRunAnalysis *analysis;
@@ -6156,13 +6166,14 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
     for (i = 0; i < ARRAY_SIZE(cases); ++i)
     {
         const UINT32 characters[] = {cases[i].character, cases[i].second_character};
-        DWRITE_RENDERING_MODE1 mode = cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL :
-                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+        DWRITE_RENDERING_MODE1 mode = cases[i].downsampled ? DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED :
+                cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
         DWRITE_TEXT_ANTIALIAS_MODE antialias = cases[i].grayscale ? DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE :
                 DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE;
         DWRITE_TEXTURE_TYPE type = cases[i].grayscale ? DWRITE_TEXTURE_ALIASED_1x1 : DWRITE_TEXTURE_CLEARTYPE_3x1;
         DWRITE_GRID_FIT_MODE gridfit = cases[i].gridfit ? DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
-        const char *format = cases[i].gridfit ? "Grid-fitted grayscale" : cases[i].grayscale ? "Grayscale" : "ClearType";
+        const char *format = cases[i].downsampled ? "Downsampled grayscale" : cases[i].gridfit ? "Grid-fitted grayscale" :
+                cases[i].grayscale ? "Grayscale" : "ClearType";
 
         run.fontEmSize = cases[i].emsize ? cases[i].emsize : 16.0f;
         run.glyphCount = cases[i].second_character ? 2 : 1;
