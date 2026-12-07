@@ -71,6 +71,7 @@ extern void func_string_collate(void);
 extern void func_wstring_collate(void);
 extern void func_string_xfrm(void);
 extern void func_wstring_xfrm(void);
+extern void func_mbstring_search(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -210,7 +211,6 @@ extern void func_string_duplicate(void);
 extern void func_string_set(void);
 extern void func_wstring_set(void);
 extern void func_mbstring_length(void);
-extern void func_mbstring_search(void);
 extern void func_mbstring_span(void);
 extern void func_mbstring_fill(void);
 extern void func_mbstring_bytefill(void);
@@ -401,6 +401,7 @@ const struct test winetest_testlist[] =
     { "wstring_collate", func_wstring_collate },
     { "string_xfrm", func_string_xfrm },
     { "wstring_xfrm", func_wstring_xfrm },
+    { "mbstring_search", func_mbstring_search },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },
@@ -540,7 +541,6 @@ const struct test winetest_testlist[] =
     { "string_set", func_string_set },
     { "wstring_set", func_wstring_set },
     { "mbstring_length", func_mbstring_length },
-    { "mbstring_search", func_mbstring_search },
     { "mbstring_span", func_mbstring_span },
     { "mbstring_fill", func_mbstring_fill },
     { "mbstring_bytefill", func_mbstring_bytefill },

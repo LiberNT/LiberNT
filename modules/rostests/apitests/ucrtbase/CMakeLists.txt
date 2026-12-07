@@ -19,6 +19,7 @@ list(APPEND SOURCE
     memory_casecmp.c
     string_casecmp.c
     string_ncasecmp.c
+    mbstring_search.c
     memset.c
     mbstring_collate.c
     mbstring_ncollate.c
@@ -194,7 +195,6 @@ list(APPEND SOURCE
     string_set.c
     wstring_set.c
     mbstring_length.c
-    mbstring_search.c
     mbstring_span.c
     mbstring_fill.c
     mbstring_bytefill.c
