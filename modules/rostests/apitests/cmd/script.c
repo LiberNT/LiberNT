@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test cmd.exe batch scripts: echo-on display, %*, syntax errors, IF redirections, FOR /F code pages and start arguments
+ * PURPOSE:     Test cmd.exe batch scripts: echo-on display, %*, syntax errors, IF redirections, FOR /F code pages, start arguments and NUL bytes
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -22,6 +22,21 @@ static void write_file(const char *name, const char *content)
     if (file == INVALID_HANDLE_VALUE)
         return;
     WriteFile(file, content, lstrlenA(content), &written, NULL);
+    CloseHandle(file);
+}
+
+static void write_bytes(const char *name, const char *content, DWORD size)
+{
+    char path[MAX_PATH];
+    HANDLE file;
+    DWORD written;
+
+    StringCbPrintfA(path, sizeof(path), "%s\\%s", s_dir, name);
+    file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "CreateFileA(%s) failed with %lu\n", path, GetLastError());
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(file, content, size, &written, NULL);
     CloseHandle(file);
 }
 
@@ -595,6 +610,95 @@ static void test_start_passes_arguments_verbatim(void)
            tail + strlen(" script cmdline "), arguments);
 }
 
+static BOOL run_cmd_bounded(const char *cmdline, DWORD *exit_code, char *output, DWORD size)
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char buffer[512], path[MAX_PATH];
+    HANDLE in, out;
+    DWORD got = 0;
+    BOOL ret, exited;
+
+    StringCbPrintfA(path, sizeof(path), "%s\\bounded.txt", s_dir);
+    in = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    out = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in;
+    si.hStdOutput = out;
+    si.hStdError = out;
+    lstrcpynA(buffer, cmdline, sizeof(buffer));
+    ret = CreateProcessA(NULL, buffer, NULL, NULL, TRUE, 0, NULL, s_dir, &si, &pi);
+    CloseHandle(in);
+    CloseHandle(out);
+    if (!ret)
+        return FALSE;
+
+    exited = (WaitForSingleObject(pi.hProcess, 10000) == WAIT_OBJECT_0);
+    if (!exited)
+    {
+        TerminateProcess(pi.hProcess, 0xdead);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+    }
+    GetExitCodeProcess(pi.hProcess, exit_code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+
+    out = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (out != INVALID_HANDLE_VALUE)
+    {
+        ReadFile(out, output, size - 1, &got, NULL);
+        CloseHandle(out);
+    }
+    output[got] = 0;
+    DeleteFileA(path);
+    return exited;
+}
+
+static void check_nul_batch(int line, const char *data, DWORD size, DWORD expected_code, const char *expected)
+{
+    static char output[4096];
+    DWORD exit_code = 0xdeadbeef;
+    BOOL exited;
+
+    write_bytes("nulbyte.cmd", data, size);
+    exited = run_cmd_bounded("cmd /c nulbyte.cmd", &exit_code, output, sizeof(output));
+    ok_(__FILE__, line)(exited, "cmd did not finish the batch\n");
+    ok_(__FILE__, line)(exit_code == expected_code, "exit code %lu, expected %lu\n", exit_code, expected_code);
+    if (expected)
+        ok_(__FILE__, line)(!strcmp(output, expected), "output '%s', expected '%s'\n", output, expected);
+    delete_file("nulbyte.cmd");
+}
+
+#define NUL_BATCH(data, expected) check_nul_batch(__LINE__, data, sizeof(data) - 1, 0, expected)
+
+static void test_nul_bytes(void)
+{
+    static const char goto_nul[] = "@echo off\r\ngoto end\r\n\0x\r\n:end\r\necho F\r\n";
+    static const char input[] = "x\0y\r\n";
+    static char output[4096];
+    DWORD exit_code = 0xdeadbeef;
+    BOOL exited;
+
+    NUL_BATCH("@echo off\r\necho A\0B\r\necho C\r\necho D\r\n", "Aecho C\r\nD\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\rX\necho C\r\necho D\r\n", "Aecho D\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\r\n\r\necho C\r\necho D\r\n", "A\r\nC\r\nD\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\0C\r\necho D\r\necho E\r\n", "Aecho D\r\nE\r\n");
+    NUL_BATCH("@echo off\r\necho 1\r\n \0x\r\necho E\r\necho F\r\n", "1\r\nE\r\nF\r\n");
+    NUL_BATCH("@echo off\r\necho 1\r\n\0echo D\r\necho E\r\n", "1\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\r\n\0x\r\necho C\r\necho D\r\n", "A\r\n");
+    NUL_BATCH("@echo off\r\necho A\0B\necho C\necho D\n", "A\r\n");
+    NUL_BATCH("@echo off\r\necho A\r\necho B\0", "A\r\nB\r\n");
+    NUL_BATCH("@echo off\r\ngoto end\r\necho X\0Y\r\n:end\r\necho F\r\n", "F\r\n");
+    check_nul_batch(__LINE__, goto_nul, sizeof(goto_nul) - 1, 1, NULL);
+
+    write_bytes("nulbyte.txt", input, sizeof(input) - 1);
+    exited = run_cmd_bounded("cmd /v:on /c \"set /p X=<nulbyte.txt& echo [!X!]\"", &exit_code, output, sizeof(output));
+    ok(exited, "set /p did not finish\n");
+    ok(!strcmp(output, "[x]\r\n"), "set /p output '%s'\n", output);
+    delete_file("nulbyte.txt");
+}
+
 START_TEST(script)
 {
     char temp[MAX_PATH];
@@ -625,6 +729,7 @@ START_TEST(script)
     test_dir_double_backslash();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
+    test_nul_bytes();
 
     RemoveDirectoryA(s_dir);
 }
