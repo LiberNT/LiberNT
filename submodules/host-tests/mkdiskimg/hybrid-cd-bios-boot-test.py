@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     See COPYING in the top-level directory
-# PURPOSE:     A BIOS boots BOOTMGR from a boot CD image written to a USB disk, and still from the CD
+# PURPOSE:     A BIOS boots BOOTMGR from a boot CD image written to a USB disk, with and without the INT 13h
+#              extensions, and still from the CD
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 import argparse
 import pathlib
-import re
 import struct
 import subprocess
 import sys
 import tempfile
+
+from bios_boot import BIOS_LOADER_MAGIC, BIOS_MEDIUM_CDROM, BIOS_MEDIUM_DISK, SHIM, STUB, assemble, boot
 
 CD = 2048
 CATALOG_LBA = 20
@@ -19,77 +21,6 @@ EFI_SECTORS = 128
 BOOTMGR_LBA = EFI_LBA + EFI_SECTORS * 512 // CD
 BOOTMGR_SIZE = 80 * 1024
 VOLUME_BLOCKS = 2048
-BIOS_LOADER_MAGIC = 0x52444C42
-BIOS_MEDIUM_DISK = 0
-BIOS_MEDIUM_CDROM = 1
-
-STUB = r'''
-    .text
-    .code16
-Stub:
-    cli
-    pushl %ecx
-    pushl %edi
-    pushl %ebx
-    pushl %edx
-    pushl %eax
-    movw %cs, %ax
-    movw %ax, %ds
-    movw $0x3F8, %dx
-    movw $5, %cx
-1:
-    popl %eax
-    call Hex32
-    movb $' ', %al
-    outb %al, %dx
-    loop 1b
-    xorl %ebx, %ebx
-    xorw %si, %si
-2:
-    movzbl (%si), %eax
-    addl %eax, %ebx
-    incw %si
-    jnz 2b
-    movl %ebx, %eax
-    call Hex32
-    movb $'\n', %al
-    outb %al, %dx
-    xorb %al, %al
-    outb %al, $0xF4
-3:
-    hlt
-    jmp 3b
-Hex32:
-    pushw %cx
-    movl %eax, %edi
-    movw $8, %cx
-4:
-    roll $4, %edi
-    movl %edi, %eax
-    andb $0x0F, %al
-    addb $'0', %al
-    cmpb $'9', %al
-    jbe 5f
-    addb $7, %al
-5:
-    outb %al, %dx
-    loop 4b
-    popw %cx
-    ret
-'''
-
-
-def assemble(clang, ld, source, includes, work, name):
-    preprocessed = work / (name + '.pp.s')
-    obj = work / (name + '.o')
-    binary = work / (name + '.bin')
-    subprocess.run([clang, '-E', '-x', 'assembler-with-cpp', '-D__ASM__', '-o', str(preprocessed)] +
-                   ['-I' + str(path) for path in includes] + [str(source)], check=True)
-    subprocess.run([clang, '-target', 'i386-unknown-elf', '-x', 'assembler', '-c', str(preprocessed), '-o', str(obj)],
-                   check=True)
-    subprocess.run([ld, '-m', 'elf_i386', '--image-base=0', '-Ttext=0x0', '--oformat=binary', '-o', str(binary),
-                    str(obj)], check=True)
-    return binary.read_bytes()
 
 
 def both_endian16(value):
@@ -143,7 +74,7 @@ def build_iso(etfs, bootmgr):
     image[18 * CD:19 * CD] = terminator
 
     root = directory_record(19, CD, 0x02, b'\x00') + directory_record(19, CD, 0x02, b'\x01') + \
-        directory_record(BOOTMGR_LBA, BOOTMGR_SIZE, 0, b'BOOTMGR;1')
+        directory_record(BOOTMGR_LBA, BOOTMGR_SIZE, 0, b'BOOTPCAT;1')
     image[19 * CD:19 * CD + len(root)] = root
 
     catalog = bytearray(CD)
@@ -182,27 +113,6 @@ def build_iso(etfs, bootmgr):
     return image
 
 
-def boot(qemu, image, mode, work):
-    serial = work / ('serial-' + mode + '.log')
-    serial.unlink(missing_ok=True)
-    command = [qemu, '-M', 'q35', '-m', '256M', '-display', 'none', '-no-reboot', '-nodefaults', '-vga', 'std',
-               '-serial', 'file:' + str(serial), '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x01']
-    if mode == 'usb':
-        command += ['-device', 'usb-ehci,id=ehci',
-                    '-drive', 'if=none,id=stick,format=raw,snapshot=on,file=' + str(image),
-                    '-device', 'usb-storage,bus=ehci.0,drive=stick,bootindex=0']
-    else:
-        command += ['-drive', 'if=none,id=cd,format=raw,readonly=on,media=cdrom,file=' + str(image),
-                    '-device', 'ide-cd,drive=cd,bus=ide.0,bootindex=0']
-    try:
-        subprocess.run(command, timeout=20, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        pass
-    output = serial.read_text(errors='replace') if serial.exists() else ''
-    match = re.search(r'([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8}) ([0-9A-F]{8})', output)
-    return [int(value, 16) for value in match.groups()] if match else None
-
-
 def main():
     parser = argparse.ArgumentParser()
     for option in ('root', 'mkdiskimg', 'clang', 'ld', 'qemu'):
@@ -218,6 +128,9 @@ def main():
         etfs = assemble(args.clang, args.ld, root / 'bootloader/bios/etfs.S', includes, work, 'etfs')
         (work / 'stub.S').write_text(STUB)
         stub = assemble(args.clang, args.ld, work / 'stub.S', [], work, 'stub')
+        (work / 'shim.S').write_text(SHIM)
+        shim = assemble(args.clang, args.ld, work / 'shim.S', [], work, 'shim')
+        (work / 'shim.img').write_bytes(shim + bytes(1474560 - len(shim)))
 
         if len(isombr) > 432:
             print('FAIL: isombr.bin is %d bytes, the MBR boot code holds 432' % len(isombr))
@@ -241,7 +154,8 @@ def main():
             return 1
 
         checksum = sum(bootmgr[:0x10000])
-        for mode, drive, medium in (('usb', 0x80, BIOS_MEDIUM_DISK), ('cd', None, BIOS_MEDIUM_CDROM)):
+        for mode, drive, medium in (('usb', 0x80, BIOS_MEDIUM_DISK), ('cd', None, BIOS_MEDIUM_CDROM),
+                                    ('usb-chs', 0x80, BIOS_MEDIUM_DISK)):
             values = boot(args.qemu, image, mode, work)
             if not values:
                 print('FAIL %s: BOOTMGR was not started' % mode)
