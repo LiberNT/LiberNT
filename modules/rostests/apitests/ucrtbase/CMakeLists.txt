@@ -18,6 +18,7 @@ list(APPEND SOURCE
     C99Math.c
     memory_casecmp.c
     string_casecmp.c
+    string_ncasecmp.c
     memset.c
     mbstring_collate.c
     mbstring_ncollate.c
