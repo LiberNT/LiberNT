@@ -481,7 +481,7 @@ static NTSTATUS get_design_glyph_metrics(void *args)
             freetype_round_cff_design_metrics(&metrics);
         }
         design->leftSideBearing = metrics.horiBearingX;
-        design->advanceWidth = metrics.horiAdvance;
+        params->metrics->gdi_advance_width = design->advanceWidth = metrics.horiAdvance;
         design->rightSideBearing = metrics.horiAdvance - metrics.horiBearingX - metrics.width;
 
         params->metrics->gdi_advance_height = design->advanceHeight = metrics.vertAdvance;
