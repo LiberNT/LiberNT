@@ -169,6 +169,15 @@ static void TestUserStoreWithReadOnlyMachineStore(PCCERT_CONTEXT Machine)
         if (Store)
             CertCloseStore(Store, 0);
 
+        Store = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0,
+                              CERT_SYSTEM_STORE_LOCAL_MACHINE | CERT_STORE_OPEN_EXISTING_FLAG, L"CA");
+        ok(Store != NULL, "existing machine CA did not open, error %lu\n", GetLastError());
+        if (Store)
+        {
+            ok(StoreHasCertificate(Store, Machine), "existing machine CA lacks the machine certificate\n");
+            CertCloseStore(Store, 0);
+        }
+
         SetLastError(0xdeadbeef);
         Store = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_CURRENT_USER, L"CA");
         ok(Store != NULL, "current user CA did not open, error %lu\n", GetLastError());
