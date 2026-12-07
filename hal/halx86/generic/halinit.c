@@ -187,6 +187,8 @@ HalInitSystem(
     }
     else if (BootPhase == 1)
     {
+        HalpAcpiEnterAcpiMode();
+
         /* Initialize bus handlers */
         HalpInitBusHandlers();
 
