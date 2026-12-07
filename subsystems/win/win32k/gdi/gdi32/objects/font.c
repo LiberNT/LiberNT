@@ -208,6 +208,14 @@ NewTextMetricExW2A(NEWTEXTMETRICEXA *tma, NEWTEXTMETRICEXW *tmw)
 #define IFFCX_CHARSET 1
 #define IFFCX_STYLE 2
 
+static BYTE g_AcpCharSet = DEFAULT_CHARSET;
+
+static int
+IntCharSetSortKey(BYTE CharSet)
+{
+    return (CharSet == g_AcpCharSet) ? -1 : CharSet;
+}
+
 FORCEINLINE int FASTCALL
 IntFontFamilyCompareEx(const FONTFAMILYINFO *ffi1,
                        const FONTFAMILYINFO *ffi2, DWORD dwCompareFlags)
@@ -224,9 +232,9 @@ IntFontFamilyCompareEx(const FONTFAMILYINFO *ffi1,
         return bVert1 ? 1 : -1;
     if (dwCompareFlags & IFFCX_CHARSET)
     {
-        if (plf1->lfCharSet < plf2->lfCharSet)
+        if (IntCharSetSortKey(plf1->lfCharSet) < IntCharSetSortKey(plf2->lfCharSet))
             return -1;
-        if (plf1->lfCharSet > plf2->lfCharSet)
+        if (IntCharSetSortKey(plf1->lfCharSet) > IntCharSetSortKey(plf2->lfCharSet))
             return 1;
     }
     if (dwCompareFlags & IFFCX_STYLE)
@@ -474,6 +482,13 @@ IntEnumFontFamilies(HDC Dc, const LOGFONTW *LogFont, PVOID EnumProc, LPARAM lPar
     }
 
     /* Sort and remove redundant information */
+    if (g_AcpCharSet == DEFAULT_CHARSET)
+    {
+        CHARSETINFO AcpInfo;
+
+        if (TranslateCharsetInfo(ULongToPtr(GetACP()), &AcpInfo, TCI_SRCCODEPAGE))
+            g_AcpCharSet = (BYTE)AcpInfo.ciCharset;
+    }
     qsort(Info, FontFamilyCount, sizeof(*Info), IntFontFamilyCompare);
     FontFamilyCount = IntFontFamilyListUnique(Info, FontFamilyCount, &lfW, dwFlags);
     if (!(dwFlags & IEFF_EXTENDED))
