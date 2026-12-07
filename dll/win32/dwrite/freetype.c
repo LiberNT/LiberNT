@@ -788,17 +788,19 @@ static NTSTATUS get_glyph_outline(void *args)
     FT_Face face = FaceFromObject(params->object);
     FT_Int32 load_flags = FT_LOAD_NO_BITMAP;
     float load_size = params->emsize, scale = 1.0f / 64.0f;
-    BOOL cff_bold = face && face->units_per_EM && params->emsize > 0.0f &&
-            (params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) &&
-            (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD);
+    BOOL bold = !!(params->simulations & DWRITE_FONT_SIMULATIONS_BOLD);
+    BOOL cff = !!(params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
+    BOOL design = face && face->units_per_EM && params->emsize > 0.0f &&
+            (cff || (!bold && (params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE)));
 
-    if (cff_bold)
+    if (design)
     {
         load_size = face->units_per_EM;
         scale *= params->emsize / load_size;
         load_flags |= FT_LOAD_NO_HINTING;
 #ifdef __REACTOS__
-        load_flags |= FT_LOAD_CFF_FRACTIONAL;
+        if (cff)
+            load_flags |= FT_LOAD_CFF_FRACTIONAL;
 #endif
     }
 
@@ -813,10 +815,13 @@ static NTSTATUS get_glyph_outline(void *args)
 
         if (params->outline->points.values)
         {
-            if (cff_bold)
-                embolden_cff_outline(ft_outline, face->units_per_EM);
-            else if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD)
-                embolden_glyph_outline(ft_outline, params->emsize);
+            if (bold)
+            {
+                if (cff && design)
+                    embolden_cff_outline(ft_outline, face->units_per_EM);
+                else
+                    embolden_glyph_outline(ft_outline, params->emsize);
+            }
 
             if (params->sideways)
             {
