@@ -11,6 +11,38 @@
 #include <windns.h>
 #include <apitest.h>
 
+typedef struct _DNS_ASYNC_TEST_CONTEXT
+{
+    HANDLE Event;
+    volatile LONG Calls;
+    DNS_STATUS Status;
+} DNS_ASYNC_TEST_CONTEXT;
+
+static VOID WINAPI DnsQueryExTestCompletion(PVOID Context, PDNS_QUERY_RESULT QueryResults)
+{
+    DNS_ASYNC_TEST_CONTEXT *Async = Context;
+
+    InterlockedIncrement(&Async->Calls);
+    Async->Status = QueryResults->QueryStatus;
+    if (QueryResults->pQueryRecords)
+        DnsRecordListFree(QueryResults->pQueryRecords, DnsFreeRecordList);
+    SetEvent(Async->Event);
+}
+
+static VOID MakeUniqueQueryName(PWCHAR Name)
+{
+    static const WCHAR Prefix[] = L"dnsapi-cancel-";
+    static const WCHAR Hex[] = L"0123456789abcdef";
+    DWORD Value = GetCurrentProcessId() ^ GetTickCount();
+    ULONG Index;
+
+    RtlCopyMemory(Name, Prefix, sizeof(Prefix) - sizeof(WCHAR));
+    Name += ARRAYSIZE(Prefix) - 1;
+    for (Index = 0; Index < 8; Index++)
+        Name[Index] = Hex[(Value >> ((7 - Index) * 4)) & 0xf];
+    Name[8] = UNICODE_NULL;
+}
+
 static void TestParameters(void)
 {
     DNS_STATUS status;
@@ -118,8 +150,58 @@ static void TestSyncQuery(void)
     }
 }
 
+static void TestAsyncCancel(void)
+{
+    WCHAR Name[64];
+    DNS_ASYNC_TEST_CONTEXT Async;
+    DNS_QUERY_REQUEST Request;
+    DNS_QUERY_RESULT Result;
+    DNS_QUERY_CANCEL Cancel;
+    DNS_STATUS Status, CancelStatus;
+    DWORD Wait;
+
+    RtlZeroMemory(&Async, sizeof(Async));
+    Async.Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Async.Event != NULL, "CreateEventW failed with %lu\n", GetLastError());
+    if (Async.Event == NULL)
+        return;
+
+    MakeUniqueQueryName(Name);
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Version = DNS_QUERY_REQUEST_VERSION1;
+    Request.QueryName = Name;
+    Request.QueryType = DNS_TYPE_A;
+    Request.QueryOptions = DNS_QUERY_STANDARD;
+    Request.pQueryCompletionCallback = DnsQueryExTestCompletion;
+    Request.pQueryContext = &Async;
+    RtlZeroMemory(&Result, sizeof(Result));
+    Result.Version = DNS_QUERY_RESULTS_VERSION1;
+    RtlZeroMemory(&Cancel, sizeof(Cancel));
+
+    Status = DnsQueryEx(&Request, &Result, &Cancel);
+    ok(Status == DNS_REQUEST_PENDING,
+       "DnsQueryEx(async cancel target) returned %lu, expected DNS_REQUEST_PENDING\n", Status);
+    if (Status != DNS_REQUEST_PENDING)
+    {
+        CloseHandle(Async.Event);
+        return;
+    }
+
+    CancelStatus = DnsCancelQuery(&Cancel);
+    ok(CancelStatus == ERROR_SUCCESS,
+       "DnsCancelQuery(pending query) returned %lu, expected ERROR_SUCCESS\n", CancelStatus);
+
+    Wait = WaitForSingleObject(Async.Event, 10000);
+    ok(Wait == WAIT_OBJECT_0, "async cancellation completion wait returned %lu\n", Wait);
+    ok(Async.Calls == 1, "completion was called %ld times, expected exactly once\n", Async.Calls);
+    ok(Async.Status == ERROR_CANCELLED,
+       "cancelled query completion status is %lu, expected ERROR_CANCELLED\n", Async.Status);
+    CloseHandle(Async.Event);
+}
+
 START_TEST(DnsQueryEx)
 {
     TestParameters();
     TestSyncQuery();
+    TestAsyncCancel();
 }
