@@ -9,9 +9,11 @@
 #include <apitest.h>
 
 extern void func_cpuhistory(void);
+extern void func_graphcontrol(void);
 
 const struct test winetest_testlist[] =
 {
     { "cpuhistory", func_cpuhistory },
+    { "graphcontrol", func_graphcontrol },
     { 0, 0 }
 };
