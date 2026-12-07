@@ -6089,6 +6089,9 @@ static void test_cff_downsampled_origin(IDWriteFactory3 *factory)
         {48.0f, 0.03125f, 0.03125f, 0.5f, 2, {2, -20, 23, 0}, 128, 0},
         {48.0f, 0.53125f, 0.03125f, 0.5f, 2, {2, -20, 23, 0}, 0, 128},
         {48.0f, 0.53125f, 0.03125f, 5.25f, 2, {2, -20, 28, 0}, 0, 128},
+        {48.0f, 0.0f, -0.5f, 0.0f, 1, {2, -21, 22, 0}, 64, 128},
+        {48.0f, 0.0f, 0.5f, 0.0f, 1, {2, -20, 22, 1}, 64, 128},
+        {48.0f, 0.03125f, -0.46875f, 0.0f, 2, {2, -21, 22, 0}, 128, 64},
     };
     const UINT32 characters[] = {'A', 'B'};
     const FLOAT advances[] = {0.0f, 0.0f};
@@ -6097,7 +6100,7 @@ static void test_cff_downsampled_origin(IDWriteFactory3 *factory)
     IDWriteFontFile *file;
     IDWriteFontFace *face;
     DWRITE_GLYPH_RUN run = {0};
-    BYTE pixels[26 * 20];
+    BYTE pixels[26 * 21];
     HRSRC resource;
     RECT bounds = {0};
     UINT16 glyphs[2] = {0};
