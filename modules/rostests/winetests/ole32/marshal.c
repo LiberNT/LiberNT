@@ -3684,6 +3684,81 @@ static void test_freethreadedmarshaler(void)
     IMarshal_Release(pFTMarshal);
 }
 
+static void test_freethreadedmarshaler_secret(void)
+{
+    static const LARGE_INTEGER llZero;
+    IUnknown *pFTUnknown, *pProxy;
+    IMarshal *pFTMarshal;
+    IStream *pStream;
+    HGLOBAL hglobal;
+    GUID first, second, *guid;
+    BYTE *data;
+    DWORD size;
+    HRESULT hr;
+
+    cLocks = 0;
+    hr = CoCreateFreeThreadedMarshaler(NULL, &pFTUnknown);
+    ok_ole_success(hr, CoCreateFreeThreadedMarshaler);
+    hr = IUnknown_QueryInterface(pFTUnknown, &IID_IMarshal, (void **)&pFTMarshal);
+    ok_ole_success(hr, IUnknown_QueryInterface);
+    IUnknown_Release(pFTUnknown);
+    size = sizeof(DWORD) + sizeof(UINT64) + sizeof(GUID);
+
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &pStream);
+    ok_ole_success(hr, CreateStreamOnHGlobal);
+    hr = GetHGlobalFromStream(pStream, &hglobal);
+    ok_ole_success(hr, GetHGlobalFromStream);
+
+    hr = IMarshal_MarshalInterface(pFTMarshal, pStream, &IID_IClassFactory, &Test_ClassFactory, MSHCTX_INPROC,
+                                   NULL, MSHLFLAGS_NORMAL);
+    ok_ole_success(hr, IMarshal_MarshalInterface);
+    data = GlobalLock(hglobal);
+    first = *(GUID *)(data + size - sizeof(GUID));
+    GlobalUnlock(hglobal);
+    ok(!IsEqualGUID(&first, &GUID_NULL), "the marshal data carries no process GUID\n");
+
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_ReleaseMarshalData(pFTMarshal, pStream);
+    ok_ole_success(hr, IMarshal_ReleaseMarshalData);
+    ok_no_locks();
+
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_MarshalInterface(pFTMarshal, pStream, &IID_IClassFactory, &Test_ClassFactory, MSHCTX_INPROC,
+                                   NULL, MSHLFLAGS_NORMAL);
+    ok_ole_success(hr, IMarshal_MarshalInterface);
+    ok_more_than_one_lock();
+    data = GlobalLock(hglobal);
+    guid = (GUID *)(data + size - sizeof(GUID));
+    second = *guid;
+    ok(IsEqualGUID(&first, &second), "the process GUID changed from %s to %s\n", wine_dbgstr_guid(&first),
+       wine_dbgstr_guid(&second));
+    guid->Data4[7] ^= 0xff;
+    GlobalUnlock(hglobal);
+
+    pProxy = (IUnknown *)0xdeadbeef;
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_UnmarshalInterface(pFTMarshal, pStream, &IID_IUnknown, (void **)&pProxy);
+    ok(hr == E_UNEXPECTED, "UnmarshalInterface with a foreign GUID returned %#lx\n", hr);
+    ok(pProxy == NULL, "UnmarshalInterface with a foreign GUID returned %p\n", pProxy);
+    ok_more_than_one_lock();
+
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_ReleaseMarshalData(pFTMarshal, pStream);
+    ok(hr == S_OK, "ReleaseMarshalData with a foreign GUID returned %#lx\n", hr);
+    ok_more_than_one_lock();
+
+    data = GlobalLock(hglobal);
+    ((GUID *)(data + size - sizeof(GUID)))->Data4[7] ^= 0xff;
+    GlobalUnlock(hglobal);
+    IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_ReleaseMarshalData(pFTMarshal, pStream);
+    ok_ole_success(hr, IMarshal_ReleaseMarshalData);
+    ok_no_locks();
+
+    IStream_Release(pStream);
+    IMarshal_Release(pFTMarshal);
+}
+
 static HRESULT reg_unreg_wine_test_class(BOOL Register)
 {
     HRESULT hr;
@@ -4968,6 +5043,7 @@ START_TEST(marshal)
     test_call_from_message();
     test_WM_QUIT_handling();
     test_freethreadedmarshaler();
+    test_freethreadedmarshaler_secret();
     test_inproc_handler();
     test_handler_marshaling();
     test_client_security();
