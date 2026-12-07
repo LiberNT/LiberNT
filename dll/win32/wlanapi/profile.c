@@ -229,3 +229,29 @@ WlanSetProfileList(IN HANDLE hClientHandle,
     UNIMPLEMENTED;
     return ERROR_SUCCESS;
 }
+
+DWORD
+WINAPI
+WlanSetProfilePosition(IN HANDLE hClientHandle,
+                       IN const GUID *pInterfaceGuid,
+                       IN LPCWSTR strProfileName,
+                       IN DWORD dwPosition,
+                       PVOID pReserved)
+{
+    DWORD dwResult;
+
+    if ((pReserved != NULL) || (hClientHandle == NULL) || (pInterfaceGuid == NULL) || (strProfileName == NULL))
+        return ERROR_INVALID_PARAMETER;
+
+    RpcTryExcept
+    {
+        dwResult = _RpcSetProfilePosition(hClientHandle, pInterfaceGuid, (wchar_t *)strProfileName, dwPosition);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        dwResult = RpcExceptionCode();
+    }
+    RpcEndExcept;
+
+    return dwResult;
+}

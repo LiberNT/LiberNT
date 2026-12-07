@@ -400,6 +400,7 @@ DWORD WlanSvcSetProfile(PWLANSVC_INTERFACE Iface, DWORD dwFlags, LPCWSTR Xml,
 DWORD WlanSvcGetProfile(PWLANSVC_INTERFACE Iface, LPCWSTR Name,
                         BOOL bPlaintextKey, LPWSTR *ppXml, PDWORD pdwFlags);
 DWORD WlanSvcDeleteProfile(PWLANSVC_INTERFACE Iface, LPCWSTR Name);
+DWORD WlanSvcSetProfilePosition(PWLANSVC_INTERFACE Iface, LPCWSTR Name, DWORD Position);
 VOID WlanSvcLoadProfiles(PWLANSVC_INTERFACE Iface);
 VOID WlanSvcLoadRadioState(PWLANSVC_INTERFACE Iface);
 VOID WlanSvcStoreRadioState(PWLANSVC_INTERFACE Iface);
