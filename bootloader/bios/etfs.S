@@ -344,9 +344,11 @@ EtfsMessageNewLine:
 EtfsMessageDisk:
     .asciz "CDBOOT: Couldn't read the boot medium\r\n"
 EtfsMessageMissing:
-    .asciz "CDBOOT: Couldn't find BOOTPCAT\r\n"
+    .ascii "CDBOOT: Couldn't find "
+    .ascii BIOS_PCAT_IMAGE_NAME
+    .asciz "\r\n"
 EtfsName:
-    .ascii "BOOTPCAT"
+    .ascii BIOS_PCAT_IMAGE_NAME
 EtfsNameEnd:
 
 /* Starts the hard disk: copies its master boot record over this image from code past the first 512 bytes. */

@@ -5,5 +5,5 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#define VBR_FILE_NAME "BOOTPCAT   "
+#define VBR_FILE_NAME BIOS_PCAT_IMAGE_NAME
 #include "fat32.S"
