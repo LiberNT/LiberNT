@@ -4490,14 +4490,70 @@ DxgkGpuVaInitializePageTablePool(
     return STATUS_SUCCESS;
 }
 
+static VOID
+GpuVaMarkTablesLostLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process)
+{
+    PLIST_ENTRY Entry;
+    ULONG RootShift;
+
+    ASSERT(Process->Adapter == Adapter);
+    if (Process->RootPageTableEntries == 0)
+    {
+        ASSERT(IsListEmpty(&Process->GpuVaPageTableList));
+        return;
+    }
+    RootShift = GpuVaLevelShift(Adapter, GpuVaLevelCount(Adapter) - 1);
+    ASSERT(RootShift < 64);
+    for (Entry = Process->GpuVaPageTableList.Flink;
+         Entry != &Process->GpuVaPageTableList;
+         Entry = Entry->Flink)
+    {
+        CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry)->InitialUpdatePending = TRUE;
+    }
+    Process->PageTableUpdatePending = TRUE;
+    Process->PageTableUpdateStart = 0;
+    Process->PageTableUpdateEnd = (ULONGLONG)Process->RootPageTableEntries << RootShift;
+}
+
+/* Video memory is purged by an adapter reset: a mapping whose allocation lost its placement must fault, not reach the pages now owned by someone else. */
+VOID
+DxgkGpuVaMarkProcessTablesLost(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process)
+{
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Process != NULL);
+    ASSERT(!Process->PagingProcess);
+    ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+
+    ExAcquireFastMutex(&Process->GpuVaLock);
+    for (Entry = Process->GpuVaRangeList.Flink; Entry != &Process->GpuVaRangeList; Entry = Entry->Flink)
+    {
+        PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_RANGE, RangeListEntry);
+        PDXGKVMM_ALLOCATION Backing;
+
+        if (Range->State != GpuVaStateMapped || Range->Binding == NULL)
+            continue;
+        Backing = Range->Binding->BackingAllocation;
+        if (Backing != NULL && (Backing->SystemMemory != NULL || Backing->Resident))
+            continue;
+        (VOID)GpuVaRewriteSpanPtes(Adapter, Process, Range->GpuVirtualAddress, Range->SizeInBytes);
+    }
+    GpuVaMarkTablesLostLocked(Adapter, Process);
+    ExReleaseFastMutex(&Process->GpuVaLock);
+}
+
 /* An adapter reset loses the paging process's page tables and its root binding: rewrite them from the shadow with the CPU, as at initialization, and hand the root back. */
 NTSTATUS
 DxgkGpuVaRestorePagingProcess(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     PDXGKRNL_PROCESS Process;
-    PLIST_ENTRY Entry;
-    ULONG RootShift;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -4511,20 +4567,10 @@ DxgkGpuVaRestorePagingProcess(
     Process = Adapter->PagingSystemDevice->ProcessRecord;
     if (Process == NULL)
         return STATUS_SUCCESS;
-    RootShift = GpuVaLevelShift(Adapter, GpuVaLevelCount(Adapter) - 1);
-    ASSERT(RootShift < 64);
 
     ExAcquireFastMutex(&Process->GpuVaLock);
     ASSERT(Process->RootPageTableEntries != 0);
-    for (Entry = Process->GpuVaPageTableList.Flink;
-         Entry != &Process->GpuVaPageTableList;
-         Entry = Entry->Flink)
-    {
-        CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_PAGE_TABLE, PageTableListEntry)->InitialUpdatePending = TRUE;
-    }
-    Process->PageTableUpdatePending = TRUE;
-    Process->PageTableUpdateStart = 0;
-    Process->PageTableUpdateEnd = (ULONGLONG)Process->RootPageTableEntries << RootShift;
+    GpuVaMarkTablesLostLocked(Adapter, Process);
     ExReleaseFastMutex(&Process->GpuVaLock);
 
     ASSERT(!Adapter->PagingProcessInitializing);
