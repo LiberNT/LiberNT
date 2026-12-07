@@ -154,6 +154,7 @@ VbrMessageRestart:
     .asciz "\r\nPress Ctrl+Alt+Del to restart\r\n"
 VbrName:
     .ascii VBR_FILE_NAME
+    .fill 11 - (. - VbrName), 1, 0x20
 
     .org BIOS_VBR_STAGE2_OFFSET - 2
     .word 0xAA55

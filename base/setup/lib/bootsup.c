@@ -1895,6 +1895,7 @@ InstallPcatBootManager(
         return STATUS_OBJECT_NAME_COLLISION;
     }
 
+    /* TODO: install the media \bootmgr starter and \bootpcat so the volume still starts once a standard boot record replaces the LiberNT one */
     return InstallBcdStore(SystemRootPath, TemplatePath, BootManagerPath, DestinationArcPath, TRUE);
 }
 

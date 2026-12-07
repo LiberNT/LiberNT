@@ -488,6 +488,9 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
             ${CMAKE_CURRENT_BINARY_DIR}/fat32pcat.bin
             ${CMAKE_CURRENT_BINARY_DIR}/ntfspcat.bin)
         add_custom_target(bootmgrmedia DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media)
+        add_custom_command(TARGET bootmgrmedia POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -DFILE=${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media
+                -DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/include/bios.h -P ${CMAKE_CURRENT_SOURCE_DIR}/bios/startsize.cmake)
         add_dependencies(bootmgrmedia bootmgrstub biosfat32pcat biosntfspcat)
         add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs biosisombr bootmgrmedia)
 

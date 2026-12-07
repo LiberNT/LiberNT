@@ -102,6 +102,10 @@ BiosMessageCpu:
     .asciz "BOOTMGR: this processor does not run 64-bit code.\r\n"
 BiosMessageLoader:
     .asciz "BOOTMGR: not started by a LiberNT boot sector.\r\n"
+BiosMessageDisk:
+    .asciz "BOOTMGR: started from a boot drive that is not a hard disk.\r\n"
+BiosMessageBootSector:
+    .asciz "BOOTMGR: no valid volume boot sector at 0:7C00.\r\n"
 BiosMessageVolume:
     .asciz "BOOTMGR: started from a volume that is neither FAT32 nor NTFS.\r\n"
 BiosNtfsName:
@@ -178,8 +182,21 @@ RealNormalized:
 
 /* A standard boot record loaded this file whole at 2000:0000 with DL = drive and the volume's BPB at 0:7C00. */
 RealNoLoader:
+    testb $0x80, %dl
+    jz RealNoDisk
     xorw %ax, %ax
     movw %ax, %es
+    cmpw $0xAA55, %es:BIOS_VBR_BASE + BIOS_VBR_STAGE2_OFFSET - 2
+    jne RealNoBootSector
+    movw %es:BIOS_VBR_BASE + 0x0B, %ax
+    cmpw $512, %ax
+    jb RealNoBootSector
+    cmpw $4096, %ax
+    ja RealNoBootSector
+    movw %ax, %cx
+    decw %cx
+    testw %cx, %ax
+    jnz RealNoBootSector
     movw $R(BiosNtfsName), %si
     movw $(BIOS_VBR_BASE + 3), %di
     movw $8, %cx
@@ -222,6 +239,12 @@ RealChainVbr:
     sti
     ljmp $0, $(BIOS_VBR_BASE + BIOS_VBR_STAGE2_OFFSET)
 
+RealNoDisk:
+    movw $R(BiosMessageDisk), %si
+    jmp RealFail
+RealNoBootSector:
+    movw $R(BiosMessageBootSector), %si
+    jmp RealFail
 RealNoVolume:
     /* TODO: start from exFAT, FAT12 and FAT16 volumes */
     movw $R(BiosMessageVolume), %si
@@ -942,3 +965,13 @@ Pm32PrintHex:
 
 BiosStubCodeEnd:
     .org BIOS_STUB_IMAGE_OFFSET
+
+.if BIOS_STARTUP_FAT32_OFFSET != BIOS_STUB_IMAGE_OFFSET
+    .error "the FAT32 boot record must follow the stub in \\bootmgr"
+.endif
+.if BIOS_STARTUP_NTFS_OFFSET != BIOS_STARTUP_FAT32_OFFSET + BIOS_VBR_FAT32_SIZE
+    .error "the NTFS boot record must follow the FAT32 boot record in \\bootmgr"
+.endif
+.if BIOS_STARTUP_NTFS_OFFSET + BIOS_VBR_NTFS_SIZE > BIOS_STARTUP_FILE_LIMIT
+    .error "\\bootmgr no longer fits below the EBDA"
+.endif

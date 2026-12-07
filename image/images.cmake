@@ -3,6 +3,11 @@
 include(${CMAKE_SOURCE_DIR}/media/boot/arm64_boot_media.cmake)
 include(${CMAKE_SOURCE_DIR}/media/boot/riscv64_boot_media.cmake)
 
+file(STRINGS ${REACTOS_SOURCE_DIR}/bootloader/include/bios.h _pcat_image REGEX "^#define BIOS_PCAT_IMAGE_NAME +\"[^\"]+\"")
+string(REGEX REPLACE "^.*\"([^\"]+)\".*$" "\\1" _pcat_image "${_pcat_image}")
+string(TOLOWER "${_pcat_image}" BOOTLOADER_PCAT_IMAGE)
+set_property(GLOBAL PROPERTY BOOTLOADER_PCAT_IMAGE ${BOOTLOADER_PCAT_IMAGE})
+
 option(LATTEPANDAMU_SUPPORT "Enable the LattePanda Mu board profile" OFF)
 if(LATTEPANDAMU_SUPPORT AND NOT ARCH STREQUAL "amd64")
     message(FATAL_ERROR "The LattePanda Mu profile requires ARCH=amd64")
@@ -365,7 +370,7 @@ if(BOOTLOADER_UEFI AND BOOTLOADER_WIM_RAMDISK)
         COMMAND ${_preinstall_list_command}
         COMMAND ${CMAKE_COMMAND}
             -DLIST=${CMAKE_CURRENT_BINARY_DIR}/bootcd.effective.lst
-            "-DKEEP=^/?(loader/|efi/|boot/|bootmgr=|bootpcat=|setup[.]exe=)"
+            "-DKEEP=^/?(loader/|efi/|boot/|bootmgr=|${BOOTLOADER_PCAT_IMAGE}=|setup[.]exe=)"
             -DWIM=${CMAKE_CURRENT_BINARY_DIR}/bootcd.wim
             -DSTAGE=${CMAKE_CURRENT_BINARY_DIR}/bootcd.stage
             -DINSTALL_LIST=${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -938,7 +943,7 @@ if(DEFINED EFI_PLATFORM_ID)
     endif()
     if(BOOTLOADER_UEFI AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
         add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr_media DESTINATION root NO_CAB NAME_ON_CD bootmgr FOR bootcd)
-        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr DESTINATION root NO_CAB NAME_ON_CD bootpcat FOR bootcd)
+        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr DESTINATION root NO_CAB NAME_ON_CD ${BOOTLOADER_PCAT_IMAGE} FOR bootcd)
         add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/etfsboot.com DESTINATION boot NO_CAB FOR bootcd)
         add_cd_file(TARGET bootloader${_uefi_media_store}pcatbcd
                     FILE ${REACTOS_BINARY_DIR}/bootloader/image/${_uefi_media_store}/pcat/BCD
