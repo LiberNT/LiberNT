@@ -36,6 +36,7 @@ extern void func_stdio_secure_vformat_in(void);
 extern void func_stdio_secure_counted_in(void);
 extern void func_stdio_secure_vformat_out_locale(void);
 extern void func_stdio_secure_vformat_in_locale(void);
+extern void func_stdio_secure_counted_in_locale(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
@@ -725,5 +726,6 @@ const struct test winetest_testlist[] =
     { "stdio_secure_counted_in", func_stdio_secure_counted_in },
     { "stdio_secure_vformat_out_locale", func_stdio_secure_vformat_out_locale },
     { "stdio_secure_vformat_in_locale", func_stdio_secure_vformat_in_locale },
+    { "stdio_secure_counted_in_locale", func_stdio_secure_counted_in_locale },
     { 0, 0 }
 };

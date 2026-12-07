@@ -321,6 +321,7 @@ list(APPEND SOURCE
     stdio_secure_counted_in.c
     stdio_secure_vformat_out_locale.c
     stdio_secure_vformat_in_locale.c
+    stdio_secure_counted_in_locale.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
