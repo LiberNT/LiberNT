@@ -14635,6 +14635,13 @@ static void test_get_focused_elem_(IUIAutomation *uia_iface, IUIAutomationCacheR
 }
 
 static const WCHAR test_value_pattern_text[] = L"Pattern text";
+static WCHAR test_value_pattern_set_value[32];
+static int test_value_pattern_set_calls;
+static int test_scroll_pattern_scroll_calls;
+static enum ScrollAmount test_scroll_pattern_h_amount, test_scroll_pattern_v_amount;
+static int test_scroll_pattern_percent_calls;
+static double test_scroll_pattern_h_percent, test_scroll_pattern_v_percent;
+static int test_selection_item_last_call;
 
 static HRESULT WINAPI test_value_pattern_QueryInterface(IValueProvider *iface, REFIID riid, void **ppv)
 {
@@ -14660,7 +14667,9 @@ static ULONG WINAPI test_value_pattern_Release(IValueProvider *iface)
 
 static HRESULT WINAPI test_value_pattern_SetValue(IValueProvider *iface, LPCWSTR val)
 {
-    return E_NOTIMPL;
+    test_value_pattern_set_calls++;
+    lstrcpynW(test_value_pattern_set_value, val, ARRAY_SIZE(test_value_pattern_set_value));
+    return S_OK;
 }
 
 static HRESULT WINAPI test_value_pattern_get_Value(IValueProvider *iface, BSTR *ret_val)
@@ -14710,12 +14719,18 @@ static ULONG WINAPI test_scroll_pattern_Release(IScrollProvider *iface)
 
 static HRESULT WINAPI test_scroll_pattern_Scroll(IScrollProvider *iface, enum ScrollAmount h, enum ScrollAmount v)
 {
-    return E_NOTIMPL;
+    test_scroll_pattern_scroll_calls++;
+    test_scroll_pattern_h_amount = h;
+    test_scroll_pattern_v_amount = v;
+    return S_OK;
 }
 
 static HRESULT WINAPI test_scroll_pattern_SetScrollPercent(IScrollProvider *iface, double h, double v)
 {
-    return E_NOTIMPL;
+    test_scroll_pattern_percent_calls++;
+    test_scroll_pattern_h_percent = h;
+    test_scroll_pattern_v_percent = v;
+    return S_OK;
 }
 
 static HRESULT WINAPI test_scroll_pattern_get_HorizontalScrollPercent(IScrollProvider *iface, double *ret_val)
@@ -14794,17 +14809,20 @@ static ULONG WINAPI test_selection_item_Release(ISelectionItemProvider *iface)
 
 static HRESULT WINAPI test_selection_item_Select(ISelectionItemProvider *iface)
 {
-    return E_NOTIMPL;
+    test_selection_item_last_call = 1;
+    return S_OK;
 }
 
 static HRESULT WINAPI test_selection_item_AddToSelection(ISelectionItemProvider *iface)
 {
-    return E_NOTIMPL;
+    test_selection_item_last_call = 2;
+    return S_OK;
 }
 
 static HRESULT WINAPI test_selection_item_RemoveFromSelection(ISelectionItemProvider *iface)
 {
-    return E_NOTIMPL;
+    test_selection_item_last_call = 3;
+    return S_OK;
 }
 
 static HRESULT WINAPI test_selection_item_get_IsSelected(ISelectionItemProvider *iface, BOOL *ret_val)
@@ -14971,6 +14989,13 @@ static void test_uia_element_current_patterns(IUIAutomation *uia_iface)
     hr = IUIAutomationValuePattern_get_CurrentIsReadOnly(value, &readonly);
     ok(hr == S_OK && !readonly, "get_CurrentIsReadOnly returned %#lx, readonly %d\n", hr, readonly);
 
+    test_value_pattern_set_calls = 0;
+    hr = IUIAutomationValuePattern_SetValue(value, L"new value");
+    ok(hr == S_OK, "SetValue returned %#lx\n", hr);
+    ok(test_value_pattern_set_calls == 1, "SetValue reached the provider %d times\n", test_value_pattern_set_calls);
+    ok(!lstrcmpW(test_value_pattern_set_value, L"new value"), "SetValue passed %s\n",
+            wine_dbgstr_w(test_value_pattern_set_value));
+
     {
         IUIAutomationScrollPattern *scroll = NULL;
         IUnknown *scroll_unk = NULL;
@@ -14996,6 +15021,23 @@ static void test_uia_element_current_patterns(IUIAutomation *uia_iface)
             ok(hr == S_OK && !bval, "get_CurrentHorizontallyScrollable returned %#lx, %d\n", hr, bval);
             hr = IUIAutomationScrollPattern_get_CurrentVerticallyScrollable(scroll, &bval);
             ok(hr == S_OK && bval, "get_CurrentVerticallyScrollable returned %#lx, %d\n", hr, bval);
+
+            test_scroll_pattern_scroll_calls = 0;
+            hr = IUIAutomationScrollPattern_Scroll(scroll, ScrollAmount_LargeIncrement, ScrollAmount_NoAmount);
+            ok(hr == S_OK, "Scroll returned %#lx\n", hr);
+            ok(test_scroll_pattern_scroll_calls == 1, "Scroll reached the provider %d times\n",
+                    test_scroll_pattern_scroll_calls);
+            ok(test_scroll_pattern_h_amount == ScrollAmount_LargeIncrement
+                    && test_scroll_pattern_v_amount == ScrollAmount_NoAmount,
+                    "Scroll passed %d, %d\n", test_scroll_pattern_h_amount, test_scroll_pattern_v_amount);
+
+            test_scroll_pattern_percent_calls = 0;
+            hr = IUIAutomationScrollPattern_SetScrollPercent(scroll, 12.5, 75.0);
+            ok(hr == S_OK, "SetScrollPercent returned %#lx\n", hr);
+            ok(test_scroll_pattern_percent_calls == 1, "SetScrollPercent reached the provider %d times\n",
+                    test_scroll_pattern_percent_calls);
+            ok(test_scroll_pattern_h_percent == 12.5 && test_scroll_pattern_v_percent == 75.0,
+                    "SetScrollPercent passed %f, %f\n", test_scroll_pattern_h_percent, test_scroll_pattern_v_percent);
             IUIAutomationScrollPattern_Release(scroll);
         }
         if (scroll_unk)
@@ -15016,6 +15058,19 @@ static void test_uia_element_current_patterns(IUIAutomation *uia_iface)
         {
             hr = IUIAutomationSelectionItemPattern_get_CurrentIsSelected(sel, &bval);
             ok(hr == S_OK && bval, "get_CurrentIsSelected returned %#lx, %d\n", hr, bval);
+
+            test_selection_item_last_call = 0;
+            hr = IUIAutomationSelectionItemPattern_Select(sel);
+            ok(hr == S_OK && test_selection_item_last_call == 1, "Select returned %#lx, provider call %d\n",
+                    hr, test_selection_item_last_call);
+            test_selection_item_last_call = 0;
+            hr = IUIAutomationSelectionItemPattern_AddToSelection(sel);
+            ok(hr == S_OK && test_selection_item_last_call == 2, "AddToSelection returned %#lx, provider call %d\n",
+                    hr, test_selection_item_last_call);
+            test_selection_item_last_call = 0;
+            hr = IUIAutomationSelectionItemPattern_RemoveFromSelection(sel);
+            ok(hr == S_OK && test_selection_item_last_call == 3,
+                    "RemoveFromSelection returned %#lx, provider call %d\n", hr, test_selection_item_last_call);
             IUIAutomationSelectionItemPattern_Release(sel);
         }
         if (sel_unk)

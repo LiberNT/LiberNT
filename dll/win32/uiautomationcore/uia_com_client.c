@@ -2169,8 +2169,19 @@ static ULONG WINAPI uia_value_pattern_Release(IUIAutomationValuePattern *iface)
 
 static HRESULT WINAPI uia_value_pattern_SetValue(IUIAutomationValuePattern *iface, BSTR val)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_value_pattern *pattern = impl_from_IUIAutomationValuePattern(iface);
+    IValueProvider *prov;
+    HRESULT hr;
+
+    TRACE("%p, %p\n", iface, val);
+
+    hr = uia_node_get_pattern_prov(pattern->node, UIA_ValuePatternId, (IUnknown **)&prov);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IValueProvider_SetValue(prov, val);
+    IValueProvider_Release(prov);
+    return hr;
 }
 
 static HRESULT WINAPI uia_value_pattern_get_CurrentValue(IUIAutomationValuePattern *iface, BSTR *ret_val)
@@ -2356,15 +2367,37 @@ static ULONG WINAPI uia_scroll_pattern_Release(IUIAutomationScrollPattern *iface
 static HRESULT WINAPI uia_scroll_pattern_Scroll(IUIAutomationScrollPattern *iface, enum ScrollAmount h_amount,
         enum ScrollAmount v_amount)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+    IScrollProvider *prov;
+    HRESULT hr;
+
+    TRACE("%p, %d, %d\n", iface, h_amount, v_amount);
+
+    hr = uia_node_get_pattern_prov(pattern->node, UIA_ScrollPatternId, (IUnknown **)&prov);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IScrollProvider_Scroll(prov, h_amount, v_amount);
+    IScrollProvider_Release(prov);
+    return hr;
 }
 
 static HRESULT WINAPI uia_scroll_pattern_SetScrollPercent(IUIAutomationScrollPattern *iface, double h_percent,
         double v_percent)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_scroll_pattern *pattern = impl_from_IUIAutomationScrollPattern(iface);
+    IScrollProvider *prov;
+    HRESULT hr;
+
+    TRACE("%p, %f, %f\n", iface, h_percent, v_percent);
+
+    hr = uia_node_get_pattern_prov(pattern->node, UIA_ScrollPatternId, (IUnknown **)&prov);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IScrollProvider_SetScrollPercent(prov, h_percent, v_percent);
+    IScrollProvider_Release(prov);
+    return hr;
 }
 
 static HRESULT uia_scroll_pattern_get_double(IUIAutomationScrollPattern *iface, PROPERTYID prop_id, double *ret_val)
@@ -2585,20 +2618,53 @@ static ULONG WINAPI uia_selection_item_pattern_Release(IUIAutomationSelectionIte
 
 static HRESULT WINAPI uia_selection_item_pattern_Select(IUIAutomationSelectionItemPattern *iface)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_selection_item_pattern *pattern = impl_from_IUIAutomationSelectionItemPattern(iface);
+    ISelectionItemProvider *prov;
+    HRESULT hr;
+
+    TRACE("%p\n", iface);
+
+    hr = uia_node_get_pattern_prov(pattern->node, UIA_SelectionItemPatternId, (IUnknown **)&prov);
+    if (FAILED(hr))
+        return hr;
+
+    hr = ISelectionItemProvider_Select(prov);
+    ISelectionItemProvider_Release(prov);
+    return hr;
 }
 
 static HRESULT WINAPI uia_selection_item_pattern_AddToSelection(IUIAutomationSelectionItemPattern *iface)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_selection_item_pattern *pattern = impl_from_IUIAutomationSelectionItemPattern(iface);
+    ISelectionItemProvider *prov;
+    HRESULT hr;
+
+    TRACE("%p\n", iface);
+
+    hr = uia_node_get_pattern_prov(pattern->node, UIA_SelectionItemPatternId, (IUnknown **)&prov);
+    if (FAILED(hr))
+        return hr;
+
+    hr = ISelectionItemProvider_AddToSelection(prov);
+    ISelectionItemProvider_Release(prov);
+    return hr;
 }
 
 static HRESULT WINAPI uia_selection_item_pattern_RemoveFromSelection(IUIAutomationSelectionItemPattern *iface)
 {
-    FIXME("%p: stub\n", iface);
-    return E_NOTIMPL;
+    struct uia_selection_item_pattern *pattern = impl_from_IUIAutomationSelectionItemPattern(iface);
+    ISelectionItemProvider *prov;
+    HRESULT hr;
+
+    TRACE("%p\n", iface);
+
+    hr = uia_node_get_pattern_prov(pattern->node, UIA_SelectionItemPatternId, (IUnknown **)&prov);
+    if (FAILED(hr))
+        return hr;
+
+    hr = ISelectionItemProvider_RemoveFromSelection(prov);
+    ISelectionItemProvider_Release(prov);
+    return hr;
 }
 
 static HRESULT WINAPI uia_selection_item_pattern_get_CurrentIsSelected(IUIAutomationSelectionItemPattern *iface,
