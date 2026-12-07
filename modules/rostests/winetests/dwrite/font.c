@@ -10349,6 +10349,57 @@ static void check_cff_oblique_design_bearings(IDWriteFontResource *resource, uns
     }
 }
 
+static void check_cff_oblique_gdi_metrics(IDWriteFontResource *resource, unsigned int variant,
+        const DWRITE_FONT_AXIS_VALUE *axis, const UINT16 glyphs[3])
+{
+    static const struct
+    {
+        UINT32 height;
+        INT32 origin, top, bottom;
+    }
+    expected[][2][3] =
+    {
+        {{{1000, 0, 0, 1000}, {1200, 478, 75, 558}, {900, 553, 150, 183}},
+         {{1000, 0, 0, 1000}, {1200, 497, 75, 539}, {900, 572, 150, 164}}},
+        {{{1000, 0, 0, 1000}, {1150, 458, 75, 528}, {863, 534, 150, 165}},
+         {{1000, 0, 0, 1000}, {1150, 477, 75, 509}, {863, 553, 150, 146}}},
+    };
+    DWRITE_GLYPH_METRICS metrics[3];
+    IDWriteFontFace5 *face;
+    unsigned int bold, natural, i;
+    HRESULT hr;
+
+    for (bold = 0; bold < 2; ++bold)
+    {
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_OBLIQUE;
+
+        if (bold)
+            simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+        hr = IDWriteFontResource_CreateFontFace(resource, simulations, axis, !!axis, &face);
+        ok(hr == S_OK, "Creating the oblique CFF GDI face %u/%u returned %#lx.\n", variant, bold, hr);
+        if (FAILED(hr)) continue;
+
+        for (natural = 0; natural < 2; ++natural)
+        {
+            hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 33.0f, 1.0f, NULL, natural, glyphs,
+                    ARRAY_SIZE(metrics), metrics, TRUE);
+            ok(hr == S_OK, "Reading sideways oblique CFF GDI metrics %u/%u/%u returned %#lx.\n",
+                    variant, bold, natural, hr);
+            if (FAILED(hr)) continue;
+            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                ok(metrics[i].advanceHeight == expected[variant][bold][i].height &&
+                        metrics[i].verticalOriginY == expected[variant][bold][i].origin &&
+                        metrics[i].topSideBearing == expected[variant][bold][i].top &&
+                        metrics[i].bottomSideBearing == expected[variant][bold][i].bottom,
+                        "Sideways oblique CFF GDI metrics %u/%u/%u/%u were %u, %d, %d, %d.\n",
+                        variant, bold, natural, i, metrics[i].advanceHeight, metrics[i].verticalOriginY,
+                        metrics[i].topSideBearing, metrics[i].bottomSideBearing);
+        }
+
+        IDWriteFontFace5_Release(face);
+    }
+}
+
 static void test_cff_design_bounds(void)
 {
     static const UINT16 glyphs[] = {0, 1, 2};
@@ -10423,7 +10474,10 @@ static void test_cff_design_bounds(void)
                 i == 1 ? &width : NULL, i == 1, &face);
         ok(hr == S_OK, "Creating the bold CFF bounds face %u returned %#lx.\n", i, hr);
         if (i < 2)
+        {
             check_cff_oblique_design_bearings(font_resource, i, i ? &width : NULL, glyphs);
+            check_cff_oblique_gdi_metrics(font_resource, i, i ? &width : NULL, glyphs);
+        }
         IDWriteFontResource_Release(font_resource);
         if (SUCCEEDED(hr))
         {

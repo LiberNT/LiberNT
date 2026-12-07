@@ -1675,26 +1675,37 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
     return fontface_convert_gdi_vertical_metric(pixels, ppem, upem);
 }
 
-static void fontface_get_cff_gdi_bold_vertical_metrics(struct dwrite_fontface *fontface, UINT16 glyph,
-        const struct dwrite_glyph_metrics *original, DWRITE_GLYPH_METRICS *metrics)
+static void fontface_get_cff_gdi_simulated_vertical_metrics(struct dwrite_fontface *fontface, UINT16 glyph,
+        const struct dwrite_glyph_metrics *original, BOOL oblique, DWRITE_GLYPH_METRICS *metrics)
 {
-    INT32 growth = 0;
+    INT32 ymin, ymax, growth = 0;
 
-    if (fontface_glyph_has_contours(fontface, glyph))
+    if ((fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) && fontface_glyph_has_contours(fontface, glyph))
         growth = (fontface->metrics.designUnitsPerEm * (0x10000 / 50)) / 0x10000;
 
-    metrics->advanceHeight = original->gdi_advance_height;
-    metrics->verticalOriginY = original->gdi_vertical_origin;
-    metrics->topSideBearing = original->gdi_top_side_bearing;
-    metrics->bottomSideBearing = original->design.bottomSideBearing;
-    if (original->has_vertical_metrics)
+    if (oblique)
     {
-        metrics->topSideBearing += original->gdi_vertical_origin - fontface->typo_metrics.ascent;
-        metrics->verticalOriginY += growth;
-        metrics->bottomSideBearing -= growth;
+        ymin = original->cff_oblique_ymin;
+        ymax = original->cff_oblique_ymax;
     }
     else
-        metrics->topSideBearing -= growth;
+    {
+        ymax = fontface->typo_metrics.ascent - original->gdi_top_side_bearing;
+        ymin = original->gdi_vertical_origin + original->design.bottomSideBearing - (INT32)original->gdi_advance_height;
+    }
+
+    metrics->advanceHeight = original->gdi_advance_height;
+    if (original->has_vertical_metrics)
+    {
+        metrics->topSideBearing = original->gdi_top_side_bearing + original->gdi_vertical_origin - fontface->typo_metrics.ascent;
+        metrics->verticalOriginY = ymax + growth + metrics->topSideBearing;
+    }
+    else
+    {
+        metrics->verticalOriginY = original->gdi_vertical_origin;
+        metrics->topSideBearing = metrics->verticalOriginY - ymax - growth;
+    }
+    metrics->bottomSideBearing = (INT32)metrics->advanceHeight - metrics->verticalOriginY + ymin;
 }
 
 static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFace7 *iface, FLOAT emSize, FLOAT ppdip,
@@ -1704,8 +1715,9 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     DWRITE_MEASURING_MODE mode;
     FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f, sheared_height_size = 0.0f;
-    BOOL use_design_origin, use_cff_design_metrics, use_cff_bold_metrics, fit_bearings, nonuniform = FALSE;
+    BOOL use_design_origin, use_cff_design_metrics, use_cff_simulated_metrics, fit_bearings, nonuniform = FALSE;
     BOOL cff = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
+    BOOL cff_sideways_oblique = cff && is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE);
     HRESULT hr = S_OK;
     UINT32 i;
 
@@ -1719,8 +1731,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     use_cff_design_metrics = cff && size > 0.0f && isfinite(size) &&
             (use_design_origin || (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) &&
             (!is_sideways || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))));
-    use_cff_bold_metrics = cff && size > 0.0f && isfinite(size) &&
-            fontface->simulations == DWRITE_FONT_SIMULATIONS_BOLD;
+    use_cff_simulated_metrics = cff && size > 0.0f && isfinite(size) &&
+            (cff_sideways_oblique || fontface->simulations == DWRITE_FONT_SIMULATIONS_BOLD);
     fit_bearings = !is_sideways &&
             (!fontface->simulations || fontface->simulations == DWRITE_FONT_SIMULATIONS_BOLD) &&
             (!m || (!m->m12 && !m->m21 && m->m11 == m->m22 && m->m11 > 0.0f));
@@ -1762,9 +1774,9 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
             ret->bottomSideBearing = original.design.bottomSideBearing;
             continue;
         }
-        if (use_cff_bold_metrics)
+        if (use_cff_simulated_metrics)
         {
-            fontface_get_cff_gdi_bold_vertical_metrics(fontface, glyphs[i], &original, ret);
+            fontface_get_cff_gdi_simulated_vertical_metrics(fontface, glyphs[i], &original, cff_sideways_oblique, ret);
             continue;
         }
         SCALE_METRIC(topSideBearing);

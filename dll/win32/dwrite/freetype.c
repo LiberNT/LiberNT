@@ -403,6 +403,27 @@ static NTSTATUS release_font_object(void *args)
     return STATUS_SUCCESS;
 }
 
+static void freetype_get_cff_oblique_bounds(const FT_Outline *outline, struct dwrite_glyph_metrics *metrics)
+{
+    INT64 ymin, ymax;
+    unsigned int i;
+
+    if (!outline->n_points)
+        return;
+
+    ymin = ymax = (INT64)outline->points[0].y * 256 - (INT64)outline->points[0].x * 87;
+    for (i = 1; i < outline->n_points; ++i)
+    {
+        INT64 y = (INT64)outline->points[i].y * 256 - (INT64)outline->points[i].x * 87;
+
+        ymin = min(ymin, y);
+        ymax = max(ymax, y);
+    }
+
+    metrics->cff_oblique_ymin = ymin >> 14;
+    metrics->cff_oblique_ymax = (ymax + 0x3fff) >> 14;
+}
+
 static void freetype_round_cff_design_metrics(FT_Glyph_Metrics *metrics)
 {
     INT64 right = ((INT64)metrics->horiBearingX + metrics->width + 63) >> 6;
@@ -439,8 +460,13 @@ static NTSTATUS get_design_glyph_metrics(void *args)
         BOOL outlines = truetype || cff;
         BOOL has_vertical_metrics = outlines && FT_HAS_VERTICAL(face);
 
+        params->metrics->cff_oblique_ymin = params->metrics->cff_oblique_ymax = 0;
         if (cff)
+        {
+            if (params->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE && face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+                freetype_get_cff_oblique_bounds(&face->glyph->outline, params->metrics);
             freetype_round_cff_design_metrics(&metrics);
+        }
         design->leftSideBearing = metrics.horiBearingX;
         design->advanceWidth = metrics.horiAdvance;
         design->rightSideBearing = metrics.horiAdvance - metrics.horiBearingX - metrics.width;
