@@ -37,8 +37,7 @@ if(NOT CMAKE_HOST_WIN32)
     set_tests_properties(bootloader.ntfs_hostile PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
-    add_executable(bootloader_hive_value_data
-        t_hive_value_data.c
+    add_library(bootloader_test_cmlib STATIC
         ${BOOTLOADER_CMLIB}/cmcheck.c
         ${BOOTLOADER_CMLIB}/cminit.c
         ${BOOTLOADER_CMLIB}/cmheal.c
@@ -54,18 +53,23 @@ if(NOT CMAKE_HOST_WIN32)
         ${BOOTLOADER_CMLIB}/hivesum.c
         ${BOOTLOADER_CMLIB}/hivewrt.c
         ${BOOTLOADER_TEST_ROOT}/sdk/tools/mkhive/rtl.c)
-    target_compile_definitions(bootloader_hive_value_data PRIVATE
+    target_compile_definitions(bootloader_test_cmlib PUBLIC
         CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __REACTOS__ TARGET_amd64 NTDDI_VERSION=0x0A000010)
-    target_compile_options(bootloader_hive_value_data PRIVATE
+    target_compile_options(bootloader_test_cmlib PUBLIC
         -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -Wno-implicit-function-declaration -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(bootloader_hive_value_data PRIVATE -fsanitize=address,undefined)
-    target_include_directories(bootloader_hive_value_data PRIVATE
+    target_link_options(bootloader_test_cmlib PUBLIC -fsanitize=address,undefined)
+    target_include_directories(bootloader_test_cmlib PUBLIC
         ${BOOTLOADER_CMLIB}
         ${BOOTLOADER_TEST_ROOT}/sdk/include/host
         ${BOOTLOADER_TEST_ROOT}/sdk/tools/mkhive
         ${BOOTLOADER_TEST_ROOT}/sdk/lib/rtl
         ${BOOTLOADER_TEST_ROOT}/sdk/lib/inflib
         ${BOOTLOADER_TEST_ROOT}/sdk/include/reactos)
+    add_executable(bootloader_hive_value_data t_hive_value_data.c)
+    target_link_libraries(bootloader_hive_value_data PRIVATE bootloader_test_cmlib)
+    add_executable(hive_primary_commit t_hive_primary_commit.c)
+    target_link_libraries(hive_primary_commit PRIVATE bootloader_test_cmlib)
+    add_test(NAME cmlib.primary_commit COMMAND hive_primary_commit)
     add_test(NAME bootloader.hive_value_data COMMAND bootloader_hive_value_data)
     set_tests_properties(bootloader.hive_value_data PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 endif()

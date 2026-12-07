@@ -392,7 +392,7 @@ HvpWriteHive(
     _In_ PRTL_BITMAP BlockVector)
 {
     BOOLEAN Success;
-    ULONG FileOffset;
+    ULONG FileOffset, PreviousSequence;
     ULONG BlockIndex;
     ULONG LastIndex;
     PVOID Block;
@@ -425,6 +425,7 @@ HvpWriteHive(
      * the base block to hive.
      */
     RegistryHive->BaseBlock->Type = HFILE_TYPE_PRIMARY;
+    PreviousSequence = RegistryHive->BaseBlock->Sequence1;
     RegistryHive->BaseBlock->Sequence1++;
     RegistryHive->BaseBlock->CheckSum = HvpHiveHeaderChecksum(RegistryHive->BaseBlock);
 
@@ -438,13 +439,13 @@ HvpWriteHive(
         if (!Success)
         {
             DPRINT("Failed to write the base block header to primary hive (primary sequence)\n");
-            return FALSE;
+            goto Failed;
         }
 
         if (!CmpFileFlush(RegistryHive, FileType, NULL, 0))
         {
             DPRINT("Failed to flush the primary hive base block\n");
-            return FALSE;
+            goto Failed;
         }
     }
 
@@ -482,7 +483,7 @@ HvpWriteHive(
         {
             DPRINT("Failed to write hive block to primary hive file (block 0x%p, block index 0x%x)\n",
                     Block, BlockIndex);
-            return FALSE;
+            goto Failed;
         }
 
         /* Go to the next block */
@@ -497,7 +498,7 @@ HvpWriteHive(
     if (!Success)
     {
         DPRINT("Failed to flush the primary hive\n");
-        return FALSE;
+        goto Failed;
     }
 
     /*
@@ -518,10 +519,21 @@ HvpWriteHive(
     if (!Success)
     {
         DPRINT("Failed to write the base block header to primary hive (secondary sequence)\n");
-        return FALSE;
+        goto Failed;
     }
 
+    /* Publish a clean header only after both the data and the header are durable. */
+    if (!CmpFileFlush(RegistryHive, FileType, NULL, 0))
+        goto Failed;
+
     return TRUE;
+
+Failed:
+    /* Restore the in-memory generation so a retry can repeat the entire write. */
+    RegistryHive->BaseBlock->Sequence1 = PreviousSequence;
+    RegistryHive->BaseBlock->Sequence2 = PreviousSequence;
+    RegistryHive->BaseBlock->CheckSum = HvpHiveHeaderChecksum(RegistryHive->BaseBlock);
+    return FALSE;
 }
 
 #if !defined(CMLIB_HOST) && !defined(_BLDR_)
@@ -534,8 +546,7 @@ HvpReconcileHive(
     if (!RegistryHive->CurrentLogOffset)
         return TRUE;
 
-    if (!HvpWriteHive(RegistryHive, TRUE, HFILE_TYPE_PRIMARY, TRUE, &RegistryHive->UnreconciledVector) ||
-        !CmpFileFlush(RegistryHive, HFILE_TYPE_PRIMARY, NULL, 0))
+    if (!HvpWriteHive(RegistryHive, TRUE, HFILE_TYPE_PRIMARY, TRUE, &RegistryHive->UnreconciledVector))
     {
         return FALSE;
     }
@@ -847,8 +858,7 @@ HvWriteHive(
 #endif
 
     /* Update hive file */
-    if (!HvpWriteHive(RegistryHive, FALSE, HFILE_TYPE_PRIMARY, FALSE, &RegistryHive->DirtyVector) ||
-        !CmpFileFlush(RegistryHive, HFILE_TYPE_PRIMARY, NULL, 0))
+    if (!HvpWriteHive(RegistryHive, FALSE, HFILE_TYPE_PRIMARY, FALSE, &RegistryHive->DirtyVector))
     {
         DPRINT("Failed to write the hive\n");
         return FALSE;
@@ -910,8 +920,7 @@ HvSyncHiveFromRecover(
     ASSERT(RegistryHive->Signature == HV_HHIVE_SIGNATURE);
 
     /* Call the private API call to do the deed for us */
-    return HvpWriteHive(RegistryHive, TRUE, HFILE_TYPE_PRIMARY, TRUE, &RegistryHive->DirtyVector) &&
-           CmpFileFlush(RegistryHive, HFILE_TYPE_PRIMARY, NULL, 0);
+    return HvpWriteHive(RegistryHive, TRUE, HFILE_TYPE_PRIMARY, TRUE, &RegistryHive->DirtyVector);
 }
 
 /* EOF */
