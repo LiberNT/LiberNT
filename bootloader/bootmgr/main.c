@@ -896,6 +896,8 @@ BmRunMenu(
     if (GuiInitialize())
     {
         UiKeepFirmwareScreen = (Timeout > 0);
+        if (UiKeepFirmwareScreen)
+            GuiShowFirmwareLogo();
         UiMenuIdle = BmMenuIdle;
         UiMenuImages = BmMenuImages;
         BmRunGuiMenu(Timeout);
