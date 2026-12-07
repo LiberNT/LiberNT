@@ -2390,6 +2390,23 @@ static float fontface_transform_scale(const DWRITE_MATRIX *m)
     return sqrtf(half + sqrtf(max(half * half - det * det, 0.0f)));
 }
 
+static float fontface_get_outline_ppem(float em_size, float dpi_x, float dpi_y, const DWRITE_MATRIX *transform,
+        float ppem)
+{
+    float scale_x = dpi_x / 96.0f, scale_y = dpi_y / 96.0f;
+    DWRITE_MATRIX device;
+
+    if (!transform || dpi_x == dpi_y || !(dpi_x > 0.0f && dpi_y > 0.0f) || !isfinite(dpi_x) || !isfinite(dpi_y))
+        return ppem;
+
+    device = *transform;
+    device.m11 *= scale_x;
+    device.m12 *= scale_y;
+    device.m21 *= scale_x;
+    device.m22 *= scale_y;
+    return em_size * fontface_transform_scale(&device);
+}
+
 static HRESULT WINAPI dwritefontface2_GetRecommendedRenderingMode(IDWriteFontFace7 *iface, FLOAT emSize,
     FLOAT dpiX, FLOAT dpiY, DWRITE_MATRIX const *m, BOOL is_sideways, DWRITE_OUTLINE_THRESHOLD threshold,
     DWRITE_MEASURING_MODE measuringmode, IDWriteRenderingParams *params, DWRITE_RENDERING_MODE *renderingmode,
@@ -2397,7 +2414,7 @@ static HRESULT WINAPI dwritefontface2_GetRecommendedRenderingMode(IDWriteFontFac
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     unsigned int flags;
-    FLOAT emthreshold;
+    FLOAT emthreshold, ppem, outline_ppem;
 
     TRACE("%p, %.8e, %.8e, %.8e, %p, %d, %d, %d, %p, %p, %p.\n", iface, emSize, dpiX, dpiY, m, is_sideways, threshold,
         measuringmode, params, renderingmode, gridfitmode);
@@ -2406,7 +2423,8 @@ static HRESULT WINAPI dwritefontface2_GetRecommendedRenderingMode(IDWriteFontFac
         FIXME("sideways mode not supported\n");
 
     /* FIXME: below the outline threshold a transformed run keeps its untransformed mode */
-    emSize *= max(dpiX, dpiY) / 96.0f * fontface_transform_scale(m);
+    ppem = emSize * (max(dpiX, dpiY) / 96.0f * fontface_transform_scale(m));
+    outline_ppem = fontface_get_outline_ppem(emSize, dpiX, dpiY, m, ppem);
 
     *renderingmode = DWRITE_RENDERING_MODE_DEFAULT;
     *gridfitmode = DWRITE_GRID_FIT_MODE_DEFAULT;
@@ -2426,22 +2444,22 @@ static HRESULT WINAPI dwritefontface2_GetRecommendedRenderingMode(IDWriteFontFac
 
     emthreshold = threshold == DWRITE_OUTLINE_THRESHOLD_ANTIALIASED ? RECOMMENDED_OUTLINE_AA_THRESHOLD : RECOMMENDED_OUTLINE_A_THRESHOLD;
 
-    flags = opentype_get_gasp_flags(get_fontface_gasp(fontface), emSize);
+    flags = opentype_get_gasp_flags(get_fontface_gasp(fontface), ppem);
 
     if (*renderingmode == DWRITE_RENDERING_MODE_DEFAULT) {
-        if (emSize >= emthreshold)
+        if (outline_ppem >= emthreshold)
             *renderingmode = DWRITE_RENDERING_MODE_OUTLINE;
         else
-            *renderingmode = fontface_renderingmode_from_measuringmode(measuringmode, emSize, flags);
+            *renderingmode = fontface_renderingmode_from_measuringmode(measuringmode, ppem, flags);
     }
 
     if (*gridfitmode == DWRITE_GRID_FIT_MODE_DEFAULT) {
-        if (emSize >= emthreshold)
+        if (outline_ppem >= emthreshold)
             *gridfitmode = DWRITE_GRID_FIT_MODE_DISABLED;
         else if (measuringmode == DWRITE_MEASURING_MODE_GDI_CLASSIC || measuringmode == DWRITE_MEASURING_MODE_GDI_NATURAL)
             *gridfitmode = DWRITE_GRID_FIT_MODE_ENABLED;
         else
-            *gridfitmode = flags & (GASP_GRIDFIT|GASP_SYMMETRIC_GRIDFIT) ?
+            *gridfitmode = opentype_get_recommended_gridfit(get_fontface_gasp(fontface), floorf(outline_ppem + 0.5f)) ?
                     DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
     }
 
@@ -2582,7 +2600,7 @@ static HRESULT WINAPI dwritefontface3_GetRecommendedRenderingMode(IDWriteFontFac
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     unsigned int flags, mode;
-    FLOAT emthreshold;
+    FLOAT emthreshold, ppem, outline_ppem;
 
     TRACE("%p, %.8e, %.8e, %.8e, %p, %d, %d, %d, %p, %p, %p.\n", iface, emSize, dpiX, dpiY, m, is_sideways, threshold,
         measuring_mode, params, rendering_mode, gridfit_mode);
@@ -2591,7 +2609,8 @@ static HRESULT WINAPI dwritefontface3_GetRecommendedRenderingMode(IDWriteFontFac
         FIXME("sideways mode not supported\n");
 
     /* FIXME: below the outline threshold a transformed run keeps its untransformed mode */
-    emSize *= max(dpiX, dpiY) / 96.0f * fontface_transform_scale(m);
+    ppem = emSize * (max(dpiX, dpiY) / 96.0f * fontface_transform_scale(m));
+    outline_ppem = fontface_get_outline_ppem(emSize, dpiX, dpiY, m, ppem);
 
     *rendering_mode = DWRITE_RENDERING_MODE1_DEFAULT;
     *gridfit_mode = DWRITE_GRID_FIT_MODE_DEFAULT;
@@ -2612,23 +2631,23 @@ static HRESULT WINAPI dwritefontface3_GetRecommendedRenderingMode(IDWriteFontFac
 
     emthreshold = threshold == DWRITE_OUTLINE_THRESHOLD_ANTIALIASED ? RECOMMENDED_OUTLINE_AA_THRESHOLD : RECOMMENDED_OUTLINE_A_THRESHOLD;
 
-    flags = opentype_get_gasp_flags(get_fontface_gasp(fontface), emSize);
+    flags = opentype_get_gasp_flags(get_fontface_gasp(fontface), ppem);
 
     if (*rendering_mode == DWRITE_RENDERING_MODE1_DEFAULT) {
-        if (emSize >= emthreshold)
+        if (outline_ppem >= emthreshold)
             mode = DWRITE_RENDERING_MODE1_OUTLINE;
         else
-            mode = fontface_renderingmode_from_measuringmode(measuring_mode, emSize, flags);
+            mode = fontface_renderingmode_from_measuringmode(measuring_mode, ppem, flags);
         *rendering_mode = mode;
     }
 
     if (*gridfit_mode == DWRITE_GRID_FIT_MODE_DEFAULT) {
-        if (emSize >= emthreshold)
+        if (outline_ppem >= emthreshold)
             *gridfit_mode = DWRITE_GRID_FIT_MODE_DISABLED;
         else if (measuring_mode == DWRITE_MEASURING_MODE_GDI_CLASSIC || measuring_mode == DWRITE_MEASURING_MODE_GDI_NATURAL)
             *gridfit_mode = DWRITE_GRID_FIT_MODE_ENABLED;
         else
-            *gridfit_mode = flags & (GASP_GRIDFIT|GASP_SYMMETRIC_GRIDFIT) ?
+            *gridfit_mode = opentype_get_recommended_gridfit(get_fontface_gasp(fontface), floorf(outline_ppem + 0.5f)) ?
                     DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
     }
 
@@ -7887,7 +7906,7 @@ float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRIT
         if (!is_sideways && emsize > 0.0f && ppdip > 0.0f &&
                 fontface_has_regular_gdi_design_advance(fontface, emsize * ppdip, transform))
         {
-            dwritefontface1_GetDesignGlyphAdvances(&fontface->IDWriteFontFace5_iface, 1, &glyph, &advance, FALSE);
+            dwritefontface1_GetDesignGlyphAdvances(&fontface->IDWriteFontFace7_iface, 1, &glyph, &advance, FALSE);
             return advance / ppdip;
         }
         use_design_height = is_sideways && use_nonuniform_scale &&
