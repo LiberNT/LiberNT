@@ -11052,6 +11052,43 @@ static void check_mixed_transform_gdi_bearings(IDWriteFactory *factory, IDWriteF
     }
 }
 
+static void check_sheared_sideways_gdi_origins(IDWriteFontFace *face, BOOL bold)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.375f, 1.0f, 0.0f, 0.0f},
+        {0.75f, -0.375f, 0.0f, 1.25f, 0.0f, 0.0f},
+        {1.25f, 0.0f, -0.25f, 0.75f, 17.0f, -8.0f},
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    static const float sizes[] = {13.5f, 33.0f, 1000.0f};
+    static const INT32 expected[][3][3] =
+    {
+        {{741, 0, 519}, {758, 0, 515}, {746, -14, 504}},
+        {{741, 0, 519}, {758, 0, 515}, {746, -14, 504}},
+        {{790, 0, 494}, {727, 0, 485}, {747, -13, 504}},
+        {{770, 0, 533}, {752, -24, 509}, {746, -14, 504}},
+    };
+    unsigned int matrix, size, i;
+    HRESULT hr;
+
+    for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+        for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+        {
+            DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, &transforms[matrix],
+                    FALSE, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+            ok(hr == S_OK, "Reading sheared sideways GDI metrics %u/%u/%u returned %#lx.\n", bold, matrix, size, hr);
+            if (FAILED(hr)) continue;
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                ok(metrics[i].verticalOriginY == expected[matrix][size][i],
+                        "Sheared sideways GDI vertical origin %u/%u/%u/%u was %d.\n",
+                        bold, matrix, size, i, metrics[i].verticalOriginY);
+        }
+}
+
 static void test_sideways_gdi_bearings(void)
 {
     static const struct sideways_bearings
@@ -11136,6 +11173,7 @@ static void test_sideways_gdi_bearings(void)
                         }
                     }
             check_sideways_gdi_transformed_bearings(face, i, bold);
+            if (!i) check_sheared_sideways_gdi_origins(face, bold);
             IDWriteFontFace_Release(face);
         }
         check_mixed_transform_gdi_bearings(factory, file, i);
