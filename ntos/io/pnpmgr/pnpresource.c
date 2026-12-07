@@ -521,7 +521,9 @@ IopClaimMessageTokens(
     KIRQL OldIrql;
 
     ASSERT(MessageCount != 0);
-    ASSERT(Vector != 0 && Vector + MessageCount - 1 <= MAXUCHAR);
+    ASSERT(Vector != 0 &&
+           Vector <= CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - IOP_MESSAGE_TOKEN_COUNT &&
+           MessageCount - 1 <= (CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - IOP_MESSAGE_TOKEN_COUNT) - Vector);
 
     KeAcquireSpinLock(&IopMessageTokenLock, &OldIrql);
     for (Start = 0; Start + MessageCount <= IOP_MESSAGE_TOKEN_COUNT; Start++)
