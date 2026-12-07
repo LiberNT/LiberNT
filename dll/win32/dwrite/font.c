@@ -1788,7 +1788,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     size = emSize * ppdip;
     advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m, FALSE, NULL));
     use_design_origin = size > 0.0f && isfinite(size) && fontface_has_gdi_affine_transform(m);
-    use_cff_advance = cff && !is_sideways && advance_size > 0.0f && isfinite(advance_size);
+    use_cff_advance = cff && (!is_sideways || !(fontface->flags & FONTFACE_CFF1)) &&
+            advance_size > 0.0f && isfinite(advance_size);
     use_cff_design_metrics = cff && size > 0.0f && isfinite(size) &&
             (use_design_origin || (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) &&
             (!is_sideways || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))));
