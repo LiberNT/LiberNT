@@ -293,6 +293,107 @@ MiMakePageValid(
 }
 
 #define MI_FAULT_PAGE_IN_ATTEMPTS 64
+#define MI_PAGEFILE_CLUSTER_PAGES MI_MAX_FILE_IO_PAGES
+
+static
+ULONG
+MiPageFileGatherCluster(
+    _In_ PMI_ADDRESS_SPACE Space,
+    _In_ PMI_VAD Vad,
+    _In_ ULONG64 PageVa,
+    _In_ ULONG TableFrame,
+    _In_ MI_PTE Pte,
+    _Out_writes_(MI_PAGEFILE_CLUSTER_PAGES) MI_PTE *Ptes)
+{
+    ULONG Limit = MI_FAULT_READ_AHEAD();
+    ULONG Count;
+
+    MI_ASSERT(MiSoftKind(Pte) == MiSoftPageFile);
+    if (Space->IsSystem)
+        return 1;
+    /* TODO: cluster system-space paging file reads and pages below the faulting one */
+    if (Limit > MI_PAGEFILE_CLUSTER_PAGES - 1)
+        Limit = MI_PAGEFILE_CLUSTER_PAGES - 1;
+
+    Ptes[0] = Pte;
+    for (Count = 1; Count <= Limit; Count++)
+    {
+        ULONG64 Va = PageVa + (ULONG64)Count * PAGE_SIZE;
+        ULONG NeighborTable;
+        PMI_PTE Neighbor;
+        MI_PTE Value;
+        ULONG Protection;
+
+        if ((Va >> PAGE_SHIFT) > Vad->Node.EndingVpn)
+            break;
+        Neighbor = MiPtLookup(Space, Va, &NeighborTable);
+        if (Neighbor == NULL || NeighborTable != TableFrame)
+            break;
+        Value = MiArchPteRead(Neighbor);
+        if (MiArchPteIsValid(Value) || MiSoftKind(Value) != MiSoftPageFile ||
+            MiSoftValue(Value) != MiSoftValue(Pte) + Count)
+            break;
+        Protection = MiSoftProtection(Value);
+        if (!MI_PROT_IS_ACCESSIBLE(Protection) || MI_PROT_IS_GUARD(Protection) || MI_PROT_LEAF_CACHE(Protection) != 0)
+            break;
+        Ptes[Count] = Value;
+    }
+
+    MI_ASSERT(Count >= 1 && Count <= MI_PAGEFILE_CLUSTER_PAGES);
+    return Count;
+}
+
+static
+VOID
+MiPageFileFreeCluster(
+    _Inout_ PMI_SYSTEM System,
+    _In_reads_(Count) const ULONG *Frames,
+    _In_ ULONG Count)
+{
+    ULONG i;
+
+    MI_ASSERT(Count >= 1 && Count <= MI_PAGEFILE_CLUSTER_PAGES);
+    for (i = 1; i < Count; i++)
+    {
+        MI_ASSERT(Frames[i] != MI_FRAME_INVALID);
+        MiPfnShareDecrement(&System->Pfn, Frames[i], TRUE);
+    }
+}
+
+static
+VOID
+MiPageFileInstallCluster(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 PageVa,
+    _In_ ULONG TableFrame,
+    _In_reads_(Count) const ULONG *Frames,
+    _In_reads_(Count) const MI_PTE *Ptes,
+    _In_ ULONG Count)
+{
+    PMI_SYSTEM System = Space->System;
+    ULONG i;
+
+    MI_ASSERT(Count >= 1 && Count <= MI_PAGEFILE_CLUSTER_PAGES);
+    MI_ASSERT(!Space->IsSystem || Count == 1);
+    for (i = 1; i < Count; i++)
+    {
+        ULONG64 Va = PageVa + (ULONG64)i * PAGE_SIZE;
+        ULONG NeighborTable;
+        PMI_PTE Neighbor = MiPtLookup(Space, Va, &NeighborTable);
+
+        MI_ASSERT(Frames[i] != MI_FRAME_INVALID && Frames[i] != Frames[0]);
+        MI_ASSERT(MiSoftKind(Ptes[i]) == MiSoftPageFile && MiSoftValue(Ptes[i]) == MiSoftValue(Ptes[0]) + i);
+        if (Neighbor == NULL || NeighborTable != TableFrame || MiArchPteRead(Neighbor) != Ptes[i])
+        {
+            MiPfnShareDecrement(&System->Pfn, Frames[i], TRUE);
+            continue;
+        }
+
+        MiPfnInitializePage(&System->Pfn, Frames[i], MiPtSlotAddress(Neighbor, TableFrame, Va), TableFrame, Ptes[i], 0);
+        MiArchPteWrite(Neighbor, MiSoftMake(MiSoftTransition, MiSoftProtection(Ptes[i]), Frames[i]));
+        MiPfnShareDecrement(&System->Pfn, Frames[i], FALSE);
+    }
+}
 
 static
 NTSTATUS
@@ -572,6 +673,9 @@ RetryPage:
         case MiSoftPageFile:
         {
             PMI_PAGEFILE PageFile = MiSystemGetPageFile(System);
+            ULONG Frames[MI_PAGEFILE_CLUSTER_PAGES];
+            MI_PTE Ptes[MI_PAGEFILE_CLUSTER_PAGES];
+            ULONG Cluster = 1;
             LONG64 Generation;
             PVOID Mapping;
 
@@ -597,14 +701,35 @@ RetryPage:
             }
 
             Generation = MI_ATOMIC_READ64(&Space->PageFileGeneration);
+            if (PageFile->Ops.ReadFrames != NULL)
+                Cluster = MiPageFileGatherCluster(Space, Vad, PageVa, TableFrame, Pte, Ptes);
             MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
             MI_RW_RELEASE_SHARED(&Space->Lock);
 
-            Mapping = MiPfnMapFrame(&System->Pfn, Frame);
-            Status = PageFile->Ops.Read(PageFile->Context, MiSoftValue(Pte), Mapping);
-            MiPfnUnmapFrame(&System->Pfn, Mapping);
+            Frames[0] = Frame;
+            for (ULONG i = 1; i < Cluster; i++)
+            {
+                Frames[i] = MiPfnAllocatePage(&System->Pfn, MI_ALLOCATE_HIGH);
+                if (Frames[i] == MI_FRAME_INVALID)
+                {
+                    Cluster = i;
+                    break;
+                }
+            }
+
+            if (Cluster > 1)
+            {
+                Status = PageFile->Ops.ReadFrames(PageFile->Context, MiSoftValue(Pte), Frames, Cluster);
+            }
+            else
+            {
+                Mapping = MiPfnMapFrame(&System->Pfn, Frame);
+                Status = PageFile->Ops.Read(PageFile->Context, MiSoftValue(Pte), Mapping);
+                MiPfnUnmapFrame(&System->Pfn, Mapping);
+            }
             if (!NT_SUCCESS(Status))
             {
+                MiPageFileFreeCluster(System, Frames, Cluster);
                 MiPfnShareDecrement(&System->Pfn, Frame, TRUE);
                 if (Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_NO_MEMORY)
                     return STATUS_NO_MEMORY;
@@ -616,6 +741,7 @@ RetryPage:
                 Status = MiPfnSetCache(&System->Pfn, Frame, MI_PROT_LEAF_CACHE(Protection));
                 if (!NT_SUCCESS(Status))
                 {
+                    MiPageFileFreeCluster(System, Frames, Cluster);
                     MiPfnShareDecrement(&System->Pfn, Frame, TRUE);
                     return Status;
                 }
@@ -626,6 +752,7 @@ RetryPage:
             Slot = MiPtLookup(Space, PageVa, &TableFrame);
             if (Vad == NULL || Slot == NULL)
             {
+                MiPageFileFreeCluster(System, Frames, Cluster);
                 MiPfnShareDecrement(&System->Pfn, Frame, TRUE);
                 MI_RW_RELEASE_SHARED(&Space->Lock);
                 if (Vad == NULL)
@@ -638,6 +765,7 @@ RetryPage:
             OldIrql = MiPfnLock(&System->Pfn, TableFrame);
             if (Generation != MI_ATOMIC_READ64(&Space->PageFileGeneration) || MiArchPteRead(Slot) != Pte)
             {
+                MiPageFileFreeCluster(System, Frames, Cluster);
                 MiPfnShareDecrement(&System->Pfn, Frame, TRUE);
                 MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
                 MI_RW_RELEASE_SHARED(&Space->Lock);
@@ -648,8 +776,8 @@ RetryPage:
 
             SlotAddress = MiPtSlotAddress(Slot, TableFrame, PageVa);
             MI_ATOMIC_ADD64(&Space->PageFileGeneration, 1);
-            MI_ATOMIC_ADD64(&PageFile->PagesRead, 1);
-            MI_COUNT_EVENT(MmPageReadCount, 1);
+            MI_ATOMIC_ADD64(&PageFile->PagesRead, Cluster);
+            MI_COUNT_EVENT(MmPageReadCount, Cluster);
             MI_COUNT_EVENT(MmPageReadIoCount, 1);
             MiPfnInitializePage(&System->Pfn, Frame, SlotAddress, TableFrame, Pte, 0);
             Status = MiMakePageValid(Space, PageVa, Slot, TableFrame, Frame, Protection,
@@ -659,6 +787,7 @@ RetryPage:
                 MiPageFileReleaseSlot(PageFile, MiSoftValue(Pte));
                 System->Pfn.Pfn[Frame].OriginalPte = MiSoftMake(MiSoftDemandZero, Protection, 0);
             }
+            MiPageFileInstallCluster(Space, PageVa, TableFrame, Frames, Ptes, Cluster);
             MI_ATOMIC_ADD64(&Space->PageFileFaults, 1);
             break;
         }

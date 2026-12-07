@@ -1647,6 +1647,35 @@ MiPfnTakeModified(
 }
 
 BOOLEAN
+MiPfnTakeModifiedFrame(
+    _Inout_ PMI_PFN_DATABASE Db,
+    _In_ ULONG Frame,
+    _In_ ULONG64 PteAddress)
+{
+    PMI_PFN Entry;
+    BOOLEAN Taken = FALSE;
+    KIRQL OldIrql;
+
+    if (!MiPfnTracked(Db, Frame))
+        return FALSE;
+
+    Entry = &Db->Pfn[Frame];
+    OldIrql = MiPfnLock(Db, Frame);
+    if (Entry->PteAddress == PteAddress && !(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE) &&
+        Entry->ReferenceCount == 0 && MiPfnListRemove(Db, Frame, MiPageModified))
+    {
+        MI_ASSERT(Entry->ShareCount == 0);
+        MI_ASSERT(!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_IN_FLIGHT));
+        Entry->ReferenceCount++;
+        MI_ATOMIC_OR8(&Entry->Flags, MI_PFN_FLAG_IN_FLIGHT);
+        MI_ATOMIC_AND8(&Entry->Flags, (UCHAR)~MI_PFN_FLAG_MODIFIED);
+        Taken = TRUE;
+    }
+    MiPfnUnlock(Db, Frame, OldIrql);
+    return Taken;
+}
+
+BOOLEAN
 MiPfnClearModified(
     _Inout_ PMI_PFN_DATABASE Db,
     _In_ ULONG Frame)
