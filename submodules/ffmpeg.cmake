@@ -148,7 +148,5 @@ ExternalProject_Add(ffmpeg
 ExternalProject_Add_StepDependencies(ffmpeg configure "${FFMPEG_SOURCE_DIR}/RELEASE" ffmpeg_sdk_libs)
 
 foreach(_ffmpeg_dll IN LISTS FFMPEG_DLLS)
-    add_cd_file(FILE "${FFMPEG_ROOT}/bin/${_ffmpeg_dll}.dll" TARGET ffmpeg DESTINATION reactos/system32 FOR all)
     set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_FILES "${FFMPEG_ROOT}/bin/${_ffmpeg_dll}.dll")
 endforeach()
-add_cd_file(FILE "${FFMPEG_LICENSE}" TARGET ffmpeg DESTINATION reactos/3rdParty FOR all)
