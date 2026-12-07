@@ -367,6 +367,13 @@ RtlpSrwWait(
             RtlpSrwUnlockBucket(Bucket);
             return;
         }
+        if (RtlpWaitCouldDeadlock())
+        {
+            RtlpSrwUnlockBucket(Bucket);
+            NtTerminateProcess(NtCurrentProcess(), STATUS_THREAD_IS_TERMINATING);
+            ASSERT(FALSE);
+            return;
+        }
         if ((Value & RTL_SRWLOCK_CONTENDED) ||
             RtlpSrwCompareExchange(SRWLock, Value | RTL_SRWLOCK_CONTENDED, Value) == Value)
         {
