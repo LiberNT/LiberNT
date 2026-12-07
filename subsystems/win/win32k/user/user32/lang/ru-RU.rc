@@ -25,7 +25,7 @@ BEGIN
         MENUITEM "Вст&авить", WM_PASTE
         MENUITEM "&Удалить", WM_CLEAR
         MENUITEM SEPARATOR
-        MENUITEM "Выделить &все", EM_SETSEL
+        MENUITEM "Выделить в&се", EM_SETSEL
     END
 END
 
@@ -44,7 +44,7 @@ SYSMENUMDI MENU
 BEGIN
     MENUITEM "&Восстановить", SC_RESTORE
     MENUITEM "&Переместить", SC_MOVE
-    MENUITEM "Разм&ер", SC_SIZE
+    MENUITEM "Раз&мер", SC_SIZE
     MENUITEM "&Свернуть", SC_MINIMIZE
     MENUITEM "&Развернуть", SC_MAXIMIZE
     MENUITEM SEPARATOR

@@ -21,7 +21,7 @@ BEGIN
         MENUITEM "&Opozovi", EM_UNDO
         MENUITEM SEPARATOR
         MENUITEM "&Iseci", WM_CUT
-        MENUITEM "&Umnoži", WM_COPY
+        MENUITEM "U&množi", WM_COPY
         MENUITEM "&Ubaci", WM_PASTE
         MENUITEM "Iz&briši", WM_CLEAR
         MENUITEM SEPARATOR
@@ -35,7 +35,7 @@ BEGIN
     MENUITEM "Pr&emesti", SC_MOVE
     MENUITEM "&Veličina", SC_SIZE
     MENUITEM "&Umanji", SC_MINIMIZE
-    MENUITEM "U&većaj", SC_MAXIMIZE
+    MENUITEM "Uve&ćaj", SC_MAXIMIZE
     MENUITEM SEPARATOR
     MENUITEM "&Zatvori\tAlt+F4", SC_CLOSE
 END
@@ -46,7 +46,7 @@ BEGIN
     MENUITEM "Pr&emesti", SC_MOVE
     MENUITEM "&Veličina", SC_SIZE
     MENUITEM "&Umanji", SC_MINIMIZE
-    MENUITEM "U&većaj", SC_MAXIMIZE
+    MENUITEM "Uve&ćaj", SC_MAXIMIZE
     MENUITEM SEPARATOR
     MENUITEM "&Zatvori\tCtrl+F4", SC_CLOSE
     MENUITEM SEPARATOR
