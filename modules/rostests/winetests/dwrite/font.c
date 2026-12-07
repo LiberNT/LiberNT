@@ -11494,6 +11494,40 @@ static void check_gdi_width_grid(IDWriteFontFace *face, unsigned int variant, BO
     if (face1) IDWriteFontFace1_Release(face1);
 }
 
+static void check_gdi_sheared_origin_offset(IDWriteFontFace *face, unsigned int variant)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, 0.25f, 1.0f, 8.0f, -6.0f},
+    };
+    static const UINT16 glyphs[] = {1, 2, 4};
+    static const float sizes[] = {9.5f, 13.0f, 13.5f, 14.0f, 32.5f, 33.0f};
+    static const INT32 origins[][6][3] =
+    {
+        {{631, 736, 0}, {616, 770, 1}, {593, 741, 0}, {643, 714, 0}, {616, 739, 0}, {606, 758, 0}},
+        {{648, 648, 1}, {630, 788, 0}, {606, 758, -1}, {585, 731, -1}, {631, 757, 1}, {621, 745, 0}},
+    };
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    unsigned int mode, matrix, size, i;
+    HRESULT hr;
+
+    for (mode = 0; mode < 2; ++mode)
+        for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+            for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+            {
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, &transforms[matrix],
+                        mode, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+                ok(hr == S_OK, "Reading sheared GDI origin offsets returned %#lx.\n", hr);
+                if (FAILED(hr)) continue;
+
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                    ok(metrics[i].verticalOriginY == origins[variant][size][i],
+                            "Sheared GDI origin offset %u/%u/%u/%u/%u was %d, expected %d.\n",
+                            variant, mode, matrix, size, i, metrics[i].verticalOriginY, origins[variant][size][i]);
+            }
+}
+
 static void test_sideways_gdi_bearings(void)
 {
     static const struct sideways_bearings
@@ -11581,6 +11615,7 @@ static void test_sideways_gdi_bearings(void)
             check_design_sized_sideways_shear(face, upem[i], bold);
             check_sheared_gdi_width(face, i, bold);
             check_gdi_width_grid(face, i, bold);
+            check_gdi_sheared_origin_offset(face, i);
             if (!i) check_sheared_sideways_gdi_origins(face, bold);
             IDWriteFontFace_Release(face);
         }

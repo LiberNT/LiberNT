@@ -1657,8 +1657,19 @@ static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, f
     return fontface_convert_gdi_metric(advance, ppem, upem);
 }
 
+static double fontface_get_sheared_gdi_origin_offset(struct dwrite_fontface *fontface, float width_size,
+        INT32 width, float shear)
+{
+    float scaler_ppem = fontface->force_integer_ppem ? fontface_get_gdi_ppem(width_size) : width_size;
+    double center = fontface_scale_gdi_metric(width / 2, scaler_ppem, fontface->metrics.designUnitsPerEm);
+    double projection = center * shear;
+
+    return round(projection * 64.0) / 64.0 - projection;
+}
+
 static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, float size, UINT16 glyph, INT32 origin,
-        BOOL nonuniform, double advance, BOOL sideways, const DWRITE_MATRIX *transform, DWRITE_GLYPH_METRICS *fit_metrics)
+        BOOL nonuniform, double advance, double origin_offset, BOOL sideways, const DWRITE_MATRIX *transform,
+        DWRITE_GLYPH_METRICS *fit_metrics)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     float ppem = nonuniform ? size : fontface_get_gdi_ppem(size);
@@ -1726,7 +1737,7 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         }
     }
 
-    return fontface_convert_gdi_metric(pixels, ppem, upem);
+    return fontface_convert_gdi_metric(pixels + origin_offset, ppem, upem);
 }
 
 static void fontface_get_cff_gdi_simulated_vertical_metrics(struct dwrite_fontface *fontface, UINT16 glyph,
@@ -1885,13 +1896,20 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         else if (!cff && original.has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
                 fontface->metrics.designUnitsPerEm)
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, height_size, glyphs[i], design.verticalOriginY,
-                    nonuniform, advance, is_sideways, m, fit_bearings ? ret : NULL);
+                    nonuniform, advance, 0.0, is_sideways, m, fit_bearings ? ret : NULL);
         else if (!cff && original.has_vertical_metrics && is_sideways &&
                 !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) && sheared_height_size > 0.0f &&
                 isfinite(sheared_height_size) && fontface->metrics.designUnitsPerEm)
+        {
+            double origin_offset = 0.0;
+
+            if (m->m21 && m->m11 == 1.0f && m->m22 == 1.0f && sheared_width_size > 0.0f && isfinite(sheared_width_size))
+                origin_offset = fontface_get_sheared_gdi_origin_offset(fontface, sheared_width_size,
+                        original.gdi_advance_width, m->m21);
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, sheared_height_size, glyphs[i],
-                    design.verticalOriginY, TRUE, advance, TRUE, m,
+                    design.verticalOriginY, TRUE, advance, origin_offset, TRUE, m,
                     fit_bearings && (!m->m21 || sheared_height_size == fontface->metrics.designUnitsPerEm) ? ret : NULL);
+        }
         else
         {
             design.verticalOriginY = fontface->typo_metrics.ascent;
