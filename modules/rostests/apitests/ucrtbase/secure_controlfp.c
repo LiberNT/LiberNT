@@ -48,6 +48,13 @@ static void RunControl(const char *Name, int NullCurrent, unsigned int NewValue,
     ok(After == ExpectedAfter, "%s after %08x expected %08x\n", Name, After, ExpectedAfter);
 }
 
+/* ARM has one flush-to-zero control: every denormal setting but _DN_SAVE reads back as _DN_FLUSH */
+#if defined(_M_ARM64) || defined(_M_ARM)
+#define COMBINED_WORD 0x0108011fu
+#else
+#define COMBINED_WORD 0x0208011fu
+#endif
+
 #define PC(name, nullcur, value, mask, restore, result, error, handlers, current, after) \
     RunControl(name, nullcur, value, mask, restore, result, error, handlers, current, after)
 
@@ -81,6 +88,6 @@ START_TEST(secure_controlfp)
     PC("invalid-bit", 0, 0x40, 0x40, Original, EINVAL, EINVAL, 1, 0x0008001fu, 0x0008001fu);
     PC("invalid-nullcur", 1, 0x40, 0x40, Original, EINVAL, EINVAL, 1, 0xaaaaaaaau, 0x0008001fu);
     PC("zero-mask-newbits", 0, 0xffffffffu, 0, Original, 0, 7, 0, 0x0008001fu, 0x0008001fu);
-    PC("combined", 0, _RC_DOWN | _DN_FLUSH_OPERANDS_SAVE_RESULTS, _MCW_RC | _MCW_DN, Original, 0, 7, 0, 0x0208011fu, 0x0208011fu);
+    PC("combined", 0, _RC_DOWN | _DN_FLUSH_OPERANDS_SAVE_RESULTS, _MCW_RC | _MCW_DN, Original, 0, 7, 0, COMBINED_WORD, COMBINED_WORD);
     PC("final-query", 0, 0, 0, Original, 0, 7, 0, 0x0008001fu, 0x0008001fu);
 }
