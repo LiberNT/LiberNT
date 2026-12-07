@@ -6104,6 +6104,10 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
         {'A', 0.0625f, 0.5f, {0, -7, 4, 1}, {96, 255, 255, 32}, NULL, NULL, 0, 0.0f, TRUE, TRUE},
         {'g', 0.0f, 0.0f, {0, -16, 2, 0}, {96, 96}, NULL, NULL, 0, 0.0f, TRUE, TRUE, 32.0f},
         {'A', 0.0625f, 0.0f, {0, -8, 4, 0}, {96, 255, 255, 96}, NULL, NULL, 'g', 2.625f, TRUE, TRUE},
+        {'A', 0.03125f, 0.03125f, {0, -10, 4, 0}, {128, 255, 255, 191},
+                NULL, NULL, 0, 0.0f, FALSE, TRUE, 20.0f},
+        {'A', 0.03125f, 0.03125f, {0, -14, 6, 0}, {64, 255, 255, 255, 255, 64},
+                NULL, NULL, 0, 0.0f, FALSE, TRUE, 28.0f},
     };
     const float advances[2] = {0};
     IDWriteGlyphRunAnalysis *analysis;
@@ -6674,6 +6678,19 @@ static void test_CreateGlyphRunAnalysis(void)
 
         hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1, &rect, bits, size);
         ok(hr == S_OK, "Failed to get alpha texture, hr %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            ULONG pixel;
+
+            for (pixel = 0; pixel < size; ++pixel)
+            {
+                unsigned int samples = (bits[pixel] * 8 + 127) / 255;
+
+                if (bits[pixel] != (samples * 255 + 4) / 8)
+                    break;
+            }
+            ok(pixel == size, "Natural grayscale texture had an unexpected coverage level at pixel %lu.\n", pixel);
+        }
 
         hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1, &rect, bits, size - 1);
         ok(hr == E_NOT_SUFFICIENT_BUFFER, "Unexpected hr %#lx.\n", hr);
