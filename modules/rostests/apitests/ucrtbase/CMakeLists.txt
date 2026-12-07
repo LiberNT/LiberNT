@@ -52,6 +52,7 @@ list(APPEND SOURCE
     mbstring_plainclass.c
     mbstring_mbcblank.c
     mbstring_mbcclass.c
+    string_collate.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c

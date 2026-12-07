@@ -51,6 +51,7 @@ extern void func_mbstring_plaincategory(void);
 extern void func_mbstring_plainclass(void);
 extern void func_mbstring_mbcblank(void);
 extern void func_mbstring_mbcclass(void);
+extern void func_string_collate(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -370,6 +371,7 @@ const struct test winetest_testlist[] =
     { "mbstring_plainclass", func_mbstring_plainclass },
     { "mbstring_mbcblank", func_mbstring_mbcblank },
     { "mbstring_mbcclass", func_mbstring_mbcclass },
+    { "string_collate", func_string_collate },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },
