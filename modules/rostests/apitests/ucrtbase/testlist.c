@@ -48,6 +48,7 @@ extern void func_mbstring_plaintraversal(void);
 extern void func_mbstring_ctypecategory(void);
 extern void func_mbstring_jcategory(void);
 extern void func_mbstring_plaincategory(void);
+extern void func_mbstring_mbcblank(void);
 extern void func_mbstring_mbcclass(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
@@ -365,6 +366,7 @@ const struct test winetest_testlist[] =
     { "mbstring_ctypecategory", func_mbstring_ctypecategory },
     { "mbstring_jcategory", func_mbstring_jcategory },
     { "mbstring_plaincategory", func_mbstring_plaincategory },
+    { "mbstring_mbcblank", func_mbstring_mbcblank },
     { "mbstring_mbcclass", func_mbstring_mbcclass },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
