@@ -190,6 +190,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/wcsstr.c
     ../crt/wcstombs.c
     ../crt/wcstoul.c
+    ../crt/wcrtomb.c
     ../crt/wctomb.c
     ../crt/_mbstrnlen.c
     ../crt/_mbsstr_l.c
