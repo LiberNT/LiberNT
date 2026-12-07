@@ -229,6 +229,50 @@ static void TestProcessIdsUsingFile(PCSTR ExePath)
     CloseHandle(hFile);
 }
 
+static void TestUnwritableBuffer(HANDLE hFile)
+{
+    static const struct
+    {
+        FILE_INFORMATION_CLASS Class;
+        ULONG Length;
+    } Classes[] =
+    {
+        { FileAccessInformation, sizeof(FILE_ACCESS_INFORMATION) },
+        { FileModeInformation, sizeof(FILE_MODE_INFORMATION) },
+        { FileAlignmentInformation, sizeof(ULONG) },
+        { FileIoCompletionNotificationInformation, sizeof(FILE_IO_COMPLETION_NOTIFICATION_INFORMATION) },
+    };
+    PUCHAR ReadOnly, Reserved;
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+    ULONG i;
+
+    ReadOnly = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READONLY);
+    Reserved = VirtualAlloc(NULL, 0x1000, MEM_RESERVE, PAGE_READWRITE);
+    ok(ReadOnly != NULL && Reserved != NULL, "VirtualAlloc failed\n");
+    if (ReadOnly == NULL || Reserved == NULL)
+        return;
+    for (i = 0; i < _countof(Classes); i++)
+    {
+        IoStatusBlock.Status = 0x12345678;
+        IoStatusBlock.Information = 0x87654321;
+        Status = NtQueryInformationFile(hFile, &IoStatusBlock, ReadOnly, Classes[i].Length, Classes[i].Class);
+        ok(Status == STATUS_ACCESS_VIOLATION, "class %d read-only: Status = %lx\n", Classes[i].Class, Status);
+        ok(IoStatusBlock.Status == 0x12345678, "class %d read-only: IoStatusBlock.Status = %lx\n", Classes[i].Class, IoStatusBlock.Status);
+        ok(IoStatusBlock.Information == 0x87654321, "class %d read-only: Information = %Ix\n", Classes[i].Class, IoStatusBlock.Information);
+        ok(ReadOnly[0] == 0, "class %d read-only: buffer written\n", Classes[i].Class);
+
+        IoStatusBlock.Status = 0x12345678;
+        IoStatusBlock.Information = 0x87654321;
+        Status = NtQueryInformationFile(hFile, &IoStatusBlock, Reserved, Classes[i].Length, Classes[i].Class);
+        ok(Status == STATUS_ACCESS_VIOLATION, "class %d reserved: Status = %lx\n", Classes[i].Class, Status);
+        ok(IoStatusBlock.Status == 0x12345678, "class %d reserved: IoStatusBlock.Status = %lx\n", Classes[i].Class, IoStatusBlock.Status);
+        ok(IoStatusBlock.Information == 0x87654321, "class %d reserved: Information = %Ix\n", Classes[i].Class, IoStatusBlock.Information);
+    }
+    VirtualFree(ReadOnly, 0, MEM_RELEASE);
+    VirtualFree(Reserved, 0, MEM_RELEASE);
+}
+
 START_TEST(NtQueryInformationFile)
 {
     NTSTATUS Status;
@@ -294,6 +338,7 @@ START_TEST(NtQueryInformationFile)
     ok_hex(Status, STATUS_SUCCESS);
 
     TestAllInformationLength(hFile, IsOnNtfs(Path));
+    TestUnwritableBuffer(hFile);
     CloseHandle(hFile);
 
     TestProcessIdsUsingFile(Path);

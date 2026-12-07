@@ -384,6 +384,25 @@ IopQueryProcessIdsUsingFile(
 
 static
 NTSTATUS
+IopWriteAnswerUlong(
+    _Out_ PULONG Buffer,
+    _In_ ULONG Value)
+{
+    _SEH2_TRY
+    {
+        *Buffer = Value;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 IopAnswerFromFileObject(
     _In_ PFILE_OBJECT FileObject,
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -401,9 +420,9 @@ IopAnswerFromFileObject(
         {
             PFILE_ACCESS_INFORMATION Info = Buffer;
 
-            Info->AccessFlags = GrantedAccess;
+            C_ASSERT(sizeof(*Info) == sizeof(ULONG));
             *ReturnedLength = sizeof(*Info);
-            return STATUS_SUCCESS;
+            return IopWriteAnswerUlong((PULONG)&Info->AccessFlags, GrantedAccess);
         }
 
         case FileModeInformation:
@@ -430,18 +449,18 @@ IopAnswerFromFileObject(
                             : FILE_SYNCHRONOUS_IO_NONALERT;
             }
 
-            Info->Mode = Mode;
+            C_ASSERT(sizeof(*Info) == sizeof(ULONG));
             *ReturnedLength = sizeof(*Info);
-            return STATUS_SUCCESS;
+            return IopWriteAnswerUlong(&Info->Mode, Mode);
         }
 
         case FileAlignmentInformation:
         {
             PFILE_ALIGNMENT_INFORMATION Info = Buffer;
 
-            Info->AlignmentRequirement = DeviceObject->AlignmentRequirement;
+            C_ASSERT(sizeof(*Info) == sizeof(ULONG));
             *ReturnedLength = sizeof(*Info);
-            return STATUS_SUCCESS;
+            return IopWriteAnswerUlong(&Info->AlignmentRequirement, DeviceObject->AlignmentRequirement);
         }
 
         case FileNumaNodeInformation:
@@ -491,9 +510,9 @@ IopAnswerFromFileObject(
                 Flags |= FILE_SKIP_SET_USER_EVENT_ON_FAST_IO;
             }
 
-            Info->Flags = Flags;
+            C_ASSERT(sizeof(*Info) == sizeof(ULONG));
             *ReturnedLength = sizeof(*Info);
-            return STATUS_SUCCESS;
+            return IopWriteAnswerUlong(&Info->Flags, Flags);
         }
 
         default:
@@ -1045,16 +1064,19 @@ NtQueryInformationFile(
                                      &Answered);
     if (Answered)
     {
-        _SEH2_TRY
+        if (!NT_ERROR(Status))
         {
-            IoStatusBlock->Status = Status;
-            IoStatusBlock->Information = ReturnedLength;
+            _SEH2_TRY
+            {
+                IoStatusBlock->Status = Status;
+                IoStatusBlock->Information = ReturnedLength;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
         }
-        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-        {
-            Status = _SEH2_GetExceptionCode();
-        }
-        _SEH2_END;
 
         ObDereferenceObject(FileObject);
         return Status;
