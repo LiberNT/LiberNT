@@ -899,7 +899,7 @@ static const struct IDWriteFontFileLoaderVtbl resourcefontfileloadervtbl = {
 static IDWriteFontFileLoader rloader = { &resourcefontfileloadervtbl };
 
 static D2D1_POINT_2F g_startpoints[2];
-static int g_startpoint_count;
+static int g_startpoint_count, g_outline_line_count;
 
 static HRESULT WINAPI test_geometrysink_QueryInterface(ID2D1SimplifiedGeometrySink *iface, REFIID riid, void **ret)
 {
@@ -948,6 +948,7 @@ static void WINAPI test_geometrysink_BeginFigure(ID2D1SimplifiedGeometrySink *if
 static void WINAPI test_geometrysink_AddLines(ID2D1SimplifiedGeometrySink *iface,
     const D2D1_POINT_2F *points, UINT32 count)
 {
+    g_outline_line_count += count;
 }
 
 static void WINAPI test_geometrysink_AddBeziers(ID2D1SimplifiedGeometrySink *iface,
@@ -5436,10 +5437,12 @@ static void test_GetGlyphRunOutline(void)
 
     /* default advances, no offsets */
     memset(g_startpoints, 0, sizeof(g_startpoints));
-    g_startpoint_count = 0;
+    g_startpoint_count = g_outline_line_count = 0;
     SET_EXPECT(setfillmode);
     hr = IDWriteFontFace_GetGlyphRunOutline(face, 1024.0, glyphs, NULL, NULL, 2, FALSE, FALSE, &test_geomsink);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(g_outline_line_count == 12, "Closed glyph outline has %u line endpoints, expected 12.\n",
+            g_outline_line_count);
     ok(g_startpoint_count == 2, "got %d\n", g_startpoint_count);
     if (g_startpoint_count == 2) {
         /* glyph advance of 500 is applied */
@@ -10496,6 +10499,8 @@ static void check_cff_bold_outline(IDWriteFontFace5 *face, unsigned int variant,
                     sideways, FALSE, &sink.iface);
             ok(hr == S_OK, "Reading the bold CFF outline %u/%u/%u returned %#lx.\n", variant, i, sideways, hr);
             CHECK_CALLED(setfillmode);
+            ok(sink.count == (variant ? 4 : 5), "Closed CFF outline %u/%u/%u has %u points.\n",
+                    variant, i, sideways, sink.count);
             if (sideways)
             {
                 float width = (expected[variant].bottom - expected[variant].top) * scale;

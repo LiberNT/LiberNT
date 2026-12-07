@@ -513,6 +513,7 @@ struct decompose_context
     float scale;
     BOOL figure_started;
     BOOL move_to;     /* last call was 'move_to' */
+    FT_Vector start;
     FT_Vector origin; /* 'pen' position from last call */
 };
 
@@ -561,19 +562,34 @@ static int decompose_beginfigure(struct decompose_context *ctxt)
     return 0;
 }
 
+static int decompose_endfigure(struct decompose_context *ctxt)
+{
+    struct dwrite_outline *outline = ctxt->outline;
+
+    if (!ctxt->figure_started)
+        return 0;
+
+    if (outline->tags.values[outline->tags.count - 1] == OUTLINE_LINE &&
+            ctxt->origin.x == ctxt->start.x && ctxt->origin.y == ctxt->start.y)
+    {
+        --outline->tags.count;
+        --outline->points.count;
+    }
+
+    ctxt->figure_started = FALSE;
+    return dwrite_outline_push_tag(outline, OUTLINE_END_FIGURE);
+}
+
 static int decompose_move_to(const FT_Vector *to, void *user)
 {
     struct decompose_context *ctxt = (struct decompose_context *)user;
     int ret;
 
-    if (ctxt->figure_started)
-    {
-        if ((ret = dwrite_outline_push_tag(ctxt->outline, OUTLINE_END_FIGURE))) return ret;
-        ctxt->figure_started = FALSE;
-    }
-
+    if ((ret = decompose_endfigure(ctxt)))
+        return ret;
     ctxt->move_to = TRUE;
-    ctxt->origin = *to;
+    ctxt->origin = ctxt->start = *to;
+
     return 0;
 }
 
@@ -686,8 +702,8 @@ static int decompose_outline(FT_Outline *ft_outline, float scale, struct dwrite_
 
     ret = pFT_Outline_Decompose(ft_outline, &decompose_funcs, &context);
 
-    if (!ret && context.figure_started)
-        ret = dwrite_outline_push_tag(outline, OUTLINE_END_FIGURE);
+    if (!ret)
+        ret = decompose_endfigure(&context);
 
     return ret;
 }
