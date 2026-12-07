@@ -1278,9 +1278,138 @@ Cleanup:
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
 
+static HWND PaintChild;
+static INT ChildPaints, ChildErases;
+static BOOL ChildValidates;
+
+static LRESULT CALLBACK PaintChildWndProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
+{
+    if (hWnd == PaintChild)
+    {
+        if (Msg == WM_ERASEBKGND)
+            ChildErases++;
+        if (Msg == WM_PAINT)
+        {
+            ChildPaints++;
+            if (ChildValidates)
+                ValidateRect(hWnd, NULL);
+            return 0;
+        }
+    }
+    return DefWindowProcW(hWnd, Msg, wParam, lParam);
+}
+
+static void PumpMessages(INT Count)
+{
+    MSG Msg;
+    INT i;
+
+    for (i = 0; i < Count && PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE); i++)
+        DispatchMessageW(&Msg);
+}
+
+static void UnprocessedPaintTest(void)
+{
+    static const struct
+    {
+        PCSTR Name;
+        BOOL Grow;
+        RECT Invalid;
+        BOOL Erase;
+        INT Width, Height;
+        BOOL Repaint;
+        BOOL Dropped;
+        INT Erases;
+        RECT Update;
+    } Tests[] =
+    {
+        { "outside, no erase", FALSE, { 0, 40, 50, 50 }, FALSE, 50, 40, FALSE, FALSE, 0, { 0, 0, 0, 0 } },
+        { "outside, erase", FALSE, { 0, 40, 50, 50 }, TRUE, 50, 40, FALSE, TRUE, 1, { 0, 0, 0, 0 } },
+        { "outside, no erase, repaint", FALSE, { 0, 40, 50, 50 }, FALSE, 50, 40, TRUE, FALSE, 0, { 0, 0, 0, 0 } },
+        { "outside, erase, repaint", FALSE, { 0, 40, 50, 50 }, TRUE, 50, 40, TRUE, TRUE, 1, { 0, 0, 0, 0 } },
+        { "no client area, no erase", FALSE, { 0, 0, 50, 10 }, FALSE, 0, 0, FALSE, FALSE, 0, { 0, 0, 0, 0 } },
+        { "no client area, erase", FALSE, { 0, 0, 50, 10 }, TRUE, 0, 0, FALSE, TRUE, 1, { 0, 0, 0, 0 } },
+        { "no client area, no erase, repaint", FALSE, { 0, 0, 50, 10 }, FALSE, 0, 0, TRUE, FALSE, 0, { 0, 0, 0, 0 } },
+        { "partly outside, erase", FALSE, { 0, 40, 50, 50 }, TRUE, 50, 45, FALSE, FALSE, 1, { 0, 40, 50, 45 } },
+        { "inside, erase", FALSE, { 0, 0, 50, 50 }, TRUE, 50, 40, FALSE, FALSE, 1, { 0, 0, 50, 40 } },
+        { "grown and shrunk, repaint", TRUE, { 0, 0, 0, 0 }, FALSE, 50, 40, TRUE, TRUE, 1, { 0, 0, 0, 0 } },
+        { "grown and shrunk", TRUE, { 0, 0, 0, 0 }, FALSE, 50, 40, FALSE, TRUE, 1, { 0, 0, 0, 0 } },
+    };
+    WNDCLASSW Class = {0};
+    HWND Parent;
+    RECT Rect;
+    UINT i;
+    BOOL ret;
+
+    Class.lpfnWndProc = PaintChildWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.hbrBackground = GetStockObject(WHITE_BRUSH);
+    Class.lpszClassName = L"UnprocessedPaint";
+    RegisterClassW(&Class);
+
+    Parent = CreateWindowExW(0, Class.lpszClassName, L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             100, 100, 300, 300, NULL, NULL, Class.hInstance, NULL);
+    ok(Parent != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    PaintChild = CreateWindowExW(0, Class.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
+                                 10, 10, 50, 50, Parent, NULL, Class.hInstance, NULL);
+    ok(PaintChild != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Parent || !PaintChild)
+        goto Cleanup;
+
+    for (i = 0; i < ARRAY_SIZE(Tests); i++)
+    {
+        MoveWindow(PaintChild, 10, 10, 50, Tests[i].Grow ? 40 : 50, TRUE);
+        ChildValidates = TRUE;
+        UpdateWindow(Parent);
+        UpdateWindow(PaintChild);
+        PumpMessages(50);
+        ChildValidates = FALSE;
+        ok(!GetUpdateRect(PaintChild, NULL, FALSE), "%s: the child is dirty before the test\n", Tests[i].Name);
+
+        ChildPaints = ChildErases = 0;
+        if (Tests[i].Grow)
+            MoveWindow(PaintChild, 10, 10, 50, 50, TRUE);
+        else
+            InvalidateRect(PaintChild, &Tests[i].Invalid, Tests[i].Erase);
+        MoveWindow(PaintChild, 10, 10, Tests[i].Width, Tests[i].Height, Tests[i].Repaint);
+        ok(GetUpdateRect(PaintChild, NULL, FALSE), "%s: no update region after the resize\n", Tests[i].Name);
+
+        PumpMessages(25);
+
+        SetRect(&Rect, -1, -1, -1, -1);
+        ret = GetUpdateRect(PaintChild, &Rect, FALSE);
+        if (Tests[i].Dropped)
+        {
+            ok(ChildPaints == 1, "%s: the child got %d WM_PAINT messages, expected 1\n", Tests[i].Name, ChildPaints);
+            ok(!ret, "%s: the child kept the update region %s\n", Tests[i].Name, wine_dbgstr_rect(&Rect));
+        }
+        else
+        {
+            ok(ChildPaints >= 20, "%s: the child got %d WM_PAINT messages, expected one for each message read\n",
+               Tests[i].Name, ChildPaints);
+            ok(ret, "%s: the child lost its update region\n", Tests[i].Name);
+            ok(EqualRect(&Rect, &Tests[i].Update), "%s: update rect %s, expected %s\n", Tests[i].Name,
+               wine_dbgstr_rect(&Rect), wine_dbgstr_rect(&Tests[i].Update));
+        }
+        ok(ChildErases == Tests[i].Erases, "%s: the child got %d WM_ERASEBKGND messages, expected %d\n",
+           Tests[i].Name, ChildErases, Tests[i].Erases);
+
+        ChildValidates = TRUE;
+        PumpMessages(50);
+        ChildValidates = FALSE;
+    }
+
+Cleanup:
+    if (PaintChild) DestroyWindow(PaintChild);
+    if (Parent) DestroyWindow(Parent);
+    PaintChild = NULL;
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
 START_TEST(RedrawWindow)
 {    
     FlagsRedrawWindowTest();
     GetMessageRedrawWindowTest();
     UpdateRegionAfterMoveTest();
+    UnprocessedPaintTest();
 }
