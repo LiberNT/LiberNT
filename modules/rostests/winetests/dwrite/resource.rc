@@ -42,3 +42,5 @@
 10 RCDATA composite_offset_test.ttc
 
 11 RCDATA composite_grid_test.ttc
+
+12 RCDATA variable_composite_vertical_test.ttc

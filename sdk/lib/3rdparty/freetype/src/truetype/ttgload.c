@@ -1920,10 +1920,17 @@
           {
             loader->pp1 = pp[0];
             loader->pp2 = pp[1];
+            loader->linear = linear_hadvance;
+          }
+
+          if ( !( subglyph->flags & USE_MY_METRICS )
+#ifdef __REACTOS__
+               || ( loader->load_flags & FT_LOAD_TT_PARENT_VERTICAL_METRICS )
+#endif
+             )
+          {
             loader->pp3 = pp[2];
             loader->pp4 = pp[3];
-
-            loader->linear   = linear_hadvance;
             loader->vadvance = linear_vadvance;
           }
 
