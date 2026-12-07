@@ -898,6 +898,8 @@ static const struct IDWriteFontFileLoaderVtbl resourcefontfileloadervtbl = {
 
 static IDWriteFontFileLoader rloader = { &resourcefontfileloadervtbl };
 
+static D2D1_BEZIER_SEGMENT g_first_outline_bezier;
+static unsigned int g_outline_bezier_count;
 static D2D1_POINT_2F g_startpoints[2];
 static int g_startpoint_count, g_outline_line_count;
 
@@ -954,6 +956,9 @@ static void WINAPI test_geometrysink_AddLines(ID2D1SimplifiedGeometrySink *iface
 static void WINAPI test_geometrysink_AddBeziers(ID2D1SimplifiedGeometrySink *iface,
     const D2D1_BEZIER_SEGMENT *beziers, UINT32 count)
 {
+    if (count && !g_outline_bezier_count)
+        g_first_outline_bezier = beziers[0];
+    g_outline_bezier_count += count;
 }
 
 static void WINAPI test_geometrysink_EndFigure(ID2D1SimplifiedGeometrySink *iface, D2D1_FIGURE_END figureEnd)
@@ -5404,6 +5409,7 @@ static void test_GetGlyphRunOutline(void)
     HRESULT hr;
     unsigned int i;
     ULONG ref;
+    static const float bezier_sizes[] = { 2048.0f, 13.5f };
 
     path = create_testfontfile(test_fontfile);
     factory = create_factory();
@@ -5576,6 +5582,34 @@ static void test_GetGlyphRunOutline(void)
     hr = IDWriteFontFace_GetGlyphRunOutline(face, 1024.0, glyphs, NULL, NULL, 1, FALSE, FALSE, &test_geomsink2);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
     CHECK_CALLED(setfillmode);
+
+    codepoint = 0x00a8;
+    hr = IDWriteFontFace_GetGlyphIndices(face, &codepoint, 1, glyphs);
+    ok(hr == S_OK && glyphs[0], "Reading the quadratic outline glyph returned %#lx, glyph %u.\n", hr, glyphs[0]);
+
+    for (i = 0; i < ARRAY_SIZE(bezier_sizes); ++i)
+    {
+        float scale = bezier_sizes[i] / 2048.0f;
+        float tolerance = 0.001f * scale;
+        const D2D1_BEZIER_SEGMENT *curve = &g_first_outline_bezier;
+
+        g_outline_bezier_count = 0;
+        SET_EXPECT(setfillmode);
+        hr = IDWriteFontFace_GetGlyphRunOutline(face, bezier_sizes[i], glyphs, NULL, NULL, 1, FALSE, FALSE,
+                &test_geomsink);
+        ok(hr == S_OK, "Reading the quadratic outline returned %#lx.\n", hr);
+        CHECK_CALLED(setfillmode);
+        ok(g_outline_bezier_count > 0, "The quadratic outline has no cubic segments.\n");
+        if (!g_outline_bezier_count) continue;
+        ok(fabsf(curve->point1.x - 714.0f * scale) < tolerance &&
+                fabsf(curve->point1.y + (2380.0f / 3.0f) * scale) < tolerance,
+                "Quadratic outline control point 1 at size %.2f is (%.6f, %.6f).\n",
+                bezier_sizes[i], curve->point1.x, curve->point1.y);
+        ok(fabsf(curve->point2.x - (2236.0f / 3.0f) * scale) < tolerance &&
+                fabsf(curve->point2.y + 731.0f * scale) < tolerance,
+                "Quadratic outline control point 2 at size %.2f is (%.6f, %.6f).\n",
+                bezier_sizes[i], curve->point2.x, curve->point2.y);
+    }
 
     IDWriteFactory_Release(factory);
     IDWriteFontFace_Release(face);
