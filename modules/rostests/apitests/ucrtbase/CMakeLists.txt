@@ -29,6 +29,7 @@ list(APPEND SOURCE
     mbstring_mbctype.c
     mbstring_plainbyteclass.c
     mbstring_stringtype.c
+    mbstring_plainkanaconv.c
     mbstring_jisconv.c
     mbstring_kanaconv.c
     mbstring_mbccase.c
