@@ -43,9 +43,70 @@ struct monitor_setting
     LONG original;
 };
 
+static void test_monitor_geometry(HKEY key, const WCHAR *path, HMONITOR monitor)
+{
+    static const struct
+    {
+        UINT orientation;
+        DWRITE_PIXEL_GEOMETRY geometry;
+    } cases[] =
+    {
+        {FE_FONTSMOOTHINGORIENTATIONRGB, DWRITE_PIXEL_GEOMETRY_RGB},
+        {FE_FONTSMOOTHINGORIENTATIONBGR, DWRITE_PIXEL_GEOMETRY_BGR},
+    };
+    IDWriteRenderingParams *params;
+    DWRITE_PIXEL_GEOMETRY actual;
+    DWORD value, size = sizeof(value);
+    UINT saved;
+    unsigned int i;
+    LONG status;
+    BOOL set;
+
+    status = RegGetValueW(HKEY_LOCAL_MACHINE, path, L"PixelStructure", RRF_RT_REG_DWORD, NULL, &value, &size);
+    if (!status && value <= DWRITE_PIXEL_GEOMETRY_BGR)
+    {
+        skip("Monitor has an explicit machine-level pixel geometry.\n");
+        return;
+    }
+    if (!SystemParametersInfoW(SPI_GETFONTSMOOTHINGORIENTATION, 0, &saved, 0))
+    {
+        skip("Cannot read the font smoothing orientation.\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        set = SystemParametersInfoW(SPI_SETFONTSMOOTHINGORIENTATION, 0, (void *)(ULONG_PTR)cases[i].orientation, 0);
+        ok(set, "Cannot set smoothing orientation %u.\n", cases[i].orientation);
+        if (set && SUCCEEDED(read_monitor_params(monitor, &params)) && params)
+        {
+            actual = IDWriteRenderingParams_GetPixelGeometry(params);
+            ok(actual == cases[i].geometry, "Default monitor geometry for orientation %u was %u.\n",
+                    cases[i].orientation, actual);
+            IDWriteRenderingParams_Release(params);
+        }
+    }
+
+    value = DWRITE_PIXEL_GEOMETRY_FLAT;
+    status = RegSetValueExW(key, L"PixelStructure", 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+    ok(!status, "Cannot set pixel geometry: %ld.\n", status);
+    if (!status && SUCCEEDED(read_monitor_params(monitor, &params)) && params)
+    {
+        actual = IDWriteRenderingParams_GetPixelGeometry(params);
+        ok(actual == DWRITE_PIXEL_GEOMETRY_FLAT, "Configured monitor geometry was %u.\n", actual);
+        IDWriteRenderingParams_Release(params);
+    }
+    set = SystemParametersInfoW(SPI_SETFONTSMOOTHINGORIENTATION, 0, (void *)(ULONG_PTR)saved, 0);
+    ok(set, "Cannot restore font smoothing orientation.\n");
+}
+
 static void test_monitor_defaults(HKEY key, const WCHAR *path, HMONITOR monitor)
 {
-    struct monitor_setting settings[] = {{.name = L"GammaLevel"}, {.name = L"EnhancedContrastLevel"}, {.name = L"ClearTypeLevel"}};
+    struct monitor_setting settings[] =
+    {
+        {.name = L"GammaLevel"}, {.name = L"EnhancedContrastLevel"},
+        {.name = L"ClearTypeLevel"}, {.name = L"PixelStructure"},
+    };
     IDWriteRenderingParams *params;
     unsigned int i;
     DWORD gamma, size = sizeof(gamma);
@@ -83,6 +144,7 @@ static void test_monitor_defaults(HKEY key, const WCHAR *path, HMONITOR monitor)
         ok(actual == 1.0f, "Default monitor ClearType level was %.9g.\n", actual);
         IDWriteRenderingParams_Release(params);
     }
+    test_monitor_geometry(key, path, monitor);
 
 restore:
     for (i = 0; i < ARRAY_SIZE(settings); ++i)

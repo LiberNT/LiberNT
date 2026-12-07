@@ -1422,12 +1422,17 @@ static HRESULT WINAPI dwritefactory_CreateMonitorRenderingParams(IDWriteFactory7
     WCHAR key[128];
     const WCHAR *device;
     IDWriteRenderingParams3 *params3 = NULL;
-    DWORD gamma = 0, contrast = 50, cleartype = 100, geometry = DWRITE_PIXEL_GEOMETRY_FLAT;
+    DWORD gamma = 0, contrast = 50, cleartype = 100, geometry = DWRITE_PIXEL_GEOMETRY_RGB;
+    UINT orientation;
     HRESULT hr;
 
     TRACE("%p, %p, %p.\n", iface, monitor, params);
     if (!params) return E_INVALIDARG;
     *params = NULL;
+
+    if (SystemParametersInfoW(SPI_GETFONTSMOOTHINGORIENTATION, 0, &orientation, 0) &&
+            orientation == FE_FONTSMOOTHINGORIENTATIONBGR)
+        geometry = DWRITE_PIXEL_GEOMETRY_BGR;
 
     if (GetMonitorInfoW(monitor, (MONITORINFO *)&info))
     {
