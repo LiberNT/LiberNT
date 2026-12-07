@@ -966,6 +966,15 @@ static BOOL validate_texture2d_desc(const D3D11_TEXTURE2D_DESC *desc, D3D_FEATUR
     }
 
 #ifdef __REACTOS__
+    if (desc->SampleDesc.Count == 1 && desc->SampleDesc.Quality
+            && ((desc->SampleDesc.Quality != D3D11_STANDARD_MULTISAMPLE_PATTERN
+            && desc->SampleDesc.Quality != D3D11_CENTER_MULTISAMPLE_PATTERN)
+            || feature_level < D3D_FEATURE_LEVEL_10_1))
+    {
+        WARN("Invalid quality %#x for a single-sample texture.\n", desc->SampleDesc.Quality);
+        return FALSE;
+    }
+
     if (feature_level < D3D_FEATURE_LEVEL_10_0 && (desc->MiscFlags & (D3D11_RESOURCE_MISC_SHARED
             | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX | D3D11_RESOURCE_MISC_SHARED_NTHANDLE)))
     {

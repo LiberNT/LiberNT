@@ -3979,9 +3979,11 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
         if (FAILED(CheckFormatSupport(input->Format, &support)) || !(support & D3D11_FORMAT_SUPPORT_MIP))
             return E_INVALIDARG;
     }
+    bool fixed_pattern = input->SampleDesc.Quality == D3D11_STANDARD_MULTISAMPLE_PATTERN
+            || input->SampleDesc.Quality == D3D11_CENTER_MULTISAMPLE_PATTERN;
     if (input->SampleDesc.Count == 1)
     {
-        if (input->SampleDesc.Quality) return E_INVALIDARG;
+        if (input->SampleDesc.Quality && (!fixed_pattern || feature_level < D3D_FEATURE_LEVEL_10_1)) return E_INVALIDARG;
     }
     else
     {
@@ -3991,8 +3993,6 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
         if (input->Format == DXGI_FORMAT_R32G8X24_TYPELESS) sample_format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
         validation = CheckMultisampleQualityLevels(sample_format, input->SampleDesc.Count, &quality_count);
         if (FAILED(validation) || !quality_count) return E_INVALIDARG;
-        bool fixed_pattern = input->SampleDesc.Quality == D3D11_STANDARD_MULTISAMPLE_PATTERN
-                || input->SampleDesc.Quality == D3D11_CENTER_MULTISAMPLE_PATTERN;
         if (fixed_pattern)
         {
             if (feature_level < D3D_FEATURE_LEVEL_10_1 || input->SampleDesc.Count > 16
