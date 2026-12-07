@@ -90,6 +90,7 @@ list(APPEND SOURCE
     mbstring_count.c
     mbstring_plaincount.c
     mbstring_plainlength.c
+    mbstring_plainnlength.c
     mbstring_to_mbc.c
     mbstring_to_mbb.c
     mbstring_plaincharconv.c
