@@ -174,6 +174,7 @@ list(APPEND SOURCE
     SetWindowPlacement.c
     SharedInputLanguage.c
     ShellHookDestroy.c
+    SizeMoveTrack.c
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
     SetWindowPosZOrder.c

@@ -246,6 +246,16 @@ DefWndStartSizeMove(PWND Wnd, WPARAM wParam, POINT *capturePoint)
     return hittest;
 }
 
+static LONG
+IntClampToLong(LONGLONG Value)
+{
+    if (Value > MAXLONG)
+        return MAXLONG;
+    if (Value < (LONG)MINLONG)
+        return (LONG)MINLONG;
+    return (LONG)Value;
+}
+
 //
 //  System Command Size and Move
 //
@@ -356,23 +366,23 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
 
    if (ON_LEFT_BORDER(hittest))
    {
-      mouseRect.left  = max( mouseRect.left, sizingRect.right-maxTrack.x+capturePoint.x-sizingRect.left );
-      mouseRect.right = min( mouseRect.right, sizingRect.right-minTrack.x+capturePoint.x-sizingRect.left );
+      mouseRect.left  = max( mouseRect.left, IntClampToLong((LONGLONG)sizingRect.right-maxTrack.x+capturePoint.x-sizingRect.left) );
+      mouseRect.right = min( mouseRect.right, IntClampToLong((LONGLONG)sizingRect.right-minTrack.x+capturePoint.x-sizingRect.left) );
    }
    else if (ON_RIGHT_BORDER(hittest))
    {
-      mouseRect.left  = max( mouseRect.left, sizingRect.left+minTrack.x+capturePoint.x-sizingRect.right );
-      mouseRect.right = min( mouseRect.right, sizingRect.left+maxTrack.x+capturePoint.x-sizingRect.right );
+      mouseRect.left  = max( mouseRect.left, IntClampToLong((LONGLONG)sizingRect.left+minTrack.x+capturePoint.x-sizingRect.right) );
+      mouseRect.right = min( mouseRect.right, IntClampToLong((LONGLONG)sizingRect.left+maxTrack.x+capturePoint.x-sizingRect.right) );
    }
    if (ON_TOP_BORDER(hittest))
    {
-      mouseRect.top    = max( mouseRect.top, sizingRect.bottom-maxTrack.y+capturePoint.y-sizingRect.top );
-      mouseRect.bottom = min( mouseRect.bottom,sizingRect.bottom-minTrack.y+capturePoint.y-sizingRect.top);
+      mouseRect.top    = max( mouseRect.top, IntClampToLong((LONGLONG)sizingRect.bottom-maxTrack.y+capturePoint.y-sizingRect.top) );
+      mouseRect.bottom = min( mouseRect.bottom, IntClampToLong((LONGLONG)sizingRect.bottom-minTrack.y+capturePoint.y-sizingRect.top) );
    }
    else if (ON_BOTTOM_BORDER(hittest))
    {
-      mouseRect.top    = max( mouseRect.top, sizingRect.top+minTrack.y+capturePoint.y-sizingRect.bottom );
-      mouseRect.bottom = min( mouseRect.bottom, sizingRect.top+maxTrack.y+capturePoint.y-sizingRect.bottom );
+      mouseRect.top    = max( mouseRect.top, IntClampToLong((LONGLONG)sizingRect.top+minTrack.y+capturePoint.y-sizingRect.bottom) );
+      mouseRect.bottom = min( mouseRect.bottom, IntClampToLong((LONGLONG)sizingRect.top+maxTrack.y+capturePoint.y-sizingRect.bottom) );
    }
 
    hdc = UserGetDCEx( pWndParent, 0, DCX_CACHE );
@@ -502,6 +512,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
              UserDrawMovingFrame(hdc, &sizingRect, thickframe);
       }
 
+      /* FIXME: a sizing or moving key only moves the cursor; the window follows on the next WM_MOUSEMOVE, not on the key itself */
       if (msg.message == WM_KEYDOWN)
       {
           UserSetCursorPos(pt.x, pt.y, 0, 0, FALSE);
