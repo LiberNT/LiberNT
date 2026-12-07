@@ -3210,6 +3210,15 @@ NTSTATUS
 DxgkGpuVaInitializePageTablePool(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkGpuVaMarkProcessTablesLost(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process);
+
+VOID
+DxgkMarkAdapterProcessTablesLost(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkGpuVaRestorePagingProcess(
     _In_ PDXGKRNL_ADAPTER Adapter);
