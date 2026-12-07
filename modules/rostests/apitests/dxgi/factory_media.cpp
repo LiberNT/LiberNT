@@ -209,6 +209,12 @@ START_TEST(factory_media)
                     Hr = Chain->Present(0, 0);
                     ok(Hr == S_OK, "format %u flags %#x count %u: Present returned %#lx\n",
                             Desc.Format, Desc.Flags, Count, Hr);
+                    Hr = Chain->Present(0, DXGI_PRESENT_USE_DURATION);
+                    ok(Hr == S_OK, "format %u flags %#x count %u: Present with a duration returned %#lx\n",
+                            Desc.Format, Desc.Flags, Count, Hr);
+                    Hr = Chain->Present(1, DXGI_PRESENT_USE_DURATION);
+                    ok(Hr == S_OK, "format %u flags %#x count %u: Present with a duration and interval 1 returned %#lx\n",
+                            Desc.Format, Desc.Flags, Count, Hr);
                     Chain->Release();
                     Chain = NULL;
                 }
@@ -217,7 +223,12 @@ START_TEST(factory_media)
                 ok(Hr == Cases[i].Composition, "format %u flags %#x count %u: composition swap chain returned %#lx\n",
                         Desc.Format, Desc.Flags, Count, Hr);
                 if (Chain)
+                {
+                    Hr = Chain->Present(0, DXGI_PRESENT_USE_DURATION);
+                    ok(Hr == S_OK, "format %u flags %#x count %u: composition Present with a duration returned %#lx\n",
+                            Desc.Format, Desc.Flags, Count, Hr);
                     Chain->Release();
+                }
             }
         }
     }
