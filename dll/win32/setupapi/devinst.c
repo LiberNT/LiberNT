@@ -7766,6 +7766,7 @@ InstallDriverClass(
                                            ARRAYSIZE(SectionName), NULL, NULL) ||
         SetupGetLineCountW(SelectedDriver->InfFileDetails->hInf, SectionName) == -1)
     {
+        /* TODO: name the class key of a package whose class is not installed and that has no ClassInstall32 */
         return TRUE;
     }
 
