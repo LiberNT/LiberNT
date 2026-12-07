@@ -58,6 +58,7 @@ SoftGpuDdiCreateProcess(
 {
     PSOFTGPU_DEVICE  Device = (PSOFTGPU_DEVICE)hAdapter;
     PSOFTGPU_PROCESS Process;
+    KIRQL            OldIrql;
 
     if (Device == NULL || Device->Magic != SOFTGPU_DEVICE_MAGIC ||
         pCreateProcess == NULL)
@@ -78,6 +79,10 @@ SoftGpuDdiCreateProcess(
     Process->Magic        = SOFTGPU_PROCESS_MAGIC;
     Process->hDxgkProcess = pCreateProcess->hDxgkProcess;
     Process->Adapter      = Device;
+
+    KeAcquireSpinLock(&Device->FenceLock, &OldIrql);
+    InsertTailList(&Device->ProcessListHead, &Process->ListEntry);
+    KeReleaseSpinLock(&Device->FenceLock, OldIrql);
 
     /* Hand the tracked cookie back as the miniport process handle. */
     pCreateProcess->hKmdProcess = (HANDLE)Process;
@@ -130,6 +135,7 @@ SoftGpuDdiDestroyProcess(
 
     Process->Magic = 0xDEAD2607UL;
     Process->Adapter = NULL;
+    RemoveEntryList(&Process->ListEntry);
     SoftGpuGpuVaRootClear(&Process->Root);
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
 
@@ -202,6 +208,7 @@ SoftGpuDdiSetRootPageTable(
     PSOFTGPU_KMD_DEVICE KmdDevice;
     PSOFTGPU_PROCESS    Process;
     KIRQL               OldIrql;
+    ULONGLONG           RootPhysical;
 
     if (Device == NULL || Device->Magic != SOFTGPU_DEVICE_MAGIC ||
         pSetPageTable == NULL)
@@ -214,9 +221,14 @@ SoftGpuDdiSetRootPageTable(
            pSetPageTable->Address.SegmentOffset,
            pSetPageTable->NumEntries);
 
-    /* SegmentId 0 is a physical page-table address in CPU_VIRTUAL mode. */
-    if (pSetPageTable->Address.SegmentId != 0)
+    if (!SoftGpuPageTableAddressToPhysical(Device,
+                                           pSetPageTable->Address.SegmentId,
+                                           pSetPageTable->Address.SegmentOffset,
+                                           (ULONGLONG)pSetPageTable->NumEntries * SOFTGPU_BYTES_PER_PTE,
+                                           &RootPhysical))
+    {
         return;
+    }
 
     Context = (PSOFTGPU_CONTEXT)pSetPageTable->hContext;
     /*
@@ -246,10 +258,10 @@ SoftGpuDdiSetRootPageTable(
         return;
     }
     SoftGpuGpuVaRootProgram(&Context->Root,
-                            pSetPageTable->Address.SegmentOffset,
+                            RootPhysical,
                             pSetPageTable->NumEntries);
     SoftGpuGpuVaRootProgram(&Process->Root,
-                            pSetPageTable->Address.SegmentOffset,
+                            RootPhysical,
                             pSetPageTable->NumEntries);
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
 }
