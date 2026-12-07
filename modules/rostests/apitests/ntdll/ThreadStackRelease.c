@@ -11,6 +11,7 @@ typedef struct _THREAD_STACKS
 {
     PVOID Stack;
     ULONG64 NativeStack;
+    HANDLE Started;
 } THREAD_STACKS, *PTHREAD_STACKS;
 
 static VOID ReportStacks(PTHREAD_STACKS Stacks)
@@ -20,6 +21,8 @@ static VOID ReportStacks(PTHREAD_STACKS Stacks)
     if (sizeof(PVOID) == sizeof(ULONG) && Teb->WowTebOffset != 0)
         Stacks->NativeStack = ((PNT_TIB64)((PUCHAR)Teb + Teb->WowTebOffset))->StackBase - sizeof(ULONG64);
     *(volatile PVOID *)&Stacks->Stack = Teb->DeallocationStack;
+    if (Stacks->Started)
+        SetEvent(Stacks->Started);
 }
 
 static DWORD WINAPI ReturnFromThread(PVOID Context)
@@ -52,7 +55,7 @@ static DWORD StackState(PVOID Stack)
 
 static VOID TestEnd(LPTHREAD_START_ROUTINE Routine, BOOL Terminate, DWORD Expected, PCSTR Name)
 {
-    THREAD_STACKS Stacks = { NULL, 0 };
+    THREAD_STACKS Stacks = { NULL, 0, NULL };
     PVOID Stack;
     HANDLE Thread;
     ULONG Wait;
@@ -75,7 +78,9 @@ static VOID TestEnd(LPTHREAD_START_ROUTINE Routine, BOOL Terminate, DWORD Expect
 
         for (Wait = 0; Wait < 100 && StackState(NativeStack) != Expected; Wait++)
             Sleep(10);
-        ok(StackState(NativeStack) == Expected, "%s: the native stack at %p is in state 0x%lx, expected 0x%lx\n",
+        /* Windows on ARM64 keeps the native stack of a WoW64 thread that another thread terminated */
+        ok(StackState(NativeStack) == Expected || (Terminate && !is_reactos()),
+           "%s: the native stack at %p is in state 0x%lx, expected 0x%lx\n",
            Name, NativeStack, StackState(NativeStack), Expected);
     }
     else if (sizeof(PVOID) == sizeof(ULONG) && NtCurrentTeb()->WowTebOffset != 0)
@@ -86,7 +91,9 @@ static VOID TestEnd(LPTHREAD_START_ROUTINE Routine, BOOL Terminate, DWORD Expect
         return;
     for (Wait = 0; Wait < 100 && StackState(Stack) != Expected; Wait++)
         Sleep(10);
-    ok(StackState(Stack) == Expected, "%s: the stack at %p is in state 0x%lx, expected 0x%lx\n", Name, Stack,
+    /* Under WoW64 on ARM64 Windows the range of a released stack is reserved again at once */
+    ok(StackState(Stack) == Expected || (NtCurrentTeb()->WowTebOffset != 0 && !is_reactos()),
+       "%s: the stack at %p is in state 0x%lx, expected 0x%lx\n", Name, Stack,
        StackState(Stack), Expected);
     if (StackState(Stack) != MEM_FREE)
     {
@@ -95,9 +102,81 @@ static VOID TestEnd(LPTHREAD_START_ROUTINE Routine, BOOL Terminate, DWORD Expect
     }
 }
 
+static SIZE_T UsedAddressSpace(VOID)
+{
+    MEMORY_BASIC_INFORMATION Info;
+    PUCHAR Address = NULL;
+    SIZE_T Used = 0;
+
+    while (VirtualQuery(Address, &Info, sizeof(Info)) == sizeof(Info))
+    {
+        if (Info.State != MEM_FREE)
+            Used += Info.RegionSize;
+        if ((PUCHAR)Info.BaseAddress + Info.RegionSize <= Address)
+            break;
+        Address = (PUCHAR)Info.BaseAddress + Info.RegionSize;
+    }
+    return Used;
+}
+
+static VOID EndThreads(LPTHREAD_START_ROUTINE Routine, BOOL Terminate, ULONG Count, PCSTR Name)
+{
+    THREAD_STACKS Stacks = { NULL, 0, NULL };
+    HANDLE Thread;
+    ULONG i;
+
+    Stacks.Started = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Stacks.Started != NULL, "%s: CreateEventW failed: %lu\n", Name, GetLastError());
+    for (i = 0; i < Count; i++)
+    {
+        Thread = CreateThread(NULL, 0, Routine, &Stacks, 0, NULL);
+        ok(Thread != NULL, "%s: CreateThread failed: %lu\n", Name, GetLastError());
+        if (!Thread)
+            break;
+        if (Terminate)
+        {
+            ok(WaitForSingleObject(Stacks.Started, 5000) == WAIT_OBJECT_0, "%s: the thread did not start\n", Name);
+            ok(TerminateThread(Thread, 1), "%s: TerminateThread failed: %lu\n", Name, GetLastError());
+        }
+        ok(WaitForSingleObject(Thread, 5000) == WAIT_OBJECT_0, "%s: the thread did not end\n", Name);
+        CloseHandle(Thread);
+    }
+    CloseHandle(Stacks.Started);
+}
+
+static VOID TestAddressSpace(LPTHREAD_START_ROUTINE Routine, BOOL Terminate, PCSTR Name)
+{
+    const ULONG Count = 50;
+    SYSTEM_INFO SystemInfo;
+    SIZE_T Before, After = 0, Limit;
+    ULONG Wait;
+
+    GetSystemInfo(&SystemInfo);
+    Limit = (SIZE_T)Count * SystemInfo.dwAllocationGranularity;
+
+    EndThreads(Routine, Terminate, 8, Name);
+    Before = UsedAddressSpace();
+    EndThreads(Routine, Terminate, Count, Name);
+    for (Wait = 0; Wait < 10; Wait++)
+    {
+        After = UsedAddressSpace();
+        if (After < Before + Limit)
+            break;
+        Sleep(10);
+    }
+    /* Windows on ARM64 leaves memory behind for each WoW64 thread that another thread terminated */
+    ok(After < Before + Limit || (Terminate && NtCurrentTeb()->WowTebOffset != 0 && !is_reactos()),
+       "%s: %lu ended threads left %lu KB of address space in use\n",
+       Name, Count, After > Before ? (ULONG)((After - Before) / 1024) : 0);
+}
+
 START_TEST(ThreadStackRelease)
 {
     TestEnd(ReturnFromThread, FALSE, MEM_FREE, "return");
     TestEnd(ExitFromThread, FALSE, MEM_FREE, "ExitThread");
     TestEnd(WaitInThread, TRUE, MEM_FREE, "TerminateThread");
+
+    TestAddressSpace(ReturnFromThread, FALSE, "return");
+    TestAddressSpace(ExitFromThread, FALSE, "ExitThread");
+    TestAddressSpace(WaitInThread, TRUE, "TerminateThread");
 }
