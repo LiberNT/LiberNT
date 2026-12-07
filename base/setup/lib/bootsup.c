@@ -24,6 +24,7 @@ extern BOOLEAN IsUnattendedSetup; // HACK
 
 #include "bootsup.h"
 #include "bcdpart.h"
+#include "efiboot.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -234,7 +235,6 @@ InstallMbrBootCodeToDisk(
 #define EFI_BOOT_ORDER_MAX              512
 #define EFI_BOOT_OPTION_SEARCH_MAX      0x1000
 #define EFI_BOOT_MANAGER_DESCRIPTION    L"LiberNT Boot Manager"
-#define EFI_BOOT_MANAGER_FILE           L"\\EFI\\LiberNT\\Boot\\bootmgfw.efi"
 #define EFI_WINDOWS_BOOT_MANAGER_FILE   L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi"
 #define EFI_HOST_SETUP_DIRECTORY        L"EFI\\LiberNT\\Setup"
 #define EFI_HOST_SETUP_MANAGER_FILE     L"\\EFI\\LiberNT\\Setup\\bootmgfw.efi"
@@ -250,169 +250,6 @@ InstallMbrBootCodeToDisk(
 
 static GUID EfiGlobalVariableGuid = {0x8BE4DF61, 0x93CA, 0x11D2, {0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C}};
 
-static
-BOOLEAN
-AreFilesIdentical(
-    _In_ PCWSTR FirstPath,
-    _In_ PCWSTR SecondPath)
-{
-    HANDLE FirstFile, FirstSection, SecondFile, SecondSection;
-    PVOID FirstBase, SecondBase;
-    ULONG FirstSize, SecondSize;
-    BOOLEAN Identical = FALSE;
-
-    if (!NT_SUCCESS(OpenAndMapFile(NULL, FirstPath, &FirstFile, &FirstSize, &FirstSection, &FirstBase, FALSE)))
-        return FALSE;
-
-    if (NT_SUCCESS(OpenAndMapFile(NULL, SecondPath, &SecondFile, &SecondSize, &SecondSection, &SecondBase, FALSE)))
-    {
-        Identical = (FirstSize == SecondSize) && RtlEqualMemory(FirstBase, SecondBase, FirstSize);
-        UnMapAndCloseFile(SecondFile, SecondSection, SecondBase);
-    }
-
-    UnMapAndCloseFile(FirstFile, FirstSection, FirstBase);
-    return Identical;
-}
-
-static
-VOID
-GetEfiLoaderSourceDir(
-    _In_ PCUNICODE_STRING SourceRootPath,
-    _Out_writes_(Chars) PWSTR SrcDir,
-    _In_ SIZE_T Chars)
-{
-    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\Setup");
-    UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"SystemPartition");
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    HANDLE KeyHandle;
-    NTSTATUS Status;
-    ULONG Length;
-    union
-    {
-        KEY_VALUE_PARTIAL_INFORMATION Info;
-        UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + MAX_PATH * sizeof(WCHAR)];
-    } Value;
-
-    CombinePaths(SrcDir, Chars, 2, SourceRootPath->Buffer, L"efi\\boot");
-    if (DoesDirExist(NULL, SrcDir))
-        return;
-
-    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    if (!NT_SUCCESS(NtOpenKey(&KeyHandle, KEY_QUERY_VALUE, &ObjectAttributes)))
-        return;
-
-    Status = NtQueryValueKey(KeyHandle, &ValueName, KeyValuePartialInformation,
-                             &Value, sizeof(Value) - sizeof(WCHAR), &Length);
-    NtClose(KeyHandle);
-    if (!NT_SUCCESS(Status) || Value.Info.Type != REG_SZ || Value.Info.DataLength < sizeof(WCHAR))
-        return;
-
-    ((PWCHAR)Value.Info.Data)[Value.Info.DataLength / sizeof(WCHAR)] = UNICODE_NULL;
-    CombinePaths(SrcDir, Chars, 2, (PCWSTR)Value.Info.Data, L"EFI\\BOOT");
-}
-
-static
-NTSTATUS
-InstallEfiLoaderFiles(
-    _In_ PCUNICODE_STRING SystemRootPath,
-    _In_ PCUNICODE_STRING SourceRootPath,
-    _In_ BOOLEAN KeepForeignFiles,
-    _Out_opt_ PBOOLEAN ForeignFilesKept)
-{
-    NTSTATUS Status;
-    UNICODE_STRING Name;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK IoStatusBlock;
-    HANDLE DirectoryHandle;
-    BOOLEAN RestartScan = TRUE;
-    WCHAR SrcDir[MAX_PATH];
-    WCHAR DstDir[MAX_PATH];
-    WCHAR SrcPath[MAX_PATH];
-    WCHAR DstPath[MAX_PATH];
-    WCHAR FileName[MAX_PATH];
-    WCHAR OwnManagerPath[MAX_PATH];
-    union
-    {
-        FILE_DIRECTORY_INFORMATION Info;
-        UCHAR Buffer[sizeof(FILE_DIRECTORY_INFORMATION) + MAX_PATH * sizeof(WCHAR)];
-    } Entry;
-
-    if (ForeignFilesKept)
-        *ForeignFilesKept = FALSE;
-
-    GetEfiLoaderSourceDir(SourceRootPath, SrcDir, ARRAYSIZE(SrcDir));
-    CombinePaths(DstDir, ARRAYSIZE(DstDir), 2, SystemRootPath->Buffer, L"EFI\\BOOT");
-    CombinePaths(OwnManagerPath, ARRAYSIZE(OwnManagerPath), 2, SystemRootPath->Buffer, &EFI_BOOT_MANAGER_FILE[1]);
-
-    RtlInitUnicodeString(&Name, SrcDir);
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &Name,
-                               OBJ_CASE_INSENSITIVE,
-                               NULL,
-                               NULL);
-    Status = NtOpenFile(&DirectoryHandle,
-                        FILE_LIST_DIRECTORY | SYNCHRONIZE,
-                        &ObjectAttributes,
-                        &IoStatusBlock,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE,
-                        FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
-    if (!NT_SUCCESS(Status))
-    {
-        if (Status != STATUS_OBJECT_NAME_NOT_FOUND && Status != STATUS_OBJECT_PATH_NOT_FOUND)
-            DPRINT1("NtOpenFile(%S) failed (Status 0x%08lx)\n", SrcDir, Status);
-        return STATUS_SUCCESS;
-    }
-
-    Status = SetupCreateDirectory(DstDir);
-    while (NT_SUCCESS(Status))
-    {
-        Status = NtQueryDirectoryFile(DirectoryHandle,
-                                      NULL,
-                                      NULL,
-                                      NULL,
-                                      &IoStatusBlock,
-                                      &Entry,
-                                      sizeof(Entry),
-                                      FileDirectoryInformation,
-                                      TRUE,
-                                      NULL,
-                                      RestartScan);
-        if (Status == STATUS_NO_MORE_FILES)
-        {
-            Status = STATUS_SUCCESS;
-            break;
-        }
-        if (!NT_SUCCESS(Status))
-            break;
-
-        RestartScan = FALSE;
-        if (Entry.Info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            continue;
-
-        RtlStringCchCopyNW(FileName, ARRAYSIZE(FileName),
-                           Entry.Info.FileName,
-                           Entry.Info.FileNameLength / sizeof(WCHAR));
-        CombinePaths(SrcPath, ARRAYSIZE(SrcPath), 2, SrcDir, FileName);
-        CombinePaths(DstPath, ARRAYSIZE(DstPath), 2, DstDir, FileName);
-
-        if (KeepForeignFiles &&
-            DoesFileExist(NULL, DstPath) &&
-            !AreFilesIdentical(DstPath, OwnManagerPath))
-        {
-            DPRINT1("Keep %S, which belongs to another operating system\n", DstPath);
-            if (ForeignFilesKept)
-                *ForeignFilesKept = TRUE;
-            continue;
-        }
-
-        DPRINT1("Copy: %S ==> %S\n", SrcPath, DstPath);
-        Status = SetupCopyFile(SrcPath, DstPath, FALSE);
-    }
-
-    NtClose(DirectoryHandle);
-    return Status;
-}
-
 #define BCD_BOOTMGR_OBJECT          L"{9dea862c-5cdd-4e70-acc1-f32b344d4795}"
 #define BCD_OSLOADER_OBJECT         L"{354fa6e5-5e45-49af-91bf-1fd2754e470a}"
 #define BCD_APPLICATION_DEVICE      L"11000001"
@@ -423,7 +260,6 @@ InstallEfiLoaderFiles(
 #define BCD_MAX_KEPT_ENTRIES        32
 #define BCD_MAX_NEW_ID_TRIES        16
 #define BCD_TEMPLATE_PATH           L"Windows\\System32\\config\\BCD-Template"
-#define BCD_BOOT_MANAGER_PATTERN    L"boot*.efi"
 #define BCD_RELATIVE_PARTITION      L"partition("
 #define BCD_SCSI_ADAPTER            L"scsi("
 #define BCD_SCSI_DISK               L")disk("
@@ -1766,21 +1602,9 @@ InstallBcdFromTemplate(
     _Out_opt_ PBOOLEAN FirmwareEntry,
     _Out_ PNTSTATUS Status)
 {
-    static UNICODE_STRING Pattern = RTL_CONSTANT_STRING(BCD_BOOT_MANAGER_PATTERN);
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    IO_STATUS_BLOCK IoStatusBlock;
-    UNICODE_STRING Name;
     WCHAR TemplatePath[MAX_PATH];
-    WCHAR SrcDir[MAX_PATH];
     WCHAR BootManagerPath[MAX_PATH];
-    WCHAR FileName[MAX_PATH];
-    HANDLE DirectoryHandle;
     NTSTATUS EntryStatus;
-    union
-    {
-        FILE_DIRECTORY_INFORMATION Info;
-        UCHAR Buffer[sizeof(FILE_DIRECTORY_INFORMATION) + MAX_PATH * sizeof(WCHAR)];
-    } Entry;
 
     *Status = STATUS_SUCCESS;
     if (FirmwareEntry)
@@ -1790,29 +1614,12 @@ InstallBcdFromTemplate(
     if (!DoesFileExist(NULL, TemplatePath))
         return FALSE;
 
-    GetEfiLoaderSourceDir(SourceRootPath, SrcDir, ARRAYSIZE(SrcDir));
-    RtlInitUnicodeString(&Name, SrcDir);
-    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
-    *Status = NtOpenFile(&DirectoryHandle,
-                         FILE_LIST_DIRECTORY | SYNCHRONIZE,
-                         &ObjectAttributes,
-                         &IoStatusBlock,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE,
-                         FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
-    if (!NT_SUCCESS(*Status))
+    GetEfiBootManagerSource(SourceRootPath, BootManagerPath, ARRAYSIZE(BootManagerPath));
+    if (!DoesFileExist(NULL, BootManagerPath))
+    {
+        *Status = STATUS_OBJECT_NAME_NOT_FOUND;
         return TRUE;
-
-    *Status = NtQueryDirectoryFile(DirectoryHandle, NULL, NULL, NULL, &IoStatusBlock,
-                                   &Entry, sizeof(Entry), FileDirectoryInformation,
-                                   TRUE, &Pattern, TRUE);
-    NtClose(DirectoryHandle);
-    if (!NT_SUCCESS(*Status))
-        return TRUE;
-
-    RtlStringCchCopyNW(FileName, ARRAYSIZE(FileName),
-                       Entry.Info.FileName,
-                       Entry.Info.FileNameLength / sizeof(WCHAR));
-    CombinePaths(BootManagerPath, ARRAYSIZE(BootManagerPath), 2, SrcDir, FileName);
+    }
 
     *Status = InstallBcdStore(SystemRootPath, TemplatePath, BootManagerPath, DestinationArcPath, FALSE);
     if (!NT_SUCCESS(*Status))
@@ -1838,14 +1645,14 @@ InstallEfiSystemPartition(
     _In_ ULONG_PTR Options)
 {
     NTSTATUS Status;
-    WCHAR SrcDir[MAX_PATH];
+    WCHAR BootManagerPath[MAX_PATH];
     WCHAR TemplatePath[MAX_PATH];
     BOOLEAN FallbackKept, FirmwareEntry;
 
-    GetEfiLoaderSourceDir(SourceRootPath, SrcDir, ARRAYSIZE(SrcDir));
-    if (!DoesDirExist(NULL, SrcDir))
+    GetEfiBootManagerSource(SourceRootPath, BootManagerPath, ARRAYSIZE(BootManagerPath));
+    if (!DoesFileExist(NULL, BootManagerPath))
     {
-        DPRINT1("No EFI loader in %S\n", SrcDir);
+        DPRINT1("No UEFI boot manager in %S\n", BootManagerPath);
         return STATUS_NOT_FOUND;
     }
 
