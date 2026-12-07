@@ -1164,7 +1164,7 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
     return TRUE;
 }
 
-static int get_cff_grayscale_darkening(FT_Face face, unsigned int sampling,
+static int get_cff_grayscale_darkening(FT_Face face, unsigned int glyph, unsigned int sampling,
         BOOL gridfit, BOOL transformed, float emsize)
 {
 #ifdef __REACTOS__
@@ -1175,7 +1175,7 @@ static int get_cff_grayscale_darkening(FT_Face face, unsigned int sampling,
     if ((sampling != DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC &&
             sampling != DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED &&
             sampling != DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN) || gridfit || transformed ||
-            !FT_Get_CFF_Standard_Vertical_Width(face, &stem_width, &units_per_em))
+            !FT_Get_CFF_Standard_Vertical_Width(face, glyph, &stem_width, &units_per_em))
         return -1;
 
     width = emsize * (stem_width > 0 ? (float)stem_width / units_per_em : 52.0f / 1024.0f);
@@ -1281,7 +1281,7 @@ static NTSTATUS get_glyph_bbox(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
-    darkening = get_cff_grayscale_darkening(face, params->rounding, params->gridfit, needs_transform, params->emsize);
+    darkening = get_cff_grayscale_darkening(face, params->glyph, params->rounding, params->gridfit, needs_transform, params->emsize);
     prescaled = darkening >= 0 && freetype_set_face_size(face, params->emsize * grid.horizontal);
     if (!prescaled && !freetype_set_face_size(face, params->emsize))
         return STATUS_UNSUCCESSFUL;
@@ -1598,7 +1598,7 @@ static NTSTATUS get_glyph_bitmap(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
-    darkening = get_cff_grayscale_darkening(face, params->sampling, params->gridfit, needs_transform, params->emsize);
+    darkening = get_cff_grayscale_darkening(face, params->glyph, params->sampling, params->gridfit, needs_transform, params->emsize);
     prescaled = darkening >= 0 && freetype_set_face_size(face, params->emsize * 4.0f);
     if (!prescaled && !freetype_set_face_size(face, params->emsize))
         return STATUS_UNSUCCESSFUL;

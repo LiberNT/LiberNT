@@ -6164,32 +6164,19 @@ unregister_loader:
     IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
 }
 
-static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
+struct cff_grayscale_case
 {
-    static const struct
-    {
-        UINT32 character;
-        FLOAT emsize, origin_x, origin_y;
-        BOOL downsampled;
-        RECT bounds;
-        unsigned int x, y;
-        BYTE alpha;
-    }
-    cases[] =
-    {
-        {0xe000, 18.0f, 0.0f, 0.0f, FALSE, {1, -7, 7, 0}, 4, 1, 191},
-        {0xe000, 32.0f, -0.75f, -0.75f, FALSE, {1, -14, 10, 0}, 7, 1, 255},
-        {0xe000, 32.0f, -0.25f, -0.25f, FALSE, {1, -14, 11, 0}, 8, 2, 175},
-        {0xe000, 32.0f, 0.25f, 0.25f, FALSE, {2, -13, 11, 1}, 7, 1, 255},
-        {0xe000, 40.0f, 0.625f, 0.625f, FALSE, {3, -16, 14, 1}, 9, 1, 223},
-        {0xe003, 24.0f, 0.03125f, -0.46875f, FALSE, {0, -13, 7, 0}, 6, 1, 128},
-        {0xe003, 24.0f, 0.03125f, 0.03125f, FALSE, {0, -12, 7, 0}, 6, 1, 128},
-        {0xe000, 18.0f, 0.0f, 0.0f, TRUE, {1, -7, 7, 0}, 4, 1, 191},
-        {0xe000, 32.0f, -0.75f, -0.75f, TRUE, {1, -14, 10, 0}, 8, 1, 128},
-        {0xe000, 32.0f, -0.25f, -0.25f, TRUE, {2, -13, 11, 0}, 7, 1, 255},
-        {0xe000, 32.0f, 0.25f, 0.25f, TRUE, {2, -13, 11, 1}, 8, 1, 128},
-        {0xe000, 44.0f, 0.875f, 0.875f, TRUE, {4, -17, 15, 1}, 10, 1, 128},
-    };
+    UINT32 character;
+    FLOAT emsize, origin_x, origin_y;
+    BOOL downsampled;
+    RECT bounds;
+    unsigned int x, y;
+    BYTE alpha;
+};
+
+static void check_cff_grayscale_darkening(IDWriteFactory3 *factory, DWRITE_FONT_FACE_TYPE type,
+        unsigned int resource_id, unsigned int face_index, const struct cff_grayscale_case *cases, unsigned int count)
+{
     const FLOAT advance = 0.0f;
     DWRITE_GLYPH_RUN run = {0};
     IDWriteGlyphRunAnalysis *analysis;
@@ -6201,7 +6188,7 @@ static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
     HRSRC resource;
     HRESULT hr;
 
-    resource = FindResourceW(NULL, MAKEINTRESOURCEW(17), (LPCWSTR)RT_RCDATA);
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(resource_id), (LPCWSTR)RT_RCDATA);
     ok(!!resource, "CFF stem fixture is missing.\n");
     if (!resource) return;
     hr = IDWriteFactory3_RegisterFontFileLoader(factory, &rloader);
@@ -6210,8 +6197,7 @@ static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
     hr = IDWriteFactory3_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
     ok(hr == S_OK, "Opening the CFF stem fixture returned %#lx.\n", hr);
     if (FAILED(hr)) goto unregister_loader;
-    hr = IDWriteFactory3_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_CFF, 1, &file, 0,
-            DWRITE_FONT_SIMULATIONS_NONE, &face);
+    hr = IDWriteFactory3_CreateFontFace(factory, type, 1, &file, face_index, DWRITE_FONT_SIMULATIONS_NONE, &face);
     IDWriteFontFile_Release(file);
     ok(hr == S_OK, "Creating the CFF stem fixture face returned %#lx.\n", hr);
     if (FAILED(hr)) goto unregister_loader;
@@ -6220,7 +6206,7 @@ static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
     run.glyphCount = 1;
     run.glyphIndices = &glyph;
     run.glyphAdvances = &advance;
-    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    for (i = 0; i < count; ++i)
     {
         RECT bounds;
         unsigned int width = cases[i].bounds.right - cases[i].bounds.left;
@@ -6255,6 +6241,38 @@ static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
     IDWriteFontFace_Release(face);
 unregister_loader:
     IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
+}
+
+static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
+{
+    static const struct cff_grayscale_case name_keyed[] =
+    {
+        {0xe000, 18.0f, 0.0f, 0.0f, FALSE, {1, -7, 7, 0}, 4, 1, 191},
+        {0xe000, 32.0f, -0.75f, -0.75f, FALSE, {1, -14, 10, 0}, 7, 1, 255},
+        {0xe000, 32.0f, -0.25f, -0.25f, FALSE, {1, -14, 11, 0}, 8, 2, 175},
+        {0xe000, 32.0f, 0.25f, 0.25f, FALSE, {2, -13, 11, 1}, 7, 1, 255},
+        {0xe000, 40.0f, 0.625f, 0.625f, FALSE, {3, -16, 14, 1}, 9, 1, 223},
+        {0xe003, 24.0f, 0.03125f, -0.46875f, FALSE, {0, -13, 7, 0}, 6, 1, 128},
+        {0xe003, 24.0f, 0.03125f, 0.03125f, FALSE, {0, -12, 7, 0}, 6, 1, 128},
+        {0xe000, 18.0f, 0.0f, 0.0f, TRUE, {1, -7, 7, 0}, 4, 1, 191},
+        {0xe000, 32.0f, -0.75f, -0.75f, TRUE, {1, -14, 10, 0}, 8, 1, 128},
+        {0xe000, 32.0f, -0.25f, -0.25f, TRUE, {2, -13, 11, 0}, 7, 1, 255},
+        {0xe000, 32.0f, 0.25f, 0.25f, TRUE, {2, -13, 11, 1}, 8, 1, 128},
+        {0xe000, 44.0f, 0.875f, 0.875f, TRUE, {4, -17, 15, 1}, 10, 1, 128},
+    };
+    static const struct cff_grayscale_case subfonts[] =
+    {
+        {0xe000, 32.0f, 0.03125f, 0.03125f, FALSE, {3, -13, 10, 0}, 6, 1, 128},
+        {0xe001, 32.0f, 0.03125f, 0.03125f, FALSE, {3, -13, 11, 0}, 6, 1, 239},
+        {0xe002, 32.0f, 0.53125f, -0.46875f, FALSE, {3, -14, 11, 0}, 0, 1, 128},
+        {0xe001, 36.0f, -0.25f, 0.125f, FALSE, {2, -15, 12, 1}, 8, 1, 239},
+        {0xe000, 32.0f, 0.03125f, 0.03125f, TRUE, {3, -13, 10, 0}, 6, 1, 128},
+        {0xe001, 32.0f, 0.03125f, 0.03125f, TRUE, {3, -13, 11, 0}, 6, 1, 255},
+    };
+
+    check_cff_grayscale_darkening(factory, DWRITE_FONT_FACE_TYPE_CFF, 17, 0, name_keyed, ARRAY_SIZE(name_keyed));
+    check_cff_grayscale_darkening(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 18, 0, subfonts, ARRAY_SIZE(subfonts));
+    check_cff_grayscale_darkening(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 18, 1, subfonts, ARRAY_SIZE(subfonts));
 }
 
 static void test_rectangle_coverage(IDWriteFactory3 *factory)
