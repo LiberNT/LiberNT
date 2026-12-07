@@ -4942,20 +4942,26 @@ static RETURN_CODE for_control_execute_set(CMD_FOR_CONTROL *for_ctrl, const WCHA
     for (i = 0; !WCMD_is_break(return_code); i++)
     {
         WCHAR *element = WCMD_parameter(set, i, NULL, TRUE, FALSE);
+        BOOL has_wildcards;
         if (!element || !*element) break;
+
+        /* Wildcarded elements are unquoted, even when the quotes are embedded
+           in the element.  Non-wildcarded elements keep their quotes. */
+        has_wildcards = wcspbrk(element, L"?*") != NULL;
+        if (has_wildcards)
+            element = WCMD_parameter(set, i, NULL, FALSE, FALSE);
         if (len + wcslen(element) + 1 >= ARRAY_SIZE(buffer)) continue;
 
         wcscpy(&buffer[len], element);
 
         TRACE("Doing set element %ls\n", buffer);
 
-        if (wcspbrk(element, L"?*"))
+        if (has_wildcards)
         {
             WIN32_FIND_DATAW fd;
             HANDLE hff;
             size_t insert_pos;
 
-            if (*buffer == L'"') WCMD_strip_quotes(buffer);
             hff = FindFirstFileW(buffer, &fd);
             insert_pos = wcsrchr(buffer, L'\\') ? wcsrchr(buffer, L'\\') + 1 - buffer : 0;
 
