@@ -298,6 +298,7 @@ list(APPEND SOURCE
     makepath.c
     fullpath.c
     searchenv.c
+    environment.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c

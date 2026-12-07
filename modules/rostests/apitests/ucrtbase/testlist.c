@@ -13,6 +13,7 @@ extern void func_fullpath(void);
 extern void func_wfullpath(void);
 extern void func_searchenv(void);
 extern void func_wsearchenv(void);
+extern void func_environment(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
@@ -679,5 +680,6 @@ const struct test winetest_testlist[] =
     { "wfullpath", func_wfullpath },
     { "searchenv", func_searchenv },
     { "wsearchenv", func_wsearchenv },
+    { "environment", func_environment },
     { 0, 0 }
 };
