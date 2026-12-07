@@ -62,6 +62,7 @@ list(APPEND SOURCE
     wstring_xfrm.c
     mbstring_count.c
     mbstring_plaincount.c
+    mbstring_plainlength.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
