@@ -311,6 +311,7 @@ list(APPEND SOURCE
     stdio_file_management.c
     stdio_stream_state.c
     stdio_format_out.c
+    stdio_format_in.c
     stdio_wformat_out.c
     wcschr.c
     wcscat_s.c
