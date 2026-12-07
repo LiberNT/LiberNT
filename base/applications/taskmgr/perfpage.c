@@ -441,8 +441,7 @@ DWORD WINAPI PerformancePageRefreshThread(PVOID Parameter)
             PhysicalMemoryAvailable = PerfDataGetPhysicalMemoryAvailableK();
             nBarsUsed2 = PhysicalMemoryTotal ? ((PhysicalMemoryAvailable * 100) / PhysicalMemoryTotal) : 0;
 
-            if (TaskManagerSettings.CPUHistory_OneGraphPerCPU &&
-                PerfDataGetProcessorCount() > 1)
+            if (PerfDataGetProcessorCount() > 1)
             {
                 BYTE  PerCpuVals[64];
                 ULONG CpuCount = PerfDataGetProcessorCount();
@@ -454,7 +453,8 @@ DWORD WINAPI PerformancePageRefreshThread(PVOID Parameter)
                     PerCpuVals[Cpu] = (BYTE)PerfDataGetProcessorUsagePerCpu(Cpu);
 
                 GraphCtrl_AddPointsPerCpu(&PerformancePageCpuUsageHistoryGraph,
-                                          PerCpuVals, CpuCount);
+                                          CpuUsage, CpuKernelUsage, PerCpuVals, CpuCount,
+                                          TaskManagerSettings.CPUHistory_OneGraphPerCPU);
             }
             else
             {
@@ -506,6 +506,7 @@ void PerformancePage_OnViewCPUHistoryOneGraphAll(void)
 
     TaskManagerSettings.CPUHistory_OneGraphPerCPU = FALSE;
     CheckMenuRadioItem(hCPUHistoryMenu, ID_VIEW_CPUHISTORY_ONEGRAPHALL, ID_VIEW_CPUHISTORY_ONEGRAPHPERCPU, ID_VIEW_CPUHISTORY_ONEGRAPHALL, MF_BYCOMMAND);
+    RefreshPerformancePage();
 }
 
 void PerformancePage_OnViewCPUHistoryOneGraphPerCPU(void)
@@ -520,4 +521,5 @@ void PerformancePage_OnViewCPUHistoryOneGraphPerCPU(void)
 
     TaskManagerSettings.CPUHistory_OneGraphPerCPU = TRUE;
     CheckMenuRadioItem(hCPUHistoryMenu, ID_VIEW_CPUHISTORY_ONEGRAPHALL, ID_VIEW_CPUHISTORY_ONEGRAPHPERCPU, ID_VIEW_CPUHISTORY_ONEGRAPHPERCPU, MF_BYCOMMAND);
+    RefreshPerformancePage();
 }
