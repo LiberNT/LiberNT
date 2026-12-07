@@ -21,6 +21,7 @@
  */
 
 #include <assert.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 
@@ -183,15 +184,14 @@ void dwrite_fontface_get_glyph_bbox(IDWriteFontFace *iface, struct dwrite_glyphb
     params.simulations = bitmap->simulations;
     params.glyph = bitmap->glyph;
     params.gridfit = bitmap->gridfit;
-    params.rounding = DWRITE_GLYPH_BBOX_DEFAULT;
+    params.rounding = bitmap->cleartype ? DWRITE_GLYPH_BBOX_CLEARTYPE : DWRITE_GLYPH_BBOX_DEFAULT;
     params.emsize = bitmap->emsize;
     params.offset_x = bitmap->offset_x;
     params.offset_y = bitmap->offset_y;
     matrix_2x2_from_dwrite_matrix(&params.m, bitmap->m ? bitmap->m : &identity);
 
     EnterCriticalSection(&fontface->cs);
-    /* For now bypass cache for transformed cases. */
-    if (bitmap->simulations != fontface->simulations ||
+    if (bitmap->cleartype || bitmap->simulations != fontface->simulations ||
             (bitmap->m && memcmp(&params.m, &identity_2x2, sizeof(params.m))) || bitmap->offset_x || bitmap->offset_y)
     {
         params.bbox = &bitmap->bbox;
@@ -215,6 +215,20 @@ static unsigned int get_glyph_bitmap_pitch(DWRITE_RENDERING_MODE1 rendering_mode
     return rendering_mode == DWRITE_RENDERING_MODE1_ALIASED ? ((width + 31) >> 5) << 2 : (width + 3) / 4 * 4;
 }
 
+static size_t get_cleartype_sample_size(const RECT *bounds, int *pitch, unsigned int *rows)
+{
+    LONGLONG width = (LONGLONG)bounds->right - bounds->left;
+    LONGLONG height = (LONGLONG)bounds->bottom - bounds->top;
+
+    if (width <= 0 || height <= 0 || width > (INT_MAX - 2 * CLEARTYPE_CHANNEL_STEP) / CLEARTYPE_HORIZONTAL_SAMPLES ||
+            height > INT_MAX / CLEARTYPE_VERTICAL_SAMPLES)
+        return 0;
+
+    *pitch = width * CLEARTYPE_HORIZONTAL_SAMPLES + 2 * CLEARTYPE_CHANNEL_STEP;
+    *rows = height * CLEARTYPE_VERTICAL_SAMPLES;
+    return *rows <= SIZE_MAX / *pitch ? (size_t)*pitch * *rows : 0;
+}
+
 static HRESULT dwrite_fontface_get_glyph_bitmap(struct dwrite_fontface *fontface, DWRITE_RENDERING_MODE1 rendering_mode,
         unsigned int *is_1bpp, struct dwrite_glyphbitmap *bitmap)
 {
@@ -226,8 +240,7 @@ static HRESULT dwrite_fontface_get_glyph_bitmap(struct dwrite_fontface *fontface
     struct cache_entry *entry;
     HRESULT hr = S_OK;
 
-    bitmap_size = get_glyph_bitmap_pitch(rendering_mode, bbox->right - bbox->left) *
-            (bbox->bottom - bbox->top);
+    bitmap_size = bitmap->cleartype ? 0 : bitmap->pitch * (bbox->bottom - bbox->top);
 
     params.object = fontface->get_font_object(fontface);
     params.simulations = bitmap->simulations;
@@ -238,14 +251,16 @@ static HRESULT dwrite_fontface_get_glyph_bitmap(struct dwrite_fontface *fontface
     params.offset_x = bitmap->offset_x;
     params.offset_y = bitmap->offset_y;
     params.bbox = bitmap->bbox;
+    params.cleartype = bitmap->cleartype;
     params.pitch = bitmap->pitch;
     params.bitmap = bitmap->buf;
     params.is_1bpp = is_1bpp;
     matrix_2x2_from_dwrite_matrix(&params.m, bitmap->m ? bitmap->m : &identity);
 
     EnterCriticalSection(&fontface->cs);
-    /* For now bypass cache for transformed cases. */
-    if (bitmap->simulations != fontface->simulations ||
+    if (bitmap->cleartype)
+        hr = !UNIX_CALL(get_glyph_bitmap, &params) ? S_OK : E_FAIL;
+    else if (bitmap->simulations != fontface->simulations ||
             (bitmap->m && memcmp(&params.m, &identity_2x2, sizeof(params.m))) || bitmap->offset_x || bitmap->offset_y)
     {
         UNIX_CALL(get_glyph_bitmap, &params);
@@ -434,6 +449,7 @@ struct dwrite_glyphrunanalysis
     DWRITE_TEXT_ANTIALIAS_MODE aa_mode;
     DWRITE_FONT_SIMULATIONS simulations;
     unsigned int gridfit;
+    BOOL cleartype;
     DWRITE_TEXTURE_TYPE texture_type; /* derived from rendering mode specified on creation */
     DWRITE_GLYPH_RUN run; /* glyphAdvances and glyphOffsets are not used */
     DWRITE_MATRIX m;
@@ -443,7 +459,7 @@ struct dwrite_glyphrunanalysis
     UINT8 flags;
     RECT bounds;
     BYTE *bitmap;
-    UINT32 max_glyph_bitmap_size;
+    size_t max_glyph_bitmap_size;
 };
 
 struct color_run_glyph
@@ -7610,20 +7626,25 @@ static void glyphrunanalysis_get_texturebounds(struct dwrite_glyphrunanalysis *a
     glyph_bitmap.simulations = analysis->simulations;
     glyph_bitmap.emsize = analysis->run.fontEmSize;
     glyph_bitmap.gridfit = analysis->gridfit;
+    glyph_bitmap.cleartype = analysis->cleartype;
     if (analysis->flags & RUNANALYSIS_USE_TRANSFORM)
         glyph_bitmap.m = &analysis->m;
 
     for (i = 0; i < analysis->run.glyphCount; i++) {
         RECT *bbox = &glyph_bitmap.bbox;
-        UINT32 bitmap_size;
+        size_t bitmap_size;
+        unsigned int rows;
         POINT origin;
 
         glyph_bitmap.glyph = analysis->run.glyphIndices[i];
         glyphrunanalysis_get_glyph_origin(analysis, i, &glyph_bitmap, &origin);
         dwrite_fontface_get_glyph_bbox(analysis->run.fontFace, &glyph_bitmap);
 
-        bitmap_size = get_glyph_bitmap_pitch(analysis->rendering_mode, bbox->right - bbox->left) *
-            (bbox->bottom - bbox->top);
+        if (glyph_bitmap.cleartype)
+            bitmap_size = get_cleartype_sample_size(bbox, &glyph_bitmap.pitch, &rows);
+        else
+            bitmap_size = get_glyph_bitmap_pitch(analysis->rendering_mode, bbox->right - bbox->left) *
+                    (bbox->bottom - bbox->top);
         if (bitmap_size > analysis->max_glyph_bitmap_size)
             analysis->max_glyph_bitmap_size = bitmap_size;
 
@@ -7667,6 +7688,103 @@ static inline BYTE *get_pixel_ptr(BYTE *ptr, DWRITE_TEXTURE_TYPE type, const REC
             runbounds->left - bounds->left;
 }
 
+static void filter_cleartype_samples(const BYTE *samples, int pitch, unsigned int width, unsigned int height, BYTE *dst)
+{
+    static const BYTE weights[CLEARTYPE_VERTICAL_SAMPLES] = {4, 9, 10, 9, 4};
+    const unsigned int normalization = CLEARTYPE_HORIZONTAL_SAMPLES * 36;
+    unsigned int y, channel, row, sample;
+
+    for (y = 0; y < height; ++y)
+    {
+        const BYTE *src = samples + (size_t)y * CLEARTYPE_VERTICAL_SAMPLES * pitch;
+
+        for (channel = 0; channel < width * 3; ++channel)
+        {
+            unsigned int alpha = 0;
+
+            for (row = 0; row < CLEARTYPE_VERTICAL_SAMPLES; ++row)
+            {
+                const BYTE *coverage = src + (size_t)row * pitch + channel * CLEARTYPE_CHANNEL_STEP;
+
+                for (sample = 0; sample < CLEARTYPE_HORIZONTAL_SAMPLES; ++sample)
+                    alpha += coverage[sample] * weights[row];
+            }
+            *dst++ = (alpha + normalization / 2) / normalization;
+        }
+    }
+}
+
+static HRESULT glyphrunanalysis_render_cleartype(struct dwrite_glyphrunanalysis *analysis)
+{
+    struct dwrite_fontface *fontface = unsafe_impl_from_IDWriteFontFace(analysis->run.fontFace);
+    struct dwrite_glyphbitmap glyph = {0};
+    const RECT *bounds = &analysis->bounds;
+    unsigned int width, height, rows, i;
+    size_t size;
+    BYTE *samples;
+    int pitch;
+
+    if (!(size = get_cleartype_sample_size(bounds, &pitch, &rows)))
+        return E_OUTOFMEMORY;
+    if (!(samples = calloc(1, size)))
+        return E_OUTOFMEMORY;
+    if (!(glyph.buf = malloc(analysis->max_glyph_bitmap_size)))
+    {
+        free(samples);
+        return E_OUTOFMEMORY;
+    }
+    width = bounds->right - bounds->left;
+    height = bounds->bottom - bounds->top;
+    if (!(analysis->bitmap = malloc((size_t)width * height * 3)))
+    {
+        free(glyph.buf);
+        free(samples);
+        return E_OUTOFMEMORY;
+    }
+
+    glyph.simulations = analysis->simulations;
+    glyph.emsize = analysis->run.fontEmSize;
+    glyph.gridfit = analysis->gridfit;
+    glyph.cleartype = TRUE;
+    if (analysis->flags & RUNANALYSIS_USE_TRANSFORM)
+        glyph.m = &analysis->m;
+
+    for (i = 0; i < analysis->run.glyphCount; ++i)
+    {
+        BYTE *dst;
+        unsigned int x, y, is_1bpp;
+        POINT origin;
+
+        glyph.glyph = analysis->run.glyphIndices[i];
+        glyphrunanalysis_get_glyph_origin(analysis, i, &glyph, &origin);
+        dwrite_fontface_get_glyph_bbox(analysis->run.fontFace, &glyph);
+        if (!(size = get_cleartype_sample_size(&glyph.bbox, &glyph.pitch, &rows)))
+            continue;
+        memset(glyph.buf, 0, size);
+        if (FAILED(dwrite_fontface_get_glyph_bitmap(fontface, analysis->rendering_mode, &is_1bpp, &glyph)))
+        {
+            WARN("Failed to render glyph[%u] = %#x.\n", i, glyph.glyph);
+            continue;
+        }
+
+        OffsetRect(&glyph.bbox, origin.x, origin.y);
+        dst = samples + (size_t)(glyph.bbox.top - bounds->top) * CLEARTYPE_VERTICAL_SAMPLES * pitch +
+                (size_t)(glyph.bbox.left - bounds->left) * CLEARTYPE_HORIZONTAL_SAMPLES;
+        for (y = 0; y < rows; ++y)
+        {
+            BYTE *dst_row = dst + (size_t)y * pitch;
+            const BYTE *src_row = glyph.buf + (size_t)y * glyph.pitch;
+
+            for (x = 0; x < glyph.pitch; ++x)
+                dst_row[x] = max(dst_row[x], src_row[x]);
+        }
+    }
+    filter_cleartype_samples(samples, pitch, width, height, analysis->bitmap);
+    free(glyph.buf);
+    free(samples);
+    return S_OK;
+}
+
 static HRESULT glyphrunanalysis_render(struct dwrite_glyphrunanalysis *analysis)
 {
     static const BYTE masks[8] = {0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01};
@@ -7675,6 +7793,14 @@ static HRESULT glyphrunanalysis_render(struct dwrite_glyphrunanalysis *analysis)
     D2D_POINT_2F origin;
     UINT32 i, size;
     RECT *bbox;
+
+    if (analysis->cleartype)
+    {
+        HRESULT hr = glyphrunanalysis_render_cleartype(analysis);
+        if (FAILED(hr))
+            return hr;
+        goto rendered;
+    }
 
     size = (analysis->bounds.right - analysis->bounds.left)*(analysis->bounds.bottom - analysis->bounds.top);
     if (analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1)
@@ -7772,6 +7898,7 @@ static HRESULT glyphrunanalysis_render(struct dwrite_glyphrunanalysis *analysis)
     }
     free(glyph_bitmap.buf);
 
+rendered:
     analysis->flags |= RUNANALYSIS_BITMAP_READY;
 
     /* we don't need this anymore */
@@ -8040,6 +8167,11 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
         analysis->texture_type = DWRITE_TEXTURE_ALIASED_1x1;
     else
         analysis->texture_type = DWRITE_TEXTURE_CLEARTYPE_3x1;
+
+    analysis->cleartype = analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1 && !analysis->gridfit &&
+            desc->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC &&
+            (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
+                    (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF));
 
     analysis->run = *desc->run;
     IDWriteFontFace_AddRef(analysis->run.fontFace);

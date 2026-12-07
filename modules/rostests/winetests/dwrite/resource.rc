@@ -50,3 +50,5 @@
 14 RCDATA instructed_width_test.ttc
 
 15 RCDATA cff_advance_limit_test.ttc
+
+16 RCDATA cleartype_coverage_test.ttf

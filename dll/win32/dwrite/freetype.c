@@ -24,6 +24,7 @@
 
 #include "config.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <sys/types.h>
 #ifndef __REACTOS__
@@ -36,6 +37,7 @@
 #if defined(HAVE_FT2BUILD_H) || defined(__REACTOS__)
 #include <ft2build.h>
 #include FT_ADVANCES_H
+#include FT_BBOX_H
 #include FT_GLYPH_H
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
@@ -121,6 +123,7 @@ typedef struct
 #define pFT_Outline_Decompose FT_Outline_Decompose
 #define pFT_Outline_Done FT_Outline_Done
 #define pFT_Outline_EmboldenXY FT_Outline_EmboldenXY
+#define pFT_Outline_Get_BBox FT_Outline_Get_BBox
 #define pFT_Outline_Get_Bitmap FT_Outline_Get_Bitmap
 #define pFT_Outline_Get_Orientation FT_Outline_Get_Orientation
 #define pFT_Outline_New FT_Outline_New
@@ -159,6 +162,7 @@ MAKE_FUNCPTR(FT_Outline_Copy);
 MAKE_FUNCPTR(FT_Outline_Decompose);
 MAKE_FUNCPTR(FT_Outline_Done);
 MAKE_FUNCPTR(FT_Outline_EmboldenXY);
+MAKE_FUNCPTR(FT_Outline_Get_BBox);
 MAKE_FUNCPTR(FT_Outline_Get_Bitmap);
 MAKE_FUNCPTR(FT_Outline_Get_Orientation);
 MAKE_FUNCPTR(FT_Outline_New);
@@ -259,6 +263,7 @@ static NTSTATUS process_attach(void *args)
     LOAD_FUNCPTR(FT_Outline_Decompose)
     LOAD_FUNCPTR(FT_Outline_Done)
     LOAD_FUNCPTR(FT_Outline_EmboldenXY)
+    LOAD_FUNCPTR(FT_Outline_Get_BBox)
     LOAD_FUNCPTR(FT_Outline_Get_Bitmap)
     LOAD_FUNCPTR(FT_Outline_Get_Orientation)
     LOAD_FUNCPTR(FT_Outline_New)
@@ -1074,6 +1079,66 @@ static void translate_glyph(FT_Glyph glyph, float offset_x, float offset_y)
             (FT_Pos)(offset_x * 64.0f + 0.5f), -(FT_Pos)(offset_y * 64.0f + 0.5f));
 }
 
+static LONG floor_divide(LONGLONG value, LONG divisor)
+{
+    return value / divisor - (value % divisor < 0);
+}
+
+static LONGLONG round_subpixel(FT_Pos value, unsigned int samples)
+{
+    LONGLONG scaled = (LONGLONG)value * samples;
+    LONGLONG base = floor_divide(scaled, 64);
+    unsigned int fraction = scaled - base * 64;
+
+    return base + (fraction > 32 || (fraction == 32 && (base & 1)));
+}
+
+static BOOL prepare_cleartype_glyph(FT_Glyph glyph, float offset_x, float offset_y)
+{
+    LONG origin_x = offset_x * CLEARTYPE_HORIZONTAL_SAMPLES + 0.5f;
+    LONG origin_y = offset_y * CLEARTYPE_VERTICAL_SAMPLES + 0.5f;
+    FT_Outline *outline;
+    unsigned int i;
+
+    if (glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+        return FALSE;
+
+    outline = &((FT_OutlineGlyph)glyph)->outline;
+    for (i = 0; i < outline->n_points; ++i)
+    {
+        LONGLONG x = round_subpixel(outline->points[i].x, CLEARTYPE_HORIZONTAL_SAMPLES) + origin_x;
+        LONGLONG y = round_subpixel(outline->points[i].y, CLEARTYPE_VERTICAL_SAMPLES) - origin_y;
+
+        if (x < LONG_MIN / 64 || x > LONG_MAX / 64 || y < LONG_MIN / 64 || y > LONG_MAX / 64)
+            return FALSE;
+        outline->points[i].x = x * 64;
+        outline->points[i].y = y * 64;
+    }
+    return TRUE;
+}
+
+static NTSTATUS get_cleartype_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bbox_params *params)
+{
+    FT_Outline *outline;
+    FT_BBox bbox;
+
+    if (!prepare_cleartype_glyph(glyph, params->offset_x, params->offset_y))
+        return STATUS_UNSUCCESSFUL;
+
+    outline = &((FT_OutlineGlyph)glyph)->outline;
+    if (!outline->n_points)
+        return STATUS_SUCCESS;
+    if (pFT_Outline_Get_BBox(outline, &bbox))
+        return STATUS_UNSUCCESSFUL;
+
+    SetRect(params->bbox,
+            floor_divide((LONGLONG)bbox.xMin - CLEARTYPE_CHANNEL_STEP * 64, CLEARTYPE_HORIZONTAL_SAMPLES * 64),
+            floor_divide(-(LONGLONG)bbox.yMax, CLEARTYPE_VERTICAL_SAMPLES * 64),
+            -floor_divide(-(LONGLONG)bbox.xMax - CLEARTYPE_CHANNEL_STEP * 64, CLEARTYPE_HORIZONTAL_SAMPLES * 64),
+            -floor_divide(bbox.yMin, CLEARTYPE_VERTICAL_SAMPLES * 64));
+    return STATUS_SUCCESS;
+}
+
 static FT_Pos get_grid_fitted_bold_top_growth(FT_Glyph glyph, FT_Pos top, unsigned int ppem)
 {
     FT_Outline *outline;
@@ -1116,7 +1181,8 @@ static NTSTATUS get_glyph_bbox(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
-    fit_bold_top = params->rounding && params->simulations == DWRITE_FONT_SIMULATIONS_BOLD;
+    fit_bold_top = (params->rounding == DWRITE_GLYPH_BBOX_PIXEL || params->rounding == DWRITE_GLYPH_BBOX_SIXTH_PIXEL) &&
+            params->simulations == DWRITE_FONT_SIMULATIONS_BOLD;
     load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
     if (params->rounding)
         load_flags |= FT_LOAD_NO_BITMAP;
@@ -1136,6 +1202,14 @@ static NTSTATUS get_glyph_bbox(void *args)
 
         /* Includes oblique and user transform. */
         pFT_Glyph_Transform(glyph, &m, NULL);
+    }
+
+    if (params->rounding == DWRITE_GLYPH_BBOX_CLEARTYPE)
+    {
+        NTSTATUS status = get_cleartype_glyph_bbox(glyph, params);
+
+        pFT_Done_Glyph(glyph);
+        return status;
     }
 
     translate_glyph(glyph, params->offset_x, params->offset_y);
@@ -1256,12 +1330,36 @@ static NTSTATUS freetype_get_aa_glyph_bitmap(struct get_glyph_bitmap_params *par
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS freetype_get_cleartype_glyph_bitmap(struct get_glyph_bitmap_params *params, FT_Glyph glyph)
+{
+    const RECT *bbox = &params->bbox;
+    FT_Outline *outline;
+    FT_Bitmap bitmap = {0};
+    LONGLONG dx = ((LONGLONG)CLEARTYPE_CHANNEL_STEP - (LONGLONG)bbox->left * CLEARTYPE_HORIZONTAL_SAMPLES) * 64;
+    LONGLONG dy = (LONGLONG)bbox->bottom * CLEARTYPE_VERTICAL_SAMPLES * 64;
+
+    if (dx < LONG_MIN || dx > LONG_MAX || dy < LONG_MIN || dy > LONG_MAX)
+        return STATUS_UNSUCCESSFUL;
+    if (!prepare_cleartype_glyph(glyph, params->offset_x, params->offset_y))
+        return STATUS_UNSUCCESSFUL;
+
+    bitmap.width = bitmap.pitch = params->pitch;
+    bitmap.rows = (bbox->bottom - bbox->top) * CLEARTYPE_VERTICAL_SAMPLES;
+    bitmap.pixel_mode = FT_PIXEL_MODE_GRAY;
+    bitmap.num_grays = 256;
+    bitmap.buffer = params->bitmap;
+    outline = &((FT_OutlineGlyph)glyph)->outline;
+    pFT_Outline_Translate(outline, dx, dy);
+    return pFT_Outline_Get_Bitmap(library, outline, &bitmap) ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+}
+
 static NTSTATUS get_glyph_bitmap(void *args)
 {
     struct get_glyph_bitmap_params *params = args;
     FT_Face face = FaceFromObject(params->object);
     BOOL needs_transform;
-    BOOL ret = FALSE;
+    NTSTATUS status = STATUS_UNSUCCESSFUL;
+    FT_Int32 load_flags;
     FT_Glyph glyph;
     FT_Matrix m;
 
@@ -1272,10 +1370,12 @@ static NTSTATUS get_glyph_bitmap(void *args)
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
 
-    if (!pFT_Load_Glyph(face, params->glyph, get_glyph_load_flags(params->gridfit, needs_transform)))
-    {
-        pFT_Get_Glyph(face->glyph, &glyph);
+    load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
+    if (params->cleartype)
+        load_flags |= FT_LOAD_NO_BITMAP;
 
+    if (!pFT_Load_Glyph(face, params->glyph, load_flags) && !pFT_Get_Glyph(face->glyph, &glyph))
+    {
         if (needs_transform)
         {
             if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD)
@@ -1285,17 +1385,21 @@ static NTSTATUS get_glyph_bitmap(void *args)
             pFT_Glyph_Transform(glyph, &m, NULL);
         }
 
-        translate_glyph(glyph, params->offset_x, params->offset_y);
-
-        if (params->mode == DWRITE_RENDERING_MODE1_ALIASED)
-            ret = freetype_get_aliased_glyph_bitmap(params, glyph);
+        if (params->cleartype)
+            status = freetype_get_cleartype_glyph_bitmap(params, glyph);
         else
-            ret = freetype_get_aa_glyph_bitmap(params, glyph);
+        {
+            translate_glyph(glyph, params->offset_x, params->offset_y);
 
+            if (params->mode == DWRITE_RENDERING_MODE1_ALIASED)
+                status = freetype_get_aliased_glyph_bitmap(params, glyph);
+            else
+                status = freetype_get_aa_glyph_bitmap(params, glyph);
+        }
         pFT_Done_Glyph(glyph);
     }
 
-    return ret;
+    return status;
 }
 
 static NTSTATUS get_glyph_advance(void *args)
@@ -1623,6 +1727,7 @@ static NTSTATUS wow64_get_glyph_bitmap(void *args)
         float offset_y;
         MATRIX_2X2 m;
         RECT bbox;
+        unsigned int cleartype;
         int pitch;
         PTR32 bitmap;
         PTR32 is_1bpp;
@@ -1639,6 +1744,7 @@ static NTSTATUS wow64_get_glyph_bitmap(void *args)
         params32->offset_y,
         params32->m,
         params32->bbox,
+        params32->cleartype,
         params32->pitch,
         ULongToPtr(params32->bitmap),
         ULongToPtr(params32->is_1bpp),
