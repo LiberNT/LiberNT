@@ -46,6 +46,7 @@ extern void func_mbstring_forward(void);
 extern void func_mbstring_backward(void);
 extern void func_mbstring_plaintraversal(void);
 extern void func_mbstring_ctypecategory(void);
+extern void func_mbstring_jcategory(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -360,6 +361,7 @@ const struct test winetest_testlist[] =
     { "mbstring_backward", func_mbstring_backward },
     { "mbstring_plaintraversal", func_mbstring_plaintraversal },
     { "mbstring_ctypecategory", func_mbstring_ctypecategory },
+    { "mbstring_jcategory", func_mbstring_jcategory },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },
