@@ -121,6 +121,8 @@ TestTable(
            "loopback is flagged as connector-present\n");
         ok_eq_int(Row->OperStatus, IfOperStatusUp);
         ok_eq_ulong((ULONG)Row->InterfaceLuid.Info.IfType, (ULONG)IF_TYPE_SOFTWARE_LOOPBACK);
+        ok_eq_ulonglong(Row->TransmitLinkSpeed, 1073741824ULL);
+        ok_eq_ulonglong(Row->ReceiveLinkSpeed, 1073741824ULL);
     }
 
     if (WantStatistics)
@@ -142,8 +144,25 @@ TestTable(
         ok(AliasedCount >= 1, "no row carries an alias\n");
         if (!skip(RowWithAlias < Table->NumEntries, "no aliased row\n"))
         {
+            WCHAR UpperAlias[IF_MAX_STRING_SIZE + 1];
+            ULONG CharIndex;
+
             RtlZeroMemory(&Luid, sizeof(Luid));
             Status = ConvertInterfaceAliasToLuid(Table->Table[RowWithAlias].Alias, &Luid);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            if (NT_SUCCESS(Status))
+                ok_eq_ulonglong(Luid.Value, Table->Table[RowWithAlias].InterfaceLuid.Value);
+
+            for (CharIndex = 0; CharIndex <= wcslen(Table->Table[RowWithAlias].Alias); CharIndex++)
+            {
+                WCHAR Character = Table->Table[RowWithAlias].Alias[CharIndex];
+
+                if (Character >= L'a' && Character <= L'z')
+                    Character -= L'a' - L'A';
+                UpperAlias[CharIndex] = Character;
+            }
+            Luid.Value = 0;
+            Status = ConvertInterfaceAliasToLuid(UpperAlias, &Luid);
             ok_eq_hex(Status, STATUS_SUCCESS);
             if (NT_SUCCESS(Status))
                 ok_eq_ulonglong(Luid.Value, Table->Table[RowWithAlias].InterfaceLuid.Value);
