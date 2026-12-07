@@ -263,6 +263,7 @@ BEGIN
     IDS_FORMAT_FAILED "安裝程式無法將 %s 格式化做 %s。\n%s"
     IDS_CHECK_FAILED "安裝程式喺 %s 搵到修唔返嘅錯誤 (狀態碼 0x%08lx)，但會繼續安裝。"
     IDS_SETUPLIB_MISSING "安裝程式載入唔到 %s。請喺裝住 system32 資料夾同 txtsetup.sif 嗰個資料夾入面行 libernt.exe。"
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE

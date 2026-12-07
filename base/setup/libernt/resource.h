@@ -307,6 +307,7 @@
 #define IDS_FORMAT_FAILED           5586
 #define IDS_CHECK_FAILED            5587
 #define IDS_SETUPLIB_MISSING        5588
+#define IDS_SETUP_ON_LIBERNT        5589
 #define IDS_OOBE_REGIONTITLE        5600
 #define IDS_OOBE_REGIONSUBTITLE     5601
 #define IDS_APPSTITLE               5602
