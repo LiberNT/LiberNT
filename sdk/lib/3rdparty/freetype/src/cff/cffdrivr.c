@@ -556,10 +556,12 @@
 #ifdef __REACTOS__
   FT_EXPORT_DEF( FT_Bool )
   FT_Get_CFF_Standard_Vertical_Width( FT_Face   face,
+                                     FT_UInt   glyph_index,
                                      FT_Pos*   width,
                                      FT_UInt*  units_per_em )
   {
-    CFF_Font  cff;
+    CFF_Font     cff;
+    CFF_SubFont  subfont;
 
 
     if ( (FT_Module)FT_FACE_DRIVER( face ) !=
@@ -567,11 +569,35 @@
       return FALSE;
 
     cff = (CFF_Font)( (CFF_Face)face )->extra.data;
-    if ( !cff || cff->cff2 || cff->num_subfonts )
+    if ( !cff || ( cff->cff2 && FT_HAS_MULTIPLE_MASTERS( face ) ) )
       return FALSE;
 
-    *width        = cff->top_font.private_dict.standard_height;
-    *units_per_em = cff->top_font.font_dict.units_per_em;
+    subfont = &cff->top_font;
+    if ( cff->num_subfonts )
+    {
+      FT_Byte  fd_index;
+
+
+      if ( glyph_index && cff->top_font.font_dict.cid_registry != 0xFFFFU &&
+           cff->charset.cids )
+      {
+        glyph_index = cff_charset_cid_to_gindex( &cff->charset, glyph_index );
+        if ( !glyph_index )
+          return FALSE;
+      }
+
+      if ( glyph_index >= cff->num_glyphs )
+        return FALSE;
+
+      fd_index = cff_fd_select_get( &cff->fd_select, glyph_index );
+      if ( fd_index >= cff->num_subfonts )
+        return FALSE;
+
+      subfont = cff->subfonts[fd_index];
+    }
+
+    *width        = subfont->private_dict.standard_height;
+    *units_per_em = subfont->font_dict.units_per_em;
     return FT_BOOL( *units_per_em );
   }
 #endif

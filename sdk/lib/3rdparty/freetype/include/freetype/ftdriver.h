@@ -1314,6 +1314,7 @@ FT_BEGIN_HEADER
 #ifdef __REACTOS__
   FT_EXPORT( FT_Bool )
   FT_Get_CFF_Standard_Vertical_Width( FT_Face   face,
+                                     FT_UInt   glyph_index,
                                      FT_Pos*   width,
                                      FT_UInt*  units_per_em );
 #endif

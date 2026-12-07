@@ -54,3 +54,5 @@
 16 RCDATA cleartype_coverage_test.ttf
 
 17 RCDATA cff_grayscale_stem_test.otf
+
+18 RCDATA cff_grayscale_subfonts_test.ttc
