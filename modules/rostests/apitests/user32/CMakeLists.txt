@@ -173,6 +173,7 @@ list(APPEND SOURCE
     StructPadding.c
     SetWindowPlacement.c
     SharedInputLanguage.c
+    ShellHookDestroy.c
     ShellHookShowActive.c
     SetWindowPosOwnerTree.c
     SetWindowPosZOrder.c
