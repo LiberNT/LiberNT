@@ -11552,51 +11552,64 @@ release:
 
 static void check_tiny_instructed_gdi_widths(IDWriteFactory *factory, IDWriteFontFile *file)
 {
-    static const UINT32 characters[] = {'B', 'C'};
-    static const float sizes[] = {0.125f, 0.25f};
-    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
-    INT32 advances[ARRAY_SIZE(characters)];
-    UINT16 glyphs[ARRAY_SIZE(characters)];
+    static const struct
+    {
+        UINT32 fixture;
+        UINT32 characters[2];
+        float size;
+        UINT32 widths[2];
+    } cases[] =
+    {
+        {2, {'B', 'C'}, 0.125f, {0, 0}},
+        {2, {'B', 'C'}, 0.25f, {0, 0}},
+        {5, {'A', 'B'}, 1.0f, {0, 1001}},
+    };
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(cases[0].characters)];
+    INT32 advances[ARRAY_SIZE(cases[0].characters)];
+    UINT16 glyphs[ARRAY_SIZE(cases[0].characters)];
     IDWriteFontFace *face;
     IDWriteFontFace1 *face1;
     unsigned int i, size, mode;
     HRESULT hr;
 
-    hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, 2,
-            DWRITE_FONT_SIMULATIONS_NONE, &face);
-    ok(hr == S_OK, "Creating the tiny instructed face returned %#lx.\n", hr);
-    if (FAILED(hr)) return;
-
-    hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
-    ok(hr == S_OK, "Reading tiny instructed glyph indices returned %#lx.\n", hr);
-    if (FAILED(hr)) goto release;
-    hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
-    if (FAILED(hr)) face1 = NULL;
-    for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+    for (size = 0; size < ARRAY_SIZE(cases); ++size)
     {
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, cases[size].fixture,
+                DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating tiny instructed face %u returned %#lx.\n", size, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace_GetGlyphIndices(face, cases[size].characters, ARRAY_SIZE(glyphs), glyphs);
+        ok(hr == S_OK, "Reading tiny instructed glyph indices returned %#lx.\n", hr);
+        if (FAILED(hr))
+        {
+            IDWriteFontFace_Release(face);
+            continue;
+        }
+        hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+        if (FAILED(hr)) face1 = NULL;
         for (mode = 0; mode < 2; ++mode)
         {
-            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, NULL, mode, glyphs,
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, cases[size].size, 1.0f, NULL, mode, glyphs,
                     ARRAY_SIZE(glyphs), metrics, FALSE);
             ok(hr == S_OK, "Reading tiny instructed widths returned %#lx.\n", hr);
             if (SUCCEEDED(hr))
                 for (i = 0; i < ARRAY_SIZE(metrics); ++i)
-                    ok(!metrics[i].advanceWidth, "Tiny instructed width %u/%u/%u was %u.\n",
-                            size, mode, i, metrics[i].advanceWidth);
+                    ok(metrics[i].advanceWidth == cases[size].widths[mode], "Tiny instructed width %u/%u/%u was %u, expected %u.\n",
+                            size, mode, i, metrics[i].advanceWidth, cases[size].widths[mode]);
 
             if (!face1) continue;
-            hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, sizes[size], 1.0f, NULL, mode,
+            hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, cases[size].size, 1.0f, NULL, mode,
                     FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
             ok(hr == S_OK, "Reading tiny instructed advances returned %#lx.\n", hr);
             if (SUCCEEDED(hr))
                 for (i = 0; i < ARRAY_SIZE(advances); ++i)
-                    ok(!advances[i], "Tiny instructed advance %u/%u/%u was %d.\n", size, mode, i, advances[i]);
+                    ok(advances[i] == (INT32)cases[size].widths[mode], "Tiny instructed advance %u/%u/%u was %d, expected %u.\n",
+                            size, mode, i, advances[i], cases[size].widths[mode]);
         }
+        if (face1) IDWriteFontFace1_Release(face1);
+        IDWriteFontFace_Release(face);
     }
-    if (face1) IDWriteFontFace1_Release(face1);
-
-release:
-    IDWriteFontFace_Release(face);
 }
 
 static void check_recommended_gasp_gridfit(IDWriteFactory *factory, IDWriteFontFile *file)
