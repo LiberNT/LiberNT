@@ -71,7 +71,7 @@ TestTable(
 
     Status = GetIfTable2Ex(Level, &Table);
     ok_eq_hex(Status, STATUS_SUCCESS);
-    if (!NT_SUCCESS(Status) || !skip(Table != NULL, "no table\n"))
+    if (!NT_SUCCESS(Status) || skip(Table != NULL, "no table\n"))
         return;
 
     ok(Table->NumEntries >= 1, "NumEntries is %lu\n", Table->NumEntries);
