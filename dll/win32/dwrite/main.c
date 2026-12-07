@@ -1422,7 +1422,7 @@ static HRESULT WINAPI dwritefactory_CreateMonitorRenderingParams(IDWriteFactory7
     WCHAR key[128];
     const WCHAR *device;
     IDWriteRenderingParams3 *params3 = NULL;
-    DWORD gamma = 2000, contrast = 0, cleartype = 0, geometry = DWRITE_PIXEL_GEOMETRY_FLAT;
+    DWORD gamma = 0, contrast = 50, cleartype = 100, geometry = DWRITE_PIXEL_GEOMETRY_FLAT;
     HRESULT hr;
 
     TRACE("%p, %p, %p.\n", iface, monitor, params);
@@ -1443,7 +1443,7 @@ static HRESULT WINAPI dwritefactory_CreateMonitorRenderingParams(IDWriteFactory7
         cleartype = monitor_rendering_value(HKEY_CURRENT_USER, key, L"ClearTypeLevel", cleartype, 0, 100);
     }
 
-    hr = IDWriteFactory7_CreateCustomRenderingParams(iface, gamma * 0.001f, contrast * 0.01f,
+    hr = IDWriteFactory7_CreateCustomRenderingParams(iface, gamma ? gamma * 0.001f : 1.8f, contrast * 0.01f,
         1.0f, cleartype * 0.01f, geometry, DWRITE_RENDERING_MODE1_DEFAULT,
         DWRITE_GRID_FIT_MODE_DEFAULT, &params3);
     if (SUCCEEDED(hr)) *params = (IDWriteRenderingParams *)params3;
