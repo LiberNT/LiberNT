@@ -357,4 +357,3 @@ START_TEST(memory_casecmp)
         _free_locale(Japanese);
     setlocale(LC_ALL, "C");
 }
-
