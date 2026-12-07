@@ -3539,7 +3539,13 @@ int __cdecl _strnicmp_l(const char *s1, const char *s2,
                 c2 -= 'A' - 'a';
         }while(--count && c1 && c1==c2);
 
-        return (unsigned char)c1 - (unsigned char)c2;
+        c1 = (unsigned char)c1 - (unsigned char)c2;
+#if _MSVCR_VER == 0
+        /* The 32-bit msvcrt.dll gives only the sign of the difference in the C locale */
+        if (sizeof(void *) == sizeof(ULONG) && c1)
+            return c1 > 0 ? 1 : -1;
+#endif
+        return c1;
     }
 
     do {
