@@ -99,6 +99,7 @@ list(APPEND SOURCE
     wstring_xfrm.c
     mbstring_count.c
     mbstring_plaincount.c
+    mbstring_plainlength.c
     mbstring_to_mbc.c
     mbstring_to_mbb.c
     mbstring_plaincharconv.c
