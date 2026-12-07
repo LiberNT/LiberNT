@@ -2,6 +2,7 @@ add_executable(dcomp_apitest
     composition_minimize.c
     composition_modechange.c
     composition_present.c
+    dwm_exports.c
     noredirection.c
     surface_handle.c
     target_lifetime.c

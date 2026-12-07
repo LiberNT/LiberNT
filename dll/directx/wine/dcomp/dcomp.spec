@@ -22,6 +22,6 @@
 @ stub DllGetActivationFactory
 @ stub -private DllGetClassObject
 @ stub DwmEnableMMCSS
-@ stub DwmFlush
+@ stdcall DwmFlush()
 @ stub DwmpEnableDDASupport
 @ stub SerializeEffectDescription
