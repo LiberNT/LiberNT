@@ -75,14 +75,16 @@ enum dwrite_glyph_bbox_rounding
     DWRITE_GLYPH_BBOX_DEFAULT,
     DWRITE_GLYPH_BBOX_PIXEL,
     DWRITE_GLYPH_BBOX_SIXTH_PIXEL,
-    DWRITE_GLYPH_BBOX_CLEARTYPE,
+    DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL,
+    DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC,
 };
 
 enum
 {
     CLEARTYPE_HORIZONTAL_SAMPLES = 6,
     CLEARTYPE_CHANNEL_STEP = 2,
-    CLEARTYPE_VERTICAL_SAMPLES = 5,
+    CLEARTYPE_NATURAL_VERTICAL_SAMPLES = 1,
+    CLEARTYPE_SYMMETRIC_VERTICAL_SAMPLES = 5,
 };
 
 struct get_glyph_bbox_params
@@ -111,7 +113,7 @@ struct get_glyph_bitmap_params
     float offset_y;
     MATRIX_2X2 m;
     RECT bbox;
-    unsigned int cleartype;
+    unsigned int cleartype_vertical_samples;
     int pitch;
     BYTE *bitmap;
     unsigned int *is_1bpp;

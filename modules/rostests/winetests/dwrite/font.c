@@ -6082,6 +6082,7 @@ static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
         const BYTE *top, *bottom;
         UINT32 second_character;
         float second_offset;
+        BOOL natural;
     }
     cases[] =
     {
@@ -6093,6 +6094,10 @@ static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
         {'A', 0.0f, 0.1875f, {0, -8, 4, 1}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0}, top, bottom},
         {'A', 0.0f, 0.0f, {0, -8, 4, 0}, {43, 128, 213, 255, 255, 255, 255, 255, 255, 170, 85, 0},
                 NULL, NULL, 'g', 2.625f},
+        {'A', 0.0f, -0.5f, {0, -8, 4, 0}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0},
+                NULL, NULL, 0, 0.0f, TRUE},
+        {'A', 0.0f, 0.5f, {0, -7, 4, 1}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0},
+                NULL, NULL, 0, 0.0f, TRUE},
     };
     const DWRITE_TEXTURE_TYPE type = DWRITE_TEXTURE_CLEARTYPE_3x1;
     const float advances[2] = {0};
@@ -6129,6 +6134,8 @@ static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
     for (i = 0; i < ARRAY_SIZE(cases); ++i)
     {
         const UINT32 characters[] = {cases[i].character, cases[i].second_character};
+        DWRITE_RENDERING_MODE1 mode = cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL :
+                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
 
         run.glyphCount = cases[i].second_character ? 2 : 1;
         offsets[1].advanceOffset = cases[i].second_offset;
@@ -6138,7 +6145,7 @@ static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
                 "ClearType rectangle case %u glyphs %u and %u returned %#lx.\n", i, glyphs[0], glyphs[1], hr);
         if (FAILED(hr) || !glyphs[0] || (run.glyphCount == 2 && !glyphs[1])) continue;
         hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
-                DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_MEASURING_MODE_NATURAL,
+                mode, DWRITE_MEASURING_MODE_NATURAL,
                 DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE, cases[i].origin_x, cases[i].origin_y, &analysis);
         ok(hr == S_OK, "ClearType rectangle case %u analysis returned %#lx.\n", i, hr);
         if (FAILED(hr)) continue;

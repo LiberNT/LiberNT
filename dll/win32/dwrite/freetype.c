@@ -1093,10 +1093,10 @@ static LONGLONG round_subpixel(FT_Pos value, unsigned int samples)
     return base + (fraction > 32 || (fraction == 32 && (base & 1)));
 }
 
-static BOOL prepare_cleartype_glyph(FT_Glyph glyph, float offset_x, float offset_y)
+static BOOL prepare_cleartype_glyph(FT_Glyph glyph, float offset_x, float offset_y, unsigned int vertical_samples)
 {
     LONG origin_x = offset_x * CLEARTYPE_HORIZONTAL_SAMPLES + 0.5f;
-    LONG origin_y = offset_y * CLEARTYPE_VERTICAL_SAMPLES + 0.5f;
+    LONG origin_y = offset_y * vertical_samples + 0.5f;
     FT_Outline *outline;
     unsigned int i;
 
@@ -1107,7 +1107,7 @@ static BOOL prepare_cleartype_glyph(FT_Glyph glyph, float offset_x, float offset
     for (i = 0; i < outline->n_points; ++i)
     {
         LONGLONG x = round_subpixel(outline->points[i].x, CLEARTYPE_HORIZONTAL_SAMPLES) + origin_x;
-        LONGLONG y = round_subpixel(outline->points[i].y, CLEARTYPE_VERTICAL_SAMPLES) - origin_y;
+        LONGLONG y = round_subpixel(outline->points[i].y, vertical_samples) - origin_y;
 
         if (x < LONG_MIN / 64 || x > LONG_MAX / 64 || y < LONG_MIN / 64 || y > LONG_MAX / 64)
             return FALSE;
@@ -1117,12 +1117,13 @@ static BOOL prepare_cleartype_glyph(FT_Glyph glyph, float offset_x, float offset
     return TRUE;
 }
 
-static NTSTATUS get_cleartype_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bbox_params *params)
+static NTSTATUS get_cleartype_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bbox_params *params,
+        unsigned int vertical_samples)
 {
     FT_Outline *outline;
     FT_BBox bbox;
 
-    if (!prepare_cleartype_glyph(glyph, params->offset_x, params->offset_y))
+    if (!prepare_cleartype_glyph(glyph, params->offset_x, params->offset_y, vertical_samples))
         return STATUS_UNSUCCESSFUL;
 
     outline = &((FT_OutlineGlyph)glyph)->outline;
@@ -1133,9 +1134,9 @@ static NTSTATUS get_cleartype_glyph_bbox(FT_Glyph glyph, const struct get_glyph_
 
     SetRect(params->bbox,
             floor_divide((LONGLONG)bbox.xMin - CLEARTYPE_CHANNEL_STEP * 64, CLEARTYPE_HORIZONTAL_SAMPLES * 64),
-            floor_divide(-(LONGLONG)bbox.yMax, CLEARTYPE_VERTICAL_SAMPLES * 64),
+            floor_divide(-(LONGLONG)bbox.yMax, vertical_samples * 64),
             -floor_divide(-(LONGLONG)bbox.xMax - CLEARTYPE_CHANNEL_STEP * 64, CLEARTYPE_HORIZONTAL_SAMPLES * 64),
-            -floor_divide(bbox.yMin, CLEARTYPE_VERTICAL_SAMPLES * 64));
+            -floor_divide(bbox.yMin, vertical_samples * 64));
     return STATUS_SUCCESS;
 }
 
@@ -1204,9 +1205,12 @@ static NTSTATUS get_glyph_bbox(void *args)
         pFT_Glyph_Transform(glyph, &m, NULL);
     }
 
-    if (params->rounding == DWRITE_GLYPH_BBOX_CLEARTYPE)
+    if (params->rounding == DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL ||
+            params->rounding == DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC)
     {
-        NTSTATUS status = get_cleartype_glyph_bbox(glyph, params);
+        unsigned int vertical_samples = params->rounding == DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL ?
+                CLEARTYPE_NATURAL_VERTICAL_SAMPLES : CLEARTYPE_SYMMETRIC_VERTICAL_SAMPLES;
+        NTSTATUS status = get_cleartype_glyph_bbox(glyph, params, vertical_samples);
 
         pFT_Done_Glyph(glyph);
         return status;
@@ -1333,18 +1337,19 @@ static NTSTATUS freetype_get_aa_glyph_bitmap(struct get_glyph_bitmap_params *par
 static NTSTATUS freetype_get_cleartype_glyph_bitmap(struct get_glyph_bitmap_params *params, FT_Glyph glyph)
 {
     const RECT *bbox = &params->bbox;
+    unsigned int vertical_samples = params->cleartype_vertical_samples;
     FT_Outline *outline;
     FT_Bitmap bitmap = {0};
     LONGLONG dx = ((LONGLONG)CLEARTYPE_CHANNEL_STEP - (LONGLONG)bbox->left * CLEARTYPE_HORIZONTAL_SAMPLES) * 64;
-    LONGLONG dy = (LONGLONG)bbox->bottom * CLEARTYPE_VERTICAL_SAMPLES * 64;
+    LONGLONG dy = (LONGLONG)bbox->bottom * vertical_samples * 64;
 
     if (dx < LONG_MIN || dx > LONG_MAX || dy < LONG_MIN || dy > LONG_MAX)
         return STATUS_UNSUCCESSFUL;
-    if (!prepare_cleartype_glyph(glyph, params->offset_x, params->offset_y))
+    if (!prepare_cleartype_glyph(glyph, params->offset_x, params->offset_y, vertical_samples))
         return STATUS_UNSUCCESSFUL;
 
     bitmap.width = bitmap.pitch = params->pitch;
-    bitmap.rows = (bbox->bottom - bbox->top) * CLEARTYPE_VERTICAL_SAMPLES;
+    bitmap.rows = (bbox->bottom - bbox->top) * vertical_samples;
     bitmap.pixel_mode = FT_PIXEL_MODE_GRAY;
     bitmap.num_grays = 256;
     bitmap.buffer = params->bitmap;
@@ -1371,7 +1376,7 @@ static NTSTATUS get_glyph_bitmap(void *args)
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
 
     load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
-    if (params->cleartype)
+    if (params->cleartype_vertical_samples)
         load_flags |= FT_LOAD_NO_BITMAP;
 
     if (!pFT_Load_Glyph(face, params->glyph, load_flags) && !pFT_Get_Glyph(face->glyph, &glyph))
@@ -1385,7 +1390,7 @@ static NTSTATUS get_glyph_bitmap(void *args)
             pFT_Glyph_Transform(glyph, &m, NULL);
         }
 
-        if (params->cleartype)
+        if (params->cleartype_vertical_samples)
             status = freetype_get_cleartype_glyph_bitmap(params, glyph);
         else
         {
@@ -1727,7 +1732,7 @@ static NTSTATUS wow64_get_glyph_bitmap(void *args)
         float offset_y;
         MATRIX_2X2 m;
         RECT bbox;
-        unsigned int cleartype;
+        unsigned int cleartype_vertical_samples;
         int pitch;
         PTR32 bitmap;
         PTR32 is_1bpp;
@@ -1744,7 +1749,7 @@ static NTSTATUS wow64_get_glyph_bitmap(void *args)
         params32->offset_y,
         params32->m,
         params32->bbox,
-        params32->cleartype,
+        params32->cleartype_vertical_samples,
         params32->pitch,
         ULongToPtr(params32->bitmap),
         ULongToPtr(params32->is_1bpp),
