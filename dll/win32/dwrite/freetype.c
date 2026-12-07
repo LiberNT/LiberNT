@@ -1094,7 +1094,8 @@ static LONGLONG round_subpixel(LONGLONG scaled)
 
 static BOOL use_cff_downsampled_origin(unsigned int sampling, unsigned int formats, BOOL transformed)
 {
-    return sampling == DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED &&
+    return (sampling == DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED ||
+            sampling == DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN) &&
             (formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !transformed;
 }
 
@@ -1125,15 +1126,15 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
         origin_y = 2 * half_y;
         if (phase)
         {
-            /* Runs align the filter to each outline. A single glyph uses its fractional origin. */
-            if (run)
+            /* CFF runs use the same filter phase for each glyph. */
+            if (!run)
+                *phase = (half_x ^ half_y) & 1;
+            else if (!cff_origin)
             {
                 LONG top = floor_divide(31 - (LONGLONG)bounds.yMax * grid.vertical, 64);
 
                 *phase = (floor_divide(left, 2) ^ floor_divide(top, 2)) & 1;
             }
-            else
-                *phase = (half_x ^ half_y) & 1;
         }
     }
     for (i = 0; i < outline->n_points; ++i)
