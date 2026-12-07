@@ -313,6 +313,7 @@ list(APPEND SOURCE
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
+    stdio_wformat_in.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
