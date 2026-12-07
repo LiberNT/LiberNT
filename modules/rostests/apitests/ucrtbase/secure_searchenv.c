@@ -29,6 +29,8 @@ static void __cdecl CountInvalidParameter(const wchar_t *Expression,
     ++InvalidParameters;
 }
 
+static size_t DirectLength;
+
 static void Hex8(const unsigned char *b, char out[17])
 {
     static const char h[]="0123456789abcdef";
@@ -48,19 +50,20 @@ static void Run8(const char *Name,const char *File,const char *Env,size_t Size,i
                 size_t ExpectedLength,const char *ExpectedString,const char *ExpectedHex,
                 int CheckHex,int Direct)
 {
-    char b[40],hex[17];errno_t r;size_t len;int error;
+    char b[MAX_PATH + 40],hex[17];errno_t r;size_t len;int error;
     memset(b,0x55,sizeof(b));
     InvalidParameters=0;errno=7;
+    if(Direct){Size=sizeof(b);ExpectedLength=DirectLength;}
     r=p_searchenv_s(File,Env,NullResult?NULL:b,Size);
     error=errno;
-    len=strnlen(b,sizeof(b));Hex8((const unsigned char*)b,hex);
+    len=strnlen(b,Direct?sizeof(b):40);Hex8((const unsigned char*)b,hex);
     ok(r == ExpectedResult, "%s result %d expected %d\n", Name, r, ExpectedResult);
     ok(error == ExpectedErrno, "%s errno %d expected %d\n", Name, error, ExpectedErrno);
     ok(InvalidParameters == ExpectedHandlers, "%s handlers %u expected %u\n", Name, InvalidParameters, ExpectedHandlers);
     ok(len == ExpectedLength, "%s length %lu expected %lu\n", Name, (unsigned long)len, (unsigned long)ExpectedLength);
     if (Direct)
         ok(len >= 13 && strcmp(b + len - 13, "\\localhit.dat") == 0, "%s direct suffix mismatch\n", Name);
-    else if (len < sizeof(b))
+    else if (len < 40)
         ok(strcmp(b, ExpectedString) == 0, "%s string mismatch\n", Name);
     ok(!CheckHex || strcmp(hex, ExpectedHex) == 0, "%s output bytes mismatch\n", Name);
 }
@@ -69,12 +72,13 @@ static void RunW(const char *Name,const wchar_t *File,const wchar_t *Env,size_t 
                  size_t ExpectedLength,const char *ExpectedString,const char *ExpectedHex,
                  int CheckHex,int Direct)
 {
-    wchar_t b[40];char hex[17],mb[40];errno_t r;size_t len,i;int error;
-    for(i=0;i<40;++i)b[i]=0x5555;
+    wchar_t b[MAX_PATH + 40];char hex[17],mb[40];errno_t r;size_t len,i;int error;
+    for(i=0;i<ARRAY_SIZE(b);++i)b[i]=0x5555;
     InvalidParameters=0;errno=7;
+    if(Direct){Size=ARRAY_SIZE(b);ExpectedLength=DirectLength;}
     r=p_wsearchenv_s(File,Env,NullResult?NULL:b,Size);
     error=errno;
-    len=wcsnlen(b,40);HexW(b,hex);
+    len=wcsnlen(b,Direct?ARRAY_SIZE(b):40);HexW(b,hex);
     for(i=0;i<len&&i<39;++i)mb[i]=(char)b[i];mb[len<39?len:39]=0;
     ok(r == ExpectedResult, "%s result %d expected %d\n", Name, r, ExpectedResult);
     ok(error == ExpectedErrno, "%s errno %d expected %d\n", Name, error, ExpectedErrno);
@@ -96,12 +100,18 @@ static void MakeFile(const char *Path)
 START_TEST(secure_searchenv)
 {
     HMODULE Ucrt=GetModuleHandleW(L"ucrtbase.dll");
+    char Directory[MAX_PATH] = "";
     p_searchenv_s=(Search8Fn)GetProcAddress(Ucrt,"_searchenv_s");
     p_wsearchenv_s=(SearchWFn)GetProcAddress(Ucrt,"_wsearchenv_s");
     ok(p_searchenv_s != NULL, "_searchenv_s export is missing\n");
     ok(p_wsearchenv_s != NULL, "_wsearchenv_s export is missing\n");
     if(!p_searchenv_s||!p_wsearchenv_s)return;
     _set_invalid_parameter_handler(CountInvalidParameter);
+    ok(GetCurrentDirectoryA(sizeof(Directory), Directory) != 0, "GetCurrentDirectoryA failed, error %lu\n", GetLastError());
+    DirectLength = strlen(Directory);
+    if (DirectLength && Directory[DirectLength - 1] != '\\')
+        DirectLength++;
+    DirectLength += strlen("localhit.dat");
     _mkdir("sd");
     MakeFile("sd\\target.dat");
     MakeFile("localhit.dat");
