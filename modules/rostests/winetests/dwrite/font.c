@@ -6168,20 +6168,22 @@ static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
 {
     static const struct
     {
-        FLOAT emsize, origin;
+        UINT32 character;
+        FLOAT emsize, origin_x, origin_y;
         RECT bounds;
         unsigned int x, y;
         BYTE alpha;
     }
     cases[] =
     {
-        {18.0f, 0.0f, {1, -7, 7, 0}, 4, 1, 191},
-        {32.0f, -0.75f, {1, -14, 10, 0}, 7, 1, 255},
-        {32.0f, -0.25f, {1, -14, 11, 0}, 8, 2, 175},
-        {32.0f, 0.25f, {2, -13, 11, 1}, 7, 1, 255},
-        {40.0f, 0.625f, {3, -16, 14, 1}, 9, 1, 223},
+        {0xe000, 18.0f, 0.0f, 0.0f, {1, -7, 7, 0}, 4, 1, 191},
+        {0xe000, 32.0f, -0.75f, -0.75f, {1, -14, 10, 0}, 7, 1, 255},
+        {0xe000, 32.0f, -0.25f, -0.25f, {1, -14, 11, 0}, 8, 2, 175},
+        {0xe000, 32.0f, 0.25f, 0.25f, {2, -13, 11, 1}, 7, 1, 255},
+        {0xe000, 40.0f, 0.625f, 0.625f, {3, -16, 14, 1}, 9, 1, 223},
+        {0xe003, 24.0f, 0.03125f, -0.46875f, {0, -13, 7, 0}, 6, 1, 128},
+        {0xe003, 24.0f, 0.03125f, 0.03125f, {0, -12, 7, 0}, 6, 1, 128},
     };
-    const UINT32 character = 0xe000;
     const FLOAT advance = 0.0f;
     DWRITE_GLYPH_RUN run = {0};
     IDWriteGlyphRunAnalysis *analysis;
@@ -6207,9 +6209,6 @@ static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
     IDWriteFontFile_Release(file);
     ok(hr == S_OK, "Creating the CFF stem fixture face returned %#lx.\n", hr);
     if (FAILED(hr)) goto unregister_loader;
-    hr = IDWriteFontFace_GetGlyphIndices(face, &character, 1, &glyph);
-    ok(hr == S_OK && glyph, "Getting the CFF stem glyph returned %#lx, glyph %u.\n", hr, glyph);
-    if (FAILED(hr) || !glyph) goto release_face;
 
     run.fontFace = face;
     run.glyphCount = 1;
@@ -6220,10 +6219,13 @@ static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
         RECT bounds;
         unsigned int width = cases[i].bounds.right - cases[i].bounds.left;
 
+        hr = IDWriteFontFace_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "Getting the CFF stem glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (FAILED(hr) || !glyph) continue;
         run.fontEmSize = cases[i].emsize;
         hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
                 DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
-                cases[i].origin, cases[i].origin, &analysis);
+                cases[i].origin_x, cases[i].origin_y, &analysis);
         ok(hr == S_OK, "Creating the CFF stem analysis %u returned %#lx.\n", i, hr);
         if (FAILED(hr)) continue;
         hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds);
@@ -6243,7 +6245,6 @@ static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
         IDWriteGlyphRunAnalysis_Release(analysis);
     }
 
-release_face:
     IDWriteFontFace_Release(face);
 unregister_loader:
     IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
