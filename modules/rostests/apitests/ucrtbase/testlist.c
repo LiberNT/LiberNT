@@ -95,6 +95,7 @@ extern void func__finite(void);
 extern void func__mbstowcs_l(void);
 extern void func_mbsconv_to_multibyte(void);
 extern void func_mbsconv_to_wide(void);
+extern void func_mbsconv_wctomb(void);
 extern void func_iswxdigit(void);
 extern void func_fmod_special(void);
 extern void func__wctomb_l(void);
@@ -427,6 +428,7 @@ const struct test winetest_testlist[] =
     { "_mbstowcs_l", func__mbstowcs_l },
     { "mbsconv_to_multibyte", func_mbsconv_to_multibyte },
     { "mbsconv_to_wide", func_mbsconv_to_wide },
+    { "mbsconv_wctomb", func_mbsconv_wctomb },
     { "iswxdigit", func_iswxdigit },
     { "fmod_special", func_fmod_special },
     { "_wctomb_l", func__wctomb_l },

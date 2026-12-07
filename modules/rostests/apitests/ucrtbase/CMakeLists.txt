@@ -70,6 +70,7 @@ list(APPEND SOURCE
     _mbstowcs_l.c
     mbsconv_to_multibyte.c
     mbsconv_to_wide.c
+    mbsconv_wctomb.c
     iswxdigit.c
     fmod_special.c
     _wctomb_l.c
