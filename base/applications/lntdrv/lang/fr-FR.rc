@@ -32,12 +32,12 @@ IDD_PROGRESS DIALOGEX 0, 0, 290, 160
 STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "", IDC_PROGRESS_TEXT, 0, 44, 290, 9, SS_NOPREFIX | SS_ENDELLIPSIS
-    LTEXT "", IDC_PROGRESS_DETAIL, 0, 58, 220, 9, SS_NOPREFIX | SS_ENDELLIPSIS
-    LTEXT "", IDC_PROGRESS_SPEED, 222, 58, 68, 9, SS_NOPREFIX | SS_RIGHT
-    CONTROL "", IDC_PROGRESS_ITEM, "msctls_progress32", PBS_SMOOTH, 0, 70, 290, 8
-    CONTROL "", IDC_PROGRESS_TOTAL, "msctls_progress32", PBS_SMOOTH, 0, 88, 290, 8
-    LTEXT "", IDC_PROGRESS_COUNT, 0, 99, 290, 9, SS_NOPREFIX
+    LTEXT "", IDC_PROGRESS_TEXT, 0, 0, 290, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_PROGRESS_DETAIL, 0, 14, 220, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_PROGRESS_SPEED, 222, 14, 68, 9, SS_NOPREFIX | SS_RIGHT
+    CONTROL "", IDC_PROGRESS_ITEM, "msctls_progress32", PBS_SMOOTH, 0, 26, 290, 8
+    CONTROL "", IDC_PROGRESS_TOTAL, "msctls_progress32", PBS_SMOOTH, 0, 44, 290, 8
+    LTEXT "", IDC_PROGRESS_COUNT, 0, 55, 290, 9, SS_NOPREFIX
 END
 
 IDD_DONE DIALOGEX 0, 0, 290, 160
@@ -80,7 +80,6 @@ BEGIN
     IDS_ABOUT_MENU "À &propos de l'Installateur de pilotes LiberNT..."
     IDS_ABOUT_TEXT "Installateur de pilotes LiberNT\nCopyright (C) 2026 Ahmed ARIF\nDistribué sous la licence publique générale GNU, version 3 ou ultérieure.\n\nLes pilotes sont téléchargés depuis Windows Update et le catalogue Microsoft Update, des services de Microsoft Corporation.\nWindows Update, catalogue Microsoft Update : Copyright (c) Microsoft Corporation. Tous droits réservés.\nChaque paquet de pilote appartient à son éditeur et reste soumis aux conditions de licence de celui-ci."
     IDS_INSTALL_TITLE "Installation des pilotes"
-    IDS_INSTALL_SUBTITLE "Patientez pendant l'installation des pilotes."
     IDS_DONE_TITLE "Terminé"
     IDS_DONE_SUBTITLE "Le résultat pour chaque périphérique."
     IDS_HISTORY_TITLE "Pilotes installés depuis le catalogue"

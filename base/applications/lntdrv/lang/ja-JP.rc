@@ -39,12 +39,12 @@ IDD_PROGRESS DIALOGEX 0, 0, 290, 160
 STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg"
 BEGIN
-    LTEXT "", IDC_PROGRESS_TEXT, 0, 44, 290, 9, SS_NOPREFIX | SS_ENDELLIPSIS
-    LTEXT "", IDC_PROGRESS_DETAIL, 0, 58, 220, 9, SS_NOPREFIX | SS_ENDELLIPSIS
-    LTEXT "", IDC_PROGRESS_SPEED, 222, 58, 68, 9, SS_NOPREFIX | SS_RIGHT
-    CONTROL "", IDC_PROGRESS_ITEM, "msctls_progress32", PBS_SMOOTH, 0, 70, 290, 8
-    CONTROL "", IDC_PROGRESS_TOTAL, "msctls_progress32", PBS_SMOOTH, 0, 88, 290, 8
-    LTEXT "", IDC_PROGRESS_COUNT, 0, 99, 290, 9, SS_NOPREFIX
+    LTEXT "", IDC_PROGRESS_TEXT, 0, 0, 290, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_PROGRESS_DETAIL, 0, 14, 220, 9, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_PROGRESS_SPEED, 222, 14, 68, 9, SS_NOPREFIX | SS_RIGHT
+    CONTROL "", IDC_PROGRESS_ITEM, "msctls_progress32", PBS_SMOOTH, 0, 26, 290, 8
+    CONTROL "", IDC_PROGRESS_TOTAL, "msctls_progress32", PBS_SMOOTH, 0, 44, 290, 8
+    LTEXT "", IDC_PROGRESS_COUNT, 0, 55, 290, 9, SS_NOPREFIX
 END
 
 IDD_DONE DIALOGEX 0, 0, 290, 160
@@ -87,7 +87,6 @@ BEGIN
     IDS_ABOUT_MENU "LiberNT ドライバー インストーラーのバージョン情報(&A)..."
     IDS_ABOUT_TEXT "LiberNT ドライバー インストーラー\nCopyright (C) 2026 Ahmed ARIF\nGNU 一般公衆利用許諾書バージョン 3 以降の条件で配布されています。\n\nドライバーは、Microsoft Corporation のサービスである Windows Update および Microsoft Update カタログからダウンロードされます。\nWindows Update、Microsoft Update カタログ: Copyright (c) Microsoft Corporation. All rights reserved.\n各ドライバー パッケージは発行元に帰属し、発行元のライセンス条項が適用されます。"
     IDS_INSTALL_TITLE "ドライバーをインストールしています"
-    IDS_INSTALL_SUBTITLE "ドライバーのインストールが完了するまでお待ちください。"
     IDS_DONE_TITLE "完了しました"
     IDS_DONE_SUBTITLE "各デバイスの結果です。"
     IDS_HISTORY_TITLE "カタログからインストールされたドライバー"

@@ -68,7 +68,7 @@ struct PageInfo
 const PageInfo Pages[PageCount] =
 {
     { IDD_DEVICES, IDS_DEVICES_TITLE, IDS_DEVICES_SUBTITLE },
-    { IDD_PROGRESS, IDS_INSTALL_TITLE, IDS_INSTALL_SUBTITLE },
+    { IDD_PROGRESS, IDS_INSTALL_TITLE, 0 },
     { IDD_DONE, IDS_DONE_TITLE, IDS_DONE_SUBTITLE },
     { IDD_HISTORY, IDS_HISTORY_TITLE, IDS_HISTORY_SUBTITLE },
 };
@@ -1545,7 +1545,7 @@ private:
         MARGINS margins = { 0, 0, 0, 0 };
         HICON icon = LoadIconW(m_Instance, MAKEINTRESOURCEW(IDI_LNTDRV));
         HMENU systemMenu = GetSystemMenu(m_hwnd, FALSE);
-        RECT rc;
+        RECT rc, subtitle;
         HDC hdc;
 
         SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
@@ -1579,8 +1579,12 @@ private:
 
         GetWindowRect(GetDlgItem(m_hwnd, IDC_FRAME_PAGE), &rc);
         MapWindowPoints(HWND_DESKTOP, m_hwnd, (LPPOINT)&rc, 2);
+        GetWindowRect(GetDlgItem(m_hwnd, IDC_FRAME_SUBTITLE), &subtitle);
+        MapWindowPoints(HWND_DESKTOP, m_hwnd, (LPPOINT)&subtitle, 2);
         for (int page = 0; page < PageCount; page++)
         {
+            LONG top = Pages[page].Subtitle ? rc.top : subtitle.top;
+
             m_Pages[page] = CreateDialogParamW(m_Instance, MAKEINTRESOURCEW(Pages[page].Template), m_hwnd, PageProc,
                                                (LPARAM)this);
             if (!m_Pages[page])
@@ -1588,7 +1592,7 @@ private:
                 EndDialog(m_hwnd, IDABORT);
                 return;
             }
-            SetWindowPos(m_Pages[page], HWND_TOP, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+            SetWindowPos(m_Pages[page], HWND_TOP, rc.left, top, rc.right - rc.left, rc.bottom - top,
                          SWP_NOACTIVATE);
         }
         InitList(GetDlgItem(m_Pages[PageDevices], IDC_DEVICES), LVS_EX_CHECKBOXES, deviceColumns);
@@ -1706,6 +1710,7 @@ private:
         m_Current = page;
         SetDlgItemTextW(m_hwnd, IDC_FRAME_TITLE, LoadText(Pages[page].Title).c_str());
         SetDlgItemTextW(m_hwnd, IDC_FRAME_SUBTITLE, LoadText(Pages[page].Subtitle).c_str());
+        ShowWindow(GetDlgItem(m_hwnd, IDC_FRAME_SUBTITLE), Pages[page].Subtitle ? SW_SHOW : SW_HIDE);
         SetDlgItemTextW(m_hwnd, IDC_FRAME_BACK, LoadText(IDS_BACK).c_str());
         SetDlgItemTextW(m_hwnd, IDC_FRAME_NEXT,
                         LoadText(page == PageDevices ? IDS_INSTALL : page == PageDone ? IDS_FINISH : IDS_NEXT).c_str());
