@@ -808,6 +808,7 @@ static NTSTATUS get_glyph_outline(void *args)
     if (!pFT_Load_Glyph(face, params->glyph, load_flags))
     {
         FT_Outline *ft_outline = &face->glyph->outline;
+        FT_Fixed oblique = params->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE ? 87 << 8 : 0;
         FT_Matrix m;
 
         if (params->outline->points.values)
@@ -819,7 +820,7 @@ static NTSTATUS get_glyph_outline(void *args)
 
             if (params->sideways)
             {
-                m.xx = params->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE ? 87 << 8 : 0;
+                m.xx = oblique;
                 m.xy = -(1 << 16);
                 m.yx = -(1 << 16);
                 m.yy = 0;
@@ -827,7 +828,7 @@ static NTSTATUS get_glyph_outline(void *args)
             else
             {
                 m.xx = 1 << 16;
-                m.xy = params->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE ? (1 << 16) / 3 : 0;
+                m.xy = oblique;
                 m.yx = 0;
                 m.yy = -(1 << 16); /* flip Y axis */
             }

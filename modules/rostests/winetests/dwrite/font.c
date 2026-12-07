@@ -5529,6 +5529,19 @@ static void test_GetGlyphRunOutline(void)
                     "Sideways glyph outline (oblique %u) starts at (%.3f, %.3f), expected (%.3f, 41).\n",
                     i, g_startpoints[0].x, g_startpoints[0].y, expected_x);
         CHECK_CALLED(setfillmode);
+
+        expected_x = i ? 886.53125f : 459.0f;
+        g_startpoint_count = 0;
+        SET_EXPECT(setfillmode);
+        hr = IDWriteFontFace_GetGlyphRunOutline(outline_face, 2048.0f, glyphs, NULL, NULL, 1, FALSE, FALSE,
+                &test_geomsink);
+        ok(hr == S_OK, "Reading the upright glyph outline (oblique %u) returned %#lx.\n", i, hr);
+        ok(g_startpoint_count == 1, "Upright glyph outline (oblique %u) has %u contours.\n", i, g_startpoint_count);
+        if (g_startpoint_count == 1)
+            ok(fabsf(g_startpoints[0].x - expected_x) <= 1.0f / 64.0f && g_startpoints[0].y == -1258.0f,
+                    "Upright glyph outline (oblique %u) starts at (%.3f, %.3f), expected (%.3f, -1258).\n",
+                    i, g_startpoints[0].x, g_startpoints[0].y, expected_x);
+        CHECK_CALLED(setfillmode);
         if (i)
             IDWriteFontFace_Release(outline_face);
     }
