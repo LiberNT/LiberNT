@@ -5542,6 +5542,20 @@ static void test_GetGlyphRunOutline(void)
                     "Upright glyph outline (oblique %u) starts at (%.3f, %.3f), expected (%.3f, -1258).\n",
                     i, g_startpoints[0].x, g_startpoints[0].y, expected_x);
         CHECK_CALLED(setfillmode);
+
+        g_startpoint_count = 0;
+        SET_EXPECT(setfillmode);
+        hr = IDWriteFontFace_GetGlyphRunOutline(outline_face, 13.5f, glyphs, NULL, NULL, 1, FALSE, FALSE,
+                &test_geomsink);
+        ok(hr == S_OK, "Reading the fractional outline (oblique %u) returned %#lx.\n", i, hr);
+        ok(g_startpoint_count == 1, "Fractional TrueType outline (oblique %u) has %u contours.\n",
+                i, g_startpoint_count);
+        if (g_startpoint_count == 1)
+            ok(fabsf(g_startpoints[0].x - expected_x * (13.5f / 2048.0f)) < 0.001f &&
+                    fabsf(g_startpoints[0].y + 1258.0f * (13.5f / 2048.0f)) < 0.001f,
+                    "Fractional TrueType outline (oblique %u) starts at (%.5f, %.5f).\n",
+                    i, g_startpoints[0].x, g_startpoints[0].y);
+        CHECK_CALLED(setfillmode);
         if (i)
             IDWriteFontFace_Release(outline_face);
     }
@@ -10484,6 +10498,33 @@ static const ID2D1SimplifiedGeometrySinkVtbl cff_outline_vtbl =
     test_geometrysink_Close,
 };
 
+static void check_cff_fractional_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
+{
+    static const struct
+    {
+        float left, top, right, bottom;
+    } expected[] =
+    {
+        {50.25f, -470.25f, 650.75f, 10.75f},
+        {50.25f, -399.75f, 449.75f, 10.25f},
+        {50.0f, -400.0f, 450.0f, 0.0f},
+    };
+    struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+    const float scale = 13.5f / 1000.0f;
+    HRESULT hr;
+
+    SET_EXPECT(setfillmode);
+    hr = IDWriteFontFace5_GetGlyphRunOutline(face, 13.5f, glyphs + 1, NULL, NULL, 1, FALSE, FALSE, &sink.iface);
+    ok(hr == S_OK, "Reading the fractional CFF outline %u returned %#lx.\n", variant, hr);
+    CHECK_CALLED(setfillmode);
+    ok(fabsf(sink.min.x - expected[variant].left * scale) < 0.001f &&
+            fabsf(sink.min.y - expected[variant].top * scale) < 0.001f &&
+            fabsf(sink.max.x - expected[variant].right * scale) < 0.001f &&
+            fabsf(sink.max.y - expected[variant].bottom * scale) < 0.001f,
+            "Fractional CFF outline %u has bounds (%.5f, %.5f)-(%.5f, %.5f).\n",
+            variant, sink.min.x, sink.min.y, sink.max.x, sink.max.y);
+}
+
 static void check_cff_bold_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
 {
     static const struct
@@ -10605,6 +10646,7 @@ static void test_cff_design_bounds(void)
             }
 
         check_cff_gdi_vertical_metrics(face, glyphs, expected[i], 0, FALSE);
+        check_cff_fractional_outline(face, i, glyphs);
         IDWriteFontFace5_Release(face);
 
         hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_BOLD,
