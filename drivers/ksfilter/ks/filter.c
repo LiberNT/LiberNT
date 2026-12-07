@@ -721,6 +721,7 @@ IKsFilter_DispatchClose(
     IKsFilterImpl * This;
     PKSOBJECT_CREATE_ITEM CreateItems;
     NTSTATUS Status;
+    ULONG Index;
 
     /* obtain filter from object header */
     Status = IKsFilter_GetFilterFromIrp(Irp, &Filter);
@@ -729,6 +730,9 @@ IKsFilter_DispatchClose(
 
     /* get our real implementation */
     This = (IKsFilterImpl*)CONTAINING_RECORD(Filter, IKsFilterImpl, Header.OuterUnknown);
+
+    for (Index = 0; This->Filter.Descriptor && Index < This->Filter.Descriptor->PinDescriptorsCount; Index++)
+        ASSERT(This->FirstPin[Index] == NULL);
 
     /* does the driver support notifications */
     if (This->Filter.Descriptor && This->Filter.Descriptor->Dispatch && This->Filter.Descriptor->Dispatch->Close)
@@ -1447,6 +1451,7 @@ IKsFilter_AddPin(
 
     /* store pin */
     BasicHeader->Next.Pin = Pin;
+    This->PinInstanceCount[Pin->Id]++;
 }
 
 VOID
