@@ -11409,6 +11409,67 @@ static void check_design_sized_sideways_shear(IDWriteFontFace *face, float upem,
     }
 }
 
+static void check_design_sized_oblique_gdi_advances(IDWriteFactory *factory, IDWriteFontFace *face,
+        IDWriteFontFace1 *face1, const UINT16 *glyphs, unsigned int fixture)
+{
+    static const WCHAR text[] = L"ABCD";
+    static const UINT32 fitted_widths[][ARRAY_SIZE(text) - 1] = {{417, 672, 506, 84}, {417, 672, 672, 84}};
+    static const INT32 design_widths[] = {417, 671, 507, 83};
+    static const DWRITE_MATRIX transform = {1.0f, 0.0f, 0.0f, 1.0f, 17.0f, -8.0f};
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(design_widths)];
+    DWRITE_SHAPING_TEXT_PROPERTIES text_props[ARRAY_SIZE(design_widths)];
+    DWRITE_SHAPING_GLYPH_PROPERTIES glyph_props[ARRAY_SIZE(design_widths)];
+    UINT16 clusters[ARRAY_SIZE(design_widths)], shaped[ARRAY_SIZE(design_widths)];
+    DWRITE_GLYPH_OFFSET offsets[ARRAY_SIZE(design_widths)];
+    float placements[ARRAY_SIZE(design_widths)];
+    INT32 advances[ARRAY_SIZE(design_widths)];
+    DWRITE_SCRIPT_ANALYSIS script = {0};
+    unsigned int count = 0, i, mode;
+    IDWriteTextAnalyzer *analyzer;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateTextAnalyzer(factory, &analyzer);
+    ok(hr == S_OK, "Creating the oblique advance analyzer returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    hr = IDWriteTextAnalyzer_GetGlyphs(analyzer, text, ARRAY_SIZE(design_widths), face, FALSE, FALSE, &script, NULL,
+            NULL, NULL, NULL, 0, ARRAY_SIZE(shaped), clusters, text_props, shaped, glyph_props, &count);
+    ok(hr == S_OK && count == ARRAY_SIZE(shaped), "Shaping design-sized oblique glyphs returned %#lx and %u glyphs.\n", hr, count);
+    if (FAILED(hr) || count != ARRAY_SIZE(shaped)) goto release;
+
+    for (mode = 0; mode < 2; ++mode)
+    {
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, 2048.0f, 1.0f, &transform, mode, glyphs,
+                ARRAY_SIZE(metrics), metrics, FALSE);
+        ok(hr == S_OK, "Reading design-sized oblique metrics returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                ok(metrics[i].advanceWidth == fitted_widths[fixture][i],
+                        "Design-sized oblique width %u/%u/%u was %u, expected %u.\n",
+                        fixture, mode, i, metrics[i].advanceWidth, fitted_widths[fixture][i]);
+
+        hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, 2048.0f, 1.0f, &transform, mode, FALSE,
+                ARRAY_SIZE(advances), glyphs, advances);
+        ok(hr == S_OK, "Reading design-sized oblique advances returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(advances); ++i)
+                ok(advances[i] == design_widths[i], "Design-sized oblique advance %u/%u/%u was %d, expected %d.\n",
+                        fixture, mode, i, advances[i], design_widths[i]);
+
+        hr = IDWriteTextAnalyzer_GetGdiCompatibleGlyphPlacements(analyzer, text, clusters, text_props,
+                ARRAY_SIZE(design_widths), shaped, glyph_props, count, face, 2048.0f, 1.0f, &transform, mode,
+                FALSE, FALSE, &script, NULL, NULL, NULL, 0, placements, offsets);
+        ok(hr == S_OK, "Reading design-sized oblique placements returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            for (i = 0; i < ARRAY_SIZE(placements); ++i)
+                ok(placements[i] == design_widths[i], "Design-sized oblique placement %u/%u/%u was %.8g, expected %d.\n",
+                        fixture, mode, i, placements[i], design_widths[i]);
+    }
+
+release:
+    IDWriteTextAnalyzer_Release(analyzer);
+}
+
 static void test_instructed_gdi_widths(void)
 {
     static const UINT32 characters[] = {'A', 'B', 'C', 'D'};
@@ -11461,6 +11522,8 @@ static void test_instructed_gdi_widths(void)
             {{418, 673, 507, 85}, {418, 673, 673, 85}}},
         {{2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f}, 1024.0f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, TRUE,
             {{418, 673, 507, 85}, {418, 673, 673, 85}}},
+        {{1.25f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 1638.4f, DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, TRUE,
+            {{417, 672, 506, 84}, {417, 672, 672, 84}}},
     };
     UINT16 glyphs[ARRAY_SIZE(characters)];
     DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
@@ -11532,6 +11595,8 @@ static void test_instructed_gdi_widths(void)
                 }
             }
 
+            if (face1 && simulation == DWRITE_FONT_SIMULATIONS_OBLIQUE)
+                check_design_sized_oblique_gdi_advances(factory, face, face1, glyphs, fixture);
             if (face1) IDWriteFontFace1_Release(face1);
             IDWriteFontFace_Release(face);
         }

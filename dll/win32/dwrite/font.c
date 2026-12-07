@@ -1583,10 +1583,13 @@ static float fontface_get_upright_gdi_hint_ppem(const struct dwrite_fontface *fo
     if (size <= 0.0f || !isfinite(size)) return 0.0f;
     if (scale_x == scale_y)
     {
-        size = fontface_get_gdi_ppem(size);
-        if (size < 2.0f || (size == fontface->metrics.designUnitsPerEm &&
-                !(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD)))
+        float ppem = fontface_get_gdi_ppem(size);
+
+        if (ppem < 2.0f || (ppem == fontface->metrics.designUnitsPerEm &&
+                !(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) &&
+                (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) || size <= ppem - 0.5f)))
             return 0.0f;
+        size = ppem;
     }
     return size;
 }
@@ -2181,6 +2184,19 @@ static HRESULT WINAPI dwritefontface1_GetDesignGlyphAdvances(IDWriteFontFace7 *i
     return S_OK;
 }
 
+static BOOL fontface_has_untransformed_gdi_design_size(const struct dwrite_fontface *fontface, float size, float ppdip,
+        const DWRITE_MATRIX *transform)
+{
+    return (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE) &&
+            size == fontface->metrics.designUnitsPerEm && ppdip == 1.0f &&
+            (!transform || (transform->m11 == 1.0f && transform->m22 == 1.0f && !transform->m12 && !transform->m21));
+}
+
+static BOOL fontface_has_oblique_gdi_design_advance(const struct dwrite_fontface *fontface)
+{
+    return fontface->instructed_advance && fontface->simulations == DWRITE_FONT_SIMULATIONS_OBLIQUE;
+}
+
 static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontFace7 *iface,
     float em_size, float ppdip, const DWRITE_MATRIX *transform, BOOL use_gdi_natural,
     BOOL is_sideways, UINT32 glyph_count, UINT16 const *glyphs, INT32 *advances)
@@ -2205,9 +2221,8 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
         return S_OK;
     }
 
-    if (!is_sideways && fontface->has_hvar && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE) &&
-            em_size == fontface->metrics.designUnitsPerEm && ppdip == 1.0f &&
-            (!transform || (transform->m11 == 1.0f && transform->m22 == 1.0f && !transform->m12 && !transform->m21)))
+    if (!is_sideways && (fontface->has_hvar || fontface_has_oblique_gdi_design_advance(fontface)) &&
+            fontface_has_untransformed_gdi_design_size(fontface, em_size, ppdip, transform))
         return dwritefontface1_GetDesignGlyphAdvances(iface, glyph_count, glyphs, advances, FALSE);
 
     measuring_mode = use_gdi_natural ? DWRITE_MEASURING_MODE_GDI_NATURAL : DWRITE_MEASURING_MODE_GDI_CLASSIC;
@@ -7824,7 +7839,15 @@ float fontface_get_scaled_design_advance(struct dwrite_fontface *fontface, DWRIT
     if (measuring_mode != DWRITE_MEASURING_MODE_NATURAL)
     {
         if (!is_sideways && use_nonuniform_scale)
+        {
+            if (fontface_has_oblique_gdi_design_advance(fontface) &&
+                    fontface_has_untransformed_gdi_design_size(fontface, emsize, ppdip, transform))
+            {
+                dwritefontface1_GetDesignGlyphAdvances(&fontface->IDWriteFontFace7_iface, 1, &glyph, &advance, FALSE);
+                return advance;
+            }
             upright_hint_ppem = fontface_get_upright_gdi_hint_ppem(fontface, emsize, ppdip, transform);
+        }
         use_nonuniform_scale = use_nonuniform_scale && (is_sideways || upright_hint_ppem > 0.0f);
         ppdip *= fontface_get_gdi_transform_scale(transform, is_sideways && use_nonuniform_scale,
                 use_nonuniform_scale ? &nonuniform : NULL);
