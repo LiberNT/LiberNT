@@ -102,6 +102,7 @@ struct dwrite_glyph_metrics
 {
     DWRITE_GLYPH_METRICS design;
     INT32 gdi_top_side_bearing;
+    INT32 gdi_bottom_side_bearing;
     UINT32 gdi_advance_height;
     INT32 gdi_vertical_origin;
     INT32 cff_oblique_ymin;

@@ -487,6 +487,8 @@ static NTSTATUS get_design_glyph_metrics(void *args)
         params->metrics->gdi_top_side_bearing = (INT32)params->ascent - metrics.horiBearingY;
         design->topSideBearing = design->verticalOriginY - metrics.horiBearingY;
         design->bottomSideBearing = metrics.vertAdvance - metrics.height - design->topSideBearing;
+        params->metrics->gdi_bottom_side_bearing = design->bottomSideBearing + design->topSideBearing -
+                params->metrics->gdi_top_side_bearing;
 
         /* Adjust in case of bold simulation, glyphs without contours are ignored. */
         if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD && freetype_glyph_has_contours(face))
