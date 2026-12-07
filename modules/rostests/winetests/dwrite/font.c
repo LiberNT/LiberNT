@@ -7981,6 +7981,23 @@ static void test_GetAlphaBlendParams(void)
     ok(ref == 0, "factory not released, %lu\n", ref);
 }
 
+static void test_empty_alpha_texture(IDWriteGlyphRunAnalysis *analysis, DWRITE_TEXTURE_TYPE type)
+{
+    const RECT empty[] = {{11, 12, 11, 13}, {11, 12, 15, 12}, {11, 12, 11, 12}};
+    BYTE texture[16], sentinel[16];
+    unsigned int i;
+    HRESULT hr;
+
+    memset(sentinel, 0xcf, sizeof(sentinel));
+    for (i = 0; i < ARRAY_SIZE(empty); ++i)
+    {
+        memcpy(texture, sentinel, sizeof(texture));
+        hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &empty[i], texture, sizeof(texture));
+        ok(hr == E_INVALIDARG, "Empty alpha texture %u, type %u returned %#lx.\n", i, type, hr);
+        ok(!memcmp(texture, sentinel, sizeof(texture)), "Empty alpha texture %u, type %u changed the buffer.\n", i, type);
+    }
+}
+
 static void test_CreateAlphaTexture(void)
 {
     IDWriteGlyphRunAnalysis *analysis;
@@ -8056,6 +8073,7 @@ static void test_CreateAlphaTexture(void)
     ok(hr == E_NOT_SUFFICIENT_BUFFER, "Unexpected hr %#lx.\n", hr);
     ok(buff[0] == 0xcf, "got %1x\n", buff[0]);
 
+    test_empty_alpha_texture(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1);
     IDWriteGlyphRunAnalysis_Release(analysis);
 
     hr = IDWriteFactory_CreateGlyphRunAnalysis(factory, &run, 1.0, NULL,
@@ -8118,6 +8136,7 @@ static void test_CreateAlphaTexture(void)
     ok(hr == DWRITE_E_UNSUPPORTEDOPERATION || broken(hr == S_OK), "Unexpected hr %#lx.\n", hr);
     ok(buff[0] == 0xcf || broken(buff[0] == 0), "got %1x\n", buff[0]);
 
+    test_empty_alpha_texture(analysis, DWRITE_TEXTURE_ALIASED_1x1);
     IDWriteGlyphRunAnalysis_Release(analysis);
     IDWriteFontFace_Release(fontface);
     ref = IDWriteFactory_Release(factory);
