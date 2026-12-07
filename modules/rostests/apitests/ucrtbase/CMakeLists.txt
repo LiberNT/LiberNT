@@ -302,6 +302,7 @@ list(APPEND SOURCE
     directory.c
     environment.c
     stdio_position.c
+    stdio_block_transfer.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
