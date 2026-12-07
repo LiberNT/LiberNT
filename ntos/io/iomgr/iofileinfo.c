@@ -42,6 +42,8 @@ UCHAR IopQueryOperationLength[FileMaximumInformation] =
     [FileIoPriorityHintInformation] =
         sizeof(FILE_IO_PRIORITY_HINT_INFORMATION),
     [FileHardLinkInformation] = sizeof(FILE_LINKS_INFORMATION),
+    [FileProcessIdsUsingFileInformation] =
+        sizeof(FILE_PROCESS_IDS_USING_FILE_INFORMATION),
     [FileNormalizedNameInformation] = sizeof(FILE_NAME_INFORMATION),
     [FileNumaNodeInformation] = sizeof(FILE_NUMA_NODE_INFORMATION),
     [FileIdInformation] = sizeof(FILE_ID_INFORMATION),
@@ -93,6 +95,13 @@ UCHAR IopSetOperationAlignment[FileMaximumInformation] =
     [FileIoPriorityHintInformation] = sizeof(ULONGLONG)
 };
 
+/* A class whose record holds more than ULONGs: the process list is an array of ULONG_PTRs */
+UCHAR IopQueryOperationAlignment[FileMaximumInformation] =
+{
+    [FileProcessIdsUsingFileInformation] =
+        TYPE_ALIGNMENT(FILE_PROCESS_IDS_USING_FILE_INFORMATION)
+};
+
 ACCESS_MASK IopQueryOperationAccess[FileMaximumInformation] =
 {
     [FileBasicInformation] = FILE_READ_ATTRIBUTES,
@@ -103,6 +112,7 @@ ACCESS_MASK IopQueryOperationAccess[FileMaximumInformation] =
     [FilePipeRemoteInformation] = FILE_READ_ATTRIBUTES,
     [FileNetworkOpenInformation] = FILE_READ_ATTRIBUTES,
     [FileAttributeTagInformation] = FILE_READ_ATTRIBUTES,
+    [FileProcessIdsUsingFileInformation] = FILE_READ_ATTRIBUTES,
     [FileStatInformation] = FILE_READ_ATTRIBUTES,
     [FileStatLxInformation] = FILE_READ_ATTRIBUTES | FILE_READ_EA,
     [FileCaseSensitiveInformation] = FILE_READ_ATTRIBUTES
@@ -232,6 +242,144 @@ IopSetIoStatusBlockRange(
 
     /* TODO: completion does not yet write status blocks inside the locked range directly */
     return STATUS_SUCCESS;
+}
+
+typedef struct _IOP_FILE_USER_SEARCH
+{
+    PFILE_OBJECT FileObject;
+    BOOLEAN Found;
+} IOP_FILE_USER_SEARCH, *PIOP_FILE_USER_SEARCH;
+
+/*
+ * Tells whether a handle names another open of the stream the search is about.
+ * The entry arrives locked, so the file object it names stays alive while it is
+ * compared.
+ */
+static
+BOOLEAN
+NTAPI
+IopIsOtherOpenOfFile(
+    _In_ PHANDLE_TABLE_ENTRY HandleTableEntry,
+    _In_ HANDLE Handle,
+    _In_opt_ PVOID Context)
+{
+    PIOP_FILE_USER_SEARCH Search = Context;
+    POBJECT_HEADER Header;
+    PFILE_OBJECT Other;
+
+    UNREFERENCED_PARAMETER(Handle);
+
+    ASSERT(Search != NULL);
+    ASSERT(Search->FileObject != NULL);
+
+    Header = ObpGetHandleObject(HandleTableEntry);
+    ASSERT(Header != NULL);
+
+    if (ObpGetObjectTypeFromHeader(Header) != IoFileObjectType) return FALSE;
+
+    Other = (PFILE_OBJECT)&Header->Body;
+    if (Other == Search->FileObject) return FALSE;
+    if (Other->DeviceObject != Search->FileObject->DeviceObject) return FALSE;
+    if (Other->FsContext != Search->FileObject->FsContext) return FALSE;
+
+    Search->Found = TRUE;
+    return TRUE;
+}
+
+/*
+ * Lists the processes holding a handle to another open of the stream the file
+ * object is open on, in the order the processes were created. The open asked
+ * about is not one of them, so a process is listed for the handles that reach
+ * the stream some other way.
+ */
+static
+NTSTATUS
+IopQueryProcessIdsUsingFile(
+    _In_ PFILE_OBJECT FileObject,
+    _Out_writes_bytes_(Length) PFILE_PROCESS_IDS_USING_FILE_INFORMATION Information,
+    _In_ ULONG Length,
+    _Out_ PULONG ReturnedLength)
+{
+    IOP_FILE_USER_SEARCH Search;
+    PHANDLE_TABLE HandleTable;
+    PEPROCESS Process;
+    PULONG_PTR List = NULL;
+    PULONG_PTR Grown;
+    ULONG Capacity = 0;
+    ULONG Count = 0;
+    ULONG Needed;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    ASSERT(Length >= sizeof(FILE_PROCESS_IDS_USING_FILE_INFORMATION));
+
+    Search.FileObject = FileObject;
+
+    for (Process = PsGetNextProcess(NULL); Process != NULL; Process = PsGetNextProcess(Process))
+    {
+        HandleTable = ObReferenceProcessHandleTable(Process);
+        if (HandleTable == NULL) continue;
+
+        Search.Found = FALSE;
+        ExEnumHandleTable(HandleTable, IopIsOtherOpenOfFile, &Search, NULL);
+        ObDereferenceProcessHandleTable(Process);
+
+        if (!Search.Found) continue;
+
+        if (Count == Capacity)
+        {
+            Capacity = (Capacity == 0) ? 16 : (Capacity * 2);
+            Grown = ExAllocatePoolWithTag(PagedPool, Capacity * sizeof(ULONG_PTR), TAG_IO);
+            if (Grown == NULL)
+            {
+                ObDereferenceObject(Process);
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                break;
+            }
+            if (List != NULL)
+            {
+                RtlCopyMemory(Grown, List, Count * sizeof(ULONG_PTR));
+                ExFreePoolWithTag(List, TAG_IO);
+            }
+            List = Grown;
+        }
+
+        ASSERT(Count < Capacity);
+        List[Count++] = (ULONG_PTR)Process->UniqueProcessId;
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        Needed = FIELD_OFFSET(FILE_PROCESS_IDS_USING_FILE_INFORMATION, ProcessIdList) +
+                 Count * sizeof(ULONG_PTR);
+        *ReturnedLength = Needed;
+
+        if (Length < Needed)
+        {
+            Status = STATUS_INFO_LENGTH_MISMATCH;
+        }
+        else
+        {
+            _SEH2_TRY
+            {
+                Information->NumberOfProcessIdsInList = Count;
+                if (Count != 0)
+                {
+                    RtlCopyMemory(Information->ProcessIdList, List, Count * sizeof(ULONG_PTR));
+                }
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+        }
+    }
+
+    if (List != NULL) ExFreePoolWithTag(List, TAG_IO);
+
+    return Status;
 }
 
 static
@@ -796,6 +944,8 @@ NtQueryInformationFile(
             /* A record smaller than a ULONG is aligned no more than its own size */
             ProbeForWrite(FileInformation,
                           Length,
+                          (IopQueryOperationAlignment[FileInformationClass] != 0) ?
+                              IopQueryOperationAlignment[FileInformationClass] :
                           (IopQueryOperationLength[FileInformationClass] < sizeof(ULONG)) ?
                               IopQueryOperationLength[FileInformationClass] : sizeof(ULONG));
             ProbeForWriteIoStatusBlock(IoStatusBlock);
@@ -857,6 +1007,32 @@ NtQueryInformationFile(
         IopUnlockFileObject(FileObject);
         ObDereferenceObject(FileObject);
 
+        return Status;
+    }
+
+    if (FileInformationClass == FileProcessIdsUsingFileInformation)
+    {
+        Status = IopQueryProcessIdsUsingFile(FileObject,
+                                             FileInformation,
+                                             Length,
+                                             &ReturnedLength);
+
+        /* A list too long for the buffer still reports the length it needs */
+        if (NT_SUCCESS(Status) || Status == STATUS_INFO_LENGTH_MISMATCH)
+        {
+            _SEH2_TRY
+            {
+                if (NT_SUCCESS(Status)) IoStatusBlock->Status = Status;
+                IoStatusBlock->Information = ReturnedLength;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+        }
+
+        ObDereferenceObject(FileObject);
         return Status;
     }
 
