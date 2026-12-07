@@ -33,6 +33,7 @@ list(APPEND SOURCE
     MessageWaitingIndicator.c
     TermsrvAppInstallMode.c
     ConsoleAlias.c
+    ConsoleAllocHandles.c
     ConsoleCharInput.c
     ApiSetCoreSynch.c
     ApplicationRecovery.c

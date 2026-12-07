@@ -869,6 +869,13 @@ static BOOL alloc_console( BOOL headless )
     ret = CreateProcessW( conhost_path, cmd, NULL, NULL, TRUE, DETACHED_PROCESS | EXTENDED_STARTUPINFO_PRESENT,
                           NULL, system_dir, &console_si.StartupInfo, &pi );
     Wow64RevertWow64FsRedirection( redir );
+#ifdef __REACTOS__
+    if (ret)
+    {
+        CloseHandle( pi.hProcess );
+        CloseHandle( pi.hThread );
+    }
+#endif
 
     if (!ret || !create_console_connection( console)) goto error;
     if (!init_console_std_handles( !(app_si.dwFlags & STARTF_USESTDHANDLES) )) goto error;
