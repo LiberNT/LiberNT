@@ -23,5 +23,5 @@
 @ stub -private DllGetClassObject
 @ stub DwmEnableMMCSS
 @ stdcall DwmFlush()
-@ stub DwmpEnableDDASupport
+@ stdcall DwmpEnableDDASupport()
 @ stub SerializeEffectDescription
