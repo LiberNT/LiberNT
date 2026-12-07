@@ -10534,6 +10534,76 @@ static const ID2D1SimplifiedGeometrySinkVtbl cff_outline_vtbl =
     test_geometrysink_Close,
 };
 
+static void test_truetype_bold_outline(void)
+{
+    static const struct
+    {
+        unsigned int resource;
+        float upem, left, top, right, bottom;
+    } fixtures[] =
+    {
+        {3, 1024.0f, 20.0f, -660.0f, 596.0f, 0.0f},
+        {1, 2048.0f, 389.0f, -1855.0f, 650.0f, -1258.0f},
+    };
+    IDWriteFactory *factory = create_factory();
+    unsigned int i, j;
+    HRESULT hr;
+
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the TrueType outline fixture loader returned %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        for (i = 0; i < ARRAY_SIZE(fixtures); ++i)
+        {
+            HRSRC resource = FindResourceW(NULL, MAKEINTRESOURCEW(fixtures[i].resource), (LPCWSTR)RT_RCDATA);
+            const UINT32 codepoint = 'A';
+            IDWriteFontFile *file;
+            IDWriteFontFace *face;
+            UINT16 glyph;
+
+            ok(!!resource, "Looking up the TrueType outline fixture %u failed.\n", i);
+            if (!resource) continue;
+            hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+            ok(hr == S_OK, "Opening the TrueType outline fixture %u returned %#lx.\n", i, hr);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                    DWRITE_FONT_SIMULATIONS_BOLD, &face);
+            ok(hr == S_OK, "Creating the bold TrueType face %u returned %#lx.\n", i, hr);
+            IDWriteFontFile_Release(file);
+            if (FAILED(hr)) continue;
+            hr = IDWriteFontFace_GetGlyphIndices(face, &codepoint, 1, &glyph);
+            ok(hr == S_OK && glyph, "Reading the bold TrueType glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+
+            for (j = 0; j < 2 && SUCCEEDED(hr) && glyph; ++j)
+            {
+                struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+                float emsize = j ? 13.5f : fixtures[i].upem;
+                float scale = emsize / fixtures[i].upem;
+                float tolerance = scale / 32.0f;
+
+                SET_EXPECT(setfillmode);
+                hr = IDWriteFontFace_GetGlyphRunOutline(face, emsize, &glyph, NULL, NULL, 1, FALSE, FALSE,
+                        &sink.iface);
+                ok(hr == S_OK, "Reading the bold TrueType outline %u/%u returned %#lx.\n", i, j, hr);
+                CHECK_CALLED(setfillmode);
+                ok(sink.count > 0, "The bold TrueType outline %u/%u is empty.\n", i, j);
+                if (!sink.count) continue;
+                ok(fabsf(sink.min.x - fixtures[i].left * scale) <= tolerance &&
+                        fabsf(sink.max.x - fixtures[i].right * scale) <= tolerance,
+                        "Bold TrueType outline %u/%u has horizontal bounds %.6f, %.6f.\n",
+                        i, j, sink.min.x, sink.max.x);
+                ok(fabsf(sink.min.y - fixtures[i].top * scale) <= tolerance &&
+                        fabsf(sink.max.y - fixtures[i].bottom * scale) <= tolerance,
+                        "Bold TrueType outline %u/%u has vertical bounds %.6f, %.6f.\n",
+                        i, j, sink.min.y, sink.max.y);
+            }
+            IDWriteFontFace_Release(face);
+        }
+        IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+    }
+    IDWriteFactory_Release(factory);
+}
+
 static void check_cff_fractional_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
 {
     static const struct
@@ -12505,6 +12575,7 @@ START_TEST(font)
     test_zero_advance_bold_design();
     test_IsMonospacedFont();
     test_GetGlyphRunOutline();
+    test_truetype_bold_outline();
     test_GetEudcFontCollection();
     test_GetCaretMetrics();
     test_GetGlyphCount();

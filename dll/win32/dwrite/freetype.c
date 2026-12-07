@@ -39,6 +39,7 @@
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
 #include FT_TRUETYPE_TABLES_H
+#include FT_TRIGONOMETRY_H
 #include FT_SIZES_H
 #include FT_MULTIPLE_MASTERS_H
 #ifdef __REACTOS__
@@ -126,6 +127,7 @@ typedef struct
 #define pFT_Set_Char_Size FT_Set_Char_Size
 #define pFT_Set_Var_Design_Coordinates FT_Set_Var_Design_Coordinates
 #define pFT_Set_Pixel_Sizes FT_Set_Pixel_Sizes
+#define pFT_Vector_Length FT_Vector_Length
 #else
 static void *ft_handle = NULL;
 #define MAKE_FUNCPTR(f) static typeof(f) * p##f = NULL
@@ -162,6 +164,7 @@ MAKE_FUNCPTR(FT_Outline_Translate);
 MAKE_FUNCPTR(FT_Set_Char_Size);
 MAKE_FUNCPTR(FT_Set_Var_Design_Coordinates);
 MAKE_FUNCPTR(FT_Set_Pixel_Sizes);
+MAKE_FUNCPTR(FT_Vector_Length);
 #undef MAKE_FUNCPTR
 #endif
 
@@ -259,6 +262,7 @@ static NTSTATUS process_attach(void *args)
     LOAD_FUNCPTR(FT_Outline_Translate)
     LOAD_FUNCPTR(FT_Set_Char_Size)
     LOAD_FUNCPTR(FT_Set_Pixel_Sizes)
+    LOAD_FUNCPTR(FT_Vector_Length)
 #undef LOAD_FUNCPTR
     pFT_Done_MM_Var = dlsym(ft_handle, "FT_Done_MM_Var");
     pFT_Get_MM_Var = dlsym(ft_handle, "FT_Get_MM_Var");
@@ -803,6 +807,110 @@ static void embolden_cff_glyph(FT_Outline *outline, FT_UShort upem, FT_Fixed obl
     embolden_cff_outline(outline, strength_x, strength_y);
 }
 
+struct truetype_bold_edge
+{
+    FT_Vector normal, shift;
+    double projection;
+};
+
+static FT_Pos truetype_bold_edge_shift(FT_Pos normal, FT_Pos length, FT_Pos center, FT_Pos strength)
+{
+    double unit = (double)normal * 64.0 / length;
+    FT_Pos quantized = (FT_Pos)unit;
+
+    if (quantized > unit) --quantized;
+    return quantized * (quantized < 0 ? center : strength - center);
+}
+
+static struct truetype_bold_edge truetype_bold_edge(const FT_Vector *from, const FT_Vector *to,
+        FT_Pos winding, const FT_Vector *center, const FT_Vector *strength)
+{
+    struct truetype_bold_edge edge;
+    FT_Pos length;
+
+    edge.normal.x = winding * (from->y - to->y);
+    edge.normal.y = winding * (to->x - from->x);
+    length = pFT_Vector_Length(&edge.normal);
+    edge.shift.x = truetype_bold_edge_shift(edge.normal.x, length, center->x, strength->x);
+    edge.shift.y = truetype_bold_edge_shift(edge.normal.y, length, center->y, strength->y);
+    edge.projection = (double)edge.normal.x * edge.shift.x + (double)edge.normal.y * edge.shift.y;
+    return edge;
+}
+
+static FT_Vector truetype_bold_join(const struct truetype_bold_edge *in, const struct truetype_bold_edge *out,
+        const FT_Vector *center, const FT_Vector *strength)
+{
+    double det = (double)in->normal.x * out->normal.y - (double)in->normal.y * out->normal.x;
+    double x, y;
+    FT_Vector shift;
+
+    if (det)
+    {
+        x = (in->projection * out->normal.y - in->normal.y * out->projection) / det;
+        y = (in->normal.x * out->projection - in->projection * out->normal.x) / det;
+    }
+    else
+    {
+        x = (in->shift.x + out->shift.x) * 0.5;
+        y = (in->shift.y + out->shift.y) * 0.5;
+    }
+    shift.x = (FT_Pos)(min(max(x + center->x * 64.0, 0.0), strength->x * 64.0) + 0.5);
+    y += center->y * 64.0;
+    shift.y = y > strength->y * 64.0 ? center->y * 128 : (FT_Pos)(max(y, 0.0) + 0.5);
+    return shift;
+}
+
+static BOOL outline_points_equal(const FT_Vector *a, const FT_Vector *b)
+{
+    return a->x == b->x && a->y == b->y;
+}
+
+static void embolden_truetype_outline(FT_Outline *outline, FT_UShort upem)
+{
+    FT_Orientation orientation = pFT_Outline_Get_Orientation(outline);
+    FT_Pos weight = (FT_Pos)upem * 1310, winding;
+    FT_Vector strength = { (weight + 0xffff) >> 16, weight >> 16 };
+    FT_Vector center = { strength.x / 2, (strength.y + 1) / 2 };
+    FT_Vector *points = outline->points;
+    unsigned int contour, first = 0;
+
+    if (orientation == FT_ORIENTATION_NONE)
+        return;
+    winding = orientation == FT_ORIENTATION_TRUETYPE ? 1 : -1;
+
+    for (contour = 0; contour < outline->n_contours; ++contour)
+    {
+        unsigned int end = outline->contours[contour], last = end, i;
+        struct truetype_bold_edge in, out;
+        FT_Vector start = points[first];
+
+        while (last > first && outline_points_equal(&start, &points[last]))
+            --last;
+        if (last > first)
+        {
+            in = truetype_bold_edge(&points[last], &start, winding, &center, &strength);
+            for (i = first; i <= last;)
+            {
+                FT_Vector current = points[i], shift;
+                unsigned int next = i + 1;
+
+                while (next <= last && outline_points_equal(&current, &points[next]))
+                    ++next;
+                out = truetype_bold_edge(&current, next <= last ? &points[next] : &start, winding, &center, &strength);
+                shift = truetype_bold_join(&in, &out, &center, &strength);
+                current.x += shift.x;
+                current.y += shift.y;
+                while (i < next)
+                    points[i++] = current;
+                in = out;
+            }
+            for (; i <= end; ++i)
+                points[i] = points[first];
+        }
+        first = end + 1;
+    }
+}
+
 static void embolden_glyph(FT_Glyph glyph, FLOAT emsize)
 {
     FT_OutlineGlyph outline_glyph = (FT_OutlineGlyph)glyph;
@@ -821,8 +929,10 @@ static NTSTATUS get_glyph_outline(void *args)
     float load_size = params->emsize, scale = 1.0f / 64.0f;
     BOOL bold = !!(params->simulations & DWRITE_FONT_SIMULATIONS_BOLD);
     BOOL cff = !!(params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
+    BOOL truetype = !!(params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
+    BOOL truetype_bold = truetype && params->simulations == DWRITE_FONT_SIMULATIONS_BOLD;
     BOOL design = face && face->units_per_EM && params->emsize > 0.0f &&
-            (cff || (!bold && (params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE)));
+            (cff || (truetype && (!bold || truetype_bold)));
 
     if (design)
     {
@@ -853,6 +963,8 @@ static NTSTATUS get_glyph_outline(void *args)
                     embolden_cff_glyph(ft_outline, face->units_per_EM, oblique, params->sideways);
                     oblique = 0;
                 }
+                else if (truetype_bold && design)
+                    embolden_truetype_outline(ft_outline, face->units_per_EM);
                 else
                     embolden_glyph_outline(ft_outline, params->emsize);
             }
