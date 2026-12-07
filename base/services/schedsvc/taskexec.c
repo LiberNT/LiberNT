@@ -376,6 +376,7 @@ typedef struct _TASKEXEC_HISTORY
     ULONG Run;
     SYSTEMTIME Time;
     DWORD Result;
+    HANDLE Process;
 } TASKEXEC_HISTORY;
 
 typedef struct _TASKEXEC_WAITER
@@ -423,11 +424,33 @@ static TASKEXEC_HISTORY *TaskExecFindHistory(const WCHAR *Path)
     return NULL;
 }
 
-static ULONG TaskExecBeginRun(const WCHAR *Path)
+static void TaskExecCloseRun(TASKEXEC_HISTORY *History)
+{
+    if (History->Process == NULL)
+        return;
+    CloseHandle(History->Process);
+    History->Process = NULL;
+}
+
+static void TaskExecRefreshRun(TASKEXEC_HISTORY *History)
+{
+    DWORD Code;
+
+    assert(History->Process == NULL || History->Result == SCHED_S_TASK_RUNNING);
+    if (History->Process == NULL || WaitForSingleObject(History->Process, 0) != WAIT_OBJECT_0)
+        return;
+    if (!GetExitCodeProcess(History->Process, &Code))
+        Code = HRESULT_FROM_WIN32(GetLastError());
+    History->Result = Code;
+    TaskExecCloseRun(History);
+}
+
+static ULONG TaskExecBeginRun(const WCHAR *Path, HANDLE Process)
 {
     TASKEXEC_HISTORY *History;
     ULONG Run = 0;
 
+    assert(Process != NULL);
     EnterCriticalSection(&TaskExecHistoryLock);
     History = TaskExecFindHistory(Path);
     if (History == NULL)
@@ -451,6 +474,10 @@ static ULONG TaskExecBeginRun(const WCHAR *Path)
         History->Run = Run;
         GetLocalTime(&History->Time);
         History->Result = SCHED_S_TASK_RUNNING;
+        TaskExecCloseRun(History);
+        if (!DuplicateHandle(GetCurrentProcess(), Process, GetCurrentProcess(), &History->Process,
+                             SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, 0))
+            History->Process = NULL;
     }
     LeaveCriticalSection(&TaskExecHistoryLock);
     return Run;
@@ -465,8 +492,10 @@ static void TaskExecEndRun(const WCHAR *Path, ULONG Run, DWORD Result)
     History = TaskExecFindHistory(Path);
     if (History != NULL && History->Run == Run)
     {
-        assert(History->Result == SCHED_S_TASK_RUNNING);
-        History->Result = Result;
+        assert(History->Process == NULL || History->Result == SCHED_S_TASK_RUNNING);
+        if (History->Result == SCHED_S_TASK_RUNNING)
+            History->Result = Result;
+        TaskExecCloseRun(History);
     }
     LeaveCriticalSection(&TaskExecHistoryLock);
 }
@@ -515,7 +544,7 @@ static void TaskExecTrack(const WCHAR *Path, PROCESS_INFORMATION *Process)
         HeapFree(GetProcessHeap(), 0, Waiter);
         return;
     }
-    Waiter->Run = TaskExecBeginRun(Path);
+    Waiter->Run = TaskExecBeginRun(Path, Waiter->Process);
     ResumeThread(Thread);
     CloseHandle(Thread);
 }
@@ -529,6 +558,7 @@ HRESULT TaskExecGetLastRun(const WCHAR *Path, SYSTEMTIME *Time, DWORD *Result)
     History = TaskExecFindHistory(Path);
     if (History != NULL)
     {
+        TaskExecRefreshRun(History);
         *Time = History->Time;
         *Result = History->Result;
         hr = S_OK;
@@ -553,6 +583,7 @@ void TaskExecForget(const WCHAR *Path)
     LeaveCriticalSection(&TaskExecHistoryLock);
     if (History != NULL)
     {
+        TaskExecCloseRun(History);
         HeapFree(GetProcessHeap(), 0, History->Path);
         HeapFree(GetProcessHeap(), 0, History);
     }

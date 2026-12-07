@@ -3502,6 +3502,56 @@ static void test_trigger_types(void)
     ITaskService_Release(service);
 }
 
+#define HISTORY_CHILD_EXIT_CODE 3
+
+typedef struct
+{
+    HANDLE mapping;
+    DWORD *pid;
+    HANDLE started;
+    HANDLE release;
+} history_sync;
+
+static void run_history_child(void)
+{
+    HANDLE mapping, started, release;
+    DWORD *pid;
+
+    mapping = OpenFileMappingW(FILE_MAP_WRITE, FALSE, L"winetest_run_history_pid");
+    started = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"winetest_run_history_started");
+    release = OpenEventW(SYNCHRONIZE, FALSE, L"winetest_run_history_release");
+    if (!mapping || !started || !release)
+        ExitProcess(GetLastError());
+    pid = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, sizeof(*pid));
+    if (!pid)
+        ExitProcess(GetLastError());
+    *pid = GetCurrentProcessId();
+    SetEvent(started);
+    WaitForSingleObject(release, INFINITE);
+    ExitProcess(HISTORY_CHILD_EXIT_CODE);
+}
+
+static BOOL init_history_sync(history_sync *sync)
+{
+    sync->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(DWORD),
+                                       L"winetest_run_history_pid");
+    ok(sync->mapping != NULL, "CreateFileMapping error %lu\n", GetLastError());
+    sync->pid = sync->mapping ? MapViewOfFile(sync->mapping, FILE_MAP_WRITE, 0, 0, sizeof(DWORD)) : NULL;
+    sync->started = CreateEventW(NULL, TRUE, FALSE, L"winetest_run_history_started");
+    ok(sync->started != NULL, "CreateEvent error %lu\n", GetLastError());
+    sync->release = CreateEventW(NULL, TRUE, FALSE, L"winetest_run_history_release");
+    ok(sync->release != NULL, "CreateEvent error %lu\n", GetLastError());
+    return sync->pid && sync->started && sync->release;
+}
+
+static void free_history_sync(history_sync *sync)
+{
+    if (sync->pid) UnmapViewOfFile(sync->pid);
+    if (sync->mapping) CloseHandle(sync->mapping);
+    if (sync->started) CloseHandle(sync->started);
+    if (sync->release) CloseHandle(sync->release);
+}
+
 static IRegisteredTask *register_history_task(ITaskFolder *root, const WCHAR *triggers)
 {
     static const WCHAR head[] =
@@ -3509,17 +3559,16 @@ static IRegisteredTask *register_history_task(ITaskFolder *root, const WCHAR *tr
         L"<Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n"
         L"  <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy></Settings>\n"
         L"  <Triggers>";
-    static const WCHAR tail[] =
-        L"</Triggers>\n"
-        L"  <Actions><Exec><Command>cmd.exe</Command>"
-        L"<Arguments>/c ping -n 2 127.0.0.1 &gt;nul &amp; exit 3</Arguments></Exec></Actions>\n"
-        L"</Task>\n";
     IRegisteredTask *task = NULL;
-    WCHAR xml[1024];
+    WCHAR xml[2048], self[MAX_PATH];
     VARIANT v_null;
     HRESULT hr;
 
-    swprintf(xml, ARRAY_SIZE(xml), L"%s%s%s", head, triggers, tail);
+    GetModuleFileNameW(NULL, self, ARRAY_SIZE(self));
+    swprintf(xml, ARRAY_SIZE(xml),
+             L"%s%s</Triggers>\n"
+             L"  <Actions><Exec><Command>%s</Command><Arguments>scheduler history_child</Arguments></Exec></Actions>\n"
+             L"</Task>\n", head, triggers, self);
     V_VT(&v_null) = VT_NULL;
     hr = ITaskFolder_RegisterTask(root, (BSTR)L"winetest_run_history", xml, TASK_CREATE_OR_UPDATE, v_null, v_null,
                                   TASK_LOGON_INTERACTIVE_TOKEN, v_null, &task);
@@ -3545,16 +3594,17 @@ static void check_not_run(IRegisteredTask *task)
     ok(value == 0, "got %ld missed runs\n", value);
 }
 
-static void test_run_history_case(ITaskFolder *root, const WCHAR *triggers, HRESULT missed_hr)
+static void test_run_history_case(ITaskFolder *root, history_sync *sync, const WCHAR *triggers, HRESULT missed_hr)
 {
     IRunningTask *running;
     IRegisteredTask *task;
     VARIANT v_null;
     DATE before, after, date;
     SYSTEMTIME st;
+    HANDLE child;
+    DWORD code;
     LONG value;
     HRESULT hr;
-    int i;
 
     winetest_push_context("%s", wine_dbgstr_w(triggers));
     V_VT(&v_null) = VT_NULL;
@@ -3566,25 +3616,45 @@ static void test_run_history_case(ITaskFolder *root, const WCHAR *triggers, HRES
     }
     check_not_run(task);
 
+    ResetEvent(sync->started);
+    ResetEvent(sync->release);
+    *sync->pid = 0;
     GetLocalTime(&st);
     SystemTimeToVariantTime(&st, &before);
     running = NULL;
     hr = IRegisteredTask_Run(task, v_null, &running);
     ok(hr == S_OK, "Run error %#lx\n", hr);
     if (running) IRunningTask_Release(running);
+    if (hr != S_OK)
+    {
+        IRegisteredTask_Release(task);
+        ITaskFolder_DeleteTask(root, (BSTR)L"winetest_run_history", 0);
+        winetest_pop_context();
+        return;
+    }
+
+    WaitForSingleObject(sync->started, INFINITE);
+    child = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, *sync->pid);
+    ok(child != NULL, "OpenProcess(%lu) error %lu\n", *sync->pid, GetLastError());
 
     value = 0xdead;
     hr = IRegisteredTask_get_LastTaskResult(task, &value);
     ok(hr == S_OK, "get_LastTaskResult while running returned %#lx\n", hr);
     ok(value == SCHED_S_TASK_RUNNING, "got last result while running %#lx\n", value);
 
-    for (i = 0; i < 200 && value == SCHED_S_TASK_RUNNING; i++)
+    SetEvent(sync->release);
+    if (child)
     {
-        Sleep(50);
-        hr = IRegisteredTask_get_LastTaskResult(task, &value);
+        WaitForSingleObject(child, INFINITE);
+        ok(GetExitCodeProcess(child, &code), "GetExitCodeProcess error %lu\n", GetLastError());
+        ok(code == HISTORY_CHILD_EXIT_CODE, "child exited with %lu\n", code);
+        CloseHandle(child);
     }
+
+    value = 0xdead;
+    hr = IRegisteredTask_get_LastTaskResult(task, &value);
     ok(hr == S_OK, "get_LastTaskResult error %#lx\n", hr);
-    ok(value == 3, "got last result %#lx\n", value);
+    ok(value == HISTORY_CHILD_EXIT_CODE, "got last result %#lx\n", value);
 
     GetLocalTime(&st);
     SystemTimeToVariantTime(&st, &after);
@@ -3606,7 +3676,7 @@ static void test_run_history_case(ITaskFolder *root, const WCHAR *triggers, HRES
         value = 0xdead;
         hr = IRegisteredTask_get_LastTaskResult(task, &value);
         ok(hr == S_OK, "updated task: get_LastTaskResult returned %#lx\n", hr);
-        ok(value == 3, "updated task: got last result %#lx\n", value);
+        ok(value == HISTORY_CHILD_EXIT_CODE, "updated task: got last result %#lx\n", value);
         IRegisteredTask_Release(task);
     }
 
@@ -3624,14 +3694,25 @@ static void test_run_history_case(ITaskFolder *root, const WCHAR *triggers, HRES
 
 static void test_run_history(void)
 {
+    history_sync sync = { 0 };
     ITaskService *service;
     ITaskFolder *root;
     VARIANT v_null;
     HRESULT hr;
 
+    if (!init_history_sync(&sync))
+    {
+        free_history_sync(&sync);
+        return;
+    }
+
     hr = CoCreateInstance(&CLSID_TaskScheduler, NULL, CLSCTX_INPROC_SERVER, &IID_ITaskService, (void **)&service);
     ok(hr == S_OK, "CoCreateInstance error %#lx\n", hr);
-    if (hr != S_OK) return;
+    if (hr != S_OK)
+    {
+        free_history_sync(&sync);
+        return;
+    }
     V_VT(&v_null) = VT_NULL;
     hr = ITaskService_Connect(service, v_null, v_null, v_null, v_null);
     ok(hr == S_OK, "Connect error %#lx\n", hr);
@@ -3639,19 +3720,30 @@ static void test_run_history(void)
     ok(hr == S_OK, "GetFolder error %#lx\n", hr);
     if (hr == S_OK)
     {
-        test_run_history_case(root, L"", SCHED_S_TASK_NOT_SCHEDULED);
-        test_run_history_case(root, L"<IdleTrigger/>", SCHED_S_TASK_NOT_SCHEDULED);
-        test_run_history_case(root, L"<TimeTrigger><StartBoundary>2035-01-01T10:00:00</StartBoundary>"
+        test_run_history_case(root, &sync, L"", SCHED_S_TASK_NOT_SCHEDULED);
+        test_run_history_case(root, &sync, L"<IdleTrigger/>", SCHED_S_TASK_NOT_SCHEDULED);
+        test_run_history_case(root, &sync, L"<TimeTrigger><StartBoundary>2035-01-01T10:00:00</StartBoundary>"
                               L"<Enabled>false</Enabled></TimeTrigger>", S_OK);
-        test_run_history_case(root, L"<CalendarTrigger><StartBoundary>2035-01-01T10:00:00</StartBoundary>"
+        test_run_history_case(root, &sync, L"<CalendarTrigger><StartBoundary>2035-01-01T10:00:00</StartBoundary>"
                               L"<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>", S_OK);
         ITaskFolder_Release(root);
     }
     ITaskService_Release(service);
+    free_history_sync(&sync);
 }
 
 START_TEST(scheduler)
 {
+    char **argv;
+    int argc;
+
+    argc = winetest_get_mainargs(&argv);
+    if (argc >= 3 && !strcmp(argv[2], "history_child"))
+    {
+        run_history_child();
+        return;
+    }
+
     OleInitialize(NULL);
 
     test_Connect();
