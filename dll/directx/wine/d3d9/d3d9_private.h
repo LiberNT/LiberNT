@@ -19,7 +19,6 @@
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
-#include <new>
 
 #ifndef MAKEFOURCC
 #define MAKEFOURCC(a, b, c, d) ((DWORD)(BYTE)(a) | ((DWORD)(BYTE)(b) << 8) | ((DWORD)(BYTE)(c) << 16) | ((DWORD)(BYTE)(d) << 24))

@@ -484,7 +484,7 @@ HRESULT STDMETHODCALLTYPE D3D9Instance::CreateDevice(UINT Adapter, D3DDEVTYPE De
     if (Adapter >= m_adapters.count || !ValidateCreateDeviceParams(DeviceType, BehaviorFlags, pPresentationParameters))
         return D3DERR_INVALIDCALL;
 
-    D3D9Device *dev = new (std::nothrow) D3D9Device(this, Adapter, DeviceType, hFocusWindow, BehaviorFlags, FALSE);
+    D3D9Device *dev = new D3D9Device(this, Adapter, DeviceType, hFocusWindow, BehaviorFlags, FALSE);
     if (!dev)
         return E_OUTOFMEMORY;
     HRESULT hr = dev->Initialize(pPresentationParameters);
@@ -549,7 +549,7 @@ HRESULT STDMETHODCALLTYPE D3D9Instance::CreateDeviceEx(UINT Adapter, D3DDEVTYPE 
     if (Adapter >= m_adapters.count || !ValidateCreateDeviceParams(DeviceType, BehaviorFlags, pPresentationParameters))
         return D3DERR_INVALIDCALL;
 
-    D3D9Device *dev = new (std::nothrow) D3D9Device(this, Adapter, DeviceType, hFocusWindow, BehaviorFlags, TRUE);
+    D3D9Device *dev = new D3D9Device(this, Adapter, DeviceType, hFocusWindow, BehaviorFlags, TRUE);
     if (!dev)
         return E_OUTOFMEMORY;
     HRESULT hr = dev->Initialize(pPresentationParameters);

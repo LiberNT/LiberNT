@@ -484,7 +484,7 @@ HRESULT D3D9Device::Initialize(D3DPRESENT_PARAMETERS *pp)
     if (FAILED(InitUtilPipelines()))
         return E_OUTOFMEMORY;
 
-    m_implicit_swapchain = new (std::nothrow) D3D9SwapChain(this, *pp);
+    m_implicit_swapchain = new D3D9SwapChain(this, *pp);
     if (!m_implicit_swapchain)
         return E_OUTOFMEMORY;
     hr = m_implicit_swapchain->Initialize(m_d3d9->m_factory);
@@ -516,7 +516,7 @@ HRESULT D3D9Device::Initialize(D3DPRESENT_PARAMETERS *pp)
             sd.Pool = D3DPOOL_DEFAULT;
             sd.Width = pp->BackBufferWidth;
             sd.Height = pp->BackBufferHeight;
-            m_auto_ds = new (std::nothrow) D3D9Surface(this, (IDirect3DSwapChain9 *)m_implicit_swapchain, sd, ds_tex, 0, 0, TRUE);
+            m_auto_ds = new D3D9Surface(this, (IDirect3DSwapChain9 *)m_implicit_swapchain, sd, ds_tex, 0, 0, TRUE);
             ds_tex->Release();
             m_ds = m_auto_ds;
         }
@@ -1300,7 +1300,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateAdditionalSwapChain(D3DPRESENT_PARAM
     D3D9DeviceLock lock(this);
     if (!pp || !out) return D3DERR_INVALIDCALL;
     *out = NULL;
-    D3D9SwapChain *sc = new (std::nothrow) D3D9SwapChain(this, *pp);
+    D3D9SwapChain *sc = new D3D9SwapChain(this, *pp);
     if (!sc) return E_OUTOFMEMORY;
     HRESULT hr = sc->Initialize(m_d3d9->m_factory);
     if (FAILED(hr)) { delete sc; return hr; }
@@ -1355,7 +1355,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::Reset(D3DPRESENT_PARAMETERS *pp)
                 D3DSURFACE_DESC sd = {};
                 sd.Format = ds_fmt; sd.Type = D3DRTYPE_SURFACE; sd.Usage = D3DUSAGE_DEPTHSTENCIL;
                 sd.Pool = D3DPOOL_DEFAULT; sd.Width = pp->BackBufferWidth; sd.Height = pp->BackBufferHeight;
-                m_auto_ds = new (std::nothrow) D3D9Surface(this, (IDirect3DSwapChain9 *)m_implicit_swapchain, sd, ds_tex, 0, 0, TRUE);
+                m_auto_ds = new D3D9Surface(this, (IDirect3DSwapChain9 *)m_implicit_swapchain, sd, ds_tex, 0, 0, TRUE);
                 ds_tex->Release();
                 m_ds = m_auto_ds;
             }
@@ -1393,7 +1393,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateTexture(UINT w, UINT h, UINT levels,
     D3D9DeviceLock lock(this);
     if (!pp || !w || !h) return D3DERR_INVALIDCALL;
     *pp = NULL;
-    D3D9Texture *t = new (std::nothrow) D3D9Texture(this, w, h, levels, usage, fmt, pool);
+    D3D9Texture *t = new D3D9Texture(this, w, h, levels, usage, fmt, pool);
     if (!t) return E_OUTOFMEMORY;
     HRESULT hr = t->Initialize(sh);
     if (FAILED(hr)) { t->Release(); return hr; }
@@ -1406,7 +1406,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateVolumeTexture(UINT w, UINT h, UINT d
     D3D9DeviceLock lock(this);
     if (!pp || !w || !h || !d) return D3DERR_INVALIDCALL;
     *pp = NULL;
-    D3D9VolumeTexture *t = new (std::nothrow) D3D9VolumeTexture(this, w, h, d, levels, usage, fmt, pool);
+    D3D9VolumeTexture *t = new D3D9VolumeTexture(this, w, h, d, levels, usage, fmt, pool);
     if (!t) return E_OUTOFMEMORY;
     HRESULT hr = t->Initialize();
     if (FAILED(hr)) { t->Release(); return hr; }
@@ -1419,7 +1419,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateCubeTexture(UINT edge, UINT levels, 
     D3D9DeviceLock lock(this);
     if (!pp || !edge) return D3DERR_INVALIDCALL;
     *pp = NULL;
-    D3D9CubeTexture *t = new (std::nothrow) D3D9CubeTexture(this, edge, levels, usage, fmt, pool);
+    D3D9CubeTexture *t = new D3D9CubeTexture(this, edge, levels, usage, fmt, pool);
     if (!t) return E_OUTOFMEMORY;
     HRESULT hr = t->Initialize(sh);
     if (FAILED(hr)) { t->Release(); return hr; }
@@ -1432,7 +1432,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateVertexBuffer(UINT len, DWORD usage, 
     D3D9DeviceLock lock(this);
     if (!pp || !len) return D3DERR_INVALIDCALL;
     *pp = NULL;
-    D3D9VertexBuffer *vb = new (std::nothrow) D3D9VertexBuffer(this, len, usage, fvf, pool);
+    D3D9VertexBuffer *vb = new D3D9VertexBuffer(this, len, usage, fvf, pool);
     if (!vb) return E_OUTOFMEMORY;
     HRESULT hr = vb->Initialize();
     if (FAILED(hr)) { vb->Release(); return hr; }
@@ -1445,7 +1445,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateIndexBuffer(UINT len, DWORD usage, D
     D3D9DeviceLock lock(this);
     if (!pp || !len) return D3DERR_INVALIDCALL;
     *pp = NULL;
-    D3D9IndexBuffer *ib = new (std::nothrow) D3D9IndexBuffer(this, len, usage, fmt, pool);
+    D3D9IndexBuffer *ib = new D3D9IndexBuffer(this, len, usage, fmt, pool);
     if (!ib) return E_OUTOFMEMORY;
     HRESULT hr = ib->Initialize();
     if (FAILED(hr)) { ib->Release(); return hr; }
@@ -1497,7 +1497,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateRenderTargetEx(UINT w, UINT h, D3DFO
     sd.Format = fmt; sd.Type = D3DRTYPE_SURFACE; sd.Usage = D3DUSAGE_RENDERTARGET | usage;
     sd.Pool = D3DPOOL_DEFAULT; sd.MultiSampleType = ms; sd.MultiSampleQuality = msq;
     sd.Width = w; sd.Height = h;
-    D3D9Surface *surf = new (std::nothrow) D3D9Surface(this, NULL, sd, tex, 0, 0, TRUE);
+    D3D9Surface *surf = new D3D9Surface(this, NULL, sd, tex, 0, 0, TRUE);
     SafeRelease(tex);
     if (!surf) return E_OUTOFMEMORY;
     *pp = surf;
@@ -1526,7 +1526,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateDepthStencilSurfaceEx(UINT w, UINT h
     sd.Format = fmt; sd.Type = D3DRTYPE_SURFACE; sd.Usage = D3DUSAGE_DEPTHSTENCIL | usage;
     sd.Pool = D3DPOOL_DEFAULT; sd.MultiSampleType = ms; sd.MultiSampleQuality = msq;
     sd.Width = w; sd.Height = h;
-    D3D9Surface *surf = new (std::nothrow) D3D9Surface(this, NULL, sd, tex, 0, 0, TRUE);
+    D3D9Surface *surf = new D3D9Surface(this, NULL, sd, tex, 0, 0, TRUE);
     tex->Release();
     if (!surf) return E_OUTOFMEMORY;
     *pp = surf;
@@ -1558,7 +1558,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateOffscreenPlainSurfaceEx(UINT w, UINT
     D3DSURFACE_DESC sd = {};
     sd.Format = fmt; sd.Type = D3DRTYPE_SURFACE; sd.Usage = usage;
     sd.Pool = pool; sd.Width = w; sd.Height = h;
-    D3D9Surface *surf = new (std::nothrow) D3D9Surface(this, NULL, sd, tex, 0, 0, TRUE);
+    D3D9Surface *surf = new D3D9Surface(this, NULL, sd, tex, 0, 0, TRUE);
     SafeRelease(tex);
     if (!surf) return E_OUTOFMEMORY;
     *pp = surf;
@@ -1938,7 +1938,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateStateBlock(D3DSTATEBLOCKTYPE Type, I
     if (!pp || m_recording_sb) return D3DERR_INVALIDCALL;
     if (Type != D3DSBT_ALL && Type != D3DSBT_PIXELSTATE && Type != D3DSBT_VERTEXSTATE)
         return D3DERR_INVALIDCALL;
-    D3D9StateBlock *sb = new (std::nothrow) D3D9StateBlock(this, Type, false);
+    D3D9StateBlock *sb = new D3D9StateBlock(this, Type, false);
     if (!sb) return E_OUTOFMEMORY;
     *pp = sb;
     return D3D_OK;
@@ -1948,7 +1948,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::BeginStateBlock()
 {
     D3D9DeviceLock lock(this);
     if (m_recording_sb) return D3DERR_INVALIDCALL;
-    m_recording_sb = new (std::nothrow) D3D9StateBlock(this, D3DSBT_ALL, true);
+    m_recording_sb = new D3D9StateBlock(this, D3DSBT_ALL, true);
     return m_recording_sb ? D3D_OK : E_OUTOFMEMORY;
 }
 
@@ -2236,7 +2236,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateVertexDeclaration(const D3DVERTEXELE
 {
     D3D9DeviceLock lock(this);
     if (!elems || !pp) return D3DERR_INVALIDCALL;
-    D3D9VertexDeclaration *vd = new (std::nothrow) D3D9VertexDeclaration(this, elems);
+    D3D9VertexDeclaration *vd = new D3D9VertexDeclaration(this, elems);
     if (!vd) return E_OUTOFMEMORY;
     *pp = vd;
     return D3D_OK;
@@ -2350,7 +2350,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateVertexShader(const DWORD *pFunc, IDi
     D3D9DeviceLock lock(this);
     if (!pFunc || !pp) return D3DERR_INVALIDCALL;
     *pp = NULL;
-    D3D9VertexShader *vs = new (std::nothrow) D3D9VertexShader(this, pFunc);
+    D3D9VertexShader *vs = new D3D9VertexShader(this, pFunc);
     if (!vs) return E_OUTOFMEMORY;
     HRESULT hr = vs->Compile();
     if (FAILED(hr)) { vs->Release(); return hr; }
@@ -2432,7 +2432,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreatePixelShader(const DWORD *pFunc, IDir
     D3D9DeviceLock lock(this);
     if (!pFunc || !pp) return D3DERR_INVALIDCALL;
     *pp = NULL;
-    D3D9PixelShader *ps = new (std::nothrow) D3D9PixelShader(this, pFunc);
+    D3D9PixelShader *ps = new D3D9PixelShader(this, pFunc);
     if (!ps) return E_OUTOFMEMORY;
     HRESULT hr = ps->Compile();
     if (FAILED(hr)) { ps->Release(); return hr; }
@@ -2528,7 +2528,7 @@ HRESULT STDMETHODCALLTYPE D3D9Device::CreateQuery(D3DQUERYTYPE Type, IDirect3DQu
         }
     }
     *pp = NULL;
-    D3D9Query *q = new (std::nothrow) D3D9Query(this, Type);
+    D3D9Query *q = new D3D9Query(this, Type);
     if (!q) return E_OUTOFMEMORY;
     HRESULT hr = q->Initialize();
     if (FAILED(hr)) { q->Release(); return hr; }

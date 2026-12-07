@@ -490,7 +490,7 @@ void WINAPI DebugSetMute(void)
 IDirect3D9 *WINAPI Direct3DCreate9(UINT sdk_version)
 {
     (void)sdk_version;
-    D3D9Instance *inst = new (std::nothrow) D3D9Instance(FALSE);
+    D3D9Instance *inst = new D3D9Instance(FALSE);
     if (!inst)
         return NULL;
     if (FAILED(inst->Initialize()))
@@ -507,7 +507,7 @@ HRESULT WINAPI Direct3DCreate9Ex(UINT sdk_version, IDirect3D9Ex **d3d9ex)
     if (!d3d9ex)
         return D3DERR_INVALIDCALL;
     *d3d9ex = NULL;
-    D3D9Instance *inst = new (std::nothrow) D3D9Instance(TRUE);
+    D3D9Instance *inst = new D3D9Instance(TRUE);
     if (!inst)
         return E_OUTOFMEMORY;
     if (FAILED(inst->Initialize()))
@@ -532,7 +532,7 @@ IDirect3D9 *WINAPI Direct3DCreate9On12(UINT sdk_version, D3D9ON12_ARGS *args, UI
 
 void *WINAPI Direct3DShaderValidatorCreate9(void)
 {
-    return new (std::nothrow) D3D9ShaderValidator();
+    return new D3D9ShaderValidator();
 }
 
 int WINAPI D3DPERF_BeginEvent(D3DCOLOR col, LPCWSTR name)

@@ -17,7 +17,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <new>
 
 extern LONG g_ddraw_module_refs;
 

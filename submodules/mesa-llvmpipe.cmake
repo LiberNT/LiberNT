@@ -169,7 +169,7 @@ else()
             -DLLVM_HOST_TRIPLE=${MESA_TRIPLE}
             -DLLVM_DEFAULT_TARGET_TRIPLE=${MESA_TRIPLE}
             -DLLVM_TARGETS_TO_BUILD=${MESA_LLVM_TARGET}
-            -DLLVM_TARGET_ARCH=${MESA_LLVM_TARGET}
+            -DLLVM_TARGET_ARCH=${MESA_CPU}
             ${_mesa_llvm_abi_args}
             -DLLVM_ENABLE_PROJECTS=
             -DLLVM_ENABLE_RUNTIMES=

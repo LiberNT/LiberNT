@@ -10,7 +10,6 @@
 #include <d3d8.h>
 #include <stdlib.h>
 #include <string.h>
-#include <new>
 
 class D3D8Instance;
 class D3D8Device;
@@ -176,7 +175,7 @@ public:
         void *s9 = NULL;
         HRESULT hr = D9_Tex2D_GetSurfaceLevel(m_d9, l, &s9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Surface(m_dev, s9);
+        *pp = new D3D8Surface(m_dev, s9);
         if (!*pp) { D9_Release(s9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -241,7 +240,7 @@ public:
         void *s9 = NULL;
         HRESULT hr = D9_Cube_GetSurface(m_d9, (DWORD)f, l, &s9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Surface(m_dev, s9);
+        *pp = new D3D8Surface(m_dev, s9);
         if (!*pp) { D9_Release(s9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -305,7 +304,7 @@ public:
         void *v9 = NULL;
         HRESULT hr = D9_VolTex_GetVolumeLevel(m_d9, l, &v9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Volume(m_dev, v9);
+        *pp = new D3D8Volume(m_dev, v9);
         if (!*pp) { D9_Release(v9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -429,7 +428,7 @@ public:
         void *s9 = NULL;
         HRESULT hr = D9_SC_GetBackBuffer(m_d9, bb, (DWORD)type, &s9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Surface(m_dev, s9);
+        *pp = new D3D8Surface(m_dev, s9);
         if (!*pp) { D9_Release(s9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -521,7 +520,7 @@ public:
         HRESULT hr = D9_Dev_CreateAdditionalSwapChain(m_d9, &b, &sc9);
         if (FAILED(hr)) return hr;
         UnpackPP(b, *pp);
-        *out = new (std::nothrow) D3D8SwapChain(this, sc9);
+        *out = new D3D8SwapChain(this, sc9);
         if (!*out) { D9_Release(sc9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -540,7 +539,7 @@ public:
         void *s9 = NULL;
         HRESULT hr = D9_Dev_GetBackBuffer(m_d9, bb, (DWORD)t, &s9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Surface(this, s9);
+        *pp = new D3D8Surface(this, s9);
         if (!*pp) { D9_Release(s9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -554,7 +553,7 @@ public:
         void *t9 = NULL;
         HRESULT hr = D9_Dev_CreateTexture(m_d9, w, h, lv, u, (DWORD)f, (DWORD)p, &t9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Texture(this, t9);
+        *pp = new D3D8Texture(this, t9);
         if (!*pp) { D9_Release(t9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -564,7 +563,7 @@ public:
         void *t9 = NULL;
         HRESULT hr = D9_Dev_CreateVolumeTexture(m_d9, w, h, d, lv, u, (DWORD)f, (DWORD)p, &t9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8VolumeTexture(this, t9);
+        *pp = new D3D8VolumeTexture(this, t9);
         if (!*pp) { D9_Release(t9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -574,7 +573,7 @@ public:
         void *t9 = NULL;
         HRESULT hr = D9_Dev_CreateCubeTexture(m_d9, e, lv, u, (DWORD)f, (DWORD)p, &t9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8CubeTexture(this, t9);
+        *pp = new D3D8CubeTexture(this, t9);
         if (!*pp) { D9_Release(t9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -584,7 +583,7 @@ public:
         void *vb9 = NULL;
         HRESULT hr = D9_Dev_CreateVertexBuffer(m_d9, len, u, fvf, (DWORD)p, &vb9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8VertexBuffer(this, vb9);
+        *pp = new D3D8VertexBuffer(this, vb9);
         if (!*pp) { D9_Release(vb9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -594,7 +593,7 @@ public:
         void *ib9 = NULL;
         HRESULT hr = D9_Dev_CreateIndexBuffer(m_d9, len, u, (DWORD)f, (DWORD)p, &ib9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8IndexBuffer(this, ib9);
+        *pp = new D3D8IndexBuffer(this, ib9);
         if (!*pp) { D9_Release(ib9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -604,7 +603,7 @@ public:
         void *s9 = NULL;
         HRESULT hr = D9_Dev_CreateRenderTarget(m_d9, w, h, (DWORD)f, (DWORD)ms, lockable, &s9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Surface(this, s9);
+        *pp = new D3D8Surface(this, s9);
         if (!*pp) { D9_Release(s9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -614,7 +613,7 @@ public:
         void *s9 = NULL;
         HRESULT hr = D9_Dev_CreateDepthStencilSurface(m_d9, w, h, (DWORD)f, (DWORD)ms, &s9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Surface(this, s9);
+        *pp = new D3D8Surface(this, s9);
         if (!*pp) { D9_Release(s9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -624,7 +623,7 @@ public:
         void *s9 = NULL;
         HRESULT hr = D9_Dev_CreateImageSurface(m_d9, w, h, (DWORD)f, &s9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Surface(this, s9);
+        *pp = new D3D8Surface(this, s9);
         if (!*pp) { D9_Release(s9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -647,7 +646,7 @@ public:
         void *s9 = NULL;
         HRESULT hr = D9_Dev_GetRenderTarget(m_d9, &s9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Surface(this, s9);
+        *pp = new D3D8Surface(this, s9);
         if (!*pp) { D9_Release(s9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -657,7 +656,7 @@ public:
         void *s9 = NULL;
         HRESULT hr = D9_Dev_GetDepthStencilSurface(m_d9, &s9);
         if (FAILED(hr)) return hr;
-        *pp = new (std::nothrow) D3D8Surface(this, s9);
+        *pp = new D3D8Surface(this, s9);
         if (!*pp) { D9_Release(s9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -926,7 +925,7 @@ public:
         HRESULT hr = D9_CreateDevice(m_d9, a, (DWORD)dt, hwnd, flags, &b, &dev9);
         if (FAILED(hr)) return hr;
         D3D8Device::UnpackPP(b, *pp);
-        *out = new (std::nothrow) D3D8Device(this, dev9);
+        *out = new D3D8Device(this, dev9);
         if (!*out) { D9_Release(dev9); return E_OUTOFMEMORY; }
         return D3D_OK;
     }
@@ -991,7 +990,7 @@ IDirect3D8 *WINAPI Direct3DCreate8(UINT sdk_version)
     (void)sdk_version;
     void *d9 = D9_CreateDirect3D9();
     if (!d9) return NULL;
-    D3D8Instance *inst = new (std::nothrow) D3D8Instance(d9);
+    D3D8Instance *inst = new D3D8Instance(d9);
     if (!inst) { D9_Release(d9); return NULL; }
     return inst;
 }

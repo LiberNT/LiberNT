@@ -672,7 +672,7 @@ HRESULT D3D9Texture::Initialize(HANDLE *shared_handle)
         sd.MultiSampleType = D3DMULTISAMPLE_NONE;
         sd.Width = (m_width >> l) ? (m_width >> l) : 1;
         sd.Height = (m_height >> l) ? (m_height >> l) : 1;
-        D3D9Surface *surf = new (std::nothrow) D3D9Surface(m_device, (IDirect3DTexture9 *)this, sd, m_tex, l, 0, FALSE);
+        D3D9Surface *surf = new D3D9Surface(m_device, (IDirect3DTexture9 *)this, sd, m_tex, l, 0, FALSE);
         if (!surf) return E_OUTOFMEMORY;
         m_surfaces.Push(surf);
     }
@@ -820,7 +820,7 @@ HRESULT D3D9CubeTexture::Initialize(HANDLE *shared_handle)
             sd.Pool = m_pool;
             sd.Width = (m_edge >> l) ? (m_edge >> l) : 1;
             sd.Height = sd.Width;
-            D3D9Surface *surf = new (std::nothrow) D3D9Surface(m_device, (IDirect3DCubeTexture9 *)this, sd, m_tex, l, f, FALSE);
+            D3D9Surface *surf = new D3D9Surface(m_device, (IDirect3DCubeTexture9 *)this, sd, m_tex, l, f, FALSE);
             if (!surf) return E_OUTOFMEMORY;
             m_surfaces.Push(surf);
         }
@@ -1029,7 +1029,7 @@ HRESULT D3D9VolumeTexture::Initialize()
         vd.Width = (m_width >> l) ? (m_width >> l) : 1;
         vd.Height = (m_height >> l) ? (m_height >> l) : 1;
         vd.Depth = (m_depth >> l) ? (m_depth >> l) : 1;
-        D3D9Volume *v = new (std::nothrow) D3D9Volume(m_device, this, vd, l);
+        D3D9Volume *v = new D3D9Volume(m_device, this, vd, l);
         if (!v) return E_OUTOFMEMORY;
         m_volumes.Push(v);
     }
@@ -1420,7 +1420,7 @@ HRESULT D3D9SwapChain::Initialize(IDXGIFactory1 *factory)
     sdesc.Width = m_pp.BackBufferWidth;
     sdesc.Height = m_pp.BackBufferHeight;
 
-    m_backbuffer = new (std::nothrow) D3D9Surface(m_device, (IDirect3DSwapChain9 *)this, sdesc, bb_tex, 0, 0, TRUE);
+    m_backbuffer = new D3D9Surface(m_device, (IDirect3DSwapChain9 *)this, sdesc, bb_tex, 0, 0, TRUE);
     bb_tex->Release();
     return m_backbuffer ? D3D_OK : E_OUTOFMEMORY;
 }
@@ -1469,7 +1469,7 @@ HRESULT D3D9SwapChain::Resize(const D3DPRESENT_PARAMETERS &pp)
     sdesc.Pool = D3DPOOL_DEFAULT;
     sdesc.Width = m_pp.BackBufferWidth;
     sdesc.Height = m_pp.BackBufferHeight;
-    m_backbuffer = new (std::nothrow) D3D9Surface(m_device, (IDirect3DSwapChain9 *)this, sdesc, bb_tex, 0, 0, TRUE);
+    m_backbuffer = new D3D9Surface(m_device, (IDirect3DSwapChain9 *)this, sdesc, bb_tex, 0, 0, TRUE);
     bb_tex->Release();
     return m_backbuffer ? D3D_OK : E_OUTOFMEMORY;
 }

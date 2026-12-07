@@ -479,7 +479,7 @@ HRESULT DDrawInstance::CreateClipperCore(DWORD flags, LPDIRECTDRAWCLIPPER *out, 
 {
     if (outer) return CLASS_E_NOAGGREGATION;
     if (flags != 0 || !out) return DDERR_INVALIDPARAMS;
-    DDrawClipper *c = new (std::nothrow) DDrawClipper();
+    DDrawClipper *c = new DDrawClipper();
     if (!c) return E_OUTOFMEMORY;
     *out = c;
     return DD_OK;
@@ -489,7 +489,7 @@ HRESULT DDrawInstance::CreatePaletteCore(DWORD flags, LPPALETTEENTRY entries, LP
 {
     if (outer) return CLASS_E_NOAGGREGATION;
     if (!out || !entries) return DDERR_INVALIDPARAMS;
-    DDrawPalette *pal = new (std::nothrow) DDrawPalette();
+    DDrawPalette *pal = new DDrawPalette();
     if (!pal) return E_OUTOFMEMORY;
     HRESULT hr = pal->Init(flags, entries);
     if (FAILED(hr))
@@ -532,7 +532,7 @@ HRESULT DDrawInstance::CreateSurfaceCore(const DDSURFACEDESC2 *in_desc, DDrawSur
         desc.dwFlags |= DDSD_PIXELFORMAT | DDSD_CAPS;
     }
 
-    DDrawSurface *surf = new (std::nothrow) DDrawSurface(this, desc, true);
+    DDrawSurface *surf = new DDrawSurface(this, desc, true);
     if (!surf) return E_OUTOFMEMORY;
     if (!surf->AllocateBuffer())
     {
@@ -553,7 +553,7 @@ HRESULT DDrawInstance::CreateSurfaceCore(const DDSURFACEDESC2 *in_desc, DDrawSur
             bb_desc.dwBackBufferCount = 0;
             bb_desc.ddsCaps.dwCaps = (caps & ~(DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER | DDSCAPS_VISIBLE)) |
                                      DDSCAPS_BACKBUFFER | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
-            DDrawSurface *bb = new (std::nothrow) DDrawSurface(this, bb_desc, true);
+            DDrawSurface *bb = new DDrawSurface(this, bb_desc, true);
             if (!bb || !bb->AllocateBuffer())
             {
                 if (bb) bb->ReleaseCore();

@@ -592,13 +592,13 @@ public:
         if (outer) return CLASS_E_NOAGGREGATION;
         if (m_kind == KIND_CLIPPER)
         {
-            DDrawClipper *c = new (std::nothrow) DDrawClipper();
+            DDrawClipper *c = new DDrawClipper();
             if (!c) return E_OUTOFMEMORY;
             HRESULT hr = c->QueryInterface(riid, ppv);
             c->Release();
             return hr;
         }
-        DDrawInstance *dd = new (std::nothrow) DDrawInstance();
+        DDrawInstance *dd = new DDrawInstance();
         if (!dd) return E_OUTOFMEMORY;
         HRESULT hr = dd->QueryInterfaceCore(riid, ppv);
         dd->ReleaseCore();
@@ -623,7 +623,7 @@ HRESULT WINAPI DirectDrawCreate(GUID *lpGUID, LPDIRECTDRAW *lplpDD, IUnknown *pU
     if (pUnkOuter) return CLASS_E_NOAGGREGATION;
     if (!lplpDD) return DDERR_INVALIDPARAMS;
 
-    DDrawInstance *dd = new (std::nothrow) DDrawInstance();
+    DDrawInstance *dd = new DDrawInstance();
     if (!dd) return E_OUTOFMEMORY;
     HRESULT hr = dd->InitializeCore(lpGUID);
     if (FAILED(hr))
@@ -640,7 +640,7 @@ HRESULT WINAPI DirectDrawCreateEx(GUID *lpGUID, LPVOID *lplpDD, REFIID iid, IUnk
     if (pUnkOuter) return CLASS_E_NOAGGREGATION;
     if (!lplpDD || !IsEqualGUID(iid, IID_IDirectDraw7)) return DDERR_INVALIDPARAMS;
 
-    DDrawInstance *dd = new (std::nothrow) DDrawInstance();
+    DDrawInstance *dd = new DDrawInstance();
     if (!dd) return E_OUTOFMEMORY;
     HRESULT hr = dd->InitializeCore(lpGUID);
     if (FAILED(hr))
@@ -656,7 +656,7 @@ HRESULT WINAPI DirectDrawCreateClipper(DWORD dwFlags, LPDIRECTDRAWCLIPPER *lplpD
 {
     if (pUnkOuter) return CLASS_E_NOAGGREGATION;
     if (dwFlags != 0 || !lplpDDClipper) return DDERR_INVALIDPARAMS;
-    DDrawClipper *c = new (std::nothrow) DDrawClipper();
+    DDrawClipper *c = new DDrawClipper();
     if (!c) return E_OUTOFMEMORY;
     *lplpDDClipper = c;
     return DD_OK;
@@ -716,7 +716,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, LPVOID *ppv)
     if (!IsEqualGUID(riid, IID_IClassFactory) && !IsEqualGUID(riid, IID_IUnknown))
         return E_NOINTERFACE;
 
-    DDrawClassFactory *f = new (std::nothrow) DDrawClassFactory(kind);
+    DDrawClassFactory *f = new DDrawClassFactory(kind);
     if (!f) return E_OUTOFMEMORY;
     *ppv = static_cast<IClassFactory *>(f);
     return S_OK;
