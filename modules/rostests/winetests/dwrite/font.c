@@ -12278,6 +12278,43 @@ static void check_scaled_gdi_shear_origins(IDWriteFontFace *face, unsigned int v
         }
 }
 
+static void check_half_design_size_sideways_shear(IDWriteFontFace *face, float upem, BOOL bold)
+{
+    static const DWRITE_MATRIX shears[] =
+    {
+        {1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.0f, -0.25f, 1.0f, 0.0f, 0.0f},
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    DWRITE_GLYPH_METRICS diagonal[ARRAY_SIZE(glyphs)], fitted[ARRAY_SIZE(glyphs)];
+    const float size = upem * 0.5f;
+    unsigned int natural, transform, i;
+    HRESULT hr;
+
+    for (natural = 0; natural < 2; ++natural)
+    {
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, size, 1.0f, NULL, natural,
+                glyphs, ARRAY_SIZE(glyphs), diagonal, TRUE);
+        ok(hr == S_OK, "Reading half-design-size sideways metrics returned %#lx.\n", hr);
+        if (FAILED(hr)) continue;
+
+        for (transform = 0; transform < ARRAY_SIZE(shears); ++transform)
+        {
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, size, 1.0f, &shears[transform], natural,
+                    glyphs, ARRAY_SIZE(glyphs), fitted, TRUE);
+            ok(hr == S_OK, "Reading half-design-size sideways shear returned %#lx.\n", hr);
+            if (FAILED(hr)) continue;
+
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                ok(abs(fitted[i].topSideBearing - diagonal[i].topSideBearing) <= 1 &&
+                        fitted[i].bottomSideBearing == diagonal[i].bottomSideBearing,
+                        "Half-design-size sideways shear %.0f/%u/%u/%u/%u was %d, %d, expected %d, %d.\n",
+                        size, bold, natural, transform, i, fitted[i].topSideBearing, fitted[i].bottomSideBearing,
+                        diagonal[i].topSideBearing, diagonal[i].bottomSideBearing);
+        }
+    }
+}
+
 static void test_sideways_gdi_bearings(void)
 {
     static const struct sideways_bearings
@@ -12363,6 +12400,7 @@ static void test_sideways_gdi_bearings(void)
                     }
             check_sideways_gdi_transformed_bearings(face, i, bold);
             check_design_sized_sideways_shear(face, upem[i], bold);
+            if (i) check_half_design_size_sideways_shear(face, upem[i], bold);
             check_sheared_gdi_width(face, i, bold);
             check_gdi_width_grid(face, i, bold);
             check_gdi_sheared_origin_offset(face, i);

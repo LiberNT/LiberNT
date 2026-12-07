@@ -2034,7 +2034,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
             }
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, sheared_height_size, glyphs[i],
                     design.verticalOriginY, TRUE, advance, origin_offset, TRUE, m,
-                    fit_bearings && (!m->m21 || sheared_height_size == fontface->metrics.designUnitsPerEm) ? ret : NULL);
+                    fit_bearings && (!m->m21 || sheared_height_size == fontface->metrics.designUnitsPerEm ||
+                        (m->m11 == m->m22 && sheared_height_size >= fontface->metrics.designUnitsPerEm * 0.25f)) ? ret : NULL);
         }
         else
         {
