@@ -255,6 +255,7 @@ BEGIN
     IDS_FORMAT_FAILED "A instalação não conseguiu formatar %s como %s.\n%s"
     IDS_CHECK_FAILED "A instalação encontrou erros em %s que não conseguiu reparar (status 0x%08lx). A instalação continua."
     IDS_SETUPLIB_MISSING "A instalação não consegue carregar %s. Execute o libernt.exe a partir da pasta que contém sua pasta system32 e o txtsetup.sif."
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE

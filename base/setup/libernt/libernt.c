@@ -1395,6 +1395,18 @@ PfnDliHook __pfnDliNotifyHook2 = SetupDelayHook;
 PfnDliHook __pfnDliFailureHook2 = SetupDelayHook;
 
 static BOOL
+IsStartedFromImageRoot(VOID)
+{
+    WCHAR Path[MAX_PATH];
+    PWCHAR Name;
+    DWORD Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+
+    return Length && Length < ARRAYSIZE(Path) && (Name = wcsrchr(Path, L'\\')) != NULL &&
+           SUCCEEDED(StringCchCopyW(Name, ARRAYSIZE(Path) - (Name - Path), L"\\loader\\media.bcd")) &&
+           GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+}
+
+static BOOL
 IsSetupAlreadyRunning(
     _In_ HINSTANCE hInstance)
 {
@@ -1472,6 +1484,14 @@ wWinMain(
         if (SetupData.bMustReboot)
             RestartComputer();
         return (int)Error;
+    }
+
+    /* TODO: upgrade the running installation from the image instead of sending the user to LiberNT Update */
+    if (IsStartedFromImageRoot())
+    {
+        SetupMessage(NULL, TD_INFORMATION_ICON, TDCBF_CLOSE_BUTTON, IDCLOSE, NULL,
+                     MAKEINTRESOURCEW(IDS_SETUP_ON_LIBERNT));
+        return ERROR_NOT_SUPPORTED;
     }
 
     Error = InitializeSetup(&SetupData.USetupData, NULL, &SpFileExports, &SpInfExports);

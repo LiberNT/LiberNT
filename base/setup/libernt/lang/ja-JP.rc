@@ -262,6 +262,7 @@ BEGIN
     IDS_FORMAT_FAILED "%s を %s でフォーマットできませんでした。\n%s"
     IDS_CHECK_FAILED "%s に修復できないエラーが見つかりました (ステータス 0x%08lx)。セットアップは続行します。"
     IDS_SETUPLIB_MISSING "%s を読み込めません。system32 フォルダーと txtsetup.sif があるフォルダーから libernt.exe を実行してください。"
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE
