@@ -119,6 +119,7 @@ typedef struct
 #define pFT_Outline_Done FT_Outline_Done
 #define pFT_Outline_EmboldenXY FT_Outline_EmboldenXY
 #define pFT_Outline_Get_Bitmap FT_Outline_Get_Bitmap
+#define pFT_Outline_Get_Orientation FT_Outline_Get_Orientation
 #define pFT_Outline_New FT_Outline_New
 #define pFT_Outline_Transform FT_Outline_Transform
 #define pFT_Outline_Translate FT_Outline_Translate
@@ -154,6 +155,7 @@ MAKE_FUNCPTR(FT_Outline_Decompose);
 MAKE_FUNCPTR(FT_Outline_Done);
 MAKE_FUNCPTR(FT_Outline_EmboldenXY);
 MAKE_FUNCPTR(FT_Outline_Get_Bitmap);
+MAKE_FUNCPTR(FT_Outline_Get_Orientation);
 MAKE_FUNCPTR(FT_Outline_New);
 MAKE_FUNCPTR(FT_Outline_Transform);
 MAKE_FUNCPTR(FT_Outline_Translate);
@@ -251,6 +253,7 @@ static NTSTATUS process_attach(void *args)
     LOAD_FUNCPTR(FT_Outline_Done)
     LOAD_FUNCPTR(FT_Outline_EmboldenXY)
     LOAD_FUNCPTR(FT_Outline_Get_Bitmap)
+    LOAD_FUNCPTR(FT_Outline_Get_Orientation)
     LOAD_FUNCPTR(FT_Outline_New)
     LOAD_FUNCPTR(FT_Outline_Transform)
     LOAD_FUNCPTR(FT_Outline_Translate)
@@ -507,15 +510,16 @@ static NTSTATUS get_design_glyph_metrics(void *args)
 struct decompose_context
 {
     struct dwrite_outline *outline;
+    float scale;
     BOOL figure_started;
     BOOL move_to;     /* last call was 'move_to' */
     FT_Vector origin; /* 'pen' position from last call */
 };
 
-static inline void ft_vector_to_d2d_point(const FT_Vector *v, D2D1_POINT_2F *p)
+static inline void ft_vector_to_d2d_point(const FT_Vector *v, float scale, D2D1_POINT_2F *p)
 {
-    p->x = v->x / 64.0f;
-    p->y = v->y / 64.0f;
+    p->x = v->x * scale;
+    p->y = v->y * scale;
 }
 
 static int dwrite_outline_push_tag(struct dwrite_outline *outline, unsigned char tag)
@@ -547,7 +551,7 @@ static int decompose_beginfigure(struct decompose_context *ctxt)
     if (!ctxt->move_to)
         return 0;
 
-    ft_vector_to_d2d_point(&ctxt->origin, &point);
+    ft_vector_to_d2d_point(&ctxt->origin, ctxt->scale, &point);
     if ((ret = dwrite_outline_push_tag(ctxt->outline, OUTLINE_BEGIN_FIGURE))) return ret;
     if ((ret = dwrite_outline_push_points(ctxt->outline, &point, 1))) return ret;
 
@@ -583,7 +587,7 @@ static int decompose_line_to(const FT_Vector *to, void *user)
     if (ctxt->move_to && !memcmp(to, &ctxt->origin, sizeof(*to)))
         return 0;
 
-    ft_vector_to_d2d_point(to, &point);
+    ft_vector_to_d2d_point(to, ctxt->scale, &point);
 
     if ((ret = decompose_beginfigure(ctxt))) return ret;
     if ((ret = dwrite_outline_push_points(ctxt->outline, &point, 1))) return ret;
@@ -633,9 +637,9 @@ static int decompose_conic_to(const FT_Vector *control, const FT_Vector *to, voi
     cubic[1].y += (to->y + 1) / 3;
     cubic[2] = *to;
 
-    ft_vector_to_d2d_point(cubic, points);
-    ft_vector_to_d2d_point(cubic + 1, points + 1);
-    ft_vector_to_d2d_point(cubic + 2, points + 2);
+    ft_vector_to_d2d_point(cubic, ctxt->scale, points);
+    ft_vector_to_d2d_point(cubic + 1, ctxt->scale, points + 1);
+    ft_vector_to_d2d_point(cubic + 2, ctxt->scale, points + 2);
     if ((ret = dwrite_outline_push_points(ctxt->outline, points, 3))) return ret;
     if ((ret = dwrite_outline_push_tag(ctxt->outline, OUTLINE_BEZIER))) return ret;
     ctxt->origin = *to;
@@ -652,9 +656,9 @@ static int decompose_cubic_to(const FT_Vector *control1, const FT_Vector *contro
     if ((ret = decompose_beginfigure(ctxt)))
         return ret;
 
-    ft_vector_to_d2d_point(control1, points);
-    ft_vector_to_d2d_point(control2, points + 1);
-    ft_vector_to_d2d_point(to, points + 2);
+    ft_vector_to_d2d_point(control1, ctxt->scale, points);
+    ft_vector_to_d2d_point(control2, ctxt->scale, points + 1);
+    ft_vector_to_d2d_point(to, ctxt->scale, points + 2);
     ctxt->origin = *to;
 
     if ((ret = dwrite_outline_push_points(ctxt->outline, points, 3))) return ret;
@@ -663,7 +667,7 @@ static int decompose_cubic_to(const FT_Vector *control1, const FT_Vector *contro
     return 0;
 }
 
-static int decompose_outline(FT_Outline *ft_outline, struct dwrite_outline *outline)
+static int decompose_outline(FT_Outline *ft_outline, float scale, struct dwrite_outline *outline)
 {
     static const FT_Outline_Funcs decompose_funcs =
     {
@@ -678,6 +682,7 @@ static int decompose_outline(FT_Outline *ft_outline, struct dwrite_outline *outl
     int ret;
 
     context.outline = outline;
+    context.scale = scale;
 
     ret = pFT_Outline_Decompose(ft_outline, &decompose_funcs, &context);
 
@@ -695,6 +700,62 @@ static void embolden_glyph_outline(FT_Outline *outline, FLOAT emsize)
     pFT_Outline_EmboldenXY(outline, strength, 0);
 }
 
+static FT_Pos cff_embolden_offset(double in, double out, double in_cross, double out_cross, FT_Pos strength)
+{
+    double in_weight, out_weight, weight;
+
+    if (!in && !out)
+        return strength / 2;
+    if (in <= 0.0 && out <= 0.0)
+        return 0;
+    if (in >= 0.0 && out >= 0.0)
+        return strength;
+
+    in_weight = in * out_cross;
+    out_weight = out * in_cross;
+    if (in_weight < 0.0)
+        in_weight = -in_weight;
+    if (out_weight < 0.0)
+        out_weight = -out_weight;
+    weight = in_weight + out_weight;
+    return weight ? (FT_Pos)(strength * (in > 0.0 ? in_weight : out_weight) / weight + 0.5) : strength / 2;
+}
+
+static void embolden_cff_outline(FT_Outline *outline, FT_UShort upem)
+{
+    FT_Orientation orientation = pFT_Outline_Get_Orientation(outline);
+    FT_Pos strength = pFT_MulDiv(upem, 1310, 1 << 10);
+    unsigned int contour, first = 0, last, i;
+    double winding;
+
+    if (orientation == FT_ORIENTATION_NONE)
+        return;
+    winding = orientation == FT_ORIENTATION_TRUETYPE ? 1.0 : -1.0;
+
+    for (contour = 0; contour < outline->n_contours; ++contour)
+    {
+        FT_Vector start = outline->points[first];
+        FT_Vector previous;
+
+        last = outline->contours[contour];
+        previous = outline->points[last];
+        for (i = first; i <= last; ++i)
+        {
+            FT_Vector current = outline->points[i];
+            FT_Vector next = i == last ? start : outline->points[i + 1];
+            double in_x = winding * ((double)current.x - previous.x);
+            double in_y = winding * ((double)current.y - previous.y);
+            double out_x = winding * ((double)next.x - current.x);
+            double out_y = winding * ((double)next.y - current.y);
+
+            outline->points[i].x += cff_embolden_offset(-in_y, -out_y, in_x, out_x, strength);
+            outline->points[i].y += cff_embolden_offset(in_x, out_x, in_y, out_y, strength);
+            previous = current;
+        }
+        first = last + 1;
+    }
+}
+
 static void embolden_glyph(FT_Glyph glyph, FLOAT emsize)
 {
     FT_OutlineGlyph outline_glyph = (FT_OutlineGlyph)glyph;
@@ -709,18 +770,35 @@ static NTSTATUS get_glyph_outline(void *args)
 {
     struct get_glyph_outline_params *params = args;
     FT_Face face = FaceFromObject(params->object);
+    FT_Int32 load_flags = FT_LOAD_NO_BITMAP;
+    float load_size = params->emsize, scale = 1.0f / 64.0f;
+    BOOL cff_bold = face && face->units_per_EM && params->emsize > 0.0f &&
+            (params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) &&
+            (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD);
 
-    if (!freetype_set_face_size(face, params->emsize))
+    if (cff_bold)
+    {
+        load_size = face->units_per_EM;
+        scale *= params->emsize / load_size;
+        load_flags |= FT_LOAD_NO_HINTING;
+#ifdef __REACTOS__
+        load_flags |= FT_LOAD_CFF_FRACTIONAL;
+#endif
+    }
+
+    if (!freetype_set_face_size(face, load_size))
         return STATUS_UNSUCCESSFUL;
 
-    if (!pFT_Load_Glyph(face, params->glyph, FT_LOAD_NO_BITMAP))
+    if (!pFT_Load_Glyph(face, params->glyph, load_flags))
     {
         FT_Outline *ft_outline = &face->glyph->outline;
         FT_Matrix m;
 
         if (params->outline->points.values)
         {
-            if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD)
+            if (cff_bold)
+                embolden_cff_outline(ft_outline, face->units_per_EM);
+            else if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD)
                 embolden_glyph_outline(ft_outline, params->emsize);
 
             if (params->sideways)
@@ -740,7 +818,7 @@ static NTSTATUS get_glyph_outline(void *args)
 
             pFT_Outline_Transform(ft_outline, &m);
 
-            decompose_outline(ft_outline, params->outline);
+            decompose_outline(ft_outline, scale, params->outline);
         }
         else
         {
@@ -1227,6 +1305,7 @@ static NTSTATUS wow64_get_glyph_outline(void *args)
         UINT64 object;
         ULONG simulations;
         ULONG glyph;
+        ULONG glyph_image_formats;
         float emsize;
         BOOL sideways;
         PTR32 outline;
@@ -1247,6 +1326,7 @@ static NTSTATUS wow64_get_glyph_outline(void *args)
         params32->object,
         params32->simulations,
         params32->glyph,
+        params32->glyph_image_formats,
         params32->emsize,
         params32->sideways,
         &outline,
