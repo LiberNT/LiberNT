@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
- * LICENSE:     GPL-3.0-or-later
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Verify Special Pool mappings with SPECIALPOOL=SpKt
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
 #include <kmt_test.h>
