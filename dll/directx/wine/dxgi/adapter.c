@@ -205,7 +205,7 @@ static HRESULT dxgi_adapter_get_desc(struct dxgi_adapter *adapter, DXGI_ADAPTER_
         {
             desc->VendorId = 0x1414;
             desc->DeviceId = 0x008c;
-            lstrcpynW(desc->Description, L"LiberNT Basic Render Driver", ARRAY_SIZE(desc->Description));
+            lstrcpynW(desc->Description, L"Microsoft Basic Render Driver", ARRAY_SIZE(desc->Description));
         }
         return S_OK;
     }
