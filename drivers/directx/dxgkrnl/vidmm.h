@@ -607,6 +607,8 @@ typedef struct _DXGKVMM_ALLOCATION
     /* Ordered membership in DXGKVMM_RESOURCE.AllocationList. */
     LIST_ENTRY          ResourceEntry;
 
+    D3DGPU_VIRTUAL_ADDRESS CreationGpuVirtualAddress;
+
 } DXGKVMM_ALLOCATION, *PDXGKVMM_ALLOCATION;
 
 /* =========================================================================

@@ -1343,7 +1343,9 @@ DxgkpInbvResetDisplay(
     UNREFERENCED_PARAMETER(Cols);
     UNREFERENCED_PARAMETER(Rows);
 
-    DxgkpEnableSystemDisplay();
+    /* Only a stop (debugger, NMI) takes the display; a reboot comes after the adapter was powered down */
+    if (DxgkPostDisplayCoreResetTakesDisplay(KeGetCurrentIrql()))
+        DxgkpEnableSystemDisplay();
     return TRUE;
 }
 
@@ -6336,12 +6338,16 @@ DxgkpSetPowerComponentFState(
     if (!DxgkAcquireKmdCall(Adapter))
         return STATUS_DEVICE_NOT_READY;
 
+    DxgkpSharedPowerNotifyFState(Adapter, Component, FState, TRUE);
     Status = DXGK_CB_FULL(Adapter, DxgkDdiSetPowerComponentFState)(
                  Adapter->MiniportDeviceContext, (UINT)Component, (UINT)FState);
     DxgkReleaseKmdCall(Adapter);
 
     if (NT_SUCCESS(Status))
+    {
         InterlockedExchange(&Adapter->PowerComponents[Component].LastFState, (LONG)FState);
+        DxgkpSharedPowerNotifyFState(Adapter, Component, FState, FALSE);
+    }
     return Status;
 }
 
@@ -6834,6 +6840,8 @@ DxgkpStopRuntimePowerManagement(
     POHANDLE Handle;
 
     PAGED_CODE();
+
+    DxgkpSharedPowerShutdown(Adapter);
 
     Handle = Adapter->PoFxHandle;
     if (Handle == NULL)
@@ -14103,7 +14111,10 @@ DxgkpCompleteAdapterStart(
     KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
     DxgkpCompletePostDisplayHandoff(Adapter, Status, Restartable);
     if (QueueHotPlug)
+    {
+        DxgkpSharedPowerEnableInterface(Adapter);
         (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
+    }
 }
 
 typedef struct _DXGKP_ADAPTER_START_PROGRESS
@@ -15356,7 +15367,10 @@ DxgkAdapterStart(
         NTSTATUS PowerStatus = DxgkpInitializePowerManagement(Adapter);
 
         if (NT_SUCCESS(PowerStatus))
+        {
+            DxgkpSharedPowerRegisterInterface(Adapter);
             DxgkpStartRuntimePowerManagement(Adapter);
+        }
         else
         {
             DXGKRNL_WARN("DxgkAdapterStart: runtime power management unavailable 0x%08lX\n",
@@ -18262,6 +18276,8 @@ DxgkpAddDeviceRegistered(
     KeInitializeSpinLock(&Adapter->SubmitDmaLock);
     KeInitializeSpinLock(&Adapter->DmaBufferCacheLock);
     KeInitializeSpinLock(&Adapter->TdrHistoryLock);
+    KeInitializeSpinLock(&Adapter->SharedPowerLock);
+    InitializeListHead(&Adapter->SharedPowerRegistrations);
     KeInitializeMutex(&Adapter->AdapterMutex, 0);
     KeInitializeMutex(&Adapter->StablePowerMutex, 0);
     KeInitializeMutex(&Adapter->VidPnMutex, 0);

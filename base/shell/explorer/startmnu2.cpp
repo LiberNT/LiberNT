@@ -1192,6 +1192,7 @@ public:
     HWND m_hwndTray;
     HWND m_hwndEdit;
     WCHAR m_szRun[128];
+    int m_RightW;
     HFONT m_hFont;
     HFONT m_hFontCue;
     HFONT m_hFontUser;
@@ -1251,7 +1252,7 @@ public:
     CComPtr<IContextMenu3> m_ContextMenu3;
 
     CStartMenu2Wnd() :
-        m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(),
+        m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
         m_hFont(NULL), m_hFontCue(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
         m_hLiquidTheme(NULL), m_iDpi(96),
         m_pCommand(NULL), m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
@@ -1277,7 +1278,7 @@ public:
             CloseThemeData(m_hLiquidTheme);
         m_hLiquidTheme = OpenThemeData(m_hWnd, L"StartMenu");
     }
-    int MenuW() const { return Sc(430); }
+    int MenuW() const { return LeftW() + m_RightW; }
     int MenuH() const { return Sc(488); }
     int LeftW() const { return Sc(250); }
     int RecentRowH() const { return Sc(40); }
@@ -1941,6 +1942,27 @@ public:
         DeleteObject(hbr);
     }
 
+    int MeasureRightW()
+    {
+        int textW = 0;
+        HDC hdc = GetDC();
+        HGDIOBJ hFontOld = SelectObject(hdc, m_hFont);
+        for (UINT i = 0; i < _countof(g_SM2RightDefs); i++)
+        {
+            RECT rc = { 0, 0, 0, 0 };
+            if (g_SM2RightDefs[i].nCmd == SM2C_GAP)
+                continue;
+            if (g_SM2RightDefs[i].nCmd == SM2C_RUN)
+                DrawTextW(hdc, m_szRun, -1, &rc, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+            else if (g_SM2RightDefs[i].nLabel)
+                DrawTextW(hdc, SM2Str(g_SM2RightDefs[i].nLabel), -1, &rc, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+            textW = max(textW, (int)(rc.right - rc.left));
+        }
+        SelectObject(hdc, hFontOld);
+        ReleaseDC(hdc);
+        return max(Sc(180), textW + Sc(14) * 2 + Sc(8) + Sc(4) + 1);
+    }
+
     VOID DrawItemText(HDC hdc, LPCWSTR psz, RECT rc, COLORREF clr)
     {
         SetTextColor(hdc, clr);
@@ -2299,6 +2321,7 @@ public:
         RefreshLiquidMaterial();
         RebuildData();
 
+        m_RightW = MeasureRightW();
         int w = MenuW(), h = MenuH();
         m_size.cx = w;
         m_size.cy = h;

@@ -641,7 +641,7 @@ double CDECL _wcstod_l(const wchar_t* str, wchar_t** end,
         p++;
     beg = p;
 
-    fp = fpnum_parse(strtod_wstr_get, strtod_wstr_unget, &p, locinfo, FALSE);
+    fp = fpnum_parse(strtod_wstr_get, strtod_wstr_unget, &p, locinfo, FALSE, FALSE);
     if (end) *end = (p == beg ? (wchar_t*)str : (wchar_t*)p);
 
     err = fpnum_double(&fp, &ret);
@@ -1115,7 +1115,7 @@ int CDECL _vsnprintf_s_l( char *str, size_t sizeOfBuffer,
         size_t count, const char *format,
         _locale_t locale, va_list valist )
 {
-    return vsnprintf_s_l_opt(str, sizeOfBuffer, count, format, 0, locale, valist);
+    return secure_vsnprintf_a(str, sizeOfBuffer, count, format, 0, locale, valist);
 }
 
 /*********************************************************************
@@ -1124,7 +1124,7 @@ int CDECL _vsnprintf_s_l( char *str, size_t sizeOfBuffer,
 int CDECL _vsprintf_s_l( char *str, size_t count, const char *format,
                                _locale_t locale, va_list valist )
 {
-    return _vsnprintf_s_l(str, INT_MAX, count, format, locale, valist);
+    return _vsnprintf_s_l(str, count, INT_MAX, format, locale, valist);
 }
 
 /*********************************************************************
@@ -1136,7 +1136,7 @@ int WINAPIV _sprintf_s_l( char *str, size_t count, const char *format,
     int retval;
     va_list valist;
     va_start(valist, locale);
-    retval = _vsnprintf_s_l(str, INT_MAX, count, format, locale, valist);
+    retval = _vsprintf_s_l(str, count, format, locale, valist);
     va_end(valist);
     return retval;
 }
@@ -1179,7 +1179,7 @@ int CDECL __stdio_common_vsnprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnprintf_s_l_opt(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
+    return secure_vsnprintf_a(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1191,7 +1191,7 @@ int CDECL __stdio_common_vsnwprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnwprintf_s_l_opt(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
+    return secure_vsnprintf_w(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1201,7 +1201,7 @@ int CDECL __stdio_common_vswprintf_s( unsigned __int64 options,
         wchar_t *str, size_t count, const wchar_t *format,
         _locale_t locale, va_list valist )
 {
-    return __stdio_common_vsnwprintf_s(options, str, INT_MAX, count, format, locale, valist);
+    return secure_vsnprintf_w(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1213,7 +1213,7 @@ int CDECL __stdio_common_vsprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnprintf_s_l_opt(str, INT_MAX, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
+    return secure_vsnprintf_a(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 #endif /* _MSVCR_VER>=140 */
@@ -1231,7 +1231,7 @@ int CDECL vsprintf( char *str, const char *format, va_list valist)
  */
 int CDECL vsprintf_s( char *str, size_t num, const char *format, va_list valist)
 {
-    return vsnprintf(str, num, format, valist);
+    return _vsprintf_s_l(str, num, format, NULL, valist);
 }
 
 /*********************************************************************
@@ -1540,7 +1540,7 @@ int CDECL _vsnwprintf_s_l( wchar_t *str, size_t sizeOfBuffer,
         size_t count, const wchar_t *format,
         _locale_t locale, va_list valist)
 {
-    return vsnwprintf_s_l_opt(str, sizeOfBuffer, count, format, 0, locale, valist);
+    return secure_vsnprintf_w(str, sizeOfBuffer, count, format, 0, locale, valist);
 }
 
 /*********************************************************************
@@ -1684,7 +1684,7 @@ int WINAPIV sprintf_s( char *str, size_t num, const char *format, ... )
     int r;
 
     va_start( ap, format );
-    r = vsnprintf( str, num, format, ap );
+    r = _vsprintf_s_l( str, num, format, NULL, ap );
     va_end( ap );
     return r;
 }

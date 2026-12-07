@@ -4458,6 +4458,69 @@ PciPdoRootPortAbove(
 }
 
 static
+VOID
+PciPdoAlignMaxPayloadSize(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension)
+{
+    PCI_EXPRESS_DEVICE_CAPABILITIES_REGISTER Capabilities;
+    PCI_EXPRESS_DEVICE_CONTROL_REGISTER PortControl;
+    PCI_EXPRESS_DEVICE_CONTROL_REGISTER Control;
+    PPDO_DEVICE_EXTENSION Port;
+    UCHAR PortOffset;
+    UCHAR Offset;
+    UCHAR PortType;
+
+    PAGED_CODE();
+
+    if (DeviceExtension->Fdo == NULL)
+        return;
+    Port = ((PFDO_DEVICE_EXTENSION)DeviceExtension->Fdo->DeviceExtension)->ParentPdo;
+    if (Port == NULL)
+        return;
+    PortType = PciPdoExpressPortType(Port);
+    if (PortType != PciExpressRootPort && PortType != PciExpressDownstreamSwitchPort)
+        return;
+    if (!PciPdoFindCapability(Port, PCI_CAPABILITY_ID_PCI_EXPRESS, &PortOffset) ||
+        !PciPdoFindCapability(DeviceExtension, PCI_CAPABILITY_ID_PCI_EXPRESS, &Offset) ||
+        PciPdoGetBusDataByOffset(Port, &PortControl.AsUSHORT,
+                                 PortOffset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl),
+                                 sizeof(PortControl.AsUSHORT)) != sizeof(PortControl.AsUSHORT) ||
+        PciPdoGetBusDataByOffset(DeviceExtension, &Capabilities.AsULONG,
+                                 Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceCapabilities),
+                                 sizeof(Capabilities.AsULONG)) != sizeof(Capabilities.AsULONG) ||
+        PciPdoGetBusDataByOffset(DeviceExtension, &Control.AsUSHORT,
+                                 Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl),
+                                 sizeof(Control.AsUSHORT)) != sizeof(Control.AsUSHORT))
+    {
+        return;
+    }
+    if (Control.MaxPayloadSize == PortControl.MaxPayloadSize)
+        return;
+    if (Capabilities.MaxPayloadSizeSupported < PortControl.MaxPayloadSize)
+    {
+        /* FIXME: the port and its other functions are not lowered to what this function can receive */
+        DPRINT1("PCI PDO: %02x:%02x.%u receives at most %u bytes but its port sends up to %u\n",
+                (UCHAR)DeviceExtension->PciDevice->BusNumber,
+                DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber,
+                DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber,
+                128U << Capabilities.MaxPayloadSizeSupported,
+                128U << PortControl.MaxPayloadSize);
+        return;
+    }
+
+    DPRINT1("PCI PDO: %02x:%02x.%u max payload %u -> %u bytes to match its port\n",
+            (UCHAR)DeviceExtension->PciDevice->BusNumber,
+            DeviceExtension->PciDevice->SlotNumber.u.bits.DeviceNumber,
+            DeviceExtension->PciDevice->SlotNumber.u.bits.FunctionNumber,
+            128U << Control.MaxPayloadSize,
+            128U << PortControl.MaxPayloadSize);
+    Control.MaxPayloadSize = PortControl.MaxPayloadSize;
+    PciPdoSetBusDataByOffset(DeviceExtension, &Control.AsUSHORT,
+                             Offset + FIELD_OFFSET(PCI_EXPRESS_CAPABILITY, DeviceControl),
+                             sizeof(Control.AsUSHORT));
+}
+
+static
 BOOLEAN
 PciPdoIsDisplayController(
     _In_ PPDO_DEVICE_EXTENSION DeviceExtension)
@@ -5648,6 +5711,7 @@ PdoStartDevice(
         D0State.DeviceState = PowerDeviceD0;
         PoSetPowerState(DeviceObject, DevicePowerState, D0State);
     }
+    PciPdoAlignMaxPayloadSize(DeviceExtension);
     Status = PciPdoProgramType0Bars(DeviceExtension, RawResList);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -6801,6 +6865,31 @@ PdoCompleteWaitWake(
 }
 
 static
+VOID
+PdoApplyWakeForSystemState(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ SYSTEM_POWER_STATE SystemState)
+{
+    SYSTEM_POWER_STATE ArmedState = PowerSystemUnspecified;
+    BOOLEAN Pending;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    KeAcquireSpinLock(&DeviceExtension->WaitWakeSpinLock, &OldIrql);
+    Pending = DeviceExtension->WaitWakeIrp != NULL;
+    if (Pending)
+        ArmedState = DeviceExtension->WaitWakeSystemState;
+    KeReleaseSpinLock(&DeviceExtension->WaitWakeSpinLock, OldIrql);
+
+    if (!Pending)
+        return;
+
+    ASSERT(ArmedState < PowerSystemMaximum);
+    PdoSetPmeEnable(DeviceExtension, SystemState <= ArmedState);
+}
+
+static
 NTSTATUS
 PdoWaitWake(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -6838,6 +6927,7 @@ PdoWaitWake(
 
     IoMarkIrpPending(Irp);
     DeviceExtension->WaitWakeIrp = Irp;
+    DeviceExtension->WaitWakeSystemState = SystemState;
     IoSetCancelRoutine(Irp, PdoWaitWakeCancel);
     if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
     {
@@ -7065,6 +7155,8 @@ PdoPowerControl(
 
                 DPRINT("PDO IRP_MN_SET_POWER: System state S%d\n",
                        IrpSp->Parameters.Power.State.SystemState - PowerSystemWorking);
+
+                PdoApplyWakeForSystemState(DeviceExtension, IrpSp->Parameters.Power.State.SystemState);
 
                 if (Device && !Device->IsDebuggingDevice)
                 {

@@ -21,6 +21,7 @@
 #include "shlwapi.h"
 #include "shlguid.h"
 #include "intshcut.h"
+#include "urlmon.h"
 #include <shlguid_undoc.h>
 
 #include "wine/debug.h"
@@ -48,7 +49,7 @@ static int GetSchemeCharType(WCHAR c)
 {
     if (('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z'))
         return 0;
-    return c == '+' || c == '-' || c == '.' ? 1 : -1;
+    return ('0' <= c && c <= '9') || c == '+' || c == '-' || c == '.' ? 1 : -1;
 }
 
 static unsigned int GetSchemeLength(PCWSTR s)
@@ -62,6 +63,42 @@ static unsigned int GetSchemeLength(PCWSTR s)
         if (GetSchemeCharType(s[i]) < 0)
             return 0;
     }
+}
+
+static HRESULT CanonicalizeUrl(PCWSTR pszUrl, BSTR *pUrl)
+{
+    const DWORD Flags = Uri_CREATE_NO_DECODE_EXTRA_INFO | Uri_CREATE_CANONICALIZE | Uri_CREATE_CRACK_UNKNOWN_SCHEMES |
+                        Uri_CREATE_PRE_PROCESS_HTML_URI | Uri_CREATE_IE_SETTINGS;
+    IUri *pUri;
+    BSTR Fragment = NULL;
+    UINT cchUrl, cchFragment;
+    HRESULT hr = CreateUri(pszUrl, Flags, 0, &pUri);
+
+    *pUrl = NULL;
+    if (FAILED(hr))
+        return hr;
+    hr = IUri_GetAbsoluteUri(pUri, pUrl);
+    if (hr == S_FALSE)
+    {
+        SysFreeString(*pUrl);
+        *pUrl = NULL;
+        hr = IUri_GetRawUri(pUri, pUrl);
+    }
+    if (SUCCEEDED(hr))
+        hr = IUri_GetFragment(pUri, &Fragment);
+    IUri_Release(pUri);
+    if (FAILED(hr))
+    {
+        SysFreeString(*pUrl);
+        *pUrl = NULL;
+        return hr;
+    }
+    cchUrl = SysStringLen(*pUrl);
+    cchFragment = SysStringLen(Fragment);
+    if (cchFragment && cchFragment <= cchUrl && !wcscmp(*pUrl + cchUrl - cchFragment, Fragment))
+        (*pUrl)[cchUrl - cchFragment] = UNICODE_NULL;
+    SysFreeString(Fragment);
+    return S_OK;
 }
 
 static LPITEMIDLIST CreateUrlItem(PCWSTR pszUrl)
@@ -267,7 +304,13 @@ static HRESULT WINAPI ParseDisplayName(IShellFolder2 *This, HWND hwnd, IBindCtx 
                 return E_FAIL;
         }
 
-        if ((*ppidl = CreateUrlItem(pszDisplayName)) == NULL)
+        BSTR Url;
+        HRESULT hr = CanonicalizeUrl(pszDisplayName, &Url);
+        if (FAILED(hr))
+            return hr;
+        *ppidl = CreateUrlItem(Url);
+        SysFreeString(Url);
+        if (*ppidl == NULL)
             return E_OUTOFMEMORY;
         if (pdwAttributes)
             GetAttributesOf(This, 1, (PCUITEMID_CHILD_ARRAY)ppidl, pdwAttributes);

@@ -538,7 +538,9 @@ GetInstallBlocker(
         return IDS_DISK_NOT_BASIC;
 
     if (PartEntry->DiskEntry->DiskStyle == PARTITION_STYLE_GPT &&
-        !IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_BASIC_DATA_GUID))
+        (IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_SYSTEM_GUID) ||
+         IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_MSFT_RESERVED_GUID) ||
+         IsEqualGUID(&PartEntry->PartitionTypeGuid, &DiskRecoveryGuid)))
     {
         return IDS_DISK_NOT_BASIC;
     }
@@ -718,6 +720,15 @@ ConvertEmptyDisk(
 }
 
 static BOOLEAN
+ReportCreatePartitionFailure(
+    _In_ HWND hwndDlg)
+{
+    SetupMessage(GetParent(hwndDlg), TD_ERROR_ICON, TDCBF_OK_BUTTON, IDOK,
+                 MAKEINTRESOURCEW(IDS_ERROR_CREATE_PARTITION), NULL);
+    return FALSE;
+}
+
+static BOOLEAN
 CreateRegionPartition(
     _In_ HWND hwndDlg,
     _Inout_ PSETUPDATA pSetupData,
@@ -740,7 +751,18 @@ CreateRegionPartition(
         }
 
         if (!CreateGptSystemPartitions(List, &Region, &EfiPart, &ReservedPart) || !Region)
-            goto Failed;
+            return ReportCreatePartitionFailure(hwndDlg);
+
+        if (EfiPart && EfiPart->Volume)
+            PlanVolumeFormat(EfiPart->Volume, L"FAT32", L"System");
+
+        if (SizeBytes > GetPartEntrySizeInBytes(Region))
+            SizeBytes = 0;
+    }
+    else if (MbrDiskNeedsEfiPartition(Region->DiskEntry))
+    {
+        if (!CreateMbrEfiPartition(List, &Region, &EfiPart) || !Region)
+            return ReportCreatePartitionFailure(hwndDlg);
 
         if (EfiPart && EfiPart->Volume)
             PlanVolumeFormat(EfiPart->Volume, L"FAT32", L"System");
@@ -750,18 +772,13 @@ CreateRegionPartition(
     }
 
     if (!CreatePartition(List, Region, SizeBytes, 0))
-        goto Failed;
+        return ReportCreatePartitionFailure(hwndDlg);
 
     if (Region->Volume)
         PlanVolumeFormat(Region->Volume, L"NTFS", NULL);
 
     *pRegion = Region;
     return TRUE;
-
-Failed:
-    SetupMessage(GetParent(hwndDlg), TD_ERROR_ICON, TDCBF_OK_BUTTON, IDOK,
-                 MAKEINTRESOURCEW(IDS_ERROR_CREATE_PARTITION), NULL);
-    return FALSE;
 }
 
 static INT_PTR CALLBACK
@@ -1276,6 +1293,11 @@ ApplyInstallSelection(
         else if (_wcsicmp(Volume->Info.FileSystem, L"NTFS") != 0)
         {
             WarnId = IDS_DISK_FORMAT_NTFS;
+        }
+        else if (PartEntry->DiskEntry->DiskStyle == PARTITION_STYLE_GPT &&
+                 !IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_BASIC_DATA_GUID))
+        {
+            WarnId = IDS_DISK_FORMAT_WARN;
         }
         else if (VolumeHasDirectory(Volume, pSetupData->USetupData.InstallationDirectory))
         {

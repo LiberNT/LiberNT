@@ -751,10 +751,15 @@ CmpFlushHiveToDisk(
 
     /* Writers hold the registry lock exclusively, so a flush must hold it to see a stable dirty vector */
     ASSERT(CmpTestRegistryLock());
-    if (!Force && Hive->Hive.DirtyCount == 0) return STATUS_SUCCESS;
 
     CmpLockHiveFlusherExclusive(Hive);
-    /* FIXME: writers take the registry lock exclusively, so they still wait for every hive flush, not only for this hive's */
+    HvReturnCapturedDirtyVector(&Hive->Hive);
+    if (!Force && Hive->Hive.DirtyCount == 0)
+    {
+        CmpUnlockHiveFlusher(Hive);
+        return STATUS_SUCCESS;
+    }
+    /* FIXME: a flush that rewrites the primary file still holds writers off for its whole disk I/O */
     CmpBeginStarveWriters();
     Written = Force ? HvReconcileHive(&Hive->Hive) : HvSyncHive(&Hive->Hive);
     CmpEndStarveWriters();
@@ -775,4 +780,57 @@ CmpFlushHiveToDisk(
 
     Hive->FinalFlushSucceeded = TRUE;
     return STATUS_SUCCESS;
+}
+
+/*
+ * A lazy flush captures the hive's dirty blocks under the registry lock and writes them to the log without it,
+ * so writers wait only for the copy, not for the disk. Returns with the registry lock held shared again.
+ */
+NTSTATUS
+NTAPI
+CmpLazyFlushHive(
+    _In_ PCMHIVE Hive)
+{
+    HV_LOG_FLUSH Flush;
+    BOOLEAN Written;
+
+    ASSERT(CmpTestRegistryLock());
+    ASSERT(!CmpTestRegistryLockExclusive());
+    ASSERT(Hive->ReferenceCount > 0);
+
+    if (CmpNoWrite) return STATUS_SUCCESS;
+    if (Hive->Hive.HiveFlags & (HIVE_VOLATILE | HIVE_NOLAZYFLUSH)) return STATUS_SUCCESS;
+    if (Hive->FileHandles[HFILE_TYPE_PRIMARY] == NULL) return STATUS_SUCCESS;
+
+    CmpLockHiveFlusherExclusive(Hive);
+    if (Hive->DiskFileBad || !HvCaptureLogFlush(&Hive->Hive, &Flush))
+    {
+        CmpUnlockHiveFlusher(Hive);
+        return CmpFlushHiveToDisk(Hive, FALSE);
+    }
+    if (Flush.Buffer == NULL)
+    {
+        CmpUnlockHiveFlusher(Hive);
+        return STATUS_SUCCESS;
+    }
+
+    ASSERT(!CmpFlushOnLockRelease);
+    CmpUnlockRegistry();
+
+    Written = HvWriteLogFlush(&Hive->Hive, &Flush);
+    HvFinishLogFlush(&Hive->Hive, &Flush, Written);
+    if (!Written)
+    {
+        Hive->DiskFileBad = 1;
+        DPRINT1("CM: the files of hive %wZ cannot be written; its changes stay in memory and later flushes retry\n",
+                &Hive->FileFullPath);
+    }
+    else
+    {
+        Hive->FinalFlushSucceeded = TRUE;
+    }
+    CmpUnlockHiveFlusher(Hive);
+
+    CmpLockRegistry();
+    return Written ? STATUS_SUCCESS : STATUS_REGISTRY_IO_FAILED;
 }

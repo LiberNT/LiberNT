@@ -26,6 +26,7 @@ extern void func_CopyImage_Icon(void);
 extern void func_CursorPresentation(void);
 extern void func_CreateDialog(void);
 extern void func_CreateStructHook(void);
+extern void func_DesktopClassClone(void);
 extern void func_DesktopCloseWindows(void);
 extern void func_DisplayChangeBroadcast(void);
 extern void func_DisplayChangeDesktops(void);
@@ -41,6 +42,7 @@ extern void func_RemoteDisplayResize(void);
 extern void func_CreateIconFromResourceEx(void);
 extern void func_CoveredWindow(void);
 extern void func_CreateWindowEx(void);
+extern void func_CreateWindowThreadExit(void);
 extern void func_CrossThreadChildDestroy(void);
 extern void func_CrossThreadWindowPos(void);
 extern void func_DeferWindowPos(void);
@@ -83,6 +85,7 @@ extern void func_MdiCreateDelivery(void);
 extern void func_RetainedDCResize(void);
 extern void func_WindowRegionDC(void);
 extern void func_GetIconInfo(void);
+extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_GetMessageTime(void);
 extern void func_GetPeekMessage(void);
@@ -117,6 +120,7 @@ extern void func_MaximizedCaptionDrag(void);
 extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
 extern void func_MenuBarBackground(void);
+extern void func_MenuWindowBarInfo(void);
 extern void func_MessageStateAnalyzer(void);
 extern void func_MultiMonitor(void);
 extern void func_MinimizedPosition(void);
@@ -223,6 +227,7 @@ const struct test winetest_testlist[] =
     { "CursorPresentation", func_CursorPresentation },
     { "CreateDialog", func_CreateDialog },
     { "CreateStructHook", func_CreateStructHook },
+    { "DesktopClassClone", func_DesktopClassClone },
     { "DesktopCloseWindows", func_DesktopCloseWindows },
     { "DisplayChangeBroadcast", func_DisplayChangeBroadcast },
     { "DisplayChangeDesktops", func_DisplayChangeDesktops },
@@ -238,6 +243,7 @@ const struct test winetest_testlist[] =
     { "CreateIconFromResourceEx", func_CreateIconFromResourceEx },
     { "CoveredWindow", func_CoveredWindow },
     { "CreateWindowEx", func_CreateWindowEx },
+    { "CreateWindowThreadExit", func_CreateWindowThreadExit },
     { "CrossThreadChildDestroy", func_CrossThreadChildDestroy },
     { "CrossThreadWindowPos", func_CrossThreadWindowPos },
     { "DeferWindowPos", func_DeferWindowPos },
@@ -280,6 +286,7 @@ const struct test winetest_testlist[] =
     { "RetainedDCResize", func_RetainedDCResize },
     { "WindowRegionDC", func_WindowRegionDC },
     { "GetIconInfo", func_GetIconInfo },
+    { "GetKeyboardLayoutName", func_GetKeyboardLayoutName },
     { "GetKeyState", func_GetKeyState },
     { "GetMessageTime", func_GetMessageTime },
     { "GetPeekMessage", func_GetPeekMessage },
@@ -314,6 +321,7 @@ const struct test winetest_testlist[] =
     { "MenuUI", func_MenuUI },
     { "MenuItemData", func_MenuItemData },
     { "MenuBarBackground", func_MenuBarBackground },
+    { "MenuWindowBarInfo", func_MenuWindowBarInfo },
     { "MessageStateAnalyzer", func_MessageStateAnalyzer },
     { "MultiMonitor", func_MultiMonitor },
     { "MinimizedPosition", func_MinimizedPosition },

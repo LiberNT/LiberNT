@@ -75,6 +75,7 @@ void WorldCreateZoned(TEST_WORLD *World, ULONG Frames, ULONG DirectFrames, ULONG
 void WorldDestroy(TEST_WORLD *World);
 void WorldEnableFaults(TEST_WORLD *World);
 ULONG64 Rng(ULONG64 *State);
+ULONG TestNewTables(ULONG64 Mapped, ULONG64 Va);
 double NowSeconds(void);
 
 void WorldAttachPageFile(TEST_WORLD *World, ULONG64 Slots);
@@ -101,6 +102,7 @@ void TestFaultSmp(void);
 void TestPaging(void);
 void TestSection(void);
 void TestImage(void);
+void TestNoExecImage(void);
 void TestVad(void);
 void TestStress(void);
 void TestCcOnMm(void);

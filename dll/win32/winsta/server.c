@@ -71,7 +71,7 @@ WINSTAAPI WinStationServerPing(PVOID A)
     UNIMPLEMENTED;
 }
 
-/* The RDP server in session 0 keeps the counters, as the local session manager does on Windows */
+/* The local session manager in session 0 keeps the counters */
 static BOOL GetSessionCounters(SESSION_STATE_MESSAGE *Message)
 {
     DWORD Bytes, Mode = PIPE_READMODE_MESSAGE;

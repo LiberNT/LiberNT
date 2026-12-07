@@ -2064,7 +2064,7 @@ DxgkpValidateAdapterVidPnTargetForIoctl(
 {
     PDXGKRNL_ADAPTER    Adapter;
     NTSTATUS            Status;
-    KLOCK_QUEUE_HANDLE  LockHandle;
+    KIRQL               OldIrql;
     PLIST_ENTRY         Entry;
 
     Status = DxgkReferenceAdapterByHandle(hAdapter, PsGetCurrentProcess(), &Adapter);
@@ -2078,7 +2078,7 @@ DxgkpValidateAdapterVidPnTargetForIoctl(
     }
 
     Status = STATUS_INVALID_PARAMETER;
-    KeAcquireInStackQueuedSpinLock(&Adapter->ChildListLock, &LockHandle);
+    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
     for (Entry = Adapter->ChildListHead.Flink;
          Entry != &Adapter->ChildListHead;
          Entry = Entry->Flink)
@@ -2094,7 +2094,7 @@ DxgkpValidateAdapterVidPnTargetForIoctl(
             break;
         }
     }
-    KeReleaseInStackQueuedSpinLock(&LockHandle);
+    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
 
     DxgkDereferenceAdapter(Adapter);
     return Status;
@@ -11277,28 +11277,48 @@ DxgkSubmitCommand(
          */
         ULONGLONG Deadline = KeQueryInterruptTime() +
                              (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
+        BOOLEAN ProgressArmed = FALSE;
 
         for (;;)
         {
+            NTSTATUS RoomStatus;
+
             Status = VidSchSubmitCommandVirtual(Adapter, Context, SubmitCommand->Commands, SubmitCommand->CommandLength, SubmitCommand->pPrivateDriverData, SubmitCommand->PrivateDriverDataSize, SubmitCommand->Flags.NullRendering != 0, SubmitCommand->Flags.PresentRedirected != 0, SubmitCommand->NumPrimaries, SubmitCommand->WrittenPrimaries);
             if (Status == STATUS_RETRY)
             {
+                ASSERT(KmdTransaction);
                 Status = DxgkYieldKmdTransactionForContextRoom(
                              Adapter,
                              Context,
                              Deadline,
                              &KmdTransaction);
-                if (!NT_SUCCESS(Status))
+                if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
                     break;
-                if (!DxgkpDeviceExecutionActive(Device) ||
-                    InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0)
+                RoomStatus = VidSchPolicySubmitRoomStatus(DxgkpDeviceExecutionActive(Device),
+                                                          InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0,
+                                                          PsIsThreadTerminating(PsGetCurrentThread()));
+                if (RoomStatus != STATUS_PENDING)
                 {
-                    Status = STATUS_DEVICE_REMOVED;
+                    Status = RoomStatus;
                     break;
                 }
+                if (Status == STATUS_DEVICE_BUSY)
+                {
+                    ASSERT(!KmdTransaction);
+                    Deadline = KeQueryInterruptTime() +
+                               (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
+                    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                    {
+                        Status = STATUS_DELETE_PENDING;
+                        break;
+                    }
+                    KmdTransaction = TRUE;
+                }
+                ASSERT(KmdTransaction);
+                ProgressArmed = FALSE;
                 continue;
             }
-            if (Status != STATUS_DEVICE_BUSY || KeQueryInterruptTime() >= Deadline)
+            if (Status != STATUS_DEVICE_BUSY)
                 break;
             /*
              * Back-pressure only makes sense while the device can still drain.
@@ -11308,12 +11328,33 @@ DxgkSubmitCommand(
              * submit, which is what dragged the post-failure scenes down to
              * 5 FPS.  Report the loss immediately instead.
              */
-            if (!DxgkpDeviceExecutionActive(Device))
+            RoomStatus = VidSchPolicySubmitRoomStatus(DxgkpDeviceExecutionActive(Device),
+                                                      InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0,
+                                                      PsIsThreadTerminating(PsGetCurrentThread()));
+            if (RoomStatus != STATUS_PENDING)
             {
-                Status = STATUS_DEVICE_REMOVED;
+                Status = RoomStatus;
                 break;
             }
             DxgkContextOrderKickContext(Context);
+            if (ProgressArmed)
+            {
+                LARGE_INTEGER Slice;
+
+                ASSERT(KmdTransaction);
+                DxgkEndKmdTransaction(Adapter);
+                KmdTransaction = FALSE;
+                Slice.QuadPart = -(LONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000LL;
+                (VOID)KeWaitForSingleObject(&Adapter->FenceProgressEvent, Executive, KernelMode, FALSE, &Slice);
+                if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                {
+                    Status = STATUS_DELETE_PENDING;
+                    break;
+                }
+                KmdTransaction = TRUE;
+            }
+            KeClearEvent(&Adapter->FenceProgressEvent);
+            ProgressArmed = TRUE;
         }
     }
     if (KmdTransaction)
@@ -15697,6 +15738,24 @@ DxgkDispatchDeviceControl(
 
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_RXGK_QUERY_MONITOR_DESCRIPTOR)
         return DxgkpChildQueryMonitorDescriptor(DeviceObject, Irp);
+
+    if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_INTERNAL_GRAPHICSPOWER_REGISTER)
+    {
+        if (Stack->MajorFunction != IRP_MJ_INTERNAL_DEVICE_CONTROL ||
+            Irp->RequestorMode != KernelMode ||
+            !DxgkpIsAdapterFdo(DeviceObject))
+        {
+            Status = STATUS_INVALID_DEVICE_REQUEST;
+            Irp->IoStatus.Information = 0;
+        }
+        else
+        {
+            Status = DxgkpSharedPowerRegister(DXGKRNL_ADAPTER_FROM_DEVOBJ(DeviceObject), Irp);
+        }
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
 
     if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_ACPI_EVAL_METHOD &&
         DeviceObject->DeviceExtension != NULL &&

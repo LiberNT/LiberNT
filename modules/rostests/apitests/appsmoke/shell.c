@@ -9,7 +9,10 @@
 #include "appsmoke.h"
 
 #include <objbase.h>
+#include <ole2.h>
+#include <winioctl.h>
 #include <shlobj.h>
+#include <shlguid.h>
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <commdlg.h>
@@ -37,6 +40,7 @@ typedef struct
     UINT CollectedMax;
     UINT CollectedCount;
     HWND Found;
+    const WCHAR *Title;
 } WINDOW_SEARCH;
 
 typedef struct
@@ -152,6 +156,15 @@ static BOOL CALLBACK SearchWindowProc(HWND Window, LPARAM Param)
 
     if (Search->Class && (!GetClassNameW(Window, Class, ARRAYSIZE(Class)) || lstrcmpiW(Class, Search->Class)))
         return TRUE;
+
+    if (Search->Title)
+    {
+        WCHAR Title[MAX_PATH] = {0};
+
+        GetWindowTextW(Window, Title, ARRAYSIZE(Title));
+        if (!StrStrIW(Title, Search->Title))
+            return TRUE;
+    }
 
     if (Search->Collected)
     {
@@ -788,4 +801,1040 @@ release:
 clean:
     ok(DeleteFileW(Original), "The file should still exist after cancelling the edit\n");
     RemoveDirectoryW(Directory);
+}
+
+static BOOL PressExplorerKey(HWND Window, WORD Key, WORD Modifier)
+{
+    INPUT Inputs[4] = {0};
+    UINT Count = Modifier ? 4 : 2;
+    UINT Index = Modifier ? 1 : 0;
+
+    if (GetForegroundWindow() != Window)
+        return FALSE;
+
+    if (Modifier)
+    {
+        Inputs[0].type = Inputs[3].type = INPUT_KEYBOARD;
+        Inputs[0].ki.wVk = Inputs[3].ki.wVk = Modifier;
+        Inputs[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    Inputs[Index].type = Inputs[Index + 1].type = INPUT_KEYBOARD;
+    Inputs[Index].ki.wVk = Inputs[Index + 1].ki.wVk = Key;
+    Inputs[Index + 1].ki.dwFlags = KEYEVENTF_KEYUP;
+    if (Key == VK_LEFT || Key == VK_UP)
+    {
+        Inputs[Index].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+        Inputs[Index + 1].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    return SendInput(Count, Inputs, sizeof(Inputs[0])) == Count;
+}
+
+static HWND OpenPasteFolder(const WCHAR *Path)
+{
+    WINDOW_SEARCH Search = {0};
+
+    if ((INT_PTR)ShellExecuteW(NULL, L"open", Path, NULL, NULL, SW_SHOWNORMAL) <= 32)
+        return NULL;
+    Search.Class = L"CabinetWClass";
+    Search.Title = PathFindFileNameW(Path);
+    return WaitWindow(&Search, NULL, 5000);
+}
+
+static HRESULT GetShellFileData(HWND Owner, const WCHAR *Path, IDataObject **Data)
+{
+    PIDLIST_ABSOLUTE Pidl = NULL;
+    PCUITEMID_CHILD Child;
+    IShellFolder *Parent = NULL;
+    HRESULT Hr;
+
+    Hr = SHParseDisplayName(Path, NULL, &Pidl, 0, NULL);
+    if (SUCCEEDED(Hr))
+        Hr = SHBindToParent(Pidl, &IID_IShellFolder, (void **)&Parent, &Child);
+    if (SUCCEEDED(Hr))
+        Hr = IShellFolder_GetUIObjectOf(Parent, Owner, 1, &Child, &IID_IDataObject, NULL, (void **)Data);
+    if (Parent) IShellFolder_Release(Parent);
+    ILFree(Pidl);
+    return Hr;
+}
+
+static HRESULT PutPasteClipboard(HWND Owner, const WCHAR *Path)
+{
+    IDataObject *Data = NULL;
+    UINT Formats[] = {CF_HDROP, RegisterClipboardFormat(CFSTR_SHELLIDLIST),
+                      RegisterClipboardFormat(CFSTR_PREFERREDDROPEFFECT)};
+    HGLOBAL Handles[ARRAYSIZE(Formats)] = {NULL};
+    FORMATETC Format = {0, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    DWORD *Effect;
+    HRESULT Hr;
+    UINT Index;
+
+    Hr = GetShellFileData(Owner, Path, &Data);
+    for (Index = 0; SUCCEEDED(Hr) && Index < 2; Index++)
+    {
+        STGMEDIUM Medium;
+        Format.cfFormat = Formats[Index];
+        Hr = IDataObject_GetData(Data, &Format, &Medium);
+        if (SUCCEEDED(Hr))
+        {
+            Handles[Index] = OleDuplicateData(Medium.hGlobal, Format.cfFormat, GMEM_MOVEABLE);
+            ReleaseStgMedium(&Medium);
+            if (!Handles[Index]) Hr = E_OUTOFMEMORY;
+        }
+    }
+    if (Data) IDataObject_Release(Data);
+    if (FAILED(Hr)) goto done;
+
+    Handles[2] = GlobalAlloc(GMEM_MOVEABLE, sizeof(*Effect));
+    Effect = Handles[2] ? GlobalLock(Handles[2]) : NULL;
+    if (!Effect)
+    {
+        Hr = E_OUTOFMEMORY;
+        goto done;
+    }
+    *Effect = DROPEFFECT_COPY;
+    GlobalUnlock(Handles[2]);
+
+    if (!OpenClipboard(Owner))
+    {
+        Hr = CLIPBRD_E_CANT_OPEN;
+        goto done;
+    }
+    if (CountClipboardFormats())
+        Hr = S_FALSE;
+    else if (!EmptyClipboard())
+        Hr = CLIPBRD_E_CANT_EMPTY;
+    else
+    {
+        for (Index = 0; Index < ARRAYSIZE(Formats); Index++)
+        {
+            if (!SetClipboardData(Formats[Index], Handles[Index]))
+            {
+                Hr = CLIPBRD_E_CANT_SET;
+                EmptyClipboard();
+                break;
+            }
+            Handles[Index] = NULL;
+        }
+    }
+    CloseClipboard();
+done:
+    for (Index = 0; Index < ARRAYSIZE(Handles); Index++)
+        if (Handles[Index]) GlobalFree(Handles[Index]);
+    return Hr;
+}
+
+static BOOL ClickInPasteWindow(HWND Window, POINT Point)
+{
+    POINT Original;
+    INPUT Click[2] = {0};
+    BOOL Sent;
+
+    if (GetAncestor(WindowFromPoint(Point), GA_ROOT) != Window || !GetCursorPos(&Original) ||
+        !SetCursorPos(Point.x, Point.y))
+        return FALSE;
+
+    Click[0].type = Click[1].type = INPUT_MOUSE;
+    Click[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+    Click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    Sent = SendInput(ARRAYSIZE(Click), Click, sizeof(Click[0])) == ARRAYSIZE(Click);
+    Sleep(100);
+    SetCursorPos(Original.x, Original.y);
+    return Sent && GetForegroundWindow() == Window;
+}
+
+static BOOL ActivatePasteWindow(HWND Window)
+{
+    POINT Title;
+    RECT Bounds;
+
+    if (GetForegroundWindow() == Window)
+        return TRUE;
+    if (SetForegroundWindow(Window))
+    {
+        Sleep(50);
+        if (GetForegroundWindow() == Window)
+            return TRUE;
+    }
+    if (!GetWindowRect(Window, &Bounds))
+        return FALSE;
+
+    Title.x = Bounds.left + 120;
+    Title.y = Bounds.top + 24;
+    return ClickInPasteWindow(Window, Title);
+}
+
+static BOOL FocusPasteList(HWND Window)
+{
+    POINT ListArea;
+    RECT Bounds;
+
+    if (!GetWindowRect(Window, &Bounds))
+        return FALSE;
+    ListArea.x = Bounds.left + (Bounds.right - Bounds.left) * 2 / 3;
+    ListArea.y = Bounds.top + (Bounds.bottom - Bounds.top) * 2 / 3;
+    return ClickInPasteWindow(Window, ListArea);
+}
+
+static BOOL WaitForParentTitle(HWND Window, const WCHAR *Parent, const WCHAR *Destination)
+{
+    DWORD Start = GetTickCount();
+    PCWSTR ParentName = PathFindFileNameW(Parent);
+    PCWSTR DestinationName = PathFindFileNameW(Destination);
+    WCHAR Title[MAX_PATH] = {0};
+
+    do
+    {
+        if (GetWindowTextW(Window, Title, ARRAYSIZE(Title)) &&
+            StrStrIW(Title, ParentName) && !StrStrIW(Title, DestinationName))
+            return TRUE;
+        Sleep(15);
+    } while (GetTickCount() - Start < 2000);
+    return FALSE;
+}
+
+START_TEST(shell_clipboard_paste)
+{
+    static const char Content[] = "clipboard paste";
+    WCHAR Temp[MAX_PATH], Root[MAX_PATH + 1] = {0}, Source[MAX_PATH], FileName[MAX_PATH];
+    WCHAR Target[MAX_PATH], Copied[MAX_PATH];
+    char Actual[sizeof(Content)];
+    DWORD TempSize, Started, Bytes;
+    HRESULT Hr;
+    HWND ClipboardOwner = NULL, TargetWindow = NULL;
+    HANDLE File = INVALID_HANDLE_VALUE, Oplock = INVALID_HANDLE_VALUE;
+    OVERLAPPED Break = {0};
+    BOOL Requested = FALSE, Sent = FALSE, CopiedFile = FALSE;
+    SHFILEOPSTRUCTW Cleanup = {0};
+
+    if (!winetest_interactive)
+    {
+        skip("The clipboard paste test needs interactive Explorer\n");
+        return;
+    }
+    Hr = OleInitialize(NULL);
+    ok(SUCCEEDED(Hr), "OleInitialize returned %#lx\n", Hr);
+    if (FAILED(Hr))
+        return;
+
+    TempSize = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!TempSize || TempSize >= ARRAYSIZE(Temp) - 60 ||
+        !GetTempFileNameW(Temp, L"LCP", 0, Root) || !DeleteFileW(Root) || !CreateDirectoryW(Root, NULL))
+    {
+        ok(FALSE, "Could not create the paste fixture directory, error %lu\n", GetLastError());
+        OleUninitialize();
+        return;
+    }
+    StringCchPrintfW(Target, ARRAYSIZE(Target), L"%ls\\%ls-Target", Root, PathFindFileNameW(Root));
+    PathCombineW(Source, Root, L"Payload");
+    PathCombineW(FileName, Source, L"file.txt");
+    PathCombineW(Copied, Target, L"Payload\\file.txt");
+    if (!CreateDirectoryW(Source, NULL) || !CreateDirectoryW(Target, NULL))
+    {
+        ok(FALSE, "Could not create the paste folders, error %lu\n", GetLastError());
+        goto done;
+    }
+    File = CreateFileW(FileName, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE || !WriteFile(File, Content, sizeof(Content), &Bytes, NULL) ||
+        Bytes != sizeof(Content))
+    {
+        ok(FALSE, "Could not write the source file, error %lu\n", GetLastError());
+        goto done;
+    }
+    CloseHandle(File);
+    File = INVALID_HANDLE_VALUE;
+
+    ClipboardOwner = CreateWindowExW(0, L"Static", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    Hr = ClipboardOwner ? PutPasteClipboard(ClipboardOwner, Source) : E_FAIL;
+    if (Hr == S_FALSE)
+    {
+        skip("The clipboard is already in use\n");
+        goto done;
+    }
+    ok(Hr == S_OK, "Could not put the source folder on the clipboard, hr %#lx\n", Hr);
+    if (Hr != S_OK)
+        goto done;
+    TargetWindow = OpenPasteFolder(Target);
+    if (!TargetWindow || !ActivatePasteWindow(TargetWindow) || !FocusPasteList(TargetWindow))
+    {
+        ok(FALSE, "Could not focus the destination view, window %p, foreground %p\n",
+           TargetWindow, GetForegroundWindow());
+        goto done;
+    }
+    Oplock = CreateFileW(FileName, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    Break.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Oplock != INVALID_HANDLE_VALUE && Break.hEvent)
+        Requested = !DeviceIoControl(Oplock, FSCTL_REQUEST_OPLOCK_LEVEL_1, NULL, 0, NULL, 0, &Bytes, &Break) &&
+                    GetLastError() == ERROR_IO_PENDING;
+    ok(Requested, "Could not arm the source file oplock, error %lu\n", GetLastError());
+    if (!Requested)
+        goto done;
+
+    Sent = PressExplorerKey(TargetWindow, 'V', VK_CONTROL);
+    ok(Sent, "Could not paste into the foreground destination\n");
+    if (Sent)
+    {
+        DWORD Wait = WaitForSingleObject(Break.hEvent, 5000);
+        BOOL Broken = Wait == WAIT_OBJECT_0 && GetOverlappedResult(Oplock, &Break, &Bytes, FALSE);
+        ok(Broken, "The file copy did not break the source oplock, wait %#lx, error %lu\n", Wait, GetLastError());
+        if (Broken)
+        {
+            BOOL Responded = ActivatePasteWindow(TargetWindow) && PressExplorerKey(TargetWindow, VK_UP, VK_MENU) &&
+                             WaitForParentTitle(TargetWindow, Root, Target);
+            ok(Responded, "The destination did not navigate while its file copy was waiting\n");
+        }
+    }
+
+    CancelIo(Oplock);
+    GetOverlappedResult(Oplock, &Break, &Bytes, TRUE);
+    CloseHandle(Oplock);
+    Oplock = INVALID_HANDLE_VALUE;
+    if (Sent)
+    {
+        Started = GetTickCount();
+        do
+        {
+            File = CreateFileW(Copied, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (File != INVALID_HANDLE_VALUE)
+            {
+                CopiedFile = ReadFile(File, Actual, sizeof(Actual), &Bytes, NULL) &&
+                             Bytes == sizeof(Actual) && !memcmp(Content, Actual, sizeof(Content));
+                CloseHandle(File);
+                File = INVALID_HANDLE_VALUE;
+            }
+            if (!CopiedFile) Sleep(25);
+        } while (!CopiedFile && GetTickCount() - Started < 5000);
+        ok(CopiedFile, "The destination file was absent or changed after releasing the oplock\n");
+    }
+
+done:
+    if (File != INVALID_HANDLE_VALUE) CloseHandle(File);
+    if (Oplock != INVALID_HANDLE_VALUE) CloseHandle(Oplock);
+    if (Break.hEvent) CloseHandle(Break.hEvent);
+    if (ClipboardOwner)
+    {
+        if (OpenClipboard(ClipboardOwner))
+        {
+            if (GetClipboardOwner() == ClipboardOwner)
+                EmptyClipboard();
+            CloseClipboard();
+        }
+        DestroyWindow(ClipboardOwner);
+    }
+    if (TargetWindow)
+        PostMessageW(TargetWindow, WM_CLOSE, 0, 0);
+    if (!Sent || CopiedFile)
+    {
+        Cleanup.wFunc = FO_DELETE;
+        Cleanup.pFrom = Root;
+        Cleanup.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        SHFileOperationW(&Cleanup);
+    }
+    OleUninitialize();
+}
+
+static HRESULT PutAnsiPasteClipboard(HWND Owner, const WCHAR *Path)
+{
+    char Name[MAX_PATH];
+    WCHAR RoundTrip[MAX_PATH];
+    int Bytes = WideCharToMultiByte(CP_ACP, 0, Path, -1, Name, sizeof(Name), NULL, NULL);
+    if (!Bytes || !MultiByteToWideChar(CP_ACP, 0, Name, Bytes, RoundTrip, ARRAYSIZE(RoundTrip)) ||
+        lstrcmpW(RoundTrip, Path))
+        return HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION);
+    HGLOBAL Handle = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + Bytes + 1);
+    DROPFILES *Drop = Handle ? GlobalLock(Handle) : NULL;
+    if (!Drop)
+    {
+        GlobalFree(Handle);
+        return E_OUTOFMEMORY;
+    }
+    Drop->pFiles = sizeof(*Drop);
+    CopyMemory(Drop + 1, Name, Bytes);
+    GlobalUnlock(Handle);
+    if (!OpenClipboard(Owner))
+    {
+        GlobalFree(Handle);
+        return CLIPBRD_E_CANT_OPEN;
+    }
+    HRESULT Hr = E_FAIL;
+    if (EmptyClipboard() && SetClipboardData(CF_HDROP, Handle))
+    {
+        Handle = NULL;
+        HGLOBAL Preferred = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+        DWORD *Effect = Preferred ? GlobalLock(Preferred) : NULL;
+        if (Effect)
+        {
+            *Effect = DROPEFFECT_COPY;
+            GlobalUnlock(Preferred);
+            if (SetClipboardData(RegisterClipboardFormat(CFSTR_PREFERREDDROPEFFECT), Preferred))
+            {
+                Preferred = NULL;
+                Hr = S_OK;
+            }
+        }
+        GlobalFree(Preferred);
+    }
+    CloseClipboard();
+    GlobalFree(Handle);
+    return Hr;
+}
+
+static HRESULT InvokePasteAndExit(const WCHAR *Root, BOOL Ansi)
+{
+    WCHAR Source[MAX_PATH], Target[MAX_PATH], Name[32];
+    PIDLIST_ABSOLUTE Pidl;
+    PCUITEMID_CHILD Child;
+    IShellFolder *Parent, *Folder, *Desktop;
+    IShellView *View;
+    IContextMenu *Menu;
+    IObjectWithSite *Site;
+    CMINVOKECOMMANDINFO Command = {sizeof(Command)};
+    HWINSTA Station;
+    HDESK Desk;
+    HMENU Popup;
+    HWND Window;
+    HRESULT Hr;
+
+    if (!PathCombineW(Source, Root, L"Payload") || !PathCombineW(Target, Root, L"Target"))
+        return E_FAIL;
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"Paste-%lu", GetCurrentProcessId());
+    Station = CreateWindowStationW(Name, 0, WINSTA_ALL_ACCESS, NULL);
+    if (!Station || !SetProcessWindowStation(Station))
+        return HRESULT_FROM_WIN32(GetLastError());
+    Desk = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
+    if (!Desk || !SetThreadDesktop(Desk))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    Hr = OleInitialize(NULL);
+    if (FAILED(Hr)) return Hr;
+    Window = CreateWindowExW(0, L"Static", L"Paste", WS_POPUP, 0, 0, 20, 20, NULL, NULL, NULL, NULL);
+    Popup = CreatePopupMenu();
+    if (!Window || !Popup) return E_FAIL;
+    Hr = Ansi ? PutAnsiPasteClipboard(Window, Source) : PutPasteClipboard(Window, Source);
+    if (Hr != S_OK) return FAILED(Hr) ? Hr : E_UNEXPECTED;
+
+    Hr = SHParseDisplayName(Target, NULL, &Pidl, 0, NULL);
+    if (FAILED(Hr)) return Hr;
+    Hr = SHGetDesktopFolder(&Desktop);
+    if (FAILED(Hr)) return Hr;
+    Hr = IShellFolder_BindToObject(Desktop, Pidl, NULL, &IID_IShellFolder, (void **)&Folder);
+    if (FAILED(Hr)) return Hr;
+    Hr = SHBindToParent(Pidl, &IID_IShellFolder, (void **)&Parent, &Child);
+    if (FAILED(Hr)) return Hr;
+    Hr = IShellFolder_GetUIObjectOf(Parent, Window, 1, &Child, &IID_IContextMenu, NULL, (void **)&Menu);
+    if (FAILED(Hr)) return Hr;
+    Hr = IContextMenu_QueryInterface(Menu, &IID_IObjectWithSite, (void **)&Site);
+    if (FAILED(Hr)) return Hr;
+    Hr = IShellFolder_CreateViewObject(Folder, Window, &IID_IShellView, (void **)&View);
+    if (FAILED(Hr)) return Hr;
+    Hr = IObjectWithSite_SetSite(Site, (IUnknown *)View);
+    if (FAILED(Hr)) return Hr;
+    Hr = IContextMenu_QueryContextMenu(Menu, Popup, 0, 1, 0x7fff, CMF_NORMAL);
+    if (FAILED(Hr)) return Hr;
+    Command.lpVerb = "paste";
+    Command.hwnd = Window;
+    Command.nShow = SW_SHOWNORMAL;
+    return IContextMenu_InvokeCommand(Menu, &Command);
+}
+
+/* The caller may take long on a slow machine; it is waited for in slices that report progress, and only a hang ends it */
+static BOOL RunPasteCaller(const char *Role, DWORD *ExitCode)
+{
+    char Path[MAX_PATH], Command[MAX_PATH + 128];
+    STARTUPINFOA Startup = {sizeof(Startup)};
+    PROCESS_INFORMATION Process;
+    DWORD Wait = WAIT_TIMEOUT;
+    int Slice;
+
+    *ExitCode = ~0u;
+    if (!GetModuleFileNameA(NULL, Path, sizeof(Path)) ||
+        FAILED(StringCchPrintfA(Command, ARRAYSIZE(Command), "\"%s\" shell_paste_lifetime %s", Path, Role)))
+        return FALSE;
+    fflush(stdout);
+    if (!CreateProcessA(NULL, Command, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process))
+    {
+        *ExitCode = GetLastError();
+        return FALSE;
+    }
+    for (Slice = 0; Slice < 12 && Wait == WAIT_TIMEOUT; Slice++)
+    {
+        Wait = WaitForSingleObject(Process.hProcess, 10000);
+        if (Wait == WAIT_TIMEOUT)
+            trace("The paste caller is still running\n");
+    }
+    if (Wait == WAIT_OBJECT_0)
+    {
+        GetExitCodeProcess(Process.hProcess, ExitCode);
+    }
+    else
+    {
+        TerminateProcess(Process.hProcess, WAIT_TIMEOUT);
+        WaitForSingleObject(Process.hProcess, 10000);
+    }
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+    return Wait == WAIT_OBJECT_0;
+}
+
+static void CheckPasteLifetime(const WCHAR *Temp, BOOL Ansi)
+{
+    WCHAR Root[MAX_PATH + 1] = {0}, Source[MAX_PATH], Target[MAX_PATH], Path[MAX_PATH];
+    DWORD ExitCode, Value, Bytes;
+    char Role[64];
+    UINT Index;
+    HANDLE File;
+    BOOL Ready = FALSE, Complete;
+    SHFILEOPSTRUCTW Cleanup = {0};
+    const char *Format = Ansi ? "ANSI CF_HDROP" : "shell ID list";
+
+    if (!GetTempFileNameW(Temp, L"LPL", 0, Root) || !DeleteFileW(Root) || !CreateDirectoryW(Root, NULL))
+    {
+        skip("Could not create the private paste fixture\n");
+        return;
+    }
+    if (!PathCombineW(Source, Root, L"Payload") || !PathCombineW(Target, Root, L"Target") ||
+        !CreateDirectoryW(Source, NULL) || !CreateDirectoryW(Target, NULL))
+        goto done;
+    for (Index = 0; Index < 128; Index++)
+    {
+        if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%ls\\F%u", Source, Index)))
+            goto done;
+        File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (File == INVALID_HANDLE_VALUE) goto done;
+        Value = Index;
+        Complete = WriteFile(File, &Value, sizeof(Value), &Bytes, NULL) && Bytes == sizeof(Value);
+        CloseHandle(File);
+        if (!Complete) goto done;
+    }
+    Ready = TRUE;
+    StringCchPrintfA(Role, ARRAYSIZE(Role), "%s %ls", Ansi ? "ansi" : "invoke", PathFindFileNameW(Root));
+    if (!RunPasteCaller(Role, &ExitCode))
+    {
+        ok(FALSE, "The %s paste caller hung or did not start (%#lx)\n", Format, ExitCode);
+        goto done;
+    }
+    if (FAILED((HRESULT)ExitCode))
+    {
+        if (Ansi && ExitCode == (DWORD)HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION))
+            skip("The temporary path cannot be represented in the ANSI code page\n");
+        else
+            ok(FALSE, "The %s paste caller returned %#lx\n", Format, ExitCode);
+        goto done;
+    }
+
+    /* The copy belongs to the invoking process, so it is complete once that process is gone */
+    for (Index = 0; Index < 128; Index++)
+    {
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%ls\\Payload\\F%u", Target, Index);
+        File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (File == INVALID_HANDLE_VALUE) break;
+        Complete = ReadFile(File, &Value, sizeof(Value), &Bytes, NULL) && Bytes == sizeof(Value) && Value == Index;
+        CloseHandle(File);
+        if (!Complete) break;
+    }
+    ok(Index == 128, "%s file %u was absent or incomplete after the invoking process exited\n", Format, Index);
+
+done:
+    if (!Ready) skip("Could not populate the paste fixture\n");
+    Cleanup.wFunc = FO_DELETE;
+    Cleanup.pFrom = Root;
+    Cleanup.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+    SHFileOperationW(&Cleanup);
+}
+
+START_TEST(shell_paste_lifetime)
+{
+    WCHAR Temp[MAX_PATH], Root[MAX_PATH];
+    DWORD TempLength = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    char **Arguments;
+    int ArgumentCount = winetest_get_mainargs(&Arguments);
+
+    if (!TempLength || TempLength >= MAX_PATH - 48)
+    {
+        skip("No temporary directory for the paste fixture\n");
+        return;
+    }
+    if ((AppSmokeIsRole("invoke") || AppSmokeIsRole("ansi")) && ArgumentCount == 4)
+    {
+        if (FAILED(StringCchPrintfW(Root, ARRAYSIZE(Root), L"%ls%hs", Temp, Arguments[3])))
+            ExitProcess(E_FAIL);
+        ExitProcess(InvokePasteAndExit(Root, AppSmokeIsRole("ansi")));
+    }
+
+    CheckPasteLifetime(Temp, FALSE);
+    CheckPasteLifetime(Temp, TRUE);
+}
+
+#define DRAG_CAPTURE_WIDTH 192
+#define DRAG_CAPTURE_HEIGHT 144
+
+static BOOL CaptureDragArea(POINT Point, DWORD *Pixels)
+{
+    HDC Screen = GetDC(NULL);
+    HDC Memory;
+    HBITMAP Bitmap, OldBitmap;
+    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), DRAG_CAPTURE_WIDTH, -DRAG_CAPTURE_HEIGHT,
+                        1, 32, BI_RGB}};
+    DWORD *Bits;
+    BOOL Captured = FALSE;
+
+    if (!Screen)
+        return FALSE;
+
+    Memory = CreateCompatibleDC(Screen);
+    if (Memory)
+    {
+        Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+        if (Bitmap)
+        {
+            OldBitmap = SelectObject(Memory, Bitmap);
+            Captured = OldBitmap && BitBlt(Memory, 0, 0, DRAG_CAPTURE_WIDTH, DRAG_CAPTURE_HEIGHT,
+                              Screen, Point.x - DRAG_CAPTURE_WIDTH / 2,
+                              Point.y - DRAG_CAPTURE_HEIGHT / 2, SRCCOPY | CAPTUREBLT);
+            if (Captured)
+            {
+                GdiFlush();
+                memcpy(Pixels, Bits, sizeof(*Pixels) * DRAG_CAPTURE_WIDTH * DRAG_CAPTURE_HEIGHT);
+            }
+            if (OldBitmap)
+                SelectObject(Memory, OldBitmap);
+            DeleteObject(Bitmap);
+        }
+        DeleteDC(Memory);
+    }
+    ReleaseDC(NULL, Screen);
+    return Captured;
+}
+
+static BOOL CheckDragPixels(POINT Origin, DWORD *Pixels, BOOL Visible, const char *Phase)
+{
+    static const POINT Samples[] = {{20,20}, {32,32}, {5,5}, {58,51}};
+    const COLORREF Background = RGB(29,91,157);
+    POINT Center = {Origin.x + DRAG_CAPTURE_WIDTH / 2, Origin.y + DRAG_CAPTURE_HEIGHT / 2};
+    COLORREF Colors[ARRAYSIZE(Samples)] = {0};
+    DWORD Started = GetTickCount();
+    BOOL Captured, Foreground = FALSE, Clear = FALSE;
+
+    do
+    {
+        AppSmokePumpMessages();
+        Captured = CaptureDragArea(Center, Pixels);
+        if (Captured)
+        {
+            for (UINT i = 0; i < ARRAYSIZE(Samples); ++i)
+            {
+                DWORD Pixel = Pixels[Samples[i].y * DRAG_CAPTURE_WIDTH + Samples[i].x];
+                Colors[i] = RGB((Pixel >> 16) & 255, (Pixel >> 8) & 255, Pixel & 255);
+            }
+            /* The shell may blend the red foreground into the blue background. */
+            Foreground = Visible ? GetRValue(Colors[0]) > GetBValue(Colors[0]) + 20 &&
+                                   GetRValue(Colors[0]) >= GetRValue(Background) + 60 :
+                                   Colors[0] == Background;
+            Clear = Colors[1] == Background && Colors[2] == Background && Colors[3] == Background;
+            if (Foreground && Clear)
+                break;
+        }
+        Sleep(25);
+    } while (GetTickCount() - Started < 1500);
+    ok(Captured && Foreground, "%s: foreground %#lx, expected %s\n", Phase, Colors[0],
+       Visible ? "red drag image" : "restored background");
+    ok(Captured && Clear, "%s: hole %#lx, corners %#lx and %#lx, expected %#lx\n",
+       Phase, Colors[1], Colors[2], Colors[3], Background);
+    return Captured && Foreground && Clear;
+}
+
+START_TEST(shell_drag_pixels)
+{
+    enum { Side = 64 };
+    WNDCLASSW Class = {0};
+    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), Side, -Side, 1, 32, BI_RGB}};
+    SHDRAGIMAGE Image = {{Side, Side}, {0, 0}, NULL, RGB(255,0,255)};
+    HWND Window = NULL;
+    ATOM Atom = 0;
+    IDragSourceHelper *Source = NULL;
+    IDropTargetHelper *Target = NULL;
+    IDataObject *Data = NULL;
+    DWORD *Pixels = NULL, *Bits;
+    WCHAR Path[MAX_PATH];
+    POINT Origin = {36,36}, Moved;
+    BOOL Entered = FALSE;
+    HRESULT Hr;
+
+    if (!winetest_interactive)
+    {
+        skip("Drag pixel sampling needs an interactive desktop\n");
+        return;
+    }
+    Hr = OleInitialize(NULL);
+    ok(SUCCEEDED(Hr), "OleInitialize returned %#lx\n", Hr);
+    if (FAILED(Hr)) return;
+
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"AppSmokeDragBackground";
+    Class.hbrBackground = CreateSolidBrush(RGB(29,91,157));
+    if (Class.hbrBackground)
+        Atom = RegisterClassW(&Class);
+    if (Atom)
+        Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, Class.lpszClassName, NULL,
+                                 WS_POPUP | WS_VISIBLE, 60, 60, 260, 200, NULL, NULL, Class.hInstance, NULL);
+    Pixels = HeapAlloc(GetProcessHeap(), 0, DRAG_CAPTURE_WIDTH * DRAG_CAPTURE_HEIGHT * sizeof(*Pixels));
+    ok(Window && Pixels, "Could not create drag background or capture buffer\n");
+    if (!Window || !Pixels) goto done;
+    UpdateWindow(Window);
+    BOOL Located = ClientToScreen(Window, &Origin);
+    ok(Located, "Could not locate drag background\n");
+    if (!Located || !CheckDragPixels(Origin, Pixels, FALSE, "Before drag")) goto done;
+
+    DWORD Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    Hr = Length && Length < ARRAYSIZE(Path) ? GetShellFileData(Window, Path, &Data) : E_FAIL;
+    if (SUCCEEDED(Hr))
+        Hr = CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDragSourceHelper, (void **)&Source);
+    if (SUCCEEDED(Hr))
+        Hr = CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDropTargetHelper, (void **)&Target);
+    ok(SUCCEEDED(Hr), "Could not create shell drag helpers or file data object, hr %#lx\n", Hr);
+    if (FAILED(Hr)) goto done;
+    Image.hbmpDragImage = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    ok(Image.hbmpDragImage != NULL, "Could not create drag bitmap\n");
+    if (!Image.hbmpDragImage) goto done;
+    for (int y = 0; y < Side; ++y)
+        for (int x = 0; x < Side; ++x)
+        {
+            BOOL Box = x >= 14 && y >= 12 && x < 50 && y < 50;
+            BOOL Hole = x >= 26 && y >= 25 && x < 38 && y < 39;
+            Bits[y * Side + x] = Box && !Hole ? 0xffe23427 : 0x00ff00ff;
+        }
+    Hr = IDragSourceHelper_InitializeFromBitmap(Source, &Image, Data);
+    ok(SUCCEEDED(Hr), "InitializeFromBitmap returned %#lx\n", Hr);
+    if (FAILED(Hr)) goto done;
+    Image.hbmpDragImage = NULL;
+
+    Moved = Origin;
+    Moved.x += Side + 8;
+    for (UINT Pass = 0; Pass < 2; ++Pass)
+    {
+        Hr = IDropTargetHelper_DragEnter(Target, Window, Data, &Origin, DROPEFFECT_COPY);
+        ok(SUCCEEDED(Hr), "DragEnter returned %#lx\n", Hr);
+        if (FAILED(Hr)) break;
+        Entered = TRUE;
+        CheckDragPixels(Origin, Pixels, TRUE, "After DragEnter");
+        Hr = IDropTargetHelper_DragOver(Target, &Moved, DROPEFFECT_COPY);
+        ok(SUCCEEDED(Hr), "DragOver returned %#lx\n", Hr);
+        CheckDragPixels(Origin, Pixels, FALSE, "Previous drag position");
+        CheckDragPixels(Moved, Pixels, TRUE, Pass ? "Before Drop" : "Before DragLeave");
+        Hr = Pass ? IDropTargetHelper_Drop(Target, Data, &Moved, DROPEFFECT_COPY) : IDropTargetHelper_DragLeave(Target);
+        ok(SUCCEEDED(Hr), "%s returned %#lx\n", Pass ? "Drop" : "DragLeave", Hr);
+        if (FAILED(Hr)) break;
+        Entered = FALSE;
+        CheckDragPixels(Moved, Pixels, FALSE, Pass ? "After Drop" : "After DragLeave");
+    }
+done:
+    if (Entered) IDropTargetHelper_DragLeave(Target);
+    if (Image.hbmpDragImage) DeleteObject(Image.hbmpDragImage);
+    if (Target) IDropTargetHelper_Release(Target);
+    if (Source) IDragSourceHelper_Release(Source);
+    if (Data) IDataObject_Release(Data);
+    if (Pixels) HeapFree(GetProcessHeap(), 0, Pixels);
+    if (Window) DestroyWindow(Window);
+    if (Atom) UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    else if (Class.hbrBackground) DeleteObject(Class.hbrBackground);
+    OleUninitialize();
+}
+
+static BOOL FindSelectedDragItem(HWND Window, POINT Corner, POINT Focus, POINT *Point, DWORD *Pixels)
+{
+    const UINT Count = DRAG_CAPTURE_WIDTH * DRAG_CAPTURE_HEIGHT;
+    POINT Center = {Corner.x + DRAG_CAPTURE_WIDTH / 2, Corner.y + DRAG_CAPTURE_HEIGHT / 2};
+    LONG Top = -1, Bottom = -1, Left = DRAG_CAPTURE_WIDTH;
+
+    if (!ClickInPasteWindow(Window, Focus))
+        return FALSE;
+    Sleep(200);
+    if (!CaptureDragArea(Center, Pixels) ||
+        !PressExplorerKey(Window, 'A', VK_CONTROL))
+        return FALSE;
+    Sleep(200);
+    if (!CaptureDragArea(Center, Pixels + Count))
+        return FALSE;
+
+    for (LONG Y = 0; Y < DRAG_CAPTURE_HEIGHT; ++Y)
+    {
+        LONG First = DRAG_CAPTURE_WIDTH, Changed = 0;
+        for (LONG X = 0; X < DRAG_CAPTURE_WIDTH; ++X)
+        {
+            UINT Index = Y * DRAG_CAPTURE_WIDTH + X;
+            if ((Pixels[Index] ^ Pixels[Count + Index]) & 0xffffff)
+            {
+                First = min(First, X);
+                ++Changed;
+            }
+        }
+        if (Changed >= 32)
+        {
+            if (Top < 0)
+                Top = Y;
+            Bottom = Y;
+            Left = min(Left, First);
+        }
+        else if (Top >= 0)
+            break;
+    }
+    if (Top < 0 || Bottom - Top < 4)
+        return FALSE;
+
+    Point->x = Corner.x + Left + 12;
+    Point->y = Corner.y + (Top + Bottom) / 2;
+    return TRUE;
+}
+
+static BOOL CALLBACK FindDragFolderView(HWND Window, LPARAM Parameter)
+{
+    WCHAR Class[32];
+
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, ARRAYSIZE(Class)) &&
+        !lstrcmpW(Class, L"SHELLDLL_DefView"))
+    {
+        *(HWND *)Parameter = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL DragItemPoint(HWND Window, POINT *Point, DWORD *Pixels)
+{
+    HWND View = NULL;
+    RECT Bounds;
+    POINT Corner, Focus;
+
+    EnumChildWindows(Window, FindDragFolderView, (LPARAM)&View);
+    if (!View || !GetWindowRect(View, &Bounds) ||
+        Bounds.right - Bounds.left < DRAG_CAPTURE_WIDTH || Bounds.bottom - Bounds.top < DRAG_CAPTURE_HEIGHT)
+        return FALSE;
+
+    Corner.x = Bounds.left;
+    Corner.y = Bounds.top;
+    Focus.x = Bounds.left + (Bounds.right - Bounds.left) * 2 / 3;
+    Focus.y = Bounds.top + (Bounds.bottom - Bounds.top) / 2;
+    return FindSelectedDragItem(Window, Corner, Focus, Point, Pixels) &&
+           GetAncestor(WindowFromPoint(*Point), GA_ROOT) == Window;
+}
+
+static BOOL DragMouse(DWORD Flags)
+{
+    INPUT Input = {0};
+    Input.type = INPUT_MOUSE;
+    Input.mi.dwFlags = Flags;
+    return SendInput(1, &Input, sizeof(Input)) == 1;
+}
+
+static BOOL DragControl(DWORD Flags)
+{
+    INPUT Input = {0};
+    Input.type = INPUT_KEYBOARD;
+    Input.ki.wVk = VK_CONTROL;
+    Input.ki.dwFlags = Flags;
+    return SendInput(1, &Input, sizeof(Input)) == 1;
+}
+
+static BOOL MoveDragPointer(POINT Source, POINT Target)
+{
+    for (LONG Step = 1; Step <= 12; ++Step)
+    {
+        if (!SetCursorPos(Source.x + (Target.x - Source.x) * Step / 12,
+                          Source.y + (Target.y - Source.y) * Step / 12))
+            return FALSE;
+        Sleep(30);
+    }
+    return TRUE;
+}
+
+static BOOL DragPayloadMatches(const WCHAR *Path, const char *Payload, DWORD Size)
+{
+    char Bytes[64];
+    DWORD Read;
+    BOOL Match;
+    HANDLE File;
+
+    if (Size >= sizeof(Bytes))
+        return FALSE;
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Match = ReadFile(File, Bytes, sizeof(Bytes), &Read, NULL) && Read == Size &&
+            !memcmp(Bytes, Payload, Size);
+    CloseHandle(File);
+    return Match;
+}
+
+START_TEST(shell_drag_preview)
+{
+    static const char Payload[] = "Explorer drag preview and copy\r\n";
+    enum { PixelCount = DRAG_CAPTURE_WIDTH * DRAG_CAPTURE_HEIGHT };
+    WCHAR Temp[MAX_PATH], Root[MAX_PATH + 1] = {0}, From[MAX_PATH], To[MAX_PATH];
+    WCHAR Source[MAX_PATH], Copy[MAX_PATH];
+    HWND SourceWindow = NULL, TargetWindow = NULL;
+    DWORD *Pixels = NULL, Written, Started, Changed = 0, Magenta = 0;
+    DWORD TempLength;
+    HANDLE File;
+    POINT Original, Start, End;
+    RECT Work, Bounds;
+    BOOL RootCreated = FALSE, PointerSaved = FALSE, LeftDown = FALSE, ControlDown = FALSE, Sent;
+    SHFILEOPSTRUCTW Cleanup = {0};
+
+    if (!winetest_interactive)
+    {
+        skip("The drag preview test needs interactive Explorer\n");
+        return;
+    }
+    if (FAILED(OleInitialize(NULL)))
+    {
+        skip("Could not initialize Explorer automation\n");
+        return;
+    }
+
+    TempLength = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!TempLength || TempLength >= ARRAYSIZE(Temp) - 60 ||
+        !GetTempFileNameW(Temp, L"LDP", 0, Root) || !DeleteFileW(Root) || !CreateDirectoryW(Root, NULL))
+    {
+        skip("Could not create the private drag fixture\n");
+        goto done;
+    }
+    RootCreated = TRUE;
+    StringCchPrintfW(From, ARRAYSIZE(From), L"%ls\\%ls-From", Root, PathFindFileNameW(Root));
+    StringCchPrintfW(To, ARRAYSIZE(To), L"%ls\\%ls-To", Root, PathFindFileNameW(Root));
+    StringCchPrintfW(Source, ARRAYSIZE(Source), L"%ls\\Payload.txt", From);
+    StringCchPrintfW(Copy, ARRAYSIZE(Copy), L"%ls\\Payload.txt", To);
+    if (!CreateDirectoryW(From, NULL) || !CreateDirectoryW(To, NULL))
+    {
+        skip("Could not create the two drag folders\n");
+        goto done;
+    }
+
+    File = CreateFileW(Source, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Could not create the drag source: %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        goto done;
+    Sent = WriteFile(File, Payload, sizeof(Payload) - 1, &Written, NULL) && Written == sizeof(Payload) - 1;
+    ok(Sent, "Could not write the drag payload\n");
+    CloseHandle(File);
+    if (!Sent)
+        goto done;
+
+    SourceWindow = OpenPasteFolder(From);
+    TargetWindow = OpenPasteFolder(To);
+    if (!SourceWindow || !TargetWindow || SourceWindow == TargetWindow ||
+        !SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0) ||
+        Work.right - Work.left < 1000 || Work.bottom - Work.top < 550)
+    {
+        skip("Could not prepare two Explorer windows on the interactive desktop\n");
+        goto done;
+    }
+
+    LONG Width = (Work.right - Work.left) / 2;
+    LONG Height = Work.bottom - Work.top;
+    ShowWindow(SourceWindow, SW_RESTORE);
+    ShowWindow(TargetWindow, SW_RESTORE);
+    SetWindowPos(SourceWindow, NULL, Work.left, Work.top, Width, Height, SWP_NOACTIVATE | SWP_NOZORDER);
+    SetWindowPos(TargetWindow, NULL, Work.left + Width, Work.top, Width, Height, SWP_NOACTIVATE | SWP_NOZORDER);
+    Sleep(600);
+
+    if (!ActivatePasteWindow(SourceWindow))
+    {
+        skip("Could not activate the source Explorer window %p, foreground %p\n",
+             SourceWindow, GetForegroundWindow());
+        goto done;
+    }
+    Pixels = HeapAlloc(GetProcessHeap(), 0, sizeof(*Pixels) * PixelCount * 2);
+    if (!Pixels || !DragItemPoint(SourceWindow, &Start, Pixels) || !GetWindowRect(TargetWindow, &Bounds))
+    {
+        skip("Could not locate the source item or destination window %p\n", TargetWindow);
+        goto done;
+    }
+    End.x = Bounds.left + (Bounds.right - Bounds.left) * 3 / 4;
+    End.y = Bounds.top + (Bounds.bottom - Bounds.top) / 2;
+    PointerSaved = GetCursorPos(&Original);
+    if (!PointerSaved || GetAncestor(WindowFromPoint(End), GA_ROOT) != TargetWindow ||
+        !SetCursorPos(Start.x, Start.y) || !CaptureDragArea(End, Pixels))
+    {
+        skip("Could not capture the unobstructed destination\n");
+        goto done;
+    }
+
+    trace("Explorer drag starts at %ld,%ld and ends at %ld,%ld\n", Start.x, Start.y, End.x, End.y);
+    LeftDown = DragMouse(MOUSEEVENTF_LEFTDOWN);
+    Sent = LeftDown && MoveDragPointer(Start, End);
+    Sleep(650);
+    Sent = Sent && CaptureDragArea(End, Pixels + PixelCount);
+    if (Sent)
+    {
+        for (UINT Index = 0; Index < PixelCount; ++Index)
+        {
+            DWORD Before = Pixels[Index] & 0xffffff;
+            DWORD During = Pixels[PixelCount + Index] & 0xffffff;
+            if (Before != During)
+            {
+                ++Changed;
+                if (During == 0xff00ff)
+                    ++Magenta;
+            }
+        }
+    }
+    trace("Explorer drag changed %lu pixels, including %lu magenta\n", Changed, Magenta);
+    ok(Sent && Changed >= 64, "Could not observe a visible file drag image, changed %lu pixels\n", Changed);
+    if (Sent && Changed >= 64)
+        ok(!Magenta, "Drag image introduced %lu magenta pixels\n", Magenta);
+
+    Sent = PressExplorerKey(SourceWindow, VK_ESCAPE, 0);
+    if (LeftDown)
+        LeftDown = !DragMouse(MOUSEEVENTF_LEFTUP);
+    Sleep(400);
+    ok(Sent && !LeftDown && GetFileAttributesW(Copy) == INVALID_FILE_ATTRIBUTES,
+       "Escape did not cancel the drag\n");
+    if (!Sent || LeftDown || GetFileAttributesW(Copy) != INVALID_FILE_ATTRIBUTES)
+        goto done;
+
+    Sent = ActivatePasteWindow(SourceWindow) && SetCursorPos(Start.x, Start.y);
+    ok(Sent, "Could not start the second drag in the source window\n");
+    if (!Sent)
+        goto done;
+    LeftDown = DragMouse(MOUSEEVENTF_LEFTDOWN);
+    Sent = LeftDown && MoveDragPointer(Start, End);
+    if (Sent)
+    {
+        ControlDown = DragControl(0);
+        Sent = ControlDown;
+    }
+    Sleep(300);
+    if (LeftDown)
+        LeftDown = !DragMouse(MOUSEEVENTF_LEFTUP);
+    if (ControlDown)
+        ControlDown = !DragControl(KEYEVENTF_KEYUP);
+    ok(Sent && !LeftDown && !ControlDown, "Could not send the Ctrl-drag copy\n");
+    Started = GetTickCount();
+    while (GetFileAttributesW(Copy) == INVALID_FILE_ATTRIBUTES && GetTickCount() - Started < 5000)
+        Sleep(50);
+    ok(DragPayloadMatches(Copy, Payload, sizeof(Payload) - 1), "Dragged destination differs\n");
+    ok(DragPayloadMatches(Source, Payload, sizeof(Payload) - 1), "Dragged source differs\n");
+
+done:
+    if (LeftDown)
+        DragMouse(MOUSEEVENTF_LEFTUP);
+    if (ControlDown)
+        DragControl(KEYEVENTF_KEYUP);
+    if (PointerSaved)
+        SetCursorPos(Original.x, Original.y);
+    if (Pixels)
+        HeapFree(GetProcessHeap(), 0, Pixels);
+    if (TargetWindow)
+        PostMessageW(TargetWindow, WM_CLOSE, 0, 0);
+    if (SourceWindow)
+        PostMessageW(SourceWindow, WM_CLOSE, 0, 0);
+    if (RootCreated)
+    {
+        Cleanup.wFunc = FO_DELETE;
+        Cleanup.pFrom = Root;
+        Cleanup.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        SHFileOperationW(&Cleanup);
+    }
+    OleUninitialize();
 }

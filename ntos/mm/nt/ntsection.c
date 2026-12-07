@@ -1221,9 +1221,11 @@ MiCaptureImageGuardTargets(PMI_CONTROL_AREA Control, const IMAGE_DATA_DIRECTORY 
         return Status;
     if (Config.Size < Bytes || !(Config.GuardFlags & IMAGE_GUARD_CF_INSTRUMENTED))
         return STATUS_SUCCESS;
+    Count = Config.GuardCFFunctionCount;
+    if (!Count && !(Config.GuardFlags & IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT))
+        return STATUS_SUCCESS;
     Segment->CfgInstrumented = TRUE;
     Segment->CfgExportSuppression = (BOOLEAN)((Config.GuardFlags & IMAGE_GUARD_CF_ENABLE_EXPORT_SUPPRESSION) != 0);
-    Count = Config.GuardCFFunctionCount;
     if (!Count)
         return STATUS_SUCCESS;
     if (!(Config.GuardFlags & IMAGE_GUARD_CF_FUNCTION_TABLE_PRESENT) || Config.GuardCFFunctionTable < Preferred)
@@ -2073,7 +2075,9 @@ MiCreateSectionWithMode(
         Status = MiCreateImageControlAreaWaiting(File, SystemDll, &Control);
         if (NT_SUCCESS(Status))
         {
-            Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
+            /* An image section that cannot execute gets no signature check. */
+            if (!(AllocationAttributes & SEC_NOCACHE))
+                Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
             if (!NT_SUCCESS(Status))
                 MiDereferenceControlArea(Control);
             else if (SystemDll)
@@ -3299,7 +3303,7 @@ NtMapViewOfSection(
 
 NTSTATUS
 NTAPI
-ZwMapViewOfSectionEx(
+NtMapViewOfSectionEx(
     _In_ HANDLE SectionHandle,
     _In_ HANDLE ProcessHandle,
     _Inout_ PVOID *BaseAddress,
@@ -3310,79 +3314,109 @@ ZwMapViewOfSectionEx(
     _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
     _In_ ULONG ExtendedParameterCount)
 {
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PMI_SECTION_OBJECT Section;
+    MEM_EXTENDED_PARAMETER Parameter;
+    MEM_ADDRESS_REQUIREMENTS Requirements;
     ULONG64 LowestAddress = 0;
     ULONG64 HighestEndingAddress = 0;
+    PVOID RequestedBase = NULL;
     USHORT Machine = 0;
     ULONG Present = 0;
     ULONG Index;
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_SUCCESS;
 
     PAGED_CODE();
 
-    Status = ObReferenceObjectByHandle(SectionHandle, 0, MmSectionObjectType, KernelMode, (PVOID *)&Section, NULL);
+    Status = ObReferenceObjectByHandle(SectionHandle, 0, MmSectionObjectType, PreviousMode, (PVOID *)&Section, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    if ((ExtendedParameterCount == 0) != (ExtendedParameters == NULL))
-        Status = STATUS_INVALID_PARAMETER;
-
-    for (Index = 0; NT_SUCCESS(Status) && Index < ExtendedParameterCount; Index++)
+    if ((ExtendedParameterCount == 0) != (ExtendedParameters == NULL) ||
+        ExtendedParameterCount > MemExtendedParameterMax)
     {
-        PMEM_EXTENDED_PARAMETER Parameter = &ExtendedParameters[Index];
-        PMEM_ADDRESS_REQUIREMENTS Requirements;
+        Status = STATUS_INVALID_PARAMETER;
+    }
 
-        if (Parameter->Reserved != 0 || Parameter->Type >= MemExtendedParameterMax ||
-            (Present & (1u << Parameter->Type)) != 0)
+    _SEH2_TRY
+    {
+        if (NT_SUCCESS(Status) && PreviousMode != KernelMode)
         {
-            Status = STATUS_INVALID_PARAMETER;
-            break;
+            ProbeForWritePointer(BaseAddress);
+            if (ExtendedParameterCount != 0)
+                ProbeForRead(ExtendedParameters, ExtendedParameterCount * sizeof(MEM_EXTENDED_PARAMETER), sizeof(ULONG64));
         }
-        Present |= 1u << Parameter->Type;
+        if (NT_SUCCESS(Status))
+            RequestedBase = *BaseAddress;
 
-        switch (Parameter->Type)
+        for (Index = 0; NT_SUCCESS(Status) && Index < ExtendedParameterCount; Index++)
         {
-            case MemExtendedParameterAddressRequirements:
-                Requirements = Parameter->Pointer;
-                if (Requirements == NULL || Requirements->Alignment != 0)
-                {
-                    Status = STATUS_INVALID_PARAMETER;
-                    break;
-                }
-                LowestAddress = (ULONG64)(ULONG_PTR)Requirements->LowestStartingAddress;
-                HighestEndingAddress = (ULONG64)(ULONG_PTR)Requirements->HighestEndingAddress;
-                if ((LowestAddress & (MI_ALLOCATION_GRANULARITY - 1)) != 0 ||
-                    (HighestEndingAddress != 0 &&
-                     (((HighestEndingAddress + 1) & (PAGE_SIZE - 1)) != 0 ||
-                      HighestEndingAddress > (ULONG64)(ULONG_PTR)MmHighestUserAddress ||
-                      HighestEndingAddress < LowestAddress)))
-                {
-                    Status = STATUS_INVALID_PARAMETER;
-                }
-                break;
-
-            case MemExtendedParameterNumaNode:
-                if (Parameter->ULong64 >= KeNumberNodes)
-                    Status = STATUS_INVALID_PARAMETER;
-                break;
-
-            case MemExtendedParameterAttributeFlags:
-                if (Parameter->ULong64 != 0)
-                    Status = STATUS_INVALID_PARAMETER;
-                break;
-
-            case MemExtendedParameterImageMachine:
-                Machine = (USHORT)Parameter->ULong;
-                break;
-
-            default:
+            Parameter = ExtendedParameters[Index];
+            if (Parameter.Reserved != 0 || Parameter.Type >= MemExtendedParameterMax ||
+                (Present & (1u << Parameter.Type)) != 0)
+            {
                 Status = STATUS_INVALID_PARAMETER;
                 break;
+            }
+            Present |= 1u << Parameter.Type;
+
+            switch (Parameter.Type)
+            {
+                case MemExtendedParameterAddressRequirements:
+                    if (Parameter.Pointer == NULL)
+                    {
+                        Status = STATUS_INVALID_PARAMETER;
+                        break;
+                    }
+                    if (PreviousMode != KernelMode)
+                        ProbeForRead(Parameter.Pointer, sizeof(MEM_ADDRESS_REQUIREMENTS), sizeof(PVOID));
+                    Requirements = *(PMEM_ADDRESS_REQUIREMENTS)Parameter.Pointer;
+                    if (Requirements.Alignment != 0)
+                    {
+                        Status = STATUS_INVALID_PARAMETER;
+                        break;
+                    }
+                    LowestAddress = (ULONG64)(ULONG_PTR)Requirements.LowestStartingAddress;
+                    HighestEndingAddress = (ULONG64)(ULONG_PTR)Requirements.HighestEndingAddress;
+                    if ((LowestAddress & (MI_ALLOCATION_GRANULARITY - 1)) != 0 ||
+                        (HighestEndingAddress != 0 &&
+                         (((HighestEndingAddress + 1) & (PAGE_SIZE - 1)) != 0 ||
+                          HighestEndingAddress > (ULONG64)(ULONG_PTR)MmHighestUserAddress ||
+                          HighestEndingAddress < LowestAddress)))
+                    {
+                        Status = STATUS_INVALID_PARAMETER;
+                    }
+                    break;
+
+                case MemExtendedParameterNumaNode:
+                    if (Parameter.ULong64 >= KeNumberNodes)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemExtendedParameterAttributeFlags:
+                    if (Parameter.ULong64 != 0)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemExtendedParameterImageMachine:
+                    Machine = (USHORT)Parameter.ULong;
+                    break;
+
+                default:
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+            }
         }
     }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
 
     if (NT_SUCCESS(Status) && Machine != 0)
     {
+        /* TODO: an ARM64X image cannot be mapped as its other machine's view */
         if (!Section->Control->Image)
             Status = STATUS_INVALID_PARAMETER;
         else if (Machine != Section->Control->ImageInformation.Machine)
@@ -3394,11 +3428,11 @@ ZwMapViewOfSectionEx(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    if (*BaseAddress != NULL && (LowestAddress | HighestEndingAddress) != 0)
+    if (RequestedBase != NULL && (LowestAddress | HighestEndingAddress) != 0)
         return STATUS_INVALID_PARAMETER;
 
     return MiMapViewOfSectionNt(SectionHandle, ProcessHandle, BaseAddress, 0, 0, SectionOffset, ViewSize, ViewUnmap,
-                                AllocationType, PageProtection, KernelMode, LowestAddress, HighestEndingAddress);
+                                AllocationType, PageProtection, PreviousMode, LowestAddress, HighestEndingAddress);
 }
 
 static

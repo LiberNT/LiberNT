@@ -1345,6 +1345,7 @@ UserChangeDisplaySettings(
     WORD OrigBC;
     //PDESKTOP pdesk;
     PDEVMODEW newDevMode = NULL;
+    BOOL bSameMode;
 
     /* If no DEVMODE is given, use registry settings */
     if (!pdm)
@@ -1440,16 +1441,27 @@ UserChangeDisplaySettings(
     }
 
     /* Check if DEVMODE matches the current mode */
-    if (newDevMode->dmSize == ppdev->pdmwDev->dmSize &&
-        RtlCompareMemory(newDevMode, ppdev->pdmwDev, newDevMode->dmSize) == newDevMode->dmSize &&
-        !(flags & CDS_RESET))
+    bSameMode = newDevMode->dmSize == ppdev->pdmwDev->dmSize &&
+                newDevMode->dmDriverExtra == ppdev->pdmwDev->dmDriverExtra &&
+                RtlCompareMemory(newDevMode, ppdev->pdmwDev,
+                                 (SIZE_T)newDevMode->dmSize + newDevMode->dmDriverExtra) ==
+                    (SIZE_T)newDevMode->dmSize + newDevMode->dmDriverExtra;
+    if (bSameMode && !(flags & CDS_RESET))
     {
         ERR("DEVMODE matches, nothing to do\n");
         goto leave;
     }
 
+    if (!(flags & CDS_NORESET) && bSameMode)
+    {
+        /* The active mode already matches: the reset keeps the PDEV and the window surfaces */
+        ASSERT(flags & CDS_RESET);
+        lResult = DISP_CHANGE_SUCCESSFUL;
+        UserUpdateFullscreen(flags);
+        UserNotifyDisplayChange(OrigBC, flags);
+    }
     /* Shall we apply the settings? */
-    if (!(flags & CDS_NORESET) &&
+    else if (!(flags & CDS_NORESET) &&
         ((flags & CDS_RESET) ||
          newDevMode->dmPelsWidth != ppdev->pdmwDev->dmPelsWidth ||
          newDevMode->dmPelsHeight != ppdev->pdmwDev->dmPelsHeight ||

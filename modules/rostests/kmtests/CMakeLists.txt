@@ -111,6 +111,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkAdapterCaps.c
     directx/DxgkNodeAffinity.c
     directx/DxgkNodeStatistics.c
+    directx/DxgkSharedPower.c
     directx/DxgkTdrPolicy.c
     directx/DxgkKeyedMutex.c
     directx/DxgkFenceConcurrency.c
@@ -163,6 +164,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_etw/EtwRegisterKM.c
     ntos_etw/EtwSessionKM.c
     ntos_wmi/PcwKM.c
+    ntos_etw/EtwWriteIrqlKM.c
     ntos_wmi/WmiEventKM.c
     ntos_ex/ExAuxKlibFirmwareTable.c
     ntos_ex/ExExtras.c
@@ -269,6 +271,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciExpressInterfaces.c
     ntos_io/IoPciEnumeration.c
     ntos_io/IoPciBridgeWindow.c
+    ntos_io/IoPciMaxPayload.c
     ntos_io/IoPciRom.c
     ntos_io/IoStackLimits.c
     ntos_io/IoVpb.c
@@ -281,6 +284,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/ZwWriteFileAppend.c
     ntos_kd/KdBootLog.c
     ntos_kd/KdBreakContinue.c
+    ntos_kd/KdFreezeThaw.c
     ntos_kd/KdTimeSlipEvent.c
     ntos_kd/KdbCliCommands.c
     ntos_kd/KdbContextCommands.c
@@ -493,6 +497,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/tracked_work_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/vidmm_worker_drain_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/context_stream_core.c
+    ${REACTOS_SOURCE_DIR}/drivers/directx/dxgkrnl/sharedpower_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/scheduler_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/timeline_core.c
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/vidmm_core.c
@@ -751,6 +756,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoDriverKey_user.c
     ntos_io/IoErrorLogEntry_user.c
     ntos_io/IoInterfaceOrder_user.c
+    ntos_etw/EtwWriteIrql_user.c
     ntos_io/IoMessageRestart_user.c
     ntos_io/IoRemovalPolicy_user.c
     ntos_io/IoRemoveChildren_user.c

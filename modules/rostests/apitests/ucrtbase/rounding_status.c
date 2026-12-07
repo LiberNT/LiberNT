@@ -21,6 +21,37 @@ typedef float (__cdecl *PROUNDF)(float);
 
 static const char *const Names[] = { "trunc", "round", "rint", "nearbyint" };
 
+/* Outside amd64 round and roundf quiet a signaling NaN like the other functions, and on x86 the st(0) return quiets it anyway */
+static void SignalingNanResult(unsigned long long *Bits, unsigned int *Status)
+{
+#ifndef _M_AMD64
+    if ((*Bits & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+        (*Bits & 0x000fffffffffffffULL) != 0 &&
+        (*Bits & 0x0008000000000000ULL) == 0)
+    {
+        *Bits |= 0x0008000000000000ULL;
+        *Status |= INV;
+    }
+#else
+    UNREFERENCED_PARAMETER(Bits);
+    UNREFERENCED_PARAMETER(Status);
+#endif
+}
+
+static void SignalingNanResultF(unsigned int *Bits, unsigned int *Status)
+{
+#ifndef _M_AMD64
+    if ((*Bits & 0x7f800000U) == 0x7f800000U && (*Bits & 0x007fffffU) != 0 && (*Bits & 0x00400000U) == 0)
+    {
+        *Bits |= 0x00400000U;
+        *Status |= INV;
+    }
+#else
+    UNREFERENCED_PARAMETER(Bits);
+    UNREFERENCED_PARAMETER(Status);
+#endif
+}
+
 START_TEST(rounding_status)
 {
     static const struct
@@ -64,7 +95,7 @@ START_TEST(rounding_status)
         { "negative quiet NaN", 0xfff8000000000000ULL,
           { 0xfff8000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL }, { 0, 0, 0, 0 } },
         { "signaling NaN", 0x7ff0000000000123ULL,
-          { 0x7ff8000000000123ULL, 0x7ff8000000000123ULL, 0x7ff8000000000123ULL, 0x7ff8000000000123ULL }, { INV, INV, INV, INV } },
+          { 0x7ff8000000000123ULL, 0x7ff0000000000123ULL, 0x7ff8000000000123ULL, 0x7ff8000000000123ULL }, { INV, 0, INV, INV } },
     };
     static const struct
     {
@@ -82,7 +113,7 @@ START_TEST(rounding_status)
         { "smallest subnormal", 0x00000001, { 0x00000000, 0x00000000, 0x00000000, 0x00000000 }, { 0, 0, INX, 0 } },
         { "+infinity", 0x7f800000, { 0x7f800000, 0x7f800000, 0x7f800000, 0x7f800000 }, { 0, 0, 0, 0 } },
         { "quiet NaN", 0x7fc00123, { 0x7fc00123, 0x7fc00123, 0x7fc00123, 0x7fc00123 }, { 0, 0, 0, 0 } },
-        { "signaling NaN", 0x7f800123, { 0x7fc00123, 0x7fc00123, 0x7fc00123, 0x7fc00123 }, { INV, INV, INV, INV } },
+        { "signaling NaN", 0x7f800123, { 0x7fc00123, 0x7f800123, 0x7fc00123, 0x7fc00123 }, { INV, 0, INV, INV } },
     };
     PROUND Functions[4];
     PROUNDF FunctionsF[4];
@@ -104,11 +135,12 @@ START_TEST(rounding_status)
         for (Function = 0; Function < ARRAYSIZE(Functions); Function++)
         {
             PROUND volatile Round = Functions[Function];
-            unsigned long long Bits;
-            unsigned int Status;
+            unsigned long long Bits, Expected = Cases[Index].Expected[Function];
+            unsigned int Status, ExpectedStatus = Cases[Index].Status[Function];
             double Input, Result;
             int Error;
 
+            SignalingNanResult(&Expected, &ExpectedStatus);
             memcpy(&Input, &Cases[Index].Input, sizeof(Input));
             errno = -1;
             _clearfp();
@@ -116,10 +148,10 @@ START_TEST(rounding_status)
             Status = _statusfp() & STATUS_MASK;
             Error = errno;
             memcpy(&Bits, &Result, sizeof(Bits));
-            ok(Bits == Cases[Index].Expected[Function], "%s(%s) returned %#I64x, expected %#I64x\n",
-               Names[Function], Cases[Index].Name, Bits, Cases[Index].Expected[Function]);
-            ok(Status == Cases[Index].Status[Function], "%s(%s) left status %#x, expected %#x\n",
-               Names[Function], Cases[Index].Name, Status, Cases[Index].Status[Function]);
+            ok(Bits == Expected, "%s(%s) returned %#I64x, expected %#I64x\n",
+               Names[Function], Cases[Index].Name, Bits, Expected);
+            ok(Status == ExpectedStatus, "%s(%s) left status %#x, expected %#x\n",
+               Names[Function], Cases[Index].Name, Status, ExpectedStatus);
             ok(Error == -1, "%s(%s) set errno to %d\n", Names[Function], Cases[Index].Name, Error);
         }
     }
@@ -129,11 +161,12 @@ START_TEST(rounding_status)
         for (Function = 0; Function < ARRAYSIZE(FunctionsF); Function++)
         {
             PROUNDF volatile Round = FunctionsF[Function];
-            unsigned int Bits;
-            unsigned int Status;
+            unsigned int Bits, Expected = CasesF[Index].Expected[Function];
+            unsigned int Status, ExpectedStatus = CasesF[Index].Status[Function];
             float Input, Result;
             int Error;
 
+            SignalingNanResultF(&Expected, &ExpectedStatus);
             memcpy(&Input, &CasesF[Index].Input, sizeof(Input));
             errno = -1;
             _clearfp();
@@ -141,10 +174,10 @@ START_TEST(rounding_status)
             Status = _statusfp() & STATUS_MASK;
             Error = errno;
             memcpy(&Bits, &Result, sizeof(Bits));
-            ok(Bits == CasesF[Index].Expected[Function], "%sf(%s) returned %#x, expected %#x\n",
-               Names[Function], CasesF[Index].Name, Bits, CasesF[Index].Expected[Function]);
-            ok(Status == CasesF[Index].Status[Function], "%sf(%s) left status %#x, expected %#x\n",
-               Names[Function], CasesF[Index].Name, Status, CasesF[Index].Status[Function]);
+            ok(Bits == Expected, "%sf(%s) returned %#x, expected %#x\n",
+               Names[Function], CasesF[Index].Name, Bits, Expected);
+            ok(Status == ExpectedStatus, "%sf(%s) left status %#x, expected %#x\n",
+               Names[Function], CasesF[Index].Name, Status, ExpectedStatus);
             ok(Error == -1, "%sf(%s) set errno to %d\n", Names[Function], CasesF[Index].Name, Error);
         }
     }

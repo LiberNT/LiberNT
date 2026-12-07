@@ -5020,6 +5020,22 @@ void CDECL wined3d_device_context_generate_mipmaps(struct wined3d_device_context
     wined3d_device_context_unlock(context);
 }
 
+void CDECL wined3d_device_context_set_resource_min_lod(struct wined3d_device_context *context,
+        struct wined3d_resource *resource, float min_lod)
+{
+    TRACE("context %p, resource %p, min_lod %.8e.\n", context, resource, min_lod);
+
+    if (resource->type == WINED3D_RTYPE_BUFFER)
+    {
+        WARN("Called on buffer resource %p.\n", resource);
+        return;
+    }
+
+    wined3d_device_context_lock(context);
+    wined3d_device_context_emit_set_resource_min_lod(context, resource, min_lod);
+    wined3d_device_context_unlock(context);
+}
+
 static struct wined3d_texture *wined3d_device_create_cursor_texture(struct wined3d_device *device,
         struct wined3d_texture *cursor_image, unsigned int sub_resource_idx)
 {
@@ -5640,6 +5656,11 @@ HDC wined3d_device_gl_get_backup_dc(struct wined3d_device_gl *device_gl)
             ERR("Failed to create a window.\n");
             return NULL;
         }
+
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+        if (device_gl->d.adapter->software_rasterizer)
+            wined3d_gl_use_software_icd(device_gl->backup_wnd);
+#endif
 
         if (!(device_gl->backup_dc = GetDC(device_gl->backup_wnd)))
         {

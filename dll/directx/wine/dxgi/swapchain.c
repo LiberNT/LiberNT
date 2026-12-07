@@ -322,6 +322,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateData(IDXGISwapChain4 
             return E_INVALIDARG;
 
         wined3d_mutex_lock();
+        swapchain->composition_bound = TRUE;
         wined3d_swapchain_set_window(swapchain->wined3d_swapchain, target.window);
         wined3d_swapchain_set_composition(swapchain->wined3d_swapchain, TRUE,
                 swapchain->alpha_mode == DXGI_ALPHA_MODE_PREMULTIPLIED,
@@ -532,6 +533,23 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
     }
 
 #ifdef __REACTOS__
+    if (swapchain->composition && !swapchain->composition_bound)
+    {
+        /* Until a committed visual shows the chain, a frame only waits to be shown; it stays in buffer 0 for the commit. */
+        if (swapchain->flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+        {
+            HANDLE waitable = wined3d_swapchain_get_frame_latency_waitable_object(swapchain->wined3d_swapchain);
+
+            if (waitable)
+            {
+                ReleaseSemaphore(waitable, 1, NULL);
+                CloseHandle(waitable);
+            }
+        }
+        swapchain->presented = TRUE;
+        InterlockedIncrement(&swapchain->present_count);
+        return S_OK;
+    }
     if (swapchain->composition && !dirty_count)
     {
         if (!d3d11_swapchain_composition_rects(swapchain, NULL, &composition_source, &composition_target))
@@ -3380,10 +3398,10 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
             return DXGI_ERROR_INVALID_CALL;
         }
 
-        if (!width)
-            width = client_rect.right;
-        if (!height)
-            height = client_rect.bottom;
+        if (!width && !(width = client_rect.right))
+            width = 8;
+        if (!height && !(height = client_rect.bottom))
+            height = 8;
     }
     new_desc.Width = width;
     new_desc.Height = height;

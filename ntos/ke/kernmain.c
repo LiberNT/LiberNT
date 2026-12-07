@@ -454,9 +454,8 @@ KiInitSpinLocks(
     KiClearDpcThreadState(Prcb);
     Prcb->DpcRoutineActive = FALSE;
     Prcb->ThreadDpcEnable = FALSE;
-    Prcb->DpcSetEventRequest = 0;
 
-    KeInitializeEvent(&Prcb->DpcEvent, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&Prcb->DpcGate, SynchronizationEvent, FALSE);
 }
 
 /*

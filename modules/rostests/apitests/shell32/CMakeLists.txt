@@ -60,6 +60,8 @@ list(APPEND SOURCE
     SearchFolder.cpp
     SHAppBarMessage.cpp
     SHChangeNotify.cpp
+    SHChangeNotifyLocalized.cpp
+    SHChangeNotifyWatch.cpp
     SHCreateDataObject.cpp
     SHCreateFileDataObject.cpp
     SHCreateFileExtractIconW.cpp
@@ -68,6 +70,7 @@ list(APPEND SOURCE
     SHGetUnreadMailCountW.cpp
     SHIsBadInterfacePtr.cpp
     SHParseDisplayName.cpp
+    ShortcutNames.cpp
     SHRestricted.cpp
     SHShouldShowWizards.cpp
     SHEnumerateUnreadMailAccountsW.cpp
@@ -98,6 +101,7 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     LargeFileSize.c
     DeleteLongPath.c
+    ProgressDialog.c
     ModernShell.c
     StartMenuPin.c
     Win81Ordinals.c

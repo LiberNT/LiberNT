@@ -66,6 +66,9 @@ reactos_shared_capture_invalidate_clients(
     DWORD endpoint_index,
     const WAVEFORMATEXTENSIBLE *format,
     const struct reactos_capture_transport_ops *transport_ops);
+SECURITY_ATTRIBUTES *
+reactos_shared_object_security(void);
+
 HRESULT
 reactos_shared_capture_open_loopback_sink(
     DWORD endpoint_index,

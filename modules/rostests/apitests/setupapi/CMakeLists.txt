@@ -10,12 +10,17 @@ list(APPEND SOURCE
     DeviceDescription.c
     DeviceExtension.c
     DeviceInterfaceAlias.c
+    DeviceSecurityAlias.c
     DisabledService.c
+    NewClassInstall.c
+    InterfaceNeedsSection.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c
     DriverFilesNeedReboot.c
+    DriverInfoDetailIds.c
     DriverPackageSignerScore.c
+    DriverStoreDestination.c
     HalDeviceIds.c
     DevicePdoName.c
     DisableableParents.c

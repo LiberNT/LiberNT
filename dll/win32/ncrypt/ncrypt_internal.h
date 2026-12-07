@@ -47,6 +47,7 @@ struct key
     BCRYPT_KEY_HANDLE bcrypt_key;
 #ifdef __REACTOS__
     BOOL finalized;
+    BOOL imported;
     BOOL public_only;
     WCHAR *name;
     DWORD flags;

@@ -3,6 +3,7 @@ list(APPEND SOURCE
     CertControlStore.c
     CertEnumSystemStoreLocation.c
     CertSystemStores.c
+    CertImplicitProperties.c
     CertUpdateStore.c
     ChainNotBefore.c
     ChainRevocation.c
@@ -20,8 +21,11 @@ list(APPEND SOURCE
     OtherName.c
     RevocationTimeout.c
     RootProgram.c
+    SerializedStore.c
     StrToName.c
     SystemStoreCa.c
+    SystemStoreLowIntegrity.c
+    SystemStoreReadOnly.c
     SystemStoreService.c
     testlist.c)
 

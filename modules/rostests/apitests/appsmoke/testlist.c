@@ -20,8 +20,12 @@ extern void func_profile_ntuser(void);
 extern void func_program_folders(void);
 extern void func_registry_security(void);
 extern void func_saved_bitmap(void);
+extern void func_shell_clipboard_paste(void);
+extern void func_shell_drag_pixels(void);
+extern void func_shell_drag_preview(void);
 extern void func_shell_links(void);
 extern void func_shell_namespace(void);
+extern void func_shell_paste_lifetime(void);
 extern void func_shell_rename_backspace(void);
 extern void func_shell_windows(void);
 extern void func_os_version(void);
@@ -58,8 +62,12 @@ const struct test winetest_testlist[] =
     { "program_folders", func_program_folders },
     { "registry_security", func_registry_security },
     { "saved_bitmap", func_saved_bitmap },
+    { "shell_clipboard_paste", func_shell_clipboard_paste },
+    { "shell_drag_pixels", func_shell_drag_pixels },
+    { "shell_drag_preview", func_shell_drag_preview },
     { "shell_links", func_shell_links },
     { "shell_namespace", func_shell_namespace },
+    { "shell_paste_lifetime", func_shell_paste_lifetime },
     { "shell_rename_backspace", func_shell_rename_backspace },
     { "shell_windows", func_shell_windows },
     { "sockets", func_sockets },

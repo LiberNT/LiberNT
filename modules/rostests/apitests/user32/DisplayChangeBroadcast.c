@@ -11,6 +11,7 @@
 
 static HANDLE ReleaseEvent;
 static volatile LONG Received;
+static volatile LONG Returned;
 static volatile LONG WrongParameters;
 static WPARAM ExpectedBits;
 static LPARAM ExpectedSize;
@@ -24,6 +25,7 @@ BlockedProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
             InterlockedIncrement(&WrongParameters);
         InterlockedIncrement(&Received);
         WaitForSingleObject(ReleaseEvent, 5000);
+        InterlockedIncrement(&Returned);
         return 0;
     }
     return DefWindowProcW(Window, Message, wParam, lParam);
@@ -64,12 +66,11 @@ TestBlockedHandlers(
     _In_ PCSTR What)
 {
     HANDLE Threads[BLOCKED_WINDOWS], Ready;
-    LARGE_INTEGER Frequency, Before, After;
     DWORD Index, Start;
-    LONG Result;
-    ULONGLONG Elapsed;
+    LONG Result, ReturnedBefore;
 
     Received = 0;
+    Returned = 0;
     WrongParameters = 0;
     ReleaseEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     Ready = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -80,14 +81,12 @@ TestBlockedHandlers(
         WaitForSingleObject(Ready, 5000);
     }
 
-    QueryPerformanceFrequency(&Frequency);
-    QueryPerformanceCounter(&Before);
+    /* The handlers stay blocked until the change has returned, so a change that waits for them sees them give up */
     Result = Change(Context);
-    QueryPerformanceCounter(&After);
-    Elapsed = (After.QuadPart - Before.QuadPart) * 1000 / Frequency.QuadPart;
+    ReturnedBefore = Returned;
     ok(Result == DISP_CHANGE_SUCCESSFUL, "%s returned %ld\n", What, Result);
-    ok(Elapsed < 1000, "%s waited %I64u ms for %d blocked WM_DISPLAYCHANGE handlers\n",
-       What, Elapsed, BLOCKED_WINDOWS);
+    ok(ReturnedBefore == 0, "%s waited until %ld of %d blocked WM_DISPLAYCHANGE handlers gave up\n",
+       What, ReturnedBefore, BLOCKED_WINDOWS);
 
     Start = GetTickCount();
     while (Received < BLOCKED_WINDOWS && GetTickCount() - Start < 5000)

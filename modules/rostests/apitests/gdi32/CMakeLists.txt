@@ -90,6 +90,7 @@ list(APPEND SOURCE
     SetWorldTransform.c
     StretchBlt.c
     StretchDIBitsLimits.c
+    StretchDIBitsRle.c
     TextTransform.c
     TypoMetrics.c)
 

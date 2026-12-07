@@ -82,6 +82,8 @@ extern void func_RegItemDisplayName(void);
 extern void func_RegItemParse(void);
 extern void func_SHAppBarMessage(void);
 extern void func_SHChangeNotify(void);
+extern void func_SHChangeNotifyLocalized(void);
+extern void func_SHChangeNotifyWatch(void);
 extern void func_SHCreateDataObject(void);
 extern void func_SHCreateFileDataObject(void);
 extern void func_SHCreateFileExtractIconW(void);
@@ -109,7 +111,9 @@ extern void func_SHGetUserDisplayName(void);
 extern void func_SHIsBadInterfacePtr(void);
 extern void func_SHLimitInputEdit(void);
 extern void func_SHParseDisplayName(void);
+extern void func_ShortcutNames(void);
 extern void func_FolderOpenNewWindow(void);
+extern void func_FolderOpenNewWindowHosts(void);
 extern void func_SHShouldShowWizards(void);
 extern void func_SHSimpleIDListFromPath(void);
 extern void func_SHRestricted(void);
@@ -123,6 +127,7 @@ extern void func_StartMenuPin(void);
 extern void func_Win81Ordinals(void);
 
 extern void func_LargeFileSize(void);
+extern void func_ProgressDialog(void);
 extern void func_DeleteLongPath(void);
 extern void func_ModernShell(void);
 extern void func_Thumbnails(void);
@@ -135,6 +140,7 @@ extern void func_PreviewHandler(void);
 const struct test winetest_testlist[] =
 {
     { "LargeFileSize", func_LargeFileSize },
+    { "ProgressDialog", func_ProgressDialog },
     { "DeleteLongPath", func_DeleteLongPath },
     { "ModernShell", func_ModernShell },
     { "Thumbnails", func_Thumbnails },
@@ -225,6 +231,8 @@ const struct test winetest_testlist[] =
     { "RegItemParse", func_RegItemParse },
     { "SHAppBarMessage", func_SHAppBarMessage },
     { "SHChangeNotify", func_SHChangeNotify },
+    { "SHChangeNotifyLocalized", func_SHChangeNotifyLocalized },
+    { "SHChangeNotifyWatch", func_SHChangeNotifyWatch },
     { "SHCreateDataObject", func_SHCreateDataObject },
     { "SHCreateFileDataObject", func_SHCreateFileDataObject },
     { "SHCreateFileExtractIconW", func_SHCreateFileExtractIconW },
@@ -252,7 +260,9 @@ const struct test winetest_testlist[] =
     { "SHIsBadInterfacePtr", func_SHIsBadInterfacePtr },
     { "SHLimitInputEdit", func_SHLimitInputEdit },
     { "SHParseDisplayName", func_SHParseDisplayName },
+    { "ShortcutNames", func_ShortcutNames },
     { "FolderOpenNewWindow", func_FolderOpenNewWindow },
+    { "FolderOpenNewWindowHosts", func_FolderOpenNewWindowHosts },
     { "SHShouldShowWizards", func_SHShouldShowWizards },
     { "SHSimpleIDListFromPath", func_SHSimpleIDListFromPath },
     { "SHRestricted", func_SHRestricted },

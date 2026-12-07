@@ -5,6 +5,7 @@ include_directories(
 list(APPEND SOURCE
     system.c
     display.c
+    drvfiles.c
     sound.c
     music.c
     input.c
@@ -12,6 +13,8 @@ list(APPEND SOURCE
     help.c
     dxdiag.c
     ddtest.c
+    d3dclick.c
+    ddlost.c
     d3dhud.c
     d3dmark.c
     d3dstats.c

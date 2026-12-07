@@ -62,6 +62,38 @@ FreeIdList(PIDLIST_ABSOLUTE *pidl)
     *pidl = NULL;
 }
 
+static void
+FreeViewState(CabinetViewState *state)
+{
+    FreeIdList(&state->Focus);
+    state->Scroll = 0;
+    state->HasScroll = FALSE;
+}
+
+static HWND
+ViewListWindow(IShellView *view)
+{
+    HWND hwnd = NULL;
+
+    if (FAILED(view->GetWindow(&hwnd)) || !hwnd)
+        return NULL;
+    return FindWindowExW(hwnd, NULL, WC_LISTVIEWW, NULL);
+}
+
+static int
+ListScrollPixels(HWND list)
+{
+    SCROLLINFO info = { sizeof(info), SIF_POS };
+    RECT item = { LVIR_BOUNDS };
+
+    if (!GetScrollInfo(list, SB_VERT, &info))
+        return 0;
+    if (SendMessageW(list, LVM_GETVIEW, 0, 0) == LV_VIEW_DETAILS &&
+        SendMessageW(list, LVM_GETITEMRECT, 0, (LPARAM)&item))
+        return info.nPos * (item.bottom - item.top);
+    return info.nPos;
+}
+
 static int
 SystemIconIndex(PCIDLIST_ABSOLUTE pidl)
 {
@@ -1991,7 +2023,11 @@ CCabinetWindow::CloseTab(int index)
     if (tab->Site)
         tab->Site->Release();
     for (int i = 0; i < tab->HistoryCount; i++)
+    {
         FreeIdList(&tab->History[i]);
+        FreeViewState(&tab->HistoryView[i]);
+    }
+    FreeViewState(&tab->PendingView);
     FreeIdList(&tab->Pidl);
     MoveMemory(&m_Tabs[index], &m_Tabs[index + 1], (m_TabCount - index - 1) * sizeof(CabinetTab));
     m_TabCount--;
@@ -2093,9 +2129,16 @@ CCabinetWindow::NavigateHistory(int delta)
     target = tab->HistoryIndex + delta;
     if (target < 0 || target >= tab->HistoryCount)
         return;
+    FreeViewState(&tab->PendingView);
+    if (tab->HistoryView[target].Focus)
+        tab->PendingView.Focus = ILClone(tab->HistoryView[target].Focus);
+    tab->PendingView.Scroll = tab->HistoryView[target].Scroll;
+    tab->PendingView.HasScroll = tab->HistoryView[target].HasScroll;
     m_InHistoryNavigation = TRUE;
     if (SUCCEEDED(BrowseTab(tab, tab->History[target])))
         tab->HistoryIndex = target;
+    else
+        FreeViewState(&tab->PendingView);
     m_InHistoryNavigation = FALSE;
     UpdateCommands();
 }
@@ -2110,9 +2153,105 @@ CCabinetWindow::NavigateUp()
         return;
     parent = ILClone(tab->Pidl);
     if (parent && ILRemoveLastID(parent))
+    {
+        FreeViewState(&tab->PendingView);
+        tab->PendingView.Focus = ILClone(tab->Pidl);
         Navigate(parent);
+    }
     if (parent)
         ILFree(parent);
+}
+
+void
+CCabinetWindow::SaveViewState(CabinetTab *tab)
+{
+    CabinetViewState *state;
+    IShellView *view = NULL;
+    IFolderView *folderView = NULL;
+    PITEMID_CHILD child = NULL;
+    HWND list;
+    int focused = -1;
+
+    if (tab->HistoryIndex < 0 || tab->HistoryIndex >= tab->HistoryCount || !tab->Pidl ||
+        !ILIsEqual(tab->Pidl, tab->History[tab->HistoryIndex]))
+        return;
+    state = &tab->HistoryView[tab->HistoryIndex];
+    FreeViewState(state);
+    if (FAILED(tab->Browser->GetCurrentView(IID_PPV_ARG(IShellView, &view))) || !view)
+        return;
+    if (SUCCEEDED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))) &&
+        folderView->GetFocusedItem(&focused) == S_OK && focused >= 0 &&
+        SUCCEEDED(folderView->Item(focused, &child)) && child)
+    {
+        state->Focus = ILCombine(tab->Pidl, child);
+        ILFree(child);
+    }
+    list = ViewListWindow(view);
+    if (list)
+    {
+        state->Scroll = ListScrollPixels(list);
+        state->HasScroll = TRUE;
+    }
+    if (folderView)
+        folderView->Release();
+    view->Release();
+}
+
+BOOL
+CCabinetWindow::RestoreViewState(CabinetTab *tab)
+{
+    CabinetViewState *state = &tab->PendingView;
+    IShellView *view = NULL;
+    IFolderView *folderView = NULL;
+    IShellFolder *folder = NULL;
+    PITEMID_CHILD child = NULL;
+    BOOL restored = FALSE;
+    HWND list;
+    int focused = -1;
+
+    if (!state->Focus && !state->HasScroll)
+        return TRUE;
+    if (!tab->Pidl || (state->Focus && !ILIsParent(tab->Pidl, state->Focus, TRUE)))
+    {
+        FreeViewState(state);
+        return TRUE;
+    }
+    if (FAILED(tab->Browser->GetCurrentView(IID_PPV_ARG(IShellView, &view))) || !view)
+        return FALSE;
+    list = ViewListWindow(view);
+    if (state->Focus)
+    {
+        PCUITEMID_CHILD wanted = ILFindLastID(state->Focus);
+
+        view->SelectItem(wanted, SVSI_SELECT | SVSI_FOCUSED | SVSI_DESELECTOTHERS);
+        if (SUCCEEDED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))) &&
+            folderView->GetFocusedItem(&focused) == S_OK && focused >= 0 &&
+            SUCCEEDED(folderView->Item(focused, &child)) && child &&
+            SUCCEEDED(folderView->GetFolder(IID_PPV_ARG(IShellFolder, &folder))) &&
+            HRESULT_CODE(folder->CompareIDs(0, child, wanted)) == 0)
+            restored = TRUE;
+    }
+    else
+    {
+        restored = list && SendMessageW(list, LVM_GETITEMCOUNT, 0, 0) > 0;
+    }
+    if (restored && list)
+    {
+        if (state->HasScroll)
+            SendMessageW(list, LVM_SCROLL, 0, state->Scroll - ListScrollPixels(list));
+        else if (focused >= 0)
+            SendMessageW(list, LVM_ENSUREVISIBLE, focused, FALSE);
+    }
+    if (child)
+        ILFree(child);
+    if (folder)
+        folder->Release();
+    if (folderView)
+        folderView->Release();
+    view->Release();
+    if (restored)
+        FreeViewState(state);
+    return restored;
 }
 
 void
@@ -2187,8 +2326,14 @@ void
 CCabinetWindow::OnNavigationPending(IExplorerBrowser *browser)
 {
     for (int i = 0; i < m_TabCount; i++)
+    {
         if (m_Tabs[i].Browser == browser && m_Tabs[i].NavigationPending != UINT_MAX)
+        {
+            if (!m_Tabs[i].NavigationPending)
+                SaveViewState(&m_Tabs[i]);
             ++m_Tabs[i].NavigationPending;
+        }
+    }
 }
 
 void
@@ -2212,17 +2357,25 @@ CCabinetWindow::OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUT
     if (!m_InHistoryNavigation)
     {
         for (int i = tab->HistoryIndex + 1; i < tab->HistoryCount; i++)
+        {
             FreeIdList(&tab->History[i]);
+            FreeViewState(&tab->HistoryView[i]);
+        }
         tab->HistoryCount = tab->HistoryIndex + 1;
         if (tab->HistoryCount == CABINET_MAX_HISTORY)
         {
             FreeIdList(&tab->History[0]);
+            FreeViewState(&tab->HistoryView[0]);
             MoveMemory(&tab->History[0], &tab->History[1], (CABINET_MAX_HISTORY - 1) * sizeof(tab->History[0]));
+            MoveMemory(&tab->HistoryView[0], &tab->HistoryView[1],
+                       (CABINET_MAX_HISTORY - 1) * sizeof(tab->HistoryView[0]));
+            ZeroMemory(&tab->HistoryView[CABINET_MAX_HISTORY - 1], sizeof(tab->HistoryView[0]));
             tab->HistoryCount--;
         }
         tab->History[tab->HistoryCount++] = ILClone(pidl);
         tab->HistoryIndex = tab->HistoryCount - 1;
     }
+    RestoreViewState(tab);
     UpdateTitle(tab);
     SyncTabs();
     if (tab->Browser == m_SearchBrowser)
@@ -2289,6 +2442,14 @@ CCabinetWindow::OnNavigationFailed(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE 
 void
 CCabinetWindow::OnViewEvent(DISPID dispid)
 {
+    if (dispid == DISPID_FILELISTENUMDONE)
+    {
+        for (int i = 0; i < m_TabCount; i++)
+        {
+            if (!m_Tabs[i].NavigationPending && !RestoreViewState(&m_Tabs[i]))
+                FreeViewState(&m_Tabs[i].PendingView);
+        }
+    }
     if (dispid == DISPID_FILELISTENUMDONE || dispid == DISPID_SELECTIONCHANGED)
         OnSelectionChanged();
 }
@@ -2480,6 +2641,10 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
             return;
         }
     }
+    WCHAR directory[MAX_PATH];
+    PCWSTR workingDirectory = NULL;
+    if (tab && tab->Pidl && SHGetPathFromIDListW(tab->Pidl, directory) && PathIsDirectoryW(directory))
+        workingDirectory = directory;
     if (SUCCEEDED(SHParseDisplayName(text, NULL, &pidl, 0, NULL)))
     {
         SFGAOF attributes = 0;
@@ -2500,11 +2665,11 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
         {
             m_AddressBand->EndEdit();
             FocusView();
-            ShellExecuteW(m_hwnd, NULL, text, NULL, NULL, SW_SHOWNORMAL);
+            ShellExecuteW(m_hwnd, NULL, text, NULL, workingDirectory, SW_SHOWNORMAL);
         }
         ILFree(pidl);
     }
-    else if ((INT_PTR)ShellExecuteW(m_hwnd, NULL, text, NULL, NULL, SW_SHOWNORMAL) <= 32)
+    else if ((INT_PTR)ShellExecuteW(m_hwnd, NULL, text, NULL, workingDirectory, SW_SHOWNORMAL) <= 32)
         MessageBeep(MB_ICONWARNING);
     else
     {

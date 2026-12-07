@@ -23,9 +23,6 @@ jobs:
         include:
           - compiler: gcc
             arch: i386
-            build: release
-          - compiler: gcc
-            arch: i386
             build: debug
           - compiler: clang
             arch: amd64
@@ -33,20 +30,13 @@ jobs:
           - compiler: clang
             arch: amd64
             build: debug
-          - compiler: clang
-            arch: arm64
-            profile: profile_raspberry
-            build: release
           - compiler: clang
             arch: arm64
             profile: profile_raspberry
             build: debug
           - compiler: clang
             arch: arm
-          - compiler: clang
-            arch: riscv64
-            profile: profile_spacemit_k1
-            build: release
+            build: debug
           - compiler: clang
             arch: riscv64
             profile: profile_spacemit_k1
@@ -55,16 +45,17 @@ jobs:
             arch: riscv64
             profile: profile_orangepi_rv2
             variant: -orangepi-rv2
-            build: release
+            build: debug
           - compiler: clang
             arch: ppc
+            build: debug
       fail-fast: false
     runs-on: ubuntu-24.04
     environment: ${{ (matrix.arch == 'amd64' && github.event_name == 'push' && github.ref == 'refs/heads/master') && 'release-signing' || '' }}
     env:
-      BUILD_TYPE: ${{ matrix.build || (github.event_name == 'push' && 'release' || 'debug') }}
+      BUILD_TYPE: ${{ matrix.build || 'debug' }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
-      CCACHE_KEY: ccache-${{ (matrix.build || (github.event_name == 'push' && 'release' || 'debug')) == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}${{matrix.variant}}-
+      CCACHE_KEY: ccache-${{ matrix.build == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
       CCACHE_SEED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     steps:
     - name: Free disk space

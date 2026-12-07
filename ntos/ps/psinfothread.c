@@ -22,8 +22,7 @@ static const PSP_INFORMATION_CLASS PspQueryThreadClasses[MaxThreadInfoClass] =
     [ThreadBasePriority] = PSP_INFO_WRONG_DIRECTION,
     [ThreadAffinityMask] = PSP_INFO_WRONG_DIRECTION,
     [ThreadImpersonationToken] = PSP_INFO_WRONG_DIRECTION,
-    /* TODO: x86 keeps a descriptor table that this class reads an entry of */
-    [ThreadDescriptorTableEntry] = PSP_INFO_NOT_IMPLEMENTED,
+    [ThreadDescriptorTableEntry] = PSP_ARCH_DESCRIPTOR_TABLE_ENTRY_CLASS,
     [ThreadEnableAlignmentFaultFixup] = PSP_INFO_WRONG_DIRECTION,
     [ThreadEventPair_Reusable] = PSP_INFO_WRONG_DIRECTION,
     [ThreadQuerySetWin32StartAddress] = PSP_INFO_EXACT(sizeof(PVOID)),
@@ -869,6 +868,20 @@ NtQueryInformationThread(
             Length = Request.BytesToRead;
             break;
         }
+
+        case ThreadDescriptorTableEntry:
+            Status = PspArchQueryDescriptorThread(Thread,
+                                                  ThreadInformation,
+                                                  ThreadInformationLength,
+                                                  &Length);
+            /* A selector without an entry leaves the caller's length alone */
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+            ASSERT(Length == sizeof(LDT_ENTRY));
+            break;
 
         /*
          * The classes below are written and never read.

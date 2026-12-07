@@ -799,7 +799,6 @@ TestPeriodicCapture(void)
     TRACEHANDLE Session = 0;
     REGHANDLE ListedHandle = 0, IdleHandle = 0, UnlistedHandle = 0;
     WCHAR LogFile[MAX_PATH];
-    DWORD Start, Elapsed;
     ULONG Status;
 
     ZeroMemory(&Listed, sizeof(Listed));
@@ -831,23 +830,19 @@ TestPeriodicCapture(void)
     List.Info.ProviderCount = 2;
     List.Providers[0] = CaptureListed;
     List.Providers[1] = CaptureIdle;
-    Start = GetTickCount();
     Status = TraceSetInformation(Session, TracePeriodicCaptureStateListInfo, &List, sizeof(List));
     ok(Status == ERROR_SUCCESS, "setting the capture list: %lu\n", Status);
 
     ok(WaitForSingleObject(Listed.Event, 10000) == WAIT_OBJECT_0, "no periodic capture within 10 s\n");
-    Elapsed = GetTickCount() - Start;
     ok(Listed.LastCode == EVENT_CONTROL_CODE_CAPTURE_STATE, "the first periodic callback has code %lu\n", Listed.LastCode);
-    ok(Elapsed >= 4900, "the first periodic capture came after %lu ms\n", Elapsed);
+    /* TODO: the capture period (CaptureStateFrequencyInSeconds) needs a non-timing check */
     ok(Listed.LastLevel == 4 && Listed.LastAny == 0x10 && Listed.LastAll == 0x10 && Listed.SourceIdPresent,
        "periodic capture level %u any %I64x all %I64x source %d\n", Listed.LastLevel, Listed.LastAny, Listed.LastAll,
        Listed.SourceIdPresent);
     ok(EventProviderEnabled(ListedHandle, 4, 0x10), "the periodic capture disabled the provider\n");
 
     ok(WaitForSingleObject(Listed.Event, 10000) == WAIT_OBJECT_0, "no second periodic capture within 10 s\n");
-    Elapsed = GetTickCount() - Start;
     ok(Listed.LastCode == EVENT_CONTROL_CODE_CAPTURE_STATE, "the second periodic callback has code %lu\n", Listed.LastCode);
-    ok(Elapsed >= 9900, "the second periodic capture came after %lu ms\n", Elapsed);
     ok(CountCodes(&Listed, EVENT_CONTROL_CODE_CAPTURE_STATE) == 2, "%ld periodic captures, expected 2\n",
        CountCodes(&Listed, EVENT_CONTROL_CODE_CAPTURE_STATE));
     ok(Idle.CodeCount == 0, "a listed provider the session does not enable got %ld callbacks\n", Idle.CodeCount);

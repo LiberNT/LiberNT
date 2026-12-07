@@ -162,11 +162,76 @@ typedef struct _E1000_CONTEXT_DESCRIPTOR
 #define E1000_TXD_CMD_IP        0x02000000  /* IP packet */
 #define E1000_TXD_CMD_TSE       0x04000000  /* TCP Seg enable */
 
+typedef struct _E1000_ADV_RECEIVE_DESCRIPTOR
+{
+    UINT64 Address;
+    ULONG StatusError;
+    USHORT Length;
+    USHORT Vlan;
+} E1000_ADV_RECEIVE_DESCRIPTOR, *PE1000_ADV_RECEIVE_DESCRIPTOR;
+
+typedef struct _E1000_ADV_TRANSMIT_DESCRIPTOR
+{
+    UINT64 Address;
+    ULONG CommandTypeLength;
+    ULONG OffloadStatus;
+} E1000_ADV_TRANSMIT_DESCRIPTOR, *PE1000_ADV_TRANSMIT_DESCRIPTOR;
+
 #pragma pack(pop)
 
 
 C_ASSERT(sizeof(E1000_RECEIVE_DESCRIPTOR) == 16);
 C_ASSERT(sizeof(E1000_TRANSMIT_DESCRIPTOR) == 16);
+C_ASSERT(sizeof(E1000_ADV_RECEIVE_DESCRIPTOR) == 16);
+C_ASSERT(sizeof(E1000_ADV_TRANSMIT_DESCRIPTOR) == 16);
+C_ASSERT(FIELD_OFFSET(E1000_ADV_TRANSMIT_DESCRIPTOR, OffloadStatus) == FIELD_OFFSET(E1000_TRANSMIT_DESCRIPTOR, Status));
+
+#define E1000_ADV_RXD_STAT_DD           0x00000001
+#define E1000_ADV_RXD_STAT_EOP          0x00000002
+#define E1000_ADV_RXD_ERR_RXE           0x80000000
+
+#define E1000_ADV_TXD_DTYP_DATA         0x00300000
+#define E1000_ADV_TXD_DCMD_EOP          0x01000000
+#define E1000_ADV_TXD_DCMD_IFCS         0x02000000
+#define E1000_ADV_TXD_DCMD_RS           0x08000000
+#define E1000_ADV_TXD_DCMD_DEXT         0x20000000
+#define E1000_ADV_TXD_PAYLEN_SHIFT      14
+
+#define E1000_REG_IGC_ICR               0x1500
+#define E1000_REG_IGC_ICS               0x1504
+#define E1000_REG_IGC_IMS               0x1508
+#define E1000_REG_IGC_IMC               0x150C
+#define E1000_REG_IGC_IAM               0x1510
+#define E1000_REG_IGC_GPIE              0x1514
+#define E1000_REG_IGC_EIMS              0x1524
+#define E1000_REG_IGC_EIMC              0x1528
+#define E1000_REG_IGC_EIAC              0x152C
+#define E1000_REG_IGC_EIAM              0x1530
+#define E1000_REG_IGC_IVAR0             0x1700
+#define E1000_REG_IGC_IVAR_MISC         0x1740
+#define E1000_REG_IGC_PHPM              0x0E14
+#define E1000_REG_IGC_SRRCTL            0x280C
+#define E1000_REG_IGC_RXDCTL            0x2828
+
+#define E1000_IGC_CTRL_DEV_RST          0x20000000
+#define E1000_IGC_GPIE_NSICR            0x00000001
+#define E1000_IGC_GPIE_MSIX_MODE        0x00000010
+#define E1000_IGC_GPIE_EIAME            0x40000000
+#define E1000_IGC_GPIE_PBA              0x80000000
+#define E1000_IGC_IVAR_VALID            0x80
+#define E1000_IGC_MSIX_VECTOR0          0x00000001
+#define E1000_IGC_STATUS_SPEED_2500     0x00400000
+#define E1000_IGC_PHPM_GO_LINKD         0x00000020
+#define E1000_IGC_EECD_AUTO_RD          0x00000200
+#define E1000_IGC_CTRL_EXT_DRV_LOAD     0x10000000
+#define E1000_IGC_SRRCTL_BSIZEPKT_MASK  0x0000007F
+#define E1000_IGC_SRRCTL_BSIZEPKT_2K    0x00000002
+#define E1000_IGC_SRRCTL_DESCTYPE_MASK  0x0E000000
+#define E1000_IGC_SRRCTL_DESCTYPE_ADV1  0x02000000
+#define E1000_IGC_DCTL_ENABLE           0x02000000
+#define E1000_IGC_DCTL_THRESHOLD_MASK   0x001F1F1F
+#define E1000_IGC_RXDCTL_THRESHOLDS     (8 | (8 << 8) | (4 << 16))
+#define E1000_IGC_TXDCTL_THRESHOLDS     (8 | (1 << 8))
 
 
 /* Descriptor ring sizes - increased from 128 for better performance

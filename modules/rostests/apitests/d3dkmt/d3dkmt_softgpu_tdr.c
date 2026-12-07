@@ -299,3 +299,124 @@ cleanup:
     TdrTeardown(&Hung);
     CloseAdapter(hAdapter);
 }
+
+static BOOL TdrWriteHeld(volatile UINT64 *Data, UINT64 Value)
+{
+    BOOL Written = FALSE;
+
+    _SEH2_TRY
+    {
+        *Data = Value;
+        Written = (*Data == Value);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Written = FALSE;
+    }
+    _SEH2_END;
+    return Written;
+}
+
+START_TEST(softgpu_tdr_held_lock)
+{
+    static const ULONG HangOp = SOFTGPU_CMD_OP_WAIT_FENCE;
+    static const UINT64 HangValue = 2;
+    D3DKMT_HANDLE hAdapter;
+    TDR_CONTEXT Hung = {0};
+    D3DKMT_CREATEALLOCATION ca = {0};
+    D3DDDI_ALLOCATIONINFO ai = {0};
+    D3DKMT_LOCK2 lock = {0};
+    D3DKMT_UNLOCK2 unlock = {0};
+    D3DKMT_DESTROYALLOCATION da = {0};
+    D3DKMT_HANDLE hHeld = 0;
+    D3DKMT_DEVICEEXECUTION_STATE state = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    DWORD start, elapsed;
+    NTSTATUS status;
+
+    QueryAdapter = (PFND3DKMT_QUERYADAPTERINFO)LoadD3DKMTProc("D3DKMTQueryAdapterInfo");
+    CreateDevice = (PFND3DKMT_CREATEDEVICE)LoadD3DKMTProc("D3DKMTCreateDevice");
+    CreateContext = (PFND3DKMT_CREATECONTEXT)LoadD3DKMTProc("D3DKMTCreateContext");
+    DestroyContext = (PFND3DKMT_DESTROYCONTEXT)LoadD3DKMTProc("D3DKMTDestroyContext");
+    Render = (PFND3DKMT_RENDER)LoadD3DKMTProc("D3DKMTRender");
+    CreateAlloc = (PFND3DKMT_CREATEALLOCATION)LoadD3DKMTProc("D3DKMTCreateAllocation");
+    DestroyAlloc = (PFND3DKMT_DESTROYALLOCATION)LoadD3DKMTProc("D3DKMTDestroyAllocation");
+    Lock = (PFND3DKMT_LOCK2)LoadD3DKMTProc("D3DKMTLock2");
+    Unlock = (PFND3DKMT_UNLOCK2)LoadD3DKMTProc("D3DKMTUnlock2");
+    WaitLock = (PFND3DKMT_LOCK)LoadD3DKMTProc("D3DKMTLock");
+    WaitUnlock = (PFND3DKMT_UNLOCK)LoadD3DKMTProc("D3DKMTUnlock");
+    GetState = (PFND3DKMT_GETDEVICESTATE)LoadD3DKMTProc("D3DKMTGetDeviceState");
+    if (!QueryAdapter || !CreateDevice || !CreateContext || !DestroyContext || !Render || !CreateAlloc ||
+        !DestroyAlloc || !Lock || !Unlock || !WaitLock || !WaitUnlock || !GetState)
+    {
+        skip("render-path entry points not exported\n");
+        return;
+    }
+
+    hAdapter = OpenAdapterFromDisplay1();
+    if (!hAdapter)
+    {
+        skip("No adapter on \\\\.\\DISPLAY1\n");
+        return;
+    }
+    if (!IsSoftGpu(hAdapter))
+    {
+        skip("This test requires the LiberNT software GPU\n");
+        goto cleanup;
+    }
+
+    if (!TdrSetup(hAdapter, &Hung))
+        goto cleanup;
+    if (!TdrSignalAndWait(&Hung, 1))
+        goto cleanup;
+
+    ca.hDevice = Hung.hDevice;
+    ca.NumAllocations = 1;
+    ca.pAllocationInfo = &ai;
+    status = CreateAlloc(&ca);
+    ok_succeeded(status, "CreateAllocation of the held allocation: 0x%08lx\n", status);
+    if (!NT_SUCCESS(status))
+        goto cleanup;
+    hHeld = ai.hAllocation;
+
+    lock.hDevice = Hung.hDevice;
+    lock.hAllocation = hHeld;
+    status = Lock(&lock);
+    ok_succeeded(status, "Lock of the held allocation: 0x%08lx\n", status);
+    if (!NT_SUCCESS(status))
+        goto cleanup;
+    ok(TdrWriteHeld(lock.pData, 0x1111), "the held lock is not writable before the timeout\n");
+
+    status = TdrRenderFences(&Hung, &HangOp, &HangValue, 1);
+    ok_succeeded(status, "Render of the unsatisfiable wait: 0x%08lx\n", status);
+    if (!NT_SUCCESS(status))
+        goto unlock;
+
+    start = GetTickCount();
+    do
+    {
+        Sleep(100);
+        state = TdrExecutionState(Hung.hDevice);
+        elapsed = GetTickCount() - start;
+    } while ((state == D3DKMT_DEVICEEXECUTION_ACTIVE || state == D3DKMT_DEVICEEXECUTION_RESET) &&
+             elapsed < TDR_WAIT_MS);
+    ok(state == D3DKMT_DEVICEEXECUTION_HUNG,
+       "device with a never-completing packet is in state %d after %lu ms\n", state, elapsed);
+
+    ok(TdrWriteHeld(lock.pData, 0x2222), "the pointer of a lock held across the recovery faults\n");
+
+unlock:
+    unlock.hDevice = Hung.hDevice;
+    unlock.hAllocation = hHeld;
+    Unlock(&unlock);
+
+cleanup:
+    if (hHeld)
+    {
+        da.hDevice = Hung.hDevice;
+        da.AllocationCount = 1;
+        da.phAllocationList = &hHeld;
+        DestroyAlloc(&da);
+    }
+    TdrTeardown(&Hung);
+    CloseAdapter(hAdapter);
+}

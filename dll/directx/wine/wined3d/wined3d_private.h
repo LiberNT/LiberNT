@@ -3177,8 +3177,8 @@ static inline struct wined3d_device_no3d *wined3d_device_no3d(struct wined3d_dev
     return CONTAINING_RECORD(device, struct wined3d_device_no3d, d);
 }
 
-#define WINED3D_ALLOCATOR_CHUNK_SIZE        (64 * 1024 * 1024)
-#define WINED3D_ALLOCATOR_CHUNK_ORDER_COUNT 15
+#define WINED3D_ALLOCATOR_CHUNK_SIZE        (4 * 1024 * 1024)
+#define WINED3D_ALLOCATOR_CHUNK_ORDER_COUNT 11
 #define WINED3D_ALLOCATOR_MIN_BLOCK_SIZE    (WINED3D_ALLOCATOR_CHUNK_SIZE >> (WINED3D_ALLOCATOR_CHUNK_ORDER_COUNT - 1))
 #define WINED3D_SLAB_BO_MIN_OBJECT_ALIGN    16
 #define WINED3D_RETIRED_BO_SIZE_THRESHOLD   (64 * 1024 * 1024)
@@ -3434,6 +3434,7 @@ struct wined3d_texture
     unsigned int download_count;
     unsigned int sysmem_count;
     unsigned int lod;
+    float min_lod;
     uint32_t flags;
     DWORD update_map_binding;
 #ifdef __REACTOS__
@@ -3680,11 +3681,7 @@ enum wined3d_cs_queue_id
 };
 
 #define WINED3D_CS_QUERY_POLL_INTERVAL  100u
-#if defined(_WIN64)
-#define WINED3D_CS_QUEUE_SIZE           0x1000000u
-#else
 #define WINED3D_CS_QUEUE_SIZE           0x400000u
-#endif
 #define WINED3D_CS_SPIN_COUNT           2000u
 /* How long to wait for commands when there are active queries, in µs. */
 #define WINED3D_CS_COMMAND_WAIT_WITH_QUERIES_TIMEOUT 100
@@ -3693,6 +3690,7 @@ enum wined3d_cs_queue_id
 #define WINED3D_CS_QUEUE_MASK           (WINED3D_CS_QUEUE_SIZE - 1)
 
 C_ASSERT(!(WINED3D_CS_QUEUE_SIZE & (WINED3D_CS_QUEUE_SIZE - 1)));
+C_ASSERT(WINED3D_ALLOCATOR_MIN_BLOCK_SIZE == 4096);
 
 struct wined3d_cs_queue
 {
@@ -3810,6 +3808,8 @@ void wined3d_device_context_emit_draw(struct wined3d_device_context *context,
         bool indexed);
 void wined3d_device_context_emit_execute_command_list(struct wined3d_device_context *context,
         struct wined3d_command_list *list, bool restore_state);
+void wined3d_device_context_emit_set_resource_min_lod(struct wined3d_device_context *context,
+        struct wined3d_resource *resource, float min_lod);
 void wined3d_device_context_emit_generate_mipmaps(struct wined3d_device_context *context,
         struct wined3d_shader_resource_view *view);
 HRESULT wined3d_device_context_emit_map(struct wined3d_device_context *context,

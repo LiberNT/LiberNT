@@ -37,6 +37,61 @@ WaitForInstallAttempt(DEVINST Device, DWORD TimeoutMs, ULONG *Status, ULONG *Pro
     return FALSE;
 }
 
+static void
+TestClassWithoutDriver(DEVINST Root, ULONG Flags)
+{
+    static const WCHAR HardwareId[] = L"LNT_CLASS_WITHOUT_DRIVER\0";
+    static const WCHAR ClassGuid[] = L"{4d36e97d-e325-11ce-bfc1-08002be10318}";
+    WCHAR DeviceId[MAX_DEVICE_ID_LEN];
+    WCHAR InstanceId[MAX_DEVICE_ID_LEN];
+    ULONG Status = 0, Problem = 0;
+    DEVINST Phantom, Device;
+    CONFIGRET Result;
+    BOOL Attempted;
+
+    wcscpy(DeviceId, (Flags & CONFIGFLAG_REINSTALL) ? L"LNTCLASSREINSTALL" : L"LNTCLASSNODRIVER");
+    Result = CM_Create_DevInstW(&Phantom, DeviceId, Root, CM_CREATE_DEVINST_PHANTOM | CM_CREATE_DEVINST_GENERATE_ID);
+    ok(Result == CR_SUCCESS, "CM_Create_DevInstW(phantom) failed: cr %lu\n", Result);
+    if (Result != CR_SUCCESS)
+        return;
+
+    InstanceId[0] = UNICODE_NULL;
+    Result = CM_Get_Device_IDW(Phantom, InstanceId, ARRAYSIZE(InstanceId), 0);
+    ok(Result == CR_SUCCESS, "CM_Get_Device_IDW failed: cr %lu\n", Result);
+    Result = CM_Set_DevNode_Registry_PropertyW(Phantom, CM_DRP_HARDWAREID, HardwareId, sizeof(HardwareId), 0);
+    ok(Result == CR_SUCCESS, "CM_Set_DevNode_Registry_PropertyW(hardware ID) failed: cr %lu\n", Result);
+    Result = CM_Set_DevNode_Registry_PropertyW(Phantom, CM_DRP_CLASSGUID, ClassGuid, sizeof(ClassGuid), 0);
+    ok(Result == CR_SUCCESS, "CM_Set_DevNode_Registry_PropertyW(class) failed: cr %lu\n", Result);
+    if (Flags)
+    {
+        Result = CM_Set_DevNode_Registry_PropertyW(Phantom, CM_DRP_CONFIGFLAGS, &Flags, sizeof(Flags), 0);
+        ok(Result == CR_SUCCESS, "CM_Set_DevNode_Registry_PropertyW(flags) failed: cr %lu\n", Result);
+    }
+
+    Result = CM_Create_DevInstW(&Device, InstanceId, Root, CM_CREATE_DEVINST_NORMAL);
+    ok(Result == CR_SUCCESS, "CM_Create_DevInstW(%ls) failed: cr %lu\n", InstanceId, Result);
+    if (Result == CR_SUCCESS)
+    {
+        Attempted = WaitForInstallAttempt(Device, 10000, &Status, &Problem);
+        ok(CMP_WaitNoPendingInstallEvents(5000) == WAIT_OBJECT_0, "%ls: an installation is still pending\n", InstanceId);
+        CM_Get_DevNode_Status(&Status, &Problem, Device, 0);
+        ok(!(Status & DN_STARTED), "%ls: a device without a driver started, status 0x%lx\n", InstanceId, Status);
+        if (Flags & CONFIGFLAG_REINSTALL)
+        {
+            ok(Attempted, "%ls: a device marked for reinstall reports no problem\n", InstanceId);
+            ok((Status & DN_HAS_PROBLEM) && (Problem == CM_PROB_REINSTALL || Problem == CM_PROB_FAILED_INSTALL),
+               "%ls: status 0x%lx problem %lu, expected problem %u or %u\n", InstanceId, Status, Problem,
+               CM_PROB_REINSTALL, CM_PROB_FAILED_INSTALL);
+            ok(GetConfigFlags(Device) & (CONFIGFLAG_REINSTALL | CONFIGFLAG_FAILEDINSTALL),
+               "%ls: flags 0x%lx lost the pending reinstall\n", InstanceId, GetConfigFlags(Device));
+        }
+        trace("%ls: status 0x%lx problem %lu flags 0x%lx\n", InstanceId, Status, Problem, GetConfigFlags(Device));
+    }
+
+    Result = CM_Uninstall_DevNode(Phantom, 0);
+    ok(Result == CR_SUCCESS, "CM_Uninstall_DevNode failed: cr %lu\n", Result);
+}
+
 START_TEST(NewDeviceInstall)
 {
     static const WCHAR HardwareId[] = L"LNT_NEW_DEVICE_WITHOUT_DRIVER\0";
@@ -90,4 +145,7 @@ START_TEST(NewDeviceInstall)
 
     Result = CM_Uninstall_DevNode(Phantom, 0);
     ok(Result == CR_SUCCESS, "CM_Uninstall_DevNode failed: cr %lu\n", Result);
+
+    TestClassWithoutDriver(Root, 0);
+    TestClassWithoutDriver(Root, CONFIGFLAG_REINSTALL);
 }

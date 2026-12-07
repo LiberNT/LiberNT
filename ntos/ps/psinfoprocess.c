@@ -838,7 +838,8 @@ NtQueryInformationProcess(
         ProcessInformationClass == ProcessCommandLineInformation ||
         ProcessInformationClass == ProcessPowerThrottlingState ||
         ProcessInformationClass == ProcessInPrivate ||
-        ProcessInformationClass == ProcessWow64Information)
+        ProcessInformationClass == ProcessWow64Information ||
+        ProcessInformationClass == ProcessBreakOnTermination)
     {
         Access = PROCESS_QUERY_LIMITED_INFORMATION;
     }

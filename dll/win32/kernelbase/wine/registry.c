@@ -565,10 +565,12 @@ static NTSTATUS create_key( HKEY *retkey, HKEY root, UNICODE_STRING name, ULONG 
 }
 
 /* create one of the HKEY_* special root keys */
-static HKEY create_special_root_hkey( HKEY hkey, DWORD access )
+static HKEY create_special_root_hkey( HKEY hkey, DWORD access, BOOL *owned )
 {
     HKEY ret = 0;
     int idx = HandleToUlong(hkey) - HandleToUlong(HKEY_SPECIAL_ROOT_FIRST);
+
+    *owned = FALSE;
 
     if (HandleToUlong(hkey) == HandleToUlong(HKEY_CURRENT_USER))
     {
@@ -599,14 +601,19 @@ static HKEY create_special_root_hkey( HKEY hkey, DWORD access )
             NtClose( hkey );  /* somebody beat us to it */
     }
     else
+    {
         ret = hkey;
+        *owned = TRUE;
+    }
     return ret;
 }
 
-/* map the hkey from special root to normal key if necessary */
-static inline HKEY get_special_root_hkey( HKEY hkey )
+/* map the hkey from special root to normal key if necessary; an owned key is closed by the caller */
+static HKEY map_special_root_hkey( HKEY hkey, BOOL *owned )
 {
     unsigned int index = HandleToUlong(hkey) - HandleToUlong(HKEY_SPECIAL_ROOT_FIRST);
+
+    *owned = FALSE;
 
     switch (HandleToUlong(hkey))
     {
@@ -618,7 +625,7 @@ static inline HKEY get_special_root_hkey( HKEY hkey )
         case (LONG)(LONG_PTR)HKEY_DYN_DATA:
             if (special_root_keys[index])
                 return special_root_keys[index];
-            return create_special_root_hkey( hkey, MAXIMUM_ALLOWED );
+            return create_special_root_hkey( hkey, MAXIMUM_ALLOWED, owned );
 
         default:
             return hkey;
@@ -690,7 +697,7 @@ NTSTATUS WINAPI DisablePredefinedHandleTableInternal( HKEY hkey )
  *
  * See RegCreateKeyExA.
  */
-LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExW( HKEY hkey, LPCWSTR name, DWORD reserved, LPWSTR class,
+static LSTATUS RegCreateKeyExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD reserved, LPWSTR class,
                              DWORD options, REGSAM access, SECURITY_ATTRIBUTES *sa,
                              PHKEY retkey, LPDWORD dispos )
 {
@@ -698,7 +705,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExW( HKEY hkey, LPCWSTR name, DWORD
 
     if (!retkey) return ERROR_BADKEY;
     if (reserved) return ERROR_INVALID_PARAMETER;
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (IsHKCRKey( hkey ))
         return CreateHKCRKey( hkey, name, reserved, class, options, access, sa, retkey, dispos );
@@ -708,6 +715,18 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExW( HKEY hkey, LPCWSTR name, DWORD
     RtlInitUnicodeString( &classW, class );
 
     return RtlNtStatusToDosError( create_key( retkey, hkey, nameW, options, access, &classW, sa, dispos ) );
+}
+
+LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExW( HKEY hkey, LPCWSTR name, DWORD reserved, LPWSTR class,
+                             DWORD options, REGSAM access, SECURITY_ATTRIBUTES *sa,
+                             PHKEY retkey, LPDWORD dispos )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegCreateKeyExW_root( hkey, root, name, reserved, class, options, access, sa, retkey, dispos );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -734,7 +753,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExW( HKEY hkey, LPCWSTR name, DWORD
  * FIXME
  *  MAXIMUM_ALLOWED in access mask not supported by server
  */
-LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExA( HKEY hkey, LPCSTR name, DWORD reserved, LPSTR class,
+static LSTATUS RegCreateKeyExA_root( HKEY hkey, HKEY root, LPCSTR name, DWORD reserved, LPSTR class,
                              DWORD options, REGSAM access, SECURITY_ATTRIBUTES *sa,
                              PHKEY retkey, LPDWORD dispos )
 {
@@ -749,7 +768,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExA( HKEY hkey, LPCSTR name, DWORD 
         access = MAXIMUM_ALLOWED;  /* Win95 ignores the access mask */
         if (name && *name == '\\') name++; /* win9x,ME ignores one (and only one) beginning backslash */
     }
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     RtlInitAnsiString( &nameA, name );
     RtlInitAnsiString( &classA, class );
@@ -783,13 +802,25 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExA( HKEY hkey, LPCSTR name, DWORD 
     return RtlNtStatusToDosError( status );
 }
 
+LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExA( HKEY hkey, LPCSTR name, DWORD reserved, LPSTR class,
+                             DWORD options, REGSAM access, SECURITY_ATTRIBUTES *sa,
+                             PHKEY retkey, LPDWORD dispos )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegCreateKeyExA_root( hkey, root, name, reserved, class, options, access, sa, retkey, dispos );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 
 /******************************************************************************
  * RegOpenKeyExW   (kernelbase.@)
  *
  * See RegOpenKeyExA.
  */
-LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExW( HKEY hkey, LPCWSTR name, DWORD options, REGSAM access, PHKEY retkey )
+static LSTATUS RegOpenKeyExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD options, REGSAM access, PHKEY retkey )
 {
     UNICODE_STRING nameW;
 
@@ -821,7 +852,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExW( HKEY hkey, LPCWSTR name, DWORD o
 
     if (!retkey) return ERROR_INVALID_PARAMETER;
     *retkey = NULL;
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (IsHKCRKey( hkey ))
         return OpenHKCRKey( hkey, name, options, access, retkey );
@@ -829,6 +860,16 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExW( HKEY hkey, LPCWSTR name, DWORD o
 
     RtlInitUnicodeString( &nameW, name );
     return RtlNtStatusToDosError( open_key( retkey, hkey, &nameW, options, access, FALSE ) );
+}
+
+LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExW( HKEY hkey, LPCWSTR name, DWORD options, REGSAM access, PHKEY retkey )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegOpenKeyExW_root( hkey, root, name, options, access, retkey );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -852,7 +893,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExW( HKEY hkey, LPCWSTR name, DWORD o
  *  Unlike RegCreateKeyExA(), this function will not create the key if it
  *  does not exist.
  */
-LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExA( HKEY hkey, LPCSTR name, DWORD options, REGSAM access, PHKEY retkey )
+static LSTATUS RegOpenKeyExA_root( HKEY hkey, HKEY root, LPCSTR name, DWORD options, REGSAM access, PHKEY retkey )
 {
     STRING nameA;
     NTSTATUS status;
@@ -872,7 +913,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExA( HKEY hkey, LPCSTR name, DWORD op
         if (HandleToUlong(hkey) == HandleToUlong(HKEY_CLASSES_ROOT) && name && *name == '\\') name++;
     }
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     RtlInitAnsiString( &nameA, name );
 #ifdef __REACTOS__
@@ -897,6 +938,16 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExA( HKEY hkey, LPCSTR name, DWORD op
         status = open_key( retkey, hkey, &nameW, options, access, FALSE );
     }
     return RtlNtStatusToDosError( status );
+}
+
+LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExA( HKEY hkey, LPCSTR name, DWORD options, REGSAM access, PHKEY retkey )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegOpenKeyExA_root( hkey, root, name, options, access, retkey );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -980,7 +1031,7 @@ LSTATUS WINAPI RegOpenCurrentUser( REGSAM access, PHKEY retkey )
  *  Failure: System error code. If there are no more subkeys available, the
  *           function returns ERROR_NO_MORE_ITEMS.
  */
-LSTATUS WINAPI RegEnumKeyExW( HKEY hkey, DWORD index, LPWSTR name, LPDWORD name_len,
+static LSTATUS RegEnumKeyExW_root( HKEY hkey, HKEY root, DWORD index, LPWSTR name, LPDWORD name_len,
                            LPDWORD reserved, LPWSTR class, LPDWORD class_len, FILETIME *ft )
 {
     NTSTATUS status;
@@ -992,7 +1043,7 @@ LSTATUS WINAPI RegEnumKeyExW( HKEY hkey, DWORD index, LPWSTR name, LPDWORD name_
            name_len ? *name_len : 0, reserved, class, class_len, ft );
 
     if (reserved) return ERROR_INVALID_PARAMETER;
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (IsHKCRKey( hkey ))
         return EnumHKCRKey( hkey, index, name, name_len, reserved, class, class_len, ft );
@@ -1042,13 +1093,24 @@ LSTATUS WINAPI RegEnumKeyExW( HKEY hkey, DWORD index, LPWSTR name, LPDWORD name_
     return RtlNtStatusToDosError( status );
 }
 
+LSTATUS WINAPI RegEnumKeyExW( HKEY hkey, DWORD index, LPWSTR name, LPDWORD name_len,
+                           LPDWORD reserved, LPWSTR class, LPDWORD class_len, FILETIME *ft )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegEnumKeyExW_root( hkey, root, index, name, name_len, reserved, class, class_len, ft );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 
 /******************************************************************************
  * RegEnumKeyExA   (kernelbase.@)
  *
  * See RegEnumKeyExW.
  */
-LSTATUS WINAPI RegEnumKeyExA( HKEY hkey, DWORD index, LPSTR name, LPDWORD name_len,
+static LSTATUS RegEnumKeyExA_root( HKEY hkey, HKEY root, DWORD index, LPSTR name, LPDWORD name_len,
                            LPDWORD reserved, LPSTR class, LPDWORD class_len, FILETIME *ft )
 {
     NTSTATUS status;
@@ -1060,7 +1122,7 @@ LSTATUS WINAPI RegEnumKeyExA( HKEY hkey, DWORD index, LPSTR name, LPDWORD name_l
            name_len ? *name_len : 0, reserved, class, class_len, ft );
 
     if (reserved) return ERROR_INVALID_PARAMETER;
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     status = NtEnumerateKey( hkey, index, KeyNodeInformation,
                              buffer, sizeof(buffer), &total_size );
@@ -1110,6 +1172,17 @@ LSTATUS WINAPI RegEnumKeyExA( HKEY hkey, DWORD index, LPSTR name, LPDWORD name_l
     return RtlNtStatusToDosError( status );
 }
 
+LSTATUS WINAPI RegEnumKeyExA( HKEY hkey, DWORD index, LPSTR name, LPDWORD name_len,
+                           LPDWORD reserved, LPSTR class, LPDWORD class_len, FILETIME *ft )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegEnumKeyExA_root( hkey, root, index, name, name_len, reserved, class, class_len, ft );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 
 /******************************************************************************
  * RegQueryInfoKeyW   (kernelbase.@)
@@ -1140,7 +1213,7 @@ LSTATUS WINAPI RegEnumKeyExA( HKEY hkey, DWORD index, LPSTR name, LPDWORD name_l
  *  - both allow class to be NULL and class_len to be NULL
  *    (it's hard to test validity, so test !NULL instead)
  */
-LSTATUS WINAPI RegQueryInfoKeyW( HKEY hkey, LPWSTR class, LPDWORD class_len, LPDWORD reserved,
+static LSTATUS RegQueryInfoKeyW_root( HKEY hkey, HKEY root, LPWSTR class, LPDWORD class_len, LPDWORD reserved,
                                  LPDWORD subkeys, LPDWORD max_subkey, LPDWORD max_class,
                                  LPDWORD values, LPDWORD max_value, LPDWORD max_data,
                                  LPDWORD security, FILETIME *modif )
@@ -1168,7 +1241,7 @@ LSTATUS WINAPI RegQueryInfoKeyW( HKEY hkey, LPWSTR class, LPDWORD class_len, LPD
         if (modif) modif->dwLowDateTime = modif->dwHighDateTime = 0;
         return ERROR_SUCCESS;
     }
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (IsHKCRKey( hkey ))
         return QueryInfoHKCRKey( hkey, class, class_len, reserved, subkeys, max_subkey, max_class,
@@ -1235,6 +1308,19 @@ LSTATUS WINAPI RegQueryInfoKeyW( HKEY hkey, LPWSTR class, LPDWORD class_len, LPD
     return RtlNtStatusToDosError( status );
 }
 
+LSTATUS WINAPI RegQueryInfoKeyW( HKEY hkey, LPWSTR class, LPDWORD class_len, LPDWORD reserved,
+                                 LPDWORD subkeys, LPDWORD max_subkey, LPDWORD max_class,
+                                 LPDWORD values, LPDWORD max_value, LPDWORD max_data,
+                                 LPDWORD security, FILETIME *modif )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegQueryInfoKeyW_root( hkey, root, class, class_len, reserved, subkeys, max_subkey, max_class, values, max_value, max_data, security, modif );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 
 /******************************************************************************
  * RegQueryInfoKeyA   (kernelbase.@)
@@ -1260,7 +1346,7 @@ LSTATUS WINAPI RegQueryInfoKeyW( HKEY hkey, LPWSTR class, LPDWORD class_len, LPD
  *   Success: ERROR_SUCCESS
  *   Failure: nonzero error code from Winerror.h
  */
-LSTATUS WINAPI RegQueryInfoKeyA( HKEY hkey, LPSTR class, LPDWORD class_len, LPDWORD reserved,
+static LSTATUS RegQueryInfoKeyA_root( HKEY hkey, HKEY root, LPSTR class, LPDWORD class_len, LPDWORD reserved,
                               LPDWORD subkeys, LPDWORD max_subkey, LPDWORD max_class,
                               LPDWORD values, LPDWORD max_value, LPDWORD max_data,
                               LPDWORD security, FILETIME *modif )
@@ -1288,7 +1374,7 @@ LSTATUS WINAPI RegQueryInfoKeyA( HKEY hkey, LPSTR class, LPDWORD class_len, LPDW
         if (modif) modif->dwLowDateTime = modif->dwHighDateTime = 0;
         return ERROR_SUCCESS;
     }
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (security) *security = 0;
 #endif
@@ -1357,6 +1443,19 @@ LSTATUS WINAPI RegQueryInfoKeyA( HKEY hkey, LPSTR class, LPDWORD class_len, LPDW
     return RtlNtStatusToDosError( status );
 }
 
+LSTATUS WINAPI RegQueryInfoKeyA( HKEY hkey, LPSTR class, LPDWORD class_len, LPDWORD reserved,
+                              LPDWORD subkeys, LPDWORD max_subkey, LPDWORD max_class,
+                              LPDWORD values, LPDWORD max_value, LPDWORD max_data,
+                              LPDWORD security, FILETIME *modif )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegQueryInfoKeyA_root( hkey, root, class, class_len, reserved, subkeys, max_subkey, max_class, values, max_value, max_data, security, modif );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 /******************************************************************************
  * RegCloseKey   (kernelbase.@)
  *
@@ -1380,14 +1479,14 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCloseKey( HKEY hkey )
 /******************************************************************************
  * RegDeleteKeyExW   (kernelbase.@)
  */
-LSTATUS WINAPI RegDeleteKeyExW( HKEY hkey, LPCWSTR name, REGSAM access, DWORD reserved )
+static LSTATUS RegDeleteKeyExW_root( HKEY hkey, HKEY root, LPCWSTR name, REGSAM access, DWORD reserved )
 {
     DWORD ret;
     HKEY tmp;
 
     if (!name) return ERROR_INVALID_PARAMETER;
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     access &= KEY_WOW64_64KEY | KEY_WOW64_32KEY;
     if (!(ret = RegOpenKeyExW( hkey, name, 0, access | DELETE, &tmp )))
@@ -1399,18 +1498,28 @@ LSTATUS WINAPI RegDeleteKeyExW( HKEY hkey, LPCWSTR name, REGSAM access, DWORD re
     return ret;
 }
 
+LSTATUS WINAPI RegDeleteKeyExW( HKEY hkey, LPCWSTR name, REGSAM access, DWORD reserved )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegDeleteKeyExW_root( hkey, root, name, access, reserved );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 
 /******************************************************************************
  * RegDeleteKeyExA   (kernelbase.@)
  */
-LSTATUS WINAPI RegDeleteKeyExA( HKEY hkey, LPCSTR name, REGSAM access, DWORD reserved )
+static LSTATUS RegDeleteKeyExA_root( HKEY hkey, HKEY root, LPCSTR name, REGSAM access, DWORD reserved )
 {
     DWORD ret;
     HKEY tmp;
 
     if (!name) return ERROR_INVALID_PARAMETER;
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     access &= KEY_WOW64_64KEY | KEY_WOW64_32KEY;
     if (!(ret = RegOpenKeyExA( hkey, name, 0, access | DELETE, &tmp )))
@@ -1432,6 +1541,16 @@ LSTATUS WINAPI RegDeleteKeyExA( HKEY hkey, LPCSTR name, REGSAM access, DWORD res
     return ret;
 }
 
+LSTATUS WINAPI RegDeleteKeyExA( HKEY hkey, LPCSTR name, REGSAM access, DWORD reserved )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegDeleteKeyExA_root( hkey, root, name, access, reserved );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 /******************************************************************************
  * RegSetValueExW   (kernelbase.@)
  *
@@ -1449,7 +1568,7 @@ LSTATUS WINAPI RegDeleteKeyExA( HKEY hkey, LPCSTR name, REGSAM access, DWORD res
  *  Success: ERROR_SUCCESS
  *  Failure: Error code
  */
-LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExW( HKEY hkey, LPCWSTR name, DWORD reserved,
+static LSTATUS RegSetValueExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD reserved,
                                                  DWORD type, const BYTE *data, DWORD count )
 {
     UNICODE_STRING nameW;
@@ -1470,7 +1589,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExW( HKEY hkey, LPCWSTR name, DWORD 
         HandleToUlong(hkey) == HandleToUlong(HKEY_PERFORMANCE_NLSTEXT))
         return ERROR_BADKEY;
 #endif
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (IsHKCRKey( hkey ))
         return SetHKCRValue( hkey, name, reserved, type, data, count );
@@ -1478,6 +1597,17 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExW( HKEY hkey, LPCWSTR name, DWORD 
 
     RtlInitUnicodeString( &nameW, name );
     return RtlNtStatusToDosError( NtSetValueKey( hkey, &nameW, 0, type, data, count ) );
+}
+
+LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExW( HKEY hkey, LPCWSTR name, DWORD reserved,
+                                                 DWORD type, const BYTE *data, DWORD count )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegSetValueExW_root( hkey, root, name, reserved, type, data, count );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -1490,7 +1620,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExW( HKEY hkey, LPCWSTR name, DWORD 
  *  win95 does not care about count for REG_SZ and finds out the len by itself (js)
  *  NT does definitely care (aj)
  */
-LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExA( HKEY hkey, LPCSTR name, DWORD reserved, DWORD type,
+static LSTATUS RegSetValueExA_root( HKEY hkey, HKEY root, LPCSTR name, DWORD reserved, DWORD type,
                                                  const BYTE *data, DWORD count )
 {
     ANSI_STRING nameA;
@@ -1517,7 +1647,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExA( HKEY hkey, LPCSTR name, DWORD r
         HandleToUlong(hkey) == HandleToUlong(HKEY_PERFORMANCE_NLSTEXT))
         return ERROR_BADKEY;
 #endif
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     if (is_string( type )) /* need to convert to Unicode */
     {
@@ -1546,6 +1676,17 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExA( HKEY hkey, LPCSTR name, DWORD r
     }
     HeapFree( GetProcessHeap(), 0, dataW );
     return RtlNtStatusToDosError( status );
+}
+
+LSTATUS WINAPI DECLSPEC_HOTPATCH RegSetValueExA( HKEY hkey, LPCSTR name, DWORD reserved, DWORD type,
+                                                 const BYTE *data, DWORD count )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegSetValueExA_root( hkey, root, name, reserved, type, data, count );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -1953,7 +2094,7 @@ static DWORD query_perf_data( const WCHAR *query, DWORD *type, void *data, DWORD
  *
  * See RegQueryValueExA.
  */
-LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExW( HKEY hkey, LPCWSTR name, LPDWORD reserved, LPDWORD type,
+static LSTATUS RegQueryValueExW_root( HKEY hkey, HKEY root, LPCWSTR name, LPDWORD reserved, LPDWORD type,
                                                    LPBYTE data, LPDWORD count )
 {
     NTSTATUS status;
@@ -1972,7 +2113,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExW( HKEY hkey, LPCWSTR name, LPDW
     if (is_perf_key( hkey ))
         return query_perf_data( name, type, data, count, TRUE );
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (IsHKCRKey( hkey ))
         return QueryHKCRValue( hkey, name, reserved, type, data, count );
@@ -2030,6 +2171,17 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExW( HKEY hkey, LPCWSTR name, LPDW
     return RtlNtStatusToDosError(status);
 }
 
+LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExW( HKEY hkey, LPCWSTR name, LPDWORD reserved, LPDWORD type,
+                                                   LPBYTE data, LPDWORD count )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegQueryValueExW_root( hkey, root, name, reserved, type, data, count );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 
 /******************************************************************************
  * RegQueryValueExA   (kernelbase.@)
@@ -2054,7 +2206,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExW( HKEY hkey, LPCWSTR name, LPDW
  *   MSDN states that if data is too small it is partially filled. In reality
  *   it remains untouched.
  */
-LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExA( HKEY hkey, LPCSTR name, LPDWORD reserved,
+static LSTATUS RegQueryValueExA_root( HKEY hkey, HKEY root, LPCSTR name, LPDWORD reserved,
                                                    LPDWORD type, LPBYTE data, LPDWORD count )
 {
     NTSTATUS status;
@@ -2069,7 +2221,7 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExA( HKEY hkey, LPCSTR name, LPDWO
           hkey, debugstr_a(name), reserved, type, data, count, count ? *count : 0 );
 
     if ((data && !count) || reserved) return ERROR_INVALID_PARAMETER;
-    if (!(hkey = get_special_root_hkey( hkey )))
+    if (!(hkey = root))
         return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (IsHKCRKey( hkey ))
@@ -2165,6 +2317,17 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExA( HKEY hkey, LPCSTR name, LPDWO
     if (buf_ptr != buffer) HeapFree( GetProcessHeap(), 0, buf_ptr );
     RtlFreeUnicodeString( &nameW );
     return RtlNtStatusToDosError(status);
+}
+
+LSTATUS WINAPI DECLSPEC_HOTPATCH RegQueryValueExA( HKEY hkey, LPCSTR name, LPDWORD reserved,
+                                                   LPDWORD type, LPBYTE data, LPDWORD count )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegQueryValueExA_root( hkey, root, name, reserved, type, data, count );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -2509,7 +2672,7 @@ LSTATUS WINAPI RegGetValueA( HKEY hKey, LPCSTR pszSubKey, LPCSTR pszValue,
  *  Success: ERROR_SUCCESS
  *  Failure: nonzero error code from Winerror.h
  */
-LSTATUS WINAPI RegEnumValueW( HKEY hkey, DWORD index, LPWSTR value, LPDWORD val_count,
+static LSTATUS RegEnumValueW_root( HKEY hkey, HKEY root, DWORD index, LPWSTR value, LPDWORD val_count,
                               LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD count )
 {
     NTSTATUS status;
@@ -2524,7 +2687,7 @@ LSTATUS WINAPI RegEnumValueW( HKEY hkey, DWORD index, LPWSTR value, LPDWORD val_
     if ((data && !count) || reserved || !value || !val_count)
         return ERROR_INVALID_PARAMETER;
     if (is_perf_key( hkey )) return ERROR_MORE_DATA;
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (IsHKCRKey( hkey ))
         return EnumHKCRValue( hkey, index, value, val_count, reserved, type, data, count );
@@ -2585,13 +2748,24 @@ LSTATUS WINAPI RegEnumValueW( HKEY hkey, DWORD index, LPWSTR value, LPDWORD val_
     return RtlNtStatusToDosError(status);
 }
 
+LSTATUS WINAPI RegEnumValueW( HKEY hkey, DWORD index, LPWSTR value, LPDWORD val_count,
+                              LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD count )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegEnumValueW_root( hkey, root, index, value, val_count, reserved, type, data, count );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 
 /******************************************************************************
  * RegEnumValueA   (kernelbase.@)
  *
  * See RegEnumValueW.
  */
-LSTATUS WINAPI RegEnumValueA( HKEY hkey, DWORD index, LPSTR value, LPDWORD val_count,
+static LSTATUS RegEnumValueA_root( HKEY hkey, HKEY root, DWORD index, LPSTR value, LPDWORD val_count,
                               LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD count )
 {
     NTSTATUS status;
@@ -2611,7 +2785,7 @@ LSTATUS WINAPI RegEnumValueA( HKEY hkey, DWORD index, LPSTR value, LPDWORD val_c
     if ((data && !count) || reserved || !value || !val_count)
         return ERROR_INVALID_PARAMETER;
     if (is_perf_key( hkey )) return ERROR_MORE_DATA;
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifdef __REACTOS__
     if (IsHKCRKey( hkey ))
     {
@@ -2727,6 +2901,17 @@ LSTATUS WINAPI RegEnumValueA( HKEY hkey, DWORD index, LPSTR value, LPDWORD val_c
     return RtlNtStatusToDosError(status);
 }
 
+LSTATUS WINAPI RegEnumValueA( HKEY hkey, DWORD index, LPSTR value, LPDWORD val_count,
+                              LPDWORD reserved, LPDWORD type, LPBYTE data, LPDWORD count )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegEnumValueA_root( hkey, root, index, value, val_count, reserved, type, data, count );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 /******************************************************************************
  * RegDeleteValueW   (kernelbase.@)
  *
@@ -2758,13 +2943,13 @@ LSTATUS WINAPI RegDeleteValueA( HKEY hkey, LPCSTR name )
 /******************************************************************************
  * RegDeleteKeyValueW   (kernelbase.@)
  */
-LONG WINAPI RegDeleteKeyValueW( HKEY hkey, LPCWSTR subkey, LPCWSTR name )
+static LONG RegDeleteKeyValueW_root( HKEY hkey, HKEY root, LPCWSTR subkey, LPCWSTR name )
 {
     UNICODE_STRING nameW;
     HKEY hsubkey = 0;
     LONG ret;
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     if (subkey)
     {
@@ -2784,17 +2969,27 @@ LONG WINAPI RegDeleteKeyValueW( HKEY hkey, LPCWSTR subkey, LPCWSTR name )
     return ret;
 }
 
+LONG WINAPI RegDeleteKeyValueW( HKEY hkey, LPCWSTR subkey, LPCWSTR name )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LONG ret = RegDeleteKeyValueW_root( hkey, root, subkey, name );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 /******************************************************************************
  * RegDeleteKeyValueA   (kernelbase.@)
  */
-LONG WINAPI RegDeleteKeyValueA( HKEY hkey, LPCSTR subkey, LPCSTR name )
+static LONG RegDeleteKeyValueA_root( HKEY hkey, HKEY root, LPCSTR subkey, LPCSTR name )
 {
     UNICODE_STRING nameW;
     HKEY hsubkey = 0;
     ANSI_STRING nameA;
     NTSTATUS status;
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     if (subkey)
     {
@@ -2815,6 +3010,16 @@ LONG WINAPI RegDeleteKeyValueA( HKEY hkey, LPCSTR subkey, LPCSTR name )
     return RtlNtStatusToDosError( status );
 }
 
+LONG WINAPI RegDeleteKeyValueA( HKEY hkey, LPCSTR subkey, LPCSTR name )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LONG ret = RegDeleteKeyValueA_root( hkey, root, subkey, name );
+
+    if (owned) NtClose( root );
+    return ret;
+}
+
 /******************************************************************************
  * RegLoadKeyW   (kernelbase.@)
  *
@@ -2830,13 +3035,13 @@ LONG WINAPI RegDeleteKeyValueA( HKEY hkey, LPCSTR subkey, LPCSTR name )
  *  Success: ERROR_SUCCESS
  *  Failure: nonzero error code from Winerror.h
  */
-LSTATUS WINAPI RegLoadKeyW( HKEY hkey, LPCWSTR subkey, LPCWSTR filename )
+static LSTATUS RegLoadKeyW_root( HKEY hkey, HKEY root, LPCWSTR subkey, LPCWSTR filename )
 {
     OBJECT_ATTRIBUTES destkey, file;
     UNICODE_STRING subkeyW, filenameW;
     NTSTATUS status;
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     InitializeObjectAttributes( &destkey, &subkeyW, REG_KEY_ATTRIBUTES, hkey, NULL );
     RtlInitUnicodeString(&subkeyW, subkey);
@@ -2848,6 +3053,16 @@ LSTATUS WINAPI RegLoadKeyW( HKEY hkey, LPCWSTR subkey, LPCWSTR filename )
     status = NtLoadKey(&destkey, &file);
     RtlFreeUnicodeString(&filenameW);
     return RtlNtStatusToDosError( status );
+}
+
+LSTATUS WINAPI RegLoadKeyW( HKEY hkey, LPCWSTR subkey, LPCWSTR filename )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegLoadKeyW_root( hkey, root, subkey, filename );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -2881,7 +3096,7 @@ LSTATUS WINAPI RegLoadKeyA( HKEY hkey, LPCSTR subkey, LPCSTR filename )
 /******************************************************************************
  * RegSaveKeyExW  (kernelbase.@)
  */
-LSTATUS WINAPI RegSaveKeyExW( HKEY hkey, LPCWSTR file, SECURITY_ATTRIBUTES *sa, DWORD flags )
+static LSTATUS RegSaveKeyExW_root( HKEY hkey, HKEY root, LPCWSTR file, SECURITY_ATTRIBUTES *sa, DWORD flags )
 {
     UNICODE_STRING nameW;
     OBJECT_ATTRIBUTES attr;
@@ -2892,7 +3107,7 @@ LSTATUS WINAPI RegSaveKeyExW( HKEY hkey, LPCWSTR file, SECURITY_ATTRIBUTES *sa, 
     TRACE( "(%p,%s,%p)\n", hkey, debugstr_w(file), sa );
 
     if (!file || !*file) return ERROR_INVALID_PARAMETER;
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     if ((status = RtlDosPathNameToNtPathName_U_WithStatus( file, &nameW, NULL, NULL )))
         return RtlNtStatusToDosError( status );
@@ -2916,6 +3131,16 @@ LSTATUS WINAPI RegSaveKeyExW( HKEY hkey, LPCWSTR file, SECURITY_ATTRIBUTES *sa, 
         CloseHandle( handle );
     }
     return RtlNtStatusToDosError( status );
+}
+
+LSTATUS WINAPI RegSaveKeyExW( HKEY hkey, LPCWSTR file, SECURITY_ATTRIBUTES *sa, DWORD flags )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegSaveKeyExW_root( hkey, root, file, sa, flags );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -2949,7 +3174,7 @@ LSTATUS WINAPI RegSaveKeyExA( HKEY hkey, LPCSTR file, SECURITY_ATTRIBUTES *sa, D
  *  Success: ERROR_SUCCESS
  *  Failure: nonzero error code from Winerror.h
  */
-LSTATUS WINAPI RegRestoreKeyW( HKEY hkey, LPCWSTR lpFile, DWORD dwFlags )
+static LSTATUS RegRestoreKeyW_root( HKEY hkey, HKEY root, LPCWSTR lpFile, DWORD dwFlags )
 {
 #ifdef __REACTOS__
     UNICODE_STRING nameW;
@@ -2966,7 +3191,7 @@ LSTATUS WINAPI RegRestoreKeyW( HKEY hkey, LPCWSTR lpFile, DWORD dwFlags )
         return ERROR_INVALID_PARAMETER;
 
 #ifdef __REACTOS__
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     if ((status = RtlDosPathNameToNtPathName_U_WithStatus( lpFile, &nameW, NULL, NULL )))
         return RtlNtStatusToDosError( status );
@@ -2987,6 +3212,16 @@ LSTATUS WINAPI RegRestoreKeyW( HKEY hkey, LPCWSTR lpFile, DWORD dwFlags )
 
     return ERROR_SUCCESS;
 #endif
+}
+
+LSTATUS WINAPI RegRestoreKeyW( HKEY hkey, LPCWSTR lpFile, DWORD dwFlags )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegRestoreKeyW_root( hkey, root, lpFile, dwFlags );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -3020,18 +3255,28 @@ LSTATUS WINAPI RegRestoreKeyA( HKEY hkey, LPCSTR lpFile, DWORD dwFlags )
  *  Success: ERROR_SUCCESS
  *  Failure: nonzero error code from Winerror.h
  */
-LSTATUS WINAPI RegUnLoadKeyW( HKEY hkey, LPCWSTR lpSubKey )
+static LSTATUS RegUnLoadKeyW_root( HKEY hkey, HKEY root, LPCWSTR lpSubKey )
 {
     OBJECT_ATTRIBUTES attr;
     UNICODE_STRING subkey;
 
     TRACE("(%p,%s)\n",hkey, debugstr_w(lpSubKey));
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 
     RtlInitUnicodeString(&subkey, lpSubKey);
     InitializeObjectAttributes(&attr, &subkey, OBJ_CASE_INSENSITIVE, hkey, NULL);
     return RtlNtStatusToDosError( NtUnloadKey(&attr) );
+}
+
+LSTATUS WINAPI RegUnLoadKeyW( HKEY hkey, LPCWSTR lpSubKey )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegUnLoadKeyW_root( hkey, root, lpSubKey );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -3088,7 +3333,7 @@ static NTSTATUS validate_key_security_handle( HKEY hkey )
  *  Success: ERROR_SUCCESS
  *  Failure: nonzero error code from Winerror.h
  */
-LSTATUS WINAPI RegSetKeySecurity( HKEY hkey, SECURITY_INFORMATION SecurityInfo,
+static LSTATUS RegSetKeySecurity_root( HKEY hkey, HKEY root, SECURITY_INFORMATION SecurityInfo,
                                   PSECURITY_DESCRIPTOR pSecurityDesc )
 {
 #ifndef __REACTOS__
@@ -3109,12 +3354,23 @@ LSTATUS WINAPI RegSetKeySecurity( HKEY hkey, SECURITY_INFORMATION SecurityInfo,
     if (!pSecurityDesc)
         return ERROR_INVALID_PARAMETER;
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifndef __REACTOS__
     if ((status = validate_key_security_handle( hkey ))) return RtlNtStatusToDosError( status );
 #endif
 
     return RtlNtStatusToDosError( NtSetSecurityObject( hkey, SecurityInfo, pSecurityDesc ) );
+}
+
+LSTATUS WINAPI RegSetKeySecurity( HKEY hkey, SECURITY_INFORMATION SecurityInfo,
+                                  PSECURITY_DESCRIPTOR pSecurityDesc )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegSetKeySecurity_root( hkey, root, SecurityInfo, pSecurityDesc );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -3133,7 +3389,7 @@ LSTATUS WINAPI RegSetKeySecurity( HKEY hkey, SECURITY_INFORMATION SecurityInfo,
  *  Success: ERROR_SUCCESS
  *  Failure: Error code
  */
-LSTATUS WINAPI RegGetKeySecurity( HKEY hkey, SECURITY_INFORMATION SecurityInformation,
+static LSTATUS RegGetKeySecurity_root( HKEY hkey, HKEY root, SECURITY_INFORMATION SecurityInformation,
                                   PSECURITY_DESCRIPTOR pSecurityDescriptor,
                                   LPDWORD lpcbSecurityDescriptor )
 {
@@ -3144,7 +3400,7 @@ LSTATUS WINAPI RegGetKeySecurity( HKEY hkey, SECURITY_INFORMATION SecurityInform
     TRACE("(%p,%ld,%p,%ld)\n",hkey,SecurityInformation,pSecurityDescriptor,
           *lpcbSecurityDescriptor);
 
-    if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+    if (!(hkey = root)) return ERROR_INVALID_HANDLE;
 #ifndef __REACTOS__
     if ((status = validate_key_security_handle( hkey ))) return RtlNtStatusToDosError( status );
 #endif
@@ -3152,6 +3408,18 @@ LSTATUS WINAPI RegGetKeySecurity( HKEY hkey, SECURITY_INFORMATION SecurityInform
     return RtlNtStatusToDosError( NtQuerySecurityObject( hkey,
                 SecurityInformation, pSecurityDescriptor,
                 *lpcbSecurityDescriptor, lpcbSecurityDescriptor ) );
+}
+
+LSTATUS WINAPI RegGetKeySecurity( HKEY hkey, SECURITY_INFORMATION SecurityInformation,
+                                  PSECURITY_DESCRIPTOR pSecurityDescriptor,
+                                  LPDWORD lpcbSecurityDescriptor )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegGetKeySecurity_root( hkey, root, SecurityInformation, pSecurityDescriptor, lpcbSecurityDescriptor );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -3167,12 +3435,22 @@ LSTATUS WINAPI RegGetKeySecurity( HKEY hkey, SECURITY_INFORMATION SecurityInform
  *  Success: ERROR_SUCCESS
  *  Failure: Error code
  */
-LSTATUS WINAPI RegFlushKey( HKEY hkey )
+static LSTATUS RegFlushKey_root( HKEY hkey, HKEY root )
 {
-    hkey = get_special_root_hkey( hkey );
+    hkey = root;
     if (!hkey) return ERROR_INVALID_HANDLE;
 
     return RtlNtStatusToDosError( NtFlushKey( hkey ) );
+}
+
+LSTATUS WINAPI RegFlushKey( HKEY hkey )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegFlushKey_root( hkey, root );
+
+    if (owned) NtClose( root );
+    return ret;
 }
 
 
@@ -3192,7 +3470,7 @@ LSTATUS WINAPI RegFlushKey( HKEY hkey )
  *  Success: ERROR_SUCCESS
  *  Failure: nonzero error code from Winerror.h
  */
-LSTATUS WINAPI RegNotifyChangeKeyValue( HKEY hkey, BOOL fWatchSubTree,
+static LSTATUS RegNotifyChangeKeyValue_root( HKEY hkey, HKEY root, BOOL fWatchSubTree,
                                         DWORD fdwNotifyFilter, HANDLE hEvent,
                                         BOOL fAsync )
 {
@@ -3203,7 +3481,7 @@ LSTATUS WINAPI RegNotifyChangeKeyValue( HKEY hkey, BOOL fWatchSubTree,
     IO_STATUS_BLOCK iosb;
 #endif
 
-    hkey = get_special_root_hkey( hkey );
+    hkey = root;
     if (!hkey) return ERROR_INVALID_HANDLE;
 
     TRACE("(%p,%i,%ld,%p,%i)\n", hkey, fWatchSubTree, fdwNotifyFilter,
@@ -3217,6 +3495,19 @@ LSTATUS WINAPI RegNotifyChangeKeyValue( HKEY hkey, BOOL fWatchSubTree,
         return RtlNtStatusToDosError( status );
 
     return ERROR_SUCCESS;
+}
+
+LSTATUS WINAPI RegNotifyChangeKeyValue( HKEY hkey, BOOL fWatchSubTree,
+                                        DWORD fdwNotifyFilter, HANDLE hEvent,
+                                        BOOL fAsync )
+{
+    BOOL owned;
+    HKEY root = map_special_root_hkey( hkey, &owned );
+    LSTATUS ret = RegNotifyChangeKeyValue_root( hkey, root, fWatchSubTree, fdwNotifyFilter, hEvent, fAsync );
+
+    /* FIXME: closing an uncached root ends an asynchronous watch on it at once */
+    if (owned) NtClose( root );
+    return ret;
 }
 
 /******************************************************************************

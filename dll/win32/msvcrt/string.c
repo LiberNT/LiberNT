@@ -652,7 +652,7 @@ static inline int hex2int(char c)
 }
 
 static struct fpnum fpnum_parse16(wchar_t get(void *ctx), void unget(void *ctx),
-        void *ctx, int sign, pthreadlocinfo locinfo)
+        void *ctx, int sign, pthreadlocinfo locinfo, BOOL scan_mode)
 {
     BOOL found_digit = FALSE, found_dp = FALSE;
     enum fpmod round = FP_ROUND_ZERO;
@@ -758,8 +758,10 @@ static struct fpnum fpnum_parse16(wchar_t get(void *ctx), void unget(void *ctx),
             else exp += e;
         } else {
             if(nch != WEOF) unget(ctx);
-            if(found_sign) unget(ctx);
-            unget(ctx);
+            if(!scan_mode) {
+                if(found_sign) unget(ctx);
+                unget(ctx);
+            }
         }
     }
 
@@ -783,7 +785,7 @@ static inline BOOL bnum_to_mant(struct bnum *b, ULONGLONG *m)
 }
 
 static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(void *ctx),
-        void *ctx, pthreadlocinfo locinfo, BOOL ldouble, struct bnum *b)
+        void *ctx, pthreadlocinfo locinfo, BOOL ldouble, BOOL scan_mode, struct bnum *b)
 {
 #if _MSVCR_VER >= 140
     const wchar_t _infinity[] = L"infinity";
@@ -841,7 +843,7 @@ static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(vo
         found_digit = TRUE;
         nch = get(ctx);
         if(nch == 'x' || nch == 'X')
-            return fpnum_parse16(get, unget, ctx, sign, locinfo);
+            return fpnum_parse16(get, unget, ctx, sign, locinfo, scan_mode);
     }
 #endif
 
@@ -947,8 +949,10 @@ static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(vo
             else dp += e;
         } else {
             if(nch != WEOF) unget(ctx);
-            if(found_sign) unget(ctx);
-            unget(ctx);
+            if(!scan_mode) {
+                if(found_sign) unget(ctx);
+                unget(ctx);
+            }
         }
     } else if(nch != WEOF) {
         unget(ctx);
@@ -1015,7 +1019,7 @@ static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(vo
 }
 
 struct fpnum fpnum_parse(wchar_t (*get)(void *ctx), void (*unget)(void *ctx),
-       void *ctx, pthreadlocinfo locinfo, BOOL ldouble)
+       void *ctx, pthreadlocinfo locinfo, BOOL ldouble, BOOL scan_mode)
 {
     if(!ldouble) {
 #ifdef _MSC_VER
@@ -1026,7 +1030,7 @@ struct fpnum fpnum_parse(wchar_t (*get)(void *ctx), void (*unget)(void *ctx),
         struct bnum *b = (struct bnum*)bnum_data;
 
         b->size = BNUM_PREC64;
-        return fpnum_parse_bnum(get, unget, ctx, locinfo, ldouble, b);
+        return fpnum_parse_bnum(get, unget, ctx, locinfo, ldouble, scan_mode, b);
     } else {
 #ifdef _MSC_VER
         BYTE bnum_data[FIELD_OFFSET(struct bnum, data) + BNUM_PREC80 * sizeof(DWORD)];
@@ -1036,7 +1040,7 @@ struct fpnum fpnum_parse(wchar_t (*get)(void *ctx), void (*unget)(void *ctx),
         struct bnum *b = (struct bnum*)bnum_data;
 
         b->size = BNUM_PREC80;
-        return fpnum_parse_bnum(get, unget, ctx, locinfo, ldouble, b);
+        return fpnum_parse_bnum(get, unget, ctx, locinfo, ldouble, scan_mode, b);
     }
 }
 
@@ -1081,7 +1085,7 @@ static inline double strtod_helper(const char *str, char **end, _locale_t locale
         p++;
     beg = p;
 
-    fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, FALSE);
+    fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, FALSE, FALSE);
     if (end) *end = (p == beg ? (char*)str : (char*)p);
 
     err = fpnum_double(&fp, &ret);
@@ -1576,7 +1580,7 @@ int CDECL __STRINGTOLD_L( _LDOUBLE *value, char **endptr,
         p++;
     beg = p;
 
-    fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, TRUE);
+    fp = fpnum_parse(strtod_str_get, strtod_str_unget, &p, locinfo, TRUE, FALSE);
 #ifdef __REACTOS__
     parsed_exp = fp.exp;
 #endif
@@ -2024,9 +2028,19 @@ static int ltoa_helper(__msvcrt_long value, char *str, size_t size, int radix)
     if (len > size)
     {
         size_t i;
+        char *p = str;
 
-        for (i = 1; i < size - 1; ++i)
-            str[i] = buffer[31 - i + is_negative];
+        /* Copy the temporary buffer backwards up to the available number of
+         * characters. Don't copy the negative sign if present. */
+
+        if (is_negative)
+        {
+            p++;
+            size--;
+        }
+
+        for (pos = buffer + 31, i = 0; i < size; i++)
+            *p++ = *pos--;
 
         str[0] = '\0';
         MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
@@ -2078,9 +2092,19 @@ static int ltow_helper(__msvcrt_long value, wchar_t *str, size_t size, int radix
     if (len > size)
     {
         size_t i;
+        wchar_t *p = str;
 
-        for (i = 1; i < size - 1; ++i)
-            str[i] = buffer[31 - i + is_negative];
+        /* Copy the temporary buffer backwards up to the available number of
+         * characters. Don't copy the negative sign if present. */
+
+        if (is_negative)
+        {
+            p++;
+            size--;
+        }
+
+        for (pos = buffer + 31, i = 0; i < size; i++)
+            *p++ = *pos--;
 
         str[0] = '\0';
         MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
@@ -2487,9 +2511,13 @@ int CDECL _ultoa_s(__msvcrt_ulong value, char *str, size_t size, int radix)
     if (len > size)
     {
         size_t i;
+        char *p = str;
 
-        for (i = 1; i < size - 1; ++i)
-            str[i] = buffer[31 - i];
+        /* Copy the temporary buffer backwards up to the available number of
+         * characters. */
+
+        for (pos = buffer + 31, i = 0; i < size; i++)
+            *p++ = *pos--;
 
         str[0] = '\0';
         *_errno() = ERANGE;
@@ -2537,9 +2565,13 @@ int CDECL _ultow_s(__msvcrt_ulong value, wchar_t *str, size_t size, int radix)
     if (len > size)
     {
         size_t i;
+        WCHAR *p = str;
 
-        for (i = 1; i < size - 1; ++i)
-            str[i] = buffer[31 - i];
+        /* Copy the temporary buffer backwards up to the available number of
+         * characters. */
+
+        for (pos = buffer + 31, i = 0; i < size; i++)
+            *p++ = *pos--;
 
         str[0] = '\0';
         *_errno() = ERANGE;

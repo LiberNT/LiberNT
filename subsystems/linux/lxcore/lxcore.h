@@ -494,6 +494,7 @@ struct _LX_INSTANCE
     ULONG NextDetachedId;
     ULONG NextPeerGroup;
     LIST_ENTRY Loops;
+    LIST_ENTRY NtWatches;
 };
 
 typedef struct _LX_NODE

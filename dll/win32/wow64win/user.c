@@ -5513,6 +5513,8 @@ NTSTATUS WINAPI wow64_NtUserSetWindowLong( UINT *args )
     case GWLP_HINSTANCE:
     case GWLP_WNDPROC:
         return NtUserSetWindowLongPtr( hwnd, offset, (ULONG)newval, ansi );
+    case GWLP_HWNDPARENT:
+        return NtUserSetWindowLongPtr( hwnd, offset, (LONG_PTR)newval, ansi );
     }
 
     return NtUserSetWindowLong( hwnd, offset, newval, ansi );

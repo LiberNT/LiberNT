@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test the section offsets MapViewOfFile3 accepts with and without a placeholder
+ * PURPOSE:     Test the section offsets and address ranges MapViewOfFile3 accepts
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -22,6 +22,48 @@ typedef PVOID (WINAPI *PFN_MAP_VIEW_OF_FILE3)(HANDLE, HANDLE, PVOID, ULONG64, SI
 typedef BOOL (WINAPI *PFN_UNMAP_VIEW_OF_FILE2)(HANDLE, PVOID, ULONG);
 
 #define SECTION_SIZE 0x40000
+#define RANGE_HALF 0x40000000ULL
+
+static
+void
+CheckAddressRange(PFN_MAP_VIEW_OF_FILE3 pMapViewOfFile3, PFN_UNMAP_VIEW_OF_FILE2 pUnmapViewOfFile2,
+                  HANDLE Section, HANDLE Process, PCSTR Which)
+{
+    MEM_ADDRESS_REQUIREMENTS Requirements = { 0 };
+    MEM_EXTENDED_PARAMETER Parameter = { 0 };
+    MEMORY_BASIC_INFORMATION Info;
+    ULONG_PTR Anchor, Lowest, Highest;
+    PUCHAR View;
+
+    Anchor = (ULONG_PTR)GetModuleHandleW(NULL) & ~(ULONG_PTR)0xFFFF;
+    Lowest = Anchor - (ULONG_PTR)RANGE_HALF;
+    Highest = Anchor + (ULONG_PTR)RANGE_HALF - 1;
+    Requirements.LowestStartingAddress = (PVOID)Lowest;
+    Requirements.HighestEndingAddress = (PVOID)Highest;
+    Parameter.Type = MemExtendedParameterAddressRequirements;
+    Parameter.Pointer = &Requirements;
+
+    SetLastError(0xdeadbeef);
+    View = pMapViewOfFile3(Section, Process, NULL, 0, 0x10000, 0, PAGE_READONLY, &Parameter, 1);
+    ok(View != NULL, "%s: range %Ix-%Ix not mapped, error %lu\n", Which, Lowest, Highest, GetLastError());
+    if (!View)
+        return;
+    ok((ULONG_PTR)View >= Lowest && (ULONG_PTR)View + 0x10000 - 1 <= Highest,
+       "%s: view %p outside %Ix-%Ix\n", Which, View, Lowest, Highest);
+    ok(VirtualQueryEx(Process, View, &Info, sizeof(Info)) == sizeof(Info), "%s: VirtualQueryEx failed %lu\n",
+       Which, GetLastError());
+    ok(Info.AllocationBase == View, "%s: allocation base %p, view %p\n", Which, Info.AllocationBase, View);
+    ok_long(Info.Type, MEM_MAPPED);
+    ok(pUnmapViewOfFile2(Process, View, 0), "%s: UnmapViewOfFile2 failed %lu\n", Which, GetLastError());
+
+    Requirements.LowestStartingAddress = (PVOID)(Lowest + 0x1000);
+    SetLastError(0xdeadbeef);
+    View = pMapViewOfFile3(Section, Process, NULL, 0, 0x10000, 0, PAGE_READONLY, &Parameter, 1);
+    ok(View == NULL, "%s: unaligned lowest address mapped at %p\n", Which, View);
+    ok_long(GetLastError(), ERROR_INVALID_PARAMETER);
+    if (View)
+        pUnmapViewOfFile2(Process, View, 0);
+}
 
 START_TEST(MapViewOfFile3)
 {
@@ -86,6 +128,26 @@ START_TEST(MapViewOfFile3)
                "UnmapViewOfFile2 failed %lu\n", GetLastError());
         }
         ok(VirtualFree(Placeholder, 0, MEM_RELEASE), "VirtualFree failed %lu\n", GetLastError());
+    }
+
+    CheckAddressRange(pMapViewOfFile3, pUnmapViewOfFile2, Section, GetCurrentProcess(), "current");
+    {
+        WCHAR Path[MAX_PATH];
+        STARTUPINFOW Startup = { sizeof(Startup) };
+        PROCESS_INFORMATION Child;
+
+        GetModuleFileNameW(NULL, Path, RTL_NUMBER_OF(Path));
+        if (CreateProcessW(Path, NULL, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &Startup, &Child))
+        {
+            CheckAddressRange(pMapViewOfFile3, pUnmapViewOfFile2, Section, Child.hProcess, "child");
+            TerminateProcess(Child.hProcess, 0);
+            CloseHandle(Child.hThread);
+            CloseHandle(Child.hProcess);
+        }
+        else
+        {
+            ok(0, "CreateProcessW failed %lu\n", GetLastError());
+        }
     }
 
     UnmapViewOfFile(Writer);

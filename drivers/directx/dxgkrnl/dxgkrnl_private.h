@@ -676,6 +676,11 @@ struct _DXGKRNL_ADAPTER
     ULONG                       PowerMemoryRefreshComponent;
     BOOLEAN                     PowerD3TransitionTwoStates;
     volatile LONG               PowerManagementStarted;
+    UNICODE_STRING              GraphicsPowerInterfaceName;
+    BOOLEAN                     GraphicsPowerInterfaceEnabled;
+    BOOLEAN                     SharedPowerOpen;
+    KSPIN_LOCK                  SharedPowerLock;
+    LIST_ENTRY                  SharedPowerRegistrations;
     WORK_QUEUE_ITEM             PowerFStateWorkItem;
     volatile LONG               PowerFStateWorkQueued;
     /* Held by a queued F-state worker until its final component-table access,
@@ -1132,10 +1137,8 @@ struct _DXGKRNL_ADAPTER
      * DxgkDdiQueryChildRelations.  Entries are DXGK_CHILD_PDO_EXTENSION
      * nodes linked via their ListEntry field.
      *
-     * Protected by ChildListLock.  Must be acquired at PASSIVE_LEVEL only
-     * (the lock is used with KeAcquireInStackQueuedSpinLock, which means
-     * callers must not be at DISPATCH_LEVEL unless they hold no other
-     * spinlocks that conflict with the IRQL ordering).
+     * Protected by ChildListLock, an ordinary spin lock: take it only with
+     * KeAcquireSpinLock, never as a queued spin lock.
      */
     KSPIN_LOCK                  ChildListLock;
     LIST_ENTRY                  ChildListHead;
@@ -3126,6 +3129,7 @@ DxgkGpuVaFindAllocationMapping(
     _In_ PDXGKRNL_PROCESS Process,
     _In_ HANDLE AllocationHandle,
     _In_ ULONGLONG Size,
+    _In_ D3DGPU_VIRTUAL_ADDRESS CreationAddress,
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
 
 NTSTATUS
@@ -4199,6 +4203,10 @@ NTSTATUS
 DxgkDisplayCommitVidPn(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+BOOLEAN
+DxgkpIsRemoteDisplayAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 VOID
 DxgkpDisplayPublishInitialMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -4414,6 +4422,14 @@ DxgkPresentCancelAllStopped(
 /* ========================================================================
  * Function prototypes — d3dkmt.c  (D3DKMT IOCTL dispatch table)
  * ====================================================================== */
+/* sharedpower.c */
+VOID DxgkpSharedPowerRegisterInterface(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerEnableInterface(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerShutdown(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerNotifyFState(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Component,
+                                  _In_ ULONG FState, _In_ BOOLEAN PreNotification);
+NTSTATUS DxgkpSharedPowerRegister(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PIRP Irp);
+
 
 NTSTATUS
 NTAPI

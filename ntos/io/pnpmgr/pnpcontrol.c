@@ -452,18 +452,10 @@ PiControlDeregisterDevice(
 
     DeviceNode = IopGetDeviceNode(DeviceObject);
 
-    /* The registration of a device a driver still serves stays */
+    /* A device its driver still serves keeps running until it is removed; only its registration goes */
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
-    if ((DeviceNode->State >= DeviceNodeDriversAdded) &&
-        (DeviceNode->State <= DeviceNodeQueryRemoved))
-    {
-        Status = STATUS_DEVICE_BUSY;
-    }
-    else
-    {
-        DeviceNode->Flags |= DNF_UNINSTALLED;
-        Forget = (DeviceNode->State == DeviceNodeRemoved) && (DeviceNode->Child == NULL);
-    }
+    DeviceNode->Flags |= DNF_UNINSTALLED;
+    Forget = (DeviceNode->State == DeviceNodeRemoved) && (DeviceNode->Child == NULL);
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
 
     /* A removed root device that is uninstalled is no device any more: its node leaves the tree */

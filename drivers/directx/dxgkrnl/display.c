@@ -347,6 +347,59 @@ DxgkpDisplaySeedDesktopSettings(
 }
 
 
+static BOOLEAN
+DxgkpCopyTargetEdid(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_writes_bytes_(128) UCHAR *Edid,
+    _Out_writes_(DXGKP_EDID_MAX_EXTENSIONS) UCHAR (*Extensions)[128],
+    _Out_ UCHAR *ExtensionCount);
+
+/* EDID vendor and product identification: manufacturer, product code, serial number and date of manufacture. */
+#define DXGKP_MONITOR_ID_OFFSET 8
+#define DXGKP_MONITOR_ID_LENGTH 10
+
+static const WCHAR DxgkpMonitorIdValueName[] = L"MonitorId";
+
+static BOOLEAN
+DxgkpDisplayTargetMonitorId(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_writes_bytes_(DXGKP_MONITOR_ID_LENGTH) UCHAR *MonitorId)
+{
+    UCHAR Edid[128];
+    UCHAR Extensions[DXGKP_EDID_MAX_EXTENSIONS][128];
+    UCHAR ExtensionCount;
+
+    PAGED_CODE();
+
+    if (!DxgkpCopyTargetEdid(Adapter, TargetId, Edid, Extensions, &ExtensionCount))
+        return FALSE;
+    RtlCopyMemory(MonitorId, &Edid[DXGKP_MONITOR_ID_OFFSET], DXGKP_MONITOR_ID_LENGTH);
+    return TRUE;
+}
+
+static BOOLEAN
+DxgkpDisplaySettingsSavedForMonitor(
+    _In_ HANDLE Key,
+    _In_reads_bytes_(DXGKP_MONITOR_ID_LENGTH) CONST UCHAR *MonitorId)
+{
+    UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + DXGKP_MONITOR_ID_LENGTH];
+    PKEY_VALUE_PARTIAL_INFORMATION Info = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+    UNICODE_STRING Name;
+    ULONG Size;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    RtlInitUnicodeString(&Name, DxgkpMonitorIdValueName);
+    Status = ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, Info, sizeof(Buffer), &Size);
+    return NT_SUCCESS(Status) &&
+           Info->Type == REG_BINARY &&
+           Info->DataLength == DXGKP_MONITOR_ID_LENGTH &&
+           RtlEqualMemory(Info->Data, MonitorId, DXGKP_MONITOR_ID_LENGTH);
+}
+
 static
 VOID
 DxgkpDisplayWriteInitialMode(
@@ -355,6 +408,8 @@ DxgkpDisplayWriteInitialMode(
     _In_ BOOLEAN RequestedMode)
 {
     D3DKMT_CURRENTDISPLAYMODE Current;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId = D3DDDI_ID_UNINITIALIZED;
+    UCHAR MonitorId[DXGKP_MONITOR_ID_LENGTH];
     WCHAR KeyBuffer[256];
     UNICODE_STRING KeyName;
     OBJECT_ATTRIBUTES Attributes;
@@ -365,11 +420,17 @@ DxgkpDisplayWriteInitialMode(
                       L"DefaultSettings.VRefresh"};
     ULONG Values[RTL_NUMBER_OF(Names)];
     BOOLEAN Preferred;
+    BOOLEAN HaveMonitorId;
+
+    PAGED_CODE();
 
     RtlZeroMemory(&Current, sizeof(Current));
     (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
     if (Adapter->VidPn != NULL && ((PDXGKP_VIDPN)Adapter->VidPn)->NumPaths != 0)
+    {
         Current.VidPnSourceId = ((PDXGKP_VIDPN)Adapter->VidPn)->Paths[0].VidPnSourceId;
+        TargetId = ((PDXGKP_VIDPN)Adapter->VidPn)->Paths[0].VidPnTargetId;
+    }
     KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
     Status = DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current);
     if (!NT_SUCCESS(Status))
@@ -378,6 +439,11 @@ DxgkpDisplayWriteInitialMode(
     /* A mode set through ChangeDisplaySettingsEx is dynamic unless the caller saves it */
     if (!Preferred && RequestedMode)
         return;
+    HaveMonitorId = Preferred && TargetId != D3DDDI_ID_UNINITIALIZED &&
+                    DxgkpDisplayTargetMonitorId(Adapter, TargetId, MonitorId);
+    /* Saved settings belong to the monitor they were saved for; another monitor starts at its preferred mode */
+    if (!Bridge->InitialModePending && (!Bridge->PersistentSettings || !HaveMonitorId))
+        return;
     Status = DxgkpDisplayFormatSettingsPath(Adapter,
                                            Bridge->PersistentSettings ? DxgkpDesktopSettingsName : NULL,
                                            Bridge->DeviceNumber, KeyBuffer, RTL_NUMBER_OF(KeyBuffer));
@@ -385,9 +451,17 @@ DxgkpDisplayWriteInitialMode(
         return;
     RtlInitUnicodeString(&KeyName, KeyBuffer);
     InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwOpenKey(&Key, KEY_SET_VALUE, &Attributes);
+    Status = ZwOpenKey(&Key, KEY_QUERY_VALUE | KEY_SET_VALUE, &Attributes);
     if (!NT_SUCCESS(Status))
         return;
+    if (HaveMonitorId && DxgkpDisplaySettingsSavedForMonitor(Key, MonitorId))
+    {
+        ZwClose(Key);
+        if (Adapter->VidPnCommitted)
+            Bridge->InitialModePending = FALSE;
+        return;
+    }
+    /* FIXME: one saved desktop mode per adapter; Windows keeps one configuration per connected monitor set */
     if (!Preferred)
     {
         Values[0] = Current.DisplayMode.Width;
@@ -399,6 +473,13 @@ DxgkpDisplayWriteInitialMode(
         Status = DxgkpRegWriteDword(Key, Names[Index], Values[Index]);
         if (!NT_SUCCESS(Status))
             break;
+    }
+    if (NT_SUCCESS(Status) && HaveMonitorId && Bridge->PersistentSettings)
+    {
+        UNICODE_STRING ValueName;
+
+        RtlInitUnicodeString(&ValueName, DxgkpMonitorIdValueName);
+        Status = ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, MonitorId, DXGKP_MONITOR_ID_LENGTH);
     }
     ZwClose(Key);
     if (NT_SUCCESS(Status) && Adapter->VidPnCommitted && Preferred)
@@ -421,8 +502,7 @@ DxgkpDisplayPublishInitialMode(
     Bridge = DxgkpAcquireDisplayBridge(Adapter);
     if (Bridge == NULL)
         return;
-    if (Bridge->InitialModePending)
-        DxgkpDisplayWriteInitialMode(Adapter, Bridge, RequestedMode);
+    DxgkpDisplayWriteInitialMode(Adapter, Bridge, RequestedMode);
     ExReleaseRundownProtection(&Bridge->Rundown);
 }
 
@@ -510,32 +590,20 @@ DxgkpBindWin32kSession(
     return Status;
 }
 
-/* A remote display adapter serves the session its instance names, or the next session started off the console (NewSession or NewSession_N); any other adapter serves the console */
 static
-BOOLEAN
-DxgkpSessionMayUseAdapter(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG SessionId,
-    _Out_ PBOOLEAN ForNewSession)
+PWSTR
+DxgkpAdapterInstanceId(
+    _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    static const WCHAR Remote[] = L"\\RdpVdd_RemoteDisplay&";
-    static const WCHAR SessionPrefix[] = L"SessionId_";
-    static const WCHAR NewSession[] = L"NewSession";
-    ULONG Console = ReadULongAcquire(&SharedUserData->ActiveConsoleId);
-    ULONG Required = 0, Length, Index, Owner;
+    ULONG Required = 0;
     PWSTR InstanceId = NULL;
-    PCWSTR Tail = NULL;
-    UNICODE_STRING Number;
     DEVPROPTYPE Type;
-    BOOLEAN May;
     NTSTATUS Status;
 
     PAGED_CODE();
-    ASSERT(SessionId != 0);
 
-    *ForNewSession = FALSE;
     if (Adapter->PhysicalDeviceObject == NULL)
-        return Console == 0 || Console == SessionId;
+        return NULL;
     Status = IoGetDevicePropertyData(Adapter->PhysicalDeviceObject, &DEVPKEY_Device_InstanceId, LOCALE_NEUTRAL, 0, 0,
                                      NULL, &Required, &Type);
     if (Status == STATUS_BUFFER_TOO_SMALL && Required >= sizeof(WCHAR))
@@ -550,18 +618,70 @@ DxgkpSessionMayUseAdapter(
     {
         if (InstanceId != NULL)
             ExFreePoolWithTag(InstanceId, TAG_DXGK_DISPLAY);
-        return Console == 0 || Console == SessionId;
+        return NULL;
     }
+    return InstanceId;
+}
 
-    Length = (ULONG)wcslen(InstanceId);
+static
+PCWSTR
+DxgkpRemoteDisplayTail(
+    _In_ PCWSTR InstanceId)
+{
+    static const WCHAR Remote[] = L"\\RdpVdd_RemoteDisplay&";
+    ULONG Length = (ULONG)wcslen(InstanceId), Index;
+
     for (Index = 0; Index + RTL_NUMBER_OF(Remote) - 1 <= Length; Index++)
     {
         if (_wcsnicmp(&InstanceId[Index], Remote, RTL_NUMBER_OF(Remote) - 1) == 0)
-        {
-            Tail = &InstanceId[Index + RTL_NUMBER_OF(Remote) - 1];
-            break;
-        }
+            return &InstanceId[Index + RTL_NUMBER_OF(Remote) - 1];
     }
+    return NULL;
+}
+
+BOOLEAN
+DxgkpIsRemoteDisplayAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PWSTR InstanceId;
+    BOOLEAN Remote;
+
+    PAGED_CODE();
+
+    InstanceId = DxgkpAdapterInstanceId(Adapter);
+    if (InstanceId == NULL)
+        return FALSE;
+    Remote = DxgkpRemoteDisplayTail(InstanceId) != NULL;
+    ExFreePoolWithTag(InstanceId, TAG_DXGK_DISPLAY);
+    return Remote;
+}
+
+/* A remote display adapter serves the session its instance names, or the next session started off the console (NewSession or NewSession_N); any other adapter serves the console */
+static
+BOOLEAN
+DxgkpSessionMayUseAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG SessionId,
+    _Out_ PBOOLEAN ForNewSession)
+{
+    static const WCHAR SessionPrefix[] = L"SessionId_";
+    static const WCHAR NewSession[] = L"NewSession";
+    ULONG Console = ReadULongAcquire(&SharedUserData->ActiveConsoleId);
+    ULONG Owner;
+    PWSTR InstanceId;
+    PCWSTR Tail;
+    UNICODE_STRING Number;
+    BOOLEAN May;
+
+    PAGED_CODE();
+    ASSERT(SessionId != 0);
+
+    *ForNewSession = FALSE;
+    InstanceId = DxgkpAdapterInstanceId(Adapter);
+    if (InstanceId == NULL)
+        return Console == 0 || Console == SessionId;
+
+    Tail = DxgkpRemoteDisplayTail(InstanceId);
     if (Tail == NULL)
         May = Console == 0 || Console == SessionId;
     else if (_wcsnicmp(Tail, NewSession, RTL_NUMBER_OF(NewSession) - 1) == 0 &&
@@ -1340,6 +1460,20 @@ DxgkpPinPathScalingForPinnedModes(
  * source, the monitor's preferred timing, else the first offered.  FALSE
  * when the output offers no timing at all.
  */
+static BOOLEAN
+DxgkpFirmwareTimingIsPreferred(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId)
+{
+    UINT MonitorWidth, MonitorHeight;
+
+    (VOID)DxgkVidPnQueryTargetMonitorPreferredSize(VidPn, TargetId, &MonitorWidth, &MonitorHeight);
+    return DxgkPostDisplayCoreKeepsFirmwareTiming((UINT)Adapter->FirmwareTargetTiming.ActiveSize.cx,
+                                                  (UINT)Adapter->FirmwareTargetTiming.ActiveSize.cy,
+                                                  MonitorWidth, MonitorHeight);
+}
+
 static BOOLEAN
 DxgkpPinExtraPathTargetMode(
     _Inout_ PDXGKP_VIDPN VidPn,
@@ -2782,12 +2916,27 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
                     TransformationsPinned = FALSE;
                 }
             }
-            SourcePinned =
-                TransformationsPinned &&
-                DxgkVidPnEnsurePinnedSourceMode(VidPn,
-                                                ActiveSourceId,
-                                                Adapter->PostDisplayWidth,
-                                                Adapter->PostDisplayHeight);
+            {
+                D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation =
+                    VidPn->Paths[0].ContentTransformation.Rotation;
+                UINT MonitorWidth, MonitorHeight, DesktopWidth, DesktopHeight;
+
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM1_3_PATH_INDEPENDENT_ROTATION)
+                Rotation = D3DKMDT_VPPR_GET_CONTENT_ROTATION(Rotation);
+#endif
+                (VOID)DxgkVidPnQueryTargetMonitorPreferredSize(VidPn, ActiveTargetId,
+                                                               &MonitorWidth, &MonitorHeight);
+                DxgkPostDisplayCoreDesktopSourceSize(MonitorWidth, MonitorHeight,
+                                                     Rotation == D3DKMDT_VPPR_ROTATE90 ||
+                                                         Rotation == D3DKMDT_VPPR_ROTATE270,
+                                                     Adapter->PostDisplayWidth,
+                                                     Adapter->PostDisplayHeight,
+                                                     &DesktopWidth, &DesktopHeight);
+                SourcePinned =
+                    TransformationsPinned &&
+                    DxgkVidPnEnsurePinnedSourceMode(VidPn, ActiveSourceId,
+                                                    DesktopWidth, DesktopHeight);
+            }
 
             DXGKRNL_TRACE("DxgkpCommitVidPnToMiniport: clearing %Iu synthetic target "
                           "modes so the miniport enumerates its own\n", TgtSet->NumModes);
@@ -2955,7 +3104,8 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
              */
             if (RequestedTarget == NULL && !Adapter->VidPnCommitted &&
                 Adapter->FirmwareTimingValid &&
-                ActiveTargetId == Adapter->FirmwareTargetId)
+                ActiveTargetId == Adapter->FirmwareTargetId &&
+                DxgkpFirmwareTimingIsPreferred(Adapter, VidPn, ActiveTargetId))
             {
                 for (i = 0; i < TgtSet->NumModes; i++)
                 {

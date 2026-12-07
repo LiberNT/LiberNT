@@ -1599,18 +1599,65 @@ static void STDMETHODCALLTYPE d3d11_device_context_GenerateMips(ID3D11DeviceCont
     wined3d_device_context_generate_mipmaps(context->wined3d_context, srv->wined3d_view);
 }
 
+static FLOAT *d3d11_texture_min_lod(ID3D11Resource *resource)
+{
+    D3D11_RESOURCE_DIMENSION dimension;
+
+    ID3D11Resource_GetType(resource, &dimension);
+
+    switch (dimension)
+    {
+        case D3D11_RESOURCE_DIMENSION_TEXTURE1D:
+            return &unsafe_impl_from_ID3D11Texture1D((ID3D11Texture1D *)resource)->min_lod;
+
+        case D3D11_RESOURCE_DIMENSION_TEXTURE2D:
+            return &unsafe_impl_from_ID3D11Texture2D((ID3D11Texture2D *)resource)->min_lod;
+
+        case D3D11_RESOURCE_DIMENSION_TEXTURE3D:
+            return &unsafe_impl_from_ID3D11Texture3D((ID3D11Texture3D *)resource)->min_lod;
+
+        default:
+            return NULL;
+    }
+}
+
 static void STDMETHODCALLTYPE d3d11_device_context_SetResourceMinLOD(ID3D11DeviceContext4 *iface,
         ID3D11Resource *resource, FLOAT min_lod)
 {
-    FIXME("iface %p, resource %p, min_lod %f stub!\n", iface, resource, min_lod);
+    struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
+    FLOAT *texture_min_lod;
+
+    TRACE("iface %p, resource %p, min_lod %.8e.\n", iface, resource, min_lod);
+
+    if (context->type != D3D11_DEVICE_CONTEXT_IMMEDIATE)
+    {
+        WARN("Ignoring the resource min LOD on a deferred context.\n");
+        return;
+    }
+
+    if (!(texture_min_lod = d3d11_texture_min_lod(resource)))
+    {
+        WARN("Ignoring the min LOD of non-texture resource %p.\n", resource);
+        return;
+    }
+
+    *texture_min_lod = min_lod;
+    wined3d_device_context_set_resource_min_lod(context->wined3d_context,
+            wined3d_resource_from_d3d11_resource(resource), min_lod);
 }
 
 static FLOAT STDMETHODCALLTYPE d3d11_device_context_GetResourceMinLOD(ID3D11DeviceContext4 *iface,
         ID3D11Resource *resource)
 {
-    FIXME("iface %p, resource %p stub!\n", iface, resource);
+    struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
+    const FLOAT *texture_min_lod;
 
-    return 0.0f;
+    TRACE("iface %p, resource %p.\n", iface, resource);
+
+    if (context->type != D3D11_DEVICE_CONTEXT_IMMEDIATE || !(texture_min_lod = d3d11_texture_min_lod(resource)))
+        return 0.0f;
+
+    return *texture_min_lod;
 }
 
 static void STDMETHODCALLTYPE d3d11_device_context_ResolveSubresource(ID3D11DeviceContext4 *iface,
@@ -4390,6 +4437,10 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CreateTexture2D(ID3D11Device5 *ifa
 
     TRACE("iface %p, desc %p, data %p, texture %p.\n", iface, desc, data, texture);
 
+#ifdef __REACTOS__
+    if (texture)
+        *texture = NULL;
+#endif
     if (FAILED(hr = d3d_texture2d_create(device, desc, NULL, data, &object)))
         return hr;
 
@@ -5067,6 +5118,9 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFormatSupport(ID3D11Device5 *
 
     if (format == DXGI_FORMAT_UNKNOWN)
     {
+        *format_support = 0;
+        if (device->state->feature_level < D3D_FEATURE_LEVEL_10_0)
+            return E_FAIL;
         *format_support = D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
         return S_OK;
     }
@@ -5822,11 +5876,29 @@ static D3D_FEATURE_LEVEL STDMETHODCALLTYPE d3d11_device_GetFeatureLevel(ID3D11De
     return device->state->feature_level;
 }
 
+static UINT d3d_device_get_creation_flags(struct d3d_device *device)
+{
+    IWineDXGIDevice *dxgi_device;
+    UINT flags;
+
+    if (FAILED(IUnknown_QueryInterface(device->outer_unk, &IID_IWineDXGIDevice, (void **)&dxgi_device)))
+    {
+        ERR("Device should implement IWineDXGIDevice.\n");
+        return 0;
+    }
+    flags = IWineDXGIDevice_get_creation_flags(dxgi_device);
+    IWineDXGIDevice_Release(dxgi_device);
+
+    return flags;
+}
+
 static UINT STDMETHODCALLTYPE d3d11_device_GetCreationFlags(ID3D11Device5 *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    struct d3d_device *device = impl_from_ID3D11Device5(iface);
 
-    return 0;
+    TRACE("iface %p.\n", iface);
+
+    return d3d_device_get_creation_flags(device);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d11_device_GetDeviceRemovedReason(ID3D11Device5 *iface)
@@ -8330,9 +8402,11 @@ static HRESULT STDMETHODCALLTYPE d3d10_device_CheckCounter(ID3D10Device1 *iface,
 
 static UINT STDMETHODCALLTYPE d3d10_device_GetCreationFlags(ID3D10Device1 *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    struct d3d_device *device = impl_from_ID3D10Device(iface);
 
-    return 0;
+    TRACE("iface %p.\n", iface);
+
+    return d3d_device_get_creation_flags(device);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d10_device_OpenSharedResource(ID3D10Device1 *iface,

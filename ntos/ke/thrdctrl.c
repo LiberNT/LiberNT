@@ -45,11 +45,17 @@ VOID
 KiArmThreadSuspension(
     _Inout_ PKTHREAD Thread)
 {
-    if (Thread->SuspendApc.Inserted)
-        return;
+    ASSERT(KeGetCurrentIrql() == SYNCH_LEVEL);
+    ASSERT(Thread->SuspendCount + Thread->FreezeCount == 1);
 
+    /* An APC still queued from an earlier suspension is reused; the resume that ended that one signalled the event */
     KeClearEvent(&Thread->SuspendEvent);
-    KiInsertQueueApc(&Thread->SuspendApc, KI_RESUME_BOOST);
+    ASSERT(Thread->SuspendEvent.Header.SignalState == 0);
+
+    if (!Thread->SchedulerApc.Inserted)
+        KiInsertQueueApc(&Thread->SchedulerApc, KI_RESUME_BOOST);
+
+    ASSERT(Thread->SchedulerApc.Inserted);
 }
 
 /*
@@ -214,7 +220,7 @@ KeInitThread(
      * The suspend APC lives in the thread, so there is nothing to allocate
      * and nothing for its rundown to free.
      */
-    KeInitializeApc(&Thread->SuspendApc,
+    KeInitializeApc(&Thread->SchedulerApc,
                     Thread,
                     OriginalApcEnvironment,
                     KiSuspendNop,

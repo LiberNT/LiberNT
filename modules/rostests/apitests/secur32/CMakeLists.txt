@@ -5,6 +5,7 @@ list(APPEND SOURCE
     LogonTypes.c
     Negotiate.c
     S4ULogon.c
+    SchannelAlgs.c
     TargetInfo.c
     testlist.c)
 

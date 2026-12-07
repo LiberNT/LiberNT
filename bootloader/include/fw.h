@@ -52,6 +52,12 @@ FwWriteBootFile(
     _In_reads_bytes_(Size) const VOID* Data,
     _In_ ULONG Size);
 
+BOOLEAN
+FwRewriteBootFile(
+    _In_ PCWSTR Path,
+    _In_reads_bytes_(Size) const VOID* Data,
+    _In_ ULONG Size);
+
 PVOID
 FwReadDeviceFile(
     _In_ PVOID Device,

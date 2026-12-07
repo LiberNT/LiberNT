@@ -15,14 +15,17 @@ list(APPEND SOURCE
     FileSecurityOwner.c
     RedistributableFileOwner.c
     CreateProcessAsUserToken.c
+    CreateProcessWithLogon.c
     CreateProcessWithToken.c
     CreateProcessWithTokenChild.c
     CreateService.c
     CryptCreateHash.c
+    DssSessionKeys.c
     DuplicateTokenEx.c
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
     LsaLookupPolicy.c
+    LsaPipeSecurity.c
     SechostExports.c
     WmiInstanceName.c
     ServiceDynamic.c
@@ -45,6 +48,7 @@ list(APPEND SOURCE
     LockServiceDatabase.c
     LookupAccountName.c
     LookupAccountSid.c
+    TokenLogonSid.c
     MachineGuid.c
     NotifyBootConfigStatus.c
     WindowsVersionValues.c
@@ -55,6 +59,7 @@ list(APPEND SOURCE
     RegCreateKeyBackupRestore.c
     RegCreateKeyEx.c
     RegCreateKeyTransacted.c
+    RegDisablePredefinedCache.c
     RegEnumKey.c
     RegEnumValueW.c
     RegFlushKey.c

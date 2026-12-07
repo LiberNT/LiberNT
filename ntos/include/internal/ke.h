@@ -25,6 +25,10 @@
 #define KiArchSetInitialServiceTable(Thread) ((VOID)(Thread))
 #endif
 
+#ifndef KiArchInitializeProcess
+#define KiArchInitializeProcess(Process) ((VOID)(Process))
+#endif
+
 #ifndef KiArchIdleProcessorNeedsWake
 #define KiArchIdleProcessorNeedsWake(Prcb) ((VOID)(Prcb), TRUE)
 #endif

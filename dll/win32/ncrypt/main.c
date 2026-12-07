@@ -741,6 +741,13 @@ SECURITY_STATUS WINAPI NCryptFinalizeKey(NCRYPT_KEY_HANDLE handle, DWORD flags)
     if (!object || object->type != KEY) return NTE_INVALID_HANDLE;
 
 #ifdef __REACTOS__
+    if (object->key.imported)
+    {
+        if (object->key.finalized) return NTE_BAD_KEY_STATE;
+        if (object->key.name && (ret = keystore_save(object))) return ret;
+        object->key.finalized = TRUE;
+        return ERROR_SUCCESS;
+    }
     if (symmetric_from_algid(object->key.algid))
     {
         if ((ret = finalize_symmetric_key(object))) return ret;
@@ -916,6 +923,11 @@ SECURITY_STATUS WINAPI NCryptImportKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_H
 {
     BCRYPT_KEY_BLOB *header = (BCRYPT_KEY_BLOB *)data;
     struct object *object;
+#ifdef __REACTOS__
+    const WCHAR *name = NULL;
+    SECURITY_STATUS ret;
+    ULONG i;
+#endif
 
     TRACE("(%#Ix, %#Ix, %s, %p, %p, %p, %lu, %#lx)\n", provider, decrypt_key, wine_dbgstr_w(type),
           params, handle, data, datasize, flags);
@@ -925,6 +937,52 @@ SECURITY_STATUS WINAPI NCryptImportKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_H
         FIXME("Key blob decryption not implemented\n");
         return NTE_NOT_SUPPORTED;
     }
+#ifdef __REACTOS__
+    for (i = 0; params && i < params->cBuffers; i++)
+    {
+        const NCryptBuffer *buffer = &params->pBuffers[i];
+        const WCHAR *value = buffer->pvBuffer;
+
+        if (buffer->BufferType != NCRYPTBUFFER_PKCS_KEY_NAME)
+        {
+            FIXME("Parameter type %lu not implemented\n", buffer->BufferType);
+            return NTE_NOT_SUPPORTED;
+        }
+        if (!value || buffer->cbBuffer < sizeof(WCHAR) || buffer->cbBuffer % sizeof(WCHAR) ||
+            value[buffer->cbBuffer / sizeof(WCHAR) - 1] || !value[0])
+            return NTE_INVALID_PARAMETER;
+        name = value;
+    }
+    if (flags & ~(NCRYPT_SILENT_FLAG | NCRYPT_MACHINE_KEY_FLAG | NCRYPT_OVERWRITE_KEY_FLAG | NCRYPT_DO_NOT_FINALIZE_FLAG))
+    {
+        WARN("Invalid flags %#lx\n", flags);
+        return NTE_BAD_FLAGS;
+    }
+    if (!header) return NTE_INVALID_PARAMETER;
+    if (name && !(flags & NCRYPT_OVERWRITE_KEY_FLAG) &&
+        keystore_exists(name, !!(flags & NCRYPT_MACHINE_KEY_FLAG)) == ERROR_SUCCESS)
+        return NTE_EXISTS;
+
+    if (type && !lstrcmpW(type, LEGACY_RSAPRIVATE_BLOB))
+    {
+        NTSTATUS status;
+        DWORD bits = 0;
+        ULONG size;
+
+        if (!(object = create_key_object(RSA, provider))) return NTE_NO_MEMORY;
+        status = BCryptImportKeyPair(BCRYPT_RSA_ALG_HANDLE, NULL, type, &object->key.bcrypt_key, data, datasize, 0);
+        if (!status)
+            status = BCryptGetProperty(object->key.bcrypt_key, BCRYPT_KEY_STRENGTH, (UCHAR *)&bits, sizeof(bits), &size, 0);
+        if (status)
+        {
+            NCryptFreeObject((NCRYPT_HANDLE)object);
+            return map_ntstatus(status);
+        }
+        set_object_property(object, NCRYPT_LENGTH_PROPERTY, (BYTE *)&bits, sizeof(bits));
+        set_object_property(object, BCRYPT_PUBLIC_KEY_LENGTH, (BYTE *)&bits, sizeof(bits));
+    }
+    else
+#else
     if (params)
     {
         FIXME("Parameter information not implemented\n");
@@ -940,6 +998,7 @@ SECURITY_STATUS WINAPI NCryptImportKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_H
         return NTE_BAD_FLAGS;
     }
     if (!header) return NTE_INVALID_PARAMETER;
+#endif
 
     switch(header->Magic)
     {
@@ -994,6 +1053,26 @@ SECURITY_STATUS WINAPI NCryptImportKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_H
         return NTE_INVALID_PARAMETER;
     }
 
+#ifdef __REACTOS__
+    if (name && object->key.algid != RSA)
+    {
+        /* FIXME: the key store records only RSA, symmetric and P-256 keys; other named imports fail */
+        NCryptFreeObject((NCRYPT_HANDLE)object);
+        return NTE_NOT_SUPPORTED;
+    }
+    object->key.imported = TRUE;
+    object->key.finalized = FALSE;
+    if (name && keystore_set_identity(object, name, flags & (NCRYPT_MACHINE_KEY_FLAG | NCRYPT_OVERWRITE_KEY_FLAG)))
+    {
+        NCryptFreeObject((NCRYPT_HANDLE)object);
+        return NTE_NO_MEMORY;
+    }
+    if (!(flags & NCRYPT_DO_NOT_FINALIZE_FLAG) && (ret = NCryptFinalizeKey((NCRYPT_KEY_HANDLE)object, 0)))
+    {
+        NCryptFreeObject((NCRYPT_HANDLE)object);
+        return ret;
+    }
+#endif
     *handle = (NCRYPT_KEY_HANDLE)object;
     return ERROR_SUCCESS;
 }
