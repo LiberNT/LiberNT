@@ -51,6 +51,7 @@ typedef struct _MI_PROCESS_COUNTERS
     ULONG64 PageFaultCount;
     ULONG64 WorkingSetSize;
     ULONG64 PrivateWorkingSetSize;
+    ULONG64 HardFaultCount;
     ULONG64 PeakWorkingSetSize;
     ULONG64 PagefileUsage;
     ULONG64 PeakPagefileUsage;
