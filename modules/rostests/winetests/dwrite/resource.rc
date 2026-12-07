@@ -34,3 +34,5 @@
 6 RCDATA cff_bold_metrics_test.otf
 
 7 RCDATA cff_bounds_test.ttc
+
+8 RCDATA cff_outline_extrema_test.otf

@@ -763,9 +763,22 @@ static void embolden_cff_outline(FT_Outline *outline, FT_UShort upem)
             double in_y = winding * ((double)current.y - previous.y);
             double out_x = winding * ((double)next.x - current.x);
             double out_y = winding * ((double)next.y - current.y);
+            double turn = in_x * out_y - in_y * out_x;
 
-            outline->points[i].x += cff_embolden_offset(-in_y, -out_y, in_x, out_x, strength);
-            outline->points[i].y += cff_embolden_offset(in_x, out_x, in_y, out_y, strength);
+            if (in_x * out_x < 0.0 && in_y * out_y < 0.0 && turn)
+            {
+                BOOL convex = winding * turn < 0.0;
+
+                if ((winding * in_x > 0.0) == convex)
+                    outline->points[i].x += strength;
+                if ((winding * in_y > 0.0) == convex)
+                    outline->points[i].y += strength;
+            }
+            else
+            {
+                outline->points[i].x += cff_embolden_offset(-in_y, -out_y, in_x, out_x, strength);
+                outline->points[i].y += cff_embolden_offset(in_x, out_x, in_y, out_y, strength);
+            }
             previous = current;
         }
         first = last + 1;

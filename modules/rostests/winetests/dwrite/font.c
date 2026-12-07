@@ -10440,7 +10440,7 @@ static void check_cff_oblique_gdi_metrics(IDWriteFontResource *resource, unsigne
 struct cff_outline_sink
 {
     ID2D1SimplifiedGeometrySink iface;
-    D2D1_POINT_2F min, max;
+    D2D1_POINT_2F min, max, points[8];
     unsigned int count;
 };
 
@@ -10448,6 +10448,8 @@ static void cff_outline_add_point(ID2D1SimplifiedGeometrySink *iface, D2D1_POINT
 {
     struct cff_outline_sink *sink = CONTAINING_RECORD(iface, struct cff_outline_sink, iface);
 
+    if (sink->count < ARRAY_SIZE(sink->points))
+        sink->points[sink->count] = point;
     if (!sink->count++)
         sink->min = sink->max = point;
     sink->min.x = min(sink->min.x, point.x);
@@ -10578,6 +10580,59 @@ static void check_cff_bold_outline(IDWriteFontFace5 *face, unsigned int variant,
     }
 }
 
+static void check_cff_outline_extrema(IDWriteFactory6 *factory)
+{
+    static const struct
+    {
+        UINT16 glyph;
+        unsigned int point;
+        float x, y;
+    }
+    expected[] =
+    {
+        {1, 2, 721.875f, -731.875f},
+        {2, 5, 505.0f, -620.0f},
+        {2, 7, 226.875f, -246.875f},
+    };
+    IDWriteFontFace *face;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HRESULT hr;
+    unsigned int i;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(8), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the CFF contour fixture failed.\n");
+    if (!resource) return;
+
+    hr = IDWriteFactory6_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Reading the CFF contour fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    hr = IDWriteFactory6_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_CFF, 1, &file, 0,
+            DWRITE_FONT_SIMULATIONS_BOLD, &face);
+    IDWriteFontFile_Release(file);
+    ok(hr == S_OK, "Creating the bold CFF contour face returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+        unsigned int point = expected[i].point;
+
+        SET_EXPECT(setfillmode);
+        hr = IDWriteFontFace_GetGlyphRunOutline(face, 4096.0f, &expected[i].glyph, NULL, NULL, 1, FALSE, FALSE,
+                &sink.iface);
+        ok(hr == S_OK, "Reading the bold CFF contours %u returned %#lx.\n", i, hr);
+        CHECK_CALLED(setfillmode);
+        ok(sink.count > point && fabsf(sink.points[point].x - expected[i].x) < 0.02f &&
+                fabsf(sink.points[point].y - expected[i].y) < 0.02f,
+                "Bold CFF contour extremum %u was (%.4f, %.4f), expected (%.4f, %.4f).\n",
+                i, sink.points[point].x, sink.points[point].y, expected[i].x, expected[i].y);
+    }
+
+    IDWriteFontFace_Release(face);
+}
+
 static void test_cff_design_bounds(void)
 {
     static const UINT16 glyphs[] = {0, 1, 2};
@@ -10675,6 +10730,7 @@ static void test_cff_design_bounds(void)
         }
     }
     IDWriteFontFile_Release(file);
+    check_cff_outline_extrema(factory);
 unregister_loader:
     IDWriteFactory6_UnregisterFontFileLoader(factory, &rloader);
 release_factory:
