@@ -429,6 +429,7 @@ struct dwrite_glyphrunanalysis
     LONG refcount;
 
     DWRITE_RENDERING_MODE1 rendering_mode;
+    DWRITE_TEXT_ANTIALIAS_MODE aa_mode;
     unsigned int gridfit;
     DWRITE_TEXTURE_TYPE texture_type; /* derived from rendering mode specified on creation */
     DWRITE_GLYPH_RUN run; /* glyphAdvances and glyphOffsets are not used */
@@ -7863,6 +7864,23 @@ static HRESULT WINAPI glyphrunanalysis_GetAlphaBlendParams(IDWriteGlyphRunAnalys
     if (!params)
         return E_INVALIDARG;
 
+    if (analysis->aa_mode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE)
+    {
+        IDWriteRenderingParams1 *params1;
+
+        *gamma = IDWriteRenderingParams_GetGamma(params);
+        if (analysis->rendering_mode != DWRITE_RENDERING_MODE1_ALIASED &&
+                SUCCEEDED(IDWriteRenderingParams_QueryInterface(params, &IID_IDWriteRenderingParams1, (void **)&params1)))
+        {
+            *contrast = IDWriteRenderingParams1_GetGrayscaleEnhancedContrast(params1);
+            IDWriteRenderingParams1_Release(params1);
+        }
+        else
+            *contrast = IDWriteRenderingParams_GetEnhancedContrast(params);
+        *cleartypelevel = 0.0f;
+        return S_OK;
+    }
+
     switch (analysis->rendering_mode)
     {
     case DWRITE_RENDERING_MODE1_GDI_CLASSIC:
@@ -7888,15 +7906,6 @@ static HRESULT WINAPI glyphrunanalysis_GetAlphaBlendParams(IDWriteGlyphRunAnalys
     default:
         ;
     }
-
-#ifdef __REACTOS__
-    /* Grayscale antialiasing has no ClearType component */
-    if (analysis->texture_type == DWRITE_TEXTURE_ALIASED_1x1 &&
-        analysis->rendering_mode != DWRITE_RENDERING_MODE1_ALIASED &&
-        analysis->rendering_mode != DWRITE_RENDERING_MODE1_GDI_CLASSIC &&
-        analysis->rendering_mode != DWRITE_RENDERING_MODE1_GDI_NATURAL)
-        *cleartypelevel = 0.0f;
-#endif
 
     return S_OK;
 }
@@ -8007,6 +8016,7 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
     analysis->IDWriteGlyphRunAnalysis_iface.lpVtbl = &glyphrunanalysisvtbl;
     analysis->refcount = 1;
     analysis->rendering_mode = desc->rendering_mode;
+    analysis->aa_mode = desc->aa_mode;
     if (desc->gridfit_mode == DWRITE_GRID_FIT_MODE_DEFAULT)
     {
         const struct dwrite_fonttable *gasp = get_fontface_gasp(unsafe_impl_from_IDWriteFontFace(desc->run->fontFace));

@@ -7670,6 +7670,68 @@ static inline BOOL float_eq(FLOAT left, FLOAT right)
     return abs(x - y) <= 8;
 }
 
+static void test_grayscale_alpha_blend(IDWriteFactory *factory, const DWRITE_GLYPH_RUN *run)
+{
+    static const DWRITE_RENDERING_MODE1 modes[] =
+    {
+        DWRITE_RENDERING_MODE1_ALIASED,
+        DWRITE_RENDERING_MODE1_GDI_CLASSIC,
+        DWRITE_RENDERING_MODE1_GDI_NATURAL,
+        DWRITE_RENDERING_MODE1_NATURAL,
+        DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+    };
+    static const struct
+    {
+        float gamma, contrast, grayscale, level;
+    } settings[] =
+    {
+        {1.5f, 0.25f, 0.75f, 0.5f},
+        {2.0f, 0.5f, 0.125f, 1.0f},
+    };
+    IDWriteRenderingParams3 *params;
+    IDWriteGlyphRunAnalysis *analysis;
+    IDWriteFactory3 *factory3;
+    unsigned int i, j;
+    float gamma, contrast, level, expected;
+    HRESULT hr;
+
+    hr = IDWriteFactory_QueryInterface(factory, &IID_IDWriteFactory3, (void **)&factory3);
+    if (FAILED(hr))
+    {
+        win_skip("Factory3 is unavailable.\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(settings); ++i)
+    {
+        hr = IDWriteFactory3_CreateCustomRenderingParams(factory3, settings[i].gamma, settings[i].contrast,
+                settings[i].grayscale, settings[i].level, DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE1_DEFAULT,
+                DWRITE_GRID_FIT_MODE_DEFAULT, &params);
+        ok(hr == S_OK, "Grayscale rendering parameters %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        for (j = 0; j < ARRAY_SIZE(modes); ++j)
+        {
+            hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory3, run, NULL, modes[j], DWRITE_MEASURING_MODE_NATURAL,
+                    DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, 0.0f, 0.0f, &analysis);
+            ok(hr == S_OK, "Grayscale analysis for mode %u returned %#lx.\n", modes[j], hr);
+            if (FAILED(hr)) continue;
+            gamma = contrast = level = -1.0f;
+            hr = IDWriteGlyphRunAnalysis_GetAlphaBlendParams(analysis, (IDWriteRenderingParams *)params,
+                    &gamma, &contrast, &level);
+            ok(hr == S_OK, "Grayscale blend for mode %u returned %#lx.\n", modes[j], hr);
+            expected = modes[j] == DWRITE_RENDERING_MODE1_ALIASED ? settings[i].contrast : settings[i].grayscale;
+            ok(gamma == settings[i].gamma, "Grayscale gamma for mode %u was %.8g, expected %.8g.\n",
+                    modes[j], gamma, settings[i].gamma);
+            ok(contrast == expected, "Grayscale contrast for mode %u was %.8g, expected %.8g.\n",
+                    modes[j], contrast, expected);
+            ok(level == 0.0f, "Grayscale ClearType level for mode %u was %.8g.\n", modes[j], level);
+            IDWriteGlyphRunAnalysis_Release(analysis);
+        }
+        IDWriteRenderingParams3_Release(params);
+    }
+    IDWriteFactory3_Release(factory3);
+}
+
 static void test_GetAlphaBlendParams(void)
 {
     static const DWRITE_RENDERING_MODE rendermodes[] = {
@@ -7762,6 +7824,7 @@ static void test_GetAlphaBlendParams(void)
     }
 
     IDWriteRenderingParams_Release(params);
+    test_grayscale_alpha_blend(factory, &run);
     IDWriteFontFace_Release(fontface);
     ref = IDWriteFactory_Release(factory);
     ok(ref == 0, "factory not released, %lu\n", ref);
