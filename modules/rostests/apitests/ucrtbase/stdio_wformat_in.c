@@ -223,18 +223,45 @@ static void CheckFailedNarrowStringScan(void)
     ok(Count == -1, "scanset failure count is %d, expected -1\n", Count);
 }
 
-static void CheckFloatScan(void)
+static void CheckFailedWideStringScan(void)
+{
+    wchar_t Buffer[16];
+    int Count = -1;
+    int Result;
+
+    ResetState();
+    FillProbeMemory(Buffer, sizeof(Buffer));
+    Result = swscanf(L"  ", L"%4ls%n", Buffer, &Count);
+    CheckNormalState("wide string input with only whitespace", Result, EOF);
+    ok(Buffer[0] == 0x5a5a && Buffer[1] == 0x5a5a,
+       "wide string EOF modified the destination\n");
+    ok(Count == -1, "wide string EOF count is %d, expected -1\n", Count);
+}
+
+static void CheckFloatScan(const char *Label,
+                           const wchar_t *Input,
+                           const wchar_t *Format,
+                           unsigned ExpectedBits,
+                           int ExpectedCount)
 {
     float FloatValue = 0.0f;
     int Count = -1;
     int Result;
 
     ResetState();
-    Result = swscanf(L"1.25x", L"%f%n", &FloatValue, &Count);
-    CheckNormalState("floating input", Result, 1);
-    ok(FloatBits(FloatValue) == 0x3fa00000u, "floating input bits are %08x\n",
-       FloatBits(FloatValue));
-    ok(Count == 4, "floating input count is %d\n", Count);
+    Result = swscanf(Input, Format, &FloatValue, &Count);
+    CheckNormalState(Label, Result, 1);
+    ok(FloatBits(FloatValue) == ExpectedBits, "%s float bits are %08x, expected %08x\n",
+       Label, FloatBits(FloatValue), ExpectedBits);
+    ok(Count == ExpectedCount, "%s count is %d, expected %d\n", Label, Count, ExpectedCount);
+}
+
+static void TestFloatingScanning(void)
+{
+    CheckFloatScan("floating input", L"1.25x", L"%f%n", 0x3fa00000u, 4);
+    CheckFloatScan("hexadecimal-float conversion accepts decimal input", L"1.5", L"%a%n", 0x3fc00000u, 3);
+    CheckFloatScan("scientific floating input", L"-2.5e2x", L"%f%n", 0xc37a0000u, 6);
+    CheckFloatScan("width floating input", L"12.5", L"%3f%n", 0x41400000u, 3);
 }
 
 static void CheckDoubleScan(void)
@@ -291,11 +318,91 @@ static void TestIntegerScanning(void)
     CheckIntScan("empty integer input", L"", L"%d", EOF, 7, -1);
     CheckCountScan("suppressed integer", L"123x", L"%*d%n", 0, 3);
     CheckIntScan("integer width", L"12345", L"%3d%n", 1, 123, 3);
+    CheckIntScan("octal prefix", L"010", L"%i%n", 1, 8, 3);
     CheckIntScan("hexadecimal prefix", L"0x10", L"%i%n", 1, 16, 4);
+    CheckIntScan("negative hexadecimal prefix", L"-0x10", L"%i%n", 1, -16, 5);
     CheckIntScan("incomplete hexadecimal prefix", L"0xg", L"%i%n", 0, 7, -1);
+    CheckIntScan("width-limited hexadecimal prefix", L"0x10", L"%2i%n", 0, 7, -1);
     CheckUnsignedScan("negative unsigned input", L"-1", L"%u%n", 1, 0xffffffffu, 2);
+    CheckIntScan("end after sign", L"-", L"%d%n", EOF, 7, -1);
     CheckIntScan("sign without digits", L"-x", L"%d", 0, 7, -1);
+    CheckIntScan("count after conversion failure", L"abc", L"%d%n", 0, 7, -1);
+    CheckIntScan("mixed assignment suppression", L"12 34", L"%*d%d%n", 1, 34, 5);
     CheckCountScan("count alone", L"abc", L"%n", 0, 0);
+    CheckCountScan("percent literal", L"%x", L"%%%n", 0, 1);
+    CheckCountScan("empty literal input", L"", L"x%n", EOF, -1);
+}
+
+static void TestIntegerLengthsAndConversionStops(void)
+{
+    signed char CharValue;
+    short ShortValue;
+    long LongValue;
+    long long LongLongValue;
+    ptrdiff_t SizeValue;
+    void *PointerValue;
+    unsigned OctalValue;
+    char Character;
+    int Count;
+    int Result;
+
+    ResetState();
+    CharValue = 7;
+    Count = -1;
+    Result = swscanf(L"-42", L"%hhd%n", &CharValue, &Count);
+    CheckNormalState("hh signed integer", Result, 1);
+    ok(CharValue == -42, "hh signed integer value is %d\n", (int)CharValue);
+    ok(Count == 3, "hh signed integer count is %d\n", Count);
+
+    ResetState();
+    ShortValue = 7;
+    Count = -1;
+    Result = swscanf(L"-1234", L"%hd%n", &ShortValue, &Count);
+    CheckNormalState("h signed integer", Result, 1);
+    ok(ShortValue == -1234, "h signed integer value is %d\n", (int)ShortValue);
+    ok(Count == 5, "h signed integer count is %d\n", Count);
+
+    ResetState();
+    LongValue = 7;
+    Count = -1;
+    Result = swscanf(L"1234567890", L"%ld%n", &LongValue, &Count);
+    CheckNormalState("l signed integer", Result, 1);
+    ok(LongValue == 1234567890L, "l signed integer value is %ld\n", LongValue);
+    ok(Count == 10, "l signed integer count is %d\n", Count);
+
+    ResetState();
+    LongLongValue = 7;
+    Count = -1;
+    Result = swscanf(L"-1234567890123", L"%lld%n", &LongLongValue, &Count);
+    CheckNormalState("ll signed integer", Result, 1);
+    ok(LongLongValue == -1234567890123ll, "ll signed integer value is %lld\n", LongLongValue);
+    ok(Count == 14, "ll signed integer count is %d\n", Count);
+
+    ResetState();
+    SizeValue = 7;
+    Count = -1;
+    Result = swscanf(L"123456789", L"%zd%n", &SizeValue, &Count);
+    CheckNormalState("z signed integer", Result, 1);
+    ok(SizeValue == (ptrdiff_t)123456789, "z signed integer value is %llu\n",
+       (unsigned long long)SizeValue);
+    ok(Count == 9, "z signed integer count is %d\n", Count);
+
+    ResetState();
+    PointerValue = (void *)(uintptr_t)7;
+    Count = -1;
+    Result = swscanf(L"1234abcd", L"%p%n", &PointerValue, &Count);
+    CheckNormalState("pointer input", Result, 1);
+    ok((uintptr_t)PointerValue == 0x1234abcd, "pointer input value is %llx\n",
+       (unsigned long long)(uintptr_t)PointerValue);
+    ok(Count == 8, "pointer input count is %d\n", Count);
+
+    ResetState();
+    OctalValue = 7;
+    Character = 'Z';
+    Result = swscanf(L"09", L"%o%c", &OctalValue, &Character);
+    CheckNormalState("octal input stops before an invalid digit", Result, 2);
+    ok(OctalValue == 0, "octal input value is %u\n", OctalValue);
+    ok(Character == '9', "octal trailing character is %#x\n", (unsigned char)Character);
 }
 
 static void TestCharacterScanning(void)
@@ -315,7 +422,12 @@ static void TestStringScanning(void)
     CheckNarrowStringScan("explicit narrow string input", L"abcde", L"%3hs%n", 1, "abc", 3, 3);
     CheckNarrowStringScan("narrow scanset input", L"abcde", L"%3[a-z]%n", 1, "abc", 3, 3);
     CheckWideStringScan("wide scanset input", L"abcde", L"%3l[a-z]%n", L"abc", 3, 3);
+    CheckWideStringScan("wide string input skips whitespace", L"  abc def", L"%9ls%n", L"abc", 3, 5);
+    CheckWideStringScan("wide string width one", L"a", L"%1ls%n", L"a", 1, 1);
+    CheckWideStringScan("negated wide scanset", L"abc,def", L"%l[^,]%n", L"abc", 3, 3);
+    CheckNarrowStringScan("negated narrow scanset", L"abc,def", L"%[^,]%n", 1, "abc", 3, 3);
     CheckFailedNarrowStringScan();
+    CheckFailedWideStringScan();
 }
 
 static void TestCountedInputAndInvalidArguments(void)
@@ -443,6 +555,41 @@ static void TestFwscanf(void)
     CheckStreamIntegerFailure("fwscanf mismatch position", L"abc", L"%d", 0, 0);
     CheckStreamIntegerFailure("fwscanf incomplete hexadecimal position", L"0xg", L"%i", 0, 4);
     CheckStreamIntegerFailure("fwscanf whitespace at EOF", L"   ", L"%d", EOF, 6);
+    CheckStreamIntegerFailure("fwscanf empty input", L"", L"%d", EOF, 0);
+
+    Stream = OpenWideInput(L"  abc ");
+    ok(Stream != NULL, "failed to open the fwscanf string-stop stream\n");
+    if (Stream)
+    {
+        ResetState();
+        FillProbeMemory(NarrowBuffer, sizeof(NarrowBuffer));
+        Result = fwscanf(Stream, L"%5hs", NarrowBuffer);
+        Error = errno;
+        DosError = (unsigned long)_doserrno;
+        HandlerCount = HandlerCalls;
+        Position = ftell(Stream);
+        fclose(Stream);
+        CheckCapturedState("fwscanf string stop", Result, 1, Error, DosError, HandlerCount);
+        ok(strcmp(NarrowBuffer, "abc") == 0, "fwscanf string stop produced \"%s\"\n", NarrowBuffer);
+        ok((unsigned char)NarrowBuffer[4] == 0x5a,
+           "fwscanf string stop modified data after the terminator\n");
+        ok(Position == 10, "fwscanf string stop position is %ld\n", Position);
+    }
+
+    Stream = OpenWideInput(L"x");
+    ok(Stream != NULL, "failed to open the fwscanf literal stream\n");
+    if (Stream)
+    {
+        ResetState();
+        Result = fwscanf(Stream, L"q");
+        Error = errno;
+        DosError = (unsigned long)_doserrno;
+        HandlerCount = HandlerCalls;
+        Position = ftell(Stream);
+        fclose(Stream);
+        CheckCapturedState("fwscanf literal mismatch", Result, 0, Error, DosError, HandlerCount);
+        ok(Position == 0, "fwscanf literal mismatch position is %ld\n", Position);
+    }
 
     _unlink("stdio-wformat-in.tmp");
     Stream = fopen("stdio-wformat-in.tmp", "wb");
@@ -473,9 +620,10 @@ START_TEST(stdio_wformat_in)
 
     OldHandler = _set_invalid_parameter_handler(InvalidHandler);
     TestIntegerScanning();
+    TestIntegerLengthsAndConversionStops();
     TestCharacterScanning();
     TestStringScanning();
-    CheckFloatScan();
+    TestFloatingScanning();
     CheckDoubleScan();
     TestCountedInputAndInvalidArguments();
     TestFwscanf();
