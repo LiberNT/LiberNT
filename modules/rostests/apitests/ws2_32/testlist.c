@@ -16,6 +16,7 @@ extern void func_GetAddrInfoEx(void);
 extern void func_MulticastInterface(void);
 extern void func_MulticastLoopback(void);
 extern void func_AcceptNullAddress(void);
+extern void func_Wsock32Options(void);
 extern void func_ReuseDelivery(void);
 extern void func_addresslistsort(void);
 extern void func_afunix(void);
@@ -73,6 +74,7 @@ const struct test winetest_testlist[] =
     { "MulticastInterface", func_MulticastInterface },
     { "MulticastLoopback", func_MulticastLoopback },
     { "AcceptNullAddress", func_AcceptNullAddress },
+    { "Wsock32Options", func_Wsock32Options },
     { "ReuseDelivery", func_ReuseDelivery },
     { "addresslistsort", func_addresslistsort },
     { "afunix", func_afunix },

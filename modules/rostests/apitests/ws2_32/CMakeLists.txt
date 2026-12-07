@@ -14,6 +14,7 @@ list(APPEND SOURCE
     MulticastInterface.c
     MulticastLoopback.c
     AcceptNullAddress.c
+    Wsock32Options.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
