@@ -298,8 +298,7 @@ FstubReadPartitionTableMBR(
 
     while (ChainSector != 0 && Follows < FSTUB_MBR_CHAIN_LIMIT)
     {
-        PARTITION_DESCRIPTOR Logical;
-        PARTITION_DESCRIPTOR Link;
+        PARTITION_DESCRIPTOR Record[FSTUB_MBR_ENTRY_COUNT];
         ULONGLONG Base = ChainSector;
 
         Follows++;
@@ -309,31 +308,10 @@ FstubReadPartitionTableMBR(
 
         if (!FstubMbrSignatureIsValid(Disk)) break;
 
-        Entries = FstubMbrEntries(Disk);
-        Logical = Entries[0];
-        Link = Entries[1];
-
-        ChainSector = 0;
-
-        if (!FstubMbrEntryIsEmpty(&Link) &&
-            IsContainerPartition(Link.PartitionType))
-        {
-            ChainSector = ExtendedStart + GET_STARTING_SECTOR(&Link);
-
-            /* A link that points at or behind its own record is a loop */
-            if (ChainSector <= Base) ChainSector = 0;
-        }
-
-        if (FstubMbrEntryIsEmpty(&Logical)) continue;
-
-        if (ReturnRecognizedPartitions &&
-            !IsRecognizedPartition(Logical.PartitionType))
-        {
-            continue;
-        }
+        RtlCopyMemory(Record, FstubMbrEntries(Disk), sizeof(Record));
 
         Status = FstubAdjustPartitionCount(PARTITION_STYLE_MBR,
-                                           Count + 1,
+                                           Count + FSTUB_MBR_ENTRY_COUNT,
                                            &Result);
         if (!NT_SUCCESS(Status))
         {
@@ -341,12 +319,47 @@ FstubReadPartitionTableMBR(
             return Status;
         }
 
-        FstubMbrCopyEntry(&Result->PartitionEntry[Count],
-                          &Logical,
-                          Disk->BytesPerSector,
-                          Base,
-                          ++PartitionNumber);
-        Count++;
+        ChainSector = 0;
+
+        for (i = 0; i < FSTUB_MBR_ENTRY_COUNT; i++, Count++)
+        {
+            RtlZeroMemory(&Result->PartitionEntry[Count],
+                          sizeof(PARTITION_INFORMATION_EX));
+            Result->PartitionEntry[Count].PartitionStyle = PARTITION_STYLE_MBR;
+
+            if (FstubMbrEntryIsEmpty(&Record[i])) continue;
+
+            if (IsContainerPartition(Record[i].PartitionType))
+            {
+                FstubMbrCopyEntry(&Result->PartitionEntry[Count],
+                                  &Record[i],
+                                  Disk->BytesPerSector,
+                                  ExtendedStart,
+                                  0);
+
+                if (ChainSector == 0)
+                {
+                    ChainSector = ExtendedStart + GET_STARTING_SECTOR(&Record[i]);
+
+                    /* A link that points at or behind its own record is a loop */
+                    if (ChainSector <= Base) ChainSector = 0;
+                }
+
+                continue;
+            }
+
+            if (ReturnRecognizedPartitions &&
+                !IsRecognizedPartition(Record[i].PartitionType))
+            {
+                continue;
+            }
+
+            FstubMbrCopyEntry(&Result->PartitionEntry[Count],
+                              &Record[i],
+                              Disk->BytesPerSector,
+                              Base,
+                              ++PartitionNumber);
+        }
     }
 
     Result->PartitionStyle = PARTITION_STYLE_MBR;
@@ -373,6 +386,7 @@ FstubWritePartitionTableMBR(
     NTSTATUS Status;
     ULONG Primaries;
     ULONG i;
+    ULONG j;
 
     PAGED_CODE();
 
@@ -409,58 +423,56 @@ FstubWritePartitionTableMBR(
     Status = FstubWriteSector(Disk, 1, 0, Disk->Sector);
     if (!NT_SUCCESS(Status)) return Status;
 
-    if (Layout->PartitionCount <= FSTUB_MBR_ENTRY_COUNT)
-    {
-        return STATUS_SUCCESS;
-    }
-
-    if (ExtendedStart == 0) return STATUS_INVALID_PARAMETER;
-
+    /* FIXME: entries whose RewritePartition is FALSE are rewritten as well */
     ChainSector = ExtendedStart;
 
-    for (i = FSTUB_MBR_ENTRY_COUNT; i < Layout->PartitionCount; i++)
+    for (i = FSTUB_MBR_ENTRY_COUNT;
+         i < Layout->PartitionCount && ChainSector != 0;
+         i += FSTUB_MBR_ENTRY_COUNT)
     {
-        PPARTITION_INFORMATION_EX Partition = &Layout->PartitionEntry[i];
+        ULONG Used = min(Layout->PartitionCount - i, FSTUB_MBR_ENTRY_COUNT);
+
+        for (j = 0; j < Used; j++)
+        {
+            PPARTITION_INFORMATION_EX Partition = &Layout->PartitionEntry[i + j];
+
+            if (Partition->PartitionLength.QuadPart != 0 &&
+                (ULONGLONG)Partition->StartingOffset.QuadPart / Disk->BytesPerSector <
+                    (IsContainerPartition(Partition->Mbr.PartitionType) ? ExtendedStart
+                                                                        : ChainSector))
+            {
+                return STATUS_INVALID_PARAMETER;
+            }
+        }
 
         RtlZeroMemory(Disk->Sector, Disk->BytesPerSector);
         FstubMbrPrepareSector(Disk, FALSE);
 
         Entries = FstubMbrEntries(Disk);
+        NextSector = 0;
 
-        FstubMbrWriteEntry(&Entries[0], Partition, Disk, ChainSector);
-
-        if (i + 1 < Layout->PartitionCount)
+        for (j = 0; j < Used; j++)
         {
-            PPARTITION_INFORMATION_EX Next = &Layout->PartitionEntry[i + 1];
+            PPARTITION_INFORMATION_EX Partition = &Layout->PartitionEntry[i + j];
 
-            NextSector = (ULONGLONG)Next->StartingOffset.QuadPart /
-                         Disk->BytesPerSector;
-
-            if (NextSector > ExtendedStart)
+            if (!IsContainerPartition(Partition->Mbr.PartitionType))
             {
-                RtlZeroMemory(&Entries[1], sizeof(Entries[1]));
-                Entries[1].PartitionType = PARTITION_EXTENDED;
-                FSTUB_SET_STARTING_SECTOR(
-                    &Entries[1],
-                    (ULONG)(NextSector - ExtendedStart - 1));
-                SET_PARTITION_LENGTH(
-                    &Entries[1],
-                    (ULONG)((ULONGLONG)Next->PartitionLength.QuadPart /
-                            Disk->BytesPerSector + 1));
+                FstubMbrWriteEntry(&Entries[j], Partition, Disk, ChainSector);
+                continue;
+            }
+
+            FstubMbrWriteEntry(&Entries[j], Partition, Disk, ExtendedStart);
+
+            if (NextSector == 0 && !FstubMbrEntryIsEmpty(&Entries[j]))
+            {
+                NextSector = ExtendedStart + GET_STARTING_SECTOR(&Entries[j]);
             }
         }
 
         Status = FstubWriteSector(Disk, 1, ChainSector, Disk->Sector);
         if (!NT_SUCCESS(Status)) return Status;
 
-        if (i + 1 >= Layout->PartitionCount) break;
-
-        ChainSector = (ULONGLONG)Layout->PartitionEntry[i + 1].StartingOffset.QuadPart /
-                      Disk->BytesPerSector;
-
-        if (ChainSector == 0) return STATUS_INVALID_PARAMETER;
-
-        ChainSector -= 1;
+        ChainSector = (NextSector > ChainSector) ? NextSector : 0;
     }
 
     return STATUS_SUCCESS;
