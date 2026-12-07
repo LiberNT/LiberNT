@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT API Tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test that terminal key sequences reach a pseudo console client reading in virtual terminal input mode
+ * PURPOSE:     Test that terminal key sequences reach a pseudo console client reading in virtual terminal
+ *              and classic input modes
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -40,12 +41,15 @@ ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size, WCHAR *ReturnKe
 
             if (Records[Index].EventType != KEY_EVENT)
                 continue;
-            if (Key->uChar.UnicodeChar == L'\r' && ReturnLength + 4 <= ReturnSize)
+            if (Key->uChar.UnicodeChar == L'\r' && ReturnLength + 7 <= ReturnSize)
             {
                 ReturnKeys[ReturnLength++] = Key->bKeyDown != FALSE;
+                ReturnKeys[ReturnLength++] = Key->wRepeatCount;
                 ReturnKeys[ReturnLength++] = Key->wVirtualKeyCode;
+                ReturnKeys[ReturnLength++] = Key->wVirtualScanCode;
                 ReturnKeys[ReturnLength++] = Key->uChar.UnicodeChar;
                 ReturnKeys[ReturnLength++] = LOWORD(Key->dwControlKeyState);
+                ReturnKeys[ReturnLength++] = HIWORD(Key->dwControlKeyState);
             }
             if (!Key->bKeyDown || !Key->uChar.UnicodeChar)
                 continue;
@@ -84,7 +88,7 @@ RunChild(PCSTR Path)
     HANDLE Out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                              OPEN_EXISTING, 0, NULL);
     HANDLE File = CreateFileA(Path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
-    WCHAR Chars[64], ReturnKeys[8] = { 0 };
+    WCHAR Chars[64], ReturnKeys[21] = {0}, ClassicKeys[14] = {0};
     DWORD Count, Length, Mode;
 
     if (File == INVALID_HANDLE_VALUE)
@@ -95,9 +99,13 @@ RunChild(PCSTR Path)
     if (!SetConsoleMode(Input, ENABLE_WINDOW_INPUT) || !GetConsoleMode(Out, &Mode) ||
         !SetConsoleMode(Out, Mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
         !WriteFile(Out, ModesOn, sizeof(ModesOn) - 1, &Count, NULL) || Count != sizeof(ModesOn) - 1 ||
-        !WriteFile(Out, EnableMarker, sizeof(EnableMarker) - 1, &Count, NULL) || Count != sizeof(EnableMarker) - 1 ||
-        ReadKeyChars(Input, L'e', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'e')
+        !WriteFile(Out, EnableMarker, sizeof(EnableMarker) - 1, &Count, NULL) || Count != sizeof(EnableMarker) - 1)
         ExitProcess(2);
+    Length = ReadKeyChars(Input, L'e', Chars, ARRAYSIZE(Chars), ClassicKeys, ARRAYSIZE(ClassicKeys));
+    if (Length != 2 || Chars[0] != L'\r' || Chars[1] != L'e')
+        ExitProcess(2);
+    WriteChars(File, "classic-keys", Chars, Length);
+    WriteChars(File, "classic-return-key", ClassicKeys, ARRAYSIZE(ClassicKeys));
     if (!SetConsoleMode(Input, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT) ||
         !WriteFile(Out, MouseTransitions, sizeof(MouseTransitions) - 1, &Count, NULL) ||
         Count != sizeof(MouseTransitions) - 1 ||
@@ -256,7 +264,7 @@ START_TEST(PseudoConsoleVtInput)
                        &Startup.StartupInfo, &Process))
     {
         ok(WaitForChild(ModeBeginEvent, Process.hProcess), "The child did not reach the enable phase\n");
-        ok(WriteFile(InputWrite, "e", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
+        ok(WriteFile(InputWrite, "\re", 2, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
         ok(WaitForChild(ReadyEvent, Process.hProcess), "The child did not enable its modes\n");
         /* Up, Up in application cursor mode, Delete, Ctrl+Right and Backspace as a terminal sends them. */
         static const CHAR Keys[] = "\x1b[A\x1bOA\x1b[3~\x1b[1;5C\x7f\rq";
@@ -282,9 +290,13 @@ START_TEST(PseudoConsoleVtInput)
         ReadResult(Path, "keys", Line, sizeof(Line));
         ok(!strcmp(Line, " 1b 5b 41 1b 4f 41 1b 5b 33 7e 1b 5b 31 3b 35 43 7f 0d 71"),
            "The key sequences reached the client as '%s'\n", Line);
+        ReadResult(Path, "classic-return-key", Line, sizeof(Line));
+        /* Windows 11 26100 queues the classic carriage return as a VK_RETURN key-down/key-up pair. */
+        ok(!strcmp(Line, " 01 01 0d 1c 0d 00 00 00 01 0d 1c 0d 00 00"),
+           "Classic carriage return input records were '%s'\n", Line);
         ReadResult(Path, "return-key", Line, sizeof(Line));
-        ok(!strcmp(Line, " 01 0d 0d 00 00 0d 0d 00"),
-           "The carriage return records were '%s'\n", Line);
+        ok(!strcmp(Line, " 01 01 00 00 0d 00 00 00 01 0d 1c 0d 00 00 00 00 00 00 00 00 00"),
+           "VT carriage return input records were '%s'\n", Line);
         ReadResult(Path, "escape", Line, sizeof(Line));
         ok(!strcmp(Line, " 1b"), "Escape reached the client as '%s'\n", Line);
     }
