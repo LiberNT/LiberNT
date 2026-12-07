@@ -26,6 +26,7 @@ extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
 extern void func_stdio_stream_state(void);
 extern void func_stdio_format_out(void);
+extern void func_stdio_wformat_out(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
@@ -705,5 +706,6 @@ const struct test winetest_testlist[] =
     { "stdio_file_management", func_stdio_file_management },
     { "stdio_stream_state", func_stdio_stream_state },
     { "stdio_format_out", func_stdio_format_out },
+    { "stdio_wformat_out", func_stdio_wformat_out },
     { 0, 0 }
 };
