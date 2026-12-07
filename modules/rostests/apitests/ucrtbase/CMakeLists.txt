@@ -216,6 +216,7 @@ list(APPEND SOURCE
     strcspn.c
     mblen.c
     ../crt/sin.c
+    locale_info.c
     _wcsncoll_l.c
     mbrtowc.c
     cosh_range.c
