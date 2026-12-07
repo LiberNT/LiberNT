@@ -11415,26 +11415,35 @@ static void test_instructed_gdi_widths(void)
     {
         DWRITE_MATRIX transform;
         float size;
-        BOOL bold, sideways, natural;
+        DWRITE_FONT_SIMULATIONS simulations;
+        BOOL sideways, natural;
         UINT32 widths[2][ARRAY_SIZE(characters)];
     } cases[] =
     {
-        {{1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f}, 13.5f, FALSE, FALSE, FALSE,
+        {{1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f}, 13.5f, DWRITE_FONT_SIMULATIONS_NONE, FALSE, FALSE,
             {{417, 787, 360, 199}, {417, 787, 787, 161}}},
-        {{1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f}, 9.5f, FALSE, FALSE, TRUE,
+        {{1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f}, 9.5f, DWRITE_FONT_SIMULATIONS_NONE, FALSE, TRUE,
             {{418, 835, 296, 243}, {418, 835, 835, 189}}},
-        {{0.75f, -0.375f, 0.0f, 1.25f, 0.0f, 0.0f}, 9.5f, FALSE, TRUE, FALSE,
+        {{0.75f, -0.375f, 0.0f, 1.25f, 0.0f, 0.0f}, 9.5f, DWRITE_FONT_SIMULATIONS_NONE, TRUE, FALSE,
             {{345, 819, 345, 129}, {345, 819, 819, 86}}},
-        {{1.0f, 0.0f, -0.5f, 1.75f, 0.0f, 0.0f}, 13.5f, FALSE, TRUE, TRUE,
+        {{1.0f, 0.0f, -0.5f, 1.75f, 0.0f, 0.0f}, 13.5f, DWRITE_FONT_SIMULATIONS_NONE, TRUE, TRUE,
             {{417, 737, 423, 146}, {417, 737, 737, 125}}},
-        {{1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f}, 13.5f, TRUE, FALSE, FALSE,
+        {{1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f}, 13.5f, DWRITE_FONT_SIMULATIONS_BOLD, FALSE, FALSE,
             {{607, 872, 455, 417}, {607, 872, 872, 379}}},
-        {{1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f}, 9.5f, TRUE, TRUE, TRUE,
+        {{1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f}, 9.5f, DWRITE_FONT_SIMULATIONS_BOLD, TRUE, TRUE,
             {{647, 1024, 431, 377}, {647, 1024, 1024, 323}}},
+        {{0}, 13.5f, DWRITE_FONT_SIMULATIONS_NONE, TRUE, FALSE,
+            {{439, 841, 293, 256}, {439, 841, 841, 219}}},
+        {{0}, 9.5f, DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, TRUE,
+            {{422, 832, 307, 243}, {422, 832, 832, 192}}},
+        {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 13.5f, DWRITE_FONT_SIMULATIONS_BOLD, TRUE, FALSE,
+            {{485, 941, 485, 334}, {485, 941, 941, 303}}},
+        {{0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 33.5f, DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE, TRUE, TRUE,
+            {{468, 758, 507, 168}, {468, 758, 758, 156}}},
     };
     UINT16 glyphs[ARRAY_SIZE(characters)];
     DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
-    unsigned int i, j, bold, fixture;
+    unsigned int i, j, simulation, fixture;
     IDWriteFactory *factory;
     IDWriteFontFile *file;
     HRSRC resource;
@@ -11454,14 +11463,14 @@ static void test_instructed_gdi_widths(void)
 
     for (fixture = 0; fixture < ARRAY_SIZE(cases[0].widths); ++fixture)
     {
-        for (bold = 0; bold < 2; ++bold)
+        for (simulation = 0; simulation < 4; ++simulation)
         {
             IDWriteFontFace1 *face1;
             IDWriteFontFace *face;
 
             hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, fixture,
-                    bold ? DWRITE_FONT_SIMULATIONS_BOLD : DWRITE_FONT_SIMULATIONS_NONE, &face);
-            ok(hr == S_OK, "Creating the instructed width face %u/%u returned %#lx.\n", fixture, bold, hr);
+                    simulation, &face);
+            ok(hr == S_OK, "Creating the instructed width face %u/%u returned %#lx.\n", fixture, simulation, hr);
             if (FAILED(hr)) continue;
             hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
             ok(hr == S_OK, "Reading the instructed width glyph indices returned %#lx.\n", hr);
@@ -11475,8 +11484,9 @@ static void test_instructed_gdi_widths(void)
 
             for (i = 0; i < ARRAY_SIZE(cases); ++i)
             {
-                if (cases[i].bold != bold) continue;
-                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, cases[i].size, 1.0f, &cases[i].transform,
+                if (cases[i].simulations != simulation) continue;
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, cases[i].size, 1.0f,
+                        cases[i].transform.m11 ? &cases[i].transform : NULL,
                         cases[i].natural, glyphs, ARRAY_SIZE(glyphs), metrics, cases[i].sideways);
                 ok(hr == S_OK, "Reading instructed GDI widths for case %u returned %#lx.\n", i, hr);
                 if (SUCCEEDED(hr))

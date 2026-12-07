@@ -1792,7 +1792,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     BOOL use_design_origin, use_cff_design_metrics, use_cff_simulated_metrics, use_cff_advance, fit_bearings;
     BOOL nonuniform = FALSE, fractional_width = FALSE;
     BOOL cff = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
-    BOOL cff_sideways_oblique = cff && is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE);
+    BOOL oblique = !!(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE);
+    BOOL cff_sideways_oblique = cff && is_sideways && oblique;
     HRESULT hr = S_OK;
     UINT32 i;
 
@@ -1819,15 +1820,15 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     {
         nonuniform = scale_x != scale_y;
         height_size = emSize * (ppdip * (is_sideways ? scale_x : scale_y));
-        if (is_sideways && !fontface->instructed_advance &&
-                (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) &&
+        if (is_sideways && (fontface->instructed_advance || oblique) &&
                 (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE) &&
-                (!m || (!m->m12 && !m->m21 && m->m11 > 0.0f && m->m22 > 0.0f)))
+                (!m || (!m->m12 && !m->m21 && m->m11 > 0.0f && m->m22 > 0.0f)) &&
+                (!fontface->instructed_advance || !oblique || scale_x <= scale_y))
         {
             fitted_width_size = emSize * (ppdip * scale_y);
             if (!nonuniform)
                 fitted_width_size = fontface_get_gdi_ppem(fitted_width_size);
-            fractional_width = TRUE;
+            fractional_width = oblique;
         }
     }
     else if (fontface_has_gdi_one_axis_shear(m))
