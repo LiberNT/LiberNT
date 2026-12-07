@@ -6074,6 +6074,8 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
     static const BYTE top[] = {38, 113, 189, 227, 227, 227, 227, 227, 151, 76, 0, 0};
     static const BYTE bottom[] = {5, 14, 24, 28, 28, 28, 28, 28, 19, 9, 0, 0};
     static const BYTE body[] = {255, 0, 0};
+    static const BYTE gray_top[] = {48, 191, 191, 48};
+    static const BYTE gray_bottom[] = {16, 64, 64, 16};
     static const struct
     {
         UINT32 character;
@@ -6086,6 +6088,7 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
         BOOL natural;
         BOOL grayscale;
         float emsize;
+        BOOL gridfit;
     }
     cases[] =
     {
@@ -6111,6 +6114,9 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
                 NULL, NULL, 0, 0.0f, FALSE, TRUE, 28.0f},
         {'i', 0.0f, 0.0f, {0, -3, 3, 0}, {0}, body, NULL, 0, 0.0f, TRUE, TRUE},
         {'i', 0.0f, 0.0f, {0, -3, 3, 1}, {0}, body, NULL, 0, 0.0f, FALSE, TRUE},
+        {'A', 0.0625f, 0.5f, {0, -7, 4, 1}, {96, 255, 255, 32}, NULL, NULL, 0, 0.0f, TRUE, TRUE, 16.0f, TRUE},
+        {'A', 0.1875f, 0.1875f, {0, -8, 4, 1}, {64, 255, 255, 64}, gray_top, gray_bottom, 0, 0.0f,
+                FALSE, TRUE, 16.0f, TRUE},
     };
     const float advances[2] = {0};
     IDWriteGlyphRunAnalysis *analysis;
@@ -6151,7 +6157,8 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
         DWRITE_TEXT_ANTIALIAS_MODE antialias = cases[i].grayscale ? DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE :
                 DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE;
         DWRITE_TEXTURE_TYPE type = cases[i].grayscale ? DWRITE_TEXTURE_ALIASED_1x1 : DWRITE_TEXTURE_CLEARTYPE_3x1;
-        const char *format = cases[i].grayscale ? "Grayscale" : "ClearType";
+        DWRITE_GRID_FIT_MODE gridfit = cases[i].gridfit ? DWRITE_GRID_FIT_MODE_ENABLED : DWRITE_GRID_FIT_MODE_DISABLED;
+        const char *format = cases[i].gridfit ? "Grid-fitted grayscale" : cases[i].grayscale ? "Grayscale" : "ClearType";
 
         run.fontEmSize = cases[i].emsize ? cases[i].emsize : 16.0f;
         run.glyphCount = cases[i].second_character ? 2 : 1;
@@ -6162,7 +6169,7 @@ static void test_rectangle_coverage(IDWriteFactory3 *factory)
                 "%s rectangle case %u glyphs %u and %u returned %#lx.\n", format, i, glyphs[0], glyphs[1], hr);
         if (FAILED(hr) || !glyphs[0] || (run.glyphCount == 2 && !glyphs[1])) continue;
         hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, mode, DWRITE_MEASURING_MODE_NATURAL,
-                DWRITE_GRID_FIT_MODE_DISABLED, antialias, cases[i].origin_x, cases[i].origin_y, &analysis);
+                gridfit, antialias, cases[i].origin_x, cases[i].origin_y, &analysis);
         ok(hr == S_OK, "%s rectangle case %u analysis returned %#lx.\n", format, i, hr);
         if (FAILED(hr)) continue;
         hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, type, &bounds);
