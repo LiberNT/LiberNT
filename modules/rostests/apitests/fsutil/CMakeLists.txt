@@ -1,4 +1,5 @@
 add_executable(fsutil_apitest
+    file.c
     volume.c
     testlist.c)
 
