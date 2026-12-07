@@ -35,6 +35,7 @@ START_TEST(ZoneMapping)
         CheckZone(Manager, L"file://server/share/foo", URLZONE_INTRANET);
         CheckZone(Manager, L"file:////server/share/foo", URLZONE_INTRANET);
         CheckZone(Manager, L"file://///server/share/foo", URLZONE_INTRANET);
+        CheckZone(Manager, L"file:///server/share/foo", URLZONE_LOCAL_MACHINE);
         CheckZone(Manager, L"http://127.0.0.1/", URLZONE_INTERNET);
         CheckZone(Manager, L"http://example.com/", URLZONE_INTERNET);
         IInternetSecurityManager_Release(Manager);

@@ -670,6 +670,20 @@ static HRESULT map_security_uri_to_zone(IUri *uri, DWORD *zone)
                 FIXME("unsupported drive type %d\n", type);
             }
         }
+#ifdef __REACTOS__
+        else if(path[0] == '/' && path[1] != '/') {
+            BSTR raw;
+
+            /* TODO: file:/path with a single slash maps to URLZONE_INVALID */
+            if(SUCCEEDED(IUri_GetRawUri(uri, &raw))) {
+                if(!wcsnicmp(raw, L"file:///", 8)) {
+                    *zone = URLZONE_LOCAL_MACHINE;
+                    hres = S_OK;
+                }
+                SysFreeString(raw);
+            }
+        }
+#endif
         SysFreeString(path);
     }
 
