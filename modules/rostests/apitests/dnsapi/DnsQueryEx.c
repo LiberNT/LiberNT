@@ -1,8 +1,8 @@
 /*
- * PROJECT:         ReactOS api tests
- * LICENSE:         GPLv2+ - See COPYING in the top level directory
- * PURPOSE:         Test for DnsQueryEx and DnsCancelQuery
- * PROGRAMMER:      LiberNT AV-compat campaign, behavior pinned against Windows 11
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test DnsQueryEx and DnsCancelQuery
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
 #include <winsock2.h>
@@ -20,7 +20,7 @@ static void TestParameters(void)
 
     /* NULL request */
     RtlZeroMemory(&result, sizeof(result));
-    result.Version = DNS_QUERY_REQUEST_VERSION1;
+    result.Version = DNS_QUERY_RESULTS_VERSION1;
     status = DnsQueryEx(NULL, &result, NULL);
     ok(status == ERROR_INVALID_PARAMETER,
        "DnsQueryEx(NULL request) returned %lu, expected ERROR_INVALID_PARAMETER\n", status);
@@ -42,7 +42,7 @@ static void TestParameters(void)
     request.QueryType = DNS_TYPE_A;
     request.QueryOptions = DNS_QUERY_STANDARD;
     RtlZeroMemory(&result, sizeof(result));
-    result.Version = DNS_QUERY_REQUEST_VERSION1;
+    result.Version = DNS_QUERY_RESULTS_VERSION1;
     status = DnsQueryEx(&request, &result, NULL);
     ok(status == ERROR_INVALID_PARAMETER,
        "DnsQueryEx(Version=0) returned %lu, expected ERROR_INVALID_PARAMETER\n", status);
@@ -54,10 +54,21 @@ static void TestParameters(void)
     request.QueryType = DNS_TYPE_A;
     request.QueryOptions = DNS_QUERY_STANDARD;
     RtlZeroMemory(&result, sizeof(result));
-    result.Version = DNS_QUERY_REQUEST_VERSION1;
+    result.Version = DNS_QUERY_RESULTS_VERSION1;
     status = DnsQueryEx(&request, &result, NULL);
     ok(status == ERROR_INVALID_PARAMETER,
        "DnsQueryEx(NULL name) returned %lu, expected ERROR_INVALID_PARAMETER\n", status);
+
+    RtlZeroMemory(&request, sizeof(request));
+    request.Version = DNS_QUERY_REQUEST_VERSION1;
+    request.QueryName = L"localhost";
+    request.QueryType = DNS_TYPE_A;
+    request.QueryOptions = DNS_QUERY_STANDARD;
+    RtlZeroMemory(&result, sizeof(result));
+    result.Version = 0;
+    status = DnsQueryEx(&request, &result, NULL);
+    ok(status == ERROR_INVALID_PARAMETER,
+       "DnsQueryEx(result Version=0) returned %lu, expected ERROR_INVALID_PARAMETER\n", status);
 
     /* DnsCancelQuery with NULL handle */
     status = DnsCancelQuery(NULL);
@@ -67,8 +78,8 @@ static void TestParameters(void)
     /* DnsCancelQuery with a zeroed cancel handle: no query ever started */
     RtlZeroMemory(&cancel, sizeof(cancel));
     status = DnsCancelQuery(&cancel);
-    ok(status != ERROR_SUCCESS || status == ERROR_SUCCESS,
-       "DnsCancelQuery(zeroed) returned %lu (informational)\n", status);
+    ok(status == ERROR_INVALID_PARAMETER,
+       "DnsCancelQuery(zeroed) returned %lu, expected ERROR_INVALID_PARAMETER\n", status);
 }
 
 static void TestSyncQuery(void)
@@ -85,11 +96,11 @@ static void TestSyncQuery(void)
     request.QueryOptions = DNS_QUERY_STANDARD;
 
     RtlZeroMemory(&result, sizeof(result));
-    result.Version = DNS_QUERY_REQUEST_VERSION1;
+    result.Version = DNS_QUERY_RESULTS_VERSION1;
 
     status = DnsQueryEx(&request, &result, NULL);
-    ok(status == NO_ERROR || status == DNS_ERROR_RCODE_NAME_ERROR,
-       "DnsQueryEx(localhost A) returned %lu\n", status);
+    ok(status == NO_ERROR,
+       "DnsQueryEx(localhost A) returned %lu, expected NO_ERROR\n", status);
     if (status == NO_ERROR)
     {
         ok(result.QueryStatus == NO_ERROR,
@@ -100,14 +111,10 @@ static void TestSyncQuery(void)
         {
             ok(record->wType == DNS_TYPE_A,
                "record type is %u, expected A (%u)\n", record->wType, DNS_TYPE_A);
-            ok(record->Data.A.IpAddress != 0,
-               "A record address is zero\n");
+            ok(record->Data.A.IpAddress == htonl(INADDR_LOOPBACK),
+               "A record address is 0x%lx, expected 127.0.0.1\n", record->Data.A.IpAddress);
             DnsRecordListFree(record, DnsFreeRecordList);
         }
-    }
-    else
-    {
-        skip("localhost does not resolve here, skipping record checks\n");
     }
 }
 
