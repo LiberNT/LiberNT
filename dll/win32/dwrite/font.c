@@ -7723,7 +7723,8 @@ static void filter_cleartype_samples(const BYTE *samples, int pitch, unsigned in
 static void filter_grayscale_samples(const BYTE *samples, int pitch, unsigned int width, unsigned int height,
         struct dwrite_sample_grid grid, BYTE *dst)
 {
-    const unsigned int count = grid.horizontal * grid.vertical;
+    const unsigned int rows = grid.downsampled ? 1 : grid.vertical;
+    const unsigned int count = grid.horizontal * rows;
     unsigned int x, y, row, sample;
 
     for (y = 0; y < height; ++y)
@@ -7734,7 +7735,7 @@ static void filter_grayscale_samples(const BYTE *samples, int pitch, unsigned in
         {
             unsigned int alpha = 0;
 
-            for (row = 0; row < grid.vertical; ++row)
+            for (row = 0; row < rows; ++row)
             {
                 const BYTE *coverage = src + (size_t)row * pitch + x * grid.horizontal;
 
@@ -8164,7 +8165,9 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
     *ret = NULL;
 
     /* Check rendering, antialiasing, measuring, and grid fitting modes. */
-    if ((UINT32)desc->rendering_mode >= DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED ||
+    if ((UINT32)desc->rendering_mode > DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED ||
+            (desc->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED &&
+                    desc->aa_mode != DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE) ||
             desc->rendering_mode == DWRITE_RENDERING_MODE1_OUTLINE ||
             desc->rendering_mode == DWRITE_RENDERING_MODE1_DEFAULT)
         return E_INVALIDARG;
@@ -8209,7 +8212,10 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
             (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
                     (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF)))
     {
-        if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL)
+        if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED)
+            analysis->sampling = desc->run->glyphCount > 1 ? DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN :
+                    DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED;
+        else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL)
             analysis->sampling = analysis->texture_type == DWRITE_TEXTURE_CLEARTYPE_3x1 ?
                     DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL : DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL;
         else if (analysis->rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC)
