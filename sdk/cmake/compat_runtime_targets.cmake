@@ -395,6 +395,7 @@ set(COMPAT_RUNTIME_MODULES
     winscard
     wintypes
     winusb
+    windows_data_pdf
     windows_storage
     windows_ui
     windowscodecs

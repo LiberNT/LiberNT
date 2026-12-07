@@ -14,6 +14,8 @@
 #include <windows.foundation.h>
 #include <windows.data.xml.dom.h>
 #include <windows.devices.input.h>
+#include <dxgi.h>
+#include <windows.data.pdf.interop.h>
 #include <windows.ui.notifications.h>
 #include <windows.applicationmodel.store.preview.installcontrol.h>
 #include <windows.system.h>
