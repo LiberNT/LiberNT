@@ -153,6 +153,7 @@ list(APPEND SOURCE
     _wcsnicoll_l.c
     gmtime32.c
     heap_alloc.c
+    heap_resize.c
     ldexp_status.c
     bsearch.c
     ../crt/fma.c

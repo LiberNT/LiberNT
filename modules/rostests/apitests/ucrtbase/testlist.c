@@ -151,6 +151,7 @@ extern void func_ldexp(void);
 extern void func__wcsnicoll_l(void);
 extern void func_gmtime32(void);
 extern void func_heap_alloc(void);
+extern void func_heap_resize(void);
 extern void func_ldexp_status(void);
 extern void func_bsearch(void);
 extern void func_wcsnset_s(void);
@@ -478,6 +479,7 @@ const struct test winetest_testlist[] =
     { "_wcsnicoll_l", func__wcsnicoll_l },
     { "gmtime32", func_gmtime32 },
     { "heap_alloc", func_heap_alloc },
+    { "heap_resize", func_heap_resize },
     { "ldexp_status", func_ldexp_status },
     { "bsearch", func_bsearch },
     { "wcsnset_s", func_wcsnset_s },
