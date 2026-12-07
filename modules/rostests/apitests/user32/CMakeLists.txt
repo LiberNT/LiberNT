@@ -72,6 +72,7 @@ list(APPEND SOURCE
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterHide.c
+    ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
     ForegroundRetake.c
     ForegroundRight.c

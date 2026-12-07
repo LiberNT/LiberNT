@@ -877,6 +877,13 @@ static BOOL alloc_console( BOOL headless )
     TRACE( "Started conhost pid=%08lx tid=%08lx\n", pi.dwProcessId, pi.dwThreadId );
 #ifdef __REACTOS__
     reset_ctrl_handlers();
+    if (!headless)
+    {
+        DWORD buttons;
+
+        /* conhost serves requests only after showing its window, so the window is up before the application runs */
+        console_ioctl( console, IOCTL_CONDRV_GET_MOUSE_BUTTONS, NULL, 0, &buttons, sizeof(buttons), NULL );
+    }
 #endif
 
     HeapFree( GetProcessHeap(), 0, console_si.lpAttributeList );
