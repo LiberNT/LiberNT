@@ -20,6 +20,7 @@
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #include <ndk/ntndk.h>
+#include <d3dkmthk.h>
 #include <libernt/emuhost.h>
 
 #define HOSTRT_EOF          (-1)
@@ -2512,6 +2513,62 @@ HICON WINAPI
 LoadIconA(HINSTANCE Instance, LPCSTR Name)
 {
     HOSTRT_GUEST("user32.dll", "LoadIconA", "qqq", (ULONG64)Instance, (ULONG64)Name);
+}
+
+HANDLE WINAPI
+GetPropW(HWND Window, LPCWSTR Name)
+{
+    HOSTRT_GUEST("user32.dll", "GetPropW", "qqq", (ULONG64)Window, (ULONG64)Name);
+}
+#undef HOSTRT_RESULT
+
+#define HOSTRT_RESULT NTSTATUS
+NTSTATUS APIENTRY
+D3DKMTEnumAdapters2(CONST D3DKMT_ENUMADAPTERS2 *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTEnumAdapters2", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTQueryAdapterInfo(CONST D3DKMT_QUERYADAPTERINFO *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTQueryAdapterInfo", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTCloseAdapter(CONST D3DKMT_CLOSEADAPTER *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTCloseAdapter", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTCreateDevice(D3DKMT_CREATEDEVICE *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTCreateDevice", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTCreateAllocation(D3DKMT_CREATEALLOCATION *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTCreateAllocation", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTDestroyAllocation(CONST D3DKMT_DESTROYALLOCATION *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTDestroyAllocation", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTLock(D3DKMT_LOCK *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTLock", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
+D3DKMTUnlock(CONST D3DKMT_UNLOCK *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTUnlock", "wq", (ULONG64)Arguments);
 }
 #undef HOSTRT_RESULT
 
