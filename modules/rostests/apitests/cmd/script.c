@@ -699,6 +699,21 @@ static void test_nul_bytes(void)
     delete_file("nulbyte.txt");
 }
 
+static void test_set_p_prompt(void)
+{
+    write_file("sp.txt", "y\r\n");
+    check_cmd(__LINE__, "cmd /v:on /c \"set /p X=<sp.txt & echo [!X!]\"", NULL, 0, "[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"set /p X= <sp.txt& echo [!X!]\"", NULL, 0, "[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p \"X=ab \" & echo [!X!]\"", NULL, 0, "ab [y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p X=ab  & echo [!X!]\"", NULL, 0, "ab  [y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p X=ab<sp.txt & echo [!X!]\"", NULL, 0, "ab [y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p X=  ab& echo [!X!]\"", NULL, 0, "ab[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p \"X=  ab\"& echo [!X!]\"", NULL, 0, "ab[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p X=\tab& echo [!X!]\"", NULL, 0, "ab[y]\r\n", TRUE);
+    check_cmd(__LINE__, "cmd /v:on /c \"<sp.txt set /p \"X= \"& echo [!X!]\"", NULL, 0, "[y]\r\n", TRUE);
+    delete_file("sp.txt");
+}
+
 START_TEST(script)
 {
     char temp[MAX_PATH];
@@ -730,6 +745,7 @@ START_TEST(script)
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
     test_nul_bytes();
+    test_set_p_prompt();
 
     RemoveDirectoryA(s_dir);
 }
