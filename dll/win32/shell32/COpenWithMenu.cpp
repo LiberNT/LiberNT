@@ -743,11 +743,7 @@ VOID COpenWithList::LoadRecommendedFromHKCR(LPCWSTR pwszExt)
     LoadAppList(hKey);
 
     /* Load items from HKCR\Ext\OpenWithProgIDs */
-    if (RegOpenKeyExW(hKey, L"OpenWithProgIDs", 0, KEY_READ, &hSubkey) == ERROR_SUCCESS)
-    {
-        LoadProgIdList(hSubkey, pwszExt);
-        RegCloseKey(hSubkey);
-    }
+    LoadProgIdList(hKey, pwszExt);
 
     /* Load additional items from referenced PerceivedType */
     dwSize = sizeof(wszBuf);
