@@ -737,10 +737,9 @@ static FT_Pos cff_embolden_offset(double in, double out, double in_cross, double
     return weight ? (FT_Pos)(strength * (in > 0.0 ? in_weight : out_weight) / weight + 0.5) : strength / 2;
 }
 
-static void embolden_cff_outline(FT_Outline *outline, FT_UShort upem)
+static void embolden_cff_outline(FT_Outline *outline, FT_Pos strength_x, FT_Pos strength_y)
 {
     FT_Orientation orientation = pFT_Outline_Get_Orientation(outline);
-    FT_Pos strength = pFT_MulDiv(upem, 1310, 1 << 10);
     unsigned int contour, first = 0, last, i;
     double winding;
 
@@ -770,19 +769,44 @@ static void embolden_cff_outline(FT_Outline *outline, FT_UShort upem)
                 BOOL convex = winding * turn < 0.0;
 
                 if ((winding * in_x > 0.0) == convex)
-                    outline->points[i].x += strength;
+                    outline->points[i].x += strength_x;
                 if ((winding * in_y > 0.0) == convex)
-                    outline->points[i].y += strength;
+                    outline->points[i].y += strength_y;
             }
             else
             {
-                outline->points[i].x += cff_embolden_offset(-in_y, -out_y, in_x, out_x, strength);
-                outline->points[i].y += cff_embolden_offset(in_x, out_x, in_y, out_y, strength);
+                outline->points[i].x += cff_embolden_offset(-in_y, -out_y, in_x, out_x, strength_x);
+                outline->points[i].y += cff_embolden_offset(in_x, out_x, in_y, out_y, strength_y);
             }
             previous = current;
         }
         first = last + 1;
     }
+}
+
+static void embolden_cff_glyph(FT_Outline *outline, FT_UShort upem, FT_Fixed oblique, BOOL sideways)
+{
+    FT_Pos strength_x = pFT_MulDiv(upem, 1310, 1 << 10), strength_y = strength_x;
+
+    if (oblique)
+    {
+        FT_Matrix shear = { 1 << 16, 0, 0, 1 << 16 };
+        FT_Pos oblique_strength = pFT_MulDiv(upem, 373699, 1 << 18);
+
+        if (sideways)
+        {
+            shear.yx = -oblique;
+            strength_x = oblique_strength;
+        }
+        else
+        {
+            shear.xy = oblique;
+            strength_y = oblique_strength;
+        }
+        pFT_Outline_Transform(outline, &shear);
+    }
+
+    embolden_cff_outline(outline, strength_x, strength_y);
 }
 
 static void embolden_glyph(FT_Glyph glyph, FLOAT emsize)
@@ -831,7 +855,10 @@ static NTSTATUS get_glyph_outline(void *args)
             if (bold)
             {
                 if (cff && design)
-                    embolden_cff_outline(ft_outline, face->units_per_EM);
+                {
+                    embolden_cff_glyph(ft_outline, face->units_per_EM, oblique, params->sideways);
+                    oblique = 0;
+                }
                 else
                     embolden_glyph_outline(ft_outline, params->emsize);
             }
@@ -852,7 +879,6 @@ static NTSTATUS get_glyph_outline(void *args)
             }
 
             pFT_Outline_Transform(ft_outline, &m);
-
             decompose_outline(ft_outline, scale, params->outline);
         }
         else

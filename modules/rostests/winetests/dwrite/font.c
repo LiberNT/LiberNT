@@ -10582,23 +10582,23 @@ static void check_cff_bold_outline(IDWriteFontFace5 *face, unsigned int variant,
 
 static void check_cff_outline_extrema(IDWriteFactory6 *factory)
 {
-    static const struct
+    static const struct cff_outline_point
     {
         UINT16 glyph;
         unsigned int point;
         float x, y;
     }
-    expected[] =
+    expected[][3] =
     {
-        {1, 2, 721.875f, -731.875f},
-        {2, 5, 505.0f, -620.0f},
-        {2, 7, 226.875f, -246.875f},
+        {{1, 2, 721.875f, -731.875f}, {2, 5, 505.0f, -620.0f}, {2, 7, 226.875f, -246.875f}},
+        {{1, 2, 942.7734f, -741.2351f}, {2, 5, 715.7031f, -620.0f}, {2, 7, 282.9492f, -256.2351f}},
+        {{1, 2, 89.625f, 234.7649f}, {2, 5, 155.6211f, 461.0f}, {2, 7, 406.4023f, 729.7649f}},
     };
     IDWriteFontFace *face;
     IDWriteFontFile *file;
     HRSRC resource;
     HRESULT hr;
-    unsigned int i;
+    unsigned int style, i;
 
     resource = FindResourceW(NULL, MAKEINTRESOURCEW(8), (LPCWSTR)RT_RCDATA);
     ok(!!resource, "Looking up the CFF contour fixture failed.\n");
@@ -10608,29 +10608,36 @@ static void check_cff_outline_extrema(IDWriteFactory6 *factory)
     ok(hr == S_OK, "Reading the CFF contour fixture returned %#lx.\n", hr);
     if (FAILED(hr)) return;
 
-    hr = IDWriteFactory6_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_CFF, 1, &file, 0,
-            DWRITE_FONT_SIMULATIONS_BOLD, &face);
-    IDWriteFontFile_Release(file);
-    ok(hr == S_OK, "Creating the bold CFF contour face returned %#lx.\n", hr);
-    if (FAILED(hr)) return;
-
-    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    for (style = 0; style < ARRAY_SIZE(expected); ++style)
     {
-        struct cff_outline_sink sink = {{&cff_outline_vtbl}};
-        unsigned int point = expected[i].point;
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_BOLD;
 
-        SET_EXPECT(setfillmode);
-        hr = IDWriteFontFace_GetGlyphRunOutline(face, 4096.0f, &expected[i].glyph, NULL, NULL, 1, FALSE, FALSE,
-                &sink.iface);
-        ok(hr == S_OK, "Reading the bold CFF contours %u returned %#lx.\n", i, hr);
-        CHECK_CALLED(setfillmode);
-        ok(sink.count > point && fabsf(sink.points[point].x - expected[i].x) < 0.02f &&
-                fabsf(sink.points[point].y - expected[i].y) < 0.02f,
-                "Bold CFF contour extremum %u was (%.4f, %.4f), expected (%.4f, %.4f).\n",
-                i, sink.points[point].x, sink.points[point].y, expected[i].x, expected[i].y);
+        if (style)
+            simulations |= DWRITE_FONT_SIMULATIONS_OBLIQUE;
+        hr = IDWriteFactory6_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_CFF, 1, &file, 0, simulations, &face);
+        ok(hr == S_OK, "Creating the bold CFF contour face %u returned %#lx.\n", style, hr);
+        if (FAILED(hr)) continue;
+
+        for (i = 0; i < ARRAY_SIZE(expected[style]); ++i)
+        {
+            const struct cff_outline_point *want = &expected[style][i];
+            struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+            unsigned int point = want->point;
+
+            SET_EXPECT(setfillmode);
+            hr = IDWriteFontFace_GetGlyphRunOutline(face, 4096.0f, &want->glyph, NULL, NULL, 1, style == 2, FALSE,
+                    &sink.iface);
+            ok(hr == S_OK, "Reading the bold CFF contours %u/%u returned %#lx.\n", style, i, hr);
+            CHECK_CALLED(setfillmode);
+            ok(sink.count > point && fabsf(sink.points[point].x - want->x) < 0.02f &&
+                    fabsf(sink.points[point].y - want->y) < 0.02f,
+                    "Bold CFF contour extremum %u/%u was (%.4f, %.4f), expected (%.4f, %.4f).\n",
+                    style, i, sink.points[point].x, sink.points[point].y, want->x, want->y);
+        }
+
+        IDWriteFontFace_Release(face);
     }
-
-    IDWriteFontFace_Release(face);
+    IDWriteFontFile_Release(file);
 }
 
 static void test_cff_design_bounds(void)
