@@ -11485,6 +11485,55 @@ release:
     IDWriteTextAnalyzer_Release(analyzer);
 }
 
+static void check_tiny_instructed_gdi_widths(IDWriteFactory *factory, IDWriteFontFile *file)
+{
+    static const UINT32 characters[] = {'B', 'C'};
+    static const float sizes[] = {0.125f, 0.25f};
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
+    INT32 advances[ARRAY_SIZE(characters)];
+    UINT16 glyphs[ARRAY_SIZE(characters)];
+    IDWriteFontFace *face;
+    IDWriteFontFace1 *face1;
+    unsigned int i, size, mode;
+    HRESULT hr;
+
+    hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, 2,
+            DWRITE_FONT_SIMULATIONS_NONE, &face);
+    ok(hr == S_OK, "Creating the tiny instructed face returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
+    ok(hr == S_OK, "Reading tiny instructed glyph indices returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release;
+    hr = IDWriteFontFace_QueryInterface(face, &IID_IDWriteFontFace1, (void **)&face1);
+    if (FAILED(hr)) face1 = NULL;
+    for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+    {
+        for (mode = 0; mode < 2; ++mode)
+        {
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, NULL, mode, glyphs,
+                    ARRAY_SIZE(glyphs), metrics, FALSE);
+            ok(hr == S_OK, "Reading tiny instructed widths returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(metrics); ++i)
+                    ok(!metrics[i].advanceWidth, "Tiny instructed width %u/%u/%u was %u.\n",
+                            size, mode, i, metrics[i].advanceWidth);
+
+            if (!face1) continue;
+            hr = IDWriteFontFace1_GetGdiCompatibleGlyphAdvances(face1, sizes[size], 1.0f, NULL, mode,
+                    FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+            ok(hr == S_OK, "Reading tiny instructed advances returned %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                for (i = 0; i < ARRAY_SIZE(advances); ++i)
+                    ok(!advances[i], "Tiny instructed advance %u/%u/%u was %d.\n", size, mode, i, advances[i]);
+        }
+    }
+    if (face1) IDWriteFontFace1_Release(face1);
+
+release:
+    IDWriteFontFace_Release(face);
+}
+
 static void test_instructed_gdi_widths(void)
 {
     static const UINT32 characters[] = {'A', 'B', 'C', 'D'};
@@ -11539,6 +11588,10 @@ static void test_instructed_gdi_widths(void)
             {{418, 673, 507, 85}, {418, 673, 673, 85}}},
         {{1.25f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f}, 1638.4f, DWRITE_FONT_SIMULATIONS_OBLIQUE, FALSE, TRUE,
             {{417, 672, 506, 84}, {417, 672, 672, 84}}},
+        {{0}, 0.125f, DWRITE_FONT_SIMULATIONS_NONE, FALSE, FALSE,
+            {{0, 0, 0, 0}, {0, 0, 0, 0}}},
+        {{0.5f, 0.0f, 0.0f, 0.5f, -5.0f, 13.0f}, 0.75f, DWRITE_FONT_SIMULATIONS_BOLD, FALSE, TRUE,
+            {{0, 0, 0, 0}, {0, 0, 0, 0}}},
     };
     UINT16 glyphs[ARRAY_SIZE(characters)];
     DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
@@ -11618,6 +11671,7 @@ static void test_instructed_gdi_widths(void)
         }
     }
 
+    check_tiny_instructed_gdi_widths(factory, file);
     IDWriteFontFile_Release(file);
 unregister_loader:
     IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
