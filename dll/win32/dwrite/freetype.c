@@ -1161,13 +1161,15 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
         struct dwrite_sample_grid grid, BOOL transformed)
 {
     BOOL cff_origin = use_cff_downsampled_origin(params->rounding, params->glyph_image_formats, transformed);
+    BOOL cff_y_extent = cff_origin && !params->gridfit;
     LONGLONG left, top, right, bottom;
     LONG x_phase = cff_origin ? params->offset_x * 2.0f + 0.5f : 0;
+    LONG y_phase = cff_y_extent ? params->offset_y * 2.0f + 0.5f : 0;
     FT_Outline *outline;
     FT_BBox bbox;
 
-    if (!prepare_sampled_glyph(glyph, cff_origin ? 0.0f : params->offset_x, params->offset_y,
-            grid, FALSE, cff_origin, NULL))
+    if (!prepare_sampled_glyph(glyph, cff_origin ? 0.0f : params->offset_x,
+            cff_y_extent ? 0.0f : params->offset_y, grid, FALSE, cff_origin, NULL))
         return STATUS_UNSUCCESSFUL;
 
     outline = &((FT_OutlineGlyph)glyph)->outline;
@@ -1188,9 +1190,9 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
         bottom = 64ll * floor_divide(bottom + 32, 64);
     }
     SetRect(params->bbox, floor_divide(left - grid.padding * 64, grid.horizontal * 64) + x_phase / 2,
-            floor_divide(top, grid.vertical * 64),
+            floor_divide(top, grid.vertical * 64) + y_phase / 2,
             -floor_divide(-right - grid.padding * 64, grid.horizontal * 64) + (x_phase + 1) / 2,
-            -floor_divide(-bottom, grid.vertical * 64));
+            -floor_divide(-bottom, grid.vertical * 64) + (y_phase + 1) / 2);
     return STATUS_SUCCESS;
 }
 
