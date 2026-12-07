@@ -213,12 +213,12 @@ Apply these rules equally to new code, features and bug fixes.
 
 - No comments in code diffs, except the `TODO:` and `FIXME:` markers below and a single-line comment on a special case whose context another developer or agent could not recover from the code. Leave existing comments where they are instead of moving or re-adding them.
 - Mark a gap worth handling later but outside the current change with a one-line marker at that spot: `/* TODO: <what is missing> */` where a feature, flag, case or contract is left unimplemented, `/* FIXME: <what is wrong> */` where code knowingly behaves wrong or only approximates the contract. Name the gap and, if relevant, the current fallback; nothing else.
-- New files start with this header. `PROJECT` names the component, for example "LiberNT API tests" or "LiberNT Kernel". `LICENSE` is GPL-2.0-or-later, written as its SPDX identifier and link. A file derived from code under another license keeps that license.
+- New files start with this header. `PROJECT` names the component, for example "LiberNT API tests" or "LiberNT Kernel". `LICENSE` is GPL-3.0-or-later, written as its SPDX identifier and link. A file derived from code under another license keeps that license.
 
 ```c
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     <one line>
  * COPYRIGHT:   Copyright <year> <name> <email>
  */
