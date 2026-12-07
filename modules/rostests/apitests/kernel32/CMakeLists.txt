@@ -49,6 +49,7 @@ list(APPEND SOURCE
     CheckElevationEnabled.c
     Arm64ThreadContext.c
     Arm64ThreadIdRegister.c
+    Arm64X86ProcessorFeatures.c
     ProcessorFeatures.c
     PrefetchVirtualMemory.c
     ProcessAddressSpaceIsolation.c

@@ -43,6 +43,7 @@ extern void func_Mailslot(void);
 extern void func_WriteProcessMemoryAccess(void);
 extern void func_Arm64ThreadContext(void);
 extern void func_Arm64ThreadIdRegister(void);
+extern void func_Arm64X86ProcessorFeatures(void);
 extern void func_ProcessorFeatures(void);
 extern void func_PrefetchVirtualMemory(void);
 extern void func_ProcessAddressSpaceIsolation(void);
@@ -347,6 +348,7 @@ const struct test winetest_testlist[] =
     { "DirectoryEntryUpdates", func_DirectoryEntryUpdates },
     { "Arm64ThreadContext",          func_Arm64ThreadContext },
     { "Arm64ThreadIdRegister",       func_Arm64ThreadIdRegister },
+    { "Arm64X86ProcessorFeatures",   func_Arm64X86ProcessorFeatures },
     { "ProcessorFeatures",           func_ProcessorFeatures },
     { "PrefetchVirtualMemory",       func_PrefetchVirtualMemory },
     { "ProcessAddressSpaceIsolation", func_ProcessAddressSpaceIsolation },
