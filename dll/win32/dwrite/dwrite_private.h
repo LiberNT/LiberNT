@@ -308,6 +308,7 @@ struct dwrite_fontface
     DWRITE_FONT_METRICS1 metrics;
     DWRITE_CARET_METRICS caret;
     BOOL force_integer_ppem;
+    BOOL instructed_advance;
     BOOL has_hvar;
     UINT16 shared_hvar_glyph_count;
     UINT16 shared_hvar_advance;
@@ -589,7 +590,7 @@ extern HRESULT opentype_try_get_font_table(const struct file_stream_desc *stream
 extern void opentype_get_font_properties(const struct file_stream_desc *stream_desc,
         struct dwrite_font_props *props);
 extern void opentype_get_font_metrics(struct file_stream_desc *, DWRITE_FONT_METRICS1 *, DWRITE_CARET_METRICS *,
-        BOOL *);
+        BOOL *, BOOL *);
 extern void opentype_get_font_typo_metrics(struct file_stream_desc *stream_desc, unsigned int *ascent,
         unsigned int *descent);
 extern HRESULT opentype_get_font_info_strings(const struct file_stream_desc *stream_desc,

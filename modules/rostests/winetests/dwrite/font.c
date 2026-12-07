@@ -11252,6 +11252,55 @@ static void check_mixed_transform_gdi_bearings(IDWriteFactory *factory, IDWriteF
     }
 }
 
+static void check_sideways_oblique_gdi_widths(IDWriteFactory *factory, IDWriteFontFile *file, unsigned int index)
+{
+    static const DWRITE_MATRIX diagonal = {0.75f, 0.0f, 0.0f, 1.25f, 0.0f, 0.0f};
+    static const UINT32 characters[] = {'A', 'B', 'C', 'D'};
+    static const float sizes[] = {13.5f, 33.5f};
+    static const UINT32 widths[][2][2][2] =
+    {
+        {{{612, 610}, {611, 610}}, {{683, 640}, {670, 634}}},
+        {{{613, 610}, {614, 611}}, {{759, 670}, {736, 660}}},
+    };
+    unsigned int bold, transform, natural, size, i;
+    UINT16 glyphs[ARRAY_SIZE(characters)];
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
+    IDWriteFontFace *face;
+    HRESULT hr;
+
+    for (bold = 0; bold < ARRAY_SIZE(widths[index]); ++bold)
+    {
+        DWRITE_FONT_SIMULATIONS simulations = DWRITE_FONT_SIMULATIONS_OBLIQUE;
+
+        if (bold)
+            simulations |= DWRITE_FONT_SIMULATIONS_BOLD;
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, index,
+                simulations, &face);
+        ok(hr == S_OK, "Creating the sideways oblique GDI face %u/%u returned %#lx.\n", index, bold, hr);
+        if (FAILED(hr)) continue;
+
+        hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
+        ok(hr == S_OK, "Reading sideways oblique GDI glyph indices returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            for (transform = 0; transform < ARRAY_SIZE(widths[index][bold]); ++transform)
+                for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+                    for (natural = 0; natural < 2; ++natural)
+                    {
+                        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f,
+                                transform ? &diagonal : NULL, natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+                        ok(hr == S_OK, "Reading sideways oblique GDI widths %u/%u/%u/%u/%u returned %#lx.\n",
+                                index, bold, transform, size, natural, hr);
+                        if (FAILED(hr)) continue;
+                        for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                            ok(metrics[i].advanceWidth == widths[index][bold][transform][size],
+                                    "Sideways oblique GDI width %u/%u/%u/%u/%u/%u was %u, expected %u.\n",
+                                    index, bold, transform, size, natural, i, metrics[i].advanceWidth,
+                                    widths[index][bold][transform][size]);
+                    }
+        IDWriteFontFace_Release(face);
+    }
+}
+
 static void check_sheared_sideways_gdi_origins(IDWriteFontFace *face, BOOL bold)
 {
     static const DWRITE_MATRIX transforms[] =
@@ -11627,6 +11676,7 @@ static void test_sideways_gdi_bearings(void)
             IDWriteFontFace_Release(face);
         }
         check_mixed_transform_gdi_bearings(factory, file, i);
+        check_sideways_oblique_gdi_widths(factory, file, i);
     }
     IDWriteFontFile_Release(file);
 unregister_loader:
