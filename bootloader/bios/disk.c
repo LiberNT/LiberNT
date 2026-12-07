@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     PC/AT BIOS disk access through the INT 13h extensions
+ * PURPOSE:     PC/AT BIOS disk access through the INT 13h extensions, or CHS addressing on drives without them
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -36,6 +36,9 @@ typedef struct _BIOS_DISK
     BOOLEAN Cdrom;
     ULONG BlockSize;
     ULONGLONG BlockCount;
+    ULONG Cylinders;
+    ULONG Heads;
+    ULONG SectorsPerTrack;
 } BIOS_DISK, *PBIOS_DISK;
 
 typedef enum _BIOS_MANAGER
@@ -59,6 +62,43 @@ static ULONG BiosDiskCount;
 static BIOS_VOLUME BiosVolumes[BIOS_MAX_VOLUMES];
 static ULONG BiosVolumeCount;
 static BOOLEAN BiosVolumesListed;
+
+static
+BOOLEAN
+BiosProbeChsDisk(
+    _In_ UCHAR Drive)
+{
+    BIOS_REGISTERS Registers;
+    PBIOS_DISK Disk;
+    ULONG Cylinders, Heads, SectorsPerTrack;
+
+    ASSERT(BiosDiskCount < BIOS_MAX_DISKS);
+
+    RtlZeroMemory(&Registers, sizeof(Registers));
+    Registers.Eax = 0x0800;
+    Registers.Edx = Drive;
+    BiosCall(0x13, &Registers);
+    if ((Registers.Eflags & BIOS_CARRY_FLAG) || (Registers.Eax & 0xFF00) != 0)
+        return FALSE;
+
+    SectorsPerTrack = Registers.Ecx & 0x3F;
+    if (SectorsPerTrack == 0)
+        return FALSE;
+
+    Heads = ((Registers.Edx >> 8) & 0xFF) + 1;
+    Cylinders = (((Registers.Ecx & 0xC0) << 2) | ((Registers.Ecx >> 8) & 0xFF)) + 1;
+
+    Disk = &BiosDisks[BiosDiskCount];
+    RtlZeroMemory(Disk, sizeof(*Disk));
+    Disk->Drive = Drive;
+    Disk->BlockSize = BIOS_SECTOR;
+    Disk->Cylinders = Cylinders;
+    Disk->Heads = Heads;
+    Disk->SectorsPerTrack = SectorsPerTrack;
+
+    BiosDiskCount++;
+    return TRUE;
+}
 
 static
 BOOLEAN
@@ -86,10 +126,7 @@ BiosProbeDisk(
     Registers.Edx = Drive;
     BiosCall(0x13, &Registers);
     if ((Registers.Eflags & BIOS_CARRY_FLAG) || (Registers.Ebx & 0xFFFF) != 0xAA55 || !(Registers.Ecx & 0x1))
-    {
-        /* TODO: read drives without the INT 13h extensions through CHS addressing */
-        return FALSE;
-    }
+        return !Cdrom && BiosProbeChsDisk(Drive);
 
     RtlZeroMemory(Parameters, BIOS_PARAMETERS_SIZE);
     *(PUSHORT)Parameters = BIOS_PARAMETERS_SIZE;
@@ -138,6 +175,63 @@ BiosScanDisks(VOID)
 
 static
 BOOLEAN
+BiosTransferChs(
+    _In_ PBIOS_DISK Disk,
+    _In_ BOOLEAN Write,
+    _In_ ULONGLONG Block,
+    _In_ ULONG Count)
+{
+    PUCHAR Data = (PUCHAR)(ULONG_PTR)BIOS_TRANSFER_DATA;
+    BIOS_REGISTERS Registers;
+    ULONG Limit = Disk->Cylinders * Disk->Heads * Disk->SectorsPerTrack;
+    ULONG Track, Sector, Head, Cylinder, Chunk, Retry;
+
+    ASSERT(Disk->SectorsPerTrack != 0 && Disk->Heads != 0 && Disk->BlockSize == BIOS_SECTOR);
+    ASSERT(Disk->Cylinders <= 1024 && Disk->Heads <= 256 && Disk->SectorsPerTrack <= 63);
+
+    if (Block >= Limit || Count > Limit - Block)
+        return FALSE;
+
+    while (Count != 0)
+    {
+        Track = (ULONG)Block / Disk->SectorsPerTrack;
+        Sector = (ULONG)Block % Disk->SectorsPerTrack;
+        Head = Track % Disk->Heads;
+        Cylinder = Track / Disk->Heads;
+        Chunk = min(Count, Disk->SectorsPerTrack - Sector);
+        ASSERT(Cylinder < Disk->Cylinders);
+
+        for (Retry = 0; Retry < BIOS_DISK_RETRIES; Retry++)
+        {
+            RtlZeroMemory(&Registers, sizeof(Registers));
+            Registers.Eax = (Write ? 0x0300 : 0x0200) | Chunk;
+            Registers.Ecx = ((Cylinder & 0xFF) << 8) | ((Cylinder >> 2) & 0xC0) | (Sector + 1);
+            Registers.Edx = (Head << 8) | Disk->Drive;
+            Registers.Es = BiosSegment(Data);
+            Registers.Ebx = BiosOffset(Data);
+            BiosCall(0x13, &Registers);
+
+            if (!(Registers.Eflags & BIOS_CARRY_FLAG) && (Registers.Eax & 0xFF00) == 0)
+                break;
+
+            RtlZeroMemory(&Registers, sizeof(Registers));
+            Registers.Edx = Disk->Drive;
+            BiosCall(0x13, &Registers);
+        }
+
+        if (Retry == BIOS_DISK_RETRIES)
+            return FALSE;
+
+        Data += Chunk * BIOS_SECTOR;
+        Block += Chunk;
+        Count -= Chunk;
+    }
+
+    return TRUE;
+}
+
+static
+BOOLEAN
 BiosTransfer(
     _In_ PBIOS_DISK Disk,
     _In_ BOOLEAN Write,
@@ -150,6 +244,9 @@ BiosTransfer(
     ULONG Retry;
 
     ASSERT(Count != 0 && Count * Disk->BlockSize <= BIOS_TRANSFER_DATA_SIZE);
+
+    if (Disk->SectorsPerTrack != 0)
+        return BiosTransferChs(Disk, Write, Block, Count);
 
     for (Retry = 0; Retry < BIOS_DISK_RETRIES; Retry++)
     {

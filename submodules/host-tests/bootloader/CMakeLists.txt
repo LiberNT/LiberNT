@@ -36,6 +36,15 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.ntfs_hostile COMMAND bootloader_ntfs_hostile)
     set_tests_properties(bootloader.ntfs_hostile PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    add_executable(bootloader_bios_disk_chs t_bios_disk_chs.c)
+    target_compile_features(bootloader_bios_disk_chs PRIVATE c_std_11)
+    target_compile_options(bootloader_bios_disk_chs PRIVATE
+        -g -O1 -fshort-wchar -Wno-unused-function -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_bios_disk_chs PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_bios_disk_chs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/biosenv)
+    add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
+    set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_executable(bootloader_hive_value_data
         t_hive_value_data.c
