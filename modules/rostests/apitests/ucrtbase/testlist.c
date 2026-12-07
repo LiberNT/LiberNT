@@ -36,6 +36,7 @@ extern void func_mbstring_nlength(void);
 extern void func_mbstring_strlen(void);
 extern void func_mbstring_ninc(void);
 extern void func_mbstring_bytecopy(void);
+extern void func_mbstring_bytecat(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -340,6 +341,7 @@ const struct test winetest_testlist[] =
     { "mbstring_strlen", func_mbstring_strlen },
     { "mbstring_ninc", func_mbstring_ninc },
     { "mbstring_bytecopy", func_mbstring_bytecopy },
+    { "mbstring_bytecat", func_mbstring_bytecat },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },
