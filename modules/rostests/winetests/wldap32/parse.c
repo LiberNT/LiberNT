@@ -738,6 +738,11 @@ START_TEST (parse)
 
     test_ldap_search_dc();
     test_ldap_host_name();
+
+    /* FIXME: the tests below need the public server db.debian.org, so their results depend on the network */
+    skip( "the tests that need db.debian.org are disabled\n" );
+    return;
+
     test_ldap_paged_search();
     test_ldap_server_control();
     test_ldap_bind_sA();
