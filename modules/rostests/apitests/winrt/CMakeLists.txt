@@ -9,6 +9,7 @@ list(APPEND SOURCE
     HttpClient.c
     NotificationData.c
     PackageManager.c
+    PdfRenderer.c
     PenDevice.c
     RoRegistration.c
     shortcut.c
