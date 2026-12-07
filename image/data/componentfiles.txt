@@ -793,6 +793,7 @@ windows/system32/powercfg.cpl
 windows/system32/powrprof.dll
 windows/system32/printui.dll
 windows/system32/prnfldr.dll
+windows/system32/prntvpt.dll
 windows/system32/profapi.dll
 windows/system32/propsys.dll
 windows/system32/psapi.dll
@@ -1348,6 +1349,7 @@ windows/syswow64/portabledevicetypes.dll
 windows/syswow64/powrprof.dll
 windows/syswow64/printui.dll
 windows/syswow64/prnfldr.dll
+windows/syswow64/prntvpt.dll
 windows/syswow64/profapi.dll
 windows/syswow64/propsys.dll
 windows/syswow64/psapi.dll
