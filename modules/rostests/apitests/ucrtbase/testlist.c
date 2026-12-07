@@ -9,6 +9,8 @@ extern void func_splitpath_dbcs(void);
 extern void func_makepath(void);
 extern void func_makepath_invalid(void);
 extern void func_makepath_dbcs(void);
+extern void func_fullpath(void);
+extern void func_wfullpath(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
@@ -671,5 +673,7 @@ const struct test winetest_testlist[] =
     { "makepath", func_makepath },
     { "makepath_invalid", func_makepath_invalid },
     { "makepath_dbcs", func_makepath_dbcs },
+    { "fullpath", func_fullpath },
+    { "wfullpath", func_wfullpath },
     { 0, 0 }
 };
