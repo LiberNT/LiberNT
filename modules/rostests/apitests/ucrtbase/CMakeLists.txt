@@ -36,6 +36,7 @@ list(APPEND SOURCE
     mbstring_nlength.c
     mbstring_strlen.c
     mbstring_ninc.c
+    mbstring_bytecopy.c
     wcsupr_s.c
     complex_math.c
     unexpected_handler.c
