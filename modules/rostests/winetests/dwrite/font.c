@@ -11254,6 +11254,43 @@ static void check_sheared_sideways_gdi_origins(IDWriteFontFace *face, BOOL bold)
         }
 }
 
+static void check_design_sized_sideways_shear(IDWriteFontFace *face, float upem, BOOL bold)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f},
+        {0.75f, 0.0f, -0.25f, 1.25f, 17.0f, -8.0f},
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    DWRITE_GLYPH_METRICS identity[ARRAY_SIZE(glyphs)], metrics[ARRAY_SIZE(glyphs)];
+    unsigned int natural, matrix, i;
+    HRESULT hr;
+
+    for (natural = 0; natural < 2; ++natural)
+    {
+        hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, upem, 1.0f, NULL,
+                natural, glyphs, ARRAY_SIZE(glyphs), identity, TRUE);
+        ok(hr == S_OK, "Reading design-sized sideways metrics %.0f/%u/%u returned %#lx.\n", upem, bold, natural, hr);
+        if (FAILED(hr)) continue;
+
+        for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+        {
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, upem / transforms[matrix].m11, 1.0f,
+                    &transforms[matrix], natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+            ok(hr == S_OK, "Reading design-sized sideways shear %.0f/%u/%u/%u returned %#lx.\n",
+                    upem, bold, natural, matrix, hr);
+            if (FAILED(hr)) continue;
+
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                ok(metrics[i].topSideBearing == identity[i].topSideBearing &&
+                        metrics[i].bottomSideBearing == identity[i].bottomSideBearing,
+                        "Design-sized sideways shear bearing %.0f/%u/%u/%u/%u was %d, %d, expected %d, %d.\n",
+                        upem, bold, natural, matrix, i, metrics[i].topSideBearing, metrics[i].bottomSideBearing,
+                        identity[i].topSideBearing, identity[i].bottomSideBearing);
+        }
+    }
+}
+
 static void test_sideways_gdi_bearings(void)
 {
     static const struct sideways_bearings
@@ -11338,6 +11375,7 @@ static void test_sideways_gdi_bearings(void)
                         }
                     }
             check_sideways_gdi_transformed_bearings(face, i, bold);
+            check_design_sized_sideways_shear(face, upem[i], bold);
             if (!i) check_sheared_sideways_gdi_origins(face, bold);
             IDWriteFontFace_Release(face);
         }
