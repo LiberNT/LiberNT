@@ -1749,23 +1749,7 @@ co_IntShowDesktop(PDESKTOP Desktop, ULONG Width, ULONG Height, BOOL bRedraw)
                           Width, Height, flags);
 
     if (bRedraw)
-        co_UserRedrawWindow( pwnd, NULL, 0, RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_INVALIDATE );
-
-    return STATUS_SUCCESS;
-}
-
-NTSTATUS FASTCALL
-IntHideDesktop(PDESKTOP Desktop)
-{
-    PWND DesktopWnd;
-
-    DesktopWnd = UserGetWindowObject(Desktop->DesktopWindow);
-    if (! DesktopWnd)
-    {
-        return ERROR_INVALID_WINDOW_HANDLE;
-    }
-    IntUpdatePaintCountVisibility(DesktopWnd, FALSE);
-    DesktopWnd->style &= ~WS_VISIBLE;
+        co_UserRedrawWindow(pwnd, NULL, 0, RDW_UPDATENOW | RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
 
     return STATUS_SUCCESS;
 }
@@ -2867,6 +2851,8 @@ IntCreateDesktop(
     /* Assign the desktop window to the desktop */
     pdesk->DesktopWindow = UserHMGetHandle(pWnd);
     pdesk->pDeskInfo->spwnd = pWnd;
+    ASSERT(pWnd->head.pti != NULL);
+    IntSetStyle(pWnd, WS_VISIBLE, 0);
 
     ClassName.Buffer = MAKEINTATOM(gpsi->atomSysClass[ICLS_HWNDMESSAGE]);
     ClassName.Length = 0;
@@ -3443,13 +3429,7 @@ NtUserSwitchDesktop(HDESK hdesk)
 
     /* The first time SwitchDesktop is called, gpdeskInputDesktop is NULL */
     if (gpdeskInputDesktop != NULL)
-    {
-        if ((gpdeskInputDesktop->pDeskInfo->spwnd->style & WS_VISIBLE) == WS_VISIBLE)
-            bRedrawDesktop = TRUE;
-
-        /* Hide the previous desktop window */
-        IntHideDesktop(gpdeskInputDesktop);
-    }
+        bRedrawDesktop = TRUE;
 
     /* Set the active desktop in the desktop's window station. */
     pdesk->rpwinstaParent->ActiveDesktop = pdesk;

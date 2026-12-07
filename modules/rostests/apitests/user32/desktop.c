@@ -580,6 +580,55 @@ static void Test_DesktopWindowThread(void)
         UnhookWindowsHookEx(Hook);
 }
 
+static void CheckDesktopWindowVisible(PCSTR Label)
+{
+    HWND Desktop = GetDesktopWindow(), Window;
+    LONG Style = GetWindowLongW(Desktop, GWL_STYLE);
+
+    ok(Desktop != NULL, "%s: no desktop window\n", Label);
+    ok(Style == (WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN), "%s: desktop window style 0x%lx\n", Label, Style);
+    ok(IsWindowVisible(Desktop), "%s: the desktop window is not visible\n", Label);
+
+    Window = CreateWindowExW(0, L"STATIC", L"Visible", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "%s: CreateWindowExW failed: %lu\n", Label, GetLastError());
+    if (Window == NULL)
+        return;
+    ShowWindow(Window, SW_SHOWNORMAL);
+    ok(IsWindowVisible(Window), "%s: a shown window is not visible\n", Label);
+    DestroyWindow(Window);
+}
+
+static DWORD WINAPI DesktopWindowVisibleThread(PVOID Param)
+{
+    BOOL Set = SetThreadDesktop((HDESK)Param);
+
+    ok(Set, "SetThreadDesktop failed: %lu\n", GetLastError());
+    if (Set)
+        CheckDesktopWindowVisible("desktop that is not the input desktop");
+    return 0;
+}
+
+static void Test_DesktopWindowVisible(void)
+{
+    HDESK Desk;
+    HANDLE Thread;
+
+    CheckDesktopWindowVisible("thread desktop");
+
+    Desk = CreateDesktopW(L"DesktopWindowVisible", NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(Desk != NULL, "CreateDesktopW failed: %lu\n", GetLastError());
+    if (Desk == NULL)
+        return;
+    Thread = CreateThread(NULL, 0, DesktopWindowVisibleThread, Desk, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (Thread)
+    {
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+    }
+    CloseDesktop(Desk);
+}
+
 static ACCESS_MASK GrantedAccess(HANDLE Handle)
 {
     OBJECT_BASIC_INFORMATION Info;
@@ -643,4 +692,5 @@ START_TEST(desktop)
     Test_CloseThreadDesktop();
     Test_DesktopWindowThread();
     Test_OpenDesktopAccess();
+    Test_DesktopWindowVisible();
 }
