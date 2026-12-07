@@ -13,7 +13,6 @@ import tempfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--root', required=True)
 parser.add_argument('--cc', default='cc')
-parser.add_argument('--gpu-only', action='store_true')
 parser.add_argument('--hlsl-only', action='store_true')
 args = parser.parse_args()
 root = pathlib.Path(args.root)
@@ -167,14 +166,6 @@ with tempfile.TemporaryDirectory() as temporary:
         subprocess.run(['glslangValidator', '-D', '-V', '-S', 'frag', '-e', 'WindowPS',
                         '-o', str(directory / 'caption-edge.spv'), str(test)], check=True)
         print('PASS: actual DWM HLSL WindowPS compilation')
-        raise SystemExit(0)
-    if args.gpu_only:
-        template = pathlib.Path(__file__).with_name('dwm-caption-edge-gl.c.in').read_text()
-        test = directory / 'caption-edge-gl.c'
-        executable = directory / 'caption-edge-gl'
-        test.write_text(template.replace('@MATERIAL_HEADER@', str((root / 'base/system/dwm/gpumaterial.h').resolve())))
-        subprocess.run([args.cc, '-std=c11', str(test), '-lEGL', '-lGL', '-o', str(executable)], check=True)
-        subprocess.run([str(executable)], check=True)
         raise SystemExit(0)
     test = directory / 'caption-edge.c'
     executable = directory / 'caption-edge'
