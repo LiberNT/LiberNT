@@ -25,6 +25,7 @@ extern void func_SettingsFrameSteady(void);
 extern void func_SetThemeAppProperties(void);
 extern void func_SetWindowTheme(void);
 extern void func_StatusBarTheme(void);
+extern void func_TabPageParts(void);
 extern void func_TextScaling(void);
 extern void func_ThemeChangeRedraw(void);
 extern void func_ThemeDpi(void);
@@ -58,6 +59,7 @@ const struct test winetest_testlist[] =
     { "SettingsFrameSteady", func_SettingsFrameSteady },
     { "SetWindowTheme", func_SetWindowTheme },
     { "StatusBarTheme", func_StatusBarTheme },
+    { "TabPageParts", func_TabPageParts },
     { "TextScaling",    func_TextScaling },
     { "ThemeChangeRedraw", func_ThemeChangeRedraw },
     { "SetThemeAppProperties", func_SetThemeAppProperties },
