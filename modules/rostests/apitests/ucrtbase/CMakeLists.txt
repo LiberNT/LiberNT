@@ -16,6 +16,7 @@ list(APPEND SOURCE
     wcsdup.c
     wcsrev.c
     C99Math.c
+    memory_casecmp.c
     memset.c
     mbstring_collate.c
     mbstring_ncollate.c
