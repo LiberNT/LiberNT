@@ -181,7 +181,7 @@ void dwrite_fontface_get_glyph_bbox(IDWriteFontFace *iface, struct dwrite_glyphb
     params.simulations = bitmap->simulations;
     params.glyph = bitmap->glyph;
     params.gridfit = bitmap->gridfit;
-    params.round_to_nearest = FALSE;
+    params.rounding = DWRITE_GLYPH_BBOX_DEFAULT;
     params.emsize = bitmap->emsize;
     params.offset_x = bitmap->offset_x;
     params.offset_y = bitmap->offset_y;
@@ -1622,7 +1622,7 @@ static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, f
 }
 
 static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, float size, UINT16 glyph, INT32 origin,
-        BOOL nonuniform, double advance, DWRITE_GLYPH_METRICS *fit_metrics)
+        BOOL nonuniform, double advance, BOOL sideways, DWRITE_GLYPH_METRICS *fit_metrics)
 {
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     float ppem = nonuniform ? size : fontface_get_gdi_ppem(size);
@@ -1634,6 +1634,7 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         struct get_glyph_bbox_params params;
         BOOL fit_top = !fontface->simulations;
         RECT bounds;
+        NTSTATUS status;
 
         if (!fit_top && (ppem <= 50.0f ||
                 (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE)))
@@ -1647,13 +1648,23 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
         params.object = fontface->get_font_object(fontface);
         params.simulations = fit_top && ppem > 50.0f ? fontface->simulations : DWRITE_FONT_SIMULATIONS_NONE;
         params.glyph = glyph;
-        params.gridfit = TRUE;
-        params.round_to_nearest = TRUE;
+        params.gridfit = !sideways;
+        params.rounding = sideways ? DWRITE_GLYPH_BBOX_SIXTH_PIXEL : DWRITE_GLYPH_BBOX_PIXEL;
         params.emsize = ppem;
         params.offset_x = params.offset_y = 0.0f;
         params.m = identity_2x2;
         params.bbox = &bounds;
-        if (!UNIX_CALL(get_glyph_bbox, &params))
+        status = UNIX_CALL(get_glyph_bbox, &params);
+        if (!status && sideways)
+        {
+            if (bounds.top != bounds.bottom)
+            {
+                fit_metrics->topSideBearing = fontface_convert_gdi_vertical_metric(pixels + bounds.top / 6.0, ppem, upem);
+                fit_metrics->bottomSideBearing = fontface_convert_gdi_vertical_metric(
+                        advance - pixels - bounds.bottom / 6.0, ppem, upem);
+            }
+        }
+        else if (!status)
         {
             float em_per_pixel = 1.0f / ppem;
             double origin_em = fontface_quantize_gdi_em((float)pixels * em_per_pixel);
@@ -1737,9 +1748,11 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
             (!is_sideways || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))));
     use_cff_simulated_metrics = cff && size > 0.0f && isfinite(size) &&
             (cff_sideways_oblique || (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD));
-    fit_bearings = !is_sideways &&
-            (!fontface->simulations || fontface->simulations == DWRITE_FONT_SIMULATIONS_BOLD) &&
-            (!m || (!m->m12 && !m->m21 && m->m11 == m->m22 && m->m11 > 0.0f));
+    if (is_sideways)
+        fit_bearings = !m && !fontface->simulations && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE);
+    else
+        fit_bearings = (!fontface->simulations || fontface->simulations == DWRITE_FONT_SIMULATIONS_BOLD) &&
+                (!m || (!m->m12 && !m->m21 && m->m11 == m->m22 && m->m11 > 0.0f));
     if (fontface_get_gdi_transform_scales(m, &scale_x, &scale_y))
     {
         nonuniform = scale_x != scale_y;
@@ -1801,7 +1814,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         else if (!cff && original.has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
                 fontface->metrics.designUnitsPerEm)
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, height_size, glyphs[i], design.verticalOriginY,
-                    nonuniform, advance, fit_bearings ? ret : NULL);
+                    nonuniform, advance, is_sideways, fit_bearings ? ret : NULL);
         else
         {
             design.verticalOriginY = fontface->typo_metrics.ascent;

@@ -44,3 +44,5 @@
 11 RCDATA composite_grid_test.ttc
 
 12 RCDATA variable_composite_vertical_test.ttc
+
+13 RCDATA sideways_gdi_bearings_test.ttc

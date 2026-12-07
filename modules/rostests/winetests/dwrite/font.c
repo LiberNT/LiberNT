@@ -10920,6 +10920,83 @@ release_factory:
     IDWriteFactory_Release(factory);
 }
 
+static void test_sideways_gdi_bearings(void)
+{
+    static const struct sideways_bearings
+    {
+        INT32 top, bottom;
+    } expected[][3][2][3] =
+    {
+        {
+            {{{179, 607}, {-107, -333}, {167, 560}}, {{225, 510}, {-108, -333}, {196, 559}}},
+            {{{217, 556}, {-106, -333}, {182, 551}}, {{215, 541}, {-130, -305}, {179, 549}}},
+            {{{207, 555}, {-121, -317}, {171, 566}}, {{207, 555}, {-121, -317}, {171, 566}}},
+        },
+        {
+            {{{195, 536}, {-98, -341}, {98, 634}}, {{181, 582}, {-100, -341}, {141, 643}}},
+            {{{207, 538}, {-103, -331}, {166, 600}}, {{208, 549}, {-108, -333}, {167, 566}}},
+            {{{207, 555}, {-121, -317}, {171, 566}}, {{207, 555}, {-121, -317}, {171, 566}}},
+        },
+    };
+    static const UINT16 glyphs[] = {2, 4, 5};
+    static const float upem[] = {1000.0f, 2048.0f};
+    static const float pixels_per_dip[] = {1.0f, 1.25f};
+    unsigned int i, size, scale, natural, j;
+    IDWriteFactory *factory;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    HRESULT hr;
+
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(13), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "Looking up the sideways GDI bearing fixture failed.\n");
+    if (!resource) return;
+
+    factory = create_factory();
+    hr = IDWriteFactory_RegisterFontFileLoader(factory, &rloader);
+    ok(hr == S_OK, "Registering the sideways GDI bearing loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory_CreateCustomFontFileReference(factory, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the sideways GDI bearing fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        float sizes[] = {13.5f, 33.0f, upem[i]};
+        IDWriteFontFace *face;
+
+        hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 1, &file, i,
+                DWRITE_FONT_SIMULATIONS_NONE, &face);
+        ok(hr == S_OK, "Creating the sideways GDI bearing face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+            for (scale = 0; scale < ARRAY_SIZE(pixels_per_dip); ++scale)
+                for (natural = 0; natural < 2; ++natural)
+                {
+                    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+
+                    hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], pixels_per_dip[scale],
+                            NULL, natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+                    ok(hr == S_OK, "Reading sideways GDI metrics %u/%u/%u/%u returned %#lx.\n",
+                            i, size, scale, natural, hr);
+                    if (FAILED(hr)) continue;
+                    for (j = 0; j < ARRAY_SIZE(glyphs); ++j)
+                    {
+                        const struct sideways_bearings *bearing = &expected[i][size][scale][j];
+
+                        ok(metrics[j].topSideBearing == bearing->top && metrics[j].bottomSideBearing == bearing->bottom,
+                                "Sideways GDI vertical bearings %u/%u/%u/%u/%u were %d and %d.\n",
+                                i, size, scale, natural, j, metrics[j].topSideBearing, metrics[j].bottomSideBearing);
+                    }
+                }
+        IDWriteFontFace_Release(face);
+    }
+    IDWriteFontFile_Release(file);
+unregister_loader:
+    IDWriteFactory_UnregisterFontFileLoader(factory, &rloader);
+release_factory:
+    IDWriteFactory_Release(factory);
+}
+
 static void check_composite_outline_offsets(unsigned int resource_id, const D2D1_POINT_2F expected[][4])
 {
     static const float upem[] = {1000.0f, 2048.0f};
@@ -12984,6 +13061,7 @@ START_TEST(font)
     test_truetype_bold_outline();
     test_composite_vertical_metrics();
     test_variable_composite_vertical_metrics();
+    test_sideways_gdi_bearings();
     test_composite_outline_offsets();
     test_GetEudcFontCollection();
     test_GetCaretMetrics();
