@@ -954,11 +954,39 @@ static VOID CheckNoRequirements(DEVINST Bus)
        "A device that once needed no resources was not asked for its requirements after its removal (mask %lu)\n", Value);
 }
 
-/* A setting held by another driver is not given to the child, which is left with a resource conflict */
+/* Uninstalls the child and rescans the devices, which set it up again as a new device */
+static VOID ReinstallChild(DEVINST Child)
+{
+    SP_DEVINFO_DATA Device = { sizeof(Device) };
+    WCHAR Instance[MAX_DEVICE_ID_LEN];
+    HDEVINFO Devices;
+    DEVINST Root;
+    BOOL Removed = FALSE;
+
+    if (CM_Get_Device_IDW(Child, Instance, RTL_NUMBER_OF(Instance), 0) != CR_SUCCESS)
+    {
+        ok(FALSE, "The child has no instance ID\n");
+        return;
+    }
+    Devices = SetupDiCreateDeviceInfoList(NULL, NULL);
+    if (Devices != INVALID_HANDLE_VALUE && SetupDiOpenDeviceInfoW(Devices, Instance, NULL, 0, &Device))
+        Removed = SetupDiCallClassInstaller(DIF_REMOVE, Devices, &Device);
+    if (Devices != INVALID_HANDLE_VALUE)
+        SetupDiDestroyDeviceInfoList(Devices);
+    ok(Removed, "Uninstalling %ls failed: %lu\n", Instance, GetLastError());
+    if (!Removed)
+        return;
+    ok_once(CM_Locate_DevNodeW(&Root, NULL, CM_LOCATE_DEVNODE_NORMAL), (ULONG)CR_SUCCESS);
+    ok_once(CM_Reenumerate_DevNode(Root, CM_REENUMERATE_SYNCHRONOUS), (ULONG)CR_SUCCESS);
+}
+
+/* A setting held by another driver is not given to the child, which is left with a resource conflict until it is
+ * set up again: CM_Setup_DevNode does not restart a device that needs a restart */
 static VOID CheckOccupiedMemory(DEVINST Bus)
 {
     WCHAR VetoName[MAX_PATH];
     PNP_VETO_TYPE VetoType;
+    ULONG Status = 0, Problem = 0;
     DEVINST Child;
     DWORD Value = 0;
 
@@ -973,10 +1001,20 @@ static VOID CheckOccupiedMemory(DEVINST Bus)
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
     ok(ReadValue(L"OccupiedClaim", &Value) && Value == STATUS_SUCCESS, "The page was not claimed (0x%lx)\n", Value);
     ok(WaitChildProblem(Bus, CM_PROB_NORMAL_CONFLICT), "The child started on a page another driver holds\n");
+    ok_once(CM_Get_DevNode_Status(&Status, &Problem, Child, 0), (ULONG)CR_SUCCESS);
+    ok(Status & DN_NEED_RESTART, "The child left with a resource conflict does not need a restart (status 0x%lx)\n", Status);
 
     SetRequest(L"OccupiedMemory", 0);
     ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
-    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child did not start again\n");
+    ok(!ChildStarted(Bus, 0), "The child that needs a restart started again\n");
+    ok(WaitChildProblem(Bus, CM_PROB_NORMAL_CONFLICT), "The child that needs a restart lost its resource conflict\n");
+
+    ReinstallChild(Child);
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child set up again did not start\n");
+    Status = 0;
+    ok(CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS && CM_Get_DevNode_Status(&Status, &Problem, Child, 0) == CR_SUCCESS &&
+       !(Status & DN_NEED_RESTART),
+       "The child that started again still needs a restart (status 0x%lx)\n", Status);
 }
 
 /* A device starts on the setting its boot configuration names when its requirements allow it, and on another when that one is held */

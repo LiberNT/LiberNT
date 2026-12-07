@@ -1648,7 +1648,10 @@ PiProcessNewChildren(
                  (ChildNode->Flags & DNF_UNINSTALLED)))
             {
                 if (ChildNode->Flags & DNF_UNINSTALLED)
+                {
                     PiClearDevNodeProblem(ChildNode);
+                    IopDeviceNodeClearUserFlag(ChildNode, DNUF_NEED_RESTART);
+                }
 
                 PiClearDevNodeFlag(ChildNode, DNF_IDS_QUERIED | DNF_UNINSTALLED);
                 PiSetDevNodeState(ChildNode, DeviceNodeUninitialized);
