@@ -421,6 +421,7 @@ MiFaultWorker(
     KIRQL OldIrql;
     BOOLEAN ManagedWrite;
     BOOLEAN WasValid = FALSE;
+    BOOLEAN InPage;
     BOOLEAN Charged;
 
     if (VirtualAddress < Space->LowestVa || VirtualAddress > Space->HighestVa ||
@@ -549,10 +550,12 @@ RetryPage:
         MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
         MI_RW_RELEASE_SHARED(&Space->Lock);
 
-        Status = MiSegmentFaultIn(Segment, Page, MI_FAULT_READ_AHEAD());
+        Status = MiSegmentFaultIn(Segment, Page, MI_FAULT_READ_AHEAD(), &InPage);
         MiSegmentDereference(Segment);
         if (!NT_SUCCESS(Status))
             goto Failed;
+        if (InPage)
+            MI_ATOMIC_ADD64(&Space->HardFaults, 1);
         if (++PageIns >= MI_FAULT_PAGE_IN_ATTEMPTS)
             return STATUS_NO_MEMORY;
         goto RetryAddress;
@@ -795,6 +798,7 @@ RetryPage:
             }
             MiPageFileInstallCluster(Space, PageVa, TableFrame, Frames, Ptes, Cluster);
             MI_ATOMIC_ADD64(&Space->PageFileFaults, 1);
+            MI_ATOMIC_ADD64(&Space->HardFaults, 1);
             break;
         }
 

@@ -11,6 +11,8 @@
 #define FILL_CHUNK (16 * 1024 * 1024)
 #define FILL_MAX_CHUNKS 192
 #define READ_BACK_CHUNKS 4
+#define MAPPED_CHUNK (1024 * 1024)
+#define MAPPED_CHUNKS 32
 
 static PUCHAR FillChunks[FILL_MAX_CHUNKS];
 
@@ -71,6 +73,79 @@ static ULONG CountNonResidentPages(PPSAPI_WORKING_SET_EX_INFORMATION Pages, ULON
     return NonResident;
 }
 
+static PVOID AllocateProcessBuffer(PULONG Length)
+{
+    NTSTATUS Status;
+
+    *Length = 0;
+    Status = NtQuerySystemInformation(SystemProcessInformation, NULL, 0, Length);
+    ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+    *Length += 0x10000;
+    return RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, *Length);
+}
+
+static void Test_MappedFile(void)
+{
+    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
+    PVOID ProcessBuffer;
+    ULONG ProcessLength, Before, After, Index, Page, Wrong = 0;
+    PUCHAR Buffer, View;
+    HANDLE File, Section;
+    DWORD Written;
+    SIZE_T Offset;
+
+    ok(GetTempPathW(ARRAYSIZE(Directory), Directory) != 0, "GetTempPathW failed with %lu\n", GetLastError());
+    ok(GetTempFileNameW(Directory, L"hfc", 0, Path) != 0, "GetTempFileNameW failed with %lu\n", GetLastError());
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                       FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+
+    Buffer = VirtualAlloc(NULL, MAPPED_CHUNK, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    ok(Buffer != NULL, "VirtualAlloc failed with %lu\n", GetLastError());
+    for (Index = 0; Buffer != NULL && Index < MAPPED_CHUNKS; Index++)
+    {
+        for (Offset = 0; Offset < MAPPED_CHUNK; Offset += PAGE_SIZE)
+            *(PULONG)(Buffer + Offset) = Index * (MAPPED_CHUNK / PAGE_SIZE) + (ULONG)(Offset / PAGE_SIZE);
+        ok(WriteFile(File, Buffer, MAPPED_CHUNK, &Written, NULL) && Written == MAPPED_CHUNK,
+           "WriteFile failed with %lu\n", GetLastError());
+    }
+    if (Buffer != NULL)
+        VirtualFree(Buffer, 0, MEM_RELEASE);
+
+    Section = CreateFileMappingW(File, NULL, PAGE_READONLY, 0, 0, NULL);
+    ok(Section != NULL, "CreateFileMappingW failed with %lu\n", GetLastError());
+    View = (Section != NULL) ? MapViewOfFile(Section, FILE_MAP_READ, 0, 0, 0) : NULL;
+    ok(View != NULL, "MapViewOfFile failed with %lu\n", GetLastError());
+    ProcessBuffer = AllocateProcessBuffer(&ProcessLength);
+    ok(ProcessBuffer != NULL, "No memory for %lu bytes of process information\n", ProcessLength);
+    if (View != NULL && ProcessBuffer != NULL && QueryHardFaults(ProcessBuffer, ProcessLength, &Before))
+    {
+        for (Index = 0; Index < MAPPED_CHUNKS; Index++)
+        {
+            Page = Index * (MAPPED_CHUNK / PAGE_SIZE);
+            if (*(volatile ULONG *)(View + (SIZE_T)Page * PAGE_SIZE) != Page)
+                Wrong++;
+        }
+        if (QueryHardFaults(ProcessBuffer, ProcessLength, &After))
+        {
+            trace("%lu hard faults for %u pages of a file not cached\n", After - Before, MAPPED_CHUNKS);
+            ok(Wrong == 0, "%lu pages read wrong\n", Wrong);
+            ok(After - Before >= MAPPED_CHUNKS, "%lu hard faults for %u pages of a file not cached\n",
+               After - Before, MAPPED_CHUNKS);
+        }
+    }
+
+    if (ProcessBuffer != NULL)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, ProcessBuffer);
+    if (View != NULL)
+        UnmapViewOfFile(View);
+    if (Section != NULL)
+        CloseHandle(Section);
+    CloseHandle(File);
+}
+
 static ULONG FillPhysicalMemory(void)
 {
     MEMORYSTATUSEX Memory = { sizeof(Memory) };
@@ -101,7 +176,6 @@ static void Test_ReadBack(void)
     ULONG ProcessLength = 0;
     ULONG Chunk, Count, Wrong = 0, NonResident, Before, After, HardFaults;
     SIZE_T Offset;
-    NTSTATUS Status;
 
     if (!HasPagingFile())
     {
@@ -116,10 +190,7 @@ static void Test_ReadBack(void)
 
     Count = FillPhysicalMemory();
     ok(Count > READ_BACK_CHUNKS, "Only %lu chunks committed\n", Count);
-    Status = NtQuerySystemInformation(SystemProcessInformation, NULL, 0, &ProcessLength);
-    ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
-    ProcessLength += 0x10000;
-    ProcessBuffer = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, ProcessLength);
+    ProcessBuffer = AllocateProcessBuffer(&ProcessLength);
     ok(ProcessBuffer != NULL, "No memory for %lu bytes of process information\n", ProcessLength);
     if (Count > READ_BACK_CHUNKS && ProcessBuffer != NULL)
     {
@@ -170,5 +241,6 @@ static void Test_ReadBack(void)
 
 START_TEST(PageFileReadAhead)
 {
+    Test_MappedFile();
     Test_ReadBack();
 }
