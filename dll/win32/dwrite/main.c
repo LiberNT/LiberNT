@@ -1395,14 +1395,9 @@ static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRIT
 
 static HRESULT WINAPI dwritefactory_CreateRenderingParams(IDWriteFactory7 *iface, IDWriteRenderingParams **params)
 {
-    HMONITOR monitor;
-    POINT pt;
-
     TRACE("%p, %p.\n", iface, params);
 
-    pt.x = pt.y = 0;
-    monitor = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
-    return IDWriteFactory7_CreateMonitorRenderingParams(iface, monitor, params);
+    return IDWriteFactory7_CreateMonitorRenderingParams(iface, NULL, params);
 }
 
 static DWORD monitor_rendering_value(HKEY root, const WCHAR *key, const WCHAR *name,
@@ -1434,6 +1429,7 @@ static HRESULT WINAPI dwritefactory_CreateMonitorRenderingParams(IDWriteFactory7
             orientation == FE_FONTSMOOTHINGORIENTATIONBGR)
         geometry = DWRITE_PIXEL_GEOMETRY_BGR;
 
+    if (!monitor) monitor = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
     if (GetMonitorInfoW(monitor, (MONITORINFO *)&info))
     {
         device = info.szDevice;
