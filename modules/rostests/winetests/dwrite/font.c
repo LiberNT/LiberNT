@@ -10262,7 +10262,7 @@ static void check_cff_gdi_vertical_metrics(IDWriteFontFace5 *face, const UINT16 
 }
 
 static void check_cff_upright_gdi_advances(IDWriteFontFace5 *face, const UINT16 glyphs[3],
-        const DWRITE_GLYPH_METRICS design[3], unsigned int simulation)
+        const DWRITE_GLYPH_METRICS design[3], unsigned int simulation, BOOL cff2)
 {
     static const DWRITE_MATRIX affine = {0.75f, 0.25f, -0.125f, 1.25f, 0.0f, 0.0f};
     static const struct
@@ -10274,6 +10274,7 @@ static void check_cff_upright_gdi_advances(IDWriteFontFace5 *face, const UINT16 
     INT32 design_advances[3], advances[3];
     DWRITE_GLYPH_METRICS metrics[3];
     unsigned int i, natural, index;
+    INT32 adjustment;
     HRESULT hr;
 
     hr = IDWriteFontFace5_GetDesignGlyphAdvances(face, ARRAY_SIZE(advances), glyphs, design_advances, FALSE);
@@ -10283,6 +10284,7 @@ static void check_cff_upright_gdi_advances(IDWriteFontFace5 *face, const UINT16 
     for (index = 0; index < ARRAY_SIZE(cases); ++index)
         for (natural = 0; natural < 2; ++natural)
         {
+            adjustment = (simulation & DWRITE_FONT_SIMULATIONS_BOLD) && !cases[index].transform ? 20 : 0;
             hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, cases[index].size, 1.0f, cases[index].transform,
                     natural, FALSE, ARRAY_SIZE(advances), glyphs, advances);
             ok(hr == S_OK, "Reading upright CFF GDI advances %u/%u/%u returned %#lx.\n",
@@ -10292,8 +10294,8 @@ static void check_cff_upright_gdi_advances(IDWriteFontFace5 *face, const UINT16 
                 {
                     INT32 expected = design_advances[i];
 
-                    if (!i && (simulation & DWRITE_FONT_SIMULATIONS_BOLD) && !cases[index].transform)
-                        expected += 20;
+                    if (cff2 && i) expected -= adjustment;
+                    if (!cff2 && !i) expected += adjustment;
                     ok(advances[i] == expected, "Upright CFF GDI advance %u/%u/%u/%u was %d, expected %d.\n",
                             simulation, index, natural, i, advances[i], expected);
                 }
@@ -10307,8 +10309,8 @@ static void check_cff_upright_gdi_advances(IDWriteFontFace5 *face, const UINT16 
                 {
                     UINT32 expected = design[i].advanceWidth;
 
-                    if (!i && (simulation & DWRITE_FONT_SIMULATIONS_BOLD) && !cases[index].transform)
-                        expected += 20;
+                    if (cff2 && i) expected -= adjustment;
+                    if (!cff2 && !i) expected += adjustment;
                     ok(metrics[i].advanceWidth == expected, "Upright CFF GDI width %u/%u/%u/%u was %u, expected %u.\n",
                             simulation, index, natural, i, metrics[i].advanceWidth, expected);
                 }
@@ -10372,8 +10374,8 @@ static void check_cff_vertical_design_metrics(IDWriteFontResource *resource, BOO
                         metrics[i].topSideBearing, metrics[i].bottomSideBearing, height, origin, top, bottom);
             }
             check_cff_gdi_vertical_metrics(face, glyphs, metrics, simulation, sideways);
-            if (!variable && !sideways)
-                check_cff_upright_gdi_advances(face, glyphs, metrics, simulation);
+            if (!sideways)
+                check_cff_upright_gdi_advances(face, glyphs, metrics, simulation, variable);
         }
         IDWriteFontFace5_Release(face);
     }
