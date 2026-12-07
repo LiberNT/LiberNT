@@ -185,7 +185,7 @@ NtfsFormat(
                         FILE_GENERIC_READ | FILE_GENERIC_WRITE | SYNCHRONIZE,
                         &ObjectAttributes,
                         &IoStatusBlock,
-                        FILE_SHARE_READ,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
                         FILE_SYNCHRONOUS_IO_ALERT);
     if (!NT_SUCCESS(Status))
     {
@@ -293,12 +293,6 @@ NtfsFormat(
     Parameters.Free = NtfsFormatFree;
     Parameters.Progress = NtfsFormatProgress;
 
-    if (Callback != NULL)
-    {
-        Context.Percent = 0;
-        Callback(PROGRESS, 0, (PVOID)&Context.Percent);
-    }
-
     LockStatus = NtFsControlFile(Context.FileHandle,
                                  NULL,
                                  NULL,
@@ -313,9 +307,16 @@ NtfsFormat(
     {
         DPRINT1("Failed to lock volume for formatting (Status: 0x%x)\n",
                 LockStatus);
-        NtfsFormatReport(Callback, "Unable to lock the volume (status 0x%08lx)", LockStatus);
+        if (Callback != NULL)
+            Callback(VOLUMEINUSE, 0, NULL);
         NtClose(Context.FileHandle);
         return FALSE;
+    }
+
+    if (Callback != NULL)
+    {
+        Context.Percent = 0;
+        Callback(PROGRESS, 0, (PVOID)&Context.Percent);
     }
 
     /*
