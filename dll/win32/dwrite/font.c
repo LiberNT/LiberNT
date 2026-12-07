@@ -7818,11 +7818,15 @@ static HRESULT WINAPI glyphrunanalysis_CreateAlphaTexture(IDWriteGlyphRunAnalysi
     if (size < required)
         return E_NOT_SUFFICIENT_BUFFER;
 
-    /* validate requested texture type */
+#ifndef __REACTOS__
     if (analysis->texture_type != type)
         return DWRITE_E_UNSUPPORTEDOPERATION;
+#endif
 
     memset(bitmap, 0, size);
+    if (analysis->texture_type != type)
+        return S_OK;
+
     glyphrunanalysis_get_texturebounds(analysis, &runbounds);
     if (IntersectRect(&runbounds, &runbounds, bounds))
     {
