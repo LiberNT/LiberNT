@@ -247,6 +247,7 @@ extern void func_ThreadpoolPriority(void);
 extern void func_TlsFree(void);
 extern void func_ToolhelpSnapshot(void);
 extern void func_ProgramFilesShortName(void);
+extern void func_ThreadAbsolutePriority(void);
 extern void func_ExitedClientId(void);
 extern void func_ExitedProcessImage(void);
 extern void func_ThreadKernelStack(void);
@@ -546,6 +547,7 @@ const struct test winetest_testlist[] =
     { "TlsFree",                     func_TlsFree },
     { "ToolhelpSnapshot",            func_ToolhelpSnapshot },
     { "ProgramFilesShortName",       func_ProgramFilesShortName },
+    { "ThreadAbsolutePriority",      func_ThreadAbsolutePriority },
     { "ExitedClientId",              func_ExitedClientId },
     { "ExitedProcessImage",          func_ExitedProcessImage },
     { "ThreadKernelStack",           func_ThreadKernelStack },

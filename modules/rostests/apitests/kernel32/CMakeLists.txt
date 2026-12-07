@@ -253,6 +253,7 @@ list(APPEND SOURCE
     TlsFree.c
     ToolhelpSnapshot.c
     ProgramFilesShortName.c
+    ThreadAbsolutePriority.c
     ExitedClientId.c
     ExitedProcessImage.c
     ThreadKernelStack.c
