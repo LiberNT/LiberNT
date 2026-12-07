@@ -152,6 +152,7 @@ extern void func_mbstring_search(void);
 extern void func_mbstring_count(void);
 extern void func_mbstring_plaincount(void);
 extern void func_mbstring_plainlength(void);
+extern void func_mbstring_plainnlength(void);
 extern void func_mbstring_to_mbc(void);
 extern void func_mbstring_to_mbb(void);
 extern void func_mbstring_plaincharconv(void);
@@ -578,6 +579,7 @@ const struct test winetest_testlist[] =
     { "mbstring_count", func_mbstring_count },
     { "mbstring_plaincount", func_mbstring_plaincount },
     { "mbstring_plainlength", func_mbstring_plainlength },
+    { "mbstring_plainnlength", func_mbstring_plainnlength },
     { "mbstring_to_mbc", func_mbstring_to_mbc },
     { "mbstring_to_mbb", func_mbstring_to_mbb },
     { "mbstring_plaincharconv", func_mbstring_plaincharconv },
