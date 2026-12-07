@@ -42,6 +42,18 @@ static HANDLE hPerformanceThread = NULL;
 static DWORD  dwPerformanceThread;
 #endif
 
+#define PM_ADD_USAGE (WM_APP + 1)
+
+typedef struct _PERF_USAGE_SAMPLE
+{
+    BYTE  CpuUsage;
+    BYTE  CpuKernelUsage;
+    BYTE  CommitUsage;
+    BYTE  AvailableMemory;
+    ULONG CpuCount;
+    BYTE  PerCpu[64];
+} PERF_USAGE_SAMPLE;
+
 static int nPerformancePageWidth;
 static int nPerformancePageHeight;
 static int lastX, lastY;
@@ -102,12 +114,32 @@ PerformancePageWndProc(HWND hDlg, UINT message, WPARAM wParam, LPARAM lParam)
     switch (message)
     {
         case WM_DESTROY:
-            GraphCtrl_Dispose(&PerformancePageCpuUsageHistoryGraph);
-            GraphCtrl_Dispose(&PerformancePageMemUsageHistoryGraph);
 #ifdef RUN_PERF_PAGE
             EndLocalThread(&hPerformanceThread, dwPerformanceThread);
 #endif
+            GraphCtrl_Dispose(&PerformancePageCpuUsageHistoryGraph);
+            GraphCtrl_Dispose(&PerformancePageMemUsageHistoryGraph);
             break;
+
+        case PM_ADD_USAGE:
+        {
+            const PERF_USAGE_SAMPLE *Sample = (const PERF_USAGE_SAMPLE *)lParam;
+
+            if (Sample->CpuCount > 1)
+            {
+                GraphCtrl_AddPointsPerCpu(&PerformancePageCpuUsageHistoryGraph,
+                                          Sample->CpuUsage, Sample->CpuKernelUsage, Sample->PerCpu, Sample->CpuCount,
+                                          TaskManagerSettings.CPUHistory_OneGraphPerCPU);
+            }
+            else
+            {
+                GraphCtrl_AddPoint(&PerformancePageCpuUsageHistoryGraph, Sample->CpuUsage, Sample->CpuKernelUsage);
+            }
+            GraphCtrl_AddPoint(&PerformancePageMemUsageHistoryGraph, Sample->CommitUsage, Sample->AvailableMemory);
+            InvalidateRect(hPerformancePageMemUsageHistoryGraph, NULL, FALSE);
+            InvalidateRect(hPerformancePageCpuUsageHistoryGraph, NULL, FALSE);
+            return TRUE;
+        }
 
         case WM_INITDIALOG:
         {
@@ -316,6 +348,8 @@ DWORD WINAPI PerformancePageRefreshThread(PVOID Parameter)
     ULONG TotalProcesses;
 
     MSG msg;
+    PERF_USAGE_SAMPLE Sample;
+    ULONG Cpu;
 
     WCHAR Text[260];
     WCHAR szMemUsage[256], szCpuUsage[256], szProcesses[256];
@@ -441,28 +475,15 @@ DWORD WINAPI PerformancePageRefreshThread(PVOID Parameter)
             PhysicalMemoryAvailable = PerfDataGetPhysicalMemoryAvailableK();
             nBarsUsed2 = PhysicalMemoryTotal ? ((PhysicalMemoryAvailable * 100) / PhysicalMemoryTotal) : 0;
 
-            if (PerfDataGetProcessorCount() > 1)
-            {
-                BYTE  PerCpuVals[64];
-                ULONG CpuCount = PerfDataGetProcessorCount();
-                ULONG Cpu;
+            Sample.CpuUsage = (BYTE)CpuUsage;
+            Sample.CpuKernelUsage = (BYTE)CpuKernelUsage;
+            Sample.CommitUsage = (BYTE)nBarsUsed1;
+            Sample.AvailableMemory = (BYTE)nBarsUsed2;
+            Sample.CpuCount = min(PerfDataGetProcessorCount(), (ULONG)_countof(Sample.PerCpu));
+            for (Cpu = 0; Cpu < Sample.CpuCount; Cpu++)
+                Sample.PerCpu[Cpu] = (BYTE)PerfDataGetProcessorUsagePerCpu(Cpu);
 
-                if (CpuCount > 64)
-                    CpuCount = 64;
-                for (Cpu = 0; Cpu < CpuCount; Cpu++)
-                    PerCpuVals[Cpu] = (BYTE)PerfDataGetProcessorUsagePerCpu(Cpu);
-
-                GraphCtrl_AddPointsPerCpu(&PerformancePageCpuUsageHistoryGraph,
-                                          CpuUsage, CpuKernelUsage, PerCpuVals, CpuCount,
-                                          TaskManagerSettings.CPUHistory_OneGraphPerCPU);
-            }
-            else
-            {
-                GraphCtrl_AddPoint(&PerformancePageCpuUsageHistoryGraph, CpuUsage, CpuKernelUsage);
-            }
-            GraphCtrl_AddPoint(&PerformancePageMemUsageHistoryGraph, nBarsUsed1, nBarsUsed2);
-            InvalidateRect(hPerformancePageMemUsageHistoryGraph, NULL, FALSE);
-            InvalidateRect(hPerformancePageCpuUsageHistoryGraph, NULL, FALSE);
+            SendMessageW(hPerformancePage, PM_ADD_USAGE, 0, (LPARAM)&Sample);
         }
     }
     return 0;
