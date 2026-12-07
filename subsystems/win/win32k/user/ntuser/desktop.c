@@ -1508,7 +1508,7 @@ PWND FASTCALL UserGetInputDesktopWindow(VOID)
 
 HWND FASTCALL IntGetMessageWindow(VOID)
 {
-    PDESKTOP pdo = IntGetActiveDesktop();
+    PDESKTOP pdo = IntGetCurrentDesktop();
     if (!pdo)
     {
         TRACE("No active desktop\n");
@@ -1519,7 +1519,7 @@ HWND FASTCALL IntGetMessageWindow(VOID)
 
 PWND FASTCALL UserGetMessageWindow(VOID)
 {
-    PDESKTOP pdo = IntGetActiveDesktop();
+    PDESKTOP pdo = IntGetCurrentDesktop();
     if (!pdo)
     {
         TRACE("No active desktop\n");
