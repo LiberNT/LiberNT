@@ -317,6 +317,7 @@ list(APPEND SOURCE
     stdio_vformat_in.c
     stdio_vformat_out.c
     lowio_position.c
+    lowio_transfer.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
