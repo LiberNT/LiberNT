@@ -77,6 +77,7 @@ enum dwrite_glyph_bbox_rounding
     DWRITE_GLYPH_BBOX_SIXTH_PIXEL,
     DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL,
     DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC,
+    DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL,
 };
 
 enum
@@ -85,7 +86,32 @@ enum
     CLEARTYPE_CHANNEL_STEP = 2,
     CLEARTYPE_NATURAL_VERTICAL_SAMPLES = 1,
     CLEARTYPE_SYMMETRIC_VERTICAL_SAMPLES = 5,
+    GRAYSCALE_NATURAL_HORIZONTAL_SAMPLES = 8,
 };
+
+struct dwrite_sample_grid
+{
+    unsigned int horizontal;
+    unsigned int vertical;
+    unsigned int padding;
+};
+
+static inline struct dwrite_sample_grid dwrite_get_sample_grid(unsigned int rounding)
+{
+    switch (rounding)
+    {
+    case DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL:
+        return (struct dwrite_sample_grid){CLEARTYPE_HORIZONTAL_SAMPLES, CLEARTYPE_NATURAL_VERTICAL_SAMPLES,
+                CLEARTYPE_CHANNEL_STEP};
+    case DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC:
+        return (struct dwrite_sample_grid){CLEARTYPE_HORIZONTAL_SAMPLES, CLEARTYPE_SYMMETRIC_VERTICAL_SAMPLES,
+                CLEARTYPE_CHANNEL_STEP};
+    case DWRITE_GLYPH_BBOX_GRAYSCALE_NATURAL:
+        return (struct dwrite_sample_grid){GRAYSCALE_NATURAL_HORIZONTAL_SAMPLES, 1, 0};
+    default:
+        return (struct dwrite_sample_grid){0};
+    }
+}
 
 struct get_glyph_bbox_params
 {
@@ -113,7 +139,7 @@ struct get_glyph_bitmap_params
     float offset_y;
     MATRIX_2X2 m;
     RECT bbox;
-    unsigned int cleartype_vertical_samples;
+    unsigned int sampling;
     int pitch;
     BYTE *bitmap;
     unsigned int *is_1bpp;

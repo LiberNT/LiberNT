@@ -6069,7 +6069,7 @@ static void test_sideways_alpha_sample(IDWriteFactory3 *factory, IDWriteFontFace
             "Sideways texture differed from the rotated glyph.\n");
 }
 
-static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
+static void test_rectangle_coverage(IDWriteFactory3 *factory)
 {
     static const BYTE top[] = {38, 113, 189, 227, 227, 227, 227, 227, 151, 76, 0, 0};
     static const BYTE bottom[] = {5, 14, 24, 28, 28, 28, 28, 28, 19, 9, 0, 0};
@@ -6083,6 +6083,8 @@ static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
         UINT32 second_character;
         float second_offset;
         BOOL natural;
+        BOOL grayscale;
+        float emsize;
     }
     cases[] =
     {
@@ -6098,8 +6100,11 @@ static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
                 NULL, NULL, 0, 0.0f, TRUE},
         {'A', 0.0f, 0.5f, {0, -7, 4, 1}, {43, 128, 213, 255, 255, 255, 255, 255, 170, 85, 0, 0},
                 NULL, NULL, 0, 0.0f, TRUE},
+        {'A', -0.5625f, -0.5f, {0, -8, 3, 0}, {255, 255, 128}, NULL, NULL, 0, 0.0f, TRUE, TRUE},
+        {'A', 0.0625f, 0.5f, {0, -7, 4, 1}, {96, 255, 255, 32}, NULL, NULL, 0, 0.0f, TRUE, TRUE},
+        {'g', 0.0f, 0.0f, {0, -16, 2, 0}, {96, 96}, NULL, NULL, 0, 0.0f, TRUE, TRUE, 32.0f},
+        {'A', 0.0625f, 0.0f, {0, -8, 4, 0}, {96, 255, 255, 96}, NULL, NULL, 'g', 2.625f, TRUE, TRUE},
     };
-    const DWRITE_TEXTURE_TYPE type = DWRITE_TEXTURE_CLEARTYPE_3x1;
     const float advances[2] = {0};
     IDWriteGlyphRunAnalysis *analysis;
     IDWriteFontFile *file;
@@ -6129,33 +6134,37 @@ static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
     ok(hr == S_OK, "Creating the ClearType rectangle face returned %#lx.\n", hr);
     if (FAILED(hr)) goto unregister_loader;
 
-    run = (DWRITE_GLYPH_RUN){ .fontFace = face, .fontEmSize = 16.0f, .glyphIndices = glyphs,
+    run = (DWRITE_GLYPH_RUN){ .fontFace = face, .glyphIndices = glyphs,
             .glyphAdvances = advances, .glyphOffsets = offsets };
     for (i = 0; i < ARRAY_SIZE(cases); ++i)
     {
         const UINT32 characters[] = {cases[i].character, cases[i].second_character};
         DWRITE_RENDERING_MODE1 mode = cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL :
                 DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+        DWRITE_TEXT_ANTIALIAS_MODE antialias = cases[i].grayscale ? DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE :
+                DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE;
+        DWRITE_TEXTURE_TYPE type = cases[i].grayscale ? DWRITE_TEXTURE_ALIASED_1x1 : DWRITE_TEXTURE_CLEARTYPE_3x1;
+        const char *format = cases[i].grayscale ? "Grayscale" : "ClearType";
 
+        run.fontEmSize = cases[i].emsize ? cases[i].emsize : 16.0f;
         run.glyphCount = cases[i].second_character ? 2 : 1;
         offsets[1].advanceOffset = cases[i].second_offset;
         memset(glyphs, 0, sizeof(glyphs));
         hr = IDWriteFontFace_GetGlyphIndices(face, characters, run.glyphCount, glyphs);
         ok(hr == S_OK && glyphs[0] && (run.glyphCount == 1 || glyphs[1]),
-                "ClearType rectangle case %u glyphs %u and %u returned %#lx.\n", i, glyphs[0], glyphs[1], hr);
+                "%s rectangle case %u glyphs %u and %u returned %#lx.\n", format, i, glyphs[0], glyphs[1], hr);
         if (FAILED(hr) || !glyphs[0] || (run.glyphCount == 2 && !glyphs[1])) continue;
-        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
-                mode, DWRITE_MEASURING_MODE_NATURAL,
-                DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE, cases[i].origin_x, cases[i].origin_y, &analysis);
-        ok(hr == S_OK, "ClearType rectangle case %u analysis returned %#lx.\n", i, hr);
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, mode, DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_GRID_FIT_MODE_DISABLED, antialias, cases[i].origin_x, cases[i].origin_y, &analysis);
+        ok(hr == S_OK, "%s rectangle case %u analysis returned %#lx.\n", format, i, hr);
         if (FAILED(hr)) continue;
         hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, type, &bounds);
         ok(hr == S_OK && EqualRect(&bounds, &cases[i].bounds),
-                "ClearType rectangle case %u bounds %s returned %#lx.\n", i, wine_dbgstr_rect(&bounds), hr);
-        width = (cases[i].bounds.right - cases[i].bounds.left) * 3;
+                "%s rectangle case %u bounds %s returned %#lx.\n", format, i, wine_dbgstr_rect(&bounds), hr);
+        width = (cases[i].bounds.right - cases[i].bounds.left) * (cases[i].grayscale ? 1 : 3);
         height = cases[i].bounds.bottom - cases[i].bounds.top;
         hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &cases[i].bounds, pixels, width * height);
-        ok(hr == S_OK, "ClearType rectangle case %u texture returned %#lx.\n", i, hr);
+        ok(hr == S_OK, "%s rectangle case %u texture returned %#lx.\n", format, i, hr);
         if (SUCCEEDED(hr))
         {
             match = TRUE;
@@ -6167,7 +6176,7 @@ static void test_cleartype_rectangle_coverage(IDWriteFactory3 *factory)
                 if (row == height - 1 && cases[i].bottom) expected = cases[i].bottom;
                 match &= !memcmp(pixels + row * width, expected, width);
             }
-            ok(match, "ClearType rectangle case %u had unexpected channel coverage.\n", i);
+            ok(match, "%s rectangle case %u had unexpected coverage.\n", format, i);
         }
         IDWriteGlyphRunAnalysis_Release(analysis);
     }
@@ -6682,7 +6691,7 @@ static void test_CreateGlyphRunAnalysis(void)
 
         test_downsampled_cleartype_analysis(factory3, &run);
         test_sideways_alpha_analysis(factory3);
-        test_cleartype_rectangle_coverage(factory3);
+        test_rectangle_coverage(factory3);
 
         IDWriteFactory3_Release(factory3);
     }
