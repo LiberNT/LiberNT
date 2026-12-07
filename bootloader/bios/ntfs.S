@@ -7,9 +7,9 @@
 
 #include <bios.h>
 
-#define VBR_BASE            0x7C00
+#define VBR_BASE            BIOS_VBR_BASE
 #define A(x)                ((x) - Vbr + VBR_BASE)
-#define VBR_BYTES           0x2000
+#define VBR_BYTES           BIOS_VBR_NTFS_SIZE
 
 #define BPB_BYTES_PER_SEC   (VBR_BASE + 0x0B)
 #define BPB_SEC_PER_CLUS    (VBR_BASE + 0x0D)
@@ -18,7 +18,7 @@
 #define BPB_CLUS_PER_FRS    (VBR_BASE + 0x40)
 #define BPB_CLUS_PER_INDEX  (VBR_BASE + 0x44)
 
-#define VAR_DRIVE           0x0500
+#define VAR_DRIVE           BIOS_VBR_NTFS_DRIVE
 #define VAR_SPC             0x0504
 #define VAR_CLUSTER_BYTES   0x0508
 #define VAR_FRS_BYTES       0x050C
@@ -60,13 +60,18 @@
 #define ENTRY_LAST          0x02
 #define DATA_NOT_PLAIN      0xC0FF
 
+#ifndef VBR_FILE_NAME
+#define VBR_FILE_NAME       "BOOTMGR"
+#endif
+#define VBR_NAME_LENGTH     (VbrNameEnd - VbrName)
+
     .text
     .code16
 
 Vbr:
     jmp VbrStart
     nop
-    .org 0x54
+    .org BIOS_VBR_NTFS_CODE
 
 VbrStart:
     cli
@@ -156,9 +161,10 @@ VbrMessageCompressed:
 VbrMessageRestart:
     .asciz "\r\nPress Ctrl+Alt+Del to restart\r\n"
 VbrName:
-    .ascii "BOOTMGR"
+    .ascii VBR_FILE_NAME
+VbrNameEnd:
 
-    .org 0x1FE
+    .org BIOS_VBR_STAGE2_OFFSET - 2
     .word 0xAA55
 
 /* Sectors 1 to 15 of the volume, the rest of the $Boot file. */
@@ -593,7 +599,7 @@ VbrFindAttribute:
     clc
     ret
 
-/* Compares "BOOTMGR" with the file name of the index entry at SI in NTFS collation: AL = 0 equal, 1 after it, 2 before it. */
+/* Compares VbrName with the file name of the index entry at SI in NTFS collation: AL = 0 equal, 1 after it, 2 before it. */
 VbrCompareName:
     pushw %bx
     pushw %cx
@@ -603,7 +609,7 @@ VbrCompareName:
     movzbw 0x50(%si), %dx
     leaw 0x52(%si), %si
     movw $A(VbrName), %di
-    movw $7, %cx
+    movw $VBR_NAME_LENGTH, %cx
     cmpw %dx, %cx
     jbe 1f
     movw %dx, %cx
@@ -625,7 +631,7 @@ VbrCompareName:
     ja 5f
     loop 2b
 4:
-    cmpw $7, %dx
+    cmpw $VBR_NAME_LENGTH, %dx
     ja 6f
     jb 5f
     xorb %al, %al

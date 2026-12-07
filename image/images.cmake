@@ -365,7 +365,7 @@ if(BOOTLOADER_UEFI AND BOOTLOADER_WIM_RAMDISK)
         COMMAND ${_preinstall_list_command}
         COMMAND ${CMAKE_COMMAND}
             -DLIST=${CMAKE_CURRENT_BINARY_DIR}/bootcd.effective.lst
-            "-DKEEP=^/?(loader/|efi/|boot/|bootmgr=|setup[.]exe=)"
+            "-DKEEP=^/?(loader/|efi/|boot/|bootmgr=|bootpcat=|setup[.]exe=)"
             -DWIM=${CMAKE_CURRENT_BINARY_DIR}/bootcd.wim
             -DSTAGE=${CMAKE_CURRENT_BINARY_DIR}/bootcd.stage
             -DINSTALL_LIST=${CMAKE_CURRENT_BINARY_DIR}/preinstall.effective.lst
@@ -937,7 +937,8 @@ if(DEFINED EFI_PLATFORM_ID)
         add_cd_file(TARGET winload DESTINATION efi/LiberNT/Boot NO_CAB NAME_ON_CD winload.efi FOR bootcd)
     endif()
     if(BOOTLOADER_UEFI AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
-        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr DESTINATION root NO_CAB FOR bootcd)
+        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr_media DESTINATION root NO_CAB NAME_ON_CD bootmgr FOR bootcd)
+        add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/bootmgr DESTINATION root NO_CAB NAME_ON_CD bootpcat FOR bootcd)
         add_cd_file(TARGET bootmgrbios FILE ${REACTOS_BINARY_DIR}/bootloader/etfsboot.com DESTINATION boot NO_CAB FOR bootcd)
         add_cd_file(TARGET bootloader${_uefi_media_store}pcatbcd
                     FILE ${REACTOS_BINARY_DIR}/bootloader/image/${_uefi_media_store}/pcat/BCD

@@ -200,7 +200,7 @@ function(bootloader_media _target _directory _image)
             -eltorito-platform x86 -eltorito-boot boot/etfsboot.com -no-emul-boot -boot-load-size 4
             -eltorito-alt-boot)
         set(_bios_media_files
-            "-DBIOSFILES=bootmgr=${REACTOS_BINARY_DIR}/bootloader/bootmgr$<SEMICOLON>boot/etfsboot.com=${REACTOS_BINARY_DIR}/bootloader/etfsboot.com$<SEMICOLON>boot/bcd=${_directory}/pcat/BCD$<SEMICOLON>boot/winload.exe=$<TARGET_FILE:winloadpcat>")
+            "-DBIOSFILES=bootmgr=${REACTOS_BINARY_DIR}/bootloader/bootmgr_media$<SEMICOLON>bootpcat=${REACTOS_BINARY_DIR}/bootloader/bootmgr$<SEMICOLON>boot/etfsboot.com=${REACTOS_BINARY_DIR}/bootloader/etfsboot.com$<SEMICOLON>boot/bcd=${_directory}/pcat/BCD$<SEMICOLON>boot/winload.exe=$<TARGET_FILE:winloadpcat>")
         set(_bios_depends bootmgrbios winloadpcat ${_directory}/pcat/BCD biosisombr)
         set(_bios_hybrid_mbr -mbr ${REACTOS_BINARY_DIR}/bootloader/isombr.bin)
     endif()

@@ -37,6 +37,18 @@
 /* Handed over by the boot sector in EAX together with DL = drive, DH = medium, EDI:EBX = volume start LBA and ECX = file size */
 #define BIOS_LOADER_MAGIC           0x52444C42
 
+/* \bootmgr started by a standard boot record: this stub, then the LiberNT FAT32 and NTFS boot records that load \bootpcat */
+#define BIOS_STARTUP_FAT32_OFFSET   0x4000
+#define BIOS_STARTUP_NTFS_OFFSET    0x4400
+#define BIOS_VBR_BASE               0x7C00
+#define BIOS_VBR_STAGE2_OFFSET      0x200
+#define BIOS_VBR_FAT32_SIZE         0x400
+#define BIOS_VBR_FAT32_CODE         0x5A
+#define BIOS_VBR_FAT32_DRIVE        0x40
+#define BIOS_VBR_NTFS_SIZE          0x2000
+#define BIOS_VBR_NTFS_CODE          0x54
+#define BIOS_VBR_NTFS_DRIVE         0x0500
+
 #define BIOS_MEDIUM_DISK            0
 #define BIOS_MEDIUM_CDROM           1
 #define BIOS_MEDIUM_NETWORK         2
