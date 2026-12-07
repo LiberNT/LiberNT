@@ -6073,28 +6073,34 @@ static void test_cff_downsampled_origin(IDWriteFactory3 *factory)
 {
     static const struct
     {
-        FLOAT x;
+        FLOAT em_size, x, y, shift;
+        unsigned int glyph_count;
         RECT bounds;
         BYTE first, last;
     }
     cases[] =
     {
-        {-0.75f, {1, -18, 20, 0}, 64, 64},
-        {-0.25f, {2, -18, 20, 0}, 191, 191},
-        {0.0f, {2, -18, 20, 0}, 191, 191},
-        {0.25f, {2, -18, 21, 0}, 64, 64},
-        {0.75f, {3, -18, 21, 0}, 191, 191},
+        {44.0f, -0.75f, 0.0f, 0.0f, 1, {1, -18, 20, 0}, 64, 64},
+        {44.0f, -0.25f, 0.0f, 0.0f, 1, {2, -18, 20, 0}, 191, 191},
+        {44.0f, 0.0f, 0.0f, 0.0f, 1, {2, -18, 20, 0}, 191, 191},
+        {44.0f, 0.25f, 0.0f, 0.0f, 1, {2, -18, 21, 0}, 64, 64},
+        {44.0f, 0.75f, 0.0f, 0.0f, 1, {3, -18, 21, 0}, 191, 191},
+        {48.0f, 0.53125f, 0.03125f, 0.0f, 2, {2, -20, 23, 0}, 0, 0},
+        {48.0f, 0.03125f, 0.03125f, 0.5f, 2, {2, -20, 23, 0}, 128, 0},
+        {48.0f, 0.53125f, 0.03125f, 0.5f, 2, {2, -20, 23, 0}, 0, 128},
+        {48.0f, 0.53125f, 0.03125f, 5.25f, 2, {2, -20, 28, 0}, 0, 128},
     };
-    const UINT32 character = 'A';
-    const FLOAT advance = 0.0f;
+    const UINT32 characters[] = {'A', 'B'};
+    const FLOAT advances[] = {0.0f, 0.0f};
+    DWRITE_GLYPH_OFFSET offsets[2] = {0};
     IDWriteGlyphRunAnalysis *analysis;
     IDWriteFontFile *file;
     IDWriteFontFace *face;
     DWRITE_GLYPH_RUN run = {0};
-    BYTE pixels[19 * 18];
+    BYTE pixels[26 * 20];
     HRSRC resource;
     RECT bounds = {0};
-    UINT16 glyph = 0;
+    UINT16 glyphs[2] = {0};
     unsigned int i, width;
     HRESULT hr;
 
@@ -6113,20 +6119,23 @@ static void test_cff_downsampled_origin(IDWriteFactory3 *factory)
     ok(hr == S_OK, "Creating the CFF fixture face returned %#lx.\n", hr);
     if (FAILED(hr)) goto unregister_loader;
 
-    hr = IDWriteFontFace_GetGlyphIndices(face, &character, 1, &glyph);
-    ok(hr == S_OK && glyph, "Getting the CFF glyph returned %#lx, glyph %u.\n", hr, glyph);
-    if (FAILED(hr) || !glyph) goto release_face;
+    hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
+    ok(hr == S_OK && glyphs[0] && glyphs[1], "Getting the CFF glyphs returned %#lx, glyphs %u/%u.\n",
+            hr, glyphs[0], glyphs[1]);
+    if (FAILED(hr) || !glyphs[0] || !glyphs[1]) goto release_face;
 
     run.fontFace = face;
-    run.fontEmSize = 44.0f;
-    run.glyphCount = 1;
-    run.glyphIndices = &glyph;
-    run.glyphAdvances = &advance;
+    run.glyphIndices = glyphs;
+    run.glyphAdvances = advances;
+    run.glyphOffsets = offsets;
     for (i = 0; i < ARRAY_SIZE(cases); ++i)
     {
+        run.fontEmSize = cases[i].em_size;
+        run.glyphCount = cases[i].glyph_count;
+        offsets[1].advanceOffset = cases[i].shift;
         hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
                 DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED, DWRITE_MEASURING_MODE_NATURAL,
-                DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, cases[i].x, 0.0f, &analysis);
+                DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE, cases[i].x, cases[i].y, &analysis);
         ok(hr == S_OK, "Creating the CFF analysis %u returned %#lx.\n", i, hr);
         if (FAILED(hr)) continue;
         hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_ALIASED_1x1, &bounds);
