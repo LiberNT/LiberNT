@@ -44,6 +44,7 @@ extern void func_mbstring_plaincase(void);
 extern void func_mbstring_charinspect(void);
 extern void func_mbstring_forward(void);
 extern void func_mbstring_backward(void);
+extern void func_mbstring_plaintraversal(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -356,6 +357,7 @@ const struct test winetest_testlist[] =
     { "mbstring_charinspect", func_mbstring_charinspect },
     { "mbstring_forward", func_mbstring_forward },
     { "mbstring_backward", func_mbstring_backward },
+    { "mbstring_plaintraversal", func_mbstring_plaintraversal },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },
