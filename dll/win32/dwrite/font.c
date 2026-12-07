@@ -1681,7 +1681,12 @@ static void fontface_get_cff_gdi_simulated_vertical_metrics(struct dwrite_fontfa
     INT32 ymin, ymax, growth = 0;
 
     if ((fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) && fontface_glyph_has_contours(fontface, glyph))
-        growth = (fontface->metrics.designUnitsPerEm * (0x10000 / 50)) / 0x10000;
+    {
+        unsigned int strength = !oblique && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE) ?
+                1459 : 0x10000 / 50;
+
+        growth = (fontface->metrics.designUnitsPerEm * strength) / 0x10000;
+    }
 
     if (oblique)
     {
@@ -1732,7 +1737,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
             (use_design_origin || (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) &&
             (!is_sideways || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))));
     use_cff_simulated_metrics = cff && size > 0.0f && isfinite(size) &&
-            (cff_sideways_oblique || fontface->simulations == DWRITE_FONT_SIMULATIONS_BOLD);
+            (cff_sideways_oblique || (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD));
     fit_bearings = !is_sideways &&
             (!fontface->simulations || fontface->simulations == DWRITE_FONT_SIMULATIONS_BOLD) &&
             (!m || (!m->m12 && !m->m21 && m->m11 == m->m22 && m->m11 > 0.0f));

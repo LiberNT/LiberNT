@@ -10259,9 +10259,9 @@ static void check_cff_vertical_design_metrics(IDWriteFontResource *resource, BOO
     }
 }
 
-static void check_cff_bold_gdi_metrics(IDWriteFontFace5 *face, const UINT16 glyphs[3], unsigned int variant)
+static void check_cff_bold_gdi_metrics(IDWriteFontFace5 *face, const UINT16 glyphs[3], unsigned int variant, BOOL oblique)
 {
-    static const struct
+    static const struct cff_vertical_metrics
     {
         UINT32 height;
         INT32 origin;
@@ -10274,13 +10274,20 @@ static void check_cff_bold_gdi_metrics(IDWriteFontFace5 *face, const UINT16 glyp
         {{1000, 0, 0, 1000}, {1150, 494, 75, 645}, {863, 570, 150, 282}},
         {{950, 650, 650, 300}, {950, 650, 231, 300}, {950, 650, 231, 300}},
     };
+    static const struct cff_vertical_metrics expected_oblique[][3] =
+    {
+        {{1000, 0, 0, 1000}, {1200, 568, 75, 621}, {900, 643, 150, 246}},
+        {{1000, 0, 0, 1000}, {1150, 497, 75, 642}, {863, 573, 150, 279}},
+        {{950, 650, 650, 300}, {950, 650, 228, 300}, {950, 650, 228, 300}},
+    };
+    const struct cff_vertical_metrics *reference = oblique ? expected_oblique[variant] : expected[variant];
     static const FLOAT sizes[] = {22.0f, 33.0f};
     DWRITE_GLYPH_METRICS metrics[3];
     unsigned int size, sideways, natural, i;
     HRESULT hr;
 
     for (size = 0; size < ARRAY_SIZE(sizes); ++size)
-        for (sideways = 0; sideways < 2; ++sideways)
+        for (sideways = 0; sideways < (oblique ? 1 : 2); ++sideways)
             for (natural = 0; natural < 2; ++natural)
             {
                 hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.25f, NULL,
@@ -10290,12 +10297,12 @@ static void check_cff_bold_gdi_metrics(IDWriteFontFace5 *face, const UINT16 glyp
                 if (FAILED(hr)) continue;
 
                 for (i = 0; i < ARRAY_SIZE(metrics); ++i)
-                    ok(metrics[i].advanceHeight == expected[variant][i].height &&
-                            metrics[i].verticalOriginY == expected[variant][i].origin &&
-                            metrics[i].topSideBearing == expected[variant][i].top &&
-                            metrics[i].bottomSideBearing == expected[variant][i].bottom,
-                            "Bold CFF GDI vertical metrics %u/%u/%u/%u/%u were %u, %d, %d, %d.\n",
-                            variant, size, sideways, natural, i, metrics[i].advanceHeight,
+                    ok(metrics[i].advanceHeight == reference[i].height &&
+                            metrics[i].verticalOriginY == reference[i].origin &&
+                            metrics[i].topSideBearing == reference[i].top &&
+                            metrics[i].bottomSideBearing == reference[i].bottom,
+                            "Bold CFF GDI vertical metrics %u/%u/%u/%u/%u/%u were %u, %d, %d, %d.\n",
+                            variant, oblique, size, sideways, natural, i, metrics[i].advanceHeight,
                             metrics[i].verticalOriginY, metrics[i].topSideBearing, metrics[i].bottomSideBearing);
             }
 }
@@ -10478,10 +10485,19 @@ static void test_cff_design_bounds(void)
             check_cff_oblique_design_bearings(font_resource, i, i ? &width : NULL, glyphs);
             check_cff_oblique_gdi_metrics(font_resource, i, i ? &width : NULL, glyphs);
         }
+        if (SUCCEEDED(hr))
+        {
+            check_cff_bold_gdi_metrics(face, glyphs, i, FALSE);
+            IDWriteFontFace5_Release(face);
+        }
+        hr = IDWriteFontResource_CreateFontFace(font_resource,
+                DWRITE_FONT_SIMULATIONS_BOLD | DWRITE_FONT_SIMULATIONS_OBLIQUE,
+                i == 1 ? &width : NULL, i == 1, &face);
+        ok(hr == S_OK, "Creating the bold oblique CFF bounds face %u returned %#lx.\n", i, hr);
         IDWriteFontResource_Release(font_resource);
         if (SUCCEEDED(hr))
         {
-            check_cff_bold_gdi_metrics(face, glyphs, i);
+            check_cff_bold_gdi_metrics(face, glyphs, i, TRUE);
             IDWriteFontFace5_Release(face);
         }
     }
