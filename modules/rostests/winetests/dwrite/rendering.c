@@ -9,22 +9,91 @@
 #include "dwrite.h"
 #include "wine/test.h"
 
-static BOOL read_monitor_contrast(HMONITOR monitor, float *contrast)
+static HRESULT read_monitor_params(HMONITOR monitor, IDWriteRenderingParams **params)
 {
-    IDWriteRenderingParams *params = NULL;
     IDWriteFactory *factory = NULL;
     HRESULT hr;
 
+    *params = NULL;
     hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory, (IUnknown **)&factory);
-    ok(hr == S_OK && factory, "contrast factory: %#lx\n", hr);
-    if (!factory) return FALSE;
-    hr = IDWriteFactory_CreateMonitorRenderingParams(factory, monitor, &params);
-    ok(hr == S_OK && params, "contrast monitor parameters: %#lx\n", hr);
+    ok(hr == S_OK && factory, "rendering factory: %#lx\n", hr);
+    if (!factory) return hr;
+    hr = IDWriteFactory_CreateMonitorRenderingParams(factory, monitor, params);
+    ok(hr == S_OK && *params, "monitor parameters: %#lx\n", hr);
     IDWriteFactory_Release(factory);
+    return hr;
+}
+
+static BOOL read_monitor_contrast(HMONITOR monitor, float *contrast)
+{
+    IDWriteRenderingParams *params;
+
+    read_monitor_params(monitor, &params);
     if (!params) return FALSE;
     *contrast = IDWriteRenderingParams_GetEnhancedContrast(params);
     IDWriteRenderingParams_Release(params);
     return TRUE;
+}
+
+struct monitor_setting
+{
+    const WCHAR *name;
+    DWORD size, type;
+    BYTE data[1024];
+    LONG original;
+};
+
+static void test_monitor_defaults(HKEY key, const WCHAR *path, HMONITOR monitor)
+{
+    struct monitor_setting settings[] = {{.name = L"GammaLevel"}, {.name = L"EnhancedContrastLevel"}, {.name = L"ClearTypeLevel"}};
+    IDWriteRenderingParams *params;
+    unsigned int i;
+    DWORD gamma, size = sizeof(gamma);
+    LONG status;
+
+    for (i = 0; i < ARRAY_SIZE(settings); ++i)
+    {
+        struct monitor_setting *setting = &settings[i];
+
+        setting->size = sizeof(setting->data);
+        setting->original = RegQueryValueExW(key, setting->name, NULL, &setting->type, setting->data, &setting->size);
+        if (setting->original && setting->original != ERROR_FILE_NOT_FOUND)
+        {
+            skip("Cannot preserve monitor setting %u: %ld.\n", i, setting->original);
+            return;
+        }
+    }
+    for (i = 0; i < ARRAY_SIZE(settings); ++i)
+    {
+        status = RegDeleteValueW(key, settings[i].name);
+        ok(!status || status == ERROR_FILE_NOT_FOUND, "Cannot clear monitor setting %u: %ld.\n", i, status);
+        if (status && status != ERROR_FILE_NOT_FOUND) goto restore;
+    }
+
+    if (SUCCEEDED(read_monitor_params(monitor, &params)) && params)
+    {
+        float actual = IDWriteRenderingParams_GetGamma(params);
+
+        status = RegGetValueW(HKEY_LOCAL_MACHINE, path, L"GammaLevel", RRF_RT_REG_DWORD, NULL, &gamma, &size);
+        if (status || gamma < 1000 || gamma > 2200)
+            ok(actual == 1.8f, "Default monitor gamma was %.9g.\n", actual);
+        actual = IDWriteRenderingParams_GetEnhancedContrast(params);
+        ok(actual == 0.5f, "Default monitor contrast was %.9g.\n", actual);
+        actual = IDWriteRenderingParams_GetClearTypeLevel(params);
+        ok(actual == 1.0f, "Default monitor ClearType level was %.9g.\n", actual);
+        IDWriteRenderingParams_Release(params);
+    }
+
+restore:
+    for (i = 0; i < ARRAY_SIZE(settings); ++i)
+    {
+        const struct monitor_setting *setting = &settings[i];
+
+        if (!setting->original) status = RegSetValueExW(key, setting->name, 0, setting->type, setting->data, setting->size);
+        else status = RegDeleteValueW(key, setting->name);
+        ok(!status || (setting->original == ERROR_FILE_NOT_FOUND && status == ERROR_FILE_NOT_FOUND),
+                "Failed to restore monitor setting %u: %ld.\n", i, status);
+    }
 }
 
 static void test_monitor_contrast_limit(HKEY key, HMONITOR monitor)
@@ -153,6 +222,7 @@ START_TEST(rendering)
         else status = RegDeleteValueW(key, settings[i].name);
         ok(!status, "failed to restore monitor setting %u: %ld\n", i, status);
     }
+    test_monitor_defaults(key, path, monitor);
     test_monitor_contrast_limit(key, monitor);
     RegCloseKey(key);
     if (disposition == REG_CREATED_NEW_KEY) RegDeleteKeyW(HKEY_CURRENT_USER, path);
