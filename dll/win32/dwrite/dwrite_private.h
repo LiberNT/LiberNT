@@ -666,6 +666,7 @@ enum gasp_flags {
 };
 
 extern unsigned int opentype_get_gasp_flags(const struct dwrite_fonttable *gasp, float emsize);
+extern BOOL opentype_get_recommended_gridfit(const struct dwrite_fonttable *gasp, float ppem);
 
 /* BiDi helpers */
 struct bidi_char
