@@ -1,0 +1,288 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Tests for locale-aware integer string conversion
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
+#include <apitest.h>
+
+#include <errno.h>
+#include <locale.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+typedef enum LocaleChoice
+{
+    LocaleC,
+    LocaleGerman,
+    LocaleNull
+} LocaleChoice;
+
+typedef struct IntegerCase
+{
+    const char *Label;
+    const char *Input;
+    int Base;
+    LocaleChoice Locale;
+    long EndOffset;
+    unsigned long long LongBits;
+    unsigned long long ULongBits;
+    unsigned long long I64Bits;
+    unsigned long long UI64Bits;
+    int LongErrno;
+    int ULongErrno;
+    int I64Errno;
+    int UI64Errno;
+} IntegerCase;
+
+static const IntegerCase Cases[] =
+{
+    { "decimal", "123x", 10, LocaleC, 3, 0x7bULL, 0x7bULL, 0x7bULL, 0x7bULL, 7, 7, 7, 7 },
+    { "spaces and negative sign", "  -123x", 10, LocaleC, 6, 0xffffff85ULL, 0xffffff85ULL, 0xffffffffffffff85ULL, 0xffffffffffffff85ULL, 7, 7, 7, 7 },
+    { "positive sign", "+123x", 10, LocaleC, 4, 0x7bULL, 0x7bULL, 0x7bULL, 0x7bULL, 7, 7, 7, 7 },
+    { "hexadecimal base zero", "0x1fx", 0, LocaleC, 4, 0x1fULL, 0x1fULL, 0x1fULL, 0x1fULL, 7, 7, 7, 7 },
+    { "uppercase hexadecimal", "0X1Fx", 16, LocaleC, 4, 0x1fULL, 0x1fULL, 0x1fULL, 0x1fULL, 7, 7, 7, 7 },
+    { "octal base zero", "077x", 0, LocaleC, 3, 0x3fULL, 0x3fULL, 0x3fULL, 0x3fULL, 7, 7, 7, 7 },
+    { "invalid octal digit", "089x", 0, LocaleC, 1, 0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL, 7, 7, 7, 7 },
+    { "binary input", "101x", 2, LocaleC, 3, 0x5ULL, 0x5ULL, 0x5ULL, 0x5ULL, 7, 7, 7, 7 },
+    { "base sixteen letters", "ffx", 16, LocaleC, 2, 0xffULL, 0xffULL, 0xffULL, 0xffULL, 7, 7, 7, 7 },
+    { "base thirty six", "zx", 36, LocaleC, 2, 0x50dULL, 0x50dULL, 0x50dULL, 0x50dULL, 7, 7, 7, 7 },
+    { "conversion mismatch", "abc", 10, LocaleC, 0, 0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL, 7, 7, 7, 7 },
+    { "empty input", "", 10, LocaleC, 0, 0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL, 7, 7, 7, 7 },
+    { "whitespace-only input", "   ", 10, LocaleC, 0, 0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL, 7, 7, 7, 7 },
+    { "negative sign only", "-", 10, LocaleC, 0, 0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL, 7, 7, 7, 7 },
+    { "positive sign only", "+", 10, LocaleC, 0, 0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL, 7, 7, 7, 7 },
+    { "German comma separator", "1,234", 10, LocaleGerman, 1, 0x1ULL, 0x1ULL, 0x1ULL, 0x1ULL, 7, 7, 7, 7 },
+    { "German point separator", "1.234", 10, LocaleGerman, 1, 0x1ULL, 0x1ULL, 0x1ULL, 0x1ULL, 7, 7, 7, 7 },
+    { "C comma separator", "1,234", 10, LocaleC, 1, 0x1ULL, 0x1ULL, 0x1ULL, 0x1ULL, 7, 7, 7, 7 },
+    { "null comma separator", "1,234", 10, LocaleNull, 1, 0x1ULL, 0x1ULL, 0x1ULL, 0x1ULL, 7, 7, 7, 7 },
+    { "tab whitespace", "\t12x", 10, LocaleC, 3, 0xcULL, 0xcULL, 0xcULL, 0xcULL, 7, 7, 7, 7 },
+    { "vertical tab whitespace", "\v12x", 10, LocaleC, 3, 0xcULL, 0xcULL, 0xcULL, 0xcULL, 7, 7, 7, 7 },
+    { "long overflow", "2147483648x", 10, LocaleC, 10, 0x7fffffffULL, 0x80000000ULL, 0x80000000ULL, 0x80000000ULL, 34, 7, 7, 7 },
+    { "long negative overflow", "-2147483649x", 10, LocaleC, 11, 0x80000000ULL, 0x7fffffffULL, 0xffffffff7fffffffULL, 0xffffffff7fffffffULL, 34, 7, 7, 7 },
+    { "long long overflow", "9223372036854775808x", 10, LocaleC, 19, 0x7fffffffULL, 0xffffffffULL, 0x7fffffffffffffffULL, 0x8000000000000000ULL, 34, 34, 34, 7 },
+    { "long long negative overflow", "-9223372036854775809x", 10, LocaleC, 20, 0x80000000ULL, 0xffffffffULL, 0x8000000000000000ULL, 0x7fffffffffffffffULL, 34, 34, 34, 7 },
+    { "unsigned negative one", "-1x", 10, LocaleC, 2, 0xffffffffULL, 0xffffffffULL, 0xffffffffffffffffULL, 0xffffffffffffffffULL, 7, 7, 7, 7 },
+    { "unsigned long overflow", "4294967296x", 10, LocaleC, 10, 0x7fffffffULL, 0xffffffffULL, 0x100000000ULL, 0x100000000ULL, 34, 34, 7, 7 },
+    { "maximum unsigned long long", "18446744073709551615x", 10, LocaleC, 20, 0x7fffffffULL, 0xffffffffULL, 0x7fffffffffffffffULL, 0xffffffffffffffffULL, 34, 34, 34, 7 },
+    { "unsigned long long overflow", "18446744073709551616x", 10, LocaleC, 20, 0x7fffffffULL, 0xffffffffULL, 0x7fffffffffffffffULL, 0xffffffffffffffffULL, 34, 34, 34, 34 },
+    { "hexadecimal prefix only", "0x", 0, LocaleC, 0, 0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL, 7, 7, 7, 7 },
+    { "hexadecimal prefix mismatch", "0xz", 0, LocaleC, 0, 0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL, 7, 7, 7, 7 },
+    { "octal invalid digit", "09", 8, LocaleC, 1, 0x0ULL, 0x0ULL, 0x0ULL, 0x0ULL, 7, 7, 7, 7 }
+};
+
+static void ResetState(void)
+{
+    errno = 7;
+    _doserrno = 7;
+}
+
+static _locale_t SelectLocale(LocaleChoice Choice, _locale_t CLocale, _locale_t German)
+{
+    if (Choice == LocaleC)
+        return CLocale;
+    if (Choice == LocaleGerman)
+        return German;
+    return NULL;
+}
+
+static void WideInput(const char *Input, wchar_t *Output, size_t Count)
+{
+    size_t Length = strlen(Input);
+    size_t Index;
+
+    if (Length >= Count)
+        Length = Count - 1;
+    for (Index = 0; Index < Length; ++Index)
+        Output[Index] = (unsigned char)Input[Index];
+    Output[Length] = L'\0';
+}
+
+static void CheckNarrowLong(const IntegerCase *Case, _locale_t CLocale, _locale_t German)
+{
+    char *End = NULL;
+    long Value;
+
+    ResetState();
+    Value = _strtol_l(Case->Input, &End, Case->Base, SelectLocale(Case->Locale, CLocale, German));
+    ok((unsigned long long)(unsigned long)Value == Case->LongBits,
+       "%s: _strtol_l bits are %llx, expected %llx\n", Case->Label,
+       (unsigned long long)(unsigned long)Value, Case->LongBits);
+    ok(End == Case->Input + Case->EndOffset, "%s: _strtol_l end is %ld, expected %ld\n",
+       Case->Label, End ? (long)(End - Case->Input) : -1L, Case->EndOffset);
+    ok(errno == Case->LongErrno, "%s: _strtol_l errno is %d, expected %d\n",
+       Case->Label, errno, Case->LongErrno);
+}
+
+static void CheckNarrowULong(const IntegerCase *Case, _locale_t CLocale, _locale_t German)
+{
+    char *End = NULL;
+    unsigned long Value;
+
+    ResetState();
+    Value = _strtoul_l(Case->Input, &End, Case->Base, SelectLocale(Case->Locale, CLocale, German));
+    ok((unsigned long long)Value == Case->ULongBits,
+       "%s: _strtoul_l bits are %llx, expected %llx\n", Case->Label,
+       (unsigned long long)Value, Case->ULongBits);
+    ok(End == Case->Input + Case->EndOffset, "%s: _strtoul_l end is %ld, expected %ld\n",
+       Case->Label, End ? (long)(End - Case->Input) : -1L, Case->EndOffset);
+    ok(errno == Case->ULongErrno, "%s: _strtoul_l errno is %d, expected %d\n",
+       Case->Label, errno, Case->ULongErrno);
+}
+
+static void CheckNarrowI64(const IntegerCase *Case, _locale_t CLocale, _locale_t German)
+{
+    char *End = NULL;
+    long long Value;
+
+    ResetState();
+    Value = _strtoi64_l(Case->Input, &End, Case->Base, SelectLocale(Case->Locale, CLocale, German));
+    ok((unsigned long long)Value == Case->I64Bits,
+       "%s: _strtoi64_l bits are %llx, expected %llx\n", Case->Label,
+       (unsigned long long)Value, Case->I64Bits);
+    ok(End == Case->Input + Case->EndOffset, "%s: _strtoi64_l end is %ld, expected %ld\n",
+       Case->Label, End ? (long)(End - Case->Input) : -1L, Case->EndOffset);
+    ok(errno == Case->I64Errno, "%s: _strtoi64_l errno is %d, expected %d\n",
+       Case->Label, errno, Case->I64Errno);
+}
+
+static void CheckNarrowUI64(const IntegerCase *Case, _locale_t CLocale, _locale_t German)
+{
+    char *End = NULL;
+    unsigned long long Value;
+
+    ResetState();
+    Value = _strtoui64_l(Case->Input, &End, Case->Base, SelectLocale(Case->Locale, CLocale, German));
+    ok(Value == Case->UI64Bits,
+       "%s: _strtoui64_l bits are %llx, expected %llx\n", Case->Label,
+       Value, Case->UI64Bits);
+    ok(End == Case->Input + Case->EndOffset, "%s: _strtoui64_l end is %ld, expected %ld\n",
+       Case->Label, End ? (long)(End - Case->Input) : -1L, Case->EndOffset);
+    ok(errno == Case->UI64Errno, "%s: _strtoui64_l errno is %d, expected %d\n",
+       Case->Label, errno, Case->UI64Errno);
+}
+
+static void CheckWideLong(const IntegerCase *Case, _locale_t CLocale, _locale_t German)
+{
+    wchar_t Input[64];
+    wchar_t *End = NULL;
+    long Value;
+
+    WideInput(Case->Input, Input, 64);
+    ResetState();
+    Value = _wcstol_l(Input, &End, Case->Base, SelectLocale(Case->Locale, CLocale, German));
+    ok((unsigned long long)(unsigned long)Value == Case->LongBits,
+       "%s: _wcstol_l bits are %llx, expected %llx\n", Case->Label,
+       (unsigned long long)(unsigned long)Value, Case->LongBits);
+    ok(End == Input + Case->EndOffset, "%s: _wcstol_l end is %ld, expected %ld\n",
+       Case->Label, End ? (long)(End - Input) : -1L, Case->EndOffset);
+    ok(errno == Case->LongErrno, "%s: _wcstol_l errno is %d, expected %d\n",
+       Case->Label, errno, Case->LongErrno);
+}
+
+static void CheckWideULong(const IntegerCase *Case, _locale_t CLocale, _locale_t German)
+{
+    wchar_t Input[64];
+    wchar_t *End = NULL;
+    unsigned long Value;
+
+    WideInput(Case->Input, Input, 64);
+    ResetState();
+    Value = _wcstoul_l(Input, &End, Case->Base, SelectLocale(Case->Locale, CLocale, German));
+    ok((unsigned long long)Value == Case->ULongBits,
+       "%s: _wcstoul_l bits are %llx, expected %llx\n", Case->Label,
+       (unsigned long long)Value, Case->ULongBits);
+    ok(End == Input + Case->EndOffset, "%s: _wcstoul_l end is %ld, expected %ld\n",
+       Case->Label, End ? (long)(End - Input) : -1L, Case->EndOffset);
+    ok(errno == Case->ULongErrno, "%s: _wcstoul_l errno is %d, expected %d\n",
+       Case->Label, errno, Case->ULongErrno);
+}
+
+static void CheckWideI64(const IntegerCase *Case, _locale_t CLocale, _locale_t German)
+{
+    wchar_t Input[64];
+    wchar_t *End = NULL;
+    long long Value;
+
+    WideInput(Case->Input, Input, 64);
+    ResetState();
+    Value = _wcstoi64_l(Input, &End, Case->Base, SelectLocale(Case->Locale, CLocale, German));
+    ok((unsigned long long)Value == Case->I64Bits,
+       "%s: _wcstoi64_l bits are %llx, expected %llx\n", Case->Label,
+       (unsigned long long)Value, Case->I64Bits);
+    ok(End == Input + Case->EndOffset, "%s: _wcstoi64_l end is %ld, expected %ld\n",
+       Case->Label, End ? (long)(End - Input) : -1L, Case->EndOffset);
+    ok(errno == Case->I64Errno, "%s: _wcstoi64_l errno is %d, expected %d\n",
+       Case->Label, errno, Case->I64Errno);
+}
+
+static void CheckWideUI64(const IntegerCase *Case, _locale_t CLocale, _locale_t German)
+{
+    wchar_t Input[64];
+    wchar_t *End = NULL;
+    unsigned long long Value;
+
+    WideInput(Case->Input, Input, 64);
+    ResetState();
+    Value = _wcstoui64_l(Input, &End, Case->Base, SelectLocale(Case->Locale, CLocale, German));
+    ok(Value == Case->UI64Bits,
+       "%s: _wcstoui64_l bits are %llx, expected %llx\n", Case->Label,
+       Value, Case->UI64Bits);
+    ok(End == Input + Case->EndOffset, "%s: _wcstoui64_l end is %ld, expected %ld\n",
+       Case->Label, End ? (long)(End - Input) : -1L, Case->EndOffset);
+    ok(errno == Case->UI64Errno, "%s: _wcstoui64_l errno is %d, expected %d\n",
+       Case->Label, errno, Case->UI64Errno);
+}
+
+static void CheckNullEndPointers(_locale_t German)
+{
+    wchar_t Input[16];
+    long LongValue;
+    long long I64Value;
+
+    ResetState();
+    LongValue = _strtol_l("  -123x", NULL, 10, German);
+    ok((unsigned long)(unsigned long)LongValue == 0xffffff85UL,
+       "_strtol_l with a null end pointer bits are %lx\n", (unsigned long)(unsigned long)LongValue);
+    ok(errno == 7, "_strtol_l with a null end pointer errno is %d\n", errno);
+
+    WideInput("  -123x", Input, 16);
+    ResetState();
+    I64Value = _wcstoi64_l(Input, NULL, 10, German);
+    ok((unsigned long long)I64Value == 0xffffffffffffff85ULL,
+       "_wcstoi64_l with a null end pointer bits are %llx\n", (unsigned long long)I64Value);
+    ok(errno == 7, "_wcstoi64_l with a null end pointer errno is %d\n", errno);
+}
+
+START_TEST(stdlib_integer_locale)
+{
+    _locale_t CLocale;
+    _locale_t German;
+    size_t Index;
+
+    CLocale = _create_locale(LC_ALL, "C");
+    German = _create_locale(LC_ALL, "de-DE");
+    ok(CLocale != NULL, "failed to create the C locale\n");
+    ok(German != NULL, "failed to create the German locale\n");
+    if (CLocale && German)
+    {
+        for (Index = 0; Index < sizeof(Cases) / sizeof(Cases[0]); ++Index)
+        {
+            CheckNarrowLong(&Cases[Index], CLocale, German);
+            CheckNarrowULong(&Cases[Index], CLocale, German);
+            CheckNarrowI64(&Cases[Index], CLocale, German);
+            CheckNarrowUI64(&Cases[Index], CLocale, German);
+            CheckWideLong(&Cases[Index], CLocale, German);
+            CheckWideULong(&Cases[Index], CLocale, German);
+            CheckWideI64(&Cases[Index], CLocale, German);
+            CheckWideUI64(&Cases[Index], CLocale, German);
+        }
+        CheckNullEndPointers(German);
+    }
+    if (German)
+        _free_locale(German);
+    if (CLocale)
+        _free_locale(CLocale);
+}
