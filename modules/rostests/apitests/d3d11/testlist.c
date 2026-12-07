@@ -2,6 +2,7 @@
 #include <wine/test.h>
 
 extern void func_adapter_selection(void);
+extern void func_buffer_snorm(void);
 extern void func_cb_offset(void);
 extern void func_clear_view(void);
 extern void func_format_rules(void);
@@ -44,6 +45,7 @@ extern void func_kmt_forwards(void);
 const struct test winetest_testlist[] =
 {
     { "adapter_selection", func_adapter_selection },
+    { "buffer_snorm", func_buffer_snorm },
     { "cb_offset", func_cb_offset },
     { "clear_view", func_clear_view },
     { "format_rules", func_format_rules },
