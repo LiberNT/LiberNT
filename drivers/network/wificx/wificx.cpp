@@ -757,7 +757,14 @@ WxEvtPostD0EntryPostHardwareEnabled(
         return STATUS_INVALID_DEVICE_STATE;
     }
 
-    return WxInitializeAdapterState(Dev);
+    Status = WxInitializeAdapterState(Dev);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = NetAdapterStart(Dev->StationAdapter);
+    if (!NT_SUCCESS(Status))
+        DbgPrint("WifiCx: NetAdapterStart failed 0x%08lx\n", Status);
+    return Status;
 }
 
 static
