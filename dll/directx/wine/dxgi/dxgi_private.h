@@ -130,6 +130,7 @@ struct dxgi_factory
     struct wined3d *wined3d;
     BOOL extended;
 #ifdef __REACTOS__
+    IDXGIFactoryMedia IDXGIFactoryMedia_iface;
     BOOL software;
     BOOL null_driver;
     struct dxgi_window_association *associations;

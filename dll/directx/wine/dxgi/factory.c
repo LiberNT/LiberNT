@@ -52,6 +52,14 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_QueryInterface(IWineDXGIFactory *i
         *out = iface;
         return S_OK;
     }
+#ifdef __REACTOS__
+    if (IsEqualGUID(iid, &IID_IDXGIFactoryMedia))
+    {
+        IUnknown_AddRef(iface);
+        *out = &factory->IDXGIFactoryMedia_iface;
+        return S_OK;
+    }
+#endif
 
     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
 
@@ -684,6 +692,69 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_UnregisterAdaptersChangedEvent(IWi
     return E_NOTIMPL;
 }
 
+#ifdef __REACTOS__
+static inline struct dxgi_factory *impl_from_IDXGIFactoryMedia(IDXGIFactoryMedia *iface)
+{
+    return CONTAINING_RECORD(iface, struct dxgi_factory, IDXGIFactoryMedia_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_media_QueryInterface(IDXGIFactoryMedia *iface, REFIID iid, void **out)
+{
+    struct dxgi_factory *factory = impl_from_IDXGIFactoryMedia(iface);
+
+    return dxgi_factory_QueryInterface(&factory->IWineDXGIFactory_iface, iid, out);
+}
+
+static ULONG STDMETHODCALLTYPE dxgi_factory_media_AddRef(IDXGIFactoryMedia *iface)
+{
+    struct dxgi_factory *factory = impl_from_IDXGIFactoryMedia(iface);
+
+    return dxgi_factory_AddRef(&factory->IWineDXGIFactory_iface);
+}
+
+static ULONG STDMETHODCALLTYPE dxgi_factory_media_Release(IDXGIFactoryMedia *iface)
+{
+    struct dxgi_factory *factory = impl_from_IDXGIFactoryMedia(iface);
+
+    return dxgi_factory_Release(&factory->IWineDXGIFactory_iface);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_media_CreateSwapChainForCompositionSurfaceHandle(
+        IDXGIFactoryMedia *iface, IUnknown *device, HANDLE surface, const DXGI_SWAP_CHAIN_DESC1 *desc,
+        IDXGIOutput *output, IDXGISwapChain1 **swapchain)
+{
+    struct dxgi_factory *factory = impl_from_IDXGIFactoryMedia(iface);
+
+    TRACE("iface %p, device %p, surface %p, desc %p, output %p, swapchain %p.\n",
+            iface, device, surface, desc, output, swapchain);
+
+    /* TODO: bind the swap chain to the composition surface object so that IDCompositionDevice::CreateSurfaceFromHandle can present it */
+    return dxgi_factory_CreateSwapChainForComposition(&factory->IWineDXGIFactory_iface, device, desc, output, swapchain);
+}
+
+static HRESULT STDMETHODCALLTYPE dxgi_factory_media_CreateDecodeSwapChainForCompositionSurfaceHandle(
+        IDXGIFactoryMedia *iface, IUnknown *device, HANDLE surface, DXGI_DECODE_SWAP_CHAIN_DESC *desc,
+        IDXGIResource *yuv_decode_buffers, IDXGIOutput *output, IDXGIDecodeSwapChain **swapchain)
+{
+    FIXME("iface %p, device %p, surface %p, desc %p, buffers %p, output %p, swapchain %p stub!\n",
+            iface, device, surface, desc, yuv_decode_buffers, output, swapchain);
+
+    /* TODO: decode swap chains */
+    if (swapchain)
+        *swapchain = NULL;
+    return E_NOTIMPL;
+}
+
+static const struct IDXGIFactoryMediaVtbl dxgi_factory_media_vtbl =
+{
+    dxgi_factory_media_QueryInterface,
+    dxgi_factory_media_AddRef,
+    dxgi_factory_media_Release,
+    dxgi_factory_media_CreateSwapChainForCompositionSurfaceHandle,
+    dxgi_factory_media_CreateDecodeSwapChainForCompositionSurfaceHandle,
+};
+#endif
+
 static const struct IWineDXGIFactoryVtbl dxgi_factory_vtbl =
 {
     dxgi_factory_QueryInterface,
@@ -836,6 +907,9 @@ static BOOL dxgi_is_icd_initializing(void)
 static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
 {
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+#ifdef __REACTOS__
+    factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
+#endif
     factory->refcount = 1;
     wined3d_private_store_init(&factory->private_store);
 
@@ -917,6 +991,9 @@ static struct wined3d *dxgi_create_software_rasterizer(void)
 static HRESULT dxgi_factory_init_software(struct dxgi_factory *factory, unsigned int flags)
 {
     factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+#ifdef __REACTOS__
+    factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
+#endif
     factory->refcount = 1;
     wined3d_private_store_init(&factory->private_store);
 
