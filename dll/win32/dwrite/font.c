@@ -7605,11 +7605,12 @@ static void glyphrunanalysis_get_glyph_origin(const struct dwrite_glyphrunanalys
     BOOL snap_x = analysis->rendering_mode == DWRITE_RENDERING_MODE1_ALIASED ||
             analysis->rendering_mode == DWRITE_RENDERING_MODE1_GDI_CLASSIC ||
             analysis->rendering_mode == DWRITE_RENDERING_MODE1_GDI_NATURAL;
+    BOOL snap_y = analysis->gridfit && !analysis->sampling;
 
     origin->x = (LONG)floorf(snap_x ? x + 0.5f : x);
-    origin->y = (LONG)floorf(analysis->gridfit ? y + 0.5f : y);
+    origin->y = (LONG)floorf(snap_y ? y + 0.5f : y);
     bitmap->offset_x = snap_x ? 0.0f : x - origin->x;
-    bitmap->offset_y = analysis->gridfit ? 0.0f : y - origin->y;
+    bitmap->offset_y = snap_y ? 0.0f : y - origin->y;
 }
 
 static void glyphrunanalysis_get_texturebounds(struct dwrite_glyphrunanalysis *analysis, RECT *bounds)
@@ -8204,7 +8205,7 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
     else
         analysis->texture_type = DWRITE_TEXTURE_CLEARTYPE_3x1;
 
-    if (!analysis->gridfit &&
+    if ((!analysis->gridfit || analysis->aa_mode == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE) &&
             (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
                     (DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE | DWRITE_GLYPH_IMAGE_FORMATS_CFF)))
     {
