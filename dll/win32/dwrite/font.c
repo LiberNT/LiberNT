@@ -1568,6 +1568,13 @@ static float fontface_get_gdi_transform_scale(const DWRITE_MATRIX *transform, BO
     return 1.0f;
 }
 
+static BOOL fontface_has_gdi_affine_transform(const DWRITE_MATRIX *transform)
+{
+    return transform && transform->m11 && transform->m12 && transform->m21 && transform->m22 &&
+            isfinite(transform->m11) && isfinite(transform->m12) &&
+            isfinite(transform->m21) && isfinite(transform->m22);
+}
+
 static double fontface_scale_gdi_vertical_metric(double metric, float ppem, unsigned int upem)
 {
     return floor(metric * ppem * 64.0 / upem + 0.5) / 64.0;
@@ -1586,6 +1593,17 @@ static INT32 fontface_round_gdi_vertical_metric(double em, unsigned int upem)
 static INT32 fontface_convert_gdi_metric(double pixels, float ppem, unsigned int upem)
 {
     return fontface_round_gdi_vertical_metric(fontface_quantize_gdi_em(pixels / ppem), upem);
+}
+
+static int fontface_get_cff_gdi_advance(struct dwrite_fontface *fontface, UINT16 glyph, BOOL use_design_bold)
+{
+    BOOL has_contours;
+    int advance = fontface_get_glyph_advance(fontface, fontface->metrics.designUnitsPerEm, glyph,
+            DWRITE_MEASURING_MODE_NATURAL, &has_contours);
+
+    if (advance && (!use_design_bold || has_contours))
+        advance += fontface_get_design_bold_adjustment(fontface);
+    return advance;
 }
 
 static int fontface_get_gdi_design_advance(struct dwrite_fontface *fontface, DWRITE_MEASURING_MODE mode,
@@ -1736,7 +1754,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     DWRITE_MEASURING_MODE mode;
     FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f, sheared_height_size = 0.0f;
-    BOOL use_design_origin, use_cff_design_metrics, use_cff_simulated_metrics, fit_bearings, nonuniform = FALSE;
+    BOOL use_design_origin, use_cff_design_metrics, use_cff_simulated_metrics, use_cff_advance, fit_bearings;
+    BOOL nonuniform = FALSE;
     BOOL cff = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
     BOOL cff_sideways_oblique = cff && is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE);
     HRESULT hr = S_OK;
@@ -1747,8 +1766,9 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
 
     size = emSize * ppdip;
     advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m, FALSE, NULL));
-    use_design_origin = size > 0.0f && isfinite(size) && m && m->m11 && m->m12 && m->m21 && m->m22 &&
-            isfinite(m->m11) && isfinite(m->m12) && isfinite(m->m21) && isfinite(m->m22);
+    use_design_origin = size > 0.0f && isfinite(size) && fontface_has_gdi_affine_transform(m);
+    use_cff_advance = !is_sideways && (fontface->flags & FONTFACE_CFF1) &&
+            advance_size > 0.0f && isfinite(advance_size);
     use_cff_design_metrics = cff && size > 0.0f && isfinite(size) &&
             (use_design_origin || (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) &&
             (!is_sideways || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))));
@@ -1782,7 +1802,10 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         if (FAILED(hr))
             break;
 
-        ret->advanceWidth = fontface_get_gdi_design_advance(fontface, mode, advance_size, glyphs[i], is_sideways);
+        if (use_cff_advance)
+            ret->advanceWidth = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_origin);
+        else
+            ret->advanceWidth = fontface_get_gdi_design_advance(fontface, mode, advance_size, glyphs[i], is_sideways);
 
 #define SCALE_METRIC(x) ret->x = round_metric(round_metric((design.x) * scale) / scale)
         SCALE_METRIC(leftSideBearing);
@@ -2032,7 +2055,7 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     DWRITE_MEASURING_MODE measuring_mode;
     BOOL use_design_height = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
-    BOOL nonuniform = FALSE;
+    BOOL use_cff_advance, use_design_bold, nonuniform = FALSE;
     UINT32 i;
     float size;
 
@@ -2056,12 +2079,17 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
 
     measuring_mode = use_gdi_natural ? DWRITE_MEASURING_MODE_GDI_NATURAL : DWRITE_MEASURING_MODE_GDI_CLASSIC;
     size = em_size * (ppdip * fontface_get_gdi_transform_scale(transform, FALSE, is_sideways ? &nonuniform : NULL));
+    use_cff_advance = !is_sideways && (fontface->flags & FONTFACE_CFF1) && size > 0.0f && isfinite(size);
+    use_design_bold = use_cff_advance && fontface_has_gdi_affine_transform(transform);
 
     EnterCriticalSection(&fontface->cs);
     for (i = 0; i < glyph_count; ++i)
     {
-        advances[i] = fontface_get_design_advance(fontface, measuring_mode, size, glyphs[i], is_sideways, nonuniform,
-                use_design_height);
+        if (use_cff_advance)
+            advances[i] = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_bold);
+        else
+            advances[i] = fontface_get_design_advance(fontface, measuring_mode, size, glyphs[i], is_sideways,
+                    nonuniform, use_design_height);
     }
     LeaveCriticalSection(&fontface->cs);
 

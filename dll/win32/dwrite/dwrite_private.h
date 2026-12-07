@@ -222,6 +222,7 @@ enum font_flags
     FONTFACE_NO_KERNING_PAIRS     = 0x00000010,
     FONTFACE_VERTICAL_VARIANTS    = 0x00000020,
     FONTFACE_NO_VERTICAL_VARIANTS = 0x00000040,
+    FONTFACE_CFF1                 = 0x00000080,
 };
 
 struct dwrite_cmap;
