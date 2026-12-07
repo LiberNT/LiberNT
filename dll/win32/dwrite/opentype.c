@@ -4908,8 +4908,12 @@ UINT32 opentype_get_glyph_image_formats(struct dwrite_fontface *face)
     if (opentype_has_font_table(fontface, MS_GLYF_TAG))
         ret |= DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE;
 
-    if (opentype_has_font_table(fontface, MS_CFF__TAG) ||
-            opentype_has_font_table(fontface, MS_CFF2_TAG))
+    if (opentype_has_font_table(fontface, MS_CFF__TAG))
+    {
+        face->flags |= FONTFACE_CFF1;
+        ret |= DWRITE_GLYPH_IMAGE_FORMATS_CFF;
+    }
+    else if (opentype_has_font_table(fontface, MS_CFF2_TAG))
         ret |= DWRITE_GLYPH_IMAGE_FORMATS_CFF;
 
     if (opentype_has_font_table(fontface, MS_COLR_TAG))
