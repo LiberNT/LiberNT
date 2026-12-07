@@ -1456,15 +1456,6 @@ AccpPropagateFileDacl(HANDLE DirectoryHandle,
         Status = NtQueryInformationFile(ChildHandle, &IoStatus, &Basic,
                                         sizeof(Basic), FileBasicInformation);
         if (!NT_SUCCESS(Status)) goto Failed;
-        if (Basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
-        {
-            /* Reparse points are not propagated into: inheritance must not
-               escape the tree through a link, and the link target is either
-               outside it or reached through its own path. */
-            NtClose(ChildHandle);
-            ChildHandle = NULL;
-            continue;
-        }
         Status = NtQueryInformationFile(ChildHandle, &IoStatus, &Standard,
                                         sizeof(Standard), FileStandardInformation);
         if (!NT_SUCCESS(Status)) goto Failed;
@@ -1474,7 +1465,8 @@ AccpPropagateFileDacl(HANDLE DirectoryHandle,
         if (!NT_SUCCESS(Status)) goto Failed;
         Status = RtlGetControlSecurityDescriptor(OldChild, &Control, &Revision);
         if (!NT_SUCCESS(Status)) goto Failed;
-        if (Standard.Directory && !(Control & SE_DACL_PROTECTED))
+        if (Standard.Directory && !(Control & SE_DACL_PROTECTED) &&
+            !(Basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
         {
             InitializeObjectAttributes(&Attributes, &Empty, OBJ_CASE_INSENSITIVE,
                                        ChildHandle, NULL);
@@ -1588,7 +1580,7 @@ AccpSetAndPropagateFileSecurity(HANDLE Handle,
     if (!NT_SUCCESS(Status)) goto Failed;
     if (Basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
     {
-        Ret = ERROR_NOT_SUPPORTED;
+        Ret = ERROR_SUCCESS;
         goto Cleanup;
     }
     Status = AccpQueryFileSecurity(Handle, OWNER_SECURITY_INFORMATION |
@@ -2249,11 +2241,12 @@ AccpOpenNamedObject(LPWSTR pObjectName,
                                 &ObjectAttributes,
                                 &IoStatusBlock,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                0);
+                                FILE_OPEN_REPARSE_POINT);
 
             if (Status == STATUS_ACCESS_DENIED && OpenAccess != DesiredAccess)
                 Status = NtOpenFile(Handle, DesiredAccess, &ObjectAttributes, &IoStatusBlock,
-                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                    FILE_OPEN_REPARSE_POINT);
 
             RtlFreeHeap(RtlGetProcessHeap(),
                         0,
@@ -3256,6 +3249,7 @@ typedef struct _ACCP_TREE_FRAME
     WCHAR *Name;
     DWORD Index;
     BOOLEAN Container;
+    BOOLEAN ReparsePoint;
     BOOLEAN Restart;
     BOOLEAN FirstChild;
     BOOLEAN NamesOnly;
@@ -3492,13 +3486,7 @@ AccpTreeFileType(PACCP_TREE_FRAME Frame)
 
     Status = NtQueryInformationFile(Frame->Handle, &IoStatus, &Basic, sizeof(Basic), FileBasicInformation);
     if (!NT_SUCCESS(Status)) return RtlNtStatusToDosError(Status);
-    if (Basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
-    {
-        /* A reparse point is never traversed: inheritance must not escape the
-           tree through a link. The link itself is still processed as a leaf. */
-        Frame->Container = FALSE;
-        return ERROR_SUCCESS;
-    }
+    Frame->ReparsePoint = (Basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     Status = NtQueryInformationFile(Frame->Handle, &IoStatus, &Standard, sizeof(Standard), FileStandardInformation);
     if (!NT_SUCCESS(Status)) return RtlNtStatusToDosError(Status);
     Frame->Container = Standard.Directory;
@@ -3712,7 +3700,7 @@ AccpTreeOpenEnumeration(ACCP_TREE_CONTEXT *Context, PACCP_TREE_FRAME Frame)
     IO_STATUS_BLOCK IoStatus;
     NTSTATUS Status;
 
-    if (!Frame->Container) return ERROR_SUCCESS;
+    if (!Frame->Container || Frame->ReparsePoint) return ERROR_SUCCESS;
     if (Context->Type == SE_REGISTRY_KEY)
         return AccpOpenRegistryEnumeration(Frame->Handle, (PHKEY)&Frame->Enumeration);
     InitializeObjectAttributes(&Attributes, &Empty, OBJ_CASE_INSENSITIVE, Frame->Handle, NULL);
