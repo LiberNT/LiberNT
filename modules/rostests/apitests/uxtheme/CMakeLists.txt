@@ -17,6 +17,7 @@ list(APPEND SOURCE
     SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c
+    TabPageParts.c
     TextScaling.c
     ThemeChangeRedraw.c
     ThemeDpi.c
