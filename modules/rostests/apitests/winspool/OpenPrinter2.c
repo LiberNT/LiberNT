@@ -1,0 +1,56 @@
+/*
+ * PROJECT:     LiberNT Print Spooler DLL API Tests
+ * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * PURPOSE:     Tests for OpenPrinter2W
+ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ */
+
+#include <apitest.h>
+
+#define WIN32_NO_STATUS
+#include <windef.h>
+#include <winbase.h>
+#include <wingdi.h>
+#include <winspool.h>
+#include <string.h>
+
+START_TEST(OpenPrinter2)
+{
+    HANDLE hPrinter;
+    PRINTER_OPTIONSW Options;
+
+    /* Give no handle at all, this has to fail (win11: ERROR_INVALID_PARAMETER) */
+    SetLastError(0xDEADBEEF);
+    ok(!OpenPrinter2W(NULL, NULL, NULL, NULL), "OpenPrinter2W returns TRUE!\n");
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "OpenPrinter2W returns error %lu!\n", GetLastError());
+
+    /*
+     * A wrong cbSize is not validated on Windows 11: the outcome is the
+     * same as without options. Use the local print server name so the
+     * open itself succeeds and only validation could fail it.
+     */
+    memset(&Options, 0, sizeof(Options));
+    Options.cbSize = 4;
+    SetLastError(0xDEADBEEF);
+    ok(OpenPrinter2W(NULL, &hPrinter, NULL, &Options), "OpenPrinter2W with wrong cbSize returns FALSE, error %lu!\n", GetLastError());
+    ClosePrinter(hPrinter);
+
+    /* Unknown flag bits are not validated either */
+    Options.cbSize = sizeof(Options);
+    Options.dwFlags = 0x100;
+    SetLastError(0xDEADBEEF);
+    ok(OpenPrinter2W(NULL, &hPrinter, NULL, &Options), "OpenPrinter2W with unknown flags returns FALSE, error %lu!\n", GetLastError());
+    ClosePrinter(hPrinter);
+
+    /* A proper options structure opens the local print server */
+    Options.cbSize = sizeof(Options);
+    Options.dwFlags = 0;
+    SetLastError(0xDEADBEEF);
+    ok(OpenPrinter2W(NULL, &hPrinter, NULL, &Options), "OpenPrinter2W returns FALSE, error %lu!\n", GetLastError());
+    ClosePrinter(hPrinter);
+
+    /* Without options it behaves exactly like OpenPrinterW */
+    SetLastError(0xDEADBEEF);
+    ok(OpenPrinter2W(NULL, &hPrinter, NULL, NULL), "OpenPrinter2W returns FALSE, error %lu!\n", GetLastError());
+    ClosePrinter(hPrinter);
+}
