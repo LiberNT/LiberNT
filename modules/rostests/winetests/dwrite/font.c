@@ -5831,6 +5831,56 @@ static void test_GetKerningPairAdjustments(void)
     DELETE_FONTFILE(path);
 }
 
+static void test_rendering_gamma_limits(IDWriteFactory3 *factory)
+{
+    static const struct
+    {
+        float gamma;
+        HRESULT expected;
+    } cases[] =
+    {
+        {0.0f, E_INVALIDARG}, {0.25f, S_OK}, {255.75f, S_OK}, {256.0f, S_OK},
+        {256.25f, E_INVALIDARG}, {512.0f, E_INVALIDARG},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        IDWriteRenderingParams *params[4] = {0};
+        IDWriteRenderingParams1 *params1 = NULL;
+        IDWriteRenderingParams2 *params2 = NULL;
+        IDWriteRenderingParams3 *params3 = NULL;
+        HRESULT results[4];
+        unsigned int version;
+        float gamma = cases[i].gamma;
+
+        results[0] = IDWriteFactory_CreateCustomRenderingParams((IDWriteFactory *)factory, gamma, 1.0f, 0.5f,
+                DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_NATURAL, &params[0]);
+        results[1] = IDWriteFactory1_CreateCustomRenderingParams((IDWriteFactory1 *)factory, gamma, 1.0f, 1.0f, 0.5f,
+                DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_NATURAL, &params1);
+        results[2] = IDWriteFactory2_CreateCustomRenderingParams((IDWriteFactory2 *)factory, gamma, 1.0f, 1.0f, 0.5f,
+                DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DEFAULT, &params2);
+        results[3] = IDWriteFactory3_CreateCustomRenderingParams(factory, gamma, 1.0f, 1.0f, 0.5f,
+                DWRITE_PIXEL_GEOMETRY_RGB, DWRITE_RENDERING_MODE1_NATURAL, DWRITE_GRID_FIT_MODE_DEFAULT, &params3);
+        params[1] = (IDWriteRenderingParams *)params1;
+        params[2] = (IDWriteRenderingParams *)params2;
+        params[3] = (IDWriteRenderingParams *)params3;
+
+        for (version = 0; version < ARRAY_SIZE(results); ++version)
+        {
+            ok(results[version] == cases[i].expected, "Factory %u gamma %.2f returned %#lx, expected %#lx.\n",
+                    version, gamma, results[version], cases[i].expected);
+            if (params[version])
+            {
+                if (results[version] == S_OK && cases[i].expected == S_OK)
+                    ok(IDWriteRenderingParams_GetGamma(params[version]) == gamma,
+                            "Factory %u gamma %.2f was not preserved.\n", version, gamma);
+                IDWriteRenderingParams_Release(params[version]);
+            }
+        }
+    }
+}
+
 static void test_CreateRenderingParams(void)
 {
     IDWriteRenderingParams2 *params2;
@@ -5885,6 +5935,8 @@ static void test_CreateRenderingParams(void)
     hr = IDWriteFactory_QueryInterface(factory, &IID_IDWriteFactory3, (void**)&factory3);
     if (hr == S_OK) {
         IDWriteRenderingParams3 *params3;
+
+        test_rendering_gamma_limits(factory3);
 
         hr = IDWriteFactory3_CreateCustomRenderingParams(factory3, 1.0f, 0.0f, 0.0f, 1.0f, DWRITE_PIXEL_GEOMETRY_FLAT,
             DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED, DWRITE_GRID_FIT_MODE_DEFAULT, &params3);

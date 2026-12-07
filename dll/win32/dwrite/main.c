@@ -241,7 +241,7 @@ static HRESULT create_renderingparams(float gamma, float contrast, float graysca
 
     *params = NULL;
 
-    if (gamma <= 0.0f || contrast < 0.0f || grayscalecontrast < 0.0f || cleartype_level < 0.0f)
+    if (gamma <= 0.0f || gamma > 256.0f || contrast < 0.0f || grayscalecontrast < 0.0f || cleartype_level < 0.0f)
         return E_INVALIDARG;
 
     if ((UINT32)gridfit > DWRITE_GRID_FIT_MODE_ENABLED || (UINT32)geometry > DWRITE_PIXEL_GEOMETRY_BGR)
