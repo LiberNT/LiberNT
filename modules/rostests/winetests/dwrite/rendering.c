@@ -11,6 +11,17 @@
 
 START_TEST(rendering)
 {
+    static const struct
+    {
+        const WCHAR *name;
+        DWORD value;
+        float expected;
+    } settings[] =
+    {
+        {L"GammaLevel", 1800, 1.80000007f},
+        {L"EnhancedContrastLevel", 49, 0.48999998f},
+        {L"ClearTypeLevel", 73, 0.72999996f},
+    };
     IDWriteFactory *factory = NULL;
     IDWriteRenderingParams *params = NULL;
     MONITORINFOEXW info = { sizeof(info) };
@@ -20,9 +31,9 @@ START_TEST(rendering)
     WCHAR path[128];
     const WCHAR *device;
     BYTE saved[1024];
-    DWORD size = sizeof(saved), type, disposition, gamma = 1800;
+    DWORD disposition;
+    unsigned int i;
     LONG status;
-    BOOL present;
     HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory, (IUnknown **)&factory);
     ok(hr == S_OK, "factory: %#lx\n", hr);
     if (!factory) return;
@@ -36,19 +47,27 @@ START_TEST(rendering)
     wcscat(path, device);
     status = RegCreateKeyExW(HKEY_CURRENT_USER, path, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &key, &disposition);
     if (status) { skip("cannot open monitor settings: %ld\n", status); goto done; }
-    status = RegQueryValueExW(key, L"GammaLevel", NULL, &type, saved, &size);
-    present = status == ERROR_SUCCESS;
-    if (status && status != ERROR_FILE_NOT_FOUND)
+    for (i = 0; i < ARRAY_SIZE(settings); ++i)
     {
-        skip("cannot preserve GammaLevel: %ld\n", status);
-        RegCloseKey(key);
-        goto done;
-    }
-    status = RegSetValueExW(key, L"GammaLevel", 0, REG_DWORD, (BYTE *)&gamma, sizeof(gamma));
-    if (!status)
-    {
-        /* Use a new factory: native DirectWrite may cache settings per factory. */
-        IDWriteFactory_Release(factory);
+        DWORD size = sizeof(saved), type;
+        BOOL present;
+
+        status = RegQueryValueExW(key, settings[i].name, NULL, &type, saved, &size);
+        present = status == ERROR_SUCCESS;
+        if (status && status != ERROR_FILE_NOT_FOUND)
+        {
+            skip("cannot preserve monitor setting %u: %ld\n", i, status);
+            continue;
+        }
+        status = RegSetValueExW(key, settings[i].name, 0, REG_DWORD,
+                (const BYTE *)&settings[i].value, sizeof(settings[i].value));
+        if (status)
+        {
+            skip("cannot set monitor setting %u: %ld\n", i, status);
+            continue;
+        }
+
+        if (factory) IDWriteFactory_Release(factory);
         factory = NULL;
         hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, &IID_IDWriteFactory, (IUnknown **)&factory);
         ok(hr == S_OK, "new factory: %#lx\n", hr);
@@ -59,16 +78,23 @@ START_TEST(rendering)
             ok(hr == S_OK && params, "configured monitor: %#lx\n", hr);
             if (params)
             {
-                float actual = IDWriteRenderingParams_GetGamma(params);
-                ok(actual == 1.80000007f, "monitor gamma %.9g, expected %.9g\n", actual, 1.80000007f);
+                float actual;
+
+                if (!i)
+                    actual = IDWriteRenderingParams_GetGamma(params);
+                else if (i == 1)
+                    actual = IDWriteRenderingParams_GetEnhancedContrast(params);
+                else
+                    actual = IDWriteRenderingParams_GetClearTypeLevel(params);
+                ok(actual == settings[i].expected, "monitor setting %u was %.9g, expected %.9g\n",
+                        i, actual, settings[i].expected);
                 IDWriteRenderingParams_Release(params);
             }
         }
-        if (present) status = RegSetValueExW(key, L"GammaLevel", 0, type, saved, size);
-        else status = RegDeleteValueW(key, L"GammaLevel");
-        ok(!status, "failed to restore GammaLevel: %ld\n", status);
+        if (present) status = RegSetValueExW(key, settings[i].name, 0, type, saved, size);
+        else status = RegDeleteValueW(key, settings[i].name);
+        ok(!status, "failed to restore monitor setting %u: %ld\n", i, status);
     }
-    else skip("cannot set monitor gamma: %ld\n", status);
     RegCloseKey(key);
     if (disposition == REG_CREATED_NEW_KEY) RegDeleteKeyW(HKEY_CURRENT_USER, path);
 done:
