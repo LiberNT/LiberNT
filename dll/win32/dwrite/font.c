@@ -1623,14 +1623,30 @@ static INT32 fontface_convert_gdi_metric(double pixels, float ppem, unsigned int
     return fontface_round_gdi_vertical_metric(fontface_quantize_gdi_em(pixels / ppem), upem);
 }
 
-static int fontface_get_cff_gdi_advance(struct dwrite_fontface *fontface, UINT16 glyph, BOOL use_design_bold)
+static INT32 fontface_get_cff_gdi_oblique_adjustment(unsigned int upem)
 {
-    BOOL has_contours;
-    int advance = fontface_get_glyph_advance(fontface, fontface->metrics.designUnitsPerEm, glyph,
-            DWRITE_MEASURING_MODE_NATURAL, &has_contours);
+    unsigned int lower, upper;
 
-    if (advance && (use_design_bold ? has_contours : (fontface->flags & FONTFACE_CFF1)))
-        advance += fontface_get_design_bold_adjustment(fontface);
+    if (upem > 9782) return 0;
+    lower = (upem * 1459 + 0xffff) >> 16;
+    upper = (upem * 1460 + 0xffff) >> 16;
+    return lower == upper ? (INT32)lower : -1;
+}
+
+static int fontface_get_cff_gdi_advance(struct dwrite_fontface *fontface, UINT16 glyph, BOOL use_design_bold,
+        INT32 oblique_adjustment)
+{
+    unsigned int upem = fontface->metrics.designUnitsPerEm;
+    BOOL has_contours;
+    int advance = fontface_get_glyph_advance(fontface, upem, glyph, DWRITE_MEASURING_MODE_NATURAL, &has_contours);
+
+    if (!advance || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD)) return advance;
+    if (use_design_bold)
+    {
+        if (has_contours) advance += fontface_get_design_bold_adjustment(fontface);
+    }
+    else if (fontface->flags & FONTFACE_CFF1)
+        advance += oblique_adjustment >= 0 ? oblique_adjustment : fontface_get_design_bold_adjustment(fontface);
     return advance;
 }
 
@@ -1827,6 +1843,7 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     BOOL cff = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
     BOOL oblique = !!(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE);
     BOOL cff_sideways_oblique = cff && is_sideways && oblique;
+    INT32 oblique_adjustment = -1;
     HRESULT hr = S_OK;
     UINT32 i;
 
@@ -1836,9 +1853,13 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     size = emSize * ppdip;
     advance_size = emSize * (ppdip * fontface_get_gdi_transform_scale(m, FALSE, NULL));
     use_design_origin = size > 0.0f && isfinite(size) && fontface_has_gdi_affine_transform(m);
-    use_cff_advance = cff && advance_size > 0.0f && isfinite(advance_size) &&
-            (!cff_sideways_oblique || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) ||
-            !(fontface->flags & FONTFACE_CFF1) || use_design_origin);
+    use_cff_advance = cff && advance_size > 0.0f && isfinite(advance_size);
+    if (use_cff_advance && !use_design_origin && cff_sideways_oblique &&
+            (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) && (fontface->flags & FONTFACE_CFF1))
+    {
+        oblique_adjustment = fontface_get_cff_gdi_oblique_adjustment(fontface->metrics.designUnitsPerEm);
+        use_cff_advance = oblique_adjustment >= 0;
+    }
     use_cff_design_metrics = cff && size > 0.0f && isfinite(size) &&
             (use_design_origin || (!(fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD) &&
             (!is_sideways || !(fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))));
@@ -1891,7 +1912,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
             break;
 
         if (use_cff_advance)
-            ret->advanceWidth = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_origin);
+            ret->advanceWidth = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_origin,
+                    oblique_adjustment);
         else if (upright_hint_ppem > 0.0f)
             ret->advanceWidth = fontface_get_fitted_gdi_width(fontface, upright_hint_ppem, glyphs[i],
                     original.gdi_advance_width, use_gdi_natural, TRUE);
@@ -2200,7 +2222,7 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
     for (i = 0; i < glyph_count; ++i)
     {
         if (use_cff_advance)
-            advances[i] = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_bold);
+            advances[i] = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_bold, -1);
         else if (use_sheared_width || upright_hint_ppem > 0.0f)
             advances[i] = fontface_get_fitted_gdi_advance(fontface, use_sheared_width ? size : upright_hint_ppem,
                     glyphs[i], use_gdi_natural || (use_sheared_width && transform->m12 != 0.0f), !use_sheared_width);
