@@ -553,6 +553,30 @@
   }
 
 
+#ifdef __REACTOS__
+  FT_EXPORT_DEF( FT_Bool )
+  FT_Get_CFF_Standard_Vertical_Width( FT_Face   face,
+                                     FT_Pos*   width,
+                                     FT_UInt*  units_per_em )
+  {
+    CFF_Font  cff;
+
+
+    if ( (FT_Module)FT_FACE_DRIVER( face ) !=
+         FT_Get_Module( FT_FACE_LIBRARY( face ), "cff" ) )
+      return FALSE;
+
+    cff = (CFF_Font)( (CFF_Face)face )->extra.data;
+    if ( !cff || cff->cff2 || cff->num_subfonts )
+      return FALSE;
+
+    *width        = cff->top_font.private_dict.standard_height;
+    *units_per_em = cff->top_font.font_dict.units_per_em;
+    return FT_BOOL( *units_per_em );
+  }
+#endif
+
+
   FT_DEFINE_SERVICE_PSINFOREC(
     cff_service_ps_info,
 

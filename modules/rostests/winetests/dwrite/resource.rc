@@ -52,3 +52,5 @@
 15 RCDATA cff_advance_limit_test.ttc
 
 16 RCDATA cleartype_coverage_test.ttf
+
+17 RCDATA cff_grayscale_stem_test.otf
