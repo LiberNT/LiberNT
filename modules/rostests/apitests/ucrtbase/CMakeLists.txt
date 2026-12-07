@@ -301,6 +301,7 @@ list(APPEND SOURCE
     cwd.c
     directory.c
     environment.c
+    stdio_position.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
