@@ -616,8 +616,7 @@ static int decompose_line_to(const FT_Vector *to, void *user)
 static int decompose_conic_to(const FT_Vector *control, const FT_Vector *to, void *user)
 {
     struct decompose_context *ctxt = (struct decompose_context *)user;
-    D2D1_POINT_2F points[3];
-    FT_Vector cubic[3];
+    D2D1_POINT_2F origin, control_point, points[3];
     int ret;
 
     if ((ret = decompose_beginfigure(ctxt)))
@@ -644,18 +643,13 @@ static int decompose_conic_to(const FT_Vector *control, const FT_Vector *to, voi
 
     /* r1 = 1/3 p0 + 2/3 p1
        r2 = 1/3 p2 + 2/3 p1 */
-    cubic[0].x = (2 * control->x + 1) / 3;
-    cubic[0].y = (2 * control->y + 1) / 3;
-    cubic[1] = cubic[0];
-    cubic[0].x += (ctxt->origin.x + 1) / 3;
-    cubic[0].y += (ctxt->origin.y + 1) / 3;
-    cubic[1].x += (to->x + 1) / 3;
-    cubic[1].y += (to->y + 1) / 3;
-    cubic[2] = *to;
-
-    ft_vector_to_d2d_point(cubic, ctxt->scale, points);
-    ft_vector_to_d2d_point(cubic + 1, ctxt->scale, points + 1);
-    ft_vector_to_d2d_point(cubic + 2, ctxt->scale, points + 2);
+    ft_vector_to_d2d_point(&ctxt->origin, ctxt->scale, &origin);
+    ft_vector_to_d2d_point(control, ctxt->scale, &control_point);
+    ft_vector_to_d2d_point(to, ctxt->scale, points + 2);
+    points[0].x = (origin.x + 2.0f * control_point.x) / 3.0f;
+    points[0].y = (origin.y + 2.0f * control_point.y) / 3.0f;
+    points[1].x = (points[2].x + 2.0f * control_point.x) / 3.0f;
+    points[1].y = (points[2].y + 2.0f * control_point.y) / 3.0f;
     if ((ret = dwrite_outline_push_points(ctxt->outline, points, 3))) return ret;
     if ((ret = dwrite_outline_push_tag(ctxt->outline, OUTLINE_BEZIER))) return ret;
     ctxt->origin = *to;
