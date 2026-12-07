@@ -9,6 +9,7 @@ add_library(dwmcore MODULE
     ../../../base/system/dwm/dwm.c
     ../../../base/system/dwm/framebuttons.c
     ../../../base/system/dwm/settings.c
+    ../../../base/system/dwm/compinfo.c
     ../../../base/system/dwm/dxsurface.c
     ../../../base/system/dwm/dxreadback.cpp
     ../../../base/system/dwm/gpucomp.c

@@ -9,7 +9,6 @@
 #define WIN32_NO_STATUS
 #define PSAPI_VERSION 2
 #include <windows.h>
-#include <psapi.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <d3dkmthk.h>
@@ -27,6 +26,7 @@
 
 #include "gpud3d.h"
 #include "gpud3d_internal.h"
+#include "compinfo.h"
 #include "gpud3dshader.h"
 #include "animation.h"
 #include "gpugeometry.h"
@@ -225,7 +225,7 @@ struct Compositor
     /* ClientCopies fences the copies Begin makes of new client publications.
      * A copy made after that fence cannot be released early. */
     BOOL CopyingClients, ClientCopiesFenced, ClientCopiesUnfenced;
-    Texture Canvas, Backdrop, PointerImage, PointerInvert, Hud, EmptyTexture;
+    Texture Canvas, Backdrop, PointerImage, PointerInvert, EmptyTexture;
     ID3D11Texture2D *BackBuffer, *Mirror;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
     ClientSource ClientSources[DWM_MAX_WINDOWS * 2];
@@ -1862,6 +1862,16 @@ BOOL DrawReplaced(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
 }
 } // namespace
 
+static void PublishCompositionInfo(void)
+{
+    WCHAR Renderer[ARRAYSIZE(State.Renderer)];
+    if (!MultiByteToWideChar(CP_UTF8, 0, State.Renderer, -1, Renderer, ARRAYSIZE(Renderer)))
+        Renderer[0] = 0;
+    Renderer[ARRAYSIZE(Renderer) - 1] = 0;
+    DwmPublishCompositionInfo(HKEY_CURRENT_USER, Renderer, (DWORD)State.Device->GetFeatureLevel(), State.Software,
+                              State.AdapterLuid);
+}
+
 BOOL
 DwmD3dInitialize(LONG Width, LONG Height)
 {
@@ -1941,6 +1951,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
         return FALSE;
     }
     State.Active = TRUE;
+    PublishCompositionInfo();
     char Message[224];
     _snprintf(Message, sizeof(Message), "DWM: Direct3D compositor initialized on %s, %ldx%ld\n", State.Renderer, Width, Height);
     Message[sizeof(Message) - 1] = 0;
@@ -1970,7 +1981,6 @@ static void ReleaseSessionResources(void)
     State.Canvas.Reset();
     State.PointerImage.Reset();
     State.PointerInvert.Reset();
-    State.Hud.Reset();
     Release(State.Mirror);
     Release(State.BackBuffer);
 }
@@ -2063,6 +2073,8 @@ static void RestorePersistentDevice(const PersistentDeviceState &In)
 void
 DwmD3dShutdown(void)
 {
+    if (State.Active)
+        DwmRemoveCompositionInfo(HKEY_CURRENT_USER);
     if (State.TraceProvider)
         DwmPresentTraceSetIcd(NULL);
     if (State.Context != NULL)
@@ -3628,108 +3640,11 @@ static BOOL PresentExtraOutputs()
     return TRUE;
 }
 
-static void DrawHudBadge()
-{
-    static ULONG LastMemMB = ~0ul;
-    PROCESS_MEMORY_COUNTERS_EX Mem = {sizeof(Mem)};
-    ULONG WsMB = 0, PrivMB = 0;
-    if (K32GetProcessMemoryInfo(GetCurrentProcess(), (PPROCESS_MEMORY_COUNTERS)&Mem, sizeof(Mem)))
-    {
-        WsMB = (ULONG)((Mem.WorkingSetSize + 512 * 1024) / (1024 * 1024));
-        PrivMB = (ULONG)((Mem.PrivateUsage + 512 * 1024) / (1024 * 1024));
-    }
-    ULONG CurMemKey = (WsMB << 16) | PrivMB;
-    if (State.Hud.Resource == NULL || ((State.Frame & 63) == 0 && CurMemKey != LastMemMB))
-    {
-        LastMemMB = CurMemKey;
-        WCHAR Label[240];
-        WCHAR AdapterWide[96] = {};
-        D3D_FEATURE_LEVEL Fl = State.Device ? State.Device->GetFeatureLevel() : D3D_FEATURE_LEVEL_10_0;
-        ULONG FlMaj = ((ULONG)Fl >> 12) & 0xFu;
-        ULONG FlMin = ((ULONG)Fl >> 8) & 0xFu;
-        MultiByteToWideChar(CP_UTF8, 0, State.Renderer, -1, AdapterWide, ARRAYSIZE(AdapterWide) - 1);
-        _snwprintf(Label, ARRAYSIZE(Label) - 1,
-                   State.Software ? L"DWM: D3D11 FL%lu_%lu SW [softgpud3d (LLVMpipe) | %ls | WS:%luMB Priv:%luMB]"
-                                  : L"DWM: D3D11 FL%lu_%lu HW [%ls | WS:%luMB Priv:%luMB]",
-                   FlMaj, FlMin, AdapterWide, WsMB, PrivMB);
-        Label[ARRAYSIZE(Label) - 1] = 0;
-
-        HDC ScreenDc = GetDC(NULL);
-        HDC MemDc = CreateCompatibleDC(ScreenDc);
-        NONCLIENTMETRICSW Metrics = {sizeof(Metrics)};
-        HFONT Font = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0)
-                         ? CreateFontIndirectW(&Metrics.lfMessageFont)
-                         : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-        HGDIOBJ OldFont = SelectObject(MemDc, Font);
-        SIZE TextSize = {};
-        GetTextExtentPoint32W(MemDc, Label, lstrlenW(Label), &TextSize);
-        LONG W = max(TextSize.cx + 16, 64), H = max(TextSize.cy + 8, 20);
-        BITMAPINFO Bmi = {};
-        Bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        Bmi.bmiHeader.biWidth = W;
-        Bmi.bmiHeader.biHeight = -H;
-        Bmi.bmiHeader.biPlanes = 1;
-        Bmi.bmiHeader.biBitCount = 32;
-        Bmi.bmiHeader.biCompression = BI_RGB;
-        ULONG *Bits = NULL;
-        HBITMAP Dib = CreateDIBSection(MemDc, &Bmi, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
-        if (Dib != NULL && Bits != NULL)
-        {
-            HGDIOBJ OldBmp = SelectObject(MemDc, Dib);
-            RECT Rc = {0, 0, W, H};
-            HBRUSH Bg = CreateSolidBrush(RGB(0, 0, 0));
-            FillRect(MemDc, &Rc, Bg);
-            DeleteObject(Bg);
-            SetBkMode(MemDc, TRANSPARENT);
-            SetTextColor(MemDc, State.Software ? RGB(100, 230, 255) : RGB(120, 255, 140));
-            RECT TextRc = {8, 4, W - 8, H - 4};
-            DrawTextW(MemDc, Label, -1, &TextRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-            GdiFlush();
-            for (LONG i = 0; i < W * H; ++i)
-            {
-                ULONG Px = Bits[i];
-                ULONG R = (Px >> 16) & 0xFFu, G = (Px >> 8) & 0xFFu, B = Px & 0xFFu;
-                if (R == 0 && G == 0 && B == 0)
-                {
-                    Bits[i] = (176u << 24) | (16u << 16) | (24u << 8) | 36u;
-                }
-                else
-                {
-                    Bits[i] = (255u << 24) | (R << 16) | (G << 8) | B;
-                }
-            }
-            CreateTexture(State.Hud, W, H, FALSE, (const BYTE *)Bits, (ULONG)W * 4);
-            SelectObject(MemDc, OldBmp);
-            DeleteObject(Dib);
-        }
-        SelectObject(MemDc, OldFont);
-        if (Font != GetStockObject(DEFAULT_GUI_FONT))
-            DeleteObject(Font);
-        DeleteDC(MemDc);
-        if (ScreenDc)
-            ReleaseDC(NULL, ScreenDc);
-    }
-    if (State.Hud.View == NULL)
-        return;
-    LONG Right = State.OutputRect.right - 8;
-    LONG Bottom = State.OutputRect.bottom - 88;
-    RECT HudRect = {Right - State.Hud.Width, Bottom - State.Hud.Height, Right, Bottom};
-    if (!DrawIntersects(HudRect))
-        return;
-    BOOL SavedOccluder = State.OccluderActive;
-    State.OccluderActive = FALSE;
-    Constants Data = {};
-    SetRectangle(Data, HudRect.left, HudRect.top, HudRect.right, HudRect.bottom);
-    Draw(State.Canvas, PointerSprite, ClipDraw(HudRect), Data, State.Hud.View, NULL, TRUE, TRUE);
-    State.OccluderActive = SavedOccluder;
-}
-
 DWM_GPU_RESULT
 DwmD3dEnd(void)
 {
     if (!State.Active)
         return DWM_GPU_FAILED;
-    DrawHudBadge();
     UnbindTextures();
     if (!State.DirectBackBuffer)
         CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
