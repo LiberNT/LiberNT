@@ -561,6 +561,8 @@ ConvertInterfaceAliasToLuid(
     _Out_ PNET_LUID InterfaceLuid)
 {
     PMIB_IF_TABLE2 Table = NULL;
+    UNICODE_STRING RequestedAlias;
+    UNICODE_STRING TableAlias;
     ULONG i;
     SIZE_T Length;
     NTSTATUS Status;
@@ -579,11 +581,12 @@ ConvertInterfaceAliasToLuid(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    RtlInitUnicodeString(&RequestedAlias, InterfaceAlias);
     Status = STATUS_INVALID_PARAMETER;
     for (i = 0; i < Table->NumEntries; i++)
     {
-        if (wcslen(Table->Table[i].Alias) == Length &&
-            RtlCompareMemory(Table->Table[i].Alias, InterfaceAlias, Length * sizeof(WCHAR)) == Length * sizeof(WCHAR))
+        RtlInitUnicodeString(&TableAlias, Table->Table[i].Alias);
+        if (RtlEqualUnicodeString(&TableAlias, &RequestedAlias, TRUE))
         {
             *InterfaceLuid = Table->Table[i].InterfaceLuid;
             Status = STATUS_SUCCESS;
