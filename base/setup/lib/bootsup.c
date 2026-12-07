@@ -23,7 +23,7 @@
 extern BOOLEAN IsUnattendedSetup; // HACK
 
 #include "bootsup.h"
-#include "bcddev.h"
+#include "bcdpart.h"
 
 #define NDEBUG
 #include <debug.h>
