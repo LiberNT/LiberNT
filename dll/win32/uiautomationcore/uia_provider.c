@@ -1793,6 +1793,105 @@ static ULONG WINAPI base_hwnd_fragment_Release(IRawElementProviderFragment *ifac
     return IRawElementProviderSimple_Release(&base_hwnd_prov->IRawElementProviderSimple_iface);
 }
 
+static HWND base_hwnd_get_uia_parent(HWND hwnd)
+{
+    HWND owner;
+
+    /*
+     * Top level owned windows have their owner window as a parent instead
+     * of the desktop window.
+     */
+    if (uia_is_top_level_hwnd(hwnd) && (owner = GetWindow(hwnd, GW_OWNER)))
+        return owner;
+
+    return GetAncestor(hwnd, GA_PARENT);
+}
+
+static HRESULT base_hwnd_collect_uia_children(HWND parent, HWND **ret_children, ULONG *ret_count)
+{
+    HWND source_roots[2], child, *children = NULL, *tmp;
+    ULONG source_count = 0, count = 0, capacity = 0, i;
+
+    *ret_children = NULL;
+    *ret_count = 0;
+
+    source_roots[source_count++] = parent;
+    if (parent != GetDesktopWindow())
+        source_roots[source_count++] = GetDesktopWindow();
+
+    for (i = 0; i < source_count; i++)
+    {
+        for (child = GetWindow(source_roots[i], GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+        {
+            if (base_hwnd_get_uia_parent(child) != parent || !uia_hwnd_is_visible(child))
+                continue;
+
+            if (count == capacity)
+            {
+                ULONG new_capacity = capacity ? capacity * 2 : 8;
+
+                tmp = realloc(children, new_capacity * sizeof(*children));
+                if (!tmp)
+                {
+                    free(children);
+                    return E_OUTOFMEMORY;
+                }
+                children = tmp;
+                capacity = new_capacity;
+            }
+            children[count++] = child;
+        }
+    }
+
+    *ret_children = children;
+    *ret_count = count;
+    return S_OK;
+}
+
+static HRESULT base_hwnd_get_navigation_target(HWND hwnd, enum NavigateDirection direction, HWND *ret_hwnd)
+{
+    HWND *children = NULL, parent;
+    ULONG count = 0, i;
+    HRESULT hr;
+
+    *ret_hwnd = NULL;
+
+    if (direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild)
+    {
+        hr = base_hwnd_collect_uia_children(hwnd, &children, &count);
+        if (FAILED(hr))
+            return hr;
+
+        if (count)
+            *ret_hwnd = (direction == NavigateDirection_FirstChild) ? children[0] : children[count - 1];
+
+        free(children);
+        return S_OK;
+    }
+
+    parent = base_hwnd_get_uia_parent(hwnd);
+    if (!parent)
+        return S_OK;
+
+    hr = base_hwnd_collect_uia_children(parent, &children, &count);
+    if (FAILED(hr))
+        return hr;
+
+    for (i = 0; i < count && children[i] != hwnd; i++)
+        ;
+
+    if (i < count)
+    {
+        if (direction == NavigateDirection_NextSibling && i + 1 < count)
+            *ret_hwnd = children[i + 1];
+        else if (direction == NavigateDirection_PreviousSibling && i > 0)
+            *ret_hwnd = children[i - 1];
+    }
+
+    free(children);
+    return S_OK;
+}
+
 static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *iface,
         enum NavigateDirection direction, IRawElementProviderFragment **ret_val)
 {
@@ -1808,16 +1907,7 @@ static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *i
     {
     case NavigateDirection_Parent:
     {
-        HWND parent, owner;
-
-        /*
-         * Top level owned windows have their owner window as a parent instead
-         * of the desktop window.
-         */
-        if (uia_is_top_level_hwnd(base_hwnd_prov->hwnd) && (owner = GetWindow(base_hwnd_prov->hwnd, GW_OWNER)))
-            parent = owner;
-        else
-            parent = GetAncestor(base_hwnd_prov->hwnd, GA_PARENT);
+        HWND parent = base_hwnd_get_uia_parent(base_hwnd_prov->hwnd);
 
         if (parent)
             hr = create_base_hwnd_provider(parent, &elprov);
@@ -1828,8 +1918,17 @@ static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *i
     case NavigateDirection_LastChild:
     case NavigateDirection_PreviousSibling:
     case NavigateDirection_NextSibling:
-        FIXME("Unimplemented NavigateDirection %d\n", direction);
-        return E_NOTIMPL;
+    {
+        HWND target = NULL;
+
+        hr = base_hwnd_get_navigation_target(base_hwnd_prov->hwnd, direction, &target);
+        if (FAILED(hr))
+            return hr;
+
+        if (target)
+            hr = create_base_hwnd_provider(target, &elprov);
+        break;
+    }
 
     default:
         FIXME("Invalid NavigateDirection %d\n", direction);

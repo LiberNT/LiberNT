@@ -3330,6 +3330,8 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
     switch (prop_info->type)
     {
     case UIAutomationType_Bool:
+    case UIAutomationType_Int:
+    case UIAutomationType_String:
     case UIAutomationType_IntArray:
         break;
 
@@ -3348,6 +3350,22 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
         {
         case UIAutomationType_Bool:
             if (V_BOOL(&v) == V_BOOL(&prop_cond->Value))
+                hr = S_OK;
+            else
+                hr = S_FALSE;
+            break;
+
+        case UIAutomationType_Int:
+            if (V_I4(&v) == V_I4(&prop_cond->Value))
+                hr = S_OK;
+            else
+                hr = S_FALSE;
+            break;
+
+        case UIAutomationType_String:
+            if (CompareStringOrdinal(V_BSTR(&v) ? V_BSTR(&v) : L"", -1,
+                                     V_BSTR(&prop_cond->Value) ? V_BSTR(&prop_cond->Value) : L"", -1,
+                                     FALSE) == CSTR_EQUAL)
                 hr = S_OK;
             else
                 hr = S_FALSE;

@@ -16284,6 +16284,57 @@ static const struct uia_com_classes com_classes[] = {
     { &CLSID_CUIAutomation8, &IID_IUIAutomation6 },
 };
 
+static void test_uia_find_string_property_condition(IUIAutomation *uia_iface)
+{
+    IUIAutomationElement *root = NULL;
+    IUIAutomationElementArray *all = NULL;
+    IUIAutomationCondition *cond = NULL;
+    VARIANT v;
+    HRESULT hr;
+    int len = -1;
+
+    hr = IUIAutomation_GetRootElement(uia_iface, &root);
+    ok(hr == S_OK && root != NULL, "GetRootElement failed: %#lx\n", hr);
+    if (FAILED(hr) || !root)
+        return;
+
+    V_VT(&v) = VT_BSTR;
+    V_BSTR(&v) = SysAllocString(L"UiaNoSuchClassName_LiberNT");
+    hr = IUIAutomation_CreatePropertyCondition(uia_iface, UIA_ClassNamePropertyId, v, &cond);
+    ok(hr == S_OK && cond != NULL, "CreatePropertyCondition with string value failed: %#lx\n", hr);
+    if (SUCCEEDED(hr) && cond)
+    {
+        hr = IUIAutomationElement_FindAll(root, TreeScope_Children, cond, &all);
+        ok(hr == S_OK && all != NULL, "FindAll with no match returned %#lx, array %p\n", hr, all);
+        if (SUCCEEDED(hr) && all)
+        {
+            hr = IUIAutomationElementArray_get_Length(all, &len);
+            ok(hr == S_OK && len == 0, "FindAll with no match length %d\n", len);
+            IUIAutomationElementArray_Release(all);
+        }
+        IUIAutomationCondition_Release(cond);
+    }
+    VariantClear(&v);
+
+    V_VT(&v) = VT_BSTR;
+    V_BSTR(&v) = SysAllocString(L"Shell_TrayWnd");
+    hr = IUIAutomation_CreatePropertyCondition(uia_iface, UIA_ClassNamePropertyId, v, &cond);
+    ok(hr == S_OK && cond != NULL, "CreatePropertyCondition for taskbar failed: %#lx\n", hr);
+    if (SUCCEEDED(hr) && cond)
+    {
+        IUIAutomationElement *taskbar = NULL;
+
+        hr = IUIAutomationElement_FindFirst(root, TreeScope_Children, cond, &taskbar);
+        ok(hr == S_OK && taskbar != NULL, "FindFirst for taskbar among desktop children returned %#lx, element %p\n", hr, taskbar);
+        if (taskbar)
+            IUIAutomationElement_Release(taskbar);
+        IUIAutomationCondition_Release(cond);
+    }
+    VariantClear(&v);
+
+    IUIAutomationElement_Release(root);
+}
+
 static void test_CUIAutomation(void)
 {
     BOOL has_cui8 = TRUE, tmp_b;
@@ -16374,6 +16425,7 @@ static void test_CUIAutomation(void)
     test_Element_cache_methods(uia_iface);
     test_Element_Find(uia_iface);
     test_GetRootElement(uia_iface);
+    test_uia_find_string_property_condition(uia_iface);
     test_GetFocusedElement(uia_iface);
     test_CUIAutomation_event_handlers(uia_iface);
 
