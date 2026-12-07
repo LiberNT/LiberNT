@@ -443,6 +443,7 @@ search_lfind.c
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
+    stdlib_numeric_locale.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
