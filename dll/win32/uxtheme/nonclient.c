@@ -950,21 +950,31 @@ static BOOL
 ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
 {
     PWND_DATA pwndData;
+    ULONG_PTR ExtendTop = 0;
+    LONG ClientTop;
 
     if (!g_bThemeHooksActive)
         return FALSE;
     if ((wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return FALSE;
-    if (!(wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP) &&
-        ((ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND) <= 1 || !GetPropW(hWnd, DWM_PROP_FRAME_ALPHA)))
-        return FALSE;
+    if (!(wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP))
+    {
+        ExtendTop = (ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND);
+        if (ExtendTop <= 1 || !GetPropW(hWnd, DWM_PROP_FRAME_ALPHA))
+            return FALSE;
+    }
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
         return FALSE;
     if (IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]))
         ThemeCalculateCaptionButtonsPos(hWnd, NULL);
-    return (wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP) != 0 ||
-           wi->rcClient.top - wi->rcWindow.top < pwndData->rcCaptionButtons[CLOSEBUTTON].bottom;
+    if (wi->dwExStyle & WS_EX_NOREDIRECTIONBITMAP)
+        return TRUE;
+    ClientTop = wi->rcClient.top - wi->rcWindow.top;
+    if (ClientTop >= pwndData->rcCaptionButtons[CLOSEBUTTON].bottom)
+        return FALSE;
+    return (LONGLONG)ClientTop + (LONGLONG)(ExtendTop - 1) >=
+           (LONGLONG)pwndData->rcCaptionButtons[CLOSEBUTTON].bottom;
 }
 
 static BOOL
@@ -1073,7 +1083,8 @@ ThemeDwmRepaintCaptionButtons(HWND hWnd)
 {
     if (GetAncestor(hWnd, GA_ROOT) != hWnd ||
         (!(GetWindowLongW(hWnd, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP) &&
-         (ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND) <= 1))
+         (ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND) <= 1 &&
+         !GetPropW(hWnd, DWM_PROP_CAPTION_STATE)))
         return;
     ThemeDwmUpdateCaptionButtons(hWnd);
 }
