@@ -18,6 +18,7 @@
 #include "resource.h"
 
 #define PERFORMANCE_TAB 2
+#define KERNEL_TIMES_SWITCHES 20
 #define BACK_COLOR RGB(0, 0, 0)
 #define GRID_COLOR RGB(0, 128, 64)
 #define PLOT_COLOR RGB(0, 255, 0)
@@ -331,6 +332,7 @@ START_TEST(cpuhistory)
     SYSTEM_INFO System;
     SHOT Shot;
     INT PerCpuGaps, PerCpuEdges, Width, Height;
+    UINT i, Damaged = 0;
 
     GetSystemInfo(&System);
     if (System.dwNumberOfProcessors < 2)
@@ -386,13 +388,14 @@ START_TEST(cpuhistory)
     ok(Shot.Edges == PerCpuEdges, "back to one graph per CPU: %d pixels of edges, expected %d\n", Shot.Edges, PerCpuEdges);
     Width = Shot.Width;
 
-    Command(ID_VIEW_SHOWKERNELTIMES);
-    Capture(&Shot);
-    ok(Shot.Gaps == PerCpuGaps, "kernel times shown: %d pixels of separations, expected %d\n", Shot.Gaps, PerCpuGaps);
-
-    Command(ID_VIEW_SHOWKERNELTIMES);
-    Capture(&Shot);
-    ok(Shot.Gaps == PerCpuGaps, "kernel times hidden: %d pixels of separations, expected %d\n", Shot.Gaps, PerCpuGaps);
+    for (i = 0; i < KERNEL_TIMES_SWITCHES; i++)
+    {
+        Command(ID_VIEW_SHOWKERNELTIMES);
+        Capture(&Shot);
+        if (Shot.Gaps != PerCpuGaps || Shot.Edges != PerCpuEdges)
+            Damaged++;
+    }
+    ok(Damaged == 0, "kernel times shown and hidden: the graphs were damaged %u times out of %u\n", Damaged, KERNEL_TIMES_SWITCHES);
 
     ResizeMainWindow(80, 0);
     Capture(&Shot);
