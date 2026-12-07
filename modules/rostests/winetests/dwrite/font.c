@@ -5959,6 +5959,55 @@ static void test_CreateRenderingParams(void)
     ok(ref == 0, "factory not released, %lu\n", ref);
 }
 
+static void test_downsampled_cleartype_analysis(IDWriteFactory3 *factory, const DWRITE_GLYPH_RUN *run)
+{
+    static const DWRITE_RENDERING_MODE1 modes[] =
+    {
+        DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+        DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED,
+    };
+    static const DWRITE_TEXTURE_TYPE type = DWRITE_TEXTURE_CLEARTYPE_3x1;
+    IDWriteGlyphRunAnalysis *analysis;
+    DWRITE_GLYPH_RUN sample = *run;
+    RECT bounds[ARRAY_SIZE(modes)];
+    BYTE *textures[ARRAY_SIZE(modes)] = {NULL};
+    UINT32 sizes[ARRAY_SIZE(modes)];
+    unsigned int i;
+    HRESULT hr;
+
+    sample.glyphCount = 1;
+    for (i = 0; i < ARRAY_SIZE(modes); ++i)
+    {
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &sample, NULL, modes[i], DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_GRID_FIT_MODE_DEFAULT, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE, 0.25f, 0.5f, &analysis);
+        ok(hr == S_OK, "ClearType analysis for mode %u returned %#lx.\n", modes[i], hr);
+        if (FAILED(hr)) break;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, type, &bounds[i]);
+        ok(hr == S_OK && !IsRectEmpty(&bounds[i]), "ClearType bounds for mode %u returned %#lx.\n", modes[i], hr);
+        if (SUCCEEDED(hr) && !IsRectEmpty(&bounds[i]))
+        {
+            sizes[i] = (bounds[i].right - bounds[i].left) * (bounds[i].bottom - bounds[i].top) * 3;
+            textures[i] = malloc(sizes[i]);
+            ok(!!textures[i], "Could not allocate the ClearType texture.\n");
+            if (textures[i])
+            {
+                hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &bounds[i], textures[i], sizes[i]);
+                ok(hr == S_OK, "ClearType texture for mode %u returned %#lx.\n", modes[i], hr);
+            }
+        }
+        IDWriteGlyphRunAnalysis_Release(analysis);
+        if (FAILED(hr) || !textures[i]) break;
+    }
+    if (i == ARRAY_SIZE(modes))
+    {
+        ok(EqualRect(&bounds[0], &bounds[1]), "Downsampled ClearType bounds differed.\n");
+        ok(sizes[0] == sizes[1] && !memcmp(textures[0], textures[1], sizes[0]),
+                "Downsampled ClearType texture differed.\n");
+    }
+    for (i = 0; i < ARRAY_SIZE(modes); ++i)
+        free(textures[i]);
+}
+
 static void test_CreateGlyphRunAnalysis(void)
 {
     static const DWRITE_RENDERING_MODE rendermodes[] = {
@@ -6423,6 +6472,8 @@ static void test_CreateGlyphRunAnalysis(void)
         free(bits);
 
         IDWriteGlyphRunAnalysis_Release(analysis);
+
+        test_downsampled_cleartype_analysis(factory3, &run);
 
         IDWriteFactory3_Release(factory3);
     }
