@@ -1228,6 +1228,20 @@ ThemeDwmDefWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT
 static void
 ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD htDown);
 
+static BOOL
+ThemeHasCustomTopCaption(const WINDOWINFO *wi)
+{
+    return !(wi->dwStyle & WS_MINIMIZE) &&
+           wi->rcClient.top - wi->rcWindow.top <= (LONG)wi->cyWindowBorders;
+}
+
+static BOOL
+ThemeHasGlassFrame(PDRAW_CONTEXT pcontext)
+{
+    return GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL &&
+           ThemeHasCustomTopCaption(&pcontext->wi);
+}
+
 /* Used only from mouse event handlers */
 static void
 ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
@@ -1276,13 +1290,12 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
 
     /* Draw the caption background */
     {
-        BOOL customTopCaption = !(pcontext->wi.dwStyle & WS_MINIMIZE) &&
-                                pcontext->wi.rcClient.top - pcontext->wi.rcWindow.top <= (LONG)pcontext->wi.cyWindowBorders;
+        BOOL customTopCaption = ThemeHasCustomTopCaption(&pcontext->wi);
 
         rcPart = *prcCurrent;
         rcPart.bottom = rcPart.top + pcontext->CaptionHeight;
         prcCurrent->top = rcPart.bottom;
-        if (GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL && customTopCaption)
+        if (ThemeHasGlassFrame(pcontext))
             FillRect(pcontext->hDC, &rcPart, GetStockObject(BLACK_BRUSH));
         else if (pcontext->DarkMode)
             ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(frameActive));
@@ -1343,7 +1356,7 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
                   UXTHEME_HasStableDarkFrame(pcontext->hWnd);
     int iState = active ? FS_ACTIVE : FS_INACTIVE;
     COLORREF darkFrameColor = pcontext->DarkMode ? ThemeDarkCaptionColor(active) : 0;
-    BOOL transparentBorder = GetPropW(pcontext->hWnd, DWM_PROP_FRAME_ALPHA) != NULL;
+    BOOL transparentBorder = ThemeHasGlassFrame(pcontext);
 
     /* Draw the bottom border */
     rcPart = *prcCurrent;

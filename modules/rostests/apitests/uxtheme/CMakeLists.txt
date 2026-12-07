@@ -10,6 +10,7 @@ list(APPEND SOURCE
     MenuTheme.c
     NonClientBorder.c
     NonClientCaption.c
+    NonClientFrameEdge.c
     NonClientHitTest.c
     PanningFeedback.c
     PreferredAppMode.c

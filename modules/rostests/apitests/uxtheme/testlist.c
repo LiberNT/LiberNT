@@ -15,6 +15,7 @@ extern void func_MenuTheme(void);
 extern void func_NonClientActivate(void);
 extern void func_NonClientBorder(void);
 extern void func_NonClientCaption(void);
+extern void func_NonClientFrameEdge(void);
 extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
 extern void func_ContextHelpCaption(void);
@@ -48,6 +49,7 @@ const struct test winetest_testlist[] =
     { "NonClientActivate", func_NonClientActivate },
     { "NonClientBorder", func_NonClientBorder },
     { "NonClientCaption", func_NonClientCaption },
+    { "NonClientFrameEdge", func_NonClientFrameEdge },
     { "NonClientContentBackdrop", func_NonClientContentBackdrop },
     { "NonClientHitTest", func_NonClientHitTest },
     { "ContextHelpCaption", func_ContextHelpCaption },
