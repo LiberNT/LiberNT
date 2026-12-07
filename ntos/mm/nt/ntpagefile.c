@@ -567,6 +567,8 @@ NtCreatePagingFile(
     PagingFile->MaximumSlots = (ULONG64)SafeMaximum.QuadPart >> PAGE_SHIFT;
     if (PagingFile->MaximumSlots > (MI_MAXIMUM_PAGEFILE_SIZE >> PAGE_SHIFT))
         PagingFile->MaximumSlots = MI_MAXIMUM_PAGEFILE_SIZE >> PAGE_SHIFT;
+    if (PagingFile->MaximumSlots > MI_PAGEFILE_SLOT_LIMIT)
+        PagingFile->MaximumSlots = MI_PAGEFILE_SLOT_LIMIT;
     if (PagingFile->MaximumSlots < PagingFile->Core.SlotCount)
         PagingFile->MaximumSlots = PagingFile->Core.SlotCount;
 

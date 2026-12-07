@@ -425,6 +425,8 @@ typedef struct _MI_PAGEFILE
     volatile LONG64 PagesRead;
 } MI_PAGEFILE, *PMI_PAGEFILE;
 
+#define MI_PAGEFILE_SLOT_LIMIT (((ULONG64)(MI_PTE)~(MI_PTE)0 >> MI_SOFT_VALUE_SHIFT) + 1)
+
 FORCEINLINE
 ULONG64
 MiPageFileSlotCount(_Inout_ PMI_PAGEFILE PageFile)
