@@ -189,6 +189,9 @@ static void test_monitor_contrast_limit(HKEY key, HMONITOR monitor)
             if (!status && read_monitor_contrast(monitor, &actual))
                 ok(actual == expected, "Monitor contrast limit %lu was %.9g, expected %.9g.\n",
                         samples[i], actual, expected);
+            if (!status && read_monitor_contrast(NULL, &actual))
+                ok(actual == expected, "Primary monitor contrast limit %lu was %.9g, expected %.9g.\n",
+                        samples[i], actual, expected);
         }
     }
 
