@@ -1018,7 +1018,10 @@ ResolverQueryName(PRESOLVER_CONFIG Config, PCWSTR Name, WORD Type, DWORD Options
                         return Negative;
                     }
                     if (Round + 1 < DNS_RESOLVER_CORE_ATTEMPTS && !ResolverHasPendingAdapter(Config))
-                        ResolverSendRound(Config, Sockets, Query, QueryLength, Round + 1);
+                    {
+                        Deadline = Now;
+                        break;
+                    }
                 }
                 else if (Reply.Status != ERROR_SUCCESS)
                 {
