@@ -249,6 +249,7 @@ MmAccessFaultEx(
     if (NT_SUCCESS(Status) && ExecuteData)
         Status = MiGrantUserExecute(Space, (ULONG64)(ULONG_PTR)Address);
 
+    MI_COUNT_EVENT(MmPageFaultCount, 1);
     if (Process != NULL)
     {
         Process->Vm.Instance.PageFaultCount++;

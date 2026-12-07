@@ -558,7 +558,11 @@ MiWritePageFileCluster(
     }
 
     if (NT_SUCCESS(Status))
+    {
         MI_ATOMIC_ADD64(&PageFile->PagesWritten, Count);
+        MI_COUNT_EVENT(MmDirtyPagesWriteCount, Count);
+        MI_COUNT_EVENT(MmDirtyWriteIoCount, 1);
+    }
 
     return Status;
 }

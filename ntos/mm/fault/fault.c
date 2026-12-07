@@ -546,6 +546,7 @@ RetryPage:
                                                (MI_PROT_IS_WRITABLE(Protection) && !MI_PROT_IS_EXECUTE(Protection) &&
                                                 Vad->WriteWatchBits == NULL)));
             MI_ATOMIC_ADD64(&Space->DemandZeroFaults, 1);
+            MI_COUNT_EVENT(MmDemandZeroCount, 1);
             MI_ATOMIC_ADD64(&Space->PrivatePages, 1);
             break;
 
@@ -565,6 +566,7 @@ RetryPage:
                                                ((MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_MODIFIED) &&
                                                 Vad->WriteWatchBits == NULL)));
             MI_ATOMIC_ADD64(&Space->TransitionFaults, 1);
+            MI_COUNT_EVENT(MmTransitionCount, 1);
             break;
 
         case MiSoftPageFile:
@@ -647,6 +649,8 @@ RetryPage:
             SlotAddress = MiPtSlotAddress(Slot, TableFrame, PageVa);
             MI_ATOMIC_ADD64(&Space->PageFileGeneration, 1);
             MI_ATOMIC_ADD64(&PageFile->PagesRead, 1);
+            MI_COUNT_EVENT(MmPageReadCount, 1);
+            MI_COUNT_EVENT(MmPageReadIoCount, 1);
             MiPfnInitializePage(&System->Pfn, Frame, SlotAddress, TableFrame, Pte, 0);
             Status = MiMakePageValid(Space, PageVa, Slot, TableFrame, Frame, Protection,
                                      (BOOLEAN)(Access == MiFaultWrite));
