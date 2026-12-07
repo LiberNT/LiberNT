@@ -46,6 +46,7 @@
 #include FT_SIZES_H
 #include FT_MULTIPLE_MASTERS_H
 #ifdef __REACTOS__
+#include FT_DRIVER_H
 #include FT_PARAMETER_TAGS_H
 #endif
 #endif /* HAVE_FT2BUILD_H */
@@ -1157,19 +1158,49 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
     return TRUE;
 }
 
-static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bbox_params *params,
-        struct dwrite_sample_grid grid, BOOL transformed)
+static int get_cff_grayscale_darkening(FT_Face face, unsigned int sampling,
+        BOOL gridfit, BOOL transformed, float emsize)
 {
-    BOOL cff_origin = use_cff_downsampled_origin(params->rounding, params->glyph_image_formats, transformed);
-    BOOL cff_y_extent = cff_origin && !params->gridfit;
+#ifdef __REACTOS__
+    FT_UInt units_per_em;
+    FT_Pos stem_width;
+    float width;
+
+    if (sampling != DWRITE_GLYPH_BBOX_GRAYSCALE_SYMMETRIC || gridfit || transformed ||
+            !FT_Get_CFF_Standard_Vertical_Width(face, &stem_width, &units_per_em))
+        return -1;
+
+    width = emsize * (stem_width > 0 ? (float)stem_width / units_per_em : 52.0f / 1024.0f);
+    if (width <= 0.5f)
+        return 8;
+    if (width < 1.0f)
+        return 8.5f - (width - 0.5f) * 6.0f;
+    if (width <= 1.75f)
+        return 5;
+    if (width < 2.25f)
+        return 5.5f - (width - 1.75f) * 10.0f;
+    return 0;
+#else
+    return -1;
+#endif
+}
+
+static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bbox_params *params,
+        struct dwrite_sample_grid grid, BOOL transformed, int darkening)
+{
+    BOOL cff_downsampled = use_cff_downsampled_origin(params->rounding, params->glyph_image_formats, transformed);
+    BOOL cff_symmetric = darkening >= 0;
+    BOOL apply_x_phase = cff_downsampled || cff_symmetric;
+    BOOL apply_y_phase = (cff_downsampled && !params->gridfit) || cff_symmetric;
+    unsigned int phase_count = cff_symmetric ? 4 : 2;
+    unsigned int x_phase = apply_x_phase ? params->offset_x * phase_count + 0.5f : 0;
+    unsigned int y_phase = apply_y_phase ? params->offset_y * phase_count + 0.5f : 0;
     LONGLONG left, top, right, bottom;
-    LONG x_phase = cff_origin ? params->offset_x * 2.0f + 0.5f : 0;
-    LONG y_phase = cff_y_extent ? params->offset_y * 2.0f + 0.5f : 0;
     FT_Outline *outline;
     FT_BBox bbox;
 
-    if (!prepare_sampled_glyph(glyph, cff_origin ? 0.0f : params->offset_x,
-            cff_y_extent ? 0.0f : params->offset_y, grid, FALSE, cff_origin, NULL))
+    if (!prepare_sampled_glyph(glyph, apply_x_phase ? 0.0f : params->offset_x,
+            apply_y_phase ? 0.0f : params->offset_y, grid, FALSE, cff_downsampled, NULL))
         return STATUS_UNSUCCESSFUL;
 
     outline = &((FT_OutlineGlyph)glyph)->outline;
@@ -1189,10 +1220,12 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
         right = 64ll * floor_divide(right + 32, 64);
         bottom = 64ll * floor_divide(bottom + 32, 64);
     }
-    SetRect(params->bbox, floor_divide(left - grid.padding * 64, grid.horizontal * 64) + x_phase / 2,
-            floor_divide(top, grid.vertical * 64) + y_phase / 2,
-            -floor_divide(-right - grid.padding * 64, grid.horizontal * 64) + (x_phase + 1) / 2,
-            -floor_divide(-bottom, grid.vertical * 64) + (y_phase + 1) / 2);
+    SetRect(params->bbox, floor_divide(left - grid.padding * 64, grid.horizontal * 64) + x_phase / phase_count,
+            floor_divide(top, grid.vertical * 64) + y_phase / phase_count,
+            -floor_divide(-right - grid.padding * 64, grid.horizontal * 64) + (x_phase + phase_count - 1) / phase_count,
+            -floor_divide(-bottom, grid.vertical * 64) + (y_phase + phase_count - 1) / phase_count);
+    if (darkening > 0 && ((x_phase + 1) & 3) < 2)
+        ++params->bbox->right;
     return STATUS_SUCCESS;
 }
 
@@ -1264,7 +1297,9 @@ static NTSTATUS get_glyph_bbox(void *args)
 
     if (grid.horizontal)
     {
-        NTSTATUS status = get_sampled_glyph_bbox(glyph, params, grid, needs_transform);
+        int darkening = get_cff_grayscale_darkening(face, params->rounding,
+                params->gridfit, needs_transform, params->emsize);
+        NTSTATUS status = get_sampled_glyph_bbox(glyph, params, grid, needs_transform, darkening);
 
         pFT_Done_Glyph(glyph);
         return status;
@@ -1455,8 +1490,24 @@ static void downsample_glyph(const FT_Bitmap *bitmap, unsigned int phase)
     }
 }
 
+static void darken_grayscale_row(BYTE *row, unsigned int width, unsigned int columns)
+{
+    unsigned int x, remaining = 0;
+
+    for (x = 0; x < width; ++x)
+    {
+        if (row[x])
+            remaining = columns;
+        else if (remaining)
+        {
+            row[x] = 255;
+            --remaining;
+        }
+    }
+}
+
 static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params *params, FT_Glyph glyph,
-        BOOL transformed)
+        BOOL transformed, int darkening)
 {
     const RECT *bbox = &params->bbox;
     struct dwrite_sample_grid grid = dwrite_get_sample_grid(params->sampling);
@@ -1465,6 +1516,7 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     FT_Outline *outline;
     FT_Bitmap bitmap = {0};
     unsigned int y, phase = 0;
+    unsigned int y_origin = darkening > 0 ? params->offset_y * grid.vertical + 0.5f : 0;
 
     if (dx < LONG_MIN || dx > LONG_MAX || dy < LONG_MIN || dy > LONG_MAX)
         return STATUS_UNSUCCESSFUL;
@@ -1498,6 +1550,13 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
 
             while (x--)
                 row[x] = row[x / 8] & (0x80 >> (x % 8)) ? 255 : 0;
+            if (darkening > 0)
+            {
+                unsigned int columns = darkening / 4 + (((y - y_origin) & 3) < darkening % 4);
+
+                if (columns)
+                    darken_grayscale_row(row, bitmap.width, columns);
+            }
         }
     }
     if (grid.downsampled)
@@ -1538,7 +1597,12 @@ static NTSTATUS get_glyph_bitmap(void *args)
         }
 
         if (params->sampling)
-            status = freetype_get_sampled_glyph_bitmap(params, glyph, needs_transform);
+        {
+            int darkening = get_cff_grayscale_darkening(face, params->sampling,
+                    params->gridfit, needs_transform, params->emsize);
+
+            status = freetype_get_sampled_glyph_bitmap(params, glyph, needs_transform, darkening);
+        }
         else
         {
             translate_glyph(glyph, params->offset_x, params->offset_y);
