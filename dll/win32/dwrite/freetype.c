@@ -1309,6 +1309,18 @@ static NTSTATUS get_glyph_advance(void *args)
     if (!freetype_set_face_size(face, params->emsize))
         return STATUS_UNSUCCESSFUL;
 
+    if (params->mode == DWRITE_GLYPH_ADVANCE_HINT_DELTA)
+    {
+#ifdef __REACTOS__
+        FT_Int32 flags = FT_LOAD_NO_AUTOHINT | FT_LOAD_TARGET_MONO | FT_LOAD_NO_BITMAP | FT_LOAD_NO_SVG |
+                FT_LOAD_COMPUTE_METRICS | FT_LOAD_TT_HINT_ADVANCE_DELTA;
+
+        if (!pFT_Load_Glyph(face, params->glyph, flags))
+            *params->advance = face->glyph->advance.x;
+#endif
+        return STATUS_SUCCESS;
+    }
+
     if (!pFT_Load_Glyph(face, params->glyph, params->mode == DWRITE_MEASURING_MODE_NATURAL ? FT_LOAD_NO_HINTING : FT_LOAD_NO_AUTOHINT))
     {
         FT_Fixed advance;

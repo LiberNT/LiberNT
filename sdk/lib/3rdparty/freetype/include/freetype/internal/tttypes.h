@@ -1798,6 +1798,9 @@ FT_BEGIN_HEADER
     FT_Bool          linear_def;
     FT_Vector        pp1;
     FT_Vector        pp2;
+#ifdef __REACTOS__
+    FT_Pos           hint_advance_delta;
+#endif
 
     /* the zone where we load our glyphs */
     TT_GlyphZoneRec  base;

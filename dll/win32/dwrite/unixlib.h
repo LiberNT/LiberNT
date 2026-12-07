@@ -57,6 +57,8 @@ struct get_glyph_count_params
     unsigned int *count;
 };
 
+#define DWRITE_GLYPH_ADVANCE_HINT_DELTA 3
+
 struct get_glyph_advance_params
 {
     UINT64 object;
