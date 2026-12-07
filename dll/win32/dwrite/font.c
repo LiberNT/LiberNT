@@ -2050,6 +2050,11 @@ static HRESULT WINAPI dwritefontface1_GetGdiCompatibleGlyphAdvances(IDWriteFontF
         return S_OK;
     }
 
+    if (!is_sideways && fontface->has_hvar && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE) &&
+            em_size == fontface->metrics.designUnitsPerEm && ppdip == 1.0f &&
+            (!transform || (transform->m11 == 1.0f && transform->m22 == 1.0f && !transform->m12 && !transform->m21)))
+        return dwritefontface1_GetDesignGlyphAdvances(iface, glyph_count, glyphs, advances, FALSE);
+
     measuring_mode = use_gdi_natural ? DWRITE_MEASURING_MODE_GDI_NATURAL : DWRITE_MEASURING_MODE_GDI_CLASSIC;
     size = em_size * (ppdip * fontface_get_gdi_transform_scale(transform, FALSE, is_sideways ? &nonuniform : NULL));
 
