@@ -1816,6 +1816,10 @@ static HRESULT WINAPI dwritefactory3_CreateGlyphRunAnalysis(IDWriteFactory7 *ifa
     TRACE("%p, %p, %p, %d, %d, %d, %d, %.8e, %.8e, %p.\n", iface, run, transform, rendering_mode, measuring_mode,
         gridfit_mode, aa_mode, originX, originY, analysis);
 
+    if (rendering_mode == DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED &&
+            aa_mode == DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE)
+        rendering_mode = DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC;
+
     return factory_create_glyphrun_analysis(run, transform, rendering_mode, measuring_mode, gridfit_mode,
         aa_mode, originX, originY, analysis);
 }
