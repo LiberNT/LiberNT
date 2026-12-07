@@ -1813,8 +1813,19 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         SCALE_METRIC(bottomSideBearing);
         if (use_design_origin && (fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE))
         {
-            ret->advanceHeight = original.design.advanceHeight;
-            ret->verticalOriginY = original.design.verticalOriginY;
+            design = original.design;
+            if (original.has_vertical_metrics)
+            {
+                if (is_sideways && (fontface->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE))
+                {
+                    hr = dwritefontface_GetDesignGlyphMetrics(iface, glyphs + i, 1, &design, TRUE);
+                    if (FAILED(hr)) break;
+                }
+                ret->topSideBearing = design.topSideBearing;
+                ret->bottomSideBearing = design.bottomSideBearing;
+            }
+            ret->advanceHeight = design.advanceHeight;
+            ret->verticalOriginY = design.verticalOriginY;
         }
         else if (!cff && original.has_vertical_metrics && height_size > 0.0f && isfinite(height_size) &&
                 fontface->metrics.designUnitsPerEm)
