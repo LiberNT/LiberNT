@@ -36,8 +36,16 @@ CheckAddressRange(PFN_MAP_VIEW_OF_FILE3 pMapViewOfFile3, PFN_UNMAP_VIEW_OF_FILE2
     PUCHAR View;
 
     Anchor = (ULONG_PTR)GetModuleHandleW(NULL) & ~(ULONG_PTR)0xFFFF;
-    Lowest = Anchor - (ULONG_PTR)RANGE_HALF;
-    Highest = Anchor + (ULONG_PTR)RANGE_HALF - 1;
+    if (Anchor >= (ULONG_PTR)RANGE_HALF)
+    {
+        Lowest = Anchor - (ULONG_PTR)RANGE_HALF;
+        Highest = Anchor + (ULONG_PTR)RANGE_HALF - 1;
+    }
+    else
+    {
+        Lowest = (ULONG_PTR)RANGE_HALF / 4;
+        Highest = Lowest + (ULONG_PTR)RANGE_HALF - 1;
+    }
     Requirements.LowestStartingAddress = (PVOID)Lowest;
     Requirements.HighestEndingAddress = (PVOID)Highest;
     Parameter.Type = MemExtendedParameterAddressRequirements;
@@ -45,11 +53,12 @@ CheckAddressRange(PFN_MAP_VIEW_OF_FILE3 pMapViewOfFile3, PFN_UNMAP_VIEW_OF_FILE2
 
     SetLastError(0xdeadbeef);
     View = pMapViewOfFile3(Section, Process, NULL, 0, 0x10000, 0, PAGE_READONLY, &Parameter, 1);
-    ok(View != NULL, "%s: range %Ix-%Ix not mapped, error %lu\n", Which, Lowest, Highest, GetLastError());
+    ok(View != NULL, "%s: range %p-%p not mapped, error %lu\n", Which, (PVOID)Lowest, (PVOID)Highest,
+       GetLastError());
     if (!View)
         return;
     ok((ULONG_PTR)View >= Lowest && (ULONG_PTR)View + 0x10000 - 1 <= Highest,
-       "%s: view %p outside %Ix-%Ix\n", Which, View, Lowest, Highest);
+       "%s: view %p outside %p-%p\n", Which, View, (PVOID)Lowest, (PVOID)Highest);
     ok(VirtualQueryEx(Process, View, &Info, sizeof(Info)) == sizeof(Info), "%s: VirtualQueryEx failed %lu\n",
        Which, GetLastError());
     ok(Info.AllocationBase == View, "%s: allocation base %p, view %p\n", Which, Info.AllocationBase, View);
@@ -65,6 +74,23 @@ CheckAddressRange(PFN_MAP_VIEW_OF_FILE3 pMapViewOfFile3, PFN_UNMAP_VIEW_OF_FILE2
         pUnmapViewOfFile2(Process, View, 0);
 }
 
+static
+void
+CheckNtdllExports(void)
+{
+    static const PCSTR Names[] =
+    {
+        "NtAllocateVirtualMemoryEx", "ZwAllocateVirtualMemoryEx",
+        "NtMapViewOfSectionEx", "ZwMapViewOfSectionEx",
+        "NtUnmapViewOfSectionEx", "ZwUnmapViewOfSectionEx",
+    };
+    HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll");
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Names); i++)
+        ok(GetProcAddress(Ntdll, Names[i]) != NULL, "ntdll does not export %s\n", Names[i]);
+}
+
 START_TEST(MapViewOfFile3)
 {
     HMODULE KernelBase = GetModuleHandleW(L"kernelbase.dll");
@@ -78,11 +104,12 @@ START_TEST(MapViewOfFile3)
     pVirtualAlloc2 = (PFN_VIRTUAL_ALLOC2)GetProcAddress(KernelBase, "VirtualAlloc2");
     pMapViewOfFile3 = (PFN_MAP_VIEW_OF_FILE3)GetProcAddress(KernelBase, "MapViewOfFile3");
     pUnmapViewOfFile2 = (PFN_UNMAP_VIEW_OF_FILE2)GetProcAddress(KernelBase, "UnmapViewOfFile2");
+    ok(pVirtualAlloc2 != NULL, "kernelbase does not export VirtualAlloc2\n");
+    ok(pMapViewOfFile3 != NULL, "kernelbase does not export MapViewOfFile3\n");
+    ok(pUnmapViewOfFile2 != NULL, "kernelbase does not export UnmapViewOfFile2\n");
+    CheckNtdllExports();
     if (!pVirtualAlloc2 || !pMapViewOfFile3 || !pUnmapViewOfFile2)
-    {
-        skip("placeholder functions are missing\n");
         return;
-    }
 
     Section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, SECTION_SIZE, NULL);
     ok(Section != NULL, "CreateFileMappingW failed %lu\n", GetLastError());

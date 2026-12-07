@@ -156,8 +156,6 @@ QueryVirtualMemoryInformation(
     return TRUE;
 }
 
-#ifdef _WIN64
-
 PVOID
 WINAPI
 MapViewOfFile3(
@@ -214,5 +212,3 @@ UnmapViewOfFile2(
 
     return TRUE;
 }
-
-#endif
