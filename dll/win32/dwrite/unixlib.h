@@ -109,6 +109,7 @@ struct get_glyph_bitmap_params
 struct dwrite_glyph_metrics
 {
     DWRITE_GLYPH_METRICS design;
+    INT32 gdi_advance_width;
     INT32 gdi_top_side_bearing;
     INT32 gdi_bottom_side_bearing;
     UINT32 gdi_advance_height;

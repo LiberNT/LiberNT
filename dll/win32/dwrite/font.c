@@ -1575,7 +1575,7 @@ static BOOL fontface_has_gdi_affine_transform(const DWRITE_MATRIX *transform)
             isfinite(transform->m21) && isfinite(transform->m22);
 }
 
-static double fontface_scale_gdi_vertical_metric(double metric, float ppem, unsigned int upem)
+static double fontface_scale_gdi_metric(double metric, float ppem, unsigned int upem)
 {
     return floor(metric * ppem * 64.0 / upem + 0.5) / 64.0;
 }
@@ -1621,6 +1621,17 @@ static int fontface_get_gdi_design_advance(struct dwrite_fontface *fontface, DWR
     return fontface_convert_gdi_metric(advance, ppem, fontface->metrics.designUnitsPerEm);
 }
 
+static INT32 fontface_get_sheared_gdi_width(struct dwrite_fontface *fontface, float size, INT32 advance)
+{
+    unsigned int upem = fontface->metrics.designUnitsPerEm;
+    float scaler_ppem = fontface->force_integer_ppem ? fontface_get_gdi_ppem(size) : size;
+    double pixels = floor(fontface_scale_gdi_metric(advance, scaler_ppem, upem) * 16.0 + 0.5) / 16.0;
+
+    if (pixels && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
+        ++pixels;
+    return fontface_convert_gdi_metric(pixels, size, upem);
+}
+
 static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, float size, UINT32 height,
         BOOL nonuniform, double *pixel_advance)
 {
@@ -1630,7 +1641,7 @@ static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, f
     double advance;
 
     if (!ppem || !isfinite(ppem) || !upem) return 0;
-    advance = ceil(fontface_scale_gdi_vertical_metric(height, scaler_ppem, upem) - 0.5);
+    advance = ceil(fontface_scale_gdi_metric(height, scaler_ppem, upem) - 0.5);
     if (advance && (fontface->simulations & DWRITE_FONT_SIMULATIONS_BOLD))
         ++advance;
     if (pixel_advance) *pixel_advance = advance;
@@ -1643,7 +1654,7 @@ static INT32 fontface_get_gdi_vertical_origin(struct dwrite_fontface *fontface, 
     unsigned int upem = fontface->metrics.designUnitsPerEm;
     float ppem = nonuniform ? size : fontface_get_gdi_ppem(size);
     float scaler_ppem = nonuniform && fontface->force_integer_ppem ? fontface_get_gdi_ppem(size) : ppem;
-    double pixels = floor(fontface_scale_gdi_vertical_metric(origin, scaler_ppem, upem) + 0.5);
+    double pixels = floor(fontface_scale_gdi_metric(origin, scaler_ppem, upem) + 0.5);
 
     if (fit_metrics && ppem >= 1.0f)
     {
@@ -1753,7 +1764,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
 {
     struct dwrite_fontface *fontface = impl_from_IDWriteFontFace7(iface);
     DWRITE_MEASURING_MODE mode;
-    FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f, sheared_height_size = 0.0f;
+    FLOAT scale_x, scale_y, scale, size, advance_size, height_size = 0.0f;
+    FLOAT sheared_height_size = 0.0f, sheared_width_size = 0.0f;
     BOOL use_design_origin, use_cff_design_metrics, use_cff_simulated_metrics, use_cff_advance, fit_bearings;
     BOOL nonuniform = FALSE;
     BOOL cff = !!(fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF);
@@ -1785,7 +1797,12 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
     }
     else if (m && ((m->m12 == 0.0f) != (m->m21 == 0.0f)) && isfinite(m->m12) && isfinite(m->m21) &&
             m->m11 > 0.0f && m->m22 > 0.0f && isfinite(m->m11) && isfinite(m->m22))
+    {
         sheared_height_size = emSize * (ppdip * (is_sideways ? m->m11 : m->m22));
+        if ((fontface->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE) &&
+                (is_sideways ? m->m21 : m->m12))
+            sheared_width_size = emSize * (ppdip * (is_sideways ? m->m22 : m->m11));
+    }
     scale = size / fontface->metrics.designUnitsPerEm;
     mode = use_gdi_natural ? DWRITE_MEASURING_MODE_GDI_NATURAL : DWRITE_MEASURING_MODE_GDI_CLASSIC;
 
@@ -1803,6 +1820,8 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
 
         if (use_cff_advance)
             ret->advanceWidth = fontface_get_cff_gdi_advance(fontface, glyphs[i], use_design_origin);
+        else if (sheared_width_size > 0.0f && isfinite(sheared_width_size) && fontface->metrics.designUnitsPerEm)
+            ret->advanceWidth = fontface_get_sheared_gdi_width(fontface, sheared_width_size, original.gdi_advance_width);
         else
             ret->advanceWidth = fontface_get_gdi_design_advance(fontface, mode, advance_size, glyphs[i], is_sideways);
 
