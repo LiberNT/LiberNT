@@ -10792,6 +10792,7 @@ static void check_variable_composite_vertical_metrics(IDWriteFontResource *resou
 {
     static const UINT16 glyphs[] = {2, 4, 6};
     static const INT32 widths[] = {520, 550, 580};
+    static const INT32 gdi_at_80_ppem[][2] = {{525, 538}, {550, 563}, {575, 587}};
     static const INT32 hvar_advances[][3] = {{700, 640, 720}, {765, 640, 773}, {830, 640, 825}};
     static const struct
     {
@@ -10920,6 +10921,27 @@ static void check_variable_composite_vertical_metrics(IDWriteFontResource *resou
                                     index, position, bold, natural, sample, i, advances[i], expected_width);
                         }
                 }
+
+            for (natural = 0; natural < 2; ++natural)
+            {
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphAdvances(face, 80.0f, 1.0f, NULL, natural,
+                        FALSE, ARRAY_SIZE(glyphs), glyphs, advances);
+                ok(hr == S_OK, "Reading fractional variable GDI advances returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                        ok(advances[i] == gdi_at_80_ppem[position][bold],
+                                "Fractional variable GDI advance %u/%u/%u/%u/%u was %d, expected %d.\n",
+                                index, position, bold, natural, i, advances[i], gdi_at_80_ppem[position][bold]);
+
+                hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, 80.0f, 1.0f, NULL, natural,
+                        glyphs, ARRAY_SIZE(glyphs), metrics, FALSE);
+                ok(hr == S_OK, "Reading fractional variable GDI glyph metrics returned %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                        ok(metrics[i].advanceWidth == gdi_at_80_ppem[position][bold],
+                                "Fractional variable GDI width %u/%u/%u/%u/%u was %u, expected %d.\n",
+                                index, position, bold, natural, i, metrics[i].advanceWidth, gdi_at_80_ppem[position][bold]);
+            }
 
             IDWriteFontFace5_Release(face);
         }
