@@ -95,6 +95,7 @@ struct video_decoder
     const GUID *const *output_types;
 
     UINT64 sample_time;
+    BOOL restart_sample_time;
     IMFMediaType *input_type;
     MFT_INPUT_STREAM_INFO input_info;
     IMFMediaType *output_type;
@@ -727,6 +728,7 @@ static HRESULT WINAPI transform_SetInputType(IMFTransform *iface, DWORD id, IMFM
         wg_transform_destroy(decoder->wg_transform);
         decoder->wg_transform = 0;
     }
+    decoder->sample_time = -1;
     return S_OK;
 }
 
@@ -904,7 +906,10 @@ static HRESULT WINAPI transform_ProcessMessage(IMFTransform *iface, MFT_MESSAGE_
         return S_OK;
 
     case MFT_MESSAGE_COMMAND_DRAIN:
-        return decoder->wg_transform ? wg_transform_drain(decoder->wg_transform) : MF_E_TRANSFORM_TYPE_NOT_SET;
+        if (!decoder->wg_transform)
+            return MF_E_TRANSFORM_TYPE_NOT_SET;
+        decoder->restart_sample_time = TRUE;
+        return wg_transform_drain(decoder->wg_transform);
 
     case MFT_MESSAGE_COMMAND_FLUSH:
         return decoder->wg_transform ? wg_transform_flush(decoder->wg_transform) : MF_E_TRANSFORM_TYPE_NOT_SET;
@@ -928,8 +933,10 @@ static HRESULT WINAPI transform_ProcessInput(IMFTransform *iface, DWORD id, IMFS
     if (!decoder->wg_transform)
         return MF_E_TRANSFORM_TYPE_NOT_SET;
 
-    if (decoder->sample_time == -1 && FAILED(IMFSample_GetSampleTime(sample, (LONGLONG *)&decoder->sample_time)))
+    if ((decoder->sample_time == -1 || decoder->restart_sample_time)
+            && FAILED(IMFSample_GetSampleTime(sample, (LONGLONG *)&decoder->sample_time)))
         decoder->sample_time = 0;
+    decoder->restart_sample_time = FALSE;
 
     if (!decoder->previous_stride)
         set_previous_stride(decoder);
