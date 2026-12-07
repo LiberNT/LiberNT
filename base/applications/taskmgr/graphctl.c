@@ -134,6 +134,15 @@ GraphCtrl_Dispose(PTM_GRAPH_CONTROL inst)
 
     if (inst->hbmGraph)
         DeleteObject(inst->hbmGraph);
+
+    inst->CpuBuffer = NULL;
+    inst->PointBuffer = NULL;
+    inst->hdcGraph = NULL;
+    inst->hPenGrid = NULL;
+    inst->hPen0 = NULL;
+    inst->hPen1 = NULL;
+    inst->hBrushBack = NULL;
+    inst->hbmGraph = NULL;
 }
 
 void

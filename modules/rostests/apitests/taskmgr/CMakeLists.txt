@@ -5,8 +5,12 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
 add_executable(taskmgr_apitest
+    ${REACTOS_SOURCE_DIR}/base/applications/taskmgr/graphctl.c
     cpuhistory.c
+    graphcontrol.c
     testlist.c)
+
+target_compile_definitions(taskmgr_apitest PRIVATE UNICODE _UNICODE)
 
 target_include_directories(taskmgr_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/taskmgr)
 set_module_type(taskmgr_apitest win32cui)
