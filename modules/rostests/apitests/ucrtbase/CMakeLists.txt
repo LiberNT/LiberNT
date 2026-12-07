@@ -27,6 +27,7 @@ list(APPEND SOURCE
     mbstring_kanabyteclass.c
     mbstring_leadtrail.c
     mbstring_mbctype.c
+    mbstring_plainbyteclass.c
     mbstring_stringtype.c
     wcsupr_s.c
     complex_math.c
