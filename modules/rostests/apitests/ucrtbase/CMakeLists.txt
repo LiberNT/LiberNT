@@ -24,6 +24,7 @@ list(APPEND SOURCE
     mbstring_nicollate.c
     mbstring_nbicollate.c
     mbstring_byteclass.c
+    mbstring_kanabyteclass.c
     mbstring_leadtrail.c
     mbstring_mbctype.c
     mbstring_stringtype.c

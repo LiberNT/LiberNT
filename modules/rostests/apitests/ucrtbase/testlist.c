@@ -18,6 +18,7 @@ extern void func_mbstring_nbicollate(void);
 
 
 extern void func_mbstring_byteclass(void);
+extern void func_mbstring_kanabyteclass(void);
 extern void func_mbstring_leadtrail(void);
 extern void func_mbstring_mbctype(void);
 extern void func_mbstring_stringtype(void);
@@ -310,6 +311,7 @@ const struct test winetest_testlist[] =
 
 
     { "mbstring_byteclass", func_mbstring_byteclass },
+    { "mbstring_kanabyteclass", func_mbstring_kanabyteclass },
     { "mbstring_leadtrail", func_mbstring_leadtrail },
     { "mbstring_mbctype", func_mbstring_mbctype },
     { "mbstring_stringtype", func_mbstring_stringtype },
