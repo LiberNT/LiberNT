@@ -11688,6 +11688,45 @@ static void check_gdi_sheared_origin_offset(IDWriteFontFace *face, unsigned int 
             }
 }
 
+static void check_scaled_gdi_shear_origins(IDWriteFontFace *face, unsigned int variant)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {0.5f, 0.0f, 0.375f, 0.5f, 0.0f, 0.0f},
+        {0.5f, 0.375f, 0.0f, 0.5f, 0.0f, 0.0f},
+        {2.0f, 0.0f, -0.375f, 2.0f, 0.0f, 0.0f},
+        {2.0f, -0.375f, 0.0f, 2.0f, 0.0f, 0.0f},
+    };
+    static const UINT32 characters[] = {'A', 'B', 'C', 'D'};
+    static const INT32 origins[][4][ARRAY_SIZE(characters)] =
+    {
+        {{632, 843, 843, 1}, {632, 842, 842, 0}, {631, 736, 736, 0}, {632, 737, 737, 0}},
+        {{433, 864, 864, 2}, {431, 862, 862, 0}, {647, 754, 754, 0}, {647, 755, 755, 0}},
+    };
+    UINT16 glyphs[ARRAY_SIZE(characters)];
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(characters)];
+    unsigned int i, natural, matrix;
+    HRESULT hr;
+
+    hr = IDWriteFontFace_GetGlyphIndices(face, characters, ARRAY_SIZE(characters), glyphs);
+    ok(hr == S_OK, "Reading the scaled GDI shear glyph indices returned %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (natural = 0; natural < 2; ++natural)
+        for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+        {
+            hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, 9.5f, 1.0f, &transforms[matrix],
+                    natural, glyphs, ARRAY_SIZE(glyphs), metrics, TRUE);
+            ok(hr == S_OK, "Reading scaled GDI shear origins %u/%u/%u returned %#lx.\n",
+                    variant, natural, matrix, hr);
+            if (FAILED(hr)) continue;
+            for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                ok(metrics[i].verticalOriginY == origins[variant][matrix][i],
+                        "Scaled GDI shear origin %u/%u/%u/%u was %d, expected %d.\n",
+                        variant, natural, matrix, i, metrics[i].verticalOriginY, origins[variant][matrix][i]);
+        }
+}
+
 static void test_sideways_gdi_bearings(void)
 {
     static const struct sideways_bearings
@@ -11776,6 +11815,7 @@ static void test_sideways_gdi_bearings(void)
             check_sheared_gdi_width(face, i, bold);
             check_gdi_width_grid(face, i, bold);
             check_gdi_sheared_origin_offset(face, i);
+            check_scaled_gdi_shear_origins(face, i);
             if (!i) check_sheared_sideways_gdi_origins(face, bold);
             IDWriteFontFace_Release(face);
         }

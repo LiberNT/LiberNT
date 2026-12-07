@@ -1661,7 +1661,7 @@ static int fontface_get_gdi_vertical_advance(struct dwrite_fontface *fontface, f
 }
 
 static double fontface_get_sheared_gdi_origin_offset(struct dwrite_fontface *fontface, float width_size,
-        INT32 width, float shear)
+        INT32 width, double shear)
 {
     float scaler_ppem = fontface->force_integer_ppem ? fontface_get_gdi_ppem(width_size) : width_size;
     double center = fontface_scale_gdi_metric(width / 2, scaler_ppem, fontface->metrics.designUnitsPerEm);
@@ -1917,9 +1917,16 @@ static HRESULT WINAPI dwritefontface_GetGdiCompatibleGlyphMetrics(IDWriteFontFac
         {
             double origin_offset = 0.0;
 
-            if (m->m21 && m->m11 == 1.0f && m->m22 == 1.0f && fitted_width_size > 0.0f && isfinite(fitted_width_size))
-                origin_offset = fontface_get_sheared_gdi_origin_offset(fontface, fitted_width_size,
-                        original.gdi_advance_width, m->m21);
+            if (m->m21 && m->m11 == m->m22 && fitted_width_size > 0.0f && isfinite(fitted_width_size))
+            {
+                double shear = (double)m->m21 / m->m22;
+                double fixed_shear = shear * 65536.0;
+
+                if (m->m11 == 1.0f || (!fontface->instructed_advance &&
+                        fixed_shear >= INT32_MIN && fixed_shear <= INT32_MAX && floor(fixed_shear) == fixed_shear))
+                    origin_offset = fontface_get_sheared_gdi_origin_offset(fontface, fitted_width_size,
+                            original.gdi_advance_width, shear);
+            }
             ret->verticalOriginY = fontface_get_gdi_vertical_origin(fontface, sheared_height_size, glyphs[i],
                     design.verticalOriginY, TRUE, advance, origin_offset, TRUE, m,
                     fit_bearings && (!m->m21 || sheared_height_size == fontface->metrics.designUnitsPerEm) ? ret : NULL);
