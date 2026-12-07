@@ -1101,7 +1101,7 @@ WSAStringToAddressA(IN LPSTR AddressString,
     PTCATALOG Catalog;
     PTCATALOG_ENTRY CatalogEntry;
     LPWSTR UnicodeString;
-    DWORD Length = (DWORD)strlen(AddressString) + 1;
+    DWORD Length;
 
     DPRINT("WSAStringToAddressA: %s\n", AddressString);
 
@@ -1112,6 +1112,13 @@ WSAStringToAddressA(IN LPSTR AddressString,
         SetLastError(ErrorCode);
         return SOCKET_ERROR;
     }
+
+    if (!AddressString)
+    {
+        SetLastError(WSAEFAULT);
+        return SOCKET_ERROR;
+    }
+    Length = (DWORD)strlen(AddressString) + 1;
 
     /* Allocate the unicode string */
     UnicodeString = HeapAlloc(WsSockHeap, 0, Length * 2);

@@ -4385,130 +4385,61 @@ WSPStringToAddress(IN LPWSTR AddressString,
                    IN OUT LPINT lpAddressLength,
                    OUT LPINT lpErrno)
 {
-    int numdots = 0;
-    USHORT port;
-    ULONG inetaddr;
-    LONG ip_part;
-    LPWSTR *bp = NULL;
     SOCKADDR_IN *sockaddr;
 
     if (!lpAddressLength || !lpAddress || !AddressString)
     {
-        if (lpErrno) *lpErrno = WSAEINVAL;
+        if (lpErrno) *lpErrno = WSAEFAULT;
         return SOCKET_ERROR;
     }
 
     sockaddr = (SOCKADDR_IN *)lpAddress;
 
-    /* Set right address family */
-    if (lpProtocolInfo != NULL)
-    {
-        sockaddr->sin_family = lpProtocolInfo->iAddressFamily;
-    }
-    else
-    {
-        sockaddr->sin_family = AddressFamily;
-    }
-
-    /* Report size */
     if (AddressFamily == AF_INET)
     {
         if (*lpAddressLength < (INT)sizeof(SOCKADDR_IN))
         {
+            *lpAddressLength = sizeof(SOCKADDR_IN);
             if (lpErrno) *lpErrno = WSAEFAULT;
         }
         else
         {
-            // translate ip string to ip
-
-            /* Get ip number */
-            bp = &AddressString;
-            inetaddr = 0;
-
-            while (*bp < &AddressString[wcslen(AddressString)])
-            {
-                ip_part = wcstol(*bp, bp, 10);
-                /* ip part number should be in range 0-255 */
-                if (ip_part < 0 || ip_part > 255)
-                {
-                    if (lpErrno) *lpErrno = WSAEINVAL;
-                    return SOCKET_ERROR;
-                }
-                inetaddr = (inetaddr << 8) + ip_part;
-                /* we end on string end or port separator */
-                if ((*bp)[0] == 0 || (*bp)[0] == L':')
-                    break;
-                /* ip parts are dot separated. verify it */
-                if ((*bp)[0] != L'.')
-                {
-                    if (lpErrno) *lpErrno = WSAEINVAL;
-                    return SOCKET_ERROR;
-                }
-                /* count the dots */
-                numdots++;
-                /* move over the dot to next ip part */
-                (*bp)++;
-            }
-
-            /* check dots count */
-            if (numdots != 3)
+            memset(sockaddr, 0, sizeof(*sockaddr));
+            if (!NT_SUCCESS(RtlIpv4StringToAddressExW(AddressString, FALSE, &sockaddr->sin_addr, &sockaddr->sin_port)))
             {
                 if (lpErrno) *lpErrno = WSAEINVAL;
-                return SOCKET_ERROR;
-            }
-
-            /* Get port number */
-            if ((*bp)[0] == L':')
-            {
-                /* move over the column to port part */
-                (*bp)++;
-                /* next char should be numeric */
-                if ((*bp)[0] < L'0' || (*bp)[0] > L'9')
-                {
-                    if (lpErrno) *lpErrno = WSAEINVAL;
-                    return SOCKET_ERROR;
-                }
-                port = wcstol(*bp, bp, 10);
             }
             else
             {
-                port = 0;
+                if (lpErrno) *lpErrno = NO_ERROR;
+                *lpAddressLength = sizeof(SOCKADDR_IN);
+                sockaddr->sin_family = AF_INET;
             }
-
-            if (lpErrno) *lpErrno = NO_ERROR;
-            /* rest sockaddr.sin_addr.s_addr
-            for we need to be sure it is zero when we come to while */
-            *lpAddressLength = sizeof(*sockaddr);
-            memset(lpAddress, 0, sizeof(*sockaddr));
-            sockaddr->sin_family = AF_INET;
-            sockaddr->sin_addr.s_addr = htonl(inetaddr);
-            sockaddr->sin_port = htons(port);
         }
     }
     else if (AddressFamily == AF_INET6)
     {
         SOCKADDR_IN6 *Address6 = (SOCKADDR_IN6 *)lpAddress;
-        IN6_ADDR Address;
-        ULONG ScopeId;
-        USHORT Port;
 
         if (*lpAddressLength < (INT)sizeof(SOCKADDR_IN6))
         {
+            *lpAddressLength = sizeof(SOCKADDR_IN6);
             if (lpErrno) *lpErrno = WSAEFAULT;
-        }
-        else if (!NT_SUCCESS(RtlIpv6StringToAddressExW(AddressString, &Address, &ScopeId, &Port)))
-        {
-            if (lpErrno) *lpErrno = WSAEINVAL;
         }
         else
         {
-            if (lpErrno) *lpErrno = NO_ERROR;
-            *lpAddressLength = sizeof(SOCKADDR_IN6);
             memset(Address6, 0, sizeof(*Address6));
-            Address6->sin6_family = AF_INET6;
-            Address6->sin6_addr = Address;
-            Address6->sin6_scope_id = ScopeId;
-            Address6->sin6_port = Port;
+            if (!NT_SUCCESS(RtlIpv6StringToAddressExW(AddressString, &Address6->sin6_addr, &Address6->sin6_scope_id,
+                                                      &Address6->sin6_port)))
+            {
+                if (lpErrno) *lpErrno = WSAEINVAL;
+            }
+            else
+            {
+                if (lpErrno) *lpErrno = NO_ERROR;
+                *lpAddressLength = sizeof(SOCKADDR_IN6);
+                Address6->sin6_family = AF_INET6;
+            }
         }
     }
     else
