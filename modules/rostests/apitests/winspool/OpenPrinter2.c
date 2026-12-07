@@ -17,7 +17,7 @@
 START_TEST(OpenPrinter2)
 {
     HANDLE hPrinter;
-    PRINTER_OPTIONSW Options;
+    PRINTER_OPTIONS Options;
 
     /* Give no handle at all, this has to fail (win11: ERROR_INVALID_PARAMETER) */
     SetLastError(0xDEADBEEF);
