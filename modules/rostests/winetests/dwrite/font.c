@@ -10317,8 +10317,8 @@ static void check_cff_upright_gdi_advances(IDWriteFontFace5 *face, const UINT16 
         }
 }
 
-static void check_cff2_sideways_gdi_widths(IDWriteFontFace5 *face, const UINT16 glyphs[3],
-        const DWRITE_GLYPH_METRICS design[3], unsigned int simulation)
+static void check_cff_sideways_gdi_widths(IDWriteFontFace5 *face, const UINT16 glyphs[3],
+        const DWRITE_GLYPH_METRICS design[3], unsigned int simulation, BOOL cff2)
 {
     static const DWRITE_MATRIX transforms[] =
     {
@@ -10335,24 +10335,31 @@ static void check_cff2_sideways_gdi_widths(IDWriteFontFace5 *face, const UINT16 
             {100.0f, &transforms[2], TRUE}};
     DWRITE_GLYPH_METRICS metrics[3];
     unsigned int sample, natural, i;
+    BOOL bold = !!(simulation & DWRITE_FONT_SIMULATIONS_BOLD);
     HRESULT hr;
 
     for (sample = 0; sample < ARRAY_SIZE(cases); ++sample)
         for (natural = 0; natural < 2; ++natural)
         {
+            if (bold && (simulation & DWRITE_FONT_SIMULATIONS_OBLIQUE) && !cff2 && !cases[sample].design_bold)
+                continue;
+
             hr = IDWriteFontFace5_GetGdiCompatibleGlyphMetrics(face, cases[sample].size, 1.0f, cases[sample].transform,
                     natural, glyphs, ARRAY_SIZE(metrics), metrics, TRUE);
-            ok(hr == S_OK, "Reading sideways CFF2 GDI widths returned %#lx.\n", hr);
+            ok(hr == S_OK, "Reading sideways CFF GDI widths returned %#lx.\n", hr);
             if (FAILED(hr)) continue;
 
             for (i = 0; i < ARRAY_SIZE(metrics); ++i)
             {
                 UINT32 expected = design[i].advanceWidth;
 
-                if (i && (simulation & DWRITE_FONT_SIMULATIONS_BOLD) && !cases[sample].design_bold)
-                    expected -= 20;
-                ok(metrics[i].advanceWidth == expected, "Sideways CFF2 GDI width %u/%u/%u/%u was %u, expected %u.\n",
-                        simulation, sample, natural, i, metrics[i].advanceWidth, expected);
+                if (bold && !cases[sample].design_bold)
+                {
+                    if (cff2 && i) expected -= 20;
+                    if (!cff2 && !i) expected += 20;
+                }
+                ok(metrics[i].advanceWidth == expected, "Sideways CFF GDI width %u/%u/%u/%u/%u was %u, expected %u.\n",
+                        cff2, simulation, sample, natural, i, metrics[i].advanceWidth, expected);
             }
         }
 }
@@ -10416,8 +10423,8 @@ static void check_cff_vertical_design_metrics(IDWriteFontResource *resource, BOO
             check_cff_gdi_vertical_metrics(face, glyphs, metrics, simulation, sideways);
             if (!sideways)
                 check_cff_upright_gdi_advances(face, glyphs, metrics, simulation, variable);
-            else if (variable)
-                check_cff2_sideways_gdi_widths(face, glyphs, metrics, simulation);
+            else
+                check_cff_sideways_gdi_widths(face, glyphs, metrics, simulation, variable);
         }
         IDWriteFontFace5_Release(face);
     }
