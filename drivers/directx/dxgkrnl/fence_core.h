@@ -13,6 +13,7 @@
 #define _DXGK_FENCE_CORE_H_
 
 #include <ntddk.h>
+#include <dispmprt.h>
 
 /* --- 32-bit submission fence identity -------------------------------- */
 
@@ -78,6 +79,10 @@ BOOLEAN
 DxgkMonitoredInterruptCoreAffinityMatches(
     _In_ ULONG EngineAffinity,
     _In_ ULONG PhysicalAdapterIndex);
+
+BOOLEAN
+DxgkMonitoredInterruptCoreEvaluatesFences(
+    _In_ DXGK_INTERRUPT_TYPE InterruptType);
 
 /* --- periodic monitored-fence notification lifetime ----------------- */
 
