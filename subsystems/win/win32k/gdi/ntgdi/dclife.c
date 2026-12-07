@@ -779,6 +779,21 @@ GreOpenDCW(
     return hdc;
 }
 
+static BOOL
+DC_bIsCreatedDisplayDc(HDC hdc)
+{
+    PDC pdc = DC_LockDc(hdc);
+    BOOL bDisplay;
+
+    if (pdc == NULL)
+        return FALSE;
+    bDisplay = (pdc->dctype == DCTYPE_DIRECT) &&
+               !(pdc->fs & DC_PERMANANT) &&
+               (pdc->ppdev->flFlags & PDEV_DISPLAY) != 0;
+    DC_UnlockDc(pdc);
+    return bDisplay;
+}
+
 __kernel_entry
 HDC
 APIENTRY
@@ -884,6 +899,13 @@ NtGdiOpenDCW(
                      hspool,
                      NULL, // FIXME: pDriverInfo2
                      pUMdhpdev ? &dhpdev : NULL);
+
+    if (hdc && DC_bIsCreatedDisplayDc(hdc) && !DceRegisterCreateDC(hdc))
+    {
+        IntGdiDeleteDC(hdc, TRUE);
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        hdc = NULL;
+    }
 
     /* If we got a HDC and a UM dhpdev is requested,... */
     if (hdc && pUMdhpdev)
@@ -1078,8 +1100,12 @@ NtGdiDeleteObjectApp(HANDLE hobj)
     if (GDI_HANDLE_GET_TYPE(hobj) != GDI_OBJECT_TYPE_DC)
         bResult = GreDeleteObject(hobj);
     else
+    {
+        if (DC_bIsCreatedDisplayDc(hobj))
+            DceUnregisterCreateDC(hobj);
         /* FIXME: Everything should be callback based */
         bResult = IntGdiDeleteDC(hobj, FALSE);
+    }
 
 Exit:
     if (!bResult)

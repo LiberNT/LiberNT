@@ -578,17 +578,12 @@ co_IntInitializeDesktopGraphics(VOID)
 VOID FASTCALL
 IntEndDesktopGraphics(VOID)
 {
-    PDESKTOP pdesk;
-
     if (NULL != ScreenDeviceContext)
     {  // No need to allocate a new dcattr.
         GreSetDCOwner(ScreenDeviceContext, GDI_OBJ_HMGR_POWNED);
         GreDeleteObject(ScreenDeviceContext);
         ScreenDeviceContext = NULL;
     }
-    pdesk = IntGetActiveDesktop();
-    if (pdesk != NULL)
-        IntHideDesktop(pdesk);
     IntDestroyPrimarySurface();
 }
 

@@ -606,7 +606,7 @@ MiImageRelocationBytes(
             Pages[Page] = ExAllocatePoolWithTag(PagedPool, PAGE_SIZE, 'rImM');
             if (Pages[Page] == NULL)
                 return STATUS_INSUFFICIENT_RESOURCES;
-            (VOID)MiSegmentFaultIn(Control->Segment, Page, MI_MAX_FILE_IO_PAGES - 1);
+            (VOID)MiSegmentFaultIn(Control->Segment, Page, MI_MAX_FILE_IO_PAGES - 1, NULL);
             Status = MiReadImageSegment(Control->Segment, (ULONG64)Page << PAGE_SHIFT, Pages[Page], PAGE_SIZE);
             if (!NT_SUCCESS(Status))
                 return Status;

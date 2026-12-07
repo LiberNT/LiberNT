@@ -913,7 +913,12 @@ static NTSTATUS
 DxgkpAcquirePostDisplayOwnership(
     _In_ HANDLE DeviceHandle,
     _Out_ PDXGK_DISPLAY_INFORMATION DisplayInformation,
-    _Out_opt_ PDXGK_DISPLAY_OWNERSHIP_FLAGS Flags);
+    _Out_opt_ PDXGK_DISPLAY_OWNERSHIP_FLAGS Flags,
+    _In_ BOOLEAN ClaimantDrivesOutput);
+
+static BOOLEAN
+DxgkpIsPostDisplayDevice(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 static BOOLEAN
 DxgkpShouldRegisterDisplayBridge(
@@ -921,8 +926,10 @@ DxgkpShouldRegisterDisplayBridge(
 {
     PDEVICE_OBJECT OwnerDeviceObject;
     PDXGKRNL_ADAPTER Owner;
+    DXGK_POST_DISPLAY_ROLE OwnerRole = DxgkPostDisplayRoleNone;
     BOOLEAN RegisterDisplayBridge;
     BOOLEAN TakeOverFromFallback;
+    BOOLEAN ClaimantDrivesOutput = FALSE;
 
     PAGED_CODE();
 
@@ -956,6 +963,8 @@ DxgkpShouldRegisterDisplayBridge(
                            DxgkPostDisplayCoreOutranks(DxgkpPostDisplayRole(Claimant),
                                                        DxgkpPostDisplayRole(Owner)) &&
                            DxgkAdapterHasMemoryResources(Claimant->TranslatedResources);
+    if (TakeOverFromFallback)
+        OwnerRole = DxgkpPostDisplayRole(Owner);
 
     if (OwnerDeviceObject != NULL)
         ObDereferenceObject(OwnerDeviceObject);
@@ -963,17 +972,29 @@ DxgkpShouldRegisterDisplayBridge(
 
     if (TakeOverFromFallback)
     {
+        /* TODO: an output connected after start does not move the desktop to a non-POST adapter */
+        ClaimantDrivesOutput = DxgkPnpHasConnectedVideoOutput(Claimant);
+        TakeOverFromFallback = DxgkPostDisplayCoreClaim(DxgkpIsPostDisplayDevice(Claimant),
+                                                        DxgkpPostDisplayRole(Claimant),
+                                                        ClaimantDrivesOutput,
+                                                        TRUE,
+                                                        FALSE,
+                                                        OwnerRole) != DxgkPostDisplayClaimEmpty;
+    }
+
+    if (TakeOverFromFallback)
+    {
         DXGK_DISPLAY_INFORMATION DisplayInformation;
         NTSTATUS OwnershipStatus;
 
-        /* Display ownership follows the working adapter, not HDMI presence.
-         * The bridge establishes a detached desktop when no target is lit.
-         * Keep the fallback transaction armed until its mode and surfaces
+        /* FIXME: one desktop bridge: a second adapter's output takes the whole desktop instead of extending it */
+        /* Keep the fallback transaction armed until its mode and surfaces
          * have been validated by DxgkDisplayRegister. */
         RtlZeroMemory(&DisplayInformation, sizeof(DisplayInformation));
         OwnershipStatus = DxgkpAcquirePostDisplayOwnership((HANDLE)Claimant,
                                                            &DisplayInformation,
-                                                           NULL);
+                                                           NULL,
+                                                           ClaimantDrivesOutput);
         DXGKRNL_INFO("DISPLAY_BRIDGE: adapter %p claiming POST ownership from the "
                     "basic-display fallback -> 0x%08lX (%ux%u)\n",
                     Claimant,
@@ -13089,7 +13110,8 @@ static NTSTATUS
 DxgkpAcquirePostDisplayOwnership(
     _In_ HANDLE DeviceHandle,
     _Out_ PDXGK_DISPLAY_INFORMATION DisplayInformation,
-    _Out_opt_ PDXGK_DISPLAY_OWNERSHIP_FLAGS Flags)
+    _Out_opt_ PDXGK_DISPLAY_OWNERSHIP_FLAGS Flags,
+    _In_ BOOLEAN ClaimantDrivesOutput)
 {
     PDXGKRNL_ADAPTER            Claimant;
     PDXGKRNL_ADAPTER            PreviousOwner = NULL;
@@ -13137,6 +13159,7 @@ DxgkpAcquirePostDisplayOwnership(
 
         Claim = DxgkPostDisplayCoreClaim(ClaimantOwnsFramebuffer,
                                          DxgkpPostDisplayRole(Claimant),
+                                         ClaimantDrivesOutput,
                                          Owner != NULL,
                                          Owner == Claimant,
                                          Owner != NULL ? DxgkpPostDisplayRole(Owner) :
@@ -13459,7 +13482,8 @@ DxgkCbAcquirePostDisplayOwnership(
 {
     return DxgkpAcquirePostDisplayOwnership(DeviceHandle,
                                              DisplayInformation,
-                                             NULL);
+                                             NULL,
+                                             FALSE);
 }
 
 #if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WDDM2_2)
@@ -13475,7 +13499,8 @@ DxgkCbAcquirePostDisplayOwnership2(
 
     return DxgkpAcquirePostDisplayOwnership(DeviceHandle,
                                              DisplayInformation,
-                                             Flags);
+                                             Flags,
+                                             FALSE);
 }
 #endif
 

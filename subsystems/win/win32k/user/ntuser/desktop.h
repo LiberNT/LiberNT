@@ -133,9 +133,6 @@ IntGetActiveDesktop(VOID);
 NTSTATUS FASTCALL
 co_IntShowDesktop(PDESKTOP Desktop, ULONG Width, ULONG Height, BOOL Redraw);
 
-NTSTATUS FASTCALL
-IntHideDesktop(PDESKTOP Desktop);
-
 BOOL IntSetThreadDesktop(IN HDESK hDesktop,
                          IN BOOL FreeOnFailure);
 

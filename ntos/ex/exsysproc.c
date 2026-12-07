@@ -257,7 +257,7 @@ ExpWriteProcessInformation(
     Info->BasePriority = Process->Pcb.BasePriority;
     Info->PageDirectoryBase = Process->Pcb.DirectoryTableBase;
     Info->NumberOfThreadsHighWatermark = ThreadCount;
-    Info->HardFaultCount = 0;
+    Info->HardFaultCount = Vm->HardFaultCount;
     Info->WorkingSetPrivateSize.QuadPart =
         (LONGLONG)((ULONGLONG)Vm->WorkingSetPrivateSize << PAGE_SHIFT);
 

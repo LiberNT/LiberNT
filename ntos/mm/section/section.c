@@ -3785,9 +3785,11 @@ NTSTATUS
 MiSegmentFaultIn(
     _Inout_ PMI_SEGMENT Segment,
     _In_ ULONG64 Page,
-    _In_ ULONG ReadAhead)
+    _In_ ULONG ReadAhead,
+    _Out_opt_ PBOOLEAN InPage)
 {
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Read = FALSE;
     ULONG Frame;
 
     MI_MUTEX_ACQUIRE(&Segment->Lock);
@@ -3807,15 +3809,27 @@ MiSegmentFaultIn(
 
         if (Last - Page > (ULONG64)ReadAhead + 1)
             Last = Page + ReadAhead + 1;
-        if (Kind != MiSoftResident && Kind != MiSoftTransition &&
-            MiSegmentReadCluster(Segment, Page, Last, ~0ULL) == 0)
+        if (Kind != MiSoftResident && Kind != MiSoftTransition)
         {
-            Status = MiSegmentMaterialize(Segment, Page, Proto, ~0ULL, &Frame);
-            if (NT_SUCCESS(Status))
-                MiSegmentReleasePage(Segment, Proto, Frame);
+            if (MiSegmentReadCluster(Segment, Page, Last, ~0ULL) != 0)
+            {
+                Read = TRUE;
+            }
+            else
+            {
+                Status = MiSegmentMaterialize(Segment, Page, Proto, ~0ULL, &Frame);
+                if (NT_SUCCESS(Status))
+                {
+                    Read = (BOOLEAN)(Kind == MiSoftSubsection || Kind == MiSoftPageFile);
+                    MiSegmentReleasePage(Segment, Proto, Frame);
+                }
+            }
         }
     }
     MI_MUTEX_RELEASE(&Segment->Lock);
+    MI_ASSERT(NT_SUCCESS(Status) || !Read);
+    if (InPage != NULL)
+        *InPage = Read;
     return Status;
 }
 

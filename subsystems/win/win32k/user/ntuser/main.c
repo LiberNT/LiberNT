@@ -234,6 +234,8 @@ UserProcessDestroy(PEPROCESS Process)
         gpwlCache = NULL;
     }
 
+    DceFreeProcessCreateDCs(ppiCurrent);
+
     /* Destroy user objects */
     UserDestroyObjectsForOwner(gHandleTable, ppiCurrent);
     IntUipiFreeProcessFilters(ppiCurrent);

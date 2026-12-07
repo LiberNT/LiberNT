@@ -421,6 +421,7 @@ MiFaultWorker(
     KIRQL OldIrql;
     BOOLEAN ManagedWrite;
     BOOLEAN WasValid = FALSE;
+    BOOLEAN InPage;
     BOOLEAN Charged;
 
     if (VirtualAddress < Space->LowestVa || VirtualAddress > Space->HighestVa ||
@@ -549,10 +550,12 @@ RetryPage:
         MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
         MI_RW_RELEASE_SHARED(&Space->Lock);
 
-        Status = MiSegmentFaultIn(Segment, Page, MI_FAULT_READ_AHEAD());
+        Status = MiSegmentFaultIn(Segment, Page, MI_FAULT_READ_AHEAD(), &InPage);
         MiSegmentDereference(Segment);
         if (!NT_SUCCESS(Status))
             goto Failed;
+        if (InPage)
+            MI_ATOMIC_ADD64(&Space->HardFaults, 1);
         if (++PageIns >= MI_FAULT_PAGE_IN_ATTEMPTS)
             return STATUS_NO_MEMORY;
         goto RetryAddress;
@@ -720,8 +723,13 @@ RetryPage:
             if (Cluster > 1)
             {
                 Status = PageFile->Ops.ReadFrames(PageFile->Context, MiSoftValue(Pte), Frames, Cluster);
+                if (!NT_SUCCESS(Status))
+                {
+                    MiPageFileFreeCluster(System, Frames, Cluster);
+                    Cluster = 1;
+                }
             }
-            else
+            if (Cluster == 1)
             {
                 Mapping = MiPfnMapFrame(&System->Pfn, Frame);
                 Status = PageFile->Ops.Read(PageFile->Context, MiSoftValue(Pte), Mapping);
@@ -729,12 +737,16 @@ RetryPage:
             }
             if (!NT_SUCCESS(Status))
             {
-                MiPageFileFreeCluster(System, Frames, Cluster);
+                MI_ASSERT(Cluster == 1);
                 MiPfnShareDecrement(&System->Pfn, Frame, TRUE);
                 if (Status == STATUS_INSUFFICIENT_RESOURCES || Status == STATUS_NO_MEMORY)
                     return STATUS_NO_MEMORY;
                 return STATUS_IN_PAGE_ERROR;
             }
+
+            MI_ATOMIC_ADD64(&PageFile->PagesRead, Cluster);
+            MI_COUNT_EVENT(MmPageReadCount, Cluster);
+            MI_COUNT_EVENT(MmPageReadIoCount, 1);
 
             if (MI_PROT_LEAF_CACHE(Protection) != 0)
             {
@@ -776,9 +788,6 @@ RetryPage:
 
             SlotAddress = MiPtSlotAddress(Slot, TableFrame, PageVa);
             MI_ATOMIC_ADD64(&Space->PageFileGeneration, 1);
-            MI_ATOMIC_ADD64(&PageFile->PagesRead, Cluster);
-            MI_COUNT_EVENT(MmPageReadCount, Cluster);
-            MI_COUNT_EVENT(MmPageReadIoCount, 1);
             MiPfnInitializePage(&System->Pfn, Frame, SlotAddress, TableFrame, Pte, 0);
             Status = MiMakePageValid(Space, PageVa, Slot, TableFrame, Frame, Protection,
                                      (BOOLEAN)(Access == MiFaultWrite));
@@ -789,6 +798,7 @@ RetryPage:
             }
             MiPageFileInstallCluster(Space, PageVa, TableFrame, Frames, Ptes, Cluster);
             MI_ATOMIC_ADD64(&Space->PageFileFaults, 1);
+            MI_ATOMIC_ADD64(&Space->HardFaults, 1);
             break;
         }
 

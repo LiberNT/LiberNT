@@ -4615,6 +4615,13 @@ IntCompositionIsDwmProcess(VOID)
     return IsDwm;
 }
 
+BOOL FASTCALL
+IntCompositionIsCompositorProcess(_In_opt_ PEPROCESS Process)
+{
+    ASSERT(UserIsEntered());
+    return g_DwmAttached && Process != NULL && Process == g_DwmProcess;
+}
+
 /* Release the attached dwm, drop the wake-event reference, and clear the
  * compositor identity. */
 static VOID
@@ -4803,6 +4810,7 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
         ObReferenceObject(CurrentProcess);
         g_DwmProcess = CurrentProcess;
         g_DwmAttached = TRUE;
+        DceUpdateDesktopVisRgns();
         g_DwmLastFrameTime = (LONGLONG)KeQueryInterruptTime();
 
         _SEH2_TRY

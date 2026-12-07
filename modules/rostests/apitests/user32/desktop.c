@@ -580,6 +580,186 @@ static void Test_DesktopWindowThread(void)
         UnhookWindowsHookEx(Hook);
 }
 
+static void CheckDesktopWindowVisible(PCSTR Label)
+{
+    HWND Desktop = GetDesktopWindow(), Window;
+    LONG Style = GetWindowLongW(Desktop, GWL_STYLE);
+
+    ok(Desktop != NULL, "%s: no desktop window\n", Label);
+    ok(Style == (WS_POPUP | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN), "%s: desktop window style 0x%lx\n", Label, Style);
+    ok(IsWindowVisible(Desktop), "%s: the desktop window is not visible\n", Label);
+
+    Window = CreateWindowExW(0, L"STATIC", L"Visible", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "%s: CreateWindowExW failed: %lu\n", Label, GetLastError());
+    if (Window == NULL)
+        return;
+    ShowWindow(Window, SW_SHOWNORMAL);
+    ok(IsWindowVisible(Window), "%s: a shown window is not visible\n", Label);
+    DestroyWindow(Window);
+}
+
+static DWORD WINAPI DesktopWindowVisibleThread(PVOID Param)
+{
+    BOOL Set = SetThreadDesktop((HDESK)Param);
+
+    ok(Set, "SetThreadDesktop failed: %lu\n", GetLastError());
+    if (Set)
+        CheckDesktopWindowVisible("desktop that is not the input desktop");
+    return 0;
+}
+
+static void Test_DesktopWindowVisible(void)
+{
+    HDESK Desk;
+    HANDLE Thread;
+
+    CheckDesktopWindowVisible("thread desktop");
+
+    Desk = CreateDesktopW(L"DesktopWindowVisible", NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(Desk != NULL, "CreateDesktopW failed: %lu\n", GetLastError());
+    if (Desk == NULL)
+        return;
+    Thread = CreateThread(NULL, 0, DesktopWindowVisibleThread, Desk, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (Thread)
+    {
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+    }
+    CloseDesktop(Desk);
+}
+
+typedef struct _DISPLAY_DC_DESKTOP
+{
+    HDESK Desk;
+    HANDLE Created;
+    HANDLE Done;
+    HDC CreatedDc;
+    HDC ScreenDc;
+} DISPLAY_DC_DESKTOP;
+
+static BOOL IsInputDesktop(HDESK Desk)
+{
+    WCHAR Name[MAX_PATH], InputName[MAX_PATH];
+    HDESK Input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    BOOL Same;
+
+    if (Input == NULL)
+        return FALSE;
+    Same = GetUserObjectInformationW(Desk, UOI_NAME, Name, sizeof(Name), NULL) &&
+           GetUserObjectInformationW(Input, UOI_NAME, InputName, sizeof(InputName), NULL) &&
+           wcscmp(Name, InputName) == 0;
+    CloseDesktop(Input);
+    return Same;
+}
+
+static void CheckDisplayDc(PCSTR Label, HDC Dc, BOOL Visible, COLORREF Color)
+{
+    RECT Rect = { 0, 0, 8, 8 };
+    HBRUSH Brush = CreateSolidBrush(Color);
+    COLORREF Pixel;
+
+    FillRect(Dc, &Rect, Brush);
+    DeleteObject(Brush);
+    Pixel = GetPixel(Dc, 4, 4);
+    if (Visible)
+        ok(Pixel == Color, "%s: pixel 0x%lx, expected 0x%lx\n", Label, Pixel, Color);
+    else
+        ok(Pixel == CLR_INVALID, "%s: pixel 0x%lx, expected CLR_INVALID\n", Label, Pixel);
+}
+
+static DWORD WINAPI DisplayDcDesktopThread(PVOID Param)
+{
+    DISPLAY_DC_DESKTOP *Context = Param;
+    BOOL Set = SetThreadDesktop(Context->Desk);
+
+    ok(Set, "SetThreadDesktop failed: %lu\n", GetLastError());
+    if (Set)
+    {
+        Context->CreatedDc = CreateDCW(L"DISPLAY", NULL, NULL, NULL);
+        Context->ScreenDc = GetDC(NULL);
+    }
+    SetEvent(Context->Created);
+    WaitForSingleObject(Context->Done, INFINITE);
+    if (Context->ScreenDc)
+        ReleaseDC(NULL, Context->ScreenDc);
+    if (Context->CreatedDc)
+        DeleteDC(Context->CreatedDc);
+    return 0;
+}
+
+static void CheckDisplayDcs(PCSTR Label, HDC InputCreatedDc, HDC InputScreenDc, DISPLAY_DC_DESKTOP *Context, BOOL InputVisible)
+{
+    CHAR Buffer[128];
+
+    sprintf(Buffer, "%s: CreateDC on the first desktop", Label);
+    CheckDisplayDc(Buffer, InputCreatedDc, InputVisible, RGB(255, 0, 0));
+    sprintf(Buffer, "%s: GetDC(NULL) on the first desktop", Label);
+    CheckDisplayDc(Buffer, InputScreenDc, InputVisible, RGB(0, 255, 0));
+    if (!InputVisible)
+    {
+        /* A desktop shown for the first time gets its display DCs back asynchronously */
+        return;
+    }
+    sprintf(Buffer, "%s: CreateDC on the second desktop", Label);
+    CheckDisplayDc(Buffer, Context->CreatedDc, FALSE, RGB(0, 0, 255));
+    sprintf(Buffer, "%s: GetDC(NULL) on the second desktop", Label);
+    CheckDisplayDc(Buffer, Context->ScreenDc, FALSE, RGB(255, 0, 255));
+}
+
+static void Test_DisplayDcDesktop(void)
+{
+    DISPLAY_DC_DESKTOP Context = { 0 };
+    HDESK Input = GetThreadDesktop(GetCurrentThreadId());
+    HDC InputCreatedDc, InputScreenDc;
+    HANDLE Thread;
+
+    if (!IsInputDesktop(Input))
+    {
+        skip("The thread desktop is not the input desktop\n");
+        return;
+    }
+    Context.Desk = CreateDesktopW(L"DisplayDcDesktop", NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(Context.Desk != NULL, "CreateDesktopW failed: %lu\n", GetLastError());
+    if (Context.Desk == NULL)
+        return;
+    Context.Created = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Context.Done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    InputCreatedDc = CreateDCW(L"DISPLAY", NULL, NULL, NULL);
+    InputScreenDc = GetDC(NULL);
+    ok(InputCreatedDc != NULL, "CreateDCW failed: %lu\n", GetLastError());
+    ok(InputScreenDc != NULL, "GetDC failed: %lu\n", GetLastError());
+    Thread = CreateThread(NULL, 0, DisplayDcDesktopThread, &Context, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (Thread != NULL && InputCreatedDc != NULL && InputScreenDc != NULL)
+    {
+        WaitForSingleObject(Context.Created, INFINITE);
+        ok(Context.CreatedDc != NULL, "CreateDCW on the second desktop failed\n");
+        ok(Context.ScreenDc != NULL, "GetDC on the second desktop failed\n");
+        if (Context.CreatedDc != NULL && Context.ScreenDc != NULL)
+        {
+            CheckDisplayDcs("first desktop is the input desktop", InputCreatedDc, InputScreenDc, &Context, TRUE);
+            ok(SwitchDesktop(Context.Desk), "SwitchDesktop failed: %lu\n", GetLastError());
+            CheckDisplayDcs("second desktop is the input desktop", InputCreatedDc, InputScreenDc, &Context, FALSE);
+            ok(SwitchDesktop(Input), "SwitchDesktop back failed: %lu\n", GetLastError());
+            CheckDisplayDcs("first desktop is the input desktop again", InputCreatedDc, InputScreenDc, &Context, TRUE);
+        }
+    }
+    SetEvent(Context.Done);
+    if (Thread != NULL)
+    {
+        WaitForSingleObject(Thread, INFINITE);
+        CloseHandle(Thread);
+    }
+    if (InputScreenDc != NULL)
+        ReleaseDC(NULL, InputScreenDc);
+    if (InputCreatedDc != NULL)
+        DeleteDC(InputCreatedDc);
+    CloseHandle(Context.Created);
+    CloseHandle(Context.Done);
+    CloseDesktop(Context.Desk);
+}
+
 static ACCESS_MASK GrantedAccess(HANDLE Handle)
 {
     OBJECT_BASIC_INFORMATION Info;
@@ -643,4 +823,6 @@ START_TEST(desktop)
     Test_CloseThreadDesktop();
     Test_DesktopWindowThread();
     Test_OpenDesktopAccess();
+    Test_DesktopWindowVisible();
+    Test_DisplayDcDesktop();
 }

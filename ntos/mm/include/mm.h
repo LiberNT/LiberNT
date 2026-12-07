@@ -113,6 +113,7 @@ typedef struct _MI_ADDRESS_SPACE
     volatile LONG64 LargePages;
     volatile LONG64 AwePages;
     volatile LONG64 PageFileFaults;
+    volatile LONG64 HardFaults;
     volatile LONG64 PageFileGeneration;
     PMI_TLB_BATCH TlbBatch;
     volatile LONG64 PrototypeFaults;
@@ -424,6 +425,8 @@ typedef struct _MI_PAGEFILE
     volatile LONG64 PagesWritten;
     volatile LONG64 PagesRead;
 } MI_PAGEFILE, *PMI_PAGEFILE;
+
+#define MI_PAGEFILE_SLOT_LIMIT (((ULONG64)(MI_PTE)~(MI_PTE)0 >> MI_SOFT_VALUE_SHIFT) + 1)
 
 FORCEINLINE
 ULONG64
@@ -745,7 +748,8 @@ BOOLEAN MiSegmentPurge(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ UL
 BOOLEAN MiSegmentHoldsFrames(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiSegmentIsResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 NTSTATUS MiSegmentMakeResident(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
-NTSTATUS MiSegmentFaultIn(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page, _In_ ULONG ReadAhead);
+NTSTATUS MiSegmentFaultIn(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page, _In_ ULONG ReadAhead,
+                          _Out_opt_ PBOOLEAN InPage);
 NTSTATUS MiSegmentMakeResidentBeyond(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length,
                                      _In_ ULONG64 ValidDataLength);
 NTSTATUS MiSegmentPrefetch(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);

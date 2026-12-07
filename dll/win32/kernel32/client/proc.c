@@ -2373,7 +2373,7 @@ ProcessIdToSessionId(IN DWORD dwProcessId,
     ClientId.UniqueThread = 0;
     InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
     Status = NtOpenProcess(&ProcessHandle,
-                           PROCESS_QUERY_INFORMATION,
+                           PROCESS_QUERY_LIMITED_INFORMATION,
                            &ObjectAttributes,
                            &ClientId);
     if (NT_SUCCESS(Status))

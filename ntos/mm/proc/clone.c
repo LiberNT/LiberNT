@@ -332,13 +332,14 @@ MiCloneAcquirePage(PMI_CLONE_PAGE Page, PULONG Frame)
 }
 
 static NTSTATUS
-MiCloneMakeResident(PMI_CLONE_PAGE Page)
+MiCloneMakeResident(PMI_CLONE_PAGE Page, PBOOLEAN InPage)
 {
     PMI_SYSTEM System = Page->System;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Frame;
     MI_PTE Pte;
 
+    *InPage = FALSE;
     MI_MUTEX_ACQUIRE(&Page->Lock);
     if (MiCloneAcquirePage(Page, &Frame))
     {
@@ -387,6 +388,7 @@ MiCloneMakeResident(PMI_CLONE_PAGE Page)
     }
     MiPfnInitializePage(&System->Pfn, Frame, (ULONG64)(ULONG_PTR)&Page->Proto, 0, Pte, MI_PFN_FLAG_PROTOTYPE);
     MiArchPteWrite(&Page->Proto, MiSoftMake(MiSoftResident, MiSoftProtection(Pte), Frame));
+    *InPage = (BOOLEAN)(MiSoftKind(Pte) == MiSoftPageFile);
     MiCloneDropShare(Page, Frame);
 Done:
     MI_MUTEX_RELEASE(&Page->Lock);
@@ -436,6 +438,7 @@ MiCloneFault(PMI_ADDRESS_SPACE Space, ULONG64 Va, ULONG Access, BOOLEAN ConsumeG
     PMI_SYSTEM System = Space->System;
     ULONG Attempts = 0;
     NTSTATUS Status;
+    BOOLEAN InPage;
 
     for (;;)
     {
@@ -477,10 +480,12 @@ MiCloneFault(PMI_ADDRESS_SPACE Space, ULONG64 Va, ULONG Access, BOOLEAN ConsumeG
             {
                 MiCloneReference(Page);
                 MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
-                Status = MiCloneMakeResident(Page);
+                Status = MiCloneMakeResident(Page, &InPage);
                 MiCloneDereference(Page);
                 if (!NT_SUCCESS(Status))
                     return Status;
+                if (InPage)
+                    MI_ATOMIC_ADD64(&Space->HardFaults, 1);
                 if (++Attempts == 64)
                     return STATUS_NO_MEMORY;
                 continue;

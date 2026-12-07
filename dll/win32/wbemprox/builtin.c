@@ -144,6 +144,9 @@ static const struct column col_compsys[] =
     { L"Name",                      CIM_STRING|COL_FLAG_DYNAMIC },
     { L"NumberOfLogicalProcessors", CIM_UINT32 },
     { L"NumberOfProcessors",        CIM_UINT32 },
+#ifdef __REACTOS__
+    { L"PartOfDomain",              CIM_BOOLEAN },
+#endif
     { L"PCSystemType",              CIM_UINT16 },
     { L"SystemFamily",              CIM_STRING|COL_FLAG_DYNAMIC },
     { L"SystemSKUNumber",           CIM_STRING|COL_FLAG_DYNAMIC },
@@ -1030,6 +1033,9 @@ struct record_computersystem
     const WCHAR *name;
     UINT32       num_logical_processors;
     UINT32       num_processors;
+#ifdef __REACTOS__
+    int          partofdomain;
+#endif
     UINT16       pcsystemtype;
     const WCHAR *systemfamily;
     const WCHAR *systemskunumber;
@@ -2632,6 +2638,9 @@ static enum fill_status fill_compsys( struct table *table, const struct expr *co
     rec = (struct record_computersystem *)table->data;
     rec->description            = L"AT/AT COMPATIBLE";
     rec->domain                 = L"WORKGROUP";
+#ifdef __REACTOS__
+    rec->partofdomain           = 0;
+#endif
     rec->manufacturer           = get_compsysproduct_vendor( buf, len );
     rec->model                  = get_compsysproduct_name( buf, len );
     rec->name                   = get_computername();

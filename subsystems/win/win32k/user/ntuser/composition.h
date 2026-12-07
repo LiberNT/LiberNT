@@ -266,6 +266,7 @@ VOID IntCompositionPaintEnd(_In_ PWND Wnd);
  * bracketed because applications may retain them indefinitely. */
 #define COMPOSITION_DC_NONE       0
 #define COMPOSITION_DC_REDIRECTED 1
+BOOL FASTCALL IntCompositionIsCompositorProcess(_In_opt_ PEPROCESS Process);
 UCHAR IntCompositionDcAcquire(_In_opt_ PWND Wnd);
 VOID IntCompositionDcRelease(_In_opt_ PWND Wnd, _In_ UCHAR State);
 

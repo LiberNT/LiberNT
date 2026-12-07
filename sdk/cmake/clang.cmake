@@ -233,7 +233,10 @@ elseif(ARCH STREQUAL "ppc")
 endif()
 set(_target_tool_triplet ${CMAKE_C_COMPILER_TARGET})
 
-set(_pdb_name_flags "-Wl,--pdb= -Wl,-Xlink=/pdbaltpath:%_PDB%")
+# Writing a PDB makes lld leave the COFF symbol table out of the image; -debug:symtab keeps it, so symz still packs
+# the symbols of a build without DWARF into .symz and stamps the image checksum (the EFI applications have no
+# other checksum step, and the boot manager refuses an image whose checksum does not match).
+set(_pdb_name_flags "-Wl,--pdb= -Wl,-Xlink=/pdbaltpath:%_PDB% -Wl,-Xlink=-debug:symtab")
 
 if(SEPARATE_DBG)
     # PDB style debug puts all dwarf debug info in a separate dbg file

@@ -3,9 +3,90 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func_splitpath(void);
+extern void func_splitpath_invalid(void);
+extern void func_splitpath_dbcs(void);
+extern void func_makepath(void);
+extern void func_makepath_invalid(void);
+extern void func_makepath_dbcs(void);
+extern void func_fullpath(void);
+extern void func_wfullpath(void);
+extern void func_searchenv(void);
+extern void func_wsearchenv(void);
+extern void func_cwd(void);
+extern void func_directory(void);
+extern void func_environment(void);
+extern void func_stdio_position(void);
+extern void func_stdio_block_transfer(void);
+extern void func_stdio_character_transfer(void);
+extern void func_stdio_wide_transfer(void);
+extern void func_stdio_buffering(void);
+extern void func_stdio_file_reopen(void);
+extern void func_stdio_open_close(void);
+extern void func_stdio_file_management(void);
+extern void func_stdio_stream_state(void);
+extern void func_stdio_format_out(void);
+extern void func_stdio_format_in(void);
+extern void func_stdio_wformat_out(void);
+extern void func_stdio_wformat_in(void);
+extern void func_stdio_vformat_in(void);
+extern void func_stdio_vformat_out(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
+extern void func_memory_casecmp(void);
+extern void func_string_casecmp(void);
+extern void func_string_ncasecmp(void);
 extern void func_memset(void);
+extern void func_mbstring_collate(void);
+extern void func_mbstring_ncollate(void);
+extern void func_mbstring_nbcollate(void);
+extern void func_mbstring_icollate(void);
+extern void func_mbstring_nicollate(void);
+extern void func_mbstring_nbicollate(void);
+
+
+
+
+
+extern void func_mbstring_byteclass(void);
+extern void func_mbstring_kanabyteclass(void);
+extern void func_mbstring_leadtrail(void);
+extern void func_mbstring_mbctype(void);
+extern void func_mbstring_plainbyteclass(void);
+extern void func_mbstring_stringtype(void);
+
+
+extern void func_mbstring_plainkanaconv(void);
+extern void func_mbstring_jisconv(void);
+extern void func_mbstring_kanaconv(void);
+extern void func_mbstring_mbccase(void);
+
+
+
+extern void func_mbstring_nlength(void);
+extern void func_mbstring_strlen(void);
+extern void func_mbstring_ninc(void);
+extern void func_mbstring_bytecopy(void);
+extern void func_mbstring_bytecat(void);
+extern void func_mbstring_charcopy(void);
+extern void func_mbstring_lowercase(void);
+extern void func_mbstring_uppercase(void);
+extern void func_mbstring_plaincase(void);
+extern void func_mbstring_charinspect(void);
+extern void func_mbstring_forward(void);
+extern void func_mbstring_backward(void);
+extern void func_mbstring_plaintraversal(void);
+extern void func_mbstring_ctypecategory(void);
+extern void func_mbstring_jcategory(void);
+extern void func_mbstring_plaincategory(void);
+extern void func_mbstring_plainclass(void);
+extern void func_mbstring_mbcblank(void);
+extern void func_mbstring_mbcclass(void);
+extern void func_string_collate(void);
+extern void func_wstring_collate(void);
+extern void func_string_xfrm(void);
+extern void func_wstring_xfrm(void);
+extern void func_mbstring_search(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -30,6 +111,8 @@ extern void func_rounding_status(void);
 extern void func_wcstombs(void);
 extern void func_acos(void);
 extern void func_bsearch_s(void);
+extern void func_lfind_s(void);
+extern void func_lsearch_s(void);
 extern void func_wctype(void);
 extern void func_asin(void);
 extern void func__strncoll_l(void);
@@ -96,6 +179,10 @@ extern void func__mbctokata_l(void);
 extern void func_ldexp(void);
 extern void func__wcsnicoll_l(void);
 extern void func_gmtime32(void);
+extern void func_heap_alloc(void);
+extern void func_heap_resize(void);
+extern void func_heap_aligned_alloc(void);
+extern void func_heap_aligned_realloc(void);
 extern void func_ldexp_status(void);
 extern void func_bsearch(void);
 extern void func_wcsnset_s(void);
@@ -118,6 +205,11 @@ extern void func_mkgmtime32(void);
 extern void func_modf(void);
 extern void func_strrchr(void);
 extern void func_wcstol_status(void);
+extern void func_numeric_convert(void);
+extern void func_numeric_atof(void);
+extern void func_numeric_float(void);
+extern void func_numeric_imax(void);
+extern void func_numeric_simple(void);
 extern void func_lround_boundary(void);
 extern void func__ismbbpunct_l(void);
 extern void func_mbrtoc32split(void);
@@ -128,6 +220,21 @@ extern void func_strftime_week(void);
 extern void func_scalbn(void);
 extern void func_string_search(void);
 extern void func_wstring_search(void);
+extern void func_string_copy(void);
+extern void func_wstring_copy(void);
+extern void func_string_duplicate(void);
+extern void func_string_set(void);
+extern void func_wstring_set(void);
+extern void func_mbstring_length(void);
+extern void func_mbstring_span(void);
+extern void func_mbstring_fill(void);
+extern void func_mbstring_bytefill(void);
+extern void func_mbstring_reverse(void);
+extern void func_mbstring_token(void);
+extern void func_mbstring_compare(void);
+extern void func_mbstring_bytecompare(void);
+extern void func_mbstring_casecompare(void);
+extern void func_mbstring_bytecasecompare(void);
 extern void func__ismbbkpunct_l(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
@@ -153,6 +260,7 @@ extern void func_sinh_range(void);
 extern void func_strpbrk(void);
 extern void func_mbtowc(void);
 extern void func_splitpath_s(void);
+extern void func_strcat_s(void);
 extern void func_strncat_s(void);
 extern void func_wcstombs_s(void);
 extern void func_sqrt(void);
@@ -181,6 +289,7 @@ extern void func_strnlen(void);
 extern void func_round_mode(void);
 extern void func__ismbbtrail_l(void);
 extern void func_difftime64(void);
+extern void func_time_format(void);
 extern void func_trunc(void);
 extern void func__wcreate_locale(void);
 extern void func_crt_error_state(void);
@@ -191,6 +300,7 @@ extern void func_wcsnicmp(void);
 extern void func_wcscat_s(void);
 extern void func_wcsstr(void);
 extern void func_wctomb(void);
+extern void func_strcpy_s(void);
 extern void func_strncpy_s(void);
 extern void func_wcstod_subject(void);
 extern void func_wcscspn(void);
@@ -198,11 +308,51 @@ extern void func_asinh_range(void);
 extern void func__ismbbgraph_l(void);
 extern void func_wcsicmp(void);
 extern void func_nextafter(void);
+extern void func_strlwr_s(void);
+extern void func_strupr_s(void);
+extern void func_wcslwr_s(void);
+extern void func_strnset_s(void);
+extern void func_strset_s(void);
+extern void func_intcvt_s(void);
+extern void func_wintcvt_s(void);
+extern void func_secure_fltcvt(void);
+extern void func_secure_path(void);
+extern void func_secure_env(void);
+extern void func_secure_ftime(void);
+extern void func_secure_mbscase(void);
+extern void func_secure_mbstring(void);
+extern void func_secure_file(void);
+extern void func_secure_runtime(void);
 extern void func_strerror_s(void);
 extern void func_atan2_quadrants(void);
 extern void func_strtok_s(void);
 extern void func__mbctohira_l(void);
 extern void func_wcschr(void);
+extern void func_secure_dupenv(void);
+extern void func_secure_time(void);
+extern void func_secure_charcvt(void);
+extern void func_secure_wcsrtombs(void);
+extern void func_secure_localtime(void);
+extern void func_secure_fread(void);
+extern void func_secure_fread_nolock(void);
+extern void func_secure_caselocale(void);
+extern void func_secure_fmtout(void);
+extern void func_secure_strtime(void);
+extern void func_secure_streamout(void);
+extern void func_secure_searchenv(void);
+extern void func_secure_bulkcvt(void);
+extern void func_secure_filemisc(void);
+extern void func_secure_scanstr(void);
+extern void func_secure_streamin(void);
+extern void func_secure_mbstok(void);
+extern void func_secure_mktemp(void);
+extern void func_secure_mbsset(void);
+extern void func_secure_vfmtout(void);
+extern void func_secure_mbslocale(void);
+extern void func_secure_mbscopy(void);
+extern void func_secure_mbscat(void);
+extern void func_secure_mbccpy(void);
+extern void func_secure_controlfp(void);
 
 
 extern void func_makepath_s(void);
@@ -213,7 +363,60 @@ const struct test winetest_testlist[] =
 {
     { "_ismbchira_l", func__ismbchira_l },
     { "C99Math", func_C99Math },
+    { "memory_casecmp", func_memory_casecmp },
+    { "string_casecmp", func_string_casecmp },
+    { "string_ncasecmp", func_string_ncasecmp },
     { "memset", func_memset },
+    { "mbstring_collate", func_mbstring_collate },
+    { "mbstring_ncollate", func_mbstring_ncollate },
+    { "mbstring_nbcollate", func_mbstring_nbcollate },
+    { "mbstring_icollate", func_mbstring_icollate },
+    { "mbstring_nicollate", func_mbstring_nicollate },
+    { "mbstring_nbicollate", func_mbstring_nbicollate },
+
+
+
+
+
+    { "mbstring_byteclass", func_mbstring_byteclass },
+    { "mbstring_kanabyteclass", func_mbstring_kanabyteclass },
+    { "mbstring_leadtrail", func_mbstring_leadtrail },
+    { "mbstring_mbctype", func_mbstring_mbctype },
+    { "mbstring_plainbyteclass", func_mbstring_plainbyteclass },
+    { "mbstring_stringtype", func_mbstring_stringtype },
+
+
+    { "mbstring_plainkanaconv", func_mbstring_plainkanaconv },
+    { "mbstring_jisconv", func_mbstring_jisconv },
+    { "mbstring_kanaconv", func_mbstring_kanaconv },
+    { "mbstring_mbccase", func_mbstring_mbccase },
+
+
+
+    { "mbstring_nlength", func_mbstring_nlength },
+    { "mbstring_strlen", func_mbstring_strlen },
+    { "mbstring_ninc", func_mbstring_ninc },
+    { "mbstring_bytecopy", func_mbstring_bytecopy },
+    { "mbstring_bytecat", func_mbstring_bytecat },
+    { "mbstring_charcopy", func_mbstring_charcopy },
+    { "mbstring_lowercase", func_mbstring_lowercase },
+    { "mbstring_uppercase", func_mbstring_uppercase },
+    { "mbstring_plaincase", func_mbstring_plaincase },
+    { "mbstring_charinspect", func_mbstring_charinspect },
+    { "mbstring_forward", func_mbstring_forward },
+    { "mbstring_backward", func_mbstring_backward },
+    { "mbstring_plaintraversal", func_mbstring_plaintraversal },
+    { "mbstring_ctypecategory", func_mbstring_ctypecategory },
+    { "mbstring_jcategory", func_mbstring_jcategory },
+    { "mbstring_plaincategory", func_mbstring_plaincategory },
+    { "mbstring_plainclass", func_mbstring_plainclass },
+    { "mbstring_mbcblank", func_mbstring_mbcblank },
+    { "mbstring_mbcclass", func_mbstring_mbcclass },
+    { "string_collate", func_string_collate },
+    { "wstring_collate", func_wstring_collate },
+    { "string_xfrm", func_string_xfrm },
+    { "wstring_xfrm", func_wstring_xfrm },
+    { "mbstring_search", func_mbstring_search },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },
@@ -238,6 +441,8 @@ const struct test winetest_testlist[] =
     { "wcstombs", func_wcstombs },
     { "acos", func_acos },
     { "bsearch_s", func_bsearch_s },
+    { "lfind_s", func_lfind_s },
+    { "lsearch_s", func_lsearch_s },
     { "wctype", func_wctype },
     { "asin", func_asin },
     { "_strncoll_l", func__strncoll_l },
@@ -304,6 +509,10 @@ const struct test winetest_testlist[] =
     { "ldexp", func_ldexp },
     { "_wcsnicoll_l", func__wcsnicoll_l },
     { "gmtime32", func_gmtime32 },
+    { "heap_alloc", func_heap_alloc },
+    { "heap_resize", func_heap_resize },
+    { "heap_aligned_alloc", func_heap_aligned_alloc },
+    { "heap_aligned_realloc", func_heap_aligned_realloc },
     { "ldexp_status", func_ldexp_status },
     { "bsearch", func_bsearch },
     { "wcsnset_s", func_wcsnset_s },
@@ -326,6 +535,11 @@ const struct test winetest_testlist[] =
     { "modf", func_modf },
     { "strrchr", func_strrchr },
     { "wcstol_status", func_wcstol_status },
+    { "numeric_convert", func_numeric_convert },
+    { "numeric_atof", func_numeric_atof },
+    { "numeric_float", func_numeric_float },
+    { "numeric_imax", func_numeric_imax },
+    { "numeric_simple", func_numeric_simple },
     { "lround_boundary", func_lround_boundary },
     { "_ismbbpunct_l", func__ismbbpunct_l },
     { "mbrtoc32split", func_mbrtoc32split },
@@ -336,6 +550,21 @@ const struct test winetest_testlist[] =
     { "scalbn", func_scalbn },
     { "string_search", func_string_search },
     { "wstring_search", func_wstring_search },
+    { "string_copy", func_string_copy },
+    { "wstring_copy", func_wstring_copy },
+    { "string_duplicate", func_string_duplicate },
+    { "string_set", func_string_set },
+    { "wstring_set", func_wstring_set },
+    { "mbstring_length", func_mbstring_length },
+    { "mbstring_span", func_mbstring_span },
+    { "mbstring_fill", func_mbstring_fill },
+    { "mbstring_bytefill", func_mbstring_bytefill },
+    { "mbstring_reverse", func_mbstring_reverse },
+    { "mbstring_token", func_mbstring_token },
+    { "mbstring_compare", func_mbstring_compare },
+    { "mbstring_bytecompare", func_mbstring_bytecompare },
+    { "mbstring_casecompare", func_mbstring_casecompare },
+    { "mbstring_bytecasecompare", func_mbstring_bytecasecompare },
     { "_ismbbkpunct_l", func__ismbbkpunct_l },
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },
@@ -361,6 +590,7 @@ const struct test winetest_testlist[] =
     { "strpbrk", func_strpbrk },
     { "mbtowc", func_mbtowc },
     { "splitpath_s", func_splitpath_s },
+    { "strcat_s", func_strcat_s },
     { "strncat_s", func_strncat_s },
     { "wcstombs_s", func_wcstombs_s },
     { "sqrt", func_sqrt },
@@ -389,6 +619,7 @@ const struct test winetest_testlist[] =
     { "round_mode", func_round_mode },
     { "_ismbbtrail_l", func__ismbbtrail_l },
     { "difftime64", func_difftime64 },
+    { "time_format", func_time_format },
     { "trunc", func_trunc },
     { "_wcreate_locale", func__wcreate_locale },
     { "crt_error_state", func_crt_error_state },
@@ -399,6 +630,7 @@ const struct test winetest_testlist[] =
     { "wcscat_s", func_wcscat_s },
     { "wcsstr", func_wcsstr },
     { "wctomb", func_wctomb },
+    { "strcpy_s", func_strcpy_s },
     { "strncpy_s", func_strncpy_s },
     { "wcstod_subject", func_wcstod_subject },
     { "wcscspn", func_wcscspn },
@@ -406,14 +638,82 @@ const struct test winetest_testlist[] =
     { "_ismbbgraph_l", func__ismbbgraph_l },
     { "wcsicmp", func_wcsicmp },
     { "nextafter", func_nextafter },
+    { "strlwr_s", func_strlwr_s },
+    { "strupr_s", func_strupr_s },
+    { "wcslwr_s", func_wcslwr_s },
+    { "strnset_s", func_strnset_s },
+    { "strset_s", func_strset_s },
+    { "intcvt_s", func_intcvt_s },
+    { "wintcvt_s", func_wintcvt_s },
+    { "secure_fltcvt", func_secure_fltcvt },
+    { "secure_path", func_secure_path },
+    { "secure_env", func_secure_env },
+    { "secure_ftime", func_secure_ftime },
+    { "secure_mbscase", func_secure_mbscase },
+    { "secure_mbstring", func_secure_mbstring },
+    { "secure_file", func_secure_file },
+    { "secure_runtime", func_secure_runtime },
     { "strerror_s", func_strerror_s },
     { "atan2_quadrants", func_atan2_quadrants },
     { "strtok_s", func_strtok_s },
     { "_mbctohira_l", func__mbctohira_l },
     { "wcschr", func_wcschr },
+    { "secure_dupenv", func_secure_dupenv },
+    { "secure_time", func_secure_time },
+    { "secure_charcvt", func_secure_charcvt },
+    { "secure_wcsrtombs", func_secure_wcsrtombs },
+    { "secure_localtime", func_secure_localtime },
+    { "secure_fread", func_secure_fread },
+    { "secure_fread_nolock", func_secure_fread_nolock },
+    { "secure_caselocale", func_secure_caselocale },
+    { "secure_fmtout", func_secure_fmtout },
+    { "secure_strtime", func_secure_strtime },
+    { "secure_streamout", func_secure_streamout },
+    { "secure_searchenv", func_secure_searchenv },
+    { "secure_bulkcvt", func_secure_bulkcvt },
+    { "secure_filemisc", func_secure_filemisc },
+    { "secure_scanstr", func_secure_scanstr },
+    { "secure_streamin", func_secure_streamin },
+    { "secure_mbstok", func_secure_mbstok },
+    { "secure_mktemp", func_secure_mktemp },
+    { "secure_mbsset", func_secure_mbsset },
+    { "secure_vfmtout", func_secure_vfmtout },
+    { "secure_mbslocale", func_secure_mbslocale },
+    { "secure_mbscopy", func_secure_mbscopy },
+    { "secure_mbscat", func_secure_mbscat },
+    { "secure_mbccpy", func_secure_mbccpy },
+    { "secure_controlfp", func_secure_controlfp },
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },
     { "unexpected_handler", func_unexpected_handler },
+    { "splitpath", func_splitpath },
+    { "splitpath_invalid", func_splitpath_invalid },
+    { "splitpath_dbcs", func_splitpath_dbcs },
+    { "makepath", func_makepath },
+    { "makepath_invalid", func_makepath_invalid },
+    { "makepath_dbcs", func_makepath_dbcs },
+    { "fullpath", func_fullpath },
+    { "wfullpath", func_wfullpath },
+    { "searchenv", func_searchenv },
+    { "wsearchenv", func_wsearchenv },
+    { "cwd", func_cwd },
+    { "directory", func_directory },
+    { "environment", func_environment },
+    { "stdio_position", func_stdio_position },
+    { "stdio_block_transfer", func_stdio_block_transfer },
+    { "stdio_character_transfer", func_stdio_character_transfer },
+    { "stdio_wide_transfer", func_stdio_wide_transfer },
+    { "stdio_buffering", func_stdio_buffering },
+    { "stdio_file_reopen", func_stdio_file_reopen },
+    { "stdio_open_close", func_stdio_open_close },
+    { "stdio_file_management", func_stdio_file_management },
+    { "stdio_stream_state", func_stdio_stream_state },
+    { "stdio_format_out", func_stdio_format_out },
+    { "stdio_format_in", func_stdio_format_in },
+    { "stdio_wformat_out", func_stdio_wformat_out },
+    { "stdio_wformat_in", func_stdio_wformat_in },
+    { "stdio_vformat_in", func_stdio_vformat_in },
+    { "stdio_vformat_out", func_stdio_vformat_out },
     { 0, 0 }
 };
