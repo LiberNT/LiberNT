@@ -304,6 +304,9 @@ GraphCtrl_RedrawPerCpu(PTM_GRAPH_CONTROL inst)
     RECT   rc;
     UINT32 Cpu;
 
+    GetClientRect(inst->hWnd, &rc);
+    inst->CpuRegionWidth = rc.right;
+
     rc.left = 0; rc.top = 0;
     rc.right = inst->BitmapWidth; rc.bottom = inst->BitmapHeight;
     FillRect(hdcg, &rc, GetSysColorBrush(COLOR_3DFACE));
@@ -339,29 +342,50 @@ GraphCtrl_RedrawPerCpu(PTM_GRAPH_CONTROL inst)
 }
 
 void
-GraphCtrl_AddPointsPerCpu(PTM_GRAPH_CONTROL inst, const BYTE *vals, UINT32 nCpus)
+GraphCtrl_AddPointsPerCpu(PTM_GRAPH_CONTROL inst, BYTE val0, BYTE val1, const BYTE *vals, UINT32 nCpus, BOOL PerCpu)
 {
     HDC    hdcg;
     RECT   rc;
     UINT32 Cpu;
     INT    v;
+    BOOL   LayoutChanged;
 
-    if (!inst->CpuBuffer || inst->CpuSeries != nCpus)
+    if (!GraphCtrl_EnablePerCpu(inst, nCpus))
     {
-        if (!GraphCtrl_EnablePerCpu(inst, nCpus))
-            return;
+        GraphCtrl_AddPoint(inst, val0, val1);
+        return;
     }
 
-    if (inst->CurrIndex < inst->NumberOfPoints - 1)
-        inst->CurrIndex++;
+    LayoutChanged = !inst->PerCpu != !PerCpu;
+    inst->PerCpu = PerCpu;
+
+    if (!PerCpu)
+    {
+        GraphCtrl_AddPoint(inst, val0, val1);
+    }
     else
-        inst->CurrIndex = 0;
+    {
+        if (inst->CurrIndex < inst->NumberOfPoints - 1)
+            inst->CurrIndex++;
+        else
+            inst->CurrIndex = 0;
+
+        *(inst->PointBuffer + inst->CurrIndex) = val0;
+        *(inst->PointBuffer + inst->CurrIndex + inst->NumberOfPoints) = val1;
+    }
 
     for (Cpu = 0; Cpu < nCpus; Cpu++)
         *(inst->CpuBuffer + Cpu * inst->NumberOfPoints + inst->CurrIndex) = vals[Cpu];
 
+    if (!PerCpu)
+    {
+        if (LayoutChanged)
+            GraphCtrl_RedrawBitmap(inst, inst->BitmapHeight);
+        return;
+    }
+
     GetClientRect(inst->hWnd, &rc);
-    if ((rc.right > 0) && (rc.right != (INT)inst->CpuRegionWidth))
+    if (LayoutChanged || ((rc.right > 0) && (rc.right != (INT)inst->CpuRegionWidth)))
     {
         inst->CpuRegionWidth = rc.right;
         GraphCtrl_RedrawPerCpu(inst);
@@ -438,6 +462,12 @@ GraphCtrl_RedrawBitmap(PTM_GRAPH_CONTROL inst, INT h)
     INT    i, j, y, x, p;
     FLOAT  coef;
 
+    if (inst->PerCpu && inst->CpuBuffer)
+    {
+        GraphCtrl_RedrawPerCpu(inst);
+        return;
+    }
+
     hdcg = inst->hdcGraph;
     rc.left = 0; rc.top = 0;
     rc.right = inst->BitmapWidth; rc.bottom = h;
@@ -511,12 +541,6 @@ GraphCtrl_RedrawOnHeightChange(PTM_GRAPH_CONTROL inst, INT nh)
     SelectObject(inst->hdcGraph, inst->hbmGraph);
     DeleteObject(hbmOld);
     ReleaseDC(inst->hParentWnd, hdc);
-
-    if (inst->CpuBuffer && inst->CpuSeries)
-    {
-        GraphCtrl_RedrawPerCpu(inst);
-        return;
-    }
 
     GraphCtrl_RedrawBitmap(inst, nh);
 }
@@ -604,6 +628,10 @@ GraphCtrl_WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
             if (HIWORD(lParam) != graph->BitmapHeight)
             {
                 GraphCtrl_RedrawOnHeightChange(graph, HIWORD(lParam));
+            }
+            else if (graph->PerCpu && LOWORD(lParam) != graph->CpuRegionWidth)
+            {
+                GraphCtrl_RedrawBitmap(graph, graph->BitmapHeight);
             }
             InvalidateRect(hWnd, NULL, FALSE);
 
