@@ -299,6 +299,7 @@ set(COMPAT_RUNTIME_MODULES
     powrprof
     printui
     prnfldr
+    prntvpt
     profapi
     propsys
     psapi
