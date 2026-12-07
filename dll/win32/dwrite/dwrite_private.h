@@ -687,7 +687,7 @@ struct dwrite_glyphbitmap
     float emsize;
     UINT16 glyph;
     unsigned int gridfit;
-    unsigned int cleartype_vertical_samples;
+    unsigned int sampling;
     float offset_x;
     float offset_y;
     INT pitch;
