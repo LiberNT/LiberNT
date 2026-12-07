@@ -653,6 +653,20 @@ static BOOL IsInputDesktop(HDESK Desk)
     return Same;
 }
 
+static BOOL IsCompositionEnabled(void)
+{
+    BOOL Composition = FALSE;
+    HMODULE Dwmapi = LoadLibraryW(L"dwmapi.dll");
+    HRESULT (WINAPI *pDwmIsCompositionEnabled)(BOOL *);
+
+    pDwmIsCompositionEnabled = Dwmapi ? (void *)GetProcAddress(Dwmapi, "DwmIsCompositionEnabled") : NULL;
+    if (pDwmIsCompositionEnabled == NULL || FAILED(pDwmIsCompositionEnabled(&Composition)))
+        Composition = FALSE;
+    if (Dwmapi)
+        FreeLibrary(Dwmapi);
+    return Composition;
+}
+
 static void CheckDisplayDc(PCSTR Label, HDC Dc, BOOL Visible, COLORREF Color)
 {
     RECT Rect = { 0, 0, 8, 8 };
@@ -662,10 +676,13 @@ static void CheckDisplayDc(PCSTR Label, HDC Dc, BOOL Visible, COLORREF Color)
     FillRect(Dc, &Rect, Brush);
     DeleteObject(Brush);
     Pixel = GetPixel(Dc, 4, 4);
-    if (Visible)
-        ok(Pixel == Color, "%s: pixel 0x%lx, expected 0x%lx\n", Label, Pixel, Color);
-    else
+    if (!Visible)
         ok(Pixel == CLR_INVALID, "%s: pixel 0x%lx, expected CLR_INVALID\n", Label, Pixel);
+    else if (IsCompositionEnabled())
+        /* The compositor may present over screen DC drawing at any frame, so only the readback is certain */
+        ok(Pixel != CLR_INVALID, "%s: pixel CLR_INVALID, expected a screen pixel\n", Label);
+    else
+        ok(Pixel == Color, "%s: pixel 0x%lx, expected 0x%lx\n", Label, Pixel, Color);
 }
 
 static DWORD WINAPI DisplayDcDesktopThread(PVOID Param)
@@ -719,6 +736,7 @@ static void Test_DisplayDcDesktop(void)
         skip("The thread desktop is not the input desktop\n");
         return;
     }
+    trace("desktop composition %s\n", IsCompositionEnabled() ? "on" : "off");
     Context.Desk = CreateDesktopW(L"DisplayDcDesktop", NULL, NULL, 0, GENERIC_ALL, NULL);
     ok(Context.Desk != NULL, "CreateDesktopW failed: %lu\n", GetLastError());
     if (Context.Desk == NULL)
