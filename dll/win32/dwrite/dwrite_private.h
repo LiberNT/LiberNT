@@ -188,7 +188,7 @@ struct dwrite_fonttable
 struct fontfacecached
 {
     struct list entry;
-    IDWriteFontFace5 *fontface;
+    IDWriteFontFace7 *fontface;
 };
 
 #define GLYPH_BLOCK_SHIFT 8
@@ -258,7 +258,7 @@ typedef UINT64 (*p_dwrite_fontface_get_font_object)(struct dwrite_fontface *font
 
 struct dwrite_fontface
 {
-    IDWriteFontFace5 IDWriteFontFace5_iface;
+    IDWriteFontFace7 IDWriteFontFace7_iface;
     IDWriteFontFaceReference IDWriteFontFaceReference_iface;
     LONG refcount;
 
@@ -339,7 +339,7 @@ extern HRESULT create_font_file(IDWriteFontFileLoader *loader, const void *refer
 extern void    init_local_fontfile_loader(void);
 extern IDWriteFontFileLoader *get_local_fontfile_loader(void);
 extern HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_list,
-        IDWriteFontFace5 **fontface);
+        IDWriteFontFace7 **fontface);
 extern HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerator *enumerator,
         IDWriteFontCollection3 **collection);
 extern HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc*,IDWriteGlyphRunAnalysis**);
@@ -365,14 +365,14 @@ extern HRESULT factory_get_cached_fontface(IDWriteFactory7 *factory, IDWriteFont
 extern void factory_detach_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 *collection);
 extern void factory_detach_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 *interop);
 extern struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *factory, struct list *fontfaces,
-        IDWriteFontFace5 *fontface);
+        IDWriteFontFace7 *fontface);
 extern IDWriteFontFile *get_fontfile_from_font(IDWriteFont *font);
 extern void    get_logfont_from_font(IDWriteFont*,LOGFONTW*);
 extern void    get_logfont_from_fontface(IDWriteFontFace*,LOGFONTW*);
 extern HRESULT get_fontsig_from_font(IDWriteFont*,FONTSIGNATURE*);
 extern HRESULT get_fontsig_from_fontface(IDWriteFontFace*,FONTSIGNATURE*);
 extern HRESULT create_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 **interop);
-extern void fontface_detach_from_cache(IDWriteFontFace5 *fontface);
+extern void fontface_detach_from_cache(IDWriteFontFace7 *fontface);
 extern void factory_lock(IDWriteFactory7 *factory);
 extern void factory_unlock(IDWriteFactory7 *factory);
 extern HRESULT create_inmemory_fileloader(IDWriteInMemoryFontFileLoader **loader);
@@ -494,7 +494,7 @@ struct file_stream_desc {
     UINT32 face_index;
 };
 
-extern const void* get_fontface_table(IDWriteFontFace5 *fontface, UINT32 tag,
+extern const void* get_fontface_table(IDWriteFontFace7 *fontface, UINT32 tag,
         struct dwrite_fonttable *table);
 
 struct tag_array
@@ -542,7 +542,11 @@ extern unsigned int opentype_get_cpal_palettecount(const struct dwrite_fonttable
 extern unsigned int opentype_get_cpal_paletteentrycount(const struct dwrite_fonttable *table);
 extern HRESULT opentype_get_cpal_entries(const struct dwrite_fonttable *table, unsigned int palette,
         unsigned int first_entry_index, unsigned int entry_count, DWRITE_COLOR_F *entries);
-extern UINT32 opentype_get_glyph_image_formats(IDWriteFontFace5 *fontface);
+extern UINT32 opentype_get_glyph_image_formats(IDWriteFontFace7 *fontface);
+extern DWRITE_PAINT_FEATURE_LEVEL fontface_get_paint_feature_level(IDWriteFontFace7 *fontface,
+        DWRITE_GLYPH_IMAGE_FORMATS format);
+extern HRESULT create_paint_reader(IDWriteFontFace7 *fontface, DWRITE_GLYPH_IMAGE_FORMATS format,
+        DWRITE_PAINT_FEATURE_LEVEL level, IDWritePaintReader **reader);
 extern DWRITE_CONTAINER_TYPE opentype_analyze_container_type(void const *, UINT32);
 extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsigned int count,
         const UINT16 *glyphs, INT32 *values);

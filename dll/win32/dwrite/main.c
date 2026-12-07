@@ -1046,14 +1046,14 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * co
         const void *cached_key;
         IDWriteFontFile *file;
 
-        cached_face_index = IDWriteFontFace5_GetIndex(cached->fontface);
-        cached_simulations = IDWriteFontFace5_GetSimulations(cached->fontface);
+        cached_face_index = IDWriteFontFace7_GetIndex(cached->fontface);
+        cached_simulations = IDWriteFontFace7_GetSimulations(cached->fontface);
 
         /* skip earlier */
         if (cached_face_index != index || cached_simulations != simulations)
             continue;
 
-        hr = IDWriteFontFace5_GetFiles(cached->fontface, &count, &file);
+        hr = IDWriteFontFace7_GetFiles(cached->fontface, &count, &file);
         if (FAILED(hr))
             break;
 
@@ -1064,7 +1064,7 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * co
 
         if (cached_key_size == key_size && !memcmp(cached_key, key, key_size))
         {
-            if (FAILED(hr = IDWriteFontFace5_QueryInterface(cached->fontface, riid, obj)))
+            if (FAILED(hr = IDWriteFontFace7_QueryInterface(cached->fontface, riid, obj)))
                 WARN("Failed to get %s from fontface, hr %#lx.\n", debugstr_guid(riid), hr);
 
             TRACE("returning cached fontface %p\n", cached->fontface);
@@ -1078,7 +1078,7 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * co
 }
 
 struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct list *fontfaces,
-        IDWriteFontFace5 *fontface)
+        IDWriteFontFace7 *fontface)
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     struct fontfacecached *cached;
@@ -1165,7 +1165,7 @@ static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRIT
     desc.index = index;
     desc.simulations = simulations;
     desc.font_data = NULL;
-    hr = create_fontface(&desc, fontfaces, (IDWriteFontFace5 **)fontface);
+    hr = create_fontface(&desc, fontfaces, (IDWriteFontFace7 **)fontface);
 
 failed:
     IDWriteFontFileStream_Release(stream);
