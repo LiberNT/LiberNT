@@ -185,6 +185,9 @@ static void CheckRow(const char *Function, unsigned int Index, int Result, int E
         return;
 
     Expected = &ExpectedRows[CheckedRows++];
+    /* Windows on ARM64 returns the difference of the first bytes that differ */
+    if (!strcmp(Function, "memcmp") || !strcmp(Function, "memcmp-large") || !strcmp(Function, "strncmp"))
+        Result = (Result > 0) - (Result < 0);
     ok(!strcmp(Function, Expected->Function), "Row %u: expected function %s, got %s\n",
        CheckedRows - 1, Expected->Function, Function);
     ok(Index == Expected->Index, "Row %u: expected index %u, got %u\n",
