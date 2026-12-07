@@ -168,6 +168,7 @@ static void TestMultisampleTarget(ID3D11Device *Device, ID3D11DeviceContext *Con
 static void TestSingleSamplePatterns(ID3D11Device *Device, const RENDER_FORMAT *Format)
 {
     static const UINT Patterns[] = {D3D11_STANDARD_MULTISAMPLE_PATTERN, D3D11_CENTER_MULTISAMPLE_PATTERN};
+    static const UINT InvalidQualities[] = {1, 2, 0xfffffffd};
     D3D11_TEXTURE2D_DESC Desc = {2, 2, 1, 1, Format->Format, {1, 0}, D3D11_USAGE_DEFAULT,
                                  D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0, 0};
     ID3D11RenderTargetView *Rtv;
@@ -190,12 +191,15 @@ static void TestSingleSamplePatterns(ID3D11Device *Device, const RENDER_FORMAT *
             ID3D11RenderTargetView_Release(Rtv);
         ID3D11Texture2D_Release(Texture);
     }
-    Desc.SampleDesc.Quality = 1;
-    Texture = NULL;
-    Hr = ID3D11Device_CreateTexture2D(Device, &Desc, NULL, &Texture);
-    ok(Hr == E_INVALIDARG, "format %u: 1x quality 1 render target %#lx\n", Format->Format, Hr);
-    if (Texture)
-        ID3D11Texture2D_Release(Texture);
+    for (i = 0; i < ARRAYSIZE(InvalidQualities); i++)
+    {
+        Desc.SampleDesc.Quality = InvalidQualities[i];
+        Texture = NULL;
+        Hr = ID3D11Device_CreateTexture2D(Device, &Desc, NULL, &Texture);
+        ok(Hr == E_INVALIDARG, "format %u: 1x quality %#x render target %#lx\n", Format->Format, InvalidQualities[i], Hr);
+        if (Texture)
+            ID3D11Texture2D_Release(Texture);
+    }
     Hr = ID3D11Device_GetDeviceRemovedReason(Device);
     ok(Hr == S_OK, "format %u: 1x patterns: device removed %#lx\n", Format->Format, Hr);
 }
@@ -265,8 +269,45 @@ static void TestDevice(D3D_DRIVER_TYPE Type, const char *Name)
     ID3D11Device_Release(Device);
 }
 
+static void TestLevel10Patterns(D3D_DRIVER_TYPE Type, const char *Name, D3D_FEATURE_LEVEL Level)
+{
+    static const UINT Patterns[] = {D3D11_STANDARD_MULTISAMPLE_PATTERN, D3D11_CENTER_MULTISAMPLE_PATTERN};
+    D3D11_TEXTURE2D_DESC Desc = {2, 2, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0, 0};
+    HRESULT Expected = Level >= D3D_FEATURE_LEVEL_10_1 ? S_OK : E_INVALIDARG;
+    ID3D11Texture2D *Texture;
+    ID3D11Device *Device = NULL;
+    D3D_FEATURE_LEVEL Obtained;
+    HRESULT Hr;
+    UINT i;
+
+    Hr = D3D11CreateDevice(NULL, Type, NULL, 0, &Level, 1, D3D11_SDK_VERSION, &Device, &Obtained, NULL);
+    if (FAILED(Hr))
+    {
+        skip("%s: no feature level %#x device: %#lx\n", Name, Level, Hr);
+        return;
+    }
+    ok(Obtained == Level, "%s: feature level %#x, expected %#x\n", Name, Obtained, Level);
+    for (i = 0; i < ARRAYSIZE(Patterns); i++)
+    {
+        Desc.SampleDesc.Quality = Patterns[i];
+        Texture = NULL;
+        Hr = ID3D11Device_CreateTexture2D(Device, &Desc, NULL, &Texture);
+        ok(Hr == Expected, "%s level %#x: 1x pattern %#x render target %#lx\n", Name, Level, Patterns[i], Hr);
+        if (Texture)
+            ID3D11Texture2D_Release(Texture);
+    }
+    Hr = ID3D11Device_GetDeviceRemovedReason(Device);
+    ok(Hr == S_OK, "%s level %#x: device removed %#lx\n", Name, Level, Hr);
+    ID3D11Device_Release(Device);
+}
+
 START_TEST(render_formats)
 {
     TestDevice(D3D_DRIVER_TYPE_HARDWARE, "hardware");
     TestDevice(D3D_DRIVER_TYPE_WARP, "WARP");
+    TestLevel10Patterns(D3D_DRIVER_TYPE_HARDWARE, "hardware", D3D_FEATURE_LEVEL_10_0);
+    TestLevel10Patterns(D3D_DRIVER_TYPE_HARDWARE, "hardware", D3D_FEATURE_LEVEL_10_1);
+    TestLevel10Patterns(D3D_DRIVER_TYPE_WARP, "WARP", D3D_FEATURE_LEVEL_10_0);
+    TestLevel10Patterns(D3D_DRIVER_TYPE_WARP, "WARP", D3D_FEATURE_LEVEL_10_1);
 }
