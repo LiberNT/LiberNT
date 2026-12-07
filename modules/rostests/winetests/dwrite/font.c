@@ -11352,6 +11352,68 @@ static void check_sheared_gdi_width(IDWriteFontFace *face, unsigned int variant,
             }
 }
 
+static void check_gdi_width_grid(IDWriteFontFace *face, unsigned int variant, BOOL bold)
+{
+    static const DWRITE_MATRIX transforms[] =
+    {
+        {1.0f, 0.0f, 0.25f, 1.0f, 0.0f, 0.0f},
+        {1.0f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {0.75f, 0.0f, -0.375f, 1.25f, 0.0f, 0.0f},
+        {1.0f, -0.5f, 0.0f, 1.75f, -17.0f, 13.0f},
+    };
+    static const UINT16 glyphs[] = {1, 2, 4};
+    static const float sizes[] = {13.5f, 14.0f, 33.5f};
+    static const UINT32 widths[][2][4][2][3] =
+    {
+        {
+            {
+                {{593, 643, 597}, {611, 612, 610}},
+                {{593, 643, 597}, {593, 643, 597}},
+                {{593, 571, 597}, {611, 613, 609}},
+                {{593, 612, 614}, {593, 612, 614}},
+            },
+            {
+                {{667, 714, 627}, {685, 683, 640}},
+                {{667, 714, 627}, {667, 714, 627}},
+                {{691, 667, 637}, {710, 708, 649}},
+                {{635, 653, 631}, {635, 653, 631}},
+            },
+        },
+        {
+            {
+                {{607, 585, 611}, {607, 613, 611}},
+                {{607, 585, 611}, {607, 585, 611}},
+                {{607, 585, 571}, {607, 610, 611}},
+                {{607, 585, 594}, {607, 585, 594}},
+            },
+            {
+                {{759, 731, 672}, {759, 759, 672}},
+                {{759, 731, 672}, {759, 731, 672}},
+                {{809, 780, 652}, {809, 805, 693}},
+                {{694, 669, 629}, {694, 669, 629}},
+            },
+        },
+    };
+    DWRITE_GLYPH_METRICS metrics[ARRAY_SIZE(glyphs)];
+    unsigned int matrix, natural, size, i;
+    HRESULT hr;
+
+    for (matrix = 0; matrix < ARRAY_SIZE(transforms); ++matrix)
+        for (natural = 0; natural < 2; ++natural)
+            for (size = 0; size < ARRAY_SIZE(sizes); ++size)
+            {
+                hr = IDWriteFontFace_GetGdiCompatibleGlyphMetrics(face, sizes[size], 1.0f, &transforms[matrix],
+                        natural, glyphs, ARRAY_SIZE(glyphs), metrics, !!(matrix & 1));
+                ok(hr == S_OK, "Reading GDI width grid %u/%u/%u/%u/%u returned %#lx.\n",
+                        variant, bold, matrix, natural, size, hr);
+                if (FAILED(hr)) continue;
+                for (i = 0; i < ARRAY_SIZE(glyphs); ++i)
+                    ok(metrics[i].advanceWidth == widths[variant][bold][matrix][natural][size],
+                            "GDI width grid %u/%u/%u/%u/%u/%u was %u, expected %u.\n", variant, bold, matrix, natural,
+                            size, i, metrics[i].advanceWidth, widths[variant][bold][matrix][natural][size]);
+            }
+}
+
 static void test_sideways_gdi_bearings(void)
 {
     static const struct sideways_bearings
@@ -11438,6 +11500,7 @@ static void test_sideways_gdi_bearings(void)
             check_sideways_gdi_transformed_bearings(face, i, bold);
             check_design_sized_sideways_shear(face, upem[i], bold);
             check_sheared_gdi_width(face, i, bold);
+            check_gdi_width_grid(face, i, bold);
             if (!i) check_sheared_sideways_gdi_origins(face, bold);
             IDWriteFontFace_Release(face);
         }
