@@ -46,6 +46,7 @@ struct get_glyph_outline_params
     unsigned int simulations;
     unsigned int glyph;
     float emsize;
+    BOOL sideways;
     struct dwrite_outline *outline;
 };
 
