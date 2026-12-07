@@ -302,6 +302,72 @@ TestContextFromSta(IStream *Stream, IWbemContext *Original)
     IWbemContext_Release(Context);
 }
 
+static void
+TestForeignMarshalData(void)
+{
+    static const LARGE_INTEGER Zero;
+    IWbemContext *Context = NULL;
+    IMarshal *Marshal = NULL;
+    IStream *Stream = NULL;
+    IUnknown *Result;
+    HGLOBAL Global;
+    BYTE *Data;
+    DWORD Size = 0;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_Context, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemContext, (void **)&Context);
+    ok(hr == S_OK, "foreign data: CoCreateInstance returned 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = IWbemContext_QueryInterface(Context, &IID_IMarshal, (void **)&Marshal);
+    ok(hr == S_OK, "foreign data: QueryInterface(IMarshal) returned 0x%08lx\n", hr);
+    if (SUCCEEDED(hr))
+        hr = IMarshal_GetMarshalSizeMax(Marshal, &IID_IWbemContext, (IUnknown *)Context, MSHCTX_INPROC, NULL,
+                                        MSHLFLAGS_NORMAL, &Size);
+    if (FAILED(hr) || Size != 2 * sizeof(DWORD) + sizeof(ULONG64) + sizeof(GUID))
+    {
+        skip("the context is not marshaled by reference within the process\n");
+        if (Marshal)
+            IMarshal_Release(Marshal);
+        IWbemContext_Release(Context);
+        return;
+    }
+
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &Stream);
+    ok(hr == S_OK, "foreign data: CreateStreamOnHGlobal returned 0x%08lx\n", hr);
+    hr = IMarshal_MarshalInterface(Marshal, Stream, &IID_IWbemContext, (IUnknown *)Context, MSHCTX_INPROC, NULL,
+                                   MSHLFLAGS_NORMAL);
+    ok(hr == S_OK, "foreign data: MarshalInterface returned 0x%08lx\n", hr);
+    GetHGlobalFromStream(Stream, &Global);
+    Data = GlobalLock(Global);
+    Data[Size - 1] ^= 0xff;
+    GlobalUnlock(Global);
+
+    Result = (IUnknown *)0xdeadbeef;
+    IStream_Seek(Stream, Zero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_UnmarshalInterface(Marshal, Stream, &IID_IWbemContext, (void **)&Result);
+    ok(hr == E_UNEXPECTED, "foreign data: UnmarshalInterface returned 0x%08lx\n", hr);
+    ok(Result == NULL, "foreign data: UnmarshalInterface returned %p\n", Result);
+    IStream_Seek(Stream, Zero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_ReleaseMarshalData(Marshal, Stream);
+    ok(hr == S_OK, "foreign data: ReleaseMarshalData returned 0x%08lx\n", hr);
+
+    Data = GlobalLock(Global);
+    Data[Size - 1] ^= 0xff;
+    GlobalUnlock(Global);
+    Result = NULL;
+    IStream_Seek(Stream, Zero, STREAM_SEEK_SET, NULL);
+    hr = IMarshal_UnmarshalInterface(Marshal, Stream, &IID_IWbemContext, (void **)&Result);
+    ok(hr == S_OK, "own data: UnmarshalInterface returned 0x%08lx\n", hr);
+    ok(Result != NULL && Result != (IUnknown *)Context, "own data: UnmarshalInterface returned %p\n", Result);
+    if (Result)
+        IUnknown_Release(Result);
+
+    IStream_Release(Stream);
+    IMarshal_Release(Marshal);
+    IWbemContext_Release(Context);
+}
+
 START_TEST(Marshal)
 {
     MTA_STATE State;
@@ -324,6 +390,7 @@ START_TEST(Marshal)
     TestProxyStubClsid("IWbemQualifierSet", &IID_IWbemQualifierSet, REGDB_E_IIDNOTREG, NULL);
     TestProxyStubClsid("IWbemContext", &IID_IWbemContext, REGDB_E_IIDNOTREG, NULL);
     TestProxyStubClsid("IWbemLocator", &IID_IWbemLocator, REGDB_E_IIDNOTREG, NULL);
+    TestForeignMarshalData();
 
     memset(&State, 0, sizeof(State));
     State.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);

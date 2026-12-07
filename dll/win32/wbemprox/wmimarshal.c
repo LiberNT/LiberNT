@@ -30,7 +30,27 @@ typedef struct _WMI_MARSHAL_DATA
     ULONG Flags;
     ULONG Kind;
     ULONG64 Copy;
+    GUID Secret;
 } WMI_MARSHAL_DATA;
+
+C_ASSERT(sizeof(WMI_MARSHAL_DATA) == 32);
+
+static INIT_ONCE WmiMarshalSecretOnce = INIT_ONCE_STATIC_INIT;
+static GUID WmiMarshalSecret;
+
+static BOOL WINAPI
+WmiMarshalCreateSecret(INIT_ONCE *Once, void *Parameter, void **Context)
+{
+    return SUCCEEDED(CoCreateGuid(&WmiMarshalSecret));
+}
+
+static const GUID *
+WmiMarshalGetSecret(void)
+{
+    if (!InitOnceExecuteOnce(&WmiMarshalSecretOnce, WmiMarshalCreateSecret, NULL, NULL))
+        return NULL;
+    return &WmiMarshalSecret;
+}
 
 static inline WMI_MARSHAL *
 WmiMarshalFromIface(IMarshal *Iface)
@@ -155,6 +175,7 @@ WmiMarshal_MarshalInterface(IMarshal *Iface, IStream *Stream, REFIID Iid, void *
                             void *Reserved, DWORD Flags)
 {
     WMI_MARSHAL *Marshal = WmiMarshalFromIface(Iface);
+    const GUID *Secret = WmiMarshalGetSecret();
     WMI_MARSHAL_DATA Data;
     IUnknown *Copy;
     ULONG Written;
@@ -167,6 +188,8 @@ WmiMarshal_MarshalInterface(IMarshal *Iface, IStream *Stream, REFIID Iid, void *
     /* TODO: serialize the object for other processes and machines */
     if (!WmiMarshalContextSupported(DestContext))
         return E_NOTIMPL;
+    if (!Secret)
+        return E_UNEXPECTED;
 
     hr = WmiMarshalCopy(Marshal, Iid, &Copy);
     if (FAILED(hr))
@@ -174,6 +197,7 @@ WmiMarshal_MarshalInterface(IMarshal *Iface, IStream *Stream, REFIID Iid, void *
     Data.Flags = Flags;
     Data.Kind = Marshal->Kind;
     Data.Copy = (ULONG_PTR)Copy;
+    Data.Secret = *Secret;
     hr = IStream_Write(Stream, &Data, sizeof(Data), &Written);
     if (SUCCEEDED(hr) && Written != sizeof(Data))
         hr = STG_E_MEDIUMFULL;
@@ -183,17 +207,23 @@ WmiMarshal_MarshalInterface(IMarshal *Iface, IStream *Stream, REFIID Iid, void *
 }
 
 static HRESULT
-WmiMarshalRead(IStream *Stream, WMI_MARSHAL_DATA *Data)
+WmiMarshalRead(IStream *Stream, WMI_MARSHAL_DATA *Data, BOOL *Trusted)
 {
+    const GUID *Secret;
     ULONG Read;
     HRESULT hr;
 
+    *Trusted = FALSE;
     if (!Stream)
         return E_INVALIDARG;
     hr = IStream_Read(Stream, Data, sizeof(*Data), &Read);
     if (FAILED(hr))
         return hr;
-    if (Read != sizeof(*Data) || !Data->Copy || (Data->Kind != WmiMarshalObject && Data->Kind != WmiMarshalContext))
+    if (Read != sizeof(*Data))
+        return STG_E_READFAULT;
+    Secret = WmiMarshalGetSecret();
+    *Trusted = Secret && IsEqualGUID(&Data->Secret, Secret);
+    if (*Trusted && (!Data->Copy || (Data->Kind != WmiMarshalObject && Data->Kind != WmiMarshalContext)))
         return STG_E_READFAULT;
     return S_OK;
 }
@@ -203,14 +233,17 @@ WmiMarshal_UnmarshalInterface(IMarshal *Iface, IStream *Stream, REFIID Iid, void
 {
     WMI_MARSHAL_DATA Data;
     IUnknown *Copy;
+    BOOL Trusted;
     HRESULT hr;
 
     if (!Result)
         return E_POINTER;
     *Result = NULL;
-    hr = WmiMarshalRead(Stream, &Data);
+    hr = WmiMarshalRead(Stream, &Data, &Trusted);
     if (FAILED(hr))
         return hr;
+    if (!Trusted)
+        return E_UNEXPECTED;
     Copy = (IUnknown *)(ULONG_PTR)Data.Copy;
     hr = IUnknown_QueryInterface(Copy, Iid, Result);
     if (!(Data.Flags & (MSHLFLAGS_TABLESTRONG | MSHLFLAGS_TABLEWEAK)))
@@ -222,11 +255,14 @@ static HRESULT WINAPI
 WmiMarshal_ReleaseMarshalData(IMarshal *Iface, IStream *Stream)
 {
     WMI_MARSHAL_DATA Data;
+    BOOL Trusted;
     HRESULT hr;
 
-    hr = WmiMarshalRead(Stream, &Data);
+    hr = WmiMarshalRead(Stream, &Data, &Trusted);
     if (FAILED(hr))
         return hr;
+    if (!Trusted)
+        return S_OK;
     IUnknown_Release((IUnknown *)(ULONG_PTR)Data.Copy);
     return S_OK;
 }
