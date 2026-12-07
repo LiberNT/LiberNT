@@ -2336,6 +2336,45 @@ static WCHAR *expand_environment( const WCHAR *str )
 /*************************************************************************
  *    SHELL_execute [Internal]
  */
+static BOOL ShellExecute_ShellLinkWithProcess(LPSHELLEXECUTEINFOW psei)
+{
+    if (!psei->lpFile || lstrcmpiW(PathFindExtensionW(psei->lpFile), L".lnk") != 0)
+        return FALSE;
+
+    CComPtr<IShellLinkW> link;
+    if (FAILED(CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &link))))
+        return FALSE;
+
+    CComPtr<IPersistFile> file;
+    if (FAILED(link->QueryInterface(IID_PPV_ARG(IPersistFile, &file))) ||
+        FAILED(file->Load(psei->lpFile, STGM_READ)))
+        return FALSE;
+
+    WCHAR target[MAX_PATH], args[MAX_PATH * 4], dir[MAX_PATH];
+    INT show = SW_SHOWNORMAL;
+    if (FAILED(link->GetPath(target, _countof(target), NULL, SLGP_RAWPATH)) || !target[0])
+        return FALSE;
+    if (FAILED(link->GetArguments(args, _countof(args))))
+        args[0] = UNICODE_NULL;
+    if (FAILED(link->GetWorkingDirectory(dir, _countof(dir))))
+        dir[0] = UNICODE_NULL;
+    link->GetShowCmd(&show);
+
+    SHELLEXECUTEINFOW sei = { sizeof(sei) };
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_DOENVSUBST |
+                (psei->fMask & (SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI));
+    sei.hwnd = psei->hwnd;
+    sei.lpFile = target;
+    sei.lpParameters = args[0] ? args : NULL;
+    sei.lpDirectory = dir[0] ? dir : NULL;
+    sei.nShow = show;
+    if (!ShellExecuteExW(&sei))
+        return FALSE;
+
+    psei->hProcess = sei.hProcess;
+    return TRUE;
+}
+
 static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
 {
     static const DWORD unsupportedFlags =
@@ -2551,6 +2590,15 @@ static BOOL SHELL_execute(LPSHELLEXECUTEINFOW sei, SHELL_ExecuteW32 execfunc)
         UINT err = HRESULT_FACILITY(hr) == FACILITY_WIN32 ? HRESULT_CODE(hr) : GetLastError();
         SetLastError(err ? err : ERROR_ACCESS_DENIED);
         return ExecuteFailed(retval, *sei, NULL, FALSE) > 32;
+    }
+
+    if ((sei_tmp.fMask & SEE_MASK_NOCLOSEPROCESS) &&
+        (!sei_tmp.lpVerb || !lstrcmpiW(sei_tmp.lpVerb, L"open")) &&
+        ShellExecute_ShellLinkWithProcess(&sei_tmp))
+    {
+        sei->hInstApp = (HINSTANCE) 33;
+        sei->hProcess = sei_tmp.hProcess;
+        return TRUE;
     }
 
     if (ERROR_SUCCESS == ShellExecute_FromContextMenuHandlers(&sei_tmp))
