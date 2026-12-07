@@ -10407,6 +10407,118 @@ static void check_cff_oblique_gdi_metrics(IDWriteFontResource *resource, unsigne
     }
 }
 
+struct cff_outline_sink
+{
+    ID2D1SimplifiedGeometrySink iface;
+    D2D1_POINT_2F min, max;
+    unsigned int count;
+};
+
+static void cff_outline_add_point(ID2D1SimplifiedGeometrySink *iface, D2D1_POINT_2F point)
+{
+    struct cff_outline_sink *sink = CONTAINING_RECORD(iface, struct cff_outline_sink, iface);
+
+    if (!sink->count++)
+        sink->min = sink->max = point;
+    sink->min.x = min(sink->min.x, point.x);
+    sink->min.y = min(sink->min.y, point.y);
+    sink->max.x = max(sink->max.x, point.x);
+    sink->max.y = max(sink->max.y, point.y);
+}
+
+static void WINAPI cff_outline_begin(ID2D1SimplifiedGeometrySink *iface, D2D1_POINT_2F point,
+        D2D1_FIGURE_BEGIN begin)
+{
+    cff_outline_add_point(iface, point);
+}
+
+static void WINAPI cff_outline_add_lines(ID2D1SimplifiedGeometrySink *iface,
+        const D2D1_POINT_2F *points, UINT32 count)
+{
+    unsigned int i;
+
+    for (i = 0; i < count; ++i)
+        cff_outline_add_point(iface, points[i]);
+}
+
+static void WINAPI cff_outline_add_beziers(ID2D1SimplifiedGeometrySink *iface,
+        const D2D1_BEZIER_SEGMENT *beziers, UINT32 count)
+{
+    unsigned int i;
+
+    for (i = 0; i < count; ++i)
+    {
+        cff_outline_add_point(iface, beziers[i].point1);
+        cff_outline_add_point(iface, beziers[i].point2);
+        cff_outline_add_point(iface, beziers[i].point3);
+    }
+}
+
+static const ID2D1SimplifiedGeometrySinkVtbl cff_outline_vtbl =
+{
+    test_geometrysink_QueryInterface,
+    test_geometrysink_AddRef,
+    test_geometrysink_Release,
+    test_geometrysink_SetFillMode,
+    test_geometrysink_SetSegmentFlags,
+    cff_outline_begin,
+    cff_outline_add_lines,
+    cff_outline_add_beziers,
+    test_geometrysink_EndFigure,
+    test_geometrysink_Close,
+};
+
+static void check_cff_bold_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
+{
+    static const struct
+    {
+        float left, top, right, bottom;
+    } expected[] =
+    {
+        {50.25f, -490.239f, 670.739f, 10.75f},
+        {50.25f, -419.739f, 469.739f, 10.25f},
+        {50.0f, -419.989f, 469.989f, 0.0f},
+    };
+    static const float sizes[] = {1000.0f, 13.5f};
+    unsigned int i, sideways;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(sizes); ++i)
+    {
+        float scale = sizes[i] / 1000.0f;
+
+        for (sideways = 0; sideways < 2; ++sideways)
+        {
+            struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+
+            SET_EXPECT(setfillmode);
+            hr = IDWriteFontFace5_GetGlyphRunOutline(face, sizes[i], glyphs + 1, NULL, NULL, 1,
+                    sideways, FALSE, &sink.iface);
+            ok(hr == S_OK, "Reading the bold CFF outline %u/%u/%u returned %#lx.\n", variant, i, sideways, hr);
+            CHECK_CALLED(setfillmode);
+            if (sideways)
+            {
+                float width = (expected[variant].bottom - expected[variant].top) * scale;
+                float height = (expected[variant].right - expected[variant].left) * scale;
+
+                ok(fabsf(sink.max.x - sink.min.x - width) < 0.02f &&
+                        fabsf(sink.max.y - sink.min.y - height) < 0.02f,
+                        "Bold CFF outline dimensions %u/%u were %.4f x %.4f, expected %.4f x %.4f.\n",
+                        variant, i, sink.max.x - sink.min.x, sink.max.y - sink.min.y, width, height);
+            }
+            else
+            {
+                ok(fabsf(sink.min.x - expected[variant].left * scale) < 0.02f &&
+                        fabsf(sink.min.y - expected[variant].top * scale) < 0.02f &&
+                        fabsf(sink.max.x - expected[variant].right * scale) < 0.02f &&
+                        fabsf(sink.max.y - expected[variant].bottom * scale) < 0.02f,
+                        "Bold CFF outline bounds %u/%u were (%.4f, %.4f)-(%.4f, %.4f).\n",
+                        variant, i, sink.min.x, sink.min.y, sink.max.x, sink.max.y);
+            }
+        }
+    }
+}
+
 static void test_cff_design_bounds(void)
 {
     static const UINT16 glyphs[] = {0, 1, 2};
@@ -10488,6 +10600,7 @@ static void test_cff_design_bounds(void)
         if (SUCCEEDED(hr))
         {
             check_cff_bold_gdi_metrics(face, glyphs, i, FALSE);
+            check_cff_bold_outline(face, i, glyphs);
             IDWriteFontFace5_Release(face);
         }
         hr = IDWriteFontResource_CreateFontFace(font_resource,

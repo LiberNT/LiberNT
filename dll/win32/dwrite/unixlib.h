@@ -45,6 +45,7 @@ struct get_glyph_outline_params
     UINT64 object;
     unsigned int simulations;
     unsigned int glyph;
+    unsigned int glyph_image_formats;
     float emsize;
     BOOL sideways;
     struct dwrite_outline *outline;
