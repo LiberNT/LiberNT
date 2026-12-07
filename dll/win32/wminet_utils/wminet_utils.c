@@ -820,13 +820,56 @@ ResetSecurity(HANDLE Token)
     return Success ? S_OK : E_FAIL;
 }
 
+static BOOL
+EnableAllPrivileges(HANDLE Token)
+{
+    TOKEN_PRIVILEGES *Privileges;
+    DWORD Size = 0, i, Count = 0;
+    BOOL Success = FALSE;
+
+    GetTokenInformation(Token, TokenPrivileges, NULL, 0, &Size);
+    if (!Size)
+        return FALSE;
+    Privileges = HeapAlloc(GetProcessHeap(), 0, Size);
+    if (!Privileges)
+        return FALSE;
+    if (GetTokenInformation(Token, TokenPrivileges, Privileges, Size, &Size))
+    {
+        for (i = 0; i < Privileges->PrivilegeCount; i++)
+        {
+            if (Privileges->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED)
+                continue;
+            Privileges->Privileges[Count].Luid = Privileges->Privileges[i].Luid;
+            Privileges->Privileges[Count].Attributes = SE_PRIVILEGE_ENABLED;
+            Count++;
+        }
+        Privileges->PrivilegeCount = Count;
+        Success = Count && AdjustTokenPrivileges(Token, FALSE, Privileges, 0, NULL, NULL) &&
+                  GetLastError() == ERROR_SUCCESS;
+    }
+    HeapFree(GetProcessHeap(), 0, Privileges);
+    return Success;
+}
+
+static BOOL
+ImpersonateWithAllPrivileges(HANDLE Source)
+{
+    HANDLE Token;
+    BOOL Success;
+
+    if (!DuplicateTokenEx(Source, TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_ADJUST_PRIVILEGES, NULL,
+                          SecurityImpersonation, TokenImpersonation, &Token))
+        return FALSE;
+    Success = EnableAllPrivileges(Token) && SetThreadToken(NULL, Token);
+    CloseHandle(Token);
+    return Success;
+}
+
 HRESULT WINAPI
 SetSecurity(BOOL *NeedReset, HANDLE *ResetToken)
 {
-    TOKEN_PRIVILEGES *Privileges = NULL;
-    HANDLE Current = NULL, Source = NULL, Token = NULL;
-    DWORD Size = 0, i, Count;
-    HRESULT hr = E_FAIL;
+    HANDLE Current = NULL, Source = NULL;
+    BOOL Success;
 
     *NeedReset = FALSE;
     *ResetToken = NULL;
@@ -837,49 +880,16 @@ SetSecurity(BOOL *NeedReset, HANDLE *ResetToken)
              !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &Source))
         return E_FAIL;
 
-    if (!DuplicateTokenEx(Source, TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_ADJUST_PRIVILEGES, NULL,
-                          SecurityImpersonation, TokenImpersonation, &Token))
-        goto Exit;
-    GetTokenInformation(Token, TokenPrivileges, NULL, 0, &Size);
-    if (!Size)
-        goto Exit;
-    Privileges = HeapAlloc(GetProcessHeap(), 0, Size);
-    if (!Privileges || !GetTokenInformation(Token, TokenPrivileges, Privileges, Size, &Size))
-        goto Exit;
-
-    for (i = 0, Count = 0; i < Privileges->PrivilegeCount; i++)
-    {
-        if (Privileges->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED)
-            continue;
-        Privileges->Privileges[Count].Luid = Privileges->Privileges[i].Luid;
-        Privileges->Privileges[Count].Attributes = SE_PRIVILEGE_ENABLED;
-        Count++;
-    }
-    if (!Count)
-        goto Exit;
-    Privileges->PrivilegeCount = Count;
-    if (!AdjustTokenPrivileges(Token, FALSE, Privileges, 0, NULL, NULL) || GetLastError() != ERROR_SUCCESS)
-        goto Exit;
-    if (!SetThreadToken(NULL, Token))
-        goto Exit;
-
-    if (Current)
+    assert(Source);
+    Success = ImpersonateWithAllPrivileges(Source);
+    if (Success && Current)
     {
         *NeedReset = TRUE;
         *ResetToken = Current;
-        Current = NULL;
+        return S_OK;
     }
-    hr = S_OK;
-
-Exit:
-    HeapFree(GetProcessHeap(), 0, Privileges);
-    if (Token)
-        CloseHandle(Token);
-    if (Current)
-        CloseHandle(Current);
-    else if (Source && Source != *ResetToken)
-        CloseHandle(Source);
-    return hr;
+    CloseHandle(Source);
+    return Success ? S_OK : E_FAIL;
 }
 
 HRESULT WINAPI
