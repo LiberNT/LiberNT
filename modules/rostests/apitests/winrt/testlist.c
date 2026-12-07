@@ -16,6 +16,7 @@ extern void func_ToastHistory(void);
 extern void func_ToastHistoryChild(void);
 extern void func_ToastNotification(void);
 extern void func_ValueSet(void);
+extern void func_XmlDocument(void);
 
 const struct test winetest_testlist[] =
 {
@@ -34,6 +35,7 @@ const struct test winetest_testlist[] =
     { "ToastHistoryChild", func_ToastHistoryChild },
     { "ToastNotification", func_ToastNotification },
     { "ValueSet", func_ValueSet },
+    { "XmlDocument", func_XmlDocument },
 
     { 0, 0 }
 };

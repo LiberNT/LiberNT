@@ -15,6 +15,7 @@ list(APPEND SOURCE
     ToastHistory.c
     ToastNotification.c
     ValueSet.c
+    XmlDocument.c
     testlist.c)
 
 add_executable(winrt_apitest ${SOURCE})
