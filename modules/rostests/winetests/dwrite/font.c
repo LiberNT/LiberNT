@@ -5401,6 +5401,7 @@ static void test_GetGlyphRunOutline(void)
     UINT16 glyphs[2];
     WCHAR *path;
     HRESULT hr;
+    unsigned int i;
     ULONG ref;
 
     path = create_testfontfile(test_fontfile);
@@ -5411,7 +5412,6 @@ static void test_GetGlyphRunOutline(void)
 
     hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0, DWRITE_FONT_SIMULATIONS_NONE, &face);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
-    IDWriteFontFile_Release(file);
 
     codepoint = 'A';
     glyphs[0] = 0;
@@ -5501,6 +5501,35 @@ static void test_GetGlyphRunOutline(void)
         ok(g_startpoints[1].x == 230.5 && g_startpoints[1].y == -629.0, "1: got (%.2f,%.2f)\n", g_startpoints[1].x, g_startpoints[1].y);
     }
     CHECK_CALLED(setfillmode);
+
+    for (i = 0; i < 2; ++i)
+    {
+        FLOAT expected_x = i ? 23487.0f / 64.0f : 380.0f;
+        IDWriteFontFace *outline_face = face;
+
+        if (i)
+        {
+            hr = IDWriteFactory_CreateFontFace(factory, DWRITE_FONT_FACE_TYPE_TRUETYPE, 1, &file, 0,
+                    DWRITE_FONT_SIMULATIONS_OBLIQUE, &outline_face);
+            ok(hr == S_OK, "Creating the oblique font face returned %#lx.\n", hr);
+            if (FAILED(hr))
+                break;
+        }
+
+        g_startpoint_count = 0;
+        SET_EXPECT(setfillmode);
+        hr = IDWriteFontFace_GetGlyphRunOutline(outline_face, 2048.0f, glyphs, NULL, NULL, 1, TRUE, FALSE, &test_geomsink);
+        ok(hr == S_OK, "Reading the sideways glyph outline (oblique %u) returned %#lx.\n", i, hr);
+        ok(g_startpoint_count == 1, "Sideways glyph outline (oblique %u) has %u contours.\n", i, g_startpoint_count);
+        if (g_startpoint_count == 1)
+            ok(g_startpoints[0].x == expected_x && g_startpoints[0].y == 41.0f,
+                    "Sideways glyph outline (oblique %u) starts at (%.3f, %.3f), expected (%.3f, 41).\n",
+                    i, g_startpoints[0].x, g_startpoints[0].y, expected_x);
+        CHECK_CALLED(setfillmode);
+        if (i)
+            IDWriteFontFace_Release(outline_face);
+    }
+    IDWriteFontFile_Release(file);
 
     /* 0 glyph count */
     hr = IDWriteFontFace_GetGlyphRunOutline(face, 1024.0, glyphs, NULL, NULL, 0, FALSE, FALSE, &test_geomsink2);

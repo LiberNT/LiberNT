@@ -1344,6 +1344,7 @@ static HRESULT WINAPI dwritefontface_GetGlyphRunOutline(IDWriteFontFace7 *iface,
     params.object = fontface->get_font_object(fontface);
     params.simulations = fontface->simulations;
     params.emsize = emSize;
+    params.sideways = is_sideways;
 
     for (i = 0; i < count; ++i)
     {

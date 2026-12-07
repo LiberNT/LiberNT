@@ -697,10 +697,20 @@ static NTSTATUS get_glyph_outline(void *args)
             if (params->simulations & DWRITE_FONT_SIMULATIONS_BOLD)
                 embolden_glyph_outline(ft_outline, params->emsize);
 
-            m.xx = 1 << 16;
-            m.xy = params->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE ? (1 << 16) / 3 : 0;
-            m.yx = 0;
-            m.yy = -(1 << 16); /* flip Y axis */
+            if (params->sideways)
+            {
+                m.xx = params->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE ? 87 << 8 : 0;
+                m.xy = -(1 << 16);
+                m.yx = -(1 << 16);
+                m.yy = 0;
+            }
+            else
+            {
+                m.xx = 1 << 16;
+                m.xy = params->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE ? (1 << 16) / 3 : 0;
+                m.yx = 0;
+                m.yy = -(1 << 16); /* flip Y axis */
+            }
 
             pFT_Outline_Transform(ft_outline, &m);
 
@@ -1192,6 +1202,7 @@ static NTSTATUS wow64_get_glyph_outline(void *args)
         ULONG simulations;
         ULONG glyph;
         float emsize;
+        BOOL sideways;
         PTR32 outline;
     } const *params32 = args;
     struct dwrite_outline32 *outline32 = ULongToPtr(params32->outline);
@@ -1211,6 +1222,7 @@ static NTSTATUS wow64_get_glyph_outline(void *args)
         params32->simulations,
         params32->glyph,
         params32->emsize,
+        params32->sideways,
         &outline,
     };
     NTSTATUS status;
