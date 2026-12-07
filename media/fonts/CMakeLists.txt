@@ -35,6 +35,7 @@ list(APPEND FONT_FILES
     lucon.ttf
     Marlett.ttf
     micross.ttf
+    Noto-COLRv1.ttf
     NotoSansJP-Regular.otf
     NotoSansKR-Regular.otf
     NotoSansSC-Regular.otf
@@ -93,6 +94,9 @@ add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansSC/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansSC-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansTC/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansTC-LICENSE.txt NO_CAB FOR all)
+
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoColorEmoji/LICENSE.txt"
+    DESTINATION reactos NAME_ON_CD NotoColorEmoji-LICENSE.txt NO_CAB FOR all)
 
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/Cascadia/OFL.txt"
     DESTINATION reactos NAME_ON_CD Cascadia-OFL.txt NO_CAB FOR all)
