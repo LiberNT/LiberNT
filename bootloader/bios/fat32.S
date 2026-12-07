@@ -7,7 +7,7 @@
 
 #include <bios.h>
 
-#define VBR_BASE            0x7C00
+#define VBR_BASE            BIOS_VBR_BASE
 #define A(x)                ((x) - Vbr + VBR_BASE)
 #define VBR_EXTRA_SECTOR    14
 
@@ -18,7 +18,7 @@
 #define BPB_HIDDEN          (VBR_BASE + 0x1C)
 #define BPB_FAT_SIZE        (VBR_BASE + 0x24)
 #define BPB_ROOT_CLUSTER    (VBR_BASE + 0x2C)
-#define BPB_DRIVE           (VBR_BASE + 0x40)
+#define BPB_DRIVE           (VBR_BASE + BIOS_VBR_FAT32_DRIVE)
 
 #define VAR_FILE_OFFSET     0x0500
 #define VAR_FILE_SIZE       0x0504
@@ -36,13 +36,17 @@
 #define BOUNCE_SEGMENT      (BIOS_TRANSFER_BASE >> 4)
 #define END_OF_CHAIN        0x0FFFFFF8
 
+#ifndef VBR_FILE_NAME
+#define VBR_FILE_NAME       "BOOTMGR    "
+#endif
+
     .text
     .code16
 
 Vbr:
     jmp VbrStart
     nop
-    .org 0x5A
+    .org BIOS_VBR_FAT32_CODE
 
 VbrStart:
     cli
@@ -65,7 +69,7 @@ VbrStart:
     jz VbrDiskError
 
     movl $VBR_EXTRA_SECTOR, %eax
-    movw $(VBR_BASE + 0x200), %bx
+    movw $(VBR_BASE + BIOS_VBR_STAGE2_OFFSET), %bx
     movw $1, %cx
     call VbrRead
     jmp VbrStage2
@@ -149,9 +153,9 @@ VbrMessageMissing:
 VbrMessageRestart:
     .asciz "\r\nPress Ctrl+Alt+Del to restart\r\n"
 VbrName:
-    .ascii "BOOTMGR    "
+    .ascii VBR_FILE_NAME
 
-    .org 0x1FE
+    .org BIOS_VBR_STAGE2_OFFSET - 2
     .word 0xAA55
 
 /* Second sector, read from reserved sector 14 of the volume. */
@@ -319,4 +323,4 @@ VbrStart2:
     movl VAR_FILE_SIZE, %ecx
     ljmp $BIOS_STUB_SEGMENT, $0
 
-    .org 0x400
+    .org BIOS_VBR_FAT32_SIZE

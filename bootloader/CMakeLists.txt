@@ -475,7 +475,21 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
             ${CMAKE_CURRENT_SOURCE_DIR}/bios/isombr.S
             ${CMAKE_CURRENT_BINARY_DIR}/isombr.bin
             0)
-        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs biosisombr)
+        CreateBootSectorTarget(biosfat32pcat
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/fat32pcat.S
+            ${CMAKE_CURRENT_BINARY_DIR}/fat32pcat.bin
+            0)
+        CreateBootSectorTarget(biosntfspcat
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/ntfspcat.S
+            ${CMAKE_CURRENT_BINARY_DIR}/ntfspcat.bin
+            0)
+        concatenate_files(${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media
+            ${CMAKE_CURRENT_BINARY_DIR}/bootmgr_stub.bin
+            ${CMAKE_CURRENT_BINARY_DIR}/fat32pcat.bin
+            ${CMAKE_CURRENT_BINARY_DIR}/ntfspcat.bin)
+        add_custom_target(bootmgrmedia DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/bootmgr_media)
+        add_dependencies(bootmgrmedia bootmgrstub biosfat32pcat biosntfspcat)
+        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs biosisombr bootmgrmedia)
 
         add_cd_file(TARGET bootmgrbios FILE ${CMAKE_CURRENT_BINARY_DIR}/bootmgr DESTINATION reactos/Boot/PCAT NO_CAB FOR all)
         add_cd_file(TARGET biosmbr FILE ${CMAKE_CURRENT_BINARY_DIR}/mbr.bin DESTINATION reactos/Boot/PCAT NO_CAB FOR all)

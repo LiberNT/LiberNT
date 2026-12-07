@@ -102,6 +102,12 @@ BiosMessageCpu:
     .asciz "BOOTMGR: this processor does not run 64-bit code.\r\n"
 BiosMessageLoader:
     .asciz "BOOTMGR: not started by a LiberNT boot sector.\r\n"
+BiosMessageVolume:
+    .asciz "BOOTMGR: started from a volume that is neither FAT32 nor NTFS.\r\n"
+BiosNtfsName:
+    .ascii "NTFS    "
+BiosFat32Name:
+    .ascii "FAT32   "
 BiosMessageImage:
     .asciz "BOOTMGR is damaged: its boot application image is not valid.\r\n"
 BiosMessageReturn:
@@ -170,7 +176,57 @@ RealNormalized:
     movl %eax, %cr0
     ljmpl $BIOS_SEL_CODE32, $L(Protected32)
 
+/* A standard boot record loaded this file whole at 2000:0000 with DL = drive and the volume's BPB at 0:7C00. */
 RealNoLoader:
+    xorw %ax, %ax
+    movw %ax, %es
+    movw $R(BiosNtfsName), %si
+    movw $(BIOS_VBR_BASE + 3), %di
+    movw $8, %cx
+    repe cmpsb
+    jne 1f
+    movw $BIOS_STARTUP_NTFS_OFFSET, %si
+    movw $BIOS_VBR_NTFS_SIZE, %bp
+    movw $BIOS_VBR_NTFS_CODE, %bx
+    movw $BIOS_VBR_NTFS_DRIVE, %di
+    jmp RealChainVbr
+1:
+    movw $R(BiosFat32Name), %si
+    movw $(BIOS_VBR_BASE + 0x52), %di
+    movw $8, %cx
+    repe cmpsb
+    jne RealNoVolume
+    movw $BIOS_STARTUP_FAT32_OFFSET, %si
+    movw $BIOS_VBR_FAT32_SIZE, %bp
+    movw $BIOS_VBR_FAT32_CODE, %bx
+    movw $(BIOS_VBR_BASE + BIOS_VBR_FAT32_DRIVE), %di
+
+/* SI = LiberNT boot record in this file, BP = its size, BX = where its code starts past the BPB, DI = its drive byte. */
+RealChainVbr:
+    cmpw $0xAA55, BIOS_VBR_STAGE2_OFFSET - 2(%si)
+    jne RealNoLoaderCopy
+    movb %dl, %es:(%di)
+    movw $BIOS_VBR_BASE, %di
+    movw $3, %cx
+    rep movsb
+    leaw -3(%bx, %si), %si
+    leaw BIOS_VBR_BASE(%bx), %di
+    movw %bp, %cx
+    subw %bx, %cx
+    rep movsb
+    cli
+    xorw %ax, %ax
+    movw %ax, %ds
+    movw %ax, %ss
+    movw $BIOS_VBR_BASE, %sp
+    sti
+    ljmp $0, $(BIOS_VBR_BASE + BIOS_VBR_STAGE2_OFFSET)
+
+RealNoVolume:
+    /* TODO: start from exFAT, FAT12 and FAT16 volumes */
+    movw $R(BiosMessageVolume), %si
+    jmp RealFail
+RealNoLoaderCopy:
     movw $R(BiosMessageLoader), %si
     jmp RealFail
 RealNoA20:
