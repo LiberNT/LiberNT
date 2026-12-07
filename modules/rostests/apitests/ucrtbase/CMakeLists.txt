@@ -218,6 +218,7 @@ list(APPEND SOURCE
     ../crt/sin.c
     locale_info.c
     locale_create.c
+    locale_accessors.c
     _wcsncoll_l.c
     mbrtowc.c
     cosh_range.c
