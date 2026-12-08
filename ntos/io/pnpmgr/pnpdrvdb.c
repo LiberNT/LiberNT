@@ -1165,6 +1165,13 @@ IopConfigureDeviceFromDriverDatabase(
     SIZE_T IdLength;
     ULONG List, Position;
 
+    PAGED_CODE();
+    ASSERT(DeviceNode->Parent != NULL);
+
+    /* A device under the root is set up by its installer, never from the database */
+    if (DeviceNode->Parent == IopRootDeviceNode)
+        return FALSE;
+
     if (!NT_SUCCESS(IopOpenInstanceKeyByPath(&DeviceNode->InstancePath, &InstanceKey)))
         return FALSE;
 
