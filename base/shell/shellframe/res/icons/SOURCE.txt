@@ -72,6 +72,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Color/SVG/ic_fluent_color_16_regular.svg
 - assets/Color/SVG/ic_fluent_color_20_regular.svg
 - assets/Column Triple/SVG/ic_fluent_column_triple_20_regular.svg
+- assets/Compass Northwest/SVG/ic_fluent_compass_northwest_20_regular.svg
 - assets/Copy/SVG/ic_fluent_copy_16_regular.svg
 - assets/Copy/SVG/ic_fluent_copy_20_regular.svg
 - assets/Copy Arrow Right/SVG/ic_fluent_copy_arrow_right_16_regular.svg
@@ -173,6 +174,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Person Swap/SVG/ic_fluent_person_swap_16_regular.svg
 - assets/Phone Laptop/SVG/ic_fluent_phone_laptop_20_regular.svg
 - assets/Pin/SVG/ic_fluent_pin_16_regular.svg
+- assets/Pin/SVG/ic_fluent_pin_20_regular.svg
 - assets/Pin Off/SVG/ic_fluent_pin_off_16_regular.svg
 - assets/Play/SVG/ic_fluent_play_16_regular.svg
 - assets/Play/SVG/ic_fluent_play_20_filled.svg
@@ -205,6 +207,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Shield/SVG/ic_fluent_shield_16_regular.svg
 - assets/Shield/SVG/ic_fluent_shield_20_regular.svg
 - assets/Shield Checkmark/SVG/ic_fluent_shield_checkmark_20_regular.svg
+- assets/Sign Out/SVG/ic_fluent_sign_out_20_regular.svg
 - assets/Sleep/SVG/ic_fluent_sleep_20_regular.svg
 - assets/Slide Text/SVG/ic_fluent_slide_text_20_regular.svg
 - assets/Sound Wave Circle/SVG/ic_fluent_sound_wave_circle_20_regular.svg
@@ -216,6 +219,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Square/SVG/ic_fluent_square_20_regular.svg
 - assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg
 - assets/Star/SVG/ic_fluent_star_16_regular.svg
+- assets/Star/SVG/ic_fluent_star_20_regular.svg
 - assets/Star Add/SVG/ic_fluent_star_add_16_regular.svg
 - assets/Stop/SVG/ic_fluent_stop_16_regular.svg
 - assets/Storage/SVG/ic_fluent_storage_20_regular.svg
