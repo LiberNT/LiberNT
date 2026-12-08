@@ -12,6 +12,7 @@
 
 #define SHELL_TRAY_ICON_BASE 22
 #define SHELL_TRAY_ICON_LIGHT 1000
+#define SHELL_TRAY_ICON_CLASSIC 2000
 
 #define SHELL_TMT_COMPOSITED 2204
 #define SHELL_TMT_FILLCOLOR  3802
@@ -88,6 +89,9 @@ ShellTrayBackgroundIsLight(VOID)
 static inline UINT
 ShellTrayIconId(HINSTANCE hInstance, UINT nId)
 {
+    if (!IsThemeActive() &&
+        FindResourceW(hInstance, MAKEINTRESOURCEW(nId + SHELL_TRAY_ICON_CLASSIC), (LPCWSTR)RT_GROUP_ICON))
+        return nId + SHELL_TRAY_ICON_CLASSIC;
     if (ShellTrayBackgroundIsLight() &&
         FindResourceW(hInstance, MAKEINTRESOURCEW(nId + SHELL_TRAY_ICON_LIGHT), (LPCWSTR)RT_GROUP_ICON))
         return nId + SHELL_TRAY_ICON_LIGHT;

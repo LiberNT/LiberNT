@@ -468,6 +468,17 @@ IsMenuGlyphBitmap(HBITMAP bitmap)
     return found;
 }
 
+/* uxtheme links this library too, so the function cannot be imported from it */
+static BOOL
+HasVisualStyle()
+{
+    typedef BOOL (WINAPI *IS_APP_THEMED)(VOID);
+    HMODULE module = GetModuleHandleW(L"uxtheme.dll");
+    IS_APP_THEMED isAppThemed = module ? (IS_APP_THEMED)GetProcAddress(module, "IsAppThemed") : NULL;
+
+    return isAppThemed && isAppThemed();
+}
+
 BOOL
 SetMenuGlyph(HMENU menu, UINT item, BOOL byPosition, LPCWSTR name)
 {
@@ -478,6 +489,15 @@ SetMenuGlyph(HMENU menu, UINT item, BOOL byPosition, LPCWSTR name)
         (info.hbmpItem && !IsMenuGlyphBitmap(info.hbmpItem)))
         return FALSE;
     info.fMask = MIIM_BITMAP;
+    if (!HasVisualStyle())
+    {
+        if (info.hbmpItem)
+        {
+            info.hbmpItem = NULL;
+            SetMenuItemInfoW(menu, item, byPosition, &info);
+        }
+        return FALSE;
+    }
     info.hbmpItem = MenuGlyphBitmap(name, GetSystemMetrics(SM_CXSMICON),
                                     GetSysColor((info.fState & MFS_GRAYED) ? COLOR_GRAYTEXT : COLOR_MENUTEXT));
     return info.hbmpItem && SetMenuItemInfoW(menu, item, byPosition, &info);
