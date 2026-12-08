@@ -1385,6 +1385,38 @@ SepCopyImpersonationToken(
     return Status;
 }
 
+static
+PACL
+SepMapTokenDefaultDacl(
+    _In_ PACL DefaultDacl)
+{
+    PACL Copy;
+    PACE_HEADER Ace;
+    ULONG Index;
+
+    Copy = ExAllocatePoolWithTag(PagedPool, DefaultDacl->AclSize, TAG_ACL);
+    if (Copy == NULL) return NULL;
+
+    RtlCopyMemory(Copy, DefaultDacl, DefaultDacl->AclSize);
+    Ace = (PACE_HEADER)(Copy + 1);
+
+    for (Index = 0; Index < Copy->AceCount; Index++)
+    {
+        switch (Ace->AceType)
+        {
+            case ACCESS_ALLOWED_ACE_TYPE:
+            case ACCESS_DENIED_ACE_TYPE:
+                RtlMapGenericMask(&((PACCESS_ALLOWED_ACE)Ace)->Mask,
+                                  &SepTokenMapping);
+                break;
+        }
+
+        Ace = (PACE_HEADER)((PUCHAR)Ace + Ace->AceSize);
+    }
+
+    return Copy;
+}
+
 /* A token a process runs with is secured by what it says itself: its default owner, its primary group, its default DACL and its own integrity level */
 static
 NTSTATUS
@@ -1398,6 +1430,13 @@ SepSecureTokenWithItself(
     ULONG Length = 0;
     NTSTATUS Status;
     PACL Sacl;
+    PACL Dacl = NULL;
+
+    if (Token->DefaultDacl != NULL)
+    {
+        Dacl = SepMapTokenDefaultDacl(Token->DefaultDacl);
+        if (Dacl == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     if (Token->IntegrityLevelIndex != 0 &&
         Token->IntegrityLevelIndex < Token->UserAndGroupCount)
@@ -1409,7 +1448,11 @@ SepSecureTokenWithItself(
                  FIELD_OFFSET(SYSTEM_MANDATORY_LABEL_ACE, SidStart) +
                  RtlLengthSid(LabelSid);
     Sacl = ExAllocatePoolWithTag(PagedPool, SaclLength, TAG_ACL);
-    if (Sacl == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    if (Sacl == NULL)
+    {
+        if (Dacl != NULL) ExFreePoolWithTag(Dacl, TAG_ACL);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     Status = RtlCreateAcl(Sacl, SaclLength, ACL_REVISION);
     if (NT_SUCCESS(Status))
@@ -1429,8 +1472,8 @@ SepSecureTokenWithItself(
                                       Token->UserAndGroups[Token->DefaultOwnerIndex].Sid,
                                       FALSE);
         RtlSetGroupSecurityDescriptor(&Absolute, Token->PrimaryGroup, FALSE);
-        if (Token->DefaultDacl != NULL)
-            RtlSetDaclSecurityDescriptor(&Absolute, TRUE, Token->DefaultDacl, FALSE);
+        if (Dacl != NULL)
+            RtlSetDaclSecurityDescriptor(&Absolute, TRUE, Dacl, FALSE);
         RtlSetSaclSecurityDescriptor(&Absolute, TRUE, Sacl, FALSE);
         RtlSetControlSecurityDescriptor(&Absolute, SE_SACL_AUTO_INHERITED, SE_SACL_AUTO_INHERITED);
 
@@ -1441,6 +1484,7 @@ SepSecureTokenWithItself(
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Sacl, TAG_ACL);
+        if (Dacl != NULL) ExFreePoolWithTag(Dacl, TAG_ACL);
         return Status;
     }
 
@@ -1448,11 +1492,13 @@ SepSecureTokenWithItself(
     if (Relative == NULL)
     {
         ExFreePoolWithTag(Sacl, TAG_ACL);
+        if (Dacl != NULL) ExFreePoolWithTag(Dacl, TAG_ACL);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
     Status = RtlAbsoluteToSelfRelativeSD(&Absolute, Relative, &Length);
     ExFreePoolWithTag(Sacl, TAG_ACL);
+    if (Dacl != NULL) ExFreePoolWithTag(Dacl, TAG_ACL);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Relative, TAG_SD);

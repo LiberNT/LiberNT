@@ -30,6 +30,7 @@ list(APPEND SOURCE
     LookupAccountSid.c
     MachineGuid.c
     NotifyBootConfigStatus.c
+    OpenSystemProcessToken.c
     WindowsVersionValues.c
     OpenTrace.c
     PrivilegeNames.c

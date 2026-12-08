@@ -259,7 +259,7 @@ SepInitSystemDacls(VOID)
     static const SEP_DACL_ACE SystemDefault[] =
     {
         {&SeLocalSystemSid, GENERIC_ALL},
-        {&SeAliasAdminsSid, GENERIC_READ},
+        {&SeAliasAdminsSid, GENERIC_READ | GENERIC_EXECUTE | STANDARD_RIGHTS_READ},
     };
     /* The holder of a token and the system may do as they like with it */
     static const SEP_DACL_ACE SystemAnonymousLogon[] =
