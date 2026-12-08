@@ -9,7 +9,7 @@
 #include <commctrl.h>
 #include <windowsx.h>
 #include <libernt/dwmframe.h>
-#include <shellframe.h>
+#include "plasmapopup.h"
 #include "taskbarpin.h"
 
 #define KO_KEY L"Software\\LiberNT\\Kickoff"
@@ -111,14 +111,6 @@ KoCollectApps(SM2ITEM *pParent, CAtlArray<SM2ITEM *> &Apps)
     }
 }
 
-static COLORREF
-KoMix(COLORREF Over, COLORREF Under, INT Alpha)
-{
-    return RGB((GetRValue(Over) * Alpha + GetRValue(Under) * (255 - Alpha) + 127) / 255,
-               (GetGValue(Over) * Alpha + GetGValue(Under) * (255 - Alpha) + 127) / 255,
-               (GetBValue(Over) * Alpha + GetBValue(Under) * (255 - Alpha) + 127) / 255);
-}
-
 static INT
 KoRoundedIconSize(INT Size)
 {
@@ -137,7 +129,7 @@ KoRoundedIconSize(INT Size)
 
 typedef CWinTraits<WS_POPUP | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED> CKickoffTraits;
 
-class CKickoffWnd : public CWindowImpl<CKickoffWnd, CWindow, CKickoffTraits>
+class CKickoffWnd : public CWindowImpl<CKickoffWnd, CWindow, CKickoffTraits>, public CPlasmaPainter
 {
 public:
     DECLARE_WND_CLASS_EX(L"PlasmaKickoff", 0, COLOR_WINDOW)
@@ -145,10 +137,7 @@ public:
     ITrayWindow *m_Tray;
     HWND m_hwndTray;
     HWND m_hwndEdit;
-    HLNTSTYLE m_Style;
-    const SHELL_THEME_ENGINE *m_Engine;
     SM2_DATA m_Data;
-    INT m_Dpi;
 
     HFONT m_hFont;
     HFONT m_hHeading;
@@ -237,7 +226,7 @@ public:
     UINT m_uEdge;
 
     CKickoffWnd() :
-        m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_Style(NULL), m_Engine(NULL), m_Dpi(96),
+        m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL),
         m_hFont(NULL), m_hHeading(NULL), m_hSection(NULL), m_hEditBrush(NULL), m_FontH(0), m_Descent(0),
         m_ToolHover(NULL), m_ToolPressed(NULL), m_Cell(0), m_CategoryH(0), m_ListH(0), m_CompactH(0), m_ToolW(0),
         m_ToolH(0), m_SearchH(0), m_LeaveH(0), m_TabW(0), m_SideW(0), m_Columns(4), m_HeaderH(0), m_ContentH(0),
@@ -282,22 +271,7 @@ public:
         ClearIcons();
         ClearPlaces();
         ClearOwned();
-        ShellClosePlasmaStyle(&m_Style);
         DeleteFonts();
-    }
-
-    INT Sc(INT Value) const
-    {
-        return MulDiv(Value, m_Dpi, 96);
-    }
-
-    COLORREF Color(LNT_COLOR_SET Set, LNT_COLOR_ROLE Role, LNT_COLOR_STATE State = LntColorStateActive)
-    {
-        COLORREF Result = Role >= LntForegroundNormal ? RGB(0, 0, 0) : RGB(255, 255, 255);
-
-        if (m_Engine && m_Style)
-            m_Engine->SchemeColor(m_Engine->StyleColors(m_Style), Set, State, Role, &Result);
-        return Result;
     }
 
     VOID DeleteFonts()
@@ -491,32 +465,6 @@ public:
         Entry.Icon = StartMenu2_LoadItemIcon(pItem, Size);
         m_Icons.Add(Entry);
         return Entry.Icon;
-    }
-
-    BOOL FrameMargins(PCWSTR Image, PCWSTR Prefix, LNT_FRAME_MARGINS *Margins)
-    {
-        ZeroMemory(Margins, sizeof(*Margins));
-        return m_Engine->HasFrame(m_Style, Image, Prefix) == S_OK &&
-               SUCCEEDED(m_Engine->FrameMargins(m_Style, Image, Prefix, LNT_FRAME_BORDER_ALL, m_Dpi, Margins));
-    }
-
-    PCWSTR FirstPrefix(PCWSTR Image, PCWSTR First, PCWSTR Second)
-    {
-        if (m_Engine->HasFrame(m_Style, Image, First) == S_OK)
-            return First;
-        if (m_Engine->HasFrame(m_Style, Image, Second) == S_OK)
-            return Second;
-        return NULL;
-    }
-
-    INT TextWidth(HDC hdc, HFONT hFont, PCWSTR pszText)
-    {
-        HGDIOBJ hOld = SelectObject(hdc, hFont);
-        SIZE Size = { 0, 0 };
-
-        GetTextExtentPoint32W(hdc, pszText, lstrlenW(pszText), &Size);
-        SelectObject(hdc, hOld);
-        return Size.cx;
     }
 
     VOID CreateFonts()
@@ -1030,59 +978,9 @@ public:
         return rc;
     }
 
-    VOID DrawFrame(HDC hdc, const RECT &rc, PCWSTR Image, PCWSTR Prefix, LNT_COLOR_SET Set, BYTE Alpha = 255,
-                   DWORD Borders = LNT_FRAME_BORDER_ALL)
-    {
-        HBITMAP hbm = NULL;
-        HDC hdcMem;
-        HGDIOBJ hOld;
-        BLENDFUNCTION Blend = { AC_SRC_OVER, 0, Alpha, AC_SRC_ALPHA };
-
-        if (rc.right <= rc.left || rc.bottom <= rc.top || !Image)
-            return;
-        if (Alpha == 255)
-        {
-            m_Engine->DrawFrame(m_Style, hdc, &rc, Image, Prefix, Borders, m_Dpi, Set, LntSvgStatusNormal);
-            return;
-        }
-        if (FAILED(m_Engine->RenderFrame(m_Style, Image, Prefix, Borders, rc.right - rc.left,
-                                         rc.bottom - rc.top, m_Dpi, Set, LntSvgStatusNormal, &hbm)) ||
-            !hbm)
-        {
-            return;
-        }
-        hdcMem = CreateCompatibleDC(hdc);
-        hOld = SelectObject(hdcMem, hbm);
-        GdiAlphaBlend(hdc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, hdcMem, 0, 0, rc.right - rc.left,
-                      rc.bottom - rc.top, Blend);
-        SelectObject(hdcMem, hOld);
-        DeleteDC(hdcMem);
-        DeleteObject(hbm);
-    }
-
     DWORD HeadingBorders() const
     {
         return LNT_FRAME_BORDER_TOP | LNT_FRAME_BORDER_BOTTOM | (m_Borders & (LNT_FRAME_BORDER_LEFT | LNT_FRAME_BORDER_RIGHT));
-    }
-
-    VOID DrawGlyph(HDC hdc, PCWSTR Name, INT X, INT Y, INT Size, COLORREF Color)
-    {
-        HICON hIcon = ShellFrame::CreateGlyphIcon(Name, Size, Color);
-
-        if (hIcon)
-        {
-            DrawIconEx(hdc, X, Y, hIcon, Size, Size, 0, NULL, DI_NORMAL);
-            DestroyIcon(hIcon);
-        }
-    }
-
-    VOID DrawText2(HDC hdc, PCWSTR Text, RECT rc, COLORREF Color, HFONT hFont, UINT Flags)
-    {
-        HGDIOBJ hOld = SelectObject(hdc, hFont);
-
-        SetTextColor(hdc, Color);
-        DrawTextW(hdc, Text, -1, &rc, Flags | DT_NOPREFIX);
-        SelectObject(hdc, hOld);
     }
 
     VOID DrawFocusFrame(HDC hdc, const RECT &rc)
@@ -1136,7 +1034,7 @@ public:
         }
         ShellFrame::FillRoundSmooth(hdc, rc, (float)(rc.right - rc.left) / 2.0f, Accent);
         InflateRect(&rc, -1, -1);
-        ShellFrame::FillRoundSmooth(hdc, rc, (float)(rc.right - rc.left) / 2.0f, KoMix(Accent, Back, 18));
+        ShellFrame::FillRoundSmooth(hdc, rc, (float)(rc.right - rc.left) / 2.0f, Mix(Accent, Back, 18));
         if (pszName[0])
         {
             Initial[0] = (WCHAR)(UINT_PTR)CharUpperW((LPWSTR)(UINT_PTR)pszName[0]);
@@ -1228,7 +1126,7 @@ public:
             GetTextExtentPoint32W(hdc, Entry.Text, Entry.Text.GetLength(), &Size);
             SelectObject(hdc, hOld);
             SetRect(&rcText, rc.left, Top, min(rc.right, rc.left + Size.cx), rc.bottom);
-            DrawText2(hdc, Entry.Text, rcText, KoMix(Ink, Back, 191), m_hSection,
+            DrawText2(hdc, Entry.Text, rcText, Mix(Ink, Back, 191), m_hSection,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
             Mid = (Top + rc.bottom - m_HLine.cy) / 2;
             if (m_HLine.cy && rcText.right + Sc(8) < rc.right)
@@ -2319,21 +2217,15 @@ public:
         RECT rcTray, rcFinal;
         POINT ptRef = { prcBtn->left, prcBtn->top };
         INT x, y;
-        HDC hdc;
 
         if (IsWindowVisible() || GetTickCount64() - m_LastDismiss < 300)
         {
             ShellClosePlasmaStyle(&Style);
             return S_FALSE;
         }
-        ShellClosePlasmaStyle(&m_Style);
-        m_Style = Style;
-        m_Engine = ShellThemeEngine();
+        TakeStyle(Style);
         m_Tray = Tray;
         m_hwndTray = hwndTray;
-        hdc = ::GetDC(NULL);
-        m_Dpi = GetDeviceCaps(hdc, LOGPIXELSY);
-        ::ReleaseDC(NULL, hdc);
         ClearIcons();
         ClearOwned();
         if (!StartMenu2_RefreshData(&m_Data))

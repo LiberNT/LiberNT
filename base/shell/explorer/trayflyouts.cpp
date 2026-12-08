@@ -3367,12 +3367,15 @@ VOID CTrayCalendarWnd::FadeOut()
 
 BOOL TrayCalendar_IsOpen(VOID)
 {
-    return g_pTrayCalendar && g_pTrayCalendar->IsWindow() &&
-           g_pTrayCalendar->IsWindowVisible() && g_pTrayCalendar->m_AnimPhase != TFY_CLOSE;
+    return PlasmaClock_IsOpen() ||
+           (g_pTrayCalendar && g_pTrayCalendar->IsWindow() && g_pTrayCalendar->IsWindowVisible() &&
+            g_pTrayCalendar->m_AnimPhase != TFY_CLOSE);
 }
 
 VOID TrayCalendar_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaClock_Toggle(prcAnchor))
+        return;
     if (GetTickCount64() - g_CalDismissTick < TFY_REOPEN_GUARD_MS)
         return;
 
@@ -3483,6 +3486,7 @@ BOOL TrayNotifications_IsHidden(VOID)
 VOID TrayFlyouts_Destroy(VOID)
 {
     PlasmaTray_Destroy();
+    PlasmaClock_Destroy();
     TaskPreview_Hide();
     if (g_pTrayCalendar && g_pTrayCalendar->IsWindow())
         ::DestroyWindow(g_pTrayCalendar->m_hWnd);

@@ -286,6 +286,10 @@
 #define IDS_KO_AUDIO                       896
 #define IDS_KO_POWER                       897
 #define IDS_KO_NOTIFICATIONS               898
+#define IDS_PC_TODAY                       899
+#define IDS_PC_DAYS                        900
+#define IDS_PC_MONTHS                      901
+#define IDS_PC_YEARS                       902
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466

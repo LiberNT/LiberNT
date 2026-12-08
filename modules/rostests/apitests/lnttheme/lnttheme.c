@@ -11,6 +11,7 @@
 #include <wingdi.h>
 #include <winuser.h>
 #include <winreg.h>
+#include <winnls.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <libernt/lnttheme.h>
@@ -344,6 +345,7 @@ static const char LineImage[] =
 static const char TabBarImage[] =
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
     "<rect id=\"south-active-tab-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#1090e0\"/>\n"
+    "<rect id=\"north-active-tab-center\" x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"#10b0e0\"/>\n"
     "</svg>\n";
 
 static const char LineEditImage[] =
@@ -709,9 +711,66 @@ TestKickoff(HWND Tray)
 static VOID
 TestCalendarFrame(HWND Tray)
 {
-    HWND Clock = NULL, Calendar;
+    static const INT DL = 2, DT = 4, DR = 0, DB = 4;
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    HWND Clock = NULL, Calendar, Old;
     RECT Rect;
-    UINT Top = 0, Center = 0;
+    HDC Screen;
+    HFONT Font;
+    HGDIOBJ OldFont;
+    TEXTMETRICW Text;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    SYSTEMTIME Now;
+    WCHAR First[4];
+    INT Dpi, H, TitleH, Labels, Content, ContentH, Header, SwipeTop, SwipeH, CellW, CellH, X0, FirstDay, Leading, Index;
+    INT DayX, DayY, TabTop;
+    UINT HeadingRows = 0;
+
+    Screen = GetDC(NULL);
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    Font = CreateFontIndirectW(&Metrics.lfMessageFont);
+    OldFont = SelectObject(Screen, Font);
+    GetTextMetricsW(Screen, &Text);
+    H = Text.tmAscent + Text.tmDescent;
+    SelectObject(Screen, OldFont);
+    DeleteObject(Font);
+    Metrics.lfMessageFont.lfHeight = MulDiv(Metrics.lfMessageFont.lfHeight, 135, 100);
+    Font = CreateFontIndirectW(&Metrics.lfMessageFont);
+    OldFont = SelectObject(Screen, Font);
+    GetTextMetricsW(Screen, &Text);
+    TitleH = Text.tmAscent + Text.tmDescent;
+    SelectObject(Screen, OldFont);
+    DeleteObject(Font);
+    ReleaseDC(NULL, Screen);
+
+    Labels = H < 16 ? H : H < 22 ? 16 : H < 32 ? 22 : H < 48 ? 32 : 48;
+    Content = 35 * Labels;
+    ContentH = max(25 * MulDiv(18, Dpi, 96), 25 * Labels) + 1;
+    Header = max(MulDiv(22, Dpi, 96), TitleH) + MulDiv(4, Dpi, 96) + max(H, MulDiv(22, Dpi, 96));
+    SwipeTop = DT + Header;
+    SwipeH = ContentH - 1 - Header;
+    CellW = (Content - 8) / 7;
+    CellH = (SwipeH - TitleH - 7) / 7;
+    X0 = DL + Content - 1 - (7 * CellW + 6);
+    GetLocalTime(&Now);
+    FirstDay = 0;
+    if (GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IFIRSTDAYOFWEEK, First, _countof(First)))
+        FirstDay = (First[0] - L'0' + 1) % 7;
+    {
+        static const INT Offsets[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+        INT Year = Now.wMonth < 3 ? Now.wYear - 1 : Now.wYear;
+        INT Weekday = (Year + Year / 4 - Year / 100 + Year / 400 + Offsets[Now.wMonth - 1] + 1) % 7;
+
+        Leading = (Weekday + 7 - FirstDay) % 7;
+        if (Leading == 0)
+            Leading = 7;
+    }
+    Index = Leading + Now.wDay - 1;
+    DayX = X0 + (Index % 7) * (CellW + 1);
+    DayY = SwipeTop + (1 + Index / 7) * (CellH + 1);
+    TabTop = DT + max(MulDiv(22, Dpi, 96), TitleH) + MulDiv(4, Dpi, 96) + max(H, MulDiv(22, Dpi, 96)) - H;
 
     EnumChildWindows(Tray, FindClock, (LPARAM)&Clock);
     ok(Clock != NULL, "The taskbar has no clock\n");
@@ -720,37 +779,35 @@ TestCalendarFrame(HWND Tray)
     AllowSetForegroundWindow(ASFW_ANY);
     SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
-    Calendar = FindWindowW(L"TrayCalendar", NULL);
-    ok(Calendar && IsWindowVisible(Calendar), "The calendar did not open\n");
+    Old = FindWindowW(L"TrayCalendar", NULL);
+    ok(!Old || !IsWindowVisible(Old), "Under a Plasma style the clock opened the default calendar\n");
+    Calendar = FindWindowW(L"PlasmaDigitalClock", NULL);
+    ok(Calendar && IsWindowVisible(Calendar), "Under a Plasma style the clock did not open the Plasma calendar\n");
     if (!Calendar || !IsWindowVisible(Calendar))
         return;
     GetClientRect(Calendar, &Rect);
-    {
-        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Rect.right, -Rect.bottom, 1, 32, BI_RGB } };
-        ULONG *Bits = NULL;
-        HDC Screen = GetDC(NULL);
-        HBITMAP Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
-        HDC Memory = CreateCompatibleDC(Screen);
-        HGDIOBJ Old = SelectObject(Memory, Bitmap);
-
-        ok(Bitmap && PrintWindow(Calendar, Memory, PW_CLIENTONLY), "The calendar could not be printed\n");
-        for (LONG X = 0; Bits && X < Rect.right; X++)
-            Top += (Bits[X] & 0xFFFFFF) == 0xC0A030;
-        for (LONG i = 0; Bits && i < Rect.right * Rect.bottom; i++)
-            Center += (Bits[i] & 0xFFFFFF) == 0x5030C0;
-        SelectObject(Memory, Old);
-        DeleteDC(Memory);
-        DeleteObject(Bitmap);
-        ReleaseDC(NULL, Screen);
-    }
-    ok(Top > (UINT)Rect.right / 2, "%u pixels of the top calendar row show the dialog border of the Plasma style\n", Top);
-    ok(Center > (UINT)(Rect.right * Rect.bottom) / 4,
-       "%u calendar pixels show the dialog background of the Plasma style\n", Center);
+    ok(Rect.right == Content + DL + DR && Rect.bottom == ContentH + DT + DB,
+       "The calendar is %ldx%ld, expected %dx%d from the label icon size %d\n", Rect.right, Rect.bottom,
+       Content + DL + DR, ContentH + DT + DB, Labels);
+    Bits = PrintLauncher(Calendar, &Rect, &Bitmap);
+    ok(Bits != NULL, "The calendar could not be printed\n");
+    for (LONG Y = 0; Bits && Y < DT + Header && Y < Rect.bottom; Y++)
+        HeadingRows += (Bits[Y * Rect.right + Rect.right - 1] & 0xFFFFFF) == 0x20C060;
+    ok(HeadingRows == (UINT)(DT + Header), "%u of the %d top rows show the Plasma heading\n", HeadingRows, DT + Header);
+    ok(Bits && DayY + 2 < Rect.bottom && (Bits[(DayY + 2) * Rect.right + DayX + 2] & 0xFFFFFF) == 0xF0A0F0,
+       "Today (cell %d at %d,%d) is not highlighted\n", Index, DayX, DayY);
+    ok(Bits && (Bits[(DayY + 2) * Rect.right + DayX + CellW + 3] & 0xFFFFFF) != 0xF0A0F0,
+       "The day after today is highlighted\n");
+    ok(Bits && (Bits[(TabTop + 1) * Rect.right + DL + 1] & 0xFFFFFF) == 0x10B0E0, "The Days tab is not the active tab\n");
+    ok(Bits && (Bits[(Rect.bottom - 1) * Rect.right + Rect.right / 2] & 0xFFFFFF) == 0xE01010,
+       "The calendar has no separator line on the panel side\n");
+    DeleteObject(Bitmap);
     ok(GetPropW(Calendar, L"ReactOS.Dwm.SystemBackdropType") == NULL &&
            GetPropW(Calendar, L"ReactOS.Dwm.BackdropRegion") == NULL,
        "The calendar keeps the compositor material of the default theme over its Plasma dialog background\n");
     SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    ok(!IsWindowVisible(Calendar), "The clock did not close the Plasma calendar\n");
 }
 
 static BOOL CALLBACK

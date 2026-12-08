@@ -8,7 +8,7 @@
 #include "precomp.h"
 #include <windowsx.h>
 #include <libernt/dwmframe.h>
-#include <shellframe.h>
+#include "plasmapopup.h"
 
 enum PTHIT
 {
@@ -48,17 +48,14 @@ static const PTITEM g_PtItems[] = {
 
 typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED> CPlasmaTrayTraits;
 
-class CPlasmaTrayWnd : public CWindowImpl<CPlasmaTrayWnd, CWindow, CPlasmaTrayTraits>
+class CPlasmaTrayWnd : public CWindowImpl<CPlasmaTrayWnd, CWindow, CPlasmaTrayTraits>, public CPlasmaPainter
 {
 public:
     DECLARE_WND_CLASS_EX(L"PlasmaSystemTray", 0, COLOR_WINDOW)
 
-    HLNTSTYLE m_Style;
-    const SHELL_THEME_ENGINE *m_Engine;
     HWND m_hwndOwner;
     HWND m_hwndPanel;
     RECT m_rcAnchor;
-    INT m_Dpi;
     HFONT m_hFont;
     HFONT m_hTitle;
     INT m_FontH;
@@ -93,7 +90,7 @@ public:
     ULONGLONG m_LastDismiss;
 
     CPlasmaTrayWnd() :
-        m_Style(NULL), m_Engine(NULL), m_hwndOwner(NULL), m_hwndPanel(NULL), m_Dpi(96), m_hFont(NULL), m_hTitle(NULL),
+        m_hwndOwner(NULL), m_hwndPanel(NULL), m_hFont(NULL), m_hTitle(NULL),
         m_FontH(0), m_TitleH(0), m_ToolHover(NULL), m_ToolPressed(NULL), m_Borders(LNT_FRAME_BORDER_ALL), m_RowH(0),
         m_ToolW(0), m_ToolH(0), m_CellW(0), m_CellH(0), m_Current(0), m_HotKind(PTH_NONE), m_HotIndex(-1),
         m_PressKind(PTH_NONE), m_PressIndex(-1), m_bPinned(FALSE), m_bTracking(FALSE), m_uEdge(ABE_BOTTOM),
@@ -113,22 +110,7 @@ public:
 
     ~CPlasmaTrayWnd()
     {
-        ShellClosePlasmaStyle(&m_Style);
         DeleteFonts();
-    }
-
-    INT Sc(INT Value) const
-    {
-        return MulDiv(Value, m_Dpi, 96);
-    }
-
-    COLORREF Color(LNT_COLOR_SET Set, LNT_COLOR_ROLE Role)
-    {
-        COLORREF Result = Role >= LntForegroundNormal ? RGB(0, 0, 0) : RGB(255, 255, 255);
-
-        if (m_Engine && m_Style)
-            m_Engine->SchemeColor(m_Engine->StyleColors(m_Style), Set, LntColorStateActive, Role, &Result);
-        return Result;
     }
 
     VOID DeleteFonts()
@@ -138,18 +120,6 @@ public:
         if (m_hTitle)
             DeleteObject(m_hTitle);
         m_hFont = m_hTitle = NULL;
-    }
-
-    INT LineHeight(HFONT hFont)
-    {
-        TEXTMETRICW Text;
-        HDC hdc = GetDC();
-        HGDIOBJ hOld = SelectObject(hdc, hFont);
-
-        GetTextMetricsW(hdc, &Text);
-        SelectObject(hdc, hOld);
-        ReleaseDC(hdc);
-        return Text.tmAscent + Text.tmDescent;
     }
 
     VOID CreateFonts()
@@ -167,22 +137,6 @@ public:
         m_hTitle = CreateFontIndirectW(&Font);
         m_FontH = LineHeight(m_hFont);
         m_TitleH = LineHeight(m_hTitle);
-    }
-
-    BOOL FrameMargins(PCWSTR Image, PCWSTR Prefix, LNT_FRAME_MARGINS *Margins)
-    {
-        ZeroMemory(Margins, sizeof(*Margins));
-        return m_Engine->HasFrame(m_Style, Image, Prefix) == S_OK &&
-               SUCCEEDED(m_Engine->FrameMargins(m_Style, Image, Prefix, LNT_FRAME_BORDER_ALL, m_Dpi, Margins));
-    }
-
-    PCWSTR FirstPrefix(PCWSTR Image, PCWSTR First, PCWSTR Second)
-    {
-        if (m_Engine->HasFrame(m_Style, Image, First) == S_OK)
-            return First;
-        if (m_Engine->HasFrame(m_Style, Image, Second) == S_OK)
-            return Second;
-        return NULL;
     }
 
     VOID Layout()
@@ -224,40 +178,13 @@ public:
         return rc;
     }
 
-    VOID DrawFrame(HDC hdc, const RECT &rc, PCWSTR Image, PCWSTR Prefix, LNT_COLOR_SET Set,
-                   DWORD Borders = LNT_FRAME_BORDER_ALL)
-    {
-        if (rc.right > rc.left && rc.bottom > rc.top && Prefix)
-            m_Engine->DrawFrame(m_Style, hdc, &rc, Image, Prefix, Borders, m_Dpi, Set, LntSvgStatusNormal);
-    }
-
-    VOID DrawGlyph(HDC hdc, PCWSTR Name, INT X, INT Y, INT Size, COLORREF Color)
-    {
-        HICON hIcon = ShellFrame::CreateGlyphIcon(Name, Size, Color);
-
-        if (hIcon)
-        {
-            DrawIconEx(hdc, X, Y, hIcon, Size, Size, 0, NULL, DI_NORMAL);
-            DestroyIcon(hIcon);
-        }
-    }
-
-    VOID DrawText2(HDC hdc, PCWSTR Text, RECT rc, COLORREF Color, HFONT hFont, UINT Flags)
-    {
-        HGDIOBJ hOld = SelectObject(hdc, hFont);
-
-        SetTextColor(hdc, Color);
-        DrawTextW(hdc, Text, -1, &rc, Flags | DT_NOPREFIX);
-        SelectObject(hdc, hOld);
-    }
-
     VOID DrawToolButton(HDC hdc, const RECT &rc, PTHIT Kind, PCWSTR Glyph, BOOL bChecked, COLORREF Ink)
     {
         INT IconSm = Sc(22);
 
-        if (m_HotKind == Kind)
+        if (m_HotKind == Kind && m_ToolHover)
             DrawFrame(hdc, rc, L"widgets/button", m_ToolHover, LntColorSetButton);
-        if (bChecked || (m_PressKind == Kind && m_HotKind == Kind))
+        if ((bChecked || (m_PressKind == Kind && m_HotKind == Kind)) && m_ToolPressed)
             DrawFrame(hdc, rc, L"widgets/button", m_ToolPressed, LntColorSetButton);
         DrawGlyph(hdc, Glyph, (rc.left + rc.right - IconSm) / 2, (rc.top + rc.bottom - IconSm) / 2, IconSm, Ink);
     }
@@ -277,7 +204,7 @@ public:
                             LntSvgStatusNormal);
         if (m_Engine->HasFrame(m_Style, L"widgets/plasmoidheading", L"header") == S_OK)
         {
-            DrawFrame(hdc, m_rcHeading, L"widgets/plasmoidheading", L"header", LntColorSetHeader,
+            DrawFrame(hdc, m_rcHeading, L"widgets/plasmoidheading", L"header", LntColorSetHeader, 255,
                       LNT_FRAME_BORDER_TOP | LNT_FRAME_BORDER_BOTTOM |
                           (m_Borders & (LNT_FRAME_BORDER_LEFT | LNT_FRAME_BORDER_RIGHT)));
         }
@@ -564,8 +491,6 @@ public:
 
     HRESULT Popup(HLNTSTYLE Style, HWND hwndOwner, const RECT *prcAnchor)
     {
-        HDC hdc;
-
         if (IsWindowVisible())
         {
             ShellClosePlasmaStyle(&Style);
@@ -577,15 +502,10 @@ public:
             ShellClosePlasmaStyle(&Style);
             return S_FALSE;
         }
-        ShellClosePlasmaStyle(&m_Style);
-        m_Style = Style;
-        m_Engine = ShellThemeEngine();
+        TakeStyle(Style);
         m_hwndOwner = hwndOwner;
         m_hwndPanel = FindWindowW(L"Shell_TrayWnd", NULL);
         m_rcAnchor = *prcAnchor;
-        hdc = ::GetDC(NULL);
-        m_Dpi = GetDeviceCaps(hdc, LOGPIXELSY);
-        ::ReleaseDC(NULL, hdc);
         CreateFonts();
         Layout();
         m_uEdge = ShellPlasmaPanelEdge(m_hwndPanel);
