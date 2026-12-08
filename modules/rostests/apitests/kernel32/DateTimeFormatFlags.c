@@ -1548,6 +1548,39 @@ static void TestLocalizedGregorianEraLabels(void)
     }
 }
 
+static void TestLocalizedGregorianEraPictures(void)
+{
+    static const struct
+    {
+        const WCHAR *Name;
+        const WCHAR *Era;
+    } Locales[] =
+    {
+        {L"de-DE", L"n. Chr."},
+        {L"fr-FR", L"ap. J.-C."},
+        {L"ko-KR", L"\xc11c\xae30"},
+        {L"ru-RU", L"\x043d\x0430\x0448\x0430 \x044d\x0440\x0430"},
+        {L"zh-TW", L"\x897f\x5143"},
+    };
+    static const WCHAR *const Pictures[] = {L"g yyyy/MM/dd", L"gg yyyy/MM/dd"};
+    static const WCHAR Suffix[] = L" 2024/04/07";
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    WCHAR Value[64];
+    unsigned int i, j;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    for (j = 0; j < ARRAYSIZE(Pictures); ++j)
+    {
+        INT EraSize = wcslen(Locales[i].Era);
+
+        Size = GetDateFormatEx(Locales[i].Name, 0, &Date, Pictures[j], Value, ARRAYSIZE(Value), NULL);
+        ok(Size == EraSize + ARRAYSIZE(Suffix) && !wcsncmp(Value, Locales[i].Era, EraSize) &&
+           !wcscmp(Value + EraSize, Suffix), "Localized Gregorian date picture %u/%u returned %d and %s.\n",
+           i, j, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1610,6 +1643,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestLocalizedGregorianEraPictures();
     TestLocalizedGregorianEraLabels();
     TestEnglishGregorianEraLabels();
     TestEnglishGregorianEraPictures();
