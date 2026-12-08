@@ -1187,6 +1187,89 @@ static void TestJapaneseUserPictureSelection(void)
         ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[i].Type, Saved[i]), "Could not restore the user date picture.\n");
 }
 
+static void TestJapaneseSelectedDateFormat(void)
+{
+    static const SYSTEMTIME Date = {2024, 4, 0, 7, 0, 0, 0, 0};
+    static const SYSTEMTIME Historical = {1704, 1, 0, 1, 0, 0, 0, 0};
+    static const WCHAR Gregorian[] = L"2024/04/07";
+    static const WCHAR Era[] = L"\x4ee4\x548c 06/04/07";
+    static const WCHAR Alternate[] = L"\x4ee4\x548c" L"6\x5e74" L"4\x6708" L"7\x65e5";
+    const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
+    WCHAR Calendar[8], Saved[128], Buffer[64];
+    CHAR Ansi[64], ExpectedAnsi[64];
+    int Ret;
+
+    if (GetUserDefaultLCID() != Japanese)
+        return;
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, Calendar, ARRAYSIZE(Calendar)) ||
+        !GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Saved, ARRAYSIZE(Saved)))
+    {
+        skip("The Japanese user calendar or date picture is unavailable.\n");
+        return;
+    }
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, L"3"), "Could not select Japanese era dates.\n");
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, L"yyyy/MM/dd"), "Could not set the short picture.\n");
+    Ret = GetDateFormatEx(L"ja-JP", DATE_SHORTDATE, &Date, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, L"06/04/07"), "The selected Japanese calendar produced %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    Ret = GetDateFormatW(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &Date, NULL, Buffer, ARRAYSIZE(Buffer));
+    ok(Ret > 0 && !wcscmp(Buffer, L"06/04/07"), "The Japanese user locale alias produced %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    Ret = GetDateFormatA(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &Date, NULL, Ansi, ARRAYSIZE(Ansi));
+    ok(Ret > 0 && !strcmp(Ansi, "06/04/07"), "The ANSI Japanese user locale alias produced %s.\n",
+       Ret > 0 ? wine_dbgstr_a(Ansi) : "(none)");
+
+    Ret = GetDateFormatEx(NULL, 0, &Date, L"gg yy/MM/dd", Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, Era), "The selected calendar with a custom era picture produced %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    if (WideCharToMultiByte(932, 0, Era, -1, ExpectedAnsi, ARRAYSIZE(ExpectedAnsi), NULL, NULL))
+    {
+        Ret = GetDateFormatA(Japanese, 0, &Date, "gg yy/MM/dd", Ansi, ARRAYSIZE(Ansi));
+        ok(Ret > 0 && !strcmp(Ansi, ExpectedAnsi), "The ANSI custom era picture produced %s.\n",
+           Ret > 0 ? wine_dbgstr_a(Ansi) : "(none)");
+    }
+    else
+        skip("Japanese code page is unavailable.\n");
+
+    Ret = GetDateFormatEx(L"ja-JP", DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE, &Date, NULL,
+                          Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, Gregorian), "The Japanese built-in Gregorian date was %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    Ret = GetDateFormatEx(L"ja", DATE_SHORTDATE, &Date, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, Gregorian), "The neutral Japanese date was %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    Ret = GetDateFormatEx(L"ja", DATE_SHORTDATE | DATE_USE_ALT_CALENDAR, &Date, NULL,
+                          Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, Alternate), "The neutral Japanese alternate date was %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, L"yyyy'-Probe-'MM'-'dd"),
+       "Could not set the custom Japanese picture.\n");
+    Ret = GetDateFormatEx(L"ja", DATE_SHORTDATE, &Date, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, Gregorian), "The neutral Japanese date with a user picture was %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    Ret = GetDateFormatEx(NULL, DATE_SHORTDATE, &Date, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, L"06-Probe-04-07"), "The Japanese user date with a custom picture was %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+
+    Ret = GetDateFormatEx(NULL, 0, &Historical, L"yyyy/MM/dd gg", Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, L"1704/01/01 \x660e\x6cbb"), "The Japanese date before the first era was %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    Ret = GetDateFormatEx(NULL, DATE_SHORTDATE | DATE_USE_ALT_CALENDAR, &Historical, NULL,
+                          Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, L"\x660e\x6cbb" L"4\x5e74" L"1\x6708" L"1\x65e5"),
+       "The Japanese alternate date before the first era was %s.\n", Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, L"2"), "Could not select the U.S. Gregorian calendar.\n");
+    Ret = GetDateFormatEx(L"ja-JP", 0, &Date, L"gg yy/MM/dd", Buffer, ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, L"A.D. 24/04/07"), "The U.S. Gregorian era picture produced %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, Calendar), "Could not restore the user calendar.\n");
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Saved), "Could not restore the user date picture.\n");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1249,6 +1332,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestJapaneseSelectedDateFormat();
     TestJapaneseUserPictureSelection();
     TestJapaneseOptionalCalendars();
     TestJapaneseEraPictures();
