@@ -12,6 +12,7 @@
 #include <winuser.h>
 #include <winreg.h>
 #include <winnls.h>
+#include <shellapi.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <libernt/lnttheme.h>
@@ -823,6 +824,98 @@ FindQuickSettingsButton(HWND Window, LPARAM Param)
     return TRUE;
 }
 
+static UINT
+CountInk(const ULONG *Bits, LONG Stride, LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Background)
+{
+    UINT Count = 0;
+
+    for (LONG Y = Top; Bits && Y < Bottom; Y++)
+    {
+        for (LONG X = Left; X < Right; X++)
+            Count += (Bits[Y * Stride + X] & 0xFFFFFF) != Background;
+    }
+    return Count;
+}
+
+static VOID
+TestPlasmaNotifications(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT CellW)
+{
+    NOTIFYICONDATAW Data = { sizeof(Data) };
+    HWND Owner, Calendar, Clock;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    RECT Rect;
+    INT Dpi, Band = DT + RowH + DB, Header, ListTop, Tool;
+    UINT HeadingRows = 0, Ink;
+    HDC Screen = GetDC(NULL);
+
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    ReleaseDC(NULL, Screen);
+    Header = MulDiv(22, Dpi, 96) + MulDiv(4, Dpi, 96);
+    ListTop = Band + Header + MulDiv(8, Dpi, 96);
+    Tool = MulDiv(22, Dpi, 96);
+    Owner = CreateWindowExW(0, L"STATIC", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    Data.hWnd = Owner;
+    Data.uID = 7;
+    Data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
+    Data.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_INFORMATION);
+    lstrcpyW(Data.szTip, L"lnttheme");
+    lstrcpyW(Data.szInfoTitle, L"Backup finished");
+    lstrcpyW(Data.szInfo, L"All files were copied.");
+    Data.dwInfoFlags = NIIF_INFO;
+    ok(Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
+
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + 10, GridTop + 4));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + 10, GridTop + 4));
+    Calendar = FindWindowW(L"TrayCalendar", NULL);
+    Clock = FindWindowW(L"PlasmaDigitalClock", NULL);
+    ok((!Calendar || !IsWindowVisible(Calendar)) && (!Clock || !IsWindowVisible(Clock)),
+       "The Notifications item opened a calendar instead of its page\n");
+    ok(IsWindowVisible(Popup), "The Notifications item closed the system tray instead of showing its page\n");
+    if (!IsWindowVisible(Popup))
+        goto Cleanup;
+    GetClientRect(Popup, &Rect);
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    for (LONG Y = 0; Bits && Y < Rect.bottom; Y++)
+        HeadingRows += (Bits[Y * Rect.right + Rect.right - 1] & 0xFFFFFF) == 0x20C060;
+    ok(HeadingRows == (UINT)(Band + Header),
+       "%u rows show the Plasma heading, expected the title row and the do-not-disturb row, %d\n", HeadingRows,
+       Band + Header);
+    Ink = CountInk(Bits, Rect.right, MulDiv(8, Dpi, 96), ListTop, Rect.right - MulDiv(8, Dpi, 96) - MulDiv(30, Dpi, 96),
+                   ListTop + MulDiv(30, Dpi, 96), 0x5030C0);
+    ok(Ink > 0, "The notification is not listed at the top of the page\n");
+    if (Bitmap)
+        DeleteObject(Bitmap);
+
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON,
+                 MAKELPARAM(Rect.right - MulDiv(8, Dpi, 96) - MulDiv(15, Dpi, 96), ListTop + MulDiv(15, Dpi, 96)));
+    SendMessageW(Popup, WM_LBUTTONUP, 0,
+                 MAKELPARAM(Rect.right - MulDiv(8, Dpi, 96) - MulDiv(15, Dpi, 96), ListTop + MulDiv(15, Dpi, 96)));
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    Ink = CountInk(Bits, Rect.right, MulDiv(8, Dpi, 96), ListTop, Rect.right - MulDiv(8, Dpi, 96) - MulDiv(30, Dpi, 96),
+                   ListTop + MulDiv(30, Dpi, 96), 0x5030C0);
+    ok(Bits && Ink == 0, "%u pixels of the closed notification are still drawn\n", Ink);
+    if (Bitmap)
+        DeleteObject(Bitmap);
+
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    HeadingRows = 0;
+    for (LONG Y = 0; Bits && Y < Rect.bottom; Y++)
+        HeadingRows += (Bits[Y * Rect.right + Rect.right - 1] & 0xFFFFFF) == 0x20C060;
+    ok(HeadingRows == (UINT)Band, "After Back %u rows show the Plasma heading, expected the title row, %d\n", HeadingRows,
+       Band);
+    ok(Bits && (Bits[(GridTop + 1) * Rect.right + DL + CellW - 2] & 0xFFFFFF) == 0xF0A0F0,
+       "Back did not return to the item grid\n");
+    if (Bitmap)
+        DeleteObject(Bitmap);
+
+Cleanup:
+    Shell_NotifyIconW(NIM_DELETE, &Data);
+    DestroyWindow(Owner);
+}
+
 static VOID
 TestPlasmaTray(HWND Tray)
 {
@@ -896,6 +989,7 @@ TestPlasmaTray(HWND Tray)
     DeleteObject(Bitmap);
     ok(GetPropW(Popup, L"ReactOS.Dwm.SystemBackdropType") == NULL && GetPropW(Popup, L"ReactOS.Dwm.BackdropRegion") == NULL,
        "The system tray keeps the compositor material of the default theme over its Plasma dialog background\n");
+    TestPlasmaNotifications(Popup, DL, DT, RowH, DB, GridTop, CellW);
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
     ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");
