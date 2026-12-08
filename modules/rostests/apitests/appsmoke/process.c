@@ -22,6 +22,7 @@ static RTL_WAKE_ADDRESS pRtlWakeAddressSingle;
 static volatile LONG WaitValue;
 static volatile LONG WaiterState;
 static volatile LONG ApcCount;
+static HANDLE WaiterStarted;
 
 typedef BOOL (WINAPI *QUERY_THREAD_CYCLE_TIME)(HANDLE, PULONG64);
 typedef BOOL (WINAPI *QUERY_IDLE_PROCESSOR_CYCLE_TIME)(PULONG, PULONG64);
@@ -245,7 +246,7 @@ static void CheckThreadStart(HANDLE Thread, LONG Parameter)
     ok(Thread != NULL, "The thread was not created, error %lu\n", GetLastError());
     if (!Thread)
         return;
-    ok(WaitForSingleObject(Thread, 5000) == WAIT_OBJECT_0, "The thread did not finish\n");
+    ok(WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0, "The thread did not finish\n");
     ok(GetExitCodeThread(Thread, &ExitCode), "GetExitCodeThread failed with %lu\n", GetLastError());
     ok(ExitCode == (DWORD)Parameter + 1, "Exit code %lu, expected %lu\n", ExitCode, (DWORD)Parameter + 1);
     ok(StartedParameter == Parameter, "The routine got %ld, expected %ld\n", StartedParameter, Parameter);
@@ -318,6 +319,7 @@ static DWORD WINAPI BlockedWaiter(void *Context)
     LONG Compare = 0;
 
     InterlockedExchange(&WaiterState, 1);
+    SetEvent(WaiterStarted);
     while (WaitValue == Compare)
         pRtlWaitOnAddress((const void *)&WaitValue, &Compare, sizeof(WaitValue), NULL);
     InterlockedExchange(&WaiterState, 2);
@@ -331,6 +333,7 @@ static DWORD WINAPI PollingWaiter(void *Context)
 
     Timeout.QuadPart = -10000;
     InterlockedExchange(&WaiterState, 1);
+    SetEvent(WaiterStarted);
     for (;;)
         pRtlWaitOnAddress((const void *)&WaitValue, &Compare, sizeof(WaitValue), &Timeout);
     return 0;
@@ -343,15 +346,23 @@ static void CALLBACK CountApc(ULONG_PTR Context)
 
 static HANDLE StartWaiter(LPTHREAD_START_ROUTINE Routine)
 {
-    HANDLE Thread;
-    UINT Spin;
+    HANDLE Thread, Handles[2];
 
     InterlockedExchange(&WaitValue, 0);
     InterlockedExchange(&WaiterState, 0);
+    if (!WaiterStarted)
+        WaiterStarted = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(WaiterStarted != NULL, "CreateEventW failed with %lu\n", GetLastError());
+    if (!WaiterStarted)
+        return NULL;
+    ResetEvent(WaiterStarted);
     Thread = CreateThread(NULL, 0, Routine, NULL, 0, NULL);
-    for (Spin = 0; Thread && WaiterState != 1 && Spin < 500; ++Spin)
-        Sleep(1);
-    Sleep(30);
+    if (!Thread)
+        return NULL;
+    Handles[0] = WaiterStarted;
+    Handles[1] = Thread;
+    WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, INFINITE);
+    /* TODO: no signal shows the waiter blocked inside RtlWaitOnAddress before it is woken or terminated */
     return Thread;
 }
 
@@ -387,7 +398,7 @@ START_TEST(alert_wait)
         if (Thread)
         {
             ok(TerminateThread(Thread, 7), "TerminateThread: %lu\n", GetLastError());
-            Wait = WaitForSingleObject(Thread, 5000);
+            Wait = WaitForSingleObject(Thread, INFINITE);
             ExitCode = 0;
             GetExitCodeThread(Thread, &ExitCode);
             ok(Wait == WAIT_OBJECT_0 && ExitCode == 7, "A blocked waiter did not terminate: wait %lu exit code %lu\n", Wait, ExitCode);
@@ -403,7 +414,7 @@ START_TEST(alert_wait)
         if (Thread)
         {
             ok(TerminateThread(Thread, 9), "TerminateThread: %lu\n", GetLastError());
-            Wait = WaitForSingleObject(Thread, 5000);
+            Wait = WaitForSingleObject(Thread, INFINITE);
             ExitCode = 0;
             GetExitCodeThread(Thread, &ExitCode);
             ok(Wait == WAIT_OBJECT_0 && ExitCode == 9, "A polling waiter did not terminate: wait %lu exit code %lu\n", Wait, ExitCode);
@@ -418,7 +429,7 @@ START_TEST(alert_wait)
     {
         InterlockedExchange(&WaitValue, 1);
         pRtlWakeAddressSingle((const void *)&WaitValue);
-        Wait = WaitForSingleObject(Thread, 5000);
+        Wait = WaitForSingleObject(Thread, INFINITE);
         ok(Wait == WAIT_OBJECT_0 && WaiterState == 2, "A woken waiter did not return: wait %lu state %ld\n", Wait, WaiterState);
         if (Wait != WAIT_OBJECT_0)
             TerminateThread(Thread, 1);

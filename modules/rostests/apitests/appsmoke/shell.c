@@ -269,6 +269,7 @@ static void CheckProgramWindow(const WCHAR *Name)
     ok(Window != NULL, "%ls started but showed no window\n", Name);
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
+    /* TODO: close the program on a signal instead of terminating it after a fixed 3 s cleanup wait */
     if (WaitForSingleObject(Process.hProcess, 3000) != WAIT_OBJECT_0)
         TerminateProcess(Process.hProcess, 0);
 
