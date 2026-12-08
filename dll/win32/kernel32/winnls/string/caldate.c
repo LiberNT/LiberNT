@@ -1040,7 +1040,7 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
     CAL_OUTPUT Output = { Buffer, Size, 0, FALSE };
     DWORD Value;
     ULONG DayIndex;
-    WCHAR Character;
+    WCHAR Character, ReadingMark = 0;
     int Count;
 
     if (!GetCalendarInfoEx(Locale, CalDateTime->CalId, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER, NULL, 0, &Value))
@@ -1067,13 +1067,19 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
         Format = Picture;
     }
 
-    /* FIXME: DATE_LTRREADING and DATE_RTLREADING are accepted but no reading-order marks are inserted */
+    if (Flags & DATE_LTRREADING)
+        ReadingMark = 0x200e;
+    else if (Flags & DATE_RTLREADING)
+        ReadingMark = 0x200f;
+
     DayIndex = (CalDateTime->DayOfWeek + 6) % 7;
     while (*Format && !Output.Overflow)
     {
         Character = *Format;
         if (Character == L'\'')
         {
+            if (ReadingMark)
+                CAL_Append(&Output, &ReadingMark, 1);
             for (Format++; *Format; Format++)
             {
                 if (*Format == L'\'')
@@ -1092,10 +1098,14 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
 
         if (Character != L'd' && Character != L'M' && Character != L'y' && Character != L'g')
         {
-            CAL_Append(&Output, Format++, 1);
+            if (!ReadingMark || (Character != 0x200e && Character != 0x200f))
+                CAL_Append(&Output, Format, 1);
+            Format++;
             continue;
         }
 
+        if (ReadingMark)
+            CAL_Append(&Output, &ReadingMark, 1);
         for (Count = 0; *Format == Character; Format++)
             Count++;
 
