@@ -28,30 +28,25 @@ enum
     PT_WM_REFRESH = WM_APP + 0x61
 };
 
-typedef VOID (*PFN_PT_OPEN)(HWND hwndOwner, const RECT *prcAnchor);
 typedef CPlasmaApplet *(*PFN_PT_CREATE)(VOID);
 
 struct PTITEM
 {
     UINT Label;
     PCWSTR Glyph;
-    PFN_PT_OPEN Open;
     PFN_PT_CREATE Create;
 };
 
-static VOID
-PtOpenNotifications(HWND hwndOwner, const RECT *prcAnchor)
-{
-    TrayCalendar_Toggle(hwndOwner, prcAnchor);
-}
-
 static const PTITEM g_PtItems[] = {
-    { IDS_KO_NOTIFICATIONS, L"alert", PtOpenNotifications, PlasmaNotifications_Create },
-    { IDS_KO_AUDIO, L"speaker_2", TrayVolume_Toggle, PlasmaAudio_Create },
-    { IDS_KO_BLUETOOTH, L"bluetooth", TrayBluetooth_Toggle, PlasmaBluetooth_Create },
-    { IDS_KO_NETWORKS, L"wifi_1", TrayNetwork_Toggle, PlasmaNetworks_Create },
-    { IDS_KO_POWER, L"battery_10", TrayPower_Toggle, PlasmaPower_Create },
+    { IDS_KO_NOTIFICATIONS, L"alert", PlasmaNotifications_Create },
+    { IDS_KO_AUDIO, L"speaker_2", PlasmaAudio_Create },
+    { IDS_KO_BLUETOOTH, L"bluetooth", PlasmaBluetooth_Create },
+    { IDS_KO_NETWORKS, L"wifi_1", PlasmaNetworks_Create },
+    { IDS_KO_POWER, L"battery_10", PlasmaPower_Create },
 };
+
+C_ASSERT(PLASMA_TRAY_NOTIFICATIONS == 0 && PLASMA_TRAY_AUDIO == 1 && PLASMA_TRAY_BLUETOOTH == 2 &&
+         PLASMA_TRAY_NETWORKS == 3 && PLASMA_TRAY_POWER == 4 && _countof(g_PtItems) == 5);
 
 typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED> CPlasmaTrayTraits;
 
@@ -62,7 +57,6 @@ class CPlasmaTrayWnd : public CWindowImpl<CPlasmaTrayWnd, CWindow, CPlasmaTrayTr
 public:
     DECLARE_WND_CLASS_EX(L"PlasmaSystemTray", 0, COLOR_WINDOW)
 
-    HWND m_hwndOwner;
     HWND m_hwndPanel;
     RECT m_rcAnchor;
     HFONT m_hFont;
@@ -109,7 +103,7 @@ public:
     ULONGLONG m_LastDismiss;
 
     CPlasmaTrayWnd() :
-        m_hwndOwner(NULL), m_hwndPanel(NULL), m_hFont(NULL), m_hTitle(NULL),
+        m_hwndPanel(NULL), m_hFont(NULL), m_hTitle(NULL),
         m_FontH(0), m_TitleH(0), m_ToolHover(NULL), m_ToolPressed(NULL), m_Borders(LNT_FRAME_BORDER_ALL), m_RowH(0),
         m_ToolW(0), m_ToolH(0), m_CellW(0), m_CellH(0), m_Current(0), m_HotKind(PTH_NONE), m_HotIndex(-1),
         m_PressKind(PTH_NONE), m_PressIndex(-1), m_bPinned(FALSE), m_bTracking(FALSE), m_uEdge(ABE_BOTTOM),
@@ -491,9 +485,6 @@ public:
 
     VOID Trigger(PTHIT Kind, INT Index)
     {
-        HWND hwndOwner = m_hwndOwner;
-        RECT rcAnchor = m_rcAnchor;
-
         switch (Kind)
         {
             case PTH_CONFIGURE:
@@ -521,14 +512,7 @@ public:
                 }
                 break;
             case PTH_ITEM:
-                if (g_PtItems[Index].Create)
-                {
-                    EnterPage(Index);
-                    break;
-                }
-                Hide();
-                /* TODO: show this applet as a page inside this pop-up instead of its own flyout */
-                g_PtItems[Index].Open(hwndOwner, &rcAnchor);
+                EnterPage(Index);
                 break;
             default:
                 break;
@@ -798,12 +782,15 @@ public:
         m_Borders = ShellPlasmaDialogBorders(NULL, &rcFinal);
     }
 
-    HRESULT Popup(HLNTSTYLE Style, HWND hwndOwner, const RECT *prcAnchor)
+    HRESULT Popup(HLNTSTYLE Style, const RECT *prcAnchor, INT Page)
     {
         if (IsWindowVisible())
         {
             ShellClosePlasmaStyle(&Style);
-            Hide();
+            if (Page >= 0 && Page != m_Page)
+                EnterPage(Page);
+            else
+                Hide();
             return S_FALSE;
         }
         if (GetTickCount64() - m_LastDismiss < 300)
@@ -812,7 +799,6 @@ public:
             return S_FALSE;
         }
         TakeStyle(Style);
-        m_hwndOwner = hwndOwner;
         m_hwndPanel = FindWindowW(L"Shell_TrayWnd", NULL);
         m_rcAnchor = *prcAnchor;
         CreateFonts();
@@ -820,6 +806,8 @@ public:
             m_Applets[m_Page]->Close();
         m_Page = -1;
         Layout();
+        if (Page >= 0)
+            EnterPage(Page);
         m_uEdge = ShellPlasmaPanelEdge(m_hwndPanel);
         Place();
         m_Current = 0;
@@ -894,7 +882,8 @@ public:
 
 static CPlasmaTrayWnd *g_pPlasmaTray;
 
-BOOL PlasmaTray_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
+static BOOL
+PtShow(const RECT *prcAnchor, INT Page)
 {
     HLNTSTYLE Style = ShellOpenPlasmaDialogStyle();
 
@@ -916,8 +905,20 @@ BOOL PlasmaTray_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
             return FALSE;
         }
     }
-    g_pPlasmaTray->Popup(Style, hwndOwner, prcAnchor);
+    g_pPlasmaTray->Popup(Style, prcAnchor, Page);
     return TRUE;
+}
+
+BOOL PlasmaTray_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
+{
+    UNREFERENCED_PARAMETER(hwndOwner);
+    return PtShow(prcAnchor, -1);
+}
+
+BOOL PlasmaTray_ShowApplet(IN HWND hwndOwner, IN const RECT *prcAnchor, IN PLASMA_TRAY_APPLET Applet)
+{
+    UNREFERENCED_PARAMETER(hwndOwner);
+    return PtShow(prcAnchor, Applet);
 }
 
 VOID PlasmaTray_Refresh(VOID)

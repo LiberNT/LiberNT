@@ -6302,6 +6302,8 @@ VOID CTrayVolumeWnd::FadeOut()
 
 VOID TrayVolume_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_AUDIO))
+        return;
     if (GetTickCount64() - g_VolDismissTick < TFY_REOPEN_GUARD_MS)
         return;
 
@@ -10007,6 +10009,8 @@ TfyNetworkToggle(HWND hwndOwner, const RECT *prcAnchor, BOOL bWiredSettings)
 
 VOID TrayNetwork_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_NETWORKS))
+        return;
     TfyNetworkToggle(hwndOwner, prcAnchor, TRUE);
 }
 
@@ -10488,6 +10492,8 @@ VOID CTrayPowerWnd::FadeOut()
 
 VOID TrayPower_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_POWER))
+        return;
     if (GetTickCount64() - g_PowerDismissTick < TFY_REOPEN_GUARD_MS)
         return;
 
@@ -13452,6 +13458,8 @@ UINT TrayBluetooth_GetDevices(OUT TRAY_BT_DEVICE *pDevices, IN UINT cMax)
 
 VOID TrayBluetooth_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaTray_ShowApplet(hwndOwner, prcAnchor, PLASMA_TRAY_BLUETOOTH))
+        return;
     if (GetTickCount64() - g_BtDismissTick < TFY_REOPEN_GUARD_MS)
         return;
     if (g_pTrayBluetooth && g_pTrayBluetooth->IsWindow())
