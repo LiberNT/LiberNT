@@ -114,6 +114,7 @@ extern void func_bsearch_s(void);
 extern void func_lfind_s(void);
 extern void func_lsearch_s(void);
 extern void func_wchar_case_simple(void);
+extern void func_wchar_case_unicode(void);
 extern void func_wctype(void);
 extern void func_asin(void);
 extern void func__strncoll_l(void);
@@ -445,6 +446,7 @@ const struct test winetest_testlist[] =
     { "lfind_s", func_lfind_s },
     { "lsearch_s", func_lsearch_s },
     { "wchar_case_simple", func_wchar_case_simple },
+    { "wchar_case_unicode", func_wchar_case_unicode },
     { "wctype", func_wctype },
     { "asin", func_asin },
     { "_strncoll_l", func__strncoll_l },

@@ -89,6 +89,7 @@ list(APPEND SOURCE
     lfind_s.c
     lsearch_s.c
     wchar_case_simple.c
+    wchar_case_unicode.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
