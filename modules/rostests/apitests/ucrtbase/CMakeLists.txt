@@ -45,6 +45,7 @@ list(APPEND SOURCE
     memory_swab.c
     legacy_atoflt.c
     legacy_atodbl.c
+    legacy_atoldbl.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
