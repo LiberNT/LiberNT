@@ -251,7 +251,7 @@ DwmGpuComposeEnd(void)
         return DWM_GPU_FAILED;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_SWAP);
     Result = DwmD3dEnd();
-    DptEnd(&g_DwmPresentTrace, Trace, Result == DWM_GPU_COMPLETE, 0);
+    DptEnd(&g_DwmPresentTrace, Trace, Result == DWM_GPU_COMPLETE || Result == DWM_GPU_DEFERRED, 0);
     return Result;
 }
 
