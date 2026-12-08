@@ -28,6 +28,7 @@ list(APPEND SOURCE
     memory_memcpy.c
     memory_memmove.c
     memory_memmove_overlap.c
+    memory_swab.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c

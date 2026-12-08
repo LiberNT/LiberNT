@@ -51,6 +51,7 @@ extern void func_startup_environment(void);
 extern void func_memory_memcpy(void);
 extern void func_memory_memmove(void);
 extern void func_memory_memmove_overlap(void);
+extern void func_memory_swab(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -404,6 +405,7 @@ const struct test winetest_testlist[] =
     { "memory_memcpy", func_memory_memcpy },
     { "memory_memmove", func_memory_memmove },
     { "memory_memmove_overlap", func_memory_memmove_overlap },
+    { "memory_swab", func_memory_swab },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
