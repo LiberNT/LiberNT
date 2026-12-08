@@ -14543,8 +14543,7 @@ DxgkpCallVsyncControl(
             DXGK_CB_FULL(Adapter, DxgkDdiControlInterrupt2);
     }
 
-    Ddi = DxgkAdapterStartVsyncControlDdi(Adapter->IndependentVidPnVSyncControl,
-                                          ControlInterrupt3 != NULL,
+    Ddi = DxgkAdapterStartVsyncControlDdi(ControlInterrupt3 != NULL,
                                           ControlInterrupt2 != NULL,
                                           ControlInterrupt != NULL);
     if (Ddi == DxgkVsyncControlNone)
@@ -14556,16 +14555,18 @@ DxgkpCallVsyncControl(
     {
         if (Ddi == DxgkVsyncControlInterrupt3)
         {
+            ASSERT(ControlInterrupt3 != NULL);
             RtlZeroMemory(&Args3, sizeof(Args3));
             Args3.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
             Args3.CrtcVsyncState = VsyncState;
-            Args3.VidPnSourceId = 0;
+            Args3.VidPnSourceId = DxgkAdapterStartVsyncControlSourceId();
             Status = ControlInterrupt3(
                          Adapter->MiniportDeviceContext,
                          &Args3);
         }
         else if (Ddi == DxgkVsyncControlInterrupt2)
         {
+            ASSERT(ControlInterrupt2 != NULL);
             RtlZeroMemory(&Args2, sizeof(Args2));
             Args2.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
             Args2.CrtcVsyncState = VsyncState;
@@ -14575,6 +14576,7 @@ DxgkpCallVsyncControl(
         }
         else
         {
+            ASSERT(ControlInterrupt != NULL);
             Status = ControlInterrupt(
                          Adapter->MiniportDeviceContext,
                          DXGK_INTERRUPT_CRTC_VSYNC,
@@ -15658,9 +15660,9 @@ DxgkAdapterStart(
     }
 
     /*
-     * Ask the miniport to deliver vsync notifications. A driver reporting
-     * IndependentVidPnVSyncControl gets the per-source ControlInterrupt3
-     * contract; other full miniports use ControlInterrupt2, while DOD can use
+     * Ask the miniport to deliver vsync notifications. A WDDM 2.7 miniport
+     * that supplies ControlInterrupt3 is asked for every source at once;
+     * other full miniports use ControlInterrupt2, while DOD can use
      * ControlInterrupt.
      */
     if (DxgkAdapterStartRoleRequiresDisplayPipeline(Role))
