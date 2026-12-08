@@ -54,7 +54,7 @@ sdk/include/psdk/xact3wb.h      # Synced to Wine-11.14
 
 The following libraries are shared with Wine.
 
-dll/directx/wine/amstream       # Synced to Wine-11.14
+dll/directx/wine/amstream       # Synced to Wine-11.23
 dll/directx/wine/d3d8           # Synced to Wine-11.14
 dll/directx/wine/d3d9           # Synced to Wine-11.14
 dll/directx/wine/d3dcompiler_33 # Synced to Wine-11.14
