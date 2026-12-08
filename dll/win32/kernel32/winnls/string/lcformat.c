@@ -558,6 +558,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 #ifdef __REACTOS__
   LCID calendar_lcid = dwKind == DATE_DATEVARSONLY ? ConvertDefaultLocale(lcid) : lcid;
   BOOL thai_locale = dwKind == DATE_DATEVARSONLY && PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_THAI;
+  BOOL arabic_locale = PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_ARABIC ||
+                       (name[0] == 'a' && name[1] == 'r' && name[2] == '-');
   BOOL thai_alternate_picture = thai_locale && lpFormat && (dwFlags & DATE_USE_ALT_CALENDAR);
   BOOL japanese_era;
   PCJAPANESE_ERA era = NULL;
@@ -900,9 +902,10 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'g':
 #ifdef __REACTOS__
-        if (calendar == CAL_THAI || (thai_alternate_picture && calendar == CAL_GREGORIAN) ||
+        if (calendar == CAL_THAI ||
+            (calendar == CAL_GREGORIAN && !arabic_locale) ||
             (IS_LCID_JAPANESE(calendar_lcid) && calendar == CAL_GREGORIAN_US) ||
-            ((!calendar || calendar == CAL_GREGORIAN || calendar == CAL_GREGORIAN_US) &&
+            ((!calendar || calendar == CAL_GREGORIAN_US) &&
              PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_ENGLISH))
         {
           DWORD error = GetLastError();
