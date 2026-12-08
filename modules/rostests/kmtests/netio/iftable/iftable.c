@@ -170,8 +170,8 @@ TestTable(
 
         Luid.Value = ~(ULONG64)0;
         Status = ConvertInterfaceAliasToLuid(L"KmtestNoSuchInterface987654321", &Luid);
-        ok(Status != STATUS_SUCCESS, "a missing alias resolved with status %lx\n", Status);
-        trace("missing-alias status is %lx, luid %llx\n", Status, Luid.Value);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        ok_eq_ulonglong(Luid.Value, 0);
     }
 
     FreeMibTable(Table);
