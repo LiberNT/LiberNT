@@ -153,6 +153,16 @@ static INT NLS_QueryFormatField(LCID lcid, LPCWSTR name, LCTYPE type,
   return GetLocaleInfoW(lcid, type, value, size);
 }
 
+#ifdef __REACTOS__
+static INT NLS_QueryCalendarField(LCID lcid, LPCWSTR name, CALID calendar, CALTYPE type,
+                                  LPWSTR value, INT size)
+{
+  if (name[0])
+    return GetCalendarInfoEx(name, calendar, NULL, type, value, size, NULL);
+  return GetCalendarInfoW(lcid, calendar, type, value, size, NULL);
+}
+#endif
+
 static NLS_FORMAT_NODE *NLS_FindFormats(NLS_FORMAT_NODE *node, LCID lcid,
                                         DWORD flags, LPCWSTR name)
 {
@@ -546,6 +556,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   DWORD dwReading;
 #ifdef __REACTOS__
   DWORD calendar = 0;
+  WCHAR alternate_format[80];
 #endif
 
   ASSERT(dwKind == DATE_DATEVARSONLY || dwKind == TIME_TIMEVARSONLY);
@@ -570,6 +581,23 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   else if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_RTLREADING))
     wcMark = 0x200F;
   dwFlags |= dwKind;
+
+#ifdef __REACTOS__
+  if (!lpFormat && dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR) && IS_LCID_JAPANESE(lcid))
+  {
+    DWORD error = GetLastError();
+    CALTYPE type = CAL_SSHORTDATE;
+
+    if (dwFlags & DATE_YEARMONTH)
+      type = CAL_SYEARMONTH;
+    else if (dwFlags & DATE_LONGDATE)
+      type = CAL_SLONGDATE;
+    if (NLS_QueryCalendarField(lcid, name, CAL_JAPAN, type | CAL_NOUSEROVERRIDE,
+                               alternate_format, ARRAY_SIZE(alternate_format)) > 1)
+      lpFormat = alternate_format;
+    SetLastError(error);
+  }
+#endif
 
   if (!lpFormat)
   {
@@ -822,12 +850,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         {
           DWORD error = GetLastError();
           CALTYPE type = CAL_SERASTRING | (dwFlags & CAL_NOUSEROVERRIDE);
-          INT size;
-
-          if (name[0])
-            size = GetCalendarInfoEx(name, calendar, NULL, type, buff, ARRAY_SIZE(buff), NULL);
-          else
-            size = GetCalendarInfoW(lcid, calendar, type, buff, ARRAY_SIZE(buff), NULL);
+          INT size = NLS_QueryCalendarField(lcid, name, calendar, type, buff, ARRAY_SIZE(buff));
           SetLastError(error);
           if (size > 1)
           {
