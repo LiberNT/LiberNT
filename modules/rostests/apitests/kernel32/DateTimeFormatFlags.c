@@ -2984,6 +2984,36 @@ static void TestUSGregorianAlternateLocales(void)
        "Urdu U.S. Gregorian ANSI date returned %d and %s.\n", Size, Size > 0 ? AnsiText : "");
 }
 
+static void TestNewHijriCalendarMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Value;
+    } Cases[] =
+    {
+        {L"az-Cyrl-AZ", CAL_SCALNAME, L"\x04ba\x0438\x04b9\x0440\x0438 \x0442\x04d9\x0433\x0432\x0438\x043c\x0438"},
+        {L"az-Cyrl-AZ", CAL_SSHORTDATE, L"dd.MM.yyyy"},
+        {L"dv-MV", CAL_SCALNAME, L"\x0780\x07a8\x0796\x07b0\x0783\x07a9 \x0786\x07a6\x078d\x07a6\x0782\x07b0\x0791\x07a6\x0783\x07aa"},
+        {L"dv-MV", CAL_SSHORTDATE, L"dd/MM/yy"},
+        {L"ku-Latn-TR", CAL_SCALNAME, L"Hijri Calendar"},
+        {L"ku-Latn-TR", CAL_SSHORTDATE, L"yyyy/MM/dd"},
+        {L"tg-Cyrl-TJ", CAL_SCALNAME, L"\x0422\x0430\x049b\x0432\x0438\x043c\x0438 \x04b3\x0438\x04b7\x0440\x04e3"},
+        {L"tg-Cyrl-TJ", CAL_SSHORTDATE, L"dd.MM.yy"},
+    };
+    WCHAR Text[96];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_HIJRI, NULL, Cases[i].Type, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Value) + 1 && !lstrcmpW(Text, Cases[i].Value),
+           "Hijri metadata case %u returned %d and %ls.\n", i, Size, Size > 0 ? Text : L"");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3046,6 +3076,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestNewHijriCalendarMetadata();
     TestUSGregorianAlternateLocales();
     TestKurdishPersianCalendarAvailability();
     TestLunarWeekdayLabels();
