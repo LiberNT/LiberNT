@@ -1609,6 +1609,71 @@ static HRESULT d3dx_set_shader_constants(struct d3dx_effect *effect, struct d3dx
     return ret;
 }
 
+static BOOL is_float_state(enum STATE_CLASS class, unsigned int op)
+{
+    switch (class)
+    {
+        case SC_RENDERSTATE:
+            switch (op)
+            {
+                case D3DRS_FOGSTART:
+                case D3DRS_FOGEND:
+                case D3DRS_FOGDENSITY:
+                case D3DRS_POINTSIZE:
+                case D3DRS_POINTSIZE_MIN:
+                case D3DRS_POINTSCALE_A:
+                case D3DRS_POINTSCALE_B:
+                case D3DRS_POINTSCALE_C:
+                case D3DRS_POINTSIZE_MAX:
+                case D3DRS_TWEENFACTOR:
+                case D3DRS_DEPTHBIAS:
+                case D3DRS_SLOPESCALEDEPTHBIAS:
+                case D3DRS_MINTESSELLATIONLEVEL:
+                case D3DRS_MAXTESSELLATIONLEVEL:
+                case D3DRS_ADAPTIVETESS_X:
+                case D3DRS_ADAPTIVETESS_Y:
+                case D3DRS_ADAPTIVETESS_Z:
+                case D3DRS_ADAPTIVETESS_W:
+                    return TRUE;
+                default:
+                    return FALSE;
+            }
+
+        case SC_TEXTURESTAGE:
+            switch (op)
+            {
+                case D3DTSS_BUMPENVMAT00:
+                case D3DTSS_BUMPENVMAT01:
+                case D3DTSS_BUMPENVMAT10:
+                case D3DTSS_BUMPENVMAT11:
+                case D3DTSS_BUMPENVLSCALE:
+                case D3DTSS_BUMPENVLOFFSET:
+                    return TRUE;
+                default:
+                    return FALSE;
+            }
+
+        case SC_SAMPLERSTATE:
+            return op == D3DSAMP_MIPMAPLODBIAS;
+
+        default:
+            return FALSE;
+    }
+}
+
+static DWORD get_state_dword(const struct d3dx_state *state, const struct d3dx_parameter *param,
+        const void *param_value)
+{
+    DWORD value;
+
+    if (param->type == D3DXPT_FLOAT
+            && !is_float_state(state_table[state->operation].class, state_table[state->operation].op))
+        set_number(&value, D3DXPT_INT, param_value, D3DXPT_FLOAT);
+    else
+        value = *(const DWORD *)param_value;
+    return value;
+}
+
 static HRESULT d3dx9_apply_state(struct d3dx_effect *effect, struct d3dx_pass *pass,
         struct d3dx_state *state, unsigned int parent_index, BOOL update_all)
 {
@@ -1644,7 +1709,8 @@ static HRESULT d3dx9_apply_state(struct d3dx_effect *effect, struct d3dx_pass *p
         case SC_RENDERSTATE:
             TRACE("%s, operation %u, value %lu.\n", state_table[state->operation].name,
                     state_table[state->operation].op, *(DWORD *)param_value);
-            return SET_D3D_STATE(effect, SetRenderState, state_table[state->operation].op, *(DWORD *)param_value);
+            return SET_D3D_STATE(effect, SetRenderState, state_table[state->operation].op,
+                    get_state_dword(state, param, param_value));
         case SC_FVF:
             TRACE("%s, value %#lx.\n", state_table[state->operation].name, *(DWORD *)param_value);
             return SET_D3D_STATE(effect, SetFVF, *(DWORD *)param_value);
@@ -1660,7 +1726,7 @@ static HRESULT d3dx9_apply_state(struct d3dx_effect *effect, struct d3dx_pass *p
         case SC_TEXTURESTAGE:
             TRACE("%s, stage %u, value %lu.\n", state_table[state->operation].name, state->index, *(DWORD *)param_value);
             return SET_D3D_STATE(effect, SetTextureStageState, state->index,
-                        state_table[state->operation].op, *(DWORD *)param_value);
+                        state_table[state->operation].op, get_state_dword(state, param, param_value));
         case SC_SETSAMPLER:
         {
             struct d3dx_sampler *sampler;
@@ -1685,7 +1751,7 @@ static HRESULT d3dx9_apply_state(struct d3dx_effect *effect, struct d3dx_pass *p
             sampler = parent_index == ~0u ? state->index : parent_index;
             TRACE("%s, sampler %u, value %lu.\n", state_table[state->operation].name, sampler, *(DWORD *)param_value);
             return SET_D3D_STATE(effect, SetSamplerState, sampler, state_table[state->operation].op,
-                    *(DWORD *)param_value);
+                    get_state_dword(state, param, param_value));
         }
         case SC_VERTEXSHADER:
             TRACE("%s, shader %p.\n", state_table[state->operation].name, *(IDirect3DVertexShader9 **)param_value);
