@@ -608,6 +608,7 @@ static HRESULT asf_reader_init_stream(struct strmbase_filter *iface)
     {
         struct asf_stream *stream = filter->streams + i;
         IWMOutputMediaProps *props;
+        BOOL dedicated;
 
         stream_numbers[i] = i + 1;
         selections[i] = WMT_OFF;
@@ -659,6 +660,14 @@ static HRESULT asf_reader_init_stream(struct strmbase_filter *iface)
                 WARN("Failed to set stream %u output format, hr %#lx\n", i, hr);
                 break;
             }
+        }
+
+        dedicated = stream->source.pMemInputPin && IMemInputPin_ReceiveCanBlock(stream->source.pMemInputPin) == S_OK;
+        if (FAILED(hr = IWMReaderAdvanced2_SetOutputSetting(filter->reader_advanced, i, L"DedicatedDeliveryThread",
+                WMT_TYPE_BOOL, (const BYTE *)&dedicated, sizeof(dedicated))))
+        {
+            WARN("Failed to set stream %u delivery thread, hr %#lx\n", i, hr);
+            break;
         }
 
         if (FAILED(hr = IPin_NewSegment(stream->source.pin.peer, 0, 0, 1)))
