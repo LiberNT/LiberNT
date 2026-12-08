@@ -1,9 +1,13 @@
 add_definitions(-D__WINESRC__)
+include_directories(BEFORE ${CMAKE_CURRENT_SOURCE_DIR}/reactos)
 
 spec2def(winegstreamer.dll winegstreamer.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    quartz_parser.c
+    wm_reader.c
     reactos/asf.c
+    reactos/asf_parser.c
     reactos/main.c)
 
 add_library(winegstreamer MODULE
@@ -14,8 +18,8 @@ add_library(winegstreamer MODULE
 
 set_source_files_properties(reactos/rsrc.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/winegstreamer.rgs")
 set_module_type(winegstreamer win32dll)
-target_link_libraries(winegstreamer strmiids dxguid uuid wine wine_dll_register ${PSEH_LIB})
+target_link_libraries(winegstreamer strmbase strmiids dxguid uuid wine wine_dll_register ${PSEH_LIB})
 add_importlibs(winegstreamer advapi32 msvfw32 ole32 oleaut32 user32 winmm msvcrt kernel32 ntdll)
-add_dependencies(winegstreamer dxsdk)
+add_dependencies(winegstreamer dxsdk wineheaders)
 add_cd_file(TARGET winegstreamer DESTINATION reactos/system32 FOR all)
 set_wine_module_FIXME(winegstreamer)
