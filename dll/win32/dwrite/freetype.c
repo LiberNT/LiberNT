@@ -1101,11 +1101,14 @@ static BOOL use_cff_downsampled_origin(unsigned int sampling, unsigned int forma
             (formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !transformed;
 }
 
-static BOOL use_cff_cleartype(unsigned int sampling, unsigned int formats, BOOL gridfit, BOOL transformed)
+static BOOL use_cff_cleartype(unsigned int sampling, unsigned int formats, BOOL gridfit,
+        const MATRIX_2X2 *transform, unsigned int simulations)
 {
     return (sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC ||
             sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL) &&
-            (formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !transformed && !gridfit;
+            (formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !gridfit &&
+            (!transform || (!simulations && !transform->m12 && !transform->m21 &&
+             transform->m11 > 0.0f && isfinite(transform->m11) && transform->m22 > 0.0f && isfinite(transform->m22)));
 }
 
 static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y,
@@ -1222,12 +1225,10 @@ static int get_cff_sample_darkening(FT_Face face, unsigned int glyph, unsigned i
 }
 
 static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bbox_params *params,
-        struct dwrite_sample_grid grid, BOOL transformed, int darkening, BOOL prescaled)
+        struct dwrite_sample_grid grid, BOOL transformed, int darkening, BOOL cff_cleartype, BOOL prescaled)
 {
     BOOL cff_downsampled = use_cff_downsampled_origin(params->rounding, params->glyph_image_formats, transformed);
     BOOL cff_symmetric = darkening >= 0 && grid.grayscale && !grid.downsampled;
-    BOOL cff_cleartype = use_cff_cleartype(params->rounding, params->glyph_image_formats,
-            params->gridfit, transformed);
     BOOL apply_x_phase = cff_downsampled || cff_symmetric || cff_cleartype;
     BOOL apply_y_phase = (cff_downsampled && !params->gridfit) || cff_symmetric || cff_cleartype;
     unsigned int phase_count = cff_cleartype || cff_symmetric ? grid.horizontal : 2;
@@ -1330,9 +1331,10 @@ static NTSTATUS get_glyph_bbox(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
-    cff_cleartype = use_cff_cleartype(params->rounding, params->glyph_image_formats,
-            params->gridfit, needs_transform);
-    darkening = get_cff_sample_darkening(face, params->glyph, params->rounding, params->gridfit, needs_transform, params->emsize);
+    cff_cleartype = use_cff_cleartype(params->rounding, params->glyph_image_formats, params->gridfit,
+            needs_transform ? &params->m : NULL, params->simulations);
+    darkening = get_cff_sample_darkening(face, params->glyph, params->rounding, params->gridfit,
+            needs_transform && !cff_cleartype, cff_cleartype && needs_transform ? params->emsize * params->m.m11 : params->emsize);
     prescaled = (darkening >= 0 || cff_cleartype) && freetype_set_face_size(face, params->emsize * grid.horizontal);
     if (!prescaled && !freetype_set_face_size(face, params->emsize))
         return STATUS_UNSUCCESSFUL;
@@ -1361,7 +1363,7 @@ static NTSTATUS get_glyph_bbox(void *args)
 
     if (grid.horizontal)
     {
-        NTSTATUS status = get_sampled_glyph_bbox(glyph, params, grid, needs_transform, darkening, prescaled);
+        NTSTATUS status = get_sampled_glyph_bbox(glyph, params, grid, needs_transform, darkening, cff_cleartype, prescaled);
 
         pFT_Done_Glyph(glyph);
         return status;
@@ -1654,9 +1656,10 @@ static NTSTATUS get_glyph_bitmap(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
-    cff_cleartype = use_cff_cleartype(params->sampling, params->glyph_image_formats,
-            params->gridfit, needs_transform);
-    darkening = get_cff_sample_darkening(face, params->glyph, params->sampling, params->gridfit, needs_transform, params->emsize);
+    cff_cleartype = use_cff_cleartype(params->sampling, params->glyph_image_formats, params->gridfit,
+            needs_transform ? &params->m : NULL, params->simulations);
+    darkening = get_cff_sample_darkening(face, params->glyph, params->sampling, params->gridfit,
+            needs_transform && !cff_cleartype, cff_cleartype && needs_transform ? params->emsize * params->m.m11 : params->emsize);
     prescaled = (darkening >= 0 || cff_cleartype) && freetype_set_face_size(face, params->emsize * grid.horizontal);
     if (!prescaled && !freetype_set_face_size(face, params->emsize))
         return STATUS_UNSUCCESSFUL;
