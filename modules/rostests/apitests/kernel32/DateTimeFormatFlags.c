@@ -2774,6 +2774,28 @@ static void TestArabicRegionalCalendarLabels(void)
     }
 }
 
+static void TestLevantArabicCalendarSelection(void)
+{
+    static const WCHAR *const Locales[] = {L"ar-LB", L"ar-SY"};
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    DWORD Calendar;
+    WCHAR Value[40];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetLocaleInfoEx(Locales[i], LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == CAL_UMALQURA, "Levant Arabic optional calendar %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+        Size = GetDateFormatEx(Locales[i], DATE_USE_ALT_CALENDAR | DATE_SHORTDATE,
+                               &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 9 && !wcscmp(Value, L"28/09/45"), "Levant Arabic alternate date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2836,6 +2858,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestLevantArabicCalendarSelection();
     TestArabicRegionalCalendarLabels();
     TestUmAlQuraAvailability();
     TestArabicGregorianEra();
