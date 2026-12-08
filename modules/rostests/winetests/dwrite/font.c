@@ -6227,6 +6227,7 @@ static void test_cff_cleartype_extents(IDWriteFactory3 *factory, IDWriteFontFace
 
 static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFace *face, BOOL curve)
 {
+    static const DWRITE_MATRIX scale = {2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
     static const struct cleartype_sampling_case
     {
         UINT32 character;
@@ -6234,26 +6235,29 @@ static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFac
         RECT rect;
         BYTE rgb[3];
         BOOL natural;
+        const DWRITE_MATRIX *transform;
     }
     outlines[] =
     {
-        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {163, 163, 163}, FALSE},
-        {0xe002, 46.0f, 0.0f, -0.6f, {11, -19, 12, -18}, {151, 163, 163}, FALSE},
-        {0xe000, 28.375f, 0.0f, 0.0f, {8, -2, 9, -1}, {255, 208, 123}, FALSE},
-        {0xe001, 24.0f, 0.0f, 0.0f, {3, -5, 4, -4}, {255, 213, 128}, FALSE},
-        {0xe002, 32.0f, 0.0f, -0.8f, {4, -6, 5, -5}, {255, 192, 107}, FALSE},
-        {0xe000, 32.0f, 0.0f, 0.0f, {8, -1, 9, 0}, {92, 92, 92}, FALSE},
-        {0xe000, 32.0f, 0.0f, -0.2f, {8, -1, 9, 0}, {28, 28, 28}, FALSE},
-        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {255, 255, 255}, TRUE},
-        {0xe002, 32.0f, 0.0f, 0.0f, {5, -12, 6, -11}, {85, 170, 255}, TRUE},
-        {0xe000, 64.0f, 0.0f, 0.0f, {5, -6, 6, -5}, {85, 170, 255}, TRUE},
+        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {163, 163, 163}, FALSE, NULL},
+        {0xe002, 46.0f, 0.0f, -0.6f, {11, -19, 12, -18}, {151, 163, 163}, FALSE, NULL},
+        {0xe000, 28.375f, 0.0f, 0.0f, {8, -2, 9, -1}, {255, 208, 123}, FALSE, NULL},
+        {0xe001, 24.0f, 0.0f, 0.0f, {3, -5, 4, -4}, {255, 213, 128}, FALSE, NULL},
+        {0xe002, 32.0f, 0.0f, -0.8f, {4, -6, 5, -5}, {255, 192, 107}, FALSE, NULL},
+        {0xe000, 32.0f, 0.0f, 0.0f, {8, -1, 9, 0}, {92, 92, 92}, FALSE, NULL},
+        {0xe000, 32.0f, 0.0f, -0.2f, {8, -1, 9, 0}, {28, 28, 28}, FALSE, NULL},
+        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {255, 255, 255}, TRUE, NULL},
+        {0xe002, 32.0f, 0.0f, 0.0f, {5, -12, 6, -11}, {85, 170, 255}, TRUE, NULL},
+        {0xe000, 64.0f, 0.0f, 0.0f, {5, -6, 6, -5}, {85, 170, 255}, TRUE, NULL},
+        {0xe001, 16.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {255, 255, 255}, TRUE, &scale},
+        {0xe000, 16.0f, 0.0f, 0.0f, {8, -1, 9, 0}, {92, 92, 92}, FALSE, &scale},
     },
     rectangles[] =
     {
-        {0xe000, 18.0f, 0.03125f, 0.03125f, {1, 0, 7, 0}, {0}, FALSE},
-        {0xe000, 24.0f, 0.53125f, -0.46875f, {1, 0, 9, 0}, {0}, FALSE},
-        {0xe002, 32.0f, -0.75f, -0.375f, {1, 0, 10, 0}, {0}, FALSE},
-        {0xe000, 40.0f, -0.25f, 0.125f, {2, 0, 13, 0}, {0}, FALSE},
+        {0xe000, 18.0f, 0.03125f, 0.03125f, {1, 0, 7, 0}, {0}, FALSE, NULL},
+        {0xe000, 24.0f, 0.53125f, -0.46875f, {1, 0, 9, 0}, {0}, FALSE, NULL},
+        {0xe002, 32.0f, -0.75f, -0.375f, {1, 0, 10, 0}, {0}, FALSE, NULL},
+        {0xe000, 40.0f, -0.25f, 0.125f, {2, 0, 13, 0}, {0}, FALSE, NULL},
     };
     const struct cleartype_sampling_case *cases = curve ? outlines : rectangles;
     unsigned int count = curve ? ARRAY_SIZE(outlines) : ARRAY_SIZE(rectangles);
@@ -6274,7 +6278,7 @@ static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFac
         ok(hr == S_OK && glyph, "CFF ClearType sampling glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
         if (FAILED(hr) || !glyph) continue;
         run.fontEmSize = cases[i].emsize;
-        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, cases[i].transform,
                 cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
                 DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
                 cases[i].origin_x, cases[i].origin_y, &analysis);
