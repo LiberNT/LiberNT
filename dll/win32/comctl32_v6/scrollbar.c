@@ -899,6 +899,7 @@ static BOOL scroll_get_bar_info( const SCROLLBAR_INFO *info, SCROLLBARINFO *sbi 
 
     if (!sbi || sbi->cbSize != sizeof(*sbi)) return FALSE;
 
+    /* TODO: Windows reports an empty rcScrollBar and no thumb geometry before the first paint; the rule is unknown, the computed geometry is returned */
     scroll_get_rect( info, &sbi->rcScrollBar, &arrow_size, &sbi->dxyLineButton, &sbi->xyThumbTop );
     GetWindowRect( info->hwnd, &rect );
     OffsetRect( &sbi->rcScrollBar, rect.left, rect.top );
