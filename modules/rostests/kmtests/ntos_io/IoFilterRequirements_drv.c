@@ -61,6 +61,7 @@ static PDEVICE_OBJECT MissingChild;
 static ULONG ChildPdoRemoves;
 static ULONG ChildPdoQueryRemoves;
 static ULONG BusFdoRemoves;
+static BOOLEAN ClaimHeld;
 static PVOID EarlyNotifyEntry;
 static volatile LONG EarlyInAddDevice;
 static volatile LONG EarlyStartDone;
@@ -306,6 +307,18 @@ static VOID ClaimOccupiedPage(PDRIVER_OBJECT DriverObject, ULONGLONG Base)
     Claim.List[0].PartialResourceList.PartialDescriptors[0].u.Memory.Length = PAGE_SIZE;
     Record(L"OccupiedClaim", (ULONG)IoReportResourceUsage(NULL, DriverObject, &Claim, sizeof(Claim), NULL, NULL, 0,
                                                           FALSE, &Conflict));
+    ClaimHeld = TRUE;
+}
+
+/* An empty list gives back the pages this driver claimed */
+static VOID ReleaseClaims(PDRIVER_OBJECT DriverObject)
+{
+    CM_RESOURCE_LIST Empty;
+    BOOLEAN Conflict = FALSE;
+
+    RtlZeroMemory(&Empty, sizeof(Empty));
+    IoReportResourceUsage(NULL, DriverObject, &Empty, sizeof(Empty), NULL, NULL, 0, FALSE, &Conflict);
+    ClaimHeld = FALSE;
 }
 
 /* The large window the child was started with: its length and start in GB */
@@ -461,6 +474,8 @@ static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
     if (Current == NULL || Current != Supplied)
         return Complete(Irp, Status);
 
+    if (ClaimHeld && !Requested(L"OccupiedMemory") && !Requested(L"BootSettingTaken"))
+        ReleaseClaims(IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DriverObject);
     if (Requested(L"OccupiedMemory"))
         ClaimOccupiedPage(IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DriverObject, TEST_OCCUPIED_BASE);
     if (Requested(L"BootSettingTaken"))
