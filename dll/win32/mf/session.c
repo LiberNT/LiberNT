@@ -1374,7 +1374,8 @@ static void session_pause(struct media_session *session)
 
             break;
         case SESSION_STATE_STOPPED:
-            session_command_complete_with_event(session, MESessionPaused, MF_E_SESSION_PAUSEWHILESTOPPED, NULL);
+            hr = session->presentation.topo_status == MF_TOPOSTATUS_INVALID ? MF_E_INVALIDREQUEST : MF_E_SESSION_PAUSEWHILESTOPPED;
+            session_command_complete_with_event(session, MESessionPaused, hr, NULL);
             break;
         case SESSION_STATE_PAUSED:
         case SESSION_STATE_CLOSED:
@@ -1435,7 +1436,8 @@ static void session_stop(struct media_session *session)
 
             break;
         case SESSION_STATE_STOPPED:
-            hr = S_OK;
+            if (session->presentation.topo_status != MF_TOPOSTATUS_INVALID)
+                hr = S_OK;
             /* fallthrough */
         case SESSION_STATE_CLOSED:
         case SESSION_STATE_SHUT_DOWN:
