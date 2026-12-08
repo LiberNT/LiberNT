@@ -7,7 +7,7 @@
 
 #pragma once
 
-/* The table gives the United States both Mountain and Pacific Standard Time, so US is left out */
+/* The table lists Mountain and Pacific for the United States; the unattend TimeZone docs make Pacific the en-US default */
 static const struct
 {
     WCHAR Country[3];
@@ -252,6 +252,7 @@ static const struct
     { L"UA", L"FLE Standard Time" },
     { L"AE", L"Arabian Standard Time" },
     { L"GB", L"GMT Standard Time" },
+    { L"US", L"Pacific Standard Time" },
     { L"UY", L"Montevideo Standard Time" },
     { L"UZ", L"West Asia Standard Time" },
     { L"VU", L"Central Pacific Standard Time" },
