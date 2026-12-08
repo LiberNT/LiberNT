@@ -18,6 +18,33 @@ VOID TrayNetwork_StartPortalWatch(VOID);
 VOID TrayBrightness_StartWatch(VOID);
 HWND TrayMedia_FindSession(BOOL *pbPlaying);
 VOID TrayNetwork_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
+
+#define TRAY_WM_NETREFRESH (WM_APP + 42)
+
+typedef struct _TRAY_NET_ROW
+{
+    WCHAR szName[128];
+    WCHAR szProfile[128];
+    GUID ifGuid;
+    INT nType;
+    INT nSignal;
+    INT nAuth;
+    INT nCipher;
+    BOOL bConnected;
+    BOOL bHasProfile;
+    BOOL bSecure;
+    BOOL bConnectable;
+} TRAY_NET_ROW;
+
+UINT TrayNetwork_GetRows(OUT TRAY_NET_ROW *pRows, IN UINT cMax, OUT BOOL *pbWifiOn, OUT INT *pnWlanIfaces);
+BOOL TrayNetwork_Refresh(IN HWND hwndNotify, IN BOOL bScan);
+BOOL TrayNetwork_NeedsKey(IN const TRAY_NET_ROW *pRow);
+BOOL TrayNetwork_IsEnterprise(IN const TRAY_NET_ROW *pRow);
+DWORD TrayNetwork_Connect(IN const TRAY_NET_ROW *pRow, IN LPCWSTR pszKey);
+DWORD TrayNetwork_Disconnect(IN const TRAY_NET_ROW *pRow);
+VOID TrayNetwork_SetWifi(IN BOOL bOn);
+BOOL TrayNetwork_GetAirplane(VOID);
+VOID TrayNetwork_SetAirplane(IN BOOL bOn);
 VOID TrayBluetooth_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
 
 #define TRAY_WM_DEVICESCHANGED (WM_APP + 45)

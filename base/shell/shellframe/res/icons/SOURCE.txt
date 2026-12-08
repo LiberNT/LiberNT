@@ -9,7 +9,9 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Add/SVG/ic_fluent_add_20_regular.svg
 - assets/Add Circle/SVG/ic_fluent_add_circle_16_regular.svg
 - assets/Add Circle/SVG/ic_fluent_add_circle_20_regular.svg
+- assets/Airplane/SVG/ic_fluent_airplane_16_regular.svg
 - assets/Airplane/SVG/ic_fluent_airplane_20_regular.svg
+- assets/Airplane/SVG/ic_fluent_airplane_48_regular.svg
 - assets/Alert/SVG/ic_fluent_alert_16_regular.svg
 - assets/Alert/SVG/ic_fluent_alert_20_regular.svg
 - assets/Alert/SVG/ic_fluent_alert_32_regular.svg
@@ -45,6 +47,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Arrow Step In/SVG/ic_fluent_arrow_step_in_16_regular.svg
 - assets/Arrow Swap/SVG/ic_fluent_arrow_swap_16_regular.svg
 - assets/Arrow Sync/SVG/ic_fluent_arrow_sync_20_regular.svg
+- assets/Arrow Sync/SVG/ic_fluent_arrow_sync_24_regular.svg
 - assets/Arrow Sync Circle/SVG/ic_fluent_arrow_sync_circle_20_regular.svg
 - assets/Arrow Undo/SVG/ic_fluent_arrow_undo_16_regular.svg
 - assets/Arrow Up/SVG/ic_fluent_arrow_up_16_regular.svg
@@ -216,6 +219,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Play/SVG/ic_fluent_play_20_filled.svg
 - assets/Plug Connected/SVG/ic_fluent_plug_connected_20_regular.svg
 - assets/Plug Disconnected/SVG/ic_fluent_plug_disconnected_16_regular.svg
+- assets/Plug Disconnected/SVG/ic_fluent_plug_disconnected_20_regular.svg
 - assets/Position To Front/SVG/ic_fluent_position_to_front_20_regular.svg
 - assets/Power/SVG/ic_fluent_power_20_regular.svg
 - assets/Preview Link/SVG/ic_fluent_preview_link_16_regular.svg
@@ -223,6 +227,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Print/SVG/ic_fluent_print_16_regular.svg
 - assets/Print/SVG/ic_fluent_print_20_regular.svg
 - assets/Print/SVG/ic_fluent_print_32_regular.svg
+- assets/QR Code/SVG/ic_fluent_qr_code_20_regular.svg
 - assets/Question Circle/SVG/ic_fluent_question_circle_16_regular.svg
 - assets/Rename/SVG/ic_fluent_rename_16_regular.svg
 - assets/Rename/SVG/ic_fluent_rename_20_regular.svg
@@ -294,7 +299,11 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Weather Moon Off/SVG/ic_fluent_weather_moon_off_28_regular.svg
 - assets/WiFi 1/SVG/ic_fluent_wifi_1_20_regular.svg
 - assets/WiFi 1/SVG/ic_fluent_wifi_1_24_regular.svg
+- assets/WiFi 2/SVG/ic_fluent_wifi_2_24_regular.svg
+- assets/WiFi 3/SVG/ic_fluent_wifi_3_24_regular.svg
+- assets/WiFi 4/SVG/ic_fluent_wifi_4_24_regular.svg
 - assets/WiFi Off/SVG/ic_fluent_wifi_off_20_regular.svg
+- assets/WiFi Off/SVG/ic_fluent_wifi_off_48_regular.svg
 - assets/Window/SVG/ic_fluent_window_16_regular.svg
 - assets/Window Apps/SVG/ic_fluent_window_apps_20_regular.svg
 - assets/Window Console/SVG/ic_fluent_window_console_20_regular.svg

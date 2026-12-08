@@ -364,6 +364,24 @@
 #define IDS_PB_CAMERA                      974
 #define IDS_PB_PRINTER                     975
 #define IDS_PB_OTHER                       976
+#define IDS_PW_CONFIGURE                   977
+#define IDS_PW_SEARCH                      978
+#define IDS_PW_HOTSPOT                     979
+#define IDS_PW_CONNECT                     980
+#define IDS_PW_DISCONNECT                  981
+#define IDS_PW_CONNECTED                   982
+#define IDS_PW_AVAILABLE                   983
+#define IDS_PW_UNAVAILABLE                 984
+#define IDS_PW_AIRPLANE                    985
+#define IDS_PW_WIFIOFF                     986
+#define IDS_PW_LOOKING                     987
+#define IDS_PW_NOMATCHES                   988
+#define IDS_PW_NOCONNECTIONS               989
+#define IDS_PW_AIRPLANEHINT                990
+#define IDS_PW_WIFIHINT                    991
+#define IDS_PW_CONNECTING                  992
+#define IDS_PW_TRAFFIC                     993
+#define IDS_PW_PASSWORD                    994
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466

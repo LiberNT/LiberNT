@@ -716,9 +716,21 @@ public:
     virtual VOID Refresh()
     {
     }
+    virtual BOOL Command(WPARAM wParam, LPARAM lParam)
+    {
+        return FALSE;
+    }
+    virtual HBRUSH CtlColor(HDC hdc, HWND hwndChild)
+    {
+        return NULL;
+    }
+    virtual VOID Focus()
+    {
+    }
 };
 
 CPlasmaApplet *PlasmaNotifications_Create(VOID);
 CPlasmaApplet *PlasmaAudio_Create(VOID);
 CPlasmaApplet *PlasmaPower_Create(VOID);
 CPlasmaApplet *PlasmaBluetooth_Create(VOID);
+CPlasmaApplet *PlasmaNetworks_Create(VOID);
