@@ -249,6 +249,8 @@ static struct strmbase_pin *renderer_get_pin(struct strmbase_filter *iface, unsi
 
     if (index == 0)
         return &filter->sink.pin;
+    if (filter->ops->renderer_get_pin)
+        return filter->ops->renderer_get_pin(filter, index);
     return NULL;
 }
 

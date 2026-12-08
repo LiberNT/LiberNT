@@ -324,6 +324,7 @@ struct strmbase_renderer_ops
     void (*renderer_destroy)(struct strmbase_renderer *iface);
     HRESULT (*renderer_query_interface)(struct strmbase_renderer *iface, REFIID iid, void **out);
     HRESULT (*renderer_pin_query_interface)(struct strmbase_renderer *iface, REFIID iid, void **out);
+    struct strmbase_pin *(*renderer_get_pin)(struct strmbase_renderer *iface, unsigned int index);
 };
 
 void strmbase_renderer_init(struct strmbase_renderer *filter, IUnknown *outer,
