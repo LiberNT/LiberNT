@@ -205,6 +205,60 @@
 
 static
 NTSTATUS
+GetFileAlternateNameInformation(_In_ PVolumeContextBlock VolCB,
+                                _In_ PFileContextBlock FileCB,
+                                _Out_ PFILE_NAME_INFORMATION Buffer,
+                                _Inout_ PULONG Length)
+{
+    PNtfsMasterFileTable Mft = NtfsVolumeGetMft(VolCB->DiskVolume);
+    PNTFS_NATIVE_LCB Lcb = FileCB->NativeCcb.Lcb;
+    PStreamContextBlock ParentStream;
+    UNICODE_STRING ShortName;
+    ULONG HeaderSize = FIELD_OFFSET(FILE_NAME_INFORMATION, FileName);
+    ULONG AvailableBytes;
+    ULONG BytesToCopy;
+    NTSTATUS Status;
+
+    if (FileCB->CreateOptions & FILE_OPEN_BY_FILE_ID)
+        return STATUS_INVALID_PARAMETER;
+    if (!Lcb || !Lcb->ParentScb)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    ParentStream = CONTAINING_RECORD(Lcb->ParentScb, StreamContextBlock, NativeScb);
+    Status = NtfsMasterFileTableGetLinkShortName(Mft,
+                                                 FileCB->FileRec,
+                                                 ParentStream->FileReference,
+                                                 &Lcb->FileName,
+                                                 &ShortName);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (ShortName.Length == 0)
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    if (*Length < HeaderSize + sizeof(WCHAR))
+    {
+        if (*Length >= sizeof(ULONG))
+            Buffer->FileNameLength = 0;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    AvailableBytes = *Length - HeaderSize;
+    BytesToCopy = min(AvailableBytes, (ULONG)ShortName.Length);
+    Buffer->FileNameLength = BytesToCopy;
+    if (BytesToCopy)
+        RtlCopyMemory(Buffer->FileName, ShortName.Buffer, BytesToCopy);
+    if (BytesToCopy < ShortName.Length)
+    {
+        *Length = 0;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+
+    *Length -= HeaderSize + BytesToCopy;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 GetFileNormalizedNameInformation(_In_ PVolumeContextBlock VolCB,
                                  _In_ PFileContextBlock FileCB,
                                  _Out_ PFILE_NAME_INFORMATION Buffer,
@@ -2706,6 +2760,7 @@ NtfsFsdQueryInformation(_In_    PDEVICE_OBJECT VolumeDeviceObject,
         case FileCompressionInformation:
         case FileAllInformation:
         case FileNormalizedNameInformation:
+        case FileAlternateNameInformation:
         case FileIdInformation:
         case FileCaseSensitiveInformation:
         case FileStatInformation:
@@ -2759,6 +2814,11 @@ NtfsFsdQueryInformation(_In_    PDEVICE_OBJECT VolumeDeviceObject,
             Status = GetFileNormalizedNameInformation(VolumeDeviceObject->DeviceExtension, FileCB,
                                                       (PFILE_NAME_INFORMATION)SystemBuffer,
                                                       &BufferLength);
+            break;
+        case FileAlternateNameInformation:
+            Status = GetFileAlternateNameInformation(VolumeDeviceObject->DeviceExtension, FileCB,
+                                                     (PFILE_NAME_INFORMATION)SystemBuffer,
+                                                     &BufferLength);
             break;
         case FileIdInformation:
             Status = GetFileIdInformation(VolumeDeviceObject->DeviceExtension, FileCB,
