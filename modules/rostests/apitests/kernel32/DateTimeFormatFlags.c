@@ -1855,6 +1855,50 @@ static void TestMalaysianEnglishGregorianEra(void)
        Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
 }
 
+static void TestMalayHijriCalendar(void)
+{
+    static const struct
+    {
+        CALTYPE Field;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {CAL_SCALNAME, L"Kalendar Islam"},
+        {CAL_SERASTRING, L"\x0628\x0639\x062f \x0627\x0644\x0647\x062c\x0631\x0629"},
+        {CAL_SABBREVERASTRING, L"\x0647\x0640"},
+        {CAL_SSHORTDATE, L"dd/MM/yyyy"},
+        {CAL_SLONGDATE, L"dd MMMM yyyy"},
+        {CAL_SYEARMONTH, L"MMMM yyyy"},
+        {CAL_SMONTHDAY, L"dd MMMM"},
+        {CAL_SMONTHNAME9, L"Ramadhan"},
+        {CAL_SABBREVMONTHNAME2, L"Saf"},
+        {CAL_SABBREVMONTHNAME7, L"Rej"},
+        {CAL_SABBREVMONTHNAME13, L""},
+    };
+    LCID Locale = LocaleNameToLCID(L"ms-MY", 0);
+    WCHAR Value[128];
+    char Narrow[128];
+    INT Size;
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(L"ms-MY", CAL_HIJRI, NULL, Cases[i].Field, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Malay Hijri field %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+
+    Size = GetCalendarInfoW(Locale, CAL_HIJRI, CAL_SMONTHNAME9, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 9 && !wcscmp(Value, L"Ramadhan"), "GetCalendarInfoW returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetCalendarInfoA(Locale, CAL_HIJRI, CAL_SABBREVMONTHNAME2, Narrow, ARRAYSIZE(Narrow), NULL);
+    ok(Size == 4 && !strcmp(Narrow, "Saf"), "GetCalendarInfoA returned %d and %s.\n",
+       Size, Size > 0 ? Narrow : "(none)");
+    Size = GetCalendarInfoA(Locale, CAL_HIJRI, CAL_SABBREVMONTHNAME7, Narrow, ARRAYSIZE(Narrow), NULL);
+    ok(Size == 4 && !strcmp(Narrow, "Rej"), "GetCalendarInfoA returned %d and %s.\n",
+       Size, Size > 0 ? Narrow : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1917,6 +1961,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestMalayHijriCalendar();
     TestMalaysianEnglishGregorianEra();
     TestMalaysianEnglishHijriFormatting();
     TestMalaysianEnglishHijriMonths();
