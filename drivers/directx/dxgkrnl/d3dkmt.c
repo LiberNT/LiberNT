@@ -4168,7 +4168,11 @@ DxgkpQueryAdapterInfoCaptured(
             {
                 PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
                 ULONG Count = DxgkpSnapshotAdapters(Snapshot);
-                PDXGKRNL_ADAPTER RenderPair = DxgkpFirstRenderPair(Snapshot, Count, Adapter, NULL);
+                /* The basic display adapter renders OpenGL in software, as its
+                 * render-only partner does, not on an unrelated GPU. */
+                PDXGKRNL_ADAPTER RenderPair = Adapter->MiniportContext != NULL &&
+                                              Adapter->MiniportContext->IsBasicDisplayFallback ?
+                                              NULL : DxgkpFirstRenderPair(Snapshot, Count, Adapter, NULL);
 
                 if (RenderPair != NULL)
                     Status = DxgkpQueryAdapterOpenGlInfoDirect(RenderPair, Wow64, &OpenGlInfo);
