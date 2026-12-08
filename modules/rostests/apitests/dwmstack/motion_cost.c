@@ -10,6 +10,9 @@
 #include <windows.h>
 #include <dwmapi.h>
 
+#include <libernt/dwmprof.h>
+#include <libernt/dwmpresenttracenames.h>
+
 #include "idle_cost.h"
 
 #define MOTION_FRAMES 120
@@ -55,8 +58,59 @@ MotionReport(_In_ PCSTR Name, _In_ const IDLE_SAMPLE *Before, _In_ const IDLE_SA
           Name, Frames, ElapsedUs / 1000, DwmUs, DwmUs / Frames, ElapsedUs / Frames);
 }
 
+typedef HRESULT (WINAPI *MOTION_START)(ULONG *);
+typedef HRESULT (WINAPI *MOTION_STOP)(ULONG, DPT_SNAPSHOT *, ULONG);
+static MOTION_START MotionStart;
+static MOTION_STOP MotionStop;
+
+/* The compositor's own stage costs, in microseconds per frame. */
+static VOID
+MotionStages(_In_ PCSTR Name, _In_ ULONG Session)
+{
+    static DPT_SNAPSHOT Snapshot;
+    const DPT_DOMAIN *Domain = &Snapshot.Domain[0];
+    ULONG Metric;
+
+    ZeroMemory(&Snapshot, sizeof(Snapshot));
+    if (!MotionStop || !Session || FAILED(MotionStop(Session, &Snapshot, sizeof(Snapshot))) ||
+        !(Snapshot.Available & 1) || Domain->Frequency == 0)
+        return;
+    for (Metric = 0; Metric < DPT_METRIC_COUNT; ++Metric)
+    {
+        const DPT_COUNTER *Counter = &Domain->Counter[Metric];
+
+        if (Counter->Entered != 0)
+            trace("%s stage %s: %I64u calls, %I64u us per frame\n", Name, DptMetricName(Metric), Counter->Entered,
+                  (Counter->Ticks * 1000000ull) / Domain->Frequency / MOTION_FRAMES);
+    }
+}
+
+static VOID
+MotionMove(_In_ HWND Window, _In_ PCSTR Name, _In_ LONGLONG Frequency)
+{
+    IDLE_SAMPLE Before, After;
+    ULONG Frame, Session = 0;
+
+    if (MotionStart && FAILED(MotionStart(&Session)))
+        Session = 0;
+    IdleSample(&Before);
+    for (Frame = 0; Frame < MOTION_FRAMES; ++Frame)
+    {
+        SetWindowPos(Window, NULL, 64 + (LONG)(Frame % 60) * 6, 64 + (LONG)(Frame % 40) * 4, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        DwmFlush();
+    }
+    IdleSample(&After);
+    ok(After.DwmFound, "dwm.exe exited during the move\n");
+    MotionReport(Name, &Before, &After, MOTION_FRAMES, Frequency);
+    MotionStages(Name, Session);
+}
+
 START_TEST(motion_cost)
 {
+    DWORD Corner;
+    DWORD Policy;
+    HMODULE Profiler;
     WNDCLASSW Class = {0};
     IDLE_SAMPLE Before, After;
     LARGE_INTEGER Frequency;
@@ -65,6 +119,12 @@ START_TEST(motion_cost)
     HRESULT Hr;
 
     QueryPerformanceFrequency(&Frequency);
+    Profiler = LoadLibraryW(L"dwmprof.dll");
+    if (Profiler)
+    {
+        MotionStart = (MOTION_START)GetProcAddress(Profiler, "DwmProfileStartCapture");
+        MotionStop = (MOTION_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture");
+    }
     Class.lpfnWndProc = MotionWndProc;
     Class.hInstance = GetModuleHandleW(NULL);
     Class.lpszClassName = MotionClass;
@@ -92,15 +152,19 @@ START_TEST(motion_cost)
         DestroyWindow(Window);
         return;
     }
-    for (Frame = 0; Frame < MOTION_FRAMES; ++Frame)
-    {
-        SetWindowPos(Window, NULL, 64 + (LONG)(Frame % 60) * 6, 64 + (LONG)(Frame % 40) * 4, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        DwmFlush();
-    }
-    IdleSample(&After);
-    ok(After.DwmFound, "dwm.exe exited during the move\n");
-    MotionReport("move", &Before, &After, MOTION_FRAMES, Frequency.QuadPart);
+    MotionMove(Window, "move", Frequency.QuadPart);
+
+    Corner = DWMWCP_DONOTROUND;
+    Hr = DwmSetWindowAttribute(Window, DWMWA_WINDOW_CORNER_PREFERENCE, &Corner, sizeof(Corner));
+    ok(Hr == S_OK, "DWMWA_WINDOW_CORNER_PREFERENCE failed, hr %#lx\n", Hr);
+    DwmFlush();
+    MotionMove(Window, "move square", Frequency.QuadPart);
+
+    Policy = DWMNCRP_DISABLED;
+    Hr = DwmSetWindowAttribute(Window, DWMWA_NCRENDERING_POLICY, &Policy, sizeof(Policy));
+    ok(Hr == S_OK, "DWMWA_NCRENDERING_POLICY failed, hr %#lx\n", Hr);
+    DwmFlush();
+    MotionMove(Window, "move without frame", Frequency.QuadPart);
 
     IdleSample(&Before);
     for (Frame = 0; Frame < MOTION_FRAMES; ++Frame)
@@ -116,4 +180,6 @@ START_TEST(motion_cost)
     /* TODO: the compositor's cost per frame needs a non-timing check */
     DestroyWindow(Window);
     UnregisterClassW(MotionClass, Class.hInstance);
+    if (Profiler)
+        FreeLibrary(Profiler);
 }
