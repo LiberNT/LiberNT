@@ -293,6 +293,10 @@ static HRESULT WINAPI CommonEncoderFrame_SetSize(IWICBitmapFrameEncode *iface,
     {
         hr = WINCODEC_ERR_WRONGSTATE;
     }
+    else if (!uiWidth || !uiHeight)
+    {
+        hr = E_INVALIDARG;
+    }
     else
     {
         This->encoder_frame.width = uiWidth;
@@ -589,8 +593,12 @@ static HRESULT WINAPI CommonEncoderFrame_Commit(IWICBitmapFrameEncode *iface)
 
     TRACE("(%p)\n", iface);
     EnterCriticalSection(&This->parent->lock);
-    hr = !This->frame_created || This->lines_written != This->encoder_frame.height ||
-            This->committed || This->committing ? WINCODEC_ERR_WRONGSTATE : S_OK;
+    if (!This->frame_created || This->committed || This->committing)
+        hr = WINCODEC_ERR_WRONGSTATE;
+    else if (This->lines_written != This->encoder_frame.height)
+        hr = WINCODEC_ERR_UNEXPECTEDSIZE;
+    else
+        hr = S_OK;
     if (SUCCEEDED(hr)) This->committing = TRUE;
     LeaveCriticalSection(&This->parent->lock);
     if (FAILED(hr)) return hr;

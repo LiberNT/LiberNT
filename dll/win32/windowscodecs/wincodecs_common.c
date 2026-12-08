@@ -47,7 +47,10 @@ HRESULT configure_write_source(IWICBitmapFrameEncode *iface,
     {
         if (prc)
         {
+            /* The rectangle sizes the frame even when it is then refused. */
+            hr = IWICBitmapFrameEncode_SetSize(iface, (UINT)prc->Width, (UINT)prc->Height);
             if (prc->Width <= 0 || prc->Height <= 0) return E_INVALIDARG;
+            if (FAILED(hr)) return hr;
             width = prc->Width;
             height = prc->Height;
         }
@@ -58,9 +61,9 @@ HRESULT configure_write_source(IWICBitmapFrameEncode *iface,
             if (src_width == 0 || src_height == 0) return E_INVALIDARG;
             width = src_width;
             height = src_height;
+            hr = IWICBitmapFrameEncode_SetSize(iface, (UINT)width, (UINT)height);
+            if (FAILED(hr)) return hr;
         }
-        hr = IWICBitmapFrameEncode_SetSize(iface, (UINT)width, (UINT)height);
-        if (FAILED(hr)) return hr;
     }
     if (width == 0 || height == 0) return E_INVALIDARG;
 
@@ -108,6 +111,9 @@ HRESULT write_source(IWICBitmapFrameEncode *iface,
         rc.Height = src_height;
         prc = &rc;
     }
+
+    if ((ULONGLONG)(UINT)width * bpp + 7 > UINT_MAX)
+        return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
 
     if (prc->Width != width || prc->Height <= 0)
         return E_INVALIDARG;

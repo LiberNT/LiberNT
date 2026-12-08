@@ -2081,6 +2081,105 @@ static void test_encoder(const struct bitmap_data *src, const CLSID* clsid_encod
     IWICPalette_Release(palette);
 }
 
+#ifdef __REACTOS__
+static IWICBitmapFrameEncode *create_rects_frame(IWICBitmapEncoder **encoder, IStream **stream)
+{
+    IWICBitmapFrameEncode *frame = NULL;
+    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+    HRESULT hr;
+
+    *encoder = NULL;
+    *stream = NULL;
+    hr = CoCreateInstance(&CLSID_WICTiffEncoder, NULL, CLSCTX_INPROC_SERVER, &IID_IWICBitmapEncoder, (void **)encoder);
+    ok(hr == S_OK, "CoCreateInstance failed, hr=%lx\n", hr);
+    if (FAILED(hr)) return NULL;
+    hr = CreateStreamOnHGlobal(NULL, TRUE, stream);
+    ok(hr == S_OK, "CreateStreamOnHGlobal failed, hr=%lx\n", hr);
+    hr = IWICBitmapEncoder_Initialize(*encoder, *stream, WICBitmapEncoderNoCache);
+    ok(hr == S_OK, "Initialize failed, hr=%lx\n", hr);
+    hr = IWICBitmapEncoder_CreateNewFrame(*encoder, &frame, NULL);
+    ok(hr == S_OK, "CreateNewFrame failed, hr=%lx\n", hr);
+    if (FAILED(hr)) return NULL;
+    hr = IWICBitmapFrameEncode_Initialize(frame, NULL);
+    ok(hr == S_OK, "Initialize failed, hr=%lx\n", hr);
+    hr = IWICBitmapFrameEncode_SetPixelFormat(frame, &format);
+    ok(hr == S_OK, "SetPixelFormat failed, hr=%lx\n", hr);
+    return frame;
+}
+
+static void release_rects_frame(IWICBitmapFrameEncode *frame, IWICBitmapEncoder *encoder, IStream *stream)
+{
+    if (frame) IWICBitmapFrameEncode_Release(frame);
+    if (encoder) IWICBitmapEncoder_Release(encoder);
+    if (stream) IStream_Release(stream);
+}
+
+static void test_encoder_rects_proxy_size(void)
+{
+    static const struct
+    {
+        INT width, height;
+        BOOL set_size;
+        UINT size_width, size_height;
+        HRESULT size_hr, write_hr, commit_hr;
+    }
+    tests[] =
+    {
+        { 0, 0, TRUE, 32, ~0u, S_OK, S_OK, WINCODEC_ERR_UNEXPECTEDSIZE },
+        { 0, 0, TRUE, ~0u, 2, S_OK, HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW), S_OK },
+        { 0, 0, TRUE, 0, 2, E_INVALIDARG, S_OK, S_OK },
+        { 0, 0, TRUE, 32, 0, E_INVALIDARG, S_OK, S_OK },
+        { 32, 0, FALSE, 0, 0, S_OK, S_OK, S_OK },
+        { 0, 2, FALSE, 0, 0, S_OK, S_OK, S_OK },
+        { 32, -1, FALSE, 0, 0, S_OK, S_OK, S_OK },
+        { -1, 2, FALSE, 0, 0, S_OK, S_OK, S_OK },
+        { 16, -1, FALSE, 0, 0, S_OK, S_OK, S_OK },
+        { -2, 2, FALSE, 0, 0, S_OK, S_OK, S_OK },
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        IWICBitmapFrameEncode *frame;
+        IWICBitmapEncoder *encoder;
+        BitmapTestSrc *src_obj;
+        IStream *stream;
+        WICRect rc = {0, 0, tests[i].width, tests[i].height};
+        HRESULT hr;
+
+        winetest_push_context("%u (%d x %d)", i, tests[i].width, tests[i].height);
+        frame = create_rects_frame(&encoder, &stream);
+        if (!frame)
+        {
+            release_rects_frame(frame, encoder, stream);
+            winetest_pop_context();
+            continue;
+        }
+        CreateTestBitmap(&testdata_24bppBGR, &src_obj);
+        if (tests[i].set_size)
+        {
+            hr = IWICBitmapFrameEncode_SetSize(frame, tests[i].size_width, tests[i].size_height);
+            ok(hr == tests[i].size_hr, "SetSize(%u, %u) returned %#lx.\n", tests[i].size_width, tests[i].size_height, hr);
+            hr = IWICBitmapFrameEncode_WriteSource(frame, &src_obj->IWICBitmapSource_iface, NULL);
+            ok(hr == tests[i].write_hr, "WriteSource(NULL) returned %#lx.\n", hr);
+        }
+        else
+        {
+            hr = IWICBitmapFrameEncode_WriteSource_Proxy(frame, &src_obj->IWICBitmapSource_iface, &rc);
+            ok(hr == tests[i].write_hr, "WriteSource_Proxy returned %#lx.\n", hr);
+        }
+        if (SUCCEEDED(hr))
+        {
+            hr = IWICBitmapFrameEncode_Commit(frame);
+            ok(hr == tests[i].commit_hr, "Commit returned %#lx.\n", hr);
+        }
+        DeleteTestBitmap(src_obj);
+        release_rects_frame(frame, encoder, stream);
+        winetest_pop_context();
+    }
+}
+#endif
+
 static void test_encoder_rects(void)
 {
     const struct bitmap_data *srcs[2];
@@ -2476,6 +2575,9 @@ if (!strcmp(winetest_platform, "windows")) /* FIXME: enable once implemented in 
                        multiple_frames, &CLSID_WICTiffDecoder, NULL, NULL, "TIFF encoder multi-frame", NULL);
 
     test_encoder_rects();
+#ifdef __REACTOS__
+    test_encoder_rects_proxy_size();
+#endif
 
     test_multi_encoder(single_frame, &CLSID_WICPngEncoder,
                        single_frame, &CLSID_WICPngDecoder, NULL, png_interlace_settings, "PNG encoder interlaced", NULL);
