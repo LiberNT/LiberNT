@@ -37,6 +37,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(dxva2);
 
 #define D3DFMT_NV12 MAKEFOURCC('N','V','1','2')
+#define D3DFMT_AYUV MAKEFOURCC('A','Y','U','V')
 
 static const GUID dxva2_surface_group_guid =
     {0x2a539302, 0xdb1a, 0x43e1, {0x8e, 0xa9, 0x58, 0x0f, 0x88, 0x84, 0xe9, 0x49}};
@@ -539,7 +540,7 @@ struct dxva_processor_device_desc
 
 static const D3DFORMAT software_processor_input_formats[] =
 {
-    D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8, D3DFMT_YUY2, 0
+    D3DFMT_A8R8G8B8, D3DFMT_X8R8G8B8, D3DFMT_YUY2, D3DFMT_AYUV, 0
 };
 
 static const D3DFORMAT progressive_processor_input_formats[] =
