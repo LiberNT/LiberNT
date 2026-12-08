@@ -218,6 +218,20 @@ DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
 }
 
 BOOL
+DwmGpuComposeOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb)
+{
+    DPT_SCOPE Trace;
+    BOOL Result;
+
+    if (!DwmD3dIsActive())
+        return FALSE;
+    Trace = DptBegin(&g_DwmPresentTrace, DPT_SHADOW);
+    Result = DwmD3dOutline(Window, OriginX, OriginY, Rgb);
+    DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
+    return Result;
+}
+
+BOOL
 DwmGpuComposeClientCopiesRetired(void)
 {
     return DwmD3dIsActive() && DwmD3dClientCopiesRetired();
