@@ -29,6 +29,7 @@ extern void func_tempname_mktemp(void);
 extern void func_tempname_wmktemp(void);
 extern void func_tempname_tempnam(void);
 extern void func_tempname_tmpnam(void);
+extern void func_time_asctime(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_wformat_out(void);
@@ -757,6 +758,7 @@ const struct test winetest_testlist[] =
     { "tempname_wmktemp", func_tempname_wmktemp },
     { "tempname_tempnam", func_tempname_tempnam },
     { "tempname_tmpnam", func_tempname_tmpnam },
+    { "time_asctime", func_time_asctime },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "stdio_wformat_out", func_stdio_wformat_out },
