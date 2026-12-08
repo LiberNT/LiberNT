@@ -760,7 +760,7 @@ static HRESULT WINAPI MetadataHandler_SaveEx(IWICPersistStream *iface,
     {
         hr = IStream_Write(pIStream, data, size, &written);
         if (SUCCEEDED(hr) && written != size) hr = WINCODEC_ERR_STREAMWRITE;
-        if (SUCCEEDED(hr) && fClearDirty)
+        if (SUCCEEDED(hr) && fClearDirty && !(handler->vtable->flags & METADATAHANDLER_NESTED_ITEMS))
         {
             EnterCriticalSection(&handler->lock);
             if (handler->modification == snapshot.modification)
