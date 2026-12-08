@@ -435,6 +435,27 @@ static int get_draw_state(const BUTTON_INFO *infoPtr)
     }
 }
 
+#ifdef __REACTOS__
+static void BUTTON_SetHot( BUTTON_INFO *infoPtr, BOOL hot )
+{
+    NMBCHOTITEM nmhot;
+
+    if (hot)
+        infoPtr->state |= BST_HOT;
+    else
+        infoPtr->state &= ~BST_HOT;
+
+    nmhot.hdr.hwndFrom = infoPtr->hwnd;
+    nmhot.hdr.idFrom = GetWindowLongPtrW( infoPtr->hwnd, GWLP_ID );
+    nmhot.hdr.code = BCN_HOTITEMCHANGE;
+    nmhot.dwFlags = (hot ? HICF_ENTERING : HICF_LEAVING) | HICF_MOUSE;
+    SendMessageW( GetParent( infoPtr->hwnd ), WM_NOTIFY, nmhot.hdr.idFrom, (LPARAM)&nmhot );
+
+    if (GetWindowTheme( infoPtr->hwnd ))
+        InvalidateRect( infoPtr->hwnd, NULL, TRUE );
+}
+#endif
+
 static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
     BUTTON_INFO *infoPtr = (BUTTON_INFO *)GetWindowLongPtrW(hWnd, 0);
@@ -535,6 +556,16 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         break;
 
     case WM_THEMECHANGED:
+#ifdef __REACTOS__
+    {
+        NMHDR nmhdr;
+
+        nmhdr.hwndFrom = hWnd;
+        nmhdr.idFrom = GetWindowLongPtrW( hWnd, GWLP_ID );
+        nmhdr.code = NM_THEMECHANGED;
+        SendMessageW( GetParent( hWnd ), WM_NOTIFY, nmhdr.idFrom, (LPARAM)&nmhdr );
+    }
+#endif
         return COMCTL32_ThemeChanged( hWnd, WC_BUTTONW, TRUE, TRUE );
 
     case WM_ERASEBKGND:
@@ -617,12 +648,15 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
             break;
         }
 
-        SetCapture( hWnd );
 #ifdef __REACTOS__
+        if (GetCapture() != hWnd)
+            SetCapture( hWnd );
+        infoPtr->state |= BUTTON_UNKNOWN2;
         /* The button is pushed only when the point is on it, as on Windows 11 */
         GetClientRect( hWnd, &rect );
         SendMessageW( hWnd, BM_SETSTATE, PtInRect( &rect, pt ), 0 );
 #else
+        SetCapture( hWnd );
         SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
 #endif
         break;
@@ -697,6 +731,17 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
     {
         TRACKMOUSEEVENT mouse_event;
 
+#ifdef __REACTOS__
+        if (!(infoPtr->state & BST_HOT))
+        {
+            mouse_event.cbSize = sizeof(TRACKMOUSEEVENT);
+            mouse_event.dwFlags = TME_LEAVE;
+            mouse_event.hwndTrack = hWnd;
+            mouse_event.dwHoverTime = HOVER_DEFAULT;
+            TrackMouseEvent(&mouse_event);
+            BUTTON_SetHot( infoPtr, TRUE );
+        }
+#else
         mouse_event.cbSize = sizeof(TRACKMOUSEEVENT);
         mouse_event.dwFlags = TME_QUERY;
         if (!TrackMouseEvent(&mouse_event) || !(mouse_event.dwFlags & (TME_HOVER | TME_LEAVE)))
@@ -706,6 +751,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
             mouse_event.dwHoverTime = 1;
             TrackMouseEvent(&mouse_event);
         }
+#endif
 
         if ((wParam & MK_LBUTTON) && GetCapture() == hWnd)
         {
@@ -715,6 +761,12 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         break;
     }
 
+#ifdef __REACTOS__
+    case WM_MOUSELEAVE:
+        if (infoPtr->state & BST_HOT)
+            BUTTON_SetHot( infoPtr, FALSE );
+        break;
+#else
     case WM_MOUSEHOVER:
     {
         infoPtr->state |= BST_HOT;
@@ -728,6 +780,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         InvalidateRect( hWnd, NULL, FALSE );
         break;
     }
+#endif
 
     case WM_SETTEXT:
     {
@@ -1437,7 +1490,7 @@ static BOOL CB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 #ifdef __REACTOS__
 static BOOL PB_GetIdealSizeReactOS(BUTTON_INFO *infoPtr, SIZE *size)
 {
-    const RECT *textMargin = BUTTON_GetTextMargin(infoPtr);
+    const RECT *textMargin = &infoPtr->text_margin;
     LONG style = GetWindowLongW(infoPtr->hwnd, GWL_STYLE);
     LOGFONTW themeFontInfo = {0};
     SIZE textSize;
@@ -1556,8 +1609,7 @@ static BOOL PB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 {
     SIZE labelSize;
 #ifdef __REACTOS__
-    if (!size->cx)
-        return PB_GetIdealSizeReactOS(infoPtr, size);
+    return PB_GetIdealSizeReactOS(infoPtr, size);
 #endif
 
     if (SendMessageW(infoPtr->hwnd, WM_GETTEXTLENGTH, 0, 0) == 0)
