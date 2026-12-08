@@ -4440,11 +4440,76 @@ static HRESULT WINAPI d3dx_effect_CloneEffect(ID3DXEffect *iface, IDirect3DDevic
 }
 
 #if D3DX_SDK_VERSION >= 27
+static BOOL set_raw_param_value(struct d3dx_effect *effect, struct d3dx_parameter *param,
+        const uint8_t **data, UINT *byte_offset, UINT *bytes)
+{
+    unsigned int raw_element_size, raw_size, element_size, element, index, reg, comp;
+    uint32_t *dst_data, value;
+    UINT pos;
+
+    switch (param->class)
+    {
+        case D3DXPC_SCALAR:
+        case D3DXPC_VECTOR:
+            raw_element_size = 4 * sizeof(float);
+            break;
+
+        case D3DXPC_MATRIX_ROWS:
+            raw_element_size = 16 * sizeof(float);
+            break;
+
+        default:
+            FIXME("Unhandled parameter class %s.\n", debug_d3dxparameter_class(param->class));
+            return FALSE;
+    }
+
+    raw_size = raw_element_size * max(param->element_count, 1);
+    if (*byte_offset >= raw_size)
+    {
+        *byte_offset -= raw_size;
+        return TRUE;
+    }
+
+    element_size = param->rows * param->columns;
+    dst_data = param_get_data_and_dirtify(effect, param, param->bytes, TRUE);
+    for (pos = *byte_offset; pos < raw_size && *bytes; pos += sizeof(uint32_t))
+    {
+        element = pos / raw_element_size;
+        reg = (pos % raw_element_size) / (4 * sizeof(float));
+        comp = (pos % (4 * sizeof(float))) / sizeof(float);
+        memcpy(&value, *data, sizeof(value));
+        *data += sizeof(value);
+        *bytes -= sizeof(value);
+
+        if (param->class == D3DXPC_MATRIX_ROWS)
+        {
+            if (reg >= param->columns || comp >= param->rows)
+                continue;
+            index = element * element_size + comp * param->columns + reg;
+        }
+        else
+        {
+            if (comp >= param->columns)
+                continue;
+            index = element * element_size + comp;
+        }
+
+        if (param->type == D3DXPT_BOOL)
+            value = !!value;
+        dst_data[index] = value;
+    }
+    *byte_offset = 0;
+
+    return TRUE;
+}
+
 static HRESULT WINAPI d3dx_effect_SetRawValue(ID3DXEffect *iface, D3DXHANDLE parameter, const void *data,
         UINT byte_offset, UINT bytes)
 {
     struct d3dx_effect *effect = impl_from_ID3DXEffect(iface);
     struct d3dx_parameter *param = get_valid_parameter(effect, parameter);
+    const uint8_t *src = data;
+    unsigned int index;
 
     TRACE("iface %p, parameter %p, data %p, byte_offset %u, bytes %u.\n", iface, parameter, data, byte_offset, bytes);
 
@@ -4454,66 +4519,35 @@ static HRESULT WINAPI d3dx_effect_SetRawValue(ID3DXEffect *iface, D3DXHANDLE par
         return D3DERR_INVALIDCALL;
     }
 
-    switch (param->class)
+    if ((byte_offset | bytes) & (sizeof(uint32_t) - 1))
     {
-        case D3DXPC_VECTOR:
-        {
-            uint8_t *dst_data;
-
-            if (param->columns != 4)
-            {
-                FIXME("Vec%u parameters are currently unsupported.\n", param->columns);
-                return E_NOTIMPL;
-            }
-
-            if ((byte_offset + bytes) > param->bytes)
-            {
-                FIXME("Writing adjacent parameters is currently unsupported.\n");
-                return E_NOTIMPL;
-            }
-
-            dst_data = param_get_data_and_dirtify(effect, param, !byte_offset ? bytes : param->bytes, TRUE);
-            memcpy(dst_data + byte_offset, data, bytes);
-            break;
-        }
-
-        case D3DXPC_MATRIX_ROWS:
-        {
-            D3DXMATRIX *dst_elem;
-            uint8_t *dst_data;
-            unsigned int i;
-
-            if (param->columns != 4 || param->rows != 4)
-            {
-                FIXME("%ux%u matrix parameters are currently unsupported.\n", param->rows, param->columns);
-                return E_NOTIMPL;
-            }
-
-            if (byte_offset & 0x3f || bytes & 0x3f)
-            {
-                FIXME("Partial matrix updates are currently unsupported.\n");
-                return E_NOTIMPL;
-            }
-
-            if ((byte_offset + bytes) > param->bytes)
-            {
-                FIXME("Writing adjacent parameters is currently unsupported.\n");
-                return E_NOTIMPL;
-            }
-
-            dst_data = param_get_data_and_dirtify(effect, param, !byte_offset ? bytes : param->bytes, TRUE);
-            dst_elem = (D3DXMATRIX *)(dst_data + byte_offset);
-            for (i = 0; i < (bytes / sizeof(D3DXMATRIX)); ++i)
-                D3DXMatrixTranspose(&dst_elem[i], &((const D3DXMATRIX *)data)[i]);
-            break;
-        }
-
-        default:
-            FIXME("Unhandled parameter class %s.\n", debug_d3dxparameter_class(param->class));
-            return E_NOTIMPL;
+        FIXME("Unaligned offset %u or size %u.\n", byte_offset, bytes);
+        return E_NOTIMPL;
     }
 
-    return D3D_OK;
+    if (!bytes)
+        return D3D_OK;
+
+    for (;;)
+    {
+        if (!set_raw_param_value(effect, param, &src, &byte_offset, &bytes))
+            return E_NOTIMPL;
+        if (!bytes)
+            return D3D_OK;
+
+        if (!param->top_level_param || param != &param->top_level_param->param)
+        {
+            FIXME("Writing past a nested parameter is not supported.\n");
+            return E_NOTIMPL;
+        }
+        index = param->top_level_param - effect->params.parameters;
+        if (index + 1 >= effect->params.count)
+        {
+            /* TODO: data written past the last parameter is dropped. */
+            return D3D_OK;
+        }
+        param = &effect->params.parameters[index + 1].param;
+    }
 }
 #endif
 
