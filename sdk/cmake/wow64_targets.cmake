@@ -27,7 +27,6 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     windows_applicationmodel
     windows_system_profile_systemid
     windows_web_http
-    winegstreamer
     winsqlite3
 )
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
