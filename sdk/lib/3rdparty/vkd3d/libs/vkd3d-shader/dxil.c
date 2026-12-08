@@ -158,6 +158,7 @@ enum bitcode_type_code
     TYPE_CODE_FLOAT        =  3,
     TYPE_CODE_DOUBLE       =  4,
     TYPE_CODE_LABEL        =  5,
+    TYPE_CODE_OPAQUE       =  6,
     TYPE_CODE_INTEGER      =  7,
     TYPE_CODE_POINTER      =  8,
     TYPE_CODE_HALF         = 10,
@@ -475,6 +476,12 @@ enum dx_intrinsic_opcode
     DX_WAVE_PREFIX_OP               = 121,
     DX_QUAD_READ_LANE_AT            = 122,
     DX_QUAD_OP                      = 123,
+    DX_BITCAST_I16_TO_F16           = 124,
+    DX_BITCAST_F16_TO_I16           = 125,
+    DX_BITCAST_I32_TO_F32           = 126,
+    DX_BITCAST_F32_TO_I32           = 127,
+    DX_BITCAST_I64_TO_F64           = 128,
+    DX_BITCAST_F64_TO_I64           = 129,
     DX_LEGACY_F32TOF16              = 130,
     DX_LEGACY_F16TOF32              = 131,
     DX_WAVE_ALL_BIT_COUNT           = 135,
@@ -2012,6 +2019,19 @@ static enum vkd3d_result sm6_parser_type_table_init(struct sm6_parser *sm6)
                 if (type->u.struc->well_known == WELL_KNOWN_HANDLE)
                     sm6->handle_type = type;
 
+                break;
+
+            case TYPE_CODE_OPAQUE:
+                /* An opaque type is a struct without a body, named by the record before it. */
+                type->class = TYPE_CLASS_STRUCT;
+                if (!(type->u.struc = vkd3d_calloc(1, offsetof(struct sm6_struct_info, elem_types[0]))))
+                {
+                    ERR("Failed to allocate struct info.\n");
+                    return VKD3D_ERROR_OUT_OF_MEMORY;
+                }
+                type->u.struc->elem_count = 0;
+                type->u.struc->name = struct_name;
+                struct_name = NULL;
                 break;
 
             case TYPE_CODE_STRUCT_NAME:
@@ -5647,6 +5667,33 @@ static enum vkd3d_shader_opcode map_dx_unary_op(enum dx_intrinsic_opcode op)
     }
 }
 
+static void sm6_parser_emit_dx_bitcast(struct sm6_parser *dxil, enum dx_intrinsic_opcode op,
+        const struct sm6_value **operands, struct function_emission_state *state)
+{
+    struct vkd3d_shader_instruction *ins;
+    struct vsir_src_operand *src_param;
+
+    if (!(ins = sm6_parser_add_function_instruction(dxil, state)))
+        return;
+
+    vsir_instruction_init(ins, &dxil->p.location, VSIR_OP_MOV);
+    if (!(src_param = instruction_src_params_alloc(ins, 1, dxil)))
+    {
+        vkd3d_shader_instruction_make_nop(ins);
+        return;
+    }
+    src_param_init_from_value(src_param, operands[0], 0, dxil);
+
+    if (!instruction_dst_param_init_ssa_scalar(ins, 0, dxil))
+    {
+        vkd3d_shader_instruction_make_nop(ins);
+        return;
+    }
+
+    /* As for the bitcast cast, the source register is read with the destination type. */
+    src_param->reg.data_type = ins->dst[0].reg.data_type;
+}
+
 static void sm6_parser_emit_dx_unary(struct sm6_parser *dxil, enum dx_intrinsic_opcode op,
         const struct sm6_value **operands, struct function_emission_state *state)
 {
@@ -7691,6 +7738,12 @@ static const struct sm6_dx_opcode_info sm6_dx_op_table[] =
     [DX_ISFINITE                      ] = {"1", "g",    sm6_parser_emit_dx_unary},
     [DX_ISINF                         ] = {"1", "g",    sm6_parser_emit_dx_unary},
     [DX_ISNAN                         ] = {"1", "g",    sm6_parser_emit_dx_unary},
+    [DX_BITCAST_F16_TO_I16            ] = {"m", "e",    sm6_parser_emit_dx_bitcast},
+    [DX_BITCAST_F32_TO_I32            ] = {"i", "f",    sm6_parser_emit_dx_bitcast},
+    [DX_BITCAST_F64_TO_I64            ] = {"m", "d",    sm6_parser_emit_dx_bitcast},
+    [DX_BITCAST_I16_TO_F16            ] = {"e", "m",    sm6_parser_emit_dx_bitcast},
+    [DX_BITCAST_I32_TO_F32            ] = {"f", "i",    sm6_parser_emit_dx_bitcast},
+    [DX_BITCAST_I64_TO_F64            ] = {"d", "m",    sm6_parser_emit_dx_bitcast},
     [DX_LEGACY_F16TOF32               ] = {"f", "i",    sm6_parser_emit_dx_unary},
     [DX_LEGACY_F32TOF16               ] = {"i", "f",    sm6_parser_emit_dx_unary},
     [DX_LOAD_INPUT                    ] = {"o", "ii8i", sm6_parser_emit_dx_load_input},
