@@ -949,10 +949,10 @@ IntCompositionDwmPresented(_In_ DWORD_PTR Param)
         return STATUS_ACCESS_DENIED;
     if (Param == DWM_PRESENTED_OCCLUDED)
     {
-        /* An occluded compositor pulls no frames but is alive: keep the watchdog from tearing composition down */
+        /* An occluded output presents nothing: the frames dwm fetched are as presented as they will be, and it is alive */
         g_DwmLastFrameTime = (LONGLONG)KeQueryInterruptTime();
         g_DwmOutputOccluded = TRUE;
-        IntCompositionWakeFlushWaiters();
+        IntCompositionFramePresented();
         return STATUS_SUCCESS;
     }
     if (Param != DWM_PRESENTED_FRAME)
