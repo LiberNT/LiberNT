@@ -1417,9 +1417,48 @@ static HRESULT WINAPI msaa_winevent_handler_RespondToWinEvent(IProxyProviderWinE
             WARN("AddAutomationEvent failed with hr %#lx\n", hr);
         break;
 
-    case EVENT_OBJECT_REORDER:
-    case EVENT_OBJECT_SELECTION:
+#ifdef __REACTOS__
     case EVENT_OBJECT_NAMECHANGE:
+    {
+        VARIANT v;
+
+        hr = IRawElementProviderSimple_GetPropertyValue(&msaa_prov->IRawElementProviderSimple_iface,
+                UIA_NamePropertyId, &v);
+        if (FAILED(hr))
+            return hr;
+
+        hr = IProxyProviderWinEventSink_AddAutomationPropertyChangedEvent(event_sink,
+                &msaa_prov->IRawElementProviderSimple_iface, UIA_NamePropertyId, v);
+        VariantClear(&v);
+        if (FAILED(hr))
+            WARN("AddAutomationPropertyChangedEvent failed with hr %#lx\n", hr);
+        break;
+    }
+
+    case EVENT_OBJECT_REORDER:
+    {
+        IAccessible *acc = NULL;
+
+        /* FIXME: the children of a child element named by the event are not invalidated */
+        hr = AccessibleObjectFromWindow(hwnd, objid, &IID_IAccessible, (void **)&acc);
+        if (FAILED(hr))
+            return hr;
+        if (!acc)
+            return E_FAIL;
+        IAccessible_Release(acc);
+
+        hr = IProxyProviderWinEventSink_AddStructureChangedEvent(event_sink,
+                &msaa_prov->IRawElementProviderSimple_iface, StructureChangeType_ChildrenInvalidated, NULL);
+        if (FAILED(hr))
+            WARN("AddStructureChangedEvent failed with hr %#lx\n", hr);
+        break;
+    }
+
+#else
+    case EVENT_OBJECT_REORDER:
+    case EVENT_OBJECT_NAMECHANGE:
+#endif
+    case EVENT_OBJECT_SELECTION:
     case EVENT_OBJECT_VALUECHANGE:
     case EVENT_OBJECT_HELPCHANGE:
     case EVENT_OBJECT_INVOKED:
