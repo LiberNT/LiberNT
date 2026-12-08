@@ -129,6 +129,7 @@ struct async_reader
     struct sample read_sample;
 
     bool user_clock;
+    bool ontime_pending;
     QWORD user_time;
 };
 
@@ -280,16 +281,18 @@ static bool async_reader_wait_pts(struct async_reader *reader, QWORD pts)
 
     TRACE("reader %p, pts %I64d.\n", reader, pts);
 
-    if (reader->user_clock && pts > reader->user_time && callback_advanced)
-    {
-        QWORD user_time = reader->user_time;
-        LeaveCriticalSection(&reader->callback_cs);
-        IWMReaderCallbackAdvanced_OnTime(callback_advanced, user_time, reader->context);
-        EnterCriticalSection(&reader->callback_cs);
-    }
-
     while (reader->running && list_empty(&reader->async_ops))
     {
+        if (reader->user_clock && reader->ontime_pending && pts > reader->user_time && callback_advanced)
+        {
+            QWORD user_time = reader->user_time;
+
+            reader->ontime_pending = false;
+            LeaveCriticalSection(&reader->callback_cs);
+            IWMReaderCallbackAdvanced_OnTime(callback_advanced, user_time, reader->context);
+            EnterCriticalSection(&reader->callback_cs);
+            continue;
+        }
         if (!(timeout = async_reader_get_wait_timeout(reader, pts)))
             return true;
         SleepConditionVariableCS(&reader->callback_cv, &reader->callback_cs, timeout);
@@ -543,9 +546,6 @@ static void callback_thread_run(struct async_reader *reader)
 
     if (hr == NS_E_NO_MORE_SAMPLES)
     {
-        BOOL user_clock = reader->user_clock;
-        QWORD user_time = reader->user_time;
-
         LeaveCriticalSection(&reader->callback_cs);
 
         IWMReaderCallback_OnStatus(callback, WMT_END_OF_STREAMING, S_OK,
@@ -553,16 +553,22 @@ static void callback_thread_run(struct async_reader *reader)
         IWMReaderCallback_OnStatus(callback, WMT_EOF, S_OK,
                 WMT_TYPE_DWORD, (BYTE *)&zero, reader->context);
 
-        if (user_clock && callback_advanced)
-        {
-            /* We can only get here if user_time is greater than the PTS
-             * of all samples, in which case we cannot have sent this
-             * notification already. */
-            IWMReaderCallbackAdvanced_OnTime(callback_advanced,
-                    user_time, reader->context);
-        }
-
         EnterCriticalSection(&reader->callback_cs);
+
+        while (reader->user_clock && callback_advanced && reader->running && list_empty(&reader->async_ops))
+        {
+            QWORD user_time = reader->user_time;
+
+            if (!reader->ontime_pending)
+            {
+                SleepConditionVariableCS(&reader->callback_cv, &reader->callback_cs, INFINITE);
+                continue;
+            }
+            reader->ontime_pending = false;
+            LeaveCriticalSection(&reader->callback_cs);
+            IWMReaderCallbackAdvanced_OnTime(callback_advanced, user_time, reader->context);
+            EnterCriticalSection(&reader->callback_cs);
+        }
 
         TRACE("Reached end of stream; exiting.\n");
     }
@@ -1037,7 +1043,8 @@ static HRESULT WINAPI WMReaderAdvanced_DeliverTime(IWMReaderAdvanced6 *iface, QW
         return E_UNEXPECTED;
     }
 
-    reader->user_time = time;
+    reader->user_time = (time + 9999) / 10000 * 10000;
+    reader->ontime_pending = true;
 
     LeaveCriticalSection(&reader->callback_cs);
     WakeConditionVariable(&reader->callback_cv);
