@@ -1949,6 +1949,37 @@ static void TestMalayHijriFormatting(void)
     }
 }
 
+static void TestThirteenthCalendarMonthEnumeration(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALID Calendar;
+        CALTYPE Field;
+        unsigned int Count;
+    } Cases[] =
+    {
+        {L"en-MY", CAL_HIJRI, CAL_SMONTHNAME13, 0},
+        {L"en-MY", CAL_HIJRI, CAL_SABBREVMONTHNAME13, 0},
+        {L"en-US", ENUM_ALL_CALENDARS, CAL_SMONTHNAME13, 0},
+        {L"en-US", CAL_GREGORIAN, CAL_SABBREVMONTHNAME13, 0},
+        {L"en-MY", CAL_HIJRI, CAL_SMONTHNAME12, 1},
+        {L"he-IL", CAL_HEBREW, CAL_SMONTHNAME13, 1},
+        {L"he-IL", CAL_HEBREW, CAL_SABBREVMONTHNAME13, 1},
+    };
+    unsigned int i;
+    BOOL Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        struct calendar_picture_count Count = {0};
+        Result = EnumCalendarInfoExEx(CountCalendarPicture, Cases[i].Locale, Cases[i].Calendar, NULL,
+                                      Cases[i].Field, (LPARAM)&Count);
+        ok(Result && Count.Total == Cases[i].Count, "Month enumeration case %u returned %d with %u names.\n",
+           i, Result, Count.Total);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2011,6 +2042,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestThirteenthCalendarMonthEnumeration();
     TestMalayHijriFormatting();
     TestMalayHijriCalendar();
     TestMalaysianEnglishGregorianEra();

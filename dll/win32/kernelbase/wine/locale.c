@@ -4811,6 +4811,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
         if (!get_calendar_info( locale, id, type, value, ARRAY_SIZE(buffer), NULL )) return FALSE;
 #ifdef __REACTOS__
         if (field == CAL_IYEAROFFSETRANGE && value[0] == '0' && !value[1]) continue;
+        if ((field == CAL_SMONTHNAME13 || field == CAL_SABBREVMONTHNAME13) && !value[0]) continue;
         if (id == CAL_JAPAN && (field == CAL_SERASTRING || field == CAL_SABBREVERASTRING ||
                                 field == CAL_IYEAROFFSETRANGE))
             get_japanese_era( &era, UINT_MAX );
