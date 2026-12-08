@@ -231,6 +231,7 @@ search_lfind.c
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    byteswap_ushort.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
