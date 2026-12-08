@@ -184,6 +184,7 @@ list(APPEND SOURCE
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    error_strerror.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
