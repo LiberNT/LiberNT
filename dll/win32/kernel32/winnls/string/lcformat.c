@@ -563,7 +563,9 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   BOOL thai_alternate_picture = thai_locale && lpFormat && (dwFlags & DATE_USE_ALT_CALENDAR);
   BOOL korean_locale = PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_KOREAN ||
                        (name[0] == 'k' && name[1] == 'o' && name[2] == '-');
-  BOOL malaysian_english = LANGIDFROMLCID(calendar_lcid) == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA);
+  LANGID calendar_language = LANGIDFROMLCID(calendar_lcid);
+  BOOL malaysian_hijri_locale = calendar_language == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA) ||
+                               calendar_language == MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA);
   BOOL hijri_date = FALSE;
   BOOL japanese_era;
   PCJAPANESE_ERA era = NULL;
@@ -607,7 +609,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     SetLastError(error);
   }
 
-  if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR) && (korean_locale || malaysian_english))
+  if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR) && (korean_locale || malaysian_hijri_locale))
   {
     DWORD error = GetLastError();
     DWORD optional_calendar = 0;
