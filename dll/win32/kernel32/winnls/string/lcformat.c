@@ -603,7 +603,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   {
     CALID picture_calendar = 0;
 
-    if ((dwFlags & DATE_USE_ALT_CALENDAR) && IS_LCID_JAPANESE(lcid))
+    if ((dwFlags & DATE_USE_ALT_CALENDAR) && IS_LCID_JAPANESE(calendar_lcid))
       picture_calendar = CAL_JAPAN;
     else if (thai_locale)
     {
@@ -853,7 +853,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'y':
 #ifdef __REACTOS__
-        if (IS_LCID_JAPANESE(lcid) && (dwFlags & DATE_USE_ALT_CALENDAR))
+        if (IS_LCID_JAPANESE(calendar_lcid) && (dwFlags & DATE_USE_ALT_CALENDAR))
         {
             PCJAPANESE_ERA pEra = JapaneseEra_Find(lpTime);
             if (pEra)
@@ -908,7 +908,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
             break;
           }
         }
-        if (IS_LCID_JAPANESE(lcid))
+        if (IS_LCID_JAPANESE(calendar_lcid))
         {
             if (dwFlags & DATE_USE_ALT_CALENDAR)
             {
