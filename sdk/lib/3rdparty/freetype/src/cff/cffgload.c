@@ -492,8 +492,8 @@
 #ifdef __REACTOS__
     glyph->fractional  = FT_BOOL( scaled && !hinting &&
                                  ( load_flags & FT_LOAD_CFF_FRACTIONAL ) );
-    glyph->extended_fraction = FT_BOOL( glyph->fractional &&
-                                       ( load_flags & FT_LOAD_CFF_EXTENDED_FRACTION ) );
+    glyph->fractional_bits = glyph->fractional && ( load_flags & FT_LOAD_CFF_EXTENDED_FRACTION )
+                               ? FT_CFF_EXTENDED_FRACTION_BITS : 6;
 #endif
 
     if ( scaled )
@@ -540,6 +540,15 @@
       font_matrix = cff->top_font.font_dict.font_matrix;
       font_offset = cff->top_font.font_dict.font_offset;
     }
+
+#ifdef __REACTOS__
+    if ( cff->cff2 && glyph->fractional_bits == FT_CFF_EXTENDED_FRACTION_BITS &&
+         !force_scaling && glyph->x_scale == 64L * 0x10000L &&
+         glyph->y_scale == 64L * 0x10000L &&
+         font_matrix.xx == 0x10000L && font_matrix.yy == 0x10000L &&
+         !font_matrix.xy && !font_matrix.yx && !font_offset.x && !font_offset.y )
+      glyph->fractional_bits = FT_CFF2_DESIGN_FRACTION_BITS;
+#endif
 
     {
 #ifdef CFF_CONFIG_OPTION_OLD_ENGINE
@@ -697,6 +706,10 @@
         glyph->root.format = FT_GLYPH_FORMAT_OUTLINE;
 
         glyph->root.outline.flags = FT_OUTLINE_REVERSE_FILL;
+#ifdef __REACTOS__
+        if ( glyph->fractional_bits == FT_CFF2_DESIGN_FRACTION_BITS )
+          glyph->root.outline.flags |= FT_OUTLINE_LIBERNT_CFF2_DESIGN;
+#endif
         if ( size && size->root.metrics.y_ppem < 24 )
           glyph->root.outline.flags |= FT_OUTLINE_HIGH_PRECISION;
 
@@ -768,8 +781,7 @@
         if ( font_offset.x || font_offset.y )
         {
 #ifdef __REACTOS__
-          FT_Pos outline_scale = glyph->extended_fraction ? 1L << FT_CFF_EXTENDED_FRACTION_BITS :
-                                 glyph->fractional ? 64 : 1;
+          FT_Pos outline_scale = glyph->fractional ? 1L << glyph->fractional_bits : 1;
 
           FT_Outline_Translate( &glyph->root.outline,
                                 font_offset.x * outline_scale,

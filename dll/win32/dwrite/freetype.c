@@ -977,6 +977,11 @@ static NTSTATUS get_glyph_outline(void *args)
         FT_Fixed oblique = params->simulations & DWRITE_FONT_SIMULATIONS_OBLIQUE ? 87 << 8 : 0;
         FT_Matrix m;
 
+#ifdef __REACTOS__
+        if (ft_outline->flags & FT_OUTLINE_LIBERNT_CFF2_DESIGN)
+            scale *= 1.0f / (1u << (FT_CFF2_DESIGN_FRACTION_BITS - FT_CFF_EXTENDED_FRACTION_BITS));
+#endif
+
         if (params->outline->points.values)
         {
             if (bold)
