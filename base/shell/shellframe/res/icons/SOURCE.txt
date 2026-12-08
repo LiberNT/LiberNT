@@ -47,8 +47,19 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Arrow Sync Circle/SVG/ic_fluent_arrow_sync_circle_20_regular.svg
 - assets/Arrow Undo/SVG/ic_fluent_arrow_undo_16_regular.svg
 - assets/Arrow Up/SVG/ic_fluent_arrow_up_16_regular.svg
+- assets/Battery 0/SVG/ic_fluent_battery_0_32_regular.svg
 - assets/Battery 10/SVG/ic_fluent_battery_10_20_regular.svg
 - assets/Battery 10/SVG/ic_fluent_battery_10_32_regular.svg
+- assets/Battery 1/SVG/ic_fluent_battery_1_32_regular.svg
+- assets/Battery 2/SVG/ic_fluent_battery_2_32_regular.svg
+- assets/Battery 3/SVG/ic_fluent_battery_3_32_regular.svg
+- assets/Battery 4/SVG/ic_fluent_battery_4_32_regular.svg
+- assets/Battery 5/SVG/ic_fluent_battery_5_32_regular.svg
+- assets/Battery 6/SVG/ic_fluent_battery_6_32_regular.svg
+- assets/Battery 7/SVG/ic_fluent_battery_7_32_regular.svg
+- assets/Battery 8/SVG/ic_fluent_battery_8_32_regular.svg
+- assets/Battery 9/SVG/ic_fluent_battery_9_32_regular.svg
+- assets/Battery Charge/SVG/ic_fluent_battery_charge_32_regular.svg
 - assets/Battery Saver/SVG/ic_fluent_battery_saver_20_regular.svg
 - assets/Bin Recycle/SVG/ic_fluent_bin_recycle_20_regular.svg
 - assets/Bluetooth/SVG/ic_fluent_bluetooth_20_regular.svg
@@ -124,6 +135,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Folder Open/SVG/ic_fluent_folder_open_20_regular.svg
 - assets/Full Screen Maximize/SVG/ic_fluent_full_screen_maximize_16_regular.svg
 - assets/Games/SVG/ic_fluent_games_20_regular.svg
+- assets/Gauge/SVG/ic_fluent_gauge_32_regular.svg
 - assets/Globe/SVG/ic_fluent_globe_20_regular.svg
 - assets/Globe Clock/SVG/ic_fluent_globe_clock_20_regular.svg
 - assets/Globe Shield/SVG/ic_fluent_globe_shield_20_regular.svg
@@ -265,8 +277,11 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Top Speed/SVG/ic_fluent_top_speed_20_regular.svg
 - assets/Trophy/SVG/ic_fluent_trophy_16_regular.svg
 - assets/Video/SVG/ic_fluent_video_20_regular.svg
+- assets/Warning/SVG/ic_fluent_warning_16_regular.svg
 - assets/Weather Moon/SVG/ic_fluent_weather_moon_16_regular.svg
 - assets/Weather Moon/SVG/ic_fluent_weather_moon_20_regular.svg
+- assets/Weather Moon/SVG/ic_fluent_weather_moon_32_regular.svg
+- assets/Weather Moon Off/SVG/ic_fluent_weather_moon_off_28_regular.svg
 - assets/WiFi 1/SVG/ic_fluent_wifi_1_20_regular.svg
 - assets/WiFi 1/SVG/ic_fluent_wifi_1_24_regular.svg
 - assets/WiFi Off/SVG/ic_fluent_wifi_off_20_regular.svg

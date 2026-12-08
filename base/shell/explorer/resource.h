@@ -325,6 +325,26 @@
 #define IDS_PA_PLAYVIA                     935
 #define IDS_PA_RECORDVIA                   936
 #define IDS_PA_SYSTEMSOUNDS                937
+#define IDS_PP_TITLE                       938
+#define IDS_PP_TITLEBATTERY                939
+#define IDS_PP_CONFIGURE                   940
+#define IDS_PP_PROFILE                     941
+#define IDS_PP_POWERSAVE                   942
+#define IDS_PP_BALANCED                    943
+#define IDS_PP_PERFORMANCE                 944
+#define IDS_PP_NOTAVAILABLE                945
+#define IDS_PP_NOPROFILES                  946
+#define IDS_PP_BATTERY                     947
+#define IDS_PP_CHARGING                    948
+#define IDS_PP_DISCHARGING                 949
+#define IDS_PP_FULL                        950
+#define IDS_PP_NOTCHARGING                 951
+#define IDS_PP_UNKNOWN                     952
+#define IDS_PP_REMAINING                   953
+#define IDS_PP_TOFULL                      954
+#define IDS_PP_ESTIMATING                  955
+#define IDS_PP_BLOCK                       956
+#define IDS_PP_BLOCKHINT                   957
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466
