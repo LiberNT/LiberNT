@@ -619,7 +619,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     {
       if (korean_locale)
         calendar = optional_calendar == CAL_KOREA ? CAL_KOREA : CAL_GREGORIAN;
-      else if ((malaysian_hijri_locale && optional_calendar == CAL_HIJRI) ||
+      else if ((optional_calendar == CAL_HIJRI && (malaysian_hijri_locale || arabic_locale)) ||
                (arabic_locale && optional_calendar == CAL_UMALQURA))
         calendar = optional_calendar;
     }
@@ -627,7 +627,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   }
 
   lunar_date = (malaysian_hijri_locale && calendar == CAL_HIJRI) ||
-               (arabic_locale && calendar == CAL_UMALQURA);
+               (arabic_locale && (calendar == CAL_UMALQURA || calendar == CAL_HIJRI));
 
   if (calendar == CAL_KOREA)
   {
