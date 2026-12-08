@@ -14,6 +14,7 @@ extern void func_dwm_restart(void);
 extern void func_caption_cache(void);
 extern void func_client_format(void);
 extern void func_composition_info(void);
+extern void func_destroy_frames(void);
 extern void func_event_poll(void);
 extern void func_gpu_retry(void);
 extern void func_idle_cost(void);
@@ -33,6 +34,7 @@ const struct test winetest_testlist[] =
     { "caption_cache", func_caption_cache },
     { "client_format", func_client_format },
     { "composition_info", func_composition_info },
+    { "destroy_frames", func_destroy_frames },
     { "event_poll", func_event_poll },
     { "gpu_retry", func_gpu_retry },
     { "idle_cost", func_idle_cost },

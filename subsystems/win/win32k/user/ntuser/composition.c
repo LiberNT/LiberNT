@@ -133,6 +133,54 @@ IntCompositionReleasePulledFront(_Inout_ REDIRECT_ENTRY *Entry)
     Entry->PulledGeneration = 0;
 }
 
+/* A window torn down after the pull keeps its pulled FRONT openable too. */
+typedef struct _RETIRED_FRONT
+{
+    ULONG SurfaceId;
+    ULONG Generation;
+    PVOID Section;
+} RETIRED_FRONT;
+
+static RETIRED_FRONT g_DwmRetiredFronts[DWM_MAX_WINDOWS];
+static ULONG         g_DwmRetiredFrontCount;
+
+static VOID
+IntCompositionRetirePulledFront(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    RETIRED_FRONT *Retired;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT((Entry->PulledFrontSection == NULL) == (Entry->PulledGeneration == 0));
+    if (Entry->PulledFrontSection == NULL)
+        return;
+    ASSERT(g_DwmRetiredFrontCount < ARRAYSIZE(g_DwmRetiredFronts));
+    if (g_DwmRetiredFrontCount >= ARRAYSIZE(g_DwmRetiredFronts))
+    {
+        IntCompositionReleasePulledFront(Entry);
+        return;
+    }
+    Retired = &g_DwmRetiredFronts[g_DwmRetiredFrontCount++];
+    Retired->SurfaceId = (ULONG)(Entry - g_Redirects);
+    Retired->Generation = Entry->PulledGeneration;
+    Retired->Section = Entry->PulledFrontSection;
+    Entry->PulledFrontSection = NULL;
+    Entry->PulledGeneration = 0;
+}
+
+static PVOID
+IntCompositionFindRetiredFront(_In_ ULONG SurfaceId, _In_ ULONG Generation)
+{
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (i = 0; i < g_DwmRetiredFrontCount; i++)
+    {
+        if (g_DwmRetiredFronts[i].SurfaceId == SurfaceId && g_DwmRetiredFronts[i].Generation == Generation)
+            return g_DwmRetiredFronts[i].Section;
+    }
+    return NULL;
+}
+
 /* The FRONT section of a pulled generation stays openable the same way. */
 static VOID
 IntCompositionPinPulledFront(_Inout_ REDIRECT_ENTRY *Entry)
@@ -161,6 +209,15 @@ IntCompositionReleaseFrameSurfaces(VOID)
     }
     for (i = 0; i < g_RedirectHighWater; i++)
         IntCompositionReleasePulledFront(&g_Redirects[i]);
+    while (g_DwmRetiredFrontCount != 0)
+    {
+        RETIRED_FRONT *Retired = &g_DwmRetiredFronts[--g_DwmRetiredFrontCount];
+
+        ASSERT(UserIsEnteredExclusive());
+        ASSERT(Retired->Section != NULL);
+        ObDereferenceObject(Retired->Section);
+        RtlZeroMemory(Retired, sizeof(*Retired));
+    }
 }
 
 static LONG
@@ -2161,7 +2218,7 @@ IntCompositionOnWindowDestroy(_In_ PWND Wnd)
     }
     IntCompositionFreeSurface(&e->Redirect, FALSE);
     IntCompositionFreeBlur(e);
-    IntCompositionReleasePulledFront(e);
+    IntCompositionRetirePulledFront(e);
     e->Wnd = NULL;
     g_RedirectWnds[e - g_Redirects] = NULL;
     e->WindowRectValid = FALSE;
@@ -4954,15 +5011,16 @@ IntCompositionDwmOpenSurface(_In_ PVOID pUser)
         return STATUS_INVALID_PARAMETER;
 
     e = &g_Redirects[req.SurfaceId];
-    if (e->Wnd == NULL || req.Generation == 0)
+    if (req.Generation == 0)
         return STATUS_INVALID_PARAMETER;
-    if (e->Redirect.Generation == req.Generation && e->Redirect.FrontSection != NULL)
+    if (e->Wnd != NULL && e->Redirect.Generation == req.Generation && e->Redirect.FrontSection != NULL)
         Section = e->Redirect.FrontSection;
-    else if (e->PulledGeneration == req.Generation)
+    else if (e->Wnd != NULL && e->PulledGeneration == req.Generation)
         Section = e->PulledFrontSection;
     else
+        Section = IntCompositionFindRetiredFront(req.SurfaceId, req.Generation);
+    if (Section == NULL)
         return STATUS_INVALID_PARAMETER;
-    ASSERT(Section != NULL);
 
     Status = ObOpenObjectByPointer(Section, 0, NULL,
                                    SECTION_MAP_READ, MmSectionObjectType,
@@ -6141,7 +6199,7 @@ IntCompositionEndPrintRedirect(_In_ PWND Wnd)
     {
         IntCompositionFreeSurface(&e->Redirect, FALSE);
         IntCompositionFreeBlur(e);
-        IntCompositionReleasePulledFront(e);
+        IntCompositionRetirePulledFront(e);
         e->Wnd = NULL;
         g_RedirectWnds[e - g_Redirects] = NULL;
     }
