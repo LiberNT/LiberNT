@@ -186,6 +186,7 @@ list(APPEND SOURCE
     memcmp.c
     bit_rotate32.c
     bit_lrotate.c
+    bit_rotate64.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c

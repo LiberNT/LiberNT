@@ -217,6 +217,7 @@ extern void func_round(void);
 extern void func_memcmp(void);
 extern void func_bit_rotate32(void);
 extern void func_bit_lrotate(void);
+extern void func_bit_rotate64(void);
 extern void func_ordinal_compare(void);
 extern void func_strftime_week(void);
 extern void func_scalbn(void);
@@ -549,6 +550,7 @@ const struct test winetest_testlist[] =
     { "memcmp", func_memcmp },
     { "bit_rotate32", func_bit_rotate32 },
     { "bit_lrotate", func_bit_lrotate },
+    { "bit_rotate64", func_bit_rotate64 },
     { "ordinal_compare", func_ordinal_compare },
     { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },
