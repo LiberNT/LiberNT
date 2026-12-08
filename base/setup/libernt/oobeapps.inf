@@ -2,6 +2,7 @@
 Signature = "$Windows NT$"
 
 [Apps.amd64]
+FFmpeg.amd64
 ICU.amd64
 ICU.x86
 VCRedist.x64
@@ -47,6 +48,15 @@ Type = "exe"
 Space = 20
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+
+[FFmpeg.amd64]
+Name = "FFmpeg codecs for H.264 and AAC (x64)"
+Url = "https://github.com/LiberNT/LiberNT/releases/download/ffmpeg-n8.1.3-1/libernt-ffmpeg-n8.1.3-1-amd64.msi"
+File = "libernt-ffmpeg-n8.1.3-1-amd64.msi"
+Type = "msi"
+Space = 6
+Sha256 = "c84ece4b981a502ee962672a0efa88f5f644ae74a5c92214d095ef84ab559f96"
+Detect = "%11%\avcodec-62.dll"
 
 [FFmpeg.arm64]
 Name = "FFmpeg codecs for H.264 and AAC (ARM64)"
