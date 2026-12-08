@@ -492,6 +492,8 @@
 #ifdef __REACTOS__
     glyph->fractional  = FT_BOOL( scaled && !hinting &&
                                  ( load_flags & FT_LOAD_CFF_FRACTIONAL ) );
+    glyph->extended_fraction = FT_BOOL( glyph->fractional &&
+                                       ( load_flags & FT_LOAD_CFF_EXTENDED_FRACTION ) );
 #endif
 
     if ( scaled )
@@ -766,7 +768,8 @@
         if ( font_offset.x || font_offset.y )
         {
 #ifdef __REACTOS__
-          FT_Pos outline_scale = glyph->fractional ? 64 : 1;
+          FT_Pos outline_scale = glyph->extended_fraction ? 1L << FT_CFF_EXTENDED_FRACTION_BITS :
+                                 glyph->fractional ? 64 : 1;
 
           FT_Outline_Translate( &glyph->root.outline,
                                 font_offset.x * outline_scale,

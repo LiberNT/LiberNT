@@ -13482,6 +13482,27 @@ static void check_cff_fractional_cleartype(IDWriteFactory6 *factory, IDWriteFont
     IDWriteGlyphRunAnalysis_Release(analysis);
 }
 
+static void check_cff_extended_outline(IDWriteFontResource *resource, UINT16 glyph)
+{
+    const DWRITE_FONT_AXIS_VALUE width = {DWRITE_FONT_AXIS_TAG_WIDTH, 91.6875f};
+    struct cff_outline_sink sink = {{&cff_outline_vtbl}};
+    IDWriteFontFace5 *face;
+    HRESULT hr;
+
+    hr = IDWriteFontResource_CreateFontFace(resource, DWRITE_FONT_SIMULATIONS_NONE, &width, 1, &face);
+    ok(hr == S_OK, "Creating the extended CFF outline face returned %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    SET_EXPECT(setfillmode);
+    hr = IDWriteFontFace5_GetGlyphRunOutline(face, 1000.0f, &glyph, NULL, NULL, 1, FALSE, FALSE, &sink.iface);
+    ok(hr == S_OK, "Reading the extended CFF outline returned %#lx.\n", hr);
+    CHECK_CALLED(setfillmode);
+    ok(fabsf(sink.min.y + 399.91748046875f) < 1.0f / 256.0f,
+            "CFF extended design outline top was %.8f.\n", sink.min.y);
+    IDWriteFontFace5_Release(face);
+}
+
 static void check_cff_bold_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
 {
     static const struct
@@ -13701,6 +13722,8 @@ static void test_cff_design_bounds(void)
         check_cff_gdi_vertical_metrics(face, glyphs, expected[i], 0, FALSE);
         check_cff_fractional_outline(face, i, glyphs);
         check_cff_fractional_cleartype(factory, face, i, glyphs);
+        if (i == 1)
+            check_cff_extended_outline(font_resource, glyphs[1]);
         IDWriteFontFace5_Release(face);
 
         hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_BOLD,

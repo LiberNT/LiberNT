@@ -2218,8 +2218,15 @@
 #endif
       {
         /* cf2_decoder_parse_charstrings uses 16.16 coordinates */
-        point->x = x >> 10;
-        point->y = y >> 10;
+#ifdef __REACTOS__
+        int shift = !builder->is_t1 && builder->glyph->extended_fraction ?
+                      16 - FT_CFF_EXTENDED_FRACTION_BITS : 10;
+#else
+        int shift = 10;
+#endif
+
+        point->x = x >> shift;
+        point->y = y >> shift;
       }
       *control = (FT_Byte)( flag ? FT_CURVE_TAG_ON : FT_CURVE_TAG_CUBIC );
     }

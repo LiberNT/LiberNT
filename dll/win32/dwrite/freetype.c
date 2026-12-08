@@ -955,7 +955,14 @@ static NTSTATUS get_glyph_outline(void *args)
         load_flags |= FT_LOAD_NO_HINTING;
 #ifdef __REACTOS__
         if (cff)
+        {
             load_flags |= FT_LOAD_CFF_FRACTIONAL;
+            if (!params->simulations)
+            {
+                load_flags |= FT_LOAD_CFF_EXTENDED_FRACTION;
+                scale *= 64.0f / (1u << FT_CFF_EXTENDED_FRACTION_BITS);
+            }
+        }
         else if (truetype)
             load_flags |= FT_LOAD_TT_FRACTIONAL_OFFSETS;
 #endif

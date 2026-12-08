@@ -64,6 +64,7 @@ FT_BEGIN_HEADER
     FT_Bool  scaled;
 #ifdef __REACTOS__
     FT_Bool  fractional;
+    FT_Bool  extended_fraction;
 #endif
 
     FT_Fixed  x_scale;
