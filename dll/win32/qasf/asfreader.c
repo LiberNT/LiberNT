@@ -18,6 +18,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
+
 #include "qasf_private.h"
 
 #include "mediaobj.h"
@@ -171,6 +173,7 @@ struct asf_reader
     IFileSourceFilter IFileSourceFilter_iface;
 
     WCHAR *file_name;
+    BOOL opened;
 
     HRESULT result;
     WMT_STATUS status;
@@ -774,6 +777,28 @@ static ULONG WINAPI file_source_Release(IFileSourceFilter *iface)
     return IBaseFilter_Release(&filter->filter.IBaseFilter_iface);
 }
 
+static HRESULT asf_reader_open(struct asf_reader *filter)
+{
+    HRESULT hr;
+
+    if (filter->opened)
+        return S_OK;
+
+    EnterCriticalSection(&filter->status_cs);
+    if (SUCCEEDED(hr = IWMReader_Open(filter->reader, filter->file_name, filter->callback, NULL)))
+    {
+        filter->status = -1;
+        while (filter->status != WMT_OPENED)
+            SleepConditionVariableCS(&filter->status_cv, &filter->status_cs, INFINITE);
+        hr = filter->result;
+    }
+    LeaveCriticalSection(&filter->status_cs);
+
+    if (SUCCEEDED(hr))
+        filter->opened = TRUE;
+    return hr;
+}
+
 static HRESULT WINAPI file_source_Load(IFileSourceFilter *iface, LPCOLESTR file_name, const AM_MEDIA_TYPE *media_type)
 {
     struct asf_reader *filter = impl_from_IFileSourceFilter(iface);
@@ -793,17 +818,7 @@ static HRESULT WINAPI file_source_Load(IFileSourceFilter *iface, LPCOLESTR file_
         return E_FAIL;
     }
 
-    EnterCriticalSection(&filter->status_cs);
-    if (SUCCEEDED(hr = IWMReader_Open(filter->reader, filter->file_name, filter->callback, NULL)))
-    {
-        filter->status = -1;
-        while (filter->status != WMT_OPENED)
-            SleepConditionVariableCS(&filter->status_cv, &filter->status_cs, INFINITE);
-        hr = filter->result;
-    }
-    LeaveCriticalSection(&filter->status_cs);
-
-    if (FAILED(hr))
+    if (filter->filter.graph && FAILED(hr = asf_reader_open(filter)))
         WARN("Failed to open WM reader, hr %#lx.\n", hr);
 
     LeaveCriticalSection(&filter->filter.filter_cs);
@@ -1209,8 +1224,79 @@ static HRESULT asf_callback_create(struct asf_reader *filter, IWMReaderCallback 
     return S_OK;
 }
 
+static const IBaseFilterVtbl *base_filter_vtbl;
+static IBaseFilterVtbl asf_filter_vtbl;
+
+static inline struct asf_reader *impl_from_IBaseFilter(IBaseFilter *iface)
+{
+    return CONTAINING_RECORD(iface, struct asf_reader, filter.IBaseFilter_iface);
+}
+
+static BOOL asf_reader_is_open(struct asf_reader *filter)
+{
+    BOOL ret;
+
+    EnterCriticalSection(&filter->filter.filter_cs);
+    ret = filter->opened;
+    LeaveCriticalSection(&filter->filter.filter_cs);
+    return ret;
+}
+
+static HRESULT WINAPI asf_reader_Stop(IBaseFilter *iface)
+{
+    if (!asf_reader_is_open(impl_from_IBaseFilter(iface)))
+        return E_FAIL;
+    return base_filter_vtbl->Stop(iface);
+}
+
+static HRESULT WINAPI asf_reader_Pause(IBaseFilter *iface)
+{
+    if (!asf_reader_is_open(impl_from_IBaseFilter(iface)))
+        return E_FAIL;
+    return base_filter_vtbl->Pause(iface);
+}
+
+static HRESULT WINAPI asf_reader_Run(IBaseFilter *iface, REFERENCE_TIME start)
+{
+    if (!asf_reader_is_open(impl_from_IBaseFilter(iface)))
+        return E_FAIL;
+    return base_filter_vtbl->Run(iface, start);
+}
+
+static HRESULT WINAPI asf_reader_JoinFilterGraph(IBaseFilter *iface, IFilterGraph *graph, const WCHAR *name)
+{
+    struct asf_reader *filter = impl_from_IBaseFilter(iface);
+    HRESULT hr = S_OK;
+
+    EnterCriticalSection(&filter->filter.filter_cs);
+    if (graph && filter->file_name)
+        hr = asf_reader_open(filter);
+    LeaveCriticalSection(&filter->filter.filter_cs);
+
+    if (FAILED(hr))
+    {
+        WARN("Failed to open WM reader, hr %#lx.\n", hr);
+        return hr;
+    }
+    return base_filter_vtbl->JoinFilterGraph(iface, graph, name);
+}
+
+static BOOL WINAPI init_filter_vtbl(INIT_ONCE *once, void *param, void **context)
+{
+    const IBaseFilterVtbl *vtbl = param;
+
+    base_filter_vtbl = vtbl;
+    asf_filter_vtbl = *vtbl;
+    asf_filter_vtbl.Stop = asf_reader_Stop;
+    asf_filter_vtbl.Pause = asf_reader_Pause;
+    asf_filter_vtbl.Run = asf_reader_Run;
+    asf_filter_vtbl.JoinFilterGraph = asf_reader_JoinFilterGraph;
+    return TRUE;
+}
+
 HRESULT asf_reader_create(IUnknown *outer, IUnknown **out)
 {
+    static INIT_ONCE filter_vtbl_once = INIT_ONCE_STATIC_INIT;
     struct asf_reader *object;
     HRESULT hr;
     int i;
@@ -1232,6 +1318,9 @@ HRESULT asf_reader_create(IUnknown *outer, IUnknown **out)
 
     for (i = 0; i < ARRAY_SIZE(object->streams); ++i) object->streams[i].index = i;
     strmbase_filter_init(&object->filter, outer, &CLSID_WMAsfReader, &filter_ops);
+    InitOnceExecuteOnce(&filter_vtbl_once, init_filter_vtbl, (void *)object->filter.IBaseFilter_iface.lpVtbl, NULL);
+    assert(base_filter_vtbl == object->filter.IBaseFilter_iface.lpVtbl);
+    object->filter.IBaseFilter_iface.lpVtbl = &asf_filter_vtbl;
     object->IFileSourceFilter_iface.lpVtbl = &file_source_vtbl;
 
     InitializeCriticalSectionEx(&object->status_cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
