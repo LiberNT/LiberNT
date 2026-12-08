@@ -1090,6 +1090,65 @@ Cleanup:
     FreeLibrary(PowrProf);
 }
 
+typedef HANDLE(WINAPI *PFN_TEST_FIND_RADIO)(PVOID, HANDLE *);
+typedef BOOL(WINAPI *PFN_TEST_RADIO_CLOSE)(HANDLE);
+
+static BOOL
+HasBluetoothRadio(VOID)
+{
+    HMODULE Module = LoadLibraryW(L"bluetoothapis.dll");
+    PFN_TEST_FIND_RADIO FindFirst;
+    PFN_TEST_RADIO_CLOSE FindClose2;
+    DWORD Params = sizeof(DWORD);
+    HANDLE Find, Radio = NULL;
+    BOOL Found = FALSE;
+
+    if (!Module)
+        return FALSE;
+    FindFirst = (PFN_TEST_FIND_RADIO)GetProcAddress(Module, "BluetoothFindFirstRadio");
+    FindClose2 = (PFN_TEST_RADIO_CLOSE)GetProcAddress(Module, "BluetoothFindRadioClose");
+    if (FindFirst && FindClose2 && (Find = FindFirst(&Params, &Radio)) != NULL)
+    {
+        Found = TRUE;
+        FindClose2(Find);
+        CloseHandle(Radio);
+    }
+    FreeLibrary(Module);
+    return Found;
+}
+
+static VOID
+TestPlasmaBluetooth(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT CellH)
+{
+    HWND Flyout;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    RECT Rect;
+    INT Band = DT + RowH + DB, Tool, Dpi, Expected;
+    UINT HeadingRows = 0;
+    HDC Screen = GetDC(NULL);
+
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    ReleaseDC(NULL, Screen);
+    Tool = MulDiv(22, Dpi, 96);
+    Expected = Band + (HasBluetoothRadio() ? MulDiv(22 + 4, Dpi, 96) : 0);
+    ClickClient(Popup, DL + 10, GridTop + CellH + 4);
+    Flyout = FindWindowW(L"TrayBluetoothFlyout", NULL);
+    ok(!Flyout || !IsWindowVisible(Flyout), "The Bluetooth item opened the Bluetooth flyout instead of its page\n");
+    ok(IsWindowVisible(Popup), "The Bluetooth item closed the system tray instead of showing its page\n");
+    if (!IsWindowVisible(Popup))
+        return;
+    GetClientRect(Popup, &Rect);
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    for (LONG Y = 0; Bits && Y < Rect.bottom; Y++)
+        HeadingRows += (Bits[Y * Rect.right + Rect.right - 1] & 0xFFFFFF) == 0x20C060;
+    ok(HeadingRows == (UINT)Expected, "%u rows show the Plasma heading, expected %d for the adapters present\n",
+       HeadingRows, Expected);
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    ClickClient(Popup, DL + Tool / 2, DT + RowH / 2);
+}
+
 static VOID
 TestPlasmaTray(HWND Tray)
 {
@@ -1166,6 +1225,7 @@ TestPlasmaTray(HWND Tray)
     TestPlasmaNotifications(Popup, DL, DT, RowH, DB, GridTop, CellW);
     TestPlasmaAudio(Popup, DL, DT, RowH, DB, GridTop, CellW, H);
     TestPlasmaPower(Popup, DL, DT, RowH, DB, GridTop, CellW, CellH, H);
+    TestPlasmaBluetooth(Popup, DL, DT, RowH, DB, GridTop, CellH);
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
     ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");

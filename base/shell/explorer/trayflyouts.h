@@ -19,6 +19,20 @@ VOID TrayBrightness_StartWatch(VOID);
 HWND TrayMedia_FindSession(BOOL *pbPlaying);
 VOID TrayNetwork_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
 VOID TrayBluetooth_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
+
+#define TRAY_WM_DEVICESCHANGED (WM_APP + 45)
+
+typedef struct _TRAY_BT_DEVICE
+{
+    WCHAR szName[248];
+    ULONG ulClass;
+    BOOL bConnected;
+    BOOL bAuthenticated;
+} TRAY_BT_DEVICE;
+
+UINT TrayBluetooth_RadioCount(OUT BOOL *pbOn);
+BOOL TrayBluetooth_SetRadio(IN HWND hwndNotify, IN BOOL bOn);
+UINT TrayBluetooth_GetDevices(OUT TRAY_BT_DEVICE *pDevices, IN UINT cMax);
 VOID TrayMixer_Open(IN const RECT *prcAnchor);
 BOOL TrayAudio_RequestVolume(IN LPCWSTR pszDeviceId, IN INT nPercent, IN INT nMute);
 BOOL TrayAudio_RequestPending(VOID);

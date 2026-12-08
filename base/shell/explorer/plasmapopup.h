@@ -565,6 +565,28 @@ public:
             DrawCentered(hdc, L"widgets/radiobutton", L"symbol", rc);
     }
 
+    VOID DrawListItem(HDC hdc, const RECT &rc, PCWSTR Icon, HICON hIcon, PCWSTR Title, PCWSTR Subtitle, HFONT hTitle,
+                      HFONT hSmall, INT TitleH, INT SmallH, INT Right) const
+    {
+        COLORREF Back = Color(LntColorSetWindow, LntBackgroundNormal), Ink = Color(LntColorSetWindow, LntForegroundNormal);
+        RECT rcIcon = { rc.left + Sc(4), (rc.top + rc.bottom - Sc(32)) / 2, rc.left + Sc(4) + Sc(32),
+                        (rc.top + rc.bottom - Sc(32)) / 2 + Sc(32) };
+        INT X = rcIcon.right + Sc(5), Height = TitleH + (Subtitle && Subtitle[0] ? SmallH : 0);
+        RECT rcText = { X, (rc.top + rc.bottom - Height) / 2, Right, (rc.top + rc.bottom - Height) / 2 + TitleH };
+
+        if (hIcon)
+            DrawHIcon(hdc, hIcon, rcIcon);
+        else
+            DrawIcon(hdc, Icon, rcIcon, Ink);
+        DrawText2(hdc, Title, rcText, Ink, hTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (Subtitle && Subtitle[0])
+        {
+            rcText.top = rcText.bottom;
+            rcText.bottom = rcText.top + SmallH;
+            DrawText2(hdc, Subtitle, rcText, Mix(Ink, Back, 191), hSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+    }
+
     VOID DrawProgress(HDC hdc, const RECT &rc, INT Value, INT Maximum) const
     {
         SIZE Bar = ElementExtent(L"widgets/bar_meter_horizontal", L"hint-bar-size", 6, 6);
@@ -699,3 +721,4 @@ public:
 CPlasmaApplet *PlasmaNotifications_Create(VOID);
 CPlasmaApplet *PlasmaAudio_Create(VOID);
 CPlasmaApplet *PlasmaPower_Create(VOID);
+CPlasmaApplet *PlasmaBluetooth_Create(VOID);
