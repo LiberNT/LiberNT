@@ -1117,10 +1117,23 @@ static BOOL use_cff_cleartype_area(struct dwrite_sample_grid grid, BOOL cff_clea
             (double)emsize * grid.horizontal * 64.0 + 0.5 >= 400.0 * 64.0;
 }
 
-static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y,
-        struct dwrite_sample_grid grid, BOOL run, BOOL cff_origin, BOOL cff_cleartype, BOOL prescaled,
-        unsigned int *phase)
+static unsigned int get_sampled_glyph_vertical_scale(BOOL area_coverage)
 {
+#ifdef __REACTOS__
+    if (area_coverage)
+        return 1u << (FT_OUTLINE_LIBERNT_COVERAGE_Y_BITS - 6);
+#else
+    (void)area_coverage;
+#endif
+    return 1;
+}
+
+static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y,
+        struct dwrite_sample_grid grid, BOOL run, BOOL cff_origin, BOOL cff_cleartype, BOOL area_coverage,
+        BOOL prescaled, unsigned int *phase)
+{
+    unsigned int scale_y = get_sampled_glyph_vertical_scale(area_coverage);
+    unsigned int vertical = grid.vertical * scale_y;
     LONG origin_x = offset_x * grid.horizontal + 0.5f;
     LONG origin_y = offset_y * grid.vertical + 0.5f;
     FT_Outline *outline;
@@ -1164,10 +1177,10 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
         if (!prescaled)
         {
             x *= grid.horizontal;
-            y *= grid.vertical;
+            y *= vertical;
         }
-        else if (grid.horizontal != grid.vertical)
-            y = y * grid.vertical / grid.horizontal;
+        else if (grid.horizontal != vertical)
+            y = y * vertical / grid.horizontal;
 
         if (!grid.grayscale && !cff_cleartype)
         {
@@ -1175,7 +1188,7 @@ static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y
             y = round_subpixel(y) * 64;
         }
         x += (LONGLONG)origin_x * 64;
-        y -= (LONGLONG)origin_y * 64;
+        y -= (LONGLONG)origin_y * 64 * scale_y;
         if (x < LONG_MIN || x > LONG_MAX || y < LONG_MIN || y > LONG_MAX)
             return FALSE;
         outline->points[i].x = x;
@@ -1235,6 +1248,8 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
 {
     BOOL cff_downsampled = use_cff_downsampled_origin(params->rounding, params->glyph_image_formats, transformed);
     BOOL cff_symmetric = darkening >= 0 && grid.grayscale && !grid.downsampled;
+    BOOL area_coverage = use_cff_cleartype_area(grid, cff_cleartype,
+            params->emsize * (transformed ? params->m.m11 : 1.0f));
     BOOL apply_x_phase = cff_downsampled || cff_symmetric || cff_cleartype;
     BOOL apply_y_phase = (cff_downsampled && !params->gridfit) || cff_symmetric || cff_cleartype;
     unsigned int phase_count = cff_cleartype || cff_symmetric ? grid.horizontal : 2;
@@ -1246,7 +1261,8 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
     FT_BBox bbox;
 
     if (!prepare_sampled_glyph(glyph, apply_x_phase ? 0.0f : params->offset_x,
-            apply_y_phase ? 0.0f : params->offset_y, grid, FALSE, cff_downsampled, cff_cleartype, prescaled, NULL))
+            apply_y_phase ? 0.0f : params->offset_y, grid, FALSE, cff_downsampled, cff_cleartype,
+            area_coverage, prescaled, NULL))
         return STATUS_UNSUCCESSFUL;
 
     outline = &((FT_OutlineGlyph)glyph)->outline;
@@ -1261,12 +1277,14 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
     bottom = -(LONGLONG)bbox.yMin;
     if (cff_cleartype)
     {
-        if (use_cff_cleartype_area(grid, cff_cleartype, params->emsize * (transformed ? params->m.m11 : 1.0f)))
+        if (area_coverage)
         {
+            LONG vertical_precision = 64 * get_sampled_glyph_vertical_scale(area_coverage);
+
             left = 64ll * floor_divide(left, 64) + x_phase * 64;
             right = -64ll * floor_divide(-right, 64) + x_phase * 64;
-            top = 64ll * floor_divide(top, 64);
-            bottom = -64ll * floor_divide(-bottom, 64);
+            top = 64ll * floor_divide(top, vertical_precision);
+            bottom = -64ll * floor_divide(-bottom, vertical_precision);
         }
         else
         {
@@ -1596,7 +1614,8 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
             params->emsize * (transformed ? params->m.m11 : 1.0f));
     LONGLONG dx = ((LONGLONG)grid.padding - (LONGLONG)bbox->left * grid.horizontal) * 64 +
             (cff_cleartype && !area_coverage && grid.vertical == CLEARTYPE_NATURAL_VERTICAL_SAMPLES);
-    LONGLONG dy = (LONGLONG)bbox->bottom * grid.vertical * 64 + (cff_cleartype && !area_coverage);
+    LONGLONG dy = (LONGLONG)bbox->bottom * grid.vertical * 64 * get_sampled_glyph_vertical_scale(area_coverage) +
+            (cff_cleartype && !area_coverage);
     FT_Outline *outline;
     FT_Bitmap bitmap = {0};
     unsigned int y, phase = 0, y_origin = 0;
@@ -1613,7 +1632,7 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     if (!prepare_sampled_glyph(glyph, params->offset_x, params->offset_y, grid,
             params->sampling == DWRITE_GLYPH_BBOX_GRAYSCALE_DOWNSAMPLED_RUN,
             use_cff_downsampled_origin(params->sampling, params->glyph_image_formats, transformed),
-            cff_cleartype, prescaled, &phase))
+            cff_cleartype, area_coverage, prescaled, &phase))
         return STATUS_UNSUCCESSFUL;
 
     bitmap.width = bitmap.pitch = params->pitch;
@@ -1629,6 +1648,10 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
         else
             set_subsample_dropout_mode(outline);
     }
+#ifdef __REACTOS__
+    if (area_coverage)
+        outline->flags |= FT_OUTLINE_LIBERNT_BINARY_COVERAGE;
+#endif
     pFT_Outline_Translate(outline, dx, dy);
     if (pFT_Outline_Get_Bitmap(library, outline, &bitmap))
         return STATUS_UNSUCCESSFUL;
