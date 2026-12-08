@@ -310,6 +310,21 @@
 #define IDS_PN_YESTERDAY                   920
 #define IDS_PN_TOMORROW                    921
 #define IDS_PN_DATEAT                      922
+#define IDS_PA_DEVICES                     923
+#define IDS_PA_APPLICATIONS                924
+#define IDS_PA_OUTPUTDEVICES               925
+#define IDS_PA_INPUTDEVICES                926
+#define IDS_PA_OUTPUTSTREAMS               927
+#define IDS_PA_INPUTSTREAMS                928
+#define IDS_PA_NODEVICES                   929
+#define IDS_PA_NOAPPS                      930
+#define IDS_PA_CONFIGURE                   931
+#define IDS_PA_MOREACTIONS                 932
+#define IDS_PA_MUTEPLAYBACK                933
+#define IDS_PA_MUTEINPUT                   934
+#define IDS_PA_PLAYVIA                     935
+#define IDS_PA_RECORDVIA                   936
+#define IDS_PA_SYSTEMSOUNDS                937
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466

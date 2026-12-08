@@ -917,6 +917,58 @@ Cleanup:
 }
 
 static VOID
+TestPlasmaAudio(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT CellW, INT FontH)
+{
+    HWND Flyout;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    RECT Rect;
+    INT Band = DT + RowH + DB, Tool, Dpi;
+    UINT HeadingRows = 0;
+    HDC Screen = GetDC(NULL);
+
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    ReleaseDC(NULL, Screen);
+    Tool = MulDiv(22, Dpi, 96);
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + CellW + 10, GridTop + 4));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + CellW + 10, GridTop + 4));
+    Flyout = FindWindowW(L"TrayVolumeFlyout", NULL);
+    ok(!Flyout || !IsWindowVisible(Flyout), "The Audio Volume item opened the volume flyout instead of its page\n");
+    ok(IsWindowVisible(Popup), "The Audio Volume item closed the system tray instead of showing its page\n");
+    if (!IsWindowVisible(Popup))
+        return;
+    GetClientRect(Popup, &Rect);
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    for (LONG Y = 0; Bits && Y < Rect.bottom; Y++)
+        HeadingRows += (Bits[Y * Rect.right + Rect.right - 1] & 0xFFFFFF) == 0x20C060;
+    ok(HeadingRows + 1 >= (UINT)(Band + FontH) && HeadingRows <= (UINT)(Band + FontH),
+       "%u rows show the Plasma heading, expected the title row and the tab bar, %d\n", HeadingRows, Band + FontH);
+    ok(Bits && (Bits[(Band + FontH / 2) * Rect.right + DL + 4] & 0xFFFFFF) == 0x10B0E0,
+       "The Devices tab is not the current tab when the page opens\n");
+    ok(Bits && (Bits[(Band + FontH / 2) * Rect.right + Rect.right - 8] & 0xFFFFFF) != 0x10B0E0,
+       "The Applications tab is marked current when the page opens\n");
+    if (Bitmap)
+        DeleteObject(Bitmap);
+
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(Rect.right - 20, Band + FontH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(Rect.right - 20, Band + FontH / 2));
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    ok(Bits && (Bits[(Band + FontH / 2) * Rect.right + Rect.right - 8] & 0xFFFFFF) == 0x10B0E0 &&
+           (Bits[(Band + FontH / 2) * Rect.right + DL + 4] & 0xFFFFFF) != 0x10B0E0,
+       "Clicking the Applications tab did not make it current\n");
+    if (Bitmap)
+        DeleteObject(Bitmap);
+
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    ok(Bits && (Bits[(GridTop + 1) * Rect.right + DL + CellW - 2] & 0xFFFFFF) == 0xF0A0F0,
+       "Back did not return from the Audio Volume page to the item grid\n");
+    if (Bitmap)
+        DeleteObject(Bitmap);
+}
+
+static VOID
 TestPlasmaTray(HWND Tray)
 {
     static const INT DL = 2, DT = 4, DR = 0, DB = 4;
@@ -990,6 +1042,7 @@ TestPlasmaTray(HWND Tray)
     ok(GetPropW(Popup, L"ReactOS.Dwm.SystemBackdropType") == NULL && GetPropW(Popup, L"ReactOS.Dwm.BackdropRegion") == NULL,
        "The system tray keeps the compositor material of the default theme over its Plasma dialog background\n");
     TestPlasmaNotifications(Popup, DL, DT, RowH, DB, GridTop, CellW);
+    TestPlasmaAudio(Popup, DL, DT, RowH, DB, GridTop, CellW, H);
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
     ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");

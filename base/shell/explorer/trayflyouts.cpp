@@ -3722,6 +3722,7 @@ TfyBroadcastVolume(VOID)
         while ((hwnd = FindWindowExW(NULL, hwnd, s_Classes[i], NULL)) != NULL)
             PostMessageW(hwnd, TFY_WM_VOLUMECHANGED, 0, 0);
     }
+    PlasmaTray_Refresh();
 }
 
 class CTfyVolumeWatch :
@@ -4049,18 +4050,24 @@ TfyEnumRenderDevices(IMMDeviceEnumerator *pEnum, CAtlArray<TFYAUDIODEV> &Devices
 }
 
 static BOOL
-TfySetDefaultRenderDevice(LPCWSTR pszId)
+TfySetDefaultDevice(LPCWSTR pszId, BOOL bCapture)
 {
     HKEY hKey;
     BOOL bRet = FALSE;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Wine\\Drivers\\wdmaud.drv", 0, NULL, 0,
                         KEY_SET_VALUE, NULL, &hKey, NULL) == ERROR_SUCCESS)
     {
-        bRet = RegSetValueExW(hKey, L"DefaultOutput", 0, REG_SZ, (const BYTE *)pszId,
+        bRet = RegSetValueExW(hKey, bCapture ? L"DefaultInput" : L"DefaultOutput", 0, REG_SZ, (const BYTE *)pszId,
                               (DWORD)((wcslen(pszId) + 1) * sizeof(WCHAR))) == ERROR_SUCCESS;
         RegCloseKey(hKey);
     }
     return bRet;
+}
+
+static BOOL
+TfySetDefaultRenderDevice(LPCWSTR pszId)
+{
+    return TfySetDefaultDevice(pszId, FALSE);
 }
 
 static INIT_ONCE g_TfyMasterInit = INIT_ONCE_STATIC_INIT;
@@ -4169,6 +4176,35 @@ TfyRequestMaster(IMMDevice *pDevice, int nPercent, int nMute)
     CoTaskMemFree(pszId);
     SetEvent(g_hTfyMasterEvent);
     return TRUE;
+}
+
+BOOL TrayAudio_RequestVolume(IN LPCWSTR pszDeviceId, IN INT nPercent, IN INT nMute)
+{
+    if (!pszDeviceId || !pszDeviceId[0] || !InitOnceExecuteOnce(&g_TfyMasterInit, TfyMasterVolumeInit, NULL, NULL))
+        return FALSE;
+    EnterCriticalSection(&g_TfyMasterLock);
+    StringCchCopyW(g_szTfyMasterDevice, _countof(g_szTfyMasterDevice), pszDeviceId);
+    if (nPercent >= 0)
+        g_nTfyMasterPercent = nPercent;
+    if (nMute >= 0)
+        g_nTfyMasterMute = nMute;
+    g_bTfyMasterBusy = TRUE;
+    LeaveCriticalSection(&g_TfyMasterLock);
+    SetEvent(g_hTfyMasterEvent);
+    return TRUE;
+}
+
+BOOL TrayAudio_RequestPending(VOID)
+{
+    return g_bTfyMasterBusy;
+}
+
+BOOL TrayAudio_SetDefaultDevice(IN LPCWSTR pszDeviceId, IN BOOL bCapture)
+{
+    BOOL bRet = TfySetDefaultDevice(pszDeviceId, bCapture);
+
+    TfyBroadcastVolume();
+    return bRet;
 }
 
 #define TFY_TIMER_OSDHIDE  0x53
