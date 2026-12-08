@@ -26,6 +26,7 @@ list(APPEND SOURCE
     startup_argv_config.c
     startup_environment.c
     lowio_get_osfhandle.c
+    lowio_open_osfhandle.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
