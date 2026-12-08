@@ -568,6 +568,8 @@ static const NLS_LOCALE_DATA *get_locale_data( UINT idx )
 
 static const struct calendar *get_calendar_data( const NLS_LOCALE_DATA *locale, UINT id )
 {
+    /* Rows beyond the supported calendar IDs hold locale-specific data. */
+    if (id > CAL_UMALQURA) return NULL;
     if (id == CAL_HIJRI && locale->islamic_cal[0]) id = locale->islamic_cal[0];
     else if (id == CAL_PERSIAN && locale->islamic_cal[1]) id = locale->islamic_cal[1];
 
