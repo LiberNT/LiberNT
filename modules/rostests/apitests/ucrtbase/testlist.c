@@ -315,6 +315,7 @@ extern void func_strnset_s(void);
 extern void func_strset_s(void);
 extern void func_intcvt_s(void);
 extern void func_wintcvt_s(void);
+extern void func_fltcvt_ecvt(void);
 extern void func_secure_fltcvt(void);
 extern void func_secure_path(void);
 extern void func_secure_env(void);
@@ -645,6 +646,7 @@ const struct test winetest_testlist[] =
     { "strset_s", func_strset_s },
     { "intcvt_s", func_intcvt_s },
     { "wintcvt_s", func_wintcvt_s },
+    { "fltcvt_ecvt", func_fltcvt_ecvt },
     { "secure_fltcvt", func_secure_fltcvt },
     { "secure_path", func_secure_path },
     { "secure_env", func_secure_env },

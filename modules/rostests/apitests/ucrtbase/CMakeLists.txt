@@ -282,6 +282,7 @@ list(APPEND SOURCE
     strset_s.c
     intcvt_s.c
     wintcvt_s.c
+    fltcvt_ecvt.c
     secure_fltcvt.c
     secure_path.c
     secure_env.c
