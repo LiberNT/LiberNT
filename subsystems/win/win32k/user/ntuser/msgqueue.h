@@ -128,6 +128,7 @@ enum internal_event_message
 #define POSTEVENT_DAW 4
 #define POSTEVENT_SAW 5
 #define POSTEVENT_NWE 14
+#define POSTEVENT_CMT 0x100
 #define POSTEVENT_NONE 0xFFFF
 
 extern LIST_ENTRY usmList;
