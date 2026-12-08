@@ -2530,6 +2530,12 @@ D3DKMTEnumAdapters2(CONST D3DKMT_ENUMADAPTERS2 *Arguments)
 }
 
 NTSTATUS APIENTRY
+D3DKMTOpenAdapterFromHdc(D3DKMT_OPENADAPTERFROMHDC *Arguments)
+{
+    HOSTRT_GUEST("gdi32.dll", "D3DKMTOpenAdapterFromHdc", "wq", (ULONG64)Arguments);
+}
+
+NTSTATUS APIENTRY
 D3DKMTQueryAdapterInfo(CONST D3DKMT_QUERYADAPTERINFO *Arguments)
 {
     HOSTRT_GUEST("gdi32.dll", "D3DKMTQueryAdapterInfo", "wq", (ULONG64)Arguments);
