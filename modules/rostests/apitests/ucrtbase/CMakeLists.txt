@@ -513,6 +513,7 @@ search_lfind.c
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    time_tz_globals.c
     time_asctime.c
     time_ctime.c
     time_strdate.c

@@ -50,6 +50,7 @@ extern void func_tempname_mktemp(void);
 extern void func_tempname_wmktemp(void);
 extern void func_tempname_tempnam(void);
 extern void func_tempname_tmpnam(void);
+extern void func_time_tz_globals(void);
 extern void func_time_asctime(void);
 extern void func_time_ctime(void);
 extern void func_time_strdate(void);
@@ -1146,6 +1147,7 @@ const struct test winetest_testlist[] =
     { "tempname_wmktemp", func_tempname_wmktemp },
     { "tempname_tempnam", func_tempname_tempnam },
     { "tempname_tmpnam", func_tempname_tmpnam },
+    { "time_tz_globals", func_time_tz_globals },
     { "time_asctime", func_time_asctime },
     { "time_ctime", func_time_ctime },
     { "time_strdate", func_time_strdate },
