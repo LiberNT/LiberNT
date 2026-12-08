@@ -3052,6 +3052,8 @@ NtUserOpenDesktop(
     NTSTATUS Status;
     HDESK Desktop;
 
+    dwDesiredAccess |= DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS;
+
     Status = ObOpenObjectByName(
                  ObjectAttributes,
                  ExDesktopObjectType,
