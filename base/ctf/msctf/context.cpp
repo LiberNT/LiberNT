@@ -46,6 +46,7 @@ public:
     HRESULT Uninitialize();
     HRESULT Cleanup(TfClientId tid);
     HRESULT RequestNotificationLock();
+    HRESULT NotifyLayout();
     HRESULT NotifyTextEdit();
     void AddRange(struct list *entry) { list_add_tail(&m_ranges, entry); }
     HRESULT CheckLock(TfEditCookie ec, BOOL fWrite);
@@ -255,6 +256,9 @@ protected:
     BOOL m_textChanged;
     LONG m_changeStart, m_changeEnd;
     ULONG m_editTransactions;
+    BOOL m_layoutChanged;
+    TfLayoutCode m_layoutCode;
+    TsViewCookie m_layoutView;
     struct list m_ranges;
 
     // kept as separate lists to reduce unnecessary iterations
@@ -312,6 +316,9 @@ CContext::CContext()
     , m_changeStart(0)
     , m_changeEnd(0)
     , m_editTransactions(0)
+    , m_layoutChanged(FALSE)
+    , m_layoutCode(TF_LC_CHANGE)
+    , m_layoutView(0)
 {
     ZeroMemory(&m_documentStatus, sizeof(m_documentStatus));
     list_init(&m_ranges);
@@ -1253,20 +1260,36 @@ STDMETHODIMP CContext::OnLayoutChange(
     }
     if (!m_pITextStoreACP) return E_UNEXPECTED;
     if (list_empty(&m_pTextLayoutSink)) return S_OK;
+    /* FIXME: a second layout change before the read lock is granted replaces the first */
+    m_layoutChanged = TRUE;
+    m_layoutCode = code;
+    m_layoutView = vcView;
+    if (m_lockFlags || m_currentEditSession) return S_OK;
+    HRESULT session;
+    HRESULT hr = m_pITextStoreACP->RequestLock(TS_LF_READ, &session);
+    return FAILED(hr) ? hr : session;
+}
+
+HRESULT CContext::NotifyLayout()
+{
+    assert(m_layoutChanged);
+    assert(m_lockFlags & TS_LF_READ);
+    m_layoutChanged = FALSE;
+    if (!m_pITextStoreACP) return E_UNEXPECTED;
     CSinkSnapshot sinks;
     HRESULT hr = sinks.Capture(&m_pTextLayoutSink);
     if (FAILED(hr)) return hr;
-    ITfContextView *view = new(cicNoThrow) CContextView(this, m_pITextStoreACP, vcView);
+    ITfContextView *view = new(cicNoThrow) CContextView(this, m_pITextStoreACP, m_layoutView);
     if (!view) return E_OUTOFMEMORY;
     for (ULONG i = 0; i < sinks.Count(); ++i)
-        static_cast<ITfTextLayoutSink *>(sinks[i])->OnLayoutChange(this, code, view);
+        static_cast<ITfTextLayoutSink *>(sinks[i])->OnLayoutChange(this, m_layoutCode, view);
     view->Release();
     return S_OK;
 }
 
 HRESULT CContext::RequestNotificationLock()
 {
-    if (m_lockFlags || m_currentEditSession || m_editTransactions) return S_OK;
+    if (m_lockFlags || m_currentEditSession) return S_OK;
     if (list_empty(&m_pTextEditSink))
     {
         m_textChanged = m_selectionChanged = FALSE;
@@ -1367,6 +1390,8 @@ STDMETHODIMP CContext::OnLockGranted(_In_ DWORD dwLockFlags)
 
     if (m_textChanged || m_selectionChanged)
         NotifyTextEdit();
+    if (m_layoutChanged)
+        NotifyLayout();
 
     m_lockFlags = 0;
     if (m_cPending && !m_currentEditSession)
@@ -1385,8 +1410,6 @@ STDMETHODIMP CContext::OnEndEditTransaction()
 {
     if (!m_editTransactions) return E_UNEXPECTED;
     --m_editTransactions;
-    if (!m_editTransactions && (m_textChanged || m_selectionChanged))
-        return RequestNotificationLock();
     return S_OK;
 }
 

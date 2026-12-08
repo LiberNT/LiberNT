@@ -76,7 +76,9 @@ static INT  test_OnPushContext = SINK_UNEXPECTED;
 static INT  test_OnPopContext = SINK_UNEXPECTED;
 static INT  test_KEV_OnSetFocus = SINK_UNEXPECTED;
 static unsigned key_callbacks[4];
-static BOOL check_external_edit;
+enum external_edit_kind { EXTERNAL_EDIT_NONE, EXTERNAL_EDIT_TEXT, EXTERNAL_EDIT_SELECTION };
+static enum external_edit_kind check_external_edit;
+static LONG acp_lock_depth;
 static INT  test_ACP_AdviseSink = SINK_UNEXPECTED;
 static INT  test_ACP_UnadviseSink = SINK_UNEXPECTED;
 static INT  test_ACP_RequestLock = SINK_UNEXPECTED;
@@ -276,7 +278,9 @@ static HRESULT WINAPI TextStoreACP_RequestLock(ITextStoreACP *iface,
 {
     if (winetest_debug > 1) trace("ITextStoreACP::RequestLock(flags %#lx)\n", flags);
     sink_fire_ok(&test_ACP_RequestLock,"TextStoreACP_RequestLock");
+    ++acp_lock_depth;
     *session_hr = ITextStoreACPSink_OnLockGranted(ACPSink, flags);
+    --acp_lock_depth;
     return S_OK;
 }
 static HRESULT WINAPI TextStoreACP_GetStatus(ITextStoreACP *iface,
@@ -1700,14 +1704,16 @@ static HRESULT WINAPI TextEditSink_OnEndEdit(ITfTextEditSink *iface,
         ITfRangeACP *acp = NULL;
         ULONG fetched;
         LONG start, length;
+        BOOL text = check_external_edit == EXTERNAL_EDIT_TEXT;
         HRESULT hr = ITfEditRecord_GetSelectionStatus(pEditRecord, &changed);
-        ok(hr == S_OK && changed, "selection change: %lx/%u\n", hr, changed);
+        ok(hr == S_OK && changed == !text, "selection change: %lx/%u\n", hr, changed);
         hr = ITfEditRecord_GetTextAndPropertyUpdates(pEditRecord, TF_GTP_INCL_TEXT, NULL, 0, &enumeration);
         ok(hr == S_OK, "changed ranges: %lx\n", hr);
         if (enumeration)
         {
+            fetched = 0;
             hr = IEnumTfRanges_Next(enumeration, 1, &range, &fetched);
-            ok(hr == S_OK && fetched == 1, "changed range count: %lx/%lu\n", hr, fetched);
+            ok(hr == (text ? S_OK : S_FALSE) && fetched == (text ? 1 : 0), "changed range count: %lx/%lu\n", hr, fetched);
             if (range)
             {
                 ITfRange_QueryInterface(range, &IID_ITfRangeACP, (void **)&acp);
@@ -2281,6 +2287,7 @@ static HRESULT WINAPI layout_Changed(ITfTextLayoutSink *iface, ITfContext *conte
     RECT rect = {0};
     HRESULT hr;
     ++layout_calls;
+    ok(acp_lock_depth == 1, "layout sink outside the read lock: %ld\n", acp_lock_depth);
     ok(context && view, "missing layout objects\n");
     if (!view) return E_FAIL;
     hr = ITfContextView_GetWnd(view, &window);
@@ -2356,8 +2363,10 @@ static void test_TStoApplicationText(void)
         ok(hr == S_OK, "advise layout: %lx\n", hr);
         if (SUCCEEDED(hr))
         {
+            test_ACP_RequestLock = SINK_EXPECTED;
             hr = ITextStoreACPSink_OnLayoutChange(ACPSink, TS_LC_CHANGE, 19);
             ok(hr == S_OK && layout_calls == 1, "layout event: %lx/%u\n", hr, layout_calls);
+            sink_check_ok(&test_ACP_RequestLock, "layout lock");
             ITfSource_UnadviseSink(source, layout_cookie);
         }
         hr = ITfContext_GetActiveView(cxt, &view);
@@ -2370,19 +2379,25 @@ static void test_TStoApplicationText(void)
             ok(hr == S_OK, "tracked range: %lx\n", hr);
             ITextStoreACPServices_Release(services);
         }
-        ITextStoreACPSink_OnStartEditTransaction(ACPSink);
-        hr = ITextStoreACPSink_OnTextChange(ACPSink, 0, &change);
-        ok(hr == S_OK, "text notification: %lx\n", hr);
-        hr = ITextStoreACPSink_OnSelectionChange(ACPSink);
-        ok(hr == S_OK, "selection notification: %lx\n", hr);
-        check_external_edit = TRUE;
+        hr = ITextStoreACPSink_OnStartEditTransaction(ACPSink);
+        ok(hr == S_OK, "start transaction: %lx\n", hr);
+        check_external_edit = EXTERNAL_EDIT_TEXT;
         test_ACP_RequestLock = SINK_EXPECTED;
         test_OnEndEdit = SINK_EXPECTED;
+        hr = ITextStoreACPSink_OnTextChange(ACPSink, 0, &change);
+        ok(hr == S_OK, "text notification: %lx\n", hr);
+        sink_check_ok(&test_OnEndEdit, "text edit");
+        sink_check_ok(&test_ACP_RequestLock, "text notification lock");
+        check_external_edit = EXTERNAL_EDIT_SELECTION;
+        test_ACP_RequestLock = SINK_EXPECTED;
+        test_OnEndEdit = SINK_EXPECTED;
+        hr = ITextStoreACPSink_OnSelectionChange(ACPSink);
+        ok(hr == S_OK, "selection notification: %lx\n", hr);
+        sink_check_ok(&test_OnEndEdit, "selection edit");
+        sink_check_ok(&test_ACP_RequestLock, "selection notification lock");
+        check_external_edit = EXTERNAL_EDIT_NONE;
         hr = ITextStoreACPSink_OnEndEditTransaction(ACPSink);
         ok(hr == S_OK, "finish transaction: %lx\n", hr);
-        sink_check_ok(&test_OnEndEdit, "external edit");
-        sink_check_ok(&test_ACP_RequestLock, "notification lock");
-        check_external_edit = FALSE;
         if (tracked)
         {
             hr = ITfRangeACP_GetExtent(tracked, &start, &length);
