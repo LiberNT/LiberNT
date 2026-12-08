@@ -3362,7 +3362,8 @@ HRESULT WINAPI D3DXLoadSkinMeshFromXof(struct ID3DXFileData *filedata, DWORD opt
         if (effects_out)
             *effects_out = NULL;
         *mesh_out = NULL;
-        hr = D3D_OK;
+        skin_info_out = NULL;
+        hr = D3DXERR_LOADEDMESHASNODATA;
         goto cleanup;
     }
 
@@ -3680,6 +3681,8 @@ static HRESULT load_mesh_container(struct ID3DXFileData *filedata, DWORD options
     hr = D3DXLoadSkinMeshFromXof(filedata, options, device,
             &adjacency, &materials, &effects, &num_materials,
             &skin_info, &mesh_data.pMesh);
+    if (hr == D3DXERR_LOADEDMESHASNODATA)
+        hr = D3D_OK;
     if (FAILED(hr)) return hr;
 
     hr = filedata_get_name(filedata, &name);
@@ -4101,6 +4104,8 @@ static HRESULT parse_frame(struct ID3DXFileData *filedata, DWORD options, struct
                     (provide_flags & PROVIDE_ADJACENCY) ? &container->adjacency : NULL,
                     (provide_flags & PROVIDE_MATERIALS) ? &container->materials : NULL,
                     NULL, &container->num_materials, NULL, &container->mesh);
+            if (hr == D3DXERR_LOADEDMESHASNODATA)
+                hr = D3D_OK;
 
             if (container->mesh)
             {
@@ -4203,6 +4208,8 @@ HRESULT WINAPI D3DXLoadMeshFromXInMemory(const void *memory, DWORD memory_size, 
                         (provide_flags & PROVIDE_ADJACENCY) ? &container_ptr->adjacency : NULL,
                         (provide_flags & PROVIDE_MATERIALS) ? &container_ptr->materials : NULL,
                         NULL, &container_ptr->num_materials, NULL, &container_ptr->mesh);
+                if (hr == D3DXERR_LOADEDMESHASNODATA)
+                    hr = D3D_OK;
                 if (container_ptr->mesh)
                 {
                     list_add_tail(&container_list, &container_ptr->entry);
