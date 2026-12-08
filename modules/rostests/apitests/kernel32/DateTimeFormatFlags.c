@@ -834,6 +834,114 @@ static void TestJapaneseCalendarMetadata(void)
     ok(Count == 1, "Expected one Japanese era month-day picture, got %u.\n", Count);
 }
 
+struct japanese_gregorian_pictures
+{
+    const WCHAR *const *Pictures;
+    unsigned int Count, Index;
+};
+
+static BOOL CALLBACK CheckJapaneseGregorianPicture(LPWSTR Picture, CALID Calendar, LPARAM Param)
+{
+    struct japanese_gregorian_pictures *Context = (void *)Param;
+
+    if (Calendar == CAL_GREGORIAN)
+    {
+        if (Context->Index < Context->Count)
+            ok(!wcscmp(Picture, Context->Pictures[Context->Index]),
+               "Gregorian picture %u was %s, expected %s.\n", Context->Index,
+               wine_dbgstr_w(Picture), wine_dbgstr_w(Context->Pictures[Context->Index]));
+        Context->Index++;
+    }
+    return TRUE;
+}
+
+static void TestJapaneseGregorianPictures(void)
+{
+    static const SYSTEMTIME Date = {2024, 4, 0, 7, 0, 0, 0, 0};
+    static const WCHAR *const ShortDate[] =
+    {
+        L"yyyy/MM/dd",
+        L"yy/MM/dd",
+        L"yy/M/d",
+        L"yyyy/M/d",
+        L"yyyy-MM-dd",
+    };
+    static const WCHAR *const LongDate[] =
+    {
+        L"yyyy'\x5e74'M'\x6708'd'\x65e5'",
+        L"yyyy'\x5e74'MM'\x6708'dd'\x65e5'",
+        L"yyyy'\x5e74'M'\x6708'd'\x65e5 'dddd",
+        L"yyyy'\x5e74'MM'\x6708'dd'\x65e5 'dddd",
+        L"yyyy'\x5e74'MMM'\x6708'd'\x65e5'",
+        L"yyyy'\x5e74'MMM'\x6708'd'\x65e5 'dddd",
+        L"yyyy'\x5e74'MMMMd'\x65e5'",
+        L"yyyy'\x5e74'MMMMd'\x65e5 'dddd",
+    };
+    static const WCHAR *const YearMonth[] =
+    {
+        L"yyyy'\x5e74'M'\x6708'",
+        L"yyyy'\x5e74'MMM'\x6708'",
+        L"yyyy'\x5e74'MMMM",
+    };
+    static const WCHAR *const MonthDay[] =
+    {
+        L"M\x6708" L"d\x65e5",
+        L"MMMMd\x65e5",
+        L"M/d",
+    };
+    static const struct
+    {
+        DWORD Flags;
+        CALTYPE CalendarType;
+        LCTYPE LocaleType;
+        const WCHAR *const *Pictures;
+        unsigned int Count;
+    }
+    Cases[] =
+    {
+        {DATE_SHORTDATE, CAL_SSHORTDATE, LOCALE_SSHORTDATE, ShortDate, ARRAYSIZE(ShortDate)},
+        {DATE_LONGDATE, CAL_SLONGDATE, LOCALE_SLONGDATE, LongDate, ARRAYSIZE(LongDate)},
+        {DATE_YEARMONTH, CAL_SYEARMONTH, LOCALE_SYEARMONTH, YearMonth, ARRAYSIZE(YearMonth)},
+        {DATE_MONTHDAY, CAL_SMONTHDAY, LOCALE_SMONTHDAY, MonthDay, ARRAYSIZE(MonthDay)},
+    };
+    WCHAR Buffer[64];
+    CHAR Ansi[64];
+    unsigned int i;
+    const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
+    int Ret;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Ret = GetCalendarInfoEx(L"ja-JP", CAL_GREGORIAN, NULL, Cases[i].CalendarType | CAL_NOUSEROVERRIDE,
+                                Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Ret > 0 && !wcscmp(Buffer, Cases[i].Pictures[0]), "Gregorian calendar picture %u was %s.\n",
+           i, Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+        Ret = GetLocaleInfoEx(L"ja-JP", Cases[i].LocaleType | LOCALE_NOUSEROVERRIDE, Buffer, ARRAYSIZE(Buffer));
+        ok(Ret > 0 && !wcscmp(Buffer, Cases[i].Pictures[0]), "Gregorian locale picture %u was %s.\n",
+           i, Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+
+        if (GetUserDefaultLCID() != Japanese)
+        {
+            struct japanese_gregorian_pictures Context = {Cases[i].Pictures, Cases[i].Count, 0};
+            BOOL Result = EnumDateFormatsExEx(CheckJapaneseGregorianPicture, L"ja-JP", Cases[i].Flags,
+                                             (LPARAM)&Context);
+            ok(Result && Context.Index == Cases[i].Count, "Found %u Gregorian pictures for style %#lx, expected %u.\n",
+               Context.Index, Cases[i].Flags, Cases[i].Count);
+        }
+    }
+
+    Ret = GetDateFormatEx(L"ja-JP", DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE, &Date, NULL, Buffer,
+                          ARRAYSIZE(Buffer), NULL);
+    ok(Ret > 0 && !wcscmp(Buffer, L"2024/04/07"), "GetDateFormatEx gave %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    Ret = GetDateFormatW(Japanese, DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE, &Date, NULL, Buffer, ARRAYSIZE(Buffer));
+    ok(Ret > 0 && !wcscmp(Buffer, L"2024/04/07"), "GetDateFormatW gave %s.\n",
+       Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    Ret = GetDateFormatA(Japanese, DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE, &Date, NULL, Ansi, ARRAYSIZE(Ansi));
+    ok(Ret > 0 && !strcmp(Ansi, "2024/04/07"), "GetDateFormatA gave %s.\n",
+       Ret > 0 ? wine_dbgstr_a(Ansi) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -896,6 +1004,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestJapaneseGregorianPictures();
 }
 
 static void TestDateFormatBufferSize(void)
