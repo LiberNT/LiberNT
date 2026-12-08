@@ -182,6 +182,47 @@ static void TestTearingPresents(struct d3d12_test_context *context, IDXGIFactory
     DestroyWindow(window);
 }
 
+static void TestLatencyWaitsForFrame(struct d3d12_test_context *context, IDXGIFactory2 *factory, HWND window)
+{
+    IDXGISwapChain3 *chain;
+    ID3D12Fence *gate = NULL;
+    HANDLE latency;
+    UINT available = 0;
+    DWORD wait;
+    HRESULT hr;
+
+    chain = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+    if (!chain)
+        return;
+    latency = chain->GetFrameLatencyWaitableObject();
+    ok(latency != NULL, "GetFrameLatencyWaitableObject returned NULL\n");
+    hr = context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), reinterpret_cast<void **>(&gate));
+    ok(hr == S_OK && gate, "CreateFence: %#lx\n", hr);
+    if (latency && gate)
+    {
+        while (available < DXGI_MAX_SWAP_CHAIN_BUFFERS && WaitForSingleObject(latency, 0) == WAIT_OBJECT_0)
+            ++available;
+        ok(available && available < DXGI_MAX_SWAP_CHAIN_BUFFERS, "%u frames of latency before the first present\n",
+           available);
+        hr = context->queue->Wait(gate, 1);
+        ok(hr == S_OK, "Wait: %#lx\n", hr);
+        hr = chain->Present(0, 0);
+        ok(hr == S_OK, "Present behind an unsignaled fence: %#lx\n", hr);
+        wait = WaitForSingleObject(latency, 0);
+        ok(wait == WAIT_TIMEOUT, "The frame latency object was released before the frame's queue work ran: %#lx\n",
+           wait);
+        hr = gate->Signal(1);
+        ok(hr == S_OK, "Signal: %#lx\n", hr);
+        wait = WaitForSingleObject(latency, D3D12_TEST_WAIT);
+        ok(wait == WAIT_OBJECT_0, "The frame latency object was not released once the frame's queue work ran: %#lx\n",
+           wait);
+        d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT);
+    }
+    if (gate) gate->Release();
+    if (latency) CloseHandle(latency);
+    chain->Release();
+}
+
 START_TEST(swapchain)
 {
     struct d3d12_test_context context;
@@ -252,6 +293,8 @@ START_TEST(swapchain)
         chain->Release();
     }
     if (chain1) chain1->Release();
+    if (factory && window)
+        TestLatencyWaitsForFrame(&context, factory, window);
     if (factory && screen)
         TestTearingPresents(&context, factory, screen);
     if (screen) ReleaseDC(NULL, screen);
