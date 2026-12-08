@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_CallerDC(void);
 extern void func_ContextMenu(void);
 extern void func_EditStyle(void);
 extern void func_ExtendedClasses(void);
@@ -15,6 +16,7 @@ extern void func_Zoom(void);
 
 const struct test winetest_testlist[] =
 {
+    { "CallerDC", func_CallerDC },
     { "ContextMenu", func_ContextMenu },
     { "EditStyle", func_EditStyle },
     { "ExtendedClasses", func_ExtendedClasses },
