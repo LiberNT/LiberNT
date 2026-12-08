@@ -332,6 +332,7 @@ list(APPEND SOURCE
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    lowio_pipe_create.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
