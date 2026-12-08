@@ -1,0 +1,48 @@
+;
+; PROJECT:     LiberNT API tests
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Binds WinUSB to the QEMU usb-tablet for winusb_apitest ShortQueue
+; COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+;
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = USBDevice
+ClassGuid   = {88BAE032-5A81-49F0-BC3D-A4FF138216D6}
+Provider    = %LiberNT%
+DriverVer   = 12/08/2026,1.0.0.0
+CatalogFile = winusb_tablet.cat
+
+[Manufacturer]
+%Qemu% = QemuDevices,NTx86,NTamd64,NTarm64,NTRISCV64
+
+[QemuDevices.NTx86]
+%Tablet.DeviceDesc% = Tablet, USB\VID_0627&PID_0001
+
+[QemuDevices.NTamd64]
+%Tablet.DeviceDesc% = Tablet, USB\VID_0627&PID_0001
+
+[QemuDevices.NTarm64]
+%Tablet.DeviceDesc% = Tablet, USB\VID_0627&PID_0001
+
+[QemuDevices.NTRISCV64]
+%Tablet.DeviceDesc% = Tablet, USB\VID_0627&PID_0001
+
+[Tablet.NT]
+Include = winusb.inf
+Needs   = WINUSB.NT
+
+[Tablet.NT.Services]
+Include = winusb.inf
+Needs   = WINUSB.NT.Services
+
+[Tablet.NT.HW]
+AddReg = Tablet_AddReg
+
+[Tablet_AddReg]
+HKR,,DeviceInterfaceGUIDs,0x10000,"{5d4a3d8e-91f2-4c6b-8e1a-7b2c3d4e5f62}"
+
+[Strings]
+LiberNT = "LiberNT Project"
+Qemu = "QEMU"
+Tablet.DeviceDesc = "QEMU USB Tablet (WinUSB test)"

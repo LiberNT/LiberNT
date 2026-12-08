@@ -3473,22 +3473,21 @@ USBPORT_MiniportCompleteTransfer(IN PVOID MiniPortExtension,
     }
 
     SplitHead = &ParentTransfer->SplitTransfersList;
-    Entry = SplitHead->Flink;
 
-    while (Entry && !IsListEmpty(SplitHead))
+    for (Entry = SplitHead->Flink; Entry != SplitHead; Entry = Entry->Flink)
     {
         SplitTransfer = CONTAINING_RECORD(Entry,
                                           USBPORT_TRANSFER,
                                           SplitLink);
 
-        if (!(SplitTransfer->Flags & TRANSFER_FLAG_SUBMITED))
-        {
-            DPRINT_CORE("USBPORT_MiniportCompleteTransfer: SplitTransfer->Flags - %X\n",
-                    SplitTransfer->Flags);
-            //Add TRANSFER_FLAG_xxx
-        }
+        ASSERT(SplitTransfer->ParentTransfer == ParentTransfer);
 
-        Entry = Entry->Flink;
+        if (SplitTransfer != Transfer &&
+            !(SplitTransfer->Flags & (TRANSFER_FLAG_SUBMITED | TRANSFER_FLAG_COMPLETED)))
+        {
+            ASSERT(SplitTransfer->CompletedTransferLen == 0);
+            USBPORT_QueueDoneTransfer(SplitTransfer, USBD_STATUS_SUCCESS, TRUE);
+        }
     }
 
     KeReleaseSpinLock(&ParentTransfer->TransferSpinLock, OldIrql);
