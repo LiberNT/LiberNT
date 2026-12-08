@@ -50,6 +50,7 @@ extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_legacy_atoflt(void);
 extern void func_legacy_atodbl(void);
+extern void func_legacy_atoldbl(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -402,6 +403,7 @@ const struct test winetest_testlist[] =
     { "startup_environment", func_startup_environment },
     { "legacy_atoflt", func_legacy_atoflt },
     { "legacy_atodbl", func_legacy_atodbl },
+    { "legacy_atoldbl", func_legacy_atoldbl },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
