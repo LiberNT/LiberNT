@@ -1,7 +1,7 @@
 # Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-add_executable(dwmstack_apitest caption_cache.c client_format.c composition_info.c dwmstack.c dwm_restart.c event_poll.c gpu_retry.c idle_cost.c idle_update.c mode_switch.c motion_cost.c monitor_power.c opaque_layers.c present_cost.c own_caption_bounds.c pointer_image.c remote_materials.c resize_frames.c scene_cache.c
+add_executable(dwmstack_apitest caption_cache.c client_format.c composition_info.c dcomp_detach.c dwmstack.c dwm_restart.c event_poll.c gpu_retry.c idle_cost.c idle_update.c mode_switch.c motion_cost.c monitor_power.c opaque_layers.c present_cost.c own_caption_bounds.c pointer_image.c remote_materials.c resize_frames.c scene_cache.c
                ${REACTOS_SOURCE_DIR}/base/system/dwm/settings.c ${REACTOS_SOURCE_DIR}/base/system/dwm/compinfo.c testlist.c)
 set_module_type(dwmstack_apitest win32cui)
 add_dependencies(dwmstack_apitest d3d_idl_headers)

@@ -15,6 +15,7 @@
 #include <libernt/ntdcomp.h>
 
 #include "visualtree.h"
+#include "dcompdetach.h"
 
 extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 
@@ -560,8 +561,8 @@ void ApplyTargetDetached(const DWM_DCOMP_TARGET_DETACHED_RECORD *Rec)
         {
             DCompResource *Res = &Ch->Resources[r];
             if (Res->Type == DCOMP_RESOURCE_HWND_TARGET &&
-                ((Rec->BindingId != 0 && Res->TargetBindingId == Rec->BindingId) ||
-                 (Rec->Window != 0 && Res->TargetWindow == Rec->Window && Res->TargetTopmost == Rec->Topmost)))
+                DwmDCompDetachMatches(Rec->BindingId, Rec->Window, Rec->Topmost,
+                                      Res->TargetBindingId, Res->TargetWindow, Res->TargetTopmost))
             {
                 Res->TargetDetached = TRUE;
                 Res->TargetWindow = 0;
