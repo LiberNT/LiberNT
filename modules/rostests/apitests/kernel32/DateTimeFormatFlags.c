@@ -1459,6 +1459,50 @@ static void TestCalendarEraLabels(void)
     }
 }
 
+static void TestEnglishGregorianEraPictures(void)
+{
+    static const struct
+    {
+        const WCHAR *Name;
+        LCID Id;
+    } Locales[] = {{L"en-US", 0x0409}, {L"en", 0x0009}, {L"en-GB", 0x0809}};
+    static const struct
+    {
+        const WCHAR *Wide;
+        const CHAR *Ansi;
+        const WCHAR *ExpectedWide;
+        const CHAR *ExpectedAnsi;
+    } Pictures[] =
+    {
+        {L"g yyyy/MM/dd", "g yyyy/MM/dd", L"A.D. 2024/04/07", "A.D. 2024/04/07"},
+        {L"gg yyyy/MM/dd", "gg yyyy/MM/dd", L"A.D. 2024/04/07", "A.D. 2024/04/07"},
+        {L"'g' yyyy/MM/dd", "'g' yyyy/MM/dd", L"g 2024/04/07", "g 2024/04/07"},
+        {L"yyyy/MM/dd", "yyyy/MM/dd", L"2024/04/07", "2024/04/07"},
+    };
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    WCHAR Wide[32];
+    CHAR Ansi[32];
+    unsigned int i, j;
+    INT Ret;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    for (j = 0; j < ARRAYSIZE(Pictures); ++j)
+    {
+        INT WideSize = wcslen(Pictures[j].ExpectedWide) + 1;
+        INT AnsiSize = strlen(Pictures[j].ExpectedAnsi) + 1;
+
+        Ret = GetDateFormatEx(Locales[i].Name, 0, &Date, Pictures[j].Wide, Wide, ARRAYSIZE(Wide), NULL);
+        ok(Ret == WideSize && !wcscmp(Wide, Pictures[j].ExpectedWide),
+           "Named English picture %u/%u returned %d and %s.\n", i, j, Ret, Ret > 0 ? wine_dbgstr_w(Wide) : "(none)");
+        Ret = GetDateFormatW(Locales[i].Id, 0, &Date, Pictures[j].Wide, Wide, ARRAYSIZE(Wide));
+        ok(Ret == WideSize && !wcscmp(Wide, Pictures[j].ExpectedWide),
+           "Wide English picture %u/%u returned %d and %s.\n", i, j, Ret, Ret > 0 ? wine_dbgstr_w(Wide) : "(none)");
+        Ret = GetDateFormatA(Locales[i].Id, 0, &Date, Pictures[j].Ansi, Ansi, ARRAYSIZE(Ansi));
+        ok(Ret == AnsiSize && !strcmp(Ansi, Pictures[j].ExpectedAnsi),
+           "ANSI English picture %u/%u returned %d and %s.\n", i, j, Ret, Ret > 0 ? Ansi : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1521,6 +1565,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestEnglishGregorianEraPictures();
     TestCalendarEraLabels();
     TestCalendarEraEnumeration();
     TestEnglishPicturesForAnotherUserLocale();
