@@ -10,6 +10,12 @@ list(APPEND SOURCE
     reactos/asf_parser.c
     reactos/main.c)
 
+if(FFMPEG_ROOT)
+    list(APPEND SOURCE reactos/asf_decoder.c)
+else()
+    list(APPEND SOURCE reactos/asf_decoder_stubs.c)
+endif()
+
 add_library(winegstreamer MODULE
     ${SOURCE}
     reactos/rsrc.rc
@@ -21,5 +27,9 @@ set_module_type(winegstreamer win32dll)
 target_link_libraries(winegstreamer strmbase strmiids dxguid uuid wine wine_dll_register ${PSEH_LIB})
 add_importlibs(winegstreamer advapi32 msvfw32 ole32 oleaut32 user32 winmm msvcrt kernel32 ntdll)
 add_dependencies(winegstreamer dxsdk wineheaders)
+if(FFMPEG_ROOT)
+    target_include_directories(winegstreamer PRIVATE "${FFMPEG_ROOT}/include")
+    add_dependencies(winegstreamer ffmpeg)
+endif()
 add_cd_file(TARGET winegstreamer DESTINATION reactos/system32 FOR all)
 set_wine_module_FIXME(winegstreamer)

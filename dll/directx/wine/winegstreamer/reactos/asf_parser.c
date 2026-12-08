@@ -7,6 +7,7 @@
 
 #include "gst_private.h"
 #include "asf.h"
+#include "asf_decoder.h"
 #include "ks.h"
 #include "ksmedia.h"
 #include "wine/list.h"
@@ -45,6 +46,7 @@ struct asf_parser_stream
     struct wg_format codec_format;
     struct wg_format decoded_format;
     struct wg_format enabled_format;
+    struct asf_decoder *decoder;
     DWORD audio_bytes_per_sec;
     BOOL enabled;
     BOOL eos;
@@ -402,8 +404,8 @@ static BOOL stream_produces_buffers(const struct asf_parser_stream *stream)
                 && codec->u.audio.channels == format->u.audio.channels
                 && codec->u.audio.rate == format->u.audio.rate;
 
-    /* TODO: decode compressed streams and convert raw ones to the requested output format */
-    return FALSE;
+    /* TODO: convert raw streams to the requested output format */
+    return !!stream->decoder;
 }
 
 static void reset_object(struct asf_media_object *object)
@@ -422,6 +424,56 @@ static void flush_stream(struct asf_parser_stream *stream)
         free(buffer);
     }
     reset_object(&stream->object);
+    if (stream->decoder)
+        asf_decoder_flush(stream->decoder);
+}
+
+static void destroy_decoder(struct asf_parser_stream *stream)
+{
+    asf_decoder_destroy(stream->decoder);
+    stream->decoder = NULL;
+}
+
+static void update_decoder(struct asf_parser_stream *stream)
+{
+    const struct wg_format *codec = &stream->codec_format;
+    HRESULT hr;
+
+    destroy_decoder(stream);
+    if (stream->parser->output_compressed || !stream->enabled)
+        return;
+    if (codec->major_type != WG_MAJOR_TYPE_VIDEO_WMV && codec->major_type != WG_MAJOR_TYPE_AUDIO_WMA)
+        return;
+    if (FAILED(hr = asf_decoder_create(codec, &stream->enabled_format, &stream->decoder)))
+        WARN("Cannot decode stream %u, hr %#lx.\n", stream->props->number, hr);
+}
+
+static struct asf_buffer *decode_buffer(struct asf_parser_stream *stream, struct asf_buffer *compressed)
+{
+    struct asf_buffer *buffer;
+    DWORD size;
+    BYTE *data;
+    HRESULT hr;
+
+    if (FAILED(hr = asf_decoder_decode(stream->decoder, compressed->data, compressed->size, &data, &size)))
+    {
+        WARN("Failed to decode %lu bytes of stream %u, hr %#lx.\n", compressed->size, stream->props->number, hr);
+        return NULL;
+    }
+    if (!size)
+        return NULL;
+    if (!(buffer = malloc(offsetof(struct asf_buffer, data[size]))))
+    {
+        ERR("Failed to allocate %lu bytes.\n", size);
+        free(data);
+        return NULL;
+    }
+    *buffer = *compressed;
+    buffer->size = size;
+    buffer->delta = FALSE;
+    memcpy(buffer->data, data, size);
+    free(data);
+    return buffer;
 }
 
 static void descramble_audio_spread(const struct asf_stream_props *props, BYTE *data, DWORD size)
@@ -493,6 +545,16 @@ static void queue_object(struct asf_parser_stream *stream, const BYTE *data, DWO
 
     if (stream->props->kind == ASF_STREAM_AUDIO && stream->props->spread_span > 1)
         descramble_audio_spread(stream->props, buffer->data, size);
+
+    if (stream->decoder && !parser->output_compressed)
+    {
+        struct asf_buffer *decoded = decode_buffer(stream, buffer);
+
+        free(buffer);
+        if (!decoded)
+            return;
+        buffer = decoded;
+    }
 
     list_add_tail(&stream->queue, &buffer->entry);
 }
@@ -722,7 +784,10 @@ void wg_parser_disconnect(wg_parser_t handle)
 
     EnterCriticalSection(&parser->cs);
     for (i = 0; i < parser->stream_count; ++i)
+    {
         flush_stream(&parser->streams[i]);
+        destroy_decoder(&parser->streams[i]);
+    }
     free(parser->streams);
     parser->streams = NULL;
     parser->stream_count = 0;
@@ -767,10 +832,14 @@ void wg_parser_stream_enable(wg_parser_stream_t handle, const struct wg_format *
     struct asf_parser *parser = stream->parser;
 
     EnterCriticalSection(&parser->cs);
-    if (stream->enabled && memcmp(&stream->enabled_format, format, sizeof(*format)))
-        flush_stream(stream);
-    stream->enabled = TRUE;
-    stream->enabled_format = *format;
+    if (!stream->enabled || memcmp(&stream->enabled_format, format, sizeof(*format)))
+    {
+        if (stream->enabled)
+            flush_stream(stream);
+        stream->enabled = TRUE;
+        stream->enabled_format = *format;
+        update_decoder(stream);
+    }
     LeaveCriticalSection(&parser->cs);
 }
 
@@ -782,6 +851,7 @@ void wg_parser_stream_disable(wg_parser_stream_t handle)
     EnterCriticalSection(&parser->cs);
     stream->enabled = FALSE;
     flush_stream(stream);
+    destroy_decoder(stream);
     LeaveCriticalSection(&parser->cs);
 }
 
