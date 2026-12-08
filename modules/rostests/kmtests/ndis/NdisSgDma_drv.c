@@ -201,6 +201,27 @@ NdisSgLineDpc(
 }
 
 /* Two messages queue their DPC on one processor before either runs: each message has its own DPC there */
+/* Bit 0: every message goes to message 0's processors, bit 1: to its address, bit 2: data counting up from its data */
+static
+ULONG
+NdisSgMessageShared(
+    _In_ PIO_INTERRUPT_MESSAGE_INFO Table)
+{
+    ULONG Shared = 7;
+    ULONG Message;
+
+    for (Message = 1; Message < Table->MessageCount; ++Message)
+    {
+        if (Table->MessageInfo[Message].TargetProcessorSet != Table->MessageInfo[0].TargetProcessorSet)
+            Shared &= ~1UL;
+        if (Table->MessageInfo[Message].MessageAddress.QuadPart != Table->MessageInfo[0].MessageAddress.QuadPart)
+            Shared &= ~2UL;
+        if (Table->MessageInfo[Message].MessageData != Table->MessageInfo[0].MessageData + Message)
+            Shared &= ~4UL;
+    }
+    return Shared;
+}
+
 static
 NDIS_STATUS
 NdisSgQueueMessageDpcs(
@@ -230,6 +251,8 @@ NdisSgQueueMessageDpcs(
         return Status;
     NdisSgWrite(L"MessageType", Interrupt.InterruptType);
     NdisSgWrite(L"MessageCount", Interrupt.MessageInfoTable ? Interrupt.MessageInfoTable->MessageCount : 0);
+    if (Interrupt.MessageInfoTable)
+        NdisSgWrite(L"MessageShared", NdisSgMessageShared(Interrupt.MessageInfoTable));
     if (Interrupt.InterruptType == NDIS_CONNECT_MESSAGE_BASED && Interrupt.MessageInfoTable &&
         Interrupt.MessageInfoTable->MessageCount >= 2)
     {
