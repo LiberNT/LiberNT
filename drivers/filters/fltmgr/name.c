@@ -972,7 +972,7 @@ FltParseFileName(
     }
     if (Stream != NULL)
     {
-        Stream->Buffer = FileName->Buffer + End;
+        Stream->Buffer = Count != End ? FileName->Buffer + End : NULL;
         Stream->Length = Stream->MaximumLength = (Count - End) * sizeof(WCHAR);
     }
     if (Extension != NULL)
