@@ -51,6 +51,7 @@ extern void func_startup_environment(void);
 extern void func_runtime_fmode(void);
 extern void func_runtime_maxstdio(void);
 extern void func_runtime_printf_count(void);
+extern void func_runtime_new_handler(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -404,6 +405,7 @@ const struct test winetest_testlist[] =
     { "runtime_fmode", func_runtime_fmode },
     { "runtime_maxstdio", func_runtime_maxstdio },
     { "runtime_printf_count", func_runtime_printf_count },
+    { "runtime_new_handler", func_runtime_new_handler },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
