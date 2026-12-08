@@ -26,6 +26,7 @@ list(APPEND SOURCE
     startup_argv_config.c
     startup_environment.c
     fpclass_classify.c
+    fpclass_finite.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
