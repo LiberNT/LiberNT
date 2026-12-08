@@ -609,7 +609,7 @@ IopAllocateMessageBlock(
     Status = HalpGetMessageRoutingInfo(RoutingInfo);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* TODO: the tokens of an MSI block with several messages are unmeasured; one token per message, counting down, is assumed */
+    /* TODO: whether an MSI block reserves one token per message is unmeasured; MSI-X messages take one each, counting down */
     if (!IopClaimMessageTokens(MessageCount, RoutingInfo->Vector, Token))
     {
         IopReleaseHalMessageVectors(RoutingInfo->Vector, MessageCount);

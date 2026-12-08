@@ -222,6 +222,33 @@ NdisSgMessageShared(
     return Shared;
 }
 
+/* Records the first raw message interrupt the device was given and how many raw message descriptors it has */
+static
+VOID
+NdisSgRecordRawMessages(
+    _In_ NDIS_HANDLE MiniportAdapterHandle)
+{
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    PCM_RESOURCE_LIST Raw = NULL, Translated = NULL;
+    ULONG Index, Descriptors = 0;
+
+    NdisMGetDeviceProperty(MiniportAdapterHandle, NULL, NULL, NULL, &Raw, &Translated);
+    if (Raw == NULL || Raw->Count == 0)
+        return;
+    for (Index = 0; Index < Raw->List[0].PartialResourceList.Count; ++Index)
+    {
+        Descriptor = &Raw->List[0].PartialResourceList.PartialDescriptors[Index];
+        if (Descriptor->Type != CmResourceTypeInterrupt || !(Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            continue;
+        if (Descriptors++ == 0)
+        {
+            NdisSgWrite(L"MessageRawVector", Descriptor->u.MessageInterrupt.Raw.Vector);
+            NdisSgWrite(L"MessageRawCount", Descriptor->u.MessageInterrupt.Raw.MessageCount);
+        }
+    }
+    NdisSgWrite(L"MessageRawDescriptors", Descriptors);
+}
+
 static
 NDIS_STATUS
 NdisSgQueueMessageDpcs(
@@ -250,6 +277,7 @@ NdisSgQueueMessageDpcs(
     if (Status != NDIS_STATUS_SUCCESS)
         return Status;
     NdisSgWrite(L"MessageType", Interrupt.InterruptType);
+    NdisSgRecordRawMessages(MiniportAdapterHandle);
     NdisSgWrite(L"MessageCount", Interrupt.MessageInfoTable ? Interrupt.MessageInfoTable->MessageCount : 0);
     if (Interrupt.MessageInfoTable)
         NdisSgWrite(L"MessageShared", NdisSgMessageShared(Interrupt.MessageInfoTable));
