@@ -551,7 +551,7 @@ START_TEST(IoAffinityPolicy)
     CheckDestinations("default with an override", Messages, DestinationsRotate, 0);
 
     Policy = IrqPolicySpecifiedProcessors;
-    Override = (KAFFINITY)1 << 2;
+    Override = ~ActiveProcessors() & (ActiveProcessors() + 1);
     SetPolicy(InstanceId, TRUE, &Policy, &Override);
     Started = RestartController(InstanceId, &Problem);
     ok(Started, "absent processor: the controller did not start (problem %lu)\n", Problem);
