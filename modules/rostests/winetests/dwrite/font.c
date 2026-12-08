@@ -6258,6 +6258,8 @@ static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFac
         {0xe000, 48.64f, 0.03125f, 0.03125f, {15, -10, 16, -9}, {0, 0, 0}, FALSE, NULL},
         {0xe000, 11.25f, 0.0f, -0.375f, {4, -2, 5, -1}, {255, 213, 128}, FALSE, &scale_xy},
         {0xe000, 16.0f, 0.375f, 0.375f, {5, -2, 6, -1}, {255, 170, 85}, FALSE, &scale_y},
+        {0xe000, 66.665367f, 0.0f, 0.5f, {18, -26, 19, -25}, {255, 255, 255}, TRUE, NULL},
+        {0xe000, 68.0f, 0.0f, 0.5f, {20, -1, 21, 0}, {128, 43, 0}, TRUE, NULL},
     },
     rectangles[] =
     {

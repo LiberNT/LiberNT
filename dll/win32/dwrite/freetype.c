@@ -1111,6 +1111,12 @@ static BOOL use_cff_cleartype(unsigned int sampling, unsigned int formats, BOOL 
              transform->m11 > 0.0f && isfinite(transform->m11) && transform->m22 > 0.0f && isfinite(transform->m22)));
 }
 
+static BOOL use_cff_cleartype_area(struct dwrite_sample_grid grid, BOOL cff_cleartype, float emsize)
+{
+    return cff_cleartype && grid.vertical == CLEARTYPE_NATURAL_VERTICAL_SAMPLES &&
+            (double)emsize * grid.horizontal * 64.0 + 0.5 >= 400.0 * 64.0;
+}
+
 static BOOL prepare_sampled_glyph(FT_Glyph glyph, float offset_x, float offset_y,
         struct dwrite_sample_grid grid, BOOL run, BOOL cff_origin, BOOL cff_cleartype, BOOL prescaled,
         unsigned int *phase)
@@ -1255,17 +1261,27 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
     bottom = -(LONGLONG)bbox.yMin;
     if (cff_cleartype)
     {
-        left = 64ll * grid.vertical * floor_divide(round_subpixel(left), grid.vertical) + x_phase * 64;
-        right = -64ll * grid.vertical * floor_divide(-round_subpixel(right), grid.vertical) + x_phase * 64;
-        if (grid.vertical == CLEARTYPE_NATURAL_VERTICAL_SAMPLES)
+        if (use_cff_cleartype_area(grid, cff_cleartype, params->emsize * (transformed ? params->m.m11 : 1.0f)))
         {
-            top = 64ll * floor_divide(top + 31, 64);
-            bottom = 64ll * floor_divide(bottom + 31, 64);
+            left = 64ll * floor_divide(left, 64) + x_phase * 64;
+            right = -64ll * floor_divide(-right, 64) + x_phase * 64;
+            top = 64ll * floor_divide(top, 64);
+            bottom = -64ll * floor_divide(-bottom, 64);
         }
         else
         {
-            top = round_subpixel(top) * 64;
-            bottom = round_subpixel(bottom) * 64;
+            left = 64ll * grid.vertical * floor_divide(round_subpixel(left), grid.vertical) + x_phase * 64;
+            right = -64ll * grid.vertical * floor_divide(-round_subpixel(right), grid.vertical) + x_phase * 64;
+            if (grid.vertical == CLEARTYPE_NATURAL_VERTICAL_SAMPLES)
+            {
+                top = 64ll * floor_divide(top + 31, 64);
+                bottom = 64ll * floor_divide(bottom + 31, 64);
+            }
+            else
+            {
+                top = round_subpixel(top) * 64;
+                bottom = round_subpixel(bottom) * 64;
+            }
         }
         x_phase = 0;
         if (darkening > 0)
@@ -1576,9 +1592,11 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     const RECT *bbox = &params->bbox;
     struct dwrite_sample_grid grid = dwrite_get_sample_grid(params->sampling);
     BOOL monochrome = grid.grayscale || cff_cleartype;
+    BOOL area_coverage = use_cff_cleartype_area(grid, cff_cleartype,
+            params->emsize * (transformed ? params->m.m11 : 1.0f));
     LONGLONG dx = ((LONGLONG)grid.padding - (LONGLONG)bbox->left * grid.horizontal) * 64 +
-            (cff_cleartype && grid.vertical == CLEARTYPE_NATURAL_VERTICAL_SAMPLES);
-    LONGLONG dy = (LONGLONG)bbox->bottom * grid.vertical * 64 + cff_cleartype;
+            (cff_cleartype && !area_coverage && grid.vertical == CLEARTYPE_NATURAL_VERTICAL_SAMPLES);
+    LONGLONG dy = (LONGLONG)bbox->bottom * grid.vertical * 64 + (cff_cleartype && !area_coverage);
     FT_Outline *outline;
     FT_Bitmap bitmap = {0};
     unsigned int y, phase = 0, y_origin = 0;
@@ -1600,8 +1618,8 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
 
     bitmap.width = bitmap.pitch = params->pitch;
     bitmap.rows = (bbox->bottom - bbox->top) * grid.vertical;
-    bitmap.pixel_mode = monochrome ? FT_PIXEL_MODE_MONO : FT_PIXEL_MODE_GRAY;
-    bitmap.num_grays = monochrome ? 2 : 256;
+    bitmap.pixel_mode = monochrome && !area_coverage ? FT_PIXEL_MODE_MONO : FT_PIXEL_MODE_GRAY;
+    bitmap.num_grays = monochrome && !area_coverage ? 2 : 256;
     bitmap.buffer = params->bitmap;
     outline = &((FT_OutlineGlyph)glyph)->outline;
     if (monochrome)
@@ -1621,8 +1639,16 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
             BYTE *row = params->bitmap + (size_t)y * params->pitch;
             unsigned int x = bitmap.width;
 
-            while (x--)
-                row[x] = row[x / 8] & (0x80 >> (x % 8)) ? 255 : 0;
+            if (area_coverage)
+            {
+                while (x--)
+                    row[x] = row[x] ? 255 : 0;
+            }
+            else
+            {
+                while (x--)
+                    row[x] = row[x / 8] & (0x80 >> (x % 8)) ? 255 : 0;
+            }
             if (darkening > 0)
             {
                 unsigned int row_phase = (y + grid.vertical - y_origin % grid.vertical) % grid.vertical;
