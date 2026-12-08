@@ -2526,6 +2526,73 @@ static void TestArabicUmAlQuraAlternate(void)
        Size, GetLastError());
 }
 
+static void TestArabicHijriAlternate(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Short;
+    } Cases[] =
+    {
+        {L"ar", L"29/09/45"},
+        {L"ar-SA", L"29/09/45"},
+        {L"ar-EH", L"29/09/45"},
+        {L"ar-MA", L"29-09-1445"},
+        {L"ar-TN", L"29-09-1445"},
+        {L"ar-KW", L"29/09/1445"},
+        {L"ar-SD", L"29/09/45"},
+    };
+    static const struct
+    {
+        SYSTEMTIME Date;
+        const WCHAR *Expected;
+    } OutsideUmAlQura[] =
+    {
+        {{1601, 1, 0, 1}, L"26/06/09"},
+        {{2077, 11, 0, 17}, L"02/01/01"},
+        {{9999, 12, 0, 31}, L"03/04/66"},
+    };
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    static const WCHAR Era[] = L"\x0628\x0639\x062f \x0627\x0644\x0647\x062c\x0631\x0629 1445/09/29";
+    static const WCHAR Long[] = L"29 \x0631\x0645\x0636\x0627\x0646, 1445";
+    const LCID Saudi = MAKELCID(MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_SAUDI_ARABIA), SORT_DEFAULT);
+    const LCID Moroccan = MAKELCID(MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_MOROCCO), SORT_DEFAULT);
+    WCHAR Value[80];
+    CHAR Ansi[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetDateFormatEx(Cases[i].Locale, DATE_USE_ALT_CALENDAR | DATE_SHORTDATE,
+                               &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Short) + 1 && !wcscmp(Value, Cases[i].Short),
+           "Arabic Hijri date %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    for (i = 0; i < ARRAYSIZE(OutsideUmAlQura); ++i)
+    {
+        Size = GetDateFormatEx(L"ar-SA", DATE_USE_ALT_CALENDAR | DATE_SHORTDATE,
+                               &OutsideUmAlQura[i].Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 9 && !wcscmp(Value, OutsideUmAlQura[i].Expected),
+           "Arabic Hijri range %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    Size = GetDateFormatW(Saudi, DATE_USE_ALT_CALENDAR, &Date, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == 9 && !wcscmp(Value, L"29/09/45"), "Wide Arabic Hijri date returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatA(Moroccan, DATE_USE_ALT_CALENDAR, &Date, NULL, Ansi, ARRAYSIZE(Ansi));
+    ok(Size == 11 && !strcmp(Ansi, "29-09-1445"), "ANSI Arabic Hijri date returned %d and %s.\n",
+       Size, Size > 0 ? Ansi : "(none)");
+
+    Size = GetDateFormatEx(L"ar-MA", DATE_USE_ALT_CALENDAR | DATE_LONGDATE, &Date,
+                           NULL, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(Long) && !wcscmp(Value, Long), "Long Arabic Hijri date returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatEx(L"ar-SA", DATE_USE_ALT_CALENDAR, &Date,
+                           L"g yyyy/MM/dd", Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(Era) && !wcscmp(Value, Era), "Arabic Hijri era date returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2588,6 +2655,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicHijriAlternate();
     TestArabicUmAlQuraAlternate();
     TestArabicHijriCalendarMetadata();
     TestGulfOptionalCalendarEnumeration();
