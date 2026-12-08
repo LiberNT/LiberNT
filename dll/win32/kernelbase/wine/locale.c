@@ -4875,7 +4875,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
     INT i, j, ret;
     DWORD pos;
     CALID selected_calendar = CAL_GREGORIAN;
-    BOOL has_us_calendar, japanese_user;
+    BOOL has_us_calendar, uses_user_calendar;
     const BOOL legacy = !ex && !exex;
     const struct calendar *cal;
     const USHORT *calendars;
@@ -4914,8 +4914,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
     }
 
     has_us_calendar = calendars[0] > 1 && calendars[2] == CAL_GREGORIAN_US;
-    japanese_user = locale == user_locale && PRIMARYLANGID(locale->ilanguage) == LANG_JAPANESE;
-    if (japanese_user && (flags & ~LOCALE_USE_CP_ACP) != DATE_MONTHDAY)
+    uses_user_calendar = locale == user_locale &&
+                         (PRIMARYLANGID(locale->ilanguage) == LANG_JAPANESE ||
+                          (PRIMARYLANGID(locale->ilanguage) == LANG_KOREAN &&
+                           calendars[0] > 1 && calendars[2] == CAL_KOREA));
+    if (uses_user_calendar && (flags & ~LOCALE_USE_CP_ACP) != DATE_MONTHDAY)
     {
         DWORD calendar, error = GetLastError();
 
@@ -4931,7 +4934,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
         }
         SetLastError( error );
     }
-    if (has_us_calendar || japanese_user) wcscpy( selected, buffer );
+    if (has_us_calendar || uses_user_calendar) wcscpy( selected, buffer );
 
     /* first the user override data */
 
@@ -4940,9 +4943,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
     /* then the remaining locale data */
 
     array = (const DWORD *)(locale_strings + pos + 1);
-    for (i = has_us_calendar || japanese_user ? 0 : 1; ret && i < locale_strings[pos]; i++)
+    for (i = has_us_calendar || uses_user_calendar ? 0 : 1; ret && i < locale_strings[pos]; i++)
     {
-        if ((has_us_calendar || (japanese_user && (selected_calendar == CAL_GREGORIAN || legacy))) &&
+        if ((has_us_calendar || (uses_user_calendar && (selected_calendar == CAL_GREGORIAN || legacy))) &&
             !wcscmp( selected, locale_strings + array[i] + 1 )) continue;
         ret = call_enum_date_func( proc, locale, flags, array[i], buffer, 1, unicode, ex, exex, lparam );
     }
@@ -4973,7 +4976,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
         for (j = 0; ret && j < locale_strings[pos]; j++)
         {
             if (((has_us_calendar && locale == user_locale && legacy && calendars[i + 1] == CAL_GREGORIAN_US) ||
-                 (japanese_user && (legacy || calendars[i + 1] == selected_calendar))) &&
+                 (uses_user_calendar && (legacy || calendars[i + 1] == selected_calendar))) &&
                 !wcscmp( selected, locale_strings + array[j] + 1 )) continue;
             ret = call_enum_date_func( proc, locale, flags, array[j], buffer,
                                        calendars[i + 1], unicode, ex, exex, lparam );
