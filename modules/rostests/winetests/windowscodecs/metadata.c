@@ -6956,6 +6956,36 @@ static void test_wmp_metadata_persistence(void)
     }
 }
 
+static void check_jpeg_app0_density(IStream *stream, BYTE units, USHORT x, USHORT y)
+{
+    ULARGE_INTEGER end;
+    LARGE_INTEGER zero = {{0}};
+    HGLOBAL global = NULL;
+    const BYTE *bytes;
+    SIZE_T at = 2, size;
+    HRESULT hr;
+
+    hr = IStream_Seek(stream, zero, STREAM_SEEK_END, &end);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = GetHGlobalFromStream(stream, &global);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    bytes = GlobalLock(global);
+    size = (SIZE_T)end.QuadPart;
+    while (at + 4 <= size && bytes[at] == 0xff && bytes[at + 1] != 0xe0 && bytes[at + 1] != 0xda)
+        at += 2 + (bytes[at + 2] << 8 | bytes[at + 3]);
+    ok(at + 16 <= size && bytes[at] == 0xff && bytes[at + 1] == 0xe0, "No APP0 segment before the scan.\n");
+    if (at + 16 <= size && bytes[at] == 0xff && bytes[at + 1] == 0xe0)
+    {
+        ok(!memcmp(bytes + at + 4, "JFIF", 5), "APP0 identifier is %.4s.\n", bytes + at + 4);
+        ok(bytes[at + 11] == units && (bytes[at + 12] << 8 | bytes[at + 13]) == x &&
+           (bytes[at + 14] << 8 | bytes[at + 15]) == y,
+           "APP0 density is unit %u, %u x %u.\n", bytes[at + 11],
+           bytes[at + 12] << 8 | bytes[at + 13], bytes[at + 14] << 8 | bytes[at + 15]);
+    }
+    GlobalUnlock(global);
+}
+
 static void test_jpeg_metadata_persistence_resolution(BOOL set_resolution)
 {
     IWICBitmapEncoder *encoder = NULL;
@@ -7052,6 +7082,7 @@ static void test_jpeg_metadata_persistence_resolution(BOOL set_resolution)
     hr = IWICBitmapEncoder_Commit(encoder);
     ok(hr == S_OK, "JPEG encoder Commit returned %#lx.\n", hr);
     if (FAILED(hr)) goto done;
+    check_jpeg_app0_density(stream, 1, set_resolution ? 144 : 0, set_resolution ? 120 : 0);
     IStream_Seek(stream, pos, STREAM_SEEK_SET, NULL);
     hr = CoCreateInstance(&CLSID_WICJpegDecoder, NULL, CLSCTX_INPROC_SERVER,
             &IID_IWICBitmapDecoder, (void **)&decoder);

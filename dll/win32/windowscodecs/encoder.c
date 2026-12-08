@@ -528,7 +528,7 @@ static HRESULT serialize_frame_metadata(CommonEncoderFrame *frame, struct encode
     {
         hr = IWICMetadataWriter_GetMetadataFormat(writers[i], &metadata[i].format);
         if (FAILED(hr)) break;
-        if (IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp0) && frame->encoder_frame.dpix && frame->encoder_frame.dpiy)
+        if (IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp0))
         {
             PROPVARIANT id, value;
             id.vt = VT_UI2;
