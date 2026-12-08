@@ -11,6 +11,7 @@ list(APPEND SOURCE
     kickoff.cpp
     notifyiconscust.cpp
     plasmaclock.cpp
+    plasmanotify.cpp
     plasmastyle.cpp
     plasmatray.cpp
     rshell.cpp
