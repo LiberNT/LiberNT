@@ -1252,6 +1252,19 @@ ConvertSystemTimeToCalDateTime(
     return TRUE;
 }
 
+BOOL NLS_ConvertDateFields(SYSTEMTIME *Date, CALID Calendar)
+{
+    CALDATETIME Converted;
+
+    if (!ConvertSystemTimeToCalDateTime(Date, Calendar, &Converted))
+        return FALSE;
+
+    Date->wYear = Converted.Year;
+    Date->wMonth = Converted.Month;
+    Date->wDay = Converted.Day;
+    return TRUE;
+}
+
 BOOL
 WINAPI
 AdjustCalendarDate(

@@ -1775,6 +1775,55 @@ static void TestMalaysianEnglishHijriMonths(void)
     }
 }
 
+static void TestMalaysianEnglishHijriFormatting(void)
+{
+    static const struct
+    {
+        SYSTEMTIME Date;
+        DWORD Flags;
+        const char *Picture;
+        const char *Expected;
+    } Cases[] =
+    {
+        {{2024, 4, 0, 7}, DATE_USE_ALT_CALENDAR | DATE_SHORTDATE, NULL, "29/09/1445"},
+        {{2024, 4, 0, 7}, DATE_USE_ALT_CALENDAR | DATE_LONGDATE, NULL, "29 Ramadhan 1445"},
+        {{2024, 4, 0, 7}, DATE_USE_ALT_CALENDAR | DATE_YEARMONTH, NULL, "Ramadhan 1445"},
+        {{2024, 4, 0, 7}, DATE_USE_ALT_CALENDAR, "dd MMMM yyyy g", "29 Ramadhan 1445 Hijrah"},
+        {{2024, 4, 0, 7}, DATE_USE_ALT_CALENDAR, "dddd g yyyy", "Sunday Hijrah 1445"},
+        {{2024, 4, 0, 10}, DATE_USE_ALT_CALENDAR, "gg yy/MM/dd", "Hijrah 45/10/02"},
+        {{2024, 7, 0, 7}, DATE_USE_ALT_CALENDAR, "g yyyy/MM/dd", "Hijrah 1446/01/01"},
+        {{1601, 1, 0, 1}, DATE_USE_ALT_CALENDAR | DATE_SHORTDATE, NULL, "26/06/1009"},
+        {{9999, 12, 0, 31}, DATE_USE_ALT_CALENDAR, "g yyyy/MM/dd", "Hijrah 9666/04/03"},
+        {{2024, 4, 0, 7}, 0, "yyyy/MM/dd", "2024/04/07"},
+    };
+    const LCID Locale = LocaleNameToLCID(L"en-MY", 0);
+    char Narrow[128];
+    WCHAR Value[128], Picture[128], Expected[128];
+    const WCHAR *WidePicture;
+    INT Size, ExpectedSize;
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        WidePicture = NULL;
+        if (Cases[i].Picture)
+        {
+            MultiByteToWideChar(CP_ACP, 0, Cases[i].Picture, -1, Picture, ARRAYSIZE(Picture));
+            WidePicture = Picture;
+        }
+        ExpectedSize = MultiByteToWideChar(CP_ACP, 0, Cases[i].Expected, -1, Expected, ARRAYSIZE(Expected));
+        Size = GetDateFormatEx(L"en-MY", Cases[i].Flags, &Cases[i].Date, WidePicture, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ExpectedSize && !wcscmp(Value, Expected), "GetDateFormatEx case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatW(Locale, Cases[i].Flags, &Cases[i].Date, WidePicture, Value, ARRAYSIZE(Value));
+        ok(Size == ExpectedSize && !wcscmp(Value, Expected), "GetDateFormatW case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatA(Locale, Cases[i].Flags, &Cases[i].Date, Cases[i].Picture, Narrow, ARRAYSIZE(Narrow));
+        ok(Size == ExpectedSize && !strcmp(Narrow, Cases[i].Expected), "GetDateFormatA case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? Narrow : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1837,6 +1886,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestMalaysianEnglishHijriFormatting();
     TestMalaysianEnglishHijriMonths();
     TestMalaysianEnglishHijriCalendar();
     TestKoreanAlternateDateFormat();
