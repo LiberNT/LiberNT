@@ -232,6 +232,7 @@ search_lfind.c
     ../crt/round.c
     memcmp.c
     byteswap_ushort.c
+    byteswap_ulong.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
