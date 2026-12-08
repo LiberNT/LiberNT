@@ -2875,7 +2875,7 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    {
       if (UserIsDesktopWindow(Window->spwndParent) &&
           (Window->style & WS_VISIBLE) &&
-          (!(Window->ExStyle & WS_EX_TOOLWINDOW) ||
+          (!(Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ||
            (Window->ExStyle & WS_EX_APPWINDOW)))
       {
          co_IntShellHookNotify(HSHELL_WINDOWCREATED, (WPARAM)hWnd, 0);
@@ -3334,7 +3334,7 @@ BOOLEAN co_UserDestroyWindow(PVOID Object)
    }
    else if (!(Window->style & WS_CHILD) && UserIsDesktopWindow(Window->spwndParent) &&
             ((Window->ExStyle & WS_EX_APPWINDOW) ||
-             (!(Window->ExStyle & WS_EX_TOOLWINDOW) && !Window->spwndOwner)))
+             (!(Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) && !Window->spwndOwner)))
    {
       /* FIXME: Windows 11 also reports a window that got its owner after it was created */
       IntPostShellHookDestroyed(Window);

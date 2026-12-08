@@ -34,16 +34,21 @@ static LRESULT CALLBACK HookWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
-static BOOL IsReportedDestroyed(HWND hwnd)
+static BOOL IsReported(WPARAM Code, HWND hwnd)
 {
     UINT i;
 
     for (i = 0; i < g_cShell; i++)
     {
-        if (g_ShellCode[i] == HSHELL_WINDOWDESTROYED && g_ShellWnd[i] == hwnd)
+        if (g_ShellCode[i] == Code && g_ShellWnd[i] == hwnd)
             return TRUE;
     }
     return FALSE;
+}
+
+static BOOL IsReportedDestroyed(HWND hwnd)
+{
+    return IsReported(HSHELL_WINDOWDESTROYED, hwnd);
 }
 
 static HWND CreateTestWindow(DWORD dwExStyle, DWORD dwStyle, HWND hwndParent)
@@ -101,6 +106,20 @@ static void TestDestroy(const char *pszName, DWORD dwExStyle, DWORD dwStyle, BOO
         DestroyWindow(hwndOwner);
         StartOver();
     }
+}
+
+static void TestCreate(const char *pszName, DWORD dwExStyle, DWORD dwStyle, BOOL fExpected)
+{
+    HWND hwnd = CreateTestWindow(dwExStyle, dwStyle, NULL);
+
+    if (!hwnd)
+        return;
+    WaitForShell();
+    ok(IsReported(HSHELL_WINDOWCREATED, hwnd) == fExpected, "%s: the shell was %s that the window is created\n",
+       pszName, fExpected ? "not told" : "told");
+    g_cShell = 0;
+    DestroyWindow(hwnd);
+    StartOver();
 }
 
 static void TestHidden(void)
@@ -226,6 +245,13 @@ START_TEST(ShellHookDestroy)
     TestDestroy("tool window", WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE, FALSE);
     TestDestroy("tool window never shown", WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW, FALSE, FALSE);
     TestDestroy("window with an owner, never shown", 0, WS_POPUP | WS_CAPTION, TRUE, FALSE);
+    TestDestroy("no-activate window", WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE, FALSE);
+    TestDestroy("no-activate window never shown", WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW, FALSE, FALSE);
+    TestDestroy("no-activate app window", WS_EX_NOACTIVATE | WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE,
+                TRUE);
+    TestCreate("visible window", 0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, TRUE);
+    TestCreate("no-activate window", WS_EX_NOACTIVATE, WS_OVERLAPPEDWINDOW | WS_VISIBLE, FALSE);
+    TestCreate("no-activate app window", WS_EX_NOACTIVATE | WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW | WS_VISIBLE, TRUE);
 
     hwndParent = CreateTestWindow(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL);
     StartOver();

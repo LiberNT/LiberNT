@@ -2494,7 +2494,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
 
       if (UserIsDesktopWindow(Window->spwndParent) &&
           ((Window->ExStyle & WS_EX_APPWINDOW) ||
-           (!(Window->ExStyle & WS_EX_TOOLWINDOW) && !Window->spwndOwner)))
+           (!(Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) && !Window->spwndOwner)))
       {
          co_IntShellHookNotify(HSHELL_WINDOWDESTROYED, (WPARAM)UserHMGetHandle(Window), 0);
       }
@@ -2522,7 +2522,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          }
       }
       else if ((Window->ExStyle & WS_EX_APPWINDOW) ||
-          (!(Window->ExStyle & WS_EX_TOOLWINDOW) && !Window->spwndOwner &&
+          (!(Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) && !Window->spwndOwner &&
            (!Window->spwndParent || UserIsDesktopWindow(Window->spwndParent))))
       {
          if (!UserIsDesktopWindow(Window))
