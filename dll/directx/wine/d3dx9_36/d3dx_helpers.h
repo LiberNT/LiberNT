@@ -314,6 +314,7 @@ static inline void set_d3dx_pixels(struct d3dx_pixels *pixels, const void *data,
 
 #define D3DX_IMAGE_INFO_ONLY 1
 #define D3DX_IMAGE_SUPPORT_DXT10 2
+#define D3DX_IMAGE_SUPPORT_PPM_HDR_PFM 4
 struct d3dx_image
 {
     enum d3dx_resource_type resource_type;

@@ -197,7 +197,7 @@ HRESULT WINAPI D3DXLoadVolumeFromFileInMemory(IDirect3DVolume9 *dst_volume, cons
     if (FAILED(hr = d3dx9_handle_load_filter(&filter)))
         return hr;
 
-    hr = d3dx_image_init(src_data, src_data_size, &image, 0, 0);
+    hr = d3dx_image_init(src_data, src_data_size, &image, 0, D3DX_IMAGE_SUPPORT_PPM_HDR_PFM);
     if (FAILED(hr))
         return D3DXERR_INVALIDDATA;
 
@@ -303,19 +303,6 @@ HRESULT WINAPI D3DXSaveVolumeToFileInMemory(ID3DXBuffer **dst_buffer, D3DXIMAGE_
         return D3DERR_INVALIDCALL;
 
     *dst_buffer = NULL;
-    switch (file_format)
-    {
-        case D3DXIFF_HDR:
-        case D3DXIFF_PFM:
-        case D3DXIFF_PPM:
-            FIXME("File format %s is not supported yet.\n",
-                    debug_d3dx_image_file_format(d3dx_image_file_format_from_d3dximage_fileformat(file_format)));
-            return E_NOTIMPL;
-
-        default:
-            break;
-    }
-
     IDirect3DVolume9_GetDesc(src_volume, &desc);
     src_fmt_desc = get_format_info(desc.Format);
     if (is_unknown_format(src_fmt_desc))

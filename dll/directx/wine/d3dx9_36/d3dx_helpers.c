@@ -31,6 +31,10 @@
 #define STB_DXT_STATIC
 #include "stb_dxt.h"
 #include <assert.h>
+#include <float.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3dx);
 
@@ -879,6 +883,179 @@ static enum d3dx_pixel_format_id d3dx_get_closest_d3dx_pixel_format_id(const enu
     return (bestfmt) ? bestfmt->format : D3DX_PIXEL_FORMAT_COUNT;
 }
 
+static const enum d3dx_pixel_format_id ppm_save_pixel_formats[] =
+{
+    D3DX_PIXEL_FORMAT_B8G8R8_UNORM,
+};
+
+static const enum d3dx_pixel_format_id float_rgb_save_pixel_formats[] =
+{
+    D3DX_PIXEL_FORMAT_R32G32B32A32_FLOAT,
+};
+
+static HRESULT d3dx_save_ppm(const struct d3dx_pixels *pixels, const struct d3dx_buffer_wrapper *wrapper,
+        struct d3dx_buffer *dst_buffer)
+{
+    const uint32_t width = pixels->size.width, height = pixels->size.height;
+    const uint8_t *src;
+    char header[64];
+    uint64_t size;
+    uint32_t x, y;
+    uint8_t *dst;
+    HRESULT hr;
+    int len;
+
+    len = sprintf(header, "P6\n%u %u\n255\n", width, height);
+    size = (uint64_t)width * height * 3 + len;
+    if (size > UINT_MAX)
+        return D3DERR_INVALIDCALL;
+    if (FAILED(hr = wrapper->d3dx_buffer_create(size, dst_buffer)))
+        return hr;
+
+    dst = dst_buffer->buffer_data;
+    memcpy(dst, header, len);
+    dst += len;
+    for (y = 0; y < height; ++y)
+    {
+        src = (const uint8_t *)pixels->data + y * pixels->row_pitch;
+        for (x = 0; x < width; ++x, src += 3)
+        {
+            *dst++ = src[2];
+            *dst++ = src[1];
+            *dst++ = src[0];
+        }
+    }
+    return D3D_OK;
+}
+
+static HRESULT d3dx_save_pfm(const struct d3dx_pixels *pixels, const struct d3dx_buffer_wrapper *wrapper,
+        struct d3dx_buffer *dst_buffer)
+{
+    const uint32_t width = pixels->size.width, height = pixels->size.height;
+    const float *src;
+    uint32_t x, y, c, bits;
+    char header[64];
+    uint64_t size;
+    uint8_t *dst;
+    HRESULT hr;
+    int len;
+
+    len = sprintf(header, "PF\n%u %u\n-1.000000\n", width, height);
+    size = (uint64_t)width * height * 3 * sizeof(float) + len;
+    if (size > UINT_MAX)
+        return D3DERR_INVALIDCALL;
+    if (FAILED(hr = wrapper->d3dx_buffer_create(size, dst_buffer)))
+        return hr;
+
+    dst = dst_buffer->buffer_data;
+    memcpy(dst, header, len);
+    dst += len;
+    for (y = 0; y < height; ++y)
+    {
+        src = (const float *)((const uint8_t *)pixels->data + (height - y - 1) * pixels->row_pitch);
+        for (x = 0; x < width; ++x, src += 4)
+        {
+            for (c = 0; c < 3; ++c)
+            {
+                memcpy(&bits, &src[c], sizeof(bits));
+                *dst++ = bits;
+                *dst++ = bits >> 8;
+                *dst++ = bits >> 16;
+                *dst++ = bits >> 24;
+            }
+        }
+    }
+    return D3D_OK;
+}
+
+static void rgbe_from_float_rgb(const float *rgb, uint8_t *rgbe)
+{
+    float v, channel[3];
+    unsigned int c;
+    int e;
+
+    for (c = 0; c < 3; ++c)
+        channel[c] = rgb[c] > 0.0f ? min(rgb[c], FLT_MAX) : 0.0f;
+    v = max(max(channel[0], channel[1]), channel[2]);
+    if (v < 1e-32f)
+    {
+        memset(rgbe, 0, 4);
+        return;
+    }
+
+    v = frexpf(v, &e) * 256.0f / v;
+    if (e > 127)
+    {
+        memset(rgbe, 0xff, 4);
+        return;
+    }
+    for (c = 0; c < 3; ++c)
+        rgbe[c] = min(channel[c] * v, 255.0f);
+    rgbe[3] = e + 128;
+}
+
+static HRESULT d3dx_save_hdr(const struct d3dx_pixels *pixels, const struct d3dx_buffer_wrapper *wrapper,
+        struct d3dx_buffer *dst_buffer)
+{
+    const uint32_t width = pixels->size.width, height = pixels->size.height;
+    const BOOL rle = width >= 8 && width <= 0x7fff;
+    uint32_t x, y, c, i, count, row_size;
+    uint8_t *dst, *rgbe;
+    const float *src;
+    char header[96];
+    uint64_t size;
+    HRESULT hr;
+    int len;
+
+    len = sprintf(header, "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y %u +X %u\n", height, width);
+    row_size = rle ? 4 + 4 * (width + (width + 127) / 128) : width * 4;
+    size = (uint64_t)row_size * height + len;
+    if (size > UINT_MAX)
+        return D3DERR_INVALIDCALL;
+    if (!(rgbe = malloc(width * 4)))
+        return E_OUTOFMEMORY;
+    if (FAILED(hr = wrapper->d3dx_buffer_create(size, dst_buffer)))
+    {
+        free(rgbe);
+        return hr;
+    }
+
+    dst = dst_buffer->buffer_data;
+    memcpy(dst, header, len);
+    dst += len;
+    for (y = 0; y < height; ++y)
+    {
+        src = (const float *)((const uint8_t *)pixels->data + y * pixels->row_pitch);
+        for (x = 0; x < width; ++x)
+            rgbe_from_float_rgb(&src[x * 4], &rgbe[x * 4]);
+
+        if (!rle)
+        {
+            memcpy(dst, rgbe, width * 4);
+            dst += width * 4;
+            continue;
+        }
+
+        *dst++ = 2;
+        *dst++ = 2;
+        *dst++ = width >> 8;
+        *dst++ = width & 0xff;
+        for (c = 0; c < 4; ++c)
+        {
+            for (x = 0; x < width; x += count)
+            {
+                count = min(width - x, 128);
+                *dst++ = count;
+                for (i = 0; i < count; ++i)
+                    *dst++ = rgbe[(x + i) * 4 + c];
+            }
+        }
+    }
+
+    free(rgbe);
+    return D3D_OK;
+}
+
 HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct pixel_format_desc *src_fmt_desc,
         enum d3dx_image_file_format file_format, const struct d3dx_buffer_wrapper *wrapper,
         struct d3dx_buffer *dst_buffer)
@@ -913,6 +1090,17 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
         case D3DX_IMAGE_FILE_FORMAT_JPG:
             dst_format = d3dx_get_closest_d3dx_pixel_format_id(jpg_save_pixel_formats, ARRAY_SIZE(jpg_save_pixel_formats),
                     dst_format);
+            break;
+
+        case D3DX_IMAGE_FILE_FORMAT_PPM:
+            dst_format = d3dx_get_closest_d3dx_pixel_format_id(ppm_save_pixel_formats, ARRAY_SIZE(ppm_save_pixel_formats),
+                    dst_format);
+            break;
+
+        case D3DX_IMAGE_FILE_FORMAT_HDR:
+        case D3DX_IMAGE_FILE_FORMAT_PFM:
+            dst_format = d3dx_get_closest_d3dx_pixel_format_id(float_rgb_save_pixel_formats,
+                    ARRAY_SIZE(float_rgb_save_pixel_formats), dst_format);
             break;
 
         case D3DX_IMAGE_FILE_FORMAT_BMP:
@@ -1005,10 +1193,13 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
         case D3DX_IMAGE_FILE_FORMAT_JPG:
         case D3DX_IMAGE_FILE_FORMAT_BMP:
         case D3DX_IMAGE_FILE_FORMAT_DIB:
+        case D3DX_IMAGE_FILE_FORMAT_PPM:
+        case D3DX_IMAGE_FILE_FORMAT_HDR:
+        case D3DX_IMAGE_FILE_FORMAT_PFM:
             if (src_fmt_desc == dst_fmt_desc)
                 dst_pixels = *src_pixels;
-            else
-                pixels = tmp_buf = malloc(dst_slice_pitch);
+            else if (!(pixels = tmp_buf = malloc(dst_slice_pitch)))
+                return E_OUTOFMEMORY;
             break;
 
         default:
@@ -1030,8 +1221,20 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
                 goto exit;
         }
 
+        if (!dst_buffer->buffer_data && file_format == D3DX_IMAGE_FILE_FORMAT_PPM)
+        {
+            hr = d3dx_save_ppm(&dst_pixels, wrapper, dst_buffer);
+        }
+        else if (!dst_buffer->buffer_data && file_format == D3DX_IMAGE_FILE_FORMAT_HDR)
+        {
+            hr = d3dx_save_hdr(&dst_pixels, wrapper, dst_buffer);
+        }
+        else if (!dst_buffer->buffer_data && file_format == D3DX_IMAGE_FILE_FORMAT_PFM)
+        {
+            hr = d3dx_save_pfm(&dst_pixels, wrapper, dst_buffer);
+        }
         /* WIC path, encode the image. */
-        if (!dst_buffer->buffer_data)
+        else if (!dst_buffer->buffer_data)
         {
             IStream *wic_file = NULL;
             uint32_t buf_size = 0;
@@ -1846,6 +2049,373 @@ static HRESULT d3dx_initialize_image_from_tga(const void *src_data, uint32_t src
     return D3D_OK;
 }
 
+static BOOL header_is_space(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+static const char *header_skip_space(const char *pos, const char *end, BOOL comments)
+{
+    while (pos < end)
+    {
+        if (comments && *pos == '#')
+        {
+            while (pos < end && *pos != '\n' && *pos != '\r')
+                ++pos;
+        }
+        else if (header_is_space(*pos))
+        {
+            ++pos;
+        }
+        else
+        {
+            break;
+        }
+    }
+    return pos;
+}
+
+static BOOL header_read_uint(const char **pos, const char *end, BOOL comments, uint32_t *value)
+{
+    const char *p = header_skip_space(*pos, end, comments);
+    uint64_t v = 0;
+
+    if (p == end || *p < '0' || *p > '9')
+        return FALSE;
+    while (p < end && *p >= '0' && *p <= '9')
+    {
+        v = v * 10 + (*p - '0');
+        if (v > UINT_MAX)
+            return FALSE;
+        ++p;
+    }
+    *value = v;
+    *pos = p;
+    return TRUE;
+}
+
+static BOOL header_read_float(const char **pos, const char *end, float *value)
+{
+    const char *p = header_skip_space(*pos, end, FALSE);
+    char buffer[64], *buffer_end;
+    unsigned int len = 0;
+
+    while (p + len < end && !header_is_space(p[len]) && len < ARRAY_SIZE(buffer) - 1)
+    {
+        buffer[len] = p[len];
+        ++len;
+    }
+    if (!len)
+        return FALSE;
+    buffer[len] = 0;
+    *value = strtod(buffer, &buffer_end);
+    if (buffer_end != buffer + len)
+        return FALSE;
+    *pos = p + len;
+    return TRUE;
+}
+
+static void d3dx_image_init_2d(struct d3dx_image *image, enum d3dx_pixel_format_id format, uint32_t width,
+        uint32_t height, enum d3dx_image_file_format file_format)
+{
+    image->format = format;
+    set_volume_struct(&image->size, width, height, 1);
+    image->mip_levels = 1;
+    image->layer_count = 1;
+    image->resource_type = D3DX_RESOURCE_TYPE_TEXTURE_2D;
+    image->image_file_format = file_format;
+}
+
+static HRESULT d3dx_initialize_image_from_ppm(const void *src_data, uint32_t src_data_size, struct d3dx_image *image,
+        uint32_t flags)
+{
+    const char *start = src_data, *end = start + src_data_size, *pos = start + 2;
+    uint32_t width, height, max_value, sample, row_pitch, slice_pitch, x, y, c;
+    const BOOL plain = start[1] == '3';
+    const uint8_t *src;
+    uint8_t *img_buf, *dst;
+    HRESULT hr;
+
+    if (!header_read_uint(&pos, end, TRUE, &width) || !header_read_uint(&pos, end, TRUE, &height)
+            || !header_read_uint(&pos, end, TRUE, &max_value))
+        return D3DXERR_INVALIDDATA;
+    if (!width || !height || !max_value || max_value > 0xffff || width > UINT_MAX / 4 / height)
+        return D3DXERR_INVALIDDATA;
+    if (pos == end || !header_is_space(*pos))
+        return D3DXERR_INVALIDDATA;
+    ++pos;
+
+    d3dx_image_init_2d(image, D3DX_PIXEL_FORMAT_B8G8R8X8_UNORM, width, height, D3DX_IMAGE_FILE_FORMAT_PPM);
+    if (flags & D3DX_IMAGE_INFO_ONLY)
+        return D3D_OK;
+
+    if (!plain && (uint64_t)width * height * 3 * (max_value > 0xff ? 2 : 1) > (uint64_t)(end - pos))
+        return D3DXERR_INVALIDDATA;
+    if (FAILED(hr = d3dx_calculate_pixels_size(image->format, width, height, &row_pitch, &slice_pitch)))
+        return hr;
+    if (!(img_buf = malloc(slice_pitch)))
+        return E_OUTOFMEMORY;
+
+    src = (const uint8_t *)pos;
+    for (y = 0; y < height; ++y)
+    {
+        dst = img_buf + y * row_pitch;
+        for (x = 0; x < width; ++x, dst += 4)
+        {
+            for (c = 0; c < 3; ++c)
+            {
+                if (plain)
+                {
+                    if (!header_read_uint(&pos, end, FALSE, &sample))
+                    {
+                        free(img_buf);
+                        return D3DXERR_INVALIDDATA;
+                    }
+                }
+                else if (max_value > 0xff)
+                {
+                    sample = (src[0] << 8) | src[1];
+                    src += 2;
+                }
+                else
+                {
+                    sample = *src++;
+                }
+
+                if (sample > max_value)
+                {
+                    free(img_buf);
+                    return D3DXERR_INVALIDDATA;
+                }
+                dst[2 - c] = (sample * 255 + max_value / 2) / max_value;
+            }
+            dst[3] = 0xff;
+        }
+    }
+
+    image->image_buf = image->pixels = img_buf;
+    return D3D_OK;
+}
+
+static HRESULT d3dx_initialize_image_from_pfm(const void *src_data, uint32_t src_data_size, struct d3dx_image *image,
+        uint32_t flags)
+{
+    const char *start = src_data, *end = start + src_data_size, *pos = start + 2;
+    const unsigned int channels = start[1] == 'F' ? 3 : 1;
+    uint32_t width, height, row_pitch, slice_pitch, x, y, c, bits;
+    const uint8_t *src_row, *src;
+    float scale, *dst;
+    uint8_t *img_buf;
+    HRESULT hr;
+
+    if (!header_read_uint(&pos, end, FALSE, &width) || !header_read_uint(&pos, end, FALSE, &height)
+            || !header_read_float(&pos, end, &scale))
+        return D3DXERR_INVALIDDATA;
+    if (!width || !height || width > UINT_MAX / 16 / height || !(scale < 0.0f || scale > 0.0f))
+        return D3DXERR_INVALIDDATA;
+    if (pos == end || !header_is_space(*pos))
+        return D3DXERR_INVALIDDATA;
+    ++pos;
+
+    d3dx_image_init_2d(image, D3DX_PIXEL_FORMAT_R32G32B32A32_FLOAT, width, height, D3DX_IMAGE_FILE_FORMAT_PFM);
+    if (flags & D3DX_IMAGE_INFO_ONLY)
+        return D3D_OK;
+
+    if ((uint64_t)width * height * channels * sizeof(float) > (uint64_t)(end - pos))
+        return D3DXERR_INVALIDDATA;
+    if (FAILED(hr = d3dx_calculate_pixels_size(image->format, width, height, &row_pitch, &slice_pitch)))
+        return hr;
+    if (!(img_buf = malloc(slice_pitch)))
+        return E_OUTOFMEMORY;
+
+    for (y = 0; y < height; ++y)
+    {
+        src_row = (const uint8_t *)pos + (size_t)(height - y - 1) * width * channels * sizeof(float);
+        dst = (float *)(img_buf + y * row_pitch);
+        for (x = 0; x < width; ++x, dst += 4)
+        {
+            for (c = 0; c < 3; ++c)
+            {
+                src = src_row + (x * channels + (channels == 3 ? c : 0)) * sizeof(float);
+                if (scale < 0.0f)
+                    bits = src[0] | (src[1] << 8) | (src[2] << 16) | ((uint32_t)src[3] << 24);
+                else
+                    bits = ((uint32_t)src[0] << 24) | (src[1] << 16) | (src[2] << 8) | src[3];
+                memcpy(&dst[c], &bits, sizeof(bits));
+            }
+            dst[3] = 1.0f;
+        }
+    }
+
+    image->image_buf = image->pixels = img_buf;
+    return D3D_OK;
+}
+
+static HRESULT d3dx_hdr_read_scanline(const uint8_t **pos, const uint8_t *end, uint32_t width, uint8_t *rgbe)
+{
+    const uint8_t *p = *pos;
+    uint32_t x, c, count, shift;
+    uint8_t value;
+
+    if (width >= 8 && width <= 0x7fff && end - p >= 4 && p[0] == 2 && p[1] == 2 && !(p[2] & 0x80))
+    {
+        if (((p[2] << 8) | p[3]) != width)
+            return D3DXERR_INVALIDDATA;
+        p += 4;
+        for (c = 0; c < 4; ++c)
+        {
+            x = 0;
+            while (x < width)
+            {
+                if (p == end)
+                    return D3DXERR_INVALIDDATA;
+                count = *p++;
+                if (count > 128)
+                {
+                    count -= 128;
+                    if (count > width - x || p == end)
+                        return D3DXERR_INVALIDDATA;
+                    value = *p++;
+                    while (count--)
+                        rgbe[(x++) * 4 + c] = value;
+                }
+                else
+                {
+                    if (!count || count > width - x || count > end - p)
+                        return D3DXERR_INVALIDDATA;
+                    while (count--)
+                        rgbe[(x++) * 4 + c] = *p++;
+                }
+            }
+        }
+    }
+    else
+    {
+        x = shift = 0;
+        while (x < width)
+        {
+            if (end - p < 4)
+                return D3DXERR_INVALIDDATA;
+            if (p[0] == 1 && p[1] == 1 && p[2] == 1)
+            {
+                if (!x || shift > 24)
+                    return D3DXERR_INVALIDDATA;
+                count = (uint32_t)p[3] << shift;
+                if (count > width - x)
+                    return D3DXERR_INVALIDDATA;
+                for (; count; --count, ++x)
+                    memcpy(&rgbe[x * 4], &rgbe[(x - 1) * 4], 4);
+                shift += 8;
+            }
+            else
+            {
+                memcpy(&rgbe[(x++) * 4], p, 4);
+                shift = 0;
+            }
+            p += 4;
+        }
+    }
+
+    *pos = p;
+    return D3D_OK;
+}
+
+static HRESULT d3dx_initialize_image_from_hdr(const void *src_data, uint32_t src_data_size, struct d3dx_image *image,
+        uint32_t flags)
+{
+    static const char format_key[] = "FORMAT=";
+    static const char rgbe_format[] = "32-bit_rle_rgbe";
+    const char *start = src_data, *end = start + src_data_size, *pos, *line_end;
+    uint32_t width, height, row_pitch, slice_pitch, x, y, c;
+    uint8_t *img_buf = NULL, *rgbe = NULL;
+    const uint8_t *src;
+    BOOL bottom_up;
+    HRESULT hr;
+    float *dst;
+
+    pos = start + sizeof(hdr_file_signature);
+    for (;;)
+    {
+        if (!(line_end = memchr(pos, '\n', end - pos)))
+            return D3DXERR_INVALIDDATA;
+        if (line_end == pos)
+            break;
+        if ((size_t)(line_end - pos) >= strlen(format_key) && !memcmp(pos, format_key, strlen(format_key)))
+        {
+            const char *value = pos + strlen(format_key);
+
+            if ((size_t)(line_end - value) != strlen(rgbe_format) || memcmp(value, rgbe_format, strlen(rgbe_format)))
+            {
+                FIXME("Unsupported Radiance format %s.\n", debugstr_an(value, line_end - value));
+                return E_NOTIMPL;
+            }
+        }
+        pos = line_end + 1;
+    }
+    pos = header_skip_space(pos, end, FALSE);
+    if (end - pos < 2 || (pos[0] != '-' && pos[0] != '+') || pos[1] != 'Y')
+    {
+        FIXME("Unsupported Radiance image orientation.\n");
+        return E_NOTIMPL;
+    }
+    bottom_up = pos[0] == '+';
+    pos += 2;
+    if (!header_read_uint(&pos, end, FALSE, &height))
+        return D3DXERR_INVALIDDATA;
+    pos = header_skip_space(pos, end, FALSE);
+    if (end - pos < 2 || pos[0] != '+' || pos[1] != 'X')
+    {
+        FIXME("Unsupported Radiance image orientation.\n");
+        return E_NOTIMPL;
+    }
+    pos += 2;
+    if (!header_read_uint(&pos, end, FALSE, &width))
+        return D3DXERR_INVALIDDATA;
+    if (!width || !height || width > UINT_MAX / 16 / height)
+        return D3DXERR_INVALIDDATA;
+    if (pos == end || *pos != '\n')
+        return D3DXERR_INVALIDDATA;
+    ++pos;
+
+    d3dx_image_init_2d(image, D3DX_PIXEL_FORMAT_R32G32B32A32_FLOAT, width, height, D3DX_IMAGE_FILE_FORMAT_HDR);
+    if (flags & D3DX_IMAGE_INFO_ONLY)
+        return D3D_OK;
+
+    if (FAILED(hr = d3dx_calculate_pixels_size(image->format, width, height, &row_pitch, &slice_pitch)))
+        return hr;
+    if (!(img_buf = malloc(slice_pitch)) || !(rgbe = malloc(width * 4)))
+    {
+        free(img_buf);
+        return E_OUTOFMEMORY;
+    }
+
+    src = (const uint8_t *)pos;
+    for (y = 0; y < height; ++y)
+    {
+        if (FAILED(hr = d3dx_hdr_read_scanline(&src, (const uint8_t *)end, width, rgbe)))
+        {
+            free(rgbe);
+            free(img_buf);
+            return hr;
+        }
+
+        dst = (float *)(img_buf + (bottom_up ? height - y - 1 : y) * row_pitch);
+        for (x = 0; x < width; ++x, dst += 4)
+        {
+            const uint8_t *pixel = &rgbe[x * 4];
+            const float f = pixel[3] ? ldexpf(1.0f, pixel[3] - (128 + 8)) : 0.0f;
+
+            for (c = 0; c < 3; ++c)
+                dst[c] = pixel[3] ? (pixel[c] + 0.5f) * f : 0.0f;
+            dst[3] = 1.0f;
+        }
+    }
+
+    free(rgbe);
+    image->image_buf = image->pixels = img_buf;
+    return D3D_OK;
+}
+
 HRESULT d3dx_image_init(const void *src_data, uint32_t src_data_size, struct d3dx_image *image,
         uint32_t starting_mip_level, uint32_t flags)
 {
@@ -1892,8 +2462,23 @@ HRESULT d3dx_image_init(const void *src_data, uint32_t src_data_size, struct d3d
         case D3DX_IMAGE_FILE_FORMAT_PPM:
         case D3DX_IMAGE_FILE_FORMAT_HDR:
         case D3DX_IMAGE_FILE_FORMAT_PFM:
-            WARN("Unsupported file format %s.\n", debug_d3dx_image_file_format(iff));
-            hr = E_NOTIMPL;
+            if (!(flags & D3DX_IMAGE_SUPPORT_PPM_HDR_PFM))
+            {
+                WARN("Unsupported file format %s.\n", debug_d3dx_image_file_format(iff));
+                hr = E_NOTIMPL;
+            }
+            else if (iff == D3DX_IMAGE_FILE_FORMAT_PPM)
+            {
+                hr = d3dx_initialize_image_from_ppm(src_data, src_data_size, image, flags);
+            }
+            else if (iff == D3DX_IMAGE_FILE_FORMAT_HDR)
+            {
+                hr = d3dx_initialize_image_from_hdr(src_data, src_data_size, image, flags);
+            }
+            else
+            {
+                hr = d3dx_initialize_image_from_pfm(src_data, src_data_size, image, flags);
+            }
             break;
 
         case D3DX_IMAGE_FILE_FORMAT_FORCE_DWORD:

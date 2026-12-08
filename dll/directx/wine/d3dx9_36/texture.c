@@ -600,7 +600,7 @@ HRESULT WINAPI D3DXCreateTextureFromFileInMemoryEx(struct IDirect3DDevice9 *devi
 
     staging_tex = tex = *texture = NULL;
     mipfilter = d3dx9_get_mip_filter_value(mipfilter, &skip_levels);
-    hr = d3dx_image_init(srcdata, srcdatasize, &image, skip_levels, 0);
+    hr = d3dx_image_init(srcdata, srcdatasize, &image, skip_levels, D3DX_IMAGE_SUPPORT_PPM_HDR_PFM);
     if (FAILED(hr))
     {
         FIXME("Unrecognized file format, returning failure.\n");
@@ -1135,7 +1135,7 @@ HRESULT WINAPI D3DXCreateVolumeTextureFromFileInMemoryEx(IDirect3DDevice9 *devic
 
     staging_tex = tex = *volume_texture = NULL;
     mip_filter = d3dx9_get_mip_filter_value(mip_filter, &skip_levels);
-    hr = d3dx_image_init(data, data_size, &image, skip_levels, 0);
+    hr = d3dx_image_init(data, data_size, &image, skip_levels, D3DX_IMAGE_SUPPORT_PPM_HDR_PFM);
     if (FAILED(hr))
     {
         FIXME("Unrecognized file format, returning failure.\n");
@@ -1371,7 +1371,7 @@ HRESULT WINAPI D3DXCreateCubeTextureFromFileInMemoryEx(IDirect3DDevice9 *device,
 
     staging_tex = tex = *cube_texture = NULL;
     mip_filter = d3dx9_get_mip_filter_value(mip_filter, &skip_levels);
-    hr = d3dx_image_init(src_data, src_data_size, &image, skip_levels, 0);
+    hr = d3dx_image_init(src_data, src_data_size, &image, skip_levels, D3DX_IMAGE_SUPPORT_PPM_HDR_PFM);
     if (FAILED(hr))
     {
         FIXME("Unrecognized file format, returning failure.\n");
