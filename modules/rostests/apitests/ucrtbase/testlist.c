@@ -217,6 +217,7 @@ extern void func_round(void);
 extern void func_memcmp(void);
 extern void func_intstring_narrow32(void);
 extern void func_intstring_narrow64(void);
+extern void func_intstring_wide32(void);
 extern void func_ordinal_compare(void);
 extern void func_strftime_week(void);
 extern void func_scalbn(void);
@@ -549,6 +550,7 @@ const struct test winetest_testlist[] =
     { "memcmp", func_memcmp },
     { "intstring_narrow32", func_intstring_narrow32 },
     { "intstring_narrow64", func_intstring_narrow64 },
+    { "intstring_wide32", func_intstring_wide32 },
     { "ordinal_compare", func_ordinal_compare },
     { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },
