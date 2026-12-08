@@ -424,6 +424,7 @@ search_lfind.c
     stdio_buffering.c
     stdio_file_reopen.c
     stdio_nolock_narrow.c
+    stdio_nolock_wide.c
     stdio_open_close.c
     stdio_file_management.c
     stdio_stream_state.c
