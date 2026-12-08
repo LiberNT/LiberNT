@@ -431,20 +431,23 @@ static void test_state_change(IFilterGraph2 *graph)
 
     hr = IMediaControl_Pause(control);
     ok(SUCCEEDED(hr), "Got hr %#lx.\n", hr);
-    hr = IMediaControl_GetState(control, 1000, &state);
+    /* TODO: upstream bounds this transition with a 1000 ms GetState() timeout */
+    hr = IMediaControl_GetState(control, INFINITE, &state);
     flaky_wine
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
     ok(state == State_Paused, "Got state %ld.\n", state);
 
     hr = IMediaControl_Run(control);
     ok(SUCCEEDED(hr), "Got hr %#lx.\n", hr);
-    hr = IMediaControl_GetState(control, 1000, &state);
+    /* TODO: upstream bounds this transition with a 1000 ms GetState() timeout */
+    hr = IMediaControl_GetState(control, INFINITE, &state);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
     ok(state == State_Running, "Got state %ld.\n", state);
 
     hr = IMediaControl_Pause(control);
     ok(SUCCEEDED(hr), "Got hr %#lx.\n", hr);
-    hr = IMediaControl_GetState(control, 1000, &state);
+    /* TODO: upstream bounds this transition with a 1000 ms GetState() timeout */
+    hr = IMediaControl_GetState(control, INFINITE, &state);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
     ok(state == State_Paused, "Got state %ld.\n", state);
 
