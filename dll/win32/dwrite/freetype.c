@@ -1571,7 +1571,8 @@ static NTSTATUS freetype_get_sampled_glyph_bitmap(struct get_glyph_bitmap_params
     const RECT *bbox = &params->bbox;
     struct dwrite_sample_grid grid = dwrite_get_sample_grid(params->sampling);
     BOOL monochrome = grid.grayscale || cff_cleartype;
-    LONGLONG dx = ((LONGLONG)grid.padding - (LONGLONG)bbox->left * grid.horizontal) * 64;
+    LONGLONG dx = ((LONGLONG)grid.padding - (LONGLONG)bbox->left * grid.horizontal) * 64 +
+            (cff_cleartype && grid.vertical == CLEARTYPE_NATURAL_VERTICAL_SAMPLES);
     LONGLONG dy = (LONGLONG)bbox->bottom * grid.vertical * 64 + cff_cleartype;
     FT_Outline *outline;
     FT_Bitmap bitmap = {0};
