@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     locale_data_curmax.c
     locale_data_ctype.c
+    locale_data_mbctype.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
