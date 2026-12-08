@@ -3439,6 +3439,85 @@ static LRESULT handle_EM_SETCHARFORMAT( ME_TextEditor *editor, WPARAM flags, con
     *phresult = S_FALSE;   \
     return 0;
 
+#ifdef __REACTOS__
+static LRESULT editor_format_range( ME_TextEditor *editor, BOOL render, FORMATRANGE *fr )
+{
+  HDC target;
+  ME_Cursor cursor;
+  ME_Row *row;
+  int saved_avail_width, dpi_x, dpi_y, page_height, doc_top, doc_bottom, end_ofs, limit;
+  BOOL saved_word_wrap;
+
+  if (!fr)
+    return ME_GetTextLength( editor );
+
+  target = fr->hdcTarget ? fr->hdcTarget : fr->hdc;
+  if (!target || fr->rc.right <= fr->rc.left || fr->rc.bottom <= fr->rc.top)
+    return fr->chrg.cpMin;
+
+  dpi_x = GetDeviceCaps( target, LOGPIXELSX );
+  dpi_y = GetDeviceCaps( target, LOGPIXELSY );
+  assert(dpi_x > 0);
+  assert(dpi_y > 0);
+  page_height = MulDiv( fr->rc.bottom - fr->rc.top, dpi_y, 1440 );
+
+  saved_avail_width = editor->nAvailWidth;
+  saved_word_wrap = editor->bWordWrap;
+  editor->nAvailWidth = fr->rc.right - fr->rc.left;
+  editor->bWordWrap = TRUE;
+  editor_mark_rewrap_all( editor );
+  wrap_marked_paras_dc( editor, target, FALSE );
+
+  limit = ME_GetTextLength( editor ) + 1;
+  if (fr->chrg.cpMax >= 0 && fr->chrg.cpMax < limit)
+    limit = fr->chrg.cpMax;
+
+  cursor_from_char_ofs( editor, max( fr->chrg.cpMin, 0 ), &cursor );
+  row = row_from_cursor( &cursor );
+  doc_top = row_para( row )->pt.y + row->pt.y;
+  doc_bottom = doc_top;
+  end_ofs = max( fr->chrg.cpMin, 0 );
+
+  /* FIXME: a row taller than the page is still placed on it, so every call makes progress */
+  while (row && end_ofs < limit)
+  {
+    int row_top = row_para( row )->pt.y + row->pt.y;
+
+    if (doc_bottom > doc_top && row_top + row->nHeight - doc_top > page_height)
+      break;
+    doc_bottom = row_top + row->nHeight;
+    row_end_cursor( row, &cursor, TRUE );
+    end_ofs = min( ME_GetCursorOfs( &cursor ), limit );
+    row = row_next_all_paras( row );
+  }
+  assert(doc_bottom >= doc_top);
+
+  fr->rc.bottom = fr->rc.top + MulDiv( doc_bottom - doc_top, 1440, dpi_y );
+
+  if (render && fr->hdc)
+  {
+    RECT page;
+    int hdc_dpi_x = GetDeviceCaps( fr->hdc, LOGPIXELSX );
+    int hdc_dpi_y = GetDeviceCaps( fr->hdc, LOGPIXELSY );
+
+    /* FIXME: rows are laid out for hdcTarget and drawn unscaled when hdc has another resolution */
+    page.left = MulDiv( fr->rc.left, hdc_dpi_x, 1440 );
+    page.top = MulDiv( fr->rc.top, hdc_dpi_y, 1440 );
+    page.right = MulDiv( fr->rc.right, hdc_dpi_x, 1440 );
+    page.bottom = MulDiv( fr->rc.bottom, hdc_dpi_y, 1440 );
+    editor_draw_page( editor, fr->hdc, &page, doc_top, doc_bottom );
+  }
+
+  editor->nAvailWidth = saved_avail_width;
+  editor->bWordWrap = saved_word_wrap;
+  editor_mark_rewrap_all( editor );
+  ME_WrapMarkedParagraphs( editor );
+  ME_UpdateScrollBar( editor );
+
+  return end_ofs;
+}
+#endif
+
 /* Handle messages for windowless and windowed richedit controls.
  *
  * The LRESULT that is returned is a return value for window procs,
@@ -3456,7 +3535,9 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   UNSUPPORTED_MSG(EM_FINDWORDBREAK)
 #endif
   UNSUPPORTED_MSG(EM_FMTLINES)
+#ifndef __REACTOS__
   UNSUPPORTED_MSG(EM_FORMATRANGE)
+#endif
 #ifndef __REACTOS__
   UNSUPPORTED_MSG(EM_GETBIDIOPTIONS)
 #endif
@@ -3881,6 +3962,10 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     how.codepage = CP_UNICODE;
     return ME_GetTextLengthEx(editor, &how);
   }
+#ifdef __REACTOS__
+  case EM_FORMATRANGE:
+    return editor_format_range( editor, wParam != 0, (FORMATRANGE *)lParam );
+#endif
   case EM_GETTEXTLENGTHEX:
     return ME_GetTextLengthEx(editor, (GETTEXTLENGTHEX *)wParam);
   case WM_GETTEXT:
