@@ -559,6 +559,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   LCID calendar_lcid = dwKind == DATE_DATEVARSONLY ? ConvertDefaultLocale(lcid) : lcid;
   BOOL thai_locale = dwKind == DATE_DATEVARSONLY && PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_THAI;
   BOOL thai_alternate_picture = thai_locale && lpFormat && (dwFlags & DATE_USE_ALT_CALENDAR);
+  BOOL japanese_era;
+  PCJAPANESE_ERA era = NULL;
   DWORD calendar = 0;
 #endif
 
@@ -598,6 +600,9 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       calendar = calendar == CAL_THAI ? CAL_GREGORIAN : 0;
     SetLastError(error);
   }
+
+  japanese_era = dwKind == DATE_DATEVARSONLY && IS_LCID_JAPANESE(calendar_lcid) &&
+                 (calendar == CAL_JAPAN || (dwFlags & DATE_USE_ALT_CALENDAR));
 
   if (!lpFormat && dwKind == DATE_DATEVARSONLY)
   {
@@ -708,6 +713,16 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         goto invalid_parameter;
     }
   }
+
+#ifdef __REACTOS__
+  if (japanese_era)
+  {
+    DWORD error = GetLastError();
+
+    era = JapaneseEra_Find(lpTime);
+    SetLastError(error);
+  }
+#endif
 
   /* Format the output */
   while (*lpFormat)
@@ -853,30 +868,19 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'y':
 #ifdef __REACTOS__
-        if (IS_LCID_JAPANESE(calendar_lcid) && (dwFlags & DATE_USE_ALT_CALENDAR))
+        if (era)
         {
-            PCJAPANESE_ERA pEra = JapaneseEra_Find(lpTime);
-            if (pEra)
-            {
-                if (count >= 2)
-                {
-                    count = 2;
-                }
-
-                dwVal = lpTime->wYear - pEra->wYear + 1;
-
-                if (dwVal == 1 && (*lpFormat == 0x5e74 || (IsLiteralMarker(*lpFormat) && lpFormat[1] == 0x5e74)) &&
-                    JapaneseEra_IsFirstYearGannen())
-                {
-                    // Gan of 'Gannen'
-                    buff[0] = 0x5143;
-                    buff[1] = 0;
-                }
-                szAdd = buff;
-                break;
-            }
-            SetLastError(ERROR_INVALID_PARAMETER);
-            return 0;
+          if (count >= 2)
+            count = 2;
+          dwVal = lpTime->wYear - era->wYear + 1;
+          if (dwVal == 1 && (*lpFormat == 0x5e74 || (IsLiteralMarker(*lpFormat) && lpFormat[1] == 0x5e74)) &&
+              JapaneseEra_IsFirstYearGannen())
+          {
+            buff[0] = 0x5143;
+            buff[1] = 0;
+          }
+          szAdd = buff;
+          break;
         }
 #endif
         dwVal = lpTime->wYear;
@@ -896,7 +900,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'g':
 #ifdef __REACTOS__
-        if (calendar == CAL_THAI || (thai_alternate_picture && calendar == CAL_GREGORIAN))
+        if (calendar == CAL_THAI || (thai_alternate_picture && calendar == CAL_GREGORIAN) ||
+            (IS_LCID_JAPANESE(calendar_lcid) && calendar == CAL_GREGORIAN_US))
         {
           DWORD error = GetLastError();
           CALTYPE type = CAL_SERASTRING | (dwFlags & CAL_NOUSEROVERRIDE);
@@ -908,29 +913,31 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
             break;
           }
         }
+        if (japanese_era)
+        {
+          PCJAPANESE_ERA name_era = era;
+
+          if (!name_era)
+          {
+            DWORD count, error = GetLastError();
+
+            name_era = JapaneseEra_GetTable(&count);
+            SetLastError(error);
+          }
+          if (!name_era)
+            goto invalid_parameter;
+
+          RtlStringCbCopyW(buff, sizeof(buff), name_era->szEraName);
+          szAdd = buff;
+          break;
+        }
         if (IS_LCID_JAPANESE(calendar_lcid))
         {
-            if (dwFlags & DATE_USE_ALT_CALENDAR)
-            {
-                PCJAPANESE_ERA pEra = JapaneseEra_Find(lpTime);
-                if (pEra)
-                {
-                    RtlStringCbCopyW(buff, sizeof(buff), pEra->szEraName);
-                    szAdd = buff;
-                    break;
-                }
-                SetLastError(ERROR_INVALID_PARAMETER);
-                return 0;
-            }
-            else
-            {
-                /* Seireki */
-                buff[0] = 0x897F;
-                buff[1] = 0x66A6;
-                buff[2] = 0;
-                szAdd = buff;
-                break;
-            }
+          buff[0] = 0x897F;
+          buff[1] = 0x66A6;
+          buff[2] = 0;
+          szAdd = buff;
+          break;
         }
 #endif
         if (count == 2)
@@ -1219,6 +1226,8 @@ INT WINAPI GetDateFormatEx(LPCWSTR localename, DWORD flags,
                            const SYSTEMTIME* date, LPCWSTR format,
                            LPWSTR outbuf, INT bufsize, LPCWSTR calendar)
 {
+  LCID lcid;
+
   TRACE("(%s,0x%08x,%p,%s,%p,%d,%s)\n", debugstr_w(localename), flags,
         date, debugstr_w(format), outbuf, bufsize, debugstr_w(calendar));
 
@@ -1229,9 +1238,14 @@ INT WINAPI GetDateFormatEx(LPCWSTR localename, DWORD flags,
     return 0;
   }
 
-  return NLS_FormatDateTimeW(LocaleNameToLCID(localename, 0), localename,
-                             flags, DATE_DATEVARSONLY, date, format,
-                                outbuf, bufsize);
+  lcid = LocaleNameToLCID(localename, 0);
+#ifdef __REACTOS__
+  if (localename && IS_LCID_JAPANESE(lcid) &&
+      LocaleNameToLCID(localename, LOCALE_ALLOW_NEUTRAL_NAMES) ==
+      MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_NEUTRAL), SORT_DEFAULT))
+    return NLS_GetDateTimeFormatW(lcid, L"ja", flags, DATE_DATEVARSONLY, date, format, outbuf, bufsize);
+#endif
+  return NLS_FormatDateTimeW(lcid, localename, flags, DATE_DATEVARSONLY, date, format, outbuf, bufsize);
 }
 
 /******************************************************************************
