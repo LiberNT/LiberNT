@@ -663,6 +663,10 @@ static HRESULT serialize_frame_metadata(CommonEncoderFrame *frame, struct encode
             if (SUCCEEDED(hr)) hr = IWICMetadataWriter_SetValue(writers[i], NULL, &id, &value);
             if (FAILED(hr)) break;
         }
+        /* TODO: quantization tables supplied as JPEG table blocks are not applied to the encoder. */
+        if (IsEqualGUID(&format, &GUID_MetadataFormatJpegChrominance) ||
+                IsEqualGUID(&format, &GUID_MetadataFormatJpegLuminance))
+            continue;
         if (fixed_ifd)
         {
             assert(IsEqualGUID(&format, &GUID_MetadataFormatIfd));
@@ -1025,8 +1029,9 @@ static HRESULT check_frame_metadata_writer(CommonEncoderFrame *frame, IWICMetada
     hr = IWICMetadataWriter_GetMetadataFormat(writer, &format);
     if (FAILED(hr)) return hr;
     if (IsEqualGUID(&frame->parent->encoder_info.container_format, &GUID_ContainerFormatJpeg))
-        return IsEqualGUID(&format, &GUID_MetadataFormatApp0) || IsEqualGUID(&format, &GUID_MetadataFormatApp1) ?
-                S_OK : WINCODEC_ERR_UNSUPPORTEDOPERATION;
+        return IsEqualGUID(&format, &GUID_MetadataFormatApp0) || IsEqualGUID(&format, &GUID_MetadataFormatApp1) ||
+                IsEqualGUID(&format, &GUID_MetadataFormatJpegChrominance) ||
+                IsEqualGUID(&format, &GUID_MetadataFormatJpegLuminance) ? S_OK : WINCODEC_ERR_UNSUPPORTEDOPERATION;
     if (frame_has_fixed_ifd_block(frame))
         return IsEqualGUID(&format, &GUID_MetadataFormatIfd) ? S_OK : E_INVALIDARG;
     return WINCODEC_ERR_UNSUPPORTEDOPERATION;

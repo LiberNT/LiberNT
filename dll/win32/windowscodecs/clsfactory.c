@@ -81,6 +81,8 @@ static const classinfo wic_classes[] = {
 #ifdef __REACTOS__
     {&CLSID_WICJpegLuminanceMetadataReader, JpegLuminanceReader_CreateInstance},
     {&CLSID_WICJpegChrominanceMetadataReader, JpegChrominanceReader_CreateInstance},
+    {&CLSID_WICJpegLuminanceMetadataWriter, JpegLuminanceWriter_CreateInstance},
+    {&CLSID_WICJpegChrominanceMetadataWriter, JpegChrominanceWriter_CreateInstance},
 #endif
     {&CLSID_WICPngBkgdMetadataReader, PngBkgdReader_CreateInstance},
     {&CLSID_WICPngBkgdMetadataWriter, PngBkgdWriter_CreateInstance},

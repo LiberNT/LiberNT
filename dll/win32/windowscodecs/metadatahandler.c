@@ -17,6 +17,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -1269,6 +1270,31 @@ HRESULT JpegChrominanceReader_CreateInstance(REFIID iid, void **ppv)
     return MetadataReader_Create(&JpegChrominanceReader_Vtbl, iid, ppv);
 }
 
+/* TODO: the table writers have no serialized form; SaveEx returns E_NOTIMPL. */
+static const MetadataHandlerVtbl JpegLuminanceWriter_Vtbl =
+{
+    .flags = METADATAHANDLER_IS_WRITER,
+    .clsid = &CLSID_WICJpegLuminanceMetadataWriter,
+    .fnLoad = LoadJpegQuantizationTable,
+};
+
+HRESULT JpegLuminanceWriter_CreateInstance(REFIID iid, void **ppv)
+{
+    return MetadataReader_Create(&JpegLuminanceWriter_Vtbl, iid, ppv);
+}
+
+static const MetadataHandlerVtbl JpegChrominanceWriter_Vtbl =
+{
+    .flags = METADATAHANDLER_IS_WRITER,
+    .clsid = &CLSID_WICJpegChrominanceMetadataWriter,
+    .fnLoad = LoadJpegQuantizationTable,
+};
+
+HRESULT JpegChrominanceWriter_CreateInstance(REFIID iid, void **ppv)
+{
+    return MetadataReader_Create(&JpegChrominanceWriter_Vtbl, iid, ppv);
+}
+
 #endif
 #define SWAP_USHORT(x) do { if (!native_byte_order) (x) = RtlUshortByteSwap(x); } while(0)
 #define SWAP_ULONG(x) do { if (!native_byte_order) (x) = RtlUlongByteSwap(x); } while(0)
@@ -1804,6 +1830,10 @@ struct serialized_ifd_entry
     USHORT tag, type;
     ULONG count, width;
     const BYTE *value;
+    IUnknown *child;
+    ULONG child_offset;
+    BYTE *child_data;
+    ULONG child_size;
 };
 
 static void store_ifd_integer(BYTE *dest, ULONGLONG value, unsigned int width, BOOL big_endian)
@@ -1862,12 +1892,70 @@ static HRESULT prepare_ifd_entry(const MetadataItem *item, struct serialized_ifd
         entry->count = value->blob.cbSize;
         entry->value = value->blob.pBlobData;
         break;
+    case VT_UNKNOWN:
+        if (vector || !value->punkVal) return WINCODEC_ERR_UNEXPECTEDMETADATATYPE;
+        /* TODO: pointer tags other than Exif and GPS (Interoperability) are not written as sub-IFDs. */
+        if (entry->tag != IFD_EXIF_TAG && entry->tag != IFD_GPS_TAG) return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+        entry->type = IFD_LONG;
+        entry->width = 4;
+        entry->child = value->punkVal;
+        entry->value = NULL;
+        return S_OK;
     default:
         return WINCODEC_ERR_UNSUPPORTEDOPERATION;
     }
     if (entry->count && !entry->value) return E_INVALIDARG;
     if (entry->count > MAXDWORD / entry->width) return WINCODEC_ERR_TOOMUCHMETADATA;
     return S_OK;
+}
+
+static HRESULT serialize_ifd_child(struct serialized_ifd_entry *entry, DWORD options, ULONGLONG position,
+        BOOL clear_dirty)
+{
+    IWICPersistStream *persist;
+    IStream *stream;
+    LARGE_INTEGER move;
+    ULARGE_INTEGER end;
+    ULONG read;
+    HRESULT hr;
+
+    assert(entry->child);
+    assert(!entry->child_data);
+    if (position > MAXDWORD) return WINCODEC_ERR_TOOMUCHMETADATA;
+    hr = IUnknown_QueryInterface(entry->child, &IID_IWICPersistStream, (void **)&persist);
+    if (FAILED(hr)) return hr;
+    hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    if (SUCCEEDED(hr))
+    {
+        move.QuadPart = position;
+        hr = IStream_Seek(stream, move, STREAM_SEEK_SET, NULL);
+        if (SUCCEEDED(hr)) hr = IWICPersistStream_SaveEx(persist, stream, options, clear_dirty);
+        move.QuadPart = 0;
+        if (SUCCEEDED(hr)) hr = IStream_Seek(stream, move, STREAM_SEEK_END, &end);
+        if (SUCCEEDED(hr) && (end.QuadPart < position || end.QuadPart - position > MAXDWORD))
+            hr = WINCODEC_ERR_TOOMUCHMETADATA;
+        if (SUCCEEDED(hr))
+        {
+            entry->child_size = end.QuadPart - position;
+            entry->child_data = malloc(entry->child_size ? entry->child_size : 1);
+            if (!entry->child_data) hr = E_OUTOFMEMORY;
+        }
+        move.QuadPart = position;
+        if (SUCCEEDED(hr)) hr = IStream_Seek(stream, move, STREAM_SEEK_SET, NULL);
+        if (SUCCEEDED(hr)) hr = IStream_Read(stream, entry->child_data, entry->child_size, &read);
+        if (SUCCEEDED(hr) && read != entry->child_size) hr = WINCODEC_ERR_STREAMREAD;
+        IStream_Release(stream);
+    }
+    IWICPersistStream_Release(persist);
+    if (SUCCEEDED(hr)) entry->child_offset = position;
+    return hr;
+}
+
+static void free_serialized_ifd_entries(struct serialized_ifd_entry *entries, ULONG count)
+{
+    ULONG i;
+    for (i = 0; i < count; ++i) free(entries[i].child_data);
+    free(entries);
 }
 
 static int compare_ifd_entries(const void *left, const void *right)
@@ -1914,13 +2002,26 @@ static HRESULT SerializeIfdMetadata(const MetadataItem *items, DWORD count, DWOR
     {
         if (entries[i - 1].tag == entries[i].tag)
         {
-            free(entries);
+            free_serialized_ifd_entries(entries, count);
             return WINCODEC_ERR_BADMETADATAHEADER;
         }
     }
+    for (i = 0; SUCCEEDED(hr) && i < count; ++i)
+    {
+        if (!entries[i].child) continue;
+        assert(!(total & 1));
+        hr = serialize_ifd_child(&entries[i], options, offset + total, clear_dirty);
+        if (SUCCEEDED(hr)) total += (ULONGLONG)entries[i].child_size + (entries[i].child_size & 1);
+        if (SUCCEEDED(hr) && total + offset > MAXDWORD) hr = WINCODEC_ERR_TOOMUCHMETADATA;
+    }
+    if (FAILED(hr))
+    {
+        free_serialized_ifd_entries(entries, count);
+        return hr;
+    }
     if (!(buffer = calloc(1, total)))
     {
-        free(entries);
+        free_serialized_ifd_entries(entries, count);
         return E_OUTOFMEMORY;
     }
     store_ifd_integer(buffer, count, 2, big_endian);
@@ -1931,6 +2032,14 @@ static HRESULT SerializeIfdMetadata(const MetadataItem *items, DWORD count, DWOR
         store_ifd_integer(record, entries[i].tag, 2, big_endian);
         store_ifd_integer(record + 2, entries[i].type, 2, big_endian);
         store_ifd_integer(record + 4, entries[i].count, 4, big_endian);
+        if (entries[i].child)
+        {
+            assert(entries[i].child_offset >= offset);
+            assert(entries[i].child_offset - offset + entries[i].child_size <= total);
+            store_ifd_integer(record + 8, entries[i].child_offset, 4, big_endian);
+            memcpy(buffer + (entries[i].child_offset - offset), entries[i].child_data, entries[i].child_size);
+            continue;
+        }
         length = entries[i].count * entries[i].width;
         dest = record + 8;
         if (length > 4)
@@ -1973,7 +2082,7 @@ static HRESULT SerializeIfdMetadata(const MetadataItem *items, DWORD count, DWOR
             dest += entries[i].width;
         }
     }
-    free(entries);
+    free_serialized_ifd_entries(entries, count);
     *data = buffer;
     *size = total;
     return S_OK;

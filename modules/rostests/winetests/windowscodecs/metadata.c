@@ -7032,6 +7032,352 @@ static void check_wmp_frame_initial_block(IWICBitmapFrameEncode *frame, IWICMeta
     ok(count == 1, "Got %u blocks after Set/Remove.\n", count);
 }
 
+static const char exif_date[] = "2026:09:29 12:34:56";
+
+static HRESULT create_exif_frame(IWICImagingFactory *factory, const GUID *container, IStream **stream,
+        IWICBitmapEncoder **encoder, IWICBitmapFrameEncode **frame)
+{
+    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+    HRESULT hr;
+
+    *stream = NULL;
+    *encoder = NULL;
+    *frame = NULL;
+    hr = CreateStreamOnHGlobal(NULL, TRUE, stream);
+    if (SUCCEEDED(hr)) hr = IWICImagingFactory_CreateEncoder(factory, container, NULL, encoder);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_Initialize(*encoder, *stream, WICBitmapEncoderNoCache);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_CreateNewFrame(*encoder, frame, NULL);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_Initialize(*frame, NULL);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_SetSize(*frame, 8, 8);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_SetPixelFormat(*frame, &format);
+    return hr;
+}
+
+static HRESULT commit_exif_frame(IWICBitmapEncoder *encoder, IWICBitmapFrameEncode *frame)
+{
+    BYTE pixels[8 * 8 * 3];
+    HRESULT hr;
+
+    memset(pixels, 0x80, sizeof(pixels));
+    hr = IWICBitmapFrameEncode_WritePixels(frame, 8, 8 * 3, sizeof(pixels), pixels);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_Commit(frame);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_Commit(encoder);
+    return hr;
+}
+
+static HRESULT decode_exif_frame(IWICImagingFactory *factory, IStream *stream, IWICBitmapDecoder **decoder,
+        IWICBitmapFrameDecode **frame)
+{
+    LARGE_INTEGER zero = {{0}};
+    HRESULT hr;
+
+    *decoder = NULL;
+    *frame = NULL;
+    hr = IStream_Seek(stream, zero, STREAM_SEEK_SET, NULL);
+    if (SUCCEEDED(hr)) hr = IWICImagingFactory_CreateDecoderFromStream(factory, stream, NULL,
+            WICDecodeMetadataCacheOnLoad, decoder);
+    if (SUCCEEDED(hr)) hr = IWICBitmapDecoder_GetFrame(*decoder, 0, frame);
+    return hr;
+}
+
+static void check_exif_date(IWICBitmapFrameDecode *frame, const WCHAR *query, const char *stage)
+{
+    IWICMetadataQueryReader *reader;
+    PROPVARIANT value;
+    HRESULT hr;
+
+    hr = IWICBitmapFrameDecode_GetMetadataQueryReader(frame, &reader);
+    ok(hr == S_OK, "%s: GetMetadataQueryReader failed %#lx.\n", stage, hr);
+    if (FAILED(hr)) return;
+    PropVariantInit(&value);
+    hr = IWICMetadataQueryReader_GetMetadataByName(reader, query, &value);
+    ok(hr == S_OK && value.vt == VT_LPSTR && value.pszVal && !strcmp(value.pszVal, exif_date),
+            "%s: %s returned %#lx, type %u.\n", stage, wine_dbgstr_w(query), hr, value.vt);
+    PropVariantClear(&value);
+    IWICMetadataQueryReader_Release(reader);
+}
+
+static HRESULT set_exif_in_ifd(IWICMetadataWriter *ifd)
+{
+    IWICMetadataWriter *exif;
+    PROPVARIANT id, value;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_WICExifMetadataWriter, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICMetadataWriter, (void **)&exif);
+    if (FAILED(hr)) return hr;
+    id.vt = VT_UI2;
+    id.uiVal = 36867;
+    value.vt = VT_LPSTR;
+    value.pszVal = (char *)exif_date;
+    hr = IWICMetadataWriter_SetValue(exif, NULL, &id, &value);
+    id.uiVal = 0x8769;
+    value.vt = VT_UNKNOWN;
+    value.punkVal = (IUnknown *)exif;
+    if (SUCCEEDED(hr)) hr = IWICMetadataWriter_SetValue(ifd, NULL, &id, &value);
+    IWICMetadataWriter_Release(exif);
+    return hr;
+}
+
+static HRESULT add_jpeg_exif(IWICBitmapFrameEncode *frame)
+{
+    IWICMetadataBlockWriter *block;
+    IWICMetadataWriter *app1 = NULL, *ifd = NULL;
+    PROPVARIANT id, value;
+    HRESULT hr;
+
+    hr = IWICBitmapFrameEncode_QueryInterface(frame, &IID_IWICMetadataBlockWriter, (void **)&block);
+    if (FAILED(hr)) return hr;
+    hr = CoCreateInstance(&CLSID_WICApp1MetadataWriter, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICMetadataWriter, (void **)&app1);
+    if (SUCCEEDED(hr)) hr = CoCreateInstance(&CLSID_WICIfdMetadataWriter, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICMetadataWriter, (void **)&ifd);
+    if (SUCCEEDED(hr)) hr = set_exif_in_ifd(ifd);
+    if (SUCCEEDED(hr))
+    {
+        id.vt = VT_UI2;
+        id.uiVal = 0;
+        value.vt = VT_UNKNOWN;
+        value.punkVal = (IUnknown *)ifd;
+        hr = IWICMetadataWriter_SetValue(app1, NULL, &id, &value);
+    }
+    if (SUCCEEDED(hr)) hr = IWICMetadataBlockWriter_AddWriter(block, app1);
+    if (ifd) IWICMetadataWriter_Release(ifd);
+    if (app1) IWICMetadataWriter_Release(app1);
+    IWICMetadataBlockWriter_Release(block);
+    return hr;
+}
+
+static HRESULT add_wmp_exif(IWICBitmapFrameEncode *frame)
+{
+    IWICMetadataBlockWriter *block;
+    IWICMetadataWriter *ifd;
+    HRESULT hr;
+
+    hr = IWICBitmapFrameEncode_QueryInterface(frame, &IID_IWICMetadataBlockWriter, (void **)&block);
+    if (FAILED(hr)) return hr;
+    hr = IWICMetadataBlockWriter_GetWriterByIndex(block, 0, &ifd);
+    if (SUCCEEDED(hr))
+    {
+        hr = set_exif_in_ifd(ifd);
+        IWICMetadataWriter_Release(ifd);
+    }
+    IWICMetadataBlockWriter_Release(block);
+    return hr;
+}
+
+static void check_exif_blocks(IWICImagingFactory *factory, IWICMetadataBlockReader *reader, const GUID *container)
+{
+    static const GUID *jpeg_formats[] = {&GUID_MetadataFormatApp0, &GUID_MetadataFormatApp1,
+            &GUID_MetadataFormatJpegChrominance, &GUID_MetadataFormatJpegLuminance};
+    IWICComponentFactory *component_factory;
+    IWICMetadataWriter *writer;
+    IWICMetadataReader *block;
+    GUID format;
+    UINT count, i;
+    HRESULT hr;
+
+    hr = IWICMetadataBlockReader_GetCount(reader, &count);
+    ok(hr == S_OK, "GetCount failed %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    ok(count == (IsEqualGUID(container, &GUID_ContainerFormatJpeg) ? 4 : 1), "Got %u blocks.\n", count);
+    hr = IWICImagingFactory_QueryInterface(factory, &IID_IWICComponentFactory, (void **)&component_factory);
+    ok(hr == S_OK, "Component factory query failed %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    for (i = 0; i < count; ++i)
+    {
+        winetest_push_context("block %u", i);
+        hr = IWICMetadataBlockReader_GetReaderByIndex(reader, i, &block);
+        ok(hr == S_OK, "GetReaderByIndex failed %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = IWICMetadataReader_GetMetadataFormat(block, &format);
+            ok(hr == S_OK, "GetMetadataFormat failed %#lx.\n", hr);
+            if (IsEqualGUID(container, &GUID_ContainerFormatJpeg))
+                ok(i < ARRAY_SIZE(jpeg_formats) && IsEqualGUID(&format, jpeg_formats[i]),
+                        "Unexpected format %s.\n", wine_dbgstr_guid(&format));
+            else
+                ok(IsEqualGUID(&format, &GUID_MetadataFormatIfd), "Unexpected format %s.\n", wine_dbgstr_guid(&format));
+            hr = IWICComponentFactory_CreateMetadataWriterFromReader(component_factory, block, NULL, &writer);
+            ok(hr == S_OK, "CreateMetadataWriterFromReader failed %#lx.\n", hr);
+            if (SUCCEEDED(hr)) IWICMetadataWriter_Release(writer);
+            IWICMetadataReader_Release(block);
+        }
+        winetest_pop_context();
+    }
+    IWICComponentFactory_Release(component_factory);
+}
+
+static void transcode_exif(IWICImagingFactory *factory, const GUID *container, IWICBitmapFrameDecode *source,
+        const WCHAR *query)
+{
+    IWICMetadataBlockReader *reader = NULL;
+    IWICMetadataBlockWriter *writer = NULL;
+    IWICBitmapFrameEncode *frame;
+    IWICBitmapFrameDecode *decoded;
+    IWICBitmapEncoder *encoder;
+    IWICBitmapDecoder *decoder;
+    IStream *stream = NULL;
+    HRESULT hr;
+
+    hr = create_exif_frame(factory, container, &stream, &encoder, &frame);
+    ok(hr == S_OK, "Create transcode frame failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameDecode_QueryInterface(source, &IID_IWICMetadataBlockReader, (void **)&reader);
+    if (SUCCEEDED(hr)) check_exif_blocks(factory, reader, container);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_QueryInterface(frame, &IID_IWICMetadataBlockWriter, (void **)&writer);
+    if (SUCCEEDED(hr))
+    {
+        hr = IWICMetadataBlockWriter_InitializeFromBlockReader(writer, reader);
+        ok(hr == S_OK, "InitializeFromBlockReader failed %#lx.\n", hr);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = commit_exif_frame(encoder, frame);
+        ok(hr == S_OK, "Commit transcoded frame failed %#lx.\n", hr);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = decode_exif_frame(factory, stream, &decoder, &decoded);
+        ok(hr == S_OK, "Decode transcoded frame failed %#lx.\n", hr);
+        if (decoded)
+        {
+            IWICMetadataBlockReader *out_reader;
+
+            hr = IWICBitmapFrameDecode_QueryInterface(decoded, &IID_IWICMetadataBlockReader, (void **)&out_reader);
+            ok(hr == S_OK, "Transcoded block reader query failed %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                winetest_push_context("transcoded");
+                check_exif_blocks(factory, out_reader, container);
+                winetest_pop_context();
+                IWICMetadataBlockReader_Release(out_reader);
+            }
+            check_exif_date(decoded, query, "transcoded");
+            IWICBitmapFrameDecode_Release(decoded);
+        }
+        if (decoder) IWICBitmapDecoder_Release(decoder);
+    }
+    if (writer) IWICMetadataBlockWriter_Release(writer);
+    if (reader) IWICMetadataBlockReader_Release(reader);
+    if (frame) IWICBitmapFrameEncode_Release(frame);
+    if (encoder) IWICBitmapEncoder_Release(encoder);
+    if (stream) IStream_Release(stream);
+}
+
+static void test_exif_transcode(const GUID *container, HRESULT (*add_exif)(IWICBitmapFrameEncode *),
+        const WCHAR *query)
+{
+    IWICImagingFactory *factory;
+    IWICBitmapFrameEncode *frame;
+    IWICBitmapFrameDecode *decoded;
+    IWICBitmapEncoder *encoder;
+    IWICBitmapDecoder *decoder;
+    IStream *stream = NULL;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICImagingFactory, (void **)&factory);
+    ok(hr == S_OK, "Create factory failed %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = create_exif_frame(factory, container, &stream, &encoder, &frame);
+    ok(hr == S_OK, "Create source frame failed %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = add_exif(frame);
+        ok(hr == S_OK, "Add Exif failed %#lx.\n", hr);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = commit_exif_frame(encoder, frame);
+        ok(hr == S_OK, "Commit source frame with Exif failed %#lx.\n", hr);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = decode_exif_frame(factory, stream, &decoder, &decoded);
+        ok(hr == S_OK, "Decode source frame failed %#lx.\n", hr);
+        if (decoded)
+        {
+            check_exif_date(decoded, query, "source");
+            transcode_exif(factory, container, decoded, query);
+            IWICBitmapFrameDecode_Release(decoded);
+        }
+        if (decoder) IWICBitmapDecoder_Release(decoder);
+    }
+    if (frame) IWICBitmapFrameEncode_Release(frame);
+    if (encoder) IWICBitmapEncoder_Release(encoder);
+    if (stream) IStream_Release(stream);
+    IWICImagingFactory_Release(factory);
+}
+
+static void test_jpeg_table_writers(void)
+{
+    static const GUID *formats[] = {&GUID_MetadataFormatJpegChrominance, &GUID_MetadataFormatJpegLuminance};
+    IWICComponentFactory *component_factory = NULL;
+    IWICMetadataBlockWriter *block;
+    IWICBitmapFrameEncode *frame;
+    IWICImagingFactory *factory;
+    IWICBitmapEncoder *encoder;
+    IWICMetadataWriter *writer;
+    IStream *stream;
+    UINT i, count;
+    GUID format;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICImagingFactory, (void **)&factory);
+    ok(hr == S_OK, "Create factory failed %#lx.\n", hr);
+    if (FAILED(hr)) return;
+    hr = IWICImagingFactory_QueryInterface(factory, &IID_IWICComponentFactory, (void **)&component_factory);
+    ok(hr == S_OK, "Component factory query failed %#lx.\n", hr);
+    for (i = 0; component_factory && i < ARRAY_SIZE(formats); ++i)
+    {
+        winetest_push_context("table %u", i);
+        hr = create_exif_frame(factory, &GUID_ContainerFormatJpeg, &stream, &encoder, &frame);
+        ok(hr == S_OK, "Create frame failed %#lx.\n", hr);
+        if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_QueryInterface(frame, &IID_IWICMetadataBlockWriter, (void **)&block);
+        if (SUCCEEDED(hr))
+        {
+            hr = IWICComponentFactory_CreateMetadataWriter(component_factory, formats[i], NULL, 0, &writer);
+            ok(hr == S_OK, "CreateMetadataWriter failed %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IWICMetadataWriter_GetMetadataFormat(writer, &format);
+                ok(hr == S_OK && IsEqualGUID(&format, formats[i]), "Got format %s, hr %#lx.\n",
+                        wine_dbgstr_guid(&format), hr);
+                count = 0xdeadbeef;
+                hr = IWICMetadataWriter_GetCount(writer, &count);
+                ok(hr == S_OK && !count, "Got %u items, hr %#lx.\n", count, hr);
+                hr = IWICMetadataBlockWriter_AddWriter(block, writer);
+                ok(hr == S_OK, "AddWriter failed %#lx.\n", hr);
+                count = 0xdeadbeef;
+                hr = IWICMetadataBlockWriter_GetCount(block, &count);
+                ok(hr == S_OK && count == 2, "Got %u blocks, hr %#lx.\n", count, hr);
+                hr = commit_exif_frame(encoder, frame);
+                ok(hr == S_OK, "Commit failed %#lx.\n", hr);
+                IWICMetadataWriter_Release(writer);
+            }
+            IWICMetadataBlockWriter_Release(block);
+        }
+        if (frame) IWICBitmapFrameEncode_Release(frame);
+        if (encoder) IWICBitmapEncoder_Release(encoder);
+        if (stream) IStream_Release(stream);
+        winetest_pop_context();
+    }
+    if (component_factory) IWICComponentFactory_Release(component_factory);
+    IWICImagingFactory_Release(factory);
+}
+
+static void test_exif_transcodes(void)
+{
+    test_jpeg_table_writers();
+    winetest_push_context("JPEG");
+    test_exif_transcode(&GUID_ContainerFormatJpeg, add_jpeg_exif, L"/app1/ifd/exif/{ushort=36867}");
+    winetest_pop_context();
+    winetest_push_context("WMP");
+    test_exif_transcode(&GUID_ContainerFormatWmp, add_wmp_exif, L"/ifd/exif/{ushort=36867}");
+    winetest_pop_context();
+}
+
 static void check_wmp_block_item_written(IWICImagingFactory *factory, IStream *stream)
 {
     IWICBitmapDecoder *decoder = NULL;
@@ -8268,6 +8614,7 @@ START_TEST(metadata)
     test_wmp_metadata_persistence();
     test_wmp_frame_initial_block();
     test_wmp_frame_block_item();
+    test_exif_transcodes();
     test_jpeg_commit_failures();
 #endif
     test_CreateMetadataWriterFromReader();
