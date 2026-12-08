@@ -43,8 +43,6 @@ PspCatchCriticalBreak(
     _In_ PVOID Object,
     _In_ PCSTR ImageName)
 {
-    UNREFERENCED_PARAMETER(Object);
-
     if (!KdDebuggerEnabled || KdDebuggerNotPresent)
     {
         KeBugCheckEx(CRITICAL_PROCESS_DIED,
@@ -54,7 +52,7 @@ PspCatchCriticalBreak(
                      0);
     }
 
-    DbgPrint(Message, ImageName);
+    DbgPrint(Message, Object, ImageName);
     DbgBreakPoint();
 }
 
