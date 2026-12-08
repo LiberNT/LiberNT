@@ -170,6 +170,77 @@ START_TEST(DateTimeFormatFlags)
     TestReadingMarks();
 }
 
+START_TEST(DateDefaultCalendar)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        LCID LocaleId;
+        DWORD Flags;
+        const WCHAR *Picture;
+        const CHAR *AnsiPicture;
+        const WCHAR *Year;
+        const CHAR *AnsiYear;
+    }
+    Cases[] =
+    {
+        {L"en-US", 0x0409, DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE, NULL, NULL, L"2024", "2024"},
+        {L"en-US", 0x0409, 0, L"yyyy'/'MM'/'dd", "yyyy'/'MM'/'dd", L"2024/04/23", "2024/04/23"},
+        {L"ja-JP", 0x0411, DATE_LONGDATE | LOCALE_NOUSEROVERRIDE, NULL, NULL, L"2024", "2024"},
+        {L"th-TH", 0x041e, DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE, NULL, NULL, L"2567", "2567"},
+        {L"th-TH", 0x041e, DATE_LONGDATE | LOCALE_NOUSEROVERRIDE, NULL, NULL, L"2567", "2567"},
+        {L"th-TH", 0x041e, 0, L"yyyy'/'MM'/'dd", "yyyy'/'MM'/'dd", L"2567/04/23", "2567/04/23"},
+        {L"th-TH", 0x041e, 0, L"yy", "yy", L"67", "67"},
+        {L"th-TH", 0x041e, 0, L"g yyyy", "g yyyy", L"\x0e1e.\x0e28. 2567", "\xbe.\xc8. 2567"},
+        {L"th-TH", 0x041e, 0, L"gg yyyy", "gg yyyy", L"\x0e1e.\x0e28. 2567", "\xbe.\xc8. 2567"},
+        {L"th-TH", 0x041e, 0, L"ggg yyyy", "ggg yyyy", L"\x0e1e.\x0e28. 2567", "\xbe.\xc8. 2567"},
+        {L"th-TH", 0x041e, DATE_SHORTDATE | DATE_USE_ALT_CALENDAR, NULL, NULL, L"2024", "2024"},
+        {L"th-TH", 0x041e, DATE_LONGDATE | DATE_USE_ALT_CALENDAR, NULL, NULL, L"2024", "2024"},
+    };
+    static const SYSTEMTIME Date = {2024, 4, 2, 23, 0, 0, 0, 0};
+    WCHAR Buffer[128];
+    CHAR Ansi[128];
+    DWORD ThaiCalendar = 0;
+    unsigned int i;
+    int Result, Size;
+
+    GetLocaleInfoEx(L"th-TH", LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER,
+                    (WCHAR *)&ThaiCalendar, sizeof(ThaiCalendar) / sizeof(WCHAR));
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        if (Cases[i].LocaleId == 0x041e && Cases[i].Picture && ThaiCalendar != CAL_THAI)
+        {
+            skip("Thai calendar is customized.\n");
+            continue;
+        }
+
+        winetest_push_context("calendar %u", i);
+        Size = GetDateFormatEx(Cases[i].Locale, Cases[i].Flags, &Date, Cases[i].Picture, NULL, 0, NULL);
+        Result = GetDateFormatEx(Cases[i].Locale, Cases[i].Flags, &Date, Cases[i].Picture,
+                                 Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Result > 0 && Result == Size, "GetDateFormatEx returned %d, size query returned %d.\n", Result, Size);
+        if (Result > 0)
+            ok(Cases[i].Picture ? !wcscmp(Buffer, Cases[i].Year) : !!wcsstr(Buffer, Cases[i].Year),
+               "GetDateFormatEx got %s, expected year %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Cases[i].Year));
+
+        Size = GetDateFormatW(Cases[i].LocaleId, Cases[i].Flags, &Date, Cases[i].Picture, NULL, 0);
+        Result = GetDateFormatW(Cases[i].LocaleId, Cases[i].Flags, &Date, Cases[i].Picture, Buffer, ARRAYSIZE(Buffer));
+        ok(Result > 0 && Result == Size, "GetDateFormatW returned %d, size query returned %d.\n", Result, Size);
+        if (Result > 0)
+            ok(Cases[i].Picture ? !wcscmp(Buffer, Cases[i].Year) : !!wcsstr(Buffer, Cases[i].Year),
+               "GetDateFormatW got %s, expected year %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Cases[i].Year));
+
+        Size = GetDateFormatA(Cases[i].LocaleId, Cases[i].Flags, &Date, Cases[i].AnsiPicture, NULL, 0);
+        Result = GetDateFormatA(Cases[i].LocaleId, Cases[i].Flags, &Date, Cases[i].AnsiPicture, Ansi, ARRAYSIZE(Ansi));
+        ok(Result > 0 && Result == Size, "GetDateFormatA returned %d, size query returned %d.\n", Result, Size);
+        if (Result > 0)
+            ok(Cases[i].AnsiPicture ? !strcmp(Ansi, Cases[i].AnsiYear) : !!strstr(Ansi, Cases[i].AnsiYear),
+               "GetDateFormatA got %s, expected year %s.\n", wine_dbgstr_a(Ansi), wine_dbgstr_a(Cases[i].AnsiYear));
+        winetest_pop_context();
+    }
+}
+
 static void TestDateFormatBufferSize(void)
 {
     static const SYSTEMTIME Date = {2024, 2, 0, 29, 0, 0, 0, 0};
