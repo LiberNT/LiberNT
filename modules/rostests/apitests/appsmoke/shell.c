@@ -712,28 +712,134 @@ static BOOL PressFolderKey(HWND Window, WORD Key, BOOL Control)
     return SendInput(Count, Events, sizeof(Events[0])) == Count;
 }
 
-static BOOL WaitRenameText(HWND Window, const WCHAR *BaseName, const WCHAR *FullName)
+typedef struct _RENAME_WATCH
 {
-    GUITHREADINFO Info = {sizeof(Info)};
-    DWORD Thread = GetWindowThreadProcessId(Window, NULL);
-    DWORD Start = GetTickCount();
-    DWORD_PTR Length;
-    WCHAR Class[32] = L"", Text[MAX_PATH] = L"";
+    HWND Window;
+    HWND Edit;
+    BOOL Changed;
+    BOOL Left;
+    UINT KnownCount;
+    HWND Known[32];
+} RENAME_WATCH;
 
-    do
+static RENAME_WATCH g_RenameWatch;
+
+static BOOL CALLBACK CollectEditProc(HWND Window, LPARAM Param)
+{
+    WCHAR Class[32];
+
+    if (GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !lstrcmpiW(Class, WC_EDITW) &&
+        g_RenameWatch.KnownCount < ARRAYSIZE(g_RenameWatch.Known))
+        g_RenameWatch.Known[g_RenameWatch.KnownCount++] = Window;
+    return TRUE;
+}
+
+static BOOL IsKnownEdit(HWND Window)
+{
+    UINT Index;
+
+    for (Index = 0; Index < g_RenameWatch.KnownCount; Index++)
     {
-        if (GetGUIThreadInfo(Thread, &Info) && Info.hwndActive == Window &&
-            IsChild(Window, Info.hwndFocus) &&
-            GetClassNameW(Info.hwndFocus, Class, ARRAYSIZE(Class)) && !lstrcmpiW(Class, WC_EDITW) &&
-            SendMessageTimeoutW(Info.hwndFocus, WM_GETTEXT, ARRAYSIZE(Text), (LPARAM)Text,
-                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &Length) &&
-            Length && (!lstrcmpW(Text, BaseName) || !lstrcmpW(Text, FullName)))
+        if (g_RenameWatch.Known[Index] == Window)
             return TRUE;
-        Sleep(50);
-    } while (GetTickCount() - Start < 3000);
-    trace("Explorer %p foreground %p active %p focus %p class %ls edit text %ls\n",
-          Window, GetForegroundWindow(), Info.hwndActive, Info.hwndFocus, Class, Text);
+    }
     return FALSE;
+}
+
+static void CALLBACK RenameEventProc(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child,
+                                     DWORD Thread, DWORD Time)
+{
+    WCHAR Class[32];
+
+    if (Event == EVENT_OBJECT_FOCUS)
+    {
+        if (Window && Window == g_RenameWatch.Edit)
+            return;
+        if (!g_RenameWatch.Edit && Window && IsChild(g_RenameWatch.Window, Window) && !IsKnownEdit(Window) &&
+            GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !lstrcmpiW(Class, WC_EDITW))
+            g_RenameWatch.Edit = Window;
+        else if (g_RenameWatch.Edit)
+            g_RenameWatch.Left = TRUE;
+        else
+            return;
+    }
+    else if (Event == EVENT_OBJECT_VALUECHANGE && Window && Window == g_RenameWatch.Edit && Object == OBJID_CLIENT)
+    {
+        g_RenameWatch.Changed = TRUE;
+    }
+    else
+    {
+        return;
+    }
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static BOOL PumpRenameEvents(const BOOL *Done)
+{
+    MSG Message;
+
+    while (!*Done && !g_RenameWatch.Left)
+    {
+        if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+            return FALSE;
+        DispatchMessageW(&Message);
+    }
+    return *Done;
+}
+
+static BOOL ReadRenameText(WCHAR *Text, UINT Count)
+{
+    Text[0] = 0;
+    return IsWindow(g_RenameWatch.Edit) &&
+           SendMessageW(g_RenameWatch.Edit, WM_GETTEXT, Count, (LPARAM)Text) > 0;
+}
+
+static BOOL WaitRenameEdit(const WCHAR *BaseName, const WCHAR *FullName)
+{
+    WCHAR Text[MAX_PATH];
+    MSG Message;
+
+    while (!g_RenameWatch.Edit)
+    {
+        if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+            return FALSE;
+        DispatchMessageW(&Message);
+    }
+    if (g_RenameWatch.Left || !ReadRenameText(Text, ARRAYSIZE(Text)))
+    {
+        trace("Explorer %p edit %p left %d\n", g_RenameWatch.Window, g_RenameWatch.Edit, g_RenameWatch.Left);
+        return FALSE;
+    }
+    if (lstrcmpW(Text, BaseName) && lstrcmpW(Text, FullName))
+    {
+        trace("Explorer %p edit %p text %ls\n", g_RenameWatch.Window, g_RenameWatch.Edit, Text);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL WaitRenameChange(const WCHAR *Original, const WCHAR *BaseName, const WCHAR *FullName)
+{
+    WCHAR Text[MAX_PATH] = L"";
+
+    for (;;)
+    {
+        g_RenameWatch.Changed = FALSE;
+        if (!PumpRenameEvents(&g_RenameWatch.Changed) || !ReadRenameText(Text, ARRAYSIZE(Text)))
+        {
+            trace("Explorer %p edit %p left %d text %ls\n", g_RenameWatch.Window, g_RenameWatch.Edit,
+                  g_RenameWatch.Left, Text);
+            return FALSE;
+        }
+        if (lstrcmpW(Text, Original))
+            break;
+    }
+    if (lstrcmpW(Text, BaseName) && lstrcmpW(Text, FullName))
+    {
+        trace("Explorer %p edit %p text %ls\n", g_RenameWatch.Window, g_RenameWatch.Edit, Text);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 START_TEST(shell_rename_backspace)
@@ -745,6 +851,8 @@ START_TEST(shell_rename_backspace)
     PCUITEMID_CHILD Item;
     HRESULT Hr;
     BOOL Ready, Sent;
+    HWINEVENTHOOK Hook;
+    DWORD Thread, ProcessId = 0;
 
     if (!CreateRenameFixture(Directory, Original, L"LabelX.txt"))
         return;
@@ -779,17 +887,31 @@ START_TEST(shell_rename_backspace)
     if (!Window)
         goto release;
 
-    SetForegroundWindow(Window);
-    Sent = PressFolderKey(Window, 'A', TRUE) && PressFolderKey(Window, VK_F2, FALSE);
-    ok(Sent, "Could not select the file and send F2 to the foreground Explorer window\n");
-    Ready = Sent && WaitRenameText(Window, L"LabelX", L"LabelX.txt");
-    ok(Ready, "The selected file did not show its original filename in the edit\n");
-    if (Ready)
+    ZeroMemory(&g_RenameWatch, sizeof(g_RenameWatch));
+    g_RenameWatch.Window = Window;
+    EnumChildWindows(Window, CollectEditProc, 0);
+    Thread = GetWindowThreadProcessId(Window, &ProcessId);
+    Hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_VALUECHANGE, NULL, RenameEventProc, ProcessId, Thread,
+                           WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "SetWinEventHook failed with %lu\n", GetLastError());
+    if (Hook)
     {
-        Sent = PressFolderKey(Window, VK_RIGHT, FALSE) && PressFolderKey(Window, VK_BACK, FALSE);
-        ok(Sent && WaitRenameText(Window, L"Label", L"Label.txt"),
-           "Backspace did not remove X from the active filename edit\n");
-        PressFolderKey(Window, VK_ESCAPE, FALSE);
+        SetForegroundWindow(Window);
+        Sent = PressFolderKey(Window, 'A', TRUE) && PressFolderKey(Window, VK_F2, FALSE);
+        ok(Sent, "Could not select the file and send F2 to the foreground Explorer window\n");
+        Ready = Sent && WaitRenameEdit(L"LabelX", L"LabelX.txt");
+        ok(Ready, "The selected file did not show its original filename in the edit\n");
+        if (Ready)
+        {
+            WCHAR Before[MAX_PATH];
+
+            Sent = ReadRenameText(Before, ARRAYSIZE(Before)) &&
+                   PressFolderKey(Window, VK_RIGHT, FALSE) && PressFolderKey(Window, VK_BACK, FALSE);
+            ok(Sent && WaitRenameChange(Before, L"Label", L"Label.txt"),
+               "Backspace did not remove X from the active filename edit\n");
+            PressFolderKey(Window, VK_ESCAPE, FALSE);
+        }
+        UnhookWinEvent(Hook);
     }
 
 release:
