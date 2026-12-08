@@ -3,6 +3,7 @@ add_definitions(-D__WINESRC__)
 spec2def(winegstreamer.dll winegstreamer.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    reactos/asf.c
     reactos/main.c)
 
 add_library(winegstreamer MODULE
