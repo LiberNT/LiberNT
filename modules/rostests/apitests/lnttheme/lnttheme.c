@@ -19,6 +19,7 @@
 #include "reference.h"
 #include "breezeref.h"
 #include "defaultref.h"
+#include "classicref.h"
 
 typedef HRESULT(WINAPI *PFN_LOAD)(PCWSTR, HLNTCOLORS *);
 typedef VOID(WINAPI *PFN_CLOSE)(HLNTCOLORS);
@@ -2074,6 +2075,119 @@ TestMsstylesPngImage(VOID)
     DeleteFileW(Path);
 }
 
+static VOID
+TestClassicStyle(VOID)
+{
+    WCHAR Path[MAX_PATH];
+    char *Text;
+
+    GetTempPathW(_countof(Path), Path);
+    lstrcatW(Path, L"lntclassic.txt");
+    ok(RunChild(L"LNTTHEME_CLASSIC", Path), "The classic theme run failed\n");
+    Text = ReadText(Path);
+    ok(Text != NULL, "The classic theme run produced no output\n");
+    if (Text)
+    {
+        CompareWithReference(Text, ClassicResults, "classic", "theme");
+        HeapFree(GetProcessHeap(), 0, Text);
+    }
+    DeleteFileW(Path);
+}
+
+static ULONG
+HashDib(HDC Memory, HBITMAP Bitmap, const ULONG *Bits, LONG Count)
+{
+    GdiFlush();
+    return HashBytes(2166136261u, Bits, Count * sizeof(ULONG));
+}
+
+static VOID
+WriteLine(HANDLE File, const char *Line)
+{
+    DWORD Written;
+
+    WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+}
+
+static VOID
+RenderClassic(PCWSTR Output)
+{
+    typedef HRESULT(WINAPI *PFN_SET_STYLE)(LPCWSTR, LPCWSTR, LPCWSTR, DWORD);
+    static const UINT Buttons[] = { DFCS_CAPTIONCLOSE, DFCS_CAPTIONMIN, DFCS_CAPTIONMAX, DFCS_CAPTIONRESTORE,
+                                    DFCS_CAPTIONHELP };
+    HANDLE File = CreateFileW(Output, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    PFN_SET_STYLE pSetStyle =
+        (PFN_SET_STYLE)GetProcAddress(LoadLibraryW(L"uxtheme.dll"), MAKEINTRESOURCEA(65));
+    WCHAR Path[MAX_PATH], ColorName[MAX_PATH], SizeName[MAX_PATH];
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), 200, -120, 1, 32, BI_RGB } };
+    ULONG *Bits = NULL, Hash;
+    HDC Memory = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    HGDIOBJ Old = SelectObject(Memory, Bitmap);
+    HTHEME Theme = OpenThemeData(NULL, L"BUTTON");
+    char Line[128];
+    HWND Window;
+    RECT Rect;
+
+    if (File == INVALID_HANDLE_VALUE || !pSetStyle || !Bits)
+        ExitProcess(1);
+    if (Theme)
+        CloseThemeData(Theme);
+    if (!IsAppThemed() || FAILED(GetCurrentThemeName(Path, _countof(Path), ColorName, _countof(ColorName), SizeName,
+                                                     _countof(SizeName))))
+        ExitProcess(2);
+    pSetStyle(NULL, NULL, NULL, 0);
+    wsprintfA(Line, "active %d\n", IsThemeActive());
+    WriteLine(File, Line);
+    for (INT Index = 0; Index <= COLOR_MENUBAR; Index++)
+    {
+        wsprintfA(Line, "color %d %06lx\n", Index, GetSysColor(Index));
+        WriteLine(File, Line);
+    }
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    wsprintfA(Line, "metrics %d %d %d %d %d %d %d %ls\n", Metrics.iBorderWidth, Metrics.iScrollWidth,
+              Metrics.iCaptionWidth, Metrics.iCaptionHeight, Metrics.iMenuHeight, Metrics.lfCaptionFont.lfHeight,
+              Metrics.lfCaptionFont.lfWeight, Metrics.lfCaptionFont.lfFaceName);
+    WriteLine(File, Line);
+    for (UINT Index = 0; Index < _countof(Buttons); Index++)
+    {
+        SetRect(&Rect, 0, 0, 18, 16);
+        FillRect(Memory, &Rect, GetSysColorBrush(COLOR_WINDOW));
+        DrawFrameControl(Memory, &Rect, DFC_CAPTION, Buttons[Index]);
+        DrawFrameControl(Memory, &Rect, DFC_CAPTION, Buttons[Index] | DFCS_PUSHED);
+        Hash = HashDib(Memory, Bitmap, Bits, 200 * 120);
+        wsprintfA(Line, "caption %u %08lx\n", Buttons[Index], Hash);
+        WriteLine(File, Line);
+    }
+    SetRect(&Rect, 0, 0, 200, 120);
+    FillRect(Memory, &Rect, GetSysColorBrush(COLOR_BTNFACE));
+    SetRect(&Rect, 10, 10, 90, 50);
+    DrawEdge(Memory, &Rect, EDGE_RAISED, BF_RECT);
+    SetRect(&Rect, 100, 10, 190, 50);
+    DrawEdge(Memory, &Rect, EDGE_SUNKEN, BF_RECT);
+    wsprintfA(Line, "edges %08lx\n", HashDib(Memory, Bitmap, Bits, 200 * 120));
+    WriteLine(File, Line);
+    Window = CreateWindowExW(0, L"STATIC", L"Classic", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, 200, 120, NULL,
+                             NULL, GetModuleHandleW(NULL), NULL);
+    if (Window)
+    {
+        SetRect(&Rect, 0, 0, 200, 120);
+        FillRect(Memory, &Rect, GetSysColorBrush(COLOR_WINDOW));
+        PrintWindow(Window, Memory, 0);
+        wsprintfA(Line, "window %08lx\n", HashDib(Memory, Bitmap, Bits, 200 * 120));
+        WriteLine(File, Line);
+        DestroyWindow(Window);
+    }
+    pSetStyle(Path, ColorName, SizeName, 0);
+    wsprintfA(Line, "restored %d\n", IsThemeActive());
+    WriteLine(File, Line);
+    SelectObject(Memory, Old);
+    DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    CloseHandle(File);
+}
+
 START_TEST(lnttheme)
 {
     WCHAR RenderOutput[MAX_PATH];
@@ -2081,6 +2195,11 @@ START_TEST(lnttheme)
     if (GetEnvironmentVariableW(L"LNTTHEME_RENDER", RenderOutput, _countof(RenderOutput)))
     {
         RenderThemeParts(RenderOutput);
+        return;
+    }
+    if (GetEnvironmentVariableW(L"LNTTHEME_CLASSIC", RenderOutput, _countof(RenderOutput)))
+    {
+        RenderClassic(RenderOutput);
         return;
     }
     if (GetEnvironmentVariableW(L"LNTTHEME_METRICS", RenderOutput, _countof(RenderOutput)))
@@ -2118,6 +2237,7 @@ START_TEST(lnttheme)
     TestMsstylesPngImage();
     TestDefaultStyleProperties();
     TestDefaultStyleMetrics();
+    TestClassicStyle();
     TestThemeSelection();
     TestBreezeControls();
     TestSelectionChangeInRunningProcess();
