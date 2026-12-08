@@ -85,7 +85,7 @@ dll/directx/wine/d3dx10_42      # Synced to Wine-11.14
 dll/directx/wine/d3dx10_43      # Synced to Wine-11.14
 dll/directx/wine/d3dx11_42      # Synced to Wine-11.14
 dll/directx/wine/d3dx11_43      # Synced to Wine-11.14
-dll/directx/wine/d3dx9_24 => 43 # Synced to Wine-11.14
+dll/directx/wine/d3dx9_24 => 43 # Synced to Wine-11.23
 dll/directx/wine/d3dxof         # Synced to Wine-11.14
 dll/directx/wine/dcomp          # Synced to Wine-11.14 (ReactOS composition backend)
 dll/directx/wine/ddraw          # Synced to Wine-11.14
