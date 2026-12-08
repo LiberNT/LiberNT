@@ -400,6 +400,7 @@ set(COMPAT_RUNTIME_MODULES
     windows_storage
     windows_ui
     windowscodecs
+    winegstreamer
     winhttp
     wininet
     winlangdb
