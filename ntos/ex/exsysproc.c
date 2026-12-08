@@ -393,6 +393,15 @@ ExpQueryProcessIdInformation(
 
     if (!NT_SUCCESS(Status)) return Status;
 
+    if (ImageName->Length == 0)
+    {
+        Information->ImageName.Length = 0;
+        Information->ImageName.MaximumLength = 0;
+        Information->ImageName.Buffer = NULL;
+        ExFreePool(ImageName);
+        return STATUS_SUCCESS;
+    }
+
     Needed = ImageName->Length + sizeof(UNICODE_NULL);
     if (Needed > MAXUSHORT)
     {
