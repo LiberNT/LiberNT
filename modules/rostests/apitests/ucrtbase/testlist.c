@@ -62,6 +62,7 @@ extern void func_stdlib_simple_numeric(void);
 extern void func_locale_info(void);
 extern void func_locale_create(void);
 extern void func_locale_accessors(void);
+extern void func_thread_locale_config(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_itoa_boundary(void);
@@ -933,6 +934,7 @@ const struct test winetest_testlist[] =
     { "locale_info", func_locale_info },
     { "locale_create", func_locale_create },
     { "locale_accessors", func_locale_accessors },
+    { "thread_locale_config", func_thread_locale_config },
     { "math_scale", func_math_scale },
     { "math_internal_longdouble", func_math_internal_longdouble },
     { "math_poly_log", func_math_poly_log },
