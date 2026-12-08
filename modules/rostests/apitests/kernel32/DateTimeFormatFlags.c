@@ -3035,6 +3035,40 @@ static void TestSudaneseAlternateWeekdays(void)
     }
 }
 
+static void TestPersianCalendarMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Value;
+    } Cases[] =
+    {
+        {L"fa-IR", CAL_SSHORTDATE, L"dd/MM/yyyy"},
+        {L"fa-IR", CAL_SERASTRING, L"\x0647\x002e\x0634"},
+        {L"prs-AF", CAL_SSHORTDATE, L"yyyy/M/d"},
+        {L"prs-AF", CAL_SMONTHNAME1, L"\x062d\x0645\x0644"},
+        {L"ps-AF", CAL_SMONTHNAME1, L"\x0648\x0631\x06cc"},
+        {L"lrc-IR", CAL_SCALNAME, L"Persian Calendar"},
+        {L"uz-Arab-AF", CAL_SSHORTDATE, L"dd/MM yyyy"},
+    };
+    WCHAR Text[96];
+    LCID Locale;
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_PERSIAN, NULL, Cases[i].Type, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Value) + 1 && !lstrcmpW(Text, Cases[i].Value),
+           "Persian metadata case %u returned %d and %ls.\n", i, Size, Size > 0 ? Text : L"");
+    }
+    Locale = LocaleNameToLCID(L"prs", LOCALE_ALLOW_NEUTRAL_NAMES);
+    ok(Locale == 0x0029, "Neutral Dari returned LCID %#lx.\n", Locale);
+    Locale = LocaleNameToLCID(L"prs", 0);
+    ok(Locale == 0x0429, "Dari with a specific LCID returned %#lx.\n", Locale);
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3097,6 +3131,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestPersianCalendarMetadata();
     TestSudaneseAlternateWeekdays();
     TestNewHijriCalendarMetadata();
     TestUSGregorianAlternateLocales();
