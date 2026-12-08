@@ -180,7 +180,11 @@ HRESULT keyboard_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *instan
     if (version >= 0x0800) instance->dwDevType = DI8DEVTYPE_KEYBOARD | (subtype << 8);
     else instance->dwDevType = DIDEVTYPE_KEYBOARD | (subtype << 8);
     MultiByteToWideChar( CP_ACP, 0, "Keyboard", -1, instance->tszInstanceName, MAX_PATH );
+#ifdef __REACTOS__
+    MultiByteToWideChar( CP_ACP, 0, "Keyboard", -1, instance->tszProductName, MAX_PATH );
+#else
     MultiByteToWideChar( CP_ACP, 0, "Wine Keyboard", -1, instance->tszProductName, MAX_PATH );
+#endif
 
     return DI_OK;
 }
@@ -203,8 +207,10 @@ HRESULT keyboard_create_device( struct dinput *dinput, const GUID *guid, IDirect
 
     keyboard_enum_device( 0, 0, &impl->base.instance, dinput->dwVersion );
     impl->base.caps.dwDevType = impl->base.instance.dwDevType;
+#ifndef __REACTOS__
     impl->base.caps.dwFirmwareRevision = 100;
     impl->base.caps.dwHardwareRevision = 100;
+#endif
     if (dinput->dwVersion >= 0x0800) impl->base.use_raw_input = TRUE;
     subtype = GET_DIDEVICE_SUBTYPE( impl->base.instance.dwDevType );
 

@@ -690,21 +690,43 @@ static HRESULT WINAPI dinput_device_QueryInterface( IDirectInputDevice8W *iface,
 
     TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
 
+#ifdef __REACTOS__
+#if DIRECTINPUT_VERSION >= 0x0800
+    if (IsEqualGUID( &IID_IDirectInputDevice8A, iid ))
+#else
+    if (IsEqualGUID( &IID_IDirectInputDeviceA, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice2A, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice7A, iid ))
+#endif
+#else
     if (IsEqualGUID( &IID_IDirectInputDeviceA, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice2A, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice7A, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice8A, iid ))
+#endif
     {
         IDirectInputDevice2_AddRef(iface);
         *out = IDirectInputDevice8A_from_impl( This );
         return DI_OK;
     }
 
+#ifdef __REACTOS__
+#if DIRECTINPUT_VERSION >= 0x0800
+    if (IsEqualGUID( &IID_IUnknown, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice8W, iid ))
+#else
+    if (IsEqualGUID( &IID_IUnknown, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDeviceW, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice2W, iid ) ||
+        IsEqualGUID( &IID_IDirectInputDevice7W, iid ))
+#endif
+#else
     if (IsEqualGUID( &IID_IUnknown, iid ) ||
         IsEqualGUID( &IID_IDirectInputDeviceW, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice2W, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice7W, iid ) ||
         IsEqualGUID( &IID_IDirectInputDevice8W, iid ))
+#endif
     {
         IDirectInputDevice2_AddRef(iface);
         *out = IDirectInputDevice8W_from_impl( This );
@@ -1154,6 +1176,14 @@ static HRESULT dinput_device_get_property( IDirectInputDevice8W *iface, const GU
     }
     case (DWORD_PTR)DIPROP_CALIBRATION:
         return DIERR_INVALIDPARAM;
+#ifdef __REACTOS__
+    case (DWORD_PTR)DIPROP_AXISMODE:
+    {
+        DIPROPDWORD *value = (DIPROPDWORD *)header;
+        value->dwData = (impl->user_format.dwFlags & DIDF_RELAXIS) ? DIPROPAXISMODE_REL : DIPROPAXISMODE_ABS;
+        return DI_OK;
+    }
+#endif
     default:
         FIXME( "Unknown property %s\n", debugstr_guid( guid ) );
         return DIERR_UNSUPPORTED;
@@ -1561,12 +1591,43 @@ static HRESULT WINAPI dinput_device_RunControlPanel( IDirectInputDevice8W *iface
     return DI_OK;
 }
 
+#ifdef __REACTOS__
+static BOOL dinput_device_has_guid( struct dinput_device *impl, const GUID *guid )
+{
+    if (IsEqualGUID( &impl->instance.guidInstance, guid ) || IsEqualGUID( &impl->instance.guidProduct, guid ))
+        return TRUE;
+    if (IsEqualGUID( &impl->instance.guidInstance, &GUID_SysMouse ))
+        return IsEqualGUID( &GUID_SysMouseEm, guid ) || IsEqualGUID( &GUID_SysMouseEm2, guid );
+    if (IsEqualGUID( &impl->instance.guidInstance, &GUID_SysKeyboard ))
+        return IsEqualGUID( &GUID_SysKeyboardEm, guid ) || IsEqualGUID( &GUID_SysKeyboardEm2, guid );
+    return FALSE;
+}
+#endif
+
 static HRESULT WINAPI dinput_device_Initialize( IDirectInputDevice8W *iface, HINSTANCE instance,
                                                 DWORD version, const GUID *guid )
 {
+#ifdef __REACTOS__
+    struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
+    HRESULT hr;
+
+    TRACE( "iface %p, instance %p, version %#lx, guid %s.\n", iface, instance, version, debugstr_guid( guid ) );
+
+    if (!guid) return E_POINTER;
+#if DIRECTINPUT_VERSION >= 0x0800
+    hr = IDirectInput8_Initialize( &impl->dinput->IDirectInput8W_iface, instance, version );
+#else
+    hr = IDirectInput7_Initialize( &impl->dinput->IDirectInput7W_iface, instance, version );
+#endif
+    if (FAILED(hr)) return hr;
+    /* TODO: re-initializing the object with the GUID of another device */
+    if (!dinput_device_has_guid( impl, guid )) return REGDB_E_CLASSNOTREG;
+    return DI_OK;
+#else
     FIXME( "iface %p, instance %p, version %#lx, guid %s stub!\n", iface, instance, version,
            debugstr_guid( guid ) );
     return DI_OK;
+#endif
 }
 
 static HRESULT WINAPI dinput_device_CreateEffect( IDirectInputDevice8W *iface, const GUID *guid,

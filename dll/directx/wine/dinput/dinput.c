@@ -237,9 +237,11 @@ static HRESULT WINAPI dinput7_GetDeviceStatus( IDirectInput7W *iface, const GUID
     if (!guid) return E_POINTER;
     if (!impl->dwVersion) return DIERR_NOTINITIALIZED;
 
-    hr = IDirectInput_CreateDevice( iface, guid, &device, NULL );
 #ifdef __REACTOS__
+    hr = IDirectInput7_CreateDeviceEx( iface, guid, &IID_IUnknown, (void **)&device, NULL );
     if (hr == DIERR_DEVICENOTREG) return hr;
+#else
+    hr = IDirectInput_CreateDevice( iface, guid, &device, NULL );
 #endif
     if (hr != DI_OK) return DI_NOTATTACHED;
 
