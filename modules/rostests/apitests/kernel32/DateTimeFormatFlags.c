@@ -2677,6 +2677,43 @@ static void TestArabicGregorianPictures(void)
        Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
 }
 
+static void TestArabicGregorianEra(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Era;
+    } Cases[] =
+    {
+        {L"ar-MA", L"A.D."}, {L"ar-AE", L"\x0645"},
+        {L"ar-BH", L"A.D."}, {L"ar-EG", L"A.D."},
+        {L"ar-TN", L"A.D."}, {L"ar-IQ", L"A.D."},
+        {L"ar-QA", L"A.D."}, {L"ar-KW", L"A.D."},
+        {L"ar-JO", L"A.D."}, {L"ar-SD", L"\x0645"},
+        {L"ar-YE", L"A.D."},
+    };
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    const LCID Moroccan = MAKELCID(MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_MOROCCO), SORT_DEFAULT);
+    const LCID Egyptian = MAKELCID(MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_EGYPT), SORT_DEFAULT);
+    WCHAR Value[80];
+    CHAR Ansi[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetDateFormatEx(Cases[i].Locale, 0, &Date, L"g", Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Era) + 1 && !wcscmp(Value, Cases[i].Era),
+           "Arabic Gregorian era %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    Size = GetDateFormatW(Egyptian, 0, &Date, L"g yyyy", Value, ARRAYSIZE(Value));
+    ok(Size == 10 && !wcscmp(Value, L"A.D. 2024"), "Wide Egyptian era returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatA(Moroccan, 0, &Date, "g yyyy", Ansi, ARRAYSIZE(Ansi));
+    ok(Size == 10 && !strcmp(Ansi, "A.D. 2024"), "ANSI Moroccan era returned %d and %s.\n",
+       Size, Size > 0 ? Ansi : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2739,6 +2776,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicGregorianEra();
     TestArabicGregorianPictures();
     TestAnsiDateReadingDirection();
     TestArabicHijriAlternate();

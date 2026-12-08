@@ -969,7 +969,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       case 'g':
 #ifdef __REACTOS__
         if (calendar == CAL_THAI || calendar == CAL_KOREA || lunar_date ||
-            (calendar == CAL_GREGORIAN && !arabic_locale) ||
+            calendar == CAL_GREGORIAN ||
             (IS_LCID_JAPANESE(calendar_lcid) && calendar == CAL_GREGORIAN_US) ||
             ((!calendar || calendar == CAL_GREGORIAN_US) &&
              PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_ENGLISH))
