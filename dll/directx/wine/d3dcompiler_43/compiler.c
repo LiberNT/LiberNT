@@ -298,6 +298,10 @@ HRESULT WINAPI D3DAssemble(const void *data, SIZE_T datasize, const char *filena
             free(preproc_terminated);
         }
     }
+    else if (hr == E_FAIL)
+    {
+        hr = D3DXERR_INVALIDDATA;
+    }
     LeaveCriticalSection(&wpp_mutex);
     return hr;
 }
