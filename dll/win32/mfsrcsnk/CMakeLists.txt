@@ -1,6 +1,7 @@
 spec2def(mfsrcsnk.dll mfsrcsnk.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    asf_header.c
     factory.c
     media_sink.c
     media_source.c

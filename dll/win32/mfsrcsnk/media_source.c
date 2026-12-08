@@ -1698,6 +1698,8 @@ static HRESULT normalize_mp4_language_code(struct media_source *source, WCHAR *b
 static void media_source_init_descriptors(struct media_source *source)
 {
     UINT i, last_audio = -1, last_video = -1, first_audio = -1, first_video = -1;
+    BOOL is_asf = !wcscmp(source->mime_type, L"video/x-ms-asf") || !wcscmp(source->mime_type, L"audio/x-ms-wma")
+            || !wcscmp(source->mime_type, L"video/x-ms-wmv");
 
     TRACE("source %p\n", source);
 
@@ -1709,7 +1711,9 @@ static void media_source_init_descriptors(struct media_source *source)
         NTSTATUS status;
         GUID major;
 
-        if ((status = winedmo_demuxer_stream_lang(source->winedmo_demuxer, source->stream_map[i], buffer, ARRAY_SIZE(buffer)))
+        if (is_asf && SUCCEEDED(asf_get_stream_language(source->stream, source->stream_map[i], buffer, ARRAY_SIZE(buffer))))
+            IMFStreamDescriptor_SetString(stream->descriptor, &MF_SD_LANGUAGE, buffer);
+        else if ((status = winedmo_demuxer_stream_lang(source->winedmo_demuxer, source->stream_map[i], buffer, ARRAY_SIZE(buffer)))
                 || (!wcscmp(source->mime_type, L"video/mp4") && FAILED(normalize_mp4_language_code(source, buffer)))
                 || FAILED(IMFStreamDescriptor_SetString(stream->descriptor, &MF_SD_LANGUAGE, buffer)))
             WARN("Failed to set stream descriptor language, status %#lx\n", status);
