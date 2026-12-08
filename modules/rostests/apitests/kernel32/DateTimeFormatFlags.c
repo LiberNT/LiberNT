@@ -2345,6 +2345,37 @@ static void TestUmAlQuraMetadata(void)
        "Hijri month returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
 }
 
+static BOOL CALLBACK CountUmAlQuraCalendar(LPWSTR Picture, CALID Calendar, LPWSTR Reserved, LPARAM Param)
+{
+    unsigned int *Count = (void *)Param;
+
+    if (Calendar == CAL_UMALQURA)
+        ++*Count;
+    return TRUE;
+}
+
+static void TestGulfOptionalCalendarEnumeration(void)
+{
+    static const WCHAR *const Locales[] = {L"ar-AE", L"ar-BH", L"ar-QA"};
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        unsigned int Count = 0;
+        DWORD Calendar = 0;
+        BOOL Result;
+        INT Size;
+
+        Result = EnumCalendarInfoExEx(CountUmAlQuraCalendar, Locales[i], ENUM_ALL_CALENDARS,
+                                      NULL, CAL_SCALNAME, (LPARAM)&Count);
+        ok(Result && Count == 1, "Locale %u enumerated Um Al Qura %u times, status %d.\n", i, Count, Result);
+        Size = GetLocaleInfoEx(Locales[i], LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                               (LPWSTR)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == CAL_UMALQURA, "Locale %u returned optional calendar %lu, size %d.\n",
+           i, Calendar, Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2407,6 +2438,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestGulfOptionalCalendarEnumeration();
     TestUmAlQuraMetadata();
     TestArabicOptionalCalendar();
     TestArabicCalendarNames();
