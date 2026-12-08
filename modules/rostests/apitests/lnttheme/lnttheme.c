@@ -555,6 +555,67 @@ PrintLauncher(HWND Menu, const RECT *Rect, HBITMAP *Bitmap)
 }
 
 static VOID
+CheckAvatarColor(const ULONG *Bits, LONG Stride, LONG Right, LONG Bottom)
+{
+    static const ULONG Palette[] = { 0xe93a9a, 0xe93d58, 0xe9643a, 0xef973c, 0xe8cb2d, 0xb6e521,
+                                     0x3dd425, 0x00d485, 0x00d3b8, 0x3daee9, 0xb875dc, 0x926ee4 };
+    static const struct
+    {
+        PCWSTR Name;
+        INT Index;
+    } Expected[] = { { L"Administrator", 2 }, { L"Ahmed", 4 }, { L"User", 1 }, { L"LiberNT", 7 } };
+    WCHAR Name[256];
+    DWORD Size = sizeof(Name) - sizeof(WCHAR), Type;
+    UINT Counts[_countof(Palette)] = { 0 }, Best = 0;
+    INT Want = -1;
+    HKEY Key;
+
+    Name[0] = 0;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer", 0, KEY_QUERY_VALUE,
+                      &Key) == ERROR_SUCCESS)
+    {
+        if (RegQueryValueExW(Key, L"Logon User Name", NULL, &Type, (LPBYTE)Name, &Size) != ERROR_SUCCESS ||
+            Type != REG_SZ)
+        {
+            Name[0] = 0;
+        }
+        else
+            Name[Size / sizeof(WCHAR)] = 0;
+        RegCloseKey(Key);
+    }
+    Size = _countof(Name);
+    if (!Name[0] && !GetUserNameW(Name, &Size))
+        Name[0] = 0;
+    for (UINT i = 0; i < _countof(Expected); i++)
+    {
+        if (!lstrcmpW(Name, Expected[i].Name))
+            Want = Expected[i].Index;
+    }
+    if (Want < 0 || !Bits)
+    {
+        skip("No Plasma reference colour for the avatar of %ls\n", Name);
+        return;
+    }
+    for (LONG Y = 0; Y < Bottom; Y++)
+    {
+        for (LONG X = 0; X < Right; X++)
+        {
+            ULONG Pixel = Bits[Y * Stride + X] & 0xFFFFFF;
+
+            for (UINT i = 0; i < _countof(Palette); i++)
+                Counts[i] += Pixel == Palette[i];
+        }
+    }
+    for (UINT i = 1; i < _countof(Palette); i++)
+    {
+        if (Counts[i] > Counts[Best])
+            Best = i;
+    }
+    ok(Counts[Best] > 0 && Best == (UINT)Want, "The avatar of %ls is drawn in palette colour %u (%u pixels), Plasma uses %d\n",
+       Name, Best, Counts[Best], Want);
+}
+
+static VOID
 TestKickoff(HWND Tray)
 {
     static const INT DL = 2, DT = 4, DR = 0, DB = 4;
@@ -642,6 +703,7 @@ TestKickoff(HWND Tray)
 
     Bits = PrintLauncher(Menu, &Rect, &Bitmap);
     ok(Bits != NULL, "The launcher could not be printed\n");
+    CheckAvatarColor(Bits, Rect.right, SearchLeft, BodyTop);
     for (LONG Y = 0; Bits && Y < Rect.bottom; Y++)
     {
         if (Y < BodyTop)
