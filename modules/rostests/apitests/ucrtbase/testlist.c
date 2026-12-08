@@ -37,6 +37,7 @@ extern void func_locking_modes(void);
 extern void func_locking_regions(void);
 extern void func_locking_validation(void);
 extern void func_global_stream_accessors(void);
+extern void func_global_mode_accessors(void);
 extern void func_stdio_stream_state(void);
 extern void func_tempname_mktemp(void);
 extern void func_tempname_wmktemp(void);
@@ -1100,6 +1101,7 @@ const struct test winetest_testlist[] =
     { "stdio_open_close", func_stdio_open_close },
     { "stdio_file_management", func_stdio_file_management },
     { "global_stream_accessors", func_global_stream_accessors },
+    { "global_mode_accessors", func_global_mode_accessors },
     { "stdio_stream_state", func_stdio_stream_state },
     { "tempname_mktemp", func_tempname_mktemp },
     { "tempname_wmktemp", func_tempname_wmktemp },
