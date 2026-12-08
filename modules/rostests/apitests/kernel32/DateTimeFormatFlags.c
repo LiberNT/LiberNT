@@ -781,6 +781,59 @@ static void TestJapaneseUserDefault(void)
     }
 }
 
+static const WCHAR JapaneseEraMonthDay[] = L"M'\x6708'd'\x65e5'";
+
+static BOOL CALLBACK CheckJapaneseMonthDay(LPWSTR Picture, CALID Calendar, LPARAM Param)
+{
+    unsigned int *Count = (void *)Param;
+
+    if (Calendar == CAL_JAPAN)
+    {
+        if (!*Count)
+            ok(!wcscmp(Picture, JapaneseEraMonthDay), "The Japanese era month-day picture was %s.\n",
+               wine_dbgstr_w(Picture));
+        ++*Count;
+    }
+    return TRUE;
+}
+
+static void TestJapaneseCalendarMetadata(void)
+{
+    static const struct
+    {
+        CALID Calendar;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    }
+    Cases[] =
+    {
+        {CAL_GREGORIAN, CAL_SCALNAME, L"\x897f\x66a6 (\x65e5\x672c\x8a9e)"},
+        {CAL_JAPAN, CAL_SCALNAME, L"\x548c\x66a6"},
+        {CAL_GREGORIAN, CAL_SMONTHDAY, L"M\x6708" L"d\x65e5"},
+        {CAL_JAPAN, CAL_SMONTHDAY, JapaneseEraMonthDay},
+    };
+    const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
+    WCHAR Buffer[64];
+    unsigned int i, Count = 0;
+    int Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        CALTYPE Type = Cases[i].Type | CAL_NOUSEROVERRIDE;
+
+        Result = GetCalendarInfoEx(L"ja-JP", Cases[i].Calendar, NULL, Type, Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Result > 0 && !wcscmp(Buffer, Cases[i].Expected), "Japanese calendar metadata %u from Ex was %s.\n",
+           i, Result ? wine_dbgstr_w(Buffer) : "(none)");
+        Result = GetCalendarInfoW(Japanese, Cases[i].Calendar, Type, Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Result > 0 && !wcscmp(Buffer, Cases[i].Expected), "Japanese calendar metadata %u from W was %s.\n",
+           i, Result ? wine_dbgstr_w(Buffer) : "(none)");
+    }
+
+    ok(EnumDateFormatsExEx(CheckJapaneseMonthDay, L"ja-JP", DATE_MONTHDAY, (LPARAM)&Count),
+       "Japanese month-day enumeration failed with %lu.\n", GetLastError());
+    ok(Count == 1, "Expected one Japanese era month-day picture, got %u.\n", Count);
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -842,6 +895,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseFirstYear();
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
+    TestJapaneseCalendarMetadata();
 }
 
 static void TestDateFormatBufferSize(void)
