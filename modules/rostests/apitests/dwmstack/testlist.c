@@ -19,6 +19,7 @@ extern void func_event_poll(void);
 extern void func_gpu_retry(void);
 extern void func_idle_cost(void);
 extern void func_motion_cost(void);
+extern void func_opaque_layers(void);
 extern void func_idle_update(void);
 extern void func_mode_switch(void);
 extern void func_monitor_power(void);
@@ -39,6 +40,7 @@ const struct test winetest_testlist[] =
     { "gpu_retry", func_gpu_retry },
     { "idle_cost", func_idle_cost },
     { "motion_cost", func_motion_cost },
+    { "opaque_layers", func_opaque_layers },
     { "idle_update", func_idle_update },
     { "mode_switch", func_mode_switch },
     { "monitor_power", func_monitor_power },

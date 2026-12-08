@@ -217,6 +217,7 @@ struct Compositor
     ULONG OverlayFailures;
     ID3D11VertexShader *VertexShader, *VisualVertexShader;
     ID3D11PixelShader *PixelShaders[ShaderCount];
+    ID3D11VertexShader *LayerVertexShader;
     ConstantBuffer *ConstantsHead, *ConstantsTail, *NextConstants;
     ID3D11SamplerState *Sampler, *PointSampler;
     ID3D11BlendState *Blend, *PremultipliedBlend, *InvertBlend;
@@ -253,7 +254,7 @@ struct Compositor
      * Until that layer is drawn, canvas draws skip its rectangle. */
     RECT Occluder;
     ULONG OccluderIndex, WindowIndex;
-    BOOL OccluderActive, SceneCurrent;
+    BOOL OccluderActive, OccluderBase, SceneCurrent;
 };
 
 Compositor State;
@@ -368,6 +369,22 @@ ULONG SplitAroundOccluder(const Texture &Target, const RECT &Clip, RECT Parts[4]
     return Count;
 }
 
+/* The general layer shaders evaluate every option per pixel, which a
+ * software rasterizer pays for in full; a layer that uses none of them
+ * draws with the variant that leaves them out. */
+static Shader PlainVariant(Shader Program, const Constants &Data)
+{
+    if (Data.SourceScale[0] != 0 || Data.SourceScale[1] != 0 ||
+        Data.SourceScale[2] != 0 || Data.SourceScale[3] != 0)
+        return Program;
+    if (Program == DwmShaderCopy)
+        return DwmShaderCopyPlain;
+    if (Program == DwmShaderWindow && Data.Flags[2] == 0 && Data.Flags[3] == 0 &&
+        Data.Extra[2] == 0 && Data.Extra[3] == 0)
+        return DwmShaderWindowPlain;
+    return Program;
+}
+
 BOOL Draw(Texture &Target,
           Shader Program,
           const RECT &Clip,
@@ -434,8 +451,9 @@ BOOL Draw(Texture &Target,
     State.Context->OMSetBlendState(BlendOverride ? BlendOverride : Premultiplied ? State.PremultipliedBlend : Blend ? State.Blend : NULL, NULL, ~0u);
     State.Context->IASetInputLayout(NULL);
     State.Context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-    State.Context->VSSetShader(Program == Visual ? State.VisualVertexShader : State.VertexShader, NULL, 0);
-    State.Context->PSSetShader(State.PixelShaders[Program], NULL, 0);
+    State.Context->VSSetShader(Program == Visual ? State.VisualVertexShader :
+                               Program == DwmShaderWindowOpaque ? State.LayerVertexShader : State.VertexShader, NULL, 0);
+    State.Context->PSSetShader(State.PixelShaders[PlainVariant(Program, Data)], NULL, 0);
     State.Context->VSSetConstantBuffers(0, 1, &Upload->Resource);
     State.Context->PSSetConstantBuffers(0, 1, &Upload->Resource);
     ID3D11SamplerState *Samplers[2] = {State.Sampler, State.PointSampler};
@@ -549,6 +567,37 @@ BOOL FinishGpuReads()
     DwmPresentTraceGpuWait(Trace, &Timing, Complete);
     DptEnd(&g_DwmPresentTrace, Trace, Complete, 0);
     return Complete;
+}
+
+/* A software rasterizer shades every pixel of a layer it could copy: an
+ * opaque layer drawn texel for pixel goes to the canvas as copies of the
+ * same clipped parts a draw would cover. Source is at (Left + OffsetX,
+ * Top + OffsetY) for canvas pixel (Left, Top). */
+static BOOL
+CopyLayer(const Texture &Source, LONGLONG OffsetX, LONGLONG OffsetY, const RECT &Clip)
+{
+    if (Clip.left >= Clip.right || Clip.top >= Clip.bottom)
+        return TRUE;
+    RECT Parts[4];
+    ULONG PartCount = SplitAroundOccluder(State.Canvas, Clip, Parts);
+    for (ULONG Index = 0; Index < PartCount; ++Index)
+    {
+        for (ULONG Part = 0; Part < State.Clip.Count; ++Part)
+        {
+            RECT Copy;
+            if (!IntersectRect(&Copy, &Parts[Index], &State.Clip.Parts[Part]))
+                continue;
+            LONGLONG SourceLeft = Copy.left + OffsetX, SourceTop = Copy.top + OffsetY;
+            LONGLONG SourceRight = Copy.right + OffsetX, SourceBottom = Copy.bottom + OffsetY;
+            if (SourceLeft < 0 || SourceTop < 0 || SourceRight > Source.Width || SourceBottom > Source.Height)
+                return FALSE;
+            D3D11_BOX Box = {(UINT)SourceLeft, (UINT)SourceTop, 0, (UINT)SourceRight, (UINT)SourceBottom, 1};
+            State.Context->CopySubresourceRegion(State.Canvas.Resource, 0, (UINT)Copy.left, (UINT)Copy.top, 0,
+                                                 Source.Resource, 0, &Box);
+        }
+    }
+    State.WorkPending = TRUE;
+    return TRUE;
 }
 
 void SetRectangle(Constants &Data, LONGLONG Left, LONGLONG Top, LONGLONG Right, LONGLONG Bottom)
@@ -674,8 +723,9 @@ BOOL CreateShaders()
     const char *Entries[] = {
         "QuadVS", "VisualVS",
         "SolidPS", "CopyPS", "WindowPS", "FilterPS", "ShadowPS", "BlurCopyPS", "PointerPS", "VisualPS",
-        "BackdropPS", "ChromePS", "BorderPS"
+        "BackdropPS", "ChromePS", "BorderPS", "CopyPlainPS", "WindowPlainPS", "WindowOpaquePS"
     };
+    static_assert(ARRAYSIZE(Entries) == 2 + ShaderCount, "one entry point per shader");
     for (ULONG Index = 0; Index < ARRAYSIZE(Entries); ++Index)
     {
         ID3DBlob *Bytecode = NULL, *Errors = NULL;
@@ -697,6 +747,20 @@ BOOL CreateShaders()
         }
         Release(Bytecode);
         if (!Result(Status, Entries[Index]))
+            return FALSE;
+    }
+    {
+        ID3DBlob *Bytecode = NULL, *Errors = NULL;
+        HRESULT Status = Compile(DwmD3dShaderSource, sizeof(DwmD3dShaderSource) - 1, "DwmCompositor", NULL, NULL,
+                                 "LayerVS", "vs_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &Bytecode, &Errors);
+        if (FAILED(Status) && Errors != NULL)
+            OutputDebugStringA((const char *)Errors->GetBufferPointer());
+        Release(Errors);
+        if (SUCCEEDED(Status))
+            Status = State.Device->CreateVertexShader(Bytecode->GetBufferPointer(), Bytecode->GetBufferSize(), NULL,
+                                                      &State.LayerVertexShader);
+        Release(Bytecode);
+        if (!Result(Status, "LayerVS"))
             return FALSE;
     }
     D3D11_SAMPLER_DESC Sampler = {};
@@ -1773,7 +1837,8 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     Data.SourceSize[1] = Client ? Window->DxHeight : Window->cy;
     Data.SourceSize[2] = Alpha;
     Data.SourceSize[3] = (FLOAT)OwnerRadius;
-    Data.SourceScale[2] = Client && Window->DxFormat == DWM_DX_FORMAT_R16G16B16A16_FLOAT;
+    /* A foreign client arrives already converted to sRGB BGRA8 by its readback. */
+    Data.SourceScale[2] = Client && Window->DxFormat == DWM_DX_FORMAT_R16G16B16A16_FLOAT && !ForeignAdapter(Window);
     if (Client && Window->DxWidth != 0 && Window->DxHeight != 0 &&
         Window->DxSourceWidth != 0 && Window->DxSourceHeight != 0 &&
         (Window->DxSourceX != 0 || Window->DxSourceY != 0 ||
@@ -1819,6 +1884,61 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     Data.Extra[3] = (FLOAT)Premultiplied;
     BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied;
     Shader Program = !Blend && Data.Flags[3] == 0 ? DwmShaderCopy : DwmShaderWindow;
+    BOOL Opaque = Alpha == 1.0f && Window->AnimFlags == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Frame &&
+                  !Premultiplied && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
+    /* The texel offsets of the two opaque mappings, where they are one to one. */
+    BOOL WindowCopy = FALSE, PlainCopy = FALSE;
+    LONGLONG WindowX = 0, WindowY = 0;
+    if (Opaque && State.Software && Image->Format == State.Canvas.Format &&
+        Width == Geometry.Width && Height == Geometry.Height)
+    {
+        if (Data.SourceOrigin[2] > 0)
+        {
+            WindowCopy = Geometry.Width == (LONG)Data.SourceSize[0] && Geometry.Height == (LONG)Data.SourceSize[1] &&
+                         Window->SourceX >= 0 && Window->SourceY >= 0 &&
+                         (LONGLONG)Window->SourceX + Geometry.Width <= Image->Width &&
+                         (LONGLONG)Window->SourceY + Geometry.Height <= Image->Height;
+            WindowX = Window->SourceX - Geometry.Left;
+            WindowY = Window->SourceY - Geometry.Top;
+        }
+        else
+        {
+            WindowCopy = Geometry.Width == Image->Width && Geometry.Height == Image->Height;
+            WindowX = -Geometry.Left;
+            WindowY = -Geometry.Top;
+        }
+        PlainCopy = Geometry.Width == Image->Width && Geometry.Height == Image->Height;
+    }
+    if (Opaque && OwnerRadius == 0 && Program == DwmShaderCopy && PlainCopy)
+        return CopyLayer(*Image, -Geometry.Left, -Geometry.Top, ClipDraw(Bounds));
+    if (Opaque && OwnerRadius != 0)
+    {
+        /* Only the corner squares of a rounded opaque layer are partly
+         * covered: everything else overwrites the canvas. */
+        LONG Radius = (LONG)OwnerRadius;
+        LONG L = Owner.Left, T = Owner.Top, R = Owner.Left + OwnerW, B = Owner.Top + OwnerH;
+        RECT Inner[3] = {{L + Radius, T, R - Radius, T + Radius}, {L, T + Radius, R, B - Radius},
+                         {L + Radius, B - Radius, R - Radius, B}};
+        RECT Corners[4] = {{L, T, L + Radius, T + Radius}, {R - Radius, T, R, T + Radius},
+                           {L, B - Radius, L + Radius, B}, {R - Radius, B - Radius, R, B}};
+        for (ULONG Index = 0; Index < ARRAYSIZE(Inner); ++Index)
+        {
+            RECT Part;
+            if (!IntersectRect(&Part, &Inner[Index], &Bounds))
+                continue;
+            if (WindowCopy ? !CopyLayer(*Image, WindowX, WindowY, ClipDraw(Part)) :
+                             !Draw(State.Canvas, DwmShaderWindowOpaque, ClipDraw(Part), Data, Image->View))
+                return FALSE;
+        }
+        for (ULONG Index = 0; Index < ARRAYSIZE(Corners); ++Index)
+        {
+            RECT Part;
+            if (IntersectRect(&Part, &Corners[Index], &Bounds) &&
+                !Draw(State.Canvas, DwmShaderWindow, ClipDraw(Part), Data, Image->View, NULL, TRUE, TRUE))
+                return FALSE;
+        }
+        return TRUE;
+    }
     return Draw(State.Canvas,
                 Program,
                 ClipDraw(Bounds),
@@ -1996,7 +2116,7 @@ struct PersistentDeviceState
     ID3D11DeviceContext *Context;
     IDXGISwapChain1 *SwapChain;
     IDwmOverlaySwapChain *OverlayChain;
-    ID3D11VertexShader *VertexShader, *VisualVertexShader;
+    ID3D11VertexShader *VertexShader, *VisualVertexShader, *LayerVertexShader;
     ID3D11PixelShader *PixelShaders[ShaderCount];
     ConstantBuffer *ConstantsHead, *ConstantsTail;
     ID3D11SamplerState *Sampler, *PointSampler;
@@ -2023,6 +2143,7 @@ static void SavePersistentDevice(PersistentDeviceState &Out)
     Out.OverlayChain = State.OverlayChain;
     Out.VertexShader = State.VertexShader;
     Out.VisualVertexShader = State.VisualVertexShader;
+    Out.LayerVertexShader = State.LayerVertexShader;
     CopyMemory(Out.PixelShaders, State.PixelShaders, sizeof(Out.PixelShaders));
     Out.ConstantsHead = State.ConstantsHead;
     Out.ConstantsTail = State.ConstantsTail;
@@ -2054,6 +2175,7 @@ static void RestorePersistentDevice(const PersistentDeviceState &In)
     State.OverlayChain = In.OverlayChain;
     State.VertexShader = In.VertexShader;
     State.VisualVertexShader = In.VisualVertexShader;
+    State.LayerVertexShader = In.LayerVertexShader;
     CopyMemory(State.PixelShaders, In.PixelShaders, sizeof(State.PixelShaders));
     State.ConstantsHead = In.ConstantsHead;
     State.ConstantsTail = In.ConstantsTail;
@@ -2110,6 +2232,7 @@ DwmD3dShutdown(void)
     for (ULONG Index = 0; Index < ARRAYSIZE(State.PixelShaders); ++Index)
         Release(State.PixelShaders[Index]);
     Release(State.VisualVertexShader);
+    Release(State.LayerVertexShader);
     Release(State.VertexShader);
     Release(State.OverlayChain);
     Release(State.SwapChain);
@@ -2305,6 +2428,28 @@ OpaqueClientRect(const DWM_WIN *Window, RECT *Rect)
     return TRUE;
 }
 
+/* A base layer drawn without blending, glass, colour key, frame alpha or
+ * animation overwrites its window outside the rounded corners. */
+static BOOL
+OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
+{
+    DWM_GPU_WINDOW_GEOMETRY Owner;
+
+    if (Window->Generation == 0 || Window->BaseUpdateId == 0 || Window->AnimFlags != 0 ||
+        ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
+        (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_FRAME_ALPHA)) ||
+        (Window->BlurFlags & DWM_BLUR_ENABLE) ||
+        !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
+        !DwmGpuDamageBounds(Rect, State.Width, State.Height, Owner.Left, Owner.Top,
+                            Owner.Left + Owner.Width, Owner.Top + Owner.Height))
+    {
+        return FALSE;
+    }
+    LONG Inset = (LONG)min(Window->CornerRadius, (ULONG)min(max(Owner.Width, 0L) / 2, max(Owner.Height, 0L) / 2));
+    InflateRect(Rect, -Inset, -Inset);
+    return Rect->right > Rect->left && Rect->bottom > Rect->top;
+}
+
 /* A client the display can show as an overlay plane: an opaque retained
  * frame in scanout memory, unscaled, wholly on screen, and not covered by
  * any window, shadow or material above it. */
@@ -2445,6 +2590,7 @@ SelectOccluder(void)
     LONGLONG Best = 0;
 
     State.OccluderActive = FALSE;
+    State.OccluderBase = FALSE;
     State.OccluderIndex = ~0ul;
     if (!State.SceneCurrent)
         return;
@@ -2452,10 +2598,16 @@ SelectOccluder(void)
     {
         const DWM_WIN *Window = &State.Scene.Windows[Index];
         RECT Rect, Visible, Capture;
-        BOOL Clear = TRUE;
+        BOOL Clear = TRUE, Base = FALSE;
 
-        if (Window->DCompTargetFlags != 0 || !OpaqueClientRect(Window, &Rect))
+        if (Window->DCompTargetFlags != 0)
             continue;
+        if (!OpaqueClientRect(Window, &Rect))
+        {
+            if (!OpaqueBaseRect(Window, &Rect))
+                continue;
+            Base = TRUE;
+        }
         /* A capture served from cache reads no canvas pixels. */
         if (!State.CachedCapture[Index] &&
             DwmGpuSceneWindowBounds(Window, &State.Scene.Space, TRUE, &Capture))
@@ -2479,6 +2631,7 @@ SelectOccluder(void)
             Best = Area;
             State.Occluder = Visible;
             State.OccluderIndex = Index;
+            State.OccluderBase = Base;
         }
     }
     State.OccluderActive = Best != 0;
@@ -2578,10 +2731,10 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     Constants Data = {};
     SetRectangle(Data, 0, 0, State.Width, State.Height);
     SetColor(Data.Brush, BackdropColor);
-    if (!Draw(State.Canvas, Solid, State.Draw, Data))
-        return FALSE;
     if (BackdropPixels == NULL)
     {
+        if (!Draw(State.Canvas, Solid, State.Draw, Data))
+            return FALSE;
         if (RefreshBackdrop)
             DwmBackdropNotifyWallpaperUpdated(BackdropColor);
         return TRUE;
@@ -2605,6 +2758,9 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
             return FALSE;
         DwmBackdropNotifyWallpaperUpdated(BackdropColor);
     }
+    if (State.Software && State.Backdrop.Format == State.Canvas.Format &&
+        State.Backdrop.Width == State.Width && State.Backdrop.Height == State.Height)
+        return CopyLayer(State.Backdrop, 0, 0, State.Draw);
     return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View);
 }
 
@@ -2622,6 +2778,9 @@ DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG Origi
         Client = Import(Window, TRUE);
         DptEnd(&g_DwmPresentTrace, Trace, Client != NULL, 0);
     }
+    /* An occluding base layer draws whole. */
+    if (State.OccluderBase && State.WindowIndex >= State.OccluderIndex)
+        State.OccluderActive = FALSE;
     if (Window->BaseUpdateId != 0 && !DrawLayer(Window, Pixels, FALSE, OriginX, OriginY))
         return FALSE;
     /* A client capture also sees its owner's newly drawn base pixels. */

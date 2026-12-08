@@ -61,6 +61,9 @@ enum DwmGpuShader
     DwmShaderBackdrop,
     DwmShaderChrome,
     DwmShaderBorder,
+    DwmShaderCopyPlain,
+    DwmShaderWindowPlain,
+    DwmShaderWindowOpaque,
     DwmShaderCount
 };
 
