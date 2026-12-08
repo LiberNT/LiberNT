@@ -4951,7 +4951,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
         array = (const DWORD *)(locale_strings + pos + 1);
         for (j = 0; ret && j < locale_strings[pos]; j++)
         {
-            if (((has_us_calendar && legacy && calendars[i + 1] == CAL_GREGORIAN_US) ||
+            if (((has_us_calendar && locale == user_locale && legacy && calendars[i + 1] == CAL_GREGORIAN_US) ||
                  (japanese_user && (legacy || calendars[i + 1] == selected_calendar))) &&
                 !wcscmp( selected, locale_strings + array[j] + 1 )) continue;
             ret = call_enum_date_func( proc, locale, flags, array[j], buffer,

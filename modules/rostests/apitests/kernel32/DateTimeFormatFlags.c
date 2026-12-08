@@ -1344,6 +1344,29 @@ static void TestCalendarPictureEnumeration(void)
        Result, GetLastError());
 }
 
+static unsigned int EnglishShortPictureMatches;
+
+static BOOL CALLBACK CountEnglishShortPicture(LPWSTR Picture)
+{
+    if (!wcscmp(Picture, L"M/d/yyyy"))
+        EnglishShortPictureMatches++;
+    return TRUE;
+}
+
+static void TestEnglishPicturesForAnotherUserLocale(void)
+{
+    const LCID English = MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT);
+
+    if (GetUserDefaultLCID() == English)
+        return;
+
+    EnglishShortPictureMatches = 0;
+    ok(EnumDateFormatsW(CountEnglishShortPicture, English, DATE_SHORTDATE),
+       "EnumDateFormatsW failed with %lu.\n", GetLastError());
+    ok(EnglishShortPictureMatches == 2, "The named English calendars returned the short picture %u times.\n",
+       EnglishShortPictureMatches);
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1406,6 +1429,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestEnglishPicturesForAnotherUserLocale();
     TestCalendarPictureEnumeration();
     TestJapaneseSelectedDateFormat();
     TestJapaneseUserPictureSelection();
