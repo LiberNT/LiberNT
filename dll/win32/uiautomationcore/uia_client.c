@@ -1019,6 +1019,19 @@ HRESULT navigate_uia_node(struct uia_node *node, int nav_dir, HUIANODE *out_node
                 hr = get_child_for_node(node_data, node_data->creator_prov_idx + 1, NavigateDirection_LastChild, &v);
         }
 
+#ifdef __REACTOS__
+        /* Without a sibling from the parent's providers, the parent node is built a second time. */
+        if (SUCCEEDED(hr) && V_VT(&v) == VT_EMPTY && node_data->prov_count > 1)
+        {
+            HUIANODE parent2;
+
+            /* FIXME: the second parent build is only done for a parent with several providers */
+            if (SUCCEEDED(get_navigate_from_node_provider(&node->IWineUiaNode_iface, node->parent_link_idx,
+                    NavigateDirection_Parent, &tmp)) && SUCCEEDED(UiaHUiaNodeFromVariant(&tmp, &parent2)))
+                UiaNodeRelease(parent2);
+        }
+#endif
+
         UiaNodeRelease(parent);
         break;
     }
