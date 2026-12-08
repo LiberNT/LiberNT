@@ -100,6 +100,7 @@ KMT_TESTFUNC Test_NdisCheckForHang;
 KMT_TESTFUNC Test_NdisMessageDpc;
 KMT_TESTFUNC Test_NdisMessageBlock;
 KMT_TESTFUNC Test_NdisMessageFallback;
+KMT_TESTFUNC Test_NdisMessageHold;
 KMT_TESTFUNC Test_IoDeviceNumaNode;
 KMT_TESTFUNC Test_ExWddmPoFx;
 KMT_TESTFUNC Test_RtlAvlTree;
@@ -198,6 +199,7 @@ const KMT_TEST TestList[] =
     { "NdisMessageDpc",               Test_NdisMessageDpc },
     { "NdisMessageBlock",             Test_NdisMessageBlock },
     { "NdisMessageFallback",          Test_NdisMessageFallback },
+    { "NdisMessageHold",              Test_NdisMessageHold },
     { "NtSystemDebugControl",         Test_NtSystemDebugControl },
     { "NtUserPhysicalPages",          Test_NtUserPhysicalPages },
     { "NtProcessClone",               Test_NtProcessClone },

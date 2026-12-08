@@ -209,6 +209,8 @@ HalpGetMessageRoutingInfo(
 
     if (RoutingInfo->Flags & HAL_MSI_ROUTING_ALLOCATE_VECTOR)
     {
+        if (RoutingInfo->MessageCount > 16)
+            return STATUS_INVALID_PARAMETER;
         DesiredIrql = RoutingInfo->DesiredIrql ? RoutingInfo->DesiredIrql
                                                : (CLOCK_LEVEL - 1);
         Allocated = HalpAllocateMsiVectorBlock(DesiredIrql,
