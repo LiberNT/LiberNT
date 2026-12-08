@@ -7632,7 +7632,9 @@ public:
         device->context->End(primary_render_query);
         device->context->Flush();
         DWORD start = GetTickCount();
-        UINT spins = 0;
+        LARGE_INTEGER frequency, spin_start, now;
+        QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&spin_start);
         for (;;)
         {
             HRESULT hr = device->context->GetData(primary_render_query, NULL, 0, 0);
@@ -7640,7 +7642,9 @@ public:
                 return SUCCEEDED(hr) ? S_OK : hr;
             if (GetTickCount() - start >= 2000)
                 return S_OK;
-            if (++spins <= 8)
+            /* A sleep lasts a clock tick, longer than a frame's rendering usually takes: yield for the first 4 ms. */
+            QueryPerformanceCounter(&now);
+            if ((now.QuadPart - spin_start.QuadPart) * 250 < frequency.QuadPart)
                 SwitchToThread();
             else
                 Sleep(1);
