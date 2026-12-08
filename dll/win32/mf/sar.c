@@ -80,6 +80,7 @@ struct audio_renderer
     IMFClockStateSink IMFClockStateSink_iface;
     IMFMediaEventGenerator IMFMediaEventGenerator_iface;
     IMFGetService IMFGetService_iface;
+    IMFGetService stream_get_service_iface;
     IMFSimpleAudioVolume IMFSimpleAudioVolume_iface;
     IMFAudioStreamVolume IMFAudioStreamVolume_iface;
     IMFAudioPolicy IMFAudioPolicy_iface;
@@ -159,6 +160,11 @@ static struct audio_renderer *impl_from_IMFClockStateSink(IMFClockStateSink *ifa
 static struct audio_renderer *impl_from_IMFMediaEventGenerator(IMFMediaEventGenerator *iface)
 {
     return CONTAINING_RECORD(iface, struct audio_renderer, IMFMediaEventGenerator_iface);
+}
+
+static struct audio_renderer *impl_from_stream_IMFGetService(IMFGetService *iface)
+{
+    return CONTAINING_RECORD(iface, struct audio_renderer, stream_get_service_iface);
 }
 
 static struct audio_renderer *impl_from_IMFGetService(IMFGetService *iface)
@@ -984,6 +990,39 @@ static const IMFGetServiceVtbl audio_renderer_get_service_vtbl =
     audio_renderer_get_service_GetService,
 };
 
+static HRESULT WINAPI audio_renderer_stream_get_service_QueryInterface(IMFGetService *iface, REFIID riid, void **obj)
+{
+    struct audio_renderer *renderer = impl_from_stream_IMFGetService(iface);
+    return IMFStreamSink_QueryInterface(&renderer->IMFStreamSink_iface, riid, obj);
+}
+
+static ULONG WINAPI audio_renderer_stream_get_service_AddRef(IMFGetService *iface)
+{
+    struct audio_renderer *renderer = impl_from_stream_IMFGetService(iface);
+    return IMFStreamSink_AddRef(&renderer->IMFStreamSink_iface);
+}
+
+static ULONG WINAPI audio_renderer_stream_get_service_Release(IMFGetService *iface)
+{
+    struct audio_renderer *renderer = impl_from_stream_IMFGetService(iface);
+    return IMFStreamSink_Release(&renderer->IMFStreamSink_iface);
+}
+
+static HRESULT WINAPI audio_renderer_stream_get_service_GetService(IMFGetService *iface, REFGUID service, REFIID riid,
+        void **obj)
+{
+    struct audio_renderer *renderer = impl_from_stream_IMFGetService(iface);
+    return IMFGetService_GetService(&renderer->IMFGetService_iface, service, riid, obj);
+}
+
+static const IMFGetServiceVtbl audio_renderer_stream_get_service_vtbl =
+{
+    audio_renderer_stream_get_service_QueryInterface,
+    audio_renderer_stream_get_service_AddRef,
+    audio_renderer_stream_get_service_Release,
+    audio_renderer_stream_get_service_GetService,
+};
+
 static HRESULT WINAPI audio_renderer_simple_volume_QueryInterface(IMFSimpleAudioVolume *iface, REFIID riid, void **obj)
 {
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
@@ -1511,6 +1550,10 @@ static HRESULT WINAPI audio_renderer_stream_QueryInterface(IMFStreamSink *iface,
     else if (IsEqualIID(riid, &IID_IMFMediaTypeHandler))
     {
         *obj = &renderer->IMFMediaTypeHandler_iface;
+    }
+    else if (IsEqualIID(riid, &IID_IMFGetService))
+    {
+        *obj = &renderer->stream_get_service_iface;
     }
     else
     {
@@ -2341,6 +2384,7 @@ static HRESULT sar_create_object(IMFAttributes *attributes, void *user_context, 
     renderer->IMFClockStateSink_iface.lpVtbl = &audio_renderer_clock_sink_vtbl;
     renderer->IMFMediaEventGenerator_iface.lpVtbl = &audio_renderer_events_vtbl;
     renderer->IMFGetService_iface.lpVtbl = &audio_renderer_get_service_vtbl;
+    renderer->stream_get_service_iface.lpVtbl = &audio_renderer_stream_get_service_vtbl;
     renderer->IMFSimpleAudioVolume_iface.lpVtbl = &audio_renderer_simple_volume_vtbl;
     renderer->IMFAudioStreamVolume_iface.lpVtbl = &audio_renderer_stream_volume_vtbl;
     renderer->IMFAudioPolicy_iface.lpVtbl = &audio_renderer_policy_vtbl;
