@@ -673,14 +673,13 @@ static HRESULT video_stream_get_service(struct video_stream *stream, REFGUID ser
         return E_NOINTERFACE;
     }
 
-    FIXME("Unsupported service %s.\n", debugstr_guid(service));
-
     return E_NOTIMPL;
 }
 
 static HRESULT WINAPI video_stream_get_service_GetService(IMFGetService *iface, REFGUID service, REFIID riid, void **obj)
 {
     struct video_stream *stream = impl_from_stream_IMFGetService(iface);
+    IMFGetService *gs = NULL;
     HRESULT hr;
 
     TRACE("%p, %s, %s, %p.\n", iface, debugstr_guid(service), debugstr_guid(riid), obj);
@@ -688,9 +687,21 @@ static HRESULT WINAPI video_stream_get_service_GetService(IMFGetService *iface, 
     EnterCriticalSection(&stream->cs);
     if (!stream->parent)
         hr = MF_E_STREAMSINK_REMOVED;
-    else
+    else if (IsEqualGUID(service, &MR_VIDEO_ACCELERATION_SERVICE))
         hr = video_stream_get_service(stream, service, riid, obj);
+    else
+    {
+        gs = &stream->parent->IMFGetService_iface;
+        IMFGetService_AddRef(gs);
+        hr = S_OK;
+    }
     LeaveCriticalSection(&stream->cs);
+
+    if (gs)
+    {
+        hr = IMFGetService_GetService(gs, service, riid, obj);
+        IMFGetService_Release(gs);
+    }
 
     return hr;
 }
