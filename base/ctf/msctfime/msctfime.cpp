@@ -675,12 +675,11 @@ NotifyIME(
     {
         HRESULT hr = pTLS->m_pBridge->Notify(pTLS, pTLS->m_pThreadMgr, hIMC, dwAction, dwIndex, dwValue);
         if (hr == S_OK)
+            return TRUE;
+        if (hr == S_FALSE && dwAction == NI_COMPOSITIONSTR)
         {
-            if (dwAction == NI_COMPOSITIONSTR && (dwIndex == CPS_COMPLETE || dwIndex == CPS_CANCEL) &&
-                HasImmCompositionString(hIMC))
-            {
+            if (HasImmCompositionString(hIMC))
                 FinishImmCompositionString(hIMC, dwIndex == CPS_CANCEL);
-            }
             return TRUE;
         }
     }
