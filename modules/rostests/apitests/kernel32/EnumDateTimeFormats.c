@@ -18,6 +18,7 @@ static struct
     unsigned int count;
     unsigned int stop_after;
     unsigned int japanese;
+    unsigned int gregorian_us;
     unsigned int other_calendar;
     LPARAM lparam;
     BOOL lparam_ok;
@@ -44,6 +45,8 @@ static void record_calendar(CALID calendar)
 {
     if (calendar == CAL_JAPAN)
         enum_state.japanese++;
+    else if (calendar == CAL_GREGORIAN_US)
+        enum_state.gregorian_us++;
     else if (calendar != CAL_GREGORIAN)
         enum_state.other_calendar++;
 }
@@ -155,8 +158,9 @@ static void Test_DateFormatsA(void)
     ret = EnumDateFormatsExA(date_proc_ex_a, ENUM_LCID_EN_US, DATE_SHORTDATE);
     ok(ret, "EnumDateFormatsExA(DATE_SHORTDATE) failed, error %lu\n", GetLastError());
     ok(enum_state.count >= 2, "EnumDateFormatsExA(DATE_SHORTDATE) gave %u formats\n", enum_state.count);
-    ok(!enum_state.japanese && !enum_state.other_calendar, "EnumDateFormatsExA en-US reported %u/%u non-Gregorian formats\n",
-       enum_state.japanese, enum_state.other_calendar);
+    ok(enum_state.gregorian_us == 4 && !enum_state.japanese && !enum_state.other_calendar,
+       "EnumDateFormatsExA en-US reported %u U.S. Gregorian pictures and %u/%u unexpected calendars.\n",
+       enum_state.gregorian_us, enum_state.japanese, enum_state.other_calendar);
 }
 
 static void Test_DateFormatsEx(void)
@@ -168,8 +172,9 @@ static void Test_DateFormatsEx(void)
     ret = EnumDateFormatsExW(date_proc_ex_w, ENUM_LCID_EN_US, DATE_SHORTDATE);
     ok(ret, "EnumDateFormatsExW(DATE_SHORTDATE) failed, error %lu\n", GetLastError());
     ok(enum_state.count >= 2, "EnumDateFormatsExW(DATE_SHORTDATE) gave %u formats\n", enum_state.count);
-    ok(!enum_state.japanese && !enum_state.other_calendar, "EnumDateFormatsExW en-US reported %u/%u non-Gregorian formats\n",
-       enum_state.japanese, enum_state.other_calendar);
+    ok(enum_state.gregorian_us == 4 && !enum_state.japanese && !enum_state.other_calendar,
+       "EnumDateFormatsExW en-US reported %u U.S. Gregorian pictures and %u/%u unexpected calendars.\n",
+       enum_state.gregorian_us, enum_state.japanese, enum_state.other_calendar);
 
     reset_state(0, 0);
     ret = EnumDateFormatsExW(date_proc_ex_w, ENUM_LCID_JA_JP, DATE_SHORTDATE);

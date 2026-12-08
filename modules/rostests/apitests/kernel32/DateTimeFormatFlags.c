@@ -334,6 +334,76 @@ static void TestThaiLongDates(void)
     }
 }
 
+static void TestEnglishAlternateDates(void)
+{
+    static const SYSTEMTIME Date = {2024, 4, 1, 1, 0, 0, 0, 0};
+    static const struct
+    {
+        DWORD Kind;
+        PCWSTR Wide;
+        PCSTR Ansi;
+    }
+    Dates[] =
+    {
+        {DATE_SHORTDATE, L"4/1/2024", "4/1/2024"},
+        {DATE_LONGDATE, L"Monday, April 01, 2024", "Monday, April 01, 2024"},
+        {DATE_YEARMONTH, L"April, 2024", "April, 2024"},
+    };
+    static const struct
+    {
+        CALTYPE Type;
+        PCWSTR Picture;
+    }
+    CalendarInfo[] =
+    {
+        {CAL_SCALNAME, L"Gregorian Calendar"},
+        {CAL_SSHORTDATE, L"M/d/yyyy"},
+        {CAL_SLONGDATE, L"dddd, MMMM dd, yyyy"},
+        {CAL_SYEARMONTH, L"MMMM, yyyy"},
+        {CAL_SMONTHDAY, L"MMMM dd"},
+        {CAL_SERASTRING, L"A.D."},
+    };
+    const WCHAR Locale[] = L"en-US";
+    WCHAR Wide[128];
+    CHAR Ansi[128];
+    DWORD Alternate = 0;
+    unsigned int i, j;
+    int Size, Ret;
+
+    Ret = GetLocaleInfoEx(Locale, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                          (WCHAR *)&Alternate, sizeof(Alternate) / sizeof(WCHAR));
+    ok(Ret > 0 && Alternate == CAL_GREGORIAN_US, "The optional en-US calendar is %lu.\n", Alternate);
+    for (i = 0; i < ARRAYSIZE(CalendarInfo); ++i)
+    {
+        Ret = GetCalendarInfoEx(Locale, CAL_GREGORIAN_US, NULL, CalendarInfo[i].Type, Wide, ARRAYSIZE(Wide), NULL);
+        ok(Ret > 0 && !wcscmp(Wide, CalendarInfo[i].Picture), "Calendar field %#lx returned %d, %s.\n",
+           CalendarInfo[i].Type, Ret, wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+    }
+
+    for (i = 0; i < ARRAYSIZE(Dates); ++i)
+    {
+        for (j = 0; j < 2; ++j)
+        {
+            const DWORD Flags = Dates[i].Kind | DATE_USE_ALT_CALENDAR | (j ? LOCALE_NOUSEROVERRIDE : 0);
+
+            winetest_push_context("en-US alternate calendar flags %#lx", Flags);
+            Size = GetDateFormatEx(Locale, Flags, &Date, NULL, NULL, 0, NULL);
+            Ret = GetDateFormatEx(Locale, Flags, &Date, NULL, Wide, ARRAYSIZE(Wide), NULL);
+            ok(Ret > 0 && Ret == Size && !wcscmp(Wide, Dates[i].Wide), "GetDateFormatEx returned %d, %s.\n",
+               Ret, wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+            Size = GetDateFormatW(EnUs, Flags, &Date, NULL, NULL, 0);
+            Ret = GetDateFormatW(EnUs, Flags, &Date, NULL, Wide, ARRAYSIZE(Wide));
+            ok(Ret > 0 && Ret == Size && !wcscmp(Wide, Dates[i].Wide), "GetDateFormatW returned %d, %s.\n",
+               Ret, wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+            Size = GetDateFormatA(EnUs, Flags, &Date, NULL, NULL, 0);
+            Ret = GetDateFormatA(EnUs, Flags, &Date, NULL, Ansi, ARRAYSIZE(Ansi));
+            ok(Ret > 0 && Ret == Size && !strcmp(Ansi, Dates[i].Ansi), "GetDateFormatA returned %d, %s.\n",
+               Ret, wine_dbgstr_a(Ret > 0 ? Ansi : NULL));
+            winetest_pop_context();
+        }
+    }
+}
+
 START_TEST(DateDefaultCalendar)
 {
     static const struct
@@ -409,6 +479,7 @@ START_TEST(DateDefaultCalendar)
     }
 
     TestThaiLongDates();
+    TestEnglishAlternateDates();
     TestLongDateOverride();
 }
 

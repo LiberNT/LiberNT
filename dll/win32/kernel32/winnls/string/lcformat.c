@@ -612,6 +612,17 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       else if (calendar == CAL_THAI && (!user_default || (dwFlags & LOCALE_NOUSEROVERRIDE)))
         picture_calendar = CAL_THAI;
     }
+    else if (dwFlags & DATE_USE_ALT_CALENDAR)
+    {
+      DWORD error = GetLastError();
+      DWORD optional_calendar;
+
+      if (NLS_QueryFormatField(lcid, name, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                                (LPWSTR)&optional_calendar, sizeof(optional_calendar) / sizeof(WCHAR)) &&
+          optional_calendar == CAL_GREGORIAN_US)
+        picture_calendar = CAL_GREGORIAN_US;
+      SetLastError(error);
+    }
 
     if (picture_calendar)
     {

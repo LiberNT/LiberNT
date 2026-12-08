@@ -4832,9 +4832,10 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
                                                         const NLS_LOCALE_DATA *locale, DWORD flags,
                                                         BOOL unicode, BOOL ex, BOOL exex, LPARAM lparam )
 {
-    WCHAR buffer[256];
+    WCHAR buffer[256], selected[256];
     INT i, j, ret;
     DWORD pos;
+    BOOL has_us_calendar;
     const struct calendar *cal;
     const USHORT *calendars;
     const DWORD *array;
@@ -4871,6 +4872,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
         return FALSE;
     }
 
+    has_us_calendar = calendars[0] > 1 && calendars[2] == CAL_GREGORIAN_US;
+    if (has_us_calendar) wcscpy( selected, buffer );
+
     /* first the user override data */
 
     ret = call_enum_date_func( proc, locale, flags, 0, buffer, 1, unicode, ex, exex, lparam );
@@ -4878,8 +4882,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
     /* then the remaining locale data */
 
     array = (const DWORD *)(locale_strings + pos + 1);
-    for (i = 1; ret && i < locale_strings[pos]; i++)
+    for (i = has_us_calendar ? 0 : 1; ret && i < locale_strings[pos]; i++)
+    {
+        if (has_us_calendar && !wcscmp( selected, locale_strings + array[i] + 1 )) continue;
         ret = call_enum_date_func( proc, locale, flags, array[i], buffer, 1, unicode, ex, exex, lparam );
+    }
 
     /* then the extra calendars */
 
@@ -4905,8 +4912,12 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
         }
         array = (const DWORD *)(locale_strings + pos + 1);
         for (j = 0; ret && j < locale_strings[pos]; j++)
+        {
+            if (has_us_calendar && !ex && !exex && calendars[i + 1] == CAL_GREGORIAN_US &&
+                !wcscmp( selected, locale_strings + array[j] + 1 )) continue;
             ret = call_enum_date_func( proc, locale, flags, array[j], buffer,
                                        calendars[i + 1], unicode, ex, exex, lparam );
+        }
     }
     return TRUE;
 }
