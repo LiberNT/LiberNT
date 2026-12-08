@@ -894,12 +894,31 @@ static HRESULT WINAPI WMReader_GetOutputProps(IWMReader *iface, DWORD output, IW
     return IWMSyncReader2_GetOutputProps(reader->reader, output, props);
 }
 
+static bool async_reader_is_video_props(IWMOutputMediaProps *props)
+{
+    GUID majortype;
+
+    return SUCCEEDED(IWMOutputMediaProps_GetType(props, &majortype))
+            && IsEqualGUID(&majortype, &WMMEDIATYPE_Video);
+}
+
 static HRESULT WINAPI WMReader_SetOutputProps(IWMReader *iface, DWORD output, IWMOutputMediaProps *props)
 {
     struct async_reader *reader = impl_from_IWMReader(iface);
+    IWMOutputMediaProps *current;
     HRESULT hr;
 
     TRACE("reader %p, output %lu, props %p.\n", reader, output, props);
+
+    if (props && async_reader_is_video_props(props)
+            && SUCCEEDED(IWMSyncReader2_GetOutputProps(reader->reader, output, &current)))
+    {
+        bool video = async_reader_is_video_props(current);
+
+        IWMOutputMediaProps_Release(current);
+        if (!video)
+            return NS_E_INVALID_REQUEST;
+    }
 
     EnterCriticalSection(&reader->read_cs);
     hr = IWMSyncReader2_SetOutputProps(reader->reader, output, props);
