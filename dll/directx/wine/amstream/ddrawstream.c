@@ -2403,11 +2403,28 @@ static HRESULT WINAPI media_sample_GetMediaType(IMediaSample *iface, AM_MEDIA_TY
 static HRESULT WINAPI media_sample_SetMediaType(IMediaSample *iface, AM_MEDIA_TYPE *mt)
 {
     struct ddraw_sample *sample = impl_from_IMediaSample(iface);
+    const VIDEOINFOHEADER *video_info, *surface_info;
+    AM_MEDIA_TYPE surface_mt;
+    BOOL match;
 
-    FIXME("sample %p, mt %p, stub!\n", sample, mt);
+    TRACE("sample %p, mt %p.\n", sample, mt);
     strmbase_dump_media_type(mt);
 
-    return E_NOTIMPL;
+    if (!mt)
+        return E_POINTER;
+
+    /* FIXME: Only the types and the bitmap header are compared with the surface format. */
+    set_mt_from_desc(&surface_mt, &sample->surface_desc, sample->surface_desc.lPitch);
+    video_info = (const VIDEOINFOHEADER *)mt->pbFormat;
+    surface_info = (const VIDEOINFOHEADER *)surface_mt.pbFormat;
+    match = IsEqualGUID(&mt->majortype, &surface_mt.majortype)
+            && IsEqualGUID(&mt->subtype, &surface_mt.subtype)
+            && IsEqualGUID(&mt->formattype, &surface_mt.formattype)
+            && mt->cbFormat >= sizeof(VIDEOINFOHEADER) && video_info
+            && !memcmp(&video_info->bmiHeader, &surface_info->bmiHeader, sizeof(BITMAPINFOHEADER));
+    FreeMediaType(&surface_mt);
+
+    return match ? S_OK : VFW_E_TYPE_NOT_ACCEPTED;
 }
 
 static HRESULT WINAPI media_sample_IsDiscontinuity(IMediaSample *iface)
