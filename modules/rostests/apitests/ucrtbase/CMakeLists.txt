@@ -23,6 +23,7 @@ list(APPEND SOURCE
     fenv_rounding.c
     math_edge.c
     startup_command_line.c
+    startup_argv_config.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
