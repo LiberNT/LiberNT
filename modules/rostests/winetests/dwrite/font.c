@@ -6221,6 +6221,74 @@ static void test_cff_cleartype_extents(IDWriteFactory3 *factory, IDWriteFontFace
     }
 }
 
+static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFace *face, BOOL curve)
+{
+    static const struct cleartype_sampling_case
+    {
+        UINT32 character;
+        FLOAT emsize, origin_x, origin_y;
+        RECT rect;
+        BYTE rgb[3];
+    }
+    outlines[] =
+    {
+        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {163, 163, 163}},
+        {0xe002, 46.0f, 0.0f, -0.6f, {11, -19, 12, -18}, {151, 163, 163}},
+    },
+    rectangles[] =
+    {
+        {0xe000, 18.0f, 0.03125f, 0.03125f, {1, 0, 7, 0}, {0}},
+        {0xe000, 24.0f, 0.53125f, -0.46875f, {1, 0, 9, 0}, {0}},
+        {0xe002, 32.0f, -0.75f, -0.375f, {1, 0, 10, 0}, {0}},
+        {0xe000, 40.0f, -0.25f, 0.125f, {2, 0, 13, 0}, {0}},
+    };
+    const struct cleartype_sampling_case *cases = curve ? outlines : rectangles;
+    unsigned int count = curve ? ARRAY_SIZE(outlines) : ARRAY_SIZE(rectangles);
+    const FLOAT advance = 0.0f;
+    DWRITE_GLYPH_RUN run = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    UINT16 glyph = 0;
+    unsigned int i;
+    HRESULT hr;
+
+    run.fontFace = face;
+    run.glyphCount = 1;
+    run.glyphIndices = &glyph;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < count; ++i)
+    {
+        hr = IDWriteFontFace_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "CFF ClearType sampling glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (FAILED(hr) || !glyph) continue;
+        run.fontEmSize = cases[i].emsize;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                cases[i].origin_x, cases[i].origin_y, &analysis);
+        ok(hr == S_OK, "CFF ClearType sampling analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        if (curve)
+        {
+            BYTE rgb[3] = {0};
+
+            hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1, &cases[i].rect,
+                    rgb, sizeof(rgb));
+            ok(hr == S_OK, "CFF ClearType sampling texture %u returned %#lx.\n", i, hr);
+            ok(!memcmp(rgb, cases[i].rgb, sizeof(rgb)), "CFF ClearType sampling RGB %u was %u/%u/%u.\n",
+                    i, rgb[0], rgb[1], rgb[2]);
+        }
+        else
+        {
+            RECT bounds = {0};
+
+            hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1, &bounds);
+            ok(hr == S_OK && bounds.left == cases[i].rect.left && bounds.right == cases[i].rect.right,
+                    "CFF ClearType sampling bounds %u returned %#lx, left %ld and right %ld, expected %ld and %ld.\n",
+                    i, hr, bounds.left, bounds.right, cases[i].rect.left, cases[i].rect.right);
+        }
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+}
+
 static void check_cff_grayscale_darkening(IDWriteFactory3 *factory, DWRITE_FONT_FACE_TYPE type,
         unsigned int resource_id, unsigned int face_index, const struct cff_grayscale_case *cases, unsigned int count)
 {
@@ -6287,6 +6355,7 @@ static void check_cff_grayscale_darkening(IDWriteFactory3 *factory, DWRITE_FONT_
 
     if (type == DWRITE_FONT_FACE_TYPE_CFF)
         test_cff_cleartype_extents(factory, face);
+    test_cff_cleartype_sampling(factory, face, type == DWRITE_FONT_FACE_TYPE_CFF);
     IDWriteFontFace_Release(face);
 unregister_loader:
     IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
