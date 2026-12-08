@@ -241,6 +241,64 @@ START_TEST(DateDefaultCalendar)
     }
 }
 
+START_TEST(DateJapaneseAlternate)
+{
+    static const struct
+    {
+        SYSTEMTIME Date;
+        const WCHAR *Prefix;
+    }
+    Cases[] =
+    {
+        {{2019, 4, 2, 30, 0, 0, 0, 0}, L"\x5e73\x6210" L"31\x5e74"},
+        {{2024, 4, 2, 23, 0, 0, 0, 0}, L"\x4ee4\x548c" L"6\x5e74"},
+    };
+    static const DWORD Flags[] =
+    {
+        DATE_LONGDATE | DATE_USE_ALT_CALENDAR,
+        DATE_LONGDATE | DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE,
+    };
+    const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
+    WCHAR Buffer[128];
+    CHAR Ansi[128], AnsiPrefix[32];
+    unsigned int i, j;
+    int Size, Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Result = WideCharToMultiByte(932, 0, Cases[i].Prefix, -1, AnsiPrefix, ARRAYSIZE(AnsiPrefix), NULL, NULL);
+        ok(Result > 0, "Could not encode the Japanese era prefix.\n");
+        if (!Result)
+            continue;
+
+        for (j = 0; j < ARRAYSIZE(Flags); ++j)
+        {
+            winetest_push_context("Japanese alternate %u, flags %u", i, j);
+            Size = GetDateFormatEx(L"ja-JP", Flags[j], &Cases[i].Date, NULL, NULL, 0, NULL);
+            Result = GetDateFormatEx(L"ja-JP", Flags[j], &Cases[i].Date, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
+            ok(Result > 0 && Result == Size, "GetDateFormatEx returned %d, size query returned %d.\n", Result, Size);
+            if (Result > 0)
+                ok(!wcsncmp(Buffer, Cases[i].Prefix, wcslen(Cases[i].Prefix)),
+                   "GetDateFormatEx got %s, expected prefix %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Cases[i].Prefix));
+
+            Size = GetDateFormatW(Japanese, Flags[j], &Cases[i].Date, NULL, NULL, 0);
+            Result = GetDateFormatW(Japanese, Flags[j], &Cases[i].Date, NULL, Buffer, ARRAYSIZE(Buffer));
+            ok(Result > 0 && Result == Size, "GetDateFormatW returned %d, size query returned %d.\n", Result, Size);
+            if (Result > 0)
+                ok(!wcsncmp(Buffer, Cases[i].Prefix, wcslen(Cases[i].Prefix)),
+                   "GetDateFormatW got %s, expected prefix %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Cases[i].Prefix));
+
+            Size = GetDateFormatA(Japanese, Flags[j], &Cases[i].Date, NULL, NULL, 0);
+            Result = GetDateFormatA(Japanese, Flags[j], &Cases[i].Date, NULL, Ansi, ARRAYSIZE(Ansi));
+            ok(Result > 0 && Result == Size, "GetDateFormatA returned %d, size query returned %d.\n", Result, Size);
+            if (Result > 0)
+                ok(!strncmp(Ansi, AnsiPrefix, strlen(AnsiPrefix)),
+                   "GetDateFormatA got %s, expected prefix %s.\n", wine_dbgstr_a(Ansi), wine_dbgstr_a(AnsiPrefix));
+            winetest_pop_context();
+        }
+    }
+}
+
 static void TestDateFormatBufferSize(void)
 {
     static const SYSTEMTIME Date = {2024, 2, 0, 29, 0, 0, 0, 0};
