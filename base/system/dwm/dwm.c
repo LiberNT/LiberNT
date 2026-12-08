@@ -762,6 +762,29 @@ static BOOL g_composeDetached;
 
 #define DWM_OCCLUDED_FRAME_MS 16
 
+/* Whether a client published a Direct3D frame since the last call; such a client waits for its buffer. */
+static BOOL
+DwmHasNewDxFrame(const DWM_WIN *Windows, ULONG Count)
+{
+    static ULONGLONG LastUpdate[DWM_MAX_WINDOWS];
+    BOOL NewFrame = FALSE;
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        ULONG Slot = Windows[Index].SurfaceId % DWM_MAX_WINDOWS;
+
+        if (Windows[Index].DxGlobalShare == 0 || Windows[Index].DxUpdateId == 0 ||
+            Windows[Index].DxUpdateId == LastUpdate[Slot])
+        {
+            continue;
+        }
+        LastUpdate[Slot] = Windows[Index].DxUpdateId;
+        NewFrame = TRUE;
+    }
+    return NewFrame;
+}
+
 static void
 DwmComposeLoop(HANDLE hStopEvent)
 {
@@ -1118,11 +1141,12 @@ DwmComposeLoop(HANDLE hStopEvent)
         screenRead = hdr->ScreenReadRequest;
         if (occludedService)
         {
+            BOOL newDxFrame = DwmHasNewDxFrame(wins, hdr->Count);
             DWORD sinceCompose = GetTickCount() - occludedComposeLast;
 
-            /* An occluded output still consumes frames and completes commits, at most once per refresh period. */
+            /* An occluded output still consumes frames and completes commits; a waiting Direct3D client is served at once, other updates once per refresh period. */
             forceFull = TRUE;
-            if (screenRead == 0 && sinceCompose < DWM_OCCLUDED_FRAME_MS)
+            if (!newDxFrame && screenRead == 0 && sinceCompose < DWM_OCCLUDED_FRAME_MS)
                 Sleep(DWM_OCCLUDED_FRAME_MS - sinceCompose);
             occludedComposeLast = GetTickCount();
         }
