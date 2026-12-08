@@ -22,6 +22,7 @@
 
 #include "mediaobj.h"
 #include "propsys.h"
+#include "dvdmedia.h"
 #include "initguid.h"
 #include "wmsdkidl.h"
 
@@ -161,6 +162,7 @@ struct asf_stream
     struct strmbase_source source;
     struct SourceSeeking seek;
     DWORD index;
+    BOOL compressed;
 };
 
 struct asf_reader
@@ -192,6 +194,117 @@ static inline struct asf_reader *asf_reader_from_asf_stream(struct asf_stream *s
     return CONTAINING_RECORD(stream, struct asf_reader, streams[stream->index]);
 }
 
+static HRESULT asf_stream_get_stored_type(struct asf_stream *stream, WM_MEDIA_TYPE **out)
+{
+    struct asf_reader *filter = asf_reader_from_asf_stream(stream);
+    IWMStreamConfig *config;
+    IWMMediaProps *props;
+    IWMProfile *profile;
+    WM_MEDIA_TYPE *mt;
+    DWORD size;
+    HRESULT hr;
+
+    *out = NULL;
+    if (FAILED(hr = IWMReader_QueryInterface(filter->reader, &IID_IWMProfile, (void **)&profile)))
+        return hr;
+    hr = IWMProfile_GetStream(profile, stream->index, &config);
+    IWMProfile_Release(profile);
+    if (FAILED(hr))
+        return hr;
+    hr = IWMStreamConfig_QueryInterface(config, &IID_IWMMediaProps, (void **)&props);
+    IWMStreamConfig_Release(config);
+    if (FAILED(hr))
+        return hr;
+
+    if (SUCCEEDED(hr = IWMMediaProps_GetMediaType(props, NULL, &size)))
+    {
+        if (!(mt = malloc(size)))
+            hr = E_OUTOFMEMORY;
+        else if (FAILED(hr = IWMMediaProps_GetMediaType(props, mt, &size)))
+            free(mt);
+        else
+            *out = mt;
+    }
+    IWMMediaProps_Release(props);
+    return hr;
+}
+
+static HRESULT asf_stream_get_stored_media_type(struct asf_stream *stream, unsigned int index, AM_MEDIA_TYPE *media_type)
+{
+    const VIDEOINFOHEADER *video;
+    BITMAPINFOHEADER *bih = NULL;
+    VIDEOINFOHEADER2 *video2;
+    WM_MEDIA_TYPE *mt;
+    DWORD extra;
+    HRESULT hr;
+
+    if (FAILED(hr = asf_stream_get_stored_type(stream, &mt)))
+        return hr;
+
+    if (!IsEqualGUID(&mt->formattype, &FORMAT_VideoInfo) || mt->cbFormat < sizeof(VIDEOINFOHEADER))
+    {
+        hr = index ? VFW_S_NO_MORE_ITEMS : CopyMediaType(media_type, (AM_MEDIA_TYPE *)mt);
+        free(mt);
+        return hr;
+    }
+
+    if (index > 1)
+    {
+        free(mt);
+        return VFW_S_NO_MORE_ITEMS;
+    }
+
+    video = (const VIDEOINFOHEADER *)mt->pbFormat;
+    extra = mt->cbFormat - sizeof(VIDEOINFOHEADER);
+
+    if (index == 1)
+    {
+        if (SUCCEEDED(hr = CopyMediaType(media_type, (AM_MEDIA_TYPE *)mt)))
+            bih = &((VIDEOINFOHEADER *)media_type->pbFormat)->bmiHeader;
+    }
+    else
+    {
+        *media_type = *(AM_MEDIA_TYPE *)mt;
+        media_type->pUnk = NULL;
+        media_type->formattype = FORMAT_VideoInfo2;
+        media_type->cbFormat = sizeof(VIDEOINFOHEADER2) + extra;
+        if (!(media_type->pbFormat = CoTaskMemAlloc(media_type->cbFormat)))
+            hr = E_OUTOFMEMORY;
+        else
+        {
+            video2 = (VIDEOINFOHEADER2 *)media_type->pbFormat;
+            memset(video2, 0, sizeof(*video2));
+            video2->rcSource = video->rcSource;
+            video2->rcTarget = video->rcTarget;
+            video2->dwBitRate = video->dwBitRate;
+            video2->dwBitErrorRate = video->dwBitErrorRate;
+            video2->AvgTimePerFrame = video->AvgTimePerFrame;
+            video2->dwPictAspectRatioX = video->bmiHeader.biWidth;
+            video2->dwPictAspectRatioY = abs(video->bmiHeader.biHeight);
+            memcpy(&video2->bmiHeader, &video->bmiHeader, sizeof(BITMAPINFOHEADER) + extra);
+            bih = &video2->bmiHeader;
+        }
+    }
+
+    if (SUCCEEDED(hr) && !bih->biSizeImage)
+        bih->biSizeImage = bih->biWidth * abs(bih->biHeight) * bih->biBitCount / 8;
+
+    free(mt);
+    return hr;
+}
+
+static BOOL asf_stream_is_stored_type(struct asf_stream *stream, const AM_MEDIA_TYPE *media_type)
+{
+    WM_MEDIA_TYPE *mt;
+    BOOL ret;
+
+    if (FAILED(asf_stream_get_stored_type(stream, &mt)))
+        return FALSE;
+    ret = IsEqualGUID(&mt->majortype, &media_type->majortype) && IsEqualGUID(&mt->subtype, &media_type->subtype);
+    free(mt);
+    return ret;
+}
+
 static HRESULT asf_stream_query_accept(struct strmbase_pin *iface, const AM_MEDIA_TYPE *media_type)
 {
     struct asf_stream *stream = impl_from_strmbase_pin(iface);
@@ -202,6 +315,9 @@ static HRESULT asf_stream_query_accept(struct strmbase_pin *iface, const AM_MEDI
     HRESULT hr;
 
     TRACE("iface %p, media_type %p.\n", iface, media_type);
+
+    if (asf_stream_is_stored_type(stream, media_type))
+        return S_OK;
 
     if (FAILED(hr = IWMReader_GetOutputFormat(filter->reader, stream->index, i, &props)))
         return hr;
@@ -236,34 +352,10 @@ static HRESULT asf_stream_query_accept(struct strmbase_pin *iface, const AM_MEDI
 static HRESULT asf_stream_get_media_type(struct strmbase_pin *iface, unsigned int index, AM_MEDIA_TYPE *media_type)
 {
     struct asf_stream *stream = impl_from_strmbase_pin(iface);
-    struct asf_reader *filter = asf_reader_from_asf_stream(stream);
-    IWMOutputMediaProps *props;
-    WM_MEDIA_TYPE *mt;
-    DWORD size;
-    HRESULT hr;
 
     TRACE("iface %p, index %u, media_type %p.\n", iface, index, media_type);
 
-    if (FAILED(IWMReader_GetOutputFormat(filter->reader, stream->index, index, &props)))
-        return VFW_S_NO_MORE_ITEMS;
-    if (FAILED(hr = IWMOutputMediaProps_GetMediaType(props, NULL, &size)))
-    {
-        IWMOutputMediaProps_Release(props);
-        return hr;
-    }
-    if (!(mt = malloc(size)))
-    {
-        IWMOutputMediaProps_Release(props);
-        return E_OUTOFMEMORY;
-    }
-
-    hr = IWMOutputMediaProps_GetMediaType(props, mt, &size);
-    if (SUCCEEDED(hr))
-        hr = CopyMediaType(media_type, (AM_MEDIA_TYPE *)mt);
-
-    free(mt);
-    IWMOutputMediaProps_Release(props);
-    return hr;
+    return asf_stream_get_stored_media_type(stream, index, media_type);
 }
 
 static HRESULT asf_stream_query_interface(struct strmbase_pin *iface, REFIID iid, void **out)
@@ -512,26 +604,44 @@ static HRESULT asf_reader_init_stream(struct strmbase_filter *iface)
             break;
         }
 
-        if (FAILED(hr = IWMReaderAdvanced_SetAllocateForOutput(reader_advanced, i, TRUE)))
+        stream->compressed = asf_stream_is_stored_type(stream, &stream->source.pin.mt);
+        if (FAILED(hr = IWMReaderAdvanced_SetReceiveStreamSamples(reader_advanced, stream_numbers[i], stream->compressed)))
+        {
+            WARN("Failed to set stream %u sample delivery, hr %#lx\n", i, hr);
+            break;
+        }
+
+        if (stream->compressed)
+        {
+            if (FAILED(hr = IWMReaderAdvanced_SetAllocateForStream(reader_advanced, stream_numbers[i], TRUE)))
+            {
+                WARN("Failed to enable allocation for stream %u, hr %#lx\n", i, hr);
+                break;
+            }
+        }
+        else if (FAILED(hr = IWMReaderAdvanced_SetAllocateForOutput(reader_advanced, i, TRUE)))
         {
             WARN("Failed to enable allocation for stream %u, hr %#lx\n", i, hr);
             break;
         }
 
-        if (FAILED(hr = IWMReader_GetOutputFormat(filter->reader, stream->index, 0, &props)))
+        if (!stream->compressed)
         {
-            WARN("Failed to get stream %u output format, hr %#lx\n", i, hr);
-            break;
-        }
+            if (FAILED(hr = IWMReader_GetOutputFormat(filter->reader, stream->index, 0, &props)))
+            {
+                WARN("Failed to get stream %u output format, hr %#lx\n", i, hr);
+                break;
+            }
 
-        hr = IWMOutputMediaProps_SetMediaType(props, (WM_MEDIA_TYPE *)&stream->source.pin.mt);
-        if (SUCCEEDED(hr))
-            hr = IWMReader_SetOutputProps(filter->reader, stream->index, props);
-        IWMOutputMediaProps_Release(props);
-        if (FAILED(hr))
-        {
-            WARN("Failed to set stream %u output format, hr %#lx\n", i, hr);
-            break;
+            hr = IWMOutputMediaProps_SetMediaType(props, (WM_MEDIA_TYPE *)&stream->source.pin.mt);
+            if (SUCCEEDED(hr))
+                hr = IWMReader_SetOutputProps(filter->reader, stream->index, props);
+            IWMOutputMediaProps_Release(props);
+            if (FAILED(hr))
+            {
+                WARN("Failed to set stream %u output format, hr %#lx\n", i, hr);
+                break;
+            }
         }
 
         if (FAILED(hr = IPin_NewSegment(stream->source.pin.peer, 0, 0, 1)))
@@ -607,6 +717,11 @@ static HRESULT WINAPI asf_reader_DecideBufferSize(struct strmbase_source *iface,
     if (IsEqualGUID(&stream->source.pin.mt.formattype, &FORMAT_VideoInfo))
     {
         VIDEOINFOHEADER *format = (VIDEOINFOHEADER *)stream->source.pin.mt.pbFormat;
+        buffer_size = format->bmiHeader.biSizeImage;
+    }
+    else if (IsEqualGUID(&stream->source.pin.mt.formattype, &FORMAT_VideoInfo2))
+    {
+        VIDEOINFOHEADER2 *format = (VIDEOINFOHEADER2 *)stream->source.pin.mt.pbFormat;
         buffer_size = format->bmiHeader.biSizeImage;
     }
     else if (IsEqualGUID(&stream->source.pin.mt.formattype, &FORMAT_WaveFormatEx)
@@ -900,17 +1015,13 @@ static HRESULT WINAPI reader_callback_OnStatus(IWMReaderCallback *iface, WMT_STA
     return S_OK;
 }
 
-static HRESULT WINAPI reader_callback_OnSample(IWMReaderCallback *iface, DWORD output, QWORD time,
-        QWORD duration, DWORD flags, INSSBuffer *sample, void *context)
+static HRESULT asf_stream_deliver(struct asf_stream *stream, DWORD output, QWORD time,
+        QWORD duration, DWORD flags, INSSBuffer *sample)
 {
-    struct asf_reader *filter = impl_from_IWMReaderCallback(iface)->filter;
     REFERENCE_TIME start_time = time, end_time = time + duration;
-    struct asf_stream *stream = filter->streams + output;
     struct buffer *buffer;
     HRESULT hr = S_OK;
-
-    TRACE("iface %p, output %lu, time %I64u, duration %I64u, flags %#lx, sample %p, context %p.\n",
-            iface, output, time, duration, flags, sample, context);
+    LONG processed = 0;
 
     if (!stream->source.pin.peer)
     {
@@ -926,12 +1037,25 @@ static HRESULT WINAPI reader_callback_OnSample(IWMReaderCallback *iface, DWORD o
         IMediaSample_SetDiscontinuity(buffer->sample, !!(flags & WM_SF_DISCONTINUITY));
         IMediaSample_SetSyncPoint(buffer->sample, !!(flags & WM_SF_CLEANPOINT));
 
-        hr = IMemInputPin_Receive(stream->source.pMemInputPin, buffer->sample);
+        hr = IMemInputPin_ReceiveMultiple(stream->source.pMemInputPin, &buffer->sample, 1, &processed);
 
-        TRACE("Receive returned hr %#lx.\n", hr);
+        TRACE("ReceiveMultiple returned hr %#lx, processed %ld.\n", hr, processed);
     }
 
     return hr;
+}
+
+static HRESULT WINAPI reader_callback_OnSample(IWMReaderCallback *iface, DWORD output, QWORD time,
+        QWORD duration, DWORD flags, INSSBuffer *sample, void *context)
+{
+    struct asf_reader *filter = impl_from_IWMReaderCallback(iface)->filter;
+
+    TRACE("iface %p, output %lu, time %I64u, duration %I64u, flags %#lx, sample %p, context %p.\n",
+            iface, output, time, duration, flags, sample, context);
+
+    if (output >= filter->stream_count)
+        return E_INVALIDARG;
+    return asf_stream_deliver(filter->streams + output, output, time, duration, flags, sample);
 }
 
 static const IWMReaderCallbackVtbl reader_callback_vtbl =
@@ -969,9 +1093,14 @@ static ULONG WINAPI reader_callback_advanced_Release(IWMReaderCallbackAdvanced *
 static HRESULT WINAPI reader_callback_advanced_OnStreamSample(IWMReaderCallbackAdvanced *iface,
         WORD stream, QWORD time, QWORD duration, DWORD flags, INSSBuffer *sample, void *context)
 {
-    FIXME("iface %p, stream %u, time %I64u, duration %I64u, flags %#lx, sample %p, context %p stub!\n",
+    struct asf_reader *filter = impl_from_IWMReaderCallbackAdvanced(iface)->filter;
+
+    TRACE("iface %p, stream %u, time %I64u, duration %I64u, flags %#lx, sample %p, context %p.\n",
             iface, stream, time, duration, flags, sample, context);
-    return E_NOTIMPL;
+
+    if (!stream || stream > filter->stream_count)
+        return E_INVALIDARG;
+    return asf_stream_deliver(filter->streams + stream - 1, stream - 1, time, duration, flags, sample);
 }
 
 static HRESULT WINAPI reader_callback_advanced_OnTime(IWMReaderCallbackAdvanced *iface,
@@ -995,22 +1124,10 @@ static HRESULT WINAPI reader_callback_advanced_OnOutputPropsChanged(IWMReaderCal
     return E_NOTIMPL;
 }
 
-static HRESULT WINAPI reader_callback_advanced_AllocateForStream(IWMReaderCallbackAdvanced *iface,
-        WORD stream, DWORD size, INSSBuffer **out, void *context)
+static HRESULT asf_stream_allocate(struct asf_stream *stream, DWORD size, INSSBuffer **out)
 {
-    FIXME("iface %p stub!\n", iface);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI reader_callback_advanced_AllocateForOutput(IWMReaderCallbackAdvanced *iface,
-        DWORD output, DWORD size, INSSBuffer **out, void *context)
-{
-    struct asf_reader *filter = impl_from_IWMReaderCallbackAdvanced(iface)->filter;
-    struct asf_stream *stream = filter->streams + output;
     IMediaSample *sample;
     HRESULT hr;
-
-    TRACE("iface %p, output %lu, size %lu, out %p, context %p.\n", iface, output, size, out, context);
 
     *out = NULL;
 
@@ -1031,6 +1148,36 @@ static HRESULT WINAPI reader_callback_advanced_AllocateForOutput(IWMReaderCallba
     }
 
     return buffer_create(sample, out);
+}
+
+static HRESULT WINAPI reader_callback_advanced_AllocateForStream(IWMReaderCallbackAdvanced *iface,
+        WORD stream, DWORD size, INSSBuffer **out, void *context)
+{
+    struct asf_reader *filter = impl_from_IWMReaderCallbackAdvanced(iface)->filter;
+
+    TRACE("iface %p, stream %u, size %lu, out %p, context %p.\n", iface, stream, size, out, context);
+
+    if (!stream || stream > filter->stream_count)
+    {
+        *out = NULL;
+        return E_INVALIDARG;
+    }
+    return asf_stream_allocate(filter->streams + stream - 1, size, out);
+}
+
+static HRESULT WINAPI reader_callback_advanced_AllocateForOutput(IWMReaderCallbackAdvanced *iface,
+        DWORD output, DWORD size, INSSBuffer **out, void *context)
+{
+    struct asf_reader *filter = impl_from_IWMReaderCallbackAdvanced(iface)->filter;
+
+    TRACE("iface %p, output %lu, size %lu, out %p, context %p.\n", iface, output, size, out, context);
+
+    if (output >= filter->stream_count)
+    {
+        *out = NULL;
+        return E_INVALIDARG;
+    }
+    return asf_stream_allocate(filter->streams + output, size, out);
 }
 
 static const IWMReaderCallbackAdvancedVtbl reader_callback_advanced_vtbl =
