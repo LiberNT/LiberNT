@@ -8,6 +8,7 @@ spec2def(oleacc.dll oleacc.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     client.c
+    dawrapper.c
     main.c
     propservice.c
     window.c)

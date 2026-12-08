@@ -373,12 +373,26 @@ HRESULT WINAPI AccessibleObjectFromEvent( HWND hwnd, DWORD object_id, DWORD chil
 
     if (SUCCEEDED(hr) && child)
     {
+#ifdef __REACTOS__
+        /* A child given with S_FALSE is handed out as it is. */
+        BOOL wrap = hr == S_OK && da_is_wrapper(acc);
+#endif
+
         IAccessible_Release(acc);
         hr = IDispatch_QueryInterface(child, &IID_IAccessible, (void **)&acc);
         IDispatch_Release(child);
         if (FAILED(hr))
             return hr;
 
+#ifdef __REACTOS__
+        if (wrap)
+            hr = da_wrap_object(&IID_IAccessible, (void **)&acc);
+        if (FAILED(hr))
+        {
+            IAccessible_Release(acc);
+            return hr;
+        }
+#endif
         variant_init_i4(&child_id_variant, CHILDID_SELF);
     }
 
@@ -398,6 +412,36 @@ HRESULT WINAPI AccessibleObjectFromWindow( HWND hwnd, DWORD dwObjectID,
         return E_INVALIDARG;
     *ppvObject = NULL;
 
+#ifdef __REACTOS__
+    {
+        HRESULT hr;
+
+        hr = S_FALSE;
+        if(IsWindow(hwnd)) {
+            LRESULT lres;
+
+            lres = SendMessageW(hwnd, WM_GETOBJECT, 0xffffffff, dwObjectID);
+            if(FAILED(lres))
+                return lres;
+            else if(lres)
+                hr = ObjectFromLresult(lres, riid, 0, ppvObject);
+        }
+
+        /* FIXME: objects of the standard proxies are handed out without a Dynamic Annotation wrapper */
+        if(hr == S_FALSE)
+            return CreateStdAccessibleObject(hwnd, dwObjectID, riid, ppvObject);
+        if(FAILED(hr) || !*ppvObject)
+            return hr;
+
+        hr = da_wrap_object(riid, ppvObject);
+        if(FAILED(hr))
+        {
+            IUnknown_Release((IUnknown *)*ppvObject);
+            *ppvObject = NULL;
+        }
+        return hr;
+    }
+#else
     if(IsWindow(hwnd)) {
         LRESULT lres;
 
@@ -409,6 +453,7 @@ HRESULT WINAPI AccessibleObjectFromWindow( HWND hwnd, DWORD dwObjectID,
     }
 
     return CreateStdAccessibleObject(hwnd, dwObjectID, riid, ppvObject);
+#endif
 }
 
 HRESULT WINAPI WindowFromAccessibleObject(IAccessible *acc, HWND *phwnd)
