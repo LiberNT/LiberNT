@@ -186,6 +186,7 @@ list(APPEND SOURCE
     memcmp.c
     doserrno_access.c
     errno_access.c
+    errno_independence.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
