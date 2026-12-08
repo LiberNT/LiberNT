@@ -759,19 +759,22 @@ static HRESULT write_encoded_bytes(IStream *stream, const BYTE *data, size_t siz
 
 static HRESULT CDECL jpeg_encoder_commit_frame(struct encoder* iface, const struct encoder_metadata *metadata, UINT metadata_count)
 {
+    static const BYTE jfif[5] = {'J', 'F', 'I', 'F', 0};
     struct jpeg_encoder *This = impl_from_encoder(iface);
     jmp_buf jmpbuf;
     HRESULT hr;
     BYTE marker[4];
+    ULONG segment;
+    BOOL app0;
     UINT i;
 
     if (FAILED(This->result)) return This->result;
     for (i = 0; i < metadata_count; ++i)
     {
-        if (!IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp0) &&
-                !IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp1))
+        app0 = IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp0);
+        if (!app0 && !IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp1))
             return WINCODEC_ERR_UNSUPPORTEDOPERATION;
-        if (metadata[i].size > 0xffff - 2) return WINCODEC_ERR_TOOMUCHMETADATA;
+        if (metadata[i].size > 0xffff - 2 - (app0 ? sizeof(jfif) : 0)) return WINCODEC_ERR_TOOMUCHMETADATA;
     }
     if (setjmp(jmpbuf))
         return This->result = FAILED(This->result) ? This->result : E_FAIL;
@@ -786,11 +789,14 @@ static HRESULT CDECL jpeg_encoder_commit_frame(struct encoder* iface, const stru
     hr = write_encoded_bytes(This->stream, This->encoded_data, 2);
     for (i = 0; SUCCEEDED(hr) && i < metadata_count; ++i)
     {
+        app0 = IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp0);
+        segment = metadata[i].size + (app0 ? sizeof(jfif) : 0);
         marker[0] = 0xff;
-        marker[1] = IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp0) ? 0xe0 : 0xe1;
-        marker[2] = (metadata[i].size + 2) >> 8;
-        marker[3] = metadata[i].size + 2;
+        marker[1] = app0 ? 0xe0 : 0xe1;
+        marker[2] = (segment + 2) >> 8;
+        marker[3] = segment + 2;
         hr = write_encoded_bytes(This->stream, marker, sizeof(marker));
+        if (SUCCEEDED(hr) && app0) hr = write_encoded_bytes(This->stream, jfif, sizeof(jfif));
         if (SUCCEEDED(hr)) hr = write_encoded_bytes(This->stream, metadata[i].data, metadata[i].size);
     }
     if (SUCCEEDED(hr)) hr = write_encoded_bytes(This->stream, This->encoded_data + 2, This->encoded_size - 2);

@@ -2221,8 +2221,13 @@ static HRESULT LoadApp0Metadata(MetadataHandler *handler, IStream *stream,
     {
         hr = IStream_Read(stream, data, sizeof(data), &read);
         if (FAILED(hr)) return hr;
+        if (read < 5 || memcmp(data, "JFIF", 5))
+        {
+            for (i = 0; i < handler->item_count; ++i)
+                PropVariantClear(&handler->items[i].value);
+            return WINCODEC_ERR_BADHEADER;
+        }
         if (read != sizeof(data)) return WINCODEC_ERR_STREAMREAD;
-        if (memcmp(data, "JFIF", 5)) return WINCODEC_ERR_BADMETADATAHEADER;
     }
 
     if (!(items = calloc(ARRAY_SIZE(types), sizeof(*items)))) return E_OUTOFMEMORY;
@@ -2301,20 +2306,19 @@ static HRESULT SerializeApp0Metadata(const MetadataItem *items, DWORD count, DWO
         (thumbnail_size && !values[6]->blob.pBlobData))
         return WINCODEC_ERR_BADMETADATAHEADER;
     if (thumbnail_size > 0xffff - 16) return WINCODEC_ERR_TOOMUCHMETADATA;
-    if (!(buffer = malloc(14 + thumbnail_size))) return E_OUTOFMEMORY;
-    memcpy(buffer, "JFIF", 5);
-    buffer[5] = values[0]->uiVal >> 8;
-    buffer[6] = values[0]->uiVal;
-    buffer[7] = values[1]->bVal;
-    buffer[8] = values[2]->uiVal >> 8;
-    buffer[9] = values[2]->uiVal;
-    buffer[10] = values[3]->uiVal >> 8;
-    buffer[11] = values[3]->uiVal;
-    buffer[12] = values[4]->bVal;
-    buffer[13] = values[5]->bVal;
-    if (thumbnail_size) memcpy(buffer + 14, values[6]->blob.pBlobData, thumbnail_size);
+    if (!(buffer = malloc(9 + thumbnail_size))) return E_OUTOFMEMORY;
+    buffer[0] = values[0]->uiVal >> 8;
+    buffer[1] = values[0]->uiVal;
+    buffer[2] = values[1]->bVal;
+    buffer[3] = values[2]->uiVal >> 8;
+    buffer[4] = values[2]->uiVal;
+    buffer[5] = values[3]->uiVal >> 8;
+    buffer[6] = values[3]->uiVal;
+    buffer[7] = values[4]->bVal;
+    buffer[8] = values[5]->bVal;
+    if (thumbnail_size) memcpy(buffer + 9, values[6]->blob.pBlobData, thumbnail_size);
     *data = buffer;
-    *size = 14 + thumbnail_size;
+    *size = 9 + thumbnail_size;
     return S_OK;
 }
 
