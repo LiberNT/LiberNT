@@ -26,6 +26,7 @@ list(APPEND SOURCE
     startup_argv_config.c
     startup_environment.c
     global_stream_accessors.c
+    global_mode_accessors.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
