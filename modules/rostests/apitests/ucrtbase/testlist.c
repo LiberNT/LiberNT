@@ -32,6 +32,7 @@ extern void func_tempname_tmpnam(void);
 extern void func_ctype_classify(void);
 extern void func_ctype_case(void);
 extern void func_ctype_locale(void);
+extern void func_ctype_isctype(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_wformat_out(void);
@@ -763,6 +764,7 @@ const struct test winetest_testlist[] =
     { "ctype_classify", func_ctype_classify },
     { "ctype_case", func_ctype_case },
     { "ctype_locale", func_ctype_locale },
+    { "ctype_isctype", func_ctype_isctype },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "stdio_wformat_out", func_stdio_wformat_out },
