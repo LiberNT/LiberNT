@@ -798,10 +798,14 @@ static LRESULT decompress_query( ICCVID_Info *info, const ICDECOMPRESSEX *params
         if (in->bmiHeader.biWidth != params->dxDst || in->bmiHeader.biHeight != params->dyDst)
             return ICERR_BADFORMAT;
 
+        if (out->bmiHeader.biPlanes != 1)
+            return ICERR_BADFORMAT;
+
         switch( out->bmiHeader.biCompression )
         {
         case BI_RGB:
-            if ( out->bmiHeader.biBitCount == 16 || out->bmiHeader.biBitCount == 24 || out->bmiHeader.biBitCount == 32 )
+            if ( out->bmiHeader.biBitCount == 8 || out->bmiHeader.biBitCount == 16
+                    || out->bmiHeader.biBitCount == 24 || out->bmiHeader.biBitCount == 32 )
                 return ICERR_OK;
             break;
         case BI_BITFIELDS:
@@ -833,7 +837,11 @@ static LRESULT ICCVID_DecompressGetFormat( ICCVID_Info *info, LPBITMAPINFO in, L
 
     if( out )
     {
-        memcpy( out, in, size );
+        memset( &out->bmiHeader, 0, sizeof(out->bmiHeader) );
+        out->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        out->bmiHeader.biWidth = in->bmiHeader.biWidth;
+        out->bmiHeader.biHeight = in->bmiHeader.biHeight;
+        out->bmiHeader.biPlanes = 1;
         out->bmiHeader.biBitCount = 24;
         out->bmiHeader.biCompression = BI_RGB;
         out->bmiHeader.biSizeImage = get_stride(in->bmiHeader.biWidth, 24) * in->bmiHeader.biHeight;
@@ -850,6 +858,10 @@ static LRESULT decompress_begin( ICCVID_Info *info, ICDECOMPRESSEX *params )
 
     if( (info==NULL) || (info->dwMagic!=ICCVID_MAGIC) )
         return ICERR_BADPARAM;
+
+    /* TODO: 8-bit palettized output; Begin refuses it until the decoder can dither to a palette. */
+    if (out->bmiHeader.biBitCount == 8)
+        return ICERR_BADFORMAT;
 
     info->bits_per_pixel = out->bmiHeader.biBitCount;
 
@@ -922,8 +934,8 @@ static LRESULT ICCVID_GetInfo( ICCVID_Info *info, ICINFO *icinfo, DWORD dwSize )
     icinfo->dwSize = sizeof(ICINFO);
     icinfo->fccType = ICTYPE_VIDEO;
     icinfo->fccHandler = info ? info->dwMagic : ICCVID_MAGIC;
-    icinfo->dwFlags = 0;
-    icinfo->dwVersion = ICVERSION;
+    icinfo->dwFlags = VIDCF_QUALITY | VIDCF_CRUNCH | VIDCF_TEMPORAL | VIDCF_COMPRESSFRAMES | VIDCF_FASTTEMPORALC;
+    icinfo->dwVersion = 0x10000;
     icinfo->dwVersionICM = ICVERSION;
 
     LoadStringW(ICCVID_hModule, IDS_NAME, icinfo->szName, ARRAY_SIZE(icinfo->szName));
