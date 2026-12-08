@@ -1266,7 +1266,7 @@ STDMETHODIMP CContext::OnLayoutChange(
 
 HRESULT CContext::RequestNotificationLock()
 {
-    if (m_lockFlags || m_currentEditSession) return S_OK;
+    if (m_lockFlags || m_currentEditSession || m_editTransactions) return S_OK;
     if (list_empty(&m_pTextEditSink))
     {
         m_textChanged = m_selectionChanged = FALSE;
@@ -1385,6 +1385,8 @@ STDMETHODIMP CContext::OnEndEditTransaction()
 {
     if (!m_editTransactions) return E_UNEXPECTED;
     --m_editTransactions;
+    if (!m_editTransactions && (m_textChanged || m_selectionChanged))
+        return RequestNotificationLock();
     return S_OK;
 }
 
