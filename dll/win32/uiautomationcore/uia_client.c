@@ -3787,6 +3787,62 @@ exit:
     clear_node_array(&nodes);
     return hr;
 }
+
+static HRESULT uia_get_element_and_children_cache(HUIANODE huianode, struct UiaCacheRequest *cache_req,
+        SAFEARRAY **out_req, BSTR *tree_struct)
+{
+    struct UiaCacheRequest req = *cache_req;
+    BSTR elem_struct = NULL, children_struct = NULL;
+    SAFEARRAY *reqs[2] = { NULL, NULL };
+    HRESULT hr;
+
+    assert(cache_req->Scope == (TreeScope_Element | TreeScope_Children));
+
+    req.Scope = TreeScope_Element;
+    hr = UiaGetUpdatedCache(huianode, &req, NormalizeState_None, NULL, &reqs[0], &elem_struct);
+    if (FAILED(hr))
+        goto exit;
+
+    req.Scope = TreeScope_Children;
+    hr = uia_get_children_cache(huianode, &req, &reqs[1], &children_struct);
+    if (FAILED(hr))
+        goto exit;
+
+    if (!reqs[1])
+    {
+        *out_req = reqs[0];
+        *tree_struct = elem_struct;
+        reqs[0] = NULL;
+        elem_struct = NULL;
+        goto exit;
+    }
+
+    hr = uia_combine_cache_requests(reqs, ARRAY_SIZE(reqs), 1 + cache_req->cProperties + cache_req->cPatterns, out_req);
+    if (FAILED(hr))
+        goto exit;
+
+    /* The element entry "P)" takes the children group in place of its closing parenthesis. */
+    assert(elem_struct && !wcscmp(elem_struct, L"P)"));
+    *tree_struct = SysAllocString(L"P");
+    if (!*tree_struct)
+        hr = E_OUTOFMEMORY;
+    if (SUCCEEDED(hr))
+        hr = bstrcat_realloc(tree_struct, children_struct);
+    if (FAILED(hr))
+    {
+        SysFreeString(*tree_struct);
+        *tree_struct = NULL;
+        SafeArrayDestroy(*out_req);
+        *out_req = NULL;
+    }
+
+exit:
+    SafeArrayDestroy(reqs[0]);
+    SafeArrayDestroy(reqs[1]);
+    SysFreeString(elem_struct);
+    SysFreeString(children_struct);
+    return hr;
+}
 #endif
 
 /***********************************************************************
@@ -3814,7 +3870,8 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     *out_req = NULL;
 
 #ifdef __REACTOS__
-    if (cache_req->Scope != TreeScope_Element && cache_req->Scope != TreeScope_Children)
+    if (cache_req->Scope != TreeScope_Element && cache_req->Scope != TreeScope_Children &&
+            cache_req->Scope != (TreeScope_Element | TreeScope_Children))
 #else
     if (cache_req->Scope != TreeScope_Element)
 #endif
@@ -3868,6 +3925,13 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     if (cache_req->Scope == TreeScope_Children)
     {
         hr = uia_get_children_cache(ret_node, cache_req, out_req, tree_struct);
+        UiaNodeRelease(ret_node);
+        return hr;
+    }
+
+    if (cache_req->Scope == (TreeScope_Element | TreeScope_Children))
+    {
+        hr = uia_get_element_and_children_cache(ret_node, cache_req, out_req, tree_struct);
         UiaNodeRelease(ret_node);
         return hr;
     }
