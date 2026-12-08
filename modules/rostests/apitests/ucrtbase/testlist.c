@@ -428,6 +428,7 @@ extern void func_strnlen(void);
 extern void func_round_mode(void);
 extern void func__ismbbtrail_l(void);
 extern void func_difftime64(void);
+extern void func_time_measure_time(void);
 extern void func_time_mktime64(void);
 extern void func_time_mktime_zone(void);
 extern void func_time_mktime32_invalid(void);
@@ -876,6 +877,7 @@ const struct test winetest_testlist[] =
     { "round_mode", func_round_mode },
     { "_ismbbtrail_l", func__ismbbtrail_l },
     { "difftime64", func_difftime64 },
+    { "time_measure_time", func_time_measure_time },
     { "time_mktime64", func_time_mktime64 },
     { "time_mktime_zone", func_time_mktime_zone },
     { "time_mktime32_invalid", func_time_mktime32_invalid },
