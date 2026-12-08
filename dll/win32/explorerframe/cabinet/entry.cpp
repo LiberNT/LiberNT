@@ -14,7 +14,7 @@ extern "C" IEThreadParamBlock *WINAPI SHCreateIETHREADPARAM(long param8, long pa
                                                             IUnknown *param14);
 
 HRESULT
-Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd)
+Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent)
 {
     CCabinetWindow *window;
     HRESULT hr;
@@ -26,7 +26,7 @@ Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd)
     if (!pidl && SUCCEEDED(Cabinet_GetDefaultFolder(&fallback)))
         pidl = fallback;
     window = new CCabinetWindow();
-    hr = window ? window->Open(pidl, select, showCmd ? showCmd : SW_SHOWNORMAL) : E_OUTOFMEMORY;
+    hr = window ? window->Open(pidl, select, showCmd ? showCmd : SW_SHOWNORMAL, readyEvent) : E_OUTOFMEMORY;
     if (SUCCEEDED(hr))
     {
         while (GetMessageW(&msg, NULL, 0, 0) > 0)

@@ -1,6 +1,7 @@
 #include "precomp.h"
 #include <shlwapi.h>
 #include <shlwapi_undoc.h>
+#include <sddl.h>
 
 #define PROXY_DESKTOP_CLASS L"Proxy Desktop"
 
@@ -23,6 +24,7 @@ struct HNFBlock
     DWORD                       offset28;
     DWORD                       offset2C;
     DWORD                       offset30;
+    WCHAR               eventName[21];
     UINT                directoryPidlLength;
     UINT                pidlSize7C;
     UINT                pidlSize80;
@@ -189,6 +191,7 @@ HANDLE MakeSharedPacket(IEThreadParamBlock * threadParams, LPCWSTR strPath, int 
     hnfData->offset28 = (DWORD) (threadParams->offset98);
     hnfData->offset2C = (DWORD) (threadParams->offset9C);
     hnfData->offset30 = (DWORD) (threadParams->offsetA0);
+    memcpy(hnfData->eventName, threadParams->awszEventName, sizeof(hnfData->eventName));
     hnfData->directoryPidlLength = 0;
     hnfData->pidlSize7C = 0;
     hnfData->pidlSize80 = 0;
@@ -273,6 +276,8 @@ PIE_THREAD_PARAM_BLOCK ParseSharedPacket(HANDLE hData)
     params->offset98 = hnfData->offset28;
     params->offset9C = hnfData->offset2C;
     params->offsetA0 = hnfData->offset30;
+    memcpy(params->awszEventName, hnfData->eventName, sizeof(params->awszEventName));
+    params->awszEventName[_countof(params->awszEventName) - 1] = UNICODE_NULL;
 
     block += sizeof(*hnfData);
     if (hnfData->directoryPidlLength)
@@ -345,6 +350,67 @@ cleanup0:
 }
 
 
+static void SignalReadyEvent(PCWSTR name)
+{
+    HANDLE ready;
+
+    if (!name[0])
+        return;
+    ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    if (!ready)
+        return;
+    SetEvent(ready);
+    CloseHandle(ready);
+}
+
+static HANDLE CreateReadyEvent(PWSTR name, SIZE_T cchName)
+{
+    static LONG s_ReadyCounter;
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
+    PSECURITY_DESCRIPTOR sd = NULL;
+    HANDLE ready;
+    DWORD error;
+
+    name[0] = UNICODE_NULL;
+    if (FAILED(StringCchPrintfW(name, cchName, L"OFW%08lX%08lX", GetCurrentProcessId(),
+                                (DWORD)InterlockedIncrement(&s_ReadyCounter))))
+    {
+        name[0] = UNICODE_NULL;
+        return NULL;
+    }
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;0x100002;;;WD)S:(ML;;NW;;;LW)",
+                                                             SDDL_REVISION_1, &sd, NULL))
+    {
+        sa.lpSecurityDescriptor = sd;
+    }
+    ready = CreateEventW(&sa, TRUE, FALSE, name);
+    error = GetLastError();
+    if (sd)
+        LocalFree(sd);
+    if (ready && error == ERROR_ALREADY_EXISTS)
+    {
+        CloseHandle(ready);
+        ready = NULL;
+    }
+    if (!ready)
+        name[0] = UNICODE_NULL;
+    return ready;
+}
+
+static void WaitForReadyEvent(HANDLE ready, HANDLE process)
+{
+    HANDLE handles[2] = { ready, process };
+    MSG msg;
+
+    for (;;)
+    {
+        DWORD wait = MsgWaitForMultipleObjects(_countof(handles), handles, FALSE, INFINITE, QS_SENDMESSAGE);
+        if (wait != WAIT_OBJECT_0 + _countof(handles))
+            return;
+        PeekMessageW(&msg, NULL, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
+    }
+}
+
 static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters)
 {
     HRESULT hResult;
@@ -362,7 +428,9 @@ static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters)
         ILRemoveLastID(parameters->directoryPIDL);
     }
 
-    hResult = Cabinet_RunWindow(parameters->directoryPIDL, pidlSelect, parameters->offset8);
+    hResult = Cabinet_RunWindow(parameters->directoryPIDL, pidlSelect, parameters->offset8,
+                                parameters->awszEventName[0] ? parameters->awszEventName : NULL);
+    SignalReadyEvent(parameters->awszEventName);
 
     if (pidlSelect != NULL)
         ILFree(pidlSelect);
@@ -638,9 +706,15 @@ BOOL WINAPI SHCreateFromDesktop(_In_ PEXPLORER_CMDLINE_PARSE_RESULTS parseResult
         TRACE("Found desktop hwnd=%p\n", desktop);
 
         DWORD dwProcessId;
+        HANDLE hProcess = NULL;
+        HANDLE hReady = NULL;
 
-        GetWindowThreadProcessId(desktop, &dwProcessId);
+        DWORD dwDesktopThread = GetWindowThreadProcessId(desktop, &dwProcessId);
         AllowSetForegroundWindow(dwProcessId);
+        if (dwDesktopThread != GetCurrentThreadId())
+            hProcess = OpenProcess(SYNCHRONIZE, FALSE, dwProcessId);
+        if (hProcess)
+            hReady = CreateReadyEvent(parameters->awszEventName, _countof(parameters->awszEventName));
 
         BOOL bSent = FALSE;
         HANDLE hShared = MakeSharedPacket(parameters, strPath, dwProcessId);
@@ -665,6 +739,12 @@ BOOL WINAPI SHCreateFromDesktop(_In_ PEXPLORER_CMDLINE_PARSE_RESULTS parseResult
             }
         }
 
+        if (bSent && hReady)
+            WaitForReadyEvent(hReady, hProcess);
+        if (hReady)
+            CloseHandle(hReady);
+        if (hProcess)
+            CloseHandle(hProcess);
         SHDestroyIETHREADPARAM(parameters);
         return bSent;
     }

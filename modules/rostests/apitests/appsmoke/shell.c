@@ -20,7 +20,6 @@
 #include <dlgs.h>
 #include <strsafe.h>
 
-#define SHELL_WINDOW_BUDGET 20000
 #define DIALOG_TICK 250
 #define DIALOG_TICKS 60
 
@@ -183,23 +182,52 @@ static BOOL CALLBACK SearchWindowProc(HWND Window, LPARAM Param)
     return FALSE;
 }
 
-static HWND WaitWindow(WINDOW_SEARCH *Search, HANDLE Process, DWORD BudgetMs)
+static void CALLBACK WaitWindowEventProc(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child,
+                                         DWORD Thread, DWORD Time)
 {
-    DWORD Start = GetTickCount();
+    PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static VOID CALLBACK WaitWindowExitProc(PVOID Context, BOOLEAN TimedOut)
+{
+    PostThreadMessageW((DWORD)(DWORD_PTR)Context, WM_NULL, 0, 0);
+}
+
+static HWND WaitWindow(WINDOW_SEARCH *Search, HANDLE Process)
+{
+    HWINEVENTHOOK Hook;
+    HANDLE Wait = NULL;
+    MSG Message;
+
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_NAMECHANGE, NULL, WaitWindowEventProc, Search->ProcessId, 0,
+                           WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    ok(Hook != NULL, "SetWinEventHook failed with %lu\n", GetLastError());
+    if (Hook && Process)
+    {
+        ok(RegisterWaitForSingleObject(&Wait, Process, WaitWindowExitProc, (PVOID)(DWORD_PTR)GetCurrentThreadId(),
+                                       INFINITE, WT_EXECUTEONLYONCE),
+           "RegisterWaitForSingleObject failed with %lu\n", GetLastError());
+    }
 
     for (;;)
     {
         Search->Found = NULL;
         EnumWindows(SearchWindowProc, (LPARAM)Search);
-        if (Search->Found)
-            return Search->Found;
-        if (GetTickCount() - Start >= BudgetMs)
-            return NULL;
-        if (Process && WaitForSingleObject(Process, 1) == WAIT_OBJECT_0)
-            return NULL;
-        if (!Process)
-            Sleep(1);
+        if (Search->Found || !Hook || (Process && !Wait))
+            break;
+        if (Process && WaitForSingleObject(Process, 0) == WAIT_OBJECT_0)
+            break;
+        if (GetMessageW(&Message, NULL, 0, 0) <= 0)
+            break;
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
     }
+
+    if (Wait)
+        UnregisterWaitEx(Wait, INVALID_HANDLE_VALUE);
+    if (Hook)
+        UnhookWinEvent(Hook);
+    return Search->Found;
 }
 
 static HWND FindDesktopList(void)
@@ -237,7 +265,7 @@ static void CheckProgramWindow(const WCHAR *Name)
     }
 
     Search.ProcessId = Process.dwProcessId;
-    Window = WaitWindow(&Search, Process.hProcess, SHELL_WINDOW_BUDGET);
+    Window = WaitWindow(&Search, Process.hProcess);
     ok(Window != NULL, "%ls started but showed no window\n", Name);
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
@@ -273,7 +301,7 @@ static void CheckFolderWindow(void)
         return;
     }
 
-    Window = WaitWindow(&Search, NULL, SHELL_WINDOW_BUDGET);
+    Window = WaitWindow(&Search, NULL);
     ok(Window != NULL, "Opening %ls showed no folder window\n", WinDir);
     if (Window)
         PostMessageW(Window, WM_CLOSE, 0, 0);
@@ -882,7 +910,7 @@ START_TEST(shell_rename_backspace)
     if (FAILED(Hr))
         goto release;
 
-    Window = WaitWindow(&Search, NULL, SHELL_WINDOW_BUDGET);
+    Window = WaitWindow(&Search, NULL);
     ok(Window != NULL, "The fixture folder did not open in a new window\n");
     if (!Window)
         goto release;
@@ -925,6 +953,83 @@ clean:
     RemoveDirectoryW(Directory);
 }
 
+static BOOL CALLBACK FindFolderListProc(HWND Child, LPARAM Param)
+{
+    WCHAR Class[32];
+    HWND Parent = GetParent(Child);
+
+    if (!GetClassNameW(Child, Class, ARRAYSIZE(Class)) || lstrcmpW(Class, L"SysListView32"))
+        return TRUE;
+    if (!Parent || !GetClassNameW(Parent, Class, ARRAYSIZE(Class)) || lstrcmpW(Class, L"SHELLDLL_DefView"))
+        return TRUE;
+    *(HWND *)Param = Child;
+    return FALSE;
+}
+
+START_TEST(shell_open_select)
+{
+    WCHAR Directory[MAX_PATH], First[MAX_PATH], Second[MAX_PATH];
+    HWND Known[64], Window = NULL, List = NULL;
+    WINDOW_SEARCH Search = {0};
+    PIDLIST_ABSOLUTE Folder = NULL, File = NULL;
+    PCUITEMID_CHILD Item;
+    HANDLE Handle = INVALID_HANDLE_VALUE;
+    HRESULT Hr;
+
+    if (!CreateRenameFixture(Directory, First, L"OpenSelectA.txt"))
+        return;
+    if (SUCCEEDED(StringCchPrintfW(Second, ARRAYSIZE(Second), L"%ls\\OpenSelectB.txt", Directory)))
+        Handle = CreateFileW(Second, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "Cannot create the second file, error %lu\n", GetLastError());
+    if (Handle != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(Handle);
+        Hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+        ok(SUCCEEDED(Hr), "CoInitializeEx returned %#lx\n", Hr);
+        Folder = ILCreateFromPathW(Directory);
+        File = ILCreateFromPathW(Second);
+        ok(Folder && File, "Cannot identify the temporary files and folder\n");
+        if (SUCCEEDED(Hr) && Folder && File)
+        {
+            Search.Class = L"CabinetWClass";
+            Search.Collected = Known;
+            Search.CollectedMax = ARRAYSIZE(Known);
+            EnumWindows(SearchWindowProc, (LPARAM)&Search);
+            Search.Collected = NULL;
+            Search.Known = Known;
+            Search.KnownCount = Search.CollectedCount;
+
+            Item = ILFindLastID(File);
+            Hr = SHOpenFolderAndSelectItems(Folder, 1, &Item, 0);
+            ok(SUCCEEDED(Hr), "Opening Explorer with a selected file returned %#lx\n", Hr);
+            if (SUCCEEDED(Hr))
+                Window = WaitWindow(&Search, NULL);
+            ok(Window != NULL, "The fixture folder did not open in a new window\n");
+            if (Window)
+                EnumChildWindows(Window, FindFolderListProc, (LPARAM)&List);
+            ok(Window == NULL || List != NULL, "The folder window has no item view\n");
+            if (List)
+            {
+                ok(SendMessageW(List, LVM_GETITEMCOUNT, 0, 0) == 2, "The folder view does not list both files\n");
+                ok(SendMessageW(List, LVM_GETSELECTEDCOUNT, 0, 0) == 1, "The folder view does not select one item\n");
+                ok(SendMessageW(List, LVM_GETNEXTITEM, -1, LVNI_SELECTED) == 1,
+                   "The folder view did not select the requested file\n");
+                ok(SendMessageW(List, LVM_GETNEXTITEM, -1, LVNI_FOCUSED) == 1,
+                   "The folder view did not focus the requested file\n");
+            }
+            if (Window)
+                PostMessageW(Window, WM_CLOSE, 0, 0);
+        }
+        ILFree(File);
+        ILFree(Folder);
+        if (SUCCEEDED(Hr))
+            CoUninitialize();
+        ok(DeleteFileW(Second), "Cannot delete the second file, error %lu\n", GetLastError());
+    }
+    ok(DeleteFileW(First), "Cannot delete the first file, error %lu\n", GetLastError());
+    RemoveDirectoryW(Directory);
+}
+
 static BOOL PressExplorerKey(HWND Window, WORD Key, WORD Modifier)
 {
     INPUT Inputs[4] = {0};
@@ -959,7 +1064,7 @@ static HWND OpenPasteFolder(const WCHAR *Path)
         return NULL;
     Search.Class = L"CabinetWClass";
     Search.Title = PathFindFileNameW(Path);
-    return WaitWindow(&Search, NULL, 5000);
+    return WaitWindow(&Search, NULL);
 }
 
 static HRESULT GetShellFileData(HWND Owner, const WCHAR *Path, IDataObject **Data)
