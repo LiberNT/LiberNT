@@ -10,6 +10,7 @@
 #define PSAPI_VERSION 2
 #include <windows.h>
 #include <d3d11.h>
+#include <d3d11_4.h>
 #include <dxgi1_2.h>
 #include <d3dkmthk.h>
 #include <d3dcompiler.h>
@@ -223,6 +224,10 @@ struct Compositor
     ID3D11BlendState *Blend, *PremultipliedBlend, *InvertBlend;
     ID3D11RasterizerState *Rasterizer;
     ID3D11Query *Completion, *ClientCopies;
+    ID3D11Fence *CompletionFence;
+    ID3D11DeviceContext4 *FenceContext;
+    HANDLE FenceEvent;
+    UINT64 FenceValue;
     /* ClientCopies fences the copies Begin makes of new client publications.
      * A copy made after that fence cannot be released early. */
     BOOL CopyingClients, ClientCopiesFenced, ClientCopiesUnfenced;
@@ -476,11 +481,87 @@ BOOL Draw(Texture &Target,
     return TRUE;
 }
 
+/* The completion interrupt sets the event: a frame waits for its GPU work, not for the next clock tick. */
+static BOOL
+WaitCompletionFence(DWM_GPU_WAIT_TIMING *Timing, BOOL *Complete)
+{
+    UINT64 Value = State.FenceValue + 1;
+    if (FAILED(State.FenceContext->Signal(State.CompletionFence, Value)))
+        return FALSE;
+    State.FenceValue = Value;
+    if (State.CompletionFence->GetCompletedValue() < Value &&
+        FAILED(State.CompletionFence->SetEventOnCompletion(Value, State.FenceEvent)))
+    {
+        return FALSE;
+    }
+    BOOL Reported = FALSE;
+    DWORD Start = GetTickCount();
+    while (State.CompletionFence->GetCompletedValue() < Value)
+    {
+        ULONGLONG Tick = Timing ? DptNow() : 0;
+        DWORD Wait = WaitForSingleObject(State.FenceEvent, 1000);
+        if (Timing)
+        {
+            ULONGLONG Elapsed = DptNow() - Tick;
+            Timing->Ticks[DWM_WAIT_SLEEP] += Elapsed;
+            Timing->MaxSleep = max(Timing->MaxSleep, Elapsed);
+            ++Timing->Sleeps;
+        }
+        HRESULT Removed = State.Device->GetDeviceRemovedReason();
+        if (FAILED(Removed))
+        {
+            State.WorkPending = FALSE;
+            *Complete = Result(Removed, "GPU read retirement");
+            return TRUE;
+        }
+        if (Wait != WAIT_OBJECT_0 && Wait != WAIT_TIMEOUT)
+            return FALSE;
+        if (!Reported && GetTickCount() - Start >= 5000)
+        {
+            OutputDebugStringA("DWM: retaining window publications until Direct3D GPU reads complete\n");
+            Reported = TRUE;
+        }
+    }
+    State.WorkPending = FALSE;
+    *Complete = TRUE;
+    return TRUE;
+}
+
+static void
+ReleaseCompletionFence(void)
+{
+    Release(State.FenceContext);
+    Release(State.CompletionFence);
+    if (State.FenceEvent != NULL)
+        CloseHandle(State.FenceEvent);
+    State.FenceEvent = NULL;
+    State.FenceValue = 0;
+}
+
+static void
+CreateCompletionFence(void)
+{
+    ID3D11Device5 *Device5 = NULL;
+    if (FAILED(State.Device->QueryInterface(IID_ID3D11Device5, (void **)&Device5)))
+        return;
+    HRESULT Status = Device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_ID3D11Fence, (void **)&State.CompletionFence);
+    Device5->Release();
+    if (SUCCEEDED(Status))
+        Status = State.Context->QueryInterface(IID_ID3D11DeviceContext4, (void **)&State.FenceContext);
+    if (SUCCEEDED(Status) && (State.FenceEvent = CreateEventW(NULL, FALSE, FALSE, NULL)) == NULL)
+        Status = HRESULT_FROM_WIN32(GetLastError());
+    if (FAILED(Status))
+        ReleaseCompletionFence();
+}
+
 BOOL FinishGpuReadsImpl(DWM_GPU_WAIT_TIMING *Timing)
 {
     if (!State.WorkPending)
         return TRUE;
 
+    BOOL FenceComplete;
+    if (State.CompletionFence != NULL && WaitCompletionFence(Timing, &FenceComplete))
+        return FenceComplete;
     ULONGLONG Tick = Timing ? DptNow() : 0;
     State.Context->End(State.Completion);
     if (Timing)
@@ -801,8 +882,13 @@ BOOL CreateShaders()
     if (!Result(State.Device->CreateRasterizerState(&Rasterizer, &State.Rasterizer), "CreateRasterizerState"))
         return FALSE;
     D3D11_QUERY_DESC Query = {D3D11_QUERY_EVENT, 0};
-    return Result(State.Device->CreateQuery(&Query, &State.Completion), "CreateQuery") &&
-           Result(State.Device->CreateQuery(&Query, &State.ClientCopies), "CreateQuery client copies");
+    if (!Result(State.Device->CreateQuery(&Query, &State.Completion), "CreateQuery") ||
+        !Result(State.Device->CreateQuery(&Query, &State.ClientCopies), "CreateQuery client copies"))
+    {
+        return FALSE;
+    }
+    CreateCompletionFence();
+    return TRUE;
 }
 
 BOOL HasNativeDriver(const LUID &Luid)
@@ -2134,6 +2220,10 @@ struct PersistentDeviceState
     ID3D11BlendState *Blend, *PremultipliedBlend, *InvertBlend;
     ID3D11RasterizerState *Rasterizer;
     ID3D11Query *Completion, *ClientCopies;
+    ID3D11Fence *CompletionFence;
+    ID3D11DeviceContext4 *FenceContext;
+    HANDLE FenceEvent;
+    UINT64 FenceValue;
     Texture EmptyTexture;
     BOOL Software;
 };
@@ -2166,6 +2256,10 @@ static void SavePersistentDevice(PersistentDeviceState &Out)
     Out.Rasterizer = State.Rasterizer;
     Out.Completion = State.Completion;
     Out.ClientCopies = State.ClientCopies;
+    Out.CompletionFence = State.CompletionFence;
+    Out.FenceContext = State.FenceContext;
+    Out.FenceEvent = State.FenceEvent;
+    Out.FenceValue = State.FenceValue;
     Out.EmptyTexture = State.EmptyTexture;
     Out.Software = State.Software;
 }
@@ -2199,6 +2293,10 @@ static void RestorePersistentDevice(const PersistentDeviceState &In)
     State.Rasterizer = In.Rasterizer;
     State.Completion = In.Completion;
     State.ClientCopies = In.ClientCopies;
+    State.CompletionFence = In.CompletionFence;
+    State.FenceContext = In.FenceContext;
+    State.FenceEvent = In.FenceEvent;
+    State.FenceValue = In.FenceValue;
     State.EmptyTexture = In.EmptyTexture;
     State.Software = In.Software;
 }
@@ -2225,6 +2323,7 @@ DwmD3dShutdown(void)
     }
     ReleaseSessionResources();
     State.EmptyTexture.Reset();
+    ReleaseCompletionFence();
     Release(State.ClientCopies);
     Release(State.Completion);
     Release(State.Rasterizer);

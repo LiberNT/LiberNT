@@ -7618,10 +7618,39 @@ public:
     LUID primary_adapter_luid = {};
     D3DDDI_VIDEO_PRESENT_SOURCE_ID primary_source = 0;
     ID3D11Query *primary_render_query = NULL;
+    ID3D11Fence *primary_fence = NULL;
+    HANDLE primary_fence_event = NULL;
+    UINT64 primary_fence_value = 0;
+    bool primary_fence_failed = false;
     bool primary_in_flight[16] = {};
     UINT primary_slot = 0;
+    /* The completion interrupt sets the fence's event, so the wait ends with the rendering, not at the next clock tick. */
+    bool WaitPrimaryFence()
+    {
+        if (!primary_fence && !primary_fence_failed)
+        {
+            primary_fence_failed = FAILED(device->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_ID3D11Fence,
+                    reinterpret_cast<void **>(&primary_fence)))
+                    || !(primary_fence_event = CreateEventW(NULL, FALSE, FALSE, NULL));
+            if (primary_fence_failed && primary_fence) { primary_fence->Release(); primary_fence = NULL; }
+        }
+        if (!primary_fence) return false;
+        UINT64 value = primary_fence_value + 1;
+        if (FAILED(device->context->Signal(primary_fence, value))) return false;
+        primary_fence_value = value;
+        if (primary_fence->GetCompletedValue() >= value) return true;
+        if (FAILED(primary_fence->SetEventOnCompletion(value, primary_fence_event))) return false;
+        DWORD start = GetTickCount();
+        while (primary_fence->GetCompletedValue() < value && GetTickCount() - start < 2000)
+        {
+            DWORD wait = WaitForSingleObject(primary_fence_event, 2000);
+            if (wait != WAIT_OBJECT_0 && wait != WAIT_TIMEOUT) return false;
+        }
+        return true;
+    }
     HRESULT WaitPrimaryRender()
     {
+        if (WaitPrimaryFence()) return S_OK;
         if (!primary_render_query)
         {
             D3D11_QUERY_DESC qdesc = { D3D11_QUERY_EVENT, 0 };
@@ -7730,6 +7759,8 @@ public:
         if (window_staging) window_staging->Drop();
         if (resolved) resolved->Drop();
         if (primary_render_query) { primary_render_query->Release(); primary_render_query = NULL; }
+        if (primary_fence) { primary_fence->Release(); primary_fence = NULL; }
+        if (primary_fence_event) { CloseHandle(primary_fence_event); primary_fence_event = NULL; }
         for (UINT i = 0; i < 16; ++i) if (buffers[i]) buffers[i]->Drop();
         if (device_child) device->ChildRelease();
         else device->Release();
