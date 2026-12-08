@@ -1696,6 +1696,40 @@ static void TestKoreanAlternateDateFormat(void)
        "The North Korean alternate date returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
 }
 
+static void TestMalaysianEnglishHijriCalendar(void)
+{
+    static const struct
+    {
+        CALTYPE Field;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {CAL_SCALNAME, L"Islamic Calendar"},
+        {CAL_SERASTRING, L"Hijrah"},
+        {CAL_SABBREVERASTRING, L"H"},
+        {CAL_SSHORTDATE, L"dd/MM/yyyy"},
+        {CAL_SLONGDATE, L"dd MMMM yyyy"},
+        {CAL_SYEARMONTH, L"MMMM yyyy"},
+        {CAL_SMONTHDAY, L"dd MMMM"},
+    };
+    WCHAR Value[128];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(L"en-MY", CAL_HIJRI, NULL, Cases[i].Field, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Malaysian English Hijri field %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+
+    SetLastError(0xdeadbeef);
+    Size = GetCalendarInfoEx(L"en-MY", CAL_UMALQURA + 2, NULL, CAL_ITWODIGITYEARMAX, Value, ARRAYSIZE(Value), NULL);
+    ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+       "Internal calendar record is visible, size %d and error %lu.\n", Size, GetLastError());
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1758,6 +1792,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestMalaysianEnglishHijriCalendar();
     TestKoreanAlternateDateFormat();
     TestKoreanUSGregorianCalendar();
     TestKoreanDangiCalendarData();
