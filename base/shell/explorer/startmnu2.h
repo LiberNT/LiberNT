@@ -1,5 +1,59 @@
 #pragma once
 
+enum SM2RCMD
+{
+    SM2C_PROFILE,
+    SM2C_DOCUMENTS,
+    SM2C_PICTURES,
+    SM2C_MUSIC,
+    SM2C_GAMES,
+    SM2C_COMPUTER,
+    SM2C_CONTROL,
+    SM2C_PRINTERS,
+#ifdef REMOTE_ASSISTANCE
+    SM2C_ASSIST,
+#endif
+    SM2C_RUN,
+    SM2C_GAP
+};
+
+struct SM2ITEM
+{
+    CStringW szName;
+    CStringW szPath;
+    CStringW szTargetPath;
+    ULONGLONG Created;
+    ULONGLONG Written;
+    BOOL bFolder;
+    BOOL bExpanded;
+    HICON hSmallIcon;
+    HICON hLargeIcon;
+    BOOL bSmallTried;
+    BOOL bTargetTried;
+    CAtlArray<SM2ITEM*> Children;
+
+    SM2ITEM() : Created(0), Written(0), bFolder(FALSE), bExpanded(FALSE), hSmallIcon(NULL), hLargeIcon(NULL),
+                bSmallTried(FALSE), bTargetTried(FALSE) {}
+
+    ~SM2ITEM()
+    {
+        Clear();
+    }
+
+    VOID Clear()
+    {
+        for (SIZE_T i = 0; i < Children.GetCount(); i++)
+            delete Children[i];
+        Children.SetCount(0);
+        if (hSmallIcon) { DestroyIcon(hSmallIcon); hSmallIcon = NULL; }
+        if (hLargeIcon) { DestroyIcon(hLargeIcon); hLargeIcon = NULL; }
+        bSmallTried = FALSE;
+        bTargetTried = FALSE;
+        szTargetPath.Empty();
+        bExpanded = FALSE;
+    }
+};
+
 typedef struct _SM2_FLYOUT_PALETTE
 {
     COLORREF PanelBg;
@@ -32,3 +86,23 @@ VOID StartMenu2_Hide(VOID);
 BOOL StartMenu2_IsVisible(VOID);
 VOID StartMenu2_RecordUsage(IN HWND hWnd);
 VOID StartMenu2_Destroy(VOID);
+
+typedef struct _SM2_DATA
+{
+    SM2ITEM *Root;
+    const CAtlArray<SM2ITEM*> *Apps;
+    const CAtlArray<SM2ITEM*> *Recent;
+    const CAtlArray<SM2ITEM*> *RecentFiles;
+    PCWSTR UserName;
+} SM2_DATA;
+
+BOOL StartMenu2_RefreshData(OUT SM2_DATA *pData);
+const CAtlArray<SM2ITEM*> *StartMenu2_Search(IN PCWSTR pszQuery);
+VOID StartMenu2_LaunchItem(IN SM2ITEM *pItem);
+HICON StartMenu2_LoadItemIcon(IN SM2ITEM *pItem, IN INT cxIcon);
+VOID StartMenu2_OpenPlace(IN INT nCmd);
+
+HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition);
+BOOL Kickoff_IsVisible(VOID);
+VOID Kickoff_Hide(VOID);
+VOID Kickoff_Destroy(VOID);

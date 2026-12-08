@@ -129,6 +129,7 @@ void RenderFrame(const SvgImage &Image, const std::string &RequestedPrefix, DWOR
                  double Scale, Pixels &Result);
 void FrameMargins(const SvgImage &Image, const std::string &RequestedPrefix, DWORD Borders, double Scale,
                   LNT_FRAME_MARGINS &Margins);
+void FrameInsets(const SvgImage &Image, const std::string &RequestedPrefix, double Scale, LNT_FRAME_MARGINS &Insets);
 
 }
 

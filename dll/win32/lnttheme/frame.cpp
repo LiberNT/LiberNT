@@ -361,4 +361,19 @@ FrameMargins(const SvgImage &Image, const std::string &RequestedPrefix, DWORD Bo
     Margins.Bottom = (INT)floor(Frame.BottomMargin * Scale + 0.5);
 }
 
+void
+FrameInsets(const SvgImage &Image, const std::string &RequestedPrefix, double Scale, LNT_FRAME_MARGINS &Insets)
+{
+    FrameLayout Frame = Layout(Image, RequestedPrefix, LNT_FRAME_BORDER_ALL);
+    Box Left = ElementSize(Image, Frame.Prefix + "hint-left-inset");
+    Box Top = ElementSize(Image, Frame.Prefix + "hint-top-inset");
+    Box Right = ElementSize(Image, Frame.Prefix + "hint-right-inset");
+    Box Bottom = ElementSize(Image, Frame.Prefix + "hint-bottom-inset");
+
+    Insets.Left = (INT)floor(Left.Width * Scale + 0.5);
+    Insets.Top = (INT)floor(Top.Height * Scale + 0.5);
+    Insets.Right = (INT)floor(Right.Width * Scale + 0.5);
+    Insets.Bottom = (INT)floor(Bottom.Height * Scale + 0.5);
+}
+
 }
