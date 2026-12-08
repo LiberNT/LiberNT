@@ -1824,6 +1824,37 @@ static void TestMalaysianEnglishHijriFormatting(void)
     }
 }
 
+static void TestMalaysianEnglishGregorianEra(void)
+{
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    const LCID Locale = LocaleNameToLCID(L"en-MY", 0);
+    WCHAR Value[80];
+    char Narrow[80];
+    INT Size;
+
+    Size = GetCalendarInfoEx(L"en-MY", CAL_GREGORIAN, NULL, CAL_SERASTRING, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 5 && !wcscmp(Value, L"A.D."), "GetCalendarInfoEx returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetCalendarInfoW(Locale, CAL_GREGORIAN, CAL_SERASTRING, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 5 && !wcscmp(Value, L"A.D."), "GetCalendarInfoW returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetCalendarInfoA(Locale, CAL_GREGORIAN, CAL_SERASTRING, Narrow, ARRAYSIZE(Narrow), NULL);
+    ok(Size == 5 && !strcmp(Narrow, "A.D."), "GetCalendarInfoA returned %d and %s.\n",
+       Size, Size > 0 ? Narrow : "(none)");
+    Size = GetDateFormatEx(L"en-MY", 0, &Date, L"g yyyy/MM/dd", Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 16 && !wcscmp(Value, L"A.D. 2024/04/07"), "GetDateFormatEx returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatW(Locale, 0, &Date, L"g yyyy/MM/dd", Value, ARRAYSIZE(Value));
+    ok(Size == 16 && !wcscmp(Value, L"A.D. 2024/04/07"), "GetDateFormatW returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatA(Locale, 0, &Date, "g yyyy/MM/dd", Narrow, ARRAYSIZE(Narrow));
+    ok(Size == 16 && !strcmp(Narrow, "A.D. 2024/04/07"), "GetDateFormatA returned %d and %s.\n",
+       Size, Size > 0 ? Narrow : "(none)");
+    Size = GetDateFormatEx(L"en-MY", DATE_USE_ALT_CALENDAR, &Date, L"g yyyy/MM/dd", Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 18 && !wcscmp(Value, L"Hijrah 1445/09/29"), "Hijri control returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1886,6 +1917,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestMalaysianEnglishGregorianEra();
     TestMalaysianEnglishHijriFormatting();
     TestMalaysianEnglishHijriMonths();
     TestMalaysianEnglishHijriCalendar();
