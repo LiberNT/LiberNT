@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     stdio_nolock_narrow.c
     stdio_nolock_wide.c
+    stdio_nolock_fileops.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
