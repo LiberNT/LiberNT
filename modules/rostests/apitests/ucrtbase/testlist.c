@@ -140,6 +140,7 @@ extern void func_runtime_fma3(void);
 extern void func_thread_begin(void);
 extern void func_thread_beginex(void);
 extern void func_thread_beginex_suspend(void);
+extern void func_fpclass_classify(void);
 extern void func_fphelpers_classify(void);
 extern void func_fphelpers_sign(void);
 extern void func_fphelpers_float_sign(void);
@@ -634,6 +635,7 @@ const struct test winetest_testlist[] =
     { "thread_begin", func_thread_begin },
     { "thread_beginex", func_thread_beginex },
     { "thread_beginex_suspend", func_thread_beginex_suspend },
+    { "fpclass_classify", func_fpclass_classify },
     { "fphelpers_classify", func_fphelpers_classify },
     { "fphelpers_sign", func_fphelpers_sign },
     { "fphelpers_float_sign", func_fphelpers_float_sign },
