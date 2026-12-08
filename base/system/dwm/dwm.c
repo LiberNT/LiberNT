@@ -929,6 +929,11 @@ DwmComposeLoop(HANDLE hStopEvent)
                 if (Wait != WAIT_OBJECT_0 + 1)
                     continue;
                 occludedService = TRUE;
+                /* Pace before the fetch: frames published meanwhile stay undelivered, so a newer one releases them. */
+                Elapsed = GetTickCount() - occludedComposeLast;
+                if (Elapsed < DWM_OCCLUDED_FRAME_MS)
+                    Sleep(DWM_OCCLUDED_FRAME_MS - Elapsed);
+                occludedComposeLast = GetTickCount();
             }
         }
         if (gpuDeferred && !occludedService)
@@ -1116,16 +1121,9 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         pointerChanged = DwmPointerUpdate(hdcScreen, hdr);
         screenRead = hdr->ScreenReadRequest;
+        /* An occluded output still consumes frames and completes commits; it is redrawn in full once the output returns. */
         if (occludedService)
-        {
-            DWORD sinceCompose = GetTickCount() - occludedComposeLast;
-
-            /* An occluded output still consumes frames and completes commits, at most once per refresh period. */
             forceFull = TRUE;
-            if (screenRead == 0 && sinceCompose < DWM_OCCLUDED_FRAME_MS)
-                Sleep(DWM_OCCLUDED_FRAME_MS - sinceCompose);
-            occludedComposeLast = GetTickCount();
-        }
         if (hdr->Dirty == 0 && !hdr->DCompPending && !dcompChanged && !dcompAnimating &&
             !forceFull && !pointerChanged && screenRead == 0)
         {
