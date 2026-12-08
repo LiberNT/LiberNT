@@ -159,11 +159,16 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Lock Closed/SVG/ic_fluent_lock_closed_20_regular.svg
 - assets/Math Formula/SVG/ic_fluent_math_formula_16_regular.svg
 - assets/Maximize/SVG/ic_fluent_maximize_16_regular.svg
+- assets/Mic/SVG/ic_fluent_mic_16_regular.svg
 - assets/Mic/SVG/ic_fluent_mic_20_regular.svg
+- assets/Mic/SVG/ic_fluent_mic_32_regular.svg
+- assets/Mic Off/SVG/ic_fluent_mic_off_16_regular.svg
 - assets/Mic Off/SVG/ic_fluent_mic_off_20_regular.svg
+- assets/More Horizontal/SVG/ic_fluent_more_horizontal_16_regular.svg
 - assets/More Horizontal/SVG/ic_fluent_more_horizontal_20_regular.svg
 - assets/Music Note 2/SVG/ic_fluent_music_note_2_20_regular.svg
 - assets/Navigation/SVG/ic_fluent_navigation_16_regular.svg
+- assets/Navigation/SVG/ic_fluent_navigation_20_regular.svg
 - assets/Network Check/SVG/ic_fluent_network_check_20_regular.svg
 - assets/Next/SVG/ic_fluent_next_20_filled.svg
 - assets/Number Symbol/SVG/ic_fluent_number_symbol_16_regular.svg
@@ -221,11 +226,16 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Sleep/SVG/ic_fluent_sleep_20_regular.svg
 - assets/Slide Text/SVG/ic_fluent_slide_text_20_regular.svg
 - assets/Sound Wave Circle/SVG/ic_fluent_sound_wave_circle_20_regular.svg
+- assets/Speaker 0/SVG/ic_fluent_speaker_0_16_regular.svg
 - assets/Speaker 0/SVG/ic_fluent_speaker_0_20_regular.svg
+- assets/Speaker 1/SVG/ic_fluent_speaker_1_16_regular.svg
 - assets/Speaker 1/SVG/ic_fluent_speaker_1_20_regular.svg
+- assets/Speaker 2/SVG/ic_fluent_speaker_2_16_regular.svg
 - assets/Speaker 2/SVG/ic_fluent_speaker_2_20_regular.svg
 - assets/Speaker 2/SVG/ic_fluent_speaker_2_32_regular.svg
+- assets/Speaker Mute/SVG/ic_fluent_speaker_mute_16_regular.svg
 - assets/Speaker Mute/SVG/ic_fluent_speaker_mute_20_regular.svg
+- assets/Speaker Mute/SVG/ic_fluent_speaker_mute_48_regular.svg
 - assets/Square/SVG/ic_fluent_square_16_regular.svg
 - assets/Square/SVG/ic_fluent_square_20_regular.svg
 - assets/Square Multiple/SVG/ic_fluent_square_multiple_16_regular.svg

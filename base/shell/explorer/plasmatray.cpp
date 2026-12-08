@@ -47,7 +47,7 @@ PtOpenNotifications(HWND hwndOwner, const RECT *prcAnchor)
 
 static const PTITEM g_PtItems[] = {
     { IDS_KO_NOTIFICATIONS, L"alert", PtOpenNotifications, PlasmaNotifications_Create },
-    { IDS_KO_AUDIO, L"speaker_2", TrayVolume_Toggle, NULL },
+    { IDS_KO_AUDIO, L"speaker_2", TrayVolume_Toggle, PlasmaAudio_Create },
     { IDS_KO_BLUETOOTH, L"bluetooth", TrayBluetooth_Toggle, NULL },
     { IDS_KO_NETWORKS, L"wifi_1", TrayNetwork_Toggle, NULL },
     { IDS_KO_POWER, L"battery_10", TrayPower_Toggle, NULL },
