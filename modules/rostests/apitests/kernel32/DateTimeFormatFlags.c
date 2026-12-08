@@ -241,6 +241,62 @@ START_TEST(DateDefaultCalendar)
     }
 }
 
+static void TestJapaneseFirstYear(void)
+{
+    static const SYSTEMTIME ReiwaStart = {2019, 5, 0, 1, 0, 0, 0, 0};
+    static const struct
+    {
+        const WCHAR *Picture, *Expected, *NumericOverride;
+    }
+    Cases[] =
+    {
+        {L"y", L"1", NULL},
+        {L"yyyy/MM/dd", L"01/05/01", NULL},
+        {L"gg y yy yyyy", L"\x4ee4\x548c 1 01 01", NULL},
+        {L"y'\x5e74'", L"\x5143\x5e74", L"1\x5e74"},
+    };
+    const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
+    WCHAR Buffer[64];
+    CHAR Picture[64], Expected[64], NumericOverride[64], Ansi[64];
+    unsigned int i;
+    int Size, Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        winetest_push_context("Japanese first year %u", i);
+        Size = GetDateFormatEx(L"ja-JP", DATE_USE_ALT_CALENDAR, &ReiwaStart, Cases[i].Picture, NULL, 0, NULL);
+        Result = GetDateFormatEx(L"ja-JP", DATE_USE_ALT_CALENDAR, &ReiwaStart, Cases[i].Picture,
+                                 Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Result > 0 && Result == Size, "GetDateFormatEx returned %d, size query returned %d.\n", Result, Size);
+        if (Result > 0)
+            ok(!wcscmp(Buffer, Cases[i].Expected) || (Cases[i].NumericOverride && !wcscmp(Buffer, Cases[i].NumericOverride)),
+               "GetDateFormatEx got %s, expected %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Cases[i].Expected));
+
+        Size = GetDateFormatW(Japanese, DATE_USE_ALT_CALENDAR, &ReiwaStart, Cases[i].Picture, NULL, 0);
+        Result = GetDateFormatW(Japanese, DATE_USE_ALT_CALENDAR, &ReiwaStart, Cases[i].Picture, Buffer, ARRAYSIZE(Buffer));
+        ok(Result > 0 && Result == Size, "GetDateFormatW returned %d, size query returned %d.\n", Result, Size);
+        if (Result > 0)
+            ok(!wcscmp(Buffer, Cases[i].Expected) || (Cases[i].NumericOverride && !wcscmp(Buffer, Cases[i].NumericOverride)),
+               "GetDateFormatW got %s, expected %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Cases[i].Expected));
+
+        if (WideCharToMultiByte(932, 0, Cases[i].Picture, -1, Picture, ARRAYSIZE(Picture), NULL, NULL) &&
+            WideCharToMultiByte(932, 0, Cases[i].Expected, -1, Expected, ARRAYSIZE(Expected), NULL, NULL) &&
+            (!Cases[i].NumericOverride || WideCharToMultiByte(932, 0, Cases[i].NumericOverride, -1,
+                                                             NumericOverride, ARRAYSIZE(NumericOverride), NULL, NULL)))
+        {
+            Size = GetDateFormatA(Japanese, DATE_USE_ALT_CALENDAR, &ReiwaStart, Picture, NULL, 0);
+            Result = GetDateFormatA(Japanese, DATE_USE_ALT_CALENDAR, &ReiwaStart, Picture, Ansi, ARRAYSIZE(Ansi));
+            ok(Result > 0 && Result == Size, "GetDateFormatA returned %d, size query returned %d.\n", Result, Size);
+            if (Result > 0)
+                ok(!strcmp(Ansi, Expected) || (Cases[i].NumericOverride && !strcmp(Ansi, NumericOverride)),
+                   "GetDateFormatA got %s, expected %s.\n", wine_dbgstr_a(Ansi), wine_dbgstr_a(Expected));
+        }
+        else
+            skip("Japanese code page is unavailable.\n");
+        winetest_pop_context();
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -297,6 +353,7 @@ START_TEST(DateJapaneseAlternate)
             winetest_pop_context();
         }
     }
+    TestJapaneseFirstYear();
 }
 
 static void TestDateFormatBufferSize(void)

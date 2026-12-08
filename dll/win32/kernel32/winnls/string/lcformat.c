@@ -816,7 +816,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
                 dwVal = lpTime->wYear - pEra->wYear + 1;
 
-                if (dwVal == 1 && JapaneseEra_IsFirstYearGannen())
+                if (dwVal == 1 && (*lpFormat == 0x5e74 || (IsLiteralMarker(*lpFormat) && lpFormat[1] == 0x5e74)) &&
+                    JapaneseEra_IsFirstYearGannen())
                 {
                     // Gan of 'Gannen'
                     buff[0] = 0x5143;
