@@ -137,6 +137,7 @@ if(ENABLE_ROSTESTS)
     list(APPEND WOW64_I386_EXECUTABLES
         cmd_apitest
         kmtwow64
+        ntdll_apitest
         user32_winetest
         win32u_apitest
         win32u_winetest)
