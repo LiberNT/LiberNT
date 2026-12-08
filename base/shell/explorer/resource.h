@@ -345,6 +345,25 @@
 #define IDS_PP_ESTIMATING                  955
 #define IDS_PP_BLOCK                       956
 #define IDS_PP_BLOCKHINT                   957
+#define IDS_PB_CONFIGURE                   958
+#define IDS_PB_PAIR                        959
+#define IDS_PB_ENABLE                      960
+#define IDS_PB_ENABLEBUTTON                961
+#define IDS_PB_NOADAPTERS                  962
+#define IDS_PB_DISABLED                    963
+#define IDS_PB_NODEVICES                   964
+#define IDS_PB_CONNECTED                   965
+#define IDS_PB_AVAILABLE                   966
+#define IDS_PB_HEADSET                     967
+#define IDS_PB_HEADPHONES                  968
+#define IDS_PB_AUDIO                       969
+#define IDS_PB_KEYBOARD                    970
+#define IDS_PB_MOUSE                       971
+#define IDS_PB_JOYPAD                      972
+#define IDS_PB_PHONE                       973
+#define IDS_PB_CAMERA                      974
+#define IDS_PB_PRINTER                     975
+#define IDS_PB_OTHER                       976
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466

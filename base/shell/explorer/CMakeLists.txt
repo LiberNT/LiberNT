@@ -11,6 +11,7 @@ list(APPEND SOURCE
     kickoff.cpp
     notifyiconscust.cpp
     plasmaaudio.cpp
+    plasmabluetooth.cpp
     plasmaclock.cpp
     plasmanotify.cpp
     plasmapower.cpp
