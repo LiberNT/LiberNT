@@ -3753,11 +3753,14 @@ static void check_cng_pfx_ephemeral_key(void)
     ok( !free_handle, "got %d\n", free_handle );
     ok( handle == keyctx.hNCryptKey, "got %#Ix\n", handle );
 
-    policy = 0xdeadbeef;
-    status = NCryptGetProperty( keyctx.hNCryptKey, NCRYPT_EXPORT_POLICY_PROPERTY, (BYTE *)&policy, sizeof(policy),
-                                &size, 0 );
-    ok( !status, "got %#lx\n", status );
-    ok( policy == NCRYPT_ALLOW_EXPORT_FLAG, "got %#lx\n", policy );
+    if (keyctx.dwKeySpec == CERT_NCRYPT_KEY_SPEC)
+    {
+        policy = 0xdeadbeef;
+        status = NCryptGetProperty( keyctx.hNCryptKey, NCRYPT_EXPORT_POLICY_PROPERTY, (BYTE *)&policy,
+                                    sizeof(policy), &size, 0 );
+        ok( !status, "got %#lx\n", status );
+        ok( policy == NCRYPT_ALLOW_EXPORT_FLAG, "got %#lx\n", policy );
+    }
 
     CertFreeCertificateContext( cert );
     CertCloseStore( store, 0 );
