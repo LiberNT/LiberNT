@@ -2627,7 +2627,10 @@ static HRESULT WINAPI reader_SetOutputProps(IWMSyncReader2 *iface, DWORD output,
     if (pref_format.major_type != format.major_type)
     {
         /* R.U.S.E sets the type of the wrong stream, apparently by accident. */
-        hr = NS_E_INCOMPATIBLE_FORMAT;
+        if (format.major_type == WG_MAJOR_TYPE_VIDEO)
+            hr = ASF_E_BADMEDIATYPE;
+        else
+            hr = NS_E_INCOMPATIBLE_FORMAT;
     }
     else switch (pref_format.major_type)
     {
