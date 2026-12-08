@@ -203,6 +203,7 @@ extern void func_RtlCurrentTransaction(void);
 extern void func_RtlDebugInformation(void);
 extern void func_RtlDeleteAce(void);
 extern void func_RtlDetermineDosPathNameType(void);
+extern void func_RtlIsDosDeviceName_U(void);
 extern void func_RtlDosApplyFileIsolationRedirection_Ustr(void);
 extern void func_RtlDoesFileExists(void);
 extern void func_RtlDosPathNameToNtPathName_U(void);
@@ -528,6 +529,7 @@ const struct test winetest_testlist[] =
     { "wow64_native_process",           func_wow64_native_process },
     { "RtlDeleteAce",                   func_RtlDeleteAce },
     { "RtlDetermineDosPathNameType",    func_RtlDetermineDosPathNameType },
+    { "RtlIsDosDeviceName_U",           func_RtlIsDosDeviceName_U },
     { "RtlDosApplyFileIsolationRedirection_Ustr", func_RtlDosApplyFileIsolationRedirection_Ustr },
     { "RtlDoesFileExists",              func_RtlDoesFileExists },
     { "RtlDosPathNameToNtPathName_U",   func_RtlDosPathNameToNtPathName_U },
