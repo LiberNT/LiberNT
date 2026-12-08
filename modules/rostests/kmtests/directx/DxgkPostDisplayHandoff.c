@@ -344,7 +344,7 @@ DxgkPostDisplayTestClaim(VOID)
 
     ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, TRUE, FALSE, Basic) == DxgkPostDisplayClaimEmpty, "a second full adapter with no connected output leaves the desktop to Basic Display on the POST controller\n");
     ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, FALSE, Basic) == DxgkPostDisplayClaimTakeOver, "a second full adapter driving a connected output takes the desktop from Basic Display\n");
-    ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, TRUE, FALSE, Fallback) == DxgkPostDisplayClaimEmpty, "a non-POST full adapter with no connected output leaves the desktop to the root fallback\n");
+    ok(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, TRUE, FALSE, Fallback) == DxgkPostDisplayClaimTakeOver, "a non-POST full adapter with no connected output takes the desktop from the root fallback\n");
     ok(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, FALSE, FALSE, None) == DxgkPostDisplayClaimFramebuffer, "a POST GPU with no connected output still takes the boot display\n");
     ok(DxgkPostDisplayCoreClaim(TRUE, Miniport, TRUE, FALSE, FALSE, None) == DxgkPostDisplayClaimFramebuffer, "a POST GPU with a connected output takes the boot display\n");
     ok(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, TRUE, FALSE, Fallback) == DxgkPostDisplayClaimFramebuffer, "a POST GPU takes the boot display from the root fallback\n");
