@@ -11,7 +11,7 @@ add_library(mfsrcsnk MODULE ${SOURCE} mfsrcsnk.rc ${CMAKE_CURRENT_BINARY_DIR}/mf
 add_idl_reg_scripts(mfsrcsnk registry mfsrcsnk.idl)
 set_module_type(mfsrcsnk win32dll)
 target_compile_definitions(mfsrcsnk PRIVATE __WINESRC__)
-target_link_libraries(mfsrcsnk mfuuid uuid wine wine_dll_register)
+target_link_libraries(mfsrcsnk mfuuid strmiids uuid wine wine_dll_register)
 add_importlibs(mfsrcsnk advapi32 ole32 mfplat winedmo msvcrt kernel32 ntdll)
 add_cd_file(TARGET mfsrcsnk DESTINATION reactos/system32 FOR all)
 set_wine_module(mfsrcsnk)

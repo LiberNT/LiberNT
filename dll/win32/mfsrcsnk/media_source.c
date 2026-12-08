@@ -22,6 +22,7 @@
 #include "wine/list.h"
 #include "wine/debug.h"
 #include "wine/winedmo.h"
+#include "uuids.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
@@ -1523,6 +1524,62 @@ static HRESULT media_type_from_winedmo_format( GUID major, union winedmo_format 
     return E_NOTIMPL;
 }
 
+static BOOL h264_get_profile_level(const BYTE *data, UINT32 size, UINT32 *profile, UINT32 *level)
+{
+    UINT32 i;
+
+    if (size >= 4 && data[0] == 1)
+    {
+        *profile = data[1];
+        *level = data[3];
+        return TRUE;
+    }
+
+    for (i = 0; i + 6 < size; i++)
+    {
+        if (data[i] || data[i + 1] || data[i + 2] != 1 || (data[i + 3] & 0x1f) != 7)
+            continue;
+        *profile = data[i + 4];
+        *level = data[i + 6];
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+static void mp4_media_type_init(IMFMediaType *media_type)
+{
+    UINT32 value, size, profile, level;
+    GUID major, subtype;
+    BYTE *data;
+
+    if (FAILED(IMFMediaType_GetMajorType(media_type, &major))
+            || FAILED(IMFMediaType_GetGUID(media_type, &MF_MT_SUBTYPE, &subtype)))
+        return;
+
+    if (IsEqualGUID(&major, &MFMediaType_Audio))
+    {
+        IMFMediaType_SetGUID(media_type, &MF_MT_AM_FORMAT_TYPE, &FORMAT_WaveFormatEx);
+        IMFMediaType_SetUINT32(media_type, &MF_MT_FIXED_SIZE_SAMPLES, 1);
+        IMFMediaType_SetUINT32(media_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, 1);
+        if (IsEqualGUID(&subtype, &MFAudioFormat_AAC)
+                && SUCCEEDED(IMFMediaType_GetUINT32(media_type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &value)) && value)
+            IMFMediaType_SetUINT32(media_type, &MF_MT_AVG_BITRATE, value * 8);
+    }
+    else if (IsEqualGUID(&major, &MFMediaType_Video) && IsEqualGUID(&subtype, &MFVideoFormat_H264))
+    {
+        IMFMediaType_SetGUID(media_type, &MF_MT_AM_FORMAT_TYPE, &FORMAT_MPEG2Video);
+        if (FAILED(IMFMediaType_GetAllocatedBlob(media_type, &MF_MT_USER_DATA, &data, &size)))
+            return;
+        if (h264_get_profile_level(data, size, &profile, &level))
+        {
+            IMFMediaType_SetUINT32(media_type, &MF_MT_MPEG2_PROFILE, profile);
+            IMFMediaType_SetUINT32(media_type, &MF_MT_MPEG2_LEVEL, level);
+        }
+        CoTaskMemFree(data);
+    }
+}
+
 static HRESULT get_stream_media_type(struct winedmo_demuxer demuxer, UINT index, GUID *major, IMFMediaType **media_type)
 {
     union winedmo_format *format;
@@ -1793,6 +1850,8 @@ static HRESULT media_source_async_create(struct media_source *source, IMFAsyncRe
 
         if (FAILED(hr = get_stream_media_type(source->winedmo_demuxer, source->stream_map[i], &major, &media_type)))
             continue;
+        if (!wcscmp(source->mime_type, L"video/mp4"))
+            mp4_media_type_init(media_type);
         if (SUCCEEDED(hr = stream_descriptor_create(i + 1, media_type, &descriptor)))
         {
             if (SUCCEEDED(hr = media_stream_create(&source->IMFMediaSource_iface, descriptor, &source->streams[i])))
