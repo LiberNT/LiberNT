@@ -29,7 +29,7 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     CONTROL "", IDC_DISKLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 290, 106
     LTEXT "", IDC_DISKINFO, 0, 110, 200, 9, SS_NOPREFIX | SS_ENDELLIPSIS
-    AUTOCHECKBOX "Show external disks", IDC_DISKSHOWEXT, 205, 109, 85, 10
+    AUTOCHECKBOX "显示外部磁盘", IDC_DISKSHOWEXT, 205, 109, 85, 10
     PUSHBUTTON "新建(&W)", IDC_DISKNEW, 0, 123, 36, 14
     PUSHBUTTON "删除(&D)", IDC_DISKDELETE, 39, 123, 36, 14
     PUSHBUTTON "格式化(&F)", IDC_DISKFORMAT, 78, 123, 36, 14
@@ -262,7 +262,7 @@ BEGIN
     IDS_FORMAT_FAILED "安装程序无法将 %s 格式化为 %s。\n%s"
     IDS_CHECK_FAILED "安装程序在 %s 上发现无法修复的错误(状态 0x%08lx)。安装将继续。"
     IDS_SETUPLIB_MISSING "安装程序无法加载 %s。请从包含其 system32 文件夹和 txtsetup.sif 的文件夹运行 libernt.exe。"
-    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
+    IDS_SETUP_ON_LIBERNT "此计算机上正在运行 LiberNT。要安装 LiberNT，请从 LiberNT 映像启动计算机。要升级此安装，请使用 LiberNT 更新。"
 END
 
 STRINGTABLE
@@ -274,16 +274,16 @@ BEGIN
     IDS_APPS_COL_NAME "组件"
     IDS_APPS_COL_SOURCE "下载来源"
     IDS_APPS_INSTALLED "%s (已安装)"
-    IDS_PKGQ_QUEUED "Waiting"
-    IDS_PKGQ_DOWNLOADING "Downloading"
-    IDS_PKGQ_PERCENT "Downloading %lu%%"
-    IDS_PKGQ_DOWNLOADED "Waiting to install"
-    IDS_PKGQ_INSTALLING "Installing..."
-    IDS_PKGQ_INSTALLED "Installed"
-    IDS_PKGQ_FAILED "Could not install"
-    IDS_PKGQ_CANCELLED "Skipped"
-    IDS_PKGQ_SUMMARY "%lu of %lu installed"
-    IDS_PKGQ_ACTIVE "%lu in progress"
+    IDS_PKGQ_QUEUED "等待中"
+    IDS_PKGQ_DOWNLOADING "正在下载"
+    IDS_PKGQ_PERCENT "正在下载 %lu%%"
+    IDS_PKGQ_DOWNLOADED "等待安装"
+    IDS_PKGQ_INSTALLING "正在安装..."
+    IDS_PKGQ_INSTALLED "已安装"
+    IDS_PKGQ_FAILED "无法安装"
+    IDS_PKGQ_CANCELLED "已跳过"
+    IDS_PKGQ_SUMMARY "已安装 %lu / %lu"
+    IDS_PKGQ_ACTIVE "%lu 项进行中"
     IDS_OOBE_FINISHTITLE "正在准备 LiberNT"
     IDS_OOBE_FINISHSUBTITLE "这可能需要几分钟。请保持计算机开机。"
     IDS_OOBE_APPLY_REGION "正在应用你的语言和键盘..."
@@ -327,7 +327,7 @@ BEGIN
 
     IDS_CREATE_REGISTRY "正在创建注册表..."
 
-    // IDS_INSTALL_FINALIZE "Finalizing the installation..."
+    // IDS_INSTALL_FINALIZE "正在完成安装..."
     IDS_INSTALL_BOOTLOADER "正在安装启动加载程序..."
 END
 
