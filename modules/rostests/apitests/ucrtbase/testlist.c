@@ -317,6 +317,7 @@ extern void func_intcvt_s(void);
 extern void func_wintcvt_s(void);
 extern void func_fltcvt_ecvt(void);
 extern void func_fltcvt_fcvt(void);
+extern void func_fltcvt_gcvt(void);
 extern void func_secure_fltcvt(void);
 extern void func_secure_path(void);
 extern void func_secure_env(void);
@@ -649,6 +650,7 @@ const struct test winetest_testlist[] =
     { "wintcvt_s", func_wintcvt_s },
     { "fltcvt_ecvt", func_fltcvt_ecvt },
     { "fltcvt_fcvt", func_fltcvt_fcvt },
+    { "fltcvt_gcvt", func_fltcvt_gcvt },
     { "secure_fltcvt", func_secure_fltcvt },
     { "secure_path", func_secure_path },
     { "secure_env", func_secure_env },
