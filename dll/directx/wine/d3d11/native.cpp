@@ -7967,8 +7967,37 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
             format != DXGI_FORMAT_R10G10B10A2_UNORM && format != DXGI_FORMAT_R16G16B16A16_FLOAT)
         return DXGI_ERROR_UNSUPPORTED;
 
+    NativeTexture2D *publish_tex = texture;
+    if (source_width && source_height &&
+            (source_width < texture->desc.Width || source_height < texture->desc.Height))
+    {
+        if (crop_texture && (crop_texture->desc.Width != source_width || crop_texture->desc.Height != source_height ||
+                !(crop_texture->desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED)))
+        {
+            crop_texture->Drop();
+            crop_texture = NULL;
+        }
+        if (!crop_texture)
+        {
+            D3D11_TEXTURE2D_DESC crop_desc = texture->desc;
+            ID3D11Texture2D *created = NULL;
+            crop_desc.Width = source_width;
+            crop_desc.Height = source_height;
+            crop_desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+            hr = device->CreateTexture(&crop_desc, NULL, &created, true);
+            if (FAILED(hr)) return hr;
+            crop_texture = static_cast<NativeTexture2D *>(created);
+            crop_texture->AddRef();
+            created->Release();
+        }
+        D3D11_BOX box = {0, 0, 0, source_width, source_height, 1};
+        device->context->CopySubresourceRegion(crop_texture, 0, 0, 0, 0, texture, 0, &box);
+        device->context->Flush();
+        publish_tex = crop_texture;
+    }
+
     D3DKMT_HANDLE shared = 0;
-    HANDLE release = ReleaseEvent(texture, &shared);
+    HANDLE release = ReleaseEvent(publish_tex, &shared);
     if (!release) return E_OUTOFMEMORY;
 
     DWM_DCOMP_EXCHANGE req = {};
@@ -7979,8 +8008,8 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
     req.GlobalShare = shared;
     req.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
     req.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
-    req.Info.Width = desc.Width;
-    req.Info.Height = desc.Height;
+    req.Info.Width = publish_tex->desc.Width;
+    req.Info.Height = publish_tex->desc.Height;
     req.Info.Format = format;
     req.Flags = DWM_DCOMP_SURFACE_RETAINED;
     if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
