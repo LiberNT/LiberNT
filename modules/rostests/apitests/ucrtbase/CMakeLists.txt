@@ -426,6 +426,7 @@ search_lfind.c
     filemeta_fstat.c
     filemeta_access.c
     filemeta_chmod.c
+    filesearch_narrow.c
     stdio_format_out.c
     stdio_format_in.c
     printfa.c
