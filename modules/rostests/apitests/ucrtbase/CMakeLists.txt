@@ -47,6 +47,7 @@ list(APPEND SOURCE
     misc_perror.c
     runtime_signal.c
     runtime_drive.c
+    runtime_onexit.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
