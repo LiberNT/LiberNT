@@ -1503,6 +1503,25 @@ static void TestEnglishGregorianEraPictures(void)
     }
 }
 
+static void TestEnglishGregorianEraLabels(void)
+{
+    static const WCHAR *const Locales[] = {L"en-AU", L"en-CA", L"en-IN"};
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    WCHAR Value[32];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetCalendarInfoEx(Locales[i], CAL_GREGORIAN, NULL, CAL_SERASTRING, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 5 && !wcscmp(Value, L"A.D."), "English Gregorian label %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatEx(Locales[i], 0, &Date, L"g yyyy/MM/dd", Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(L"A.D. 2024/04/07") && !wcscmp(Value, L"A.D. 2024/04/07"), "English Gregorian date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1565,6 +1584,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestEnglishGregorianEraLabels();
     TestEnglishGregorianEraPictures();
     TestCalendarEraLabels();
     TestCalendarEraEnumeration();
