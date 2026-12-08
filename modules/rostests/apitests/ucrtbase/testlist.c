@@ -312,6 +312,7 @@ extern void func_byteswap_ulong(void);
 extern void func_byteswap_uint64(void);
 extern void func_wstring_casecmp(void);
 extern void func_wstring_casecmp_locale(void);
+extern void func_wstring_ncasecmp(void);
 extern void func_doserrno_access(void);
 extern void func_errno_access(void);
 extern void func_errno_independence(void);
@@ -741,6 +742,7 @@ const struct test winetest_testlist[] =
     { "byteswap_uint64", func_byteswap_uint64 },
     { "wstring_casecmp", func_wstring_casecmp },
     { "wstring_casecmp_locale", func_wstring_casecmp_locale },
+    { "wstring_ncasecmp", func_wstring_ncasecmp },
     { "doserrno_access", func_doserrno_access },
     { "errno_access", func_errno_access },
     { "errno_independence", func_errno_independence },
