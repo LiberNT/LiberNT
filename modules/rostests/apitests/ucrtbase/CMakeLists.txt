@@ -68,6 +68,7 @@ list(APPEND SOURCE
     memset.c
     runtime_error_mode.c
     runtime_abort_behavior.c
+    runtime_handlers.c
     runtime_fma3.c
     thread_begin.c
     thread_beginex.c
