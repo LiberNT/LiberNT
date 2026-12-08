@@ -930,7 +930,7 @@ static VOID CheckMessageBlock(DEVINST Bus)
 {
     DWORD Value = 0;
 
-    SetRequest(L"MessageBlock", 1);
+    SetRequest(L"MessageBlock", 4);
     RestartChild(Bus);
     ok(ReadValue(L"MessageBlockStatus", &Value) && Value == 0, "Connecting the message block failed (0x%lx)\n", Value);
     ok(ReadValue(L"MessageBlockCount", &Value) && Value == 4, "The child got %lu messages instead of 4\n", Value);
@@ -938,6 +938,24 @@ static VOID CheckMessageBlock(DEVINST Bus)
     ok(ReadValue(L"MessageBlockShared", &Value) && Value == 7,
        "The messages do not share one target (%lu), one address (%lu) and consecutive data (%lu)\n",
        Value & 1, (Value >> 1) & 1, (Value >> 2) & 1);
+
+    SetRequest(L"MessageBlock", 0);
+    RestartChild(Bus);
+}
+
+/* A block of messages that cannot be allocated is replaced by exactly one message */
+static VOID CheckMessageFallback(DEVINST Bus)
+{
+    DWORD Value = 0;
+
+    SetRequest(L"MessageBlock", 32);
+    SetRequest(L"MessageBlockCount", 0);
+    SetRequest(L"MessageBlockStatus", MAXDWORD);
+    RestartChild(Bus);
+    ok(ReadValue(L"MessageBlockStatus", &Value) && Value == 0, "Connecting the message block failed (0x%lx)\n", Value);
+    Value = 0;
+    ok(ReadValue(L"MessageBlockCount", &Value) && (Value == 1 || Value == 32),
+       "The child got %lu messages instead of 32 or 1\n", Value);
 
     SetRequest(L"MessageBlock", 0);
     RestartChild(Bus);
@@ -1346,6 +1364,7 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
             CheckLargeMemory(Device->DevInst);
         CheckNoRequirements(Device->DevInst);
         CheckMessageBlock(Device->DevInst);
+        CheckMessageFallback(Device->DevInst);
         if (HighMemory)
         {
             CheckOccupiedMemory(Device->DevInst);

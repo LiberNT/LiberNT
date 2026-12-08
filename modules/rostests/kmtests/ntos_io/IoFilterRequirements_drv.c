@@ -22,7 +22,6 @@
 #define TEST_BOOT_PAGE 0x21
 #define TEST_CONNECTION_ID_LOW 0x5A7E
 #define TEST_CONNECTION_ID_HIGH 0x2
-#define TEST_MESSAGE_COUNT 4
 
 typedef enum _TEST_KIND
 {
@@ -76,6 +75,21 @@ static const WCHAR ChildDescription[] = L"Kmtest filter requirements child";
 static VOID Record(PCWSTR Name, ULONG Value)
 {
     RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, ServicePath, Name, REG_DWORD, &Value, sizeof(Value));
+}
+
+static ULONG RequestedValue(PCWSTR Name)
+{
+    ULONG Value = 0;
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    Table[0].Name = (PWSTR)Name;
+    Table[0].EntryContext = &Value;
+    Table[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, ServicePath, Table, NULL, NULL)))
+        return 0;
+    return Value;
 }
 
 static BOOLEAN Requested(PCWSTR Name)
@@ -132,7 +146,7 @@ static PWSTR CopyString(const WCHAR *Source, SIZE_T Size)
 }
 
 static PIO_RESOURCE_REQUIREMENTS_LIST BuildRequirements(ULONG Count, BOOLEAN WithDma, BOOLEAN WithLargeMemory,
-                                                       BOOLEAN WithOccupied, BOOLEAN WithBoot, BOOLEAN WithMessages)
+                                                       BOOLEAN WithOccupied, BOOLEAN WithBoot, ULONG MessageCount)
 {
     PIO_RESOURCE_REQUIREMENTS_LIST List;
     PIO_RESOURCE_DESCRIPTOR Dma;
@@ -143,7 +157,7 @@ static PIO_RESOURCE_REQUIREMENTS_LIST BuildRequirements(ULONG Count, BOOLEAN Wit
     PIO_RESOURCE_DESCRIPTOR Messages;
     ULONG Size = sizeof(IO_RESOURCE_REQUIREMENTS_LIST) +
                  (Count + (WithDma ? 2 : 0) + (WithLargeMemory ? 1 : 0) + (WithOccupied ? 1 : 0) +
-                  (WithBoot ? 1 : 0) + (WithMessages ? 1 : 0) - 1) *
+                  (WithBoot ? 1 : 0) + (MessageCount ? 1 : 0) - 1) *
                      sizeof(IO_RESOURCE_DESCRIPTOR);
     ULONG Index;
 
@@ -218,13 +232,13 @@ static PIO_RESOURCE_REQUIREMENTS_LIST BuildRequirements(ULONG Count, BOOLEAN Wit
         BootRange->u.Memory.MaximumAddress.QuadPart = TEST_BOOT_WINDOW + TEST_BOOT_WINDOW_LENGTH - 1;
         List->List[0].Count++;
     }
-    if (WithMessages)
+    if (MessageCount)
     {
         Messages = &List->List[0].Descriptors[List->List[0].Count];
         Messages->Type = CmResourceTypeInterrupt;
         Messages->ShareDisposition = CmResourceShareDeviceExclusive;
         Messages->Flags = CM_RESOURCE_INTERRUPT_LATCHED | CM_RESOURCE_INTERRUPT_MESSAGE;
-        Messages->u.Interrupt.MinimumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - TEST_MESSAGE_COUNT + 1;
+        Messages->u.Interrupt.MinimumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - MessageCount + 1;
         Messages->u.Interrupt.MaximumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN;
         Messages->u.Interrupt.AffinityPolicy = IrqPolicyMachineDefault;
         Messages->u.Interrupt.PriorityPolicy = IrqPriorityUndefined;
@@ -431,7 +445,7 @@ static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
         Status = IoForwardIrpSynchronously(Extension->Lower, Irp) ? Irp->IoStatus.Status : STATUS_UNSUCCESSFUL;
         if (Irp->IoStatus.Information != 0 || Requested(L"NoListEmpty"))
             return Complete(Irp, Status);
-        Filtered = BuildRequirements(2, FALSE, FALSE, FALSE, FALSE, FALSE);
+        Filtered = BuildRequirements(2, FALSE, FALSE, FALSE, FALSE, 0);
         if (Filtered == NULL)
             return Complete(Irp, STATUS_INSUFFICIENT_RESOURCES);
         Irp->IoStatus.Information = (ULONG_PTR)Filtered;
@@ -456,7 +470,7 @@ static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
                           TEST_BOOT_WINDOW + TEST_BOOT_PAGE * PAGE_SIZE);
     }
     Filtered = BuildRequirements(2, TRUE, Requested(L"LargeMemory"), Requested(L"OccupiedMemory"),
-                                 Requested(L"BootSetting"), Requested(L"MessageBlock"));
+                                 Requested(L"BootSetting"), RequestedValue(L"MessageBlock"));
     if (Filtered == NULL)
         return Complete(Irp, STATUS_INSUFFICIENT_RESOURCES);
     ExFreePool(Current);
@@ -801,7 +815,7 @@ static NTSTATUS ChildPdoPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
                 Status = STATUS_SUCCESS;
                 break;
             }
-            Requirements = BuildRequirements(1, FALSE, FALSE, FALSE, FALSE, FALSE);
+            Requirements = BuildRequirements(1, FALSE, FALSE, FALSE, FALSE, 0);
             Status = Requirements ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
             if (Requirements != NULL)
                 Irp->IoStatus.Information = (ULONG_PTR)Requirements;
