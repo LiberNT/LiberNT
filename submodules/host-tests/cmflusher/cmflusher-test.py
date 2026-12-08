@@ -68,11 +68,12 @@ PRELUDE = r'''
 #define DelayedWorkQueue 0
 #define STATUS_SUCCESS 0
 #define STATUS_REGISTRY_IO_FAILED 0xC000014C
-#define NT_SUCCESS(s) ((long)(s) >= 0)
+#define NT_SUCCESS(s) ((int32_t)(s) >= 0)
+_Static_assert(!NT_SUCCESS(STATUS_REGISTRY_IO_FAILED), "NT_SUCCESS must treat 0xC000014C as a failure");
 typedef unsigned char BOOLEAN, *PBOOLEAN;
 typedef unsigned long ULONG, *PULONG;
 typedef long LONG, *PLONG;
-typedef long NTSTATUS;
+typedef int32_t NTSTATUS;
 typedef int64_t LONGLONG;
 typedef void *PVOID;
 typedef void *PKDPC;
