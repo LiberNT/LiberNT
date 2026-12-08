@@ -185,6 +185,7 @@ list(APPEND SOURCE
     ../crt/round.c
     memcmp.c
     bit_rotate32.c
+    bit_lrotate.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
