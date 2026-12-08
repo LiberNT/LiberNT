@@ -441,6 +441,7 @@ search_lfind.c
     filemeta_chmod.c
     filesearch_narrow.c
     filesearch_wide.c
+    filesearch_variants.c
     stdio_format_out.c
     stdio_format_in.c
     printfa.c
