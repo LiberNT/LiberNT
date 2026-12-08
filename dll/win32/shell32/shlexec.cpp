@@ -1118,7 +1118,11 @@ static UINT SHELL_FindExecutable(LPCWSTR lpPath, LPCWSTR lpFile, LPCWSTR lpVerb,
         }
 
         /* Check registry */
-        if (RegQueryValueW(HKEY_CLASSES_ROOT, extension, classname,
+        if (HCR_GetUserChoiceProgIdW(extension, classname, ARRAY_SIZE(classname)))
+        {
+            TRACE("File type from the user choice: %s\n", debugstr_w(classname));
+        }
+        else if (RegQueryValueW(HKEY_CLASSES_ROOT, extension, classname,
                            &classnamelen) == ERROR_SUCCESS)
         {
             classnamelen /= sizeof(WCHAR);

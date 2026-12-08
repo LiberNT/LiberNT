@@ -149,6 +149,7 @@ class COpenWithList
         {
             WCHAR wszFilename[MAX_PATH];
             WCHAR wszCmd[MAX_PATH];
+            WCHAR wszProgId[MAX_PATH];
             //WCHAR wszManufacturer[256];
             WCHAR wszName[256];
             BOOL bHidden;
@@ -195,7 +196,7 @@ class COpenWithList
         static HANDLE OpenMRUList(HKEY hKey);
         BOOL LoadMRUList(HKEY hKey);
         BOOL LoadAppList(HKEY hKey);
-        VOID LoadFromProgIdKey(HKEY hKey, LPCWSTR pwszExt);
+        VOID LoadFromProgIdKey(HKEY hKey, LPCWSTR pwszExt, LPCWSTR pwszProgId);
         VOID LoadRecommendedFromHKCR(LPCWSTR pwszExt);
         VOID LoadRecommendedFromHKCU(LPCWSTR pwszExt);
         static BOOL AddAppToMRUList(SApp *pApp, LPCWSTR pwszFilename);
@@ -591,7 +592,7 @@ BOOL COpenWithList::LoadProgIdList(HKEY hKey, LPCWSTR pwszExt)
         /* If ProgId exists load it */
         if (RegOpenKeyExW(HKEY_CLASSES_ROOT, wszProgId, 0, KEY_READ, &hSubkey2) == ERROR_SUCCESS)
         {
-            LoadFromProgIdKey(hSubkey2, pwszExt);
+            LoadFromProgIdKey(hSubkey2, pwszExt, wszProgId);
             RegCloseKey(hSubkey2);
         }
     }
@@ -682,7 +683,7 @@ BOOL COpenWithList::LoadAppList(HKEY hKey)
     return TRUE;
 }
 
-VOID COpenWithList::LoadFromProgIdKey(HKEY hKey, LPCWSTR pwszExt)
+VOID COpenWithList::LoadFromProgIdKey(HKEY hKey, LPCWSTR pwszExt, LPCWSTR pwszProgId)
 {
     WCHAR wszCmd[MAX_PATH], wszPath[MAX_PATH];
     DWORD dwSize = 0;
@@ -708,6 +709,8 @@ VOID COpenWithList::LoadFromProgIdKey(HKEY hKey, LPCWSTR pwszExt)
         if (pApp)
         {
             StringCbCopyW(pApp->wszCmd, sizeof(pApp->wszCmd), wszCmd);
+            if (pwszProgId && !pApp->wszProgId[0])
+                StringCbCopyW(pApp->wszProgId, sizeof(pApp->wszProgId), pwszProgId);
             SetRecommended(pApp);
         }
     }
@@ -733,11 +736,11 @@ VOID COpenWithList::LoadRecommendedFromHKCR(LPCWSTR pwszExt)
     if (RegGetValueW(hKey, NULL, L"", RRF_RT_REG_SZ, NULL, wszBuf, &dwSize) == ERROR_SUCCESS &&
         RegOpenKeyExW(HKEY_CLASSES_ROOT, wszBuf, 0, KEY_READ, &hSubkey) == ERROR_SUCCESS)
     {
-        LoadFromProgIdKey(hSubkey, pwszExt);
+        LoadFromProgIdKey(hSubkey, pwszExt, wszBuf);
         RegCloseKey(hSubkey);
     }
     else
-        LoadFromProgIdKey(hKey, pwszExt);
+        LoadFromProgIdKey(hKey, pwszExt, NULL);
 
     /* Load items from HKCR\Ext\OpenWithList */
     LoadAppList(hKey);
@@ -835,8 +838,9 @@ BOOL COpenWithList::AddAppToMRUList(SApp *pApp, LPCWSTR pwszFilename)
 
 BOOL COpenWithList::SetDefaultHandler(SApp *pApp, LPCWSTR pwszFilename)
 {
-    HKEY hKey, hSrcKey, hDestKey;
-    WCHAR wszBuf[256];
+    WCHAR wszProgId[MAX_PATH], wszKey[MAX_PATH + 64];
+    HKEY hKey;
+    LSTATUS Result;
 
     TRACE("SetDefaultHandler %ls %ls\n", pApp->wszFilename, pwszFilename);
 
@@ -845,100 +849,45 @@ BOOL COpenWithList::SetDefaultHandler(SApp *pApp, LPCWSTR pwszFilename)
     if (!pwszExt[0] || !pwszExt[1])
         return FALSE;
 
-    /* Create file extension key */
-    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, pwszExt, 0, NULL, 0, KEY_READ|KEY_WRITE, NULL, &hKey, NULL) != ERROR_SUCCESS)
+    if (pApp->wszProgId[0])
     {
-        ERR("Can't open ext key\n");
-        return FALSE;
+        StringCbCopyW(wszProgId, sizeof(wszProgId), pApp->wszProgId);
     }
-
-    DWORD dwSize = sizeof(wszBuf);
-    LONG lResult = RegGetValueW(hKey, NULL, L"", RRF_RT_REG_SZ, NULL, wszBuf, &dwSize);
-
-    if (lResult == ERROR_FILE_NOT_FOUND)
+    else
     {
-        /* A new entry was created or the default key is not set: set the prog key id */
-        StringCbPrintfW(wszBuf, sizeof(wszBuf), L"%s_auto_file", pwszExt + 1);
-        if (RegSetValueExW(hKey, L"", 0, REG_SZ, (const BYTE*)wszBuf, (wcslen(wszBuf) + 1) * sizeof(WCHAR)) != ERROR_SUCCESS)
+        StringCbPrintfW(wszProgId, sizeof(wszProgId), L"Applications\\%s", pApp->wszFilename);
+        StringCbPrintfW(wszKey, sizeof(wszKey), L"%s\\shell", wszProgId);
+        if (RegOpenKeyExW(HKEY_CLASSES_ROOT, wszKey, 0, KEY_READ, &hKey) == ERROR_SUCCESS)
         {
             RegCloseKey(hKey);
-            ERR("RegSetValueExW failed\n");
-            return FALSE;
+        }
+        else
+        {
+            if (!pApp->wszCmd[0])
+                return FALSE;
+            StringCbPrintfW(wszKey, sizeof(wszKey), L"Software\\Classes\\%s\\shell\\open\\command", wszProgId);
+            Result = RegSetKeyValueW(HKEY_CURRENT_USER, wszKey, NULL, REG_SZ, pApp->wszCmd,
+                                     (DWORD)((wcslen(pApp->wszCmd) + 1) * sizeof(WCHAR)));
+            if (Result != ERROR_SUCCESS)
+            {
+                ERR("Cannot register %ls: %ld\n", wszProgId, Result);
+                return FALSE;
+            }
         }
     }
-    else if (lResult != ERROR_SUCCESS)
-    {
-        RegCloseKey(hKey);
-        ERR("RegGetValueExW failed: 0x%08x\n", lResult);
-        return FALSE;
-    }
 
-    /* Close file extension key */
-    RegCloseKey(hKey);
-
-    /* Create prog id key */
-    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, wszBuf, 0, NULL, 0, KEY_WRITE, NULL, &hKey, NULL) != ERROR_SUCCESS)
-    {
-        ERR("RegCreateKeyExW failed\n");
-        return FALSE;
-    }
-
-    /* Check if there already verbs existing for that app */
-    StringCbPrintfW(wszBuf, sizeof(wszBuf), L"Applications\\%s\\shell", pApp->wszFilename);
-    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, wszBuf, 0, KEY_READ, &hSrcKey) != ERROR_SUCCESS)
-    {
-        ERR("RegOpenKeyExW %ls failed\n", wszBuf);
-        RegCloseKey(hKey);
-        return FALSE;
-    }
-
-    /* Open destination key */
-    if (RegCreateKeyExW(hKey, L"shell", 0, NULL, 0, KEY_WRITE, NULL, &hDestKey, NULL) != ERROR_SUCCESS)
-    {
-        ERR("RegCreateKeyExW failed\n");
-        RegCloseKey(hSrcKey);
-        RegCloseKey(hKey);
-        return FALSE;
-    }
-
-    /* Create "DefaultIcon" key */
-    HKEY hDefIconKey;
-    if (RegCreateKeyExW(hKey, L"DefaultIcon", 0, NULL, 0, KEY_WRITE, NULL,
-                        &hDefIconKey, NULL) == ERROR_SUCCESS)
-    {
-        RegSetString(hDefIconKey, NULL, pApp->wszFilename, REG_EXPAND_SZ);
-        RegCloseKey(hDefIconKey);
-        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLUSHNOWAIT, NULL, NULL);
-    }
-
-    /* Copy static verbs from Classes\Applications key */
-    /* FIXME: SHCopyKey does not copy the security attributes of the keys */
-    /* FIXME: Windows does not actually copy the verb keys */
-    /* FIXME: Should probably delete any existing DelegateExecute/DropTarget/DDE verb information first */
-    LSTATUS Result = SHCopyKeyW(hSrcKey, NULL, hDestKey, 0);
-#ifdef __REACTOS__
-    // FIXME: When OpenWith is used to set a new default on Windows, the FileExts key
-    // is changed to force this association. ROS does not support this. The best
-    // we can do is to try to set the verb we (incorrectly) copied as the new default.
-    HKEY hAppKey;
-    StringCbPrintfW(wszBuf, sizeof(wszBuf), L"Applications\\%s", pApp->wszFilename);
-    if (Result == ERROR_SUCCESS && !RegOpenKeyExW(HKEY_CLASSES_ROOT, wszBuf, 0, KEY_READ, &hAppKey))
-    {
-        if (HCR_GetDefaultVerbW(hAppKey, NULL, wszBuf, _countof(wszBuf)) && *wszBuf)
-            RegSetString(hDestKey, NULL, wszBuf, REG_SZ);
-        RegCloseKey(hAppKey);
-    }
-#endif // __REACTOS__
-    RegCloseKey(hDestKey);
-    RegCloseKey(hSrcKey);
-    RegCloseKey(hKey);
-
+    StringCbPrintfW(wszKey, sizeof(wszKey),
+                    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\%s\\UserChoice", pwszExt);
+    RegDeleteTreeW(HKEY_CURRENT_USER, wszKey);
+    Result = RegSetKeyValueW(HKEY_CURRENT_USER, wszKey, L"ProgId", REG_SZ, wszProgId,
+                             (DWORD)((wcslen(wszProgId) + 1) * sizeof(WCHAR)));
     if (Result != ERROR_SUCCESS)
     {
-        ERR("SHCopyKeyW failed\n");
+        ERR("Cannot set the user choice of %ls: %ld\n", pwszExt, Result);
         return FALSE;
     }
 
+    SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
     return TRUE;
 }
 
@@ -1694,6 +1643,7 @@ public:
 
         if (!m_szExt[0] || !List.Load())
             return E_FAIL;
+        List.LoadRecommended(m_szExt);
         pApp = List.Find(PathFindFileNameW(m_szPath));
         if (!pApp)
             return E_FAIL;
