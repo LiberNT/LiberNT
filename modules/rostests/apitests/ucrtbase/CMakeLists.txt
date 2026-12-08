@@ -270,6 +270,7 @@ search_lfind.c
     intstring_narrow32.c
     intstring_narrow64.c
     intstring_wide32.c
+    intstring_wide64.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
