@@ -87,6 +87,7 @@ extern void func_memory_memmove(void);
 extern void func_memory_memmove_overlap(void);
 extern void func_memory_swab(void);
 extern void func_legacy_atoflt(void);
+extern void func_legacy_atodbl(void);
 extern void func_string_casecmp(void);
 extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
@@ -515,6 +516,7 @@ const struct test winetest_testlist[] =
     { "memory_memmove_overlap", func_memory_memmove_overlap },
     { "memory_swab", func_memory_swab },
     { "legacy_atoflt", func_legacy_atoflt },
+    { "legacy_atodbl", func_legacy_atodbl },
     { "string_casecmp", func_string_casecmp },
     { "strtoi_boundary", func_strtoi_boundary },
     { "string_ncasecmp", func_string_ncasecmp },
