@@ -332,6 +332,7 @@ search_lfind.c
     locale_info.c
     locale_create.c
     locale_accessors.c
+    thread_locale_config.c
     stdio_fdopen.c
     stdio_fdopen_append.c
     stdio_fdopen_translation.c
