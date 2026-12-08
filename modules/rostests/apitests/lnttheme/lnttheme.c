@@ -1188,6 +1188,33 @@ TestPlasmaNetworks(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, IN
 }
 
 static VOID
+TestPlasmaTrayMessages(HWND Tray, HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT FontH)
+{
+    HWND Flyout;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    RECT Rect;
+    INT Band = DT + RowH + DB;
+
+    SendMessageW(Tray, WM_USER + 270, 0, 0);
+    Flyout = FindWindowW(L"TrayVolumeFlyout", NULL);
+    ok(!Flyout || !IsWindowVisible(Flyout), "Under a Plasma style the volume icon opened the volume flyout\n");
+    ok(IsWindowVisible(Popup), "Under a Plasma style the volume icon closed the system tray\n");
+    GetClientRect(Popup, &Rect);
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    ok(Bits && ((Bits[(Band + FontH / 2) * Rect.right + DL + 4] & 0xFFFFFF) == 0x10B0E0 ||
+                (Bits[(Band + FontH / 2) * Rect.right + Rect.right - 8] & 0xFFFFFF) == 0x10B0E0),
+       "The volume icon did not show the Audio Volume page\n");
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    SendMessageW(Tray, WM_USER + 271, 0, 0);
+    Flyout = FindWindowW(L"TrayNetworkFlyout", NULL);
+    ok(!Flyout || !IsWindowVisible(Flyout), "Under a Plasma style the network icon opened the network flyout\n");
+    ok(IsWindowVisible(Popup) && FindWindowExW(Popup, NULL, L"Edit", NULL) != NULL,
+       "The network icon did not switch the system tray to the Networks page\n");
+}
+
+static VOID
 TestPlasmaTray(HWND Tray)
 {
     static const INT DL = 2, DT = 4, DR = 0, DB = 4;
@@ -1265,6 +1292,7 @@ TestPlasmaTray(HWND Tray)
     TestPlasmaPower(Popup, DL, DT, RowH, DB, GridTop, CellW, CellH, H);
     TestPlasmaBluetooth(Popup, DL, DT, RowH, DB, GridTop, CellH);
     TestPlasmaNetworks(Popup, DL, DT, RowH, DB, GridTop, CellW, CellH);
+    TestPlasmaTrayMessages(Tray, Popup, DL, DT, RowH, DB, H);
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
     ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");
