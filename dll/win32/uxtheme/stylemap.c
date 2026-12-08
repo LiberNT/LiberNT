@@ -1461,6 +1461,59 @@ static const MSSTYLES_CLASS_NAME mapClass[] = {
     {classWindow, L"WINDOW"}
 };
 
+#ifdef __REACTOS__
+BOOL MSSTYLES_LookupPartStateNames(LPCWSTR pszClass, int iPartId, int iStateId, LPCWSTR *ppszPart, LPCWSTR *ppszState)
+{
+    unsigned int i;
+    const MSSTYLES_CLASS_MAP *map;
+
+    *ppszPart = NULL;
+    *ppszState = NULL;
+    if (!iPartId)
+    {
+        if (!iStateId)
+            return TRUE;
+        for (i = 0; i < ARRAY_SIZE(mapClass); i++)
+        {
+            if (lstrcmpiW(mapClass[i].pszClass, pszClass))
+                continue;
+            for (map = mapClass[i].lpMap; *map->szName && !*ppszState; map++)
+            {
+                const MSSTYLES_CLASS_MAP *first;
+
+                if (map->dwStateID != iStateId)
+                    continue;
+                for (first = mapClass[i].lpMap; *first->szName; first++)
+                {
+                    if (!lstrcmpiW(first->szName, map->szName))
+                        break;
+                }
+                if (first->dwStateID == iStateId)
+                    *ppszState = map->szName;
+            }
+            break;
+        }
+        return *ppszState != NULL;
+    }
+    for (i = 0; i < ARRAY_SIZE(mapClass); i++)
+    {
+        if (lstrcmpiW(mapClass[i].pszClass, pszClass))
+            continue;
+        for (map = mapClass[i].lpMap; *map->szName; map++)
+        {
+            if (map->dwPartID != iPartId)
+                continue;
+            if (map->dwStateID == 0 && !*ppszPart)
+                *ppszPart = map->szName;
+            else if (iStateId && map->dwStateID == iStateId && !*ppszState)
+                *ppszState = map->szName;
+        }
+        break;
+    }
+    return *ppszPart && (!iStateId || *ppszState);
+}
+#endif
+
 BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszState, int *iPartId, int *iStateId)
 {
     unsigned int i;

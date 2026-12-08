@@ -597,6 +597,8 @@ void UXTHEME_UninitSystem(void)
 #ifdef __REACTOS__
 void UXTHEME_ReloadTheme(BOOL load)
 {
+    UXTHEME_ReloadWidgets();
+    UXTHEME_ReloadDefaultStyle();
     if (load)
         UXTHEME_LoadTheme(FALSE);
     else

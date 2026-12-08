@@ -49,6 +49,27 @@
 #include <ui/rosdlgs.h>
 #include <shellutils.h>
 #include <libernt/trayicons.h>
+
+typedef HRESULT(WINAPI *PFN_LNT_OPEN_ACTIVE_STYLE)(DWORD, HLNTSTYLE *);
+typedef VOID(WINAPI *PFN_LNT_CLOSE_STYLE)(HLNTSTYLE);
+typedef HRESULT(WINAPI *PFN_LNT_HAS_FRAME)(HLNTSTYLE, PCWSTR, PCWSTR);
+typedef HRESULT(WINAPI *PFN_LNT_DRAW_FRAME)(HLNTSTYLE, HDC, const RECT *, PCWSTR, PCWSTR, DWORD, UINT, LNT_COLOR_SET,
+                                            LNT_SVG_STATUS);
+typedef HLNTCOLORS(WINAPI *PFN_LNT_STYLE_COLORS)(HLNTSTYLE);
+typedef HRESULT(WINAPI *PFN_LNT_SCHEME_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
+
+typedef struct _SHELL_THEME_ENGINE
+{
+    PFN_LNT_OPEN_ACTIVE_STYLE OpenActiveStyle;
+    PFN_LNT_CLOSE_STYLE CloseStyle;
+    PFN_LNT_HAS_FRAME HasFrame;
+    PFN_LNT_DRAW_FRAME DrawFrame;
+    PFN_LNT_STYLE_COLORS StyleColors;
+    PFN_LNT_SCHEME_COLOR SchemeColor;
+} SHELL_THEME_ENGINE;
+
+const SHELL_THEME_ENGINE *ShellThemeEngine(VOID);
+PCWSTR ShellPlasmaEdgePrefix(HWND hwnd);
 #include <libernt/colorscheme.h>
 
 #include "tmschema.h"
@@ -93,6 +114,8 @@ ShellGetTaskbarMaterial(COLORREF *pcr, INT *pcyTaskRow = NULL)
     if (pcyTaskRow)
         *pcyTaskRow = 0;
 
+    if (ShellPlasmaPanelColor(pcr))
+        return TRUE;
     if (!IsThemeActive())
         return FALSE;
     hTheme = ShellOpenTaskbarMaterial();

@@ -674,6 +674,7 @@ class CTaskSwitchWnd :
     BOOL m_HoverPreviewPending;
 
     HTHEME m_Theme;
+    HLNTSTYLE m_PlasmaStyle;
     UINT m_ButtonsPerLine;
     WORD m_ButtonCount;
 
@@ -718,6 +719,7 @@ public:
         m_HoverIndex(-1),
         m_HoverPreviewPending(FALSE),
         m_Theme(NULL),
+        m_PlasmaStyle(NULL),
         m_ButtonsPerLine(0),
         m_ButtonCount(0),
         m_ImageList(NULL),
@@ -3212,6 +3214,7 @@ public:
         else
             m_Theme = NULL;
         m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow);
+        ReloadPlasmaStyle();
         m_HoverIndex = -1;
         TaskPreview_Hide();
 
@@ -3234,6 +3237,7 @@ public:
 
         SetWindowTheme(m_TaskBar.m_hWnd, m_Tray->IsHorizontal() ? L"TaskBand" : L"TaskBandVert", NULL);
         m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow);
+        ReloadPlasmaStyle();
 
         m_ImageList = ImageList_Create(GetSystemMetrics(UseSmallTaskIcons() ? SM_CXSMICON : SM_CXICON),
                                        GetSystemMetrics(UseSmallTaskIcons() ? SM_CYSMICON : SM_CYICON),
@@ -3271,6 +3275,9 @@ public:
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         m_IsDestroying = TRUE;
+        if (m_PlasmaStyle && ShellThemeEngine())
+            ShellThemeEngine()->CloseStyle(m_PlasmaStyle);
+        m_PlasmaStyle = NULL;
 
         RevokeDragDrop(m_TaskBar.m_hWnd);
         RevokeDragDrop(m_hWnd);
@@ -4172,6 +4179,38 @@ public:
         DeleteObject(hpenEdge);
     }
 
+    VOID ReloadPlasmaStyle()
+    {
+        const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+
+        if (!Engine)
+            return;
+        if (m_PlasmaStyle)
+            Engine->CloseStyle(m_PlasmaStyle);
+        m_PlasmaStyle = NULL;
+        if (Engine->OpenActiveStyle(0, &m_PlasmaStyle) != S_OK)
+            m_PlasmaStyle = NULL;
+    }
+
+    BOOL DrawPlasmaTaskFrame(HDC hdc, const RECT *prc, UINT uState)
+    {
+        const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+        PCWSTR State = (uState & CDIS_MARKED) ? L"attention" :
+                       (uState & (CDIS_CHECKED | CDIS_SELECTED)) ? L"focus" :
+                       (uState & CDIS_HOT) ? L"hover" : L"normal";
+        WCHAR Prefix[32];
+
+        if (!Engine || !m_PlasmaStyle)
+            return FALSE;
+        StringCchPrintfW(Prefix, _countof(Prefix), L"%s-%s", ShellPlasmaEdgePrefix(m_hWnd), State);
+        if (Engine->HasFrame(m_PlasmaStyle, L"widgets/tasks", Prefix) != S_OK)
+            StringCchCopyW(Prefix, _countof(Prefix), State);
+        if (Engine->HasFrame(m_PlasmaStyle, L"widgets/tasks", Prefix) == S_OK)
+            Engine->DrawFrame(m_PlasmaStyle, hdc, prc, L"widgets/tasks", Prefix, LNT_FRAME_BORDER_ALL,
+                              GetDeviceCaps(hdc, LOGPIXELSY), LntColorSetWindow, LntSvgStatusNormal);
+        return TRUE;
+    }
+
     LRESULT DrawWin7TaskButtonWorker(IN OUT NMTBCUSTOMDRAW *nmtbcd, IN INT IconIndex, IN INT nLayers)
     {
         HDC hdc = nmtbcd->nmcd.hdc;
@@ -4190,7 +4229,9 @@ public:
         if (nLayers > 1)
             rcFace.right -= nStep * (nLayers - 1);
 
-        if (m_bMaterial && (nLayers > 0 || bHot || bPressed || bChecked))
+        BOOL bPlasma = DrawPlasmaTaskFrame(hdc, &rcFace, uState);
+
+        if (!bPlasma && m_bMaterial && (nLayers > 0 || bHot || bPressed || bChecked))
         {
             BOOL bFlash = (uState & CDIS_MARKED) != 0;
             RECT rcWell = rcFace;
@@ -4222,13 +4263,13 @@ public:
             DrawWin7Well(hdc, &rcWell, radius, sign * tint, sign * liftEdge);
             bFill = TRUE;
         }
-        else if (bPressed || bChecked)
+        else if (!bPlasma && (bPressed || bChecked))
         {
             crFace = RGB(38, 42, 47);
             crEdge = RGB(88, 95, 102);
             bFill = TRUE;
         }
-        else if (bHot)
+        else if (!bPlasma && bHot)
         {
             crFace = RGB(58, 64, 70);
             crEdge = RGB(102, 110, 118);

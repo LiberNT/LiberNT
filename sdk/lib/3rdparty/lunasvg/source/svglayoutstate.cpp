@@ -443,6 +443,13 @@ SVGLayoutState::SVGLayoutState(const SVGLayoutState& parent, const SVGElement* e
     for(const auto& attribute : element->attributes()) {
         std::string_view input(attribute.value());
         stripLeadingAndTrailingSpaces(input);
+        if(attribute.id() == PropertyID::Color && !input.empty() && input.compare("inherit") != 0)
+            m_color = parseColor(input, this, Color::Black);
+    }
+
+    for(const auto& attribute : element->attributes()) {
+        std::string_view input(attribute.value());
+        stripLeadingAndTrailingSpaces(input);
         if(input.empty() || input.compare("inherit") == 0)
             continue;
         switch(attribute.id()) {
