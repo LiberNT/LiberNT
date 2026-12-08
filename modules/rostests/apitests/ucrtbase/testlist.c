@@ -50,6 +50,7 @@ extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_locking_validation(void);
 extern void func_locking_regions(void);
+extern void func_locking_modes(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -402,6 +403,7 @@ const struct test winetest_testlist[] =
     { "startup_environment", func_startup_environment },
     { "locking_validation", func_locking_validation },
     { "locking_regions", func_locking_regions },
+    { "locking_modes", func_locking_modes },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
