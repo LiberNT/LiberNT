@@ -12517,6 +12517,13 @@ static void test_network_bytestream(void)
     hr = IMFSourceResolver_CreateObjectFromURL(resolver, URL, MF_RESOLUTION_BYTESTREAM, NULL, &obj_type, &object);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
     ok(obj_type == MF_OBJECT_BYTESTREAM, "Unexpected obj_type %#x.\n", obj_type);
+    if (!object)
+    {
+        IMFSourceResolver_Release(resolver);
+        hr = MFShutdown();
+        ok(hr == S_OK, "Shutdown failure, hr %#lx.\n", hr);
+        return;
+    }
 
     ptr = NULL;
     hr = IUnknown_QueryInterface(object, &IID_IMFAttributes, &ptr);
