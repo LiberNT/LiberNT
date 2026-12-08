@@ -1181,6 +1181,47 @@ Cleanup:
     return Status;
 }
 
+/*
+ * The user-mode driver an adapter names for a runtime generation. The
+ * software render adapter falls back to its built-in Direct3D 12 driver.
+ */
+static NTSTATUS
+DxgkpQueryUmdDriverName(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ KMTUMDVERSION Version,
+    _Out_writes_(Count) PWCHAR Name,
+    _In_ ULONG Count)
+{
+    NTSTATUS Status;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Name != NULL);
+    ASSERT(Count > 1);
+
+    Status = DxgkpQueryDriverStringValue(Adapter,
+                                         DxgkpIsWow64Caller() ? L"UserModeDriverNameWow"
+                                                              : L"UserModeDriverName",
+                                         (ULONG)Version,
+                                         Name,
+                                         Count);
+    if (NT_SUCCESS(Status) &&
+        (Name[0] == UNICODE_NULL || wcscmp(Name, L"<>") == 0))
+    {
+        Name[0] = UNICODE_NULL;
+        Status = STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
+        Adapter->MiniportContext != NULL &&
+        Adapter->MiniportContext->IsBasicRenderAdapter &&
+        Version == KMTUMDVERSION_DX12)
+    {
+        wcsncpy(Name, L"softgpud3d12.dll", Count - 1);
+        Name[Count - 1] = UNICODE_NULL;
+        Status = STATUS_SUCCESS;
+    }
+    return Status;
+}
+
 static NTSTATUS
 DxgkpReadFileVersion(
     _In_ PUNICODE_STRING Path,
@@ -4071,34 +4112,39 @@ DxgkpQueryAdapterInfoCaptured(
             if ((UINT)DriverName.Version >= NUM_KMTUMDVERSIONS)
                 DXGKP_QUERY_RETURN(STATUS_INVALID_PARAMETER);
 
-            /* TODO: report the paired render adapter's user-mode driver once devices created on a display-only adapter run on that render adapter */
             if (Adapter->MiniportContext != NULL &&
-                (Adapter->MiniportContext->IsDisplayOnlyDriver ||
-                 Adapter->MiniportContext->IsBasicDisplayFallback))
-                DXGKP_QUERY_RETURN(STATUS_OBJECT_NAME_NOT_FOUND);
-
-            Status = DxgkpQueryDriverStringValue(Adapter,
-                                                 DxgkpIsWow64Caller() ? L"UserModeDriverNameWow"
-                                                                      : L"UserModeDriverName",
-                                                (ULONG)DriverName.Version,
-                                                DriverName.UmdFileName,
-                                                ARRAYSIZE(DriverName.UmdFileName));
-            if (NT_SUCCESS(Status) &&
-                (DriverName.UmdFileName[0] == UNICODE_NULL ||
-                 wcscmp(DriverName.UmdFileName, L"<>") == 0))
+                Adapter->MiniportContext->IsBasicDisplayFallback)
             {
-                DriverName.UmdFileName[0] = UNICODE_NULL;
+                /* Basic Display names the software render adapter's driver. */
+                PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
+                ULONG Count = DxgkpSnapshotAdapters(Snapshot);
+                ULONG Index;
+
+                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+                for (Index = 0; Index < Count; ++Index)
+                {
+                    if (Snapshot[Index]->State == DxgkAdapterStateStarted &&
+                        Snapshot[Index]->MiniportContext != NULL &&
+                        Snapshot[Index]->MiniportContext->IsBasicRenderAdapter)
+                    {
+                        Status = DxgkpQueryUmdDriverName(Snapshot[Index], DriverName.Version,
+                                                         DriverName.UmdFileName,
+                                                         ARRAYSIZE(DriverName.UmdFileName));
+                        break;
+                    }
+                }
+                DxgkpDereferenceAdapterSnapshot(Snapshot, Count);
+            }
+            else if (Adapter->MiniportContext != NULL &&
+                     Adapter->MiniportContext->IsDisplayOnlyDriver)
+            {
+                /* TODO: report the paired render adapter's user-mode driver once devices created on a display-only adapter run on that render adapter */
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
             }
-            if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
-                Adapter->MiniportContext != NULL &&
-                Adapter->MiniportContext->IsBasicRenderAdapter &&
-                DriverName.Version == KMTUMDVERSION_DX12)
+            else
             {
-                wcsncpy(DriverName.UmdFileName, L"softgpud3d12.dll",
-                        ARRAYSIZE(DriverName.UmdFileName) - 1);
-                DriverName.UmdFileName[ARRAYSIZE(DriverName.UmdFileName) - 1] = UNICODE_NULL;
-                Status = STATUS_SUCCESS;
+                Status = DxgkpQueryUmdDriverName(Adapter, DriverName.Version, DriverName.UmdFileName,
+                                                 ARRAYSIZE(DriverName.UmdFileName));
             }
             if (!NT_SUCCESS(Status))
             {
