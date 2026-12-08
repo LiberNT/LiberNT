@@ -6949,6 +6949,219 @@ done:
     if (factory) IWICImagingFactory_Release(factory);
 }
 
+static void check_wmp_frame_initial_block(IWICBitmapFrameEncode *frame, IWICMetadataBlockWriter *block,
+        IPropertyBag2 *options)
+{
+    IWICMetadataWriter *writer = NULL, *ifd = NULL;
+    IWICMetadataReader *reader = NULL;
+    GUID format;
+    UINT count;
+    HRESULT hr;
+
+    count = 0xdeadbeef;
+    hr = IWICMetadataBlockWriter_GetCount(block, &count);
+    ok(hr == S_OK, "GetCount before Initialize failed %#lx.\n", hr);
+    ok(count == 1, "Got %u blocks before Initialize.\n", count);
+    hr = IWICMetadataBlockWriter_GetWriterByIndex(block, 0, &writer);
+    ok(hr == S_OK, "GetWriterByIndex(0) before Initialize failed %#lx.\n", hr);
+    if (writer) IWICMetadataWriter_Release(writer);
+    writer = NULL;
+
+    hr = IWICBitmapFrameEncode_Initialize(frame, options);
+    ok(hr == S_OK, "Initialize frame failed %#lx.\n", hr);
+    count = 0xdeadbeef;
+    hr = IWICMetadataBlockWriter_GetCount(block, &count);
+    ok(hr == S_OK, "GetCount failed %#lx.\n", hr);
+    ok(count == 1, "Got %u blocks.\n", count);
+
+    hr = IWICMetadataBlockWriter_GetWriterByIndex(block, 0, &writer);
+    ok(hr == S_OK, "GetWriterByIndex(0) failed %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IWICMetadataWriter_GetMetadataFormat(writer, &format);
+        ok(hr == S_OK, "GetMetadataFormat failed %#lx.\n", hr);
+        ok(IsEqualGUID(&format, &GUID_MetadataFormatIfd), "Got block format %s.\n", wine_dbgstr_guid(&format));
+        count = 0xdeadbeef;
+        hr = IWICMetadataWriter_GetCount(writer, &count);
+        ok(hr == S_OK, "Block GetCount failed %#lx.\n", hr);
+        ok(count == 0, "Got %u items in the block.\n", count);
+        IWICMetadataWriter_Release(writer);
+    }
+    hr = IWICMetadataBlockWriter_GetReaderByIndex(block, 0, &reader);
+    ok(hr == S_OK, "GetReaderByIndex(0) failed %#lx.\n", hr);
+    if (reader) IWICMetadataReader_Release(reader);
+    writer = (IWICMetadataWriter *)0xdeadbeef;
+    hr = IWICMetadataBlockWriter_GetWriterByIndex(block, 1, &writer);
+    ok(hr == E_INVALIDARG, "GetWriterByIndex(1) returned %#lx.\n", hr);
+    ok(writer == (IWICMetadataWriter *)0xdeadbeef, "GetWriterByIndex(1) returned writer %p.\n", writer);
+    writer = NULL;
+
+    hr = CoCreateInstance(&CLSID_WICIfdMetadataWriter, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICMetadataWriter, (void **)&ifd);
+    ok(hr == S_OK, "Create IFD writer failed %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IWICMetadataBlockWriter_SetWriterByIndex(block, 1, ifd);
+        ok(hr == E_INVALIDARG, "SetWriterByIndex(1) returned %#lx.\n", hr);
+        hr = IWICMetadataBlockWriter_SetWriterByIndex(block, 0, ifd);
+        ok(hr == S_OK, "SetWriterByIndex(0) returned %#lx.\n", hr);
+        hr = IWICMetadataBlockWriter_GetWriterByIndex(block, 0, &writer);
+        ok(hr == S_OK && writer == ifd, "GetWriterByIndex(0) after Set returned %#lx, %p, expected %p.\n", hr, writer, ifd);
+        if (writer) IWICMetadataWriter_Release(writer);
+        writer = NULL;
+        IWICMetadataWriter_Release(ifd);
+    }
+    hr = CoCreateInstance(&CLSID_WICExifMetadataWriter, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICMetadataWriter, (void **)&ifd);
+    ok(hr == S_OK, "Create Exif writer failed %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IWICMetadataBlockWriter_SetWriterByIndex(block, 0, ifd);
+        ok(hr == E_INVALIDARG, "SetWriterByIndex(0, Exif) returned %#lx.\n", hr);
+        IWICMetadataWriter_Release(ifd);
+    }
+    hr = IWICMetadataBlockWriter_SetWriterByIndex(block, 0, NULL);
+    ok(hr == E_INVALIDARG, "SetWriterByIndex(0, NULL) returned %#lx.\n", hr);
+    hr = IWICMetadataBlockWriter_RemoveWriterByIndex(block, 1);
+    ok(hr == WINCODEC_ERR_UNSUPPORTEDOPERATION, "RemoveWriterByIndex(1) returned %#lx.\n", hr);
+    hr = IWICMetadataBlockWriter_RemoveWriterByIndex(block, 0);
+    ok(hr == WINCODEC_ERR_UNSUPPORTEDOPERATION, "RemoveWriterByIndex(0) returned %#lx.\n", hr);
+    count = 0xdeadbeef;
+    hr = IWICMetadataBlockWriter_GetCount(block, &count);
+    ok(hr == S_OK, "GetCount after Set/Remove failed %#lx.\n", hr);
+    ok(count == 1, "Got %u blocks after Set/Remove.\n", count);
+}
+
+static void check_wmp_block_item_written(IWICImagingFactory *factory, IStream *stream)
+{
+    IWICBitmapDecoder *decoder = NULL;
+    IWICBitmapFrameDecode *decoded = NULL;
+    IWICMetadataBlockReader *blocks = NULL;
+    IWICMetadataReader *reader = NULL;
+    IWICMetadataQueryReader *query = NULL;
+    LARGE_INTEGER zero = {{0}};
+    PROPVARIANT value;
+    GUID format;
+    UINT count = 0;
+    HRESULT hr;
+
+    hr = IStream_Seek(stream, zero, STREAM_SEEK_SET, NULL);
+    ok(hr == S_OK, "Rewind stream failed %#lx.\n", hr);
+    hr = IWICImagingFactory_CreateDecoderFromStream(factory, stream, NULL, WICDecodeMetadataCacheOnLoad, &decoder);
+    ok(hr == S_OK, "Decode WMP failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapDecoder_GetFrame(decoder, 0, &decoded);
+    ok(hr == S_OK, "Get decoded frame failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameDecode_QueryInterface(decoded, &IID_IWICMetadataBlockReader, (void **)&blocks);
+    ok(hr == S_OK, "Get block reader failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICMetadataBlockReader_GetCount(blocks, &count);
+    ok(hr == S_OK && count == 1, "Decoded block count %u, %#lx.\n", count, hr);
+    if (SUCCEEDED(hr) && count) hr = IWICMetadataBlockReader_GetReaderByIndex(blocks, 0, &reader);
+    if (reader)
+    {
+        hr = IWICMetadataReader_GetMetadataFormat(reader, &format);
+        ok(hr == S_OK && IsEqualGUID(&format, &GUID_MetadataFormatIfd), "Decoded block format %s, %#lx.\n",
+                wine_dbgstr_guid(&format), hr);
+        IWICMetadataReader_Release(reader);
+    }
+    if (decoded) hr = IWICBitmapFrameDecode_GetMetadataQueryReader(decoded, &query);
+    if (query)
+    {
+        PropVariantInit(&value);
+        hr = IWICMetadataQueryReader_GetMetadataByName(query, L"/ifd/{ushort=271}", &value);
+        ok(hr == S_OK && value.vt == VT_LPSTR && value.pszVal && !strcmp(value.pszVal, "Make1"),
+                "Make query: hr %#lx, type %u.\n", hr, value.vt);
+        PropVariantClear(&value);
+        IWICMetadataQueryReader_Release(query);
+    }
+    if (blocks) IWICMetadataBlockReader_Release(blocks);
+    if (decoded) IWICBitmapFrameDecode_Release(decoded);
+    if (decoder) IWICBitmapDecoder_Release(decoder);
+}
+
+static void test_wmp_frame_block_item(void)
+{
+    IWICImagingFactory *factory = NULL;
+    IWICBitmapEncoder *encoder = NULL;
+    IWICBitmapFrameEncode *frame = NULL;
+    IWICMetadataBlockWriter *block = NULL;
+    IWICMetadataWriter *ifd = NULL;
+    IStream *stream = NULL;
+    WICPixelFormatGUID pixel_format = GUID_WICPixelFormat24bppBGR;
+    PROPVARIANT id, value;
+    BYTE pixels[4 * 4 * 3] = {0};
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICImagingFactory, (void **)&factory);
+    ok(hr == S_OK, "Create factory failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    if (SUCCEEDED(hr)) hr = IWICImagingFactory_CreateEncoder(factory, &GUID_ContainerFormatWmp, NULL, &encoder);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_Initialize(encoder, stream, WICBitmapEncoderNoCache);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_CreateNewFrame(encoder, &frame, NULL);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_Initialize(frame, NULL);
+    ok(hr == S_OK, "Create WMP frame failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_QueryInterface(frame, &IID_IWICMetadataBlockWriter, (void **)&block);
+    if (SUCCEEDED(hr)) hr = IWICMetadataBlockWriter_GetWriterByIndex(block, 0, &ifd);
+    ok(hr == S_OK, "Get initial block failed %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        id.vt = VT_UI2;
+        id.uiVal = 271;
+        value.vt = VT_LPSTR;
+        value.pszVal = (char *)"Make1";
+        hr = IWICMetadataWriter_SetValue(ifd, NULL, &id, &value);
+        ok(hr == S_OK, "Set Make failed %#lx.\n", hr);
+    }
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_SetSize(frame, 4, 4);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_SetPixelFormat(frame, &pixel_format);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_WritePixels(frame, 4, 4 * 3, sizeof(pixels), pixels);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_Commit(frame);
+    ok(hr == S_OK, "Commit frame with a block item failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_Commit(encoder);
+    ok(hr == S_OK, "Commit encoder failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) check_wmp_block_item_written(factory, stream);
+
+    if (ifd) IWICMetadataWriter_Release(ifd);
+    if (block) IWICMetadataBlockWriter_Release(block);
+    if (frame) IWICBitmapFrameEncode_Release(frame);
+    if (encoder) IWICBitmapEncoder_Release(encoder);
+    if (stream) IStream_Release(stream);
+    if (factory) IWICImagingFactory_Release(factory);
+}
+
+static void test_wmp_frame_initial_block(void)
+{
+    IWICImagingFactory *factory = NULL;
+    IWICBitmapEncoder *encoder = NULL;
+    IWICBitmapFrameEncode *frame = NULL;
+    IWICMetadataBlockWriter *block = NULL;
+    IPropertyBag2 *options = NULL;
+    IStream *stream = NULL;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICImagingFactory, (void **)&factory);
+    ok(hr == S_OK, "Create factory failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = CreateStreamOnHGlobal(NULL, TRUE, &stream);
+    ok(hr == S_OK, "Create stream failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICImagingFactory_CreateEncoder(factory, &GUID_ContainerFormatWmp, NULL, &encoder);
+    ok(hr == S_OK, "Create WMP encoder failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_Initialize(encoder, stream, WICBitmapEncoderNoCache);
+    ok(hr == S_OK, "Initialize encoder failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_CreateNewFrame(encoder, &frame, &options);
+    ok(hr == S_OK, "Create frame failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_QueryInterface(frame, &IID_IWICMetadataBlockWriter, (void **)&block);
+    ok(hr == S_OK, "Get metadata block failed %#lx.\n", hr);
+    if (SUCCEEDED(hr)) check_wmp_frame_initial_block(frame, block, options);
+
+    if (block) IWICMetadataBlockWriter_Release(block);
+    if (options) IPropertyBag2_Release(options);
+    if (frame) IWICBitmapFrameEncode_Release(frame);
+    if (encoder) IWICBitmapEncoder_Release(encoder);
+    if (stream) IStream_Release(stream);
+    if (factory) IWICImagingFactory_Release(factory);
+}
+
 static void test_wmp_metadata_persistence(void)
 {
     static const struct
@@ -8053,6 +8266,8 @@ START_TEST(metadata)
     test_ifd_persistence();
     test_jpeg_metadata_persistence();
     test_wmp_metadata_persistence();
+    test_wmp_frame_initial_block();
+    test_wmp_frame_block_item();
     test_jpeg_commit_failures();
 #endif
     test_CreateMetadataWriterFromReader();

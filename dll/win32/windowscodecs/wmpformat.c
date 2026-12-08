@@ -196,12 +196,107 @@ static HRESULT CDECL wmp_encoder_write_lines(struct encoder *iface, BYTE *data, 
     return S_OK;
 }
 
+static const struct
+{
+    USHORT tag;
+    SIZE_T field;
+}
+wmp_ascii_tags[] =
+{
+    {0x010d, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarDocumentName)},
+    {0x010e, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarImageDescription)},
+    {0x010f, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarCameraMake)},
+    {0x0110, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarCameraModel)},
+    {0x011d, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarPageName)},
+    {0x0131, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarSoftware)},
+    {0x0132, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarDateTime)},
+    {0x013b, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarArtist)},
+    {0x013c, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarHostComputer)},
+    {0x8298, FIELD_OFFSET(DESCRIPTIVEMETADATA, pvarCopyright)},
+};
+
+static USHORT wmp_ifd_short(const BYTE *data)
+{
+    return data[0] | (data[1] << 8);
+}
+
+static ULONG wmp_ifd_long(const BYTE *data)
+{
+    return data[0] | (data[1] << 8) | (data[2] << 16) | ((ULONG)data[3] << 24);
+}
+
+static void free_wmp_descriptive_metadata(DESCRIPTIVEMETADATA *desc)
+{
+    UINT i;
+    for (i = 0; i < ARRAY_SIZE(wmp_ascii_tags); ++i)
+    {
+        DPKPROPVARIANT *var = (DPKPROPVARIANT *)((BYTE *)desc + wmp_ascii_tags[i].field);
+        if (var->vt == DPKVT_LPSTR) free(var->VT.pszVal);
+        var->vt = DPKVT_EMPTY;
+    }
+}
+
+static HRESULT wmp_ifd_entry_to_descriptive(const BYTE *data, UINT size, const BYTE *entry, DESCRIPTIVEMETADATA *desc)
+{
+    USHORT tag = wmp_ifd_short(entry), type = wmp_ifd_short(entry + 2);
+    ULONG count = wmp_ifd_long(entry + 4), offset;
+    const BYTE *value = entry + 8;
+    DPKPROPVARIANT *var;
+    UINT i;
+
+    if (tag == 0x4746 || tag == 0x4749)
+    {
+        if (type != 3 || count != 1) return WINCODEC_ERR_UNEXPECTEDMETADATATYPE;
+        var = tag == 0x4746 ? &desc->pvarRatingStars : &desc->pvarRatingValue;
+        var->vt = DPKVT_UI2;
+        var->VT.uiVal = wmp_ifd_short(value);
+        return S_OK;
+    }
+    for (i = 0; i < ARRAY_SIZE(wmp_ascii_tags); ++i) if (wmp_ascii_tags[i].tag == tag) break;
+    /* TODO: other tags of a WMP frame IFD (page number, caption, XMP, IPTC) are not written. */
+    if (i == ARRAY_SIZE(wmp_ascii_tags)) return S_OK;
+    if (type != 2) return WINCODEC_ERR_UNEXPECTEDMETADATATYPE;
+    if (count > 4)
+    {
+        offset = wmp_ifd_long(value);
+        if (offset > size || count > size - offset) return WINCODEC_ERR_BADMETADATAHEADER;
+        value = data + offset;
+    }
+    var = (DPKPROPVARIANT *)((BYTE *)desc + wmp_ascii_tags[i].field);
+    if (var->vt != DPKVT_EMPTY) return WINCODEC_ERR_BADMETADATAHEADER;
+    if (!(var->VT.pszVal = malloc((SIZE_T)count + 1))) return E_OUTOFMEMORY;
+    memcpy(var->VT.pszVal, value, count);
+    var->VT.pszVal[count] = 0;
+    var->vt = DPKVT_LPSTR;
+    return S_OK;
+}
+
+static HRESULT wmp_parse_frame_ifd(const BYTE *data, UINT size, DESCRIPTIVEMETADATA *desc, BOOL *present)
+{
+    USHORT entries, i;
+    HRESULT hr = S_OK;
+
+    *present = FALSE;
+    if (size < 2) return WINCODEC_ERR_BADMETADATAHEADER;
+    entries = wmp_ifd_short(data);
+    if (2 + 12 * (ULONG)entries > size) return WINCODEC_ERR_BADMETADATAHEADER;
+    for (i = 0; SUCCEEDED(hr) && i < entries; ++i)
+        hr = wmp_ifd_entry_to_descriptive(data, size, data + 2 + 12 * i, desc);
+    for (i = 0; SUCCEEDED(hr) && i < ARRAY_SIZE(wmp_ascii_tags); ++i)
+        if (((DPKPROPVARIANT *)((BYTE *)desc + wmp_ascii_tags[i].field))->vt != DPKVT_EMPTY) *present = TRUE;
+    if (desc->pvarRatingStars.vt != DPKVT_EMPTY || desc->pvarRatingValue.vt != DPKVT_EMPTY) *present = TRUE;
+    return hr;
+}
+
 static HRESULT CDECL wmp_encoder_commit_frame(struct encoder *iface,
         const struct encoder_metadata *metadata, UINT count)
 {
     struct wmp_encoder *encoder = CONTAINING_RECORD(iface, struct wmp_encoder, iface);
     CWMIStrCodecParam parameters = {0};
     PKPixelInfo info = {0};
+    DESCRIPTIVEMETADATA desc = {{0}};
+    BOOL has_desc = FALSE;
+    HRESULT hr = S_OK;
     ERR error;
     UINT i, j;
 
@@ -209,13 +304,22 @@ static HRESULT CDECL wmp_encoder_commit_frame(struct encoder *iface,
     for (i = 0; i < count; ++i)
     {
         if (!IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatExif) &&
-                !IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatGps))
+                !IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatGps) &&
+                !IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatIfd))
             return WINCODEC_ERR_UNSUPPORTEDOPERATION;
         for (j = 0; j < i; ++j)
             if (IsEqualGUID(&metadata[i].format, &metadata[j].format))
                 return WINCODEC_ERR_UNSUPPORTEDOPERATION;
     }
     if (encoder->lines != encoder->frame.height) return WINCODEC_ERR_WRONGSTATE;
+    for (i = 0; SUCCEEDED(hr) && i < count; ++i)
+        if (IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatIfd))
+            hr = wmp_parse_frame_ifd(metadata[i].data, metadata[i].size, &desc, &has_desc);
+    if (FAILED(hr))
+    {
+        free_wmp_descriptive_metadata(&desc);
+        return hr;
+    }
     error = PKImageEncode_Create_WMP(&encoder->codec);
     if (error) return encoder->result = wmp_result(&encoder->stream, error);
     encoder->codec->pStream = &encoder->stream.iface;
@@ -236,13 +340,14 @@ static HRESULT CDECL wmp_encoder_commit_frame(struct encoder *iface,
     if (!error) error = encoder->codec->SetSize(encoder->codec, encoder->frame.width, encoder->frame.height);
     if (!error) error = encoder->codec->SetResolution(encoder->codec,
             encoder->frame.dpix ? encoder->frame.dpix : 96, encoder->frame.dpiy ? encoder->frame.dpiy : 96);
+    if (!error && has_desc) error = encoder->codec->SetDescriptiveMetadata(encoder->codec, &desc);
+    free_wmp_descriptive_metadata(&desc);
     for (i = 0; !error && i < count; ++i)
     {
         if (IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatExif))
             error = PKImageEncode_SetEXIFMetadata_WMP(encoder->codec, metadata[i].data, metadata[i].size);
         else if (IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatGps))
             error = PKImageEncode_SetGPSInfoMetadata_WMP(encoder->codec, metadata[i].data, metadata[i].size);
-        else error = WMP_errUnsupportedFormat;
     }
     if (!error) error = encoder->codec->WritePixels(encoder->codec,
             encoder->frame.height, encoder->pixels, encoder->stride);
@@ -293,7 +398,21 @@ struct wmp_decoder
     BYTE *pixels;
     UINT stride;
     HRESULT result;
+    ULONG ifd_offset;
 };
+
+static HRESULT read_wmp_ifd_offset(IStream *stream, ULONG *offset)
+{
+    BYTE header[8];
+    ULONG read;
+    HRESULT hr;
+
+    hr = stream_seek(stream, 0, STREAM_SEEK_SET, NULL);
+    if (SUCCEEDED(hr)) hr = stream_read(stream, header, sizeof(header), &read);
+    if (SUCCEEDED(hr) && read != sizeof(header)) hr = WINCODEC_ERR_BADIMAGE;
+    if (SUCCEEDED(hr)) *offset = wmp_ifd_long(header + 4);
+    return hr;
+}
 
 static HRESULT CDECL wmp_decoder_initialize(struct decoder *iface, IStream *stream, struct decoder_stat *stat)
 {
@@ -308,7 +427,8 @@ static HRESULT CDECL wmp_decoder_initialize(struct decoder *iface, IStream *stre
     if (decoder->codec) decoder->codec->Release(&decoder->codec);
     initialize_wmp_stream(&decoder->stream, stream);
     decoder->result = S_OK;
-    hr = stream_seek(stream, 0, STREAM_SEEK_SET, NULL);
+    hr = read_wmp_ifd_offset(stream, &decoder->ifd_offset);
+    if (SUCCEEDED(hr)) hr = stream_seek(stream, 0, STREAM_SEEK_SET, NULL);
     if (FAILED(hr)) return hr;
     error = PKImageDecode_Create_WMP(&decoder->codec);
     if (!error) error = decoder->codec->Initialize(decoder->codec, &decoder->stream.iface);
@@ -405,28 +525,16 @@ static HRESULT CDECL wmp_decoder_get_metadata(struct decoder *iface, UINT frame,
         UINT *count, struct decoder_block **blocks)
 {
     struct wmp_decoder *decoder = CONTAINING_RECORD(iface, struct wmp_decoder, iface);
-    WmpDEMisc *metadata = &decoder->codec->WMP.wmiDEMisc;
     struct decoder_block *result;
-    UINT used = 0;
     if (frame) return WINCODEC_ERR_FRAMEMISSING;
-    result = calloc(2, sizeof(*result));
+    result = calloc(1, sizeof(*result));
     if (!result) return E_OUTOFMEMORY;
-    if (metadata->uEXIFMetadataOffset)
-    {
-        result[used].offset = metadata->uEXIFMetadataOffset;
-        result[used].reader_clsid = CLSID_WICExifMetadataReader;
-        ++used;
-    }
-    if (metadata->uGPSInfoMetadataOffset)
-    {
-        result[used].offset = metadata->uGPSInfoMetadataOffset;
-        result[used].reader_clsid = CLSID_WICGpsMetadataReader;
-        ++used;
-    }
-    *count = used;
-    *blocks = result;
-    while (used--) result[used].options = DECODER_BLOCK_FULL_STREAM | DECODER_BLOCK_READER_CLSID |
+    result->offset = decoder->ifd_offset;
+    result->reader_clsid = CLSID_WICIfdMetadataReader;
+    result->options = DECODER_BLOCK_FULL_STREAM | DECODER_BLOCK_READER_CLSID |
             WICPersistOptionLittleEndian | WICPersistOptionNoCacheStream;
+    *count = decoder->ifd_offset ? 1 : 0;
+    *blocks = result;
     return S_OK;
 }
 
