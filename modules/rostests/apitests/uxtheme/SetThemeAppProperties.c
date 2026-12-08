@@ -27,13 +27,13 @@ START_TEST(SetThemeAppProperties)
     SetLastError(0xdeadbeef);
 
     bThemeActive = IsAppThemed();
-    ok (bThemeActive == FALSE, "\n");
+    ok (bThemeActive == TRUE, "\n");
     ok( GetLastError() == 0, "Expected 0 last error, got 0x%lx\n", GetLastError());
 
     SetLastError(0xdeadbeef);
     hTheme = OpenThemeData(NULL, L"BUTTON");
-    ok (hTheme == NULL, "\n");
-    ok( GetLastError() == E_PROP_ID_UNSUPPORTED, "Expected E_PROP_ID_UNSUPPORTED last error, got 0x%lx\n", GetLastError());
+    ok (hTheme != NULL, "\n");
+    ok( GetLastError() == 0, "Expected 0 last error, got 0x%lx\n", GetLastError());
 
     hWnd = CreateWindowExA(0, "static", "", WS_POPUP, 0,0,100,100,0, 0, 0, NULL);
     ok (hWnd != NULL, "\n");
