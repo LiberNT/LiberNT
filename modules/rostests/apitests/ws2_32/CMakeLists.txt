@@ -47,6 +47,7 @@ list(APPEND SOURCE
     tcp_keepalive.c
     tcp_nodelay.c
     udp_connreset.c
+    udp_firstsend.c
     udp_queue.c
     udp_quic.c
     WSAAsync.c
