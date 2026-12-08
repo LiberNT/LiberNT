@@ -45,12 +45,12 @@ static CLOSESPOOLFILEHANDLE fpCloseSpoolFileHandle;
 static COMMITSPOOLDATA fpCommitSpoolData;
 //static fpConnectToLd64In32Server;
 static DOCUMENTEVENT fpDocumentEvent;
-static DOCUMENTPROPERTIESW fpDocumentPropertiesW;
+DOCUMENTPROPERTIESW fpDocumentPropertiesW;
 static ENDDOCPRINTER fpEndDocPrinter;
 static ENDPAGEPRINTER fpEndPagePrinter;
 static GETSPOOLFILEHANDLE fpGetSpoolFileHandle;
 static GETPRINTERW fpGetPrinterW;
-static GETPRINTERDRIVERW fpGetPrinterDriverW;
+GETPRINTERDRIVERW fpGetPrinterDriverW;
 static ISVALIDDEVMODEW fpIsValidDevmodeW;
 OPENPRINTERW fpOpenPrinterW;
 static QUERYSPOOLMODE fpQuerySpoolMode;
@@ -911,24 +911,6 @@ GdiPlayPrivatePageEMF(HANDLE SpoolFileHandle,
     UNIMPLEMENTED;
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return 0;
-}
-
-/*
- * @unimplemented
- */
-BOOL
-WINAPI
-GdiPrinterThunk(
-    IN HUMPD humpd,
-    DWORD *status,
-    DWORD unuse)
-{
-    /* FIXME figout the protypes, the HUMPD are a STRUCT or COM object */
-    /* status contain some form of return value that being save, what it is I do not known */
-    /* unsue seam have zero effect, what it is for I do not known */
-
-    // ? return NtGdiSetPUMPDOBJ(humpd->0x10,TRUE, humpd, ?) <- blackbox, OpenRCE info, and api hooks for anylaysing;
-    return FALSE;
 }
 
 /*

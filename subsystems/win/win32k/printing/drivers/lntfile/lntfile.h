@@ -50,3 +50,33 @@ LntFileFindPaper(WORD wPaperSize)
 
     return NULL;
 }
+
+#define LNTFILE_DM_HAS(pdm, field) \
+    ((DWORD)(pdm)->dmSize >= FIELD_OFFSET(DEVMODEW, field) + sizeof((pdm)->field))
+
+static inline const LNTFILE_PAPER*
+LntFileDefaultPaper(VOID)
+{
+    WCHAR wszPaper[8];
+    WORD wPaperSize = DMPAPER_LETTER;
+
+    if (GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_IPAPERSIZE, wszPaper, ARRAYSIZE(wszPaper)))
+    {
+        switch (_wtoi(wszPaper))
+        {
+            case 5:
+                wPaperSize = DMPAPER_LEGAL;
+                break;
+
+            case 8:
+                wPaperSize = DMPAPER_A3;
+                break;
+
+            case 9:
+                wPaperSize = DMPAPER_A4;
+                break;
+        }
+    }
+
+    return LntFileFindPaper(wPaperSize);
+}

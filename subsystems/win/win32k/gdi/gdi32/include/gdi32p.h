@@ -208,6 +208,8 @@ typedef DWORD (WINAPI *QUERYREMOTEFONTS) (DWORD,DWORD,DWORD);
 
 extern CLOSEPRINTER fpClosePrinter;
 extern OPENPRINTERW fpOpenPrinterW;
+extern DOCUMENTPROPERTIESW fpDocumentPropertiesW;
+extern GETPRINTERDRIVERW fpGetPrinterDriverW;
 extern HANDLE hProcessHeap;
 
 /* FUNCTIONS *****************************************************************/
@@ -401,6 +403,20 @@ HGDIOBJ FASTCALL hGetPEBHandle(HANDLECACHETYPE,COLORREF);
 int FASTCALL DocumentEventEx(PVOID,HANDLE,HDC,int,ULONG,PVOID,ULONG,PVOID);
 BOOL FASTCALL EndPagePrinterEx(PVOID,HANDLE);
 BOOL FASTCALL LoadTheSpoolerDrv(VOID);
+
+HDC
+WINAPI
+UMPD_hCreatePrinterDC(
+    _In_ PUNICODE_STRING pustrDevice,
+    _In_opt_ LPCWSTR pwszOutput,
+    _In_opt_ PDEVMODEW pdmInit,
+    _In_ ULONG iType);
+
+BOOL
+WINAPI
+UMPD_bDeletePrinterDC(
+    _In_ HDC hdc,
+    _In_ PLDC pldc);
 
 FORCEINLINE
 PVOID
