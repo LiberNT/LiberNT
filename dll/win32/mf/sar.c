@@ -45,6 +45,8 @@ enum audio_renderer_flags
 };
 
 #define SAR_PREROLL_DURATION 2000000
+#define SAR_SLOWEST_RATE 0.125f
+#define SAR_FASTEST_RATE 8.0f
 
 enum queued_object_type
 {
@@ -84,6 +86,7 @@ struct audio_renderer
     IMFSimpleAudioVolume IMFSimpleAudioVolume_iface;
     IMFAudioStreamVolume IMFAudioStreamVolume_iface;
     IMFAudioPolicy IMFAudioPolicy_iface;
+    IMFRateSupport IMFRateSupport_iface;
     IMFPresentationTimeSource IMFPresentationTimeSource_iface;
     IMFAsyncCallback render_callback;
     LONG refcount;
@@ -162,6 +165,11 @@ static struct audio_renderer *impl_from_IMFMediaEventGenerator(IMFMediaEventGene
     return CONTAINING_RECORD(iface, struct audio_renderer, IMFMediaEventGenerator_iface);
 }
 
+static struct audio_renderer *impl_from_IMFRateSupport(IMFRateSupport *iface)
+{
+    return CONTAINING_RECORD(iface, struct audio_renderer, IMFRateSupport_iface);
+}
+
 static struct audio_renderer *impl_from_stream_IMFGetService(IMFGetService *iface)
 {
     return CONTAINING_RECORD(iface, struct audio_renderer, stream_get_service_iface);
@@ -237,6 +245,10 @@ static HRESULT WINAPI audio_renderer_sink_QueryInterface(IMFMediaSink *iface, RE
     else if (IsEqualIID(riid, &IID_IMFPresentationTimeSource))
     {
         *obj = &renderer->IMFPresentationTimeSource_iface;
+    }
+    else if (IsEqualIID(riid, &IID_IMFRateSupport))
+    {
+        *obj = &renderer->IMFRateSupport_iface;
     }
     else
     {
@@ -973,6 +985,10 @@ static HRESULT WINAPI audio_renderer_get_service_GetService(IMFGetService *iface
     {
         *obj = &renderer->IMFAudioPolicy_iface;
     }
+    else if (IsEqualGUID(service, &MF_RATE_CONTROL_SERVICE) && IsEqualIID(riid, &IID_IMFRateSupport))
+    {
+        *obj = &renderer->IMFRateSupport_iface;
+    }
     else
         FIXME("Unsupported service %s, interface %s.\n", debugstr_guid(service), debugstr_guid(riid));
 
@@ -988,6 +1004,112 @@ static const IMFGetServiceVtbl audio_renderer_get_service_vtbl =
     audio_renderer_get_service_AddRef,
     audio_renderer_get_service_Release,
     audio_renderer_get_service_GetService,
+};
+
+static HRESULT WINAPI audio_renderer_rate_support_QueryInterface(IMFRateSupport *iface, REFIID riid, void **obj)
+{
+    struct audio_renderer *renderer = impl_from_IMFRateSupport(iface);
+    return IMFMediaSink_QueryInterface(&renderer->IMFMediaSink_iface, riid, obj);
+}
+
+static ULONG WINAPI audio_renderer_rate_support_AddRef(IMFRateSupport *iface)
+{
+    struct audio_renderer *renderer = impl_from_IMFRateSupport(iface);
+    return IMFMediaSink_AddRef(&renderer->IMFMediaSink_iface);
+}
+
+static ULONG WINAPI audio_renderer_rate_support_Release(IMFRateSupport *iface)
+{
+    struct audio_renderer *renderer = impl_from_IMFRateSupport(iface);
+    return IMFMediaSink_Release(&renderer->IMFMediaSink_iface);
+}
+
+static HRESULT audio_renderer_get_rate_limit(struct audio_renderer *renderer, float limit, MFRATE_DIRECTION direction,
+        float *rate)
+{
+    HRESULT hr;
+
+    if (!rate)
+        return E_POINTER;
+
+    EnterCriticalSection(&renderer->cs);
+    if (renderer->flags & SAR_SHUT_DOWN)
+        hr = MF_E_SHUTDOWN;
+    else if (!renderer->current_media_type)
+        hr = MF_E_NOT_INITIALIZED;
+    else
+    {
+        /* TODO: rate limits configured under the SAR platform registry key are not read */
+        *rate = direction == MFRATE_FORWARD ? limit : -limit;
+        hr = S_OK;
+    }
+    LeaveCriticalSection(&renderer->cs);
+
+    return hr;
+}
+
+static HRESULT WINAPI audio_renderer_rate_support_GetSlowestRate(IMFRateSupport *iface, MFRATE_DIRECTION direction,
+        BOOL thin, float *rate)
+{
+    struct audio_renderer *renderer = impl_from_IMFRateSupport(iface);
+
+    TRACE("%p, %d, %d, %p.\n", iface, direction, thin, rate);
+
+    return audio_renderer_get_rate_limit(renderer, SAR_SLOWEST_RATE, direction, rate);
+}
+
+static HRESULT WINAPI audio_renderer_rate_support_GetFastestRate(IMFRateSupport *iface, MFRATE_DIRECTION direction,
+        BOOL thin, float *rate)
+{
+    struct audio_renderer *renderer = impl_from_IMFRateSupport(iface);
+
+    TRACE("%p, %d, %d, %p.\n", iface, direction, thin, rate);
+
+    return audio_renderer_get_rate_limit(renderer, SAR_FASTEST_RATE, direction, rate);
+}
+
+static HRESULT WINAPI audio_renderer_rate_support_IsRateSupported(IMFRateSupport *iface, BOOL thin, float rate,
+        float *nearest_rate)
+{
+    struct audio_renderer *renderer = impl_from_IMFRateSupport(iface);
+    float nearest = rate, magnitude = rate < 0.0f ? -rate : rate;
+    HRESULT hr = S_OK;
+
+    TRACE("%p, %d, %f, %p.\n", iface, thin, rate, nearest_rate);
+
+    EnterCriticalSection(&renderer->cs);
+    if (renderer->flags & SAR_SHUT_DOWN)
+        hr = MF_E_SHUTDOWN;
+    else if (rate == 0.0f)
+        hr = S_OK;
+    else if (!renderer->current_media_type)
+        hr = MF_E_NOT_INITIALIZED;
+    else if (magnitude > SAR_FASTEST_RATE)
+    {
+        nearest = rate < 0.0f ? -SAR_FASTEST_RATE : SAR_FASTEST_RATE;
+        hr = MF_E_UNSUPPORTED_RATE;
+    }
+    else if (magnitude < SAR_SLOWEST_RATE)
+    {
+        nearest = rate < 0.0f ? -SAR_SLOWEST_RATE : SAR_SLOWEST_RATE;
+        hr = MF_E_UNSUPPORTED_RATE;
+    }
+    LeaveCriticalSection(&renderer->cs);
+
+    if (nearest_rate)
+        *nearest_rate = nearest;
+
+    return hr;
+}
+
+static const IMFRateSupportVtbl audio_renderer_rate_support_vtbl =
+{
+    audio_renderer_rate_support_QueryInterface,
+    audio_renderer_rate_support_AddRef,
+    audio_renderer_rate_support_Release,
+    audio_renderer_rate_support_GetSlowestRate,
+    audio_renderer_rate_support_GetFastestRate,
+    audio_renderer_rate_support_IsRateSupported,
 };
 
 static HRESULT WINAPI audio_renderer_stream_get_service_QueryInterface(IMFGetService *iface, REFIID riid, void **obj)
@@ -2386,6 +2508,7 @@ static HRESULT sar_create_object(IMFAttributes *attributes, void *user_context, 
     renderer->IMFMediaEventGenerator_iface.lpVtbl = &audio_renderer_events_vtbl;
     renderer->IMFGetService_iface.lpVtbl = &audio_renderer_get_service_vtbl;
     renderer->stream_get_service_iface.lpVtbl = &audio_renderer_stream_get_service_vtbl;
+    renderer->IMFRateSupport_iface.lpVtbl = &audio_renderer_rate_support_vtbl;
     renderer->IMFSimpleAudioVolume_iface.lpVtbl = &audio_renderer_simple_volume_vtbl;
     renderer->IMFAudioStreamVolume_iface.lpVtbl = &audio_renderer_stream_volume_vtbl;
     renderer->IMFAudioPolicy_iface.lpVtbl = &audio_renderer_policy_vtbl;
