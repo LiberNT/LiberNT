@@ -227,6 +227,10 @@ DWORD schan_imp_enabled_protocols(void)
     TRACE("MBEDTLS schan_imp_enabled_protocols()\n");
 
     return 0
+#ifdef MBEDTLS_SSL_PROTO_TLS1_LEGACY
+        | SP_PROT_TLS1_0_CLIENT | SP_PROT_TLS1_0_SERVER
+        | SP_PROT_TLS1_1_CLIENT | SP_PROT_TLS1_1_SERVER
+#endif
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
         | SP_PROT_TLS1_2_CLIENT | SP_PROT_TLS1_2_SERVER
 #endif
@@ -241,12 +245,49 @@ static void schan_imp_debug(void *ctx, int level, const char *file, int line, co
     WARN("MBEDTLS schan_imp_debug: %s:%04d: %s\n", file, line, str);
 }
 
+static const struct
+{
+    DWORD client;
+    DWORD server;
+    mbedtls_ssl_protocol_version version;
+}
+schan_protocol_versions[] =
+{
+    { SP_PROT_TLS1_0_CLIENT, SP_PROT_TLS1_0_SERVER, MBEDTLS_SSL_VERSION_TLS1_0 },
+    { SP_PROT_TLS1_1_CLIENT, SP_PROT_TLS1_1_SERVER, MBEDTLS_SSL_VERSION_TLS1_1 },
+    { SP_PROT_TLS1_2_CLIENT, SP_PROT_TLS1_2_SERVER, MBEDTLS_SSL_VERSION_TLS1_2 },
+    { SP_PROT_TLS1_3_CLIENT, SP_PROT_TLS1_3_SERVER, MBEDTLS_SSL_VERSION_TLS1_3 },
+};
+
+static void schan_set_version_range(mbedtls_ssl_config *conf, DWORD enabled_protocols, BOOL server)
+{
+    mbedtls_ssl_protocol_version min_version = MBEDTLS_SSL_VERSION_UNKNOWN;
+    mbedtls_ssl_protocol_version max_version = MBEDTLS_SSL_VERSION_UNKNOWN;
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(schan_protocol_versions); i++)
+    {
+        DWORD flag = server ? schan_protocol_versions[i].server : schan_protocol_versions[i].client;
+
+        if (!(enabled_protocols & flag))
+            continue;
+        if (min_version == MBEDTLS_SSL_VERSION_UNKNOWN)
+            min_version = schan_protocol_versions[i].version;
+        max_version = schan_protocol_versions[i].version;
+    }
+
+    if (min_version == MBEDTLS_SSL_VERSION_UNKNOWN)
+        return;
+
+    /* FIXME: a disabled version between two enabled ones is still negotiable */
+    mbedtls_ssl_conf_min_tls_version(conf, min_version);
+    mbedtls_ssl_conf_max_tls_version(conf, max_version);
+}
+
 BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cred)
 {
     MBEDTLS_SESSION *s;
     BOOL server = !!(cred->credential_use & SECPKG_CRED_INBOUND);
-    DWORD tls12 = server ? SP_PROT_TLS1_2_SERVER : SP_PROT_TLS1_2_CLIENT;
-    DWORD tls13 = server ? SP_PROT_TLS1_3_SERVER : SP_PROT_TLS1_3_CLIENT;
 
     if (psa_crypto_init() != PSA_SUCCESS)
     {
@@ -287,13 +328,7 @@ BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cre
     mbedtls_ssl_conf_endpoint(&s->conf,   (cred->credential_use & SECPKG_CRED_INBOUND) ? MBEDTLS_SSL_IS_SERVER :
                                                                                          MBEDTLS_SSL_IS_CLIENT);
 
-    if (cred->enabled_protocols & (tls12 | tls13))
-    {
-        mbedtls_ssl_conf_min_tls_version(&s->conf, (cred->enabled_protocols & tls12) ? MBEDTLS_SSL_VERSION_TLS1_2 :
-                                                                                       MBEDTLS_SSL_VERSION_TLS1_3);
-        mbedtls_ssl_conf_max_tls_version(&s->conf, (cred->enabled_protocols & tls13) ? MBEDTLS_SSL_VERSION_TLS1_3 :
-                                                                                       MBEDTLS_SSL_VERSION_TLS1_2);
-    }
+    schan_set_version_range(&s->conf, cred->enabled_protocols, server);
 
     if (!(cred->credential_use & SECPKG_CRED_INBOUND))
         mbedtls_ssl_conf_renegotiation(&s->conf, MBEDTLS_SSL_RENEGOTIATION_ENABLED);
@@ -476,6 +511,14 @@ static DWORD schannel_get_protocol(const mbedtls_ssl_context *ssl, const mbedtls
 
     switch (mbedtls_ssl_get_version_number(ssl))
     {
+        case MBEDTLS_SSL_VERSION_TLS1_0:
+            return (mbedtls_ssl_conf_get_endpoint(conf) == MBEDTLS_SSL_IS_CLIENT) ? SP_PROT_TLS1_0_CLIENT :
+                                                                                    SP_PROT_TLS1_0_SERVER;
+
+        case MBEDTLS_SSL_VERSION_TLS1_1:
+            return (mbedtls_ssl_conf_get_endpoint(conf) == MBEDTLS_SSL_IS_CLIENT) ? SP_PROT_TLS1_1_CLIENT :
+                                                                                    SP_PROT_TLS1_1_SERVER;
+
         case MBEDTLS_SSL_VERSION_TLS1_2:
             return (mbedtls_ssl_conf_get_endpoint(conf) == MBEDTLS_SSL_IS_CLIENT) ? SP_PROT_TLS1_2_CLIENT :
                                                                                     SP_PROT_TLS1_2_SERVER;
@@ -655,7 +698,8 @@ static unsigned int schan_imp_get_record_iv_size(schan_imp_session session)
     const mbedtls_ssl_ciphersuite_t *ssl_cipher_suite;
     const mbedtls_cipher_info_t *cipher_info;
 
-    if (mbedtls_ssl_get_version_number(&s->ssl) != MBEDTLS_SSL_VERSION_TLS1_2)
+    if (mbedtls_ssl_get_version_number(&s->ssl) != MBEDTLS_SSL_VERSION_TLS1_2 &&
+        mbedtls_ssl_get_version_number(&s->ssl) != MBEDTLS_SSL_VERSION_TLS1_1)
         return 0;
 
     ssl_cipher_suite = mbedtls_ssl_ciphersuite_from_id(mbedtls_ssl_get_ciphersuite_id_from_ssl(&s->ssl));
