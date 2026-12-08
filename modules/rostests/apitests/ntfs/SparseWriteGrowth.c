@@ -22,15 +22,14 @@ SparsePatternByte(ULONG PieceIndex, ULONG ByteIndex)
 }
 
 static BOOL
-SparseTestPath(PWCHAR Path, DWORD Count)
+SparseTestTempDir(PWCHAR TempPath, DWORD Count)
 {
-    WCHAR TempPath[MAX_PATH];
     WCHAR VolumePath[MAX_PATH];
     WCHAR FileSystem[MAX_PATH];
     DWORD Length;
 
-    Length = GetTempPathW(ARRAYSIZE(TempPath), TempPath);
-    if (Length == 0 || Length >= ARRAYSIZE(TempPath))
+    Length = GetTempPathW(Count, TempPath);
+    if (Length == 0 || Length >= Count)
     {
         skip("GetTempPathW failed: %lu\n", GetLastError());
         return FALSE;
@@ -47,11 +46,12 @@ SparseTestPath(PWCHAR Path, DWORD Count)
         skip("Temporary volume %ls is %ls, not NTFS\n", VolumePath, FileSystem);
         return FALSE;
     }
-    return SUCCEEDED(StringCchPrintfW(Path, Count, L"%ssparse-write-growth.bin", TempPath));
+    return TRUE;
 }
 
 START_TEST(SparseWriteGrowth)
 {
+    WCHAR TempPath[MAX_PATH];
     WCHAR Path[MAX_PATH];
     HANDLE File;
     ULONGLONG Offset;
@@ -62,15 +62,35 @@ START_TEST(SparseWriteGrowth)
     ULONG PieceIndex;
     ULONG ByteIndex;
     ULONG FailedPiece;
+    ULONG Attempt;
     BOOL SizeResult;
     BOOL Result;
 
-    if (!SparseTestPath(Path, ARRAYSIZE(Path)))
+    if (!SparseTestTempDir(TempPath, ARRAYSIZE(TempPath)))
         return;
 
-    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-                       FILE_ATTRIBUTE_NORMAL, NULL);
-    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed: %lu\n", GetLastError());
+    /* CREATE_NEW must fail rather than turn a name collision into foreign data loss. */
+    File = INVALID_HANDLE_VALUE;
+    for (Attempt = 0; Attempt < 8 && File == INVALID_HANDLE_VALUE; Attempt++)
+    {
+        if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path),
+                                    L"%ssparse-write-growth-%lu-%lu-%lu.bin",
+                                    TempPath, GetCurrentProcessId(), GetTickCount(), Attempt)))
+            return;
+        File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+        if (File == INVALID_HANDLE_VALUE)
+        {
+            DWORD CreateError = GetLastError();
+
+            if (CreateError != ERROR_FILE_EXISTS)
+            {
+                ok(FALSE, "CreateFileW failed: %lu\n", CreateError);
+                return;
+            }
+        }
+    }
+    ok(File != INVALID_HANDLE_VALUE, "Cannot create a unique test file\n");
     if (File == INVALID_HANDLE_VALUE)
         return;
 
