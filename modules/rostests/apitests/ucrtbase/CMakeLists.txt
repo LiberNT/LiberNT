@@ -52,6 +52,7 @@ list(APPEND SOURCE
     math_norm.c
     stdlib_abs.c
     stdlib_div.c
+    stdlib_rand.c
     rand.c
     mbstring_ncopy.c
     mbstring_plainncopy.c
