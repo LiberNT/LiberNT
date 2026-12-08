@@ -1604,6 +1604,41 @@ static void TestKoreanGregorianCalendarPictures(void)
     }
 }
 
+static void TestKoreanDangiCalendarData(void)
+{
+    static const WCHAR *const Locales[] = {L"ko-KR", L"ko"};
+    static const struct
+    {
+        CALTYPE Field;
+        const WCHAR *Expected;
+    } Dangi[] =
+    {
+        {CAL_SERASTRING, L"\xb2e8\xae30"},
+        {CAL_SABBREVERASTRING, L"\xb2e8\xae30"},
+        {CAL_SCALNAME, L"\xb2e8\xae30"},
+        {CAL_SSHORTDATE, L"gg yyyy-MM-dd"},
+        {CAL_SLONGDATE, L"gg yyyy'\xb144' M'\xc6d4' d'\xc77c' dddd"},
+        {CAL_SYEARMONTH, L"gg yyyy'\xb144' M'\xc6d4'"},
+        {CAL_SMONTHDAY, L"M'\xc6d4' d'\xc77c'"},
+    };
+    WCHAR Value[128];
+    unsigned int i, j;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetCalendarInfoEx(Locales[i], CAL_GREGORIAN, NULL, CAL_SCALNAME, Value, ARRAYSIZE(Value), NULL);
+        ok(Size > 0 && !wcscmp(Value, L"\xc11c\xae30(\xd55c\xae00)"),
+           "Korean Gregorian calendar name %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        for (j = 0; j < ARRAYSIZE(Dangi); ++j)
+        {
+            Size = GetCalendarInfoEx(Locales[i], CAL_KOREA, NULL, Dangi[j].Field, Value, ARRAYSIZE(Value), NULL);
+            ok(Size == wcslen(Dangi[j].Expected) + 1 && !wcscmp(Value, Dangi[j].Expected),
+               "Dangi field %u/%u returned %d and %s.\n", i, j, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        }
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1666,6 +1701,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestKoreanDangiCalendarData();
     TestKoreanGregorianCalendarPictures();
     TestLocalizedGregorianEraPictures();
     TestLocalizedGregorianEraLabels();
