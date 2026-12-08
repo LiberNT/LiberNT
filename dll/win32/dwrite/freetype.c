@@ -1198,11 +1198,14 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
 {
     BOOL cff_downsampled = use_cff_downsampled_origin(params->rounding, params->glyph_image_formats, transformed);
     BOOL cff_symmetric = darkening >= 0 && !grid.downsampled;
+    BOOL cff_cleartype = params->rounding == DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC &&
+            (params->glyph_image_formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !transformed && !params->gridfit;
     BOOL apply_x_phase = cff_downsampled || cff_symmetric;
-    BOOL apply_y_phase = (cff_downsampled && !params->gridfit) || cff_symmetric;
+    BOOL apply_y_phase = (cff_downsampled && !params->gridfit) || cff_symmetric || cff_cleartype;
     unsigned int phase_count = cff_symmetric ? 4 : 2;
+    unsigned int vertical_phase_count = cff_cleartype ? grid.vertical : phase_count;
     unsigned int x_phase = apply_x_phase ? params->offset_x * phase_count + 0.5f : 0;
-    unsigned int y_phase = apply_y_phase ? params->offset_y * phase_count + 0.5f : 0;
+    unsigned int y_phase = apply_y_phase ? params->offset_y * vertical_phase_count + 0.5f : 0;
     LONGLONG left, top, right, bottom;
     FT_Outline *outline;
     FT_BBox bbox;
@@ -1229,9 +1232,9 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
         bottom = 64ll * floor_divide(bottom + 32, 64);
     }
     SetRect(params->bbox, floor_divide(left - grid.padding * 64, grid.horizontal * 64) + x_phase / phase_count,
-            floor_divide(top, grid.vertical * 64) + y_phase / phase_count,
+            floor_divide(top, grid.vertical * 64) + y_phase / vertical_phase_count,
             -floor_divide(-right - grid.padding * 64, grid.horizontal * 64) + (x_phase + phase_count - 1) / phase_count,
-            -floor_divide(-bottom, grid.vertical * 64) + (y_phase + phase_count - 1) / phase_count);
+            -floor_divide(-bottom, grid.vertical * 64) + (y_phase + vertical_phase_count - 1) / vertical_phase_count);
     if (darkening > 0 && (grid.downsampled ? !(x_phase & 1) : ((x_phase + 1) & 3) < 2))
         ++params->bbox->right;
     return STATUS_SUCCESS;

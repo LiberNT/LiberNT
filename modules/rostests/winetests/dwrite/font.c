@@ -6174,6 +6174,53 @@ struct cff_grayscale_case
     BYTE alpha;
 };
 
+static void test_cff_cleartype_extents(IDWriteFactory3 *factory, IDWriteFontFace *face)
+{
+    static const struct
+    {
+        UINT32 character;
+        FLOAT emsize;
+        LONG top, bottom;
+    }
+    cases[] =
+    {
+        {0xe000, 16.0f, -8, 0},
+        {0xe000, 24.0f, -11, 0},
+        {0xe001, 28.0f, -12, 0},
+        {0xe001, 32.0f, -14, 0},
+        {0xe000, 40.0f, -17, 0},
+    };
+    const FLOAT advance = 0.0f;
+    DWRITE_GLYPH_RUN run = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    UINT16 glyph = 0;
+    unsigned int i;
+    RECT bounds = {0};
+    HRESULT hr;
+
+    run.fontFace = face;
+    run.glyphCount = 1;
+    run.glyphIndices = &glyph;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        hr = IDWriteFontFace_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "CFF ClearType glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (FAILED(hr) || !glyph) continue;
+        run.fontEmSize = cases[i].emsize;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                0.03125f, -0.36875f, &analysis);
+        ok(hr == S_OK, "CFF ClearType analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1, &bounds);
+        ok(hr == S_OK && bounds.top == cases[i].top && bounds.bottom == cases[i].bottom,
+                "CFF ClearType extent %u returned %#lx, top %ld and bottom %ld, expected %ld and %ld.\n",
+                i, hr, bounds.top, bounds.bottom, cases[i].top, cases[i].bottom);
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+}
+
 static void check_cff_grayscale_darkening(IDWriteFactory3 *factory, DWRITE_FONT_FACE_TYPE type,
         unsigned int resource_id, unsigned int face_index, const struct cff_grayscale_case *cases, unsigned int count)
 {
@@ -6238,6 +6285,8 @@ static void check_cff_grayscale_darkening(IDWriteFactory3 *factory, DWRITE_FONT_
         IDWriteGlyphRunAnalysis_Release(analysis);
     }
 
+    if (type == DWRITE_FONT_FACE_TYPE_CFF)
+        test_cff_cleartype_extents(factory, face);
     IDWriteFontFace_Release(face);
 unregister_loader:
     IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
