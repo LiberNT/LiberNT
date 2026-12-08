@@ -200,6 +200,7 @@ struct queue
     CRITICAL_SECTION cs;
     struct list pending_items;
     DWORD id;
+    BOOL single_threaded_apartment;
     /* Data used for serial queues only. */
     PTP_SIMPLE_CALLBACK finalization_callback;
     DWORD target_queue;
@@ -390,12 +391,25 @@ static BOOL pool_queue_shutdown(struct queue *queue)
     return TRUE;
 }
 
+static void queue_thread_init_com(const struct queue *queue)
+{
+    APTTYPEQUALIFIER qualifier;
+    APTTYPE type;
+
+    if (SUCCEEDED(CoGetApartmentType(&type, &qualifier)) && qualifier != APTTYPEQUALIFIER_IMPLICIT_MTA)
+        return;
+
+    CoInitializeEx(NULL, queue->single_threaded_apartment ? COINIT_APARTMENTTHREADED : COINIT_MULTITHREADED);
+}
+
 static void CALLBACK standard_queue_worker(TP_CALLBACK_INSTANCE *instance, void *context, TP_WORK *work)
 {
     struct work_item *item = context;
     RTWQASYNCRESULT *result = (RTWQASYNCRESULT *)item->result;
 
     TRACE("result object %p.\n", result);
+
+    queue_thread_init_com(item->queue);
 
     /* Submitting from serial queue in reply mode, use different result object acting as receipt token.
        It's submitted to user callback still, but when invoked, special serial queue callback will be used
@@ -689,6 +703,7 @@ static HRESULT grab_queue(DWORD queue_id, struct queue **ret)
         desc.ops = &pool_queue_ops;
         desc.target_queue = 0;
         init_work_queue(&desc, queue);
+        queue->single_threaded_apartment = queue_id == RTWQ_CALLBACK_QUEUE_LONG_FUNCTION;
         LeaveCriticalSection(&queues_section);
         *ret = queue;
         return S_OK;
