@@ -72,6 +72,7 @@ extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_lowio_get_osfhandle(void);
+extern void func_lowio_open_osfhandle(void);
 extern void func_string_token(void);
 extern void func_wstring_token(void);
 extern void func_wstring_token_legacy(void);
@@ -488,6 +489,7 @@ const struct test winetest_testlist[] =
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
     { "lowio_get_osfhandle", func_lowio_get_osfhandle },
+    { "lowio_open_osfhandle", func_lowio_open_osfhandle },
 { "lowio_create", func_lowio_create },
     { "string_token", func_string_token },
     { "wstring_token", func_wstring_token },
