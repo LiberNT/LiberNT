@@ -420,6 +420,7 @@ search_lfind.c
     stdio_position.c
     stdio_word_write.c
     stdio_word_read.c
+    stdio_word_validate.c
     stdio_block_transfer.c
     stdio_character_transfer.c
     stdio_wide_transfer.c
