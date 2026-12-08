@@ -32,6 +32,7 @@ extern void func_tempname_wmktemp(void);
 extern void func_tempname_tempnam(void);
 extern void func_tempname_tmpnam(void);
 extern void func_time_asctime(void);
+extern void func_time_ctime(void);
 extern void func_filetime_utime(void);
 extern void func_filetime_wutime(void);
 extern void func_filetime_futime(void);
@@ -881,6 +882,7 @@ const struct test winetest_testlist[] =
     { "tempname_tempnam", func_tempname_tempnam },
     { "tempname_tmpnam", func_tempname_tmpnam },
     { "time_asctime", func_time_asctime },
+    { "time_ctime", func_time_ctime },
     { "filetime_utime", func_filetime_utime },
     { "filetime_wutime", func_filetime_wutime },
     { "filetime_futime", func_filetime_futime },
