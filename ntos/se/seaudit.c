@@ -435,7 +435,14 @@ SeLocateProcessImageName(
 
     if (Settled == NULL)
     {
-        if (Process->SectionObject == NULL) return STATUS_UNSUCCESSFUL;
+        if (Process->SectionObject == NULL)
+        {
+            Copy = ExAllocatePoolZero(PagedPool, sizeof(*Copy), TAG_SEPA);
+            if (Copy == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+            *pImageFileName = &Copy->Name;
+            return STATUS_SUCCESS;
+        }
 
         FileObject = MmGetFileObjectForSection(Process->SectionObject);
         if (FileObject == NULL) return STATUS_UNSUCCESSFUL;
