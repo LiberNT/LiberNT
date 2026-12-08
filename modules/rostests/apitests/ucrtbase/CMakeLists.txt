@@ -185,6 +185,7 @@ list(APPEND SOURCE
     ../crt/round.c
     memcmp.c
     wstring_casecmp.c
+    wstring_casecmp_locale.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c

@@ -216,6 +216,7 @@ extern void func_mbrtoc32split(void);
 extern void func_round(void);
 extern void func_memcmp(void);
 extern void func_wstring_casecmp(void);
+extern void func_wstring_casecmp_locale(void);
 extern void func_ordinal_compare(void);
 extern void func_strftime_week(void);
 extern void func_scalbn(void);
@@ -547,6 +548,7 @@ const struct test winetest_testlist[] =
     { "round", func_round },
     { "memcmp", func_memcmp },
     { "wstring_casecmp", func_wstring_casecmp },
+    { "wstring_casecmp_locale", func_wstring_casecmp_locale },
     { "ordinal_compare", func_ordinal_compare },
     { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },
