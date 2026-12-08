@@ -11,6 +11,7 @@ list(APPEND SOURCE
     ItemPropertyStores.cpp
     KnownFolderName.cpp
     LocalizedName.cpp
+    AssocUserChoice.cpp
     SHAssocEnumHandlers.cpp
     SHGetDriveMedia.cpp
     DriveBackupAvailability.cpp

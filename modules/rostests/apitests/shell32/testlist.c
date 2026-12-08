@@ -11,6 +11,7 @@ extern void func_ILLoadFromStreamEx(void);
 extern void func_ItemPropertyStores(void);
 extern void func_KnownFolderName(void);
 extern void func_LocalizedName(void);
+extern void func_AssocUserChoice(void);
 extern void func_SHAssocEnumHandlers(void);
 extern void func_SHGetDriveMedia(void);
 extern void func_DriveBackupAvailability(void);
@@ -162,6 +163,7 @@ const struct test winetest_testlist[] =
     { "ItemPropertyStores", func_ItemPropertyStores },
     { "KnownFolderName", func_KnownFolderName },
     { "LocalizedName", func_LocalizedName },
+    { "AssocUserChoice", func_AssocUserChoice },
     { "SHAssocEnumHandlers", func_SHAssocEnumHandlers },
     { "SHGetDriveMedia", func_SHGetDriveMedia },
     { "DriveBackupAvailability", func_DriveBackupAvailability },
