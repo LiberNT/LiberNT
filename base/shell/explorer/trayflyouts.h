@@ -28,6 +28,25 @@ UINT TrayNotifications_GetUnread(VOID);
 VOID TrayNotifications_SetSink(IN HWND hwndSink);
 BOOL TrayNotifications_IsHidden(VOID);
 
+typedef struct _TRAY_NOTIFICATION
+{
+    HWND hWndOwner;
+    UINT uID;
+    HICON hIcon;
+    SYSTEMTIME stTime;
+    WCHAR szApp[128];
+    WCHAR szTitle[64];
+    WCHAR szText[256];
+} TRAY_NOTIFICATION;
+
+UINT TrayNotifications_GetCount(VOID);
+BOOL TrayNotifications_GetItem(IN UINT i, OUT TRAY_NOTIFICATION *pItem);
+VOID TrayNotifications_Remove(IN UINT i, IN BOOL bActivate);
+VOID TrayNotifications_RemoveAll(VOID);
+VOID TrayNotifications_MarkRead(VOID);
+ULONGLONG TrayNotifications_GetHideUntil(VOID);
+VOID TrayNotifications_SetHideUntil(IN ULONGLONG Tick);
+
 VOID TrayOverflow_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor, IN HWND hwndPager);
 BOOL TrayOverflow_IsOpen(VOID);
 VOID TrayOverflow_Refresh(VOID);
@@ -39,6 +58,7 @@ BOOL PlasmaClock_IsOpen(VOID);
 VOID PlasmaClock_Destroy(VOID);
 BOOL PlasmaTray_IsOpen(VOID);
 VOID PlasmaTray_Destroy(VOID);
+VOID PlasmaTray_Refresh(VOID);
 BOOL TrayQuickSettings_IsOpen(VOID);
 
 VOID TrayScreenshot_Capture(VOID);

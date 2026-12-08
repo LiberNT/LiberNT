@@ -3434,6 +3434,7 @@ TfyNotifySink(VOID)
 {
     if (g_hwndTfyNotifSink && ::IsWindow(g_hwndTfyNotifSink))
         ::PostMessageW(g_hwndTfyNotifSink, TCWM_NOTIFICATIONSCHANGED, 0, 0);
+    PlasmaTray_Refresh();
 }
 
 VOID TrayNotifications_Add(IN HWND hWndOwner, IN UINT uID, IN LPCWSTR pszApp,
@@ -13937,6 +13938,67 @@ TrayNotifCenter_Refresh(VOID)
         g_pTrayNotifCenter->Place(FALSE);
         TfyNotifMarkRead();
     }
+}
+
+UINT TrayNotifications_GetCount(VOID)
+{
+    return g_cTfyNotifs;
+}
+
+BOOL TrayNotifications_GetItem(IN UINT i, OUT TRAY_NOTIFICATION *pItem)
+{
+    if (i >= g_cTfyNotifs)
+        return FALSE;
+    pItem->hWndOwner = g_TfyNotifs[i].hWndOwner;
+    pItem->uID = g_TfyNotifs[i].uID;
+    pItem->hIcon = g_TfyNotifs[i].hIcon;
+    pItem->stTime = g_TfyNotifs[i].stTime;
+    StringCchCopyW(pItem->szApp, _countof(pItem->szApp), g_TfyNotifs[i].szApp);
+    StringCchCopyW(pItem->szTitle, _countof(pItem->szTitle), g_TfyNotifs[i].szTitle);
+    StringCchCopyW(pItem->szText, _countof(pItem->szText), g_TfyNotifs[i].szText);
+    return TRUE;
+}
+
+VOID TrayNotifications_Remove(IN UINT i, IN BOOL bActivate)
+{
+    if (i >= g_cTfyNotifs)
+        return;
+    if (bActivate)
+    {
+        HWND hwndPager = TfyFindPager();
+        TRAYICONITEM Item;
+
+        ZeroMemory(&Item, sizeof(Item));
+        Item.hWnd = g_TfyNotifs[i].hWndOwner;
+        Item.uID = g_TfyNotifs[i].uID;
+        if (hwndPager && ::IsWindow(Item.hWnd))
+            TfySendIconEvent(hwndPager, &Item, NIN_BALLOONUSERCLICK);
+    }
+    TfyNotifRemove(i);
+    TrayNotifCenter_Refresh();
+}
+
+VOID TrayNotifications_RemoveAll(VOID)
+{
+    while (g_cTfyNotifs)
+        TfyNotifRemove(g_cTfyNotifs - 1);
+    TrayNotifCenter_Refresh();
+}
+
+VOID TrayNotifications_MarkRead(VOID)
+{
+    TfyNotifMarkRead();
+}
+
+ULONGLONG TrayNotifications_GetHideUntil(VOID)
+{
+    return TrayNotifications_IsHidden() ? g_TfyNotifHideUntil : 0;
+}
+
+VOID TrayNotifications_SetHideUntil(IN ULONGLONG Tick)
+{
+    g_TfyNotifHideUntil = Tick;
+    TfyNotifySink();
 }
 
 VOID TrayFlyoutsAux_Destroy(VOID)
