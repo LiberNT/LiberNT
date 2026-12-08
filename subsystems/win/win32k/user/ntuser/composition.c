@@ -903,6 +903,8 @@ typedef struct _DWM_FLUSH_TARGET
 static LIST_ENTRY g_DwmFlushWaiters = { &g_DwmFlushWaiters, &g_DwmFlushWaiters };
 static ULONGLONG g_DwmFrameIssued;
 static ULONGLONG g_DwmFramePresented;
+/* dwm's last present found its output occluded: it pulls no frames until the output returns. */
+static volatile BOOLEAN g_DwmOutputOccluded;
 
 static VOID
 IntCompositionWakeFlushWaiters(VOID)
@@ -949,10 +951,13 @@ IntCompositionDwmPresented(_In_ DWORD_PTR Param)
     {
         /* An occluded compositor pulls no frames but is alive: keep the watchdog from tearing composition down */
         g_DwmLastFrameTime = (LONGLONG)KeQueryInterruptTime();
+        g_DwmOutputOccluded = TRUE;
+        IntCompositionWakeFlushWaiters();
         return STATUS_SUCCESS;
     }
     if (Param != DWM_PRESENTED_FRAME)
         return STATUS_INVALID_PARAMETER;
+    g_DwmOutputOccluded = FALSE;
     IntCompositionFramePresented();
     return STATUS_SUCCESS;
 }
@@ -989,8 +994,10 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
              pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
     DC_UnlockDc(pdc);
-    /* An occluded output presents nothing, so dwm's copy is current as long as it fetched no newer frame. */
-    if (!Screen || s_MirroredFrame == g_DwmFrameIssued)
+    /* An occluded output presents nothing, so dwm's copy is current as long as it fetched no newer frame
+     * and no damage waits for one. */
+    if (!Screen || g_DwmOutputOccluded ||
+        (s_MirroredFrame == g_DwmFrameIssued && InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE))
         return;
 
     Target = InterlockedIncrement(&g_ScreenReadRequest);
@@ -1052,21 +1059,34 @@ IntCompositionDwmFlush(VOID)
         Target->GdiUpdateId = Redirect->GdiAdmittedUpdateId;
         ++Count;
     }
+    ASSERT(g_DwmFramePresented <= g_DwmFrameIssued);
     if (Count == 0)
     {
+        BOOLEAN Damaged = InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) != FALSE;
+
         /* An idle caller still needs refresh pacing, but must not make DWM
          * redraw an unchanged desktop. dwmapi handles this result without
          * inventing a new compositor publication. */
-        ExFreePoolWithTag(Targets, 'fwDC');
-        return STATUS_NOT_FOUND;
+        if (g_DwmOutputOccluded || (!Damaged && g_DwmFramePresented == g_DwmFrameIssued))
+        {
+            ExFreePoolWithTag(Targets, 'fwDC');
+            return STATUS_NOT_FOUND;
+        }
+        /* Damage already queued, such as a moved window, reaches the screen with the next present. */
+        Frame = Damaged ? g_DwmFrameIssued + 1 : g_DwmFrameIssued;
     }
+    else
+    {
+        Frame = g_DwmFrameIssued + 1;
+    }
+    ASSERT(Frame > g_DwmFramePresented);
     Compositor = g_DwmProcess;
     ObReferenceObject(Compositor);
-    Frame = g_DwmFrameIssued + 1;
     Deadline = KeQueryInterruptTime() + 5 * 10000000ULL;
     KeInitializeEvent(&Waiter.Event, NotificationEvent, FALSE);
     InsertTailList(&g_DwmFlushWaiters, &Waiter.Entry);
-    IntCompositionMarkDamage(FALSE);
+    if (Count != 0)
+        IntCompositionMarkDamage(FALSE);
     for (;;)
     {
         BOOLEAN Complete = g_DwmFramePresented >= Frame;
@@ -1078,6 +1098,9 @@ IntCompositionDwmFlush(VOID)
             Status = STATUS_DEVICE_NOT_READY;
             break;
         }
+        /* An occluded output presents nothing: queued damage waits for the output, not for this caller. */
+        if (Count == 0 && g_DwmOutputOccluded)
+            break;
         for (Index = 0; Complete && Index < Count; ++Index)
         {
             DWM_FLUSH_TARGET *Target = &Targets[Index];
@@ -4722,6 +4745,7 @@ IntCompositionDwmTeardown(VOID)
     PKEVENT WakeEvent;
 
     g_DwmAttached = FALSE;
+    g_DwmOutputOccluded = FALSE;
     IntCompositionUpdateCursorSuppression(FALSE);
     g_DwmScreenMirror = FALSE;
     IntCompositionWakeFlushWaiters();
