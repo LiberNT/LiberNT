@@ -303,6 +303,66 @@ static HKEY NdisSgInstallMessageMiniport(PCWSTR HardwareId, ULONG MessageBlock, 
 }
 
 /* NdisMQueueDpc keeps one DPC per message and processor: two messages queued on one processor both run */
+/* Once connected, the MSI capability is enabled for as many messages as were given (log2), holds message 0's address
+ * and data, and masks none of them */
+static VOID NdisSgCheckMsi(HKEY Key, ULONG Count)
+{
+    ULONG Value;
+
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsiEnabled", &Value) && Value == 1, "MSI is not enabled (%lu)\n", Value);
+    Value = 7;
+    ok(NdisSgRead(Key, L"HwMsiMme", &Value) && Count != 0 && (1UL << Value) == Count,
+       "MSI is enabled for %lu messages, %lu were given\n", 1UL << (Value & 7), Count);
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsiMatch", &Value) && Value == 1, "The MSI address and data are not those of message 0\n");
+    Value = MAXULONG;
+    ok(NdisSgRead(Key, L"HwMsiMasked", &Value) && Value == 0, "Connected MSI messages are masked (%#lx)\n", Value);
+}
+
+/* Once connected, the MSI-X table holds each message's address and data, unmasked, and the function is enabled and
+ * not masked; NdisMConfigMSIXTableEntry masks, unmasks and remaps one entry and refuses an entry past the table, a
+ * message past the connected ones and an unknown operation; disconnecting leaves the table and the enable as they are */
+static VOID NdisSgCheckMsix(HKEY Key)
+{
+    ULONG Value, Count = 0;
+
+    NdisSgRead(Key, L"MessageCount", &Count);
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsixEnabled", &Value) && Value == 1, "MSI-X is not enabled (%lu)\n", Value);
+    Value = 1;
+    ok(NdisSgRead(Key, L"HwMsixFunctionMask", &Value) && Value == 0, "The MSI-X function is masked\n");
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsixMapped", &Value) && Value == 1, "The MSI-X table could not be mapped\n");
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsixMatch", &Value) && Value == Count, "%lu of %lu MSI-X entries hold their message\n", Value,
+       Count);
+    Value = MAXULONG;
+    ok(NdisSgRead(Key, L"HwMsixMasked", &Value) && Value == 0, "%lu connected MSI-X entries are masked\n", Value);
+    Value = 0;
+    ok(!NdisSgRead(Key, L"HwMsiEnabled", &Value) || Value == 0, "MSI is enabled beside MSI-X\n");
+    Value = MAXULONG;
+    ok(NdisSgRead(Key, L"HwMsixMaskedAfter", &Value) && Value == 0, "The disconnect masked %lu MSI-X entries\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"HwMsixEnabledAfter", &Value) && Value == 1, "The disconnect disabled MSI-X\n");
+    {
+        static const struct { PCWSTR Name; ULONG Expected; } Config[] = {
+            { L"CfgMaskStatus", STATUS_SUCCESS }, { L"CfgMasked", 1 }, { L"CfgUnmaskStatus", STATUS_SUCCESS },
+            { L"CfgUnmasked", 1 }, { L"CfgSetStatus", STATUS_SUCCESS }, { L"CfgSetMatch", 1 },
+            { L"CfgRestoreStatus", STATUS_SUCCESS }, { L"CfgRestoreMatch", 1 },
+            { L"CfgMaskPastTable", STATUS_INVALID_PARAMETER }, { L"CfgSetPastMessages", STATUS_INVALID_PARAMETER },
+            { L"CfgBadOperation", STATUS_INVALID_PARAMETER } };
+        ULONG Index;
+
+        for (Index = 0; Index < RTL_NUMBER_OF(Config); ++Index)
+        {
+            Value = MAXULONG;
+            ok(NdisSgRead(Key, Config[Index].Name, &Value) && Value == Config[Index].Expected,
+               "NdisMConfigMSIXTableEntry: %ls is %#lx, expected %#lx\n", Config[Index].Name, Value, Config[Index].Expected);
+        }
+    }
+}
+
 START_TEST(NdisMessageDpc)
 {
     ULONG Value;
@@ -327,6 +387,7 @@ START_TEST(NdisMessageDpc)
     ok(NdisSgRead(Key, L"MessageSecond", &Value) && Value == 1, "The DPC of message 1 was not scheduled (%lu)\n", Value);
     Value = 0;
     ok(NdisSgRead(Key, L"MessageDpcs", &Value) && Value == 3, "The DPCs of messages %#lx ran, expected 0x3\n", Value);
+    NdisSgCheckMsix(Key);
     RegCloseKey(Key);
 }
 
@@ -356,6 +417,7 @@ START_TEST(NdisMessageBlock)
     ok(NdisSgRead(Key, L"MessageRawDescriptors", &Descriptors) && Descriptors == 1,
        "The block has %lu raw message descriptors, expected 1\n", Descriptors);
     ok(NdisSgRead(Key, L"MessageRawCount", &Value) && Value == Count, "The raw descriptor has %lu messages, expected %lu\n", Value, Count);
+    NdisSgCheckMsi(Key, Count);
     RegCloseKey(Key);
 }
 
@@ -425,7 +487,7 @@ static ULONG NdisSgDeviceCount(PCWSTR HardwareId)
 START_TEST(NdisMessageHold)
 {
     WCHAR Name[32] = { 0 };
-    ULONG Adapters = 0, Expected, Index, Type, Block = 0, Count[NDISSG_HOLD_COUNT] = { 0 }, Vector[2] = { 0, 0 };
+    ULONG Adapters = 0, Expected, Index, Type, Msi, Block = 0, Count[NDISSG_HOLD_COUNT] = { 0 }, Vector[2] = { 0, 0 };
     HKEY Key;
 
     Expected = NdisSgDeviceCount(NDISSG_BLOCK_HARDWARE_ID);
@@ -448,6 +510,12 @@ START_TEST(NdisMessageHold)
         NdisSgRead(Key, Name, &Count[Index]);
         if (Count[Index] > Block)
             Block = Count[Index];
+        _snwprintf(Name, RTL_NUMBER_OF(Name) - 1, L"HoldMsi%02lu", Index);
+        Msi = 0;
+        NdisSgRead(Key, Name, &Msi);
+        ok((Msi & 3) == 3 && (1UL << (Msi >> 4)) == Count[Index],
+           "Adapter %lu: MSI enable %lu, address and data %lu, enabled for %lu messages, %lu were given\n", Index, Msi & 1,
+           (Msi >> 1) & 1, 1UL << ((Msi >> 4) & 7), Count[Index]);
         if (Index < RTL_NUMBER_OF(Vector))
         {
             _snwprintf(Name, RTL_NUMBER_OF(Name) - 1, L"HoldRawVector%02lu", Index);
