@@ -31,6 +31,7 @@ list(APPEND SOURCE
     runtime_drive.c
     runtime_onexit.c
     runtime_initterm.c
+    runtime_initterm_e.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
