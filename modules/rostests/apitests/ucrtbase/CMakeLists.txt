@@ -318,6 +318,7 @@ search_lfind.c
     mblen.c
     ../crt/sin.c
     locale_data_curmax.c
+    locale_data_ctype.c
     locale_info.c
     locale_create.c
     locale_accessors.c

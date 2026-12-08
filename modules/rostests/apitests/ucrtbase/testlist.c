@@ -69,6 +69,7 @@ extern void func_stdlib_integer_locale(void);
 extern void func_stdlib_numeric_locale(void);
 extern void func_stdlib_simple_numeric(void);
 extern void func_locale_data_curmax(void);
+extern void func_locale_data_ctype(void);
 extern void func_locale_info(void);
 extern void func_locale_create(void);
 extern void func_locale_accessors(void);
@@ -957,6 +958,7 @@ const struct test winetest_testlist[] =
     { "stdio_fdopen_translation", func_stdio_fdopen_translation },
     { "complex_math", func_complex_math },
     { "locale_data_curmax", func_locale_data_curmax },
+    { "locale_data_ctype", func_locale_data_ctype },
     { "locale_info", func_locale_info },
     { "locale_create", func_locale_create },
     { "locale_accessors", func_locale_accessors },
