@@ -25,6 +25,7 @@
 #include "config.h"
 
 #include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <sys/types.h>
 #ifndef __REACTOS__
@@ -1191,7 +1192,9 @@ static int get_cff_sample_darkening(FT_Face face, unsigned int glyph, unsigned i
 
     if (sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC)
     {
-        double stem = emsize * (stem_width > 0 ? (double)stem_width / units_per_em : 1.0 / 20.0);
+        const double scale = CLEARTYPE_HORIZONTAL_SAMPLES * 65536.0;
+        double stem = stem_width > 0 ? floor(emsize * scale / units_per_em + 0.5) * stem_width / scale :
+                emsize * (1.0 / 20.0);
         double amount = min(max(11.0, 20.5 - 10.0 * stem), 35.5 - 15.0 * stem);
         int samples;
 
