@@ -61,7 +61,8 @@ PresentRun(_In_ HWND Window, _In_ PCSTR Name, _In_ DXGI_FORMAT Format, _In_ BOOL
     ID3D11RenderTargetView *View = NULL;
     IDLE_SAMPLE Before, After;
     ULONG64 OwnBefore = 0, OwnAfter = 0;
-    ULONG Frame, Session = 0, Failed = 0;
+    ULONG Frame, Session = 0, Failed = 0, Other = 0;
+    HRESULT FirstOther = S_OK;
     ULONGLONG ElapsedUs;
     RECT Client;
     HRESULT hr;
@@ -120,11 +121,14 @@ PresentRun(_In_ HWND Window, _In_ PCSTR Name, _In_ DXGI_FORMAT Format, _In_ BOOL
             hr = IDXGISwapChain_Present(SwapChain, 0, 0);
             if (FAILED(hr))
                 ++Failed;
+            else if (hr != S_OK && Other++ == 0)
+                FirstOther = hr;
         }
         if (PresentCycles)
             PresentCycles(GetCurrentProcess(), &OwnAfter);
         IdleSample(&After);
         ok(Failed == 0, "%s: %lu of %u presents failed\n", Name, Failed, PRESENT_FRAMES);
+        ok(Other == 0, "%s: %lu of %u presents returned %#lx first\n", Name, Other, PRESENT_FRAMES, FirstOther);
         ok(After.DwmFound, "%s: dwm.exe exited during the presents\n", Name);
         ElapsedUs = ((After.Qpc - Before.Qpc) * 1000000ull) / (ULONGLONG)Frequency;
         trace("%s %ldx%ld %u frames in %I64u ms, %I64u us per frame; dwm.exe %I64u kcycles per frame, "
