@@ -156,6 +156,7 @@ list(APPEND SOURCE
     heap_alloc.c
     heap_handle_check.c
     heap_minimize.c
+    heap_walk.c
     heap_resize.c
     heap_aligned_alloc.c
     heap_aligned_realloc.c
