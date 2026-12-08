@@ -2945,6 +2945,45 @@ static void TestKurdishPersianCalendarAvailability(void)
     }
 }
 
+static void TestUSGregorianAlternateLocales(void)
+{
+    static const WCHAR *const Locales[] = {L"en-GB", L"en-CA", L"sd-Arab-PK"};
+    static const WCHAR LongDate[] = L"Monday, April 08, 2024";
+    static const WCHAR ShortWithMarks[] = L"\x200e" L"4/\x200e" L"8/\x200e" L"2024";
+    const SYSTEMTIME Date = {2024, 4, 0, 8};
+    WCHAR Text[96];
+    CHAR AnsiText[96];
+    DWORD Calendar;
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetLocaleInfoEx(Locales[i], LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == CAL_GREGORIAN_US, "U.S. Gregorian alternate %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+        Size = GetDateFormatEx(Locales[i], DATE_USE_ALT_CALENDAR | DATE_LONGDATE, &Date,
+                               NULL, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == ARRAYSIZE(LongDate) && !lstrcmpW(Text, LongDate),
+           "U.S. Gregorian long date %u returned %d and %ls.\n", i, Size, Size > 0 ? Text : L"");
+    }
+    Size = GetDateFormatEx(L"en-PH", DATE_USE_ALT_CALENDAR, &Date, L"g yyyy/MM/dd ddd", Text, ARRAYSIZE(Text), NULL);
+    ok(Size == 20 && !lstrcmpW(Text, L"A.D. 2024/04/08 Mon"),
+       "Philippine English alternate era returned %d and %ls.\n", Size, Size > 0 ? Text : L"");
+    Size = GetCalendarInfoEx(L"ur-PK", CAL_GREGORIAN_US, NULL, CAL_SCALNAME, Text, ARRAYSIZE(Text), NULL);
+    ok(Size == 19 && !lstrcmpW(Text, L"Christian Calendar"),
+       "Urdu U.S. Gregorian name returned %d and %ls.\n", Size, Size > 0 ? Text : L"");
+    Size = GetDateFormatEx(L"sd-Arab-PK", DATE_USE_ALT_CALENDAR | DATE_SHORTDATE | DATE_AUTOLAYOUT,
+                           &Date, NULL, Text, ARRAYSIZE(Text), NULL);
+    ok(Size == ARRAYSIZE(ShortWithMarks) && !lstrcmpW(Text, ShortWithMarks),
+       "Sindhi U.S. Gregorian layout returned %d and %ls.\n", Size, Size > 0 ? Text : L"");
+    Size = GetDateFormatA(LocaleNameToLCID(L"ur-PK", 0), DATE_USE_ALT_CALENDAR | DATE_LONGDATE,
+                          &Date, NULL, AnsiText, ARRAYSIZE(AnsiText));
+    ok(Size == sizeof("Monday, April 08, 2024") && !lstrcmpA(AnsiText, "Monday, April 08, 2024"),
+       "Urdu U.S. Gregorian ANSI date returned %d and %s.\n", Size, Size > 0 ? AnsiText : "");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3007,6 +3046,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestUSGregorianAlternateLocales();
     TestKurdishPersianCalendarAvailability();
     TestLunarWeekdayLabels();
     TestHijriLocaleAvailability();
