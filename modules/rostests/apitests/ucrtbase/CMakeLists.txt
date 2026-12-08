@@ -50,6 +50,7 @@ list(APPEND SOURCE
     string_ncasecmp.c
     mbstring_search.c
     math_norm.c
+    stdlib_abs.c
     rand.c
     mbstring_ncopy.c
     mbstring_plainncopy.c
