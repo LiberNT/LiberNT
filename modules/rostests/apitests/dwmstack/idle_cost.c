@@ -12,21 +12,11 @@
 #include <ndk/extypes.h>
 #include <ndk/exfuncs.h>
 
+#include "idle_cost.h"
+
 #define IDLE_SETTLE_MS 1000
 #define IDLE_WINDOW_MS 3000
 #define IDLE_MAX_CPUS  64
-
-typedef struct _IDLE_SAMPLE
-{
-    ULONGLONG DwmTime100ns;
-    ULONGLONG DwmCycles;
-    ULONGLONG BusyTime100ns;
-    ULONGLONG TotalTime100ns;
-    ULONGLONG Dpcs;
-    ULONGLONG ContextSwitches;
-    ULONGLONG Qpc;
-    BOOL DwmFound;
-} IDLE_SAMPLE;
 
 static BOOL
 IdleQueryDwm(_Out_ PULONGLONG Time100ns, _Out_ PULONGLONG Cycles)
@@ -77,7 +67,7 @@ IdleQueryDwm(_Out_ PULONGLONG Time100ns, _Out_ PULONGLONG Cycles)
     return Found;
 }
 
-static VOID
+VOID
 IdleSample(_Out_ IDLE_SAMPLE *Sample)
 {
     SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION Cpu[IDLE_MAX_CPUS];
