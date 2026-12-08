@@ -51,6 +51,13 @@ static int ssl_tls13_write_supported_versions_ext(mbedtls_ssl_context *ssl,
     unsigned char *p = buf;
     unsigned char versions_len = (ssl->handshake->min_tls_version <=
                                   MBEDTLS_SSL_VERSION_TLS1_2) ? 4 : 2;
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    mbedtls_ssl_protocol_version legacy_version;
+
+    if (mbedtls_ssl_version_is_legacy(ssl->handshake->min_tls_version)) {
+        versions_len += 2 * (MBEDTLS_SSL_VERSION_TLS1_2 - ssl->handshake->min_tls_version);
+    }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 
     *out_len = 0;
 
@@ -85,6 +92,17 @@ static int ssl_tls13_write_supported_versions_ext(mbedtls_ssl_context *ssl,
                                   MBEDTLS_SSL_VERSION_TLS1_2);
         MBEDTLS_SSL_DEBUG_MSG(3, ("supported version: [3:3]"));
     }
+
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    p += 4;
+    for (legacy_version = MBEDTLS_SSL_VERSION_TLS1_1;
+         legacy_version >= ssl->handshake->min_tls_version &&
+         mbedtls_ssl_version_is_legacy(legacy_version);
+         legacy_version--) {
+        mbedtls_ssl_write_version(p, MBEDTLS_SSL_TRANSPORT_STREAM, legacy_version);
+        p += 2;
+    }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 
     *out_len = 5 + versions_len;
 

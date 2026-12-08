@@ -1252,6 +1252,7 @@ hmac_failed_etm_disabled:
         int ret = MBEDTLS_ERR_ERROR_CORRUPTION_DETECTED;
         size_t padlen, i;
         size_t olen;
+        size_t explicit_iv_len = 0;
 #if defined(MBEDTLS_USE_PSA_CRYPTO)
         psa_status_t status = PSA_ERROR_CORRUPTION_DETECTED;
         size_t part_len;
@@ -1278,11 +1279,17 @@ hmac_failed_etm_disabled:
         rec->data_len += padlen + 1;
         post_avail -= padlen + 1;
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        if (transform->tls_version == MBEDTLS_SSL_VERSION_TLS1_0) {
+            explicit_iv_len = 0;
+        } else
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
         /*
          * Prepend per-record IV for block cipher in TLS v1.2 as per
          * Method 1 (6.2.3.2. in RFC4346 and RFC5246)
          */
+        {
         if (f_rng == NULL) {
             MBEDTLS_SSL_DEBUG_MSG(1, ("No PRNG provided to encrypt_record routine"));
             return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
@@ -1302,6 +1309,8 @@ hmac_failed_etm_disabled:
         }
 
         memcpy(data - transform->ivlen, transform->iv_enc, transform->ivlen);
+        explicit_iv_len = transform->ivlen;
+        }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
 
         MBEDTLS_SSL_DEBUG_MSG(3, ("before encrypt: msglen = %" MBEDTLS_PRINTF_SIZET ", "
@@ -1369,9 +1378,17 @@ hmac_failed_etm_disabled:
             return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
         }
 
-        data             -= transform->ivlen;
-        rec->data_offset -= transform->ivlen;
-        rec->data_len    += transform->ivlen;
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        if (transform->tls_version == MBEDTLS_SSL_VERSION_TLS1_0) {
+            /* RFC 2246 6.2.3.2: the next record's IV is this record's last ciphertext block. */
+            memcpy(transform->iv_enc, data + rec->data_len - transform->ivlen,
+                   transform->ivlen);
+        }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+
+        data             -= explicit_iv_len;
+        rec->data_offset -= explicit_iv_len;
+        rec->data_len    += explicit_iv_len;
 
 #if defined(MBEDTLS_SSL_ENCRYPT_THEN_MAC)
         if (auth_done == 0) {
@@ -1668,6 +1685,9 @@ int mbedtls_ssl_decrypt_buf(mbedtls_ssl_context const *ssl,
     if (ssl_mode == MBEDTLS_SSL_MODE_CBC ||
         ssl_mode == MBEDTLS_SSL_MODE_CBC_ETM) {
         size_t minlen = 0;
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        unsigned char next_iv[MBEDTLS_MAX_IV_LENGTH];
+#endif
 #if defined(MBEDTLS_USE_PSA_CRYPTO)
         psa_status_t status = PSA_ERROR_CORRUPTION_DETECTED;
         size_t part_len;
@@ -1679,6 +1699,9 @@ int mbedtls_ssl_decrypt_buf(mbedtls_ssl_context const *ssl,
          */
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
         /* The ciphertext is prefixed with the CBC IV. */
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        if (transform->tls_version != MBEDTLS_SSL_VERSION_TLS1_0)
+#endif
         minlen += transform->ivlen;
 #endif
 
@@ -1837,7 +1860,14 @@ hmac_failed_etm_enabled:
             return MBEDTLS_ERR_SSL_INVALID_MAC;
         }
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        if (transform->tls_version == MBEDTLS_SSL_VERSION_TLS1_0) {
+            /* RFC 2246 6.2.3.2: the next record's IV is this record's last ciphertext block. */
+            memcpy(next_iv, data + rec->data_len - transform->ivlen, transform->ivlen);
+        } else
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
+        {
         /*
          * Initialize for prepended IV for block cipher in TLS v1.2
          */
@@ -1847,6 +1877,7 @@ hmac_failed_etm_enabled:
         data += transform->ivlen;
         rec->data_offset += transform->ivlen;
         rec->data_len -= transform->ivlen;
+        }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
 
         /* We still have data_len % ivlen == 0 and data_len >= ivlen here. */
@@ -1905,6 +1936,12 @@ hmac_failed_etm_enabled:
             MBEDTLS_SSL_DEBUG_MSG(1, ("should never happen"));
             return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
         }
+
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        if (transform->tls_version == MBEDTLS_SSL_VERSION_TLS1_0) {
+            memcpy(transform->iv_dec, next_iv, transform->ivlen);
+        }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 
         /* Safe since data_len >= minlen + maclen + 1, so after having
          * subtracted at most minlen and maclen up to this point,
@@ -5716,6 +5753,9 @@ int mbedtls_ssl_get_record_expansion(const mbedtls_ssl_context *ssl)
             /* For TLS 1.2 or higher, an explicit IV is added
              * after the record header. */
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+            if (transform->tls_version != MBEDTLS_SSL_VERSION_TLS1_0)
+#endif
             transform_expansion += block_size;
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
 
