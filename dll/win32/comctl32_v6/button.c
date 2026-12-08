@@ -107,6 +107,9 @@ static void UB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
 static void OB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
 static void SB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
 static void CL_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
+#ifdef __REACTOS__
+static void PX_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action );
+#endif
 static void BUTTON_CheckAutoRadioButton( HWND hwnd );
 static void get_split_button_rects(const BUTTON_INFO*, const RECT*, RECT*, RECT*);
 static BOOL notify_split_button_dropdown(const BUTTON_INFO*, const POINT*, HWND);
@@ -159,7 +162,11 @@ static const pfPaint btnPaintFunc[MAX_BTN_TYPE] =
     GB_Paint,    /* BS_GROUPBOX */
     UB_Paint,    /* BS_USERBUTTON */
     CB_Paint,    /* BS_AUTORADIOBUTTON */
+#ifdef __REACTOS__
+    PX_Paint,    /* BS_PUSHBOX */
+#else
     NULL,        /* BS_PUSHBOX */
+#endif
     OB_Paint,    /* BS_OWNERDRAW */
     SB_Paint,    /* BS_SPLITBUTTON */
     SB_Paint,    /* BS_DEFSPLITBUTTON */
@@ -174,6 +181,9 @@ static void CB_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, i
 static void GB_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, int drawState, UINT dtflags, BOOL focused);
 static void SB_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, int drawState, UINT dtflags, BOOL focused);
 static void CL_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, int drawState, UINT dtflags, BOOL focused);
+#ifdef __REACTOS__
+static void PX_ThemedPaint( HTHEME theme, const BUTTON_INFO *infoPtr, HDC hdc, int drawState, UINT dtflags, BOOL focused);
+#endif
 
 static const pfThemedPaint btnThemedPaintFunc[MAX_BTN_TYPE] =
 {
@@ -187,7 +197,11 @@ static const pfThemedPaint btnThemedPaintFunc[MAX_BTN_TYPE] =
     GB_ThemedPaint, /* BS_GROUPBOX */
     NULL,           /* BS_USERBUTTON */
     CB_ThemedPaint, /* BS_AUTORADIOBUTTON */
+#ifdef __REACTOS__
+    PX_ThemedPaint, /* BS_PUSHBOX */
+#else
     NULL,           /* BS_PUSHBOX */
+#endif
     NULL,           /* BS_OWNERDRAW */
     SB_ThemedPaint, /* BS_SPLITBUTTON */
     SB_ThemedPaint, /* BS_DEFSPLITBUTTON */
@@ -785,12 +799,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
     case WM_SETTEXT:
     {
         /* Clear an old text here as Windows does */
-#ifdef __REACTOS__
-        /* Nothing paints a BS_PUSHBOX button again, so nothing is cleared for it */
-        if (IsWindowVisible(hWnd) && btn_type != BS_PUSHBOX)
-#else
         if (IsWindowVisible(hWnd))
-#endif
         {
             HDC hdc = GetDC(hWnd);
             HBRUSH hbrush;
@@ -2772,6 +2781,30 @@ static void draw_split_button_dropdown_glyph(const BUTTON_INFO *infoPtr, HDC hdc
 /**********************************************************************
  *       Command Link Functions
  */
+#ifdef __REACTOS__
+static void PX_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
+{
+    RECT rc;
+    HBRUSH hBrush;
+    HWND parent;
+
+    parent = GetParent(infoPtr->hwnd);
+    if (!parent) parent = infoPtr->hwnd;
+    hBrush = (HBRUSH)SendMessageW(parent, WM_CTLCOLORSTATIC, (WPARAM)hDC, (LPARAM)infoPtr->hwnd);
+    if (!hBrush)
+        hBrush = (HBRUSH)DefWindowProcW(parent, WM_CTLCOLORSTATIC, (WPARAM)hDC, (LPARAM)infoPtr->hwnd);
+    GetClientRect(infoPtr->hwnd, &rc);
+    FillRect(hDC, &rc, hBrush);
+    /* FIXME: Windows also draws a glyph left of the label */
+}
+
+static void PX_ThemedPaint(HTHEME theme, const BUTTON_INFO *infoPtr, HDC hDC, int state, UINT dtFlags, BOOL focused)
+{
+    DrawThemeParentBackground(infoPtr->hwnd, hDC, NULL);
+    PX_Paint(infoPtr, hDC, ODA_DRAWENTIRE);
+}
+#endif
+
 static void CL_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
 {
     LONG style = GetWindowLongW(infoPtr->hwnd, GWL_STYLE);

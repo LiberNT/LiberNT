@@ -1042,15 +1042,40 @@ DATETIME_LButtonUp (DATETIME_INFO *infoPtr)
 }
 
 
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+static void
+DATETIME_PaintThemedBackground (const DATETIME_INFO *infoPtr, HDC hdc)
+{
+    RECT rc;
+    HBRUSH hBrush;
+
+    if (!GetWindowTheme(infoPtr->hwndSelf))
+        return;
+
+    DrawThemeParentBackground(infoPtr->hwndSelf, hdc, NULL);
+    /* FIXME: Draw the date picker theme parts instead of filling the client area */
+    GetClientRect(infoPtr->hwndSelf, &rc);
+    hBrush = CreateSolidBrush((infoPtr->dwStyle & WS_DISABLED) ? comctl32_color.clrBtnFace : comctl32_color.clrWindow);
+    FillRect(hdc, &rc, hBrush);
+    DeleteObject(hBrush);
+}
+#endif
+
 static LRESULT
 DATETIME_Paint (DATETIME_INFO *infoPtr, HDC hdc)
 {
     if (!hdc) {
 	PAINTSTRUCT ps;
         hdc = BeginPaint (infoPtr->hwndSelf, &ps);
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+        DATETIME_PaintThemedBackground (infoPtr, hdc);
+#endif
         DATETIME_Refresh (infoPtr, hdc);
         EndPaint (infoPtr->hwndSelf, &ps);
     } else {
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+        DATETIME_PaintThemedBackground (infoPtr, hdc);
+#endif
         DATETIME_Refresh (infoPtr, hdc);
     }
 
@@ -1110,10 +1135,14 @@ DATETIME_EraseBackground (const DATETIME_INFO *infoPtr, HDC hdc)
         hBrush = hSolidBrush = CreateSolidBrush(comctl32_color.clrBtnFace);
     else
     {
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+        hBrush = hSolidBrush = CreateSolidBrush(comctl32_color.clrWindow);
+#else
         hBrush = (HBRUSH)SendMessageW(infoPtr->hwndNotify, WM_CTLCOLOREDIT,
                                       (WPARAM)hdc, (LPARAM)infoPtr->hwndSelf);
         if (!hBrush)
             hBrush = hSolidBrush = CreateSolidBrush(comctl32_color.clrWindow);
+#endif
     }
 
     GetClientRect (infoPtr->hwndSelf, &rc);

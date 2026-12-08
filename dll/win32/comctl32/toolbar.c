@@ -303,6 +303,18 @@ static BOOL TOOLBAR_IsThemed(const TOOLBAR_INFO *infoPtr)
 }
 
 #ifdef __REACTOS__
+static BOOL TOOLBAR_ErasesInPaint(const TOOLBAR_INFO *infoPtr)
+{
+#if __WINE_COMCTL32_VERSION == 6
+    return (infoPtr->dwStyle & TBSTYLE_TRANSPARENT) ||
+           (TOOLBAR_IsThemed(infoPtr) && (infoPtr->dwStyle & TBSTYLE_FLAT));
+#else
+    return FALSE;
+#endif
+}
+#endif
+
+#ifdef __REACTOS__
 static inline DWORD TOOLBAR_GetButtonDTFlags(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *btnPtr)
 {
     DWORD flags = infoPtr->dwDTFlags;
@@ -1330,7 +1342,10 @@ TOOLBAR_Refresh (TOOLBAR_INFO *infoPtr, HDC hdc, const PAINTSTRUCT *ps)
 
     /* Comctl32 v6 erases the background when TBSTYLE_TRANSPARENT is present when handling WM_PAINT,
      * not when handling WM_ERASEBKGND */
-#if __WINE_COMCTL32_VERSION == 6
+#ifdef __REACTOS__
+    if (TOOLBAR_ErasesInPaint(infoPtr))
+        TOOLBAR_DoEraseBackground(infoPtr, (WPARAM)hdc, 0);
+#elif __WINE_COMCTL32_VERSION == 6
     if (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)
         TOOLBAR_DoEraseBackground(infoPtr, (WPARAM)hdc, 0);
 #endif
@@ -5844,7 +5859,11 @@ TOOLBAR_DoEraseBackground (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
     /* If the toolbar is "transparent" then pass the WM_ERASEBKGND up
      * to my parent for processing.
      */
+#ifdef __REACTOS__
+    if ((TOOLBAR_IsThemed(infoPtr) && (infoPtr->dwStyle & TBSTYLE_FLAT)) || (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)) {
+#else
     if (TOOLBAR_IsThemed(infoPtr) || (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)) {
+#endif
 	POINT pt, ptorig;
 	HDC hdc = (HDC)wParam;
 	HWND parent;
@@ -5885,7 +5904,10 @@ TOOLBAR_EraseBackground (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
 {
     /* In comctl32 v6, erasing the background when TBSTYLE_TRANSPARENT is present is done in the
      * WM_PAINT handler, not WM_ERASEBKGND */
-#if __WINE_COMCTL32_VERSION == 6
+#ifdef __REACTOS__
+    if (TOOLBAR_ErasesInPaint(infoPtr))
+        return TRUE;
+#elif __WINE_COMCTL32_VERSION == 6
     if (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)
         return TRUE;
 #endif
