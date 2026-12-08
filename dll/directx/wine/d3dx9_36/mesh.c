@@ -6364,11 +6364,156 @@ error:
     return hr;
 }
 
+static DWORD valid_mesh_find_root(DWORD *parents, DWORD i)
+{
+    while (parents[i] != i)
+        i = parents[i] = parents[parents[i]];
+    return i;
+}
+
+static BOOL valid_mesh_has_bowtie(const DWORD *indices, DWORD num_vertices,
+        const DWORD *adjacency, const DWORD *first, const DWORD *faces, DWORD *parents)
+{
+    DWORD v, i, j, k, components;
+
+    for (v = 0; v < num_vertices; ++v)
+    {
+        DWORD count = first[v + 1] - first[v];
+        const DWORD *fan = &faces[first[v]];
+
+        for (i = 0; i < count; ++i)
+        {
+            parents[i] = i;
+            for (j = 0; j < i; ++j)
+            {
+                if (fan[j] == fan[i])
+                {
+                    parents[i] = j;
+                    break;
+                }
+            }
+        }
+
+        for (i = 0; i < count; ++i)
+        {
+            DWORD face = fan[i];
+
+            for (k = 0; k < 3; ++k)
+            {
+                DWORD neighbor = adjacency[face * 3 + k];
+
+                if (indices[face * 3 + k] != v && indices[face * 3 + (k + 1) % 3] != v)
+                    continue;
+                if (neighbor == ~0u)
+                    continue;
+                for (j = 0; j < count; ++j)
+                {
+                    if (fan[j] == neighbor)
+                    {
+                        parents[valid_mesh_find_root(parents, i)] = valid_mesh_find_root(parents, j);
+                        break;
+                    }
+                }
+            }
+        }
+
+        components = 0;
+        for (i = 0; i < count; ++i)
+        {
+            if (valid_mesh_find_root(parents, i) == i)
+                ++components;
+        }
+        if (components > 1)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 HRESULT WINAPI D3DXValidMesh(ID3DXMesh *mesh, const DWORD *adjacency, ID3DXBuffer **errors_and_warnings)
 {
-    FIXME("mesh %p, adjacency %p, errors_and_warnings %p stub.\n", mesh, adjacency, errors_and_warnings);
+    DWORD num_faces, num_vertices, *indices, *first = NULL, *faces = NULL, *parents = NULL, *cursor, i;
+    BOOL is_32bit, valid = TRUE;
+    void *index_data;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("mesh %p, adjacency %p, errors_and_warnings %p.\n", mesh, adjacency, errors_and_warnings);
+
+    if (errors_and_warnings)
+        *errors_and_warnings = NULL;
+
+    if (!mesh || !adjacency)
+        return D3DERR_INVALIDCALL;
+
+    num_faces = mesh->lpVtbl->GetNumFaces(mesh);
+    num_vertices = mesh->lpVtbl->GetNumVertices(mesh);
+
+    if (!(indices = malloc(num_faces * 3 * sizeof(*indices))))
+        return E_OUTOFMEMORY;
+    if (FAILED(hr = mesh->lpVtbl->LockIndexBuffer(mesh, D3DLOCK_READONLY, &index_data)))
+    {
+        free(indices);
+        return hr;
+    }
+    is_32bit = !!(mesh->lpVtbl->GetOptions(mesh) & D3DXMESH_32BIT);
+    for (i = 0; i < num_faces * 3; ++i)
+    {
+        if (is_32bit)
+            indices[i] = ((const DWORD *)index_data)[i];
+        else
+            indices[i] = ((const WORD *)index_data)[i];
+    }
+    mesh->lpVtbl->UnlockIndexBuffer(mesh);
+
+    for (i = 0; i < num_faces * 3 && valid; ++i)
+    {
+        if (indices[i] >= num_vertices)
+            valid = FALSE;
+        else if (adjacency[i] != ~0u && adjacency[i] >= num_faces)
+            valid = FALSE;
+    }
+
+    if (valid)
+    {
+        first = calloc(num_vertices + 1, sizeof(*first));
+        faces = malloc(num_faces * 3 * sizeof(*faces));
+        parents = malloc(num_faces * 3 * sizeof(*parents));
+        if (!first || !faces || !parents)
+        {
+            free(parents);
+            free(faces);
+            free(first);
+            free(indices);
+            return E_OUTOFMEMORY;
+        }
+        for (i = 0; i < num_faces * 3; ++i)
+            ++first[indices[i] + 1];
+        for (i = 0; i < num_vertices; ++i)
+            first[i + 1] += first[i];
+        if (!(cursor = calloc(num_vertices, sizeof(*cursor))))
+        {
+            free(parents);
+            free(faces);
+            free(first);
+            free(indices);
+            return E_OUTOFMEMORY;
+        }
+        for (i = 0; i < num_faces * 3; ++i)
+            faces[first[indices[i]] + cursor[indices[i]]++] = i / 3;
+        free(cursor);
+
+        if (valid_mesh_has_bowtie(indices, num_vertices, adjacency, first, faces, parents))
+            valid = FALSE;
+    }
+
+    free(parents);
+    free(faces);
+    free(first);
+    free(indices);
+
+    /* FIXME: only vertex indices, adjacency ranges and bowties are validated. */
+    /* TODO: report the errors and warnings text. */
+    return valid ? D3D_OK : D3DXERR_INVALIDMESH;
 }
 
 static BOOL weld_float1(void *to, void *from, FLOAT epsilon)
