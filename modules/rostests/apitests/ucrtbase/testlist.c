@@ -66,6 +66,7 @@ extern void func_wstring_token(void);
 extern void func_wstring_token_legacy(void);
 extern void func_atoi_boundary(void);
 extern void func_memory_memcpy(void);
+extern void func_memory_memmove(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -473,6 +474,7 @@ const struct test winetest_testlist[] =
     { "wstring_token_legacy", func_wstring_token_legacy },
 { "atoi_boundary", func_atoi_boundary },
     { "memory_memcpy", func_memory_memcpy },
+    { "memory_memmove", func_memory_memmove },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
