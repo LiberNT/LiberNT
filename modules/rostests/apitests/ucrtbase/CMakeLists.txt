@@ -33,6 +33,7 @@ list(APPEND SOURCE
     string_token.c
     wstring_token.c
     wstring_token_legacy.c
+    memory_memcpy.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
