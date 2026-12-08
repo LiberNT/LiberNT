@@ -350,6 +350,7 @@ search_lfind.c
     wintcvt_s.c
     fltcvt_ecvt.c
     fltcvt_fcvt.c
+    fltcvt_gcvt.c
     secure_fltcvt.c
     secure_path.c
     secure_env.c
