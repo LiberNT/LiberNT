@@ -258,6 +258,7 @@ search_lfind.c
     itoa_boundary.c
     heap_alloc.c
     heap_handle_check.c
+    heap_minimize.c
     heap_resize.c
     heap_aligned_alloc.c
     heap_aligned_realloc.c
