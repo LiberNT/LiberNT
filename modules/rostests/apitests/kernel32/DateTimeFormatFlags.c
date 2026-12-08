@@ -2892,6 +2892,39 @@ static void TestHijriLocaleAvailability(void)
        Size, Size > 0 ? Calendar : 0);
 }
 
+static void TestLunarWeekdayLabels(void)
+{
+    static const WCHAR ArabicMonday[] = L"\x0627\x0644\x0625\x062b\x0646\x064a\x0646";
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALID Calendar;
+        CALTYPE Field;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ar-AE", CAL_HIJRI, CAL_SDAYNAME1, ArabicMonday},
+        {L"ar-SD", CAL_HIJRI, CAL_SABBREVDAYNAME1, ArabicMonday},
+        {L"en-MY", CAL_HIJRI, CAL_SDAYNAME1, L"Monday"},
+        {L"en-MY", CAL_HIJRI, CAL_SABBREVDAYNAME7, L"Sun"},
+        {L"ms-MY", CAL_HIJRI, CAL_SDAYNAME1, L"Isnin"},
+        {L"ms-MY", CAL_HIJRI, CAL_SABBREVDAYNAME5, L"Jum"},
+        {L"ar-SA", CAL_UMALQURA, CAL_SDAYNAME1, ArabicMonday},
+        {L"ms-MY", CAL_UMALQURA, CAL_SABBREVDAYNAME1, ArabicMonday},
+    };
+    WCHAR Value[32];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, Cases[i].Calendar, NULL, Cases[i].Field,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Lunar weekday name %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2954,6 +2987,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestLunarWeekdayLabels();
     TestHijriLocaleAvailability();
     TestArabicMondayLabels();
     TestArabicGregorianMonths();
