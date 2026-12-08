@@ -6,6 +6,7 @@ License: MIT (see LICENSE)
 Files used, copied unmodified and drawn from their path data at run time:
 - assets/Accessibility/SVG/ic_fluent_accessibility_20_regular.svg
 - assets/Add/SVG/ic_fluent_add_16_regular.svg
+- assets/Add/SVG/ic_fluent_add_20_regular.svg
 - assets/Add Circle/SVG/ic_fluent_add_circle_16_regular.svg
 - assets/Add Circle/SVG/ic_fluent_add_circle_20_regular.svg
 - assets/Airplane/SVG/ic_fluent_airplane_20_regular.svg
@@ -62,8 +63,11 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Battery Charge/SVG/ic_fluent_battery_charge_32_regular.svg
 - assets/Battery Saver/SVG/ic_fluent_battery_saver_20_regular.svg
 - assets/Bin Recycle/SVG/ic_fluent_bin_recycle_20_regular.svg
+- assets/Bluetooth/SVG/ic_fluent_bluetooth_16_regular.svg
 - assets/Bluetooth/SVG/ic_fluent_bluetooth_20_regular.svg
 - assets/Bluetooth/SVG/ic_fluent_bluetooth_32_regular.svg
+- assets/Bluetooth/SVG/ic_fluent_bluetooth_48_regular.svg
+- assets/Bluetooth Connected/SVG/ic_fluent_bluetooth_connected_24_regular.svg
 - assets/Border All/SVG/ic_fluent_border_all_16_regular.svg
 - assets/Brightness High/SVG/ic_fluent_brightness_high_20_regular.svg
 - assets/Bug/SVG/ic_fluent_bug_16_regular.svg
@@ -147,6 +151,8 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Hard Drive/SVG/ic_fluent_hard_drive_16_regular.svg
 - assets/Hard Drive/SVG/ic_fluent_hard_drive_20_regular.svg
 - assets/Headphones/SVG/ic_fluent_headphones_20_regular.svg
+- assets/Headphones/SVG/ic_fluent_headphones_32_regular.svg
+- assets/Headset/SVG/ic_fluent_headset_32_regular.svg
 - assets/History/SVG/ic_fluent_history_20_regular.svg
 - assets/History Dismiss/SVG/ic_fluent_history_dismiss_20_regular.svg
 - assets/Home/SVG/ic_fluent_home_20_regular.svg
@@ -158,8 +164,10 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Info/SVG/ic_fluent_info_20_regular.svg
 - assets/Key/SVG/ic_fluent_key_20_regular.svg
 - assets/Keyboard/SVG/ic_fluent_keyboard_20_regular.svg
+- assets/Keyboard/SVG/ic_fluent_keyboard_24_regular.svg
 - assets/Keyboard Shift/SVG/ic_fluent_keyboard_shift_20_regular.svg
 - assets/Laptop/SVG/ic_fluent_laptop_20_regular.svg
+- assets/Laptop/SVG/ic_fluent_laptop_32_regular.svg
 - assets/Layout Column Two/SVG/ic_fluent_layout_column_two_16_regular.svg
 - assets/Layout Row Two/SVG/ic_fluent_layout_row_two_16_regular.svg
 - assets/Link/SVG/ic_fluent_link_16_regular.svg
@@ -199,6 +207,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Person/SVG/ic_fluent_person_20_regular.svg
 - assets/Person Add/SVG/ic_fluent_person_add_20_regular.svg
 - assets/Person Swap/SVG/ic_fluent_person_swap_16_regular.svg
+- assets/Phone/SVG/ic_fluent_phone_32_regular.svg
 - assets/Phone Laptop/SVG/ic_fluent_phone_laptop_20_regular.svg
 - assets/Pin/SVG/ic_fluent_pin_16_regular.svg
 - assets/Pin/SVG/ic_fluent_pin_20_regular.svg
@@ -213,6 +222,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Previous/SVG/ic_fluent_previous_20_filled.svg
 - assets/Print/SVG/ic_fluent_print_16_regular.svg
 - assets/Print/SVG/ic_fluent_print_20_regular.svg
+- assets/Print/SVG/ic_fluent_print_32_regular.svg
 - assets/Question Circle/SVG/ic_fluent_question_circle_16_regular.svg
 - assets/Rename/SVG/ic_fluent_rename_16_regular.svg
 - assets/Rename/SVG/ic_fluent_rename_20_regular.svg

@@ -11048,7 +11048,7 @@ TfyQsWlanSetRadio(BOOL bOn)
 }
 
 #define TFY_NETCONNECTIONS_KEY L"SYSTEM\\CurrentControlSet\\Control\\Network\\{4D36E972-E325-11CE-BFC1-08002BE10318}"
-#define TFY_WM_DEVICESCHANGED (WM_APP + 45)
+#define TFY_WM_DEVICESCHANGED TRAY_WM_DEVICESCHANGED
 
 struct TFYDEVICES
 {
@@ -11218,6 +11218,23 @@ TfyToggleDevices(HWND hWnd, TFYDEVICES *pDevices, BOOL bEnable)
     else
         TfyDeviceToggleThread(pToggle);
     return TRUE;
+}
+
+UINT TrayBluetooth_RadioCount(OUT BOOL *pbOn)
+{
+    TFYDEVICES Radios;
+
+    TfyQueryBluetoothRadios(&Radios);
+    *pbOn = TfyDevicesOn(&Radios);
+    return Radios.cDevices;
+}
+
+BOOL TrayBluetooth_SetRadio(IN HWND hwndNotify, IN BOOL bOn)
+{
+    TFYDEVICES Radios;
+
+    TfyQueryBluetoothRadios(&Radios);
+    return TfyToggleDevices(hwndNotify, &Radios, bOn);
 }
 
 static VOID
@@ -13240,6 +13257,21 @@ VOID CTrayBluetoothWnd::FadeOut()
         return;
     g_BtDismissTick = m_AnimT0;
     KillTimer(TFY_TIMER_BTREFRESH);
+}
+
+UINT TrayBluetooth_GetDevices(OUT TRAY_BT_DEVICE *pDevices, IN UINT cMax)
+{
+    TFYBTDEVICE Found[16];
+    UINT cFound = cMax ? TfyBluetoothDevices(Found, min(cMax, (UINT)_countof(Found))) : 0;
+
+    for (UINT i = 0; i < cFound; i++)
+    {
+        StringCchCopyW(pDevices[i].szName, _countof(pDevices[i].szName), Found[i].szName);
+        pDevices[i].ulClass = Found[i].ulClass;
+        pDevices[i].bConnected = Found[i].bConnected;
+        pDevices[i].bAuthenticated = Found[i].bAuthenticated;
+    }
+    return cFound;
 }
 
 VOID TrayBluetooth_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)

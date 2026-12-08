@@ -48,7 +48,7 @@ PtOpenNotifications(HWND hwndOwner, const RECT *prcAnchor)
 static const PTITEM g_PtItems[] = {
     { IDS_KO_NOTIFICATIONS, L"alert", PtOpenNotifications, PlasmaNotifications_Create },
     { IDS_KO_AUDIO, L"speaker_2", TrayVolume_Toggle, PlasmaAudio_Create },
-    { IDS_KO_BLUETOOTH, L"bluetooth", TrayBluetooth_Toggle, NULL },
+    { IDS_KO_BLUETOOTH, L"bluetooth", TrayBluetooth_Toggle, PlasmaBluetooth_Create },
     { IDS_KO_NETWORKS, L"wifi_1", TrayNetwork_Toggle, NULL },
     { IDS_KO_POWER, L"battery_10", TrayPower_Toggle, PlasmaPower_Create },
 };
@@ -860,6 +860,7 @@ public:
         MESSAGE_HANDLER(WM_MOUSEWHEEL, OnMouseWheel)
         MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
         MESSAGE_HANDLER(PT_WM_REFRESH, OnRefresh)
+        MESSAGE_HANDLER(TRAY_WM_DEVICESCHANGED, OnRefresh)
         MESSAGE_HANDLER(WM_POWERBROADCAST, OnPowerBroadcast)
         MESSAGE_HANDLER(WM_KEYDOWN, OnKeyDown)
         MESSAGE_HANDLER(WM_ACTIVATE, OnActivate)
