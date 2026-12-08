@@ -86,7 +86,12 @@ static HRESULT WINAPI d3dcompiler_include_from_file_open(ID3DInclude *iface, D3D
     ULONG read;
     DWORD len;
 
-    if ((initial_dir = strrchr(include->initial_filename, '\\')))
+    if ((filename[0] && filename[1] == ':') || filename[0] == '\\' || filename[0] == '/')
+    {
+        len = 0;
+        initial_dir = "";
+    }
+    else if ((initial_dir = strrchr(include->initial_filename, '\\')))
     {
         len = initial_dir - include->initial_filename + 1;
         initial_dir = include->initial_filename;
