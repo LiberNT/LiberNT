@@ -8573,6 +8573,26 @@ HRESULT NativeSwapChain::FillTransport(UINT flags, const DXGI_PRESENT_PARAMETERS
     return S_OK;
 }
 
+/* A windowed present at a sync interval is shown after that many vertical blanks of its output. */
+static void NativeWaitVBlanks(HWND window, UINT interval)
+{
+    MONITORINFOEXW info = {};
+    info.cbSize = sizeof(info);
+    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
+    if (!monitor || !GetMonitorInfoW(monitor, reinterpret_cast<MONITORINFO *>(&info))) return;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
+    lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return;
+    D3DKMT_WAITFORVERTICALBLANKEVENT wait = {};
+    wait.hAdapter = open.hAdapter;
+    wait.VidPnSourceId = open.VidPnSourceId;
+    for (UINT i = 0; i < interval; ++i)
+        if (D3DKMTWaitForVerticalBlankEvent(&wait) < 0) break;
+    D3DKMT_CLOSEADAPTER close = {};
+    close.hAdapter = open.hAdapter;
+    D3DKMTCloseAdapter(&close);
+}
+
 static bool NativeWindowOnOtherAdapter(HWND window, const LUID &render)
 {
     MONITORINFOEXW info = {};
@@ -10044,6 +10064,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         }
     }
     ++present_count;
+    if (interval && window && !composition && !primary && !exclusive && sequence) NativeWaitVBlanks(window, interval);
     if (desc.BufferCount > 1 && sequence && !resolved)
     {
         DXGI_DDI_HRESOURCE resources[16];
