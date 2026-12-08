@@ -13440,6 +13440,48 @@ static void check_cff_fractional_outline(IDWriteFontFace5 *face, unsigned int va
             variant, sink.min.x, sink.min.y, sink.max.x, sink.max.y);
 }
 
+static void check_cff_fractional_cleartype(IDWriteFactory6 *factory, IDWriteFontFace5 *face,
+        unsigned int variant, const UINT16 glyphs[3])
+{
+    static const struct
+    {
+        float emsize;
+        RECT rect;
+        BYTE rgb[3];
+    } cases[] =
+    {
+        {127.0f, {42, -51, 43, -50}, {255, 170, 85}},
+        {80.0f, {34, -33, 35, -32}, {255, 255, 255}},
+    };
+    const FLOAT advance = 0.0f;
+    IDWriteGlyphRunAnalysis *analysis;
+    DWRITE_GLYPH_RUN run = {0};
+    BYTE rgb[3] = {0};
+    HRESULT hr;
+
+    if (variant >= ARRAY_SIZE(cases))
+        return;
+
+    run.fontFace = (IDWriteFontFace *)face;
+    run.fontEmSize = cases[variant].emsize;
+    run.glyphCount = 1;
+    run.glyphIndices = glyphs + 2;
+    run.glyphAdvances = &advance;
+    hr = IDWriteFactory3_CreateGlyphRunAnalysis((IDWriteFactory3 *)factory, &run, NULL,
+            DWRITE_RENDERING_MODE1_NATURAL, DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED,
+            DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE, -0.16666667f, -0.25f, &analysis);
+    ok(hr == S_OK, "CFF ClearType fractional analysis %u returned %#lx.\n", variant, hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1,
+            &cases[variant].rect, rgb, sizeof(rgb));
+    ok(hr == S_OK, "CFF ClearType fractional texture %u returned %#lx.\n", variant, hr);
+    ok(!memcmp(rgb, cases[variant].rgb, sizeof(rgb)), "CFF ClearType fractional coverage %u was %u/%u/%u.\n",
+            variant, rgb[0], rgb[1], rgb[2]);
+    IDWriteGlyphRunAnalysis_Release(analysis);
+}
+
 static void check_cff_bold_outline(IDWriteFontFace5 *face, unsigned int variant, const UINT16 glyphs[3])
 {
     static const struct
@@ -13658,6 +13700,7 @@ static void test_cff_design_bounds(void)
 
         check_cff_gdi_vertical_metrics(face, glyphs, expected[i], 0, FALSE);
         check_cff_fractional_outline(face, i, glyphs);
+        check_cff_fractional_cleartype(factory, face, i, glyphs);
         IDWriteFontFace5_Release(face);
 
         hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_BOLD,
