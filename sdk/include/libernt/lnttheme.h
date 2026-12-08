@@ -124,6 +124,8 @@ typedef struct _LNT_FRAME_MARGINS
 #define LNT_THEME_VALUE_WIDGETSTYLE L"WidgetStyle"
 #define LNT_THEME_VALUE_SAVEDCOLORS L"SavedSystemColors"
 #define LNT_THEME_VALUE_SAVEDMODE L"SavedColorMode"
+#define LNT_THEME_VALUE_FONT L"Font"
+#define LNT_THEME_VALUE_SAVEDFONTS L"SavedFonts"
 
 HRESULT WINAPI LntThemeLoadColorScheme(PCWSTR Path, HLNTCOLORS *Colors);
 HRESULT WINAPI LntThemeLoadActiveColorScheme(HLNTCOLORS *Colors);

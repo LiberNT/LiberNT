@@ -2094,6 +2094,84 @@ TestClassicStyle(VOID)
     DeleteFileW(Path);
 }
 
+static BOOL
+InstallFontTheme(PCWSTR Id, const char *Defaults)
+{
+    WCHAR Path[MAX_PATH];
+
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Path, _countof(Path));
+    CreateDirectoryW(Path, NULL);
+    lstrcatW(Path, L"\\plasma");
+    CreateDirectoryW(Path, NULL);
+    lstrcatW(Path, L"\\look-and-feel");
+    CreateDirectoryW(Path, NULL);
+    lstrcatW(Path, L"\\");
+    lstrcatW(Path, Id);
+    CreateDirectoryW(Path, NULL);
+    lstrcatW(Path, L"\\contents");
+    CreateDirectoryW(Path, NULL);
+    lstrcatW(Path, L"\\defaults");
+    return WriteFile2(Path, Defaults, lstrlenA(Defaults));
+}
+
+static VOID
+TestGlobalThemeFont(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI * PFN_CLEAR)(VOID);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    NONCLIENTMETRICSW Before = { sizeof(Before) }, Applied = { sizeof(Applied) }, After = { sizeof(After) };
+    LOGFONTW IconBefore, IconApplied, IconAfter;
+    HDC Screen = GetDC(NULL);
+    INT Height = -MulDiv(11, GetDeviceCaps(Screen, LOGPIXELSY), 72);
+
+    ReleaseDC(NULL, Screen);
+    ok(pApply && pClear, "The theme engine exports are missing\n");
+    if (!pApply || !pClear)
+        return;
+    ok(InstallFontTheme(L"org.lnttest.font", "[kdeglobals][General]\nfont=FreeSans,11,-1,5,700,0,0,0,0,0\n"),
+       "The font theme could not be installed\n");
+    ok(InstallFontTheme(L"org.lnttest.nofont", "[kdeglobals][General]\nfont=LntNoSuchFamily,11,-1,5,400,0,0,0,0,0\n"),
+       "The missing font theme could not be installed\n");
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Before), &Before, 0);
+    SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(IconBefore), &IconBefore, 0);
+
+    ok(pApply(L"org.lnttest.font") == S_OK, "The font theme was not applied\n");
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Applied), &Applied, 0);
+    SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(IconApplied), &IconApplied, 0);
+    ok(!lstrcmpW(Applied.lfMessageFont.lfFaceName, L"FreeSans") && Applied.lfMessageFont.lfHeight == Height &&
+           Applied.lfMessageFont.lfWeight == FW_BOLD,
+       "The message font is %ls %ld %ld instead of the KDE font FreeSans %d bold\n", Applied.lfMessageFont.lfFaceName,
+       Applied.lfMessageFont.lfHeight, Applied.lfMessageFont.lfWeight, Height);
+    ok(!lstrcmpW(Applied.lfCaptionFont.lfFaceName, L"FreeSans") && !lstrcmpW(Applied.lfMenuFont.lfFaceName, L"FreeSans") &&
+           !lstrcmpW(Applied.lfStatusFont.lfFaceName, L"FreeSans") &&
+           !lstrcmpW(Applied.lfSmCaptionFont.lfFaceName, L"FreeSans") && !lstrcmpW(IconApplied.lfFaceName, L"FreeSans"),
+       "The caption %ls, menu %ls, status %ls, small caption %ls or icon title %ls font is not the KDE font\n",
+       Applied.lfCaptionFont.lfFaceName, Applied.lfMenuFont.lfFaceName, Applied.lfStatusFont.lfFaceName,
+       Applied.lfSmCaptionFont.lfFaceName, IconApplied.lfFaceName);
+
+    ok(pClear() == S_OK, "The selection was not cleared\n");
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(After), &After, 0);
+    SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(IconAfter), &IconAfter, 0);
+    ok(!lstrcmpW(After.lfMessageFont.lfFaceName, Before.lfMessageFont.lfFaceName) &&
+           After.lfMessageFont.lfHeight == Before.lfMessageFont.lfHeight &&
+           After.lfMessageFont.lfWeight == Before.lfMessageFont.lfWeight &&
+           !lstrcmpW(After.lfCaptionFont.lfFaceName, Before.lfCaptionFont.lfFaceName) &&
+           !lstrcmpW(IconAfter.lfFaceName, IconBefore.lfFaceName),
+       "Clearing the theme left the message font %ls %ld instead of %ls %ld\n", After.lfMessageFont.lfFaceName,
+       After.lfMessageFont.lfHeight, Before.lfMessageFont.lfFaceName, Before.lfMessageFont.lfHeight);
+
+    ok(pApply(L"org.lnttest.nofont") == S_OK, "The missing font theme was not applied\n");
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Applied), &Applied, 0);
+    ok(!lstrcmpW(Applied.lfMessageFont.lfFaceName, Before.lfMessageFont.lfFaceName) &&
+           Applied.lfMessageFont.lfHeight == Before.lfMessageFont.lfHeight,
+       "A font that is not installed replaced the message font with %ls %ld\n", Applied.lfMessageFont.lfFaceName,
+       Applied.lfMessageFont.lfHeight);
+    pClear();
+}
+
 static ULONG
 HashDib(HDC Memory, HBITMAP Bitmap, const ULONG *Bits, LONG Count)
 {
@@ -2238,6 +2316,7 @@ START_TEST(lnttheme)
     TestDefaultStyleProperties();
     TestDefaultStyleMetrics();
     TestClassicStyle();
+    TestGlobalThemeFont();
     TestThemeSelection();
     TestBreezeControls();
     TestSelectionChangeInRunningProcess();
