@@ -6314,6 +6314,55 @@ static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFac
     }
 }
 
+static void test_cff_grayscale_scaling(IDWriteFactory3 *factory, IDWriteFontFace *face)
+{
+    static const DWRITE_MATRIX scale = {1.25f, 0.0f, 0.0f, 1.25f, 0.125f, -0.25f};
+    static const struct
+    {
+        UINT32 character;
+        FLOAT emsize;
+        DWRITE_RENDERING_MODE1 mode;
+        RECT rect;
+        BYTE alpha;
+    }
+    cases[] =
+    {
+        {0xe000, 16.0f, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, {6, -2, 7, -1}, 191},
+        {0xe002, 28.375f, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC_DOWNSAMPLED, {4, 0, 5, 1}, 191},
+    };
+    const FLOAT advance = 0.0f;
+    DWRITE_GLYPH_RUN run = {0};
+    IDWriteGlyphRunAnalysis *analysis;
+    UINT16 glyph;
+    unsigned int i;
+    HRESULT hr;
+
+    run.fontFace = face;
+    run.glyphCount = 1;
+    run.glyphIndices = &glyph;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BYTE alpha = 0;
+
+        glyph = 0;
+        hr = IDWriteFontFace_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "Scaled CFF glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (FAILED(hr) || !glyph) continue;
+        run.fontEmSize = cases[i].emsize;
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, &scale, cases[i].mode,
+                DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                0.0f, 0.0f, &analysis);
+        ok(hr == S_OK, "Scaled CFF analysis %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, DWRITE_TEXTURE_ALIASED_1x1,
+                &cases[i].rect, &alpha, sizeof(alpha));
+        ok(hr == S_OK && alpha == cases[i].alpha, "Scaled CFF alpha %u returned %#lx and %u, expected %u.\n",
+                i, hr, alpha, cases[i].alpha);
+        IDWriteGlyphRunAnalysis_Release(analysis);
+    }
+}
+
 static void check_cff_grayscale_darkening(IDWriteFactory3 *factory, DWRITE_FONT_FACE_TYPE type,
         unsigned int resource_id, unsigned int face_index, const struct cff_grayscale_case *cases, unsigned int count)
 {
@@ -6379,7 +6428,10 @@ static void check_cff_grayscale_darkening(IDWriteFactory3 *factory, DWRITE_FONT_
     }
 
     if (type == DWRITE_FONT_FACE_TYPE_CFF)
+    {
         test_cff_cleartype_extents(factory, face);
+        test_cff_grayscale_scaling(factory, face);
+    }
     test_cff_cleartype_sampling(factory, face, type == DWRITE_FONT_FACE_TYPE_CFF);
     IDWriteFontFace_Release(face);
 unregister_loader:

@@ -8261,15 +8261,15 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
 
     if ((analysis->flags & RUNANALYSIS_USE_TRANSFORM) && !desc->run->isSideways &&
             !analysis->simulations && desc->measuring_mode == DWRITE_MEASURING_MODE_NATURAL &&
-            (analysis->sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL ||
-             analysis->sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC) &&
+            analysis->sampling && !analysis->gridfit &&
             (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
              DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !analysis->m.m12 && !analysis->m.m21 &&
             analysis->m.m11 == analysis->m.m22 && analysis->m.m11 > 0.0f)
     {
+        const struct dwrite_sample_grid grid = dwrite_get_sample_grid(analysis->sampling);
         float size = analysis->run.fontEmSize * analysis->m.m11;
 
-        if (size > 0.0f && isfinite(size) && size < (double)LONG_MAX / (64 * CLEARTYPE_HORIZONTAL_SAMPLES))
+        if (size > 0.0f && isfinite(size) && size < (double)LONG_MAX / (64 * grid.horizontal))
         {
             analysis->run.fontEmSize = size;
             analysis->flags &= ~RUNANALYSIS_USE_TRANSFORM;
