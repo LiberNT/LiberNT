@@ -34,6 +34,7 @@ extern void func_stdio_vformat_out(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memory_casecmp(void);
+extern void func_math_edge(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_memset(void);
@@ -364,6 +365,7 @@ const struct test winetest_testlist[] =
     { "_ismbchira_l", func__ismbchira_l },
     { "C99Math", func_C99Math },
     { "memory_casecmp", func_memory_casecmp },
+    { "math_edge", func_math_edge },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "memset", func_memset },
