@@ -1075,6 +1075,118 @@ static void TestJapaneseOptionalCalendars(void)
     }
 }
 
+struct japanese_user_pictures
+{
+    const WCHAR *First, *Second;
+    CALID FirstCalendar, SecondCalendar;
+    unsigned int Count;
+    BOOL FirstMatches, SecondMatches;
+};
+
+static BOOL CALLBACK CheckJapaneseUserPicture(LPWSTR Picture, CALID Calendar, LPARAM Param)
+{
+    struct japanese_user_pictures *Context = (void *)Param;
+
+    if (Context->Count == 0)
+        Context->FirstMatches = Calendar == Context->FirstCalendar && !wcscmp(Picture, Context->First);
+    else if (Context->Count == 1)
+        Context->SecondMatches = Calendar == Context->SecondCalendar && !wcscmp(Picture, Context->Second);
+    Context->Count++;
+    return TRUE;
+}
+
+static unsigned int JapaneseShortPictureMatches;
+
+static BOOL CALLBACK CountJapaneseShortPicture(LPWSTR Picture)
+{
+    if (!wcscmp(Picture, L"yyyy/MM/dd"))
+        JapaneseShortPictureMatches++;
+    return TRUE;
+}
+
+static void CheckJapaneseUserPictures(const WCHAR *Locale, DWORD Flags, CALID FirstCalendar,
+                                     const WCHAR *First, const WCHAR *Second, unsigned int Count)
+{
+    struct japanese_user_pictures Context = {First, Second, FirstCalendar, CAL_GREGORIAN, 0, FALSE, FALSE};
+    BOOL Result = EnumDateFormatsExEx(CheckJapaneseUserPicture, Locale, Flags, (LPARAM)&Context);
+
+    ok(Result && Context.Count == Count && Context.FirstMatches && Context.SecondMatches,
+       "Japanese user pictures for %#lx and %s gave count %u and matches %d, %d, expected count %u.\n",
+       Flags, wine_dbgstr_w(Locale), Context.Count, Context.FirstMatches, Context.SecondMatches, Count);
+}
+
+static void TestJapaneseUserPictureSelection(void)
+{
+    static const struct
+    {
+        DWORD Flags;
+        LCTYPE Type;
+        const WCHAR *Builtin, *Next, *Distinct, *Known;
+        unsigned int Count;
+    }
+    Cases[] =
+    {
+        {DATE_SHORTDATE, LOCALE_SSHORTDATE, L"yyyy/MM/dd", L"yy/MM/dd",
+         L"yyyy'-Probe-'MM'-'dd", L"yy/MM/dd", 15},
+        {DATE_LONGDATE, LOCALE_SLONGDATE, L"yyyy'\x5e74'M'\x6708'd'\x65e5'", L"yyyy'\x5e74'MM'\x6708'dd'\x65e5'",
+         L"yyyy'-Long-'MM'-'dd", L"yyyy'\x5e74'MM'\x6708'dd'\x65e5'", 20},
+        {DATE_YEARMONTH, LOCALE_SYEARMONTH, L"yyyy'\x5e74'M'\x6708'", L"yyyy'\x5e74'MMM'\x6708'",
+         L"yyyy'-Month-'MM", L"yyyy'\x5e74'MMM'\x6708'", 5},
+    };
+    const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
+    WCHAR Saved[ARRAYSIZE(Cases)][128], Calendar[8];
+    unsigned int i;
+
+    if (GetUserDefaultLCID() != Japanese)
+        return;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, Calendar, ARRAYSIZE(Calendar)))
+    {
+        skip("The Japanese user calendar is unavailable.\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+        if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[i].Type, Saved[i], ARRAYSIZE(Saved[i])))
+        {
+            skip("The Japanese user date picture for %#lx is unavailable.\n", Cases[i].Type);
+            return;
+        }
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, L"1"), "Could not select Gregorian dates.\n");
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[i].Type, Cases[i].Distinct), "Could not set a distinct picture.\n");
+        CheckJapaneseUserPictures(L"ja-JP", Cases[i].Flags, CAL_GREGORIAN, Cases[i].Distinct, Cases[i].Builtin,
+                                  Cases[i].Count + 1);
+        CheckJapaneseUserPictures(L"ja", Cases[i].Flags, CAL_GREGORIAN, Cases[i].Builtin, Cases[i].Next,
+                                  Cases[i].Count);
+        ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[i].Type, Cases[i].Known), "Could not set a built-in picture.\n");
+        CheckJapaneseUserPictures(NULL, Cases[i].Flags, CAL_GREGORIAN, Cases[i].Known, Cases[i].Builtin,
+                                  Cases[i].Count);
+        ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[i].Type, Cases[i].Builtin), "Could not set the default picture.\n");
+    }
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, L"3"), "Could not select Japanese era dates.\n");
+    CheckJapaneseUserPictures(NULL, DATE_SHORTDATE, CAL_JAPAN, Cases[0].Builtin, Cases[0].Builtin, Cases[0].Count);
+    CheckJapaneseUserPictures(L"ja-JP", DATE_LONGDATE, CAL_JAPAN, Cases[1].Builtin, Cases[1].Builtin, Cases[1].Count + 1);
+    CheckJapaneseUserPictures(NULL, DATE_YEARMONTH, CAL_JAPAN, Cases[2].Builtin, Cases[2].Builtin, Cases[2].Count + 1);
+    CheckJapaneseUserPictures(NULL, DATE_MONTHDAY, CAL_GREGORIAN, L"M\x6708" L"d\x65e5", L"MMMMd\x65e5", 6);
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, L"2"), "Could not select U.S. Gregorian dates.\n");
+    CheckJapaneseUserPictures(NULL, DATE_SHORTDATE, CAL_GREGORIAN_US, Cases[0].Builtin, Cases[0].Builtin,
+                              Cases[0].Count + 1);
+    JapaneseShortPictureMatches = 0;
+    ok(EnumDateFormatsW(CountJapaneseShortPicture, LOCALE_USER_DEFAULT, DATE_SHORTDATE),
+       "EnumDateFormatsW failed with %lu.\n", GetLastError());
+    ok(JapaneseShortPictureMatches == 1, "The legacy callback received the selected short picture %u times.\n",
+       JapaneseShortPictureMatches);
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, Calendar), "Could not restore the user calendar.\n");
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+        ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[i].Type, Saved[i]), "Could not restore the user date picture.\n");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1137,6 +1249,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestJapaneseUserPictureSelection();
     TestJapaneseOptionalCalendars();
     TestJapaneseEraPictures();
     TestJapaneseGregorianPictures();
