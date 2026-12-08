@@ -58,6 +58,8 @@ typedef struct _REDIRECT_ENTRY
     PRECTL       BlurRects;     /* window-relative DwmEnableBlur region         */
     ULONG        BlurRectCount;
     ULONG        BlurFlags;     /* DWM_BLUR_*                                    */
+    PVOID        PulledFrontSection; /* FRONT of the generation DWM last pulled */
+    ULONG        PulledGeneration;
     BOOL         Minimized;
     BOOL         Maximized;
     BOOL         MinRectValid;
@@ -121,8 +123,34 @@ static PSURFACE        g_DwmFrameSurfaceRefs[DWM_MAX_WINDOWS];
 static ULONG           g_DwmFrameSurfaceRefCount;
 
 static VOID
+IntCompositionReleasePulledFront(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT((Entry->PulledFrontSection == NULL) == (Entry->PulledGeneration == 0));
+    if (Entry->PulledFrontSection != NULL)
+        ObDereferenceObject(Entry->PulledFrontSection);
+    Entry->PulledFrontSection = NULL;
+    Entry->PulledGeneration = 0;
+}
+
+/* The FRONT section of a pulled generation stays openable the same way. */
+static VOID
+IntCompositionPinPulledFront(_Inout_ REDIRECT_ENTRY *Entry)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Entry->PulledFrontSection == NULL);
+    if (Entry->Redirect.Generation == 0 || Entry->Redirect.FrontSection == NULL)
+        return;
+    ObReferenceObject(Entry->Redirect.FrontSection);
+    Entry->PulledFrontSection = Entry->Redirect.FrontSection;
+    Entry->PulledGeneration = Entry->Redirect.Generation;
+}
+
+static VOID
 IntCompositionReleaseFrameSurfaces(VOID)
 {
+    ULONG i;
+
     while (g_DwmFrameSurfaceRefCount != 0)
     {
         ASSERT(UserIsEnteredExclusive());
@@ -131,6 +159,8 @@ IntCompositionReleaseFrameSurfaces(VOID)
         g_DwmFrameSurfaceRefs[g_DwmFrameSurfaceRefCount] = NULL;
         SURFACE_ShareUnlockSurface(Surface);
     }
+    for (i = 0; i < g_RedirectHighWater; i++)
+        IntCompositionReleasePulledFront(&g_Redirects[i]);
 }
 
 static LONG
@@ -1243,6 +1273,7 @@ IntCompositionAlloc(_In_ PWND Wnd)
     {
         if (g_Redirects[i].Wnd == NULL)
         {
+            ASSERT(g_Redirects[i].PulledFrontSection == NULL);
             RtlZeroMemory(&g_Redirects[i], sizeof(REDIRECT_ENTRY));
             g_Redirects[i].Wnd = Wnd;
             g_RedirectWnds[i] = Wnd;
@@ -2130,6 +2161,7 @@ IntCompositionOnWindowDestroy(_In_ PWND Wnd)
     }
     IntCompositionFreeSurface(&e->Redirect, FALSE);
     IntCompositionFreeBlur(e);
+    IntCompositionReleasePulledFront(e);
     e->Wnd = NULL;
     g_RedirectWnds[e - g_Redirects] = NULL;
     e->WindowRectValid = FALSE;
@@ -4024,6 +4056,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             (Held || e->Redirect.Virtual ? e->Redirect.FrontCy : e->Redirect.cy);
         g_DwmFrameWindows[count].SurfaceId = (ULONG)(e - g_Redirects);
         g_DwmFrameWindows[count].Generation = NoRedirection ? 0 : e->Redirect.Generation;
+        if (!NoRedirection)
+            IntCompositionPinPulledFront(e);
         g_DwmFrameWindows[count].Stride = NoRedirection ? 0 :
             (ULONG)e->Redirect.psurfFront->SurfObj.lDelta;
         g_DwmFrameWindows[count].Damaged = wasDamaged ? 1 : 0;
@@ -4896,8 +4930,10 @@ IntCompositionDwmOpenSurface(_In_ PVOID pUser)
     DWM_OPEN_SURFACE req = {0};
     REDIRECT_ENTRY *e;
     HANDLE hSection = NULL;
+    PVOID Section;
     NTSTATUS Status;
 
+    ASSERT(UserIsEnteredExclusive());
     if (!gbCompositionEnabled)
         return STATUS_DEVICE_NOT_READY;
     if (PsGetCurrentProcess() != g_DwmProcess)
@@ -4918,12 +4954,17 @@ IntCompositionDwmOpenSurface(_In_ PVOID pUser)
         return STATUS_INVALID_PARAMETER;
 
     e = &g_Redirects[req.SurfaceId];
-    if (e->Wnd == NULL ||
-        e->Redirect.Generation != req.Generation ||
-        e->Redirect.FrontSection == NULL)
+    if (e->Wnd == NULL || req.Generation == 0)
         return STATUS_INVALID_PARAMETER;
+    if (e->Redirect.Generation == req.Generation && e->Redirect.FrontSection != NULL)
+        Section = e->Redirect.FrontSection;
+    else if (e->PulledGeneration == req.Generation)
+        Section = e->PulledFrontSection;
+    else
+        return STATUS_INVALID_PARAMETER;
+    ASSERT(Section != NULL);
 
-    Status = ObOpenObjectByPointer(e->Redirect.FrontSection, 0, NULL,
+    Status = ObOpenObjectByPointer(Section, 0, NULL,
                                    SECTION_MAP_READ, MmSectionObjectType,
                                    UserMode, &hSection);
     if (!NT_SUCCESS(Status))
@@ -6068,6 +6109,7 @@ IntCompositionBeginPrintRedirect(_In_ PWND Wnd)
     if (IntCompositionEnsureSurface(Wnd, &e->Redirect) == NULL)
     {
         IntCompositionFreeSurface(&e->Redirect, FALSE);
+        IntCompositionReleasePulledFront(e);
         e->Wnd = NULL;
         g_RedirectWnds[e - g_Redirects] = NULL;
         return FALSE;
@@ -6099,6 +6141,7 @@ IntCompositionEndPrintRedirect(_In_ PWND Wnd)
     {
         IntCompositionFreeSurface(&e->Redirect, FALSE);
         IntCompositionFreeBlur(e);
+        IntCompositionReleasePulledFront(e);
         e->Wnd = NULL;
         g_RedirectWnds[e - g_Redirects] = NULL;
     }
@@ -6443,6 +6486,7 @@ IntCompositionSetEnabled(_In_ BOOL bEnable)
             {
                 IntCompositionFreeSurface(&g_Redirects[i].Redirect, FALSE);
                 IntCompositionFreeBlur(&g_Redirects[i]);
+                IntCompositionReleasePulledFront(&g_Redirects[i]);
                 g_Redirects[i].Wnd = NULL;
                 g_RedirectWnds[i] = NULL;
             }

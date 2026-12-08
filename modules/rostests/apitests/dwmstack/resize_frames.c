@@ -1,0 +1,120 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Tests that resizing a window while the compositor works fails no frame
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#define WIN32_NO_STATUS
+#include <apitest.h>
+#include <windows.h>
+#include <dwmapi.h>
+
+#include <libernt/dwmprof.h>
+#include <libernt/dwmpresenttracenames.h>
+
+#define RESIZE_STEPS 240
+
+typedef HRESULT (WINAPI *RESIZE_START)(ULONG *);
+typedef HRESULT (WINAPI *RESIZE_STOP)(ULONG, DPT_SNAPSHOT *, ULONG);
+
+static const WCHAR ResizeClass[] = L"DwmStackResizeFrames";
+
+static LRESULT CALLBACK
+ResizeWndProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_PAINT)
+    {
+        PAINTSTRUCT Paint;
+        HDC Dc = BeginPaint(Window, &Paint);
+        RECT Client;
+
+        GetClientRect(Window, &Client);
+        FillRect(Dc, &Client, (HBRUSH)(COLOR_HIGHLIGHT + 1));
+        EndPaint(Window, &Paint);
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static VOID
+ResizePump(VOID)
+{
+    MSG Message;
+
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Message);
+}
+
+START_TEST(resize_frames)
+{
+    static DPT_SNAPSHOT Snapshot;
+    HMODULE Profiler = LoadLibraryW(L"dwmprof.dll");
+    RESIZE_START Start = Profiler ? (RESIZE_START)GetProcAddress(Profiler, "DwmProfileStartCapture") : NULL;
+    RESIZE_STOP Stop = Profiler ? (RESIZE_STOP)GetProcAddress(Profiler, "DwmProfileStopCapture") : NULL;
+    WNDCLASSW Class = {0};
+    ULONG Session = 0, Step, Metric;
+    HWND Window;
+    HRESULT Hr;
+
+    if (!Start || !Stop)
+    {
+        skip("The compositor profiler is unavailable\n");
+        if (Profiler) FreeLibrary(Profiler);
+        return;
+    }
+    Class.lpfnWndProc = ResizeWndProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = ResizeClass;
+    Class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed, error %lu\n", GetLastError());
+    Window = CreateWindowExW(0, ResizeClass, L"resize frames", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             64, 64, 320, 240, NULL, NULL, Class.hInstance, NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+    {
+        FreeLibrary(Profiler);
+        return;
+    }
+    UpdateWindow(Window);
+    DwmFlush();
+    Hr = Start(&Session);
+    ok(SUCCEEDED(Hr), "DwmProfileStartCapture failed, hr %#lx\n", Hr);
+    if (SUCCEEDED(Hr))
+    {
+        /* Every size gives the window a new surface, faster than frames compose. */
+        for (Step = 0; Step < RESIZE_STEPS; ++Step)
+        {
+            SetWindowPos(Window, NULL, 0, 0, 320 + (LONG)(Step % 48) * 8, 240 + (LONG)(Step % 32) * 6,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            ResizePump();
+        }
+        DwmFlush();
+        DwmFlush();
+        ZeroMemory(&Snapshot, sizeof(Snapshot));
+        Hr = Stop(Session, &Snapshot, sizeof(Snapshot));
+        ok(SUCCEEDED(Hr), "DwmProfileStopCapture failed, hr %#lx\n", Hr);
+        ok(Snapshot.Available & 1, "No compositor counters, available %#lx\n", Snapshot.Available);
+        if (SUCCEEDED(Hr) && (Snapshot.Available & 1))
+        {
+            const DPT_COUNTER *Frame = &Snapshot.Domain[0].Counter[DPT_FRAME];
+
+            trace("frames entered %I64u, completed %I64u, failed %I64u\n",
+                  Frame->Entered, Frame->Completed, Frame->Failed);
+            ok(Frame->Completed != 0, "No frame was composed during the resizes\n");
+            for (Metric = 0; Metric < DPT_METRIC_COUNT; ++Metric)
+            {
+                const DPT_COUNTER *Counter = &Snapshot.Domain[0].Counter[Metric];
+
+                if (Counter->Entered != 0)
+                    trace("stage %s: entered %I64u, completed %I64u, failed %I64u\n", DptMetricName(Metric),
+                          Counter->Entered, Counter->Completed, Counter->Failed);
+                ok(Counter->Failed == 0, "Stage %s failed %I64u of %I64u times\n",
+                   DptMetricName(Metric), Counter->Failed, Counter->Completed);
+            }
+        }
+    }
+    DestroyWindow(Window);
+    UnregisterClassW(ResizeClass, Class.hInstance);
+    FreeLibrary(Profiler);
+}
