@@ -34,6 +34,10 @@ extern void func_tempname_tmpnam(void);
 extern void func_filetime_utime(void);
 extern void func_filetime_wutime(void);
 extern void func_filetime_futime(void);
+extern void func_filemeta_stat(void);
+extern void func_filemeta_fstat(void);
+extern void func_filemeta_access(void);
+extern void func_filemeta_chmod(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_fdopen(void);
@@ -882,6 +886,10 @@ const struct test winetest_testlist[] =
     { "filetime_utime", func_filetime_utime },
     { "filetime_wutime", func_filetime_wutime },
     { "filetime_futime", func_filetime_futime },
+    { "filemeta_stat", func_filemeta_stat },
+    { "filemeta_fstat", func_filemeta_fstat },
+    { "filemeta_access", func_filemeta_access },
+    { "filemeta_chmod", func_filemeta_chmod },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "printfa", func_printfa },
