@@ -245,6 +245,7 @@ struct media_stream
     struct list tokens;
 
     BOOL active;
+    BOOL started;
     BOOL eos;
     BOOL thin;
     BOOL pending_thin;
@@ -400,7 +401,6 @@ static void media_stream_start(struct media_stream *stream, UINT index, const PR
 {
     struct media_source *source = media_source_from_IMFMediaSource(stream->source);
     BOOL starting = source->state == SOURCE_STOPPED, seeking = !starting && position->vt != VT_EMPTY;
-    BOOL was_active = !starting && stream->active;
 
     TRACE("stream %p, index %u, position %s\n", stream, index, debugstr_propvar(position));
 
@@ -412,8 +412,9 @@ static void media_stream_start(struct media_stream *stream, UINT index, const PR
 
     if (stream->active)
     {
-        queue_media_event_object(source->queue, was_active ? MEUpdatedStream : MENewStream,
+        queue_media_event_object(source->queue, stream->started ? MEUpdatedStream : MENewStream,
                 (IUnknown *)&stream->IMFMediaStream_iface);
+        stream->started = TRUE;
         queue_media_event_value(stream->queue, seeking ? MEStreamSeeked : MEStreamStarted, position);
     }
 
@@ -1146,6 +1147,7 @@ static ULONG WINAPI media_source_IMFRateControl_Release(IMFRateControl *iface)
 static HRESULT media_source_async_set_rate(struct media_source *source, IMFAsyncResult *result)
 {
     struct async_set_rate_params *params;
+    PROPVARIANT value;
     IUnknown *state;
 
     if (!(state = IMFAsyncResult_GetStateNoAddRef(result))) return E_INVALIDARG;
@@ -1156,7 +1158,9 @@ static HRESULT media_source_async_set_rate(struct media_source *source, IMFAsync
     source->thin = params->thin;
     LeaveCriticalSection(&source->cs);
 
-    queue_media_event_value(source->queue, MESourceRateChanged, NULL);
+    value.vt = VT_R4;
+    value.fltVal = params->rate;
+    queue_media_event_value(source->queue, MESourceRateChanged, &value);
     return S_OK;
 }
 
