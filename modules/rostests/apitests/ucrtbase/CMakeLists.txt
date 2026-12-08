@@ -187,6 +187,7 @@ list(APPEND SOURCE
     intstring_narrow32.c
     intstring_narrow64.c
     intstring_wide32.c
+    intstring_wide64.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
