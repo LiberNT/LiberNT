@@ -333,6 +333,7 @@ list(APPEND SOURCE
     tempname_tempnam.c
     tempname_tmpnam.c
     ctype_classify.c
+    ctype_case.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
