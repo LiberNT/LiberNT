@@ -1418,6 +1418,8 @@ done:
     if (!IS_INTRESOURCE(ustrRsrcSafe.Buffer))
         ExFreePoolWithTag(ustrRsrcSafe.Buffer, TAG_STRING);
 
+    if (!Ret)
+        EngSetLastError(ERROR_INVALID_CURSOR_HANDLE);
     return Ret;
 }
 
