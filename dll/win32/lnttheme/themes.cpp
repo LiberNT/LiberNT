@@ -408,6 +408,135 @@ UpdateSystemColors(HKEY Key)
     LntThemeCloseColorScheme(Scheme);
 }
 
+struct SavedFonts
+{
+    NONCLIENTMETRICSW Metrics;
+    LOGFONTW IconTitle;
+};
+
+int CALLBACK
+FoundFamily(const LOGFONTW *, const TEXTMETRICW *, DWORD, LPARAM Param)
+{
+    *(bool *)Param = true;
+    return 0;
+}
+
+bool
+FamilyInstalled(const std::wstring &Family)
+{
+    LOGFONTW Query = {};
+    bool Found = false;
+    HDC Dc;
+
+    if (Family.empty() || Family.size() >= LF_FACESIZE || !(Dc = GetDC(NULL)))
+        return false;
+    Query.lfCharSet = DEFAULT_CHARSET;
+    lstrcpynW(Query.lfFaceName, Family.c_str(), LF_FACESIZE);
+    EnumFontFamiliesExW(Dc, &Query, FoundFamily, (LPARAM)&Found, 0);
+    ReleaseDC(NULL, Dc);
+    return Found;
+}
+
+LONG
+QtWeight(int Weight)
+{
+    static const struct
+    {
+        int Qt5;
+        LONG Css;
+    } Weights[] = { { 0, 100 }, { 12, 200 }, { 25, 300 }, { 50, 400 }, { 57, 500 },
+                    { 63, 600 }, { 75, 700 }, { 81, 800 }, { 87, 900 } };
+    LONG Result = 400;
+
+    if (Weight >= 100)
+        return Weight;
+    for (const auto &Entry : Weights)
+    {
+        if (Weight >= Entry.Qt5)
+            Result = Entry.Css;
+    }
+    return Result;
+}
+
+bool
+KdeFont(const std::wstring &Text, LOGFONTW &Font)
+{
+    std::vector<std::wstring> Fields;
+    size_t Start = 0, Comma;
+    double Points;
+    HDC Dc;
+    int Dpi;
+
+    do
+    {
+        Comma = Text.find(L',', Start);
+        Fields.push_back(Text.substr(Start, Comma == std::wstring::npos ? std::wstring::npos : Comma - Start));
+        Start = Comma + 1;
+    } while (Comma != std::wstring::npos);
+    if (Fields.size() < 2 || !FamilyInstalled(Fields[0]) || (Points = _wtof(Fields[1].c_str())) <= 0.0)
+        return false;
+    Dc = GetDC(NULL);
+    Dpi = Dc ? GetDeviceCaps(Dc, LOGPIXELSY) : 96;
+    if (Dc)
+        ReleaseDC(NULL, Dc);
+    Font = {};
+    Font.lfHeight = -(LONG)(Points * Dpi / 72.0 + 0.5);
+    Font.lfWeight = Fields.size() > 4 ? QtWeight(_wtoi(Fields[4].c_str())) : FW_NORMAL;
+    Font.lfItalic = Fields.size() > 5 && _wtoi(Fields[5].c_str()) != 0;
+    Font.lfUnderline = Fields.size() > 6 && _wtoi(Fields[6].c_str()) != 0;
+    Font.lfStrikeOut = Fields.size() > 7 && _wtoi(Fields[7].c_str()) != 0;
+    Font.lfCharSet = DEFAULT_CHARSET;
+    lstrcpynW(Font.lfFaceName, Fields[0].c_str(), LF_FACESIZE);
+    return true;
+}
+
+void
+SetSystemFonts(const SavedFonts &Fonts)
+{
+    NONCLIENTMETRICSW Metrics = Fonts.Metrics;
+    LOGFONTW IconTitle = Fonts.IconTitle;
+
+    SystemParametersInfoW(SPI_SETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    SystemParametersInfoW(SPI_SETICONTITLELOGFONT, sizeof(IconTitle), &IconTitle, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+
+void
+UpdateSystemFonts(HKEY Key)
+{
+    SavedFonts Saved = {};
+    DWORD Size = sizeof(Saved), Type = 0;
+    bool HasSaved = RegQueryValueExW(Key, LNT_THEME_VALUE_SAVEDFONTS, NULL, &Type, (LPBYTE)&Saved, &Size) ==
+                        ERROR_SUCCESS &&
+                    Type == REG_BINARY && Size == sizeof(Saved);
+    WCHAR Text[256];
+    LOGFONTW Font;
+
+    Size = sizeof(Text);
+    if (RegGetValueW(Key, NULL, LNT_THEME_VALUE_FONT, RRF_RT_REG_SZ, NULL, Text, &Size) == ERROR_SUCCESS &&
+        KdeFont(Text, Font))
+    {
+        SavedFonts Current = {};
+
+        Current.Metrics.cbSize = sizeof(Current.Metrics);
+        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Current.Metrics), &Current.Metrics, 0);
+        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(Current.IconTitle), &Current.IconTitle, 0);
+        if (!HasSaved)
+            RegSetValueExW(Key, LNT_THEME_VALUE_SAVEDFONTS, 0, REG_BINARY, (const BYTE *)&Current, sizeof(Current));
+        Current.Metrics.lfCaptionFont = Font;
+        Current.Metrics.lfSmCaptionFont = Font;
+        Current.Metrics.lfMenuFont = Font;
+        Current.Metrics.lfStatusFont = Font;
+        Current.Metrics.lfMessageFont = Font;
+        Current.IconTitle = Font;
+        SetSystemFonts(Current);
+    }
+    else if (HasSaved)
+    {
+        SetSystemFonts(Saved);
+        RegDeleteValueW(Key, LNT_THEME_VALUE_SAVEDFONTS);
+    }
+}
+
 void
 BroadcastThemeChange(VOID)
 {
@@ -416,6 +545,7 @@ BroadcastThemeChange(VOID)
     if (RegOpenKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
     {
         UpdateSystemColors(Key);
+        UpdateSystemFonts(Key);
         RegCloseKey(Key);
     }
     DwmSettingsBroadcastColorScheme();
@@ -468,7 +598,7 @@ LntThemeEnumThemes(LNT_ENUM_THEME_PROC Proc, PVOID Context)
 extern "C" HRESULT WINAPI
 LntThemeApplyGlobalTheme(PCWSTR Id)
 {
-    std::wstring Package, Style, Scheme, Found, WidgetStyle;
+    std::wstring Package, Style, Scheme, Found, WidgetStyle, Font;
     Config Defaults;
     HKEY Key;
     LSTATUS Status;
@@ -487,6 +617,7 @@ LntThemeApplyGlobalTheme(PCWSTR Id)
         if (!Style.empty() && !FindPackage(L"plasma\\desktoptheme\\" + Style, Found))
             Style = FindPackage(L"plasma\\desktoptheme\\default", Found) ? L"default" : std::wstring();
         WidgetStyle = Utf8ToWide(Defaults.String("kdeglobals][KDE", "widgetStyle", std::string()));
+        Font = Utf8ToWide(Defaults.String("kdeglobals][General", "font", std::string("Noto Sans,10")));
         Status = RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
         if (Status != ERROR_SUCCESS)
             return HRESULT_FROM_WIN32(Status);
@@ -495,6 +626,8 @@ LntThemeApplyGlobalTheme(PCWSTR Id)
             Status = WriteSelection(Key, LNT_THEME_VALUE_STYLE, Style);
         if (Status == ERROR_SUCCESS)
             Status = WriteSelection(Key, LNT_THEME_VALUE_WIDGETSTYLE, WidgetStyle);
+        if (Status == ERROR_SUCCESS)
+            Status = WriteSelection(Key, LNT_THEME_VALUE_FONT, Font);
         if (Status == ERROR_SUCCESS)
             Status = WriteSelection(Key, LNT_THEME_VALUE_GLOBAL, Id);
         RegCloseKey(Key);
@@ -513,7 +646,7 @@ extern "C" HRESULT WINAPI
 LntThemeClearSelection(VOID)
 {
     static const PCWSTR Values[] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_STYLE, LNT_THEME_VALUE_WIDGETS,
-                                     LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_GLOBAL };
+                                     LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_FONT, LNT_THEME_VALUE_GLOBAL };
     HKEY Key;
     LSTATUS Status = RegOpenKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, KEY_SET_VALUE, &Key);
 
