@@ -218,7 +218,11 @@ HRESULT __thiscall fnTextSrv_TxGetVScroll( ITextServices *iface, LONG *min_pos, 
     struct text_services *services = impl_from_ITextServices( iface );
 
     if (min_pos) *min_pos = services->editor->vert_si.nMin;
+#ifdef __REACTOS__
+    if (max_pos) *max_pos = services->editor->vert_sb_enabled ? services->editor->vert_si.nMax : 0;
+#else
     if (max_pos) *max_pos = services->editor->vert_si.nMax;
+#endif
     if (pos) *pos = services->editor->vert_si.nPos;
     if (page) *page = services->editor->vert_si.nPage;
     if (enabled) *enabled = services->editor->vert_sb_enabled;
