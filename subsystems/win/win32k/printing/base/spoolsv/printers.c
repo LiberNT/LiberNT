@@ -30,8 +30,67 @@ _RpcAbortPrinter(WINSPOOL_PRINTER_HANDLE hPrinter)
 DWORD
 _RpcAddPrinter(WINSPOOL_HANDLE pName, WINSPOOL_PRINTER_CONTAINER* pPrinterContainer, WINSPOOL_DEVMODE_CONTAINER* pDevModeContainer, WINSPOOL_SECURITY_CONTAINER* pSecurityContainer, WINSPOOL_PRINTER_HANDLE* pHandle)
 {
-    UNIMPLEMENTED;
-    return ERROR_INVALID_FUNCTION;
+    DWORD dwErrorCode;
+    HANDLE hPrinter;
+    PDEVMODEW pDevMode = NULL;
+    PRINTER_INFO_2W PrinterInfo2;
+    WINSPOOL_PRINTER_INFO_2* pInfo2;
+
+    *pHandle = NULL;
+
+    if (pPrinterContainer->Level != 2)
+        return ERROR_INVALID_LEVEL;
+
+    pInfo2 = pPrinterContainer->PrinterInfo.pPrinterInfo2;
+    if (!pInfo2)
+        return ERROR_INVALID_PARAMETER;
+
+    if (pDevModeContainer && pDevModeContainer->pDevMode)
+    {
+        pDevMode = (PDEVMODEW)pDevModeContainer->pDevMode;
+        if (pDevModeContainer->cbBuf < FIELD_OFFSET(DEVMODEW, dmFields) ||
+            (DWORD)pDevMode->dmSize + pDevMode->dmDriverExtra > pDevModeContainer->cbBuf)
+        {
+            return ERROR_INVALID_PARAMETER;
+        }
+    }
+
+    ZeroMemory(&PrinterInfo2, sizeof(PrinterInfo2));
+    PrinterInfo2.pServerName = pInfo2->pServerName;
+    PrinterInfo2.pPrinterName = pInfo2->pPrinterName;
+    PrinterInfo2.pShareName = pInfo2->pShareName;
+    PrinterInfo2.pPortName = pInfo2->pPortName;
+    PrinterInfo2.pDriverName = pInfo2->pDriverName;
+    PrinterInfo2.pComment = pInfo2->pComment;
+    PrinterInfo2.pLocation = pInfo2->pLocation;
+    PrinterInfo2.pDevMode = pDevMode;
+    PrinterInfo2.pSepFile = pInfo2->pSepFile;
+    PrinterInfo2.pPrintProcessor = pInfo2->pPrintProcessor;
+    PrinterInfo2.pDatatype = pInfo2->pDatatype;
+    PrinterInfo2.pParameters = pInfo2->pParameters;
+    PrinterInfo2.pSecurityDescriptor = (pSecurityContainer && pSecurityContainer->cbBuf) ? (PSECURITY_DESCRIPTOR)pSecurityContainer->pSecurity : NULL;
+    PrinterInfo2.Attributes = pInfo2->Attributes;
+    PrinterInfo2.Priority = pInfo2->Priority;
+    PrinterInfo2.DefaultPriority = pInfo2->DefaultPriority;
+    PrinterInfo2.StartTime = pInfo2->StartTime;
+    PrinterInfo2.UntilTime = pInfo2->UntilTime;
+    PrinterInfo2.Status = pInfo2->Status;
+
+    dwErrorCode = RpcImpersonateClient(NULL);
+    if (dwErrorCode != ERROR_SUCCESS)
+    {
+        ERR("RpcImpersonateClient failed with error %lu!\n", dwErrorCode);
+        return dwErrorCode;
+    }
+
+    hPrinter = AddPrinterW(pName, 2, (PBYTE)&PrinterInfo2);
+    if (hPrinter)
+        *pHandle = hPrinter;
+    else
+        dwErrorCode = GetLastError();
+
+    RpcRevertToSelf();
+    return dwErrorCode;
 }
 
 DWORD
