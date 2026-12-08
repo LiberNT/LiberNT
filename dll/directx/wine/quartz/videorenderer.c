@@ -136,10 +136,14 @@ static HRESULT video_renderer_query_interface(struct strmbase_renderer *iface, R
 {
     struct video_renderer *filter = impl_from_strmbase_renderer(iface);
 
-    if (IsEqualGUID(iid, &IID_IBasicVideo))
+    if (IsEqualGUID(iid, &IID_IBasicVideo) || IsEqualGUID(iid, &IID_IBasicVideo2))
         *out = &filter->window.IBasicVideo_iface;
     else if (IsEqualGUID(iid, &IID_IVideoWindow))
         *out = &filter->window.IVideoWindow_iface;
+    else if (IsEqualGUID(iid, &IID_IKsPropertySet))
+        *out = &filter->window.IKsPropertySet_iface;
+    else if (IsEqualGUID(iid, &IID_IQualProp))
+        *out = &filter->renderer.IQualProp_iface;
     else
         return E_NOINTERFACE;
 

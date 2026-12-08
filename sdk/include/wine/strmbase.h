@@ -296,6 +296,14 @@ struct strmbase_renderer
     REFERENCE_TIME last_left, avg_duration, avg_pt;
     double avg_rate;
 
+    IQualProp IQualProp_iface;
+    /* Rendering statistics, protected by eos_cs. */
+    int frames_drawn;
+    REFERENCE_TIME first_draw_time, last_draw_time;
+    LONGLONG interval_sum, interval_sq_sum;
+    LONGLONG sync_sum, sync_sq_sum;
+    int sync_count;
+
     const struct strmbase_renderer_ops *ops;
 
     BOOL eos;

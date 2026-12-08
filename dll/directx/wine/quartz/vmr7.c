@@ -513,8 +513,13 @@ static HRESULT vmr_query_interface(struct strmbase_renderer *iface, REFIID iid, 
 
     if (IsEqualGUID(iid, &IID_IVideoWindow) && filter->mode != VMRMode_Windowless && filter->mode != VMRMode_Renderless)
         *out = &filter->window.IVideoWindow_iface;
-    else if (IsEqualGUID(iid, &IID_IBasicVideo) && filter->mode != VMRMode_Windowless && filter->mode != VMRMode_Renderless)
+    else if ((IsEqualGUID(iid, &IID_IBasicVideo) || IsEqualGUID(iid, &IID_IBasicVideo2))
+            && filter->mode != VMRMode_Windowless && filter->mode != VMRMode_Renderless)
         *out = &filter->window.IBasicVideo_iface;
+    else if (IsEqualGUID(iid, &IID_IKsPropertySet))
+        *out = &filter->window.IKsPropertySet_iface;
+    else if (IsEqualGUID(iid, &IID_IQualProp))
+        *out = &filter->renderer.IQualProp_iface;
     else if (IsEqualGUID(iid, &IID_IAMCertifiedOutputProtection))
         *out = &filter->IAMCertifiedOutputProtection_iface;
     else if (IsEqualGUID(iid, &IID_IAMFilterMiscFlags))

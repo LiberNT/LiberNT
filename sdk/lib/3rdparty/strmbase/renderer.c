@@ -19,6 +19,9 @@
  */
 
 #define COBJMACROS
+#include <assert.h>
+#include <math.h>
+
 #include "wine/strmbase.h"
 #include "wine/debug.h"
 
@@ -178,6 +181,58 @@ static void perform_qos(struct strmbase_renderer *filter,
     filter->last_left = left;
 }
 
+static void reset_quality_stats(struct strmbase_renderer *filter)
+{
+    EnterCriticalSection(&filter->eos_cs);
+    filter->frames_drawn = 0;
+    filter->first_draw_time = filter->last_draw_time = 0;
+    filter->interval_sum = filter->interval_sq_sum = 0;
+    filter->sync_sum = filter->sync_sq_sum = 0;
+    filter->sync_count = 0;
+    LeaveCriticalSection(&filter->eos_cs);
+}
+
+static void update_quality_stats(struct strmbase_renderer *filter, BOOL timed,
+        REFERENCE_TIME now, REFERENCE_TIME late)
+{
+    EnterCriticalSection(&filter->eos_cs);
+    if (timed)
+    {
+        LONGLONG late_ms = late / 10000;
+
+        if (filter->sync_count)
+        {
+            LONGLONG interval_ms = (now - filter->last_draw_time) / 10000;
+
+            filter->interval_sum += interval_ms;
+            filter->interval_sq_sum += interval_ms * interval_ms;
+        }
+        else
+        {
+            filter->first_draw_time = now;
+        }
+        filter->last_draw_time = now;
+        filter->sync_sum += late_ms;
+        filter->sync_sq_sum += late_ms * late_ms;
+        ++filter->sync_count;
+    }
+    ++filter->frames_drawn;
+    assert(filter->frames_drawn > 0);
+    assert(filter->sync_count <= filter->frames_drawn);
+    LeaveCriticalSection(&filter->eos_cs);
+}
+
+static int get_deviation(LONGLONG sum, LONGLONG sq_sum, int count)
+{
+    double mean, variance;
+
+    if (count < 2)
+        return 0;
+    mean = (double)sum / count;
+    variance = (double)sq_sum / count - mean * mean;
+    return variance > 0.0 ? (int)sqrt(variance) : 0;
+}
+
 static inline struct strmbase_renderer *impl_from_strmbase_filter(struct strmbase_filter *iface)
 {
     return CONTAINING_RECORD(iface, struct strmbase_renderer, filter);
@@ -328,6 +383,7 @@ static HRESULT renderer_init_stream(struct strmbase_filter *iface)
     filter->eos = FALSE;
     filter->abort = FALSE;
     filter->have_last_stop = FALSE;
+    reset_quality_stats(filter);
     ResetEvent(filter->flush_event);
     if (filter->ops->renderer_init_stream)
         filter->ops->renderer_init_stream(filter);
@@ -496,6 +552,8 @@ static HRESULT WINAPI BaseRenderer_Receive(struct strmbase_sink *pin, IMediaSamp
         filter->current_sample = sample;
 
         hr = filter->ops->renderer_render(filter, sample);
+        if (hr == S_OK)
+            update_quality_stats(filter, FALSE, 0, 0);
 
         SetEvent(filter->state_event);
         LeaveCriticalSection(&filter->filter.stream_cs);
@@ -567,15 +625,15 @@ wait:
                 goto wait;
         }
 
-        if (state == State_Running)
-            hr = filter->ops->renderer_render(filter, sample);
+        if (state == State_Running && (hr = filter->ops->renderer_render(filter, sample)) == S_OK)
+            update_quality_stats(filter, TRUE, start + (jitter <= -10000 ? 0 : jitter), jitter <= -10000 ? 0 : jitter);
 
         perform_qos(filter, start, stop, jitter);
     }
     else
     {
-        if (state == State_Running)
-            hr = filter->ops->renderer_render(filter, sample);
+        if (state == State_Running && (hr = filter->ops->renderer_render(filter, sample)) == S_OK)
+            update_quality_stats(filter, FALSE, 0, 0);
     }
 
     return hr;
@@ -748,6 +806,130 @@ void strmbase_renderer_cleanup(struct strmbase_renderer *filter)
     strmbase_filter_cleanup(&filter->filter);
 }
 
+static struct strmbase_renderer *impl_from_IQualProp(IQualProp *iface)
+{
+    return CONTAINING_RECORD(iface, struct strmbase_renderer, IQualProp_iface);
+}
+
+static HRESULT WINAPI quality_prop_QueryInterface(IQualProp *iface, REFIID iid, void **out)
+{
+    struct strmbase_renderer *filter = impl_from_IQualProp(iface);
+    return IUnknown_QueryInterface(filter->filter.outer_unk, iid, out);
+}
+
+static ULONG WINAPI quality_prop_AddRef(IQualProp *iface)
+{
+    struct strmbase_renderer *filter = impl_from_IQualProp(iface);
+    return IUnknown_AddRef(filter->filter.outer_unk);
+}
+
+static ULONG WINAPI quality_prop_Release(IQualProp *iface)
+{
+    struct strmbase_renderer *filter = impl_from_IQualProp(iface);
+    return IUnknown_Release(filter->filter.outer_unk);
+}
+
+static HRESULT WINAPI quality_prop_get_FramesDroppedInRenderer(IQualProp *iface, int *count)
+{
+    struct strmbase_renderer *filter = impl_from_IQualProp(iface);
+
+    TRACE("filter %p, count %p.\n", filter, count);
+
+    if (!count)
+        return E_POINTER;
+    /* The base renderer draws every sample it receives. */
+    *count = 0;
+    return S_OK;
+}
+
+static HRESULT WINAPI quality_prop_get_FramesDrawn(IQualProp *iface, int *count)
+{
+    struct strmbase_renderer *filter = impl_from_IQualProp(iface);
+
+    TRACE("filter %p, count %p.\n", filter, count);
+
+    if (!count)
+        return E_POINTER;
+    EnterCriticalSection(&filter->eos_cs);
+    *count = filter->frames_drawn;
+    LeaveCriticalSection(&filter->eos_cs);
+    return S_OK;
+}
+
+static HRESULT WINAPI quality_prop_get_AvgFrameRate(IQualProp *iface, int *rate)
+{
+    struct strmbase_renderer *filter = impl_from_IQualProp(iface);
+    REFERENCE_TIME elapsed;
+
+    TRACE("filter %p, rate %p.\n", filter, rate);
+
+    if (!rate)
+        return E_POINTER;
+    EnterCriticalSection(&filter->eos_cs);
+    elapsed = filter->last_draw_time - filter->first_draw_time;
+    if (filter->sync_count > 1 && elapsed > 0)
+        *rate = (int)((filter->sync_count - 1) * (LONGLONG)100 * 10000000 / elapsed);
+    else
+        *rate = 0;
+    LeaveCriticalSection(&filter->eos_cs);
+    return S_OK;
+}
+
+static HRESULT WINAPI quality_prop_get_Jitter(IQualProp *iface, int *jitter)
+{
+    struct strmbase_renderer *filter = impl_from_IQualProp(iface);
+
+    TRACE("filter %p, jitter %p.\n", filter, jitter);
+
+    if (!jitter)
+        return E_POINTER;
+    EnterCriticalSection(&filter->eos_cs);
+    *jitter = get_deviation(filter->interval_sum, filter->interval_sq_sum, filter->sync_count - 1);
+    LeaveCriticalSection(&filter->eos_cs);
+    return S_OK;
+}
+
+static HRESULT WINAPI quality_prop_get_AvgSyncOffset(IQualProp *iface, int *offset)
+{
+    struct strmbase_renderer *filter = impl_from_IQualProp(iface);
+
+    TRACE("filter %p, offset %p.\n", filter, offset);
+
+    if (!offset)
+        return E_POINTER;
+    EnterCriticalSection(&filter->eos_cs);
+    *offset = filter->sync_count ? (int)(filter->sync_sum / filter->sync_count) : 0;
+    LeaveCriticalSection(&filter->eos_cs);
+    return S_OK;
+}
+
+static HRESULT WINAPI quality_prop_get_DevSyncOffset(IQualProp *iface, int *deviation)
+{
+    struct strmbase_renderer *filter = impl_from_IQualProp(iface);
+
+    TRACE("filter %p, deviation %p.\n", filter, deviation);
+
+    if (!deviation)
+        return E_POINTER;
+    EnterCriticalSection(&filter->eos_cs);
+    *deviation = get_deviation(filter->sync_sum, filter->sync_sq_sum, filter->sync_count);
+    LeaveCriticalSection(&filter->eos_cs);
+    return S_OK;
+}
+
+static const IQualPropVtbl quality_prop_vtbl =
+{
+    quality_prop_QueryInterface,
+    quality_prop_AddRef,
+    quality_prop_Release,
+    quality_prop_get_FramesDroppedInRenderer,
+    quality_prop_get_FramesDrawn,
+    quality_prop_get_AvgFrameRate,
+    quality_prop_get_Jitter,
+    quality_prop_get_AvgSyncOffset,
+    quality_prop_get_DevSyncOffset,
+};
+
 void strmbase_renderer_init(struct strmbase_renderer *filter, IUnknown *outer,
         const CLSID *clsid, const WCHAR *sink_name, const struct strmbase_renderer_ops *ops)
 {
@@ -756,6 +938,7 @@ void strmbase_renderer_init(struct strmbase_renderer *filter, IUnknown *outer,
     strmbase_passthrough_init(&filter->passthrough, (IUnknown *)&filter->filter.IBaseFilter_iface);
     ISeekingPassThru_Init(&filter->passthrough.ISeekingPassThru_iface, TRUE, &filter->sink.pin.IPin_iface);
     filter->IQualityControl_iface.lpVtbl = &quality_control_vtbl;
+    filter->IQualProp_iface.lpVtbl = &quality_prop_vtbl;
 
     filter->ops = ops;
 

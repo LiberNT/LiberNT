@@ -765,44 +765,44 @@ HRESULT WINAPI BaseControlWindowImpl_IsCursorHidden(IVideoWindow *iface, LONG *C
     return S_OK;
 }
 
-static inline struct video_window *impl_from_IBasicVideo(IBasicVideo *iface)
+static inline struct video_window *impl_from_IBasicVideo(IBasicVideo2 *iface)
 {
     return CONTAINING_RECORD(iface, struct video_window, IBasicVideo_iface);
 }
 
-static HRESULT WINAPI basic_video_QueryInterface(IBasicVideo *iface, REFIID iid, void **out)
+static HRESULT WINAPI basic_video_QueryInterface(IBasicVideo2 *iface, REFIID iid, void **out)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
     return IUnknown_QueryInterface(window->pFilter->outer_unk, iid, out);
 }
 
-static ULONG WINAPI basic_video_AddRef(IBasicVideo *iface)
+static ULONG WINAPI basic_video_AddRef(IBasicVideo2 *iface)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
     return IUnknown_AddRef(window->pFilter->outer_unk);
 }
 
-static ULONG WINAPI basic_video_Release(IBasicVideo *iface)
+static ULONG WINAPI basic_video_Release(IBasicVideo2 *iface)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
     return IUnknown_Release(window->pFilter->outer_unk);
 }
 
-static HRESULT WINAPI basic_video_GetTypeInfoCount(IBasicVideo *iface, UINT *count)
+static HRESULT WINAPI basic_video_GetTypeInfoCount(IBasicVideo2 *iface, UINT *count)
 {
     TRACE("iface %p, count %p.\n", iface, count);
     *count = 1;
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_GetTypeInfo(IBasicVideo *iface, UINT index,
+static HRESULT WINAPI basic_video_GetTypeInfo(IBasicVideo2 *iface, UINT index,
         LCID lcid, ITypeInfo **typeinfo)
 {
     TRACE("iface %p, index %u, lcid %#lx, typeinfo %p.\n", iface, index, lcid, typeinfo);
     return strmbase_get_typeinfo(IBasicVideo_tid, typeinfo);
 }
 
-static HRESULT WINAPI basic_video_GetIDsOfNames(IBasicVideo *iface, REFIID iid,
+static HRESULT WINAPI basic_video_GetIDsOfNames(IBasicVideo2 *iface, REFIID iid,
         LPOLESTR *names, UINT count, LCID lcid, DISPID *ids)
 {
     ITypeInfo *typeinfo;
@@ -819,7 +819,7 @@ static HRESULT WINAPI basic_video_GetIDsOfNames(IBasicVideo *iface, REFIID iid,
     return hr;
 }
 
-static HRESULT WINAPI basic_video_Invoke(IBasicVideo *iface, DISPID id, REFIID iid, LCID lcid,
+static HRESULT WINAPI basic_video_Invoke(IBasicVideo2 *iface, DISPID id, REFIID iid, LCID lcid,
         WORD flags, DISPPARAMS *params, VARIANT *result, EXCEPINFO *excepinfo, UINT *error_arg)
 {
     ITypeInfo *typeinfo;
@@ -852,7 +852,7 @@ static const BITMAPINFOHEADER *get_bitmap_header(struct video_window *window)
         return &((VIDEOINFOHEADER2 *)mt->pbFormat)->bmiHeader;
 }
 
-static HRESULT WINAPI basic_video_get_AvgTimePerFrame(IBasicVideo *iface, REFTIME *reftime)
+static HRESULT WINAPI basic_video_get_AvgTimePerFrame(IBasicVideo2 *iface, REFTIME *reftime)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -867,7 +867,7 @@ static HRESULT WINAPI basic_video_get_AvgTimePerFrame(IBasicVideo *iface, REFTIM
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_BitRate(IBasicVideo *iface, LONG *rate)
+static HRESULT WINAPI basic_video_get_BitRate(IBasicVideo2 *iface, LONG *rate)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -882,7 +882,7 @@ static HRESULT WINAPI basic_video_get_BitRate(IBasicVideo *iface, LONG *rate)
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_BitErrorRate(IBasicVideo *iface, LONG *rate)
+static HRESULT WINAPI basic_video_get_BitErrorRate(IBasicVideo2 *iface, LONG *rate)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -897,7 +897,7 @@ static HRESULT WINAPI basic_video_get_BitErrorRate(IBasicVideo *iface, LONG *rat
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_VideoWidth(IBasicVideo *iface, LONG *width)
+static HRESULT WINAPI basic_video_get_VideoWidth(IBasicVideo2 *iface, LONG *width)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -911,7 +911,7 @@ static HRESULT WINAPI basic_video_get_VideoWidth(IBasicVideo *iface, LONG *width
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_VideoHeight(IBasicVideo *iface, LONG *height)
+static HRESULT WINAPI basic_video_get_VideoHeight(IBasicVideo2 *iface, LONG *height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -925,7 +925,7 @@ static HRESULT WINAPI basic_video_get_VideoHeight(IBasicVideo *iface, LONG *heig
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_put_SourceLeft(IBasicVideo *iface, LONG left)
+static HRESULT WINAPI basic_video_put_SourceLeft(IBasicVideo2 *iface, LONG left)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -938,7 +938,7 @@ static HRESULT WINAPI basic_video_put_SourceLeft(IBasicVideo *iface, LONG left)
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_SourceLeft(IBasicVideo *iface, LONG *left)
+static HRESULT WINAPI basic_video_get_SourceLeft(IBasicVideo2 *iface, LONG *left)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -951,7 +951,7 @@ static HRESULT WINAPI basic_video_get_SourceLeft(IBasicVideo *iface, LONG *left)
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_put_SourceWidth(IBasicVideo *iface, LONG width)
+static HRESULT WINAPI basic_video_put_SourceWidth(IBasicVideo2 *iface, LONG width)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -964,7 +964,7 @@ static HRESULT WINAPI basic_video_put_SourceWidth(IBasicVideo *iface, LONG width
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_SourceWidth(IBasicVideo *iface, LONG *width)
+static HRESULT WINAPI basic_video_get_SourceWidth(IBasicVideo2 *iface, LONG *width)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -977,7 +977,7 @@ static HRESULT WINAPI basic_video_get_SourceWidth(IBasicVideo *iface, LONG *widt
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_put_SourceTop(IBasicVideo *iface, LONG top)
+static HRESULT WINAPI basic_video_put_SourceTop(IBasicVideo2 *iface, LONG top)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -990,7 +990,7 @@ static HRESULT WINAPI basic_video_put_SourceTop(IBasicVideo *iface, LONG top)
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_SourceTop(IBasicVideo *iface, LONG *top)
+static HRESULT WINAPI basic_video_get_SourceTop(IBasicVideo2 *iface, LONG *top)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1003,7 +1003,7 @@ static HRESULT WINAPI basic_video_get_SourceTop(IBasicVideo *iface, LONG *top)
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_put_SourceHeight(IBasicVideo *iface, LONG height)
+static HRESULT WINAPI basic_video_put_SourceHeight(IBasicVideo2 *iface, LONG height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1016,7 +1016,7 @@ static HRESULT WINAPI basic_video_put_SourceHeight(IBasicVideo *iface, LONG heig
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_SourceHeight(IBasicVideo *iface, LONG *height)
+static HRESULT WINAPI basic_video_get_SourceHeight(IBasicVideo2 *iface, LONG *height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1029,7 +1029,7 @@ static HRESULT WINAPI basic_video_get_SourceHeight(IBasicVideo *iface, LONG *hei
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_put_DestinationLeft(IBasicVideo *iface, LONG left)
+static HRESULT WINAPI basic_video_put_DestinationLeft(IBasicVideo2 *iface, LONG left)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1040,7 +1040,7 @@ static HRESULT WINAPI basic_video_put_DestinationLeft(IBasicVideo *iface, LONG l
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_DestinationLeft(IBasicVideo *iface, LONG *left)
+static HRESULT WINAPI basic_video_get_DestinationLeft(IBasicVideo2 *iface, LONG *left)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1053,7 +1053,7 @@ static HRESULT WINAPI basic_video_get_DestinationLeft(IBasicVideo *iface, LONG *
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_put_DestinationWidth(IBasicVideo *iface, LONG width)
+static HRESULT WINAPI basic_video_put_DestinationWidth(IBasicVideo2 *iface, LONG width)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1067,7 +1067,7 @@ static HRESULT WINAPI basic_video_put_DestinationWidth(IBasicVideo *iface, LONG 
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_DestinationWidth(IBasicVideo *iface, LONG *width)
+static HRESULT WINAPI basic_video_get_DestinationWidth(IBasicVideo2 *iface, LONG *width)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1080,7 +1080,7 @@ static HRESULT WINAPI basic_video_get_DestinationWidth(IBasicVideo *iface, LONG 
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_put_DestinationTop(IBasicVideo *iface, LONG top)
+static HRESULT WINAPI basic_video_put_DestinationTop(IBasicVideo2 *iface, LONG top)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1091,7 +1091,7 @@ static HRESULT WINAPI basic_video_put_DestinationTop(IBasicVideo *iface, LONG to
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_DestinationTop(IBasicVideo *iface, LONG *top)
+static HRESULT WINAPI basic_video_get_DestinationTop(IBasicVideo2 *iface, LONG *top)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1104,7 +1104,7 @@ static HRESULT WINAPI basic_video_get_DestinationTop(IBasicVideo *iface, LONG *t
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_put_DestinationHeight(IBasicVideo *iface, LONG height)
+static HRESULT WINAPI basic_video_put_DestinationHeight(IBasicVideo2 *iface, LONG height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1118,7 +1118,7 @@ static HRESULT WINAPI basic_video_put_DestinationHeight(IBasicVideo *iface, LONG
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_get_DestinationHeight(IBasicVideo *iface, LONG *height)
+static HRESULT WINAPI basic_video_get_DestinationHeight(IBasicVideo2 *iface, LONG *height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1131,7 +1131,7 @@ static HRESULT WINAPI basic_video_get_DestinationHeight(IBasicVideo *iface, LONG
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_SetSourcePosition(IBasicVideo *iface,
+static HRESULT WINAPI basic_video_SetSourcePosition(IBasicVideo2 *iface,
         LONG left, LONG top, LONG width, LONG height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
@@ -1148,7 +1148,7 @@ static HRESULT WINAPI basic_video_SetSourcePosition(IBasicVideo *iface,
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_GetSourcePosition(IBasicVideo *iface,
+static HRESULT WINAPI basic_video_GetSourcePosition(IBasicVideo2 *iface,
         LONG *left, LONG *top, LONG *width, LONG *height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
@@ -1165,7 +1165,7 @@ static HRESULT WINAPI basic_video_GetSourcePosition(IBasicVideo *iface,
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_SetDefaultSourcePosition(IBasicVideo *iface)
+static HRESULT WINAPI basic_video_SetDefaultSourcePosition(IBasicVideo2 *iface)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
     const BITMAPINFOHEADER *bitmap_header = get_bitmap_header(window);
@@ -1176,7 +1176,7 @@ static HRESULT WINAPI basic_video_SetDefaultSourcePosition(IBasicVideo *iface)
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_SetDestinationPosition(IBasicVideo *iface,
+static HRESULT WINAPI basic_video_SetDestinationPosition(IBasicVideo2 *iface,
         LONG left, LONG top, LONG width, LONG height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
@@ -1191,7 +1191,7 @@ static HRESULT WINAPI basic_video_SetDestinationPosition(IBasicVideo *iface,
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_GetDestinationPosition(IBasicVideo *iface,
+static HRESULT WINAPI basic_video_GetDestinationPosition(IBasicVideo2 *iface,
         LONG *left, LONG *top, LONG *width, LONG *height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
@@ -1208,7 +1208,7 @@ static HRESULT WINAPI basic_video_GetDestinationPosition(IBasicVideo *iface,
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_SetDefaultDestinationPosition(IBasicVideo *iface)
+static HRESULT WINAPI basic_video_SetDefaultDestinationPosition(IBasicVideo2 *iface)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1219,7 +1219,7 @@ static HRESULT WINAPI basic_video_SetDefaultDestinationPosition(IBasicVideo *ifa
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_GetVideoSize(IBasicVideo *iface, LONG *width, LONG *height)
+static HRESULT WINAPI basic_video_GetVideoSize(IBasicVideo2 *iface, LONG *width, LONG *height)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
     const BITMAPINFOHEADER *bitmap_header;
@@ -1237,7 +1237,7 @@ static HRESULT WINAPI basic_video_GetVideoSize(IBasicVideo *iface, LONG *width, 
     return S_OK;
 }
 
-static HRESULT WINAPI basic_video_GetVideoPaletteEntries(IBasicVideo *iface,
+static HRESULT WINAPI basic_video_GetVideoPaletteEntries(IBasicVideo2 *iface,
         LONG start, LONG count, LONG *ret_count, LONG *palette)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
@@ -1254,7 +1254,7 @@ static HRESULT WINAPI basic_video_GetVideoPaletteEntries(IBasicVideo *iface,
     return VFW_E_NO_PALETTE_AVAILABLE;
 }
 
-static HRESULT WINAPI basic_video_GetCurrentImage(IBasicVideo *iface, LONG *size, LONG *image)
+static HRESULT WINAPI basic_video_GetCurrentImage(IBasicVideo2 *iface, LONG *size, LONG *image)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1266,7 +1266,7 @@ static HRESULT WINAPI basic_video_GetCurrentImage(IBasicVideo *iface, LONG *size
     return window->ops->get_current_image(window, size, image);
 }
 
-static HRESULT WINAPI basic_video_IsUsingDefaultSource(IBasicVideo *iface)
+static HRESULT WINAPI basic_video_IsUsingDefaultSource(IBasicVideo2 *iface)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
     const BITMAPINFOHEADER *bitmap_header = get_bitmap_header(window);
@@ -1280,7 +1280,7 @@ static HRESULT WINAPI basic_video_IsUsingDefaultSource(IBasicVideo *iface)
     return S_FALSE;
 }
 
-static HRESULT WINAPI basic_video_IsUsingDefaultDestination(IBasicVideo *iface)
+static HRESULT WINAPI basic_video_IsUsingDefaultDestination(IBasicVideo2 *iface)
 {
     struct video_window *window = impl_from_IBasicVideo(iface);
 
@@ -1289,7 +1289,39 @@ static HRESULT WINAPI basic_video_IsUsingDefaultDestination(IBasicVideo *iface)
     return window->default_dst ? S_OK : S_FALSE;
 }
 
-static const IBasicVideoVtbl basic_video_vtbl =
+static HRESULT WINAPI basic_video_GetPreferredAspectRatio(IBasicVideo2 *iface, LONG *x, LONG *y)
+{
+    struct video_window *window = impl_from_IBasicVideo(iface);
+    const AM_MEDIA_TYPE *mt = &window->pPin->mt;
+    const BITMAPINFOHEADER *bitmap_header;
+
+    TRACE("window %p, x %p, y %p.\n", window, x, y);
+
+    if (!x || !y)
+        return E_POINTER;
+
+    if (!window->pPin->peer)
+        return VFW_E_NOT_CONNECTED;
+
+    if (IsEqualGUID(&mt->formattype, &FORMAT_VideoInfo2))
+    {
+        const VIDEOINFOHEADER2 *vih2 = (const VIDEOINFOHEADER2 *)mt->pbFormat;
+
+        if (vih2->dwPictAspectRatioX && vih2->dwPictAspectRatioY)
+        {
+            *x = vih2->dwPictAspectRatioX;
+            *y = vih2->dwPictAspectRatioY;
+            return S_OK;
+        }
+    }
+
+    bitmap_header = get_bitmap_header(window);
+    *x = bitmap_header->biWidth;
+    *y = abs(bitmap_header->biHeight);
+    return S_OK;
+}
+
+static const IBasicVideo2Vtbl basic_video_vtbl =
 {
     basic_video_QueryInterface,
     basic_video_AddRef,
@@ -1329,7 +1361,62 @@ static const IBasicVideoVtbl basic_video_vtbl =
     basic_video_GetVideoPaletteEntries,
     basic_video_GetCurrentImage,
     basic_video_IsUsingDefaultSource,
-    basic_video_IsUsingDefaultDestination
+    basic_video_IsUsingDefaultDestination,
+    basic_video_GetPreferredAspectRatio,
+};
+
+static struct video_window *impl_from_IKsPropertySet(IKsPropertySet *iface)
+{
+    return CONTAINING_RECORD(iface, struct video_window, IKsPropertySet_iface);
+}
+
+static HRESULT WINAPI property_set_QueryInterface(IKsPropertySet *iface, REFIID iid, void **out)
+{
+    struct video_window *window = impl_from_IKsPropertySet(iface);
+    return IUnknown_QueryInterface(window->pFilter->outer_unk, iid, out);
+}
+
+static ULONG WINAPI property_set_AddRef(IKsPropertySet *iface)
+{
+    struct video_window *window = impl_from_IKsPropertySet(iface);
+    return IUnknown_AddRef(window->pFilter->outer_unk);
+}
+
+static ULONG WINAPI property_set_Release(IKsPropertySet *iface)
+{
+    struct video_window *window = impl_from_IKsPropertySet(iface);
+    return IUnknown_Release(window->pFilter->outer_unk);
+}
+
+/* TODO: no property set of the video renderers is implemented */
+static HRESULT WINAPI property_set_Set(IKsPropertySet *iface, REFGUID set, DWORD id,
+        void *instance, DWORD instance_size, void *data, DWORD size)
+{
+    TRACE("iface %p, set %s, id %lu.\n", iface, debugstr_guid(set), id);
+    return E_PROP_SET_UNSUPPORTED;
+}
+
+static HRESULT WINAPI property_set_Get(IKsPropertySet *iface, REFGUID set, DWORD id,
+        void *instance, DWORD instance_size, void *data, DWORD size, DWORD *ret_size)
+{
+    TRACE("iface %p, set %s, id %lu.\n", iface, debugstr_guid(set), id);
+    return E_PROP_SET_UNSUPPORTED;
+}
+
+static HRESULT WINAPI property_set_QuerySupported(IKsPropertySet *iface, REFGUID set, DWORD id, DWORD *support)
+{
+    TRACE("iface %p, set %s, id %lu, support %p.\n", iface, debugstr_guid(set), id, support);
+    return E_PROP_SET_UNSUPPORTED;
+}
+
+static const IKsPropertySetVtbl property_set_vtbl =
+{
+    property_set_QueryInterface,
+    property_set_AddRef,
+    property_set_Release,
+    property_set_Set,
+    property_set_Get,
+    property_set_QuerySupported,
 };
 
 void video_window_unregister_class(void)
@@ -1345,6 +1432,7 @@ void video_window_init(struct video_window *window, const IVideoWindowVtbl *vtbl
     window->ops = ops;
     window->IVideoWindow_iface.lpVtbl = vtbl;
     window->IBasicVideo_iface.lpVtbl = &basic_video_vtbl;
+    window->IKsPropertySet_iface.lpVtbl = &property_set_vtbl;
     window->default_dst = TRUE;
     window->AutoShow = OATRUE;
     window->pFilter = owner;
