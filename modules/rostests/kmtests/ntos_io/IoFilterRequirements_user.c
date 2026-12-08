@@ -44,7 +44,8 @@ static const PCWSTR Values[] = { L"FilterInformationIsList", L"FilterReportedMag
                                  L"HoldQueryRemoves", L"HoldCancels", L"HoldCompletes", L"HoldReregistered",
                                  L"NoRequirements", L"NoListFilterSeen", L"NoListStartMask", L"NoListRestartMask",
                                  L"NoListEmpty", L"EarlyInterface", L"EarlyArrivals", L"EarlyEnableStatus",
-                                 L"EarlyArrivalInAddDevice", L"EarlyArrivalBeforeStart" };
+                                 L"EarlyArrivalInAddDevice", L"EarlyArrivalBeforeStart", L"MessageBlock",
+                                 L"MessageBlockStatus", L"MessageBlockCount", L"MessageBlockShared" };
 
 static BOOL FixtureInf(PWSTR InfPath, DWORD Count)
 {
@@ -923,6 +924,25 @@ static VOID CheckLargeMemory(DEVINST Bus)
     RestartChild(Bus);
 }
 
+/* The four messages of one MSI block reach the processor and address of its single address register, with
+ * consecutive data */
+static VOID CheckMessageBlock(DEVINST Bus)
+{
+    DWORD Value = 0;
+
+    SetRequest(L"MessageBlock", 1);
+    RestartChild(Bus);
+    ok(ReadValue(L"MessageBlockStatus", &Value) && Value == 0, "Connecting the message block failed (0x%lx)\n", Value);
+    ok(ReadValue(L"MessageBlockCount", &Value) && Value == 4, "The child got %lu messages instead of 4\n", Value);
+    Value = 0;
+    ok(ReadValue(L"MessageBlockShared", &Value) && Value == 7,
+       "The messages do not share one target (%lu), one address (%lu) and consecutive data (%lu)\n",
+       Value & 1, (Value >> 1) & 1, (Value >> 2) & 1);
+
+    SetRequest(L"MessageBlock", 0);
+    RestartChild(Bus);
+}
+
 /* A bus that reports no requirements still lets the function driver add some; the wait only bounds a lost restart */
 static VOID CheckNoRequirements(DEVINST Bus)
 {
@@ -1325,6 +1345,7 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
         if (!skip(HighMemory, "No physical address space above 4 GB\n"))
             CheckLargeMemory(Device->DevInst);
         CheckNoRequirements(Device->DevInst);
+        CheckMessageBlock(Device->DevInst);
         if (HighMemory)
         {
             CheckOccupiedMemory(Device->DevInst);
