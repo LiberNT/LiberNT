@@ -2628,6 +2628,55 @@ static void TestAnsiDateReadingDirection(void)
        Size, GetLastError());
 }
 
+static void TestArabicGregorianPictures(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Short;
+    } Cases[] =
+    {
+        {L"ar-MA", L"07-04-2024"}, {L"ar-AE", L"07/04/2024"},
+        {L"ar-BH", L"07/04/2024"}, {L"ar-EG", L"07/04/2024"},
+        {L"ar-TN", L"07-04-2024"}, {L"ar-IQ", L"07/04/2024"},
+        {L"ar-QA", L"07/04/2024"}, {L"ar-KW", L"07/04/2024"},
+        {L"ar-JO", L"07/04/2024"}, {L"ar-SD", L"7/4/2024"},
+        {L"ar-YE", L"07/04/2024"},
+    };
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    static const WCHAR EgyptianLong[] = L"07 \x0623\x0628\x0631\x064a\x0644, 2024";
+    static const WCHAR IraqiYearMonth[] = L"\x0646\x064a\x0633\x0627\x0646, 2024";
+    static const WCHAR SudaneseYearMonth[] = L"\x0623\x0628\x0631\x064a\x0644 2024";
+    static const WCHAR IraqiPicture[] = L"MMMM, yyyy";
+    const LCID Moroccan = MAKELCID(MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_MOROCCO), SORT_DEFAULT);
+    WCHAR Value[80];
+    CHAR Ansi[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetDateFormatEx(Cases[i].Locale, DATE_SHORTDATE, &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Short) + 1 && !wcscmp(Value, Cases[i].Short),
+           "Arabic Gregorian date %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    Size = GetDateFormatA(Moroccan, DATE_SHORTDATE, &Date, NULL, Ansi, ARRAYSIZE(Ansi));
+    ok(Size == 11 && !strcmp(Ansi, "07-04-2024"), "ANSI Moroccan date returned %d and %s.\n",
+       Size, Size > 0 ? Ansi : "(none)");
+    Size = GetDateFormatEx(L"ar-EG", DATE_LONGDATE, &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(EgyptianLong) && !wcscmp(Value, EgyptianLong), "Egyptian long date returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatEx(L"ar-IQ", DATE_YEARMONTH, &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(IraqiYearMonth) && !wcscmp(Value, IraqiYearMonth), "Iraqi year-month returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatEx(L"ar-SD", DATE_YEARMONTH, &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(SudaneseYearMonth) && !wcscmp(Value, SudaneseYearMonth), "Sudanese year-month returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetCalendarInfoEx(L"ar-IQ", CAL_GREGORIAN, NULL, CAL_SYEARMONTH, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(IraqiPicture) && !wcscmp(Value, IraqiPicture), "Iraqi Gregorian picture returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2690,6 +2739,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicGregorianPictures();
     TestAnsiDateReadingDirection();
     TestArabicHijriAlternate();
     TestArabicUmAlQuraAlternate();
