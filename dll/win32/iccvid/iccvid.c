@@ -347,6 +347,338 @@ int x, y;
  * Call this function once at the start of the sequence and save the
  * returned context for calls to decode_cinepak().
  */
+static const RGBQUAD cvid8_palette[256] =
+{
+    {0x00, 0x00, 0x00}, {0x00, 0x00, 0x80}, {0x00, 0x80, 0x00}, {0x00, 0x80, 0x80},
+    {0x80, 0x00, 0x00}, {0x80, 0x00, 0x80}, {0x80, 0x80, 0x00}, {0xc0, 0xc0, 0xc0},
+    {0xc0, 0xdc, 0xc0}, {0xf0, 0xca, 0xa6}, {0x02, 0x02, 0x02}, {0x19, 0x19, 0x19},
+    {0x19, 0x02, 0x47}, {0x47, 0x0d, 0x19}, {0x00, 0x51, 0x00}, {0x00, 0x3a, 0x2e},
+    {0x00, 0x23, 0x5c}, {0x00, 0x0a, 0x8f}, {0x2e, 0x45, 0x00}, {0x2e, 0x2e, 0x2e},
+    {0x2e, 0x17, 0x5c}, {0x5c, 0x3a, 0x00}, {0x5c, 0x23, 0x2e}, {0x5c, 0x0c, 0x5c},
+    {0x95, 0x2c, 0x00}, {0x95, 0x15, 0x2e}, {0xdc, 0x1a, 0x00}, {0xdc, 0x03, 0x2e},
+    {0x15, 0x66, 0x15}, {0x15, 0x4f, 0x43}, {0x15, 0x38, 0x71}, {0x15, 0x1e, 0xa4},
+    {0x15, 0x02, 0xdb}, {0x43, 0x5a, 0x15}, {0x43, 0x43, 0x43}, {0x43, 0x2c, 0x71},
+    {0x43, 0x13, 0xa4}, {0x71, 0x4f, 0x15}, {0x71, 0x38, 0x43}, {0x71, 0x21, 0x71},
+    {0x71, 0x07, 0xa4}, {0xaa, 0x40, 0x15}, {0xaa, 0x29, 0x43}, {0xaa, 0x12, 0x71},
+    {0xf1, 0x2f, 0x15}, {0xf1, 0x18, 0x43}, {0xf1, 0x01, 0x71}, {0x29, 0x79, 0x29},
+    {0x29, 0x62, 0x57}, {0x29, 0x4b, 0x85}, {0x29, 0x32, 0xb7}, {0x29, 0x16, 0xef},
+    {0x57, 0x6e, 0x29}, {0x57, 0x57, 0x57}, {0x57, 0x40, 0x85}, {0x57, 0x27, 0xb7},
+    {0x57, 0x0b, 0xef}, {0x85, 0x62, 0x29}, {0x85, 0x4b, 0x57}, {0x85, 0x34, 0x85},
+    {0x85, 0x1b, 0xb7}, {0xbe, 0x54, 0x29}, {0xbe, 0x3d, 0x57}, {0xbe, 0x26, 0x85},
+    {0xbe, 0x0d, 0xb7}, {0x09, 0xb5, 0x03}, {0x09, 0x99, 0x3c}, {0x09, 0x82, 0x6a},
+    {0x09, 0x6b, 0x98}, {0x09, 0x51, 0xca}, {0x3c, 0xa9, 0x03}, {0x3c, 0x8c, 0x3c},
+    {0x3c, 0x75, 0x6a}, {0x3c, 0x5e, 0x98}, {0x3c, 0x45, 0xca}, {0x6a, 0x9d, 0x03},
+    {0x6a, 0x81, 0x3c}, {0x6a, 0x6a, 0x6a}, {0x6a, 0x53, 0x98}, {0x6a, 0x39, 0xca},
+    {0x98, 0x92, 0x03}, {0x98, 0x75, 0x3c}, {0x98, 0x5e, 0x6a}, {0x98, 0x47, 0x98},
+    {0x98, 0x2e, 0xca}, {0xd1, 0x83, 0x03}, {0xd1, 0x67, 0x3c}, {0xd1, 0x50, 0x6a},
+    {0xd1, 0x39, 0x98}, {0xd1, 0x20, 0xca}, {0x1b, 0xc7, 0x14}, {0x1b, 0xab, 0x4d},
+    {0x1b, 0x94, 0x7b}, {0x1b, 0x7d, 0xa9}, {0x1b, 0x63, 0xdc}, {0x4d, 0xba, 0x14},
+    {0x4d, 0x9e, 0x4d}, {0x4d, 0x87, 0x7b}, {0x4d, 0x70, 0xa9}, {0x4d, 0x57, 0xdc},
+    {0x7b, 0xaf, 0x14}, {0x7b, 0x92, 0x4d}, {0x7b, 0x7b, 0x7b}, {0x7b, 0x64, 0xa9},
+    {0x7b, 0x4b, 0xdc}, {0xa9, 0xa3, 0x14}, {0xa9, 0x87, 0x4d}, {0xa9, 0x70, 0x7b},
+    {0xa9, 0x59, 0xa9}, {0xa9, 0x40, 0xdc}, {0xe2, 0x95, 0x14}, {0xe2, 0x79, 0x4d},
+    {0xe2, 0x62, 0x7b}, {0xe2, 0x4b, 0xa9}, {0xe2, 0x31, 0xdc}, {0x2c, 0xd8, 0x25},
+    {0x2c, 0xbb, 0x5e}, {0x2c, 0xa4, 0x8c}, {0x2c, 0x8d, 0xba}, {0x2c, 0x74, 0xed},
+    {0x5e, 0xcb, 0x25}, {0x5e, 0xaf, 0x5e}, {0x5e, 0x98, 0x8c}, {0x5e, 0x81, 0xba},
+    {0x5e, 0x67, 0xed}, {0x8c, 0xc0, 0x25}, {0x8c, 0xa3, 0x5e}, {0x8c, 0x8c, 0x8c},
+    {0x8c, 0x75, 0xba}, {0x8c, 0x5c, 0xed}, {0xba, 0xb4, 0x25}, {0xba, 0x98, 0x5e},
+    {0xba, 0x81, 0x8c}, {0xba, 0x6a, 0xba}, {0xba, 0x50, 0xed}, {0xf3, 0xa6, 0x25},
+    {0xf3, 0x8a, 0x5e}, {0xf3, 0x73, 0x8c}, {0xf3, 0x5c, 0xba}, {0xf3, 0x42, 0xed},
+    {0x04, 0xf6, 0x35}, {0x04, 0xd9, 0x6e}, {0x04, 0xc2, 0x9c}, {0x04, 0xab, 0xca},
+    {0x04, 0x92, 0xfd}, {0x3c, 0xe8, 0x35}, {0x3c, 0xcb, 0x6e}, {0x3c, 0xb4, 0x9c},
+    {0x3c, 0x9d, 0xca}, {0x3c, 0x84, 0xfd}, {0x6e, 0xdb, 0x35}, {0x6e, 0xbf, 0x6e},
+    {0x6e, 0xa8, 0x9c}, {0x6e, 0x91, 0xca}, {0x6e, 0x78, 0xfd}, {0x9c, 0xd0, 0x35},
+    {0x9c, 0xb3, 0x6e}, {0x9c, 0x9c, 0x9c}, {0x9c, 0x85, 0xca}, {0x9c, 0x6c, 0xfd},
+    {0xca, 0xc4, 0x35}, {0xca, 0xa8, 0x6e}, {0xca, 0x91, 0x9c}, {0xca, 0x7a, 0xca},
+    {0xca, 0x61, 0xfd}, {0x13, 0xe9, 0x7e}, {0x13, 0xd2, 0xac}, {0x13, 0xbb, 0xda},
+    {0x4b, 0xf7, 0x45}, {0x4b, 0xdb, 0x7e}, {0x4b, 0xc4, 0xac}, {0x4b, 0xad, 0xda},
+    {0x7e, 0xeb, 0x45}, {0x7e, 0xce, 0x7e}, {0x7e, 0xb7, 0xac}, {0x7e, 0xa0, 0xda},
+    {0xac, 0xdf, 0x45}, {0xac, 0xc3, 0x7e}, {0xac, 0xac, 0xac}, {0xac, 0x95, 0xda},
+    {0xda, 0xd4, 0x45}, {0xda, 0xb7, 0x7e}, {0xda, 0xa0, 0xac}, {0xda, 0x89, 0xda},
+    {0x22, 0xf7, 0x8c}, {0x22, 0xe0, 0xba}, {0x22, 0xc9, 0xe8}, {0x59, 0xe9, 0x8c},
+    {0x59, 0xd2, 0xba}, {0x59, 0xbb, 0xe8}, {0x8c, 0xf9, 0x53}, {0x8c, 0xdd, 0x8c},
+    {0x8c, 0xc6, 0xba}, {0x8c, 0xaf, 0xe8}, {0xba, 0xee, 0x53}, {0xba, 0xd1, 0x8c},
+    {0xba, 0xba, 0xba}, {0xba, 0xa3, 0xe8}, {0xe8, 0xe2, 0x53}, {0xe8, 0xc6, 0x8c},
+    {0xe8, 0xaf, 0xba}, {0xe8, 0x98, 0xe8}, {0x30, 0xee, 0xc8}, {0x30, 0xd7, 0xf6},
+    {0x67, 0xf7, 0x9a}, {0x67, 0xe0, 0xc8}, {0x67, 0xc9, 0xf6}, {0x9a, 0xea, 0x9a},
+    {0x9a, 0xd3, 0xc8}, {0x9a, 0xbc, 0xf6}, {0xc8, 0xfb, 0x61}, {0xc8, 0xdf, 0x9a},
+    {0xc8, 0xc8, 0xc8}, {0xc8, 0xb1, 0xf6}, {0xf6, 0xf0, 0x61}, {0xf6, 0xd3, 0x9a},
+    {0xf6, 0xbc, 0xc8}, {0xf6, 0xa5, 0xf6}, {0x3d, 0xfb, 0xd5}, {0x74, 0xed, 0xd5},
+    {0xa7, 0xf7, 0xa7}, {0xa7, 0xe0, 0xd5}, {0xd5, 0xec, 0xa7}, {0xd5, 0xd5, 0xd5},
+    {0x81, 0xfa, 0xe1}, {0xb3, 0xed, 0xe1}, {0xe1, 0xf8, 0xb3}, {0xe1, 0xe1, 0xe1},
+    {0xbf, 0xf9, 0xed}, {0xed, 0xed, 0xed}, {0xf8, 0xf8, 0xf8}, {0x01, 0x00, 0x00},
+    {0x02, 0x00, 0x00}, {0x03, 0x00, 0x00}, {0x04, 0x00, 0x00}, {0x05, 0x00, 0x00},
+    {0x06, 0x00, 0x00}, {0x07, 0x00, 0x00}, {0x08, 0x00, 0x00}, {0x09, 0x00, 0x00},
+    {0x0a, 0x00, 0x00}, {0x0b, 0x00, 0x00}, {0x0c, 0x00, 0x00}, {0x0d, 0x00, 0x00},
+    {0x0e, 0x00, 0x00}, {0x0f, 0x00, 0x00}, {0xf0, 0xfb, 0xff}, {0xa4, 0xa0, 0xa0},
+    {0x80, 0x80, 0x80}, {0x00, 0x00, 0xff}, {0x00, 0xff, 0x00}, {0x00, 0xff, 0xff},
+    {0xff, 0x00, 0x00}, {0xff, 0x00, 0xff}, {0xff, 0xff, 0x00}, {0xff, 0xff, 0xff},
+};
+
+static const short cvid8_y_thresholds[15][4] =
+{
+    {   6,   11,   15,   20},
+    {  29,   33,   38,   42},
+    {  51,   55,   59,   63},
+    {  71,   75,   79,   83},
+    {  91,   94,   98,  102},
+    { 109,  113,  116,  120},
+    { 127,  130,  134,  137},
+    { 143,  147,  150,  153},
+    { 159,  162,  165,  169},
+    { 174,  177,  180,  183},
+    { 189,  192,  194,  197},
+    { 202,  205,  208,  210},
+    { 215,  218,  220,  223},
+    { 228,  230,  232,  235},
+    { 239,  242,  244,  246},
+};
+
+static const short cvid8_u_thresholds[7][4] =
+{
+    {-101,  -94,  -88,  -82},
+    { -71,  -65,  -59,  -54},
+    { -43,  -38,  -33,  -28},
+    { -18,  -14,   -9,   -5},
+    {   5,    9,   14,   18},
+    {  29,   34,   40,   46},
+    {  59,   66,   73,   80},
+};
+
+static const short cvid8_v_thresholds[7][4] =
+{
+    { -80,  -73,  -66,  -59},
+    { -46,  -40,  -34,  -29},
+    { -18,  -14,   -9,   -5},
+    {   5,    9,   14,   18},
+    {  28,   33,   38,   43},
+    {  54,   59,   65,   71},
+    {  82,   88,   94,  101},
+};
+
+static const unsigned char cvid8_index[16][8][8] =
+{
+    {
+        { 10,  10,  10,  10,  10,  10,  10,  10},
+        { 10,  10,  10,  10,  10,  10,  10,  10},
+        { 10,  10,  10,  10,  10,  10,  10,  10},
+        { 10,  10,  10,  10,  10,  10,  10,  10},
+        { 10,  10,  10,  10,  10,  10,  10,  10},
+        { 10,  10,  10,  10,  10,  10,  10,  10},
+        { 10,  10,  10,  10,  10,  10,  10,  10},
+        { 10,  10,  10,  10,  10,  10,  10,  10},
+    },
+    {
+        { 11,  11,  11,  11,  12,  12,  12,  12},
+        { 11,  11,  11,  11,  12,  12,  12,  12},
+        { 11,  11,  11,  11,  12,  12,  12,  12},
+        { 11,  11,  11,  11,  12,  12,  12,  12},
+        { 11,  11,  11,  11,  12,  12,  12,  12},
+        { 13,  13,  13,  13,  12,  12,  12,  12},
+        { 13,  13,  13,  13,  13,  12,  12,  12},
+        { 13,  13,  13,  13,  13,  13,  12,  12},
+    },
+    {
+        { 14,  14,  14,  15,  16,  17,  17,  17},
+        { 14,  14,  14,  15,  16,  17,  17,  17},
+        { 14,  14,  14,  15,  16,  17,  17,  17},
+        { 14,  14,  14,  15,  16,  17,  17,  17},
+        { 18,  18,  18,  19,  20,  17,  17,  17},
+        { 21,  21,  21,  22,  23,  23,  23,  17},
+        { 24,  24,  24,  25,  23,  23,  23,  23},
+        { 26,  26,  26,  27,  27,  27,  23,  23},
+    },
+    {
+        { 28,  28,  28,  29,  30,  31,  32,  32},
+        { 28,  28,  28,  29,  30,  31,  32,  32},
+        { 28,  28,  28,  29,  30,  31,  32,  32},
+        { 28,  28,  28,  29,  30,  31,  32,  32},
+        { 33,  33,  33,  34,  35,  36,  32,  32},
+        { 37,  37,  37,  38,  39,  40,  40,  40},
+        { 41,  41,  41,  42,  43,  40,  40,  40},
+        { 44,  44,  44,  45,  46,  46,  46,  40},
+    },
+    {
+        { 47,  47,  47,  48,  49,  50,  51,  51},
+        { 47,  47,  47,  48,  49,  50,  51,  51},
+        { 47,  47,  47,  48,  49,  50,  51,  51},
+        { 47,  47,  47,  48,  49,  50,  51,  51},
+        { 52,  52,  52,  53,  54,  55,  56,  56},
+        { 57,  57,  57,  58,  59,  60,  56,  56},
+        { 61,  61,  61,  62,  63,  64,  64,  64},
+        { 61,  61,  61,  62,  63,  64,  64,  64},
+    },
+    {
+        { 65,  65,  66,  67,  68,  69,  69,  69},
+        { 65,  65,  66,  67,  68,  69,  69,  69},
+        { 65,  65,  66,  67,  68,  69,  69,  69},
+        { 70,  70,  71,  72,  73,  74,  74,  74},
+        { 75,  75,  76,  77,  78,  79,  79,  79},
+        { 80,  80,  81,  82,  83,  84,  84,  84},
+        { 85,  85,  86,  87,  88,  89,  89,  89},
+        { 85,  85,  86,  87,  88,  89,  89,  89},
+    },
+    {
+        { 90,  90,  91,  92,  93,  94,  94,  94},
+        { 90,  90,  91,  92,  93,  94,  94,  94},
+        { 90,  90,  91,  92,  93,  94,  94,  94},
+        { 95,  95,  96,  97,  98,  99,  99,  99},
+        {100, 100, 101, 102, 103, 104, 104, 104},
+        {105, 105, 106, 107, 108, 109, 109, 109},
+        {110, 110, 111, 112, 113, 114, 114, 114},
+        {110, 110, 111, 112, 113, 114, 114, 114},
+    },
+    {
+        {115, 115, 116, 117, 118, 119, 119, 119},
+        {115, 115, 116, 117, 118, 119, 119, 119},
+        {115, 115, 116, 117, 118, 119, 119, 119},
+        {120, 120, 121, 122, 123, 124, 124, 124},
+        {125, 125, 126, 127, 128, 129, 129, 129},
+        {130, 130, 131, 132, 133, 134, 134, 134},
+        {135, 135, 136, 137, 138, 139, 139, 139},
+        {135, 135, 136, 137, 138, 139, 139, 139},
+    },
+    {
+        {140, 140, 141, 142, 143, 144, 144, 144},
+        {140, 140, 141, 142, 143, 144, 144, 144},
+        {145, 145, 146, 147, 148, 149, 149, 149},
+        {150, 150, 151, 152, 153, 154, 154, 154},
+        {155, 155, 156, 157, 158, 159, 159, 159},
+        {160, 160, 161, 162, 163, 164, 164, 164},
+        {160, 160, 161, 162, 163, 164, 164, 164},
+        {160, 160, 161, 162, 163, 164, 164, 164},
+    },
+    {
+        {165, 165, 165, 166, 167, 167, 167, 167},
+        {168, 165, 165, 166, 167, 167, 167, 167},
+        {168, 168, 169, 170, 171, 171, 171, 171},
+        {172, 172, 173, 174, 175, 175, 175, 175},
+        {176, 176, 177, 178, 179, 179, 179, 179},
+        {180, 180, 181, 182, 183, 183, 183, 183},
+        {180, 180, 181, 182, 183, 183, 183, 183},
+        {180, 180, 181, 182, 183, 183, 183, 183},
+    },
+    {
+        {184, 184, 184, 185, 186, 186, 186, 186},
+        {184, 184, 184, 185, 186, 186, 186, 186},
+        {190, 187, 187, 188, 189, 189, 189, 189},
+        {190, 190, 191, 192, 193, 193, 193, 193},
+        {194, 194, 195, 196, 197, 197, 197, 197},
+        {198, 198, 199, 200, 201, 201, 201, 201},
+        {198, 198, 199, 200, 201, 201, 201, 201},
+        {198, 198, 199, 200, 201, 201, 201, 201},
+    },
+    {
+        {204, 202, 202, 202, 203, 203, 203, 203},
+        {204, 204, 202, 202, 203, 203, 203, 203},
+        {204, 204, 204, 205, 206, 206, 206, 206},
+        {210, 207, 207, 208, 209, 209, 209, 209},
+        {210, 210, 211, 212, 213, 213, 213, 213},
+        {214, 214, 215, 216, 217, 217, 217, 217},
+        {214, 214, 215, 216, 217, 217, 217, 217},
+        {214, 214, 215, 216, 217, 217, 217, 217},
+    },
+    {
+        {218, 218, 218, 218, 218, 218, 218, 218},
+        {220, 218, 218, 218, 218, 218, 218, 218},
+        {220, 220, 219, 219, 219, 219, 219, 219},
+        {220, 220, 220, 221, 221, 221, 221, 221},
+        {222, 222, 222, 223, 223, 223, 223, 223},
+        {222, 222, 222, 223, 223, 223, 223, 223},
+        {222, 222, 222, 223, 223, 223, 223, 223},
+        {222, 222, 222, 223, 223, 223, 223, 223},
+    },
+    {
+        {224, 224, 224, 224, 224, 224, 224, 224},
+        {224, 224, 224, 224, 224, 224, 224, 224},
+        {226, 224, 224, 224, 224, 224, 224, 224},
+        {226, 226, 225, 225, 225, 225, 225, 225},
+        {226, 226, 226, 227, 227, 227, 227, 227},
+        {226, 226, 226, 227, 227, 227, 227, 227},
+        {226, 226, 226, 227, 227, 227, 227, 227},
+        {226, 226, 226, 227, 227, 227, 227, 227},
+    },
+    {
+        {228, 228, 228, 228, 228, 228, 228, 228},
+        {228, 228, 228, 228, 228, 228, 228, 228},
+        {228, 228, 228, 228, 228, 228, 228, 228},
+        {228, 228, 228, 228, 228, 228, 228, 228},
+        {229, 229, 229, 229, 229, 229, 229, 229},
+        {229, 229, 229, 229, 229, 229, 229, 229},
+        {229, 229, 229, 229, 229, 229, 229, 229},
+        {229, 229, 229, 229, 229, 229, 229, 229},
+    },
+    {
+        {230, 230, 230, 230, 230, 230, 230, 230},
+        {230, 230, 230, 230, 230, 230, 230, 230},
+        {230, 230, 230, 230, 230, 230, 230, 230},
+        {230, 230, 230, 230, 230, 230, 230, 230},
+        {230, 230, 230, 230, 230, 230, 230, 230},
+        {230, 230, 230, 230, 230, 230, 230, 230},
+        {230, 230, 230, 230, 230, 230, 230, 230},
+        {230, 230, 230, 230, 230, 230, 230, 230},
+    },
+};
+
+static const unsigned char cvid8_group[16] = {1, 3, 0, 2, 0, 2, 1, 3, 3, 0, 2, 1, 2, 1, 3, 0};
+static const unsigned char cvid8_ranks[4][3] = {{0, 3, 1}, {1, 2, 0}, {2, 0, 3}, {3, 1, 2}};
+
+static unsigned int cvid8_quantize(int value, const short (*thresholds)[4], unsigned int count, unsigned int rank)
+{
+    unsigned int level = 0;
+
+    while (level < count && value >= thresholds[level][rank])
+        level++;
+    return level;
+}
+
+static unsigned char cvid8_luma(const cvid_codebook *cb, unsigned int k)
+{
+    const unsigned char luma[4] = {cb->y0, cb->y1, cb->y2, cb->y3};
+
+    return luma[k];
+}
+
+static unsigned char cvid8_pixel(const cvid_codebook *cb, unsigned int k, unsigned int x, unsigned int y)
+{
+    const unsigned char *rank = cvid8_ranks[cvid8_group[y * 4 + x]];
+    unsigned int yq, uq, vq;
+
+    yq = cvid8_quantize(cvid8_luma(cb, k), cvid8_y_thresholds, ARRAY_SIZE(cvid8_y_thresholds), rank[0]);
+    uq = cvid8_quantize((signed char)cb->u, cvid8_u_thresholds, ARRAY_SIZE(cvid8_u_thresholds), rank[1]);
+    vq = cvid8_quantize((signed char)cb->v, cvid8_v_thresholds, ARRAY_SIZE(cvid8_v_thresholds), rank[2]);
+    return cvid8_index[yq][uq][vq];
+}
+
+static void cvid_v1_8(unsigned char *frm, unsigned char *limit, int stride, BOOL inverted,
+    cvid_codebook *cb)
+{
+    int row_inc = inverted ? stride : -stride;
+    int x, y;
+
+    for (y = 0; y < 4; y++)
+    {
+        if (&frm[y*row_inc] < limit) return;
+        for (x = 0; x < 4; x++)
+            frm[y*row_inc + x] = cvid8_pixel(cb, x/2+(y/2)*2, x, y);
+    }
+}
+
+static void cvid_v4_8(unsigned char *frm, unsigned char *limit, int stride, BOOL inverted,
+    cvid_codebook *cb0, cvid_codebook *cb1, cvid_codebook *cb2, cvid_codebook *cb3)
+{
+    cvid_codebook *cb[] = {cb0, cb1, cb2, cb3};
+    int row_inc = inverted ? stride : -stride;
+    int x, y;
+
+    for (y = 0; y < 4; y++)
+    {
+        if (&frm[y*row_inc] < limit) return;
+        for (x = 0; x < 4; x++)
+            frm[y*row_inc + x] = cvid8_pixel(cb[x/2+(y/2)*2], x%2+(y%2)*2, x, y);
+    }
+}
+
 static cinepak_info *decode_cinepak_init(void)
 {
     cinepak_info *cvinfo;
@@ -432,6 +764,11 @@ static void decode_cinepak(cinepak_info *cvinfo, unsigned char *buf, int size,
 
     switch(bit_per_pixel)
         {
+        case 8:
+            bpp = 1;
+            cvid_v1 = cvid_v1_8;
+            cvid_v4 = cvid_v4_8;
+            break;
         case 15:
             bpp = 2;
             cvid_v1 = cvid_v1_15;
@@ -850,6 +1187,21 @@ static LRESULT ICCVID_DecompressGetFormat( ICCVID_Info *info, LPBITMAPINFO in, L
     return size;
 }
 
+static LRESULT ICCVID_DecompressGetPalette( ICCVID_Info *info, LPBITMAPINFO out )
+{
+    TRACE("ICM_DECOMPRESS_GET_PALETTE %p %p\n", info, out);
+
+    if( (info==NULL) || (info->dwMagic!=ICCVID_MAGIC) )
+        return ICERR_BADPARAM;
+    /* TODO: a NULL output format is not handled. */
+    if (!out)
+        return ICERR_UNSUPPORTED;
+
+    memcpy( out->bmiColors, cvid8_palette, sizeof(cvid8_palette) );
+    out->bmiHeader.biClrUsed = ARRAY_SIZE(cvid8_palette);
+    return ICERR_OK;
+}
+
 static LRESULT decompress_begin( ICCVID_Info *info, ICDECOMPRESSEX *params )
 {
     const BITMAPINFO *in = (BITMAPINFO *)params->lpbiSrc, *out = (BITMAPINFO *)params->lpbiDst;
@@ -858,10 +1210,6 @@ static LRESULT decompress_begin( ICCVID_Info *info, ICDECOMPRESSEX *params )
 
     if( (info==NULL) || (info->dwMagic!=ICCVID_MAGIC) )
         return ICERR_BADPARAM;
-
-    /* TODO: 8-bit palettized output; Begin refuses it until the decoder can dither to a palette. */
-    if (out->bmiHeader.biBitCount == 8)
-        return ICERR_BADFORMAT;
 
     info->bits_per_pixel = out->bmiHeader.biBitCount;
 
@@ -1026,6 +1374,9 @@ LRESULT WINAPI ICCVID_DriverProc( DWORD_PTR dwDriverId, HDRVR hdrvr, UINT msg,
     case ICM_DECOMPRESS_GET_FORMAT:
         return ICCVID_DecompressGetFormat( info, (LPBITMAPINFO) lParam1,
                                        (LPBITMAPINFO) lParam2 );
+    case ICM_DECOMPRESS_GET_PALETTE:
+        return ICCVID_DecompressGetPalette( info, (LPBITMAPINFO) lParam2 );
+
     case ICM_DECOMPRESS_BEGIN:
     {
         ICDECOMPRESSEX params;
