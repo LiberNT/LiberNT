@@ -1658,6 +1658,44 @@ static void TestKoreanUSGregorianCalendar(void)
     }
 }
 
+static void TestKoreanAlternateDateFormat(void)
+{
+    static const WCHAR *const Locales[] = {L"ko-KR", L"ko"};
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    static const SYSTEMTIME LastDate = {9999, 12, 0, 31};
+    static const struct
+    {
+        DWORD Flags;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {DATE_USE_ALT_CALENDAR, L"g yyyy/MM/dd", L"\xb2e8\xae30 4357/04/07"},
+        {DATE_USE_ALT_CALENDAR, L"gg yy/MM/dd", L"\xb2e8\xae30 57/04/07"},
+        {DATE_USE_ALT_CALENDAR, NULL, L"\xb2e8\xae30 4357-04-07"},
+        {DATE_USE_ALT_CALENDAR | DATE_LONGDATE, NULL, L"\xb2e8\xae30 4357\xb144 4\xc6d4 7\xc77c \xc77c\xc694\xc77c"},
+        {DATE_USE_ALT_CALENDAR | DATE_YEARMONTH, NULL, L"\xb2e8\xae30 4357\xb144 4\xc6d4"},
+        {0, L"g yyyy/MM/dd", L"\xc11c\xae30 2024/04/07"},
+    };
+    WCHAR Value[128];
+    unsigned int i, j;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    for (j = 0; j < ARRAYSIZE(Cases); ++j)
+    {
+        Size = GetDateFormatEx(Locales[i], Cases[j].Flags, &Date, Cases[j].Picture, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[j].Expected) + 1 && !wcscmp(Value, Cases[j].Expected),
+           "Korean date %u/%u returned %d and %s.\n", i, j, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    Size = GetDateFormatW(0x0412, DATE_USE_ALT_CALENDAR, &LastDate, L"yyyy", Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(L"12332") && !wcscmp(Value, L"12332"),
+       "The last supported Korean year returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatEx(L"ko-KP", DATE_USE_ALT_CALENDAR, &Date, L"g yyyy/MM/dd", Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(L"AD 2024/04/07") && !wcscmp(Value, L"AD 2024/04/07"),
+       "The North Korean alternate date returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1720,6 +1758,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestKoreanAlternateDateFormat();
     TestKoreanUSGregorianCalendar();
     TestKoreanDangiCalendarData();
     TestKoreanGregorianCalendarPictures();
