@@ -32,6 +32,7 @@ extern void func_tempname_tmpnam(void);
 extern void func_lowio_pipe_create(void);
 extern void func_lowio_pipe_binary(void);
 extern void func_lowio_pipe_text(void);
+extern void func_lowio_dup(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_wformat_out(void);
@@ -767,6 +768,7 @@ const struct test winetest_testlist[] =
     { "lowio_pipe_create", func_lowio_pipe_create },
     { "lowio_pipe_binary", func_lowio_pipe_binary },
     { "lowio_pipe_text", func_lowio_pipe_text },
+    { "lowio_dup", func_lowio_dup },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "stdio_wformat_out", func_stdio_wformat_out },
