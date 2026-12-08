@@ -258,6 +258,7 @@ list(APPEND SOURCE
     _ismbbtrail_l.c
     difftime64.c
     time_mktime64.c
+    time_mktime_zone.c
     time_format.c
     trunc.c
     _wcreate_locale.c
