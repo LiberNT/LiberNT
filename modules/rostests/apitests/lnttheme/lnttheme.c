@@ -968,6 +968,128 @@ TestPlasmaAudio(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT C
         DeleteObject(Bitmap);
 }
 
+typedef DWORD(WINAPI *PFN_TEST_GET_OVERLAY)(GUID *);
+typedef DWORD(WINAPI *PFN_TEST_GET_SCHEME)(HKEY, GUID **);
+typedef LONG(WINAPI *PFN_TEST_POWER_INFO)(INT, PVOID, ULONG, PVOID, ULONG);
+
+static INT
+CurrentPowerMode(HMODULE PowrProf)
+{
+    static const GUID Balanced = { 0x381B4222, 0xF694, 0x41F0, { 0x96, 0x85, 0xFF, 0x5B, 0xB2, 0x60, 0xDF, 0x2E } };
+    static const GUID Modes[3] = {
+        { 0x961CC777, 0x2547, 0x4F9D, { 0x81, 0x74, 0x7D, 0x86, 0x18, 0x1B, 0x8A, 0x7A } },
+        { 0 },
+        { 0xDED574B5, 0x45A0, 0x4F42, { 0x87, 0x37, 0x46, 0x34, 0x5C, 0x09, 0xC2, 0x38 } }
+    };
+    PFN_TEST_GET_OVERLAY GetOverlay = (PFN_TEST_GET_OVERLAY)GetProcAddress(PowrProf, "PowerGetActualOverlayScheme");
+    PFN_TEST_GET_SCHEME GetScheme = (PFN_TEST_GET_SCHEME)GetProcAddress(PowrProf, "PowerGetActiveScheme");
+    GUID Overlay, *Scheme = NULL;
+    BOOL IsBalanced;
+
+    if (!GetOverlay || !GetScheme || GetScheme(NULL, &Scheme) != ERROR_SUCCESS || !Scheme)
+        return -1;
+    IsBalanced = IsEqualGUID(Scheme, &Balanced);
+    LocalFree(Scheme);
+    if (!IsBalanced || GetOverlay(&Overlay) != ERROR_SUCCESS)
+        return -1;
+    for (INT i = 0; i < 3; i++)
+    {
+        if (IsEqualGUID(&Overlay, &Modes[i]))
+            return i;
+    }
+    return -1;
+}
+
+static ULONG
+KeptOnState(HMODULE PowrProf)
+{
+    PFN_TEST_POWER_INFO Query = (PFN_TEST_POWER_INFO)GetProcAddress(PowrProf, "CallNtPowerInformation");
+    ULONG State = 0;
+
+    if (!Query || Query(SystemExecutionState, NULL, 0, &State, sizeof(State)) != 0)
+        return 0;
+    return State & (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
+}
+
+static VOID
+ClickClient(HWND Window, INT X, INT Y)
+{
+    POINT Point = { X, Y };
+
+    ClientToScreen(Window, &Point);
+    SetCursorPos(Point.x, Point.y);
+    SendMessageW(Window, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(X, Y));
+    SendMessageW(Window, WM_LBUTTONUP, 0, MAKELPARAM(X, Y));
+}
+
+static VOID
+TestPlasmaPower(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT CellW, INT CellH, INT FontH)
+{
+    HMODULE PowrProf = LoadLibraryW(L"powrprof.dll");
+    HWND Flyout;
+    HBITMAP Bitmap;
+    ULONG *Bits, Before;
+    RECT Rect;
+    INT Band = DT + RowH + DB, Tool, Dpi, Mode, SliderLeft, SliderRight, SliderY, SwitchY;
+    UINT HeadingRows = 0;
+    HDC Screen = GetDC(NULL);
+
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    ReleaseDC(NULL, Screen);
+    Tool = MulDiv(22, Dpi, 96);
+    ok(PowrProf != NULL, "powrprof.dll could not be loaded\n");
+    if (!PowrProf)
+        return;
+    Mode = CurrentPowerMode(PowrProf);
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + 10, GridTop + 2 * CellH + 4));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + 10, GridTop + 2 * CellH + 4));
+    Flyout = FindWindowW(L"TrayPowerFlyout", NULL);
+    ok(!Flyout || !IsWindowVisible(Flyout), "The Power and Battery item opened the power flyout instead of its page\n");
+    ok(IsWindowVisible(Popup), "The Power and Battery item closed the system tray instead of showing its page\n");
+    if (!IsWindowVisible(Popup))
+        goto Cleanup;
+    GetClientRect(Popup, &Rect);
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    for (LONG Y = 0; Bits && Y < Rect.bottom; Y++)
+        HeadingRows += (Bits[Y * Rect.right + Rect.right - 1] & 0xFFFFFF) == 0x20C060;
+    ok(HeadingRows == (UINT)Band, "%u rows show the Plasma heading, expected the title row only, %d\n", HeadingRows, Band);
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Mode < 0)
+    {
+        skip("No power mode is active, the power profile slider is not shown\n");
+        goto Back;
+    }
+
+    SliderLeft = MulDiv(6 + 32 + 18, Dpi, 96);
+    SliderRight = Rect.right - MulDiv(6, Dpi, 96);
+    SliderY = Band + MulDiv(6, Dpi, 96) + FontH + MulDiv(4, Dpi, 96) + MulDiv(10, Dpi, 96);
+    ClickClient(Popup, SliderRight - 2, SliderY);
+    ok(CurrentPowerMode(PowrProf) == 2, "The right end of the power profile slider set mode %d, not best performance\n",
+       CurrentPowerMode(PowrProf));
+    ClickClient(Popup, SliderLeft + 2, SliderY);
+    ok(CurrentPowerMode(PowrProf) == 0, "The left end of the power profile slider set mode %d, not best power efficiency\n",
+       CurrentPowerMode(PowrProf));
+    ClickClient(Popup, SliderLeft + (SliderRight - SliderLeft) * Mode / 2 - (Mode - 1) * MulDiv(8, Dpi, 96), SliderY);
+    ok(CurrentPowerMode(PowrProf) == Mode, "The power profile slider set mode %d, not the initial mode %d\n",
+       CurrentPowerMode(PowrProf), Mode);
+
+    SwitchY = Band + MulDiv(6 + 4 + 20 + 4 + 22 + 4 + 6, Dpi, 96) + FontH + MulDiv(6 + 5, Dpi, 96) + MulDiv(11, Dpi, 96);
+    Before = KeptOnState(PowrProf);
+    ClickClient(Popup, SliderLeft + MulDiv(10, Dpi, 96), SwitchY);
+    ok(KeptOnState(PowrProf) == (ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED),
+       "Blocking sleep left the kept-on state at 0x%lx\n", KeptOnState(PowrProf));
+    ClickClient(Popup, SliderLeft + MulDiv(10, Dpi, 96), SwitchY);
+    ok(KeptOnState(PowrProf) == Before, "Unblocking sleep left the kept-on state at 0x%lx, it was 0x%lx\n",
+       KeptOnState(PowrProf), Before);
+
+Back:
+    SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+    SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
+Cleanup:
+    FreeLibrary(PowrProf);
+}
+
 static VOID
 TestPlasmaTray(HWND Tray)
 {
@@ -1043,6 +1165,7 @@ TestPlasmaTray(HWND Tray)
        "The system tray keeps the compositor material of the default theme over its Plasma dialog background\n");
     TestPlasmaNotifications(Popup, DL, DT, RowH, DB, GridTop, CellW);
     TestPlasmaAudio(Popup, DL, DT, RowH, DB, GridTop, CellW, H);
+    TestPlasmaPower(Popup, DL, DT, RowH, DB, GridTop, CellW, CellH, H);
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
     ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");

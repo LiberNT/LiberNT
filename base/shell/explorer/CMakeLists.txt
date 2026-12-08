@@ -13,6 +13,7 @@ list(APPEND SOURCE
     plasmaaudio.cpp
     plasmaclock.cpp
     plasmanotify.cpp
+    plasmapower.cpp
     plasmastyle.cpp
     plasmatray.cpp
     rshell.cpp
