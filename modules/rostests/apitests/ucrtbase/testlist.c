@@ -45,6 +45,7 @@ extern void func_fenv_flags(void);
 extern void func_fenv_update(void);
 extern void func_fenv_rounding(void);
 extern void func_math_edge(void);
+extern void func_startup_command_line(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -392,6 +393,7 @@ const struct test winetest_testlist[] =
     { "fenv_update", func_fenv_update },
     { "fenv_rounding", func_fenv_rounding },
     { "math_edge", func_math_edge },
+    { "startup_command_line", func_startup_command_line },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
