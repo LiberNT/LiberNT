@@ -602,6 +602,11 @@ static HRESULT WINAPI D3DXRenderToEnvMap_BeginSphere(ID3DXRenderToEnvMap *iface,
                                                      IDirect3DTexture9 *texture)
 {
     FIXME("iface %p, texture %p stub!\n", iface, texture);
+
+    if (!texture)
+        return D3DERR_INVALIDCALL;
+
+    /* TODO: render the six cube faces and project them into the sphere map at End(). */
     return E_NOTIMPL;
 }
 
@@ -610,6 +615,11 @@ static HRESULT WINAPI D3DXRenderToEnvMap_BeginHemisphere(ID3DXRenderToEnvMap *if
                                                          IDirect3DTexture9 *neg_z_texture)
 {
     FIXME("iface %p, pos_z_texture %p, neg_z_texture %p stub!\n", iface, pos_z_texture, neg_z_texture);
+
+    if (!pos_z_texture || !neg_z_texture)
+        return D3DERR_INVALIDCALL;
+
+    /* TODO: render the cube faces and project them into the two hemisphere maps at End(). */
     return E_NOTIMPL;
 }
 
@@ -618,6 +628,11 @@ static HRESULT WINAPI D3DXRenderToEnvMap_BeginParabolic(ID3DXRenderToEnvMap *ifa
                                                         IDirect3DTexture9 *neg_z_texture)
 {
     FIXME("iface %p, pos_z_texture %p, neg_z_texture %p stub!\n", iface, pos_z_texture, neg_z_texture);
+
+    if (!pos_z_texture || !neg_z_texture)
+        return D3DERR_INVALIDCALL;
+
+    /* TODO: render the cube faces and project them into the two paraboloid maps at End(). */
     return E_NOTIMPL;
 }
 
