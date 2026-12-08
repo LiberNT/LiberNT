@@ -308,6 +308,47 @@ static const char DialogBackground[] =
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
     "<rect id=\"center\" x=\"0\" y=\"4\" width=\"10\" height=\"6\" fill=\"#5030c0\"/>\n"
     "<rect id=\"top\" x=\"0\" y=\"0\" width=\"10\" height=\"4\" fill=\"#c0a030\"/>\n"
+    "<rect id=\"left\" x=\"20\" y=\"0\" width=\"2\" height=\"6\" fill=\"#a030c0\"/>\n"
+    "<rect id=\"bottom\" x=\"30\" y=\"0\" width=\"10\" height=\"4\" fill=\"#30a0c0\"/>\n"
+    "</svg>\n";
+
+static const char ScrollBarImage[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<rect id=\"slider-center\" x=\"0\" y=\"0\" width=\"6\" height=\"6\" fill=\"#10e0a0\"/>\n"
+    "<rect id=\"background-vertical-center\" x=\"10\" y=\"0\" width=\"6\" height=\"6\" fill=\"#e0a010\"/>\n"
+    "<rect id=\"hint-scrollbar-size\" x=\"20\" y=\"0\" width=\"6\" height=\"6\" fill=\"#000000\"/>\n"
+    "</svg>\n";
+
+static const char ViewItemImage[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<rect id=\"hover-center\" x=\"0\" y=\"0\" width=\"6\" height=\"6\" fill=\"#f0a0f0\"/>\n"
+    "</svg>\n";
+
+static const char ButtonImage[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<rect id=\"toolbutton-focus-center\" x=\"0\" y=\"0\" width=\"6\" height=\"6\" fill=\"#e0e010\"/>\n"
+    "</svg>\n";
+
+static const char HeadingImage[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<rect id=\"header-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#20c060\"/>\n"
+    "<rect id=\"footer-center\" x=\"20\" y=\"0\" width=\"10\" height=\"10\" fill=\"#c02060\"/>\n"
+    "</svg>\n";
+
+static const char LineImage[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">\n"
+    "<rect id=\"vertical-line\" x=\"0\" y=\"0\" width=\"1\" height=\"1\" fill=\"#e01010\"/>\n"
+    "<rect id=\"horizontal-line\" x=\"4\" y=\"0\" width=\"1\" height=\"1\" fill=\"#e01010\"/>\n"
+    "</svg>\n";
+
+static const char TabBarImage[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<rect id=\"south-active-tab-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#1090e0\"/>\n"
+    "</svg>\n";
+
+static const char LineEditImage[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<rect id=\"base-center\" x=\"0\" y=\"0\" width=\"10\" height=\"10\" fill=\"#d0d0d0\"/>\n"
     "</svg>\n";
 
 static BOOL
@@ -483,44 +524,186 @@ TestLightPanelText(HWND Tray, HKEY Key)
     ok(Dark > 10, "On a light Plasma panel the clock shows %u dark pixels and %u white ones\n", Dark, White);
 }
 
-static VOID
-TestStartMenuFrame(HWND Tray)
+static INT
+KickoffTextWidth(HDC Dc, PCWSTR Text)
 {
-    HWND Menu;
-    RECT Rect;
-    UINT Top = 0, Center = 0;
+    SIZE Size = { 0, 0 };
+
+    GetTextExtentPoint32W(Dc, Text, lstrlenW(Text), &Size);
+    return Size.cx;
+}
+
+static ULONG *
+PrintLauncher(HWND Menu, const RECT *Rect, HBITMAP *Bitmap)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Rect->right, -Rect->bottom, 1, 32, BI_RGB } };
+    HDC Dc = GetDC(NULL), Memory = CreateCompatibleDC(Dc);
+    ULONG *Bits = NULL;
+    HGDIOBJ Old;
+
+    *Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    Old = SelectObject(Memory, *Bitmap);
+    if (!*Bitmap || !PrintWindow(Menu, Memory, PW_CLIENTONLY))
+        Bits = NULL;
+    SelectObject(Memory, Old);
+    DeleteDC(Memory);
+    ReleaseDC(NULL, Dc);
+    return Bits;
+}
+
+static VOID
+TestKickoff(HWND Tray)
+{
+    static const INT DL = 2, DT = 4, DR = 0, DB = 4;
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    TEXTMETRICW Text;
+    HWND Menu, Edit;
+    RECT Rect, EditRect;
+    HDC Screen;
+    HFONT Font;
+    HGDIOBJ OldFont;
+    HKEY Key;
+    HBITMAP Bitmap;
+    WCHAR Favorite[MAX_PATH + 1];
+    INT Dpi, H, D, Cell, TabW, SideW, Columns, Width, LayoutH, HeaderH, FooterH, LabelIcon, SearchLeft, BodyTop;
+    INT CellLeft, CategoryH, Configure;
+    UINT Center = 0, HeaderRows = 0, FooterRows = 0, LineRows = 0, EdgeRows = 0, Empty = 0, Ink = 0, Slider = 0;
+    ULONG *Bits;
+
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\system32\\notepad.exe", Favorite, MAX_PATH);
+    Favorite[lstrlenW(Favorite) + 1] = 0;
+    ok(RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNT\\Kickoff", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) ==
+           ERROR_SUCCESS,
+       "The launcher key could not be created\n");
+    RegSetValueExW(Key, L"Favorites", 0, REG_MULTI_SZ, (const BYTE *)Favorite, (lstrlenW(Favorite) + 2) * sizeof(WCHAR));
+
+    Screen = GetDC(NULL);
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    Font = CreateFontIndirectW(&Metrics.lfMessageFont);
+    OldFont = SelectObject(Screen, Font);
+    GetTextMetricsW(Screen, &Text);
+    H = Text.tmAscent + Text.tmDescent;
+    D = Text.tmDescent;
+    TabW = MulDiv(22, Dpi, 96) + MulDiv(4, Dpi, 96) +
+           max(KickoffTextWidth(Screen, L"Applications"), KickoffTextWidth(Screen, L"Places"));
+    SelectObject(Screen, OldFont);
+    DeleteObject(Font);
+    ReleaseDC(NULL, Screen);
+
+    Cell = MulDiv(8, Dpi, 96) + MulDiv(48, Dpi, 96) + D + 2 * H + MulDiv(8, Dpi, 96);
+    SideW = max(2 * TabW + DL, MulDiv(22, Dpi, 96) + D + DL + DR);
+    GetMonitorInfoW(MonitorFromWindow(Tray, MONITOR_DEFAULTTONEAREST), &Monitor);
+    Columns = min(Monitor.rcWork.right - Monitor.rcWork.left, Monitor.rcWork.bottom - Monitor.rcWork.top) <
+                      4 * Cell + SideW ? 2 : 4;
+    Width = SideW + DL + 1 + Columns * Cell + DL + DR;
+    LayoutH = max(max(MulDiv(18, Dpi, 96), H), MulDiv(22, Dpi, 96));
+    HeaderH = LayoutH + DT + DB + DB;
+    FooterH = MulDiv(8, Dpi, 96) + max(MulDiv(18, Dpi, 96), max(MulDiv(22, Dpi, 96), H)) + MulDiv(8, Dpi, 96);
+    LabelIcon = H < MulDiv(16, Dpi, 96) ? H : H < MulDiv(22, Dpi, 96) ? MulDiv(16, Dpi, 96) : MulDiv(22, Dpi, 96);
+    SearchLeft = SideW + DL + DL;
+    BodyTop = DT + HeaderH;
+    CellLeft = SideW + DL + 1 + DL;
+    CategoryH = MulDiv(4, Dpi, 96) + max(MulDiv(22, Dpi, 96), H) + MulDiv(4, Dpi, 96);
+    Configure = Width - DR - DR - MulDiv(22, Dpi, 96) - DL - MulDiv(22, Dpi, 96);
 
     AllowSetForegroundWindow(ASFW_ANY);
     SendMessageW(Tray, WM_USER + 260, 0, 0);
-    Menu = FindWindowW(L"StartMenu2", NULL);
-    ok(Menu && IsWindowVisible(Menu), "The Start menu did not open\n");
+    ok(FindWindowW(L"StartMenu2", NULL) == NULL || !IsWindowVisible(FindWindowW(L"StartMenu2", NULL)),
+       "Under a Plasma style the Start button opened the default Start menu\n");
+    Menu = FindWindowW(L"PlasmaKickoff", NULL);
+    ok(Menu && IsWindowVisible(Menu), "Under a Plasma style the Start button did not open the Kickoff launcher\n");
     if (!Menu || !IsWindowVisible(Menu))
-        return;
-    GetClientRect(Menu, &Rect);
     {
-        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Rect.right, -Rect.bottom, 1, 32, BI_RGB } };
-        ULONG *Bits = NULL;
-        HDC Screen = GetDC(NULL);
-        HBITMAP Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
-        HDC Memory = CreateCompatibleDC(Screen);
-        HGDIOBJ Old = SelectObject(Memory, Bitmap);
-
-        ok(Bitmap && PrintWindow(Menu, Memory, PW_CLIENTONLY), "The Start menu could not be printed\n");
-        for (LONG X = 0; Bits && X < Rect.right; X++)
-            Top += (Bits[X] & 0xFFFFFF) == 0xC0A030;
-        for (LONG i = 0; Bits && i < Rect.right * Rect.bottom; i++)
-            Center += (Bits[i] & 0xFFFFFF) == 0x5030C0;
-        SelectObject(Memory, Old);
-        DeleteDC(Memory);
-        DeleteObject(Bitmap);
-        ReleaseDC(NULL, Screen);
+        RegDeleteValueW(Key, L"Favorites");
+        RegCloseKey(Key);
+        return;
     }
-    ok(Top > (UINT)Rect.right / 2, "%u pixels of the top Start menu row show the dialog border of the Plasma style\n", Top);
-    ok(Center > (UINT)(Rect.right * Rect.bottom) / 4,
-       "%u Start menu pixels show the dialog background of the Plasma style\n", Center);
+    GetClientRect(Menu, &Rect);
+    ok(Rect.right == Width, "The launcher is %ld wide, expected sidebar %d + %d + line 1 + %d cells of %d + %d = %d\n",
+       Rect.right, SideW, DL, Columns, Cell, DL + DR, Width);
+    ok(Rect.bottom >= DT + HeaderH + Columns * Cell + FooterH,
+       "The launcher is %ld high, less than the header %d, %d rows of %d and the footer %d\n", Rect.bottom, HeaderH,
+       Columns, Cell, FooterH);
+    Edit = FindWindowExW(Menu, NULL, L"EDIT", NULL);
+    ok(Edit != NULL, "The launcher has no search field\n");
+    if (Edit)
+    {
+        GetWindowRect(Edit, &EditRect);
+        MapWindowPoints(NULL, Menu, (LPPOINT)&EditRect, 2);
+        ok(EditRect.left == SearchLeft + MulDiv(8, Dpi, 96) + LabelIcon,
+           "The search text starts at %ld, expected after the search field edge %d, a gap of 8 and the search icon %d\n",
+           EditRect.left, SearchLeft, LabelIcon);
+    }
+
+    Bits = PrintLauncher(Menu, &Rect, &Bitmap);
+    ok(Bits != NULL, "The launcher could not be printed\n");
+    for (LONG Y = 0; Bits && Y < Rect.bottom; Y++)
+    {
+        if (Y < BodyTop)
+            HeaderRows += (Bits[Y * Rect.right + Rect.right - 1] & 0xFFFFFF) == 0x20C060;
+        else if (Y >= Rect.bottom - FooterH)
+            FooterRows += (Bits[Y * Rect.right + SideW + DL - 1] & 0xFFFFFF) == 0xC02060;
+        else
+        {
+            Center += (Bits[Y * Rect.right + DL - 1] & 0xFFFFFF) == 0x5030C0;
+            LineRows += (Bits[Y * Rect.right + SideW + DL] & 0xFFFFFF) == 0xE01010;
+            EdgeRows += (Bits[Y * Rect.right] & 0xFFFFFF) == 0x5030C0;
+        }
+    }
+    {
+        LONG Body = Rect.bottom - BodyTop - FooterH;
+
+        ok(HeaderRows == (UINT)BodyTop, "%u of the %d top rows show the Plasma heading\n", HeaderRows, BodyTop);
+        ok(FooterRows == (UINT)FooterH, "%u of the %d bottom rows show the Plasma footer heading\n", FooterRows, FooterH);
+        ok(Center == (UINT)Body, "%u of the %ld rows between header and footer show the dialog\n", Center, Body);
+        ok(LineRows == (UINT)Body, "%u of the %ld body rows show the sidebar separator at x %d\n", LineRows, Body,
+           SideW + DL);
+        ok(EdgeRows == (UINT)Body,
+           "%u of the %ld body rows show the dialog without its left border at the left screen edge\n", EdgeRows, Body);
+    }
+    ok(Bits && (Bits[(Rect.bottom - 1) * Rect.right + DL + 1] & 0xFFFFFF) == 0x1090E0,
+       "The Applications tab is not drawn as the active tab\n");
+    ok(Bits && (Bits[(Rect.bottom - 1) * Rect.right + DL + TabW + 1] & 0xFFFFFF) == 0xC02060,
+       "The Places tab is drawn as the active tab\n");
+    ok(Bits && (Bits[(DT + DT + LayoutH / 2) * Rect.right + SearchLeft + 2] & 0xFFFFFF) == 0xD0D0D0,
+       "The search field does not start where the sidebar ends\n");
+    for (LONG Y = BodyTop; Bits && Y < BodyTop + Cell; Y++)
+    {
+        for (LONG X = CellLeft; X < CellLeft + Cell; X++)
+            Ink += (Bits[Y * Rect.right + X] & 0xFFFFFF) != 0x5030C0;
+        for (LONG X = CellLeft + Cell; X < CellLeft + 2 * Cell && X < Rect.right; X++)
+            Empty += (Bits[Y * Rect.right + X] & 0xFFFFFF) == 0x5030C0;
+    }
+    ok(Ink > (UINT)(Cell * Cell) / 20, "The first favourite cell shows %u drawn pixels\n", Ink);
+    ok(Empty == (UINT)(Cell * Cell), "%u of the %d pixels of the second cell are empty with a single favourite\n", Empty,
+       Cell * Cell);
+    ok(Bits && (Bits[(DT + DT + LayoutH / 2 - MulDiv(11, Dpi, 96)) * Rect.right + Configure] & 0xFFFFFF) != 0xE0E010,
+       "The configure button shows keyboard focus while the search field has it\n");
+    DeleteObject(Bitmap);
+
+    if (Edit)
+        SendMessageW(Edit, WM_KEYDOWN, VK_TAB, 0);
+    Bits = PrintLauncher(Menu, &Rect, &Bitmap);
+    ok(Bits && (Bits[(DT + DT + LayoutH / 2 - MulDiv(11, Dpi, 96)) * Rect.right + Configure] & 0xFFFFFF) == 0xE0E010,
+       "Tab from the search field did not move the keyboard focus to the configure button\n");
+    DeleteObject(Bitmap);
+
+    SendMessageW(Menu, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + MulDiv(30, Dpi, 96), BodyTop + CategoryH + MulDiv(4, Dpi, 96) + CategoryH / 2));
+    SendMessageW(Menu, WM_LBUTTONUP, 0, MAKELPARAM(DL + MulDiv(30, Dpi, 96), BodyTop + CategoryH + MulDiv(4, Dpi, 96) + CategoryH / 2));
+    Bits = PrintLauncher(Menu, &Rect, &Bitmap);
+    for (LONG Y = BodyTop; Bits && Y < BodyTop + MulDiv(6, Dpi, 96); Y++)
+        Slider += (Bits[Y * Rect.right + Rect.right - 1 - DR - MulDiv(3, Dpi, 96)] & 0xFFFFFF) == 0x10E0A0;
+    ok(Slider == (UINT)MulDiv(6, Dpi, 96), "All Applications overflows but %u rows show the scroll bar handle\n", Slider);
+    DeleteObject(Bitmap);
+
     ok(GetPropW(Menu, L"ReactOS.Dwm.SystemBackdropType") == NULL && GetPropW(Menu, L"ReactOS.Dwm.BackdropRegion") == NULL,
-       "The Start menu keeps the compositor material of the default theme over its Plasma dialog background\n");
+       "The launcher keeps the compositor material of the default theme over its Plasma dialog background\n");
     SendMessageW(Tray, WM_USER + 260, 0, 0);
+    ok(!IsWindowVisible(Menu), "The Start button did not close the launcher\n");
+    RegDeleteValueW(Key, L"Favorites");
+    RegCloseKey(Key);
 }
 
 static VOID
@@ -584,11 +767,43 @@ FindQuickSettingsButton(HWND Window, LPARAM Param)
 }
 
 static VOID
-TestQuickSettingsFrame(HWND Tray)
+TestPlasmaTray(HWND Tray)
 {
-    HWND Button = NULL, Flyout;
+    static const INT DL = 2, DT = 4, DR = 0, DB = 4;
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    HWND Button = NULL, Popup, Flyout;
     RECT Rect;
-    UINT Top = 0, Center = 0;
+    HDC Screen;
+    HFONT Font;
+    HGDIOBJ OldFont;
+    TEXTMETRICW Text;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    INT Dpi, H, TitleH, Content, RowH, GridTop, CellW, CellH;
+    UINT HeadingRows = 0;
+
+    Screen = GetDC(NULL);
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    Font = CreateFontIndirectW(&Metrics.lfMessageFont);
+    OldFont = SelectObject(Screen, Font);
+    GetTextMetricsW(Screen, &Text);
+    H = Text.tmAscent + Text.tmDescent;
+    SelectObject(Screen, OldFont);
+    DeleteObject(Font);
+    Metrics.lfMessageFont.lfHeight = MulDiv(Metrics.lfMessageFont.lfHeight, 135, 100);
+    Font = CreateFontIndirectW(&Metrics.lfMessageFont);
+    OldFont = SelectObject(Screen, Font);
+    GetTextMetricsW(Screen, &Text);
+    TitleH = Text.tmAscent + Text.tmDescent;
+    SelectObject(Screen, OldFont);
+    DeleteObject(Font);
+    ReleaseDC(NULL, Screen);
+    Content = 24 * MulDiv(18, Dpi, 96);
+    RowH = max(max(MulDiv(18, Dpi, 96), MulDiv(22, Dpi, 96)), TitleH);
+    GridTop = DT + RowH + DB + MulDiv(4, Dpi, 96);
+    CellW = Content / 2;
+    CellH = 2 * H + 2 * MulDiv(4, Dpi, 96);
 
     EnumChildWindows(Tray, FindQuickSettingsButton, (LPARAM)&Button);
     ok(Button != NULL, "The taskbar has no quick settings button\n");
@@ -598,37 +813,35 @@ TestQuickSettingsFrame(HWND Tray)
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
     Flyout = FindWindowW(L"TrayQuickSettingsFlyout", NULL);
-    ok(Flyout && IsWindowVisible(Flyout), "Quick settings did not open\n");
-    if (!Flyout || !IsWindowVisible(Flyout))
+    ok(!Flyout || !IsWindowVisible(Flyout), "Under a Plasma style the button opened the quick settings flyout\n");
+    Popup = FindWindowW(L"PlasmaSystemTray", NULL);
+    ok(Popup && IsWindowVisible(Popup), "Under a Plasma style the button did not open the Plasma system tray\n");
+    if (!Popup || !IsWindowVisible(Popup))
         return;
-    GetClientRect(Flyout, &Rect);
-    {
-        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Rect.right, -Rect.bottom, 1, 32, BI_RGB } };
-        ULONG *Bits = NULL;
-        HDC Screen = GetDC(NULL);
-        HBITMAP Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
-        HDC Memory = CreateCompatibleDC(Screen);
-        HGDIOBJ Old = SelectObject(Memory, Bitmap);
-
-        ok(Bitmap && PrintWindow(Flyout, Memory, PW_CLIENTONLY), "Quick settings could not be printed\n");
-        for (LONG X = 0; Bits && X < Rect.right; X++)
-            Top += (Bits[X] & 0xFFFFFF) == 0xC0A030;
-        for (LONG i = 0; Bits && i < Rect.right * Rect.bottom; i++)
-            Center += (Bits[i] & 0xFFFFFF) == 0x5030C0;
-        SelectObject(Memory, Old);
-        DeleteDC(Memory);
-        DeleteObject(Bitmap);
-        ReleaseDC(NULL, Screen);
-    }
-    ok(Top > (UINT)Rect.right / 2, "%u pixels of the top quick settings row show the dialog border of the Plasma style\n",
-       Top);
-    ok(Center > (UINT)(Rect.right * Rect.bottom) / 8,
-       "%u quick settings pixels show the dialog background of the Plasma style\n", Center);
-    ok(GetPropW(Flyout, L"ReactOS.Dwm.SystemBackdropType") == NULL &&
-           GetPropW(Flyout, L"ReactOS.Dwm.BackdropRegion") == NULL,
-       "Quick settings keep the compositor material of the default theme over the Plasma dialog background\n");
+    GetClientRect(Popup, &Rect);
+    ok(Rect.right == Content + DL + DR && Rect.bottom == Content + DT + DB,
+       "The system tray is %ldx%ld, expected 24 grid units plus the dialog margins, %dx%d\n", Rect.right, Rect.bottom,
+       Content + DL + DR, Content + DT + DB);
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    ok(Bits != NULL, "The system tray could not be printed\n");
+    for (LONG Y = 0; Bits && Y < DT + RowH + DB; Y++)
+        HeadingRows += (Bits[Y * Rect.right + Rect.right - 1] & 0xFFFFFF) == 0x20C060;
+    ok(HeadingRows == (UINT)(DT + RowH + DB), "%u of the %d top rows show the Plasma heading\n", HeadingRows,
+       DT + RowH + DB);
+    ok(Bits && (Bits[(DT + RowH + DB) * Rect.right + Rect.right - 1] & 0xFFFFFF) != 0x20C060,
+       "The Plasma heading reaches into the item grid\n");
+    ok(Bits && (Bits[(GridTop + 1) * Rect.right + DL + CellW - 2] & 0xFFFFFF) == 0xF0A0F0,
+       "The first item of the grid is not highlighted when the system tray opens\n");
+    ok(Bits && (Bits[(GridTop + 1) * Rect.right + DL + 2 * CellW - 2] & 0xFFFFFF) == 0x5030C0,
+       "The second item of the grid is highlighted when the system tray opens\n");
+    ok(Bits && (Bits[(GridTop + CellH + 1) * Rect.right + DL + CellW - 2] & 0xFFFFFF) == 0x5030C0,
+       "The grid rows are not %d pixels high\n", CellH);
+    DeleteObject(Bitmap);
+    ok(GetPropW(Popup, L"ReactOS.Dwm.SystemBackdropType") == NULL && GetPropW(Popup, L"ReactOS.Dwm.BackdropRegion") == NULL,
+       "The system tray keeps the compositor material of the default theme over its Plasma dialog background\n");
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");
 }
 
 static VOID
@@ -666,6 +879,20 @@ TestTaskbar(VOID)
     CreateDirectoryW(Path, NULL);
     wsprintfW(Path, L"%s\\dialogs\\background.svg", Root);
     ok(WriteFile2(Path, DialogBackground, sizeof(DialogBackground) - 1), "The dialog image could not be written\n");
+    wsprintfW(Path, L"%s\\widgets\\plasmoidheading.svg", Root);
+    ok(WriteFile2(Path, HeadingImage, sizeof(HeadingImage) - 1), "The heading image could not be written\n");
+    wsprintfW(Path, L"%s\\widgets\\line.svg", Root);
+    ok(WriteFile2(Path, LineImage, sizeof(LineImage) - 1), "The line image could not be written\n");
+    wsprintfW(Path, L"%s\\widgets\\tabbar.svg", Root);
+    ok(WriteFile2(Path, TabBarImage, sizeof(TabBarImage) - 1), "The tab bar image could not be written\n");
+    wsprintfW(Path, L"%s\\widgets\\lineedit.svg", Root);
+    ok(WriteFile2(Path, LineEditImage, sizeof(LineEditImage) - 1), "The line edit image could not be written\n");
+    wsprintfW(Path, L"%s\\widgets\\scrollbar.svg", Root);
+    ok(WriteFile2(Path, ScrollBarImage, sizeof(ScrollBarImage) - 1), "The scroll bar image could not be written\n");
+    wsprintfW(Path, L"%s\\widgets\\viewitem.svg", Root);
+    ok(WriteFile2(Path, ViewItemImage, sizeof(ViewItemImage) - 1), "The view item image could not be written\n");
+    wsprintfW(Path, L"%s\\widgets\\button.svg", Root);
+    ok(WriteFile2(Path, ButtonImage, sizeof(ButtonImage) - 1), "The button image could not be written\n");
 
     ok(RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) ==
            ERROR_SUCCESS,
@@ -702,9 +929,9 @@ TestTaskbar(VOID)
     ok(Center > 0, "No pixel of the middle taskbar row shows the panel centre of the Plasma style\n");
     trace("Panel border pixels %u, centre pixels %u\n", Border, Center);
     TestTaskFrames(Tray);
-    TestStartMenuFrame(Tray);
+    TestKickoff(Tray);
     TestCalendarFrame(Tray);
-    TestQuickSettingsFrame(Tray);
+    TestPlasmaTray(Tray);
     TestLightPanelText(Tray, Key);
 
     if (HadPrevious)

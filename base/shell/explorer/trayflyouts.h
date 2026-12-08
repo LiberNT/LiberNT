@@ -33,6 +33,9 @@ BOOL TrayOverflow_IsOpen(VOID);
 VOID TrayOverflow_Refresh(VOID);
 
 VOID TrayQuickSettings_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
+BOOL PlasmaTray_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
+BOOL PlasmaTray_IsOpen(VOID);
+VOID PlasmaTray_Destroy(VOID);
 BOOL TrayQuickSettings_IsOpen(VOID);
 
 VOID TrayScreenshot_Capture(VOID);
