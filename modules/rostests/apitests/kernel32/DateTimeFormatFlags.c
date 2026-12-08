@@ -834,21 +834,22 @@ static void TestJapaneseCalendarMetadata(void)
     ok(Count == 1, "Expected one Japanese era month-day picture, got %u.\n", Count);
 }
 
-struct japanese_gregorian_pictures
+struct japanese_date_pictures
 {
+    CALID Calendar;
     const WCHAR *const *Pictures;
     unsigned int Count, Index;
 };
 
-static BOOL CALLBACK CheckJapaneseGregorianPicture(LPWSTR Picture, CALID Calendar, LPARAM Param)
+static BOOL CALLBACK CheckJapaneseDatePicture(LPWSTR Picture, CALID Calendar, LPARAM Param)
 {
-    struct japanese_gregorian_pictures *Context = (void *)Param;
+    struct japanese_date_pictures *Context = (void *)Param;
 
-    if (Calendar == CAL_GREGORIAN)
+    if (Calendar == Context->Calendar)
     {
         if (Context->Index < Context->Count)
             ok(!wcscmp(Picture, Context->Pictures[Context->Index]),
-               "Gregorian picture %u was %s, expected %s.\n", Context->Index,
+               "Calendar %lu picture %u was %s, expected %s.\n", Calendar, Context->Index,
                wine_dbgstr_w(Picture), wine_dbgstr_w(Context->Pictures[Context->Index]));
         Context->Index++;
     }
@@ -922,8 +923,8 @@ static void TestJapaneseGregorianPictures(void)
 
         if (GetUserDefaultLCID() != Japanese)
         {
-            struct japanese_gregorian_pictures Context = {Cases[i].Pictures, Cases[i].Count, 0};
-            BOOL Result = EnumDateFormatsExEx(CheckJapaneseGregorianPicture, L"ja-JP", Cases[i].Flags,
+            struct japanese_date_pictures Context = {CAL_GREGORIAN, Cases[i].Pictures, Cases[i].Count, 0};
+            BOOL Result = EnumDateFormatsExEx(CheckJapaneseDatePicture, L"ja-JP", Cases[i].Flags,
                                              (LPARAM)&Context);
             ok(Result && Context.Index == Cases[i].Count, "Found %u Gregorian pictures for style %#lx, expected %u.\n",
                Context.Index, Cases[i].Flags, Cases[i].Count);
@@ -940,6 +941,62 @@ static void TestJapaneseGregorianPictures(void)
     Ret = GetDateFormatA(Japanese, DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE, &Date, NULL, Ansi, ARRAYSIZE(Ansi));
     ok(Ret > 0 && !strcmp(Ansi, "2024/04/07"), "GetDateFormatA gave %s.\n",
        Ret > 0 ? wine_dbgstr_a(Ansi) : "(none)");
+}
+
+static void TestJapaneseEraPictures(void)
+{
+    static const WCHAR *const ShortDate[] =
+    {
+        L"ggy'\x5e74'M'\x6708'd'\x65e5'",
+        L"ggy/M/d",
+        L"ggy'\x5e74'M'\x6708'd'\x65e5('ddd')'",
+        L"y/M/d",
+        L"ggy/MM/dd",
+        L"yyyy/MM/dd",
+    };
+    static const WCHAR *const LongDate[] =
+    {
+        L"ggy'\x5e74'M'\x6708'd'\x65e5'",
+        L"ggy'\x5e74'M'\x6708'd'\x65e5' dddd",
+        L"ggy'\x5e74'MM'\x6708'dd'\x65e5'",
+        L"ggy'\x5e74'MM'\x6708'dd'\x65e5' dddd",
+        L"ggy'\x5e74'MMM'\x6708'd'\x65e5'",
+        L"ggy'\x5e74'MMM'\x6708'd'\x65e5' dddd",
+        L"ggy'\x5e74'MMMMd'\x65e5'",
+        L"ggy'\x5e74'MMMMd'\x65e5' dddd",
+        L"ggy'\x5e74'M'\x6708'd'\x65e5('ddd')'",
+        L"y'\x5e74'M'\x6708'd'\x65e5'",
+    };
+    static const WCHAR *const YearMonth[] =
+    {
+        L"ggy'\x5e74'M'\x6708'",
+    };
+    static const struct
+    {
+        DWORD Flags;
+        const WCHAR *const *Pictures;
+        unsigned int Count;
+    }
+    Cases[] =
+    {
+        {DATE_SHORTDATE, ShortDate, ARRAYSIZE(ShortDate)},
+        {DATE_LONGDATE, LongDate, ARRAYSIZE(LongDate)},
+        {DATE_YEARMONTH, YearMonth, ARRAYSIZE(YearMonth)},
+    };
+    const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
+    unsigned int i;
+
+    if (GetUserDefaultLCID() == Japanese)
+        return;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        struct japanese_date_pictures Context = {CAL_JAPAN, Cases[i].Pictures, Cases[i].Count, 0};
+        BOOL Result = EnumDateFormatsExEx(CheckJapaneseDatePicture, L"ja-JP", Cases[i].Flags, (LPARAM)&Context);
+
+        ok(Result && Context.Index == Cases[i].Count, "Found %u Japanese era pictures for style %#lx, expected %u.\n",
+           Context.Index, Cases[i].Flags, Cases[i].Count);
+    }
 }
 
 START_TEST(DateJapaneseAlternate)
@@ -1004,6 +1061,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestJapaneseEraPictures();
     TestJapaneseGregorianPictures();
 }
 
