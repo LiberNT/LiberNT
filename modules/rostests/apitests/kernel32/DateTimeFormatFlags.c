@@ -2376,6 +2376,62 @@ static void TestGulfOptionalCalendarEnumeration(void)
     }
 }
 
+static void TestArabicHijriCalendarMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Name;
+        const WCHAR *Short;
+        const WCHAR *Long;
+    } Cases[] =
+    {
+        {L"ar", L"dd/MM/yy", L"dd/MM/yyyy"},
+        {L"ar-SA", L"dd/MM/yy", L"dd/MM/yyyy"},
+        {L"ar-EH", L"dd/MM/yy", L"dd/MM/yyyy"},
+        {L"ar-SD", L"dd/MM/yy", L"dd/MM/yyyy"},
+        {L"ar-EG", L"dd/MM/yyyy", L"dd MMMM, yyyy"},
+        {L"ar-KW", L"dd/MM/yyyy", L"dd MMMM, yyyy"},
+        {L"ar-AE", L"dd/MM/yyyy", L"dd MMMM, yyyy"},
+        {L"ar-JO", L"dd/MM/yyyy", L"dd MMMM, yyyy"},
+        {L"ar-MA", L"dd-MM-yyyy", L"dd MMMM, yyyy"},
+        {L"ar-TN", L"dd-MM-yyyy", L"dd MMMM, yyyy"},
+    };
+    static const struct
+    {
+        const WCHAR *Name;
+        CALTYPE Field;
+        const WCHAR *Expected;
+    } Controls[] =
+    {
+        {L"ar-SA", CAL_SYEARMONTH, L"MMMM, yyyy"},
+        {L"ar-MA", CAL_SMONTHDAY, L"dd MMMM"},
+        {L"ar-EG", CAL_SERASTRING, L"\x0628\x0639\x062f \x0627\x0644\x0647\x062c\x0631\x0629"},
+        {L"ar-SD", CAL_SABBREVERASTRING, L"\x0647\x0640"},
+        {L"ms-MY", CAL_SMONTHNAME9, L"Ramadhan"},
+        {L"en-MY", CAL_SERASTRING, L"Hijrah"},
+    };
+    WCHAR Value[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Name, CAL_HIJRI, NULL, CAL_SSHORTDATE, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Short) + 1 && !wcscmp(Value, Cases[i].Short),
+           "Arabic Hijri short picture %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetCalendarInfoEx(Cases[i].Name, CAL_HIJRI, NULL, CAL_SLONGDATE, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Long) + 1 && !wcscmp(Value, Cases[i].Long),
+           "Arabic Hijri long picture %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+
+    for (i = 0; i < ARRAYSIZE(Controls); ++i)
+    {
+        Size = GetCalendarInfoEx(Controls[i].Name, CAL_HIJRI, NULL, Controls[i].Field, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Controls[i].Expected) + 1 && !wcscmp(Value, Controls[i].Expected),
+           "Hijri calendar field %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2438,6 +2494,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicHijriCalendarMetadata();
     TestGulfOptionalCalendarEnumeration();
     TestUmAlQuraMetadata();
     TestArabicOptionalCalendar();
