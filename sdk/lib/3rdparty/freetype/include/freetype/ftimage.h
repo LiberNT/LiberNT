@@ -457,6 +457,10 @@ FT_BEGIN_HEADER
 
 #define FT_OUTLINE_HIGH_PRECISION   0x100
 #define FT_OUTLINE_SINGLE_PASS      0x200
+#ifdef __REACTOS__
+#define FT_OUTLINE_LIBERNT_BINARY_COVERAGE   0x4000
+#define FT_OUTLINE_LIBERNT_COVERAGE_Y_BITS  8
+#endif
 
 
   /* these constants are deprecated; use the corresponding */
