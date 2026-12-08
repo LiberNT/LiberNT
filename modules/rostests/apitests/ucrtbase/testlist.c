@@ -33,6 +33,7 @@ extern void func_lowio_read(void);
 extern void func_lowio_write(void);
 extern void func_lowio_pipe_create(void);
 extern void func_lowio_pipe_binary(void);
+extern void func_lowio_pipe_text(void);
 extern void func_locking_modes(void);
 extern void func_locking_regions(void);
 extern void func_locking_validation(void);
@@ -538,6 +539,7 @@ const struct test winetest_testlist[] =
     { "lowio_write", func_lowio_write },
     { "lowio_pipe_create", func_lowio_pipe_create },
     { "lowio_pipe_binary", func_lowio_pipe_binary },
+    { "lowio_pipe_text", func_lowio_pipe_text },
     { "locking_modes", func_locking_modes },
     { "locking_regions", func_locking_regions },
     { "locking_validation", func_locking_validation },

@@ -40,6 +40,7 @@ list(APPEND SOURCE
     lowio_write.c
     lowio_pipe_create.c
     lowio_pipe_binary.c
+    lowio_pipe_text.c
     locking_modes.c
     locking_regions.c
     locking_validation.c
