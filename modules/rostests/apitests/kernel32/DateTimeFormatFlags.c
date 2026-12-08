@@ -1730,6 +1730,51 @@ static void TestMalaysianEnglishHijriCalendar(void)
        "Internal calendar record is visible, size %d and error %lu.\n", Size, GetLastError());
 }
 
+static void TestMalaysianEnglishHijriMonths(void)
+{
+    static const struct
+    {
+        unsigned int Month;
+        const WCHAR *Name;
+        const WCHAR *Abbreviation;
+    } Months[] =
+    {
+        {1, L"Muharram", L"Muh"},
+        {2, L"Safar", L"Sfr"},
+        {7, L"Rejab", L"Rjb"},
+        {9, L"Ramadhan", L"Ram"},
+        {12, L"Zulhijjah", L"Zhj"},
+        {13, L"", L""},
+    };
+    WCHAR Value[128];
+    char Narrow[128], ExpectedNarrow[128];
+    LCID Locale = LocaleNameToLCID(L"en-MY", 0);
+    unsigned int i, Abbreviated;
+
+    for (i = 0; i < ARRAYSIZE(Months); ++i)
+    for (Abbreviated = 0; Abbreviated < 2; ++Abbreviated)
+    {
+        const WCHAR *Expected = Abbreviated ? Months[i].Abbreviation : Months[i].Name;
+        CALTYPE Type = (Abbreviated ? CAL_SABBREVMONTHNAME1 : CAL_SMONTHNAME1) + Months[i].Month - 1;
+        INT ExpectedSize = wcslen(Expected) + 1;
+        INT Size;
+
+        Size = GetCalendarInfoEx(L"en-MY", CAL_HIJRI, NULL, Type, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ExpectedSize && !wcscmp(Value, Expected),
+           "GetCalendarInfoEx month %u/%u returned %d and %s.\n", Months[i].Month, Abbreviated,
+           Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetCalendarInfoW(Locale, CAL_HIJRI, Type, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ExpectedSize && !wcscmp(Value, Expected),
+           "GetCalendarInfoW month %u/%u returned %d and %s.\n", Months[i].Month, Abbreviated,
+           Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        WideCharToMultiByte(CP_ACP, 0, Expected, -1, ExpectedNarrow, ARRAYSIZE(ExpectedNarrow), NULL, NULL);
+        Size = GetCalendarInfoA(Locale, CAL_HIJRI, Type, Narrow, ARRAYSIZE(Narrow), NULL);
+        ok(Size == ExpectedSize && !strcmp(Narrow, ExpectedNarrow),
+           "GetCalendarInfoA month %u/%u returned %d and %s.\n", Months[i].Month, Abbreviated,
+           Size, Size > 0 ? Narrow : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1792,6 +1837,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestMalaysianEnglishHijriMonths();
     TestMalaysianEnglishHijriCalendar();
     TestKoreanAlternateDateFormat();
     TestKoreanUSGregorianCalendar();
