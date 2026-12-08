@@ -6181,14 +6181,17 @@ static void test_cff_cleartype_extents(IDWriteFactory3 *factory, IDWriteFontFace
         UINT32 character;
         FLOAT emsize;
         LONG top, bottom;
+        BOOL natural;
     }
     cases[] =
     {
-        {0xe000, 16.0f, -8, 0},
-        {0xe000, 24.0f, -11, 0},
-        {0xe001, 28.0f, -12, 0},
-        {0xe001, 32.0f, -14, 0},
-        {0xe000, 40.0f, -17, 0},
+        {0xe000, 16.0f, -8, 0, FALSE},
+        {0xe000, 24.0f, -11, 0, FALSE},
+        {0xe001, 28.0f, -12, 0, FALSE},
+        {0xe001, 32.0f, -14, 0, FALSE},
+        {0xe000, 40.0f, -17, 0, FALSE},
+        {0xe000, 32.0f, -13, -1, TRUE},
+        {0xe002, 46.0f, -18, 1, TRUE},
     };
     const FLOAT advance = 0.0f;
     DWRITE_GLYPH_RUN run = {0};
@@ -6208,9 +6211,10 @@ static void test_cff_cleartype_extents(IDWriteFactory3 *factory, IDWriteFontFace
         ok(hr == S_OK && glyph, "CFF ClearType glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
         if (FAILED(hr) || !glyph) continue;
         run.fontEmSize = cases[i].emsize;
-        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
+                cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
                 DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
-                0.03125f, -0.36875f, &analysis);
+                0.03125f, cases[i].natural ? 0.0f : -0.36875f, &analysis);
         ok(hr == S_OK, "CFF ClearType analysis %u returned %#lx.\n", i, hr);
         if (FAILED(hr)) continue;
         hr = IDWriteGlyphRunAnalysis_GetAlphaTextureBounds(analysis, DWRITE_TEXTURE_CLEARTYPE_3x1, &bounds);
@@ -6229,23 +6233,26 @@ static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFac
         FLOAT emsize, origin_x, origin_y;
         RECT rect;
         BYTE rgb[3];
+        BOOL natural;
     }
     outlines[] =
     {
-        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {163, 163, 163}},
-        {0xe002, 46.0f, 0.0f, -0.6f, {11, -19, 12, -18}, {151, 163, 163}},
-        {0xe000, 28.375f, 0.0f, 0.0f, {8, -2, 9, -1}, {255, 208, 123}},
-        {0xe001, 24.0f, 0.0f, 0.0f, {3, -5, 4, -4}, {255, 213, 128}},
-        {0xe002, 32.0f, 0.0f, -0.8f, {4, -6, 5, -5}, {255, 192, 107}},
-        {0xe000, 32.0f, 0.0f, 0.0f, {8, -1, 9, 0}, {92, 92, 92}},
-        {0xe000, 32.0f, 0.0f, -0.2f, {8, -1, 9, 0}, {28, 28, 28}},
+        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {163, 163, 163}, FALSE},
+        {0xe002, 46.0f, 0.0f, -0.6f, {11, -19, 12, -18}, {151, 163, 163}, FALSE},
+        {0xe000, 28.375f, 0.0f, 0.0f, {8, -2, 9, -1}, {255, 208, 123}, FALSE},
+        {0xe001, 24.0f, 0.0f, 0.0f, {3, -5, 4, -4}, {255, 213, 128}, FALSE},
+        {0xe002, 32.0f, 0.0f, -0.8f, {4, -6, 5, -5}, {255, 192, 107}, FALSE},
+        {0xe000, 32.0f, 0.0f, 0.0f, {8, -1, 9, 0}, {92, 92, 92}, FALSE},
+        {0xe000, 32.0f, 0.0f, -0.2f, {8, -1, 9, 0}, {28, 28, 28}, FALSE},
+        {0xe001, 32.0f, 0.0f, 0.0f, {8, -3, 9, -2}, {255, 255, 255}, TRUE},
+        {0xe002, 32.0f, 0.0f, 0.0f, {5, -12, 6, -11}, {85, 170, 255}, TRUE},
     },
     rectangles[] =
     {
-        {0xe000, 18.0f, 0.03125f, 0.03125f, {1, 0, 7, 0}, {0}},
-        {0xe000, 24.0f, 0.53125f, -0.46875f, {1, 0, 9, 0}, {0}},
-        {0xe002, 32.0f, -0.75f, -0.375f, {1, 0, 10, 0}, {0}},
-        {0xe000, 40.0f, -0.25f, 0.125f, {2, 0, 13, 0}, {0}},
+        {0xe000, 18.0f, 0.03125f, 0.03125f, {1, 0, 7, 0}, {0}, FALSE},
+        {0xe000, 24.0f, 0.53125f, -0.46875f, {1, 0, 9, 0}, {0}, FALSE},
+        {0xe002, 32.0f, -0.75f, -0.375f, {1, 0, 10, 0}, {0}, FALSE},
+        {0xe000, 40.0f, -0.25f, 0.125f, {2, 0, 13, 0}, {0}, FALSE},
     };
     const struct cleartype_sampling_case *cases = curve ? outlines : rectangles;
     unsigned int count = curve ? ARRAY_SIZE(outlines) : ARRAY_SIZE(rectangles);
@@ -6266,7 +6273,8 @@ static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFac
         ok(hr == S_OK && glyph, "CFF ClearType sampling glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
         if (FAILED(hr) || !glyph) continue;
         run.fontEmSize = cases[i].emsize;
-        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+        hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL,
+                cases[i].natural ? DWRITE_RENDERING_MODE1_NATURAL : DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
                 DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
                 cases[i].origin_x, cases[i].origin_y, &analysis);
         ok(hr == S_OK, "CFF ClearType sampling analysis %u returned %#lx.\n", i, hr);
