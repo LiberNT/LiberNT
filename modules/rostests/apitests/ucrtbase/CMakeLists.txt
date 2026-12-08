@@ -153,6 +153,7 @@ search_lfind.c
     wctype_mask_symbol_l.c
     wctype_case_ascii_l.c
     ctype_l_alnum_blank.c
+    ctype_l_print_xdigit.c
     ctype_symbol.c
     ctype_isctype.c
     ctype_locale.c
