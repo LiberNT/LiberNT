@@ -587,8 +587,40 @@ IopFreeMessageTokens(
     KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
 }
 
+static
+NTSTATUS
+IopAllocateMessageBlock(
+    _In_ PIO_RESOURCE_DESCRIPTOR Requirement,
+    _In_ ULONG MessageCount,
+    _Out_ PHAL_MESSAGE_ROUTING_INFO RoutingInfo,
+    _Out_ PULONG Token)
+{
+    NTSTATUS Status;
+
+    ASSERT(MessageCount != 0);
+
+    RtlZeroMemory(RoutingInfo, sizeof(*RoutingInfo));
+    RoutingInfo->Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
+    RoutingInfo->Flags = HAL_MSI_ROUTING_ALLOCATE_VECTOR;
+    RoutingInfo->MessageCount = MessageCount;
+    RoutingInfo->TargetProcessors = Requirement->u.Interrupt.TargetedProcessors;
+
+    /* TODO: the i386 HAL does not export the message router yet */
+    Status = HalpGetMessageRoutingInfo(RoutingInfo);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    /* TODO: the tokens of an MSI block with several messages are unmeasured; one token per message, counting down, is assumed */
+    if (!IopClaimMessageTokens(MessageCount, RoutingInfo->Vector, Token))
+    {
+        IopReleaseHalMessageVectors(RoutingInfo->Vector, MessageCount);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 /* A message interrupt is a block of vectors the HAL hands out; the requirement's
- * range below the message token gives the number of messages */
+ * range below the message token gives the number of messages, and a block that cannot be had becomes one message */
 static
 NTSTATUS
 IopAllocateMessageInterrupt(
@@ -611,22 +643,14 @@ IopAllocateMessageInterrupt(
                        Requirement->u.Interrupt.MinimumVector + 1;
     }
 
-    RtlZeroMemory(&RoutingInfo, sizeof(RoutingInfo));
-    RoutingInfo.Version = HAL_MESSAGE_ROUTING_INFO_VERSION;
-    RoutingInfo.Flags = HAL_MSI_ROUTING_ALLOCATE_VECTOR;
-    RoutingInfo.MessageCount = MessageCount;
-    RoutingInfo.TargetProcessors = Requirement->u.Interrupt.TargetedProcessors;
-
-    /* TODO: the i386 HAL does not export the message router yet */
-    Status = HalpGetMessageRoutingInfo(&RoutingInfo);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    /* TODO: the tokens of an MSI block with several messages are unmeasured; one token per message, counting down, is assumed */
-    if (!IopClaimMessageTokens(MessageCount, RoutingInfo.Vector, &Token))
+    Status = IopAllocateMessageBlock(Requirement, MessageCount, &RoutingInfo, &Token);
+    if (!NT_SUCCESS(Status) && MessageCount > 1)
     {
-        IopReleaseHalMessageVectors(RoutingInfo.Vector, MessageCount);
-        return STATUS_INSUFFICIENT_RESOURCES;
+        MessageCount = 1;
+        Status = IopAllocateMessageBlock(Requirement, MessageCount, &RoutingInfo, &Token);
     }
+    if (!NT_SUCCESS(Status)) return Status;
+    ASSERT(RoutingInfo.MessageCount == MessageCount);
     ASSERT(IopMessageTokenToVector(Token) == RoutingInfo.Vector);
 
     RtlZeroMemory(Descriptor, sizeof(*Descriptor));
@@ -1090,7 +1114,6 @@ IopFixupResourceListWithRequirements(
             return STATUS_SUCCESS;
         }
 
-        /* TODO: a multi-message request that cannot be granted gets exactly one message instead of the next alternative */
         IopReleaseMessageTokens(Allocated);
         ExFreePoolWithTag(Allocated, TAG_IO_RESOURCE);
     }
