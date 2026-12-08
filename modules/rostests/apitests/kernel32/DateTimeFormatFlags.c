@@ -2173,6 +2173,47 @@ static void TestMalaysianEnglishCalendarList(void)
     ok(Size > 1, "Um Al Qura name for Malay returned %d.\n", Size);
 }
 
+static BOOL CALLBACK CaptureFirstMalaysianDateCalendar(LPWSTR Picture, CALID Calendar, LPARAM Param)
+{
+    CALID *First = (void *)Param;
+
+    *First = Calendar;
+    return FALSE;
+}
+
+static void TestMalaysianSelectedDateEnumeration(void)
+{
+    LCID User = GetUserDefaultLCID();
+    WCHAR SavedCalendar[12];
+    CALID First = 0;
+    BOOL Set, Result;
+
+    if (User != MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA), SORT_DEFAULT) &&
+        User != MAKELCID(MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA), SORT_DEFAULT))
+        return;
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, SavedCalendar, ARRAYSIZE(SavedCalendar)))
+    {
+        skip("The user calendar is unavailable.\n");
+        return;
+    }
+    Set = SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, L"6");
+    ok(Set, "Could not select the Hijri calendar, error %lu.\n", GetLastError());
+    if (!Set)
+        return;
+
+    Result = EnumDateFormatsExEx(CaptureFirstMalaysianDateCalendar, LOCALE_NAME_USER_DEFAULT,
+                                 DATE_SHORTDATE, (LPARAM)&First);
+    ok(Result && First == CAL_HIJRI, "Short date enumeration returned %d with first calendar %lu.\n",
+       Result, First);
+    First = 0;
+    Result = EnumDateFormatsExEx(CaptureFirstMalaysianDateCalendar, LOCALE_NAME_USER_DEFAULT,
+                                 DATE_MONTHDAY, (LPARAM)&First);
+    ok(Result && First == CAL_GREGORIAN, "Month-day enumeration returned %d with first calendar %lu.\n",
+       Result, First);
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, SavedCalendar),
+       "Could not restore the user calendar.\n");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2235,6 +2276,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestMalaysianSelectedDateEnumeration();
     TestMalaysianEnglishCalendarList();
     TestTwoDigitYearCalendarAvailability();
     TestUserSelectedMalaysianHijri();
