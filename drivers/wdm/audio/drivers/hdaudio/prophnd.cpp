@@ -446,8 +446,12 @@ HDAUDIO_RestoreMasterSettings(
             }
         }
     }
-    if (Amps.Caps.MuteCapable && Key && HdaQuerySetting(Key, HdaSettingName(Miniport, TRUE, 0), &Value))
+    if (Amps.Caps.MuteCapable)
+    {
+        if (!Key || !HdaQuerySetting(Key, HdaSettingName(Miniport, TRUE, 0), &Value))
+            Value = 0;
         HdaSetMute(Node, &Amps, Value ? 1 : 0);
+    }
 
     if (Key)
         Key->Release();
