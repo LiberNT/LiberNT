@@ -308,7 +308,9 @@ DWORD WINAPI LocalSetPrinterData(HANDLE hPrinter, PWSTR pValueName, DWORD Type, 
 DWORD WINAPI LocalSetPrinterDataEx(HANDLE hPrinter, LPCWSTR pKeyName, LPCWSTR pValueName, DWORD Type, LPBYTE pData, DWORD cbData);
 
 // printerdrivers.c
-BOOL InitializePrinterDrivers(VOID);
+HKEY open_driver_reg(LPCWSTR pEnvironment);
+PDEVMODEW GetPrinterDriverDefaultDevMode(PCWSTR pwszPrinterName, PCWSTR pwszDriverName);
+BOOL IsPrinterDriverInstalled(PCWSTR pwszDriverName);
 BOOL WINAPI LocalAddPrinterDriver(LPWSTR pName, DWORD level, LPBYTE pDriverInfo);
 BOOL WINAPI LocalAddPrinterDriverEx(LPWSTR pName, DWORD level, LPBYTE pDriverInfo, DWORD dwFileCopyFlags);
 BOOL WINAPI LocalGetPrinterDriver(HANDLE hPrinter, LPWSTR pEnvironment, DWORD Level, LPBYTE pDriverInfo, DWORD cbBuf, LPDWORD pcbNeeded);
@@ -331,6 +333,7 @@ PPRINTENV_T validate_envW(LPCWSTR env);
 // printers.c
 extern SKIPLIST PrinterList;
 BOOL InitializePrinterList(void);
+HANDLE WINAPI LocalAddPrinter(LPWSTR pName, DWORD Level, LPBYTE pPrinter);
 BOOL WINAPI LocalEnumPrinters(DWORD Flags, LPWSTR Name, DWORD Level, LPBYTE pPrinterEnum, DWORD cbBuf, LPDWORD pcbNeeded, LPDWORD pcReturned);
 BOOL WINAPI LocalGetPrinter(HANDLE hPrinter, DWORD Level, LPBYTE pPrinter, DWORD cbBuf, LPDWORD pcbNeeded);
 BOOL WINAPI LocalOpenPrinter(PWSTR lpPrinterName, HANDLE* phPrinter, PPRINTER_DEFAULTSW pDefault);

@@ -36,7 +36,7 @@ static const PRINTPROVIDOR _PrintProviderFunctions = {
     LocalSetJob,                                // fpSetJob
     LocalGetJob,                                // fpGetJob
     LocalEnumJobs,                              // fpEnumJobs
-    NULL,                                       // fpAddPrinter
+    LocalAddPrinter,                            // fpAddPrinter
     NULL,                                       // fpDeletePrinter
     NULL,                                       // fpSetPrinter
     LocalGetPrinter,                            // fpGetPrinter
@@ -218,9 +218,6 @@ _InitializeLocalSpooler(void)
         goto Cleanup;
 
     if (!InitializeFormList())
-        goto Cleanup;
-
-    if (!InitializePrinterDrivers())
         goto Cleanup;
 
     // Local Spooler Initialization finished successfully!

@@ -346,6 +346,255 @@ Cleanup:
     return (dwErrorCode == ERROR_SUCCESS);
 }
 
+static VOID
+_FreeLocalPrinter(PLOCAL_PRINTER pPrinter)
+{
+    if (!pPrinter)
+        return;
+
+    DllFreeSplMem(pPrinter->pDefaultDevMode);
+    DllFreeSplStr(pPrinter->pwszDefaultDatatype);
+    DllFreeSplStr(pPrinter->pwszDescription);
+    DllFreeSplStr(pPrinter->pwszPrinterDriver);
+    DllFreeSplStr(pPrinter->pwszLocation);
+    DllFreeSplStr(pPrinter->pwszPrinterName);
+    DllFreeSplMem(pPrinter);
+}
+
+static LONG
+_RegSetPrinterString(HKEY hKey, PCWSTR pwszValueName, PCWSTR pwszValue)
+{
+    if (!pwszValue)
+        pwszValue = L"";
+
+    return RegSetValueExW(hKey, pwszValueName, 0, REG_SZ, (const BYTE*)pwszValue, (DWORD)((wcslen(pwszValue) + 1) * sizeof(WCHAR)));
+}
+
+static LONG
+_RegSetPrinterDword(HKEY hKey, PCWSTR pwszValueName, DWORD dwValue)
+{
+    return RegSetValueExW(hKey, pwszValueName, 0, REG_DWORD, (const BYTE*)&dwValue, sizeof(dwValue));
+}
+
+static DWORD
+_WritePrinterKey(HKEY hKey, PPRINTER_INFO_2W pInfo2, PCWSTR pwszDatatype, PDEVMODEW pDevMode)
+{
+    LONG lStatus = ERROR_SUCCESS;
+    DWORD dwPriority = pInfo2->Priority ? pInfo2->Priority : DEF_PRIORITY;
+
+    ASSERT(pDevMode);
+
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Name", pInfo2->pPrinterName);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Share Name", pInfo2->pShareName);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Port", pInfo2->pPortName);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Printer Driver", pInfo2->pDriverName);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Description", pInfo2->pComment);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Location", pInfo2->pLocation);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Separator File", pInfo2->pSepFile);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Print Processor", pInfo2->pPrintProcessor);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Datatype", pwszDatatype);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterString(hKey, L"Parameters", pInfo2->pParameters);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterDword(hKey, L"Attributes", pInfo2->Attributes);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterDword(hKey, L"Priority", dwPriority);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterDword(hKey, L"Default Priority", pInfo2->DefaultPriority);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterDword(hKey, L"StartTime", pInfo2->StartTime);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterDword(hKey, L"UntilTime", pInfo2->UntilTime);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = _RegSetPrinterDword(hKey, L"Status", 0);
+    if (lStatus == ERROR_SUCCESS)
+        lStatus = RegSetValueExW(hKey, L"Default DevMode", 0, REG_BINARY, (const BYTE*)pDevMode, pDevMode->dmSize + pDevMode->dmDriverExtra);
+
+    return (DWORD)lStatus;
+}
+
+static PDEVMODEW
+_CreatePrinterDevMode(PPRINTER_INFO_2W pInfo2)
+{
+    DWORD cbDevMode;
+    PDEVMODEW pDevMode;
+
+    if (pInfo2->pDevMode)
+    {
+        cbDevMode = pInfo2->pDevMode->dmSize + pInfo2->pDevMode->dmDriverExtra;
+        pDevMode = DllAllocSplMem(cbDevMode);
+        if (pDevMode)
+            CopyMemory(pDevMode, pInfo2->pDevMode, cbDevMode);
+    }
+    else
+    {
+        pDevMode = GetPrinterDriverDefaultDevMode(pInfo2->pPrinterName, pInfo2->pDriverName);
+    }
+
+    if (!pDevMode)
+    {
+        /* FIXME: a driver without DrvConvertDevMode gets a public-only DEVMODE */
+        pDevMode = DllAllocSplMem(sizeof(DEVMODEW));
+        if (!pDevMode)
+            return NULL;
+
+        pDevMode->dmSpecVersion = DM_SPECVERSION;
+        pDevMode->dmSize = sizeof(DEVMODEW);
+    }
+
+    ASSERT(pDevMode->dmSize >= FIELD_OFFSET(DEVMODEW, dmFields));
+    StringCchCopyW(pDevMode->dmDeviceName, _countof(pDevMode->dmDeviceName), pInfo2->pPrinterName);
+    return pDevMode;
+}
+
+static DWORD
+_ValidateAddPrinterInfo(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT* ppPort, PLOCAL_PRINT_PROCESSOR* ppPrintProcessor, PCWSTR* ppwszDatatype)
+{
+    PCWSTR pwszName = pInfo2->pPrinterName;
+
+    if (!pwszName || !pwszName[0] || wcslen(pwszName) > MAX_PRINTER_NAME ||
+        wcschr(pwszName, L'\\') || wcschr(pwszName, L','))
+    {
+        return ERROR_INVALID_PRINTER_NAME;
+    }
+
+    if (LookupElementSkiplist(&PrinterList, &pwszName, NULL))
+        return ERROR_PRINTER_ALREADY_EXISTS;
+
+    if (!pInfo2->pPortName || !(*ppPort = FindPort(pInfo2->pPortName)))
+        return ERROR_UNKNOWN_PORT;
+
+    if (!pInfo2->pDriverName || !IsPrinterDriverInstalled(pInfo2->pDriverName))
+        return ERROR_UNKNOWN_PRINTER_DRIVER;
+
+    if (!pInfo2->pPrintProcessor || !(*ppPrintProcessor = FindPrintProcessor(pInfo2->pPrintProcessor)))
+        return ERROR_UNKNOWN_PRINTPROCESSOR;
+
+    *ppwszDatatype = (pInfo2->pDatatype && pInfo2->pDatatype[0]) ? pInfo2->pDatatype : L"RAW";
+    if (!FindDatatype(*ppPrintProcessor, *ppwszDatatype))
+        return ERROR_INVALID_DATATYPE;
+
+    if (pInfo2->pDevMode &&
+        (pInfo2->pDevMode->dmSize < FIELD_OFFSET(DEVMODEW, dmFields) ||
+         pInfo2->pDevMode->dmSize > sizeof(DEVMODEW)))
+    {
+        return ERROR_INVALID_PARAMETER;
+    }
+
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+_CreateLocalPrinter(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT pPort, PLOCAL_PRINT_PROCESSOR pPrintProcessor, PCWSTR pwszDatatype)
+{
+    DWORD dwErrorCode;
+    HKEY hKey;
+    PLOCAL_PRINTER pPrinter;
+
+    pPrinter = DllAllocSplMem(sizeof(LOCAL_PRINTER));
+    if (!pPrinter)
+        return ERROR_NOT_ENOUGH_MEMORY;
+
+    pPrinter->pwszPrinterName = AllocSplStr(pInfo2->pPrinterName);
+    pPrinter->pwszLocation = AllocSplStr(pInfo2->pLocation ? pInfo2->pLocation : L"");
+    pPrinter->pwszPrinterDriver = AllocSplStr(pInfo2->pDriverName);
+    pPrinter->pwszDescription = AllocSplStr(pInfo2->pComment ? pInfo2->pComment : L"");
+    pPrinter->pwszDefaultDatatype = AllocSplStr(pwszDatatype);
+    pPrinter->pDefaultDevMode = _CreatePrinterDevMode(pInfo2);
+    pPrinter->dwAttributes = pInfo2->Attributes;
+    pPrinter->dwStatus = 0;
+    pPrinter->pPrintProcessor = pPrintProcessor;
+    pPrinter->pPort = pPort;
+
+    if (!pPrinter->pwszPrinterName || !pPrinter->pwszLocation || !pPrinter->pwszPrinterDriver ||
+        !pPrinter->pwszDescription || !pPrinter->pwszDefaultDatatype || !pPrinter->pDefaultDevMode)
+    {
+        _FreeLocalPrinter(pPrinter);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+
+    dwErrorCode = (DWORD)RegCreateKeyExW(hPrintersKey, pPrinter->pwszPrinterName, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &hKey, NULL);
+    if (dwErrorCode != ERROR_SUCCESS)
+    {
+        _FreeLocalPrinter(pPrinter);
+        return dwErrorCode;
+    }
+
+    dwErrorCode = _WritePrinterKey(hKey, pInfo2, pwszDatatype, pPrinter->pDefaultDevMode);
+    RegCloseKey(hKey);
+
+    if (dwErrorCode == ERROR_SUCCESS)
+    {
+        InitializePrinterJobList(pPrinter);
+        /* FIXME: the printer list has no lock, so this insertion races with concurrent lookups */
+        if (!InsertElementSkiplist(&PrinterList, pPrinter))
+            dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+    }
+
+    if (dwErrorCode != ERROR_SUCCESS)
+    {
+        RegDeleteKeyW(hPrintersKey, pPrinter->pwszPrinterName);
+        _FreeLocalPrinter(pPrinter);
+    }
+
+    return dwErrorCode;
+}
+
+HANDLE WINAPI
+LocalAddPrinter(LPWSTR pName, DWORD Level, LPBYTE pPrinter)
+{
+    DWORD dwErrorCode;
+    HANDLE hPrinter = NULL;
+    PCWSTR pwszDatatype = NULL;
+    PLOCAL_PORT pPort = NULL;
+    PLOCAL_PRINT_PROCESSOR pPrintProcessor = NULL;
+    PPRINTER_INFO_2W pInfo2 = (PPRINTER_INFO_2W)pPrinter;
+
+    TRACE("LocalAddPrinter(%S, %lu, %p)\n", pName, Level, pPrinter);
+
+    if (pName && pName[0])
+    {
+        SetLastError(ERROR_INVALID_NAME);
+        return NULL;
+    }
+
+    if (Level != 2)
+    {
+        SetLastError(ERROR_INVALID_LEVEL);
+        return NULL;
+    }
+
+    if (!pInfo2)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    dwErrorCode = _ValidateAddPrinterInfo(pInfo2, &pPort, &pPrintProcessor, &pwszDatatype);
+    if (dwErrorCode == ERROR_SUCCESS)
+    {
+        ASSERT(pPort);
+        ASSERT(pPrintProcessor);
+        ASSERT(pwszDatatype);
+        dwErrorCode = _CreateLocalPrinter(pInfo2, pPort, pPrintProcessor, pwszDatatype);
+    }
+
+    if (dwErrorCode == ERROR_SUCCESS && !LocalOpenPrinter(pInfo2->pPrinterName, &hPrinter, NULL))
+        dwErrorCode = GetLastError();
+
+    SetLastError(dwErrorCode);
+    return hPrinter;
+}
+
 VOID
 BroadcastChange(PLOCAL_HANDLE pHandle)
 {
