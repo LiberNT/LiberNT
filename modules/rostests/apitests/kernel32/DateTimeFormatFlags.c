@@ -999,6 +999,82 @@ static void TestJapaneseEraPictures(void)
     }
 }
 
+static void TestJapaneseOptionalCalendars(void)
+{
+    static const WCHAR *const Locales[] = {L"ja-JP", L"ja"};
+    static const WCHAR *const ShortDate[] = {L"M/d/yyyy", L"M/d/yy", L"MM/dd/yy", L"MM/dd/yyyy"};
+    static const WCHAR *const LongDate[] = {L"dddd, MMMM dd, yyyy", L"MMMM dd, yyyy"};
+    static const WCHAR *const YearMonth[] = {L"MMMM, yyyy"};
+    static const WCHAR *const MonthDay[] = {L"MMMM dd", L"M/d"};
+    static const struct
+    {
+        CALTYPE Type;
+        const WCHAR *Text;
+    }
+    Metadata[] =
+    {
+        {CAL_SCALNAME, L"\x897f\x66a6 (\x82f1\x8a9e)"},
+        {CAL_SSHORTDATE, L"M/d/yyyy"},
+        {CAL_SLONGDATE, L"dddd, MMMM dd, yyyy"},
+        {CAL_SYEARMONTH, L"MMMM, yyyy"},
+        {CAL_SMONTHDAY, L"MMMM dd"},
+        {CAL_SERASTRING, L"A.D."},
+    },
+    NeutralGregorian[] =
+    {
+        {CAL_SCALNAME, L"\x897f\x66a6 (\x65e5\x672c\x8a9e)"},
+        {CAL_SSHORTDATE, L"yyyy/MM/dd"},
+        {CAL_SLONGDATE, L"yyyy'\x5e74'M'\x6708'd'\x65e5'"},
+        {CAL_SYEARMONTH, L"yyyy'\x5e74'M'\x6708'"},
+        {CAL_SMONTHDAY, L"M\x6708" L"d\x65e5"},
+    };
+    static const struct
+    {
+        DWORD Flags;
+        const WCHAR *const *Pictures;
+        unsigned int Count;
+    }
+    Cases[] =
+    {
+        {DATE_SHORTDATE, ShortDate, ARRAYSIZE(ShortDate)},
+        {DATE_LONGDATE, LongDate, ARRAYSIZE(LongDate)},
+        {DATE_YEARMONTH, YearMonth, ARRAYSIZE(YearMonth)},
+        {DATE_MONTHDAY, MonthDay, ARRAYSIZE(MonthDay)},
+    };
+    WCHAR Buffer[64];
+    unsigned int i, j;
+    int Ret;
+
+    for (i = 0; i < ARRAYSIZE(NeutralGregorian); ++i)
+    {
+        Ret = GetCalendarInfoEx(L"ja", CAL_GREGORIAN, NULL, NeutralGregorian[i].Type | CAL_NOUSEROVERRIDE,
+                                Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Ret > 0 && !wcscmp(Buffer, NeutralGregorian[i].Text), "Neutral Japanese Gregorian field %#lx was %s.\n",
+           NeutralGregorian[i].Type, Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+    }
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        for (j = 0; j < ARRAYSIZE(Metadata); ++j)
+        {
+            Ret = GetCalendarInfoEx(Locales[i], CAL_GREGORIAN_US, NULL, Metadata[j].Type | CAL_NOUSEROVERRIDE,
+                                    Buffer, ARRAYSIZE(Buffer), NULL);
+            ok(Ret > 0 && !wcscmp(Buffer, Metadata[j].Text), "Locale %u U.S. Gregorian field %#lx was %s.\n",
+               i, Metadata[j].Type, Ret > 0 ? wine_dbgstr_w(Buffer) : "(none)");
+        }
+
+        for (j = 0; j < ARRAYSIZE(Cases); ++j)
+        {
+            struct japanese_date_pictures Context = {CAL_GREGORIAN_US, Cases[j].Pictures, Cases[j].Count, 0};
+            BOOL Result = EnumDateFormatsExEx(CheckJapaneseDatePicture, Locales[i], Cases[j].Flags, (LPARAM)&Context);
+
+            ok(Result && Context.Index == Cases[j].Count,
+               "Locale %u had %u U.S. Gregorian pictures for style %#lx, expected %u.\n",
+               i, Context.Index, Cases[j].Flags, Cases[j].Count);
+        }
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1061,6 +1137,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestJapaneseOptionalCalendars();
     TestJapaneseEraPictures();
     TestJapaneseGregorianPictures();
 }
