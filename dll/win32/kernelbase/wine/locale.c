@@ -1883,12 +1883,12 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
 #ifdef __REACTOS__
 struct japanese_era
 {
-    UINT  year;
+    UINT  date;
     WCHAR name[32];
     WCHAR abbrev[32];
 };
 
-static BOOL get_japanese_era( struct japanese_era *era )
+static BOOL get_japanese_era( struct japanese_era *era, UINT before )
 {
     WCHAR date[32], data[128], *p, *end;
     DWORD date_len, data_len, type, index = 0;
@@ -1912,13 +1912,13 @@ static BOOL get_japanese_era( struct japanese_era *era )
         start = wcstoul( date, &p, 10 ) * 10000;
         start += wcstoul( p, &p, 10 ) * 100;
         start += wcstoul( p, &p, 10 );
-        if (start <= best || start > today) continue;
+        if (start <= best || start > today || start >= before) continue;
         if (!(p = wcschr( data, '_' ))) continue;
         if (!(end = wcschr( p + 1, '_' ))) continue;
         *p++ = 0;
         *end = 0;
         best = start;
-        era->year = start / 10000;
+        era->date = start;
         lstrcpynW( era->name, data, ARRAY_SIZE(era->name) );
         lstrcpynW( era->abbrev, p, ARRAY_SIZE(era->abbrev) );
     }
@@ -2004,8 +2004,8 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
 
     case CAL_IYEAROFFSETRANGE:
 #ifdef __REACTOS__
-        if (id == CAL_JAPAN && get_japanese_era( &era ))
-            return cal_return_number( era.year, type, buffer, len, value );
+        if (id == CAL_JAPAN && get_japanese_era( &era, UINT_MAX ))
+            return cal_return_number( era.date / 10000, type, buffer, len, value );
 #endif
         if (cal->iyearoffsetrange)
         {
@@ -2018,7 +2018,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
     case CAL_SERASTRING:
         if (id == CAL_GREGORIAN) return locale_return_string( locale->serastring, type, buffer, len );
 #ifdef __REACTOS__
-        if (id == CAL_JAPAN && get_japanese_era( &era ))
+        if (id == CAL_JAPAN && get_japanese_era( &era, UINT_MAX ))
             return locale_return_data( era.name, wcslen( era.name ) + 1, type, buffer, len );
 #endif
         if (cal->iyearoffsetrange)
@@ -2111,7 +2111,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
     case CAL_SABBREVERASTRING:
         if (id == CAL_GREGORIAN) return locale_return_string( locale->sabbreverastring, type, buffer, len );
 #ifdef __REACTOS__
-        if (id == CAL_JAPAN && get_japanese_era( &era ))
+        if (id == CAL_JAPAN && get_japanese_era( &era, UINT_MAX ))
             return locale_return_data( era.abbrev, wcslen( era.abbrev ) + 1, type, buffer, len );
 #endif
         if (cal->iyearoffsetrange)
@@ -4788,7 +4788,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
     }
 
 #ifdef __REACTOS__
-    if (!unicode && LOWORD(type) == CAL_SMONTHDAY)
+    if (!unicode && (LOWORD(type) == CAL_SMONTHDAY || LOWORD(type) == CAL_SABBREVERASTRING))
     {
         SetLastError( ERROR_INVALID_FLAGS );
         return FALSE;
@@ -4800,14 +4800,22 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
     {
         DWORD pos;
         WORD index = 0;
+#ifdef __REACTOS__
+        struct japanese_era era = {0};
+        const CALTYPE field = LOWORD(type);
+#endif
 
         id = calendars[i];
         if (!get_calendar_info( locale, id, type, value, ARRAY_SIZE(buffer), NULL )) return FALSE;
-
+#ifdef __REACTOS__
+        if (field == CAL_IYEAROFFSETRANGE && value[0] == '0' && !value[1]) continue;
+        if (id == CAL_JAPAN && (field == CAL_SERASTRING || field == CAL_SABBREVERASTRING ||
+                                field == CAL_IYEAROFFSETRANGE))
+            get_japanese_era( &era, UINT_MAX );
+#endif
         pos = get_calendar_picture_list( locale, id, get_calendar_data( locale, id ), type );
-        do
+        for (;;)
         {
-            if (index && !locale_return_strarray( pos, index, type, value, ARRAY_SIZE(buffer) )) return FALSE;
             if (!unicode && !WideCharToMultiByte( get_locale_codepage( locale, type ), 0,
                                                 wide, -1, (char *)buffer, sizeof(buffer), NULL, NULL ))
                 return FALSE;
@@ -4815,8 +4823,21 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
             else if (ex) ret = ((CALINFO_ENUMPROCEXW)proc)( buffer, id );
             else ret = proc( buffer );
             if (!ret) return TRUE;
+
+#ifdef __REACTOS__
+            if (era.date)
+            {
+                if (!get_japanese_era( &era, era.date )) break;
+                if (field == CAL_IYEAROFFSETRANGE)
+                    cal_return_number( era.date / 10000, 0, value, ARRAY_SIZE(buffer), NULL );
+                else
+                    lstrcpyW( value, field == CAL_SERASTRING ? era.name : era.abbrev );
+                continue;
+            }
+#endif
+            if (!pos || ++index >= locale_strings[pos]) break;
+            if (!locale_return_strarray( pos, index, type, value, ARRAY_SIZE(buffer) )) return FALSE;
         }
-        while (pos && ++index < locale_strings[pos]);
     }
     return TRUE;
 }

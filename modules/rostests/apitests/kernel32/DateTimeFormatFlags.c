@@ -1367,6 +1367,69 @@ static void TestEnglishPicturesForAnotherUserLocale(void)
        EnglishShortPictureMatches);
 }
 
+struct era_sequence
+{
+    const WCHAR *const *Values;
+    unsigned int Count;
+    unsigned int Index;
+    BOOL Match;
+};
+
+static BOOL CALLBACK CheckCalendarEra(LPWSTR Value, CALID Calendar, LPWSTR Reserved, LPARAM Param)
+{
+    struct era_sequence *Context = (void *)Param;
+
+    if (Calendar != CAL_JAPAN || Context->Index >= Context->Count ||
+        wcscmp(Value, Context->Values[Context->Index]))
+        Context->Match = FALSE;
+    Context->Index++;
+    return TRUE;
+}
+
+static void TestCalendarEraEnumeration(void)
+{
+    static const WCHAR *const EraNames[] =
+    {
+        L"\x4ee4\x548c", L"\x5e73\x6210", L"\x662d\x548c", L"\x5927\x6b63", L"\x660e\x6cbb",
+    };
+    static const WCHAR *const EraAbbreviations[] =
+    {
+        L"\x4ee4", L"\x5e73", L"\x662d", L"\x5927", L"\x660e",
+    };
+    static const WCHAR *const EraYears[] = {L"2019", L"1989", L"1926", L"1912", L"1868"};
+    struct era_sequence Names = {EraNames, ARRAYSIZE(EraNames), 0, TRUE};
+    struct era_sequence Abbreviations = {EraAbbreviations, ARRAYSIZE(EraAbbreviations), 0, TRUE};
+    struct era_sequence Years = {EraYears, ARRAYSIZE(EraYears), 0, TRUE};
+    struct calendar_picture_count Stop = {0, 2}, Gregorian = {0}, Thai = {0};
+    BOOL Result;
+
+    Result = EnumCalendarInfoExEx(CheckCalendarEra, L"ja-JP", CAL_JAPAN, NULL,
+                                  CAL_SERASTRING, (LPARAM)&Names);
+    ok(Result && Names.Match && Names.Index == Names.Count, "Enumerating Japanese era names returned %d with %u values.\n",
+       Result, Names.Index);
+    Result = EnumCalendarInfoExEx(CheckCalendarEra, L"ja", CAL_JAPAN, NULL,
+                                  CAL_SABBREVERASTRING, (LPARAM)&Abbreviations);
+    ok(Result && Abbreviations.Match && Abbreviations.Index == Abbreviations.Count,
+       "Enumerating Japanese era abbreviations returned %d with %u values.\n", Result, Abbreviations.Index);
+    Result = EnumCalendarInfoExEx(CheckCalendarEra, L"ja-JP", ENUM_ALL_CALENDARS, NULL,
+                                  CAL_IYEAROFFSETRANGE, (LPARAM)&Years);
+    ok(Result && Years.Match && Years.Index == Years.Count, "Enumerating Japanese era years returned %d with %u values.\n",
+       Result, Years.Index);
+    Result = EnumCalendarInfoExEx(CountCalendarPicture, L"ja-JP", CAL_JAPAN, NULL,
+                                  CAL_SERASTRING, (LPARAM)&Stop);
+    ok(Result && Stop.Total == Stop.Limit, "An early era callback stop returned %d with %u values.\n", Result, Stop.Total);
+    Result = EnumCalendarInfoExEx(CountCalendarPicture, L"en-US", CAL_GREGORIAN, NULL,
+                                  CAL_IYEAROFFSETRANGE, (LPARAM)&Gregorian);
+    ok(Result && !Gregorian.Total, "Enumerating Gregorian offsets returned %d with %u values.\n", Result, Gregorian.Total);
+    Result = EnumCalendarInfoExEx(CountCalendarPicture, L"th-TH", ENUM_ALL_CALENDARS, NULL,
+                                  CAL_IYEAROFFSETRANGE, (LPARAM)&Thai);
+    ok(Result && Thai.Total == 1, "Enumerating Thai offsets returned %d with %u values.\n", Result, Thai.Total);
+    SetLastError(0xdeadbeef);
+    Result = EnumCalendarInfoExA(StopCalendarPictureExA, 0x0411, CAL_JAPAN, CAL_SABBREVERASTRING);
+    ok(!Result && GetLastError() == ERROR_INVALID_FLAGS, "The ANSI abbreviation request returned %d and error %lu.\n",
+       Result, GetLastError());
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1429,6 +1492,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestCalendarEraEnumeration();
     TestEnglishPicturesForAnotherUserLocale();
     TestCalendarPictureEnumeration();
     TestJapaneseSelectedDateFormat();
