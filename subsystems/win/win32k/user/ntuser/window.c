@@ -2869,18 +2869,9 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    IntSendParentNotify(Window, WM_CREATE);
 
    /* Notify the shell that a new window was created */
-   /* TODO: the taskbar eligibility here, in IntPostShellHookDestroyed's caller and in winpos.c show/hide lacks the tray-window test's owner state2 0x200 check and its style 0x20000/0x80000 path */
-   if (Window->spwndOwner == NULL ||
-       !(Window->spwndOwner->style & WS_VISIBLE) ||
-       (Window->spwndOwner->ExStyle & WS_EX_TOOLWINDOW))
+   if ((Window->style & WS_VISIBLE) && IntIsTrayWindow(Window))
    {
-      if (UserIsDesktopWindow(Window->spwndParent) &&
-          (Window->style & WS_VISIBLE) &&
-          (!(Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ||
-           (Window->ExStyle & WS_EX_APPWINDOW)))
-      {
-         co_IntShellHookNotify(HSHELL_WINDOWCREATED, (WPARAM)hWnd, 0);
-      }
+      co_IntShellHookNotify(HSHELL_WINDOWCREATED, (WPARAM)hWnd, 0);
    }
 
    /* Initialize and show the window's scrollbars */
@@ -3185,6 +3176,25 @@ cleanup:
    return hwnd;
 }
 
+BOOL FASTCALL
+IntIsTrayWindow(PWND Window)
+{
+   ASSERT(Window != NULL);
+   ASSERT(UserIsEntered());
+
+   if (!(gspv.mm.iArrange & ARW_HIDE))
+      return FALSE;
+   /* TODO: without a taskman window on the desktop the shell is told nothing, unless the calling thread is exempt */
+   if (!UserIsDesktopWindow(Window->spwndParent))
+      return FALSE;
+   if (Window->ExStyle & WS_EX_APPWINDOW)
+      return TRUE;
+   if (Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE))
+      return FALSE;
+   /* TODO: a window or owner without WNDS2_WIN40COMPAT takes the 3.1 path (WNDS2_FULLSCREEN, minimize box or system menu, caption or WS_MINIMIZE, owner tool window and style) instead of the owner test */
+   return Window->spwndOwner == NULL;
+}
+
 static VOID
 IntPostShellHookDestroyed(PWND Window)
 {
@@ -3333,9 +3343,7 @@ BOOLEAN co_UserDestroyWindow(PVOID Object)
          co_WinPosSetWindowPos(Window, 0, 0, 0, 0, 0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_HIDEWINDOW );
       }
    }
-   else if (!(Window->style & WS_CHILD) && UserIsDesktopWindow(Window->spwndParent) &&
-            ((Window->ExStyle & WS_EX_APPWINDOW) ||
-             (!(Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) && !Window->spwndOwner)))
+   else if (!(Window->style & WS_CHILD) && IntIsTrayWindow(Window))
    {
       /* FIXME: Windows 11 also reports a window that got its owner after it was created */
       IntPostShellHookDestroyed(Window);

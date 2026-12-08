@@ -2492,9 +2492,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                            0,
                            RDW_VALIDATE | RDW_NOFRAME | RDW_NOERASE | RDW_NOINTERNALPAINT | RDW_ALLCHILDREN);
 
-      if (UserIsDesktopWindow(Window->spwndParent) &&
-          ((Window->ExStyle & WS_EX_APPWINDOW) ||
-           (!(Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) && !Window->spwndOwner)))
+      if (IntIsTrayWindow(Window))
       {
          co_IntShellHookNotify(HSHELL_WINDOWDESTROYED, (WPARAM)UserHMGetHandle(Window), 0);
       }
@@ -2521,9 +2519,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                UpdateShellHook(Window);
          }
       }
-      else if ((Window->ExStyle & WS_EX_APPWINDOW) ||
-          (!(Window->ExStyle & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) && !Window->spwndOwner &&
-           (!Window->spwndParent || UserIsDesktopWindow(Window->spwndParent))))
+      else if (IntIsTrayWindow(Window))
       {
          if (!UserIsDesktopWindow(Window))
          {
