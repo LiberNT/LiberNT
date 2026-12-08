@@ -458,6 +458,8 @@ NtQueryInformationThread(
                                                 &Value,
                                                 sizeof(Value),
                                                 &Length);
+            ASSERT(Length == sizeof(ULONG));
+            ASSERT(!NT_SUCCESS(Status) || (ThreadInformationLength >= sizeof(ULONG)));
             break;
 
         case ThreadSuspendCount:

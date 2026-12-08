@@ -651,6 +651,7 @@ NtSetInformationProcess(
                                               sizeof(Value));
             if (!NT_SUCCESS(Status)) break;
 
+            ASSERT(ProcessInformationLength == sizeof(ULONG));
             KeSetDisableBoostProcess(&Process->Pcb, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;

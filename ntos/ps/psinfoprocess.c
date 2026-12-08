@@ -1141,6 +1141,8 @@ NtQueryInformationProcess(
                                           &Value,
                                           sizeof(Value),
                                           &Length);
+            ASSERT(Length == sizeof(ULONG));
+            ASSERT(!NT_SUCCESS(Status) || (ProcessInformationLength >= sizeof(ULONG)));
             break;
 
         case ProcessAffinityMask:
