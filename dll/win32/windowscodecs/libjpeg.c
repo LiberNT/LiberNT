@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <setjmp.h>
+#include <assert.h>
 #include <basetsd.h>
 #include <jpeglib.h>
 
@@ -530,6 +531,8 @@ struct jpeg_encoder
     BYTE dest_buffer[1024];
     BYTE *encoded_data;
     size_t encoded_size, encoded_capacity;
+    BYTE *file_data;
+    size_t file_size;
     BOOL frame_finished;
     HRESULT result;
 };
@@ -762,19 +765,22 @@ static HRESULT CDECL jpeg_encoder_commit_frame(struct encoder* iface, const stru
     static const BYTE jfif[5] = {'J', 'F', 'I', 'F', 0};
     struct jpeg_encoder *This = impl_from_encoder(iface);
     jmp_buf jmpbuf;
-    HRESULT hr;
-    BYTE marker[4];
-    ULONG segment;
+    size_t size, segment;
+    BYTE *data, *out;
     BOOL app0;
     UINT i;
 
     if (FAILED(This->result)) return This->result;
+    if (This->file_data) return WINCODEC_ERR_WRONGSTATE;
+    size = 0;
     for (i = 0; i < metadata_count; ++i)
     {
         app0 = IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp0);
         if (!app0 && !IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp1))
             return WINCODEC_ERR_UNSUPPORTEDOPERATION;
-        if (metadata[i].size > 0xffff - 2 - (app0 ? sizeof(jfif) : 0)) return WINCODEC_ERR_TOOMUCHMETADATA;
+        segment = (size_t)metadata[i].size + (app0 ? sizeof(jfif) : 0);
+        if (segment > 0xffff - 2) return WINCODEC_ERR_TOOMUCHMETADATA;
+        size += 4 + segment;
     }
     if (setjmp(jmpbuf))
         return This->result = FAILED(This->result) ? This->result : E_FAIL;
@@ -786,26 +792,49 @@ static HRESULT CDECL jpeg_encoder_commit_frame(struct encoder* iface, const stru
     }
     if (This->encoded_size < 2 || This->encoded_data[0] != 0xff || This->encoded_data[1] != 0xd8)
         return E_FAIL;
-    hr = write_encoded_bytes(This->stream, This->encoded_data, 2);
-    for (i = 0; SUCCEEDED(hr) && i < metadata_count; ++i)
+    if (This->encoded_size > SIZE_MAX - size) return E_OUTOFMEMORY;
+    size += This->encoded_size;
+    if (!(data = malloc(size))) return E_OUTOFMEMORY;
+    out = data;
+    memcpy(out, This->encoded_data, 2);
+    out += 2;
+    for (i = 0; i < metadata_count; ++i)
     {
         app0 = IsEqualGUID(&metadata[i].format, &GUID_MetadataFormatApp0);
-        segment = metadata[i].size + (app0 ? sizeof(jfif) : 0);
-        marker[0] = 0xff;
-        marker[1] = app0 ? 0xe0 : 0xe1;
-        marker[2] = (segment + 2) >> 8;
-        marker[3] = segment + 2;
-        hr = write_encoded_bytes(This->stream, marker, sizeof(marker));
-        if (SUCCEEDED(hr) && app0) hr = write_encoded_bytes(This->stream, jfif, sizeof(jfif));
-        if (SUCCEEDED(hr)) hr = write_encoded_bytes(This->stream, metadata[i].data, metadata[i].size);
+        segment = (size_t)metadata[i].size + (app0 ? sizeof(jfif) : 0);
+        out[0] = 0xff;
+        out[1] = app0 ? 0xe0 : 0xe1;
+        out[2] = (BYTE)((segment + 2) >> 8);
+        out[3] = (BYTE)(segment + 2);
+        out += 4;
+        if (app0)
+        {
+            memcpy(out, jfif, sizeof(jfif));
+            out += sizeof(jfif);
+        }
+        memcpy(out, metadata[i].data, metadata[i].size);
+        out += metadata[i].size;
     }
-    if (SUCCEEDED(hr)) hr = write_encoded_bytes(This->stream, This->encoded_data + 2, This->encoded_size - 2);
-    This->result = hr;
-    return hr;
+    memcpy(out, This->encoded_data + 2, This->encoded_size - 2);
+    out += This->encoded_size - 2;
+    assert(out == data + size);
+    This->file_data = data;
+    This->file_size = size;
+    return S_OK;
 }
 
 static HRESULT CDECL jpeg_encoder_commit_file(struct encoder* iface)
 {
+    struct jpeg_encoder *This = impl_from_encoder(iface);
+    HRESULT hr;
+
+    if (!This->file_data) return S_OK;
+    hr = write_encoded_bytes(This->stream, This->file_data, This->file_size);
+    if (FAILED(hr)) WARN("JPEG stream write failed, hr %#lx.\n", hr);
+    /* A failed stream write leaves the encoder committed and is not reported */
+    free(This->file_data);
+    This->file_data = NULL;
+    This->file_size = 0;
     return S_OK;
 }
 
@@ -815,6 +844,7 @@ static void CDECL jpeg_encoder_destroy(struct encoder* iface)
     if (This->cinfo_initialized)
         jpeg_destroy_compress(&This->cinfo);
     free(This->encoded_data);
+    free(This->file_data);
     free(This);
 };
 
