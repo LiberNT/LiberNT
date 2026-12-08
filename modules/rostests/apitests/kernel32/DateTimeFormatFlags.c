@@ -196,6 +196,10 @@ START_TEST(DateDefaultCalendar)
         {L"th-TH", 0x041e, 0, L"ggg yyyy", "ggg yyyy", L"\x0e1e.\x0e28. 2567", "\xbe.\xc8. 2567"},
         {L"th-TH", 0x041e, DATE_SHORTDATE | DATE_USE_ALT_CALENDAR, NULL, NULL, L"2024", "2024"},
         {L"th-TH", 0x041e, DATE_LONGDATE | DATE_USE_ALT_CALENDAR, NULL, NULL, L"2024", "2024"},
+        {L"th-TH", 0x041e, DATE_USE_ALT_CALENDAR, L"g yyyy", "g yyyy", L"\x0e04.\x0e28. 2024", "\xa4.\xc8. 2024"},
+        {L"th-TH", 0x041e, DATE_USE_ALT_CALENDAR, L"gg yyyy", "gg yyyy", L"\x0e04.\x0e28. 2024", "\xa4.\xc8. 2024"},
+        {L"th-TH", 0x041e, DATE_USE_ALT_CALENDAR, L"ggg yyyy", "ggg yyyy", L"\x0e04.\x0e28. 2024", "\xa4.\xc8. 2024"},
+        {L"th-TH", 0x041e, DATE_USE_ALT_CALENDAR, L"g", "g", L"\x0e04.\x0e28.", "\xa4.\xc8."},
     };
     static const SYSTEMTIME Date = {2024, 4, 2, 23, 0, 0, 0, 0};
     WCHAR Buffer[128];

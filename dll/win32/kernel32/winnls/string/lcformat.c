@@ -153,7 +153,7 @@ static INT NLS_QueryFormatField(LCID lcid, LPCWSTR name, LCTYPE type,
   return GetLocaleInfoW(lcid, type, value, size);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static INT NLS_QueryCalendarField(LCID lcid, LPCWSTR name, CALID calendar, CALTYPE type,
                                   LPWSTR value, INT size)
 {
@@ -555,6 +555,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   WCHAR wcMark = 0; /* reading-order mark before each date field and quoted literal */
   DWORD dwReading;
 #ifdef __LIBERNT__
+  BOOL thai_alternate_picture = dwKind == DATE_DATEVARSONLY && lpFormat && (dwFlags & DATE_USE_ALT_CALENDAR) &&
+                               PRIMARYLANGID(LANGIDFROMLCID(lcid)) == LANG_THAI;
   DWORD calendar = 0;
   WCHAR alternate_format[80];
 #endif
@@ -582,7 +584,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     wcMark = 0x200F;
   dwFlags |= dwKind;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!lpFormat && dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR) && IS_LCID_JAPANESE(lcid))
   {
     DWORD error = GetLastError();
@@ -648,7 +650,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   }
 
 #ifdef __LIBERNT__
-  if (dwKind == DATE_DATEVARSONLY && !(dwFlags & DATE_USE_ALT_CALENDAR))
+  if (dwKind == DATE_DATEVARSONLY && (!(dwFlags & DATE_USE_ALT_CALENDAR) || thai_alternate_picture))
   {
     DWORD error = GetLastError();
 
@@ -656,6 +658,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
                               LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
                               (LPWSTR)&calendar, sizeof(calendar) / sizeof(WCHAR)))
       calendar = 0;
+    if (thai_alternate_picture)
+      calendar = calendar == CAL_THAI ? CAL_GREGORIAN : 0;
     SetLastError(error);
   }
 #endif
@@ -847,7 +851,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'g':
 #ifdef __LIBERNT__
-        if (calendar == CAL_THAI)
+        if (calendar == CAL_THAI || (thai_alternate_picture && calendar == CAL_GREGORIAN))
         {
           DWORD error = GetLastError();
           CALTYPE type = CAL_SERASTRING | (dwFlags & CAL_NOUSEROVERRIDE);
