@@ -4879,6 +4879,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
     DWORD pos;
     CALID selected_calendar = CAL_GREGORIAN;
     BOOL has_us_calendar, uses_user_calendar;
+    LANGID language;
     const BOOL legacy = !ex && !exex;
     const struct calendar *cal;
     const USHORT *calendars;
@@ -4916,11 +4917,15 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumDateFormats( DATEFMT_ENUMPROCW proc,
         return FALSE;
     }
 
+    language = LANGIDFROMLCID(locale->ilanguage);
     has_us_calendar = calendars[0] > 1 && calendars[2] == CAL_GREGORIAN_US;
     uses_user_calendar = locale == user_locale &&
-                         (PRIMARYLANGID(locale->ilanguage) == LANG_JAPANESE ||
-                          (PRIMARYLANGID(locale->ilanguage) == LANG_KOREAN &&
-                           calendars[0] > 1 && calendars[2] == CAL_KOREA));
+                         (PRIMARYLANGID(language) == LANG_JAPANESE ||
+                          (PRIMARYLANGID(language) == LANG_KOREAN &&
+                           calendars[0] > 1 && calendars[2] == CAL_KOREA) ||
+                          ((flags & ~LOCALE_USE_CP_ACP) != DATE_MONTHDAY &&
+                           (language == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA) ||
+                            language == MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA))));
     if (uses_user_calendar && (flags & ~LOCALE_USE_CP_ACP) != DATE_MONTHDAY)
     {
         DWORD calendar, error = GetLastError();
