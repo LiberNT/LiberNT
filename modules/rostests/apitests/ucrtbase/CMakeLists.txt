@@ -257,6 +257,7 @@ search_lfind.c
     wstring_casecmp.c
     wstring_casecmp_locale.c
     wstring_ncasecmp.c
+    wstring_ncasecmp_locale.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
