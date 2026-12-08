@@ -2298,6 +2298,53 @@ static void TestArabicOptionalCalendar(void)
     }
 }
 
+static void TestUmAlQuraMetadata(void)
+{
+    static const struct
+    {
+        CALTYPE Field;
+        const WCHAR *Expected;
+    } Fields[] =
+    {
+        {CAL_SSHORTDATE, L"dd/MM/yy"},
+        {CAL_SLONGDATE, L"dd/MMMM/yyyy"},
+        {CAL_SYEARMONTH, L"MMMM, yyyy"},
+        {CAL_SMONTHDAY, L"dd MMMM"},
+        {CAL_SERASTRING, L"\x0628\x0639\x062f \x0627\x0644\x0647\x062c\x0631\x0629"},
+        {CAL_SABBREVERASTRING, L"\x0647\x0640"},
+        {CAL_SMONTHNAME9, L"\x0631\x0645\x0636\x0627\x0646"},
+    };
+    static const WCHAR *const Locales[] = {L"ar-SA", L"ms-MY"};
+    const LCID Saudi = MAKELCID(MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_SAUDI_ARABIA), SORT_DEFAULT);
+    WCHAR Value[80];
+    CHAR Ansi[80];
+    unsigned int i, j;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+        for (j = 0; j < ARRAYSIZE(Fields); ++j)
+        {
+            Size = GetCalendarInfoEx(Locales[i], CAL_UMALQURA, NULL, Fields[j].Field,
+                                     Value, ARRAYSIZE(Value), NULL);
+            ok(Size == wcslen(Fields[j].Expected) + 1 && !wcscmp(Value, Fields[j].Expected),
+               "Um Al Qura locale %u field %u returned %d and %s.\n", i, j, Size,
+               Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        }
+
+    Size = GetCalendarInfoW(Saudi, CAL_UMALQURA, CAL_SLONGDATE, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 13 && !wcscmp(Value, L"dd/MMMM/yyyy"),
+       "Um Al Qura GetCalendarInfoW returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetCalendarInfoA(Saudi, CAL_UMALQURA, CAL_SSHORTDATE, Ansi, ARRAYSIZE(Ansi), NULL);
+    ok(Size == 9 && !strcmp(Ansi, "dd/MM/yy"),
+       "Um Al Qura GetCalendarInfoA returned %d and %s.\n", Size, Size > 0 ? Ansi : "(none)");
+    Size = GetCalendarInfoEx(L"en-MY", CAL_UMALQURA, NULL, CAL_SSHORTDATE, Value, ARRAYSIZE(Value), NULL);
+    ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+       "Unavailable Um Al Qura returned %d and error %lu.\n", Size, GetLastError());
+    Size = GetCalendarInfoEx(L"ar-SA", CAL_HIJRI, NULL, CAL_SMONTHNAME9, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 6 && !wcscmp(Value, L"\x0631\x0645\x0636\x0627\x0646"),
+       "Hijri month returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2360,6 +2407,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestUmAlQuraMetadata();
     TestArabicOptionalCalendar();
     TestArabicCalendarNames();
     TestMalaysianSelectedDateEnumeration();
