@@ -5266,6 +5266,23 @@ static void bitmap_scanline_span_fill(GpBitmap *dst_bitmap, const DWORD *src_row
 {
     int x;
 
+    if (dst_bitmap->format == PixelFormat32bppARGB && dst_bitmap->bits &&
+        y >= 0 && y < dst_bitmap->height)
+    {
+        ARGB *dst_row = (ARGB *)(dst_bitmap->bits + dst_bitmap->stride * y);
+
+        for (x = max(start_x, 0); x < min(end_x, dst_bitmap->width); x++)
+        {
+            ARGB src_color = src_row[x - row_x];
+
+            if (comp_mode == CompositingModeSourceCopy)
+                dst_row[x] = (src_color & 0xff000000) ? src_color : 0;
+            else if (src_color & 0xff000000)
+                dst_row[x] = color_over(dst_row[x], src_color);
+        }
+        return;
+    }
+
     for (x = start_x; x < end_x; x++)
     {
         ARGB dst_color, src_color;
