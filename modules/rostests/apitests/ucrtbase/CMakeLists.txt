@@ -47,6 +47,7 @@ list(APPEND SOURCE
     memory_memmove_overlap.c
     memory_swab.c
     runtime_fmode.c
+    runtime_maxstdio.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
