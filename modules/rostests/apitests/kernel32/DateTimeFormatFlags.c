@@ -1430,6 +1430,35 @@ static void TestCalendarEraEnumeration(void)
        Result, GetLastError());
 }
 
+static void TestCalendarEraLabels(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALID Calendar;
+        CALTYPE Field;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"en-US", CAL_GREGORIAN, CAL_SERASTRING, L"A.D."},
+        {L"en", CAL_GREGORIAN, CAL_SERASTRING, L"A.D."},
+        {L"en-GB", CAL_GREGORIAN, CAL_SERASTRING, L"A.D."},
+        {L"th-TH", CAL_THAI, CAL_SABBREVERASTRING, L"\x0e1e.\x0e28."},
+        {L"th", CAL_THAI, CAL_SABBREVERASTRING, L"\x0e1e.\x0e28."},
+    };
+    WCHAR Value[32];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, Cases[i].Calendar, NULL,
+                                 Cases[i].Field, Value, ARRAYSIZE(Value), NULL);
+        ok(Size > 0 && !wcscmp(Value, Cases[i].Expected), "Calendar era name %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1492,6 +1521,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestCalendarEraLabels();
     TestCalendarEraEnumeration();
     TestEnglishPicturesForAnotherUserLocale();
     TestCalendarPictureEnumeration();
