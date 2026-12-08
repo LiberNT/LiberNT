@@ -473,6 +473,8 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
     BOOL lastButtonLeft = FALSE;
     BOOL composited;
     BOOL hasMinMax, hasHelp;
+    BOOL widgetCaption;
+    LNT_CAPTION_METRICS captionMetrics;
     UINT dpi;
 
     /* First of all check if we have something to do here */
@@ -514,6 +516,7 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
     if (!dpi)
         dpi = 96;
     topOverhang = ThemeGetMaximizedTopOverhang(wi);
+    widgetCaption = UXTHEME_GetWidgetCaptionMetrics(dpi, &captionMetrics);
     hasMinMax = (style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) && !(wi->dwExStyle & WS_EX_TOOLWINDOW);
     hasHelp = (wi->dwExStyle & WS_EX_CONTEXTHELP) && !hasMinMax && !(wi->dwExStyle & WS_EX_TOOLWINDOW);
 
@@ -561,7 +564,16 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
             }
         }
 
-        if (!hasPlacement ||
+        if (widgetCaption)
+        {
+            INT right = hasLastButton ? rcLastButton.left - captionMetrics.ButtonSpacing
+                                      : rcCurrent.right - captionMetrics.SideMargin - captionMetrics.Border;
+
+            SetRect(&pwndData->rcCaptionButtons[i], right - captionMetrics.ButtonSize,
+                    rcCurrent.top + captionMetrics.TopMargin, right,
+                    rcCurrent.top + captionMetrics.TopMargin + captionMetrics.ButtonSize);
+        }
+        else if (!hasPlacement ||
             !ThemePlaceCaptionButton(&pwndData->rcCaptionButtons[i], &rcWindow, &rcCurrent,
                                      &rcLastButton, hasLastButton, captionBtnWidth,
                                      captionBtnHeight, &offset, offsetType))

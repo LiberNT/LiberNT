@@ -193,6 +193,19 @@ HRESULT WINAPI LntThemeGetWidgetPartSize(HLNTWIDGETSTYLE Style, const LNT_MSSTYL
                                          SIZE *Size);
 HRESULT WINAPI LntThemeIsWidgetPartTransparent(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part);
 
+typedef struct _LNT_CAPTION_METRICS
+{
+    INT ButtonSize;
+    INT ButtonSpacing;
+    INT SideMargin;
+    INT TopMargin;
+    INT BottomMargin;
+    INT Border;
+} LNT_CAPTION_METRICS, *PLNT_CAPTION_METRICS;
+
+HRESULT WINAPI LntThemeGetWidgetCaptionMetrics(HLNTWIDGETSTYLE Style, const LOGFONTW *TitleFont, UINT Dpi,
+                                               PLNT_CAPTION_METRICS Metrics);
+
 HRESULT WINAPI LntThemeOpenMsstyles(PCWSTR Path, PCWSTR ColorName, PCWSTR SizeName, HLNTMSSTYLES *Theme);
 VOID WINAPI LntThemeCloseMsstyles(HLNTMSSTYLES Theme);
 ULONG WINAPI LntThemeGetMsstylesDrawCount(VOID);

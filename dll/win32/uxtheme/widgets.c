@@ -38,6 +38,7 @@ static PFN_CLOSE_WIDGET_STYLE pCloseWidgetStyle;
 static PFN_DRAW_WIDGET_PART pDrawWidgetPart;
 static PFN_WIDGET_PART_COLOR pWidgetPartColor;
 static PFN_WIDGET_PART_SIZE pWidgetPartSize;
+static HRESULT (WINAPI *pWidgetCaptionMetrics)(HLNTWIDGETSTYLE, const LOGFONTW *, UINT, PLNT_CAPTION_METRICS);
 static PFN_WIDGET_PART_TRANSPARENT pWidgetPartTransparent;
 
 static BOOL
@@ -83,6 +84,8 @@ LoadWidgetsLocked(VOID)
     pDrawWidgetPart = (PFN_DRAW_WIDGET_PART)GetProcAddress(Engine, "LntThemeDrawWidgetPart");
     pWidgetPartColor = (PFN_WIDGET_PART_COLOR)GetProcAddress(Engine, "LntThemeGetWidgetPartColor");
     pWidgetPartSize = (PFN_WIDGET_PART_SIZE)GetProcAddress(Engine, "LntThemeGetWidgetPartSize");
+    pWidgetCaptionMetrics = (HRESULT (WINAPI *)(HLNTWIDGETSTYLE, const LOGFONTW *, UINT, PLNT_CAPTION_METRICS))
+        GetProcAddress(Engine, "LntThemeGetWidgetCaptionMetrics");
     pWidgetPartTransparent = (PFN_WIDGET_PART_TRANSPARENT)GetProcAddress(Engine, "LntThemeIsWidgetPartTransparent");
     if (!pOpenWidgetStyle || !pCloseWidgetStyle || !pDrawWidgetPart || !pWidgetPartColor || !pWidgetPartSize ||
         !pWidgetPartTransparent ||
@@ -186,6 +189,29 @@ UXTHEME_GetWidgetPartSize(PTHEME_CLASS ThemeClass, int PartId, int StateId, THEM
     if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
         return FALSE;
     Found = pWidgetPartSize(Style, &Part, ThemeSize, Size) == S_OK;
+    LeaveCriticalSection(&WidgetLock);
+    return Found;
+}
+
+BOOL
+UXTHEME_GetWidgetCaptionMetrics(UINT Dpi, PLNT_CAPTION_METRICS Metrics)
+{
+    NONCLIENTMETRICSW NonClient = { sizeof(NonClient) };
+    HLNTWIDGETSTYLE Style;
+    HDC Screen;
+    INT SystemDpi;
+    BOOL Found;
+
+    if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(NonClient), &NonClient, 0))
+        return FALSE;
+    Screen = GetDC(NULL);
+    SystemDpi = Screen ? GetDeviceCaps(Screen, LOGPIXELSY) : 96;
+    if (Screen)
+        ReleaseDC(NULL, Screen);
+    NonClient.lfCaptionFont.lfHeight = MulDiv(NonClient.lfCaptionFont.lfHeight, 96, SystemDpi ? SystemDpi : 96);
+    if (!(Style = AcquireWidgetStyle()))
+        return FALSE;
+    Found = pWidgetCaptionMetrics && pWidgetCaptionMetrics(Style, &NonClient.lfCaptionFont, Dpi, Metrics) == S_OK;
     LeaveCriticalSection(&WidgetLock);
     return Found;
 }
