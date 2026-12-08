@@ -2869,6 +2869,7 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    IntSendParentNotify(Window, WM_CREATE);
 
    /* Notify the shell that a new window was created */
+   /* TODO: the taskbar eligibility here, in IntPostShellHookDestroyed's caller and in winpos.c show/hide lacks the tray-window test's owner state2 0x200 check and its style 0x20000/0x80000 path */
    if (Window->spwndOwner == NULL ||
        !(Window->spwndOwner->style & WS_VISIBLE) ||
        (Window->spwndOwner->ExStyle & WS_EX_TOOLWINDOW))
