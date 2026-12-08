@@ -12,6 +12,7 @@
 
 #define XHCI_ID L"PCI\\VEN_1B36&DEV_000D"
 #define E1000E_ID L"PCI\\VEN_8086&DEV_10D3"
+#define NEC_XHCI_ID L"PCI\\VEN_1033&DEV_0194"
 #define MAXIMUM_MESSAGES 64
 #define POLICY_KEY L"Device Parameters\\Interrupt Management\\Affinity Policy"
 #define MESSAGE_KEY L"Device Parameters\\Interrupt Management\\MessageSignaledInterruptProperties"
@@ -262,6 +263,8 @@ NthActiveProcessor(
 }
 
 /* Runs HalMessageState, which leaves what it reads from the adapter's configuration space under RESULT_KEY */
+static ULONG ProbeTarget;
+
 static
 HKEY
 ProbeMessages(VOID)
@@ -269,6 +272,10 @@ ProbeMessages(VOID)
     HKEY Key;
 
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, RESULT_KEY);
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, RESULT_KEY, 0, NULL, REG_OPTION_VOLATILE, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        return NULL;
+    RegSetValueExW(Key, L"Target", 0, REG_DWORD, (const BYTE *)&ProbeTarget, sizeof(ProbeTarget));
+    RegCloseKey(Key);
     if (KmtRunKernelTest("HalMessageState") != ERROR_SUCCESS) return NULL;
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, RESULT_KEY, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS) return NULL;
     return Key;
@@ -324,7 +331,8 @@ CheckDestinations(
     _In_ DESTINATIONS Kind,
     _In_ ULONG Fixed)
 {
-    ULONG Processors[MAXIMUM_MESSAGES];
+    ULONG Processors[MAXIMUM_MESSAGES], Addresses[MAXIMUM_MESSAGES];
+    ULONG64 Sets[MAXIMUM_MESSAGES];
     KAFFINITY Active = ActiveProcessors();
     ULONG Count = 0, Index;
     DWORD Type, Size = sizeof(Processors);
@@ -339,14 +347,21 @@ CheckDestinations(
     ok(QueryProbe(Key, L"MsixEnabled") == 1, "%s: MSI-X is not enabled\n", Case);
     if (RegQueryValueExW(Key, L"Processors", NULL, &Type, (PBYTE)Processors, &Size) == ERROR_SUCCESS)
         Count = Size / sizeof(ULONG);
+    RtlFillMemory(Addresses, sizeof(Addresses), 0xFF);
+    Size = sizeof(Addresses);
+    RegQueryValueExW(Key, L"Addresses", NULL, &Type, (PBYTE)Addresses, &Size);
+    ZeroMemory(Sets, sizeof(Sets));
+    Size = sizeof(Sets);
+    RegQueryValueExW(Key, L"Sets", NULL, &Type, (PBYTE)Sets, &Size);
     CloseProbe(Key);
 
     ok(Count >= Messages, "%s: %lu table entries for %lu messages\n", Case, Count, Messages);
 
     for (Index = 0; Index < min(Messages, Count); Index++)
     {
-        ok(Processors[Index] < sizeof(KAFFINITY) * 8 && (Active & ((KAFFINITY)1 << Processors[Index])),
-           "%s: message %lu goes to no active processor (%lu)\n", Case, Index, Processors[Index]);
+        ok(Sets[Index] != 0 && !(Sets[Index] & ~(ULONG64)Active),
+           "%s: message %lu goes to processors 0x%I64x, not a set of active processors (address 0x%lx)\n",
+           Case, Index, Sets[Index], Addresses[Index]);
 
         if (Kind == DestinationsSpread)
         {
@@ -359,7 +374,8 @@ CheckDestinations(
             ok(Processors[Index] == Fixed, "%s: message %lu goes to processor %lu, expected %lu\n",
                Case, Index, Processors[Index], Fixed);
         }
-        else if (Index > 0 && NthActiveProcessor(Active, 1) != NthActiveProcessor(Active, 0))
+        else if (Index > 0 && NthActiveProcessor(Active, 1) != NthActiveProcessor(Active, 0) &&
+                 Processors[Index] != MAXULONG && Processors[Index - 1] != MAXULONG)
         {
             ok(Processors[Index] != Processors[Index - 1], "%s: messages %lu and %lu both go to processor %lu\n",
                Case, Index - 1, Index, Processors[Index]);
@@ -485,8 +501,12 @@ WaitStarted(
     return FALSE;
 }
 
-/* Restarts the e1000e adapter of the test VM under each affinity policy, so it is never part of a sweep */
-START_TEST(IoAffinityPolicy)
+/* Restarts the device under each affinity policy; Target names it for HalMessageState (vendor in the low word) */
+static
+VOID
+CheckAffinityPolicies(
+    _In_ PCWSTR HardwareId,
+    _In_ ULONG Target)
 {
     WCHAR InstanceId[MAX_DEVICE_ID_LEN];
     ALLOCATION Allocation;
@@ -494,11 +514,13 @@ START_TEST(IoAffinityPolicy)
     ULONG Messages, Policy, Problem;
     BOOLEAN Started;
 
-    if (skip(FindController(E1000E_ID, InstanceId, RTL_NUMBER_OF(InstanceId)), "No QEMU e1000e adapter\n"))
+    if (skip(FindController(HardwareId, InstanceId, RTL_NUMBER_OF(InstanceId)), "No %ls device\n", HardwareId))
         return;
 
-    if (skip(WaitStarted(InstanceId), "The e1000e adapter did not start\n"))
+    if (skip(WaitStarted(InstanceId), "The %ls device did not start\n", HardwareId))
         return;
+
+    ProbeTarget = Target;
 
     SetPolicy(InstanceId, FALSE, NULL, NULL);
     Started = RestartController(InstanceId, &Problem);
@@ -589,4 +611,16 @@ START_TEST(IoAffinityPolicy)
     ReadAllocation(InstanceId, &Allocation);
     ok_eq_ulong(Allocation.Messages, Messages);
     CheckDestinations("restored", Messages, DestinationsRotate, 0);
+}
+
+/* Restarts the e1000e adapter of the test VM under each affinity policy, so it is never part of a sweep */
+START_TEST(IoAffinityPolicy)
+{
+    CheckAffinityPolicies(E1000E_ID, 0x8086 | (0x10D3UL << 16));
+}
+
+/* The same policies on an NEC xHCI controller, whose driver leaves its interrupt requirements as the bus reports them */
+START_TEST(IoAffinityPolicyXhci)
+{
+    CheckAffinityPolicies(NEC_XHCI_ID, 0x1033 | (0x0194UL << 16));
 }

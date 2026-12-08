@@ -17,6 +17,24 @@
 #define MAXIMUM_ENTRIES 64
 #define RESULT_KEY L"\\Registry\\Machine\\SOFTWARE\\KmtIoAffinityPolicy"
 
+/* The device IoAffinityPolicy names under RESULT_KEY (vendor in the low word), the e1000e adapter otherwise */
+static
+ULONG
+ReadTarget(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+    ULONG Target = 0;
+
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    Table[0].Name = L"Target";
+    Table[0].EntryContext = &Target;
+    Table[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, RESULT_KEY, Table, NULL, NULL)) || Target == 0)
+        Target = E1000E_VENDOR | ((ULONG)E1000E_DEVICE << 16);
+    return Target;
+}
+
 static
 BOOLEAN
 FindAdapter(
@@ -25,6 +43,7 @@ FindAdapter(
     PCI_SLOT_NUMBER Candidate;
     USHORT Ids[2];
     ULONG Device, Function;
+    ULONG Target = ReadTarget();
 
     *Slot = 0;
     for (Device = 0; Device < PCI_MAX_DEVICES; Device++)
@@ -38,7 +57,7 @@ FindAdapter(
             if (HalGetBusDataByOffset(PCIConfiguration, 0, Candidate.u.AsULONG, Ids, 0, sizeof(Ids)) != sizeof(Ids))
                 continue;
 
-            if (Ids[0] == E1000E_VENDOR && Ids[1] == E1000E_DEVICE)
+            if (Ids[0] == (USHORT)Target && Ids[1] == (USHORT)(Target >> 16))
             {
                 *Slot = Candidate.u.AsULONG;
                 return TRUE;
@@ -113,24 +132,40 @@ WriteResult(
     ZwClose(Key);
 }
 
-/* The local APIC ID each active processor reports, so a message's destination names a processor */
+/* The local APIC ID of each active processor and its logical ID, so a message's destination names a processor in
+ * either destination mode */
 static
 VOID
 ReadApicIds(
-    _Out_writes_(MAXIMUM_PROCESSORS) PULONG ApicIds)
+    _Out_writes_(MAXIMUM_PROCESSORS) PULONG ApicIds,
+    _Out_writes_(MAXIMUM_PROCESSORS) PULONG LogicalIds)
 {
     KAFFINITY Active = KeQueryActiveProcessors();
+    PHYSICAL_ADDRESS Base;
+    ULONGLONG ApicBase;
     INT Registers[4];
     ULONG Processor;
+    PULONG Apic;
 
     for (Processor = 0; Processor < MAXIMUM_PROCESSORS; Processor++)
     {
         ApicIds[Processor] = MAXULONG;
+        LogicalIds[Processor] = MAXULONG;
         if (!(Active & AFFINITY_MASK(Processor))) continue;
 
         KeSetSystemAffinityThread(AFFINITY_MASK(Processor));
         __cpuid(Registers, 1);
         ApicIds[Processor] = ((ULONG)Registers[1] >> 24) & 0xFF;
+
+        /* FIXME: in x2APIC mode the logical ID is not read, so a logical-mode destination names no processor */
+        ApicBase = __readmsr(0x1B);
+        if (ApicBase & (1ULL << 10)) continue;
+
+        Base.QuadPart = (LONGLONG)(ApicBase & ~0xFFFULL);
+        Apic = MmMapIoSpace(Base, PAGE_SIZE, MmNonCached);
+        if (Apic == NULL) continue;
+        LogicalIds[Processor] = READ_REGISTER_ULONG(&Apic[0xD0 / sizeof(ULONG)]) >> 24;
+        MmUnmapIoSpace(Apic, PAGE_SIZE);
     }
 
     KeRevertToUserAffinityThread();
@@ -144,11 +179,15 @@ ReadDestinations(
     _In_ UCHAR Msix,
     _In_ ULONG Count,
     _Out_writes_(Count) PULONG Processors,
-    _Out_writes_(Count) PULONG Data)
+    _Out_writes_(Count) PULONG Data,
+    _Out_writes_(Count) PULONG Addresses,
+    _Out_writes_(Count) PULONG64 Sets)
 {
     ULONG ApicIds[MAXIMUM_PROCESSORS];
+    ULONG LogicalIds[MAXIMUM_PROCESSORS];
     ULONG Table = 0, Bar[2] = { 0, 0 };
-    ULONG Index, Processor, Destination;
+    ULONG Index, Processor, Destination, MessageAddress;
+    PULONG Ids;
     PHYSICAL_ADDRESS Address;
     PULONG Entries;
 
@@ -156,6 +195,8 @@ ReadDestinations(
     {
         Processors[Index] = MAXULONG;
         Data[Index] = MAXULONG;
+        Addresses[Index] = MAXULONG;
+        Sets[Index] = 0;
     }
 
     HalGetBusDataByOffset(PCIConfiguration, 0, Slot, &Table, Msix + MSIX_TABLE, sizeof(Table));
@@ -174,17 +215,28 @@ ReadDestinations(
     ok(Entries != NULL, "the MSI-X table at 0x%I64x cannot be mapped\n", Address.QuadPart);
     if (Entries == NULL) return;
 
-    ReadApicIds(ApicIds);
+    ReadApicIds(ApicIds, LogicalIds);
 
     for (Index = 0; Index < Count; Index++)
     {
         if (READ_REGISTER_ULONG(&Entries[Index * 4 + 3]) & 1) continue;
 
         Data[Index] = READ_REGISTER_ULONG(&Entries[Index * 4 + 2]);
-        Destination = (READ_REGISTER_ULONG(&Entries[Index * 4]) >> 12) & 0xFF;
+        MessageAddress = READ_REGISTER_ULONG(&Entries[Index * 4]);
+        Addresses[Index] = MessageAddress;
+        Destination = (MessageAddress >> 12) & 0xFF;
+        Ids = (MessageAddress & 4) ? LogicalIds : ApicIds;
         for (Processor = 0; Processor < MAXIMUM_PROCESSORS; Processor++)
         {
-            if (ApicIds[Processor] == Destination)
+            if ((MessageAddress & 4) ? (LogicalIds[Processor] != MAXULONG && (LogicalIds[Processor] & Destination))
+                                     : (ApicIds[Processor] == Destination || Destination == 0xFF))
+            {
+                Sets[Index] |= 1ULL << Processor;
+            }
+        }
+        for (Processor = 0; Processor < MAXIMUM_PROCESSORS; Processor++)
+        {
+            if (Ids[Processor] == Destination)
             {
                 Processors[Index] = Processor;
                 break;
@@ -200,11 +252,13 @@ START_TEST(HalMessageState)
 {
     ULONG Processors[MAXIMUM_ENTRIES];
     ULONG Data[MAXIMUM_ENTRIES];
+    ULONG Addresses[MAXIMUM_ENTRIES];
+    ULONG64 Sets[MAXIMUM_ENTRIES];
     ULONG Slot, MsixEnabled, MsiEnabled, IntxDisabled, Count;
     USHORT Control, Command = 0;
     UCHAR Msix;
 
-    if (skip(FindAdapter(&Slot), "No e1000e adapter on bus 0\n"))
+    if (skip(FindAdapter(&Slot), "No target adapter on bus 0\n"))
         return;
 
     Msix = FindCapability(Slot, PCI_CAPABILITY_ID_MSIX);
@@ -223,7 +277,9 @@ START_TEST(HalMessageState)
     if (!MsixEnabled) return;
 
     Count = min((ULONG)(Control & MSIX_TABLE_SIZE) + 1, MAXIMUM_ENTRIES);
-    ReadDestinations(Slot, Msix, Count, Processors, Data);
+    ReadDestinations(Slot, Msix, Count, Processors, Data, Addresses, Sets);
     WriteResult(L"Processors", REG_BINARY, Processors, Count * sizeof(ULONG));
     WriteResult(L"Data", REG_BINARY, Data, Count * sizeof(ULONG));
+    WriteResult(L"Addresses", REG_BINARY, Addresses, Count * sizeof(ULONG));
+    WriteResult(L"Sets", REG_BINARY, Sets, Count * sizeof(ULONG64));
 }
