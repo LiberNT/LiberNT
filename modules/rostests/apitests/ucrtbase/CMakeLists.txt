@@ -26,6 +26,7 @@ list(APPEND SOURCE
     startup_argv_config.c
     startup_environment.c
     time_tz_globals.c
+    time_tzname_get.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c

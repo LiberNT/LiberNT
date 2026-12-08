@@ -49,6 +49,7 @@ extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_time_tz_globals(void);
+extern void func_time_tzname_get(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -400,6 +401,7 @@ const struct test winetest_testlist[] =
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
     { "time_tz_globals", func_time_tz_globals },
+    { "time_tzname_get", func_time_tzname_get },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
