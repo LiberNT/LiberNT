@@ -26,6 +26,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(wmvcore);
 typedef struct {
     IWMWriter IWMWriter_iface;
     IWMWriterAdvanced3 IWMWriterAdvanced3_iface;
+    IWMWriterPreprocess IWMWriterPreprocess_iface;
+    IWMHeaderInfo3 IWMHeaderInfo3_iface;
     LONG ref;
 } WMWriter;
 
@@ -53,6 +55,13 @@ static HRESULT WINAPI WMWriter_QueryInterface(IWMWriter *iface, REFIID riid, voi
     }else if(IsEqualGUID(&IID_IWMWriterAdvanced3, riid)) {
         TRACE("(%p)->(IID_IWMWriterAdvanced3 %p)\n", This, ppv);
         *ppv = &This->IWMWriterAdvanced3_iface;
+    }else if(IsEqualGUID(&IID_IWMWriterPreprocess, riid)) {
+        TRACE("(%p)->(IID_IWMWriterPreprocess %p)\n", This, ppv);
+        *ppv = &This->IWMWriterPreprocess_iface;
+    }else if(IsEqualGUID(&IID_IWMHeaderInfo, riid) || IsEqualGUID(&IID_IWMHeaderInfo2, riid)
+            || IsEqualGUID(&IID_IWMHeaderInfo3, riid)) {
+        TRACE("(%p)->(%s %p)\n", This, debugstr_guid(riid), ppv);
+        *ppv = &This->IWMHeaderInfo3_iface;
     }else {
         FIXME("Unsupported iface %s\n", debugstr_guid(riid));
         *ppv = NULL;
@@ -352,6 +361,270 @@ static const IWMWriterAdvanced3Vtbl WMWriterAdvanced3Vtbl = {
     WMWriterAdvanced3_SetNonBlocking
 };
 
+static inline WMWriter *impl_from_IWMWriterPreprocess(IWMWriterPreprocess *iface)
+{
+    return CONTAINING_RECORD(iface, WMWriter, IWMWriterPreprocess_iface);
+}
+
+static HRESULT WINAPI WMWriterPreprocess_QueryInterface(IWMWriterPreprocess *iface, REFIID riid, void **ppv)
+{
+    WMWriter *This = impl_from_IWMWriterPreprocess(iface);
+    return IWMWriter_QueryInterface(&This->IWMWriter_iface, riid, ppv);
+}
+
+static ULONG WINAPI WMWriterPreprocess_AddRef(IWMWriterPreprocess *iface)
+{
+    WMWriter *This = impl_from_IWMWriterPreprocess(iface);
+    return IWMWriter_AddRef(&This->IWMWriter_iface);
+}
+
+static ULONG WINAPI WMWriterPreprocess_Release(IWMWriterPreprocess *iface)
+{
+    WMWriter *This = impl_from_IWMWriterPreprocess(iface);
+    return IWMWriter_Release(&This->IWMWriter_iface);
+}
+
+/* TODO: preprocessing passes need an encoder behind the writer inputs */
+static HRESULT WINAPI WMWriterPreprocess_GetMaxPreprocessingPasses(IWMWriterPreprocess *iface,
+        DWORD input, DWORD flags, DWORD *passes)
+{
+    FIXME("(%p)->(%lu %#lx %p)\n", iface, input, flags, passes);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterPreprocess_SetNumPreprocessingPasses(IWMWriterPreprocess *iface,
+        DWORD input, DWORD flags, DWORD passes)
+{
+    FIXME("(%p)->(%lu %#lx %lu)\n", iface, input, flags, passes);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterPreprocess_BeginPreprocessingPass(IWMWriterPreprocess *iface, DWORD input, DWORD flags)
+{
+    FIXME("(%p)->(%lu %#lx)\n", iface, input, flags);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterPreprocess_PreprocessSample(IWMWriterPreprocess *iface,
+        DWORD input, QWORD sample_time, DWORD flags, INSSBuffer *sample)
+{
+    FIXME("(%p)->(%lu %s %#lx %p)\n", iface, input, wine_dbgstr_longlong(sample_time), flags, sample);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterPreprocess_EndPreprocessingPass(IWMWriterPreprocess *iface, DWORD input, DWORD flags)
+{
+    FIXME("(%p)->(%lu %#lx)\n", iface, input, flags);
+    return E_NOTIMPL;
+}
+
+static const IWMWriterPreprocessVtbl WMWriterPreprocessVtbl = {
+    WMWriterPreprocess_QueryInterface,
+    WMWriterPreprocess_AddRef,
+    WMWriterPreprocess_Release,
+    WMWriterPreprocess_GetMaxPreprocessingPasses,
+    WMWriterPreprocess_SetNumPreprocessingPasses,
+    WMWriterPreprocess_BeginPreprocessingPass,
+    WMWriterPreprocess_PreprocessSample,
+    WMWriterPreprocess_EndPreprocessingPass
+};
+
+static inline WMWriter *impl_from_IWMHeaderInfo3(IWMHeaderInfo3 *iface)
+{
+    return CONTAINING_RECORD(iface, WMWriter, IWMHeaderInfo3_iface);
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_QueryInterface(IWMHeaderInfo3 *iface, REFIID riid, void **ppv)
+{
+    WMWriter *This = impl_from_IWMHeaderInfo3(iface);
+    return IWMWriter_QueryInterface(&This->IWMWriter_iface, riid, ppv);
+}
+
+static ULONG WINAPI WMWriterHeaderInfo_AddRef(IWMHeaderInfo3 *iface)
+{
+    WMWriter *This = impl_from_IWMHeaderInfo3(iface);
+    return IWMWriter_AddRef(&This->IWMWriter_iface);
+}
+
+static ULONG WINAPI WMWriterHeaderInfo_Release(IWMHeaderInfo3 *iface)
+{
+    WMWriter *This = impl_from_IWMHeaderInfo3(iface);
+    return IWMWriter_Release(&This->IWMWriter_iface);
+}
+
+/* TODO: store the attributes, markers, scripts and codec descriptions the writer puts in the header */
+static HRESULT WINAPI WMWriterHeaderInfo_GetAttributeCount(IWMHeaderInfo3 *iface, WORD stream_num, WORD *attributes)
+{
+    FIXME("(%p)->(%u %p)\n", iface, stream_num, attributes);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetAttributeByIndex(IWMHeaderInfo3 *iface, WORD index, WORD *stream_num,
+        WCHAR *name, WORD *name_len, WMT_ATTR_DATATYPE *type, BYTE *value, WORD *length)
+{
+    FIXME("(%p)->(%u %p %p %p %p %p %p)\n", iface, index, stream_num, name, name_len, type, value, length);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetAttributeByName(IWMHeaderInfo3 *iface, WORD *stream_num,
+        const WCHAR *name, WMT_ATTR_DATATYPE *type, BYTE *value, WORD *length)
+{
+    FIXME("(%p)->(%p %s %p %p %p)\n", iface, stream_num, debugstr_w(name), type, value, length);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_SetAttribute(IWMHeaderInfo3 *iface, WORD stream_num,
+        const WCHAR *name, WMT_ATTR_DATATYPE type, const BYTE *value, WORD length)
+{
+    FIXME("(%p)->(%u %s %#x %p %u)\n", iface, stream_num, debugstr_w(name), type, value, length);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetMarkerCount(IWMHeaderInfo3 *iface, WORD *markers)
+{
+    FIXME("(%p)->(%p)\n", iface, markers);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetMarker(IWMHeaderInfo3 *iface, WORD index, WCHAR *marker_name,
+        WORD *marker_len, QWORD *marker_time)
+{
+    FIXME("(%p)->(%u %p %p %p)\n", iface, index, marker_name, marker_len, marker_time);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_AddMarker(IWMHeaderInfo3 *iface, LPCWSTR_WMSDK_TYPE_SAFE marker_name,
+        QWORD marker_time)
+{
+    FIXME("(%p)->(%p %s)\n", iface, marker_name, wine_dbgstr_longlong(marker_time));
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_RemoveMarker(IWMHeaderInfo3 *iface, WORD index)
+{
+    FIXME("(%p)->(%u)\n", iface, index);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetScriptCount(IWMHeaderInfo3 *iface, WORD *scripts)
+{
+    FIXME("(%p)->(%p)\n", iface, scripts);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetScript(IWMHeaderInfo3 *iface, WORD index, WCHAR *type,
+        WORD *type_len, WCHAR *command, WORD *command_len, QWORD *script_time)
+{
+    FIXME("(%p)->(%u %p %p %p %p %p)\n", iface, index, type, type_len, command, command_len, script_time);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_AddScript(IWMHeaderInfo3 *iface, LPCWSTR_WMSDK_TYPE_SAFE type,
+        LPCWSTR_WMSDK_TYPE_SAFE command, QWORD script_time)
+{
+    FIXME("(%p)->(%p %p %s)\n", iface, type, command, wine_dbgstr_longlong(script_time));
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_RemoveScript(IWMHeaderInfo3 *iface, WORD index)
+{
+    FIXME("(%p)->(%u)\n", iface, index);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetCodecInfoCount(IWMHeaderInfo3 *iface, DWORD *codec_infos)
+{
+    FIXME("(%p)->(%p)\n", iface, codec_infos);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetCodecInfo(IWMHeaderInfo3 *iface, DWORD index, WORD *name_len,
+        WCHAR *name, WORD *description_len, WCHAR *description, WMT_CODEC_INFO_TYPE *codec_type,
+        WORD *codec_info_cnt, BYTE *codec_info)
+{
+    FIXME("(%p)->(%lu %p %p %p %p %p %p %p)\n", iface, index, name_len, name, description_len,
+            description, codec_type, codec_info_cnt, codec_info);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetAttributeCountEx(IWMHeaderInfo3 *iface, WORD stream_num, WORD *attributes)
+{
+    FIXME("(%p)->(%u %p)\n", iface, stream_num, attributes);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetAttributeIndices(IWMHeaderInfo3 *iface, WORD stream_num,
+        const WCHAR *name, WORD *lang_index, WORD *indices, WORD *count)
+{
+    FIXME("(%p)->(%u %s %p %p %p)\n", iface, stream_num, debugstr_w(name), lang_index, indices, count);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_GetAttributeByIndexEx(IWMHeaderInfo3 *iface, WORD stream_num,
+        WORD index, WCHAR *name, WORD *name_len, WMT_ATTR_DATATYPE *type, WORD *lang_index,
+        BYTE *value, DWORD *data_len)
+{
+    FIXME("(%p)->(%u %u %p %p %p %p %p %p)\n", iface, stream_num, index, name, name_len, type,
+            lang_index, value, data_len);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_ModifyAttribute(IWMHeaderInfo3 *iface, WORD stream_num, WORD index,
+        WMT_ATTR_DATATYPE type, WORD lang_index, const BYTE *value, DWORD length)
+{
+    FIXME("(%p)->(%u %u %#x %u %p %lu)\n", iface, stream_num, index, type, lang_index, value, length);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_AddAttribute(IWMHeaderInfo3 *iface, WORD stream_num, const WCHAR *name,
+        WORD *index, WMT_ATTR_DATATYPE type, WORD lang_index, const BYTE *value, DWORD length)
+{
+    FIXME("(%p)->(%u %s %p %#x %u %p %lu)\n", iface, stream_num, debugstr_w(name), index, type,
+            lang_index, value, length);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_DeleteAttribute(IWMHeaderInfo3 *iface, WORD stream_num, WORD index)
+{
+    FIXME("(%p)->(%u %u)\n", iface, stream_num, index);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI WMWriterHeaderInfo_AddCodecInfo(IWMHeaderInfo3 *iface, LPCWSTR_WMSDK_TYPE_SAFE name,
+        LPCWSTR_WMSDK_TYPE_SAFE description, WMT_CODEC_INFO_TYPE codec_type, WORD codec_info_cnt,
+        BYTE *codec_info)
+{
+    FIXME("(%p)->(%p %p %#x %u %p)\n", iface, name, description, codec_type, codec_info_cnt, codec_info);
+    return E_NOTIMPL;
+}
+
+static const IWMHeaderInfo3Vtbl WMWriterHeaderInfo3Vtbl = {
+    WMWriterHeaderInfo_QueryInterface,
+    WMWriterHeaderInfo_AddRef,
+    WMWriterHeaderInfo_Release,
+    WMWriterHeaderInfo_GetAttributeCount,
+    WMWriterHeaderInfo_GetAttributeByIndex,
+    WMWriterHeaderInfo_GetAttributeByName,
+    WMWriterHeaderInfo_SetAttribute,
+    WMWriterHeaderInfo_GetMarkerCount,
+    WMWriterHeaderInfo_GetMarker,
+    WMWriterHeaderInfo_AddMarker,
+    WMWriterHeaderInfo_RemoveMarker,
+    WMWriterHeaderInfo_GetScriptCount,
+    WMWriterHeaderInfo_GetScript,
+    WMWriterHeaderInfo_AddScript,
+    WMWriterHeaderInfo_RemoveScript,
+    WMWriterHeaderInfo_GetCodecInfoCount,
+    WMWriterHeaderInfo_GetCodecInfo,
+    WMWriterHeaderInfo_GetAttributeCountEx,
+    WMWriterHeaderInfo_GetAttributeIndices,
+    WMWriterHeaderInfo_GetAttributeByIndexEx,
+    WMWriterHeaderInfo_ModifyAttribute,
+    WMWriterHeaderInfo_AddAttribute,
+    WMWriterHeaderInfo_DeleteAttribute,
+    WMWriterHeaderInfo_AddCodecInfo
+};
+
 HRESULT WINAPI WMCreateWriter(IUnknown *reserved, IWMWriter **writer)
 {
     WMWriter *ret;
@@ -364,6 +637,8 @@ HRESULT WINAPI WMCreateWriter(IUnknown *reserved, IWMWriter **writer)
 
     ret->IWMWriter_iface.lpVtbl = &WMWriterVtbl;
     ret->IWMWriterAdvanced3_iface.lpVtbl = &WMWriterAdvanced3Vtbl;
+    ret->IWMWriterPreprocess_iface.lpVtbl = &WMWriterPreprocessVtbl;
+    ret->IWMHeaderInfo3_iface.lpVtbl = &WMWriterHeaderInfo3Vtbl;
     ret->ref = 1;
 
     *writer = &ret->IWMWriter_iface;
