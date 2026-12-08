@@ -2869,14 +2869,8 @@ OpenDCompSurface(const DWM_VISUAL_SURFACE_DESC *Desc)
         const BYTE *Pixels = DwmDxGetSurfacePixels(&Synthetic, &Pitch);
         if (Pixels == NULL || Pitch < Desc->Width * sizeof(ULONG))
             return NULL;
-        DXGI_FORMAT TargetFmt = Desc->Format == DWM_DX_FORMAT_R16G16B16A16_FLOAT ?
-                                DXGI_FORMAT_B8G8R8A8_UNORM : (DXGI_FORMAT)Desc->Format;
-        if (TargetFmt != DXGI_FORMAT_B8G8R8A8_UNORM &&
-            TargetFmt != DXGI_FORMAT_R8G8B8A8_UNORM &&
-            TargetFmt != DXGI_FORMAT_R10G10B10A2_UNORM)
-        {
-            TargetFmt = DXGI_FORMAT_B8G8R8A8_UNORM;
-        }
+        /* The readback converts every client format to BGRA8. */
+        DXGI_FORMAT TargetFmt = DXGI_FORMAT_B8G8R8A8_UNORM;
         if (!Slot->Used || !Slot->Foreign || Slot->Retained || Slot->Resource == NULL || Slot->View == NULL ||
             Slot->Width != (LONG)Desc->Width || Slot->Height != (LONG)Desc->Height ||
             Slot->Format != TargetFmt)
