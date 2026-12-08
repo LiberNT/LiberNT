@@ -716,6 +716,9 @@ static HRESULT prepare_uia_node(struct uia_node *node)
      * link. If no providers return a valid parent, the provider at index 0
      * is made parent link by default.
      */
+#ifdef __REACTOS__
+    node->no_parent = TRUE;
+#endif
     for (i = prov_idx = 0; i < PROV_TYPE_COUNT; i++)
     {
         BOOL has_parent;
@@ -724,6 +727,10 @@ static HRESULT prepare_uia_node(struct uia_node *node)
             continue;
 
         hr = get_has_parent_from_node_provider(&node->IWineUiaNode_iface, prov_idx, &has_parent);
+#ifdef __REACTOS__
+        if (FAILED(hr) || has_parent)
+            node->no_parent = FALSE;
+#endif
         if (SUCCEEDED(hr) && has_parent)
         {
             node->parent_link_idx = prov_idx;
@@ -819,6 +826,9 @@ HRESULT clone_uia_node(HUIANODE in_node, HUIANODE *out_node)
     }
 
     node->parent_link_idx = in_node_data->parent_link_idx;
+#ifdef __REACTOS__
+    node->no_parent = in_node_data->no_parent;
+#endif
     node->creator_prov_idx = in_node_data->creator_prov_idx;
     node->creator_prov_type = in_node_data->creator_prov_type;
 
@@ -3658,8 +3668,30 @@ static HRESULT uia_node_normalize(HUIANODE huianode, struct UiaCondition *cond, 
          * If our initial node doesn't match our normalization condition, need
          * to get the nearest ancestor that does.
          */
+#ifdef __REACTOS__
+        if (!uia_condition_matched(hr))
+        {
+            /* The walk towards the root starts by checking the initial node again. */
+            hr = uia_condition_check(huianode, cond);
+            if (FAILED(hr))
+                return hr;
+            if (uia_condition_matched(hr))
+            {
+                *normalized_node = huianode;
+                IWineUiaNode_AddRef(&node->IWineUiaNode_iface);
+                return S_OK;
+            }
+
+            /* A node whose providers reported no parent when it was created is not asked again. */
+            if (node->no_parent)
+                return S_OK;
+
+            return conditional_navigate_uia_node(node, NavigateDirection_Parent, cond, normalized_node);
+        }
+#else
         if (!uia_condition_matched(hr))
             return conditional_navigate_uia_node(node, NavigateDirection_Parent, cond, normalized_node);
+#endif
     }
 
     *normalized_node = huianode;

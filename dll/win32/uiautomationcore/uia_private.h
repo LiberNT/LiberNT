@@ -78,6 +78,9 @@ struct uia_node {
     int creator_prov_type;
     BOOL ignore_com_threading;
     BOOL ignore_clientside_hwnd_provs;
+#ifdef __REACTOS__
+    BOOL no_parent;
+#endif
 
     struct list prov_thread_list_entry;
     struct list node_map_list_entry;
