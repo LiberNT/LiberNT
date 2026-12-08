@@ -3173,7 +3173,7 @@ DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *SurfaceDesc,
     Data.SourceSize[0] = (FLOAT)SurfaceDesc->Width;
     Data.SourceSize[1] = (FLOAT)SurfaceDesc->Height;
     Data.SourceSize[2] = Opacity;
-    Data.SourceScale[2] = SurfaceDesc->Format == DWM_DX_FORMAT_R16G16B16A16_FLOAT ? 1.0f : 0.0f;
+    Data.SourceScale[2] = SurfaceDesc->Format == DWM_DX_FORMAT_R16G16B16A16_FLOAT && !GpuSurf->Foreign ? 1.0f : 0.0f;
     Data.Flags[0] = 0.0f;
     Data.Flags[3] = NearestFilter ? 1.0f : 0.0f;
     if (Premultiplied)
