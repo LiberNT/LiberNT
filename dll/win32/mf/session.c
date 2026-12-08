@@ -1187,6 +1187,9 @@ static void session_select_topo_streams(struct media_session *session)
     }
 }
 
+static void session_set_presentation_clock(struct media_session *session);
+static void session_query_sink_streams(struct media_session *session);
+
 static void session_start(struct media_session *session, const GUID *time_format, const PROPVARIANT *start_position)
 {
     struct media_source *source;
@@ -1201,6 +1204,8 @@ static void session_start(struct media_session *session, const GUID *time_format
     /* No position change - nothing to do. */
     if (session->state == SESSION_STATE_STARTED && keep_position)
     {
+        session_set_presentation_clock(session);
+        session_query_sink_streams(session);
         session_command_complete_with_event(session, MESessionStarted, S_OK, NULL);
         return;
     }
@@ -1589,10 +1594,17 @@ static void session_set_consumed_clock(IUnknown *object, IMFPresentationClock *c
 static void session_set_presentation_clock(struct media_session *session)
 {
     IMFPresentationTimeSource *time_source = NULL;
+    IMFPresentationClock *sink_clock;
     struct media_source *source;
     struct media_sink *sink;
     struct topo_node *node;
     HRESULT hr;
+
+    LIST_FOR_EACH_ENTRY(sink, &session->presentation.sinks, struct media_sink, entry)
+    {
+        if (SUCCEEDED(IMFMediaSink_GetPresentationClock(sink->sink, &sink_clock)))
+            IMFPresentationClock_Release(sink_clock);
+    }
 
     if (!(session->presentation.flags & SESSION_FLAG_PRESENTATION_CLOCK_SET))
     {
@@ -3235,10 +3247,27 @@ static enum object_state session_get_object_state_for_event(struct media_session
     }
 }
 
+static void session_query_sink_streams(struct media_session *session)
+{
+    struct media_sink *sink;
+    DWORD count;
+    HRESULT hr;
+
+    LIST_FOR_EACH_ENTRY(sink, &session->presentation.sinks, struct media_sink, entry)
+    {
+        if (session->command_state == COMMAND_STATE_PREROLLING_SINKS && !sink->preroll)
+            continue;
+        if (FAILED(hr = IMFMediaSink_GetStreamSinkCount(sink->sink, &count)))
+            WARN("Failed to get stream sink count, hr %#lx.\n", hr);
+    }
+}
+
 static HRESULT session_start_clock(struct media_session *session)
 {
     LONGLONG start_offset = 0;
     HRESULT hr;
+
+    session_query_sink_streams(session);
 
     if (IsEqualGUID(&session->presentation.time_format, &GUID_NULL))
     {
@@ -3341,7 +3370,8 @@ static void session_set_source_object_state(struct media_session *session, IUnkn
 
             session_set_topo_status(session, S_OK, MF_TOPOSTATUS_STARTED_SOURCE);
 
-            if (event_type == MESourceStarted || event_type == MEStreamStarted)
+            if (event_type == MESourceStarted || event_type == MEStreamStarted
+                    || session_is_output_nodes_state(session, OBJ_STATE_STOPPED))
             {
                 LIST_FOR_EACH_ENTRY(node, &session->presentation.nodes, struct topo_node, entry)
                 {
