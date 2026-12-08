@@ -14,22 +14,27 @@ CatalogFile=kmtest_ndissg.cat
 [Models.NTx86]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
 %MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
+%BlockDevice%=Miniport,PCI\VEN_1033&DEV_0194
 
 [Models.NTamd64]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
 %MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
+%BlockDevice%=Miniport,PCI\VEN_1033&DEV_0194
 
 [Models.NTarm]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
 %MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
+%BlockDevice%=Miniport,PCI\VEN_1033&DEV_0194
 
 [Models.NTarm64]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
 %MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
+%BlockDevice%=Miniport,PCI\VEN_1033&DEV_0194
 
 [Models.NTriscv64]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
 %MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
+%BlockDevice%=Miniport,PCI\VEN_1033&DEV_0194
 
 [Miniport.NT]
 Characteristics=0x4
@@ -80,4 +85,5 @@ ndissg_drv.sys=1
 Provider="LiberNT kernel tests"
 Device="Kmtest scatter/gather DMA miniport"
 MessageDevice="Kmtest message interrupt miniport"
+BlockDevice="Kmtest message block miniport"
 Disk="Kmtest driver package"

@@ -197,35 +197,32 @@ START_TEST(NdisCheckForHang)
     RegCloseKey(Key);
 }
 
-/* NdisMQueueDpc keeps one DPC per message and processor: two messages queued on one processor both run */
-START_TEST(NdisMessageDpc)
+/* Binds the test miniport to the device, which registers its message interrupt, and returns the key of its results */
+static HKEY NdisSgInstallMessageMiniport(PCWSTR HardwareId)
 {
     WCHAR InfPath[MAX_PATH];
-    ULONG Value, One = 1, Done = 0;
+    ULONG One = 1, Done = 0;
     BOOL Reboot = FALSE;
     PWSTR Filename;
     HKEY Key = NULL;
     DWORD Length, Start;
 
-    if (skip(NdisSgDevicePresent(NDISSG_MESSAGE_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
-             NDISSG_MESSAGE_HARDWARE_ID))
-        return;
     Length = GetModuleFileNameW(NULL, InfPath, RTL_NUMBER_OF(InfPath));
     Filename = Length && Length < RTL_NUMBER_OF(InfPath) ? wcsrchr(InfPath, L'\\') : NULL;
     if (!Filename || Filename - InfPath + RTL_NUMBER_OF(L"\\kmtest_ndissg.inf") > RTL_NUMBER_OF(InfPath))
     {
         ok(FALSE, "Cannot build the INF path\n");
-        return;
+        return NULL;
     }
     wcscpy(Filename + 1, L"kmtest_ndissg.inf");
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, NDISSG_PARAMETERS_KEY);
     ok(RegCreateKeyExW(HKEY_LOCAL_MACHINE, NDISSG_PARAMETERS_KEY, 0, NULL, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS,
        "Cannot create the parameters key\n");
     if (!Key)
-        return;
+        return NULL;
     RegSetValueExW(Key, L"MessageDpc", 0, REG_DWORD, (PBYTE)&One, sizeof(One));
 
-    ok(UpdateDriverForPlugAndPlayDevicesW(NULL, NDISSG_MESSAGE_HARDWARE_ID, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot),
+    ok(UpdateDriverForPlugAndPlayDevicesW(NULL, HardwareId, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot),
        "Installing the test miniport failed: %lu\n", GetLastError());
     Start = GetTickCount();
     do
@@ -235,6 +232,21 @@ START_TEST(NdisMessageDpc)
         Sleep(100);
     } while (GetTickCount() - Start < 10000);
     ok(Done == 1, "The test miniport did not report its results\n");
+    return Key;
+}
+
+/* NdisMQueueDpc keeps one DPC per message and processor: two messages queued on one processor both run */
+START_TEST(NdisMessageDpc)
+{
+    ULONG Value;
+    HKEY Key;
+
+    if (skip(NdisSgDevicePresent(NDISSG_MESSAGE_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
+             NDISSG_MESSAGE_HARDWARE_ID))
+        return;
+    Key = NdisSgInstallMessageMiniport(NDISSG_MESSAGE_HARDWARE_ID);
+    if (!Key)
+        return;
 
     Value = NDISSG_UNSET;
     ok(NdisSgRead(Key, L"MessageRegister", &Value) && Value == STATUS_SUCCESS, "NdisMRegisterInterruptEx returned %#lx\n", Value);
@@ -248,5 +260,29 @@ START_TEST(NdisMessageDpc)
     ok(NdisSgRead(Key, L"MessageSecond", &Value) && Value == 1, "The DPC of message 1 was not scheduled (%lu)\n", Value);
     Value = 0;
     ok(NdisSgRead(Key, L"MessageDpcs", &Value) && Value == 3, "The DPCs of messages %#lx ran, expected 0x3\n", Value);
+    RegCloseKey(Key);
+}
+
+/* The messages of a multi-message MSI capability share its one address register: all go to message 0's processor */
+START_TEST(NdisMessageBlock)
+{
+    ULONG Value;
+    HKEY Key;
+
+    if (skip(NdisSgDevicePresent(NDISSG_BLOCK_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
+             NDISSG_BLOCK_HARDWARE_ID))
+        return;
+    Key = NdisSgInstallMessageMiniport(NDISSG_BLOCK_HARDWARE_ID);
+    if (!Key)
+        return;
+
+    Value = NDISSG_UNSET;
+    ok(NdisSgRead(Key, L"MessageRegister", &Value) && Value == STATUS_SUCCESS, "NdisMRegisterInterruptEx returned %#lx\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageType", &Value) && Value == NDISSG_CONNECT_MESSAGE_BASED, "Interrupt type %lu\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageCount", &Value) && Value >= 2, "%lu messages\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageShared", &Value) && Value == 7, "The messages share %#lx, expected 0x7\n", Value);
     RegCloseKey(Key);
 }
