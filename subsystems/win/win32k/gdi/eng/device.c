@@ -1223,19 +1223,34 @@ NTAPI
 EngpCaptureListedMode(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice,
     _In_ ULONG iModeNum,
+    _In_ BOOL bAllOrientations,
+    _In_ DWORD dmOrientation,
     _Outptr_ PDEVMODEW *ppdm)
 {
-    PDEVMODEW pdmListed;
+    PDEVMODEW pdmListed = NULL;
     SIZE_T cjMode;
+    ULONG i;
     NTSTATUS Status = STATUS_INVALID_PARAMETER_2;
 
     *ppdm = NULL;
     EngAcquireSemaphoreShared(ghsemGraphicsDeviceList);
     ASSERT(pGraphicsDevice->cDevModes == 0 || pGraphicsDevice->pDevModeList != NULL);
-    if (iModeNum < pGraphicsDevice->cDevModes)
+    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
     {
-        pdmListed = pGraphicsDevice->pDevModeList[iModeNum].pdm;
-        ASSERT(pdmListed != NULL);
+        ASSERT(pGraphicsDevice->pDevModeList[i].pdm != NULL);
+        if (!bAllOrientations &&
+            pGraphicsDevice->pDevModeList[i].pdm->dmDisplayOrientation != dmOrientation)
+        {
+            continue;
+        }
+        if (iModeNum-- == 0)
+        {
+            pdmListed = pGraphicsDevice->pDevModeList[i].pdm;
+            break;
+        }
+    }
+    if (pdmListed != NULL)
+    {
         cjMode = (SIZE_T)pdmListed->dmSize + pdmListed->dmDriverExtra;
         *ppdm = ExAllocatePoolWithTag(PagedPool, cjMode, GDITAG_DEVMODE);
         if (*ppdm)

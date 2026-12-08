@@ -678,6 +678,7 @@ UserEnumDisplaySettings(
 {
     PGRAPHICS_DEVICE pGraphicsDevice;
     PPDEVOBJ ppdev;
+    DWORD dmOrientation = DMDO_DEFAULT;
 
     TRACE("Enter UserEnumDisplaySettings('%wZ', %lu)\n",
           pustrDevice, iModeNum);
@@ -699,6 +700,8 @@ UserEnumDisplaySettings(
 
         if (iModeNum == 0)
             PDEVOBJ_vRefreshModeList(ppdev);
+        if (ppdev->pdmwDev != NULL && (ppdev->pdmwDev->dmFields & DM_DISPLAYORIENTATION))
+            dmOrientation = ppdev->pdmwDev->dmDisplayOrientation;
         PDEVOBJ_vRelease(ppdev);
     }
     else if (!EngpBuildDetachedModeList(pGraphicsDevice, FALSE))
@@ -708,8 +711,7 @@ UserEnumDisplaySettings(
     }
 
     /* FIXME: Consider EDS_RAWMODE */
-    UNREFERENCED_PARAMETER(dwFlags);
-    return EngpCaptureListedMode(pGraphicsDevice, iModeNum, ppdm);
+    return EngpCaptureListedMode(pGraphicsDevice, iModeNum, (dwFlags & EDS_ROTATEDMODE) != 0, dmOrientation, ppdm);
 }
 
 NTSTATUS
@@ -893,7 +895,8 @@ NtUserEnumDisplaySettings(
             {
                 lpDevMode->dmFields |= DM_POSITION | DM_DISPLAYORIENTATION;
                 lpDevMode->dmPosition = ptlPosition;
-                lpDevMode->dmDisplayOrientation = DMDO_DEFAULT;
+                if (!(pdm->dmFields & DM_DISPLAYORIENTATION))
+                    lpDevMode->dmDisplayOrientation = DMDO_DEFAULT;
             }
             else
             {
@@ -1152,6 +1155,7 @@ UserChangeDisplayTopology(
                ppdev->pdmwDev->dmPelsHeight == newDevMode->dmPelsHeight &&
                ppdev->pdmwDev->dmBitsPerPel == newDevMode->dmBitsPerPel &&
                ppdev->pdmwDev->dmDisplayFrequency == newDevMode->dmDisplayFrequency &&
+               ppdev->pdmwDev->dmDisplayOrientation == newDevMode->dmDisplayOrientation &&
                ppdev->pdmwDev->dmPosition.x == newDevMode->dmPosition.x &&
                ppdev->pdmwDev->dmPosition.y == newDevMode->dmPosition.y;
     lResult = DISP_CHANGE_SUCCESSFUL;
@@ -1468,6 +1472,7 @@ UserChangeDisplaySettings(
          newDevMode->dmBitsPerPel != ppdev->pdmwDev->dmBitsPerPel ||
          newDevMode->dmDisplayFrequency != ppdev->pdmwDev->dmDisplayFrequency ||
          newDevMode->dmDisplayFlags != ppdev->pdmwDev->dmDisplayFlags ||
+         newDevMode->dmDisplayOrientation != ppdev->pdmwDev->dmDisplayOrientation ||
          newDevMode->dmPanningWidth != ppdev->pdmwDev->dmPanningWidth ||
          newDevMode->dmPanningHeight != ppdev->pdmwDev->dmPanningHeight))
     {
