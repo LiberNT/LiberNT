@@ -14,6 +14,7 @@
 #include <cfgmgr32.h>
 #include <regstr.h>
 #include "appbar.h"
+#include <libernt/dwmframe.h>
 
 HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu);
 
@@ -1150,6 +1151,7 @@ class CTrayWindow :
     CComPtr<IDeskBand> m_TaskBand;
     CComPtr<IContextMenu> m_ContextMenu;
     HTHEME m_Theme;
+    HLNTSTYLE m_PlasmaStyle;
 
     HFONT m_Font;
 
@@ -1203,6 +1205,7 @@ public:
         m_SecondaryTraysUpdating(FALSE),
         m_SecondaryTraysStale(FALSE),
         m_Theme(NULL),
+        m_PlasmaStyle(NULL),
         m_Font(NULL),
         m_DesktopWnd(NULL),
         m_Rebar(NULL),
@@ -3070,6 +3073,53 @@ ChangePos:
      *    ##### taskbar drawing #####
      */
 
+    VOID ReloadPlasmaStyle()
+    {
+        const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+
+        if (!Engine)
+            return;
+        if (m_PlasmaStyle)
+            Engine->CloseStyle(m_PlasmaStyle);
+        m_PlasmaStyle = NULL;
+        if (Engine->OpenActiveStyle(0, &m_PlasmaStyle) != S_OK)
+            m_PlasmaStyle = NULL;
+        if (m_PlasmaStyle)
+        {
+            RemovePropW(m_hWnd, DWM_PROP_CONTENT_BACKDROP);
+            RemovePropW(m_hWnd, DWM_PROP_BACKDROP_REGION);
+            RemovePropW(m_hWnd, DWM_PROP_BACKDROP_COLORIZATION);
+            RemovePropW(m_hWnd, DWM_PROP_BACKDROP_COLOR);
+            RemovePropW(m_hWnd, DWM_PROP_BACKDROP_OPACITY);
+            RemovePropW(m_hWnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+        }
+    }
+
+    BOOL DrawPlasmaBackground(HDC hdc)
+    {
+        static const PCWSTR Prefixes[4] = { L"west", L"north", L"east", L"south" };
+        static const DWORD Borders[4] = { LNT_FRAME_BORDER_RIGHT, LNT_FRAME_BORDER_BOTTOM, LNT_FRAME_BORDER_LEFT,
+                                          LNT_FRAME_BORDER_TOP };
+        const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+        COLORREF Base;
+        RECT rect;
+
+        if (!Engine || !m_PlasmaStyle || m_Position > ABE_BOTTOM)
+            return FALSE;
+        GetClientRect(&rect);
+        if (SUCCEEDED(Engine->SchemeColor(Engine->StyleColors(m_PlasmaStyle), LntColorSetWindow, LntColorStateActive,
+                                          LntBackgroundNormal, &Base)))
+        {
+            HBRUSH hbr = CreateSolidBrush(Base);
+
+            FillRect(hdc, &rect, hbr);
+            DeleteObject(hbr);
+        }
+        Engine->DrawFrame(m_PlasmaStyle, hdc, &rect, L"widgets/panel-background", Prefixes[m_Position],
+                          Borders[m_Position], GetDeviceCaps(hdc, LOGPIXELSY), LntColorSetWindow, LntSvgStatusNormal);
+        return TRUE;
+    }
+
     LRESULT EraseBackgroundWithTheme(HDC hdc)
     {
         RECT rect;
@@ -3324,6 +3374,7 @@ ChangePos:
         ((ITrayWindow*)this)->AddRef();
 
         SetWindowTheme(m_hWnd, L"TaskBar", NULL);
+        ReloadPlasmaStyle();
 
         /* Create the Start button */
         m_StartButton.Create(m_hWnd);
@@ -3520,6 +3571,9 @@ ChangePos:
         DestroySecondaryTrays();
         TrayFlyouts_Destroy();
         StartMenu2_Destroy();
+        if (m_PlasmaStyle && ShellThemeEngine())
+            ShellThemeEngine()->CloseStyle(m_PlasmaStyle);
+        m_PlasmaStyle = NULL;
         return 0;
     }
 
@@ -3536,6 +3590,7 @@ ChangePos:
             CloseThemeData(m_Theme);
 
         m_Theme = OpenThemeData(m_hWnd, L"TaskBar");
+        ReloadPlasmaStyle();
         if (m_StartButton.m_hWnd)
         {
             m_StartButton.SendMessage(WM_THEMECHANGED, 0, 0);
@@ -3630,6 +3685,8 @@ ChangePos:
     {
         HDC hdc = (HDC) wParam;
 
+        if (DrawPlasmaBackground(hdc))
+            return 1;
         if (!m_Theme)
         {
             bHandled = FALSE;

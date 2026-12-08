@@ -6,6 +6,7 @@ spec2def(uxtheme.dll uxtheme.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
     buffer.c
+    defaultstyle.c
     dialog.c
     draw.c
     errinfo.c
@@ -24,6 +25,7 @@ list(APPEND SOURCE
     themehooks.c
     uxini.c
     uxthemep.h
+    widgets.c
     window.c
     ${CMAKE_CURRENT_BINARY_DIR}/uxtheme_stubs.c)
 

@@ -1185,6 +1185,9 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
     int hasClip = -1;
     int bgtype = BT_BORDERFILL;
     RECT rt;
+#ifdef __REACTOS__
+    BOOL engine = FALSE;
+#endif
 
     TRACE("(%p,%p,%d,%d,%ld,%ld)\n", hTheme, hdc, iPartId, iStateId,pRect->left,pRect->top);
     if(!MSSTYLES_ValidateHandle(hTheme))
@@ -1207,6 +1210,13 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
     }
     rt = *pRect;
 
+#ifdef __REACTOS__
+    if (UXTHEME_DrawWidgetBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt))
+        hr = S_OK;
+    else if ((hr = UXTHEME_DrawDefaultBackground((PTHEME_CLASS)hTheme, hdc, iPartId, iStateId, &rt)) != S_FALSE)
+        engine = TRUE;
+    else
+#endif
     if(bgtype == BT_IMAGEFILE)
         hr = UXTHEME_DrawImageBackground(hTheme, hdc, iPartId, iStateId, &rt, opts);
     else if(bgtype == BT_BORDERFILL)
@@ -1216,7 +1226,11 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
         /* This should never happen, and hence I don't know what to return */
         hr = E_FAIL;
     }
+#ifdef __REACTOS__
+    if(SUCCEEDED(hr) && !engine)
+#else
     if(SUCCEEDED(hr))
+#endif
         hr = UXTHEME_DrawGlyph(hTheme, hdc, iPartId, iStateId, &rt, opts);
     if(opts->dwFlags & DTBG_CLIPRECT) {
         if(hasClip == 0)
