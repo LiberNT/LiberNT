@@ -10,6 +10,7 @@ list(APPEND SOURCE
     explorer.cpp
     kickoff.cpp
     notifyiconscust.cpp
+    plasmaclock.cpp
     plasmastyle.cpp
     plasmatray.cpp
     rshell.cpp

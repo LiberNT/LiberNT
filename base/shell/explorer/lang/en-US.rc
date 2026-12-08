@@ -288,4 +288,8 @@ BEGIN
     IDS_KO_AUDIO "Audio Volume"
     IDS_KO_POWER "Power and Battery"
     IDS_KO_NOTIFICATIONS "Notifications"
+    IDS_PC_TODAY "Today"
+    IDS_PC_DAYS "Days"
+    IDS_PC_MONTHS "Months"
+    IDS_PC_YEARS "Years"
 END
