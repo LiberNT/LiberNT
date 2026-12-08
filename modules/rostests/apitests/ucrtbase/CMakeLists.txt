@@ -314,6 +314,7 @@ search_lfind.c
     locale_accessors.c
     thread_locale_config.c
     thread_locale_current.c
+    thread_locale_wide.c
     stdio_fdopen.c
     stdio_fdopen_append.c
     stdio_fdopen_translation.c
