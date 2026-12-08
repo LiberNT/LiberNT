@@ -537,6 +537,14 @@ static HRESULT WINAPI dinput_device_SetDataFormat( IDirectInputDevice8W *iface, 
 
     if (format->dwSize != sizeof(DIDATAFORMAT)) return DIERR_INVALIDPARAM;
     if (format->dwObjSize != sizeof(DIOBJECTDATAFORMAT)) return DIERR_INVALIDPARAM;
+#ifdef __REACTOS__
+    if (format->dwDataSize % sizeof(DWORD)) return DIERR_INVALIDPARAM;
+    for (i = 0; i < format->dwNumObjs; ++i)
+    {
+        const DIOBJECTDATAFORMAT *object = format->rgodf + i;
+        if ((object->dwType & (DIDFT_AXIS | DIDFT_POV)) && (object->dwOfs % sizeof(DWORD))) return DIERR_INVALIDPARAM;
+    }
+#endif
     if (This->status == STATUS_ACQUIRED) return DIERR_ACQUIRED;
 
     EnterCriticalSection(&This->crit);
@@ -613,6 +621,12 @@ static HRESULT WINAPI dinput_device_SetEventNotification( IDirectInputDevice8W *
 
     TRACE( "iface %p, event %p.\n", iface, event );
 
+#ifdef __REACTOS__
+    {
+        DWORD handle_flags;
+        if (event && !GetHandleInformation( event, &handle_flags )) return E_HANDLE;
+    }
+#endif
     EnterCriticalSection(&This->crit);
     This->hEvent = event;
     LeaveCriticalSection(&This->crit);
@@ -885,6 +899,12 @@ static HRESULT check_property( struct dinput_device *impl, const GUID *guid, con
     case (DWORD_PTR)DIPROP_GUIDANDPATH:
         if (header->dwSize != sizeof(DIPROPGUIDANDPATH)) return DIERR_INVALIDPARAM;
         break;
+#ifdef __REACTOS__
+
+    case (DWORD_PTR)DIPROP_CALIBRATION:
+        if (header->dwSize != sizeof(DIPROPCAL)) return DIERR_INVALIDPARAM;
+        break;
+#endif
     }
 
     switch (LOWORD( guid ))
@@ -936,6 +956,10 @@ static HRESULT check_property( struct dinput_device *impl, const GUID *guid, con
         case (DWORD_PTR)DIPROP_BUFFERSIZE:
         case (DWORD_PTR)DIPROP_PHYSICALRANGE:
         case (DWORD_PTR)DIPROP_LOGICALRANGE:
+#ifdef __REACTOS__
+        case (DWORD_PTR)DIPROP_JOYSTICKID:
+        case (DWORD_PTR)DIPROP_APPDATA:
+#endif
             if (impl->status == STATUS_ACQUIRED) return DIERR_ACQUIRED;
             break;
         case (DWORD_PTR)DIPROP_FFLOAD:
@@ -1008,8 +1032,17 @@ static HRESULT check_property( struct dinput_device *impl, const GUID *guid, con
         case (DWORD_PTR)DIPROP_VIDPID:
         case (DWORD_PTR)DIPROP_JOYSTICKID:
         case (DWORD_PTR)DIPROP_GUIDANDPATH:
+#ifdef __REACTOS__
+        case (DWORD_PTR)DIPROP_TYPENAME:
+#endif
             if (!impl->vtbl->get_property) return DIERR_UNSUPPORTED;
             break;
+#ifdef __REACTOS__
+
+        case (DWORD_PTR)DIPROP_APPDATA:
+            if (!impl->user_format.rgodf) return DIERR_NOTINITIALIZED;
+            break;
+#endif
         }
     }
 
@@ -1123,6 +1156,9 @@ static HRESULT dinput_device_get_property( IDirectInputDevice8W *iface, const GU
     case (DWORD_PTR)DIPROP_JOYSTICKID:
     case (DWORD_PTR)DIPROP_GUIDANDPATH:
     case (DWORD_PTR)DIPROP_FFLOAD:
+#ifdef __REACTOS__
+    case (DWORD_PTR)DIPROP_TYPENAME:
+#endif
         return impl->vtbl->get_property( iface, LOWORD( guid ), header, NULL );
 
     case (DWORD_PTR)DIPROP_RANGE:
@@ -1166,6 +1202,9 @@ static HRESULT dinput_device_get_property( IDirectInputDevice8W *iface, const GU
                 return DI_OK;
             }
         }
+#ifdef __REACTOS__
+        value->wsz[0] = 0;
+#endif
         return S_FALSE;
     }
     case (DWORD_PTR)DIPROP_FFGAIN:
@@ -1378,6 +1417,11 @@ static HRESULT dinput_device_set_property( IDirectInputDevice8W *iface, const GU
         if (FAILED(hr)) return hr;
         return DI_OK;
     }
+#ifdef __REACTOS__
+    case (DWORD_PTR)DIPROP_PRODUCTNAME:
+        /* TODO: store the product name as the OEM name of the device type; the reported name stays unchanged */
+        return DI_OK;
+#endif
     default:
         FIXME( "Unknown property %s\n", debugstr_guid( guid ) );
         return DIERR_UNSUPPORTED;
@@ -1539,6 +1583,11 @@ static HRESULT WINAPI dinput_device_GetDeviceData( IDirectInputDevice8W *iface, 
 
     TRACE( "iface %p, size %lu, data %p, count %p, flags %#lx.\n", iface, size, data, count, flags );
 
+#ifdef __REACTOS__
+    if (This->dinput->dwVersion == 0x0800 && size != sizeof(DIDEVICEOBJECTDATA) &&
+        size != sizeof(DIDEVICEOBJECTDATA_DX3))
+        return DIERR_INVALIDPARAM;
+#endif
     if (This->dinput->dwVersion == 0x0800 || size == sizeof(DIDEVICEOBJECTDATA_DX3))
     {
         if (!This->queue_len) return DIERR_NOTBUFFERED;
@@ -1816,8 +1865,26 @@ static HRESULT WINAPI dinput_device_EnumCreatedEffectObjects( IDirectInputDevice
 
 static HRESULT WINAPI dinput_device_Escape( IDirectInputDevice8W *iface, DIEFFESCAPE *escape )
 {
+#ifdef __REACTOS__
+    struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
+    HRESULT hr = DIERR_UNSUPPORTED;
+
+    FIXME( "iface %p, escape %p stub!\n", iface, escape );
+
+    if (!escape) return E_POINTER;
+    if (escape->dwSize != sizeof(DIEFFESCAPE)) return DIERR_INVALIDPARAM;
+    if (!(impl->caps.dwFlags & DIDC_FORCEFEEDBACK)) return DIERR_UNSUPPORTED;
+
+    EnterCriticalSection( &impl->crit );
+    if (!is_exclusively_acquired( impl )) hr = DIERR_NOTEXCLUSIVEACQUIRED;
+    LeaveCriticalSection( &impl->crit );
+
+    /* TODO: send the escape to the force feedback driver */
+    return hr;
+#else
     FIXME( "iface %p, escape %p stub!\n", iface, escape );
     return DIERR_UNSUPPORTED;
+#endif
 }
 
 static HRESULT WINAPI dinput_device_Poll( IDirectInputDevice8W *iface )
@@ -1832,6 +1899,9 @@ static HRESULT WINAPI dinput_device_Poll( IDirectInputDevice8W *iface )
     if (FAILED(hr)) return hr;
 
     if (impl->vtbl->poll) return impl->vtbl->poll( iface );
+#ifdef __REACTOS__
+    if (impl->dinput->dwVersion < 0x0700) return DI_OK;
+#endif
     return hr;
 }
 

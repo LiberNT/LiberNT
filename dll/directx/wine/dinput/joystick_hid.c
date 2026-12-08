@@ -1070,6 +1070,15 @@ static HRESULT hid_joystick_get_property( IDirectInputDevice8W *iface, DWORD pro
         value->dwData = impl->joy_id;
         return DI_OK;
     }
+#ifdef __REACTOS__
+    case (DWORD_PTR)DIPROP_TYPENAME:
+    {
+        DIPROPSTRING *value = (DIPROPSTRING *)header;
+        if (!impl->attrs.VendorID || !impl->attrs.ProductID) return DIERR_UNSUPPORTED;
+        swprintf( value->wsz, ARRAY_SIZE(value->wsz), L"VID_%04X&PID_%04X", impl->attrs.VendorID, impl->attrs.ProductID );
+        return DI_OK;
+    }
+#endif
     case (DWORD_PTR)DIPROP_GUIDANDPATH:
     {
         DIPROPGUIDANDPATH *value = (DIPROPGUIDANDPATH *)header;
