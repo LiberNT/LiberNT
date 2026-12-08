@@ -532,6 +532,39 @@ public:
         }
     }
 
+    VOID DrawCentered(HDC hdc, PCWSTR Image, PCWSTR Element, const RECT &rcSlot) const
+    {
+        SIZE Size;
+        RECT rc;
+
+        if (m_Engine->ElementSize(m_Style, Image, Element, m_Dpi, &Size) != S_OK)
+            return;
+        SetRect(&rc, (rcSlot.left + rcSlot.right - Size.cx) / 2, (rcSlot.top + rcSlot.bottom - Size.cy) / 2,
+                (rcSlot.left + rcSlot.right - Size.cx) / 2 + Size.cx, (rcSlot.top + rcSlot.bottom - Size.cy) / 2 + Size.cy);
+        DrawElementAt(hdc, Image, Element, rc);
+    }
+
+    INT RadioSize() const
+    {
+        return ElementExtent(L"widgets/radiobutton", L"hint-size", 16, 16).cx;
+    }
+
+    VOID DrawRadio(HDC hdc, INT X, INT CenterY, BOOL bChecked, BOOL bHot, BOOL bPressed) const
+    {
+        INT Size = RadioSize();
+        RECT rc = { X, CenterY - Size / 2, X + Size, CenterY - Size / 2 + Size };
+
+        if (!bPressed)
+            DrawCentered(hdc, L"widgets/radiobutton", L"shadow", rc);
+        DrawCentered(hdc, L"widgets/radiobutton", L"normal", rc);
+        if (bChecked || bPressed)
+            DrawCentered(hdc, L"widgets/radiobutton", L"checked", rc);
+        if (bHot)
+            DrawCentered(hdc, L"widgets/radiobutton", L"hover", rc);
+        if (bChecked)
+            DrawCentered(hdc, L"widgets/radiobutton", L"symbol", rc);
+    }
+
     VOID DrawProgress(HDC hdc, const RECT &rc, INT Value, INT Maximum) const
     {
         SIZE Bar = ElementExtent(L"widgets/bar_meter_horizontal", L"hint-bar-size", 6, 6);
@@ -664,3 +697,4 @@ public:
 };
 
 CPlasmaApplet *PlasmaNotifications_Create(VOID);
+CPlasmaApplet *PlasmaAudio_Create(VOID);

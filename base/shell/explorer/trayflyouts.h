@@ -20,6 +20,9 @@ HWND TrayMedia_FindSession(BOOL *pbPlaying);
 VOID TrayNetwork_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
 VOID TrayBluetooth_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
 VOID TrayMixer_Open(IN const RECT *prcAnchor);
+BOOL TrayAudio_RequestVolume(IN LPCWSTR pszDeviceId, IN INT nPercent, IN INT nMute);
+BOOL TrayAudio_RequestPending(VOID);
+BOOL TrayAudio_SetDefaultDevice(IN LPCWSTR pszDeviceId, IN BOOL bCapture);
 VOID TrayPower_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
 
 VOID TrayNotifications_Add(IN HWND hWndOwner, IN UINT uID, IN LPCWSTR pszApp,

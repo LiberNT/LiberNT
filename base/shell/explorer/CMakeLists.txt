@@ -10,6 +10,7 @@ list(APPEND SOURCE
     explorer.cpp
     kickoff.cpp
     notifyiconscust.cpp
+    plasmaaudio.cpp
     plasmaclock.cpp
     plasmanotify.cpp
     plasmastyle.cpp
