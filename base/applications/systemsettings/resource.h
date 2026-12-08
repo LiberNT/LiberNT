@@ -312,6 +312,11 @@
 #define IDS_MODE                       400
 #define IDS_MODE_DESC                  401
 #define IDS_MODE_KEYWORDS              402
+#define IDS_THEME                      933
+#define IDS_THEME_DESC                 934
+#define IDS_THEME_KEYWORDS             926
+#define IDS_THEME_LIBERNT              927
+#define IDS_THEME_CLASSIC              928
 #define IDS_LIGHT                      403
 #define IDS_DARK                       404
 #define IDS_TRANSPARENCY               405

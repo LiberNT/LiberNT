@@ -2333,6 +2333,45 @@ public:
 };
 
 static int
+ChooseSettingRow(LPCWSTR uri, LPCWSTR title, LPCWSTR option)
+{
+    DumpHost host;
+    const PageInfo *pages;
+    UINT count, i;
+
+    pages = PageTable(&count);
+    for (i = 0; i < count; i++)
+    {
+        PageBuilder page(&host, std::wstring(), false);
+
+        std::wstring uris = pages[i].Uri ? std::wstring(L";") + pages[i].Uri + L";" : std::wstring();
+
+        if (!pages[i].Build || !StrStrIW(uris.c_str(), (std::wstring(L";") + uri + L";").c_str()) ||
+            !PageAvailable(&pages[i]))
+            continue;
+        pages[i].Build(page);
+        for (const SettingGroup &group : page.Groups)
+        {
+            for (const SettingRow &row : group.Rows)
+            {
+                if (row.Kind != RowKind::Choice || row.Title != title || !row.Change)
+                    continue;
+                for (size_t option_index = 0; option_index < row.Options.size(); option_index++)
+                {
+                    if (row.Options[option_index] == option)
+                    {
+                        row.Change((int)option_index);
+                        return 0;
+                    }
+                }
+                return 2;
+            }
+        }
+    }
+    return 1;
+}
+
+static int
 DumpSettingRows(VOID)
 {
     DumpHost host;
@@ -2427,6 +2466,12 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         {
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
             failures = DumpDefaultApp(argv[3], argc >= 5 && !lstrcmpiW(argv[4], L"set"));
+            CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"settings-choose") && argc >= 6)
+        {
+            CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+            failures = ChooseSettingRow(argv[3], argv[4], argv[5]);
             CoUninitialize();
         }
         else

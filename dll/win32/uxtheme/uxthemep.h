@@ -47,22 +47,6 @@ HRESULT UXTHEME_LoadImage(HTHEME hTheme, int part_id, int state_id, const RECT *
                           HBITMAP *bitmap, RECT *bitmap_rect, BOOL *has_alpha,
                           BOOL *has_default_transparent_colour, int *image_dpi);
 
-HRESULT MSSTYLES_ReferenceTheme(PTHEME_FILE tf);
-void MSSTYLES_ParseThemeIni(PTHEME_FILE tf);
-#ifdef ENABLE_PNG_SUPPORT
-EXTERN_C
-BOOL
-MSSTYLES_TryLoadPng(
-    _In_ HINSTANCE hTheme,
-    _In_ LPCWSTR szFile,
-    _In_ LPCWSTR type,
-    _Out_ HBITMAP *phBitmap);
-EXTERN_C
-BOOL
-prepare_png_alpha(
-    _In_ HBITMAP png,
-    _Out_ BOOL* hasAlpha);
-#endif /* ENABLE_PNG_SUPPORT */
 /* The window context stores data for the window needed through the life of the window */
 typedef struct _WND_DATA
 {

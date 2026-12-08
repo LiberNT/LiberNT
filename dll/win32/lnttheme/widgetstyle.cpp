@@ -1,0 +1,642 @@
+/*
+ * PROJECT:     LiberNT theme engine
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Visual style parts drawn by the active KDE widget style (Breeze or a Kvantum theme)
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include "lntthemep.h"
+#include "breeze.h"
+
+#include <uxtheme.h>
+#include <vssym32.h>
+
+#include <cmath>
+
+struct _LNT_WIDGET_STYLE
+{
+    bool Breeze;
+    HLNTCOLORS Colors;
+    LntTheme::BreezePalette Palette;
+    HLNTWIDGETS Kvantum;
+};
+
+using namespace LntTheme;
+
+namespace
+{
+
+struct WidgetPart
+{
+    std::string Control;
+    std::string State;
+    PCWSTR KvantumSection;
+    PCWSTR KvantumState;
+    int TrueSize;
+    int TextRole;
+};
+
+const char *
+CheckState(int StateId)
+{
+    static const char *const States[] = { "normal", "hot", "hot-pressed", "disabled" };
+
+    return States[(StateId - 1) % 4];
+}
+
+bool
+FindPart(const LNT_MSSTYLES_PART *Part, WidgetPart &Result)
+{
+    int StateId;
+
+    if (!Part || !Part->ClassName)
+        return false;
+    StateId = Part->StateId;
+    Result.KvantumSection = NULL;
+    Result.KvantumState = NULL;
+    Result.TrueSize = 0;
+    Result.TextRole = BreezeWindowText;
+    if (!lstrcmpiW(Part->ClassName, L"BUTTON"))
+    {
+        switch (Part->PartId)
+        {
+            case BP_PUSHBUTTON:
+            {
+                static const char *const States[] = { "normal", "hot", "hot-pressed", "disabled", "default", "default" };
+                static const PCWSTR Kvantum[] = { L"normal", L"focused", L"pressed", L"disabled", L"normal", L"normal" };
+
+                if (StateId < PBS_NORMAL || StateId > PBS_DEFAULTED_ANIMATING)
+                    return false;
+                Result.Control = "button";
+                Result.State = States[StateId - 1];
+                Result.KvantumSection = L"PanelButtonCommand";
+                Result.KvantumState = Kvantum[StateId - 1];
+                Result.TextRole = BreezeButtonText;
+                return true;
+            }
+            case BP_RADIOBUTTON:
+                if (StateId < RBS_UNCHECKEDNORMAL || StateId > RBS_CHECKEDDISABLED)
+                    return false;
+                Result.Control = "radio";
+                Result.State = std::string(StateId >= RBS_CHECKEDNORMAL ? "checked-" : "") + CheckState(StateId);
+                Result.TrueSize = 20;
+                return true;
+            case BP_CHECKBOX:
+                if (StateId < CBS_UNCHECKEDNORMAL || StateId > CBS_EXCLUDEDDISABLED)
+                    return false;
+                Result.Control = "checkbox";
+                Result.State = std::string(StateId >= CBS_CHECKEDNORMAL && StateId <= CBS_CHECKEDDISABLED ? "checked-"
+                                           : StateId >= CBS_MIXEDNORMAL && StateId <= CBS_MIXEDDISABLED   ? "mixed-"
+                                                                                                          : "") +
+                               CheckState(StateId);
+                Result.TrueSize = 20;
+                return true;
+            case BP_GROUPBOX:
+                if (StateId != GBS_NORMAL && StateId != GBS_DISABLED && StateId != 0)
+                    return false;
+                Result.Control = "groupbox";
+                Result.State = StateId == GBS_DISABLED ? "disabled" : "normal";
+                return true;
+        }
+        return false;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"EDIT"))
+    {
+        Result.TextRole = BreezeText;
+        switch (Part->PartId)
+        {
+            case EP_EDITTEXT:
+            {
+                static const char *const States[] = { "normal", "hot", "normal", "disabled", "focus", "normal", "normal", "normal" };
+
+                if (StateId < ETS_NORMAL || StateId > ETS_CUEBANNER)
+                    return false;
+                Result.Control = "lineedit";
+                Result.State = States[StateId - 1];
+                return true;
+            }
+            case EP_BACKGROUND:
+            case EP_BACKGROUNDWITHBORDER:
+                Result.Control = "base";
+                Result.State = StateId == ETS_DISABLED ? "disabled" : "normal";
+                return true;
+            case EP_EDITBORDER_NOSCROLL:
+            case EP_EDITBORDER_HSCROLL:
+            case EP_EDITBORDER_VSCROLL:
+            case EP_EDITBORDER_HVSCROLL:
+            {
+                static const char *const States[] = { "normal", "hot", "focus", "disabled" };
+
+                if (StateId < EPSN_NORMAL || StateId > EPSN_DISABLED)
+                    return false;
+                Result.Control = "lineedit";
+                Result.State = States[StateId - 1];
+                return true;
+            }
+        }
+        return false;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"WINDOW"))
+    {
+        bool Inactive = StateId == 2 || StateId == 3;
+
+        Result.TextRole = -1;
+        switch (Part->PartId)
+        {
+            case WP_CAPTION:
+            case WP_SMALLCAPTION:
+            case WP_MINCAPTION:
+            case WP_SMALLMINCAPTION:
+            case WP_MAXCAPTION:
+            case WP_SMALLMAXCAPTION:
+                Result.Control = "titlebar";
+                Result.State = Inactive ? "inactive" : "active";
+                return true;
+            case WP_FRAMELEFT:
+            case WP_FRAMERIGHT:
+            case WP_FRAMEBOTTOM:
+            case WP_SMALLFRAMELEFT:
+            case WP_SMALLFRAMERIGHT:
+            case WP_SMALLFRAMEBOTTOM:
+                Result.Control = "frameborder";
+                Result.State = StateId == FS_INACTIVE ? "inactive" : "active";
+                return true;
+            case WP_CLOSEBUTTON:
+            case WP_SMALLCLOSEBUTTON:
+            case WP_MAXBUTTON:
+            case WP_MINBUTTON:
+            case WP_RESTOREBUTTON:
+            case WP_HELPBUTTON:
+            {
+                static const char *const States[] = { "normal", "hot", "hot-pressed", "disabled" };
+                const char *Type = Part->PartId == WP_MAXBUTTON       ? "maximize"
+                                   : Part->PartId == WP_MINBUTTON     ? "minimize"
+                                   : Part->PartId == WP_RESTOREBUTTON ? "restore"
+                                   : Part->PartId == WP_HELPBUTTON    ? "help"
+                                                                      : "close";
+
+                if (StateId < 1 || StateId > 8)
+                    return false;
+                Result.Control = "decobutton";
+                Result.State = std::string(Type) + "-" + States[(StateId - 1) % 4] + (StateId > 4 ? "-inactive" : "");
+                return true;
+            }
+        }
+        return false;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"COMBOBOX"))
+    {
+        static const char *const States[] = { "normal", "hot", "hot-pressed", "disabled" };
+
+        if (StateId < 1 || StateId > 4)
+            StateId = 1;
+        switch (Part->PartId)
+        {
+            case CP_READONLY:
+                Result.Control = "button";
+                Result.State = States[StateId - 1];
+                Result.TextRole = BreezeButtonText;
+                return true;
+            case CP_BORDER:
+            {
+                static const char *const Border[] = { "normal", "hot", "focus", "disabled" };
+
+                Result.Control = "lineedit";
+                Result.State = Border[StateId - 1];
+                Result.TextRole = BreezeText;
+                return true;
+            }
+            case CP_DROPDOWNBUTTON:
+            case CP_DROPDOWNBUTTONRIGHT:
+            case CP_DROPDOWNBUTTONLEFT:
+                Result.Control = "arrow";
+                Result.State = std::string("down-button-") + (StateId == 2 ? "hot" : StateId == 4 ? "disabled" : "normal");
+                return true;
+            case CP_BACKGROUND:
+                Result.Control = "base";
+                Result.State = StateId == 4 ? "disabled" : "normal";
+                return true;
+            case CP_TRANSPARENTBACKGROUND:
+                Result.Control = "none";
+                Result.State = "normal";
+                return true;
+        }
+        return false;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"SPIN"))
+    {
+        static const char *const Directions[] = { "up", "down", "right", "left" };
+
+        if (Part->PartId < SPNP_UP || Part->PartId > SPNP_DOWNHORZ || StateId < 1 || StateId > 4)
+            return false;
+        Result.Control = "arrow";
+        Result.State = std::string(Directions[Part->PartId - 1]) + "-button-" +
+                       (StateId == 2 || StateId == 3 ? "hot" : StateId == 4 ? "disabled" : "normal");
+        return true;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"HEADER"))
+    {
+        Result.TextRole = BreezeButtonText;
+        if (Part->PartId == HP_HEADERSORTARROW)
+        {
+            Result.Control = "arrow";
+            Result.State = StateId == HSAS_SORTEDDOWN ? "down-button-normal" : "up-button-normal";
+            return true;
+        }
+        if (Part->PartId == 0 || Part->PartId > HP_HEADERITEMRIGHT)
+        {
+            Result.Control = "base";
+            Result.State = "normal";
+            return Part->PartId == 0;
+        }
+        Result.Control = "header";
+        Result.State = (StateId == HIS_HOT || StateId == HIS_SORTEDHOT || StateId == HIS_ICONHOT || StateId == HIS_ICONSORTEDHOT)
+                           ? "hot"
+                       : (StateId == HIS_PRESSED || StateId == HIS_SORTEDPRESSED || StateId == HIS_ICONPRESSED)
+                           ? "pressed"
+                           : "normal";
+        if (Part->PartId == HP_HEADERITEMRIGHT)
+            Result.State += "-last";
+        return true;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"TOOLTIP"))
+    {
+        if (Part->PartId != TTP_STANDARD && Part->PartId != TTP_STANDARDTITLE)
+            return false;
+        Result.Control = "tooltip";
+        Result.State = "normal";
+        Result.TextRole = BreezeToolTipText;
+        return true;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"MENU"))
+    {
+        switch (Part->PartId)
+        {
+            case MENU_POPUPBACKGROUND:
+                Result.Control = "framebackground";
+                Result.State = "normal";
+                return true;
+            case MENU_POPUPBORDERS:
+                Result.Control = "menuframe";
+                Result.State = "normal";
+                return true;
+            case MENU_POPUPITEM:
+                Result.Control = "menuitem";
+                Result.State = StateId == MPI_HOT ? "hot" : StateId == MPI_DISABLED || StateId == MPI_DISABLEDHOT ? "disabled" : "normal";
+                return true;
+            case MENU_POPUPSEPARATOR:
+                Result.Control = "separator";
+                Result.State = "normal";
+                return true;
+            case MENU_POPUPSUBMENU:
+                Result.Control = "arrow";
+                Result.State = StateId == MSM_DISABLED ? "right-disabled" : "right-normal";
+                return true;
+            case MENU_POPUPGUTTER:
+            case MENU_POPUPCHECKBACKGROUND:
+                Result.Control = "none";
+                Result.State = "normal";
+                return true;
+            case MENU_BARBACKGROUND:
+                Result.Control = "framebackground";
+                Result.State = "normal";
+                return true;
+            case MENU_BARITEM:
+                Result.Control = "menuitem";
+                Result.State = StateId == MBI_HOT ? "hot" : StateId == MBI_PUSHED ? "pressed" : "normal";
+                return true;
+        }
+        return false;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"LISTVIEW") || !lstrcmpiW(Part->ClassName, L"TREEVIEW"))
+    {
+        bool Tree = !lstrcmpiW(Part->ClassName, L"TREEVIEW");
+
+        Result.TextRole = BreezeText;
+        if ((!Tree && Part->PartId == LVP_LISTITEM) || (Tree && Part->PartId == TVP_TREEITEM))
+        {
+            static const char *const States[] = { "normal", "hot", "selected", "disabled", "selected-inactive", "selected-hot" };
+
+            if (StateId < 1 || StateId > 6)
+                return false;
+            Result.Control = "itemview";
+            Result.State = States[StateId - 1];
+            return true;
+        }
+        if (Tree && (Part->PartId == TVP_GLYPH || Part->PartId == TVP_HOTGLYPH))
+        {
+            Result.Control = "arrow";
+            Result.State = std::string(StateId == GLPS_OPENED ? "down-view-" : "right-view-") +
+                           (Part->PartId == TVP_HOTGLYPH ? "hot" : "normal");
+            return true;
+        }
+        return false;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"TRACKBAR"))
+    {
+        static const char *const States[] = { "normal", "hot", "hot-pressed", "focus", "disabled" };
+
+        switch (Part->PartId)
+        {
+            case TKP_TRACK:
+            case TKP_TRACKVERT:
+                Result.Control = "slidergroove";
+                Result.State = Part->PartId == TKP_TRACKVERT ? "vertical-normal" : "normal";
+                return true;
+            case TKP_TICS:
+            case TKP_TICSVERT:
+                Result.Control = "tick";
+                Result.State = "normal";
+                return true;
+        }
+        if (Part->PartId < TKP_THUMB || Part->PartId > TKP_THUMBRIGHT || StateId < TUS_NORMAL || StateId > TUS_DISABLED)
+            return false;
+        Result.Control = "sliderhandle";
+        Result.State = States[StateId - 1];
+        return true;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"SCROLLBAR"))
+    {
+        switch (Part->PartId)
+        {
+            case SBP_ARROWBTN:
+                Result.Control = "scrolltrack";
+                Result.State = ((StateId >= ABS_UPNORMAL && StateId <= ABS_DOWNDISABLED) ||
+                                StateId == ABS_UPHOVER || StateId == ABS_DOWNHOVER)
+                                   ? "vertical-normal"
+                                   : "normal";
+                return true;
+            case SBP_THUMBBTNHORZ:
+            case SBP_THUMBBTNVERT:
+            {
+                static const char *const States[] = { "normal", "hot", "hot", "disabled", "barhot" };
+
+                if (StateId < SCRBS_NORMAL || StateId > SCRBS_HOVER)
+                    return false;
+                Result.Control = "scrollthumb";
+                Result.State = std::string(Part->PartId == SBP_THUMBBTNVERT ? "vertical-" : "") + States[StateId - 1];
+                return true;
+            }
+            case SBP_LOWERTRACKHORZ:
+            case SBP_UPPERTRACKHORZ:
+            case SBP_LOWERTRACKVERT:
+            case SBP_UPPERTRACKVERT:
+                Result.Control = "scrolltrack";
+                Result.State = Part->PartId >= SBP_LOWERTRACKVERT ? "vertical-normal" : "normal";
+                return true;
+            case SBP_GRIPPERHORZ:
+            case SBP_GRIPPERVERT:
+                Result.Control = "none";
+                Result.State = "normal";
+                return true;
+            case SBP_SIZEBOX:
+            case SBP_SIZEBOXBKGND:
+                Result.Control = "base";
+                Result.State = "normal";
+                return true;
+        }
+        return false;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"PROGRESS"))
+    {
+        bool Vertical = Part->PartId % 2 == 0;
+
+        switch (Part->PartId)
+        {
+            case PP_BAR:
+            case PP_BARVERT:
+            case PP_TRANSPARENTBAR:
+            case PP_TRANSPARENTBARVERT:
+                Result.Control = "progressgroove";
+                break;
+            case PP_CHUNK:
+            case PP_CHUNKVERT:
+            case PP_FILL:
+            case PP_FILLVERT:
+                Result.Control = "progresscontents";
+                break;
+            default:
+                Result.Control = "none";
+                break;
+        }
+        Result.State = Vertical ? "vertical-normal" : "normal";
+        return true;
+    }
+    if (!lstrcmpiW(Part->ClassName, L"TAB"))
+    {
+        static const char *const States[] = { "normal", "hot", "selected", "disabled", "selected" };
+        static const char *const Positions[] = { "middle", "first", "last", "only" };
+
+        switch (Part->PartId)
+        {
+            case TABP_PANE:
+                Result.Control = "tabpane";
+                Result.State = "normal";
+                return true;
+            case TABP_BODY:
+                Result.Control = "framebackground";
+                Result.State = "normal";
+                return true;
+        }
+        if (Part->PartId < TABP_TABITEM || Part->PartId > TABP_TOPTABITEMBOTHEDGE || StateId < TIS_NORMAL ||
+            StateId > TIS_FOCUSED)
+            return false;
+        Result.Control = "tab";
+        Result.State = std::string(States[StateId - 1]) + "-" + Positions[(Part->PartId - 1) % 4];
+        return true;
+    }
+    return false;
+}
+
+double
+Scale(const LNT_MSSTYLES_PART *Part)
+{
+    return (Part->Dpi ? Part->Dpi : 96) / 96.0;
+}
+
+int
+Group(const WidgetPart &Entry)
+{
+    return Entry.State.find("disabled") != std::string::npos ? BreezeGroupDisabled : BreezeGroupActive;
+}
+
+}
+
+extern "C" HRESULT WINAPI
+LntThemeOpenActiveWidgetStyle(HLNTWIDGETSTYLE *Style)
+{
+    if (!Style)
+        return E_INVALIDARG;
+    *Style = NULL;
+    try
+    {
+        std::unique_ptr<_LNT_WIDGET_STYLE> Result(new _LNT_WIDGET_STYLE());
+        std::wstring Name;
+        HRESULT Status;
+
+        Result->Breeze = false;
+        Result->Colors = NULL;
+        Result->Kvantum = NULL;
+        Status = LntThemeOpenActiveWidgets(&Result->Kvantum);
+        if (Status == S_OK)
+        {
+            *Style = Result.release();
+            return S_OK;
+        }
+        if (!ReadSelection(LNT_THEME_VALUE_WIDGETSTYLE, Name) || _wcsicmp(Name.c_str(), L"Breeze"))
+            return S_FALSE;
+        if (LntThemeLoadActiveColorScheme(&Result->Colors) != S_OK)
+            Result->Colors = CreateColorScheme(Config());
+        if (!Result->Colors)
+            return E_OUTOFMEMORY;
+        MakeBreezePalette(Result->Colors, Result->Palette);
+        Result->Breeze = true;
+        *Style = Result.release();
+        return S_OK;
+    }
+    catch (const std::bad_alloc &)
+    {
+        return E_OUTOFMEMORY;
+    }
+    catch (...)
+    {
+        return E_FAIL;
+    }
+}
+
+extern "C" VOID WINAPI
+LntThemeCloseWidgetStyle(HLNTWIDGETSTYLE Style)
+{
+    if (!Style)
+        return;
+    LntThemeCloseWidgets(Style->Kvantum);
+    LntThemeCloseColorScheme(Style->Colors);
+    delete Style;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeDrawWidgetPart(HLNTWIDGETSTYLE Style, HDC Dc, const LNT_MSSTYLES_PART *Part, const RECT *Rect,
+                       const RECT *Clip)
+{
+    WidgetPart Entry;
+
+    if (!Style || !Dc || !Rect)
+        return E_INVALIDARG;
+    if (!FindPart(Part, Entry))
+        return S_FALSE;
+    try
+    {
+        RECT Target = *Rect;
+        HRGN OldClip = NULL;
+        int HadClip = -1;
+        BOOL Drawn;
+
+        if (!Style->Breeze)
+        {
+            if (!Entry.KvantumSection)
+                return S_FALSE;
+            return LntThemeDrawWidget(Style->Kvantum, Dc, Rect, Entry.KvantumSection, Entry.KvantumState, 0,
+                                      Part->Dpi ? Part->Dpi : 96);
+        }
+        if (Entry.TrueSize)
+        {
+            int Size = (int)std::lround(Entry.TrueSize * Scale(Part));
+
+            Target.left = Rect->left + (Rect->right - Rect->left - Size) / 2;
+            Target.top = Rect->top + (Rect->bottom - Rect->top - Size) / 2;
+            Target.right = Target.left + Size;
+            Target.bottom = Target.top + Size;
+        }
+        if (Target.right <= Target.left || Target.bottom <= Target.top)
+            return S_OK;
+        Pixels Image = {};
+        if (!RenderBreezeControl(Style->Palette, Entry.Control, Entry.State, Target.right - Target.left,
+                                 Target.bottom - Target.top, Scale(Part), Image))
+            return S_FALSE;
+        if (Clip)
+        {
+            OldClip = CreateRectRgn(0, 0, 1, 1);
+            HadClip = GetClipRgn(Dc, OldClip);
+            IntersectClipRect(Dc, Clip->left, Clip->top, Clip->right, Clip->bottom);
+        }
+        Drawn = BlendPixels(Dc, Target.left, Target.top, Image);
+        if (Clip)
+        {
+            SelectClipRgn(Dc, HadClip == 1 ? OldClip : NULL);
+            DeleteObject(OldClip);
+        }
+        return Drawn ? S_OK : E_FAIL;
+    }
+    catch (const std::bad_alloc &)
+    {
+        return E_OUTOFMEMORY;
+    }
+    catch (...)
+    {
+        return E_FAIL;
+    }
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetWidgetPartColor(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part, INT PropertyId, COLORREF *Color)
+{
+    WidgetPart Entry;
+
+    if (!Style || !Color)
+        return E_INVALIDARG;
+    if ((PropertyId != TMT_TEXTCOLOR && PropertyId != TMT_BORDERCOLOR) || !FindPart(Part, Entry))
+        return S_FALSE;
+    if (PropertyId == TMT_BORDERCOLOR)
+    {
+        if (!Style->Breeze || Entry.Control != "frameborder")
+            return S_FALSE;
+        *Color = ToColorRef(Mix(Style->Palette.Title[Entry.State == "inactive" ? 1 : 0],
+                                Style->Palette.Roles[BreezeGroupActive][BreezeText], Style->Palette.FrameContrast));
+        return S_OK;
+    }
+    if (!Style->Breeze)
+    {
+        if (!Entry.KvantumSection)
+            return S_FALSE;
+        return LntThemeGetWidgetTextColor(Style->Kvantum, Entry.KvantumSection, Entry.KvantumState, 0, Color);
+    }
+    if (Entry.TextRole < 0)
+        *Color = ToColorRef(Style->Palette.TitleText[Entry.State.find("inactive") != std::string::npos ? 1 : 0]);
+    else
+        *Color = ToColorRef(Style->Palette.Roles[Group(Entry)][Entry.TextRole]);
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetWidgetPartSize(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part, INT ThemeSize, SIZE *Size)
+{
+    WidgetPart Entry;
+
+    if (!Style || !Size)
+        return E_INVALIDARG;
+    if (!Style->Breeze || !FindPart(Part, Entry) || !Entry.TrueSize)
+        return S_FALSE;
+    Size->cx = Size->cy = (LONG)std::lround(Entry.TrueSize * Scale(Part));
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeIsWidgetPartTransparent(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part)
+{
+    WidgetPart Entry;
+
+    if (!Style)
+        return E_INVALIDARG;
+    if (!Style->Breeze || !FindPart(Part, Entry))
+        return E_NOTIMPL;
+    if (Entry.Control == "progressgroove" || Entry.Control == "progresscontents" || Entry.Control == "slidergroove" ||
+        Entry.Control == "sliderhandle" || Entry.Control == "decobutton" || Entry.Control == "arrow" ||
+        Entry.Control == "itemview" || Entry.Control == "menuitem" || Entry.Control == "none")
+        return S_OK;
+    if (Entry.Control == "groupbox" || Entry.Control == "base" || Entry.Control == "framebackground" ||
+        Entry.Control == "scrolltrack" || Entry.Control == "scrollthumb" || Entry.Control == "tick" ||
+        Entry.Control == "titlebar" || Entry.Control == "frameborder" || Entry.Control == "header" ||
+        Entry.Control == "tooltip" || Entry.Control == "menuframe")
+        return S_FALSE;
+    return E_NOTIMPL;
+}

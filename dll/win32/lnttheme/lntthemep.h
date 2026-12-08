@@ -31,6 +31,8 @@ struct Color
 };
 
 Color MakeColor(int R, int G, int B);
+Color Quantize(const Color &Value);
+int To8Bit(double Value);
 COLORREF ToColorRef(const Color &Value);
 std::string ToHexName(const Color &Value);
 double Luma(const Color &Value);
@@ -45,6 +47,8 @@ std::wstring Utf8ToWide(const std::string &Text);
 bool ReadWholeFile(const std::wstring &Path, std::string &Data);
 bool FileExists(const std::wstring &Path);
 bool Gunzip(const std::string &Compressed, std::string &Data);
+std::vector<std::wstring> ThemeRoots(VOID);
+bool ReadSelection(PCWSTR Value, std::wstring &Name);
 
 class Config
 {
