@@ -456,6 +456,7 @@ static void queue_object(struct asf_parser_stream *stream, const BYTE *data, DWO
     buffer->delta = stream->props->kind != ASF_STREAM_AUDIO && !key_frame;
     buffer->discontinuity = stream->discontinuity;
     stream->discontinuity = FALSE;
+    /* TODO: duration of video objects without a sample duration payload extension */
     if (!has_duration && stream->props->kind == ASF_STREAM_AUDIO && stream->audio_bytes_per_sec)
     {
         duration_ms = (DWORD)(size * (UINT64)1000 / stream->audio_bytes_per_sec);
