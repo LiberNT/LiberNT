@@ -86,7 +86,6 @@ static BOOL is_builtin_class( const WCHAR *name )
     {
         L"IME",
         L"MDIClient",
-        L"Scrollbar",
     };
 
     int min = 0, max = ARRAYSIZE(classesW) - 1;
