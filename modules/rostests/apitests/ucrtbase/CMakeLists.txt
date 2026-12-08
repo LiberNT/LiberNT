@@ -310,6 +310,10 @@ list(APPEND SOURCE
     stdio_open_close.c
     stdio_file_management.c
     stdio_stream_state.c
+    tempname_mktemp.c
+    tempname_wmktemp.c
+    tempname_tempnam.c
+    tempname_tmpnam.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c

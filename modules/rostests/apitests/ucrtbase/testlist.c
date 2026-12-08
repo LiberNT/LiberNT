@@ -25,6 +25,10 @@ extern void func_stdio_file_reopen(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
 extern void func_stdio_stream_state(void);
+extern void func_tempname_mktemp(void);
+extern void func_tempname_wmktemp(void);
+extern void func_tempname_tempnam(void);
+extern void func_tempname_tmpnam(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_wformat_out(void);
@@ -709,6 +713,10 @@ const struct test winetest_testlist[] =
     { "stdio_open_close", func_stdio_open_close },
     { "stdio_file_management", func_stdio_file_management },
     { "stdio_stream_state", func_stdio_stream_state },
+    { "tempname_mktemp", func_tempname_mktemp },
+    { "tempname_wmktemp", func_tempname_wmktemp },
+    { "tempname_tempnam", func_tempname_tempnam },
+    { "tempname_tmpnam", func_tempname_tmpnam },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "stdio_wformat_out", func_stdio_wformat_out },
