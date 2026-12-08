@@ -867,7 +867,10 @@ static void test_sync_reader_selection(IWMSyncReader *reader)
 
     hr = IWMSyncReader_GetNextSample(reader, 2, &sample, &pts, &duration, &flags, NULL, NULL);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        INSSBuffer_Release(sample);
+    }
 
     for (;;)
     {
@@ -887,8 +890,11 @@ static void test_sync_reader_selection(IWMSyncReader *reader)
     hr = IWMSyncReader_GetNextSample(reader, 0, &sample, &pts, &duration,
             &flags, NULL, &stream_numbers[0]);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    ok(stream_numbers[0] == 2, "Got stream number %u.\n", stream_numbers[0]);
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        ok(stream_numbers[0] == 2, "Got stream number %u.\n", stream_numbers[0]);
+        INSSBuffer_Release(sample);
+    }
 
     for (;;)
     {
@@ -942,7 +948,10 @@ static void test_sync_reader_compressed(IWMSyncReader *reader)
 
     hr = IWMSyncReader_GetNextSample(reader, 0, &sample, &pts, &duration, &flags, NULL, &stream_number);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        INSSBuffer_Release(sample);
+    }
 
     for (;;)
     {
@@ -1348,18 +1357,27 @@ static void test_sync_reader_streaming(void)
 
     hr = IWMSyncReader_GetNextSample(reader, stream_numbers[0], &sample, &pts, &duration, &flags, NULL, NULL);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        INSSBuffer_Release(sample);
+    }
 
     hr = IWMSyncReader_GetNextSample(reader, 0, &sample, &pts, &duration, &flags, NULL, NULL);
     ok(hr == E_INVALIDARG, "Got hr %#lx.\n", hr);
 
     hr = IWMSyncReader_GetNextSample(reader, 0, &sample, &pts, &duration, &flags, &output_number, NULL);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        INSSBuffer_Release(sample);
+    }
 
     hr = IWMSyncReader_GetNextSample(reader, 0, &sample, &pts, &duration, &flags, NULL, &stream_number);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        INSSBuffer_Release(sample);
+    }
 
     for (;;)
     {
@@ -4133,16 +4151,22 @@ static void test_sync_reader_allocator(void)
     hr = IWMSyncReader2_GetNextSample(reader, stream_num, &sample, &pts, &duration, &flags,
             &output_num, &stream_num);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    ok(sample->lpVtbl == &buffer_vtbl, "Buffer vtbl didn't match.\n");
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        ok(sample->lpVtbl == &buffer_vtbl, "Buffer vtbl didn't match.\n");
+        INSSBuffer_Release(sample);
+    }
 
     hr = IWMSyncReader2_GetStreamNumberForOutput(reader, 1, &stream_num);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
     hr = IWMSyncReader2_GetNextSample(reader, stream_num, &sample, &pts, &duration, &flags,
             &output_num, &stream_num);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    ok(sample->lpVtbl == &buffer_vtbl, "Buffer vtbl didn't match.\n");
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        ok(sample->lpVtbl == &buffer_vtbl, "Buffer vtbl didn't match.\n");
+        INSSBuffer_Release(sample);
+    }
 
     callback.allocated_samples = false;
     callback.allocated_compressed_samples = false;
@@ -4155,8 +4179,11 @@ static void test_sync_reader_allocator(void)
     hr = IWMSyncReader2_GetNextSample(reader, stream_num, &sample, &pts, &duration, &flags,
             &output_num, &stream_num);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    ok(sample->lpVtbl != &buffer_vtbl, "Unexpected buffer vtbl.\n");
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        ok(sample->lpVtbl != &buffer_vtbl, "Unexpected buffer vtbl.\n");
+        INSSBuffer_Release(sample);
+    }
 
 
     /* cannot change or remove allocators after they've been used */
@@ -4184,18 +4211,24 @@ static void test_sync_reader_allocator(void)
     hr = IWMSyncReader2_GetNextSample(reader, stream_num, &sample, &pts, &duration, &flags,
             &output_num, &stream_num);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    todo_wine
-    ok(sample->lpVtbl == &buffer_vtbl, "Buffer vtbl didn't match.\n");
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        todo_wine
+        ok(sample->lpVtbl == &buffer_vtbl, "Buffer vtbl didn't match.\n");
+        INSSBuffer_Release(sample);
+    }
 
     hr = IWMSyncReader2_GetStreamNumberForOutput(reader, 0, &stream_num);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
     hr = IWMSyncReader2_GetNextSample(reader, stream_num, &sample, &pts, &duration, &flags,
             &output_num, &stream_num);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
-    todo_wine
-    ok(sample->lpVtbl == &buffer_vtbl, "Unexpected buffer vtbl.\n");
-    INSSBuffer_Release(sample);
+    if (hr == S_OK)
+    {
+        todo_wine
+        ok(sample->lpVtbl == &buffer_vtbl, "Unexpected buffer vtbl.\n");
+        INSSBuffer_Release(sample);
+    }
 
     callback.allocated_samples = false;
     callback.allocated_compressed_samples = false;
