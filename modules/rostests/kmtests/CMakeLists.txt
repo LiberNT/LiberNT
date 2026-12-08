@@ -747,6 +747,7 @@ list(APPEND KMTEST_SOURCE
     ntos_ke/KeWaitTerminate_user.c
     ntos_io/IoFilterRequirements_user.c
     ntos_io/IoRemoveChild_user.c
+    ntos_io/IoClassRemove_user.c
     ntos_io/IoRemoveUnload_user.c
     ntos_io/IoSwDeviceInUse_user.c
     ntos_io/IoCreateFile_user.c
@@ -825,6 +826,8 @@ configure_file(ntos_io/kmtest_filterreq.inf kmtest_filterreq.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_filterreq.inf")
 configure_file(ntos_io/kmtest_remchild.inf kmtest_remchild.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_remchild.inf")
+configure_file(ntos_io/kmtest_mouremove.inf kmtest_mouremove.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_mouremove.inf")
 configure_file(ntos_io/kmtest_rmunload.inf kmtest_rmunload.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_rmunload.inf")
 configure_file(ntos_io/kmtest_swdinuse.inf kmtest_swdinuse.inf COPYONLY)
@@ -853,6 +856,7 @@ add_dependencies(kmtest_drivers
     iohelper_drv
     ioi8042startinformation_drv
     ioreadwrite_drv
+    ioclassremove_drv
     ioremovechild_drv
     ioremoveunload_drv
     ioswdeviceinuse_drv
