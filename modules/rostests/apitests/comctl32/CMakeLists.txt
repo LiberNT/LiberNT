@@ -23,6 +23,7 @@ list(APPEND SOURCE
     propsheet.c
     PropSheetRecalc.c
     PropSheetTitle.c
+    ScrollBarControl.c
     TabControlKeys.c
     StatusBarResize.c
     SysLinkIdealSize.c

@@ -32,6 +32,7 @@ list(APPEND SOURCE
     ${COMCTL32_COMMON_DIR}/progress.c
     ${COMCTL32_COMMON_DIR}/propsheet.c
     ${COMCTL32_COMMON_DIR}/rebar.c
+    scrollbar.c
     ${COMCTL32_COMMON_DIR}/smoothscroll.c
     static.c
     ${COMCTL32_COMMON_DIR}/status.c
