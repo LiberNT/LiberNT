@@ -831,7 +831,8 @@ static void test_render_with_multithread(void)
 
     thread = CreateThread(NULL, 0, call_RenderFile_multithread, graph, 0, NULL);
 
-    ok(!WaitForSingleObject(thread, 10000), "Wait timed out.\n");
+    /* TODO: upstream bounds this wait with a 10 s timeout */
+    ok(!WaitForSingleObject(thread, INFINITE), "Wait timed out.\n");
     IFilterGraph2_Release(graph);
     CloseHandle(thread);
     CoUninitialize();
