@@ -487,39 +487,96 @@ DwmFrameBlendPixel(ULONG *Pixel, ULONG Rgb, ULONG Cover)
     *Pixel = Result;
 }
 
+static ULONG
+DwmFrameScaleCover(ULONG Cover, const DWM_WIN *Window)
+{
+    if ((Window->LayerFlags & DWM_LWA_ALPHA) && Cover != 0)
+        Cover = (Cover * Window->Alpha + 127) / 255;
+    return Cover;
+}
+
+VOID
+DwmFrameOutlineSpans(const DWM_WIN *Window, LONG OriginX, LONG OriginY, DWM_FRAME_SPAN_PROC Proc, PVOID Context)
+{
+    LONG Left = Window->x - OriginX, Top = Window->y - OriginY;
+    LONG Radius = (LONG)min(Window->CornerRadius, (ULONG)min(Window->cx / 2, Window->cy / 2));
+    LONG Row, Column, RunStart;
+    ULONG Cover, RunCover;
+
+    if (Window->cx <= 0 || Window->cy <= 0)
+        return;
+    for (Row = -1; Row <= Window->cy; ++Row)
+    {
+        if (Row >= Radius && Row < Window->cy - Radius)
+        {
+            if (Row != Radius)
+                continue;
+            Cover = DwmFrameScaleCover(DwmFrameOutlineCoverage(-1, Row, Window->cx, Window->cy, Radius), Window);
+            if (Cover != 0)
+                Proc(Left - 1, Top + Radius, Left, Top + Window->cy - Radius, Cover, Context);
+            Cover = DwmFrameScaleCover(DwmFrameOutlineCoverage(Window->cx, Row, Window->cx, Window->cy, Radius),
+                                       Window);
+            if (Cover != 0)
+                Proc(Left + Window->cx, Top + Radius, Left + Window->cx + 1, Top + Window->cy - Radius, Cover, Context);
+            continue;
+        }
+        RunStart = -1;
+        RunCover = 0;
+        for (Column = -1; Column <= Window->cx; ++Column)
+        {
+            if (Row >= 0 && Row < Window->cy && Column >= Radius && Column < Window->cx - Radius)
+                Cover = 0;
+            else
+                Cover = DwmFrameScaleCover(DwmFrameOutlineCoverage(Column, Row, Window->cx, Window->cy, Radius),
+                                           Window);
+            if (Cover == RunCover)
+                continue;
+            if (RunCover != 0)
+                Proc(Left + RunStart, Top + Row, Left + Column, Top + Row + 1, RunCover, Context);
+            RunStart = Column;
+            RunCover = Cover;
+        }
+        if (RunCover != 0)
+            Proc(Left + RunStart, Top + Row, Left + Window->cx + 1, Top + Row + 1, RunCover, Context);
+    }
+}
+
+typedef struct _DWM_FRAME_BLEND
+{
+    ULONG *Pixels;
+    LONG Width;
+    LONG Height;
+    RECT Clip;
+    ULONG Rgb;
+} DWM_FRAME_BLEND;
+
+static VOID
+DwmFrameBlendSpan(LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Cover, PVOID Context)
+{
+    DWM_FRAME_BLEND *Blend = (DWM_FRAME_BLEND *)Context;
+    LONG X0 = max(max(Left, Blend->Clip.left), 0), X1 = min(min(Right, Blend->Clip.right), Blend->Width);
+    LONG Y0 = max(max(Top, Blend->Clip.top), 0), Y1 = min(min(Bottom, Blend->Clip.bottom), Blend->Height);
+    LONG X, Y;
+
+    for (Y = Y0; Y < Y1; ++Y)
+    {
+        for (X = X0; X < X1; ++X)
+            DwmFrameBlendPixel(&Blend->Pixels[(SIZE_T)Y * Blend->Width + X], Blend->Rgb, Cover);
+    }
+}
+
 VOID
 DwmFrameBlendOutline(ULONG *Pixels, LONG Width, LONG Height, const RECT *Clip, LONG OriginX, LONG OriginY,
                      const DWM_WIN *Window, ULONG Rgb)
 {
-    LONG Left = Window->x - OriginX, Top = Window->y - OriginY;
-    LONG Radius = (LONG)min(Window->CornerRadius, (ULONG)min(Window->cx / 2, Window->cy / 2));
-    LONG X0 = max(max(Left - 1, Clip->left), 0), X1 = min(min(Left + Window->cx + 1, Clip->right), Width);
-    LONG Y0 = max(max(Top - 1, Clip->top), 0), Y1 = min(min(Top + Window->cy + 1, Clip->bottom), Height);
-    LONG X, Y;
+    DWM_FRAME_BLEND Blend;
 
-    if (Pixels == NULL || Window->cx <= 0 || Window->cy <= 0)
+    if (Pixels == NULL)
         return;
-    for (Y = Y0; Y < Y1; ++Y)
-    {
-        LONG Row = Y - Top;
-
-        for (X = X0; X < X1; ++X)
-        {
-            LONG Column = X - Left;
-            ULONG Cover;
-
-            if (Row >= Radius && Row < Window->cy - Radius && Column >= 0 && Column < Window->cx)
-            {
-                X = Left + Window->cx - 1;
-                continue;
-            }
-            if (Row >= 0 && Row < Window->cy && Column >= Radius && Column < Window->cx - Radius)
-                continue;
-            Cover = DwmFrameOutlineCoverage(Column, Row, Window->cx, Window->cy, Radius);
-            if ((Window->LayerFlags & DWM_LWA_ALPHA) && Cover != 0)
-                Cover = (Cover * Window->Alpha + 127) / 255;
-            if (Cover != 0)
-                DwmFrameBlendPixel(&Pixels[(SIZE_T)Y * Width + X], Rgb, Cover);
-        }
-    }
+    Blend.Pixels = Pixels;
+    Blend.Width = Width;
+    Blend.Height = Height;
+    Blend.Clip = *Clip;
+    Blend.Rgb = Rgb;
+    DwmFrameOutlineSpans(Window, OriginX, OriginY, DwmFrameBlendSpan, &Blend);
 }

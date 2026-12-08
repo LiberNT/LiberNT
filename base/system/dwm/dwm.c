@@ -16,6 +16,7 @@
 
 #include "backdrop.h"
 #include "dxsurface.h"
+#include "framebuttons.h"
 #include "gpucomp.h"
 #include "gpupointer.h"
 #include "gpuretry.h"
@@ -417,6 +418,26 @@ DwmPointerUpdate(HDC hdcScreen, const DWM_FRAME_HEADER *Frame)
         DwmPointerRect(&g_pointer.Rect, Frame->PointerX, Frame->PointerY, g_pointer.HotX, g_pointer.HotY,
                        g_pointer.Width, g_pointer.Height);
     return ImageChanged || !EqualRect(&g_pointer.Rect, &g_pointer.Drawn);
+}
+
+static BOOL
+DwmGpuFrameOutline(const DWM_WIN *w)
+{
+    DWM_WIN AnimatedWindow;
+    ULONG Rgb;
+
+    if (!DwmFrameOutlineColor(w, &Rgb))
+        return TRUE;
+    if (w->AnimFlags != 0)
+    {
+        AnimatedWindow = *w;
+        AnimatedWindow.x = w->AnimX;
+        AnimatedWindow.y = w->AnimY;
+        AnimatedWindow.cx = w->AnimCx;
+        AnimatedWindow.cy = w->AnimCy;
+        w = &AnimatedWindow;
+    }
+    return DwmGpuComposeOutline(w, g_originX, g_originY, Rgb);
 }
 
 static BOOL
@@ -1480,6 +1501,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
                         if (!DwmGpuComposeCaptureBackdrop(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
                             !DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
+                            !DwmGpuFrameOutline(&wins[i]) ||
                             !DwmGpuComposeBlurWindow(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
                             !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY) ||
                             !DwmGpuComposeWindowExtendedButtons(&wins[i], g_originX, g_originY) ||

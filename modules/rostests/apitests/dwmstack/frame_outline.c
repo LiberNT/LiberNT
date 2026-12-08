@@ -132,8 +132,105 @@ TestColor(VOID)
     RegCloseKey(Key);
 }
 
+#define SPAN_LIMIT 4096
+
+typedef struct _SPAN_GRID
+{
+    LONG Left, Top, Width, Height;
+    ULONG Cover[96 * 96];
+    ULONG Hits[96 * 96];
+    ULONG Count;
+    BOOL Straight[4];
+    LONG Cx, Cy, Radius;
+} SPAN_GRID;
+
+static VOID
+CollectSpan(LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Cover, PVOID Context)
+{
+    SPAN_GRID *Grid = (SPAN_GRID *)Context;
+
+    Grid->Count++;
+    if (Left == Grid->Left - 1 && Right == Grid->Left && Top == Grid->Top + Grid->Radius &&
+        Bottom == Grid->Top + Grid->Cy - Grid->Radius)
+        Grid->Straight[0] = TRUE;
+    if (Left == Grid->Left + Grid->Cx && Right == Grid->Left + Grid->Cx + 1 && Top == Grid->Top + Grid->Radius &&
+        Bottom == Grid->Top + Grid->Cy - Grid->Radius)
+        Grid->Straight[1] = TRUE;
+    if (Top == Grid->Top - 1 && Bottom == Grid->Top && Left <= Grid->Left + Grid->Radius &&
+        Right >= Grid->Left + Grid->Cx - Grid->Radius)
+        Grid->Straight[2] = TRUE;
+    if (Top == Grid->Top + Grid->Cy && Bottom == Grid->Top + Grid->Cy + 1 && Left <= Grid->Left + Grid->Radius &&
+        Right >= Grid->Left + Grid->Cx - Grid->Radius)
+        Grid->Straight[3] = TRUE;
+    for (LONG Y = Top; Y < Bottom; Y++)
+    {
+        for (LONG X = Left; X < Right; X++)
+        {
+            if (X < 0 || Y < 0 || X >= Grid->Width || Y >= Grid->Height)
+                continue;
+            Grid->Cover[Y * Grid->Width + X] = Cover;
+            Grid->Hits[Y * Grid->Width + X]++;
+        }
+    }
+}
+
+static VOID
+TestSpans(LONG Cx, LONG Cy, ULONG Radius, ULONG Alpha)
+{
+    static SPAN_GRID Grid;
+    DWM_WIN Window;
+    LONG Clamped = (LONG)min(Radius, (ULONG)min(Cx / 2, Cy / 2));
+    ULONG Mismatch = 0, Twice = 0;
+
+    ZeroMemory(&Grid, sizeof(Grid));
+    ZeroMemory(&Window, sizeof(Window));
+    Grid.Width = Grid.Height = 96;
+    Grid.Left = 20;
+    Grid.Top = 10;
+    Grid.Cx = Cx;
+    Grid.Cy = Cy;
+    Grid.Radius = Clamped;
+    Window.x = 120;
+    Window.y = 110;
+    Window.cx = Cx;
+    Window.cy = Cy;
+    Window.CornerRadius = Radius;
+    if (Alpha != 255)
+    {
+        Window.LayerFlags = DWM_LWA_ALPHA;
+        Window.Alpha = (BYTE)Alpha;
+    }
+    DwmFrameOutlineSpans(&Window, 100, 100, CollectSpan, &Grid);
+    for (LONG Y = -1; Y <= Cy; Y++)
+    {
+        for (LONG X = -1; X <= Cx; X++)
+        {
+            ULONG Expected = DwmFrameOutlineCoverage(X, Y, Cx, Cy, Clamped);
+            SIZE_T Index = (SIZE_T)(Grid.Top + Y) * Grid.Width + Grid.Left + X;
+
+            if (Expected != 0 && Alpha != 255)
+                Expected = (Expected * Alpha + 127) / 255;
+            Mismatch += Grid.Cover[Index] != Expected;
+            Twice += Grid.Hits[Index] > 1;
+        }
+    }
+    ok(Mismatch == 0, "%ldx%ld radius %lu alpha %lu: %lu outline pixels differ from the per-pixel coverage\n", Cx, Cy,
+       Radius, Alpha, Mismatch);
+    ok(Twice == 0, "%ldx%ld radius %lu: %lu outline pixels are drawn more than once\n", Cx, Cy, Radius, Twice);
+    ok((Cy <= 2 * Clamped || (Grid.Straight[0] && Grid.Straight[1])) &&
+           (Cx <= 2 * Clamped || (Grid.Straight[2] && Grid.Straight[3])),
+       "%ldx%ld radius %lu: a straight edge is not one span (%d %d %d %d)\n", Cx, Cy, Radius, Grid.Straight[0],
+       Grid.Straight[1], Grid.Straight[2], Grid.Straight[3]);
+    ok(Grid.Count <= 4 + 4 * (ULONG)(Clamped + 1) * 3, "%ldx%ld radius %lu: the outline takes %lu spans\n", Cx, Cy,
+       Radius, Grid.Count);
+}
+
 START_TEST(frame_outline)
 {
+    TestSpans(60, 40, 0, 255);
+    TestSpans(60, 40, 8, 255);
+    TestSpans(60, 40, 12, 128);
+    TestSpans(10, 10, 8, 255);
     TestCoverage();
     TestBlend();
     TestColor();
