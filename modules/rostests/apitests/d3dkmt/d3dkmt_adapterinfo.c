@@ -1018,7 +1018,8 @@ static void Test_PostDevice(PFND3DKMT_QUERYADAPTERINFO pfn)
         ok(PostCount == 0, "no full display adapter, yet %lu adapters report PostDevice\n", PostCount);
         return;
     }
-    ok(PostCount == 1, "%lu full display adapters, %lu report PostDevice\n", FullDisplayCount, PostCount);
+    /* The firmware display may belong to the display-only Basic Display adapter, which reports no PostDevice. */
+    ok(PostCount <= 1, "%lu full display adapters, %lu report PostDevice\n", FullDisplayCount, PostCount);
 }
 
 START_TEST(D3dkmtAdapterInfo)

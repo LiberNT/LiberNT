@@ -4071,6 +4071,7 @@ DxgkpQueryAdapterInfoCaptured(
             if ((UINT)DriverName.Version >= NUM_KMTUMDVERSIONS)
                 DXGKP_QUERY_RETURN(STATUS_INVALID_PARAMETER);
 
+            /* TODO: report the paired render adapter's user-mode driver once devices created on a display-only adapter run on that render adapter */
             if (Adapter->MiniportContext != NULL &&
                 (Adapter->MiniportContext->IsDisplayOnlyDriver ||
                  Adapter->MiniportContext->IsBasicDisplayFallback))
