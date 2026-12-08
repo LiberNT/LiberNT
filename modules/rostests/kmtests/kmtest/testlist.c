@@ -38,6 +38,7 @@ KMT_TESTFUNC Test_HidPDescription;
 KMT_TESTFUNC Test_IoAddDeviceUnload;
 KMT_TESTFUNC Test_IoFilterMessages;
 KMT_TESTFUNC Test_IoFilterRequirements;
+KMT_TESTFUNC Test_IoFilterReregister;
 KMT_TESTFUNC Test_IoCreateFile;
 KMT_TESTFUNC Test_IoI8042StartInformation;
 KMT_TESTFUNC Test_IoDeviceObject;
@@ -161,6 +162,7 @@ const KMT_TEST TestList[] =
     { "IoAddDeviceUnload",            Test_IoAddDeviceUnload },
     { "IoFilterMessages",             Test_IoFilterMessages },
     { "IoFilterRequirements",         Test_IoFilterRequirements },
+    { "IoFilterReregister",           Test_IoFilterReregister },
     { "IoCreateFile",                 Test_IoCreateFile },
     { "IoI8042StartInformation",      Test_IoI8042StartInformation },
     { "IoDeviceObject",               Test_IoDeviceObject },
