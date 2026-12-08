@@ -78,6 +78,8 @@ BOOL DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
                           LONG Radius, BOOL Active, ULONG WideOpacity,
                           ULONG TightOpacity, ULONG WindowAlpha);
 
+BOOL DwmGpuComposeOutline(const struct _DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb);
+
 /* TRUE when the frame's copies of new client publications have completed on
  * the GPU, so they may be acknowledged before the frame is presented. */
 BOOL DwmGpuComposeClientCopiesRetired(void);
