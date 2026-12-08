@@ -3014,6 +3014,27 @@ static void TestNewHijriCalendarMetadata(void)
     }
 }
 
+static void TestSudaneseAlternateWeekdays(void)
+{
+    static const SYSTEMTIME Date = {1900, 4, 0, 30};
+    static const WCHAR LunarMonday[] = L"\x0627\x0644\x0625\x062b\x0646\x064a\x0646";
+    static const WCHAR GregorianMonday[] = L"\x0627\x0644\x0627\x062b\x0646\x064a\x0646";
+    static const WCHAR *const Pictures[] = {L"ddd", L"dddd"};
+    WCHAR Text[32];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Pictures); ++i)
+    {
+        Size = GetDateFormatEx(L"ar-SD", DATE_USE_ALT_CALENDAR, &Date, Pictures[i], Text, ARRAYSIZE(Text), NULL);
+        ok(Size == ARRAYSIZE(LunarMonday) && !lstrcmpW(Text, LunarMonday),
+           "Sudanese alternate weekday %u returned %d and %ls.\n", i, Size, Size > 0 ? Text : L"");
+        Size = GetDateFormatEx(L"ar-SD", 0, &Date, Pictures[i], Text, ARRAYSIZE(Text), NULL);
+        ok(Size == ARRAYSIZE(GregorianMonday) && !lstrcmpW(Text, GregorianMonday),
+           "Sudanese Gregorian weekday %u returned %d and %ls.\n", i, Size, Size > 0 ? Text : L"");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3076,6 +3097,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestSudaneseAlternateWeekdays();
     TestNewHijriCalendarMetadata();
     TestUSGregorianAlternateLocales();
     TestKurdishPersianCalendarAvailability();
