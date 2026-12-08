@@ -979,6 +979,7 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     static ULONGLONG s_MirroredFrame = MAXULONGLONG;
     LARGE_INTEGER Timeout;
     NTSTATUS Status;
+    PKEVENT Event;
     LONG Target;
     PDC pdc;
     BOOL Screen;
@@ -1000,12 +1001,16 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
         (s_MirroredFrame == g_DwmFrameIssued && InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE))
         return;
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Event = g_ScreenReadEvent;
+    ASSERT(Event != NULL);
     Target = InterlockedIncrement(&g_ScreenReadRequest);
     IntCompositionDwmWake();
     Timeout.QuadPart = -100 * 10000LL;
     for (;;)
     {
-        KeClearEvent(g_ScreenReadEvent);
+        ASSERT(g_ScreenReadEvent == Event);
+        KeClearEvent(Event);
         if ((LONG)(g_ScreenReadServed - Target) >= 0)
         {
             s_MirroredFrame = g_DwmFrameIssued;
@@ -1014,7 +1019,7 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
         if (!g_DwmAttached || !g_DwmScreenMirror)
             return;
         /* The timeout only recovers a wakeup another reader's clear consumed. */
-        Status = KeWaitForSingleObject(g_ScreenReadEvent, Executive, KernelMode, FALSE, &Timeout);
+        Status = KeWaitForSingleObject(Event, Executive, KernelMode, FALSE, &Timeout);
         ASSERT(Status == STATUS_SUCCESS || Status == STATUS_TIMEOUT);
         DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
     }
@@ -4752,6 +4757,7 @@ IntCompositionDwmTeardown(VOID)
     g_DwmOutputOccluded = FALSE;
     IntCompositionUpdateCursorSuppression(FALSE);
     g_DwmScreenMirror = FALSE;
+    ASSERT(!g_DwmAttached);
     if (g_ScreenReadEvent != NULL)
         KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
     IntCompositionWakeFlushWaiters();
