@@ -36,6 +36,7 @@ list(APPEND SOURCE
     dialogs/view.cpp
     CDropTargetHelper.cpp
     CExtractIcon.cpp
+    classicicons.cpp
     CRecycleBinCleaner.cpp
     folders.cpp
     iconcache.cpp

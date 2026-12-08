@@ -207,13 +207,14 @@ private:
     void CycleFocus();
     void SavePlacement();
     void ExtendFrame();
+    void UpdateWindowIcon();
     void RefreshGlyphs();
     void PaintBackground(HDC dc);
     void FitCommandBar(int width);
     void UpdateViewToggles();
     int CaptionButtonsWidth();
     BOOL ClientCaption();
-    int TabStripHeight() const { return Scale(40); }
+    int TabStripHeight() const { return m_Styled ? Scale(40) : 0; }
     int AddressBottom() const { return TabStripHeight() + Scale(48); }
     int CommandBottom() const { return AddressBottom() + Scale(48); }
 
@@ -221,6 +222,7 @@ private:
     CabinetTab m_Tabs[CABINET_MAX_TABS];
     int m_TabCount;
     int m_ActiveTab;
+    BOOL m_Styled;
     CCabinetTabBand *m_TabBand;
     CCabinetAddressBand *m_AddressBand;
     CCabinetSearchBox *m_SearchBox;

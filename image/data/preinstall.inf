@@ -64,7 +64,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","LOCALAPPDAT
 
 ; For "Internet Browser" icon.
 ; CLSID_Internet == {871C5380-42A0-1069-A2EA-08002B30309D}
-HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}",,,"Internet Browser"
+HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}",,,"Simple Web Browser"
 HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}","InfoTip",0x00020000,"@%SystemRoot%\system32\ieframe.dll,-881"
 HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}","LocalizedString",0x00020000,"@%SystemRoot%\system32\ieframe.dll,-880"
 HKCR,"CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}\DefaultIcon",,0x00020000,"%SystemRoot%\system32\shell32.dll,-512"

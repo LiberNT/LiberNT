@@ -379,6 +379,18 @@ fail:
     return NULL;
 }
 
+static BOOL s_ClassicIcons;
+
+static UINT
+SIC_ExtractIcon(LPCWSTR file, INT index, INT cx, INT cy, HICON *icon)
+{
+    INT classic = s_ClassicIcons ? SHELL32_ClassicIconIndex(file, index) : 0;
+
+    if (classic)
+        return PrivateExtractIconsW(swShell32Name, classic, cx, cy, icon, NULL, 1, LR_COPYFROMRESOURCE);
+    return PrivateExtractIconsW(file, index, cx, cy, icon, NULL, 1, LR_COPYFROMRESOURCE);
+}
+
 static HICON
 SIC_LoadSizedIcon(
     _In_ LPCWSTR sSourceFile,
@@ -394,7 +406,7 @@ SIC_LoadSizedIcon(
     if (!wcscmp(sSourceFile, L"*"))
         hIcon = ImageList_GetIcon(hList, dwSourceIndex, ILD_NORMAL);
     else
-        PrivateExtractIconsW(sSourceFile, dwSourceIndex, cx, cy, &hIcon, NULL, 1, LR_COPYFROMRESOURCE);
+        SIC_ExtractIcon(sSourceFile, dwSourceIndex, cx, cy, &hIcon);
     if (hIcon && (dwFlags & GIL_FORSHORTCUT))
     {
         hShortcut = SIC_OverlayShortcutImage(hIcon, hList);
@@ -421,6 +433,50 @@ SIC_AppendSizedIcon(
     if (hIcon)
         DestroyIcon(hIcon);
     return index;
+}
+
+static VOID
+SIC_ReplaceSizedIcon(HIMAGELIST hList, const SIC_ENTRY *entry)
+{
+    HICON hIcon = hList ? SIC_LoadSizedIcon(entry->sSourceFile, (INT)entry->dwSourceIndex, entry->dwFlags, hList) : NULL;
+
+    if (!hIcon)
+        return;
+    ImageList_ReplaceIcon(hList, entry->dwListIndex, hIcon);
+    DestroyIcon(hIcon);
+}
+
+static VOID
+SIC_ReplaceIcons(BOOL derived)
+{
+    for (INT i = 0; i < DPA_GetPtrCount(sic_hdpa); i++)
+    {
+        const SIC_ENTRY *entry = (const SIC_ENTRY *)DPA_FastGetPtr(sic_hdpa, i);
+
+        if (derived != !wcscmp(entry->sSourceFile, L"*") ||
+            (!derived && !SHELL32_ClassicIconIndex(entry->sSourceFile, (INT)entry->dwSourceIndex)))
+        {
+            continue;
+        }
+        SIC_ReplaceSizedIcon(ShellSmallIconList, entry);
+        SIC_ReplaceSizedIcon(ShellBigIconList, entry);
+        SIC_ReplaceSizedIcon(ShellExtraLargeIconList, entry);
+        SIC_ReplaceSizedIcon(ShellJumboIconList, entry);
+        for (ViewIconList *list = s_ViewIconLists; list; list = list->next)
+            SIC_ReplaceSizedIcon(list->icons, entry);
+    }
+}
+
+static VOID
+SIC_SyncTheme(VOID)
+{
+    BOOL classic = SHELL32_UsesClassicIcons();
+
+    if (classic == s_ClassicIcons || !sic_hdpa)
+        return;
+    s_ClassicIcons = classic;
+    SIC_ReplaceIcons(FALSE);
+    SIC_ReplaceIcons(TRUE);
 }
 
 static BOOL
@@ -533,10 +589,8 @@ static INT SIC_LoadIcon (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags)
     }
     else
     {
-        PrivateExtractIconsW(sSourceFile, dwSourceIndex, ShellLargeIconSize, ShellLargeIconSize,
-                             &hiconLarge, NULL, 1, LR_COPYFROMRESOURCE);
-        PrivateExtractIconsW(sSourceFile, dwSourceIndex, ShellSmallIconSize, ShellSmallIconSize,
-                             &hiconSmall, NULL, 1, LR_COPYFROMRESOURCE);
+        SIC_ExtractIcon(sSourceFile, dwSourceIndex, ShellLargeIconSize, ShellLargeIconSize, &hiconLarge);
+        SIC_ExtractIcon(sSourceFile, dwSourceIndex, ShellSmallIconSize, ShellSmallIconSize, &hiconSmall);
     }
 
     if (!hiconLarge || !hiconSmall)
@@ -609,6 +663,7 @@ INT SIC_GetIconIndex (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags )
         return INVALID_INDEX;
 
     EnterCriticalSection(&SHELL32_SicCS);
+    SIC_SyncTheme();
 
     if (NULL != DPA_GetPtr (sic_hdpa, 0))
     {
@@ -739,6 +794,15 @@ end:
 
     state = InterlockedCompareExchange(&s_IconCacheState, result ? SicReady : SicEmpty, SicInitializing);
     return state == SicInitializing && result;
+}
+
+VOID SIC_ThemeChanged(VOID)
+{
+    if (ReadAcquire(&s_IconCacheState) != SicReady)
+        return;
+    EnterCriticalSection(&SHELL32_SicCS);
+    SIC_SyncTheme();
+    LeaveCriticalSection(&SHELL32_SicCS);
 }
 
 /*************************************************************************

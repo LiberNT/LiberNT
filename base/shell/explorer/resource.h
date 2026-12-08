@@ -86,6 +86,11 @@
 #define IDI_FLU_SPK2_LIGHT         1311
 #define IDI_FLU_SPKMUTE_LIGHT      1312
 #define IDI_FLU_SPK3_LIGHT         1313
+#define IDI_FLU_SPK0_CLASSIC       2309
+#define IDI_FLU_SPK1_CLASSIC       2310
+#define IDI_FLU_SPK2_CLASSIC       2311
+#define IDI_FLU_SPKMUTE_CLASSIC    2312
+#define IDI_FLU_SPK3_CLASSIC       2313
 #define IDI_FLU_WIFIWARN_LIGHT     1354
 #define IDI_FLU_BATT0        355
 #define IDI_FLU_BATT1        356
