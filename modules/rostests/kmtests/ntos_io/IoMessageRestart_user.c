@@ -447,15 +447,18 @@ CheckTableTail(
     }
 }
 
-/* Disables and enables the xHCI controller of the test VM, so it is never part of a sweep */
-START_TEST(IoMessageRestart)
+/* Disables and enables the controller: it starts again on the messages it had, so none of them leaked */
+static
+VOID
+CheckRestartKeepsMessages(
+    _In_ PCWSTR HardwareId)
 {
     WCHAR InstanceId[MAX_DEVICE_ID_LEN];
     ALLOCATION Before, After;
     ULONG Index, Problem;
     BOOLEAN Started;
 
-    if (skip(FindController(XHCI_ID, InstanceId, RTL_NUMBER_OF(InstanceId)), "No QEMU xHCI controller\n"))
+    if (skip(FindController(HardwareId, InstanceId, RTL_NUMBER_OF(InstanceId)), "No %ls controller\n", HardwareId))
         return;
 
     ReadAllocation(InstanceId, &Before);
@@ -473,6 +476,18 @@ START_TEST(IoMessageRestart)
         ok(After.Vector[Index] == Before.Vector[Index], "message %lu is 0x%lx after the restart, 0x%lx before\n",
            Index, After.Vector[Index], Before.Vector[Index]);
     }
+}
+
+/* The xHCI controller of the test VM, so it is never part of a sweep */
+START_TEST(IoMessageRestart)
+{
+    CheckRestartKeepsMessages(XHCI_ID);
+}
+
+/* An NEC xHCI controller without MSI-X, whose messages are one MSI block */
+START_TEST(IoMessageRestartBlock)
+{
+    CheckRestartKeepsMessages(NEC_XHCI_ID);
 }
 
 /* The adapter's driver starts late in the boot; the test waits for it, not for anything it checks */
