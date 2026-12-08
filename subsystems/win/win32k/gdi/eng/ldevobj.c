@@ -833,6 +833,7 @@ LDEVOBJ_bProbeAndCaptureDevmode(
     ULONG i;
     ULONG ulVirtualWidth = 0, ulVirtualHeight = 0;
     BOOL bResult = TRUE;
+    BOOL bOrientation = FALSE;
     NTSTATUS Status;
 
     if (!LDEVOBJ_bBuildDevmodeList(pGraphicsDevice))
@@ -864,6 +865,11 @@ LDEVOBJ_bProbeAndCaptureDevmode(
             dmSearch.dmDisplayFrequency = RequestedMode->dmDisplayFrequency;
         if (RequestedMode->dmFields & DM_POSITION)
             dmSearch.dmPosition = RequestedMode->dmPosition;
+        if (RequestedMode->dmFields & DM_DISPLAYORIENTATION)
+        {
+            dmSearch.dmDisplayOrientation = RequestedMode->dmDisplayOrientation;
+            bOrientation = TRUE;
+        }
 
         if ((RequestedMode->dmFields & (DM_PANNINGWIDTH | DM_PANNINGHEIGHT)) == (DM_PANNINGWIDTH | DM_PANNINGHEIGHT) &&
             RequestedMode->dmPanningWidth != 0 && RequestedMode->dmPanningHeight != 0 &&
@@ -945,6 +951,9 @@ LDEVOBJ_bProbeAndCaptureDevmode(
         if (pdmCurrent->dmPelsHeight != dmSearch.dmPelsHeight)
             continue;
         if (pdmCurrent->dmDisplayFrequency != dmSearch.dmDisplayFrequency)
+            continue;
+        /* TODO: no display driver lists rotated modes yet, so every rotation is refused */
+        if (bOrientation && pdmCurrent->dmDisplayOrientation != dmSearch.dmDisplayOrientation)
             continue;
 
         pdmSelected = pdmCurrent;
