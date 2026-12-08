@@ -1522,6 +1522,32 @@ static void TestEnglishGregorianEraLabels(void)
     }
 }
 
+static void TestLocalizedGregorianEraLabels(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ko-KR", CAL_SERASTRING, L"\xc11c\xae30"},
+        {L"ko-KR", CAL_SABBREVERASTRING, L"\xc11c\xae30"},
+        {L"ru-RU", CAL_SERASTRING, L"\x043d\x0430\x0448\x0430 \x044d\x0440\x0430"},
+    };
+    unsigned int i;
+    WCHAR Value[32];
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_GREGORIAN, NULL, Cases[i].Type,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Localized Gregorian label %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1584,6 +1610,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestLocalizedGregorianEraLabels();
     TestEnglishGregorianEraLabels();
     TestEnglishGregorianEraPictures();
     TestCalendarEraLabels();
