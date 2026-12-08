@@ -403,6 +403,7 @@ search_lfind.c
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    time_asctime.c
     filetime_utime.c
     filetime_wutime.c
     filetime_futime.c
