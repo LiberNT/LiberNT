@@ -7088,13 +7088,8 @@ DxgkGetDeviceState(
     switch (pData->StateType)
     {
         case D3DKMT_DEVICESTATE_EXECUTION:
-            if (!DxgkpAdapterSupportsRender(Adapter))
-                Status = STATUS_NOT_SUPPORTED;
-            else
-            {
-                pData->ExecutionState = InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ? (D3DKMT_DEVICEEXECUTION_STATE)InterlockedCompareExchange(&Device->ExecutionState, 0, 0) : (Adapter->State == DxgkAdapterStateStarted && InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) != 0 && InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0 ? D3DKMT_DEVICEEXECUTION_ACTIVE : D3DKMT_DEVICEEXECUTION_STOPPED);
-                Status = STATUS_SUCCESS;
-            }
+            pData->ExecutionState = InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE ? (D3DKMT_DEVICEEXECUTION_STATE)InterlockedCompareExchange(&Device->ExecutionState, 0, 0) : (Adapter->State == DxgkAdapterStateStarted && InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) != 0 && InterlockedCompareExchange(&Device->Destroying, 0, 0) == 0 ? D3DKMT_DEVICEEXECUTION_ACTIVE : D3DKMT_DEVICEEXECUTION_STOPPED);
+            Status = STATUS_SUCCESS;
             break;
 
         case D3DKMT_DEVICESTATE_RESET:
@@ -7772,6 +7767,15 @@ DxgkpQueryStatisticsVidPnSource(
     NTSTATUS Status;
 
     PAGED_CODE();
+
+    if (Adapter->NumberOfVideoPresentSources == 0)
+    {
+        /* TODO: source ids other than 0 on an adapter without outputs (INFO_NEEDED) */
+        if (VidPnSourceId != 0)
+            return STATUS_INVALID_PARAMETER;
+        RtlZeroMemory(Information, sizeof(*Information));
+        return STATUS_SUCCESS;
+    }
 
     Status = DxgkPresentQueryVidPnSourceStats(Adapter, VidPnSourceId, &Frame, &Queued);
     if (!NT_SUCCESS(Status))
