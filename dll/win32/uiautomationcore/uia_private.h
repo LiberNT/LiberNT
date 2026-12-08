@@ -48,6 +48,9 @@ enum uia_prop_type {
  * returns a property or there are no more providers to query.
  */
 enum uia_node_prov_type {
+#ifdef __REACTOS__
+    PROV_TYPE_ANNOTATION,
+#endif
     PROV_TYPE_OVERRIDE,
     PROV_TYPE_MAIN,
     PROV_TYPE_NONCLIENT,
@@ -274,6 +277,10 @@ void uia_provider_thread_remove_node(HUIANODE node);
 LRESULT uia_lresult_from_node(HUIANODE huianode);
 HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL root_acc_known,
         BOOL is_root_acc, IRawElementProviderSimple **elprov);
+#ifdef __REACTOS__
+HRESULT uia_get_provider_identity(IRawElementProviderSimple *elprov, BYTE **identity, DWORD *identity_len);
+HRESULT create_annotation_provider(BYTE *identity, DWORD identity_len, IRawElementProviderSimple **elprov);
+#endif
 
 /* uia_utils.c */
 HRESULT register_interface_in_git(IUnknown *iface, REFIID riid, DWORD *ret_cookie);

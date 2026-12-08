@@ -688,6 +688,44 @@ static HRESULT create_uia_node(struct uia_node **out_node, int node_flags)
 }
 
 static BOOL is_nested_node_provider(IWineUiaProvider *iface);
+#ifdef __REACTOS__
+static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov, int prov_type);
+
+/* A main provider with an identity gets an annotation provider in front of it. */
+static HRESULT uia_node_add_annotation_provider(struct uia_node *node)
+{
+    IRawElementProviderSimple *annotation;
+    DWORD identity_len = 0;
+    BYTE *identity = NULL;
+    HRESULT hr;
+
+    if (node->prov[PROV_TYPE_ANNOTATION] || !node->prov[PROV_TYPE_MAIN])
+        return S_OK;
+
+    /* TODO: the identity of a main provider living in another thread or process is not asked for */
+    if (is_nested_node_provider(node->prov[PROV_TYPE_MAIN]))
+        return S_OK;
+
+    hr = uia_get_provider_identity(impl_from_IWineUiaProvider(node->prov[PROV_TYPE_MAIN])->elprov, &identity,
+            &identity_len);
+    if (FAILED(hr))
+        return hr;
+    if (!identity)
+        return S_OK;
+
+    hr = create_annotation_provider(identity, identity_len, &annotation);
+    if (FAILED(hr))
+    {
+        CoTaskMemFree(identity);
+        return hr;
+    }
+
+    hr = create_wine_uia_provider(node, annotation, PROV_TYPE_ANNOTATION);
+    IRawElementProviderSimple_Release(annotation);
+    return hr;
+}
+
+#endif
 static HRESULT prepare_uia_node(struct uia_node *node)
 {
     int i, prov_idx;
@@ -696,6 +734,12 @@ static HRESULT prepare_uia_node(struct uia_node *node)
     if (node->no_prepare)
         return S_OK;
 
+#ifdef __REACTOS__
+    hr = uia_node_add_annotation_provider(node);
+    if (FAILED(hr))
+        return hr;
+
+#endif
     /* Get the provider index for the provider that created the node. */
     for (i = prov_idx = 0; i < PROV_TYPE_COUNT; i++)
     {
@@ -1318,6 +1362,9 @@ static HRESULT bstrcat_realloc(BSTR *bstr, const WCHAR *cat_str)
 }
 
 static const WCHAR *prov_desc_type_str[] = {
+#ifdef __REACTOS__
+    L"Annotation",
+#endif
     L"Override",
     L"Main",
     L"Nonclient",
