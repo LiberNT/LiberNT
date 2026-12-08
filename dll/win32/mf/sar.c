@@ -107,6 +107,7 @@ struct audio_renderer
         GUID session_id;
     } stream_config;
     HANDLE buffer_ready_event;
+    LONG render_refs;
     MFWORKITEM_KEY buffer_ready_key;
     unsigned int frame_size;
     unsigned int queued_frames;
@@ -306,6 +307,22 @@ static void audio_renderer_release_audio_client(struct audio_renderer *renderer)
     renderer->end_pts = 0;
 }
 
+static void audio_renderer_free(struct audio_renderer *renderer)
+{
+    CloseHandle(renderer->buffer_ready_event);
+    DeleteCriticalSection(&renderer->cs);
+    free(renderer);
+}
+
+static void audio_renderer_release_render_ref(struct audio_renderer *renderer)
+{
+    ULONG refcount = InterlockedDecrement(&renderer->render_refs);
+
+    assert(refcount != ~0u);
+    if (!refcount)
+        audio_renderer_free(renderer);
+}
+
 static ULONG WINAPI audio_renderer_sink_Release(IMFMediaSink *iface)
 {
     struct audio_renderer *renderer = impl_from_IMFMediaSink(iface);
@@ -315,6 +332,10 @@ static ULONG WINAPI audio_renderer_sink_Release(IMFMediaSink *iface)
 
     if (!refcount)
     {
+        EnterCriticalSection(&renderer->cs);
+        renderer->flags |= SAR_SHUT_DOWN;
+        audio_renderer_release_audio_client(renderer);
+        LeaveCriticalSection(&renderer->cs);
         if (renderer->event_queue)
             IMFMediaEventQueue_Release(renderer->event_queue);
         if (renderer->stream_event_queue)
@@ -327,10 +348,7 @@ static ULONG WINAPI audio_renderer_sink_Release(IMFMediaSink *iface)
             IMFMediaType_Release(renderer->media_type);
         if (renderer->current_media_type)
             IMFMediaType_Release(renderer->current_media_type);
-        audio_renderer_release_audio_client(renderer);
-        CloseHandle(renderer->buffer_ready_event);
-        DeleteCriticalSection(&renderer->cs);
-        free(renderer);
+        audio_renderer_release_render_ref(renderer);
     }
 
     return refcount;
@@ -2333,13 +2351,22 @@ static HRESULT WINAPI audio_renderer_render_callback_QueryInterface(IMFAsyncCall
 static ULONG WINAPI audio_renderer_render_callback_AddRef(IMFAsyncCallback *iface)
 {
     struct audio_renderer *renderer = impl_from_render_callback_IMFAsyncCallback(iface);
-    return IMFMediaSink_AddRef(&renderer->IMFMediaSink_iface);
+    ULONG refcount = InterlockedIncrement(&renderer->render_refs);
+
+    assert(refcount > 1);
+    return refcount;
 }
 
 static ULONG WINAPI audio_renderer_render_callback_Release(IMFAsyncCallback *iface)
 {
     struct audio_renderer *renderer = impl_from_render_callback_IMFAsyncCallback(iface);
-    return IMFMediaSink_Release(&renderer->IMFMediaSink_iface);
+    ULONG refcount = InterlockedDecrement(&renderer->render_refs);
+
+    assert(refcount != ~0u);
+    if (!refcount)
+        audio_renderer_free(renderer);
+
+    return refcount;
 }
 
 static HRESULT WINAPI audio_renderer_render_callback_GetParameters(IMFAsyncCallback *iface, DWORD *flags, DWORD *queue)
@@ -2518,6 +2545,7 @@ static HRESULT sar_create_object(IMFAttributes *attributes, void *user_context, 
     renderer->refcount = 1;
     InitializeCriticalSection(&renderer->cs);
     renderer->buffer_ready_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    renderer->render_refs = 1;
     list_init(&renderer->queue);
 
     if (FAILED(hr = MFCreateEventQueue(&renderer->event_queue)))
