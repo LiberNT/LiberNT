@@ -129,6 +129,93 @@ KoRoundedIconSize(INT Size)
 
 typedef CWinTraits<WS_POPUP | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED> CKickoffTraits;
 
+static ULONGLONG
+KoRotl(ULONGLONG Value, INT Bits)
+{
+    return (Value << Bits) | (Value >> (64 - Bits));
+}
+
+static VOID
+KoSipRound(ULONGLONG *v)
+{
+    v[0] += v[1];
+    v[1] = KoRotl(v[1], 13);
+    v[1] ^= v[0];
+    v[0] = KoRotl(v[0], 32);
+    v[2] += v[3];
+    v[3] = KoRotl(v[3], 16);
+    v[3] ^= v[2];
+    v[0] += v[3];
+    v[3] = KoRotl(v[3], 21);
+    v[3] ^= v[0];
+    v[2] += v[1];
+    v[1] = KoRotl(v[1], 17);
+    v[1] ^= v[2];
+    v[2] = KoRotl(v[2], 32);
+}
+
+static ULONGLONG
+KoLoad64(const BYTE *p, SIZE_T Count)
+{
+    ULONGLONG Value = 0;
+
+    for (SIZE_T i = 0; i < Count; i++)
+        Value |= (ULONGLONG)p[i] << (8 * i);
+    return Value;
+}
+
+static ULONGLONG
+KoNameHash(PCWSTR Name)
+{
+    const BYTE *p = (const BYTE *)Name;
+    SIZE_T Length = wcslen(Name) * sizeof(WCHAR), Full = Length & ~(SIZE_T)7;
+    ULONGLONG v[4] = { 0x736f6d6570736575ULL, 0x646f72616e646f6dULL ^ Length, 0x6c7967656e657261ULL,
+                       0x7465646279746573ULL ^ Length };
+    ULONGLONG Last;
+
+    if (Length <= 8)
+    {
+        const ULONGLONG m = 0xc6a4a7935bd1e995ULL;
+        ULONGLONG h = Length * m, Tail = 0;
+
+        if (Full)
+        {
+            ULONGLONG k = KoLoad64(p, 8) * m;
+
+            k ^= k >> 47;
+            h ^= k * m;
+            h *= m;
+        }
+        for (SIZE_T i = Full; i < Length; i++)
+            Tail = (Tail << 8) | p[i];
+        if (Length > Full)
+        {
+            h ^= Tail;
+            h *= m;
+        }
+        h ^= h >> 47;
+        h *= m;
+        h ^= h >> 47;
+        return h;
+    }
+    for (SIZE_T i = 0; i < Full; i += 8)
+    {
+        ULONGLONG Block = KoLoad64(p + i, 8);
+
+        v[3] ^= Block;
+        KoSipRound(v);
+        v[0] ^= Block;
+    }
+    Last = ((ULONGLONG)Length << 56) | KoLoad64(p + Full, Length - Full);
+    v[3] ^= Last;
+    KoSipRound(v);
+    v[0] ^= Last;
+    v[2] ^= 0xff;
+    KoSipRound(v);
+    KoSipRound(v);
+    return v[0] ^ v[1] ^ v[2] ^ v[3];
+}
+
 class CKickoffWnd : public CWindowImpl<CKickoffWnd, CWindow, CKickoffTraits>, public CPlasmaPainter
 {
 public:
@@ -1016,15 +1103,11 @@ public:
                                             RGB(0x3d, 0xd4, 0x25), RGB(0x00, 0xd4, 0x85), RGB(0x00, 0xd3, 0xb8),
                                             RGB(0x3d, 0xae, 0xe9), RGB(0xb8, 0x75, 0xdc), RGB(0x92, 0x6e, 0xe4) };
         PCWSTR pszName = m_Data.UserName ? m_Data.UserName : L"";
-        ULONG Hash = 2166136261u;
         COLORREF Accent;
         RECT rc = m_rcAvatar;
         WCHAR Initial[2] = { 0, 0 };
 
-        /* FIXME: the colour index hashes the name with FNV-1a, not with the hash Qt uses */
-        for (PCWSTR p = pszName; *p; p++)
-            Hash = (Hash ^ *p) * 16777619u;
-        Accent = Palette[Hash % (_countof(Palette) - 1)];
+        Accent = Palette[KoNameHash(pszName) % (_countof(Palette) - 1)];
         if (m_HotKind == KOH_AVATAR || FocusShown(KOF_AVATAR))
         {
             InflateRect(&rc, 1, 1);
