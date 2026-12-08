@@ -164,6 +164,7 @@ struct asf_stream
     struct strmbase_source source;
     struct SourceSeeking seek;
     DWORD index;
+    DWORD output;
     BOOL compressed;
 };
 
@@ -327,7 +328,7 @@ static HRESULT asf_stream_query_accept(struct strmbase_pin *iface, const AM_MEDI
     if (asf_stream_is_stored_type(stream, media_type))
         return S_OK;
 
-    if (FAILED(hr = IWMReader_GetOutputFormat(filter->reader, stream->index, i, &props)))
+    if (FAILED(hr = IWMReader_GetOutputFormat(filter->reader, stream->output, i, &props)))
         return hr;
     if (FAILED(hr = IWMOutputMediaProps_GetMediaType(props, NULL, &size)))
     {
@@ -351,7 +352,7 @@ static HRESULT asf_stream_query_accept(struct strmbase_pin *iface, const AM_MEDI
         }
 
         IWMOutputMediaProps_Release(props);
-    } while (SUCCEEDED(hr = IWMReader_GetOutputFormat(filter->reader, stream->index, ++i, &props)));
+    } while (SUCCEEDED(hr = IWMReader_GetOutputFormat(filter->reader, stream->output, ++i, &props)));
 
     free(mt);
     return hr;
@@ -637,7 +638,7 @@ static HRESULT asf_reader_init_stream(struct strmbase_filter *iface)
                 break;
             }
         }
-        else if (FAILED(hr = IWMReaderAdvanced_SetAllocateForOutput(reader_advanced, i, TRUE)))
+        else if (FAILED(hr = IWMReaderAdvanced_SetAllocateForOutput(reader_advanced, stream->output, TRUE)))
         {
             WARN("Failed to enable allocation for stream %u, hr %#lx\n", i, hr);
             break;
@@ -645,7 +646,7 @@ static HRESULT asf_reader_init_stream(struct strmbase_filter *iface)
 
         if (!stream->compressed)
         {
-            if (FAILED(hr = IWMReader_GetOutputFormat(filter->reader, stream->index, 0, &props)))
+            if (FAILED(hr = IWMReader_GetOutputFormat(filter->reader, stream->output, 0, &props)))
             {
                 WARN("Failed to get stream %u output format, hr %#lx\n", i, hr);
                 break;
@@ -653,7 +654,7 @@ static HRESULT asf_reader_init_stream(struct strmbase_filter *iface)
 
             hr = IWMOutputMediaProps_SetMediaType(props, (WM_MEDIA_TYPE *)&stream->source.pin.mt);
             if (SUCCEEDED(hr))
-                hr = IWMReader_SetOutputProps(filter->reader, stream->index, props);
+                hr = IWMReader_SetOutputProps(filter->reader, stream->output, props);
             IWMOutputMediaProps_Release(props);
             if (FAILED(hr))
             {
@@ -663,7 +664,7 @@ static HRESULT asf_reader_init_stream(struct strmbase_filter *iface)
         }
 
         dedicated = stream->source.pMemInputPin && IMemInputPin_ReceiveCanBlock(stream->source.pMemInputPin) == S_OK;
-        if (FAILED(hr = IWMReaderAdvanced2_SetOutputSetting(filter->reader_advanced, i, L"DedicatedDeliveryThread",
+        if (FAILED(hr = IWMReaderAdvanced2_SetOutputSetting(filter->reader_advanced, stream->output, L"DedicatedDeliveryThread",
                 WMT_TYPE_BOOL, (const BYTE *)&dedicated, sizeof(dedicated))))
         {
             WARN("Failed to set stream %u delivery thread, hr %#lx\n", i, hr);
@@ -946,6 +947,54 @@ static ULONG WINAPI reader_callback_Release(IWMReaderCallback *iface)
     return ref;
 }
 
+static DWORD asf_reader_get_stream_output(struct asf_reader *filter, IWMProfile *profile,
+        DWORD index, DWORD output_count)
+{
+    WCHAR stream_name[MAX_PATH], output_name[MAX_PATH];
+    IWMOutputMediaProps *props;
+    IWMStreamConfig *config;
+    WORD len;
+    HRESULT hr;
+    DWORD i;
+
+    if (FAILED(IWMProfile_GetStream(profile, index, &config)))
+        return index;
+    len = ARRAY_SIZE(stream_name);
+    hr = IWMStreamConfig_GetConnectionName(config, stream_name, &len);
+    IWMStreamConfig_Release(config);
+    if (FAILED(hr))
+    {
+        WARN("Stream %lu has no connection name, hr %#lx.\n", index, hr);
+        return index;
+    }
+
+    for (i = 0; i < output_count; ++i)
+    {
+        if (FAILED(IWMReader_GetOutputProps(filter->reader, i, &props)))
+            continue;
+        len = ARRAY_SIZE(output_name);
+        hr = IWMOutputMediaProps_GetConnectionName(props, output_name, &len);
+        IWMOutputMediaProps_Release(props);
+        if (SUCCEEDED(hr) && !wcscmp(stream_name, output_name))
+            return i;
+    }
+
+    WARN("No output found for stream %lu.\n", index);
+    return index;
+}
+
+static struct asf_stream *asf_reader_get_stream_by_output(struct asf_reader *filter, DWORD output)
+{
+    UINT i;
+
+    for (i = 0; i < filter->stream_count; ++i)
+    {
+        if (filter->streams[i].output == output)
+            return &filter->streams[i];
+    }
+    return NULL;
+}
+
 static HRESULT WINAPI reader_callback_OnStatus(IWMReaderCallback *iface, WMT_STATUS status, HRESULT result,
         WMT_ATTR_DATATYPE type, BYTE *value, void *context)
 {
@@ -954,6 +1003,7 @@ static HRESULT WINAPI reader_callback_OnStatus(IWMReaderCallback *iface, WMT_STA
     IWMHeaderInfo *header_info;
     DWORD i, stream_count;
     WCHAR name[MAX_PATH];
+    IWMProfile *profile;
     QWORD duration;
     HRESULT hr;
 
@@ -987,6 +1037,16 @@ static HRESULT WINAPI reader_callback_OnStatus(IWMReaderCallback *iface, WMT_STA
                     duration = 0;
                 IWMHeaderInfo_Release(header_info);
             }
+
+            if (FAILED(hr = IWMReader_QueryInterface(filter->reader, &IID_IWMProfile, (void **)&profile)))
+            {
+                ERR("Failed to get WMReader profile, hr %#lx.\n", hr);
+                profile = NULL;
+            }
+            for (i = 0; i < stream_count; ++i)
+                filter->streams[i].output = profile ? asf_reader_get_stream_output(filter, profile, i, stream_count) : i;
+            if (profile)
+                IWMProfile_Release(profile);
 
             for (i = 0; i < stream_count; ++i)
             {
@@ -1087,13 +1147,14 @@ static HRESULT WINAPI reader_callback_OnSample(IWMReaderCallback *iface, DWORD o
         QWORD duration, DWORD flags, INSSBuffer *sample, void *context)
 {
     struct asf_reader *filter = impl_from_IWMReaderCallback(iface)->filter;
+    struct asf_stream *stream;
 
     TRACE("iface %p, output %lu, time %I64u, duration %I64u, flags %#lx, sample %p, context %p.\n",
             iface, output, time, duration, flags, sample, context);
 
-    if (output >= filter->stream_count)
+    if (!(stream = asf_reader_get_stream_by_output(filter, output)))
         return E_INVALIDARG;
-    return asf_stream_deliver(filter->streams + output, output, time, duration, flags, sample);
+    return asf_stream_deliver(stream, output, time, duration, flags, sample);
 }
 
 static const IWMReaderCallbackVtbl reader_callback_vtbl =
@@ -1207,15 +1268,16 @@ static HRESULT WINAPI reader_callback_advanced_AllocateForOutput(IWMReaderCallba
         DWORD output, DWORD size, INSSBuffer **out, void *context)
 {
     struct asf_reader *filter = impl_from_IWMReaderCallbackAdvanced(iface)->filter;
+    struct asf_stream *stream;
 
     TRACE("iface %p, output %lu, size %lu, out %p, context %p.\n", iface, output, size, out, context);
 
-    if (output >= filter->stream_count)
+    if (!(stream = asf_reader_get_stream_by_output(filter, output)))
     {
         *out = NULL;
         return E_INVALIDARG;
     }
-    return asf_stream_allocate(filter->streams + output, size, out);
+    return asf_stream_allocate(stream, size, out);
 }
 
 static const IWMReaderCallbackAdvancedVtbl reader_callback_advanced_vtbl =
