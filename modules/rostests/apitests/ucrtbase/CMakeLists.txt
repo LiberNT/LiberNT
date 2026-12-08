@@ -293,6 +293,7 @@ search_lfind.c
     string_set.c
     wstring_set.c
     mbstring_context_class.c
+    mbstring_locale_search.c
     mbstring_length.c
     mbstring_span.c
     mbstring_fill.c
