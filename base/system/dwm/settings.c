@@ -171,13 +171,8 @@ DwmSettingsApplyWindow(const DWM_SETTINGS *Settings, DWM_WIN *Window)
 
     if (Settings->Remote)
     {
+        /* Keep the material region so extended frames receive the solid fallback. */
         Effects &= ~(DWM_EFFECT_BLUR | DWM_EFFECT_ACRYLIC | DWM_EFFECT_CONTENT_BLUR);
-        if (Window->BackdropType == DWM_BACKDROP_MAIN || Window->BackdropType == DWM_BACKDROP_TABBED)
-        {
-            Window->BackdropType = DWM_BACKDROP_NONE;
-            Window->BackdropRegion = 0;
-            Window->BackdropOpacity = 255;
-        }
     }
     if (!(Effects & DWM_EFFECT_SHADOWS))
         Window->LayerFlags &= ~DWM_WINDOW_NC_SHADOW;

@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <libernt/dwmframe.h>
 #include "../../../../base/system/dwm/settings.h"
+#include "../../../../base/system/dwm/backdrop.h"
 
 static void InitWindow(DWM_WIN *Window, ULONG Type, ULONG Region)
 {
@@ -16,23 +17,35 @@ static void InitWindow(DWM_WIN *Window, ULONG Type, ULONG Region)
     Window->BackdropType = Type;
     Window->BackdropRegion = Region;
     Window->BackdropOpacity = 200;
-    Window->LayerFlags = DWM_WINDOW_NC_SHADOW;
+    Window->CaptionColor = DWM_COLOR_DEFAULT;
+    Window->cx = Window->cy = 100;
+    Window->BaseUpdateId = 1;
+    Window->LayerFlags = DWM_WINDOW_NC_SHADOW | DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_ACTIVE;
 }
 
-static void TestBackdrop(BOOL Remote, ULONG Type, ULONG Region, ULONG ExpectedType, ULONG ExpectedRegion,
-                         ULONG ExpectedOpacity)
+static void TestBackdrop(BOOL Remote, ULONG Type, ULONG Region, DWM_BACKDROP_EFFECT_KIND ExpectedEffect)
 {
     DWM_SETTINGS Settings = {DWM_EFFECT_ALL, FALSE, NULL, Remote};
+    DWM_BACKDROP_PLAN Plan;
     DWM_WIN Window;
 
     InitWindow(&Window, Type, Region);
     DwmSettingsApplyWindow(&Settings, &Window);
-    ok(Window.BackdropType == ExpectedType, "remote %d type %lu: type %lu, expected %lu\n", Remote, Type,
-       Window.BackdropType, ExpectedType);
-    ok(Window.BackdropRegion == ExpectedRegion, "remote %d type %lu: region %lu, expected %lu\n", Remote, Type,
-       Window.BackdropRegion, ExpectedRegion);
-    ok(Window.BackdropOpacity == ExpectedOpacity, "remote %d type %lu: opacity %lu, expected %lu\n", Remote, Type,
-       Window.BackdropOpacity, ExpectedOpacity);
+    ok(Window.BackdropType == Type, "remote %d: type %lu, expected %lu\n", Remote, Window.BackdropType, Type);
+    ok(Window.BackdropRegion == Region, "remote %d type %lu: region %lu, expected %lu\n", Remote, Type,
+       Window.BackdropRegion, Region);
+    ok(Window.BackdropOpacity == 200, "remote %d type %lu: opacity %lu, expected 200\n", Remote, Type,
+       Window.BackdropOpacity);
+    DwmBackdropEvaluatePlan(&Window, FALSE, 16, &Plan);
+    ok(Plan.Effect == ExpectedEffect, "remote %d type %lu: effect %u, expected %u\n", Remote, Type,
+       (unsigned)Plan.Effect, (unsigned)ExpectedEffect);
+    if (ExpectedEffect == DwmBackdropEffectSolidFallback)
+    {
+        DWM_BACKDROP_MASK_KIND Mask = Region == DWM_BACKDROP_REGION_WINDOW ?
+                                     DwmBackdropMaskWindow : DwmBackdropMaskNonClient;
+        ok(Plan.Mask == Mask, "remote %d type %lu: mask %u, expected %u\n", Remote, Type,
+           (unsigned)Plan.Mask, (unsigned)Mask);
+    }
     ok(Window.LayerFlags & DWM_WINDOW_NC_SHADOW, "remote %d type %lu: the shadow was dropped\n", Remote, Type);
     ok(Settings.Effects == DWM_EFFECT_ALL, "remote %d type %lu: the user's effects changed to 0x%lx\n", Remote, Type,
        Settings.Effects);
@@ -68,15 +81,13 @@ static void TestUpdate(void)
 
 START_TEST(remote_materials)
 {
-    TestBackdrop(FALSE, DWM_BACKDROP_MAIN, DWM_BACKDROP_REGION_WINDOW, DWM_BACKDROP_MAIN, DWM_BACKDROP_REGION_WINDOW, 200);
-    TestBackdrop(FALSE, DWM_BACKDROP_TABBED, DWM_BACKDROP_REGION_NONCLIENT, DWM_BACKDROP_TABBED,
-                 DWM_BACKDROP_REGION_NONCLIENT, 200);
-    TestBackdrop(FALSE, DWM_BACKDROP_TRANSIENT, DWM_BACKDROP_REGION_WINDOW, DWM_BACKDROP_TRANSIENT,
-                 DWM_BACKDROP_REGION_WINDOW, 200);
-    TestBackdrop(TRUE, DWM_BACKDROP_MAIN, DWM_BACKDROP_REGION_WINDOW, DWM_BACKDROP_NONE, 0, 255);
-    TestBackdrop(TRUE, DWM_BACKDROP_TABBED, DWM_BACKDROP_REGION_NONCLIENT, DWM_BACKDROP_NONE, 0, 255);
-    TestBackdrop(TRUE, DWM_BACKDROP_TRANSIENT, DWM_BACKDROP_REGION_WINDOW, DWM_BACKDROP_NONE, 0, 255);
-    TestBackdrop(TRUE, DWM_BACKDROP_NONE, 0, DWM_BACKDROP_NONE, 0, 200);
+    TestBackdrop(FALSE, DWM_BACKDROP_MAIN, DWM_BACKDROP_REGION_WINDOW, DwmBackdropEffectMica);
+    TestBackdrop(FALSE, DWM_BACKDROP_TABBED, DWM_BACKDROP_REGION_NONCLIENT, DwmBackdropEffectMicaAlt);
+    TestBackdrop(FALSE, DWM_BACKDROP_TRANSIENT, DWM_BACKDROP_REGION_WINDOW, DwmBackdropEffectGaussianAcrylic);
+    TestBackdrop(TRUE, DWM_BACKDROP_MAIN, DWM_BACKDROP_REGION_WINDOW, DwmBackdropEffectSolidFallback);
+    TestBackdrop(TRUE, DWM_BACKDROP_TABBED, DWM_BACKDROP_REGION_NONCLIENT, DwmBackdropEffectSolidFallback);
+    TestBackdrop(TRUE, DWM_BACKDROP_TRANSIENT, DWM_BACKDROP_REGION_WINDOW, DwmBackdropEffectSolidFallback);
+    TestBackdrop(TRUE, DWM_BACKDROP_NONE, 0, DwmBackdropEffectNone);
     TestBlur(FALSE, TRUE);
     TestBlur(TRUE, FALSE);
     TestUpdate();
