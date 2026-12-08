@@ -149,6 +149,10 @@ HRESULT WINAPI LntThemeRenderFrame(HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix,
                                    UINT Dpi, LNT_COLOR_SET Set, LNT_SVG_STATUS Status, HBITMAP *Bitmap);
 HRESULT WINAPI LntThemeDrawFrame(HLNTSTYLE Style, HDC Dc, const RECT *Rect, PCWSTR Image, PCWSTR Prefix, DWORD Borders,
                                  UINT Dpi, LNT_COLOR_SET Set, LNT_SVG_STATUS Status);
+HRESULT WINAPI LntThemeGetFrameInsets(HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, UINT Dpi, PLNT_FRAME_MARGINS Insets);
+HRESULT WINAPI LntThemeGetElementSize(HLNTSTYLE Style, PCWSTR Image, PCWSTR Element, UINT Dpi, SIZE *Size);
+HRESULT WINAPI LntThemeDrawElement(HLNTSTYLE Style, HDC Dc, const RECT *Rect, PCWSTR Image, PCWSTR Element,
+                                   LNT_COLOR_SET Set, LNT_SVG_STATUS Status);
 
 #define LNT_WIDGET_INACTIVE     0x1
 

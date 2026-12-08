@@ -231,6 +231,42 @@ LntThemeGetFrameMargins(HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, DWORD Bord
     LNT_CATCH
 }
 
+extern "C" HRESULT WINAPI
+LntThemeGetFrameInsets(HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, UINT Dpi, PLNT_FRAME_MARGINS Insets)
+{
+    LNT_TRY
+    std::shared_ptr<SvgImage> Svg;
+
+    if (FAILED(CheckFrameArgs(Style, Image, LntColorSetWindow, LntSvgStatusNormal)) || !Insets || !Dpi)
+        return E_INVALIDARG;
+    Svg = StyleImage(Style, Image, LntColorSetWindow, LntSvgStatusNormal);
+    if (!Svg)
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    FrameInsets(*Svg, Prefix ? WideToUtf8(Prefix) : std::string(), Dpi / 96.0, *Insets);
+    return S_OK;
+    LNT_CATCH
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetElementSize(HLNTSTYLE Style, PCWSTR Image, PCWSTR Element, UINT Dpi, SIZE *Size)
+{
+    LNT_TRY
+    std::shared_ptr<SvgImage> Svg;
+    Box Bounds;
+
+    if (FAILED(CheckFrameArgs(Style, Image, LntColorSetWindow, LntSvgStatusNormal)) || !Element || !Size || !Dpi)
+        return E_INVALIDARG;
+    Svg = StyleImage(Style, Image, LntColorSetWindow, LntSvgStatusNormal);
+    if (!Svg)
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    if (!Svg->ElementBox(WideToUtf8(Element), Bounds))
+        return S_FALSE;
+    Size->cx = (LONG)floor(Bounds.Width * Dpi / 96.0 + 0.5);
+    Size->cy = (LONG)floor(Bounds.Height * Dpi / 96.0 + 0.5);
+    return S_OK;
+    LNT_CATCH
+}
+
 static HRESULT
 RenderToPixels(HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, DWORD Borders, INT Width, INT Height, UINT Dpi,
                LNT_COLOR_SET Set, LNT_SVG_STATUS Status, Pixels &Result)
@@ -323,6 +359,34 @@ LntThemeDrawFrame(HLNTSTYLE Style, HDC Dc, const RECT *Rect, PCWSTR Image, PCWST
                              Set, Status, Result);
     if (FAILED(Status2))
         return Status2;
+    return BlendPixels(Dc, Rect->left, Rect->top, Result) ? S_OK : E_FAIL;
+    LNT_CATCH
+}
+
+extern "C" HRESULT WINAPI
+LntThemeDrawElement(HLNTSTYLE Style, HDC Dc, const RECT *Rect, PCWSTR Image, PCWSTR Element, LNT_COLOR_SET Set,
+                    LNT_SVG_STATUS Status)
+{
+    LNT_TRY
+    std::shared_ptr<SvgImage> Svg;
+    std::string Id;
+    Pixels Result = {};
+    INT Width, Height;
+
+    if (FAILED(CheckFrameArgs(Style, Image, Set, Status)) || !Dc || !Rect || !Element)
+        return E_INVALIDARG;
+    Width = Rect->right - Rect->left;
+    Height = Rect->bottom - Rect->top;
+    if (Width <= 0 || Height <= 0 || Width > 16384 || Height > 16384)
+        return E_INVALIDARG;
+    Svg = StyleImage(Style, Image, Set, Status);
+    if (!Svg)
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    Id = WideToUtf8(Element);
+    if (!Svg->HasElement(Id))
+        return S_FALSE;
+    Result.Resize(Width, Height);
+    Svg->RenderElement(Id, Result, 0.0, 0.0, Width, Height);
     return BlendPixels(Dc, Rect->left, Rect->top, Result) ? S_OK : E_FAIL;
     LNT_CATCH
 }

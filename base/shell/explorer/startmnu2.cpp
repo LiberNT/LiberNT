@@ -26,23 +26,6 @@ enum SM2ROWTYPE
     SM2R_POWER
 };
 
-enum SM2RCMD
-{
-    SM2C_PROFILE,
-    SM2C_DOCUMENTS,
-    SM2C_PICTURES,
-    SM2C_MUSIC,
-    SM2C_GAMES,
-    SM2C_COMPUTER,
-    SM2C_CONTROL,
-    SM2C_PRINTERS,
-#ifdef REMOTE_ASSISTANCE
-    SM2C_ASSIST,
-#endif
-    SM2C_RUN,
-    SM2C_GAP
-};
-
 enum
 {
     SM2_TIMER_ANIM = 1,
@@ -237,43 +220,6 @@ SM2Ease(double t)
     double u = 1.0 - t;
     return 1.0 - u * u * u;
 }
-
-struct SM2ITEM
-{
-    CStringW szName;
-    CStringW szPath;
-    CStringW szTargetPath;
-    ULONGLONG Created;
-    ULONGLONG Written;
-    BOOL bFolder;
-    BOOL bExpanded;
-    HICON hSmallIcon;
-    HICON hLargeIcon;
-    BOOL bSmallTried;
-    BOOL bTargetTried;
-    CAtlArray<SM2ITEM*> Children;
-
-    SM2ITEM() : Created(0), Written(0), bFolder(FALSE), bExpanded(FALSE), hSmallIcon(NULL), hLargeIcon(NULL),
-                bSmallTried(FALSE), bTargetTried(FALSE) {}
-
-    ~SM2ITEM()
-    {
-        Clear();
-    }
-
-    VOID Clear()
-    {
-        for (SIZE_T i = 0; i < Children.GetCount(); i++)
-            delete Children[i];
-        Children.SetCount(0);
-        if (hSmallIcon) { DestroyIcon(hSmallIcon); hSmallIcon = NULL; }
-        if (hLargeIcon) { DestroyIcon(hLargeIcon); hLargeIcon = NULL; }
-        bSmallTried = FALSE;
-        bTargetTried = FALSE;
-        szTargetPath.Empty();
-        bExpanded = FALSE;
-    }
-};
 
 static int __cdecl
 SM2CompareItems(const void *a, const void *b)
@@ -563,6 +509,23 @@ SM2LoadLinkIcon(LPCWSTR pszPath)
     if (!hIcon && SUCCEEDED(pLink->GetPath(szIcon, _countof(szIcon), NULL, 0)) && szIcon[0])
         hIcon = SM2LoadShellIcon(szIcon, TRUE);
     return hIcon ? hIcon : SM2LoadShellIcon(pszPath, TRUE);
+}
+
+static HICON
+SM2LoadSizedIcon(LPCWSTR pszPath, INT cxIcon)
+{
+    SHFILEINFOW sfi;
+    HICON hIcon = NULL;
+    UINT uId;
+
+    ZeroMemory(&sfi, sizeof(sfi));
+    if (SHGetFileInfoW(pszPath, 0, &sfi, sizeof(sfi), SHGFI_ICONLOCATION) && sfi.szDisplayName[0] &&
+        PrivateExtractIconsW(sfi.szDisplayName, sfi.iIcon, cxIcon, cxIcon, &hIcon, &uId, 1, LR_DEFAULTCOLOR) == 1 &&
+        hIcon)
+    {
+        return hIcon;
+    }
+    return SM2LoadLinkIcon(pszPath);
 }
 
 static VOID
@@ -1357,7 +1320,7 @@ public:
         hbr = CreateSolidBrush(SM2_CLR_LEFT_BG);
         FillRect(hdc, prc, hbr);
         DeleteObject(hbr);
-        ShellDrawPlasmaDialog(m_PlasmaStyle, hdc, prc);
+        ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, hdc, prc);
         return TRUE;
     }
     int MenuW() const { return Sc(496); }
@@ -3837,20 +3800,26 @@ HRESULT StartMenu2_Create(IN ITrayWindow *Tray, IN HWND hwndTray)
 
 HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition)
 {
+    HRESULT hr;
+
     if (!g_pStartMenu2)
         return E_FAIL;
+    hr = Kickoff_Popup(g_pStartMenu2->m_Tray, g_pStartMenu2->m_hwndTray, prcStartBtn, uPosition);
+    if (hr != E_NOTIMPL)
+        return hr;
     return g_pStartMenu2->Popup(prcStartBtn, uPosition);
 }
 
 VOID StartMenu2_Hide(VOID)
 {
+    Kickoff_Hide();
     if (g_pStartMenu2)
         g_pStartMenu2->Hide();
 }
 
 BOOL StartMenu2_IsVisible(VOID)
 {
-    return g_pStartMenu2 && g_pStartMenu2->IsMenuVisible();
+    return Kickoff_IsVisible() || (g_pStartMenu2 && g_pStartMenu2->IsMenuVisible());
 }
 
 VOID StartMenu2_RecordUsage(IN HWND hWnd)
@@ -3878,8 +3847,45 @@ VOID StartMenu2_RecordUsage(IN HWND hWnd)
     CloseHandle(hProcess);
 }
 
+BOOL StartMenu2_RefreshData(OUT SM2_DATA *pData)
+{
+    if (!g_pStartMenu2)
+        return FALSE;
+    g_pStartMenu2->RebuildData();
+    pData->Root = &g_pStartMenu2->m_Root;
+    pData->Apps = &g_pStartMenu2->m_Flat;
+    pData->Recent = &g_pStartMenu2->m_Recent;
+    pData->RecentFiles = &g_pStartMenu2->m_RecentFiles;
+    pData->UserName = g_pStartMenu2->m_szUser;
+    return TRUE;
+}
+
+const CAtlArray<SM2ITEM*> *StartMenu2_Search(IN PCWSTR pszQuery)
+{
+    if (!g_pStartMenu2)
+        return NULL;
+    g_pStartMenu2->BuildResults(pszQuery);
+    return &g_pStartMenu2->m_Results;
+}
+
+VOID StartMenu2_LaunchItem(IN SM2ITEM *pItem)
+{
+    SM2LaunchItem(pItem);
+}
+
+HICON StartMenu2_LoadItemIcon(IN SM2ITEM *pItem, IN INT cxIcon)
+{
+    return SM2LoadSizedIcon(pItem->szPath, cxIcon);
+}
+
+VOID StartMenu2_OpenPlace(IN INT nCmd)
+{
+    SM2ExecRightCmd(nCmd);
+}
+
 VOID StartMenu2_Destroy(VOID)
 {
+    Kickoff_Destroy();
     if (g_pStartMenu2)
     {
         g_pStartMenu2->Term();

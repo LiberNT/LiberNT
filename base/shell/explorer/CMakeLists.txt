@@ -8,8 +8,10 @@ list(APPEND SOURCE
     appbar.cpp
     desktop.cpp
     explorer.cpp
+    kickoff.cpp
     notifyiconscust.cpp
     plasmastyle.cpp
+    plasmatray.cpp
     rshell.cpp
     settings.cpp
     shellservice.cpp
