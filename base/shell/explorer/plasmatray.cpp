@@ -15,21 +15,28 @@ enum PTHIT
     PTH_NONE,
     PTH_CONFIGURE,
     PTH_PIN,
-    PTH_ITEM
+    PTH_ITEM,
+    PTH_BACK,
+    PTH_ACTION,
+    PTH_APPLET
 };
 
 enum
 {
-    PT_TIMER_ANIM = 1
+    PT_TIMER_ANIM = 1,
+    PT_MAX_ACTIONS = 4,
+    PT_WM_REFRESH = WM_APP + 0x61
 };
 
 typedef VOID (*PFN_PT_OPEN)(HWND hwndOwner, const RECT *prcAnchor);
+typedef CPlasmaApplet *(*PFN_PT_CREATE)(VOID);
 
 struct PTITEM
 {
     UINT Label;
     PCWSTR Glyph;
     PFN_PT_OPEN Open;
+    PFN_PT_CREATE Create;
 };
 
 static VOID
@@ -39,16 +46,18 @@ PtOpenNotifications(HWND hwndOwner, const RECT *prcAnchor)
 }
 
 static const PTITEM g_PtItems[] = {
-    { IDS_KO_NOTIFICATIONS, L"alert_20_regular", PtOpenNotifications },
-    { IDS_KO_AUDIO, L"speaker_2_20_regular", TrayVolume_Toggle },
-    { IDS_KO_BLUETOOTH, L"bluetooth_20_regular", TrayBluetooth_Toggle },
-    { IDS_KO_NETWORKS, L"wifi_1_20_regular", TrayNetwork_Toggle },
-    { IDS_KO_POWER, L"battery_10_20_regular", TrayPower_Toggle },
+    { IDS_KO_NOTIFICATIONS, L"alert", PtOpenNotifications, PlasmaNotifications_Create },
+    { IDS_KO_AUDIO, L"speaker_2", TrayVolume_Toggle, NULL },
+    { IDS_KO_BLUETOOTH, L"bluetooth", TrayBluetooth_Toggle, NULL },
+    { IDS_KO_NETWORKS, L"wifi_1", TrayNetwork_Toggle, NULL },
+    { IDS_KO_POWER, L"battery_10", TrayPower_Toggle, NULL },
 };
 
 typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED> CPlasmaTrayTraits;
 
-class CPlasmaTrayWnd : public CWindowImpl<CPlasmaTrayWnd, CWindow, CPlasmaTrayTraits>, public CPlasmaPainter
+class CPlasmaTrayWnd : public CWindowImpl<CPlasmaTrayWnd, CWindow, CPlasmaTrayTraits>,
+                       public CPlasmaPainter,
+                       public CPlasmaAppletHost
 {
 public:
     DECLARE_WND_CLASS_EX(L"PlasmaSystemTray", 0, COLOR_WINDOW)
@@ -58,6 +67,16 @@ public:
     RECT m_rcAnchor;
     HFONT m_hFont;
     HFONT m_hTitle;
+    PLASMA_FONTS m_Fonts;
+    CPlasmaApplet *m_Applets[_countof(g_PtItems)];
+    INT m_Page;
+    PLASMA_APPLET_ACTION m_Actions[PT_MAX_ACTIONS];
+    RECT m_rcActions[PT_MAX_ACTIONS];
+    UINT m_cActions;
+    RECT m_rcBack;
+    RECT m_rcAppletHeader;
+    RECT m_rcView;
+    RECT m_rcFooter;
     INT m_FontH;
     INT m_TitleH;
     LNT_FRAME_MARGINS m_Dialog;
@@ -106,42 +125,111 @@ public:
         SetRectEmpty(&m_rcConfigure);
         SetRectEmpty(&m_rcPin);
         SetRectEmpty(&m_rcGrid);
+        SetRectEmpty(&m_rcBack);
+        SetRectEmpty(&m_rcAppletHeader);
+        SetRectEmpty(&m_rcView);
+        SetRectEmpty(&m_rcFooter);
+        ZeroMemory(&m_Fonts, sizeof(m_Fonts));
+        ZeroMemory(m_Applets, sizeof(m_Applets));
+        ZeroMemory(m_Actions, sizeof(m_Actions));
+        ZeroMemory(m_rcActions, sizeof(m_rcActions));
+        m_Page = -1;
+        m_cActions = 0;
     }
+
+    CPlasmaTrayWnd(const CPlasmaTrayWnd &) = delete;
+    CPlasmaTrayWnd &operator=(const CPlasmaTrayWnd &) = delete;
 
     ~CPlasmaTrayWnd()
     {
+        for (UINT i = 0; i < _countof(m_Applets); i++)
+            delete m_Applets[i];
         DeleteFonts();
+    }
+
+    HWND AppletWindow() override
+    {
+        return m_hWnd;
+    }
+
+    CPlasmaPainter *AppletPainter() override
+    {
+        return this;
+    }
+
+    const PLASMA_FONTS *AppletFonts() override
+    {
+        return &m_Fonts;
+    }
+
+    VOID AppletChanged(BOOL bRelayout) override
+    {
+        if (bRelayout)
+            Layout();
+        InvalidateRect(NULL, FALSE);
+    }
+
+    VOID AppletHidePopup() override
+    {
+        Hide();
+    }
+
+    CPlasmaApplet *Applet()
+    {
+        return m_Page >= 0 ? m_Applets[m_Page] : NULL;
     }
 
     VOID DeleteFonts()
     {
-        if (m_hFont)
-            DeleteObject(m_hFont);
-        if (m_hTitle)
-            DeleteObject(m_hTitle);
+        HFONT *Fonts[] = { &m_Fonts.Normal, &m_Fonts.Small, &m_Fonts.Bold, &m_Fonts.Heading1, &m_Fonts.Heading1Demi,
+                           &m_Fonts.Heading4Demi };
+
+        for (UINT i = 0; i < _countof(Fonts); i++)
+        {
+            if (*Fonts[i])
+                DeleteObject(*Fonts[i]);
+            *Fonts[i] = NULL;
+        }
         m_hFont = m_hTitle = NULL;
+    }
+
+    static HFONT ScaledFont(const LOGFONTW &Base, INT Percent, LONG Weight)
+    {
+        LOGFONTW Font = Base;
+
+        Font.lfHeight = MulDiv(Base.lfHeight, Percent, 100);
+        Font.lfWeight = Weight;
+        return CreateFontIndirectW(&Font);
     }
 
     VOID CreateFonts()
     {
-        NONCLIENTMETRICSW Metrics;
-        LOGFONTW Font;
+        LOGFONTW Base;
 
         DeleteFonts();
-        Metrics.cbSize = sizeof(Metrics);
-        if (!SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0))
-            GetObjectW(GetStockObject(DEFAULT_GUI_FONT), sizeof(Font), &Metrics.lfMessageFont);
-        Font = Metrics.lfMessageFont;
-        m_hFont = CreateFontIndirectW(&Font);
-        Font.lfHeight = MulDiv(Metrics.lfMessageFont.lfHeight, 135, 100);
-        m_hTitle = CreateFontIndirectW(&Font);
-        m_FontH = LineHeight(m_hFont);
-        m_TitleH = LineHeight(m_hTitle);
+        MessageFont(&Base);
+        m_Fonts.Normal = CreateFontIndirectW(&Base);
+        m_Fonts.Small = ScaledFont(Base, 80, Base.lfWeight);
+        m_Fonts.Bold = ScaledFont(Base, 100, FW_BOLD);
+        m_Fonts.Heading1 = ScaledFont(Base, 135, FW_NORMAL);
+        m_Fonts.Heading1Demi = ScaledFont(Base, 135, FW_SEMIBOLD);
+        m_Fonts.Heading4Demi = ScaledFont(Base, 110, FW_SEMIBOLD);
+        m_Fonts.NormalH = LineHeight(m_Fonts.Normal);
+        m_Fonts.SmallH = LineHeight(m_Fonts.Small);
+        m_Fonts.Heading1H = LineHeight(m_Fonts.Heading1);
+        m_Fonts.Heading4H = LineHeight(m_Fonts.Heading4Demi);
+        m_hFont = m_Fonts.Normal;
+        m_hTitle = m_Fonts.Heading1;
+        m_FontH = m_Fonts.NormalH;
+        m_TitleH = m_Fonts.Heading1H;
     }
 
     VOID Layout()
     {
-        INT Content = Sc(18) * 24, Grid = Sc(18), IconSm = Sc(22), Spacing = Sc(5), X0, Top;
+        INT Content = Sc(18) * 24, Grid = Sc(18), IconSm = Sc(22), Spacing = Sc(5), X0, Top, HeaderH = 0, FooterH = 0;
+        INT Right, BandTop;
+        CPlasmaApplet *pApplet = Applet();
+        HDC hdc;
 
         FrameMargins(L"dialogs/background", NULL, &m_Dialog);
         m_ToolHover = FirstPrefix(L"widgets/button", L"toolbutton-hover", L"normal");
@@ -157,14 +245,72 @@ public:
 
         X0 = m_Dialog.Left;
         Top = m_Dialog.Top;
-        SetRect(&m_rcHeading, 0, 0, m_Size.cx, Top + m_RowH + m_Dialog.Bottom);
+        BandTop = Top + m_RowH + m_Dialog.Bottom;
+        hdc = GetDC();
+        if (pApplet)
+        {
+            HeaderH = pApplet->HeaderHeight(hdc);
+            FooterH = pApplet->FooterHeight(hdc);
+        }
+        SetRect(&m_rcHeading, 0, 0, m_Size.cx, BandTop + HeaderH);
         SetRect(&m_rcPin, X0 + Content - m_ToolW, Top + (m_RowH - m_ToolH) / 2, X0 + Content,
                 Top + (m_RowH - m_ToolH) / 2 + m_ToolH);
         SetRect(&m_rcConfigure, m_rcPin.left - Spacing - m_ToolW, m_rcPin.top, m_rcPin.left - Spacing, m_rcPin.bottom);
-        SetRect(&m_rcTitle, X0 + Sc(8), Top, m_rcConfigure.left - Spacing, Top + m_RowH);
-        SetRect(&m_rcGrid, X0, Top + m_RowH + m_Dialog.Bottom + Sc(4), X0 + Content, Top + Content);
+        Right = m_rcConfigure.left;
+        m_cActions = pApplet ? pApplet->Actions(m_Actions, PT_MAX_ACTIONS) : 0;
+        for (UINT i = m_cActions; i-- > 0;)
+        {
+            SetRect(&m_rcActions[i], Right - Spacing - m_ToolW, m_rcPin.top, Right - Spacing, m_rcPin.bottom);
+            Right = m_rcActions[i].left;
+        }
+        if (pApplet)
+        {
+            SetRect(&m_rcBack, X0, m_rcPin.top, X0 + m_ToolW, m_rcPin.bottom);
+            SetRect(&m_rcTitle, m_rcBack.right + Spacing, Top, Right - Spacing, Top + m_RowH);
+        }
+        else
+        {
+            SetRectEmpty(&m_rcBack);
+            SetRect(&m_rcTitle, X0 + Sc(8), Top, Right - Spacing, Top + m_RowH);
+        }
+        SetRect(&m_rcGrid, X0, BandTop + Sc(4), X0 + Content, Top + Content);
         m_CellW = (m_rcGrid.right - m_rcGrid.left) / 2;
         m_CellH = 2 * m_FontH + 2 * Sc(4);
+        SetRect(&m_rcAppletHeader, X0, BandTop, X0 + Content, BandTop + HeaderH);
+        SetRect(&m_rcView, 0, m_rcHeading.bottom, m_Size.cx, m_Size.cy);
+        SetRectEmpty(&m_rcFooter);
+        if (FooterH)
+        {
+            SetRect(&m_rcFooter, 0, m_Size.cy - m_Dialog.Bottom - FooterH, m_Size.cx, m_Size.cy);
+            m_rcView.bottom = m_rcFooter.top;
+        }
+        if (pApplet)
+            pApplet->Layout(hdc, m_rcAppletHeader, m_rcView, m_rcFooter);
+        ReleaseDC(hdc);
+    }
+
+    VOID EnterPage(INT Page)
+    {
+        if (m_Page >= 0 && m_Applets[m_Page])
+            m_Applets[m_Page]->Close();
+        m_Page = Page;
+        if (Page >= 0)
+        {
+            if (!m_Applets[Page])
+            {
+                m_Applets[Page] = g_PtItems[Page].Create();
+                if (m_Applets[Page])
+                    m_Applets[Page]->Attach(this);
+            }
+            if (!m_Applets[Page])
+                m_Page = -1;
+            else
+                m_Applets[Page]->Open();
+        }
+        m_HotKind = m_PressKind = PTH_NONE;
+        m_HotIndex = m_PressIndex = -1;
+        Layout();
+        InvalidateRect(NULL, FALSE);
     }
 
     RECT CellRect(INT i)
@@ -181,12 +327,14 @@ public:
     VOID DrawToolButton(HDC hdc, const RECT &rc, PTHIT Kind, PCWSTR Glyph, BOOL bChecked, COLORREF Ink)
     {
         INT IconSm = Sc(22);
+        RECT rcIcon = { (rc.left + rc.right - IconSm) / 2, (rc.top + rc.bottom - IconSm) / 2,
+                        (rc.left + rc.right - IconSm) / 2 + IconSm, (rc.top + rc.bottom - IconSm) / 2 + IconSm };
 
         if (m_HotKind == Kind && m_ToolHover)
             DrawFrame(hdc, rc, L"widgets/button", m_ToolHover, LntColorSetButton);
         if ((bChecked || (m_PressKind == Kind && m_HotKind == Kind)) && m_ToolPressed)
             DrawFrame(hdc, rc, L"widgets/button", m_ToolPressed, LntColorSetButton);
-        DrawGlyph(hdc, Glyph, (rc.left + rc.right - IconSm) / 2, (rc.top + rc.bottom - IconSm) / 2, IconSm, Ink);
+        DrawIcon(hdc, Glyph, rcIcon, Ink);
     }
 
     VOID Paint(HDC hdc)
@@ -208,17 +356,39 @@ public:
                       LNT_FRAME_BORDER_TOP | LNT_FRAME_BORDER_BOTTOM |
                           (m_Borders & (LNT_FRAME_BORDER_LEFT | LNT_FRAME_BORDER_RIGHT)));
         }
-        LoadStringW(hExplorerInstance, IDS_KO_STATUS, szText, _countof(szText));
+        LoadStringW(hExplorerInstance, Applet() ? Applet()->TitleId() : IDS_KO_STATUS, szText, _countof(szText));
         DrawText2(hdc, szText, m_rcTitle, Ink, m_hTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        DrawToolButton(hdc, m_rcConfigure, PTH_CONFIGURE, L"settings_20_regular", FALSE, Ink);
-        DrawToolButton(hdc, m_rcPin, PTH_PIN, L"pin_20_regular", m_bPinned, Ink);
+        if (Applet())
+            DrawToolButton(hdc, m_rcBack, PTH_BACK, L"arrow_left", FALSE, Ink);
+        for (UINT i = 0; i < m_cActions; i++)
+        {
+            DrawToolIcon(hdc, m_rcActions[i], m_Actions[i].Icon, m_HotKind == PTH_ACTION && m_HotIndex == (INT)i,
+                         m_PressKind == PTH_ACTION && m_PressIndex == (INT)i && m_HotKind == PTH_ACTION &&
+                             m_HotIndex == (INT)i,
+                         m_Actions[i].bChecked, Sc(22));
+        }
+        DrawToolButton(hdc, m_rcConfigure, PTH_CONFIGURE, L"settings", FALSE, Ink);
+        DrawToolButton(hdc, m_rcPin, PTH_PIN, L"pin", m_bPinned, Ink);
+        if (Applet())
+        {
+            if (!IsRectEmpty(&m_rcFooter) && HasPrefix(L"widgets/plasmoidheading", L"footer"))
+            {
+                DrawFrame(hdc, m_rcFooter, L"widgets/plasmoidheading", L"footer", LntColorSetWindow, 255,
+                          LNT_FRAME_BORDER_TOP | LNT_FRAME_BORDER_BOTTOM |
+                              (m_Borders & (LNT_FRAME_BORDER_LEFT | LNT_FRAME_BORDER_RIGHT)));
+            }
+            Applet()->Paint(hdc);
+            return;
+        }
         for (INT i = 0; i < (INT)_countof(g_PtItems); i++)
         {
-            RECT rc = CellRect(i), rcText;
+            RECT rc = CellRect(i), rcText, rcIcon;
 
             if (i == m_Current)
                 DrawFrame(hdc, rc, L"widgets/viewitem", L"hover", LntColorSetWindow);
-            DrawGlyph(hdc, g_PtItems[i].Glyph, rc.left + Inner, rc.top + (m_CellH - Icon) / 2, Icon, Ink);
+            SetRect(&rcIcon, rc.left + Inner, rc.top + (m_CellH - Icon) / 2, rc.left + Inner + Icon,
+                    rc.top + (m_CellH - Icon) / 2 + Icon);
+            DrawIcon(hdc, g_PtItems[i].Glyph, rcIcon, Ink);
             LoadStringW(hExplorerInstance, g_PtItems[i].Label, szText, _countof(szText));
             SetRect(&rcText, rc.left + Inner + Icon + Inner, rc.top + Inner, rc.right - Inner, rc.bottom - Inner);
             {
@@ -284,6 +454,21 @@ public:
             *Kind = PTH_CONFIGURE;
         else if (PtInRect(&m_rcPin, pt))
             *Kind = PTH_PIN;
+        else if (PtInRect(&m_rcBack, pt))
+            *Kind = PTH_BACK;
+        else if (Applet())
+        {
+            for (UINT i = 0; i < m_cActions; i++)
+            {
+                if (PtInRect(&m_rcActions[i], pt))
+                {
+                    *Kind = PTH_ACTION;
+                    *Index = (INT)i;
+                    return;
+                }
+            }
+            *Kind = PTH_APPLET;
+        }
         else
         {
             for (INT i = 0; i < (INT)_countof(g_PtItems); i++)
@@ -308,16 +493,37 @@ public:
         switch (Kind)
         {
             case PTH_CONFIGURE:
+            {
+                PCWSTR Command = Applet() ? Applet()->ConfigureCommand() : L"ms-settings:taskbar";
+
                 Hide();
-                ShellExecuteW(NULL, NULL, L"ms-settings:taskbar", NULL, NULL, SW_SHOWNORMAL);
+                ShellExecuteW(NULL, NULL, Command, NULL, NULL, SW_SHOWNORMAL);
                 break;
+            }
             case PTH_PIN:
                 m_bPinned = !m_bPinned;
                 InvalidateRect(NULL, FALSE);
                 break;
+            case PTH_BACK:
+                if (!Applet() || !Applet()->Back())
+                    EnterPage(-1);
+                break;
+            case PTH_ACTION:
+                if (Applet() && Index >= 0 && Index < (INT)m_cActions)
+                {
+                    Applet()->OnAction(m_Actions[Index].Command, m_rcActions[Index]);
+                    Layout();
+                    InvalidateRect(NULL, FALSE);
+                }
+                break;
             case PTH_ITEM:
+                if (g_PtItems[Index].Create)
+                {
+                    EnterPage(Index);
+                    break;
+                }
                 Hide();
-                /* TODO: show the applet page inside this pop-up instead of the applet's own flyout */
+                /* TODO: show this applet as a page inside this pop-up instead of its own flyout */
                 g_PtItems[Index].Open(hwndOwner, &rcAnchor);
                 break;
             default:
@@ -337,21 +543,32 @@ public:
 
             m_bTracking = TrackMouseEvent(&Track);
         }
+        if (Applet() && m_PressKind == PTH_APPLET && GetCapture() == m_hWnd)
+        {
+            Applet()->MouseMove(pt, TRUE);
+            return 0;
+        }
         HitTest(pt, &Kind, &Index);
         if (Kind == PTH_ITEM)
             m_Current = Index;
         if (Kind != m_HotKind || Index != m_HotIndex)
         {
+            if (m_HotKind == PTH_APPLET && Applet())
+                Applet()->MouseLeave();
             m_HotKind = Kind;
             m_HotIndex = Index;
             InvalidateRect(NULL, FALSE);
         }
+        if (Kind == PTH_APPLET)
+            Applet()->MouseMove(pt, FALSE);
         return 0;
     }
 
     LRESULT OnMouseLeave(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         m_bTracking = FALSE;
+        if (m_HotKind == PTH_APPLET && Applet())
+            Applet()->MouseLeave();
         m_HotKind = PTH_NONE;
         m_HotIndex = -1;
         InvalidateRect(NULL, FALSE);
@@ -369,6 +586,8 @@ public:
             m_Current = m_PressIndex;
         if (m_PressKind != PTH_NONE)
             SetCapture();
+        if (m_PressKind == PTH_APPLET)
+            Applet()->LButtonDown(pt);
         InvalidateRect(NULL, FALSE);
         return 0;
     }
@@ -385,8 +604,56 @@ public:
         m_PressKind = PTH_NONE;
         m_PressIndex = -1;
         InvalidateRect(NULL, FALSE);
-        if (Kind != PTH_NONE && Kind == Pressed && Index == PressedIndex)
+        if (Pressed == PTH_APPLET && Applet())
+            Applet()->LButtonUp(pt);
+        else if (Kind != PTH_NONE && Kind == Pressed && Index == PressedIndex)
             Trigger(Kind, Index);
+        return 0;
+    }
+
+    LRESULT OnRButtonUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        PTHIT Kind;
+        INT Index;
+
+        HitTest(pt, &Kind, &Index);
+        if (Kind == PTH_APPLET)
+            Applet()->RButtonUp(pt);
+        return 0;
+    }
+
+    LRESULT OnMouseWheel(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+
+        ScreenToClient(&pt);
+        if (Applet())
+            Applet()->Wheel(pt, GET_WHEEL_DELTA_WPARAM(wParam));
+        return 0;
+    }
+
+    LRESULT OnCaptureChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if ((HWND)lParam != m_hWnd && m_PressKind != PTH_NONE)
+        {
+            m_PressKind = PTH_NONE;
+            m_PressIndex = -1;
+            if (Applet())
+                Applet()->MouseLeave();
+            InvalidateRect(NULL, FALSE);
+        }
+        return 0;
+    }
+
+    LRESULT OnRefresh(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if (Applet() && IsWindowVisible())
+        {
+            Applet()->Refresh();
+            Layout();
+            InvalidateRect(NULL, FALSE);
+        }
         return 0;
     }
 
@@ -394,6 +661,18 @@ public:
     {
         INT Next = m_Current;
 
+        if (Applet())
+        {
+            if (Applet()->KeyDown(wParam))
+                return 0;
+            if (wParam == VK_ESCAPE)
+                Hide();
+            else if (wParam == VK_BACK)
+                Trigger(PTH_BACK, -1);
+            else
+                bHandled = FALSE;
+            return 0;
+        }
         switch (wParam)
         {
             case VK_ESCAPE:
@@ -439,7 +718,11 @@ public:
         ULONGLONG Elapsed = GetTickCount64() - m_AnimT0;
 
         if (wParam != PT_TIMER_ANIM)
+        {
+            if (Applet())
+                Applet()->Timer(wParam);
             return 0;
+        }
         ShellPlasmaSlideFrame(m_hWnd, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
                               ShellPlasmaSlideValue(Elapsed, FALSE));
         if (Elapsed >= SHELL_PLASMA_SLIDE_MS)
@@ -507,6 +790,9 @@ public:
         m_hwndPanel = FindWindowW(L"Shell_TrayWnd", NULL);
         m_rcAnchor = *prcAnchor;
         CreateFonts();
+        if (m_Page >= 0 && m_Applets[m_Page])
+            m_Applets[m_Page]->Close();
+        m_Page = -1;
         Layout();
         m_uEdge = ShellPlasmaPanelEdge(m_hwndPanel);
         Place();
@@ -564,6 +850,10 @@ public:
         MESSAGE_HANDLER(WM_MOUSELEAVE, OnMouseLeave)
         MESSAGE_HANDLER(WM_LBUTTONDOWN, OnLButtonDown)
         MESSAGE_HANDLER(WM_LBUTTONUP, OnLButtonUp)
+        MESSAGE_HANDLER(WM_RBUTTONUP, OnRButtonUp)
+        MESSAGE_HANDLER(WM_MOUSEWHEEL, OnMouseWheel)
+        MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
+        MESSAGE_HANDLER(PT_WM_REFRESH, OnRefresh)
         MESSAGE_HANDLER(WM_KEYDOWN, OnKeyDown)
         MESSAGE_HANDLER(WM_ACTIVATE, OnActivate)
         MESSAGE_HANDLER(WM_TIMER, OnTimer)
@@ -597,6 +887,12 @@ BOOL PlasmaTray_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
     }
     g_pPlasmaTray->Popup(Style, hwndOwner, prcAnchor);
     return TRUE;
+}
+
+VOID PlasmaTray_Refresh(VOID)
+{
+    if (g_pPlasmaTray && g_pPlasmaTray->IsWindow())
+        g_pPlasmaTray->PostMessage(PT_WM_REFRESH);
 }
 
 BOOL PlasmaTray_IsOpen(VOID)

@@ -290,6 +290,26 @@
 #define IDS_PC_DAYS                        900
 #define IDS_PC_MONTHS                      901
 #define IDS_PC_YEARS                       902
+#define IDS_PN_DND                         903
+#define IDS_PN_HOUR                        904
+#define IDS_PN_FOURHOURS                   905
+#define IDS_PN_EVENING                     906
+#define IDS_PN_MORNING                     907
+#define IDS_PN_MONDAY                      908
+#define IDS_PN_MANUAL                      909
+#define IDS_PN_AUTOEND                     910
+#define IDS_PN_EMPTY                       911
+#define IDS_PN_CLEARALL                    912
+#define IDS_PN_CONFIGURE                   913
+#define IDS_PN_JUSTNOW                     914
+#define IDS_PN_MINAGO                      915
+#define IDS_PN_MINUTESAGO                  916
+#define IDS_PN_NOW                         917
+#define IDS_PN_INMINUTES                   918
+#define IDS_PN_TODAY                       919
+#define IDS_PN_YESTERDAY                   920
+#define IDS_PN_TOMORROW                    921
+#define IDS_PN_DATEAT                      922
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466
