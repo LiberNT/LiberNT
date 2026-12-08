@@ -42,12 +42,11 @@ struct video_renderer
     struct video_window window;
 
     IOverlay IOverlay_iface;
+    IPinConnection IPinConnection_iface;
+    IDirectDrawVideo IDirectDrawVideo_iface;
 
     LONG VideoWidth;
     LONG VideoHeight;
-    LONG FullScreenMode;
-
-    DWORD saved_style;
 };
 
 static inline struct video_renderer *impl_from_video_window(struct video_window *iface)
@@ -58,11 +57,6 @@ static inline struct video_renderer *impl_from_video_window(struct video_window 
 static inline struct video_renderer *impl_from_strmbase_renderer(struct strmbase_renderer *iface)
 {
     return CONTAINING_RECORD(iface, struct video_renderer, renderer);
-}
-
-static inline struct video_renderer *impl_from_IVideoWindow(IVideoWindow *iface)
-{
-    return CONTAINING_RECORD(iface, struct video_renderer, window.IVideoWindow_iface);
 }
 
 static const BITMAPINFOHEADER *get_bitmap_header(const AM_MEDIA_TYPE *mt)
@@ -140,6 +134,8 @@ static HRESULT video_renderer_query_interface(struct strmbase_renderer *iface, R
         *out = &filter->window.IBasicVideo_iface;
     else if (IsEqualGUID(iid, &IID_IVideoWindow))
         *out = &filter->window.IVideoWindow_iface;
+    else if (IsEqualGUID(iid, &IID_IDirectDrawVideo))
+        *out = &filter->IDirectDrawVideo_iface;
     else if (IsEqualGUID(iid, &IID_IKsPropertySet))
         *out = &filter->window.IKsPropertySet_iface;
     else if (IsEqualGUID(iid, &IID_IQualProp))
@@ -157,6 +153,8 @@ static HRESULT video_renderer_pin_query_interface(struct strmbase_renderer *ifac
 
     if (IsEqualGUID(iid, &IID_IOverlay))
         *out = &filter->IOverlay_iface;
+    else if (IsEqualGUID(iid, &IID_IPinConnection))
+        *out = &filter->IPinConnection_iface;
     else
         return E_NOINTERFACE;
 
@@ -273,55 +271,6 @@ static const struct video_window_ops window_ops =
     .get_current_image = video_renderer_get_current_image,
 };
 
-static HRESULT WINAPI VideoWindow_get_FullScreenMode(IVideoWindow *iface,
-                                                     LONG *FullScreenMode)
-{
-    struct video_renderer *This = impl_from_IVideoWindow(iface);
-
-    TRACE("window %p, fullscreen %p.\n", This, FullScreenMode);
-
-    if (!FullScreenMode)
-        return E_POINTER;
-
-    *FullScreenMode = This->FullScreenMode;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI VideoWindow_put_FullScreenMode(IVideoWindow *iface, LONG fullscreen)
-{
-    struct video_renderer *filter = impl_from_IVideoWindow(iface);
-    HWND window = filter->window.hwnd;
-
-    FIXME("filter %p, fullscreen %ld.\n", filter, fullscreen);
-
-    if (fullscreen == filter->FullScreenMode)
-        return S_FALSE;
-
-    if (fullscreen)
-    {
-        filter->saved_style = GetWindowLongW(window, GWL_STYLE);
-        ShowWindow(window, SW_HIDE);
-        SetParent(window, NULL);
-        SetWindowLongW(window, GWL_STYLE, WS_POPUP);
-        SetWindowPos(window, HWND_TOP, 0, 0,
-                GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), SWP_SHOWWINDOW);
-        GetWindowRect(window, &filter->window.dst);
-    }
-    else
-    {
-        ShowWindow(window, SW_HIDE);
-        SetParent(window, filter->window.hwndOwner);
-        SetWindowLongW(window, GWL_STYLE, filter->saved_style);
-        GetClientRect(window, &filter->window.dst);
-        SetWindowPos(window, 0, filter->window.dst.left, filter->window.dst.top,
-                filter->window.dst.right, filter->window.dst.bottom, SWP_NOZORDER | SWP_SHOWWINDOW);
-    }
-    filter->FullScreenMode = fullscreen;
-
-    return S_OK;
-}
-
 static const IVideoWindowVtbl IVideoWindow_VTable =
 {
     BaseControlWindowImpl_QueryInterface,
@@ -359,8 +308,8 @@ static const IVideoWindowVtbl IVideoWindow_VTable =
     BaseControlWindowImpl_get_MessageDrain,
     BaseControlWindowImpl_get_BorderColor,
     BaseControlWindowImpl_put_BorderColor,
-    VideoWindow_get_FullScreenMode,
-    VideoWindow_put_FullScreenMode,
+    BaseControlWindowImpl_get_FullScreenMode,
+    BaseControlWindowImpl_put_FullScreenMode,
     BaseControlWindowImpl_SetWindowForeground,
     BaseControlWindowImpl_NotifyOwnerMessage,
     BaseControlWindowImpl_SetWindowPosition,
@@ -476,6 +425,214 @@ static const IOverlayVtbl overlay_vtbl =
     overlay_Unadvise,
 };
 
+static struct video_renderer *impl_from_IPinConnection(IPinConnection *iface)
+{
+    return CONTAINING_RECORD(iface, struct video_renderer, IPinConnection_iface);
+}
+
+static HRESULT WINAPI pin_connection_QueryInterface(IPinConnection *iface, REFIID iid, void **out)
+{
+    struct video_renderer *filter = impl_from_IPinConnection(iface);
+    return IPin_QueryInterface(&filter->renderer.sink.pin.IPin_iface, iid, out);
+}
+
+static ULONG WINAPI pin_connection_AddRef(IPinConnection *iface)
+{
+    struct video_renderer *filter = impl_from_IPinConnection(iface);
+    return IPin_AddRef(&filter->renderer.sink.pin.IPin_iface);
+}
+
+static ULONG WINAPI pin_connection_Release(IPinConnection *iface)
+{
+    struct video_renderer *filter = impl_from_IPinConnection(iface);
+    return IPin_Release(&filter->renderer.sink.pin.IPin_iface);
+}
+
+static HRESULT WINAPI pin_connection_DynamicQueryAccept(IPinConnection *iface, const AM_MEDIA_TYPE *mt)
+{
+    struct video_renderer *filter = impl_from_IPinConnection(iface);
+
+    TRACE("filter %p, mt %p.\n", filter, mt);
+
+    if (!mt)
+        return E_POINTER;
+    return video_renderer_query_accept(&filter->renderer, mt) == S_OK ? S_OK : VFW_E_TYPE_NOT_ACCEPTED;
+}
+
+static HRESULT WINAPI pin_connection_NotifyEndOfStream(IPinConnection *iface, HANDLE event)
+{
+    /* TODO: signalling the event on the next end of stream */
+    FIXME("iface %p, event %p, stub!\n", iface, event);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI pin_connection_IsEndPin(IPinConnection *iface)
+{
+    TRACE("iface %p.\n", iface);
+    return S_OK;
+}
+
+static HRESULT WINAPI pin_connection_DynamicDisconnect(IPinConnection *iface)
+{
+    /* TODO: disconnecting while the filter is running */
+    FIXME("iface %p, stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static const IPinConnectionVtbl pin_connection_vtbl =
+{
+    pin_connection_QueryInterface,
+    pin_connection_AddRef,
+    pin_connection_Release,
+    pin_connection_DynamicQueryAccept,
+    pin_connection_NotifyEndOfStream,
+    pin_connection_IsEndPin,
+    pin_connection_DynamicDisconnect,
+};
+
+static struct video_renderer *impl_from_IDirectDrawVideo(IDirectDrawVideo *iface)
+{
+    return CONTAINING_RECORD(iface, struct video_renderer, IDirectDrawVideo_iface);
+}
+
+static HRESULT WINAPI ddraw_video_QueryInterface(IDirectDrawVideo *iface, REFIID iid, void **out)
+{
+    struct video_renderer *filter = impl_from_IDirectDrawVideo(iface);
+    return IUnknown_QueryInterface(filter->renderer.filter.outer_unk, iid, out);
+}
+
+static ULONG WINAPI ddraw_video_AddRef(IDirectDrawVideo *iface)
+{
+    struct video_renderer *filter = impl_from_IDirectDrawVideo(iface);
+    return IUnknown_AddRef(filter->renderer.filter.outer_unk);
+}
+
+static ULONG WINAPI ddraw_video_Release(IDirectDrawVideo *iface)
+{
+    struct video_renderer *filter = impl_from_IDirectDrawVideo(iface);
+    return IUnknown_Release(filter->renderer.filter.outer_unk);
+}
+
+/* TODO: the renderer draws through GDI, DirectDraw surface selection is not implemented */
+static HRESULT WINAPI ddraw_video_GetSwitches(IDirectDrawVideo *iface, DWORD *switches)
+{
+    FIXME("iface %p, switches %p, stub!\n", iface, (void *)(ULONG_PTR)switches);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_SetSwitches(IDirectDrawVideo *iface, DWORD switches)
+{
+    FIXME("iface %p, switches %p, stub!\n", iface, (void *)(ULONG_PTR)switches);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_GetCaps(IDirectDrawVideo *iface, DDCAPS *caps)
+{
+    FIXME("iface %p, caps %p, stub!\n", iface, (void *)(ULONG_PTR)caps);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_GetEmulatedCaps(IDirectDrawVideo *iface, DDCAPS *caps)
+{
+    FIXME("iface %p, caps %p, stub!\n", iface, (void *)(ULONG_PTR)caps);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_GetSurfaceDesc(IDirectDrawVideo *iface, DDSURFACEDESC *desc)
+{
+    FIXME("iface %p, desc %p, stub!\n", iface, (void *)(ULONG_PTR)desc);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_GetFourCCCodes(IDirectDrawVideo *iface, DWORD *count, DWORD *codes)
+{
+    FIXME("iface %p, count %p, stub!\n", iface, (void *)(ULONG_PTR)count);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_SetDirectDraw(IDirectDrawVideo *iface, IDirectDraw *ddraw)
+{
+    FIXME("iface %p, ddraw %p, stub!\n", iface, (void *)(ULONG_PTR)ddraw);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_GetDirectDraw(IDirectDrawVideo *iface, IDirectDraw **ddraw)
+{
+    FIXME("iface %p, ddraw %p, stub!\n", iface, (void *)(ULONG_PTR)ddraw);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_GetSurfaceType(IDirectDrawVideo *iface, DWORD *type)
+{
+    FIXME("iface %p, type %p, stub!\n", iface, (void *)(ULONG_PTR)type);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_SetDefault(IDirectDrawVideo *iface)
+{
+    FIXME("iface %p, stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_UseScanLine(IDirectDrawVideo *iface, LONG use)
+{
+    FIXME("iface %p, use %p, stub!\n", iface, (void *)(ULONG_PTR)use);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_CanUseScanLine(IDirectDrawVideo *iface, LONG *use)
+{
+    FIXME("iface %p, use %p, stub!\n", iface, (void *)(ULONG_PTR)use);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_UseOverlayStretch(IDirectDrawVideo *iface, LONG use)
+{
+    FIXME("iface %p, use %p, stub!\n", iface, (void *)(ULONG_PTR)use);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_CanUseOverlayStretch(IDirectDrawVideo *iface, LONG *use)
+{
+    FIXME("iface %p, use %p, stub!\n", iface, (void *)(ULONG_PTR)use);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_UseWhenFullScreen(IDirectDrawVideo *iface, LONG use)
+{
+    FIXME("iface %p, use %p, stub!\n", iface, (void *)(ULONG_PTR)use);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI ddraw_video_WillUseFullScreen(IDirectDrawVideo *iface, LONG *use)
+{
+    FIXME("iface %p, use %p, stub!\n", iface, (void *)(ULONG_PTR)use);
+    return E_NOTIMPL;
+}
+
+static const IDirectDrawVideoVtbl ddraw_video_vtbl =
+{
+    ddraw_video_QueryInterface,
+    ddraw_video_AddRef,
+    ddraw_video_Release,
+    ddraw_video_GetSwitches,
+    ddraw_video_SetSwitches,
+    ddraw_video_GetCaps,
+    ddraw_video_GetEmulatedCaps,
+    ddraw_video_GetSurfaceDesc,
+    ddraw_video_GetFourCCCodes,
+    ddraw_video_SetDirectDraw,
+    ddraw_video_GetDirectDraw,
+    ddraw_video_GetSurfaceType,
+    ddraw_video_SetDefault,
+    ddraw_video_UseScanLine,
+    ddraw_video_CanUseScanLine,
+    ddraw_video_UseOverlayStretch,
+    ddraw_video_CanUseOverlayStretch,
+    ddraw_video_UseWhenFullScreen,
+    ddraw_video_WillUseFullScreen,
+};
+
 HRESULT video_renderer_create(IUnknown *outer, IUnknown **out)
 {
     struct video_renderer *object;
@@ -489,6 +646,8 @@ HRESULT video_renderer_create(IUnknown *outer, IUnknown **out)
     object->renderer.fail_inactive_receive = TRUE;
 
     object->IOverlay_iface.lpVtbl = &overlay_vtbl;
+    object->IPinConnection_iface.lpVtbl = &pin_connection_vtbl;
+    object->IDirectDrawVideo_iface.lpVtbl = &ddraw_video_vtbl;
 
     video_window_init(&object->window, &IVideoWindow_VTable,
             &object->renderer.filter, &object->renderer.sink.pin, &window_ops);

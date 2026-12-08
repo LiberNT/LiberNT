@@ -138,6 +138,11 @@ struct filter_graph
     ITF_CACHE_ENTRY ItfCacheEntries[MAX_ITF_CACHE_ENTRIES];
     int nItfCacheEntries;
     BOOL defaultclock;
+
+    BOOL fullscreen;
+    OAHWND fullscreen_owner;
+    LONG fullscreen_style;
+    RECT fullscreen_restore;
     GUID timeformatseek;
     struct filter *time_format_filter;
     double rate;
@@ -4791,13 +4796,52 @@ static HRESULT WINAPI VideoWindow_get_FullScreenMode(IVideoWindow *iface, LONG *
         hr = IVideoWindow_get_FullScreenMode(pVideoWindow, FullScreenMode);
     if (hr == E_NOTIMPL)
     {
-        *FullScreenMode = OAFALSE;
+        *FullScreenMode = This->fullscreen ? OATRUE : OAFALSE;
         hr = S_OK;
     }
 
     LeaveCriticalSection(&This->cs);
 
     return hr;
+}
+
+/* FIXME: stretches the renderer window over the screen instead of switching to a full-screen renderer */
+static HRESULT set_window_fullscreen(struct filter_graph *graph, IVideoWindow *window, BOOL fullscreen)
+{
+    RECT *rect = &graph->fullscreen_restore;
+    HRESULT hr;
+
+    if (fullscreen == graph->fullscreen)
+        return S_FALSE;
+
+    if (fullscreen)
+    {
+        LONG left, top, width, height;
+
+        if (FAILED(hr = IVideoWindow_get_Owner(window, &graph->fullscreen_owner)))
+            return hr;
+        if (FAILED(hr = IVideoWindow_get_WindowStyle(window, &graph->fullscreen_style)))
+            return hr;
+        if (FAILED(hr = IVideoWindow_GetWindowPosition(window, &left, &top, &width, &height)))
+            return hr;
+        SetRect(rect, left, top, left + width, top + height);
+
+        IVideoWindow_put_Owner(window, 0);
+        IVideoWindow_put_WindowStyle(window, WS_POPUP | WS_CLIPSIBLINGS);
+        IVideoWindow_SetWindowPosition(window, 0, 0,
+                GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        IVideoWindow_put_Visible(window, OATRUE);
+        IVideoWindow_SetWindowForeground(window, OATRUE);
+    }
+    else
+    {
+        IVideoWindow_put_WindowStyle(window, graph->fullscreen_style);
+        IVideoWindow_put_Owner(window, graph->fullscreen_owner);
+        IVideoWindow_SetWindowPosition(window, rect->left, rect->top,
+                rect->right - rect->left, rect->bottom - rect->top);
+    }
+    graph->fullscreen = fullscreen;
+    return S_OK;
 }
 
 static HRESULT WINAPI VideoWindow_put_FullScreenMode(IVideoWindow *iface, LONG FullScreenMode)
@@ -4814,8 +4858,8 @@ static HRESULT WINAPI VideoWindow_put_FullScreenMode(IVideoWindow *iface, LONG F
 
     if (hr == S_OK)
         hr = IVideoWindow_put_FullScreenMode(pVideoWindow, FullScreenMode);
-    if (hr == E_NOTIMPL && FullScreenMode == OAFALSE)
-        hr = S_FALSE;
+    if (hr == E_NOTIMPL)
+        hr = set_window_fullscreen(This, pVideoWindow, FullScreenMode != OAFALSE);
 
     LeaveCriticalSection(&This->cs);
 
