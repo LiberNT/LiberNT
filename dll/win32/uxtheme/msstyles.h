@@ -129,6 +129,7 @@ VOID UXTHEME_ReloadWidgets(VOID);
 BOOL UXTHEME_DrawWidgetBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect);
 BOOL UXTHEME_GetWidgetTextColor(PTHEME_CLASS ThemeClass, int PartId, int StateId, COLORREF *Color);
 BOOL UXTHEME_GetWidgetPartSize(PTHEME_CLASS ThemeClass, int PartId, int StateId, THEMESIZE ThemeSize, SIZE *Size);
+BOOL UXTHEME_GetWidgetCaptionMetrics(UINT Dpi, PLNT_CAPTION_METRICS Metrics);
 HMODULE UXTHEME_ThemeEngine(VOID);
 VOID UXTHEME_ApplySchemeColors(VOID);
 BOOL UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Transparent);
