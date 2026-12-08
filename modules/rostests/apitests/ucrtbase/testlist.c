@@ -263,6 +263,7 @@ extern void func_splitpath_s(void);
 extern void func_strcat_s(void);
 extern void func_strncnt_narrow(void);
 extern void func_strncnt_wide(void);
+extern void func_strncnt_edges(void);
 extern void func_strncat_s(void);
 extern void func_wcstombs_s(void);
 extern void func_sqrt(void);
@@ -595,6 +596,7 @@ const struct test winetest_testlist[] =
     { "strcat_s", func_strcat_s },
     { "strncnt_narrow", func_strncnt_narrow },
     { "strncnt_wide", func_strncnt_wide },
+    { "strncnt_edges", func_strncnt_edges },
     { "strncat_s", func_strncat_s },
     { "wcstombs_s", func_wcstombs_s },
     { "sqrt", func_sqrt },
