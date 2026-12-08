@@ -51,7 +51,7 @@ PresentStages(_In_ PCSTR Name, _In_ ULONG Session, _In_ ULONG Frames)
 
 static VOID
 PresentRun(_In_ HWND Window, _In_ PCSTR Name, _In_ DXGI_FORMAT Format, _In_ BOOL Fullscreen,
-           _In_ LONGLONG Frequency)
+           _In_ DXGI_SWAP_EFFECT Effect, _In_ UINT Interval, _In_ LONGLONG Frequency)
 {
     DXGI_SWAP_CHAIN_DESC Desc = {0};
     IDXGISwapChain *SwapChain = NULL;
@@ -73,10 +73,10 @@ PresentRun(_In_ HWND Window, _In_ PCSTR Name, _In_ DXGI_FORMAT Format, _In_ BOOL
     Desc.BufferDesc.Format = Format;
     Desc.SampleDesc.Count = 1;
     Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    Desc.BufferCount = 1;
+    Desc.BufferCount = Effect == DXGI_SWAP_EFFECT_DISCARD ? 1 : 2;
     Desc.OutputWindow = Window;
     Desc.Windowed = TRUE;
-    Desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    Desc.SwapEffect = Effect;
     hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &Desc,
                                        &SwapChain, &Device, NULL, &Context);
     ok(hr == S_OK, "%s: D3D11CreateDeviceAndSwapChain returned %#lx\n", Name, hr);
@@ -118,7 +118,7 @@ PresentRun(_In_ HWND Window, _In_ PCSTR Name, _In_ DXGI_FORMAT Format, _In_ BOOL
             float Color[4] = {(Frame & 63) / 63.0f, 0.25f, 1.0f - (Frame & 31) / 31.0f, 1.0f};
 
             ID3D11DeviceContext_ClearRenderTargetView(Context, View, Color);
-            hr = IDXGISwapChain_Present(SwapChain, 0, 0);
+            hr = IDXGISwapChain_Present(SwapChain, Interval, 0);
             if (FAILED(hr))
                 ++Failed;
             else if (hr != S_OK && Other++ == 0)
@@ -139,6 +139,7 @@ PresentRun(_In_ HWND Window, _In_ PCSTR Name, _In_ DXGI_FORMAT Format, _In_ BOOL
         PresentStages(Name, Session, PRESENT_FRAMES);
     }
     /* TODO: the cost per presented frame needs a non-timing check */
+    /* TODO: a windowed present at a sync interval waiting for its vertical blank needs a non-timing check */
     if (View)
         ID3D11RenderTargetView_Release(View);
     if (Buffer)
@@ -188,9 +189,14 @@ START_TEST(present_cost)
         return;
     }
 
-    PresentRun(Window, "rgba", DXGI_FORMAT_R8G8B8A8_UNORM, FALSE, Frequency.QuadPart);
-    PresentRun(Window, "bgra", DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, Frequency.QuadPart);
-    PresentRun(Window, "rgba fullscreen", DXGI_FORMAT_R8G8B8A8_UNORM, TRUE, Frequency.QuadPart);
+    PresentRun(Window, "rgba", DXGI_FORMAT_R8G8B8A8_UNORM, FALSE, DXGI_SWAP_EFFECT_DISCARD, 0, Frequency.QuadPart);
+    PresentRun(Window, "bgra", DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, DXGI_SWAP_EFFECT_DISCARD, 0, Frequency.QuadPart);
+    PresentRun(Window, "rgba fullscreen", DXGI_FORMAT_R8G8B8A8_UNORM, TRUE, DXGI_SWAP_EFFECT_DISCARD, 0,
+               Frequency.QuadPart);
+    PresentRun(Window, "bgra flip", DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 0,
+               Frequency.QuadPart);
+    PresentRun(Window, "bgra flip vsync", DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 1,
+               Frequency.QuadPart);
 
     DestroyWindow(Window);
     UnregisterClassW(PresentClass, Class.hInstance);
