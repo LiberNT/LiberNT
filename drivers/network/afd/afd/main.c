@@ -584,6 +584,10 @@ AfdRundownTdi(PAFD_FCB FCB, PFILE_OBJECT FileObject)
 
     KillSelectsForFCB( FCB->DeviceExt, FileObject, FALSE );
 
+    /* A TF_REUSE_SOCKET transmit waiting for the receive side outlives its
+     * queues; closing the endpoint ends that wait with an error */
+    AfdTransmitReuseAbort(FCB);
+
     ASSERT(IsListEmpty(&FCB->PendingIrpList[FUNCTION_CONNECT]));
     ASSERT(IsListEmpty(&FCB->PendingIrpList[FUNCTION_CONNECTEX]));
     ASSERT(IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]));
@@ -1064,7 +1068,7 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if (!(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS))
     {
-        if (!FCB->ConnectCallInfo)
+        if (!FCB->ConnectCallInfo || !FCB->Connection.Object)
         {
             AFD_DbgPrint(MIN_TRACE,("Invalid parameter\n"));
             return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER,
@@ -1125,7 +1129,15 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             }
 
             if (Status != STATUS_PENDING)
+            {
                 RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+                /* The disconnect never went asynchronous, so the IRP is
+                 * completed synchronously inside its own dispatch and the
+                 * dispatch returns the completion status: it must look
+                 * never-pended, or the caller's deferred completion would
+                 * finish the same request a second time. */
+                IoGetCurrentIrpStackLocation(Irp)->Control &= ~SL_PENDING_RETURNED;
+            }
         }
 
         if (Status == STATUS_PENDING)

@@ -319,6 +319,7 @@ typedef struct _AFD_FCB {
     ULONG QosDscp;
     PIRP SuperAcceptIrp;
     PFILE_OBJECT SuperAcceptListener;
+    PVOID ReuseTransfer;
 } AFD_FCB, *PAFD_FCB;
 
 BOOLEAN AfdIsTransmitIrp(PIRP Irp);
@@ -326,6 +327,8 @@ VOID AfdWakeTransmit(PIRP Irp, NTSTATUS Status);
 VOID AfdAdvanceSendQueue(PAFD_FCB FCB, UINT SendLength);
 NTSTATUS AfdStartBufferedSend(PAFD_FCB FCB);
 VOID AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status);
+VOID AfdTransmitReuseCheck(PAFD_FCB FCB);
+VOID AfdTransmitReuseAbort(PAFD_FCB FCB);
 NTSTATUS AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
 
 
