@@ -191,9 +191,35 @@ static HRESULT WINAPI d3dx9_skin_info_GetBoneVertexInfluence(ID3DXSkinInfo *ifac
 
 static HRESULT WINAPI d3dx9_skin_info_GetMaxVertexInfluences(ID3DXSkinInfo *iface, DWORD *max_vertex_influences)
 {
-    FIXME("iface %p, max_vertex_influences %p stub!\n", iface, max_vertex_influences);
+    struct d3dx9_skin_info *skin = impl_from_ID3DXSkinInfo(iface);
+    DWORD *counts, max = 0, i, j;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, max_vertex_influences %p.\n", iface, max_vertex_influences);
+
+    if (!max_vertex_influences)
+        return D3DERR_INVALIDCALL;
+
+    if (skin->vertex_count && skin->num_bones)
+    {
+        if (!(counts = calloc(skin->vertex_count, sizeof(*counts))))
+            return E_OUTOFMEMORY;
+        for (i = 0; i < skin->num_bones; ++i)
+        {
+            const struct bone *bone = &skin->bones[i];
+
+            for (j = 0; j < bone->num_influences; ++j)
+            {
+                DWORD vertex = bone->vertices[j];
+
+                if (vertex < skin->vertex_count && ++counts[vertex] > max)
+                    max = counts[vertex];
+            }
+        }
+        free(counts);
+    }
+
+    *max_vertex_influences = max;
+    return D3D_OK;
 }
 
 static DWORD WINAPI d3dx9_skin_info_GetNumBones(ID3DXSkinInfo *iface)
