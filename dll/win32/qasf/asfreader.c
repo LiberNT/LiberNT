@@ -171,6 +171,9 @@ struct asf_reader
 {
     struct strmbase_filter filter;
     IFileSourceFilter IFileSourceFilter_iface;
+    IServiceProvider IServiceProvider_iface;
+    IWMHeaderInfo IWMHeaderInfo_iface;
+    IWMReaderAdvanced2 IWMReaderAdvanced2_iface;
 
     WCHAR *file_name;
     BOOL opened;
@@ -182,6 +185,8 @@ struct asf_reader
 
     IWMReaderCallback *callback;
     IWMReader *reader;
+    IWMHeaderInfo *header_info;
+    IWMReaderAdvanced2 *reader_advanced;
 
     UINT stream_count;
     struct asf_stream streams[16];
@@ -367,6 +372,8 @@ static HRESULT asf_stream_query_interface(struct strmbase_pin *iface, REFIID iid
 
     if (IsEqualGUID(iid, &IID_IMediaSeeking))
         *out = &stream->seek.IMediaSeeking_iface;
+    else if (IsEqualGUID(iid, &IID_IQualityControl))
+        *out = &stream->source.pin.IQualityControl_iface;
     else
         return E_NOINTERFACE;
 
@@ -541,6 +548,8 @@ static void asf_reader_destroy(struct strmbase_filter *iface)
     struct asf_reader *filter = impl_from_strmbase_filter(iface);
     struct strmbase_source *source;
 
+    IWMReaderAdvanced2_Release(filter->reader_advanced);
+    IWMHeaderInfo_Release(filter->header_info);
     IWMReader_Release(filter->reader);
 
     while (filter->stream_count--)
@@ -567,13 +576,18 @@ static HRESULT asf_reader_query_interface(struct strmbase_filter *iface, REFIID 
     struct asf_reader *filter = impl_from_strmbase_filter(iface);
 
     if (IsEqualGUID(iid, &IID_IFileSourceFilter))
-    {
         *out = &filter->IFileSourceFilter_iface;
-        IUnknown_AddRef((IUnknown *)*out);
-        return S_OK;
-    }
+    else if (IsEqualGUID(iid, &IID_IServiceProvider))
+        *out = &filter->IServiceProvider_iface;
+    else if (IsEqualGUID(iid, &IID_IWMHeaderInfo))
+        *out = &filter->IWMHeaderInfo_iface;
+    else if (IsEqualGUID(iid, &IID_IWMReaderAdvanced) || IsEqualGUID(iid, &IID_IWMReaderAdvanced2))
+        *out = &filter->IWMReaderAdvanced2_iface;
+    else
+        return E_NOINTERFACE;
 
-    return E_NOINTERFACE;
+    IUnknown_AddRef((IUnknown *)*out);
+    return S_OK;
 }
 
 static HRESULT asf_reader_init_stream(struct strmbase_filter *iface)
@@ -1224,6 +1238,435 @@ static HRESULT asf_callback_create(struct asf_reader *filter, IWMReaderCallback 
     return S_OK;
 }
 
+static inline struct asf_reader *impl_from_IServiceProvider(IServiceProvider *iface)
+{
+    return CONTAINING_RECORD(iface, struct asf_reader, IServiceProvider_iface);
+}
+
+static HRESULT WINAPI service_provider_QueryInterface(IServiceProvider *iface, REFIID iid, void **out)
+{
+    struct asf_reader *filter = impl_from_IServiceProvider(iface);
+    return IUnknown_QueryInterface(filter->filter.outer_unk, iid, out);
+}
+
+static ULONG WINAPI service_provider_AddRef(IServiceProvider *iface)
+{
+    struct asf_reader *filter = impl_from_IServiceProvider(iface);
+    return IUnknown_AddRef(filter->filter.outer_unk);
+}
+
+static ULONG WINAPI service_provider_Release(IServiceProvider *iface)
+{
+    struct asf_reader *filter = impl_from_IServiceProvider(iface);
+    return IUnknown_Release(filter->filter.outer_unk);
+}
+
+static HRESULT WINAPI service_provider_QueryService(IServiceProvider *iface, REFGUID service, REFIID iid, void **out)
+{
+    struct asf_reader *filter = impl_from_IServiceProvider(iface);
+
+    TRACE("filter %p, service %s, iid %s, out %p.\n", filter, debugstr_guid(service), debugstr_guid(iid), out);
+
+    return IWMReader_QueryInterface(filter->reader, iid, out);
+}
+
+static const IServiceProviderVtbl service_provider_vtbl =
+{
+    service_provider_QueryInterface,
+    service_provider_AddRef,
+    service_provider_Release,
+    service_provider_QueryService,
+};
+
+static inline struct asf_reader *impl_from_IWMHeaderInfo(IWMHeaderInfo *iface)
+{
+    return CONTAINING_RECORD(iface, struct asf_reader, IWMHeaderInfo_iface);
+}
+
+static HRESULT WINAPI header_info_QueryInterface(IWMHeaderInfo *iface, REFIID iid, void **out)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IUnknown_QueryInterface(filter->filter.outer_unk, iid, out);
+}
+
+static ULONG WINAPI header_info_AddRef(IWMHeaderInfo *iface)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IUnknown_AddRef(filter->filter.outer_unk);
+}
+
+static ULONG WINAPI header_info_Release(IWMHeaderInfo *iface)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IUnknown_Release(filter->filter.outer_unk);
+}
+
+static HRESULT WINAPI header_info_GetAttributeCount(IWMHeaderInfo *iface, WORD stream_num, WORD *attributes)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_GetAttributeCount(filter->header_info, stream_num, attributes);
+}
+
+static HRESULT WINAPI header_info_GetAttributeByIndex(IWMHeaderInfo *iface, WORD index, WORD *stream_num, WCHAR *name, WORD *name_len, WMT_ATTR_DATATYPE *type, BYTE *value, WORD *length)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_GetAttributeByIndex(filter->header_info, index, stream_num, name, name_len, type, value, length);
+}
+
+static HRESULT WINAPI header_info_GetAttributeByName(IWMHeaderInfo *iface, WORD *stream_num, LPCWSTR name, WMT_ATTR_DATATYPE *type, BYTE *value, WORD *length)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_GetAttributeByName(filter->header_info, stream_num, name, type, value, length);
+}
+
+static HRESULT WINAPI header_info_SetAttribute(IWMHeaderInfo *iface, WORD stream_num, LPCWSTR name, WMT_ATTR_DATATYPE type, const BYTE *value, WORD length)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_SetAttribute(filter->header_info, stream_num, name, type, value, length);
+}
+
+static HRESULT WINAPI header_info_GetMarkerCount(IWMHeaderInfo *iface, WORD *markers)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_GetMarkerCount(filter->header_info, markers);
+}
+
+static HRESULT WINAPI header_info_GetMarker(IWMHeaderInfo *iface, WORD index, WCHAR *marker_name, WORD *marker_len, QWORD *marker_time)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_GetMarker(filter->header_info, index, marker_name, marker_len, marker_time);
+}
+
+static HRESULT WINAPI header_info_AddMarker(IWMHeaderInfo *iface, LPCWSTR_WMSDK_TYPE_SAFE marker_name, QWORD marker_time)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_AddMarker(filter->header_info, marker_name, marker_time);
+}
+
+static HRESULT WINAPI header_info_RemoveMarker(IWMHeaderInfo *iface, WORD index)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_RemoveMarker(filter->header_info, index);
+}
+
+static HRESULT WINAPI header_info_GetScriptCount(IWMHeaderInfo *iface, WORD *scripts)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_GetScriptCount(filter->header_info, scripts);
+}
+
+static HRESULT WINAPI header_info_GetScript(IWMHeaderInfo *iface, WORD index, WCHAR *type, WORD *type_len, WCHAR *command, WORD *command_len, QWORD *script_time)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_GetScript(filter->header_info, index, type, type_len, command, command_len, script_time);
+}
+
+static HRESULT WINAPI header_info_AddScript(IWMHeaderInfo *iface, LPCWSTR_WMSDK_TYPE_SAFE type, LPCWSTR_WMSDK_TYPE_SAFE command, QWORD script_time)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_AddScript(filter->header_info, type, command, script_time);
+}
+
+static HRESULT WINAPI header_info_RemoveScript(IWMHeaderInfo *iface, WORD index)
+{
+    struct asf_reader *filter = impl_from_IWMHeaderInfo(iface);
+    return IWMHeaderInfo_RemoveScript(filter->header_info, index);
+}
+
+static const IWMHeaderInfoVtbl header_info_vtbl =
+{
+    header_info_QueryInterface,
+    header_info_AddRef,
+    header_info_Release,
+    header_info_GetAttributeCount,
+    header_info_GetAttributeByIndex,
+    header_info_GetAttributeByName,
+    header_info_SetAttribute,
+    header_info_GetMarkerCount,
+    header_info_GetMarker,
+    header_info_AddMarker,
+    header_info_RemoveMarker,
+    header_info_GetScriptCount,
+    header_info_GetScript,
+    header_info_AddScript,
+    header_info_RemoveScript,
+};
+
+static inline struct asf_reader *impl_from_IWMReaderAdvanced2(IWMReaderAdvanced2 *iface)
+{
+    return CONTAINING_RECORD(iface, struct asf_reader, IWMReaderAdvanced2_iface);
+}
+
+static HRESULT WINAPI reader_advanced_QueryInterface(IWMReaderAdvanced2 *iface, REFIID iid, void **out)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IUnknown_QueryInterface(filter->filter.outer_unk, iid, out);
+}
+
+static ULONG WINAPI reader_advanced_AddRef(IWMReaderAdvanced2 *iface)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IUnknown_AddRef(filter->filter.outer_unk);
+}
+
+static ULONG WINAPI reader_advanced_Release(IWMReaderAdvanced2 *iface)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IUnknown_Release(filter->filter.outer_unk);
+}
+
+static HRESULT WINAPI reader_advanced_SetUserProvidedClock(IWMReaderAdvanced2 *iface, BOOL fUserClock)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetUserProvidedClock(filter->reader_advanced, fUserClock);
+}
+
+static HRESULT WINAPI reader_advanced_GetUserProvidedClock(IWMReaderAdvanced2 *iface, BOOL *pfUserClock)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetUserProvidedClock(filter->reader_advanced, pfUserClock);
+}
+
+static HRESULT WINAPI reader_advanced_DeliverTime(IWMReaderAdvanced2 *iface, QWORD cnsTime)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_DeliverTime(filter->reader_advanced, cnsTime);
+}
+
+static HRESULT WINAPI reader_advanced_SetManualStreamSelection(IWMReaderAdvanced2 *iface, BOOL fSelection)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetManualStreamSelection(filter->reader_advanced, fSelection);
+}
+
+static HRESULT WINAPI reader_advanced_GetManualStreamSelection(IWMReaderAdvanced2 *iface, BOOL *pfSelection)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetManualStreamSelection(filter->reader_advanced, pfSelection);
+}
+
+static HRESULT WINAPI reader_advanced_SetStreamsSelected(IWMReaderAdvanced2 *iface, WORD cStreamCount, WORD *pwStreamNumbers, WMT_STREAM_SELECTION *pSelections)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetStreamsSelected(filter->reader_advanced, cStreamCount, pwStreamNumbers, pSelections);
+}
+
+static HRESULT WINAPI reader_advanced_GetStreamSelected(IWMReaderAdvanced2 *iface, WORD wStreamNum, WMT_STREAM_SELECTION *pSelection)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetStreamSelected(filter->reader_advanced, wStreamNum, pSelection);
+}
+
+static HRESULT WINAPI reader_advanced_SetReceiveSelectionCallbacks(IWMReaderAdvanced2 *iface, BOOL fGetCallbacks)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetReceiveSelectionCallbacks(filter->reader_advanced, fGetCallbacks);
+}
+
+static HRESULT WINAPI reader_advanced_GetReceiveSelectionCallbacks(IWMReaderAdvanced2 *iface, BOOL *pfGetCallbacks)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetReceiveSelectionCallbacks(filter->reader_advanced, pfGetCallbacks);
+}
+
+static HRESULT WINAPI reader_advanced_SetReceiveStreamSamples(IWMReaderAdvanced2 *iface, WORD wStreamNum, BOOL fReceiveStreamSamples)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetReceiveStreamSamples(filter->reader_advanced, wStreamNum, fReceiveStreamSamples);
+}
+
+static HRESULT WINAPI reader_advanced_GetReceiveStreamSamples(IWMReaderAdvanced2 *iface, WORD wStreamNum, BOOL *pfReceiveStreamSamples)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetReceiveStreamSamples(filter->reader_advanced, wStreamNum, pfReceiveStreamSamples);
+}
+
+static HRESULT WINAPI reader_advanced_SetAllocateForOutput(IWMReaderAdvanced2 *iface, DWORD dwOutputNum, BOOL fAllocate)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetAllocateForOutput(filter->reader_advanced, dwOutputNum, fAllocate);
+}
+
+static HRESULT WINAPI reader_advanced_GetAllocateForOutput(IWMReaderAdvanced2 *iface, DWORD dwOutputNum, BOOL *pfAllocate)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetAllocateForOutput(filter->reader_advanced, dwOutputNum, pfAllocate);
+}
+
+static HRESULT WINAPI reader_advanced_SetAllocateForStream(IWMReaderAdvanced2 *iface, WORD wStreamNum, BOOL fAllocate)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetAllocateForStream(filter->reader_advanced, wStreamNum, fAllocate);
+}
+
+static HRESULT WINAPI reader_advanced_GetAllocateForStream(IWMReaderAdvanced2 *iface, WORD dwStreamNum, BOOL *pfAllocate)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetAllocateForStream(filter->reader_advanced, dwStreamNum, pfAllocate);
+}
+
+static HRESULT WINAPI reader_advanced_GetStatistics(IWMReaderAdvanced2 *iface, WM_READER_STATISTICS *pStatistics)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetStatistics(filter->reader_advanced, pStatistics);
+}
+
+static HRESULT WINAPI reader_advanced_SetClientInfo(IWMReaderAdvanced2 *iface, WM_READER_CLIENTINFO *pClientInfo)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetClientInfo(filter->reader_advanced, pClientInfo);
+}
+
+static HRESULT WINAPI reader_advanced_GetMaxOutputSampleSize(IWMReaderAdvanced2 *iface, DWORD dwOutput, DWORD *pcbMax)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetMaxOutputSampleSize(filter->reader_advanced, dwOutput, pcbMax);
+}
+
+static HRESULT WINAPI reader_advanced_GetMaxStreamSampleSize(IWMReaderAdvanced2 *iface, WORD wStream, DWORD *pcbMax)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetMaxStreamSampleSize(filter->reader_advanced, wStream, pcbMax);
+}
+
+static HRESULT WINAPI reader_advanced_NotifyLateDelivery(IWMReaderAdvanced2 *iface, QWORD cnsLateness)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_NotifyLateDelivery(filter->reader_advanced, cnsLateness);
+}
+
+static HRESULT WINAPI reader_advanced_SetPlayMode(IWMReaderAdvanced2 *iface, WMT_PLAY_MODE Mode)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetPlayMode(filter->reader_advanced, Mode);
+}
+
+static HRESULT WINAPI reader_advanced_GetPlayMode(IWMReaderAdvanced2 *iface, WMT_PLAY_MODE *pMode)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetPlayMode(filter->reader_advanced, pMode);
+}
+
+static HRESULT WINAPI reader_advanced_GetBufferProgress(IWMReaderAdvanced2 *iface, DWORD *pdwPercent, QWORD *pcnsBuffering)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetBufferProgress(filter->reader_advanced, pdwPercent, pcnsBuffering);
+}
+
+static HRESULT WINAPI reader_advanced_GetDownloadProgress(IWMReaderAdvanced2 *iface, DWORD *pdwPercent, QWORD *pqwBytesDownloaded, QWORD *pcnsDownload)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetDownloadProgress(filter->reader_advanced, pdwPercent, pqwBytesDownloaded, pcnsDownload);
+}
+
+static HRESULT WINAPI reader_advanced_GetSaveAsProgress(IWMReaderAdvanced2 *iface, DWORD *pdwPercent)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetSaveAsProgress(filter->reader_advanced, pdwPercent);
+}
+
+static HRESULT WINAPI reader_advanced_SaveFileAs(IWMReaderAdvanced2 *iface, const WCHAR *pwszFilename)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SaveFileAs(filter->reader_advanced, pwszFilename);
+}
+
+static HRESULT WINAPI reader_advanced_GetProtocolName(IWMReaderAdvanced2 *iface, WCHAR *pwszProtocol, DWORD *pcchProtocol)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetProtocolName(filter->reader_advanced, pwszProtocol, pcchProtocol);
+}
+
+static HRESULT WINAPI reader_advanced_StartAtMarker(IWMReaderAdvanced2 *iface, WORD wMarkerIndex, QWORD cnsDuration, float fRate, void *pvContext)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_StartAtMarker(filter->reader_advanced, wMarkerIndex, cnsDuration, fRate, pvContext);
+}
+
+static HRESULT WINAPI reader_advanced_GetOutputSetting(IWMReaderAdvanced2 *iface, DWORD dwOutputNum, LPCWSTR pszName, WMT_ATTR_DATATYPE *pType, BYTE *pValue, WORD *pcbLength)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetOutputSetting(filter->reader_advanced, dwOutputNum, pszName, pType, pValue, pcbLength);
+}
+
+static HRESULT WINAPI reader_advanced_SetOutputSetting(IWMReaderAdvanced2 *iface, DWORD dwOutputNum, LPCWSTR pszName, WMT_ATTR_DATATYPE Type, const BYTE *pValue, WORD cbLength)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetOutputSetting(filter->reader_advanced, dwOutputNum, pszName, Type, pValue, cbLength);
+}
+
+static HRESULT WINAPI reader_advanced_Preroll(IWMReaderAdvanced2 *iface, QWORD cnsStart, QWORD cnsDuration, float fRate)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_Preroll(filter->reader_advanced, cnsStart, cnsDuration, fRate);
+}
+
+static HRESULT WINAPI reader_advanced_SetLogClientID(IWMReaderAdvanced2 *iface, BOOL fLogClientID)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_SetLogClientID(filter->reader_advanced, fLogClientID);
+}
+
+static HRESULT WINAPI reader_advanced_GetLogClientID(IWMReaderAdvanced2 *iface, BOOL *pfLogClientID)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_GetLogClientID(filter->reader_advanced, pfLogClientID);
+}
+
+static HRESULT WINAPI reader_advanced_StopBuffering(IWMReaderAdvanced2 *iface)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_StopBuffering(filter->reader_advanced);
+}
+
+static HRESULT WINAPI reader_advanced_OpenStream(IWMReaderAdvanced2 *iface, IStream *pStream, IWMReaderCallback *pCallback, void *pvContext)
+{
+    struct asf_reader *filter = impl_from_IWMReaderAdvanced2(iface);
+    return IWMReaderAdvanced2_OpenStream(filter->reader_advanced, pStream, pCallback, pvContext);
+}
+
+static const IWMReaderAdvanced2Vtbl reader_advanced_vtbl =
+{
+    reader_advanced_QueryInterface,
+    reader_advanced_AddRef,
+    reader_advanced_Release,
+    reader_advanced_SetUserProvidedClock,
+    reader_advanced_GetUserProvidedClock,
+    reader_advanced_DeliverTime,
+    reader_advanced_SetManualStreamSelection,
+    reader_advanced_GetManualStreamSelection,
+    reader_advanced_SetStreamsSelected,
+    reader_advanced_GetStreamSelected,
+    reader_advanced_SetReceiveSelectionCallbacks,
+    reader_advanced_GetReceiveSelectionCallbacks,
+    reader_advanced_SetReceiveStreamSamples,
+    reader_advanced_GetReceiveStreamSamples,
+    reader_advanced_SetAllocateForOutput,
+    reader_advanced_GetAllocateForOutput,
+    reader_advanced_SetAllocateForStream,
+    reader_advanced_GetAllocateForStream,
+    reader_advanced_GetStatistics,
+    reader_advanced_SetClientInfo,
+    reader_advanced_GetMaxOutputSampleSize,
+    reader_advanced_GetMaxStreamSampleSize,
+    reader_advanced_NotifyLateDelivery,
+    reader_advanced_SetPlayMode,
+    reader_advanced_GetPlayMode,
+    reader_advanced_GetBufferProgress,
+    reader_advanced_GetDownloadProgress,
+    reader_advanced_GetSaveAsProgress,
+    reader_advanced_SaveFileAs,
+    reader_advanced_GetProtocolName,
+    reader_advanced_StartAtMarker,
+    reader_advanced_GetOutputSetting,
+    reader_advanced_SetOutputSetting,
+    reader_advanced_Preroll,
+    reader_advanced_SetLogClientID,
+    reader_advanced_GetLogClientID,
+    reader_advanced_StopBuffering,
+    reader_advanced_OpenStream,
+};
+
 static const IBaseFilterVtbl *base_filter_vtbl;
 static IBaseFilterVtbl asf_filter_vtbl;
 
@@ -1309,8 +1752,23 @@ HRESULT asf_reader_create(IUnknown *outer, IUnknown **out)
         free(object);
         return hr;
     }
+    if (FAILED(hr = IWMReader_QueryInterface(object->reader, &IID_IWMHeaderInfo, (void **)&object->header_info)))
+    {
+        IWMReader_Release(object->reader);
+        free(object);
+        return hr;
+    }
+    if (FAILED(hr = IWMReader_QueryInterface(object->reader, &IID_IWMReaderAdvanced2, (void **)&object->reader_advanced)))
+    {
+        IWMHeaderInfo_Release(object->header_info);
+        IWMReader_Release(object->reader);
+        free(object);
+        return hr;
+    }
     if (FAILED(hr = asf_callback_create(object, &object->callback)))
     {
+        IWMReaderAdvanced2_Release(object->reader_advanced);
+        IWMHeaderInfo_Release(object->header_info);
         IWMReader_Release(object->reader);
         free(object);
         return hr;
@@ -1322,6 +1780,9 @@ HRESULT asf_reader_create(IUnknown *outer, IUnknown **out)
     assert(base_filter_vtbl == object->filter.IBaseFilter_iface.lpVtbl);
     object->filter.IBaseFilter_iface.lpVtbl = &asf_filter_vtbl;
     object->IFileSourceFilter_iface.lpVtbl = &file_source_vtbl;
+    object->IServiceProvider_iface.lpVtbl = &service_provider_vtbl;
+    object->IWMHeaderInfo_iface.lpVtbl = &header_info_vtbl;
+    object->IWMReaderAdvanced2_iface.lpVtbl = &reader_advanced_vtbl;
 
     InitializeCriticalSectionEx(&object->status_cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     object->status_cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": status_cs");
