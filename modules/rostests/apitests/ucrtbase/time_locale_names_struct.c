@@ -1,0 +1,76 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Validate copied locale time-name structures
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
+#include <apitest.h>
+#include <errno.h>
+#include <locale.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <wchar.h>
+
+START_TEST(time_locale_names_struct)
+{
+    static const char ExpectedNarrow[] = "Sun|Sunday|Jan|January|PM|03:04:03";
+    static const wchar_t ExpectedWide[] = L"Sun|Sunday|Jan|January|PM|03:04:03";
+    struct tm When;
+    void *NarrowNames;
+    void *WideNames;
+    void *SecondNames;
+    char Narrow[128];
+    wchar_t Wide[128];
+    size_t Result;
+    int Error;
+
+    memset(&When, 0, sizeof(When));
+    When.tm_year = 100;
+    When.tm_mon = 0;
+    When.tm_mday = 2;
+    When.tm_hour = 15;
+    When.tm_min = 4;
+    When.tm_sec = 3;
+    When.tm_isdst = 0;
+
+    errno = 7;
+    NarrowNames = _Gettnames();
+    Error = errno;
+    ok(NarrowNames != NULL, "_Gettnames result is NULL\n");
+    ok(Error == 7, "_Gettnames errno %d expected 7\n", Error);
+
+    errno = 7;
+    WideNames = _W_Gettnames();
+    Error = errno;
+    ok(WideNames != NULL, "_W_Gettnames result is NULL\n");
+    ok(Error == 7, "_W_Gettnames errno %d expected 7\n", Error);
+
+    errno = 7;
+    SecondNames = _Gettnames();
+    Error = errno;
+    ok(SecondNames != NULL, "_Gettnames second result is NULL\n");
+    ok(Error == 7, "_Gettnames second errno %d expected 7\n", Error);
+    ok(SecondNames != NarrowNames, "_Gettnames repeated call returned the same allocation\n");
+
+    memset(Narrow, 0x55, sizeof(Narrow));
+    errno = 7;
+    Result = _Strftime(Narrow, sizeof(Narrow), "%a|%A|%b|%B|%p|%I:%M:%S", &When, NarrowNames);
+    Error = errno;
+    ok(Result == strlen(ExpectedNarrow), "_Strftime result %Iu expected %Iu\n", Result, strlen(ExpectedNarrow));
+    ok(strcmp(Narrow, ExpectedNarrow) == 0, "_Strftime string '%s' expected '%s'\n", Narrow, ExpectedNarrow);
+    ok(Error == 7, "_Strftime errno %d expected 7\n", Error);
+
+    memset(Wide, 0x55, sizeof(Wide));
+    errno = 7;
+    Result = _Wcsftime(Wide, _countof(Wide), L"%a|%A|%b|%B|%p|%I:%M:%S", &When, WideNames);
+    Error = errno;
+    ok(Result == wcslen(ExpectedWide), "_Wcsftime result %Iu expected %Iu\n", Result, wcslen(ExpectedWide));
+    ok(wcscmp(Wide, ExpectedWide) == 0, "_Wcsftime string '%ls' expected '%ls'\n", Wide, ExpectedWide);
+    ok(Error == 7, "_Wcsftime errno %d expected 7\n", Error);
+
+    free(NarrowNames);
+    free(WideNames);
+    free(SecondNames);
+}
