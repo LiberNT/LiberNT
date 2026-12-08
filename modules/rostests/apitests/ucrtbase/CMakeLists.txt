@@ -185,6 +185,7 @@ list(APPEND SOURCE
     ../crt/round.c
     memcmp.c
     stdlib_abs.c
+    stdlib_div.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
