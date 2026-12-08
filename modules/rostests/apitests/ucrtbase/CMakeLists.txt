@@ -127,6 +127,7 @@ search_lfind.c
     search_lsearch.c
     wctype_alpha_digit_l.c
     wctype_space_print_l.c
+    wctype_mask_symbol_l.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
