@@ -9,13 +9,121 @@
 
 #define PROBE_DLL L"apsmkdir.dll"
 #define CHILD_COUNT 16
-#define FAIRNESS_WINDOW_MS 500
+#define SMOKE_THREAD_WAITING 5
+#define SMOKE_WAIT_USER_REQUEST 6
+#define SMOKE_WAIT_ALERT_BY_THREAD_ID 37
+#define SMOKE_THREAD_PRIORITY_BOOST 14
 
 typedef LONG NTSTATUS;
 typedef NTSTATUS (NTAPI *RTL_WAIT_ON_ADDRESS)(const void *, const void *, SIZE_T, const LARGE_INTEGER *);
 typedef void (NTAPI *RTL_WAKE_ADDRESS)(const void *);
 
 NTSTATUS NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW);
+NTSTATUS NTAPI NtQuerySystemInformation(ULONG, PVOID, ULONG, PULONG);
+NTSTATUS NTAPI NtSetInformationThread(HANDLE, ULONG, PVOID, ULONG);
+
+typedef struct
+{
+    LARGE_INTEGER Reserved1[3];
+    ULONG Reserved2;
+    PVOID StartAddress;
+    HANDLE UniqueProcess;
+    HANDLE UniqueThread;
+    LONG Priority;
+    LONG BasePriority;
+    ULONG Reserved3;
+    ULONG ThreadState;
+    ULONG WaitReason;
+} SMOKE_THREAD_INFORMATION;
+
+typedef struct
+{
+    ULONG NextEntryOffset;
+    ULONG NumberOfThreads;
+    BYTE Reserved1[48];
+    USHORT ImageNameLength;
+    USHORT ImageNameMaximumLength;
+    PWSTR ImageNameBuffer;
+    LONG BasePriority;
+    HANDLE UniqueProcessId;
+    HANDLE InheritedFromUniqueProcessId;
+    ULONG HandleCount;
+    ULONG SessionId;
+    PVOID Reserved3;
+    SIZE_T PeakVirtualSize;
+    SIZE_T VirtualSize;
+    ULONG Reserved4;
+    SIZE_T PeakWorkingSetSize;
+    SIZE_T WorkingSetSize;
+    PVOID Reserved5;
+    SIZE_T QuotaPagedPoolUsage;
+    PVOID Reserved6;
+    SIZE_T QuotaNonPagedPoolUsage;
+    SIZE_T PagefileUsage;
+    SIZE_T PeakPagefileUsage;
+    SIZE_T PrivatePageCount;
+    LARGE_INTEGER Reserved7[6];
+} SMOKE_PROCESS_INFORMATION;
+
+static BOOL QueryThreadWait(DWORD ThreadId, ULONG *State, ULONG *Reason)
+{
+    SMOKE_PROCESS_INFORMATION *Process;
+    SMOKE_THREAD_INFORMATION *Threads;
+    ULONG Size = 0x40000, Needed = 0, Index;
+    NTSTATUS Status;
+    BYTE *Buffer;
+    BOOL Found = FALSE;
+
+    for (;;)
+    {
+        Buffer = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!Buffer)
+            return FALSE;
+        Status = NtQuerySystemInformation(5, Buffer, Size, &Needed);
+        if (Status != STATUS_INFO_LENGTH_MISMATCH)
+            break;
+        HeapFree(GetProcessHeap(), 0, Buffer);
+        Size = max(Size * 2, Needed + 0x10000);
+    }
+
+    Process = (SMOKE_PROCESS_INFORMATION *)Buffer;
+    while (Status == STATUS_SUCCESS && !Found)
+    {
+        if (Process->UniqueProcessId == (HANDLE)(ULONG_PTR)GetCurrentProcessId())
+        {
+            Threads = (SMOKE_THREAD_INFORMATION *)(Process + 1);
+            for (Index = 0; Index < Process->NumberOfThreads && !Found; Index++)
+            {
+                if (Threads[Index].UniqueThread == (HANDLE)(ULONG_PTR)ThreadId)
+                {
+                    *State = Threads[Index].ThreadState;
+                    *Reason = Threads[Index].WaitReason;
+                    Found = TRUE;
+                }
+            }
+        }
+        if (!Process->NextEntryOffset)
+            break;
+        Process = (SMOKE_PROCESS_INFORMATION *)((BYTE *)Process + Process->NextEntryOffset);
+    }
+
+    HeapFree(GetProcessHeap(), 0, Buffer);
+    return Found;
+}
+
+static BOOL WaitForThreadWait(DWORD ThreadId, ULONG Reason)
+{
+    ULONG State = 0, Current = 0;
+
+    while (QueryThreadWait(ThreadId, &State, &Current))
+    {
+        if (State == SMOKE_THREAD_WAITING && Current == Reason)
+            return TRUE;
+        SwitchToThread();
+    }
+    trace("Thread %lu state %lu wait reason %lu\n", ThreadId, State, Current);
+    return FALSE;
+}
 
 static RTL_WAIT_ON_ADDRESS pRtlWaitOnAddress;
 static RTL_WAKE_ADDRESS pRtlWakeAddressSingle;
@@ -24,93 +132,87 @@ static volatile LONG WaiterState;
 static volatile LONG ApcCount;
 static HANDLE WaiterStarted;
 
-typedef BOOL (WINAPI *QUERY_THREAD_CYCLE_TIME)(HANDLE, PULONG64);
-typedef BOOL (WINAPI *QUERY_IDLE_PROCESSOR_CYCLE_TIME)(PULONG, PULONG64);
+static volatile LONG PartnerRan;
 
-static QUERY_THREAD_CYCLE_TIME pQueryThreadCycleTime;
-static QUERY_IDLE_PROCESSOR_CYCLE_TIME pQueryIdleProcessorCycleTime;
-static volatile LONG StopSpinning;
-
-static DWORD WINAPI ComputeSpinner(void *Context)
+static DWORD WINAPI YieldPartner(void *Context)
 {
-    volatile ULONG Value = 0;
+    HANDLE *Events = (HANDLE *)Context;
 
-    while (!StopSpinning)
-        Value++;
-
+    SetEvent(Events[0]);
+    WaitForSingleObject(Events[1], INFINITE);
+    InterlockedExchange(&PartnerRan, 1);
     return 0;
 }
 
-static DWORD WINAPI YieldSpinner(void *Context)
+static BOOL DisableBoost(HANDLE Thread, BOOL Raw)
 {
-    while (!StopSpinning)
-        Sleep(0);
+    ULONG Disable = 1;
 
-    return 0;
+    if (Raw)
+        return NtSetInformationThread(Thread, SMOKE_THREAD_PRIORITY_BOOST, &Disable, sizeof(Disable)) == STATUS_SUCCESS;
+    return SetThreadPriorityBoost(Thread, TRUE);
 }
 
-static ULONGLONG ThreadCycles(HANDLE Thread)
+static void CheckYield(const char *Name, BOOL UseSwitch, BOOL Raw)
 {
-    ULONG64 Cycles = 0;
+    HANDLE Events[2], Thread = NULL;
+    DWORD Processor = GetCurrentProcessorNumber();
+    DWORD_PTR Mask, Previous = 0;
+    BOOL Switched = FALSE;
+    LONG Ran;
 
-    if (!pQueryThreadCycleTime(Thread, &Cycles))
-        return 0;
-
-    return Cycles;
-}
-
-static ULONGLONG IdleCycles(void)
-{
-    ULONG64 Times[MAXIMUM_WAIT_OBJECTS];
-    ULONG Length = sizeof(Times), Index;
-    ULONGLONG Total = 0;
-
-    if (!pQueryIdleProcessorCycleTime(&Length, Times))
-        return 0;
-
-    for (Index = 0; Index < Length / sizeof(Times[0]); Index++)
-        Total += Times[Index];
-
-    return Total;
+    Events[0] = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Events[1] = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Events[0] && Events[1], "%s: CreateEventW failed with %lu\n", Name, GetLastError());
+    if (Processor >= sizeof(DWORD_PTR) * 8)
+    {
+        skip("%s: processor %lu is outside the affinity mask\n", Name, Processor);
+        Processor = sizeof(DWORD_PTR) * 8;
+    }
+    if (Events[0] && Events[1] && Processor < sizeof(DWORD_PTR) * 8)
+    {
+        Mask = (DWORD_PTR)1 << Processor;
+        Previous = SetThreadAffinityMask(GetCurrentThread(), Mask);
+        ok(Previous != 0, "%s: SetThreadAffinityMask failed with %lu\n", Name, GetLastError());
+        ok(DisableBoost(GetCurrentThread(), Raw), "%s: disabling the priority boost failed\n", Name);
+        InterlockedExchange(&PartnerRan, 0);
+        Thread = CreateThread(NULL, 0, YieldPartner, Events, CREATE_SUSPENDED, NULL);
+        ok(Thread != NULL, "%s: CreateThread failed with %lu\n", Name, GetLastError());
+    }
+    if (Thread)
+    {
+        ok(SetThreadAffinityMask(Thread, Mask) != 0, "%s: SetThreadAffinityMask failed with %lu\n", Name,
+           GetLastError());
+        ok(DisableBoost(Thread, Raw), "%s: disabling the priority boost failed\n", Name);
+        ResumeThread(Thread);
+        ok(WaitForSingleObject(Events[0], INFINITE) == WAIT_OBJECT_0, "%s: the partner did not start\n", Name);
+        ok(WaitForThreadWait(GetThreadId(Thread), SMOKE_WAIT_USER_REQUEST), "%s: the partner never waited\n", Name);
+        SetEvent(Events[1]);
+        if (UseSwitch)
+            Switched = SwitchToThread();
+        else
+            Sleep(0);
+        Ran = PartnerRan;
+        if (UseSwitch)
+            ok(Switched, "%s: no thread was ready on the processor\n", Name);
+        ok(Ran == 1, "%s: the ready partner did not run when the processor was yielded\n", Name);
+        ok(WaitForSingleObject(Thread, INFINITE) == WAIT_OBJECT_0, "%s: the partner did not finish\n", Name);
+        CloseHandle(Thread);
+    }
+    if (Previous)
+        SetThreadAffinityMask(GetCurrentThread(), Previous);
+    SetThreadPriorityBoost(GetCurrentThread(), FALSE);
+    if (Events[0])
+        CloseHandle(Events[0]);
+    if (Events[1])
+        CloseHandle(Events[1]);
 }
 
 START_TEST(yield_fairness)
 {
-    HANDLE Threads[MAXIMUM_WAIT_OBJECTS];
-    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
-    SYSTEM_INFO Info;
-    ULONGLONG BusyCycles = 0, YieldCycles, IdleBefore, Idle;
-    DWORD Count, Index;
-
-    pQueryThreadCycleTime = (QUERY_THREAD_CYCLE_TIME)GetProcAddress(Kernel32, "QueryThreadCycleTime");
-    pQueryIdleProcessorCycleTime = (QUERY_IDLE_PROCESSOR_CYCLE_TIME)GetProcAddress(Kernel32, "QueryIdleProcessorCycleTime");
-    if (!pQueryThreadCycleTime || !pQueryIdleProcessorCycleTime)
-    {
-        skip("Cycle times are not available\n");
-        return;
-    }
-
-    GetSystemInfo(&Info);
-    Count = min(Info.dwNumberOfProcessors, MAXIMUM_WAIT_OBJECTS - 1);
-    StopSpinning = 0;
-    IdleBefore = IdleCycles();
-    for (Index = 0; Index < Count; Index++)
-        Threads[Index] = CreateThread(NULL, 0, ComputeSpinner, NULL, 0, NULL);
-    Threads[Count] = CreateThread(NULL, 0, YieldSpinner, NULL, 0, NULL);
-
-    Sleep(FAIRNESS_WINDOW_MS);
-    Idle = IdleCycles() - IdleBefore;
-    StopSpinning = 1;
-    ok(WaitForMultipleObjects(Count + 1, Threads, TRUE, 10000) == WAIT_OBJECT_0, "The spinners did not stop\n");
-
-    for (Index = 0; Index < Count; Index++)
-        BusyCycles += ThreadCycles(Threads[Index]);
-    YieldCycles = ThreadCycles(Threads[Count]);
-    for (Index = 0; Index <= Count; Index++)
-        CloseHandle(Threads[Index]);
-
-    trace("A yielding thread used %I64u cycles beside %lu busy threads that used %I64u; the processors idled %I64u\n",
-          YieldCycles, Count, BusyCycles, Idle);
+    CheckYield("SwitchToThread", TRUE, FALSE);
+    CheckYield("SwitchToThread, ThreadPriorityBoost 1", TRUE, TRUE);
+    CheckYield("Sleep(0)", FALSE, FALSE);
     /* TODO: the processor share a yielding thread gets beside busy threads needs a non-timing check */
 }
 
@@ -362,7 +464,8 @@ static HANDLE StartWaiter(LPTHREAD_START_ROUTINE Routine)
     Handles[0] = WaiterStarted;
     Handles[1] = Thread;
     WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, INFINITE);
-    /* TODO: no signal shows the waiter blocked inside RtlWaitOnAddress before it is woken or terminated */
+    ok(WaitForThreadWait(GetThreadId(Thread), SMOKE_WAIT_ALERT_BY_THREAD_ID),
+       "The waiter did not block in its address wait\n");
     return Thread;
 }
 
