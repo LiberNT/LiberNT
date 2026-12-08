@@ -201,6 +201,7 @@ extern void func_wctype_alpha_digit_l(void);
 extern void func_wctype_space_print_l(void);
 extern void func_wctype_mask_symbol_l(void);
 extern void func_wctype_case_ascii_l(void);
+extern void func_ctype_symbol(void);
 extern void func_ctype_isctype(void);
 extern void func_ctype_locale(void);
 extern void func_ctype_case(void);
@@ -632,6 +633,7 @@ const struct test winetest_testlist[] =
     { "wctype_space_print_l", func_wctype_space_print_l },
     { "wctype_mask_symbol_l", func_wctype_mask_symbol_l },
     { "wctype_case_ascii_l", func_wctype_case_ascii_l },
+    { "ctype_symbol", func_ctype_symbol },
     { "ctype_isctype", func_ctype_isctype },
     { "ctype_locale", func_ctype_locale },
     { "ctype_case", func_ctype_case },
