@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     runtime_fmode.c
     runtime_maxstdio.c
+    runtime_printf_count.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
