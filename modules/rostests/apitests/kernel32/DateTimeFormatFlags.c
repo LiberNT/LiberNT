@@ -3128,6 +3128,52 @@ static void TestBakhtiariGregorianDates(void)
     }
 }
 
+static void TestPersianDefaultDates(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        SYSTEMTIME Date;
+        DWORD Flags;
+        const WCHAR *Picture;
+        const WCHAR *Value;
+    } Cases[] =
+    {
+        {L"fa-IR", {2024, 3, 0, 20}, DATE_SHORTDATE, NULL, L"01/01/1403"},
+        {L"fa-IR", {2025, 3, 0, 21}, DATE_SHORTDATE, NULL, L"01/01/1404"},
+        {L"fa-IR", {1601, 1, 0, 1}, DATE_SHORTDATE, NULL, L"11/10/979"},
+        {L"fa-IR", {9999, 12, 0, 31}, DATE_SHORTDATE, NULL, L"13/10/9378"},
+        {L"fa-IR", {2024, 3, 0, 20}, DATE_LONGDATE, NULL,
+         L"\x0686\x0647\x0627\x0631\x0634\x0646\x0628\x0647, 1 \x0641\x0631\x0648\x0631\x062f\x06cc\x0646 1403"},
+        {L"fa-IR-x-lab", {2025, 3, 0, 21}, 0, L"g yyyy/MM/dd ddd",
+         L"\x0647.\x0634 1404/01/01 \x062c\x0645\x0639\x0647"},
+        {L"prs", {2024, 3, 0, 20}, 0, NULL, L"01/01/1403"},
+        {L"prs-AF", {2024, 3, 0, 20}, 0, NULL, L"1403/1/1"},
+        {L"ps-AF", {2024, 3, 0, 20}, DATE_LONGDATE, NULL, L"1 \x0648\x0631\x06cc 1403"},
+        {L"uz-Arab-AF", {2024, 3, 0, 20}, 0, NULL, L"01/01 1403"},
+    };
+    static const SYSTEMTIME NewYear = {2024, 3, 0, 20};
+    WCHAR Text[128];
+    CHAR AnsiText[32];
+    unsigned int i;
+    INT Size;
+    LCID Persian = LocaleNameToLCID(L"fa-IR", 0);
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetDateFormatEx(Cases[i].Locale, Cases[i].Flags, &Cases[i].Date, Cases[i].Picture,
+                               Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Value) + 1 && !lstrcmpW(Text, Cases[i].Value),
+           "Persian date case %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+    Size = GetDateFormatW(Persian, DATE_SHORTDATE, &NewYear, NULL, Text, ARRAYSIZE(Text));
+    ok(Size == 11 && !lstrcmpW(Text, L"01/01/1403"),
+       "Persian LCID date returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    Size = GetDateFormatA(Persian, DATE_SHORTDATE, &NewYear, NULL, AnsiText, ARRAYSIZE(AnsiText));
+    ok(Size == 11 && !lstrcmpA(AnsiText, "01/01/1403"),
+       "Persian ANSI date returned %d and %s.\n", Size, Size > 0 ? AnsiText : "");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3190,6 +3236,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestPersianDefaultDates();
     TestBakhtiariGregorianDates();
     TestRestoredHijriWeekdays();
     TestPersianCalendarMetadata();
