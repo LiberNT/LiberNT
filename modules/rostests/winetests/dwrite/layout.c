@@ -5759,6 +5759,13 @@ static void test_system_fallback_greek_marks(void)
         {L"\x1f0a\x0345\x1f0b\x0301", 4},
         {L"\x1f70\x034f\x1f71", 3},
         {L"\x1f00\x0301\xe000\x1f01", 2},
+        {L"\x03b1\x0301\x03b2", 3},
+        {L"\x03b9\x0308\x03c9", 3},
+        {L"\x03b1\x0345\x0301\x03c9", 4},
+        {L"\x03b1\x0301\xe000\x03b2", 2},
+        {L"\x03b1\x036f\x03b2", 3},
+        {L"\x03b1\x03b2\x0301\x03c9", 4},
+        {L"\x03b1\x03b2\x03c9", 3},
     };
     static const WCHAR *const families[] = {NULL, L"Segoe UI"};
     IDWriteFontFallback *fallback;

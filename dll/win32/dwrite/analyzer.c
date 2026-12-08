@@ -2859,8 +2859,9 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     HRESULT hr;
 #ifdef __REACTOS__
     WCHAR user_locale[LOCALE_NAME_MAX_LENGTH];
-    UINT32 unmapped = 0;
-    BOOL greek_extended;
+    UINT32 unmapped = 0, cluster_end = 0, partial_length = 0;
+    IDWriteFont3 *partial_font = NULL;
+    BOOL greek_basic = FALSE, greek_marks = FALSE;
 #endif
 
     /* ~0u is a marker for system fallback data */
@@ -2893,16 +2894,23 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     mapping = find_fallback_mapping(data, locale, context.ch);
     mapped = text_source_get_char_length(&context);
 #ifdef __REACTOS__
-    greek_extended = mapping && data == &system_fallback && context.ch >= 0x1f00 && context.ch <= 0x1fff
-            && get_char_script(context.ch) == Script_Greek;
+    if (mapping && data == &system_fallback)
+    {
+        greek_basic = context.ch >= 0x0370 && context.ch <= 0x03ff;
+        greek_marks = greek_basic || (context.ch >= 0x1f00 && context.ch <= 0x1fff);
+        if (greek_marks && get_char_script(context.ch) != Script_Greek)
+            greek_basic = greek_marks = FALSE;
+    }
 #endif
     while (!text_source_get_next_u32_char(&context))
     {
         if (!fallback_is_uvs(&context) && find_fallback_mapping(data, locale, context.ch) != mapping)
         {
 #ifdef __REACTOS__
-            if (!greek_extended || context.ch < 0x0300 || context.ch > 0x036f) break;
+            if (!greek_marks || context.ch < 0x0300 || context.ch > 0x036f) break;
             if (!unmapped) unmapped = mapped;
+            if (greek_basic && (!cluster_end || cluster_end == mapped))
+                cluster_end = mapped + text_source_get_char_length(&context);
 #else
             break;
 #endif
@@ -2942,12 +2950,38 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
                 continue;
             }
 
+#ifdef __REACTOS__
+            if (*ret_length < cluster_end)
+            {
+                if (!partial_font)
+                {
+                    partial_font = font;
+                    partial_length = *ret_length;
+                }
+                else
+                    IDWriteFont3_Release(font);
+                continue;
+            }
+            if (partial_font)
+                IDWriteFont3_Release(partial_font);
+#endif
+
             *ret_font = (IDWriteFont *)font;
             *scale = mapping->scale;
 
             return S_OK;
         }
     }
+
+#ifdef __REACTOS__
+    if (partial_font)
+    {
+        *ret_font = (IDWriteFont *)partial_font;
+        *ret_length = partial_length;
+        *scale = mapping->scale;
+        return S_OK;
+    }
+#endif
 
     /* Mapping was found, but either font couldn't be created or there's no font that supports given input. */
     *ret_font = NULL;
