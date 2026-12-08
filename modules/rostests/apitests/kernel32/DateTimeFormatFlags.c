@@ -1980,6 +1980,58 @@ static void TestThirteenthCalendarMonthEnumeration(void)
     }
 }
 
+static void TestMalaysianGregorianPictures(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Field;
+        const WCHAR *Expected;
+    } Pictures[] =
+    {
+        {L"en-MY", CAL_SSHORTDATE, L"d/M/yyyy"},
+        {L"en-MY", CAL_SLONGDATE, L"dddd, d MMMM, yyyy"},
+        {L"en-MY", CAL_SYEARMONTH, L"MMMM, yyyy"},
+        {L"en-MY", CAL_SMONTHDAY, L"d MMMM"},
+        {L"ms-MY", CAL_SSHORTDATE, L"d/MM/yyyy"},
+        {L"ms-MY", CAL_SLONGDATE, L"dddd, d MMMM yyyy"},
+        {L"ms-MY", CAL_SYEARMONTH, L"MMMM yyyy"},
+        {L"ms-MY", CAL_SMONTHDAY, L"d MMMM"},
+    };
+    static const struct
+    {
+        const WCHAR *Locale;
+        DWORD Flags;
+        const WCHAR *Expected;
+    } Formats[] =
+    {
+        {L"en-MY", DATE_SHORTDATE, L"7/4/2024"},
+        {L"en-MY", DATE_LONGDATE, L"Sunday, 7 April, 2024"},
+        {L"en-MY", DATE_YEARMONTH, L"April, 2024"},
+        {L"ms-MY", DATE_SHORTDATE, L"7/04/2024"},
+    };
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    WCHAR Value[80];
+    INT Size;
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Pictures); ++i)
+    {
+        Size = GetCalendarInfoEx(Pictures[i].Locale, CAL_GREGORIAN, NULL,
+                                 Pictures[i].Field | CAL_NOUSEROVERRIDE, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Pictures[i].Expected) + 1 && !wcscmp(Value, Pictures[i].Expected),
+           "Gregorian picture %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+
+    for (i = 0; i < ARRAYSIZE(Formats); ++i)
+    {
+        Size = GetDateFormatEx(Formats[i].Locale, Formats[i].Flags | LOCALE_NOUSEROVERRIDE,
+                               &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Formats[i].Expected) + 1 && !wcscmp(Value, Formats[i].Expected),
+           "Gregorian date %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2042,6 +2094,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestMalaysianGregorianPictures();
     TestThirteenthCalendarMonthEnumeration();
     TestMalayHijriFormatting();
     TestMalayHijriCalendar();
