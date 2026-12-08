@@ -35,11 +35,13 @@ WINE_DEFAULT_DEBUG_CHANNEL(schannel);
 #include <mbedtls/entropy.h>
 #include <mbedtls/ctr_drbg.h>
 #include <psa/crypto.h>
+#include <ncrypt.h>
 
 typedef struct
 {
     mbedtls_x509_crt   cert;
     mbedtls_pk_context key;
+    const CERT_CONTEXT *key_cert;
 } MBEDTLS_CREDENTIALS;
 
 typedef struct
@@ -360,6 +362,11 @@ BOOL schan_imp_create_session(schan_imp_session *session, schan_credentials *cre
 
         if (mbedtls_pk_get_bitlen(&creds->key) < 1024)
             mbedtls_ssl_conf_sig_algs(&s->conf, small_key_sig_algs);
+
+        /* FIXME: a key storage provider key signs with PKCS #1 v1.5 only here, so TLS 1.3 is not negotiated */
+        if (mbedtls_pk_get_type(&creds->key) == MBEDTLS_PK_RSA_ALT)
+            schan_set_version_range(&s->conf, cred->enabled_protocols & ~(SP_PROT_TLS1_3_CLIENT | SP_PROT_TLS1_3_SERVER),
+                                    server);
 
         s->credentials = creds;
     }
@@ -883,6 +890,7 @@ void schan_imp_free_certificate_credentials(schan_credentials *c)
     {
         mbedtls_x509_crt_free(&creds->cert);
         mbedtls_pk_free(&creds->key);
+        if (creds->key_cert) CertFreeCertificateContext(creds->key_cert);
         HeapFree(GetProcessHeap(), 0, creds);
         c->credentials = 0;
     }
@@ -933,6 +941,52 @@ static BOOL schan_import_rsa_key(mbedtls_pk_context *key, const BYTE *blob, ULON
     return mbedtls_rsa_complete(rsa) == 0;
 }
 
+static size_t schan_ncrypt_key_len(void *ctx)
+{
+    DWORD bits = 0, size;
+
+    if (NCryptGetProperty((NCRYPT_KEY_HANDLE)ctx, NCRYPT_LENGTH_PROPERTY, (BYTE *)&bits, sizeof(bits), &size, 0))
+        return 0;
+    return (bits + 7) / 8;
+}
+
+static int schan_ncrypt_sign(void *ctx, int (*f_rng)(void *, unsigned char *, size_t), void *p_rng,
+                             mbedtls_md_type_t md_alg, unsigned int hashlen, const unsigned char *hash,
+                             unsigned char *sig)
+{
+    BCRYPT_PKCS1_PADDING_INFO padding;
+    DWORD sig_len = schan_ncrypt_key_len(ctx), ret_len = 0;
+
+    switch (md_alg)
+    {
+        case MBEDTLS_MD_NONE:   padding.pszAlgId = NULL; break;
+        case MBEDTLS_MD_MD5:    padding.pszAlgId = BCRYPT_MD5_ALGORITHM; break;
+        case MBEDTLS_MD_SHA1:   padding.pszAlgId = BCRYPT_SHA1_ALGORITHM; break;
+        case MBEDTLS_MD_SHA256: padding.pszAlgId = BCRYPT_SHA256_ALGORITHM; break;
+        case MBEDTLS_MD_SHA384: padding.pszAlgId = BCRYPT_SHA384_ALGORITHM; break;
+        case MBEDTLS_MD_SHA512: padding.pszAlgId = BCRYPT_SHA512_ALGORITHM; break;
+        default: return MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+    }
+
+    if (!sig_len || NCryptSignHash((NCRYPT_KEY_HANDLE)ctx, &padding, (BYTE *)hash, hashlen, sig, sig_len, &ret_len,
+                                   NCRYPT_PAD_PKCS1_FLAG) || ret_len != sig_len)
+        return MBEDTLS_ERR_RSA_PRIVATE_FAILED;
+    return 0;
+}
+
+static int schan_ncrypt_decrypt(void *ctx, size_t *olen, const unsigned char *input, unsigned char *output,
+                                size_t output_max_len)
+{
+    DWORD in_len = schan_ncrypt_key_len(ctx), ret_len = 0;
+
+    if (!in_len || output_max_len > MAXDWORD ||
+        NCryptDecrypt((NCRYPT_KEY_HANDLE)ctx, (BYTE *)input, in_len, NULL, output, (DWORD)output_max_len, &ret_len,
+                      NCRYPT_PAD_PKCS1_FLAG))
+        return MBEDTLS_ERR_RSA_PRIVATE_FAILED;
+    *olen = ret_len;
+    return 0;
+}
+
 static NTSTATUS backend_allocate_certificate_credentials(void *args)
 {
     const struct allocate_certificate_credentials_params *params = args;
@@ -947,7 +1001,10 @@ static NTSTATUS backend_allocate_certificate_credentials(void *args)
     mbedtls_x509_crt_init(&creds->cert);
     mbedtls_pk_init(&creds->key);
     if (mbedtls_x509_crt_parse_der(&creds->cert, params->cert_blob, params->cert_size) ||
-        !schan_import_rsa_key(&creds->key, params->key_blob, params->key_size))
+        (params->key_blob && !schan_import_rsa_key(&creds->key, params->key_blob, params->key_size)) ||
+        (!params->key_blob && (!params->ncrypt_key ||
+                               mbedtls_pk_setup_rsa_alt(&creds->key, (void *)params->ncrypt_key, schan_ncrypt_decrypt,
+                                                        schan_ncrypt_sign, schan_ncrypt_key_len))))
     {
         ERR("Failed to import the certificate or its private key\n");
         mbedtls_x509_crt_free(&creds->cert);
@@ -956,6 +1013,7 @@ static NTSTATUS backend_allocate_certificate_credentials(void *args)
         return STATUS_INTERNAL_ERROR;
     }
 
+    if (!params->key_blob) creds->key_cert = CertDuplicateCertificateContext(params->key_cert);
     params->c->credentials = (ULONG_PTR)creds;
     return STATUS_SUCCESS;
 }

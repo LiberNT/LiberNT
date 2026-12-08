@@ -481,9 +481,11 @@ static SECURITY_STATUS get_cert(const void *credentials, CERT_CONTEXT const **ce
         DWORD size = 0;
 #endif
 
-        if (CryptAcquireCertificatePrivateKey(cert_list[0], CRYPT_ACQUIRE_CACHE_FLAG, NULL, &prov, &spec, &free))
+        if (CryptAcquireCertificatePrivateKey(cert_list[0], CRYPT_ACQUIRE_CACHE_FLAG | CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG,
+                                              NULL, &prov, &spec, &free))
         {
-            if (free) CryptReleaseContext(prov, 0);
+            if (free && spec == CERT_NCRYPT_KEY_SPEC) NCryptFreeObject(prov);
+            else if (free) CryptReleaseContext(prov, 0);
             *cert = cert_list[0];
             status = SEC_E_OK;
         }
@@ -552,6 +554,7 @@ static WCHAR *get_key_container_path(const CERT_CONTEXT *ctx)
     if (CertGetCertificateContextProperty(ctx, CERT_KEY_CONTEXT_PROP_ID, &keyctx, &size))
     {
         char *str;
+        if (keyctx.dwKeySpec == CERT_NCRYPT_KEY_SPEC) return NULL;
         if (!CryptGetProvParam(keyctx.hCryptProv, PP_CONTAINER, NULL, &size, 0)) return NULL;
         if (!(str = malloc(size))) return NULL;
         if (!CryptGetProvParam(keyctx.hCryptProv, PP_CONTAINER, (BYTE *)str, &size, 0)) return NULL;
@@ -752,6 +755,16 @@ static BYTE *get_key_blob_ncrypt(const CERT_CONTEXT *ctx, DWORD *size)
 }
 
 #ifdef __REACTOS__
+static ULONG_PTR get_ncrypt_key(const CERT_CONTEXT *ctx)
+{
+    CERT_KEY_CONTEXT keyctx;
+    DWORD size = sizeof(keyctx);
+
+    if (!CertGetCertificateContextProperty(ctx, CERT_KEY_CONTEXT_PROP_ID, &keyctx, &size)) return 0;
+    if (keyctx.dwKeySpec != CERT_NCRYPT_KEY_SPEC) return 0;
+    return keyctx.hNCryptKey;
+}
+
 static BYTE *get_key_blob_capi(const CERT_CONTEXT *ctx, DWORD *size)
 {
     CERT_KEY_CONTEXT keyctx;
@@ -838,7 +851,9 @@ static SECURITY_STATUS acquire_credentials_handle(ULONG fCredentialUse,
 #ifdef __REACTOS__
     if (cert && !(key_blob = get_key_blob(cert, &key_size))
              && !(key_blob = get_key_blob_capi(cert, &key_size))
-             && !(key_blob = get_key_blob_ncrypt(cert, &key_size))) goto fail;
+             && !(key_blob = get_key_blob_ncrypt(cert, &key_size))
+             && !(params.ncrypt_key = get_ncrypt_key(cert))) goto fail;
+    params.key_cert = cert;
 #else
     if (cert && !(key_blob = get_key_blob(cert, &key_size))
              && !(key_blob = get_key_blob_ncrypt(cert, &key_size))) goto fail;
