@@ -333,6 +333,7 @@ list(APPEND SOURCE
     tempname_tempnam.c
     tempname_tmpnam.c
     time_asctime.c
+    time_ctime.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
