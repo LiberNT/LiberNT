@@ -36,6 +36,7 @@ list(APPEND SOURCE
     lowio_locking.c
     lowio_state.c
     lowio_create.c
+    locking_validation.c
     string_token.c
     wstring_token.c
     wstring_token_legacy.c
