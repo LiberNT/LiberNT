@@ -1859,9 +1859,32 @@ Cleanup:
     return (dwErrorCode == ERROR_SUCCESS);
 }
 
+static VOID
+_LocalDiscardStartedDoc(PLOCAL_PRINTER_HANDLE pPrinterHandle)
+{
+    WCHAR wszFullPath[MAX_PATH];
+
+    ASSERT(pPrinterHandle->bStartedDoc);
+    ASSERT(pPrinterHandle->pJob);
+
+    if (pPrinterHandle->hSPLFile != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(pPrinterHandle->hSPLFile);
+        pPrinterHandle->hSPLFile = INVALID_HANDLE_VALUE;
+    }
+
+    GetJobFilePath(L"SPL", pPrinterHandle->pJob->dwJobID, wszFullPath);
+    DeleteFileW(wszFullPath);
+
+    FreeJob(pPrinterHandle->pJob);
+    pPrinterHandle->pJob = NULL;
+    pPrinterHandle->bStartedDoc = FALSE;
+}
+
 DWORD WINAPI
 LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
 {
+    BOOL bCreatedJob = FALSE;
     BOOL bReturnValue;
     DWORD dwErrorCode;
     DWORD dwReturnValue = 0;
@@ -1870,6 +1893,7 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
     PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hPrinter;
     PLOCAL_PORT_HANDLE pPortHandle;
     PLOCAL_PRINTER_HANDLE pPrinterHandle;
+    WCHAR wszFullPath[MAX_PATH];
 
     TRACE("LocalStartDocPrinter(%p, %lu, %p)\n", hPrinter, Level, pDocInfo);
 
@@ -1933,7 +1957,7 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
     }
 
     // Check the validity of the datatype if we got one.
-    if (pDocInfo1->pDatatype && !FindDatatype(pPrinterHandle->pJob->pPrintProcessor, pDocInfo1->pDatatype))
+    if (pDocInfo1->pDatatype && !FindDatatype(pPrinterHandle->pPrinter->pPrintProcessor, pDocInfo1->pDatatype))
     {
         dwErrorCode = ERROR_INVALID_DATATYPE;
         goto Cleanup;
@@ -1951,6 +1975,8 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
     if (dwErrorCode != ERROR_SUCCESS)
         goto Cleanup;
 
+    bCreatedJob = TRUE;
+
     // Use any given datatype.
     if (pDocInfo1->pDatatype && !ReallocSplStr(&pPrinterHandle->pJob->pwszDatatype, pDocInfo1->pDatatype))
     {
@@ -1967,11 +1993,35 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
         goto Cleanup;
     }
 
+    if (pDocInfo1->pOutputFile)
+    {
+        pPrinterHandle->pJob->pwszOutputFile = AllocSplStr(pDocInfo1->pOutputFile);
+        if (!pPrinterHandle->pJob->pwszOutputFile)
+        {
+            dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+            ERR("AllocSplStr failed!\n");
+            goto Cleanup;
+        }
+    }
+
+    ASSERT(pPrinterHandle->hSPLFile == INVALID_HANDLE_VALUE);
+    GetJobFilePath(L"SPL", pPrinterHandle->pJob->dwJobID, wszFullPath);
+    pPrinterHandle->hSPLFile = CreateFileW(wszFullPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (pPrinterHandle->hSPLFile == INVALID_HANDLE_VALUE)
+    {
+        dwErrorCode = GetLastError();
+        ERR("CreateFileW failed with error %lu for \"%S\"!\n", dwErrorCode, wszFullPath);
+        goto Cleanup;
+    }
+
     // We were successful!
     dwErrorCode = ERROR_SUCCESS;
     dwReturnValue = pPrinterHandle->pJob->dwJobID;
 
 Cleanup:
+    if (dwErrorCode != ERROR_SUCCESS && bCreatedJob)
+        _LocalDiscardStartedDoc(pPrinterHandle);
+
     SetLastError(dwErrorCode);
     return dwReturnValue;
 }
@@ -2067,17 +2117,15 @@ LocalWritePrinter(HANDLE hPrinter, PVOID pBuf, DWORD cbBuf, PDWORD pcWritten)
         goto Cleanup;
     }
 
-    // TODO: This function is only called when doing non-spooled printing.
-    // This needs to be investigated further. We can't just use pPrinterHandle->hSPLFile here, because that's currently reserved for Printer Job handles (see LocalReadPrinter).
-#if 0
-    // Pass the parameters to WriteFile.
-    if (!WriteFile(SOME_SPOOL_FILE_HANDLE, pBuf, cbBuf, pcWritten, NULL))
+    ASSERT(pPrinterHandle->pJob);
+    ASSERT(pPrinterHandle->hSPLFile != INVALID_HANDLE_VALUE);
+
+    if (!WriteFile(pPrinterHandle->hSPLFile, pBuf, cbBuf, pcWritten, NULL))
     {
         dwErrorCode = GetLastError();
-        ERR("WriteFile failed with error %lu!\n", GetLastError());
+        ERR("WriteFile failed with error %lu!\n", dwErrorCode);
         goto Cleanup;
     }
-#endif
 
     dwErrorCode = ERROR_SUCCESS;
 
@@ -2166,16 +2214,52 @@ LocalEndDocPrinter(HANDLE hPrinter)
         goto Cleanup;
     }
 
-    // TODO: Something like ScheduleJob
+    ASSERT(pPrinterHandle->pJob);
+    ASSERT(pPrinterHandle->hSPLFile != INVALID_HANDLE_VALUE);
 
-    // Finish the job.
+    CloseHandle(pPrinterHandle->hSPLFile);
+    pPrinterHandle->hSPLFile = INVALID_HANDLE_VALUE;
+
+    dwErrorCode = ScheduleSpooledJob(pPrinterHandle->pJob);
+    if (dwErrorCode != ERROR_SUCCESS)
+    {
+        _LocalDiscardStartedDoc(pPrinterHandle);
+        goto Cleanup;
+    }
+
+    // The printing thread owns the job now.
     pPrinterHandle->bStartedDoc = FALSE;
     pPrinterHandle->pJob = NULL;
-    dwErrorCode = ERROR_SUCCESS;
 
 Cleanup:
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
+}
+
+BOOL WINAPI
+LocalAbortPrinter(HANDLE hPrinter)
+{
+    PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hPrinter;
+    PLOCAL_PRINTER_HANDLE pPrinterHandle;
+
+    TRACE("LocalAbortPrinter(%p)\n", hPrinter);
+
+    if (!pHandle || pHandle->HandleType != HandleType_Printer)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
+    pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
+    if (!pPrinterHandle->bStartedDoc)
+    {
+        SetLastError(ERROR_SPL_NO_STARTDOC);
+        return FALSE;
+    }
+
+    _LocalDiscardStartedDoc(pPrinterHandle);
+    SetLastError(ERROR_SUCCESS);
+    return TRUE;
 }
 
 static void
@@ -2194,8 +2278,11 @@ _LocalClosePrinterHandle(PLOCAL_PRINTER_HANDLE pPrinterHandle)
 {
     FIXME("LocalClosePrinterHandle\n");
     // Terminate any started job.
-    if (pPrinterHandle->pJob)
-        FreeJob(pPrinterHandle->pJob);
+    if (pPrinterHandle->bStartedDoc)
+        _LocalDiscardStartedDoc(pPrinterHandle);
+
+    if (pPrinterHandle->hSPLFile != INVALID_HANDLE_VALUE)
+        CloseHandle(pPrinterHandle->hSPLFile);
 
     // Free memory for the fields.
     DllFreeSplMem(pPrinterHandle->pDevMode);

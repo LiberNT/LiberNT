@@ -46,7 +46,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     OpenData.pDatatype = pJob->pwszDatatype;
     OpenData.pDevMode = pJob->pDevMode;
     OpenData.pDocumentName = pJob->pwszDocumentName;
-    OpenData.pOutputFile = NULL;
+    OpenData.pOutputFile = pJob->pwszOutputFile;
     OpenData.pParameters = pJob->pwszPrintProcessorParameters;
     OpenData.pPrinterName = pJob->pPrinter->pwszPrinterName;
 
