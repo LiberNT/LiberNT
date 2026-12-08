@@ -1604,6 +1604,23 @@ BOOL MSSTYLES_LookupProperty(LPCWSTR pszPropertyName, int *dwPrimitive, int *dwI
     return TRUE;
 }
 
+#ifdef __REACTOS__
+LPCWSTR MSSTYLES_LookupPropertyName(int *dwPrimitive, int dwId)
+{
+    SIZE_T i;
+
+    for (i = 0; i < ARRAY_SIZE(mapProperty); i++)
+    {
+        if ((!*dwPrimitive || mapProperty[i].dwPrimitiveType == *dwPrimitive) && mapProperty[i].dwPropertyID == dwId)
+        {
+            *dwPrimitive = mapProperty[i].dwPrimitiveType;
+            return mapProperty[i].szPropertyName;
+        }
+    }
+    return NULL;
+}
+#endif
+
 /**********************************************************************
  *      MSSTYLES_LookupEnum
  *

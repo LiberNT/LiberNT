@@ -39,7 +39,14 @@ static const char FixtureColors[] =
 
 static const char FixtureMetadata[] =
     "{\n"
-    " \"KPlugin\": { \"Id\": \"fixture\", \"Name\": \"Fixture\" }\n"
+    " \"KPlugin\": {\n"
+    "  \"Authors\": [ { \"Email\": \"author@example.org\", \"Name\": \"Fixture Author\" } ],\n"
+    "  \"Description\": \"\\\"Name\\\": not this one\",\n"
+    "  \"Id\": \"fixture\",\n"
+    "  \"Name\": \"Fix\\u0074ure\",\n"
+    "  \"Name[fr]\": \"Fixture fr\"\n"
+    " },\n"
+    " \"X-Plasma-APIVersion\": \"2\"\n"
     "}\n";
 
 static const char FixtureFrame[] =

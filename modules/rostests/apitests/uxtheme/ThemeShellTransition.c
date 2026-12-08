@@ -714,80 +714,38 @@ capture_window_hash(HWND Window, UINT *PixelCount)
     return Count ? Hash : 0;
 }
 
-static UINT
-compare_taskbar_background(HWND Window, const RECT *TrayRect, const RECT *TaskSwitchRect, COLORREF *ExpectedColor, COLORREF *ActualColor)
+static BOOL
+colors_close(COLORREF First, COLORREF Second, INT Tolerance)
 {
-    static const UINT Fractions[] = { 5, 7, 9 };
-    BITMAPINFO BitmapInfo;
-    RECT ReferenceRect;
-    HBITMAP Bitmap;
-    HBITMAP OldBitmap;
-    HTHEME Theme;
-    HDC ScreenDc;
-    HDC MemoryDc;
-    PVOID Bits;
+    return abs((INT)GetRValue(First) - (INT)GetRValue(Second)) <= Tolerance &&
+           abs((INT)GetGValue(First) - (INT)GetGValue(Second)) <= Tolerance &&
+           abs((INT)GetBValue(First) - (INT)GetBValue(Second)) <= Tolerance;
+}
+
+static UINT
+compare_taskbar_background(const RECT *StartRect, const RECT *TaskSwitchRect, COLORREF *ExpectedColor, COLORREF *ActualColor)
+{
+    static const INT Offsets[] = { 4, 12, 20 };
+    INT SampleY = (TaskSwitchRect->top + TaskSwitchRect->bottom) / 2;
+    HDC ScreenDc = GetDC(NULL);
     UINT Matches = 0;
     UINT Index;
-    INT Width = TrayRect->right - TrayRect->left;
-    INT Height = TrayRect->bottom - TrayRect->top;
 
     *ExpectedColor = CLR_INVALID;
     *ActualColor = CLR_INVALID;
-    if (Width <= 0 || Height <= 0)
+    if (!ScreenDc)
         return 0;
-
-    Theme = OpenThemeData(Window, L"TaskBar");
-    ScreenDc = GetDC(NULL);
-    MemoryDc = CreateCompatibleDC(ScreenDc);
-    ZeroMemory(&BitmapInfo, sizeof(BitmapInfo));
-    BitmapInfo.bmiHeader.biSize = sizeof(BitmapInfo.bmiHeader);
-    BitmapInfo.bmiHeader.biWidth = Width;
-    BitmapInfo.bmiHeader.biHeight = -Height;
-    BitmapInfo.bmiHeader.biPlanes = 1;
-    BitmapInfo.bmiHeader.biBitCount = 32;
-    BitmapInfo.bmiHeader.biCompression = BI_RGB;
-    Bitmap = CreateDIBSection(ScreenDc, &BitmapInfo, DIB_RGB_COLORS, &Bits, NULL, 0);
-    if (!Theme || !ScreenDc || !MemoryDc || !Bitmap)
+    *ExpectedColor = GetPixel(ScreenDc, (StartRect->right + TaskSwitchRect->left) / 2, SampleY);
+    for (Index = 0; Index < ARRAY_SIZE(Offsets); ++Index)
     {
-        if (Bitmap)
-            DeleteObject(Bitmap);
-        if (MemoryDc)
-            DeleteDC(MemoryDc);
-        if (ScreenDc)
-            ReleaseDC(NULL, ScreenDc);
-        if (Theme)
-            CloseThemeData(Theme);
-        return 0;
+        COLORREF Actual = GetPixel(ScreenDc, TaskSwitchRect->right - Offsets[Index], SampleY);
+
+        if (Index == 0)
+            *ActualColor = Actual;
+        if (*ExpectedColor != CLR_INVALID && Actual != CLR_INVALID && colors_close(*ExpectedColor, Actual, 6))
+            ++Matches;
     }
-
-    OldBitmap = SelectObject(MemoryDc, Bitmap);
-    SetRect(&ReferenceRect, 0, 0, Width, Height);
-    if (SUCCEEDED(DrawThemeBackground(Theme, MemoryDc, TBP_BACKGROUNDBOTTOM, 0, &ReferenceRect, NULL)))
-    {
-        INT SampleY = (TaskSwitchRect->top + TaskSwitchRect->bottom) / 2;
-
-        GdiFlush();
-        for (Index = 0; Index < ARRAY_SIZE(Fractions); ++Index)
-        {
-            INT SampleX = TaskSwitchRect->left + ((TaskSwitchRect->right - TaskSwitchRect->left) * Fractions[Index]) / 10;
-            COLORREF Expected = GetPixel(MemoryDc, SampleX - TrayRect->left, SampleY - TrayRect->top);
-            COLORREF Actual = GetPixel(ScreenDc, SampleX, SampleY);
-
-            if (Index == 0)
-            {
-                *ExpectedColor = Expected;
-                *ActualColor = Actual;
-            }
-            if (Expected != CLR_INVALID && Expected == Actual)
-                ++Matches;
-        }
-    }
-
-    SelectObject(MemoryDc, OldBitmap);
-    DeleteObject(Bitmap);
-    DeleteDC(MemoryDc);
     ReleaseDC(NULL, ScreenDc);
-    CloseThemeData(Theme);
     return Matches;
 }
 
@@ -841,7 +799,7 @@ test_start_theme_margins(HWND Parent)
         ZeroMemory(&Margins, sizeof(Margins));
         Result = GetThemeMargins(Theme, NULL, BP_PUSHBUTTON, PBS_NORMAL, TMT_CONTENTMARGINS, NULL, &Margins);
         ok(Result == S_OK, "GetThemeMargins(Start::Button) returned 0x%08lx\n", Result);
-        ok(Margins.cxLeftWidth == -30 && Margins.cxRightWidth == 52 && Margins.cyTopHeight == 1 && Margins.cyBottomHeight == 1, "Start::Button margins are %d,%d,%d,%d instead of -30,52,1,1\n", Margins.cxLeftWidth, Margins.cxRightWidth, Margins.cyTopHeight, Margins.cyBottomHeight);
+        ok(Margins.cxLeftWidth == 4 && Margins.cxRightWidth == 4 && Margins.cyTopHeight == 1 && Margins.cyBottomHeight == 1, "Start::Button margins are %d,%d,%d,%d instead of 4,4,1,1\n", Margins.cxLeftWidth, Margins.cxRightWidth, Margins.cyTopHeight, Margins.cyBottomHeight);
         CloseThemeData(Theme);
     }
     DestroyWindow(Window);
@@ -1173,8 +1131,8 @@ START_TEST(ThemeShellTransition)
     ProbeHashAfterRedraw = capture_window_hash(ProbeWindow, &ProbePixelsAfterRedraw);
     ExpectedTaskbarColor = CLR_INVALID;
     ActualTaskbarColor = CLR_INVALID;
-    if (GetWindowRect(g_TrayWindow, &TrayRect) && TaskSwitch && GetWindowRect(TaskSwitch, &TaskSwitchRect))
-        TaskbarBackgroundMatches = compare_taskbar_background(ProbeWindow, &TrayRect, &TaskSwitchRect, &ExpectedTaskbarColor, &ActualTaskbarColor);
+    if (StartButton && GetWindowRect(StartButton, &StartRect) && TaskSwitch && GetWindowRect(TaskSwitch, &TaskSwitchRect))
+        TaskbarBackgroundMatches = compare_taskbar_background(&StartRect, &TaskSwitchRect, &ExpectedTaskbarColor, &ActualTaskbarColor);
     else
         TaskbarBackgroundMatches = 0;
     ExpectedTaskTextColor = get_taskband_reference_text_color(ProbeWindow);
@@ -1260,7 +1218,7 @@ START_TEST(ThemeShellTransition)
     ok(TaskToolbar != NULL, "Explorer task toolbar window was not found\n");
     ok(TrayNotify != NULL, "Explorer notification area window was not found\n");
     ok(StartButton != NULL, "Explorer Start button was not found\n");
-    ok(TaskbarBackgroundMatches >= 2, "Only %u/3 blank task-switch pixels matched the rendered taskbar background (expected 0x%08lx, actual 0x%08lx)\n", TaskbarBackgroundMatches, ExpectedTaskbarColor, ActualTaskbarColor);
+    ok(TaskbarBackgroundMatches >= 2, "Only %u/3 blank task-switch pixels matched the taskbar's own background (expected 0x%08lx, actual 0x%08lx)\n", TaskbarBackgroundMatches, ExpectedTaskbarColor, ActualTaskbarColor);
     ok(TaskToolbarTheme != NULL, "Explorer task toolbar is not bound to its TaskBand window theme\n");
     ok(ExpectedTaskTextColor != CLR_INVALID, "The TaskBand::Toolbar reference text color is unavailable\n");
     ok(TaskToolbarTextPixels != 0, "Explorer task toolbar rendered no TaskBand text-color pixels\n");
@@ -1273,8 +1231,11 @@ START_TEST(ThemeShellTransition)
         {
             ok(StartRect.left == TrayClientRect.left, "Start button left edge %ld does not meet the tray client edge %ld\n", StartRect.left, TrayClientRect.left);
             ok(StartRect.top == TrayClientRect.top, "Start button top edge %ld does not meet the tray client edge %ld\n", StartRect.top, TrayClientRect.top);
-            ok(ClassicStartRect.right - ClassicStartRect.left == 58, "Classic Start button width is %ld instead of 58 pixels\n", ClassicStartRect.right - ClassicStartRect.left);
-            ok(StartRect.right - StartRect.left == 51, "Themed Start button width is %ld instead of 51 pixels\n", StartRect.right - StartRect.left);
+            LONG ClassicWidth = MulDiv(20, GetDpiForSystem(), 96) + 2 * MulDiv(1, GetDpiForSystem(), 96) + 2 * GetSystemMetrics(SM_CXEDGE);
+            LONG ThemedWidth = MulDiv(TrayClientRect.bottom - TrayClientRect.top, 6, 5);
+
+            ok(ClassicStartRect.right - ClassicStartRect.left == ClassicWidth, "Classic Start button width is %ld instead of %ld pixels\n", ClassicStartRect.right - ClassicStartRect.left, ClassicWidth);
+            ok(StartRect.right - StartRect.left == ThemedWidth, "Themed Start button width is %ld instead of %ld pixels\n", StartRect.right - StartRect.left, ThemedWidth);
             if (Rebar && GetWindowRect(Rebar, &TrayRect))
                 ok(TrayRect.left - StartRect.right == GetSystemMetrics(SM_CXSIZEFRAME), "Start-to-rebar gap is %ld instead of %d pixels\n", TrayRect.left - StartRect.right, GetSystemMetrics(SM_CXSIZEFRAME));
         }

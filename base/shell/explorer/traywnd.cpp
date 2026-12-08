@@ -3085,14 +3085,7 @@ ChangePos:
         if (Engine->OpenActiveStyle(0, &m_PlasmaStyle) != S_OK)
             m_PlasmaStyle = NULL;
         if (m_PlasmaStyle)
-        {
-            RemovePropW(m_hWnd, DWM_PROP_CONTENT_BACKDROP);
-            RemovePropW(m_hWnd, DWM_PROP_BACKDROP_REGION);
-            RemovePropW(m_hWnd, DWM_PROP_BACKDROP_COLORIZATION);
-            RemovePropW(m_hWnd, DWM_PROP_BACKDROP_COLOR);
-            RemovePropW(m_hWnd, DWM_PROP_BACKDROP_OPACITY);
-            RemovePropW(m_hWnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
-        }
+            ShellClearBackdrop(m_hWnd);
     }
 
     BOOL DrawPlasmaBackground(HDC hdc)

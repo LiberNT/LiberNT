@@ -33,13 +33,13 @@ Quantize16(double Value)
     return RoundHalfUp((float)Clamp01(Value) * 65535.0f) / 65535.0;
 }
 
-static Color
+Color
 Quantize(const Color &Value)
 {
     return Color{ Quantize16(Value.R), Quantize16(Value.G), Quantize16(Value.B), Quantize16(Value.A) };
 }
 
-static int
+int
 To8Bit(double Value)
 {
     int Wide = RoundHalfUp((float)Clamp01(Value) * 65535.0f);

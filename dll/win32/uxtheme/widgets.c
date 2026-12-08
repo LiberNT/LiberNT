@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT uxtheme
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Theme parts drawn by the Kvantum widget theme the user selected
+ * PURPOSE:     Theme parts drawn by the KDE widget style the user selected
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -10,34 +10,16 @@
 #include <winreg.h>
 #include <libernt/lnttheme.h>
 
-typedef HRESULT(WINAPI *PFN_OPEN_ACTIVE_WIDGETS)(HLNTWIDGETS *);
-typedef VOID(WINAPI *PFN_CLOSE_WIDGETS)(HLNTWIDGETS);
-typedef HRESULT(WINAPI *PFN_DRAW_WIDGET)(HLNTWIDGETS, HDC, const RECT *, PCWSTR, PCWSTR, DWORD, UINT);
-typedef HRESULT(WINAPI *PFN_WIDGET_TEXT_COLOR)(HLNTWIDGETS, PCWSTR, PCWSTR, DWORD, COLORREF *);
-
-typedef struct _WIDGET_STATE
-{
-    int StateId;
-    PCWSTR State;
-} WIDGET_STATE;
-
-typedef struct _WIDGET_PART
-{
-    PCWSTR ClassName;
-    int PartId;
-    PCWSTR Section;
-    const WIDGET_STATE *States;
-    UINT StateCount;
-} WIDGET_PART;
-
-static const WIDGET_STATE PushButtonStates[] = {
-    { PBS_NORMAL, L"normal" },     { PBS_HOT, L"focused" },      { PBS_PRESSED, L"pressed" },
-    { PBS_DISABLED, L"disabled" }, { PBS_DEFAULTED, L"normal" },
-};
-
-static const WIDGET_PART WidgetParts[] = {
-    { L"BUTTON", BP_PUSHBUTTON, L"PanelButtonCommand", PushButtonStates, ARRAYSIZE(PushButtonStates) },
-};
+typedef HRESULT(WINAPI *PFN_OPEN_WIDGET_STYLE)(HLNTWIDGETSTYLE *);
+typedef VOID(WINAPI *PFN_CLOSE_WIDGET_STYLE)(HLNTWIDGETSTYLE);
+typedef HRESULT(WINAPI *PFN_DRAW_WIDGET_PART)(HLNTWIDGETSTYLE, HDC, const LNT_MSSTYLES_PART *, const RECT *,
+                                              const RECT *);
+typedef HRESULT(WINAPI *PFN_WIDGET_PART_COLOR)(HLNTWIDGETSTYLE, const LNT_MSSTYLES_PART *, INT, COLORREF *);
+typedef HRESULT(WINAPI *PFN_WIDGET_PART_SIZE)(HLNTWIDGETSTYLE, const LNT_MSSTYLES_PART *, INT, SIZE *);
+typedef HRESULT(WINAPI *PFN_WIDGET_PART_TRANSPARENT)(HLNTWIDGETSTYLE, const LNT_MSSTYLES_PART *);
+typedef HRESULT(WINAPI *PFN_LOAD_ACTIVE_SCHEME)(HLNTCOLORS *);
+typedef HRESULT(WINAPI *PFN_SCHEME_SYSCOLORS)(HLNTCOLORS, COLORREF *, UINT);
+typedef VOID(WINAPI *PFN_CLOSE_SCHEME)(HLNTCOLORS);
 
 static CRITICAL_SECTION WidgetLock;
 static CRITICAL_SECTION_DEBUG WidgetLockDebug =
@@ -48,105 +30,234 @@ static CRITICAL_SECTION_DEBUG WidgetLockDebug =
 };
 static CRITICAL_SECTION WidgetLock = { &WidgetLockDebug, -1, 0, 0, 0, 0 };
 static BOOL WidgetsLoaded;
-static HLNTWIDGETS Widgets;
-static PFN_CLOSE_WIDGETS pCloseWidgets;
-static PFN_DRAW_WIDGET pDrawWidget;
-static PFN_WIDGET_TEXT_COLOR pWidgetTextColor;
+static HLNTWIDGETSTYLE WidgetStyle;
+static HKEY SelectionKey;
+static HANDLE SelectionChanged;
+static ULONG WidgetGeneration;
+static PFN_CLOSE_WIDGET_STYLE pCloseWidgetStyle;
+static PFN_DRAW_WIDGET_PART pDrawWidgetPart;
+static PFN_WIDGET_PART_COLOR pWidgetPartColor;
+static PFN_WIDGET_PART_SIZE pWidgetPartSize;
+static PFN_WIDGET_PART_TRANSPARENT pWidgetPartTransparent;
+
+static BOOL
+SelectionSet(PCWSTR Value)
+{
+    WCHAR Name[MAX_PATH];
+    DWORD Size = sizeof(Name);
+
+    return RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, Value, RRF_RT_REG_SZ, NULL, Name, &Size) == ERROR_SUCCESS &&
+           Name[0];
+}
+
+static VOID
+WatchSelectionLocked(VOID)
+{
+    if (!SelectionChanged)
+        SelectionChanged = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!SelectionKey &&
+        RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_NOTIFY | KEY_QUERY_VALUE, NULL,
+                        &SelectionKey, NULL) != ERROR_SUCCESS)
+        SelectionKey = NULL;
+    if (!SelectionKey || !SelectionChanged)
+        return;
+    ResetEvent(SelectionChanged);
+    RegNotifyChangeKeyValue(SelectionKey, FALSE, REG_NOTIFY_CHANGE_LAST_SET, SelectionChanged, TRUE);
+}
 
 static VOID
 LoadWidgetsLocked(VOID)
 {
-    static HMODULE Engine;
-    PFN_OPEN_ACTIVE_WIDGETS pOpenActiveWidgets;
-    WCHAR Name[MAX_PATH];
-    DWORD Size = sizeof(Name);
+    PFN_OPEN_WIDGET_STYLE pOpenWidgetStyle;
+    HMODULE Engine;
 
+    WatchSelectionLocked();
     WidgetsLoaded = TRUE;
-    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_WIDGETS, RRF_RT_REG_SZ, NULL, Name, &Size) !=
-            ERROR_SUCCESS ||
-        !Name[0])
+    if (!SelectionSet(LNT_THEME_VALUE_WIDGETS) && !SelectionSet(LNT_THEME_VALUE_WIDGETSTYLE))
+        return;
+    Engine = UXTHEME_ThemeEngine();
+    if (!Engine)
+        return;
+    pOpenWidgetStyle = (PFN_OPEN_WIDGET_STYLE)GetProcAddress(Engine, "LntThemeOpenActiveWidgetStyle");
+    pCloseWidgetStyle = (PFN_CLOSE_WIDGET_STYLE)GetProcAddress(Engine, "LntThemeCloseWidgetStyle");
+    pDrawWidgetPart = (PFN_DRAW_WIDGET_PART)GetProcAddress(Engine, "LntThemeDrawWidgetPart");
+    pWidgetPartColor = (PFN_WIDGET_PART_COLOR)GetProcAddress(Engine, "LntThemeGetWidgetPartColor");
+    pWidgetPartSize = (PFN_WIDGET_PART_SIZE)GetProcAddress(Engine, "LntThemeGetWidgetPartSize");
+    pWidgetPartTransparent = (PFN_WIDGET_PART_TRANSPARENT)GetProcAddress(Engine, "LntThemeIsWidgetPartTransparent");
+    if (!pOpenWidgetStyle || !pCloseWidgetStyle || !pDrawWidgetPart || !pWidgetPartColor || !pWidgetPartSize ||
+        !pWidgetPartTransparent ||
+        pOpenWidgetStyle(&WidgetStyle) != S_OK)
+        WidgetStyle = NULL;
+}
+
+static VOID
+RefreshWidgetsLocked(VOID)
+{
+    if (WidgetsLoaded && SelectionChanged && WaitForSingleObject(SelectionChanged, 0) == WAIT_OBJECT_0)
     {
-        return;
+        if (WidgetStyle)
+            pCloseWidgetStyle(WidgetStyle);
+        WidgetStyle = NULL;
+        WidgetsLoaded = FALSE;
+        WidgetGeneration++;
     }
-    if (!Engine)
-        Engine = LoadLibraryW(L"lnttheme.dll");
-    if (!Engine)
-        return;
-    pOpenActiveWidgets = (PFN_OPEN_ACTIVE_WIDGETS)GetProcAddress(Engine, "LntThemeOpenActiveWidgets");
-    pCloseWidgets = (PFN_CLOSE_WIDGETS)GetProcAddress(Engine, "LntThemeCloseWidgets");
-    pDrawWidget = (PFN_DRAW_WIDGET)GetProcAddress(Engine, "LntThemeDrawWidget");
-    pWidgetTextColor = (PFN_WIDGET_TEXT_COLOR)GetProcAddress(Engine, "LntThemeGetWidgetTextColor");
-    if (!pOpenActiveWidgets || !pCloseWidgets || !pDrawWidget || !pWidgetTextColor ||
-        pOpenActiveWidgets(&Widgets) != S_OK)
-        Widgets = NULL;
+    if (!WidgetsLoaded)
+        LoadWidgetsLocked();
+}
+
+static HLNTWIDGETSTYLE
+AcquireWidgetStyle(VOID)
+{
+    EnterCriticalSection(&WidgetLock);
+    RefreshWidgetsLocked();
+    if (!WidgetStyle)
+        LeaveCriticalSection(&WidgetLock);
+    return WidgetStyle;
+}
+
+BOOL WINAPI
+ThemeDwmGetFrameOutline(BOOL Active, COLORREF *Color)
+{
+    LNT_MSSTYLES_PART Part = { NULL, L"WINDOW", NULL, NULL, WP_FRAMELEFT, Active ? FS_ACTIVE : FS_INACTIVE, 0 };
+    HLNTWIDGETSTYLE Style;
+    BOOL Found;
+
+    if (!Color || !(Style = AcquireWidgetStyle()))
+        return FALSE;
+    Found = pWidgetPartColor(Style, &Part, TMT_BORDERCOLOR, Color) == S_OK;
+    LeaveCriticalSection(&WidgetLock);
+    return Found;
+}
+
+ULONG WINAPI
+ThemeDwmCaptionButtonGeneration(VOID)
+{
+    ULONG Generation;
+
+    EnterCriticalSection(&WidgetLock);
+    RefreshWidgetsLocked();
+    Generation = WidgetGeneration;
+    LeaveCriticalSection(&WidgetLock);
+    return Generation;
+}
+
+static BOOL
+WidgetPart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLES_PART *Part)
+{
+    if (!UXTHEME_EnginePart(ThemeClass, PartId, 0, Part))
+        return FALSE;
+    Part->StateId = StateId;
+    return TRUE;
 }
 
 VOID
 UXTHEME_ReloadWidgets(VOID)
 {
     EnterCriticalSection(&WidgetLock);
-    if (Widgets && pCloseWidgets)
-        pCloseWidgets(Widgets);
-    Widgets = NULL;
+    if (WidgetStyle)
+        pCloseWidgetStyle(WidgetStyle);
+    WidgetStyle = NULL;
     WidgetsLoaded = FALSE;
+    WidgetGeneration++;
     LeaveCriticalSection(&WidgetLock);
-}
-
-static PCWSTR
-FindWidgetState(const WIDGET_PART *Part, int StateId)
-{
-    for (UINT i = 0; i < Part->StateCount; i++)
-    {
-        if (Part->States[i].StateId == StateId)
-            return Part->States[i].State;
-    }
-    return StateId ? NULL : L"normal";
-}
-
-static const WIDGET_PART *
-FindWidgetPart(PTHEME_CLASS ThemeClass, int PartId)
-{
-    for (UINT i = 0; i < ARRAYSIZE(WidgetParts); i++)
-    {
-        if (WidgetParts[i].PartId == PartId && !lstrcmpiW(WidgetParts[i].ClassName, ThemeClass->szClassName))
-            return &WidgetParts[i];
-    }
-    return NULL;
 }
 
 BOOL
 UXTHEME_GetWidgetTextColor(PTHEME_CLASS ThemeClass, int PartId, int StateId, COLORREF *Color)
 {
-    const WIDGET_PART *Part = FindWidgetPart(ThemeClass, PartId);
-    PCWSTR State;
-    BOOL Found = FALSE;
+    LNT_MSSTYLES_PART Part;
+    HLNTWIDGETSTYLE Style;
+    BOOL Found;
 
-    if (!Part || !(State = FindWidgetState(Part, StateId)))
+    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
         return FALSE;
-    EnterCriticalSection(&WidgetLock);
-    if (!WidgetsLoaded)
-        LoadWidgetsLocked();
-    if (Widgets)
-        Found = pWidgetTextColor(Widgets, Part->Section, State, 0, Color) == S_OK;
+    Found = pWidgetPartColor(Style, &Part, TMT_TEXTCOLOR, Color) == S_OK;
     LeaveCriticalSection(&WidgetLock);
     return Found;
 }
 
 BOOL
+UXTHEME_GetWidgetPartSize(PTHEME_CLASS ThemeClass, int PartId, int StateId, THEMESIZE ThemeSize, SIZE *Size)
+{
+    LNT_MSSTYLES_PART Part;
+    HLNTWIDGETSTYLE Style;
+    BOOL Found;
+
+    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
+        return FALSE;
+    Found = pWidgetPartSize(Style, &Part, ThemeSize, Size) == S_OK;
+    LeaveCriticalSection(&WidgetLock);
+    return Found;
+}
+
+BOOL
+UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Transparent)
+{
+    LNT_MSSTYLES_PART Part;
+    HLNTWIDGETSTYLE Style;
+    HRESULT Result;
+
+    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
+        return FALSE;
+    Result = pWidgetPartTransparent(Style, &Part);
+    LeaveCriticalSection(&WidgetLock);
+    if (Result != S_OK && Result != S_FALSE)
+        return FALSE;
+    *Transparent = Result == S_OK;
+    return TRUE;
+}
+
+BOOL
 UXTHEME_DrawWidgetBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int StateId, const RECT *Rect)
 {
-    const WIDGET_PART *Part = FindWidgetPart(ThemeClass, PartId);
-    PCWSTR State;
-    BOOL Drawn = FALSE;
+    LNT_MSSTYLES_PART Part;
+    HLNTWIDGETSTYLE Style;
+    BOOL Drawn;
 
-    if (!Part || !(State = FindWidgetState(Part, StateId)))
+    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
         return FALSE;
-    EnterCriticalSection(&WidgetLock);
-    if (!WidgetsLoaded)
-        LoadWidgetsLocked();
-    if (Widgets)
-        Drawn = SUCCEEDED(pDrawWidget(Widgets, Dc, Rect, Part->Section, State, 0,
-                                      ThemeClass->dpi ? ThemeClass->dpi : 96));
+    Drawn = pDrawWidgetPart(Style, Dc, &Part, Rect, NULL) == S_OK;
     LeaveCriticalSection(&WidgetLock);
     return Drawn;
+}
+
+VOID
+UXTHEME_ApplySchemeColors(VOID)
+{
+    PFN_LOAD_ACTIVE_SCHEME pLoadActiveScheme;
+    PFN_SCHEME_SYSCOLORS pSchemeSysColors;
+    PFN_CLOSE_SCHEME pCloseScheme;
+    COLORREF Colors[COLOR_MENUBAR + 1];
+    INT Elements[COLOR_MENUBAR + 1];
+    HLNTCOLORS Scheme = NULL;
+    HMODULE Engine;
+
+    if (!SelectionSet(LNT_THEME_VALUE_COLORS) || !(Engine = UXTHEME_ThemeEngine()))
+        return;
+    pLoadActiveScheme = (PFN_LOAD_ACTIVE_SCHEME)GetProcAddress(Engine, "LntThemeLoadActiveColorScheme");
+    pSchemeSysColors = (PFN_SCHEME_SYSCOLORS)GetProcAddress(Engine, "LntThemeGetSysColors");
+    pCloseScheme = (PFN_CLOSE_SCHEME)GetProcAddress(Engine, "LntThemeCloseColorScheme");
+    if (!pLoadActiveScheme || !pSchemeSysColors || !pCloseScheme || pLoadActiveScheme(&Scheme) != S_OK)
+        return;
+    if (pSchemeSysColors(Scheme, Colors, ARRAYSIZE(Colors)) == S_OK)
+    {
+        for (INT i = 0; i < ARRAYSIZE(Elements); i++)
+            Elements[i] = i;
+        SetSysColors(ARRAYSIZE(Elements), Elements, Colors);
+    }
+    pCloseScheme(Scheme);
+}
+
+BOOL
+UXTHEME_WidgetStyleDrawsFrames(VOID)
+{
+    LNT_MSSTYLES_PART Part = { NULL, L"WINDOW", NULL, NULL, WP_CAPTION, CS_ACTIVE, 0 };
+    HLNTWIDGETSTYLE Style;
+    HRESULT Result;
+
+    if (!(Style = AcquireWidgetStyle()))
+        return FALSE;
+    Result = pWidgetPartTransparent(Style, &Part);
+    LeaveCriticalSection(&WidgetLock);
+    return Result == S_OK || Result == S_FALSE;
 }

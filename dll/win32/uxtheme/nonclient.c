@@ -1128,6 +1128,18 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
     hTheme = UXTHEME_OpenNcThemeData(NULL, L"WINDOW", OTD_NONCLIENT);
     if (OldContext)
         SetThreadDpiAwarenessContext(OldContext);
+    if (hTheme && UXTHEME_WidgetStyleDrawsFrames())
+    {
+        if (Buttons[Button] == CLOSEBUTTON)
+            iPart = (State & DWM_CAPTION_STATE_TOOLWINDOW) ? WP_SMALLCLOSEBUTTON : WP_CLOSEBUTTON;
+        else if (Buttons[Button] == MAXBUTTON)
+            iPart = (State & DWM_CAPTION_STATE_RESTORE) ? WP_RESTOREBUTTON : WP_MAXBUTTON;
+        else
+            iPart = WP_MINBUTTON;
+        DrawThemeBackground(hTheme, hDC, iPart, iState, prc, NULL);
+        CloseThemeData(hTheme);
+        return TRUE;
+    }
     if (Dark && ThemeCaptionIsLight(hTheme))
     {
         if (hTheme)

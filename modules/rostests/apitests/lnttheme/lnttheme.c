@@ -17,6 +17,8 @@
 
 #include "fixture.h"
 #include "reference.h"
+#include "breezeref.h"
+#include "defaultref.h"
 
 typedef HRESULT(WINAPI *PFN_LOAD)(PCWSTR, HLNTCOLORS *);
 typedef VOID(WINAPI *PFN_CLOSE)(HLNTCOLORS);
@@ -301,6 +303,12 @@ static const char TaskbarPanel[] =
     "<rect id=\"south-top\" x=\"0\" y=\"0\" width=\"10\" height=\"2\" fill=\"#30c050\"/>\n"
     "</svg>\n";
 
+static const char DialogBackground[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<rect id=\"center\" x=\"0\" y=\"4\" width=\"10\" height=\"6\" fill=\"#5030c0\"/>\n"
+    "<rect id=\"top\" x=\"0\" y=\"0\" width=\"10\" height=\"4\" fill=\"#c0a030\"/>\n"
+    "</svg>\n";
+
 static BOOL
 WriteFile2(PCWSTR Path, const void *Data, DWORD Size)
 {
@@ -475,6 +483,154 @@ TestLightPanelText(HWND Tray, HKEY Key)
 }
 
 static VOID
+TestStartMenuFrame(HWND Tray)
+{
+    HWND Menu;
+    RECT Rect;
+    UINT Top = 0, Center = 0;
+
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    Menu = FindWindowW(L"StartMenu2", NULL);
+    ok(Menu && IsWindowVisible(Menu), "The Start menu did not open\n");
+    if (!Menu || !IsWindowVisible(Menu))
+        return;
+    GetClientRect(Menu, &Rect);
+    {
+        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Rect.right, -Rect.bottom, 1, 32, BI_RGB } };
+        ULONG *Bits = NULL;
+        HDC Screen = GetDC(NULL);
+        HBITMAP Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+        HDC Memory = CreateCompatibleDC(Screen);
+        HGDIOBJ Old = SelectObject(Memory, Bitmap);
+
+        ok(Bitmap && PrintWindow(Menu, Memory, PW_CLIENTONLY), "The Start menu could not be printed\n");
+        for (LONG X = 0; Bits && X < Rect.right; X++)
+            Top += (Bits[X] & 0xFFFFFF) == 0xC0A030;
+        for (LONG i = 0; Bits && i < Rect.right * Rect.bottom; i++)
+            Center += (Bits[i] & 0xFFFFFF) == 0x5030C0;
+        SelectObject(Memory, Old);
+        DeleteDC(Memory);
+        DeleteObject(Bitmap);
+        ReleaseDC(NULL, Screen);
+    }
+    ok(Top > (UINT)Rect.right / 2, "%u pixels of the top Start menu row show the dialog border of the Plasma style\n", Top);
+    ok(Center > (UINT)(Rect.right * Rect.bottom) / 4,
+       "%u Start menu pixels show the dialog background of the Plasma style\n", Center);
+    ok(GetPropW(Menu, L"ReactOS.Dwm.SystemBackdropType") == NULL && GetPropW(Menu, L"ReactOS.Dwm.BackdropRegion") == NULL,
+       "The Start menu keeps the compositor material of the default theme over its Plasma dialog background\n");
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+}
+
+static VOID
+TestCalendarFrame(HWND Tray)
+{
+    HWND Clock = NULL, Calendar;
+    RECT Rect;
+    UINT Top = 0, Center = 0;
+
+    EnumChildWindows(Tray, FindClock, (LPARAM)&Clock);
+    ok(Clock != NULL, "The taskbar has no clock\n");
+    if (!Clock)
+        return;
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    Calendar = FindWindowW(L"TrayCalendar", NULL);
+    ok(Calendar && IsWindowVisible(Calendar), "The calendar did not open\n");
+    if (!Calendar || !IsWindowVisible(Calendar))
+        return;
+    GetClientRect(Calendar, &Rect);
+    {
+        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Rect.right, -Rect.bottom, 1, 32, BI_RGB } };
+        ULONG *Bits = NULL;
+        HDC Screen = GetDC(NULL);
+        HBITMAP Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+        HDC Memory = CreateCompatibleDC(Screen);
+        HGDIOBJ Old = SelectObject(Memory, Bitmap);
+
+        ok(Bitmap && PrintWindow(Calendar, Memory, PW_CLIENTONLY), "The calendar could not be printed\n");
+        for (LONG X = 0; Bits && X < Rect.right; X++)
+            Top += (Bits[X] & 0xFFFFFF) == 0xC0A030;
+        for (LONG i = 0; Bits && i < Rect.right * Rect.bottom; i++)
+            Center += (Bits[i] & 0xFFFFFF) == 0x5030C0;
+        SelectObject(Memory, Old);
+        DeleteDC(Memory);
+        DeleteObject(Bitmap);
+        ReleaseDC(NULL, Screen);
+    }
+    ok(Top > (UINT)Rect.right / 2, "%u pixels of the top calendar row show the dialog border of the Plasma style\n", Top);
+    ok(Center > (UINT)(Rect.right * Rect.bottom) / 4,
+       "%u calendar pixels show the dialog background of the Plasma style\n", Center);
+    ok(GetPropW(Calendar, L"ReactOS.Dwm.SystemBackdropType") == NULL &&
+           GetPropW(Calendar, L"ReactOS.Dwm.BackdropRegion") == NULL,
+       "The calendar keeps the compositor material of the default theme over its Plasma dialog background\n");
+    SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+}
+
+static BOOL CALLBACK
+FindQuickSettingsButton(HWND Window, LPARAM Param)
+{
+    WCHAR Class[64];
+
+    if (GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpW(Class, L"TrayQuickSettingsButton"))
+    {
+        *(HWND *)Param = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static VOID
+TestQuickSettingsFrame(HWND Tray)
+{
+    HWND Button = NULL, Flyout;
+    RECT Rect;
+    UINT Top = 0, Center = 0;
+
+    EnumChildWindows(Tray, FindQuickSettingsButton, (LPARAM)&Button);
+    ok(Button != NULL, "The taskbar has no quick settings button\n");
+    if (!Button)
+        return;
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    Flyout = FindWindowW(L"TrayQuickSettingsFlyout", NULL);
+    ok(Flyout && IsWindowVisible(Flyout), "Quick settings did not open\n");
+    if (!Flyout || !IsWindowVisible(Flyout))
+        return;
+    GetClientRect(Flyout, &Rect);
+    {
+        BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Rect.right, -Rect.bottom, 1, 32, BI_RGB } };
+        ULONG *Bits = NULL;
+        HDC Screen = GetDC(NULL);
+        HBITMAP Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+        HDC Memory = CreateCompatibleDC(Screen);
+        HGDIOBJ Old = SelectObject(Memory, Bitmap);
+
+        ok(Bitmap && PrintWindow(Flyout, Memory, PW_CLIENTONLY), "Quick settings could not be printed\n");
+        for (LONG X = 0; Bits && X < Rect.right; X++)
+            Top += (Bits[X] & 0xFFFFFF) == 0xC0A030;
+        for (LONG i = 0; Bits && i < Rect.right * Rect.bottom; i++)
+            Center += (Bits[i] & 0xFFFFFF) == 0x5030C0;
+        SelectObject(Memory, Old);
+        DeleteDC(Memory);
+        DeleteObject(Bitmap);
+        ReleaseDC(NULL, Screen);
+    }
+    ok(Top > (UINT)Rect.right / 2, "%u pixels of the top quick settings row show the dialog border of the Plasma style\n",
+       Top);
+    ok(Center > (UINT)(Rect.right * Rect.bottom) / 8,
+       "%u quick settings pixels show the dialog background of the Plasma style\n", Center);
+    ok(GetPropW(Flyout, L"ReactOS.Dwm.SystemBackdropType") == NULL &&
+           GetPropW(Flyout, L"ReactOS.Dwm.BackdropRegion") == NULL,
+       "Quick settings keep the compositor material of the default theme over the Plasma dialog background\n");
+    SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+}
+
+static VOID
 TestTaskbar(VOID)
 {
     WCHAR Root[MAX_PATH], Path[MAX_PATH], Previous[MAX_PATH] = L"";
@@ -505,6 +661,10 @@ TestTaskbar(VOID)
     ok(WriteFile2(Path, FixtureMetadata, sizeof(FixtureMetadata) - 1), "The style metadata could not be written\n");
     wsprintfW(Path, L"%s\\widgets\\panel-background.svg", Root);
     ok(WriteFile2(Path, TaskbarPanel, sizeof(TaskbarPanel) - 1), "The panel image could not be written\n");
+    wsprintfW(Path, L"%s\\dialogs", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\dialogs\\background.svg", Root);
+    ok(WriteFile2(Path, DialogBackground, sizeof(DialogBackground) - 1), "The dialog image could not be written\n");
 
     ok(RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) ==
            ERROR_SUCCESS,
@@ -541,6 +701,9 @@ TestTaskbar(VOID)
     ok(Center > 0, "No pixel of the middle taskbar row shows the panel centre of the Plasma style\n");
     trace("Panel border pixels %u, centre pixels %u\n", Border, Center);
     TestTaskFrames(Tray);
+    TestStartMenuFrame(Tray);
+    TestCalendarFrame(Tray);
+    TestQuickSettingsFrame(Tray);
     TestLightPanelText(Tray, Key);
 
     if (HadPrevious)
@@ -825,8 +988,297 @@ RenderThemeParts(PCWSTR Output)
     CloseHandle(File);
 }
 
+static VOID
+RenderBreezeParts(PCWSTR Output)
+{
+    HANDLE File = CreateFileW(Output, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    HTHEME Theme = OpenThemeData(NULL, L"BUTTON");
+    HDC Memory = CreateCompatibleDC(NULL);
+    DWORD Written;
+
+    if (File == INVALID_HANDLE_VALUE || !Theme || !Memory)
+        ExitProcess(1);
+    for (UINT Case = 0; Case < _countof(BreezeReferences); Case++)
+    {
+        HTHEME CaseTheme = OpenThemeData(NULL, BreezeReferences[Case].ClassName);
+        BITMAPINFO Info;
+        ULONG *Bits = NULL;
+        HBITMAP Bitmap;
+        HGDIOBJ Old;
+        RECT Rect = { 0, 0, BreezeReferences[Case].Width, BreezeReferences[Case].Height };
+
+        ZeroMemory(&Info, sizeof(Info));
+        Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+        Info.bmiHeader.biWidth = Rect.right;
+        Info.bmiHeader.biHeight = -Rect.bottom;
+        Info.bmiHeader.biPlanes = 1;
+        Info.bmiHeader.biBitCount = 32;
+        Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+        if (!Bitmap || !Bits)
+            ExitProcess(1);
+        Old = SelectObject(Memory, Bitmap);
+        if (CaseTheme)
+            DrawThemeBackground(CaseTheme, Memory, BreezeReferences[Case].PartId, BreezeReferences[Case].StateId, &Rect,
+                                NULL);
+        GdiFlush();
+        WriteFile(File, Bits, Rect.right * Rect.bottom * sizeof(ULONG), &Written, NULL);
+        SelectObject(Memory, Old);
+        DeleteObject(Bitmap);
+        if (CaseTheme)
+            CloseThemeData(CaseTheme);
+    }
+    {
+        SIZE Size = { 0, 0 };
+        COLORREF Colors[3] = { 0, 0, 0 };
+
+        GetThemePartSize(Theme, NULL, BP_CHECKBOX, CBS_UNCHECKEDNORMAL, NULL, TS_TRUE, &Size);
+        WriteFile(File, &Size, sizeof(Size), &Written, NULL);
+        GetThemePartSize(Theme, NULL, BP_RADIOBUTTON, RBS_CHECKEDHOT, NULL, TS_DRAW, &Size);
+        WriteFile(File, &Size, sizeof(Size), &Written, NULL);
+        GetThemeColor(Theme, BP_PUSHBUTTON, PBS_NORMAL, TMT_TEXTCOLOR, &Colors[0]);
+        GetThemeColor(Theme, BP_PUSHBUTTON, PBS_DISABLED, TMT_TEXTCOLOR, &Colors[1]);
+        GetThemeColor(Theme, BP_CHECKBOX, CBS_CHECKEDNORMAL, TMT_TEXTCOLOR, &Colors[2]);
+        WriteFile(File, Colors, sizeof(Colors), &Written, NULL);
+    }
+    {
+        HTHEME Window = OpenThemeData(NULL, L"WINDOW");
+        COLORREF Caption[2] = { 0, 0 };
+        ULONG Pixels[2] = { 0xDEADBEEF, 0xDEADBEEF };
+        BITMAPINFO Info;
+        ULONG *Bits = NULL;
+        HBITMAP Bitmap;
+        HGDIOBJ Old;
+        RECT Rect = { 0, 0, 100, 30 };
+
+        ZeroMemory(&Info, sizeof(Info));
+        Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+        Info.bmiHeader.biWidth = 100;
+        Info.bmiHeader.biHeight = -30;
+        Info.bmiHeader.biPlanes = 1;
+        Info.bmiHeader.biBitCount = 32;
+        Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+        if (Window && Bitmap && Bits)
+        {
+            Old = SelectObject(Memory, Bitmap);
+            GetThemeColor(Window, WP_CAPTION, CS_ACTIVE, TMT_TEXTCOLOR, &Caption[0]);
+            GetThemeColor(Window, WP_CAPTION, CS_INACTIVE, TMT_TEXTCOLOR, &Caption[1]);
+            DrawThemeBackground(Window, Memory, WP_CAPTION, CS_ACTIVE, &Rect, NULL);
+            GdiFlush();
+            Pixels[0] = Bits[15 * 100 + 50];
+            Pixels[1] = Bits[0];
+            SelectObject(Memory, Old);
+        }
+        {
+            typedef BOOL(WINAPI * PFN_DWM_BUTTON)(HDC, const RECT *, UINT, ULONG, BOOL, BOOL);
+            PFN_DWM_BUTTON pDwmButton =
+                (PFN_DWM_BUTTON)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), "ThemeDwmDrawCaptionButton");
+            RECT Button = { 0, 0, 46, 30 };
+
+            if (pDwmButton && Bitmap && Bits)
+            {
+                Old = SelectObject(Memory, Bitmap);
+                ZeroMemory(Bits, 100 * 30 * sizeof(ULONG));
+                pDwmButton(Memory, &Button, 0, 0, TRUE, FALSE);
+                GdiFlush();
+                SelectObject(Memory, Old);
+            }
+        }
+        WriteFile(File, Caption, sizeof(Caption), &Written, NULL);
+        WriteFile(File, Pixels, sizeof(Pixels), &Written, NULL);
+        if (Bits)
+            WriteFile(File, &Bits[13 * 100 + 21], sizeof(ULONG), &Written, NULL);
+        {
+            typedef BOOL(WINAPI * PFN_DWM_OUTLINE)(BOOL, COLORREF *);
+            PFN_DWM_OUTLINE pOutline =
+                (PFN_DWM_OUTLINE)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), "ThemeDwmGetFrameOutline");
+            COLORREF Outline[2] = { CLR_INVALID, CLR_INVALID };
+
+            if (!pOutline || !pOutline(TRUE, &Outline[0]) || !pOutline(FALSE, &Outline[1]))
+                Outline[0] = Outline[1] = CLR_INVALID;
+            WriteFile(File, Outline, sizeof(Outline), &Written, NULL);
+        }
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        if (Window)
+            CloseThemeData(Window);
+    }
+    CloseThemeData(Theme);
+    DeleteDC(Memory);
+    CloseHandle(File);
+}
+
+static ULONG
+DrawDwmCloseStroke(VOID)
+{
+    typedef BOOL(WINAPI * PFN_DWM_BUTTON)(HDC, const RECT *, UINT, ULONG, BOOL, BOOL);
+    PFN_DWM_BUTTON pDwmButton =
+        (PFN_DWM_BUTTON)GetProcAddress(LoadLibraryW(L"uxtheme.dll"), "ThemeDwmDrawCaptionButton");
+    RECT Button = { 0, 0, 46, 30 };
+    BITMAPINFO Info;
+    ULONG *Bits = NULL, Result = 0xDEADBEEF;
+    HDC Memory = CreateCompatibleDC(NULL);
+    HBITMAP Bitmap;
+    HGDIOBJ Old;
+
+    ZeroMemory(&Info, sizeof(Info));
+    Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+    Info.bmiHeader.biWidth = 46;
+    Info.bmiHeader.biHeight = -30;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    if (pDwmButton && Bitmap && Bits)
+    {
+        Old = SelectObject(Memory, Bitmap);
+        pDwmButton(Memory, &Button, 0, 0, TRUE, FALSE);
+        GdiFlush();
+        Result = Bits[13 * 46 + 21];
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    DeleteDC(Memory);
+    return Result;
+}
+
+static ULONG
+CompareInactiveCloseButton(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_OPEN)(HLNTWIDGETSTYLE *);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTWIDGETSTYLE);
+    typedef HRESULT(WINAPI * PFN_DRAW)(HLNTWIDGETSTYLE, HDC, const LNT_MSSTYLES_PART *, const RECT *, const RECT *);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_OPEN pOpen = Engine ? (PFN_OPEN)GetProcAddress(Engine, "LntThemeOpenActiveWidgetStyle") : NULL;
+    PFN_CLOSE pClose = Engine ? (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseWidgetStyle") : NULL;
+    PFN_DRAW pDraw = Engine ? (PFN_DRAW)GetProcAddress(Engine, "LntThemeDrawWidgetPart") : NULL;
+    LNT_MSSTYLES_PART Part = { NULL, L"WINDOW", NULL, NULL, WP_CLOSEBUTTON, 5, GetDpiForSystem() };
+    RECT Rect = { 0, 0, 46, 30 };
+    HLNTWIDGETSTYLE Style = NULL;
+    HTHEME Theme = OpenThemeData(NULL, L"WINDOW");
+    BITMAPINFO Info;
+    HBITMAP Bitmaps[2] = { NULL, NULL };
+    ULONG *Bits[2] = { NULL, NULL }, Mismatch = MAXDWORD;
+    HDC Memory = CreateCompatibleDC(NULL);
+    HGDIOBJ Old;
+
+    ZeroMemory(&Info, sizeof(Info));
+    Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+    Info.bmiHeader.biWidth = 46;
+    Info.bmiHeader.biHeight = -30;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    for (UINT i = 0; i < 2; i++)
+        Bitmaps[i] = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (PVOID *)&Bits[i], NULL, 0);
+    if (Theme && pOpen && pClose && pDraw && Bits[0] && Bits[1] && pOpen(&Style) == S_OK)
+    {
+        for (UINT i = 0; i < 46 * 30; i++)
+            Bits[0][i] = Bits[1][i] = 0x00F0F0F0;
+        Old = SelectObject(Memory, Bitmaps[0]);
+        DrawThemeBackground(Theme, Memory, WP_CLOSEBUTTON, 5, &Rect, NULL);
+        SelectObject(Memory, Bitmaps[1]);
+        pDraw(Style, Memory, &Part, &Rect, NULL);
+        GdiFlush();
+        SelectObject(Memory, Old);
+        Mismatch = 0;
+        for (UINT i = 0; i < 46 * 30; i++)
+            Mismatch += (Bits[0][i] & 0x00FFFFFF) != (Bits[1][i] & 0x00FFFFFF);
+    }
+    if (Style)
+        pClose(Style);
+    for (UINT i = 0; i < 2; i++)
+    {
+        if (Bitmaps[i])
+            DeleteObject(Bitmaps[i]);
+    }
+    if (Theme)
+        CloseThemeData(Theme);
+    DeleteDC(Memory);
+    return Mismatch;
+}
+
+static VOID
+RenderSelectionChange(PCWSTR Output)
+{
+    HANDLE File = CreateFileW(Output, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ULONG Strokes[3];
+    DWORD Written;
+    HKEY Key;
+
+    if (File == INVALID_HANDLE_VALUE)
+        ExitProcess(1);
+    Strokes[0] = DrawDwmCloseStroke();
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETSTYLE, 0, REG_SZ, (const BYTE *)L"Breeze", sizeof(L"Breeze"));
+        RegCloseKey(Key);
+    }
+    Strokes[1] = DrawDwmCloseStroke();
+    Strokes[2] = CompareInactiveCloseButton();
+    WriteFile(File, Strokes, sizeof(Strokes), &Written, NULL);
+    CloseHandle(File);
+}
+
+static VOID
+RenderThemeMetrics(PCWSTR Output)
+{
+    typedef HRESULT(WINAPI *PFN_REAPPLY)(VOID);
+    typedef ULONG(WINAPI *PFN_COUNT)(VOID);
+    HANDLE File = CreateFileW(Output, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    PFN_REAPPLY pReapply = (PFN_REAPPLY)GetProcAddress(LoadLibraryW(L"uxtheme.dll"), "ReapplyThemeSysMetrics");
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_COUNT pCount = Engine ? (PFN_COUNT)GetProcAddress(Engine, "LntThemeGetMsstylesValueCount") : NULL;
+    ULONG Before = pCount ? pCount() : 0;
+    char Line[64];
+    DWORD Written;
+    BOOL Flat = FALSE;
+    HRESULT Result;
+
+    if (File == INVALID_HANDLE_VALUE || !pReapply)
+        ExitProcess(1);
+    if (GetEnvironmentVariableW(L"LNTTHEME_SWITCH", NULL, 0))
+    {
+        typedef HRESULT(WINAPI *PFN_SET_STYLE)(LPCWSTR, LPCWSTR, LPCWSTR, DWORD);
+        PFN_SET_STYLE pSetStyle =
+            (PFN_SET_STYLE)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), MAKEINTRESOURCEA(65));
+        WCHAR Path[MAX_PATH], ColorName[MAX_PATH], SizeName[MAX_PATH];
+        NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+        BOOL Gradient = FALSE;
+
+        HTHEME Theme = OpenThemeData(NULL, L"BUTTON");
+
+        if (Theme)
+            CloseThemeData(Theme);
+        Result = E_FAIL;
+        if (pSetStyle && IsAppThemed() &&
+            SUCCEEDED(GetCurrentThemeName(Path, _countof(Path), ColorName, _countof(ColorName), SizeName,
+                                          _countof(SizeName))))
+        {
+            pSetStyle(NULL, NULL, NULL, 0);
+            Result = pSetStyle(Path, ColorName, SizeName, 0);
+        }
+        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+        SystemParametersInfoW(SPI_GETGRADIENTCAPTIONS, 0, &Gradient, 0);
+        wsprintfA(Line, "metrics %d %d %d %d %d %d\n", Metrics.iBorderWidth, Metrics.iCaptionWidth,
+                  Metrics.iCaptionHeight, Metrics.lfCaptionFont.lfHeight, Metrics.iMenuHeight, Gradient);
+        WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    }
+    else
+        Result = pReapply();
+    SystemParametersInfoW(SPI_GETFLATMENU, 0, &Flat, 0);
+    wsprintfA(Line, "result %08lx flat %d\n", Result, Flat);
+    WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    for (INT Index = 0; Index <= COLOR_MENUBAR; Index++)
+    {
+        wsprintfA(Line, "color %d %06lx\n", Index, GetSysColor(Index));
+        WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    }
+    wsprintfA(Line, "values %lu\n", pCount ? pCount() - Before : 0);
+    WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    CloseHandle(File);
+}
+
 static BOOL
-RunRenderChild(PCWSTR Output)
+RunChild(PCWSTR Variable, PCWSTR Output)
 {
     WCHAR Self[MAX_PATH], Command[MAX_PATH * 2];
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -835,15 +1287,220 @@ RunRenderChild(PCWSTR Output)
 
     GetModuleFileNameW(NULL, Self, _countof(Self));
     wsprintfW(Command, L"\"%s\" lnttheme", Self);
-    SetEnvironmentVariableW(L"LNTTHEME_RENDER", Output);
+    SetEnvironmentVariableW(Variable, Output);
     if (!CreateProcessW(Self, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+    {
+        SetEnvironmentVariableW(Variable, NULL);
         return FALSE;
-    SetEnvironmentVariableW(L"LNTTHEME_RENDER", NULL);
+    }
+    SetEnvironmentVariableW(Variable, NULL);
     WaitForSingleObject(Process.hProcess, INFINITE);
     GetExitCodeProcess(Process.hProcess, &Code);
     CloseHandle(Process.hThread);
     CloseHandle(Process.hProcess);
     return Code == 0;
+}
+
+static const INT PropertyIds[] = {
+    201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216,
+    217, 401, 402, 403, 600, 601, 602, 603, 604, 605, 606, 607, 608, 801, 802, 803,
+    804, 805, 806, 807, 808, 809, 1001, 1201, 1202, 1203, 1204, 1205, 1206, 1207, 1208, 1209,
+    1210, 1301, 1401, 1402, 1404, 1601, 1602, 1603, 1604, 1605, 1606, 1607, 1608, 1609, 1610, 1611,
+    1612, 1613, 1614, 1615, 1616, 1617, 1618, 1619, 1620, 1621, 1622, 1623, 1624, 1625, 1626, 1627,
+    1628, 1629, 1630, 1631, 1801, 1802, 1803, 1804, 1805, 1806, 1807, 1808, 1809, 1810, 2001, 2002,
+    2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2201, 2202, 2203, 2204, 2205, 2206, 2207, 2208,
+    2209, 2210, 2211, 2212, 2213, 2214, 2215, 2216, 2217, 2218, 2219, 2220, 2401, 2402, 2403, 2404,
+    2405, 2406, 2407, 2408, 2409, 2410, 2411, 2412, 2413, 2414, 2415, 2416, 2417, 2418, 2419, 2420,
+    2421, 2422, 2423, 2424, 2425, 2426, 2427, 2428, 2429, 2430, 2431, 2432, 2433, 2434, 2601, 3001,
+    3002, 3003, 3004, 3005, 3006, 3008, 3009, 3010, 3201, 3202, 3401, 3402, 3403, 3404, 3405, 3406,
+    3407, 3408, 3409, 3410, 3411, 3601, 3602, 3603, 3801, 3802, 3803, 3804, 3805, 3806, 3807, 3808,
+    3809, 3810, 3811, 3812, 3813, 3814, 3815, 3816, 3817, 3818, 3819, 3820, 3821, 3822, 3823, 3824,
+    3825, 3826, 3827, 4001, 4002, 4003, 4004, 4005, 4006, 4007, 4008, 4009, 4010, 4011, 4012, 4013,
+    4014, 4015, 5001, 5002, 5003, 5004, 5005, 5006,
+};
+
+static ULONG
+HashBytes(ULONG Hash, const void *Data, SIZE_T Size)
+{
+    const BYTE *Bytes = Data;
+
+    for (SIZE_T i = 0; i < Size; i++)
+        Hash = (Hash ^ Bytes[i]) * 16777619u;
+    return Hash;
+}
+
+static VOID
+RenderThemeProperties(PCWSTR Output)
+{
+    typedef ULONG(WINAPI *PFN_COUNT)(VOID);
+    HANDLE File = CreateFileW(Output, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_COUNT pCount = Engine ? (PFN_COUNT)GetProcAddress(Engine, "LntThemeGetMsstylesValueCount") : NULL;
+    ULONG Before = pCount ? pCount() : 0, Used;
+    char Line[160];
+    DWORD Written;
+
+    if (File == INVALID_HANDLE_VALUE)
+        ExitProcess(1);
+    if (GetEnvironmentVariableW(L"LNTTHEME_DARK", NULL, 0))
+    {
+        typedef INT(WINAPI *PFN_MODE)(INT);
+        PFN_MODE pSetMode = (PFN_MODE)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), MAKEINTRESOURCEA(135));
+
+        if (pSetMode)
+            pSetMode(2);
+    }
+    for (UINT Class = 0; Class < _countof(ThemeClasses); Class++)
+    {
+        HTHEME Theme = OpenThemeData(NULL, ThemeClasses[Class]);
+
+        if (!Theme)
+            continue;
+        {
+            ULONG SysHash = 2166136261u;
+
+            static const INT Ranges[][2] = { { 0, 100 }, { 801, 810 }, { 1001, 1003 }, { 1201, 1211 },
+                                             { 1301, 1302 }, { 1401, 1402 } };
+
+            for (UINT Range = 0; Range < _countof(Ranges); Range++)
+            for (INT Id = Ranges[Range][0]; Id < Ranges[Range][1]; Id++)
+            {
+                LOGFONTW Font = { 0 };
+                WCHAR Text[MAX_PATH] = L"";
+                INT Value = 0;
+                HRESULT Results[3];
+                COLORREF Color = GetThemeSysColor(Theme, Id);
+                BOOL Flag = GetThemeSysBool(Theme, Id);
+                INT Size = GetThemeSysSize(Theme, Id);
+
+                Results[0] = GetThemeSysFont(Theme, Id, &Font);
+                Results[1] = GetThemeSysInt(Theme, Id, &Value);
+                Results[2] = GetThemeSysString(Theme, Id, Text, _countof(Text));
+                SysHash = HashBytes(SysHash, Results, sizeof(Results));
+                SysHash = HashBytes(SysHash, &Color, sizeof(Color));
+                SysHash = HashBytes(SysHash, &Flag, sizeof(Flag));
+                SysHash = HashBytes(SysHash, &Size, sizeof(Size));
+                SysHash = HashBytes(SysHash, &Font, sizeof(Font));
+                SysHash = HashBytes(SysHash, &Value, sizeof(Value));
+                SysHash = HashBytes(SysHash, Text, sizeof(Text));
+            }
+            for (INT Part = 0; Part < 40; Part++)
+            {
+                for (INT State = 0; State < 4; State++)
+                {
+                    BOOL Defined = IsThemePartDefined(Theme, Part, State);
+
+                    SysHash = HashBytes(SysHash, &Defined, sizeof(Defined));
+                }
+            }
+            wsprintfA(Line, "sys %ls %08lx\n", ThemeClasses[Class], SysHash);
+            WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+        }
+        for (INT Part = 0; Part < 40; Part++)
+        {
+            for (INT State = 0; State < 4; State++)
+            {
+                ULONG Hash = 2166136261u;
+
+                if (Part && !IsThemePartDefined(Theme, Part, 0))
+                    continue;
+                for (UINT Index = 0; Index < _countof(PropertyIds); Index++)
+                {
+                    INT Id = PropertyIds[Index], Value = 0;
+                    BOOL Flag = FALSE;
+                    COLORREF Color = 0;
+                    MARGINS Margins = { 0 };
+                    POINT Point = { 0, 0 };
+                    RECT Rect = { 0 };
+                    WCHAR Text[MAX_PATH] = L"";
+                    INTLIST List = { 0 };
+                    LOGFONTW Font = { 0 };
+                    HRESULT Results[13];
+                    INT Metric = 0;
+                    PROPERTYORIGIN Origin = PO_NOTFOUND;
+
+                    Results[0] = GetThemeInt(Theme, Part, State, Id, &Value);
+                    Results[1] = GetThemeBool(Theme, Part, State, Id, &Flag);
+                    Results[2] = GetThemeColor(Theme, Part, State, Id, &Color);
+                    Results[3] = GetThemeEnumValue(Theme, Part, State, Id, &Value);
+                    Results[4] = GetThemeMargins(Theme, NULL, Part, State, Id, NULL, &Margins);
+                    Results[5] = GetThemePosition(Theme, Part, State, Id, &Point);
+                    Results[6] = GetThemeRect(Theme, Part, State, Id, &Rect);
+                    Results[7] = GetThemeString(Theme, Part, State, Id, Text, _countof(Text));
+                    Results[8] = GetThemeFilename(Theme, Part, State, Id, Text, _countof(Text));
+                    Results[9] = GetThemeIntList(Theme, Part, State, Id, &List);
+                    Results[10] = GetThemeFont(Theme, NULL, Part, State, Id, &Font);
+                    Results[11] = GetThemeMetric(Theme, NULL, Part, State, Id, &Metric);
+                    Results[12] = GetThemePropertyOrigin(Theme, Part, State, Id, &Origin);
+                    Hash = HashBytes(Hash, &Metric, sizeof(Metric));
+                    Hash = HashBytes(Hash, &Origin, sizeof(Origin));
+                    Hash = HashBytes(Hash, Results, sizeof(Results));
+                    Hash = HashBytes(Hash, &Value, sizeof(Value));
+                    Hash = HashBytes(Hash, &Flag, sizeof(Flag));
+                    Hash = HashBytes(Hash, &Color, sizeof(Color));
+                    Hash = HashBytes(Hash, &Margins, sizeof(Margins));
+                    Hash = HashBytes(Hash, &Point, sizeof(Point));
+                    Hash = HashBytes(Hash, &Rect, sizeof(Rect));
+                    Hash = HashBytes(Hash, Text, sizeof(Text));
+                    Hash = HashBytes(Hash, &List, sizeof(List));
+                    Hash = HashBytes(Hash, &Font, sizeof(Font));
+                    if (!State && Id == TMT_FONT && !lstrcmpW(ThemeClasses[Class], L"EXPLORERBAR"))
+                    {
+                        ULONG Single = HashBytes(2166136261u, Results, sizeof(Results));
+
+                        Single = HashBytes(Single, &Value, sizeof(Value));
+                        Single = HashBytes(Single, &Color, sizeof(Color));
+                        Single = HashBytes(Single, Text, sizeof(Text));
+                        Single = HashBytes(Single, &Font, sizeof(Font));
+                        if (Id == TMT_FONT)
+                            wsprintfA(Line, "%ls %d id %d hr %08lx h %ld w %ld i %u face %ls\n", ThemeClasses[Class], Part, Id,
+                                      Results[10], Font.lfHeight, Font.lfWeight, Font.lfItalic, Font.lfFaceName);
+                        else
+                            wsprintfA(Line, "%ls %d id %d %08lx\n", ThemeClasses[Class], Part, Id, Single);
+                        WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+                    }
+                }
+                {
+                    RECT Bounds = { 0, 0, 120, 64 };
+                    RECT Content = { 0 }, Extent = { 0 };
+                    SIZE Sizes[3] = { { 0 } };
+                    HRESULT Results[5];
+                    BOOL Transparent;
+
+                    for (INT Kind = 0; Kind < 3; Kind++)
+                        GetThemePartSize(Theme, NULL, Part, State, &Bounds, (THEMESIZE)Kind, &Sizes[Kind]);
+                    Results[0] = GetThemeBackgroundContentRect(Theme, NULL, Part, State, &Bounds, &Content);
+                    Results[1] = GetThemeBackgroundExtent(Theme, NULL, Part, State, &Bounds, &Extent);
+                    Transparent = IsThemeBackgroundPartiallyTransparent(Theme, Part, State);
+                    Results[2] = Results[3] = Results[4] = 0;
+                    Hash = HashBytes(Hash, Sizes, sizeof(Sizes));
+                    Hash = HashBytes(Hash, Results, sizeof(Results));
+                    Hash = HashBytes(Hash, &Content, sizeof(Content));
+                    Hash = HashBytes(Hash, &Extent, sizeof(Extent));
+                    Hash = HashBytes(Hash, &Transparent, sizeof(Transparent));
+                }
+                wsprintfA(Line, "%ls %d %d %08lx\n", ThemeClasses[Class], Part, State, Hash);
+                WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+            }
+        }
+        CloseThemeData(Theme);
+    }
+    Used = pCount ? pCount() - Before : 0;
+    {
+        PFN_COUNT pBitmaps = Engine ? (PFN_COUNT)GetProcAddress(Engine, "LntThemeGetMsstylesBitmapCount") : NULL;
+
+        wsprintfA(Line, "bitmaps %lu\n", pBitmaps ? pBitmaps() : 0);
+        WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    }
+    wsprintfA(Line, "values %lu\n", Used);
+    WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    CloseHandle(File);
+}
+
+static BOOL
+RunRenderChild(PCWSTR Output)
+{
+    return RunChild(L"LNTTHEME_RENDER", Output);
 }
 
 static char *
@@ -864,40 +1521,37 @@ ReadText(PCWSTR Path)
 }
 
 static UINT
-CompareRenders(PCWSTR OldPath, PCWSTR NewPath, PCSTR Mode)
+CompareWithReference(char *Text, const char *const *Reference, PCSTR What, PCSTR Mode)
 {
-    char *OldText = ReadText(OldPath), *NewText = ReadText(NewPath), *OldLine, *NewLine, *OldNext, *NewNext;
-    UINT Entries = 0, Differences = 0;
+    UINT Index = 0, Differences = 0;
+    char *Line, *Next;
 
-    ok(OldText && NewText, "%s: the renders could not be read\n", Mode);
-    if (!OldText || !NewText)
-        return 0;
-    for (OldLine = OldText, NewLine = NewText; OldLine && *OldLine && NewLine && *NewLine;
-         OldLine = OldNext, NewLine = NewNext)
+    for (Line = Text; Line && *Line; Line = Next)
     {
-        OldNext = strchr(OldLine, '\n');
-        NewNext = strchr(NewLine, '\n');
-        if (OldNext)
-            *OldNext++ = 0;
-        if (NewNext)
-            *NewNext++ = 0;
-        if (!strncmp(NewLine, "drawn ", 6))
-        {
-            trace("%s: the new engine drew %s of the part renders\n", Mode, NewLine + 6);
-            ok(atoi(NewLine + 6) > 0, "%s: the new engine drew no part\n", Mode);
+        Next = strchr(Line, '\n');
+        if (Next)
+            *Next++ = 0;
+        if (*Line && Line[strlen(Line) - 1] == '\r')
+            Line[strlen(Line) - 1] = 0;
+        if (!strncmp(Line, "bitmaps ", 8) || !strncmp(Line, "values ", 7) || !strncmp(Line, "drawn ", 6))
             continue;
+        if (!Reference[Index])
+        {
+            ok(0, "%s %s: unexpected extra result '%s'\n", What, Mode, Line);
+            Differences++;
+            break;
         }
-        Entries++;
-        if (strcmp(OldLine, NewLine) && Differences++ < 10)
-            ok(0, "%s: old engine '%s', new engine '%s'\n", Mode, OldLine, NewLine);
+        if (strcmp(Line, Reference[Index]) && Differences++ < 10)
+            ok(0, "%s %s: '%s' instead of the recorded '%s'\n", What, Mode, Line, Reference[Index]);
+        Index++;
     }
-    ok(Entries > 0, "%s: no theme part was rendered\n", Mode);
-    ok(Differences == 0, "%s: %u of %u theme part renders differ between the old and the new engine\n", Mode,
-       Differences, Entries);
-    HeapFree(GetProcessHeap(), 0, OldText);
-    HeapFree(GetProcessHeap(), 0, NewText);
-    return Entries;
+    ok(Reference[Index] == NULL, "%s %s: the results stop before the recorded result '%s'\n", What, Mode,
+       Reference[Index] ? Reference[Index] : "");
+    ok(Differences == 0, "%s %s: %u results differ from the original msstyles implementation\n", What, Mode,
+       Differences);
+    return Index;
 }
+
 
 static VOID
 TestDefaultStyleFidelity(VOID)
@@ -906,9 +1560,343 @@ TestDefaultStyleFidelity(VOID)
     {
         PCSTR Name;
         BOOL Dark;
-    } Modes[] = { { "light", FALSE }, { "dark", TRUE } };
-    DWORD Engine, PreviousEngine = 0, PreviousSize = sizeof(PreviousEngine);
-    BOOL HadPrevious;
+        const char *const *Reference;
+    } Modes[] = { { "light", FALSE, DefaultRendersLight }, { "dark", TRUE, DefaultRendersDark } };
+
+    for (UINT Mode = 0; Mode < _countof(Modes); Mode++)
+    {
+        WCHAR Path[MAX_PATH];
+        char *Text, *Drawn;
+
+        wsprintfW(Path, L"%s\\parts-%hs.txt", FixtureRoot, Modes[Mode].Name);
+        SetEnvironmentVariableW(L"LNTTHEME_DARK", Modes[Mode].Dark ? L"1" : NULL);
+        ok(RunRenderChild(Path), "%s: the render failed\n", Modes[Mode].Name);
+        SetEnvironmentVariableW(L"LNTTHEME_DARK", NULL);
+        Text = ReadText(Path);
+        ok(Text != NULL, "%s: the renders could not be read\n", Modes[Mode].Name);
+        if (!Text)
+            continue;
+        Drawn = strstr(Text, "drawn ");
+        ok(Drawn && atoi(Drawn + 6) > 0, "%s: the engine drew no part\n", Modes[Mode].Name);
+        CompareWithReference(Text, Modes[Mode].Reference, "renders", Modes[Mode].Name);
+        HeapFree(GetProcessHeap(), 0, Text);
+    }
+}
+
+typedef struct _THEME_SEEN
+{
+    BOOL Global, Style, Scheme, Widgets;
+} THEME_SEEN;
+
+static BOOL CALLBACK
+CollectTheme(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context)
+{
+    THEME_SEEN *Seen = Context;
+
+    if (Kind == LntThemeKindGlobal && !lstrcmpW(Id, L"org.lnttest") && !lstrcmpW(Name, L"Fixture"))
+        Seen->Global = TRUE;
+    if (Kind == LntThemeKindPlasmaStyle && !lstrcmpW(Id, L"lnttest"))
+        Seen->Style = TRUE;
+    if (Kind == LntThemeKindColorScheme && !lstrcmpW(Id, L"LntTest") && !lstrcmpW(Name, L"Test Scheme"))
+        Seen->Scheme = TRUE;
+    if (Kind == LntThemeKindWidgets && !lstrcmpW(Id, L"lnttest"))
+        Seen->Widgets = TRUE;
+    return TRUE;
+}
+
+static BOOL
+ReadSelectionValue(PCWSTR Value, PWSTR Buffer, DWORD Size)
+{
+    Buffer[0] = 0;
+    return RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, Value, RRF_RT_REG_SZ, NULL, Buffer, &Size) == ERROR_SUCCESS;
+}
+
+static VOID
+TestThemeSelection(VOID)
+{
+    static const char Defaults[] = "[kdeglobals][General]\nColorScheme=LntTest\n\n[plasmarc][Theme]\nname=lnttest\n";
+    typedef HRESULT(WINAPI *PFN_ENUM)(LNT_ENUM_THEME_PROC, PVOID);
+    typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI *PFN_CLEAR)(VOID);
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_ENUM pEnum = (PFN_ENUM)GetProcAddress(Engine, "LntThemeEnumThemes");
+    PFN_APPLY pApply = (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme");
+    PFN_CLEAR pClear = (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection");
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Saved[3][MAX_PATH], Value[MAX_PATH];
+    static const PCWSTR Names[3] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_STYLE, LNT_THEME_VALUE_WIDGETS };
+    BOOL Had[3];
+    THEME_SEEN Seen = { FALSE, FALSE, FALSE, FALSE };
+    HKEY Key;
+
+    ok(pEnum && pApply && pClear, "lnttheme.dll misses the theme selection exports\n");
+    if (!pEnum || !pApply || !pClear)
+        return;
+    for (UINT i = 0; i < 3; i++)
+        Had[i] = ReadSelectionValue(Names[i], Saved[i], sizeof(Saved[i]));
+
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\color-schemes", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\color-schemes\\LntTest.colors", Root);
+    WriteFile2(Path, FixtureColors, sizeof(FixtureColors) - 1);
+    wsprintfW(Path, L"%s\\plasma", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\desktoptheme", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\desktoptheme\\lnttest", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest\\metadata.json", Root);
+    WriteFile2(Path, FixtureMetadata, sizeof(FixtureMetadata) - 1);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest\\contents", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\plasma\\look-and-feel\\org.lnttest\\contents\\defaults", Root);
+    WriteFile2(Path, Defaults, sizeof(Defaults) - 1);
+    wsprintfW(Path, L"%s\\Kvantum", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\Kvantum\\lnttest", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\Kvantum\\lnttest\\lnttest.kvconfig", Root);
+    WriteFile2(Path, WidgetConfig, sizeof(WidgetConfig) - 1);
+
+    ok(pEnum(CollectTheme, &Seen) == S_OK, "Listing the themes failed\n");
+    ok(Seen.Global, "The fixture global theme was not listed with its name\n");
+    ok(Seen.Style, "The fixture Plasma style was not listed\n");
+    ok(Seen.Scheme, "The fixture colour scheme was not listed with its name\n");
+    ok(Seen.Widgets, "The fixture Kvantum theme was not listed\n");
+
+    {
+        COLORREF Face = GetSysColor(COLOR_BTNFACE), Window = GetSysColor(COLOR_WINDOW);
+        WCHAR Stored[32] = L"", Expected[32];
+        DWORD StoredSize = sizeof(Stored);
+        COLORREF SchemeFace = ReferenceColors[LntColorStateActive][LntColorSetWindow][LntBackgroundNormal];
+
+        DWORD UserLight = 2, LightBefore = 1, Light = 2, LightSize = sizeof(DWORD);
+        HKEY Personalize = NULL;
+
+        RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", 0,
+                        NULL, 0, KEY_ALL_ACCESS, NULL, &Personalize, NULL);
+        if (Personalize)
+        {
+            RegQueryValueExW(Personalize, L"AppsUseLightTheme", NULL, NULL, (LPBYTE)&UserLight, &LightSize);
+            RegSetValueExW(Personalize, L"AppsUseLightTheme", 0, REG_DWORD, (const BYTE *)&LightBefore,
+                           sizeof(LightBefore));
+        }
+        ok(pApply(L"org.lnttest") == S_OK, "Applying the global theme failed\n");
+        LightSize = sizeof(DWORD);
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &Light, &LightSize);
+        ok(Light == 0, "The dark fixture scheme left apps in light mode (%lu)\n", Light);
+        ok(GetSysColor(COLOR_BTNFACE) == SchemeFace,
+           "The dialog colour is 0x%06lx instead of the scheme window background 0x%06lx\n",
+           GetSysColor(COLOR_BTNFACE), SchemeFace);
+        ok(GetSysColor(COLOR_WINDOW) == ReferenceColors[LntColorStateActive][LntColorSetView][LntBackgroundNormal],
+           "The window colour is 0x%06lx instead of the scheme view background\n", GetSysColor(COLOR_WINDOW));
+        RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Colors", L"ButtonFace", RRF_RT_REG_SZ, NULL, Stored,
+                     &StoredSize);
+        wsprintfW(Expected, L"%u %u %u", GetRValue(SchemeFace), GetGValue(SchemeFace), GetBValue(SchemeFace));
+        ok(!lstrcmpW(Stored, Expected), "The saved dialog colour is '%ls' instead of '%ls'\n", Stored, Expected);
+        ok(pClear() == S_OK, "Clearing the selection failed\n");
+        ok(GetSysColor(COLOR_BTNFACE) == Face && GetSysColor(COLOR_WINDOW) == Window,
+           "Clearing the selection left the colours 0x%06lx 0x%06lx instead of 0x%06lx 0x%06lx\n",
+           GetSysColor(COLOR_BTNFACE), GetSysColor(COLOR_WINDOW), Face, Window);
+        LightSize = sizeof(DWORD);
+        Light = 2;
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &Light, &LightSize);
+        ok(Light == LightBefore, "Clearing the selection left the app mode %lu instead of %lu\n", Light, LightBefore);
+        if (Personalize)
+        {
+            if (UserLight != 2)
+                RegSetValueExW(Personalize, L"AppsUseLightTheme", 0, REG_DWORD, (const BYTE *)&UserLight,
+                               sizeof(UserLight));
+            RegCloseKey(Personalize);
+        }
+    }
+    ok(pApply(L"org.lnttest") == S_OK, "Applying the global theme failed\n");
+    ok(ReadSelectionValue(LNT_THEME_VALUE_COLORS, Value, sizeof(Value)) && !lstrcmpW(Value, L"LntTest"),
+       "The global theme selected the colour scheme '%ls'\n", Value);
+    ok(ReadSelectionValue(LNT_THEME_VALUE_STYLE, Value, sizeof(Value)) && !lstrcmpW(Value, L"lnttest"),
+       "The global theme selected the Plasma style '%ls'\n", Value);
+    ok(ReadSelectionValue(LNT_THEME_VALUE_GLOBAL, Value, sizeof(Value)) && !lstrcmpW(Value, L"org.lnttest"),
+       "The applied global theme is recorded as '%ls'\n", Value);
+    ok(pApply(L"no.such.theme") == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), "A missing global theme was applied\n");
+    ok(pClear() == S_OK, "Clearing the selection failed\n");
+    ok(!ReadSelectionValue(LNT_THEME_VALUE_COLORS, Value, sizeof(Value)) &&
+           !ReadSelectionValue(LNT_THEME_VALUE_STYLE, Value, sizeof(Value)) &&
+           !ReadSelectionValue(LNT_THEME_VALUE_GLOBAL, Value, sizeof(Value)),
+       "The selection is still set after clearing it\n");
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        for (UINT i = 0; i < 3; i++)
+        {
+            if (Had[i])
+                RegSetValueExW(Key, Names[i], 0, REG_SZ, (const BYTE *)Saved[i], (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
+        }
+        RegCloseKey(Key);
+    }
+}
+
+static VOID
+TestBreezeControls(VOID)
+{
+    static const PCWSTR Names[3] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_WIDGETS };
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Output[MAX_PATH], Saved[3][MAX_PATH];
+    BOOL Had[3];
+    HKEY Key;
+    HANDLE File;
+    ULONG *Bits;
+    DWORD Size, Read = 0;
+    SIZE_T Offset = 0;
+
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Path, L"%s\\color-schemes", Root);
+    CreateDirectoryW(Path, NULL);
+    wsprintfW(Path, L"%s\\color-schemes\\LntTest.colors", Root);
+    ok(WriteFile2(Path, FixtureColors, sizeof(FixtureColors) - 1), "The fixture colour scheme could not be written\n");
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) != ERROR_SUCCESS)
+    {
+        ok(0, "The theme key could not be created\n");
+        return;
+    }
+    for (UINT i = 0; i < 3; i++)
+    {
+        Size = sizeof(Saved[i]);
+        Had[i] = RegQueryValueExW(Key, Names[i], NULL, NULL, (LPBYTE)Saved[i], &Size) == ERROR_SUCCESS;
+    }
+    RegSetValueExW(Key, LNT_THEME_VALUE_COLORS, 0, REG_SZ, (const BYTE *)L"LntTest", sizeof(L"LntTest"));
+    RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETSTYLE, 0, REG_SZ, (const BYTE *)L"Breeze", sizeof(L"Breeze"));
+    RegDeleteValueW(Key, LNT_THEME_VALUE_WIDGETS);
+    GetTempPathW(_countof(Output), Output);
+    lstrcatW(Output, L"lntbreeze.bin");
+    ok(RunChild(L"LNTTHEME_BREEZE", Output), "The Breeze render child failed\n");
+    for (UINT i = 0; i < 3; i++)
+    {
+        if (Had[i])
+            RegSetValueExW(Key, Names[i], 0, REG_SZ, (const BYTE *)Saved[i], (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
+        else
+            RegDeleteValueW(Key, Names[i]);
+    }
+    RegCloseKey(Key);
+
+    File = CreateFileW(Output, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "The Breeze render output is missing\n");
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    Size = GetFileSize(File, NULL);
+    Bits = HeapAlloc(GetProcessHeap(), 0, Size + 64);
+    if (Bits)
+        ReadFile(File, Bits, Size, &Read, NULL);
+    CloseHandle(File);
+    DeleteFileW(Output);
+    if (!Bits)
+        return;
+    for (UINT Case = 0; Case < _countof(BreezeReferences); Case++)
+    {
+        SIZE_T Count = (SIZE_T)BreezeReferences[Case].Width * BreezeReferences[Case].Height;
+        UINT Mismatches = 0;
+
+        if ((Offset + Count) * sizeof(ULONG) > Read)
+        {
+            ok(0, "Breeze case %u is missing from the render output\n", Case);
+            break;
+        }
+        for (SIZE_T i = 0; i < Count; i++)
+        {
+            ULONG Expected = ReferencePixel(BreezeReferences[Case].Runs, BreezeReferences[Case].Count, i);
+
+            if (ChannelDistance(Bits[Offset + i], Expected) > BreezeReferences[Case].Tolerance && Mismatches++ < 4)
+                ok(0, "Breeze case %u: pixel %Iu,%Iu is 0x%08lx instead of KDE's 0x%08lx\n", Case,
+                   i % BreezeReferences[Case].Width, i / BreezeReferences[Case].Width, Bits[Offset + i], Expected);
+        }
+        ok(Mismatches == 0, "Breeze case %u (%ls part %d state %d) differs from KDE in %u pixels\n", Case,
+           BreezeReferences[Case].ClassName, BreezeReferences[Case].PartId, BreezeReferences[Case].StateId,
+           Mismatches);
+        Offset += Count;
+    }
+    if ((Offset * sizeof(ULONG)) + 2 * sizeof(SIZE) + 3 * sizeof(COLORREF) <= Read)
+    {
+        const SIZE *Sizes = (const SIZE *)(Bits + Offset);
+        const COLORREF *Colors = (const COLORREF *)(Sizes + 2);
+
+        ok(Sizes[0].cx == 20 && Sizes[0].cy == 20, "The Breeze check box is %ldx%ld instead of 20x20\n", Sizes[0].cx,
+           Sizes[0].cy);
+        ok(Sizes[1].cx == 20 && Sizes[1].cy == 20, "The Breeze radio button is %ldx%ld instead of 20x20\n",
+           Sizes[1].cx, Sizes[1].cy);
+        ok(Colors[0] == ReferenceColors[LntColorStateActive][LntColorSetButton][LntForegroundNormal],
+           "The push button text is 0x%06lx instead of the button foreground\n", Colors[0]);
+        ok(Colors[1] == ReferenceColors[LntColorStateDisabled][LntColorSetButton][LntForegroundNormal],
+           "The disabled push button text is 0x%06lx instead of the disabled button foreground\n", Colors[1]);
+        ok(Colors[2] == ReferenceColors[LntColorStateActive][LntColorSetWindow][LntForegroundNormal],
+           "The check box text is 0x%06lx instead of the window foreground\n", Colors[2]);
+        if ((Offset * sizeof(ULONG)) + 2 * sizeof(SIZE) + 5 * sizeof(COLORREF) + 2 * sizeof(ULONG) <= Read)
+        {
+            const COLORREF *Caption = Colors + 3;
+            const ULONG *Pixels = (const ULONG *)(Caption + 2);
+            COLORREF Title = ReferenceColors[LntColorStateActive][LntColorSetHeader][LntBackgroundNormal];
+
+            ok(Caption[0] == ReferenceColors[LntColorStateActive][LntColorSetHeader][LntForegroundNormal],
+               "The active caption text is 0x%06lx instead of the header foreground\n", Caption[0]);
+            ok(Caption[1] == ReferenceColors[LntColorStateInactive][LntColorSetHeader][LntForegroundNormal],
+               "The inactive caption text is 0x%06lx instead of the inactive header foreground\n", Caption[1]);
+            ok(Pixels[0] == (0xFF000000 | (GetRValue(Title) << 16) | (GetGValue(Title) << 8) | GetBValue(Title)),
+               "The title bar is 0x%08lx instead of the header background\n", Pixels[0]);
+            ok(Pixels[1] == 0, "The rounded title bar corner is 0x%08lx instead of transparent\n", Pixels[1]);
+            if ((Offset * sizeof(ULONG)) + 2 * sizeof(SIZE) + 5 * sizeof(COLORREF) + 3 * sizeof(ULONG) <= Read)
+            {
+                ULONG Cross = Pixels[2];
+                COLORREF Text = ReferenceColors[LntColorStateActive][LntColorSetHeader][LntForegroundNormal];
+
+                ULONG Alpha = Cross >> 24;
+                BOOL Matches = Alpha >= 0x80;
+
+                for (INT Shift = 0; Shift < 24 && Matches; Shift += 8)
+                {
+                    INT Expected = (Text >> (16 - Shift)) & 0xFF;
+                    INT Actual = (INT)((((Cross >> Shift) & 0xFF) * 255 + Alpha / 2) / (Alpha ? Alpha : 1));
+
+                    Matches = abs(Actual - Expected) <= 3;
+                }
+                ok(Matches, "The compositor close button stroke is 0x%08lx instead of the Breeze cross in 0x%06lx\n",
+                   Cross, Text);
+                if ((Offset * sizeof(ULONG)) + 2 * sizeof(SIZE) + 7 * sizeof(COLORREF) + 3 * sizeof(ULONG) <= Read)
+                {
+                    const COLORREF *Outline = (const COLORREF *)(Pixels + 3);
+
+                    ok(Outline[0] == RGB(8, 16, 25), "The active window outline is 0x%06lx instead of KDE's 0x%06lx\n",
+                       Outline[0], RGB(8, 16, 25));
+                    ok(Outline[1] == RGB(8, 16, 25), "The inactive window outline is 0x%06lx instead of KDE's 0x%06lx\n",
+                       Outline[1], RGB(8, 16, 25));
+                }
+                else
+                    ok(0, "The window outline result is missing\n");
+            }
+            else
+                ok(0, "The compositor close button result is missing\n");
+        }
+        else
+            ok(0, "The window decoration results are missing from the render output\n");
+    }
+    else
+        ok(0, "The Breeze part sizes and colours are missing from the render output\n");
+    HeapFree(GetProcessHeap(), 0, Bits);
+}
+
+static VOID
+TestSelectionChangeInRunningProcess(VOID)
+{
+    static const PCWSTR Names[3] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_WIDGETS };
+    WCHAR Output[MAX_PATH], Saved[3][MAX_PATH];
+    ULONG Strokes[3] = { 0, 0, MAXDWORD };
+    BOOL Had[3];
+    DWORD Size, Read = 0;
+    HANDLE File;
     HKEY Key;
 
     if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) != ERROR_SUCCESS)
@@ -916,31 +1904,174 @@ TestDefaultStyleFidelity(VOID)
         ok(0, "The theme key could not be created\n");
         return;
     }
-    HadPrevious = RegQueryValueExW(Key, LNT_THEME_VALUE_ENGINE, NULL, NULL, (LPBYTE)&PreviousEngine,
-                                   &PreviousSize) == ERROR_SUCCESS;
-    ok(HadPrevious && PreviousEngine == 1, "The new theme engine does not draw the default theme by default\n");
+    for (UINT i = 0; i < 3; i++)
+    {
+        Size = sizeof(Saved[i]);
+        Had[i] = RegQueryValueExW(Key, Names[i], NULL, NULL, (LPBYTE)Saved[i], &Size) == ERROR_SUCCESS;
+        RegDeleteValueW(Key, Names[i]);
+    }
+    GetTempPathW(_countof(Output), Output);
+    lstrcatW(Output, L"lntreload.bin");
+    ok(RunChild(L"LNTTHEME_RELOAD", Output), "The selection change child failed\n");
+    for (UINT i = 0; i < 3; i++)
+    {
+        if (Had[i])
+            RegSetValueExW(Key, Names[i], 0, REG_SZ, (const BYTE *)Saved[i], (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
+        else
+            RegDeleteValueW(Key, Names[i]);
+    }
+    RegCloseKey(Key);
+    File = CreateFileW(Output, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        ReadFile(File, Strokes, sizeof(Strokes), &Read, NULL);
+        CloseHandle(File);
+        DeleteFileW(Output);
+    }
+    ok(Read == sizeof(Strokes), "The selection change child wrote %lu bytes\n", Read);
+    ok(Strokes[0] != Strokes[1],
+       "A running process kept drawing the old caption button (0x%08lx) after Breeze was selected (0x%08lx)\n",
+       Strokes[0], Strokes[1]);
+    ok(Strokes[2] == 0, "The inactive close button differs from Breeze in %lu pixels\n", Strokes[2]);
+}
+
+static VOID
+TestDefaultStyleProperties(VOID)
+{
+    static const struct
+    {
+        PCSTR Name;
+        BOOL Dark;
+        const char *const *Reference;
+    } Modes[] = { { "light", FALSE, DefaultPropertiesLight }, { "dark", TRUE, DefaultPropertiesDark } };
+    WCHAR Path[MAX_PATH];
+
+    GetTempPathW(_countof(Path), Path);
+    lstrcatW(Path, L"lntprop.txt");
     for (UINT Mode = 0; Mode < _countof(Modes); Mode++)
     {
-        WCHAR OldPath[MAX_PATH], NewPath[MAX_PATH];
+        char *Text, *Values, *Bitmaps;
 
-        wsprintfW(OldPath, L"%s\\parts-old-%hs.txt", FixtureRoot, Modes[Mode].Name);
-        wsprintfW(NewPath, L"%s\\parts-new-%hs.txt", FixtureRoot, Modes[Mode].Name);
         SetEnvironmentVariableW(L"LNTTHEME_DARK", Modes[Mode].Dark ? L"1" : NULL);
-        Engine = 0;
-        RegSetValueExW(Key, LNT_THEME_VALUE_ENGINE, 0, REG_DWORD, (const BYTE *)&Engine, sizeof(Engine));
-        ok(RunRenderChild(OldPath), "%s: the old engine render failed\n", Modes[Mode].Name);
-        Engine = 1;
-        RegSetValueExW(Key, LNT_THEME_VALUE_ENGINE, 0, REG_DWORD, (const BYTE *)&Engine, sizeof(Engine));
-        ok(RunRenderChild(NewPath), "%s: the new engine render failed\n", Modes[Mode].Name);
+        ok(RunChild(L"LNTTHEME_PROPERTIES", Path), "%s: the property run failed\n", Modes[Mode].Name);
         SetEnvironmentVariableW(L"LNTTHEME_DARK", NULL);
-        CompareRenders(OldPath, NewPath, Modes[Mode].Name);
+        Text = ReadText(Path);
+        ok(Text != NULL, "%s: the property run produced no output\n", Modes[Mode].Name);
+        if (!Text)
+            continue;
+        Values = strstr(Text, "values ");
+        Bitmaps = strstr(Text, "bitmaps ");
+        ok(Values && strtoul(Values + 7, NULL, 10) > 0, "%s: no property value came from the engine\n",
+           Modes[Mode].Name);
+        ok(Bitmaps && strtoul(Bitmaps + 8, NULL, 10) > 0, "%s: no bitmap came from the engine\n", Modes[Mode].Name);
+        ok(strstr(Text, "EXPLORERBAR 1 id 210 hr 00000000 h 0 w 700 ") != NULL,
+           "%s: the bold explorer bar header font is read as regular\n", Modes[Mode].Name);
+        CompareWithReference(Text, Modes[Mode].Reference, "properties", Modes[Mode].Name);
+        HeapFree(GetProcessHeap(), 0, Text);
     }
-    if (HadPrevious)
-        RegSetValueExW(Key, LNT_THEME_VALUE_ENGINE, 0, REG_DWORD, (const BYTE *)&PreviousEngine,
-                       sizeof(PreviousEngine));
-    else
-        RegDeleteValueW(Key, LNT_THEME_VALUE_ENGINE);
-    RegCloseKey(Key);
+    DeleteFileW(Path);
+}
+
+static VOID
+CompareDefaultStyleMetrics(BOOL Switch)
+{
+    PCSTR Name = Switch ? "switch" : "reapply";
+    WCHAR Path[MAX_PATH];
+    char *Text, *Values;
+
+    GetTempPathW(_countof(Path), Path);
+    lstrcatW(Path, L"lntmetric.txt");
+    SetEnvironmentVariableW(L"LNTTHEME_SWITCH", Switch ? L"1" : NULL);
+    ok(RunChild(L"LNTTHEME_METRICS", Path), "%s: the metric run failed\n", Name);
+    SetEnvironmentVariableW(L"LNTTHEME_SWITCH", NULL);
+    Text = ReadText(Path);
+    ok(Text != NULL, "%s: the metric run produced no output\n", Name);
+    if (Text)
+    {
+        Values = strstr(Text, "values ");
+        ok(strstr(Text, "result 00000000 ") != NULL, "%s: the theme was not applied\n", Name);
+        ok(Values && strtoul(Values + 7, NULL, 10) > 0, "%s: no theme metric came from the engine\n", Name);
+        CompareWithReference(Text, Switch ? DefaultMetricsSwitch : DefaultMetricsReapply, "metrics", Name);
+        HeapFree(GetProcessHeap(), 0, Text);
+    }
+    DeleteFileW(Path);
+}
+
+static VOID
+TestDefaultStyleMetrics(VOID)
+{
+    CompareDefaultStyleMetrics(FALSE);
+    CompareDefaultStyleMetrics(TRUE);
+}
+
+static const BYTE ProbePng[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xb6, 0x0d, 0x24, 0x00, 0x00, 0x00, 0x14, 0x49,
+    0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0x08, 0x1b, 0x18, 0xc0, 0x34, 0x10, 0x00, 0x00,
+    0x3f, 0xd7, 0x08, 0x79, 0x8f, 0x13, 0x8a, 0x8a, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60,
+    0x82 };
+
+static VOID
+TestMsstylesPngImage(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_OPEN)(PCWSTR, PCWSTR, PCWSTR, HLNTMSSTYLES *);
+    typedef VOID(WINAPI * PFN_CLOSE)(HLNTMSSTYLES);
+    typedef HBITMAP(WINAPI * PFN_BITMAP)(HLNTMSSTYLES, PCWSTR, BOOL *, BOOL *);
+    static const ULONG Expected[2][2] = { { 0xFFFF0000, 0x80008000 }, { 0x00000000, 0xFFFFFFFF } };
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_OPEN pOpen = Engine ? (PFN_OPEN)GetProcAddress(Engine, "LntThemeOpenMsstyles") : NULL;
+    PFN_CLOSE pClose = Engine ? (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseMsstyles") : NULL;
+    PFN_BITMAP pBitmap = Engine ? (PFN_BITMAP)GetProcAddress(Engine, "LntThemeGetMsstylesBitmap") : NULL;
+    WCHAR Source[MAX_PATH], Path[MAX_PATH];
+    HLNTMSSTYLES Theme = NULL;
+    BOOL HasAlpha = FALSE, HasDefault = TRUE;
+    HANDLE Update;
+    HBITMAP Bitmap;
+    DIBSECTION Dib;
+
+    ok(pOpen && pClose && pBitmap, "The theme engine exports are missing\n");
+    if (!pOpen || !pClose || !pBitmap)
+        return;
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\Aero\\aero.msstyles", Source, _countof(Source));
+    GetTempPathW(_countof(Path), Path);
+    lstrcatW(Path, L"lntpng.msstyles");
+    ok(CopyFileW(Source, Path, FALSE), "The visual style could not be copied: %lu\n", GetLastError());
+    Update = BeginUpdateResourceW(Path, FALSE);
+    ok(Update != NULL, "BeginUpdateResourceW failed: %lu\n", GetLastError());
+    if (!Update)
+        return;
+    ok(UpdateResourceW(Update, L"IMAGE", L"TEST_PROBE_PNG", MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), (PVOID)ProbePng,
+                       sizeof(ProbePng)),
+       "UpdateResourceW failed: %lu\n", GetLastError());
+    ok(EndUpdateResourceW(Update, FALSE), "EndUpdateResourceW failed: %lu\n", GetLastError());
+    ok(pOpen(Path, NULL, NULL, &Theme) == S_OK && Theme, "The visual style with a PNG image did not open\n");
+    if (Theme)
+    {
+        Bitmap = pBitmap(Theme, L"Test\\Probe.png", &HasAlpha, &HasDefault);
+        ok(Bitmap != NULL, "The PNG image of the visual style was not loaded\n");
+        if (Bitmap && GetObjectW(Bitmap, sizeof(Dib), &Dib) == sizeof(Dib))
+        {
+            const ULONG *Bits = Dib.dsBm.bmBits;
+            LONG Height = labs(Dib.dsBmih.biHeight);
+
+            ok(Dib.dsBm.bmBitsPixel == 32 && Dib.dsBmih.biWidth == 2 && Height == 2,
+               "The PNG image is %ldx%ld at %u bits\n", Dib.dsBmih.biWidth, Height, Dib.dsBm.bmBitsPixel);
+            ok(HasAlpha, "The PNG image reports no alpha\n");
+            ok(!HasDefault, "The PNG image uses the default transparent colour\n");
+            for (LONG Y = 0; Bits && Y < 2 && Dib.dsBm.bmBitsPixel == 32 && Height == 2; Y++)
+            {
+                for (LONG X = 0; X < 2; X++)
+                {
+                    LONG Row = Dib.dsBmih.biHeight > 0 ? 1 - Y : Y;
+
+                    ok(Bits[Row * 2 + X] == Expected[Y][X], "PNG pixel %ld,%ld is 0x%08lx instead of 0x%08lx\n", X, Y,
+                       Bits[Row * 2 + X], Expected[Y][X]);
+                }
+            }
+        }
+        pClose(Theme);
+    }
+    DeleteFileW(Path);
 }
 
 START_TEST(lnttheme)
@@ -950,6 +2081,26 @@ START_TEST(lnttheme)
     if (GetEnvironmentVariableW(L"LNTTHEME_RENDER", RenderOutput, _countof(RenderOutput)))
     {
         RenderThemeParts(RenderOutput);
+        return;
+    }
+    if (GetEnvironmentVariableW(L"LNTTHEME_METRICS", RenderOutput, _countof(RenderOutput)))
+    {
+        RenderThemeMetrics(RenderOutput);
+        return;
+    }
+    if (GetEnvironmentVariableW(L"LNTTHEME_PROPERTIES", RenderOutput, _countof(RenderOutput)))
+    {
+        RenderThemeProperties(RenderOutput);
+        return;
+    }
+    if (GetEnvironmentVariableW(L"LNTTHEME_RELOAD", RenderOutput, _countof(RenderOutput)))
+    {
+        RenderSelectionChange(RenderOutput);
+        return;
+    }
+    if (GetEnvironmentVariableW(L"LNTTHEME_BREEZE", RenderOutput, _countof(RenderOutput)))
+    {
+        RenderBreezeParts(RenderOutput);
         return;
     }
     if (!LoadEngine())
@@ -964,5 +2115,11 @@ START_TEST(lnttheme)
     TestWidgets();
     TestUxthemeButton();
     TestDefaultStyleFidelity();
+    TestMsstylesPngImage();
+    TestDefaultStyleProperties();
+    TestDefaultStyleMetrics();
+    TestThemeSelection();
+    TestBreezeControls();
+    TestSelectionChangeInRunningProcess();
     TestTaskbar();
 }

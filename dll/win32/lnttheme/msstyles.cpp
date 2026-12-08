@@ -8,6 +8,7 @@
 #include "lntthemep.h"
 
 #include <uxtheme.h>
+#include <wincodec.h>
 
 #include <cstdlib>
 #include <cwctype>
@@ -26,12 +27,15 @@ struct _LNT_MSSTYLES
     std::map<std::wstring, std::map<std::wstring, std::wstring>> Sections;
     std::map<std::wstring, LntThemeBitmap> Bitmaps;
     std::map<std::wstring, bool> Classes;
+    std::vector<std::pair<std::wstring, std::wstring>> Metrics;
 };
 
 namespace
 {
 
 LONG DrawCount;
+LONG ValueCount;
+LONG BitmapCount;
 
 std::wstring
 Upper(const std::wstring &Text)
@@ -89,7 +93,8 @@ FindName(const std::vector<std::wstring> &Names, PCWSTR Name)
 }
 
 void
-ParseIni(const WCHAR *Text, size_t Length, std::map<std::wstring, std::map<std::wstring, std::wstring>> &Sections)
+ParseIni(const WCHAR *Text, size_t Length, std::map<std::wstring, std::map<std::wstring, std::wstring>> &Sections,
+         std::vector<std::pair<std::wstring, std::wstring>> &Metrics)
 {
     std::wstring Section;
     size_t Position = 0;
@@ -122,7 +127,9 @@ ParseIni(const WCHAR *Text, size_t Length, std::map<std::wstring, std::map<std::
         Equal = Line.find(L'=');
         if (Equal == std::wstring::npos)
             continue;
-        Sections[Section][Upper(TrimWide(Line.substr(0, Equal)))] = TrimWide(Line.substr(Equal + 1));
+        Sections[Section].emplace(Upper(TrimWide(Line.substr(0, Equal))), TrimWide(Line.substr(Equal + 1)));
+        if (Section == L"SYSMETRICS")
+            Metrics.emplace_back(TrimWide(Line.substr(0, Equal)), TrimWide(Line.substr(Equal + 1)));
     }
 }
 
@@ -139,7 +146,7 @@ SectionName(const std::wstring &Class, PCWSTR Part, PCWSTR State)
 }
 
 bool
-FindValue(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, PCWSTR Property, std::wstring &Value)
+FindValue(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, PCWSTR Property, std::wstring &Value, int *Origin = NULL)
 {
     std::vector<std::wstring> Chain;
     std::wstring Key = Upper(Property), Base = Upper(Part->ClassName);
@@ -171,6 +178,8 @@ FindValue(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, PCWSTR Property, st
             if (Item != Section->second.end())
             {
                 Value = Item->second;
+                if (Origin)
+                    *Origin = StateName ? 0 : PartName ? 1 : Class == L"GLOBALS" ? 3 : 2;
                 return true;
             }
         }
@@ -446,6 +455,79 @@ PrepareBitmap(LntThemeBitmap &Entry)
     }
 }
 
+static const GUID PixelFormatBgra = { 0x6fddc324, 0x4e03, 0x4bfe, { 0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f } };
+
+template <typename Interface> struct ComHolder
+{
+    Interface *Pointer = NULL;
+
+    ~ComHolder()
+    {
+        if (Pointer)
+            Pointer->Release();
+    }
+};
+
+HBITMAP
+DecodePngImage(HMODULE Module, const std::wstring &Name)
+{
+    typedef HRESULT(WINAPI * PFN_CREATE_FACTORY)(UINT, IWICImagingFactory **);
+    static PFN_CREATE_FACTORY pCreateFactory;
+    static bool Loaded;
+    HRSRC Resource = FindResourceW(Module, Name.c_str(), L"IMAGE");
+    ComHolder<IWICImagingFactory> Factory;
+    ComHolder<IWICStream> Stream;
+    ComHolder<IWICBitmapDecoder> Decoder;
+    ComHolder<IWICBitmapFrameDecode> Frame;
+    ComHolder<IWICFormatConverter> Converter;
+    HGLOBAL Data;
+    DWORD Size;
+    UINT Width = 0, Height = 0;
+    BITMAPINFO Info = {};
+    BYTE *Bits = NULL;
+    HBITMAP Bitmap;
+
+    if (!Resource || !(Data = LoadResource(Module, Resource)) || !(Size = SizeofResource(Module, Resource)))
+        return NULL;
+    if (!Loaded)
+    {
+        HMODULE Codecs = LoadLibraryW(L"windowscodecs.dll");
+
+        pCreateFactory = Codecs ? (PFN_CREATE_FACTORY)GetProcAddress(Codecs, "WICCreateImagingFactory_Proxy") : NULL;
+        Loaded = true;
+    }
+    if (!pCreateFactory || FAILED(pCreateFactory(WINCODEC_SDK_VERSION, &Factory.Pointer)) ||
+        FAILED(Factory.Pointer->CreateStream(&Stream.Pointer)) ||
+        FAILED(Stream.Pointer->InitializeFromMemory((BYTE *)LockResource(Data), Size)) ||
+        FAILED(Factory.Pointer->CreateDecoderFromStream(Stream.Pointer, NULL, WICDecodeMetadataCacheOnDemand,
+                                                        &Decoder.Pointer)) ||
+        FAILED(Decoder.Pointer->GetFrame(0, &Frame.Pointer)) ||
+        FAILED(Factory.Pointer->CreateFormatConverter(&Converter.Pointer)) ||
+        FAILED(Converter.Pointer->Initialize(Frame.Pointer, PixelFormatBgra, WICBitmapDitherTypeNone, NULL, 0.0,
+                                             WICBitmapPaletteTypeCustom)) ||
+        FAILED(Converter.Pointer->GetSize(&Width, &Height)) || !Width || !Height || Width > 0x4000 || Height > 0x4000)
+        return NULL;
+    std::vector<BYTE> Rows((size_t)Width * Height * 4);
+    if (FAILED(Converter.Pointer->CopyPixels(NULL, Width * 4, (UINT)Rows.size(), Rows.data())))
+        return NULL;
+    Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+    Info.bmiHeader.biWidth = (LONG)Width;
+    Info.bmiHeader.biHeight = (LONG)Height;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    Bitmap = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    if (!Bitmap || !Bits)
+    {
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        return NULL;
+    }
+    for (UINT Y = 0; Y < Height; Y++)
+        memcpy(Bits + (size_t)(Height - 1 - Y) * Width * 4, Rows.data() + (size_t)Y * Width * 4, (size_t)Width * 4);
+    return Bitmap;
+}
+
 const LntThemeBitmap *
 LoadThemeBitmap(HLNTMSSTYLES Theme, const std::wstring &File)
 {
@@ -461,6 +543,13 @@ LoadThemeBitmap(HLNTMSSTYLES Theme, const std::wstring &File)
     if (Cached != Theme->Bitmaps.end())
         return Cached->second.Bitmap ? &Cached->second : NULL;
     LntThemeBitmap &Entry = Theme->Bitmaps[Name];
+    Entry.Bitmap = DecodePngImage(Theme->Module, Name);
+    if (Entry.Bitmap)
+    {
+        PrepareBitmap(Entry);
+        Entry.HasDefaultTransparent = FALSE;
+        return &Entry;
+    }
     Entry.Bitmap = (HBITMAP)LoadImageW(Theme->Module, Name.c_str(), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
     PrepareBitmap(Entry);
     return Entry.Bitmap ? &Entry : NULL;
@@ -928,7 +1017,7 @@ LntThemeOpenMsstyles(PCWSTR Path, PCWSTR ColorName, PCWSTR SizeName, HLNTMSSTYLE
             FreeLibrary(Result->Module);
             return HRESULT_FROM_WIN32(ERROR_RESOURCE_NAME_NOT_FOUND);
         }
-        ParseIni(Text, SizeofResource(Result->Module, Resource) / sizeof(WCHAR), Result->Sections);
+        ParseIni(Text, SizeofResource(Result->Module, Resource) / sizeof(WCHAR), Result->Sections, Result->Metrics);
         for (const auto &Section : Result->Sections)
             Result->Classes[Section.first.substr(0, Section.first.find_first_of(L".("))] = true;
         *Theme = Result.release();
@@ -1043,6 +1132,180 @@ LntThemeDrawMsstylesBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PA
     catch (const std::bad_alloc &)
     {
         return E_OUTOFMEMORY;
+    }
+    catch (...)
+    {
+        return E_FAIL;
+    }
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetMsstylesValue(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, PCWSTR Property, PWSTR Value,
+                         UINT Length, INT *Origin)
+{
+    try
+    {
+        std::wstring Found;
+
+        if (!Theme || !Part || !Part->ClassName || !Property || !Value || !Length)
+            return E_INVALIDARG;
+        if (!FindValue(Theme, Part, Property, Found, Origin))
+            return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        InterlockedIncrement(&ValueCount);
+        if (Found.size() + 1 > Length)
+            return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        memcpy(Value, Found.c_str(), (Found.size() + 1) * sizeof(WCHAR));
+        return S_OK;
+    }
+    catch (const std::bad_alloc &)
+    {
+        return E_OUTOFMEMORY;
+    }
+    catch (...)
+    {
+        return E_FAIL;
+    }
+}
+
+extern "C" ULONG WINAPI
+LntThemeGetMsstylesValueCount(VOID)
+{
+    return (ULONG)ValueCount;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetMsstylesMetric(HLNTMSSTYLES Theme, PCWSTR Property, PWSTR Value, UINT Length)
+{
+    try
+    {
+        if (!Theme || !Property || !Value || !Length)
+            return E_INVALIDARG;
+        auto Section = Theme->Sections.find(L"SYSMETRICS");
+        if (Section == Theme->Sections.end())
+            return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        auto Item = Section->second.find(Upper(Property));
+        if (Item == Section->second.end())
+            return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        if (Item->second.size() + 1 > Length)
+            return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        memcpy(Value, Item->second.c_str(), (Item->second.size() + 1) * sizeof(WCHAR));
+        InterlockedIncrement(&ValueCount);
+        return S_OK;
+    }
+    catch (const std::bad_alloc &)
+    {
+        return E_OUTOFMEMORY;
+    }
+    catch (...)
+    {
+        return E_FAIL;
+    }
+}
+
+extern "C" HBITMAP WINAPI
+LntThemeGetMsstylesBitmap(HLNTMSSTYLES Theme, PCWSTR File, BOOL *HasAlpha, BOOL *HasDefaultTransparent)
+{
+    try
+    {
+        const LntThemeBitmap *Image;
+
+        if (!Theme || !File || !(Image = LoadThemeBitmap(Theme, File)))
+            return NULL;
+        if (HasAlpha)
+            *HasAlpha = Image->HasAlpha;
+        if (HasDefaultTransparent)
+            *HasDefaultTransparent = Image->HasDefaultTransparent;
+        InterlockedIncrement(&BitmapCount);
+        return Image->Bitmap;
+    }
+    catch (...)
+    {
+        return NULL;
+    }
+}
+
+extern "C" ULONG WINAPI
+LntThemeGetMsstylesBitmapCount(VOID)
+{
+    return (ULONG)BitmapCount;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeIsMsstylesPartDefined(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part)
+{
+    try
+    {
+        std::vector<std::wstring> Chain;
+        std::wstring Base;
+
+        if (!Theme || !Part || !Part->ClassName || (!Part->PartName && !(Part->StateId && Part->StateName)))
+            return E_INVALIDARG;
+        Base = Upper(Part->ClassName);
+        if (Part->AppName && *Part->AppName && Theme->Classes.count(Upper(Part->AppName) + L"::" + Base))
+        {
+            Chain.push_back(Upper(Part->AppName) + L"::" + Base);
+            if (Theme->Classes.count(Base))
+                Chain.push_back(L"GLOBALS");
+        }
+        else
+        {
+            Chain.push_back(Base);
+            if (Base != L"GLOBALS")
+                Chain.push_back(L"GLOBALS");
+        }
+        for (const auto &Class : Chain)
+        {
+            std::wstring Name = SectionName(Class, Part->PartName, NULL);
+            auto Item = Theme->Sections.lower_bound(Name);
+
+            if (Part->StateId && Part->StateName)
+            {
+                if (Theme->Sections.count(SectionName(Class, Part->PartName, Part->StateName)))
+                    return S_OK;
+                continue;
+            }
+
+            if (Item != Theme->Sections.end() &&
+                (Item->first == Name || Item->first.compare(0, Name.size() + 1, Name + L"(") == 0))
+                return S_OK;
+        }
+        return S_FALSE;
+    }
+    catch (...)
+    {
+        return E_FAIL;
+    }
+}
+
+extern "C" HRESULT WINAPI
+LntThemeEnumMsstylesMetrics(HLNTMSSTYLES Theme, LNT_ENUM_METRIC_PROC Proc, PVOID Context)
+{
+    if (!Theme || !Proc)
+        return E_INVALIDARG;
+    for (const auto &Entry : Theme->Metrics)
+    {
+        InterlockedIncrement(&ValueCount);
+        if (!Proc(Entry.first.c_str(), Entry.second.c_str(), Context))
+            break;
+    }
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeIsMsstylesClassDefined(HLNTMSSTYLES Theme, PCWSTR AppName, PCWSTR ClassName)
+{
+    try
+    {
+        std::wstring Name;
+
+        if (!Theme || !ClassName || !*ClassName)
+            return E_INVALIDARG;
+        Name = Upper(ClassName);
+        if (AppName && *AppName)
+            Name = Upper(AppName) + L"::" + Name;
+        if (Name == L"SYSMETRICS")
+            return S_FALSE;
+        return Theme->Classes.count(Name) ? S_OK : S_FALSE;
     }
     catch (...)
     {
