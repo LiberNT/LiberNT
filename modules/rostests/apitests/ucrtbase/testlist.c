@@ -103,6 +103,7 @@ extern void func_memory_memmove_overlap(void);
 extern void func_memory_swab(void);
 extern void func_runtime_fmode(void);
 extern void func_runtime_maxstdio(void);
+extern void func_runtime_printf_count(void);
 extern void func_string_casecmp(void);
 extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
@@ -561,6 +562,7 @@ const struct test winetest_testlist[] =
     { "memory_swab", func_memory_swab },
     { "runtime_fmode", func_runtime_fmode },
     { "runtime_maxstdio", func_runtime_maxstdio },
+    { "runtime_printf_count", func_runtime_printf_count },
     { "string_casecmp", func_string_casecmp },
     { "strtoi_boundary", func_strtoi_boundary },
     { "string_ncasecmp", func_string_ncasecmp },
