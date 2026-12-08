@@ -1268,6 +1268,37 @@ err:
     return hr;
 }
 
+static HRESULT fill_compressed_surface(IDirect3DSurface9 *surface, const D3DSURFACE_DESC *desc,
+        LPD3DXFILL2D function, void *funcdata)
+{
+    D3DXVECTOR2 coord, size;
+    D3DXVECTOR4 *values;
+    RECT rect;
+    DWORD x, y;
+    HRESULT hr;
+
+    if (!(values = malloc(desc->Width * desc->Height * sizeof(*values))))
+        return E_OUTOFMEMORY;
+
+    size.x = 1.0f / desc->Width;
+    size.y = 1.0f / desc->Height;
+    for (y = 0; y < desc->Height; y++)
+    {
+        coord.y = (y + 0.5f) / desc->Height;
+        for (x = 0; x < desc->Width; x++)
+        {
+            coord.x = (x + 0.5f) / desc->Width;
+            function(&values[y * desc->Width + x], &coord, &size, funcdata);
+        }
+    }
+
+    SetRect(&rect, 0, 0, desc->Width, desc->Height);
+    hr = D3DXLoadSurfaceFromMemory(surface, NULL, NULL, values, D3DFMT_A32B32G32R32F,
+            desc->Width * sizeof(*values), NULL, &rect, D3DX_FILTER_NONE, 0);
+    free(values);
+    return hr;
+}
+
 HRESULT WINAPI D3DXFillTexture(struct IDirect3DTexture9 *texture, LPD3DXFILL2D function, void *funcdata)
 {
     IDirect3DSurface9 *surface, *temp_surface;
@@ -1294,7 +1325,7 @@ HRESULT WINAPI D3DXFillTexture(struct IDirect3DTexture9 *texture, LPD3DXFILL2D f
             return hr;
 
         format = get_format_info(desc.Format);
-        if (is_unknown_format(format) || is_index_format(format) || is_compressed_format(format))
+        if (is_unknown_format(format) || is_index_format(format))
         {
             FIXME("Unsupported texture format %#x.\n", desc.Format);
             return D3DERR_INVALIDCALL;
@@ -1302,6 +1333,14 @@ HRESULT WINAPI D3DXFillTexture(struct IDirect3DTexture9 *texture, LPD3DXFILL2D f
 
         if (FAILED(hr = IDirect3DTexture9_GetSurfaceLevel(texture, m, &surface)))
             return hr;
+        if (is_compressed_format(format))
+        {
+            hr = fill_compressed_surface(surface, &desc, function, funcdata);
+            IDirect3DSurface9_Release(surface);
+            if (FAILED(hr))
+                return hr;
+            continue;
+        }
         if (FAILED(hr = lock_surface(surface, NULL, &lock_rect, &temp_surface, TRUE)))
         {
             IDirect3DSurface9_Release(surface);
@@ -1696,6 +1735,7 @@ HRESULT WINAPI D3DXFillCubeTexture(struct IDirect3DCubeTexture9 *texture, LPD3DX
             return D3DERR_INVALIDCALL;
 
         format = get_format_info(desc.Format);
+        /* TODO: fill compressed formats through an uncompressed copy as D3DXFillTexture does. */
         if (is_unknown_format(format) || is_index_format(format) || is_compressed_format(format))
         {
             FIXME("Unsupported texture format %#x\n", desc.Format);
@@ -1761,6 +1801,7 @@ HRESULT WINAPI D3DXFillVolumeTexture(struct IDirect3DVolumeTexture9 *texture, LP
             return D3DERR_INVALIDCALL;
 
         format = get_format_info(desc.Format);
+        /* TODO: fill compressed formats through an uncompressed copy as D3DXFillTexture does. */
         if (is_unknown_format(format) || is_index_format(format) || is_compressed_format(format))
         {
             FIXME("Unsupported texture format %#x\n", desc.Format);
