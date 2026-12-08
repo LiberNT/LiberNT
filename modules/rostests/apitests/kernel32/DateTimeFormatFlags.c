@@ -2265,6 +2265,39 @@ static void TestArabicCalendarNames(void)
     }
 }
 
+static void TestArabicOptionalCalendar(void)
+{
+    static const struct
+    {
+        const WCHAR *Name;
+        DWORD Optional;
+    } Cases[] =
+    {
+        {L"ar-EG", CAL_UMALQURA},
+        {L"ar-IQ", CAL_UMALQURA},
+        {L"ar-JO", CAL_UMALQURA},
+        {L"ar-YE", CAL_UMALQURA},
+        {L"ar-KW", CAL_HIJRI},
+        {L"ar-AE", CAL_UMALQURA},
+        {L"ar-MA", CAL_HIJRI},
+        {L"ar-SD", CAL_HIJRI},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        DWORD Calendar = 0;
+        INT Size = GetLocaleInfoEx(Cases[i].Name, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                                   (LPWSTR)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == Cases[i].Optional, "Optional calendar %u returned %d and %lu.\n",
+           i, Size, Calendar);
+        Size = GetLocaleInfoEx(Cases[i].Name, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                               (LPWSTR)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == CAL_GREGORIAN, "Default calendar %u returned %d and %lu.\n",
+           i, Size, Calendar);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2327,6 +2360,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicOptionalCalendar();
     TestArabicCalendarNames();
     TestMalaysianSelectedDateEnumeration();
     TestMalaysianEnglishCalendarList();
