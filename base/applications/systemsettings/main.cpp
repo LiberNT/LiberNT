@@ -246,20 +246,50 @@ protected:
         return FALSE;
     }
 
+    void LoadWindowIcons()
+    {
+        HICON smallIcon = NULL;
+        HICON bigIcon = NULL;
+        WCHAR path[MAX_PATH];
+        SHFILEINFOW info;
+        DWORD length = IsThemeActive() ? 0 : GetModuleFileNameW(NULL, path, _countof(path));
+
+        if (length && length < _countof(path))
+        {
+            if (SHGetFileInfoW(path, 0, &info, sizeof(info), SHGFI_ICON | SHGFI_SMALLICON))
+                smallIcon = info.hIcon;
+            if (SHGetFileInfoW(path, 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON))
+                bigIcon = info.hIcon;
+        }
+        if (!smallIcon)
+        {
+            smallIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
+                                          GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
+                                          GetSystemMetricsForDpi(SM_CYSMICON, m_Theme.Dpi()), 0);
+        }
+        if (!bigIcon)
+        {
+            bigIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
+                                        GetSystemMetricsForDpi(SM_CXICON, m_Theme.Dpi()),
+                                        GetSystemMetricsForDpi(SM_CYICON, m_Theme.Dpi()), 0);
+        }
+        SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)smallIcon);
+        SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, (LPARAM)bigIcon);
+        if (m_SmallIcon)
+            DestroyIcon(m_SmallIcon);
+        if (m_BigIcon)
+            DestroyIcon(m_BigIcon);
+        m_SmallIcon = smallIcon;
+        m_BigIcon = bigIcon;
+    }
+
     void OnCreate() override
     {
         WCHAR cue[64];
 
         SetPropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME, (HANDLE)1);
 
-        m_SmallIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
-                                        GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
-                                        GetSystemMetricsForDpi(SM_CYSMICON, m_Theme.Dpi()), 0);
-        m_BigIcon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON,
-                                      GetSystemMetricsForDpi(SM_CXICON, m_Theme.Dpi()),
-                                      GetSystemMetricsForDpi(SM_CYICON, m_Theme.Dpi()), 0);
-        SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)m_SmallIcon);
-        SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, (LPARAM)m_BigIcon);
+        LoadWindowIcons();
 
         PlaceWindow();
         m_Search = CreateWindowExW(WS_EX_CLIENTEDGE, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
@@ -690,6 +720,8 @@ protected:
                 LRESULT result;
 
                 m_Theme.SetFollowSystemColors(!IsThemeActive());
+                if (msg == WM_THEMECHANGED)
+                    LoadWindowIcons();
                 result = FrameWindow::HandleMessage(msg, wParam, lParam);
                 SetTimer(m_hwnd, TIMER_SETTING, 300, NULL);
                 Invalidate(NULL);
