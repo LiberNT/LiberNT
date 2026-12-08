@@ -39,6 +39,8 @@ extern void func_stdio_lock_file(void);
 extern void func_stdio_open_close(void);
 extern void func_stdio_file_management(void);
 extern void func_lowio_create(void);
+extern void func_lowio_read(void);
+extern void func_lowio_write(void);
 extern void func_locking_modes(void);
 extern void func_locking_regions(void);
 extern void func_locking_validation(void);
@@ -623,6 +625,8 @@ const struct test winetest_testlist[] =
     { "lowio_locking", func_lowio_locking },
     { "lowio_state", func_lowio_state },
 { "lowio_create", func_lowio_create },
+    { "lowio_read", func_lowio_read },
+    { "lowio_write", func_lowio_write },
     { "locking_modes", func_locking_modes },
     { "locking_regions", func_locking_regions },
     { "locking_validation", func_locking_validation },
