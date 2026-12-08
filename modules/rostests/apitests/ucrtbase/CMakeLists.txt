@@ -71,6 +71,7 @@ list(APPEND SOURCE
     thread_beginex.c
     thread_beginex_suspend.c
     fpclass_classify.c
+    fpclass_finite.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
     fpclass_float_sign.c
