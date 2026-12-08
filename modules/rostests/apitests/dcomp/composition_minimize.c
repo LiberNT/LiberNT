@@ -443,6 +443,14 @@ TestMinimize(
 
     Below = CreateBelowWindow();
     CornerBefore = WaitForPixel(WINDOW_X + 12, WINDOW_Y + WINDOW_HEIGHT - 12, PixelBelow, 0);
+    if (!PixelBelow(CornerBefore, 0))
+    {
+        POINT Corner = {WINDOW_X + 12, WINDOW_Y + WINDOW_HEIGHT - 12};
+        WCHAR ClassName[64] = L"";
+
+        GetClassNameW(WindowFromPoint(Corner), ClassName, ARRAYSIZE(ClassName));
+        trace("the corner is covered by a %ls window\n", ClassName);
+    }
     ok(PixelBelow(CornerBefore, 0), "the window below the corner shows %#lx\n", CornerBefore);
     Window = CreateMinimizeWindow();
     if (!Window)
@@ -587,6 +595,9 @@ START_TEST(composition_minimize)
         RunCompositionChildProcess((HWND)(ULONG_PTR)_strtoui64(Argv[3], NULL, 10));
         return;
     }
+    /* The test's own console can activate over the test area after the windows below are shown. */
+    if (GetConsoleWindow())
+        ShowWindow(GetConsoleWindow(), SW_SHOWMINNOACTIVE);
     TestMinimize(FALSE, FALSE, FALSE, FALSE);
     TestMinimize(TRUE, FALSE, FALSE, FALSE);
     TestMinimize(FALSE, TRUE, FALSE, FALSE);
