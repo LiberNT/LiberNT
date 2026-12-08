@@ -2828,6 +2828,38 @@ static void TestArabicGregorianMonths(void)
     }
 }
 
+static void TestArabicMondayLabels(void)
+{
+    static const SYSTEMTIME Monday = {2024, 4, 0, 8};
+    static const WCHAR Label[] = L"\x0627\x0644\x0625\x062b\x0646\x064a\x0646";
+    static const WCHAR Control[] = L"\x0627\x0644\x0627\x062b\x0646\x064a\x0646";
+    WCHAR Value[32];
+    INT Size;
+
+    Size = GetLocaleInfoEx(L"ar-EG", LOCALE_SDAYNAME1, Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(Label) && !wcscmp(Value, Label),
+       "Egyptian Monday name returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetLocaleInfoEx(L"ar-TN", LOCALE_SABBREVDAYNAME1, Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(Label) && !wcscmp(Value, Label),
+       "Tunisian short Monday name returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetCalendarInfoEx(L"ar-SA", CAL_GREGORIAN, NULL, CAL_SDAYNAME1, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(Label) && !wcscmp(Value, Label),
+       "Saudi Gregorian Monday name returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetCalendarInfoEx(L"ar-MA", CAL_GREGORIAN, NULL, CAL_SABBREVDAYNAME1, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(Label) && !wcscmp(Value, Label),
+       "Moroccan Gregorian short Monday name returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatEx(L"ar-EG", 0, &Monday, L"dddd", Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(Label) && !wcscmp(Value, Label),
+       "Egyptian formatted Monday returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatEx(L"ar-AE", DATE_USE_ALT_CALENDAR, &Monday, L"ddd", Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(Label) && !wcscmp(Value, Label),
+       "Emirati alternate formatted short Monday returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetLocaleInfoEx(L"ar-SD", LOCALE_SDAYNAME1, Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(Control) && !wcscmp(Value, Control),
+       "Sudanese Monday name returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2890,6 +2922,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicMondayLabels();
     TestArabicGregorianMonths();
     TestLevantArabicCalendarSelection();
     TestArabicRegionalCalendarLabels();
