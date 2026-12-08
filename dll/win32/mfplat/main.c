@@ -6691,6 +6691,10 @@ static HRESULT WINAPI source_resolver_CreateObjectFromByteStream(IMFSourceResolv
     if (!stream || !obj_type || !object)
         return E_POINTER;
 
+    if ((flags & MF_RESOLUTION_KEEP_BYTE_STREAM_ALIVE_ON_FAIL)
+            && (flags & MF_RESOLUTION_CONTENT_DOES_NOT_HAVE_TO_MATCH_EXTENSION_OR_MIME_TYPE))
+        return MF_E_SOURCERESOLVER_MUTUALLY_EXCLUSIVE_FLAGS;
+
     if (FAILED(hr = resolver_get_bytestream_handler(stream, url, flags, &handler)))
         return MF_E_UNSUPPORTED_BYTESTREAM_TYPE;
 
