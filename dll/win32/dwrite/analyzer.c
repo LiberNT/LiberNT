@@ -238,6 +238,7 @@ system_fallback_config[] =
 
 #ifdef __REACTOS__
     { "03E2-03EF",              L"Noto Sans Coptic, Arial" },
+    { "0370-03E1, 03F0-03FF",   L"Noto Sans, Tahoma, FreeSans" },
 #endif
 
     /* Cyrillic, Cyrillic Supplement */
@@ -406,13 +407,33 @@ system_fallback_config[] =
     { "1D00-1D7F, 1D80-1DBF, "
       "1E00-1EFF",              L"Noto Sans" },
 
+#ifdef __REACTOS__
+    { "1F00-1FFF",              L"Noto Sans, FreeSans, Arial" },
+#endif
+
     { "2139, 231A-231B, 2328, 23CF, 23E9-23F3, 23F8-23FA, 25FD-25FE, 2B1B-2B1C, 2B50, 2B55",
                                 L"Segoe UI Emoji, Noto Color Emoji" },
     { "2049, 20E3, 2195-2196, 2198, 21A9-21AA, 24C2, 25B6, 25C0, 25FB-25FC, 261D, 26F9, 270D, 2934-2935, "
       "2B05-2B07, 3297, 3299",  L"Segoe UI Symbol, Noto Color Emoji" },
 
+#ifdef __REACTOS__
+    { "2070-209F",              L"Noto Sans, FreeSans, Courier New" },
+    { "20A0-20CF",              L"Noto Sans, FreeSans, Courier New" },
+    { "2150-218F",              L"Noto Sans, FreeSans, Courier New" },
+#endif
+
     /* Arrows - 2190-21FF */
+#ifdef __REACTOS__
+    { "2190-21FF",              L"Noto Sans Symbols, FreeSans, Arial" },
+#else
     { "2190-21FF",              L"Noto Sans Symbols" },
+#endif
+
+#ifdef __REACTOS__
+    { "2200-22FF",              L"Noto Sans Math, Segoe UI Symbol, FreeSans, Courier New" },
+    { "2300-23FF",              L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Arial, Courier New" },
+    { "25A0-25FF",              L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, FreeSans, Courier New" },
+#endif
 
     /* Miscellaneous Symbols - 2600-26FF */
     { "2600-26FF",              L"Segoe UI Emoji, Noto Color Emoji, Noto Sans Symbols2, Noto Sans Symbols 2, Noto Sans Symbols" },

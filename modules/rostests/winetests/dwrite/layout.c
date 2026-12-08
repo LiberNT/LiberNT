@@ -5585,7 +5585,11 @@ static void test_system_fallback(void)
     }
     tests[] =
     {
+#ifdef __REACTOS__
+        { { 0x25d4, 0}, L"Segoe UI Symbol;Meiryo UI;Noto Sans Symbols2;Noto Sans Symbols 2;FreeSans;Courier New" },
+#else
         { { 0x25d4, 0}, L"Segoe UI Symbol;Meiryo UI" },
+#endif
     };
     IDWriteFontFallback *fallback;
     IDWriteFactory2 *factory;
@@ -5667,6 +5671,15 @@ static void test_system_fallback_scripts(void)
         L"\x2801\x2815\x283f",
         L"\x1040\x1043\x1049",
         L"\x03e2\x03e8\x03ee",
+        L"\x0391\x03b1\x03c9",
+        L"\x1f00\x1f08\x1ff6",
+        L"\x2074\x2082\x2089",
+        L"\x20a7\x20ac\x20b9",
+        L"\x2200\x2211\x221e",
+        L"\x25a3\x25c7\x25ce",
+        L"\x2190\x2191\x2192",
+        L"\x2302\x2310\x2320",
+        L"\x2153\x2157\x215e",
     };
     IDWriteFontFallback *fallback;
     IDWriteFactory2 *factory;
