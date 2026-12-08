@@ -18,6 +18,7 @@ list(APPEND SOURCE
     C99Math.c
     bessel.c
     memory_casecmp.c
+    math_edge.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
