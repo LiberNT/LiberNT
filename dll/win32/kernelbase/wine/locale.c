@@ -1952,6 +1952,24 @@ static BOOL get_two_digit_year_max_override( CALID id, unsigned int *value )
 }
 #endif
 
+static DWORD get_calendar_picture_list( const NLS_LOCALE_DATA *locale, CALID id,
+                                         const struct calendar *cal, CALTYPE type )
+{
+    switch (LOWORD(type))
+    {
+    case CAL_SSHORTDATE:
+        return id == CAL_GREGORIAN ? locale->sshortdate : cal->sshortdate;
+    case CAL_SLONGDATE:
+        return id == CAL_GREGORIAN ? locale->slongdate : cal->slongdate;
+    case CAL_SYEARMONTH:
+        return id == CAL_GREGORIAN ? locale->syearmonth : cal->syearmonth;
+    case CAL_SMONTHDAY:
+        return id == CAL_GREGORIAN ? locale->smonthday : cal->smonthday;
+    default:
+        return 0;
+    }
+}
+
 /* get calendar information from the locale.nls file */
 static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE type,
                               WCHAR *buffer, int len, DWORD *value )
@@ -2012,11 +2030,10 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
         return locale_return_strarray( cal->serastring, val, type, buffer, len );
 
     case CAL_SSHORTDATE:
-        val = (id == CAL_GREGORIAN) ? locale->sshortdate : cal->sshortdate;
-        return locale_return_strarray( val, 0, type, buffer, len );
-
     case CAL_SLONGDATE:
-        val = (id == CAL_GREGORIAN) ? locale->slongdate : cal->slongdate;
+    case CAL_SYEARMONTH:
+    case CAL_SMONTHDAY:
+        val = get_calendar_picture_list( locale, id, cal, type );
         return locale_return_strarray( val, 0, type, buffer, len );
 
     case CAL_SDAYNAME1:
@@ -2074,10 +2091,6 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
         else val = locale->sabbrevmonthname;
         return locale_return_strarray( val, LOWORD(type) - CAL_SABBREVMONTHNAME1, type, buffer, len );
 
-    case CAL_SYEARMONTH:
-        val = (id == CAL_GREGORIAN) ? locale->syearmonth : cal->syearmonth;
-        return locale_return_strarray( val, 0, type, buffer, len );
-
     case CAL_ITWODIGITYEARMAX:
 #ifdef __REACTOS__
         if (!(type & CAL_NOUSEROVERRIDE) && get_two_digit_year_max_override( id, &val ))
@@ -2094,10 +2107,6 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
     case CAL_SSHORTESTDAYNAME7:
         val = (id == CAL_GREGORIAN) ? locale->sshortestdayname : cal->sshortestdayname;
         return locale_return_strarray( val, (LOWORD(type) - CAL_SSHORTESTDAYNAME1 + 1) % 7, type, buffer, len );
-
-    case CAL_SMONTHDAY:
-        val = (id == CAL_GREGORIAN) ? locale->smonthday : cal->smonthday;
-        return locale_return_strarray( val, 0, type, buffer, len );
 
     case CAL_SABBREVERASTRING:
         if (id == CAL_GREGORIAN) return locale_return_string( locale->sabbreverastring, type, buffer, len );
@@ -4752,7 +4761,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
 {
     const USHORT *calendars;
     USHORT cal = id;
-    WCHAR buffer[256];
+    WCHAR buffer[256], wide[256];
+    WCHAR *value = unicode ? buffer : wide;
     INT ret, i, count = 1;
 
     if (!proc || !locale)
@@ -4777,28 +4787,36 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
         return FALSE;
     }
 
+#ifdef __REACTOS__
+    if (!unicode && LOWORD(type) == CAL_SMONTHDAY)
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return FALSE;
+    }
+#endif
     type &= ~CAL_RETURN_NUMBER;
 
     for (i = 0; i < count; i++)
     {
-        id = calendars[i];
-        if (unicode)
-        {
-            ret = get_calendar_info( locale, id, type, buffer, ARRAY_SIZE(buffer), NULL );
-        }
-        else
-        {
-            WCHAR bufW[256];
-            ret = get_calendar_info( locale, id, type, bufW, ARRAY_SIZE(bufW), NULL );
-            if (ret) WideCharToMultiByte( get_locale_codepage( locale, type ), 0,
-                                          bufW, -1, (char *)buffer, sizeof(buffer), NULL, NULL );
-        }
+        DWORD pos;
+        WORD index = 0;
 
-        if (!ret) return FALSE;
-        if (exex) ret = ((CALINFO_ENUMPROCEXEX)proc)( buffer, id, NULL, lparam );
-        else if (ex) ret = ((CALINFO_ENUMPROCEXW)proc)( buffer, id );
-        else ret = proc( buffer );
-        if (!ret) break;
+        id = calendars[i];
+        if (!get_calendar_info( locale, id, type, value, ARRAY_SIZE(buffer), NULL )) return FALSE;
+
+        pos = get_calendar_picture_list( locale, id, get_calendar_data( locale, id ), type );
+        do
+        {
+            if (index && !locale_return_strarray( pos, index, type, value, ARRAY_SIZE(buffer) )) return FALSE;
+            if (!unicode && !WideCharToMultiByte( get_locale_codepage( locale, type ), 0,
+                                                wide, -1, (char *)buffer, sizeof(buffer), NULL, NULL ))
+                return FALSE;
+            if (exex) ret = ((CALINFO_ENUMPROCEXEX)proc)( buffer, id, NULL, lparam );
+            else if (ex) ret = ((CALINFO_ENUMPROCEXW)proc)( buffer, id );
+            else ret = proc( buffer );
+            if (!ret) return TRUE;
+        }
+        while (pos && ++index < locale_strings[pos]);
     }
     return TRUE;
 }
