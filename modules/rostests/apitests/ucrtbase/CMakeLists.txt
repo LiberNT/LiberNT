@@ -187,6 +187,7 @@ list(APPEND SOURCE
     wstring_casecmp.c
     wstring_casecmp_locale.c
     wstring_ncasecmp.c
+    wstring_ncasecmp_locale.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
