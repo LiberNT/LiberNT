@@ -86,6 +86,14 @@ add_importlibs(ioremovechild_drv ntoskrnl hal)
 add_rostests_file(TARGET ioremovechild_drv)
 
 #
+# IoClassRemove
+#
+add_library(ioclassremove_drv MODULE IoClassRemove_drv.c)
+set_module_type(ioclassremove_drv kernelmodedriver)
+add_importlibs(ioclassremove_drv ntoskrnl hal)
+add_rostests_file(TARGET ioclassremove_drv)
+
+#
 # IoRemoveUnload
 #
 add_library(ioremoveunload_drv MODULE IoRemoveUnload_drv.c)
