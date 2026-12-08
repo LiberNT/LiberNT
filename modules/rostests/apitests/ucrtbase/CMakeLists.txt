@@ -255,6 +255,7 @@ search_lfind.c
     byteswap_ulong.c
     byteswap_uint64.c
     wstring_casecmp.c
+    wstring_casecmp_locale.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
