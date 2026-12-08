@@ -1962,6 +1962,70 @@ RenderSelectionChange(PCWSTR Output)
     CloseHandle(File);
 }
 
+typedef HRESULT(WINAPI *PFN_TEST_COMPOSITION)(BOOL *);
+
+static VOID
+RenderBreezeCaption(PCWSTR Output)
+{
+    static const MAT2 Identity = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    TITLEBARINFOEX Info = { sizeof(Info) };
+    WINDOWINFO Window = { sizeof(Window) };
+    HANDLE File = CreateFileW(Output, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
+    PFN_TEST_COMPOSITION pComposition = DwmApi ? (PFN_TEST_COMPOSITION)GetProcAddress(DwmApi, "DwmIsCompositionEnabled") : NULL;
+    BOOL Composited = FALSE;
+    GLYPHMETRICS Glyph;
+    HDC Dc = GetDC(NULL);
+    HFONT Font;
+    HGDIOBJ Old;
+    HWND Wnd;
+    HKEY Key;
+    char Line[256];
+    DWORD Written;
+    INT Dpi = GetDeviceCaps(Dc, LOGPIXELSY), Grid, Small, Button, Gap, Right, Top;
+
+    if (File == INVALID_HANDLE_VALUE)
+        ExitProcess(1);
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETSTYLE, 0, REG_SZ, (const BYTE *)L"Breeze", sizeof(L"Breeze"));
+        RegCloseKey(Key);
+    }
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    Metrics.lfCaptionFont.lfHeight = MulDiv(Metrics.lfCaptionFont.lfHeight, 96, Dpi);
+    Font = CreateFontIndirectW(&Metrics.lfCaptionFont);
+    Old = SelectObject(Dc, Font);
+    GetGlyphOutlineW(Dc, L'M', GGO_METRICS, &Glyph, 0, NULL, &Identity);
+    SelectObject(Dc, Old);
+    DeleteObject(Font);
+    ReleaseDC(NULL, Dc);
+    Grid = (INT)Glyph.gmBlackBoxY + ((INT)Glyph.gmBlackBoxY % 2);
+    Small = Grid / 4 > 2 ? Grid / 4 : 2;
+    Button = MulDiv(2 * Grid, Dpi, 96);
+    Gap = MulDiv(2 * Small, Dpi, 96);
+    if (pComposition)
+        pComposition(&Composited);
+    Wnd = CreateWindowExW(0, L"STATIC", L"Breeze caption", WS_OVERLAPPEDWINDOW, 40, 40, 420, 240, NULL, NULL, NULL, NULL);
+    ShowWindow(Wnd, SW_SHOWNOACTIVATE);
+    UpdateWindow(Wnd);
+    GetWindowInfo(Wnd, &Window);
+    SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
+    Right = Window.rcWindow.right - (INT)Window.cxWindowBorders - (Composited ? 0 : 1) - Gap;
+    Top = Window.rcWindow.top + (Composited ? 0 : (INT)Window.cyWindowBorders) + Gap;
+    wsprintfA(Line, "grid %d button %d gap %d close %ld %ld %ld %ld max %ld %ld min %ld %ld right %d top %d\n", Grid,
+              Button, Gap, Info.rgrect[5].left, Info.rgrect[5].top, Info.rgrect[5].right, Info.rgrect[5].bottom,
+              Info.rgrect[3].left, Info.rgrect[3].right, Info.rgrect[2].left, Info.rgrect[2].right, Right, Top);
+    WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    wsprintfA(Line, "size %d spacing %d margin %d\n",
+              Info.rgrect[5].right - Info.rgrect[5].left == Button && Info.rgrect[5].bottom - Info.rgrect[5].top == Button,
+              Info.rgrect[3].right == Info.rgrect[5].left - Gap && Info.rgrect[2].right == Info.rgrect[3].left - Gap,
+              Info.rgrect[5].right == Right && Info.rgrect[5].top == Top);
+    WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    DestroyWindow(Wnd);
+    CloseHandle(File);
+}
+
 static VOID
 RenderThemeMetrics(PCWSTR Output)
 {
@@ -2679,6 +2743,50 @@ TestBreezeControls(VOID)
 }
 
 static VOID
+TestBreezeCaptionLayout(VOID)
+{
+    static const PCWSTR Names[3] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_WIDGETS };
+    WCHAR Output[MAX_PATH], Saved[3][MAX_PATH];
+    char *Text;
+    BOOL Had[3];
+    DWORD Size;
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) != ERROR_SUCCESS)
+    {
+        ok(0, "The theme key could not be created\n");
+        return;
+    }
+    for (UINT i = 0; i < 3; i++)
+    {
+        Size = sizeof(Saved[i]);
+        Had[i] = RegQueryValueExW(Key, Names[i], NULL, NULL, (LPBYTE)Saved[i], &Size) == ERROR_SUCCESS;
+        RegDeleteValueW(Key, Names[i]);
+    }
+    GetTempPathW(_countof(Output), Output);
+    lstrcatW(Output, L"lntcaption.txt");
+    ok(RunChild(L"LNTTHEME_CAPTION", Output), "The caption child failed\n");
+    for (UINT i = 0; i < 3; i++)
+    {
+        if (Had[i])
+            RegSetValueExW(Key, Names[i], 0, REG_SZ, (const BYTE *)Saved[i], (lstrlenW(Saved[i]) + 1) * sizeof(WCHAR));
+        else
+            RegDeleteValueW(Key, Names[i]);
+    }
+    RegCloseKey(Key);
+    Text = ReadText(Output);
+    DeleteFileW(Output);
+    ok(Text != NULL, "The caption child wrote nothing\n");
+    if (!Text)
+        return;
+    trace("%s", Text);
+    ok(strstr(Text, "size 1 ") != NULL, "The Breeze caption buttons are not two KDecoration grid units square\n");
+    ok(strstr(Text, "spacing 1 ") != NULL, "The Breeze caption buttons are not two small spacings apart\n");
+    ok(strstr(Text, "margin 1\n") != NULL, "The Breeze close button is not two small spacings from the top right\n");
+    HeapFree(GetProcessHeap(), 0, Text);
+}
+
+static VOID
 TestSelectionChangeInRunningProcess(VOID)
 {
     static const PCWSTR Names[3] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_WIDGETS };
@@ -3092,6 +3200,11 @@ START_TEST(lnttheme)
         RenderThemeProperties(RenderOutput);
         return;
     }
+    if (GetEnvironmentVariableW(L"LNTTHEME_CAPTION", RenderOutput, _countof(RenderOutput)))
+    {
+        RenderBreezeCaption(RenderOutput);
+        return;
+    }
     if (GetEnvironmentVariableW(L"LNTTHEME_RELOAD", RenderOutput, _countof(RenderOutput)))
     {
         RenderSelectionChange(RenderOutput);
@@ -3123,5 +3236,6 @@ START_TEST(lnttheme)
     TestShippedBreeze();
     TestBreezeControls();
     TestSelectionChangeInRunningProcess();
+    TestBreezeCaptionLayout();
     TestTaskbar();
 }

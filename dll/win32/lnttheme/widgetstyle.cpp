@@ -621,6 +621,47 @@ LntThemeGetWidgetPartSize(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part, 
 }
 
 extern "C" HRESULT WINAPI
+LntThemeGetWidgetCaptionMetrics(HLNTWIDGETSTYLE Style, const LOGFONTW *TitleFont, UINT Dpi, PLNT_CAPTION_METRICS Metrics)
+{
+    static const MAT2 Identity = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+    GLYPHMETRICS Glyph;
+    HFONT Font, OldFont;
+    HDC Dc;
+    DWORD Result;
+    INT Grid, Small;
+
+    if (!Style || !TitleFont || !Metrics || !Dpi)
+        return E_INVALIDARG;
+    if (!Style->Breeze)
+        return E_NOTIMPL;
+    Dc = CreateCompatibleDC(NULL);
+    Font = Dc ? CreateFontIndirectW(TitleFont) : NULL;
+    if (!Font)
+    {
+        if (Dc)
+            DeleteDC(Dc);
+        return E_FAIL;
+    }
+    OldFont = (HFONT)SelectObject(Dc, Font);
+    Result = GetGlyphOutlineW(Dc, L'M', GGO_METRICS, &Glyph, 0, NULL, &Identity);
+    SelectObject(Dc, OldFont);
+    DeleteObject(Font);
+    DeleteDC(Dc);
+    if (Result == GDI_ERROR)
+        return E_FAIL;
+    Grid = (INT)Glyph.gmBlackBoxY + ((INT)Glyph.gmBlackBoxY % 2);
+    Small = Grid / 4 > 2 ? Grid / 4 : 2;
+    /* TODO: the ButtonSize of breezerc [Windeco] and the BorderSize of kwinrc; the defaults are used */
+    Metrics->ButtonSize = MulDiv(2 * Grid, Dpi, 96);
+    Metrics->ButtonSpacing = MulDiv(2 * Small, Dpi, 96);
+    Metrics->SideMargin = MulDiv(2 * Small, Dpi, 96);
+    Metrics->TopMargin = MulDiv(2 * Small, Dpi, 96);
+    Metrics->BottomMargin = MulDiv(2 * Small, Dpi, 96);
+    Metrics->Border = 0;
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
 LntThemeIsWidgetPartTransparent(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part)
 {
     WidgetPart Entry;

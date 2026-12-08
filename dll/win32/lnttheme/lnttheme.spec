@@ -37,6 +37,7 @@
 @ stdcall LntThemeDrawWidgetPart(ptr ptr ptr ptr ptr)
 @ stdcall LntThemeGetWidgetPartColor(ptr ptr long ptr)
 @ stdcall LntThemeGetWidgetPartSize(ptr ptr long ptr)
+@ stdcall LntThemeGetWidgetCaptionMetrics(ptr ptr long ptr)
 @ stdcall LntThemeIsWidgetPartTransparent(ptr ptr)
 @ stdcall LntThemeGetMsstylesValue(ptr ptr wstr ptr long ptr)
 @ stdcall LntThemeGetMsstylesValueCount()
