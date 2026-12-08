@@ -107,7 +107,7 @@ IntEndPage(
         return Ret;
     }
 
-    if (pldc->Flags & LDC_KILL_DOCUMENT || pldc->Flags & LDC_INIT_PAGE)
+    if (pldc->Flags & LDC_KILL_DOCUMENT || !(pldc->Flags & LDC_INIT_PAGE))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return SP_ERROR;
@@ -396,7 +396,7 @@ EndDoc(
         Good = NtGdiEndDoc(hdc);
 
 //      if (pldc->pUMPDev)
-        Good = EndDocPrinterEx(NULL,pldc->hPrinter);
+        Good = EndDocPrinterEx(NULL,pldc->hPrinter) && Good;
 
         if (Good)
         {
@@ -549,10 +549,9 @@ StartDocW(
     Ret = SP_ERROR;
 
     PrnJobNo = StartDocPrinterWEx(NULL, pldc->hPrinter, 1, (LPBYTE)&di1W);
-    if (PrnJobNo <= 0)
+    if (PrnJobNo > 0)
     {
-        Ret = NtGdiStartDoc( hdc, &diW, &Banding, PrnJobNo);
-        if (Ret)
+        if (NtGdiStartDoc( hdc, &diW, &Banding, PrnJobNo))
         {
             if (pldc->pAbortProc)
             {
@@ -562,6 +561,7 @@ StartDocW(
             }
             pldc->Flags |= LDC_INIT_DOCUMENT;
             if (!Banding) pldc->Flags |= LDC_STARTPAGE;
+            Ret = PrnJobNo;
         }
     }
     if (Ret == SP_ERROR)
