@@ -1775,10 +1775,19 @@ HRESULT WINAPI MFCreateMediaBufferFromMediaType(IMFMediaType *media_type, LONGLO
                 && mf_format_get_stride(&subtype, frame_size >> 32, &is_yuv))
         {
             BOOL bottom_up = FALSE;
-            UINT32 stride;
+            UINT32 stride, image_size;
 
-            if (!is_yuv && SUCCEEDED(IMFMediaType_GetUINT32(media_type, &MF_MT_DEFAULT_STRIDE, &stride)))
+            if (SUCCEEDED(IMFMediaType_GetUINT32(media_type, &MF_MT_DEFAULT_STRIDE, &stride)))
                 bottom_up = (int)stride < 0;
+
+            if (is_yuv && bottom_up)
+            {
+                if (FAILED(hr = MFCalculateImageSize(&subtype, frame_size >> 32, (UINT32)frame_size, &image_size)))
+                    return hr;
+                /* FIXME: the length of the linear buffer created for a bottom-up YUV type is not verified. */
+                alignment = max(16, alignment);
+                return create_1d_buffer(max(image_size, min_length), alignment - 1, buffer);
+            }
 
             if (SUCCEEDED(hr = create_2d_buffer(frame_size >> 32, (UINT32)frame_size, subtype.Data1, bottom_up, buffer)))
                 return hr;
@@ -1791,8 +1800,11 @@ HRESULT WINAPI MFCreateMediaBufferFromMediaType(IMFMediaType *media_type, LONGLO
         return create_1d_buffer(min_length, alignment - 1, buffer);
     }
 
-    FIXME("Major type %s is not supported.\n", debugstr_guid(&major));
-    return E_NOTIMPL;
+    if (!min_length)
+        return E_INVALIDARG;
+
+    alignment = max(16, alignment);
+    return create_1d_buffer(min_length, alignment - 1, buffer);
 }
 
 struct legacy_buffer
@@ -1903,10 +1915,11 @@ static HRESULT WINAPI legacy_buffer_GetBufferAndLength(IMediaBuffer *iface, BYTE
     if ((*data = InterlockedCompareExchangePointer(&buffer->locked_data, NULL, NULL)))
         return IMFMediaBuffer_GetCurrentLength(buffer->media_buffer, len);
 
-    if (SUCCEEDED(hr = IMFMediaBuffer_Lock(buffer->media_buffer, data, NULL, len)))
-        InterlockedExchangePointer(&buffer->locked_data, *data);
+    if (FAILED(hr = IMFMediaBuffer_Lock(buffer->media_buffer, data, NULL, NULL)))
+        return hr;
+    InterlockedExchangePointer(&buffer->locked_data, *data);
 
-    return hr;
+    return IMFMediaBuffer_GetCurrentLength(buffer->media_buffer, len);
 }
 
 static const IMediaBufferVtbl legacy_buffer_vtbl =
