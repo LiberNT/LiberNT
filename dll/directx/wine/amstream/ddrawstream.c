@@ -1641,6 +1641,7 @@ static HRESULT WINAPI ddraw_mem_allocator_GetBuffer(IMemAllocator *iface,
     sample->discontinuity = false;
 
     sample->media_sample_refcount = 1;
+    sample->update_hr = S_OK;
 
     LeaveCriticalSection(&stream->cs);
 
