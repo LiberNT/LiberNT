@@ -620,7 +620,7 @@ IopAllocateMessageBlock(
 }
 
 /* A message interrupt is a block of vectors the HAL hands out; the requirement's
- * range below the message token gives the number of messages, and a block that cannot be had becomes one message */
+ * range below the message token gives the number of messages, and a block that cannot be had fails this choice */
 static
 NTSTATUS
 IopAllocateMessageInterrupt(
@@ -644,11 +644,6 @@ IopAllocateMessageInterrupt(
     }
 
     Status = IopAllocateMessageBlock(Requirement, MessageCount, &RoutingInfo, &Token);
-    if (!NT_SUCCESS(Status) && MessageCount > 1)
-    {
-        MessageCount = 1;
-        Status = IopAllocateMessageBlock(Requirement, MessageCount, &RoutingInfo, &Token);
-    }
     if (!NT_SUCCESS(Status)) return Status;
     ASSERT(RoutingInfo.MessageCount == MessageCount);
     ASSERT(IopMessageTokenToVector(Token) == RoutingInfo.Vector);
