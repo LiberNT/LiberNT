@@ -2694,7 +2694,7 @@ static void test_large_utf16_stream(void)
     wcscat(text, L"</root>");
     size = wcslen(text) * sizeof(WCHAR);
     GlobalUnlock(global);
-    ok(size > 0x8000, "Unexpected document size %Iu.\n", size);
+    ok(size > 0x8000, "Unexpected document size %Iu.\n", (size_t)size);
 
     hr = CreateStreamOnHGlobal(global, TRUE, &stream);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
