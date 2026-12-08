@@ -8,6 +8,7 @@
 #include <k32.h>
 #include <math.h>
 #include "japanese.h"
+#include "lcformat_private.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -739,7 +740,7 @@ static LONG CAL_YearOffset(CALID CalId)
     case CAL_KOREA:
         return 2333;
     case CAL_THAI:
-        return 543;
+        return NLS_THAI_YEAR_OFFSET;
     default:
         return 0;
     }

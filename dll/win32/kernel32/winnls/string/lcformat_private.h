@@ -8,6 +8,8 @@
 
 #pragma once
 
+#define NLS_THAI_YEAR_OFFSET 543
+
 /*lcformat.c */
 extern BOOL NLS_IsUnicodeOnlyLcid(LCID);
 

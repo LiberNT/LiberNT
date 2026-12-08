@@ -544,6 +544,9 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   BOOL d_dd_formatted = FALSE; /* previous formatted part was for d or dd */
   WCHAR wcMark = 0; /* reading-order mark before each date field and quoted literal */
   DWORD dwReading;
+#ifdef __REACTOS__
+  DWORD calendar = 0;
+#endif
 
   ASSERT(dwKind == DATE_DATEVARSONLY || dwKind == TIME_TIMEVARSONLY);
 
@@ -615,6 +618,19 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         goto invalid_parameter;
     }
   }
+
+#ifdef __REACTOS__
+  if (dwKind == DATE_DATEVARSONLY && !(dwFlags & DATE_USE_ALT_CALENDAR))
+  {
+    DWORD error = GetLastError();
+
+    if (!NLS_QueryFormatField(lcid, name,
+                              LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
+                              (LPWSTR)&calendar, sizeof(calendar) / sizeof(WCHAR)))
+      calendar = 0;
+    SetLastError(error);
+  }
+#endif
 
   /* Format the output */
   while (*lpFormat)
@@ -785,21 +801,40 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
             return 0;
         }
 #endif
+        dwVal = lpTime->wYear;
+#ifdef __REACTOS__
+        if (calendar == CAL_THAI)
+          dwVal += NLS_THAI_YEAR_OFFSET;
+#endif
         if (count >= 4)
-        {
           count = 4;
-          dwVal = lpTime->wYear;
-        }
         else
         {
           count = count > 2 ? 2 : count;
-          dwVal = lpTime->wYear % 100;
+          dwVal %= 100;
         }
         szAdd = buff;
         break;
 
       case 'g':
 #ifdef __REACTOS__
+        if (calendar == CAL_THAI)
+        {
+          DWORD error = GetLastError();
+          CALTYPE type = CAL_SERASTRING | (dwFlags & CAL_NOUSEROVERRIDE);
+          INT size;
+
+          if (name[0])
+            size = GetCalendarInfoEx(name, calendar, NULL, type, buff, ARRAY_SIZE(buff), NULL);
+          else
+            size = GetCalendarInfoW(lcid, calendar, type, buff, ARRAY_SIZE(buff), NULL);
+          SetLastError(error);
+          if (size > 1)
+          {
+            szAdd = buff;
+            break;
+          }
+        }
         if (IS_LCID_JAPANESE(lcid))
         {
             if (dwFlags & DATE_USE_ALT_CALENDAR)

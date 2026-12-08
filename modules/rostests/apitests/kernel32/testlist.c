@@ -108,6 +108,7 @@ extern void func_EmulatedProcess(void);
 extern void func_dosdev(void);
 extern void func_DateTimeBufferSizes(void);
 extern void func_DateTimeFormatFlags(void);
+extern void func_DateDefaultCalendar(void);
 extern void func_CalendarEnumerationArguments(void);
 extern void func_DateMonthDayEnumeration(void);
 extern void func_DefaultLocaleNameBuffers(void);
@@ -442,6 +443,7 @@ const struct test winetest_testlist[] =
     { "dosdev",                      func_dosdev },
     { "DateTimeBufferSizes",          func_DateTimeBufferSizes },
     { "DateTimeFormatFlags",         func_DateTimeFormatFlags },
+    { "DateDefaultCalendar",         func_DateDefaultCalendar },
     { "CalendarEnumerationArguments", func_CalendarEnumerationArguments },
     { "DefaultLocaleNameBuffers",   func_DefaultLocaleNameBuffers },
     { "SystemLocaleEnumerationFlags", func_SystemLocaleEnumerationFlags },
