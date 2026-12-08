@@ -51,6 +51,7 @@ list(APPEND SOURCE
     mbstring_search.c
     math_norm.c
     stdlib_abs.c
+    stdlib_div.c
     rand.c
     mbstring_ncopy.c
     mbstring_plainncopy.c

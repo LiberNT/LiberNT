@@ -106,6 +106,7 @@ extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
 extern void func_stdlib_abs(void);
+extern void func_stdlib_div(void);
 extern void func_rand(void);
 extern void func_math_nan(void);
 extern void func_memset(void);
@@ -547,6 +548,7 @@ const struct test winetest_testlist[] =
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
     { "stdlib_abs", func_stdlib_abs },
+    { "stdlib_div", func_stdlib_div },
     { "rand", func_rand },
     { "math_nan", func_math_nan },
     { "memset", func_memset },
