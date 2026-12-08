@@ -97,10 +97,12 @@ public:
     HTHEME m_hFlyoutTheme;
     HTHEME m_hFlyoutButtonTheme;
     HLNTSTYLE m_PlasmaStyle;
+    HWND m_hwndPlasma;
 
     CTrayFlyoutAnimation() : m_AnimPhase(TFY_NONE), m_AnimT0(0),
                              m_AnimAlpha(255), m_AnimStartAlpha(255), m_bSlideFromRight(FALSE),
-                             m_hFlyoutTheme(NULL), m_hFlyoutButtonTheme(NULL), m_PlasmaStyle(NULL)
+                             m_hFlyoutTheme(NULL), m_hFlyoutButtonTheme(NULL), m_PlasmaStyle(NULL),
+                             m_hwndPlasma(NULL)
     {
         ZeroMemory(&m_ptFinal, sizeof(m_ptFinal));
     }
@@ -133,6 +135,7 @@ public:
         }
         ShellClosePlasmaStyle(&m_PlasmaStyle);
         m_PlasmaStyle = ShellOpenPlasmaDialogStyle();
+        m_hwndPlasma = hWnd;
         if (m_PlasmaStyle)
             ShellClearBackdrop(hWnd);
         else
@@ -237,7 +240,7 @@ VOID
 CTrayFlyoutAnimation::DrawFlyoutFrame(HDC hdc, const RECT *prc, const SM2_FLYOUT_PALETTE *pPal)
 {
     if (m_PlasmaStyle)
-        ShellDrawPlasmaDialog(m_PlasmaStyle, hdc, prc);
+        ShellDrawPlasmaDialog(m_PlasmaStyle, m_hwndPlasma, hdc, prc);
     else
         TfyDrawFlyoutFrame(hdc, prc, pPal);
 }
@@ -3479,6 +3482,7 @@ BOOL TrayNotifications_IsHidden(VOID)
 
 VOID TrayFlyouts_Destroy(VOID)
 {
+    PlasmaTray_Destroy();
     TaskPreview_Hide();
     if (g_pTrayCalendar && g_pTrayCalendar->IsWindow())
         ::DestroyWindow(g_pTrayCalendar->m_hWnd);
@@ -10632,7 +10636,7 @@ public:
         hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdc, &rc, hbr);
         if (m_PlasmaStyle)
-            ShellDrawPlasmaDialog(m_PlasmaStyle, hdc, &rc);
+            ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, hdc, &rc);
         DeleteObject(hbr);
 
         if (m_List.himl)
@@ -12374,7 +12378,7 @@ public:
         if (!m_PlasmaStyle)
             return;
         canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
-        ShellDrawPlasmaDialog(m_PlasmaStyle, canvas.Dc(), &rc);
+        ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, canvas.Dc(), &rc);
     }
 
     LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
@@ -12781,12 +12785,15 @@ VOID CTrayQuickSettingsWnd::FadeOut()
 
 BOOL TrayQuickSettings_IsOpen(VOID)
 {
-    return g_pTrayQuickSettings && g_pTrayQuickSettings->IsWindow() &&
-           g_pTrayQuickSettings->IsWindowVisible() && g_pTrayQuickSettings->m_AnimPhase != TFY_CLOSE;
+    return PlasmaTray_IsOpen() ||
+           (g_pTrayQuickSettings && g_pTrayQuickSettings->IsWindow() && g_pTrayQuickSettings->IsWindowVisible() &&
+            g_pTrayQuickSettings->m_AnimPhase != TFY_CLOSE);
 }
 
 VOID TrayQuickSettings_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor)
 {
+    if (PlasmaTray_Toggle(hwndOwner, prcAnchor))
+        return;
     if (GetTickCount64() - g_QuickSettingsDismissTick < TFY_REOPEN_GUARD_MS)
         return;
 
@@ -13686,7 +13693,7 @@ public:
         hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdc, &rc, hbr);
         if (m_PlasmaStyle)
-            ShellDrawPlasmaDialog(m_PlasmaStyle, hdc, &rc);
+            ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, hdc, &rc);
         DeleteObject(hbr);
 
         SetTextColor(hdc, m_Pal.PanelText);

@@ -55,6 +55,13 @@ typedef VOID(WINAPI *PFN_LNT_CLOSE_STYLE)(HLNTSTYLE);
 typedef HRESULT(WINAPI *PFN_LNT_HAS_FRAME)(HLNTSTYLE, PCWSTR, PCWSTR);
 typedef HRESULT(WINAPI *PFN_LNT_DRAW_FRAME)(HLNTSTYLE, HDC, const RECT *, PCWSTR, PCWSTR, DWORD, UINT, LNT_COLOR_SET,
                                             LNT_SVG_STATUS);
+typedef HRESULT(WINAPI *PFN_LNT_FRAME_MARGINS)(HLNTSTYLE, PCWSTR, PCWSTR, DWORD, UINT, PLNT_FRAME_MARGINS);
+typedef HRESULT(WINAPI *PFN_LNT_FRAME_INSETS)(HLNTSTYLE, PCWSTR, PCWSTR, UINT, PLNT_FRAME_MARGINS);
+typedef HRESULT(WINAPI *PFN_LNT_RENDER_FRAME)(HLNTSTYLE, PCWSTR, PCWSTR, DWORD, INT, INT, UINT, LNT_COLOR_SET,
+                                              LNT_SVG_STATUS, HBITMAP *);
+typedef HRESULT(WINAPI *PFN_LNT_ELEMENT_SIZE)(HLNTSTYLE, PCWSTR, PCWSTR, UINT, SIZE *);
+typedef HRESULT(WINAPI *PFN_LNT_DRAW_ELEMENT)(HLNTSTYLE, HDC, const RECT *, PCWSTR, PCWSTR, LNT_COLOR_SET,
+                                              LNT_SVG_STATUS);
 typedef HLNTCOLORS(WINAPI *PFN_LNT_STYLE_COLORS)(HLNTSTYLE);
 typedef HRESULT(WINAPI *PFN_LNT_SCHEME_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
 
@@ -64,6 +71,11 @@ typedef struct _SHELL_THEME_ENGINE
     PFN_LNT_CLOSE_STYLE CloseStyle;
     PFN_LNT_HAS_FRAME HasFrame;
     PFN_LNT_DRAW_FRAME DrawFrame;
+    PFN_LNT_FRAME_MARGINS FrameMargins;
+    PFN_LNT_FRAME_INSETS FrameInsets;
+    PFN_LNT_RENDER_FRAME RenderFrame;
+    PFN_LNT_ELEMENT_SIZE ElementSize;
+    PFN_LNT_DRAW_ELEMENT DrawElement;
     PFN_LNT_STYLE_COLORS StyleColors;
     PFN_LNT_SCHEME_COLOR SchemeColor;
 } SHELL_THEME_ENGINE;
@@ -72,9 +84,15 @@ const SHELL_THEME_ENGINE *ShellThemeEngine(VOID);
 PCWSTR ShellPlasmaEdgePrefix(HWND hwnd);
 HLNTSTYLE ShellOpenPlasmaDialogStyle(VOID);
 BOOL ShellPlasmaDialogColors(HLNTSTYLE Style, COLORREF *Background, COLORREF *Text);
-VOID ShellDrawPlasmaDialog(HLNTSTYLE Style, HDC hdc, const RECT *prc);
+DWORD ShellPlasmaDialogBorders(HWND hwnd, const RECT *prcWindow);
+VOID ShellDrawPlasmaDialog(HLNTSTYLE Style, HWND hwnd, HDC hdc, const RECT *prc);
 VOID ShellClosePlasmaStyle(HLNTSTYLE *Style);
 VOID ShellClearBackdrop(HWND hwnd);
+#define SHELL_PLASMA_SLIDE_MS 200
+UINT ShellPlasmaPanelEdge(HWND hwndPanel);
+double ShellPlasmaSlideValue(ULONGLONG Elapsed, BOOL bOut);
+VOID ShellPlasmaSlideFrame(HWND hwnd, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen, double Value);
+VOID ShellPlasmaSlideOut(HBITMAP hbmFrame, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen);
 #include <libernt/colorscheme.h>
 
 #include "tmschema.h"
