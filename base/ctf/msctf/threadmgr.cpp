@@ -775,6 +775,23 @@ LRESULT CThreadMgr::_ThreadFocusHookProc(INT nCode, WPARAM wParam, LPARAM lParam
             }
         }
     }
+    else if (nCode == HCBT_DESTROYWND)
+    {
+        struct list *cursor, *cursor2;
+
+        LIST_FOR_EACH_SAFE(cursor, cursor2, &m_AssociatedFocusWindows)
+        {
+            AssociatedWindow *wnd = LIST_ENTRY(cursor, AssociatedWindow, entry);
+            if (wnd->hwnd != (HWND)wParam)
+                continue;
+
+            if (m_focus && m_focus == wnd->docmgr && ::GetFocus() == wnd->hwnd)
+                SetFocus(NULL);
+            list_remove(cursor);
+            cicMemFree(wnd);
+            break;
+        }
+    }
 
     return CallNextHookEx(m_focusHook, nCode, wParam, lParam);
 }
