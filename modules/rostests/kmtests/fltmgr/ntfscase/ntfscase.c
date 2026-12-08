@@ -1130,6 +1130,7 @@ RunProbes(
     static PCWSTR SubDir = L"\\??\\C:\\NtfsCaseProbeZq\\MiXeDq";
     static PCWSTR ExactFile = L"\\??\\C:\\NtfsCaseProbeZq\\MiXeDq\\FooBarQ.TXT";
     static PCWSTR LowerFile = L"\\??\\C:\\ntfscaseprobezq\\mixedq\\foobarq.txt";
+    static PCWSTR ExpectedName = L"\\NtfsCaseProbeZq\\MiXeDq\\FooBarQ.TXT";
     static PCWSTR LongFile = L"\\??\\C:\\NtfsCaseProbeZq\\MiXeDq\\VeryLongFileNameQ.txt";
     static PCWSTR LongAds = L"\\??\\C:\\NtfsCaseProbeZq\\MiXeDq\\VeryLongFileNameQ.txt:AltStreamQ";
     static PCWSTR ProgramFiles = L"\\??\\C:\\Program Files";
@@ -1159,7 +1160,7 @@ RunProbes(
     ULONG AlternateChars;
     ULONG FullLength;
 
-    ReportText(Report, "NTFSCASE-BEGIN version=2\n");
+    ReportText(Report, "NTFSCASE-BEGIN version=3\n");
     ReportText(Report, "DRIVER registry=");
     ReportStatus(Report, RegistryStatus);
     ReportText(Report, " register=");
@@ -1202,8 +1203,8 @@ RunProbes(
     ExactShortMatches = FALSE;
     if (FixtureCreated)
     {
-        ReportPathProbe(Report, LowerFile, NULL, NULL, &Lower);
-        ReportPathProbe(Report, ExactFile, NULL, NULL, &Exact);
+        ReportPathProbe(Report, LowerFile, ExpectedName, ExpectedName, &Lower);
+        ReportPathProbe(Report, ExactFile, ExpectedName, ExpectedName, &Exact);
         ReportPathProbe(Report, LongFile, NULL, NULL, &Long);
         if (Long.AlternatePresent)
         {
@@ -1256,6 +1257,11 @@ RunProbes(
 
     ReportCheck(Report, "fixture-created", FixtureCreated, LongStatus);
     ReportCheck(Report, "lower-open-succeeds", NT_SUCCESS(Lower.OpenStatus), Lower.OpenStatus);
+    ReportCheck(Report, "fileobject-on-disk-case", Lower.FileObjectMatch, Lower.OpenStatus);
+    ReportCheck(Report, "filename-info-on-disk-case", Lower.FileNameInfoMatch, Lower.OpenStatus);
+    ReportCheck(Report, "objectname-on-disk-case", Lower.ObjectNameMatch, Lower.OpenStatus);
+    ReportCheck(Report, "flt-opened-on-disk-case", Lower.FltOpenedMatch, Lower.OpenStatus);
+    ReportCheck(Report, "flt-normalized-on-disk-case", Lower.FltNormalizedMatch, Lower.OpenStatus);
     ReportCheck(Report, "self-short-alternate", NT_SUCCESS(Exact.AlternateStatus) &&
                 Exact.AlternateLength == 22 && RtlEqualMemory(Exact.AlternateName, L"FooBarQ.TXT", 22),
                 Exact.AlternateStatus);
@@ -1264,7 +1270,8 @@ RunProbes(
     ReportCheck(Report, "flt-short-default", NT_SUCCESS(Exact.FltShortStatus), Exact.FltShortStatus);
     ReportCheck(Report, "flt-short-filesystem", NT_SUCCESS(Exact.FltShortFilesystemStatus), Exact.FltShortFilesystemStatus);
     ReportCheck(Report, "program-files-alternate-state", ProgramInvariant, Program.AlternateStatus);
-    ReportCheck(Report, "exact-open-control", NT_SUCCESS(Exact.OpenStatus), Exact.OpenStatus);
+    ReportCheck(Report, "exact-open-control", NT_SUCCESS(Exact.OpenStatus) && Exact.FileObjectMatch &&
+                Exact.FileNameInfoMatch && Exact.FltOpenedMatch, Exact.OpenStatus);
     ReportText(Report, "NTFSCASE-END\n");
 }
 
