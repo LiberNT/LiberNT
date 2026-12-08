@@ -59,6 +59,7 @@ list(APPEND SOURCE
     runtime_fma3.c
     fpclass_classify.c
     fpclass_finite.c
+    fpclass_sign.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
     fpclass_float_sign.c
