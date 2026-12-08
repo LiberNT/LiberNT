@@ -51,16 +51,9 @@
 #include <libernt/rddm/rxgkpresent.h>
 #include <libernt/rddm/rxgkadvcolor.h>
 #include <libernt/rddm/rxgktarget.h>
+#include <libernt/drivers/directx/dxgkdispbridge.h>
 
 /* TAG_DXGK_DISPLAY is now in dxgkrnl_private.h */
-
-/*
- * DriverSpecificAttributeFlags bit that tells framebuf.dll:
- * "The framebuffer returned by MAP_VIDEO_MEMORY is already a system-memory
- *  shadow managed by dxgkrnl.  Do NOT allocate a second shadow on top."
- * This ensures GDI draws directly to the buffer PresentDisplayOnly reads.
- */
-#define DXGK_DISP_DRIVERSPEC_SYSMEM_FB  0x0001
 
 /* DXGK_CB is now in dxgkrnl_private.h */
 
@@ -5355,10 +5348,7 @@ DxgkpDisplayDispatch(
                 Stack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(VIDEO_NUM_MODES))
             {
                 Status = STATUS_NOT_SUPPORTED;
-                if (Adapter != NULL &&
-                    Adapter->MiniportContext != NULL &&
-                    (!Adapter->MiniportContext->IsBasicDisplayFallback ||
-                     Adapter->MiniportContext->BasicDisplayNegotiatesModes))
+                if (Adapter != NULL && Adapter->MiniportContext != NULL)
                 {
                     DxgkVidPnDestroyDisplayModeCache(Adapter);
                     Status = DxgkVidPnQueryVideoModes(Adapter, D3DDDI_ID_ALL, NULL, 0, &NumModes->NumModes, FALSE);
@@ -5394,10 +5384,7 @@ DxgkpDisplayDispatch(
             if (ModeInfo != NULL &&
                 Stack->Parameters.DeviceIoControl.OutputBufferLength >= sizeof(VIDEO_MODE_INFORMATION))
             {
-                if (Adapter != NULL &&
-                    Adapter->MiniportContext != NULL &&
-                    (!Adapter->MiniportContext->IsBasicDisplayFallback ||
-                     Adapter->MiniportContext->BasicDisplayNegotiatesModes))
+                if (Adapter != NULL && Adapter->MiniportContext != NULL)
                 {
                     ULONG ModeCount;
 
