@@ -3452,7 +3452,9 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   switch(msg) {
 
   UNSUPPORTED_MSG(EM_DISPLAYBAND)
+#ifndef __REACTOS__
   UNSUPPORTED_MSG(EM_FINDWORDBREAK)
+#endif
   UNSUPPORTED_MSG(EM_FMTLINES)
   UNSUPPORTED_MSG(EM_FORMATRANGE)
 #ifndef __REACTOS__
@@ -4101,8 +4103,18 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
   {
     ME_Cursor cursor;
     POINTL *pt = (POINTL *)lParam;
+#ifdef __REACTOS__
+    RECT client;
+    LONG x = pt->x;
 
+    /* FIXME: RichEdit 5.0 windows return other indexes for points above or below the client area */
+    if (SUCCEEDED(ITextHost_TxGetClientRect( editor->texthost, &client )) &&
+        (pt->y < client.top || pt->y > client.bottom))
+      x = client.left;
+    cursor_from_coords(editor, x, pt->y, &cursor);
+#else
     cursor_from_coords(editor, pt->x, pt->y, &cursor);
+#endif
     return ME_GetCursorOfs(&cursor);
   }
   case EM_POSFROMCHAR:
@@ -4467,6 +4479,30 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     editor->pfnWordBreak = (EDITWORDBREAKPROCW)lParam;
     return (LRESULT)pfnOld;
   }
+#ifdef __REACTOS__
+  case EM_FINDWORDBREAK:
+  {
+    ME_Cursor cursor;
+    WCHAR ch;
+
+    if (wParam != WB_ISDELIMITER)
+    {
+      /* TODO: WB_CLASSIFY, WB_LEFT, WB_LEFTBREAK, WB_MOVEWORDLEFT, WB_MOVEWORDRIGHT, WB_RIGHT and WB_RIGHTBREAK */
+      FIXME("EM_FINDWORDBREAK %Id: stub\n", wParam);
+      return 0;
+    }
+    if (lParam < 0 || lParam >= ME_GetTextLength(editor))
+      return FALSE;
+
+    cursor_from_char_ofs( editor, lParam, &cursor );
+    if (editor->pfnWordBreak)
+      return ME_CallWordBreakProc( editor, get_text( cursor.run, 0 ), cursor.run->len, cursor.nOffset, WB_ISDELIMITER );
+
+    ch = *get_text( cursor.run, cursor.nOffset );
+    /* TODO: delimiter class of the characters other than U+0020 and U+F020 */
+    return ch == ' ' || ch == 0xf020;
+  }
+#endif
 #ifdef __REACTOS__
   case EM_GETEDITSTYLE:
     return editor->edit_style;
