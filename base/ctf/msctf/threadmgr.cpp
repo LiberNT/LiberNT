@@ -87,6 +87,7 @@ public:
     STDMETHODIMP IsKeystrokeFeedEnabled(int *pfEnabled) override;
     STDMETHODIMP CallImm32HotkeyHandler(UINT vKey, LPARAM lParam, HRESULT *phrResult) override;
     void CleanupContextSinks(TfClientId tid);
+    void NotifyProfileActivation(const TF_LANGUAGEPROFILE *profile, DWORD flags);
     struct list *TextServices(UINT **ppActivated)
     {
         if (ppActivated)
@@ -1120,7 +1121,6 @@ STDMETHODIMP CThreadMgr::AdviseSink(
 
     if (riid == IID_ITfInputProcessorProfileActivationSink)
     {
-        WARN("semi-stub for ITfInputProcessorProfileActivationSink: sink won't be used.\n");
         return advise_sink(&m_InputProcessorProfileActivationSink, IID_ITfInputProcessorProfileActivationSink,
                            COOKIE_MAGIC_INPUTPROCESSORPROFILEACTIVATIONSINK, punk, pdwCookie);
     }
@@ -2145,6 +2145,27 @@ void ThreadMgr_CleanupContextSinks(ITfThreadMgrEx *iface, TfClientId tid)
 {
     CThreadMgr *This = static_cast<CThreadMgr *>(iface);
     This->CleanupContextSinks(tid);
+}
+
+void CThreadMgr::NotifyProfileActivation(const TF_LANGUAGEPROFILE *profile, DWORD flags)
+{
+    CSinkSnapshot sinks;
+
+    assert(profile);
+    if (FAILED(sinks.Capture(&m_InputProcessorProfileActivationSink)))
+        return;
+    for (ULONG i = 0; i < sinks.Count(); ++i)
+    {
+        static_cast<ITfInputProcessorProfileActivationSink *>(sinks[i])->OnActivated(
+            TF_PROFILETYPE_INPUTPROCESSOR, profile->langid, profile->clsid, profile->catid,
+            profile->guidProfile, NULL, flags);
+    }
+}
+
+void ThreadMgr_NotifyProfileActivation(ITfThreadMgrEx *iface, const TF_LANGUAGEPROFILE *profile, DWORD flags)
+{
+    CThreadMgr *This = static_cast<CThreadMgr *>(iface);
+    This->NotifyProfileActivation(profile, flags);
 }
 
 struct list *ThreadMgr_GetTextServices(ITfThreadMgrEx *iface, UINT **ppActivated)

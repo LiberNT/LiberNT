@@ -404,6 +404,7 @@ static HRESULT activate_given_ts(ActivatedTextService *actsvr, ITfThreadMgrEx *t
 
     actsvr->pITfThreadMgrEx = tm;
     tm->AddRef();
+    ThreadMgr_NotifyProfileActivation(tm, &actsvr->LanguageProfile, TF_IPSINK_FLAG_ACTIVE);
     return hr;
 }
 
@@ -416,6 +417,7 @@ static HRESULT deactivate_given_ts(ActivatedTextService *actsvr)
         TfClientId previous = begin_textservice_transition(actsvr->tid);
         hr = actsvr->pITfTextInputProcessor->Deactivate();
         end_textservice_transition(previous);
+        ThreadMgr_NotifyProfileActivation(actsvr->pITfThreadMgrEx, &actsvr->LanguageProfile, 0);
         actsvr->pITfTextInputProcessor->Release();
         actsvr->pITfThreadMgrEx->Release();
         actsvr->pITfTextInputProcessor = NULL;
