@@ -99,6 +99,17 @@ VOID TrayOverflow_Refresh(VOID);
 
 VOID TrayQuickSettings_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
 BOOL PlasmaTray_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
+
+typedef enum _PLASMA_TRAY_APPLET
+{
+    PLASMA_TRAY_NOTIFICATIONS,
+    PLASMA_TRAY_AUDIO,
+    PLASMA_TRAY_BLUETOOTH,
+    PLASMA_TRAY_NETWORKS,
+    PLASMA_TRAY_POWER
+} PLASMA_TRAY_APPLET;
+
+BOOL PlasmaTray_ShowApplet(IN HWND hwndOwner, IN const RECT *prcAnchor, IN PLASMA_TRAY_APPLET Applet);
 BOOL PlasmaClock_Toggle(IN const RECT *prcAnchor);
 BOOL PlasmaClock_IsOpen(VOID);
 VOID PlasmaClock_Destroy(VOID);
