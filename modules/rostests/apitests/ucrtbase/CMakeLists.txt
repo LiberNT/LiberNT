@@ -233,6 +233,7 @@ search_lfind.c
     memcmp.c
     byteswap_ushort.c
     byteswap_ulong.c
+    byteswap_uint64.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
