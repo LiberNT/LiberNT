@@ -170,6 +170,63 @@ START_TEST(DateTimeFormatFlags)
     TestReadingMarks();
 }
 
+static void TestLongDateOverride(void)
+{
+    const DWORD Flags = DATE_LONGDATE;
+    const DWORD Builtin = Flags | LOCALE_NOUSEROVERRIDE;
+    const DWORD Alternate = Flags | DATE_USE_ALT_CALENDAR;
+    WCHAR Saved[128], Original[128], OriginalBuiltin[128], OriginalAlternate[128];
+    WCHAR Wide[128], Named[128], IgnoreOverride[128], AlternateDate[128];
+    CHAR Ansi[128];
+    int WideRet, NamedRet, AnsiRet, BuiltinRet, AlternateRet, RestoredRet;
+    BOOL Set;
+
+    if (GetUserDefaultLCID() != EnUs)
+    {
+        skip("The long date override test requires an en-US user locale.\n");
+        return;
+    }
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SLONGDATE, Saved, ARRAYSIZE(Saved)) ||
+        !GetDateFormatEx(NULL, Flags, &TestTime, NULL, Original, ARRAYSIZE(Original), NULL) ||
+        !GetDateFormatW(LOCALE_USER_DEFAULT, Flags, &TestTime, NULL, Wide, ARRAYSIZE(Wide)) ||
+        !GetDateFormatEx(NULL, Builtin, &TestTime, NULL, OriginalBuiltin, ARRAYSIZE(OriginalBuiltin), NULL) ||
+        !GetDateFormatEx(NULL, Alternate, &TestTime, NULL, OriginalAlternate, ARRAYSIZE(OriginalAlternate), NULL))
+    {
+        skip("Could not read the original long date picture and output.\n");
+        return;
+    }
+
+    Set = SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SLONGDATE, L"'test' yyyy MM dd");
+    ok(Set, "SetLocaleInfoW failed with %lu.\n", GetLastError());
+    if (!Set)
+        return;
+
+    NamedRet = GetDateFormatEx(NULL, Flags, &TestTime, NULL, Named, ARRAYSIZE(Named), NULL);
+    WideRet = GetDateFormatW(LOCALE_USER_DEFAULT, Flags, &TestTime, NULL, Wide, ARRAYSIZE(Wide));
+    AnsiRet = GetDateFormatA(EnUs, Flags, &TestTime, NULL, Ansi, ARRAYSIZE(Ansi));
+    BuiltinRet = GetDateFormatEx(NULL, Builtin, &TestTime, NULL, IgnoreOverride, ARRAYSIZE(IgnoreOverride), NULL);
+    AlternateRet = GetDateFormatEx(NULL, Alternate, &TestTime, NULL, AlternateDate, ARRAYSIZE(AlternateDate), NULL);
+
+    Set = SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SLONGDATE, Saved);
+    ok(Set, "Restoring LOCALE_SLONGDATE failed with %lu.\n", GetLastError());
+
+    ok(NamedRet == 16 && !wcscmp(Named, L"test 2026 11 15"), "GetDateFormatEx returned %d, %s.\n",
+       NamedRet, wine_dbgstr_w(NamedRet > 0 ? Named : NULL));
+    ok(WideRet == 16 && !wcscmp(Wide, L"test 2026 11 15"), "GetDateFormatW returned %d, %s.\n",
+       WideRet, wine_dbgstr_w(WideRet > 0 ? Wide : NULL));
+    ok(AnsiRet == 16 && !strcmp(Ansi, "test 2026 11 15"), "GetDateFormatA returned %d, %s.\n",
+       AnsiRet, wine_dbgstr_a(AnsiRet > 0 ? Ansi : NULL));
+    ok(BuiltinRet > 0 && !wcscmp(IgnoreOverride, OriginalBuiltin),
+       "The built-in date changed to %s, length %d.\n", wine_dbgstr_w(BuiltinRet > 0 ? IgnoreOverride : NULL), BuiltinRet);
+    ok(AlternateRet > 0 && !wcscmp(AlternateDate, OriginalAlternate),
+       "The alternate date changed to %s, length %d.\n", wine_dbgstr_w(AlternateRet > 0 ? AlternateDate : NULL), AlternateRet);
+
+    RestoredRet = GetDateFormatEx(NULL, Flags, &TestTime, NULL, Named, ARRAYSIZE(Named), NULL);
+    ok(RestoredRet > 0 && !wcscmp(Named, Original), "The restored date was %s, length %d.\n",
+       wine_dbgstr_w(RestoredRet > 0 ? Named : NULL), RestoredRet);
+}
+
 START_TEST(DateDefaultCalendar)
 {
     static const struct
@@ -243,6 +300,8 @@ START_TEST(DateDefaultCalendar)
                "GetDateFormatA got %s, expected year %s.\n", wine_dbgstr_a(Ansi), wine_dbgstr_a(Cases[i].AnsiYear));
         winetest_pop_context();
     }
+
+    TestLongDateOverride();
 }
 
 static void TestJapaneseFirstYear(void)

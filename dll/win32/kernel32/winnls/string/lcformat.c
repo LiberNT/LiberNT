@@ -554,11 +554,11 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   BOOL d_dd_formatted = FALSE; /* previous formatted part was for d or dd */
   WCHAR wcMark = 0; /* reading-order mark before each date field and quoted literal */
   DWORD dwReading;
+  WCHAR builtin_format[80];
 #ifdef __REACTOS__
   BOOL thai_alternate_picture = dwKind == DATE_DATEVARSONLY && lpFormat && (dwFlags & DATE_USE_ALT_CALENDAR) &&
                                PRIMARYLANGID(LANGIDFROMLCID(lcid)) == LANG_THAI;
   DWORD calendar = 0;
-  WCHAR alternate_format[80];
 #endif
 
   ASSERT(dwKind == DATE_DATEVARSONLY || dwKind == TIME_TIMEVARSONLY);
@@ -595,8 +595,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     else if (dwFlags & DATE_LONGDATE)
       type = CAL_SLONGDATE;
     if (NLS_QueryCalendarField(lcid, name, CAL_JAPAN, type | CAL_NOUSEROVERRIDE,
-                               alternate_format, ARRAY_SIZE(alternate_format)) > 1)
-      lpFormat = alternate_format;
+                               builtin_format, ARRAY_SIZE(builtin_format)) > 1)
+      lpFormat = builtin_format;
     SetLastError(error);
   }
 #endif
@@ -606,12 +606,32 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     /* Use the appropriate default format */
     if (dwFlags & DATE_DATEVARSONLY)
     {
+      LCTYPE type;
+
       if (dwFlags & DATE_YEARMONTH)
+      {
+        type = LOCALE_SYEARMONTH;
         lpFormat = GetYearMonth(node);
+      }
       else if (dwFlags & DATE_LONGDATE)
+      {
+        type = LOCALE_SLONGDATE;
         lpFormat = GetLongDate(node);
+      }
       else
+      {
+        type = LOCALE_SSHORTDATE;
         lpFormat = GetShortDate(node);
+      }
+
+      if (!(dwFlags & (DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE)))
+      {
+        DWORD error = GetLastError();
+
+        if (NLS_QueryFormatField(lcid, name, type, builtin_format, ARRAY_SIZE(builtin_format)))
+          lpFormat = builtin_format;
+        SetLastError(error);
+      }
     }
     else
       lpFormat = GetTime(node);
