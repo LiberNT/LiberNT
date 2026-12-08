@@ -63,6 +63,8 @@ BEGIN
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "鍵盤或輸入法(&K):", IDC_STATIC, 0, 24, 95, 9
     COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "也要輸入的語言(&T):", IDC_INPUTLANGLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_INPUTLANGLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "選取鍵盤後會立即在安裝程式中生效，方便您用來輸入帳戶名稱與密碼。", IDC_STATIC, 0, 128, 290, 26
 END
 
@@ -306,6 +308,7 @@ BEGIN
     IDS_OOBE_APPS_SPACE "所選元件約需 %lu MB。磁碟機 C: 有 %I64u MB 可用空間。"
     IDS_OOBE_APPS_NOSPACE "可用空間不足，無法安裝所選元件"
     IDS_OOBE_APPS_NOSPACE_TEXT "所選元件約需 %lu MB，但磁碟機 C: 只有 %I64u MB 可用空間。請取消勾選部分元件以繼續。若要稍後安裝，請在「命令提示字元」中執行 lntexpandstorage 延伸磁碟機 C:，再執行 %%SystemRoot%%\\system32\\oobe\\oobe.exe /components。"
+    IDS_OOBE_NO_INPUTLANG "無"
 END
 
 /* Progress Strings */

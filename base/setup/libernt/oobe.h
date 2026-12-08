@@ -38,10 +38,11 @@ LoadOobeApps(
     _In_ BOOL IncludePresent);
 
 VOID
-SelectOobeAppsForLanguage(
+SelectOobeAppsForLanguages(
     _Inout_updates_(Count) POOBE_APP Apps,
     _In_ ULONG Count,
-    _In_ LANGID LangId);
+    _In_reads_(LangCount) const LANGID* LangIds,
+    _In_ ULONG LangCount);
 
 BOOL
 GetSystemDriveSpace(

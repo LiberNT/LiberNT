@@ -60,6 +60,8 @@ BEGIN
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "キーボード(&K):", IDC_STATIC, 0, 24, 95, 9
     COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "ほかの言語でも入力する(&T):", IDC_INPUTLANGLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_INPUTLANGLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "選んだキーボードはセットアップですぐに使えるようになります。アカウント名とパスワードもこのキーボードで入力できます。", IDC_STATIC, 0, 128, 290, 26
 END
 
@@ -303,6 +305,7 @@ BEGIN
     IDS_OOBE_APPS_SPACE "選んだコンポーネントには約 %lu MB 必要です。ドライブ C: の空きは %I64u MB です。"
     IDS_OOBE_APPS_NOSPACE "選んだコンポーネントに必要な空き領域が足りません"
     IDS_OOBE_APPS_NOSPACE_TEXT "約 %lu MB 必要ですが、ドライブ C: の空きは %I64u MB です。続行するには、いくつかのチェックを外してください。後でインストールするには、コマンド プロンプトで lntexpandstorage を実行してドライブ C: を拡張してから、%%SystemRoot%%\\system32\\oobe\\oobe.exe /components を実行してください。"
+    IDS_OOBE_NO_INPUTLANG "なし"
 END
 
 /* Progress Strings */

@@ -53,6 +53,8 @@ BEGIN
     COMBOBOX IDC_LANGUAGELIST, 100, 2, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "&Tastatur oder Eingabe:", IDC_STATIC, 0, 24, 95, 9
     COMBOBOX IDC_LAYOUTLIST, 100, 22, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Also &type in:", IDC_INPUTLANGLABEL, 0, 44, 95, 9
+    COMBOBOX IDC_INPUTLANGLIST, 100, 42, 190, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
     LTEXT "Die Tastatur gilt im Setup, sobald Sie sie auswählen. So können Sie damit Ihren Kontonamen und Ihr Kennwort eingeben.", IDC_STATIC, 0, 128, 290, 26
 END
 
@@ -296,6 +298,7 @@ BEGIN
     IDS_OOBE_APPS_SPACE "Die ausgewählten Komponenten benötigen etwa %lu MB. Laufwerk C: hat %I64u MB frei."
     IDS_OOBE_APPS_NOSPACE "Nicht genügend freier Speicher für die ausgewählten Komponenten"
     IDS_OOBE_APPS_NOSPACE_TEXT "Sie benötigen etwa %lu MB, und Laufwerk C: hat %I64u MB frei. Deaktivieren Sie einige Kontrollkästchen, um fortzufahren. Um sie später zu installieren, erweitern Sie Laufwerk C: mit lntexpandstorage in der Eingabeaufforderung und führen dann %%SystemRoot%%\\system32\\oobe\\oobe.exe /components aus."
+    IDS_OOBE_NO_INPUTLANG "None"
 END
 
 /* Progress Strings */

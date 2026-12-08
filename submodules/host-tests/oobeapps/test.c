@@ -30,20 +30,28 @@ Reset(OOBE_APP *Apps)
     Apps[APP_JA_KO].Languages[1] = 0x0412;
 }
 
+static void
+SelectOne(OOBE_APP *Apps, LANGID LangId)
+{
+    SelectOobeAppsForLanguages(Apps, APP_COUNT, &LangId, 1);
+}
+
 int
 main(void)
 {
+    static const LANGID EnglishJapanese[] = { 0x0409, 0x0411 };
+    static const LANGID EnglishKorean[] = { 0x0409, 0x0412 };
     OOBE_APP Apps[APP_COUNT];
 
     Reset(Apps);
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0411);
+    SelectOne(Apps, 0x0411);
     CHECK(Apps[APP_ALL].Selected);
     CHECK(Apps[APP_JA].Selected);
     CHECK(!Apps[APP_JA_PRESENT].Selected);
     CHECK(Apps[APP_JA_KO].Selected);
 
     Reset(Apps);
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0409);
+    SelectOne(Apps, 0x0409);
     CHECK(Apps[APP_ALL].Selected);
     CHECK(!Apps[APP_JA].Selected);
     CHECK(!Apps[APP_JA_PRESENT].Selected);
@@ -51,14 +59,29 @@ main(void)
 
     Reset(Apps);
     Apps[APP_ALL].Selected = FALSE;
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0412);
+    SelectOne(Apps, 0x0412);
     CHECK(!Apps[APP_ALL].Selected);
     CHECK(!Apps[APP_JA].Selected);
     CHECK(Apps[APP_JA_KO].Selected);
 
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0411);
+    SelectOne(Apps, 0x0411);
     CHECK(Apps[APP_JA].Selected);
-    SelectOobeAppsForLanguage(Apps, APP_COUNT, 0x0409);
+    SelectOne(Apps, 0x0409);
+    CHECK(!Apps[APP_JA].Selected);
+    CHECK(!Apps[APP_JA_KO].Selected);
+
+    Reset(Apps);
+    SelectOobeAppsForLanguages(Apps, APP_COUNT, EnglishJapanese, 2);
+    CHECK(Apps[APP_ALL].Selected);
+    CHECK(Apps[APP_JA].Selected);
+    CHECK(!Apps[APP_JA_PRESENT].Selected);
+    CHECK(Apps[APP_JA_KO].Selected);
+
+    SelectOobeAppsForLanguages(Apps, APP_COUNT, EnglishKorean, 2);
+    CHECK(!Apps[APP_JA].Selected);
+    CHECK(Apps[APP_JA_KO].Selected);
+
+    SelectOobeAppsForLanguages(Apps, APP_COUNT, EnglishJapanese, 1);
     CHECK(!Apps[APP_JA].Selected);
     CHECK(!Apps[APP_JA_KO].Selected);
 

@@ -267,17 +267,23 @@ FillAppList(
 static VOID
 ApplyAppLanguage(
     _In_ HWND hList,
-    _In_ PCWSTR LocaleId)
+    _In_ const SETUPDATA* pSetupData)
 {
-    static LANGID AppliedLanguage;
-    LANGID LangId = LANGIDFROMLCID(wcstoul(LocaleId, NULL, 16));
+    static LANGID AppliedLanguages[2];
+    LANGID LangIds[2];
+    ULONG LangCount = 1;
     INT iItem, Items;
     LVITEMW Item;
 
-    if (LangId == AppliedLanguage)
+    LangIds[0] = LANGIDFROMLCID(wcstoul(pSetupData->DefaultLanguage, NULL, 16));
+    LangIds[1] = pSetupData->InputLanguage[0] ? LANGIDFROMLCID(wcstoul(pSetupData->InputLanguage, NULL, 16)) : 0;
+    if (LangIds[1])
+        LangCount = 2;
+    if (LangIds[0] == AppliedLanguages[0] && LangIds[1] == AppliedLanguages[1])
         return;
-    AppliedLanguage = LangId;
-    SelectOobeAppsForLanguage(OobeApps, OobeAppCount, LangId);
+    AppliedLanguages[0] = LangIds[0];
+    AppliedLanguages[1] = LangIds[1];
+    SelectOobeAppsForLanguages(OobeApps, OobeAppCount, LangIds, LangCount);
 
     Items = ListView_GetItemCount(hList);
     for (iItem = 0; iItem < Items; iItem++)
@@ -361,7 +367,7 @@ AppsPageProc(
             break;
 
         case SPN_SETACTIVE:
-            ApplyAppLanguage(hList, ((PSETUPDATA)GetWindowLongPtrW(hwndDlg, DWLP_USER))->DefaultLanguage);
+            ApplyAppLanguage(hList, (PSETUPDATA)GetWindowLongPtrW(hwndDlg, DWLP_USER));
             ShowAppSpace(hwndDlg);
             SetFocus(hList);
             return TRUE;
