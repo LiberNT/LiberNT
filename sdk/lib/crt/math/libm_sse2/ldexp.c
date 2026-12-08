@@ -99,6 +99,12 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
 		exponent += MULTIPLIER_DP;
 		val.u32[1] = sign | (exponent << 20) | (val.u32[1] & 0x000fffff);
 		val.f64 = val.f64 * VAL_2PMMULTIPLIER_DP;
+        if ((val.u32[1] & 0x7ff00000) == 0)
+        {
+            volatile double tiny = DBL_MIN;
+            volatile double underflow = tiny * tiny;
+            (void)underflow;
+        }
         return val.f64;
     }
 
@@ -120,6 +126,12 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
 		exponent += MULTIPLIER_DP;
 		val.u32[1] = sign | (exponent << 20) | (val.u32[1] & 0x000fffff);
 		val.f64 = val.f64 * VAL_2PMMULTIPLIER_DP;
+        if ((val.u32[1] & 0x7ff00000) == 0)
+        {
+            volatile double tiny = DBL_MIN;
+            volatile double underflow = tiny * tiny;
+            (void)underflow;
+        }
         return val.f64;
     }
 
