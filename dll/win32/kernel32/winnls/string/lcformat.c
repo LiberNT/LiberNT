@@ -901,11 +901,14 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       case 'g':
 #ifdef __REACTOS__
         if (calendar == CAL_THAI || (thai_alternate_picture && calendar == CAL_GREGORIAN) ||
-            (IS_LCID_JAPANESE(calendar_lcid) && calendar == CAL_GREGORIAN_US))
+            (IS_LCID_JAPANESE(calendar_lcid) && calendar == CAL_GREGORIAN_US) ||
+            ((!calendar || calendar == CAL_GREGORIAN || calendar == CAL_GREGORIAN_US) &&
+             PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_ENGLISH))
         {
           DWORD error = GetLastError();
+          CALID era_calendar = calendar ? calendar : CAL_GREGORIAN;
           CALTYPE type = CAL_SERASTRING | (dwFlags & CAL_NOUSEROVERRIDE);
-          INT size = NLS_QueryCalendarField(lcid, name, calendar, type, buff, ARRAY_SIZE(buff));
+          INT size = NLS_QueryCalendarField(lcid, name, era_calendar, type, buff, ARRAY_SIZE(buff));
           SetLastError(error);
           if (size > 1)
           {
