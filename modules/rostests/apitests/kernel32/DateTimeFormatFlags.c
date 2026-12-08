@@ -3099,6 +3099,35 @@ static void TestRestoredHijriWeekdays(void)
     }
 }
 
+static void TestBakhtiariGregorianDates(void)
+{
+    static const WCHAR *const Locales[] = {L"bqi", L"bqi-IR"};
+    static const SYSTEMTIME Date = {2024, 3, 0, 20};
+    WCHAR Text[64];
+    DWORD Calendar;
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetLocaleInfoEx(Locales[i], LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == CAL_GREGORIAN, "Bakhtiari calendar %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+        Size = GetLocaleInfoEx(Locales[i], LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == 0, "Bakhtiari alternate %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+        Size = GetCalendarInfoEx(Locales[i], CAL_PERSIAN, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
+                                 NULL, 0, &Calendar);
+        ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+           "Bakhtiari Persian query %u returned %d and error %lu.\n", i, Size, GetLastError());
+        Size = GetDateFormatEx(Locales[i], DATE_SHORTDATE, &Date, NULL, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == 11 && !lstrcmpW(Text, L"03/20/2024"), "Bakhtiari short date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3161,6 +3190,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestBakhtiariGregorianDates();
     TestRestoredHijriWeekdays();
     TestPersianCalendarMetadata();
     TestSudaneseAlternateWeekdays();
