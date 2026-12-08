@@ -418,7 +418,8 @@ static HRESULT renderer_stop_stream(struct strmbase_filter *iface)
 
     EnterCriticalSection(&filter->eos_cs);
     ResetEvent(filter->run_event);
-    complete = !filter->sink.pin.peer || filter->eos || filter->sample_waiting;
+    complete = !filter->sink.pin.peer || filter->eos || filter->sample_waiting
+            || ReadPointerAcquire((void **)&filter->current_sample);
     if (filter->sample_waiting)
     {
         filter->sample_waiting = FALSE;
