@@ -45,6 +45,7 @@ list(APPEND SOURCE
     memory_swab.c
     misc_getpid.c
     misc_perror.c
+    runtime_signal.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
