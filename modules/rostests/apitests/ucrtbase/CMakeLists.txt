@@ -154,6 +154,7 @@ list(APPEND SOURCE
     _wcsnicoll_l.c
     gmtime32.c
     heap_alloc.c
+    heap_handle_check.c
     heap_resize.c
     heap_aligned_alloc.c
     heap_aligned_realloc.c

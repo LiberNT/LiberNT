@@ -180,6 +180,7 @@ extern void func_ldexp(void);
 extern void func__wcsnicoll_l(void);
 extern void func_gmtime32(void);
 extern void func_heap_alloc(void);
+extern void func_heap_handle_check(void);
 extern void func_heap_resize(void);
 extern void func_heap_aligned_alloc(void);
 extern void func_heap_aligned_realloc(void);
@@ -510,6 +511,7 @@ const struct test winetest_testlist[] =
     { "_wcsnicoll_l", func__wcsnicoll_l },
     { "gmtime32", func_gmtime32 },
     { "heap_alloc", func_heap_alloc },
+    { "heap_handle_check", func_heap_handle_check },
     { "heap_resize", func_heap_resize },
     { "heap_aligned_alloc", func_heap_aligned_alloc },
     { "heap_aligned_realloc", func_heap_aligned_realloc },
