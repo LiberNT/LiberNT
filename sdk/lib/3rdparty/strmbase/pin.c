@@ -1125,6 +1125,13 @@ static HRESULT WINAPI MemInputPin_GetAllocator(IMemInputPin * iface, IMemAllocat
     if (This->pFuncsTable->sink_get_allocator)
         return This->pFuncsTable->sink_get_allocator(This, ppAllocator);
 
+    if (This->preferred_allocator)
+    {
+        *ppAllocator = This->preferred_allocator;
+        IMemAllocator_AddRef(*ppAllocator);
+        return S_OK;
+    }
+
     if (!This->pAllocator)
     {
         HRESULT hr = CoCreateInstance(&CLSID_MemoryAllocator, NULL, CLSCTX_INPROC_SERVER,
@@ -1152,15 +1159,15 @@ static HRESULT WINAPI MemInputPin_NotifyAllocator(IMemInputPin * iface, IMemAllo
     if (bReadOnly)
         FIXME("Read only flag not handled yet!\n");
 
+    if (This->preferred_allocator && pAllocator != This->preferred_allocator)
+        return E_FAIL;
+
     /* FIXME: Should we release the allocator on disconnection? */
     if (!pAllocator)
     {
         WARN("Null allocator\n");
         return E_POINTER;
     }
-
-    if (This->preferred_allocator && pAllocator != This->preferred_allocator)
-        return E_FAIL;
 
     if (This->pAllocator)
         IMemAllocator_Release(This->pAllocator);
@@ -1312,7 +1319,7 @@ void strmbase_sink_init(struct strmbase_sink *pin, struct strmbase_filter *filte
     pin->pin.ops = &func_table->base;
     pin->pin.IQualityControl_iface.lpVtbl = &pin_quality_control_vtbl;
     pin->pFuncsTable = func_table;
-    pin->pAllocator = pin->preferred_allocator = allocator;
+    pin->preferred_allocator = allocator;
     if (pin->preferred_allocator)
         IMemAllocator_AddRef(pin->preferred_allocator);
     pin->IMemInputPin_iface.lpVtbl = &MemInputPin_Vtbl;
@@ -1325,5 +1332,8 @@ void strmbase_sink_cleanup(struct strmbase_sink *pin)
     if (pin->pAllocator)
         IMemAllocator_Release(pin->pAllocator);
     pin->pAllocator = NULL;
+    if (pin->preferred_allocator)
+        IMemAllocator_Release(pin->preferred_allocator);
+    pin->preferred_allocator = NULL;
     pin->pin.IPin_iface.lpVtbl = NULL;
 }
