@@ -576,7 +576,8 @@ PspTerminateProcessThreads(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&Process->ProcessLock);
     /* A process that never had a thread has no exit to report */
-    if (Process->ExitStatus == STATUS_PENDING && !IsListEmpty(&Process->ThreadListHead)) Process->ExitStatus = ExitStatus;
+    if (Process->ExitStatus == STATUS_PENDING && (!IsListEmpty(&Process->ThreadListHead) || Process->PicoCreated))
+        Process->ExitStatus = ExitStatus;
     WasExiting = (BOOLEAN)Process->ProcessExiting;
     Process->ProcessExiting = TRUE;
     ExReleasePushLockExclusive(&Process->ProcessLock);
