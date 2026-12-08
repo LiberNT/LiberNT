@@ -566,7 +566,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   LANGID calendar_language = LANGIDFROMLCID(calendar_lcid);
   BOOL malaysian_hijri_locale = calendar_language == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA) ||
                                calendar_language == MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA);
-  BOOL hijri_date;
+  BOOL lunar_date;
   BOOL japanese_era;
   PCJAPANESE_ERA era = NULL;
   DWORD calendar = 0, korean_year_offset = 0;
@@ -609,7 +609,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     SetLastError(error);
   }
 
-  if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR) && (korean_locale || malaysian_hijri_locale))
+  if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR) && (korean_locale || malaysian_hijri_locale || arabic_locale))
   {
     DWORD error = GetLastError();
     DWORD optional_calendar = 0;
@@ -619,13 +619,15 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     {
       if (korean_locale)
         calendar = optional_calendar == CAL_KOREA ? CAL_KOREA : CAL_GREGORIAN;
-      else if (optional_calendar == CAL_HIJRI)
-        calendar = CAL_HIJRI;
+      else if ((malaysian_hijri_locale && optional_calendar == CAL_HIJRI) ||
+               (arabic_locale && optional_calendar == CAL_UMALQURA))
+        calendar = optional_calendar;
     }
     SetLastError(error);
   }
 
-  hijri_date = malaysian_hijri_locale && calendar == CAL_HIJRI;
+  lunar_date = (malaysian_hijri_locale && calendar == CAL_HIJRI) ||
+               (arabic_locale && calendar == CAL_UMALQURA);
 
   if (calendar == CAL_KOREA)
   {
@@ -645,8 +647,10 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
     if ((dwFlags & DATE_USE_ALT_CALENDAR) && IS_LCID_JAPANESE(calendar_lcid))
       picture_calendar = CAL_JAPAN;
-    else if (hijri_date && (dwFlags & DATE_USE_ALT_CALENDAR))
-      picture_calendar = CAL_HIJRI;
+    else if (lunar_date && ((dwFlags & DATE_USE_ALT_CALENDAR) ||
+                            (calendar == CAL_UMALQURA && ((dwFlags & LOCALE_NOUSEROVERRIDE) ||
+                                                          calendar_lcid != GetUserDefaultLCID()))))
+      picture_calendar = calendar;
     else if (calendar == CAL_KOREA && ((dwFlags & (DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE)) ||
                                        calendar_lcid != GetUserDefaultLCID()))
       picture_calendar = CAL_KOREA;
@@ -755,11 +759,11 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   }
 
 #ifdef __REACTOS__
-  if (hijri_date)
+  if (lunar_date)
   {
     DWORD error = GetLastError();
 
-    if (!NLS_ConvertDateFields(&st, CAL_HIJRI))
+    if (!NLS_ConvertDateFields(&st, calendar))
       goto invalid_parameter;
     SetLastError(error);
   }
@@ -859,12 +863,12 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'M':
 #ifdef __REACTOS__
-        if (hijri_date && count >= 3)
+        if (lunar_date && count >= 3)
         {
           DWORD error = GetLastError();
           CALTYPE type = count >= 4 ? CAL_SMONTHNAME1 : CAL_SABBREVMONTHNAME1;
 
-          if (!NLS_QueryCalendarField(lcid, name, CAL_HIJRI, type + lpTime->wMonth - 1, buff, ARRAY_SIZE(buff), NULL))
+          if (!NLS_QueryCalendarField(lcid, name, calendar, type + lpTime->wMonth - 1, buff, ARRAY_SIZE(buff), NULL))
             goto invalid_parameter;
           SetLastError(error);
           szAdd = buff;
@@ -964,7 +968,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'g':
 #ifdef __REACTOS__
-        if (calendar == CAL_THAI || calendar == CAL_KOREA || hijri_date ||
+        if (calendar == CAL_THAI || calendar == CAL_KOREA || lunar_date ||
             (calendar == CAL_GREGORIAN && !arabic_locale) ||
             (IS_LCID_JAPANESE(calendar_lcid) && calendar == CAL_GREGORIAN_US) ||
             ((!calendar || calendar == CAL_GREGORIAN_US) &&

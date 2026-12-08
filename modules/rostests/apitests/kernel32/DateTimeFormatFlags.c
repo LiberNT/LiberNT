@@ -2432,6 +2432,100 @@ static void TestArabicHijriCalendarMetadata(void)
     }
 }
 
+static void TestArabicUmAlQuraAlternate(void)
+{
+    static const WCHAR *const Locales[] =
+    {
+        L"ar-AE", L"ar-BH", L"ar-EG", L"ar-IQ", L"ar-QA", L"ar-JO", L"ar-YE",
+    };
+    static const struct
+    {
+        SYSTEMTIME Date;
+        const WCHAR *Expected;
+    } Bounds[] =
+    {
+        {{1900, 4, 0, 29}, NULL},
+        {{1900, 4, 0, 30}, L"01/01/18"},
+        {{2077, 11, 0, 16}, L"30/12/00"},
+        {{2077, 11, 0, 17}, NULL},
+    };
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    static const WCHAR Era[] = L"\x0628\x0639\x062f \x0627\x0644\x0647\x062c\x0631\x0629 1445/09/28";
+    static const WCHAR Long[] = L"28/\x0631\x0645\x0636\x0627\x0646/1445";
+    static const WCHAR YearMonth[] = L"\x0631\x0645\x0636\x0627\x0646, 1445";
+    static const WCHAR *const DefaultLocales[] = {L"ar", L"ar-SA", L"ar-EH"};
+    const LCID Emirati = MAKELCID(MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_UAE), SORT_DEFAULT);
+    const LCID Egyptian = MAKELCID(MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_EGYPT), SORT_DEFAULT);
+    DWORD Calendar;
+    WCHAR Value[80];
+    CHAR Ansi[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetDateFormatEx(Locales[i], DATE_USE_ALT_CALENDAR | DATE_SHORTDATE,
+                               &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 9 && !wcscmp(Value, L"28/09/45"), "Arabic Um Al Qura date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    for (i = 0; i < ARRAYSIZE(DefaultLocales); ++i)
+    {
+        Size = GetLocaleInfoEx(DefaultLocales[i], LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == CAL_UMALQURA, "Default Arabic calendar %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+        Size = GetLocaleInfoEx(DefaultLocales[i], LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == CAL_HIJRI, "Optional Arabic calendar %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+        Size = GetDateFormatEx(DefaultLocales[i], DATE_SHORTDATE,
+                               &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 9 && !wcscmp(Value, L"28/09/45"), "Default Saudi-style date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    Size = GetDateFormatW(Emirati, DATE_USE_ALT_CALENDAR, &Date, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == 9 && !wcscmp(Value, L"28/09/45"), "Wide Um Al Qura date returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatA(Egyptian, DATE_USE_ALT_CALENDAR, &Date, NULL, Ansi, ARRAYSIZE(Ansi));
+    ok(Size == 9 && !strcmp(Ansi, "28/09/45"), "ANSI Um Al Qura date returned %d and %s.\n",
+       Size, Size > 0 ? Ansi : "(none)");
+
+    Size = GetDateFormatEx(L"ar-AE", DATE_USE_ALT_CALENDAR | DATE_LONGDATE, &Date,
+                           NULL, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(Long) && !wcscmp(Value, Long), "Long Um Al Qura date returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatEx(L"ar-AE", DATE_USE_ALT_CALENDAR | DATE_YEARMONTH, &Date,
+                           NULL, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(YearMonth) && !wcscmp(Value, YearMonth), "Um Al Qura year-month returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatEx(L"ar-AE", DATE_USE_ALT_CALENDAR, &Date,
+                           L"g yyyy/MM/dd", Value, ARRAYSIZE(Value), NULL);
+    ok(Size == ARRAYSIZE(Era) && !wcscmp(Value, Era), "Um Al Qura era date returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+
+    for (i = 0; i < ARRAYSIZE(Bounds); ++i)
+    {
+        Size = GetDateFormatEx(L"ar-AE", DATE_USE_ALT_CALENDAR | DATE_SHORTDATE,
+                               &Bounds[i].Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        if (Bounds[i].Expected)
+            ok(Size == 9 && !wcscmp(Value, Bounds[i].Expected), "Valid Um Al Qura bounds %u returned %d and %s.\n",
+               i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        else
+            ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER, "Um Al Qura bounds %u returned %d and error %lu.\n",
+               i, Size, GetLastError());
+    }
+
+    Size = GetDateFormatEx(L"ar-EG", DATE_USE_ALT_CALENDAR | DATE_SHORTDATE | DATE_RTLREADING,
+                           &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 12 && !wcscmp(Value, L"\x200f" L"28/\x200f" L"09/\x200f" L"45"),
+       "RTL Um Al Qura date returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetDateFormatEx(L"ar-AE", DATE_USE_ALT_CALENDAR | DATE_MONTHDAY, &Date,
+                           NULL, Value, ARRAYSIZE(Value), NULL);
+    ok(!Size && GetLastError() == ERROR_INVALID_FLAGS, "Um Al Qura month-day returned %d and error %lu.\n",
+       Size, GetLastError());
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2494,6 +2588,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicUmAlQuraAlternate();
     TestArabicHijriCalendarMetadata();
     TestGulfOptionalCalendarEnumeration();
     TestUmAlQuraMetadata();
