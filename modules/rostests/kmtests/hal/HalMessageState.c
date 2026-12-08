@@ -143,7 +143,8 @@ ReadDestinations(
     _In_ ULONG Slot,
     _In_ UCHAR Msix,
     _In_ ULONG Count,
-    _Out_writes_(Count) PULONG Processors)
+    _Out_writes_(Count) PULONG Processors,
+    _Out_writes_(Count) PULONG Data)
 {
     ULONG ApicIds[MAXIMUM_PROCESSORS];
     ULONG Table = 0, Bar[2] = { 0, 0 };
@@ -151,7 +152,11 @@ ReadDestinations(
     PHYSICAL_ADDRESS Address;
     PULONG Entries;
 
-    for (Index = 0; Index < Count; Index++) Processors[Index] = MAXULONG;
+    for (Index = 0; Index < Count; Index++)
+    {
+        Processors[Index] = MAXULONG;
+        Data[Index] = MAXULONG;
+    }
 
     HalGetBusDataByOffset(PCIConfiguration, 0, Slot, &Table, Msix + MSIX_TABLE, sizeof(Table));
     HalGetBusDataByOffset(PCIConfiguration, 0, Slot, &Bar[0],
@@ -175,6 +180,7 @@ ReadDestinations(
     {
         if (READ_REGISTER_ULONG(&Entries[Index * 4 + 3]) & 1) continue;
 
+        Data[Index] = READ_REGISTER_ULONG(&Entries[Index * 4 + 2]);
         Destination = (READ_REGISTER_ULONG(&Entries[Index * 4]) >> 12) & 0xFF;
         for (Processor = 0; Processor < MAXIMUM_PROCESSORS; Processor++)
         {
@@ -193,6 +199,7 @@ ReadDestinations(
 START_TEST(HalMessageState)
 {
     ULONG Processors[MAXIMUM_ENTRIES];
+    ULONG Data[MAXIMUM_ENTRIES];
     ULONG Slot, MsixEnabled, MsiEnabled, IntxDisabled, Count;
     USHORT Control, Command = 0;
     UCHAR Msix;
@@ -216,6 +223,7 @@ START_TEST(HalMessageState)
     if (!MsixEnabled) return;
 
     Count = min((ULONG)(Control & MSIX_TABLE_SIZE) + 1, MAXIMUM_ENTRIES);
-    ReadDestinations(Slot, Msix, Count, Processors);
+    ReadDestinations(Slot, Msix, Count, Processors, Data);
     WriteResult(L"Processors", REG_BINARY, Processors, Count * sizeof(ULONG));
+    WriteResult(L"Data", REG_BINARY, Data, Count * sizeof(ULONG));
 }

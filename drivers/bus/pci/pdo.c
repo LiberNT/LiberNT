@@ -1633,7 +1633,6 @@ PciPdoRecordMsixRoutes(
         return;
     }
 
-    /* TODO: Windows also points the table entries past the last message at message 0; here they stay masked */
     RtlZeroMemory(Messages, Device->MsixTableSize * sizeof(*Messages));
     for (i = 0; i < Count; i++)
     {
@@ -1648,6 +1647,46 @@ PciPdoRecordMsixRoutes(
     Device->MsixRouteCount = Count;
 }
 
+/* The table entries past the last message signal message 0 */
+static
+NTSTATUS
+PciPdoPointMsixTailAtFirst(
+    _In_ PPCI_MSIX_TABLE_ENTRY Table,
+    _In_ ULONG MessageCount,
+    _In_ ULONG TableSize)
+{
+    ULONG AddressLow;
+    ULONG AddressHigh;
+    ULONG Data;
+    ULONG i;
+
+    ASSERT(MessageCount != 0 && MessageCount <= TableSize);
+
+    AddressLow = READ_REGISTER_ULONG(&Table[0].MessageAddressLow);
+    AddressHigh = READ_REGISTER_ULONG(&Table[0].MessageAddressHigh);
+    Data = READ_REGISTER_ULONG(&Table[0].MessageData);
+
+    for (i = MessageCount; i < TableSize; i++)
+    {
+        WRITE_REGISTER_ULONG(&Table[i].MessageAddressLow, AddressLow);
+        WRITE_REGISTER_ULONG(&Table[i].MessageAddressHigh, AddressHigh);
+        WRITE_REGISTER_ULONG(&Table[i].MessageData, Data);
+        WRITE_REGISTER_ULONG(&Table[i].VectorControl, 0);
+
+        KeMemoryBarrier();
+        if (READ_REGISTER_ULONG(&Table[i].MessageAddressLow) != AddressLow ||
+            READ_REGISTER_ULONG(&Table[i].MessageAddressHigh) != AddressHigh ||
+            READ_REGISTER_ULONG(&Table[i].MessageData) != Data ||
+            (READ_REGISTER_ULONG(&Table[i].VectorControl) & PCI_MSIX_VECTOR_CONTROL_MASK))
+        {
+            DPRINT1("PCI PDO: MSI-X table entry %lu readback failed\n", i);
+            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
+
 static
 NTSTATUS
 PciPdoEnableMsix(
@@ -1659,6 +1698,7 @@ PciPdoEnableMsix(
     PHYSICAL_ADDRESS TableAddress;
     PVOID TableMapping = NULL;
     ULONG ProgramCount;
+    ULONG MapCount;
     ULONG i;
     USHORT Control;
     USHORT Command;
@@ -1679,6 +1719,8 @@ PciPdoEnableMsix(
     ProgramCount = MessageCount;
     if (Device->MsixTableSize != 0 && ProgramCount > Device->MsixTableSize)
         ProgramCount = Device->MsixTableSize;
+    MapCount = max(ProgramCount, Device->MsixTableSize);
+    ASSERT(ProgramCount != 0 && ProgramCount <= MapCount);
 
     /*
      * The MSI-X table lives in a memory BAR.  A restarted PDO reaches this
@@ -1718,7 +1760,7 @@ PciPdoEnableMsix(
     }
 
     TableMapping = MmMapIoSpace(TableAddress,
-                                ProgramCount * sizeof(PCI_MSIX_TABLE_ENTRY),
+                                MapCount * sizeof(PCI_MSIX_TABLE_ENTRY),
                                 MmNonCached);
     if (!TableMapping)
     {
@@ -1820,6 +1862,10 @@ PciPdoEnableMsix(
         }
     }
 
+    Status = PciPdoPointMsixTailAtFirst(TableMapping, ProgramCount, MapCount);
+    if (!NT_SUCCESS(Status))
+        goto CleanupMapping;
+
     Control |= PCI_MSIX_FLAGS_ENABLE;
     Control &= ~PCI_MSIX_FLAGS_MASKALL;
     if (PciPdoSetBusDataByOffset(DeviceExtension,
@@ -1842,7 +1888,7 @@ PciPdoEnableMsix(
     Status = STATUS_SUCCESS;
 
 CleanupMapping:
-    MmUnmapIoSpace(TableMapping, ProgramCount * sizeof(PCI_MSIX_TABLE_ENTRY));
+    MmUnmapIoSpace(TableMapping, MapCount * sizeof(PCI_MSIX_TABLE_ENTRY));
 
 CleanupDecode:
     if (!NT_SUCCESS(Status))
