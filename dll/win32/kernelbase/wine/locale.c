@@ -1517,6 +1517,13 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
 
     case LOCALE_SLONGDATE:
         if ((ret = locale_return_reg_string( &entry_slongdate, type, buffer, len )) != -1) return ret;
+        if (!(type & LOCALE_NOUSEROVERRIDE) && PRIMARYLANGID(locale->ilanguage) == LANG_THAI &&
+            get_locale_info( locale, lcid, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER,
+                             (WCHAR *)&val, sizeof(val) / sizeof(WCHAR) ) && val == CAL_THAI)
+        {
+            const struct calendar *cal = get_calendar_data( locale, val );
+            if (cal) return locale_return_strarray( cal->slongdate, 0, type, buffer, len );
+        }
         return locale_return_strarray( locale->slongdate, 0, type, buffer, len );
 
     case LOCALE_IDATE:

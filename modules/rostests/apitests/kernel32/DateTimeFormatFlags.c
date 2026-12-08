@@ -227,6 +227,113 @@ static void TestLongDateOverride(void)
        wine_dbgstr_w(RestoredRet > 0 ? Named : NULL), RestoredRet);
 }
 
+static const WCHAR ThaiGregorianLong[] = L"'" L"\x0e27\x0e31\x0e19" L"'dddd'" L"\x0e17\x0e35\x0e48" L"' d MMMM yyyy";
+static const WCHAR ThaiBuddhistLong[] = L"d MMMM yyyy";
+
+static BOOL CALLBACK CheckThaiLongPicture(LPWSTR Picture, CALID Calendar, LPARAM Parameter)
+{
+    static const struct
+    {
+        CALID Calendar;
+        PCWSTR Picture;
+    }
+    Expected[] =
+    {
+        {CAL_GREGORIAN, ThaiGregorianLong},
+        {CAL_GREGORIAN, ThaiBuddhistLong},
+        {CAL_GREGORIAN, L"ddd d MMMM yyyy"},
+        {CAL_THAI, ThaiBuddhistLong},
+        {CAL_THAI, L"ddd d MMMM yyyy"},
+        {CAL_THAI, L"'" L"\x0e27\x0e31\x0e19" L"'dddd'" L"\x0e17\x0e35\x0e48" L"' d MMMM gg yyyy"},
+    };
+    unsigned int *Index = (unsigned int *)Parameter;
+
+    if (*Index >= ARRAYSIZE(Expected))
+    {
+        ok(FALSE, "Unexpected additional Thai date picture %s.\n", wine_dbgstr_w(Picture));
+        return FALSE;
+    }
+    ok(Calendar == Expected[*Index].Calendar && !wcscmp(Picture, Expected[*Index].Picture),
+       "Thai picture %u was %s for calendar %lu, expected %s for calendar %lu.\n",
+       *Index, wine_dbgstr_w(Picture), Calendar, wine_dbgstr_w(Expected[*Index].Picture), Expected[*Index].Calendar);
+    ++*Index;
+    return TRUE;
+}
+
+static void TestThaiLongDates(void)
+{
+    static const struct
+    {
+        SYSTEMTIME Date;
+        PCWSTR Buddhist, Gregorian;
+    }
+    Cases[] =
+    {
+        {{1940, 12, 2, 31, 0, 0, 0, 0}, L"31 " L"\x0e18\x0e31\x0e19\x0e27\x0e32\x0e04\x0e21" L" 2483", L"\x0e27\x0e31\x0e19\x0e2d\x0e31\x0e07\x0e04\x0e32\x0e23\x0e17\x0e35\x0e48" L" 31 " L"\x0e18\x0e31\x0e19\x0e27\x0e32\x0e04\x0e21" L" 1940"},
+        {{2024, 4, 2, 23, 0, 0, 0, 0}, L"23 " L"\x0e40\x0e21\x0e29\x0e32\x0e22\x0e19" L" 2567", L"\x0e27\x0e31\x0e19\x0e2d\x0e31\x0e07\x0e04\x0e32\x0e23\x0e17\x0e35\x0e48" L" 23 " L"\x0e40\x0e21\x0e29\x0e32\x0e22\x0e19" L" 2024"},
+    };
+    const LCID Thai = MAKELCID(MAKELANGID(LANG_THAI, SUBLANG_DEFAULT), SORT_DEFAULT);
+    DWORD Calendar = 0;
+    WCHAR Wide[128];
+    CHAR Ansi[128], ExpectedAnsi[128];
+    unsigned int i, j, Count = 0;
+    int Ret, Size, Encoded;
+    BOOL Enumerated;
+
+    GetLocaleInfoEx(L"th-TH", LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER,
+                    (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        for (j = 0; j < 4; ++j)
+        {
+            const DWORD Flags = DATE_LONGDATE | ((j & 1) ? DATE_USE_ALT_CALENDAR : 0) |
+                                ((j & 2) ? LOCALE_NOUSEROVERRIDE : 0);
+            PCWSTR Expected = (Flags & DATE_USE_ALT_CALENDAR) ? Cases[i].Gregorian : Cases[i].Buddhist;
+
+            if (Calendar != CAL_THAI && !(Flags & (DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE)))
+            {
+                skip("Thai calendar is customized.\n");
+                continue;
+            }
+            winetest_push_context("Thai long date %u, flags %#lx", i, Flags);
+            Size = GetDateFormatEx(L"th-TH", Flags, &Cases[i].Date, NULL, NULL, 0, NULL);
+            Ret = GetDateFormatEx(L"th-TH", Flags, &Cases[i].Date, NULL, Wide, ARRAYSIZE(Wide), NULL);
+            ok(Ret > 0 && Ret == Size && !wcscmp(Wide, Expected), "GetDateFormatEx returned %d, %s.\n",
+               Ret, wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+            Size = GetDateFormatW(Thai, Flags, &Cases[i].Date, NULL, NULL, 0);
+            Ret = GetDateFormatW(Thai, Flags, &Cases[i].Date, NULL, Wide, ARRAYSIZE(Wide));
+            ok(Ret > 0 && Ret == Size && !wcscmp(Wide, Expected), "GetDateFormatW returned %d, %s.\n",
+               Ret, wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+            Encoded = WideCharToMultiByte(874, 0, Expected, -1, ExpectedAnsi, ARRAYSIZE(ExpectedAnsi), NULL, NULL);
+            if (Encoded)
+            {
+                Size = GetDateFormatA(Thai, Flags, &Cases[i].Date, NULL, NULL, 0);
+                Ret = GetDateFormatA(Thai, Flags, &Cases[i].Date, NULL, Ansi, ARRAYSIZE(Ansi));
+                ok(Ret == Encoded && Ret == Size && !strcmp(Ansi, ExpectedAnsi), "GetDateFormatA returned %d, %s.\n",
+                   Ret, wine_dbgstr_a(Ret > 0 ? Ansi : NULL));
+            }
+            else
+                skip("Thai code page is unavailable.\n");
+            winetest_pop_context();
+        }
+    }
+
+    Ret = GetCalendarInfoEx(L"th-TH", CAL_THAI, NULL, CAL_SLONGDATE, Wide, ARRAYSIZE(Wide), NULL);
+    ok(Ret > 0 && !wcscmp(Wide, ThaiBuddhistLong), "Buddhist long date picture was %s.\n",
+       wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+    Ret = GetCalendarInfoEx(L"th-TH", CAL_GREGORIAN, NULL, CAL_SLONGDATE, Wide, ARRAYSIZE(Wide), NULL);
+    ok(Ret > 0 && !wcscmp(Wide, ThaiGregorianLong), "Gregorian long date picture was %s.\n",
+       wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+    Ret = GetLocaleInfoEx(L"th-TH", LOCALE_SDAYNAME2, Wide, ARRAYSIZE(Wide));
+    ok(Ret > 0 && !wcscmp(Wide, L"\x0e2d\x0e31\x0e07\x0e04\x0e32\x0e23"), "Thai Tuesday name was %s.\n", wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+
+    if (GetUserDefaultLCID() != Thai)
+    {
+        Enumerated = EnumDateFormatsExEx(CheckThaiLongPicture, L"th-TH", DATE_LONGDATE, (LPARAM)&Count);
+        ok(Enumerated && Count == 6, "EnumDateFormatsExEx returned %d with %u Thai long date pictures.\n", Enumerated, Count);
+    }
+}
+
 START_TEST(DateDefaultCalendar)
 {
     static const struct
@@ -301,6 +408,7 @@ START_TEST(DateDefaultCalendar)
         winetest_pop_context();
     }
 
+    TestThaiLongDates();
     TestLongDateOverride();
 }
 
@@ -441,54 +549,56 @@ START_TEST(DateJapaneseAlternate)
     static const struct
     {
         SYSTEMTIME Date;
-        const WCHAR *Prefix;
+        PCWSTR Gregorian, Alternate;
     }
     Cases[] =
     {
-        {{2019, 4, 2, 30, 0, 0, 0, 0}, L"\x5e73\x6210" L"31\x5e74"},
-        {{2024, 4, 2, 23, 0, 0, 0, 0}, L"\x4ee4\x548c" L"6\x5e74"},
+        {{2019, 4, 2, 30, 0, 0, 0, 0}, L"2019\x5e74" L"4\x6708" L"30\x65e5", L"\x5e73\x6210" L"31\x5e74" L"4\x6708" L"30\x65e5"},
+        {{2024, 4, 2, 23, 0, 0, 0, 0}, L"2024\x5e74" L"4\x6708" L"23\x65e5", L"\x4ee4\x548c" L"6\x5e74" L"4\x6708" L"23\x65e5"},
     };
     static const DWORD Flags[] =
     {
+        DATE_LONGDATE | LOCALE_NOUSEROVERRIDE,
         DATE_LONGDATE | DATE_USE_ALT_CALENDAR,
         DATE_LONGDATE | DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE,
     };
     const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
     WCHAR Buffer[128];
-    CHAR Ansi[128], AnsiPrefix[32];
+    CHAR Ansi[128], ExpectedAnsi[32];
     unsigned int i, j;
     int Size, Result;
 
     for (i = 0; i < ARRAYSIZE(Cases); ++i)
     {
-        Result = WideCharToMultiByte(932, 0, Cases[i].Prefix, -1, AnsiPrefix, ARRAYSIZE(AnsiPrefix), NULL, NULL);
-        ok(Result > 0, "Could not encode the Japanese era prefix.\n");
-        if (!Result)
-            continue;
-
         for (j = 0; j < ARRAYSIZE(Flags); ++j)
         {
-            winetest_push_context("Japanese alternate %u, flags %u", i, j);
+            PCWSTR Expected = (Flags[j] & DATE_USE_ALT_CALENDAR) ? Cases[i].Alternate : Cases[i].Gregorian;
+
+            Result = WideCharToMultiByte(932, 0, Expected, -1, ExpectedAnsi, ARRAYSIZE(ExpectedAnsi), NULL, NULL);
+            ok(Result > 0, "Could not encode the Japanese date.\n");
+            if (!Result)
+                continue;
+            winetest_push_context("Japanese long date %u, flags %#lx", i, Flags[j]);
             Size = GetDateFormatEx(L"ja-JP", Flags[j], &Cases[i].Date, NULL, NULL, 0, NULL);
             Result = GetDateFormatEx(L"ja-JP", Flags[j], &Cases[i].Date, NULL, Buffer, ARRAYSIZE(Buffer), NULL);
             ok(Result > 0 && Result == Size, "GetDateFormatEx returned %d, size query returned %d.\n", Result, Size);
             if (Result > 0)
-                ok(!wcsncmp(Buffer, Cases[i].Prefix, wcslen(Cases[i].Prefix)),
-                   "GetDateFormatEx got %s, expected prefix %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Cases[i].Prefix));
+                ok(!wcscmp(Buffer, Expected),
+                   "GetDateFormatEx got %s, expected %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Expected));
 
             Size = GetDateFormatW(Japanese, Flags[j], &Cases[i].Date, NULL, NULL, 0);
             Result = GetDateFormatW(Japanese, Flags[j], &Cases[i].Date, NULL, Buffer, ARRAYSIZE(Buffer));
             ok(Result > 0 && Result == Size, "GetDateFormatW returned %d, size query returned %d.\n", Result, Size);
             if (Result > 0)
-                ok(!wcsncmp(Buffer, Cases[i].Prefix, wcslen(Cases[i].Prefix)),
-                   "GetDateFormatW got %s, expected prefix %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Cases[i].Prefix));
+                ok(!wcscmp(Buffer, Expected),
+                   "GetDateFormatW got %s, expected %s.\n", wine_dbgstr_w(Buffer), wine_dbgstr_w(Expected));
 
             Size = GetDateFormatA(Japanese, Flags[j], &Cases[i].Date, NULL, NULL, 0);
             Result = GetDateFormatA(Japanese, Flags[j], &Cases[i].Date, NULL, Ansi, ARRAYSIZE(Ansi));
             ok(Result > 0 && Result == Size, "GetDateFormatA returned %d, size query returned %d.\n", Result, Size);
             if (Result > 0)
-                ok(!strncmp(Ansi, AnsiPrefix, strlen(AnsiPrefix)),
-                   "GetDateFormatA got %s, expected prefix %s.\n", wine_dbgstr_a(Ansi), wine_dbgstr_a(AnsiPrefix));
+                ok(!strcmp(Ansi, ExpectedAnsi),
+                   "GetDateFormatA got %s, expected %s.\n", wine_dbgstr_a(Ansi), wine_dbgstr_a(ExpectedAnsi));
             winetest_pop_context();
         }
     }
