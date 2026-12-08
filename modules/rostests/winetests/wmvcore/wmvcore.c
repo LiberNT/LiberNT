@@ -1792,6 +1792,23 @@ static void test_sync_reader_types(void)
     ok(got_audio, "No audio stream was enumerated.\n");
     ok(got_video, "No video stream was enumerated.\n");
 
+    stream_number = 0xdead;
+    hr = IWMSyncReader_GetStreamNumberForOutput(reader, 0, &stream_number);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    ok(stream_number == 2, "Got stream number %u.\n", stream_number);
+    stream_number = 0xdead;
+    hr = IWMSyncReader_GetStreamNumberForOutput(reader, 1, &stream_number);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    ok(stream_number == 1, "Got stream number %u.\n", stream_number);
+    stream_number = 0xdead;
+    hr = IWMSyncReader_GetStreamNumberForOutput(reader, 2, &stream_number);
+    ok(hr == E_INVALIDARG, "Got hr %#lx.\n", hr);
+    ok(stream_number == 0xdead, "Got stream number %u.\n", stream_number);
+    output_number = 0xdeadbeef;
+    hr = IWMSyncReader_GetOutputNumberForStream(reader, 3, &output_number);
+    ok(hr == NS_E_INVALID_REQUEST, "Got hr %#lx.\n", hr);
+    ok(output_number == 0xdeadbeef, "Got output number %lu.\n", output_number);
+
     count = 0xdeadbeef;
     hr = IWMSyncReader_GetOutputFormatCount(reader, 2, &count);
     ok(hr == E_INVALIDARG, "Got hr %#lx.\n", hr);

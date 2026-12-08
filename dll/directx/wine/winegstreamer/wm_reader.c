@@ -29,6 +29,7 @@ struct wm_stream
     struct wg_format format;
     WMT_STREAM_SELECTION selection;
     WORD index;
+    DWORD output;
     bool eos;
     bool read_compressed;
 
@@ -71,10 +72,42 @@ struct wm_reader
 
 static struct wm_stream *get_stream_by_output_number(struct wm_reader *reader, DWORD output)
 {
-    if (output < reader->stream_count)
-        return &reader->streams[output];
+    WORD i;
+
+    for (i = 0; i < reader->stream_count; ++i)
+    {
+        if (reader->streams[i].output == output)
+            return &reader->streams[i];
+    }
     WARN("Invalid output number %lu.\n", output);
     return NULL;
+}
+
+static HRESULT get_connection_name(WORD stream_number, WCHAR *name, WORD *len)
+{
+    WCHAR buffer[6];
+    WORD size;
+
+    if (!len)
+        return E_INVALIDARG;
+
+    /* FIXME: the name is the stream number; connection names stored in the ASF header are not read. */
+    size = swprintf(buffer, ARRAY_SIZE(buffer), L"%u", stream_number) + 1;
+    assert(size > 1 && size <= ARRAY_SIZE(buffer));
+
+    if (!name)
+    {
+        *len = size;
+        return S_OK;
+    }
+    if (*len < size)
+    {
+        *len = size;
+        return ASF_E_BUFFERTOOSMALL;
+    }
+    memcpy(name, buffer, size * sizeof(WCHAR));
+    *len = size;
+    return S_OK;
 }
 
 struct output_props
@@ -83,6 +116,7 @@ struct output_props
     LONG refcount;
 
     AM_MEDIA_TYPE mt;
+    WORD stream_number;
 };
 
 static inline struct output_props *impl_from_IWMOutputMediaProps(IWMOutputMediaProps *iface)
@@ -187,8 +221,11 @@ static HRESULT WINAPI output_props_GetStreamGroupName(IWMOutputMediaProps *iface
 
 static HRESULT WINAPI output_props_GetConnectionName(IWMOutputMediaProps *iface, WCHAR *name, WORD *len)
 {
-    FIXME("iface %p, name %p, len %p, stub!\n", iface, name, len);
-    return E_NOTIMPL;
+    struct output_props *props = impl_from_IWMOutputMediaProps(iface);
+
+    TRACE("iface %p, name %p, len %p.\n", iface, name, len);
+
+    return get_connection_name(props->stream_number, name, len);
 }
 
 static const struct IWMOutputMediaPropsVtbl output_props_vtbl =
@@ -211,14 +248,17 @@ static struct output_props *unsafe_impl_from_IWMOutputMediaProps(IWMOutputMediaP
     return impl_from_IWMOutputMediaProps(iface);
 }
 
-static IWMOutputMediaProps *output_props_create(const struct wg_format *format)
+static IWMOutputMediaProps *output_props_create(const struct wg_format *format, WORD stream_number)
 {
     struct output_props *object;
+
+    assert(stream_number);
 
     if (!(object = calloc(1, sizeof(*object))))
         return NULL;
     object->IWMOutputMediaProps_iface.lpVtbl = &output_props_vtbl;
     object->refcount = 1;
+    object->stream_number = stream_number;
 
     if (!amt_from_wg_format(&object->mt, format, true))
     {
@@ -463,8 +503,11 @@ static HRESULT WINAPI stream_config_SetStreamName(IWMStreamConfig *iface, const 
 
 static HRESULT WINAPI stream_config_GetConnectionName(IWMStreamConfig *iface, WCHAR *name, WORD *len)
 {
-    FIXME("iface %p, name %p, len %p, stub!\n", iface, name, len);
-    return E_NOTIMPL;
+    struct stream_config *config = impl_from_IWMStreamConfig(iface);
+
+    TRACE("config %p, name %p, len %p.\n", config, name, len);
+
+    return get_connection_name(config->stream->index + 1, name, len);
 }
 
 static HRESULT WINAPI stream_config_SetConnectionName(IWMStreamConfig *iface, const WCHAR *name)
@@ -1528,6 +1571,63 @@ static void release_stream_allocators(struct wm_reader *reader)
     }
 }
 
+static DWORD wm_stream_get_output_order_key(struct wm_stream *stream)
+{
+    struct wg_format codec_format;
+
+    if (stream->format.major_type != WG_MAJOR_TYPE_AUDIO)
+        return 0;
+
+    wg_parser_stream_get_codec_format(stream->wg_stream, &codec_format);
+    if (codec_format.major_type == WG_MAJOR_TYPE_AUDIO_WMA)
+        return codec_format.u.audio.bitrate;
+    return 0;
+}
+
+static void wm_reader_assign_outputs(struct wm_reader *reader)
+{
+    DWORD output = 0;
+    unsigned int pass;
+    WORD i;
+
+    for (i = 0; i < reader->stream_count; ++i)
+        reader->streams[i].output = ~0u;
+
+    /* TODO: streams listed in the stream prioritization object take the first outputs, in its order. */
+    /* TODO: streams of one mutual exclusion take a single output. */
+    /* FIXME: non-audio streams keep stream number order; their bitrate key is not read from the header. */
+    for (pass = 0; pass < 2; ++pass)
+    {
+        for (;;)
+        {
+            struct wm_stream *best = NULL;
+            DWORD best_key = 0;
+
+            for (i = 0; i < reader->stream_count; ++i)
+            {
+                struct wm_stream *stream = &reader->streams[i];
+                bool audio = stream->format.major_type == WG_MAJOR_TYPE_AUDIO;
+                DWORD key;
+
+                if (stream->output != ~0u || audio != !pass)
+                    continue;
+                key = wm_stream_get_output_order_key(stream);
+                if (!best || key < best_key)
+                {
+                    best = stream;
+                    best_key = key;
+                }
+            }
+
+            if (!best)
+                break;
+            best->output = output++;
+        }
+    }
+
+    assert(output == reader->stream_count);
+}
+
 static HRESULT init_stream(struct wm_reader *reader)
 {
     wg_parser_t wg_parser;
@@ -1602,6 +1702,8 @@ static HRESULT init_stream(struct wm_reader *reader)
         }
         wg_parser_stream_enable(stream->wg_stream, &stream->format);
     }
+
+    wm_reader_assign_outputs(reader);
 
     /* We probably discarded events because streams weren't enabled yet.
      * Now that they're all enabled seek back to the start again. */
@@ -1794,7 +1896,7 @@ static HRESULT wm_stream_allocate_sample(struct wm_stream *stream, DWORD size, I
     struct buffer *buffer;
 
     if (!stream->read_compressed && stream->output_allocator)
-        return IWMReaderAllocatorEx_AllocateForOutputEx(stream->output_allocator, stream->index,
+        return IWMReaderAllocatorEx_AllocateForOutputEx(stream->output_allocator, stream->output,
                 size, sample, 0, 0, 0, NULL);
 
     if (stream->read_compressed && stream->stream_allocator)
@@ -2131,7 +2233,12 @@ static HRESULT WINAPI reader_GetNextSample(IWMSyncReader2 *iface,
         stream->eos = true;
 
     if (output_number && hr == S_OK)
-        *output_number = stream_number - 1;
+    {
+        struct wm_stream *sample_stream = wm_reader_get_stream_by_stream_number(reader, stream_number);
+
+        assert(sample_stream);
+        *output_number = sample_stream->output;
+    }
     if (ret_stream_number && (hr == S_OK || stream_number))
         *ret_stream_number = stream_number;
 
@@ -2159,6 +2266,7 @@ static HRESULT WINAPI reader_GetOutputFormat(IWMSyncReader2 *iface,
     struct wm_reader *reader = impl_from_IWMSyncReader2(iface);
     struct wm_stream *stream;
     struct wg_format format;
+    WORD stream_number;
 
     TRACE("reader %p, output %lu, index %lu, props %p.\n", reader, output, index, props);
 
@@ -2209,9 +2317,11 @@ static HRESULT WINAPI reader_GetOutputFormat(IWMSyncReader2 *iface,
             break;
     }
 
+    stream_number = stream->index + 1;
+
     LeaveCriticalSection(&reader->cs);
 
-    *props = output_props_create(&format);
+    *props = output_props_create(&format, stream_number);
     return *props ? S_OK : E_OUTOFMEMORY;
 }
 
@@ -2263,9 +2373,24 @@ static HRESULT WINAPI reader_GetOutputNumberForStream(IWMSyncReader2 *iface,
 {
     struct wm_reader *reader = impl_from_IWMSyncReader2(iface);
 
+    struct wm_stream *stream;
+
     TRACE("reader %p, stream_number %u, output %p.\n", reader, stream_number, output);
 
-    *output = stream_number - 1;
+    if (!output)
+        return E_INVALIDARG;
+
+    EnterCriticalSection(&reader->cs);
+
+    if (!(stream = wm_reader_get_stream_by_stream_number(reader, stream_number)))
+    {
+        LeaveCriticalSection(&reader->cs);
+        return NS_E_INVALID_REQUEST;
+    }
+
+    *output = stream->output;
+
+    LeaveCriticalSection(&reader->cs);
     return S_OK;
 }
 
@@ -2285,7 +2410,7 @@ static HRESULT WINAPI reader_GetOutputProps(IWMSyncReader2 *iface,
         return E_INVALIDARG;
     }
 
-    *props = output_props_create(&stream->format);
+    *props = output_props_create(&stream->format, stream->index + 1);
     LeaveCriticalSection(&reader->cs);
     return *props ? S_OK : E_OUTOFMEMORY;
 }
@@ -2324,9 +2449,24 @@ static HRESULT WINAPI reader_GetStreamNumberForOutput(IWMSyncReader2 *iface,
 {
     struct wm_reader *reader = impl_from_IWMSyncReader2(iface);
 
+    struct wm_stream *stream;
+
     TRACE("reader %p, output %lu, stream_number %p.\n", reader, output, stream_number);
 
-    *stream_number = output + 1;
+    if (!stream_number)
+        return E_INVALIDARG;
+
+    EnterCriticalSection(&reader->cs);
+
+    if (!(stream = get_stream_by_output_number(reader, output)))
+    {
+        LeaveCriticalSection(&reader->cs);
+        return E_INVALIDARG;
+    }
+
+    *stream_number = stream->index + 1;
+
+    LeaveCriticalSection(&reader->cs);
     return S_OK;
 }
 
@@ -2752,7 +2892,6 @@ static HRESULT WINAPI reader_GetAllocateForOutput(IWMSyncReader2 *iface, DWORD o
         return E_INVALIDARG;
     }
 
-    stream = reader->streams + output;
     if ((*allocator = stream->output_allocator))
         IWMReaderAllocatorEx_AddRef(*allocator);
 
