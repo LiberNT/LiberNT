@@ -2161,6 +2161,16 @@ static CRITICAL_SECTION client_thread_cs = { &client_thread_cs_debug, -1, 0, 0, 
 #define WM_UIA_CLIENT_GET_NODE_PROV (WM_USER + 1)
 #define WM_UIA_CLIENT_THREAD_STOP (WM_USER + 2)
 static HRESULT create_wine_uia_nested_node_provider(struct uia_node *node, LRESULT lr, BOOL unwrap);
+#ifdef __REACTOS__
+#define WM_UIA_CLIENT_GET_HWND_OVERRIDE (WM_USER + 3)
+struct uia_get_hwnd_override_args {
+    LRESULT lr;
+    BOOL unwrap;
+    HWND hwnd;
+    IRawElementProviderSimple *override;
+};
+static void uia_client_get_hwnd_override(struct uia_get_hwnd_override_args *args);
+#endif
 static LRESULT CALLBACK uia_client_thread_msg_proc(HWND hwnd, UINT msg, WPARAM wparam,
         LPARAM lparam)
 {
@@ -2171,6 +2181,12 @@ static LRESULT CALLBACK uia_client_thread_msg_proc(HWND hwnd, UINT msg, WPARAM w
         struct uia_get_node_prov_args *args = (struct uia_get_node_prov_args *)wparam;
         return create_wine_uia_nested_node_provider((struct uia_node *)lparam, args->lr, args->unwrap);
     }
+
+#ifdef __REACTOS__
+    case WM_UIA_CLIENT_GET_HWND_OVERRIDE:
+        uia_client_get_hwnd_override((struct uia_get_hwnd_override_args *)wparam);
+        return 0;
+#endif
 
     default:
         break;
@@ -3253,9 +3269,117 @@ exit:
     return hr;
 }
 
+#ifdef __REACTOS__
+static IRawElementProviderSimple *uia_get_clientside_elprov(HWND hwnd, int prov_type)
+{
+    IRawElementProviderSimple *elprov = NULL;
+    LONG lbound, elems;
+    IUnknown *unk;
+    SAFEARRAY *sa;
+    VARTYPE vt;
+
+    if (!(sa = uia_provider_callback(hwnd, prov_type)))
+        return NULL;
+
+    if (SUCCEEDED(SafeArrayGetVartype(sa, &vt)) && vt == VT_UNKNOWN &&
+            SUCCEEDED(get_safearray_bounds(sa, &lbound, &elems)) && elems == 1 &&
+            SUCCEEDED(SafeArrayGetElement(sa, &lbound, &unk)))
+    {
+        if (FAILED(IUnknown_QueryInterface(unk, &IID_IRawElementProviderSimple, (void **)&elprov)))
+            elprov = NULL;
+        IUnknown_Release(unk);
+    }
+
+    SafeArrayDestroy(sa);
+    return elprov;
+}
+
+static IRawElementProviderSimple *uia_get_hwnd_override(IRawElementProviderSimple *elprov, HWND hwnd)
+{
+    IRawElementProviderSimple *override = NULL;
+    IRawElementProviderHwndOverride *hwnd_override;
+
+    if (FAILED(IRawElementProviderSimple_QueryInterface(elprov, &IID_IRawElementProviderHwndOverride,
+            (void **)&hwnd_override)) || !hwnd_override)
+        return NULL;
+
+    if (FAILED(IRawElementProviderHwndOverride_GetOverrideProviderForHwnd(hwnd_override, hwnd, &override)))
+        override = NULL;
+    IRawElementProviderHwndOverride_Release(hwnd_override);
+    return override;
+}
+
+static void uia_client_get_hwnd_override(struct uia_get_hwnd_override_args *args)
+{
+    IWineUiaNode *nested_node;
+    struct uia_node *node_data;
+    IWineUiaProvider *prov;
+
+    if (SUCCEEDED(ObjectFromLresult(args->lr, &IID_IWineUiaNode, 0, (void **)&nested_node)))
+    {
+        node_data = args->unwrap ? unsafe_impl_from_IWineUiaNode(nested_node) : NULL;
+        if (node_data && node_data->prov_count)
+        {
+            prov = node_data->prov[get_node_provider_type_at_idx(node_data, 0)];
+            if (!is_nested_node_provider(prov))
+                args->override = uia_get_hwnd_override(impl_from_IWineUiaProvider(prov)->elprov, args->hwnd);
+        }
+        /* TODO: ask a parent provider that lives in another thread or process for its HWND override */
+        IWineUiaNode_Release(nested_node);
+    }
+    uia_stop_client_thread();
+}
+
+/* The providers of the parent window can supply an override provider for a child window. */
+static HRESULT uia_get_override_provider_for_hwnd(struct uia_node *node)
+{
+    struct uia_get_hwnd_override_args args = { 0 };
+    IRawElementProviderSimple *proxy;
+    HWND parent;
+    HRESULT hr;
+
+    if (node->prov[PROV_TYPE_OVERRIDE] || node->ignore_clientside_hwnd_provs)
+        return S_OK;
+
+    parent = GetAncestor(node->hwnd, GA_PARENT);
+    if (!parent)
+        return S_OK;
+
+    args.hwnd = node->hwnd;
+    if (uia_start_client_thread())
+    {
+        args.lr = SendMessageW(parent, WM_GETOBJECT, 0, UiaRootObjectId);
+        if (args.lr)
+        {
+            args.unwrap = GetCurrentThreadId() == GetWindowThreadProcessId(parent, NULL);
+            SendMessageW(client_thread.hwnd, WM_UIA_CLIENT_GET_HWND_OVERRIDE, (WPARAM)&args, 0);
+        }
+        else
+            uia_stop_client_thread();
+    }
+
+    /* The default proxies do not override the providers of child windows. */
+    if (!args.override && uia_provider_callback != default_uia_provider_callback &&
+            (proxy = uia_get_clientside_elprov(parent, ProviderType_Proxy)))
+    {
+        args.override = uia_get_hwnd_override(proxy, node->hwnd);
+        IRawElementProviderSimple_Release(proxy);
+    }
+
+    if (!args.override)
+        return S_OK;
+
+    hr = create_wine_uia_provider(node, args.override, PROV_TYPE_OVERRIDE);
+    IRawElementProviderSimple_Release(args.override);
+    return hr;
+}
+
+#endif
 static HRESULT uia_get_providers_for_hwnd(struct uia_node *node)
 {
+#ifndef __REACTOS__
     static BOOL fixme_once;
+#endif
     HRESULT hr;
 
     hr = uia_get_provider_from_hwnd(node);
@@ -3269,8 +3393,14 @@ static HRESULT uia_get_providers_for_hwnd(struct uia_node *node)
             return hr;
     }
 
+#ifdef __REACTOS__
+    hr = uia_get_override_provider_for_hwnd(node);
+    if (FAILED(hr))
+        return hr;
+#else
     if (!node->prov[PROV_TYPE_OVERRIDE] && !fixme_once++)
         FIXME("Override provider callback currently unimplemented.\n");
+#endif
 
     if (!node->prov[PROV_TYPE_NONCLIENT])
     {
