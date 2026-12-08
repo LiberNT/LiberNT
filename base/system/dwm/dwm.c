@@ -1144,10 +1144,21 @@ DwmComposeLoop(HANDLE hStopEvent)
             BOOL newDxFrame = DwmHasNewDxFrame(wins, hdr->Count);
             DWORD sinceCompose = GetTickCount() - occludedComposeLast;
 
-            /* An occluded output still consumes frames and completes commits; a waiting Direct3D client is served at once, other updates once per refresh period. */
+            /* An occluded output composes readers and commits at once and other updates once per refresh period; the fetch has already consumed a Direct3D frame. */
             forceFull = TRUE;
-            if (!newDxFrame && screenRead == 0 && sinceCompose < DWM_OCCLUDED_FRAME_MS)
-                Sleep(DWM_OCCLUDED_FRAME_MS - sinceCompose);
+            if (screenRead == 0 && (screenMirrorNeeded == 0 || screenMirrorPrimed) &&
+                !dcompChanged && !hdr->DCompPending)
+            {
+                if (newDxFrame)
+                {
+                    for (i = 0; i < hdr->Count; ++i)
+                        DwmDxAcknowledgeSurface(&wins[i]);
+                    NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
+                    continue;
+                }
+                if (sinceCompose < DWM_OCCLUDED_FRAME_MS)
+                    Sleep(DWM_OCCLUDED_FRAME_MS - sinceCompose);
+            }
             occludedComposeLast = GetTickCount();
         }
         if (hdr->Dirty == 0 && !hdr->DCompPending && !dcompChanged && !dcompAnimating &&
