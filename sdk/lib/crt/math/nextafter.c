@@ -30,12 +30,18 @@ double nextafter(double x, double y)
 		ux.i--;
 	else
 		ux.i++;
+	if (ax != 0 && ax < 0x0010000000000000ULL)
+		FORCE_EVAL(fp_barrier(x) * fp_barrier(0x1p1022));
 	e = ux.i >> 52 & 0x7ff;
 	/* raise overflow if ux.f is infinite and x is finite */
-	if (e == 0x7ff)
+	if (e == 0x7ff) {
+		errno = ERANGE;
 		FORCE_EVAL(x+x);
+	}
 	/* raise underflow if ux.f is subnormal or zero */
-	if (e == 0)
-		FORCE_EVAL(x*x + ux.f*ux.f);
+	if (e == 0) {
+		errno = ERANGE;
+		FORCE_EVAL(fp_barrier(DBL_MIN) * fp_barrier(DBL_MIN));
+	}
 	return ux.f;
 }
