@@ -566,7 +566,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   LANGID calendar_language = LANGIDFROMLCID(calendar_lcid);
   BOOL malaysian_hijri_locale = calendar_language == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA) ||
                                calendar_language == MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA);
-  BOOL hijri_date = FALSE;
+  BOOL hijri_date;
   BOOL japanese_era;
   PCJAPANESE_ERA era = NULL;
   DWORD calendar = 0, korean_year_offset = 0;
@@ -620,13 +620,12 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       if (korean_locale)
         calendar = optional_calendar == CAL_KOREA ? CAL_KOREA : CAL_GREGORIAN;
       else if (optional_calendar == CAL_HIJRI)
-      {
         calendar = CAL_HIJRI;
-        hijri_date = TRUE;
-      }
     }
     SetLastError(error);
   }
+
+  hijri_date = malaysian_hijri_locale && calendar == CAL_HIJRI;
 
   if (calendar == CAL_KOREA)
   {
@@ -646,7 +645,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
     if ((dwFlags & DATE_USE_ALT_CALENDAR) && IS_LCID_JAPANESE(calendar_lcid))
       picture_calendar = CAL_JAPAN;
-    else if (hijri_date)
+    else if (hijri_date && (dwFlags & DATE_USE_ALT_CALENDAR))
       picture_calendar = CAL_HIJRI;
     else if (calendar == CAL_KOREA && ((dwFlags & (DATE_USE_ALT_CALENDAR | LOCALE_NOUSEROVERRIDE)) ||
                                        calendar_lcid != GetUserDefaultLCID()))

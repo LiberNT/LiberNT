@@ -2032,6 +2032,57 @@ static void TestMalaysianGregorianPictures(void)
     }
 }
 
+static void TestUserSelectedMalaysianHijri(void)
+{
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    static const WCHAR Picture[] = L"yyyy'-Probe-'MM'-'dd";
+    static const WCHAR Expected[] = L"1445-Probe-09-29";
+    LCID User = GetUserDefaultLCID();
+    const WCHAR *Gregorian;
+    WCHAR Calendar[12], Saved[80], Value[80];
+    INT Size;
+    BOOL Set;
+
+    if (User == MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA), SORT_DEFAULT))
+        Gregorian = L"7/4/2024";
+    else if (User == MAKELCID(MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA), SORT_DEFAULT))
+        Gregorian = L"7/04/2024";
+    else
+        return;
+
+    Size = GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, Calendar, ARRAYSIZE(Calendar));
+    ok(Size > 0, "Could not save the user calendar.\n");
+    if (!Size)
+        return;
+    Size = GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Saved, ARRAYSIZE(Saved));
+    ok(Size > 0, "Could not save the user short date picture.\n");
+    if (!Size)
+        return;
+
+    Set = SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, L"6");
+    ok(Set, "Could not select the Hijri calendar, error %lu.\n", GetLastError());
+    if (!Set)
+        return;
+    Set = SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Picture);
+    ok(Set, "Could not set the user short date picture, error %lu.\n", GetLastError());
+    if (Set)
+    {
+        Size = GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &Date, NULL,
+                               Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(Expected) && !wcscmp(Value, Expected),
+           "Selected Hijri date returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatW(User, DATE_SHORTDATE, &Date, NULL, Value, ARRAYSIZE(Value));
+        ok(Size == ARRAYSIZE(Expected) && !wcscmp(Value, Expected),
+           "Selected Hijri GetDateFormatW returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE | LOCALE_NOUSEROVERRIDE,
+                               &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Gregorian) + 1 && !wcscmp(Value, Gregorian),
+           "Gregorian date without overrides returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE, Calendar), "Could not restore the user calendar.\n");
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Saved), "Could not restore the user short date picture.\n");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2094,6 +2145,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestUserSelectedMalaysianHijri();
     TestMalaysianGregorianPictures();
     TestThirteenthCalendarMonthEnumeration();
     TestMalayHijriFormatting();
