@@ -358,9 +358,12 @@ UMPD_bCallSurface(
         return FALSE;
 
     pkt->so = *pso;
-    /* TODO: map the surface bits into the driver's process instead of hiding them */
-    pkt->so.pvBits = NULL;
-    pkt->so.pvScan0 = NULL;
+    if (!(pso->fjBitmap & BMF_USERMEM))
+    {
+        /* TODO: map the bits of a kernel-memory surface into the driver's process */
+        pkt->so.pvBits = NULL;
+        pkt->so.pvScan0 = NULL;
+    }
     pkt->dwJobId = dwJobId;
     pkt->fl = fl;
     UMPD_vCopyName(pkt->wszDocName, pwszDocName);
@@ -601,8 +604,9 @@ NtGdiEngCreateBitmap(
 {
     PSURFACE psurf;
     HBITMAP hbmp;
-
-    UNREFERENCED_PARAMETER(lWidth);
+    HANDLE hSecure;
+    PVOID pvUserBits;
+    ULONG cjMinWidth, cjWidth, cjBits;
 
     if (pvBits)
     {
@@ -611,9 +615,36 @@ NtGdiEngCreateBitmap(
         return NULL;
     }
 
-    if (sizl.cx <= 0 || sizl.cy <= 0 || iFormat < BMF_1BPP || iFormat > BMF_32BPP)
+    if (sizl.cx <= 0 || sizl.cy <= 0 || iFormat < BMF_1BPP || iFormat > BMF_32BPP ||
+        !NT_SUCCESS(RtlULongMult((ULONG)sizl.cx, gajBitsPerFormat[iFormat], &cjMinWidth)) ||
+        !NT_SUCCESS(RtlULongAdd(cjMinWidth, 31, &cjMinWidth)))
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    cjMinWidth = (cjMinWidth & ~31UL) / 8;
+    cjWidth = lWidth ? (ULONG)lWidth : cjMinWidth;
+    if (lWidth < 0 || cjWidth < cjMinWidth || (cjWidth & 3) ||
+        !NT_SUCCESS(RtlULongMult(cjWidth, (ULONG)sizl.cy, &cjBits)))
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    /* The driver runs in this process and reads the page through pvBits */
+    pvUserBits = EngAllocUserMem(cjBits, GDITAG_UMPD);
+    if (!pvUserBits)
+    {
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+
+    hSecure = EngSecureMem(pvUserBits, cjBits);
+    if (!hSecure)
+    {
+        EngFreeUserMem(pvUserBits);
+        EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
 
@@ -621,16 +652,21 @@ NtGdiEngCreateBitmap(
                                  sizl.cx,
                                  sizl.cy,
                                  iFormat,
-                                 fl & (BMF_TOPDOWN | BMF_NOZEROINIT),
-                                 0,
-                                 0,
-                                 NULL);
+                                 (fl & BMF_TOPDOWN) | BMF_USERMEM | BMF_NOZEROINIT,
+                                 cjWidth,
+                                 cjBits,
+                                 pvUserBits);
     if (!psurf)
     {
+        EngUnsecureMem(hSecure);
+        EngFreeUserMem(pvUserBits);
         EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
 
+    ASSERT(psurf->SurfObj.pvBits == pvUserBits);
+    ASSERT(psurf->SurfObj.cjBits == cjBits);
+    psurf->hSecure = hSecure;
     hbmp = (HBITMAP)psurf->SurfObj.hsurf;
     psurf->flags = API_BITMAP;
     GDIOBJ_vSetObjectOwner(&psurf->BaseObject, GDI_OBJ_HMGR_POWNED);
