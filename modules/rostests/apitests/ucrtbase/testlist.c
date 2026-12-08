@@ -291,6 +291,7 @@ extern void func__ismbbtrail_l(void);
 extern void func_difftime64(void);
 extern void func_time_mktime64(void);
 extern void func_time_mktime_zone(void);
+extern void func_time_mktime32_invalid(void);
 extern void func_time_format(void);
 extern void func_trunc(void);
 extern void func__wcreate_locale(void);
@@ -623,6 +624,7 @@ const struct test winetest_testlist[] =
     { "difftime64", func_difftime64 },
     { "time_mktime64", func_time_mktime64 },
     { "time_mktime_zone", func_time_mktime_zone },
+    { "time_mktime32_invalid", func_time_mktime32_invalid },
     { "time_format", func_time_format },
     { "trunc", func_trunc },
     { "_wcreate_locale", func__wcreate_locale },
