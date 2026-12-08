@@ -279,6 +279,123 @@ static void test_advise(void)
     CloseHandle(semaphore);
 }
 
+static DWORD hook_thread_id;
+static HANDLE hook_advise_thread;
+static HANDLE (WINAPI *real_CreateThread)(SECURITY_ATTRIBUTES *, SIZE_T, LPTHREAD_START_ROUTINE, void *, DWORD, DWORD *);
+static DWORD (WINAPI *real_WaitForSingleObject)(HANDLE, DWORD);
+
+static HANDLE WINAPI hook_CreateThread(SECURITY_ATTRIBUTES *attr, SIZE_T stack, LPTHREAD_START_ROUTINE start,
+        void *param, DWORD flags, DWORD *id)
+{
+    HANDLE thread;
+
+    if (GetCurrentThreadId() != hook_thread_id || hook_advise_thread)
+        return real_CreateThread(attr, stack, start, param, flags, id);
+
+    thread = real_CreateThread(attr, stack, start, param, flags | CREATE_SUSPENDED, id);
+    hook_advise_thread = thread;
+    return thread;
+}
+
+static DWORD WINAPI hook_WaitForSingleObject(HANDLE handle, DWORD timeout)
+{
+    if (GetCurrentThreadId() == hook_thread_id && handle && handle == hook_advise_thread)
+    {
+        hook_advise_thread = NULL;
+        ResumeThread(handle);
+    }
+    return real_WaitForSingleObject(handle, timeout);
+}
+
+static void *patch_import(HMODULE module, const char *name, void *func)
+{
+    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)((char *)module + ((IMAGE_DOS_HEADER *)module)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY *dir = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    IMAGE_IMPORT_DESCRIPTOR *desc;
+
+    if (!dir->VirtualAddress)
+        return NULL;
+
+    for (desc = (IMAGE_IMPORT_DESCRIPTOR *)((char *)module + dir->VirtualAddress); desc->Name; ++desc)
+    {
+        IMAGE_THUNK_DATA *names, *thunks;
+
+        if (!desc->OriginalFirstThunk)
+            continue;
+        names = (IMAGE_THUNK_DATA *)((char *)module + desc->OriginalFirstThunk);
+        thunks = (IMAGE_THUNK_DATA *)((char *)module + desc->FirstThunk);
+        for (; names->u1.AddressOfData; ++names, ++thunks)
+        {
+            const IMAGE_IMPORT_BY_NAME *import;
+            DWORD old_protect;
+            void *old;
+
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal))
+                continue;
+            import = (const IMAGE_IMPORT_BY_NAME *)((char *)module + names->u1.AddressOfData);
+            if (strcmp((const char *)import->Name, name))
+                continue;
+
+            VirtualProtect(&thunks->u1.Function, sizeof(thunks->u1.Function), PAGE_READWRITE, &old_protect);
+            old = (void *)thunks->u1.Function;
+            thunks->u1.Function = (ULONG_PTR)func;
+            VirtualProtect(&thunks->u1.Function, sizeof(thunks->u1.Function), old_protect, &old_protect);
+            return old;
+        }
+    }
+    return NULL;
+}
+
+static void test_release_before_thread_start(void)
+{
+    IReferenceClock *clock = create_system_clock();
+    HMODULE quartz = GetModuleHandleA("quartz.dll");
+    REFERENCE_TIME current;
+    DWORD_PTR cookie;
+    HANDLE event;
+    HRESULT hr;
+    ULONG ref;
+
+    real_CreateThread = patch_import(quartz, "CreateThread", hook_CreateThread);
+    real_WaitForSingleObject = patch_import(quartz, "WaitForSingleObject", hook_WaitForSingleObject);
+    if (!real_CreateThread || !real_WaitForSingleObject)
+    {
+        skip("quartz does not import CreateThread and WaitForSingleObject.\n");
+        if (real_CreateThread)
+            patch_import(quartz, "CreateThread", real_CreateThread);
+        if (real_WaitForSingleObject)
+            patch_import(quartz, "WaitForSingleObject", real_WaitForSingleObject);
+        IReferenceClock_Release(clock);
+        return;
+    }
+
+    event = CreateEventA(NULL, TRUE, FALSE, NULL);
+    hook_thread_id = GetCurrentThreadId();
+
+    hr = IReferenceClock_GetTime(clock, &current);
+    ok(SUCCEEDED(hr), "Got hr %#lx.\n", hr);
+    hr = IReferenceClock_AdviseTime(clock, current, (REFERENCE_TIME)1000000 * 10000, (HEVENT)event, &cookie);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    ok(!!hook_advise_thread, "Expected the clock to create a thread.\n");
+    hr = IReferenceClock_Unadvise(clock, cookie);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+
+    ref = IReferenceClock_Release(clock);
+    ok(!ref, "Got outstanding refcount %ld.\n", ref);
+    ok(!hook_advise_thread, "Expected the clock to wait for its thread.\n");
+
+    hook_thread_id = 0;
+    if (hook_advise_thread)
+    {
+        ResumeThread(hook_advise_thread);
+        hook_advise_thread = NULL;
+    }
+    patch_import(quartz, "CreateThread", real_CreateThread);
+    patch_import(quartz, "WaitForSingleObject", real_WaitForSingleObject);
+    ok(WaitForSingleObject(event, 0) == WAIT_TIMEOUT, "Event should not be signaled.\n");
+    CloseHandle(event);
+}
+
 START_TEST(systemclock)
 {
     CoInitialize(NULL);
@@ -287,6 +404,7 @@ START_TEST(systemclock)
     test_aggregation();
     test_get_time();
     test_advise();
+    test_release_before_thread_start();
 
     CoUninitialize();
 }
