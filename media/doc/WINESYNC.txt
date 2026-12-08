@@ -198,7 +198,7 @@ dll/win32/dbghelp             # Synced to Wine-11.14
 dll/win32/dciman32            # Synced to Wine-11.14
 dll/win32/dispex              # Synced to Wine-11.14
 dll/win32/dwmapi              # Synced to Wine-11.14
-dll/win32/dxva2               # Synced to Wine-11.14
+dll/win32/dxva2               # Synced to Wine-11.23
 dll/win32/evr                 # Synced to Wine-11.14
 dll/win32/faultrep            # Synced to Wine-11.14
 dll/win32/feclient            # Synced to Wine-11.14
@@ -233,17 +233,17 @@ dll/win32/mciqtz32            # Forked from Wine-11.14
 dll/win32/mciseq              # Synced to Wine-11.14
 dll/win32/mciwave             # Forked from Wine-11.14
 dll/win32/mgmtapi             # Synced to Wine-11.14
-dll/win32/mf                  # Synced to Wine-11.14
+dll/win32/mf                  # Synced to Wine-11.23
 dll/win32/mf3216              # Synced to Wine-11.14
-dll/win32/mfasfsrcsnk         # Synced to Wine-11.14
+dll/win32/mfasfsrcsnk         # Synced to Wine-11.23
 dll/win32/mferror             # Synced to Wine-11.14
 dll/win32/mfh264enc           # Synced to Wine-11.14
-dll/win32/mfmediaengine       # Synced to Wine-11.14
-dll/win32/mfmp4srcsnk         # Synced to Wine-11.14
-dll/win32/mfplat              # Synced to Wine-11.14
-dll/win32/mfplay              # Synced to Wine-11.14
-dll/win32/mfreadwrite         # Synced to Wine-11.14
-dll/win32/mfsrcsnk            # Synced to Wine-11.14
+dll/win32/mfmediaengine       # Synced to Wine-11.23
+dll/win32/mfmp4srcsnk         # Synced to Wine-11.23
+dll/win32/mfplat              # Synced to Wine-11.23
+dll/win32/mfplay              # Synced to Wine-11.23
+dll/win32/mfreadwrite         # Synced to Wine-11.23
+dll/win32/mfsrcsnk            # Synced to Wine-11.23
 dll/win32/mlang               # Synced to Wine-11.14
 dll/win32/mmdevapi            # Synced to Wine-11.14
 dll/win32/mpr                 # Synced to Wine-11.14
@@ -345,7 +345,7 @@ dll/win32/rometadata          # Synced to Wine-11.14
 dll/win32/rpcrt4              # Synced to Wine-11.14
 dll/win32/rsabase             # Synced to Wine-11.14
 dll/win32/rsaenh              # Synced to Wine-11.14
-dll/win32/rtworkq             # Synced to Wine-11.14
+dll/win32/rtworkq             # Synced to Wine-11.23
 dll/win32/sapi                # Synced to Wine-11.14 (LiberNT drops the empty Wine default voice token)
 dll/win32/sccbase             # Synced to Wine-11.14
 dll/win32/schannel            # Synced to Wine-11.14
@@ -436,7 +436,7 @@ dll/win32/winscard            # Synced to Wine-11.14
 dll/win32/wintrust            # Synced to Wine-11.14
 dll/win32/winusb              # Synced to Wine-11.14
 dll/win32/wintypes            # Synced to Wine-11.14
-dll/win32/winedmo             # Synced to Wine-11.14 (ReactOS native FFmpeg backend)
+dll/win32/winedmo             # Synced to Wine-11.23 (ReactOS native FFmpeg backend)
 dll/win32/wldap32             # Synced to Wine-11.14
 dll/win32/wmi                 # Synced to Wine-11.14
 dll/win32/wmiutils            # Synced to Wine-11.14
