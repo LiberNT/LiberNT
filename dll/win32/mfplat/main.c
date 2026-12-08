@@ -4445,7 +4445,7 @@ static HRESULT WINAPI bytestream_read_callback_Invoke(IRtwqAsyncCallback *iface,
 
 static HRESULT WINAPI bytestream_write_callback_Invoke(IRtwqAsyncCallback *iface, IRtwqAsyncResult *result)
 {
-    struct bytestream *stream = impl_from_read_callback_IRtwqAsyncCallback(iface);
+    struct bytestream *stream = impl_from_write_callback_IRtwqAsyncCallback(iface);
     struct async_stream_op *op;
     IUnknown *object;
     HRESULT hr;
@@ -4872,9 +4872,6 @@ static HRESULT WINAPI bytestream_wrapper_GetLength(IMFByteStream *iface, QWORD *
 
     TRACE("%p, %p.\n", iface, length);
 
-    if (wrapper->is_closed)
-        return MF_E_INVALIDREQUEST;
-
     return wrapper->is_closed ? MF_E_INVALIDREQUEST :
             IMFByteStream_GetLength(wrapper->stream, length);
 }
@@ -4885,9 +4882,6 @@ static HRESULT WINAPI bytestream_wrapper_SetLength(IMFByteStream *iface, QWORD l
 
     TRACE("%p, %s.\n", iface, wine_dbgstr_longlong(length));
 
-    if (wrapper->is_closed)
-        return MF_E_INVALIDREQUEST;
-
     return wrapper->is_closed ? MF_E_INVALIDREQUEST :
             IMFByteStream_SetLength(wrapper->stream, length);
 }
@@ -4897,9 +4891,6 @@ static HRESULT WINAPI bytestream_wrapper_GetCurrentPosition(IMFByteStream *iface
     struct bytestream_wrapper *wrapper = impl_wrapper_from_IMFByteStream(iface);
 
     TRACE("%p, %p.\n", iface, position);
-
-    if (wrapper->is_closed)
-        return MF_E_INVALIDREQUEST;
 
     return wrapper->is_closed ? MF_E_INVALIDREQUEST :
             IMFByteStream_GetCurrentPosition(wrapper->stream, position);
@@ -5823,7 +5814,7 @@ static HRESULT WINAPI MFPluginControl_GetDisabledByIndex(IMFPluginControl *iface
 static HRESULT WINAPI MFPluginControl_SetDisabled(IMFPluginControl *iface, DWORD plugin_type, REFCLSID clsid, BOOL disabled)
 {
     FIXME("(%ld %s %x)\n", plugin_type, debugstr_guid(clsid), disabled);
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static const IMFPluginControlVtbl MFPluginControlVtbl = {
@@ -7847,12 +7838,12 @@ static HRESULT WINAPI collection_RemoveElement(IMFCollection *iface, DWORD idx, 
 static HRESULT WINAPI collection_InsertElementAt(IMFCollection *iface, DWORD idx, IUnknown *element)
 {
     struct collection *collection = impl_from_IMFCollection(iface);
-    size_t i;
+    size_t i, count;
 
     TRACE("%p, %lu, %p.\n", iface, idx, element);
 
-    if (!mf_array_reserve((void **)&collection->elements, &collection->capacity, idx + 1,
-            sizeof(*collection->elements)))
+    count = max(idx + 1, collection->count + 1);
+    if (!mf_array_reserve((void **)&collection->elements, &collection->capacity, count, sizeof(*collection->elements)))
         return E_OUTOFMEMORY;
 
     if (idx < collection->count)
@@ -8707,6 +8698,8 @@ HRESULT WINAPI MFRegisterLocalByteStreamHandler(const WCHAR *extension, const WC
         goto failed;
     if (mime && !(handler->u.bytestream.mime = wcsdup(mime)))
         goto failed;
+    handler->activate = activate;
+    IMFActivate_AddRef(handler->activate);
 
     EnterCriticalSection(&local_handlers_section);
     list_add_head(&local_bytestream_handlers, &handler->entry);
