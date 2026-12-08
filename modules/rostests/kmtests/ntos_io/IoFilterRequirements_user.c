@@ -45,7 +45,7 @@ static const PCWSTR Values[] = { L"FilterInformationIsList", L"FilterReportedMag
                                  L"NoRequirements", L"NoListFilterSeen", L"NoListStartMask", L"NoListRestartMask",
                                  L"NoListEmpty", L"EarlyInterface", L"EarlyArrivals", L"EarlyEnableStatus",
                                  L"EarlyArrivalInAddDevice", L"EarlyArrivalBeforeStart", L"MessageBlock",
-                                 L"MessageBlockStatus", L"MessageBlockCount", L"MessageBlockShared" };
+                                 L"MessageBlockStatus", L"MessageBlockCount", L"MessageBlockShared", L"MessagesOnly" };
 
 static BOOL FixtureInf(PWSTR InfPath, DWORD Count)
 {
@@ -1067,8 +1067,9 @@ static VOID CheckMessageFallback(DEVINST Bus)
        "The child that asks for 32 messages has problem %lu (status 0x%lx), expected a resource conflict\n", Problem, Status);
 
     SetRequest(L"MessageBlock", 0);
-    ReinstallChild(Child);
-    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child set up again did not start\n");
+    ok_once(CM_Disable_DevNode(Child, CM_DISABLE_UI_NOT_OK), (ULONG)CR_SUCCESS);
+    ok_once(CM_Enable_DevNode(Child, 0), (ULONG)CR_SUCCESS);
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child disabled and enabled again did not start\n");
 }
 
 /* A device starts on the setting its boot configuration names when its requirements allow it, and on another when that one is held */
@@ -1336,7 +1337,31 @@ static BOOL HighMemoryReachable(VOID)
 #endif
 }
 
-static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath)
+/* The child, installed with no requirement but its message interrupts, checks only those; the knob is set before
+ * the fixture is installed, since a child that conflicts at its first start needs a restart */
+static VOID RunMessageChecks(DEVINST Bus)
+{
+    DEVINST Child;
+
+    if (CM_Get_Child(&Child, Bus, 0) != CR_SUCCESS)
+    {
+        ok(FALSE, "The bus has no child\n");
+        return;
+    }
+    if (!ChildStarted(Bus, TEST_WAIT_MS))
+    {
+        ULONG Status = 0, Problem = 0;
+
+        CM_Get_DevNode_Status(&Status, &Problem, Child, 0);
+        ok(FALSE, "The child that asks only for message interrupts did not start: status 0x%lx, problem %lu\n", Status,
+           Problem);
+        return;
+    }
+    CheckMessageBlock(Bus);
+    CheckMessageFallback(Bus);
+}
+
+static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath, BOOL MessagesOnly)
 {
     BOOL Success, Staged, HighMemory, Reboot = FALSE;
     WCHAR OemInf[MAX_PATH];
@@ -1357,7 +1382,9 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
 
     Success = UpdateDriverForPlugAndPlayDevicesW(NULL, BusHardwareIds, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot);
     ok(Success, "Installing the bus fixture failed: %lu\n", GetLastError());
-    if (Success)
+    if (Success && MessagesOnly)
+        RunMessageChecks(Device->DevInst);
+    else if (Success)
     {
         ok(ChildStarted(Device->DevInst, TEST_WAIT_MS), "The child the bus reported was not installed and started\n");
         if (!ChildStarted(Device->DevInst, 0))
@@ -1401,7 +1428,7 @@ static VOID RunFixture(HDEVINFO Devices, PSP_DEVINFO_DATA Device, PCWSTR InfPath
         ok(SetupUninstallOEMInfW(OemName, SUOI_FORCEDELETE, NULL), "Removing the staged INF failed: %lu\n", GetLastError());
 }
 
-START_TEST(IoFilterRequirements)
+static VOID RunTest(BOOL MessagesOnly)
 {
     SP_DEVINFO_DATA Device = { sizeof(Device) };
     WCHAR InfPath[MAX_PATH];
@@ -1411,6 +1438,18 @@ START_TEST(IoFilterRequirements)
     if (!FixtureInf(InfPath, RTL_NUMBER_OF(InfPath)))
         return;
     ClearValues();
+    if (MessagesOnly)
+    {
+        HKEY Key;
+
+        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, ServiceKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        {
+            ok(FALSE, "Cannot create the fixture service key\n");
+            return;
+        }
+        RegCloseKey(Key);
+        SetRequest(L"MessagesOnly", 1);
+    }
 
     Devices = SetupDiCreateDeviceInfoList(&TestClass, NULL);
     ok(Devices != INVALID_HANDLE_VALUE, "SetupDiCreateDeviceInfoList failed: %lu\n", GetLastError());
@@ -1419,7 +1458,17 @@ START_TEST(IoFilterRequirements)
     Success = SetupDiCreateDeviceInfoW(Devices, L"KmtestFilterReq", &TestClass, L"Kmtest filter requirements bus", NULL, DICD_GENERATE_ID, &Device);
     ok(Success, "SetupDiCreateDeviceInfo failed: %lu\n", GetLastError());
     if (Success)
-        RunFixture(Devices, &Device, InfPath);
+        RunFixture(Devices, &Device, InfPath, MessagesOnly);
     Success = SetupDiDestroyDeviceInfoList(Devices);
     ok(Success, "SetupDiDestroyDeviceInfoList failed: %lu\n", GetLastError());
+}
+
+START_TEST(IoFilterRequirements)
+{
+    RunTest(FALSE);
+}
+
+START_TEST(IoFilterMessages)
+{
+    RunTest(TRUE);
 }

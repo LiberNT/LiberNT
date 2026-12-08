@@ -36,6 +36,7 @@ KMT_TESTFUNC Test_FltMgrLoad;
 KMT_TESTFUNC Test_FltMgrReg;
 KMT_TESTFUNC Test_HidPDescription;
 KMT_TESTFUNC Test_IoAddDeviceUnload;
+KMT_TESTFUNC Test_IoFilterMessages;
 KMT_TESTFUNC Test_IoFilterRequirements;
 KMT_TESTFUNC Test_IoCreateFile;
 KMT_TESTFUNC Test_IoI8042StartInformation;
@@ -158,6 +159,7 @@ const KMT_TEST TestList[] =
     { "-FltMgrReg",                   Test_FltMgrReg }, // TODO: WIP/untested/crashes.
     { "HidPDescription",              Test_HidPDescription },
     { "IoAddDeviceUnload",            Test_IoAddDeviceUnload },
+    { "IoFilterMessages",             Test_IoFilterMessages },
     { "IoFilterRequirements",         Test_IoFilterRequirements },
     { "IoCreateFile",                 Test_IoCreateFile },
     { "IoI8042StartInformation",      Test_IoI8042StartInformation },

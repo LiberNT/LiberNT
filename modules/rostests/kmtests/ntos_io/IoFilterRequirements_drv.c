@@ -155,10 +155,9 @@ static PIO_RESOURCE_REQUIREMENTS_LIST BuildRequirements(ULONG Count, BOOLEAN Wit
     PIO_RESOURCE_DESCRIPTOR Occupied;
     PIO_RESOURCE_DESCRIPTOR BootRange;
     PIO_RESOURCE_DESCRIPTOR Messages;
-    ULONG Size = sizeof(IO_RESOURCE_REQUIREMENTS_LIST) +
-                 (Count + (WithDma ? 2 : 0) + (WithLargeMemory ? 1 : 0) + (WithOccupied ? 1 : 0) +
-                  (WithBoot ? 1 : 0) + (MessageCount ? 1 : 0) - 1) *
-                     sizeof(IO_RESOURCE_DESCRIPTOR);
+    ULONG Total = Count + (WithDma ? 2 : 0) + (WithLargeMemory ? 1 : 0) + (WithOccupied ? 1 : 0) + (WithBoot ? 1 : 0) +
+                  (MessageCount ? 1 : 0);
+    ULONG Size = sizeof(IO_RESOURCE_REQUIREMENTS_LIST) + (Total ? Total - 1 : 0) * sizeof(IO_RESOURCE_DESCRIPTOR);
     ULONG Index;
 
     List = ExAllocatePoolZero(PagedPool, Size, TEST_TAG);
@@ -469,8 +468,8 @@ static NTSTATUS ChildFdoFilter(PTEST_EXTENSION Extension, PIRP Irp)
         ClaimOccupiedPage(IoGetCurrentIrpStackLocation(Irp)->DeviceObject->DriverObject,
                           TEST_BOOT_WINDOW + TEST_BOOT_PAGE * PAGE_SIZE);
     }
-    Filtered = BuildRequirements(2, TRUE, Requested(L"LargeMemory"), Requested(L"OccupiedMemory"),
-                                 Requested(L"BootSetting"), RequestedValue(L"MessageBlock"));
+    Filtered = BuildRequirements(Requested(L"MessagesOnly") ? 0 : 2, !Requested(L"MessagesOnly"), Requested(L"LargeMemory"),
+                                 Requested(L"OccupiedMemory"), Requested(L"BootSetting"), RequestedValue(L"MessageBlock"));
     if (Filtered == NULL)
         return Complete(Irp, STATUS_INSUFFICIENT_RESOURCES);
     ExFreePool(Current);
