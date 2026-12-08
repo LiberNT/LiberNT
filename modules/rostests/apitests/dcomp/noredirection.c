@@ -119,6 +119,21 @@ Pump(
     }
 }
 
+/* Dispatch what is queued, then wait for the frame that carries the damage it queued. */
+static HRESULT
+FlushComposition(
+    _In_ HRESULT (WINAPI *Flush)(void))
+{
+    MSG Message;
+
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+    {
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
+    }
+    return Flush();
+}
+
 typedef BOOL (WINAPI *PSETPROCESSDPIAWARENESSCONTEXT)(DPI_AWARENESS_CONTEXT);
 
 static void
@@ -500,6 +515,7 @@ Cleanup:
 typedef HRESULT (WINAPI *PFN_DWM_IS_COMP_ENABLED)(BOOL *);
 typedef HRESULT (WINAPI *PFN_DWM_SET_WIN_ATTR)(HWND, DWORD, LPCVOID, DWORD);
 typedef HRESULT (WINAPI *PFN_DWM_EXTEND_FRAME)(HWND, const void *);
+typedef HRESULT (WINAPI *PFN_DWM_FLUSH)(void);
 typedef LONG (WINAPI *PFN_REG_CREATE_KEY_EX_W)(HKEY, LPCWSTR, DWORD, LPWSTR, DWORD, REGSAM,
                                                LPSECURITY_ATTRIBUTES, PHKEY, LPDWORD);
 typedef LONG (WINAPI *PFN_REG_QUERY_VALUE_EX_W)(HKEY, LPCWSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
@@ -644,19 +660,22 @@ START_TEST(noredirection_chrome_and_backdrop)
     PFN_DWM_IS_COMP_ENABLED IsCompEnabled = NULL;
     PFN_DWM_SET_WIN_ATTR SetWinAttr = NULL;
     PFN_DWM_EXTEND_FRAME ExtendFrame = NULL;
+    PFN_DWM_FLUSH Flush = NULL;
     BOOL Composed = FALSE;
     HBRUSH GreenBrush = NULL;
     WNDCLASSW Wc;
     ATOM GreenAtom = 0, FramedAtom = 0, PatternAtom = 0, GlassAtom = 0, StdExtendAtom = 0;
     HWND GreenBg = NULL, Framed = NULL, Pattern = NULL, Glass = NULL, StdExtend = NULL;
+    HRESULT hr;
 
     if (DwmApi != NULL)
     {
         IsCompEnabled = (PFN_DWM_IS_COMP_ENABLED)GetProcAddress(DwmApi, "DwmIsCompositionEnabled");
         SetWinAttr = (PFN_DWM_SET_WIN_ATTR)GetProcAddress(DwmApi, "DwmSetWindowAttribute");
         ExtendFrame = (PFN_DWM_EXTEND_FRAME)GetProcAddress(DwmApi, "DwmExtendFrameIntoClientArea");
+        Flush = (PFN_DWM_FLUSH)GetProcAddress(DwmApi, "DwmFlush");
     }
-    if (!IsCompEnabled || !SetWinAttr || !ExtendFrame || FAILED(IsCompEnabled(&Composed)) || !Composed)
+    if (!IsCompEnabled || !SetWinAttr || !ExtendFrame || !Flush || FAILED(IsCompEnabled(&Composed)) || !Composed)
     {
         skip("Desktop composition is not active\n");
         goto Cleanup;
@@ -887,7 +906,8 @@ START_TEST(noredirection_chrome_and_backdrop)
                                         SMTO_ABORTIFHUNG, 500, &Reply);
                     RedrawWindow(Pattern, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
                     RedrawWindow(Glass, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-                    Pump(500);
+                    hr = FlushComposition(Flush);
+                    ok(hr == S_OK, "DwmFlush failed, hr %#lx\n", hr);
 
                     P0 = AbsoluteScreenPixel(280 - 45, 210);
                     P1 = AbsoluteScreenPixel(280 - 3, 210);
