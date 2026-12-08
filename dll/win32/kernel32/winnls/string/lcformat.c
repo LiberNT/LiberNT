@@ -853,7 +853,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       {
       case 'd':
 #ifdef __REACTOS__
-        if (us_gregorian_alternate && count >= 3)
+        if ((lunar_date || us_gregorian_alternate) && count >= 3)
         {
           DWORD error = GetLastError();
           CALTYPE type = count >= 4 ? CAL_SDAYNAME1 : CAL_SABBREVDAYNAME1;
