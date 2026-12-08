@@ -3174,6 +3174,37 @@ static void TestPersianDefaultDates(void)
        "Persian ANSI date returned %d and %s.\n", Size, Size > 0 ? AnsiText : "");
 }
 
+static void TestHijriAlternateMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Value;
+    } Cases[] =
+    {
+        {L"bn-BD", CAL_SSHORTDATE, L"dd/MM/yy"},
+        {L"fr-DZ", CAL_SCALNAME, L"calendrier musulman"},
+        {L"id-ID", CAL_SMONTHNAME1, L"Muharam"},
+        {L"pa-Arab-PK", CAL_SERASTRING, L"\x0628\x0639\x062f\x0020\x0627\x0644\x0647\x062c\x0631\x0629"},
+        {L"en-AE", CAL_SDAYNAME1, L"Monday"},
+        {L"jv-Latn-ID", CAL_SABBREVMONTHNAME1, L"Sur"},
+        {L"tzm-Latn-DZ", CAL_SABBREVDAYNAME1, L"Ari"},
+        {L"ms-ID", CAL_SSHORTESTDAYNAME1, L"\x0646"},
+    };
+    WCHAR Text[128];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_HIJRI, NULL, Cases[i].Type, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Value) + 1 && !lstrcmpW(Text, Cases[i].Value),
+           "Hijri alternate metadata case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3236,6 +3267,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestHijriAlternateMetadata();
     TestPersianDefaultDates();
     TestBakhtiariGregorianDates();
     TestRestoredHijriWeekdays();
