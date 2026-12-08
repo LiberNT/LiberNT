@@ -1651,16 +1651,53 @@ static const struct dinput_device_vtbl hid_joystick_vtbl =
     hid_joystick_enum_created_effect_objects,
 };
 
+#ifdef __REACTOS__
+static BOOL preparsed_has_rudder( PHIDP_PREPARSED_DATA preparsed )
+{
+    HIDP_VALUE_CAPS value;
+    USHORT count = 1;
+    NTSTATUS status;
+
+    status = HidP_GetSpecificValueCaps( HidP_Input, HID_USAGE_PAGE_SIMULATION, 0, HID_USAGE_SIMULATION_RUDDER,
+                                        &value, &count, preparsed );
+    return status == HIDP_STATUS_SUCCESS && count;
+}
+
+static BOOL device_path_has_rudder( const WCHAR *path )
+{
+    PHIDP_PREPARSED_DATA preparsed;
+    BOOL has_rudder = FALSE;
+    HANDLE file;
+
+    file = CreateFileW( path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, 0 );
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    if (HidD_GetPreparsedData( file, &preparsed ))
+    {
+        has_rudder = preparsed_has_rudder( preparsed );
+        HidD_FreePreparsedData( preparsed );
+    }
+    CloseHandle( file );
+    return has_rudder;
+}
+
+static DWORD device_type_for_version( DWORD type, DWORD version, BOOL has_rudder )
+#else
 static DWORD device_type_for_version( DWORD type, DWORD version )
+#endif
 {
     if (version >= 0x0800) return type;
 
     switch (GET_DIDEVICE_TYPE( type ))
     {
     case DI8DEVTYPE_JOYSTICK:
+#ifdef __REACTOS__
+        if (has_rudder) return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_RUDDER << 8) | DIDEVTYPE_HID;
+        return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_UNKNOWN << 8) | DIDEVTYPE_HID;
+#else
         if (GET_DIDEVICE_SUBTYPE( type ) == DI8DEVTYPEJOYSTICK_LIMITED)
             return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_UNKNOWN << 8) | DIDEVTYPE_HID;
         return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_TRADITIONAL << 8) | DIDEVTYPE_HID;
+#endif
 
     case DI8DEVTYPE_GAMEPAD:
         return DIDEVTYPE_JOYSTICK | (DIDEVTYPEJOYSTICK_GAMEPAD << 8) | DIDEVTYPE_HID;
@@ -1871,7 +1908,11 @@ static HRESULT hid_joystick_device_try_open( WCHAR *path, HANDLE *device, PHIDP_
         break;
     }
 
+#ifdef __REACTOS__
+    instance->dwDevType = device_type_for_version( type, version, preparsed_has_rudder( preparsed_data ) ) | DIDEVTYPE_HID;
+#else
     instance->dwDevType = device_type_for_version( type, version ) | DIDEVTYPE_HID;
+#endif
     TRACE("detected device type %#lx\n", instance->dwDevType);
 
     *device = device_file;
@@ -1950,7 +1991,12 @@ HRESULT hid_joystick_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *in
     else
     {
         *instance = entry->instance;
+#ifdef __REACTOS__
+        instance->dwDevType = device_type_for_version( instance->dwDevType, version,
+                                                       version < 0x0800 && device_path_has_rudder( entry->path ) ) | DIDEVTYPE_HID;
+#else
         instance->dwDevType = device_type_for_version( instance->dwDevType, version ) | DIDEVTYPE_HID;
+#endif
     }
 
     LeaveCriticalSection( &joystick_cache_cs );
@@ -2470,6 +2516,17 @@ static HRESULT WINAPI hid_joystick_effect_Initialize( IDirectInputEffect *iface,
     TRACE( "iface %p, inst %p, version %#lx, guid %s\n", iface, inst, version, debugstr_guid( guid ) );
 
     if (!inst) return DIERR_INVALIDPARAM;
+#ifdef __REACTOS__
+    {
+        HRESULT hr;
+#if DIRECTINPUT_VERSION >= 0x0800
+        hr = IDirectInput8_Initialize( &joystick->base.dinput->IDirectInput8W_iface, inst, version );
+#else
+        hr = IDirectInput7_Initialize( &joystick->base.dinput->IDirectInput7W_iface, inst, version );
+#endif
+        if (FAILED(hr)) return hr;
+    }
+#endif
     if (!guid) return E_POINTER;
     if (!(type = effect_guid_to_usage( guid ))) return DIERR_DEVICENOTREG;
 
