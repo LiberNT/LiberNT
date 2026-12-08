@@ -1270,6 +1270,80 @@ static void TestJapaneseSelectedDateFormat(void)
     ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Saved), "Could not restore the user date picture.\n");
 }
 
+struct calendar_picture_count
+{
+    unsigned int Total;
+    unsigned int Limit;
+};
+
+static BOOL CALLBACK CountCalendarPicture(LPWSTR Picture, CALID Calendar, LPWSTR Reserved, LPARAM Param)
+{
+    struct calendar_picture_count *Context = (void *)Param;
+
+    Context->Total++;
+    return !Context->Limit || Context->Total < Context->Limit;
+}
+
+static BOOL CALLBACK StopCalendarPictureA(LPSTR Picture)
+{
+    return FALSE;
+}
+
+static BOOL CALLBACK StopCalendarPictureExA(LPSTR Picture, CALID Calendar)
+{
+    return FALSE;
+}
+
+static void TestCalendarPictureEnumeration(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALID Calendar;
+        CALTYPE Type;
+        unsigned int Count;
+    }
+    Cases[] =
+    {
+        {L"ja-JP", ENUM_ALL_CALENDARS, CAL_SCALNAME, 3},
+        {L"ja-JP", ENUM_ALL_CALENDARS, CAL_SSHORTDATE, 15},
+        {L"ja-JP", ENUM_ALL_CALENDARS, CAL_SLONGDATE, 20},
+        {L"ja-JP", ENUM_ALL_CALENDARS, CAL_SYEARMONTH, 5},
+        {L"ja-JP", ENUM_ALL_CALENDARS, CAL_SMONTHDAY, 6},
+        {L"ja", CAL_JAPAN, CAL_SSHORTDATE, 6},
+        {L"ja", CAL_JAPAN, CAL_SLONGDATE, 10},
+        {L"ja", CAL_GREGORIAN, CAL_SYEARMONTH, 3},
+        {L"en-US", CAL_GREGORIAN_US, CAL_SLONGDATE, 2},
+        {L"en-US", ENUM_ALL_CALENDARS, CAL_SMONTHDAY, 5},
+        {L"th-TH", CAL_THAI, CAL_SSHORTDATE, 7},
+        {L"th-TH", ENUM_ALL_CALENDARS, CAL_SLONGDATE, 6},
+    };
+    struct calendar_picture_count Stop = {0, 2};
+    unsigned int i;
+    BOOL Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        struct calendar_picture_count Context = {0};
+        Result = EnumCalendarInfoExEx(CountCalendarPicture, Cases[i].Locale, Cases[i].Calendar, NULL,
+                                      Cases[i].Type, (LPARAM)&Context);
+        ok(Result && Context.Total == Cases[i].Count, "Calendar info case %u returned %d with %u pictures, expected %u.\n",
+           i, Result, Context.Total, Cases[i].Count);
+    }
+
+    Result = EnumCalendarInfoExEx(CountCalendarPicture, L"ja-JP", CAL_JAPAN, NULL, CAL_SLONGDATE, (LPARAM)&Stop);
+    ok(Result && Stop.Total == Stop.Limit, "An early callback stop returned %d with %u pictures.\n", Result, Stop.Total);
+
+    SetLastError(0xdeadbeef);
+    Result = EnumCalendarInfoA(StopCalendarPictureA, 0x0409, CAL_GREGORIAN, CAL_SMONTHDAY);
+    ok(!Result && GetLastError() == ERROR_INVALID_FLAGS, "The ANSI month-day request returned %d and error %lu.\n",
+       Result, GetLastError());
+    SetLastError(0xdeadbeef);
+    Result = EnumCalendarInfoExA(StopCalendarPictureExA, 0x0411, ENUM_ALL_CALENDARS, CAL_SMONTHDAY);
+    ok(!Result && GetLastError() == ERROR_INVALID_FLAGS, "The extended ANSI month-day request returned %d and error %lu.\n",
+       Result, GetLastError());
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1332,6 +1406,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestCalendarPictureEnumeration();
     TestJapaneseSelectedDateFormat();
     TestJapaneseUserPictureSelection();
     TestJapaneseOptionalCalendars();
