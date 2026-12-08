@@ -317,7 +317,7 @@ TerminalWindow::OnPaint(ShellFrame::Canvas &canvas, const RECT &client)
     COLORREF content = SchemeBackground();
 
     strip.bottom = StripHeight();
-    canvas.Fill(strip, ClientCaption() ? RGB(0, 0, 0) : c.TabStrip);
+    canvas.Fill(strip, ClientCaption() ? Glass(ShellFrame::GlassTone::Clear) : c.TabStrip);
     if (strip.bottom < client.bottom)
     {
         RECT below = client;
