@@ -523,6 +523,19 @@ HidClassFDO_RouteReport(
 static IO_COMPLETION_ROUTINE HidClassFDO_ReadCompletion;
 
 static BOOLEAN
+HidClassFDO_IsReadFailureFinal(
+    IN NTSTATUS Status)
+{
+    ASSERT(!NT_SUCCESS(Status));
+
+    return Status == STATUS_CANCELLED ||
+           Status == STATUS_DEVICE_NOT_CONNECTED ||
+           Status == STATUS_DEVICE_REMOVED ||
+           Status == STATUS_NO_SUCH_DEVICE ||
+           Status == STATUS_DELETE_PENDING;
+}
+
+static BOOLEAN
 HidClassFDO_WantsRead(
     IN PHIDCLASS_FDO_EXTENSION FDODeviceExtension)
 {
@@ -602,10 +615,12 @@ HidClassFDO_ReadCompletion(
     NTSTATUS Status = Irp->IoStatus.Status;
     ULONG Length = (ULONG)Irp->IoStatus.Information;
     BOOLEAN Continue;
+    BOOLEAN Final;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
     InitializeListHead(&CompleteList);
+    Final = !NT_SUCCESS(Status) && HidClassFDO_IsReadFailureFinal(Status);
 
     KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
     if (NT_SUCCESS(Status))
@@ -615,7 +630,7 @@ HidClassFDO_ReadCompletion(
                                 min(Length, FDODeviceExtension->ReadBufferLength),
                                 &CompleteList);
     }
-    else
+    else if (Final)
     {
         for (Entry = FDODeviceExtension->OpenFileList.Flink;
              Entry != &FDODeviceExtension->OpenFileList;
@@ -637,7 +652,7 @@ HidClassFDO_ReadCompletion(
     HidClass_CompleteReadList(&CompleteList);
 
     KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
-    Continue = NT_SUCCESS(Status) && HidClassFDO_WantsRead(FDODeviceExtension);
+    Continue = !Final && HidClassFDO_WantsRead(FDODeviceExtension);
     if (!Continue)
     {
         FDODeviceExtension->ReadActive = FALSE;

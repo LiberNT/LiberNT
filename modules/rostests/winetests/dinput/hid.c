@@ -2724,6 +2724,84 @@ static void test_hidp( HANDLE file, HANDLE async_file, int report_id, BOOL polle
     HidD_FreePreparsedData( preparsed_data );
 }
 
+#ifdef __REACTOS__
+static void test_read_failure( HANDLE async_file, int report_id, const HIDP_CAPS *caps )
+{
+    struct hid_expect expect[] =
+    {
+        {
+            .code = IOCTL_HID_READ_REPORT,
+            .report_len = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .report_buf = {report_id ? report_id : 0xa1,0xa1,0xa1},
+            .ret_length = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .ret_status = STATUS_UNSUCCESSFUL,
+        },
+        {
+            .code = IOCTL_HID_READ_REPORT,
+            .report_len = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .report_buf = {report_id ? report_id : 0xa2,0xa2,0xa2},
+            .ret_length = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .ret_status = STATUS_SUCCESS,
+        },
+        {
+            .code = IOCTL_HID_READ_REPORT,
+            .report_len = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .report_buf = {report_id ? report_id : 0xa3,0xa3,0xa3},
+            .ret_length = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .ret_status = STATUS_SUCCESS,
+        },
+    };
+    char report[64];
+    OVERLAPPED overlapped = {0};
+    DWORD value, ret;
+    BOOL success;
+
+    overlapped.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL );
+
+    memset( report, 0xcd, sizeof(report) );
+    SetLastError( 0xdeadbeef );
+    success = ReadFile( async_file, report, caps->InputReportByteLength, NULL, &overlapped );
+    ok( !success, "ReadFile succeeded\n" );
+    ok( GetLastError() == ERROR_IO_PENDING, "ReadFile returned error %lu\n", GetLastError() );
+
+    send_hid_input( async_file, expect, sizeof(expect) );
+
+    ret = WaitForSingleObject( overlapped.hEvent, 5000 );
+    ok( !ret, "WaitForSingleObject returned %#lx\n", ret );
+    SetLastError( 0xdeadbeef );
+    success = GetOverlappedResult( async_file, &overlapped, &value, FALSE );
+    ok( success, "GetOverlappedResult failed, last error %lu\n", GetLastError() );
+    ok( value == caps->InputReportByteLength, "got length %lu\n", value );
+    ok( report[1] == (char)0xa2, "got report data %#x\n", (BYTE)report[1] );
+    if (!success)
+    {
+        CancelIoEx( async_file, &overlapped );
+        WaitForSingleObject( overlapped.hEvent, 5000 );
+    }
+
+    memset( report, 0xcd, sizeof(report) );
+    ResetEvent( overlapped.hEvent );
+    SetLastError( 0xdeadbeef );
+    success = ReadFile( async_file, report, caps->InputReportByteLength, NULL, &overlapped );
+    if (!success && GetLastError() == ERROR_IO_PENDING)
+    {
+        ret = WaitForSingleObject( overlapped.hEvent, 5000 );
+        ok( !ret, "WaitForSingleObject returned %#lx\n", ret );
+        success = GetOverlappedResult( async_file, &overlapped, &value, FALSE );
+    }
+    ok( success, "second read failed, last error %lu\n", GetLastError() );
+    ok( report[1] == (char)0xa3, "got second report data %#x\n", (BYTE)report[1] );
+    if (!success)
+    {
+        CancelIoEx( async_file, &overlapped );
+        WaitForSingleObject( overlapped.hEvent, 5000 );
+    }
+
+    wait_hid_input( async_file, 5000 );
+    CloseHandle( overlapped.hEvent );
+}
+#endif
+
 static void test_hid_device( DWORD report_id, DWORD polled, const HIDP_CAPS *expect_caps, struct hid_device_desc *desc )
 {
     WCHAR device_path[MAX_PATH], buffer[1024];
@@ -2866,6 +2944,9 @@ static void test_hid_device( DWORD report_id, DWORD polled, const HIDP_CAPS *exp
     }
 
     test_hidp( file, async_file, report_id, polled, expect_caps );
+#ifdef __REACTOS__
+    if (!polled) test_read_failure( async_file, report_id, expect_caps );
+#endif
 
     CloseHandle( async_file );
     CloseHandle( file );
