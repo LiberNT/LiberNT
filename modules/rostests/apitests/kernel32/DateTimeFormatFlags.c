@@ -2214,6 +2214,57 @@ static void TestMalaysianSelectedDateEnumeration(void)
        "Could not restore the user calendar.\n");
 }
 
+static void TestArabicCalendarNames(void)
+{
+    static const WCHAR GregorianEnglishLabels[] =
+        L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627"
+        L"\x0644\x0645\x064a\x0644\x0627\x062f\x064a\x00a0("
+        L"\x062a\x0633\x0645\x064a\x0629\x00a0\x0625\x0646\x062c"
+        L"\x0644\x064a\x0632\x064a\x0629)\x200f";
+    static const WCHAR Hijri[] =
+        L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627"
+        L"\x0644\x0647\x062c\x0631\x064a";
+    static const WCHAR UmAlQura[] =
+        L"\x062a\x0642\x0648\x064a\x0645 \x0627\x0645 "
+        L"\x0627\x0644\x0642\x0631\x0649";
+    static const WCHAR GregorianFrenchLabels[] =
+        L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627"
+        L"\x0644\x0645\x064a\x0644\x0627\x062f\x064a\x00a0("
+        L"\x062a\x0633\x0645\x064a\x0629\x00a0\x0641\x0631\x0646"
+        L"\x0633\x064a\x0629)\x200f";
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALID Calendar;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ar", CAL_GREGORIAN, GregorianEnglishLabels},
+        {L"ar", CAL_HIJRI, Hijri},
+        {L"ar", CAL_UMALQURA, UmAlQura},
+        {L"ar-SA", CAL_GREGORIAN, GregorianEnglishLabels},
+        {L"ar-SA", CAL_HIJRI, Hijri},
+        {L"ar-SA", CAL_UMALQURA, UmAlQura},
+        {L"ar-EH", CAL_GREGORIAN, GregorianEnglishLabels},
+        {L"ar-EH", CAL_HIJRI, Hijri},
+        {L"ar-EH", CAL_UMALQURA, UmAlQura},
+        {L"ar-MA", CAL_GREGORIAN, GregorianFrenchLabels},
+        {L"ar-MA", CAL_HIJRI, Hijri},
+        {L"ar-MA", CAL_UMALQURA, UmAlQura},
+    };
+    WCHAR Value[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, Cases[i].Calendar, NULL, CAL_SCALNAME,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Arabic calendar name %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2276,6 +2327,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicCalendarNames();
     TestMalaysianSelectedDateEnumeration();
     TestMalaysianEnglishCalendarList();
     TestTwoDigitYearCalendarAvailability();
