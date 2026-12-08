@@ -2117,6 +2117,62 @@ static void TestTwoDigitYearCalendarAvailability(void)
        "Unknown calendar returned %d, error %lu.\n", Size, GetLastError());
 }
 
+struct malaysian_calendar_ids
+{
+    CALID First, Second;
+    unsigned int Count;
+};
+
+static BOOL CALLBACK CaptureMalaysianCalendar(LPWSTR Text, CALID Calendar, LPWSTR Reserved, LPARAM Param)
+{
+    struct malaysian_calendar_ids *IDs = (void *)Param;
+
+    if (IDs->Count == 0)
+        IDs->First = Calendar;
+    else if (IDs->Count == 1)
+        IDs->Second = Calendar;
+    IDs->Count++;
+    return TRUE;
+}
+
+static void TestMalaysianEnglishCalendarList(void)
+{
+    struct malaysian_calendar_ids IDs = {0};
+    const LCID English = MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA), SORT_DEFAULT);
+    struct calendar_picture_count Calls = {0};
+    WCHAR Value[80];
+    CHAR Ansi[80];
+    DWORD Year = 0;
+    BOOL Result;
+    INT Size;
+
+    Result = EnumCalendarInfoExEx(CaptureMalaysianCalendar, L"en-MY", ENUM_ALL_CALENDARS,
+                                  NULL, CAL_SCALNAME, (LPARAM)&IDs);
+    ok(Result && IDs.Count == 2 && IDs.First == CAL_GREGORIAN && IDs.Second == CAL_HIJRI,
+       "Calendar names returned %d, %u calendars and IDs %lu, %lu.\n", Result, IDs.Count, IDs.First, IDs.Second);
+    Result = EnumCalendarInfoExEx(CountCalendarPicture, L"en-MY", CAL_UMALQURA,
+                                  NULL, CAL_SSHORTDATE, (LPARAM)&Calls);
+    ok(!Result && Calls.Total == 0 && GetLastError() == ERROR_INVALID_PARAMETER,
+       "Um Al Qura short pictures returned %d, %u callbacks and error %lu.\n", Result, Calls.Total, GetLastError());
+    Size = GetCalendarInfoEx(L"en-MY", CAL_UMALQURA, NULL, CAL_SCALNAME, Value, ARRAYSIZE(Value), NULL);
+    ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+       "Um Al Qura name returned %d and error %lu.\n", Size, GetLastError());
+    Size = GetCalendarInfoW(English, CAL_UMALQURA, CAL_SSHORTDATE, Value, ARRAYSIZE(Value), NULL);
+    ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+       "Um Al Qura wide short picture returned %d and error %lu.\n", Size, GetLastError());
+    Size = GetCalendarInfoA(English, CAL_UMALQURA, CAL_SSHORTDATE, Ansi, ARRAYSIZE(Ansi), NULL);
+    ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+       "Um Al Qura ANSI short picture returned %d and error %lu.\n", Size, GetLastError());
+    Size = GetCalendarInfoEx(L"en-MY", CAL_UMALQURA, NULL, CAL_ITWODIGITYEARMAX | CAL_RETURN_NUMBER,
+                            NULL, 0, &Year);
+    ok(Size == 2 && Year == 1451, "Um Al Qura two-digit year returned %d and %lu.\n", Size, Year);
+    Size = GetCalendarInfoEx(L"en-MY", CAL_HIJRI, NULL, CAL_SSHORTDATE, Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 11 && !wcscmp(Value, L"dd/MM/yyyy"), "Hijri short picture returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetCalendarInfoEx(L"ms-MY", CAL_UMALQURA, NULL, CAL_SCALNAME, Value, ARRAYSIZE(Value), NULL);
+    ok(Size > 1, "Um Al Qura name for Malay returned %d.\n", Size);
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2179,6 +2235,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestMalaysianEnglishCalendarList();
     TestTwoDigitYearCalendarAvailability();
     TestUserSelectedMalaysianHijri();
     TestMalaysianGregorianPictures();
