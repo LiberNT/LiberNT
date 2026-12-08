@@ -185,6 +185,7 @@ list(APPEND SOURCE
     ../crt/round.c
     memcmp.c
     byteswap_ushort.c
+    byteswap_ulong.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
