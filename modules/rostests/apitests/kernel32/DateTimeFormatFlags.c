@@ -2742,6 +2742,38 @@ static void TestUmAlQuraAvailability(void)
     }
 }
 
+static void TestArabicRegionalCalendarLabels(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALID Calendar;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ar-AE", CAL_UMALQURA,
+         L"\x062a\x0642\x0648\x064a\x0645 \x0627\x0645 \x0627\x0644\x0642\x0631\x0649"},
+        {L"ar-BH", CAL_GREGORIAN,
+         L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645 \x0627\x0644\x0645\x064a\x0644\x0627\x062f\x064a (\x062a\x0633\x0645\x064a\x0629 \x0625\x0646\x062c\x0644\x064a\x0632\x064a\x0629)\x200f"},
+        {L"ar-SD", CAL_UMALQURA,
+         L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645 \x0627\x0644\x0625\x0633\x0644\x0627\x0645\x064a \x0627\x0644\x0645\x062f\x0646\x064a"},
+        {L"ar-TN", CAL_HIJRI,
+         L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627\x0644\x0647\x062c\x0631\x064a"},
+    };
+    WCHAR Value[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, Cases[i].Calendar, NULL, CAL_SCALNAME,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Arabic regional calendar label %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2804,6 +2836,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicRegionalCalendarLabels();
     TestUmAlQuraAvailability();
     TestArabicGregorianEra();
     TestArabicGregorianPictures();
