@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     memory_memcpy.c
     memory_memmove.c
+    memory_memmove_overlap.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
