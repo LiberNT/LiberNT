@@ -584,6 +584,13 @@ static HRESULT WINAPI activate_object_ShutdownObject(IMFActivate *iface)
 
     TRACE("%p.\n", iface);
 
+    if (activate->funcs->keep_shut_down_object)
+    {
+        if ((object = InterlockedCompareExchangePointer((void **)&activate->object, NULL, NULL)))
+            activate->funcs->shutdown_object(activate->context, object);
+        return S_OK;
+    }
+
     if ((object = InterlockedCompareExchangePointer((void **)&activate->object, NULL, activate->object)))
     {
         activate->funcs->shutdown_object(activate->context, object);

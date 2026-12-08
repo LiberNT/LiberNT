@@ -2395,6 +2395,7 @@ static const struct activate_funcs sar_activate_funcs =
 {
     .create_object = sar_create_object,
     .shutdown_object = sar_shutdown_object,
+    .keep_shut_down_object = TRUE,
 };
 
 /***********************************************************************

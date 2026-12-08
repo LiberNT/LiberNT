@@ -2933,6 +2933,7 @@ static const struct activate_funcs evr_activate_funcs =
 {
     .create_object = evr_create_object,
     .shutdown_object = evr_shutdown_object,
+    .keep_shut_down_object = TRUE,
 };
 
 /***********************************************************************

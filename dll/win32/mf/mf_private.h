@@ -54,6 +54,7 @@ struct activate_funcs
     HRESULT (*create_object)(IMFAttributes *attributes, void *context, IUnknown **object);
     void (*shutdown_object)(void *context, IUnknown *object);
     void (*free_private)(void *context);
+    BOOL keep_shut_down_object;
 };
 
 HRESULT create_activation_object(void *context, const struct activate_funcs *funcs, IMFActivate **ret);
