@@ -3184,6 +3184,35 @@ cleanup:
    return hwnd;
 }
 
+static VOID
+IntPostShellHookDestroyed(PWND Window)
+{
+    PDESKTOP Desktop = Window->head.rpdesk;
+    PLIST_ENTRY Entry;
+    PSHELL_HOOK_WINDOW Current;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!(Window->style & WS_VISIBLE));
+
+    if (Desktop == NULL || IsListEmpty(&Desktop->ShellHookWindows))
+        return;
+
+    if (!gpsi->uiShellMsg)
+    {
+        gpsi->uiShellMsg = IntAddAtom(L"SHELLHOOK");
+        if (!gpsi->uiShellMsg)
+            return;
+    }
+
+    for (Entry = Desktop->ShellHookWindows.Flink; Entry != &Desktop->ShellHookWindows; Entry = Entry->Flink)
+    {
+        Current = CONTAINING_RECORD(Entry, SHELL_HOOK_WINDOW, ListEntry);
+        ASSERT(Current->hWnd != NULL);
+        UserPostMessage(Current->hWnd, gpsi->uiShellMsg, HSHELL_WINDOWDESTROYED,
+                        (LPARAM)UserHMGetHandle(Window));
+    }
+}
+
 VOID FASTCALL IntDestroyOwnedWindows(PWND Window)
 {
     HWND* List;
@@ -3308,7 +3337,7 @@ BOOLEAN co_UserDestroyWindow(PVOID Object)
              (!(Window->ExStyle & WS_EX_TOOLWINDOW) && !Window->spwndOwner)))
    {
       /* FIXME: Windows 11 also reports a window that got its owner after it was created */
-      co_IntShellHookNotify(HSHELL_WINDOWDESTROYED, (WPARAM)hWnd, 0);
+      IntPostShellHookDestroyed(Window);
    }
 
    if (IntIsWindow(hWnd) && Window->head.pti == ti && ti->MessageQueue->spwndActive == Window)
