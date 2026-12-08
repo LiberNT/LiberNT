@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ButtonTheme(void);
 extern void func_CaptionGlyphs(void);
 extern void func_ClassList(void);
 extern void func_CloseThemeData(void);
@@ -37,6 +38,7 @@ extern void func_ThemeSysSize(void);
 extern void func_PanningFeedback(void);
 const struct test winetest_testlist[] =
 {
+    { "ButtonTheme", func_ButtonTheme },
     { "CaptionGlyphs", func_CaptionGlyphs },
     { "ClassList", func_ClassList },
     { "CloseThemeData", func_CloseThemeData },
