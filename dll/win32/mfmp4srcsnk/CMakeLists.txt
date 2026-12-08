@@ -2,7 +2,7 @@ spec2def(mfmp4srcsnk.dll mfmp4srcsnk.spec)
 
 set(MFSRCSNK_DIR ${REACTOS_SOURCE_DIR}/dll/win32/mfsrcsnk)
 set_source_files_properties(mfmp4srcsnk.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mfmp4srcsnk.rgs)
-add_library(mfmp4srcsnk MODULE ${MFSRCSNK_DIR}/media_sink.c ${MFSRCSNK_DIR}/media_source.c mfmp4srcsnk.c mfmp4srcsnk.rc ${CMAKE_CURRENT_BINARY_DIR}/mfmp4srcsnk.def ${CMAKE_CURRENT_BINARY_DIR}/mfmp4srcsnk_stubs.c)
+add_library(mfmp4srcsnk MODULE ${MFSRCSNK_DIR}/media_sink.c ${MFSRCSNK_DIR}/media_source.c ${MFSRCSNK_DIR}/mpeg4_sink.c mfmp4srcsnk.c mfmp4srcsnk.rc ${CMAKE_CURRENT_BINARY_DIR}/mfmp4srcsnk.def ${CMAKE_CURRENT_BINARY_DIR}/mfmp4srcsnk_stubs.c)
 add_idl_reg_scripts(mfmp4srcsnk registry mfmp4srcsnk.idl)
 target_include_directories(mfmp4srcsnk PRIVATE ${MFSRCSNK_DIR})
 set_module_type(mfmp4srcsnk win32dll)

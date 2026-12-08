@@ -4,6 +4,7 @@ list(APPEND SOURCE
     factory.c
     media_sink.c
     media_source.c
+    mpeg4_sink.c
     wave.c)
 
 set_source_files_properties(mfsrcsnk.rc PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/mfsrcsnk.rgs)
