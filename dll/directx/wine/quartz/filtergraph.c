@@ -1131,7 +1131,7 @@ static HRESULT autoplug(struct filter_graph *graph, IPin *source, IPin *sink,
 
 static void set_render_error(HRESULT *error, HRESULT hr)
 {
-    if (hr != E_FAIL && hr != VFW_E_CANNOT_CONNECT)
+    if (hr != E_FAIL && hr != VFW_E_CANNOT_CONNECT && hr != VFW_E_NO_ACCEPTABLE_TYPES)
         *error = hr;
 }
 
