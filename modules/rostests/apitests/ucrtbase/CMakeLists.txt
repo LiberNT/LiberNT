@@ -257,6 +257,7 @@ list(APPEND SOURCE
     round_mode.c
     _ismbbtrail_l.c
     difftime64.c
+    time_locale_names_narrow.c
     time_format.c
     trunc.c
     _wcreate_locale.c
