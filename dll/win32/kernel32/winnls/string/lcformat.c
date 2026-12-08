@@ -459,7 +459,7 @@ BOOL NLS_IsUnicodeOnlyLcid(LCID lcid)
 
 static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD dwKind,
                                   const SYSTEMTIME* lpTime, LPCWSTR lpFormat,
-                                  LPWSTR lpStr, INT cchOut, BOOL user_default);
+                                  LPWSTR lpStr, INT cchOut);
 
 /* The caller's flags, checked before the internal DATE_DATEVARSONLY or TIME_TIMEVARSONLY kind is added */
 static BOOL NLS_IsValidDateTimeFlags(DWORD dwFlags, DWORD dwKind, BOOL bFormat)
@@ -494,7 +494,7 @@ static BOOL NLS_ContainsRtlText(LPCWSTR lpStr)
 
 /* The reading flag DATE_AUTOLAYOUT stands for, 0 with the last error set on failure */
 static DWORD NLS_GetAutoLayoutReading(LCID lcid, LPCWSTR name, DWORD dwFlags,
-                                      const SYSTEMTIME* lpTime, LPCWSTR lpFormat, BOOL user_default)
+                                      const SYSTEMTIME* lpTime, LPCWSTR lpFormat)
 {
   DWORD dwLayout = 0;
   LPWSTR lpPlain;
@@ -513,7 +513,7 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, LPCWSTR name, DWORD dwFlags,
 
   /* Windows 11 marks a Hebrew date right-to-left only when it shows Hebrew text */
   dwFlags &= ~DATE_READING_FLAGS;
-  cchPlain = NLS_GetDateTimeFormatW(lcid, name, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, NULL, 0, user_default);
+  cchPlain = NLS_GetDateTimeFormatW(lcid, name, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, NULL, 0);
   if (!cchPlain)
     return 0;
   lpPlain = HeapAlloc(GetProcessHeap(), 0, cchPlain * sizeof(WCHAR));
@@ -522,7 +522,7 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, LPCWSTR name, DWORD dwFlags,
     SetLastError(ERROR_NOT_ENOUGH_MEMORY);
     return 0;
   }
-  if (NLS_GetDateTimeFormatW(lcid, name, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, lpPlain, cchPlain, user_default) != cchPlain)
+  if (NLS_GetDateTimeFormatW(lcid, name, dwFlags, DATE_DATEVARSONLY, lpTime, lpFormat, lpPlain, cchPlain) != cchPlain)
   {
     HeapFree(GetProcessHeap(), 0, lpPlain);
     return 0;
@@ -544,7 +544,7 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, LPCWSTR name, DWORD dwFlags,
 /* TODO: serve GetDateFormat and GetTimeFormat from kernelbase as Windows 11 does, once its get_date_format handles DATE_USE_ALT_CALENDAR and Japanese era years */
 static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD dwKind,
                                   const SYSTEMTIME* lpTime, LPCWSTR lpFormat,
-                                  LPWSTR lpStr, INT cchOut, BOOL user_default)
+                                  LPWSTR lpStr, INT cchOut)
 {
   const NLS_FORMAT_NODE *node;
   SYSTEMTIME st;
@@ -556,8 +556,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   DWORD dwReading;
   WCHAR builtin_format[80];
 #ifdef __REACTOS__
-  BOOL thai_locale = dwKind == DATE_DATEVARSONLY && (dwFlags & (DATE_LONGDATE | DATE_USE_ALT_CALENDAR)) &&
-                    PRIMARYLANGID(LANGIDFROMLCID(ConvertDefaultLocale(lcid))) == LANG_THAI;
+  LCID calendar_lcid = dwKind == DATE_DATEVARSONLY ? ConvertDefaultLocale(lcid) : lcid;
+  BOOL thai_locale = dwKind == DATE_DATEVARSONLY && PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_THAI;
   BOOL thai_alternate_picture = thai_locale && lpFormat && (dwFlags & DATE_USE_ALT_CALENDAR);
   DWORD calendar = 0;
 #endif
@@ -574,7 +574,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   if (dwFlags & DATE_AUTOLAYOUT)
   {
     ASSERT(dwKind == DATE_DATEVARSONLY);
-    dwReading = NLS_GetAutoLayoutReading(lcid, name, dwFlags, lpTime, lpFormat, user_default);
+    dwReading = NLS_GetAutoLayoutReading(lcid, name, dwFlags, lpTime, lpFormat);
     if (!dwReading)
       return 0;
     dwFlags = (dwFlags & ~DATE_AUTOLAYOUT) | dwReading;
@@ -605,11 +605,11 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
     if ((dwFlags & DATE_USE_ALT_CALENDAR) && IS_LCID_JAPANESE(lcid))
       picture_calendar = CAL_JAPAN;
-    else if (thai_locale && (dwFlags & DATE_LONGDATE))
+    else if (thai_locale)
     {
       if (dwFlags & DATE_USE_ALT_CALENDAR)
         picture_calendar = CAL_GREGORIAN;
-      else if (calendar == CAL_THAI && (!user_default || (dwFlags & LOCALE_NOUSEROVERRIDE)))
+      else if (calendar == CAL_THAI && ((dwFlags & LOCALE_NOUSEROVERRIDE) || calendar_lcid != GetUserDefaultLCID()))
         picture_calendar = CAL_THAI;
     }
     else if (dwFlags & DATE_USE_ALT_CALENDAR)
@@ -1125,20 +1125,20 @@ static INT NLS_GetDateTimeFormatA(LCID lcid, DWORD dwFlags, DWORD dwKind,
     MultiByteToWideChar(cp, 0, lpFormat, -1, szFormat, ARRAY_SIZE(szFormat));
 
   iRet = NLS_GetDateTimeFormatW(lcid, name, dwFlags, dwKind, lpTime, lpFormat ? szFormat : NULL,
-                                szOut, ARRAY_SIZE(szOut), lcid == LOCALE_USER_DEFAULT);
+                                szOut, ARRAY_SIZE(szOut));
   if (iRet)
     iRet = WideCharToMultiByte(cp, 0, szOut, -1, lpStr, cchOut, 0, 0);
   return iRet;
 }
 
 static INT NLS_FormatDateTimeW(LCID lcid, LPCWSTR requested, DWORD flags, DWORD kind,
-                               const SYSTEMTIME *time, LPCWSTR picture, LPWSTR output, INT count, BOOL user_default)
+                               const SYSTEMTIME *time, LPCWSTR picture, LPWSTR output, INT count)
 {
   WCHAR name[LOCALE_NAME_MAX_LENGTH];
 
   if (!NLS_GetFormatLocaleName(lcid, requested, name))
     return 0;
-  return NLS_GetDateTimeFormatW(lcid, name, flags, kind, time, picture, output, count, user_default);
+  return NLS_GetDateTimeFormatW(lcid, name, flags, kind, time, picture, output, count);
 }
 
 /******************************************************************************
@@ -1231,7 +1231,7 @@ INT WINAPI GetDateFormatEx(LPCWSTR localename, DWORD flags,
 
   return NLS_FormatDateTimeW(LocaleNameToLCID(localename, 0), localename,
                              flags, DATE_DATEVARSONLY, date, format,
-                                outbuf, bufsize, localename == LOCALE_NAME_USER_DEFAULT);
+                                outbuf, bufsize);
 }
 
 /******************************************************************************
@@ -1246,7 +1246,7 @@ INT WINAPI GetDateFormatW(LCID lcid, DWORD dwFlags, const SYSTEMTIME* lpTime,
         debugstr_w(lpFormat), lpDateStr, cchOut);
 
   return NLS_FormatDateTimeW(lcid, NULL, dwFlags, DATE_DATEVARSONLY, lpTime,
-                                lpFormat, lpDateStr, cchOut, lcid == LOCALE_USER_DEFAULT);
+                                lpFormat, lpDateStr, cchOut);
 }
 
 /******************************************************************************
@@ -1329,7 +1329,7 @@ INT WINAPI GetTimeFormatEx(LPCWSTR localename, DWORD flags,
 
   return NLS_FormatDateTimeW(LocaleNameToLCID(localename, 0), localename,
                              flags, TIME_TIMEVARSONLY, time, format,
-                                outbuf, bufsize, FALSE);
+                                outbuf, bufsize);
 }
 
 /******************************************************************************
@@ -1344,7 +1344,7 @@ INT WINAPI GetTimeFormatW(LCID lcid, DWORD dwFlags, const SYSTEMTIME* lpTime,
         debugstr_w(lpFormat), lpTimeStr, cchOut);
 
   return NLS_FormatDateTimeW(lcid, NULL, dwFlags, TIME_TIMEVARSONLY, lpTime,
-                                lpFormat, lpTimeStr, cchOut, FALSE);
+                                lpFormat, lpTimeStr, cchOut);
 }
 
 /* Number parsing state flags */
