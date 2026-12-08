@@ -262,6 +262,12 @@ jobs:
         arch: [amd64, i386, arm64]
       fail-fast: false
     runs-on: windows-2025
+    env:
+      CCACHE_BASEDIR: ${{github.workspace}}
+      CCACHE_DIR: ${{github.workspace}}\ccache
+      CCACHE_MAXSIZE: 3G
+      CCACHE_COMPRESSLEVEL: 10
+      CCACHE_SLOPPINESS: time_macros
     steps:
     - name: Source checkout
       uses: actions/checkout@v6
@@ -296,13 +302,53 @@ jobs:
       with:
         arch: ${{ matrix.arch == 'i386' && 'amd64_x86' || matrix.arch == 'arm64' && 'amd64_arm64' || 'amd64' }}
 
+    - name: Install ccache
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        $zip = "$env:RUNNER_TEMP\ccache-4.14.4-windows-x86_64.zip"
+        foreach ($attempt in 1..4) {
+            gh release download v4.14.4 --repo ccache/ccache --pattern ccache-4.14.4-windows-x86_64.zip --output $zip --clobber
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 4) { throw "Downloading ccache failed" }
+            Start-Sleep -Seconds (15 * $attempt)
+        }
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne "E3084BD3660319DD27D561EDB95E33A926B11CA1617985EA50ED8A2EC24FE80E") {
+            throw "ccache-4.14.4-windows-x86_64.zip does not have the expected SHA256"
+        }
+        Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP -Force
+        echo "$env:RUNNER_TEMP\ccache-4.14.4-windows-x86_64" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+    # The actions/cache store is full with the Linux caches, so the MSVC caches travel as artifacts: a branch's own newest one, else master's
+    - name: Restore ccache
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BRANCH: ${{ github.head_ref || github.ref_name }}
+        HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id || github.repository_id }}
+      run: |
+        mkdir -p ccache
+        RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=ccache-msvc-${{matrix.arch}}&per_page=100" \
+          | jq -r --arg b "$BRANCH" --argjson r "$HEAD_REPO_ID" --argjson m "$GITHUB_REPOSITORY_ID" \
+            '[.artifacts[] | select(.expired | not) | .workflow_run
+              | select((.head_branch == $b and .head_repository_id == $r) or (.head_branch == "master" and .head_repository_id == $m))]
+             | sort_by(.head_branch != $b) | .[0].id // empty') || RUN=
+        if [ -n "$RUN" ] && gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name ccache-msvc-${{matrix.arch}} --dir ccache-artifact; then
+          tar -xf ccache-artifact/ccache.tar
+          rm -rf ccache-artifact
+          echo "Restored the ccache of run $RUN"
+        fi
+        ccache -z
+        ccache -s | grep -i "cache size" || true
+
     - name: Configure
       id: configure
       shell: cmd
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
-        call configure.cmd /arch=${{matrix.arch}} -DREACTOS_TARGET_NT=0xA00 -DENABLE_CCACHE=0
+        call configure.cmd /arch=${{matrix.arch}} -DREACTOS_TARGET_NT=0xA00 -DENABLE_CCACHE=1
         echo outdir=output-VS-${{matrix.arch}}-debug>> "%GITHUB_OUTPUT%"
 
     - name: Build submodules
@@ -312,6 +358,30 @@ jobs:
     - name: Build
       shell: cmd
       run: ninja -C ${{steps.configure.outputs.outdir}} -k0
+
+    - name: Print ccache statistics
+      if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+      shell: bash
+      run: ccache -s
+
+    # A cancelled build holds a partial cache; entries no build used for two days are from older sources
+    - name: Pack ccache
+      id: ccache_pack
+      if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+      shell: bash
+      run: |
+        ccache --evict-older-than 2d
+        ccache -s | grep -i "cache size"
+        tar -cf ccache.tar ccache
+
+    - name: Save ccache
+      if: ${{ steps.ccache_pack.outcome == 'success' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ccache-msvc-${{matrix.arch}}
+        path: ccache.tar
+        compression-level: 0
+        retention-days: 3
 
     # The disk image needs ntfsimg, which is not built on a Windows host
     - name: Name the CD image
