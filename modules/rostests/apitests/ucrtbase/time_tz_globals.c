@@ -41,4 +41,10 @@ START_TEST(time_tz_globals)
     ok(_putenv("TZ=UTC0") == 0, "set UTC TZ\n");
     _tzset();
     CheckState(0, 0, -3600, "UTC", "", "utc");
+    ok(_putenv("TZ=ABC5DEF") == 0, "set ABC TZ\n");
+    _tzset();
+    CheckState(18000, 1, -3600, "ABC", "DEF", "abc-dst");
+    ok(_putenv("TZ=XYZ-3:30:15") == 0, "set XYZ TZ\n");
+    _tzset();
+    CheckState(-12615, 0, -3600, "XYZ", "", "xyz-negative");
 }
