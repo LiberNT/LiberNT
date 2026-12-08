@@ -236,6 +236,10 @@ system_fallback_config[] =
     { "0000-007F, 0080-00FF, 0100-017F, 0180-024F, "
       "0250-02AF, 02B0-02FF, 0300-036F", L"Tahoma" },
 
+#ifdef __REACTOS__
+    { "03E2-03EF",              L"Noto Sans Coptic, Arial" },
+#endif
+
     /* Cyrillic, Cyrillic Supplement */
     { "0400-052F",              L"Tahoma" },
 
@@ -321,7 +325,11 @@ system_fallback_config[] =
 
     { "0F00-0FFF",              L"Noto Serif Tibetan" },
 
+#ifdef __REACTOS__
+    { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar, Fixedsys Excelsior 3.01" },
+#else
     { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar" },
+#endif
 
 #ifdef __REACTOS__
     { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian, FreeSans" },
@@ -378,7 +386,11 @@ system_fallback_config[] =
     { "1800-18AF, 202F, 11660-1167F", L"Noto Sans Mongolian" },
 
     { "1900-194F",              L"Noto Sans Limbu" },
+#ifdef __REACTOS__
+    { "1950-197F",              L"Noto Sans Tai Le, Fixedsys Excelsior 3.01" },
+#else
     { "1950-197F",              L"Noto Sans Tai Le" },
+#endif
     { "1980-19DF",              L"Noto Sans New Tai Lue" },
     { "1A00-1A1F",              L"Noto Sans Buginese" },
     { "1A20-1AAF",              L"Noto Sans Tai Tham" },
@@ -407,6 +419,10 @@ system_fallback_config[] =
 
     /* Dingbats - 2700-27BF */
     { "2700-27BF",              L"Segoe UI Emoji, Noto Color Emoji, Noto Sans Symbols2, Noto Sans Symbols 2" },
+
+#ifdef __REACTOS__
+    { "2800-283F",              L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Fixedsys Excelsior 3.01" },
+#endif
 
     /* Misc Symbols and Arrows - 2B00-2BFF
        Supplemental Arrows-C   - 1F800-1F8FF */
@@ -492,7 +508,11 @@ system_fallback_config[] =
 
     { "A000-A4CF",              L"Noto Sans Yi" },
     { "A4D0-A4FF",              L"Noto Sans Lisu" },
+#ifdef __REACTOS__
+    { "A500-A63F",              L"Noto Sans Vai, FreeSans" },
+#else
     { "A500-A63F",              L"Noto Sans Vai" },
+#endif
     { "A6A0-A6FF, 16800-16A38", L"Noto Sans Bamum" },
     { "A800-A82F",              L"Noto Sans Syloti Nagri" },
     { "A840-A87F",              L"Noto Sans PhagsPa" },
@@ -592,7 +612,10 @@ system_fallback_config[] =
     { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
 
 #ifdef __REACTOS__
+    { "10380-1039F",            L"FreeSans" },
+    { "103A0-103DF",            L"FreeSans" },
     { "10480-104AF",              L"FreeSans" },
+    { "10900-1091F",            L"FreeSans" },
 #endif
 
     { "1F004, 1F0CF, 1F170-1F171, 1F17E-1F17F, 1F202, 1F237", L"Segoe UI Symbol, Noto Color Emoji" },
