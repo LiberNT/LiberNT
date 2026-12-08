@@ -89,6 +89,7 @@ extern void func_memory_swab(void);
 extern void func_misc_getpid(void);
 extern void func_misc_perror(void);
 extern void func_runtime_signal(void);
+extern void func_runtime_drive(void);
 extern void func_string_casecmp(void);
 extern void func_strtoi_boundary(void);
 extern void func_string_ncasecmp(void);
@@ -519,6 +520,7 @@ const struct test winetest_testlist[] =
     { "misc_getpid", func_misc_getpid },
     { "misc_perror", func_misc_perror },
     { "runtime_signal", func_runtime_signal },
+    { "runtime_drive", func_runtime_drive },
     { "string_casecmp", func_string_casecmp },
     { "strtoi_boundary", func_strtoi_boundary },
     { "string_ncasecmp", func_string_ncasecmp },
