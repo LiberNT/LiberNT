@@ -28,6 +28,7 @@ list(APPEND SOURCE
     runtime_error_mode.c
     runtime_abort_behavior.c
     runtime_handlers.c
+    runtime_fpreset.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
