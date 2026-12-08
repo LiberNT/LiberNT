@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     runtime_error_mode.c
     runtime_abort_behavior.c
+    runtime_handlers.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
