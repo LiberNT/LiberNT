@@ -83,6 +83,15 @@ PixelUncovered(
     return !IsRed(Color) && (IsBlack(Reference) || !IsBlack(Color));
 }
 
+static BOOL
+PixelBelow(
+    _In_ COLORREF Color,
+    _In_ COLORREF Reference)
+{
+    UNREFERENCED_PARAMETER(Reference);
+    return GetGValue(Color) >= 120 && GetRValue(Color) <= 60 && GetBValue(Color) <= 60;
+}
+
 static COLORREF
 WaitForPixel(
     _In_ int X,
@@ -314,6 +323,35 @@ PumpUntil(
     }
 }
 
+/* An opaque window of known colour under the corner: the area a minimized
+ * window leaves must show it, whatever else the desktop holds there. Being
+ * next in z-order, it is also the window the minimize activates. */
+static HWND
+CreateBelowWindow(VOID)
+{
+    WNDCLASSW Class = {0};
+    HWND Below;
+
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"CompositionMinimizeBelow";
+    if (!GetClassInfoW(Class.hInstance, Class.lpszClassName, &Class))
+    {
+        Class.hbrBackground = CreateSolidBrush(RGB(0, 160, 0));
+        RegisterClassW(&Class);
+    }
+    Below = CreateWindowExW(0, Class.lpszClassName, NULL, WS_POPUP,
+                            WINDOW_X - 20, WINDOW_Y + WINDOW_HEIGHT - 60, 120, 80, NULL, NULL, Class.hInstance, NULL);
+    ok(Below != NULL, "CreateWindowExW (below) failed, error %lu\n", GetLastError());
+    if (Below)
+    {
+        ShowWindow(Below, SW_SHOWNOACTIVATE);
+        UpdateWindow(Below);
+        DrainMessages();
+    }
+    return Below;
+}
+
 static HWND
 CreateMinimizeWindow(VOID)
 {
@@ -373,9 +411,11 @@ CheckMinimizeRestore(
         IDXGISwapChain1_Present(State->SwapChain, 0, 0);
     }
     /* TODO: pin that the minimize animation composes the pre-minimize content and no frame presented after the minimize, without sampling the screen over time */
-    Color = WaitForPixel(Corner.x, Corner.y, PixelUncovered, CornerBefore);
+    /* The minimize animation still covers the corner for its first frames. */
+    Color = WaitForPixel(Corner.x, Corner.y, PixelBelow(CornerBefore, 0) ? PixelBelow : PixelUncovered, CornerBefore);
     ok(!IsRed(Color), "minimized window still covers the corner, pixel %#lx\n", Color);
     ok(IsBlack(CornerBefore) || !IsBlack(Color), "the area the window left was composed black, pixel %#lx\n", Color);
+    ok(!PixelBelow(CornerBefore, 0) || PixelBelow(Color, 0), "the area the window left shows %#lx, not the window below\n", Color);
 
     ClearComposition = NULL;
     ClearVisual = NULL;
@@ -398,13 +438,19 @@ TestMinimize(
     COLORREF CornerBefore;
     BOOL Unavailable;
     RECT Client;
-    HWND Window, TargetWindow;
+    HWND Window, TargetWindow, Below;
     HRESULT hr;
 
-    CornerBefore = ScreenPixel(WINDOW_X + 12, WINDOW_Y + WINDOW_HEIGHT - 12);
+    Below = CreateBelowWindow();
+    CornerBefore = WaitForPixel(WINDOW_X + 12, WINDOW_Y + WINDOW_HEIGHT - 12, PixelBelow, 0);
+    ok(PixelBelow(CornerBefore, 0), "the window below the corner shows %#lx\n", CornerBefore);
     Window = CreateMinimizeWindow();
     if (!Window)
+    {
+        if (Below)
+            DestroyWindow(Below);
         return;
+    }
     GetClientRect(Window, &Client);
     TargetWindow = Window;
     if (ChildTarget)
@@ -413,6 +459,8 @@ TestMinimize(
         if (!TargetWindow)
         {
             DestroyWindow(Window);
+            if (Below)
+                DestroyWindow(Below);
             return;
         }
         DrainMessages();
@@ -427,6 +475,8 @@ TestMinimize(
         skip("d3d11 or dcomp is unavailable, hr %#lx\n", hr);
         ReleaseComposition(&State);
         DestroyWindow(Window);
+        if (Below)
+            DestroyWindow(Below);
         winetest_pop_context();
         return;
     }
@@ -434,6 +484,8 @@ TestMinimize(
         CheckMinimizeRestore(Window, CornerBefore, ClearOnMinimize, PresentAfter, &State);
     ReleaseComposition(&State);
     DestroyWindow(Window);
+    if (Below)
+        DestroyWindow(Below);
     winetest_pop_context();
 }
 
@@ -483,13 +535,19 @@ TestMinimizeCrossProcess(VOID)
     WCHAR Name[64];
     COLORREF CornerBefore;
     HANDLE Ready, Done;
-    HWND Window;
+    HWND Window, Below;
     BOOL Started;
 
-    CornerBefore = ScreenPixel(WINDOW_X + 12, WINDOW_Y + WINDOW_HEIGHT - 12);
+    Below = CreateBelowWindow();
+    CornerBefore = WaitForPixel(WINDOW_X + 12, WINDOW_Y + WINDOW_HEIGHT - 12, PixelBelow, 0);
+    ok(PixelBelow(CornerBefore, 0), "the window below the corner shows %#lx\n", CornerBefore);
     Window = CreateMinimizeWindow();
     if (!Window)
+    {
+        if (Below)
+            DestroyWindow(Below);
         return;
+    }
     StringCchPrintfW(Name, ARRAYSIZE(Name), L"CompositionMinimizeReady%Iu", (ULONG_PTR)Window);
     Ready = CreateEventW(NULL, TRUE, FALSE, Name);
     StringCchPrintfW(Name, ARRAYSIZE(Name), L"CompositionMinimizeDone%Iu", (ULONG_PTR)Window);
@@ -514,6 +572,8 @@ TestMinimizeCrossProcess(VOID)
     CloseHandle(Ready);
     CloseHandle(Done);
     DestroyWindow(Window);
+    if (Below)
+        DestroyWindow(Below);
 }
 
 START_TEST(composition_minimize)
