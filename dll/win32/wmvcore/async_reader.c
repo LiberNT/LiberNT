@@ -19,6 +19,7 @@
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <assert.h>
 
 #define COBJMACROS
 #include "windef.h"
@@ -64,6 +65,25 @@ struct sample
     QWORD pts, duration;
     DWORD flags, output;
     WORD stream;
+    BOOL read_compressed;
+};
+
+#define MAX_DELIVERY_OUTPUTS 64
+
+struct queued_sample
+{
+    struct list entry;
+    struct sample sample;
+};
+
+struct delivery_thread
+{
+    struct async_reader *reader;
+    HANDLE thread;
+    struct list samples;
+    bool dedicated;
+    bool busy;
+    bool exit;
 };
 
 struct async_reader
@@ -96,6 +116,9 @@ struct async_reader
 
     bool running;
     struct list async_ops;
+
+    CONDITION_VARIABLE delivery_cv;
+    struct delivery_thread delivery[MAX_DELIVERY_OUTPUTS];
 
     bool user_clock;
     QWORD user_time;
@@ -271,19 +294,14 @@ static void async_reader_deliver_sample(struct async_reader *reader, struct samp
 {
     IWMReaderCallbackAdvanced *callback_advanced = reader->callback_advanced;
     IWMReaderCallback *callback = reader->callback;
-    BOOL read_compressed;
     HRESULT hr;
 
     TRACE("reader %p, output %lu, stream %u, pts %s, duration %s, flags %#lx, buffer %p.\n",
             reader, sample->output, sample->stream, debugstr_time(sample->pts),
             debugstr_time(sample->duration), sample->flags, sample->buffer);
 
-    if (FAILED(hr = IWMSyncReader2_GetReadStreamSamples(reader->reader, sample->stream,
-            &read_compressed)))
-        read_compressed = FALSE;
-
     LeaveCriticalSection(&reader->callback_cs);
-    if (read_compressed)
+    if (sample->read_compressed)
         hr = IWMReaderCallbackAdvanced_OnStreamSample(callback_advanced, sample->stream,
                 sample->pts, sample->duration, sample->flags, sample->buffer, reader->context);
     else
@@ -294,6 +312,125 @@ static void async_reader_deliver_sample(struct async_reader *reader, struct samp
     TRACE("Callback returned %#lx.\n", hr);
 
     INSSBuffer_Release(sample->buffer);
+}
+
+static DWORD WINAPI async_reader_delivery_thread(void *arg)
+{
+    struct delivery_thread *thread = arg;
+    struct async_reader *reader = thread->reader;
+    struct queued_sample *queued;
+    struct list *entry;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+
+    EnterCriticalSection(&reader->callback_cs);
+    for (;;)
+    {
+        while (list_empty(&thread->samples) && !thread->exit)
+            SleepConditionVariableCS(&reader->delivery_cv, &reader->callback_cs, INFINITE);
+        if (!(entry = list_head(&thread->samples)))
+            break;
+
+        queued = LIST_ENTRY(entry, struct queued_sample, entry);
+        list_remove(&queued->entry);
+        assert(!thread->busy);
+        thread->busy = true;
+        async_reader_deliver_sample(reader, &queued->sample);
+        assert(thread->busy);
+        thread->busy = false;
+        free(queued);
+        WakeAllConditionVariable(&reader->delivery_cv);
+    }
+    LeaveCriticalSection(&reader->callback_cs);
+
+    CoUninitialize();
+    return 0;
+}
+
+static bool async_reader_queue_sample(struct async_reader *reader, struct sample *sample)
+{
+    struct delivery_thread *thread;
+    struct queued_sample *queued;
+
+    if (sample->output >= MAX_DELIVERY_OUTPUTS)
+        return false;
+    thread = &reader->delivery[sample->output];
+    if (!thread->dedicated && list_empty(&thread->samples) && !thread->busy)
+        return false;
+
+    if (!(queued = malloc(sizeof(*queued))))
+        return false;
+    if (!thread->thread)
+    {
+        thread->reader = reader;
+        thread->exit = false;
+        if (!(thread->thread = CreateThread(NULL, 0, async_reader_delivery_thread, thread, 0, NULL)))
+        {
+            ERR("Failed to create delivery thread, error %lu.\n", GetLastError());
+            free(queued);
+            return false;
+        }
+    }
+
+    queued->sample = *sample;
+    list_add_tail(&thread->samples, &queued->entry);
+    WakeAllConditionVariable(&reader->delivery_cv);
+    return true;
+}
+
+static bool async_reader_delivery_pending(struct async_reader *reader)
+{
+    unsigned int i;
+
+    for (i = 0; i < MAX_DELIVERY_OUTPUTS; ++i)
+    {
+        if (reader->delivery[i].busy || !list_empty(&reader->delivery[i].samples))
+            return true;
+    }
+    return false;
+}
+
+static void async_reader_flush_delivery(struct async_reader *reader, bool discard)
+{
+    struct queued_sample *queued, *next;
+    unsigned int i;
+
+    for (i = 0; discard && i < MAX_DELIVERY_OUTPUTS; ++i)
+    {
+        LIST_FOR_EACH_ENTRY_SAFE(queued, next, &reader->delivery[i].samples, struct queued_sample, entry)
+        {
+            list_remove(&queued->entry);
+            INSSBuffer_Release(queued->sample.buffer);
+            free(queued);
+        }
+    }
+
+    while (async_reader_delivery_pending(reader))
+        SleepConditionVariableCS(&reader->delivery_cv, &reader->callback_cs, INFINITE);
+}
+
+static void async_reader_stop_delivery_threads(struct async_reader *reader)
+{
+    unsigned int i;
+
+    EnterCriticalSection(&reader->callback_cs);
+    for (i = 0; i < MAX_DELIVERY_OUTPUTS; ++i)
+        reader->delivery[i].exit = true;
+    LeaveCriticalSection(&reader->callback_cs);
+    WakeAllConditionVariable(&reader->delivery_cv);
+
+    for (i = 0; i < MAX_DELIVERY_OUTPUTS; ++i)
+    {
+        struct delivery_thread *thread = &reader->delivery[i];
+
+        if (!thread->thread)
+            continue;
+        WaitForSingleObject(thread->thread, INFINITE);
+        CloseHandle(thread->thread);
+        thread->thread = NULL;
+        assert(list_empty(&thread->samples));
+        assert(!thread->busy);
+    }
 }
 
 static void callback_thread_run(struct async_reader *reader)
@@ -310,15 +447,20 @@ static void callback_thread_run(struct async_reader *reader)
         LeaveCriticalSection(&reader->callback_cs);
         hr = IWMSyncReader2_GetNextSample(reader->reader, 0, &sample.buffer, &sample.pts,
                 &sample.duration, &sample.flags, &sample.output, &sample.stream);
+        if (hr == S_OK && FAILED(IWMSyncReader2_GetReadStreamSamples(reader->reader, sample.stream,
+                &sample.read_compressed)))
+            sample.read_compressed = FALSE;
         EnterCriticalSection(&reader->callback_cs);
         if (hr != S_OK)
             break;
 
-        if (async_reader_wait_pts(reader, sample.pts))
-            async_reader_deliver_sample(reader, &sample);
-        else
+        if (!async_reader_wait_pts(reader, sample.pts))
             INSSBuffer_Release(sample.buffer);
+        else if (!async_reader_queue_sample(reader, &sample))
+            async_reader_deliver_sample(reader, &sample);
     }
+
+    async_reader_flush_delivery(reader, hr != NS_E_NO_MORE_SAMPLES);
 
     if (hr == NS_E_NO_MORE_SAMPLES)
     {
@@ -435,6 +577,7 @@ static void async_reader_close(struct async_reader *reader)
         CloseHandle(reader->callback_thread);
         reader->callback_thread = NULL;
     }
+    async_reader_stop_delivery_threads(reader);
 
     LIST_FOR_EACH_ENTRY_SAFE(op, next, &reader->async_ops, struct async_op, entry)
     {
@@ -1040,6 +1183,10 @@ static HRESULT WINAPI WMReaderAdvanced2_GetOutputSetting(IWMReaderAdvanced6 *ifa
         const WCHAR *name, WMT_ATTR_DATATYPE *type, BYTE *value, WORD *length)
 {
     struct async_reader *This = impl_from_IWMReaderAdvanced6(iface);
+
+    if (!wcscmp(name, L"DedicatedDeliveryThread"))
+        return E_INVALIDARG;
+
     FIXME("(%p)->(%lu %s %p %p %p)\n", This, output_num, debugstr_w(name), type, value, length);
     return E_NOTIMPL;
 }
@@ -1048,6 +1195,20 @@ static HRESULT WINAPI WMReaderAdvanced2_SetOutputSetting(IWMReaderAdvanced6 *ifa
         const WCHAR *name, WMT_ATTR_DATATYPE type, const BYTE *value, WORD length)
 {
     struct async_reader *This = impl_from_IWMReaderAdvanced6(iface);
+
+    if (!wcscmp(name, L"DedicatedDeliveryThread"))
+    {
+        TRACE("reader %p, output %lu, dedicated delivery thread %d.\n", This, output_num,
+                length == sizeof(BOOL) ? *(const BOOL *)value : -1);
+
+        if (type != WMT_TYPE_BOOL || length != sizeof(BOOL) || output_num >= MAX_DELIVERY_OUTPUTS)
+            return E_INVALIDARG;
+        EnterCriticalSection(&This->callback_cs);
+        This->delivery[output_num].dedicated = !!*(const BOOL *)value;
+        LeaveCriticalSection(&This->callback_cs);
+        return S_OK;
+    }
+
     FIXME("(%p)->(%lu %s %#x %p %u)\n", This, output_num, debugstr_w(name), type, value, length);
     return E_NOTIMPL;
 }
@@ -1903,6 +2064,7 @@ static const IReferenceClockVtbl ReferenceClockVtbl =
 static HRESULT WINAPI async_reader_create(IWMReader **reader)
 {
     struct async_reader *object;
+    unsigned int i;
     HRESULT hr;
 
     TRACE("reader %p.\n", reader);
@@ -1935,6 +2097,8 @@ static HRESULT WINAPI async_reader_create(IWMReader **reader)
 
     QueryPerformanceFrequency(&object->clock_frequency);
     list_init(&object->async_ops);
+    for (i = 0; i < MAX_DELIVERY_OUTPUTS; ++i)
+        list_init(&object->delivery[i].samples);
 
     TRACE("Created async reader %p.\n", object);
     *reader = &object->IWMReader_iface;
