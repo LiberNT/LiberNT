@@ -143,6 +143,7 @@ search_lfind.c
     wctype_space_print_l.c
     wctype_mask_symbol_l.c
     wctype_case_ascii_l.c
+    ctype_locale.c
     ctype_case.c
     ctype_classify.c
     wctype.c
