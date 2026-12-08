@@ -2802,6 +2802,35 @@ HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags)
     if (!IsWindow(hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
 
+#ifdef __REACTOS__
+    {
+        CO_MTA_USAGE_COOKIE mta_cookie = NULL;
+
+        /* The providers of the window are gathered inside the implicit MTA. */
+        hr = CoIncrementMTAUsage(&mta_cookie);
+        if (FAILED(hr))
+            return hr;
+
+        hr = create_uia_node(&node, node_flags);
+        if (SUCCEEDED(hr))
+        {
+            node->hwnd = hwnd;
+            hr = uia_get_providers_for_hwnd(node);
+            if (FAILED(hr))
+                free(node);
+            else
+            {
+                hr = prepare_uia_node(node);
+                if (FAILED(hr))
+                    IWineUiaNode_Release(&node->IWineUiaNode_iface);
+            }
+        }
+
+        CoDecrementMTAUsage(mta_cookie);
+        if (FAILED(hr))
+            return hr;
+    }
+#else
     hr = create_uia_node(&node, node_flags);
     if (FAILED(hr))
         return hr;
@@ -2820,6 +2849,7 @@ HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags)
         IWineUiaNode_Release(&node->IWineUiaNode_iface);
         return hr;
     }
+#endif
 
     *out_node = (void *)&node->IWineUiaNode_iface;
 
