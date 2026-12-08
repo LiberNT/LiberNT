@@ -26,6 +26,7 @@ static LONG NdisSgHangRecorded;
 static LONG NdisSgHangWritten;
 static ULONG NdisSgHangIrql;
 static volatile LONG NdisSgDpcMessages;
+static LONG NdisSgHeldAdapters;
 
 static
 VOID
@@ -100,17 +101,11 @@ NdisSgCheckForHang(
 
 static
 NDIS_STATUS
-NdisSgStartForHangCheck(
+NdisSgSetGeneralAttributes(
     _In_ NDIS_HANDLE MiniportAdapterHandle)
 {
     static const UCHAR Address[6] = { 0x02, 0x00, 0x4E, 0x44, 0x49, 0x53 };
     NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES General;
-
-    NdisSgHangRecorded = 0;
-    NdisSgHangWritten = 0;
-    NdisSgHangWorkItem = NdisAllocateIoWorkItem(MiniportAdapterHandle);
-    if (!NdisSgHangWorkItem)
-        return NDIS_STATUS_RESOURCES;
 
     RtlZeroMemory(&General, sizeof(General));
     General.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES;
@@ -135,6 +130,19 @@ NdisSgStartForHangCheck(
     General.IfType = IF_TYPE_ETHERNET_CSMACD;
     General.IfConnectorPresent = TRUE;
     return NdisMSetMiniportAttributes(MiniportAdapterHandle, (PNDIS_MINIPORT_ADAPTER_ATTRIBUTES)&General);
+}
+
+static
+NDIS_STATUS
+NdisSgStartForHangCheck(
+    _In_ NDIS_HANDLE MiniportAdapterHandle)
+{
+    NdisSgHangRecorded = 0;
+    NdisSgHangWritten = 0;
+    NdisSgHangWorkItem = NdisAllocateIoWorkItem(MiniportAdapterHandle);
+    if (!NdisSgHangWorkItem)
+        return NDIS_STATUS_RESOURCES;
+    return NdisSgSetGeneralAttributes(MiniportAdapterHandle);
 }
 
 static
@@ -247,6 +255,72 @@ NdisSgRecordRawMessages(
         }
     }
     NdisSgWrite(L"MessageRawDescriptors", Descriptors);
+}
+
+/* Writes Prefix followed by the two-digit Index */
+static
+VOID
+NdisSgWriteIndexed(
+    _In_ PCWSTR Prefix,
+    _In_ ULONG Index,
+    _In_ ULONG Value)
+{
+    WCHAR Name[32];
+    SIZE_T Length = wcslen(Prefix);
+
+    ASSERT(Length + 3 <= RTL_NUMBER_OF(Name));
+    ASSERT(Index < 100);
+    RtlCopyMemory(Name, Prefix, Length * sizeof(WCHAR));
+    Name[Length] = (WCHAR)(L'0' + Index / 10);
+    Name[Length + 1] = (WCHAR)(L'0' + Index % 10);
+    Name[Length + 2] = UNICODE_NULL;
+    NdisSgWrite(Name, Value);
+}
+
+/* Connects the message interrupts, records what this adapter was given and stays started, so the device keeps its
+ * messages */
+static
+NDIS_STATUS
+NdisSgHoldMessages(
+    _In_ NDIS_HANDLE MiniportAdapterHandle)
+{
+    NDIS_MINIPORT_INTERRUPT_CHARACTERISTICS Interrupt;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    PCM_RESOURCE_LIST Raw = NULL, Translated = NULL;
+    NDIS_HANDLE InterruptHandle = NULL;
+    NDIS_STATUS Status;
+    ULONG Adapter, Index;
+
+    RtlZeroMemory(&Interrupt, sizeof(Interrupt));
+    Interrupt.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_INTERRUPT;
+    Interrupt.Header.Revision = NDIS_MINIPORT_INTERRUPT_REVISION_1;
+    Interrupt.Header.Size = NDIS_SIZEOF_MINIPORT_INTERRUPT_CHARACTERISTICS_REVISION_1;
+    Interrupt.InterruptHandler = NdisSgLineIsr;
+    Interrupt.InterruptDpcHandler = NdisSgLineDpc;
+    Interrupt.MsiSupported = TRUE;
+    Interrupt.MessageInterruptHandler = NdisSgMessageIsr;
+    Interrupt.MessageInterruptDpcHandler = NdisSgMessageDpc;
+    Status = NdisMRegisterInterruptEx(MiniportAdapterHandle, &NdisSgAdapterContext, &Interrupt, &InterruptHandle);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+    Adapter = (ULONG)InterlockedIncrement(&NdisSgHeldAdapters) - 1;
+    if (Adapter < NDISSG_HOLD_COUNT)
+    {
+        NdisSgWriteIndexed(L"HoldType", Adapter, Interrupt.InterruptType);
+        NdisSgWriteIndexed(L"HoldCount", Adapter, Interrupt.MessageInfoTable ? Interrupt.MessageInfoTable->MessageCount : 0);
+        NdisMGetDeviceProperty(MiniportAdapterHandle, NULL, NULL, NULL, &Raw, &Translated);
+        for (Index = 0; Raw != NULL && Raw->Count != 0 && Index < Raw->List[0].PartialResourceList.Count; ++Index)
+        {
+            Descriptor = &Raw->List[0].PartialResourceList.PartialDescriptors[Index];
+            if (Descriptor->Type == CmResourceTypeInterrupt && (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            {
+                NdisSgWriteIndexed(L"HoldRawVector", Adapter, Descriptor->u.MessageInterrupt.Raw.Vector);
+                break;
+            }
+        }
+    }
+    NdisMDeregisterInterruptEx(InterruptHandle);
+    return NdisSgSetGeneralAttributes(MiniportAdapterHandle);
 }
 
 static
@@ -477,6 +551,8 @@ NdisSgInitialize(
         return Status;
     if (HangCheck)
         return NdisSgStartForHangCheck(MiniportAdapterHandle);
+    if (NdisSgRead(L"MessageHold"))
+        return NdisSgHoldMessages(MiniportAdapterHandle);
     if (NdisSgRead(L"MessageDpc"))
     {
         NdisSgQueueMessageDpcs(MiniportAdapterHandle);

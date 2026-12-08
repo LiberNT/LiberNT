@@ -15,6 +15,7 @@
 #define NDISSG_CONNECT_LINE_BASED 1
 #define NDISSG_CONNECT_MESSAGE_BASED 2
 #define NDISSG_MAPPING_COUNT 2
+#define NDISSG_HOLD_COUNT 16
 
 static const ULONG NdisSgMappings[NDISSG_MAPPING_COUNT] = { 1514, 0x10000 };
 static const PCWSTR NdisSgStatusNames[NDISSG_MAPPING_COUNT] = { L"Status0", L"Status1" };

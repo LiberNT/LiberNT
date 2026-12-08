@@ -508,7 +508,7 @@ IopReleaseHalMessageVectors(
     }
 }
 
-/* The highest free run of tokens, one per message, for the vector block that starts at Vector */
+/* The highest free token, one for the whole vector block that starts at Vector */
 static
 BOOLEAN
 IopClaimMessageTokens(
@@ -516,8 +516,7 @@ IopClaimMessageTokens(
     _In_ ULONG Vector,
     _Out_ PULONG Token)
 {
-    ULONG Start;
-    ULONG Message;
+    ULONG Slot;
     KIRQL OldIrql;
 
     ASSERT(MessageCount != 0);
@@ -526,19 +525,14 @@ IopClaimMessageTokens(
            MessageCount - 1 <= (CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - IOP_MESSAGE_TOKEN_COUNT) - Vector);
 
     KeAcquireSpinLock(&IopMessageTokenLock, &OldIrql);
-    for (Start = 0; Start + MessageCount <= IOP_MESSAGE_TOKEN_COUNT; Start++)
+    for (Slot = 0; Slot < IOP_MESSAGE_TOKEN_COUNT; Slot++)
     {
-        for (Message = 0; Message < MessageCount; Message++)
-        {
-            if (IopMessageTokenVector[Start + Message] != 0) break;
-        }
-        if (Message != MessageCount) continue;
+        if (IopMessageTokenVector[Slot] != 0) continue;
 
-        for (Message = 0; Message < MessageCount; Message++)
-            IopMessageTokenVector[Start + Message] = Vector + Message;
+        IopMessageTokenVector[Slot] = Vector;
         KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
 
-        *Token = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - Start;
+        *Token = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - Slot;
         return TRUE;
     }
     KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
@@ -568,22 +562,16 @@ IopMessageTokenToVector(
 static
 VOID
 IopFreeMessageTokens(
-    _In_ ULONG Token,
-    _In_ ULONG MessageCount)
+    _In_ ULONG Token)
 {
-    ULONG Message;
     ULONG Slot;
     KIRQL OldIrql;
 
     if (!IopMessageTokenSlot(Token, &Slot)) return;
-    ASSERT(Slot + MessageCount <= IOP_MESSAGE_TOKEN_COUNT);
 
     KeAcquireSpinLock(&IopMessageTokenLock, &OldIrql);
-    for (Message = 0; Message < MessageCount && Slot + Message < IOP_MESSAGE_TOKEN_COUNT; Message++)
-    {
-        ASSERT(IopMessageTokenVector[Slot + Message] != 0);
-        IopMessageTokenVector[Slot + Message] = 0;
-    }
+    ASSERT(IopMessageTokenVector[Slot] != 0);
+    IopMessageTokenVector[Slot] = 0;
     KeReleaseSpinLock(&IopMessageTokenLock, OldIrql);
 }
 
@@ -609,7 +597,6 @@ IopAllocateMessageBlock(
     Status = HalpGetMessageRoutingInfo(RoutingInfo);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* TODO: whether an MSI block reserves one token per message is unmeasured; MSI-X messages take one each, counting down */
     if (!IopClaimMessageTokens(MessageCount, RoutingInfo->Vector, Token))
     {
         IopReleaseHalMessageVectors(RoutingInfo->Vector, MessageCount);
@@ -620,7 +607,8 @@ IopAllocateMessageBlock(
 }
 
 /* A message interrupt is a block of vectors the HAL hands out; the requirement's
- * range below the message token gives the number of messages, and a block that cannot be had fails this choice */
+ * range below the message token gives the number of messages; a block the free vectors cannot hold becomes one
+ * message, and a block larger than any the HAL can give fails this choice */
 static
 NTSTATUS
 IopAllocateMessageInterrupt(
@@ -644,6 +632,11 @@ IopAllocateMessageInterrupt(
     }
 
     Status = IopAllocateMessageBlock(Requirement, MessageCount, &RoutingInfo, &Token);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES && MessageCount > 1)
+    {
+        MessageCount = 1;
+        Status = IopAllocateMessageBlock(Requirement, MessageCount, &RoutingInfo, &Token);
+    }
     if (!NT_SUCCESS(Status)) return Status;
     ASSERT(RoutingInfo.MessageCount == MessageCount);
     ASSERT(IopMessageTokenToVector(Token) == RoutingInfo.Vector);
@@ -1572,7 +1565,7 @@ IopReleaseNewMessageVectors(
             if (Vector != 0 && MessageCount != 0)
             {
                 IopReleaseHalMessageVectors(Vector, MessageCount);
-                IopFreeMessageTokens(Token, MessageCount);
+                IopFreeMessageTokens(Token);
             }
         }
 
