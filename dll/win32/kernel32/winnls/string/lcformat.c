@@ -555,6 +555,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   WCHAR wcMark = 0; /* reading-order mark before each date field and quoted literal */
   DWORD dwReading;
 #ifdef __REACTOS__
+  BOOL thai_alternate_picture = dwKind == DATE_DATEVARSONLY && lpFormat && (dwFlags & DATE_USE_ALT_CALENDAR) &&
+                               PRIMARYLANGID(LANGIDFROMLCID(lcid)) == LANG_THAI;
   DWORD calendar = 0;
   WCHAR alternate_format[80];
 #endif
@@ -648,7 +650,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   }
 
 #ifdef __REACTOS__
-  if (dwKind == DATE_DATEVARSONLY && !(dwFlags & DATE_USE_ALT_CALENDAR))
+  if (dwKind == DATE_DATEVARSONLY && (!(dwFlags & DATE_USE_ALT_CALENDAR) || thai_alternate_picture))
   {
     DWORD error = GetLastError();
 
@@ -656,6 +658,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
                               LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER | (dwFlags & LOCALE_NOUSEROVERRIDE),
                               (LPWSTR)&calendar, sizeof(calendar) / sizeof(WCHAR)))
       calendar = 0;
+    if (thai_alternate_picture)
+      calendar = calendar == CAL_THAI ? CAL_GREGORIAN : 0;
     SetLastError(error);
   }
 #endif
@@ -847,7 +851,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'g':
 #ifdef __REACTOS__
-        if (calendar == CAL_THAI)
+        if (calendar == CAL_THAI || (thai_alternate_picture && calendar == CAL_GREGORIAN))
         {
           DWORD error = GetLastError();
           CALTYPE type = CAL_SERASTRING | (dwFlags & CAL_NOUSEROVERRIDE);
