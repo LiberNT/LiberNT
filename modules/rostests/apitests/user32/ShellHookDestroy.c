@@ -215,6 +215,91 @@ static void TestNoTaskman(void)
     CheckNothingTold("no taskman window", hwndNever, hwnd);
 }
 
+static DWORD WINAPI SetTaskmanThread(LPVOID pParam)
+{
+    SetLastError(0xdeadbeef);
+    if (SetTaskmanWindow((HWND)pParam))
+        return 0;
+    return GetLastError();
+}
+
+static DWORD SetTaskmanInProcess(HWND hwnd)
+{
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char szCommand[MAX_PATH + 64];
+    char **argv;
+    DWORD dwExit = 0xdeadbeef;
+
+    winetest_get_mainargs(&argv);
+    sprintf(szCommand, "\"%s\" ShellHookDestroy taskman %Iu", argv[0], (ULONG_PTR)hwnd);
+    if (!CreateProcessA(NULL, szCommand, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+    {
+        skip("cannot start the child process, error %lu\n", GetLastError());
+        return dwExit;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &dwExit);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return dwExit;
+}
+
+static void CheckTaskmanSet(const char *pszName, HWND hwnd, BOOL fExpected, DWORD dwError, HWND hwndExpected)
+{
+    ULONG_PTR Ret;
+
+    SetLastError(0xdeadbeef);
+    Ret = (ULONG_PTR)SetTaskmanWindow(hwnd);
+    ok(Ret == (ULONG_PTR)fExpected, "%s: SetTaskmanWindow returned %Iu\n", pszName, Ret);
+    ok(GetLastError() == dwError, "%s: error %lu, expected %lu\n", pszName, GetLastError(), dwError);
+    ok(GetTaskmanWindow() == hwndExpected, "%s: taskman window %p, expected %p\n", pszName, GetTaskmanWindow(),
+       hwndExpected);
+}
+
+static void TestTaskmanReplace(void)
+{
+    HWND hwndSaved = GetTaskmanWindow(), hwndA, hwndB, hwndGone;
+    HANDLE hThread;
+    DWORD dwExit = 0xdeadbeef;
+
+    hwndA = CreateTestWindow(WS_EX_TOOLWINDOW, WS_POPUP, NULL);
+    hwndB = CreateTestWindow(WS_EX_TOOLWINDOW, WS_POPUP, NULL);
+    hwndGone = CreateTestWindow(WS_EX_TOOLWINDOW, WS_POPUP, NULL);
+    if (!hwndA || !hwndB || !hwndGone)
+        return;
+    DestroyWindow(hwndGone);
+
+    CheckTaskmanSet("clear", NULL, TRUE, 0xdeadbeef, NULL);
+    CheckTaskmanSet("destroyed window", hwndGone, FALSE, ERROR_INVALID_WINDOW_HANDLE, NULL);
+    CheckTaskmanSet("first window", hwndA, TRUE, 0xdeadbeef, hwndA);
+    CheckTaskmanSet("second window", hwndB, FALSE, ERROR_ACCESS_DENIED, hwndA);
+    CheckTaskmanSet("same window again", hwndA, FALSE, ERROR_ACCESS_DENIED, hwndA);
+
+    hThread = CreateThread(NULL, 0, SetTaskmanThread, hwndB, 0, NULL);
+    ok(hThread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (hThread)
+    {
+        WaitForSingleObject(hThread, INFINITE);
+        GetExitCodeThread(hThread, &dwExit);
+        CloseHandle(hThread);
+        ok(dwExit == ERROR_ACCESS_DENIED, "another thread: error %lu\n", dwExit);
+    }
+    ok(GetTaskmanWindow() == hwndA, "another thread: taskman window %p\n", GetTaskmanWindow());
+    dwExit = SetTaskmanInProcess(hwndB);
+    ok(dwExit == ERROR_ACCESS_DENIED, "another process: error %lu\n", dwExit);
+    ok(GetTaskmanWindow() == hwndA, "another process: taskman window %p\n", GetTaskmanWindow());
+
+    DestroyWindow(hwndA);
+    ok(GetTaskmanWindow() == NULL, "the destroyed taskman window is still %p\n", GetTaskmanWindow());
+    CheckTaskmanSet("after the first window is destroyed", hwndB, TRUE, 0xdeadbeef, hwndB);
+
+    SetTaskmanWindow(NULL);
+    SetTaskmanWindow(hwndSaved);
+    ok(GetTaskmanWindow() == hwndSaved, "the taskman window was not restored\n");
+    DestroyWindow(hwndB);
+}
+
 static void TestEligibility(const MINIMIZEDMETRICS *pHiding)
 {
     TestOwned("owned by a visible window", 0, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
@@ -320,6 +405,13 @@ START_TEST(ShellHookDestroy)
     HWND hwndHook, hwndParent, hwnd, hwndTaskman = NULL;
     char **argv;
 
+    if (winetest_get_mainargs(&argv) >= 4 && !strcmp(argv[2], "taskman"))
+    {
+        HWND hwndChild = (HWND)(ULONG_PTR)_strtoui64(argv[3], NULL, 10);
+
+        SetLastError(0xdeadbeef);
+        ExitProcess(SetTaskmanWindow(hwndChild) ? 0 : GetLastError());
+    }
     if (winetest_get_mainargs(&argv) >= 3)
         RunChild(!strcmp(argv[2], "shown"));
 
@@ -395,6 +487,7 @@ START_TEST(ShellHookDestroy)
     TestProcessExit("process exit, WS_VISIBLE cleared in the style", "shown");
     TestProcessExit("process exit, never shown", "hidden");
     TestEligibility(&mm);
+    TestTaskmanReplace();
 
     DeregisterShellHookWindow(hwndHook);
     DestroyWindow(hwndHook);

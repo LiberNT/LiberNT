@@ -1145,6 +1145,33 @@ Exit:
     return Ret;
 }
 
+static
+HWND
+IntSetTaskmanWindow(
+    HWND hWnd)
+{
+    PDESKTOPINFO DeskInfo;
+    HWND Ret = NULL;
+
+    UserEnterExclusive();
+    DeskInfo = GetW32ThreadInfo()->pDeskInfo;
+    ASSERT(DeskInfo != NULL);
+    if (hWnd == NULL || UserGetWindowObject(hWnd) != NULL)
+    {
+        if (hWnd != NULL && DeskInfo->hTaskManWindow != NULL)
+        {
+            EngSetLastError(ERROR_ACCESS_DENIED);
+        }
+        else
+        {
+            DeskInfo->hTaskManWindow = hWnd;
+            Ret = (HWND)(ULONG_PTR)TRUE;
+        }
+    }
+    UserLeave();
+    return Ret;
+}
+
 /*
  * @unimplemented
  */
@@ -1161,8 +1188,7 @@ NtUserCallHwndOpt(
             break;
 
         case HWNDOPT_ROUTINE_SETTASKMANWINDOW:
-            GetW32ThreadInfo()->pDeskInfo->hTaskManWindow = hWnd;
-            break;
+            return IntSetTaskmanWindow(hWnd);
     }
 
     return hWnd;

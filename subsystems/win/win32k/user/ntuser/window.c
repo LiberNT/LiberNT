@@ -757,6 +757,8 @@ LRESULT co_UserFreeWindow(PWND Window,
          pDeskInfo->spwndShell = NULL;
          pDeskInfo->hShellWindow = NULL;
       }
+      if (pDeskInfo->hTaskManWindow == UserHMGetHandle(Window))
+         pDeskInfo->hTaskManWindow = NULL;
       if (pDeskInfo->spwndBkGnd == Window)
          pDeskInfo->spwndBkGnd = NULL;
    }
