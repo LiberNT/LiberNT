@@ -334,6 +334,7 @@ list(APPEND SOURCE
     tempname_tmpnam.c
     lowio_length.c
     lowio_chsize.c
+    lowio_mode_commit.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c

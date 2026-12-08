@@ -31,6 +31,7 @@ extern void func_tempname_tempnam(void);
 extern void func_tempname_tmpnam(void);
 extern void func_lowio_length(void);
 extern void func_lowio_chsize(void);
+extern void func_lowio_mode_commit(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_wformat_out(void);
@@ -761,6 +762,7 @@ const struct test winetest_testlist[] =
     { "tempname_tmpnam", func_tempname_tmpnam },
     { "lowio_length", func_lowio_length },
     { "lowio_chsize", func_lowio_chsize },
+    { "lowio_mode_commit", func_lowio_mode_commit },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "stdio_wformat_out", func_stdio_wformat_out },
