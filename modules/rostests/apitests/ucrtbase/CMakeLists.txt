@@ -418,6 +418,7 @@ search_lfind.c
     directory.c
     environment.c
     stdio_position.c
+    stdio_word_write.c
     stdio_block_transfer.c
     stdio_character_transfer.c
     stdio_wide_transfer.c

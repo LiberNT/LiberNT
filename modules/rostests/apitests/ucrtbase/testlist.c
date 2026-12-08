@@ -21,6 +21,7 @@ extern void func_cwd(void);
 extern void func_directory(void);
 extern void func_environment(void);
 extern void func_stdio_position(void);
+extern void func_stdio_word_write(void);
 extern void func_stdio_block_transfer(void);
 extern void func_stdio_character_transfer(void);
 extern void func_stdio_wide_transfer(void);
@@ -965,6 +966,7 @@ const struct test winetest_testlist[] =
     { "directory", func_directory },
     { "environment", func_environment },
     { "stdio_position", func_stdio_position },
+    { "stdio_word_write", func_stdio_word_write },
     { "stdio_block_transfer", func_stdio_block_transfer },
     { "stdio_character_transfer", func_stdio_character_transfer },
     { "stdio_wide_transfer", func_stdio_wide_transfer },
