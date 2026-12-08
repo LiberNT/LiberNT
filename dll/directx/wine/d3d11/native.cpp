@@ -3144,6 +3144,26 @@ HRESULT STDMETHODCALLTYPE NativeDevice::EnqueueSetEvent(HANDLE event)
     /* Device removal also releases completion waiters. This event says
      * nothing about whether a swapchain image was actually displayed. */
     if (FAILED(GetDeviceRemovedReason())) return SetEvent(event) ? S_OK : E_INVALIDARG;
+    if (software_render)
+    {
+        /* A software renderer retires its work outside the kernel's contexts,
+         * so the event follows its own completion. */
+        D3D11_QUERY_DESC desc = {D3D11_QUERY_EVENT, 0};
+        ID3D11Query *query = NULL;
+        if (SUCCEEDED(CreateQuery(&desc, &query)))
+        {
+            UINT spins = 0;
+            context->End(query);
+            while (context->GetData(query, NULL, 0, 0) == S_FALSE)
+            {
+                if (++spins <= 8)
+                    SwitchToThread();
+                else
+                    Sleep(0);
+            }
+            query->Release();
+        }
+    }
     context->Flush();
     if (FAILED(GetDeviceRemovedReason())) return SetEvent(event) ? S_OK : E_INVALIDARG;
     return enqueue_event(runtime_device, event);
