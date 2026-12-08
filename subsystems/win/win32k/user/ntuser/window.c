@@ -3184,7 +3184,13 @@ IntIsTrayWindow(PWND Window)
 
    if (!(gspv.mm.iArrange & ARW_HIDE))
       return FALSE;
-   /* TODO: without a taskman window on the desktop the shell is told nothing, unless the calling thread is exempt */
+   /* TODO: a calling thread exempt from the taskman window test is still told without one */
+   if (Window->head.rpdesk == NULL ||
+       Window->head.rpdesk->pDeskInfo == NULL ||
+       Window->head.rpdesk->pDeskInfo->hTaskManWindow == NULL)
+   {
+      return FALSE;
+   }
    if (!UserIsDesktopWindow(Window->spwndParent))
       return FALSE;
    if (Window->ExStyle & WS_EX_APPWINDOW)

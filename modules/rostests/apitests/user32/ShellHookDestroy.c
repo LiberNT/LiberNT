@@ -166,6 +166,29 @@ static void TestOwned(const char *pszName, DWORD dwOwnerExStyle, DWORD dwOwnerSt
     StartOver();
 }
 
+static void ChangeWindows(HWND *phwndNever, HWND *phwnd)
+{
+    *phwndNever = CreateTestWindow(0, WS_OVERLAPPEDWINDOW, NULL);
+    if (*phwndNever)
+        DestroyWindow(*phwndNever);
+    *phwnd = CreateTestWindow(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL);
+    if (*phwnd)
+    {
+        ShowWindow(*phwnd, SW_HIDE);
+        ShowWindow(*phwnd, SW_SHOWNA);
+        DestroyWindow(*phwnd);
+    }
+}
+
+static void CheckNothingTold(const char *pszName, HWND hwndNever, HWND hwnd)
+{
+    WaitForShell();
+    ok(!IsReported(HSHELL_WINDOWDESTROYED, hwndNever), "%s: the shell was told of a window never shown\n", pszName);
+    ok(!IsReported(HSHELL_WINDOWCREATED, hwnd), "%s: the shell was told of a created window\n", pszName);
+    ok(!IsReported(HSHELL_WINDOWDESTROYED, hwnd), "%s: the shell was told of a destroyed window\n", pszName);
+    g_cShell = 0;
+}
+
 static void TestNotHidingMinimized(const MINIMIZEDMETRICS *pHiding)
 {
     MINIMIZEDMETRICS mm = *pHiding;
@@ -173,24 +196,23 @@ static void TestNotHidingMinimized(const MINIMIZEDMETRICS *pHiding)
 
     mm.iArrange &= ~ARW_HIDE;
     ok(SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(mm), &mm, 0), "SPI_SETMINIMIZEDMETRICS failed\n");
-    hwndNever = CreateTestWindow(0, WS_OVERLAPPEDWINDOW, NULL);
-    if (hwndNever)
-        DestroyWindow(hwndNever);
-    hwnd = CreateTestWindow(0, WS_OVERLAPPEDWINDOW | WS_VISIBLE, NULL);
-    if (hwnd)
-    {
-        ShowWindow(hwnd, SW_HIDE);
-        ShowWindow(hwnd, SW_SHOWNA);
-        DestroyWindow(hwnd);
-    }
+    ChangeWindows(&hwndNever, &hwnd);
     mm = *pHiding;
     ok(SystemParametersInfoW(SPI_SETMINIMIZEDMETRICS, sizeof(mm), &mm, 0), "SPI_SETMINIMIZEDMETRICS failed\n");
-    WaitForShell();
-    ok(!IsReported(HSHELL_WINDOWDESTROYED, hwndNever),
-       "minimized windows shown: the shell was told of a window never shown\n");
-    ok(!IsReported(HSHELL_WINDOWCREATED, hwnd), "minimized windows shown: the shell was told of a created window\n");
-    ok(!IsReported(HSHELL_WINDOWDESTROYED, hwnd), "minimized windows shown: the shell was told of a destroyed window\n");
-    g_cShell = 0;
+    CheckNothingTold("minimized windows shown", hwndNever, hwnd);
+}
+
+static void TestNoTaskman(void)
+{
+    HWND hwndTaskman = GetTaskmanWindow(), hwndNever, hwnd;
+
+    ok(hwndTaskman != NULL, "no taskman window\n");
+    SetTaskmanWindow(NULL);
+    ok(GetTaskmanWindow() == NULL, "the taskman window was not cleared\n");
+    ChangeWindows(&hwndNever, &hwnd);
+    SetTaskmanWindow(hwndTaskman);
+    ok(GetTaskmanWindow() == hwndTaskman, "the taskman window was not restored\n");
+    CheckNothingTold("no taskman window", hwndNever, hwnd);
 }
 
 static void TestEligibility(const MINIMIZEDMETRICS *pHiding)
@@ -200,6 +222,7 @@ static void TestEligibility(const MINIMIZEDMETRICS *pHiding)
     TestOwned("owned by a visible tool window", WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
     TestOwned("owned by a hidden tool window", WS_EX_TOOLWINDOW, WS_OVERLAPPEDWINDOW);
     TestNotHidingMinimized(pHiding);
+    TestNoTaskman();
 }
 
 static void TestHidden(void)
