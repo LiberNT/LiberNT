@@ -29,6 +29,11 @@ DwmFrameOutlineColor(const DWM_WIN *Window, ULONG *Rgb);
 ULONG
 DwmFrameOutlineCoverage(LONG X, LONG Y, LONG Width, LONG Height, LONG Radius);
 
+typedef VOID (*DWM_FRAME_SPAN_PROC)(LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Cover, PVOID Context);
+
+VOID
+DwmFrameOutlineSpans(const DWM_WIN *Window, LONG OriginX, LONG OriginY, DWM_FRAME_SPAN_PROC Proc, PVOID Context);
+
 VOID
 DwmFrameBlendOutline(ULONG *Pixels, LONG Width, LONG Height, const RECT *Clip, LONG OriginX, LONG OriginY,
                      const DWM_WIN *Window, ULONG Rgb);

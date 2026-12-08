@@ -3736,6 +3736,36 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
     return TRUE;
 }
 
+struct OutlineDraw
+{
+    COLORREF Color;
+    BOOL Success;
+};
+
+static VOID
+DrawOutlineSpan(LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Cover, PVOID Context)
+{
+    OutlineDraw *Outline = (OutlineDraw *)Context;
+    Constants Data = {};
+    RECT Span = {Left, Top, Right, Bottom};
+
+    SetRectangle(Data, Left, Top, Right, Bottom);
+    SetColor(Data.Brush, Outline->Color, Cover / 255.0f);
+    if (!Draw(State.Canvas, Solid, ClipDraw(Span), Data, NULL, NULL, TRUE))
+        Outline->Success = FALSE;
+}
+
+BOOL
+DwmD3dOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb)
+{
+    OutlineDraw Outline = {RGB((Rgb >> 16) & 0xFF, (Rgb >> 8) & 0xFF, Rgb & 0xFF), TRUE};
+
+    if (!State.Active || Window == NULL)
+        return FALSE;
+    DwmFrameOutlineSpans(Window, OriginX, OriginY, DrawOutlineSpan, &Outline);
+    return Outline.Success;
+}
+
 void
 DwmD3dBlurStats(ULONGLONG *Filtered, ULONGLONG *Reused)
 {
