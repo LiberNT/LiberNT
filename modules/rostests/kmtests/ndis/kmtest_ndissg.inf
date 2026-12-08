@@ -13,18 +13,23 @@ CatalogFile=kmtest_ndissg.cat
 
 [Models.NTx86]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
+%MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
 
 [Models.NTamd64]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
+%MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
 
 [Models.NTarm]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
+%MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
 
 [Models.NTarm64]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
+%MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
 
 [Models.NTriscv64]
 %Device%=Miniport,PCI\VEN_1234&DEV_11E8
+%MessageDevice%=Miniport,PCI\VEN_1AF4&DEV_1005
 
 [Miniport.NT]
 Characteristics=0x4
@@ -34,6 +39,14 @@ BusType=5
 *PhysicalMediaType=14
 AddReg=MiniportReg
 CopyFiles=DriverCopy
+
+[Miniport.NT.HW]
+AddReg=MessageReg
+
+[MessageReg]
+HKR,"Interrupt Management",,0x00000010
+HKR,"Interrupt Management\MessageSignaledInterruptProperties",,0x00000010
+HKR,"Interrupt Management\MessageSignaledInterruptProperties",MSISupported,0x00010001,1
 
 [Miniport.NT.Services]
 AddService=ndissg_drv,0x2,MiniportService
@@ -66,4 +79,5 @@ ndissg_drv.sys=1
 [Strings]
 Provider="LiberNT kernel tests"
 Device="Kmtest scatter/gather DMA miniport"
+MessageDevice="Kmtest message interrupt miniport"
 Disk="Kmtest driver package"
