@@ -828,7 +828,49 @@ static void release_topo_node(struct topo_node *node)
     free(node);
 }
 
-static void topology_shutdown(IMFTopology *topology)
+struct shut_down_sinks
+{
+    IMFMediaSink **sinks;
+    SIZE_T count;
+    SIZE_T capacity;
+};
+
+static BOOL shut_down_sinks_add(struct shut_down_sinks *done, IMFMediaSink *sink)
+{
+    IMFMediaSink **sinks;
+    SIZE_T i, capacity;
+
+    for (i = 0; i < done->count; ++i)
+    {
+        if (done->sinks[i] == sink)
+            return FALSE;
+    }
+
+    if (done->count == done->capacity)
+    {
+        capacity = done->capacity ? done->capacity * 2 : 4;
+        if (!(sinks = realloc(done->sinks, capacity * sizeof(*sinks))))
+            return TRUE;
+        done->sinks = sinks;
+        done->capacity = capacity;
+    }
+
+    IMFMediaSink_AddRef(sink);
+    done->sinks[done->count++] = sink;
+    assert(done->count <= done->capacity);
+    return TRUE;
+}
+
+static void shut_down_sinks_release(struct shut_down_sinks *done)
+{
+    SIZE_T i;
+
+    for (i = 0; i < done->count; ++i)
+        IMFMediaSink_Release(done->sinks[i]);
+    free(done->sinks);
+}
+
+static void topology_shutdown(IMFTopology *topology, struct shut_down_sinks *done)
 {
     IMFStreamSink *stream_sink;
     IMFAttributes *attributes;
@@ -857,7 +899,8 @@ static void topology_shutdown(IMFTopology *topology)
             {
                 if (SUCCEEDED(IMFStreamSink_GetMediaSink(stream_sink, &sink)))
                 {
-                    IMFMediaSink_Shutdown(sink);
+                    if (shut_down_sinks_add(done, sink))
+                        IMFMediaSink_Shutdown(sink);
                     IMFMediaSink_Release(sink);
                 }
 
@@ -886,15 +929,18 @@ static void topology_shutdown(IMFTopology *topology)
 
 static void session_clear_removed_topologies(struct media_session *session)
 {
+    struct shut_down_sinks done = {0};
     struct queued_topology *ptr, *next;
 
     LIST_FOR_EACH_ENTRY_SAFE(ptr, next, &session->removed_topologies, struct queued_topology, entry)
     {
         list_remove(&ptr->entry);
-        topology_shutdown(ptr->topology);
+        topology_shutdown(ptr->topology, &done);
         IMFTopology_Release(ptr->topology);
         free(ptr);
     }
+
+    shut_down_sinks_release(&done);
 }
 
 static void session_clear_command_list(struct media_session *session)
