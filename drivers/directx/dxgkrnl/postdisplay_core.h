@@ -119,7 +119,7 @@ DxgkPostDisplayCoreOutranks(
            Claimant > Owner;
 }
 
-/* Basic Display keeps the POST device; a full adapter that is not the POST device takes the desktop only for an output it drives. */
+/* Basic Display on the POST controller keeps it unless a full adapter drives an output; the root fallback yields to any full adapter. */
 FORCEINLINE
 DXGK_POST_DISPLAY_CLAIM
 DxgkPostDisplayCoreClaim(
@@ -136,7 +136,7 @@ DxgkPostDisplayCoreClaim(
     if (ClaimantOwnsFramebuffer)
         return DxgkPostDisplayClaimFramebuffer;
     if (ClaimantRole == DxgkPostDisplayRoleMiniport &&
-        ClaimantDrivesOutput &&
+        (ClaimantDrivesOutput || OwnerRole == DxgkPostDisplayRoleFallback) &&
         OwnerExists &&
         !OwnerIsClaimant &&
         DxgkPostDisplayCoreOutranks(ClaimantRole, OwnerRole))
