@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     thread_locale_config.c
     thread_locale_current.c
+    thread_locale_wide.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
