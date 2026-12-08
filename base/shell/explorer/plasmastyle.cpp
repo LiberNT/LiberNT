@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/dwmframe.h>
 
 const SHELL_THEME_ENGINE *
 ShellThemeEngine(VOID)
@@ -32,6 +33,63 @@ ShellThemeEngine(VOID)
         !Engine.StyleColors || !Engine.SchemeColor)
         return NULL;
     return &Engine;
+}
+
+HLNTSTYLE
+ShellOpenPlasmaDialogStyle(VOID)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+    HLNTSTYLE Style = NULL;
+
+    if (!Engine || !IsAppThemed() || Engine->OpenActiveStyle(0, &Style) != S_OK || !Style)
+        return NULL;
+    if (Engine->HasFrame(Style, L"dialogs/background", NULL) != S_OK)
+    {
+        Engine->CloseStyle(Style);
+        return NULL;
+    }
+    return Style;
+}
+
+BOOL
+ShellPlasmaDialogColors(HLNTSTYLE Style, COLORREF *Background, COLORREF *Text)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+
+    return Engine && Style &&
+           SUCCEEDED(Engine->SchemeColor(Engine->StyleColors(Style), LntColorSetWindow, LntColorStateActive,
+                                         LntBackgroundNormal, Background)) &&
+           SUCCEEDED(Engine->SchemeColor(Engine->StyleColors(Style), LntColorSetWindow, LntColorStateActive,
+                                         LntForegroundNormal, Text));
+}
+
+VOID
+ShellDrawPlasmaDialog(HLNTSTYLE Style, HDC hdc, const RECT *prc)
+{
+    const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+
+    if (Engine && Style)
+        Engine->DrawFrame(Style, hdc, prc, L"dialogs/background", NULL, LNT_FRAME_BORDER_ALL,
+                          GetDeviceCaps(hdc, LOGPIXELSY), LntColorSetWindow, LntSvgStatusNormal);
+}
+
+VOID
+ShellClosePlasmaStyle(HLNTSTYLE *Style)
+{
+    if (*Style && ShellThemeEngine())
+        ShellThemeEngine()->CloseStyle(*Style);
+    *Style = NULL;
+}
+
+VOID
+ShellClearBackdrop(HWND hwnd)
+{
+    RemovePropW(hwnd, DWM_PROP_CONTENT_BACKDROP);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_REGION);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_COLOR);
+    RemovePropW(hwnd, DWM_PROP_BACKDROP_OPACITY);
+    RemovePropW(hwnd, DWM_PROP_SYSTEM_BACKDROP_TYPE);
 }
 
 PCWSTR

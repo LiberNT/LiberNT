@@ -120,7 +120,10 @@ typedef struct _LNT_FRAME_MARGINS
 #define LNT_THEME_VALUE_STYLE L"PlasmaStyle"
 #define LNT_THEME_VALUE_COLORS L"ColorScheme"
 #define LNT_THEME_VALUE_WIDGETS L"WidgetTheme"
-#define LNT_THEME_VALUE_ENGINE L"DefaultThemeEngine"
+#define LNT_THEME_VALUE_GLOBAL L"GlobalTheme"
+#define LNT_THEME_VALUE_WIDGETSTYLE L"WidgetStyle"
+#define LNT_THEME_VALUE_SAVEDCOLORS L"SavedSystemColors"
+#define LNT_THEME_VALUE_SAVEDMODE L"SavedColorMode"
 
 HRESULT WINAPI LntThemeLoadColorScheme(PCWSTR Path, HLNTCOLORS *Colors);
 HRESULT WINAPI LntThemeLoadActiveColorScheme(HLNTCOLORS *Colors);
@@ -158,9 +161,45 @@ HRESULT WINAPI LntThemeRenderWidget(HLNTWIDGETS Widgets, PCWSTR Section, PCWSTR 
 HRESULT WINAPI LntThemeDrawWidget(HLNTWIDGETS Widgets, HDC Dc, const RECT *Rect, PCWSTR Section, PCWSTR State,
                                   DWORD Flags, UINT Dpi);
 
+typedef enum _LNT_THEME_KIND
+{
+    LntThemeKindGlobal,
+    LntThemeKindPlasmaStyle,
+    LntThemeKindColorScheme,
+    LntThemeKindWidgets
+} LNT_THEME_KIND;
+
+typedef BOOL(CALLBACK *LNT_ENUM_THEME_PROC)(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context);
+
+HRESULT WINAPI LntThemeEnumThemes(LNT_ENUM_THEME_PROC Proc, PVOID Context);
+HRESULT WINAPI LntThemeApplyGlobalTheme(PCWSTR Id);
+HRESULT WINAPI LntThemeClearSelection(VOID);
+
+typedef struct _LNT_WIDGET_STYLE *HLNTWIDGETSTYLE;
+
+HRESULT WINAPI LntThemeOpenActiveWidgetStyle(HLNTWIDGETSTYLE *Style);
+VOID WINAPI LntThemeCloseWidgetStyle(HLNTWIDGETSTYLE Style);
+HRESULT WINAPI LntThemeDrawWidgetPart(HLNTWIDGETSTYLE Style, HDC Dc, const LNT_MSSTYLES_PART *Part, const RECT *Rect,
+                                      const RECT *Clip);
+HRESULT WINAPI LntThemeGetWidgetPartColor(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part, INT PropertyId,
+                                          COLORREF *Color);
+HRESULT WINAPI LntThemeGetWidgetPartSize(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part, INT ThemeSize,
+                                         SIZE *Size);
+HRESULT WINAPI LntThemeIsWidgetPartTransparent(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part);
+
 HRESULT WINAPI LntThemeOpenMsstyles(PCWSTR Path, PCWSTR ColorName, PCWSTR SizeName, HLNTMSSTYLES *Theme);
 VOID WINAPI LntThemeCloseMsstyles(HLNTMSSTYLES Theme);
 ULONG WINAPI LntThemeGetMsstylesDrawCount(VOID);
+ULONG WINAPI LntThemeGetMsstylesValueCount(VOID);
+HBITMAP WINAPI LntThemeGetMsstylesBitmap(HLNTMSSTYLES Theme, PCWSTR File, BOOL *HasAlpha, BOOL *HasDefaultTransparent);
+ULONG WINAPI LntThemeGetMsstylesBitmapCount(VOID);
+HRESULT WINAPI LntThemeIsMsstylesPartDefined(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part);
+HRESULT WINAPI LntThemeIsMsstylesClassDefined(HLNTMSSTYLES Theme, PCWSTR AppName, PCWSTR ClassName);
+typedef BOOL(CALLBACK *LNT_ENUM_METRIC_PROC)(PCWSTR Name, PCWSTR Value, PVOID Context);
+HRESULT WINAPI LntThemeEnumMsstylesMetrics(HLNTMSSTYLES Theme, LNT_ENUM_METRIC_PROC Proc, PVOID Context);
+HRESULT WINAPI LntThemeGetMsstylesMetric(HLNTMSSTYLES Theme, PCWSTR Property, PWSTR Value, UINT Length);
+HRESULT WINAPI LntThemeGetMsstylesValue(HLNTMSSTYLES Theme, const LNT_MSSTYLES_PART *Part, PCWSTR Property,
+                                        PWSTR Value, UINT Length, INT *Origin);
 HRESULT WINAPI LntThemeDrawMsstylesBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part,
                                               const RECT *Rect, const RECT *Clip, DWORD Flags);
 

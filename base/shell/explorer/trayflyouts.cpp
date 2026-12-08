@@ -96,10 +96,11 @@ public:
     BOOL m_bSlideFromRight;
     HTHEME m_hFlyoutTheme;
     HTHEME m_hFlyoutButtonTheme;
+    HLNTSTYLE m_PlasmaStyle;
 
     CTrayFlyoutAnimation() : m_AnimPhase(TFY_NONE), m_AnimT0(0),
                              m_AnimAlpha(255), m_AnimStartAlpha(255), m_bSlideFromRight(FALSE),
-                             m_hFlyoutTheme(NULL), m_hFlyoutButtonTheme(NULL)
+                             m_hFlyoutTheme(NULL), m_hFlyoutButtonTheme(NULL), m_PlasmaStyle(NULL)
     {
         ZeroMemory(&m_ptFinal, sizeof(m_ptFinal));
     }
@@ -110,6 +111,7 @@ public:
             CloseThemeData(m_hFlyoutTheme);
         if (m_hFlyoutButtonTheme)
             CloseThemeData(m_hFlyoutButtonTheme);
+        ShellClosePlasmaStyle(&m_PlasmaStyle);
     }
 
     VOID RefreshFlyoutMaterial(HWND hWnd, COLORREF crBackground)
@@ -129,10 +131,19 @@ public:
             CloseThemeData(m_hFlyoutButtonTheme);
             m_hFlyoutButtonTheme = NULL;
         }
-        SetWindowTheme(hWnd, pszClass, NULL);
-        m_hFlyoutTheme = OpenThemeData(hWnd, pszClass);
+        ShellClosePlasmaStyle(&m_PlasmaStyle);
+        m_PlasmaStyle = ShellOpenPlasmaDialogStyle();
+        if (m_PlasmaStyle)
+            ShellClearBackdrop(hWnd);
+        else
+        {
+            SetWindowTheme(hWnd, pszClass, NULL);
+            m_hFlyoutTheme = OpenThemeData(hWnd, pszClass);
+        }
         m_hFlyoutButtonTheme = OpenThemeData(hWnd, L"Button");
     }
+
+    VOID DrawFlyoutFrame(HDC hdc, const RECT *prc, const SM2_FLYOUT_PALETTE *pPal);
 
     VOID BeginFlyoutOpen(HWND hWnd, int x, int y, int cx, int cy,
                          COLORREF crBackground, BOOL bActivate = TRUE)
@@ -220,6 +231,15 @@ TfyDrawFlyoutFrame(HDC hdc, const RECT *prc, const SM2_FLYOUT_PALETTE *pPal)
     HBRUSH hbr = CreateSolidBrush(TfyMix(pPal->PanelBg, pPal->PanelText, 40));
     FrameRect(hdc, prc, hbr);
     DeleteObject(hbr);
+}
+
+VOID
+CTrayFlyoutAnimation::DrawFlyoutFrame(HDC hdc, const RECT *prc, const SM2_FLYOUT_PALETTE *pPal)
+{
+    if (m_PlasmaStyle)
+        ShellDrawPlasmaDialog(m_PlasmaStyle, hdc, prc);
+    else
+        TfyDrawFlyoutFrame(hdc, prc, pPal);
 }
 
 static VOID
@@ -747,7 +767,7 @@ public:
         HBRUSH hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
 
         SetBkMode(hdcMem, TRANSPARENT);
         HGDIOBJ hFontOld = SelectObject(hdcMem, m_hFont);
@@ -2653,7 +2673,7 @@ public:
         hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
 
         SetBkMode(hdcMem, TRANSPARENT);
         GetLocalTime(&stNow);
@@ -5895,7 +5915,7 @@ public:
         HBRUSH hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
 
         SetBkMode(hdcMem, TRANSPARENT);
         HGDIOBJ hFontOld = SelectObject(hdcMem, m_hFontSmall);
@@ -6756,7 +6776,7 @@ public:
         HBRUSH hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
         SetBkMode(hdcMem, TRANSPARENT);
 
         WCHAR szHeader[192];
@@ -10199,7 +10219,7 @@ public:
         HBRUSH hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdcMem, &rc, hbr);
         DeleteObject(hbr);
-        TfyDrawFlyoutFrame(hdcMem, &rc, &m_Pal);
+        DrawFlyoutFrame(hdcMem, &rc, &m_Pal);
         SetBkMode(hdcMem, TRANSPARENT);
 
         WCHAR szHeader[128], szSub[128];
@@ -10611,6 +10631,8 @@ public:
         GetClientRect(&rc);
         hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdc, &rc, hbr);
+        if (m_PlasmaStyle)
+            ShellDrawPlasmaDialog(m_PlasmaStyle, hdc, &rc);
         DeleteObject(hbr);
 
         if (m_List.himl)
@@ -10628,7 +10650,8 @@ public:
                                ILD_TRANSPARENT);
             }
         }
-        TfyDrawFlyoutFrame(hdc, &rc, &m_Pal);
+        if (!m_PlasmaStyle)
+            TfyDrawFlyoutFrame(hdc, &rc, &m_Pal);
         EndPaint(&ps);
         return 0;
     }
@@ -11907,6 +11930,7 @@ public:
         int i;
 
         canvas.Fill(rc, m_Pal.PanelBg);
+        DrawCanvasDialog(canvas, rc);
         canvas.Text(L"Settings", m_rcPaneTitle, m_hFontPaneTitle, m_Pal.PanelText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         canvas.Text(L"Desktop", m_rcPaneSection, m_hFontTitle, m_Pal.DimText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         for (i = 0; i < TFY_PANE_LINKS; i++)
@@ -12345,6 +12369,14 @@ public:
         CenterGlyph(canvas, &m_rcSoundMore, Sc(12), L"chevron_right_12_regular", m_Pal.PanelText);
     }
 
+    VOID DrawCanvasDialog(ShellFrame::Canvas &canvas, const RECT &rc)
+    {
+        if (!m_PlasmaStyle)
+            return;
+        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        ShellDrawPlasmaDialog(m_PlasmaStyle, canvas.Dc(), &rc);
+    }
+
     LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         PAINTSTRUCT ps;
@@ -12363,6 +12395,7 @@ public:
             ShellFrame::Canvas canvas(hdcWnd, rc);
 
             canvas.Fill(rc, m_Pal.PanelBg);
+            DrawCanvasDialog(canvas, rc);
             for (UINT i = 0; i < m_cTiles; i++)
                 DrawTile(canvas, i);
             DrawBrightness(canvas);
@@ -12398,7 +12431,8 @@ public:
             DrawHoverPill(canvas, &m_rcSettings, TFY_QSHIT_SETTINGS);
             CenterGlyph(canvas, &m_rcSettings, Sc(20), L"settings_20_regular", m_Pal.PanelText);
             canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
-            TfyDrawFlyoutFrame(canvas.Dc(), &rc, &m_Pal);
+            if (!m_PlasmaStyle)
+                TfyDrawFlyoutFrame(canvas.Dc(), &rc, &m_Pal);
         }
         EndPaint(&ps);
         return 0;
@@ -13651,6 +13685,8 @@ public:
         SetBkMode(hdc, TRANSPARENT);
         hbr = CreateSolidBrush(m_Pal.PanelBg);
         FillRect(hdc, &rc, hbr);
+        if (m_PlasmaStyle)
+            ShellDrawPlasmaDialog(m_PlasmaStyle, hdc, &rc);
         DeleteObject(hbr);
 
         SetTextColor(hdc, m_Pal.PanelText);
@@ -13714,7 +13750,8 @@ public:
             DrawTextW(hdc, pNotif->szText, -1, &rcRow, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
         }
 
-        TfyDrawFlyoutFrame(hdc, &rc, &m_Pal);
+        if (!m_PlasmaStyle)
+            TfyDrawFlyoutFrame(hdc, &rc, &m_Pal);
         BitBlt(hdcWnd, 0, 0, rc.right, rc.bottom, hdc, 0, 0, SRCCOPY);
         SelectObject(hdc, hFontOld);
         SelectObject(hdc, hbmOld);

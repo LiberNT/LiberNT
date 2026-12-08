@@ -11,6 +11,9 @@ extern "C"
 #include "../../system/dwm/settings.h"
 }
 #include <commdlg.h>
+#include <uxtheme.h>
+#include <uxundoc.h>
+#include <libernt/lnttheme.h>
 #include <shobjidl.h>
 #include <algorithm>
 
@@ -50,6 +53,95 @@ SetEffect(DWORD effect, bool on)
     NotifyCompositor();
 }
 
+typedef HRESULT(WINAPI *PFN_LNT_ENUM_THEMES)(LNT_ENUM_THEME_PROC, PVOID);
+typedef HRESULT(WINAPI *PFN_LNT_APPLY_GLOBAL)(PCWSTR);
+typedef HRESULT(WINAPI *PFN_LNT_CLEAR)(VOID);
+
+static HMODULE
+ThemeEngine()
+{
+    static HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+
+    return Engine;
+}
+
+static BOOL CALLBACK
+CollectGlobalTheme(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context)
+{
+    std::vector<std::pair<std::wstring, std::wstring>> *Themes =
+        (std::vector<std::pair<std::wstring, std::wstring>> *)Context;
+
+    if (Kind == LntThemeKindGlobal)
+        Themes->push_back(std::make_pair(std::wstring(Id), std::wstring(Name)));
+    return TRUE;
+}
+
+static void
+RestoreDefaultVisualStyle()
+{
+    WCHAR Windows[MAX_PATH];
+
+    if (IsThemeActive() || !GetWindowsDirectoryW(Windows, _countof(Windows)))
+        return;
+    SetSystemVisualStyle((std::wstring(Windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles").c_str(),
+                         L"Normal Color", L"Normal Size", 0);
+}
+
+static void
+ApplyThemeChoice(int Index, const std::vector<std::wstring> &Ids)
+{
+    PFN_LNT_APPLY_GLOBAL pApply =
+        ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplyGlobalTheme") : NULL;
+    PFN_LNT_CLEAR pClear = ThemeEngine() ? (PFN_LNT_CLEAR)GetProcAddress(ThemeEngine(), "LntThemeClearSelection") : NULL;
+
+    if (Index == 1)
+    {
+        if (pClear)
+            pClear();
+        if (IsThemeActive())
+            SetSystemVisualStyle(NULL, NULL, NULL, 0);
+        return;
+    }
+    RestoreDefaultVisualStyle();
+    if (Index == 0 || Index - 2 >= (int)Ids.size())
+    {
+        if (pClear)
+            pClear();
+        return;
+    }
+    if (pApply)
+        pApply(Ids[Index - 2].c_str());
+}
+
+static void
+AddThemeChoice(PageBuilder &page)
+{
+    std::vector<std::pair<std::wstring, std::wstring>> Themes;
+    std::vector<std::wstring> Options, Ids;
+    PFN_LNT_ENUM_THEMES pEnum =
+        ThemeEngine() ? (PFN_LNT_ENUM_THEMES)GetProcAddress(ThemeEngine(), "LntThemeEnumThemes") : NULL;
+    WCHAR Current[MAX_PATH] = L"";
+    DWORD Size = sizeof(Current);
+    int Selected = IsThemeActive() ? 0 : 1;
+
+    if (pEnum)
+        pEnum(CollectGlobalTheme, &Themes);
+    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Current, &Size) !=
+        ERROR_SUCCESS)
+        Current[0] = 0;
+    Options.push_back(Str(IDS_THEME_LIBERNT));
+    Options.push_back(Str(IDS_THEME_CLASSIC));
+    for (size_t i = 0; i < Themes.size(); i++)
+    {
+        Options.push_back(Themes[i].second);
+        Ids.push_back(Themes[i].first);
+        if (Selected == 0 && !lstrcmpiW(Current, Themes[i].first.c_str()))
+            Selected = (int)i + 2;
+    }
+    page.Choice(Str(IDS_THEME), Str(IDS_THEME_DESC), L"paint_brush_20_regular", Options, Selected,
+                [Ids](int index) { ApplyThemeChoice(index, Ids); }).Keywords = Str(IDS_THEME_KEYWORDS);
+}
+
 void
 BuildPersonalization(PageBuilder &page)
 {
@@ -62,6 +154,7 @@ BuildPersonalization(PageBuilder &page)
     modes.push_back(Str(IDS_LIGHT));
     modes.push_back(Str(IDS_DARK));
     page.Group(Str(IDS_APPEARANCE));
+    AddThemeChoice(page);
     page.Choice(Str(IDS_MODE), Str(IDS_MODE_DESC), L"dark_theme_20_regular", modes, dark ? 1 : 0,
                 [](int index) { SetDarkMode(index == 1); }).Keywords = Str(IDS_MODE_KEYWORDS);
     page.Toggle(Str(IDS_TRANSPARENCY), Str(IDS_TRANSPARENCY_DESC), L"window_apps_20_regular",

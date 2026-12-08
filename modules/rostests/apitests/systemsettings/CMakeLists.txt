@@ -5,6 +5,7 @@ list(APPEND SOURCE
     RemoteDesktopPage.c
     SettingsChoiceCommit.c
     SettingsColdFocus.c
+    ThemeChoice.c
     testlist.c)
 
 add_executable(systemsettings_apitest ${SOURCE})
