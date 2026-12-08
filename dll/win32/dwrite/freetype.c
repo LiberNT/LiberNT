@@ -1100,9 +1100,10 @@ static BOOL use_cff_downsampled_origin(unsigned int sampling, unsigned int forma
             (formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !transformed;
 }
 
-static BOOL use_cff_symmetric_cleartype(unsigned int sampling, unsigned int formats, BOOL gridfit, BOOL transformed)
+static BOOL use_cff_cleartype(unsigned int sampling, unsigned int formats, BOOL gridfit, BOOL transformed)
 {
-    return sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC &&
+    return (sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC ||
+            sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL) &&
             (formats & DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !transformed && !gridfit;
 }
 
@@ -1222,7 +1223,7 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
 {
     BOOL cff_downsampled = use_cff_downsampled_origin(params->rounding, params->glyph_image_formats, transformed);
     BOOL cff_symmetric = darkening >= 0 && grid.grayscale && !grid.downsampled;
-    BOOL cff_cleartype = use_cff_symmetric_cleartype(params->rounding, params->glyph_image_formats,
+    BOOL cff_cleartype = use_cff_cleartype(params->rounding, params->glyph_image_formats,
             params->gridfit, transformed);
     BOOL apply_x_phase = cff_downsampled || cff_symmetric || cff_cleartype;
     BOOL apply_y_phase = (cff_downsampled && !params->gridfit) || cff_symmetric || cff_cleartype;
@@ -1252,8 +1253,16 @@ static NTSTATUS get_sampled_glyph_bbox(FT_Glyph glyph, const struct get_glyph_bb
     {
         left = 64ll * grid.vertical * floor_divide(round_subpixel(left), grid.vertical) + x_phase * 64;
         right = -64ll * grid.vertical * floor_divide(-round_subpixel(right), grid.vertical) + x_phase * 64;
-        top = round_subpixel(top) * 64;
-        bottom = round_subpixel(bottom) * 64;
+        if (grid.vertical == CLEARTYPE_NATURAL_VERTICAL_SAMPLES)
+        {
+            top = 64ll * floor_divide(top + 31, 64);
+            bottom = 64ll * floor_divide(bottom + 31, 64);
+        }
+        else
+        {
+            top = round_subpixel(top) * 64;
+            bottom = round_subpixel(bottom) * 64;
+        }
         x_phase = 0;
         if (darkening > 0)
             right += 64ll * ((darkening + grid.vertical - 1) / grid.vertical);
@@ -1318,7 +1327,7 @@ static NTSTATUS get_glyph_bbox(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
-    cff_cleartype = use_cff_symmetric_cleartype(params->rounding, params->glyph_image_formats,
+    cff_cleartype = use_cff_cleartype(params->rounding, params->glyph_image_formats,
             params->gridfit, needs_transform);
     darkening = get_cff_sample_darkening(face, params->glyph, params->rounding, params->gridfit, needs_transform, params->emsize);
     prescaled = (darkening >= 0 || cff_cleartype) && freetype_set_face_size(face, params->emsize * grid.horizontal);
@@ -1641,7 +1650,7 @@ static NTSTATUS get_glyph_bitmap(void *args)
         return STATUS_UNSUCCESSFUL;
 
     needs_transform = FT_IS_SCALABLE(face) && get_glyph_transform(params->simulations, &params->m, &m);
-    cff_cleartype = use_cff_symmetric_cleartype(params->sampling, params->glyph_image_formats,
+    cff_cleartype = use_cff_cleartype(params->sampling, params->glyph_image_formats,
             params->gridfit, needs_transform);
     darkening = get_cff_sample_darkening(face, params->glyph, params->sampling, params->gridfit, needs_transform, params->emsize);
     prescaled = (darkening >= 0 || cff_cleartype) && freetype_set_face_size(face, params->emsize * grid.horizontal);
