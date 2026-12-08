@@ -668,7 +668,7 @@ static HRESULT topology_branch_connect_direct(IMFTopology *topology, struct topo
 
     IMFMediaType_AddRef((type = up_type));
 
-    if (hr == MF_E_NOT_INITIALIZED)
+    if (hr == MF_E_NOT_INITIALIZED && FAILED(IMFMediaTypeHandler_IsMediaTypeSupported(branch->down.handler, up_type, NULL)))
     {
         for (UINT i = 0; SUCCEEDED(hr = IMFMediaTypeHandler_GetMediaTypeByIndex(branch->down.handler, i, &down_type)); i++)
         {
