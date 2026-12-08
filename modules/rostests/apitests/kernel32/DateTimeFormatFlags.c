@@ -1581,6 +1581,29 @@ static void TestLocalizedGregorianEraPictures(void)
     }
 }
 
+static void TestKoreanGregorianCalendarPictures(void)
+{
+    static const WCHAR *const Locales[] = {L"ko-KR", L"ko", L"ko-KP"};
+    static const WCHAR *const Pictures[][4] =
+    {
+        {L"yyyy-MM-dd", L"yyyy'\xb144' M'\xc6d4' d'\xc77c' dddd", L"yyyy'\xb144' M'\xc6d4'", L"M\xc6d4 d\xc77c"},
+        {L"yyyy-MM-dd", L"yyyy'\xb144' M'\xc6d4' d'\xc77c' dddd", L"yyyy'\xb144' M'\xc6d4'", L"M\xc6d4 d\xc77c"},
+        {L"yyyy. M. d.", L"yyyy\xb144 M\xc6d4 d\xc77c dddd", L"yyyy\xb144 MMMM", L"MMMM d\xc77c"},
+    };
+    static const CALTYPE Fields[] = {CAL_SSHORTDATE, CAL_SLONGDATE, CAL_SYEARMONTH, CAL_SMONTHDAY};
+    WCHAR Value[128];
+    unsigned int i, j;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    for (j = 0; j < ARRAYSIZE(Fields); ++j)
+    {
+        Size = GetCalendarInfoEx(Locales[i], CAL_GREGORIAN, NULL, Fields[j], Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Pictures[i][j]) + 1 && !wcscmp(Value, Pictures[i][j]),
+           "Korean Gregorian picture %u/%u returned %d and %s.\n", i, j, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1643,6 +1666,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestKoreanGregorianCalendarPictures();
     TestLocalizedGregorianEraPictures();
     TestLocalizedGregorianEraLabels();
     TestEnglishGregorianEraLabels();
