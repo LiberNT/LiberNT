@@ -4621,6 +4621,7 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
             break;
 
         case MENewStream:
+        case MEUpdatedStream:
             stream = (IMFMediaStream *)value.punkVal;
 
             if (value.vt != VT_UNKNOWN || !stream)
