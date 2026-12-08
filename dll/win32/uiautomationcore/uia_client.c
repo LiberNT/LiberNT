@@ -182,6 +182,28 @@ exit:
     }
 }
 
+#ifdef __REACTOS__
+static HWND get_hwnd_from_host_provider(IRawElementProviderSimple *elprov)
+{
+    IRawElementProviderSimple *host_prov;
+    HWND hwnd = NULL;
+    HRESULT hr;
+    VARIANT v;
+
+    VariantInit(&v);
+    hr = IRawElementProviderSimple_get_HostRawElementProvider(elprov, &host_prov);
+    if (FAILED(hr) || !host_prov)
+        return NULL;
+
+    hr = IRawElementProviderSimple_GetPropertyValue(host_prov, UIA_NativeWindowHandlePropertyId, &v);
+    if (SUCCEEDED(hr) && (V_VT(&v) == VT_I4))
+        hwnd = UlongToHandle(V_I4(&v));
+    VariantClear(&v);
+    IRawElementProviderSimple_Release(host_prov);
+    return hwnd;
+}
+#endif
+
 static HWND get_hwnd_from_provider(IRawElementProviderSimple *elprov)
 {
     IRawElementProviderSimple *host_prov;
@@ -2094,6 +2116,25 @@ HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE 
     if (FAILED(hr))
         return hr;
 
+#ifdef __REACTOS__
+    /* A client-side provider is first asked for its own window handle. */
+    if (prov_type == PROV_TYPE_HWND)
+    {
+        HWND hwnd = NULL;
+        VARIANT v;
+
+        VariantInit(&v);
+        hr = IRawElementProviderSimple_GetPropertyValue(elprov, UIA_NativeWindowHandlePropertyId, &v);
+        if (SUCCEEDED(hr) && (V_VT(&v) == VT_I4))
+            hwnd = UlongToHandle(V_I4(&v));
+        VariantClear(&v);
+
+        node->hwnd = get_hwnd_from_host_provider(elprov);
+        if (!IsWindow(node->hwnd))
+            node->hwnd = IsWindow(hwnd) ? hwnd : NULL;
+    }
+    else
+#endif
     node->hwnd = get_hwnd_from_provider(elprov);
 
     hr = create_wine_uia_provider(node, elprov, prov_type);
