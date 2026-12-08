@@ -5286,6 +5286,66 @@ static void utf32_to_utf16(UINT32 C, WCHAR **ptr)
     }
 }
 
+static void test_custom_fallback_uncovered(IDWriteFactory2 *factory, IDWriteFontCollection *collection)
+{
+    static const struct
+    {
+        const WCHAR *text;
+        UINT32 length;
+        FLOAT scale;
+        BOOL has_font;
+    }
+    tests[] =
+    {
+        {L"CA", 1, 1.0f, FALSE},
+        {L"CCA", 2, 1.0f, FALSE},
+        {L"CD", 1, 1.0f, FALSE},
+        {L"XYD", 2, 1.0f, FALSE},
+        {L"CC", 2, 1.0f, FALSE},
+        {L"AC", 1, 2.0f, TRUE},
+        {L"D", 1, 3.0f, TRUE},
+    };
+    static const DWRITE_UNICODE_RANGE abc = {'A', 'C'}, next = {'D', 'D'}, absent = {'X', 'Y'};
+    const WCHAR *family = L"wine_test", *missing = L"unavailable winetest font";
+    IDWriteFontFallbackBuilder *builder;
+    IDWriteFontFallback *fallback;
+    unsigned int i;
+    IDWriteFont *font;
+    UINT32 length;
+    FLOAT scale;
+    HRESULT hr;
+
+    hr = IDWriteFactory2_CreateFontFallbackBuilder(factory, &builder);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    hr = IDWriteFontFallbackBuilder_AddMapping(builder, &abc, 1, &family, 1, collection, NULL, NULL, 2.0f);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDWriteFontFallbackBuilder_AddMapping(builder, &next, 1, &family, 1, collection, NULL, NULL, 3.0f);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDWriteFontFallbackBuilder_AddMapping(builder, &absent, 1, &missing, 1, collection, NULL, NULL, 4.0f);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDWriteFontFallbackBuilder_CreateFontFallback(builder, &fallback);
+    IDWriteFontFallbackBuilder_Release(builder);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    if (FAILED(hr)) return;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        winetest_push_context("custom uncovered %u", i);
+        g_source = tests[i].text;
+        hr = IDWriteFontFallback_MapCharacters(fallback, &analysissource, 0, lstrlenW(g_source), NULL, NULL,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, &length, &font, &scale);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(length == tests[i].length, "Mapped length %u, expected %u.\n", length, tests[i].length);
+        ok(!!font == tests[i].has_font, "Unexpected font %p.\n", font);
+        ok(scale == tests[i].scale, "Scale %f, expected %f.\n", scale, tests[i].scale);
+        if (font) IDWriteFont_Release(font);
+        winetest_pop_context();
+    }
+    IDWriteFontFallback_Release(fallback);
+}
+
 static void test_MapCharacters(void)
 {
     static const WCHAR str2W[] = {'a',0x3058,'b',0};
@@ -5549,6 +5609,7 @@ static void test_MapCharacters(void)
         winetest_pop_context();
     }
 
+    test_custom_fallback_uncovered(factory2, collection);
     IDWriteFontCollection_Release(collection);
 
     hr = IDWriteFactory2_UnregisterFontCollectionLoader(factory2, resource_collection_loader);

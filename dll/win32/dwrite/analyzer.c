@@ -2938,12 +2938,12 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
             if (!(*ret_length = fallback_font_get_supported_length(font, source, position, mapped)))
             {
 #ifdef __REACTOS__
-                if (data == &system_fallback)
-                {
-                    UINT32 count = fallback_font_get_unsupported_length(font, source, position, unmapped);
+                UINT32 count = fallback_font_get_unsupported_length(font, source, position, unmapped);
 
-                    if (count)
-                        unmapped = count;
+                if (count && count < unmapped)
+                {
+                    unmapped = count;
+                    if (data != &system_fallback) mapped = count;
                 }
 #endif
                 IDWriteFont3_Release(font);
@@ -2986,7 +2986,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     /* Mapping was found, but either font couldn't be created or there's no font that supports given input. */
     *ret_font = NULL;
 #ifdef __REACTOS__
-    *ret_length = data == &system_fallback ? unmapped : length;
+    *ret_length = unmapped;
 #else
     *ret_length = length;
 #endif
