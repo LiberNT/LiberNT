@@ -68,7 +68,7 @@ struct sample_allocator
     IDirect3DDeviceManager9 *d3d9_device_manager;
     IMFDXGIDeviceManager *dxgi_device_manager;
 
-    struct
+    struct sample_allocator_frame_desc
     {
         unsigned int width;
         unsigned int height;
@@ -1294,7 +1294,6 @@ static HRESULT WINAPI sample_allocator_UninitializeSampleAllocator(IMFVideoSampl
     EnterCriticalSection(&allocator->cs);
 
     sample_allocator_release_samples(allocator);
-    sample_allocator_set_media_type(allocator, NULL);
     sample_allocator_set_attributes(allocator, NULL);
     memset(&allocator->frame_desc, 0, sizeof(allocator->frame_desc));
 
@@ -1449,6 +1448,7 @@ static HRESULT sample_allocator_allocate_sample(struct sample_allocator *allocat
 static HRESULT sample_allocator_initialize(struct sample_allocator *allocator, unsigned int sample_count,
         unsigned int max_sample_count, IMFAttributes *attributes, IMFMediaType *media_type)
 {
+    struct sample_allocator_frame_desc previous_desc;
     struct surface_service service;
     struct queued_sample *sample;
     DXGI_FORMAT dxgi_format;
@@ -1473,7 +1473,10 @@ static HRESULT sample_allocator_initialize(struct sample_allocator *allocator, u
     if (sample_count > max_sample_count)
         return E_INVALIDARG;
 
+    previous_desc = allocator->frame_desc;
+
     usage = D3D11_USAGE_DEFAULT;
+    allocator->frame_desc.buffer_count = 0;
     if (attributes)
     {
         IMFAttributes_GetUINT32(attributes, &MF_SA_BUFFERS_PER_SAMPLE, &allocator->frame_desc.buffer_count);
@@ -1519,6 +1522,9 @@ static HRESULT sample_allocator_initialize(struct sample_allocator *allocator, u
     allocator->frame_desc.width = frame_size >> 32;
     allocator->frame_desc.height = frame_size;
     allocator->frame_desc.buffer_count = max(1, allocator->frame_desc.buffer_count);
+
+    if (previous_desc.width && !memcmp(&previous_desc, &allocator->frame_desc, sizeof(previous_desc)))
+        return S_OK;
 
     if (FAILED(hr = sample_allocator_get_surface_service(allocator, &service)))
         return hr;
