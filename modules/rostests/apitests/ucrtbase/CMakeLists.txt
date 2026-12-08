@@ -26,6 +26,7 @@ list(APPEND SOURCE
     startup_argv_config.c
     startup_environment.c
     thread_begin.c
+    thread_beginex.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
