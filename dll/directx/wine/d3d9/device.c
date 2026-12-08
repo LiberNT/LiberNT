@@ -5107,8 +5107,7 @@ HRESULT device_init(struct d3d9_device *device, struct d3d9 *parent, struct wine
         return D3DERR_INVALIDCALL;
 
     if ((focus_window && !IsWindow(focus_window))
-            || (parameters->hDeviceWindow && !IsWindow(parameters->hDeviceWindow))
-            || (!focus_window && !parameters->hDeviceWindow))
+            || (parameters->hDeviceWindow && !IsWindow(parameters->hDeviceWindow)))
         return D3DERR_INVALIDCALL;
 
     if (mode)
