@@ -182,6 +182,7 @@ extern void func_fpclassf_classify(void);
 extern void func_search_lfind(void);
 extern void func_search_lsearch(void);
 extern void func_wctype_alpha_digit_l(void);
+extern void func_wctype_space_print_l(void);
 extern void func_wctype(void);
 extern void func_asin(void);
 extern void func__strncoll_l(void);
@@ -595,6 +596,7 @@ const struct test winetest_testlist[] =
 { "search_lfind", func_search_lfind },
     { "search_lsearch", func_search_lsearch },
     { "wctype_alpha_digit_l", func_wctype_alpha_digit_l },
+    { "wctype_space_print_l", func_wctype_space_print_l },
     { "wctype", func_wctype },
     { "asin", func_asin },
     { "_strncoll_l", func__strncoll_l },
