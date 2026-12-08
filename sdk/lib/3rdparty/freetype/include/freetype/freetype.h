@@ -3526,6 +3526,7 @@ FT_BEGIN_HEADER
 #define FT_LOAD_TT_HINT_ADVANCE_DELTA        ( 1L << 28 )
 #define FT_LOAD_CFF_EXTENDED_FRACTION        ( 1L << 30 )
 #define FT_CFF_EXTENDED_FRACTION_BITS        8
+#define FT_CFF2_DESIGN_FRACTION_BITS         12
 #endif
 
   /* */

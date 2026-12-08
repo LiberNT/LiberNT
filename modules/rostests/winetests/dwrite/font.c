@@ -13498,7 +13498,7 @@ static void check_cff_extended_outline(IDWriteFontResource *resource, UINT16 gly
     hr = IDWriteFontFace5_GetGlyphRunOutline(face, 1000.0f, &glyph, NULL, NULL, 1, FALSE, FALSE, &sink.iface);
     ok(hr == S_OK, "Reading the extended CFF outline returned %#lx.\n", hr);
     CHECK_CALLED(setfillmode);
-    ok(fabsf(sink.min.y + 399.91748046875f) < 1.0f / 256.0f,
+    ok(fabsf(sink.min.y + 399.91748046875f) < 1.0f / 2048.0f,
             "CFF extended design outline top was %.8f.\n", sink.min.y);
     IDWriteFontFace5_Release(face);
 }
