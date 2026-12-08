@@ -1816,6 +1816,52 @@ typedef struct _THEME_SEEN
     BOOL Global, Style, Scheme, Widgets;
 } THEME_SEEN;
 
+typedef struct _BREEZE_SEEN
+{
+    BOOL Global, Dark, Style, Light, DarkScheme;
+} BREEZE_SEEN;
+
+static BOOL CALLBACK
+CollectBreeze(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context)
+{
+    BREEZE_SEEN *Seen = Context;
+
+    if (Kind == LntThemeKindGlobal && !lstrcmpW(Id, L"org.kde.breeze.desktop") && !lstrcmpW(Name, L"Breeze"))
+        Seen->Global = TRUE;
+    if (Kind == LntThemeKindGlobal && !lstrcmpW(Id, L"org.kde.breezedark.desktop") && !lstrcmpW(Name, L"Breeze Dark"))
+        Seen->Dark = TRUE;
+    if (Kind == LntThemeKindPlasmaStyle && !lstrcmpW(Id, L"default") && !lstrcmpW(Name, L"Breeze"))
+        Seen->Style = TRUE;
+    if (Kind == LntThemeKindColorScheme && !lstrcmpW(Id, L"BreezeLight"))
+        Seen->Light = TRUE;
+    if (Kind == LntThemeKindColorScheme && !lstrcmpW(Id, L"BreezeDark"))
+        Seen->DarkScheme = TRUE;
+    return TRUE;
+}
+
+static VOID
+TestShippedBreeze(VOID)
+{
+    typedef HRESULT(WINAPI *PFN_ENUM)(LNT_ENUM_THEME_PROC, PVOID);
+    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
+    PFN_ENUM pEnum = Engine ? (PFN_ENUM)GetProcAddress(Engine, "LntThemeEnumThemes") : NULL;
+    BREEZE_SEEN Seen = { FALSE, FALSE, FALSE, FALSE, FALSE };
+    WCHAR Path[MAX_PATH];
+
+    ok(pEnum != NULL, "lnttheme.dll misses LntThemeEnumThemes\n");
+    if (!pEnum)
+        return;
+    ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\KDE\\plasma\\desktoptheme\\default\\dialogs\\background.svg",
+                              Path, _countof(Path));
+    ok(GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES, "The system has no Breeze Plasma style\n");
+    ok(pEnum(CollectBreeze, &Seen) == S_OK, "The themes could not be listed\n");
+    ok(Seen.Global && Seen.Dark, "The system offers no Breeze (%d) or Breeze Dark (%d) global theme\n", Seen.Global,
+       Seen.Dark);
+    ok(Seen.Style, "The system offers no Breeze Plasma style\n");
+    ok(Seen.Light && Seen.DarkScheme, "The system offers no BreezeLight (%d) or BreezeDark (%d) colour scheme\n",
+       Seen.Light, Seen.DarkScheme);
+}
+
 static BOOL CALLBACK
 CollectTheme(LNT_THEME_KIND Kind, PCWSTR Id, PCWSTR Name, PVOID Context)
 {
@@ -2558,6 +2604,7 @@ START_TEST(lnttheme)
     TestClassicStyle();
     TestGlobalThemeFont();
     TestThemeSelection();
+    TestShippedBreeze();
     TestBreezeControls();
     TestSelectionChangeInRunningProcess();
     TestTaskbar();
