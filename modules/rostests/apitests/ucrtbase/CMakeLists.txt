@@ -44,6 +44,7 @@ list(APPEND SOURCE
     memory_memmove_overlap.c
     memory_swab.c
     thread_begin.c
+    thread_beginex.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
