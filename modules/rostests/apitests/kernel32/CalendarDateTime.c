@@ -1165,6 +1165,94 @@ START_TEST(CalendarDateTime)
     TestOtherCalendarFormat();
 }
 
+START_TEST(CalendarDateReadingOrder)
+{
+    static const struct
+    {
+        LPCWSTR Locale;
+        CALID Calendar;
+        UINT Year, Month, Day, Weekday;
+    } Cases[] =
+    {
+        { L"he-IL", CAL_HEBREW, 5784, 8, 15, 2 },
+        { L"ar-SA", CAL_HIJRI, 1421, 10, 6, 1 },
+        { L"ar-SA", CAL_UMALQURA, 1445, 9, 1, 1 },
+        { L"th-TH", CAL_THAI, 2551, 3, 14, 5 },
+    };
+    static const struct
+    {
+        DWORD Flag;
+        WCHAR Mark;
+    } Directions[] =
+    {
+        { DATE_LTRREADING, 0x200e },
+        { DATE_RTLREADING, 0x200f },
+    };
+    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
+    UINT i, j;
+
+    pGetCalendarDateFormatEx = (PVOID)GetProcAddress(Kernel32, "GetCalendarDateFormatEx");
+    if (!pGetCalendarDateFormatEx)
+    {
+        skip("GetCalendarDateFormatEx is unavailable\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        CALDATETIME Date = MakeCal(Cases[i].Calendar, 1, Cases[i].Year, Cases[i].Month, Cases[i].Day);
+        WCHAR Plain[128], Formatted[128];
+        WCHAR *Source, *Target;
+        int Result;
+
+        Date.DayOfWeek = Cases[i].Weekday;
+        Date.Hour = 6;
+        Result = pGetCalendarDateFormatEx(Cases[i].Locale, DATE_SHORTDATE, &Date, NULL, Plain, ARRAY_SIZE(Plain));
+        ok(Result > 0, "Case %u: short date returned %d, error %lu\n", i, Result, GetLastError());
+        if (!Result)
+            continue;
+
+        for (Source = Target = Plain; *Source; ++Source)
+            if (*Source != 0x200e && *Source != 0x200f)
+                *Target++ = *Source;
+        *Target = 0;
+
+        for (j = 0; j < ARRAY_SIZE(Directions); ++j)
+        {
+            UINT Marks = 0;
+            int Length;
+            DWORD Flags = DATE_SHORTDATE | Directions[j].Flag;
+
+            Result = pGetCalendarDateFormatEx(Cases[i].Locale, Flags, &Date, NULL, Formatted, ARRAY_SIZE(Formatted));
+            ok(Result > 0, "Case %u, direction %u: format returned %d, error %lu\n", i, j, Result, GetLastError());
+            if (!Result)
+                continue;
+
+            Length = lstrlenW(Formatted);
+            ok(Formatted[0] == Directions[j].Mark, "Case %u, direction %u: leading character %#x\n",
+               i, j, Formatted[0]);
+            for (Source = Target = Formatted; *Source; ++Source)
+            {
+                if (*Source == Directions[j].Mark)
+                    ++Marks;
+                else
+                    *Target++ = *Source;
+            }
+            *Target = 0;
+            ok(Marks == 3, "Case %u, direction %u: found %u reading-order marks\n", i, j, Marks);
+            ok(!wcscmp(Plain, Formatted), "Case %u, direction %u: date text changed from %s to %s\n",
+               i, j, wine_dbgstr_w(Plain), wine_dbgstr_w(Formatted));
+
+            Formatted[Length] = 0x5a5a;
+            SetLastError(0xdeadbeef);
+            Result = pGetCalendarDateFormatEx(Cases[i].Locale, Flags, &Date, NULL, Formatted, Length);
+            ok(!Result && GetLastError() == ERROR_INSUFFICIENT_BUFFER,
+               "Case %u, direction %u: short buffer returned %d, error %lu\n", i, j, Result, GetLastError());
+            ok(Formatted[Length] == 0x5a5a, "Case %u, direction %u: short buffer overrun\n", i, j);
+        }
+    }
+}
+
 START_TEST(FatDateTimePrecision)
 {
     static const SYSTEMTIME Start = {2000, 2, 0, 29, 12, 34, 0, 0};

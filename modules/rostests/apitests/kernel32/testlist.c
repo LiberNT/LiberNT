@@ -28,6 +28,7 @@ extern void func_BaseThreadInitThunk(void);
 extern void func_BackupReadWrite(void);
 extern void func_AnsiDateFormatEnumeration(void);
 extern void func_CalendarDateTime(void);
+extern void func_CalendarDateReadingOrder(void);
 extern void func_FatDateTimeConversion(void);
 extern void func_GregorianUtcConversion(void);
 extern void func_FileTimeSystemTimePrecision(void);
@@ -361,6 +362,7 @@ const struct test winetest_testlist[] =
     { "BackupReadWrite",             func_BackupReadWrite },
     { "AnsiDateFormatEnumeration", func_AnsiDateFormatEnumeration },
     { "CalendarDateTime",            func_CalendarDateTime },
+    { "CalendarDateReadingOrder",    func_CalendarDateReadingOrder },
     { "FatDateTimeConversion",       func_FatDateTimeConversion },
     { "GregorianUtcConversion",     func_GregorianUtcConversion },
     { "FileTimeSystemTimePrecision", func_FileTimeSystemTimePrecision },
