@@ -2114,6 +2114,67 @@ static void release_rects_frame(IWICBitmapFrameEncode *frame, IWICBitmapEncoder 
     if (stream) IStream_Release(stream);
 }
 
+static void check_wider_source_pixels(IStream *stream)
+{
+    IWICBitmapDecoder *decoder = NULL;
+    IWICBitmapFrameDecode *decoded = NULL;
+    LARGE_INTEGER zero = {{0}};
+    BYTE pixels[16 * 2 * 3];
+    UINT width = 0, height = 0, y;
+    HRESULT hr;
+
+    hr = IStream_Seek(stream, zero, STREAM_SEEK_SET, NULL);
+    ok(hr == S_OK, "Seek failed, hr=%lx\n", hr);
+    hr = CoCreateInstance(&CLSID_WICTiffDecoder, NULL, CLSCTX_INPROC_SERVER, &IID_IWICBitmapDecoder, (void **)&decoder);
+    ok(hr == S_OK, "Create decoder failed, hr=%lx\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapDecoder_Initialize(decoder, stream, WICDecodeMetadataCacheOnDemand);
+    ok(hr == S_OK, "Initialize decoder failed, hr=%lx\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapDecoder_GetFrame(decoder, 0, &decoded);
+    ok(hr == S_OK, "GetFrame failed, hr=%lx\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameDecode_GetSize(decoded, &width, &height);
+    ok(hr == S_OK && width == 16 && height == 2, "Got size %u x %u, hr=%lx\n", width, height, hr);
+    if (SUCCEEDED(hr) && width == 16 && height == 2)
+    {
+        hr = IWICBitmapFrameDecode_CopyPixels(decoded, NULL, 16 * 3, sizeof(pixels), pixels);
+        ok(hr == S_OK, "CopyPixels failed, hr=%lx\n", hr);
+        for (y = 0; SUCCEEDED(hr) && y < 2; ++y)
+            ok(!memcmp(pixels + y * 16 * 3, bits_24bppBGR + y * 32 * 3, 16 * 3),
+                    "Row %u is not the source's left 16 pixels: %02x %02x %02x %02x %02x %02x\n", y,
+                    pixels[y * 48], pixels[y * 48 + 1], pixels[y * 48 + 2],
+                    pixels[y * 48 + 45], pixels[y * 48 + 46], pixels[y * 48 + 47]);
+    }
+    if (decoded) IWICBitmapFrameDecode_Release(decoded);
+    if (decoder) IWICBitmapDecoder_Release(decoder);
+}
+
+static void test_encoder_write_source_wider_source(void)
+{
+    IWICBitmapFrameEncode *frame;
+    IWICBitmapEncoder *encoder;
+    BitmapTestSrc *src_obj;
+    IStream *stream;
+    HRESULT hr;
+
+    frame = create_rects_frame(&encoder, &stream);
+    if (!frame)
+    {
+        release_rects_frame(frame, encoder, stream);
+        return;
+    }
+    CreateTestBitmap(&testdata_24bppBGR, &src_obj);
+    hr = IWICBitmapFrameEncode_SetSize(frame, 16, 2);
+    ok(hr == S_OK, "SetSize returned %#lx.\n", hr);
+    hr = IWICBitmapFrameEncode_WriteSource(frame, &src_obj->IWICBitmapSource_iface, NULL);
+    ok(hr == S_OK, "WriteSource(NULL) of a 32 x 2 source into a 16 x 2 frame returned %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapFrameEncode_Commit(frame);
+    ok(hr == S_OK, "Commit returned %#lx.\n", hr);
+    if (SUCCEEDED(hr)) hr = IWICBitmapEncoder_Commit(encoder);
+    ok(hr == S_OK, "Encoder Commit returned %#lx.\n", hr);
+    if (SUCCEEDED(hr)) check_wider_source_pixels(stream);
+    DeleteTestBitmap(src_obj);
+    release_rects_frame(frame, encoder, stream);
+}
+
 static void test_encoder_rects_proxy_size(void)
 {
     static const struct
@@ -2577,6 +2638,7 @@ if (!strcmp(winetest_platform, "windows")) /* FIXME: enable once implemented in 
     test_encoder_rects();
 #ifdef __REACTOS__
     test_encoder_rects_proxy_size();
+    test_encoder_write_source_wider_source();
 #endif
 
     test_multi_encoder(single_frame, &CLSID_WICPngEncoder,

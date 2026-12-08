@@ -107,7 +107,7 @@ HRESULT write_source(IWICBitmapFrameEncode *iface,
         if (FAILED(hr)) return hr;
         rc.X = 0;
         rc.Y = 0;
-        rc.Width = src_width;
+        rc.Width = width > 0 && src_width > (UINT)width ? width : src_width;
         rc.Height = src_height;
         prc = &rc;
     }
