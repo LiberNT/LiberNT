@@ -2397,6 +2397,19 @@ TestGlobalThemeFont(VOID)
        "A font that is not installed replaced the message font with %ls %ld\n", Applied.lfMessageFont.lfFaceName,
        Applied.lfMessageFont.lfHeight);
     pClear();
+
+    ok(InstallFontTheme(L"org.lnttest.defaultfont", "[kdeglobals][General]\nfixed=Hack,10,-1,5,400,0,0,0,0,0\n"),
+       "The theme without a font could not be installed\n");
+    ok(pApply(L"org.lnttest.defaultfont") == S_OK, "The theme without a font was not applied\n");
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Applied), &Applied, 0);
+    Screen = GetDC(NULL);
+    Height = -(LONG)(10.0 * GetDeviceCaps(Screen, LOGPIXELSY) / 72.0 + 0.5);
+    ReleaseDC(NULL, Screen);
+    ok(!lstrcmpW(Applied.lfMessageFont.lfFaceName, L"Noto Sans") && Applied.lfMessageFont.lfHeight == Height &&
+           Applied.lfMessageFont.lfWeight == FW_NORMAL,
+       "A theme without a font set the message font %ls %ld %ld instead of the Plasma default Noto Sans %d\n",
+       Applied.lfMessageFont.lfFaceName, Applied.lfMessageFont.lfHeight, Applied.lfMessageFont.lfWeight, Height);
+    pClear();
 }
 
 static ULONG

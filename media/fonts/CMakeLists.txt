@@ -36,6 +36,10 @@ list(APPEND FONT_FILES
     Marlett.ttf
     micross.ttf
     Noto-COLRv1.ttf
+    NotoSans-Bold.ttf
+    NotoSans-BoldItalic.ttf
+    NotoSans-Italic.ttf
+    NotoSans-Regular.ttf
     NotoSansJP-Regular.otf
     NotoSansKR-Regular.otf
     NotoSansSC-Regular.otf
@@ -86,6 +90,8 @@ foreach(item ${FONT_FILES})
     add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/${item}" DESTINATION reactos/Fonts FOR all)
 endforeach(item)
 
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSans/LICENSE.txt"
+    DESTINATION reactos NAME_ON_CD NotoSans-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansJP/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansJP-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansKR/LICENSE.txt"
