@@ -121,6 +121,7 @@ struct async_reader
     struct delivery_thread delivery[MAX_DELIVERY_OUTPUTS];
 
     HANDLE read_thread;
+    CRITICAL_SECTION read_cs;
     CONDITION_VARIABLE read_cv;
     bool read_requested;
     bool read_done;
@@ -274,6 +275,18 @@ static DWORD async_reader_get_wait_timeout(struct async_reader *reader, QWORD pt
     return pts > current_time ? timeout : 0;
 }
 
+static bool async_reader_delivery_pending(struct async_reader *reader)
+{
+    unsigned int i;
+
+    for (i = 0; i < MAX_DELIVERY_OUTPUTS; ++i)
+    {
+        if (reader->delivery[i].busy || !list_empty(&reader->delivery[i].samples))
+            return true;
+    }
+    return false;
+}
+
 static bool async_reader_wait_pts(struct async_reader *reader, QWORD pts)
 {
     IWMReaderCallbackAdvanced *callback_advanced = reader->callback_advanced;
@@ -285,8 +298,14 @@ static bool async_reader_wait_pts(struct async_reader *reader, QWORD pts)
     {
         if (reader->user_clock && reader->ontime_pending && pts > reader->user_time && callback_advanced)
         {
-            QWORD user_time = reader->user_time;
+            QWORD user_time;
 
+            if (async_reader_delivery_pending(reader))
+            {
+                SleepConditionVariableCS(&reader->delivery_cv, &reader->callback_cs, INFINITE);
+                continue;
+            }
+            user_time = reader->user_time;
             reader->ontime_pending = false;
             LeaveCriticalSection(&reader->callback_cs);
             IWMReaderCallbackAdvanced_OnTime(callback_advanced, user_time, reader->context);
@@ -389,18 +408,6 @@ static bool async_reader_queue_sample(struct async_reader *reader, struct sample
     return true;
 }
 
-static bool async_reader_delivery_pending(struct async_reader *reader)
-{
-    unsigned int i;
-
-    for (i = 0; i < MAX_DELIVERY_OUTPUTS; ++i)
-    {
-        if (reader->delivery[i].busy || !list_empty(&reader->delivery[i].samples))
-            return true;
-    }
-    return false;
-}
-
 static void async_reader_flush_delivery(struct async_reader *reader, bool discard)
 {
     struct queued_sample *queued, *next;
@@ -463,11 +470,13 @@ static DWORD WINAPI async_reader_read_thread(void *arg)
         reader->read_requested = false;
         LeaveCriticalSection(&reader->callback_cs);
 
+        EnterCriticalSection(&reader->read_cs);
         hr = IWMSyncReader2_GetNextSample(reader->reader, 0, &sample.buffer, &sample.pts,
                 &sample.duration, &sample.flags, &sample.output, &sample.stream);
         if (hr == S_OK && FAILED(IWMSyncReader2_GetReadStreamSamples(reader->reader, sample.stream,
                 &sample.read_compressed)))
             sample.read_compressed = FALSE;
+        LeaveCriticalSection(&reader->read_cs);
 
         EnterCriticalSection(&reader->callback_cs);
         reader->read_hr = hr;
@@ -813,6 +822,8 @@ static ULONG WINAPI WMReader_Release(IWMReader *iface)
 
         reader->callback_cs.DebugInfo->Spare[0] = 0;
         DeleteCriticalSection(&reader->callback_cs);
+        reader->read_cs.DebugInfo->Spare[0] = 0;
+        DeleteCriticalSection(&reader->read_cs);
         reader->cs.DebugInfo->Spare[0] = 0;
         DeleteCriticalSection(&reader->cs);
 
@@ -885,10 +896,14 @@ static HRESULT WINAPI WMReader_GetOutputProps(IWMReader *iface, DWORD output, IW
 static HRESULT WINAPI WMReader_SetOutputProps(IWMReader *iface, DWORD output, IWMOutputMediaProps *props)
 {
     struct async_reader *reader = impl_from_IWMReader(iface);
+    HRESULT hr;
 
     TRACE("reader %p, output %lu, props %p.\n", reader, output, props);
 
-    return IWMSyncReader2_SetOutputProps(reader->reader, output, props);
+    EnterCriticalSection(&reader->read_cs);
+    hr = IWMSyncReader2_SetOutputProps(reader->reader, output, props);
+    LeaveCriticalSection(&reader->read_cs);
+    return hr;
 }
 
 static HRESULT WINAPI WMReader_GetOutputFormatCount(IWMReader *iface, DWORD output, DWORD *count)
@@ -1104,10 +1119,14 @@ static HRESULT WINAPI WMReaderAdvanced_SetReceiveStreamSamples(IWMReaderAdvanced
         WORD stream_number, BOOL compressed)
 {
     struct async_reader *reader = impl_from_IWMReaderAdvanced6(iface);
+    HRESULT hr;
 
     TRACE("reader %p, stream_number %u, compressed %d.\n", reader, stream_number, compressed);
 
-    return IWMSyncReader2_SetReadStreamSamples(reader->reader, stream_number, compressed);
+    EnterCriticalSection(&reader->read_cs);
+    hr = IWMSyncReader2_SetReadStreamSamples(reader->reader, stream_number, compressed);
+    LeaveCriticalSection(&reader->read_cs);
+    return hr;
 }
 
 static HRESULT WINAPI WMReaderAdvanced_GetReceiveStreamSamples(IWMReaderAdvanced6 *iface, WORD stream_num,
@@ -1121,10 +1140,14 @@ static HRESULT WINAPI WMReaderAdvanced_GetReceiveStreamSamples(IWMReaderAdvanced
 static HRESULT WINAPI WMReaderAdvanced_SetAllocateForOutput(IWMReaderAdvanced6 *iface, DWORD output, BOOL allocate)
 {
     struct async_reader *reader = impl_from_IWMReaderAdvanced6(iface);
+    HRESULT hr;
 
     TRACE("reader %p, output %lu, allocate %d.\n", reader, output, allocate);
 
-    return IWMSyncReader2_SetAllocateForOutput(reader->reader, output, allocate ? reader->allocator : NULL);
+    EnterCriticalSection(&reader->read_cs);
+    hr = IWMSyncReader2_SetAllocateForOutput(reader->reader, output, allocate ? reader->allocator : NULL);
+    LeaveCriticalSection(&reader->read_cs);
+    return hr;
 }
 
 static HRESULT WINAPI WMReaderAdvanced_GetAllocateForOutput(IWMReaderAdvanced6 *iface, DWORD output, BOOL *allocate)
@@ -1147,10 +1170,14 @@ static HRESULT WINAPI WMReaderAdvanced_GetAllocateForOutput(IWMReaderAdvanced6 *
 static HRESULT WINAPI WMReaderAdvanced_SetAllocateForStream(IWMReaderAdvanced6 *iface, WORD stream_number, BOOL allocate)
 {
     struct async_reader *reader = impl_from_IWMReaderAdvanced6(iface);
+    HRESULT hr;
 
     TRACE("reader %p, stream_number %u, allocate %d.\n", reader, stream_number, allocate);
 
-    return IWMSyncReader2_SetAllocateForStream(reader->reader, stream_number, allocate ? reader->allocator : NULL);
+    EnterCriticalSection(&reader->read_cs);
+    hr = IWMSyncReader2_SetAllocateForStream(reader->reader, stream_number, allocate ? reader->allocator : NULL);
+    LeaveCriticalSection(&reader->read_cs);
+    return hr;
 }
 
 static HRESULT WINAPI WMReaderAdvanced_GetAllocateForStream(IWMReaderAdvanced6 *iface, WORD stream_number, BOOL *allocate)
@@ -2181,6 +2208,8 @@ static HRESULT WINAPI async_reader_create(IWMReader **reader)
     object->cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": async_reader.cs");
     InitializeCriticalSectionEx(&object->callback_cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     object->callback_cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": async_reader.callback_cs");
+    InitializeCriticalSectionEx(&object->read_cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
+    object->read_cs.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": async_reader.read_cs");
 
     QueryPerformanceFrequency(&object->clock_frequency);
     list_init(&object->async_ops);
