@@ -1639,6 +1639,25 @@ static void TestKoreanDangiCalendarData(void)
     }
 }
 
+static void TestKoreanUSGregorianCalendar(void)
+{
+    static const WCHAR *const Locales[] = {L"ko-KR", L"ko"};
+    WCHAR Label[32];
+    unsigned int i;
+    INT Size;
+    BOOL Result;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        struct calendar_picture_count Names = {0};
+        Size = GetCalendarInfoEx(Locales[i], CAL_GREGORIAN_US, NULL, CAL_SCALNAME, Label, ARRAYSIZE(Label), NULL);
+        ok(Size > 0 && !wcscmp(Label, L"\xc11c\xae30 (\xc601\xc5b4)"),
+           "Korean U.S. Gregorian name %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Label) : "(none)");
+        Result = EnumCalendarInfoExEx(CountCalendarPicture, Locales[i], ENUM_ALL_CALENDARS, NULL, CAL_SCALNAME, (LPARAM)&Names);
+        ok(Result && Names.Total == 3, "Korean calendar list %u returned %d with %u names.\n", i, Result, Names.Total);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -1701,6 +1720,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestKoreanUSGregorianCalendar();
     TestKoreanDangiCalendarData();
     TestKoreanGregorianCalendarPictures();
     TestLocalizedGregorianEraPictures();
