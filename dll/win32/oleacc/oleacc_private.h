@@ -35,8 +35,12 @@ HRESULT create_client_object(HWND, const IID*, void**);
 HRESULT create_window_object(HWND, const IID*, void**);
 HRESULT get_accpropservices_factory(REFIID, void**);
 #ifdef __REACTOS__
-HRESULT da_wrap_object(REFIID, void**);
-BOOL da_is_wrapper(IAccessible*);
+#define ACC_HWND_IDENTITY_MARKER 0x80000001
+#define NAVDIR_INTERNAL_HWND 10
+HRESULT da_wrap_object(HWND, REFIID, void**);
+HRESULT acc_compose_hwnd_identity(HWND, LONG, DWORD, BYTE**, DWORD*);
+HRESULT create_cursor_object(const IID*, void**);
+HRESULT acc_load_string(UINT, BSTR*);
 #endif
 
 int convert_child_id(VARIANT *v);
