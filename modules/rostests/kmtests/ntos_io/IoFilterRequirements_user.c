@@ -943,24 +943,6 @@ static VOID CheckMessageBlock(DEVINST Bus)
     RestartChild(Bus);
 }
 
-/* A block of messages that cannot be allocated is replaced by exactly one message */
-static VOID CheckMessageFallback(DEVINST Bus)
-{
-    DWORD Value = 0;
-
-    SetRequest(L"MessageBlock", 32);
-    SetRequest(L"MessageBlockCount", 0);
-    SetRequest(L"MessageBlockStatus", MAXDWORD);
-    RestartChild(Bus);
-    ok(ReadValue(L"MessageBlockStatus", &Value) && Value == 0, "Connecting the message block failed (0x%lx)\n", Value);
-    Value = 0;
-    ok(ReadValue(L"MessageBlockCount", &Value) && (Value == 1 || Value == 32),
-       "The child got %lu messages instead of 32 or 1\n", Value);
-
-    SetRequest(L"MessageBlock", 0);
-    RestartChild(Bus);
-}
-
 /* A bus that reports no requirements still lets the function driver add some; the wait only bounds a lost restart */
 static VOID CheckNoRequirements(DEVINST Bus)
 {
@@ -1053,6 +1035,40 @@ static VOID CheckOccupiedMemory(DEVINST Bus)
     ok(CM_Get_Child(&Child, Bus, 0) == CR_SUCCESS && CM_Get_DevNode_Status(&Status, &Problem, Child, 0) == CR_SUCCESS &&
        !(Status & DN_NEED_RESTART),
        "The child that started again still needs a restart (status 0x%lx)\n", Status);
+}
+
+/* A block of messages that cannot be allocated is not cut down to one message: with no other choice the child is
+ * left with a resource conflict */
+static VOID CheckMessageFallback(DEVINST Bus)
+{
+    WCHAR VetoName[MAX_PATH];
+    ULONG Status = 0, Problem = 0;
+    PNP_VETO_TYPE VetoType;
+    DEVINST Child;
+    DWORD Start;
+
+    if (CM_Get_Child(&Child, Bus, 0) != CR_SUCCESS)
+    {
+        ok(FALSE, "The bus has no child\n");
+        return;
+    }
+    SetRequest(L"MessageBlock", 32);
+    ok_once(CM_Query_And_Remove_SubTreeW(Child, &VetoType, VetoName, RTL_NUMBER_OF(VetoName), CM_REMOVE_UI_NOT_OK),
+            (ULONG)CR_SUCCESS);
+    ok_once(CM_Setup_DevNode(Child, CM_SETUP_DEVNODE_READY), (ULONG)CR_SUCCESS);
+    Start = GetTickCount();
+    while ((CM_Get_DevNode_Status(&Status, &Problem, Child, 0) != CR_SUCCESS || !(Status & (DN_STARTED | DN_HAS_PROBLEM))) &&
+           GetTickCount() - Start < TEST_WAIT_MS)
+    {
+        Sleep(10);
+    }
+    ok(!(Status & DN_STARTED), "The child that asks for 32 messages started (status 0x%lx)\n", Status);
+    ok((Status & DN_HAS_PROBLEM) && Problem == CM_PROB_NORMAL_CONFLICT,
+       "The child that asks for 32 messages has problem %lu (status 0x%lx), expected a resource conflict\n", Problem, Status);
+
+    SetRequest(L"MessageBlock", 0);
+    ReinstallChild(Child);
+    ok(ChildStarted(Bus, TEST_WAIT_MS), "The child set up again did not start\n");
 }
 
 /* A device starts on the setting its boot configuration names when its requirements allow it, and on another when that one is held */

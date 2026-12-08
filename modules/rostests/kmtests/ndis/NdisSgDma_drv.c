@@ -620,6 +620,143 @@ NdisSgShutdown(
     UNREFERENCED_PARAMETER(ShutdownAction);
 }
 
+static
+NDIS_STATUS
+NTAPI
+NdisSgAddDevice(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ NDIS_HANDLE MiniportDriverContext)
+{
+    NDIS_MINIPORT_ADD_DEVICE_REGISTRATION_ATTRIBUTES Attributes;
+
+    UNREFERENCED_PARAMETER(MiniportDriverContext);
+
+    RtlZeroMemory(&Attributes, sizeof(Attributes));
+    Attributes.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_ADD_DEVICE_REGISTRATION_ATTRIBUTES;
+    Attributes.Header.Revision = NDIS_MINIPORT_ADD_DEVICE_REGISTRATION_ATTRIBUTES_REVISION_1;
+    Attributes.Header.Size = NDIS_SIZEOF_MINIPORT_ADD_DEVICE_REGISTRATION_ATTRIBUTES_REVISION_1;
+    Attributes.MiniportAddDeviceContext = MiniportAdapterHandle;
+    return NdisMSetMiniportAttributes(MiniportAdapterHandle, (PNDIS_MINIPORT_ADAPTER_ATTRIBUTES)&Attributes);
+}
+
+static
+VOID
+NTAPI
+NdisSgRemoveDevice(
+    _In_ NDIS_HANDLE MiniportAddDeviceContext)
+{
+    UNREFERENCED_PARAMETER(MiniportAddDeviceContext);
+}
+
+/* Drops every line-based interrupt and every alternative list left without a message interrupt */
+static
+VOID
+NdisSgKeepMessagesOnly(
+    _Inout_ PIO_RESOURCE_REQUIREMENTS_LIST List)
+{
+    PIO_RESOURCE_LIST Source = &List->List[0];
+    PIO_RESOURCE_LIST Target = &List->List[0];
+    PIO_RESOURCE_LIST Next;
+    PIO_RESOURCE_DESCRIPTOR Descriptor;
+    ULONG Kept = 0, Dropped = 0, ListIndex, Index, Count, Messages;
+
+    for (ListIndex = 0; ListIndex < List->AlternativeLists; ++ListIndex)
+    {
+        Next = (PIO_RESOURCE_LIST)(Source->Descriptors + Source->Count);
+        Count = 0;
+        Messages = 0;
+        for (Index = 0; Index < Source->Count; ++Index)
+        {
+            Descriptor = &Source->Descriptors[Index];
+            if (Descriptor->Type == CmResourceTypeInterrupt && !(Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            {
+                ++Dropped;
+                continue;
+            }
+            Source->Descriptors[Count] = *Descriptor;
+            if (Descriptor->Type == CmResourceTypeInterrupt && Messages++ == 0)
+                Source->Descriptors[Count].Option &= ~IO_RESOURCE_ALTERNATIVE;
+            ++Count;
+        }
+        if (Messages != 0)
+        {
+            Source->Count = Count;
+            RtlMoveMemory(Target, Source, FIELD_OFFSET(IO_RESOURCE_LIST, Descriptors) + Count * sizeof(IO_RESOURCE_DESCRIPTOR));
+            Target = (PIO_RESOURCE_LIST)(Target->Descriptors + Count);
+            ++Kept;
+        }
+        Source = Next;
+    }
+    NdisSgWrite(L"MessageLists", List->AlternativeLists);
+    List->AlternativeLists = Kept;
+    List->ListSize = (ULONG)((PUCHAR)Target - (PUCHAR)List);
+    NdisSgWrite(L"MessageLineDropped", Dropped);
+    NdisSgWrite(L"MessageOnlyLists", Kept);
+}
+
+/* With MessageBlock set, every message interrupt requirement asks for that many messages */
+static
+NDIS_STATUS
+NTAPI
+NdisSgFilterResources(
+    _In_ NDIS_HANDLE MiniportAddDeviceContext,
+    _In_ PIRP Irp)
+{
+    PIO_RESOURCE_REQUIREMENTS_LIST List = (PIO_RESOURCE_REQUIREMENTS_LIST)Irp->IoStatus.Information;
+    PIO_RESOURCE_DESCRIPTOR Descriptor;
+    PIO_RESOURCE_LIST Alternative;
+    ULONG Messages = NdisSgRead(L"MessageBlock");
+    ULONG Filtered = 0;
+    ULONG ListIndex;
+    ULONG Index;
+
+    UNREFERENCED_PARAMETER(MiniportAddDeviceContext);
+
+    if (Messages == 0 || List == NULL)
+        return NDIS_STATUS_SUCCESS;
+
+    Alternative = &List->List[0];
+    for (ListIndex = 0; ListIndex < List->AlternativeLists; ++ListIndex)
+    {
+        for (Index = 0; Index < Alternative->Count; ++Index)
+        {
+            Descriptor = &Alternative->Descriptors[Index];
+            if (Descriptor->Type == CmResourceTypeInterrupt && (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+            {
+                Descriptor->u.Interrupt.MinimumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN - Messages + 1;
+                Descriptor->u.Interrupt.MaximumVector = CM_RESOURCE_INTERRUPT_MESSAGE_TOKEN;
+                ++Filtered;
+            }
+        }
+        Alternative = (PIO_RESOURCE_LIST)(Alternative->Descriptors + Alternative->Count);
+    }
+    NdisSgWrite(L"MessageFiltered", Filtered);
+    if (NdisSgRead(L"MessageOnly"))
+        NdisSgKeepMessagesOnly(List);
+    return NDIS_STATUS_SUCCESS;
+}
+
+static
+NDIS_STATUS
+NTAPI
+NdisSgSetOptions(
+    _In_ NDIS_HANDLE NdisDriverHandle,
+    _In_ NDIS_HANDLE DriverContext)
+{
+    NDIS_MINIPORT_PNP_CHARACTERISTICS Pnp;
+
+    UNREFERENCED_PARAMETER(DriverContext);
+
+    RtlZeroMemory(&Pnp, sizeof(Pnp));
+    Pnp.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_PNP_CHARACTERISTICS;
+    Pnp.Header.Revision = NDIS_MINIPORT_PNP_CHARACTERISTICS_REVISION_1;
+    Pnp.Header.Size = NDIS_SIZEOF_MINIPORT_PNP_CHARACTERISTICS_REVISION_1;
+    Pnp.MiniportAddDeviceHandler = NdisSgAddDevice;
+    Pnp.MiniportRemoveDeviceHandler = NdisSgRemoveDevice;
+    Pnp.MiniportFilterResourceRequirementsHandler = NdisSgFilterResources;
+    return NdisSetOptionalHandlers(NdisDriverHandle, (PNDIS_DRIVER_OPTIONAL_HANDLERS)&Pnp);
+}
+
 NTSTATUS
 NTAPI
 DriverEntry(
@@ -659,6 +796,7 @@ DriverEntry(
     Characteristics.DevicePnPEventNotifyHandler = NdisSgPnpEvent;
     Characteristics.ShutdownHandlerEx = NdisSgShutdown;
     Characteristics.CheckForHangHandlerEx = NdisSgCheckForHang;
+    Characteristics.SetOptionsHandler = NdisSgSetOptions;
     Status = NdisMRegisterMiniportDriver(DriverObject, RegistryPath, NULL, &Characteristics, &NdisSgDriverHandle);
     if (Status != NDIS_STATUS_SUCCESS)
         ExFreePoolWithTag(NdisSgParameters.Buffer, 'gSdN');
