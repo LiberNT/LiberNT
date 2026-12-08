@@ -130,14 +130,15 @@ START_TEST(RtlIsDosDeviceName_U)
         Converted = RtlDosPathNameToNtPathName_U(Tests[Index].Path, &NtPath, NULL, NULL);
         if (!Tests[Index].NtPath)
         {
-            ok(!Converted, "[%ls] converted to %wZ\n", Tests[Index].Path, &NtPath);
+            ok(!Converted, "[%ls] converted to %.*ls\n", Tests[Index].Path,
+               (int)(NtPath.Length / sizeof(WCHAR)), NtPath.Buffer);
         }
         else
         {
             ok(Converted, "[%ls] RtlDosPathNameToNtPathName_U failed\n", Tests[Index].Path);
             if (Converted)
-                ok(MatchNtPath(&NtPath, Tests[Index].NtPath), "[%ls] NT path %wZ, expected %ls\n",
-                   Tests[Index].Path, &NtPath, Tests[Index].NtPath);
+                ok(MatchNtPath(&NtPath, Tests[Index].NtPath), "[%ls] NT path %.*ls, expected %ls\n",
+                   Tests[Index].Path, (int)(NtPath.Length / sizeof(WCHAR)), NtPath.Buffer, Tests[Index].NtPath);
         }
         if (Converted)
             RtlFreeUnicodeString(&NtPath);

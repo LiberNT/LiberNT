@@ -106,7 +106,7 @@ static DWORD RunChild(HANDLE Section)
     ok(DuplicateHandle(GetCurrentProcess(), Section, GetCurrentProcess(), &Inheritable, 0, TRUE, DUPLICATE_SAME_ACCESS),
        "DuplicateHandle failed with %lu\n", GetLastError());
     GetModuleFileNameA(NULL, Path, sizeof(Path));
-    sprintf(CommandLine, "\"%s\" SectionCommitRelease child %Iu", Path, (ULONG_PTR)Inheritable);
+    sprintf(CommandLine, "\"%s\" SectionCommitRelease child %Iu", Path, (size_t)Inheritable);
     if (!CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, 0, NULL, NULL, &Startup, &Process))
     {
         ok(FALSE, "CreateProcessA failed with %lu\n", GetLastError());
@@ -174,7 +174,7 @@ static void Test_Release(BOOLEAN Shared)
            "Round %lu: %ld pages still committed after the section was closed\n", Round,
            (LONG)(After.Committed - Base.Committed));
         ok((SSIZE_T)(After.PagefileUsage - Base.PagefileUsage) < (SSIZE_T)COMMIT_SLACK_PAGES * PAGE_SIZE,
-           "Round %lu: process commit grew by %Id bytes\n", Round, (SSIZE_T)(After.PagefileUsage - Base.PagefileUsage));
+           "Round %lu: process commit grew by %Id bytes\n", Round, (ptrdiff_t)(After.PagefileUsage - Base.PagefileUsage));
         ok((LONG)(Base.Available - After.Available) < AVAILABLE_SLACK_PAGES,
            "Round %lu: %ld fewer pages available after the section was closed\n", Round,
            (LONG)(Base.Available - After.Available));
