@@ -9,6 +9,7 @@
 #include <wingdi.h>
 #include <uxtheme.h>
 #include <libernt/colorscheme.h>
+#include <libernt/lnttheme.h>
 
 #define SHELL_TRAY_ICON_BASE 22
 #define SHELL_TRAY_ICON_LIGHT 1000
@@ -66,12 +67,32 @@ ShellColorIsLight(COLORREF cr)
 }
 
 static inline BOOL
+ShellPlasmaPanelColor(COLORREF *pcr)
+{
+    typedef HRESULT(WINAPI *PFN_ACTIVE_STYLE_COLOR)(LNT_COLOR_SET, LNT_COLOR_ROLE, COLORREF *);
+    static PFN_ACTIVE_STYLE_COLOR pActiveStyleColor;
+    static BOOL bLoaded;
+
+    if (!bLoaded)
+    {
+        HMODULE hEngine = LoadLibraryW(L"lnttheme.dll");
+
+        bLoaded = TRUE;
+        if (hEngine)
+            pActiveStyleColor = (PFN_ACTIVE_STYLE_COLOR)GetProcAddress(hEngine, "LntThemeGetActiveStyleColor");
+    }
+    return pActiveStyleColor && pActiveStyleColor(LntColorSetWindow, LntBackgroundNormal, pcr) == S_OK;
+}
+
+static inline BOOL
 ShellTrayBackgroundIsLight(VOID)
 {
     HTHEME hTheme;
     BOOL bComposited = FALSE;
     COLORREF cr = 0;
 
+    if (ShellPlasmaPanelColor(&cr))
+        return ShellColorIsLight(cr);
     if (!IsThemeActive())
         return ShellColorIsLight(GetSysColor(COLOR_3DFACE));
     hTheme = ShellOpenTaskbarMaterial();

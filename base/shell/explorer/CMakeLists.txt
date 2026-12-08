@@ -9,6 +9,7 @@ list(APPEND SOURCE
     desktop.cpp
     explorer.cpp
     notifyiconscust.cpp
+    plasmastyle.cpp
     rshell.cpp
     settings.cpp
     shellservice.cpp
