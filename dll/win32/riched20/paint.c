@@ -150,8 +150,16 @@ void ME_UpdateRepaint(ME_TextEditor *editor, BOOL update_now)
 
   if(editor->nEventMask & ENM_CHANGE)
   {
+#ifdef __REACTOS__
+    /* FIXME: CN_NEWUNDO and CN_NEWREDO are not reported */
+    struct CHANGENOTIFY change = { CN_TEXTCHANGED, NULL };
+
+    editor->nEventMask &= ~ENM_CHANGE;
+    ITextHost_TxNotify( editor->texthost, EN_CHANGE, &change );
+#else
     editor->nEventMask &= ~ENM_CHANGE;
     ITextHost_TxNotify( editor->texthost, EN_CHANGE, NULL );
+#endif
     editor->nEventMask |= ENM_CHANGE;
   }
 }
