@@ -3162,7 +3162,9 @@ static SAFEARRAY WINAPI *default_uia_provider_callback(HWND hwnd, enum ProviderT
 #endif
 {
     IRawElementProviderSimple *elprov = NULL;
+#ifndef __REACTOS__
     static BOOL fixme_once;
+#endif
     SAFEARRAY *sa = NULL;
     HRESULT hr;
 
@@ -3185,8 +3187,14 @@ static SAFEARRAY WINAPI *default_uia_provider_callback(HWND hwnd, enum ProviderT
     }
 
     case ProviderType_NonClientArea:
+#ifdef __REACTOS__
+        hr = create_nonclient_provider(hwnd, &elprov);
+        if (FAILED(hr))
+            WARN("create_nonclient_provider failed with hr %#lx\n", hr);
+#else
         if (!fixme_once++)
             FIXME("Default ProviderType_NonClientArea provider unimplemented.\n");
+#endif
         break;
 
     case ProviderType_BaseHwnd:

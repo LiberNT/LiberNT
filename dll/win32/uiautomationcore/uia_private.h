@@ -263,6 +263,9 @@ const struct uia_control_type_info *uia_control_type_info_from_id(CONTROLTYPEID 
 
 /* uia_provider.c */
 HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov);
+#ifdef __REACTOS__
+HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov);
+#endif
 void uia_stop_provider_thread(void);
 void uia_provider_thread_remove_node(HUIANODE node);
 LRESULT uia_lresult_from_node(HUIANODE huianode);

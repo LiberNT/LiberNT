@@ -1936,6 +1936,139 @@ HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov)
     return S_OK;
 }
 
+#ifdef __REACTOS__
+/*
+ * Default ProviderType_NonClientArea IRawElementProviderSimple interface.
+ */
+struct nonclient_provider {
+    IRawElementProviderSimple IRawElementProviderSimple_iface;
+    LONG refcount;
+
+    HWND hwnd;
+};
+
+static inline struct nonclient_provider *impl_from_nonclient_provider(IRawElementProviderSimple *iface)
+{
+    return CONTAINING_RECORD(iface, struct nonclient_provider, IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI nonclient_provider_QueryInterface(IRawElementProviderSimple *iface, REFIID riid, void **ppv)
+{
+    *ppv = NULL;
+    if (!IsEqualIID(riid, &IID_IRawElementProviderSimple) && !IsEqualIID(riid, &IID_IUnknown))
+        return E_NOINTERFACE;
+
+    *ppv = iface;
+    IRawElementProviderSimple_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI nonclient_provider_AddRef(IRawElementProviderSimple *iface)
+{
+    struct nonclient_provider *nc_prov = impl_from_nonclient_provider(iface);
+    ULONG refcount = InterlockedIncrement(&nc_prov->refcount);
+
+    TRACE("%p, refcount %ld\n", iface, refcount);
+    return refcount;
+}
+
+static ULONG WINAPI nonclient_provider_Release(IRawElementProviderSimple *iface)
+{
+    struct nonclient_provider *nc_prov = impl_from_nonclient_provider(iface);
+    ULONG refcount = InterlockedDecrement(&nc_prov->refcount);
+
+    TRACE("%p, refcount %ld\n", iface, refcount);
+    if (!refcount)
+        free(nc_prov);
+
+    return refcount;
+}
+
+static HRESULT WINAPI nonclient_provider_get_ProviderOptions(IRawElementProviderSimple *iface,
+        enum ProviderOptions *ret_val)
+{
+    TRACE("%p, %p\n", iface, ret_val);
+    *ret_val = ProviderOptions_ClientSideProvider | ProviderOptions_NonClientAreaProvider;
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_provider_GetPatternProvider(IRawElementProviderSimple *iface,
+        PATTERNID pattern_id, IUnknown **ret_val)
+{
+    TRACE("%p, %d, %p\n", iface, pattern_id, ret_val);
+    /* TODO: Window and Transform patterns of the window frame */
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_provider_GetPropertyValue(IRawElementProviderSimple *iface,
+        PROPERTYID prop_id, VARIANT *ret_val)
+{
+    struct nonclient_provider *nc_prov = impl_from_nonclient_provider(iface);
+
+    TRACE("%p, %d, %p\n", iface, prop_id, ret_val);
+
+    VariantInit(ret_val);
+    if (!IsWindow(nc_prov->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    /* TODO: title bar, menu bar and scroll bar elements of the non-client area */
+    if (prop_id == UIA_ProviderDescriptionPropertyId)
+    {
+        V_VT(ret_val) = VT_BSTR;
+        V_BSTR(ret_val) = SysAllocString(L"Wine: Non-Client Proxy");
+        if (!V_BSTR(ret_val))
+        {
+            V_VT(ret_val) = VT_EMPTY;
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_provider_get_HostRawElementProvider(IRawElementProviderSimple *iface,
+        IRawElementProviderSimple **ret_val)
+{
+    TRACE("%p, %p\n", iface, ret_val);
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static const IRawElementProviderSimpleVtbl nonclient_provider_vtbl = {
+    nonclient_provider_QueryInterface,
+    nonclient_provider_AddRef,
+    nonclient_provider_Release,
+    nonclient_provider_get_ProviderOptions,
+    nonclient_provider_GetPatternProvider,
+    nonclient_provider_GetPropertyValue,
+    nonclient_provider_get_HostRawElementProvider,
+};
+
+HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov)
+{
+    struct nonclient_provider *nc_prov;
+
+    *elprov = NULL;
+
+    if (!hwnd)
+        return E_INVALIDARG;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    if (!(nc_prov = calloc(1, sizeof(*nc_prov))))
+        return E_OUTOFMEMORY;
+
+    nc_prov->IRawElementProviderSimple_iface.lpVtbl = &nonclient_provider_vtbl;
+    nc_prov->refcount = 1;
+    nc_prov->hwnd = hwnd;
+    *elprov = &nc_prov->IRawElementProviderSimple_iface;
+
+    return S_OK;
+}
+
+#endif
 /*
  * UI Automation provider thread functions.
  */
