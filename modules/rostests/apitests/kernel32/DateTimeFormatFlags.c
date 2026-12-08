@@ -3069,6 +3069,36 @@ static void TestPersianCalendarMetadata(void)
     ok(Locale == 0x0429, "Dari with a specific LCID returned %#lx.\n", Locale);
 }
 
+static void TestRestoredHijriWeekdays(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Value;
+    } Cases[] =
+    {
+        {L"az-Cyrl-AZ", CAL_SDAYNAME1, L"\x0411\x0430\x0437\x0430\x0440\x00a0\x0435\x0440\x0442\x04d9\x0441\x0438"},
+        {L"az-Cyrl-AZ", CAL_SABBREVDAYNAME1, L"\x0411\x0435"},
+        {L"dv-MV", CAL_SDAYNAME1, L"\x0780\x07af\x0789\x07a6"},
+        {L"dv-MV", CAL_SABBREVDAYNAME1, L"\x0780\x07af\x0789\x07a6"},
+        {L"ku-Latn-TR", CAL_SDAYNAME1, L"\x062f\x0648\x0648\x0634\x06d5\x0645\x0645\x06d5"},
+        {L"ku-Latn-TR", CAL_SABBREVDAYNAME1, L"\x062f\x0648\x0648\x0634\x06d5\x0645\x0645\x06d5"},
+        {L"tg-Cyrl-TJ", CAL_SDAYNAME1, L"\x0414\x0443\x0448\x0430\x043d\x0431\x0435"},
+        {L"tg-Cyrl-TJ", CAL_SABBREVDAYNAME1, L"\x0414\x0448"},
+    };
+    WCHAR Text[64];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_HIJRI, NULL, Cases[i].Type, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Value) + 1 && !lstrcmpW(Text, Cases[i].Value),
+           "Hijri weekday case %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3131,6 +3161,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRestoredHijriWeekdays();
     TestPersianCalendarMetadata();
     TestSudaneseAlternateWeekdays();
     TestNewHijriCalendarMetadata();
