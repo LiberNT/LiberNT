@@ -566,7 +566,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   LANGID calendar_language = LANGIDFROMLCID(calendar_lcid);
   BOOL malaysian_hijri_locale = calendar_language == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_MALAYSIA) ||
                                calendar_language == MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA);
-  BOOL lunar_date;
+  BOOL lunar_date, us_gregorian_alternate = FALSE;
   BOOL japanese_era;
   PCJAPANESE_ERA era = NULL;
   DWORD calendar = 0, korean_year_offset = 0;
@@ -581,10 +581,39 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   if (!NLS_IsValidDateTimeFlags(dwFlags, dwKind, lpFormat != NULL))
     goto invalid_flags;
 
+#ifdef __REACTOS__
+  if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR))
+  {
+    DWORD error = GetLastError();
+    DWORD optional_calendar = 0;
+
+    if (NLS_QueryFormatField(lcid, name, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                             (LPWSTR)&optional_calendar, sizeof(optional_calendar) / sizeof(WCHAR)))
+    {
+      if (optional_calendar == CAL_GREGORIAN_US)
+      {
+        calendar = CAL_GREGORIAN_US;
+        us_gregorian_alternate = TRUE;
+      }
+      else if (korean_locale)
+        calendar = optional_calendar == CAL_KOREA ? CAL_KOREA : CAL_GREGORIAN;
+      else if ((optional_calendar == CAL_HIJRI && (malaysian_hijri_locale || arabic_locale)) ||
+               (arabic_locale && optional_calendar == CAL_UMALQURA))
+        calendar = optional_calendar;
+    }
+    SetLastError(error);
+  }
+#endif
+
   if (dwFlags & DATE_AUTOLAYOUT)
   {
     ASSERT(dwKind == DATE_DATEVARSONLY);
-    dwReading = NLS_GetAutoLayoutReading(lcid, name, dwFlags, lpTime, lpFormat);
+#ifdef __REACTOS__
+    if (us_gregorian_alternate)
+      dwReading = DATE_LTRREADING;
+    else
+#endif
+      dwReading = NLS_GetAutoLayoutReading(lcid, name, dwFlags, lpTime, lpFormat);
     if (!dwReading)
       return 0;
     dwFlags = (dwFlags & ~DATE_AUTOLAYOUT) | dwReading;
@@ -606,23 +635,6 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       calendar = 0;
     if (thai_alternate_picture)
       calendar = calendar == CAL_THAI ? CAL_GREGORIAN : 0;
-    SetLastError(error);
-  }
-
-  if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR) && (korean_locale || malaysian_hijri_locale || arabic_locale))
-  {
-    DWORD error = GetLastError();
-    DWORD optional_calendar = 0;
-
-    if (NLS_QueryFormatField(lcid, name, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
-                             (LPWSTR)&optional_calendar, sizeof(optional_calendar) / sizeof(WCHAR)))
-    {
-      if (korean_locale)
-        calendar = optional_calendar == CAL_KOREA ? CAL_KOREA : CAL_GREGORIAN;
-      else if ((optional_calendar == CAL_HIJRI && (malaysian_hijri_locale || arabic_locale)) ||
-               (arabic_locale && optional_calendar == CAL_UMALQURA))
-        calendar = optional_calendar;
-    }
     SetLastError(error);
   }
 
@@ -661,17 +673,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       else if (calendar == CAL_THAI && ((dwFlags & LOCALE_NOUSEROVERRIDE) || calendar_lcid != GetUserDefaultLCID()))
         picture_calendar = CAL_THAI;
     }
-    else if (dwFlags & DATE_USE_ALT_CALENDAR)
-    {
-      DWORD error = GetLastError();
-      DWORD optional_calendar;
-
-      if (NLS_QueryFormatField(lcid, name, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
-                                (LPWSTR)&optional_calendar, sizeof(optional_calendar) / sizeof(WCHAR)) &&
-          optional_calendar == CAL_GREGORIAN_US)
-        picture_calendar = CAL_GREGORIAN_US;
-      SetLastError(error);
-    }
+    else if (us_gregorian_alternate)
+      picture_calendar = CAL_GREGORIAN_US;
 
     if (picture_calendar)
     {
@@ -849,6 +852,20 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       switch(fmtChar)
       {
       case 'd':
+#ifdef __REACTOS__
+        if (us_gregorian_alternate && count >= 3)
+        {
+          DWORD error = GetLastError();
+          CALTYPE type = count >= 4 ? CAL_SDAYNAME1 : CAL_SABBREVDAYNAME1;
+
+          if (!NLS_QueryCalendarField(lcid, name, calendar, type + (lpTime->wDayOfWeek + 6) % 7,
+                                      buff, ARRAY_SIZE(buff), NULL))
+            goto invalid_parameter;
+          SetLastError(error);
+          szAdd = buff;
+          break;
+        }
+#endif
         if (count >= 4)
           szAdd = GetLongDay(node, (lpTime->wDayOfWeek + 6) % 7);
         else if (count == 3)
@@ -863,7 +880,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'M':
 #ifdef __REACTOS__
-        if (lunar_date && count >= 3)
+        if ((lunar_date || us_gregorian_alternate) && count >= 3)
         {
           DWORD error = GetLastError();
           CALTYPE type = count >= 4 ? CAL_SMONTHNAME1 : CAL_SABBREVMONTHNAME1;
@@ -968,7 +985,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 
       case 'g':
 #ifdef __REACTOS__
-        if (calendar == CAL_THAI || calendar == CAL_KOREA || lunar_date ||
+        if (calendar == CAL_THAI || calendar == CAL_KOREA || lunar_date || us_gregorian_alternate ||
             calendar == CAL_GREGORIAN ||
             (IS_LCID_JAPANESE(calendar_lcid) && calendar == CAL_GREGORIAN_US) ||
             ((!calendar || calendar == CAL_GREGORIAN_US) &&
