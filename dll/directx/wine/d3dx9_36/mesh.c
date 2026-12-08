@@ -7426,6 +7426,30 @@ HRESULT WINAPI D3DXComputeTangentFrameEx(ID3DXMesh *mesh, DWORD texture_in_seman
         return D3DERR_INVALIDCALL;
     }
 
+    if (!(options & D3DXTANGENT_GENERATE_IN_PLACE) && !mesh_out)
+    {
+        WARN("No output mesh.\n");
+        return D3DERR_INVALIDCALL;
+    }
+
+    if (FAILED(hr = mesh->lpVtbl->GetDeclaration(mesh, declaration)))
+        return hr;
+
+    if (!(options & D3DXTANGENT_CALCULATE_NORMALS) || u_partial_out_semantic != D3DX_DEFAULT
+            || v_partial_out_semantic != D3DX_DEFAULT)
+    {
+        for (i = 0; declaration[i].Stream != 0xff; i++)
+        {
+            if (declaration[i].Usage == texture_in_semantic && declaration[i].UsageIndex == texture_in_index)
+                break;
+        }
+        if (declaration[i].Stream == 0xff)
+        {
+            WARN("No texture coordinates to compute tangent vectors from.\n");
+            return D3DERR_INVALIDCALL;
+        }
+    }
+
     if (u_partial_out_semantic != D3DX_DEFAULT)
     {
         FIXME("tangent vectors computation is not supported\n");
@@ -7456,9 +7480,6 @@ HRESULT WINAPI D3DXComputeTangentFrameEx(ID3DXMesh *mesh, DWORD texture_in_seman
         FIXME("only D3DXTANGENT_GENERATE_IN_PLACE is supported\n");
         return E_NOTIMPL;
     }
-
-    if (FAILED(hr = mesh->lpVtbl->GetDeclaration(mesh, declaration)))
-        return hr;
 
     for (i = 0; declaration[i].Stream != 0xff; i++)
     {
