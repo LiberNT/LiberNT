@@ -348,6 +348,27 @@ static HRESULT CDECL wmp_decoder_get_palette(struct decoder *iface, UINT frame, 
     return WINCODEC_ERR_PALETTEUNAVAILABLE;
 }
 
+/* A failed decode leaves the codec partway through the image: start it again from the stream. */
+static HRESULT wmp_decoder_reopen(struct wmp_decoder *decoder)
+{
+    PKPixelInfo info = {0};
+    HRESULT hr;
+    ERR error;
+
+    if (decoder->codec) decoder->codec->Release(&decoder->codec);
+    decoder->stream.result = S_OK;
+    hr = stream_seek(decoder->stream.stream, 0, STREAM_SEEK_SET, NULL);
+    if (FAILED(hr)) return hr;
+    error = PKImageDecode_Create_WMP(&decoder->codec);
+    if (!error) error = decoder->codec->Initialize(decoder->codec, &decoder->stream.iface);
+    if (error) return wmp_result(&decoder->stream, error);
+    info.pGUIDPixFmt = &decoder->frame.pixel_format;
+    if (PixelFormatLookup(&info, LOOKUP_FORWARD)) return WINCODEC_ERR_BADIMAGE;
+    decoder->codec->WMP.wmiSCP.uAlphaMode = (info.grBit & PK_pixfmtHasAlpha) ? 2 : 0;
+    decoder->result = S_OK;
+    return S_OK;
+}
+
 static HRESULT CDECL wmp_decoder_copy_pixels(struct decoder *iface, UINT frame, const WICRect *rect,
         UINT stride, UINT size, BYTE *buffer)
 {
@@ -356,10 +377,14 @@ static HRESULT CDECL wmp_decoder_copy_pixels(struct decoder *iface, UINT frame, 
     ERR error;
     BYTE *pixels;
     if (frame) return WINCODEC_ERR_FRAMEMISSING;
-    if (FAILED(decoder->result)) return decoder->result;
     if (!decoder->pixels)
     {
         if (decoder->frame.height > SIZE_MAX / decoder->stride) return E_OUTOFMEMORY;
+        if (FAILED(decoder->result))
+        {
+            HRESULT hr = wmp_decoder_reopen(decoder);
+            if (FAILED(hr)) return hr;
+        }
         pixels = calloc(decoder->frame.height, decoder->stride);
         if (!pixels) return E_OUTOFMEMORY;
         area.Width = decoder->frame.width;

@@ -975,6 +975,9 @@ static HRESULT WINAPI CommonEncoderFrame_Block_AddWriter(IWICMetadataBlockWriter
     CommonEncoderFrame *frame = impl_from_IWICMetadataBlockWriter(iface);
     HRESULT hr = check_frame_metadata_writer(frame, writer);
     if (FAILED(hr)) return hr;
+    /* TODO: a WMP frame starts with one metadata block of its own; only that block takes metadata. */
+    if (IsEqualGUID(&frame->parent->encoder_info.container_format, &GUID_ContainerFormatWmp))
+        return WINCODEC_ERR_UNSUPPORTEDOPERATION;
     EnterCriticalSection(&frame->parent->lock);
     if (!frame->initialized || frame->committed || frame->committing) hr = WINCODEC_ERR_WRONGSTATE;
     else if (frame->metadata_count == UINT_MAX ||

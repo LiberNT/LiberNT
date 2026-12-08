@@ -6812,6 +6812,19 @@ done:
     HeapFree(GetProcessHeap(), 0, pixels);
 }
 
+static void test_wmp_block_writer_rejects(IWICMetadataBlockWriter *block, const CLSID *clsid, const char *name)
+{
+    IWICMetadataWriter *writer;
+    HRESULT hr;
+
+    hr = CoCreateInstance(clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IWICMetadataWriter, (void **)&writer);
+    ok(hr == S_OK, "Create %s writer failed %#lx.\n", name, hr);
+    if (FAILED(hr)) return;
+    hr = IWICMetadataBlockWriter_AddWriter(block, writer);
+    ok(hr == WINCODEC_ERR_UNSUPPORTEDOPERATION, "Add %s writer returned %#lx.\n", name, hr);
+    IWICMetadataWriter_Release(writer);
+}
+
 static void test_wmp_metadata_persistence_format(const GUID *pixel_format, UINT bytes_per_pixel)
 {
     IWICImagingFactory *factory = NULL;
@@ -6877,6 +6890,8 @@ static void test_wmp_metadata_persistence_format(const GUID *pixel_format, UINT 
     ok(hr == S_OK, "Set Exif value failed %#lx.\n", hr);
     hr = IWICMetadataBlockWriter_AddWriter(block, exif);
     ok(hr == WINCODEC_ERR_UNSUPPORTEDOPERATION, "Add Exif writer returned %#lx.\n", hr);
+    test_wmp_block_writer_rejects(block, &CLSID_WICGpsMetadataWriter, "GPS");
+    test_wmp_block_writer_rejects(block, &CLSID_WICIfdMetadataWriter, "IFD");
     hr = IWICBitmapFrameEncode_SetSize(frame, 31, 17);
     ok(hr == S_OK, "Set size failed %#lx.\n", hr);
     hr = IWICBitmapFrameEncode_SetResolution(frame, 144, 120);
