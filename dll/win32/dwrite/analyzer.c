@@ -2894,7 +2894,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     mapping = find_fallback_mapping(data, locale, context.ch);
     mapped = text_source_get_char_length(&context);
 #ifdef __REACTOS__
-    if (mapping && data == &system_fallback)
+    if (mapping)
     {
         greek_basic = context.ch >= 0x0370 && context.ch <= 0x03ff;
         greek_marks = greek_basic || (context.ch >= 0x1f00 && context.ch <= 0x1fff);
@@ -2909,7 +2909,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
 #ifdef __REACTOS__
             if (!greek_marks || context.ch < 0x0300 || context.ch > 0x036f) break;
             if (!unmapped) unmapped = mapped;
-            if (greek_basic && (!cluster_end || cluster_end == mapped))
+            if (data == &system_fallback && greek_basic && (!cluster_end || cluster_end == mapped))
                 cluster_end = mapped + text_source_get_char_length(&context);
 #else
             break;
