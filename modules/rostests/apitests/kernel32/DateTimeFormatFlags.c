@@ -404,6 +404,115 @@ static void TestEnglishAlternateDates(void)
     }
 }
 
+static BOOL CALLBACK CountThaiPicture(LPWSTR Picture, CALID Calendar, LPARAM Parameter)
+{
+    unsigned int *Counts = (unsigned int *)Parameter;
+
+    if (Calendar == CAL_GREGORIAN)
+        ++Counts[0];
+    else if (Calendar == CAL_THAI)
+        ++Counts[1];
+    else
+        ++Counts[2];
+    return TRUE;
+}
+
+static void TestThaiCalendarPictures(void)
+{
+    const LCID Thai = MAKELCID(MAKELANGID(LANG_THAI, SUBLANG_DEFAULT), SORT_DEFAULT);
+    const WCHAR Locale[] = L"th-TH";
+    unsigned int Counts[3] = {0};
+    WCHAR Name[80];
+    BOOL Enumerated;
+    int Ret;
+
+    Ret = GetCalendarInfoEx(Locale, CAL_THAI, NULL, CAL_SCALNAME, Name, ARRAYSIZE(Name), NULL);
+    ok(Ret > 0 && !wcscmp(Name, L"\x0e1e\x0e38\x0e17\x0e18\x0e28\x0e31\x0e01\x0e23\x0e32\x0e0a"), "The Thai Buddhist calendar name was %s.\n",
+       wine_dbgstr_w(Ret > 0 ? Name : NULL));
+    Ret = GetCalendarInfoEx(Locale, CAL_GREGORIAN, NULL, CAL_SCALNAME, Name, ARRAYSIZE(Name), NULL);
+    ok(Ret > 0 && !wcscmp(Name, L"\x0e04\x0e23\x0e34\x0e2a\x0e15\x0e4c\x0e28\x0e31\x0e01\x0e23\x0e32\x0e0a"), "The Thai Gregorian calendar name was %s.\n",
+       wine_dbgstr_w(Ret > 0 ? Name : NULL));
+
+    if (GetUserDefaultLCID() != Thai)
+    {
+        Enumerated = EnumDateFormatsExEx(CountThaiPicture, Locale, DATE_SHORTDATE, (LPARAM)Counts);
+        ok(Enumerated && Counts[0] == 7 && Counts[1] == 7 && !Counts[2],
+           "Thai short pictures returned %d with %u Gregorian, %u Buddhist and %u other entries.\n",
+           Enumerated, Counts[0], Counts[1], Counts[2]);
+
+        memset(Counts, 0, sizeof(Counts));
+        Enumerated = EnumDateFormatsExEx(CountThaiPicture, Locale, DATE_MONTHDAY, (LPARAM)Counts);
+        ok(Enumerated && Counts[0] == 3 && Counts[1] == 1 && !Counts[2],
+           "Thai month-day pictures returned %d with %u Gregorian, %u Buddhist and %u other entries.\n",
+           Enumerated, Counts[0], Counts[1], Counts[2]);
+    }
+}
+
+START_TEST(ThaiDateOverrides)
+{
+    static const struct
+    {
+        LCTYPE Field;
+        DWORD Kind;
+        PCWSTR Picture, Custom, Buddhist, Gregorian;
+    }
+    Cases[] =
+    {
+        {LOCALE_SSHORTDATE, DATE_SHORTDATE, L"yyyy'-S-'MM'-'dd", L"2569-S-11-15",
+         L"15/11/2569", L"15/11/2026"},
+        {LOCALE_SLONGDATE, DATE_LONGDATE, L"'Long' yyyy MM dd", L"Long 2569 11 15",
+         L"15 " L"\x0e1e\x0e24\x0e28\x0e08\x0e34\x0e01\x0e32\x0e22\x0e19" L" 2569", L"\x0e27\x0e31\x0e19\x0e2d\x0e32\x0e17\x0e34\x0e15\x0e22\x0e4c\x0e17\x0e35\x0e48" L" 15 " L"\x0e1e\x0e24\x0e28\x0e08\x0e34\x0e01\x0e32\x0e22\x0e19" L" 2026"},
+        {LOCALE_SYEARMONTH, DATE_YEARMONTH, L"'YearMonth' yyyy MM", L"YearMonth 2569 11",
+         L"\x0e1e\x0e24\x0e28\x0e08\x0e34\x0e01\x0e32\x0e22\x0e19" L" 2569", L"\x0e1e\x0e24\x0e28\x0e08\x0e34\x0e01\x0e32\x0e22\x0e19" L" 2026"},
+    };
+    const LCID Thai = MAKELCID(MAKELANGID(LANG_THAI, SUBLANG_DEFAULT), SORT_DEFAULT);
+    WCHAR Saved[ARRAYSIZE(Cases)][80];
+    BOOL Set, Configured = TRUE;
+    DWORD Calendar = 0;
+    unsigned int i;
+
+    if (GetUserDefaultLCID() != Thai ||
+        !GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_ICALENDARTYPE | LOCALE_RETURN_NUMBER,
+                        (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR)) || Calendar != CAL_THAI)
+    {
+        skip("The user locale must use the Thai Buddhist calendar.\n");
+        return;
+    }
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[i].Field, Saved[i], ARRAYSIZE(Saved[i])))
+        {
+            skip("Could not read Thai locale field %#lx.\n", Cases[i].Field);
+            return;
+        }
+        GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, Cases[i].Kind, &TestTime, NULL, NULL, 0, NULL);
+        GetDateFormatEx(L"th-TH", Cases[i].Kind, &TestTime, NULL, NULL, 0, NULL);
+    }
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Set = SetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[i].Field, Cases[i].Picture);
+        ok(Set, "Setting Thai locale field %#lx failed with %lu.\n", Cases[i].Field, GetLastError());
+        Configured &= Set;
+    }
+    if (Configured)
+    {
+        for (i = 0; i < ARRAYSIZE(Cases); ++i)
+        {
+            const DWORD Kind = Cases[i].Kind;
+
+            CheckDate(LOCALE_NAME_USER_DEFAULT, Kind, NULL, Cases[i].Custom);
+            CheckDate(L"th-TH", Kind, NULL, Cases[i].Custom);
+            CheckDate(L"th-TH", Kind | LOCALE_NOUSEROVERRIDE, NULL, Cases[i].Buddhist);
+            CheckDate(L"th-TH", Kind | DATE_USE_ALT_CALENDAR, NULL, Cases[i].Gregorian);
+        }
+    }
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Set = SetLocaleInfoW(LOCALE_USER_DEFAULT, Cases[i].Field, Saved[i]);
+        ok(Set, "Restoring Thai locale field %#lx failed with %lu.\n", Cases[i].Field, GetLastError());
+    }
+}
+
 START_TEST(DateDefaultCalendar)
 {
     static const struct
@@ -479,6 +588,7 @@ START_TEST(DateDefaultCalendar)
     }
 
     TestThaiLongDates();
+    TestThaiCalendarPictures();
     TestEnglishAlternateDates();
     TestLongDateOverride();
 }
