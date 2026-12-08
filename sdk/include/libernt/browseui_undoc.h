@@ -76,9 +76,7 @@ typedef struct IEThreadParamBlock
     long                            offset10;
     IUnknown                      * offset14;
     LPITEMIDLIST            directoryPIDL;      // 0x18
-    WCHAR awsz_1C[21];                         // 0x1C
-    /* FIXME: x86 offset of awszEventName derived from the x64 layout, not verified */
-    WCHAR awszEventName[21];                   // 0x46
+    char                            offset1C[0x70-0x1C];    // unknown contents -- 0x1C..0x6c
     IUnknown                      * offset70;
     long                            offset74;        // unknown contents
     IUnknown                      * offset78;

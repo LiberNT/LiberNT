@@ -8,6 +8,8 @@
 BOOL g_SeparateFolders = FALSE;
 HWND g_hwndProxyDesktop = NULL;
 
+#define READY_EVENT_NAME_LENGTH 21
+
 // fields indented more are unknown ;P
 struct HNFBlock
 {
@@ -24,11 +26,17 @@ struct HNFBlock
     DWORD                       offset28;
     DWORD                       offset2C;
     DWORD                       offset30;
-    WCHAR               eventName[21];
+    WCHAR               eventName[READY_EVENT_NAME_LENGTH];
     UINT                directoryPidlLength;
     UINT                pidlSize7C;
     UINT                pidlSize80;
     UINT                pathLength;
+};
+
+struct BROWSER_THREAD_START
+{
+    PIE_THREAD_PARAM_BLOCK Parameters;
+    WCHAR ReadyEvent[READY_EVENT_NAME_LENGTH];
 };
 
 class CProxyDesktop :
@@ -105,7 +113,7 @@ HWND FindShellProxy(LPITEMIDLIST pidl)
     return NULL;
 }
 
-HANDLE MakeSharedPacket(IEThreadParamBlock * threadParams, LPCWSTR strPath, int dwProcessId)
+HANDLE MakeSharedPacket(IEThreadParamBlock * threadParams, LPCWSTR strPath, int dwProcessId, LPCWSTR readyEvent)
 {
     HNFBlock* hnfData;
     UINT sharedBlockSize = sizeof(*hnfData);
@@ -191,7 +199,9 @@ HANDLE MakeSharedPacket(IEThreadParamBlock * threadParams, LPCWSTR strPath, int 
     hnfData->offset28 = (DWORD) (threadParams->offset98);
     hnfData->offset2C = (DWORD) (threadParams->offset9C);
     hnfData->offset30 = (DWORD) (threadParams->offsetA0);
-    memcpy(hnfData->eventName, threadParams->awszEventName, sizeof(hnfData->eventName));
+    ZeroMemory(hnfData->eventName, sizeof(hnfData->eventName));
+    if (readyEvent)
+        StringCchCopyW(hnfData->eventName, _countof(hnfData->eventName), readyEvent);
     hnfData->directoryPidlLength = 0;
     hnfData->pidlSize7C = 0;
     hnfData->pidlSize80 = 0;
@@ -240,7 +250,7 @@ HANDLE MakeSharedPacket(IEThreadParamBlock * threadParams, LPCWSTR strPath, int 
     return hShared;
 }
 
-PIE_THREAD_PARAM_BLOCK ParseSharedPacket(HANDLE hData)
+PIE_THREAD_PARAM_BLOCK ParseSharedPacket(HANDLE hData, PWSTR readyEvent, SIZE_T cchReadyEvent)
 {
     HNFBlock * hnfData;
     PBYTE block;
@@ -260,6 +270,8 @@ PIE_THREAD_PARAM_BLOCK ParseSharedPacket(HANDLE hData)
     if (hnfData->cbSize < sizeof(HNFBlock))
         goto cleanup2;
 
+    StringCchCopyNW(readyEvent, cchReadyEvent, hnfData->eventName, _countof(hnfData->eventName));
+
     params = SHCreateIETHREADPARAM(0, hnfData->offset8, 0, 0);
     if (!params)
         goto cleanup2;
@@ -276,8 +288,6 @@ PIE_THREAD_PARAM_BLOCK ParseSharedPacket(HANDLE hData)
     params->offset98 = hnfData->offset28;
     params->offset9C = hnfData->offset2C;
     params->offsetA0 = hnfData->offset30;
-    memcpy(params->awszEventName, hnfData->eventName, sizeof(params->awszEventName));
-    params->awszEventName[_countof(params->awszEventName) - 1] = UNICODE_NULL;
 
     block += sizeof(*hnfData);
     if (hnfData->directoryPidlLength)
@@ -411,7 +421,7 @@ static void WaitForReadyEvent(HANDLE ready, HANDLE process)
     }
 }
 
-static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters)
+static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters, PCWSTR readyEvent)
 {
     HRESULT hResult;
 
@@ -429,8 +439,8 @@ static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters)
     }
 
     hResult = Cabinet_RunWindow(parameters->directoryPIDL, pidlSelect, parameters->offset8,
-                                parameters->awszEventName[0] ? parameters->awszEventName : NULL);
-    SignalReadyEvent(parameters->awszEventName);
+                                readyEvent[0] ? readyEvent : NULL);
+    SignalReadyEvent(readyEvent);
 
     if (pidlSelect != NULL)
         ILFree(pidlSelect);
@@ -444,13 +454,15 @@ static HRESULT ExplorerMessageLoop(IEThreadParamBlock * parameters)
 
 static DWORD WINAPI BrowserThreadProc(LPVOID lpThreadParameter)
 {
-    IEThreadParamBlock * parameters = (IEThreadParamBlock *) lpThreadParameter;
+    BROWSER_THREAD_START *start = (BROWSER_THREAD_START *) lpThreadParameter;
+    IEThreadParamBlock * parameters = start->Parameters;
 
     OleInitialize(NULL);
-    ExplorerMessageLoop(parameters);
+    ExplorerMessageLoop(parameters, start->ReadyEvent);
 
     /* Destroying the parameters releases the thread reference */
     SHDestroyIETHREADPARAM(parameters);
+    LocalFree(start);
 
     /* Wake up the proxy desktop thread so it can check whether the last browser thread exited */
     /* Use PostMessage in order to force GetMessage to return and check if all browser windows have exited */
@@ -541,6 +553,41 @@ extern "C" void WINAPI SHDestroyIETHREADPARAM(IEThreadParamBlock *param)
     LocalFree(param);
 }
 
+static HRESULT StartBrowserThread(PIE_THREAD_PARAM_BLOCK parameters, PCWSTR readyEvent)
+{
+    BROWSER_THREAD_START *start;
+    HANDLE threadHandle;
+    DWORD threadID;
+
+    start = (BROWSER_THREAD_START *) LocalAlloc(LMEM_ZEROINIT, sizeof(*start));
+    if (start)
+    {
+        if (readyEvent)
+            StringCchCopyW(start->ReadyEvent, _countof(start->ReadyEvent), readyEvent);
+        start->Parameters = SHCloneIETHREADPARAM(parameters);
+    }
+    if (!start || !start->Parameters)
+    {
+        if (readyEvent)
+            SignalReadyEvent(readyEvent);
+        if (start)
+            LocalFree(start);
+        return E_OUTOFMEMORY;
+    }
+
+    SHGetInstanceExplorer(&(start->Parameters->pExplorerInstance));
+    threadHandle = CreateThread(NULL, 0x10000, BrowserThreadProc, start, 0, &threadID);
+    if (threadHandle != NULL)
+    {
+        CloseHandle(threadHandle);
+        return S_OK;
+    }
+    SignalReadyEvent(start->ReadyEvent);
+    SHDestroyIETHREADPARAM(start->Parameters);
+    LocalFree(start);
+    return E_FAIL;
+}
+
 /*************************************************************************
 * SHOnCWMCommandLine			[BROWSEUI.127]
 */
@@ -548,11 +595,13 @@ extern "C" BOOL WINAPI SHOnCWMCommandLine(HANDLE hSharedInfo)
 {
     TRACE("SHOnCWMCommandLine\n");
 
-    PIE_THREAD_PARAM_BLOCK params = ParseSharedPacket(hSharedInfo);
+    WCHAR readyEvent[READY_EVENT_NAME_LENGTH] = { 0 };
+    PIE_THREAD_PARAM_BLOCK params = ParseSharedPacket(hSharedInfo, readyEvent, _countof(readyEvent));
 
     if (params)
-        return SHOpenFolderWindow(params);
+        return StartBrowserThread(params, readyEvent);
 
+    SignalReadyEvent(readyEvent);
     SHDestroyIETHREADPARAM(params);
 
     return FALSE;
@@ -564,9 +613,6 @@ extern "C" BOOL WINAPI SHOnCWMCommandLine(HANDLE hSharedInfo)
 */
 extern "C" HRESULT WINAPI SHOpenFolderWindow(PIE_THREAD_PARAM_BLOCK parameters)
 {
-    HANDLE                                  threadHandle;
-    DWORD                                   threadID;
-
     // Only try to convert the pidl when it is going to be printed
     if (TRACE_ON(browseui))
     {
@@ -578,17 +624,7 @@ extern "C" HRESULT WINAPI SHOpenFolderWindow(PIE_THREAD_PARAM_BLOCK parameters)
         TRACE("SHOpenFolderWindow %p(%S)\n", parameters->directoryPIDL, debugStr);
     }
 
-    PIE_THREAD_PARAM_BLOCK paramsCopy = SHCloneIETHREADPARAM(parameters);
-
-    SHGetInstanceExplorer(&(paramsCopy->pExplorerInstance));
-    threadHandle = CreateThread(NULL, 0x10000, BrowserThreadProc, paramsCopy, 0, &threadID);
-    if (threadHandle != NULL)
-    {
-        CloseHandle(threadHandle);
-        return S_OK;
-    }
-    SHDestroyIETHREADPARAM(paramsCopy);
-    return E_FAIL;
+    return StartBrowserThread(parameters, NULL);
 }
 
 // 75FA56C1h
@@ -708,16 +744,17 @@ BOOL WINAPI SHCreateFromDesktop(_In_ PEXPLORER_CMDLINE_PARSE_RESULTS parseResult
         DWORD dwProcessId;
         HANDLE hProcess = NULL;
         HANDLE hReady = NULL;
+        WCHAR readyEvent[READY_EVENT_NAME_LENGTH] = { 0 };
 
         DWORD dwDesktopThread = GetWindowThreadProcessId(desktop, &dwProcessId);
         AllowSetForegroundWindow(dwProcessId);
         if (dwDesktopThread != GetCurrentThreadId())
             hProcess = OpenProcess(SYNCHRONIZE, FALSE, dwProcessId);
         if (hProcess)
-            hReady = CreateReadyEvent(parameters->awszEventName, _countof(parameters->awszEventName));
+            hReady = CreateReadyEvent(readyEvent, _countof(readyEvent));
 
         BOOL bSent = FALSE;
-        HANDLE hShared = MakeSharedPacket(parameters, strPath, dwProcessId);
+        HANDLE hShared = MakeSharedPacket(parameters, strPath, dwProcessId, readyEvent);
         if (hShared)
         {
             TRACE("Sending open message...\n");
@@ -730,7 +767,7 @@ BOOL WINAPI SHCreateFromDesktop(_In_ PEXPLORER_CMDLINE_PARSE_RESULTS parseResult
         {
             /* The shell may run at a higher integrity level, which this process cannot open */
             DWORD dwOwnProcessId = GetCurrentProcessId();
-            hShared = MakeSharedPacket(parameters, strPath, dwOwnProcessId);
+            hShared = MakeSharedPacket(parameters, strPath, dwOwnProcessId, readyEvent);
             if (hShared)
             {
                 bSent = SendMessageTimeoutW(desktop, WM_EXPLORER_OPEN_NEW_WINDOW, dwOwnProcessId, (LPARAM)hShared,
