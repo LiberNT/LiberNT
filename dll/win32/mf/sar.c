@@ -18,6 +18,8 @@
 
 #define COBJMACROS
 
+#include <assert.h>
+
 #include "mfapi.h"
 #include "mfidl.h"
 #include "mf_private.h"
@@ -38,7 +40,11 @@ enum audio_renderer_flags
     SAR_SEEKING = 0x8,
     SAR_REPORT_SEEK_TIME = 0x10,
     SAR_ADDING_SILENCE = 0x20,
+    SAR_PREROLLING = 0x40,
+    SAR_START_REQUESTED = 0x80,
 };
+
+#define SAR_PREROLL_DURATION 2000000
 
 enum queued_object_type
 {
@@ -112,6 +118,11 @@ struct audio_renderer
     UINT64 position;
     UINT64 audio_clock_frequency;
     float rate;
+    LONGLONG end_pts;
+    unsigned int requests;
+    unsigned int preroll_samples;
+    LONGLONG preroll_duration;
+    BOOL preroll_duration_unknown;
 };
 
 static void release_pending_object(struct queued_object *object)
@@ -273,7 +284,8 @@ static void audio_renderer_release_audio_client(struct audio_renderer *renderer)
     if (renderer->audio_clock)
         IAudioClock_Release(renderer->audio_clock);
     renderer->audio_clock = NULL;
-    renderer->flags &= ~SAR_PREROLLED;
+    renderer->flags &= ~(SAR_PREROLLED | SAR_PREROLLING);
+    renderer->end_pts = 0;
 }
 
 static ULONG WINAPI audio_renderer_sink_Release(IMFMediaSink *iface)
@@ -513,6 +525,12 @@ static const IMFMediaSinkVtbl audio_renderer_sink_vtbl =
     audio_renderer_sink_Shutdown,
 };
 
+static void audio_renderer_request_sample(struct audio_renderer *renderer)
+{
+    IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkRequestSample, &GUID_NULL, S_OK, NULL);
+    renderer->requests++;
+}
+
 static void audio_renderer_preroll(struct audio_renderer *renderer)
 {
     unsigned int i;
@@ -521,8 +539,73 @@ static void audio_renderer_preroll(struct audio_renderer *renderer)
         return;
 
     for (i = 0; i < 2; ++i)
-        IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkRequestSample, &GUID_NULL, S_OK, NULL);
+        audio_renderer_request_sample(renderer);
     renderer->flags |= SAR_PREROLLED;
+}
+
+static void audio_renderer_end_preroll(struct audio_renderer *renderer)
+{
+    assert(renderer->flags & SAR_PREROLLING);
+    renderer->flags &= ~SAR_PREROLLING;
+    IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkPrerolled, &GUID_NULL, S_OK, NULL);
+}
+
+static void audio_renderer_preroll_sample(struct audio_renderer *renderer, IMFSample *sample)
+{
+    LONGLONG duration;
+
+    assert(renderer->flags & SAR_PREROLLING);
+
+    if (renderer->requests)
+        renderer->requests--;
+    renderer->preroll_samples++;
+    if (SUCCEEDED(IMFSample_GetSampleDuration(sample, &duration)))
+        renderer->preroll_duration += duration;
+    else
+        renderer->preroll_duration_unknown = TRUE;
+
+    if (!renderer->preroll_duration_unknown && renderer->preroll_duration >= SAR_PREROLL_DURATION)
+    {
+        audio_renderer_end_preroll(renderer);
+        return;
+    }
+
+    if (!renderer->requests)
+        audio_renderer_request_sample(renderer);
+    if (renderer->preroll_duration_unknown && renderer->preroll_samples >= 2)
+        audio_renderer_end_preroll(renderer);
+}
+
+static void audio_renderer_report_started(struct audio_renderer *renderer, HRESULT hr, BOOL starting)
+{
+    struct queued_object *obj;
+    unsigned int held = 0, i;
+
+    if (SUCCEEDED(hr) && starting)
+    {
+        if (renderer->rate != 0.0f)
+        {
+            LIST_FOR_EACH_ENTRY(obj, &renderer->queue, struct queued_object, entry)
+            {
+                if (obj->type == OBJECT_TYPE_SAMPLE)
+                    ++held;
+            }
+        }
+        for (i = 0; i < held; ++i)
+            audio_renderer_request_sample(renderer);
+    }
+
+    IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkStarted, &GUID_NULL, hr, NULL);
+
+    if (SUCCEEDED(hr) && starting && !held && !(renderer->flags & SAR_START_REQUESTED))
+    {
+        for (i = 0; i < 2; ++i)
+            audio_renderer_request_sample(renderer);
+        renderer->flags |= SAR_START_REQUESTED;
+    }
+
+    if (renderer->rate == 0.0f)
+        IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkScrubSampleComplete, &GUID_NULL, hr, NULL);
 }
 
 static HRESULT WINAPI audio_renderer_preroll_QueryInterface(IMFMediaSinkPreroll *iface, REFIID riid, void **obj)
@@ -552,8 +635,25 @@ static HRESULT WINAPI audio_renderer_preroll_NotifyPreroll(IMFMediaSinkPreroll *
     if (renderer->flags & SAR_SHUT_DOWN)
         return MF_E_SHUTDOWN;
 
-    audio_renderer_preroll(renderer);
-    return IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkPrerolled, &GUID_NULL, S_OK, NULL);
+    EnterCriticalSection(&renderer->cs);
+    if (renderer->rate == 0.0f || renderer->clock_state == MFCLOCK_STATE_RUNNING)
+    {
+        audio_renderer_preroll(renderer);
+        IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkPrerolled, &GUID_NULL, S_OK, NULL);
+    }
+    else
+    {
+        renderer->flags |= SAR_PREROLLING | SAR_PREROLLED;
+        renderer->requests = 0;
+        renderer->preroll_samples = 0;
+        renderer->preroll_duration = 0;
+        renderer->preroll_duration_unknown = FALSE;
+        audio_renderer_request_sample(renderer);
+        audio_renderer_request_sample(renderer);
+    }
+    LeaveCriticalSection(&renderer->cs);
+
+    return S_OK;
 }
 
 static const IMFMediaSinkPrerollVtbl audio_renderer_preroll_vtbl =
@@ -653,11 +753,18 @@ static ULONG WINAPI audio_renderer_clock_sink_Release(IMFClockStateSink *iface)
 static HRESULT WINAPI audio_renderer_clock_sink_OnClockStart(IMFClockStateSink *iface, MFTIME systime, LONGLONG offset)
 {
     struct audio_renderer *renderer = impl_from_IMFClockStateSink(iface);
+    BOOL starting;
     HRESULT hr = S_OK;
 
     TRACE("%p, %s, %s.\n", iface, debugstr_time(systime), debugstr_time(offset));
 
     EnterCriticalSection(&renderer->cs);
+    if (renderer->flags & SAR_PREROLLING)
+    {
+        LeaveCriticalSection(&renderer->cs);
+        return MF_E_STATE_TRANSITION_PENDING;
+    }
+    starting = renderer->clock_state != MFCLOCK_STATE_RUNNING;
     if (renderer->audio_client)
     {
         if (offset != PRESENTATION_CURRENT_POSITION)
@@ -675,11 +782,7 @@ static HRESULT WINAPI audio_renderer_clock_sink_OnClockStart(IMFClockStateSink *
     else
         hr = MF_E_NOT_INITIALIZED;
 
-    if (SUCCEEDED(hr))
-        audio_renderer_preroll(renderer);
-    IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkStarted, &GUID_NULL, hr, NULL);
-    if (renderer->rate == 0.0f)
-        IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkScrubSampleComplete, &GUID_NULL, hr, NULL);
+    audio_renderer_report_started(renderer, hr, starting);
     LeaveCriticalSection(&renderer->cs);
 
     return hr;
@@ -703,6 +806,7 @@ static HRESULT WINAPI audio_renderer_clock_sink_OnClockStop(IMFClockStateSink *i
                 {
                     renderer->position = 0;
                     renderer->pts = 0;
+                    renderer->end_pts = 0;
                 }
                 else
                     WARN("Failed to reset audio client, hr %#lx.\n", hr);
@@ -710,7 +814,8 @@ static HRESULT WINAPI audio_renderer_clock_sink_OnClockStop(IMFClockStateSink *i
             else
                 WARN("Failed to stop audio client, hr %#lx.\n", hr);
             renderer->clock_state = MFCLOCK_STATE_STOPPED;
-            renderer->flags &= ~SAR_PREROLLED;
+            renderer->flags &= ~(SAR_PREROLLED | SAR_PREROLLING | SAR_ADDING_SILENCE | SAR_START_REQUESTED);
+            renderer->requests = 0;
         }
     }
     else
@@ -761,6 +866,11 @@ static HRESULT WINAPI audio_renderer_clock_sink_OnClockRestart(IMFClockStateSink
     TRACE("%p, %s.\n", iface, debugstr_time(systime));
 
     EnterCriticalSection(&renderer->cs);
+    if (renderer->flags & SAR_PREROLLING)
+    {
+        LeaveCriticalSection(&renderer->cs);
+        return MF_E_STATE_TRANSITION_PENDING;
+    }
     if (renderer->audio_client)
     {
         if ((preroll = (renderer->clock_state != MFCLOCK_STATE_RUNNING)))
@@ -773,11 +883,7 @@ static HRESULT WINAPI audio_renderer_clock_sink_OnClockRestart(IMFClockStateSink
     else
         hr = MF_E_NOT_INITIALIZED;
 
-    if (preroll)
-        audio_renderer_preroll(renderer);
-    IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkStarted, &GUID_NULL, hr, NULL);
-    if (renderer->rate == 0.0f)
-        IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkScrubSampleComplete, &GUID_NULL, hr, NULL);
+    audio_renderer_report_started(renderer, hr, preroll);
 
     LeaveCriticalSection(&renderer->cs);
 
@@ -1243,6 +1349,8 @@ static HRESULT audio_renderer_get_correlated_time(struct audio_renderer *rendere
         return hr;
 
     time = renderer->pts + (INT64)(position - renderer->position) * MFCLOCK_FREQUENCY_HNS / (INT64)renderer->audio_clock_frequency;
+    if (!(renderer->flags & SAR_ADDING_SILENCE) && time > renderer->end_pts)
+        time = renderer->end_pts;
     if (renderer->flags & SAR_REPORT_SEEK_TIME)
     {
         if (time < renderer->seek_pts)
@@ -1579,18 +1687,37 @@ static HRESULT WINAPI audio_renderer_stream_ProcessSample(IMFStreamSink *iface, 
 
     EnterCriticalSection(&renderer->cs);
 
+    if (!(renderer->flags & SAR_SHUT_DOWN))
+        renderer->flags &= ~SAR_START_REQUESTED;
+
     if (renderer->flags & SAR_SHUT_DOWN)
         hr = MF_E_STREAMSINK_REMOVED;
+    else if (renderer->flags & SAR_PREROLLING)
+    {
+        renderer->flags &= ~SAR_SAMPLE_REQUESTED;
+        if (SUCCEEDED(hr = stream_queue_sample(renderer, sample)))
+            audio_renderer_preroll_sample(renderer, sample);
+    }
+    else if (renderer->clock_state == MFCLOCK_STATE_RUNNING && renderer->rate == 0.0f)
+    {
+        renderer->flags &= ~SAR_SAMPLE_REQUESTED;
+        hr = stream_queue_sample(renderer, sample);
+        if (renderer->requests)
+            renderer->requests--;
+        if (!renderer->requests)
+            audio_renderer_request_sample(renderer);
+    }
     else
     {
         if (renderer->clock_state == MFCLOCK_STATE_RUNNING)
             hr = stream_queue_sample(renderer, sample);
         renderer->flags &= ~SAR_SAMPLE_REQUESTED;
+        if (renderer->requests)
+            renderer->requests--;
 
         if (renderer->queued_frames < renderer->max_frames && renderer->clock_state == MFCLOCK_STATE_RUNNING)
         {
-            IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkRequestSample,
-                    &GUID_NULL, S_OK, NULL);
+            audio_renderer_request_sample(renderer);
             renderer->flags |= SAR_SAMPLE_REQUESTED;
         }
     }
@@ -1634,8 +1761,12 @@ static HRESULT WINAPI audio_renderer_stream_PlaceMarker(IMFStreamSink *iface, MF
 
     if (renderer->flags & SAR_SHUT_DOWN)
         hr = MF_E_STREAMSINK_REMOVED;
-    else
-        hr = stream_place_marker(renderer, marker_type, context_value);
+    else if (SUCCEEDED(hr = stream_place_marker(renderer, marker_type, context_value))
+            && marker_type == MFSTREAMSINK_MARKER_ENDOFSEGMENT && renderer->flags & SAR_PREROLLING)
+    {
+        /* FIXME: ending a preroll short of its duration at the end of segment is not settled against the reference */
+        audio_renderer_end_preroll(renderer);
+    }
 
     LeaveCriticalSection(&renderer->cs);
 
@@ -1671,6 +1802,7 @@ static HRESULT WINAPI audio_renderer_stream_Flush(IMFStreamSink *iface)
             {
                 renderer->position = 0;
                 renderer->pts = 0;
+                renderer->end_pts = 0;
             }
             else
                 WARN("Failed to reset audio client, hr %#lx.\n", hr);
@@ -2067,7 +2199,7 @@ static void audio_renderer_render_silence(struct audio_renderer *renderer)
     }
 }
 
-static void audio_renderer_render(struct audio_renderer *renderer, IMFAsyncResult *result)
+static void audio_renderer_render_queue(struct audio_renderer *renderer)
 {
     unsigned int src_frames, dst_frames, max_frames, pad_frames;
     struct queued_object *obj, *obj2;
@@ -2127,6 +2259,7 @@ static void audio_renderer_render(struct audio_renderer *renderer, IMFAsyncResul
 
                                     obj->u.sample.frame_offset += dst_frames;
                                     renderer->queued_frames -= dst_frames;
+                                    renderer->end_pts = pts + (LONGLONG)obj->u.sample.frame_offset * MFCLOCK_FREQUENCY_HNS / renderer->sample_rate;
                                 }
 
                                 keep_sample = FAILED(hr) || src_frames > max_frames;
@@ -2148,15 +2281,23 @@ static void audio_renderer_render(struct audio_renderer *renderer, IMFAsyncResul
 
     if (list_empty(&renderer->queue))
     {
-        if (!(renderer->flags & SAR_SAMPLE_REQUESTED))
+        if (!(renderer->flags & SAR_SAMPLE_REQUESTED) && !renderer->requests)
         {
-            IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkRequestSample, &GUID_NULL, S_OK, NULL);
+            audio_renderer_request_sample(renderer);
             renderer->flags |= SAR_SAMPLE_REQUESTED;
         }
 
         if (renderer->flags & SAR_ADDING_SILENCE)
             audio_renderer_render_silence(renderer);
     }
+}
+
+static void audio_renderer_render(struct audio_renderer *renderer, IMFAsyncResult *result)
+{
+    HRESULT hr;
+
+    if (renderer->clock_state == MFCLOCK_STATE_RUNNING && renderer->rate != 0.0f)
+        audio_renderer_render_queue(renderer);
 
     if (FAILED(hr = MFPutWaitingWorkItem(renderer->buffer_ready_event, 0, result, &renderer->buffer_ready_key)))
         WARN("Failed to submit wait item, hr %#lx.\n", hr);
