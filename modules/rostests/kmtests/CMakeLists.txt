@@ -847,6 +847,7 @@ add_dependencies(kmtest_drivers
     fltmgrvolinfo_drv
     fltmgr_create
     fltmgrreg_drv
+    ntfscase_drv
     ntfstxfrecovery_drv
     hidp_drv
     ioadddeviceunload_drv
