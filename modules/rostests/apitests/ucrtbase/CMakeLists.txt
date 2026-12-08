@@ -30,6 +30,7 @@ list(APPEND SOURCE
     runtime_signal.c
     runtime_drive.c
     runtime_onexit.c
+    runtime_initterm.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
