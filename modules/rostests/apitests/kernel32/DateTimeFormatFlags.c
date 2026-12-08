@@ -2593,6 +2593,41 @@ static void TestArabicHijriAlternate(void)
        Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
 }
 
+static void TestAnsiDateReadingDirection(void)
+{
+    static const SYSTEMTIME Date = {2024, 4, 0, 7};
+    static const SYSTEMTIME BeforeUmAlQura = {1900, 4, 0, 29};
+    static const CHAR RightToLeft[] = "\xfe" "2024/\xfe" "04/\xfe" "07";
+    static const CHAR LeftToRight[] = "\xfd" "2024/\xfd" "04/\xfd" "07";
+    const LCID Egyptian = MAKELCID(MAKELANGID(LANG_ARABIC, SUBLANG_ARABIC_EGYPT), SORT_DEFAULT);
+    const LCID Hebrew = MAKELCID(MAKELANGID(LANG_HEBREW, SUBLANG_DEFAULT), SORT_DEFAULT);
+    const LCID English = MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT);
+    const LCID Locales[] = {Egyptian, Hebrew};
+    CHAR Value[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetDateFormatA(Locales[i], DATE_RTLREADING, &Date, "yyyy/MM/dd", Value, ARRAYSIZE(Value));
+        ok(Size == ARRAYSIZE(RightToLeft) && !strcmp(Value, RightToLeft),
+           "ANSI RTL locale %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_a(Value) : "(none)");
+        Size = GetDateFormatA(Locales[i], DATE_LTRREADING, &Date, "yyyy/MM/dd", Value, ARRAYSIZE(Value));
+        ok(Size == ARRAYSIZE(LeftToRight) && !strcmp(Value, LeftToRight),
+           "ANSI LTR locale %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_a(Value) : "(none)");
+    }
+    Size = GetDateFormatA(English, DATE_RTLREADING, &Date, "yyyy/MM/dd", Value, ARRAYSIZE(Value));
+    ok(!Size && GetLastError() == ERROR_INVALID_FLAGS, "ANSI RTL English date returned %d and error %lu.\n",
+       Size, GetLastError());
+    Size = GetDateFormatA(Egyptian, DATE_RTLREADING | DATE_LTRREADING, &Date, "yyyy/MM/dd", Value, ARRAYSIZE(Value));
+    ok(!Size && GetLastError() == ERROR_INVALID_FLAGS, "Conflicting ANSI flags returned %d and error %lu.\n",
+       Size, GetLastError());
+    Size = GetDateFormatA(Egyptian, DATE_RTLREADING | DATE_USE_ALT_CALENDAR | DATE_SHORTDATE,
+                          &BeforeUmAlQura, NULL, Value, ARRAYSIZE(Value));
+    ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER, "ANSI Um Al Qura bound returned %d and error %lu.\n",
+       Size, GetLastError());
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2655,6 +2690,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestAnsiDateReadingDirection();
     TestArabicHijriAlternate();
     TestArabicUmAlQuraAlternate();
     TestArabicHijriCalendarMetadata();
