@@ -1402,9 +1402,6 @@ co_MsqSendMessage(PTHREADINFO ptirec,
          ERR("Bk Receiving Thread woken up dead!\n");
          Message->flags |= SMF_RECEIVERDIED;
       }
-
-      while (co_MsqDispatchOneSentMessage(pti))
-         ;
    }
    else
    {
