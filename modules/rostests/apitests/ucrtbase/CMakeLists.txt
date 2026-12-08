@@ -26,6 +26,7 @@ list(APPEND SOURCE
     startup_argv_config.c
     startup_environment.c
     locking_validation.c
+    locking_regions.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
