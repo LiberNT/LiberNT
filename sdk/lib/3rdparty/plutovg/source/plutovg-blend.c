@@ -766,6 +766,16 @@ static void blend_untransformed_argb(plutovg_surface_t* surface, plutovg_operato
 }
 
 #define FIXED_SCALE (1 << 16)
+static inline uint32_t interpolate_4_pixels(uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br, uint32_t distx, uint32_t disty)
+{
+    uint32_t idistx = 256 - distx;
+    uint32_t idisty = 256 - disty;
+    uint32_t xtop = INTERPOLATE_PIXEL_256(tl, idistx, tr, distx);
+    uint32_t xbot = INTERPOLATE_PIXEL_256(bl, idistx, br, distx);
+    return INTERPOLATE_PIXEL_256(xtop, idisty, xbot, disty);
+}
+
+#define HALF_POINT (1 << 15)
 static void blend_transformed_argb(plutovg_surface_t* surface, plutovg_operator_t op, const texture_data_t* texture, const plutovg_span_buffer_t* span_buffer)
 {
     composition_function_t func = composition_table[op];
@@ -800,7 +810,15 @@ static void blend_transformed_argb(plutovg_surface_t* surface, plutovg_operator_
                 if((px < 0) || (px >= image_width) || (py < 0) || (py >= image_height)) {
                     *b = 0x00000000;
                 } else {
-                    *b = ((const uint32_t*)(texture->data + py * texture->stride))[px];
+                    int sx = x - HALF_POINT;
+                    int sy = y - HALF_POINT;
+                    int x1 = plutovg_clamp(sx >> 16, 0, image_width - 1);
+                    int y1 = plutovg_clamp(sy >> 16, 0, image_height - 1);
+                    int x2 = plutovg_clamp((sx >> 16) + 1, 0, image_width - 1);
+                    int y2 = plutovg_clamp((sy >> 16) + 1, 0, image_height - 1);
+                    const uint32_t* s1 = (const uint32_t*)(texture->data + y1 * texture->stride);
+                    const uint32_t* s2 = (const uint32_t*)(texture->data + y2 * texture->stride);
+                    *b = interpolate_4_pixels(s1[x1], s1[x2], s2[x1], s2[x2], (sx & 0x0000ffff) >> 8, (sy & 0x0000ffff) >> 8);
                 }
 
                 x += fdx;
@@ -923,16 +941,6 @@ static void blend_transformed_tiled_argb(plutovg_surface_t* surface, plutovg_ope
     }
 }
 
-static inline uint32_t interpolate_4_pixels(uint32_t tl, uint32_t tr, uint32_t bl, uint32_t br, uint32_t distx, uint32_t disty)
-{
-    uint32_t idistx = 256 - distx;
-    uint32_t idisty = 256 - disty;
-    uint32_t xtop = INTERPOLATE_PIXEL_256(tl, idistx, tr, distx);
-    uint32_t xbot = INTERPOLATE_PIXEL_256(bl, idistx, br, distx);
-    return INTERPOLATE_PIXEL_256(xtop, idisty, xbot, disty);
-}
-
-#define HALF_POINT (1 << 15)
 static void blend_transformed_bilinear_tiled_argb(plutovg_surface_t* surface, plutovg_operator_t op, const texture_data_t* texture, const plutovg_span_buffer_t* span_buffer)
 {
     composition_function_t func = composition_table[op];

@@ -63,6 +63,11 @@ HRESULT WINAPI GetThemeColor(HTHEME hTheme, int iPartId, int iStateId,
     if(!MSSTYLES_ValidateHandle(hTheme))
         return E_HANDLE;
 
+#ifdef __REACTOS__
+    if (iPropId == TMT_TEXTCOLOR && pColor &&
+        UXTHEME_GetWidgetTextColor((PTHEME_CLASS)hTheme, iPartId, iStateId, pColor))
+        return S_OK;
+#endif
     if(!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_COLOR, iPropId)))
         return E_PROP_ID_UNSUPPORTED;
     return MSSTYLES_GetPropertyColor(tp, pColor);
