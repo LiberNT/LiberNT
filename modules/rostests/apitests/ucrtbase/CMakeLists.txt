@@ -26,6 +26,7 @@ list(APPEND SOURCE
     startup_argv_config.c
     startup_environment.c
     ctype_l_alnum_blank.c
+    ctype_l_print_xdigit.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
