@@ -8259,6 +8259,23 @@ HRESULT create_glyphrunanalysis(const struct glyphrunanalysis_desc *desc, IDWrit
             transform_point(&analysis->origins[i], &analysis->m);
     }
 
+    if ((analysis->flags & RUNANALYSIS_USE_TRANSFORM) && !desc->run->isSideways &&
+            !analysis->simulations && desc->measuring_mode == DWRITE_MEASURING_MODE_NATURAL &&
+            (analysis->sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_NATURAL ||
+             analysis->sampling == DWRITE_GLYPH_BBOX_CLEARTYPE_SYMMETRIC) &&
+            (unsafe_impl_from_IDWriteFontFace(desc->run->fontFace)->glyph_image_formats &
+             DWRITE_GLYPH_IMAGE_FORMATS_CFF) && !analysis->m.m12 && !analysis->m.m21 &&
+            analysis->m.m11 == analysis->m.m22 && analysis->m.m11 > 0.0f)
+    {
+        float size = analysis->run.fontEmSize * analysis->m.m11;
+
+        if (size > 0.0f && isfinite(size) && size < (double)LONG_MAX / (64 * CLEARTYPE_HORIZONTAL_SAMPLES))
+        {
+            analysis->run.fontEmSize = size;
+            analysis->flags &= ~RUNANALYSIS_USE_TRANSFORM;
+        }
+    }
+
     if (desc->run->isSideways)
     {
         const DWRITE_MATRIX m = analysis->flags & RUNANALYSIS_USE_TRANSFORM ? analysis->m : identity;
