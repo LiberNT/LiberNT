@@ -1849,7 +1849,7 @@ static const struct ID3DXConstantTableVtbl ID3DXConstantTable_Vtbl =
 };
 
 static HRESULT parse_ctab_constant_type(const char *ctab, DWORD typeoffset, struct ctab_constant *constant,
-        BOOL is_element, WORD index, WORD max_index, DWORD *offset, DWORD nameoffset, UINT regset)
+        BOOL is_element, WORD index, WORD max_index, DWORD *offset, BOOL has_default, DWORD nameoffset, UINT regset)
 {
     const D3DXSHADER_TYPEINFO *type = (LPD3DXSHADER_TYPEINFO)(ctab + typeoffset);
     const D3DXSHADER_STRUCTMEMBERINFO *memberinfo = NULL;
@@ -1857,7 +1857,11 @@ static HRESULT parse_ctab_constant_type(const char *ctab, DWORD typeoffset, stru
     UINT i, count = 0;
     WORD size = 0;
 
-    constant->desc.DefaultValue = offset ? ctab + *offset : NULL;
+    if (has_default)
+        constant->desc.DefaultValue = ctab + *offset;
+    else
+        /* Without default values, members still report their byte offset from a NULL base. */
+        constant->desc.DefaultValue = (const void *)(ULONG_PTR)*offset;
     constant->desc.Class = type->Class;
     constant->desc.Type = type->Type;
     constant->desc.Rows = type->Rows;
@@ -1898,7 +1902,7 @@ static HRESULT parse_ctab_constant_type(const char *ctab, DWORD typeoffset, stru
         for (i = 0; i < count; ++i)
         {
             hr = parse_ctab_constant_type(ctab, memberinfo ? memberinfo[i].TypeInfo : typeoffset,
-                    &constant->constants[i], memberinfo == NULL, index + size, max_index, offset,
+                    &constant->constants[i], memberinfo == NULL, index + size, max_index, offset, has_default,
                     memberinfo ? memberinfo[i].Name : nameoffset, regset);
             if (hr != D3D_OK)
                 goto error;
@@ -1964,7 +1968,7 @@ static HRESULT parse_ctab_constant_type(const char *ctab, DWORD typeoffset, stru
         }
 
         /* offset in bytes => offsetdiff * sizeof(DWORD) */
-        if (offset) *offset += offsetdiff * 4;
+        *offset += offsetdiff * 4;
     }
 
     constant->desc.RegisterCount = max(0, min(max_index - index, size));
@@ -2077,7 +2081,7 @@ HRESULT WINAPI D3DXGetShaderConstantTableEx(const DWORD *byte_code, DWORD flags,
         hr = parse_ctab_constant_type(object->ctab, constant_info[i].TypeInfo,
                 &object->constants[i], FALSE, constant_info[i].RegisterIndex,
                 constant_info[i].RegisterIndex + constant_info[i].RegisterCount,
-                offset ? &offset : NULL, constant_info[i].Name, constant_info[i].RegisterSet);
+                &offset, !!offset, constant_info[i].Name, constant_info[i].RegisterSet);
         if (hr != D3D_OK)
             goto error;
 
