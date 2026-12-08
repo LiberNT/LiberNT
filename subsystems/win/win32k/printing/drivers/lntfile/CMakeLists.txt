@@ -21,7 +21,7 @@ add_library(lntfile MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/lntfile.def)
 
 set_module_type(lntfile win32dll UNICODE)
-add_importlibs(lntfile gdi32 msvcrt kernel32 ntdll)
+add_importlibs(lntfile gdi32 winspool msvcrt kernel32 ntdll)
 add_cd_file(TARGET lntfile DESTINATION reactos/system32/spool/drivers/${PRINTER_DRIVER_DIR} FOR all)
 
 spec2def(lntfileui.dll lntfileui.spec)
