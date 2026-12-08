@@ -2925,6 +2925,26 @@ static void TestLunarWeekdayLabels(void)
     }
 }
 
+static void TestKurdishPersianCalendarAvailability(void)
+{
+    static const WCHAR *const Locales[] = {L"ckb-IQ", L"ku-Arab-IQ", L"ku-Latn-TR"};
+    DWORD Calendar;
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetCalendarInfoEx(Locales[i], CAL_PERSIAN, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
+                                 NULL, 0, &Calendar);
+        ok(Size == 2 && Calendar == CAL_PERSIAN, "Persian calendar %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+        Size = GetLocaleInfoEx(Locales[i], LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == CAL_HIJRI, "Kurdish alternate calendar %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2987,6 +3007,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestKurdishPersianCalendarAvailability();
     TestLunarWeekdayLabels();
     TestHijriLocaleAvailability();
     TestArabicMondayLabels();
