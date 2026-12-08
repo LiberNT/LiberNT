@@ -994,9 +994,9 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
     Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
              pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
     DC_UnlockDc(pdc);
-    /* An occluded output presents nothing, so dwm's copy is current as long as it fetched no newer frame
-     * and no damage waits for one. */
-    if (!Screen || g_DwmOutputOccluded ||
+    /* dwm's copy is current as long as it fetched no newer frame and no damage waits for one; an occluded
+     * output composes for the read. */
+    if (!Screen ||
         (s_MirroredFrame == g_DwmFrameIssued && InterlockedCompareExchange(&g_CompositionDamaged, FALSE, FALSE) == FALSE))
         return;
 
