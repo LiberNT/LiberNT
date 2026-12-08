@@ -132,6 +132,7 @@ static void test_basic_video(IFilterGraph2 *graph)
     IBasicVideo* pbv;
     LONG video_width, video_height, window_width;
     LONG left, top, width, height;
+    RECT frame = {0};
     HRESULT hr;
 
     hr = IFilterGraph2_QueryInterface(graph, &IID_IBasicVideo, (void **)&pbv);
@@ -235,7 +236,8 @@ static void test_basic_video(IFilterGraph2 *graph)
     ok(height == video_height / 4 + 1, "Expected height %ld, got %ld.\n", video_height / 4 + 1, height);
 
     /* test destination rectangle */
-    window_width = max(video_width, GetSystemMetrics(SM_CXMIN) - 2 * GetSystemMetrics(SM_CXFRAME));
+    AdjustWindowRectEx(&frame, WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_OVERLAPPEDWINDOW, FALSE, 0);
+    window_width = max(video_width, GetSystemMetrics(SM_CXMIN) - (frame.right - frame.left));
 
     hr = IBasicVideo_GetDestinationPosition(pbv, NULL, NULL, NULL, NULL);
     ok(hr == E_POINTER, "Got hr %#lx.\n", hr);
