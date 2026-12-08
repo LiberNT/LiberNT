@@ -1193,11 +1193,20 @@ static INT NLS_GetDateTimeFormatA(LCID lcid, DWORD dwFlags, DWORD dwKind,
     return 0;
   }
 
-  /* An ANSI string cannot carry the explicit reading-order marks */
   if (dwKind == DATE_DATEVARSONLY && (dwFlags & (DATE_LTRREADING | DATE_RTLREADING)))
   {
-    SetLastError(ERROR_INVALID_FLAGS);
-    return 0;
+    DWORD error = GetLastError();
+    WCHAR mark = dwFlags & DATE_RTLREADING ? 0x200F : 0x200E;
+    WCHAR decoded;
+    CHAR encoded[8];
+    INT len = WideCharToMultiByte(cp, 0, &mark, 1, encoded, ARRAY_SIZE(encoded), NULL, NULL);
+
+    if (!len || MultiByteToWideChar(cp, 0, encoded, len, &decoded, 1) != 1 || decoded != mark)
+    {
+      SetLastError(ERROR_INVALID_FLAGS);
+      return 0;
+    }
+    SetLastError(error);
   }
 
   if (lpFormat)
