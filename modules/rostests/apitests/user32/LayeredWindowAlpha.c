@@ -35,18 +35,24 @@ LayerColorNear(
 }
 
 static void
-LayerPump(
-    _In_ DWORD Milliseconds)
+LayerFlush(VOID)
 {
-    DWORD Start = GetTickCount();
+    HRESULT (WINAPI *pDwmFlush)(VOID) = NULL;
+    HMODULE Dwm = LoadLibraryW(L"dwmapi.dll");
     MSG Message;
+    HRESULT hr;
 
-    while (GetTickCount() - Start < Milliseconds)
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageW(&Message);
+    if (Dwm)
+        pDwmFlush = (PVOID)GetProcAddress(Dwm, "DwmFlush");
+    if (pDwmFlush)
     {
-        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Message);
-        Sleep(10);
+        hr = pDwmFlush();
+        ok(hr == S_OK || hr == DWM_E_COMPOSITIONDISABLED, "DwmFlush returned %#lx\n", hr);
     }
+    if (Dwm)
+        FreeLibrary(Dwm);
 }
 
 static void
@@ -94,18 +100,18 @@ TestLayeredAlpha(
             Bits[Y * LAYER_WIDTH + X] = (X < LAYER_WIDTH / 2) ? 0x00000000 : 0xFFFF0000;
     }
     Old = SelectObject(Memory, Bitmap);
-    LayerPump(200);
+    LayerFlush();
     Before = LayerScreenPixel(LAYER_X + LAYER_WIDTH / 4, LAYER_Y + LAYER_HEIGHT / 2);
     if (ShowFirst)
     {
         ShowWindow(Window, SW_SHOWNOACTIVATE);
-        LayerPump(200);
+        LayerFlush();
     }
     ok(UpdateLayeredWindow(Window, Screen, &Position, &Size, Memory, &Source, 0, &Blend, ULW_ALPHA),
        "UpdateLayeredWindow failed, error %lu\n", GetLastError());
     if (!ShowFirst)
         ShowWindow(Window, SW_SHOWNOACTIVATE);
-    LayerPump(600);
+    LayerFlush();
 
     Transparent = LayerScreenPixel(LAYER_X + LAYER_WIDTH / 4, LAYER_Y + LAYER_HEIGHT / 2);
     Opaque = LayerScreenPixel(LAYER_X + 3 * LAYER_WIDTH / 4, LAYER_Y + LAYER_HEIGHT / 2);
