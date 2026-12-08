@@ -1858,6 +1858,10 @@ TOOLBAR_AutoSizeButtonWidth(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *btn
     TOOLBAR_MeasureString(infoPtr, btnPtr, hdc, &sz);
     SelectObject(hdc, hOldFont);
     ReleaseDC(infoPtr->hwndSelf, hdc);
+#ifdef __REACTOS__
+    if (!(infoPtr->dwStyle & TBSTYLE_LIST))
+        return infoPtr->szPadding.cx + max(2 * GetSystemMetrics(SM_CXEDGE) + sz.cx, infoPtr->nBitmapWidth);
+#endif
     sizeButton = TOOLBAR_MeasureButton(infoPtr, sz, validBitmapIndex, validImageList);
 
     return sizeButton.cx;
@@ -1962,6 +1966,13 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 	if (btnPtr->fsState & TBSTATE_WRAP)
 		    bWrap = TRUE;
 
+#ifdef __REACTOS__
+	if (bWrap && (btnPtr->fsStyle & BTNS_SEP) && !(infoPtr->dwStyle & CCS_VERT))
+	{
+	    x = infoPtr->nIndent;
+	    cy += ((btnPtr->cx > 0) ? btnPtr->cx : SEPARATOR_WIDTH) * 2 / 3;
+	}
+#endif
 	SetRect (&btnPtr->rect, x, y, x + cx, y + cy);
 
 	if (infoPtr->rcBound.left > x)
@@ -1991,9 +2002,14 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 #endif
 	    else
 	    {
+#ifdef __REACTOS__
+               if ( !(infoPtr->dwStyle & CCS_VERT))
+                    y += cy;
+#else
                if ( !(infoPtr->dwStyle & CCS_VERT))
                     y += cy + ( (btnPtr->cx > 0 ) ?
                                 btnPtr->cx : SEPARATOR_WIDTH) * 2 /3;
+#endif
 		else
 #ifdef __REACTOS__
 		    y += cy + infoPtr->szSpacing.cy;
