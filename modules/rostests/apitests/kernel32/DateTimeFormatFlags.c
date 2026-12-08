@@ -2714,6 +2714,34 @@ static void TestArabicGregorianEra(void)
        Size, Size > 0 ? Ansi : "(none)");
 }
 
+static void TestUmAlQuraAvailability(void)
+{
+    static const WCHAR *const Unavailable[] =
+    {
+        L"az-Cyrl-AZ", L"dv-MV", L"en-AE", L"fa-IR", L"he-IL", L"tg-Cyrl-TJ", L"ur-PK",
+    };
+    static const WCHAR *const Available[] = {L"ar-SA", L"ar-AE", L"ms-MY"};
+    DWORD Calendar;
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Unavailable); ++i)
+    {
+        SetLastError(0xdeadbeef);
+        Size = GetCalendarInfoEx(Unavailable[i], CAL_UMALQURA, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
+                                 NULL, 0, &Calendar);
+        ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+           "Unavailable Um Al Qura calendar %u returned %d and error %lu.\n", i, Size, GetLastError());
+    }
+    for (i = 0; i < ARRAYSIZE(Available); ++i)
+    {
+        Size = GetCalendarInfoEx(Available[i], CAL_UMALQURA, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
+                                 NULL, 0, &Calendar);
+        ok(Size == 2 && Calendar == CAL_UMALQURA, "Available Um Al Qura calendar %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2776,6 +2804,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestUmAlQuraAvailability();
     TestArabicGregorianEra();
     TestArabicGregorianPictures();
     TestAnsiDateReadingDirection();
