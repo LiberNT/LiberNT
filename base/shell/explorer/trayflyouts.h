@@ -24,6 +24,8 @@ BOOL TrayAudio_RequestVolume(IN LPCWSTR pszDeviceId, IN INT nPercent, IN INT nMu
 BOOL TrayAudio_RequestPending(VOID);
 BOOL TrayAudio_SetDefaultDevice(IN LPCWSTR pszDeviceId, IN BOOL bCapture);
 VOID TrayPower_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
+INT TrayPower_GetMode(VOID);
+BOOL TrayPower_SetMode(IN INT iMode);
 
 VOID TrayNotifications_Add(IN HWND hWndOwner, IN UINT uID, IN LPCWSTR pszApp,
                            IN LPCWSTR pszTitle, IN LPCWSTR pszText, IN HICON hIcon);

@@ -10079,6 +10079,18 @@ TfySetPowerMode(int iMode)
     return g_pfnPowerSetActiveOverlayScheme(g_TfyPowerModes[iMode].Overlay) == ERROR_SUCCESS;
 }
 
+INT TrayPower_GetMode(VOID)
+{
+    return TfyActivePowerMode();
+}
+
+BOOL TrayPower_SetMode(IN INT iMode)
+{
+    if (iMode < 0 || iMode >= (INT)_countof(g_TfyPowerModes))
+        return FALSE;
+    return TfySetPowerMode(iMode);
+}
+
 #define TFY_PWRHIT_NONE  -1
 #define TFY_PWRHIT_LINK  -2
 
