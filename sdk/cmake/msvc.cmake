@@ -190,7 +190,12 @@ endif()
 
 # Debugging
 if(NOT (_PREFAST_ OR _VS_ANALYZE_))
-    add_compile_options($<$<CONFIG:Debug>:/Zi>)
+    if(ENABLE_CCACHE)
+        # ccache caches only objects that carry their own debug information, not ones writing a shared PDB
+        add_compile_options($<$<CONFIG:Debug>:/Z7>)
+    else()
+        add_compile_options($<$<CONFIG:Debug>:/Zi>)
+    endif()
 endif()
 add_compile_definitions($<$<CONFIG:Release>:NDEBUG=>)
 
