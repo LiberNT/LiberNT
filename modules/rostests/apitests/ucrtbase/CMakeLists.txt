@@ -67,6 +67,7 @@ list(APPEND SOURCE
     math_nan.c
     memset.c
     runtime_error_mode.c
+    runtime_abort_behavior.c
     runtime_fma3.c
     thread_begin.c
     thread_beginex.c
