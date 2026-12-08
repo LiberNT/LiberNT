@@ -335,6 +335,7 @@ list(APPEND SOURCE
     time_asctime.c
     time_ctime.c
     time_strdate.c
+    time_strtime.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
