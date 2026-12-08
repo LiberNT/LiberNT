@@ -115,6 +115,7 @@ extern void func_lfind_s(void);
 extern void func_lsearch_s(void);
 extern void func_wctype_alpha_digit_l(void);
 extern void func_wctype_space_print_l(void);
+extern void func_wctype_mask_symbol_l(void);
 extern void func_wctype(void);
 extern void func_asin(void);
 extern void func__strncoll_l(void);
@@ -447,6 +448,7 @@ const struct test winetest_testlist[] =
     { "lsearch_s", func_lsearch_s },
     { "wctype_alpha_digit_l", func_wctype_alpha_digit_l },
     { "wctype_space_print_l", func_wctype_space_print_l },
+    { "wctype_mask_symbol_l", func_wctype_mask_symbol_l },
     { "wctype", func_wctype },
     { "asin", func_asin },
     { "_strncoll_l", func__strncoll_l },
