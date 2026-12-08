@@ -374,7 +374,7 @@ dll/win32/threadpoolwinrt     # Synced to Wine-11.14
 dll/win32/traffic             # Synced to Wine-11.14
 dll/win32/twain_32            # Synced to Wine-11.14
 dll/win32/twaindsm            # Synced to Wine-11.14
-dll/win32/uiautomationcore    # Synced to Wine-11.14
+dll/win32/uiautomationcore    # Synced to Wine-11.23
 dll/win32/updspapi            # Synced to Wine-11.14
 dll/win32/url                 # Synced to Wine-11.14
 dll/win32/urlmon              # Synced to Wine-11.14
