@@ -34,6 +34,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(d3d11);
 extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 extern "C" BOOL d3d11_native_adapter_is_software_render(IDXGIAdapter *adapter);
 
+static_assert(sizeof(D3D10DDI_DEVICEFUNCS) == 101 * sizeof(void *), "D3D10 device DDI layout");
+static_assert(sizeof(D3D10_1DDI_DEVICEFUNCS) == 103 * sizeof(void *), "D3D10.1 device DDI layout");
 static_assert(sizeof(D3D11DDI_DEVICEFUNCS) == 150 * sizeof(void *), "D3D11 device DDI layout");
 #ifdef _WIN64
 static_assert(offsetof(D3D10DDIARG_CREATEDEVICE, Flags) == 72, "CreateDevice flags layout");
@@ -281,6 +283,8 @@ public:
     D3D10DDI_HDEVICE driver_device = {};
     D3D10_2DDI_ADAPTERFUNCS adapter_functions = {};
     D3D11DDI_DEVICEFUNCS functions = {};
+    D3D10DDI_DEVICEFUNCS ddi10_functions = {};
+    D3D10_1DDI_DEVICEFUNCS ddi10_1_functions = {};
     D3DWDDM2_0DDI_DEVICEFUNCS wddm20_functions = {};
     D3D11_1DDI_DEVICEFUNCS ddi11_1_functions = {};
     D3DWDDM2_0DDI_CORELAYER_DEVICECALLBACKS wddm20_callbacks = {};
@@ -295,6 +299,8 @@ public:
     void *driver_device_storage = NULL;
     bool wddm20 = false;
     bool ddi11_1 = false;
+    bool ddi10 = false;
+    bool ddi10_1 = false;
     bool software_render = false;
     bool null_render = false;
     LUID adapter_luid = {};
@@ -2259,6 +2265,7 @@ static HRESULT APIENTRY NativeQueryAdapter2(HANDLE handle, const D3DDDICB_QUERYA
 }
 
 #include "native_wddm20.inl"
+#include "native_ddi10.inl"
 
 template<class Desc, class DriverHandle, class RuntimeHandle, class Calc, class Create>
 static HRESULT CreateNativeDefaultState(NativeDevice *device, const Desc &desc,
@@ -2441,7 +2448,27 @@ static bool d3d11_adapter_has_native_vulkan_icd(D3DKMT_HANDLE km_adapter)
     return false;
 }
 
-static HMODULE d3d11_load_umd_module(const WCHAR *path, PFND3D10DDI_OPENADAPTER *open_out)
+static bool d3d11_find_open_adapter(HMODULE mod, PFND3D10DDI_OPENADAPTER *open_out, bool *open_10_2_out)
+{
+    PFND3D10DDI_OPENADAPTER fn = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(
+            GetProcAddress(mod, "OpenAdapter10_2"));
+    if (fn)
+    {
+        *open_out = fn;
+        *open_10_2_out = true;
+        return true;
+    }
+    fn = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(GetProcAddress(mod, "OpenAdapter10"));
+    if (fn)
+    {
+        *open_out = fn;
+        *open_10_2_out = false;
+        return true;
+    }
+    return false;
+}
+
+static HMODULE d3d11_load_umd_module(const WCHAR *path, PFND3D10DDI_OPENADAPTER *open_out, bool *open_10_2_out)
 {
     DWORD load_flags = 0;
     if ((path[0] == L'\\' && path[1] == L'\\')
@@ -2450,37 +2477,38 @@ static HMODULE d3d11_load_umd_module(const WCHAR *path, PFND3D10DDI_OPENADAPTER 
     HMODULE mod = LoadLibraryExW(path, NULL, load_flags);
     if (!mod)
         return NULL;
-    PFND3D10DDI_OPENADAPTER fn = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(
-            GetProcAddress(mod, "OpenAdapter10_2"));
-    if (!fn)
+    if (!d3d11_find_open_adapter(mod, open_out, open_10_2_out))
     {
         FreeLibrary(mod);
         return NULL;
     }
-    *open_out = fn;
     return mod;
 }
 
 static HRESULT d3d11_native_open_umd(D3DKMT_HANDLE km_adapter, bool software_render,
-        HMODULE *umd_out, PFND3D10DDI_OPENADAPTER *open_out,
+        HMODULE *umd_out, PFND3D10DDI_OPENADAPTER *open_out, bool *open_10_2_out,
         WCHAR umd_name_out[MAX_PATH])
 {
-    D3DKMT_UMDFILENAMEINFO name = {};
-    name.Version = KMTUMDVERSION_DX11;
-    D3DKMT_QUERYADAPTERINFO query = {};
-    query.hAdapter = km_adapter;
-    query.Type = KMTQAITYPE_UMDRIVERNAME;
-    query.pPrivateDriverData = &name;
-    query.PrivateDriverDataSize = sizeof(name);
-    if (D3DKMTQueryAdapterInfo(&query) >= 0 && name.UmdFileName[0])
+    static const KMTUMDVERSION versions[] = {KMTUMDVERSION_DX11, KMTUMDVERSION_DX10};
+    for (UINT i = 0; i < ARRAYSIZE(versions); ++i)
     {
-        name.UmdFileName[MAX_PATH - 1] = 0;
-        *umd_out = d3d11_load_umd_module(name.UmdFileName, open_out);
-        if (*umd_out)
+        D3DKMT_UMDFILENAMEINFO name = {};
+        name.Version = versions[i];
+        D3DKMT_QUERYADAPTERINFO query = {};
+        query.hAdapter = km_adapter;
+        query.Type = KMTQAITYPE_UMDRIVERNAME;
+        query.pPrivateDriverData = &name;
+        query.PrivateDriverDataSize = sizeof(name);
+        if (D3DKMTQueryAdapterInfo(&query) >= 0 && name.UmdFileName[0])
         {
-            wcsncpy(umd_name_out, name.UmdFileName, MAX_PATH - 1);
-            umd_name_out[MAX_PATH - 1] = 0;
-            return S_OK;
+            name.UmdFileName[MAX_PATH - 1] = 0;
+            *umd_out = d3d11_load_umd_module(name.UmdFileName, open_out, open_10_2_out);
+            if (*umd_out)
+            {
+                wcsncpy(umd_name_out, name.UmdFileName, MAX_PATH - 1);
+                umd_name_out[MAX_PATH - 1] = 0;
+                return S_OK;
+            }
         }
     }
 
@@ -2489,7 +2517,7 @@ static HRESULT d3d11_native_open_umd(D3DKMT_HANDLE km_adapter, bool software_ren
 
     if (d3d11_adapter_has_native_dx12_umd(km_adapter))
     {
-        *umd_out = d3d11_load_umd_module(L"d3d10d3d12.dll", open_out);
+        *umd_out = d3d11_load_umd_module(L"d3d10d3d12.dll", open_out, open_10_2_out);
         if (*umd_out)
         {
             wcscpy(umd_name_out, L"d3d10d3d12.dll");
@@ -2499,7 +2527,7 @@ static HRESULT d3d11_native_open_umd(D3DKMT_HANDLE km_adapter, bool software_ren
 
     if (d3d11_adapter_has_native_vulkan_icd(km_adapter))
     {
-        *umd_out = d3d11_load_umd_module(L"d3d10zink.dll", open_out);
+        *umd_out = d3d11_load_umd_module(L"d3d10zink.dll", open_out, open_10_2_out);
         if (*umd_out)
         {
             wcscpy(umd_name_out, L"d3d10zink.dll");
@@ -2517,6 +2545,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;
     adapter_luid = desc.AdapterLuid;
+    HMODULE software_umd = NULL;
     if (HMODULE dxgi_mod = GetModuleHandleW(L"dxgi.dll"))
     {
         auto is_null_fn = reinterpret_cast<BOOL (WINAPI *)(IDXGIAdapter *)>(
@@ -2525,87 +2554,165 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
         {
             null_render = true;
             software_render = true;
-            if (!adapter_luid.LowPart && !adapter_luid.HighPart)
+        }
+        auto get_sw_fn = reinterpret_cast<HMODULE (WINAPI *)(IDXGIAdapter *)>(
+                GetProcAddress(dxgi_mod, "RosDxgiGetSoftwareModule"));
+        if (get_sw_fn)
+        {
+            software_umd = get_sw_fn(selected_adapter);
+            if (software_umd) software_render = true;
+        }
+        if ((null_render || software_umd) && !adapter_luid.LowPart && !adapter_luid.HighPart)
+        {
+            IDXGIFactory4 *factory4 = NULL;
+            IDXGIAdapter *warp_adapter = NULL;
+            if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory4))))
             {
-                IDXGIFactory4 *factory4 = NULL;
-                IDXGIAdapter *warp_adapter = NULL;
-                if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory4))))
+                if (SUCCEEDED(factory4->EnumWarpAdapter(__uuidof(IDXGIAdapter), reinterpret_cast<void **>(&warp_adapter))))
                 {
-                    if (SUCCEEDED(factory4->EnumWarpAdapter(__uuidof(IDXGIAdapter), reinterpret_cast<void **>(&warp_adapter))))
-                    {
-                        DXGI_ADAPTER_DESC warp_desc = {};
-                        if (SUCCEEDED(warp_adapter->GetDesc(&warp_desc)))
-                            adapter_luid = warp_desc.AdapterLuid;
-                        warp_adapter->Release();
-                    }
-                    factory4->Release();
+                    DXGI_ADAPTER_DESC warp_desc = {};
+                    if (SUCCEEDED(warp_adapter->GetDesc(&warp_desc)))
+                        adapter_luid = warp_desc.AdapterLuid;
+                    warp_adapter->Release();
                 }
+                factory4->Release();
             }
         }
     }
-    if (!null_render)
+    if (!null_render && !software_umd)
         software_render = !!d3d11_native_adapter_is_software_render(selected_adapter);
     D3DKMT_OPENADAPTERFROMLUID open = {};
     open.AdapterLuid = adapter_luid;
     if (FAILED(hr = StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return hr;
     km_adapter = open.hAdapter;
     PFND3D10DDI_OPENADAPTER open_adapter = NULL;
+    bool open_10_2 = true;
     D3DKMT_UMDFILENAMEINFO name = {};
-    if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter, name.UmdFileName)))
+    if (software_umd)
+    {
+        if (!d3d11_find_open_adapter(software_umd, &open_adapter, &open_10_2))
+            return DXGI_ERROR_UNSUPPORTED;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                reinterpret_cast<LPCWSTR>(open_adapter), &umd))
+            return HRESULT_FROM_WIN32(GetLastError());
+        GetModuleFileNameW(umd, name.UmdFileName, ARRAYSIZE(name.UmdFileName));
+        name.UmdFileName[ARRAYSIZE(name.UmdFileName) - 1] = 0;
+    }
+    else if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter,
+            &open_10_2, name.UmdFileName)))
         return hr;
     adapter_callbacks.pfnQueryAdapterInfoCb = NativeQueryAdapter;
     adapter_callbacks.pfnQueryAdapterInfoCb2 = NativeQueryAdapter2;
     D3D10DDIARG_OPENADAPTER args = {};
+    D3D10DDI_ADAPTERFUNCS adapter10_functions = {};
     args.hRTAdapter.handle = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(km_adapter));
-    args.Interface = NATIVE_WDDM20_INTERFACE;
-    args.Version = NATIVE_WDDM20_BUILD << 16;
+    args.Interface = open_10_2 ? NATIVE_WDDM20_INTERFACE : D3D10_0_DDI_INTERFACE_VERSION;
+    args.Version = (open_10_2 ? NATIVE_WDDM20_BUILD : D3D10_0_DDI_BUILD_VERSION) << 16;
     args.pAdapterCallbacks = reinterpret_cast<const D3DDDI_ADAPTERCALLBACKS *>(&adapter_callbacks);
-    args.pAdapterFuncs_2 = &adapter_functions;
+    if (open_10_2) args.pAdapterFuncs_2 = &adapter_functions;
+    else args.pAdapterFuncs = &adapter10_functions;
     if (FAILED(hr = open_adapter(&args))) return hr;
     driver_adapter = args.hAdapter;
-    if (!adapter_functions.pfnGetSupportedVersions || !adapter_functions.pfnGetCaps
-            || !adapter_functions.pfnCalcPrivateDeviceSize || !adapter_functions.pfnCreateDevice
+    if (!open_10_2)
+    {
+        adapter_functions.pfnCalcPrivateDeviceSize = adapter10_functions.pfnCalcPrivateDeviceSize;
+        adapter_functions.pfnCreateDevice = adapter10_functions.pfnCreateDevice;
+        adapter_functions.pfnCloseAdapter = adapter10_functions.pfnCloseAdapter;
+    }
+    if (!adapter_functions.pfnCalcPrivateDeviceSize || !adapter_functions.pfnCreateDevice
             || !adapter_functions.pfnCloseAdapter) return DXGI_ERROR_UNSUPPORTED;
-    UINT versions_count = 0;
-    if (FAILED(hr = adapter_functions.pfnGetSupportedVersions(driver_adapter, &versions_count, NULL))) return hr;
-    if (!versions_count || versions_count > 4096) return E_FAIL;
-    UINT64 *versions = static_cast<UINT64 *>(HeapAlloc(GetProcessHeap(), 0, versions_count * sizeof(*versions)));
-    if (!versions) return E_OUTOFMEMORY;
-    UINT capacity = versions_count;
-    hr = adapter_functions.pfnGetSupportedVersions(driver_adapter, &versions_count, versions);
-    bool supported = false, supported11_1 = false;
-    if (SUCCEEDED(hr) && versions_count <= capacity)
-        for (UINT i = 0; i < versions_count; ++i)
+    UINT ddi10_interface = 0;
+    UINT ddi10_version = 0;
+    if (open_10_2)
+    {
+        if (!adapter_functions.pfnGetSupportedVersions || !adapter_functions.pfnGetCaps)
+            return DXGI_ERROR_UNSUPPORTED;
+        UINT versions_count = 0;
+        if (FAILED(hr = adapter_functions.pfnGetSupportedVersions(driver_adapter, &versions_count, NULL))) return hr;
+        if (!versions_count || versions_count > 4096) return E_FAIL;
+        UINT64 *versions = static_cast<UINT64 *>(HeapAlloc(GetProcessHeap(), 0, versions_count * sizeof(*versions)));
+        if (!versions) return E_OUTOFMEMORY;
+        UINT capacity = versions_count;
+        hr = adapter_functions.pfnGetSupportedVersions(driver_adapter, &versions_count, versions);
+        bool supported = false, supported11_1 = false;
+        UINT ddi10_rank = 0;
+        if (SUCCEEDED(hr) && versions_count <= capacity)
+            for (UINT i = 0; i < versions_count; ++i)
+            {
+                if (versions[i] == ((UINT64)D3D11_0_DDI_INTERFACE_VERSION << 32 | (UINT64)D3D11_0_DDI_BUILD_VERSION << 16)) supported = true;
+                if (versions[i] == D3D11_1_DDI_SUPPORTED) supported11_1 = true;
+                if (versions[i] == ((UINT64)NATIVE_WDDM20_INTERFACE << 32 | (UINT64)NATIVE_WDDM20_BUILD << 16))
+                    wddm20 = true;
+                UINT iface = static_cast<UINT>(versions[i] >> 32);
+                UINT rank = 0;
+                switch (iface)
+                {
+                    case D3D10_1_7_DDI_INTERFACE_VERSION: rank = 6; break;
+                    case D3D10_1_x_DDI_INTERFACE_VERSION: rank = 5; break;
+                    case D3D10_1_DDI_INTERFACE_VERSION:   rank = 4; break;
+                    case D3D10_0_7_DDI_INTERFACE_VERSION: rank = 3; break;
+                    case D3D10_0_x_DDI_INTERFACE_VERSION: rank = 2; break;
+                    case D3D10_0_DDI_INTERFACE_VERSION:   rank = 1; break;
+                    default: break;
+                }
+                if (rank > ddi10_rank)
+                {
+                    ddi10_rank = rank;
+                    ddi10_interface = iface;
+                    ddi10_version = static_cast<UINT>(versions[i]);
+                }
+            }
+        HeapFree(GetProcessHeap(), 0, versions);
+        if (!wddm20 && supported11_1) wddm20 = ddi11_1 = true;
+        if (!supported && !wddm20)
         {
-            if (versions[i] == ((UINT64)D3D11_0_DDI_INTERFACE_VERSION << 32 | (UINT64)D3D11_0_DDI_BUILD_VERSION << 16)) supported = true;
-            if (versions[i] == D3D11_1_DDI_SUPPORTED) supported11_1 = true;
-            if (versions[i] == ((UINT64)NATIVE_WDDM20_INTERFACE << 32 | (UINT64)NATIVE_WDDM20_BUILD << 16))
-                wddm20 = true;
+            if (!ddi10_rank) return DXGI_ERROR_UNSUPPORTED;
+            ddi10 = true;
+            ddi10_1 = ddi10_rank >= 4;
         }
-    HeapFree(GetProcessHeap(), 0, versions);
-    if (!wddm20 && supported11_1) wddm20 = ddi11_1 = true;
-    if (!supported && !wddm20) return DXGI_ERROR_UNSUPPORTED;
+    }
+    else
+    {
+        ddi10 = true;
+        ddi10_1 = false;
+        ddi10_interface = D3D10_0_DDI_INTERFACE_VERSION;
+        ddi10_version = D3D10_0_DDI_BUILD_VERSION << 16;
+    }
 
     D3D11DDI_3DPIPELINESUPPORT_CAPS pipeline = {};
     D3D10_2DDIARG_GETCAPS caps = {};
-    caps.Type = D3D11DDICAPS_3DPIPELINESUPPORT;
-    caps.pData = &pipeline;
-    caps.DataSize = sizeof(pipeline);
-    if (FAILED(hr = adapter_functions.pfnGetCaps(driver_adapter, &caps))) return hr;
+    if (adapter_functions.pfnGetCaps)
+    {
+        caps.Type = D3D11DDICAPS_3DPIPELINESUPPORT;
+        caps.pData = &pipeline;
+        caps.DataSize = sizeof(pipeline);
+        hr = adapter_functions.pfnGetCaps(driver_adapter, &caps);
+        if (FAILED(hr) && !ddi10) return hr;
+        if (FAILED(hr)) pipeline.Caps = 0;
+    }
+    if (ddi10 && !pipeline.Caps)
+    {
+        pipeline.Caps = D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_0);
+        if (ddi10_1)
+            pipeline.Caps |= D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(D3D11DDI_3DPIPELINELEVEL_10_1);
+    }
 
-    D3D11DDI_THREADING_CAPS threading = {};
-    caps.Type = D3D11DDICAPS_THREADING;
-    caps.pData = &threading;
-    caps.DataSize = sizeof(threading);
-    if (SUCCEEDED(adapter_functions.pfnGetCaps(driver_adapter, &caps)))
-        threading_caps = threading.Caps;
+    if (adapter_functions.pfnGetCaps)
+    {
+        D3D11DDI_THREADING_CAPS threading = {};
+        caps.Type = D3D11DDICAPS_THREADING;
+        caps.pData = &threading;
+        caps.DataSize = sizeof(threading);
+        if (SUCCEEDED(adapter_functions.pfnGetCaps(driver_adapter, &caps)))
+            threading_caps = threading.Caps;
 
-    D3D11DDI_SHADER_CAPS shader = {};
-    caps.Type = D3D11DDICAPS_SHADER;
-    caps.pData = &shader;
-    caps.DataSize = sizeof(shader);
-    if (SUCCEEDED(adapter_functions.pfnGetCaps(driver_adapter, &caps)))
-        shader_caps = shader.Caps;
+        D3D11DDI_SHADER_CAPS shader = {};
+        caps.Type = D3D11DDICAPS_SHADER;
+        caps.pData = &shader;
+        caps.DataSize = sizeof(shader);
+        if (SUCCEEDED(adapter_functions.pfnGetCaps(driver_adapter, &caps)))
+            shader_caps = shader.Caps;
+    }
 
     if (wddm20)
     {
@@ -2640,6 +2747,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
             case D3D_FEATURE_LEVEL_12_1: level = D3DWDDM2_0DDI_3DPIPELINELEVEL_12_1; break;
             default: continue;
         }
+        if (ddi10 && level > (ddi10_1 ? D3D11DDI_3DPIPELINELEVEL_10_1 : D3D11DDI_3DPIPELINELEVEL_10_0)) continue;
         if (level > D3D11DDI_3DPIPELINELEVEL_11_0 && !wddm20) continue;
         if (level > D3D11_1DDI_3DPIPELINELEVEL_11_1 && ddi11_1) continue;
         if (!(pipeline.Caps & D3D11DDI_ENCODE_3DPIPELINESUPPORT_CAP(level))) continue;
@@ -2680,26 +2788,32 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     if (FAILED(hr = create_callbacks(km_adapter, km_device, &kernel_callbacks, &runtime_device))) return hr;
 
     D3D10DDIARG_CALCPRIVATEDEVICESIZE size_args = {};
-    size_args.Interface = ddi11_1 ? D3D11_1_DDI_INTERFACE_VERSION : wddm20 ? NATIVE_WDDM20_INTERFACE : D3D11_0_DDI_INTERFACE_VERSION;
-    size_args.Version = (ddi11_1 ? D3D11_1_DDI_BUILD_VERSION : wddm20 ? NATIVE_WDDM20_BUILD : D3D11_0_DDI_BUILD_VERSION) << 16;
-    size_args.Flags = ((pipeline_level << D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_SHIFT)
-            & D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_MASK)
-            | ((pipeline_level << D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_SHIFT2)
-            & D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_MASK2);
+    size_args.Interface = ddi10 ? ddi10_interface
+            : ddi11_1 ? D3D11_1_DDI_INTERFACE_VERSION
+            : wddm20 ? NATIVE_WDDM20_INTERFACE : D3D11_0_DDI_INTERFACE_VERSION;
+    size_args.Version = ddi10 ? ddi10_version
+            : ((ddi11_1 ? D3D11_1_DDI_BUILD_VERSION : wddm20 ? NATIVE_WDDM20_BUILD : D3D11_0_DDI_BUILD_VERSION) << 16);
+    if (!ddi10 || ddi10_interface == D3D10_0_7_DDI_INTERFACE_VERSION
+            || ddi10_interface == D3D10_1_7_DDI_INTERFACE_VERSION)
+    {
+        size_args.Flags = ((pipeline_level << D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_SHIFT)
+                & D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_MASK)
+                | ((pipeline_level << D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_SHIFT2)
+                & D3D11DDI_CREATEDEVICE_FLAG_3DPIPELINESUPPORT_MASK2);
+    }
     if (creation_flags & D3D11_CREATE_DEVICE_SINGLETHREADED)
         size_args.Flags |= D3D11DDI_CREATEDEVICE_FLAG_SINGLETHREADED;
     SIZE_T private_size = adapter_functions.pfnCalcPrivateDeviceSize(driver_adapter, &size_args);
     if (!private_size) return E_FAIL;
-    SIZE_T prefix_size = wddm20 ? sizeof(NativeWddm20DeviceHeader) : 0;
+    SIZE_T prefix_size = (wddm20 || ddi10) ? sizeof(NativeWddm20DeviceHeader) : 0;
     if (private_size > MAXULONG_PTR - prefix_size) return E_OUTOFMEMORY;
     driver_device_storage = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, private_size + prefix_size);
     if (!driver_device_storage) return E_OUTOFMEMORY;
     driver_device.pDrvPrivate = static_cast<BYTE *>(driver_device_storage) + prefix_size;
-    if (wddm20)
-    {
+    if (wddm20 || ddi10)
         static_cast<NativeWddm20DeviceHeader *>(driver_device_storage)->device = this;
+    if (wddm20)
         NativeWddm20InitializeCallbacks(this);
-    }
     NativeInitializeCoreLayerCallbacks(core_callbacks);
     dxgi_callbacks.pfnPresentCb = NativePresent;
     D3D10DDIARG_CREATEDEVICE create_args = {};
@@ -2708,13 +2822,27 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     create_args.Version = size_args.Version;
     create_args.Flags = size_args.Flags;
     create_args.pKTCallbacks = &kernel_callbacks;
-    create_args.p11DeviceFuncs = ddi11_1 ? reinterpret_cast<D3D11DDI_DEVICEFUNCS *>(&ddi11_1_functions)
-            : wddm20 ? reinterpret_cast<D3D11DDI_DEVICEFUNCS *>(&wddm20_functions) : &functions;
+    if (ddi10)
+    {
+        if (ddi10_1) create_args.p10_1DeviceFuncs = &ddi10_1_functions;
+        else create_args.pDeviceFuncs = &ddi10_functions;
+    }
+    else
+    {
+        create_args.p11DeviceFuncs = ddi11_1 ? reinterpret_cast<D3D11DDI_DEVICEFUNCS *>(&ddi11_1_functions)
+                : wddm20 ? reinterpret_cast<D3D11DDI_DEVICEFUNCS *>(&wddm20_functions) : &functions;
+    }
     create_args.hDrvDevice = driver_device;
     create_args.hRTCoreLayer.handle = this;
-    create_args.p11UMCallbacks = wddm20 && !ddi11_1 ? reinterpret_cast<D3D11DDI_CORELAYER_DEVICECALLBACKS *>(&wddm20_callbacks) : &core_callbacks;
+    if (ddi10)
+        create_args.pUMCallbacks = reinterpret_cast<const D3D10DDI_CORELAYER_DEVICECALLBACKS *>(&core_callbacks);
+    else
+        create_args.p11UMCallbacks = wddm20 && !ddi11_1 ? reinterpret_cast<D3D11DDI_CORELAYER_DEVICECALLBACKS *>(&wddm20_callbacks) : &core_callbacks;
     create_args.DXGIBaseDDI.pDXGIBaseCallbacks = &dxgi_callbacks;
-    create_args.DXGIBaseDDI.pDXGIDDIBaseFunctions2 = wddm20 ? reinterpret_cast<DXGI1_1_DDI_BASE_FUNCTIONS *>(&wddm20_dxgi) : &dxgi_functions;
+    if (ddi10)
+        create_args.DXGIBaseDDI.pDXGIDDIBaseFunctions = reinterpret_cast<DXGI_DDI_BASE_FUNCTIONS *>(&dxgi_functions);
+    else
+        create_args.DXGIBaseDDI.pDXGIDDIBaseFunctions2 = wddm20 ? reinterpret_cast<DXGI1_1_DDI_BASE_FUNCTIONS *>(&wddm20_dxgi) : &dxgi_functions;
     if (wddm20) create_args.ppfnRetrieveSubObject = &retrieve_subobject;
     if (FAILED(hr = adapter_functions.pfnCreateDevice(driver_adapter, &create_args)))
     {
@@ -2722,6 +2850,7 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
         return hr;
     }
     driver_created = true;
+    if (ddi10) NativeDdi10InstallFunctions(this);
     if (ddi11_1) NativeDdi11_1BridgeFunctions(this);
     if (wddm20) NativeWddm20InstallFunctions(this);
     if (ddi11_1) NativeDdi11_1InstallViewFunctions(this);
@@ -7967,8 +8096,37 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
             format != DXGI_FORMAT_R10G10B10A2_UNORM && format != DXGI_FORMAT_R16G16B16A16_FLOAT)
         return DXGI_ERROR_UNSUPPORTED;
 
+    NativeTexture2D *publish_tex = texture;
+    if (source_width && source_height &&
+            (source_width < texture->desc.Width || source_height < texture->desc.Height))
+    {
+        if (crop_texture && (crop_texture->desc.Width != source_width || crop_texture->desc.Height != source_height ||
+                !(crop_texture->desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED)))
+        {
+            crop_texture->Drop();
+            crop_texture = NULL;
+        }
+        if (!crop_texture)
+        {
+            D3D11_TEXTURE2D_DESC crop_desc = texture->desc;
+            ID3D11Texture2D *created = NULL;
+            crop_desc.Width = source_width;
+            crop_desc.Height = source_height;
+            crop_desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+            hr = device->CreateTexture(&crop_desc, NULL, &created, true);
+            if (FAILED(hr)) return hr;
+            crop_texture = static_cast<NativeTexture2D *>(created);
+            crop_texture->AddRef();
+            created->Release();
+        }
+        D3D11_BOX box = {0, 0, 0, source_width, source_height, 1};
+        device->context->CopySubresourceRegion(crop_texture, 0, 0, 0, 0, texture, 0, &box);
+        device->context->Flush();
+        publish_tex = crop_texture;
+    }
+
     D3DKMT_HANDLE shared = 0;
-    HANDLE release = ReleaseEvent(texture, &shared);
+    HANDLE release = ReleaseEvent(publish_tex, &shared);
     if (!release) return E_OUTOFMEMORY;
 
     DWM_DCOMP_EXCHANGE req = {};
@@ -7979,8 +8137,8 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
     req.GlobalShare = shared;
     req.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
     req.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
-    req.Info.Width = desc.Width;
-    req.Info.Height = desc.Height;
+    req.Info.Width = publish_tex->desc.Width;
+    req.Info.Height = publish_tex->desc.Height;
     req.Info.Format = format;
     req.Flags = DWM_DCOMP_SURFACE_RETAINED;
     if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
@@ -10175,6 +10333,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateDepthStencilView(ID3D11Resource *r
         if (desc.ViewDimension == D3D11_DSV_DIMENSION_TEXTURE2DMSARRAY) desc.Texture2DMSArray.ArraySize = texture->desc.ArraySize;
     }
     if (desc.Flags & ~(D3D11_DSV_READ_ONLY_DEPTH | D3D11_DSV_READ_ONLY_STENCIL)) return E_INVALIDARG;
+    if (desc.Flags && ddi10) return E_INVALIDARG;
     D3D11DDIARG_CREATEDEPTHSTENCILVIEW args = {};
     args.hDrvResource = texture->handle;
     args.Format = desc.Format == DXGI_FORMAT_UNKNOWN ? texture->desc.Format : desc.Format;

@@ -4,6 +4,7 @@
 extern void func_adapter_selection(void);
 extern void func_cb_offset(void);
 extern void func_clear_view(void);
+extern void func_d3d10_ddi(void);
 extern void func_format_rules(void);
 extern void func_device_commit(void);
 extern void func_device_flags(void);
@@ -43,6 +44,7 @@ const struct test winetest_testlist[] =
     { "adapter_selection", func_adapter_selection },
     { "cb_offset", func_cb_offset },
     { "clear_view", func_clear_view },
+    { "d3d10_ddi", func_d3d10_ddi },
     { "format_rules", func_format_rules },
     { "device_commit", func_device_commit },
     { "device_flags", func_device_flags },
