@@ -64,11 +64,11 @@ CleanupTree(VOID)
 {
     WCHAR Path[MAX_PATH];
 
-    swprintf(Path, L"%s\\link", TreeRoot);
+    swprintf(Path, RTL_NUMBER_OF(Path), L"%ls\\link", TreeRoot);
     RemoveDirectoryW(Path);
-    swprintf(Path, L"%s\\child\\file.txt", TreeRoot);
+    swprintf(Path, RTL_NUMBER_OF(Path), L"%ls\\child\\file.txt", TreeRoot);
     DeleteFileW(Path);
-    swprintf(Path, L"%s\\child", TreeRoot);
+    swprintf(Path, RTL_NUMBER_OF(Path), L"%ls\\child", TreeRoot);
     RemoveDirectoryW(Path);
     RemoveDirectoryW(TreeRoot);
 }
@@ -81,20 +81,20 @@ BuildTree(VOID)
 
     if (!GetTempPathW(MAX_PATH, TempRoot))
         return FALSE;
-    swprintf(TreeRoot, L"%s\\treprep-%lu", TempRoot, GetCurrentProcessId());
+    swprintf(TreeRoot, RTL_NUMBER_OF(TreeRoot), L"%ls\\treprep-%lu", TempRoot, GetCurrentProcessId());
     if (!CreateDirectoryW(TreeRoot, NULL))
         return FALSE;
-    swprintf(Path, L"%s\\child", TreeRoot);
+    swprintf(Path, RTL_NUMBER_OF(Path), L"%ls\\child", TreeRoot);
     if (!CreateDirectoryW(Path, NULL))
         return FALSE;
-    swprintf(Path, L"%s\\child\\file.txt", TreeRoot);
+    swprintf(Path, RTL_NUMBER_OF(Path), L"%ls\\child\\file.txt", TreeRoot);
     h = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return FALSE;
     CloseHandle(h);
 
-    swprintf(Path, L"%s\\link", TreeRoot);
-    swprintf(TempRoot, L"%s\\child", TreeRoot);
+    swprintf(Path, RTL_NUMBER_OF(Path), L"%ls\\link", TreeRoot);
+    swprintf(TempRoot, RTL_NUMBER_OF(TempRoot), L"%ls\\child", TreeRoot);
     return MakeJunction(Path, TempRoot);
 }
 
@@ -143,7 +143,7 @@ START_TEST(TreeSecurityReparse)
     Ret = TreeResetNamedSecurityInfoW(TreeRoot, SE_FILE_OBJECT,
                                       DACL_SECURITY_INFORMATION,
                                       NULL, NULL, Dacl, NULL,
-                                      NULL, TREE_SEC_INFO_SET, NULL);
+                                      FALSE, NULL, TREE_SEC_INFO_SET, NULL);
     ok(Ret == ERROR_SUCCESS,
        "TreeResetNamedSecurityInfoW over a tree with a junction failed: %lu\n", Ret);
     ok(Ret != ERROR_NOT_SUPPORTED,
@@ -151,7 +151,7 @@ START_TEST(TreeSecurityReparse)
 
     /* propagation must not escape the tree through the link: the junction
        itself is processed as a leaf, never traversed */
-    swprintf(Path, L"%s\\link", TreeRoot);
+    swprintf(Path, RTL_NUMBER_OF(Path), L"%ls\\link", TreeRoot);
     Ret = GetNamedSecurityInfoW(Path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
                                 NULL, NULL, NULL, NULL, &Sd);
     LocalFree(Sd);
