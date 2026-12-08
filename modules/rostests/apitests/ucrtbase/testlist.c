@@ -45,6 +45,7 @@ extern void func_filemeta_access(void);
 extern void func_filemeta_chmod(void);
 extern void func_filesearch_narrow(void);
 extern void func_filesearch_wide(void);
+extern void func_filesearch_variants(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_fdopen(void);
@@ -952,6 +953,7 @@ const struct test winetest_testlist[] =
     { "filemeta_chmod", func_filemeta_chmod },
     { "filesearch_narrow", func_filesearch_narrow },
     { "filesearch_wide", func_filesearch_wide },
+    { "filesearch_variants", func_filesearch_variants },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "printfa", func_printfa },
