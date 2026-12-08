@@ -2083,6 +2083,40 @@ static void TestUserSelectedMalaysianHijri(void)
     ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTDATE, Saved), "Could not restore the user short date picture.\n");
 }
 
+static void TestTwoDigitYearCalendarAvailability(void)
+{
+    const LCID English = MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT);
+    const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
+    const CALTYPE Numeric = CAL_ITWODIGITYEARMAX | CAL_RETURN_NUMBER | CAL_NOUSEROVERRIDE;
+    WCHAR Value[16];
+    CHAR Ansi[16];
+    DWORD Year = 0;
+    INT Size;
+
+    Size = GetCalendarInfoEx(L"en-US", CAL_HIJRI, NULL, Numeric, NULL, 0, &Year);
+    ok(Size == 2 && Year == 1451, "GetCalendarInfoEx returned %d with Hijri year %lu.\n", Size, Year);
+    Size = GetCalendarInfoW(English, CAL_PERSIAN, Numeric, NULL, 0, &Year);
+    ok(Size == 2 && Year == 1429, "GetCalendarInfoW returned %d with Persian year %lu.\n", Size, Year);
+    Size = GetCalendarInfoA(Japanese, CAL_UMALQURA, Numeric, NULL, 0, &Year);
+    ok(Size == 4 && Year == 1451, "GetCalendarInfoA returned %d with Um Al Qura year %lu.\n", Size, Year);
+    Size = GetCalendarInfoEx(L"en-MY", CAL_JAPAN, NULL, Numeric, NULL, 0, &Year);
+    ok(Size == 2 && Year == 99, "GetCalendarInfoEx returned %d with Japanese year %lu.\n", Size, Year);
+    Size = GetCalendarInfoW(English, CAL_HIJRI, CAL_ITWODIGITYEARMAX | CAL_NOUSEROVERRIDE,
+                            Value, ARRAYSIZE(Value), NULL);
+    ok(Size == 5 && !wcscmp(Value, L"1451"), "Wide Hijri year returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetCalendarInfoA(English, CAL_PERSIAN, CAL_ITWODIGITYEARMAX | CAL_NOUSEROVERRIDE,
+                            Ansi, ARRAYSIZE(Ansi), NULL);
+    ok(Size == 5 && !strcmp(Ansi, "1429"), "ANSI Persian year returned %d and %s.\n",
+       Size, Size > 0 ? Ansi : "(none)");
+    Size = GetCalendarInfoEx(L"en-US", CAL_HIJRI, NULL, CAL_SCALNAME, Value, ARRAYSIZE(Value), NULL);
+    ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+       "Unsupported Hijri name returned %d, error %lu.\n", Size, GetLastError());
+    Size = GetCalendarInfoEx(L"en-US", 26, NULL, Numeric, NULL, 0, &Year);
+    ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+       "Unknown calendar returned %d, error %lu.\n", Size, GetLastError());
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2145,6 +2179,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestTwoDigitYearCalendarAvailability();
     TestUserSelectedMalaysianHijri();
     TestMalaysianGregorianPictures();
     TestThirteenthCalendarMonthEnumeration();
