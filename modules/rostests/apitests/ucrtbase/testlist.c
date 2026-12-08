@@ -217,6 +217,7 @@ extern void func_round(void);
 extern void func_memcmp(void);
 extern void func_error_strerror(void);
 extern void func_error_strcustom(void);
+extern void func_error_wcserror(void);
 extern void func_ordinal_compare(void);
 extern void func_strftime_week(void);
 extern void func_scalbn(void);
@@ -549,6 +550,7 @@ const struct test winetest_testlist[] =
     { "memcmp", func_memcmp },
     { "error_strerror", func_error_strerror },
     { "error_strcustom", func_error_strcustom },
+    { "error_wcserror", func_error_wcserror },
     { "ordinal_compare", func_ordinal_compare },
     { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },
