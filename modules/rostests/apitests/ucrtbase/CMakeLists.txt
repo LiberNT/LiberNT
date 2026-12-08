@@ -336,6 +336,7 @@ list(APPEND SOURCE
     ctype_case.c
     ctype_locale.c
     ctype_isctype.c
+    ctype_symbol.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
