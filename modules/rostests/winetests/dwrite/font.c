@@ -6364,6 +6364,101 @@ unregister_loader:
     IDWriteFactory3_UnregisterFontFileLoader(factory, &rloader);
 }
 
+static void test_cff_variable_stem_width(IDWriteFactory3 *factory)
+{
+    static const struct
+    {
+        FLOAT weight, emsize, origin_x, origin_y;
+        UINT32 character;
+        DWRITE_TEXT_ANTIALIAS_MODE antialias;
+        RECT rect;
+        BYTE coverage[3];
+    }
+    cases[] =
+    {
+        {100.0f, 24.0f, 0.03125f, 0.03125f, 0xe004, DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                {7, -2, 8, -1}, {128}},
+        {900.0f, 24.0f, 0.03125f, 0.03125f, 0xe002, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                {7, -2, 8, -1}, {255, 170, 85}},
+        {400.0f, 24.0f, 0.03125f, 0.03125f, 0xe003, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                {7, -2, 8, -1}, {255, 170, 85}},
+        {325.0f, 16.0f, -0.25f, 0.125f, 0xe007, DWRITE_TEXT_ANTIALIAS_MODE_CLEARTYPE,
+                {4, -1, 5, 0}, {250, 165, 80}},
+    };
+    const FLOAT advance = 0.0f;
+    DWRITE_GLYPH_RUN run = {0};
+    IDWriteFactory6 *factory6;
+    IDWriteFontResource *font_resource;
+    IDWriteFontFile *file;
+    HRSRC resource;
+    unsigned int i;
+    HRESULT hr;
+
+    hr = IDWriteFactory3_QueryInterface(factory, &IID_IDWriteFactory6, (void **)&factory6);
+    if (FAILED(hr))
+    {
+        win_skip("Variable CFF2 font resources are not supported.\n");
+        return;
+    }
+    resource = FindResourceW(NULL, MAKEINTRESOURCEW(19), (LPCWSTR)RT_RCDATA);
+    ok(!!resource, "CFF2 stem fixture is missing.\n");
+    if (!resource) goto release_factory;
+    hr = IDWriteFactory6_RegisterFontFileLoader(factory6, &rloader);
+    ok(hr == S_OK, "Registering the CFF2 stem loader returned %#lx.\n", hr);
+    if (FAILED(hr)) goto release_factory;
+    hr = IDWriteFactory6_CreateCustomFontFileReference(factory6, &resource, sizeof(resource), &rloader, &file);
+    ok(hr == S_OK, "Opening the CFF2 stem fixture returned %#lx.\n", hr);
+    if (FAILED(hr)) goto unregister_loader;
+    hr = IDWriteFactory6_CreateFontResource(factory6, file, 0, &font_resource);
+    ok(hr == S_OK, "Creating the CFF2 stem resource returned %#lx.\n", hr);
+    IDWriteFontFile_Release(file);
+    if (FAILED(hr)) goto unregister_loader;
+
+    run.glyphCount = 1;
+    run.glyphAdvances = &advance;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        DWRITE_FONT_AXIS_VALUE axis = {DWRITE_FONT_AXIS_TAG_WEIGHT, cases[i].weight};
+        DWRITE_TEXTURE_TYPE type = cases[i].antialias == DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE ?
+                DWRITE_TEXTURE_ALIASED_1x1 : DWRITE_TEXTURE_CLEARTYPE_3x1;
+        unsigned int channels = type == DWRITE_TEXTURE_ALIASED_1x1 ? 1 : 3;
+        IDWriteGlyphRunAnalysis *analysis;
+        IDWriteFontFace5 *face;
+        BYTE coverage[3] = {0};
+        UINT16 glyph = 0;
+
+        hr = IDWriteFontResource_CreateFontFace(font_resource, DWRITE_FONT_SIMULATIONS_NONE, &axis, 1, &face);
+        ok(hr == S_OK, "Creating CFF2 stem face %u returned %#lx.\n", i, hr);
+        if (FAILED(hr)) continue;
+        hr = IDWriteFontFace5_GetGlyphIndices(face, &cases[i].character, 1, &glyph);
+        ok(hr == S_OK && glyph, "CFF2 stem glyph %u returned %#lx, glyph %u.\n", i, hr, glyph);
+        if (SUCCEEDED(hr) && glyph)
+        {
+            run.fontFace = (IDWriteFontFace *)face;
+            run.fontEmSize = cases[i].emsize;
+            run.glyphIndices = &glyph;
+            hr = IDWriteFactory3_CreateGlyphRunAnalysis(factory, &run, NULL, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
+                    DWRITE_MEASURING_MODE_NATURAL, DWRITE_GRID_FIT_MODE_DISABLED, cases[i].antialias,
+                    cases[i].origin_x, cases[i].origin_y, &analysis);
+            ok(hr == S_OK, "CFF2 stem analysis %u returned %#lx.\n", i, hr);
+            if (SUCCEEDED(hr))
+            {
+                hr = IDWriteGlyphRunAnalysis_CreateAlphaTexture(analysis, type, &cases[i].rect, coverage, channels);
+                ok(hr == S_OK, "CFF2 stem texture %u returned %#lx.\n", i, hr);
+                ok(!memcmp(coverage, cases[i].coverage, channels), "CFF2 stem coverage %u was %u/%u/%u.\n",
+                        i, coverage[0], coverage[1], coverage[2]);
+                IDWriteGlyphRunAnalysis_Release(analysis);
+            }
+        }
+        IDWriteFontFace5_Release(face);
+    }
+    IDWriteFontResource_Release(font_resource);
+unregister_loader:
+    IDWriteFactory6_UnregisterFontFileLoader(factory6, &rloader);
+release_factory:
+    IDWriteFactory6_Release(factory6);
+}
+
 static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
 {
     static const struct cff_grayscale_case name_keyed[] =
@@ -6394,6 +6489,7 @@ static void test_cff_grayscale_darkening(IDWriteFactory3 *factory)
     check_cff_grayscale_darkening(factory, DWRITE_FONT_FACE_TYPE_CFF, 17, 0, name_keyed, ARRAY_SIZE(name_keyed));
     check_cff_grayscale_darkening(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 18, 0, subfonts, ARRAY_SIZE(subfonts));
     check_cff_grayscale_darkening(factory, DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, 18, 1, subfonts, ARRAY_SIZE(subfonts));
+    test_cff_variable_stem_width(factory);
 }
 
 static void test_rectangle_coverage(IDWriteFactory3 *factory)

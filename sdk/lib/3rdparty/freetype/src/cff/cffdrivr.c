@@ -569,7 +569,7 @@
       return FALSE;
 
     cff = (CFF_Font)( (CFF_Face)face )->extra.data;
-    if ( !cff || ( cff->cff2 && FT_HAS_MULTIPLE_MASTERS( face ) ) )
+    if ( !cff )
       return FALSE;
 
     subfont = &cff->top_font;
@@ -595,6 +595,28 @@
 
       subfont = cff->subfonts[fd_index];
     }
+
+#ifdef TT_CONFIG_OPTION_GX_VAR_SUPPORT
+    if ( cff->cff2 && cff->vstore.dataCount && FT_HAS_MULTIPLE_MASTERS( face ) )
+    {
+      FT_UInt    lenNDV;
+      FT_Fixed*  NDV;
+
+
+      if ( cff_get_var_blend( face, &lenNDV, NULL, &NDV, NULL ) )
+        return FALSE;
+
+      if ( cff_blend_check_vector( &subfont->blend,
+                                   subfont->private_dict.vsindex,
+                                   lenNDV,
+                                   NDV ) )
+      {
+        if ( cff_load_private_dict( cff, subfont, lenNDV, NDV ) )
+          return FALSE;
+        subfont->blend.builtBV = FALSE;
+      }
+    }
+#endif
 
     *width        = subfont->private_dict.standard_height;
     *units_per_em = subfont->font_dict.units_per_em;

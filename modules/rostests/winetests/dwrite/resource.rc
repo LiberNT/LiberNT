@@ -56,3 +56,5 @@
 17 RCDATA cff_grayscale_stem_test.otf
 
 18 RCDATA cff_grayscale_subfonts_test.ttc
+
+19 RCDATA cff_variable_stem_test.otf
