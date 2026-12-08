@@ -2860,6 +2860,38 @@ static void TestArabicMondayLabels(void)
        "Sudanese Monday name returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
 }
 
+static void TestHijriLocaleAvailability(void)
+{
+    static const WCHAR *const Supported[] = {L"az-Cyrl-AZ", L"dv-MV", L"tg-Cyrl-TJ"};
+    static const WCHAR *const Unsupported[] = {L"he-IL", L"syr-SY", L"zh-Hant-MY"};
+    DWORD Calendar;
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Supported); ++i)
+    {
+        Size = GetCalendarInfoEx(Supported[i], CAL_HIJRI, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
+                                 NULL, 0, &Calendar);
+        ok(Size == 2 && Calendar == CAL_HIJRI, "Available Hijri calendar %u returned %d and %lu.\n",
+           i, Size, Size > 0 ? Calendar : 0);
+    }
+    for (i = 0; i < ARRAYSIZE(Unsupported); ++i)
+    {
+        Size = GetCalendarInfoEx(Unsupported[i], CAL_HIJRI, NULL, CAL_ICALINTVALUE | CAL_RETURN_NUMBER,
+                                 NULL, 0, &Calendar);
+        ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER, "Unavailable Hijri calendar %u returned %d and error %lu.\n",
+           i, Size, GetLastError());
+    }
+    Size = GetLocaleInfoEx(L"az-Cyrl-AZ", LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                           (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+    ok(Size == 2 && Calendar == CAL_HIJRI, "Azerbaijani alternative returned %d and %lu.\n",
+       Size, Size > 0 ? Calendar : 0);
+    Size = GetLocaleInfoEx(L"he-IL", LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                           (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+    ok(Size == 2 && Calendar == CAL_HEBREW, "Hebrew alternative returned %d and %lu.\n",
+       Size, Size > 0 ? Calendar : 0);
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2922,6 +2954,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestHijriLocaleAvailability();
     TestArabicMondayLabels();
     TestArabicGregorianMonths();
     TestLevantArabicCalendarSelection();
