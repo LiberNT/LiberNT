@@ -9,6 +9,7 @@ VCRedist.x86
 Chrome.x64
 Firefox.x64
 Steam.x64
+GJI.x64
 
 [Apps.arm64]
 FFmpeg.arm64
@@ -19,6 +20,7 @@ VCRedist.x64
 VCRedist.x86
 Chrome.arm64
 Firefox.arm64
+GJI.x64
 
 [Apps.riscv64]
 
@@ -160,3 +162,14 @@ Space = 10
 Arguments = "/S"
 Signer = "Valve Corp."
 Detect = "%16422%\Steam\steam.exe"
+
+[GJI.x64]
+Name = "Google Japanese Input"
+Url = "https://dl.google.com/tag/s/appguid%%3D%%7BDDCCD2A9-025E-4142-BCEB-F467B88CF830%%7D%%26appname%%3DGoogle%%2520Japanese%%2520Input%%26needsadmin%%3Dtrue%%26ap%%3Dexternal-stable-universal/japanese-ime/GoogleJapaneseInputSetup.exe"
+File = "GoogleJapaneseInputSetup.exe"
+Type = "exe"
+Space = 210
+Arguments = "/silent /install"
+Signer = "Google LLC"
+Detect = "%16426%\Google\Google Japanese Input\GoogleIMEJaConverter.exe"
+Languages = 0411
