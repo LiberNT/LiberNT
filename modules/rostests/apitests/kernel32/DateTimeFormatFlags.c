@@ -725,6 +725,62 @@ static void TestJapaneseAlternatePictures(void)
     }
 }
 
+static void TestJapaneseUserDefault(void)
+{
+    static const SYSTEMTIME Date = {2024, 4, 2, 23, 0, 0, 0, 0};
+    static const WCHAR EraPicture[] = L"gg y yyyy/MM/dd";
+    static const CHAR EraPictureAnsi[] = "gg y yyyy/MM/dd";
+    static const struct
+    {
+        DWORD Flags;
+        BOOL Custom;
+        PCWSTR Expected;
+    }
+    Cases[] =
+    {
+        {DATE_SHORTDATE | DATE_USE_ALT_CALENDAR, FALSE, L"\x4ee4\x548c" L"6" L"\x5e74" L"4" L"\x6708" L"23" L"\x65e5"},
+        {DATE_LONGDATE | DATE_USE_ALT_CALENDAR, FALSE, L"\x4ee4\x548c" L"6" L"\x5e74" L"4" L"\x6708" L"23" L"\x65e5"},
+        {DATE_YEARMONTH | DATE_USE_ALT_CALENDAR, FALSE, L"\x4ee4\x548c" L"6" L"\x5e74" L"4" L"\x6708"},
+        {0, TRUE, L"\x897f\x66a6" L" 24 2024/04/23"},
+        {DATE_USE_ALT_CALENDAR, TRUE, L"\x4ee4\x548c" L" 6 06/04/23"},
+    };
+    const LCID Japanese = MAKELCID(MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT), SORT_DEFAULT);
+    WCHAR Wide[80];
+    CHAR Ansi[80], ExpectedAnsi[80];
+    unsigned int i;
+    int Size, Ret, Encoded;
+
+    if (GetUserDefaultLCID() != Japanese)
+        return;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        const DWORD Flags = Cases[i].Flags;
+        PCWSTR Picture = Cases[i].Custom ? EraPicture : NULL;
+        PCSTR PictureAnsi = Cases[i].Custom ? EraPictureAnsi : NULL;
+
+        winetest_push_context("Japanese user default %u", i);
+        Size = GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, Flags, &Date, Picture, NULL, 0, NULL);
+        Ret = GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, Flags, &Date, Picture, Wide, ARRAYSIZE(Wide), NULL);
+        ok(Ret > 0 && Ret == Size && !wcscmp(Wide, Cases[i].Expected), "GetDateFormatEx returned %d, %s.\n",
+           Ret, wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+        Size = GetDateFormatW(LOCALE_USER_DEFAULT, Flags, &Date, Picture, NULL, 0);
+        Ret = GetDateFormatW(LOCALE_USER_DEFAULT, Flags, &Date, Picture, Wide, ARRAYSIZE(Wide));
+        ok(Ret > 0 && Ret == Size && !wcscmp(Wide, Cases[i].Expected), "GetDateFormatW returned %d, %s.\n",
+           Ret, wine_dbgstr_w(Ret > 0 ? Wide : NULL));
+        Encoded = WideCharToMultiByte(932, 0, Cases[i].Expected, -1, ExpectedAnsi, ARRAYSIZE(ExpectedAnsi), NULL, NULL);
+        ok(Encoded > 0, "Could not encode the Japanese date.\n");
+        if (Encoded > 0)
+        {
+            Size = GetDateFormatA(LOCALE_USER_DEFAULT, Flags, &Date, PictureAnsi, NULL, 0);
+            Ret = GetDateFormatA(LOCALE_USER_DEFAULT, Flags, &Date, PictureAnsi, Ansi, ARRAYSIZE(Ansi));
+            ok(Ret == Encoded && Ret == Size && !strcmp(Ansi, ExpectedAnsi), "GetDateFormatA returned %d, %s.\n",
+               Ret, wine_dbgstr_a(Ret > 0 ? Ansi : NULL));
+        }
+        winetest_pop_context();
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -785,6 +841,7 @@ START_TEST(DateJapaneseAlternate)
     }
     TestJapaneseFirstYear();
     TestJapaneseAlternatePictures();
+    TestJapaneseUserDefault();
 }
 
 static void TestDateFormatBufferSize(void)
