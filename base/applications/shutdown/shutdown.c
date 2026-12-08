@@ -29,6 +29,7 @@ ParseArguments(struct CommandLineOptions* pOpts, int argc, WCHAR *argv[])
     pOpts->logoff = FALSE;
     pOpts->restart = FALSE;
     pOpts->shutdown = FALSE;
+    pOpts->poweroff = FALSE;
     pOpts->document_reason = FALSE;
     pOpts->hibernate = FALSE;
     pOpts->shutdown_delay = 30;
@@ -106,8 +107,7 @@ ParseArguments(struct CommandLineOptions* pOpts, int argc, WCHAR *argv[])
                     break;
 
                 case L'p': /* Turn off local computer with no warning/time-out */
-                    pOpts->force = TRUE;
-                    pOpts->shutdown_delay = 0;
+                    pOpts->poweroff = TRUE;
                     break;
 
                 case L'r': /* Restart computer */
@@ -311,6 +311,26 @@ int wmain(int argc, WCHAR *argv[])
                 return EXIT_FAILURE;
             }
         }
+    }
+
+    if (opts.poweroff)
+    {
+        if (opts.remote_system != NULL)
+        {
+            DisplayError(ERROR_INVALID_PARAMETER);
+            return EXIT_FAILURE;
+        }
+
+        EnablePrivilege(SE_SHUTDOWN_NAME, TRUE);
+
+        if (!ExitWindowsEx(EWX_POWEROFF | (opts.force ? EWX_FORCE : 0), opts.reason))
+        {
+            ConResPuts(StdErr, IDS_ERROR_SHUTDOWN);
+            DisplayError(GetLastError());
+            return EXIT_FAILURE;
+        }
+
+        return EXIT_SUCCESS;
     }
 
     /*
