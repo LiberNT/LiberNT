@@ -36,6 +36,8 @@ list(APPEND SOURCE
     lowio_locking.c
     lowio_state.c
     lowio_create.c
+    lowio_read.c
+    lowio_write.c
     locking_modes.c
     locking_regions.c
     locking_validation.c
