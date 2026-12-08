@@ -2859,7 +2859,8 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     HRESULT hr;
 #ifdef __REACTOS__
     WCHAR user_locale[LOCALE_NAME_MAX_LENGTH];
-    UINT32 unmapped;
+    UINT32 unmapped = 0;
+    BOOL greek_extended;
 #endif
 
     /* ~0u is a marker for system fallback data */
@@ -2891,9 +2892,21 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     text_source_get_next_u32_char(&context);
     mapping = find_fallback_mapping(data, locale, context.ch);
     mapped = text_source_get_char_length(&context);
+#ifdef __REACTOS__
+    greek_extended = mapping && data == &system_fallback && context.ch >= 0x1f00 && context.ch <= 0x1fff
+            && get_char_script(context.ch) == Script_Greek;
+#endif
     while (!text_source_get_next_u32_char(&context))
     {
-        if (!fallback_is_uvs(&context) && find_fallback_mapping(data, locale, context.ch) != mapping) break;
+        if (!fallback_is_uvs(&context) && find_fallback_mapping(data, locale, context.ch) != mapping)
+        {
+#ifdef __REACTOS__
+            if (!greek_extended || context.ch < 0x0300 || context.ch > 0x036f) break;
+            if (!unmapped) unmapped = mapped;
+#else
+            break;
+#endif
+        }
         mapped += text_source_get_char_length(&context);
     }
 
@@ -2906,7 +2919,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     }
 
 #ifdef __REACTOS__
-    unmapped = mapped;
+    if (!unmapped) unmapped = mapped;
 #endif
     /* Go through families in the mapping, use first family that supports some of the input. */
     for (i = 0; i < mapping->families_count; ++i)

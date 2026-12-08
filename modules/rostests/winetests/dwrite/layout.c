@@ -5743,6 +5743,77 @@ static void test_system_fallback_scripts(void)
     IDWriteFactory2_Release(factory);
 }
 
+static void test_system_fallback_greek_marks(void)
+{
+    static const struct
+    {
+        const WCHAR *text;
+        UINT32 length;
+    }
+    tests[] =
+    {
+        {L"\x1f00\x0345" L"a", 2},
+        {L"\x1f20\x0301\x1f21", 3},
+        {L"\x1f28\x0308\x03b9", 2},
+        {L"\x1f04\x0301\x0345" L"A", 3},
+        {L"\x1f0a\x0345\x1f0b\x0301", 4},
+        {L"\x1f70\x034f\x1f71", 3},
+        {L"\x1f00\x0301\xe000\x1f01", 2},
+    };
+    static const WCHAR *const families[] = {NULL, L"Segoe UI"};
+    IDWriteFontFallback *fallback;
+    IDWriteFactory2 *factory;
+    unsigned int i, j, k;
+    HRESULT hr;
+
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory2)))
+    {
+        win_skip("System font fallback API is not supported.\n");
+        return;
+    }
+    hr = IDWriteFactory2_GetSystemFontFallback(factory, &fallback);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+    {
+        IDWriteFactory2_Release(factory);
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        g_source = tests[i].text;
+        for (j = 0; j < ARRAY_SIZE(families); ++j)
+        {
+            IDWriteFont *font = NULL;
+            UINT32 length = 0;
+            FLOAT scale;
+
+            winetest_push_context("Greek marks %u, family %u", i, j);
+            hr = IDWriteFontFallback_MapCharacters(fallback, &analysissource, 0, lstrlenW(g_source),
+                    NULL, families[j], DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL, &length, &font, &scale);
+            ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+            ok(length == tests[i].length, "Mapped length %u, expected %u.\n", length, tests[i].length);
+            ok(!!font, "Expected a mapped font.\n");
+            if (font)
+            {
+                for (k = 0; k < min(length, tests[i].length); ++k)
+                {
+                    BOOL exists = FALSE;
+
+                    hr = IDWriteFont_HasCharacter(font, g_source[k], &exists);
+                    ok(hr == S_OK && exists, "HasCharacter returned %#lx, %d for U+%04x.\n", hr, exists, g_source[k]);
+                }
+                IDWriteFont_Release(font);
+            }
+            winetest_pop_context();
+        }
+    }
+
+    IDWriteFontFallback_Release(fallback);
+    IDWriteFactory2_Release(factory);
+}
+
 static void test_system_fallback_unmapped(void)
 {
     static const struct
@@ -8148,6 +8219,7 @@ START_TEST(layout)
     test_system_fallback();
     test_system_fallback_scripts();
     test_system_fallback_unmapped();
+    test_system_fallback_greek_marks();
     test_FontFallbackBuilder();
     test_SetTypography();
     test_SetLastLineWrapping();
