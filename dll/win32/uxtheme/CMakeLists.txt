@@ -12,7 +12,6 @@ list(APPEND SOURCE
     errinfo.c
     main.c
     metric.c
-    msstyles.c
     ncscrollbar.c
     nonclient.c
     panning.c
@@ -22,17 +21,13 @@ list(APPEND SOURCE
     scrollbar.c
     stylemap.c
     system.c
+    themefile.c
     themehooks.c
     uxini.c
     uxthemep.h
     widgets.c
     window.c
     ${CMAKE_CURRENT_BINARY_DIR}/uxtheme_stubs.c)
-
-add_definitions(-DENABLE_PNG_SUPPORT)
-
-list(APPEND SOURCE
-    pngsup.cpp)
 
 file(GLOB uxtheme_rc_deps ${CMAKE_CURRENT_SOURCE_DIR}/lang/*.rc)
 add_rc_deps(uxtheme.rc ${uxtheme_rc_deps})

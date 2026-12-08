@@ -41,12 +41,22 @@ BOOL WINAPI GetThemeSysBool(HTHEME hTheme, int iBoolID)
 {
     HRESULT hr;
     PTHEME_PROPERTY tp;
+#ifdef __REACTOS__
+    THEME_PROPERTY engineProperty;
+    WCHAR engineValue[UXTHEME_VALUE_LENGTH];
+#endif
     BOOL ret;
 
     TRACE("(%p, %d)\n", hTheme, iBoolID);
     SetLastError(0);
     if(hTheme) {
-        if((tp = MSSTYLES_FindMetric(hTheme, TMT_BOOL, iBoolID))) {
+        if((tp = 
+#ifdef __REACTOS__
+UXTHEME_FindMetricValue(hTheme, TMT_BOOL, iBoolID, &engineProperty, engineValue)
+#else
+MSSTYLES_FindMetric(hTheme, TMT_BOOL, iBoolID)
+#endif
+)) {
             hr = MSSTYLES_GetPropertyBool(tp, &ret);
             if(SUCCEEDED(hr))
                 return ret;
@@ -72,14 +82,30 @@ COLORREF WINAPI GetThemeSysColor(HTHEME hTheme, int iColorID)
 {
     HRESULT hr;
     PTHEME_PROPERTY tp;
+#ifdef __REACTOS__
+    THEME_PROPERTY engineProperty;
+    WCHAR engineValue[UXTHEME_VALUE_LENGTH];
+#endif
 
     TRACE("(%p, %d)\n", hTheme, iColorID);
     SetLastError(0);
     if(hTheme) {
 #ifdef __REACTOS__
-        if((tp = MSSTYLES_FindMetric(hTheme, TMT_COLOR, TMT_FIRSTCOLOR + iColorID))) {
+        if((tp = 
+#ifdef __REACTOS__
+UXTHEME_FindMetricValue(hTheme, TMT_COLOR, TMT_FIRSTCOLOR + iColorID, &engineProperty, engineValue)
 #else
-        if((tp = MSSTYLES_FindMetric(hTheme, TMT_COLOR, iColorID))) {
+MSSTYLES_FindMetric(hTheme, TMT_COLOR, TMT_FIRSTCOLOR + iColorID)
+#endif
+)) {
+#else
+        if((tp = 
+#ifdef __REACTOS__
+UXTHEME_FindMetricValue(hTheme, TMT_COLOR, iColorID, &engineProperty, engineValue)
+#else
+MSSTYLES_FindMetric(hTheme, TMT_COLOR, iColorID)
+#endif
+)) {
 #endif
             COLORREF color;
             hr = MSSTYLES_GetPropertyColor(tp, &color);
@@ -108,10 +134,20 @@ HRESULT WINAPI GetThemeSysFont(HTHEME hTheme, int iFontID, LOGFONTW *plf)
 {
     HRESULT hr = S_OK;
     PTHEME_PROPERTY tp;
+#ifdef __REACTOS__
+    THEME_PROPERTY engineProperty;
+    WCHAR engineValue[UXTHEME_VALUE_LENGTH];
+#endif
 
     TRACE("(%p, %d)\n", hTheme, iFontID);
     if(hTheme) {
-        if((tp = MSSTYLES_FindMetric(hTheme, TMT_FONT, iFontID))) {
+        if((tp = 
+#ifdef __REACTOS__
+UXTHEME_FindMetricValue(hTheme, TMT_FONT, iFontID, &engineProperty, engineValue)
+#else
+MSSTYLES_FindMetric(hTheme, TMT_FONT, iFontID)
+#endif
+)) {
             HDC hdc = GetDC(NULL);
             hr = MSSTYLES_GetPropertyFont(tp, hdc, plf);
             ReleaseDC(NULL, hdc);
@@ -149,6 +185,10 @@ HRESULT WINAPI GetThemeSysFont(HTHEME hTheme, int iFontID, LOGFONTW *plf)
 HRESULT WINAPI GetThemeSysInt(HTHEME hTheme, int iIntID, int *piValue)
 {
     PTHEME_PROPERTY tp;
+#ifdef __REACTOS__
+    THEME_PROPERTY engineProperty;
+    WCHAR engineValue[UXTHEME_VALUE_LENGTH];
+#endif
 
     TRACE("(%p, %d)\n", hTheme, iIntID);
     if(!MSSTYLES_ValidateHandle(hTheme))
@@ -157,7 +197,13 @@ HRESULT WINAPI GetThemeSysInt(HTHEME hTheme, int iIntID, int *piValue)
         WARN("Unknown IntID: %d\n", iIntID);
         return STG_E_INVALIDPARAMETER;
     }
-    if((tp = MSSTYLES_FindMetric(hTheme, TMT_INT, iIntID)))
+    if((tp = 
+#ifdef __REACTOS__
+UXTHEME_FindMetricValue(hTheme, TMT_INT, iIntID, &engineProperty, engineValue)
+#else
+MSSTYLES_FindMetric(hTheme, TMT_INT, iIntID)
+#endif
+))
         return MSSTYLES_GetPropertyInt(tp, piValue);
     return E_PROP_ID_UNSUPPORTED;
 }
@@ -185,6 +231,10 @@ int WINAPI GetThemeSysSize(HTHEME hTheme, int iSizeID)
 #endif
     };
     PTHEME_PROPERTY tp;
+#ifdef __REACTOS__
+    THEME_PROPERTY engineProperty;
+    WCHAR engineValue[UXTHEME_VALUE_LENGTH];
+#endif
     int i, id = -1;
 
     if(hTheme) {
@@ -196,7 +246,13 @@ int WINAPI GetThemeSysSize(HTHEME hTheme, int iSizeID)
         }
         SetLastError(0);
         if(id != -1) {
-            if((tp = MSSTYLES_FindMetric(hTheme, TMT_SIZE, id))) {
+            if((tp = 
+#ifdef __REACTOS__
+UXTHEME_FindMetricValue(hTheme, TMT_SIZE, id, &engineProperty, engineValue)
+#else
+MSSTYLES_FindMetric(hTheme, TMT_SIZE, id)
+#endif
+)) {
                 if(SUCCEEDED(MSSTYLES_GetPropertyInt(tp, &i))) {
 #ifdef __REACTOS__
                     HDC hdc = GetDC(NULL);
@@ -227,6 +283,10 @@ HRESULT WINAPI GetThemeSysString(HTHEME hTheme, int iStringID,
                                  LPWSTR pszStringBuff, int cchMaxStringChars)
 {
     PTHEME_PROPERTY tp;
+#ifdef __REACTOS__
+    THEME_PROPERTY engineProperty;
+    WCHAR engineValue[UXTHEME_VALUE_LENGTH];
+#endif
 
     TRACE("(%p, %d)\n", hTheme, iStringID);
     if(!MSSTYLES_ValidateHandle(hTheme))
@@ -235,7 +295,13 @@ HRESULT WINAPI GetThemeSysString(HTHEME hTheme, int iStringID,
         WARN("Unknown StringID: %d\n", iStringID);
         return STG_E_INVALIDPARAMETER;
     }
-    if((tp = MSSTYLES_FindMetric(hTheme, TMT_STRING, iStringID)))
+    if((tp = 
+#ifdef __REACTOS__
+UXTHEME_FindMetricValue(hTheme, TMT_STRING, iStringID, &engineProperty, engineValue)
+#else
+MSSTYLES_FindMetric(hTheme, TMT_STRING, iStringID)
+#endif
+))
         return MSSTYLES_GetPropertyString(tp, pszStringBuff, cchMaxStringChars);
     return E_PROP_ID_UNSUPPORTED;
 }

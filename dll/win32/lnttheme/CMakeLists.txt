@@ -5,6 +5,7 @@ spec2def(lnttheme.dll lnttheme.spec ADD_IMPORTLIB)
 list(APPEND SOURCE
     active.cpp
     api.cpp
+    breeze.cpp
     colors.cpp
     config.cpp
     frame.cpp
@@ -13,6 +14,8 @@ list(APPEND SOURCE
     platform.cpp
     style.cpp
     svg.cpp
+    themes.cpp
+    widgetstyle.cpp
     lntthemep.h)
 
 add_library(lnttheme MODULE

@@ -11,8 +11,8 @@
 
 using namespace LntTheme;
 
-static bool
-ReadSelection(PCWSTR Value, std::wstring &Name)
+bool
+LntTheme::ReadSelection(PCWSTR Value, std::wstring &Name)
 {
     WCHAR Buffer[MAX_PATH];
     DWORD Size = sizeof(Buffer), Type = 0;
@@ -23,8 +23,8 @@ ReadSelection(PCWSTR Value, std::wstring &Name)
     return !Name.empty() && Name.find_first_of(L"\\/:") == std::wstring::npos && Name != L"." && Name != L"..";
 }
 
-static std::vector<std::wstring>
-ThemeRoots(VOID)
+std::vector<std::wstring>
+LntTheme::ThemeRoots(VOID)
 {
     static const PCWSTR Templates[] = { L"%LOCALAPPDATA%\\KDE", L"%SystemRoot%\\Resources\\Themes\\KDE" };
     std::vector<std::wstring> Roots;
@@ -43,7 +43,7 @@ ThemeRoots(VOID)
 static bool
 FindDirectory(const std::wstring &Relative, std::wstring &Path)
 {
-    for (const auto &Root : ThemeRoots())
+    for (const auto &Root : LntTheme::ThemeRoots())
     {
         DWORD Attributes;
 
@@ -58,7 +58,7 @@ FindDirectory(const std::wstring &Relative, std::wstring &Path)
 static bool
 FindFile(const std::wstring &Relative, std::wstring &Path)
 {
-    for (const auto &Root : ThemeRoots())
+    for (const auto &Root : LntTheme::ThemeRoots())
     {
         Path = Root + L"\\" + Relative;
         if (FileExists(Path))

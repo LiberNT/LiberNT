@@ -70,6 +70,11 @@ typedef struct _SHELL_THEME_ENGINE
 
 const SHELL_THEME_ENGINE *ShellThemeEngine(VOID);
 PCWSTR ShellPlasmaEdgePrefix(HWND hwnd);
+HLNTSTYLE ShellOpenPlasmaDialogStyle(VOID);
+BOOL ShellPlasmaDialogColors(HLNTSTYLE Style, COLORREF *Background, COLORREF *Text);
+VOID ShellDrawPlasmaDialog(HLNTSTYLE Style, HDC hdc, const RECT *prc);
+VOID ShellClosePlasmaStyle(HLNTSTYLE *Style);
+VOID ShellClearBackdrop(HWND hwnd);
 #include <libernt/colorscheme.h>
 
 #include "tmschema.h"

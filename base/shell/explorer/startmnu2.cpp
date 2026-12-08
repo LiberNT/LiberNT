@@ -186,22 +186,25 @@ static COLORREF SM2Mix(COLORREF a, COLORREF b, int t);
 VOID StartMenu2_GetFlyoutPalette(OUT SM2_FLYOUT_PALETTE *pPal)
 {
     const SM2PALETTE *pBase;
-    COLORREF crTaskbar;
-    BOOL bDark;
+    COLORREF crTaskbar, crText;
+    HLNTSTYLE Plasma = ShellOpenPlasmaDialogStyle();
+    BOOL bDark, bPlasma;
 
     SM2SelectPalette();
     pBase = &g_SM2Pal;
     bDark = SM2IsDarkTheme();
     pPal->PanelBg = pBase->LeftBg;
-    if (ShellGetTaskbarMaterial(&crTaskbar))
+    bPlasma = ShellPlasmaDialogColors(Plasma, &crTaskbar, &crText);
+    ShellClosePlasmaStyle(&Plasma);
+    if (bPlasma || ShellGetTaskbarMaterial(&crTaskbar))
     {
         bDark = (GetRValue(crTaskbar) * 299 + GetGValue(crTaskbar) * 587 +
                  GetBValue(crTaskbar) * 114) / 1000 < 128;
         pBase = bDark ? &g_SM2PalDark : &g_SM2PalLight;
         pPal->PanelBg = crTaskbar;
     }
-    pPal->PanelText = pBase->LeftText;
-    if (bDark)
+    pPal->PanelText = bPlasma ? crText : pBase->LeftText;
+    if (bDark && !bPlasma)
         pPal->PanelBg = SM2Mix(pPal->PanelBg, RGB(0, 0, 0), 60);
     pPal->DimText = SM2Mix(pBase->LeftText, pPal->PanelBg, 28);
     pPal->HotFill = pBase->HotFill;
@@ -1239,6 +1242,7 @@ public:
     HFONT m_hFontUser;
     HICON m_hSearchIcon;
     HTHEME m_hLiquidTheme;
+    HLNTSTYLE m_PlasmaStyle;
     int m_iDpi;
 
     SM2ITEM m_Root;
@@ -1302,7 +1306,7 @@ public:
     CStartMenu2Wnd() :
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
         m_hFont(NULL), m_hFontCue(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
-        m_hLiquidTheme(NULL), m_iDpi(96),
+        m_hLiquidTheme(NULL), m_PlasmaStyle(NULL), m_iDpi(96),
         m_pCommand(NULL), m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
         m_bScrollVis(FALSE), m_bDragScroll(FALSE), m_nDragOff(0),
         m_iHot(-1), m_iSel(-1), m_iPressed(-1),
@@ -1323,9 +1327,38 @@ public:
 
     VOID RefreshLiquidMaterial()
     {
+        COLORREF Back, Text;
+
         if (m_hLiquidTheme)
             CloseThemeData(m_hLiquidTheme);
-        m_hLiquidTheme = OpenThemeData(m_hWnd, L"StartMenu");
+        m_hLiquidTheme = NULL;
+        ShellClosePlasmaStyle(&m_PlasmaStyle);
+        m_PlasmaStyle = ShellOpenPlasmaDialogStyle();
+        if (m_PlasmaStyle)
+            ShellClearBackdrop(m_hWnd);
+        else
+            m_hLiquidTheme = OpenThemeData(m_hWnd, L"StartMenu");
+        if (ShellPlasmaDialogColors(m_PlasmaStyle, &Back, &Text))
+        {
+            g_SM2Pal = ShellColorIsLight(Back) ? g_SM2PalLight : g_SM2PalDark;
+            g_SM2Pal.LeftBg = Back;
+            g_SM2Pal.LeftText = Text;
+            g_SM2Pal.RightText = Text;
+        }
+        m_bStaticValid = FALSE;
+    }
+
+    BOOL DrawPlasmaBackground(HDC hdc, const RECT *prc)
+    {
+        HBRUSH hbr;
+
+        if (!m_PlasmaStyle || m_bClassic)
+            return FALSE;
+        hbr = CreateSolidBrush(SM2_CLR_LEFT_BG);
+        FillRect(hdc, prc, hbr);
+        DeleteObject(hbr);
+        ShellDrawPlasmaDialog(m_PlasmaStyle, hdc, prc);
+        return TRUE;
     }
     int MenuW() const { return Sc(496); }
     int MenuH() const { return Sc(520); }
@@ -2486,7 +2519,7 @@ public:
     {
         RECT rcAll = { 0, 0, m_size.cx, m_size.cy };
 
-        if (m_nPass != SM2P_ACTIVE)
+        if (m_nPass != SM2P_ACTIVE && !DrawPlasmaBackground(hdc, &rcAll))
         {
             HBRUSH hbr = CreateSolidBrush(SM2_CLR_LEFT_BG);
             FillRect(hdc, &rcAll, hbr);
@@ -2503,7 +2536,7 @@ public:
         {
             DrawEdge(hdc, &rcAll, EDGE_RAISED, BF_RECT);
         }
-        else if (m_nPass != SM2P_ACTIVE && !IsCompositionActive())
+        else if (m_nPass != SM2P_ACTIVE && !IsCompositionActive() && !m_PlasmaStyle)
         {
             HBRUSH hbrEdge = CreateSolidBrush(SM2_CLR_BORDER);
             FrameRect(hdc, &rcAll, hbrEdge);
@@ -3463,6 +3496,7 @@ public:
             CloseThemeData(m_hLiquidTheme);
             m_hLiquidTheme = NULL;
         }
+        ShellClosePlasmaStyle(&m_PlasmaStyle);
         m_Root.Clear();
         ClearRecentExecutables();
         ClearRecentFiles();
