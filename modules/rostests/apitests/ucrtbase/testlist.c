@@ -323,6 +323,7 @@ extern void func_byteswap_ulong(void);
 extern void func_byteswap_uint64(void);
 extern void func_intstring_narrow32(void);
 extern void func_intstring_narrow64(void);
+extern void func_intstring_wide32(void);
 extern void func_doserrno_access(void);
 extern void func_errno_access(void);
 extern void func_errno_independence(void);
@@ -765,6 +766,7 @@ const struct test winetest_testlist[] =
     { "byteswap_uint64", func_byteswap_uint64 },
     { "intstring_narrow32", func_intstring_narrow32 },
     { "intstring_narrow64", func_intstring_narrow64 },
+    { "intstring_wide32", func_intstring_wide32 },
     { "doserrno_access", func_doserrno_access },
     { "errno_access", func_errno_access },
     { "errno_independence", func_errno_independence },

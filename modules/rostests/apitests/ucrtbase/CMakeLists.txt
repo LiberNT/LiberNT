@@ -269,6 +269,7 @@ search_lfind.c
     byteswap_uint64.c
     intstring_narrow32.c
     intstring_narrow64.c
+    intstring_wide32.c
     doserrno_access.c
     errno_access.c
     errno_independence.c
