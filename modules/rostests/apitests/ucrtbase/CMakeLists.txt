@@ -1,4 +1,3 @@
-
 # Hack to replace the old CRT include directory with the UCRT include directory
 get_property(INCLUDE_DIRS DIRECTORY . PROPERTY INCLUDE_DIRECTORIES)
 list(REMOVE_ITEM INCLUDE_DIRS "${REACTOS_SOURCE_DIR}/sdk/include/crt")
@@ -332,6 +331,10 @@ list(APPEND SOURCE
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    filemeta_stat.c
+    filemeta_fstat.c
+    filemeta_access.c
+    filemeta_chmod.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
