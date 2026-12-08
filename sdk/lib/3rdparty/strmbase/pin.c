@@ -515,11 +515,16 @@ static BOOL compare_media_types(const AM_MEDIA_TYPE *req_mt, const AM_MEDIA_TYPE
             && !IsEqualGUID(&req_mt->subtype, &GUID_NULL))
         return FALSE;
 
-    if (!IsEqualGUID(&req_mt->formattype, &pin_mt->formattype)
-            && !IsEqualGUID(&req_mt->formattype, &GUID_NULL))
+    if (IsEqualGUID(&req_mt->formattype, &GUID_NULL))
+        return TRUE;
+
+    if (!IsEqualGUID(&req_mt->formattype, &pin_mt->formattype))
         return FALSE;
 
-    return TRUE;
+    if (req_mt->cbFormat != pin_mt->cbFormat)
+        return FALSE;
+
+    return !req_mt->cbFormat || !memcmp(req_mt->pbFormat, pin_mt->pbFormat, req_mt->cbFormat);
 }
 
 static HRESULT WINAPI source_Connect(IPin *iface, IPin *peer, const AM_MEDIA_TYPE *mt)
