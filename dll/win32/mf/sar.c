@@ -675,11 +675,11 @@ static HRESULT WINAPI audio_renderer_clock_sink_OnClockStart(IMFClockStateSink *
     else
         hr = MF_E_NOT_INITIALIZED;
 
+    if (SUCCEEDED(hr))
+        audio_renderer_preroll(renderer);
     IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkStarted, &GUID_NULL, hr, NULL);
     if (renderer->rate == 0.0f)
         IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkScrubSampleComplete, &GUID_NULL, hr, NULL);
-    if (SUCCEEDED(hr))
-        audio_renderer_preroll(renderer);
     LeaveCriticalSection(&renderer->cs);
 
     return hr;
@@ -773,11 +773,11 @@ static HRESULT WINAPI audio_renderer_clock_sink_OnClockRestart(IMFClockStateSink
     else
         hr = MF_E_NOT_INITIALIZED;
 
+    if (preroll)
+        audio_renderer_preroll(renderer);
     IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkStarted, &GUID_NULL, hr, NULL);
     if (renderer->rate == 0.0f)
         IMFMediaEventQueue_QueueEventParamVar(renderer->stream_event_queue, MEStreamSinkScrubSampleComplete, &GUID_NULL, hr, NULL);
-    if (preroll)
-        audio_renderer_preroll(renderer);
 
     LeaveCriticalSection(&renderer->cs);
 
