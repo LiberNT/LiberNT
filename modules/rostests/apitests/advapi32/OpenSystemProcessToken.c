@@ -1,13 +1,8 @@
 /*
- * PROJECT:         ReactOS api tests
- * LICENSE:         GPLv2+ - See COPYING in the top level directory
- * PURPOSE:         Test for OpenProcessToken access masks on a system process
- * PROGRAMMER:      LiberNT contributors
- *
- * Pins what a high-integrity administrator holding SeDebugPrivilege may do
- * with the token of a system process, as observed on Windows 11: query,
- * duplicate and impersonate access are granted, write access and
- * TOKEN_ALL_ACCESS are not.
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test OpenProcessToken access masks on a system process
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
  */
 
 #include "precomp.h"
@@ -127,7 +122,6 @@ START_TEST(OpenSystemProcessToken)
         return;
     }
 
-    /* The access an administrator is granted on a system process token */
     CheckMask(Process, TOKEN_ASSIGN_PRIMARY, TRUE);
     CheckMask(Process, TOKEN_QUERY, TRUE);
     CheckMask(Process, TOKEN_DUPLICATE, TRUE);
@@ -137,18 +131,15 @@ START_TEST(OpenSystemProcessToken)
     CheckMask(Process, READ_CONTROL, TRUE);
     CheckMask(Process, TOKEN_READ, TRUE);
 
-    /* The access an administrator is refused on a system process token */
     CheckMask(Process, TOKEN_WRITE, FALSE);
     CheckMask(Process, TOKEN_ALL_ACCESS, FALSE);
 
-    /* The handle for the original failure: query, duplicate and impersonate together */
     SetLastError(0xdeadbeef);
     Token = NULL;
     ok(OpenProcessToken(Process, TOKEN_QUERY | TOKEN_IMPERSONATE | TOKEN_DUPLICATE, &Token),
        "OpenProcessToken(query+impersonate+duplicate) failed with %lu\n", GetLastError());
     if (Token != NULL)
     {
-        /* The token belongs to the system */
         ok(GetTokenInformation(Token, TokenUser, UserBuffer, sizeof(UserBuffer), &ReturnLength),
            "GetTokenInformation(TokenUser) failed with %lu\n", GetLastError());
         if (GetTokenInformation(Token, TokenUser, UserBuffer, sizeof(UserBuffer), &ReturnLength))
@@ -158,7 +149,6 @@ START_TEST(OpenSystemProcessToken)
                "winlogon.exe token user is not the local system\n");
         }
 
-        /* Duplicating it as an impersonation token is the scenario the access exists for */
         Duplicate = NULL;
         ok(DuplicateTokenEx(Token, 0, NULL, SecurityImpersonation, TokenImpersonation, &Duplicate),
            "DuplicateTokenEx on a system process token failed with %lu\n", GetLastError());
