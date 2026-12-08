@@ -13,6 +13,7 @@ list(APPEND SOURCE
     plasmaaudio.cpp
     plasmabluetooth.cpp
     plasmaclock.cpp
+    plasmanetwork.cpp
     plasmanotify.cpp
     plasmapower.cpp
     plasmastyle.cpp

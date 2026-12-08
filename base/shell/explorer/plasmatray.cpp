@@ -49,7 +49,7 @@ static const PTITEM g_PtItems[] = {
     { IDS_KO_NOTIFICATIONS, L"alert", PtOpenNotifications, PlasmaNotifications_Create },
     { IDS_KO_AUDIO, L"speaker_2", TrayVolume_Toggle, PlasmaAudio_Create },
     { IDS_KO_BLUETOOTH, L"bluetooth", TrayBluetooth_Toggle, PlasmaBluetooth_Create },
-    { IDS_KO_NETWORKS, L"wifi_1", TrayNetwork_Toggle, NULL },
+    { IDS_KO_NETWORKS, L"wifi_1", TrayNetwork_Toggle, PlasmaNetworks_Create },
     { IDS_KO_POWER, L"battery_10", TrayPower_Toggle, PlasmaPower_Create },
 };
 
@@ -311,6 +311,10 @@ public:
         m_HotIndex = m_PressIndex = -1;
         Layout();
         InvalidateRect(NULL, FALSE);
+        if (Applet())
+            Applet()->Focus();
+        else
+            ::SetFocus(m_hWnd);
     }
 
     RECT CellRect(INT i)
@@ -646,6 +650,22 @@ public:
         return 0;
     }
 
+    LRESULT OnCommand(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if (!Applet() || !Applet()->Command(wParam, lParam))
+            bHandled = FALSE;
+        return 0;
+    }
+
+    LRESULT OnCtlColorEdit(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        HBRUSH hbr = Applet() ? Applet()->CtlColor((HDC)wParam, (HWND)lParam) : NULL;
+
+        if (!hbr)
+            bHandled = FALSE;
+        return (LRESULT)hbr;
+    }
+
     LRESULT OnPowerBroadcast(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         PostMessage(PT_WM_REFRESH);
@@ -861,6 +881,9 @@ public:
         MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
         MESSAGE_HANDLER(PT_WM_REFRESH, OnRefresh)
         MESSAGE_HANDLER(TRAY_WM_DEVICESCHANGED, OnRefresh)
+        MESSAGE_HANDLER(TRAY_WM_NETREFRESH, OnRefresh)
+        MESSAGE_HANDLER(WM_COMMAND, OnCommand)
+        MESSAGE_HANDLER(WM_CTLCOLOREDIT, OnCtlColorEdit)
         MESSAGE_HANDLER(WM_POWERBROADCAST, OnPowerBroadcast)
         MESSAGE_HANDLER(WM_KEYDOWN, OnKeyDown)
         MESSAGE_HANDLER(WM_ACTIVATE, OnActivate)

@@ -1150,6 +1150,44 @@ TestPlasmaBluetooth(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, I
 }
 
 static VOID
+TestPlasmaNetworks(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT CellW, INT CellH)
+{
+    GUITHREADINFO Info = { sizeof(Info) };
+    HWND Flyout, Search;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    RECT Rect;
+    INT Band = DT + RowH + DB, Tool, Dpi, Expected;
+    UINT HeadingRows = 0;
+    HDC Screen = GetDC(NULL);
+
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    ReleaseDC(NULL, Screen);
+    Tool = MulDiv(22, Dpi, 96);
+    Expected = Band + MulDiv(30 + 4, Dpi, 96);
+    ClickClient(Popup, DL + CellW + 10, GridTop + CellH + 4);
+    Flyout = FindWindowW(L"TrayNetworkFlyout", NULL);
+    ok(!Flyout || !IsWindowVisible(Flyout), "The Networks item opened the network flyout instead of its page\n");
+    ok(IsWindowVisible(Popup), "The Networks item closed the system tray instead of showing its page\n");
+    if (!IsWindowVisible(Popup))
+        return;
+    GetClientRect(Popup, &Rect);
+    Bits = PrintLauncher(Popup, &Rect, &Bitmap);
+    for (LONG Y = 0; Bits && Y < Rect.bottom; Y++)
+        HeadingRows += (Bits[Y * Rect.right] & 0xFFFFFF) == 0x20C060;
+    ok(HeadingRows == (UINT)Expected, "%u rows show the Plasma heading, expected the title row and the toolbar, %d\n",
+       HeadingRows, Expected);
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    Search = FindWindowExW(Popup, NULL, L"Edit", NULL);
+    ok(Search && IsWindowVisible(Search), "The Networks page has no search field\n");
+    ok(GetGUIThreadInfo(GetWindowThreadProcessId(Popup, NULL), &Info) && Info.hwndFocus == Search,
+       "The search field does not have the focus when the page opens, %p has it\n", Info.hwndFocus);
+    ClickClient(Popup, DL + Tool / 2, DT + RowH / 2);
+    ok(!Search || !IsWindow(Search), "The search field outlives the Networks page\n");
+}
+
+static VOID
 TestPlasmaTray(HWND Tray)
 {
     static const INT DL = 2, DT = 4, DR = 0, DB = 4;
@@ -1226,6 +1264,7 @@ TestPlasmaTray(HWND Tray)
     TestPlasmaAudio(Popup, DL, DT, RowH, DB, GridTop, CellW, H);
     TestPlasmaPower(Popup, DL, DT, RowH, DB, GridTop, CellW, CellH, H);
     TestPlasmaBluetooth(Popup, DL, DT, RowH, DB, GridTop, CellH);
+    TestPlasmaNetworks(Popup, DL, DT, RowH, DB, GridTop, CellW, CellH);
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
     ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");
