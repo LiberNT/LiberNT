@@ -321,7 +321,7 @@ START_TEST(NdisMessageDpc)
 /* The messages of a multi-message MSI capability share its one address register: all go to message 0's processor */
 START_TEST(NdisMessageBlock)
 {
-    ULONG Value;
+    ULONG Value, Count, Descriptors;
     HKEY Key;
 
     if (skip(NdisSgDevicePresent(NDISSG_BLOCK_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
@@ -339,6 +339,11 @@ START_TEST(NdisMessageBlock)
     ok(NdisSgRead(Key, L"MessageCount", &Value) && Value >= 2, "%lu messages\n", Value);
     Value = 0;
     ok(NdisSgRead(Key, L"MessageShared", &Value) && Value == 7, "The messages share %#lx, expected 0x7\n", Value);
+    Value = Count = Descriptors = 0;
+    NdisSgRead(Key, L"MessageCount", &Count);
+    ok(NdisSgRead(Key, L"MessageRawDescriptors", &Descriptors) && Descriptors == 1,
+       "The block has %lu raw message descriptors, expected 1\n", Descriptors);
+    ok(NdisSgRead(Key, L"MessageRawCount", &Value) && Value == Count, "The raw descriptor has %lu messages, expected %lu\n", Value, Count);
     RegCloseKey(Key);
 }
 
