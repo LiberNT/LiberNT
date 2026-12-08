@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     stdio_word_write.c
     stdio_word_read.c
+    stdio_word_validate.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c

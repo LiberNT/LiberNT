@@ -50,6 +50,7 @@ extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_stdio_word_write(void);
 extern void func_stdio_word_read(void);
+extern void func_stdio_word_validate(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -402,6 +403,7 @@ const struct test winetest_testlist[] =
     { "startup_environment", func_startup_environment },
     { "stdio_word_write", func_stdio_word_write },
     { "stdio_word_read", func_stdio_word_read },
+    { "stdio_word_validate", func_stdio_word_validate },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
