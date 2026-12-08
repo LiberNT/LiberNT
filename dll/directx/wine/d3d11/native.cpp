@@ -145,6 +145,9 @@ class NativeContext;
 class NativeDeviceContextState;
 class NativeTexture2D;
 class NativeRenderTargetView;
+/* DWM holds the frame it shows and the one it composes, and one is published: a present always finds a free transport. */
+static const UINT NATIVE_TRANSPORTS = 4;
+
 class NativeSwapChain;
 class NativeShaderResourceView;
 
@@ -7570,8 +7573,8 @@ public:
     /* A chain whose buffers cannot be handed to DWM copies each frame into
      * the free member of this ring. One frame is on screen and one may be
      * waiting to be picked up, so a third keeps Present from blocking. */
-    NativeTexture2D *transports[3] = {};
-    UINT transport_frame[3] = {}, transport_fills = 0;
+    NativeTexture2D *transports[NATIVE_TRANSPORTS] = {};
+    UINT transport_frame[NATIVE_TRANSPORTS] = {}, transport_fills = 0;
     NativeTexture2D *transport = NULL; /* the latest frame, one of transports */
     NativeTexture2D *resolved = NULL;
     RECT frame_damage[8] = {};
@@ -7752,7 +7755,7 @@ public:
         DeleteCriticalSection(&publish_lock);
         for (UINT i = 0; i < 16; ++i) if (publish_records[i].completion) CloseHandle(publish_records[i].completion);
         if (publishes_drained) CloseHandle(publishes_drained);
-        for (UINT i = 0; i < 3; ++i) if (transports[i]) transports[i]->Drop();
+        for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i) if (transports[i]) transports[i]->Drop();
         if (foreign_target) foreign_target->Drop();
         if (crop_texture) crop_texture->Drop();
         if (window_target) window_target->Drop();
@@ -8532,18 +8535,18 @@ HRESULT NativeSwapChain::Scroll(const DXGI_PRESENT_PARAMETERS *parameters)
  * holds an older frame, so the damage of every present since is copied. */
 HRESULT NativeSwapChain::FillTransport(UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
 {
-    UINT frame = transport_fills + 1, index = 3;
-    for (UINT i = 0; i < 3; ++i)
+    UINT frame = transport_fills + 1, index = NATIVE_TRANSPORTS;
+    for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
     {
         if (transports[i] == transport || !Released(transports[i])) continue;
-        if (index == 3 || transport_frame[i] > transport_frame[index]) index = i;
+        if (index == NATIVE_TRANSPORTS || transport_frame[i] > transport_frame[index]) index = i;
     }
-    if (index == 3)
+    if (index == NATIVE_TRANSPORTS)
     {
         if (flags & DXGI_PRESENT_DO_NOT_WAIT) return DXGI_ERROR_WAS_STILL_DRAWING;
-        HANDLE events[3];
-        UINT candidates[3], count = 0;
-        for (UINT i = 0; i < 3; ++i)
+        HANDLE events[NATIVE_TRANSPORTS];
+        UINT candidates[NATIVE_TRANSPORTS], count = 0;
+        for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
         {
             if (transports[i] == transport) continue;
             events[count] = ReleaseEvent(transports[i], NULL);
@@ -9203,7 +9206,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
     primary_desc.ModeDesc.ScanlineOrdering = DXGI_DDI_MODE_SCANLINE_ORDER_PROGRESSIVE;
     primary_desc.ModeDesc.Rotation = DXGI_DDI_MODE_ROTATION_IDENTITY;
     NativeTexture2D *new_buffers[16] = {};
-    NativeTexture2D *new_transports[3] = {};
+    NativeTexture2D *new_transports[NATIVE_TRANSPORTS] = {};
     NativeTexture2D *new_resolved = NULL;
     HRESULT hr = S_OK;
     for (UINT i = 0; i < requested.BufferCount; ++i)
@@ -9244,7 +9247,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
     bool cross_adapter = window && !device->software_render && NativeWindowOnOtherAdapter(window, device->adapter_luid);
     for (UINT i = 0; SUCCEEDED(hr) && !primary
             && (requested.BufferCount == 1 || blt_model || cross_adapter || composition || multisampled
-                || new_publish_format != requested.Format) && i < 3; ++i)
+                || new_publish_format != requested.Format) && i < NATIVE_TRANSPORTS; ++i)
     {
         ID3D11Texture2D *texture = NULL;
         hr = device->CreateTexture(&transport_desc, NULL, &texture, true);
@@ -9264,7 +9267,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
             buffers[i] = new_buffers[i];
             new_buffers[i] = NULL;
         }
-        for (UINT i = 0; i < 3; ++i)
+        for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
         {
             if (transports[i]) transports[i]->Drop();
             transports[i] = new_transports[i];
@@ -9290,7 +9293,7 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
         if (crop_texture) crop_texture->Drop();
         crop_texture = NULL;
     }
-    for (UINT i = 0; i < 3; ++i) if (new_transports[i]) new_transports[i]->Drop();
+    for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i) if (new_transports[i]) new_transports[i]->Drop();
     if (new_resolved) new_resolved->Drop();
     for (UINT i = 0; i < 16; ++i) if (new_buffers[i]) new_buffers[i]->Drop();
     return hr;
