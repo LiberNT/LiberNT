@@ -8,8 +8,10 @@
 #pragma once
 
 #define NDISSG_HARDWARE_ID L"PCI\\VEN_1234&DEV_11E8"
+#define NDISSG_MESSAGE_HARDWARE_ID L"PCI\\VEN_1AF4&DEV_1005"
 #define NDISSG_PARAMETERS_KEY L"SYSTEM\\CurrentControlSet\\Services\\ndissg_drv\\Parameters"
 #define NDISSG_UNSET 0xA5A5A5A5UL
+#define NDISSG_CONNECT_MESSAGE_BASED 2
 #define NDISSG_MAPPING_COUNT 2
 
 static const ULONG NdisSgMappings[NDISSG_MAPPING_COUNT] = { 1514, 0x10000 };

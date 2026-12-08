@@ -11,7 +11,7 @@
 #include <newdev.h>
 #include "NdisSgDma.h"
 
-static BOOL NdisSgDevicePresent(VOID)
+static BOOL NdisSgDevicePresent(PCWSTR HardwareId)
 {
     static const DWORD Properties[] = { SPDRP_HARDWAREID, SPDRP_COMPATIBLEIDS };
     SP_DEVINFO_DATA Device = { sizeof(Device) };
@@ -33,7 +33,7 @@ static BOOL NdisSgDevicePresent(VOID)
                                                    sizeof(Ids) - sizeof(WCHAR), NULL))
                 continue;
             for (Id = Ids; *Id && !Found; Id += wcslen(Id) + 1)
-                Found = !_wcsicmp(Id, NDISSG_HARDWARE_ID);
+                Found = !_wcsicmp(Id, HardwareId);
         }
     }
     SetupDiDestroyDeviceInfoList(Devices);
@@ -57,7 +57,7 @@ START_TEST(NdisSgDma)
     DWORD Length, Start;
     ULONG i;
 
-    if (skip(NdisSgDevicePresent(), "No %ls device to bind the test miniport to\n", NDISSG_HARDWARE_ID))
+    if (skip(NdisSgDevicePresent(NDISSG_HARDWARE_ID), "No %ls device to bind the test miniport to\n", NDISSG_HARDWARE_ID))
         return;
     Length = GetModuleFileNameW(NULL, InfPath, RTL_NUMBER_OF(InfPath));
     Filename = Length && Length < RTL_NUMBER_OF(InfPath) ? wcsrchr(InfPath, L'\\') : NULL;
@@ -148,7 +148,7 @@ START_TEST(NdisCheckForHang)
     HKEY Key = NULL;
     DWORD Length, Start;
 
-    if (skip(NdisSgDevicePresent(), "No %ls device to bind the test miniport to\n", NDISSG_HARDWARE_ID))
+    if (skip(NdisSgDevicePresent(NDISSG_HARDWARE_ID), "No %ls device to bind the test miniport to\n", NDISSG_HARDWARE_ID))
         return;
     Length = GetModuleFileNameW(NULL, InfPath, RTL_NUMBER_OF(InfPath));
     Filename = Length && Length < RTL_NUMBER_OF(InfPath) ? wcsrchr(InfPath, L'\\') : NULL;
@@ -194,5 +194,59 @@ START_TEST(NdisCheckForHang)
         Sleep(100);
     } while (GetTickCount() - Start < 10000);
     ok(Done == 1, "The started test miniport was not restarted by the reinstall\n");
+    RegCloseKey(Key);
+}
+
+/* NdisMQueueDpc keeps one DPC per message and processor: two messages queued on one processor both run */
+START_TEST(NdisMessageDpc)
+{
+    WCHAR InfPath[MAX_PATH];
+    ULONG Value, One = 1, Done = 0;
+    BOOL Reboot = FALSE;
+    PWSTR Filename;
+    HKEY Key = NULL;
+    DWORD Length, Start;
+
+    if (skip(NdisSgDevicePresent(NDISSG_MESSAGE_HARDWARE_ID), "No %ls device to bind the test miniport to\n",
+             NDISSG_MESSAGE_HARDWARE_ID))
+        return;
+    Length = GetModuleFileNameW(NULL, InfPath, RTL_NUMBER_OF(InfPath));
+    Filename = Length && Length < RTL_NUMBER_OF(InfPath) ? wcsrchr(InfPath, L'\\') : NULL;
+    if (!Filename || Filename - InfPath + RTL_NUMBER_OF(L"\\kmtest_ndissg.inf") > RTL_NUMBER_OF(InfPath))
+    {
+        ok(FALSE, "Cannot build the INF path\n");
+        return;
+    }
+    wcscpy(Filename + 1, L"kmtest_ndissg.inf");
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, NDISSG_PARAMETERS_KEY);
+    ok(RegCreateKeyExW(HKEY_LOCAL_MACHINE, NDISSG_PARAMETERS_KEY, 0, NULL, 0, KEY_SET_VALUE | KEY_QUERY_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS,
+       "Cannot create the parameters key\n");
+    if (!Key)
+        return;
+    RegSetValueExW(Key, L"MessageDpc", 0, REG_DWORD, (PBYTE)&One, sizeof(One));
+
+    ok(UpdateDriverForPlugAndPlayDevicesW(NULL, NDISSG_MESSAGE_HARDWARE_ID, InfPath, INSTALLFLAG_FORCE | INSTALLFLAG_NONINTERACTIVE, &Reboot),
+       "Installing the test miniport failed: %lu\n", GetLastError());
+    Start = GetTickCount();
+    do
+    {
+        if (NdisSgRead(Key, L"Done", &Done) && Done)
+            break;
+        Sleep(100);
+    } while (GetTickCount() - Start < 10000);
+    ok(Done == 1, "The test miniport did not report its results\n");
+
+    Value = NDISSG_UNSET;
+    ok(NdisSgRead(Key, L"MessageRegister", &Value) && Value == STATUS_SUCCESS, "NdisMRegisterInterruptEx returned %#lx\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageType", &Value) && Value == NDISSG_CONNECT_MESSAGE_BASED, "Interrupt type %lu\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageCount", &Value) && Value >= 2, "%lu messages\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageFirst", &Value) && Value == 1, "The DPC of message 0 was not scheduled (%lu)\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageSecond", &Value) && Value == 1, "The DPC of message 1 was not scheduled (%lu)\n", Value);
+    Value = 0;
+    ok(NdisSgRead(Key, L"MessageDpcs", &Value) && Value == 3, "The DPCs of messages %#lx ran, expected 0x3\n", Value);
     RegCloseKey(Key);
 }

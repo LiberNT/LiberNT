@@ -963,6 +963,151 @@ Ndis6StopInterruptRundown(
         KeSetEvent(&Ext->InterruptDrainEvent, IO_NO_INCREMENT, FALSE);
 }
 
+static VOID NTAPI
+Ndis6DpcWrapper(
+    _In_     PKDPC Dpc,
+    _In_opt_ PVOID DeferredContext,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2);
+
+static ULONG
+Ndis6CountResourceMessages(
+    _In_opt_ PCM_RESOURCE_LIST Raw)
+{
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    ULONG Messages = 0;
+    ULONG Index;
+
+    if (Raw == NULL || Raw->Count == 0)
+        return 0;
+
+    for (Index = 0; Index < Raw->List[0].PartialResourceList.Count; Index++)
+    {
+        Descriptor = &Raw->List[0].PartialResourceList.PartialDescriptors[Index];
+        if (Descriptor->Type == CmResourceTypeInterrupt &&
+            (Descriptor->Flags & CM_RESOURCE_INTERRUPT_MESSAGE))
+        {
+            Messages += Descriptor->u.MessageInterrupt.Raw.MessageCount;
+        }
+    }
+
+    return Messages;
+}
+
+static VOID
+Ndis6FreeInterruptDpcs(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext)
+{
+    if (Ext->InterruptDpcs != NULL)
+        ExFreePoolWithTag(Ext->InterruptDpcs, NDIS6_TAG);
+    Ext->InterruptDpcs = NULL;
+    Ext->InterruptDpcMessages = 0;
+    Ext->InterruptDpcProcessors = 0;
+}
+
+/* One DPC per message and processor, the pair NdisMQueueDpcEx reports as already scheduled */
+static NDIS_STATUS
+Ndis6AllocateInterruptDpcs(
+    _Inout_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ ULONG Messages)
+{
+#if (NTDDI_VERSION >= NTDDI_WIN7)
+    PROCESSOR_NUMBER Processor = {0};
+    NTSTATUS Status;
+#endif
+    ULONG Processors = (ULONG)(UCHAR)KeNumberProcessors;
+    ULONG Message;
+    ULONG Index;
+
+    ASSERT(Ext->InterruptDpcs == NULL);
+    ASSERT(Messages != 0);
+    ASSERT(Processors != 0 && Processors <= MAXIMUM_PROCESSORS);
+    if (Messages > MAXULONG / sizeof(KDPC) / Processors)
+        return NDIS_STATUS_RESOURCES;
+
+    Ext->InterruptDpcs = ExAllocatePoolZero(NonPagedPool, Messages * Processors * sizeof(KDPC), NDIS6_TAG);
+    if (Ext->InterruptDpcs == NULL)
+        return NDIS_STATUS_RESOURCES;
+    Ext->InterruptDpcMessages = Messages;
+    Ext->InterruptDpcProcessors = Processors;
+
+    for (Message = 0; Message < Messages; Message++)
+    {
+        for (Index = 0; Index < Processors; Index++)
+        {
+            PKDPC Dpc = &Ext->InterruptDpcs[Message * Processors + Index];
+
+            KeInitializeDpc(Dpc, Ndis6DpcWrapper, Ext);
+#if (NTDDI_VERSION >= NTDDI_WIN7)
+            Processor.Number = (UCHAR)Index;
+            Status = KeSetTargetProcessorDpcEx(Dpc, &Processor);
+            ASSERT(NT_SUCCESS(Status));
+            if (!NT_SUCCESS(Status))
+            {
+                Ndis6FreeInterruptDpcs(Ext);
+                return NDIS_STATUS_FAILURE;
+            }
+#else
+            KeSetTargetProcessorDpc(Dpc, (CCHAR)Index);
+#endif
+        }
+    }
+
+    return NDIS_STATUS_SUCCESS;
+}
+
+/* The caller's interrupt reference moves to the DPC when it is queued */
+static BOOLEAN
+Ndis6QueueInterruptDpc(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ ULONG MessageId,
+    _In_ ULONG Processor,
+    _In_opt_ PVOID MiniportDpcContext)
+{
+    ASSERT(Ext->InterruptDpcs != NULL);
+    ASSERT(MessageId < Ext->InterruptDpcMessages);
+    ASSERT(Processor < Ext->InterruptDpcProcessors);
+
+    return KeInsertQueueDpc(&Ext->InterruptDpcs[MessageId * Ext->InterruptDpcProcessors + Processor],
+                            MiniportDpcContext,
+                            (PVOID)(ULONG_PTR)MessageId);
+}
+
+/* Runs at DIRQL holding the ISR's interrupt reference, which it consumes */
+static VOID
+Ndis6QueueIsrDpcs(
+    _In_ PNDIS6_ADAPTER_EXT Ext,
+    _In_ ULONG MessageId,
+    _In_ BOOLEAN QueueDefaultDpc,
+    _In_ ULONG TargetProcessors)
+{
+    ULONG Processor;
+
+    if (Ext->InterruptDpcs == NULL || MessageId >= Ext->InterruptDpcMessages)
+    {
+        ASSERT(Ext->InterruptDpcs != NULL);
+        ASSERT(MessageId < Ext->InterruptDpcMessages);
+        Ndis6DereferenceInterrupt(Ext, FALSE);
+        return;
+    }
+
+    if (QueueDefaultDpc)
+    {
+        if (!Ndis6QueueInterruptDpc(Ext, MessageId, KeGetCurrentProcessorNumber(), NULL))
+            Ndis6DereferenceInterrupt(Ext, FALSE);
+        return;
+    }
+
+    for (Processor = 0; Processor < Ext->InterruptDpcProcessors && Processor < 32; Processor++)
+    {
+        if (!(TargetProcessors & (1UL << Processor)) || !Ndis6ReferenceInterrupt(Ext))
+            continue;
+        if (!Ndis6QueueInterruptDpc(Ext, MessageId, Processor, NULL))
+            Ndis6DereferenceInterrupt(Ext, FALSE);
+    }
+    Ndis6DereferenceInterrupt(Ext, FALSE);
+}
+
 static BOOLEAN NTAPI
 Ndis6IsrWrapper(
     _In_ PKINTERRUPT Interrupt,
@@ -989,10 +1134,10 @@ Ndis6IsrWrapper(
         &QueueDpc,
         &TargetCpus);
 
-    if (Recognized && QueueDpc && KeInsertQueueDpc(&Ext->InterruptDpc, NULL, NULL))
-        return Recognized;
-
-    Ndis6DereferenceInterrupt(Ext, FALSE);
+    if (Recognized)
+        Ndis6QueueIsrDpcs(Ext, 0, QueueDpc, TargetCpus);
+    else
+        Ndis6DereferenceInterrupt(Ext, FALSE);
     return Recognized;
 }
 
@@ -1089,10 +1234,10 @@ Ndis6MsiIsrWrapper(
         return FALSE;
     }
 
-    if (Recognized && QueueDpc && KeInsertQueueDpc(&Ext->InterruptDpc, NULL, (PVOID)(ULONG_PTR)MessageId))
-        return Recognized;
-
-    Ndis6DereferenceInterrupt(Ext, FALSE);
+    if (Recognized)
+        Ndis6QueueIsrDpcs(Ext, MessageId, QueueDpc, TargetCpus);
+    else
+        Ndis6DereferenceInterrupt(Ext, FALSE);
     return Recognized;
 }
 
@@ -1106,13 +1251,11 @@ NdisMRegisterInterruptEx(
 {
     PNDIS6_ADAPTER_EXT Ext;
     NTSTATUS           Status;
+    NDIS_STATUS        NdisStatus;
     KINTERRUPT_MODE    InterruptMode;
     BOOLEAN            ShareVector;
     BOOLEAN            WantsMsi;
-#if (NTDDI_VERSION >= NTDDI_WIN7)
-    PROCESSOR_NUMBER   Processor = {0};
-#endif
-    ULONG              ProcessorIndex;
+    ULONG              Messages;
 
     if (NdisInterruptHandle == NULL || MiniportInterruptCharacteristics == NULL)
         return NDIS_STATUS_INVALID_PARAMETER;
@@ -1143,25 +1286,6 @@ NdisMRegisterInterruptEx(
     }
     Ext->MiniportInterruptContext = MiniportInterruptContext;
 
-    /* Initialize the wrapper DPC bound to Ndis6DpcWrapper. The driver's DPC
-     * handler runs from inside this wrapper at DISPATCH_LEVEL. */
-    KeInitializeDpc(&Ext->InterruptDpc, Ndis6DpcWrapper, Ext);
-    for (ProcessorIndex = 0;
-         ProcessorIndex < (ULONG)(UCHAR)KeNumberProcessors;
-         ProcessorIndex++)
-    {
-        KeInitializeDpc(&Ext->QueuedInterruptDpcs[ProcessorIndex], Ndis6DpcWrapper, Ext);
-#if (NTDDI_VERSION >= NTDDI_WIN7)
-        Processor.Number = (UCHAR)ProcessorIndex;
-        Status = KeSetTargetProcessorDpcEx(&Ext->QueuedInterruptDpcs[ProcessorIndex], &Processor);
-        ASSERT(NT_SUCCESS(Status));
-        if (!NT_SUCCESS(Status))
-            return NDIS_STATUS_FAILURE;
-#else
-        KeSetTargetProcessorDpc(&Ext->QueuedInterruptDpcs[ProcessorIndex], (CCHAR)ProcessorIndex);
-#endif
-    }
-
     /* C1/C2: the driver asks for MSI by setting IntChars.MsiSupported.
      * Some drivers also fill MessageInterruptHandler; many (e1000e
      * included) leave it NULL and reuse the regular ISR per message.
@@ -1170,6 +1294,15 @@ NdisMRegisterInterruptEx(
      * connection on its own via FallBackServiceRoutine. */
     WantsMsi = (Ext->IntChars.MsiSupported &&
                 Ext->PhysicalDeviceObject != NULL);
+
+    /* The DPCs exist before the first interrupt can reach the wrappers */
+    Messages = WantsMsi ? Ndis6CountResourceMessages(Ext->AllocatedResources) : 0;
+    NdisStatus = Ndis6AllocateInterruptDpcs(Ext, Messages ? Messages : 1);
+    if (NdisStatus != NDIS_STATUS_SUCCESS)
+    {
+        Ndis6StopInterruptRundown(Ext);
+        return NdisStatus;
+    }
 
     if (WantsMsi)
     {
@@ -1197,6 +1330,7 @@ NdisMRegisterInterruptEx(
                 /* True MSI/MSI-X was connected — keep the table, mark
                  * the InterruptObject as the first vector's PKINTERRUPT
                  * so the legacy deregister path still works. */
+                ASSERT(Ext->MsiTable->MessageCount <= Ext->InterruptDpcMessages);
                 Ext->InterruptObject = Ext->MsiTable->MessageInfo[0].InterruptObject;
                 Ext->MsiConnected    = TRUE;
                 Ext->IntChars.InterruptType    = NDIS_CONNECT_MESSAGE_BASED;
@@ -1250,6 +1384,7 @@ NdisMRegisterInterruptEx(
          * RNDIS) never call this function — but if they do, fail loudly
          * rather than silently dropping interrupts. */
         Ndis6StopInterruptRundown(Ext);
+        Ndis6FreeInterruptDpcs(Ext);
         return NDIS_STATUS_RESOURCES;
     }
 
@@ -1286,6 +1421,7 @@ NdisMRegisterInterruptEx(
     {
         Ext->InterruptObject = NULL;
         Ndis6StopInterruptRundown(Ext);
+        Ndis6FreeInterruptDpcs(Ext);
         return NDIS_STATUS_RESOURCES;
     }
 
@@ -1341,6 +1477,8 @@ Ndis6DisconnectInterrupt(
 
     ASSERT(InterlockedCompareExchange(&Ext->InterruptRundownState, 0, 0) ==
            NDIS6_INTERRUPT_RUNDOWN_STOPPING);
+    KeFlushQueuedDpcs();
+    Ndis6FreeInterruptDpcs(Ext);
 
     if (Ext->MsiTable != NULL)
     {
@@ -1425,8 +1563,19 @@ NdisMQueueDpcEx(
         return 0;
     }
 
+    /* MessageId is ignored for a line-based interrupt */
+    if (!Ext->MsiConnected)
+        MessageId = 0;
+    if (!Ndis6ReferenceInterrupt(Ext))
+        return 0;
+    if (Ext->InterruptDpcs == NULL || MessageId >= Ext->InterruptDpcMessages)
+    {
+        Ndis6DereferenceInterrupt(Ext, TRUE);
+        return 0;
+    }
+
     for (ProcessorIndex = 0;
-         ProcessorIndex < (ULONG)(UCHAR)KeNumberProcessors;
+         ProcessorIndex < Ext->InterruptDpcProcessors;
          ProcessorIndex++)
     {
         ProcessorMask = (KAFFINITY)1 << ProcessorIndex;
@@ -1436,9 +1585,7 @@ NdisMQueueDpcEx(
             continue;
         }
 
-        if (KeInsertQueueDpc(&Ext->QueuedInterruptDpcs[ProcessorIndex],
-                             MiniportDpcContext,
-                             (PVOID)(ULONG_PTR)MessageId))
+        if (Ndis6QueueInterruptDpc(Ext, MessageId, ProcessorIndex, MiniportDpcContext))
         {
             ScheduledProcessors |= ProcessorMask;
         }
@@ -1448,6 +1595,7 @@ NdisMQueueDpcEx(
         }
     }
 
+    Ndis6DereferenceInterrupt(Ext, TRUE);
     return ScheduledProcessors;
 }
 

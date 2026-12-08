@@ -25,6 +25,7 @@ static NDIS_HANDLE NdisSgHangWorkItem;
 static LONG NdisSgHangRecorded;
 static LONG NdisSgHangWritten;
 static ULONG NdisSgHangIrql;
+static volatile LONG NdisSgDpcMessages;
 
 static
 VOID
@@ -134,6 +135,117 @@ NdisSgStartForHangCheck(
     General.IfType = IF_TYPE_ETHERNET_CSMACD;
     General.IfConnectorPresent = TRUE;
     return NdisMSetMiniportAttributes(MiniportAdapterHandle, (PNDIS_MINIPORT_ADAPTER_ATTRIBUTES)&General);
+}
+
+static
+BOOLEAN
+NTAPI
+NdisSgMessageIsr(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId,
+    _Out_ PBOOLEAN QueueDefaultInterruptDpc,
+    _Out_ PULONG TargetProcessors)
+{
+    UNREFERENCED_PARAMETER(MiniportInterruptContext);
+    UNREFERENCED_PARAMETER(MessageId);
+    *QueueDefaultInterruptDpc = FALSE;
+    *TargetProcessors = 0;
+    return FALSE;
+}
+
+static
+VOID
+NTAPI
+NdisSgMessageDpc(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ ULONG MessageId,
+    _In_ PVOID MiniportDpcContext,
+    _In_ PVOID ReceiveThrottleParameters,
+    _In_ PVOID NdisReserved2)
+{
+    UNREFERENCED_PARAMETER(MiniportInterruptContext);
+    UNREFERENCED_PARAMETER(MiniportDpcContext);
+    UNREFERENCED_PARAMETER(ReceiveThrottleParameters);
+    UNREFERENCED_PARAMETER(NdisReserved2);
+    if (MessageId < 32)
+        InterlockedOr(&NdisSgDpcMessages, 1L << MessageId);
+}
+
+static
+BOOLEAN
+NTAPI
+NdisSgLineIsr(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _Out_ PBOOLEAN QueueDefaultInterruptDpc,
+    _Out_ PULONG TargetProcessors)
+{
+    UNREFERENCED_PARAMETER(MiniportInterruptContext);
+    *QueueDefaultInterruptDpc = FALSE;
+    *TargetProcessors = 0;
+    return FALSE;
+}
+
+static
+VOID
+NTAPI
+NdisSgLineDpc(
+    _In_ NDIS_HANDLE MiniportInterruptContext,
+    _In_ PVOID MiniportDpcContext,
+    _In_ PVOID ReceiveThrottleParameters,
+    _In_ PVOID NdisReserved2)
+{
+    UNREFERENCED_PARAMETER(MiniportInterruptContext);
+    UNREFERENCED_PARAMETER(MiniportDpcContext);
+    UNREFERENCED_PARAMETER(ReceiveThrottleParameters);
+    UNREFERENCED_PARAMETER(NdisReserved2);
+}
+
+/* Two messages queue their DPC on one processor before either runs: each message has its own DPC there */
+static
+NDIS_STATUS
+NdisSgQueueMessageDpcs(
+    _In_ NDIS_HANDLE MiniportAdapterHandle)
+{
+    NDIS_MINIPORT_INTERRUPT_CHARACTERISTICS Interrupt;
+    NDIS_HANDLE InterruptHandle = NULL;
+    NDIS_STATUS Status;
+    ULONG Processor;
+    ULONG First;
+    ULONG Second;
+    KIRQL OldIrql;
+
+    RtlZeroMemory(&Interrupt, sizeof(Interrupt));
+    Interrupt.Header.Type = NDIS_OBJECT_TYPE_MINIPORT_INTERRUPT;
+    Interrupt.Header.Revision = NDIS_MINIPORT_INTERRUPT_REVISION_1;
+    Interrupt.Header.Size = NDIS_SIZEOF_MINIPORT_INTERRUPT_CHARACTERISTICS_REVISION_1;
+    Interrupt.InterruptHandler = NdisSgLineIsr;
+    Interrupt.InterruptDpcHandler = NdisSgLineDpc;
+    Interrupt.MsiSupported = TRUE;
+    Interrupt.MsiSyncWithAllMessages = FALSE;
+    Interrupt.MessageInterruptHandler = NdisSgMessageIsr;
+    Interrupt.MessageInterruptDpcHandler = NdisSgMessageDpc;
+    Status = NdisMRegisterInterruptEx(MiniportAdapterHandle, &NdisSgAdapterContext, &Interrupt, &InterruptHandle);
+    NdisSgWrite(L"MessageRegister", Status);
+    if (Status != NDIS_STATUS_SUCCESS)
+        return Status;
+    NdisSgWrite(L"MessageType", Interrupt.InterruptType);
+    NdisSgWrite(L"MessageCount", Interrupt.MessageInfoTable ? Interrupt.MessageInfoTable->MessageCount : 0);
+    if (Interrupt.InterruptType == NDIS_CONNECT_MESSAGE_BASED && Interrupt.MessageInfoTable &&
+        Interrupt.MessageInfoTable->MessageCount >= 2)
+    {
+        InterlockedExchange(&NdisSgDpcMessages, 0);
+        KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+        Processor = KeGetCurrentProcessorNumber();
+        First = NdisMQueueDpc(InterruptHandle, 0, 1UL << Processor, NULL);
+        Second = NdisMQueueDpc(InterruptHandle, 1, 1UL << Processor, NULL);
+        KeLowerIrql(OldIrql);
+        KeFlushQueuedDpcs();
+        NdisSgWrite(L"MessageFirst", First == (1UL << Processor));
+        NdisSgWrite(L"MessageSecond", Second == (1UL << Processor));
+        NdisSgWrite(L"MessageDpcs", (ULONG)InterlockedCompareExchange(&NdisSgDpcMessages, 0, 0));
+    }
+    NdisMDeregisterInterruptEx(InterruptHandle);
+    return NDIS_STATUS_SUCCESS;
 }
 
 static
@@ -314,6 +426,12 @@ NdisSgInitialize(
         return Status;
     if (HangCheck)
         return NdisSgStartForHangCheck(MiniportAdapterHandle);
+    if (NdisSgRead(L"MessageDpc"))
+    {
+        NdisSgQueueMessageDpcs(MiniportAdapterHandle);
+        NdisSgWrite(L"Done", 1);
+        return NDIS_STATUS_FAILURE;
+    }
 
     for (i = 0; i < NDISSG_MAPPING_COUNT; ++i)
     {
