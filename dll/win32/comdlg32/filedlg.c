@@ -1392,6 +1392,7 @@ static LRESULT FILEDLG95_OnWMSize(HWND hwnd, WPARAM wParam)
                             SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
                     break;
 #endif
+#ifndef __REACTOS__
                 /* not resized in windows. Since wine uses this invisible control
                  * to size the browser view it needs to be resized */
                 case IDC_SHELLSTATIC:
@@ -1400,6 +1401,7 @@ static LRESULT FILEDLG95_OnWMSize(HWND hwnd, WPARAM wParam)
                             rc.bottom - rc.top + chgy,
                             SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
                     break;
+#endif
                 case IDC_TOOLBARPLACES:
                     DeferWindowPos( hdwp, ctrl, NULL, 0, 0, rc.right - rc.left, rc.bottom - rc.top + chgy,
                                     SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
@@ -3369,8 +3371,14 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
 
         /* Check that the size of the file does not exceed buffer size.
              (Allow for extra \0 if OFN_MULTISELECT is set.) */
+#ifdef __REACTOS__
+        if(!fodInfos->ofnInfos->lpstrFile ||
+           lstrlenW(lpstrPathAndFile) < fodInfos->ofnInfos->nMaxFile -
+            ((fodInfos->ofnInfos->Flags & OFN_ALLOWMULTISELECT) ? 1 : 0))
+#else
         if(lstrlenW(lpstrPathAndFile) < fodInfos->ofnInfos->nMaxFile -
             ((fodInfos->ofnInfos->Flags & OFN_ALLOWMULTISELECT) ? 1 : 0))
+#endif
         {
 
           /* fill destination buffer */
