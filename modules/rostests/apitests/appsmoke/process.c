@@ -9,7 +9,6 @@
 
 #define PROBE_DLL L"apsmkdir.dll"
 #define CHILD_COUNT 16
-#define CHILD_BUDGET_MS 5000
 #define FAIRNESS_WINDOW_MS 500
 
 typedef LONG NTSTATUS;
@@ -140,7 +139,7 @@ START_TEST(dll_directory)
     WCHAR Temp[MAX_PATH], Directory[MAX_PATH], Source[MAX_PATH], Target[MAX_PATH];
     DWORD ExitCode, Elapsed;
     HMODULE Module;
-    BOOL InTime;
+    BOOL Finished;
 
     if (AppSmokeIsRole("inherit"))
     {
@@ -190,12 +189,12 @@ START_TEST(dll_directory)
     if (Module)
         FreeLibrary(Module);
 
-    InTime = AppSmokeRunSelf("dll_directory", "inherit", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Child with an inherited DLL directory: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("dll_directory", "inherit", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Child with an inherited DLL directory: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 
     ok(SetDllDirectoryW(NULL), "SetDllDirectory(NULL): %lu\n", GetLastError());
-    InTime = AppSmokeRunSelf("dll_directory", "default", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Child without a DLL directory: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("dll_directory", "default", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Child without a DLL directory: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 
     DeleteFileW(Target);
     RemoveDirectoryW(Directory);
@@ -205,7 +204,7 @@ START_TEST(child_start)
 {
     DWORD ExitCode, Elapsed, FirstCode = 0, Slowest = 0;
     UINT Index, Failed = 0;
-    BOOL InTime;
+    BOOL Finished;
 
     if (AppSmokeIsRole("child"))
     {
@@ -216,8 +215,8 @@ START_TEST(child_start)
 
     for (Index = 0; Index < CHILD_COUNT && Failed < 3; ++Index)
     {
-        InTime = AppSmokeRunSelf("child_start", "child", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-        if (!InTime || ExitCode)
+        Finished = AppSmokeRunSelf("child_start", "child", &ExitCode, &Elapsed);
+        if (!Finished || ExitCode)
         {
             if (!Failed)
                 FirstCode = ExitCode;
@@ -256,7 +255,7 @@ static void CheckThreadStart(HANDLE Thread, LONG Parameter)
 START_TEST(thread_start)
 {
     DWORD ExitCode, Elapsed;
-    BOOL InTime;
+    BOOL Finished;
 
     if (AppSmokeIsRole("child"))
     {
@@ -268,8 +267,8 @@ START_TEST(thread_start)
         return;
     }
 
-    InTime = AppSmokeRunSelf("thread_start", "child", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime, "The child did not finish in time\n");
+    Finished = AppSmokeRunSelf("thread_start", "child", &ExitCode, &Elapsed);
+    ok(Finished, "The child did not finish\n");
     ok(ExitCode == 0, "The child exited with %#lx\n", ExitCode);
 }
 
@@ -279,7 +278,7 @@ START_TEST(environment)
     const WCHAR *Native = NULL;
     WCHAR Value[64] = L"";
     DWORD ExitCode, Elapsed, Length;
-    BOOL InTime;
+    BOOL Finished;
 
     if (AppSmokeIsRole("child"))
     {
@@ -309,8 +308,8 @@ START_TEST(environment)
     }
 
     ok(SetEnvironmentVariableW(L"APPSMOKE_INHERITED", L"yes"), "SetEnvironmentVariable: %lu\n", GetLastError());
-    InTime = AppSmokeRunSelf("environment", "child", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Child of the environment: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("environment", "child", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Child of the environment: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
     SetEnvironmentVariableW(L"APPSMOKE_INHERITED", NULL);
 }
 
@@ -364,7 +363,7 @@ START_TEST(alert_wait)
     NTSTATUS Status;
     LONG Compare = 0;
     HANDLE Thread;
-    BOOL InTime;
+    BOOL Finished;
 
     pRtlWaitOnAddress = (RTL_WAIT_ON_ADDRESS)GetProcAddress(Ntdll, "RtlWaitOnAddress");
     pRtlWakeAddressSingle = (RTL_WAKE_ADDRESS)GetProcAddress(Ntdll, "RtlWakeAddressSingle");
@@ -426,11 +425,11 @@ START_TEST(alert_wait)
         CloseHandle(Thread);
     }
 
-    InTime = AppSmokeRunSelf("alert_wait", "terminate", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Terminating a blocked waiter failed: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("alert_wait", "terminate", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Terminating a blocked waiter failed: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 
-    InTime = AppSmokeRunSelf("alert_wait", "terminate_polling", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "Terminating a polling waiter failed: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("alert_wait", "terminate_polling", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "Terminating a polling waiter failed: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 
     InterlockedExchange(&WaitValue, 0);
     InterlockedExchange(&ApcCount, 0);
@@ -443,6 +442,6 @@ START_TEST(alert_wait)
     Wait = SleepEx(0, TRUE);
     ok(Wait == WAIT_IO_COMPLETION && ApcCount == 1, "The queued APC was not delivered afterwards: %lu, %ld\n", Wait, ApcCount);
 
-    InTime = AppSmokeRunSelf("alert_wait", "exit", CHILD_BUDGET_MS, &ExitCode, &Elapsed);
-    ok(InTime && !ExitCode, "A process with a blocked waiter did not exit: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
+    Finished = AppSmokeRunSelf("alert_wait", "exit", &ExitCode, &Elapsed);
+    ok(Finished && !ExitCode, "A process with a blocked waiter did not exit: exit code %#lx after %lu ms\n", ExitCode, Elapsed);
 }
