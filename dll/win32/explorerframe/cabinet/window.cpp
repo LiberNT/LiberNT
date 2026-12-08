@@ -129,6 +129,7 @@ CCabinetWindow::CCabinetWindow() :
     m_hwnd(NULL),
     m_TabCount(0),
     m_ActiveTab(-1),
+    m_Styled(TRUE),
     m_TabBand(NULL),
     m_AddressBand(NULL),
     m_SearchBox(NULL),
@@ -545,19 +546,34 @@ void
 CCabinetWindow::OnCreate()
 {
     NONCLIENTMETRICSW metrics = { sizeof(metrics) };
-    SHSTOCKICONINFO icon = { sizeof(icon) };
 
     if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0))
         m_Font = CreateFontIndirectW(&metrics.lfMessageFont);
-    if (SUCCEEDED(SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | SHGSI_SMALLICON, &icon)))
-        SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon.hIcon);
-    if (SUCCEEDED(SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | SHGSI_LARGEICON, &icon)))
-        SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon.hIcon);
+    UpdateWindowIcon();
+    m_Styled = IsAppThemed();
     CreateBands();
     InitializeUserFolders();
     CreateNavigationPane();
     ExtendFrame();
     SendMessageW(m_hwnd, WM_CHANGEUISTATE, MAKEWPARAM(UIS_INITIALIZE, 0), 0);
+}
+
+void
+CCabinetWindow::UpdateWindowIcon()
+{
+    static const struct { WPARAM Kind; UINT Size; } Icons[] = { { ICON_SMALL, SHGSI_SMALLICON }, { ICON_BIG, SHGSI_LARGEICON } };
+
+    for (UINT i = 0; i < _countof(Icons); i++)
+    {
+        SHSTOCKICONINFO icon = { sizeof(icon) };
+        HICON previous;
+
+        if (FAILED(SHGetStockIconInfo(SIID_FOLDER, SHGSI_ICON | Icons[i].Size, &icon)))
+            continue;
+        previous = (HICON)SendMessageW(m_hwnd, WM_SETICON, Icons[i].Kind, (LPARAM)icon.hIcon);
+        if (previous)
+            DestroyIcon(previous);
+    }
 }
 
 void
@@ -724,6 +740,7 @@ CCabinetWindow::OnSize()
     if (!m_TabBand || !m_TabBand->Window())
         return;
     GetClientRect(m_hwnd, &client);
+    ShowWindow(m_TabBand->Window(), m_Styled ? SW_SHOWNA : SW_HIDE);
     MoveWindow(m_TabBand->Window(), 0, 0, max(0, (int)client.right - CaptionButtonsWidth() - Scale(8)), TabStripHeight(),
                TRUE);
     m_TabBand->SetShadeBottom(AddressBottom() - 1);
@@ -752,7 +769,8 @@ CCabinetWindow::OnSize()
     PlaceStatusParts();
     size = ToolbarSize(m_ViewBar);
     SetWindowPos(m_ViewBar, HWND_TOP, client.right - Scale(8) - size.cx,
-                 client.bottom - statusHeight + (statusHeight - size.cy) / 2, size.cx, size.cy, SWP_NOACTIVATE);
+                 client.bottom - statusHeight + (statusHeight - size.cy) / 2, size.cx, size.cy,
+                 SWP_NOACTIVATE | (m_Styled ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     top = CommandBottom();
     bottom = client.bottom - statusHeight;
     left = 0;
@@ -2865,8 +2883,10 @@ CCabinetWindow::OnNavigationItem(IShellItem *item, BOOL newTab)
 
     if (FAILED(SHGetIDListFromObject(item, &pidl)))
         return;
-    if (newTab)
+    if (newTab && m_Styled)
         AddTab(pidl, FALSE);
+    else if (newTab)
+        Cabinet_OpenWindow(pidl, NULL, SW_SHOWNORMAL);
     else
         Navigate(pidl);
     ILFree(pidl);
@@ -3843,7 +3863,10 @@ CCabinetWindow::ExecuteCommand(CabinetCommand command)
             PIDLIST_ABSOLUTE home = NULL;
             if (SUCCEEDED(Cabinet_GetDefaultFolder(&home)))
             {
-                AddTab(home, TRUE);
+                if (m_Styled)
+                    AddTab(home, TRUE);
+                else
+                    Cabinet_OpenWindow(home, NULL, SW_SHOWNORMAL);
                 ILFree(home);
             }
             break;
@@ -4028,10 +4051,13 @@ CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
         }
         if (control && msg->wParam == 'W')
         {
-            CloseTab(m_ActiveTab);
+            if (m_Styled)
+                CloseTab(m_ActiveTab);
+            else
+                PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
             return TRUE;
         }
-        if (control && msg->wParam == VK_TAB && m_TabCount > 1)
+        if (control && msg->wParam == VK_TAB && m_TabCount > 1 && m_Styled)
         {
             ActivateTab((m_ActiveTab + (shift ? m_TabCount - 1 : 1)) % m_TabCount);
             return TRUE;
@@ -4419,8 +4445,11 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_THEMECHANGED:
             if (m_Status)
                 SendMessageW(m_Status, WM_THEMECHANGED, 0, 0);
+            m_Styled = IsAppThemed();
+            UpdateWindowIcon();
             RefreshGlyphs();
             ExtendFrame();
+            OnSize();
             SetWindowPos(m_hwnd, NULL, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             RedrawWindow(m_hwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);

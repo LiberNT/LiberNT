@@ -34,7 +34,8 @@ enum
     TFY_REOPEN_GUARD_MS = TFY_ANIM_CLOSE_MS + 20,
     TFY_ANIM_MORPH_MS = 175,
     TFY_MORPH_HANDOFF_MS = 400,
-    TFY_FLYOUT_RADIUS = 8
+    TFY_FLYOUT_RADIUS = 8,
+    TFY_FLYOUT_GAP = 6
 };
 
 static RECT g_rcTfyMorphFrom;
@@ -294,6 +295,14 @@ TfyDrawFluent(HDC hdc, const RECT *prc, UINT nId)
 
     if (!hIcon)
         return;
+    if (!IsThemeActive() &&
+        FindResourceW(hExplorerInstance, MAKEINTRESOURCEW(nId + SHELL_TRAY_ICON_CLASSIC), (LPCWSTR)RT_GROUP_ICON))
+    {
+        hIcon = TfyFluentIcon(nId + SHELL_TRAY_ICON_CLASSIC, n);
+        if (hIcon)
+            DrawIconEx(hdc, prc->left + (cx - n) / 2, prc->top + (cy - n) / 2, hIcon, n, n, 0, NULL, DI_NORMAL);
+        return;
+    }
     StartMenu2_GetFlyoutPalette(&Pal);
     if (ShellColorIsLight(Pal.PanelBg))
     {
@@ -4889,11 +4898,11 @@ public:
         if (!hwndTray || !::GetWindowRect(hwndTray, &rcBar))
             SetRectEmpty(&rcBar);
         GetMonitorInfoW(MonitorFromRect(&rcBar, MONITOR_DEFAULTTOPRIMARY), &mi);
-        pt.x = mi.rcWork.right - Sc(12) - m_size.cx;
+        pt.x = mi.rcWork.right - Sc(TFY_FLYOUT_GAP) - m_size.cx;
         if (hwndTray && rcBar.top > (mi.rcMonitor.top + mi.rcMonitor.bottom) / 2)
-            pt.y = rcBar.top - Sc(12) - m_size.cy;
+            pt.y = rcBar.top - Sc(TFY_FLYOUT_GAP) - m_size.cy;
         else
-            pt.y = mi.rcWork.bottom - Sc(12) - m_size.cy;
+            pt.y = mi.rcWork.bottom - Sc(TFY_FLYOUT_GAP) - m_size.cy;
         m_bSlideFromRight = TRUE;
         BeginFlyoutOpen(m_hWnd, pt.x, pt.y, m_size.cx, m_size.cy, m_Pal.PanelBg, FALSE);
 
@@ -8353,7 +8362,7 @@ public:
             y += (m_nVisRows - nWlanTotal) * Sc(40);
         SetRect(&m_rcWlanArea, Sc(8), nWlanStart, m_size.cx - Sc(8), y);
         y += Sc(8) + Sc(26) + Sc(10);
-        SetRect(&m_rcLink, Sc(20), max(y - Sc(36), cyPane - Sc(58)), m_size.cx - Sc(20), max(y - Sc(10), cyPane - Sc(32)));
+        SetRect(&m_rcLink, Sc(16), max(y - Sc(36), cyPane - Sc(40)), m_size.cx - Sc(16), max(y - Sc(10), cyPane - Sc(14)));
         m_size.cy = max(y, cyPane);
         if (m_hwndEdit && m_iSel >= 0 && m_bPassMode)
         {
@@ -9164,7 +9173,7 @@ public:
             return 0;
         }
         HGDIOBJ hFontOld = SelectObject(hdcMem, m_hFontPaneTitle);
-        RECT rcTitle = { m_bBack ? m_rcBack.right + Sc(8) : Sc(26), Sc(22), m_rcRefresh.left - Sc(6), Sc(68) };
+        RECT rcTitle = { m_bBack ? m_rcBack.right + Sc(8) : Sc(16), Sc(22), m_rcRefresh.left - Sc(6), Sc(68) };
         if (m_bBack)
         {
             RECT rcArrow = { m_rcBack.left + Sc(8), m_rcBack.top + Sc(8), m_rcBack.right - Sc(8), m_rcBack.bottom - Sc(8) };
@@ -9194,7 +9203,7 @@ public:
         }
         if (m_szBanner[0])
         {
-            RECT rcBanner = { Sc(26), Sc(80), rc.right - Sc(26), Sc(100) };
+            RECT rcBanner = { Sc(16), Sc(80), rc.right - Sc(16), Sc(100) };
             SelectObject(hdcMem, m_hFontSmall);
             SetTextColor(hdcMem, m_Pal.DimText);
             DrawTextW(hdcMem, m_szBanner, -1, &rcBanner,
@@ -9348,7 +9357,7 @@ public:
         }
         else if (m_Rows.GetCount() == 0 && !m_szBanner[0])
         {
-            RECT rcNone = { Sc(26), Sc(84), rc.right - Sc(26), Sc(114) };
+            RECT rcNone = { Sc(16), Sc(84), rc.right - Sc(16), Sc(114) };
             SelectObject(hdcMem, m_hFontSmall);
             SetTextColor(hdcMem, m_Pal.DimText);
             DrawTextW(hdcMem, L"No networks found", -1, &rcNone,
@@ -9356,12 +9365,12 @@ public:
         }
         {
             int cyLink = (m_rcLink.top + m_rcLink.bottom) / 2;
-            RECT rcGear = { m_rcLink.left, cyLink - Sc(8),
-                            m_rcLink.left + Sc(16), cyLink + Sc(8) };
+            RECT rcGear = { m_rcLink.left + Sc(4), cyLink - Sc(8),
+                            m_rcLink.left + Sc(20), cyLink + Sc(8) };
             TfyDrawFluent(hdcMem, &rcGear, IDI_FLU_SETTINGS);
         }
         RECT rcLinkText = m_rcLink;
-        rcLinkText.left += Sc(22);
+        rcLinkText.left += Sc(32);
         SelectObject(hdcMem, m_hFontSmall);
         SetTextColor(hdcMem, m_iHot == TFY_NETHIT_LINK ? m_Pal.HotBorder : m_Pal.DimText);
         DrawTextW(hdcMem, L"Network & internet settings", -1, &rcLinkText,
@@ -10424,7 +10433,7 @@ TfyW11Position(HWND hwndOwner, const RECT *prcAnchor, SIZE size, BOOL bCenter, P
     MONITORINFO mi;
     RECT rcBar;
     HWND hwndRoot = GetAncestor(hwndOwner, GA_ROOT);
-    int nGap = ShellScaleForDpi(12);
+    int nGap = ShellScaleForDpi(TFY_FLYOUT_GAP);
 
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(MonitorFromRect(prcAnchor, MONITOR_DEFAULTTONEAREST), &mi);
@@ -13578,8 +13587,8 @@ public:
         }
         mi.cbSize = sizeof(mi);
         GetMonitorInfoW(MonitorFromRect(&rcCal, MONITOR_DEFAULTTONEAREST), &mi);
-        yBottom = rcCal.top - Sc(12);
-        m_cyMax = yBottom - (mi.rcMonitor.top + Sc(12));
+        yBottom = rcCal.top - Sc(TFY_FLYOUT_GAP);
+        m_cyMax = yBottom - (mi.rcMonitor.top + Sc(TFY_FLYOUT_GAP));
         if (m_cyMax < Sc(TFY_NC_HEADER) + Sc(56))
             return FALSE;
         Layout(rcCal.right - rcCal.left);

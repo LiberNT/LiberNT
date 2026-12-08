@@ -9,8 +9,8 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 STRINGTABLE
 BEGIN
-    IDS_APP_TITLE "Web Browser"
-    IDS_TITLE_FORMAT "%s - Web Browser"
+    IDS_APP_TITLE "Simple Web Browser"
+    IDS_TITLE_FORMAT "%s - Simple Web Browser"
     IDS_BACK "Back"
     IDS_FORWARD "Forward"
     IDS_RELOAD "Reload"
@@ -34,8 +34,8 @@ BEGIN
     IDS_SAVE_PAGE "&Save page as...\tCtrl+S"
     IDS_VIEW_SOURCE "View page &source\tCtrl+U"
     IDS_COPY_ADDRESS "&Copy address"
-    IDS_ABOUT "&About Web Browser"
-    IDS_ABOUT_TEXT "Web Browser\n\nShows web pages with the LiberNT web view: HTML and CSS by litehtml, JavaScript by QuickJS."
+    IDS_ABOUT "&About Simple Web Browser"
+    IDS_ABOUT_TEXT "Simple Web Browser\n\nShows web pages with the LiberNT web view: HTML and CSS by litehtml, JavaScript by QuickJS."
     IDS_WEB_PAGES "Web pages"
     IDS_SUBMIT "Submit"
     IDS_NO_SCRIPTS "This page uses scripts, which this build of the browser does not run, so parts of it may be missing."

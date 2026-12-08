@@ -30,30 +30,3 @@ HKCR
     }
   }
 }
-HKLM
-{
-  NoRemove Software
-  {
-    NoRemove Microsoft
-    {
-      NoRemove Windows
-      {
-        NoRemove CurrentVersion
-        {
-          NoRemove Explorer
-          {
-            NoRemove MyComputer
-            {
-              NoRemove NameSpace
-              {
-                ForceRemove {845B0FB2-66E0-416B-8F91-314E23F7C12D} = s 'NT Object Namespace'
-                {
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}

@@ -49,7 +49,9 @@ add_rc_deps(explorer.rc ${explorer_rc_deps}
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_1.ico
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_2.ico
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_3.ico
-    ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_mute.ico)
+    ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_mute.ico
+    ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/classic/speaker.ico
+    ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/classic/speaker_mute.ico)
 add_executable(explorer ${SOURCE} explorer.rc)
 target_link_libraries(explorer shellframe uuid wine cpprt atl_classes)
 set_module_type(explorer win32gui UNICODE)

@@ -214,6 +214,7 @@ class CStartButton
     double m_AnimTo;
     ULONGLONG m_AnimStart;
     UINT m_AnimDuration;
+    LONG m_PressTime;
 
 public:
     CStartButton()
@@ -230,7 +231,8 @@ public:
           m_AnimFrom(1.0),
           m_AnimTo(1.0),
           m_AnimStart(0),
-          m_AnimDuration(0)
+          m_AnimDuration(0),
+          m_PressTime(0)
     {
         m_Size.cx = 0;
         m_Size.cy = 0;
@@ -471,12 +473,13 @@ public:
 
         if (!m_bMaterial)
         {
-            GetParent().PostMessage(TWM_OPENSTARTMENU);
+            GetParent().PostMessage(TWM_OPENSTARTMENU, TRUE, GetMessageTime());
             return 0;
         }
 
         SetCapture();
         m_bPressed = TRUE;
+        m_PressTime = GetMessageTime();
         AnimateLogo(STARTLOGO_PRESSED_SCALE, STARTLOGO_PRESS_MS);
         return 0;
     }
@@ -506,7 +509,7 @@ public:
         EndPress();
         ReleaseCapture();
         if (PtInRect(&rc, pt))
-            GetParent().PostMessage(TWM_OPENSTARTMENU);
+            GetParent().PostMessage(TWM_OPENSTARTMENU, TRUE, m_PressTime);
         return 0;
     }
 
@@ -1174,6 +1177,8 @@ class CTrayWindow :
     TRACKMOUSEEVENT m_MouseTrackingInfo;
 
     HDPA m_ShellServices;
+    BOOL m_StartMenuDismissed;
+    LONG m_StartMenuDismissTime;
 
 public:
     CComPtr<ITrayBandSite> m_TrayBandSite;
@@ -1212,6 +1217,8 @@ public:
         m_RunFileDlgOwner(NULL),
         m_AutoHideState(NULL),
         m_ShellServices(NULL),
+        m_StartMenuDismissed(FALSE),
+        m_StartMenuDismissTime(0),
         Flags(0)
     {
         ZeroMemory(m_SecondaryTrays, sizeof(m_SecondaryTrays));
@@ -1579,6 +1586,25 @@ public:
             m_StartMenuPopup->OnSelect(MPOS_CANCELLEVEL);
         else
             StartMenu2_Hide();
+    }
+
+    VOID SelectStartMenu()
+    {
+        BOOL classic = !m_Theme;
+
+        if (classic == (m_StartMenuPopup != NULL))
+            return;
+        HideStartMenu();
+        if (m_StartMenuPopup)
+            IUnknown_SetSite(m_StartMenuPopup, NULL);
+        m_StartMenuBand.Release();
+        m_StartMenuPopup.Release();
+        if (classic)
+        {
+            m_StartMenuPopup.Attach(CreateStartMenu(this, &m_StartMenuBand,
+                                                    LoadBitmapW(hExplorerInstance, MAKEINTRESOURCEW(IDB_STARTMENU)),
+                                                    g_TaskbarSettings.sr.SmSmallIcons));
+        }
     }
 
     VOID ShowFolder(INT csidl, BOOL bExplore)
@@ -3312,6 +3338,7 @@ ChangePos:
                                            g_TaskbarSettings.sr.SmSmallIcons);
 #else
         StartMenu2_Create(this, m_hWnd);
+        SelectStartMenu();
 #endif
         TrayVolume_StartWatch();
         TrayBrightness_StartWatch();
@@ -3510,7 +3537,10 @@ ChangePos:
 
         m_Theme = OpenThemeData(m_hWnd, L"TaskBar");
         if (m_StartButton.m_hWnd)
+        {
             m_StartButton.SendMessage(WM_THEMECHANGED, 0, 0);
+            SelectStartMenu();
+        }
         /*
          * Theme changes are broadcast from another process.  A posted tray
          * relayout can therefore run before that broadcaster reaches our
@@ -4151,6 +4181,10 @@ HandleTrayContextMenu:
         if (FAILED_UNEXPECTEDLY(hr))
             return FALSE;
 
+        /* The click that dismissed the menu must not open it again */
+        if (wParam && m_StartMenuDismissed && (LONG)lParam == m_StartMenuDismissTime)
+            return TRUE;
+
         if (::IsWindowVisible(hwndStartMenu))
             HideStartMenu();
         else
@@ -4743,6 +4777,8 @@ HandleTrayContextMenu:
 
     virtual HRESULT RaiseStartButton()
     {
+        m_StartMenuDismissed = TRUE;
+        m_StartMenuDismissTime = GetMessageTime();
         m_StartButton.SendMessageW(BM_SETSTATE, FALSE, 0);
         return S_OK;
     }

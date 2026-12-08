@@ -1297,6 +1297,7 @@ public:
     SIZE m_BufferSize;
     BOOL m_bStaticValid;
     int m_nPass;
+    BOOL m_bClassic;
 
     CStartMenu2Wnd() :
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
@@ -1308,7 +1309,7 @@ public:
         m_AnimPhase(SM2A_NONE), m_AnimT0(0), m_dxSlide(0), m_dySlide(0),
         m_hwndFlyout(NULL), m_LastDismiss(0), m_WarmNext(0), m_bWarmTree(FALSE), m_uPosition(ABE_BOTTOM),
         m_bTracking(FALSE), m_bInContextMenu(FALSE),
-        m_hbmStatic(NULL), m_hbmFrame(NULL), m_bStaticValid(FALSE), m_nPass(SM2P_ALL)
+        m_hbmStatic(NULL), m_hbmFrame(NULL), m_bStaticValid(FALSE), m_nPass(SM2P_ALL), m_bClassic(FALSE)
     {
         ZeroMemory(m_Hot, sizeof(m_Hot));
         ZeroMemory(&m_ViewAnim, sizeof(m_ViewAnim));
@@ -2106,7 +2107,15 @@ public:
 
     VOID DrawRound(HDC hdc, const RECT &rc, int radius, COLORREF fill, COLORREF edge)
     {
-        ShellFillRoundRect(hdc, &rc, radius, fill, edge);
+        ShellFillRoundRect(hdc, &rc, m_bClassic ? 0 : radius, fill, edge);
+    }
+
+    VOID DrawPill(HDC hdc, RECT rc, int alpha, BOOL bPressed)
+    {
+        if (m_bClassic)
+            DrawFrameControl(hdc, &rc, DFC_BUTTON, DFCS_BUTTONPUSH | (bPressed ? DFCS_PUSHED : 0));
+        else
+            DrawRound(hdc, rc, (rc.bottom - rc.top) / 2, SM2Mix(SM2_CLR_SHUT_FILL, SM2_CLR_SHUT_HOT, alpha), SM2_CLR_SHUT_BORDER);
     }
 
     VOID DrawHighlight(HDC hdc, const RECT &rc, int alpha, COLORREF base, COLORREF fill, BOOL bBorder)
@@ -2340,6 +2349,8 @@ public:
     VOID DrawSearchBox(HDC hdc)
     {
         DrawRound(hdc, m_rcSearch, Sc(8), SM2_CLR_SEARCH_BG, SM2_CLR_SEARCH_BRD);
+        if (m_bClassic)
+            DrawEdge(hdc, &m_rcSearch, EDGE_SUNKEN, BF_RECT);
         if (m_hSearchIcon)
         {
             int n = Sc(16);
@@ -2398,8 +2409,7 @@ public:
                     UINT nLabel = row.nType == SM2R_SHUTDOWN ? IDS_SM2_SHUTDOWN :
                                   (row.nData == SM2F_LOCK ? IDS_SM2_LOCK : IDS_SM2_RESTART);
 
-                    DrawRound(hdc, rc, (rc.bottom - rc.top) / 2, SM2Mix(SM2_CLR_SHUT_FILL, SM2_CLR_SHUT_HOT, alpha),
-                              SM2_CLR_SHUT_BORDER);
+                    DrawPill(hdc, rc, alpha, (int)i == m_iPressed);
                     SetTextColor(hdc, SM2_CLR_RIGHT_TEXT);
                     DrawTextW(hdc, SM2Str(nLabel), -1, &rc,
                               DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
@@ -2407,8 +2417,7 @@ public:
                 }
                 case SM2R_SHUTARROW:
                 {
-                    DrawRound(hdc, rc, (rc.bottom - rc.top) / 2, SM2Mix(SM2_CLR_SHUT_FILL, SM2_CLR_SHUT_HOT, alpha),
-                              SM2_CLR_SHUT_BORDER);
+                    DrawPill(hdc, rc, alpha, (int)i == m_iPressed);
                     DrawTri(hdc, (rc.left + rc.right) / 2, cy, Sc(4), 0, SM2_CLR_RIGHT_TEXT);
                     break;
                 }
@@ -2490,7 +2499,11 @@ public:
         if (m_nPass != SM2P_ACTIVE)
             DrawSearchBox(hdc);
         DrawRightPanel(hdc, now);
-        if (m_nPass != SM2P_ACTIVE && !IsCompositionActive())
+        if (m_nPass != SM2P_ACTIVE && m_bClassic)
+        {
+            DrawEdge(hdc, &rcAll, EDGE_RAISED, BF_RECT);
+        }
+        else if (m_nPass != SM2P_ACTIVE && !IsCompositionActive())
         {
             HBRUSH hbrEdge = CreateSolidBrush(SM2_CLR_BORDER);
             FrameRect(hdc, &rcAll, hbrEdge);
@@ -2635,6 +2648,10 @@ public:
             return S_FALSE;
 
         m_uPosition = uPos;
+        m_bClassic = !IsAppThemed();
+        BOOL bCenter = !m_bClassic && GetAdvancedBool(L"TaskbarAl", FALSE);
+        int gap = m_bClassic ? 0 : Sc(6);
+        SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)(m_bClassic ? 0 : Sc(12)));
         SM2SelectPalette();
         RefreshLiquidMaterial();
         RebuildData();
@@ -2646,7 +2663,6 @@ public:
 
         MONITORINFO mi;
         RECT rcTray = *prcBtn;
-        BOOL bCenter = GetAdvancedBool(L"TaskbarAl", FALSE);
         mi.cbSize = sizeof(mi);
         POINT ptRef = { prcBtn->left, prcBtn->top };
         GetMonitorInfoW(MonitorFromPoint(ptRef, MONITOR_DEFAULTTONEAREST), &mi);
@@ -2658,8 +2674,8 @@ public:
         switch (uPos)
         {
             case ABE_TOP:
-                x = bCenter ? (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2 : mi.rcMonitor.left + Sc(12);
-                y = rcTray.bottom + Sc(12);
+                x = bCenter ? (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2 : mi.rcMonitor.left + gap;
+                y = rcTray.bottom + gap;
                 m_dySlide = -Sc(16);
                 break;
             case ABE_LEFT:
@@ -2673,8 +2689,8 @@ public:
                 m_dxSlide = Sc(16);
                 break;
             default:
-                x = bCenter ? (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2 : mi.rcMonitor.left + Sc(12);
-                y = rcTray.top - h - Sc(12);
+                x = bCenter ? (mi.rcMonitor.left + mi.rcMonitor.right - w) / 2 : mi.rcMonitor.left + gap;
+                y = rcTray.top - h - gap;
                 m_dySlide = Sc(16);
                 break;
         }
@@ -2682,7 +2698,7 @@ public:
         if (x + w > mi.rcMonitor.right) x = mi.rcMonitor.right - w;
         if (x < mi.rcMonitor.left) x = mi.rcMonitor.left;
         if (y + h > mi.rcMonitor.bottom) y = mi.rcMonitor.bottom - h;
-        if (y < mi.rcMonitor.top + Sc(60)) y = mi.rcMonitor.top + Sc(60);
+        if (y < mi.rcWork.top + gap) y = mi.rcWork.top + gap;
 
         m_ptFinal.x = x;
         m_ptFinal.y = y;
@@ -3421,7 +3437,6 @@ public:
         m_UserPic.Create(m_hWnd, CWindow::rcDefault, NULL);
 #endif
 
-        SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)(IsThemeActive() ? Sc(12) : 0));
         SetTimer(SM2_TIMER_WARM, 2000, NULL);
         return 0;
     }
