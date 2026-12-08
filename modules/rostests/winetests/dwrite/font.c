@@ -6228,6 +6228,8 @@ static void test_cff_cleartype_extents(IDWriteFactory3 *factory, IDWriteFontFace
 static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFace *face, BOOL curve)
 {
     static const DWRITE_MATRIX scale = {2.0f, 0.0f, 0.0f, 2.0f, 0.0f, 0.0f};
+    static const DWRITE_MATRIX scale_xy = {1.25f, 0.0f, 0.0f, 0.75f, 0.125f, -0.25f};
+    static const DWRITE_MATRIX scale_y = {1.0f, 0.0f, 0.0f, 0.5f, 0.125f, -0.25f};
     static const struct cleartype_sampling_case
     {
         UINT32 character;
@@ -6254,6 +6256,8 @@ static void test_cff_cleartype_sampling(IDWriteFactory3 *factory, IDWriteFontFac
         {0xe000, 28.16006f, 0.03125f, 0.03125f, {9, -6, 10, -5}, {43, 0, 0}, FALSE, NULL},
         {0xe000, 33.28f, 0.03125f, 0.03125f, {10, -7, 11, -6}, {155, 70, 0}, FALSE, NULL},
         {0xe000, 48.64f, 0.03125f, 0.03125f, {15, -10, 16, -9}, {0, 0, 0}, FALSE, NULL},
+        {0xe000, 11.25f, 0.0f, -0.375f, {4, -2, 5, -1}, {255, 213, 128}, FALSE, &scale_xy},
+        {0xe000, 16.0f, 0.375f, 0.375f, {5, -2, 6, -1}, {255, 170, 85}, FALSE, &scale_y},
     },
     rectangles[] =
     {
