@@ -21,6 +21,8 @@ typedef struct _OOBE_APP
     BOOL Unattended;
     BOOL Selected;
     DWORD Result;
+    ULONG LanguageCount;
+    LANGID Languages[8];
 } OOBE_APP, *POOBE_APP;
 
 typedef struct _OOBE_PROGRESS
@@ -34,6 +36,12 @@ ULONG
 LoadOobeApps(
     _Out_ POOBE_APP* Apps,
     _In_ BOOL IncludePresent);
+
+VOID
+SelectOobeAppsForLanguage(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ LANGID LangId);
 
 BOOL
 GetSystemDriveSpace(
