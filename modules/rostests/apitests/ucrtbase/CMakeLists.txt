@@ -426,6 +426,7 @@ search_lfind.c
     stdio_open_close.c
     stdio_file_management.c
     global_stream_accessors.c
+    global_mode_accessors.c
     stdio_stream_state.c
     tempname_mktemp.c
     tempname_wmktemp.c
