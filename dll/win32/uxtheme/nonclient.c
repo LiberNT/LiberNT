@@ -39,6 +39,16 @@ ThemeHasCompositedFrame(void)
     return composited;
 }
 
+static POINT
+ThemeWindowPoint(const WINDOWINFO *wi, POINT Point)
+{
+    POINT pt;
+
+    pt.x = (wi->dwExStyle & WS_EX_LAYOUTRTL) ? wi->rcWindow.right - 1 - Point.x : Point.x - wi->rcWindow.left;
+    pt.y = Point.y - wi->rcWindow.top;
+    return pt;
+}
+
 static LRESULT
 ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
 {
@@ -50,8 +60,7 @@ ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
     pwndData = ThemeGetWndData(hWnd);
     if (!pwndData)
         return HTNOWHERE;
-    pt.x = Point.x - wi->rcWindow.left;
-    pt.y = Point.y - wi->rcWindow.top;
+    pt = ThemeWindowPoint(wi, Point);
     if (PtInRect(&pwndData->rcCaptionButtons[CLOSEBUTTON], pt))
         return HTCLOSE;
     if (PtInRect(&pwndData->rcCaptionButtons[MAXBUTTON], pt))
@@ -1045,8 +1054,9 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
                 LONG Width = wi->rcWindow.right - wi->rcWindow.left;
 
                 Spans[i] = DWM_CAPTION_PACK(Width - Rect->right, Width - Rect->left);
-                State |= DWM_CAPTION_STATE_RIGHT(i);
             }
+            if (!pwndData->CaptionButtonLeft[Buttons[i]] != !!(wi->dwExStyle & WS_EX_LAYOUTRTL))
+                State |= DWM_CAPTION_STATE_RIGHT(i);
             if (htHot == HitTest[i])
                 State |= DWM_CAPTION_STATE_HOT(i);
             if (htDown == HitTest[i])
@@ -1910,7 +1920,7 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
 
                 if (pwndData)
                 {
-                    POINT pt = {Point.x - wi.rcWindow.left, Point.y - wi.rcWindow.top};
+                    POINT pt = ThemeWindowPoint(&wi, Point);
                     if (PtInRect(&pwndData->rcCaptionButtons[CLOSEBUTTON], pt))
                         return HTCLOSE;
                     if (PtInRect(&pwndData->rcCaptionButtons[MAXBUTTON], pt))
@@ -1921,7 +1931,7 @@ DefWndNCHitTest(HWND hWnd, POINT Point)
                         return HTHELP;
                 }
             }
-            if (Point.x < WindowRect.left)
+            if (ThemeWindowPoint(&wi, Point).x < WindowRect.left - wi.rcWindow.left)
                 return HTSYSMENU;
             return HTCAPTION;
         }
