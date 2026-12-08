@@ -140,6 +140,7 @@ extern void func_memset(void);
 extern void func_runtime_error_mode(void);
 extern void func_runtime_abort_behavior(void);
 extern void func_runtime_handlers(void);
+extern void func_runtime_fpreset(void);
 extern void func_runtime_fma3(void);
 extern void func_thread_begin(void);
 extern void func_thread_beginex(void);
@@ -641,6 +642,7 @@ const struct test winetest_testlist[] =
     { "runtime_error_mode", func_runtime_error_mode },
     { "runtime_abort_behavior", func_runtime_abort_behavior },
     { "runtime_handlers", func_runtime_handlers },
+    { "runtime_fpreset", func_runtime_fpreset },
     { "runtime_fma3", func_runtime_fma3 },
     { "thread_begin", func_thread_begin },
     { "thread_beginex", func_thread_beginex },
