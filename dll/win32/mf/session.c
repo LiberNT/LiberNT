@@ -1670,6 +1670,9 @@ static void session_set_rate(struct media_session *session, BOOL thin, float rat
     if (SUCCEEDED(hr))
         hr = IMFRateControl_GetRate(session->clock_rate_control, NULL, &clock_rate);
 
+    if (SUCCEEDED(hr) && session->state == SESSION_STATE_STARTED && (rate == 0.0f) != (clock_rate == 0.0f))
+        hr = MF_E_UNSUPPORTED_RATE_TRANSITION;
+
     if (SUCCEEDED(hr) && (rate != clock_rate || thin != session->presentation.thin_committed) && SUCCEEDED(hr = session_subscribe_sources(session)))
     {
         LIST_FOR_EACH_ENTRY(source, &session->presentation.sources, struct media_source, entry)
