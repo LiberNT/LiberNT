@@ -271,6 +271,7 @@ struct media_source
     WCHAR *url;
     float rate;
     BOOL thin;
+    BOOL seekable;
 
     struct winedmo_demuxer winedmo_demuxer;
     struct winedmo_stream winedmo_stream;
@@ -1318,7 +1319,7 @@ static HRESULT WINAPI media_source_GetCharacteristics(IMFMediaSource *iface, DWO
         hr = MF_E_SHUTDOWN;
     else
     {
-        *characteristics = MFMEDIASOURCE_CAN_SEEK | MFMEDIASOURCE_CAN_PAUSE;
+        *characteristics = (source->seekable ? MFMEDIASOURCE_CAN_SEEK : 0) | MFMEDIASOURCE_CAN_PAUSE;
         hr = S_OK;
     }
     LeaveCriticalSection(&source->cs);
@@ -1903,6 +1904,7 @@ static WCHAR *get_byte_stream_url(IMFByteStream *stream, const WCHAR *url)
 static HRESULT media_source_create(const WCHAR *url, IMFByteStream *stream, IMFMediaSource **out)
 {
     struct media_source *source;
+    DWORD caps;
     HRESULT hr;
 
     TRACE("url %s, stream %p, out %p\n", debugstr_w(url), stream, out);
@@ -1929,6 +1931,7 @@ static HRESULT media_source_create(const WCHAR *url, IMFByteStream *stream, IMFM
 
     source->url = get_byte_stream_url(stream, url);
     IMFByteStream_AddRef((source->stream = stream));
+    source->seekable = SUCCEEDED(IMFByteStream_GetCapabilities(stream, &caps)) && (caps & MFBYTESTREAM_IS_SEEKABLE);
 
     source->rate = 1.0f;
     InitializeCriticalSectionEx(&source->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
@@ -1994,7 +1997,6 @@ static HRESULT WINAPI byte_stream_handler_BeginCreateObject(IMFByteStreamHandler
     IMFAsyncResult *result;
     IMFMediaSource *source;
     HRESULT hr;
-    DWORD caps;
 
     TRACE("handler %p, stream %p, url %s, flags %#lx, props %p, cookie %p, callback %p, state %p\n",
             handler, stream, debugstr_w(url), flags, props, cookie, callback, state);
@@ -2006,13 +2008,7 @@ static HRESULT WINAPI byte_stream_handler_BeginCreateObject(IMFByteStreamHandler
     if (flags != MF_RESOLUTION_MEDIASOURCE)
         FIXME("Unimplemented flags %#lx\n", flags);
 
-    if (FAILED(hr = IMFByteStream_GetCapabilities(stream, &caps)))
-        return hr;
-    if (!(caps & MFBYTESTREAM_IS_SEEKABLE))
-    {
-        FIXME("Non-seekable bytestreams not supported\n");
-        return MF_E_BYTESTREAM_NOT_SEEKABLE;
-    }
+    /* FIXME: the demuxer still repositions non-seekable byte streams while probing and reading */
 
     if (FAILED(hr = media_source_create(url, stream, &source)))
         return hr;

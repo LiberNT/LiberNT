@@ -2155,7 +2155,7 @@ static HRESULT WINAPI media_engine_GetSeekable(IMFMediaEngineEx *iface, IMFMedia
         if (SUCCEEDED(hr) && !isnan(engine->duration) && engine->presentation.source)
         {
             hr = IMFMediaSource_GetCharacteristics(engine->presentation.source, &flags);
-            if (SUCCEEDED(hr) && (flags & MFBYTESTREAM_IS_SEEKABLE))
+            if (SUCCEEDED(hr) && (flags & MFMEDIASOURCE_CAN_SEEK))
                 hr = IMFMediaTimeRange_AddRange(time_range, 0.0, engine->duration);
         }
     }
