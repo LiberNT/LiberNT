@@ -57,6 +57,7 @@ list(APPEND SOURCE
     math_nan.c
     memset.c
     runtime_fma3.c
+    fpclass_classify.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
     fpclass_float_sign.c
