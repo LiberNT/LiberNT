@@ -68,6 +68,8 @@ struct asf_parser
     UINT32 read_size;
     UINT32 read_got;
     void *read_data;
+    wg_parser_read_callback read_callback;
+    void *read_callback_context;
 
     BOOL output_compressed;
     BOOL connected;
@@ -100,6 +102,15 @@ static HRESULT request_read(void *context, UINT64 offset, void *data, UINT32 siz
 
     if (!size)
         return S_OK;
+
+    if (parser->read_callback)
+    {
+        UINT32 got = 0;
+
+        if (FAILED(hr = parser->read_callback(parser->read_callback_context, offset, size, data, &got)))
+            return hr;
+        return got == size ? S_OK : E_FAIL;
+    }
 
     EnterCriticalSection(&parser->read_cs);
     while (parser->read_pending && !parser->shutdown)
@@ -136,6 +147,15 @@ static HRESULT request_read(void *context, UINT64 offset, void *data, UINT32 siz
     WakeAllConditionVariable(&parser->read_done_cond);
     LeaveCriticalSection(&parser->read_cs);
     return hr;
+}
+
+void wg_parser_set_read_callback(wg_parser_t handle, wg_parser_read_callback callback, void *context)
+{
+    struct asf_parser *parser = get_parser(handle);
+
+    assert(!parser->connected);
+    parser->read_callback = callback;
+    parser->read_callback_context = context;
 }
 
 bool wg_parser_get_next_read_offset(wg_parser_t handle, uint64_t *offset, uint32_t *size)

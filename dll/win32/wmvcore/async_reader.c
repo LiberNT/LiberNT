@@ -120,6 +120,14 @@ struct async_reader
     CONDITION_VARIABLE delivery_cv;
     struct delivery_thread delivery[MAX_DELIVERY_OUTPUTS];
 
+    HANDLE read_thread;
+    CONDITION_VARIABLE read_cv;
+    bool read_requested;
+    bool read_done;
+    bool read_exit;
+    HRESULT read_hr;
+    struct sample read_sample;
+
     bool user_clock;
     QWORD user_time;
 };
@@ -433,6 +441,83 @@ static void async_reader_stop_delivery_threads(struct async_reader *reader)
     }
 }
 
+static DWORD WINAPI async_reader_read_thread(void *arg)
+{
+    struct async_reader *reader = arg;
+    struct sample sample;
+    HRESULT hr;
+
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+
+    EnterCriticalSection(&reader->callback_cs);
+    for (;;)
+    {
+        while (!reader->read_requested && !reader->read_exit)
+            SleepConditionVariableCS(&reader->read_cv, &reader->callback_cs, INFINITE);
+        if (!reader->read_requested)
+            break;
+        assert(!reader->read_done);
+        reader->read_requested = false;
+        LeaveCriticalSection(&reader->callback_cs);
+
+        hr = IWMSyncReader2_GetNextSample(reader->reader, 0, &sample.buffer, &sample.pts,
+                &sample.duration, &sample.flags, &sample.output, &sample.stream);
+        if (hr == S_OK && FAILED(IWMSyncReader2_GetReadStreamSamples(reader->reader, sample.stream,
+                &sample.read_compressed)))
+            sample.read_compressed = FALSE;
+
+        EnterCriticalSection(&reader->callback_cs);
+        reader->read_hr = hr;
+        reader->read_sample = sample;
+        reader->read_done = true;
+        WakeAllConditionVariable(&reader->read_cv);
+    }
+    LeaveCriticalSection(&reader->callback_cs);
+
+    CoUninitialize();
+    return 0;
+}
+
+static HRESULT async_reader_read_sample(struct async_reader *reader, struct sample *sample)
+{
+    if (!reader->read_thread)
+    {
+        reader->read_exit = false;
+        if (!(reader->read_thread = CreateThread(NULL, 0, async_reader_read_thread, reader, 0, NULL)))
+        {
+            ERR("Failed to create the reading thread, error %lu.\n", GetLastError());
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    assert(!reader->read_requested);
+    assert(!reader->read_done);
+    reader->read_requested = true;
+    WakeAllConditionVariable(&reader->read_cv);
+    while (!reader->read_done)
+        SleepConditionVariableCS(&reader->read_cv, &reader->callback_cs, INFINITE);
+    reader->read_done = false;
+    *sample = reader->read_sample;
+    return reader->read_hr;
+}
+
+static void async_reader_stop_read_thread(struct async_reader *reader)
+{
+    if (!reader->read_thread)
+        return;
+
+    EnterCriticalSection(&reader->callback_cs);
+    reader->read_exit = true;
+    LeaveCriticalSection(&reader->callback_cs);
+    WakeAllConditionVariable(&reader->read_cv);
+
+    WaitForSingleObject(reader->read_thread, INFINITE);
+    CloseHandle(reader->read_thread);
+    reader->read_thread = NULL;
+    assert(!reader->read_requested);
+    assert(!reader->read_done);
+}
+
 static void callback_thread_run(struct async_reader *reader)
 {
     IWMReaderCallbackAdvanced *callback_advanced = reader->callback_advanced;
@@ -444,13 +529,7 @@ static void callback_thread_run(struct async_reader *reader)
     {
         struct sample sample;
 
-        LeaveCriticalSection(&reader->callback_cs);
-        hr = IWMSyncReader2_GetNextSample(reader->reader, 0, &sample.buffer, &sample.pts,
-                &sample.duration, &sample.flags, &sample.output, &sample.stream);
-        if (hr == S_OK && FAILED(IWMSyncReader2_GetReadStreamSamples(reader->reader, sample.stream,
-                &sample.read_compressed)))
-            sample.read_compressed = FALSE;
-        EnterCriticalSection(&reader->callback_cs);
+        hr = async_reader_read_sample(reader, &sample);
         if (hr != S_OK)
             break;
 
@@ -578,6 +657,7 @@ static void async_reader_close(struct async_reader *reader)
         reader->callback_thread = NULL;
     }
     async_reader_stop_delivery_threads(reader);
+    async_reader_stop_read_thread(reader);
 
     LIST_FOR_EACH_ENTRY_SAFE(op, next, &reader->async_ops, struct async_op, entry)
     {

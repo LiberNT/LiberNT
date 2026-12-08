@@ -679,6 +679,46 @@ static DWORD CALLBACK read_thread(void *arg)
     return 0;
 }
 
+static HRESULT wm_reader_read_data(void *context, uint64_t offset, uint32_t size, void *data, uint32_t *ret_size)
+{
+    struct wm_reader *reader = context;
+    LARGE_INTEGER large_offset;
+    ULONG read_size = 0;
+    HRESULT hr = S_OK;
+
+    *ret_size = 0;
+    if (offset >= reader->file_size)
+        return S_OK;
+    if (offset + size >= reader->file_size)
+        size = reader->file_size - offset;
+
+    large_offset.QuadPart = offset;
+    if (reader->file)
+    {
+        if (!SetFilePointerEx(reader->file, large_offset, NULL, FILE_BEGIN)
+                || !ReadFile(reader->file, data, size, &read_size, NULL))
+        {
+            ERR("Failed to read %u bytes at offset %I64u, error %lu.\n", size, offset, GetLastError());
+            return E_FAIL;
+        }
+    }
+    else
+    {
+        if (SUCCEEDED(hr = IStream_Seek(reader->source_stream, large_offset, STREAM_SEEK_SET, NULL)))
+            hr = IStream_Read(reader->source_stream, data, size, &read_size);
+        if (FAILED(hr))
+        {
+            ERR("Failed to read %u bytes at offset %I64u, hr %#lx.\n", size, offset, hr);
+            return hr;
+        }
+    }
+
+    if (read_size != size)
+        ERR("Unexpected short read: requested %u bytes, got %lu.\n", size, read_size);
+    *ret_size = read_size;
+    return S_OK;
+}
+
 static struct wm_reader *impl_from_IWMProfile3(IWMProfile3 *iface)
 {
     return CONTAINING_RECORD(iface, struct wm_reader, IWMProfile3_iface);
@@ -1496,6 +1536,7 @@ static HRESULT init_stream(struct wm_reader *reader)
 
     if (!(wg_parser = wg_parser_create(FALSE)))
         return E_OUTOFMEMORY;
+    wg_parser_set_read_callback(wg_parser, wm_reader_read_data, reader);
 
     reader->wg_parser = wg_parser;
     reader->read_thread_shutdown = false;
@@ -1623,6 +1664,7 @@ static HRESULT reinit_stream(struct wm_reader *reader, bool read_compressed)
 
     if (!(wg_parser = wg_parser_create(read_compressed)))
         return E_OUTOFMEMORY;
+    wg_parser_set_read_callback(wg_parser, wm_reader_read_data, reader);
 
     reader->wg_parser = wg_parser;
     reader->read_thread_shutdown = false;
