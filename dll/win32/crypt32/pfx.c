@@ -76,6 +76,85 @@ done:
     return prov;
 }
 
+static NCRYPT_KEY_HANDLE import_key_cng( cert_store_data_t data, DWORD flags, WCHAR **name )
+{
+    NCRYPT_PROV_HANDLE provider;
+    NCRYPT_KEY_HANDLE key = 0;
+    NCryptBuffer name_buffer;
+    NCryptBufferDesc params = { NCRYPTBUFFER_VERSION, 1, &name_buffer };
+    DWORD size, policy = (flags & CRYPT_EXPORTABLE) ? NCRYPT_ALLOW_EXPORT_FLAG : 0;
+    DWORD import_flags = NCRYPT_DO_NOT_FINALIZE_FLAG | ((flags & CRYPT_MACHINE_KEYSET) ? NCRYPT_MACHINE_KEY_FLAG : 0);
+    struct import_store_key_params key_params = { data, NULL, &size };
+    SECURITY_STATUS status;
+    void *blob;
+
+    *name = NULL;
+    if (CRYPT32_CALL( import_store_key, &key_params ) != STATUS_BUFFER_TOO_SMALL) return 0;
+    if (!(blob = CryptMemAlloc( size ))) return 0;
+    key_params.buf = blob;
+    if (CRYPT32_CALL( import_store_key, &key_params ))
+    {
+        CryptMemFree( blob );
+        return 0;
+    }
+    if (!(flags & PKCS12_NO_PERSIST_KEY))
+    {
+        if (!(*name = CRYPT32_AllocateUniqueContainerName()))
+        {
+            CryptMemFree( blob );
+            return 0;
+        }
+        name_buffer.cbBuffer = (lstrlenW( *name ) + 1) * sizeof(WCHAR);
+        name_buffer.BufferType = NCRYPTBUFFER_PKCS_KEY_NAME;
+        name_buffer.pvBuffer = *name;
+    }
+
+    status = NCryptOpenStorageProvider( &provider, MS_KEY_STORAGE_PROVIDER, 0 );
+    if (!status)
+    {
+        status = NCryptImportKey( provider, 0, LEGACY_RSAPRIVATE_BLOB, *name ? &params : NULL, &key, blob, size,
+                                  import_flags );
+        NCryptFreeObject( provider );
+    }
+    CryptMemFree( blob );
+    if (!status)
+        status = NCryptSetProperty( key, NCRYPT_EXPORT_POLICY_PROPERTY, (BYTE *)&policy, sizeof(policy), 0 );
+    if (!status)
+        status = NCryptFinalizeKey( key, 0 );
+    if (status)
+    {
+        WARN( "failed to import the key into the key storage provider %#lx\n", status );
+        if (key) NCryptFreeObject( key );
+        CryptMemFree( *name );
+        *name = NULL;
+        return 0;
+    }
+    return key;
+}
+
+static BOOL set_ncrypt_key_property( const void *ctx, NCRYPT_KEY_HANDLE key, const WCHAR *name )
+{
+    CRYPT_KEY_PROV_INFO prov_info;
+    CERT_KEY_CONTEXT key_ctx;
+
+    if (!name)
+    {
+        key_ctx.cbSize     = sizeof(key_ctx);
+        key_ctx.hNCryptKey = key;
+        key_ctx.dwKeySpec  = CERT_NCRYPT_KEY_SPEC;
+        return CertSetCertificateContextProperty( ctx, CERT_KEY_CONTEXT_PROP_ID, 0, &key_ctx );
+    }
+
+    prov_info.pwszContainerName = (WCHAR *)name;
+    prov_info.pwszProvName      = (WCHAR *)MS_KEY_STORAGE_PROVIDER;
+    prov_info.dwProvType        = 0;
+    prov_info.dwFlags           = 0;
+    prov_info.cProvParam        = 0;
+    prov_info.rgProvParam       = NULL;
+    prov_info.dwKeySpec         = 0;
+    return CertSetCertificateContextProperty( ctx, CERT_KEY_PROV_INFO_PROP_ID, 0, &prov_info );
+}
+
 static BOOL set_key_context( const void *ctx, HCRYPTPROV prov )
 {
     CERT_KEY_CONTEXT key_ctx;
@@ -147,12 +226,23 @@ static BOOL set_key_prov_info( const void *ctx, HCRYPTPROV prov )
     return ret;
 }
 
+static BOOL set_key_property( const void *ctx, HCRYPTPROV prov, NCRYPT_KEY_HANDLE ncrypt_key, const WCHAR *key_name,
+                              DWORD flags )
+{
+    if (ncrypt_key) return set_ncrypt_key_property( ctx, ncrypt_key, key_name );
+    if (!prov) return TRUE;
+    if (flags & PKCS12_NO_PERSIST_KEY) return set_key_context( ctx, prov );
+    return set_key_prov_info( ctx, prov );
+}
+
 HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *password, DWORD flags )
 {
     DWORD i = 0, size;
     unsigned int key_count = 0;
     HCERTSTORE store = NULL;
     HCRYPTPROV prov = 0;
+    NCRYPT_KEY_HANDLE ncrypt_key = 0;
+    WCHAR *key_name = NULL;
     cert_store_data_t data = 0;
     struct open_cert_store_params open_params = { pfx, password, &data, &key_count };
     struct close_cert_store_params close_params;
@@ -167,16 +257,13 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
         FIXME( "flags %08lx not supported\n", flags );
         return NULL;
     }
-    if (flags & PKCS12_ALWAYS_CNG_KSP)
-    {
-        FIXME( "flag PKCS12_ALWAYS_CNG_KSP ignored\n" );
-    }
     if (CRYPT32_CALL( open_cert_store, &open_params )) return NULL;
 
     if (key_count)
     {
-        prov = import_key( data, flags );
-        if (!prov) goto error;
+        if (flags & PKCS12_ALWAYS_CNG_KSP) ncrypt_key = import_key_cng( data, flags, &key_name );
+        else prov = import_key( data, flags );
+        if (!prov && !ncrypt_key) goto error;
     }
 
     if (!(store = CertOpenStore( CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL )))
@@ -201,23 +288,11 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
             WARN( "CertCreateContext failed %08lx\n", GetLastError() );
             goto error;
         }
-        if (prov)
+        if (!set_key_property( ctx, prov, ncrypt_key, key_name, flags ))
         {
-            if (flags & PKCS12_NO_PERSIST_KEY)
-            {
-                if (!set_key_context( ctx, prov ))
-                {
-                    WARN( "failed to set context property %08lx\n", GetLastError() );
-                    CertFreeCertificateContext( ctx );
-                    goto error;
-                }
-            }
-            else if (!set_key_prov_info( ctx, prov ))
-            {
-                WARN( "failed to set provider info property %08lx\n", GetLastError() );
-                CertFreeCertificateContext( ctx );
-                goto error;
-            }
+            WARN( "failed to set key property %08lx\n", GetLastError() );
+            CertFreeCertificateContext( ctx );
+            goto error;
         }
         if (!CertAddCertificateContextToStore( store, ctx, CERT_STORE_ADD_ALWAYS, NULL ))
         {
@@ -230,10 +305,18 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
     }
     close_params.data = data;
     CRYPT32_CALL( close_cert_store, &close_params );
+    if (key_name)
+    {
+        NCryptFreeObject( ncrypt_key );
+        CryptMemFree( key_name );
+    }
     return store;
 
 error:
     if (prov) CryptReleaseContext( prov, 0 );
+    if (ncrypt_key && key_name) NCryptDeleteKey( ncrypt_key, 0 );
+    else if (ncrypt_key) NCryptFreeObject( ncrypt_key );
+    CryptMemFree( key_name );
     CertCloseStore( store, 0 );
     close_params.data = data;
     CRYPT32_CALL( close_cert_store, &close_params );

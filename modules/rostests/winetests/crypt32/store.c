@@ -29,6 +29,7 @@
 #include <winreg.h>
 #include <winerror.h>
 #include <wincrypt.h>
+#include <ncrypt.h>
 
 #include "wine/test.h"
 
@@ -3596,6 +3597,179 @@ done:
     ;
 }
 
+static void check_cng_pfx_key(DWORD import_flags, DWORD expected_policy)
+{
+    CRYPT_DATA_BLOB pfx = { sizeof(pfxdata), (BYTE *)pfxdata };
+    BYTE buf[512];
+    CRYPT_KEY_PROV_INFO *info = (CRYPT_KEY_PROV_INFO *)buf;
+    CERT_KEY_CONTEXT keyctx;
+    HCRYPTPROV_OR_NCRYPT_KEY_HANDLE handle;
+    const CERT_CONTEXT *cert;
+    WCHAR name[256];
+    HCERTSTORE store;
+    DWORD size, spec, policy;
+    BOOL ret, free_handle;
+    SECURITY_STATUS status;
+
+    store = PFXImportCertStore( &pfx, NULL, import_flags | PKCS12_ALWAYS_CNG_KSP );
+    ok( store != NULL, "%#lx: got %lu\n", import_flags, GetLastError() );
+    if (!store) return;
+    cert = CertFindCertificateInStore( store, X509_ASN_ENCODING, 0, CERT_FIND_ANY, NULL, NULL );
+    ok( cert != NULL, "%#lx: got %08lx\n", import_flags, GetLastError() );
+    if (!cert)
+    {
+        CertCloseStore( store, 0 );
+        return;
+    }
+
+    size = sizeof(keyctx);
+    SetLastError( 0xdeadbeef );
+    ret = CertGetCertificateContextProperty( cert, CERT_KEY_CONTEXT_PROP_ID, &keyctx, &size );
+    ok( !ret && GetLastError() == CRYPT_E_NOT_FOUND, "%#lx: got %d %08lx\n", import_flags, ret, GetLastError() );
+
+    size = sizeof(buf);
+    ret = CertGetCertificateContextProperty( cert, CERT_KEY_PROV_INFO_PROP_ID, buf, &size );
+    ok( ret, "%#lx: got %08lx\n", import_flags, GetLastError() );
+    if (!ret)
+    {
+        CertFreeCertificateContext( cert );
+        CertCloseStore( store, 0 );
+        return;
+    }
+    ok( !info->dwProvType, "%#lx: got %lu\n", import_flags, info->dwProvType );
+    ok( info->pwszProvName && !wcscmp( info->pwszProvName, MS_KEY_STORAGE_PROVIDER ), "%#lx: got %s\n",
+        import_flags, wine_dbgstr_w( info->pwszProvName ) );
+    ok( info->pwszContainerName && info->pwszContainerName[0], "%#lx: got %s\n", import_flags,
+        wine_dbgstr_w( info->pwszContainerName ) );
+    ok( !info->dwKeySpec, "%#lx: got %lu\n", import_flags, info->dwKeySpec );
+    ok( !info->dwFlags, "%#lx: got %#lx\n", import_flags, info->dwFlags );
+    ok( !info->cProvParam, "%#lx: got %lu\n", import_flags, info->cProvParam );
+
+    handle = 0xdeadbeef;
+    spec = 0xdeadbeef;
+    SetLastError( 0xdeadbeef );
+    ret = CryptAcquireCertificatePrivateKey( cert, 0, NULL, &handle, &spec, &free_handle );
+    ok( !ret, "%#lx: got %d\n", import_flags, ret );
+    ok( GetLastError() == NTE_BAD_PROV_TYPE, "%#lx: got %08lx\n", import_flags, GetLastError() );
+    if (ret && free_handle) CryptReleaseContext( handle, 0 );
+
+    handle = 0;
+    spec = 0;
+    free_handle = FALSE;
+    ret = CryptAcquireCertificatePrivateKey( cert, CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG, NULL, &handle, &spec,
+                                             &free_handle );
+    ok( ret, "%#lx: got %08lx\n", import_flags, GetLastError() );
+    ok( spec == CERT_NCRYPT_KEY_SPEC, "%#lx: got %lu\n", import_flags, spec );
+    ok( free_handle, "%#lx: got %d\n", import_flags, free_handle );
+    if (ret && spec == CERT_NCRYPT_KEY_SPEC)
+    {
+        policy = 0xdeadbeef;
+        status = NCryptGetProperty( handle, NCRYPT_EXPORT_POLICY_PROPERTY, (BYTE *)&policy, sizeof(policy), &size, 0 );
+        ok( !status, "%#lx: got %#lx\n", import_flags, status );
+        ok( policy == expected_policy, "%#lx: got %#lx\n", import_flags, policy );
+
+        status = NCryptGetProperty( handle, NCRYPT_NAME_PROPERTY, (BYTE *)name, sizeof(name), &size, 0 );
+        ok( !status, "%#lx: got %#lx\n", import_flags, status );
+        ok( !status && !wcscmp( name, info->pwszContainerName ), "%#lx: got %s\n", import_flags,
+            wine_dbgstr_w( name ) );
+
+        status = NCryptDeleteKey( handle, 0 );
+        ok( !status, "%#lx: got %#lx\n", import_flags, status );
+    }
+    else if (ret && free_handle) CryptReleaseContext( handle, 0 );
+
+    CertFreeCertificateContext( cert );
+    CertCloseStore( store, 0 );
+}
+
+static void check_cng_pfx_ephemeral_key(void)
+{
+    CRYPT_DATA_BLOB pfx = { sizeof(pfxdata), (BYTE *)pfxdata };
+    BYTE buf[512];
+    CERT_KEY_CONTEXT keyctx;
+    HCRYPTPROV_OR_NCRYPT_KEY_HANDLE handle;
+    const CERT_CONTEXT *cert;
+    HCERTSTORE store;
+    DWORD size, spec, policy;
+    BOOL ret, free_handle;
+    SECURITY_STATUS status;
+
+    store = PFXImportCertStore( &pfx, NULL, CRYPT_EXPORTABLE | PKCS12_NO_PERSIST_KEY | PKCS12_ALWAYS_CNG_KSP );
+    ok( store != NULL, "got %lu\n", GetLastError() );
+    if (!store) return;
+    cert = CertFindCertificateInStore( store, X509_ASN_ENCODING, 0, CERT_FIND_ANY, NULL, NULL );
+    ok( cert != NULL, "got %08lx\n", GetLastError() );
+    if (!cert)
+    {
+        CertCloseStore( store, 0 );
+        return;
+    }
+
+    size = sizeof(buf);
+    SetLastError( 0xdeadbeef );
+    ret = CertGetCertificateContextProperty( cert, CERT_KEY_PROV_INFO_PROP_ID, buf, &size );
+    ok( !ret && GetLastError() == CRYPT_E_NOT_FOUND, "got %d %08lx\n", ret, GetLastError() );
+
+    memset( &keyctx, 0, sizeof(keyctx) );
+    size = sizeof(keyctx);
+    ret = CertGetCertificateContextProperty( cert, CERT_KEY_CONTEXT_PROP_ID, &keyctx, &size );
+    ok( ret, "got %08lx\n", GetLastError() );
+    ok( keyctx.cbSize == sizeof(keyctx), "got %lu\n", keyctx.cbSize );
+    ok( keyctx.dwKeySpec == CERT_NCRYPT_KEY_SPEC, "got %lu\n", keyctx.dwKeySpec );
+    ok( keyctx.hNCryptKey != 0, "hNCryptKey not set\n" );
+
+    handle = 0;
+    size = sizeof(handle);
+    ret = CertGetCertificateContextProperty( cert, CERT_NCRYPT_KEY_HANDLE_PROP_ID, &handle, &size );
+    ok( ret, "got %08lx\n", GetLastError() );
+    ok( handle == keyctx.hNCryptKey, "got %#Ix\n", handle );
+
+    handle = 0xdeadbeef;
+    SetLastError( 0xdeadbeef );
+    ret = CryptAcquireCertificatePrivateKey( cert, 0, NULL, &handle, &spec, &free_handle );
+    ok( !ret, "got %d\n", ret );
+    ok( GetLastError() == CRYPT_E_NO_KEY_PROPERTY, "got %08lx\n", GetLastError() );
+
+    handle = 0xdeadbeef;
+    SetLastError( 0xdeadbeef );
+    ret = CryptAcquireCertificatePrivateKey( cert, CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG, NULL, &handle, &spec,
+                                             &free_handle );
+    ok( !ret, "got %d\n", ret );
+    ok( GetLastError() == CRYPT_E_NO_KEY_PROPERTY, "got %08lx\n", GetLastError() );
+
+    handle = 0xdeadbeef;
+    SetLastError( 0xdeadbeef );
+    ret = CryptAcquireCertificatePrivateKey( cert, CRYPT_ACQUIRE_CACHE_FLAG, NULL, &handle, &spec, &free_handle );
+    ok( !ret, "got %d\n", ret );
+    ok( GetLastError() == CRYPT_E_NO_KEY_PROPERTY, "got %08lx\n", GetLastError() );
+
+    handle = 0;
+    spec = 0;
+    free_handle = TRUE;
+    ret = CryptAcquireCertificatePrivateKey( cert, CRYPT_ACQUIRE_CACHE_FLAG | CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG,
+                                             NULL, &handle, &spec, &free_handle );
+    ok( ret, "got %08lx\n", GetLastError() );
+    ok( spec == CERT_NCRYPT_KEY_SPEC, "got %lu\n", spec );
+    ok( !free_handle, "got %d\n", free_handle );
+    ok( handle == keyctx.hNCryptKey, "got %#Ix\n", handle );
+
+    policy = 0xdeadbeef;
+    status = NCryptGetProperty( keyctx.hNCryptKey, NCRYPT_EXPORT_POLICY_PROPERTY, (BYTE *)&policy, sizeof(policy),
+                                &size, 0 );
+    ok( !status, "got %#lx\n", status );
+    ok( policy == NCRYPT_ALLOW_EXPORT_FLAG, "got %#lx\n", policy );
+
+    CertFreeCertificateContext( cert );
+    CertCloseStore( store, 0 );
+}
+
+static void test_PFXImportCertStore_cng(void)
+{
+    check_cng_pfx_key( CRYPT_EXPORTABLE, NCRYPT_ALLOW_EXPORT_FLAG );
+    check_cng_pfx_key( 0, 0 );
+    check_cng_pfx_ephemeral_key();
+}
+
 static void test_PFXImportCertStore_sha256_signing(void)
 {
     CRYPT_DATA_BLOB pfx = { sizeof(pfxdata), (BYTE *)pfxdata };
@@ -3876,6 +4050,7 @@ START_TEST(store)
     test_I_UpdateStore();
     test_PFXImportCertStore();
     test_PFXImportCertStore_unique_containers();
+    test_PFXImportCertStore_cng();
     test_PFXImportCertStore_sha256_signing();
     test_PFXExportCertStoreEx();
     test_CryptQueryObject();

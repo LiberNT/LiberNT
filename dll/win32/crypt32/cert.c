@@ -28,6 +28,7 @@
 #include "wincrypt.h"
 #include "snmp.h"
 #include "bcrypt.h"
+#include "ncrypt.h"
 #include "winnls.h"
 #include "rpc.h"
 #include "wine/debug.h"
@@ -1034,6 +1035,40 @@ BOOL WINAPI CertSetCertificateContextProperty(PCCERT_CONTEXT pCertContext,
  * the certificate if info is NULL.  The acquired provider is returned in
  * *phCryptProv, and the key spec for the provider is returned in *pdwKeySpec.
  */
+#define CRYPT_ACQUIRE_NCRYPT_KEY_FLAGS (CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG | \
+ CRYPT_ACQUIRE_PREFER_NCRYPT_KEY_FLAG | CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG)
+
+static BOOL CRYPT_AcquireNCryptKeyFromProvInfo(DWORD dwFlags,
+ const CRYPT_KEY_PROV_INFO *info, HCRYPTPROV_OR_NCRYPT_KEY_HANDLE *phKey)
+{
+    DWORD flags = (dwFlags & CRYPT_ACQUIRE_SILENT_FLAG) ? NCRYPT_SILENT_FLAG : 0;
+    NCRYPT_PROV_HANDLE provider;
+    NCRYPT_KEY_HANDLE key = 0;
+    SECURITY_STATUS status;
+
+    if (!(dwFlags & CRYPT_ACQUIRE_NCRYPT_KEY_FLAGS))
+    {
+        SetLastError(NTE_BAD_PROV_TYPE);
+        return FALSE;
+    }
+    status = NCryptOpenStorageProvider(&provider, info->pwszProvName, 0);
+    if (!status)
+    {
+        status = NCryptOpenKey(provider, &key, info->pwszContainerName, info->dwKeySpec, flags);
+        if (status)
+            status = NCryptOpenKey(provider, &key, info->pwszContainerName, info->dwKeySpec,
+             flags | NCRYPT_MACHINE_KEY_FLAG);
+        NCryptFreeObject(provider);
+    }
+    if (status)
+    {
+        SetLastError(status);
+        return FALSE;
+    }
+    *phKey = key;
+    return TRUE;
+}
+
 static BOOL CRYPT_AcquirePrivateKeyFromProvInfo(PCCERT_CONTEXT pCert, DWORD dwFlags,
  PCRYPT_KEY_PROV_INFO info, HCRYPTPROV *phCryptProv, DWORD *pdwKeySpec)
 {
@@ -1062,7 +1097,13 @@ static BOOL CRYPT_AcquirePrivateKeyFromProvInfo(PCCERT_CONTEXT pCert, DWORD dwFl
         else
             SetLastError(CRYPT_E_NO_KEY_PROPERTY);
     }
-    if (ret)
+    if (ret && !info->dwProvType)
+    {
+        ret = CRYPT_AcquireNCryptKeyFromProvInfo(dwFlags, info, phCryptProv);
+        if (ret)
+            *pdwKeySpec = CERT_NCRYPT_KEY_SPEC;
+    }
+    else if (ret)
     {
         ret = CryptAcquireContextW(phCryptProv, info->pwszContainerName, info->pwszProvName, info->dwProvType, flags);
         if (!ret)
@@ -1153,6 +1194,9 @@ BOOL WINAPI CryptAcquireCertificatePrivateKey(PCCERT_CONTEXT pCert,
         size = sizeof(keyContext);
         ret = CertGetCertificateContextProperty(pCert, CERT_KEY_CONTEXT_PROP_ID,
          &keyContext, &size);
+        if (ret && keyContext.dwKeySpec == CERT_NCRYPT_KEY_SPEC &&
+            !(dwFlags & CRYPT_ACQUIRE_NCRYPT_KEY_FLAGS))
+            ret = FALSE;
         if (ret)
         {
             *phCryptProv = keyContext.hCryptProv;
