@@ -72,7 +72,7 @@ LoadShimDriver(VOID)
     WCHAR DriverPath[MAX_PATH];
     DWORD Error = ERROR_SUCCESS;
 
-    ScmHandle = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    ScmHandle = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
     if (ScmHandle == NULL)
     {
         return GetLastError();
