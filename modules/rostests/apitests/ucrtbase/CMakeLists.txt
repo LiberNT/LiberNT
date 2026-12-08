@@ -325,6 +325,7 @@ search_lfind.c
     difftime64.c
     time_mktime64.c
     time_mktime_zone.c
+    time_mktime32_invalid.c
     time_format.c
     trunc.c
     _wcreate_locale.c
