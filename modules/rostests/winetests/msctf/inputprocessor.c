@@ -79,6 +79,8 @@ static unsigned key_callbacks[4];
 enum external_edit_kind { EXTERNAL_EDIT_NONE, EXTERNAL_EDIT_TEXT, EXTERNAL_EDIT_SELECTION };
 static enum external_edit_kind check_external_edit;
 static LONG acp_lock_depth;
+static BOOL acp_defer_lock;
+static unsigned acp_deferred_locks;
 static INT  test_ACP_AdviseSink = SINK_UNEXPECTED;
 static INT  test_ACP_UnadviseSink = SINK_UNEXPECTED;
 static INT  test_ACP_RequestLock = SINK_UNEXPECTED;
@@ -278,6 +280,12 @@ static HRESULT WINAPI TextStoreACP_RequestLock(ITextStoreACP *iface,
 {
     if (winetest_debug > 1) trace("ITextStoreACP::RequestLock(flags %#lx)\n", flags);
     sink_fire_ok(&test_ACP_RequestLock,"TextStoreACP_RequestLock");
+    if (acp_defer_lock)
+    {
+        ++acp_deferred_locks;
+        *session_hr = TS_S_ASYNC;
+        return S_OK;
+    }
     ++acp_lock_depth;
     *session_hr = ITextStoreACPSink_OnLockGranted(ACPSink, flags);
     --acp_lock_depth;
@@ -2271,6 +2279,7 @@ static HRESULT EditSession_Constructor(ITfEditSession **ppOut)
 
 static LONG layout_refs = 1;
 static unsigned layout_calls;
+static TfLayoutCode layout_codes[4];
 static HRESULT WINAPI layout_QueryInterface(ITfTextLayoutSink *iface, REFIID iid, void **out)
 {
     *out = NULL;
@@ -2286,6 +2295,7 @@ static HRESULT WINAPI layout_Changed(ITfTextLayoutSink *iface, ITfContext *conte
     HWND window = NULL;
     RECT rect = {0};
     HRESULT hr;
+    if (layout_calls < ARRAY_SIZE(layout_codes)) layout_codes[layout_calls] = code;
     ++layout_calls;
     ok(acp_lock_depth == 1, "layout sink outside the read lock: %ld\n", acp_lock_depth);
     ok(context && view, "missing layout objects\n");
@@ -2367,6 +2377,33 @@ static void test_TStoApplicationText(void)
             hr = ITextStoreACPSink_OnLayoutChange(ACPSink, TS_LC_CHANGE, 19);
             ok(hr == S_OK && layout_calls == 1, "layout event: %lx/%u\n", hr, layout_calls);
             sink_check_ok(&test_ACP_RequestLock, "layout lock");
+            layout_calls = 0;
+            test_ACP_RequestLock = SINK_EXPECTED;
+            hr = ITextStoreACPSink_OnLayoutChange(ACPSink, TS_LC_CREATE, 19);
+            ok(hr == S_OK && layout_calls == 1 && layout_codes[0] == TF_LC_CHANGE, "create layout event: %lx/%u/%d\n", hr, layout_calls, layout_codes[0]);
+            sink_check_ok(&test_ACP_RequestLock, "create layout lock");
+            layout_calls = 0;
+            acp_defer_lock = TRUE;
+            test_ACP_RequestLock = SINK_EXPECTED | (2 << 16);
+            hr = ITextStoreACPSink_OnLayoutChange(ACPSink, TS_LC_CREATE, 19);
+            ok(hr == S_OK, "first deferred layout event: %lx\n", hr);
+            hr = ITextStoreACPSink_OnLayoutChange(ACPSink, TS_LC_CHANGE, 19);
+            ok(hr == S_OK, "second deferred layout event: %lx\n", hr);
+            acp_defer_lock = FALSE;
+            sink_check_ok(&test_ACP_RequestLock, "deferred layout locks");
+            ok(acp_deferred_locks == 2 && layout_calls == 0, "deferred layout: %u/%u\n", acp_deferred_locks, layout_calls);
+            ++acp_lock_depth;
+            hr = ITextStoreACPSink_OnLockGranted(ACPSink, TS_LF_READ);
+            ok(hr == S_OK && layout_calls == 1 && layout_codes[0] == TF_LC_CHANGE, "first layout grant: %lx/%u/%d\n", hr, layout_calls, layout_codes[0]);
+            hr = ITextStoreACPSink_OnLockGranted(ACPSink, TS_LF_READ);
+            ok(hr == S_OK && layout_calls == 1, "second layout grant: %lx/%u\n", hr, layout_calls);
+            --acp_lock_depth;
+            acp_deferred_locks = 0;
+            layout_calls = 0;
+            test_ACP_RequestLock = SINK_EXPECTED;
+            hr = ITextStoreACPSink_OnLayoutChange(ACPSink, TS_LC_DESTROY, 19);
+            ok(hr == S_OK && layout_calls == 1 && layout_codes[0] == TF_LC_CHANGE, "destroy layout event: %lx/%u/%d\n", hr, layout_calls, layout_codes[0]);
+            sink_check_ok(&test_ACP_RequestLock, "destroy layout lock");
             ITfSource_UnadviseSink(source, layout_cookie);
         }
         hr = ITfContext_GetActiveView(cxt, &view);
@@ -2739,7 +2776,7 @@ static DWORD WINAPI test_MultiThreadApartment_Thread(void *param) {
     ok(SUCCEEDED(hr), "Failed to initialize multi-threaded apartment\n");
 
     hr = CoCreateInstance(&CLSID_TF_ThreadMgr, NULL, CLSCTX_INPROC_SERVER, &IID_ITfThreadMgrEx, (LPVOID *)&thmgr);
-    ok(SUCCEEDED(hr), "Failed to create ITfThreadMgrEx instance\n");
+    ok(SUCCEEDED(hr), "Failed to create ITfThreadMgrEx instance: %#lx\n", hr);
 #ifdef __REACTOS__
     if (FAILED(hr)) goto err_out;
 #endif

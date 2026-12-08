@@ -257,7 +257,6 @@ protected:
     LONG m_changeStart, m_changeEnd;
     ULONG m_editTransactions;
     BOOL m_layoutChanged;
-    TfLayoutCode m_layoutCode;
     TsViewCookie m_layoutView;
     struct list m_ranges;
 
@@ -317,7 +316,6 @@ CContext::CContext()
     , m_changeEnd(0)
     , m_editTransactions(0)
     , m_layoutChanged(FALSE)
-    , m_layoutCode(TF_LC_CHANGE)
     , m_layoutView(0)
 {
     ZeroMemory(&m_documentStatus, sizeof(m_documentStatus));
@@ -1250,24 +1248,15 @@ STDMETHODIMP CContext::OnLayoutChange(
     _In_ TsLayoutCode lcode,
     _In_ TsViewCookie vcView)
 {
-    TfLayoutCode code;
-    switch (lcode)
-    {
-        case TS_LC_CREATE: code = TF_LC_CREATE; break;
-        case TS_LC_CHANGE: code = TF_LC_CHANGE; break;
-        case TS_LC_DESTROY: code = TF_LC_DESTROY; break;
-        default: return E_INVALIDARG;
-    }
+    if (lcode != TS_LC_CREATE && lcode != TS_LC_CHANGE && lcode != TS_LC_DESTROY) return E_INVALIDARG;
     if (!m_pITextStoreACP) return E_UNEXPECTED;
     if (list_empty(&m_pTextLayoutSink)) return S_OK;
-    /* FIXME: a second layout change before the read lock is granted replaces the first */
     m_layoutChanged = TRUE;
-    m_layoutCode = code;
     m_layoutView = vcView;
     if (m_lockFlags || m_currentEditSession) return S_OK;
     HRESULT session;
     HRESULT hr = m_pITextStoreACP->RequestLock(TS_LF_READ, &session);
-    return FAILED(hr) ? hr : session;
+    return FAILED(hr) ? hr : S_OK;
 }
 
 HRESULT CContext::NotifyLayout()
@@ -1282,7 +1271,7 @@ HRESULT CContext::NotifyLayout()
     ITfContextView *view = new(cicNoThrow) CContextView(this, m_pITextStoreACP, m_layoutView);
     if (!view) return E_OUTOFMEMORY;
     for (ULONG i = 0; i < sinks.Count(); ++i)
-        static_cast<ITfTextLayoutSink *>(sinks[i])->OnLayoutChange(this, m_layoutCode, view);
+        static_cast<ITfTextLayoutSink *>(sinks[i])->OnLayoutChange(this, TF_LC_CHANGE, view);
     view->Release();
     return S_OK;
 }
