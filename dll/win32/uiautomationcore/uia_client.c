@@ -23,6 +23,9 @@
 WINE_DEFAULT_DEBUG_CHANNEL(uiautomation);
 
 static const struct UiaCondition UiaFalseCondition = { ConditionType_False };
+#ifdef __REACTOS__
+static const struct UiaCondition UiaTrueCondition = { ConditionType_True };
+#endif
 
 struct uia_node_array {
     HUIANODE *nodes;
@@ -3593,6 +3596,83 @@ static HRESULT uia_node_normalize(HUIANODE huianode, struct UiaCondition *cond, 
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT uia_combine_cache_requests(SAFEARRAY **reqs, int count, int columns, SAFEARRAY **out_req);
+
+static HRESULT uia_get_children_cache(HUIANODE huianode, struct UiaCacheRequest *cache_req, SAFEARRAY **out_req,
+        BSTR *tree_struct)
+{
+    struct uia_node *node = unsafe_impl_from_IWineUiaNode((IWineUiaNode *)huianode);
+    struct UiaCacheRequest elem_req = *cache_req;
+    struct uia_node_array nodes = { 0 };
+    SAFEARRAY **reqs = NULL;
+    HUIANODE child = NULL;
+    BOOL root_found = TRUE;
+    int i, cur_depth = 0;
+    BSTR str = NULL;
+    HRESULT hr;
+
+    assert(cache_req->Scope == TreeScope_Children);
+
+    hr = navigate_uia_node(node, NavigateDirection_FirstChild, &child);
+    if (SUCCEEDED(hr) && child)
+        hr = traverse_uia_node_tree(child, cache_req->pViewCondition, (struct UiaCondition *)&UiaTrueCondition,
+                (struct UiaCondition *)&UiaFalseCondition, (struct UiaCondition *)&UiaFalseCondition,
+                TreeTraversalOptions_Default, FALSE, FALSE, &root_found, 0, &cur_depth, &nodes);
+    if (FAILED(hr))
+        goto exit;
+
+    if (!nodes.node_count)
+    {
+        /* FIXME: the tree structure returned for an element without children is not known */
+        *tree_struct = SysAllocString(L"");
+        hr = *tree_struct ? S_OK : E_OUTOFMEMORY;
+        goto exit;
+    }
+
+    if (!(reqs = calloc(nodes.node_count, sizeof(*reqs))) || !(str = SysAllocString(L"(")))
+    {
+        hr = E_OUTOFMEMORY;
+        goto exit;
+    }
+
+    elem_req.Scope = TreeScope_Element;
+    for (i = 0; i < nodes.node_count; i++)
+    {
+        BSTR elem_struct = NULL;
+
+        hr = UiaGetUpdatedCache(nodes.nodes[i], &elem_req, NormalizeState_None, NULL, &reqs[i], &elem_struct);
+        if (SUCCEEDED(hr))
+            hr = bstrcat_realloc(&str, elem_struct);
+        SysFreeString(elem_struct);
+        if (FAILED(hr))
+            goto exit;
+    }
+
+    hr = bstrcat_realloc(&str, L")");
+    if (FAILED(hr))
+        goto exit;
+
+    hr = uia_combine_cache_requests(reqs, nodes.node_count, 1 + cache_req->cProperties + cache_req->cPatterns, out_req);
+    if (FAILED(hr))
+        goto exit;
+
+    *tree_struct = str;
+    str = NULL;
+
+exit:
+    if (reqs)
+    {
+        for (i = 0; i < nodes.node_count; i++)
+            SafeArrayDestroy(reqs[i]);
+        free(reqs);
+    }
+    SysFreeString(str);
+    clear_node_array(&nodes);
+    return hr;
+}
+#endif
+
 /***********************************************************************
  *          UiaGetUpdatedCache (uiautomationcore.@)
  */
@@ -3617,7 +3697,11 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
     *tree_struct = NULL;
     *out_req = NULL;
 
+#ifdef __REACTOS__
+    if (cache_req->Scope != TreeScope_Element && cache_req->Scope != TreeScope_Children)
+#else
     if (cache_req->Scope != TreeScope_Element)
+#endif
     {
         FIXME("Unsupported cache request scope %#x\n", cache_req->Scope);
         return E_NOTIMPL;
@@ -3663,6 +3747,15 @@ HRESULT WINAPI UiaGetUpdatedCache(HUIANODE huianode, struct UiaCacheRequest *cac
         *tree_struct = SysAllocString(L"");
         return S_OK;
     }
+
+#ifdef __REACTOS__
+    if (cache_req->Scope == TreeScope_Children)
+    {
+        hr = uia_get_children_cache(ret_node, cache_req, out_req, tree_struct);
+        UiaNodeRelease(ret_node);
+        return hr;
+    }
+#endif
 
     sabound[0].cElements = 1;
     sabound[1].cElements = 1 + cache_req->cProperties;
@@ -3774,6 +3867,9 @@ static HRESULT uia_cache_request_combine(SAFEARRAY **reqs, int reqs_count, SAFEA
                 idx[0] = x + cur_offset;
                 idx[1] = y;
                 hr = SafeArrayPutElement(out_req, idx, &v);
+#ifdef __REACTOS__
+                VariantClear(&v);
+#endif
                 if (FAILED(hr))
                     return hr;
             }
@@ -3784,6 +3880,48 @@ static HRESULT uia_cache_request_combine(SAFEARRAY **reqs, int reqs_count, SAFEA
 
     return S_OK;
 }
+
+#ifdef __REACTOS__
+static HRESULT uia_combine_cache_requests(SAFEARRAY **reqs, int count, int columns, SAFEARRAY **out_req)
+{
+    SAFEARRAYBOUND sabound[2];
+    LONG lbound, elems;
+    SAFEARRAY *sa;
+    HRESULT hr;
+    int i;
+
+    *out_req = NULL;
+    sabound[0].lLbound = sabound[1].lLbound = 0;
+    sabound[0].cElements = 0;
+    sabound[1].cElements = columns;
+    for (i = 0; i < count; i++)
+    {
+        if (!reqs[i])
+            continue;
+
+        hr = get_safearray_dim_bounds(reqs[i], 1, &lbound, &elems);
+        if (FAILED(hr))
+            return hr;
+        sabound[0].cElements += elems;
+    }
+
+    if (!sabound[0].cElements)
+        return S_OK;
+
+    if (!(sa = SafeArrayCreate(VT_VARIANT, 2, sabound)))
+        return E_OUTOFMEMORY;
+
+    hr = uia_cache_request_combine(reqs, count, sa);
+    if (FAILED(hr))
+    {
+        SafeArrayDestroy(sa);
+        return hr;
+    }
+
+    *out_req = sa;
+    return S_OK;
+}
+#endif
 
 /***********************************************************************
  *          UiaFind (uiautomationcore.@)
