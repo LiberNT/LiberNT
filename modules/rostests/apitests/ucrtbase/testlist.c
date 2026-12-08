@@ -110,6 +110,7 @@ extern void func_math_nan(void);
 extern void func_memset(void);
 extern void func_runtime_fma3(void);
 extern void func_fpclass_classify(void);
+extern void func_fpclass_finite(void);
 extern void func_fphelpers_classify(void);
 extern void func_fphelpers_sign(void);
 extern void func_fphelpers_float_sign(void);
@@ -551,6 +552,7 @@ const struct test winetest_testlist[] =
     { "memset", func_memset },
     { "runtime_fma3", func_runtime_fma3 },
     { "fpclass_classify", func_fpclass_classify },
+    { "fpclass_finite", func_fpclass_finite },
     { "fphelpers_classify", func_fphelpers_classify },
     { "fphelpers_sign", func_fphelpers_sign },
     { "fphelpers_float_sign", func_fphelpers_float_sign },
