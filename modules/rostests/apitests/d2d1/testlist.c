@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_BitmapCost(void);
 extern void func_BitmapSourceEffect(void);
 extern void func_BuiltinEffects(void);
 extern void func_ColorContext(void);
@@ -19,6 +20,7 @@ extern void func_TextAtlas(void);
 
 const struct test winetest_testlist[] =
 {
+    { "BitmapCost", func_BitmapCost },
     { "BitmapSourceEffect", func_BitmapSourceEffect },
     { "BuiltinEffects", func_BuiltinEffects },
     { "ColorContext", func_ColorContext },
