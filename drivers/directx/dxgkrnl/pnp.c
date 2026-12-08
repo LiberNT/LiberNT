@@ -1521,40 +1521,6 @@ DxgkpCallDisplayDetectControl(
     return Status;
 }
 
-BOOLEAN
-DxgkPnpHasConnectedVideoOutput(
-    _In_ PDXGKRNL_ADAPTER Adapter)
-{
-    PDXGK_CHILD_DESCRIPTOR Children;
-    BOOLEAN ConnectionKnown;
-    BOOLEAN Connected = FALSE;
-    BOOLEAN HaveDescriptors;
-    KIRQL OldIrql;
-    ULONG Count = Adapter->NumberOfChildren;
-    ULONG Index;
-
-    PAGED_CODE();
-    ASSERT(Adapter->State == DxgkAdapterStateStarting);
-    if (Count == 0 || Count >= MAXULONG / sizeof(*Children))
-        return FALSE;
-    Children = ExAllocatePoolWithTag(PagedPool, Count * sizeof(*Children), TAG_DXGK_RESOURCES);
-    if (Children == NULL)
-        return FALSE;
-    KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
-    HaveDescriptors = Adapter->ChildDescriptors != NULL;
-    if (HaveDescriptors)
-        RtlCopyMemory(Children, Adapter->ChildDescriptors, Count * sizeof(*Children));
-    KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-    for (Index = 0; HaveDescriptors && !Connected && Index < Count; ++Index)
-    {
-        if (!NT_SUCCESS(DxgkpQueryChildConnectionForEnumeration(Adapter, &Children[Index], &ConnectionKnown, &Connected)))
-            break;
-        Connected = ConnectionKnown && Connected;
-    }
-    ExFreePoolWithTag(Children, TAG_DXGK_RESOURCES);
-    return Connected;
-}
-
 NTSTATUS
 DxgkPnpEnableHotPlugDetection(
     _In_ PDXGKRNL_ADAPTER Adapter)

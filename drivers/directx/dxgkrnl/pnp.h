@@ -182,10 +182,6 @@ NTSTATUS
 DxgkPnpCacheInitialChildRelations(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-BOOLEAN
-DxgkPnpHasConnectedVideoOutput(
-    _In_ PDXGKRNL_ADAPTER Adapter);
-
 NTSTATUS
 DxgkPnpEnableHotPlugDetection(
     _In_ PDXGKRNL_ADAPTER Adapter);
