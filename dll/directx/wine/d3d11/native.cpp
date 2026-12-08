@@ -9162,14 +9162,17 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
             texture->Release();
         }
     }
-    /* Single buffering needs an immutable publication; composition also
+    /* Single buffering and the bit-block transfer model, which copies each
+     * presented frame, need an immutable publication; composition also
      * needs retained history for damage across rotating back buffers. */
     D3D11_TEXTURE2D_DESC transport_desc = texture_desc;
     transport_desc.Format = new_publish_format;
     if (NativeFormatFamily(new_publish_format) != NativeFormatFamily(requested.Format))
         transport_desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
+    bool blt_model = requested.SwapEffect == DXGI_SWAP_EFFECT_DISCARD || requested.SwapEffect == DXGI_SWAP_EFFECT_SEQUENTIAL;
     for (UINT i = 0; SUCCEEDED(hr) && !primary
-            && (requested.BufferCount == 1 || composition || multisampled || new_publish_format != requested.Format) && i < 3; ++i)
+            && (requested.BufferCount == 1 || blt_model || composition || multisampled
+                || new_publish_format != requested.Format) && i < 3; ++i)
     {
         ID3D11Texture2D *texture = NULL;
         hr = device->CreateTexture(&transport_desc, NULL, &texture, true);
