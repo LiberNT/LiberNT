@@ -190,7 +190,7 @@ endif()
 
 # Debugging
 if(NOT (_PREFAST_ OR _VS_ANALYZE_))
-    add_compile_options($<$<CONFIG:Debug>:/Zi>)
+    add_compile_options($<$<CONFIG:Debug>:/Z7>)
 endif()
 add_compile_definitions($<$<CONFIG:Release>:NDEBUG=>)
 
