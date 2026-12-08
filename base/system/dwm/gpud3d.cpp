@@ -975,7 +975,8 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
         return FALSE;
     const HMONITOR Monitor = MonitorFromWindow(State.Window, MONITOR_DEFAULTTOPRIMARY);
     BOOL Success = FALSE;
-    for (ULONG Pass = 0; Pass < 3 && !Success; ++Pass)
+    BOOL SkippedOwner = FALSE;
+    for (ULONG Pass = 0; Pass < 4 && !Success; ++Pass)
     {
         for (ULONG Index = 0; !Success; ++Index)
         {
@@ -991,9 +992,13 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
             BOOL OwnsOutput = FALSE;
             if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
                 (Pass < 2 ? !IsSoftware : IsSoftware) &&
+                (Pass != 3 || SkippedOwner) &&
                 HasNativeDriver(Desc.AdapterLuid))
             {
-                for (ULONG OutputIndex = 0; ; ++OutputIndex)
+                /* A software adapter composes for an output listed under a skipped adapter. */
+                if (Pass == 3)
+                    OwnsOutput = TRUE;
+                for (ULONG OutputIndex = 0; !OwnsOutput; ++OutputIndex)
                 {
                     IDXGIOutput *Output = NULL;
                     if (Adapter->EnumOutputs(OutputIndex, &Output) != S_OK)
@@ -1005,6 +1010,12 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                     Release(Output);
                     if (OwnsOutput)
                         break;
+                }
+                /* FIXME: an adapter with dedicated memory needs a GPU copy into a CPU-visible surface to scan out on another adapter; the frame is composed in software instead */
+                if (OwnsOutput && Pass == 1 && Desc.DedicatedVideoMemory != 0)
+                {
+                    OwnsOutput = FALSE;
+                    SkippedOwner = TRUE;
                 }
             }
             if (OwnsOutput)
