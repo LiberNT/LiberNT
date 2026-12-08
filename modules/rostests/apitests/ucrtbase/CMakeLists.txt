@@ -88,6 +88,7 @@ list(APPEND SOURCE
     bsearch_s.c
     lfind_s.c
     lsearch_s.c
+    wctype_alpha_digit_l.c
     wctype.c
     ../crt/asin.c
     _strncoll_l.c
