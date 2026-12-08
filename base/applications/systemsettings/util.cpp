@@ -77,6 +77,8 @@ static const PageInfo Pages[] =
       L"dateandtime" },
     { PageId::Language, IDS_PAGE_LANGUAGE, L"local_language_20_regular", PageId::Time, BuildLanguage,
       L"regionlanguage;regionformatting;keyboard" },
+    { PageId::LanguageOptions, IDS_PAGE_LANGUAGE_OPTIONS, L"keyboard_20_regular", PageId::Language,
+      BuildLanguageOptions, NULL },
 };
 
 const PageInfo *
