@@ -2796,6 +2796,38 @@ static void TestLevantArabicCalendarSelection(void)
     }
 }
 
+static void TestArabicGregorianMonths(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Field;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ar-TN", CAL_SMONTHNAME1,
+         L"\x062c\x0627\x0646\x0641\x064a\x064a\x0647"},
+        {L"ar-TN", CAL_SABBREVMONTHNAME5,
+         L"\x0645\x064a"},
+        {L"ar-IQ", CAL_SMONTHNAME10 | CAL_RETURN_GENITIVE_NAMES,
+         L"\x062a\x0634\x0631\x064a\x0646\x00a0\x0627\x0644\x0623\x0648\x0644"},
+        {L"ar-JO", CAL_SABBREVMONTHNAME12 | CAL_RETURN_GENITIVE_NAMES,
+         L"\x0643\x0627\x0646\x0648\x0646\x00a0\x0627\x0644\x0623\x0648\x0644"},
+    };
+    WCHAR Value[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_GREGORIAN, NULL, Cases[i].Field,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Gregorian Arabic month %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -2858,6 +2890,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicGregorianMonths();
     TestLevantArabicCalendarSelection();
     TestArabicRegionalCalendarLabels();
     TestUmAlQuraAvailability();
