@@ -1377,6 +1377,10 @@ static NTSTATUS get_glyph_bbox(void *args)
     load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
     if (params->rounding)
         load_flags |= FT_LOAD_NO_BITMAP;
+#ifdef __REACTOS__
+    if (use_cff_cleartype_area(grid, cff_cleartype, params->emsize * (needs_transform ? params->m.m11 : 1.0f)))
+        load_flags |= FT_LOAD_CFF_FRACTIONAL;
+#endif
 
     if (pFT_Load_Glyph(face, params->glyph, load_flags))
     {
@@ -1716,6 +1720,10 @@ static NTSTATUS get_glyph_bitmap(void *args)
     load_flags = get_glyph_load_flags(params->gridfit, needs_transform);
     if (params->sampling)
         load_flags |= FT_LOAD_NO_BITMAP;
+#ifdef __REACTOS__
+    if (use_cff_cleartype_area(grid, cff_cleartype, params->emsize * (needs_transform ? params->m.m11 : 1.0f)))
+        load_flags |= FT_LOAD_CFF_FRACTIONAL;
+#endif
 
     if (!pFT_Load_Glyph(face, params->glyph, load_flags) && !pFT_Get_Glyph(face->glyph, &glyph))
     {
