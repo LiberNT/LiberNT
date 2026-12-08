@@ -56,6 +56,7 @@ list(APPEND SOURCE
     mbstring_ncat.c
     math_nan.c
     memset.c
+    runtime_error_mode.c
     runtime_fma3.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c

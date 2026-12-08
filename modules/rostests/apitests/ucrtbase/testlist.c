@@ -108,6 +108,7 @@ extern void func_math_norm(void);
 extern void func_rand(void);
 extern void func_math_nan(void);
 extern void func_memset(void);
+extern void func_runtime_error_mode(void);
 extern void func_runtime_fma3(void);
 extern void func_fphelpers_classify(void);
 extern void func_fphelpers_sign(void);
@@ -548,6 +549,7 @@ const struct test winetest_testlist[] =
     { "rand", func_rand },
     { "math_nan", func_math_nan },
     { "memset", func_memset },
+    { "runtime_error_mode", func_runtime_error_mode },
     { "runtime_fma3", func_runtime_fma3 },
     { "fphelpers_classify", func_fphelpers_classify },
     { "fphelpers_sign", func_fphelpers_sign },
