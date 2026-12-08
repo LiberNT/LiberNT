@@ -206,6 +206,10 @@ static BOOL msaa_acc_compare(IAccessible *acc, IAccessible *acc2)
     BSTR name[2];
     VARIANT cid;
     HRESULT hr;
+#ifdef __REACTOS__
+    /* Properties are read through the objects as given, so that a Dynamic Annotation wrapper serves them. */
+    IAccessible *prop_acc[2] = { acc, acc2 };
+#endif
 
     acc = msaa_acc_da_unwrap(acc);
     acc2 = msaa_acc_da_unwrap(acc2);
@@ -237,17 +241,29 @@ static BOOL msaa_acc_compare(IAccessible *acc, IAccessible *acc2)
         }
     }
 
+#ifdef __REACTOS__
+    hr = msaa_acc_prop_match(prop_acc[0], prop_acc[1]);
+#else
     hr = msaa_acc_prop_match(acc, acc2);
+#endif
     if (FAILED(hr))
         goto exit;
     if (hr == S_OK)
         matched = TRUE;
 
     variant_init_i4(&cid, CHILDID_SELF);
+#ifdef __REACTOS__
+    hr = IAccessible_get_accName(prop_acc[0], cid, &name[0]);
+#else
     hr = IAccessible_get_accName(acc, cid, &name[0]);
+#endif
     if (SUCCEEDED(hr))
     {
+#ifdef __REACTOS__
+        hr = IAccessible_get_accName(prop_acc[1], cid, &name[1]);
+#else
         hr = IAccessible_get_accName(acc2, cid, &name[1]);
+#endif
         if (SUCCEEDED(hr))
         {
             if (!name[0] && !name[1])
