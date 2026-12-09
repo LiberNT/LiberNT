@@ -63,6 +63,18 @@ function(bootloader_partition_device _out _partition_guid _disk_guid)
         PARENT_SCOPE)
 endfunction()
 
+function(bootloader_locate_device _out _element_byte)
+    # locate device, element mode: the boot chain scans disks for the path held
+    # in element 0x120000xx/0x220000xx of the same object instead of matching a
+    # fixed disk identity, so the medium boots however it was written.
+    # wire bytes match what Windows sysprep/bcdedit write (device type 8).
+    set(_zero16 "00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00")
+    set(_zero4 "00,00,00,00")
+    set(${_out}
+        "${_zero16},08,00,00,00,${_zero4},1e,00,00,00,${_zero4},${_zero4},02,00,00,${_element_byte},${_zero4},00,00"
+        PARENT_SCOPE)
+endfunction()
+
 function(bootloader_integer _out _value)
     math(EXPR _low "${_value} & 255")
     math(EXPR _high "(${_value} >> 8) & 255")
@@ -89,7 +101,11 @@ endfunction()
 
 bootloader_partition_device(BCD_BOOT_DEVICE ${BOOTLOADER_ESP_ID} ${BOOTLOADER_DISK_ID})
 bootloader_partition_device(BCD_OS_DEVICE ${BOOTLOADER_SYSTEM_ID} ${BOOTLOADER_DISK_ID})
-set(BCD_LOADER_DEVICE "${BCD_OS_DEVICE}")
+# The preinstalled image doubles as install media: the OS entry references its
+# application and system devices by locate, so media written to any disk keeps
+# booting whatever MBR signature or GPT GUIDs the disk ends up with.
+bootloader_locate_device(BCD_LOADER_DEVICE 12)
+bootloader_locate_device(BCD_OS_DEVICE 22)
 set(BCD_LOADER_PATH "\\Windows\\system32\\${BOOTLOADER_OS_LOADER}")
 set(BCD_KERNEL "${BOOTLOADER_KERNEL}")
 set(BCD_HAL "${BOOTLOADER_HAL}")
