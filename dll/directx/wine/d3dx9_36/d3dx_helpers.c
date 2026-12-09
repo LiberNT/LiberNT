@@ -3949,29 +3949,63 @@ static void d3dx_filter_axis_add(struct d3dx_filter_axis *axis, uint32_t dst, ui
     axis->tap_count[dst] = count + 1;
 }
 
-/* Antiderivative of the tent rising from lo to 1 at apex and falling back to 0 at hi. */
-static double d3dx_tent_antiderivative(double t, double lo, double apex, double hi)
+/* Triangle: every source pixel is a tent one source pixel wide on each side of
+ * its center. Each half of the tent is integrated over the destination pixels
+ * it covers in single precision with the midpoint rule, and the pieces landing
+ * on one destination pixel are summed; sums up to 1e-5 are dropped. Off-edge
+ * pieces wrap; mirroring clamps them and holds the outer halves at 1. */
+static void d3dx_filter_axis_init_triangle(struct d3dx_filter_axis *axis, uint32_t src, uint32_t dst, BOOL mirror)
 {
-    if (t <= lo)
-        return 0.0;
-    if (t <= apex)
-        return (t - lo) * (t - lo) / (2.0 * (apex - lo));
-    if (t <= hi)
-        return (hi - lo) / 2.0 - (hi - t) * (hi - t) / (2.0 * (hi - apex));
-    return (hi - lo) / 2.0;
+    const float scale = (float)dst / (float)src, half_scale_inv = 0.5f / scale;
+    uint32_t u, h, index, last = 0;
+    float start, end, a, b, w, p, weight;
+    int64_t k;
+
+    for (u = 0; u < src; ++u)
+    {
+        weight = 0.0f;
+        for (h = 0; h < 2; ++h)
+        {
+            p = (float)h + (float)u - 0.5f;
+            start = p * scale;
+            end = start + scale;
+            if (mirror)
+            {
+                start = max(start, 0.0f);
+                end = min(end, (float)dst);
+            }
+            for (k = (int64_t)floorf(start); (float)k < end; ++k)
+            {
+                assert(k >= -(int64_t)dst && k < 2 * (int64_t)dst);
+                index = k < 0 ? k + dst : (k >= dst ? k - dst : k);
+                if (index != last)
+                {
+                    /* FIXME: a wrapped piece on a destination pixel this source pixel already reached is merged. */
+                    if (weight > 1e-5f)
+                        d3dx_filter_axis_add(axis, last, u, weight);
+                    weight = 0.0f;
+                    last = index;
+                }
+                a = max((float)k, start);
+                b = min((float)k + 1.0f, end);
+                if (mirror && p < 0.0f)
+                    w = 1.0f;
+                else if (mirror && p + 1.0f >= (float)src)
+                    w = 0.0f;
+                else
+                    w = (b + a) * half_scale_inv - p;
+                if (h)
+                    w = 1.0f - w;
+                weight += (b - a) * w;
+            }
+        }
+        if (weight > 1e-5f)
+            d3dx_filter_axis_add(axis, last, u, weight);
+    }
 }
 
-static double d3dx_tent_integral(double a, double b, double lo, double apex, double hi)
-{
-    assert(a <= b);
-    assert(lo < apex && apex < hi);
-    return d3dx_tent_antiderivative(b, lo, apex, hi) - d3dx_tent_antiderivative(a, lo, apex, hi);
-}
-
-/* Linear: two taps around (dst + 0.5) * src / dst - 0.5. Triangle: every source
- * pixel is a tent one source pixel wide on each side of its center, integrated
- * over each destination pixel. Off-edge pixels wrap unless mirrored. An axis
- * that keeps its size passes each pixel through. */
+/* Linear: two taps around (dst + 0.5) * src / dst - 0.5. An axis that keeps
+ * its size passes each pixel through. */
 static HRESULT d3dx_filter_axis_init(struct d3dx_filter_axis *axis, uint32_t src, uint32_t dst,
         uint32_t filter, BOOL mirror)
 {
@@ -4005,17 +4039,11 @@ static HRESULT d3dx_filter_axis_init(struct d3dx_filter_axis *axis, uint32_t src
             d3dx_filter_axis_add(axis, k, d3dx_filter_address((int64_t)i, src, mirror), 1.0 - (u - i));
             d3dx_filter_axis_add(axis, k, d3dx_filter_address((int64_t)i + 1, src, mirror), u - i);
         }
-        else
-        {
-            const int64_t first = (int64_t)floor(k / scale - 1.5), last = (int64_t)ceil((k + 1) / scale + 0.5);
-            int64_t u;
-
-            for (u = first; u <= last; ++u)
-                d3dx_filter_axis_add(axis, k, d3dx_filter_address(u, src, mirror),
-                        d3dx_tent_integral(k, k + 1.0, (u - 0.5) * scale, (u + 0.5) * scale, (u + 1.5) * scale));
-        }
-        assert(axis->tap_count[k]);
     }
+    if (src != dst && filter != D3DX_FILTER_LINEAR)
+        d3dx_filter_axis_init_triangle(axis, src, dst, mirror);
+    for (k = 0; k < dst; ++k)
+        assert(axis->tap_count[k]);
     return S_OK;
 }
 
