@@ -611,6 +611,15 @@ BaseProcessStartup(
     UNREACHABLE;
 }
 
+static
+VOID
+BasepRelocateParameterString(IN OUT PUNICODE_STRING String,
+                             IN ULONG_PTR Base)
+{
+    if (String->Buffer)
+        String->Buffer = (PWSTR)((ULONG_PTR)String->Buffer + Base);
+}
+
 BOOLEAN
 WINAPI
 BasePushProcessParameters(IN ULONG ParameterFlags,
@@ -894,6 +903,19 @@ BasePushProcessParameters(IN ULONG ParameterFlags,
                                  RTL_USER_PROCESS_PARAMETERS_PROFILE_SERVER : 0;
     ProcessParameters->Flags |= (Peb->ProcessParameters->Flags &
                                  RTL_USER_PROCESS_PARAMETERS_DISABLE_HEAP_CHECKS);
+
+    if (!(ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_NORMALIZED))
+    {
+        BasepRelocateParameterString(&ProcessParameters->CurrentDirectory.DosPath, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->DllPath, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->ImagePathName, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->CommandLine, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->WindowTitle, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->DesktopInfo, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->ShellInfo, (ULONG_PTR)RemoteParameters);
+        BasepRelocateParameterString(&ProcessParameters->RuntimeData, (ULONG_PTR)RemoteParameters);
+        ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_NORMALIZED;
+    }
 
     /* Write the Parameter Block */
     Status = NtWriteVirtualMemory(ProcessHandle,
