@@ -28,6 +28,7 @@ list(APPEND SOURCE
     runtime_error_mode.c
     runtime_abort_behavior.c
     runtime_controlfp_secure.c
+    runtime_handler_state.c
     runtime_handlers.c
     runtime_onexit.c
     runtime_fpreset.c
