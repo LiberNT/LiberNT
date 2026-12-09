@@ -6592,6 +6592,34 @@ static void TestArabicGregorianEraAbbreviations(void)
     }
 }
 
+static void TestArabicGregorianFullEraNames(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Era;
+    } Cases[] =
+    {
+        {L"ar", L"A.D."},
+        {L"ar-EH", L"A.D."},
+        {L"ar-SA", L"A.D."},
+        {L"ar-AE", L"\x0645"},
+    };
+    WCHAR Text[48];
+    unsigned int Index;
+    INT Length;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Length = GetCalendarInfoEx(Cases[Index].Locale, CAL_GREGORIAN, NULL,
+                                   CAL_SERASTRING | CAL_NOUSEROVERRIDE,
+                                   Text, ARRAYSIZE(Text), NULL);
+        ok(Length == wcslen(Cases[Index].Era) + 1 && !wcscmp(Text, Cases[Index].Era),
+           "Gregorian era name for %ls returned %d and %s.\n",
+           Cases[Index].Locale, Length, Length > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6654,6 +6682,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestArabicGregorianFullEraNames();
     TestArabicGregorianEraAbbreviations();
     TestNeutralThaiDatePictures();
     TestRegionalPersianCalendarProfiles();
