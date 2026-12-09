@@ -47,6 +47,7 @@
 #include "broker.h"
 #include "agent.h"
 #include "desktop.h"
+#include "dragcapture.h"
 #include "openh264.h"
 #include "secret.h"
 
@@ -103,6 +104,7 @@ typedef struct DESKTOP_CONTEXT
     AGENT_FRAME_REPLY Frame;
     AGENT_POINTER_REPLY *PointerReply;
     BOOL PointerSent;
+    DRAG_CAPTURE_STATE DragCapture;
     BYTE Tile[TILE_BYTES];
     BITMAP_PLANAR_CONTEXT *Planar;
     ULONGLONG Frames, Updates, Inputs;
@@ -186,11 +188,28 @@ static BOOL UnicodeKeyboard(rdpInput *input, UINT16 flags, UINT16 code)
     return DesktopUnicode(flags, code);
 }
 
+static DWORD DesktopFrameInterval(const DESKTOP_CONTEXT *ctx, ULONGLONG now)
+{
+    return DragCaptureInterval(&ctx->DragCapture, now, FrameInterval, ctx->Suppressed, GfxActive(ctx->Gfx));
+}
+
 static BOOL Mouse(rdpInput *input, UINT16 flags, UINT16 x, UINT16 y)
 {
     DESKTOP_CONTEXT *ctx = (DESKTOP_CONTEXT *)input->context;
     if (!InputReady(input)) return TRUE;
-    if (!ControllerMode) return SendAgentInput(ctx, AGENT_MOUSE, flags, 0, x, y);
+    if (!ControllerMode)
+    {
+        ULONGLONG inputs = ctx->Inputs;
+        BOOL sent = SendAgentInput(ctx, AGENT_MOUSE, flags, 0, x, y);
+        if (ctx->Inputs != inputs)
+        {
+            if (flags & PTR_FLAGS_BUTTON1)
+                DragCaptureButton(&ctx->DragCapture, (flags & PTR_FLAGS_DOWN) != 0, x, y);
+            else if (flags & PTR_FLAGS_MOVE)
+                DragCaptureMotion(&ctx->DragCapture, x, y, Milliseconds(), FrameInterval);
+        }
+        return sent;
+    }
     return DesktopMouse(&ctx->Input, ctx->Width, ctx->Height, flags, x, y);
 }
 
@@ -1125,8 +1144,10 @@ static DWORD WINAPI ClientThread(void *arg)
         wait = 100;
         if (ctx->Active && peer->activated)
         {
-            elapsed = Milliseconds() - lastFrame;
-            wait = elapsed >= FrameInterval ? 0 : (DWORD)(FrameInterval - elapsed);
+            ULONGLONG now = Milliseconds();
+            DWORD interval = DesktopFrameInterval(ctx, now);
+            elapsed = now - lastFrame;
+            wait = elapsed >= interval ? 0 : (DWORD)(interval - elapsed);
         }
         status = WaitForMultipleObjects(count + 1, events, FALSE, wait);
         if (status == WAIT_OBJECT_0 || status == WAIT_FAILED) break;
@@ -1139,8 +1160,9 @@ static DWORD WINAPI ClientThread(void *arg)
         if (!ControllerMode && ctx->Authorized && !ctx->Disp &&
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenDisplayControl(ctx);
         if (!ctx->Authorized && GetTickCount() - started > 30000) break;
-        capture = ctx->Active && peer->activated && Milliseconds() - lastFrame >= FrameInterval;
-        if (capture) lastFrame = Milliseconds();
+        ULONGLONG now = Milliseconds();
+        capture = ctx->Active && peer->activated && now - lastFrame >= DesktopFrameInterval(ctx, now);
+        if (capture) lastFrame = now;
         if (ctx->Agent && (capture || Milliseconds() - lastStatus >= AGENT_STATUS_INTERVAL))
         {
             lastStatus = Milliseconds();
