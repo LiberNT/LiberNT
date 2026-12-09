@@ -1294,6 +1294,47 @@ static void TestCalendarYearFieldWidth(void)
     }
 }
 
+static void TestThaiCalendarWeekdayAbbreviations(void)
+{
+    static const WCHAR *const Expected[] =
+    {
+        L"\x0e08.", L"\x0e2d.", L"\x0e1e.", L"\x0e1e\x0e24.",
+        L"\x0e28.", L"\x0e2a.", L"\x0e2d\x0e32.",
+    };
+    CALDATETIME Date = MakeCal(CAL_THAI, 1, 2567, 4, 8);
+    WCHAR Buffer[80];
+    UINT Index;
+    int Ret;
+
+    if (!pGetCalendarInfoEx)
+    {
+        skip("GetCalendarInfoEx is unavailable.\n");
+        return;
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Expected); ++Index)
+    {
+        Ret = pGetCalendarInfoEx(L"th-TH", CAL_THAI, NULL, CAL_SABBREVDAYNAME1 + Index,
+                                 Buffer, ARRAYSIZE(Buffer), NULL);
+        ok(Ret > 0 && !wcscmp(Buffer, Expected[Index]),
+           "Day %u: calendar info returned %d %s, expected %s.\n", Index, Ret,
+           wine_dbgstr_w(Ret > 0 ? Buffer : NULL), wine_dbgstr_w(Expected[Index]));
+
+        Date.Day = 8 + Index;
+        Date.DayOfWeek = (Index + 1) % 7;
+        Ret = pGetCalendarDateFormatEx(L"th-TH", 0, &Date, L"ddd", Buffer, ARRAYSIZE(Buffer));
+        ok(Ret > 0 && !wcscmp(Buffer, Expected[Index]),
+           "Day %u: formatting returned %d %s, expected %s.\n", Index, Ret,
+           wine_dbgstr_w(Ret > 0 ? Buffer : NULL), wine_dbgstr_w(Expected[Index]));
+    }
+
+    Date.Day = 8;
+    Date.DayOfWeek = 1;
+    Ret = pGetCalendarDateFormatEx(L"th-TH", 0, &Date, L"dddd", Buffer, ARRAYSIZE(Buffer));
+    ok(Ret > 0 && !wcscmp(Buffer, L"\x0e08\x0e31\x0e19\x0e17\x0e23\x0e4c"),
+       "Full weekday returned %d %s.\n", Ret, wine_dbgstr_w(Ret > 0 ? Buffer : NULL));
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1328,6 +1369,7 @@ START_TEST(CalendarDateTime)
     TestOwnCalendarRanges();
     TestHijriAdjustment();
     TestOtherCalendarFormat();
+    TestThaiCalendarWeekdayAbbreviations();
     TestCalendarYearFieldWidth();
     TestCalendarDefaultPictures();
     TestHebrewCalendarNumerals();
