@@ -531,6 +531,7 @@ search_lfind.c
     printfa.c
     localepin.c
     stdio_wformat_out.c
+    stdio_wprintf.c
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
