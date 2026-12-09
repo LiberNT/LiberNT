@@ -2325,6 +2325,15 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
          TRACE("Skip this message due to it is in play!\n");
          continue;
       }
+
+      if (IS_KBD_MESSAGE(CurrentMessage->Msg.message))
+      {
+         /* A queued key goes to the window that has the focus when it is retrieved, not when it was queued */
+         PWND pwndKeyTarget = MessageQueue->spwndFocus ? MessageQueue->spwndFocus : MessageQueue->spwndActive;
+
+         ASSERT(MessageQueue->ptiSysLock == pti);
+         CurrentMessage->Msg.hwnd = pwndKeyTarget ? UserHMGetHandle(pwndKeyTarget) : NULL;
+      }
 /*
  MSDN:
  1: any window that belongs to the current thread, and any messages on the current thread's message queue whose hwnd value is NULL.
