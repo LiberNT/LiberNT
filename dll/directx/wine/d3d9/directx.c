@@ -83,6 +83,8 @@ static ULONG WINAPI d3d9_Release(IDirect3D9Ex *iface)
     {
         wined3d_decref(d3d9->wined3d);
 
+        if (d3d9->d3d12_device)
+            IUnknown_Release(d3d9->d3d12_device);
         free(d3d9->wined3d_outputs);
         free(d3d9);
     }

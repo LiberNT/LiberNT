@@ -95,6 +95,10 @@ IDirect3D9 * WINAPI DECLSPEC_HOTPATCH Direct3DCreate9On12(UINT sdk_version, D3D9
         return NULL;
     }
 
+    /* TODO: create a D3D12 device and queues when the arguments name none, and use the D3D12 device for rendering */
+    if (d3d9on12 && (object->d3d12_device = d3d9on12_args->pD3D12Device))
+        IUnknown_AddRef(object->d3d12_device);
+
     TRACE("Created d3d9 object %p.\n", object);
     return (IDirect3D9 *)&object->IDirect3D9Ex_iface;
 }

@@ -634,27 +634,50 @@ static HRESULT WINAPI d3d9on12_QueryInterface(IDirect3DDevice9On12 *iface, REFII
     return IDirect3DDevice9Ex_QueryInterface(&device->IDirect3DDevice9Ex_iface, iid, out);
 }
 
+/* The interface counts its own references and holds one device reference while it has any. */
 static ULONG WINAPI d3d9on12_AddRef(IDirect3DDevice9On12 *iface)
 {
     struct d3d9_device *device = impl_from_IDirect3DDevice9On12(iface);
-    return IDirect3DDevice9Ex_AddRef(&device->IDirect3DDevice9Ex_iface);
+    ULONG refcount = InterlockedIncrement(&device->d3d9on12_refcount);
+
+    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
+
+    assert(refcount);
+    if (refcount == 1)
+        IDirect3DDevice9Ex_AddRef(&device->IDirect3DDevice9Ex_iface);
+    return refcount;
 }
 
 static ULONG WINAPI d3d9on12_Release(IDirect3DDevice9On12 *iface)
 {
     struct d3d9_device *device = impl_from_IDirect3DDevice9On12(iface);
-    return IDirect3DDevice9Ex_Release(&device->IDirect3DDevice9Ex_iface);
+    ULONG refcount = InterlockedDecrement(&device->d3d9on12_refcount);
+
+    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
+
+    assert(refcount != ~0u);
+    if (!refcount)
+        IDirect3DDevice9Ex_Release(&device->IDirect3DDevice9Ex_iface);
+    return refcount;
 }
 
 static HRESULT WINAPI d3d9on12_GetD3D12Device(IDirect3DDevice9On12 *iface, REFIID iid, void **out)
 {
-    FIXME("iface %p, iid %s, out %p stub!\n", iface, debugstr_guid(iid), out);
+    struct d3d9_device *device = impl_from_IDirect3DDevice9On12(iface);
 
-    if (!out)
+    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+
+    if (!iid || !out)
         return E_INVALIDARG;
 
     *out = NULL;
-    return E_NOINTERFACE;
+    if (!device->d3d_parent->d3d12_device)
+    {
+        /* TODO: the D3D12 device created for a runtime whose arguments name none */
+        FIXME("No D3D12 device.\n");
+        return E_NOINTERFACE;
+    }
+    return IUnknown_QueryInterface(device->d3d_parent->d3d12_device, iid, out);
 }
 
 static HRESULT WINAPI d3d9on12_UnwrapUnderlyingResource(IDirect3DDevice9On12 *iface, IDirect3DResource9 *resource, ID3D12CommandQueue *queue, REFIID iid, void **out)
@@ -722,7 +745,7 @@ static HRESULT WINAPI d3d9_device_QueryInterface(IDirect3DDevice9Ex *iface, REFI
             return E_NOINTERFACE;
         }
 
-        IDirect3DDevice9Ex_AddRef(iface);
+        d3d9on12_AddRef(&device->IDirect3DDevice9On12_iface);
         *out = &device->IDirect3DDevice9On12_iface;
         return S_OK;
     }
