@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CertificateTable.c
+    EnumerateLoadedModules64.c
     testlist.c)
 
 add_executable(imagehlp_apitest ${SOURCE})

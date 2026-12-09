@@ -1310,6 +1310,10 @@ BOOL  WINAPI EnumerateLoadedModulesW64(HANDLE process,
     HANDLE              snapshot;
     MODULEENTRY32W      me;
 
+    /* Windows also accepts the legacy process-id-as-handle form. */
+    if (!pid && (ULONG_PTR)process <= MAXDWORD)
+        pid = HandleToUlong(process);
+
     if (!pid)
     {
         SetLastError(STATUS_INVALID_CID);
