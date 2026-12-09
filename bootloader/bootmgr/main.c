@@ -605,6 +605,12 @@ BmCountLiberNTStart(
         return Startup;
 
     Starts = BmReadBootStarts(&Exists);
+    if (Starts != 0 && !Startup->LastStartFailed)
+    {
+        *Recovery = *Startup;
+        Recovery->LastStartFailed = TRUE;
+        Startup = Recovery;
+    }
     if (Starts >= BM_FAILED_STARTS && Startup->Profile == 0 && !Entry->EditedOptions)
     {
         FwPrint(L"\r\nLiberNT did not finish starting the last %lu times; starting Safe mode.\r\n", Starts);
