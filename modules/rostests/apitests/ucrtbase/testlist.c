@@ -49,6 +49,7 @@ extern void func_runtime_fma3(void);
 extern void func_fphelpers_classify(void);
 extern void func_fphelpers_sign(void);
 extern void func_fphelpers_float_sign(void);
+extern void func_legacy_dll_load(void);
 extern void func_mbstring_collate(void);
 extern void func_mbstring_ncollate(void);
 extern void func_mbstring_nbcollate(void);
@@ -394,6 +395,7 @@ const struct test winetest_testlist[] =
     { "fphelpers_classify", func_fphelpers_classify },
     { "fphelpers_sign", func_fphelpers_sign },
     { "fphelpers_float_sign", func_fphelpers_float_sign },
+    { "legacy_dll_load", func_legacy_dll_load },
     { "mbstring_collate", func_mbstring_collate },
     { "mbstring_ncollate", func_mbstring_ncollate },
     { "mbstring_nbcollate", func_mbstring_nbcollate },
