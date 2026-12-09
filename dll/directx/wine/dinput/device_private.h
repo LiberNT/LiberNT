@@ -51,6 +51,9 @@ struct dinput_device_vtbl
     HRESULT (*send_device_gain)( IDirectInputDevice8W *iface, LONG device_gain );
     HRESULT (*enum_created_effect_objects)( IDirectInputDevice8W *iface, LPDIENUMCREATEDEFFECTOBJECTSCALLBACK callback,
                                             void *context, DWORD flags );
+#ifdef __REACTOS__
+    HRESULT (*get_force_feedback_state)( IDirectInputDevice8W *iface, DWORD *state, DWORD *load );
+#endif
 };
 
 #define DEVICE_STATE_MAX_SIZE 1024
