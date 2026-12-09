@@ -1287,9 +1287,7 @@ static HRESULT d3d9_device_reset(struct d3d9_device *device,
                 }
             }
 
-            /* FIXME: This should be the new backbuffer count, but we don't support
-             * changing the backbuffer count in wined3d yet. */
-            for (i = 0; i < old_swapchain_desc.backbuffer_count; ++i)
+            for (i = 0; i < swapchain_desc.backbuffer_count; ++i)
             {
                 struct wined3d_texture *backbuffer = wined3d_swapchain_get_back_buffer(d3d9_swapchain->wined3d_swapchain, i);
 

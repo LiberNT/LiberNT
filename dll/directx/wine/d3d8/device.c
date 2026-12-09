@@ -998,9 +998,7 @@ static HRESULT WINAPI d3d8_device_Reset(IDirect3DDevice8 *iface,
                 !!swapchain_desc.enable_auto_depth_stencil);
         device_reset_viewport_state(device);
 
-        /* FIXME: This should be the new backbuffer count, but we don't support
-         * changing the backbuffer count in wined3d yet. */
-        for (i = 0; i < old_swapchain_desc.backbuffer_count; ++i)
+        for (i = 0; i < swapchain_desc.backbuffer_count; ++i)
         {
             struct wined3d_texture *backbuffer = wined3d_swapchain_get_back_buffer(device->implicit_swapchain, i);
 
