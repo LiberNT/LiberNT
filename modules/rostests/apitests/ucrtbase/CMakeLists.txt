@@ -155,6 +155,7 @@ search_lfind.c
     ctype_l_alnum_blank.c
     ctype_l_print_xdigit.c
     ctype_l_mask_lead.c
+    ctype_legacy.c
     ctype_symbol.c
     ctype_isctype.c
     ctype_locale.c
