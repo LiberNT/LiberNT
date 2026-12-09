@@ -65,7 +65,7 @@ struct SchemeSource
 };
 
 /* The LiberNT schemes are this project's own palettes; Solarized and Tango keep the
-   published values of those palettes. */
+   published values of those palettes, and the Campbell schemes those of Windows Terminal. */
 const SchemeSource BuiltInSchemes[] =
 {
     { L"LiberNT Dark", RGB(0xD4, 0xD8, 0xDF), RGB(0x14, 0x17, 0x1D), RGB(0xE8, 0xEA, 0xEE), RGB(0x34, 0x45, 0x60),
@@ -103,6 +103,16 @@ const SchemeSource BuiltInSchemes[] =
         RGB(0x34, 0x65, 0xA4), RGB(0x75, 0x50, 0x7B), RGB(0x06, 0x98, 0x9A), RGB(0xD3, 0xD7, 0xCF),
         RGB(0x55, 0x57, 0x53), RGB(0xEF, 0x29, 0x29), RGB(0x8A, 0xE2, 0x34), RGB(0xFC, 0xE9, 0x4F),
         RGB(0x72, 0x9F, 0xCF), RGB(0xAD, 0x7F, 0xA8), RGB(0x34, 0xE2, 0xE2), RGB(0xEE, 0xEE, 0xEC) } },
+    { L"Campbell", RGB(0xCC, 0xCC, 0xCC), RGB(0x0C, 0x0C, 0x0C), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF),
+      { RGB(0x0C, 0x0C, 0x0C), RGB(0xC5, 0x0F, 0x1F), RGB(0x13, 0xA1, 0x0E), RGB(0xC1, 0x9C, 0x00),
+        RGB(0x00, 0x37, 0xDA), RGB(0x88, 0x17, 0x98), RGB(0x3A, 0x96, 0xDD), RGB(0xCC, 0xCC, 0xCC),
+        RGB(0x76, 0x76, 0x76), RGB(0xE7, 0x48, 0x56), RGB(0x16, 0xC6, 0x0C), RGB(0xF9, 0xF1, 0xA5),
+        RGB(0x3B, 0x78, 0xFF), RGB(0xB4, 0x00, 0x9E), RGB(0x61, 0xD6, 0xD6), RGB(0xF2, 0xF2, 0xF2) } },
+    { L"Campbell Powershell", RGB(0xCC, 0xCC, 0xCC), RGB(0x01, 0x24, 0x56), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0xFF, 0xFF),
+      { RGB(0x0C, 0x0C, 0x0C), RGB(0xC5, 0x0F, 0x1F), RGB(0x13, 0xA1, 0x0E), RGB(0xC1, 0x9C, 0x00),
+        RGB(0x00, 0x37, 0xDA), RGB(0x88, 0x17, 0x98), RGB(0x3A, 0x96, 0xDD), RGB(0xCC, 0xCC, 0xCC),
+        RGB(0x76, 0x76, 0x76), RGB(0xE7, 0x48, 0x56), RGB(0x16, 0xC6, 0x0C), RGB(0xF9, 0xF1, 0xA5),
+        RGB(0x3B, 0x78, 0xFF), RGB(0xB4, 0x00, 0x9E), RGB(0x61, 0xD6, 0xD6), RGB(0xF2, 0xF2, 0xF2) } },
 };
 
 const wchar_t *const ColorNames[16] =
@@ -199,6 +209,103 @@ bool FileExistsInSystem(const wchar_t *name)
     wcscat_s(path, MAX_PATH, L"\\");
     wcscat_s(path, MAX_PATH, name);
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+std::wstring ExpandText(const wchar_t *text)
+{
+    wchar_t buffer[MAX_PATH];
+    DWORD length = ExpandEnvironmentStringsW(text, buffer, MAX_PATH);
+
+    if (!length || length > MAX_PATH || wcschr(buffer, L'%'))
+        return std::wstring();
+    return buffer;
+}
+
+bool FindPowerShell(std::wstring &path)
+{
+    static const wchar_t *const Roots[] =
+    {
+        L"%ProgramFiles%\\PowerShell", L"%ProgramFiles(x86)%\\PowerShell", L"%ProgramFiles(Arm)%\\PowerShell"
+    };
+    unsigned long bestMajor = 0;
+    bool bestPreview = false;
+
+    path.clear();
+    for (const wchar_t *root : Roots)
+    {
+        std::wstring directory = ExpandText(root);
+        WIN32_FIND_DATAW data;
+        HANDLE find;
+
+        if (directory.empty())
+            continue;
+        find = FindFirstFileW((directory + L"\\*").c_str(), &data);
+        if (find == INVALID_HANDLE_VALUE)
+            continue;
+        do
+        {
+            wchar_t *end;
+            unsigned long major;
+            bool preview;
+            std::wstring executable;
+
+            if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+                continue;
+            major = wcstoul(data.cFileName, &end, 10);
+            if (end == data.cFileName)
+                continue;
+            preview = _wcsicmp(end, L"-preview") == 0;
+            if (*end && !preview)
+                continue;
+            executable = directory + L"\\" + data.cFileName + L"\\pwsh.exe";
+            if (GetFileAttributesW(executable.c_str()) == INVALID_FILE_ATTRIBUTES)
+                continue;
+            if (path.empty() || major > bestMajor || (major == bestMajor && bestPreview && !preview))
+            {
+                path = executable;
+                bestMajor = major;
+                bestPreview = preview;
+            }
+        } while (FindNextFileW(find, &data));
+        FindClose(find);
+    }
+    return !path.empty();
+}
+
+void AddProfileIfMissing(Settings &settings, const Profile &profile)
+{
+    if (!settings.FindProfile(profile.Name))
+        settings.Profiles.push_back(profile);
+}
+
+void AddDetectedProfiles(Settings &settings, const Profile &base)
+{
+    std::wstring pwsh;
+
+    if (FileExistsInSystem(L"WindowsPowerShell\\v1.0\\powershell.exe"))
+    {
+        Profile powershell = base;
+        powershell.Name = L"Windows PowerShell";
+        powershell.CommandLine = L"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+        powershell.ColorScheme = L"Campbell Powershell";
+        AddProfileIfMissing(settings, powershell);
+    }
+    if (FindPowerShell(pwsh))
+    {
+        Profile powershell = base;
+        powershell.Name = L"PowerShell";
+        powershell.CommandLine = L"\"" + pwsh + L"\"";
+        powershell.ColorScheme = L"Campbell";
+        AddProfileIfMissing(settings, powershell);
+    }
+    if (FileExistsInSystem(L"lxterm.exe"))
+    {
+        Profile ubuntu = base;
+        ubuntu.Name = L"Ubuntu";
+        ubuntu.CommandLine = L"%SystemRoot%\\System32\\lxterm.exe";
+        ubuntu.StartingDirectory = L"";
+        AddProfileIfMissing(settings, ubuntu);
+    }
 }
 
 const wchar_t *CursorName(Vt::CursorShape shape)
@@ -371,22 +478,7 @@ Defaults()
     cmd.ColorScheme = L"LiberNT Dark";
     cmd.FontFace = L"Lucida Console";
     settings.Profiles.push_back(cmd);
-
-    if (FileExistsInSystem(L"WindowsPowerShell\\v1.0\\powershell.exe"))
-    {
-        Profile powershell = cmd;
-        powershell.Name = L"Windows PowerShell";
-        powershell.CommandLine = L"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-        settings.Profiles.push_back(powershell);
-    }
-    if (FileExistsInSystem(L"lxterm.exe"))
-    {
-        Profile ubuntu = cmd;
-        ubuntu.Name = L"Ubuntu";
-        ubuntu.CommandLine = L"%SystemRoot%\\System32\\lxterm.exe";
-        ubuntu.StartingDirectory = L"";
-        settings.Profiles.push_back(ubuntu);
-    }
+    AddDetectedProfiles(settings, cmd);
 
     for (const SchemeSource &source : BuiltInSchemes)
         settings.Schemes.push_back(SchemeFromSource(source));
@@ -537,6 +629,7 @@ Load(std::wstring *error)
             }
             if (settings.Profiles.empty())
                 settings.Profiles = defaults.Profiles;
+            AddDetectedProfiles(settings, base);
         }
     }
 
