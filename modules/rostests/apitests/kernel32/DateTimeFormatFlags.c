@@ -4501,6 +4501,61 @@ static void TestQuotedTerminalTimeField(void)
     }
 }
 
+static void TestExpandedRegionalTimeMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        LCTYPE Field;
+        const WCHAR *Expected;
+    } Fields[] =
+    {
+        {L"en-AU", LOCALE_S1159, L"AM"},
+        {L"en-IN", LOCALE_STIMEFORMAT, L"HH:mm:ss"},
+        {L"es-419", LOCALE_S2359, L"p.\x202fm."},
+        {L"da-DK", LOCALE_SSHORTTIME, L"HH:mm"},
+        {L"zh-HK", LOCALE_STIMEFORMAT, L"H:mm:ss"},
+        {L"nl-BE", LOCALE_SSHORTTIME, L"H:mm"},
+    };
+    static const struct
+    {
+        const WCHAR *Locale;
+        DWORD Flags;
+        WORD Hour;
+        const WCHAR *Expected;
+    } Times[] =
+    {
+        {L"fr-CA", 0, 14, L"14:07:03"},
+        {L"ar-IQ", 0, 14, L"02:07:03 \x0645"},
+        {L"en-AU", TIME_NOSECONDS, 14, L"2:07 PM"},
+        {L"nl-BE", TIME_NOSECONDS, 0, L"0:07"},
+        {L"km-KH", TIME_NOSECONDS, 0, L"0:07"},
+        {L"da-DK", 0, 0, L"00:07:03"},
+    };
+    SYSTEMTIME Time = {2024, 4, 0, 8, 0, 7, 3};
+    WCHAR Value[48];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Fields); ++i)
+    {
+        Size = GetLocaleInfoEx(Fields[i].Locale, Fields[i].Field | LOCALE_NOUSEROVERRIDE,
+                               Value, ARRAYSIZE(Value));
+        ok(Size == wcslen(Fields[i].Expected) + 1 && !wcscmp(Value, Fields[i].Expected),
+           "Regional time metadata case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+
+    for (i = 0; i < ARRAYSIZE(Times); ++i)
+    {
+        Time.wHour = Times[i].Hour;
+        Size = GetTimeFormatEx(Times[i].Locale, Times[i].Flags, &Time, NULL, Value, ARRAYSIZE(Value));
+        ok(Size == wcslen(Times[i].Expected) + 1 && !wcscmp(Value, Times[i].Expected),
+           "Regional default time case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4563,6 +4618,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestExpandedRegionalTimeMetadata();
     TestQuotedTerminalTimeField();
     TestTimeComponentBounds();
     TestRegionalShortestMarkers();
