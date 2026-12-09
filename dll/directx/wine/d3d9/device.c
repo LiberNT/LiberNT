@@ -1177,6 +1177,7 @@ static HRESULT d3d9_device_reset(struct d3d9_device *device,
         D3DPRESENT_PARAMETERS *present_parameters, D3DDISPLAYMODEEX *mode)
 {
     struct wined3d_swapchain_desc swapchain_desc, old_swapchain_desc;
+    struct wined3d_device_creation_parameters creation_parameters;
     struct d3d9_surface **old_backbuffers = NULL;
     BOOL extended = device->d3d_parent->extended;
     struct wined3d_display_mode wined3d_mode;
@@ -1210,6 +1211,9 @@ static HRESULT d3d9_device_reset(struct d3d9_device *device,
             device->d3d_parent->wined3d_outputs[output_idx], present_parameters, extended))
         return D3DERR_INVALIDCALL;
     swapchain_desc.flags |= WINED3D_SWAPCHAIN_IMPLICIT;
+    wined3d_device_get_creation_parameters(device->wined3d_device, &creation_parameters);
+    if (creation_parameters.flags & WINED3DCREATE_NOWINDOWCHANGES)
+        swapchain_desc.flags |= WINED3D_SWAPCHAIN_NO_WINDOW_CHANGES;
 
     wined3d_mutex_lock();
 
