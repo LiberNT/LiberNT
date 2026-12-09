@@ -413,6 +413,7 @@ static HKEY get_mapping_key( const WCHAR *device, const WCHAR *username, const W
     return hkey;
 }
 
+#ifndef __REACTOS__
 static HRESULT save_mapping_settings(IDirectInputDevice8W *iface, LPDIACTIONFORMATW lpdiaf, LPCWSTR lpszUsername)
 {
     WCHAR *guid_str = NULL;
@@ -453,6 +454,7 @@ static HRESULT save_mapping_settings(IDirectInputDevice8W *iface, LPDIACTIONFORM
 
     return DI_OK;
 }
+#endif
 
 static BOOL load_mapping_settings( struct dinput_device *This, LPDIACTIONFORMATW lpdiaf, const WCHAR *username )
 {
@@ -687,6 +689,11 @@ static HRESULT WINAPI dinput_device_GetDeviceInfo( IDirectInputDevice8W *iface, 
     size = instance->dwSize;
     memcpy( instance, &impl->instance, size );
     instance->dwSize = size;
+#ifdef __REACTOS__
+    EnterCriticalSection( &impl->crit );
+    instance->guidInstance = impl->guid;
+    LeaveCriticalSection( &impl->crit );
+#endif
 
     return S_OK;
 }
@@ -1875,6 +1882,9 @@ static HRESULT WINAPI dinput_device_Initialize( IDirectInputDevice8W *iface, HIN
     if (FAILED(hr)) return hr;
     /* TODO: re-initializing the object with the GUID of another device */
     if (!dinput_device_has_guid( impl, guid )) return REGDB_E_CLASSNOTREG;
+    EnterCriticalSection( &impl->crit );
+    impl->guid = *guid;
+    LeaveCriticalSection( &impl->crit );
     return DI_OK;
 #else
     FIXME( "iface %p, instance %p, version %#lx, guid %s stub!\n", iface, instance, version,
@@ -2414,7 +2424,9 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
         else lstrcpynW( prop_username.wsz, username_buf, ARRAY_SIZE(prop_username.wsz) );
         dinput_device_set_username( impl, &prop_username );
 
+#ifndef __REACTOS__
         save_mapping_settings( iface, format, username_buf );
+#endif
     }
 
     LeaveCriticalSection( &impl->crit );
