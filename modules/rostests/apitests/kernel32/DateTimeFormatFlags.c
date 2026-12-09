@@ -6526,6 +6526,30 @@ static void TestRegionalPersianCalendarProfiles(void)
     }
 }
 
+static void TestNeutralThaiDatePictures(void)
+{
+    static const WCHAR Locale[] = L"th";
+    static const WCHAR LongPicture[] = L"'\x0e27\x0e31\x0e19'dddd'\x0e17\x0e35\x0e48' d MMMM yyyy";
+    WCHAR Text[128];
+    unsigned int ShortCounts[3] = {0}, LongCounts[3] = {0};
+    INT Size;
+    BOOL Result;
+
+    Size = GetLocaleInfoEx(Locale, LOCALE_SLONGDATE | LOCALE_NOUSEROVERRIDE, Text, ARRAYSIZE(Text));
+    ok(Size == ARRAYSIZE(LongPicture) && !wcscmp(Text, LongPicture),
+       "Neutral Thai long date picture returned %s (%d).\n", wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    Size = GetCalendarInfoEx(Locale, CAL_GREGORIAN, NULL, CAL_SLONGDATE | CAL_NOUSEROVERRIDE,
+                             Text, ARRAYSIZE(Text), NULL);
+    ok(Size == ARRAYSIZE(LongPicture) && !wcscmp(Text, LongPicture),
+       "Neutral Thai Gregorian long picture returned %s (%d).\n", wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    Result = EnumDateFormatsExEx(CountThaiPicture, Locale, DATE_SHORTDATE, (LPARAM)ShortCounts);
+    ok(Result && ShortCounts[0] == 7 && ShortCounts[1] == 7 && !ShortCounts[2],
+       "Neutral Thai short picture counts were %u, %u, %u.\n", ShortCounts[0], ShortCounts[1], ShortCounts[2]);
+    Result = EnumDateFormatsExEx(CountThaiPicture, Locale, DATE_LONGDATE, (LPARAM)LongCounts);
+    ok(Result && LongCounts[0] == 3 && LongCounts[1] == 3 && !LongCounts[2],
+       "Neutral Thai long picture counts were %u, %u, %u.\n", LongCounts[0], LongCounts[1], LongCounts[2]);
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6588,6 +6612,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestNeutralThaiDatePictures();
     TestRegionalPersianCalendarProfiles();
     TestRegionalIslamicRelativeDatePictures();
     TestSharedCalendarRelativeDatePictures();
