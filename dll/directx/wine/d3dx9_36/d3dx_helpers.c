@@ -3292,7 +3292,16 @@ static void format_from_d3dx_color_rounded(const struct pixel_format_desc *forma
 
         case CTYPE_LUMA:
         {
-            float val = src->value.x * 0.2125f + src->value.y * 0.7154f + src->value.z * 0.0721f;
+            float r = src->value.x, g = src->value.y, b = src->value.z, val;
+
+            /* Full range channels are clamped before they are weighted. */
+            if (src_range == RANGE_FULL)
+            {
+                r = d3dx_clamp(r, 0.0f, 1.0f);
+                g = d3dx_clamp(g, 0.0f, 1.0f);
+                b = d3dx_clamp(b, 0.0f, 1.0f);
+            }
+            val = r * 0.2125f + g * 0.7154f + b * 0.0721f;
 
             if (src_range == RANGE_SNORM)
                 val = (val + 1.0f) / 2.0f;
