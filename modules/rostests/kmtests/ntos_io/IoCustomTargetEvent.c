@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Reports a custom target device event on the volume IoCustomTargetEvent watches
+ * PURPOSE:     Reports custom target device events on the volume IoCustomTargetEvent watches
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -11,6 +11,16 @@
 #define CUSTOM_DATA "KMTEST!!"
 
 static const GUID TestEvent = {0x5a1d3e27, 0x9c4b, 0x4f6e, {0x8b, 0x02, 0x3d, 0x71, 0xc9, 0x48, 0xae, 0x15}};
+static const GUID TestAsyncEvent = {0x5a1d3e28, 0x9c4b, 0x4f6e, {0x8b, 0x02, 0x3d, 0x71, 0xc9, 0x48, 0xae, 0x15}};
+
+static
+VOID
+NTAPI
+AsyncReportDone(
+    _In_ PVOID Context)
+{
+    KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
+}
 
 static
 BOOLEAN
@@ -51,6 +61,8 @@ START_TEST(IoCustomTargetEventReport)
     PDEVICE_OBJECT DeviceObject;
     PFILE_OBJECT FileObject;
     PDEVICE_OBJECT Pdo;
+    LARGE_INTEGER Timeout;
+    KEVENT Done;
     WCHAR Name[128];
     NTSTATUS Status;
 
@@ -72,6 +84,17 @@ START_TEST(IoCustomTargetEventReport)
 
     Status = IoReportTargetDeviceChange(Pdo, Notification);
     ok_eq_hex(Status, STATUS_SUCCESS);
+
+    KeInitializeEvent(&Done, NotificationEvent, FALSE);
+    Notification->Event = TestAsyncEvent;
+    Status = IoReportTargetDeviceChangeAsynchronous(Pdo, Notification, AsyncReportDone, &Done);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Timeout.QuadPart = -10LL * 1000 * 1000 * 10;
+        Status = KeWaitForSingleObject(&Done, Executive, KernelMode, FALSE, &Timeout);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
 
     ObDereferenceObject(Pdo);
     ObDereferenceObject(FileObject);

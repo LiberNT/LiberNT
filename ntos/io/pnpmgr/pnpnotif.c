@@ -440,6 +440,7 @@ IopReportTargetDeviceChangeAsyncWorker(
     _In_ PVOID Context)
 {
     PIOP_ASYNC_TARGET_CHANGE Async = Context;
+    PDEVICE_NODE DeviceNode;
 
     PAGED_CODE();
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -447,9 +448,15 @@ IopReportTargetDeviceChangeAsyncWorker(
     ASSERT(Async->Notification.Version == 1);
     ASSERT(Async->Notification.Size >= sizeof(TARGET_DEVICE_CUSTOM_NOTIFICATION));
 
+    DeviceNode = IopGetDeviceNode(Async->DeviceObject);
+    ASSERT(DeviceNode != NULL);
+
     PiNotifyTargetDeviceChange(&Async->Notification.Event,
                                Async->DeviceObject,
                                &Async->Notification);
+
+    if (DeviceNode != NULL)
+        IopQueueCustomTargetEvent(&DeviceNode->InstancePath, &Async->Notification);
 
     if (Async->Callback != NULL) Async->Callback(Async->Context);
 
