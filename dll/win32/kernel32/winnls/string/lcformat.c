@@ -645,7 +645,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
                                calendar_language == MAKELANGID(LANG_MALAY, SUBLANG_MALAY_MALAYSIA);
   BOOL lunar_date, persian_date, hebrew_date;
   BOOL gregorian_alternate = FALSE, us_gregorian_alternate = FALSE;
-  BOOL japanese_era;
+  BOOL japanese_locale = IS_LCID_JAPANESE(calendar_lcid), japanese_era;
   PCJAPANESE_ERA era = NULL;
   DWORD calendar = 0, korean_year_offset = 0;
   WORD calendar_month;
@@ -676,6 +676,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       }
       else if (korean_locale)
         calendar = optional_calendar == CAL_KOREA ? CAL_KOREA : CAL_GREGORIAN;
+      else if (optional_calendar == CAL_JAPAN)
+        japanese_locale = TRUE;
       else if (optional_calendar == CAL_GREGORIAN && !thai_locale)
       {
         DWORD default_calendar;
@@ -757,14 +759,14 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     SetLastError(error);
   }
 
-  japanese_era = dwKind == DATE_DATEVARSONLY && IS_LCID_JAPANESE(calendar_lcid) &&
+  japanese_era = dwKind == DATE_DATEVARSONLY && japanese_locale &&
                  (calendar == CAL_JAPAN || (dwFlags & DATE_USE_ALT_CALENDAR));
 
   if (!lpFormat && dwKind == DATE_DATEVARSONLY)
   {
     CALID picture_calendar = 0;
 
-    if ((dwFlags & DATE_USE_ALT_CALENDAR) && IS_LCID_JAPANESE(calendar_lcid))
+    if ((dwFlags & DATE_USE_ALT_CALENDAR) && japanese_locale)
       picture_calendar = CAL_JAPAN;
     else if (lunar_date && ((dwFlags & DATE_USE_ALT_CALENDAR) ||
                             (calendar == CAL_UMALQURA && ((dwFlags & LOCALE_NOUSEROVERRIDE) ||

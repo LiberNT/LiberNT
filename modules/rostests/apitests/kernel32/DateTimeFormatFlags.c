@@ -3928,6 +3928,38 @@ static void TestEraCalendarAbbreviatedMonths(void)
     }
 }
 
+static void TestSyntheticJapaneseAlternateDates(void)
+{
+    static const WCHAR *const Locales[] = {L"ja-JP-x-lab", L"ja-Jpan-JP-x-lab", L"ja-Jpan-x-lab", L"ja-Latn-JP"};
+    static const SYSTEMTIME April = {2024, 4, 0, 8};
+    static const SYSTEMTIME Reiwa = {2019, 5, 0, 1};
+    static const WCHAR Short[] = L"\x4ee4\x548c" L"6\x5e74" L"4\x6708" L"8\x65e5";
+    static const WCHAR First[] = L"\x4ee4\x548c\x5143\x5e74" L"5\x6708" L"1\x65e5";
+    static const WCHAR Picture[] = L"\x4ee4\x548c 06 \x4ee4\x548c 4 8";
+    WCHAR Value[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetDateFormatEx(Locales[i], DATE_USE_ALT_CALENDAR | DATE_SHORTDATE, &April,
+                               NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(Short) && !wcscmp(Value, Short),
+           "Synthetic Japanese short date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatEx(Locales[i], DATE_USE_ALT_CALENDAR | DATE_LONGDATE, &Reiwa,
+                               NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(First) && !wcscmp(Value, First),
+           "Synthetic Japanese first-year date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatEx(Locales[i], DATE_USE_ALT_CALENDAR, &April,
+                               L"g yyy ggg MMM d", Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(Picture) && !wcscmp(Value, Picture),
+           "Synthetic Japanese custom picture %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3990,6 +4022,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestSyntheticJapaneseAlternateDates();
     TestEraCalendarAbbreviatedMonths();
     TestJapaneseGregorianAbbreviatedMonths();
     TestKoreanGregorianAbbreviatedMonths();
