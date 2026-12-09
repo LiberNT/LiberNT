@@ -5537,7 +5537,10 @@ HRESULT STDMETHODCALLTYPE CDefView::SelectItem(int iItem, DWORD dwFlags)
         lvItem.state |= LVIS_SELECTED;
 
     if (dwFlags & SVSI_FOCUSED)
+    {
+        lvItem.state |= LVIS_FOCUSED;
         lvItem.stateMask |= LVIS_FOCUSED;
+    }
 
     m_ListView.SetItemState(iItem, lvItem.state, lvItem.stateMask);
 
