@@ -98,17 +98,17 @@ TestWordFormat(void)
 
     Format.cbSize = sizeof(Format);
     Result = SendMessageW(hWnd, EM_SETCHARFORMAT, SCF_WORD, (LPARAM)&Format);
-    ok(Result == 1, "empty SCF_WORD returned %Id\n", Result);
+    ok(Result == 1, "empty SCF_WORD returned %Id\n", (INT_PTR)Result);
     ok(SendMessageW(hWnd, EM_CANUNDO, 0, 0) == FALSE, "empty SCF_WORD left an undo action\n");
     SendMessageW(hWnd, EM_EMPTYUNDOBUFFER, 0, 0);
 
     Result = SendMessageW(hWnd, EM_SETCHARFORMAT, SCF_SELECTION | SCF_WORD, (LPARAM)&Format);
-    ok(Result == 1, "empty SCF_SELECTION|SCF_WORD returned %Id\n", Result);
+    ok(Result == 1, "empty SCF_SELECTION|SCF_WORD returned %Id\n", (INT_PTR)Result);
     ok(SendMessageW(hWnd, EM_CANUNDO, 0, 0) == FALSE, "empty SCF_SELECTION|SCF_WORD left an undo action\n");
     SendMessageW(hWnd, EM_EMPTYUNDOBUFFER, 0, 0);
 
     Result = SendMessageW(hWnd, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&Format);
-    ok(Result == 1, "empty SCF_SELECTION returned %Id\n", Result);
+    ok(Result == 1, "empty SCF_SELECTION returned %Id\n", (INT_PTR)Result);
     ok(SendMessageW(hWnd, EM_CANUNDO, 0, 0) == FALSE, "empty SCF_SELECTION left an undo action\n");
     SendMessageW(hWnd, EM_EMPTYUNDOBUFFER, 0, 0);
 
@@ -118,7 +118,7 @@ TestWordFormat(void)
     Format.dwMask = CFM_BOLD;
     Format.dwEffects = CFE_BOLD;
     Result = SendMessageW(hWnd, EM_SETCHARFORMAT, SCF_WORD, (LPARAM)&Format);
-    ok(Result == 1, "SCF_WORD returned %Id\n", Result);
+    ok(Result == 1, "SCF_WORD returned %Id\n", (INT_PTR)Result);
     ok(SendMessageW(hWnd, EM_CANUNDO, 0, 0) == FALSE, "SCF_WORD left an undo action\n");
     ok(EffectsAt(hWnd, 0) == CFE_BOLD, "SCF_WORD did not format the caret word\n");
     ok(EffectsAt(hWnd, 4) == CFE_BOLD, "SCF_WORD did not format the next word\n");
@@ -136,9 +136,9 @@ TestWordFormat(void)
     memset(&FormatA, 0, sizeof(FormatA));
     FormatA.cbSize = sizeof(FormatA);
     Result = SendMessageA(hWnd, EM_SETCHARFORMAT, SCF_WORD, (LPARAM)&FormatA);
-    ok(Result == 1, "ANSI empty SCF_WORD returned %Id\n", Result);
+    ok(Result == 1, "ANSI empty SCF_WORD returned %Id\n", (INT_PTR)Result);
     Result = SendMessageA(hWnd, EM_CANUNDO, 0, 0);
-    ok(Result == FALSE, "ANSI empty SCF_WORD: EM_CANUNDO %Id\n", Result);
+    ok(Result == FALSE, "ANSI empty SCF_WORD: EM_CANUNDO %Id\n", (INT_PTR)Result);
     SendMessageA(hWnd, EM_EMPTYUNDOBUFFER, 0, 0);
     DestroyWindow(hWnd);
 }

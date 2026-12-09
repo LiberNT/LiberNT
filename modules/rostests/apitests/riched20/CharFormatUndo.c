@@ -38,9 +38,9 @@ Check(const char *Case, HWND Edit, WPARAM Flags, LRESULT Undo)
 {
     SendMessageW(Edit, EM_SETMODIFY, FALSE, 0);
     ok(SetFormat(Edit, Flags) == 1, "%s: EM_SETCHARFORMAT(%Iu) failed\n", Case, Flags);
-    ok(CanUndo(Edit) == Undo, "%s: EM_CANUNDO after EM_SETCHARFORMAT(%Iu) is %Id\n", Case, Flags, CanUndo(Edit));
+    ok(CanUndo(Edit) == Undo, "%s: EM_CANUNDO after EM_SETCHARFORMAT(%Iu) is %Id\n", Case, Flags, (INT_PTR)CanUndo(Edit));
     ok(!SendMessageW(Edit, EM_GETMODIFY, 0, 0) == !Undo, "%s: EM_GETMODIFY after EM_SETCHARFORMAT(%Iu) is %Id\n",
-       Case, Flags, SendMessageW(Edit, EM_GETMODIFY, 0, 0));
+       Case, Flags, (INT_PTR)SendMessageW(Edit, EM_GETMODIFY, 0, 0));
 }
 
 START_TEST(CharFormatUndo)
