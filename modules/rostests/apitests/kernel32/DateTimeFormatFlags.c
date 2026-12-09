@@ -4556,6 +4556,40 @@ static void TestExpandedRegionalTimeMetadata(void)
     }
 }
 
+static void TestDurationFieldFormatting(void)
+{
+    static const struct
+    {
+        ULONGLONG Ticks;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {0, L"ddd:hhh:mmm:sss", L"000:000:000:000"},
+        {3450000000ULL, L"hhhh:ssss", L"0000:0045"},
+        {12195122470000ULL, L"d:mm:ss", L"14:45:12"},
+        {12195122470000ULL, L"ss", L"1219512"},
+        {123, L"fffffff", L"0000123"},
+        {123, L"ffffffffff", L"000012300"},
+        {51234567, L"s.ffffffffffff", L"5.123456700"},
+    };
+    WCHAR Value[40];
+    unsigned int i;
+    INT Size, Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Expected = wcslen(Cases[i].Expected) + 1;
+        Size = GetDurationFormatEx(L"en-US", 0, NULL, Cases[i].Ticks, Cases[i].Picture, NULL, 0);
+        ok(Size == Expected, "Duration field case %u returned size %d, expected %d.\n",
+           i, Size, Expected);
+        Size = GetDurationFormatEx(L"en-US", 0, NULL, Cases[i].Ticks, Cases[i].Picture, Value, Expected);
+        ok(Size == Expected && !wcscmp(Value, Cases[i].Expected),
+           "Duration field case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4618,6 +4652,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestDurationFieldFormatting();
     TestExpandedRegionalTimeMetadata();
     TestQuotedTerminalTimeField();
     TestTimeComponentBounds();
