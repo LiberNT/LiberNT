@@ -14,6 +14,7 @@
 #define PATTERN_WIDTH 512
 #define PATTERN_HEIGHT 256
 #define EDGE_X (PATTERN_LEFT + PATTERN_WIDTH / 2)
+#define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
 
 static LRESULT CALLBACK
 EffectsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
@@ -226,6 +227,82 @@ TestMaterialResizeBorder(PCWSTR ClassName, PCWSTR FramedClassName)
     Compose();
 }
 
+static BOOL
+ReadTransparency(DWORD *Value)
+{
+    DWORD Size = sizeof(*Value);
+
+    return RegGetValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency",
+                        RRF_RT_REG_DWORD, NULL, Value, &Size) == ERROR_SUCCESS;
+}
+
+static void
+WriteTransparency(BOOL Present, DWORD Value)
+{
+    DWORD_PTR Reply;
+
+    if (Present)
+        ok_long(RegSetKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency",
+                                REG_DWORD, &Value, sizeof(Value)), ERROR_SUCCESS);
+    else
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency");
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet",
+                        SMTO_ABORTIFHUNG, 5000, &Reply);
+    Compose();
+}
+
+static BOOL
+NeutralColor(const BYTE Rgb[3])
+{
+    return abs(Rgb[0] - Rgb[2]) <= 4 && abs(Rgb[1] - Rgb[2]) <= 4;
+}
+
+static void
+CheckMaterialTransparencyOff(HWND Framed)
+{
+    static const MARGINS SheetOfGlass = {-1, -1, -1, -1};
+    DWORD Backdrop = DWMSBT_MAINWINDOW, Saved = 1;
+    BOOL Present = ReadTransparency(&Saved);
+    RECT Window;
+    LONG X, Y;
+    BYTE On[3], Off[3];
+
+    ok_hr(DwmExtendFrameIntoClientArea(Framed, &SheetOfGlass), S_OK);
+    ok_hr(DwmSetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
+    ShowWindow(Framed, SW_SHOW);
+    SetForegroundWindow(Framed);
+    RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    WriteTransparency(TRUE, 1);
+
+    ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
+    X = (Window.left + Window.right) / 2;
+    Y = (Window.top + Window.bottom) / 2;
+    ReadScreenColor(X, Y, On);
+    ok(!NeutralColor(On), "material with transparency effects on shows the solid %u, %u, %u\n",
+       On[0], On[1], On[2]);
+
+    WriteTransparency(TRUE, 0);
+    ReadScreenColor(X, Y, Off);
+    ok(NeutralColor(Off), "material with transparency effects off shows %u, %u, %u\n",
+       Off[0], Off[1], Off[2]);
+
+    WriteTransparency(Present, Saved);
+}
+
+static void
+TestMaterialTransparencyOff(PCWSTR FramedClassName)
+{
+    HWND Framed = CreateEffectsWindow(FramedClassName, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+                                      PATTERN_LEFT + 96, PATTERN_TOP + 48, 288, 160, NULL, 2);
+
+    if (Framed)
+    {
+        CheckMaterialTransparencyOff(Framed);
+        DestroyWindow(Framed);
+    }
+    Compose();
+}
+
 static void
 CheckActiveWindowShadow(HWND Background, HWND Framed)
 {
@@ -294,6 +371,7 @@ START_TEST(composition_effects)
     Class.lpszClassName = FramedClassName;
     ok(RegisterClassW(&Class) != 0, "RegisterClassW failed: %lu\n", GetLastError());
     TestMaterialResizeBorder(ClassName, FramedClassName);
+    TestMaterialTransparencyOff(FramedClassName);
     UnregisterClassW(FramedClassName, Class.hInstance);
 
     UnregisterClassW(ClassName, Class.hInstance);
