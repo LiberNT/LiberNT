@@ -2164,6 +2164,50 @@ static void _test_is_server_listening2(unsigned line, RPC_BINDING_HANDLE binding
                        status, expected_status, expected_status2);
 }
 
+static void many_endpoints_test(unsigned char *protseq, unsigned char *address, const char *format,
+                                unsigned int base)
+{
+  unsigned char *binding;
+  char endpoint[64];
+  RPC_STATUS status;
+  unsigned int i;
+  int ret = 0;
+
+  for (i = 0; i < 100; i++)
+  {
+    sprintf(endpoint, format, base + i);
+    status = RpcServerUseProtseqEpA(protseq, 0, (RPC_CSTR)endpoint, NULL);
+    ok(status == RPC_S_OK, "RpcServerUseProtseqEp(%s, %s) failed with status %ld\n", protseq, endpoint, status);
+  }
+  status = RpcServerRegisterIfEx(s_IMixedServer_v0_0_s_ifspec, NULL, NULL, RPC_IF_ALLOW_CALLBACKS_WITH_NO_AUTH,
+                                 RPC_C_LISTEN_MAX_CALLS_DEFAULT, NULL);
+  ok(status == RPC_S_OK, "RpcServerRegisterIfEx failed with status %ld\n", status);
+  status = RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE);
+  ok(status == RPC_S_OK, "RpcServerListen failed with status %ld\n", status);
+
+  ok(RPC_S_OK == RpcStringBindingComposeA(NULL, protseq, address, (RPC_CSTR)endpoint, NULL, &binding), "RpcStringBindingCompose\n");
+  ok(RPC_S_OK == RpcBindingFromStringBindingA(binding, &IMixedServer_IfHandle), "RpcBindingFromStringBinding\n");
+  status = RPC_S_OK;
+  RpcTryExcept
+  {
+    ret = int_return();
+  }
+  RpcExcept(TRUE)
+  {
+    status = RpcExceptionCode();
+  }
+  RpcEndExcept
+  ok(status == RPC_S_OK, "call through %s endpoint %s raised %ld\n", protseq, endpoint, status);
+  ok(ret == INT_CODE, "RPC int_return returned %d\n", ret);
+
+  ok(RPC_S_OK == RpcStringFreeA(&binding), "RpcStringFree\n");
+  ok(RPC_S_OK == RpcBindingFree(&IMixedServer_IfHandle), "RpcBindingFree\n");
+  status = RpcMgmtStopServerListening(NULL);
+  ok(status == RPC_S_OK, "RpcMgmtStopServerListening failed with status %ld\n", status);
+  status = RpcServerUnregisterIf(s_IMixedServer_v0_0_s_ifspec, NULL, TRUE);
+  ok(status == RPC_S_OK, "RpcServerUnregisterIf failed with status %ld\n", status);
+}
+
 static void
 client(const char *test)
 {
@@ -2281,46 +2325,9 @@ client(const char *test)
     ok(RPC_S_OK == RpcBindingFree(&IInterpServer_IfHandle), "RpcBindingFree\n");
   }
   else if (strcmp(test, "many_endpoints") == 0)
-  {
-    char endpoint[64];
-    RPC_STATUS status;
-    unsigned int i;
-    int ret = 0;
-
-    for (i = 0; i < 100; i++)
-    {
-      sprintf(endpoint, "wine_rpcrt4_many_%u", i);
-      status = RpcServerUseProtseqEpA(ncalrpc, 0, (RPC_CSTR)endpoint, NULL);
-      ok(status == RPC_S_OK, "RpcServerUseProtseqEp(%s) failed with status %ld\n", endpoint, status);
-    }
-    status = RpcServerRegisterIfEx(s_IMixedServer_v0_0_s_ifspec, NULL, NULL, RPC_IF_ALLOW_CALLBACKS_WITH_NO_AUTH,
-                                   RPC_C_LISTEN_MAX_CALLS_DEFAULT, NULL);
-    ok(status == RPC_S_OK, "RpcServerRegisterIfEx failed with status %ld\n", status);
-    status = RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE);
-    ok(status == RPC_S_OK, "RpcServerListen failed with status %ld\n", status);
-
-    ok(RPC_S_OK == RpcStringBindingComposeA(NULL, ncalrpc, NULL, (RPC_CSTR)endpoint, NULL, &binding), "RpcStringBindingCompose\n");
-    ok(RPC_S_OK == RpcBindingFromStringBindingA(binding, &IMixedServer_IfHandle), "RpcBindingFromStringBinding\n");
-    status = RPC_S_OK;
-    RpcTryExcept
-    {
-      ret = int_return();
-    }
-    RpcExcept(TRUE)
-    {
-      status = RpcExceptionCode();
-    }
-    RpcEndExcept
-    ok(status == RPC_S_OK, "call through endpoint %s raised %ld\n", endpoint, status);
-    ok(ret == INT_CODE, "RPC int_return returned %d\n", ret);
-
-    ok(RPC_S_OK == RpcStringFreeA(&binding), "RpcStringFree\n");
-    ok(RPC_S_OK == RpcBindingFree(&IMixedServer_IfHandle), "RpcBindingFree\n");
-    status = RpcMgmtStopServerListening(NULL);
-    ok(status == RPC_S_OK, "RpcMgmtStopServerListening failed with status %ld\n", status);
-    status = RpcServerUnregisterIf(s_IMixedServer_v0_0_s_ifspec, NULL, TRUE);
-    ok(status == RPC_S_OK, "RpcServerUnregisterIf failed with status %ld\n", status);
-  }
+    many_endpoints_test(ncalrpc, NULL, "wine_rpcrt4_many_%u", 0);
+  else if (strcmp(test, "many_tcp_endpoints") == 0)
+    many_endpoints_test(iptcp, address, "%u", 4115);
   else if (strcmp(test, "explicit_handle") == 0)
   {
     IMixedServer_IfHandle = NULL;
@@ -2953,6 +2960,7 @@ START_TEST(server)
 
     run_client("test listen");
     run_client("many_endpoints");
+    if (!firewall_enabled) run_client("many_tcp_endpoints");
     if (firewall_disabled) set_firewall(APP_REMOVE);
   }
 

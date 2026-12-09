@@ -1872,6 +1872,7 @@ typedef struct _RpcServerProtseq_sock
 {
     RpcServerProtseq common;
     HANDLE mgr_event;
+    HANDLE accept_event;
 } RpcServerProtseq_sock;
 
 static RpcServerProtseq *rpcrt4_protseq_sock_alloc(void)
@@ -1889,6 +1890,7 @@ static RpcServerProtseq *rpcrt4_protseq_sock_alloc(void)
             wsa_inited = TRUE;
         }
         ps->mgr_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        ps->accept_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     }
     return &ps->common;
 }
@@ -1905,42 +1907,28 @@ static void *rpcrt4_protseq_sock_get_wait_array(RpcServerProtseq *protseq, void 
     RpcConnection_tcp *conn;
     RpcServerProtseq_sock *sockps = CONTAINING_RECORD(protseq, RpcServerProtseq_sock, common);
 
-    EnterCriticalSection(&protseq->cs);
+    if (!sockps->accept_event)
+        return NULL;
 
-    /* open and count connections */
-    *count = 1;
+    EnterCriticalSection(&protseq->cs);
     LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_tcp, common.protseq_entry)
     {
-        if (conn->sock != -1)
-            (*count)++;
+        if (conn->sock != -1 && WSAEventSelect(conn->sock, sockps->accept_event, FD_ACCEPT) == SOCKET_ERROR)
+            ERR("WSAEventSelect() failed with error %d\n", WSAGetLastError());
     }
+    LeaveCriticalSection(&protseq->cs);
 
-    /* make array of connections */
-    objs = realloc(objs, *count * sizeof(HANDLE));
+    if (!objs)
+        objs = malloc(2 * sizeof(HANDLE));
     if (!objs)
     {
         ERR("couldn't allocate objs\n");
-        LeaveCriticalSection(&protseq->cs);
         return NULL;
     }
 
     objs[0] = sockps->mgr_event;
-    *count = 1;
-    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_tcp, common.protseq_entry)
-    {
-        if (conn->sock != -1)
-        {
-            int res = WSAEventSelect(conn->sock, conn->sock_event, FD_ACCEPT);
-            if (res == SOCKET_ERROR)
-                ERR("WSAEventSelect() failed with error %d\n", WSAGetLastError());
-            else
-            {
-                objs[*count] = conn->sock_event;
-                (*count)++;
-            }
-        }
-    }
-    LeaveCriticalSection(&protseq->cs);
+    objs[1] = sockps->accept_event;
+    *count = 2;
     return objs;
 }
 
@@ -1951,16 +1939,19 @@ static void rpcrt4_protseq_sock_free_wait_array(RpcServerProtseq *protseq, void 
 
 static int rpcrt4_protseq_sock_wait_for_new_connection(RpcServerProtseq *protseq, unsigned int count, void *wait_array)
 {
-    HANDLE b_handle;
+    RpcServerProtseq_sock *sockps = CONTAINING_RECORD(protseq, RpcServerProtseq_sock, common);
     HANDLE *objs = wait_array;
-    DWORD res;
-    RpcConnection *cconn = NULL;
+    RpcConnection **cconns;
     RpcConnection_tcp *conn;
+    unsigned int i, accepted = 0, listeners = 0;
+    DWORD res;
 
     if (!objs)
         return -1;
 
-    /* TODO: one wait handle per endpoint limits ncacn_ip_tcp to MAXIMUM_WAIT_OBJECTS - 1 endpoints. */
+    assert(count == 2);
+    assert(objs[1] == sockps->accept_event);
+
     do
     {
         /* an alertable wait isn't strictly necessary, but due to our
@@ -1972,32 +1963,50 @@ static int rpcrt4_protseq_sock_wait_for_new_connection(RpcServerProtseq *protseq
 
     if (res == WAIT_OBJECT_0)
         return 0;
-    if (res == WAIT_FAILED)
+    if (res != WAIT_OBJECT_0 + 1)
     {
         ERR("wait failed with error %ld\n", GetLastError());
         return -1;
     }
 
-    b_handle = objs[res - WAIT_OBJECT_0];
+    ResetEvent(sockps->accept_event);
 
-    /* find which connection got a RPC */
     EnterCriticalSection(&protseq->cs);
     LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_tcp, common.protseq_entry)
+        listeners++;
+    cconns = malloc((listeners ? listeners : 1) * sizeof(*cconns));
+    if (!cconns)
     {
-        if (b_handle == conn->sock_event)
-        {
-            cconn = rpcrt4_spawn_connection(&conn->common);
-            break;
-        }
-    }
-    LeaveCriticalSection(&protseq->cs);
-    if (!cconn)
-    {
-        ERR("failed to locate connection for handle %p\n", b_handle);
+        LeaveCriticalSection(&protseq->cs);
+        ERR("couldn't allocate connections\n");
         return -1;
     }
 
-    RPCRT4_new_client(cconn);
+    /* Reading the network events clears them, and FD_ACCEPT comes back only after accept(): take every listener that reported one. */
+    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_tcp, common.protseq_entry)
+    {
+        WSANETWORKEVENTS events;
+
+        if (conn->sock == -1)
+            continue;
+        if (WSAEnumNetworkEvents(conn->sock, NULL, &events) == SOCKET_ERROR)
+        {
+            ERR("WSAEnumNetworkEvents() failed with error %d\n", WSAGetLastError());
+            continue;
+        }
+        if (!(events.lNetworkEvents & FD_ACCEPT))
+            continue;
+
+        assert(accepted < listeners);
+        cconns[accepted] = rpcrt4_spawn_connection(&conn->common);
+        if (cconns[accepted])
+            accepted++;
+    }
+    LeaveCriticalSection(&protseq->cs);
+
+    for (i = 0; i < accepted; i++)
+        RPCRT4_new_client(cconns[i]);
+    free(cconns);
     return 1;
 }
 
