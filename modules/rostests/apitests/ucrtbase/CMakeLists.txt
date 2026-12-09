@@ -257,6 +257,7 @@ search_lfind.c
     gmtime32.c
     itoa_boundary.c
     heap_alloc.c
+    heap_base.c
     heap_handle_check.c
     heap_minimize.c
     heap_walk.c
