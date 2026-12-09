@@ -7,6 +7,7 @@ list(APPEND SOURCE
     fc.c
     more.c
     script.c
+    title.c
     tree.c
     where.c
     testlist.c)
