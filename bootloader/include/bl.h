@@ -171,6 +171,9 @@ typedef struct _BM_STARTUP
     BOOLEAN UndoUpdate;
 } BM_STARTUP, *PBM_STARTUP;
 
+#define BM_PROFILE_SAFE_MODE         4
+#define BM_PROFILE_SAFE_MODE_NETWORK 5
+
 typedef struct _OSL_PARAMETERS
 {
     BCD_DEVICE OsDevice;
