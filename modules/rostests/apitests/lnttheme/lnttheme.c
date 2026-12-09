@@ -1783,6 +1783,62 @@ TestTrayPageTransition(HWND Tray)
 }
 
 static VOID
+TestTraySearchRepaint(HWND Tray)
+{
+    HMODULE Hold = LoadLibraryW(L"lnttheme_hold.dll");
+    HOOKPROC HoldProc = Hold ? (HOOKPROC)GetProcAddress(Hold, "HoldMessagesHook") : NULL;
+    HHOOK Hook = NULL;
+    HWND Popup, Search = NULL;
+    BOOL Animate;
+
+    if (!HoldProc)
+    {
+        skip("The message hold hook lnttheme_hold.dll is missing\n");
+        if (Hold)
+            FreeLibrary(Hold);
+        return;
+    }
+    Animate = SetPopupAnimations(FALSE);
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Tray, WM_USER + 271, 0, 0);
+    Popup = FindWindowW(L"PlasmaSystemTray", NULL);
+    ok(Popup && IsWindowVisible(Popup), "The Plasma system tray did not open on its networks page\n");
+    if (Popup)
+        Search = FindWindowExW(Popup, NULL, L"Edit", NULL);
+    ok(Search && IsWindowVisible(Search), "The networks page of the system tray has no search field\n");
+    if (Search && IsWindowVisible(Search))
+    {
+        SetPropW(Popup, L"LiberNT.Test.HoldTimers", (HANDLE)1);
+        SetPropW(Popup, L"LiberNT.Test.HoldPaint", (HANDLE)1);
+        SetPropW(Search, L"LiberNT.Test.HoldTimers", (HANDLE)1);
+        SetPropW(Search, L"LiberNT.Test.HoldPaint", (HANDLE)1);
+        Hook = SetWindowsHookExW(WH_GETMESSAGE, HoldProc, Hold, GetWindowThreadProcessId(Popup, NULL));
+        ok(Hook != NULL, "The timers and paints of the system tray could not be held, error %lu\n", GetLastError());
+        RedrawWindow(Search, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+        ok(!GetUpdateRect(Search, NULL, FALSE), "Repainting the search field of the networks page invalidated it again\n");
+        ok(GetUpdateRect(Popup, NULL, FALSE),
+           "Repainting the search field of the networks page did not make the system tray present it\n");
+        RedrawWindow(Popup, NULL, NULL, RDW_VALIDATE | RDW_NOCHILDREN);
+        InvalidateRect(Popup, NULL, FALSE);
+        ok(!GetUpdateRect(Search, NULL, FALSE),
+           "Invalidating the system tray invalidated the search field of its networks page\n");
+        if (Hook)
+            UnhookWindowsHookEx(Hook);
+        RemovePropW(Search, L"LiberNT.Test.HoldPaint");
+        RemovePropW(Search, L"LiberNT.Test.HoldTimers");
+        RemovePropW(Popup, L"LiberNT.Test.HoldPaint");
+        RemovePropW(Popup, L"LiberNT.Test.HoldTimers");
+    }
+    if (Popup && IsWindowVisible(Popup))
+    {
+        SendMessageW(Tray, WM_USER + 271, 0, 0);
+        ok(!IsWindowVisible(Popup), "The networks icon did not close the system tray on its networks page\n");
+    }
+    SetPopupAnimations(Animate);
+    FreeLibrary(Hold);
+}
+
+static VOID
 TestToastShadow(HWND Toast, LONG Dpi)
 {
     LONG Margin = MulDiv(6, Dpi, 96), Tile = MulDiv(8, Dpi, 96), W, H;
@@ -2385,6 +2441,7 @@ TestTaskbar(VOID)
     TestCalendarReopen(Tray);
     TestPopupWithoutAnimations(Tray);
     TestTrayPageTransition(Tray);
+    TestTraySearchRepaint(Tray);
     TestCalendarTranslucent(Tray);
     TestPlasmaTrayTranslucent(Tray);
     TestKickoffTranslucent(Tray);
