@@ -235,6 +235,7 @@ RETURN_CODE WCMD_rename(void);
 RETURN_CODE WCMD_setlocal(WCHAR *args);
 #ifdef __REACTOS__
 RETURN_CODE WCMD_setshow_date(const WCHAR *args);
+BOOL WCMD_format_date(WCHAR *out, int len);
 #else
 RETURN_CODE WCMD_setshow_date(void);
 #endif
@@ -544,4 +545,8 @@ extern WCHAR version_string[];
 #define WCMD_DIRFILENOTFOUND  1120
 #define WCMD_BADTIME          1121
 #define WCMD_BADDATE          1122
+#define WCMD_DATEWEEKDAY      1123
+#define WCMD_DATEYEAR         1124
+#define WCMD_DATEMONTH        1125
+#define WCMD_DATEDAY          1126
 #endif
