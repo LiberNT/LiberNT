@@ -1990,55 +1990,17 @@ error:
     return hr;
 }
 
-HRESULT WINAPI D3DXGetShaderConstantTableEx(const DWORD *byte_code, DWORD flags, ID3DXConstantTable **constant_table)
+static HRESULT d3dx_create_constant_table(const void *data, UINT size, DWORD flags,
+        ID3DXConstantTable **constant_table)
 {
-    struct ID3DXConstantTableImpl *object = NULL;
-    const void *data;
-    HRESULT hr;
-    UINT size;
-    const D3DXSHADER_CONSTANTTABLE *ctab_header;
+    const D3DXSHADER_CONSTANTTABLE *ctab_header = data;
+    struct ID3DXConstantTableImpl *object;
     const D3DXSHADER_CONSTANTINFO *constant_info;
+    HRESULT hr;
     DWORD i;
 
-    TRACE("byte_code %p, flags %#lx, constant_table %p.\n", byte_code, flags, constant_table);
-
-    if (constant_table)
-        *constant_table = NULL;
-
-    if (!byte_code || !constant_table)
-    {
-        WARN("Invalid argument specified.\n");
-        return D3DERR_INVALIDCALL;
-    }
-
-    if (!is_valid_bytecode(*byte_code))
-    {
-        WARN("Invalid byte_code specified.\n");
-        return D3D_OK;
-    }
-
-    if (flags & ~D3DXCONSTTABLE_LARGEADDRESSAWARE)
-        FIXME("Flags %#lx not handled.\n", flags);
-
-    hr = D3DXFindShaderComment(byte_code, MAKEFOURCC('C','T','A','B'), &data, &size);
-    if (hr != D3D_OK)
-    {
-        WARN("CTAB not found.\n");
-        return D3DXERR_INVALIDDATA;
-    }
-
-    if (size < sizeof(*ctab_header))
-    {
-        WARN("Invalid CTAB size.\n");
-        return D3DXERR_INVALIDDATA;
-    }
-
-    ctab_header = (const D3DXSHADER_CONSTANTTABLE *)data;
-    if (ctab_header->Size != sizeof(*ctab_header))
-    {
-        WARN("Invalid D3DXSHADER_CONSTANTTABLE size.\n");
-        return D3DXERR_INVALIDDATA;
-    }
+    assert(size >= sizeof(*ctab_header));
+    assert(ctab_header->Size == sizeof(*ctab_header));
 
     object = calloc(1, sizeof(*object));
     if (!object)
@@ -2108,6 +2070,56 @@ error:
     free(object);
 
     return hr;
+}
+
+HRESULT WINAPI D3DXGetShaderConstantTableEx(const DWORD *byte_code, DWORD flags, ID3DXConstantTable **constant_table)
+{
+    const void *data;
+    HRESULT hr;
+    UINT size;
+    const D3DXSHADER_CONSTANTTABLE *ctab_header;
+
+    TRACE("byte_code %p, flags %#lx, constant_table %p.\n", byte_code, flags, constant_table);
+
+    if (constant_table)
+        *constant_table = NULL;
+
+    if (!byte_code || !constant_table)
+    {
+        WARN("Invalid argument specified.\n");
+        return D3DERR_INVALIDCALL;
+    }
+
+    if (!is_valid_bytecode(*byte_code))
+    {
+        WARN("Invalid byte_code specified.\n");
+        return D3D_OK;
+    }
+
+    if (flags & ~D3DXCONSTTABLE_LARGEADDRESSAWARE)
+        FIXME("Flags %#lx not handled.\n", flags);
+
+    hr = D3DXFindShaderComment(byte_code, MAKEFOURCC('C','T','A','B'), &data, &size);
+    if (hr != D3D_OK)
+    {
+        WARN("CTAB not found.\n");
+        return D3DXERR_INVALIDDATA;
+    }
+
+    if (size < sizeof(*ctab_header))
+    {
+        WARN("Invalid CTAB size.\n");
+        return D3DXERR_INVALIDDATA;
+    }
+
+    ctab_header = (const D3DXSHADER_CONSTANTTABLE *)data;
+    if (ctab_header->Size != sizeof(*ctab_header))
+    {
+        WARN("Invalid D3DXSHADER_CONSTANTTABLE size.\n");
+        return D3DXERR_INVALIDDATA;
+    }
+
+    return d3dx_create_constant_table(data, size, flags, constant_table);
 }
 
 HRESULT WINAPI D3DXGetShaderConstantTable(const DWORD *byte_code, ID3DXConstantTable **constant_table)
@@ -2397,6 +2409,8 @@ struct d3dx9_texture_shader
     ULONG64 version_counter;
     struct d3dx_parameters_store parameters;
     struct d3dx_param_eval *eval;
+    ID3DXConstantTable *constant_table;
+    ID3DXBuffer *constant_buffer;
 };
 
 static inline struct d3dx9_texture_shader *impl_from_ID3DXTextureShader(ID3DXTextureShader *iface)
@@ -2442,6 +2456,10 @@ static ULONG WINAPI d3dx9_texture_shader_Release(ID3DXTextureShader *iface)
     {
         if (texture_shader->byte_code)
             ID3DXBuffer_Release(texture_shader->byte_code);
+        if (texture_shader->constant_table)
+            ID3DXConstantTable_Release(texture_shader->constant_table);
+        if (texture_shader->constant_buffer)
+            ID3DXBuffer_Release(texture_shader->constant_buffer);
         d3dx_free_param_eval(texture_shader->eval);
         d3dx_parameters_store_cleanup(&texture_shader->parameters);
         free(texture_shader);
@@ -2478,6 +2496,9 @@ static const D3DXSHADER_CONSTANTTABLE *texture_shader_get_ctab(struct d3dx9_text
         return NULL;
     if (ctab->Creator >= *size)
         return NULL;
+    if (ctab->ConstantInfo > *size
+            || ctab->Constants > (*size - ctab->ConstantInfo) / sizeof(D3DXSHADER_CONSTANTINFO))
+        return NULL;
     return ctab;
 }
 
@@ -2489,14 +2510,17 @@ static HRESULT WINAPI d3dx9_texture_shader_GetConstantBuffer(ID3DXTextureShader 
 
     TRACE("iface %p, constant_buffer %p.\n", iface, constant_buffer);
 
-    if (!(ctab = texture_shader_get_ctab(texture_shader, &size)) || ctab->Constants)
+    if (!(ctab = texture_shader_get_ctab(texture_shader, &size)))
     {
-        /* TODO: constant buffer of a texture shader with constants or without a constant table. */
+        /* TODO: constant buffer of a texture shader without a constant table. */
         FIXME("Constant buffer not implemented.\n");
         return E_NOTIMPL;
     }
 
-    return D3DXCreateBuffer(0, constant_buffer);
+    assert(texture_shader->constant_buffer);
+    *constant_buffer = texture_shader->constant_buffer;
+    ID3DXBuffer_AddRef(*constant_buffer);
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_texture_shader_GetDesc(ID3DXTextureShader *iface, D3DXCONSTANTTABLE_DESC *desc)
@@ -2526,37 +2550,92 @@ static HRESULT WINAPI d3dx9_texture_shader_GetDesc(ID3DXTextureShader *iface, D3
 
 static HRESULT WINAPI d3dx9_texture_shader_GetConstantDesc(ID3DXTextureShader *iface, D3DXHANDLE constant, D3DXCONSTANT_DESC *constant_desc, UINT *count)
 {
-    FIXME("iface %p, constant %p, constant_desc %p, count %p stub.\n", iface, constant, constant_desc, count);
+    struct d3dx9_texture_shader *texture_shader = impl_from_ID3DXTextureShader(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, constant %p, constant_desc %p, count %p.\n", iface, constant, constant_desc, count);
+
+    if (!texture_shader->constant_table)
+        return D3DERR_INVALIDCALL;
+    return ID3DXConstantTable_GetConstantDesc(texture_shader->constant_table, constant, constant_desc, count);
 }
 
 static D3DXHANDLE WINAPI d3dx9_texture_shader_GetConstant(ID3DXTextureShader *iface, D3DXHANDLE constant, UINT index)
 {
-    FIXME("iface %p, constant %p, index %u stub.\n", iface, constant, index);
+    struct d3dx9_texture_shader *texture_shader = impl_from_ID3DXTextureShader(iface);
 
-    return NULL;
+    TRACE("iface %p, constant %p, index %u.\n", iface, constant, index);
+
+    if (!texture_shader->constant_table)
+        return NULL;
+    return ID3DXConstantTable_GetConstant(texture_shader->constant_table, constant, index);
 }
 
 static D3DXHANDLE WINAPI d3dx9_texture_shader_GetConstantByName(ID3DXTextureShader *iface, D3DXHANDLE constant, const char *name)
 {
-    FIXME("iface %p, constant %p, name %s stub.\n", iface, constant, debugstr_a(name));
+    struct d3dx9_texture_shader *texture_shader = impl_from_ID3DXTextureShader(iface);
 
-    return NULL;
+    TRACE("iface %p, constant %p, name %s.\n", iface, constant, debugstr_a(name));
+
+    if (!texture_shader->constant_table)
+        return NULL;
+    return ID3DXConstantTable_GetConstantByName(texture_shader->constant_table, constant, name);
 }
 
 static D3DXHANDLE WINAPI d3dx9_texture_shader_GetConstantElement(ID3DXTextureShader *iface, D3DXHANDLE constant, UINT index)
 {
-    FIXME("iface %p, constant %p, index %u stub.\n", iface, constant, index);
+    struct d3dx9_texture_shader *texture_shader = impl_from_ID3DXTextureShader(iface);
 
-    return NULL;
+    TRACE("iface %p, constant %p, index %u.\n", iface, constant, index);
+
+    if (!texture_shader->constant_table)
+        return NULL;
+    return ID3DXConstantTable_GetConstantElement(texture_shader->constant_table, constant, index);
+}
+
+/* The constant buffer holds one float4 register per constant register of the table. */
+static UINT texture_shader_constant_register_count(const D3DXSHADER_CONSTANTTABLE *ctab, UINT ctab_size)
+{
+    const D3DXSHADER_CONSTANTINFO *info = (const D3DXSHADER_CONSTANTINFO *)((const char *)ctab + ctab->ConstantInfo);
+    UINT i, count = 0;
+
+    assert(ctab->ConstantInfo <= ctab_size);
+    assert(ctab->Constants <= (ctab_size - ctab->ConstantInfo) / sizeof(*info));
+    for (i = 0; i < ctab->Constants; ++i)
+        count = max(count, info[i].RegisterIndex + info[i].RegisterCount);
+    return count;
+}
+
+static void texture_shader_set_default_constants(struct d3dx9_texture_shader *texture_shader,
+        const D3DXSHADER_CONSTANTTABLE *ctab, UINT ctab_size)
+{
+    const D3DXSHADER_CONSTANTINFO *info = (const D3DXSHADER_CONSTANTINFO *)((const char *)ctab + ctab->ConstantInfo);
+    struct vec4 *registers = ID3DXBuffer_GetBufferPointer(texture_shader->constant_buffer);
+    UINT register_count = ID3DXBuffer_GetBufferSize(texture_shader->constant_buffer) / sizeof(*registers);
+    UINT i, bytes;
+
+    memset(registers, 0, register_count * sizeof(*registers));
+    for (i = 0; i < ctab->Constants; ++i)
+    {
+        assert(info[i].RegisterIndex + info[i].RegisterCount <= register_count);
+        bytes = info[i].RegisterCount * sizeof(*registers);
+        if (!info[i].DefaultValue || info[i].DefaultValue > ctab_size || ctab_size - info[i].DefaultValue < bytes)
+            continue;
+        memcpy(&registers[info[i].RegisterIndex], (const char *)ctab + info[i].DefaultValue, bytes);
+    }
 }
 
 static HRESULT WINAPI d3dx9_texture_shader_SetDefaults(ID3DXTextureShader *iface)
 {
-    FIXME("iface %p stub.\n", iface);
+    struct d3dx9_texture_shader *texture_shader = impl_from_ID3DXTextureShader(iface);
+    const D3DXSHADER_CONSTANTTABLE *ctab;
+    UINT size;
 
-    return E_NOTIMPL;
+    TRACE("iface %p.\n", iface);
+
+    if (!(ctab = texture_shader_get_ctab(texture_shader, &size)))
+        return D3D_OK;
+    texture_shader_set_default_constants(texture_shader, ctab, size);
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_texture_shader_SetValue(ID3DXTextureShader *iface, D3DXHANDLE constant, const void *data, UINT bytes)
@@ -2707,8 +2786,10 @@ static inline struct d3dx9_texture_shader *unsafe_impl_from_ID3DXTextureShader(I
 
 HRESULT WINAPI D3DXCreateTextureShader(const DWORD *function, ID3DXTextureShader **texture_shader)
 {
+    const D3DXSHADER_CONSTANTTABLE *ctab;
     struct d3dx9_texture_shader *object;
     unsigned int size;
+    UINT ctab_size;
     HRESULT hr;
 
     TRACE("function %p, texture_shader %p.\n", function, texture_shader);
@@ -2735,6 +2816,18 @@ HRESULT WINAPI D3DXCreateTextureShader(const DWORD *function, ID3DXTextureShader
     }
     memcpy(ID3DXBuffer_GetBufferPointer(object->byte_code), function, size);
 
+    if ((ctab = texture_shader_get_ctab(object, &ctab_size)))
+    {
+        if (FAILED(hr = d3dx_create_constant_table(ctab, ctab_size, 0, &object->constant_table))
+                || FAILED(hr = D3DXCreateBuffer(texture_shader_constant_register_count(ctab, ctab_size)
+                * sizeof(struct vec4), &object->constant_buffer)))
+        {
+            IUnknown_Release(&object->ID3DXTextureShader_iface);
+            return hr;
+        }
+        texture_shader_set_default_constants(object, ctab, ctab_size);
+    }
+
     if (FAILED(hr = d3dx_init_parameters_store(&object->parameters, 0)))
     {
         IUnknown_Release(&object->ID3DXTextureShader_iface);
@@ -2753,6 +2846,18 @@ HRESULT WINAPI D3DXCreateTextureShader(const DWORD *function, ID3DXTextureShader
     return D3D_OK;
 }
 
+static void texture_shader_load_constants(struct d3dx9_texture_shader *shader)
+{
+    const struct d3dx_regstore *regs = &shader->eval->pres.regs;
+    UINT size;
+
+    if (!shader->constant_buffer || !regs->tables[PRES_REGTAB_CONST])
+        return;
+    size = min(ID3DXBuffer_GetBufferSize(shader->constant_buffer),
+            regs->table_sizes[PRES_REGTAB_CONST] * 4 * sizeof(float));
+    memcpy(regs->tables[PRES_REGTAB_CONST], ID3DXBuffer_GetBufferPointer(shader->constant_buffer), size);
+}
+
 void WINAPI texture_shader_fill_2d(D3DXVECTOR4 *out, const D3DXVECTOR2 *texcoord,
         const D3DXVECTOR2 *texelsize, void *data)
 {
@@ -2760,6 +2865,7 @@ void WINAPI texture_shader_fill_2d(D3DXVECTOR4 *out, const D3DXVECTOR2 *texcoord
     struct d3dx_parameter param = { 0 };
     float *inputs;
 
+    texture_shader_load_constants(shader);
     inputs = (float *)shader->eval->pres.regs.tables[PRES_REGTAB_INPUT];
 
     *(inputs++) = texcoord->x;
@@ -2784,6 +2890,7 @@ void WINAPI texture_shader_fill_3d(D3DXVECTOR4 *out, const D3DXVECTOR3 *texcoord
     struct d3dx_parameter param = { 0 };
     float *inputs;
 
+    texture_shader_load_constants(shader);
     inputs = (float *)shader->eval->pres.regs.tables[PRES_REGTAB_INPUT];
 
     *(inputs++) = texcoord->x;

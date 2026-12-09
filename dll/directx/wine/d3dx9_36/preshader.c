@@ -437,6 +437,26 @@ static unsigned int *find_bytecode_comment(unsigned int *ptr, unsigned int count
     return NULL;
 }
 
+/* Texture shader constants are float4 registers of the shader itself, not effect parameters. */
+static unsigned int get_ctab_register_count(unsigned int *ptr, unsigned int count)
+{
+    const D3DXSHADER_CONSTANTTABLE *ctab;
+    const D3DXSHADER_CONSTANTINFO *info;
+    unsigned int i, size, register_count = 0;
+
+    if (!(ctab = (const D3DXSHADER_CONSTANTTABLE *)find_bytecode_comment(ptr + 1, count - 1,
+            MAKEFOURCC('C','T','A','B'), &size)))
+        return 0;
+    size = (size - 1) * sizeof(*ptr);
+    if (size < sizeof(*ctab) || ctab->Size != sizeof(*ctab) || ctab->ConstantInfo > size
+            || ctab->Constants > (size - ctab->ConstantInfo) / sizeof(*info))
+        return 0;
+    info = (const D3DXSHADER_CONSTANTINFO *)((const char *)ctab + ctab->ConstantInfo);
+    for (i = 0; i < ctab->Constants; ++i)
+        register_count = max(register_count, info[i].RegisterIndex + info[i].RegisterCount);
+    return register_count;
+}
+
 static unsigned int *parse_pres_reg(unsigned int *ptr, struct d3dx_pres_reg *reg)
 {
     static const enum pres_reg_tables reg_table[8] =
@@ -1134,7 +1154,7 @@ static HRESULT parse_preshader(struct d3dx_preshader *pres, unsigned int *ptr, u
         struct d3dx_parameters_store *parameters)
 {
     unsigned int *p;
-    unsigned int i, j, const_count, magic;
+    unsigned int i, j, const_count, magic, register_count;
     double *dconst;
     HRESULT hr;
     unsigned int saved_word;
@@ -1213,7 +1233,11 @@ static HRESULT parse_preshader(struct d3dx_preshader *pres, unsigned int *ptr, u
     }
     pres->regs.table_sizes[PRES_REGTAB_IMMED] = get_reg_offset(PRES_REGTAB_IMMED, const_count);
     if (magic == FOURCC_TX_1)
+    {
         pres->regs.table_sizes[PRES_REGTAB_INPUT] = 2;
+        if ((register_count = get_ctab_register_count(ptr, count)))
+            update_table_size(pres->regs.table_sizes, PRES_REGTAB_CONST, register_count - 1);
+    }
 
     update_table_sizes_consts(pres->regs.table_sizes, &pres->inputs);
     for (i = 0; i < pres->ins_count; ++i)
