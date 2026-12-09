@@ -620,6 +620,17 @@ static const GUID *wic_container_guid_from_d3dx_file_format(enum d3dx_image_file
     }
 }
 
+static HRESULT d3dx_wic_set_jpeg_quality(IPropertyBag2 *encoder_options)
+{
+    PROPBAG2 quality_option = { 0 };
+    VARIANT quality;
+
+    quality_option.pstrName = (LPOLESTR)L"ImageQuality";
+    V_VT(&quality) = VT_R4;
+    V_R4(&quality) = 0.95f;
+    return IPropertyBag2_Write(encoder_options, 1, &quality_option, &quality);
+}
+
 static HRESULT d3dx_pixels_save_wic(struct d3dx_pixels *pixels, const struct pixel_format_desc *fmt_desc,
         enum d3dx_image_file_format image_file_format, IStream **wic_file, uint32_t *wic_file_size)
 {
@@ -660,12 +671,12 @@ static HRESULT d3dx_pixels_save_wic(struct d3dx_pixels *pixels, const struct pix
     if (FAILED(hr))
         goto exit;
 
-    hr = IWICBitmapFrameEncode_Initialize(wic_frame, encoder_options);
+    if (image_file_format == D3DX_IMAGE_FILE_FORMAT_JPG)
+        hr = d3dx_wic_set_jpeg_quality(encoder_options);
+    if (SUCCEEDED(hr))
+        hr = IWICBitmapFrameEncode_Initialize(wic_frame, encoder_options);
     if (FAILED(hr))
         goto exit;
-
-    if (image_file_format == D3DX_IMAGE_FILE_FORMAT_JPG)
-        FIXME("JPEG saving quality adjustment currently unimplemented, expect lower quality JPEG.\n");
 
     hr = IWICBitmapFrameEncode_SetSize(wic_frame, pixels->size.width, pixels->size.height);
     if (FAILED(hr))
