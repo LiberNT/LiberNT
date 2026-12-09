@@ -388,6 +388,52 @@ static char template_using_index_color_upper[] =
 "array IndexColor vertexColors[nVertexColors];\n"
 "}\n";
 
+static char templates_reference[] =
+"xof 0302txt 0064\n"
+"template Leaf\n"
+"{\n"
+"<9a5d6b01-6f35-4f2b-9b0e-3f1c2d4e5a01>\n"
+"DWORD value;\n"
+"}\n"
+"template Branch\n"
+"{\n"
+"<9a5d6b01-6f35-4f2b-9b0e-3f1c2d4e5a02>\n"
+"DWORD value;\n"
+"[Leaf]\n"
+"}\n"
+"template Root\n"
+"{\n"
+"<9a5d6b01-6f35-4f2b-9b0e-3f1c2d4e5a03>\n"
+"DWORD value;\n"
+"[Branch]\n"
+"}\n"
+"template Holder\n"
+"{\n"
+"<9a5d6b01-6f35-4f2b-9b0e-3f1c2d4e5a04>\n"
+"DWORD value;\n"
+"[Root]\n"
+"}\n";
+
+static char object_reference[] =
+"xof 0302txt 0064\n"
+"Root target\n"
+"{\n"
+"1;\n"
+"Branch\n"
+"{\n"
+"2;\n"
+"Leaf\n"
+"{\n"
+"3;\n"
+"}\n"
+"}\n"
+"}\n"
+"Holder\n"
+"{\n"
+"4;\n"
+"{target}\n"
+"}\n";
+
 static void init_function_pointers(void)
 {
     /* We have to use LoadLibrary as no d3dxof functions are referenced directly */
@@ -1007,6 +1053,100 @@ static void test_complex_object(void)
     IDirectXFile_Release(dxfile);
 }
 
+static void check_data_value_(unsigned int line, IDirectXFileData *data, DWORD expected)
+{
+    DWORD size, *value;
+    HRESULT hr;
+
+    hr = IDirectXFileData_GetData(data, NULL, &size, (void **)&value);
+    ok_(__FILE__, line)(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+    ok_(__FILE__, line)(size == sizeof(DWORD), "Unexpected size %lu.\n", size);
+    ok_(__FILE__, line)(*value == expected, "Unexpected value %lu.\n", *value);
+}
+#define check_data_value(a, b) check_data_value_(__LINE__, a, b)
+
+static IDirectXFileData *get_next_data_(unsigned int line, IDirectXFileData *parent)
+{
+    IDirectXFileObject *object;
+    IDirectXFileData *data;
+    HRESULT hr;
+
+    hr = IDirectXFileData_GetNextObject(parent, &object);
+    ok_(__FILE__, line)(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return NULL;
+    hr = IDirectXFileObject_QueryInterface(object, &IID_IDirectXFileData, (void **)&data);
+    ok_(__FILE__, line)(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+    IDirectXFileObject_Release(object);
+    return SUCCEEDED(hr) ? data : NULL;
+}
+#define get_next_data(a) get_next_data_(__LINE__, a)
+
+static void test_reference_children(void)
+{
+    IDirectXFileData *target, *holder, *resolved, *branch, *leaf;
+    IDirectXFileDataReference *reference;
+    IDirectXFileEnumObject *enum_object;
+    DXFILELOADMEMORY load_info;
+    IDirectXFileObject *object;
+    IDirectXFile *dxfile;
+    HRESULT hr;
+
+    if (!pDirectXFileCreate)
+    {
+        win_skip("DirectXFileCreate is not available\n");
+        return;
+    }
+
+    hr = pDirectXFileCreate(&dxfile);
+    ok(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDirectXFile_RegisterTemplates(dxfile, templates_reference, sizeof(templates_reference) - 1);
+    ok(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+
+    load_info.lpMemory = object_reference;
+    load_info.dSize = sizeof(object_reference) - 1;
+    hr = IDirectXFile_CreateEnumObject(dxfile, &load_info, DXFILELOAD_FROMMEMORY, &enum_object);
+    ok(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDirectXFileEnumObject_GetNextDataObject(enum_object, &target);
+    ok(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDirectXFileEnumObject_GetNextDataObject(enum_object, &holder);
+    ok(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+
+    branch = get_next_data(target);
+    leaf = get_next_data(branch);
+    check_data_value(leaf, 3);
+    hr = IDirectXFileData_GetNextObject(leaf, &object);
+    ok(hr == DXFILEERR_NOMOREOBJECTS, "Unexpected hr %#lx.\n", hr);
+    IDirectXFileData_Release(leaf);
+    IDirectXFileData_Release(branch);
+
+    check_data_value(holder, 4);
+    hr = IDirectXFileData_GetNextObject(holder, &object);
+    ok(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDirectXFileObject_QueryInterface(object, &IID_IDirectXFileDataReference, (void **)&reference);
+    ok(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+    IDirectXFileObject_Release(object);
+    hr = IDirectXFileDataReference_Resolve(reference, &resolved);
+    ok(hr == DXFILE_OK, "Unexpected hr %#lx.\n", hr);
+    IDirectXFileDataReference_Release(reference);
+    check_data_value(resolved, 1);
+
+    /* Only the children of an object reached through a reference are enumerated, not their own children. */
+    branch = get_next_data(resolved);
+    check_data_value(branch, 2);
+    hr = IDirectXFileData_GetNextObject(branch, &object);
+    ok(hr == DXFILEERR_NOMOREOBJECTS, "Unexpected hr %#lx.\n", hr);
+    IDirectXFileData_Release(branch);
+    hr = IDirectXFileData_GetNextObject(resolved, &object);
+    ok(hr == DXFILEERR_NOMOREOBJECTS, "Unexpected hr %#lx.\n", hr);
+
+    IDirectXFileData_Release(resolved);
+    IDirectXFileData_Release(holder);
+    IDirectXFileData_Release(target);
+    IDirectXFileEnumObject_Release(enum_object);
+    IDirectXFile_Release(dxfile);
+}
+
 static void test_getdata_memory_layout(void)
 {
     IDirectXFile *dxfile = NULL;
@@ -1176,6 +1316,7 @@ START_TEST(d3dxof)
     test_syntax();
     test_syntax_semicolon_comma();
     test_complex_object();
+    test_reference_children();
     test_getdata_memory_layout();
     test_standard_templates();
     test_type_index_color();
