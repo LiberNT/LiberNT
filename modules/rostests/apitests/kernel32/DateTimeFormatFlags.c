@@ -5182,6 +5182,13 @@ static void TestRegionalGregorianLongDateOrder(void)
         const WCHAR *Pictures[4];
     } Cases[] =
     {
+        {L"ar-DZ", 2, {L"dd MMMM, yyyy", L"dddd, dd MMMM, yyyy"}},
+        {L"az-Cyrl-AZ", 3, {L"d MMMM yyyy", L"dd MMMM yyyy", L"d MMMM yyyy, dddd"}},
+        {L"bo-CN", 4, {L"\x0079\x0079\x0079\x0079\x0027\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0027\x0020\x004d\x0027\x0f5a\x0f7a\x0f66\x0027\x0020\x0064", L"\x0079\x0079\x0079\x0079\x0027\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0027\x0020\x004d\x0027\x0f5a\x0f7a\x0f66\x0027\x0020\x0064\x0020\x0064\x0064\x0064\x0064", L"\x0079\x0079\x0079\x0079\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0020\x004d\x004d\x004d\x0020\x0064", L"\x0079\x0079\x0079\x0079\x0f63\x0f7c\x0f60\x0f72\x0f0b\x0f5f\x0fb3\x0020\x004d\x004d\x004d\x0020\x0064\x0020\x0064\x0064\x0064\x0064"}},
+        {L"ckb-IQ", 1, {L"dddd, dd MMMM, yyyy"}},
+        {L"dv-MV", 2, {L"ddd, yyyy MMMM dd", L"dddd, yyyy MMMM dd"}},
+        {L"en-GB", 4, {L"dd MMMM yyyy", L"d MMMM yyyy", L"dddd, d MMMM yyyy", L"dddd, dd MMMM yyyy"}},
+        {L"km-KH", 3, {L"d MMMM yyyy", L"ddd d MMMM yyyy", L"dddd d MMMM yyyy"}},
         {L"en", 4, {L"dddd, MMMM d, yyyy", L"MMMM d, yyyy", L"dddd, d MMMM, yyyy", L"d MMMM, yyyy"}},
         {L"ff", 3, {L"dddd d MMMM yyyy", L"d MMM yy", L"d MMMM yyyy"}},
         {L"ff-Latn", 3, {L"dddd d MMMM yyyy", L"d MMM yy", L"d MMMM yyyy"}},
