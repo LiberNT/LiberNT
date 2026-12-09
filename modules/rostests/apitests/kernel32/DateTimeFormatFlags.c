@@ -4905,6 +4905,47 @@ static void TestRegionalShortestLabelsWide(void)
     }
 }
 
+static void TestRegionalRegularLabelsWide(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Am;
+        const WCHAR *Pm;
+    } Cases[] =
+    {
+        {L"arn", L"", L""},
+        {L"ko-KP", L"\xc624\xc804", L"\xc624\xd6c4"},
+        {L"tt", L"", L""},
+        {L"quc", L"a.m.", L"p.m."},
+        {L"mi", L"AM", L"PM"},
+        {L"en-ZM", L"am", L"pm"},
+        {L"en-US", L"AM", L"PM"},
+    };
+    static const LCTYPE Kinds[] = { LOCALE_S1159, LOCALE_S2359 };
+    SYSTEMTIME Time = {2026, 1, 0, 1, 1, 4, 59, 0};
+    WCHAR Value[32];
+    unsigned int i, j;
+    INT Result;
+    const WCHAR *Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    for (j = 0; j < ARRAYSIZE(Kinds); ++j)
+    {
+        Expected = j ? Cases[i].Pm : Cases[i].Am;
+        Time.wHour = j ? 17 : 1;
+        Result = GetLocaleInfoEx(Cases[i].Locale, Kinds[j] | LOCALE_NOUSEROVERRIDE,
+                                 Value, ARRAYSIZE(Value));
+        ok(Result == wcslen(Expected) + 1 && !wcscmp(Value, Expected),
+           "Regular marker metadata case %u,%u returned %d and %s.\n",
+           i, j, Result, Result > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Result = GetTimeFormatEx(Cases[i].Locale, 0, &Time, L"tt", Value, ARRAYSIZE(Value));
+        ok(Result == wcslen(Expected) + 1 && !wcscmp(Value, Expected),
+           "Regular time marker case %u,%u returned %d and %s.\n",
+           i, j, Result, Result > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4967,6 +5008,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalRegularLabelsWide();
     TestRegionalShortestLabelsWide();
     TestDurationRegionLiterals();
     TestDurationRegionHours();
