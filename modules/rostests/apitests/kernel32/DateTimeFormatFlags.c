@@ -3748,6 +3748,42 @@ static void TestVietnameseGregorianMetadata(void)
        "Vietnamese year-month returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
 }
 
+static void TestTaiwanUsGregorianCalendar(void)
+{
+    static const WCHAR *const Locales[] = {L"zh-TW", L"zh-TW-x-lab", L"zh-Hant-TW-x-lab"};
+    static const WCHAR Name[] = L"\x897f\x66c6 (\x82f1\x6587)";
+    static const WCHAR ShortDate[] = L"4/8/2024";
+    static const WCHAR LongDate[] = L"Monday, April 08, 2024";
+    static const SYSTEMTIME Date = {2024, 4, 0, 8};
+    WCHAR Value[64];
+    DWORD Calendar;
+    INT Size;
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Calendar = 0;
+        Size = GetLocaleInfoEx(Locales[i], LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+        ok(Size == 2 && Calendar == CAL_GREGORIAN_US,
+           "Taiwan alternate calendar %u returned %d and %lu.\n", i, Size, Calendar);
+        Size = GetCalendarInfoEx(Locales[i], CAL_GREGORIAN_US, NULL, CAL_SCALNAME,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(Name) && !wcscmp(Value, Name), "Taiwan calendar name %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatEx(Locales[i], DATE_USE_ALT_CALENDAR | DATE_SHORTDATE,
+                               &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(ShortDate) && !wcscmp(Value, ShortDate),
+           "Taiwan alternate short date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatEx(Locales[i], DATE_USE_ALT_CALENDAR | DATE_LONGDATE,
+                               &Date, NULL, Value, ARRAYSIZE(Value), NULL);
+        ok(Size == ARRAYSIZE(LongDate) && !wcscmp(Value, LongDate),
+           "Taiwan alternate long date %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3810,6 +3846,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestTaiwanUsGregorianCalendar();
     TestVietnameseGregorianMetadata();
     TestHebrewAlternateDates();
     TestHebrewAlternateMetadata();
