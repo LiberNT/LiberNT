@@ -170,6 +170,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_wmi/WmiEventKM.c
     ntos_ex/ExAuxKlibFirmwareTable.c
     ntos_ex/ExExtras.c
+    ntos_ex/ExWorkerOnDemand.c
     ntos_ex/ExCallback.c
     ntos_ex/ExCallbackExtra.c
     ntos_ex/ExDoubleList.c

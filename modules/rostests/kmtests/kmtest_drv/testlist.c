@@ -128,6 +128,7 @@ KMT_TESTFUNC Test_ExExtrasFirmware;
 KMT_TESTFUNC Test_ExExtrasRcu;
 KMT_TESTFUNC Test_ExExtrasPool;
 KMT_TESTFUNC Test_ExExtrasPrm;
+KMT_TESTFUNC Test_ExWorkerOnDemand;
 KMT_TESTFUNC Test_PoExtras;
 KMT_TESTFUNC Test_MmExtras;
 KMT_TESTFUNC Test_MmExtrasMapViewEx;
@@ -1021,6 +1022,7 @@ const KMT_TEST TestList[] =
     { "ExExtrasFirmware",                   Test_ExExtrasFirmware },
     { "ExExtrasRcu",                        Test_ExExtrasRcu },
     { "ExExtrasPool",                       Test_ExExtrasPool },
+    { "ExWorkerOnDemand",                   Test_ExWorkerOnDemand },
     { "ExExtrasPrm",                        Test_ExExtrasPrm },
     { "PoExtras",                           Test_PoExtras },
     { "MmExtras",                           Test_MmExtras },
