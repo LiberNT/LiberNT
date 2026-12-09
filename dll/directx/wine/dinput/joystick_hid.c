@@ -1519,6 +1519,9 @@ static BOOL read_device_state_value( struct dinput_device *device, UINT index, s
     if (instance->dwType & DIDFT_AXIS) value = scale_axis_value( logical_value, properties );
     else value = scale_value( logical_value, properties );
 #ifdef __REACTOS__
+    /* FIXME: before version 7 a raw axis may also be offset by its calibration */
+    if ((instance->dwType & DIDFT_AXIS) && properties->calibration_mode == DIPROPCALIBRATIONMODE_RAW)
+        value = sign_extend( logical_value, properties );
     relative = (instance->dwType & DIDFT_ABSAXIS) && (impl->base.user_format.dwFlags & DIDF_RELAXIS);
     /* In relative mode absolute axes keep their logical value and report how much it moved. */
     if (relative) value = sign_extend( logical_value, properties );

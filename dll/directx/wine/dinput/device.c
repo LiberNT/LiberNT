@@ -1532,6 +1532,11 @@ static BOOL reset_object_value( struct dinput_device *impl, UINT index, struct h
         if (properties->range_min != DIPROPRANGE_NOMIN) range_min = properties->range_min;
         if (properties->range_max != DIPROPRANGE_NOMAX) range_max = properties->range_max;
         tmp = round( (range_min + range_max) / 2.0 );
+#ifdef __REACTOS__
+        /* FIXME: before version 7 the raw mode is ignored here for every calibration, not only some */
+        if (properties->calibration_mode == DIPROPCALIBRATIONMODE_RAW && impl->dinput->dwVersion >= 0x0700)
+            tmp = (properties->logical_min + properties->logical_max) / 2;
+#endif
     }
 
     *(LONG *)(impl->device_state + instance->dwOfs) = tmp;
