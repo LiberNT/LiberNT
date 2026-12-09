@@ -224,39 +224,17 @@ WindowBlurRectToScreen(const DWM_WIN *Window, const RECTL *Region,
         Geometry.Top + DwmGpuScaleWindowEdge(min(Region->bottom, Window->cy), Window->cy, Geometry.Height));
 }
 
-static void
-MaterialBounds(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
-               LONG *Left, LONG *Top, LONG *Right, LONG *Bottom)
-{
-    LONG BorderL = max(Window->ResizeBorderLeft, 0L);
-    LONG BorderR = max(Window->ResizeBorderRight, 0L);
-    LONG BorderB = max(Window->ResizeBorderBottom, 0L);
-
-    if (DwmGpuAnimationScales(Window))
-    {
-        BorderL = (LONG)DwmGpuScaleWindowEdge(BorderL, Window->cx, Geometry->Width);
-        BorderR = (LONG)(Geometry->Width -
-                         DwmGpuScaleWindowEdge(Window->cx - BorderR, Window->cx, Geometry->Width));
-        BorderB = (LONG)(Geometry->Height -
-                         DwmGpuScaleWindowEdge(Window->cy - BorderB, Window->cy, Geometry->Height));
-    }
-    *Left = (LONG)Geometry->Left + BorderL;
-    *Top = (LONG)Geometry->Top;
-    *Right = (LONG)(Geometry->Left + Geometry->Width) - BorderR;
-    *Bottom = (LONG)(Geometry->Top + Geometry->Height) - BorderB;
-}
-
 static ULONG
 BuildMaskBands(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
                DWM_BACKDROP_MASK_KIND Mask, RECT Bands[4])
 {
-    LONG WinL, WinT, WinR, WinB;
+    LONG WinL = (LONG)Geometry->Left;
+    LONG WinT = (LONG)Geometry->Top;
+    LONG WinR = (LONG)(Geometry->Left + Geometry->Width);
+    LONG WinB = (LONG)(Geometry->Top + Geometry->Height);
     LONG CanvasW = DwmGpuInternalCanvasWidth();
     LONG CanvasH = DwmGpuInternalCanvasHeight();
 
-    MaterialBounds(Window, Geometry, &WinL, &WinT, &WinR, &WinB);
-    if (WinR <= WinL || WinB <= WinT)
-        return 0;
     if (Mask == DwmBackdropMaskWindow)
     {
         return DwmGpuDamageBounds(&Bands[0], CanvasW, CanvasH, WinL, WinT, WinR, WinB) ? 1u : 0u;
@@ -421,12 +399,8 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
     FLOAT CornerRadius = (FLOAT)min(Window->CornerRadius,
                                     (ULONG)min(Geometry.Width / 2, Geometry.Height / 2));
 
-    LONG MaterialL, MaterialT, MaterialR, MaterialB;
-    MaterialBounds(Window, &Geometry, &MaterialL, &MaterialT, &MaterialR, &MaterialB);
-    if (MaterialR <= MaterialL || MaterialB <= MaterialT)
-        return TRUE;
-    InitBackdropConstants(Data, MaterialL, MaterialT,
-                          MaterialR - MaterialL, MaterialB - MaterialT, WinAlpha, CornerRadius);
+    InitBackdropConstants(Data, Geometry.Left, Geometry.Top,
+                          Geometry.Width, Geometry.Height, WinAlpha, CornerRadius);
 
     ID3D11ShaderResourceView *BackdropSrv = NULL;
 
