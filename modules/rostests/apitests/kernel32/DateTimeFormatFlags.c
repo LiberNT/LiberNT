@@ -3626,6 +3626,38 @@ static void TestSyntheticCalendarMetadata(void)
     }
 }
 
+static void TestHebrewAlternateMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"he", CAL_SSHORTDATE, L"dd MMMM yyyy"},
+        {L"ar-IL", CAL_SLONGDATE, L"dddd dd MMMM yyyy"},
+        {L"en-IL", CAL_SERASTRING, L"C.E."},
+        {L"he-IL", CAL_SMONTHNAME7, L"\x05d0\x05d3\x05e8 \x05d1"},
+        {L"he-IL", CAL_SDAYNAME1, L"\x05d9\x05d5\x05dd\x00a0\x05e9\x05e0\x05d9"},
+        {L"he-IL", CAL_SABBREVDAYNAME1, L"\x05d1"},
+        {L"he-IL", CAL_SSHORTESTDAYNAME1, L"\x05d1"},
+        {L"he-IL", CAL_SCALNAME, L"\x05dc\x05d5\x05d7\x00a0\x05e9\x05e0\x05d4\x00a0\x05e2\x05d1\x05e8\x05d9"},
+    };
+    WCHAR Text[64];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_HEBREW, NULL, Cases[i].Type,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+           "Hebrew alternate metadata case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3688,6 +3720,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestHebrewAlternateMetadata();
     TestSyntheticCalendarMetadata();
     TestUmAlQuraAlternateDates();
     TestUmAlQuraCalendarMetadata();

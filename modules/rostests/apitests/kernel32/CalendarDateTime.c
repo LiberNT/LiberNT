@@ -864,14 +864,14 @@ static void TestOtherCalendarFormat(void)
     StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"15 %s 5784 yyyy'", Name);
     ok_format(L"he-IL", 0, &Cal, L"d MMMM yyyy 'yyyy'''", Expected);
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 6, 1);
-    GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME6, Name, ARRAY_SIZE(Name));
-    ok_format(L"he-IL", 0, &Cal, L"MMMM", Name);
+    GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME6, Name2, ARRAY_SIZE(Name2));
+    ok_format(L"he-IL", 0, &Cal, L"MMMM", Name2);
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 7, 1);
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME7, Name, ARRAY_SIZE(Name));
     ok_format(L"he-IL", 0, &Cal, L"MMMM", Name);
     Cal = MakeCal(CAL_HEBREW, 1, 5785, 6, 14);
-    ok_format(L"he-IL", 0, &Cal, L"MMMM", Name);
-    GetCalString(L"he-IL", CAL_HEBREW, CAL_SABBREVMONTHNAME7, Name, ARRAY_SIZE(Name));
+    ok_format(L"he-IL", 0, &Cal, L"MMMM", Name2);
+    GetCalString(L"he-IL", CAL_HEBREW, CAL_SABBREVMONTHNAME6, Name, ARRAY_SIZE(Name));
     ok_format(L"he-IL", 0, &Cal, L"MMM", Name);
     Cal = MakeCal(CAL_HEBREW, 1, 5785, 7, 1);
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME8, Name, ARRAY_SIZE(Name));
