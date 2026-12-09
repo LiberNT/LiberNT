@@ -134,7 +134,7 @@ public:
             m_hFlyoutButtonTheme = NULL;
         }
         ShellClosePlasmaStyle(&m_PlasmaStyle);
-        m_PlasmaStyle = ShellOpenPlasmaDialogStyle();
+        m_PlasmaStyle = ShellOpenPlasmaDialogStyle(0);
         m_hwndPlasma = hWnd;
         if (m_PlasmaStyle)
             ShellClearBackdrop(hWnd);

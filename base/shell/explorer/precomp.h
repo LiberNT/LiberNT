@@ -63,6 +63,7 @@ typedef HRESULT(WINAPI *PFN_LNT_ELEMENT_SIZE)(HLNTSTYLE, PCWSTR, PCWSTR, UINT, S
 typedef HRESULT(WINAPI *PFN_LNT_DRAW_ELEMENT)(HLNTSTYLE, HDC, const RECT *, PCWSTR, PCWSTR, LNT_COLOR_SET,
                                               LNT_SVG_STATUS);
 typedef HLNTCOLORS(WINAPI *PFN_LNT_STYLE_COLORS)(HLNTSTYLE);
+typedef HRESULT(WINAPI *PFN_LNT_STYLE_BLUR_BEHIND)(HLNTSTYLE);
 typedef HRESULT(WINAPI *PFN_LNT_SCHEME_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
 
 typedef struct _SHELL_THEME_ENGINE
@@ -78,16 +79,24 @@ typedef struct _SHELL_THEME_ENGINE
     PFN_LNT_DRAW_ELEMENT DrawElement;
     PFN_LNT_STYLE_COLORS StyleColors;
     PFN_LNT_SCHEME_COLOR SchemeColor;
+    PFN_LNT_STYLE_BLUR_BEHIND StyleBlurBehind;
 } SHELL_THEME_ENGINE;
+
+typedef VOID (*PFN_SHELL_PLASMA_CONTENT)(PVOID Context, HDC hdc);
 
 const SHELL_THEME_ENGINE *ShellThemeEngine(VOID);
 PCWSTR ShellPlasmaEdgePrefix(HWND hwnd);
-HLNTSTYLE ShellOpenPlasmaDialogStyle(VOID);
+HLNTSTYLE ShellOpenPlasmaDialogStyle(DWORD Flags);
 BOOL ShellPlasmaDialogColors(HLNTSTYLE Style, COLORREF *Background, COLORREF *Text);
 DWORD ShellPlasmaDialogBorders(HWND hwnd, const RECT *prcWindow);
 VOID ShellDrawPlasmaDialog(HLNTSTYLE Style, HWND hwnd, HDC hdc, const RECT *prc);
 VOID ShellClosePlasmaStyle(HLNTSTYLE *Style);
 VOID ShellClearBackdrop(HWND hwnd);
+BOOL ShellPlasmaComposited(VOID);
+VOID ShellPlasmaBlurBehind(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders);
+HBITMAP ShellComposePlasmaDialog(HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders,
+                                 PFN_SHELL_PLASMA_CONTENT pfnContent, PVOID Context);
+BOOL ShellPresentLayered(HWND hwnd, HBITMAP hbm, INT Width, INT Height);
 #define SHELL_PLASMA_SLIDE_MS 200
 UINT ShellPlasmaPanelEdge(HWND hwndPanel);
 double ShellPlasmaSlideValue(ULONGLONG Elapsed, BOOL bOut);
