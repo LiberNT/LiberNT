@@ -7,6 +7,7 @@
 
 #include <windows.h>
 #include <dwmapi.h>
+#include <uxtheme.h>
 #include <usp10.h>
 #include <tlhelp32.h>
 #include <d3dkmthk.h>
@@ -63,6 +64,7 @@ static const WCHAR BackgroundClassName[] = L"WddmUiTestBackground";
 static const WCHAR GlClassName[] = L"WddmUiTestGl";
 static LARGE_INTEGER PerformanceFrequency;
 static BOOL DesktopPerfClicks;
+static ULONG MenuMoveCount = MENU_MOVE_COUNT, SubmenuSwitchCount = SUBMENU_SWITCH_COUNT;
 static ULONG DesktopPerfClickUps, DesktopPerfDoubleClicks;
 
 static VOID
@@ -211,6 +213,25 @@ PixelTowardColor(
 }
 
 static BOOL
+MenuHighlightColors(
+    _Out_ COLORREF *Highlight,
+    _Out_ COLORREF *Text)
+{
+    BOOL Flat = FALSE;
+
+    if (IsAppThemed())
+    {
+        *Highlight = GetSysColor(COLOR_MENU);
+        *Text = GetSysColor(COLOR_MENUTEXT);
+        return TRUE;
+    }
+    SystemParametersInfoW(SPI_GETFLATMENU, 0, &Flat, 0);
+    *Highlight = GetSysColor(Flat ? COLOR_MENUHILIGHT : COLOR_HIGHLIGHT);
+    *Text = GetSysColor(COLOR_HIGHLIGHTTEXT);
+    return FALSE;
+}
+
+static BOOL
 SampleMenuItem(
     _In_ HMENU Menu,
     _In_ UINT Item,
@@ -225,8 +246,9 @@ SampleMenuItem(
     HBITMAP Bitmap = NULL;
     HGDIOBJ OldBitmap = NULL;
     BYTE *Pixels = NULL;
-    COLORREF Highlight = GetSysColor(COLOR_HIGHLIGHT);
-    COLORREF HighlightText = GetSysColor(COLOR_HIGHLIGHTTEXT);
+    COLORREF Highlight;
+    COLORREF HighlightText;
+    BOOL Themed;
     ULONG HighlightPixels = 0;
     ULONG TextPixels = 0;
     ULONG SamplePixels = 0;
@@ -245,6 +267,7 @@ SampleMenuItem(
     *HighlightVisible = FALSE;
     *TextVisible = FALSE;
     *Stable = FALSE;
+    Themed = MenuHighlightColors(&Highlight, &HighlightText);
 
     /* The CDD screen DC reads the GDI shadow primary, not necessarily the
      * physical scanout. Inspect it only while no completed frame is pending;
@@ -310,7 +333,7 @@ SampleMenuItem(
             const BYTE *Pixel = Pixels + ((y * Width + x) * 4);
 
             ++SamplePixels;
-            if (PixelNearColor(Pixel, Highlight, 12))
+            if (PixelNearColor(Pixel, Highlight, 12) != Themed)
                 ++HighlightPixels;
             if (PixelTowardColor(Pixel, Highlight, HighlightText))
                 ++TextPixels;
@@ -318,6 +341,18 @@ SampleMenuItem(
     }
 
     *HighlightVisible = SamplePixels != 0 && HighlightPixels >= SamplePixels / 5;
+    if (!*HighlightVisible)
+    {
+        static LONG Reported;
+
+        if (InterlockedIncrement(&Reported) <= 3)
+        {
+            const BYTE *Center = Pixels + (((Height / 2) * Width + Width / 2) * 4);
+
+            TestPrint("WDDM_UI_MENU_SAMPLE item=%u expected=%06lx center=%02x%02x%02x highlight_pixels=%lu of %lu\n",
+                      Item, Highlight, Center[2], Center[1], Center[0], HighlightPixels, SamplePixels);
+        }
+    }
     *TextVisible = TextPixels >= 3;
     Result = TRUE;
 
@@ -462,12 +497,14 @@ RunSubmenuHoverTransitions(
     ULONG Switch;
 
     TestPrint("WDDM_UI_SUBMENU_BEGIN switches=%u submenus=%u items=%u\n",
-              SUBMENU_SWITCH_COUNT,
+              SubmenuSwitchCount,
               SUBMENU_COUNT,
               SUBMENU_ITEM_COUNT);
 
-    for (Switch = 0; Switch < SUBMENU_SWITCH_COUNT; ++Switch)
+    for (Switch = 0; Switch < SubmenuSwitchCount; ++Switch)
     {
+        if (Switch % 8 == 0)
+            TestPrint("WDDM_UI_SUBMENU_PROGRESS switch=%u\n", Switch);
         UINT RootItem = (Switch / SUBMENU_COUNT) & 1
                       ? SUBMENU_COUNT - 1 - (Switch % SUBMENU_COUNT)
                       : Switch % SUBMENU_COUNT;
@@ -541,7 +578,7 @@ RunSubmenuHoverTransitions(
               "blank_text=%ld unstable_samples=%ld settle_fail=%ld "
               "selection_miss=%ld "
               "max_presents_per_switch=%lu\n",
-              SUBMENU_SWITCH_COUNT,
+              SubmenuSwitchCount,
               Context->SubmenuOpenFailures,
               Context->SubmenuBlankTextSamples,
               Context->SubmenuUnstableSamples,
@@ -586,11 +623,13 @@ MenuHoverThread(
 
     TestPrint("WDDM_UI_MENU_CAPTURE_READY hwnd=%p moves=%u delay_ms=%u\n",
               MenuWindow,
-              MENU_MOVE_COUNT,
+              MenuMoveCount,
               MENU_MOVE_DELAY_MS);
 
-    for (i = 0; i < MENU_MOVE_COUNT; ++i)
+    for (i = 0; i < MenuMoveCount; ++i)
     {
+        if (i % 24 == 0)
+            TestPrint("WDDM_UI_MENU_PROGRESS move=%u\n", i);
         UINT Item = (i / MENU_ITEM_COUNT) & 1
                   ? MENU_ITEM_COUNT - 1 - (i % MENU_ITEM_COUNT)
                   : i % MENU_ITEM_COUNT;
@@ -845,7 +884,7 @@ RunMenuHoverTest(
              Context.SubmenuUnsettledTransitions == 0 &&
              Context.SubmenuSelectionMisses == 0 &&
              Context.PositionFailures == 0 &&
-             Context.CursorSampleCount == MENU_MOVE_COUNT &&
+             Context.CursorSampleCount == MenuMoveCount &&
              HaveBefore && HaveAfter &&
              (Composited || After.ScanoutCopies > Before.ScanoutCopies) &&
              CursorP95 <= CURSOR_P95_LIMIT_US;
@@ -926,6 +965,8 @@ RunCursorMotionTest(
     NextFrame = GetTickCount();
     for (i = 0; i < CURSOR_MOVE_COUNT; ++i)
     {
+        if (i % 60 == 0)
+            TestPrint("WDDM_UI_CURSOR_PROGRESS move=%u\n", i);
         POINT Expected;
         POINT Actual;
         INT SpanX = max(1, Client.right - 80);
@@ -1144,6 +1185,8 @@ RunGlOverlapTest(
               GL_FRAME_MS);
     for (i = 0; i < GL_FRAME_COUNT; ++i)
     {
+        if (i % 60 == 0)
+            TestPrint("WDDM_UI_GL_OVERLAP_PROGRESS frame=%u\n", i);
         RECT Client;
         GLfloat Phase = (GLfloat)(i % 120) / 120.0f;
 
@@ -1812,6 +1855,7 @@ main(int argc, char **argv)
     BOOL CursorPassed = FALSE;
     BOOL GlPassed = FALSE;
     INT Failures = 0;
+    INT Only = 0;
 
     SetProcessDPIAware();
     if (!QueryPerformanceFrequency(&PerformanceFrequency) ||
@@ -1915,19 +1959,42 @@ main(int argc, char **argv)
         return Result;
     }
 
-    MenuPassed = RunMenuHoverTest(Owner);
-    PrintGuiResources("after_menu");
-    if (!MenuPassed)
-        ++Failures;
-    CursorPassed = RunCursorMotionTest(Owner);
-    PrintGuiResources("after_cursor");
-    if (!CursorPassed)
-        ++Failures;
-    ShowWindow(Owner, SW_HIDE);
-    GlPassed = RunGlOverlapTest(Instance, &WorkArea);
-    PrintGuiResources("after_gl");
-    if (!GlPassed)
-        ++Failures;
+    if (argc > 1 && !strcmp(argv[1], "--menuprobe"))
+    {
+        Only = 1;
+        if (argc > 2 && atoi(argv[2]) > 0)
+        {
+            MenuMoveCount = min((ULONG)atoi(argv[2]), (ULONG)MENU_MOVE_COUNT);
+            SubmenuSwitchCount = max(MenuMoveCount / 3, 1UL);
+        }
+    }
+    else if (argc > 1 && !strcmp(argv[1], "--cursorprobe"))
+        Only = 2;
+    else if (argc > 1 && !strcmp(argv[1], "--gloverlapprobe"))
+        Only = 3;
+    MenuPassed = CursorPassed = GlPassed = TRUE;
+    if (Only == 0 || Only == 1)
+    {
+        MenuPassed = RunMenuHoverTest(Owner);
+        PrintGuiResources("after_menu");
+        if (!MenuPassed)
+            ++Failures;
+    }
+    if (Only == 0 || Only == 2)
+    {
+        CursorPassed = RunCursorMotionTest(Owner);
+        PrintGuiResources("after_cursor");
+        if (!CursorPassed)
+            ++Failures;
+    }
+    if (Only == 0 || Only == 3)
+    {
+        ShowWindow(Owner, SW_HIDE);
+        GlPassed = RunGlOverlapTest(Instance, &WorkArea);
+        PrintGuiResources("after_gl");
+        if (!GlPassed)
+            ++Failures;
+    }
 
     DestroyWindow(Owner);
     PumpMessages();
