@@ -20,6 +20,7 @@ list(APPEND SOURCE
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
+    math_norm.c
     memset.c
     runtime_fma3.c
     fpclass_helpers_classify.c
