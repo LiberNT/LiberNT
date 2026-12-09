@@ -5823,7 +5823,7 @@ static void TestQuotedLocaleSeparators(void)
 
 struct regional_calendar_ids
 {
-    CALID Values[4];
+    CALID Values[8];
     unsigned int Count;
 };
 
@@ -6080,6 +6080,154 @@ static void TestRegionalFirstChoiceHijriRegistration(void)
     }
 }
 
+static void TestRegionalLegacyGregorianRegistration(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        UINT Count;
+        CALID Calendars[8];
+        CALID Optional;
+        CALID Calendar;
+        const WCHAR *UsLabel;
+        const WCHAR *Label;
+        const WCHAR *Picture;
+    } Cases[] =
+    {
+        {
+            L"ar", 7,
+            {CAL_UMALQURA, CAL_HIJRI, CAL_GREGORIAN_US, CAL_GREGORIAN_ME_FRENCH,
+             CAL_GREGORIAN_ARABIC, CAL_GREGORIAN, CAL_GREGORIAN_XLIT_FRENCH},
+            CAL_HIJRI, CAL_GREGORIAN_ARABIC,
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x00a0\x0028\x0625\x0646\x062c\x0644\x064a\x0632\x064a\x0029\x200f",
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x00a0\x0028\x0639\x0631\x0628\x064a\x0029\x200f",
+            L"MM/dd/yyyy",
+        },
+        {
+            L"ar-AE", 7,
+            {CAL_GREGORIAN, CAL_UMALQURA, CAL_HIJRI, CAL_GREGORIAN_US,
+             CAL_GREGORIAN_ME_FRENCH, CAL_GREGORIAN_ARABIC, CAL_GREGORIAN_XLIT_FRENCH},
+            CAL_UMALQURA, CAL_GREGORIAN_ME_FRENCH,
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x00a0\x0028\x0625\x0646\x062c\x0644\x064a\x0632\x064a\x0029\x200f",
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x0020\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x0020\x0028\x0641\x0631\x0646\x0633\x064a\x0029\x200f",
+            L"MM/dd/yyyy",
+        },
+        {
+            L"ar-DZ", 7,
+            {CAL_GREGORIAN, CAL_HIJRI, CAL_UMALQURA, CAL_GREGORIAN_US,
+             CAL_GREGORIAN_ME_FRENCH, CAL_GREGORIAN_ARABIC, CAL_GREGORIAN_XLIT_ENGLISH},
+            CAL_HIJRI, CAL_GREGORIAN_XLIT_ENGLISH,
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x00a0\x0028\x0625\x0646\x062c\x0644\x064a\x0632\x064a\x0029\x200f",
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x0020\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x0020\x0028\x062a\x0633\x0645\x064a\x0629\x0020\x0625\x0646\x062c\x0644\x064a\x0632"
+            L"\x064a\x0629\x0020\x0635\x0648\x062a\x064a\x0629\x0029\x200f",
+            L"MM/dd/yyyy",
+        },
+        {
+            L"ar-EG", 8,
+            {CAL_GREGORIAN, CAL_UMALQURA, CAL_GREGORIAN_XLIT_ENGLISH, CAL_HIJRI,
+             CAL_GREGORIAN_US, CAL_GREGORIAN_ME_FRENCH, CAL_GREGORIAN_ARABIC, CAL_GREGORIAN_XLIT_FRENCH},
+            CAL_UMALQURA, CAL_GREGORIAN_XLIT_FRENCH,
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x0020\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x0020\x0028\x0625\x0646\x062c\x0644\x064a\x0632\x064a\x0029\x200f",
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x0020\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x0020\x0028\x062a\x0633\x0645\x064a\x0629\x0020\x0641\x0631\x0646\x0633\x064a\x0629"
+            L"\x0029\x200f",
+            L"MM/dd/yyyy",
+        },
+        {
+            L"ar-IQ", 7,
+            {CAL_GREGORIAN, CAL_UMALQURA, CAL_HIJRI, CAL_GREGORIAN_US,
+             CAL_GREGORIAN_ME_FRENCH, CAL_GREGORIAN_XLIT_ENGLISH, CAL_GREGORIAN_XLIT_FRENCH},
+            CAL_UMALQURA, CAL_GREGORIAN_ME_FRENCH,
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x00a0\x0020\x0028\x0625\x0646\x062c\x0644\x064a\x0632\x064a\x0029\x200f",
+            L"\x0627\x0644\x062a\x0642\x0648\x064a\x0645\x00a0\x0627\x0644\x0645\x064a\x0644\x0627\x062f"
+            L"\x064a\x00a0\x0028\x0641\x0631\x0646\x0633\x064a\x0029\x200f",
+            L"MM/dd/yyyy",
+        },
+        {
+            L"en-ZW", 3,
+            {CAL_GREGORIAN, CAL_GREGORIAN_US, CAL_HIJRI},
+            CAL_GREGORIAN_US, CAL_HIJRI,
+            L"Gregorian Calendar (English)",
+            L"Islamic Calendar",
+            L"dd/MM/yyyy",
+        },
+        {
+            L"fa-IR", 6,
+            {CAL_PERSIAN, CAL_GREGORIAN, CAL_HIJRI, CAL_GREGORIAN_US,
+             CAL_GREGORIAN_XLIT_FRENCH, CAL_GREGORIAN_XLIT_ENGLISH},
+            CAL_GREGORIAN, CAL_GREGORIAN_XLIT_FRENCH,
+            L"\x0645\x06cc\x0644\x0627\x062f\x06cc\x0020\x0028\x0627\x0646\x06af\x0644\x06cc\x0633\x06cc"
+            L"\x0029\x200f",
+            L"\x062a\x0642\x0648\x064a\x0645\x00a0\x0645\x064a\x0644\x0627\x062f\x0649\x00a0\x0028\x0628"
+            L"\x0631\x06af\x0631\x062f\x0627\x0646\x00a0\x0641\x0631\x0627\x0646\x0633\x0647\x0029\x200f",
+            L"MM/dd/yyyy",
+        },
+        {
+            L"km-KH", 3,
+            {CAL_GREGORIAN, CAL_GREGORIAN_US, CAL_GREGORIAN_XLIT_ENGLISH},
+            CAL_GREGORIAN_US, CAL_GREGORIAN_XLIT_ENGLISH,
+            L"Soriyeakitek",
+            L"\x1782\x17d2\x179a\x17c1\x1780\x17a0\x17d2\x1782\x17d0\x179a\x17b8\x1799\x17b6\x1793",
+            L"MM/dd/yyyy",
+        },
+        {
+            L"prs", 6,
+            {CAL_PERSIAN, CAL_GREGORIAN, CAL_HIJRI, CAL_GREGORIAN_US,
+             CAL_GREGORIAN_XLIT_FRENCH, CAL_GREGORIAN_XLIT_ENGLISH},
+            CAL_GREGORIAN, CAL_GREGORIAN_XLIT_ENGLISH,
+            L"\x0645\x06cc\x0644\x0627\x062f\x06cc\x0020\x0028\x0627\x0646\x06af\x0644\x06cc\x0633\x06cc"
+            L"\x0029\x200f",
+            L"\x062a\x0642\x0648\x064a\x0645\x0020\x0645\x064a\x0644\x0627\x062f\x064a\x0028\x062a\x0642"
+            L"\x0648\x06cc\x0645\x0020\x0627\x0646\x06af\x0644\x06cc\x0633\x06cc\x0020\x0635\x0648\x062a"
+            L"\x06cc\x0029\x200f",
+            L"MM/dd/yyyy",
+        },
+    };
+    unsigned int Index;
+    WCHAR Text[128];
+    DWORD Number;
+    BOOL Result;
+    INT Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        struct regional_calendar_ids Ids = {{0}, 0};
+        const WCHAR *Locale = Cases[Index].Locale;
+        const CALID Calendar = Cases[Index].Calendar;
+
+        Result = EnumCalendarInfoExEx(CaptureRegionalCalendarId, Locale, ENUM_ALL_CALENDARS, NULL,
+                                       CAL_ICALINTVALUE, (LPARAM)&Ids);
+        ok(Result && Ids.Count == Cases[Index].Count &&
+           !memcmp(Ids.Values, Cases[Index].Calendars, Ids.Count * sizeof(CALID)),
+           "%s returned %u calendars or an unexpected order.\n", wine_dbgstr_w(Locale), Ids.Count);
+        Number = 0xdeadbeef;
+        Size = GetLocaleInfoEx(Locale, LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER | LOCALE_NOUSEROVERRIDE,
+                               (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Size == 2 && Number == Cases[Index].Optional, "%s optional calendar returned %lu (%d).\n",
+           wine_dbgstr_w(Locale), Number, Size);
+        Size = GetCalendarInfoEx(Locale, CAL_GREGORIAN_US, NULL, CAL_SCALNAME, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].UsLabel) + 1 && !wcscmp(Text, Cases[Index].UsLabel),
+           "%s U.S. Gregorian calendar name returned %s (%d).\n",
+           wine_dbgstr_w(Locale), wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        Size = GetCalendarInfoEx(Locale, Calendar, NULL, CAL_SCALNAME, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].Label) + 1 && !wcscmp(Text, Cases[Index].Label),
+           "%s calendar %lu name returned %s (%d).\n",
+           wine_dbgstr_w(Locale), Calendar, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        Size = GetCalendarInfoEx(Locale, Calendar, NULL, CAL_SSHORTDATE, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].Picture) + 1 && !wcscmp(Text, Cases[Index].Picture),
+           "%s calendar %lu short picture returned %s (%d).\n",
+           wine_dbgstr_w(Locale), Calendar, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6142,6 +6290,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalLegacyGregorianRegistration();
     TestRegionalFirstChoiceHijriRegistration();
     TestSpanishAndQuechuaGregorianRegistration();
     TestRegionalSecondaryHijriRegistration();
