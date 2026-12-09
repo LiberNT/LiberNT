@@ -180,8 +180,6 @@ public:
     bool foreign_known = false;
     bool software_adapter = false;
     bool software_adapter_known = false;
-    LUID adapter_luid = {};
-    bool adapter_luid_known = false;
     D3DKMT_HANDLE foreign_share = 0;
     D3DKMT_HANDLE foreign_resource = 0;
     D3DKMT_HANDLE foreign_allocation = 0;
@@ -249,7 +247,6 @@ public:
     void RestoreWindow(const RECT *rect);
     bool SoftwareAdapter();
     bool ForeignAdapter();
-    HRESULT PublishDirect(UINT buffer);
     HRESULT OpenForeignSurface(D3DKMT_HANDLE share);
     void CloseForeignSurface();
     HRESULT RecordReadBack(UINT slot, UINT buffer);
@@ -1029,10 +1026,8 @@ bool Native12SwapChain::SoftwareAdapter()
     software_adapter = false;
     DXGI_ADAPTER_DESC adapter_desc;
     if (FAILED(device->adapter->GetDesc(&adapter_desc))) return false;
-    adapter_luid = adapter_desc.AdapterLuid;
-    adapter_luid_known = true;
     D3DKMT_OPENADAPTERFROMLUID open_self = {};
-    open_self.AdapterLuid = adapter_luid;
+    open_self.AdapterLuid = adapter_desc.AdapterLuid;
     if (D3DKMTOpenAdapterFromLuid(&open_self) >= 0)
     {
         D3DKMT_ADAPTERTYPE self_type = {};
@@ -1475,8 +1470,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     shared.desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     shared.desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
 
-    UINT tearing = ((requested.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) && !SoftwareAdapter())
-            ? NATIVE12_SWAPCHAIN_TEARING : 0;
+    UINT tearing = (requested.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? NATIVE12_SWAPCHAIN_TEARING : 0;
     for (UINT n = 0; n < requested.BufferCount + tearing && SUCCEEDED(hr); ++n)
     {
         UINT i = n < requested.BufferCount ? n : NATIVE12_SWAPCHAIN_BUFFERS + n - requested.BufferCount;
@@ -1838,86 +1832,6 @@ HRESULT Native12SwapChain::AcquireTearingSurface(UINT *surface)
     return queue->Wait(release_fences[*surface], release_values[*surface]);
 }
 
-HRESULT Native12SwapChain::PublishDirect(UINT buffer)
-{
-    if (!adapter_luid_known)
-    {
-        DXGI_ADAPTER_DESC adapter_desc;
-        HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-        if (FAILED(hr)) return hr;
-        adapter_luid = adapter_desc.AdapterLuid;
-        adapter_luid_known = true;
-    }
-
-    HANDLE release = release_events[buffer];
-    NTSTATUS status = STATUS_SUCCESS;
-    if (composition)
-    {
-        HRESULT hr = EnsureDCompSurface();
-        if (FAILED(hr)) return hr;
-        DWM_DCOMP_EXCHANGE req = {};
-        req.StructSize = sizeof(req);
-        req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
-        req.SurfaceToken = dcomp_surface_token;
-        req.AdapterLuid = adapter_luid;
-        req.GlobalShare = shares[buffer];
-        req.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
-        req.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
-        req.Info.Width = desc.Width;
-        req.Info.Height = desc.Height;
-        req.Info.Format = desc.Format;
-        req.Flags = DWM_DCOMP_SURFACE_RETAINED;
-        if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
-            req.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;
-        else if (desc.AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
-            req.Flags |= DWM_DCOMP_SURFACE_STRAIGHT_ALPHA;
-        req.ReadyEvent = reinterpret_cast<ULONG_PTR>(release);
-        ResetEvent(release);
-        status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
-        if (status >= 0) dcomp_published = true;
-        else SetEvent(release);
-    }
-    else if (window)
-    {
-        DWM_DX_SURFACE_EXCHANGE exchange = {};
-        exchange.StructSize = sizeof(exchange);
-        exchange.Action = DWM_DX_SURFACE_PUBLISH;
-        exchange.Window = reinterpret_cast<ULONG_PTR>(window);
-        exchange.AdapterLuid = adapter_luid;
-        exchange.GlobalShare = shares[buffer];
-        exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
-        exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
-        exchange.Info.Width = desc.Width;
-        exchange.Info.Height = desc.Height;
-        exchange.Info.Format = desc.Format;
-        exchange.Flags = DWM_DX_PUBLISH_RETAINED;
-        if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED) exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
-        if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
-        {
-            exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
-            exchange.SourceWidth = source_width;
-            exchange.SourceHeight = source_height;
-        }
-        exchange.ReadyEvent = reinterpret_cast<ULONG_PTR>(release);
-        exchange.UpdateRect.right = desc.Width;
-        exchange.UpdateRect.bottom = desc.Height;
-        ResetEvent(release);
-        status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange),
-                DWM_ROUTINE_DXSURFACE));
-        if (status >= 0) publication = exchange;
-        else SetEvent(release);
-    }
-    else
-    {
-        SetEvent(release);
-    }
-
-    if (status < 0)
-        WARN("Frame was not published, status %#lx.\n", status);
-    if (latency) ReleaseSemaphore(latency, 1, NULL);
-    return S_OK;
-}
-
 HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         const DXGI_PRESENT_PARAMETERS *)
 {
@@ -1935,25 +1849,6 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
 
     AcquireSRWLockExclusive(&lock);
     if (composition && window && !IsWindow(window)) window = NULL;
-    if (SoftwareAdapter() && !device->list_functions.pfnPresent && !ForeignAdapter())
-    {
-        HRESULT hr = PublishDirect(current);
-        if (SUCCEEDED(hr))
-        {
-            ++present_count;
-            current = (current + 1) % desc.BufferCount;
-            if (!tearing && release_events[current]
-                    && WaitForSingleObject(release_events[current], 0) != WAIT_OBJECT_0)
-            {
-                HANDLE next_release = release_events[current];
-                ReleaseSRWLockExclusive(&lock);
-                WaitForSingleObject(next_release, NATIVE12_SWAPCHAIN_WAIT);
-                return S_OK;
-            }
-        }
-        ReleaseSRWLockExclusive(&lock);
-        return hr;
-    }
     UINT slot = 0;
     HRESULT hr = StartWorker();
     if (SUCCEEDED(hr)) hr = AcquireRecord(&slot);
