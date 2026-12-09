@@ -4864,6 +4864,47 @@ static void TestDurationRegionLiterals(void)
     }
 }
 
+static void TestRegionalShortestLabelsWide(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Am;
+        const WCHAR *Pm;
+    } Cases[] =
+    {
+        {L"ar-DJ", L"\x0635", L"\x0645"},
+        {L"ko-KP", L"\xc624\xc804", L"\xc624\xd6c4"},
+        {L"mi", L"AM", L"PM"},
+        {L"sah", L"\x042d\x0418", L"\x042d\x041a"},
+        {L"uz-Cyrl", L"\x0422\x041e", L"\x0422\x041a"},
+        {L"zh-MO", L"\x4e0a\x5348", L"\x4e0b\x5348"},
+        {L"fr-FR", L"AM", L"PM"},
+    };
+    static const LCTYPE Kinds[] = { LOCALE_SSHORTESTAM, LOCALE_SSHORTESTPM };
+    SYSTEMTIME Time = {2026, 1, 0, 1, 1, 4, 59, 0};
+    WCHAR Value[32];
+    unsigned int i, j;
+    INT Result;
+    const WCHAR *Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    for (j = 0; j < ARRAYSIZE(Kinds); ++j)
+    {
+        Expected = j ? Cases[i].Pm : Cases[i].Am;
+        Time.wHour = j ? 17 : 1;
+        Result = GetLocaleInfoEx(Cases[i].Locale, Kinds[j] | LOCALE_NOUSEROVERRIDE,
+                                 Value, ARRAYSIZE(Value));
+        ok(Result == wcslen(Expected) + 1 && !wcscmp(Value, Expected),
+           "Shortest marker metadata case %u,%u returned %d and %s.\n",
+           i, j, Result, Result > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Result = GetTimeFormatEx(Cases[i].Locale, 0, &Time, L"ttt", Value, ARRAYSIZE(Value));
+        ok(Result == wcslen(Expected) + 1 && !wcscmp(Value, Expected),
+           "Shortest time marker case %u,%u returned %d and %s.\n",
+           i, j, Result, Result > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4926,6 +4967,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalShortestLabelsWide();
     TestDurationRegionLiterals();
     TestDurationRegionHours();
     TestDurationPicturePunctuation();
