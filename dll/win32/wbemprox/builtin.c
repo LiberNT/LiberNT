@@ -8112,6 +8112,22 @@ static const struct column col_wmimonitorid[] =
     { L"YearOfManufacture",      CIM_UINT16 },
 };
 
+static const struct column col_msacpi_thermalzonetemperature[] =
+{
+    { L"Active",               CIM_BOOLEAN },
+    { L"InstanceName",         CIM_STRING|COL_FLAG_DYNAMIC|COL_FLAG_KEY },
+    { L"ThermalStamp",         CIM_UINT32 },
+    { L"ThermalConstant1",     CIM_UINT32 },
+    { L"ThermalConstant2",     CIM_UINT32 },
+    { L"Reserved",             CIM_UINT32 },
+    { L"SamplingPeriod",       CIM_UINT32 },
+    { L"CurrentTemperature",   CIM_UINT32 },
+    { L"PassiveTripPoint",     CIM_UINT32 },
+    { L"CriticalTripPoint",    CIM_UINT32 },
+    { L"ActiveTripPointCount", CIM_UINT32 },
+    { L"ActiveTripPoint",      CIM_UINT32|CIM_FLAG_ARRAY|COL_FLAG_DYNAMIC },
+};
+
 #pragma pack(push,1)
 struct record_wmimonitoranalogvideoinputparams
 {
@@ -8156,6 +8172,22 @@ struct record_wmimonitorid
     UINT16              user_friendly_name_length;
     UINT8               week_of_manufacture;
     UINT16              year_of_manufacture;
+};
+
+struct record_msacpi_thermalzonetemperature
+{
+    int                 active;
+    const WCHAR        *instance_name;
+    UINT32              thermal_stamp;
+    UINT32              thermal_constant1;
+    UINT32              thermal_constant2;
+    UINT32              reserved;
+    UINT32              sampling_period;
+    UINT32              current_temperature;
+    UINT32              passive_trip_point;
+    UINT32              critical_trip_point;
+    UINT32              active_trip_point_count;
+    const struct array *active_trip_point;
 };
 #pragma pack(pop)
 
@@ -8248,6 +8280,24 @@ static struct array *get_wmi_uint16_array( const USHORT *src, UINT count )
 {
     struct array *ret;
     UINT16 *ptr;
+
+    if (!(ret = malloc( sizeof(*ret) ))) return NULL;
+    if (!(ptr = malloc( count ? count * sizeof(*ptr) : 1 )))
+    {
+        free( ret );
+        return NULL;
+    }
+    memcpy( ptr, src, count * sizeof(*ptr) );
+    ret->elem_size = sizeof(*ptr);
+    ret->count     = count;
+    ret->ptr       = ptr;
+    return ret;
+}
+
+static struct array *get_wmi_uint32_array( const ULONG *src, UINT count )
+{
+    struct array *ret;
+    UINT32 *ptr;
 
     if (!(ret = malloc( sizeof(*ret) ))) return NULL;
     if (!(ptr = malloc( count ? count * sizeof(*ptr) : 1 )))
@@ -8398,6 +8448,31 @@ static enum fill_status fill_wmimonitorid( struct table *table, const struct exp
     return fill_wmi_block( table, cond, &WmiMonitorID_GUID, FIELD_OFFSET( WmiMonitorID, UserFriendlyName ),
                            sizeof(struct record_wmimonitorid), fill_record_wmimonitorid );
 }
+
+static void fill_record_msacpi_thermalzonetemperature( BYTE *data, const struct wmi_instance *instance )
+{
+    struct record_msacpi_thermalzonetemperature *rec = (struct record_msacpi_thermalzonetemperature *)data;
+    const MSAcpi_ThermalZoneTemperature *temperature = (const MSAcpi_ThermalZoneTemperature *)instance->data;
+
+    rec->active                  = -1;
+    rec->instance_name           = instance->name;
+    rec->thermal_stamp           = temperature->ThermalStamp;
+    rec->thermal_constant1       = temperature->ThermalConstant1;
+    rec->thermal_constant2       = temperature->ThermalConstant2;
+    rec->reserved                = temperature->Reserved;
+    rec->sampling_period         = temperature->SamplingPeriod;
+    rec->current_temperature     = temperature->CurrentTemperature;
+    rec->passive_trip_point      = temperature->PassiveTripPoint;
+    rec->critical_trip_point     = temperature->CriticalTripPoint;
+    rec->active_trip_point_count = temperature->ActiveTripPointCount;
+    rec->active_trip_point       = get_wmi_uint32_array( temperature->ActiveTripPoint, ARRAY_SIZE(temperature->ActiveTripPoint) );
+}
+
+static enum fill_status fill_msacpi_thermalzonetemperature( struct table *table, const struct expr *cond )
+{
+    return fill_wmi_block( table, cond, &MSAcpi_ThermalZoneTemperature_GUID, MSAcpi_ThermalZoneTemperature_SIZE,
+                           sizeof(struct record_msacpi_thermalzonetemperature), fill_record_msacpi_thermalzonetemperature );
+}
 #endif
 
 static struct table wmi_builtin_classes[] =
@@ -8409,6 +8484,7 @@ static struct table wmi_builtin_classes[] =
     { L"WmiMonitorConnectionParams", C(col_wmimonitorconnectionparams), 0, 0, NULL, fill_wmimonitorconnectionparams },
     { L"WmiMonitorDigitalVideoInputParams", C(col_wmimonitordigitalvideoinputparams), 0, 0, NULL, fill_wmimonitordigitalvideoinputparams },
     { L"WmiMonitorID", C(col_wmimonitorid), 0, 0, NULL, fill_wmimonitorid },
+    { L"MSAcpi_ThermalZoneTemperature", C(col_msacpi_thermalzonetemperature), 0, 0, NULL, fill_msacpi_thermalzonetemperature },
 #endif
 };
 
