@@ -226,6 +226,43 @@ static BOOL set_key_prov_info( const void *ctx, HCRYPTPROV prov )
     return ret;
 }
 
+static BYTE *get_public_key( cert_store_data_t data, DWORD *len )
+{
+    struct import_store_key_params params;
+    BLOBHEADER *hdr;
+    RSAPUBKEY *rsa;
+    BYTE *encoded = NULL;
+    DWORD size;
+    void *key;
+
+    params.data = data;
+    params.buf = NULL;
+    params.buf_size = &size;
+    if (CRYPT32_CALL( import_store_key, &params ) != STATUS_BUFFER_TOO_SMALL) return NULL;
+    if (!(key = CryptMemAlloc( size ))) return NULL;
+    params.buf = key;
+    hdr = key;
+    rsa = (RSAPUBKEY *)(hdr + 1);
+    if (!CRYPT32_CALL( import_store_key, &params ) && size >= sizeof(*hdr) + sizeof(*rsa) &&
+        size - sizeof(*hdr) - sizeof(*rsa) >= rsa->bitlen / 8)
+    {
+        hdr->bType = PUBLICKEYBLOB;
+        rsa->magic = 0x31415352;
+        if (!CryptEncodeObjectEx( X509_ASN_ENCODING, RSA_CSP_PUBLICKEYBLOB, key, CRYPT_ENCODE_ALLOC_FLAG, NULL,
+                                  &encoded, len ))
+            encoded = NULL;
+    }
+    SecureZeroMemory( key, size );
+    CryptMemFree( key );
+    return encoded;
+}
+
+static BOOL cert_has_public_key( const CERT_CONTEXT *ctx, const BYTE *key, DWORD len )
+{
+    const CRYPT_BIT_BLOB *pub = &ctx->pCertInfo->SubjectPublicKeyInfo.PublicKey;
+    return !pub->cUnusedBits && pub->cbData == len && !memcmp( pub->pbData, key, len );
+}
+
 static BOOL set_key_property( const void *ctx, HCRYPTPROV prov, NCRYPT_KEY_HANDLE ncrypt_key, const WCHAR *key_name,
                               DWORD flags )
 {
@@ -237,8 +274,9 @@ static BOOL set_key_property( const void *ctx, HCRYPTPROV prov, NCRYPT_KEY_HANDL
 
 HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *password, DWORD flags )
 {
-    DWORD i = 0, size;
+    DWORD i = 0, size, public_key_len = 0;
     unsigned int key_count = 0;
+    BYTE *public_key = NULL;
     HCERTSTORE store = NULL;
     HCRYPTPROV prov = 0;
     NCRYPT_KEY_HANDLE ncrypt_key = 0;
@@ -263,7 +301,7 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
     {
         if (flags & PKCS12_ALWAYS_CNG_KSP) ncrypt_key = import_key_cng( data, flags, &key_name );
         else prov = import_key( data, flags );
-        if (!prov && !ncrypt_key) goto error;
+        if ((!prov && !ncrypt_key) || !(public_key = get_public_key( data, &public_key_len ))) goto error;
     }
 
     if (!(store = CertOpenStore( CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL )))
@@ -288,7 +326,8 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
             WARN( "CertCreateContext failed %08lx\n", GetLastError() );
             goto error;
         }
-        if (!set_key_property( ctx, prov, ncrypt_key, key_name, flags ))
+        if (public_key && cert_has_public_key( ctx, public_key, public_key_len ) &&
+            !set_key_property( ctx, prov, ncrypt_key, key_name, flags ))
         {
             WARN( "failed to set key property %08lx\n", GetLastError() );
             CertFreeCertificateContext( ctx );
@@ -310,6 +349,7 @@ HCERTSTORE WINAPI PFXImportCertStore( CRYPT_DATA_BLOB *pfx, const WCHAR *passwor
         NCryptFreeObject( ncrypt_key );
         CryptMemFree( key_name );
     }
+    LocalFree( public_key );
     return store;
 
 error:
@@ -317,6 +357,7 @@ error:
     if (ncrypt_key && key_name) NCryptDeleteKey( ncrypt_key, 0 );
     else if (ncrypt_key) NCryptFreeObject( ncrypt_key );
     CryptMemFree( key_name );
+    LocalFree( public_key );
     CertCloseStore( store, 0 );
     close_params.data = data;
     CRYPT32_CALL( close_cert_store, &close_params );
