@@ -1788,6 +1788,7 @@ static HRESULT d3dx_initialize_image_from_dds(const void *src_data, uint32_t src
         }
 
         image->image_file_format = D3DX_IMAGE_FILE_FORMAT_DDS_DXT10;
+        image->dxt10_resource_dimension = dxt10->resource_dimension;
         image->size.depth = (header->flags & DDS_DEPTH) ? max(header->depth, 1) : 1;
         image->layer_count = max(1, dxt10->array_size);
         image->resource_type = dxt10_resource_dimension_to_d3dx_resource_type(dxt10->resource_dimension);

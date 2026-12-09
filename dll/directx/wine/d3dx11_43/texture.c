@@ -370,6 +370,16 @@ static HRESULT d3dx11_image_info_from_d3dx_image(D3DX11_IMAGE_INFO *info, struct
             info->ResourceDimension = D3D11_RESOURCE_DIMENSION_TEXTURE3D;
             break;
 
+        case D3DX_RESOURCE_TYPE_UNKNOWN:
+            /* The resource dimension of a DXT10 header is reported as it is. */
+            if (image->image_file_format == D3DX_IMAGE_FILE_FORMAT_DDS_DXT10)
+            {
+                info->ResourceDimension = image->dxt10_resource_dimension;
+                break;
+            }
+            ERR("Unhandled resource type %d.\n", image->resource_type);
+            return E_FAIL;
+
         default:
             ERR("Unhandled resource type %d.\n", image->resource_type);
             return E_FAIL;

@@ -342,6 +342,7 @@ struct d3dx_image
     PALETTEENTRY *image_palette;
 
     enum d3dx_image_file_format image_file_format;
+    uint32_t dxt10_resource_dimension;
 };
 
 HRESULT d3dx_image_init(const void *src_data, uint32_t src_data_size, struct d3dx_image *image,
