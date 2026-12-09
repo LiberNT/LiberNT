@@ -499,13 +499,15 @@ static BOOL NLS_IsValidDateTimeFlags(DWORD dwFlags, DWORD dwKind, BOOL bFormat)
   return !(bFormat && dwDateKind);
 }
 
-static BOOL NLS_ContainsRtlText(LPCWSTR lpStr)
+static BOOL NLS_ContainsRtlText(LPCWSTR lpStr, BOOL hebrew_only)
 {
   for (; *lpStr; lpStr++)
   {
-    if ((*lpStr >= 0x0590 && *lpStr <= 0x08FF) ||
-        (*lpStr >= 0xFB1D && *lpStr <= 0xFDFF) ||
-        (*lpStr >= 0xFE70 && *lpStr <= 0xFEFE))
+    if ((*lpStr >= 0x0590 && *lpStr <= 0x05FF) ||
+        (*lpStr >= 0xFB1D && *lpStr <= 0xFB4F) ||
+        (!hebrew_only && ((*lpStr >= 0x0600 && *lpStr <= 0x08FF) ||
+                          (*lpStr >= 0xFB50 && *lpStr <= 0xFDFF) ||
+                          (*lpStr >= 0xFE70 && *lpStr <= 0xFEFE))))
       return TRUE;
   }
   return FALSE;
@@ -519,16 +521,25 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, LPCWSTR name, DWORD dwFlags,
   LPWSTR lpPlain;
   INT cchPlain;
   BOOL bRtlText;
+  BOOL hebrew_name = name[0] == 'h' && name[1] == 'e' && name[2] == '-';
 
   ASSERT(dwFlags & DATE_AUTOLAYOUT);
 
-  if (!name[0])
-    lcid = ConvertDefaultLocale(lcid);
-  if (!NLS_QueryFormatField(lcid, name, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER,
-                            (LPWSTR)&dwLayout, sizeof(dwLayout) / sizeof(WCHAR)) || dwLayout != 1)
-    return DATE_LTRREADING;
-  if (PRIMARYLANGID(LANGIDFROMLCID(lcid)) != LANG_HEBREW)
-    return DATE_RTLREADING;
+  if (hebrew_name)
+  {
+    if (dwFlags & DATE_USE_ALT_CALENDAR)
+      return DATE_RTLREADING;
+  }
+  else
+  {
+    if (!name[0])
+      lcid = ConvertDefaultLocale(lcid);
+    if (!NLS_QueryFormatField(lcid, name, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER,
+                              (LPWSTR)&dwLayout, sizeof(dwLayout) / sizeof(WCHAR)) || dwLayout != 1)
+      return DATE_LTRREADING;
+    if (PRIMARYLANGID(LANGIDFROMLCID(lcid)) != LANG_HEBREW)
+      return DATE_RTLREADING;
+  }
 
   /* Windows 11 marks a Hebrew date right-to-left only when it shows Hebrew text */
   dwFlags &= ~DATE_READING_FLAGS;
@@ -547,7 +558,7 @@ static DWORD NLS_GetAutoLayoutReading(LCID lcid, LPCWSTR name, DWORD dwFlags,
     return 0;
   }
   ASSERT(lpPlain[cchPlain - 1] == '\0');
-  bRtlText = NLS_ContainsRtlText(lpPlain);
+  bRtlText = NLS_ContainsRtlText(lpPlain, hebrew_name);
   HeapFree(GetProcessHeap(), 0, lpPlain);
   return bRtlText ? DATE_RTLREADING : DATE_LTRREADING;
 }

@@ -3355,6 +3355,62 @@ static void TestGregorianEraWithoutAlternate(void)
            "Gregorian fallback case %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
     }
 }
+static void TestAdlamDateReadingDirection(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        DWORD Layout;
+    } Locales[] =
+    {
+        {L"ff-Adlm", 0},
+        {L"ff-Adlm-MR", 0},
+        {L"ff-Adlm-SN", 0},
+        {L"ff-Adlm-MR-x-lab", 1},
+        {L"ff-Adlm-ZZ", 1},
+        {L"zz-Arab-ZZ", 1},
+        {L"zz-Hebr-ZZ", 1},
+        {L"prs-AF-x-lab", 0},
+        {L"prs-Arab-AF-x-lab", 1},
+        {L"fa-Latn-IR", 0},
+    };
+    static const struct
+    {
+        const WCHAR *Locale;
+        DWORD Flags;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ff-Adlm-MR", DATE_SHORTDATE, L"\x200e" L"8-\x200e" L"4-\x200e" L"2024"},
+        {L"ff-Adlm-MR", DATE_SHORTDATE | DATE_USE_ALT_CALENDAR, L"\x200e" L"30/\x200e" L"09/\x200e" L"45"},
+        {L"ff-Adlm-NE", DATE_LONGDATE | DATE_USE_ALT_CALENDAR, L"\x200e" L"30/\x200e" L"09/\x200e" L"1445"},
+        {L"ff-Adlm-MR-x-lab", DATE_SHORTDATE | DATE_USE_ALT_CALENDAR, L"\x200f" L"30/\x200f" L"09/\x200f" L"45"},
+        {L"ff-Latn-MR", DATE_SHORTDATE | DATE_USE_ALT_CALENDAR, L"\x200e" L"30/\x200e" L"09/\x200e" L"45"},
+        {L"prs-AF-x-lab", DATE_SHORTDATE, L"\x200e" L"1403/\x200e" L"1/\x200e" L"20"},
+        {L"fa-Latn-IR", DATE_SHORTDATE, L"\x200e" L"20/\x200e" L"01/\x200e" L"1403"},
+    };
+    static const SYSTEMTIME Date = {2024, 4, 0, 8};
+    WCHAR Text[96];
+    DWORD Layout;
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Layout = 0xdeadbeef;
+        Size = GetLocaleInfoEx(Locales[i].Locale, LOCALE_IREADINGLAYOUT | LOCALE_RETURN_NUMBER,
+                               (WCHAR *)&Layout, sizeof(Layout) / sizeof(WCHAR));
+        ok(Size == 2 && Layout == Locales[i].Layout, "Adlam locale case %u returned %d and %lu.\n",
+           i, Size, Layout);
+    }
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetDateFormatEx(Cases[i].Locale, DATE_AUTOLAYOUT | Cases[i].Flags, &Date, NULL,
+                               Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+           "Adlam date case %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3417,6 +3473,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestAdlamDateReadingDirection();
     TestGregorianEraWithoutAlternate();
     TestPersianGregorianAlternateDates();
     TestPersianGregorianCalendarMetadata();
