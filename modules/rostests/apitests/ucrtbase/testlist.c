@@ -138,6 +138,7 @@ extern void func_iswxdigit(void);
 extern void func__itoa(void);
 extern void func__ltoa(void);
 extern void func__ultoa(void);
+extern void func__i64toa(void);
 extern void func_fmod_special(void);
 extern void func_float_legacy(void);
 extern void func__wctomb_l(void);
@@ -515,6 +516,7 @@ const struct test winetest_testlist[] =
     { "_itoa", func__itoa },
     { "_ltoa", func__ltoa },
     { "_ultoa", func__ultoa },
+    { "_i64toa", func__i64toa },
     { "fmod_special", func_fmod_special },
     { "float_legacy", func_float_legacy },
     { "_wctomb_l", func__wctomb_l },
