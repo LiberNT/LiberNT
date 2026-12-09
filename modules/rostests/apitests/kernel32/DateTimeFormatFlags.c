@@ -6490,6 +6490,42 @@ static void TestRegionalIslamicRelativeDatePictures(void)
     }
 }
 
+static void TestRegionalPersianCalendarProfiles(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ckb-IQ", CAL_SSHORTDATE, L"yyyy/MM/dd"},
+        {L"ckb-IQ", CAL_SLONGDATE, L"dddd, d MMMM, yyyy"},
+        {L"ku-Latn-IQ", CAL_SYEARMONTH, L"MMMM, yyyy"},
+        {L"ku-Latn-SY", CAL_SMONTHDAY, L"d MMMM"},
+        {L"ku-Arab-IQ", CAL_SERASTRING, L"\x0647\x0640"},
+        {L"ku-Latn-TR", CAL_SABBREVERASTRING, L"\x0647\x0640"},
+        {L"fa-IR", CAL_SSHORTESTDAYNAME1, L"\x062f"},
+        {L"ckb-IR", CAL_SSHORTESTDAYNAME1, L"\x062f"},
+        {L"lrc-IR", CAL_SSHORTESTDAYNAME1, L"\x062f"},
+        {L"prs-AF", CAL_SSHORTESTDAYNAME1, L"\x062f"},
+        {L"ps-AF", CAL_SSHORTESTDAYNAME1, L"\x062f"},
+        {L"uz-Arab-AF", CAL_SSHORTESTDAYNAME1, L"\x062f\x002e"},
+    };
+    unsigned int Index;
+    WCHAR Text[128];
+    INT Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Size = GetCalendarInfoEx(Cases[Index].Locale, CAL_PERSIAN, NULL,
+                                 Cases[Index].Type | CAL_NOUSEROVERRIDE, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[Index].Expected) + 1 && !wcscmp(Text, Cases[Index].Expected),
+           "%s Persian field %lu returned %s (%d).\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Type, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6552,6 +6588,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalPersianCalendarProfiles();
     TestRegionalIslamicRelativeDatePictures();
     TestSharedCalendarRelativeDatePictures();
     TestRegionalRelativeDatePictures();
