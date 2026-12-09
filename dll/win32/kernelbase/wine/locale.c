@@ -1920,11 +1920,25 @@ struct japanese_era
     UINT  date;
     WCHAR name[32];
     WCHAR abbrev[32];
+    WCHAR english_name[32];
+    WCHAR english_abbrev[32];
 };
+
+static const WCHAR *get_japanese_era_text( const struct japanese_era *era, CALTYPE field )
+{
+    switch (field)
+    {
+    case CAL_SERASTRING: return era->name;
+    case CAL_SABBREVERASTRING: return era->abbrev;
+    case CAL_SENGLISHERANAME: return era->english_name;
+    case CAL_SENGLISHABBREVERANAME: return era->english_abbrev;
+    default: return NULL;
+    }
+}
 
 static BOOL get_japanese_era( struct japanese_era *era, UINT before )
 {
-    WCHAR date[32], data[128], *p, *end;
+    WCHAR date[32], data[128], *p, *end, *english_abbrev;
     DWORD date_len, data_len, type, index = 0;
     UINT start, today, best = 0;
     SYSTEMTIME st;
@@ -1950,11 +1964,19 @@ static BOOL get_japanese_era( struct japanese_era *era, UINT before )
         if (!(p = wcschr( data, '_' ))) continue;
         if (!(end = wcschr( p + 1, '_' ))) continue;
         *p++ = 0;
-        *end = 0;
+        *end++ = 0;
         best = start;
         era->date = start;
         lstrcpynW( era->name, data, ARRAY_SIZE(era->name) );
         lstrcpynW( era->abbrev, p, ARRAY_SIZE(era->abbrev) );
+        era->english_name[0] = 0;
+        era->english_abbrev[0] = 0;
+        if ((english_abbrev = wcschr( end, '_' )))
+        {
+            *english_abbrev++ = 0;
+            lstrcpynW( era->english_name, end, ARRAY_SIZE(era->english_name) );
+            lstrcpynW( era->english_abbrev, english_abbrev, ARRAY_SIZE(era->english_abbrev) );
+        }
     }
     RegCloseKey( key );
     return best != 0;
@@ -2006,7 +2028,7 @@ static DWORD get_calendar_picture_list( const NLS_LOCALE_DATA *locale, CALID id,
 
 /* get calendar information from the locale.nls file */
 static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE type,
-                              WCHAR *buffer, int len, DWORD *value )
+                              WCHAR *buffer, int len, DWORD *value, BOOL enumerate )
 {
     unsigned int i, val = 0;
     const struct calendar *cal;
@@ -2181,7 +2203,13 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
 
     case CAL_SENGLISHERANAME:
     case CAL_SENGLISHABBREVERANAME:
-        /* not supported on Windows */
+#ifdef __REACTOS__
+        if (enumerate && id == CAL_JAPAN && get_japanese_era( &era, UINT_MAX ))
+        {
+            const WCHAR *text = get_japanese_era_text( &era, LOWORD(type) );
+            if (*text) return locale_return_data( text, wcslen(text) + 1, type, buffer, len );
+        }
+#endif
         break;
     }
     SetLastError( ERROR_INVALID_FLAGS );
@@ -4861,12 +4889,11 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
 #endif
 
         id = calendars[i];
-        if (!get_calendar_info( locale, id, type, value, ARRAY_SIZE(buffer), NULL )) return FALSE;
+        if (!get_calendar_info( locale, id, type, value, ARRAY_SIZE(buffer), NULL, unicode )) return FALSE;
 #ifdef __REACTOS__
         if (field == CAL_IYEAROFFSETRANGE && value[0] == '0' && !value[1]) continue;
         if ((field == CAL_SMONTHNAME13 || field == CAL_SABBREVMONTHNAME13) && !value[0]) continue;
-        if (id == CAL_JAPAN && (field == CAL_SERASTRING || field == CAL_SABBREVERASTRING ||
-                                field == CAL_IYEAROFFSETRANGE))
+        if (id == CAL_JAPAN && (field == CAL_IYEAROFFSETRANGE || get_japanese_era_text( &era, field )))
             get_japanese_era( &era, UINT_MAX );
 #endif
         pos = get_calendar_picture_list( locale, id, get_calendar_data( locale, id ), type );
@@ -4887,7 +4914,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
                 if (field == CAL_IYEAROFFSETRANGE)
                     cal_return_number( era.date / 10000, 0, value, ARRAY_SIZE(buffer), NULL );
                 else
-                    lstrcpyW( value, field == CAL_SERASTRING ? era.name : era.abbrev );
+                    lstrcpyW( value, get_japanese_era_text( &era, field ) );
                 continue;
             }
 #endif
@@ -6301,7 +6328,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetCalendarInfoW( LCID lcid, CALID calendar, CALTYP
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    return get_calendar_info( locale, calendar, type, buffer, len, value );
+    return get_calendar_info( locale, calendar, type, buffer, len, value, FALSE );
 }
 
 
@@ -6320,7 +6347,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetCalendarInfoEx( const WCHAR *name, CALID calenda
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
     }
-    return get_calendar_info( locale, calendar, type, buffer, len, value );
+    return get_calendar_info( locale, calendar, type, buffer, len, value, FALSE );
 }
 
 #ifndef __REACTOS__
