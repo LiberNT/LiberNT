@@ -462,6 +462,18 @@ ThemeCaptionButtonIsLeft(INT OffsetType, const RECT *ButtonRect, const RECT *Win
     }
 }
 
+static VOID
+ThemeSetResizeOnlyFrame(HWND hWnd, PWND_DATA pwndData, BOOL ResizeOnly)
+{
+    if (pwndData->ResizeOnlyFrame == ResizeOnly)
+        return;
+    pwndData->ResizeOnlyFrame = ResizeOnly;
+    if (ResizeOnly)
+        SetPropW(hWnd, DWM_PROP_RESIZE_ONLY_FRAME, (HANDLE)1);
+    else
+        RemovePropW(hWnd, DWM_PROP_RESIZE_ONLY_FRAME);
+}
+
 static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME htheme, INT buttonHeight)
 {
     PWND_DATA pwndData;
@@ -517,6 +529,11 @@ static void ThemeCalculateCaptionButtonsPosEx(WINDOWINFO* wi, HWND hWnd, HTHEME 
         dpi = 96;
     topOverhang = ThemeGetMaximizedTopOverhang(wi);
     widgetCaption = UXTHEME_GetWidgetCaptionMetrics(dpi, &captionMetrics);
+    ThemeSetResizeOnlyFrame(hWnd, pwndData,
+                            composited && widgetCaption && captionMetrics.Border == 0 &&
+                                !(style & (WS_MAXIMIZE | WS_MINIMIZE)));
+    if (composited && widgetCaption && captionMetrics.Border == 0)
+        rcCurrent.top = wi->cyWindowBorders;
     hasMinMax = (style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) && !(wi->dwExStyle & WS_EX_TOOLWINDOW);
     hasHelp = (wi->dwExStyle & WS_EX_CONTEXTHELP) && !hasMinMax && !(wi->dwExStyle & WS_EX_TOOLWINDOW);
 
@@ -1298,6 +1315,7 @@ ThemeDrawCaptionButtons(PDRAW_CONTEXT pcontext, DWORD htHot, DWORD htDown)
 static void
 ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD htDown)
 {
+    LNT_CAPTION_METRICS Metrics;
     RECT rcPart, rcContent;
     int iPart, iState;
     HICON hIcon;
@@ -1363,6 +1381,37 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
 
     rcContent.left = rcPart.left;
     rcContent.right = rcPart.right;
+
+    if (ThemeHasCompositedFrame() &&
+        UXTHEME_GetWidgetCaptionMetrics(MSSTYLES_GetThemeDPI((PTHEME_CLASS)pcontext->theme) ?
+                                            MSSTYLES_GetThemeDPI((PTHEME_CLASS)pcontext->theme) : 96,
+                                        &Metrics) &&
+        Metrics.Border == 0)
+    {
+        PWND_DATA pwndData = ThemeGetWndData(pcontext->hWnd);
+        LONG VisibleLeft = pcontext->wi.cxWindowBorders, VisibleTop = pcontext->wi.cyWindowBorders;
+        LONG VisibleRight = pcontext->wi.rcWindow.right - pcontext->wi.rcWindow.left - pcontext->wi.cxWindowBorders;
+        LONG Right = VisibleRight - Metrics.SideMargin;
+        UINT Button;
+
+        for (Button = CLOSEBUTTON; pwndData && Button <= HELPBUTTON; Button++)
+        {
+            if (!IsRectEmpty(&pwndData->rcCaptionButtons[Button]) && !pwndData->CaptionButtonLeft[Button])
+                Right = min(Right, pwndData->rcCaptionButtons[Button].left - Metrics.SideMargin);
+        }
+        rcContent.left = VisibleLeft + Metrics.SideMargin;
+        rcContent.top = VisibleTop + Metrics.TopMargin;
+        rcContent.bottom = pcontext->CaptionHeight - Metrics.BottomMargin;
+        rcContent.right = Right;
+        if (hIcon)
+        {
+            DrawIconEx(pcontext->hDC, rcContent.left, rcContent.top, hIcon, Metrics.ButtonSize, Metrics.ButtonSize, 0,
+                       NULL, DI_NORMAL);
+            rcContent.left += Metrics.ButtonSize + Metrics.SideMargin;
+        }
+        ThemeDrawCaptionText(pcontext, &rcContent, iPart, iState);
+        return;
+    }
 
     /* Draw the icon */
     if (hIcon)

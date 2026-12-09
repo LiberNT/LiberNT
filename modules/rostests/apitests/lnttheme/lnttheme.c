@@ -15,6 +15,7 @@
 #include <shellapi.h>
 #include <uxtheme.h>
 #include <vssym32.h>
+#include <dwmapi.h>
 #include <libernt/lnttheme.h>
 
 #include "fixture.h"
@@ -2012,7 +2013,7 @@ RenderBreezeCaption(PCWSTR Output)
     GetWindowInfo(Wnd, &Window);
     SendMessageW(Wnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&Info);
     Right = Window.rcWindow.right - (INT)Window.cxWindowBorders - (Composited ? 0 : 1) - Gap;
-    Top = Window.rcWindow.top + (Composited ? 0 : (INT)Window.cyWindowBorders) + Gap;
+    Top = Window.rcWindow.top + (INT)Window.cyWindowBorders + Gap;
     wsprintfA(Line, "grid %d button %d gap %d close %ld %ld %ld %ld max %ld %ld min %ld %ld right %d top %d\n", Grid,
               Button, Gap, Info.rgrect[5].left, Info.rgrect[5].top, Info.rgrect[5].right, Info.rgrect[5].bottom,
               Info.rgrect[3].left, Info.rgrect[3].right, Info.rgrect[2].left, Info.rgrect[2].right, Right, Top);
@@ -2022,6 +2023,21 @@ RenderBreezeCaption(PCWSTR Output)
               Info.rgrect[3].right == Info.rgrect[5].left - Gap && Info.rgrect[2].right == Info.rgrect[3].left - Gap,
               Info.rgrect[5].right == Right && Info.rgrect[5].top == Top);
     WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    if (Composited)
+    {
+        typedef HRESULT(WINAPI * PFN_TEST_ATTRIBUTE)(HWND, DWORD, PVOID, DWORD);
+        PFN_TEST_ATTRIBUTE pAttribute = (PFN_TEST_ATTRIBUTE)GetProcAddress(DwmApi, "DwmGetWindowAttribute");
+        RECT Bounds = { 0 };
+
+        if (pAttribute)
+            pAttribute(Wnd, DWMWA_EXTENDED_FRAME_BOUNDS, &Bounds, sizeof(Bounds));
+        wsprintfA(Line, "resizeonly %d bounds %d\n", GetPropW(Wnd, L"LiberNT.Dwm.ResizeOnlyFrame") != NULL,
+                  Bounds.left == Window.rcWindow.left + (LONG)Window.cxWindowBorders &&
+                      Bounds.right == Window.rcWindow.right - (LONG)Window.cxWindowBorders &&
+                      Bounds.top == Window.rcWindow.top + (LONG)Window.cyWindowBorders &&
+                      Bounds.bottom == Window.rcWindow.bottom - (LONG)Window.cyWindowBorders);
+        WriteFile(File, Line, lstrlenA(Line), &Written, NULL);
+    }
     DestroyWindow(Wnd);
     CloseHandle(File);
 }
@@ -2783,6 +2799,10 @@ TestBreezeCaptionLayout(VOID)
     ok(strstr(Text, "size 1 ") != NULL, "The Breeze caption buttons are not two KDecoration grid units square\n");
     ok(strstr(Text, "spacing 1 ") != NULL, "The Breeze caption buttons are not two small spacings apart\n");
     ok(strstr(Text, "margin 1\n") != NULL, "The Breeze close button is not two small spacings from the top right\n");
+    ok(strstr(Text, "resizeonly") != NULL && strstr(Text, "resizeonly 1 ") != NULL,
+       "A Breeze window does not mark its frame as resize-only for the compositor\n");
+    ok(strstr(Text, "bounds 1\n") != NULL,
+       "The extended frame bounds of a Breeze window include its invisible resize borders\n");
     HeapFree(GetProcessHeap(), 0, Text);
 }
 
@@ -3082,6 +3102,64 @@ TestGlobalThemeFont(VOID)
     pClear();
 }
 
+static VOID
+TestBreezeTitleBar(VOID)
+{
+    typedef HRESULT(WINAPI * PFN_APPLY)(PCWSTR);
+    typedef HRESULT(WINAPI * PFN_CLEAR)(VOID);
+    static const MAT2 Identity = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    NONCLIENTMETRICSW Before = { sizeof(Before) }, Applied = { sizeof(Applied) }, After = { sizeof(After) };
+    LOGFONTW Logical;
+    GLYPHMETRICS Glyph;
+    TEXTMETRICW Text;
+    HDC Screen;
+    HFONT Font;
+    HGDIOBJ Old;
+    INT Dpi, Grid, Small, Button, Margin, FontHeight, Title;
+
+    ok(pApply && pClear, "The theme engine exports are missing\n");
+    if (!pApply || !pClear)
+        return;
+    ok(InstallFontTheme(L"org.lnttest.breezedeco", "[kdeglobals][KDE]\nwidgetStyle=Breeze\n"),
+       "The Breeze decoration theme could not be installed\n");
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Before), &Before, 0);
+    ok(pApply(L"org.lnttest.breezedeco") == S_OK, "The Breeze decoration theme was not applied\n");
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Applied), &Applied, 0);
+
+    Screen = GetDC(NULL);
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    Logical = Applied.lfCaptionFont;
+    Logical.lfHeight = MulDiv(Logical.lfHeight, 96, Dpi);
+    Font = CreateFontIndirectW(&Logical);
+    Old = SelectObject(Screen, Font);
+    GetGlyphOutlineW(Screen, L'M', GGO_METRICS, &Glyph, 0, NULL, &Identity);
+    SelectObject(Screen, Old);
+    DeleteObject(Font);
+    Font = CreateFontIndirectW(&Applied.lfCaptionFont);
+    Old = SelectObject(Screen, Font);
+    GetTextMetricsW(Screen, &Text);
+    SelectObject(Screen, Old);
+    DeleteObject(Font);
+    ReleaseDC(NULL, Screen);
+    Grid = (INT)Glyph.gmBlackBoxY + ((INT)Glyph.gmBlackBoxY % 2);
+    Small = Grid / 4 > 2 ? Grid / 4 : 2;
+    Button = MulDiv(2 * Grid, Dpi, 96);
+    Margin = MulDiv(2 * Small, Dpi, 96);
+    FontHeight = Text.tmAscent + Text.tmDescent;
+    Title = Margin + (FontHeight > Button ? FontHeight : Button) + Margin;
+    ok(GetSystemMetrics(SM_CYCAPTION) == Title,
+       "A Breeze title bar is %d pixels, KDE gives two margins of %d around max(font %d, button %d) = %d\n",
+       GetSystemMetrics(SM_CYCAPTION), Margin, FontHeight, Button, Title);
+
+    ok(pClear() == S_OK, "The selection was not cleared\n");
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(After), &After, 0);
+    ok(After.iCaptionHeight == Before.iCaptionHeight, "Clearing Breeze left the caption height at %d instead of %d\n",
+       After.iCaptionHeight, Before.iCaptionHeight);
+}
+
 static ULONG
 HashDib(HDC Memory, HBITMAP Bitmap, const ULONG *Bits, LONG Count)
 {
@@ -3232,6 +3310,7 @@ START_TEST(lnttheme)
     TestDefaultStyleMetrics();
     TestClassicStyle();
     TestGlobalThemeFont();
+    TestBreezeTitleBar();
     TestThemeSelection();
     TestShippedBreeze();
     TestBreezeControls();

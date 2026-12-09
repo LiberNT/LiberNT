@@ -497,6 +497,7 @@ IntCompositionIsFrameAtom(_In_ ATOM Atom)
             Atom == AtomDwmBackdropColorization ||
             Atom == AtomDwmBackdropRegion ||
             Atom == AtomDwmContentBackdrop ||
+            Atom == AtomDwmResizeOnlyFrame ||
             Atom == AtomDwmBackdropNcExtend ||
             Atom == AtomDwmBackdropNcExtendLeft ||
             Atom == AtomDwmBackdropNcExtendRight ||
@@ -3774,6 +3775,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     BOOL PaintDamageDeferred = FALSE;
     BOOL ReadyDamage = FALSE;
     BOOL AnimRunning = FALSE;
+    BOOL ResizeOnly;
     BOOL PositionDamageValid;
     RECTL PositionDamage;
     RECTL rcDmg = {0, 0, 0, 0};
@@ -4256,6 +4258,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         g_DwmFrameWindows[count].ResizeBorderLeft = 0;
         g_DwmFrameWindows[count].ResizeBorderRight = 0;
         g_DwmFrameWindows[count].ResizeBorderBottom = 0;
+        g_DwmFrameWindows[count].ResizeBorderTop = 0;
         g_DwmFrameWindows[count].SourceX = 0;
         g_DwmFrameWindows[count].SourceY = 0;
         g_DwmFrameWindows[count].WindowHandle = (ULONGLONG)(ULONG_PTR)UserHMGetHandle(w);
@@ -4317,24 +4320,28 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 }
             }
         }
+        ResizeOnly = !(w->style & (WS_CHILD | WS_MINIMIZE | WS_MAXIMIZE)) &&
+                     IntCompositionFrameProperty(w, AtomDwmResizeOnlyFrame) != 0;
         if (!(w->style & (WS_CHILD | WS_MINIMIZE)) &&
             ((w->style & WS_THICKFRAME) || (w->style & WS_CAPTION) == WS_CAPTION))
         {
             PDWM_WIN Frame = &g_DwmFrameWindows[count];
+            LONG EdgeX = ResizeOnly ? 0 : UserGetSystemMetrics(SM_CXBORDER);
+            LONG EdgeY = ResizeOnly ? 0 : UserGetSystemMetrics(SM_CYBORDER);
             SIZE Border;
 
-            if (Frame->ClientY != 0 ||
-                (IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID))
+            if (!ResizeOnly && (Frame->ClientY != 0 ||
+                                (IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID)))
             {
                 Frame->ChromeFlags |= DWM_CHROME_KEEP_RESIZE_BORDERS;
             }
 
             UserGetWindowBorders(w, w->style, w->ExStyle, &Border, FALSE);
-            Frame->ResizeBorderLeft = max(0, min(Border.cx, Frame->ClientX) - UserGetSystemMetrics(SM_CXBORDER));
-            Frame->ResizeBorderRight = max(0, min(Border.cx, Frame->cx - Frame->ClientX - Frame->ClientWidth) -
-                                              UserGetSystemMetrics(SM_CXBORDER));
-            Frame->ResizeBorderBottom = max(0, min(Border.cy, Frame->cy - Frame->ClientY - Frame->ClientHeight) -
-                                               UserGetSystemMetrics(SM_CYBORDER));
+            Frame->ResizeBorderLeft = max(0, min(Border.cx, Frame->ClientX) - EdgeX);
+            Frame->ResizeBorderRight = max(0, min(Border.cx, Frame->cx - Frame->ClientX - Frame->ClientWidth) - EdgeX);
+            Frame->ResizeBorderBottom = max(0, min(Border.cy, Frame->cy - Frame->ClientY - Frame->ClientHeight) - EdgeY);
+            if (ResizeOnly)
+                Frame->ResizeBorderTop = max(0, min(Border.cy, Frame->ClientY));
         }
         if (AtomDwmTransition != 0)
         {

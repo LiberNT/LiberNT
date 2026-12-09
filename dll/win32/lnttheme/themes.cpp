@@ -500,34 +500,91 @@ SetSystemFonts(const SavedFonts &Fonts)
     SystemParametersInfoW(SPI_SETICONTITLELOGFONT, sizeof(IconTitle), &IconTitle, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
 }
 
+bool
+DecorationCaptionHeight(const LOGFONTW &TitleFont, int &CaptionHeight)
+{
+    HLNTWIDGETSTYLE Style = NULL;
+    LNT_CAPTION_METRICS Metrics;
+    LOGFONTW Logical = TitleFont;
+    TEXTMETRICW Text;
+    HFONT Font, Old;
+    HDC Dc;
+    int Dpi, FontHeight, Title;
+    bool Found;
+
+    if (LntThemeOpenActiveWidgetStyle(&Style) != S_OK)
+        return false;
+    Dc = GetDC(NULL);
+    Dpi = Dc ? GetDeviceCaps(Dc, LOGPIXELSY) : 96;
+    Logical.lfHeight = MulDiv(TitleFont.lfHeight, 96, Dpi);
+    Found = LntThemeGetWidgetCaptionMetrics(Style, &Logical, Dpi, &Metrics) == S_OK;
+    LntThemeCloseWidgetStyle(Style);
+    if (!Found || !Dc || !(Font = CreateFontIndirectW(&TitleFont)))
+    {
+        if (Dc)
+            ReleaseDC(NULL, Dc);
+        return false;
+    }
+    Old = (HFONT)SelectObject(Dc, Font);
+    GetTextMetricsW(Dc, &Text);
+    SelectObject(Dc, Old);
+    DeleteObject(Font);
+    ReleaseDC(NULL, Dc);
+    FontHeight = Text.tmAscent + Text.tmDescent;
+    Title = Metrics.TopMargin + (FontHeight > Metrics.ButtonSize ? FontHeight : Metrics.ButtonSize) + Metrics.BottomMargin;
+    CaptionHeight = Metrics.Border == 0 ? Title - GetSystemMetrics(SM_CYBORDER)
+                                        : Title - GetSystemMetrics(SM_CYFRAME) - GetSystemMetrics(SM_CXPADDEDBORDER) -
+                                              GetSystemMetrics(SM_CYBORDER);
+    return CaptionHeight > 0;
+}
+
 void
 UpdateSystemFonts(HKEY Key)
 {
-    SavedFonts Saved = {};
+    SavedFonts Saved = {}, Current = {};
     DWORD Size = sizeof(Saved), Type = 0;
     bool HasSaved = RegQueryValueExW(Key, LNT_THEME_VALUE_SAVEDFONTS, NULL, &Type, (LPBYTE)&Saved, &Size) ==
                         ERROR_SUCCESS &&
                     Type == REG_BINARY && Size == sizeof(Saved);
     WCHAR Text[256];
     LOGFONTW Font;
+    bool HasFont, HasCaption;
+    int CaptionHeight = 0;
 
     Size = sizeof(Text);
-    if (RegGetValueW(Key, NULL, LNT_THEME_VALUE_FONT, RRF_RT_REG_SZ, NULL, Text, &Size) == ERROR_SUCCESS &&
-        KdeFont(Text, Font))
+    HasFont = RegGetValueW(Key, NULL, LNT_THEME_VALUE_FONT, RRF_RT_REG_SZ, NULL, Text, &Size) == ERROR_SUCCESS &&
+              KdeFont(Text, Font);
+    Current.Metrics.cbSize = sizeof(Current.Metrics);
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Current.Metrics), &Current.Metrics, 0);
+    SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(Current.IconTitle), &Current.IconTitle, 0);
+    HasCaption = DecorationCaptionHeight(HasFont ? Font : (HasSaved ? Saved.Metrics.lfCaptionFont : Current.Metrics.lfCaptionFont),
+                                         CaptionHeight);
+    if (HasFont || HasCaption)
     {
-        SavedFonts Current = {};
-
-        Current.Metrics.cbSize = sizeof(Current.Metrics);
-        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Current.Metrics), &Current.Metrics, 0);
-        SystemParametersInfoW(SPI_GETICONTITLELOGFONT, sizeof(Current.IconTitle), &Current.IconTitle, 0);
         if (!HasSaved)
+        {
             RegSetValueExW(Key, LNT_THEME_VALUE_SAVEDFONTS, 0, REG_BINARY, (const BYTE *)&Current, sizeof(Current));
-        Current.Metrics.lfCaptionFont = Font;
-        Current.Metrics.lfSmCaptionFont = Font;
-        Current.Metrics.lfMenuFont = Font;
-        Current.Metrics.lfStatusFont = Font;
-        Current.Metrics.lfMessageFont = Font;
-        Current.IconTitle = Font;
+            Saved = Current;
+        }
+        if (HasFont)
+        {
+            Current.Metrics.lfCaptionFont = Font;
+            Current.Metrics.lfSmCaptionFont = Font;
+            Current.Metrics.lfMenuFont = Font;
+            Current.Metrics.lfStatusFont = Font;
+            Current.Metrics.lfMessageFont = Font;
+            Current.IconTitle = Font;
+        }
+        else
+        {
+            Current.Metrics.lfCaptionFont = Saved.Metrics.lfCaptionFont;
+            Current.Metrics.lfSmCaptionFont = Saved.Metrics.lfSmCaptionFont;
+            Current.Metrics.lfMenuFont = Saved.Metrics.lfMenuFont;
+            Current.Metrics.lfStatusFont = Saved.Metrics.lfStatusFont;
+            Current.Metrics.lfMessageFont = Saved.Metrics.lfMessageFont;
+            Current.IconTitle = Saved.IconTitle;
+        }
+        Current.Metrics.iCaptionHeight = HasCaption ? CaptionHeight : Saved.Metrics.iCaptionHeight;
         SetSystemFonts(Current);
     }
     else if (HasSaved)
