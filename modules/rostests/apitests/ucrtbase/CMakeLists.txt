@@ -18,6 +18,7 @@ list(APPEND SOURCE
     C99Math.c
     bessel.c
     memory_casecmp.c
+    fenv_flags.c
     math_edge.c
     string_casecmp.c
     string_ncasecmp.c
