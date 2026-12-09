@@ -2250,6 +2250,18 @@ VOID FASTCALL IntImeWindowPosChanged(VOID)
     IntFreeHwndList(pWL);
 }
 
+static BOOL FASTCALL
+WinPosClientMovedInWindow(const RECTL *OldWindowRect, const RECTL *OldClientRect,
+                          const RECTL *NewWindowRect, const RECTL *NewClientRect,
+                          BOOL RightToLeft)
+{
+   if (OldClientRect->top - OldWindowRect->top != NewClientRect->top - NewWindowRect->top)
+      return TRUE;
+   if (RightToLeft)
+      return OldWindowRect->right - OldClientRect->right != NewWindowRect->right - NewClientRect->right;
+   return OldClientRect->left - OldWindowRect->left != NewClientRect->left - NewWindowRect->left;
+}
+
 static VOID FASTCALL
 co_WinPosActivateEntry(PWND Window)
 {
@@ -2696,7 +2708,11 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
           * there's nothing to copy. Also, it's no use copying bits onto
           * themselves.
           */
-         if (REGION_GetRgnBox(CopyRgn, &CopyRect) == NULLREGION)
+         /* Bits kept at the old window offset no longer line up with a client that moved */
+         if (WinPosClientMovedInWindow(&OldWindowRect, &OldClientRect,
+                                       &NewWindowRect, &NewClientRect,
+                                       (Window->ExStyle & WS_EX_LAYOUTRTL) != 0) ||
+             REGION_GetRgnBox(CopyRgn, &CopyRect) == NULLREGION)
          {
             /* Nothing to copy, clean up */
             REGION_Delete(CopyRgn);

@@ -1,6 +1,7 @@
 add_subdirectory(makeimg)
 
 list(APPEND SOURCE
+    FrameChangeUpdateRegion.c
     LayeredHitTest.c
     LayeredWindowAlpha.c
     TouchProximity.c
