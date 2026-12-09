@@ -1754,6 +1754,43 @@ static HRESULT WINAPI dinput_device_GetObjectInfo( IDirectInputDevice8W *iface,
     return DI_OK;
 }
 
+#ifdef __REACTOS__
+/* When every mapped object keeps the device layout, moved by one shift, the state is copied as a block:
+ * the whole device state if it fits in the user state, else the span its objects cover. */
+static void copy_device_state_block( struct dinput_device *impl, BYTE *user_state, DWORD size )
+{
+    const DIDATAFORMAT *device_format = &impl->device_format, *user_format = &impl->user_format;
+    DWORD i, first = ~0u, end = 0, object_end;
+    BOOL mapped = FALSE;
+    LONG shift = 0;
+
+    for (i = 0; i < device_format->dwNumObjs; i++)
+    {
+        const DIOBJECTDATAFORMAT *device_obj = device_format->rgodf + i, *user_obj = user_format->rgodf + i;
+
+        if (!user_obj->dwType) continue;
+        if (mapped && (LONG)(user_obj->dwOfs - device_obj->dwOfs) != shift) return;
+        shift = user_obj->dwOfs - device_obj->dwOfs;
+        mapped = TRUE;
+        object_end = device_obj->dwOfs + ((device_obj->dwType & (DIDFT_AXIS | DIDFT_POV)) ? sizeof(LONG) : 1);
+        first = min( first, device_obj->dwOfs );
+        end = max( end, object_end );
+    }
+    if (!mapped) return;
+
+    if (shift >= 0 && shift + device_format->dwDataSize <= size)
+    {
+        first = 0;
+        end = device_format->dwDataSize;
+    }
+    assert( first < end );
+    assert( end <= sizeof(impl->device_state) );
+    assert( (LONG)first + shift >= 0 );
+    assert( (LONG)end + shift <= (LONG)size );
+    memcpy( user_state + first + shift, impl->device_state + first, end - first );
+}
+
+#endif
 static HRESULT WINAPI dinput_device_GetDeviceState( IDirectInputDevice8W *iface, DWORD size, void *data )
 {
     struct dinput_device *impl = impl_from_IDirectInputDevice8W( iface );
@@ -1787,6 +1824,9 @@ static HRESULT WINAPI dinput_device_GetDeviceState( IDirectInputDevice8W *iface,
     else
     {
         memset( user_state, 0, size );
+#ifdef __REACTOS__
+        copy_device_state_block( impl, user_state, size );
+#endif
 
         user_obj = user_format->rgodf + device_format->dwNumObjs;
         device_obj = device_format->rgodf + device_format->dwNumObjs;
