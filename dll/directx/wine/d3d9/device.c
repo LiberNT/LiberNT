@@ -2415,12 +2415,6 @@ static HRESULT WINAPI d3d9_device_CreateOffscreenPlainSurface(IDirect3DDevice9Ex
         return D3DERR_INVALIDCALL;
     }
 
-    if (format == MAKEFOURCC('A','T','I','2') && pool != D3DPOOL_SCRATCH)
-    {
-        WARN("Attempting to create an ATI2 offscreen plain surface in pool %#x.\n", pool);
-        return D3DERR_INVALIDCALL;
-    }
-
     if (shared_handle)
     {
         if (!device->d3d_parent->extended)
