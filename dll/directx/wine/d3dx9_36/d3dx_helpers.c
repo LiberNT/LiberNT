@@ -1131,6 +1131,26 @@ static HRESULT d3dx_save_bmp(const struct d3dx_pixels *pixels, const struct pixe
     return D3D_OK;
 }
 
+/* An uncompressed bitmap must hold every row of its pixel data. */
+static BOOL d3dx_bmp_pixel_data_truncated(const void *src_data, uint32_t src_data_size)
+{
+    BITMAPFILEHEADER file_header;
+    BITMAPINFOHEADER info;
+    uint64_t row_size, height;
+
+    if (src_data_size < sizeof(file_header) + sizeof(info))
+        return FALSE;
+    memcpy(&file_header, src_data, sizeof(file_header));
+    memcpy(&info, (const uint8_t *)src_data + sizeof(file_header), sizeof(info));
+    if (info.biSize < sizeof(info) || (info.biCompression != BI_RGB && info.biCompression != BI_BITFIELDS)
+            || info.biWidth <= 0 || !info.biBitCount)
+        return FALSE;
+
+    row_size = (((uint64_t)info.biWidth * info.biBitCount + 31) / 32) * 4;
+    height = info.biHeight < 0 ? -(int64_t)info.biHeight : info.biHeight;
+    return (uint64_t)src_data_size < file_header.bfOffBits + row_size * height;
+}
+
 static HRESULT d3dx_initialize_image_from_bmp_bitfields(const void *src_data, uint32_t src_data_size,
         struct d3dx_image *image, uint32_t flags)
 {
@@ -2802,6 +2822,12 @@ HRESULT d3dx_image_init(const void *src_data, uint32_t src_data_size, struct d3d
     switch (iff)
     {
         case D3DX_IMAGE_FILE_FORMAT_BMP:
+            if (d3dx_bmp_pixel_data_truncated(src_data, src_data_size))
+            {
+                WARN("Bitmap pixel data is truncated.\n");
+                hr = D3DXERR_INVALIDDATA;
+                break;
+            }
             hr = d3dx_initialize_image_from_bmp_bitfields(src_data, src_data_size, image, flags);
             if (hr != S_FALSE)
                 break;
