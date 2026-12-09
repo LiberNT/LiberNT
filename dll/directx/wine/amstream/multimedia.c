@@ -514,10 +514,11 @@ static HRESULT WINAPI multimedia_stream_OpenMoniker(IAMMultiMediaStream *iface,
 static HRESULT WINAPI multimedia_stream_Render(IAMMultiMediaStream *iface, DWORD flags)
 {
     struct multimedia_stream *mmstream = impl_from_IAMMultiMediaStream(iface);
+    IMediaFilter *media_filter;
     IMediaStream *stream;
     STREAM_TYPE type;
+    IPin *pin, *peer;
     HRESULT hr;
-    IPin *pin;
 
     TRACE("mmstream %p, flags %#lx.\n", mmstream, flags);
 
@@ -542,13 +543,23 @@ static HRESULT WINAPI multimedia_stream_Render(IAMMultiMediaStream *iface, DWORD
             return hr;
         }
 
-        hr = IGraphBuilder_Render(mmstream->graph, pin);
+        if (SUCCEEDED(hr = IPin_ConnectedTo(pin, &peer)))
+            IPin_Release(peer);
+        else
+            hr = IGraphBuilder_Render(mmstream->graph, pin);
 
         IPin_Release(pin);
         IMediaStream_Release(stream);
 
         if (FAILED(hr))
             return hr;
+    }
+
+    if ((flags & AMMSF_NOCLOCK) && mmstream->graph
+            && SUCCEEDED(IGraphBuilder_QueryInterface(mmstream->graph, &IID_IMediaFilter, (void **)&media_filter)))
+    {
+        IMediaFilter_SetSyncSource(media_filter, NULL);
+        IMediaFilter_Release(media_filter);
     }
 
     return S_OK;
