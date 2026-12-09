@@ -925,7 +925,11 @@ BOOL PlasmaTray_ShowApplet(IN HWND hwndOwner, IN const RECT *prcAnchor, IN PLASM
 
 VOID PlasmaTray_Refresh(VOID)
 {
-    if (g_pPlasmaTray && g_pPlasmaTray->IsWindow())
+    if (!g_pPlasmaTray || !g_pPlasmaTray->IsWindow())
+        return;
+    if (GetWindowThreadProcessId(g_pPlasmaTray->m_hWnd, NULL) == GetCurrentThreadId())
+        g_pPlasmaTray->SendMessage(PT_WM_REFRESH);
+    else
         g_pPlasmaTray->PostMessage(PT_WM_REFRESH);
 }
 
