@@ -4375,6 +4375,38 @@ static void TestThreeLetterTimeMarker(void)
     }
 }
 
+static void TestRegionalShortestMarkers(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        LCTYPE Field;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"fr-CH", LOCALE_SSHORTESTPM, L"PM"},
+        {L"sv-SE", LOCALE_SSHORTESTAM, L"fm"},
+        {L"uk-UA", LOCALE_SSHORTESTPM, L"\x043f\x043f"},
+        {L"ar-MA", LOCALE_SSHORTESTAM, L"\x0635"},
+        {L"ps-AF", LOCALE_SSHORTESTAM, L"a"},
+        {L"te-IN", LOCALE_SSHORTESTPM, L"\x0c38\x0c3e"},
+        {L"my-MM", LOCALE_SSHORTESTPM, L"\x100a\x1014\x1031"},
+        {L"zh-TW", LOCALE_SSHORTESTPM, L"\x4e0b\x5348"},
+    };
+    WCHAR Value[32];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetLocaleInfoEx(Cases[i].Locale, Cases[i].Field | LOCALE_NOUSEROVERRIDE,
+                               Value, ARRAYSIZE(Value));
+        ok(Size == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Regional shortest marker %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4437,6 +4469,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalShortestMarkers();
     TestThreeLetterTimeMarker();
     TestShortestTimeMetadata();
     TestUserTimeMarkers();
