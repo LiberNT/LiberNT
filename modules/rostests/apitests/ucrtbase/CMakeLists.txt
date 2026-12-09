@@ -29,6 +29,7 @@ list(APPEND SOURCE
     misc_perror.c
     runtime_signal.c
     runtime_drive.c
+    runtime_systime.c
     runtime_popen.c
     runtime_spawn.c
     runtime_onexit.c
