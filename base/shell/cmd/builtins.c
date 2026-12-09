@@ -3331,7 +3331,107 @@ RETURN_CODE WCMD_setshow_prompt(void)
  * FIXME: Can't change time yet
  */
 
+#ifdef __REACTOS__
+static BOOL parse_time(const WCHAR *text, SYSTEMTIME *st)
+{
+    WCHAR separator[8], decimal[8];
+    WORD value[4] = { 0, 0, 0, 0 };
+    int field = 0, digits;
+    BOOL am = FALSE, pm = FALSE;
+
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIME, separator, ARRAY_SIZE(separator)))
+        lstrcpyW(separator, L":");
+    if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SDECIMAL, decimal, ARRAY_SIZE(decimal)))
+        lstrcpyW(decimal, L".");
+
+    text = WCMD_skip_leading_spaces((WCHAR *)text);
+    for (;;)
+    {
+        for (digits = 0; digits < 2 && iswdigit(*text); digits++, text++)
+            value[field] = value[field] * 10 + (*text - L'0');
+        if (!digits)
+            return FALSE;
+        if (field < 2 && !wcsncmp(text, separator, wcslen(separator)))
+            text += wcslen(separator);
+        else if (field == 2 && !wcsncmp(text, decimal, wcslen(decimal)))
+            text += wcslen(decimal);
+        else
+            break;
+        field++;
+    }
+
+    text = WCMD_skip_leading_spaces((WCHAR *)text);
+    if (!_wcsnicmp(text, L"am", 2))
+        am = TRUE;
+    else if (!_wcsnicmp(text, L"pm", 2))
+        pm = TRUE;
+    if (am || pm)
+        text = WCMD_skip_leading_spaces((WCHAR *)text + 2);
+    if (*text)
+        return FALSE;
+
+    if (am || pm)
+    {
+        if (value[0] < 1 || value[0] > 12)
+            return FALSE;
+        value[0] = (value[0] % 12) + (pm ? 12 : 0);
+    }
+    if (value[0] > 23 || value[1] > 59 || value[2] > 59)
+        return FALSE;
+
+    GetLocalTime(st);
+    st->wHour = value[0];
+    st->wMinute = value[1];
+    st->wSecond = value[2];
+    st->wMilliseconds = value[3] * 10;
+    return TRUE;
+}
+
+static void enable_system_time_privilege(void)
+{
+    TOKEN_PRIVILEGES privileges = { 1 };
+    HANDLE token;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token))
+        return;
+    if (LookupPrivilegeValueW(NULL, SE_SYSTEMTIME_NAME, &privileges.Privileges[0].Luid))
+    {
+        privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        AdjustTokenPrivileges(token, FALSE, &privileges, 0, NULL, NULL);
+    }
+    CloseHandle(token);
+}
+
+static RETURN_CODE set_time(const WCHAR *text)
+{
+    WCHAR buffer[64];
+    SYSTEMTIME st;
+
+    for (;;)
+    {
+        if (parse_time(text, &st))
+        {
+            enable_system_time_privilege();
+            if (SetLocalTime(&st))
+                return NO_ERROR;
+            WCMD_print_error();
+            return ERROR_INVALID_FUNCTION;
+        }
+        WCMD_output_stderr(WCMD_LoadMessage(WCMD_BADTIME));
+        WCMD_output(WCMD_LoadMessage(WCMD_NEWTIME));
+        WCMD_output_flush();
+        if (!WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)))
+            return ERROR_INVALID_FUNCTION;
+        if (!*WCMD_skip_leading_spaces(buffer))
+            return NO_ERROR;
+        text = buffer;
+    }
+}
+
+RETURN_CODE WCMD_setshow_time(const WCHAR *args)
+#else
 RETURN_CODE WCMD_setshow_time(void)
+#endif
 {
     RETURN_CODE return_code = NO_ERROR;
     WCHAR curtime[64], buffer[64];
@@ -3347,16 +3447,26 @@ RETURN_CODE WCMD_setshow_time(void)
             {
                 WCMD_output(WCMD_LoadMessage(WCMD_NEWTIME));
                 WCMD_output_flush();
+#ifdef __REACTOS__
+                if (WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)) &&
+                    *WCMD_skip_leading_spaces(buffer))
+                    return_code = set_time(buffer);
+#else
                 if (WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)))
                     WCMD_output_stderr(WCMD_LoadMessage(WCMD_NYI));
+#endif
             }
         }
         else WCMD_print_error();
     }
     else
     {
+#ifdef __REACTOS__
+        return_code = set_time(args);
+#else
         return_code = ERROR_INVALID_FUNCTION;
         WCMD_output_stderr(WCMD_LoadMessage(WCMD_NYI));
+#endif
     }
     return errorlevel = return_code;
 }
