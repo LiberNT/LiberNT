@@ -2502,6 +2502,109 @@ exit:
 
 #define WM_GET_OBJECT_UIA_NODE (WM_USER + 1)
 #define WM_UIA_PROVIDER_THREAD_STOP (WM_USER + 2)
+#define WM_UIA_SERVER_THREAD_REGISTER_NODE (WM_USER + 3)
+
+static INIT_ONCE server_thread_once = INIT_ONCE_STATIC_INIT;
+static HWND server_thread_hwnd;
+
+struct uia_server_thread_start
+{
+    HANDLE ready_event;
+    HWND hwnd;
+};
+
+static LRESULT CALLBACK uia_server_thread_msg_proc(HWND hwnd, UINT msg, WPARAM wparam,
+        LPARAM lparam)
+{
+    if (msg == WM_UIA_SERVER_THREAD_REGISTER_NODE)
+        return uia_node_register_server_providers((HUIANODE)lparam);
+
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static DWORD WINAPI uia_server_thread_proc(void *arg)
+{
+    struct uia_server_thread_start *start = arg;
+    HRESULT hr;
+    HWND hwnd;
+    MSG msg;
+
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr))
+    {
+        WARN("CoInitializeEx failed with hr %#lx\n", hr);
+        FreeLibraryAndExitThread(huia_module, 1);
+    }
+
+    hwnd = CreateWindowW(L"Message", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    if (!hwnd)
+    {
+        WARN("CreateWindow failed: %ld\n", GetLastError());
+        CoUninitialize();
+        FreeLibraryAndExitThread(huia_module, 1);
+    }
+
+    SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)uia_server_thread_msg_proc);
+    start->hwnd = hwnd;
+    SetEvent(start->ready_event);
+    while (GetMessageW(&msg, NULL, 0, 0))
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    DestroyWindow(hwnd);
+    CoUninitialize();
+    FreeLibraryAndExitThread(huia_module, 0);
+}
+
+/* Never stopped: every apartment keeps its own RPC endpoint until the process exits. */
+static BOOL CALLBACK uia_start_server_thread(INIT_ONCE *once, void *param, void **ctx)
+{
+    struct uia_server_thread_start start = { 0 };
+    HANDLE events[2];
+    HMODULE hmodule;
+    HANDLE hthread;
+    DWORD wait_obj;
+
+    start.ready_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!start.ready_event)
+        return FALSE;
+
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)uia_start_server_thread, &hmodule);
+    hthread = CreateThread(NULL, 0, uia_server_thread_proc, &start, 0, NULL);
+    if (!hthread)
+    {
+        FreeLibrary(hmodule);
+        CloseHandle(start.ready_event);
+        return FALSE;
+    }
+
+    events[0] = start.ready_event;
+    events[1] = hthread;
+    wait_obj = WaitForMultipleObjects(2, events, FALSE, INFINITE);
+    CloseHandle(start.ready_event);
+    CloseHandle(hthread);
+    if (wait_obj != WAIT_OBJECT_0)
+    {
+        WARN("Failed to start the provider call thread\n");
+        return FALSE;
+    }
+
+    assert(start.hwnd);
+    server_thread_hwnd = start.hwnd;
+    return TRUE;
+}
+
+static HRESULT uia_register_server_node(HUIANODE node)
+{
+    if (!InitOnceExecuteOnce(&server_thread_once, uia_start_server_thread, NULL, NULL))
+        return E_FAIL;
+
+    assert(server_thread_hwnd);
+    return (HRESULT)SendMessageW(server_thread_hwnd, WM_UIA_SERVER_THREAD_REGISTER_NODE, 0, (LPARAM)node);
+}
+
 static LRESULT CALLBACK uia_provider_thread_msg_proc(HWND hwnd, UINT msg, WPARAM wparam,
         LPARAM lparam)
 {
@@ -2512,6 +2615,14 @@ static LRESULT CALLBACK uia_provider_thread_msg_proc(HWND hwnd, UINT msg, WPARAM
         SAFEARRAY *rt_id = (SAFEARRAY *)wparam;
         HUIANODE node = (HUIANODE)lparam;
         LRESULT lr;
+        HRESULT hr;
+
+        hr = uia_register_server_node(node);
+        if (FAILED(hr))
+        {
+            WARN("Failed to register the providers of node %p with hr %#lx\n", node, hr);
+            return 0;
+        }
 
         if (FAILED(uia_provider_thread_add_node(node, rt_id)))
         {

@@ -228,6 +228,7 @@ HRESULT respond_to_win_event_on_node_provider(IWineUiaNode *node, int idx, DWORD
 HRESULT create_node_from_node_provider(IWineUiaNode *node, int idx, LONG flags, VARIANT *ret_val);
 HRESULT attach_event_to_uia_node(HUIANODE node, struct uia_event *event);
 HRESULT clone_uia_node(HUIANODE in_node, HUIANODE *out_node);
+HRESULT uia_node_register_server_providers(HUIANODE huianode);
 HRESULT navigate_uia_node(struct uia_node *node, int nav_dir, HUIANODE *out_node);
 HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE *out_node,
         BOOL get_hwnd_providers, int node_flags);

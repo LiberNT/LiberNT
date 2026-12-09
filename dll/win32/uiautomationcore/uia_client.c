@@ -820,6 +820,30 @@ static HRESULT prepare_uia_node(struct uia_node *node)
     return S_OK;
 }
 
+HRESULT uia_node_register_server_providers(HUIANODE huianode)
+{
+    struct uia_node *node = impl_from_IWineUiaNode((IWineUiaNode *)huianode);
+    HRESULT hr;
+    int i;
+
+    assert(!node->disconnected);
+    assert(list_empty(&node->prov_thread_list_entry));
+    if (node->ignore_com_threading)
+        return S_OK;
+
+    for (i = 0; i < PROV_TYPE_COUNT; i++)
+    {
+        if (!node->prov[i] || node->git_cookie[i] || is_nested_node_provider(node->prov[i]))
+            continue;
+
+        hr = register_interface_in_git((IUnknown *)node->prov[i], &IID_IWineUiaProvider, &node->git_cookie[i]);
+        if (FAILED(hr))
+            return hr;
+    }
+
+    return S_OK;
+}
+
 static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov, int prov_type);
 HRESULT clone_uia_node(HUIANODE in_node, HUIANODE *out_node)
 {
