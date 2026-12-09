@@ -38,6 +38,13 @@ EffectsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         {
             FillRect(Dc, &Rect, GetStockObject(WHITE_BRUSH));
         }
+        else if (Mode == 3 || Mode == 4)
+        {
+            HBRUSH Brush = CreateSolidBrush(Mode == 3 ? RGB(255, 0, 0) : RGB(0, 255, 0));
+
+            FillRect(Dc, &Rect, Brush);
+            DeleteObject(Brush);
+        }
         else
         {
             FillRect(Dc, &Rect, GetStockObject(BLACK_BRUSH));
@@ -46,6 +53,21 @@ EffectsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         return 0;
     }
     return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static LRESULT CALLBACK
+OwnCaptionWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    if (Message == WM_NCCALCSIZE && WParam)
+    {
+        NCCALCSIZE_PARAMS *Params = (NCCALCSIZE_PARAMS *)LParam;
+        LONG Top = Params->rgrc[0].top;
+        LRESULT Result = DefWindowProcW(Window, Message, WParam, LParam);
+
+        Params->rgrc[0].top = Top;
+        return Result;
+    }
+    return EffectsWindowProc(Window, Message, WParam, LParam);
 }
 
 static void
@@ -139,6 +161,76 @@ TestTransientBackdropBlur(PCWSTR ClassName)
 }
 
 static void
+ReadScreen(LONG X, LONG Y, BYTE *Red, BYTE *Green)
+{
+    HDC Screen = GetDC(NULL);
+    COLORREF Color = Screen ? GetPixel(Screen, X, Y) : CLR_INVALID;
+
+    if (Screen)
+        ReleaseDC(NULL, Screen);
+    ok(Color != CLR_INVALID, "screen pixel (%ld, %ld) cannot be read\n", X, Y);
+    *Red = GetRValue(Color);
+    *Green = GetGValue(Color);
+}
+
+static void
+CheckMaterialResizeBorder(HWND Lower, HWND Framed)
+{
+    static const MARGINS SheetOfGlass = {-1, -1, -1, -1};
+    DWORD Backdrop = DWMSBT_MAINWINDOW;
+    RECT Window;
+    POINT Origin = {0, 0};
+    LONG X, Y;
+    BYTE Red, Green;
+
+    ok_hr(DwmExtendFrameIntoClientArea(Framed, &SheetOfGlass), S_OK);
+    ok_hr(DwmSetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
+    SetWindowPos(Framed, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    ShowWindow(Lower, SW_SHOWNOACTIVATE);
+    ShowWindow(Framed, SW_SHOW);
+    SetForegroundWindow(Framed);
+    RedrawWindow(Lower, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    RedrawWindow(Framed, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_UPDATENOW);
+    Compose();
+
+    ok(GetWindowRect(Framed, &Window), "GetWindowRect failed: %lu\n", GetLastError());
+    ClientToScreen(Framed, &Origin);
+    ok(Origin.y == Window.top, "client starts at %ld, window at %ld\n", Origin.y, Window.top);
+    ok(Origin.x - Window.left >= 4, "window has a %ld pixel left frame\n", Origin.x - Window.left);
+    X = Window.left + 2;
+    Y = (Window.top + Window.bottom) / 2;
+
+    ReadScreen(X, Y, &Red, &Green);
+    ok(Red > Green + 64, "resize border over a red window shows %u, %u\n", Red, Green);
+
+    SetWindowLongPtrW(Lower, GWLP_USERDATA, 4);
+    RedrawWindow(Lower, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+    Compose();
+    ReadScreen(X, Y, &Red, &Green);
+    ok(Green > Red + 64, "resize border over a green window shows %u, %u\n", Red, Green);
+}
+
+static void
+TestMaterialResizeBorder(PCWSTR ClassName, PCWSTR FramedClassName)
+{
+    HWND Lower, Framed = NULL;
+
+    Lower = CreateEffectsWindow(ClassName, WS_EX_TOPMOST | WS_EX_TOOLWINDOW, WS_POPUP,
+                                PATTERN_LEFT, PATTERN_TOP, PATTERN_WIDTH, PATTERN_HEIGHT, NULL, 3);
+    if (Lower)
+        Framed = CreateEffectsWindow(FramedClassName, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW,
+                                     PATTERN_LEFT + 96, PATTERN_TOP + 48, 288, 160, NULL, 2);
+    if (Framed)
+    {
+        CheckMaterialResizeBorder(Lower, Framed);
+        DestroyWindow(Framed);
+    }
+    if (Lower)
+        DestroyWindow(Lower);
+    Compose();
+}
+
+static void
 CheckActiveWindowShadow(HWND Background, HWND Framed)
 {
     RECT Rect;
@@ -183,6 +275,7 @@ TestActiveWindowShadow(PCWSTR ClassName)
 START_TEST(composition_effects)
 {
     static const WCHAR ClassName[] = L"DwmStackCompositionEffects";
+    static const WCHAR FramedClassName[] = L"DwmStackCompositionOwnCaption";
     WNDCLASSW Class = {0};
     BOOL Enabled = FALSE;
 
@@ -200,6 +293,12 @@ START_TEST(composition_effects)
 
     TestTransientBackdropBlur(ClassName);
     TestActiveWindowShadow(ClassName);
+
+    Class.lpfnWndProc = OwnCaptionWindowProc;
+    Class.lpszClassName = FramedClassName;
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed: %lu\n", GetLastError());
+    TestMaterialResizeBorder(ClassName, FramedClassName);
+    UnregisterClassW(FramedClassName, Class.hInstance);
 
     UnregisterClassW(ClassName, Class.hInstance);
 }
