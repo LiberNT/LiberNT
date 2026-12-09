@@ -5316,6 +5316,13 @@ static void TestRegionalGregorianMonthDay(void)
         const WCHAR *Pictures[4];
     } Cases[] =
     {
+        {L"ar", 4, {L"dd MMMM", L"d MMMM", L"d/M", L"d MMM"}},
+        {L"bo", 4, {L"\x0f5f\x0fb3\x0f0b\x004d\x0f5a\x0f7a\x0f66\x0f0b\x0064", L"MMMM d", L"MM-dd", L"MMM d"}},
+        {L"ckb", 1, {L"d MMMM"}},
+        {L"dv", 1, {L"MMMM dd"}},
+        {L"en-029", 1, {L"d MMMM"}},
+        {L"es-US", 4, {L"MMMM d", L"d 'de' MMMM", L"d/M", L"d 'de' MMM"}},
+        {L"ff", 4, {L"dd MMMM", L"d MMMM", L"d/M", L"d MMM"}},
         {L"ar-DJ", 3, {L"d MMMM", L"d/M", L"d MMM"}},
         {L"en-IN", 4, {L"d MMMM", L"MMMM d", L"M/d", L"MMM d"}},
         {L"km", 3, {L"d MMMM", L"d-M", L"d MMM"}},
