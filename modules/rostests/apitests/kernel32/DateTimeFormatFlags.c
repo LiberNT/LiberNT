@@ -3411,6 +3411,46 @@ static void TestAdlamDateReadingDirection(void)
            "Adlam date case %u returned %d and %s.\n", i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
     }
 }
+static void TestFulaHijriMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"ff", CAL_SCALNAME, L"Lebbi \x0253" L"alee\x0253" L"e"},
+        {L"ff-Latn", CAL_SMONTHNAME1, L"haaraana"},
+        {L"ff-Latn-SN", CAL_SERASTRING, L"Fergo"},
+        {L"ff-Latn-SN", CAL_SSHORTDATE, L"dd/MM/yyyy"},
+        {L"ff-Latn", CAL_SLONGDATE, L"dddd d MMMM yyyy"},
+        {L"ff-Latn-SN", CAL_SSHORTESTDAYNAME1, L"Te"},
+    };
+    WCHAR Text[64];
+    unsigned int i;
+    DWORD Calendar;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetCalendarInfoEx(Cases[i].Locale, CAL_HIJRI, NULL, Cases[i].Type,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+           "Fula Hijri metadata case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+
+    Calendar = 0;
+    Size = GetLocaleInfoEx(L"ff", LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                           (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+    ok(Size == 2 && Calendar == CAL_HIJRI, "Neutral Fula alternate returned %d and %lu.\n", Size, Calendar);
+    Calendar = 0;
+    Size = GetLocaleInfoEx(L"ff-Latn-SN", LOCALE_IOPTIONALCALENDAR | LOCALE_RETURN_NUMBER,
+                           (WCHAR *)&Calendar, sizeof(Calendar) / sizeof(WCHAR));
+    ok(Size == 2 && Calendar == CAL_HIJRI, "Senegal Fula alternate returned %d and %lu.\n", Size, Calendar);
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3473,6 +3513,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestFulaHijriMetadata();
     TestAdlamDateReadingDirection();
     TestGregorianEraWithoutAlternate();
     TestPersianGregorianAlternateDates();
