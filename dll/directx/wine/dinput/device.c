@@ -1635,7 +1635,11 @@ static HRESULT dinput_device_set_property( IDirectInputDevice8W *iface, const GU
         free( impl->data_queue );
 
         impl->data_queue = impl->queue_len ? malloc( impl->queue_len * sizeof(DIDEVICEOBJECTDATA) ) : NULL;
+#ifdef __REACTOS__
+        impl->queue_head = impl->queue_tail = 0;
+#else
         impl->queue_head = impl->queue_tail = impl->overflow = 0;
+#endif
         return DI_OK;
     }
     case (DWORD_PTR)DIPROP_APPDATA:
