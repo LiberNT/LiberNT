@@ -778,6 +778,8 @@ struct _DXGKRNL_ADAPTER
     ULONG                       AdapterStartGeneration;
     ULONG                       AdapterStartCompletedGeneration;
     NTSTATUS                    AdapterStartStatus;
+    KEVENT                      PnpStartIdleEvent;
+    volatile LONG               PnpStartFailed;
 
     /*
      * A real miniport can stop BasicDisplay while acquiring the firmware

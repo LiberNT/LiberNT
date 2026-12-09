@@ -8,6 +8,7 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <uxtheme.h>
+#include <mmsystem.h>
 #include <usp10.h>
 #include <tlhelp32.h>
 #include <d3dkmthk.h>
@@ -1963,6 +1964,7 @@ main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--menuprobe"))
     {
         Only = 1;
+        timeBeginPeriod(1);
         if (argc > 2 && atoi(argv[2]) > 0)
         {
             MenuMoveCount = min((ULONG)atoi(argv[2]), (ULONG)MENU_MOVE_COUNT);
