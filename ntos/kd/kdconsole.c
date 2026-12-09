@@ -396,4 +396,10 @@ KdpTerminalPollBreakIn(VOID)
     return (Char == 0x03);
 }
 
+BOOLEAN
+KdpTerminalHasAnswered(VOID)
+{
+    return KdpTerminalAnswered;
+}
+
 /* EOF */
