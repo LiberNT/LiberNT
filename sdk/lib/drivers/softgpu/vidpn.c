@@ -1499,15 +1499,28 @@ SoftGpuCopyCurrentPrimaryToScanout(
         SoftGpuPointerRestoreLocked(Device);
         KeReleaseSpinLock(&Device->PointerLock, OldIrql);
         PointerRestored = TRUE;
-        Status = (Snapshot.Rotate180 ? SoftGpu2dCopyRectRotate180 : SoftGpu2dCopyRect)(
-                     Snapshot.Source,
-                     Snapshot.SourceSize,
-                     Snapshot.SourcePitch,
-                     &FrameRect,
-                     Snapshot.Destination,
-                     Snapshot.DestinationSize,
-                     Snapshot.DestinationPitch,
-                     &FrameRect);
+        if (Snapshot.Rotate180)
+        {
+            Status = SoftGpu2dCopyRectRotate180(Snapshot.Source,
+                                                Snapshot.SourceSize,
+                                                Snapshot.SourcePitch,
+                                                &FrameRect,
+                                                Snapshot.Destination,
+                                                Snapshot.DestinationSize,
+                                                Snapshot.DestinationPitch,
+                                                &FrameRect);
+        }
+        else
+        {
+            Status = SoftGpu2dCopyRect(Snapshot.Source,
+                                       Snapshot.SourceSize,
+                                       Snapshot.SourcePitch,
+                                       &FrameRect,
+                                       Snapshot.Destination,
+                                       Snapshot.DestinationSize,
+                                       Snapshot.DestinationPitch,
+                                       &FrameRect);
+        }
     }
     else
     {
