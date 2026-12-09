@@ -6773,6 +6773,59 @@ static void TestUnknownCalendarInformationFlags(void)
     }
 }
 
+static unsigned int AnsiGenitiveCallbacks;
+
+static BOOL CALLBACK CountAnsiGenitiveCalendar(LPSTR Text)
+{
+    ++AnsiGenitiveCallbacks;
+    return FALSE;
+}
+
+static BOOL CALLBACK CountAnsiGenitiveCalendarEx(LPSTR Text, CALID Calendar)
+{
+    ++AnsiGenitiveCallbacks;
+    return FALSE;
+}
+
+static void TestAnsiCalendarGenitiveOption(void)
+{
+    static const CALTYPE Flags[] = {0, CAL_USE_CP_ACP, CAL_NOUSEROVERRIDE};
+    WCHAR Wide[64];
+    CHAR Ansi[64];
+    unsigned int Index;
+    CALTYPE Type;
+    DWORD Error;
+    INT Result;
+
+    for (Index = 0; Index < ARRAYSIZE(Flags); ++Index)
+    {
+        Type = CAL_SMONTHNAME1 | CAL_RETURN_GENITIVE_NAMES | Flags[Index];
+        Result = GetCalendarInfoA(0x0409, CAL_GREGORIAN, Type, Ansi, ARRAYSIZE(Ansi), NULL);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "ANSI genitive month query %#lx returned %d, error %lu.\n", Type, Result, Error);
+
+        AnsiGenitiveCallbacks = 0;
+        Result = EnumCalendarInfoA(CountAnsiGenitiveCalendar, 0x0409, CAL_GREGORIAN, Type);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS && !AnsiGenitiveCallbacks,
+           "ANSI genitive enumeration %#lx returned %d, error %lu, %u callbacks.\n",
+           Type, Result, Error, AnsiGenitiveCallbacks);
+
+        AnsiGenitiveCallbacks = 0;
+        Result = EnumCalendarInfoExA(CountAnsiGenitiveCalendarEx, 0x0409, CAL_GREGORIAN, Type);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS && !AnsiGenitiveCallbacks,
+           "ANSI genitive enumeration Ex %#lx returned %d, error %lu, %u callbacks.\n",
+           Type, Result, Error, AnsiGenitiveCallbacks);
+
+        Result = GetCalendarInfoW(0x0409, CAL_GREGORIAN, Type, Wide, ARRAYSIZE(Wide), NULL);
+        ok(Result == 8 && !wcscmp(Wide, L"January"),
+           "Unicode genitive month query %#lx returned %d and %s.\n",
+           Type, Result, Result > 0 ? wine_dbgstr_w(Wide) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6835,6 +6888,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestAnsiCalendarGenitiveOption();
     TestUnknownCalendarInformationFlags();
     TestGregorianYearOverrideBounds();
     TestRegionalCalendarDisplayNames();
