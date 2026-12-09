@@ -361,6 +361,77 @@ static const ULONG ReferenceH[] = {
     42, 0x9f073320, 4, 0xff000080, 4, 0xff800000, 42, 0x9f073320, 4, 0xff000080,
 };
 
+static const ULONG ReferenceI[] = {
+    256, 0xffff0000,
+};
+
+static const ULONG ReferenceJ[] = {
+    1, 0xc9000000, 10, 0xff000000, 1, 0xc8000000, 1, 0xff000000, 10, 0xff808080,
+    2, 0xff000000, 10, 0xff808080, 2, 0xff000000, 10, 0xff808080, 2, 0xff000000,
+    10, 0xff808080, 2, 0xff000000, 10, 0xff808080, 2, 0xff000000, 10, 0xff808080,
+    2, 0xff000000, 10, 0xff808080, 2, 0xff000000, 10, 0xff808080, 2, 0xff000000,
+    10, 0xff808080, 2, 0xff000000, 10, 0xff808080, 1, 0xff000000, 1, 0xc8000000,
+    10, 0xff000000, 1, 0xc9000000,
+};
+
+static const ULONG ReferenceK[] = {
+    1, 0x52000000, 1, 0xe9000000, 15, 0xff000000, 1, 0x9c000000, 1, 0xe9000000,
+    16, 0xff000000, 1, 0xf5000000, 2, 0xff000000, 15, 0xff808080, 3, 0xff000000,
+    15, 0xff808080, 3, 0xff000000, 15, 0xff808080, 3, 0xff000000, 15, 0xff808080,
+    3, 0xff000000, 15, 0xff808080, 3, 0xff000000, 15, 0xff808080, 3, 0xff000000,
+    15, 0xff808080, 3, 0xff000000, 15, 0xff808080, 3, 0xff000000, 15, 0xff808080,
+    3, 0xff000000, 15, 0xff808080, 3, 0xff000000, 15, 0xff808080, 3, 0xff000000,
+    15, 0xff808080, 3, 0xff000000, 15, 0xff808080, 3, 0xff000000, 15, 0xff808080,
+    3, 0xff000000, 15, 0xff808080, 1, 0xff000000, 1, 0x9c000000, 1, 0xf5000000,
+    15, 0xff000000, 1, 0xc9000000,
+};
+
+static const ULONG ReferenceL[] = {
+    4, 0xffff0000, 1, 0xfefe0000, 51, 0xff00ff00, 4, 0xff0000ff, 4, 0xffff0000,
+    1, 0xfefe0000, 51, 0xff00ff00, 4, 0xff0000ff, 4, 0xffff0000, 1, 0xfefe0000,
+    51, 0xff00ff00, 4, 0xff0000ff, 4, 0xffff0000, 1, 0xfefe0000, 51, 0xff00ff00,
+    4, 0xff0000ff, 4, 0xffff0000, 1, 0xfefe0000, 51, 0xff00ff00, 4, 0xff0000ff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080,
+    4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00,
+    51, 0xff808080, 4, 0xff00ffff, 5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff,
+    5, 0xffffff00, 51, 0xff808080, 4, 0xff00ffff, 5, 0xff800000, 51, 0xff008000,
+    4, 0xff000080, 5, 0xff800000, 51, 0xff008000, 4, 0xff000080, 5, 0xff800000,
+    51, 0xff008000, 4, 0xff000080, 5, 0xff800000, 51, 0xff008000, 4, 0xff000080,
+};
+
+static const ULONG ReferenceM[] = {
+    4, 0xffff0000, 1, 0x9e5e0000, 1, 0x7f000000, 4, 0xffff0000, 1, 0x9e5e0000,
+    1, 0x7f000000, 4, 0xffff0000, 1, 0x9e5e0000, 1, 0x7f000000, 4, 0xffff0000,
+    1, 0x9e5e0000, 1, 0x7f000000,
+};
+
 static const struct
 {
     PCWSTR Image;
@@ -383,4 +454,9 @@ static const struct
     { L"widgets/stretch", NULL, 15, 64, 48, 96, 1, 0, ReferenceF, _countof(ReferenceF), 0 },
     { L"widgets/frame", NULL, 15, 64, 48, 96, 1, 1, ReferenceG, _countof(ReferenceG), 0 },
     { L"widgets/rules", NULL, 15, 50, 40, 96, 1, 0, ReferenceH, _countof(ReferenceH), 1 },
+    { L"widgets/fidelity", L"square", 15, 16, 16, 96, 1, 0, ReferenceI, _countof(ReferenceI), 2 },
+    { L"widgets/fidelity", L"curve", 15, 12, 12, 96, 1, 0, ReferenceJ, _countof(ReferenceJ), 2 },
+    { L"widgets/fidelity", L"curve", 15, 18, 18, 144, 1, 0, ReferenceK, _countof(ReferenceK), 2 },
+    { L"widgets/fidelity", L"seam", 15, 60, 60, 144, 1, 0, ReferenceL, _countof(ReferenceL), 2 },
+    { L"widgets/fidelity", L"image", 15, 6, 4, 96, 1, 0, ReferenceM, _countof(ReferenceM), 2 },
 };

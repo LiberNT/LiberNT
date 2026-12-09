@@ -805,21 +805,15 @@ static void blend_transformed_argb(plutovg_surface_t* surface, plutovg_operator_
             const uint32_t* end = buffer + l;
             uint32_t* b = buffer;
             while(b < end) {
-                int px = x >> 16;
-                int py = y >> 16;
-                if((px < 0) || (px >= image_width) || (py < 0) || (py >= image_height)) {
-                    *b = 0x00000000;
-                } else {
-                    int sx = x - HALF_POINT;
-                    int sy = y - HALF_POINT;
-                    int x1 = plutovg_clamp(sx >> 16, 0, image_width - 1);
-                    int y1 = plutovg_clamp(sy >> 16, 0, image_height - 1);
-                    int x2 = plutovg_clamp((sx >> 16) + 1, 0, image_width - 1);
-                    int y2 = plutovg_clamp((sy >> 16) + 1, 0, image_height - 1);
-                    const uint32_t* s1 = (const uint32_t*)(texture->data + y1 * texture->stride);
-                    const uint32_t* s2 = (const uint32_t*)(texture->data + y2 * texture->stride);
-                    *b = interpolate_4_pixels(s1[x1], s1[x2], s2[x1], s2[x2], (sx & 0x0000ffff) >> 8, (sy & 0x0000ffff) >> 8);
-                }
+                int sx = x - HALF_POINT;
+                int sy = y - HALF_POINT;
+                int x1 = plutovg_clamp(sx >> 16, 0, image_width - 1);
+                int y1 = plutovg_clamp(sy >> 16, 0, image_height - 1);
+                int x2 = plutovg_clamp((sx >> 16) + 1, 0, image_width - 1);
+                int y2 = plutovg_clamp((sy >> 16) + 1, 0, image_height - 1);
+                const uint32_t* s1 = (const uint32_t*)(texture->data + y1 * texture->stride);
+                const uint32_t* s2 = (const uint32_t*)(texture->data + y2 * texture->stride);
+                *b = interpolate_4_pixels(s1[x1], s1[x2], s2[x1], s2[x2], (sx & 0x0000ffff) >> 8, (sy & 0x0000ffff) >> 8);
 
                 x += fdx;
                 y += fdy;

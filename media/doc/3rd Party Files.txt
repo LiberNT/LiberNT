@@ -484,12 +484,14 @@ Path: sdk/lib/3rdparty/plutovg
 Used Version: 1.3.3
 License: MIT (https://spdx.org/licenses/MIT.html); FreeType rasterizer parts: FTL (https://spdx.org/licenses/FTL.html)
 URL: https://github.com/sammycage/plutovg
+Modifications: fills flatten Bezier curves in user space to a quarter device pixel before rasterizing; scaled plain textures sample the edge texel at their anti-aliased edges
 
 Title: lunasvg
 Path: sdk/lib/3rdparty/lunasvg
 Used Version: 3.5.0
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/sammycage/lunasvg
+Modifications: a rect whose rx or ry is given as 0 keeps square corners
 
 Title: linkedom (bundled with the packages it uses and the core-js URL polyfill)
 Path: sdk/lib/3rdparty/linkedom
