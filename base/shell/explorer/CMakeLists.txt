@@ -17,6 +17,7 @@ list(APPEND SOURCE
     plasmanotify.cpp
     plasmapower.cpp
     plasmastyle.cpp
+    plasmatoast.cpp
     plasmatray.cpp
     rshell.cpp
     settings.cpp

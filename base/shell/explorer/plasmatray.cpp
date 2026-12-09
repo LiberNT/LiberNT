@@ -824,6 +824,7 @@ public:
         InvalidateRect(NULL, FALSE);
         UpdateWindow();
         SetTimer(PT_TIMER_ANIM, 10, NULL);
+        PlasmaToast_DialogChanged();
         return S_OK;
     }
 
@@ -854,6 +855,7 @@ public:
         if (hbm)
             DeleteObject(hbm);
         ShowWindow(SW_HIDE);
+        PlasmaToast_DialogChanged();
     }
 
     BEGIN_MSG_MAP(CPlasmaTrayWnd)
