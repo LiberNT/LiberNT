@@ -220,6 +220,15 @@ cd output-Clang-amd64-debug
 ninja liberntimg
 ```
 
+When FEX is enabled on ARM64, image targets build and include both the x86 and x64
+emulator DLLs; they are required parts of that configuration.
+
+The ARM64EC backend keeps native NTDLL loader and context imports. Its native
+import library excludes `DbgPrint` and `sprintf`, which bind to `ntdll_chpe.dll`
+along with `__chkstk_arm64ec`. Keep the native import library before the bridge:
+redirecting the backend's loader lookups through the bridge breaks initialization.
+This split follows the distinct [ARM64EC ABI](https://learn.microsoft.com/en-us/cpp/build/arm64ec-windows-abi-conventions).
+
 | Command | Creates | Use it to |
 | --- | --- | --- |
 | `ninja liberntiso` | `LiberNT.iso` | Install LiberNT from a CD image, in a virtual machine or on a PC. |
