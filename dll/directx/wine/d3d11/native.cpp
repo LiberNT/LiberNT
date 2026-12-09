@@ -7558,7 +7558,7 @@ struct NativePublishRecord
     bool busy;
 };
 
-class NativeSwapChain final : public IDXGISwapChain3, public IDwmOverlaySwapChain, public NativeAllocation
+class NativeSwapChain final : public IDXGISwapChain3, public IDwmOverlaySwapChain, public IDwmMoveSwapChain, public NativeAllocation
 {
 public:
     LONG references = 1;
@@ -7587,6 +7587,8 @@ public:
     UINT source_width = 0, source_height = 0;
     /* The overlay planes of the compositor output's present in progress. */
     UINT overlay_count = 0;
+    const DWM_MOVE_RECT *present_moves = NULL;
+    UINT present_move_count = 0;
     D3DKMT_MULTIPLANE_OVERLAY overlays[DWM_MAX_OVERLAY_PLANES] = {};
     /* Client publications are retained: DWM samples each frame in place and
      * sets that buffer's release event once it no longer reads it. */
@@ -7806,6 +7808,12 @@ public:
             AddRef();
             return S_OK;
         }
+        if (IsEqualGUID(iid, IID_IDwmMoveSwapChain) && cross_adapter_primary)
+        {
+            *out = static_cast<IDwmMoveSwapChain *>(this);
+            AddRef();
+            return S_OK;
+        }
         if (!IsEqualGUID(iid, IID_IUnknown) && !IsEqualGUID(iid, IID_IDXGIObject)
                 && !IsEqualGUID(iid, IID_IDXGIDeviceSubObject) && !IsEqualGUID(iid, IID_IDXGISwapChain)
                 && !IsEqualGUID(iid, IID_IDXGISwapChain1) && !IsEqualGUID(iid, IID_IDXGISwapChain2)
@@ -7816,6 +7824,8 @@ public:
     }
     HRESULT STDMETHODCALLTYPE PresentWithOverlays(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters,
             UINT count, const DWM_OVERLAY_PLANE *planes) override;
+    HRESULT STDMETHODCALLTYPE PresentWithMoves(UINT interval, const DXGI_PRESENT_PARAMETERS *parameters,
+            UINT count, const DWM_MOVE_RECT *moves) override;
     ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&references); }
     ULONG STDMETHODCALLTYPE Release() override
     {
@@ -8958,6 +8968,20 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::PresentWithOverlays(UINT interval, UI
     return hr;
 }
 
+HRESULT STDMETHODCALLTYPE NativeSwapChain::PresentWithMoves(UINT interval,
+        const DXGI_PRESENT_PARAMETERS *parameters, UINT count, const DWM_MOVE_RECT *moves)
+{
+    if (!cross_adapter_primary || !moves || !count || count > DWM_PRESENT_MAX_MOVES)
+        return DXGI_ERROR_INVALID_CALL;
+    NativeLock guard(device);
+    present_moves = moves;
+    present_move_count = count;
+    HRESULT result = Present1(interval, 0, parameters);
+    present_move_count = 0;
+    present_moves = NULL;
+    return result;
+}
+
 struct NativePresentContext
 {
     NativeSwapChain *swapchain;
@@ -9069,6 +9093,20 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
     {
         present.SubRectCnt = context->parameters->DirtyRectsCount;
         present.pSrcSubRects = context->parameters->pDirtyRects;
+    }
+    D3DKMT_PRESENT_RGNS regions = {};
+    D3DKMT_MOVE_RECT moves[DWM_PRESENT_MAX_MOVES] = {};
+    if (swapchain->cross_adapter_primary && swapchain->present_move_count && present.SubRectCnt)
+    {
+        for (UINT i = 0; i < swapchain->present_move_count; ++i)
+        {
+            const DWM_MOVE_RECT &move = swapchain->present_moves[i];
+            moves[i].SourcePoint = {move.SourcePoint.x, move.SourcePoint.y};
+            moves[i].DestRect = {move.DestRect.left, move.DestRect.top, move.DestRect.right, move.DestRect.bottom};
+        }
+        regions.MoveRectCount = swapchain->present_move_count;
+        regions.pMoveRects = moves;
+        present.pPresentRegions = &regions;
     }
     /* Retire this frame's rendering work with a per-frame EVENT query rather
      * than a device-wide D3DKMTWaitForIdle, so unrelated client contexts on

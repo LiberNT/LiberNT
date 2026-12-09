@@ -16,6 +16,7 @@
  */
 
 #include "dxgkrnl_private.h"
+#include <libernt/dwmframe.h>
 #include "present.h"
 #include "vidmm.h"
 #include "vidpn.h"
@@ -1171,6 +1172,7 @@ DxgkpPresentCrossAdapterCompositor(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKRNL_DEVICE Device,
     _In_ const DXGKRNL_PRESENT_ENTRY *Entry,
+    _In_opt_ const D3DKMT_PRESENT_RGNS *Regions,
     _Out_ PBOOLEAN Handled)
 {
     PDXGKRNL_ADAPTER DisplayAdapter = NULL;
@@ -1178,6 +1180,8 @@ DxgkpPresentCrossAdapterCompositor(
     ULONG OutputWidth = 0;
     ULONG OutputHeight = 0;
     ULONG SourcePitch;
+    DWM_MOVE_RECT Moves[DWM_PRESENT_MAX_MOVES];
+    ULONG MoveCount = 0;
     PVOID SourceVa;
     NTSTATUS Status;
 
@@ -1270,6 +1274,20 @@ DxgkpPresentCrossAdapterCompositor(
         return STATUS_INVALID_BUFFER_SIZE;
     }
 
+    if (Regions != NULL && Regions->pMoveRects != NULL &&
+        Regions->MoveRectCount <= DWM_PRESENT_MAX_MOVES && DxgkpIsRemoteDisplayAdapter(DisplayAdapter))
+    {
+        for (MoveCount = 0; MoveCount < Regions->MoveRectCount; ++MoveCount)
+        {
+            const D3DKMT_MOVE_RECT *Move = &Regions->pMoveRects[MoveCount];
+            Moves[MoveCount].SourcePoint.x = Move->SourcePoint.x;
+            Moves[MoveCount].SourcePoint.y = Move->SourcePoint.y;
+            Moves[MoveCount].DestRect.left = Move->DestRect.left;
+            Moves[MoveCount].DestRect.top = Move->DestRect.top;
+            Moves[MoveCount].DestRect.right = Move->DestRect.right;
+            Moves[MoveCount].DestRect.bottom = Move->DestRect.bottom;
+        }
+    }
     Status = DxgkDisplayPresentCrossAdapter(DisplayAdapter,
                                             Entry->VidPnSourceId,
                                             SourceVa,
@@ -1277,8 +1295,12 @@ DxgkpPresentCrossAdapterCompositor(
                                             Entry->SourceAllocation->Size,
                                             Entry->DstSubRects,
                                             Entry->DstSubRectCount,
+                                            Moves,
+                                            MoveCount,
                                             CrossGeneration);
-    if (NT_SUCCESS(Status) && Entry->FlipInterval > D3DDDI_FLIPINTERVAL_IMMEDIATE)
+    /* DWM already paces remote presents that carry move rectangles. */
+    if (NT_SUCCESS(Status) && Entry->FlipInterval > D3DDDI_FLIPINTERVAL_IMMEDIATE &&
+        MoveCount == 0)
     {
         ULONG WaitCount = min((ULONG)Entry->FlipInterval, 4UL);
         ULONG WaitIndex;
@@ -1295,6 +1317,7 @@ static NTSTATUS
 DxgkpPresent(
     _Inout_ D3DKMT_PRESENT *pPresent,
     _In_ ULONG InputLength,
+    _In_opt_ const D3DKMT_PRESENT_RGNS *Regions,
     _In_reads_opt_(OverlayCount) const RXGK_PRESENT_OVERLAY *Overlays,
     _In_ UINT OverlayCount,
     _In_ UINT HdrMetadata,
@@ -1609,7 +1632,7 @@ DxgkpPresent(
         {
             BOOLEAN CrossHandled = FALSE;
 
-            Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, &CrossHandled);
+            Status = DxgkpPresentCrossAdapterCompositor(Adapter, Device, &Entry, Regions, &CrossHandled);
             if (CrossHandled)
             {
                 DxgkpReleasePresentEntry(&Entry);
@@ -1797,7 +1820,7 @@ DxgkPresent(
     _Inout_ D3DKMT_PRESENT *pPresent,
     _In_ ULONG InputLength)
 {
-    return DxgkpPresent(pPresent, InputLength, NULL, 0,
+    return DxgkpPresent(pPresent, InputLength, NULL, NULL, 0,
                         RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL);
 }
 
@@ -1818,9 +1841,19 @@ DxgkPresentWithOverlays(
         return STATUS_INVALID_PARAMETER;
     }
     Present = (D3DKMT_PRESENT *)(Request + 1);
-    return DxgkpPresent(Present, InputLength - sizeof(*Request),
+    return DxgkpPresent(Present, InputLength - sizeof(*Request), NULL,
                         Request->Overlays, Request->OverlayCount,
                         Request->HdrMetadata, &Request->Hdr10);
+}
+
+NTSTATUS
+DxgkPresentWithMoves(
+    _Inout_ D3DKMT_PRESENT *Present,
+    _In_ ULONG InputLength)
+{
+    /* The internal bridge has already captured the nested regions. */
+    return DxgkpPresent(Present, InputLength, Present->pPresentRegions,
+                        NULL, 0, RXGK_PRESENT_HDR_METADATA_UNCHANGED, NULL);
 }
 
 NTSTATUS

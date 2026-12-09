@@ -13446,8 +13446,11 @@ DxgkpDispatchBufferedIoctlWorker(
                 SystemBuffer == NULL)
                 return STATUS_BUFFER_TOO_SMALL;
 
-            Status = DxgkPresent((D3DKMT_PRESENT *)SystemBuffer,
-                                 InputLength);
+            if (KmtRequest->Internal && KmtRequest->RequestorMode == KernelMode &&
+                InputLength >= RTL_SIZEOF_THROUGH_FIELD(D3DKMT_PRESENT, pPresentRegions))
+                Status = DxgkPresentWithMoves((D3DKMT_PRESENT *)SystemBuffer, InputLength);
+            else
+                Status = DxgkPresent((D3DKMT_PRESENT *)SystemBuffer, InputLength);
             if (NT_SUCCESS(Status))
                 KmtRequest->Information = min(InputLength, OutputLength);
             return Status;

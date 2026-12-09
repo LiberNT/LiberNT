@@ -31,6 +31,7 @@
 #include "gpud3dshader.h"
 #include "animation.h"
 #include "gpugeometry.h"
+#include "gpumoveregion.h"
 #include "backdrop.h"
 #include "chrome.h"
 #include "gpublurdamage.h"
@@ -174,6 +175,12 @@ struct RepairSet
     ULONG Count;
 };
 
+struct PresentedWindow
+{
+    ULONG SurfaceId, Generation;
+    LONG X, Y, Width, Height;
+};
+
 /* A monitor other than the primary one, composed from its part of the canvas. */
 struct ExtraOutput
 {
@@ -242,6 +249,8 @@ struct Compositor
     FLOAT VisualHostCornerRadius;
     BlurTarget Blurs[4];
     DWM_GPU_SCENE_CACHE Scene;
+    PresentedWindow PresentedWindows[DWM_MAX_WINDOWS];
+    ULONG PresentedWindowCount;
     BOOL LowerUnchanged[DWM_MAX_WINDOWS];
     /* The window redraws its material from last frame's filtered capture. */
     BOOL CachedCapture[DWM_MAX_WINDOWS];
@@ -3884,6 +3893,48 @@ static void OutputDamage(const RECT &Output, RepairSet &Damage)
     }
 }
 
+static HRESULT PresentDesktop(const DXGI_PRESENT_PARAMETERS &Parameters)
+{
+    IDwmMoveSwapChain *MoveChain = NULL;
+    if (!State.FrameValid || !State.SceneCurrent || !Parameters.DirtyRectsCount ||
+        FAILED(State.SwapChain->QueryInterface(IID_IDwmMoveSwapChain, (void **)&MoveChain)))
+    {
+        return State.SwapChain->Present1(1, 0, &Parameters);
+    }
+
+    DWM_MOVE_RECT Moves[DWM_PRESENT_MAX_MOVES];
+    ULONG Count = 0;
+    for (ULONG Index = State.Scene.Count; Index-- > 0 && Count < ARRAYSIZE(Moves);)
+    {
+        const DWM_WIN &Window = State.Scene.Windows[Index];
+        if (!Window.SurfaceId || Window.cx < 64 || Window.cy < 64 || Window.AnimFlags ||
+            ((Window.LayerFlags & DWM_LWA_ALPHA) && Window.Alpha != 255) ||
+            (Window.LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA)))
+            continue;
+
+        for (ULONG OldIndex = State.PresentedWindowCount; OldIndex-- > 0;)
+        {
+            const PresentedWindow &Old = State.PresentedWindows[OldIndex];
+            if (Old.SurfaceId != Window.SurfaceId || Old.Generation != Window.Generation)
+                continue;
+            if (Old.Width == Window.cx && Old.Height == Window.cy)
+            {
+                POINT Previous = {Old.X, Old.Y}, Current = {Window.x, Window.y};
+                SIZE Size = {Window.cx, Window.cy};
+                if (DwmFindMoveRegion(&State.OutputRect, &Previous, &Current, &Size,
+                                      Parameters.pDirtyRects, Parameters.DirtyRectsCount, &Moves[Count]))
+                    ++Count;
+            }
+            break;
+        }
+    }
+
+    HRESULT Status = Count ? MoveChain->PresentWithMoves(1, &Parameters, Count, Moves) :
+                            State.SwapChain->Present1(1, 0, &Parameters);
+    MoveChain->Release();
+    return Status;
+}
+
 /* Further monitors show the same frame; one that refused it is repainted whole when it next accepts one. */
 static BOOL PresentExtraOutputs()
 {
@@ -3965,16 +4016,22 @@ DwmD3dEnd(void)
             OutputDamage(State.OutputRect, Damage);
             Present.DirtyRectsCount = Damage.Count;
             Present.pDirtyRects = Damage.Parts;
-            Status = State.SwapChain->Present1(1, 0, &Present);
+            Status = PresentDesktop(Present);
         }
     }
     else
-        Status = State.SwapChain->Present1(1, 0, &Present);
+        Status = PresentDesktop(Present);
     DptEnd(&g_DwmPresentTrace, PresentTrace, SUCCEEDED(Status), 0);
     if (!PresentExtraOutputs())
         return DWM_GPU_FAILED;
     if (Status == S_OK)
     {
+        State.PresentedWindowCount = State.SceneCurrent ? State.Scene.Count : 0;
+        for (ULONG Index = 0; Index < State.PresentedWindowCount; ++Index)
+        {
+            const DWM_WIN &Window = State.Scene.Windows[Index];
+            State.PresentedWindows[Index] = {Window.SurfaceId, Window.Generation, Window.x, Window.y, Window.cx, Window.cy};
+        }
         /* Frames on overlay planes stay in use until the next flip. */
         DwmDxReleaseRetiredFrames();
         DwmDxSetScanoutSurfaces(Scanout, ScanoutCount);
