@@ -1631,7 +1631,16 @@ static HRESULT uia_provider_get_elem_prop_val(struct uia_provider *prov,
 
 exit:
     if (V_VT(ret_val) == VT_EMPTY)
+    {
         VariantClear(&v);
+        if (prop_info->prop_id == UIA_ProcessIdPropertyId)
+        {
+            enum ProviderOptions prov_opts;
+
+            /* FIXME: the options are queried but not used for the process id fallback. */
+            IRawElementProviderSimple_get_ProviderOptions(prov->elprov, &prov_opts);
+        }
+    }
 
     return S_OK;
 }
@@ -1776,6 +1785,23 @@ static HRESULT uia_provider_get_special_prop_val(struct uia_provider *prov,
     return S_OK;
 }
 
+static void uia_provider_query_fragment_root(struct uia_provider *prov)
+{
+    IRawElementProviderFragmentRoot *root = NULL;
+    IRawElementProviderFragment *elfrag = NULL;
+    HRESULT hr;
+
+    hr = IRawElementProviderSimple_QueryInterface(prov->elprov, &IID_IRawElementProviderFragment, (void **)&elfrag);
+    if (FAILED(hr) || !elfrag)
+        return;
+
+    /* TODO: build the MSAA legacy accessible fallback from the fragment root. */
+    hr = IRawElementProviderFragment_get_FragmentRoot(elfrag, &root);
+    if (SUCCEEDED(hr) && root)
+        IRawElementProviderFragmentRoot_Release(root);
+    IRawElementProviderFragment_Release(elfrag);
+}
+
 static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         const struct uia_prop_info *prop_info, VARIANT *ret_val)
 {
@@ -1786,7 +1812,11 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
     unk = pattern_prov = NULL;
     hr = IRawElementProviderSimple_GetPatternProvider(prov->elprov, prop_info->pattern_id, &unk);
     if (FAILED(hr) || !unk)
+    {
+        if (prop_info->pattern_id == UIA_LegacyIAccessiblePatternId)
+            uia_provider_query_fragment_root(prov);
         return S_OK;
+    }
 
     hr = IUnknown_QueryInterface(unk, pattern_info->pattern_iid, (void **)&pattern_prov);
     IUnknown_Release(unk);
