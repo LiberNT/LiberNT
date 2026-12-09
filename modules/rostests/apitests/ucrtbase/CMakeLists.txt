@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     stdio_printf.c
     stdio_wprintf.c
+    stdio_printf_secure.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
