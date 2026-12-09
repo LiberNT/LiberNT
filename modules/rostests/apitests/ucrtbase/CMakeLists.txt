@@ -71,6 +71,7 @@ list(APPEND SOURCE
     runtime_handlers.c
     runtime_fpreset.c
     runtime_onexit.c
+    runtime_controlfp_secure.c
     runtime_fma3.c
     thread_begin.c
     thread_beginex.c
