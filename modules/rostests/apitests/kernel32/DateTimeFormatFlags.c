@@ -6826,6 +6826,33 @@ static void TestAnsiCalendarGenitiveOption(void)
     }
 }
 
+static void TestAnsiCalendarWideFields(void)
+{
+    static const CALTYPE Fields[] = {CAL_SMONTHDAY, CAL_SABBREVERASTRING, CAL_SRELATIVELONGDATE};
+    WCHAR Wide[80];
+    CHAR Ansi[80];
+    unsigned int Index;
+    INT Result;
+    DWORD Error;
+
+    for (Index = 0; Index < ARRAYSIZE(Fields); ++Index)
+    {
+        Result = GetCalendarInfoA(0x0409, CAL_GREGORIAN, Fields[Index], Ansi, ARRAYSIZE(Ansi), NULL);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "ANSI calendar field %#lx returned %d, error %lu.\n", Fields[Index], Result, Error);
+        Result = EnumCalendarInfoExA(StopCalendarPictureExA, 0x0409, CAL_GREGORIAN, Fields[Index]);
+        Error = GetLastError();
+        ok(!Result && Error == ERROR_INVALID_FLAGS,
+           "ANSI calendar enumeration field %#lx returned %d, error %lu.\n",
+           Fields[Index], Result, Error);
+        Result = GetCalendarInfoW(0x0409, CAL_GREGORIAN, Fields[Index], Wide, ARRAYSIZE(Wide), NULL);
+        ok(Result > 0, "Unicode calendar field %#lx failed, error %lu.\n", Fields[Index], GetLastError());
+    }
+    Result = GetCalendarInfoA(0x0409, CAL_GREGORIAN, CAL_SSHORTESTDAYNAME1, Ansi, ARRAYSIZE(Ansi), NULL);
+    ok(Result > 0, "ANSI shortest weekday field failed, error %lu.\n", GetLastError());
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6888,6 +6915,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestAnsiCalendarWideFields();
     TestAnsiCalendarGenitiveOption();
     TestUnknownCalendarInformationFlags();
     TestCalendarYearOverrideBounds(CAL_GREGORIAN);
