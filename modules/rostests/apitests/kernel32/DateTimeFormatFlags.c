@@ -6412,6 +6412,43 @@ static void TestRegionalRelativeDatePictures(void)
     }
 }
 
+static void TestSharedCalendarRelativeDatePictures(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALID Calendar;
+        const WCHAR *Picture;
+    } Cases[] =
+    {
+        {L"en-US", CAL_GREGORIAN_US, L"dddd, MMMM dd"},
+        {L"ja-JP", CAL_JAPAN, L"\x004d\x0027\x6708\x0027\x0064\x0027\x65e5\x0027\x0064\x0064\x0064\x0064"},
+        {L"ko-KR", CAL_KOREA, L"\x004d\x0027\xc6d4\x0027\x0020\x0064\x0027\xc77c\x0027\x0020\x0064\x0064\x0064\x0064"},
+        {L"th-TH", CAL_THAI, L"\x0027\x0e27\x0e31\x0e19\x0027\x0064\x0064\x0064\x0064\x0027\x0e17\x0e35\x0e48\x0027\x0020\x0064\x0020\x004d\x004d\x004d\x004d"},
+        {L"he-IL", CAL_HEBREW, L"dddd dd MMMM"},
+        {L"ar-AE", CAL_GREGORIAN_ME_FRENCH, L"dddd, dd MMMM"},
+        {L"ar-AE", CAL_GREGORIAN_ARABIC, L"dddd, dd MMMM"},
+        {L"ar-DZ", CAL_GREGORIAN_XLIT_ENGLISH, L"dddd, dd MMMM"},
+        {L"ar-AE", CAL_GREGORIAN_XLIT_FRENCH, L"dddd, dd MMMM"},
+        {L"ar-SA", CAL_UMALQURA, L"dddd, dd MMMM"},
+    };
+    unsigned int Index;
+    WCHAR Text[128];
+    INT Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        const WCHAR *Picture = Cases[Index].Picture;
+
+        Size = GetCalendarInfoEx(Cases[Index].Locale, Cases[Index].Calendar, NULL,
+                                 CAL_SRELATIVELONGDATE | CAL_NOUSEROVERRIDE, Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Picture) + 1 && !wcscmp(Text, Picture),
+           "%s calendar %lu relative picture returned %s (%d).\n",
+           wine_dbgstr_w(Cases[Index].Locale), Cases[Index].Calendar,
+           wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6474,6 +6511,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestSharedCalendarRelativeDatePictures();
     TestRegionalRelativeDatePictures();
     TestRelativeDateMonthWidth();
     TestLocalizedRegionalHijriCalendarProfiles();
