@@ -50,6 +50,7 @@ extern void func_filemeta_fstat(void);
 extern void func_filemeta_access(void);
 extern void func_filemeta_chmod(void);
 extern void func_stdio_format_out(void);
+extern void func_stdio_printf(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_fdopen(void);
 extern void func_stdio_fdopen_append(void);
@@ -1022,6 +1023,7 @@ const struct test winetest_testlist[] =
     { "filemeta_access", func_filemeta_access },
     { "filemeta_chmod", func_filemeta_chmod },
     { "stdio_format_out", func_stdio_format_out },
+    { "stdio_printf", func_stdio_printf },
     { "stdio_format_in", func_stdio_format_in },
     { "printfa", func_printfa },
     { "stdio_wformat_out", func_stdio_wformat_out },

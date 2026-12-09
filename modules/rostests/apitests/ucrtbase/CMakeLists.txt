@@ -459,6 +459,7 @@ search_lfind.c
     filemeta_access.c
     filemeta_chmod.c
     stdio_format_out.c
+    stdio_printf.c
     stdio_format_in.c
     printfa.c
     stdio_wformat_out.c
