@@ -175,6 +175,7 @@ enum d3dx_pixel_format_id
     D3DX_PIXEL_FORMAT_B8G8R8A8_UNORM,
     D3DX_PIXEL_FORMAT_B8G8R8X8_UNORM,
     D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM,
+    D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB,
     D3DX_PIXEL_FORMAT_R8G8B8X8_UNORM,
     D3DX_PIXEL_FORMAT_B5G6R5_UNORM,
     D3DX_PIXEL_FORMAT_B5G5R5X1_UNORM,
@@ -279,6 +280,8 @@ enum format_flag
     FMT_FLAG_DXGI     = 0x08,
     /* Formats with premultiplied alpha, i.e DXT2/DXT4. */
     FMT_FLAG_PM_ALPHA = 0x10,
+    /* Formats whose color channels are sRGB encoded. */
+    FMT_FLAG_SRGB     = 0x20,
 };
 
 struct pixel_format_desc {
