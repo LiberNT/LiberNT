@@ -329,7 +329,7 @@ Done:
 }
 
 static INT
-RunTaskmgrMotionProbe(const RECT *WorkArea, BOOL Pacing)
+RunTaskmgrMotionProbe(const RECT *WorkArea, BOOL Pacing, LONG OnlyPhase, DWORD PhaseDuration)
 {
     static const char *Names[] = {"stationary", "cursor", "window", "caption_drag",
                                  "pattern_stationary", "pattern_caption_drag"};
@@ -484,11 +484,15 @@ RunTaskmgrMotionProbe(const RECT *WorkArea, BOOL Pacing)
         BOOL HaveFrames;
         BOOL CaptionDrag = Phase == 3 || Phase == 5;
 
+        if (OnlyPhase >= 0 && (LONG)Phase != OnlyPhase)
+            continue;
+        if (PhaseDuration)
+            Duration = PhaseDuration;
         SetWindowPos(Search.Window, HWND_TOPMOST, Left, Top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         SetCursorPos(WorkArea->right - 20, WorkArea->bottom - 20);
         PumpMessages();
         Sleep(100);
-        if (Phase == 4)
+        if (Phase == 4 || (Phase == 5 && OnlyPhase == 5))
         {
             /* The foreground's swept patches were proved uniform above.
              * At each fixed screen point both the background and foreground

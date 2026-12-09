@@ -1933,6 +1933,8 @@ IntGdiPolyPatBlt(
         {
             /* Initialize a brush object */
             EBRUSHOBJ_vInitFromDC(&eboFill, pbrush, pdc);
+            if (pRects->hBrush == StockObjects[DC_BRUSH])
+                EBRUSHOBJ_vSetSolidRGBColor(&eboFill, pdc->pdcattr->crBrushClr);
 
             IntPatBlt(
                 pdc,
