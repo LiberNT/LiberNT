@@ -82,6 +82,7 @@ extern void func_mbstring_plainbyteclass(void);
 extern void func_mbstring_stringtype(void);
 
 
+extern void func_mbstring_plainjis(void);
 extern void func_mbstring_plainkanaconv(void);
 extern void func_mbstring_jisconv(void);
 extern void func_mbstring_kanaconv(void);
@@ -437,6 +438,7 @@ const struct test winetest_testlist[] =
     { "mbstring_stringtype", func_mbstring_stringtype },
 
 
+    { "mbstring_plainjis", func_mbstring_plainjis },
     { "mbstring_plainkanaconv", func_mbstring_plainkanaconv },
     { "mbstring_jisconv", func_mbstring_jisconv },
     { "mbstring_kanaconv", func_mbstring_kanaconv },

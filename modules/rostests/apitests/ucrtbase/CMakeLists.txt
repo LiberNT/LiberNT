@@ -53,6 +53,7 @@ list(APPEND SOURCE
     mbstring_mbctype.c
     mbstring_plainbyteclass.c
     mbstring_stringtype.c
+    mbstring_plainjis.c
     mbstring_plainkanaconv.c
     mbstring_jisconv.c
     mbstring_kanaconv.c
