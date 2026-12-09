@@ -27,6 +27,7 @@ list(APPEND SOURCE
     startup_environment.c
     mbstring_context_class.c
     mbstring_direct.c
+    mbstring_direct_ops.c
     mbstring_locale_search.c
     mbstring_span_dup.c
     string_casecmp.c

@@ -50,6 +50,7 @@ extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_mbstring_context_class(void);
 extern void func_mbstring_direct(void);
+extern void func_mbstring_direct_ops(void);
 extern void func_mbstring_locale_search(void);
 extern void func_mbstring_span_dup(void);
 extern void func_string_casecmp(void);
@@ -404,6 +405,7 @@ const struct test winetest_testlist[] =
     { "startup_environment", func_startup_environment },
     { "mbstring_context_class", func_mbstring_context_class },
     { "mbstring_direct", func_mbstring_direct },
+    { "mbstring_direct_ops", func_mbstring_direct_ops },
     { "mbstring_locale_search", func_mbstring_locale_search },
     { "mbstring_span_dup", func_mbstring_span_dup },
     { "string_casecmp", func_string_casecmp },
