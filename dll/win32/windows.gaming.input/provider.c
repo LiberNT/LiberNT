@@ -26,6 +26,9 @@
 #include "weakref.h"
 #include "hidusage.h"
 #include "setupapi.h"
+#ifdef __REACTOS__
+#include "bcrypt.h"
+#endif
 
 #include "wine/debug.h"
 
@@ -158,8 +161,49 @@ static HRESULT WINAPI wine_provider_GetTrustLevel( IWineGameControllerProvider *
 
 static HRESULT WINAPI wine_provider_get_NonRoamableId( IWineGameControllerProvider *iface, HSTRING *value )
 {
+#ifdef __REACTOS__
+    struct provider *impl = impl_from_IWineGameControllerProvider( iface );
+    WCHAR path[MAX_PATH], id[64];
+    BCRYPT_ALG_HANDLE alg;
+    BCRYPT_HASH_HANDLE hash;
+    UCHAR digest[32];
+    DWORD len, i, n, carry = 0;
+    NTSTATUS status;
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    if (!(len = GetModuleFileNameW( NULL, path, ARRAY_SIZE(path) ))) return HRESULT_FROM_WIN32( GetLastError() );
+    if ((status = BCryptOpenAlgorithmProvider( &alg, BCRYPT_SHA256_ALGORITHM, NULL, 0 ))) return HRESULT_FROM_NT( status );
+    if (!(status = BCryptCreateHash( alg, &hash, NULL, 0, NULL, 0, 0 )))
+    {
+        /* FIXME: the system identifier is left out of the hash */
+        status = BCryptHashData( hash, (UCHAR *)path, len * sizeof(WCHAR), 0 );
+        if (!status) status = BCryptHashData( hash, (UCHAR *)impl->device_path, wcslen( impl->device_path ) * sizeof(WCHAR), 0 );
+        if (!status) status = BCryptFinishHash( hash, digest, sizeof(digest), 0 );
+        BCryptDestroyHash( hash );
+    }
+    BCryptCloseAlgorithmProvider( alg, 0 );
+    if (status) return HRESULT_FROM_NT( status );
+
+    n = swprintf( id, ARRAY_SIZE(id), L"{wgi/nrid/" );
+    for (i = 0; i < ARRAY_SIZE(digest); i++)
+    {
+        id[n++] = L'0' + (digest[i] & 0x3f);
+        carry += digest[i] >> 6;
+        if (carry > 7)
+        {
+            carry -= 8;
+            id[n++] = L'-';
+        }
+    }
+    id[n++] = L'}';
+    id[n] = 0;
+
+    return WindowsCreateString( id, n + 1, value );
+#else
     FIXME( "iface %p, value %p stub!\n", iface, value );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI wine_provider_get_DisplayName( IWineGameControllerProvider *iface, HSTRING *value )
