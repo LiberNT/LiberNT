@@ -4699,6 +4699,42 @@ static void TestSyntheticDurationLocales(void)
     }
 }
 
+static void TestDurationNeutralHours(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"aa", L"h:mm:ss", L"0:05:45"},
+        {L"agq", L"h:mm:ss", L"0:05:45"},
+        {L"fil", L"h:mm:ss", L"0:05:45"},
+        {L"ii", L"h:mm:ss", L"0:05:45"},
+        {L"mg", L"h:mm:ss", L"0:05:45"},
+        {L"twq", L"h:mm:ss", L"0:05:45"},
+        {L"en-US", L"h:mm:ss", L"0:05:45"},
+    };
+    WCHAR Value[32];
+    unsigned int i;
+    INT Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Result = GetLocaleInfoEx(Cases[i].Locale, LOCALE_SDURATION | LOCALE_NOUSEROVERRIDE,
+                                 Value, ARRAYSIZE(Value));
+        ok(Result == wcslen(Cases[i].Picture) + 1 && !wcscmp(Value, Cases[i].Picture),
+           "Duration picture case %u returned %d and %s.\n",
+           i, Result, Result > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Result = GetDurationFormatEx(Cases[i].Locale, 0, NULL, 3450000000ULL,
+                                     NULL, Value, ARRAYSIZE(Value));
+        ok(Result == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Default duration case %u returned %d and %s.\n",
+           i, Result, Result > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4761,6 +4797,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestDurationNeutralHours();
     TestSyntheticDurationLocales();
     TestDurationParentPictures();
     TestRegionalDurationPictures();
