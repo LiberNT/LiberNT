@@ -892,6 +892,16 @@ function(export_sdk_libraries _target _directory)
             COMMAND ${CMAKE_COMMAND} -E rm -f "${_archive}"
             COMMAND ${CMAKE_AR} qcL "${_archive}" "${_source}")
     endforeach()
+    if(_export_FROM OR _export_FILES)
+        # FIXME: files of a nested build tree have no rule here, so their export reruns on every build
+        add_custom_target(${_target}
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_directory}"
+            ${_commands}
+            DEPENDS ${_export_DEPENDS}
+            COMMENT "Exporting SDK libraries to ${_directory}"
+            VERBATIM)
+        return()
+    endif()
     set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/${_target}.stamp")
     add_custom_command(OUTPUT "${_stamp}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_directory}"
