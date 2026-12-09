@@ -6746,8 +6746,15 @@ INT WINAPI GetDurationFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME
     }
     if (!(locale = get_locale_by_name( name, &lcid )))
     {
-        SetLastError( ERROR_INVALID_PARAMETER );
-        return 0;
+        struct synthetic_locale synthetic = {0};
+
+        if (!(locale = get_synthetic_locale( name, &synthetic )))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return 0;
+        }
+        remember_locale_context( locale, &synthetic );
+        lcid = LOCALE_CUSTOM_UNSPECIFIED;
     }
     if (!format)
     {
