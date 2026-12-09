@@ -249,6 +249,7 @@ struct d2d_device_context
     BOOL vs_shadow_valid, ps_shadow_valid;
 
     struct d2d_indexed_objects vertex_buffers;
+    struct d2d_effect_renderer *effect_renderer;
 };
 
 HRESULT d2d_d3d_create_render_target(struct d2d_device *device, IDXGISurface *surface, IUnknown *outer_unknown,

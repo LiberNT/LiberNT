@@ -15,6 +15,7 @@ list(APPEND SOURCE
     effect_builtins.c
     effect_context.c
     effect_draw_info.c
+    effect_render.c
     effect_properties.c
     effect_transform.c
     factory.c
