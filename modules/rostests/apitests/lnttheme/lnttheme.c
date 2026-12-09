@@ -947,6 +947,71 @@ CountInk(const ULONG *Bits, LONG Stride, LONG Left, LONG Top, LONG Right, LONG B
     return Count;
 }
 
+static HWND g_ArrivalPage;
+static RECT g_ArrivalList;
+static UINT g_ArrivalInk;
+static BOOL g_ArrivalSeen;
+
+static LRESULT CALLBACK
+ArrivalOwnerProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_APP + 9 && LOWORD(lParam) == NIN_BALLOONSHOW && !g_ArrivalSeen)
+    {
+        RECT Rect;
+        HBITMAP Bitmap;
+        ULONG *Bits;
+
+        g_ArrivalSeen = TRUE;
+        GetClientRect(g_ArrivalPage, &Rect);
+        Bits = PrintLauncher(g_ArrivalPage, &Rect, &Bitmap);
+        g_ArrivalInk = CountInk(Bits, Rect.right, g_ArrivalList.left, g_ArrivalList.top, g_ArrivalList.right,
+                                g_ArrivalList.bottom, 0x5030C0);
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        return 0;
+    }
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static VOID
+TestPlasmaNotificationArrival(HWND Popup, UINT InkBefore, INT Left, INT Top, INT Right, INT Bottom)
+{
+    NOTIFYICONDATAW Data = { sizeof(Data) };
+    WNDCLASSW Class = { 0 };
+    HWND Owner;
+
+    Class.lpfnWndProc = ArrivalOwnerProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"LntArrivalOwner";
+    RegisterClassW(&Class);
+    Owner = CreateWindowExW(0, L"LntArrivalOwner", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    ok(Owner != NULL, "The notification owner could not be created\n");
+    if (!Owner)
+        return;
+    g_ArrivalPage = Popup;
+    SetRect(&g_ArrivalList, Left, Top, Right, Bottom);
+    g_ArrivalInk = 0;
+    g_ArrivalSeen = FALSE;
+    Data.hWnd = Owner;
+    Data.uID = 8;
+    Data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO | NIF_MESSAGE;
+    Data.uCallbackMessage = WM_APP + 9;
+    Data.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_INFORMATION);
+    lstrcpyW(Data.szTip, L"lnttheme");
+    lstrcpyW(Data.szInfoTitle, L"Update ready");
+    lstrcpyW(Data.szInfo, L"Restart to finish.");
+    Data.dwInfoFlags = NIIF_INFO;
+    ok(Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
+    ok(g_ArrivalSeen, "The owner was not told synchronously that its balloon is shown\n");
+    ok(g_ArrivalInk > InkBefore,
+       "A notification that arrives while the page is open is not listed by the time its owner hears of it: "
+       "%u pixels of ink at the top of the list, %u before\n",
+       g_ArrivalInk, InkBefore);
+    Shell_NotifyIconW(NIM_DELETE, &Data);
+    DestroyWindow(Owner);
+    UnregisterClassW(L"LntArrivalOwner", GetModuleHandleW(NULL));
+}
+
 static VOID
 TestPlasmaNotifications(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT CellW)
 {
@@ -1007,6 +1072,8 @@ TestPlasmaNotifications(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTo
     ok(Bits && Ink == 0, "%u pixels of the closed notification are still drawn\n", Ink);
     if (Bitmap)
         DeleteObject(Bitmap);
+    TestPlasmaNotificationArrival(Popup, Ink, MulDiv(8, Dpi, 96), ListTop,
+                                  Rect.right - MulDiv(8, Dpi, 96) - MulDiv(30, Dpi, 96), ListTop + MulDiv(30, Dpi, 96));
 
     SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
     SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
@@ -1072,8 +1139,9 @@ TestPlasmaAudio(HWND Popup, INT DL, INT DT, INT RowH, INT DB, INT GridTop, INT C
     SendMessageW(Popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
     SendMessageW(Popup, WM_LBUTTONUP, 0, MAKELPARAM(DL + Tool / 2, DT + RowH / 2));
     Bits = PrintLauncher(Popup, &Rect, &Bitmap);
-    ok(Bits && (Bits[(GridTop + 1) * Rect.right + DL + CellW - 2] & 0xFFFFFF) == 0xF0A0F0,
-       "Back did not return from the Audio Volume page to the item grid\n");
+    ok(Bits && (Bits[(GridTop + 1) * Rect.right + DL + 2 * CellW - 2] & 0xFFFFFF) == 0xF0A0F0 &&
+           (Bits[(GridTop + 1) * Rect.right + DL + CellW - 2] & 0xFFFFFF) != 0xF0A0F0,
+       "Back did not return from the Audio Volume page to the item grid with the Audio Volume item current\n");
     if (Bitmap)
         DeleteObject(Bitmap);
 }
@@ -1367,6 +1435,7 @@ TestPlasmaTray(HWND Tray)
     ok(Button != NULL, "The taskbar has no quick settings button\n");
     if (!Button)
         return;
+    SetCursorPos(0, 0);
     AllowSetForegroundWindow(ASFW_ANY);
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
