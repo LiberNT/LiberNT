@@ -461,8 +461,11 @@ RunTaskmgrMotionProbe(const RECT *WorkArea, BOOL Pacing)
     {
         ULONG Pixel;
         Offset = ((SIZE_T)Points[i].Point.y * Primary.Width + Points[i].Point.x) * sizeof(ULONG);
+        Pixel = 0xffffffff;
         if (MotionRead(&Primary, Offset, &Pixel, sizeof(Pixel)) &&
             MotionColorMatches(Pixel, 0xff00ff)) ++j;
+        else
+            TestPrint("TASKMGR_FLICKER_CONTROL_MISS index=%lu actual=%06lx\n", i, Pixel & 0xffffff);
     }
     TestPrint("TASKMGR_FLICKER_CONTROL deliberately_hidden=1 backdrop_samples=%lu expected=%lu\n", j, Count);
     ShowWindow(Search.Window, SW_SHOWNOACTIVATE);

@@ -866,6 +866,8 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
     PWND_DATA pwndData = ThemeGetWndData(pcontext->hWnd);
     if (!pwndData)
         return;
+    if (buttonId > HELPBUTTON || IsRectEmpty(&pwndData->rcCaptionButtons[buttonId]))
+        return;
 
     switch(buttonId)
     {
@@ -905,8 +907,6 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
         break;
 
     case HELPBUTTON:
-        if (IsRectEmpty(&pwndData->rcCaptionButtons[HELPBUTTON]))
-            return;
         iPartId = WP_HELPBUTTON;
         break;
 
