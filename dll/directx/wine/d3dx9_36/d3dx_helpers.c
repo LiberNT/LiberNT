@@ -3505,25 +3505,60 @@ static void straight_alpha_from_premultiplied_alpha(struct vec4 *vec)
  * use a plain gamma 2.2 transfer function which ignores the special handling
  * of the linear section near 0.
  *
- * Native d3dx also seems to use a lookup table to do this conversion, which
- * matches the output of earlier versions of DirectXTex (prior to commit
- * 98699f90f9177cee0f1be5ff441d0c42c32d9b69). If it's determined later on that
- * an application needs to more closely match native's conversion values for
- * formats larger than 8bpc this should be considered, but for now these
- * functions result in matching native's output for 8bpc formats.
+ * Native d3dx interpolates linearly between the entries of two 256-entry
+ * lookup tables, an encode table indexed by sqrtf(x) * 254 directly followed
+ * by a decode table indexed by x * x * 254, without clamping the index.
  */
+static float d3dx_srgb_table_entry(unsigned int i)
+{
+    float x = (float)(i % 256) / 254.0f;
+    float x2 = x * x;
+
+    if (i < 256)
+        return (float)pow(x2, 1.0f / 2.2f);
+    return (float)pow(sqrtf(x), 2.2f);
+}
+
+static float d3dx_srgb_lookup(unsigned int base, float index, float value, float gamma)
+{
+    unsigned int i;
+    float entry, t;
+
+    if (isnan(index))
+        return index;
+    if (index >= 511.0f - base)
+    {
+        /* FIXME: native reads past the end of its tables here; the gamma curve is used instead. */
+        return powf(value, gamma);
+    }
+    i = (unsigned int)index;
+    t = index - (float)i;
+    entry = d3dx_srgb_table_entry(base + i);
+    return entry + t * (d3dx_srgb_table_entry(base + i + 1) - entry);
+}
+
+static float d3dx_srgb_encode(float value)
+{
+    return d3dx_srgb_lookup(0, sqrtf(value) * 254.0f, value, 1.0f / 2.2f);
+}
+
+static float d3dx_srgb_decode(float value)
+{
+    return d3dx_srgb_lookup(256, value * value * 254.0f, value, 2.2f);
+}
+
 static void srgb_from_linear_rgb(struct vec4 *vec)
 {
-    vec->x = powf(vec->x, 1.0f / 2.2f);
-    vec->y = powf(vec->y, 1.0f / 2.2f);
-    vec->z = powf(vec->z, 1.0f / 2.2f);
+    vec->x = d3dx_srgb_encode(vec->x);
+    vec->y = d3dx_srgb_encode(vec->y);
+    vec->z = d3dx_srgb_encode(vec->z);
 }
 
 static void linear_rgb_from_srgb(struct vec4 *vec)
 {
-    vec->x = powf(vec->x, 2.2f);
-    vec->y = powf(vec->y, 2.2f);
-    vec->z = powf(vec->z, 2.2f);
+    vec->x = d3dx_srgb_decode(vec->x);
+    vec->y = d3dx_srgb_decode(vec->y);
+    vec->z = d3dx_srgb_decode(vec->z);
 }
 
 static void check_color_key(struct d3dx_color *color, const struct d3dx_color_key *color_key,
