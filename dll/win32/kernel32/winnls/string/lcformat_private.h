@@ -13,6 +13,7 @@
 /*lcformat.c */
 extern BOOL NLS_IsUnicodeOnlyLcid(LCID);
 extern BOOL NLS_ConvertDateFields(SYSTEMTIME *Date, CALID Calendar, WORD *MonthName);
+extern void NLS_FormatHebrewNumber(WCHAR *buffer, unsigned int value);
 
 /* Returns the ANSI codepage used by locale formatting when LOCALE_USE_CP_ACP is not set.
  * dwFlags should contain the LOCALE_ flags relevant to formatting (typically LOCALE_NOUSEROVERRIDE).

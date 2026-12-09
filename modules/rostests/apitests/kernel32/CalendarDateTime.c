@@ -869,7 +869,7 @@ static void TestOtherCalendarFormat(void)
 
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 8, 15);
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME8, Name, ARRAY_SIZE(Name));
-    StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"15 %s 5784 yyyy'", Name);
+    StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"\x05d8\"\x05d5 %s \x05ea\x05e9\x05e4\"\x05d3 yyyy'", Name);
     ok_format(L"he-IL", 0, &Cal, L"d MMMM yyyy 'yyyy'''", Expected);
     Cal = MakeCal(CAL_HEBREW, 1, 5784, 6, 1);
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SMONTHNAME6, Name2, ARRAY_SIZE(Name2));
@@ -888,10 +888,10 @@ static void TestOtherCalendarFormat(void)
     Cal = MakeCal(CAL_HEBREW, 1, 5785, 1, 1);
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SDAYNAME4, Name, ARRAY_SIZE(Name));
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SABBREVDAYNAME4, Name2, ARRAY_SIZE(Name2));
-    StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"%s|%s|01|1", Name, Name2);
+    StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"%s|%s|\x05d0'|\x05d0'", Name, Name2);
     ok_format(L"he-IL", 0, &Cal, L"dddd|ddd|dd|M", Expected);
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SERASTRING, Name, ARRAY_SIZE(Name));
-    StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"%s 85", Name);
+    StringCchPrintfW(Expected, ARRAY_SIZE(Expected), L"%s \x05ea\x05e9\x05e4\"\x05d4", Name);
     ok_format(L"he-IL", 0, &Cal, L"gg yy", Expected);
 
     GetCalString(L"he-IL", CAL_HEBREW, CAL_SLONGDATE, Picture, ARRAY_SIZE(Picture));
@@ -1173,6 +1173,45 @@ static void TestJapaneseCalendarFirstYearPictures(void)
     ok(Ret > 0 && !wcscmp(Buffer, L"02/01/01"), "Second year returned %d.\n", Ret);
 }
 
+static void TestHebrewCalendarNumerals(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        LPCWSTR Picture;
+        LPCWSTR Expected;
+    } Cases[] =
+    {
+        {{CAL_HEBREW, 1, 5784, 8, 15, 2}, L"yyyy/MM/dd",
+         L"\x05ea\x05e9\x05e4\"\x05d3/\x05d7'/\x05d8\"\x05d5"},
+        {{CAL_HEBREW, 1, 5784, 8, 16, 3}, L"yyyy/MM/dd",
+         L"\x05ea\x05e9\x05e4\"\x05d3/\x05d7'/\x05d8\"\x05d6"},
+        {{CAL_HEBREW, 1, 5760, 6, 23, 2}, L"yyyy/MM/dd", L"\x05ea\x05e9\"\x05e1/\x05d5'/\x05db\"\x05d2"},
+        {{CAL_HEBREW, 1, 5784, 13, 1, 3}, L"yyyy/MM/dd",
+         L"\x05ea\x05e9\x05e4\"\x05d3/\x05d9\"\x05d2/\x05d0'"},
+        {{CAL_HEBREW, 1, 5783, 12, 1, 5}, L"yyyy/MM/dd",
+         L"\x05ea\x05e9\x05e4\"\x05d2/\x05d9\"\x05d1/\x05d0'"},
+        {{CAL_HEBREW, 1, 5700, 12, 29, 1}, L"y yy yyy yyyy",
+         L"\x05ea\"\x05e9 \x05ea\"\x05e9 \x05ea\"\x05e9 \x05ea\"\x05e9"},
+        {{CAL_HEBREW, 1, 5999, 13, 29, 0}, L"yyyy/MM/dd",
+         L"\x05ea\x05ea\x05e7\x05e6\"\x05d8/\x05d9\"\x05d2/\x05db\"\x05d8"},
+        {{CAL_GREGORIAN, 1, 2024, 4, 23, 2}, L"yyyy/MM/dd", L"2024/04/23"},
+    };
+    WCHAR Buffer[80];
+    UINT Index;
+    int Ret;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        CALDATETIME Date = Cases[Index].Date;
+
+        Ret = pGetCalendarDateFormatEx(L"he-IL", 0, &Date, Cases[Index].Picture, Buffer, ARRAYSIZE(Buffer));
+        ok(Ret > 0 && !wcscmp(Buffer, Cases[Index].Expected),
+           "Case %u: got %d %s, expected %s.\n", Index, Ret,
+           wine_dbgstr_w(Ret > 0 ? Buffer : NULL), wine_dbgstr_w(Cases[Index].Expected));
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1207,6 +1246,7 @@ START_TEST(CalendarDateTime)
     TestOwnCalendarRanges();
     TestHijriAdjustment();
     TestOtherCalendarFormat();
+    TestHebrewCalendarNumerals();
 }
 
 START_TEST(CalendarDateReadingOrder)
