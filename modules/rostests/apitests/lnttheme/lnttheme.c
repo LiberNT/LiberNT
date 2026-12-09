@@ -815,6 +815,10 @@ TestKickoff(HWND Tray)
        "The launcher keeps the compositor material of the default theme over its Plasma dialog background\n");
     SendMessageW(Tray, WM_USER + 260, 0, 0);
     ok(!IsWindowVisible(Menu), "The Start button did not close the launcher\n");
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    ok(IsWindowVisible(Menu), "The Start button did not reopen the launcher it had just closed\n");
+    SendMessageW(Tray, WM_USER + 260, 0, 0);
+    ok(!IsWindowVisible(Menu), "The Start button did not close the reopened launcher\n");
     RegDeleteValueW(Key, L"Favorites");
     RegCloseKey(Key);
 }
@@ -1475,6 +1479,12 @@ TestPlasmaTray(HWND Tray)
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
     ok(!IsWindowVisible(Popup), "The button did not close the system tray\n");
+    SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    ok(IsWindowVisible(Popup), "The button did not reopen the system tray it had just closed\n");
+    SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+    ok(!IsWindowVisible(Popup), "The button did not close the reopened system tray\n");
 }
 
 static UINT g_ToastEvents[16][2];
