@@ -81,6 +81,8 @@ typedef struct _USER_MESSAGE_QUEUE
 
   /* Extra message information */
   LPARAM ExtraInfo;
+  /* Extra information of the last pointer message retrieved, naming its pointer frame */
+  LPARAM PointerExtraInfo;
 
   /* State of each key */
   BYTE afKeyRecentDown[256 / 8]; // 1 bit per key
