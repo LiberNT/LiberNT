@@ -2869,6 +2869,28 @@ static void test_hid_device( DWORD report_id, DWORD polled, const HIDP_CAPS *exp
                               FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, NULL );
     ok( async_file != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
 
+#ifdef __REACTOS__
+    {
+        HANDLE share_file;
+
+        SetLastError( 0xdeadbeef );
+        share_file = CreateFileW( device_path, FILE_READ_ACCESS, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
+        ok( share_file == INVALID_HANDLE_VALUE, "CreateFileW succeeded\n" );
+        ok( GetLastError() == ERROR_SHARING_VIOLATION, "got error %lu\n", GetLastError() );
+        CloseHandle( share_file );
+
+        SetLastError( 0xdeadbeef );
+        share_file = CreateFileW( device_path, 0, 0, NULL, OPEN_EXISTING, 0, NULL );
+        ok( share_file == INVALID_HANDLE_VALUE, "CreateFileW succeeded\n" );
+        ok( GetLastError() == ERROR_SHARING_VIOLATION, "got error %lu\n", GetLastError() );
+        CloseHandle( share_file );
+
+        share_file = CreateFileW( device_path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
+        ok( share_file != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+        CloseHandle( share_file );
+    }
+#endif
+
     count = 0xdeadbeef;
     SetLastError( 0xdeadbeef );
     ret = HidD_GetNumInputBuffers( async_file, &count );

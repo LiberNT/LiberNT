@@ -259,7 +259,37 @@ HidClass_Create(
         }
     }
 
+    Context->ReadAccess = (IoStack->Parameters.Create.SecurityContext->DesiredAccess & FILE_READ_DATA) != 0;
+    Context->WriteAccess = (IoStack->Parameters.Create.SecurityContext->DesiredAccess & FILE_WRITE_DATA) != 0;
+    Context->ShareAccess = IoStack->Parameters.Create.ShareAccess;
+
     KeAcquireSpinLock(&PDODeviceExtension->FDODeviceExtension->ReadLock, &OldLevel);
+    if (PDODeviceExtension->ExclusiveCount ||
+        (PDODeviceExtension->OpenCount && !Context->ShareAccess) ||
+        (PDODeviceExtension->DenyReadCount && Context->ReadAccess) ||
+        (PDODeviceExtension->DenyWriteCount && Context->WriteAccess) ||
+        (PDODeviceExtension->ReaderCount && !(Context->ShareAccess & FILE_SHARE_READ)) ||
+        (PDODeviceExtension->WriterCount && !(Context->ShareAccess & FILE_SHARE_WRITE)))
+    {
+        KeReleaseSpinLock(&PDODeviceExtension->FDODeviceExtension->ReadLock, OldLevel);
+        if (Context->ReportQueue)
+            ExFreePoolWithTag(Context->ReportQueue, HIDCLASS_TAG);
+        ExFreePoolWithTag(Context, HIDCLASS_TAG);
+        Irp->IoStatus.Status = STATUS_SHARING_VIOLATION;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_SHARING_VIOLATION;
+    }
+    PDODeviceExtension->OpenCount++;
+    if (Context->ReadAccess)
+        PDODeviceExtension->ReaderCount++;
+    if (Context->WriteAccess)
+        PDODeviceExtension->WriterCount++;
+    if (!(Context->ShareAccess & FILE_SHARE_READ))
+        PDODeviceExtension->DenyReadCount++;
+    if (!(Context->ShareAccess & FILE_SHARE_WRITE))
+        PDODeviceExtension->DenyWriteCount++;
+    if (!Context->ShareAccess)
+        PDODeviceExtension->ExclusiveCount++;
     InsertTailList(&PDODeviceExtension->FDODeviceExtension->OpenFileList, &Context->FdoListEntry);
     KeReleaseSpinLock(&PDODeviceExtension->FDODeviceExtension->ReadLock, OldLevel);
 
@@ -861,6 +891,7 @@ HidClass_Close(
     PIO_STACK_LOCATION IoStack;
     PHIDCLASS_COMMON_DEVICE_EXTENSION CommonDeviceExtension;
     PHIDCLASS_FDO_EXTENSION FDODeviceExtension;
+    PHIDCLASS_PDO_DEVICE_EXTENSION PDODeviceExtension;
     PHIDCLASS_FILEOP_CONTEXT IrpContext;
     KIRQL OldLevel;
 
@@ -881,8 +912,36 @@ HidClass_Close(
 
     HidClass_StopPendingReads(IrpContext);
 
-    FDODeviceExtension = IrpContext->DeviceExtension->FDODeviceExtension;
+    PDODeviceExtension = IrpContext->DeviceExtension;
+    FDODeviceExtension = PDODeviceExtension->FDODeviceExtension;
     KeAcquireSpinLock(&FDODeviceExtension->ReadLock, &OldLevel);
+    ASSERT(PDODeviceExtension->OpenCount > 0);
+    PDODeviceExtension->OpenCount--;
+    if (IrpContext->ReadAccess)
+    {
+        ASSERT(PDODeviceExtension->ReaderCount > 0);
+        PDODeviceExtension->ReaderCount--;
+    }
+    if (IrpContext->WriteAccess)
+    {
+        ASSERT(PDODeviceExtension->WriterCount > 0);
+        PDODeviceExtension->WriterCount--;
+    }
+    if (!(IrpContext->ShareAccess & FILE_SHARE_READ))
+    {
+        ASSERT(PDODeviceExtension->DenyReadCount > 0);
+        PDODeviceExtension->DenyReadCount--;
+    }
+    if (!(IrpContext->ShareAccess & FILE_SHARE_WRITE))
+    {
+        ASSERT(PDODeviceExtension->DenyWriteCount > 0);
+        PDODeviceExtension->DenyWriteCount--;
+    }
+    if (!IrpContext->ShareAccess)
+    {
+        ASSERT(PDODeviceExtension->ExclusiveCount > 0);
+        PDODeviceExtension->ExclusiveCount--;
+    }
     RemoveEntryList(&IrpContext->FdoListEntry);
     KeReleaseSpinLock(&FDODeviceExtension->ReadLock, OldLevel);
 
