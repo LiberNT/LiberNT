@@ -116,6 +116,16 @@ VOID PlasmaClock_Destroy(VOID);
 BOOL PlasmaTray_IsOpen(VOID);
 VOID PlasmaTray_Destroy(VOID);
 VOID PlasmaTray_Refresh(VOID);
+
+typedef VOID (*PFN_PLASMA_TOAST_CLOSED)(PVOID Context, PVOID Key, UINT uReason);
+
+BOOL PlasmaToast_Available(VOID);
+BOOL PlasmaToast_Show(IN PFN_PLASMA_TOAST_CLOSED pfnClosed, IN PVOID Context, IN PVOID Key, IN LPCWSTR pszApp,
+                      IN HICON hAppIcon, IN LPCWSTR pszTitle, IN LPCWSTR pszText, IN DWORD dwInfoFlags);
+BOOL PlasmaToast_Close(IN PVOID Key);
+VOID PlasmaToast_DismissAll(VOID);
+VOID PlasmaToast_DialogChanged(VOID);
+VOID PlasmaToast_Destroy(VOID);
 BOOL TrayQuickSettings_IsOpen(VOID);
 
 VOID TrayScreenshot_Capture(VOID);

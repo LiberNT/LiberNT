@@ -3488,6 +3488,7 @@ VOID TrayFlyouts_Destroy(VOID)
 {
     PlasmaTray_Destroy();
     PlasmaClock_Destroy();
+    PlasmaToast_Destroy();
     TaskPreview_Hide();
     if (g_pTrayCalendar && g_pTrayCalendar->IsWindow())
         ::DestroyWindow(g_pTrayCalendar->m_hWnd);
@@ -14262,6 +14263,8 @@ ULONGLONG TrayNotifications_GetHideUntil(VOID)
 VOID TrayNotifications_SetHideUntil(IN ULONGLONG Tick)
 {
     g_TfyNotifHideUntil = Tick;
+    if (TrayNotifications_IsHidden())
+        PlasmaToast_DismissAll();
     TfyNotifySink();
 }
 
