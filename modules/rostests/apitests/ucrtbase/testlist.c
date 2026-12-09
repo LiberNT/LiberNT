@@ -34,6 +34,7 @@ extern void func_tempname_tmpnam(void);
 extern void func_time_asctime(void);
 extern void func_time_ctime(void);
 extern void func_time_strdate(void);
+extern void func_time_strftime_locale(void);
 extern void func_time_strtime(void);
 extern void func_filetime_utime(void);
 extern void func_filetime_wutime(void);
@@ -916,6 +917,7 @@ const struct test winetest_testlist[] =
     { "time_asctime", func_time_asctime },
     { "time_ctime", func_time_ctime },
     { "time_strdate", func_time_strdate },
+    { "time_strftime_locale", func_time_strftime_locale },
     { "time_strtime", func_time_strtime },
     { "filetime_utime", func_filetime_utime },
     { "filetime_wutime", func_filetime_wutime },

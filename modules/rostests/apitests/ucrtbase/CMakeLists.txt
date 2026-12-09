@@ -406,6 +406,7 @@ search_lfind.c
     time_asctime.c
     time_ctime.c
     time_strdate.c
+    time_strftime_locale.c
     time_strtime.c
     filetime_utime.c
     filetime_wutime.c
