@@ -97,6 +97,9 @@ typedef struct _BUTTON_INFO
         HBITMAP bitmap;
         HANDLE  image; /* Duplicated handle used for drawing. */
     } u;
+#ifdef __REACTOS__
+    int              last_draw_state;
+#endif
 } BUTTON_INFO;
 
 static UINT BUTTON_CalcLayoutRects( const BUTTON_INFO *infoPtr, HDC hdc, RECT *labelRc, RECT *imageRc, RECT *textRc );
@@ -469,6 +472,106 @@ static void BUTTON_SetHot( BUTTON_INFO *infoPtr, BOOL hot )
         InvalidateRect( infoPtr->hwnd, NULL, TRUE );
 }
 
+static int BUTTON_GetThemePart( LONG style, UINT btn_type )
+{
+    switch (btn_type)
+    {
+    case BS_CHECKBOX:
+    case BS_AUTOCHECKBOX:
+    case BS_3STATE:
+    case BS_AUTO3STATE:
+        return (style & BS_PUSHLIKE) ? BP_PUSHBUTTON : BP_CHECKBOX;
+    case BS_RADIOBUTTON:
+    case BS_AUTORADIOBUTTON:
+        return (style & BS_PUSHLIKE) ? BP_PUSHBUTTON : BP_RADIOBUTTON;
+    case BS_GROUPBOX:
+        return BP_GROUPBOX;
+    case BS_COMMANDLINK:
+    case BS_DEFCOMMANDLINK:
+        return (style & BS_PUSHLIKE) ? BP_PUSHBUTTON : BP_COMMANDLINK;
+    default:
+        return BP_PUSHBUTTON;
+    }
+}
+
+static DWORD BUTTON_SoftFadeDuration( HTHEME theme, int part, int from, int to )
+{
+    BOOL animation = FALSE;
+    DWORD duration = 0;
+    int count;
+
+    /* TODO: the TurnOffSPIAnimations policy does not disable the fade */
+    if (!SystemParametersInfoW( SPI_GETCLIENTAREAANIMATION, 0, &animation, 0 ) || !animation)
+        return 0;
+
+    if (from == -1 || from == to)
+        return 0;
+
+    switch (part)
+    {
+    case BP_PUSHBUTTON:
+    case BP_COMMANDLINK:
+        count = PBS_DEFAULTED_ANIMATING;
+        break;
+    case BP_RADIOBUTTON:
+        count = RBS_CHECKEDDISABLED;
+        break;
+    case BP_CHECKBOX:
+        count = CBS_MIXEDDISABLED;
+        break;
+    default:
+        count = 0;
+        from = to = 1;
+        break;
+    }
+
+    if (count && from > count) from = 1;
+    if (count && to > count) to = 1;
+
+    GetThemeTransitionDuration( theme, part, from, to, TMT_TRANSITIONDURATIONS, &duration );
+    return duration;
+}
+
+static void BUTTON_ThemedPaint( BUTTON_INFO *infoPtr, HTHEME theme, HDC hdc, UINT btn_type, BOOL animate )
+{
+    LONG style = GetWindowLongW( infoPtr->hwnd, GWL_STYLE );
+    UINT dtflags = BUTTON_BStoDT( style, GetWindowLongW( infoPtr->hwnd, GWL_EXSTYLE ) );
+    BOOL focused = (infoPtr->state & BST_FOCUS) != 0;
+    int state = get_draw_state( infoPtr );
+    BP_ANIMATIONPARAMS params;
+    HANIMATIONBUFFER buffer;
+    HDC from, to;
+    RECT rc;
+
+    if (animate && btn_type != BS_GROUPBOX && btn_type != BS_OWNERDRAW)
+    {
+        params.cbSize = sizeof(params);
+        params.dwFlags = 0;
+        params.style = BPAS_LINEAR;
+        params.dwDuration = BUTTON_SoftFadeDuration( theme, BUTTON_GetThemePart( style, btn_type ),
+                                                     infoPtr->last_draw_state, state );
+
+        if (BufferedPaintRenderAnimation( infoPtr->hwnd, hdc ))
+            return;
+
+        GetClientRect( infoPtr->hwnd, &rc );
+        buffer = BeginBufferedAnimation( infoPtr->hwnd, hdc, &rc, BPBF_COMPATIBLEBITMAP, NULL, &params,
+                                         &from, &to );
+        if (buffer)
+        {
+            if (from)
+                btnThemedPaintFunc[btn_type]( theme, infoPtr, from, infoPtr->last_draw_state, dtflags, focused );
+            if (to)
+                btnThemedPaintFunc[btn_type]( theme, infoPtr, to, state, dtflags, focused );
+            infoPtr->last_draw_state = state;
+            EndBufferedAnimation( buffer, TRUE );
+            return;
+        }
+    }
+
+    btnThemedPaintFunc[btn_type]( theme, infoPtr, hdc, state, dtflags, focused );
+}
+
 static void BUTTON_Repaint( BUTTON_INFO *infoPtr, UINT btn_type )
 {
     LONG style = GetWindowLongW( infoPtr->hwnd, GWL_STYLE );
@@ -508,9 +611,7 @@ static void BUTTON_Repaint( BUTTON_INFO *infoPtr, UINT btn_type )
 
     theme = GetWindowTheme( infoPtr->hwnd );
     if (is_themed_paint_supported( theme, btn_type ))
-        btnThemedPaintFunc[btn_type]( theme, infoPtr, hdc, get_draw_state( infoPtr ),
-                                      BUTTON_BStoDT( style, GetWindowLongW( infoPtr->hwnd, GWL_EXSTYLE ) ),
-                                      infoPtr->state & BST_FOCUS );
+        BUTTON_ThemedPaint( infoPtr, theme, hdc, btn_type, TRUE );
     else if (btnPaintFunc[btn_type])
         btnPaintFunc[btn_type]( infoPtr, hdc, ODA_DRAWENTIRE );
 
@@ -579,6 +680,7 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         infoPtr->split_style = BCSS_STRETCH;
 #ifdef __REACTOS__
         SetRect(&infoPtr->text_margin, 1, 1, 1, 1);
+        infoPtr->last_draw_state = -1;
 #endif
         infoPtr->glyph = (HIMAGELIST)0x36;  /* Marlett down arrow char code */
         infoPtr->glyph_size.cx = get_default_glyph_size(infoPtr);
@@ -662,10 +764,14 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
 
         if (is_themed_paint_supported(theme, btn_type))
         {
+#ifdef __REACTOS__
+            BUTTON_ThemedPaint(infoPtr, theme, hdc, btn_type, uMsg == WM_PAINT && !wParam);
+#else
             int drawState = get_draw_state(infoPtr);
             UINT dtflags = BUTTON_BStoDT(style, GetWindowLongW(hWnd, GWL_EXSTYLE));
 
             btnThemedPaintFunc[btn_type](theme, infoPtr, hdc, drawState, dtflags, infoPtr->state & BST_FOCUS);
+#endif
         }
         else if (btnPaintFunc[btn_type])
         {
