@@ -88,6 +88,7 @@ set(COMPAT_RUNTIME_MODULES
     d3dcompiler_43
     d3dcompiler_47
     d3dumdrt
+    d3dx9_36
     d3dx9_43
     d3dxof
     dciman32
