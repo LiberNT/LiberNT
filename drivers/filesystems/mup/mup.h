@@ -85,7 +85,17 @@ typedef struct _MUP_UNC
     BOOLEAN Registered;
     BOOLEAN QueryPathEx;        /* registered with its device object (FsRtlRegisterUncProviderEx/Ex2): queried with
                                    IOCTL_REDIR_QUERY_PATH_EX on DeviceObject, which MUP references; no handle */
+    BOOLEAN LinkCreated;
 } MUP_UNC, *PMUP_UNC;
+
+#define MUP_FORWARD_BUCKETS 64
+
+typedef struct _MUP_FORWARD
+{
+    LIST_ENTRY Links;
+    PFILE_OBJECT FileObject;
+    PDEVICE_OBJECT DeviceObject;
+} MUP_FORWARD, *PMUP_FORWARD;
 
 typedef struct _MUP_PFX
 {
