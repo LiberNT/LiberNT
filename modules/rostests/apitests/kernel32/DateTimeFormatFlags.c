@@ -5325,6 +5325,49 @@ static void TestRegionalGregorianMonthDay(void)
     }
 }
 
+static void TestRegionalGregorianFullWeekdays(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        WORD Day;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"uk-UA", 4, L"\x043f\x0027\x044f\x0442\x043d\x0438\x0446\x044f"},
+        {L"as-IN", 4, L"\x09b6\x09c1\x0995\x09cd\x09b0\x09ac\x09be\x09f0"},
+        {L"gn-PY", 0, L"\x0061\x0072\x0061\x006b\x00f5\x0069"},
+        {L"iu-Cans-CA", 1, L"\x140a\x1403\x1449\x1431\x1585"},
+        {L"kok-Latn-IN", 0, L"\x0938\x094b\x092e\x093e\x0930"},
+        {L"or-IN", 0, L"\x0b38\x0b47\x0b3e\x0b2e\x0b2c\x0b3e\x0b30"},
+        {L"sms-FI", 0, L"\x0076\x0075\x00f5\x0073\x0073\x0061\x0072\x0067\x0067"},
+    };
+    WCHAR Text[80];
+    SYSTEMTIME Date = {2026, 1};
+    unsigned int Index;
+    int Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Size = GetLocaleInfoEx(Cases[Index].Locale, LOCALE_SDAYNAME1 + Cases[Index].Day,
+                               Text, ARRAYSIZE(Text));
+        ok(Size > 0 && !lstrcmpW(Text, Cases[Index].Expected),
+           "%s locale weekday %u: got %s (%d)\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Day, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+
+        Size = GetCalendarInfoEx(Cases[Index].Locale, CAL_GREGORIAN, NULL,
+                                 CAL_SDAYNAME1 + Cases[Index].Day, Text, ARRAYSIZE(Text), NULL);
+        ok(Size > 0 && !lstrcmpW(Text, Cases[Index].Expected),
+           "%s calendar weekday %u: got %s (%d)\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Day, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+
+        Date.wDay = 4 + (Cases[Index].Day + 1) % 7;
+        Size = GetDateFormatEx(Cases[Index].Locale, 0, &Date, L"dddd", Text, ARRAYSIZE(Text), NULL);
+        ok(Size > 0 && !lstrcmpW(Text, Cases[Index].Expected),
+           "%s formatted weekday %u: got %s (%d)\n", wine_dbgstr_w(Cases[Index].Locale),
+           Cases[Index].Day, wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5387,6 +5430,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalGregorianFullWeekdays();
     TestRegionalGregorianMonthDay();
     TestRegionalGregorianYearMonth();
     TestRegionalGregorianLongDateOrder();
