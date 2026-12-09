@@ -355,6 +355,20 @@ static BOOL try_enum_device( DWORD type, LPDIENUMDEVICESCALLBACKW callback,
     return enum_callback_wrapper( callback, instance, context );
 }
 
+#ifdef __REACTOS__
+/* The system mouse and keyboard are also enumerated through the GUIDs of their two emulated aliases. */
+static BOOL try_enum_device_aliases( DWORD type, LPDIENUMDEVICESCALLBACKW callback, DIDEVICEINSTANCEW *instance,
+                                     void *context, DWORD flags, const GUID *alias, const GUID *alias2 )
+{
+    if (!(flags & DIEDFL_INCLUDEALIASES)) return DIENUM_CONTINUE;
+
+    instance->guidInstance = *alias;
+    if (try_enum_device( type, callback, instance, context, flags ) == DIENUM_STOP) return DIENUM_STOP;
+    instance->guidInstance = *alias2;
+    return try_enum_device( type, callback, instance, context, flags );
+}
+
+#endif
 static HRESULT WINAPI dinput8_EnumDevices( IDirectInput8W *iface, DWORD type, LPDIENUMDEVICESCALLBACKW callback, void *context,
                                            DWORD flags )
 {
@@ -384,6 +398,11 @@ static HRESULT WINAPI dinput8_EnumDevices( IDirectInput8W *iface, DWORD type, LP
         hr = mouse_enum_device( type, flags, &instance, impl->dwVersion );
         if (hr == DI_OK && try_enum_device( device_type, callback, &instance, context, flags ) == DIENUM_STOP)
             return DI_OK;
+#ifdef __REACTOS__
+        if (hr == DI_OK && try_enum_device_aliases( device_type, callback, &instance, context, flags,
+                                                    &GUID_SysMouseEm, &GUID_SysMouseEm2 ) == DIENUM_STOP)
+            return DI_OK;
+#endif
     }
 
     if (device_class == DI8DEVCLASS_ALL || device_class == DI8DEVCLASS_KEYBOARD)
@@ -391,6 +410,11 @@ static HRESULT WINAPI dinput8_EnumDevices( IDirectInput8W *iface, DWORD type, LP
         hr = keyboard_enum_device( type, flags, &instance, impl->dwVersion );
         if (hr == DI_OK && try_enum_device( device_type, callback, &instance, context, flags ) == DIENUM_STOP)
             return DI_OK;
+#ifdef __REACTOS__
+        if (hr == DI_OK && try_enum_device_aliases( device_type, callback, &instance, context, flags,
+                                                    &GUID_SysKeyboardEm, &GUID_SysKeyboardEm2 ) == DIENUM_STOP)
+            return DI_OK;
+#endif
     }
 
     if (device_class == DI8DEVCLASS_ALL || device_class == DI8DEVCLASS_GAMECTRL)
