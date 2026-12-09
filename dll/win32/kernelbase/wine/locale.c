@@ -318,6 +318,7 @@ struct synthetic_locale
 {
     WCHAR name[LOCALE_NAME_MAX_LENGTH];
     WCHAR parent[LOCALE_NAME_MAX_LENGTH];
+    INT reading_layout;
 };
 
 struct synthetic_locale_entry
@@ -814,6 +815,18 @@ static const NLS_LOCALE_DATA *get_synthetic_locale( const WCHAR *name, struct sy
     LCID lcid;
 
     if (!name || !parse_locale_name( name, &parts )) return NULL;
+    synthetic->reading_layout = -1;
+    if (parts.script)
+    {
+        if (!wcsnicmp( parts.script, L"Adlm", 4 ) ||
+            !wcsnicmp( parts.script, L"Arab", 4 ) ||
+            !wcsnicmp( parts.script, L"Hebr", 4 ))
+            synthetic->reading_layout = 1;
+        else if (!wcsnicmp( parts.script, L"Latn", 4 ))
+            synthetic->reading_layout = 0;
+    }
+    else if (!wcsnicmp( name, L"prs", 3 ) && (name[3] == '-' || name[3] == '_'))
+        synthetic->reading_layout = 0;
     for (p = name; *p; ++p)
     {
         WCHAR ch = *p;
@@ -6808,21 +6821,27 @@ static const struct synthetic_locale *get_cached_synthetic_locale( LCID lcid, co
     return NULL;
 }
 
-static const WCHAR *get_synthetic_locale_string( const struct synthetic_locale *synthetic, LCTYPE type )
+static INT get_locale_info_with_synthetic( const NLS_LOCALE_DATA *locale, LCID lcid,
+                                           const struct synthetic_locale *synthetic, LCTYPE type,
+                                           WCHAR *buffer, INT len )
 {
-    if (!synthetic) return NULL;
-    if (LOWORD(type) == LOCALE_SNAME) return synthetic->name;
-    if (LOWORD(type) == LOCALE_SPARENT) return synthetic->parent;
-    return NULL;
+    if (synthetic)
+    {
+        if (LOWORD(type) == LOCALE_SNAME)
+            return locale_return_data( synthetic->name, lstrlenW( synthetic->name ) + 1, type, buffer, len );
+        if (LOWORD(type) == LOCALE_SPARENT)
+            return locale_return_data( synthetic->parent, lstrlenW( synthetic->parent ) + 1, type, buffer, len );
+        if (LOWORD(type) == LOCALE_IREADINGLAYOUT && synthetic->reading_layout >= 0)
+            return locale_return_number( synthetic->reading_layout, type, buffer, len );
+    }
+    return get_locale_info( locale, lcid, type, buffer, len );
 }
 
 static INT get_numeric_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE type,
                                     WCHAR *buffer, INT len )
 {
-    const WCHAR *text = get_synthetic_locale_string( get_cached_synthetic_locale( lcid, locale ), type );
-
-    if (text) return locale_return_data( text, lstrlenW( text ) + 1, type, buffer, len );
-    return get_locale_info( locale, lcid, type, buffer, len );
+    return get_locale_info_with_synthetic( locale, lcid, get_cached_synthetic_locale( lcid, locale ),
+                                           type, buffer, len );
 }
 
 
@@ -6903,7 +6922,6 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoW( LCID lcid, LCTYPE lctype, WCHAR *bu
 INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WCHAR *buffer, INT len )
 {
     struct synthetic_locale synthetic = {0};
-    const WCHAR *text;
     LCID lcid;
     const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
 
@@ -6925,9 +6943,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WC
             return 0;
         }
         remember_locale_context( locale, &synthetic );
-        text = get_synthetic_locale_string( &synthetic, info );
-        if (text) return locale_return_data( text, lstrlenW( text ) + 1, info, buffer, len );
-        lcid = LOCALE_CUSTOM_UNSPECIFIED;
+        return get_locale_info_with_synthetic( locale, LOCALE_CUSTOM_UNSPECIFIED, &synthetic, info, buffer, len );
     }
     return get_locale_info( locale, lcid, info, buffer, len );
 }
