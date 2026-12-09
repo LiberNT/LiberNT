@@ -51,6 +51,9 @@ extern void func_startup_environment(void);
 extern void func_runtime_error_mode(void);
 extern void func_runtime_abort_behavior(void);
 extern void func_runtime_handlers(void);
+extern void func_runtime_onexit_table(void);
+extern void func_runtime_quick_exit(void);
+extern void func_runtime_quick_exit_child(void);
 extern void func_runtime_fpreset(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
@@ -405,6 +408,9 @@ const struct test winetest_testlist[] =
     { "runtime_error_mode", func_runtime_error_mode },
     { "runtime_abort_behavior", func_runtime_abort_behavior },
     { "runtime_handlers", func_runtime_handlers },
+    { "runtime_onexit_table", func_runtime_onexit_table },
+    { "runtime_quick_exit", func_runtime_quick_exit },
+    { "runtime_quick_exit_child", func_runtime_quick_exit_child },
     { "runtime_fpreset", func_runtime_fpreset },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
