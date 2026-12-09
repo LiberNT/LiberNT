@@ -372,6 +372,16 @@ static void dwm_inset_resize_borders(HWND hwnd, RECT *rect)
     WINDOWINFO info;
 
     info.cbSize = sizeof(info);
+    if (GetWindowInfo(hwnd, &info) && !(info.dwStyle & (WS_CHILD | WS_MINIMIZE | WS_MAXIMIZE)) &&
+        GetPropW(hwnd, DWM_PROP_RESIZE_ONLY_FRAME) &&
+        ((info.dwStyle & WS_THICKFRAME) || (info.dwStyle & WS_CAPTION) == WS_CAPTION))
+    {
+        rect->left += max(0, min((LONG)info.cxWindowBorders, info.rcClient.left - info.rcWindow.left));
+        rect->right -= max(0, min((LONG)info.cxWindowBorders, info.rcWindow.right - info.rcClient.right));
+        rect->bottom -= max(0, min((LONG)info.cyWindowBorders, info.rcWindow.bottom - info.rcClient.bottom));
+        rect->top += max(0, min((LONG)info.cyWindowBorders, info.rcClient.top - info.rcWindow.top));
+        return;
+    }
     if (!GetWindowInfo(hwnd, &info) || (info.dwStyle & (WS_CHILD | WS_MINIMIZE)) ||
         info.rcClient.top != info.rcWindow.top ||
         ((ULONG_PTR)GetPropW(hwnd, DWM_PROP_CAPTION_STATE) & DWM_CAPTION_STATE_VALID) ||
