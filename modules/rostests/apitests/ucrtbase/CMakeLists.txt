@@ -182,6 +182,7 @@ list(APPEND SOURCE
     lround_boundary.c
     lrint_modes.c
     lrint_edges.c
+    lround_edges.c
     _ismbbpunct_l.c
     mbrtoc32split.c
     ../crt/round.c

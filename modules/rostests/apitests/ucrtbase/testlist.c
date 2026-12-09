@@ -213,6 +213,7 @@ extern void func_numeric_simple(void);
 extern void func_lround_boundary(void);
 extern void func_lrint_modes(void);
 extern void func_lrint_edges(void);
+extern void func_lround_edges(void);
 extern void func__ismbbpunct_l(void);
 extern void func_mbrtoc32split(void);
 extern void func_round(void);
@@ -545,6 +546,7 @@ const struct test winetest_testlist[] =
     { "lround_boundary", func_lround_boundary },
     { "lrint_modes", func_lrint_modes },
     { "lrint_edges", func_lrint_edges },
+    { "lround_edges", func_lround_edges },
     { "_ismbbpunct_l", func__ismbbpunct_l },
     { "mbrtoc32split", func_mbrtoc32split },
     { "round", func_round },
