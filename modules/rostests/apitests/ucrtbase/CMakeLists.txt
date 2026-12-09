@@ -47,6 +47,7 @@ list(APPEND SOURCE
     misc_perror.c
     runtime_signal.c
     runtime_drive.c
+    runtime_popen.c
     runtime_onexit.c
     runtime_initterm.c
     runtime_initterm_e.c
