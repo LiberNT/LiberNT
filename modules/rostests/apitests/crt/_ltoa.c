@@ -41,7 +41,7 @@ static const LTOA_CASE Cases[] =
 
 START_TEST(_ltoa)
 {
-    HMODULE Msvcrt = GetModuleHandleA("msvcrt.dll");
+    HMODULE Msvcrt = GetModuleHandleA(TEST_DLL_NAME);
     PFN_LTOA p_ltoa = (PFN_LTOA)GetProcAddress(Msvcrt, "_ltoa");
     PFN_LTOW p_ltow = (PFN_LTOW)GetProcAddress(Msvcrt, "_ltow");
 
