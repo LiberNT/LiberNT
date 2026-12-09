@@ -309,6 +309,7 @@ public:
         m_HotIndex = m_PressIndex = -1;
         Layout();
         InvalidateRect(NULL, FALSE);
+        UpdateWindow();
         if (Applet())
             Applet()->Focus();
         else
