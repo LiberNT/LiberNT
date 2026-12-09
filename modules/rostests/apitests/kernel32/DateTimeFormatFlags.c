@@ -5101,6 +5101,13 @@ static void TestRegionalGregorianShortDates(void)
         {L"ha-Latn", L"17/4/2026", 3, {L"d/M/yyyy", L"d/M/yy", L"d MMM, yyyy"}},
         {L"iu-Latn", L"17/04/2026", 6, {L"d/MM/yyyy", L"d/M/yy", L"dd/MM/yyyy", L"yy-MM-dd", L"yyyy-MM-dd", L"dd-MMM-yy"}},
         {L"be", L"17.04.26", 1, {L"dd.MM.yy"}},
+        {L"cs-CZ", L"17.04.2026", 3, {L"dd.MM.yyyy", L"dd.MM.yy", L"d. M. yyyy"}},
+        {L"ar-001", L"17/4/2026", 2, {L"d/M/yyyy", L"dd/MM/yyyy"}},
+        {L"ltg-LV", L"04/17/2026", 2, {L"MM/dd/yyyy", L"yyyy-MM-dd"}},
+        {L"lv-LV", L"17.04.2026", 3, {L"dd.MM.yyyy", L"dd.MM.yy", L"yyyy. 'gada' d. MMM"}},
+        {L"mk-MK", L"17.4.2026", 2, {L"d.M.yyyy", L"d.M.yy"}},
+        {L"zh-Hans-MO", L"17/4/2026", 3, {L"d/M/yyyy", L"d/M/yy", L"\x0079\x0079\x0079\x0079\x5e74\x004d\x6708\x0064\x65e5"}},
+        {L"ar-SS", L"17/4/2026", 2, {L"d/M/yyyy", L"dd/MM/yyyy"}},
         {L"en-US", L"4/17/2026", 7, {L"M/d/yyyy", L"M/d/yy", L"MM/dd/yy", L"MM/dd/yyyy", L"yy/MM/dd", L"yyyy-MM-dd", L"dd-MMM-yy"}},
     };
     const SYSTEMTIME Date = {2026, 4, 0, 17};
