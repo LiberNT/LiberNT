@@ -4817,6 +4817,53 @@ static void TestDurationRegionHours(void)
     }
 }
 
+static void TestDurationRegionLiterals(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"bew-ID", L"hh:mm:ss", L"00:05:45"},
+        {L"da-GL", L"h.mm.ss", L"0.05.45"},
+        {L"en-DK", L"h.mm.ss", L"0.05.45"},
+        {L"en-ID", L"h:mm:ss", L"0:05:45"},
+        {L"iu-Cans", L"h:mm:ss:ff", L"0:05:45:00"},
+        {L"iu-Cans-CA", L"h:mm:ss:ff", L"0:05:45:00"},
+        {L"jv-Latn", L"h.mm.ss", L"0.05.45"},
+        {L"jv-Latn-ID", L"h.mm.ss", L"0.05.45"},
+        {L"kl-GL", L"hh:mm:ss:fff", L"00:05:45:000"},
+        {L"ko-KP", L"h:mm:ss", L"0:05:45"},
+        {L"ms-ID", L"h.mm.ss", L"0.05.45"},
+        {L"nds-DE", L"h:mm:ss", L"0:05:45"},
+        {L"nds-NL", L"h:mm:ss", L"0:05:45"},
+        {L"oc-FR", L"h'h'mm'h'ss", L"0h05h45"},
+        {L"smn-FI", L"h:mm:ss", L"0:05:45"},
+        {L"su-Latn", L"h.mm.ss", L"0.05.45"},
+        {L"su-Latn-ID", L"h.mm.ss", L"0.05.45"},
+        {L"sv-FI", L"h.mm.ss", L"0.05.45"},
+    };
+    WCHAR Value[32];
+    unsigned int i;
+    INT Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Result = GetLocaleInfoEx(Cases[i].Locale, LOCALE_SDURATION | LOCALE_NOUSEROVERRIDE,
+                                 Value, ARRAYSIZE(Value));
+        ok(Result == wcslen(Cases[i].Picture) + 1 && !wcscmp(Value, Cases[i].Picture),
+           "Duration picture case %u returned %d and %s.\n",
+           i, Result, Result > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Result = GetDurationFormatEx(Cases[i].Locale, 0, NULL, 3450000000ULL,
+                                     NULL, Value, ARRAYSIZE(Value));
+        ok(Result == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Default duration case %u returned %d and %s.\n",
+           i, Result, Result > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4879,6 +4926,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestDurationRegionLiterals();
     TestDurationRegionHours();
     TestDurationPicturePunctuation();
     TestDurationNeutralHours();
