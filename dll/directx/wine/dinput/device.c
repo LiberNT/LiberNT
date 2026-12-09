@@ -570,6 +570,10 @@ static HRESULT WINAPI dinput_device_Acquire( IDirectInputDevice8W *iface )
     {
         impl->status = STATUS_ACQUIRED;
         if (FAILED(hr = impl->vtbl->acquire( iface ))) impl->status = STATUS_UNACQUIRED;
+#ifdef __REACTOS__
+        else if (impl->user_format.dwFlags & DIDF_RELAXIS)
+            memcpy( impl->rel_axis_state, impl->device_state, sizeof(impl->rel_axis_state) );
+#endif
     }
     LeaveCriticalSection( &impl->crit );
     if (hr != DI_OK) return hr;
@@ -1769,6 +1773,17 @@ static HRESULT WINAPI dinput_device_GetDeviceState( IDirectInputDevice8W *iface,
                 *(ULONG *)(user_state + user_obj->dwOfs) = *(ULONG *)(impl->device_state + device_obj->dwOfs);
             if (!(user_format->dwFlags & DIDF_ABSAXIS) && (device_obj->dwType & DIDFT_RELAXIS))
                 *(ULONG *)(impl->device_state + device_obj->dwOfs) = 0;
+#ifdef __REACTOS__
+            if ((user_obj->dwType & DIDFT_AXIS) && (user_format->dwFlags & DIDF_RELAXIS) &&
+                (device_obj->dwType & DIDFT_ABSAXIS))
+            {
+                LONG current = *(LONG *)(impl->device_state + device_obj->dwOfs);
+
+                assert( device_obj->dwOfs + sizeof(LONG) <= sizeof(impl->rel_axis_state) );
+                *(LONG *)(user_state + user_obj->dwOfs) = current - *(LONG *)(impl->rel_axis_state + device_obj->dwOfs);
+                *(LONG *)(impl->rel_axis_state + device_obj->dwOfs) = current;
+            }
+#endif
         }
 
         hr = DI_OK;
@@ -2367,6 +2382,9 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
     unsigned int offset = 0;
     int i, index;
     HRESULT hr;
+#ifdef __REACTOS__
+    BOOL axis_mode_set = FALSE;
+#endif
 
     TRACE( "iface %p, format %p, username %s, flags %#lx\n", iface, format,
            debugstr_w(username), flags );
@@ -2396,6 +2414,15 @@ static HRESULT WINAPI dinput_device_SetActionMap( IDirectInputDevice8W *iface, D
         data_format.rgodf[data_format.dwNumObjs] = impl->device_format.rgodf[index];
         data_format.rgodf[data_format.dwNumObjs].dwOfs = offset;
         data_format.dwNumObjs++;
+#ifdef __REACTOS__
+        /* The first mapped axis action decides whether the axes are absolute or relative. */
+        if (!axis_mode_set && (format->rgoAction[i].dwSemantic & 0x600) == 0x200)
+        {
+            axis_mode_set = TRUE;
+            if (impl->device_format.rgodf[index].dwType & DIDFT_ABSAXIS) data_format.dwFlags = DIDF_ABSAXIS;
+            else data_format.dwFlags = DIDF_RELAXIS;
+        }
+#endif
     }
 
     EnterCriticalSection( &impl->crit );

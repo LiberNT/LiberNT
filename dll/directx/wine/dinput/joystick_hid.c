@@ -1483,6 +1483,9 @@ static BOOL read_device_state_value( struct dinput_device *device, UINT index, s
     struct object_properties *properties;
     LONG old_value, value;
     NTSTATUS status;
+#ifdef __REACTOS__
+    BOOL relative;
+#endif
 
     if (index == -1) return DIENUM_STOP;
     properties = device->object_properties + index;
@@ -1495,10 +1498,19 @@ static BOOL read_device_state_value( struct dinput_device *device, UINT index, s
                                              instance->wUsagePage, instance->wUsage, status );
     if (instance->dwType & DIDFT_AXIS) value = scale_axis_value( logical_value, properties );
     else value = scale_value( logical_value, properties );
+#ifdef __REACTOS__
+    relative = (instance->dwType & DIDFT_ABSAXIS) && (impl->base.user_format.dwFlags & DIDF_RELAXIS);
+    /* In relative mode absolute axes keep their logical value and report how much it moved. */
+    if (relative) value = sign_extend( logical_value, properties );
+#endif
 
     old_value = *(LONG *)(params->old_state + instance->dwOfs);
     *(LONG *)(impl->base.device_state + instance->dwOfs) = value;
+#ifdef __REACTOS__
+    if (old_value != value) queue_event( iface, index, relative ? value - old_value : value, params->time, params->seq );
+#else
     if (old_value != value) queue_event( iface, index, value, params->time, params->seq );
+#endif
 
     return DIENUM_CONTINUE;
 }

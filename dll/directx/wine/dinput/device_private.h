@@ -115,6 +115,9 @@ struct dinput_device
 
     BYTE device_state_report_id;
     BYTE device_state[DEVICE_STATE_MAX_SIZE];
+#ifdef __REACTOS__
+    BYTE rel_axis_state[DEVICE_STATE_MAX_SIZE]; /* absolute axis values at the last relative state read */
+#endif
 
     BOOL autocenter;
     LONG device_gain;
