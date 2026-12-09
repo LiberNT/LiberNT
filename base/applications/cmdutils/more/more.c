@@ -69,6 +69,7 @@ BOOL bEnableExtensions = TRUE; // FIXME: By default, it should be FALSE.
 static DWORD s_dwFlags = 0;
 static LONG s_nTabWidth = 8;
 static DWORD s_nNextLineNo = 0;
+static DWORD s_nStartLineNo = 0;
 static BOOL s_bPrevLineIsBlank = FALSE;
 static WORD s_fPrompt = 0;
 static BOOL s_bDoNextFile = FALSE;
@@ -885,7 +886,8 @@ static BOOL ParseArgument(PCWSTR arg, BOOL* pbHasFiles)
         if (arg[1] != 0)
         {
             s_dwFlags |= FLAG_PLUSn;
-            s_nNextLineNo = wcstol(&arg[1], &endptr, 10) + 1;
+            s_nStartLineNo = wcstol(&arg[1], &endptr, 10) + 1;
+            s_nNextLineNo = s_nStartLineNo;
             if (*endptr == 0)
                 return TRUE;
         }
@@ -1117,7 +1119,7 @@ int wmain(int argc, WCHAR* argv[])
         SetFilePointer(hFile, SkipBytes, NULL, FILE_BEGIN);
 
         /* Reset state for paging */
-        s_nNextLineNo = 0;
+        s_nNextLineNo = (s_dwFlags & FLAG_PLUSn) ? s_nStartLineNo : 0;
         s_bPrevLineIsBlank = FALSE;
         s_fPrompt = PROMPT_PERCENT;
         s_bDoNextFile = FALSE;
