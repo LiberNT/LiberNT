@@ -1442,6 +1442,27 @@ PiRemoveFailedStack(
 }
 
 static
+BOOLEAN
+PiAsyncStartAllowed(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    if (!(ReadULongAcquire(&PnpAsyncOptions) & PNP_ASYNC_START)) return FALSE;
+    if (InitSafeBootMode != 0) return FALSE;
+    if (DeviceNode->Flags & DNF_ASYNC_START_NOT_SUPPORTED) return FALSE;
+    return !(DeviceNode->PhysicalDeviceObject->Flags & DO_POWER_INRUSH);
+}
+
+static
+BOOLEAN
+PiAsyncEnumerationAllowed(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    if (!(ReadULongAcquire(&PnpAsyncOptions) & PNP_ASYNC_ENUMERATION)) return FALSE;
+    if (InitSafeBootMode != 0) return FALSE;
+    return !(DeviceNode->Flags & DNF_ASYNC_ENUMERATION_NOT_SUPPORTED);
+}
+
+static
 VOID
 PiRestartInPlace(
     _In_ PDEVICE_NODE DeviceNode);
@@ -1541,6 +1562,7 @@ PiProcessStartDevice(
     _In_ PDEVICE_NODE DeviceNode,
     _In_ BOOLEAN Walk)
 {
+    IO_STATUS_BLOCK IoStatus;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1559,25 +1581,47 @@ PiProcessStartDevice(
 
     PiSetDevNodeState(DeviceNode, DeviceNodeStartPending);
 
-    if (PiDispatchStartDevice(DeviceNode, Walk, &Status)) PiCompleteStartDevice(DeviceNode, Status);
+    if (!PiAsyncStartAllowed(DeviceNode))
+    {
+        PiCompleteStartDevice(DeviceNode, PiIrpStartDevice(DeviceNode));
+        return;
+    }
+
+    if (PiDispatchDeviceRequest(DeviceNode, IRP_MN_START_DEVICE, Walk, &IoStatus))
+        PiCompleteStartDevice(DeviceNode, IoStatus.Status);
 }
 
-/* Every start dispatched while an action ran is finished before the action completes */
 static
 VOID
-PiProcessCompletedStarts(VOID)
+PiCompleteEnumeration(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ PIO_STATUS_BLOCK IoStatus);
+
+/* Every request dispatched while an action ran is finished before the action completes */
+static
+VOID
+PiProcessCompletedRequests(VOID)
 {
+    IO_STATUS_BLOCK IoStatus;
     PDEVICE_NODE DeviceNode;
-    NTSTATUS Status;
+    UCHAR MinorFunction;
     BOOLEAN Walk;
 
     PAGED_CODE();
 
-    while (PiHasDispatchedStarts())
+    while (PiHasDispatchedRequests())
     {
-        DeviceNode = PiWaitForCompletedStart(&Status, &Walk);
+        DeviceNode = PiWaitForCompletedRequest(&MinorFunction, &IoStatus, &Walk);
 
-        PiCompleteStartDevice(DeviceNode, Status);
+        if (MinorFunction == IRP_MN_START_DEVICE)
+        {
+            PiCompleteStartDevice(DeviceNode, IoStatus.Status);
+        }
+        else
+        {
+            ASSERT(MinorFunction == IRP_MN_QUERY_DEVICE_RELATIONS);
+            PiCompleteEnumeration(DeviceNode, &IoStatus);
+        }
 
         if (Walk) PiDevNodeStateMachine(DeviceNode);
     }
@@ -1804,10 +1848,35 @@ PiSaveReportedHardwareIds(
 
 static
 VOID
-PiProcessEnumeration(
-    _In_ PDEVICE_NODE DeviceNode)
+PiCompleteEnumeration(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ PIO_STATUS_BLOCK IoStatus)
 {
-    NTSTATUS Status;
+    NTSTATUS Status = IoStatus->Status;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode->State == DeviceNodeEnumeratePending);
+    ASSERT(DeviceNode->OverUsed1.PendingDeviceRelations == NULL);
+
+    if (NT_SUCCESS(Status))
+        DeviceNode->OverUsed1.PendingDeviceRelations = (PDEVICE_RELATIONS)IoStatus->Information;
+    Status = PnpSwDeviceAddChildren(DeviceNode, Status);
+
+    PiSetDevNodeState(DeviceNode, DeviceNodeEnumerateCompletion);
+
+    if (NT_SUCCESS(Status)) PiProcessNewChildren(DeviceNode);
+
+    PiSetDevNodeState(DeviceNode, DeviceNodeStarted);
+}
+
+/* Relations the bus holds pending are processed once it completes them; the walk goes on with the other devices */
+static
+VOID
+PiProcessEnumeration(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ BOOLEAN Walk)
+{
+    IO_STATUS_BLOCK IoStatus;
 
     PAGED_CODE();
 
@@ -1817,14 +1886,18 @@ PiProcessEnumeration(
 
     /* A bus invalidating its relations while they are being processed is asked again */
     PiClearDevNodeFlag(DeviceNode, DNF_REENUMERATE);
-    Status = PiIrpQueryDeviceRelations(DeviceNode, BusRelations);
-    Status = PnpSwDeviceAddChildren(DeviceNode, Status);
 
-    PiSetDevNodeState(DeviceNode, DeviceNodeEnumerateCompletion);
+    if (!PiAsyncEnumerationAllowed(DeviceNode))
+    {
+        IoStatus.Status = PiIrpQueryDeviceRelations(DeviceNode, BusRelations);
+        IoStatus.Information = (ULONG_PTR)DeviceNode->OverUsed1.PendingDeviceRelations;
+        DeviceNode->OverUsed1.PendingDeviceRelations = NULL;
+        PiCompleteEnumeration(DeviceNode, &IoStatus);
+        return;
+    }
 
-    if (NT_SUCCESS(Status)) PiProcessNewChildren(DeviceNode);
-
-    PiSetDevNodeState(DeviceNode, DeviceNodeStarted);
+    if (PiDispatchDeviceRequest(DeviceNode, IRP_MN_QUERY_DEVICE_RELATIONS, Walk, &IoStatus))
+        PiCompleteEnumeration(DeviceNode, &IoStatus);
 }
 
 /* A surprise-removed stack takes no new opens until its remove request (IRP_MN_SURPRISE_REMOVAL documentation) */
@@ -2059,6 +2132,7 @@ PiProcessRemoval(
     }
     ASSERT(DeviceNode->State != DeviceNodeDeleted);
     ASSERT(DeviceNode->State != DeviceNodeStartPending);
+    ASSERT(DeviceNode->State != DeviceNodeEnumeratePending);
 
     Gone = ParentRemoved || (DeviceNode->Flags & DNF_DEVICE_GONE);
     WasRemoved = (DeviceNode->State == DeviceNodeRemoved);
@@ -2144,13 +2218,14 @@ PiDevNodeStateMachine(
                 break;
 
             case DeviceNodeStartPending:
+            case DeviceNodeEnumeratePending:
                 break;
 
             case DeviceNodeStarted:
                 if (Node->Flags & DNF_REENUMERATE)
                 {
-                    PiProcessEnumeration(Node);
-                    Progress = TRUE;
+                    PiProcessEnumeration(Node, TRUE);
+                    Progress = (Node->State == DeviceNodeStarted);
                 }
                 break;
 
@@ -2172,6 +2247,7 @@ PiDevNodeStateMachine(
 
         /* Children whose subtrees were walked in parallel are done; the walk goes on with the next sibling */
         if (Node->Child != NULL && Node->State != DeviceNodeStartPending &&
+            Node->State != DeviceNodeEnumeratePending &&
             !(PnpEnableParallelEnum && PiProcessChildrenParallel(Node)))
         {
             Node = Node->Child;
@@ -2306,8 +2382,8 @@ PiRunDeviceAction(
         }
     }
 
-    PiProcessCompletedStarts();
-    ASSERT(!PiHasDispatchedStarts());
+    PiProcessCompletedRequests();
+    ASSERT(!PiHasDispatchedRequests());
 
     if (Request->CompletionStatus != NULL)
     {
