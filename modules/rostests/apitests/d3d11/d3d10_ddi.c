@@ -30,6 +30,16 @@ typedef struct MOCK_UMD_STATE
     UINT close_adapter_calls;
     UINT create_resource_calls;
     UINT destroy_resource_calls;
+    UINT open_resource_calls;
+    UINT allocate_resource_calls;
+    UINT deallocate_resource_calls;
+    HRESULT allocate_resource_hr;
+    HANDLE runtime_device;
+    D3D10DDI_HRTCORELAYER runtime_core;
+    PFND3D10DDI_SETERROR_CB set_error;
+    const D3DDDI_DEVICECALLBACKS *kt_callbacks;
+    HANDLE shared_runtime_resource;
+    HANDLE opened_runtime_resource;
     UINT last_resource_width;
     UINT last_resource_height;
     DXGI_FORMAT last_resource_format;
@@ -151,7 +161,7 @@ static SIZE_T APIENTRY MockCalcResource(D3D10DDI_HDEVICE h, const D3D10DDIARG_CR
 static VOID APIENTRY MockCreateResource(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATERESOURCE *args,
         D3D10DDI_HRESOURCE res, D3D10DDI_HRTRESOURCE rt)
 {
-    (void)h; (void)res; (void)rt;
+    (void)h; (void)res;
     g_mock.create_resource_calls++;
     if (args && args->pMipInfoList)
     {
@@ -160,12 +170,49 @@ static VOID APIENTRY MockCreateResource(D3D10DDI_HDEVICE h, const D3D10DDIARG_CR
     }
     if (args)
         g_mock.last_resource_format = args->Format;
+    if (args && (args->MiscFlags & D3D10_DDI_RESOURCE_MISC_SHARED) &&
+        g_mock.kt_callbacks && g_mock.kt_callbacks->pfnAllocateCb)
+    {
+        D3DDDI_ALLOCATIONINFO allocation = {0};
+        D3DDDICB_ALLOCATE allocate = {0};
+        allocate.hResource = rt.handle;
+        allocate.NumAllocations = 1;
+        allocate.pAllocationInfo = &allocation;
+        g_mock.allocate_resource_calls++;
+        g_mock.allocate_resource_hr = g_mock.kt_callbacks->pfnAllocateCb(g_mock.runtime_device, &allocate);
+        if (SUCCEEDED(g_mock.allocate_resource_hr))
+            g_mock.shared_runtime_resource = rt.handle;
+    }
 }
 
 static VOID APIENTRY MockDestroyResource(D3D10DDI_HDEVICE h, D3D10DDI_HRESOURCE res)
 {
     (void)h; (void)res;
     g_mock.destroy_resource_calls++;
+    if (g_mock.shared_runtime_resource && g_mock.kt_callbacks && g_mock.kt_callbacks->pfnDeallocateCb)
+    {
+        D3DDDICB_DEALLOCATE deallocate = {0};
+        deallocate.hResource = g_mock.shared_runtime_resource;
+        g_mock.deallocate_resource_calls++;
+        (void)g_mock.kt_callbacks->pfnDeallocateCb(g_mock.runtime_device, &deallocate);
+        g_mock.shared_runtime_resource = NULL;
+    }
+}
+
+static SIZE_T APIENTRY MockCalcOpenedResource(D3D10DDI_HDEVICE h, const D3D10DDIARG_OPENRESOURCE *args)
+{
+    (void)h; (void)args;
+    return 16;
+}
+
+static VOID APIENTRY MockOpenResource(D3D10DDI_HDEVICE h, const D3D10DDIARG_OPENRESOURCE *args,
+        D3D10DDI_HRESOURCE res, D3D10DDI_HRTRESOURCE rt)
+{
+    (void)h; (void)args; (void)res; (void)rt;
+    g_mock.open_resource_calls++;
+    g_mock.opened_runtime_resource = rt.handle;
+    if (g_mock.set_error)
+        g_mock.set_error(g_mock.runtime_core, E_OUTOFMEMORY);
 }
 
 static SIZE_T APIENTRY MockCalcSrv10(D3D10DDI_HDEVICE h, const D3D10DDIARG_CREATESHADERRESOURCEVIEW *args)
@@ -433,6 +480,10 @@ static HRESULT APIENTRY MockCreateDevice(D3D10DDI_HADAPTER adapter, D3D10DDIARG_
     if (!args) return E_INVALIDARG;
     g_mock.create_device_calls++;
     g_mock.create_device_interface = args->Interface;
+    g_mock.runtime_device = args->hRTDevice.handle;
+    g_mock.runtime_core = args->hRTCoreLayer;
+    g_mock.kt_callbacks = args->pKTCallbacks;
+    g_mock.set_error = args->pUMCallbacks ? args->pUMCallbacks->pfnSetErrorCb : NULL;
 
     if (args->Interface == D3D10_1_7_DDI_INTERFACE_VERSION
             || args->Interface == D3D10_1_x_DDI_INTERFACE_VERSION
@@ -457,6 +508,8 @@ static HRESULT APIENTRY MockCreateDevice(D3D10DDI_HADAPTER adapter, D3D10DDIARG_
         f->pfnCalcPrivateResourceSize = MockCalcResource;
         f->pfnCreateResource = MockCreateResource;
         f->pfnDestroyResource = MockDestroyResource;
+        f->pfnCalcPrivateOpenedResourceSize = MockCalcOpenedResource;
+        f->pfnOpenResource = MockOpenResource;
         f->pfnCalcPrivateShaderResourceViewSize = MockCalcSrv10_1;
         f->pfnCreateShaderResourceView = MockCreateSrv10_1;
         f->pfnDestroyShaderResourceView = MockDestroySrv;
@@ -507,6 +560,8 @@ static HRESULT APIENTRY MockCreateDevice(D3D10DDI_HADAPTER adapter, D3D10DDIARG_
         f->pfnCalcPrivateResourceSize = MockCalcResource;
         f->pfnCreateResource = MockCreateResource;
         f->pfnDestroyResource = MockDestroyResource;
+        f->pfnCalcPrivateOpenedResourceSize = MockCalcOpenedResource;
+        f->pfnOpenResource = MockOpenResource;
         f->pfnCalcPrivateShaderResourceViewSize = MockCalcSrv10;
         f->pfnCreateShaderResourceView = MockCreateSrv10;
         f->pfnDestroyShaderResourceView = MockDestroySrv;
@@ -816,6 +871,86 @@ static void test_ddi10_1_only_umd(HMODULE self_mod)
             g_mock.destroy_device_calls, g_mock.close_adapter_calls);
 }
 
+static void test_failed_open_resource_cleanup(HMODULE self_mod)
+{
+    static const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_10_0;
+    ID3D11Device *device = NULL;
+    ID3D11DeviceContext *ctx = NULL;
+    ID3D11Texture2D *texture = NULL;
+    ID3D11Texture2D *opened = NULL;
+    IDXGIResource *dxgi = NULL;
+    HANDLE share = NULL;
+    D3D_FEATURE_LEVEL fl = 0;
+    HRESULT hr;
+
+    ZeroMemory(&g_mock, sizeof(g_mock));
+    g_mock.advertise_10_1 = FALSE;
+    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_SOFTWARE, self_mod, 0,
+            &level, 1, D3D11_SDK_VERSION, &device, &fl, &ctx);
+    ok(SUCCEEDED(hr), "mock device creation failed: 0x%08lx\n", (ULONG)hr);
+    if (FAILED(hr))
+        return;
+
+    D3D11_TEXTURE2D_DESC desc = {0};
+    desc.Width = desc.Height = 1;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+    hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &texture);
+    ok(SUCCEEDED(hr), "shared texture creation failed: 0x%08lx\n", (ULONG)hr);
+    ok(SUCCEEDED(g_mock.allocate_resource_hr), "mock shared allocation failed: 0x%08lx\n", (ULONG)g_mock.allocate_resource_hr);
+    if (FAILED(hr) || FAILED(g_mock.allocate_resource_hr))
+        goto out;
+
+    hr = ID3D11Texture2D_QueryInterface(texture, &IID_IDXGIResource, (void **)&dxgi);
+    ok(SUCCEEDED(hr), "IDXGIResource query failed: 0x%08lx\n", (ULONG)hr);
+    if (SUCCEEDED(hr))
+        hr = IDXGIResource_GetSharedHandle(dxgi, &share);
+    ok(SUCCEEDED(hr) && share != NULL, "shared handle unavailable: hr=0x%08lx handle=%p\n", (ULONG)hr, share);
+    if (!share)
+        goto out;
+
+    opened = (ID3D11Texture2D *)(ULONG_PTR)0xdeadbeef;
+    hr = ID3D11Device_OpenSharedResource(device, share, &IID_ID3D11Texture2D, (void **)&opened);
+    ok(FAILED(hr), "forced OpenResource failure did not surface: 0x%08lx\n", (ULONG)hr);
+    ok(opened == NULL, "failed OpenSharedResource returned object %p\n", opened);
+    ok(g_mock.open_resource_calls == 1, "expected one UMD OpenResource call, got %u\n", g_mock.open_resource_calls);
+    if (opened)
+    {
+        ID3D11Texture2D_Release(opened);
+        opened = NULL;
+    }
+
+    ID3D11Texture2D_Release(texture);
+    texture = NULL;
+    if (dxgi)
+    {
+        IDXGIResource_Release(dxgi);
+        dxgi = NULL;
+    }
+
+    {
+        typedef HRESULT (WINAPI *GetHandles)(HANDLE, HANDLE, D3DKMT_HANDLE *, D3DKMT_HANDLE *);
+        HMODULE runtime = GetModuleHandleW(L"d3dumdrt.dll");
+        GetHandles get_handles = runtime ? (GetHandles)GetProcAddress(runtime, "D3DUmdRtGetResourceHandles") : NULL;
+        D3DKMT_HANDLE kernel_resource = 0;
+        HRESULT query_hr = E_NOTIMPL;
+        ok(get_handles != NULL, "D3DUmdRtGetResourceHandles unavailable\n");
+        if (get_handles)
+            query_hr = get_handles(g_mock.runtime_device, g_mock.opened_runtime_resource, &kernel_resource, NULL);
+        ok(FAILED(query_hr), "failed open runtime resource remained registered: 0x%08lx\n", (ULONG)query_hr);
+    }
+
+out:
+    if (opened) ID3D11Texture2D_Release(opened);
+    if (dxgi) IDXGIResource_Release(dxgi);
+    if (texture) ID3D11Texture2D_Release(texture);
+    if (ctx) ID3D11DeviceContext_Release(ctx);
+    if (device) ID3D11Device_Release(device);
+}
+
 START_TEST(d3d10_ddi)
 {
     HMODULE self_mod = GetModuleHandleW(NULL);
@@ -827,4 +962,5 @@ START_TEST(d3d10_ddi)
 
     test_ddi10_0_only_umd(self_mod);
     test_ddi10_1_only_umd(self_mod);
+    test_failed_open_resource_cleanup(self_mod);
 }
