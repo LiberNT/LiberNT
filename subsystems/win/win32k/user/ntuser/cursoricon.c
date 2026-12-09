@@ -528,7 +528,7 @@ BOOL UserSetCursorPos( INT x, INT y, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Ho
     PSYSTEM_CURSORINFO CurInfo;
     MSG Msg;
     RECTL rcClip;
-    POINT pt;
+    POINT pt, ptHook;
 
     if (!(DesktopWindow = UserGetInputDesktopWindow()))
     {
@@ -542,6 +542,9 @@ BOOL UserSetCursorPos( INT x, INT y, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Ho
         rcClip = DesktopWindow->rcClient;
     else
         rcClip = CurInfo->rcClip;
+
+    ptHook.x = x;
+    ptHook.y = y;
 
     if (x < rcClip.left)            x = rcClip.left;
     else if (x >= rcClip.right)     x = rcClip.right - 1;
@@ -560,7 +563,8 @@ BOOL UserSetCursorPos( INT x, INT y, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Ho
     /* 1. Generate a mouse move message, this sets the htEx and Track Window too */
     Msg.message = WM_MOUSEMOVE;
     Msg.wParam = UserGetMouseButtonsState();
-    Msg.lParam = MAKELPARAM(x, y);
+    /* the low-level hook reads its point from lParam: give it the unclipped one */
+    Msg.lParam = Hook ? MAKELPARAM(ptHook.x, ptHook.y) : MAKELPARAM(x, y);
     Msg.pt = pt;
     if (!co_MsqInsertMouseMessage(&Msg, flags, dwExtraInfo, Hook))
         return TRUE;

@@ -115,7 +115,7 @@ START_TEST(MouseLLNoMotion)
     SendMove(-5, 0, 0);
     ok_int(HookCount, 1);
     ok_int(HookMessages[0], WM_MOUSEMOVE);
-    ok(HookPoints[0].y == 100, "hook point (%ld,%ld)\n", HookPoints[0].x, HookPoints[0].y);
+    ok(HookPoints[0].x < 0 && HookPoints[0].y == 100, "hook point (%ld,%ld)\n", HookPoints[0].x, HookPoints[0].y);
     GetCursorPos(&Pos);
     ok(Pos.x == 0 && Pos.y == 100, "cursor at (%ld,%ld)\n", Pos.x, Pos.y);
 
