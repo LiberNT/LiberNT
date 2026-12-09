@@ -52,6 +52,7 @@ extern void func_misc_getpid(void);
 extern void func_misc_perror(void);
 extern void func_runtime_signal(void);
 extern void func_runtime_drive(void);
+extern void func_runtime_popen(void);
 extern void func_runtime_onexit(void);
 extern void func_runtime_initterm(void);
 extern void func_runtime_initterm_e(void);
@@ -409,6 +410,7 @@ const struct test winetest_testlist[] =
     { "misc_perror", func_misc_perror },
     { "runtime_signal", func_runtime_signal },
     { "runtime_drive", func_runtime_drive },
+    { "runtime_popen", func_runtime_popen },
     { "runtime_onexit", func_runtime_onexit },
     { "runtime_initterm", func_runtime_initterm },
     { "runtime_initterm_e", func_runtime_initterm_e },
