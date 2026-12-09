@@ -142,6 +142,7 @@ HRESULT WINAPI LntThemeOpenActiveStyle(DWORD Flags, HLNTSTYLE *Style);
 HRESULT WINAPI LntThemeGetActiveStyleColor(LNT_COLOR_SET Set, LNT_COLOR_ROLE Role, COLORREF *Color);
 VOID WINAPI LntThemeCloseStyle(HLNTSTYLE Style);
 HLNTCOLORS WINAPI LntThemeGetStyleColors(HLNTSTYLE Style);
+HRESULT WINAPI LntThemeGetStyleBlurBehind(HLNTSTYLE Style);
 HRESULT WINAPI LntThemeHasFrame(HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix);
 HRESULT WINAPI LntThemeGetFrameMargins(HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, DWORD Borders, UINT Dpi,
                                        PLNT_FRAME_MARGINS Margins);
