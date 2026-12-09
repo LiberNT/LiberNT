@@ -2248,6 +2248,40 @@ BOOL device_object_matches_semantic( const DIDEVICEINSTANCEW *instance, const DI
     }
 }
 
+#ifdef __REACTOS__
+static DWORD action_map_crc_update( DWORD crc, const BYTE *first, const BYTE *last )
+{
+    const BYTE *byte;
+    UINT bit;
+
+    assert( first <= last );
+    for (byte = last + 1; byte-- > first;)
+    {
+        crc ^= *byte;
+        for (bit = 0; bit < 8; bit++) crc = (crc & 1) ? (crc >> 1) ^ 0xedb88320 : crc >> 1;
+    }
+    return crc;
+}
+
+/* The checksum covers the map identity and the actions mapped to this device, each hashed backwards
+ * from the low byte of its last covered member. */
+static DWORD action_map_crc( const DIACTIONFORMATW *format, const GUID *device_guid )
+{
+    const DIACTIONW *action, *action_end = format->rgoAction + format->dwNumActions;
+    DWORD crc = format->dwNumActions;
+
+    crc = action_map_crc_update( crc, (const BYTE *)&format->guidActionMap, (const BYTE *)&format->dwBufferSize );
+    for (action = format->rgoAction; action < action_end; action++)
+    {
+        if (!IsEqualGUID( &action->guidInstance, device_guid )) continue;
+        if (!(action->dwHow & 0x3f)) continue;
+        if (action->dwFlags & DIA_APPNOMAP) continue;
+        crc = action_map_crc_update( crc, (const BYTE *)&action->guidInstance, (const BYTE *)&action->dwHow );
+    }
+    return crc;
+}
+
+#endif
 static HRESULT WINAPI dinput_device_BuildActionMap( IDirectInputDevice8W *iface, DIACTIONFORMATW *format,
                                                     const WCHAR *username, DWORD flags )
 {
@@ -2365,6 +2399,9 @@ static HRESULT WINAPI dinput_device_BuildActionMap( IDirectInputDevice8W *iface,
     for (i = 0; i < impl->device_format.dwNumObjs; ++i) if (mapped[i]) break;
     free( mapped );
 
+#ifdef __REACTOS__
+    format->dwCRC = action_map_crc( format, &impl->guid );
+#endif
     if (i == impl->device_format.dwNumObjs) return DI_NOEFFECT;
     return DI_OK;
 }
