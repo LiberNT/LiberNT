@@ -26,8 +26,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(quartz);
 
-static const WCHAR sink_id[] = L"I{A35FF56A-9FDA-11D0-8FDF-00C04FD9189D}";
-
 struct format
 {
     DWORD flags;
@@ -55,6 +53,7 @@ struct ddraw_stream
     IFilterGraph *graph;
 
     IPin *peer;
+    IMemInputPin *peer_meminput;
     BOOL using_private_allocator;
     AM_MEDIA_TYPE mt;
     struct format format;
@@ -633,6 +632,45 @@ static void set_mt_from_desc(AM_MEDIA_TYPE *mt, const DDSURFACEDESC *format, uns
     }
 }
 
+static PIN_DIRECTION ddraw_stream_direction(const struct ddraw_stream *stream)
+{
+    return stream->stream_type == STREAMTYPE_WRITE ? PINDIR_OUTPUT : PINDIR_INPUT;
+}
+
+static void ddraw_stream_get_pin_id(const struct ddraw_stream *stream, WCHAR *id)
+{
+    if (IsEqualGUID(&stream->purpose_id, &GUID_NULL))
+    {
+        id[0] = 0;
+        return;
+    }
+
+    id[0] = ddraw_stream_direction(stream) == PINDIR_OUTPUT ? 'O' : 'I';
+    StringFromGUID2(&stream->purpose_id, id + 1, CHARS_IN_GUID);
+}
+
+static void ddraw_stream_get_media_type(const struct ddraw_stream *stream, AM_MEDIA_TYPE *mt)
+{
+    DDSURFACEDESC desc = {sizeof(desc)};
+
+    desc.dwFlags = DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    desc.dwWidth = stream->format.width;
+    desc.dwHeight = stream->format.height;
+    if (stream->peer || (stream->format.flags & DDSD_PIXELFORMAT))
+    {
+        desc.ddpfPixelFormat = stream->format.pf;
+    }
+    else
+    {
+        desc.ddpfPixelFormat.dwSize = sizeof(desc.ddpfPixelFormat);
+        desc.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        desc.ddpfPixelFormat.dwRGBBitCount = 8;
+    }
+
+    /* FIXME: rows are not padded to a DWORD when width * bytes per pixel is not a multiple of 4. */
+    set_mt_from_desc(mt, &desc, desc.dwWidth * desc.ddpfPixelFormat.dwRGBBitCount / 8, NULL);
+}
+
 static HRESULT WINAPI ddrawstream_check_pixel_format(const DDSURFACEDESC *format)
 {
     if (!format)
@@ -1114,10 +1152,60 @@ static ULONG WINAPI ddraw_sink_Release(IPin *iface)
     return IAMMediaStream_Release(&stream->IAMMediaStream_iface);
 }
 
+static HRESULT WINAPI ddraw_sink_ReceiveConnection(IPin *iface, IPin *peer, const AM_MEDIA_TYPE *mt);
+static HRESULT WINAPI ddraw_sink_Disconnect(IPin *iface);
+
+static HRESULT ddraw_stream_connect_media_type(struct ddraw_stream *stream, IPin *peer, const AM_MEDIA_TYPE *mt)
+{
+    IMemInputPin *meminput;
+    HRESULT hr;
+
+    if (FAILED(hr = IPin_ReceiveConnection(peer, &stream->IPin_iface, mt)))
+        return hr;
+
+    if (FAILED(IPin_QueryInterface(peer, &IID_IMemInputPin, (void **)&meminput)))
+        return VFW_E_TYPE_NOT_ACCEPTED;
+
+    if (SUCCEEDED(hr = ddraw_sink_ReceiveConnection(&stream->IPin_iface, peer, mt))
+            && SUCCEEDED(hr = IMemInputPin_NotifyAllocator(meminput, &stream->IMemAllocator_iface, TRUE)))
+    {
+        EnterCriticalSection(&stream->cs);
+        stream->peer_meminput = meminput;
+        stream->using_private_allocator = TRUE;
+        LeaveCriticalSection(&stream->cs);
+        return hr;
+    }
+
+    IMemInputPin_Release(meminput);
+    ddraw_sink_Disconnect(&stream->IPin_iface);
+    return hr;
+}
+
 static HRESULT WINAPI ddraw_sink_Connect(IPin *iface, IPin *peer, const AM_MEDIA_TYPE *mt)
 {
-    WARN("iface %p, peer %p, mt %p, unexpected call!\n", iface, peer, mt);
-    return E_UNEXPECTED;
+    struct ddraw_stream *stream = impl_from_IPin(iface);
+    AM_MEDIA_TYPE stream_mt;
+    HRESULT hr;
+
+    TRACE("stream %p, peer %p, mt %p.\n", stream, peer, mt);
+
+    if (ddraw_stream_direction(stream) != PINDIR_OUTPUT)
+    {
+        /* TODO: connecting from a read or transform stream pin is not implemented. */
+        WARN("iface %p, peer %p, mt %p, unexpected call!\n", iface, peer, mt);
+        return E_UNEXPECTED;
+    }
+
+    if (mt)
+        return ddraw_stream_connect_media_type(stream, peer, mt);
+
+    EnterCriticalSection(&stream->cs);
+    ddraw_stream_get_media_type(stream, &stream_mt);
+    LeaveCriticalSection(&stream->cs);
+
+    hr = ddraw_stream_connect_media_type(stream, peer, &stream_mt);
+    FreeMediaType(&stream_mt);
+    return hr;
 }
 
 static HRESULT WINAPI ddraw_sink_ReceiveConnection(IPin *iface, IPin *peer, const AM_MEDIA_TYPE *mt)
@@ -1199,9 +1287,9 @@ static HRESULT WINAPI ddraw_sink_ReceiveConnection(IPin *iface, IPin *peer, cons
     }
 
     IPin_QueryDirection(peer, &dir);
-    if (dir != PINDIR_OUTPUT)
+    if (dir == ddraw_stream_direction(stream))
     {
-        WARN("Rejecting connection from input pin.\n");
+        WARN("Rejecting connection from a pin of the same direction.\n");
         LeaveCriticalSection(&stream->cs);
         return VFW_E_INVALID_DIRECTION;
     }
@@ -1252,6 +1340,9 @@ static HRESULT WINAPI ddraw_sink_Disconnect(IPin *iface)
 
     IPin_Release(stream->peer);
     stream->peer = NULL;
+    if (stream->peer_meminput)
+        IMemInputPin_Release(stream->peer_meminput);
+    stream->peer_meminput = NULL;
     FreeMediaType(&stream->mt);
     memset(&stream->mt, 0, sizeof(AM_MEDIA_TYPE));
 
@@ -1317,27 +1408,31 @@ static HRESULT WINAPI ddraw_sink_QueryPinInfo(IPin *iface, PIN_INFO *info)
     TRACE("stream %p, info %p.\n", stream, info);
 
     IBaseFilter_AddRef(info->pFilter = (IBaseFilter *)stream->filter);
-    info->dir = PINDIR_INPUT;
-    wcscpy(info->achName, sink_id);
+    info->dir = ddraw_stream_direction(stream);
+    ddraw_stream_get_pin_id(stream, info->achName);
 
     return S_OK;
 }
 
 static HRESULT WINAPI ddraw_sink_QueryDirection(IPin *iface, PIN_DIRECTION *dir)
 {
+    struct ddraw_stream *stream = impl_from_IPin(iface);
+
     TRACE("iface %p, dir %p.\n", iface, dir);
-    *dir = PINDIR_INPUT;
+    *dir = ddraw_stream_direction(stream);
     return S_OK;
 }
 
 static HRESULT WINAPI ddraw_sink_QueryId(IPin *iface, WCHAR **id)
 {
+    struct ddraw_stream *stream = impl_from_IPin(iface);
+
     TRACE("iface %p, id %p.\n", iface, id);
 
-    if (!(*id = CoTaskMemAlloc(sizeof(sink_id))))
+    if (!(*id = CoTaskMemAlloc(MAX_PIN_NAME * sizeof(WCHAR))))
         return E_OUTOFMEMORY;
 
-    wcscpy(*id, sink_id);
+    ddraw_stream_get_pin_id(stream, *id);
 
     return S_OK;
 }
