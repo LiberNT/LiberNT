@@ -14,6 +14,7 @@
 /* GLOBALS ********************************************************************/
 
 LIST_ENTRY IopDeviceInterfaceListHead;
+PDEVICE_NODE IopDeviceNodeAddingDrivers;
 KGUARDED_MUTEX IopDeviceInterfaceLock;
 KMUTEX IopInterfaceLinkedLock;
 
@@ -385,8 +386,10 @@ IopIsDeviceStarting(
 {
     switch (DeviceNode->State)
     {
+        /* A node without drivers is starting only while its drivers are added; one that has none links at once */
         case DeviceNodeUninitialized:
         case DeviceNodeInitialized:
+            return ReadPointerAcquire((PVOID *)&IopDeviceNodeAddingDrivers) == DeviceNode;
         case DeviceNodeDriversAdded:
         case DeviceNodeResourcesAssigned:
         case DeviceNodeStartPending:

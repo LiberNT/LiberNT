@@ -994,6 +994,7 @@ PiAttachDeviceDrivers(
 {
     PDRIVER_ADD_DEVICE AddDevice;
     PI_DRIVER_LIST List;
+    PVOID Previous;
     NTSTATUS AddStatus;
     NTSTATUS Status;
     ULONG ConfigFlags;
@@ -1064,6 +1065,8 @@ PiAttachDeviceDrivers(
     /* A bus filter may already hold a PDO filter here; a failed stack of the device's own drivers was removed */
     ASSERT(!NT_SUCCESS(Status) || !PiStackHoldsListedDriver(DeviceNode->PhysicalDeviceObject, &List));
 
+    Previous = InterlockedExchangePointer((PVOID *)&IopDeviceNodeAddingDrivers, DeviceNode);
+    ASSERT(Previous == NULL);
     for (Index = 0; NT_SUCCESS(Status) && Index < List.Count; Index++)
     {
         AddDevice = IoGetDrvObjExtension(List.Drivers[Index])->AddDevice;
@@ -1076,6 +1079,8 @@ PiAttachDeviceDrivers(
             Status = AddStatus;
         }
     }
+    Previous = InterlockedExchangePointer((PVOID *)&IopDeviceNodeAddingDrivers, NULL);
+    ASSERT(Previous == DeviceNode);
 
     PiDriverListFree(&List);
 

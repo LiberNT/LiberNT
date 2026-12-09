@@ -517,6 +517,7 @@ USHORT IopGetBusTypeGuidIndex(_In_ LPGUID BusTypeGuid);
 
 extern LIST_ENTRY IopDeviceInterfaceListHead;
 extern KGUARDED_MUTEX IopDeviceInterfaceLock;
+extern PDEVICE_NODE IopDeviceNodeAddingDrivers;
 extern KMUTEX IopInterfaceLinkedLock;
 
 NTSTATUS IopOpenInterfaceClassKey(_In_ CONST GUID *ClassGuid,
