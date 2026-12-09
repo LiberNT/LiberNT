@@ -6282,6 +6282,27 @@ PdoDelete(
 
 /*** PUBLIC ******************************************************************/
 
+VOID
+PdoDeleteForParentRemoval(
+    _In_ PPCI_DEVICE Device)
+{
+    PPDO_DEVICE_EXTENSION DeviceExtension;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+
+    if (Device->Pdo == NULL)
+    {
+        ExFreePoolWithTag(Device, TAG_PCI);
+        return;
+    }
+
+    DeviceExtension = (PPDO_DEVICE_EXTENSION)Device->Pdo->DeviceExtension;
+    ASSERT(DeviceExtension->PciDevice == Device);
+    ASSERT(!DeviceExtension->Started);
+    PdoDelete(DeviceExtension);
+}
+
 NTSTATUS
 PdoPnpControl(
     PDEVICE_OBJECT DeviceObject,

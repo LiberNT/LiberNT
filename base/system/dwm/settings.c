@@ -40,6 +40,7 @@ LONG
 DwmSettingsRead(DWORD *Effects)
 {
     ANIMATIONINFO Animation = {sizeof(Animation)};
+    DWORD Transparency, Size = sizeof(Transparency);
     HKEY Key;
     LONG Error;
     UINT Index;
@@ -49,6 +50,11 @@ DwmSettingsRead(DWORD *Effects)
         return ERROR_READ_FAULT;
     if (!Animation.iMinAnimate)
         *Effects &= ~DWM_EFFECT_ANIMATIONS;
+    if (RegGetValueW(HKEY_CURRENT_USER, DWM_PERSONALIZE_KEY, L"EnableTransparency", RRF_RT_REG_DWORD,
+                     NULL, &Transparency, &Size) == ERROR_SUCCESS && Transparency == 0)
+    {
+        *Effects &= ~(DWM_EFFECT_BLUR | DWM_EFFECT_ACRYLIC);
+    }
 
     Error = RegOpenKeyExW(HKEY_CURRENT_USER, DWM_SETTINGS_KEY, 0, KEY_QUERY_VALUE, &Key);
     if (Error == ERROR_FILE_NOT_FOUND)
@@ -149,7 +155,8 @@ DwmSettingsCreateWindow(HINSTANCE Instance, DWM_SETTINGS *Settings)
     Class.lpszClassName = DWM_SETTINGS_CLASS;
     if (!RegisterClassW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return NULL;
-    return CreateWindowExW(0, DWM_SETTINGS_CLASS, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, Instance, Settings);
+    return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, DWM_SETTINGS_CLASS, NULL, WS_POPUP,
+                           0, 0, 0, 0, NULL, NULL, Instance, Settings);
 }
 
 void

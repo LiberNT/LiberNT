@@ -133,6 +133,13 @@ DwmApplyResizeBorders(PDWM_WIN Window, PRECTL BlurRects, ULONG BlurRectTotal)
     if (Left < 0 || Right < 0 || Bottom < 0 || (Left == 0 && Right == 0 && Bottom == 0) ||
         Window->cx <= Left + Right || Window->cy <= Bottom)
         return;
+    if (Window->ChromeFlags & DWM_CHROME_KEEP_RESIZE_BORDERS)
+    {
+        Window->ResizeBorderLeft = Left;
+        Window->ResizeBorderRight = Right;
+        Window->ResizeBorderBottom = Bottom;
+        return;
+    }
     if (Window->AnimFlags != 0)
     {
         LONG AnimLeft = (LONG)((LONGLONG)Left * Window->AnimCx / Window->cx);
