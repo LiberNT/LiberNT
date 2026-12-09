@@ -367,7 +367,7 @@ ShellPlasmaChildChanged(HWND hwnd, SHELL_PLASMA_CHILD *Child, BOOL bCaretMoved)
         Child->bCaret = TRUE;
         SetTimer(hwnd, SHELL_PLASMA_CARET_TIMER, GetCaretBlinkTime(), NULL);
     }
-    InvalidateRect(Child->hwndHost, NULL, FALSE);
+    RedrawWindow(Child->hwndHost, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN);
 }
 
 static LRESULT CALLBACK
@@ -382,13 +382,13 @@ ShellPlasmaChildProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PT
         case WM_PAINT:
             BeginPaint(hwnd, &ps);
             EndPaint(hwnd, &ps);
-            InvalidateRect(Child->hwndHost, NULL, FALSE);
+            RedrawWindow(Child->hwndHost, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN);
             return 0;
         case WM_TIMER:
             if (wParam != SHELL_PLASMA_CARET_TIMER)
                 break;
             Child->bCaret = !Child->bCaret;
-            InvalidateRect(Child->hwndHost, NULL, FALSE);
+            RedrawWindow(Child->hwndHost, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN);
             return 0;
         case WM_NCDESTROY:
             KillTimer(hwnd, SHELL_PLASMA_CARET_TIMER);
@@ -406,7 +406,7 @@ ShellPlasmaChildProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, UINT_PT
         case WM_KILLFOCUS:
             KillTimer(hwnd, SHELL_PLASMA_CARET_TIMER);
             Child->bCaret = FALSE;
-            InvalidateRect(Child->hwndHost, NULL, FALSE);
+            RedrawWindow(Child->hwndHost, NULL, NULL, RDW_INVALIDATE | RDW_NOCHILDREN);
             break;
         case WM_MOUSEMOVE:
             if (wParam & MK_LBUTTON)

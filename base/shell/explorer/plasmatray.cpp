@@ -56,7 +56,7 @@ static const PTITEM g_PtItems[] = {
 C_ASSERT(PLASMA_TRAY_NOTIFICATIONS == 0 && PLASMA_TRAY_AUDIO == 1 && PLASMA_TRAY_BLUETOOTH == 2 &&
          PLASMA_TRAY_NETWORKS == 3 && PLASMA_TRAY_POWER == 4 && _countof(g_PtItems) == 5);
 
-typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED> CPlasmaTrayTraits;
+typedef CWinTraits<WS_POPUP | WS_CLIPCHILDREN, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED> CPlasmaTrayTraits;
 
 class CPlasmaTrayWnd : public CWindowImpl<CPlasmaTrayWnd, CWindow, CPlasmaTrayTraits>,
                        public CPlasmaPainter,
