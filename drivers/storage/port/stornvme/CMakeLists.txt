@@ -2,6 +2,7 @@ list(APPEND SOURCE
     core.c
     pci.c
     power.c
+    proto.c
     queue.c
     scsi.c)
 

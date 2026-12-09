@@ -67,7 +67,6 @@ NvmeGetNamespace(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Sr
     return Namespace->Ready ? Namespace : NULL;
 }
 
-static
 ULONGLONG
 NvmeSrbExtensionPhysical(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_SRB_EXTENSION SrbExtension)
 {
@@ -928,6 +927,12 @@ NvmeHwStartIo(_In_ PVOID DeviceExtension, _In_ PSCSI_REQUEST_BLOCK Srb)
 {
     PNVME_DEVICE_EXTENSION Device = (PNVME_DEVICE_EXTENSION)DeviceExtension;
     PNVME_NAMESPACE Namespace;
+
+    if (Srb->Function == SRB_FUNCTION_PROTOCOL_COMMAND)
+    {
+        NvmeHandleProtocolCommand(Device, Srb);
+        return TRUE;
+    }
 
     if (Srb->Function != SRB_FUNCTION_EXECUTE_SCSI)
     {
