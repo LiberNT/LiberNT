@@ -281,39 +281,39 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_WINDOW_NC_SHADOW 0x80000000u
 
 /* Private window properties shared by UXTheme, win32k and the compositor. */
-#define DWM_PROP_SYSTEM_BACKDROP_TYPE L"ReactOS.Dwm.SystemBackdropType"
-#define DWM_PROP_UXTHEME_BACKDROP_TYPE L"ReactOS.Dwm.UxthemeBackdropType"
-#define DWM_PROP_BACKDROP_OPACITY     L"ReactOS.Dwm.BackdropOpacity"
-#define DWM_PROP_BACKDROP_COLOR       L"ReactOS.Dwm.BackdropColor"
-#define DWM_PROP_BACKDROP_COLORIZATION L"ReactOS.Dwm.BackdropColorization"
-#define DWM_PROP_BACKDROP_REGION      L"ReactOS.Dwm.BackdropRegion"
-#define DWM_PROP_CONTENT_BACKDROP     L"ReactOS.Dwm.ContentBackdrop"
-#define DWM_PROP_BORDER_COLOR         L"ReactOS.Dwm.BorderColor"
-#define DWM_PROP_CAPTION_COLOR        L"ReactOS.Dwm.CaptionColor"
-#define DWM_PROP_TEXT_COLOR           L"ReactOS.Dwm.TextColor"
-#define DWM_PROP_MICA_EFFECT          L"ReactOS.Dwm.MicaEffect"
-#define DWM_PROP_NC_RTL_LAYOUT        L"ReactOS.Dwm.NcRtlLayout"
-#define DWM_PROP_BACKDROP_NC_EXTEND   L"ReactOS.Dwm.BackdropNcExtend"
-#define DWM_PROP_BACKDROP_NC_EXTEND_LEFT L"ReactOS.Dwm.BackdropNcExtendLeft"
-#define DWM_PROP_BACKDROP_NC_EXTEND_RIGHT L"ReactOS.Dwm.BackdropNcExtendRight"
-#define DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM L"ReactOS.Dwm.BackdropNcExtendBottom"
-#define DWM_PROP_FRAME_ALPHA          L"ReactOS.Dwm.FrameAlpha"
-#define DWM_PROP_CAPTION_CLOSE        L"ReactOS.Dwm.CaptionClose"
-#define DWM_PROP_CAPTION_MAXIMIZE     L"ReactOS.Dwm.CaptionMaximize"
-#define DWM_PROP_CAPTION_MINIMIZE     L"ReactOS.Dwm.CaptionMinimize"
-#define DWM_PROP_CAPTION_ROW          L"ReactOS.Dwm.CaptionRow"
-#define DWM_PROP_CAPTION_STATE        L"ReactOS.Dwm.CaptionState"
+#define DWM_PROP_SYSTEM_BACKDROP_TYPE L"LiberNT.Dwm.SystemBackdropType"
+#define DWM_PROP_UXTHEME_BACKDROP_TYPE L"LiberNT.Dwm.UxthemeBackdropType"
+#define DWM_PROP_BACKDROP_OPACITY     L"LiberNT.Dwm.BackdropOpacity"
+#define DWM_PROP_BACKDROP_COLOR       L"LiberNT.Dwm.BackdropColor"
+#define DWM_PROP_BACKDROP_COLORIZATION L"LiberNT.Dwm.BackdropColorization"
+#define DWM_PROP_BACKDROP_REGION      L"LiberNT.Dwm.BackdropRegion"
+#define DWM_PROP_CONTENT_BACKDROP     L"LiberNT.Dwm.ContentBackdrop"
+#define DWM_PROP_BORDER_COLOR         L"LiberNT.Dwm.BorderColor"
+#define DWM_PROP_CAPTION_COLOR        L"LiberNT.Dwm.CaptionColor"
+#define DWM_PROP_TEXT_COLOR           L"LiberNT.Dwm.TextColor"
+#define DWM_PROP_MICA_EFFECT          L"LiberNT.Dwm.MicaEffect"
+#define DWM_PROP_NC_RTL_LAYOUT        L"LiberNT.Dwm.NcRtlLayout"
+#define DWM_PROP_BACKDROP_NC_EXTEND   L"LiberNT.Dwm.BackdropNcExtend"
+#define DWM_PROP_BACKDROP_NC_EXTEND_LEFT L"LiberNT.Dwm.BackdropNcExtendLeft"
+#define DWM_PROP_BACKDROP_NC_EXTEND_RIGHT L"LiberNT.Dwm.BackdropNcExtendRight"
+#define DWM_PROP_BACKDROP_NC_EXTEND_BOTTOM L"LiberNT.Dwm.BackdropNcExtendBottom"
+#define DWM_PROP_FRAME_ALPHA          L"LiberNT.Dwm.FrameAlpha"
+#define DWM_PROP_CAPTION_CLOSE        L"LiberNT.Dwm.CaptionClose"
+#define DWM_PROP_CAPTION_MAXIMIZE     L"LiberNT.Dwm.CaptionMaximize"
+#define DWM_PROP_CAPTION_MINIMIZE     L"LiberNT.Dwm.CaptionMinimize"
+#define DWM_PROP_CAPTION_ROW          L"LiberNT.Dwm.CaptionRow"
+#define DWM_PROP_CAPTION_STATE        L"LiberNT.Dwm.CaptionState"
 #define DWM_CAPTION_PACK(Low, High) \
     ((((ULONG)(Low)) & 0xFFFFu) | ((((ULONG)(High)) & 0xFFFFu) << 16))
-#define DWM_PROP_SHEET_OF_GLASS       L"ReactOS.Dwm.SheetOfGlass"
-#define DWM_PROP_FRAME_EXTEND_TOP     L"ReactOS.Dwm.FrameExtendTop"
-#define DWM_PROP_CORNER_RADIUS        L"ReactOS.Dwm.CornerRadius"
-#define DWM_PROP_WINDOW_CORNER_PREFERENCE L"ReactOS.Dwm.WindowCornerPreference"
-#define DWM_PROP_THEMED_FRAME         L"ReactOS.Dwm.ThemedFrame"
-#define DWM_PROP_NC_RENDERING_POLICY  L"ReactOS.Dwm.NcRenderingPolicy"
-#define DWM_PROP_TRANSITION           L"ReactOS.Dwm.Transition"
-#define DWM_PROP_TRANSITION_FROM_LT   L"ReactOS.Dwm.TransitionFromLT"
-#define DWM_PROP_TRANSITION_FROM_RB   L"ReactOS.Dwm.TransitionFromRB"
+#define DWM_PROP_SHEET_OF_GLASS       L"LiberNT.Dwm.SheetOfGlass"
+#define DWM_PROP_FRAME_EXTEND_TOP     L"LiberNT.Dwm.FrameExtendTop"
+#define DWM_PROP_CORNER_RADIUS        L"LiberNT.Dwm.CornerRadius"
+#define DWM_PROP_WINDOW_CORNER_PREFERENCE L"LiberNT.Dwm.WindowCornerPreference"
+#define DWM_PROP_THEMED_FRAME         L"LiberNT.Dwm.ThemedFrame"
+#define DWM_PROP_NC_RENDERING_POLICY  L"LiberNT.Dwm.NcRenderingPolicy"
+#define DWM_PROP_TRANSITION           L"LiberNT.Dwm.Transition"
+#define DWM_PROP_TRANSITION_FROM_LT   L"LiberNT.Dwm.TransitionFromLT"
+#define DWM_PROP_TRANSITION_FROM_RB   L"LiberNT.Dwm.TransitionFromRB"
 #define DWM_TRANSITION_UNIT_MS        5u
 #define DWM_TRANSITION_PACK(Seq, FromAlpha, ToAlpha, Ms) \
     ((((ULONG)(Seq) & 0xFFu) << 24) | \
@@ -322,7 +322,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_TRANSITION_POINT(x, y) \
     ((((ULONG)((LONG)(x) + 0x8000)) & 0xFFFFu) | \
      ((((ULONG)((LONG)(y) + 0x8000)) & 0xFFFFu) << 16))
-#define DWM_PROP_GPU_OUTPUT           L"ReactOS.Dwm.GpuOutput"
+#define DWM_PROP_GPU_OUTPUT           L"LiberNT.Dwm.GpuOutput"
 
 /* Values intentionally match DWM_SYSTEMBACKDROP_TYPE in dwmapi.h. */
 #define DWM_BACKDROP_NONE       1u

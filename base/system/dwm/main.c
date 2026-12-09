@@ -132,7 +132,7 @@ DwmNotificationWindowProc(HWND Window, UINT Message, WPARAM WParam,
 static HWND
 DwmCreateNotificationWindow(HINSTANCE Instance, DWM_APP_HOST *Host)
 {
-    static const WCHAR ClassName[] = L"ReactOS.Dwm.Notification";
+    static const WCHAR ClassName[] = L"LiberNT.Dwm.Notification";
     WNDCLASSEXW Class;
 
     ZeroMemory(&Class, sizeof(Class));
