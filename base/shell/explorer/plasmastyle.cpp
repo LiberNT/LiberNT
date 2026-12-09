@@ -492,6 +492,14 @@ ShellPlasmaPanelEdge(HWND hwndPanel)
     return (Rect.left + Rect.right) / 2 > (Monitor.rcMonitor.left + Monitor.rcMonitor.right) / 2 ? ABE_RIGHT : ABE_LEFT;
 }
 
+BOOL
+ShellPlasmaAnimations(VOID)
+{
+    BOOL bAnimate = TRUE;
+
+    return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &bAnimate, 0) || bAnimate;
+}
+
 double
 ShellPlasmaSlideValue(ULONGLONG Elapsed, BOOL bOut)
 {
@@ -622,7 +630,7 @@ VOID
 ShellPlasmaSlideOutLayered(HBITMAP hbmComposed, HLNTSTYLE Style, UINT Dpi, DWORD Borders, HWND hwndPanel,
                            UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen)
 {
-    CPlasmaGhost *pGhost = new CPlasmaGhost();
+    CPlasmaGhost *pGhost = ShellPlasmaAnimations() ? new CPlasmaGhost() : NULL;
     RECT rc = { ptFinal.x, ptFinal.y, ptFinal.x + Size.cx, ptFinal.y + Size.cy };
 
     if (!pGhost)
