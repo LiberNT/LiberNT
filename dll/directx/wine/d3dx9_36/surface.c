@@ -815,12 +815,6 @@ HRESULT WINAPI D3DXSaveSurfaceToFileInMemory(ID3DXBuffer **dst_buffer, D3DXIMAGE
     if (is_unknown_format(src_fmt_desc))
         return E_NOTIMPL;
 
-    if (!src_palette && is_index_format(src_fmt_desc))
-    {
-        FIXME("Default palette unimplemented.\n");
-        return E_NOTIMPL;
-    }
-
     if (src_rect)
     {
         if (src_rect->left > src_rect->right || src_rect->right > src_surface_desc.Width

@@ -781,27 +781,51 @@ static const enum d3dx_pixel_format_id bmp_save_pixel_formats[] =
     D3DX_PIXEL_FORMAT_P8_UINT,
 };
 
-static const enum d3dx_pixel_format_id unimplemented_bmp_save_pixel_formats[] =
+struct d3dx_bmp_layout
 {
-    D3DX_PIXEL_FORMAT_A8_UNORM,
-    D3DX_PIXEL_FORMAT_P8_UINT_A8_UNORM,
-    D3DX_PIXEL_FORMAT_L8A8_UNORM,
-    D3DX_PIXEL_FORMAT_L16_UNORM,
-    D3DX_PIXEL_FORMAT_B2G3R3_UNORM,
-    D3DX_PIXEL_FORMAT_R16_FLOAT,
-    D3DX_PIXEL_FORMAT_R16G16_FLOAT,
-    D3DX_PIXEL_FORMAT_R16G16_UNORM,
-    D3DX_PIXEL_FORMAT_R32_FLOAT,
-    D3DX_PIXEL_FORMAT_R32G32_FLOAT,
-    D3DX_PIXEL_FORMAT_B4G4R4X4_UNORM,
-    D3DX_PIXEL_FORMAT_B4G4R4A4_UNORM,
-    D3DX_PIXEL_FORMAT_B2G3R3A8_UNORM,
-    D3DX_PIXEL_FORMAT_B5G5R5A1_UNORM,
-    D3DX_PIXEL_FORMAT_R8G8B8X8_UNORM,
-    D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM,
-    D3DX_PIXEL_FORMAT_B10G10R10A2_UNORM,
-    D3DX_PIXEL_FORMAT_R10G10B10A2_UNORM,
+    enum d3dx_pixel_format_id format;
+    uint32_t header_size;
+    uint16_t bit_count;
+    uint32_t compression;
+    uint32_t masks[4];
 };
+
+/* Masks are red, green, blue, alpha. */
+static const struct d3dx_bmp_layout d3dx_bmp_layouts[] =
+{
+    { D3DX_PIXEL_FORMAT_B8G8R8_UNORM,       40, 24, BI_RGB },
+    { D3DX_PIXEL_FORMAT_B8G8R8A8_UNORM,     40, 32, BI_RGB },
+    { D3DX_PIXEL_FORMAT_B8G8R8X8_UNORM,     40, 32, BI_RGB },
+    { D3DX_PIXEL_FORMAT_B5G6R5_UNORM,       52, 16, BI_BITFIELDS, { 0xf800, 0x07e0, 0x001f, 0 } },
+    { D3DX_PIXEL_FORMAT_B5G5R5X1_UNORM,     40, 16, BI_RGB },
+    { D3DX_PIXEL_FORMAT_B5G5R5A1_UNORM,     56, 16, BI_BITFIELDS, { 0x7c00, 0x03e0, 0x001f, 0x8000 } },
+    { D3DX_PIXEL_FORMAT_B4G4R4A4_UNORM,     56, 16, BI_BITFIELDS, { 0x0f00, 0x00f0, 0x000f, 0xf000 } },
+    { D3DX_PIXEL_FORMAT_B2G3R3_UNORM,       40,  8, BI_RGB },
+    { D3DX_PIXEL_FORMAT_B2G3R3A8_UNORM,     56, 16, BI_BITFIELDS, { 0x00e0, 0x001c, 0x0003, 0xff00 } },
+    { D3DX_PIXEL_FORMAT_B4G4R4X4_UNORM,     52, 16, BI_BITFIELDS, { 0x0f00, 0x00f0, 0x000f, 0 } },
+    { D3DX_PIXEL_FORMAT_R10G10B10A2_UNORM,  56, 32, BI_BITFIELDS, { 0x000003ff, 0x000ffc00, 0x3ff00000, 0xc0000000 } },
+    { D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM,     56, 32, BI_BITFIELDS, { 0x000000ff, 0x0000ff00, 0x00ff0000, 0xff000000 } },
+    { D3DX_PIXEL_FORMAT_R8G8B8X8_UNORM,     52, 32, BI_BITFIELDS, { 0x000000ff, 0x0000ff00, 0x00ff0000, 0 } },
+    { D3DX_PIXEL_FORMAT_R16G16_UNORM,       52, 32, BI_BITFIELDS, { 0x0000ffff, 0xffff0000, 0, 0 } },
+    { D3DX_PIXEL_FORMAT_B10G10R10A2_UNORM,  56, 32, BI_BITFIELDS, { 0x3ff00000, 0x000ffc00, 0x000003ff, 0xc0000000 } },
+    { D3DX_PIXEL_FORMAT_P8_UINT,            40,  8, BI_RGB },
+    { D3DX_PIXEL_FORMAT_P8_UINT_A8_UNORM,   40,  8, BI_RGB },
+    { D3DX_PIXEL_FORMAT_L8_UNORM,           40,  8, BI_RGB },
+    { D3DX_PIXEL_FORMAT_L8A8_UNORM,         56, 16, BI_BITFIELDS, { 0x00ff, 0x00ff, 0x00ff, 0xff00 } },
+    { D3DX_PIXEL_FORMAT_L16_UNORM,          52, 16, BI_BITFIELDS, { 0xffff, 0xffff, 0xffff, 0 } },
+};
+
+static const struct d3dx_bmp_layout *d3dx_bmp_layout_from_format(enum d3dx_pixel_format_id format)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(d3dx_bmp_layouts); ++i)
+    {
+        if (d3dx_bmp_layouts[i].format == format)
+            return &d3dx_bmp_layouts[i];
+    }
+    return NULL;
+}
 
 static enum d3dx_pixel_format_id d3dx_get_closest_d3dx_pixel_format_id(const enum d3dx_pixel_format_id *format_ids,
         uint32_t format_ids_size, enum d3dx_pixel_format_id format_id)
@@ -881,6 +905,302 @@ static enum d3dx_pixel_format_id d3dx_get_closest_d3dx_pixel_format_id(const enu
     }
 
     return (bestfmt) ? bestfmt->format : D3DX_PIXEL_FORMAT_COUNT;
+}
+
+static float d3dx_clamp_unorm(float value)
+{
+    return value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+}
+
+/* Each 32-bit block holds two pixels as two 16-bit words; luma or green is at
+ * luma_shift in each word and the shared chroma or red and blue at chroma_shift. */
+static HRESULT d3dx_pixels_unpack_packed(const struct d3dx_pixels *pixels, const struct pixel_format_desc *desc,
+        void **out_memory, uint32_t *out_row_pitch, uint32_t *out_slice_pitch, const struct pixel_format_desc **out_desc)
+{
+    const struct volume *size = &pixels->size;
+    uint32_t x, y, z, row_pitch, slice_pitch;
+    unsigned int luma_shift, chroma_shift;
+    float *unpacked;
+    BOOL yuv;
+
+    switch (desc->format)
+    {
+        case D3DX_PIXEL_FORMAT_YUY2:
+        case D3DX_PIXEL_FORMAT_R8G8_B8G8_UNORM:
+            luma_shift = 0;
+            chroma_shift = 8;
+            break;
+
+        case D3DX_PIXEL_FORMAT_UYVY:
+        case D3DX_PIXEL_FORMAT_G8R8_G8B8_UNORM:
+            luma_shift = 8;
+            chroma_shift = 0;
+            break;
+
+        default:
+            FIXME("Unexpected format %u.\n", desc->format);
+            return E_NOTIMPL;
+    }
+    yuv = desc->format == D3DX_PIXEL_FORMAT_YUY2 || desc->format == D3DX_PIXEL_FORMAT_UYVY;
+
+    *out_desc = get_d3dx_pixel_format_info(D3DX_PIXEL_FORMAT_R32G32B32A32_FLOAT);
+    if ((uint64_t)size->width * (*out_desc)->bytes_per_pixel * size->height * size->depth > UINT_MAX)
+        return E_OUTOFMEMORY;
+    row_pitch = size->width * (*out_desc)->bytes_per_pixel;
+    slice_pitch = row_pitch * size->height;
+    if (!(unpacked = malloc((size_t)slice_pitch * size->depth)))
+        return E_OUTOFMEMORY;
+
+    for (z = 0; z < size->depth; ++z)
+    {
+        for (y = 0; y < size->height; ++y)
+        {
+            const uint8_t *row = (const uint8_t *)pixels->data + (size_t)z * pixels->slice_pitch
+                    + (size_t)y * pixels->row_pitch;
+            float *dst = (float *)((uint8_t *)unpacked + (size_t)z * slice_pitch + (size_t)y * row_pitch);
+
+            for (x = 0; x < size->width; ++x, dst += 4)
+            {
+                const uint8_t *block = row + (x / 2) * desc->block_byte_count;
+                const uint16_t word0 = block[0] | (block[1] << 8), word1 = block[2] | (block[3] << 8);
+                const unsigned int luma = (((x & 1) ? word1 : word0) >> luma_shift) & 0xff;
+                const unsigned int chroma0 = (word0 >> chroma_shift) & 0xff;
+                const unsigned int chroma1 = (word1 >> chroma_shift) & 0xff;
+
+                if (yuv)
+                {
+                    const float l = ((float)luma - 16.0f) * 0.00456621f;
+                    const float u = (float)chroma0 - 128.0f, v = (float)chroma1 - 128.0f;
+
+                    dst[0] = d3dx_clamp_unorm(l + v * 0.00625893f);
+                    dst[1] = d3dx_clamp_unorm(l - u * 0.00153632f - v * 0.00318811f);
+                    dst[2] = d3dx_clamp_unorm(l + u * 0.00791071f);
+                }
+                else
+                {
+                    dst[0] = chroma0 / 255.0f;
+                    dst[1] = luma / 255.0f;
+                    dst[2] = chroma1 / 255.0f;
+                }
+                dst[3] = 1.0f;
+            }
+        }
+    }
+
+    *out_memory = unpacked;
+    *out_row_pitch = row_pitch;
+    *out_slice_pitch = slice_pitch;
+    return S_OK;
+}
+
+static enum d3dx_pixel_format_id d3dx_get_bmp_save_format(enum d3dx_pixel_format_id format)
+{
+    if (d3dx_bmp_layout_from_format(format))
+        return format;
+
+    switch (format)
+    {
+        case D3DX_PIXEL_FORMAT_A8_UNORM:
+            return D3DX_PIXEL_FORMAT_B2G3R3A8_UNORM;
+
+        case D3DX_PIXEL_FORMAT_L4A4_UNORM:
+            return D3DX_PIXEL_FORMAT_B4G4R4A4_UNORM;
+
+        case D3DX_PIXEL_FORMAT_R16_FLOAT:
+        case D3DX_PIXEL_FORMAT_R16G16_FLOAT:
+        case D3DX_PIXEL_FORMAT_R32_FLOAT:
+        case D3DX_PIXEL_FORMAT_R32G32_FLOAT:
+            return D3DX_PIXEL_FORMAT_R16G16_UNORM;
+
+        case D3DX_PIXEL_FORMAT_R8G8_B8G8_UNORM:
+        case D3DX_PIXEL_FORMAT_G8R8_G8B8_UNORM:
+        case D3DX_PIXEL_FORMAT_UYVY:
+        case D3DX_PIXEL_FORMAT_YUY2:
+            return D3DX_PIXEL_FORMAT_B8G8R8_UNORM;
+
+        default:
+            return d3dx_get_closest_d3dx_pixel_format_id(bmp_save_pixel_formats, ARRAY_SIZE(bmp_save_pixel_formats),
+                    format);
+    }
+}
+
+static void d3dx_bmp_palette(const struct d3dx_bmp_layout *layout, const PALETTEENTRY *palette, RGBQUAD *dst)
+{
+    static const BYTE levels3[8] = { 0x00, 0x24, 0x49, 0x6d, 0x92, 0xb6, 0xdb, 0xff };
+    static const BYTE levels2[4] = { 0x00, 0x55, 0xaa, 0xff };
+    unsigned int i;
+
+    for (i = 0; i < 256; ++i)
+    {
+        switch (layout->format)
+        {
+            case D3DX_PIXEL_FORMAT_B2G3R3_UNORM:
+                dst[i].rgbRed = levels3[(i >> 5) & 0x7];
+                dst[i].rgbGreen = levels3[(i >> 2) & 0x7];
+                dst[i].rgbBlue = levels2[i & 0x3];
+                break;
+
+            case D3DX_PIXEL_FORMAT_L8_UNORM:
+                dst[i].rgbRed = dst[i].rgbGreen = dst[i].rgbBlue = i;
+                break;
+
+            default:
+                assert(palette);
+                dst[i].rgbRed = palette[i].peRed;
+                dst[i].rgbGreen = palette[i].peGreen;
+                dst[i].rgbBlue = palette[i].peBlue;
+                break;
+        }
+        dst[i].rgbReserved = 0;
+    }
+}
+
+static HRESULT d3dx_save_bmp(const struct d3dx_pixels *pixels, const struct pixel_format_desc *fmt_desc,
+        const struct d3dx_buffer_wrapper *wrapper, struct d3dx_buffer *dst_buffer)
+{
+    const struct d3dx_bmp_layout *layout = d3dx_bmp_layout_from_format(fmt_desc->format);
+    const uint32_t width = pixels->size.width, height = pixels->size.height;
+    uint32_t row_size, padded_row_size, palette_size, data_offset, file_size;
+    uint64_t total_size;
+    BITMAPFILEHEADER file_header;
+    BITMAPINFOHEADER info;
+    uint8_t *buffer;
+    uint32_t x, y;
+    HRESULT hr;
+
+    if (!layout)
+        return E_FAIL;
+    assert(layout->header_size == sizeof(info) || layout->header_size == sizeof(info) + 3 * sizeof(DWORD)
+            || layout->header_size == sizeof(info) + 4 * sizeof(DWORD));
+
+    row_size = width * (layout->bit_count / 8);
+    padded_row_size = (row_size + 3) & ~3u;
+    palette_size = layout->bit_count == 8 ? 256 * sizeof(RGBQUAD) : 0;
+    data_offset = sizeof(file_header) + layout->header_size + palette_size;
+    total_size = (((uint64_t)data_offset + (uint64_t)padded_row_size * height) + 3) & ~(uint64_t)3;
+    if (total_size > UINT_MAX)
+        return D3DERR_INVALIDCALL;
+    file_size = total_size;
+
+    hr = wrapper->d3dx_buffer_create(file_size, dst_buffer);
+    if (FAILED(hr))
+        return hr;
+    buffer = dst_buffer->buffer_data;
+    memset(buffer, 0, file_size);
+
+    memset(&file_header, 0, sizeof(file_header));
+    file_header.bfType = 0x4d42;
+    file_header.bfSize = file_size;
+    file_header.bfOffBits = data_offset;
+    memcpy(buffer, &file_header, sizeof(file_header));
+
+    memset(&info, 0, sizeof(info));
+    info.biSize = layout->header_size;
+    info.biWidth = width;
+    info.biHeight = height;
+    info.biPlanes = 1;
+    info.biBitCount = layout->bit_count;
+    info.biCompression = layout->compression;
+    info.biXPelsPerMeter = 0xb12;
+    info.biYPelsPerMeter = 0xb12;
+    memcpy(buffer + sizeof(file_header), &info, sizeof(info));
+    memcpy(buffer + sizeof(file_header) + sizeof(info), layout->masks, layout->header_size - sizeof(info));
+
+    if (palette_size)
+        d3dx_bmp_palette(layout, pixels->palette, (RGBQUAD *)(buffer + data_offset - palette_size));
+
+    for (y = 0; y < height; ++y)
+    {
+        const uint8_t *src_row = (const uint8_t *)pixels->data + (size_t)y * pixels->row_pitch;
+        uint8_t *dst_row = buffer + data_offset + (size_t)(height - 1 - y) * padded_row_size;
+
+        if (layout->format == D3DX_PIXEL_FORMAT_P8_UINT_A8_UNORM)
+        {
+            for (x = 0; x < width; ++x)
+                dst_row[x] = src_row[x * fmt_desc->bytes_per_pixel];
+        }
+        else
+        {
+            assert(fmt_desc->bytes_per_pixel * 8 == layout->bit_count);
+            memcpy(dst_row, src_row, row_size);
+        }
+    }
+
+    return D3D_OK;
+}
+
+static HRESULT d3dx_initialize_image_from_bmp_bitfields(const void *src_data, uint32_t src_data_size,
+        struct d3dx_image *image, uint32_t flags)
+{
+    const struct d3dx_bmp_layout *layout = NULL;
+    uint32_t masks[4] = { 0 }, height, row_size, padded_row_size, y;
+    BITMAPFILEHEADER file_header;
+    BITMAPINFOHEADER info;
+    const uint8_t *src_pixels;
+    unsigned int i;
+    uint8_t *buffer;
+
+    if (src_data_size < sizeof(file_header) + sizeof(info) + 3 * sizeof(DWORD))
+        return S_FALSE;
+    memcpy(&file_header, src_data, sizeof(file_header));
+    memcpy(&info, (const uint8_t *)src_data + sizeof(file_header), sizeof(info));
+    if (file_header.bfType != 0x4d42 || info.biCompression != BI_BITFIELDS || info.biPlanes != 1
+            || (info.biBitCount != 16 && info.biBitCount != 32) || info.biWidth <= 0 || !info.biHeight
+            || info.biHeight == INT_MIN)
+        return S_FALSE;
+    if (info.biSize != 52 && info.biSize != 56 && info.biSize != sizeof(BITMAPV4HEADER)
+            && info.biSize != sizeof(BITMAPV5HEADER))
+        return S_FALSE;
+    if (src_data_size < sizeof(file_header) + info.biSize)
+        return S_FALSE;
+    memcpy(masks, (const uint8_t *)src_data + sizeof(file_header) + sizeof(info),
+            (info.biSize >= 56 ? 4 : 3) * sizeof(DWORD));
+
+    for (i = 0; i < ARRAY_SIZE(d3dx_bmp_layouts); ++i)
+    {
+        const struct d3dx_bmp_layout *cur = &d3dx_bmp_layouts[i];
+
+        if (cur->compression == BI_BITFIELDS && cur->bit_count == info.biBitCount
+                && !memcmp(cur->masks, masks, sizeof(masks)))
+        {
+            layout = cur;
+            break;
+        }
+    }
+    if (!layout)
+        return S_FALSE;
+
+    height = info.biHeight < 0 ? -info.biHeight : info.biHeight;
+    if ((uint64_t)info.biWidth * (info.biBitCount / 8) > UINT_MAX - 3)
+        return D3DXERR_INVALIDDATA;
+    row_size = info.biWidth * (info.biBitCount / 8);
+    padded_row_size = (row_size + 3) & ~3u;
+    if (file_header.bfOffBits > src_data_size
+            || (uint64_t)padded_row_size * (height - 1) + row_size > src_data_size - file_header.bfOffBits)
+        return D3DXERR_INVALIDDATA;
+
+    image->format = layout->format;
+    image->size.width = info.biWidth;
+    image->size.height = height;
+    image->size.depth = 1;
+    image->mip_levels = 1;
+    image->layer_count = 1;
+    image->resource_type = D3DX_RESOURCE_TYPE_TEXTURE_2D;
+    image->image_file_format = D3DX_IMAGE_FILE_FORMAT_BMP;
+    if (flags & D3DX_IMAGE_INFO_ONLY)
+        return S_OK;
+
+    if ((uint64_t)row_size * height > UINT_MAX || !(buffer = malloc((size_t)row_size * height)))
+        return E_OUTOFMEMORY;
+    src_pixels = (const uint8_t *)src_data + file_header.bfOffBits;
+    for (y = 0; y < height; ++y)
+    {
+        const uint32_t src_y = info.biHeight > 0 ? height - 1 - y : y;
+
+        memcpy(buffer + (size_t)y * row_size, src_pixels + (size_t)src_y * padded_row_size, row_size);
+    }
+    image->image_buf = image->pixels = buffer;
+    return S_OK;
 }
 
 static const enum d3dx_pixel_format_id ppm_save_pixel_formats[] =
@@ -1060,15 +1380,32 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
         enum d3dx_image_file_format file_format, const struct d3dx_buffer_wrapper *wrapper,
         struct d3dx_buffer *dst_buffer)
 {
+#define D3DX_WHITE4 { 0xff, 0xff, 0xff, 0xff }, { 0xff, 0xff, 0xff, 0xff }, { 0xff, 0xff, 0xff, 0xff }, \
+        { 0xff, 0xff, 0xff, 0xff }
+#define D3DX_WHITE16 D3DX_WHITE4, D3DX_WHITE4, D3DX_WHITE4, D3DX_WHITE4
+#define D3DX_WHITE64 D3DX_WHITE16, D3DX_WHITE16, D3DX_WHITE16, D3DX_WHITE16
+    static const PALETTEENTRY default_palette[256] = { D3DX_WHITE64, D3DX_WHITE64, D3DX_WHITE64, D3DX_WHITE64 };
+#undef D3DX_WHITE64
+#undef D3DX_WHITE16
+#undef D3DX_WHITE4
     enum d3dx_pixel_format_id dst_format = src_fmt_desc->format;
     const struct pixel_format_desc *dst_fmt_desc;
     uint32_t dst_row_pitch, dst_slice_pitch;
-    struct d3dx_pixels dst_pixels;
+    struct d3dx_pixels dst_pixels, unpacked_pixels;
     uint8_t *pixels, *tmp_buf;
+    void *unpacked_mem = NULL;
     HRESULT hr;
 
     memset(dst_buffer, 0, sizeof(*dst_buffer));
     pixels = tmp_buf = NULL;
+    if (is_index_format(src_fmt_desc) && !src_pixels->palette)
+    {
+        src_pixels->palette = default_palette;
+        if (file_format == D3DX_IMAGE_FILE_FORMAT_DDS || file_format == D3DX_IMAGE_FILE_FORMAT_BMP
+                || file_format == D3DX_IMAGE_FILE_FORMAT_DIB)
+            dst_format = D3DX_PIXEL_FORMAT_B8G8R8A8_UNORM;
+    }
+
     switch (file_format)
     {
         case D3DX_IMAGE_FILE_FORMAT_DDS:
@@ -1105,21 +1442,8 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
 
         case D3DX_IMAGE_FILE_FORMAT_BMP:
         case D3DX_IMAGE_FILE_FORMAT_DIB:
-        {
-            unsigned int i;
-
-            for (i = 0; i < ARRAY_SIZE(unimplemented_bmp_save_pixel_formats); ++i)
-            {
-                if (unimplemented_bmp_save_pixel_formats[i] == dst_format)
-                {
-                    FIXME("Saving pixel format %d to BMP files is currently unsupported.\n", dst_format);
-                    return E_NOTIMPL;
-                }
-            }
-            dst_format = d3dx_get_closest_d3dx_pixel_format_id(bmp_save_pixel_formats, ARRAY_SIZE(bmp_save_pixel_formats),
-                    dst_format);
+            dst_format = d3dx_get_bmp_save_format(dst_format);
             break;
-        }
 
         default:
             assert(0 && "Unexpected file format.");
@@ -1132,10 +1456,27 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
         return D3DERR_INVALIDCALL;
     }
 
+    if (dst_format != src_fmt_desc->format && is_packed_format(src_fmt_desc))
+    {
+        uint32_t unpacked_row_pitch, unpacked_slice_pitch;
+        const struct pixel_format_desc *unpacked_desc;
+        const RECT unpacked_rect = { 0, 0, src_pixels->size.width, src_pixels->size.height };
+
+        hr = d3dx_pixels_unpack_packed(src_pixels, src_fmt_desc, &unpacked_mem, &unpacked_row_pitch,
+                &unpacked_slice_pitch, &unpacked_desc);
+        if (FAILED(hr))
+            return hr;
+        set_d3dx_pixels(&unpacked_pixels, unpacked_mem, unpacked_row_pitch, unpacked_slice_pitch, NULL,
+                src_pixels->size.width, src_pixels->size.height, src_pixels->size.depth, &unpacked_rect);
+        src_pixels = &unpacked_pixels;
+        src_fmt_desc = unpacked_desc;
+    }
+
     if (dst_format != src_fmt_desc->format && !is_conversion_from_supported(src_fmt_desc))
     {
         FIXME("Cannot convert d3dx pixel format %d, can't save.\n", src_fmt_desc->format);
-        return E_NOTIMPL;
+        hr = E_NOTIMPL;
+        goto exit;
     }
 
     dst_fmt_desc = get_d3dx_pixel_format_info(dst_format);
@@ -1143,7 +1484,7 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
     hr = d3dx_calculate_pixels_size(dst_format, src_pixels->size.width, src_pixels->size.height, &dst_row_pitch,
             &dst_slice_pitch);
     if (FAILED(hr))
-        return hr;
+        goto exit;
 
     switch (file_format)
     {
@@ -1155,7 +1496,7 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
             header_size = is_index_format(dst_fmt_desc) ? sizeof(*header) + DDS_PALETTE_SIZE : sizeof(*header);
             hr = wrapper->d3dx_buffer_create((dst_slice_pitch * src_pixels->size.depth) + header_size, dst_buffer);
             if (FAILED(hr))
-                return hr;
+                goto exit;
 
             header = dst_buffer->buffer_data;
             pixels = (uint8_t *)dst_buffer->buffer_data + header_size;
@@ -1173,7 +1514,7 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
 
             hr = wrapper->d3dx_buffer_create(dst_slice_pitch + sizeof(*header), dst_buffer);
             if (FAILED(hr))
-                return hr;
+                goto exit;
 
             header = dst_buffer->buffer_data;
             pixels = (uint8_t *)dst_buffer->buffer_data + sizeof(*header);
@@ -1197,9 +1538,14 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
         case D3DX_IMAGE_FILE_FORMAT_HDR:
         case D3DX_IMAGE_FILE_FORMAT_PFM:
             if (src_fmt_desc == dst_fmt_desc)
+            {
                 dst_pixels = *src_pixels;
+            }
             else if (!(pixels = tmp_buf = malloc(dst_slice_pitch)))
-                return E_OUTOFMEMORY;
+            {
+                hr = E_OUTOFMEMORY;
+                goto exit;
+            }
             break;
 
         default:
@@ -1232,6 +1578,11 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
         else if (!dst_buffer->buffer_data && file_format == D3DX_IMAGE_FILE_FORMAT_PFM)
         {
             hr = d3dx_save_pfm(&dst_pixels, wrapper, dst_buffer);
+        }
+        else if (!dst_buffer->buffer_data && (file_format == D3DX_IMAGE_FILE_FORMAT_BMP
+                || file_format == D3DX_IMAGE_FILE_FORMAT_DIB))
+        {
+            hr = d3dx_save_bmp(&dst_pixels, dst_fmt_desc, wrapper, dst_buffer);
         }
         /* WIC path, encode the image. */
         else if (!dst_buffer->buffer_data)
@@ -1266,6 +1617,7 @@ HRESULT d3dx_save_pixels_to_memory(struct d3dx_pixels *src_pixels, const struct 
 
 exit:
     free(tmp_buf);
+    free(unpacked_mem);
     if (FAILED(hr))
         wrapper->d3dx_buffer_destroy(dst_buffer);
     return hr;
@@ -2447,6 +2799,10 @@ HRESULT d3dx_image_init(const void *src_data, uint32_t src_data_size, struct d3d
     switch (iff)
     {
         case D3DX_IMAGE_FILE_FORMAT_BMP:
+            hr = d3dx_initialize_image_from_bmp_bitfields(src_data, src_data_size, image, flags);
+            if (hr != S_FALSE)
+                break;
+            /* Fall through. */
         case D3DX_IMAGE_FILE_FORMAT_JPG:
         case D3DX_IMAGE_FILE_FORMAT_PNG:
         case D3DX_IMAGE_FILE_FORMAT_TIFF:
