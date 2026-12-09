@@ -898,7 +898,7 @@ static void remember_locale_context( const NLS_LOCALE_DATA *locale, const struct
     RtlLeaveCriticalSection( &locale_section );
 }
 
-static const NLS_LOCALE_DATA *get_locale_for_enumeration( const WCHAR *name )
+static const NLS_LOCALE_DATA *get_locale_by_name_with_fallback( const WCHAR *name )
 {
     struct synthetic_locale synthetic = {0};
     LCID lcid;
@@ -5522,7 +5522,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExEx( CALINFO_ENUMPROCEXEX proc, L
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
-    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, get_locale_for_enumeration( locale ),
+    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, get_locale_by_name_with_fallback( locale ),
                                       id, type, TRUE, TRUE, TRUE, lparam );
 }
 
@@ -5553,7 +5553,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsExW( DATEFMT_ENUMPROCEXW proc, LCID
 BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsExEx( DATEFMT_ENUMPROCEXEX proc, const WCHAR *locale,
                                                    DWORD flags, LPARAM lparam )
 {
-    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, get_locale_for_enumeration( locale ),
+    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, get_locale_by_name_with_fallback( locale ),
                                      flags, TRUE, TRUE, TRUE, lparam );
 }
 
@@ -5800,7 +5800,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumTimeFormatsW( TIMEFMT_ENUMPROCW proc, LCID lci
 BOOL WINAPI DECLSPEC_HOTPATCH EnumTimeFormatsEx( TIMEFMT_ENUMPROCEX proc, const WCHAR *locale,
                                                  DWORD flags, LPARAM lparam )
 {
-    return Internal_EnumTimeFormats( (TIMEFMT_ENUMPROCW)proc, get_locale_for_enumeration( locale ),
+    return Internal_EnumTimeFormats( (TIMEFMT_ENUMPROCW)proc, get_locale_by_name_with_fallback( locale ),
                                      flags, TRUE, TRUE, lparam );
 }
 
@@ -6271,8 +6271,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetCalendarInfoW( LCID lcid, CALID calendar, CALTYP
 INT WINAPI DECLSPEC_HOTPATCH GetCalendarInfoEx( const WCHAR *name, CALID calendar, const WCHAR *reserved,
                                                 CALTYPE type, WCHAR *buffer, INT len, DWORD *value )
 {
-    LCID lcid;
-    const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
+    const NLS_LOCALE_DATA *locale = get_locale_by_name_with_fallback( name );
 
     TRACE( "%s %lu 0x%lx %p %d %p\n", debugstr_w(name), calendar, type, buffer, len, value );
 
