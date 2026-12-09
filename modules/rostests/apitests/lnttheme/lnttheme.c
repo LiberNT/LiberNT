@@ -1625,6 +1625,38 @@ TestPlasmaToastTranslucent(VOID)
 }
 
 static VOID
+ClickClock(HWND Clock)
+{
+    AllowSetForegroundWindow(ASFW_ANY);
+    SendMessageW(Clock, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    SendMessageW(Clock, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
+}
+
+static VOID
+TestCalendarReopen(HWND Tray)
+{
+    HWND Clock = NULL, Calendar;
+
+    EnumChildWindows(Tray, FindClock, (LPARAM)&Clock);
+    if (!Clock)
+    {
+        skip("The taskbar has no clock\n");
+        return;
+    }
+    ClickClock(Clock);
+    Calendar = FindWindowW(L"PlasmaDigitalClock", NULL);
+    ok(Calendar && IsWindowVisible(Calendar), "The clock did not open the Plasma calendar right after closing it\n");
+    if (!Calendar || !IsWindowVisible(Calendar))
+        return;
+    ClickClock(Clock);
+    ok(!IsWindowVisible(Calendar), "The clock did not close the Plasma calendar\n");
+    ClickClock(Clock);
+    ok(IsWindowVisible(Calendar), "The clock did not reopen the calendar it had just closed\n");
+    ClickClock(Clock);
+    ok(!IsWindowVisible(Calendar), "The clock did not close the reopened calendar\n");
+}
+
+static VOID
 TestPlasmaToast(VOID)
 {
     static const INT DL = 2, DT = 4, DR = 0, DB = 4;
@@ -1864,6 +1896,7 @@ TestTaskbar(VOID)
     TestKickoff(Tray);
     TestCalendarFrame(Tray);
     TestPlasmaTray(Tray);
+    TestCalendarReopen(Tray);
     TestPlasmaToast();
     TestPlasmaToastTranslucent();
     TestLightPanelText(Tray, Key);

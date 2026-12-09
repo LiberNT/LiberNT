@@ -829,7 +829,10 @@ public:
     LRESULT OnActivate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         if (LOWORD(wParam) == WA_INACTIVE && !m_bPinned && IsWindowVisible())
+        {
+            m_LastDismiss = GetTickCount64();
             Hide();
+        }
         return 0;
     }
 
@@ -938,7 +941,6 @@ public:
 
         if (!IsWindow() || !IsWindowVisible())
             return;
-        m_LastDismiss = GetTickCount64();
         KillTimer(PC_TIMER_ANIM);
         hbm = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
         hdcMem = CreateCompatibleDC(NULL);
