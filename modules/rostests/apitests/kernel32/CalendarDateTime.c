@@ -1260,6 +1260,40 @@ static void TestCalendarDefaultPictures(void)
     }
 }
 
+static void TestCalendarYearFieldWidth(void)
+{
+    static const struct
+    {
+        CALDATETIME Date;
+        LPCWSTR Locale;
+        LPCWSTR Picture;
+        LPCWSTR Expected;
+    } Cases[] =
+    {
+        {{CAL_GREGORIAN_US, 1, 1601, 1, 1, 1}, L"en-US", L"yyy", L"1601"},
+        {{CAL_THAI, 1, 2567, 4, 8, 1}, L"th-TH", L"yyy/MM/dd", L"2567/04/08"},
+        {{CAL_KOREA, 1, 4357, 4, 8, 1}, L"ko-KR", L"yyy", L"4357"},
+        {{CAL_PERSIAN, 1, 1403, 1, 20, 1}, L"fa-IR", L"yyy", L"1403"},
+        {{CAL_PERSIAN, 1, 979, 10, 11, 1}, L"fa-IR", L"y yy yyy yyyy", L"79 79 979 979"},
+        {{CAL_UMALQURA, 1, 1445, 9, 29, 1}, L"ar-SA", L"yyy", L"1445"},
+        {{CAL_JAPAN, 5, 6, 4, 8, 1}, L"ja-JP", L"yyy", L"06"},
+    };
+    WCHAR Buffer[80];
+    UINT Index;
+    int Ret;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        CALDATETIME Date = Cases[Index].Date;
+
+        Ret = pGetCalendarDateFormatEx(Cases[Index].Locale, 0, &Date,
+                                      Cases[Index].Picture, Buffer, ARRAYSIZE(Buffer));
+        ok(Ret > 0 && !wcscmp(Buffer, Cases[Index].Expected),
+           "Case %u: got %d %s, expected %s.\n", Index, Ret,
+           wine_dbgstr_w(Ret > 0 ? Buffer : NULL), wine_dbgstr_w(Cases[Index].Expected));
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1294,6 +1328,7 @@ START_TEST(CalendarDateTime)
     TestOwnCalendarRanges();
     TestHijriAdjustment();
     TestOtherCalendarFormat();
+    TestCalendarYearFieldWidth();
     TestCalendarDefaultPictures();
     TestHebrewCalendarNumerals();
 }

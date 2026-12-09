@@ -1037,8 +1037,8 @@ static VOID CAL_AppendYear(CAL_OUTPUT *Output, const CALDATETIME *CalDateTime, i
         return;
     }
 
-    if (Count >= 4)
-        CAL_AppendNumber(Output, CalDateTime->Year, 4);
+    if (Count >= 3)
+        CAL_AppendNumber(Output, CalDateTime->Year, CalDateTime->CalId == CAL_PERSIAN ? 1 : 4);
     else
         CAL_AppendNumber(Output, CalDateTime->Year % 100, (Count >= 2) ? 2 : 1);
 }
