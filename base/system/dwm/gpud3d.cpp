@@ -399,7 +399,8 @@ BOOL Draw(Texture &Target,
           BOOL Blend = FALSE,
           BOOL Premultiplied = FALSE,
           ID3D11ShaderResourceView *Buttons = NULL,
-          ID3D11BlendState *BlendOverride = NULL)
+          ID3D11BlendState *BlendOverride = NULL,
+          BOOL Exact = FALSE)
 {
     if (Clip.left >= Clip.right || Clip.top >= Clip.bottom)
         return TRUE;
@@ -461,7 +462,7 @@ BOOL Draw(Texture &Target,
     State.Context->PSSetShader(State.PixelShaders[PlainVariant(Program, Data)], NULL, 0);
     State.Context->VSSetConstantBuffers(0, 1, &Upload->Resource);
     State.Context->PSSetConstantBuffers(0, 1, &Upload->Resource);
-    ID3D11SamplerState *Samplers[2] = {State.Sampler, State.PointSampler};
+    ID3D11SamplerState *Samplers[2] = {Exact ? State.PointSampler : State.Sampler, State.PointSampler};
     State.Context->PSSetSamplers(0, ARRAYSIZE(Samplers), Samplers);
     ID3D11ShaderResourceView *Fallback = State.EmptyTexture.View;
     ID3D11ShaderResourceView *Views[3] = {
@@ -1967,6 +1968,12 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     Data.Extra[3] = (FLOAT)Premultiplied;
     BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied;
     Shader Program = !Blend && Data.Flags[3] == 0 ? DwmShaderCopy : DwmShaderWindow;
+    ULONGLONG TexelsX = Client ? (Data.SourceScale[0] != 0 ? Window->DxSourceWidth : Window->DxWidth) :
+                        Program == DwmShaderCopy ? Window->BaseWidth : (ULONGLONG)Window->cx;
+    ULONGLONG TexelsY = Client ? (Data.SourceScale[0] != 0 ? Window->DxSourceHeight : Window->DxHeight) :
+                        Program == DwmShaderCopy ? Window->BaseHeight : (ULONGLONG)Window->cy;
+    BOOL Exact = Data.Flags[2] == 0 && Width > 0 && Height > 0 &&
+                 TexelsX == (ULONGLONG)Width && TexelsY == (ULONGLONG)Height;
     BOOL Opaque = Alpha == 1.0f && Window->AnimFlags == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 && !Frame &&
                   !Premultiplied && PlainVariant(DwmShaderWindow, Data) == DwmShaderWindowPlain;
     /* The texel offsets of the two opaque mappings, where they are one to one. */
@@ -2010,14 +2017,16 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
             if (!IntersectRect(&Part, &Inner[Index], &Bounds))
                 continue;
             if (WindowCopy ? !CopyLayer(*Image, WindowX, WindowY, ClipDraw(Part)) :
-                             !Draw(State.Canvas, DwmShaderWindowOpaque, ClipDraw(Part), Data, Image->View))
+                         !Draw(State.Canvas, DwmShaderWindowOpaque, ClipDraw(Part), Data, Image->View,
+                             NULL, FALSE, FALSE, NULL, NULL, Exact))
                 return FALSE;
         }
         for (ULONG Index = 0; Index < ARRAYSIZE(Corners); ++Index)
         {
             RECT Part;
             if (IntersectRect(&Part, &Corners[Index], &Bounds) &&
-                !Draw(State.Canvas, DwmShaderWindow, ClipDraw(Part), Data, Image->View, NULL, TRUE, TRUE))
+                !Draw(State.Canvas, DwmShaderWindow, ClipDraw(Part), Data, Image->View,
+                      NULL, TRUE, TRUE, NULL, NULL, Exact))
                 return FALSE;
         }
         return TRUE;
@@ -2029,7 +2038,10 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
                 Image->View,
                 NULL,
                 Blend,
-                Blend);
+                Blend,
+                NULL,
+                NULL,
+                Exact);
 }
 
 BOOL DrawReplaced(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
@@ -2839,7 +2851,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     if (State.Software && State.Backdrop.Format == State.Canvas.Format &&
         State.Backdrop.Width == State.Width && State.Backdrop.Height == State.Height)
         return CopyLayer(State.Backdrop, 0, 0, State.Draw);
-    return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View);
+    return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View, NULL, FALSE, FALSE, NULL, NULL, TRUE);
 }
 
 BOOL
