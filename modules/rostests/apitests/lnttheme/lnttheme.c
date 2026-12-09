@@ -1569,6 +1569,18 @@ static const char TranslucentDialog[] =
     "<rect id=\"top\" x=\"0\" y=\"0\" width=\"10\" height=\"4\" fill=\"#c0a030\"/>\n"
     "<rect id=\"left\" x=\"20\" y=\"0\" width=\"2\" height=\"6\" fill=\"#a030c0\"/>\n"
     "<rect id=\"bottom\" x=\"30\" y=\"0\" width=\"10\" height=\"4\" fill=\"#30a0c0\"/>\n"
+    "<rect id=\"shadow-hint-top-margin\" x=\"0\" y=\"12\" width=\"1\" height=\"6\" fill-opacity=\"0\"/>\n"
+    "<rect id=\"shadow-hint-bottom-margin\" x=\"2\" y=\"12\" width=\"1\" height=\"6\" fill-opacity=\"0\"/>\n"
+    "<rect id=\"shadow-hint-left-margin\" x=\"0\" y=\"20\" width=\"6\" height=\"1\" fill-opacity=\"0\"/>\n"
+    "<rect id=\"shadow-hint-right-margin\" x=\"0\" y=\"22\" width=\"6\" height=\"1\" fill-opacity=\"0\"/>\n"
+    "<rect id=\"shadow-top\" x=\"10\" y=\"12\" width=\"4\" height=\"8\" fill-opacity=\"0.2\"/>\n"
+    "<rect id=\"shadow-bottom\" x=\"16\" y=\"12\" width=\"4\" height=\"8\" fill-opacity=\"0.2\"/>\n"
+    "<rect id=\"shadow-left\" x=\"10\" y=\"22\" width=\"8\" height=\"4\" fill-opacity=\"0.2\"/>\n"
+    "<rect id=\"shadow-right\" x=\"20\" y=\"22\" width=\"8\" height=\"4\" fill-opacity=\"0.2\"/>\n"
+    "<rect id=\"shadow-topleft\" x=\"0\" y=\"30\" width=\"8\" height=\"8\" fill-opacity=\"0.6\"/>\n"
+    "<rect id=\"shadow-topright\" x=\"10\" y=\"30\" width=\"8\" height=\"8\" fill-opacity=\"0.6\"/>\n"
+    "<rect id=\"shadow-bottomleft\" x=\"20\" y=\"30\" width=\"8\" height=\"8\" fill-opacity=\"0.6\"/>\n"
+    "<rect id=\"shadow-bottomright\" x=\"30\" y=\"30\" width=\"8\" height=\"8\" fill-opacity=\"0.6\"/>\n"
     "</svg>\n";
 
 static VOID
@@ -1601,19 +1613,26 @@ RemoveTranslucentDialog(VOID)
     RemoveDirectoryW(Root);
 }
 
-static UINT
-CountTranslucentBackground(const ULONG *Bits, LONG Width, LONG Height)
+static HWND
+FindPlasmaShadow(HWND Popup, const RECT *Expected, PCSTR What)
 {
-    UINT Count = 0;
+    HWND Shadow = GetWindow(Popup, GW_HWNDNEXT);
+    WCHAR Class[32] = L"";
+    RECT Rect = { 0 };
 
-    for (LONG i = 0; Bits && i < Width * Height; i++)
-    {
-        ULONG Pixel = Bits[i];
-
-        Count += (Pixel >> 24) >= 127 && (Pixel >> 24) <= 128 && labs((LONG)((Pixel >> 16) & 0xFF) - 0x28) <= 1 &&
-                 labs((LONG)((Pixel >> 8) & 0xFF) - 0x18) <= 1 && labs((LONG)(Pixel & 0xFF) - 0x60) <= 1;
-    }
-    return Count;
+    if (Shadow)
+        GetClassNameW(Shadow, Class, _countof(Class));
+    ok(Shadow && !lstrcmpW(Class, L"PlasmaShadow"), "The window right below the %s is %p of class '%ls', expected its shadow\n",
+       What, Shadow, Class);
+    if (!Shadow || lstrcmpW(Class, L"PlasmaShadow"))
+        return NULL;
+    ok(IsWindowVisible(Shadow), "The shadow of the %s is not shown with it\n", What);
+    ok((GetWindowLongW(Shadow, GWL_EXSTYLE) & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT),
+       "The shadow of the %s does not let the mouse through\n", What);
+    GetWindowRect(Shadow, &Rect);
+    ok(EqualRect(&Rect, Expected), "The shadow of the %s covers (%ld,%ld)-(%ld,%ld), expected (%ld,%ld)-(%ld,%ld)\n", What,
+       Rect.left, Rect.top, Rect.right, Rect.bottom, Expected->left, Expected->top, Expected->right, Expected->bottom);
+    return Shadow;
 }
 
 static BOOL
@@ -1697,6 +1716,80 @@ TestPopupWithoutAnimations(HWND Tray)
 }
 
 static VOID
+TestToastShadow(HWND Toast, LONG Dpi)
+{
+    LONG Margin = MulDiv(6, Dpi, 96), Tile = MulDiv(8, Dpi, 96), W, H;
+    RECT Window, Expected, Rect;
+    HWND Shadow, Hit;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    POINT Pt;
+
+    GetWindowRect(Toast, &Window);
+    Expected = Window;
+    InflateRect(&Expected, Margin, Margin);
+    Shadow = FindPlasmaShadow(Toast, &Expected, "notification pop-up");
+    if (!Shadow)
+        return;
+    GetClientRect(Shadow, &Rect);
+    W = Rect.right;
+    H = Rect.bottom;
+    Bits = PrintLauncher(Shadow, &Rect, &Bitmap);
+    ok(Bits != NULL, "The shadow of the notification pop-up could not be printed\n");
+    if (Bits)
+    {
+        const struct
+        {
+            LONG X, Y;
+            ULONG Alpha;
+            PCSTR Name;
+        } Checks[] = {
+            { 0, 0, 153, "top left corner" },
+            { W - 1, 0, 153, "top right corner" },
+            { 0, H - 1, 153, "bottom left corner" },
+            { W - 1, H - 1, 153, "bottom right corner" },
+            { W / 2, 0, 51, "top side" },
+            { W / 2, H - 1, 51, "bottom side" },
+            { 0, H / 2, 51, "left side" },
+            { W - 1, H / 2, 51, "right side" },
+            { Tile - 1, H / 2, 51, "inner edge of the left side" },
+            { Tile, H / 2, 0, "window area next to the left side" },
+            { W / 2, H / 2, 0, "centre under the window" },
+        };
+
+        for (UINT i = 0; i < _countof(Checks); i++)
+        {
+            ULONG Pixel = Bits[Checks[i].Y * W + Checks[i].X];
+
+            ok((Pixel & 0xFFFFFF) == 0 && labs((LONG)(Pixel >> 24) - (LONG)Checks[i].Alpha) <= 1,
+               "The %s of the shadow at (%ld,%ld) is %08lx, expected black at alpha %lu\n", Checks[i].Name, Checks[i].X,
+               Checks[i].Y, Pixel, Checks[i].Alpha);
+        }
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    Pt.x = Window.left - Margin / 2;
+    Pt.y = (Window.top + Window.bottom) / 2;
+    Hit = WindowFromPoint(Pt);
+    ok(Hit != Shadow && Hit != Toast, "A click on the shadow at (%ld,%ld) went to %p\n", Pt.x, Pt.y, Hit);
+}
+
+static UINT
+CountTranslucentBackground(const ULONG *Bits, LONG Width, LONG Height)
+{
+    UINT Count = 0;
+
+    for (LONG i = 0; Bits && i < Width * Height; i++)
+    {
+        ULONG Pixel = Bits[i];
+
+        Count += (Pixel >> 24) >= 127 && (Pixel >> 24) <= 128 && labs((LONG)((Pixel >> 16) & 0xFF) - 0x28) <= 1 &&
+                 labs((LONG)((Pixel >> 8) & 0xFF) - 0x18) <= 1 && labs((LONG)(Pixel & 0xFF) - 0x60) <= 1;
+    }
+    return Count;
+}
+
+static VOID
 TestPlasmaToastTranslucent(VOID)
 {
     NOTIFYICONDATAW Data = { sizeof(Data) };
@@ -1705,10 +1798,11 @@ TestPlasmaToastTranslucent(VOID)
     HDC Screen;
     HBITMAP Bitmap;
     ULONG *Bits, Pixel, Opaque = 0;
-    LONG X, Y, Gap;
+    LONG X, Y, Gap, Dpi;
 
     Screen = GetDC(NULL);
-    Gap = MulDiv(30, GetDeviceCaps(Screen, LOGPIXELSY), 96) + 1;
+    Dpi = GetDeviceCaps(Screen, LOGPIXELSY);
+    Gap = MulDiv(30, Dpi, 96) + 1;
     ReleaseDC(NULL, Screen);
     InstallTranslucentDialog();
 
@@ -1744,6 +1838,7 @@ TestPlasmaToastTranslucent(VOID)
         ok(Opaque > 0, "The text is not drawn opaque over the translucent dialog\n");
         if (Bitmap)
             DeleteObject(Bitmap);
+        TestToastShadow(Toast, Dpi);
     }
     Shell_NotifyIconW(NIM_DELETE, &Data);
     DestroyWindow(Owner);
@@ -1785,8 +1880,10 @@ TestCalendarReopen(HWND Tray)
 static VOID
 TestCalendarTranslucent(HWND Tray)
 {
-    HWND Clock = NULL, Calendar;
-    RECT Rect;
+    HWND Clock = NULL, Calendar, Shadow;
+    RECT Rect, Window, Expected;
+    HDC Screen;
+    LONG Margin;
     HBITMAP Bitmap;
     ULONG *Bits;
     UINT Translucent, Opaque = 0;
@@ -1816,8 +1913,16 @@ TestCalendarTranslucent(HWND Tray)
         ok(Opaque > 0, "Nothing is drawn opaque over the translucent calendar\n");
         if (Bitmap)
             DeleteObject(Bitmap);
+        GetWindowRect(Calendar, &Window);
+        Screen = GetDC(NULL);
+        Margin = MulDiv(6, GetDeviceCaps(Screen, LOGPIXELSY), 96);
+        ReleaseDC(NULL, Screen);
+        SetRect(&Expected, Window.left - (Window.left > 0 ? Margin : 0), Window.top - Margin,
+                Window.right + (Window.right < GetSystemMetrics(SM_CXSCREEN) ? Margin : 0), Window.bottom);
+        Shadow = FindPlasmaShadow(Calendar, &Expected, "calendar");
         ClickClock(Clock);
         ok(!IsWindowVisible(Calendar), "The clock did not close the translucent calendar\n");
+        ok(!Shadow || !IsWindowVisible(Shadow), "The shadow of the calendar stayed on screen after it closed\n");
     }
     RemoveTranslucentDialog();
 }
@@ -1830,6 +1935,7 @@ TestPlasmaTrayTranslucent(HWND Tray)
     HBITMAP Bitmap;
     ULONG *Bits;
     UINT Translucent, Opaque = 0, Area = 0, FieldOpaque = 0;
+    BOOL Animate;
 
     EnumChildWindows(Tray, FindQuickSettingsButton, (LPARAM)&Button);
     if (!Button)
@@ -1838,11 +1944,34 @@ TestPlasmaTrayTranslucent(HWND Tray)
         return;
     }
     InstallTranslucentDialog();
+    Animate = SetPopupAnimations(FALSE);
     AllowSetForegroundWindow(ASFW_ANY);
     SendMessageW(Button, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
     SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
     Popup = FindWindowW(L"PlasmaSystemTray", NULL);
     ok(Popup && IsWindowVisible(Popup), "The Plasma system tray did not open under the translucent style\n");
+    if (Popup && IsWindowVisible(Popup))
+    {
+        RECT Window, Expected, Moved;
+        HDC Screen = GetDC(NULL);
+        LONG Margin = MulDiv(6, GetDeviceCaps(Screen, LOGPIXELSY), 96);
+
+        ReleaseDC(NULL, Screen);
+        GetWindowRect(Popup, &Window);
+        SetRect(&Expected, Window.left - (Window.left > 0 ? Margin : 0), Window.top - Margin,
+                Window.right + (Window.right < GetSystemMetrics(SM_CXSCREEN) ? Margin : 0), Window.bottom);
+        if (FindPlasmaShadow(Popup, &Expected, "system tray"))
+        {
+            SetWindowPos(Popup, Tray, Window.left, Window.top - 40, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            SendMessageW(Popup, WM_NULL, 0, 0);
+            Moved = Expected;
+            OffsetRect(&Moved, 0, -40);
+            FindPlasmaShadow(Popup, &Moved, "system tray moved off the panel");
+            RedrawWindow(Popup, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
+            ok(PopupOnPanel(Popup, Tray), "The system tray did not present itself back on the panel\n");
+            FindPlasmaShadow(Popup, &Expected, "system tray presented back on the panel");
+        }
+    }
     if (Popup && IsWindowVisible(Popup))
     {
         ok(GetPropW(Popup, L"LiberNT.Dwm.BackgroundEffect") == (HANDLE)1,
@@ -1885,6 +2014,7 @@ TestPlasmaTrayTranslucent(HWND Tray)
         SendMessageW(Button, WM_LBUTTONUP, 0, MAKELPARAM(2, 2));
         ok(!IsWindowVisible(Popup), "The button did not close the translucent system tray\n");
     }
+    SetPopupAnimations(Animate);
     RemoveTranslucentDialog();
 }
 
