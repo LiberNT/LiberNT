@@ -468,6 +468,7 @@ search_lfind.c
     stdio_vformat_in.c
     stdio_vformat_out.c
     stdio_secure_vformat_out.c
+    stdio_printf_secure.c
     stdio_secure_vformat_in.c
     stdio_secure_counted_in.c
     stdio_secure_vformat_out_locale.c

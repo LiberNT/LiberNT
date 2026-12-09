@@ -62,6 +62,7 @@ extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
 extern void func_stdio_vformat_out(void);
 extern void func_stdio_secure_vformat_out(void);
+extern void func_stdio_printf_secure(void);
 extern void func_stdio_secure_vformat_in(void);
 extern void func_stdio_secure_counted_in(void);
 extern void func_stdio_secure_vformat_out_locale(void);
@@ -1033,6 +1034,7 @@ const struct test winetest_testlist[] =
     { "stdio_vformat_in", func_stdio_vformat_in },
     { "stdio_vformat_out", func_stdio_vformat_out },
     { "stdio_secure_vformat_out", func_stdio_secure_vformat_out },
+    { "stdio_printf_secure", func_stdio_printf_secure },
     { "stdio_secure_vformat_in", func_stdio_secure_vformat_in },
     { "stdio_secure_counted_in", func_stdio_secure_counted_in },
     { "stdio_secure_vformat_out_locale", func_stdio_secure_vformat_out_locale },
