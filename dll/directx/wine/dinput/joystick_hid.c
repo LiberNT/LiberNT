@@ -788,6 +788,23 @@ static void check_pid_effect_axis_caps( struct hid_joystick *impl, DIDEVICEOBJEC
     instance->dwFlags |= DIDOI_FFACTUATOR;
 }
 
+#ifdef __REACTOS__
+/* The aspect an axis gets from a non-zero HID unit: only units of length to the first power have one. */
+static DWORD aspect_from_units( ULONG units )
+{
+    if (units & 0xffff0000) return 0;
+    if ((units & 0xff) < 0x11 || (units & 0xff) > 0x14) return 0;
+    switch (units & 0xff00)
+    {
+    case 0x0000: return DIDOI_ASPECTPOSITION;
+    case 0xf000: return DIDOI_ASPECTVELOCITY;
+    case 0xe000: return DIDOI_ASPECTACCEL;
+    case 0xe100: return DIDOI_ASPECTFORCE;
+    }
+    return 0;
+}
+
+#endif
 static void set_axis_type( DIDEVICEOBJECTINSTANCEW *instance, BOOL *seen, DWORD i, DWORD *count )
 {
     if (!seen[i]) instance->dwType = DIDFT_ABSAXIS | DIDFT_MAKEINSTANCE( i );
@@ -868,6 +885,9 @@ static BOOL enum_objects( struct hid_joystick *impl, const DIPROPHEADER *filter,
                 instance.dwFlags = 0;
                 break;
             }
+#ifdef __REACTOS__
+            if (caps->units && (instance.dwType & DIDFT_AXIS)) instance.dwFlags = aspect_from_units( caps->units );
+#endif
             instance.wUsagePage = caps->usage_page;
             instance.wUsage = j;
             instance.guidType = *object_usage_to_guid( instance.wUsagePage, instance.wUsage );
