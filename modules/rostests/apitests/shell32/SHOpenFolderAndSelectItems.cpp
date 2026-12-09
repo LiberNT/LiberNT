@@ -8,6 +8,9 @@
 #include "shelltest.h"
 #include <tlhelp32.h>
 #include <strsafe.h>
+#include <exdisp.h>
+#include <shlguid.h>
+#include <shellutils.h>
 
 struct FOLDER_WINDOWS
 {
@@ -69,6 +72,59 @@ FindNewFolderWindow(const FOLDER_WINDOWS *Before)
 }
 
 static VOID
+CheckSelection(HWND hwnd, PCWSTR Expected)
+{
+    CComPtr<IShellWindows> Windows;
+    CComPtr<IFolderView2> View;
+    CComPtr<IShellItemArray> Selection;
+    CComPtr<IShellItem> Item;
+    CComHeapPtr<WCHAR> Path;
+    DWORD Count = 0;
+    long WindowCount = 0;
+    BOOL Listed = FALSE;
+    HRESULT hr;
+
+    hr = CoCreateInstance(CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER, IID_PPV_ARG(IShellWindows, &Windows));
+    ok(hr == S_OK && Windows, "%ls: ShellWindows hr 0x%lx\n", Expected, hr);
+    if (!Windows || FAILED(Windows->get_Count(&WindowCount)))
+        return;
+    for (long i = 0; i < WindowCount && !Listed; i++)
+    {
+        CComPtr<IDispatch> Dispatch;
+        CComPtr<IWebBrowser2> Browser;
+        CComPtr<IShellBrowser> ShellBrowser;
+        CComPtr<IShellView> ShellView;
+        SHANDLE_PTR Handle = 0;
+        VARIANT Index;
+
+        V_VT(&Index) = VT_I4;
+        V_I4(&Index) = i;
+        if (Windows->Item(Index, &Dispatch) != S_OK || !Dispatch ||
+            FAILED(Dispatch->QueryInterface(IID_PPV_ARG(IWebBrowser2, &Browser))) ||
+            FAILED(Browser->get_HWND(&Handle)) || (HWND)Handle != hwnd)
+            continue;
+        Listed = TRUE;
+        if (SUCCEEDED(IUnknown_QueryService(Dispatch, SID_STopLevelBrowser, IID_PPV_ARG(IShellBrowser, &ShellBrowser))) &&
+            SUCCEEDED(ShellBrowser->QueryActiveShellView(&ShellView)))
+            ShellView->QueryInterface(IID_PPV_ARG(IFolderView2, &View));
+    }
+    ok(Listed, "%ls: the new window is not in ShellWindows (%ld windows)\n", Expected, WindowCount);
+    ok(View != NULL || !Listed, "%ls: no folder view for the new window\n", Expected);
+    if (!View)
+        return;
+
+    hr = View->GetSelection(FALSE, &Selection);
+    ok(hr == S_OK && Selection, "%ls: GetSelection hr 0x%lx\n", Expected, hr);
+    if (!Selection)
+        return;
+    hr = Selection->GetCount(&Count);
+    ok(hr == S_OK && Count == 1, "%ls: %lu items selected, hr 0x%lx\n", Expected, Count, hr);
+    if (Count < 1 || FAILED(Selection->GetItemAt(0, &Item)) || FAILED(Item->GetDisplayName(SIGDN_FILESYSPATH, &Path)))
+        return;
+    ok(!_wcsicmp(Path, Expected), "selected %ls, expected %ls\n", (PWSTR)Path, Expected);
+}
+
+static VOID
 TestOpen(PCWSTR Path, UINT cidl, PCWSTR Child, DWORD ShellProcess)
 {
     FOLDER_WINDOWS Before = { { NULL }, 0 };
@@ -107,6 +163,8 @@ TestOpen(PCWSTR Path, UINT cidl, PCWSTR Child, DWORD ShellProcess)
     {
         GetWindowThreadProcessId(hwnd, &Owner);
         ok(Owner == ShellProcess, "%ls: window process %lu, shell process %lu\n", Path, Owner, ShellProcess);
+        if (cidl)
+            CheckSelection(hwnd, Child);
         SendMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0);
     }
 
