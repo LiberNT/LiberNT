@@ -18,6 +18,7 @@ DBG_DEFAULT_CHANNEL(UserInput);
 #define TOUCHINPUT_MAX_FEATURE_CAPS 8
 #define TOUCHINPUT_ROTATION_UNKNOWN MAXULONG
 #define TOUCHINPUT_RETRY_DELAY (-100LL * 10000)
+#define TOUCHINPUT_STALE_CONTACT_TIMEOUT (500LL * 10000)
 
 typedef BOOLEAN (NTAPI *PTOUCHINPUT_GET_GOP_TRANSFORM)(PLOADER_PARAMETER_FRAMEBUFFER_TRANSFORM Transform);
 
@@ -63,6 +64,9 @@ typedef struct _TOUCHINPUT_DEVICE
     ULONG FrameCount;
     PTOUCH_CONTACT Frame;
     struct _POINTER_TOUCH_SOURCE *Source;
+    BOOLEAN InContact;
+    ULONGLONG ReportTime;
+    ULONGLONG LastFrameTime;
 } TOUCHINPUT_DEVICE, *PTOUCHINPUT_DEVICE;
 
 typedef struct _TOUCHINPUT_STATE
@@ -73,6 +77,9 @@ typedef struct _TOUCHINPUT_STATE
     LIST_ENTRY Retries;
     KTIMER RetryTimer;
     BOOLEAN RetryArmed;
+    KTIMER StaleTimer;
+    BOOLEAN StaleArmed;
+    BOOLEAN StaleFired;
     PVOID NotificationEntry;
     INPUT_HOLD Hold;
     /* Attached devices and raw input targets, read by threads other than the raw input thread */
@@ -530,12 +537,28 @@ TouchInputReadContact(
 }
 
 static
+VOID
+TouchInputArmStaleTimer(
+    _Inout_ PTOUCHINPUT_STATE State,
+    _In_ ULONGLONG Delay)
+{
+    LARGE_INTEGER Due;
+
+    ASSERT(State != NULL);
+    ASSERT(Delay > 0);
+    Due.QuadPart = -(LONGLONG)Delay;
+    KeSetTimer(&State->StaleTimer, Due, NULL);
+    State->StaleArmed = TRUE;
+}
+
+static
 BOOLEAN
 TouchInputDispatchReport(
     _Inout_ PTOUCHINPUT_DEVICE Device)
 {
     ULONG Count = Device->FingerCount;
     ULONG Take, Index;
+    ULONGLONG Age;
 
     if (!Device->Iosb.Information)
         return FALSE;
@@ -567,7 +590,53 @@ TouchInputDispatchReport(
     PointerProcessTouchFrame(Device->Source, Device->Frame, Device->FrameCount);
     UserLeave();
 
+    Device->LastFrameTime = Device->ReportTime;
+    Device->InContact = FALSE;
+    for (Index = 0; Index < Device->FrameCount; Index++)
+    {
+        if (Device->Frame[Index].InContact)
+            Device->InContact = TRUE;
+    }
+    if (Device->InContact)
+    {
+        Age = KeQueryInterruptTime() - Device->LastFrameTime;
+        TouchInputArmStaleTimer(gTouchInput, Age < TOUCHINPUT_STALE_CONTACT_TIMEOUT ? TOUCHINPUT_STALE_CONTACT_TIMEOUT - Age : 1);
+    }
     return TRUE;
+}
+
+/* Contacts a device stops reporting while in contact end once they are older than the timeout */
+static
+VOID
+TouchInputEndStaleContacts(
+    _Inout_ PTOUCHINPUT_STATE State)
+{
+    ULONGLONG Now = KeQueryInterruptTime(), Age, Next = 0;
+    PTOUCHINPUT_DEVICE Device;
+    ULONG Index;
+
+    for (Index = 0; Index < TOUCHINPUT_MAX_DEVICES; Index++)
+    {
+        Device = &State->Devices[Index];
+        if (!Device->Attached || !Device->InContact)
+            continue;
+
+        Age = Now - Device->LastFrameTime;
+        if (Age < TOUCHINPUT_STALE_CONTACT_TIMEOUT)
+        {
+            if (!Next || TOUCHINPUT_STALE_CONTACT_TIMEOUT - Age < Next)
+                Next = TOUCHINPUT_STALE_CONTACT_TIMEOUT - Age;
+            continue;
+        }
+
+        Device->InContact = FALSE;
+        Device->FrameExpected = 0;
+        UserEnterExclusive();
+        PointerProcessTouchFrame(Device->Source, NULL, 0);
+        UserLeave();
+    }
+    if (Next)
+        TouchInputArmStaleTimer(State, Next);
 }
 
 NTSTATUS
@@ -595,6 +664,7 @@ TouchInputStart(VOID)
     InitializeListHead(&State->Arrivals);
     InitializeListHead(&State->Retries);
     KeInitializeTimer(&State->RetryTimer);
+    KeInitializeTimer(&State->StaleTimer);
     ExInitializeFastMutex(&State->DeviceLock);
     InputHoldInitialize(&State->Hold, &State->ArrivalEvent);
     gTouchInput = State;
@@ -640,6 +710,7 @@ TouchInputStop(VOID)
         ExFreePoolWithTag(CONTAINING_RECORD(Entry, TOUCHINPUT_ARRIVAL, ListEntry), USERTAG_HIDDESC);
     }
     KeCancelTimer(&State->RetryTimer);
+    KeCancelTimer(&State->StaleTimer);
     while (!IsListEmpty(&State->Retries))
     {
         Entry = RemoveHeadList(&State->Retries);
@@ -675,6 +746,11 @@ TouchInputPrepareWait(
         Expected++;
         WaitObjects[(*WaitCount)++] = &State->RetryTimer;
     }
+    if (State->StaleArmed)
+    {
+        Expected++;
+        WaitObjects[(*WaitCount)++] = &State->StaleTimer;
+    }
 
     for (Index = 0; Index < TOUCHINPUT_MAX_DEVICES; Index++)
     {
@@ -688,6 +764,8 @@ TouchInputPrepareWait(
             Device->Status = InputHoldRead(&State->Hold, &Device->File, &Device->Iosb, Device->Report, Device->ReportLength);
             if (Device->Status != STATUS_PENDING && NT_SUCCESS(Device->Status))
                 Device->Status = Device->Iosb.Status;
+            if (Device->Status != STATUS_PENDING)
+                Device->ReportTime = KeQueryInterruptTime();
         }
         if (Device->Status == STATUS_PENDING)
             WaitObjects[(*WaitCount)++] = Device->File.ReadEvent;
@@ -717,6 +795,12 @@ TouchInputSignaled(
         ExReleaseFastMutex(&State->ArrivalLock);
         return TRUE;
     }
+    if (State->StaleArmed && Object == &State->StaleTimer)
+    {
+        State->StaleArmed = FALSE;
+        State->StaleFired = TRUE;
+        return TRUE;
+    }
 
     for (Index = 0; Index < TOUCHINPUT_MAX_DEVICES; Index++)
     {
@@ -724,6 +808,7 @@ TouchInputSignaled(
         if (Device->File.Handle && Device->Status == STATUS_PENDING && Object == Device->File.ReadEvent)
         {
             Device->Status = Device->Iosb.Status;
+            Device->ReportTime = KeQueryInterruptTime();
             return TRUE;
         }
     }
@@ -934,6 +1019,12 @@ TouchInputProcess(VOID)
             TRACE("Touch screen %wZ closed: 0x%08lx\n", &Device->Path, Device->Status);
             TouchInputClose(Device);
         }
+    }
+
+    if (State->StaleFired)
+    {
+        State->StaleFired = FALSE;
+        TouchInputEndStaleContacts(State);
     }
     return Dispatched;
 }
