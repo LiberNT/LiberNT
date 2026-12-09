@@ -421,6 +421,7 @@ search_lfind.c
     stdio_block_transfer.c
     stdio_char_narrow.c
     stdio_char_wide.c
+    stdio_char_text.c
     stdio_character_transfer.c
     stdio_wide_transfer.c
     stdio_buffering.c
