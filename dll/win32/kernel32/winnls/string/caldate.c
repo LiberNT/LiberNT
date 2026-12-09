@@ -1008,13 +1008,15 @@ static VOID CAL_AppendEra(CAL_OUTPUT *Output, LPCWSTR Locale, const CALDATETIME 
         CAL_Append(Output, Table[CalDateTime->Era - 1].szEraName, (int)wcslen(Table[CalDateTime->Era - 1].szEraName));
 }
 
-static VOID CAL_AppendYear(CAL_OUTPUT *Output, const CALDATETIME *CalDateTime, int Count)
+static VOID CAL_AppendYear(CAL_OUTPUT *Output, const CALDATETIME *CalDateTime, int Count, LPCWSTR Suffix)
 {
     static const WCHAR Gannen[] = { 0x5143 };
 
     if (CalDateTime->CalId == CAL_JAPAN || CalDateTime->CalId == CAL_TAIWAN)
     {
-        if (CalDateTime->CalId == CAL_JAPAN && CalDateTime->Year == 1 && JapaneseEra_IsFirstYearGannen())
+        if (CalDateTime->CalId == CAL_JAPAN && CalDateTime->Year == 1 &&
+            (*Suffix == 0x5e74 || (*Suffix == L'\'' && Suffix[1] == 0x5e74)) &&
+            JapaneseEra_IsFirstYearGannen())
             CAL_Append(Output, Gannen, ARRAYSIZE(Gannen));
         else
             CAL_AppendNumber(Output, CalDateTime->Year, (Count >= 2) ? 2 : 1);
@@ -1131,7 +1133,7 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
             break;
 
         case L'y':
-            CAL_AppendYear(&Output, CalDateTime, Count);
+            CAL_AppendYear(&Output, CalDateTime, Count, Format);
             break;
 
         default:
