@@ -13,6 +13,33 @@ For Raspberry Pi 4 onwards, it's designed for use with Windows 10 version 2004 a
 
 For the Raspberry Pi 4, firmware from the [Pi Firmware Task Force](https://rpi4-uefi.dev) is used, which provides UEFI and ACPI support. It is available at https://github.com/pftf/RPi4/releases.
 
+LiberNT's shipped [Pi 4 firmware](../../../media/boot/rpi/RPI4_EFI.fd) preselects
+**PCIe** for **ACPI XHCI/PCIe**. This exposes the PCIe bridge and USB controller
+through PCI enumeration, using the ACPI memory-window translation in the ARM64
+HAL. A fresh image does not require changing this setting manually.
+
+Only the firmware's UEFI variable store is customized; executable firmware is
+unchanged. The preseeded variable is `XhciPci`, vendor GUID
+`cd7cc258-31db-22e6-9f22-63b0b8eed6b5`, attributes `NV|BS|RT` (`7`), with the
+little-endian `UINT32` value `1` (`01000000`). The setting is defined by EDK2's
+[ConfigDxeHii.vfr](https://github.com/tianocore/edk2-platforms/blob/master/Platform/RaspberryPi/Drivers/ConfigDxe/ConfigDxeHii.vfr),
+[ConfigVars.h](https://github.com/tianocore/edk2-platforms/blob/master/Platform/RaspberryPi/Include/ConfigVars.h),
+[ConfigDxeFormSetGuid.h](https://github.com/tianocore/edk2-platforms/blob/master/Platform/RaspberryPi/Drivers/ConfigDxe/ConfigDxeFormSetGuid.h)
+and [ConfigDxe.c](https://github.com/tianocore/edk2-platforms/blob/master/Platform/RaspberryPi/Drivers/ConfigDxe/ConfigDxe.c).
+It can be reapplied with `virt-fw-vars --inplace media/boot/rpi/RPI4_EFI.fd --set-json FILE`,
+where `FILE` contains:
+
+```json
+{"version":2,"variables":[{"name":"XhciPci","guid":"cd7cc258-31db-22e6-9f22-63b0b8eed6b5","attr":7,"data":"01000000"}]}
+```
+
+The [firmware-default regression](../../../submodules/host-tests/bootloader/rpi4-firmware-default-test.py)
+checks the selected firmware and its authenticated variable-store format against
+EDK2's [VariableFormat.h](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Include/Guid/VariableFormat.h)
+and [SystemNvDataGuid.h](https://github.com/tianocore/edk2/blob/master/MdeModulePkg/Include/Guid/SystemNvDataGuid.h).
+Resetting UEFI settings can restore the upstream XHCI default; select PCIe again
+if that happens.
+
 For the Raspberry Pi 2 (v1.2) and Raspberry Pi 3, the Pi Firmware Task Force provides firmware at https://github.com/pftf/RPi3/releases, which provides UEFI and ACPI support.
 
 ## 32-bit firmware
