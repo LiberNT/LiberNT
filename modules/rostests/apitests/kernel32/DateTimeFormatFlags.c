@@ -4169,6 +4169,47 @@ static void TestThreeLetterDateYear(void)
     }
 }
 
+static void TestRegionalTimeMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        LCTYPE Field;
+        const WCHAR *Expected;
+    } Fields[] =
+    {
+        {L"de-DE", LOCALE_S1159, L""},
+        {L"ru-RU", LOCALE_STIMEFORMAT, L"H:mm:ss"},
+        {L"es-MX", LOCALE_S2359, L"p. m."},
+        {L"vi-VN", LOCALE_STIMEFORMAT, L"h:mm:ss tt"},
+        {L"nl-NL", LOCALE_S1159, L""},
+        {L"hi-IN", LOCALE_SSHORTTIME, L"HH:mm"},
+    };
+    static const SYSTEMTIME Morning = {2024, 4, 0, 8, 0, 5, 9};
+    static const SYSTEMTIME Afternoon = {2024, 4, 0, 8, 14, 7, 3};
+    WCHAR Value[80];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Fields); ++i)
+    {
+        Size = GetLocaleInfoEx(Fields[i].Locale, Fields[i].Field | LOCALE_NOUSEROVERRIDE,
+                               Value, ARRAYSIZE(Value));
+        ok(Size == wcslen(Fields[i].Expected) + 1 && !wcscmp(Value, Fields[i].Expected),
+           "Regional time field %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+
+    Size = GetTimeFormatEx(L"es-MX", 0, &Morning, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(L"12:05:09 a. m.") && !wcscmp(Value, L"12:05:09 a. m."),
+       "Mexican Spanish default time returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetTimeFormatEx(L"vi-VN", 0, &Afternoon, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(L"2:07:03 CH") && !wcscmp(Value, L"2:07:03 CH"),
+       "Vietnamese default time returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4231,6 +4272,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalTimeMetadata();
     TestThreeLetterDateYear();
     TestEmptyTimeMarker();
     TestTimeSuppressionWhitespace();
