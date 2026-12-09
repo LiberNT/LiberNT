@@ -2447,7 +2447,7 @@ static CKickoffWnd *g_pKickoff;
 
 HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition)
 {
-    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle();
+    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(0);
 
     if (!Style)
         return E_NOTIMPL;

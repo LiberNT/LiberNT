@@ -1484,6 +1484,77 @@ ToastHeaderRows(HWND Toast, LONG Height)
     return Rows;
 }
 
+static const char TranslucentDialog[] =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"40\">\n"
+    "<rect id=\"center\" x=\"0\" y=\"4\" width=\"10\" height=\"6\" fill=\"#5030c0\" fill-opacity=\"0.5\"/>\n"
+    "<rect id=\"top\" x=\"0\" y=\"0\" width=\"10\" height=\"4\" fill=\"#c0a030\"/>\n"
+    "<rect id=\"left\" x=\"20\" y=\"0\" width=\"2\" height=\"6\" fill=\"#a030c0\"/>\n"
+    "<rect id=\"bottom\" x=\"30\" y=\"0\" width=\"10\" height=\"4\" fill=\"#30a0c0\"/>\n"
+    "</svg>\n";
+
+static VOID
+TestPlasmaToastTranslucent(VOID)
+{
+    NOTIFYICONDATAW Data = { sizeof(Data) };
+    WCHAR Root[MAX_PATH], Dialogs[MAX_PATH], Path[MAX_PATH];
+    HWND Owner, Toast;
+    RECT Rect;
+    HDC Screen;
+    HBITMAP Bitmap;
+    ULONG *Bits, Pixel, Opaque = 0;
+    LONG X, Y, Gap;
+
+    Screen = GetDC(NULL);
+    Gap = MulDiv(30, GetDeviceCaps(Screen, LOGPIXELSY), 96) + 1;
+    ReleaseDC(NULL, Screen);
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE\\plasma\\desktoptheme\\lnttest\\translucent", Root,
+                              _countof(Root));
+    CreateDirectoryW(Root, NULL);
+    wsprintfW(Dialogs, L"%s\\dialogs", Root);
+    CreateDirectoryW(Dialogs, NULL);
+    wsprintfW(Path, L"%s\\background.svg", Dialogs);
+    ok(WriteFile2(Path, TranslucentDialog, sizeof(TranslucentDialog) - 1), "The translucent dialog could not be written\n");
+
+    Owner = CreateWindowExW(0, L"STATIC", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    Data.hWnd = Owner;
+    Data.uID = 21;
+    Data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
+    Data.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    lstrcpyW(Data.szTip, L"lnttheme");
+    lstrcpyW(Data.szInfoTitle, L"Backup finished");
+    lstrcpyW(Data.szInfo, L"All files were copied.");
+    ok(Shell_NotifyIconW(NIM_ADD, &Data), "The notification could not be sent\n");
+    Toast = FindToast(NULL);
+    ok(Toast != NULL, "No Plasma notification pop-up opened under the translucent style\n");
+    if (Toast)
+    {
+        ok((GetWindowLongW(Toast, GWL_EXSTYLE) & WS_EX_LAYERED) != 0,
+           "The pop-up is not a layered window that carries its own alpha\n");
+        ok(GetPropW(Toast, L"LiberNT.Dwm.BackgroundEffect") == (HANDLE)1,
+           "The pop-up does not ask the compositor to blur behind it\n");
+        GetClientRect(Toast, &Rect);
+        Bits = PrintLauncher(Toast, &Rect, &Bitmap);
+        Pixel = Bits ? Bits[Gap * Rect.right + Rect.right - 3] : 0;
+        ok((Pixel >> 24) >= 127 && (Pixel >> 24) <= 128 && labs((LONG)((Pixel >> 16) & 0xFF) - 0x28) <= 1 &&
+           labs((LONG)((Pixel >> 8) & 0xFF) - 0x18) <= 1 && labs((LONG)(Pixel & 0xFF) - 0x60) <= 1,
+           "The dialog centre of the %ldx%ld pop-up is %08lx, expected the half transparent premultiplied 80281860\n",
+           Rect.right, Rect.bottom, Pixel);
+        for (Y = Gap + 2; Bits && Y < Rect.bottom - 4; Y++)
+        {
+            for (X = 2; X < Rect.right - 20; X++)
+                Opaque += (Bits[Y * Rect.right + X] >> 24) == 255;
+        }
+        ok(Opaque > 0, "The text is not drawn opaque over the translucent dialog\n");
+        if (Bitmap)
+            DeleteObject(Bitmap);
+    }
+    Shell_NotifyIconW(NIM_DELETE, &Data);
+    DestroyWindow(Owner);
+    DeleteFileW(Path);
+    RemoveDirectoryW(Dialogs);
+    RemoveDirectoryW(Root);
+}
+
 static VOID
 TestPlasmaToast(VOID)
 {
@@ -1597,7 +1668,8 @@ TestPlasmaToast(VOID)
     SetCursorPos((RectB.left + RectB.right) / 2, (RectB.top + RectB.bottom) / 2);
     SendMessageW(ToastB, WM_MOUSEMOVE, 0, MAKELPARAM(W / 2, HB / 2));
     ok(ToastHeaderRows(ToastB, HB) == (UINT)MulDiv(30, Dpi, 96),
-       "The countdown bar is still drawn while the pointer is over the pop-up\n");
+       "The countdown bar is still drawn while the pointer is over the pop-up: %u heading rows instead of %d\n",
+       ToastHeaderRows(ToastB, HB), MulDiv(30, Dpi, 96));
     SetCursorPos(0, 0);
     SendMessageW(ToastB, WM_MOUSELEAVE, 0, 0);
     ok(ToastHeaderRows(ToastB, HB) == (UINT)MulDiv(28, Dpi, 96),
@@ -1724,6 +1796,7 @@ TestTaskbar(VOID)
     TestCalendarFrame(Tray);
     TestPlasmaTray(Tray);
     TestPlasmaToast();
+    TestPlasmaToastTranslucent();
     TestLightPanelText(Tray, Key);
 
     if (HadPrevious)

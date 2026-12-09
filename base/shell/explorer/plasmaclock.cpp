@@ -978,7 +978,7 @@ static CPlasmaClockWnd *g_pPlasmaClock;
 
 BOOL PlasmaClock_Toggle(IN const RECT *prcAnchor)
 {
-    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle();
+    HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(0);
 
     if (!Style)
         return FALSE;
