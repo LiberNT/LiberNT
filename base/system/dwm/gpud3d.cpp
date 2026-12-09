@@ -193,7 +193,7 @@ struct Compositor
     RECT OutputRect;
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
     ULONG ExtraCount;
-    BOOL Registered, Active, FrameValid, WorkPending, Software, DirectBackBuffer;
+    BOOL Registered, Active, FrameValid, WorkPending, Software;
     LONG Width, Height;
     char Renderer[160];
     LUID AdapterLuid;
@@ -773,7 +773,7 @@ void ExpandRepair(RepairSet &Set)
             RECT Part = Set.Parts[Index];
             DwmGpuDamageExpandBlur(&Part, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
                 State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-                State.Scene.Space.SuppressBlurPolicy, State.CachedCapture);
+                State.CachedCapture);
             if (!EqualRect(&Part, &Set.Parts[Index]))
             {
                 Set.Parts[Index] = Set.Parts[--Set.Count];
@@ -789,7 +789,7 @@ void ExpandRepair(RepairSet &Set)
         DwmGpuDamageUnion(&Bounds, &Set.Parts[Index]);
     DwmGpuDamageExpandBlur(&Bounds, State.Width, State.Height, State.Scene.Windows, State.Scene.Count,
         State.Scene.Space.OriginX, State.Scene.Space.OriginY, State.Scene.Space.BlurRadius,
-        State.Scene.Space.SuppressBlurPolicy, State.CachedCapture);
+        State.CachedCapture);
     Set.Parts[0] = Bounds;
     Set.Count = 1;
 }
@@ -1166,22 +1166,8 @@ BOOL BindOutput()
     Release(State.BackBuffer);
     Release(State.Mirror);
     State.Canvas.Reset();
-    State.DirectBackBuffer = FALSE;
     if (!Result(State.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&State.BackBuffer), "GetBuffer"))
         return FALSE;
-    if (State.Software && !DwmBackdropForceSoftwareBlur() && State.ExtraCount == 0 &&
-        State.OutputRect.left == 0 && State.OutputRect.top == 0 &&
-        State.OutputRect.right == State.Width && State.OutputRect.bottom == State.Height &&
-        SUCCEEDED(State.Device->CreateRenderTargetView(State.BackBuffer, NULL, &State.Canvas.Target)))
-    {
-        State.BackBuffer->AddRef();
-        State.Canvas.Resource = State.BackBuffer;
-        State.Canvas.Width = State.Width;
-        State.Canvas.Height = State.Height;
-        State.Canvas.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        State.DirectBackBuffer = TRUE;
-        return TRUE;
-    }
     return CreateTexture(State.Canvas, State.Width, State.Height, TRUE);
 }
 
@@ -2431,12 +2417,7 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
         State.Scene.Valid = FALSE;
         return;
     }
-    RECT ZeroMargins = {};
-    BOOL SuppressBlur = State.Software && !DwmBackdropForceSoftwareBlur();
-    DWM_GPU_SCENE_SPACE Space = {OriginX, OriginY, State.Width, State.Height,
-                                 SuppressBlur ? 0 : BlurRadius,
-                                 State.Software ? ZeroMargins : *ShadowMargins,
-                                 SuppressBlur};
+    DWM_GPU_SCENE_SPACE Space = {OriginX, OriginY, State.Width, State.Height, BlurRadius, *ShadowMargins};
     DwmGpuCacheScene(&State.Scene, Windows, Count, BlurRects, BlurRectCount, &Space, RefreshBackdrop, State.LowerUnchanged);
     State.SceneCurrent = TRUE;
     PruneClientSources(Windows, Count);
@@ -2662,8 +2643,7 @@ PinCachedCaptures(void)
         ULONG Radius = 0;
         if (Window->BackdropType != DWM_BACKDROP_TRANSIENT ||
             (Window->BlurFlags & DWM_BLUR_ENABLE) ||
-            !DwmBackdropNeedsLowerSceneCapture(Window, State.Software,
-                                               State.Scene.Space.BlurRadius, &Radius) ||
+            !DwmBackdropPlanNeedsLowerSceneCapture(Window, State.Scene.Space.BlurRadius, &Radius) ||
             (Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
              Window->DxGlobalShare != 0 && Window->DxUpdateId != 0) ||
             !State.LowerUnchanged[Index] || Window->AnimFlags != 0 ||
@@ -2753,12 +2733,6 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
 {
     if (!State.Active || !FinishGpuReads())
         return FALSE;
-    if (State.Software && DwmBackdropForceSoftwareBlur() && State.DirectBackBuffer)
-    {
-        if (!BindOutput())
-            return FALSE;
-        State.FrameValid = FALSE;
-    }
     /* Each draw retains its constants until the frame's GPU reads retire. */
     State.NextConstants = State.ConstantsHead;
     ++State.Frame;
@@ -2788,8 +2762,7 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     }
     SelectOverlays();
     RECT Full = {0, 0, State.Width, State.Height}, Part;
-    BOOL Incremental = State.FrameValid && !RefreshBackdrop && Damage != NULL &&
-                       (!State.DirectBackBuffer || State.PresentedBuffers >= 2);
+    BOOL Incremental = State.FrameValid && !RefreshBackdrop && Damage != NULL;
     State.Repair.Count = 0;
     if (Incremental)
     {
@@ -2829,11 +2802,6 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     PinCachedCaptures();
     ExpandRepair(State.Repair);
     State.Clip = State.Repair;
-    if (State.DirectBackBuffer && Incremental)
-    {
-        for (ULONG Index = 0; Index < State.PreviousRepair.Count; ++Index)
-            AddRepair(State.Clip, State.PreviousRepair.Parts[Index]);
-    }
     SetRectEmpty(&State.Draw);
     for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
         DwmGpuDamageUnion(&State.Draw, &State.Clip.Parts[Index]);
@@ -3312,7 +3280,7 @@ DwmD3dVisualDrawBackdrop(const FLOAT WorldMatrix[16],
     BlurTarget *Blur = NULL;
     RECT Capture = {};
     ULONG Radius = BlurRadius > 0.0f ? min((ULONG)ceilf(BlurRadius), 64u) : 0u;
-    if ((!State.Software || DwmBackdropForceSoftwareBlur()) && State.LayerDepth == 0 && Radius > 0)
+    if (State.LayerDepth == 0 && Radius > 0)
     {
         if (DwmGpuDamageBounds(&Capture, State.Width, State.Height,
                                (LONGLONG)ScissorClip->left - Radius,
@@ -3392,7 +3360,7 @@ DwmD3dVisualEndLayer(const RECT *Bounds,
     FLOAT SourceScaleX = (FLOAT)Width / Layer.Scratch.Width;
     FLOAT SourceScaleY = (FLOAT)Height / Layer.Scratch.Height;
 
-    ULONG Radius = (!State.Software && BlurRadius > 0.0f) ? min((ULONG)ceilf(BlurRadius), 64u) : 0u;
+    ULONG Radius = BlurRadius > 0.0f ? min((ULONG)ceilf(BlurRadius), 64u) : 0u;
     if (Radius > 0)
     {
         BlurTarget *ScratchBlur = &State.Blurs[ARRAYSIZE(State.Blurs) - 1];
@@ -3500,12 +3468,6 @@ DwmGpuInternalIsActive(void)
     return State.Active;
 }
 
-BOOL
-DwmGpuInternalIsSoftware(void)
-{
-    return State.Software;
-}
-
 LONG
 DwmGpuInternalCanvasWidth(void)
 {
@@ -3610,8 +3572,6 @@ DwmD3dBlurRect(const RECT *Rect, ULONG Radius)
 {
     if (!State.Active || Rect == NULL || Radius > 64)
         return FALSE;
-    if (State.Software && !DwmBackdropForceSoftwareBlur())
-        return TRUE;
     if (State.Canvas.View == NULL)
         return TRUE;
     RECT Capture;
@@ -3661,7 +3621,7 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
 {
     if (!State.Active || Bounds == NULL || Width <= 0 || Height <= 0 || WideExtent <= 0)
         return FALSE;
-    if (State.Software || WindowAlpha == 0 || !DrawIntersects(*Bounds))
+    if (WindowAlpha == 0 || !DrawIntersects(*Bounds))
         return TRUE;
     Constants Data = {};
     SetRectangle(Data, Bounds->left, Bounds->top, Bounds->right, Bounds->bottom);
@@ -3909,8 +3869,7 @@ DwmD3dEnd(void)
     if (!State.Active)
         return DWM_GPU_FAILED;
     UnbindTextures();
-    if (!State.DirectBackBuffer)
-        CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
+    CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
         CopyOutput(State.Extras[Index].BackBuffer, State.Extras[Index].Rect, State.Extras[Index].PresentedBuffers);
     State.WorkPending = TRUE;
