@@ -361,31 +361,62 @@ ShellPlasmaSlideValue(ULONGLONG Elapsed, BOOL bOut)
     return 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
 }
 
-VOID
-ShellPlasmaSlideFrame(HWND hwnd, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen, double Value)
+static BYTE
+ShellPlasmaSlidePoint(UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen, double Value, POINT *ppt)
 {
     BOOL bVertical = uEdge == ABE_TOP || uEdge == ABE_BOTTOM;
     INT Extent = bVertical ? Size.cy : Size.cx;
     INT Offset = (INT)(min(Extent, SlideLen) * (1.0 - Value) + 0.5);
-    POINT pt = ptFinal;
 
+    *ppt = ptFinal;
     switch (uEdge)
     {
         case ABE_TOP:
-            pt.y -= Offset;
+            ppt->y -= Offset;
             break;
         case ABE_LEFT:
-            pt.x -= Offset;
+            ppt->x -= Offset;
             break;
         case ABE_RIGHT:
-            pt.x += Offset;
+            ppt->x += Offset;
             break;
         default:
-            pt.y += Offset;
+            ppt->y += Offset;
             break;
     }
-    SetLayeredWindowAttributes(hwnd, 0, SlideLen < Extent ? (BYTE)(Value * 255.0 + 0.5) : 255, LWA_ALPHA);
+    return SlideLen < Extent ? (BYTE)(Value * 255.0 + 0.5) : 255;
+}
+
+VOID
+ShellPlasmaSlideFrame(HWND hwnd, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen, double Value)
+{
+    POINT pt;
+    BYTE Alpha = ShellPlasmaSlidePoint(uEdge, ptFinal, Size, SlideLen, Value, &pt);
+
+    SetLayeredWindowAttributes(hwnd, 0, Alpha, LWA_ALPHA);
     SetWindowPos(hwnd, hwndPanel ? hwndPanel : HWND_TOPMOST, pt.x, pt.y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+VOID
+ShellPlasmaSlideLayered(HWND hwnd, HBITMAP hbm, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen,
+                        double Value)
+{
+    POINT pt, ptSrc = { 0, 0 };
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, ShellPlasmaSlidePoint(uEdge, ptFinal, Size, SlideLen, Value, &pt),
+                            AC_SRC_ALPHA };
+    HDC hdcMem = hbm ? CreateCompatibleDC(NULL) : NULL;
+    HGDIOBJ hOld = hdcMem ? SelectObject(hdcMem, hbm) : NULL;
+    UINT Flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+
+    if (!UpdateLayeredWindow(hwnd, NULL, &pt, hdcMem ? &Size : NULL, hdcMem, hdcMem ? &ptSrc : NULL, 0, &Blend,
+                             ULW_ALPHA))
+        Flags &= ~SWP_NOMOVE;
+    if (hdcMem)
+    {
+        SelectObject(hdcMem, hOld);
+        DeleteDC(hdcMem);
+    }
+    SetWindowPos(hwnd, hwndPanel ? hwndPanel : HWND_TOPMOST, pt.x, pt.y, 0, 0, Flags);
 }
 
 typedef CWinTraits<WS_POPUP, WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT>
@@ -403,8 +434,9 @@ public:
     UINT m_uEdge;
     INT m_SlideLen;
     ULONGLONG m_T0;
+    BOOL m_bLayered;
 
-    CPlasmaGhost() : m_hbm(NULL), m_hwndPanel(NULL), m_uEdge(ABE_BOTTOM), m_SlideLen(0), m_T0(0)
+    CPlasmaGhost() : m_hbm(NULL), m_hwndPanel(NULL), m_uEdge(ABE_BOTTOM), m_SlideLen(0), m_T0(0), m_bLayered(FALSE)
     {
         ZeroMemory(&m_Size, sizeof(m_Size));
         ZeroMemory(&m_ptFinal, sizeof(m_ptFinal));
@@ -419,12 +451,17 @@ public:
     LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(&ps), hdcMem = CreateCompatibleDC(hdc);
-        HGDIOBJ hOld = SelectObject(hdcMem, m_hbm);
+        HDC hdc = BeginPaint(&ps), hdcMem;
+        HGDIOBJ hOld;
 
-        BitBlt(hdc, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
-        SelectObject(hdcMem, hOld);
-        DeleteDC(hdcMem);
+        if (!m_bLayered)
+        {
+            hdcMem = CreateCompatibleDC(hdc);
+            hOld = SelectObject(hdcMem, m_hbm);
+            BitBlt(hdc, 0, 0, m_Size.cx, m_Size.cy, hdcMem, 0, 0, SRCCOPY);
+            SelectObject(hdcMem, hOld);
+            DeleteDC(hdcMem);
+        }
         EndPaint(&ps);
         return 0;
     }
@@ -443,8 +480,12 @@ public:
             DestroyWindow();
             return 0;
         }
-        ShellPlasmaSlideFrame(m_hWnd, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
-                              ShellPlasmaSlideValue(Elapsed, TRUE));
+        if (m_bLayered)
+            ShellPlasmaSlideLayered(m_hWnd, NULL, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
+                                    ShellPlasmaSlideValue(Elapsed, TRUE));
+        else
+            ShellPlasmaSlideFrame(m_hWnd, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
+                                  ShellPlasmaSlideValue(Elapsed, TRUE));
         return 0;
     }
 
@@ -460,8 +501,9 @@ public:
     END_MSG_MAP()
 };
 
-VOID
-ShellPlasmaSlideOut(HBITMAP hbmFrame, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen)
+static CPlasmaGhost *
+ShellCreatePlasmaGhost(HBITMAP hbmFrame, BOOL bLayered, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size,
+                       INT SlideLen)
 {
     CPlasmaGhost *pGhost = new CPlasmaGhost();
     RECT rc = { ptFinal.x, ptFinal.y, ptFinal.x + Size.cx, ptFinal.y + Size.cy };
@@ -469,7 +511,7 @@ ShellPlasmaSlideOut(HBITMAP hbmFrame, HWND hwndPanel, UINT uEdge, POINT ptFinal,
     if (!pGhost)
     {
         DeleteObject(hbmFrame);
-        return;
+        return NULL;
     }
     pGhost->m_hbm = hbmFrame;
     pGhost->m_hwndPanel = hwndPanel;
@@ -478,13 +520,38 @@ ShellPlasmaSlideOut(HBITMAP hbmFrame, HWND hwndPanel, UINT uEdge, POINT ptFinal,
     pGhost->m_uEdge = uEdge;
     pGhost->m_SlideLen = SlideLen;
     pGhost->m_T0 = GetTickCount64();
+    pGhost->m_bLayered = bLayered;
     if (!pGhost->Create(NULL, rc, NULL))
     {
         delete pGhost;
-        return;
+        return NULL;
     }
+    return pGhost;
+}
+
+VOID
+ShellPlasmaSlideOut(HBITMAP hbmFrame, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen)
+{
+    CPlasmaGhost *pGhost = ShellCreatePlasmaGhost(hbmFrame, FALSE, hwndPanel, uEdge, ptFinal, Size, SlideLen);
+
+    if (!pGhost)
+        return;
     ShellPlasmaSlideFrame(pGhost->m_hWnd, hwndPanel, uEdge, ptFinal, Size, SlideLen, 1.0);
     pGhost->ShowWindow(SW_SHOWNOACTIVATE);
     pGhost->UpdateWindow();
+    pGhost->SetTimer(1, 10, NULL);
+}
+
+VOID
+ShellPlasmaSlideOutLayered(HBITMAP hbmComposed, HLNTSTYLE Style, UINT Dpi, DWORD Borders, HWND hwndPanel,
+                           UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen)
+{
+    CPlasmaGhost *pGhost = ShellCreatePlasmaGhost(hbmComposed, TRUE, hwndPanel, uEdge, ptFinal, Size, SlideLen);
+
+    if (!pGhost)
+        return;
+    ShellPlasmaSlideLayered(pGhost->m_hWnd, hbmComposed, hwndPanel, uEdge, ptFinal, Size, SlideLen, 1.0);
+    ShellPlasmaBlurBehind(pGhost->m_hWnd, Style, Size.cx, Size.cy, Dpi, Borders);
+    pGhost->ShowWindow(SW_SHOWNOACTIVATE);
     pGhost->SetTimer(1, 10, NULL);
 }

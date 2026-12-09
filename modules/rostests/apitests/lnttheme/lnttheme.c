@@ -1562,10 +1562,54 @@ static const char TranslucentDialog[] =
     "</svg>\n";
 
 static VOID
+TranslucentDialogPaths(PWSTR Root, PWSTR Dialogs, PWSTR Path)
+{
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE\\plasma\\desktoptheme\\lnttest\\translucent", Root, MAX_PATH);
+    wsprintfW(Dialogs, L"%s\\dialogs", Root);
+    wsprintfW(Path, L"%s\\background.svg", Dialogs);
+}
+
+static VOID
+InstallTranslucentDialog(VOID)
+{
+    WCHAR Root[MAX_PATH], Dialogs[MAX_PATH], Path[MAX_PATH];
+
+    TranslucentDialogPaths(Root, Dialogs, Path);
+    CreateDirectoryW(Root, NULL);
+    CreateDirectoryW(Dialogs, NULL);
+    ok(WriteFile2(Path, TranslucentDialog, sizeof(TranslucentDialog) - 1), "The translucent dialog could not be written\n");
+}
+
+static VOID
+RemoveTranslucentDialog(VOID)
+{
+    WCHAR Root[MAX_PATH], Dialogs[MAX_PATH], Path[MAX_PATH];
+
+    TranslucentDialogPaths(Root, Dialogs, Path);
+    DeleteFileW(Path);
+    RemoveDirectoryW(Dialogs);
+    RemoveDirectoryW(Root);
+}
+
+static UINT
+CountTranslucentBackground(const ULONG *Bits, LONG Width, LONG Height)
+{
+    UINT Count = 0;
+
+    for (LONG i = 0; Bits && i < Width * Height; i++)
+    {
+        ULONG Pixel = Bits[i];
+
+        Count += (Pixel >> 24) >= 127 && (Pixel >> 24) <= 128 && labs((LONG)((Pixel >> 16) & 0xFF) - 0x28) <= 1 &&
+                 labs((LONG)((Pixel >> 8) & 0xFF) - 0x18) <= 1 && labs((LONG)(Pixel & 0xFF) - 0x60) <= 1;
+    }
+    return Count;
+}
+
+static VOID
 TestPlasmaToastTranslucent(VOID)
 {
     NOTIFYICONDATAW Data = { sizeof(Data) };
-    WCHAR Root[MAX_PATH], Dialogs[MAX_PATH], Path[MAX_PATH];
     HWND Owner, Toast;
     RECT Rect;
     HDC Screen;
@@ -1576,13 +1620,7 @@ TestPlasmaToastTranslucent(VOID)
     Screen = GetDC(NULL);
     Gap = MulDiv(30, GetDeviceCaps(Screen, LOGPIXELSY), 96) + 1;
     ReleaseDC(NULL, Screen);
-    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE\\plasma\\desktoptheme\\lnttest\\translucent", Root,
-                              _countof(Root));
-    CreateDirectoryW(Root, NULL);
-    wsprintfW(Dialogs, L"%s\\dialogs", Root);
-    CreateDirectoryW(Dialogs, NULL);
-    wsprintfW(Path, L"%s\\background.svg", Dialogs);
-    ok(WriteFile2(Path, TranslucentDialog, sizeof(TranslucentDialog) - 1), "The translucent dialog could not be written\n");
+    InstallTranslucentDialog();
 
     Owner = CreateWindowExW(0, L"STATIC", L"lnttheme", 0, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
     Data.hWnd = Owner;
@@ -1619,9 +1657,7 @@ TestPlasmaToastTranslucent(VOID)
     }
     Shell_NotifyIconW(NIM_DELETE, &Data);
     DestroyWindow(Owner);
-    DeleteFileW(Path);
-    RemoveDirectoryW(Dialogs);
-    RemoveDirectoryW(Root);
+    RemoveTranslucentDialog();
 }
 
 static VOID
@@ -1654,6 +1690,46 @@ TestCalendarReopen(HWND Tray)
     ok(IsWindowVisible(Calendar), "The clock did not reopen the calendar it had just closed\n");
     ClickClock(Clock);
     ok(!IsWindowVisible(Calendar), "The clock did not close the reopened calendar\n");
+}
+
+static VOID
+TestCalendarTranslucent(HWND Tray)
+{
+    HWND Clock = NULL, Calendar;
+    RECT Rect;
+    HBITMAP Bitmap;
+    ULONG *Bits;
+    UINT Translucent, Opaque = 0;
+
+    EnumChildWindows(Tray, FindClock, (LPARAM)&Clock);
+    if (!Clock)
+    {
+        skip("The taskbar has no clock\n");
+        return;
+    }
+    InstallTranslucentDialog();
+    ClickClock(Clock);
+    Calendar = FindWindowW(L"PlasmaDigitalClock", NULL);
+    ok(Calendar && IsWindowVisible(Calendar), "The Plasma calendar did not open under the translucent style\n");
+    if (Calendar && IsWindowVisible(Calendar))
+    {
+        ok(GetPropW(Calendar, L"LiberNT.Dwm.BackgroundEffect") == (HANDLE)1,
+           "The calendar does not ask the compositor to blur behind it\n");
+        GetClientRect(Calendar, &Rect);
+        Bits = PrintLauncher(Calendar, &Rect, &Bitmap);
+        Translucent = CountTranslucentBackground(Bits, Rect.right, Rect.bottom);
+        for (LONG i = 0; Bits && i < Rect.right * Rect.bottom; i++)
+            Opaque += (Bits[i] >> 24) == 255;
+        ok(Translucent > (UINT)Rect.right,
+           "%u pixels of the %ldx%ld calendar show the half transparent premultiplied dialog centre 80281860\n",
+           Translucent, Rect.right, Rect.bottom);
+        ok(Opaque > 0, "Nothing is drawn opaque over the translucent calendar\n");
+        if (Bitmap)
+            DeleteObject(Bitmap);
+        ClickClock(Clock);
+        ok(!IsWindowVisible(Calendar), "The clock did not close the translucent calendar\n");
+    }
+    RemoveTranslucentDialog();
 }
 
 static VOID
@@ -1897,6 +1973,7 @@ TestTaskbar(VOID)
     TestCalendarFrame(Tray);
     TestPlasmaTray(Tray);
     TestCalendarReopen(Tray);
+    TestCalendarTranslucent(Tray);
     TestPlasmaToast();
     TestPlasmaToastTranslucent();
     TestLightPanelText(Tray, Key);
