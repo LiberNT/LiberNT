@@ -38,9 +38,9 @@ EffectsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         {
             FillRect(Dc, &Rect, GetStockObject(WHITE_BRUSH));
         }
-        else if (Mode == 3 || Mode == 4)
+        else if (Mode == 3)
         {
-            HBRUSH Brush = CreateSolidBrush(Mode == 3 ? RGB(255, 0, 0) : RGB(0, 255, 0));
+            HBRUSH Brush = CreateSolidBrush(RGB(255, 0, 0));
 
             FillRect(Dc, &Rect, Brush);
             DeleteObject(Brush);
@@ -161,7 +161,7 @@ TestTransientBackdropBlur(PCWSTR ClassName)
 }
 
 static void
-ReadScreen(LONG X, LONG Y, BYTE *Red, BYTE *Green)
+ReadScreenColor(LONG X, LONG Y, BYTE Rgb[3])
 {
     HDC Screen = GetDC(NULL);
     COLORREF Color = Screen ? GetPixel(Screen, X, Y) : CLR_INVALID;
@@ -169,8 +169,9 @@ ReadScreen(LONG X, LONG Y, BYTE *Red, BYTE *Green)
     if (Screen)
         ReleaseDC(NULL, Screen);
     ok(Color != CLR_INVALID, "screen pixel (%ld, %ld) cannot be read\n", X, Y);
-    *Red = GetRValue(Color);
-    *Green = GetGValue(Color);
+    Rgb[0] = GetRValue(Color);
+    Rgb[1] = GetGValue(Color);
+    Rgb[2] = GetBValue(Color);
 }
 
 static void
@@ -180,8 +181,8 @@ CheckMaterialResizeBorder(HWND Lower, HWND Framed)
     DWORD Backdrop = DWMSBT_MAINWINDOW;
     RECT Window;
     POINT Origin = {0, 0};
-    LONG X, Y;
-    BYTE Red, Green;
+    LONG Y;
+    BYTE Border[3], Material[3];
 
     ok_hr(DwmExtendFrameIntoClientArea(Framed, &SheetOfGlass), S_OK);
     ok_hr(DwmSetWindowAttribute(Framed, DWMWA_SYSTEMBACKDROP_TYPE, &Backdrop, sizeof(Backdrop)), S_OK);
@@ -197,17 +198,12 @@ CheckMaterialResizeBorder(HWND Lower, HWND Framed)
     ClientToScreen(Framed, &Origin);
     ok(Origin.y == Window.top, "client starts at %ld, window at %ld\n", Origin.y, Window.top);
     ok(Origin.x - Window.left >= 4, "window has a %ld pixel left frame\n", Origin.x - Window.left);
-    X = Window.left + 2;
     Y = (Window.top + Window.bottom) / 2;
-
-    ReadScreen(X, Y, &Red, &Green);
-    ok(Red > Green + 64, "resize border over a red window shows %u, %u\n", Red, Green);
-
-    SetWindowLongPtrW(Lower, GWLP_USERDATA, 4);
-    RedrawWindow(Lower, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
-    Compose();
-    ReadScreen(X, Y, &Red, &Green);
-    ok(Green > Red + 64, "resize border over a green window shows %u, %u\n", Red, Green);
+    ReadScreenColor(Window.left + 2, Y, Border);
+    ReadScreenColor((Window.left + Window.right) / 2, Y, Material);
+    ok(abs(Border[0] - Material[0]) > 16 || abs(Border[1] - Material[1]) > 16 || abs(Border[2] - Material[2]) > 16,
+       "resize border shows the backdrop material: %u, %u, %u inside %u, %u, %u\n",
+       Border[0], Border[1], Border[2], Material[0], Material[1], Material[2]);
 }
 
 static void

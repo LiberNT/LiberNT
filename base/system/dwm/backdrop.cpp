@@ -537,7 +537,24 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
             return FALSE;
         }
     }
-    return TRUE;
+
+    LONG CanvasW = DwmGpuInternalCanvasWidth();
+    LONG CanvasH = DwmGpuInternalCanvasHeight();
+    LONGLONG WinL = Geometry.Left, WinT = Geometry.Top;
+    LONGLONG WinR = Geometry.Left + Geometry.Width, WinB = Geometry.Top + Geometry.Height;
+    ULONG BorderCount = 0;
+    if (MaterialL > WinL &&
+        DwmGpuDamageBounds(&Bands[BorderCount], CanvasW, CanvasH, WinL, WinT, MaterialL, MaterialB))
+        ++BorderCount;
+    if (MaterialR < WinR &&
+        DwmGpuDamageBounds(&Bands[BorderCount], CanvasW, CanvasH, MaterialR, WinT, WinR, MaterialB))
+        ++BorderCount;
+    if (MaterialB < WinB &&
+        DwmGpuDamageBounds(&Bands[BorderCount], CanvasW, CanvasH, WinL, MaterialB, WinR, WinB))
+        ++BorderCount;
+    return DwmBackdropRenderSolidBands(*Canvas, Geometry.Left, Geometry.Top, Geometry.Width, Geometry.Height,
+                                       Bands, BorderCount, ResolveSolidFallbackColor(Window), WinAlpha,
+                                       CornerRadius);
 }
 
 BOOL
