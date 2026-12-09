@@ -1,0 +1,127 @@
+diff --git a/src/gallium/drivers/v3d/v3d_cl.c b/src/gallium/drivers/v3d/v3d_cl.c
+index c039db5f251..2a6c03ebefe 100644
+--- a/src/gallium/drivers/v3d/v3d_cl.c
++++ b/src/gallium/drivers/v3d/v3d_cl.c
+@@ -41,6 +41,43 @@ v3d_init_cl(struct v3d_job *job, struct v3d_cl *cl)
+         cl->job = job;
+ }
+
++/* V3D 4.2: a job's BCL, RCL and indirect state each start in their own pages of one BO. */
++static bool
++v3d_cl_use_arena(struct v3d_cl *cl, uint32_t space)
++{
++        struct v3d_job *job = cl->job;
++        struct v3d_device_info *devinfo = &job->v3d->screen->devinfo;
++        uint32_t page = devinfo->page_size;
++        uint32_t reserve = devinfo->cle_readahead + cl_packet_length(BRANCH);
++        unsigned i = cl == &job->bcl ? 0 : cl == &job->rcl ? 1 : 2;
++        const uint32_t start[] = { 0, page, 2 * page };
++        const uint32_t end[] = { page - reserve, 2 * page - reserve, 4 * page };
++
++        if (devinfo->ver != 42 || cl->bo || reserve >= page ||
++            space > end[i] - start[i])
++                return false;
++
++        if (!job->cl_arena) {
++                if (job->bcl.bo || job->rcl.bo || job->indirect.bo)
++                        return false;
++                struct v3d_bo *arena = v3d_bo_alloc(job->v3d->screen, 4 * page,
++                                                    "CL_arena");
++                if (!arena)
++                        return false;
++                v3d_bo_map_write(arena);
++                v3d_job_add_bo(job, arena);
++                job->cl_arena = arena;
++                cl->bo = arena;
++        } else {
++                cl->bo = v3d_bo_reference(job->cl_arena);
++        }
++        assert(cl->bo->map);
++        cl->base = cl->bo->map;
++        cl->next = (struct v3d_cl_out *)((char *)cl->base + start[i]);
++        cl->size = end[i];
++        return true;
++}
++
+ uint32_t
+ v3d_cl_ensure_space(struct v3d_cl *cl, uint32_t space, uint32_t alignment)
+ {
+@@ -53,6 +90,9 @@ v3d_cl_ensure_space(struct v3d_cl *cl, uint32_t space, uint32_t alignment)
+                 cl->next = cl->base + offset;
+                 return offset;
+         }
++        if (v3d_cl_use_arena(cl, space))
++                return v3d_cl_ensure_space(cl, space, alignment);
++
+         struct v3d_device_info *devinfo = &cl->job->v3d->screen->devinfo;
+
+         /* If we are growing, double the BO allocation size to reduce the
+@@ -87,6 +127,8 @@ v3d_cl_ensure_space_with_branch(struct v3d_cl *cl, uint32_t space)
+                 return false;
+         if (cl_offset(cl) + space <= cl->size)
+                 return true;
++        if (v3d_cl_use_arena(cl, space))
++                return true;
+
+         /* The last V3D_CLE_READAHEAD bytes of the buffer are unusable, so we
+          * need to take them into account when allocating a new BO for the
+diff --git a/src/gallium/drivers/v3d/v3d_context.h b/src/gallium/drivers/v3d/v3d_context.h
+index fee4c8edda0..5370d8be971 100644
+--- a/src/gallium/drivers/v3d/v3d_context.h
++++ b/src/gallium/drivers/v3d/v3d_context.h
+@@ -378,6 +378,7 @@ struct v3d_job {
+         struct v3d_cl bcl;
+         struct v3d_cl rcl;
+         struct v3d_cl indirect;
++        struct v3d_bo *cl_arena;
+         struct v3d_bo *tile_alloc;
+         struct v3d_bo *tile_state;
+
+diff --git a/src/gallium/drivers/v3d/v3dx_draw.c b/src/gallium/drivers/v3d/v3dx_draw.c
+index beddf4e685d..39a5c2208a5 100644
+--- a/src/gallium/drivers/v3d/v3dx_draw.c
++++ b/src/gallium/drivers/v3d/v3dx_draw.c
+@@ -53,7 +53,7 @@ v3dX(start_binning)(struct v3d_context *v3d, struct v3d_job *job)
+         if (!v3d_cl_ensure_space_with_branch(&job->bcl, 256 /* XXX */))
+                 return;
+
+-        job->submit.bcl_start = job->bcl.bo->offset;
++        job->submit.bcl_start = job->bcl.bo->offset + cl_offset(&job->bcl);
+         v3d_job_add_bo(job, job->bcl.bo);
+
+         /* This must go before the binning mode configuration. It is
+diff --git a/src/gallium/drivers/v3d/v3dx_rcl.c b/src/gallium/drivers/v3d/v3dx_rcl.c
+index c6b3bef27f5..a4ba55dfc18 100644
+--- a/src/gallium/drivers/v3d/v3dx_rcl.c
++++ b/src/gallium/drivers/v3d/v3dx_rcl.c
+@@ -717,7 +717,7 @@ v3dX(emit_rcl)(struct v3d_job *job)
+         }
+         if (!v3d_cl_ensure_space_with_branch(&job->rcl, 200 + cl_supertile_coordinates_size))
+                 return;
+-        job->submit.rcl_start = job->rcl.bo->offset;
++        job->submit.rcl_start = job->rcl.bo->offset + cl_offset(&job->rcl);
+         v3d_job_add_bo(job, job->rcl.bo);
+
+         /* Common config must be the first TILE_RENDERING_MODE_CFG
+diff --git a/src/gallium/winsys/v3d/d3dkmt/v3d_d3dkmt_winsys.c b/src/gallium/winsys/v3d/d3dkmt/v3d_d3dkmt_winsys.c
+index 7d05cc018c3..215c8d56b59 100644
+--- a/src/gallium/winsys/v3d/d3dkmt/v3d_d3dkmt_winsys.c
++++ b/src/gallium/winsys/v3d/d3dkmt/v3d_d3dkmt_winsys.c
+@@ -933,7 +933,7 @@ v3d_d3dkmt_register_device(VC4KMT_DEVICE *kmt)
+
+    device->info = vc4kmt_info(device->kmt);
+    if (!device->info || !device->info->v3d_ready ||
+-       device->info->v3d_version != 71 ||
++       (device->info->v3d_version != 42 && device->info->v3d_version != 71) ||
+        !(device->info->caps & VC4KMT_CAP_CL_SUBMIT))
+       goto fail;
+
+@@ -1208,6 +1208,8 @@ v3d_d3dkmt_create_shared_texture(struct pipe_screen *screen,
+    device = v3d_d3dkmt_device_lookup(v3d_screen(screen)->fd);
+    if (!device)
+       return NULL;
++   if (scanout && !(device->info->caps & RPI5VC4_CAP_LINEAR_SCANOUT))
++      return NULL;
+
+    memset(&data, 0, sizeof(data));
+    data.Magic = RPI5VC4_RESOURCE_DATA_MAGIC;
