@@ -2382,7 +2382,6 @@ public:
     {
         if (!IsWindow() || !IsWindowVisible())
             return;
-        m_LastDismiss = GetTickCount64();
         KillTimer(KO_TIMER_ANIM);
         SlideOut();
         ShowWindow(SW_HIDE);
