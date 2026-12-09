@@ -512,7 +512,6 @@ IopCreateArcNamesDisk(
                 continue;
             }
 
-            /* TODO: tell apart disks written from the same image (same signature and first sector); the first such disk in NT order takes the ARC name */
             Bound[Index] = TRUE;
             IopArcLinkDisk(ArcSignature, Disk, Layout, LoaderBlock->NtHalPathName);
 

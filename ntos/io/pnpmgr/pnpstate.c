@@ -1443,6 +1443,55 @@ PiRemoveFailedStack(
 
 static
 VOID
+PiRestartInPlace(
+    _In_ PDEVICE_NODE DeviceNode);
+
+static
+VOID
+PiProcessQueryDeviceState(
+    _In_ PDEVICE_NODE DeviceNode)
+{
+    PNP_DEVICE_STATE DeviceState = 0;
+
+    PAGED_CODE();
+    ASSERT(DeviceNode->State == DeviceNodeStarted);
+
+    if (!NT_SUCCESS(PiIrpQueryPnPDeviceState(DeviceNode, &DeviceState))) return;
+
+    if (DeviceState & PNP_DEVICE_DONT_DISPLAY_IN_UI)
+    {
+        IopDeviceNodeSetUserFlag(DeviceNode,
+                                 DNUF_DONT_SHOW_IN_UI);
+    }
+
+    if (DeviceState & PNP_DEVICE_NOT_DISABLEABLE)
+    {
+        IopDeviceNodeSetUserFlag(DeviceNode,
+                                 DNUF_NOT_DISABLEABLE);
+    }
+
+    if ((DeviceState & PNP_DEVICE_REMOVED) ||
+        ((DeviceState & PNP_DEVICE_FAILED) && DeviceNode->State == DeviceNodeStarted))
+    {
+        if (DeviceState & PNP_DEVICE_FAILED)
+        {
+            PiSetDevNodeProblem(DeviceNode, CM_PROB_FAILED_POST_START);
+        }
+
+        /* Both are surprise removals (IRP_MN_SURPRISE_REMOVAL documentation) */
+        PiSetDevNodeState(DeviceNode,
+                          DeviceNodeAwaitingQueuedDeletion);
+        PiDevNodeStateMachine(DeviceNode);
+    }
+    else if ((DeviceState & PNP_DEVICE_RESOURCE_REQUIREMENTS_CHANGED) &&
+             DeviceNode->State == DeviceNodeStarted)
+    {
+        PiRestartInPlace(DeviceNode);
+    }
+}
+
+static
+VOID
 PiProcessStartDevice(
     _In_ PDEVICE_NODE DeviceNode)
 {
@@ -1485,8 +1534,9 @@ PiProcessStartDevice(
 
     IopDoDeferredSetInterfaceState(DeviceNode);
 
-    /* The PnP manager asks a device for its state right after starting it (PNP_DEVICE_STATE documentation) */
-    PiQueueDeviceAction(DeviceNode->PhysicalDeviceObject, PiActionQueryState, NULL, NULL);
+    /* The PnP manager asks a device for its state right after starting it, before it asks for its children (PNP_DEVICE_STATE documentation) */
+    PiProcessQueryDeviceState(DeviceNode);
+    if (DeviceNode->State != DeviceNodeStarted) return;
 
     PopFxNotifyDeviceStarted(DeviceNode->PhysicalDeviceObject);
 
@@ -2161,48 +2211,11 @@ PiRunDeviceAction(
                 break;
 
             case PiActionQueryState:
-            {
-                PNP_DEVICE_STATE DeviceState = 0;
-
                 /* Only a started device is asked for its state (IRP_MN_QUERY_PNP_DEVICE_STATE documentation) */
                 if (DeviceNode->State != DeviceNodeStarted) break;
 
-                Status = PiIrpQueryPnPDeviceState(DeviceNode, &DeviceState);
-                if (!NT_SUCCESS(Status)) break;
-
-                if (DeviceState & PNP_DEVICE_DONT_DISPLAY_IN_UI)
-                {
-                    IopDeviceNodeSetUserFlag(DeviceNode,
-                                             DNUF_DONT_SHOW_IN_UI);
-                }
-
-                if (DeviceState & PNP_DEVICE_NOT_DISABLEABLE)
-                {
-                    IopDeviceNodeSetUserFlag(DeviceNode,
-                                             DNUF_NOT_DISABLEABLE);
-                }
-
-                if ((DeviceState & PNP_DEVICE_REMOVED) ||
-                    ((DeviceState & PNP_DEVICE_FAILED) && DeviceNode->State == DeviceNodeStarted))
-                {
-                    if (DeviceState & PNP_DEVICE_FAILED)
-                    {
-                        PiSetDevNodeProblem(DeviceNode, CM_PROB_FAILED_POST_START);
-                    }
-
-                    /* Both are surprise removals (IRP_MN_SURPRISE_REMOVAL documentation) */
-                    PiSetDevNodeState(DeviceNode,
-                                      DeviceNodeAwaitingQueuedDeletion);
-                    PiDevNodeStateMachine(DeviceNode);
-                }
-                else if ((DeviceState & PNP_DEVICE_RESOURCE_REQUIREMENTS_CHANGED) &&
-                         DeviceNode->State == DeviceNodeStarted)
-                {
-                    PiRestartInPlace(DeviceNode);
-                }
-
+                PiProcessQueryDeviceState(DeviceNode);
                 break;
-            }
 
             case PiActionQueryRemoveDevice:
                 /* A stack that is removed already is asked nothing more */
