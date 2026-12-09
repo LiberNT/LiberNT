@@ -62,6 +62,7 @@ RunBlurCacheProbe(const RECT *WorkArea)
     {
         ULONG Value[4];
         BOOL Valid = TRUE, Pixels = TRUE, Gpu;
+        TestPrint("DWM_BLUR_CACHE_PHASE_BEGIN phase=%lu\n", Phase);
         HRESULT Status = StartCapture(&Session);
         if (FAILED(Status))
         {

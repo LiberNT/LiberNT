@@ -183,6 +183,94 @@ START_TEST(NonClientCaption)
     DestroyWindow(Window);
 }
 
+static BOOL
+capture_screen_caption(HWND Window, DWORD *Pixels, int Height)
+{
+    RECT Rect;
+    HDC Screen;
+    int x, y;
+
+    if (!GetWindowRect(Window, &Rect))
+        return FALSE;
+    Screen = GetDC(NULL);
+    if (!Screen)
+        return FALSE;
+    for (y = 0; y < Height; y++)
+    {
+        for (x = 0; x < CAPTURE_WIDTH; x++)
+            Pixels[y * CAPTURE_WIDTH + x] = GetPixel(Screen, Rect.left + x, Rect.top + y);
+    }
+    ReleaseDC(NULL, Screen);
+    return TRUE;
+}
+
+static void
+compose_title(HWND Window, const WCHAR *Title, DWORD *Surface, DWORD *Screen, int Height)
+{
+    MSG Message;
+
+    SetWindowTextW(Window, Title);
+    RedrawWindow(Window, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+    {
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
+    }
+    DwmFlush();
+    DwmFlush();
+    ok(capture_caption(Window, Surface, Height), "cannot capture the window's caption \"%ls\"\n", Title);
+    ok(capture_screen_caption(Window, Screen, Height), "cannot capture the composed caption \"%ls\"\n", Title);
+}
+
+START_TEST(ToolWindowCaption)
+{
+    HWND Window;
+    RECT WindowRect;
+    POINT ClientOrigin = { 0, 0 };
+    DWORD *Pixels;
+    int Height, Top, Bottom;
+
+    if (!IsThemeActive())
+    {
+        skip("Visual styles are not active\n");
+        return;
+    }
+
+    Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", L"", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             60, 60, 360, 160, NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Window != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+    if (!Window)
+        return;
+    SetForegroundWindow(Window);
+
+    GetWindowRect(Window, &WindowRect);
+    ClientToScreen(Window, &ClientOrigin);
+    Height = ClientOrigin.y - WindowRect.top;
+    ok(Height > 0 && Height < 100, "unexpected tool caption band height %d\n", Height);
+    if (Height <= 0 || Height >= 100)
+    {
+        DestroyWindow(Window);
+        return;
+    }
+
+    Pixels = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, 4 * CAPTURE_WIDTH * Height * sizeof(DWORD));
+    ok(Pixels != NULL, "HeapAlloc failed\n");
+    if (Pixels)
+    {
+        DWORD *EmptySurface = Pixels, *EmptyScreen = Pixels + CAPTURE_WIDTH * Height;
+        DWORD *TextSurface = EmptyScreen + CAPTURE_WIDTH * Height, *TextScreen = TextSurface + CAPTURE_WIDTH * Height;
+
+        compose_title(Window, L"", EmptySurface, EmptyScreen, Height);
+        compose_title(Window, L"oooo", TextSurface, TextScreen, Height);
+        text_rows(EmptySurface, TextSurface, Height, &Top, &Bottom);
+        ok(Top >= 0, "tool window caption text was not painted\n");
+        text_rows(EmptyScreen, TextScreen, Height, &Top, &Bottom);
+        ok(Top >= 0, "tool window caption text was not composed to the screen\n");
+        HeapFree(GetProcessHeap(), 0, Pixels);
+    }
+    DestroyWindow(Window);
+}
+
 static COLORREF
 paint_and_activate(HWND Window, LPARAM Parameter, COLORREF *Before)
 {

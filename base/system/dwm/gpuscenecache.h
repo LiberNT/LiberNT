@@ -10,7 +10,6 @@ typedef struct _DWM_GPU_SCENE_SPACE
     LONG OriginX, OriginY, Width, Height;
     ULONG BlurRadius;
     RECT ShadowMargins;
-    BOOL SuppressBlurPolicy;
 } DWM_GPU_SCENE_SPACE;
 
 typedef struct _DWM_GPU_SCENE_CACHE
@@ -174,8 +173,7 @@ DwmGpuSceneWindowBounds(const DWM_WIN *Window, const DWM_GPU_SCENE_SPACE *Space,
                         BOOL Capture, RECT *Bounds)
 {
     ULONG Radius = 0;
-    BOOL NeedsCapture = DwmBackdropPlanNeedsLowerSceneCapture(Window, Space->SuppressBlurPolicy,
-                                                              Space->BlurRadius, &Radius);
+    BOOL NeedsCapture = DwmBackdropPlanNeedsLowerSceneCapture(Window, Space->BlurRadius, &Radius);
     DWM_GPU_WINDOW_GEOMETRY Geometry, Client;
     LONGLONG Left, Top, Right, Bottom;
 
