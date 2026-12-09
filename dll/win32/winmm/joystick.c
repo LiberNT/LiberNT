@@ -547,10 +547,20 @@ MMRESULT WINAPI DECLSPEC_HOTPATCH joyGetPosEx( UINT id, JOYINFOEX *info )
 
     if (!(device = joysticks[id].device))
         res = JOYERR_PARMS;
+#ifdef __REACTOS__
+    else if (FAILED(hr = IDirectInputDevice8_GetDeviceState( device, sizeof(struct joystick_state), &state )) &&
+             (FAILED(hr = IDirectInputDevice8_Acquire( device )) ||
+              FAILED(hr = IDirectInputDevice8_GetDeviceState( device, sizeof(struct joystick_state), &state ))))
+#else
     else if (FAILED(hr = IDirectInputDevice8_GetDeviceState( device, sizeof(struct joystick_state), &state )))
+#endif
     {
         WARN( "GetDeviceState device %p returned %#lx\n", device, hr );
+#ifdef __REACTOS__
+        res = JOYERR_UNPLUGGED;
+#else
         res = JOYERR_PARMS;
+#endif
     }
     else
     {
