@@ -94,12 +94,12 @@ START_TEST(PowerOff)
     }
 
     ok(RunShutdown(L"/s /t 0", &dwShutdownExit), "Running shutdown /s failed %lu\n", GetLastError());
-    ok(dwShutdownExit != 0, "shutdown /s without the privilege exited with 0\n");
+    ok(dwShutdownExit == ERROR_ACCESS_DENIED, "shutdown /s without the privilege exited with %lu\n", dwShutdownExit);
 
     if (dwShutdownExit != 0)
     {
         ok(RunShutdown(L"/p", &dwPowerOffExit), "Running shutdown /p failed %lu\n", GetLastError());
-        ok(dwPowerOffExit != 0, "shutdown /p without the privilege exited with 0\n");
+        ok(dwPowerOffExit == ERROR_PRIVILEGE_NOT_HELD, "shutdown /p without the privilege exited with %lu\n", dwPowerOffExit);
     }
 
     CloseHandle(hRestrictedToken);
