@@ -60,6 +60,7 @@ list(APPEND SOURCE
     runtime_abort_behavior.c
     runtime_handlers.c
     runtime_fpreset.c
+    runtime_onexit.c
     runtime_fma3.c
     fpclass_helpers_classify.c
     fpclass_helpers_sign.c
