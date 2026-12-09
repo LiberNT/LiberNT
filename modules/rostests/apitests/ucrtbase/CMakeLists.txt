@@ -206,6 +206,7 @@ search_lfind.c
     ../crt/_itoa.c
     ../crt/fpcontrol.c
     fpcontrol_set.c
+    fpcontrol_reset.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
