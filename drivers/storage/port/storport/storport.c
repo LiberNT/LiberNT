@@ -1181,6 +1181,17 @@ PortDispatchDeviceControl(
                                             PortMaximumPhysicalPages(PdoDeviceExtension->FdoExtension));
             break;
 
+        case IOCTL_STORAGE_PROTOCOL_COMMAND:
+            if (ExtensionType != PdoExtension)
+            {
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                break;
+            }
+
+            ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+            Status = PortHandleProtocolCommand(DeviceObject, Irp);
+            break;
+
         case IOCTL_SCSI_GET_ADDRESS:
             if (ExtensionType != PdoExtension)
             {
