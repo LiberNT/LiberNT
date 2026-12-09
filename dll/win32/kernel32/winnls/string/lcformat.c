@@ -619,8 +619,8 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
                                   LPWSTR lpStr, INT cchOut)
 {
   const NLS_FORMAT_NODE *node;
-  LPCWSTR time_marker = NULL;
-  WCHAR time_marker_buffer[80];
+  LPCWSTR time_marker = NULL, shortest_time_marker = NULL;
+  WCHAR time_marker_buffer[80], shortest_time_marker_buffer[80];
   DWORD time_locale_flags = dwFlags & LOCALE_NOUSEROVERRIDE;
   SYSTEMTIME st;
   INT cchWritten = 0;
@@ -923,12 +923,22 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       DWORD error = GetLastError();
       LCTYPE type = (morning ? LOCALE_S1159 : LOCALE_S2359) | time_locale_flags;
 
+      if (wcsstr(lpFormat, L"ttt"))
+      {
+        LCTYPE shortest_type = morning ? LOCALE_SSHORTESTAM : LOCALE_SSHORTESTPM;
+
+        shortest_time_marker = time_marker;
+        if (NLS_QueryFormatField(lcid, name, shortest_type | LOCALE_NOUSEROVERRIDE,
+                                 shortest_time_marker_buffer, ARRAY_SIZE(shortest_time_marker_buffer)))
+          shortest_time_marker = shortest_time_marker_buffer;
+      }
       if ((name[0] || (!time_locale_flags && ConvertDefaultLocale(lcid) == GetUserDefaultLCID())) &&
           NLS_QueryFormatField(lcid, name, type, time_marker_buffer, ARRAY_SIZE(time_marker_buffer)))
         time_marker = time_marker_buffer;
       SetLastError(error);
     }
-    if (cchOut > 0 && !*time_marker && !(dwFlags & TIME_NOTIMEMARKER))
+    if (cchOut > 0 && !(dwFlags & TIME_NOTIMEMARKER) &&
+        (!*time_marker || (shortest_time_marker && !*shortest_time_marker)))
       defer_time_overrun = TRUE;
   }
 
@@ -1271,9 +1281,9 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
           cchWritten = lastFormatPos; /* Skip */
           skipped_time_field = fmtChar;
         }
-        else if (count == 3)
-          szAdd = lpTime->wHour < 12 ? GetAM(node) : GetPM(node);
-        else if (!*time_marker)
+        else if (count == 3 && shortest_time_marker && *shortest_time_marker)
+          szAdd = shortest_time_marker;
+        else if (count == 3 || !*time_marker)
           cchWritten = lastFormatPos;
         else if (count == 1)
         {
