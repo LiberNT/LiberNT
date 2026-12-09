@@ -621,7 +621,7 @@ if(LIBERNT_CODESIGN_CERT AND LIBERNT_CODESIGN_KEY)
 endif()
 
 function(set_module_type MODULE TYPE)
-    cmake_parse_arguments(__module "UNICODE;ANYHOST;HOSTBOUND" "IMAGEBASE;KMDF_VERSION;KMDF_MINIMUM_VERSION" "ENTRYPOINT" ${ARGN})
+    cmake_parse_arguments(__module "UNICODE;ANYHOST;HOSTBOUND" "IMAGEBASE;KMDF_VERSION;KMDF_MINIMUM_VERSION;SUBSYSTEM_VERSION" "ENTRYPOINT" ${ARGN})
 
     if(__module_UNPARSED_ARGUMENTS)
         message(STATUS "set_module_type : unparsed arguments ${__module_UNPARSED_ARGUMENTS}, module : ${MODULE}")
@@ -642,11 +642,11 @@ function(set_module_type MODULE TYPE)
 
     # Set subsystem.
     if(TYPE IN_LIST NATIVE_MODULE_TYPES)
-        set_subsystem(${MODULE} native)
+        set_subsystem(${MODULE} native "${__module_SUBSYSTEM_VERSION}")
     elseif(${TYPE} STREQUAL win32cui)
-        set_subsystem(${MODULE} console)
+        set_subsystem(${MODULE} console "${__module_SUBSYSTEM_VERSION}")
     else()
-        set_subsystem(${MODULE} windows)
+        set_subsystem(${MODULE} windows "${__module_SUBSYSTEM_VERSION}")
     endif()
 
     # Set unicode definitions
