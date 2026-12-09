@@ -1138,6 +1138,41 @@ START_TEST(FatDateTimeConversion)
     }
 }
 
+static void TestJapaneseCalendarFirstYearPictures(void)
+{
+    static const struct
+    {
+        LPCWSTR Picture;
+        LPCWSTR Expected;
+    } Cases[] =
+    {
+        {L"y", L"1"},
+        {L"yy/MM/dd", L"01/05/01"},
+        {L"yyyy", L"01"},
+        {L"y\x5e74", L"\x5143\x5e74"},
+        {L"yyyy'\x5e74'", L"\x5143\x5e74"},
+        {L"y 'x'\x5e74", L"1 x\x5e74"},
+    };
+    CALDATETIME Cal = MakeCal(CAL_JAPAN, 5, 1, 5, 1);
+    WCHAR Buffer[80];
+    UINT Index;
+    int Ret;
+
+    Cal.DayOfWeek = 3;
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Ret = pGetCalendarDateFormatEx(L"ja-JP", 0, &Cal, Cases[Index].Picture, Buffer, ARRAYSIZE(Buffer));
+        ok(Ret > 0 && !wcscmp(Buffer, Cases[Index].Expected),
+           "Case %u: got %d %s, expected %s.\n", Index, Ret,
+           wine_dbgstr_w(Ret > 0 ? Buffer : NULL), wine_dbgstr_w(Cases[Index].Expected));
+    }
+
+    Cal = MakeCal(CAL_JAPAN, 5, 2, 1, 1);
+    Cal.DayOfWeek = 3;
+    Ret = pGetCalendarDateFormatEx(L"ja-JP", 0, &Cal, L"yyyy/MM/dd", Buffer, ARRAYSIZE(Buffer));
+    ok(Ret > 0 && !wcscmp(Buffer, L"02/01/01"), "Second year returned %d.\n", Ret);
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -1165,6 +1200,7 @@ START_TEST(CalendarDateTime)
     TestAdjustCalendarDate();
     TestGetCalendarSupportedDateRange();
     TestGetCalendarDateFormatEx();
+    TestJapaneseCalendarFirstYearPictures();
     TestOwnCalendarLeapYears();
     TestOwnCalendarConversions();
     TestOwnCalendarAdjust();
