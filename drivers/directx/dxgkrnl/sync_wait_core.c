@@ -204,7 +204,22 @@ DxgkSyncWaitCorePublishBatch(
     {
         InterlockedExchange64(Updates[Index].FenceValue, (LONG64)Updates[Index].NewValue);
         if (Updates[Index].PublishedValue != NULL)
-            InterlockedExchange64((volatile LONG64 *)Updates[Index].PublishedValue, (LONG64)Updates[Index].NewValue);
+        {
+            UINT64 PageNow = (UINT64)InterlockedCompareExchange64((volatile LONG64 *)Updates[Index].PublishedValue, 0, 0);
+
+            /* The GPU writes this page too: a retire path publishes a value read earlier, so never store below the page. */
+            while (PageNow != Updates[Index].NewValue &&
+                   (AllowFenceRewind || PageNow < Updates[Index].NewValue))
+            {
+                UINT64 Observed = (UINT64)InterlockedCompareExchange64((volatile LONG64 *)Updates[Index].PublishedValue,
+                                                                       (LONG64)Updates[Index].NewValue,
+                                                                       (LONG64)PageNow);
+
+                if (Observed == PageNow)
+                    break;
+                PageNow = Observed;
+            }
+        }
     }
     KeMemoryBarrier();
     DxgkpSyncWaitCollectSatisfiedLocked(Registry, &CompletionList);
