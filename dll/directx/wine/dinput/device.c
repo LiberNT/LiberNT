@@ -512,6 +512,18 @@ void queue_event( IDirectInputDevice8W *iface, int index, DWORD data, DWORD time
         notify_ms = time_ms;
     }
 
+#ifdef __REACTOS__
+    if (!This->queue_len || !user_obj->dwType) return;
+
+    next_pos = (This->queue_head + 1) % This->queue_len;
+    if (next_pos == This->queue_tail)
+    {
+        TRACE(" queue overflowed, dropping the oldest event\n");
+        This->overflow = TRUE;
+        This->queue_tail = (This->queue_tail + 1) % This->queue_len;
+    }
+    assert( next_pos != This->queue_tail || This->queue_len == 1 );
+#else
     if (!This->queue_len || This->overflow || !user_obj->dwType) return;
 
     next_pos = (This->queue_head + 1) % This->queue_len;
@@ -521,6 +533,7 @@ void queue_event( IDirectInputDevice8W *iface, int index, DWORD data, DWORD time
         This->overflow = TRUE;
         return;
     }
+#endif
 
     TRACE( " queueing %lu at offset %lu (queue head %u / size %u)\n", data, user_obj->dwOfs, This->queue_head, This->queue_len );
 
@@ -1771,6 +1784,8 @@ static HRESULT WINAPI dinput_device_GetDeviceData( IDirectInputDevice8W *iface, 
     if (This->dinput->dwVersion == 0x0800 && size != sizeof(DIDEVICEOBJECTDATA) &&
         size != sizeof(DIDEVICEOBJECTDATA_DX3))
         return DIERR_INVALIDPARAM;
+    /* Before version 8 only the version 3 record is read; any other size reads nothing. */
+    if (This->dinput->dwVersion < 0x0800 && size != sizeof(DIDEVICEOBJECTDATA_DX3)) return DI_OK;
 #endif
     if (This->dinput->dwVersion == 0x0800 || size == sizeof(DIDEVICEOBJECTDATA_DX3))
     {
@@ -1802,8 +1817,13 @@ static HRESULT WINAPI dinput_device_GetDeviceData( IDirectInputDevice8W *iface, 
     }
     *count = len;
 
+#ifdef __REACTOS__
+    if (This->overflow) ret = DI_BUFFEROVERFLOW;
+    This->overflow = FALSE;
+#else
     if (This->overflow && This->dinput->dwVersion == 0x0800)
         ret = DI_BUFFEROVERFLOW;
+#endif
 
     if (!(flags & DIGDD_PEEK))
     {
