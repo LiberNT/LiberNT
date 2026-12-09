@@ -2735,7 +2735,7 @@ SelectOccluder(void)
                 DwmGpuDamageIntersects(&Capture, &Visible))
                 Clear = FALSE;
         }
-        LONGLONG Area = (LONGLONG)(Visible.right - Visible.left) * (Visible.bottom - Visible.top);
+        LONGLONG Area = DwmGpuOccluderHiddenArea(State.Scene.Windows, Index, &State.Scene.Space, &Visible);
         if (Clear && Area > Best)
         {
             Best = Area;
