@@ -6340,6 +6340,42 @@ static void TestLocalizedRegionalHijriCalendarProfiles(void)
     }
 }
 
+static void TestRelativeDateMonthWidth(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        const WCHAR *Picture;
+    } Cases[] =
+    {
+        {L"en-US", L"dddd, MMMM d"},
+        {L"aa-DJ", L"MMMM d, dddd"},
+        {L"agq-CM", L"dddd d MMMM"},
+        {L"ga-IE", L"dddd d MMMM"},
+        {L"fr-FR", L"dddd d MMMM"},
+        {L"ru-RU", L"dddd, d MMMM"},
+    };
+    unsigned int Index;
+    WCHAR Text[128];
+    INT Size;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        const WCHAR *Locale = Cases[Index].Locale;
+        const WCHAR *Picture = Cases[Index].Picture;
+
+        Size = GetLocaleInfoEx(Locale, LOCALE_SRELATIVELONGDATE | LOCALE_NOUSEROVERRIDE, Text, ARRAYSIZE(Text));
+        ok(Size == lstrlenW(Picture) + 1 && !wcscmp(Text, Picture),
+           "%s locale relative picture returned %s (%d).\n",
+           wine_dbgstr_w(Locale), wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+        Size = GetCalendarInfoEx(Locale, CAL_GREGORIAN, NULL, CAL_SRELATIVELONGDATE | CAL_NOUSEROVERRIDE,
+                                 Text, ARRAYSIZE(Text), NULL);
+        ok(Size == lstrlenW(Picture) + 1 && !wcscmp(Text, Picture),
+           "%s Gregorian relative picture returned %s (%d).\n",
+           wine_dbgstr_w(Locale), wine_dbgstr_w(Size > 0 ? Text : NULL), Size);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6402,6 +6438,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRelativeDateMonthWidth();
     TestLocalizedRegionalHijriCalendarProfiles();
     TestCommonRegionalHijriCalendarProfiles();
     TestArabicHijriCalendarProfiles();
