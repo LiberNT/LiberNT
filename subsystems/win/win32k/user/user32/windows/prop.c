@@ -30,7 +30,7 @@
 #include <user32.h>
 
 #ifndef WOW64_I386_RUNTIME
-static const WCHAR PrivatePropPrefixW[] = L"ReactOS.Dwm.";
+static const WCHAR PrivatePropPrefixW[] = L"LiberNT.Dwm.";
 
 static BOOLEAN
 IsPrivatePropNameW(LPCWSTR Name)
