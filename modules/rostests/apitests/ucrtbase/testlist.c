@@ -37,6 +37,7 @@ extern void func_memory_casecmp(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_memset(void);
+extern void func_runtime_fma3(void);
 extern void func_mbstring_collate(void);
 extern void func_mbstring_ncollate(void);
 extern void func_mbstring_nbcollate(void);
@@ -367,6 +368,7 @@ const struct test winetest_testlist[] =
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "memset", func_memset },
+    { "runtime_fma3", func_runtime_fma3 },
     { "mbstring_collate", func_mbstring_collate },
     { "mbstring_ncollate", func_mbstring_ncollate },
     { "mbstring_nbcollate", func_mbstring_nbcollate },
