@@ -41,6 +41,18 @@ static BOOL surface_attachable_for_flip(struct ddraw_surface *surface)
             && !(surface->surface_desc.ddsCaps.dwCaps & (DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE | DDSCAPS_OVERLAY));
 }
 
+static BOOL surface_pair_attachable_for_flip(struct ddraw_surface *surface, struct ddraw_surface *attachment)
+{
+    static const DWORD excluded = DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE | DDSCAPS_OVERLAY | DDSCAPS_PRIMARYSURFACE;
+
+    if (surface_attachable_for_flip(attachment))
+        return TRUE;
+    return attachment->version != 1 && !attachment->is_implicit
+            && (surface->surface_desc.ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN)
+            && (attachment->surface_desc.ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN)
+            && !((surface->surface_desc.ddsCaps.dwCaps | attachment->surface_desc.ddsCaps.dwCaps) & excluded);
+}
+
 static inline struct ddraw_surface *impl_from_IDirectDrawGammaControl(IDirectDrawGammaControl *iface)
 {
     return CONTAINING_RECORD(iface, struct ddraw_surface, IDirectDrawGammaControl_iface);
@@ -2061,7 +2073,7 @@ static HRESULT ddraw_surface_attach_surface(struct ddraw_surface *This, struct d
 
     wined3d_mutex_lock();
 
-    if (surface_attachable_for_flip(Surf))
+    if (surface_pair_attachable_for_flip(This, Surf))
     {
         if (This->surface_desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE
                 && !(This->ddraw->cooperative_level & DDERR_NOEXCLUSIVEMODE))
@@ -2291,10 +2303,10 @@ static HRESULT ddraw_surface_delete_attached_surface(struct ddraw_surface *surfa
 
     wined3d_mutex_lock();
 
-    if (surface_attachable_for_flip(attachment))
+    if (surface_pair_attachable_for_flip(surface, attachment))
     {
         struct ddraw_surface *next;
-        if (surface->version != 1 || surface->complex_array[0] != attachment)
+        if ((attachment->version == 1 && surface->version != 1) || surface->complex_array[0] != attachment)
         {
             WARN("backbuffer %p is not attached to %p.\n", attachment, surface);
             wined3d_mutex_unlock();
