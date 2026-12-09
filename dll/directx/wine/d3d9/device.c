@@ -3335,6 +3335,7 @@ static HRESULT WINAPI d3d9_device_SetSoftwareVertexProcessing(IDirect3DDevice9Ex
 
     wined3d_mutex_lock();
     wined3d_device_set_software_vertex_processing(device->wined3d_device, software);
+    wined3d_stateblock_set_vertex_shader(device->state, device->stateblock_state->vs);
     wined3d_mutex_unlock();
 
     return D3D_OK;

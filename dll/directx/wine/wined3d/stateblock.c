@@ -3112,6 +3112,16 @@ static void bind_push_constant_buffer(struct wined3d_device *device, enum wined3
     wined3d_device_context_set_constant_buffers(&device->cs->c, shader_type, shader_binding, 1, &state);
 }
 
+static struct wined3d_shader *wined3d_device_get_effective_vs(const struct wined3d_device *device,
+        struct wined3d_shader *vs)
+{
+    /* TODO: the first draw with a software-only shader in hardware mode fails with D3DERR_INVALIDCALL. */
+    if (vs && vs->swvp_only && (device->create_parms.flags & WINED3DCREATE_MIXED_VERTEXPROCESSING)
+            && !device->softwareVertexProcessing)
+        return NULL;
+    return vs;
+}
+
 void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
         struct wined3d_stateblock *stateblock)
 {
@@ -4097,7 +4107,8 @@ void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
 
     if (changed->vertexShader)
     {
-        wined3d_device_context_set_shader(context, WINED3D_SHADER_TYPE_VERTEX, state->vs);
+        wined3d_device_context_set_shader(context, WINED3D_SHADER_TYPE_VERTEX,
+                wined3d_device_get_effective_vs(device, state->vs));
         bind_push_constant_buffer(device, WINED3D_PUSH_CONSTANTS_VS_F,
                 WINED3D_SHADER_TYPE_VERTEX, VKD3D_SHADER_D3DBC_FLOAT_CONSTANT_REGISTER);
         bind_push_constant_buffer(device, WINED3D_PUSH_CONSTANTS_VS_I,
@@ -4121,8 +4132,8 @@ void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
      * FFP pipeline cares about. The rest should eventually be removed from
      * those structs and left only in vs_compile_args / ps_compile_args. */
 
-    if (changed->ffp_vs_settings
-            && (!state->vs || !state->vertex_declaration || state->vertex_declaration->position_transformed))
+    if (changed->ffp_vs_settings && (!wined3d_device_get_effective_vs(device, state->vs)
+            || !state->vertex_declaration || state->vertex_declaration->position_transformed))
     {
         if (device->adapter->d3d_info.ffp_hlsl)
         {

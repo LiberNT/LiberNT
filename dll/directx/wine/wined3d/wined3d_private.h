@@ -4376,6 +4376,7 @@ struct wined3d_shader
     void *byte_code;
     unsigned int byte_code_size;
     bool load_local_constsF;
+    bool swvp_only;
     bool is_ffp_vs;
     bool is_ffp_ps;
     enum vkd3d_shader_source_type source_type;
