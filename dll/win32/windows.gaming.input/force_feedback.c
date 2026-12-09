@@ -434,6 +434,11 @@ struct motor
     LONG ref;
 
     IDirectInputDevice8W *device;
+#ifdef __REACTOS__
+    CRITICAL_SECTION cs;
+    BOOL enabled;
+    BOOL paused;
+#endif
 };
 
 static inline struct motor *impl_from_IForceFeedbackMotor( IForceFeedbackMotor *iface )
@@ -479,6 +484,9 @@ static ULONG WINAPI motor_Release( IForceFeedbackMotor *iface )
     if (!ref)
     {
         IDirectInputDevice8_Release( impl->device );
+#ifdef __REACTOS__
+        DeleteCriticalSection( &impl->cs );
+#endif
         free( impl );
     }
 
@@ -507,6 +515,15 @@ static HRESULT WINAPI motor_GetTrustLevel( IForceFeedbackMotor *iface, TrustLeve
 static HRESULT WINAPI motor_get_AreEffectsPaused( IForceFeedbackMotor *iface, BOOLEAN *value )
 {
     struct motor *impl = impl_from_IForceFeedbackMotor( iface );
+#ifdef __REACTOS__
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    if (!value) return E_POINTER;
+    EnterCriticalSection( &impl->cs );
+    *value = impl->paused;
+    LeaveCriticalSection( &impl->cs );
+    return S_OK;
+#else
     DWORD state;
     HRESULT hr;
 
@@ -516,6 +533,7 @@ static HRESULT WINAPI motor_get_AreEffectsPaused( IForceFeedbackMotor *iface, BO
     else *value = (state & DIGFFS_PAUSED);
 
     return hr;
+#endif
 }
 
 static HRESULT WINAPI motor_get_MasterGain( IForceFeedbackMotor *iface, double *value )
@@ -562,6 +580,15 @@ static HRESULT WINAPI motor_put_MasterGain( IForceFeedbackMotor *iface, double v
 static HRESULT WINAPI motor_get_IsEnabled( IForceFeedbackMotor *iface, BOOLEAN *value )
 {
     struct motor *impl = impl_from_IForceFeedbackMotor( iface );
+#ifdef __REACTOS__
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    if (!value) return E_POINTER;
+    EnterCriticalSection( &impl->cs );
+    *value = impl->enabled;
+    LeaveCriticalSection( &impl->cs );
+    return S_OK;
+#else
     DWORD state;
     HRESULT hr;
 
@@ -571,6 +598,7 @@ static HRESULT WINAPI motor_get_IsEnabled( IForceFeedbackMotor *iface, BOOLEAN *
     else *value = !(state & DIGFFS_ACTUATORSOFF);
 
     return hr;
+#endif
 }
 
 static BOOL CALLBACK check_ffb_axes( const DIDEVICEOBJECTINSTANCEW *obj, void *args )
@@ -673,7 +701,22 @@ static HRESULT WINAPI motor_PauseAllEffects( IForceFeedbackMotor *iface )
 
     TRACE( "iface %p.\n", iface );
 
+#ifdef __REACTOS__
+    {
+        HRESULT hr = S_OK;
+
+        EnterCriticalSection( &impl->cs );
+        if (!impl->paused)
+        {
+            if (FAILED(IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_PAUSE ))) hr = 0x86854005;
+            else impl->paused = TRUE;
+        }
+        LeaveCriticalSection( &impl->cs );
+        return hr;
+    }
+#else
     return IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_PAUSE );
+#endif
 }
 
 static HRESULT WINAPI motor_ResumeAllEffects( IForceFeedbackMotor *iface )
@@ -682,7 +725,22 @@ static HRESULT WINAPI motor_ResumeAllEffects( IForceFeedbackMotor *iface )
 
     TRACE( "iface %p.\n", iface );
 
+#ifdef __REACTOS__
+    {
+        HRESULT hr = S_OK;
+
+        EnterCriticalSection( &impl->cs );
+        if (impl->paused)
+        {
+            if (FAILED(IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_CONTINUE ))) hr = 0x86854006;
+            else impl->paused = FALSE;
+        }
+        LeaveCriticalSection( &impl->cs );
+        return hr;
+    }
+#else
     return IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_CONTINUE );
+#endif
 }
 
 static HRESULT WINAPI motor_StopAllEffects( IForceFeedbackMotor *iface )
@@ -701,9 +759,24 @@ static HRESULT motor_try_disable_async( IUnknown *invoker, IUnknown *param, PROP
 
     if (!called_async) return STATUS_PENDING;
 
+#ifdef __REACTOS__
+    result->vt = VT_BOOL;
+    result->boolVal = FALSE;
+    EnterCriticalSection( &impl->cs );
+    if (!impl->enabled) hr = S_OK;
+    else if (FAILED(IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_SETACTUATORSOFF ))) hr = 0x8685400f;
+    else
+    {
+        impl->enabled = FALSE;
+        hr = S_OK;
+    }
+    LeaveCriticalSection( &impl->cs );
+    if (SUCCEEDED(hr)) result->boolVal = TRUE;
+#else
     hr = IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_SETACTUATORSOFF );
     result->vt = VT_BOOL;
     result->boolVal = SUCCEEDED(hr);
+#endif
 
     return hr;
 }
@@ -721,9 +794,24 @@ static HRESULT motor_try_enable_async( IUnknown *invoker, IUnknown *param, PROPV
 
     if (!called_async) return STATUS_PENDING;
 
+#ifdef __REACTOS__
+    result->vt = VT_BOOL;
+    result->boolVal = FALSE;
+    EnterCriticalSection( &impl->cs );
+    if (impl->enabled) hr = S_OK;
+    else if (FAILED(IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_SETACTUATORSON ))) hr = 0x8685400d;
+    else
+    {
+        impl->enabled = TRUE;
+        hr = S_OK;
+    }
+    LeaveCriticalSection( &impl->cs );
+    if (SUCCEEDED(hr)) result->boolVal = TRUE;
+#else
     hr = IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_SETACTUATORSON );
     result->vt = VT_BOOL;
     result->boolVal = SUCCEEDED(hr);
+#endif
 
     return hr;
 }
@@ -742,6 +830,9 @@ static HRESULT motor_try_reset_async( IUnknown *invoker, IUnknown *param, PROPVA
     if (!called_async) return STATUS_PENDING;
 
     hr = IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_RESET );
+#ifdef __REACTOS__
+    if (FAILED(hr)) hr = 0x8685400e;
+#endif
     result->vt = VT_BOOL;
     result->boolVal = SUCCEEDED(hr);
 
@@ -834,6 +925,11 @@ HRESULT force_feedback_motor_create( IDirectInputDevice8W *device, IForceFeedbac
     if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
     impl->IForceFeedbackMotor_iface.lpVtbl = &motor_vtbl;
     impl->ref = 1;
+#ifdef __REACTOS__
+    InitializeCriticalSection( &impl->cs );
+    impl->enabled = TRUE;
+    impl->paused = FALSE;
+#endif
 
     IDirectInputDevice_AddRef( device );
     impl->device = device;
