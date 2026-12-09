@@ -51,6 +51,7 @@ extern void func_startup_environment(void);
 extern void func_ctype_l_alnum_blank(void);
 extern void func_ctype_l_print_xdigit(void);
 extern void func_ctype_l_mask_lead(void);
+extern void func_ctype_legacy(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -404,6 +405,7 @@ const struct test winetest_testlist[] =
     { "ctype_l_alnum_blank", func_ctype_l_alnum_blank },
     { "ctype_l_print_xdigit", func_ctype_l_print_xdigit },
     { "ctype_l_mask_lead", func_ctype_l_mask_lead },
+    { "ctype_legacy", func_ctype_legacy },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
