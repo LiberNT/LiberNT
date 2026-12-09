@@ -480,6 +480,20 @@ RawInputNextHandle(VOID)
     return (HRAWINPUT)(ULONG_PTR)(ULONG)Sequence;
 }
 
+/* Without a foreground window, input that follows the keyboard focus goes to the focus of the process on the input desktop */
+static PWND
+RawInputFocusOnInputDesktop(PPROCESSINFO ppi)
+{
+    PTHREADINFO pti;
+
+    for (pti = ppi->ptiList; pti; pti = pti->ptiSibling)
+    {
+        if (pti->rpdesk == gpdeskInputDesktop && pti->MessageQueue && pti->MessageQueue->spwndFocus)
+            return pti->MessageQueue->spwndFocus;
+    }
+    return NULL;
+}
+
 static VOID
 RawInputDispatch(const RAWINPUT *Template, USHORT UsagePage, USHORT Usage, ULONG_PTR ExtraInfo, BOOL bInjected, DWORD dwTime)
 {
@@ -494,13 +508,11 @@ RawInputDispatch(const RAWINPUT *Template, USHORT UsagePage, USHORT Usage, ULONG
     MSG Msg;
 
     pqFocus = IntGetFocusMessageQueue();
-    if (!pqFocus)
+    pwndForeground = pqFocus ? (pqFocus->spwndFocus ? pqFocus->spwndFocus : pqFocus->spwndActive) : NULL;
+    if (pqFocus && !pwndForeground)
         return;
-    pwndForeground = pqFocus->spwndFocus ? pqFocus->spwndFocus : pqFocus->spwndActive;
-    if (!pwndForeground)
-        return;
-    ppiForeground = pwndForeground->head.pti->ppi;
-    bForegroundRegistered = RawInputFindRegistration(ppiForeground, UsagePage, Usage) != NULL;
+    ppiForeground = pwndForeground ? pwndForeground->head.pti->ppi : NULL;
+    bForegroundRegistered = ppiForeground && RawInputFindRegistration(ppiForeground, UsagePage, Usage) != NULL;
 
     if (Template->header.dwType == RIM_TYPEMOUSE)
         Source.deviceType = IMDT_MOUSE;
@@ -522,6 +534,11 @@ RawInputDispatch(const RAWINPUT *Template, USHORT UsagePage, USHORT Usage, ULONG
         {
             wParam = RIM_INPUT;
             pwnd = Device->hwndTarget ? ValidateHwndNoErr(Device->hwndTarget) : pqFocus->spwndFocus;
+        }
+        else if (!pqFocus && !Device->hwndTarget)
+        {
+            wParam = RIM_INPUT;
+            pwnd = RawInputFocusOnInputDesktop(ppi);
         }
         else
         {
