@@ -15,6 +15,8 @@
 static KMT_MESSAGE_HANDLER TestMessageHandler;
 static KMT_IRP_HANDLER TestDeviceControl;
 static KMT_IRP_HANDLER TestCreate;
+static KMT_IRP_HANDLER TestQueryInformation;
+static KMT_IRP_HANDLER TestCleanupClose;
 
 static PDRIVER_OBJECT TestDriverObject;
 static PDEVICE_OBJECT UncDevice;
@@ -28,6 +30,16 @@ static WCHAR LastQueryPathBuffer[128];
 static UNICODE_STRING LastQueryPath = { 0, sizeof(LastQueryPathBuffer), LastQueryPathBuffer };
 static WCHAR LastCreatePathBuffer[128];
 static UNICODE_STRING LastCreatePath = { 0, sizeof(LastCreatePathBuffer), LastCreatePathBuffer };
+
+static PDEVICE_OBJECT RedirDevice;
+static UNICODE_STRING RedirDeviceName = RTL_CONSTANT_STRING(L"\\Device\\KmtUncRedirector");
+static PDEVICE_OBJECT LastCreateDevice;
+static PDEVICE_OBJECT LastCreateFileDevice;
+static volatile LONG QueryInformationCount;
+static volatile LONG CleanupCount;
+static volatile LONG CloseCount;
+static FSRTL_ADVANCED_FCB_HEADER RedirFcb;
+static FAST_MUTEX RedirFcbMutex;
 
 /* The share the test device accepts; every other path is refused */
 static UNICODE_STRING AcceptedShare = RTL_CONSTANT_STRING(L"\\kmtuncserver\\share");
@@ -121,14 +133,66 @@ TestCreate(
     IN PIRP Irp,
     IN PIO_STACK_LOCATION IoStackLocation)
 {
-    UNREFERENCED_PARAMETER(DeviceObject);
-
     /* MUP opens the device itself (no name) to register a legacy provider; a rerouted UNC open carries the path */
     if (IoStackLocation->FileObject != NULL && IoStackLocation->FileObject->FileName.Length != 0)
         RtlCopyUnicodeString(&LastCreatePath, &IoStackLocation->FileObject->FileName);
+    LastCreateDevice = DeviceObject;
+    LastCreateFileDevice = IoStackLocation->FileObject != NULL ? IoStackLocation->FileObject->DeviceObject : NULL;
+    if (DeviceObject == RedirDevice && IoStackLocation->FileObject != NULL)
+        IoStackLocation->FileObject->FsContext = &RedirFcb;
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
     Irp->IoStatus.Information = FILE_OPENED;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+TestQueryInformation(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp,
+    IN PIO_STACK_LOCATION IoStackLocation)
+{
+    NTSTATUS Status = STATUS_INVALID_PARAMETER;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    if (IoStackLocation->Parameters.QueryFile.FileInformationClass == FileBasicInformation)
+        InterlockedIncrement(&QueryInformationCount);
+    Irp->IoStatus.Information = 0;
+    if (IoStackLocation->Parameters.QueryFile.FileInformationClass == FileBasicInformation &&
+        IoStackLocation->Parameters.QueryFile.Length >= sizeof(FILE_BASIC_INFORMATION))
+    {
+        PFILE_BASIC_INFORMATION Info = Irp->AssociatedIrp.SystemBuffer;
+
+        RtlZeroMemory(Info, sizeof(*Info));
+        Info->FileAttributes = FILE_ATTRIBUTE_ARCHIVE;
+        Irp->IoStatus.Information = sizeof(*Info);
+        Status = STATUS_SUCCESS;
+    }
+
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+static
+NTSTATUS
+TestCleanupClose(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp,
+    IN PIO_STACK_LOCATION IoStackLocation)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    if (IoStackLocation->MajorFunction == IRP_MJ_CLEANUP)
+        InterlockedIncrement(&CleanupCount);
+    else
+        InterlockedIncrement(&CloseCount);
+
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = 0;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return STATUS_SUCCESS;
 }
@@ -230,6 +294,11 @@ TestRegisterEx(VOID)
     LONG Before;
 
     Status = FsRtlRegisterUncProviderEx(&Handle, &UncDeviceName, UncDevice, 0);
+    ok_eq_hex(Status, STATUS_OBJECT_TYPE_MISMATCH);
+    ok_eq_pointer(Handle, INVALID_HANDLE_VALUE);
+
+    Handle = NULL;
+    Status = FsRtlRegisterUncProviderEx(&Handle, &RedirDeviceName, RedirDevice, 0);
     ok_eq_hex(Status, STATUS_SUCCESS);
     ok(Handle != NULL && Handle != INVALID_HANDLE_VALUE, "Handle = %p\n", Handle);
     if (!NT_SUCCESS(Status))
@@ -260,6 +329,137 @@ TestRegisterEx(VOID)
     ok_eq_long(QueryCount, Before);
 }
 
+static
+NTSTATUS
+QueryLink(
+    IN PCUNICODE_STRING Name,
+    OUT PUNICODE_STRING Target)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    Target->Length = 0;
+    InitializeObjectAttributes(&Attributes, (PUNICODE_STRING)Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenSymbolicLinkObject(&Handle, SYMBOLIC_LINK_QUERY, &Attributes);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ZwQuerySymbolicLinkObject(Handle, Target, NULL);
+    ZwClose(Handle);
+    return Status;
+}
+
+static
+VOID
+OpenThroughMup(
+    IN PCWSTR Path,
+    IN PCWSTR ExpectedCreatePath,
+    IN BOOLEAN ExpectQuery,
+    IN PDEVICE_OBJECT MupDevice)
+{
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    FILE_BASIC_INFORMATION Basic;
+    HANDLE Handle;
+    NTSTATUS Status;
+    LONG Queries, Infos, Cleanups, Closes;
+
+    Queries = QueryCount;
+    Infos = QueryInformationCount;
+    Cleanups = CleanupCount;
+    Closes = CloseCount;
+    LastCreatePath.Length = 0;
+    LastCreateDevice = NULL;
+    LastCreateFileDevice = NULL;
+
+    RtlInitUnicodeString(&Name, Path);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateFile(&Handle,
+                          FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                          &Attributes,
+                          &IoStatus,
+                          NULL,
+                          0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          FILE_OPEN,
+                          FILE_SYNCHRONOUS_IO_NONALERT,
+                          NULL,
+                          0);
+    ok(Status == STATUS_SUCCESS, "%ls: Status = 0x%lx\n", Path, Status);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    ok(LastCreateDevice == RedirDevice, "%ls: create went to %p, not %p\n", Path, LastCreateDevice, RedirDevice);
+    ok(LastCreateFileDevice == MupDevice, "%ls: file object on %p, not MUP %p\n", Path, LastCreateFileDevice, MupDevice);
+    ok(PathIs(&LastCreatePath, ExpectedCreatePath), "%ls: create path '%wZ'\n", Path, &LastCreatePath);
+    if (ExpectQuery)
+        ok(QueryCount > Queries, "%ls: MUP did not query the provider\n", Path);
+    else
+        ok_eq_long(QueryCount, Queries);
+
+    Status = ZwQueryInformationFile(Handle, &IoStatus, &Basic, sizeof(Basic), FileBasicInformation);
+    ok(Status == STATUS_SUCCESS, "%ls: query Status = 0x%lx\n", Path, Status);
+    ok_eq_long(QueryInformationCount, Infos + 1);
+    if (NT_SUCCESS(Status))
+        ok_eq_hex(Basic.FileAttributes, FILE_ATTRIBUTE_ARCHIVE);
+
+    ZwClose(Handle);
+    ok_eq_long(CleanupCount, Cleanups + 1);
+    ok_eq_long(CloseCount, Closes + 1);
+}
+
+static
+VOID
+TestRegisterExUnnamed(VOID)
+{
+    UNICODE_STRING MupName = RTL_CONSTANT_STRING(L"\\Device\\Mup");
+    PFILE_OBJECT MupFileObject;
+    PDEVICE_OBJECT MupDevice;
+    WCHAR TargetBuffer[128];
+    UNICODE_STRING Target = { 0, sizeof(TargetBuffer), TargetBuffer };
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    Status = IoGetDeviceObjectPointer(&MupName, FILE_READ_ATTRIBUTES, &MupFileObject, &MupDevice);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    MupDevice = MupFileObject->DeviceObject;
+
+    Status = QueryLink(&RedirDeviceName, &Target);
+    ok_eq_hex(Status, STATUS_OBJECT_NAME_NOT_FOUND);
+
+    Status = FsRtlRegisterUncProviderEx(&Handle, &RedirDeviceName, RedirDevice, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(MupFileObject);
+        return;
+    }
+
+    Status = QueryLink(&RedirDeviceName, &Target);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(PathIs(&Target, L"\\Device\\Mup\\;KmtUncRedirector"), "Link target '%wZ'\n", &Target);
+
+    OpenThroughMup(L"\\??\\UNC\\kmtuncserver\\share\\file.txt", L"\\kmtuncserver\\share\\file.txt", TRUE, MupDevice);
+    OpenThroughMup(L"\\Device\\KmtUncRedirector\\kmtuncserver\\share\\file.txt", L"\\kmtuncserver\\share\\file.txt", FALSE, MupDevice);
+    OpenThroughMup(L"\\Device\\Mup\\;KmtUncRedirector\\kmtuncserver\\share\\file.txt", L"\\kmtuncserver\\share\\file.txt", FALSE, MupDevice);
+    OpenThroughMup(L"\\Device\\Mup\\;KmtUncRedirector\\;Z:\\kmtuncserver\\share", L"\\;Z:\\kmtuncserver\\share", FALSE, MupDevice);
+
+    Status = OpenUncPath(L"\\Device\\Mup\\;NoSuchKmtRedirector\\kmtuncserver\\share\\file.txt");
+    ok_eq_hex(Status, STATUS_OBJECT_PATH_INVALID);
+
+    FsRtlDeregisterUncProvider(Handle);
+
+    Status = QueryLink(&RedirDeviceName, &Target);
+    ok_eq_hex(Status, STATUS_OBJECT_NAME_NOT_FOUND);
+    Status = OpenUncPath(L"\\Device\\Mup\\;KmtUncRedirector\\kmtuncserver\\share\\file.txt");
+    ok_eq_hex(Status, STATUS_OBJECT_PATH_INVALID);
+
+    ObDereferenceObject(MupFileObject);
+}
+
 /* Ex2 with a 0x0200 registration behaves as Ex */
 static
 VOID
@@ -274,6 +474,11 @@ TestRegisterEx2(VOID)
     Registration.Size = sizeof(Registration);
     Registration.Version = FSRTL_UNC_REGISTRATION_VERSION_0200;
     Status = FsRtlRegisterUncProviderEx2(&UncDeviceName, UncDevice, &Registration, &Handle);
+    ok_eq_hex(Status, STATUS_OBJECT_TYPE_MISMATCH);
+    ok_eq_pointer(Handle, INVALID_HANDLE_VALUE);
+
+    Handle = NULL;
+    Status = FsRtlRegisterUncProviderEx2(&RedirDeviceName, RedirDevice, &Registration, &Handle);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
         return;
@@ -323,10 +528,38 @@ TestRun(VOID)
     KmtRegisterIrpHandler(IRP_MJ_DEVICE_CONTROL, UncDevice, TestDeviceControl);
     KmtRegisterIrpHandler(IRP_MJ_CREATE, UncDevice, TestCreate);
 
-    TestParameters();
-    TestRegisterEx();
-    TestRegisterEx2();
-    TestRegisterLegacy();
+    Status = IoCreateDevice(TestDriverObject, 0, NULL, FILE_DEVICE_NETWORK_FILE_SYSTEM, FILE_REMOTE_DEVICE, FALSE,
+                            &RedirDevice);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ExInitializeFastMutex(&RedirFcbMutex);
+        RtlZeroMemory(&RedirFcb, sizeof(RedirFcb));
+        FsRtlSetupAdvancedHeader(&RedirFcb, &RedirFcbMutex);
+        RedirDevice->StackSize = 2;
+        RedirDevice->Flags &= ~DO_DEVICE_INITIALIZING;
+        KmtRegisterIrpHandler(IRP_MJ_DEVICE_CONTROL, RedirDevice, TestDeviceControl);
+        KmtRegisterIrpHandler(IRP_MJ_CREATE, RedirDevice, TestCreate);
+        KmtRegisterIrpHandler(IRP_MJ_QUERY_INFORMATION, RedirDevice, TestQueryInformation);
+        KmtRegisterIrpHandler(IRP_MJ_CLEANUP, RedirDevice, TestCleanupClose);
+        KmtRegisterIrpHandler(IRP_MJ_CLOSE, RedirDevice, TestCleanupClose);
+
+        TestParameters();
+        TestRegisterEx();
+        TestRegisterEx2();
+        TestRegisterLegacy();
+        TestRegisterExUnnamed();
+
+        ok_eq_long(RedirDevice->ReferenceCount, 0L);
+
+        KmtUnregisterIrpHandler(IRP_MJ_CLOSE, RedirDevice, TestCleanupClose);
+        KmtUnregisterIrpHandler(IRP_MJ_CLEANUP, RedirDevice, TestCleanupClose);
+        KmtUnregisterIrpHandler(IRP_MJ_QUERY_INFORMATION, RedirDevice, TestQueryInformation);
+        KmtUnregisterIrpHandler(IRP_MJ_CREATE, RedirDevice, TestCreate);
+        KmtUnregisterIrpHandler(IRP_MJ_DEVICE_CONTROL, RedirDevice, TestDeviceControl);
+        IoDeleteDevice(RedirDevice);
+        RedirDevice = NULL;
+    }
 
     /* every registration is gone: nothing may still hold the device (it would keep the driver loaded) */
     ok_eq_long(UncDevice->ReferenceCount, 0L);
