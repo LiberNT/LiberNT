@@ -984,6 +984,14 @@ static VOID CAL_AppendNumber(CAL_OUTPUT *Output, ULONG Value, ULONG MinDigits)
     CAL_Append(Output, &Digits[ARRAYSIZE(Digits) - Count], (int)Count);
 }
 
+static VOID CAL_AppendHebrewNumber(CAL_OUTPUT *Output, ULONG Value)
+{
+    WCHAR Number[16];
+
+    NLS_FormatHebrewNumber(Number, Value);
+    CAL_Append(Output, Number, (int)wcslen(Number));
+}
+
 static VOID CAL_AppendCalendarString(CAL_OUTPUT *Output, LPCWSTR Locale, CALID CalId, CALTYPE Type)
 {
     WCHAR Name[CAL_MAX_STRING];
@@ -1011,6 +1019,12 @@ static VOID CAL_AppendEra(CAL_OUTPUT *Output, LPCWSTR Locale, const CALDATETIME 
 static VOID CAL_AppendYear(CAL_OUTPUT *Output, const CALDATETIME *CalDateTime, int Count, LPCWSTR Suffix)
 {
     static const WCHAR Gannen[] = { 0x5143 };
+
+    if (CalDateTime->CalId == CAL_HEBREW)
+    {
+        CAL_AppendHebrewNumber(Output, CalDateTime->Year % 1000);
+        return;
+    }
 
     if (CalDateTime->CalId == CAL_JAPAN || CalDateTime->CalId == CAL_TAIWAN)
     {
@@ -1119,6 +1133,8 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
                 CAL_AppendCalendarString(&Output, Locale, CalDateTime->CalId, CAL_SDAYNAME1 + DayIndex);
             else if (Count == 3)
                 CAL_AppendCalendarString(&Output, Locale, CalDateTime->CalId, CAL_SABBREVDAYNAME1 + DayIndex);
+            else if (CalDateTime->CalId == CAL_HEBREW)
+                CAL_AppendHebrewNumber(&Output, CalDateTime->Day);
             else
                 CAL_AppendNumber(&Output, CalDateTime->Day, (ULONG)Count);
             break;
@@ -1128,6 +1144,8 @@ static int CAL_FormatDate(LPCWSTR Locale, DWORD Flags, BOOL CurrentCalendar, con
                 CAL_AppendCalendarString(&Output, Locale, CalDateTime->CalId, CAL_SMONTHNAME1 + CAL_MonthNameIndex(CalDateTime) - 1);
             else if (Count == 3)
                 CAL_AppendCalendarString(&Output, Locale, CalDateTime->CalId, CAL_SABBREVMONTHNAME1 + CAL_MonthNameIndex(CalDateTime) - 1);
+            else if (CalDateTime->CalId == CAL_HEBREW)
+                CAL_AppendHebrewNumber(&Output, CalDateTime->Month);
             else
                 CAL_AppendNumber(&Output, CalDateTime->Month, (ULONG)Count);
             break;

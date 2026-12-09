@@ -180,7 +180,7 @@ static INT NLS_QueryCalendarField(LCID lcid, LPCWSTR name, CALID calendar, CALTY
   return GetCalendarInfoW(lcid, calendar, type, value, size, number);
 }
 
-static void NLS_FormatHebrewNumber(WCHAR *buffer, unsigned int value)
+void NLS_FormatHebrewNumber(WCHAR *buffer, unsigned int value)
 {
   static const WCHAR ones[] = L"\x05d0\x05d1\x05d2\x05d3\x05d4\x05d5\x05d6\x05d7\x05d8";
   static const WCHAR tens[] = L"\x05d9\x05db\x05dc\x05de\x05e0\x05e1\x05e2\x05e4\x05e6";
