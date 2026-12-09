@@ -267,7 +267,10 @@ static HRESULT dxgi_output_match_mode1(struct dxgi_output *output,
         dw = dm.dmPelsWidth > target_w ? dm.dmPelsWidth - target_w : target_w - dm.dmPelsWidth;
         dh = dm.dmPelsHeight > target_h ? dm.dmPelsHeight - target_h : target_h - dm.dmPelsHeight;
         dhz = hz > target_hz ? hz - target_hz : target_hz - hz;
-        dist = (dw * dw + dh * dh) * 1000ULL + dhz;
+        if (mode->Width)
+            dist = (dw * dw + dh * dh) * 1000ULL + dhz;
+        else
+            dist = (dhz << 40) + dw * dw + dh * dh;
         if (!have_best || dist < best_dist)
         {
             best_dist = dist;
