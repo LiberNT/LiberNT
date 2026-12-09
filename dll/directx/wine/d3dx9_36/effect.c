@@ -1572,10 +1572,11 @@ static HRESULT d3dx_set_shader_constants(struct d3dx_effect *effect, struct d3dx
     unsigned int parameters_count;
     unsigned int i, j;
 
+    /* FIXME: native also writes constants for a shared shader element this effect declares NULL. */
     if (!param->param_eval)
     {
-        FIXME("param_eval structure is null.\n");
-        return D3DERR_INVALIDCALL;
+        TRACE("No param_eval structure.\n");
+        return D3D_OK;
     }
     if (FAILED(hr = d3dx_param_eval_set_shader_constants(effect->manager, effect->device,
             param->param_eval, update_all)))
