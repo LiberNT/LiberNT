@@ -3541,6 +3541,22 @@ static void format_from_linear_color(const struct pixel_format_desc *format, con
     format_from_d3dx_color_rounded(format, &color, dst, !!(conv_flags & CONV_FLAG_ROUND_EVEN));
 }
 
+/* Dropping low bits truncates, so narrowing a channel goes through the rounding conversion.
+ * Signed channels always do, because the most negative value is clamped. */
+static BOOL d3dx_conversion_needs_rounding(const struct pixel_format_desc *src_fmt, const struct pixel_format_desc *dst_fmt)
+{
+    unsigned int i;
+
+    if (src_fmt->rgb_type == CTYPE_SNORM || src_fmt->a_type == CTYPE_SNORM)
+        return TRUE;
+    for (i = 0; i < 4; ++i)
+    {
+        if (dst_fmt->bits[i] && src_fmt->bits[i] > dst_fmt->bits[i])
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static void convert_argb_pixel(const uint8_t *src_ptr, const struct pixel_format_desc *src_fmt,
         uint8_t *dst_ptr, const struct pixel_format_desc *dst_fmt, const PALETTEENTRY *palette,
         struct argb_conversion_info *conv_info, const struct d3dx_color_key *color_key,
@@ -3549,7 +3565,7 @@ static void convert_argb_pixel(const uint8_t *src_ptr, const struct pixel_format
     unsigned int i;
 
     if (format_types_match(src_fmt, dst_fmt) && src_fmt->bytes_per_pixel <= 4 && dst_fmt->bytes_per_pixel <= 4
-            && !conv_flags)
+            && !conv_flags && !d3dx_conversion_needs_rounding(src_fmt, dst_fmt))
     {
         DWORD channels[4];
         DWORD val;
