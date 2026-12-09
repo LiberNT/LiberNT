@@ -347,7 +347,7 @@ menu "Graphics"
 config MESA_GALLIUM_FROM_SOURCE
     prompt "Mesa Gallium OpenGL driver"
     type bool
-    default y
+    default n
     depends TOOLCHAIN=clang
     depends ARCH=i386 || ARCH=amd64 || ARCH=arm64
     help

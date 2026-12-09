@@ -5148,14 +5148,24 @@ static HRESULT FileDialog_constructor(IUnknown *pUnkOuter, REFIID riid, void **p
     }
     else
     {
+#ifdef __REACTOS__
+        WCHAR buf[64];
+#else
         WCHAR buf[16];
+#endif
         fdimpl->dlg_type = ITEMDLG_TYPE_SAVE;
         fdimpl->u.IFileSaveDialog_iface.lpVtbl = &vt_IFileSaveDialog;
         fdimpl->options = FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
 
         LoadStringW(COMDLG32_hInstance, IDS_SAVE, buf, ARRAY_SIZE(buf));
+#ifdef __REACTOS__
+        fdimpl->custom_okbutton = StrDupW(buf);
+        LoadStringW(COMDLG32_hInstance, IDS_SAVE_AS, buf, ARRAY_SIZE(buf));
+        fdimpl->custom_title = StrDupW(buf);
+#else
         fdimpl->custom_title = StrDupW(buf);
         fdimpl->custom_okbutton = StrDupW(buf);
+#endif
     }
 
     list_init(&fdimpl->events_clients);
