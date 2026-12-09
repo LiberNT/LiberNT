@@ -3171,6 +3171,9 @@ ME_TextEditor *ME_MakeEditor(ITextHost *texthost, BOOL bEmulateVersion10)
   ed->nUDArrowX = -1;
   ed->nEventMask = 0;
   ed->nModifyStep = 0;
+#ifdef __REACTOS__
+  ed->has_char_format_runs = FALSE;
+#endif
   ed->nTextLimit = TEXT_LIMIT_DEFAULT;
   list_init( &ed->undo_stack );
   list_init( &ed->redo_stack );
@@ -3415,11 +3418,17 @@ static LRESULT handle_EM_SETCHARFORMAT( ME_TextEditor *editor, WPARAM flags, con
             ME_SetCursorToStart( editor, &start );
             ME_SetCharFormat( editor, &start, NULL, &fmt );
             editor->nModifyStep = 1;
+#ifdef __REACTOS__
+            editor->has_char_format_runs = TRUE;
+#endif
         }
     }
     else if (flags & SCF_SELECTION)
     {
         if (editor->mode & TM_PLAINTEXT) return 0;
+#ifdef __REACTOS__
+        editor->has_char_format_runs = TRUE;
+#endif
         if (flags & SCF_WORD)
         {
             end = editor->pCursors[0];
@@ -3434,6 +3443,16 @@ static LRESULT handle_EM_SETCHARFORMAT( ME_TextEditor *editor, WPARAM flags, con
     }
     else /* SCF_DEFAULT */
     {
+#ifdef __REACTOS__
+        /* Once text carries its own character formats, the format goes to the whole text as an undoable change */
+        /* TODO: track the formats RTF input and other formatting paths give text, and their removal */
+        if (!(editor->mode & TM_PLAINTEXT) && editor->has_char_format_runs)
+        {
+            ME_SetCursorToStart( editor, &start );
+            ME_SetCharFormat( editor, &start, NULL, &fmt );
+            editor->nModifyStep = 1;
+        }
+#endif
         ME_SetDefaultCharFormat( editor, &fmt );
     }
 
@@ -3931,6 +3950,9 @@ LRESULT editor_handle_message( ME_TextEditor *editor, UINT msg, WPARAM wParam,
     ME_Cursor cursor;
     ME_SetCursorToStart(editor, &cursor);
     ME_InternalDeleteText(editor, &cursor, ME_GetTextLength(editor), FALSE);
+#ifdef __REACTOS__
+    editor->has_char_format_runs = FALSE;
+#endif
     if (lParam)
     {
       TRACE("WM_SETTEXT lParam==%Ix\n",lParam);
