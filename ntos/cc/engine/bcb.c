@@ -445,6 +445,8 @@ CcBcbSetDirty(
     KIRQL OldIrql;
 
     Status = CcDirtyMark(Map, Bcb->FileOffset, Bcb->Length);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
     CC_ASSERT(Bcb->ReferenceCount > 0);
