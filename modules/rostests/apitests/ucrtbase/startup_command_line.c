@@ -42,11 +42,15 @@ START_TEST(startup_command_line)
     PWARGV p_wargv = (PWARGV)GetProcAddress(Ucrt, "__p___wargv");
     PSTRP p_acmdln = (PSTRP)GetProcAddress(Ucrt, "__p__acmdln");
     PWSTRP p_wcmdln = (PWSTRP)GetProcAddress(Ucrt, "__p__wcmdln");
+    PSTRP p_pgmptr = (PSTRP)GetProcAddress(Ucrt, "__p__pgmptr");
+    PWSTRP p_wpgmptr = (PWSTRP)GetProcAddress(Ucrt, "__p__wpgmptr");
     GETNARROWTAIL p_ntail = (GETNARROWTAIL)GetProcAddress(Ucrt, "_get_narrow_winmain_command_line");
     GETWIDETAIL p_wtail = (GETWIDETAIL)GetProcAddress(Ucrt, "_get_wide_winmain_command_line");
     GETPGMPTR p_get_pgmptr = (GETPGMPTR)GetProcAddress(Ucrt, "_get_pgmptr");
     GETWPGMPTR p_get_wpgmptr = (GETWPGMPTR)GetProcAddress(Ucrt, "_get_wpgmptr");
     char **Argv;
+    char **ProgramSlot;
+    wchar_t **WideProgramSlot;
     char *Program = NULL;
     wchar_t *WideProgram = NULL;
     char *Raw;
@@ -56,9 +60,9 @@ START_TEST(startup_command_line)
     errno_t Result;
     int Error;
 
-    ok(p_argc && p_argv && p_wargv && p_acmdln && p_wcmdln && p_ntail && p_wtail && p_get_pgmptr && p_get_wpgmptr,
+    ok(p_argc && p_argv && p_wargv && p_acmdln && p_wcmdln && p_pgmptr && p_wpgmptr && p_ntail && p_wtail && p_get_pgmptr && p_get_wpgmptr,
        "startup command-line exports are missing\n");
-    if (!p_argc || !p_argv || !p_wargv || !p_acmdln || !p_wcmdln || !p_ntail || !p_wtail || !p_get_pgmptr || !p_get_wpgmptr)
+    if (!p_argc || !p_argv || !p_wargv || !p_acmdln || !p_wcmdln || !p_pgmptr || !p_wpgmptr || !p_ntail || !p_wtail || !p_get_pgmptr || !p_get_wpgmptr)
         return;
 
     errno = 7;
@@ -93,6 +97,22 @@ START_TEST(startup_command_line)
     ok(Error == 7, "wide command line errno %d expected 7\n", Error);
 
     errno = 7;
+    ProgramSlot = p_pgmptr();
+    Error = errno;
+    ok(ProgramSlot != NULL, "pgmptr slot is null\n");
+    ok(ProgramSlot && *ProgramSlot != NULL && (*ProgramSlot)[0] != 0, "pgmptr value is missing\n");
+    ok(p_pgmptr() == ProgramSlot, "pgmptr slot is unstable\n");
+    ok(Error == 7, "pgmptr errno %d expected 7\n", Error);
+
+    errno = 7;
+    WideProgramSlot = p_wpgmptr();
+    Error = errno;
+    ok(WideProgramSlot != NULL, "wpgmptr slot is null\n");
+    ok(WideProgramSlot && *WideProgramSlot == NULL, "wpgmptr value is not null in the narrow-startup process\n");
+    ok(p_wpgmptr() == WideProgramSlot, "wpgmptr slot is unstable\n");
+    ok(Error == 7, "wpgmptr errno %d expected 7\n", Error);
+
+    errno = 7;
     Tail = p_ntail();
     Error = errno;
     ok(Tail != NULL, "narrow WinMain tail is null\n");
@@ -113,6 +133,7 @@ START_TEST(startup_command_line)
     Error = errno;
     ok(Result == 0, "get pgmptr result %d expected 0\n", Result);
     ok(Program != NULL && Program[0] != 0, "pgmptr is missing\n");
+    ok(ProgramSlot && Program == *ProgramSlot, "get pgmptr does not match the direct pgmptr slot\n");
     ok(Error == 7, "get pgmptr errno %d expected 7\n", Error);
 
     errno = 7;
