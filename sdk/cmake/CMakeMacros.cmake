@@ -1064,7 +1064,8 @@ function(create_registry_hives)
     file(WRITE ${CMAKE_BINARY_DIR}/boot/bootdata/registry_optional.txt "${_optional_inf_list}")
 
     add_custom_command(
-        OUTPUT ${_registry_inf} ${_registry_inf}.always
+        OUTPUT ${_registry_inf}.always
+        BYPRODUCTS ${_registry_inf}
         COMMAND ${CMAKE_COMMAND} -DMODE=binary
             -DBASE=${_registry_base_inf}
             -DOPTIONAL=${CMAKE_BINARY_DIR}/boot/bootdata/registry_optional.txt
@@ -1075,7 +1076,7 @@ function(create_registry_hives)
     set_source_files_properties(${_registry_inf}.always PROPERTIES SYMBOLIC TRUE)
 
     # Add registry.inf to bootcd
-    add_custom_target(registry_inf DEPENDS ${_registry_inf})
+    add_custom_target(registry_inf DEPENDS ${_registry_inf} ${_registry_inf}.always)
     add_cd_file(TARGET registry_inf
                 FILE ${_registry_inf}
                 DESTINATION reactos
