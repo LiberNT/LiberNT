@@ -674,6 +674,7 @@ HRESULT WINAPI D3DXCreateTextureFromFileInMemoryEx(struct IDirect3DDevice9 *devi
         hr = d3dx_image_get_pixels(&image, 0, i, &src_pixels);
         if (FAILED(hr))
             break;
+        src_pixels.size.depth = 1;
 
         hr = IDirect3DTexture9_LockRect(tex, i, &dst_locked_rect, NULL, 0);
         if (FAILED(hr))
