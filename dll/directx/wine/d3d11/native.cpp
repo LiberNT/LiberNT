@@ -1185,6 +1185,14 @@ static void NativeReleaseSharedState(NativeDevice *device, D3D10DDI_HRTRESOURCE 
     if (registered) device->release_resource(device->runtime_device, runtime_handle.handle);
 }
 
+static void NativeDestroyFailedOpenResource(NativeDevice *device, D3D10DDI_HRTRESOURCE runtime_handle)
+{
+    if (!device->kernel_callbacks.pfnDeallocateCb) return;
+    D3DDDICB_DEALLOCATE deallocate = {};
+    deallocate.hResource = runtime_handle.handle;
+    device->kernel_callbacks.pfnDeallocateCb(device->runtime_device, &deallocate);
+}
+
 class NativeTexture1D final : public NativeChild<ID3D11Texture1D, &IID_ID3D11Texture1D>
 {
 public:
@@ -4464,7 +4472,9 @@ static HRESULT NativeOpenSharedObject(NativeDevice *device, D3DKMT_OPENRESOURCE 
     object->registered = true;
     device->BeginCall();
     device->functions.pfnOpenResource(device->driver_device, &args, object->handle, object->runtime_handle);
-    if (SUCCEEDED(hr = device->operation_error))
+    hr = device->operation_error;
+    if (FAILED(hr)) NativeDestroyFailedOpenResource(device, object->runtime_handle);
+    if (SUCCEEDED(hr))
     {
         object->created = true;
         if (keyed_mutex)
@@ -4648,7 +4658,9 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
                 texture->registered = true;
                 BeginCall();
                 functions.pfnOpenResource(driver_device, &args, texture->handle, texture->runtime_handle);
-                if (SUCCEEDED(hr = operation_error))
+                hr = operation_error;
+                if (FAILED(hr)) NativeDestroyFailedOpenResource(this, texture->runtime_handle);
+                if (SUCCEEDED(hr))
                 {
                     texture->created = true;
                     if (data.keyed_mutex)
