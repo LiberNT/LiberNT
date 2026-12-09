@@ -163,6 +163,7 @@ list(APPEND SOURCE
     LoaderLock.c
     PagingFileOpen.c
     ProcessMitigationPolicy.c
+    PriorityBoost.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
     VirtualUnlock.c

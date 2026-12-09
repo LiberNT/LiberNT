@@ -451,7 +451,7 @@ NtQueryInformationThread(
             break;
 
         case ThreadPriorityBoost:
-            Value = Thread->Tcb.DisableBoost ? 0 : 1;
+            Value = Thread->Tcb.DisableBoost ? 1 : 0;
 
             Status = PspReturnThreadInformation(ThreadInformation,
                                                 ThreadInformationLength,
