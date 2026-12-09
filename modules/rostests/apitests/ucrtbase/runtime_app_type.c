@@ -51,8 +51,7 @@ START_TEST(runtime_app_type)
     errno = 7;
     Initial = p_query_app_type();
     Error = errno;
-    ok(Initial == _crt_unknown_app || Initial == _crt_console_app || Initial == _crt_gui_app,
-       "initial app type %d is not a defined value\n", Initial);
+    ok(Initial == _crt_unknown_app, "initial app type %d expected %d\n", Initial, _crt_unknown_app);
     ok(Error == 7, "initial query errno %d expected 7\n", Error);
 
     CheckTransition("console", _crt_console_app);
