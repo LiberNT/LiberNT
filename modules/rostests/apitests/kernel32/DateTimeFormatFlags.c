@@ -4071,6 +4071,38 @@ static void TestTimeSuppressionBufferSizes(void)
     }
 }
 
+static void TestTimeSuppressionWhitespace(void)
+{
+    static const struct
+    {
+        DWORD Flags;
+        const WCHAR *Picture;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {TIME_NOTIMEMARKER, L"tt HH:mm:ss", L"14:07:03"},
+        {TIME_NOSECONDS, L"HH:mm:ss 'UTC'", L"14:07"},
+        {TIME_NOTIMEMARKER, L"HH tt mm ss tt HH", L"1407 0314"},
+        {TIME_NOMINUTESORSECONDS, L"HH:mm:ss 'end' ", L"14"},
+    };
+    static const SYSTEMTIME Time = {2024, 4, 0, 8, 14, 7, 3};
+    WCHAR Value[32];
+    unsigned int i;
+    INT Size, Expected;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Expected = wcslen(Cases[i].Expected) + 1;
+        Size = GetTimeFormatEx(L"en-US", Cases[i].Flags, &Time, Cases[i].Picture, NULL, 0);
+        ok(Size == Expected, "Suppressed time whitespace %u returned size %d, expected %d.\n",
+           i, Size, Expected);
+        Size = GetTimeFormatEx(L"en-US", Cases[i].Flags, &Time, Cases[i].Picture, Value, Expected);
+        ok(Size == Expected && !wcscmp(Value, Cases[i].Expected),
+           "Suppressed time whitespace %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4133,6 +4165,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestTimeSuppressionWhitespace();
     TestTimeSuppressionBufferSizes();
     TestLocaleTimeMetadata();
     TestSyntheticJapaneseAlternateDates();

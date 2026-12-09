@@ -627,7 +627,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   SYSTEMTIME st;
   INT cchWritten = 0;
   INT lastFormatPos = 0;
-  BOOL bSkipping = FALSE; /* Skipping text around marker? */
+  WCHAR skipped_time_field = 0;
   BOOL d_dd_formatted = FALSE; /* previous formatted part was for d or dd */
   WCHAR wcMark = 0; /* reading-order mark before each date field and quoted literal */
   DWORD dwReading;
@@ -926,7 +926,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
             break; /* Terminating literal marker */
         }
 
-        if (!bSkipping)
+        if (!skipped_time_field)
         {
           if (cchOut && cchWritten < cchOut)
             lpStr[cchWritten] = *lpFormat;
@@ -945,7 +945,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       DWORD dwVal = 0;
       int   count = 0, dwLen;
 
-      bSkipping = FALSE;
+      skipped_time_field = 0;
 
       if (wcMark)
       {
@@ -1207,7 +1207,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         if (dwFlags & TIME_NOMINUTESORSECONDS)
         {
           cchWritten = lastFormatPos; /* Skip */
-          bSkipping = TRUE;
+          skipped_time_field = fmtChar;
         }
         else
         {
@@ -1221,7 +1221,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         if (dwFlags & (TIME_NOSECONDS|TIME_NOMINUTESORSECONDS))
         {
           cchWritten = lastFormatPos; /* Skip */
-          bSkipping = TRUE;
+          skipped_time_field = fmtChar;
         }
         else
         {
@@ -1235,7 +1235,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         if (dwFlags & TIME_NOTIMEMARKER)
         {
           cchWritten = lastFormatPos; /* Skip */
-          bSkipping = TRUE;
+          skipped_time_field = fmtChar;
         }
         else
         {
@@ -1271,7 +1271,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     else
     {
       /* Literal character */
-      if (!bSkipping || *lpFormat == ' ')
+      if (!skipped_time_field || (skipped_time_field != 't' && *lpFormat == ' '))
       {
         if (cchOut && cchWritten < cchOut)
           lpStr[cchWritten] = *lpFormat;
@@ -1282,6 +1282,9 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       lpFormat++;
     }
   }
+
+  if (skipped_time_field)
+    cchWritten = lastFormatPos;
 
   /* Final string terminator and sanity check */
   if (cchOut)
