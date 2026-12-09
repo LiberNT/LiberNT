@@ -4210,6 +4210,58 @@ static void TestRegionalTimeMetadata(void)
        Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
 }
 
+static void TestUserTimePicture(void)
+{
+    static const SYSTEMTIME Time = {2024, 4, 0, 8, 14, 7, 3};
+    static const WCHAR Long[] = L"probe 14:07:03";
+    static const WCHAR Short[] = L"short 14-07";
+    static const WCHAR Hour[] = L"short 14";
+    WCHAR SavedLong[80], SavedShort[80], OldShort[80], Default[80], Value[80];
+    INT Size, LongSize, ShortSize, OldShortSize, DefaultSize;
+
+    LongSize = GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIMEFORMAT, SavedLong, ARRAYSIZE(SavedLong));
+    ShortSize = GetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTTIME, SavedShort, ARRAYSIZE(SavedShort));
+    ok(LongSize > 0 && ShortSize > 0, "Could not read the user time pictures.\n");
+    if (!LongSize || !ShortSize) return;
+
+    Size = GetTimeFormatEx(NULL, 0, &Time, NULL, Value, ARRAYSIZE(Value));
+    ok(Size > 0, "Could not read the original default time.\n");
+    OldShortSize = GetTimeFormatEx(NULL, TIME_NOSECONDS, &Time, NULL, OldShort, ARRAYSIZE(OldShort));
+    ok(OldShortSize > 0, "Could not read the original short time.\n");
+    DefaultSize = GetTimeFormatEx(NULL, TIME_NOSECONDS | LOCALE_NOUSEROVERRIDE,
+                                  &Time, NULL, Default, ARRAYSIZE(Default));
+    ok(DefaultSize > 0, "Could not read the short time without user overrides.\n");
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIMEFORMAT, L"'probe' HH:mm:ss"),
+       "Could not change the long time picture.\n");
+    Size = GetTimeFormatEx(NULL, 0, &Time, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(Long) && !wcscmp(Value, Long),
+       "Updated long time returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetTimeFormatEx(NULL, TIME_NOTIMEMARKER, &Time, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(Long) && !wcscmp(Value, Long),
+       "Updated long time without a marker returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetTimeFormatEx(NULL, TIME_NOSECONDS, &Time, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == OldShortSize && Size > 0 && !wcscmp(Value, OldShort),
+       "Short time changed after setting the long picture.\n");
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTTIME, L"'short' HH-mm"),
+       "Could not change the short time picture.\n");
+    Size = GetTimeFormatEx(NULL, TIME_NOSECONDS, &Time, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(Short) && !wcscmp(Value, Short),
+       "Updated short time returned %d and %s.\n", Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetTimeFormatEx(NULL, TIME_NOMINUTESORSECONDS, &Time, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == ARRAYSIZE(Hour) && !wcscmp(Value, Hour),
+       "Updated short time without minutes returned %d and %s.\n",
+       Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    Size = GetTimeFormatEx(NULL, TIME_NOSECONDS | LOCALE_NOUSEROVERRIDE, &Time, NULL, Value, ARRAYSIZE(Value));
+    ok(Size == DefaultSize && Size > 0 && !wcscmp(Value, Default),
+       "Short time without user overrides changed.\n");
+
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_STIMEFORMAT, SavedLong), "Could not restore the long time picture.\n");
+    ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_SSHORTTIME, SavedShort), "Could not restore the short time picture.\n");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4272,6 +4324,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestUserTimePicture();
     TestRegionalTimeMetadata();
     TestThreeLetterDateYear();
     TestEmptyTimeMarker();
