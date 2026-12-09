@@ -1894,9 +1894,10 @@ main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "--overlapprobe"))
         return RunOverlapProbe(&WorkArea, argc > 2 ? argv[2] : NULL);
     if (argc > 1 && !strcmp(argv[1], "--taskmgrflicker"))
-        return RunTaskmgrMotionProbe(&WorkArea, FALSE);
+        return RunTaskmgrMotionProbe(&WorkArea, FALSE, argc > 2 ? atol(argv[2]) : -1,
+                                     argc > 3 ? (DWORD)atol(argv[3]) : 0);
     if (argc > 1 && !strcmp(argv[1], "--taskmgrpacing"))
-        return RunTaskmgrMotionProbe(&WorkArea, TRUE);
+        return RunTaskmgrMotionProbe(&WorkArea, TRUE, -1, 0);
     if (argc > 1 && !strcmp(argv[1], "--glprimaryprobe"))
         return RunGlPrimaryProbe(&WorkArea, FALSE);
     if (argc > 1 && !strcmp(argv[1], "--glmixedprobe"))
