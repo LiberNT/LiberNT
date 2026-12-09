@@ -757,8 +757,8 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
 
    Msg->time = EngGetTickCount32();
 
-   MouseHookData.pt.x = LOWORD(Msg->lParam);
-   MouseHookData.pt.y = HIWORD(Msg->lParam);
+   MouseHookData.pt.x = (SHORT)LOWORD(Msg->lParam);
+   MouseHookData.pt.y = (SHORT)HIWORD(Msg->lParam);
    switch (Msg->message)
    {
       case WM_MOUSEWHEEL:
