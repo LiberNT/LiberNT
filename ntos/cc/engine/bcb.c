@@ -506,7 +506,9 @@ CcBcbCompleteFlush(
         if (Bcb->FileOffset < Start || Bcb->FileOffset + Bcb->Length > End)
             continue;
 
-        if (Bcb->Dirty && Bcb->PinCount == 0 && Bcb->DirtyGeneration <= Generation)
+        if (Bcb->Dirty && Bcb->PinCount == 0 && Bcb->DirtyGeneration <= Generation &&
+            CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0 && !CcDirtyQuery(Map, Bcb->FileOffset, Bcb->Length) &&
+            CC_ATOMIC_READ32(&Map->FlushesInProgress) == 0)
         {
             Bcb->Dirty = FALSE;
             Bcb->OldestLsn = 0;
