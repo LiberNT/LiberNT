@@ -3850,6 +3850,27 @@ static void TestChineseGregorianMetadata(void)
     }
 }
 
+static void TestKoreanGregorianAbbreviatedMonths(void)
+{
+    static const WCHAR *const Locales[] = {L"ko", L"ko-KR", L"ko-KR-x-lab", L"ko-Hang-KR-x-lab"};
+    static const SYSTEMTIME Date = {2024, 4, 0, 8};
+    WCHAR Value[32];
+    INT Size;
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Locales); ++i)
+    {
+        Size = GetCalendarInfoEx(Locales[i], CAL_GREGORIAN, NULL, CAL_SABBREVMONTHNAME12,
+                                 Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 3 && !wcscmp(Value, L"12"),
+           "Korean abbreviated December %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+        Size = GetDateFormatEx(Locales[i], 0, &Date, L"d MMM", Value, ARRAYSIZE(Value), NULL);
+        ok(Size == 4 && !wcscmp(Value, L"8 4"), "Korean abbreviated April %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3912,6 +3933,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestKoreanGregorianAbbreviatedMonths();
     TestChineseGregorianMetadata();
     TestChineseGregorianOnlyCalendarList();
     TestTaiwanUsGregorianCalendar();
