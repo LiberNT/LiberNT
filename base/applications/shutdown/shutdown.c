@@ -179,9 +179,6 @@ EnablePrivilege(LPCWSTR lpszPrivilegeName, BOOL bEnablePrivilege)
         dwRet = GetLastError();
     }
 
-    /* Display the error description if any */
-    if (dwRet != ERROR_SUCCESS) DisplayError(dwRet);
-
     return dwRet;
 }
 
@@ -221,7 +218,6 @@ int wmain(int argc, WCHAR *argv[])
         if (!AbortSystemShutdownW(opts.remote_system))
         {
             error = GetLastError();
-            ConResPuts(StdErr, IDS_ERROR_ABORT);
             DisplayError(error);
             return error;
         }
@@ -251,7 +247,6 @@ int wmain(int argc, WCHAR *argv[])
             if (!SetSuspendState(TRUE, FALSE, FALSE))
             {
                 error = GetLastError();
-                ConResPuts(StdErr, IDS_ERROR_HIBERNATE);
                 DisplayError(error);
                 return error;
             }
@@ -309,7 +304,6 @@ int wmain(int argc, WCHAR *argv[])
             else
             {
                 error = GetLastError();
-                ConResPuts(StdErr, IDS_ERROR_LOGOFF);
                 DisplayError(error);
                 return error;
             }
@@ -329,7 +323,6 @@ int wmain(int argc, WCHAR *argv[])
         if (!ExitWindowsEx(EWX_POWEROFF | (opts.force ? EWX_FORCE : 0), opts.reason))
         {
             error = GetLastError();
-            ConResPuts(StdErr, IDS_ERROR_SHUTDOWN);
             DisplayError(error);
             return error;
         }
@@ -371,11 +364,6 @@ int wmain(int argc, WCHAR *argv[])
              * on whether the user wanted to shutdown or restart.
              */
             error = GetLastError();
-            if (opts.restart)
-                ConResPuts(StdErr, IDS_ERROR_RESTART);
-            else
-                ConResPuts(StdErr, IDS_ERROR_SHUTDOWN);
-
             DisplayError(error);
             return error;
         }
