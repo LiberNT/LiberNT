@@ -77,9 +77,32 @@ IsOobeAppPresent(
     _In_ PCWSTR Section)
 {
     WCHAR Path[MAX_PATH];
+    WCHAR Value[64];
+    INFCONTEXT Context;
+    DWORD Installed, Size;
 
-    return GetInfString(hInf, Section, L"Detect", Path, ARRAYSIZE(Path)) &&
-           GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+    if (GetInfString(hInf, Section, L"Detect", Path, ARRAYSIZE(Path)) &&
+        GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+    {
+        return TRUE;
+    }
+
+    if (!SetupFindFirstLineW(hInf, Section, L"DetectRegistry", &Context) ||
+        !SetupGetStringFieldW(&Context, 1, Path, ARRAYSIZE(Path), NULL) ||
+        !SetupGetStringFieldW(&Context, 2, Value, ARRAYSIZE(Value), NULL))
+    {
+        return FALSE;
+    }
+
+    Size = sizeof(Installed);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, Path, Value, RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6464KEY,
+                     NULL, &Installed, &Size) == ERROR_SUCCESS && Installed)
+    {
+        return TRUE;
+    }
+    Size = sizeof(Installed);
+    return RegGetValueW(HKEY_LOCAL_MACHINE, Path, Value, RRF_RT_REG_DWORD | RRF_SUBKEY_WOW6432KEY,
+                        NULL, &Installed, &Size) == ERROR_SUCCESS && Installed;
 }
 
 ULONG
