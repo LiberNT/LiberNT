@@ -2026,11 +2026,21 @@ static DWORD get_calendar_picture_list( const NLS_LOCALE_DATA *locale, CALID id,
     }
 }
 
+static BOOL is_calendar_registered( const NLS_LOCALE_DATA *locale, CALID id )
+{
+    const USHORT *ids = locale_strings + locale->scalendartype;
+    unsigned int i;
+
+    for (i = 0; i < ids[0]; i++)
+        if (ids[i + 1] == id) return TRUE;
+    return FALSE;
+}
+
 /* get calendar information from the locale.nls file */
 static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE type,
                               WCHAR *buffer, int len, DWORD *value, BOOL enumerate )
 {
-    unsigned int i, val = 0;
+    unsigned int val = 0;
     const struct calendar *cal;
 #ifdef __REACTOS__
     struct japanese_era era;
@@ -2042,12 +2052,8 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
     }
     else if (len < 0 || value) goto invalid;
 
-    if (id != CAL_GREGORIAN && LOWORD(type) != CAL_ITWODIGITYEARMAX)
-    {
-        const USHORT *ids = locale_strings + locale->scalendartype;
-        for (i = 0; i < ids[0]; i++) if (ids[1 + i] == id) break;
-        if (i == ids[0]) goto invalid;
-    }
+    if (id != CAL_GREGORIAN && LOWORD(type) != CAL_ITWODIGITYEARMAX &&
+        !is_calendar_registered( locale, id )) goto invalid;
     if (!(cal = get_calendar_data( locale, id ))) goto invalid;
 
 #ifdef __REACTOS__
@@ -4859,6 +4865,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
     }
     else if (id <= CAL_UMALQURA)
     {
+#ifdef __REACTOS__
+        if (LOWORD(type) == CAL_ITWODIGITYEARMAX && id != CAL_GREGORIAN &&
+            !is_calendar_registered( locale, id ))
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+#endif
         calendars = &cal;
         count = 1;
     }
