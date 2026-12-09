@@ -11,6 +11,7 @@
 typedef struct _EVENT_RECORD *PEVENT_RECORD;
 typedef struct _TDH_CONTEXT *PTDH_CONTEXT;
 typedef struct _TRACE_EVENT_INFO *PTRACE_EVENT_INFO;
+typedef struct _EVENT_MAP_INFO *PEVENT_MAP_INFO;
 typedef struct _PROPERTY_DATA_DESCRIPTOR *PPROPERTY_DATA_DESCRIPTOR;
 
 ULONG
@@ -25,6 +26,22 @@ TdhGetEventInformation(
     if (!Event || !BufferSize || (TdhContextCount && !TdhContext))
         return ERROR_INVALID_PARAMETER;
 
+    return ERROR_NOT_FOUND;
+}
+
+ULONG
+WINAPI
+TdhGetEventMapInformation(
+    _In_ PEVENT_RECORD Event,
+    _In_ PWSTR MapName,
+    _Out_writes_bytes_opt_(*BufferSize) PEVENT_MAP_INFO Buffer,
+    _Inout_ PULONG BufferSize)
+{
+    if (!Event || !MapName || !BufferSize ||
+        ((*BufferSize != 0) != (Buffer != NULL)))
+        return ERROR_INVALID_PARAMETER;
+
+    /* TODO: decode the event with the schema of its provider (manifest, MOF or TraceLogging); none is found yet */
     return ERROR_NOT_FOUND;
 }
 
