@@ -140,6 +140,10 @@ BootLogStart(
 
     BootLogEnabled = TRUE;
     BootLogTruncate = NewLog;
+
+    /* Open now so the file is on the media even if the boot dies before the first line */
+    if (BootLogTplAllowed())
+        BootLogOpen();
 }
 
 VOID

@@ -22,7 +22,6 @@ static ULONG UefiSerialCount;
 static BOOLEAN UefiSerialProbed;
 static BOOLEAN UefiSerialFirmwareDisabled;
 static BOOLEAN UefiSerialUseConsole;
-static BOOLEAN UefiSerialConsoleWritten;
 static BOOLEAN UefiSerialDirect;
 static BOOLEAN UefiSerialConsoleProbed;
 static BOOLEAN UefiSerialConsole;
@@ -225,7 +224,6 @@ UefiSerialPutChar(
     if (UefiSerialUseConsole)
     {
         GlobalSystemTable->ConOut->OutputString(GlobalSystemTable->ConOut, Text);
-        UefiSerialConsoleWritten = TRUE;
     }
     else if (FwLateDebugPutChar)
         FwLateDebugPutChar(Character);
@@ -308,6 +306,7 @@ FwDebugPrint(
     _In_ PCSTR Text)
 {
     PCSTR Next;
+    BOOLEAN Mirror;
 
     if (!FwDebugEnabled)
         return;
@@ -315,18 +314,12 @@ FwDebugPrint(
     if (!UefiSerialProbed && !BootServicesExitedFlag)
         UefiSerialProbe();
 
-    UefiSerialConsoleWritten = FALSE;
-    for (Next = Text; *Next; Next++)
-    {
-        if (*Next == '\n')
-            UefiSerialPutChar('\r');
-        UefiSerialPutChar(*Next);
-    }
-    UdpLogWrite(Text);
-    BootLogWrite(Text);
+    /* The mirror goes first: if any write below hangs, the screen already shows the line */
+    Mirror = !BootServicesExitedFlag && GlobalSystemTable && GlobalSystemTable->ConOut &&
+             (FwDebugScreen || (FwBootmarkScreen && !FwBootMenuScreen)) &&
+             !(UefiSerialProbed && UefiSerialCount == 0 && UefiSerialUseConsole);
 
-    if (FwDebugScreen && !UefiSerialConsoleWritten && !BootServicesExitedFlag && GlobalSystemTable &&
-        GlobalSystemTable->ConOut)
+    if (Mirror)
     {
         CHAR16 Wide[128];
         ULONG Count = 0;
@@ -346,6 +339,16 @@ FwDebugPrint(
         Wide[Count] = UNICODE_NULL;
         if (Count)
             GlobalSystemTable->ConOut->OutputString(GlobalSystemTable->ConOut, Wide);
+    }
+
+    BootLogWrite(Text);
+    UdpLogWrite(Text);
+
+    for (Next = Text; *Next; Next++)
+    {
+        if (*Next == '\n')
+            UefiSerialPutChar('\r');
+        UefiSerialPutChar(*Next);
     }
 }
 

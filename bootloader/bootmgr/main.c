@@ -379,6 +379,7 @@ static
 BOOLEAN
 BmEndVolumePass(VOID)
 {
+    static BOOLEAN FirstPass = TRUE;
     BOOLEAN Changed = FALSE;
     ULONG i;
 
@@ -396,6 +397,12 @@ BmEndVolumePass(VOID)
     BmKnownCount = BmPassCount;
     BmPassCount = 0;
     BmPassSecond = ArcGetTime()->Second;
+
+    if (FirstPass)
+    {
+        FirstPass = FALSE;
+        FwBootmarkPrint("Boot manager: volume scan pass complete, %lu entries", BmCount);
+    }
     return Changed;
 }
 
@@ -404,8 +411,15 @@ BOOLEAN
 BmScanStep(
     _Out_ PBOOLEAN Changed)
 {
+    static BOOLEAN ScanMarked;
     PVOID Device;
     BOOLEAN More;
+
+    if (!ScanMarked)
+    {
+        ScanMarked = TRUE;
+        FwBootmarkPrint("Boot manager: scanning for boot volumes");
+    }
 
     *Changed = FALSE;
     if (BmScan.State == FwVolumeScanDone)
@@ -637,6 +651,7 @@ BmStartSelectedApplication(
     BOOLEAN Cancelled;
     ULONG Starts;
 
+    FwBootmarkReset();
     Startup = BmCountLiberNTStart(Entry, Startup, &Recovery);
     EntryStartup = Startup;
 
@@ -679,14 +694,24 @@ BmStartSelectedApplication(
         }
     }
 
+    FwBootMenuScreen = FALSE;
     if (BmStartApplication(Entry, BmStorePath, EntryStartup, &Cancelled) || Cancelled)
+    {
+        FwBootMenuScreen = TRUE;
         return;
+    }
+    FwBootMenuScreen = TRUE;
 
     if (Fallback)
     {
         FwPrint(L"\r\nThe update could not be started; starting %s.\r\n", Fallback->Description);
+        FwBootMenuScreen = FALSE;
         if (BmStartApplication(Fallback, BmStorePath, Startup, &Cancelled) || Cancelled)
+        {
+            FwBootMenuScreen = TRUE;
             return;
+        }
+        FwBootMenuScreen = TRUE;
     }
 
     FwPrint(L"\r\nPress any key to return to the boot menu.\r\n");
@@ -960,6 +985,7 @@ VOID
 BmRunMenu(
     _In_ LONG Timeout)
 {
+    FwBootMenuScreen = TRUE;
     if (GuiInitialize())
     {
         UiKeepFirmwareScreen = (Timeout > 0);
@@ -1067,6 +1093,7 @@ BlMain(VOID)
     LONG Timeout;
 
     FwDebugAnnounce("LiberNT Boot Manager", TRUE);
+    FwBootmarkPrint("Boot manager: reading the boot configuration");
     Store = BmReadStore(BmStorePath, RTL_NUMBER_OF(BmStorePath), &Size);
 
     RtlStringCchCopyW(BmTitle, RTL_NUMBER_OF(BmTitle), BM_DEFAULT_TITLE);

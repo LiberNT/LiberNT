@@ -403,8 +403,13 @@ FwGetTime(
 {
     EFI_TIME EfiTime;
 
-    if (EFI_ERROR(GlobalSystemTable->RuntimeServices->GetTime(&EfiTime, NULL)))
+    /* Once boot services are gone the paging context no longer belongs to the firmware;
+     * the runtime service table must not be called from here */
+    if (BootServicesExitedFlag ||
+        EFI_ERROR(GlobalSystemTable->RuntimeServices->GetTime(&EfiTime, NULL)))
+    {
         return FALSE;
+    }
 
     RtlZeroMemory(Time, sizeof(*Time));
     Time->Year = EfiTime.Year;

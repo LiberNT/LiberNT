@@ -65,8 +65,7 @@ OslTrace(
     RtlStringCbVPrintfA(Text, sizeof(Text) - 1, Format, Arguments);
     va_end(Arguments);
 
-    RtlStringCbCatA(Text, sizeof(Text), "\n");
-    FwDebugPrint(Text);
+    FwBootmarkPrint("%s", Text);
 }
 
 VOID
