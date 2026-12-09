@@ -43,6 +43,7 @@ typedef struct _HIDINPUT_DEVICE
 typedef struct _HIDINPUT_RAW_READER
 {
     HANDLE hDevice;
+    BOOLEAN Delegated;
     INPUT_HOLD_FILE File;
     PUCHAR Report;
     ULONG ReportLength;
@@ -257,6 +258,8 @@ HidInputQueryCollection(
 
     *PreparsedData = NULL;
     Status = HidInputOpen(Path, 0, &Handle, &FileObject);
+    if (Status == STATUS_SHARING_VIOLATION)
+        return TouchInputQueryCollection(Path, Information, PreparsedData, Caps);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -317,6 +320,8 @@ HidInputCloseRawReader(
 {
     if (gHidInput && Reader->File.Handle)
         InputHoldClose(&gHidInput->Hold, &Reader->File, Reader->Status == STATUS_PENDING);
+    if (Reader->Delegated)
+        TouchInputClearRawTarget(Reader->hDevice);
     if (Reader->Report)
         ExFreePoolWithTag(Reader->Report, USERTAG_HIDDATA);
     RtlZeroMemory(Reader, sizeof(*Reader));
@@ -329,11 +334,20 @@ HidInputOpenRawReader(
     _Inout_ PHIDINPUT_RAW_READER Reader,
     _In_ PRAWINPUT_HID_TARGET Target)
 {
+    /* A touch screen is held exclusively by the touch reader, which forwards its reports */
+    if (Target->UsagePage == HID_USAGE_PAGE_DIGITIZER && Target->Usage == HID_USAGE_DIGITIZER_TOUCH_SCREEN &&
+        TouchInputSetRawTarget(&Target->Path, Target->hDevice))
+    {
+        Reader->hDevice = Target->hDevice;
+        Reader->Delegated = TRUE;
+        return;
+    }
+
     Reader->Report = ExAllocatePoolWithTag(NonPagedPool, Target->ReportLength, USERTAG_HIDDATA);
     if (!Reader->Report)
         return;
 
-    if (!NT_SUCCESS(InputHoldOpen(&Reader->File, &Target->Path, FILE_READ_DATA)))
+    if (!NT_SUCCESS(InputHoldOpen(&Reader->File, &Target->Path, FILE_READ_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE)))
     {
         ExFreePoolWithTag(Reader->Report, USERTAG_HIDDATA);
         RtlZeroMemory(Reader, sizeof(*Reader));
@@ -363,7 +377,7 @@ HidInputSyncRawReaders(
     for (Index = 0; Index < HIDINPUT_MAX_RAW_DEVICES; Index++)
     {
         Reader = &State->RawReaders[Index];
-        if (!Reader->File.Handle)
+        if (!Reader->File.Handle && !Reader->Delegated)
             continue;
         for (Target = 0; Target < Count && Targets[Target].hDevice != Reader->hDevice; Target++)
             ;
@@ -377,9 +391,9 @@ HidInputSyncRawReaders(
         for (Index = 0; Index < HIDINPUT_MAX_RAW_DEVICES; Index++)
         {
             Reader = &State->RawReaders[Index];
-            if (Reader->File.Handle && Reader->hDevice == Targets[Target].hDevice)
+            if ((Reader->File.Handle || Reader->Delegated) && Reader->hDevice == Targets[Target].hDevice)
                 break;
-            if (!Reader->File.Handle && !FreeReader)
+            if (!Reader->File.Handle && !Reader->Delegated && !FreeReader)
                 FreeReader = Reader;
         }
         if (Index == HIDINPUT_MAX_RAW_DEVICES && FreeReader)
@@ -477,7 +491,7 @@ HidInputAttach(
     Device->Path.Length = Path->Length;
     Device->Path.MaximumLength = Path->Length;
 
-    Status = InputHoldOpen(&Device->File, Path, FILE_READ_DATA);
+    Status = InputHoldOpen(&Device->File, Path, FILE_READ_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE);
     if (!NT_SUCCESS(Status))
     {
         HidInputClose(Device);
@@ -845,7 +859,7 @@ HidInputStop(VOID)
     }
     for (Index = 0; Index < HIDINPUT_MAX_RAW_DEVICES; Index++)
     {
-        if (State->RawReaders[Index].File.Handle)
+        if (State->RawReaders[Index].File.Handle || State->RawReaders[Index].Delegated)
             HidInputCloseRawReader(&State->RawReaders[Index]);
     }
     InputHoldStop(&State->Hold);
