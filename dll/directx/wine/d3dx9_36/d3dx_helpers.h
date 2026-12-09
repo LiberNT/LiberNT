@@ -254,6 +254,7 @@ enum conversion_flag
     CONV_FLAG_SRGB_IN  = 0x04,
     CONV_FLAG_SRGB_OUT = 0x08,
     CONV_FLAG_ROUND_EVEN = 0x10,
+    CONV_FLAG_DITHER = 0x20,
 };
 
 enum component_type

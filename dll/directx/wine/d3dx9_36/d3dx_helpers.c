@@ -3248,21 +3248,22 @@ void format_to_d3dx_color(const struct pixel_format_desc *format, const BYTE *sr
 }
 
 /* It doesn't work for components bigger than 32 bits. */
-static uint32_t d3dx_round_unorm(float value, BOOL round_even)
+static uint32_t d3dx_round_unorm(float value, BOOL round_even, float bias)
 {
     uint32_t v = value;
     const float frac = value - v;
 
     assert(value >= 0.0f);
+    assert(bias >= 0.0f && bias < 1.0f);
     if (!round_even)
-        return value + 0.5f;
+        return value + bias;
     if (frac > 0.5f || (frac == 0.5f && (v & 1)))
         ++v;
     return v;
 }
 
 static void format_from_d3dx_color_rounded(const struct pixel_format_desc *format, const struct d3dx_color *src,
-        BYTE *dst, BOOL round_even)
+        BYTE *dst, BOOL round_even, float bias)
 {
     DWORD v = 0, mask32;
     unsigned int c, i;
@@ -3317,7 +3318,7 @@ static void format_from_d3dx_color_rounded(const struct pixel_format_desc *forma
             if (src_range == RANGE_SNORM)
                 val = (val + 1.0f) / 2.0f;
 
-            v = d3dx_round_unorm(d3dx_clamp(val, 0.0f, 1.0f) * ((1u << format->bits[c]) - 1), round_even);
+            v = d3dx_round_unorm(d3dx_clamp(val, 0.0f, 1.0f) * ((1u << format->bits[c]) - 1), round_even, bias);
             break;
         }
 
@@ -3365,7 +3366,7 @@ static void format_from_d3dx_color_rounded(const struct pixel_format_desc *forma
 
 void format_from_d3dx_color(const struct pixel_format_desc *format, const struct d3dx_color *src, BYTE *dst)
 {
-    format_from_d3dx_color_rounded(format, src, dst, FALSE);
+    format_from_d3dx_color_rounded(format, src, dst, FALSE, 0.5f);
 }
 
 struct d3dx_color_key
@@ -3551,8 +3552,15 @@ static void linear_color_from_format(const struct pixel_format_desc *format, con
         check_color_key(dst, color_key, ck_format);
 }
 
+/* Ordered dithering offsets the rounding of each destination pixel. */
+static float d3dx_dither_bias(unsigned int x, unsigned int y, unsigned int z)
+{
+    /* FIXME: fitted on cells with an even x only; the offsets of the other cells are not pinned. */
+    return ((x + y + z) & 1) ? 0.25f : 0.75f;
+}
+
 static void format_from_linear_color(const struct pixel_format_desc *format, const struct d3dx_color *src,
-        uint32_t conv_flags, uint8_t *dst)
+        uint32_t conv_flags, float bias, uint8_t *dst)
 {
     struct d3dx_color color = *src;
 
@@ -3560,7 +3568,8 @@ static void format_from_linear_color(const struct pixel_format_desc *format, con
         srgb_from_linear_rgb(&color.value);
     if (conv_flags & CONV_FLAG_PM_ALPHA_OUT)
         premultiplied_alpha_from_straight_alpha(&color.value);
-    format_from_d3dx_color_rounded(format, &color, dst, !!(conv_flags & CONV_FLAG_ROUND_EVEN));
+    format_from_d3dx_color_rounded(format, &color, dst,
+            (conv_flags & (CONV_FLAG_ROUND_EVEN | CONV_FLAG_DITHER)) == CONV_FLAG_ROUND_EVEN, bias);
 }
 
 /* Dropping low bits truncates, so narrowing a channel goes through the rounding conversion.
@@ -3618,7 +3627,7 @@ static void convert_argb_pixel(const uint8_t *src_ptr, const struct pixel_format
         struct d3dx_color color;
 
         linear_color_from_format(src_fmt, src_ptr, palette, color_key, conv_flags, &color);
-        format_from_linear_color(dst_fmt, &color, conv_flags, dst_ptr);
+        format_from_linear_color(dst_fmt, &color, conv_flags, 0.5f, dst_ptr);
     }
 }
 
@@ -3817,7 +3826,7 @@ static void box_filter_argb_pixels(const BYTE *src, UINT src_row_pitch, UINT src
                 }
 
                 vec4_scale(&color.value, src_size->depth > 1 ? 0.125f : 0.25f);
-                format_from_linear_color(dst_format, &color, conv_flags, dst_ptr);
+                format_from_linear_color(dst_format, &color, conv_flags, 0.5f, dst_ptr);
                 dst_ptr += dst_format->bytes_per_pixel;
             }
         }
@@ -4159,7 +4168,8 @@ static void d3dx_resampler_run(struct d3dx_resampler *r, const BYTE *src, UINT s
             for (x = 0; x < dst_size->width; ++x)
             {
                 color.value = r->accum[x];
-                format_from_linear_color(dst_format, &color, conv_flags, dst_ptr);
+                format_from_linear_color(dst_format, &color, conv_flags,
+                        (conv_flags & CONV_FLAG_DITHER) ? d3dx_dither_bias(x, y, z) : 0.5f, dst_ptr);
                 dst_ptr += dst_format->bytes_per_pixel;
             }
         }
@@ -4177,6 +4187,9 @@ static HRESULT resample_argb_pixels(const BYTE *src, UINT src_row_pitch, UINT sr
 #if defined(D3DX10_SDK_VERSION) || defined(D3DX11_SDK_VERSION)
     conv_flags |= CONV_FLAG_ROUND_EVEN;
 #endif
+    /* TODO: dither the other filters. */
+    if (filter_flags & D3DX_FILTER_DITHER)
+        conv_flags |= CONV_FLAG_DITHER;
     if (SUCCEEDED(hr = d3dx_resampler_init(&resampler, src_size, dst_size, filter_flags)))
         d3dx_resampler_run(&resampler, src, src_row_pitch, src_slice_pitch, src_size, src_format, dst,
                 dst_row_pitch, dst_slice_pitch, dst_size, dst_format, color_key, palette, conv_flags);

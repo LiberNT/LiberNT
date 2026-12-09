@@ -86,7 +86,7 @@ HRESULT WINAPI D3DXFilterTexture(IDirect3DBaseTexture9 *texture,
                 if (is_pow2(desc.Width) && is_pow2(desc.Height))
                     filter = D3DX_FILTER_BOX;
                 else
-                    filter = D3DX_FILTER_BOX | D3DX_FILTER_DITHER;
+                    filter = D3DX_FILTER_TRIANGLE | D3DX_FILTER_DITHER;
             }
 
             for (i = 0; i < numfaces; i++)
@@ -131,7 +131,7 @@ HRESULT WINAPI D3DXFilterTexture(IDirect3DBaseTexture9 *texture,
                 if (is_pow2(desc.Width) && is_pow2(desc.Height) && is_pow2(desc.Depth))
                     filter = D3DX_FILTER_BOX;
                 else
-                    filter = D3DX_FILTER_BOX | D3DX_FILTER_DITHER;
+                    filter = D3DX_FILTER_TRIANGLE | D3DX_FILTER_DITHER;
             }
 
             hr = IDirect3DVolumeTexture9_GetVolumeLevel(volume_texture, srclevel, &top_volume);
