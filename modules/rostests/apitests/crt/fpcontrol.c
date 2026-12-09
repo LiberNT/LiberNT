@@ -14,6 +14,8 @@
 #include <float.h>
 #include <pseh/pseh2.h>
 
+#if defined(_M_IX86) || defined(_M_AMD64)
+
 
 unsigned int get_native_fpcw(void)
 {
@@ -338,3 +340,12 @@ START_TEST(fpcontrol)
 #endif
     Test_exceptions();
 }
+
+#else
+
+START_TEST(fpcontrol)
+{
+    skip("Native floating-point control expectations are x86/x64-specific\n");
+}
+
+#endif
