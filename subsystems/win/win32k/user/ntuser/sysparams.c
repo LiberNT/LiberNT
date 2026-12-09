@@ -346,6 +346,31 @@ SpiLoadMouse(PCWSTR pwszValue, INT iValue)
 }
 
 static
+VOID
+SpiLoadMouseCurves(VOID)
+{
+    static const LONGLONG DefaultX[5] = { 0, 0x6E15, 0x14000, 0x3DC29, 0x280000 };
+    static const LONGLONG DefaultY[5] = { 0, 0x111FD, 0x42400, 0x12FC00, 0x1BBC000 };
+    LONGLONG X[5] = { 0 }, Y[5] = { 0 };
+
+    C_ASSERT(sizeof(X) == sizeof(gspv.SmoothMouseXCurve));
+    C_ASSERT(sizeof(Y) == sizeof(gspv.SmoothMouseYCurve));
+
+    /* FIXME: a value shorter than 40 bytes is not rejected */
+    if (RegReadUserSetting(KEY_MOUSE, L"SmoothMouseXCurve", REG_BINARY, X, sizeof(X)) &&
+        RegReadUserSetting(KEY_MOUSE, L"SmoothMouseYCurve", REG_BINARY, Y, sizeof(Y)))
+    {
+        RtlCopyMemory(gspv.SmoothMouseXCurve, X, sizeof(X));
+        RtlCopyMemory(gspv.SmoothMouseYCurve, Y, sizeof(Y));
+    }
+    else
+    {
+        RtlCopyMemory(gspv.SmoothMouseXCurve, DefaultX, sizeof(DefaultX));
+        RtlCopyMemory(gspv.SmoothMouseYCurve, DefaultY, sizeof(DefaultY));
+    }
+}
+
+static
 INT
 SpiLoadMetric(PCWSTR pwszValue, INT iValue)
 {
@@ -521,6 +546,7 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.caiMouse.SecondThreshold = SpiLoadMouse(VAL_MOUSE2, 10);
     gspv.caiMouse.Acceleration = SpiLoadMouse(VAL_MOUSE3, 1);
     gspv.iMouseSpeed = SpiLoadMouse(VAL_SENSITIVITY, 10);
+    SpiLoadMouseCurves();
     gspv.bMouseBtnSwap = SpiLoadMouse(VAL_SWAP, 0);
     gspv.bSnapToDefBtn = SpiLoadMouse(VAL_SNAPDEFBTN, 0);
     gspv.iMouseTrails = SpiLoadMouse(VAL_MOUSETRAILS, 0);
