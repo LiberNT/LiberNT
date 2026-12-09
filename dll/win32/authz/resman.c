@@ -32,25 +32,88 @@
 #include <debug.h>
 
 static BOOL
-AuthzpQueryToken(IN OUT PAUTHZ_RESMAN ResMan,
-                 IN HANDLE hToken)
+AuthzpHasEnabledAuditPrivilege(IN HANDLE hToken)
 {
-    TOKEN_USER User;
+    TOKEN_PRIVILEGES *Privileges = NULL;
+    LUID AuditLuid;
+    DWORD BufLen = 0;
+    DWORD i;
+    BOOL Ret = FALSE;
+
+    if (!LookupPrivilegeValueW(NULL, SE_AUDIT_NAME, &AuditLuid))
+        return FALSE;
+
+    GetTokenInformation(hToken,
+                        TokenPrivileges,
+                        NULL,
+                        0,
+                        &BufLen);
+    if (BufLen != 0)
+    {
+        Privileges = (TOKEN_PRIVILEGES *)LocalAlloc(LMEM_FIXED,
+                                                    BufLen);
+        if (Privileges != NULL &&
+            GetTokenInformation(hToken,
+                                TokenPrivileges,
+                                Privileges,
+                                BufLen,
+                                &BufLen))
+        {
+            for (i = 0; i < Privileges->PrivilegeCount; i++)
+            {
+                if (Privileges->Privileges[i].Luid.LowPart == AuditLuid.LowPart &&
+                    Privileges->Privileges[i].Luid.HighPart == AuditLuid.HighPart)
+                {
+                    Ret = (Privileges->Privileges[i].Attributes & SE_PRIVILEGE_ENABLED) != 0;
+                    break;
+                }
+            }
+        }
+
+        if (Privileges != NULL)
+            LocalFree((HLOCAL)Privileges);
+    }
+
+    if (!Ret)
+        SetLastError(ERROR_PRIVILEGE_NOT_HELD);
+
+    return Ret;
+}
+
+static BOOL
+AuthzpQueryToken(IN OUT PAUTHZ_RESMAN ResMan,
+                 IN HANDLE hToken,
+                 IN BOOL RequireAuditPrivilege)
+{
     TOKEN_STATISTICS Statistics;
-    DWORD BufLen;
+    PTOKEN_USER User = NULL;
+    DWORD BufLen = 0;
     PSID UserSid = NULL;
     BOOL Ret = FALSE;
 
     /* query information about the user */
-    BufLen = sizeof(User);
-    Ret = GetTokenInformation(hToken,
-                              TokenUser,
-                              &User,
-                              BufLen,
-                              &BufLen);
+    GetTokenInformation(hToken,
+                        TokenUser,
+                        NULL,
+                        0,
+                        &BufLen);
+    if (BufLen != 0)
+    {
+        User = (PTOKEN_USER)LocalAlloc(LMEM_FIXED,
+                                       BufLen);
+        if (User != NULL)
+        {
+            Ret = GetTokenInformation(hToken,
+                                      TokenUser,
+                                      User,
+                                      BufLen,
+                                      &BufLen);
+        }
+    }
+
     if (Ret)
     {
-        BufLen = GetLengthSid(User.User.Sid);
+        BufLen = GetLengthSid(User->User.Sid);
         if (BufLen != 0)
         {
             UserSid = (PSID)LocalAlloc(LMEM_FIXED,
@@ -58,7 +121,7 @@ AuthzpQueryToken(IN OUT PAUTHZ_RESMAN ResMan,
             if (UserSid != NULL)
             {
                 CopyMemory(UserSid,
-                           User.User.Sid,
+                           User->User.Sid,
                            BufLen);
             }
             else
@@ -73,11 +136,14 @@ AuthzpQueryToken(IN OUT PAUTHZ_RESMAN ResMan,
         /* query general information */
         BufLen = sizeof(Statistics);
         Ret = GetTokenInformation(hToken,
-                                  TokenUser,
+                                  TokenStatistics,
                                   &Statistics,
                                   BufLen,
                                   &BufLen);
     }
+
+    if (Ret && RequireAuditPrivilege)
+        Ret = AuthzpHasEnabledAuditPrivilege(hToken);
 
     if (Ret)
     {
@@ -93,11 +159,17 @@ AuthzpQueryToken(IN OUT PAUTHZ_RESMAN ResMan,
         }
     }
 
+    if (User != NULL)
+    {
+        LocalFree((HLOCAL)User);
+    }
+
     return Ret;
 }
 
 static BOOL
-AuthzpInitUnderImpersonation(IN OUT PAUTHZ_RESMAN ResMan)
+AuthzpInitUnderImpersonation(IN OUT PAUTHZ_RESMAN ResMan,
+                                  IN BOOL RequireAuditPrivilege)
 {
     HANDLE hToken;
     BOOL Ret;
@@ -109,7 +181,8 @@ AuthzpInitUnderImpersonation(IN OUT PAUTHZ_RESMAN ResMan)
     if (Ret)
     {
         Ret = AuthzpQueryToken(ResMan,
-                               hToken);
+                               hToken,
+                               RequireAuditPrivilege);
         CloseHandle(hToken);
     }
 
@@ -117,7 +190,8 @@ AuthzpInitUnderImpersonation(IN OUT PAUTHZ_RESMAN ResMan)
 }
 
 static BOOL
-AuthzpInitSelf(IN OUT PAUTHZ_RESMAN ResMan)
+AuthzpInitSelf(IN OUT PAUTHZ_RESMAN ResMan,
+                     IN BOOL RequireAuditPrivilege)
 {
     HANDLE hToken;
     BOOL Ret;
@@ -128,7 +202,8 @@ AuthzpInitSelf(IN OUT PAUTHZ_RESMAN ResMan)
     if (Ret)
     {
         Ret = AuthzpQueryToken(ResMan,
-                               hToken);
+                               hToken,
+                               RequireAuditPrivilege);
         CloseHandle(hToken);
     }
 
@@ -152,7 +227,8 @@ AuthzInitializeResourceManager(IN DWORD flags,
     BOOL Ret = FALSE;
 
     if (pAuthzResourceManager != NULL &&
-        !(flags & ~(AUTHZ_RM_FLAG_NO_AUDIT | AUTHZ_RM_FLAG_INITIALIZE_UNDER_IMPERSONATION)))
+        !(flags & ~(AUTHZ_RM_FLAG_NO_AUDIT | AUTHZ_RM_FLAG_INITIALIZE_UNDER_IMPERSONATION |
+                           AUTHZ_RM_FLAG_NO_CENTRAL_ACCESS_POLICIES)))
     {
         PAUTHZ_RESMAN ResMan;
         SIZE_T RequiredSize = sizeof(AUTHZ_RESMAN);
@@ -194,11 +270,13 @@ AuthzInitializeResourceManager(IN DWORD flags,
 
             if (flags & AUTHZ_RM_FLAG_INITIALIZE_UNDER_IMPERSONATION)
             {
-                Ret = AuthzpInitUnderImpersonation(ResMan);
+                Ret = AuthzpInitUnderImpersonation(ResMan,
+                                                  !(flags & AUTHZ_RM_FLAG_NO_AUDIT));
             }
             else
             {
-                Ret = AuthzpInitSelf(ResMan);
+                Ret = AuthzpInitSelf(ResMan,
+                                       !(flags & AUTHZ_RM_FLAG_NO_AUDIT));
             }
 
             if (Ret)
