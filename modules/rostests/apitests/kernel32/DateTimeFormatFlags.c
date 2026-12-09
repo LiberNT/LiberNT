@@ -5198,6 +5198,45 @@ static void TestRegionalGregorianLongDateOrder(void)
     }
 }
 
+static void TestRegionalGregorianYearMonth(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        unsigned int Count;
+        const WCHAR *Pictures[4];
+    } Cases[] =
+    {
+        {L"es-MX", 1, {L"MMMM' de 'yyyy"}},
+        {L"iu-Latn-CA", 1, {L"MMMM, yyyy"}},
+        {L"hr-HR", 1, {L"MMMM, yyyy"}},
+        {L"ba-RU", 1, {L"MMMM yyyy"}},
+        {L"as-IN", 2, {L"MMMM,yy", L"MMMM,yyyy"}},
+        {L"fr-CA", 1, {L"MMMM, yyyy"}},
+        {L"gu-IN", 1, {L"MMMM, yyyy"}},
+    };
+    WCHAR Output[80];
+    unsigned int i;
+    INT Size;
+    BOOL Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        struct gregorian_date_picture_sequence Sequence = {Cases[i].Pictures, Cases[i].Count, 0, TRUE};
+
+        Size = GetLocaleInfoEx(Cases[i].Locale, LOCALE_SYEARMONTH | LOCALE_NOUSEROVERRIDE,
+                               Output, ARRAYSIZE(Output));
+        ok(Size == wcslen(Cases[i].Pictures[0]) + 1 && !wcscmp(Output, Cases[i].Pictures[0]),
+           "Locale %ls returned year-month picture %s.\n",
+           Cases[i].Locale, Size > 0 ? wine_dbgstr_w(Output) : "(none)");
+        Result = EnumDateFormatsExEx(CaptureRegionalDatePicture, Cases[i].Locale,
+                                     DATE_YEARMONTH, (LPARAM)&Sequence);
+        ok(Result && Sequence.Match && Sequence.Index == Sequence.Count,
+           "Locale %ls returned %d with %u Gregorian year-month pictures and match %d.\n",
+           Cases[i].Locale, Result, Sequence.Index, Sequence.Match);
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -5260,6 +5299,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalGregorianYearMonth();
     TestRegionalGregorianLongDateOrder();
     TestRegionalGregorianShortDates();
     TestRegionalShortTimeSequences();
