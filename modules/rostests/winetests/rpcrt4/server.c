@@ -2280,6 +2280,47 @@ client(const char *test)
     ok(RPC_S_OK == RpcStringFreeA(&binding), "RpcStringFree\n");
     ok(RPC_S_OK == RpcBindingFree(&IInterpServer_IfHandle), "RpcBindingFree\n");
   }
+  else if (strcmp(test, "many_endpoints") == 0)
+  {
+    char endpoint[64];
+    RPC_STATUS status;
+    unsigned int i;
+    int ret = 0;
+
+    for (i = 0; i < 100; i++)
+    {
+      sprintf(endpoint, "wine_rpcrt4_many_%u", i);
+      status = RpcServerUseProtseqEpA(ncalrpc, 0, (RPC_CSTR)endpoint, NULL);
+      ok(status == RPC_S_OK, "RpcServerUseProtseqEp(%s) failed with status %ld\n", endpoint, status);
+    }
+    status = RpcServerRegisterIfEx(s_IMixedServer_v0_0_s_ifspec, NULL, NULL, RPC_IF_ALLOW_CALLBACKS_WITH_NO_AUTH,
+                                   RPC_C_LISTEN_MAX_CALLS_DEFAULT, NULL);
+    ok(status == RPC_S_OK, "RpcServerRegisterIfEx failed with status %ld\n", status);
+    status = RpcServerListen(1, RPC_C_LISTEN_MAX_CALLS_DEFAULT, TRUE);
+    ok(status == RPC_S_OK, "RpcServerListen failed with status %ld\n", status);
+
+    ok(RPC_S_OK == RpcStringBindingComposeA(NULL, ncalrpc, NULL, (RPC_CSTR)endpoint, NULL, &binding), "RpcStringBindingCompose\n");
+    ok(RPC_S_OK == RpcBindingFromStringBindingA(binding, &IMixedServer_IfHandle), "RpcBindingFromStringBinding\n");
+    status = RPC_S_OK;
+    RpcTryExcept
+    {
+      ret = int_return();
+    }
+    RpcExcept(TRUE)
+    {
+      status = RpcExceptionCode();
+    }
+    RpcEndExcept
+    ok(status == RPC_S_OK, "call through endpoint %s raised %ld\n", endpoint, status);
+    ok(ret == INT_CODE, "RPC int_return returned %d\n", ret);
+
+    ok(RPC_S_OK == RpcStringFreeA(&binding), "RpcStringFree\n");
+    ok(RPC_S_OK == RpcBindingFree(&IMixedServer_IfHandle), "RpcBindingFree\n");
+    status = RpcMgmtStopServerListening(NULL);
+    ok(status == RPC_S_OK, "RpcMgmtStopServerListening failed with status %ld\n", status);
+    status = RpcServerUnregisterIf(s_IMixedServer_v0_0_s_ifspec, NULL, TRUE);
+    ok(status == RPC_S_OK, "RpcServerUnregisterIf failed with status %ld\n", status);
+  }
   else if (strcmp(test, "explicit_handle") == 0)
   {
     IMixedServer_IfHandle = NULL;
@@ -2911,6 +2952,7 @@ START_TEST(server)
         win_skip("Skipping reconnect tests on too old Windows version\n");
 
     run_client("test listen");
+    run_client("many_endpoints");
     if (firewall_disabled) set_firewall(APP_REMOVE);
   }
 

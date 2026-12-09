@@ -62,7 +62,7 @@ typedef struct _RpcConnection_np
 {
     RpcConnection common;
     HANDLE pipe;
-    HANDLE listen_event;
+    BOOL listening;
     char *listen_pipe;
     IO_STATUS_BLOCK io_status;
     HANDLE event_cache;
@@ -606,7 +606,7 @@ static void rpcrt4_conn_np_handoff(RpcConnection_np *old_npc, RpcConnection_np *
 
     new_npc->pipe = old_npc->pipe;
     old_npc->pipe = 0;
-    assert(!old_npc->listen_event);
+    assert(!old_npc->listening);
 }
 
 static RPC_STATUS rpcrt4_ncacn_np_handoff(RpcConnection *old_conn, RpcConnection *new_conn)
@@ -744,11 +744,7 @@ static int rpcrt4_conn_np_close(RpcConnection *conn)
         CloseHandle(connection->pipe);
         connection->pipe = 0;
     }
-    if (connection->listen_event)
-    {
-        CloseHandle(connection->listen_event);
-        connection->listen_event = 0;
-    }
+    connection->listening = FALSE;
     if (connection->event_cache)
     {
         CloseHandle(connection->event_cache);
@@ -955,13 +951,17 @@ typedef struct _RpcServerProtseq_np
 {
     RpcServerProtseq common;
     HANDLE mgr_event;
+    HANDLE listen_event;
 } RpcServerProtseq_np;
 
 static RpcServerProtseq *rpcrt4_protseq_np_alloc(void)
 {
     RpcServerProtseq_np *ps = calloc(1, sizeof(*ps));
     if (ps)
+    {
         ps->mgr_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        ps->listen_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    }
     return &ps->common;
 }
 
@@ -971,66 +971,76 @@ static void rpcrt4_protseq_np_signal_state_changed(RpcServerProtseq *protseq)
     SetEvent(npps->mgr_event);
 }
 
+static BOOL rpcrt4_np_listen_completed(RpcConnection_np *conn)
+{
+    return conn->listening && *(volatile NTSTATUS *)&conn->io_status.Status != STATUS_PENDING;
+}
+
 static void *rpcrt4_protseq_np_get_wait_array(RpcServerProtseq *protseq, void *prev_array, unsigned int *count)
 {
     HANDLE *objs = prev_array;
     RpcConnection_np *conn;
     RpcServerProtseq_np *npps = CONTAINING_RECORD(protseq, RpcServerProtseq_np, common);
+    BOOL completed = FALSE;
+
+    if (!npps->listen_event)
+        return NULL;
 
     EnterCriticalSection(&protseq->cs);
 
-    /* open and count connections */
-    *count = 1;
     LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
     {
+        NTSTATUS status;
+
         if (!conn->pipe && rpcrt4_conn_create_pipe(&conn->common) != RPC_S_OK)
             continue;
-        if (!conn->listen_event)
+        if (conn->listening)
+            continue;
+
+        conn->io_status.Status = STATUS_PENDING;
+        status = NtFsControlFile(conn->pipe, npps->listen_event, NULL, NULL, &conn->io_status, FSCTL_PIPE_LISTEN,
+                                 NULL, 0, NULL, 0);
+        switch (status)
         {
-            NTSTATUS status;
-            HANDLE event;
-
-            event = get_np_event(conn);
-            if (!event)
-                continue;
-
-            status = NtFsControlFile(conn->pipe, event, NULL, NULL, &conn->io_status, FSCTL_PIPE_LISTEN, NULL, 0, NULL, 0);
-            switch (status)
-            {
-            case STATUS_SUCCESS:
-            case STATUS_PIPE_CONNECTED:
-                conn->io_status.Status = status;
-                SetEvent(event);
-                break;
-            case STATUS_PENDING:
-                break;
-            default:
-                ERR("pipe listen error %lx\n", status);
-                continue;
-            }
-
-            conn->listen_event = event;
+        case STATUS_SUCCESS:
+        case STATUS_PIPE_CONNECTED:
+            conn->io_status.Status = status;
+            break;
+        case STATUS_PENDING:
+            break;
+        default:
+            ERR("pipe listen error %lx\n", status);
+            continue;
         }
-        (*count)++;
+
+        conn->listening = TRUE;
     }
 
-    /* make array of connections */
-    objs = realloc(objs, *count * sizeof(HANDLE));
+    /* Starting a listen clears the shared event, so raise it again for any listen that already finished. */
+    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
+    {
+        if (rpcrt4_np_listen_completed(conn))
+        {
+            completed = TRUE;
+            break;
+        }
+    }
+    if (completed)
+        SetEvent(npps->listen_event);
+
+    LeaveCriticalSection(&protseq->cs);
+
+    if (!objs)
+        objs = malloc(2 * sizeof(HANDLE));
     if (!objs)
     {
         ERR("couldn't allocate objs\n");
-        LeaveCriticalSection(&protseq->cs);
         return NULL;
     }
 
     objs[0] = npps->mgr_event;
-    *count = 1;
-    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
-    {
-        if (conn->listen_event)
-            objs[(*count)++] = conn->listen_event;
-    }
-    LeaveCriticalSection(&protseq->cs);
+    objs[1] = npps->listen_event;
+    *count = 2;
     return objs;
 }
 
@@ -1041,14 +1051,18 @@ static void rpcrt4_protseq_np_free_wait_array(RpcServerProtseq *protseq, void *a
 
 static int rpcrt4_protseq_np_wait_for_new_connection(RpcServerProtseq *protseq, unsigned int count, void *wait_array)
 {
-    HANDLE b_handle;
+    RpcServerProtseq_np *npps = CONTAINING_RECORD(protseq, RpcServerProtseq_np, common);
     HANDLE *objs = wait_array;
-    DWORD res;
     RpcConnection *cconn = NULL;
     RpcConnection_np *conn;
+    BOOL more = FALSE;
+    DWORD res;
 
     if (!objs)
         return -1;
+
+    assert(count == 2);
+    assert(objs[1] == npps->listen_event);
 
     do
     {
@@ -1061,38 +1075,39 @@ static int rpcrt4_protseq_np_wait_for_new_connection(RpcServerProtseq *protseq, 
 
     if (res == WAIT_OBJECT_0)
         return 0;
-    else if (res == WAIT_FAILED)
+    if (res != WAIT_OBJECT_0 + 1)
     {
         ERR("wait failed with error %ld\n", GetLastError());
         return -1;
     }
-    else
+
+    ResetEvent(npps->listen_event);
+
+    EnterCriticalSection(&protseq->cs);
+    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
     {
-        b_handle = objs[res - WAIT_OBJECT_0];
-        /* find which connection got a RPC */
-        EnterCriticalSection(&protseq->cs);
-        LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
+        if (!rpcrt4_np_listen_completed(conn))
+            continue;
+
+        if (cconn)
         {
-            if (b_handle == conn->listen_event)
-            {
-                release_np_event(conn, conn->listen_event);
-                conn->listen_event = NULL;
-                if (conn->io_status.Status == STATUS_SUCCESS || conn->io_status.Status == STATUS_PIPE_CONNECTED)
-                    cconn = rpcrt4_spawn_connection(&conn->common);
-                else
-                    ERR("listen failed %lx\n", conn->io_status.Status);
-                break;
-            }
+            more = TRUE;
+            break;
         }
-        LeaveCriticalSection(&protseq->cs);
-        if (!cconn)
-        {
-            ERR("failed to locate connection for handle %p\n", b_handle);
-            return -1;
-        }
-        RPCRT4_new_client(cconn);
-        return 1;
+
+        conn->listening = FALSE;
+        if (conn->io_status.Status == STATUS_SUCCESS || conn->io_status.Status == STATUS_PIPE_CONNECTED)
+            cconn = rpcrt4_spawn_connection(&conn->common);
+        else
+            ERR("listen failed %lx\n", conn->io_status.Status);
     }
+    if (more)
+        SetEvent(npps->listen_event);
+    LeaveCriticalSection(&protseq->cs);
+
+    if (cconn)
+        RPCRT4_new_client(cconn);
+    return 1;
 }
 
 static size_t rpcrt4_ncalrpc_get_top_of_tower(unsigned char *tower_data,
@@ -1945,6 +1960,7 @@ static int rpcrt4_protseq_sock_wait_for_new_connection(RpcServerProtseq *protseq
     if (!objs)
         return -1;
 
+    /* TODO: one wait handle per endpoint limits ncacn_ip_tcp to MAXIMUM_WAIT_OBJECTS - 1 endpoints. */
     do
     {
         /* an alertable wait isn't strictly necessary, but due to our
