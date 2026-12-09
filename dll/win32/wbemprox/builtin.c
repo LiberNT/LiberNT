@@ -6064,8 +6064,32 @@ static enum fill_status fill_printer( struct table *table, const struct expr *co
 
 static WCHAR *get_cmdline( DWORD process_id )
 {
+#ifdef __REACTOS__
+    UNICODE_STRING *info = NULL;
+    ULONG size = 0;
+    WCHAR *ret = NULL;
+    HANDLE process;
+    NTSTATUS status;
+
+    if (process_id == GetCurrentProcessId()) return wcsdup( GetCommandLineW() );
+    if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id ))) return NULL;
+    status = NtQueryInformationProcess( process, ProcessCommandLineInformation, NULL, 0, &size );
+    if (status == STATUS_INFO_LENGTH_MISMATCH && size >= sizeof(*info) && (info = malloc( size )))
+    {
+        status = NtQueryInformationProcess( process, ProcessCommandLineInformation, info, size, NULL );
+        if (!status && (ret = malloc( info->Length + sizeof(WCHAR) )))
+        {
+            memcpy( ret, info->Buffer, info->Length );
+            ret[info->Length / sizeof(WCHAR)] = 0;
+        }
+        free( info );
+    }
+    CloseHandle( process );
+    return ret;
+#else
     if (process_id == GetCurrentProcessId()) return wcsdup( GetCommandLineW() );
     return NULL; /* FIXME handle different process case */
+#endif
 }
 
 static WCHAR *get_executablepath( DWORD process_id )
