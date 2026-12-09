@@ -37,6 +37,7 @@ KMT_TESTFUNC Test_FltMgrReg;
 KMT_TESTFUNC Test_HidPDescription;
 KMT_TESTFUNC Test_IoAddDeviceUnload;
 KMT_TESTFUNC Test_IoAsyncStart;
+KMT_TESTFUNC Test_IoAsyncEnum;
 KMT_TESTFUNC Test_IoFilterMessages;
 KMT_TESTFUNC Test_IoFilterRequirements;
 KMT_TESTFUNC Test_IoFilterReregister;
@@ -163,6 +164,7 @@ const KMT_TEST TestList[] =
     { "HidPDescription",              Test_HidPDescription },
     { "IoAddDeviceUnload",            Test_IoAddDeviceUnload },
     { "IoAsyncStart",                 Test_IoAsyncStart },
+    { "IoAsyncEnum",                  Test_IoAsyncEnum },
     { "IoFilterMessages",             Test_IoFilterMessages },
     { "IoFilterRequirements",         Test_IoFilterRequirements },
     { "IoFilterReregister",           Test_IoFilterReregister },

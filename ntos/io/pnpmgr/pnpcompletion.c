@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Kernel
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Start requests the PnP manager dispatches without waiting, and their completions
+ * PURPOSE:     Start and enumeration requests the PnP manager dispatches without waiting, and their completions
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -26,6 +26,7 @@ typedef struct _PI_DEVICE_COMPLETION_REQUEST
     PIRP Irp;
     IO_STATUS_BLOCK IoStatus;
     volatile LONG State;
+    UCHAR MinorFunction;
     BOOLEAN Walk;
 } PI_DEVICE_COMPLETION_REQUEST, *PPI_DEVICE_COMPLETION_REQUEST;
 
@@ -88,17 +89,27 @@ PiFreeDeviceCompletionRequest(
     ExFreePoolWithTag(Request, TAG_PNP_DEVACTION);
 }
 
+static
+PNP_DEVNODE_STATE
+PiDeviceRequestPendingState(
+    _In_ UCHAR MinorFunction)
+{
+    ASSERT(MinorFunction == IRP_MN_START_DEVICE || MinorFunction == IRP_MN_QUERY_DEVICE_RELATIONS);
+    return MinorFunction == IRP_MN_START_DEVICE ? DeviceNodeStartPending : DeviceNodeEnumeratePending;
+}
+
 /*
- * Sends IRP_MN_START_DEVICE without waiting for it. Returns TRUE with the
- * status of the start when the stack completed it before IoCallDriver
- * returned; otherwise the start is outstanding until PiWaitForCompletedStart
- * hands it back.
+ * Sends IRP_MN_START_DEVICE or IRP_MN_QUERY_DEVICE_RELATIONS (BusRelations)
+ * without waiting for it. Returns TRUE with the final status block when the
+ * stack completed the request before IoCallDriver returned; otherwise the
+ * request is outstanding until PiWaitForCompletedRequest hands it back.
  */
 BOOLEAN
-PiDispatchStartDevice(
+PiDispatchDeviceRequest(
     _In_ PDEVICE_NODE DeviceNode,
+    _In_ UCHAR MinorFunction,
     _In_ BOOLEAN Walk,
-    _Out_ PNTSTATUS StartStatus)
+    _Out_ PIO_STATUS_BLOCK IoStatus)
 {
     PPI_DEVICE_COMPLETION_REQUEST Request;
     PIO_STACK_LOCATION Stack;
@@ -110,13 +121,15 @@ PiDispatchStartDevice(
 
     /* Plug and Play requests are dispatched at PASSIVE_LEVEL */
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(DeviceNode->State == DeviceNodeStartPending);
-    ASSERT(StartStatus != NULL);
+    ASSERT(DeviceNode->State == PiDeviceRequestPendingState(MinorFunction));
+    ASSERT(IoStatus != NULL);
+
+    IoStatus->Information = 0;
 
     Request = ExAllocatePoolZero(NonPagedPool, sizeof(*Request), TAG_PNP_DEVACTION);
     if (Request == NULL)
     {
-        *StartStatus = STATUS_INSUFFICIENT_RESOURCES;
+        IoStatus->Status = STATUS_INSUFFICIENT_RESOURCES;
         return TRUE;
     }
 
@@ -126,11 +139,12 @@ PiDispatchStartDevice(
     {
         ObDereferenceObject(Request->TopDevice);
         ExFreePoolWithTag(Request, TAG_PNP_DEVACTION);
-        *StartStatus = STATUS_INSUFFICIENT_RESOURCES;
+        IoStatus->Status = STATUS_INSUFFICIENT_RESOURCES;
         return TRUE;
     }
 
     Request->DeviceNode = DeviceNode;
+    Request->MinorFunction = MinorFunction;
     Request->Walk = Walk;
     Request->State = PiRequestDispatching;
 
@@ -142,10 +156,17 @@ PiDispatchStartDevice(
 
     Stack = IoGetNextIrpStackLocation(Request->Irp);
     Stack->MajorFunction = IRP_MJ_PNP;
-    Stack->MinorFunction = IRP_MN_START_DEVICE;
+    Stack->MinorFunction = MinorFunction;
     Stack->DeviceObject = Request->TopDevice;
-    Stack->Parameters.StartDevice.AllocatedResources = DeviceNode->ResourceList;
-    Stack->Parameters.StartDevice.AllocatedResourcesTranslated = DeviceNode->ResourceListTranslated;
+    if (MinorFunction == IRP_MN_START_DEVICE)
+    {
+        Stack->Parameters.StartDevice.AllocatedResources = DeviceNode->ResourceList;
+        Stack->Parameters.StartDevice.AllocatedResourcesTranslated = DeviceNode->ResourceListTranslated;
+    }
+    else
+    {
+        Stack->Parameters.QueryDeviceRelations.Type = BusRelations;
+    }
 
     IoSetCompletionRoutine(Request->Irp, PiDeviceCompletionRoutine, Request, TRUE, TRUE, TRUE);
 
@@ -164,23 +185,24 @@ PiDispatchStartDevice(
 
     if (Previous == PiRequestCompleted)
     {
-        *StartStatus = Request->Irp->IoStatus.Status;
+        *IoStatus = Request->Irp->IoStatus;
         PiFreeDeviceCompletionRequest(Request);
         return TRUE;
     }
 
     /* The packet still belongs to a driver that answered without completing it */
-    DPRINT1("PnP: %wZ answered the start request with %lx without completing it\n",
+    DPRINT1("PnP: %wZ answered the Plug and Play request 0x%x with %lx without completing it\n",
             &Request->TopDevice->DriverObject->DriverName,
+            MinorFunction,
             Status);
     ASSERT(Previous == PiRequestCompleted);
 
-    *StartStatus = Status;
+    IoStatus->Status = Status;
     return TRUE;
 }
 
 BOOLEAN
-PiHasDispatchedStarts(VOID)
+PiHasDispatchedRequests(VOID)
 {
     LONG Count = ReadAcquire(&PiDispatchedRequests);
 
@@ -188,10 +210,11 @@ PiHasDispatchedStarts(VOID)
     return Count != 0;
 }
 
-/* Waits for a dispatched start to complete and hands back its device node and status */
+/* Waits for a dispatched request to complete and hands back its device node, minor function and status block */
 PDEVICE_NODE
-PiWaitForCompletedStart(
-    _Out_ PNTSTATUS StartStatus,
+PiWaitForCompletedRequest(
+    _Out_ PUCHAR MinorFunction,
+    _Out_ PIO_STATUS_BLOCK IoStatus,
     _Out_ PBOOLEAN Walk)
 {
     PPI_DEVICE_COMPLETION_REQUEST Request = NULL;
@@ -203,7 +226,7 @@ PiWaitForCompletedStart(
     PAGED_CODE();
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(PiHasDispatchedStarts());
+    ASSERT(PiHasDispatchedRequests());
 
     while (Request == NULL)
     {
@@ -225,9 +248,10 @@ PiWaitForCompletedStart(
     ASSERT(Count >= 0);
 
     DeviceNode = Request->DeviceNode;
-    ASSERT(DeviceNode->State == DeviceNodeStartPending);
+    ASSERT(DeviceNode->State == PiDeviceRequestPendingState(Request->MinorFunction));
 
-    *StartStatus = Request->Irp->IoStatus.Status;
+    *MinorFunction = Request->MinorFunction;
+    *IoStatus = Request->Irp->IoStatus;
     *Walk = Request->Walk;
 
     PiFreeDeviceCompletionRequest(Request);
