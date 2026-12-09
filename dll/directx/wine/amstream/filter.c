@@ -169,7 +169,6 @@ struct filter
     CRITICAL_SECTION cs;
 
     IReferenceClock *clock;
-    WCHAR name[128];
     IFilterGraph *graph;
     ULONG nb_streams;
     IAMMediaStream **streams;
@@ -499,7 +498,7 @@ static HRESULT WINAPI filter_QueryFilterInfo(IMediaStreamFilter *iface, FILTER_I
 
     EnterCriticalSection(&filter->cs);
 
-    wcscpy(info->achName, filter->name);
+    info->achName[0] = 0;
     if (filter->graph)
         IFilterGraph_AddRef(filter->graph);
     info->pGraph = filter->graph;
@@ -518,10 +517,6 @@ static HRESULT WINAPI filter_JoinFilterGraph(IMediaStreamFilter *iface,
 
     EnterCriticalSection(&filter->cs);
 
-    if (name)
-        lstrcpynW(filter->name, name, ARRAY_SIZE(filter->name));
-    else
-        filter->name[0] = 0;
     filter->graph = graph;
 
     LeaveCriticalSection(&filter->cs);
