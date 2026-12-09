@@ -3584,6 +3584,48 @@ static void TestQuotedMonthLookahead(void)
     }
 }
 
+static void TestSyntheticCalendarMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALID Calendar;
+        CALTYPE Type;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"en-US-x-lab", CAL_GREGORIAN, CAL_SSHORTDATE, L"M/d/yyyy"},
+        {L"de-DE-x-lab", CAL_GREGORIAN, CAL_SMONTHNAME1, L"Januar"},
+        {L"fa-IR-x-lab", CAL_PERSIAN, CAL_SSHORTDATE, L"dd/MM/yyyy"},
+        {L"prs-AF-x-lab", CAL_PERSIAN, CAL_SSHORTDATE, L"yyyy/M/d"},
+        {L"ff-Latn-SN-x-lab", CAL_HIJRI, CAL_SCALNAME, L"Lebbi \x0253" L"alee\x0253" L"e"},
+        {L"tr-TR-x-lab", CAL_UMALQURA, CAL_SSHORTESTDAYNAME1, L"\x0646"},
+        {L"ja-JP-x-lab", CAL_JAPAN, CAL_ICALINTVALUE, L"3"},
+        {L"th-TH-x-lab", CAL_THAI, CAL_SSHORTDATE, L"d/M/yyyy"},
+        {L"zz-ZZ", CAL_GREGORIAN, CAL_SSHORTDATE, L"MM/dd/yyyy"},
+        {L"en-US--x-lab", CAL_GREGORIAN, CAL_SSHORTDATE, NULL},
+        {L"en-US-x-lab", 24, CAL_SSHORTDATE, NULL},
+        {L"ff-Adlm-SN-x-lab", CAL_HIJRI, CAL_SSHORTDATE, NULL},
+    };
+    WCHAR Text[64];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        SetLastError(0xdeadbeef);
+        Size = GetCalendarInfoEx(Cases[i].Locale, Cases[i].Calendar, NULL, Cases[i].Type,
+                                 Text, ARRAYSIZE(Text), NULL);
+        if (Cases[i].Expected)
+            ok(Size == lstrlenW(Cases[i].Expected) + 1 && !lstrcmpW(Text, Cases[i].Expected),
+               "Synthetic calendar metadata case %u returned %d and %s.\n",
+               i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+        else
+            ok(!Size && GetLastError() == ERROR_INVALID_PARAMETER,
+               "Synthetic calendar metadata case %u returned %d, error %lu.\n", i, Size, GetLastError());
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3646,6 +3688,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestSyntheticCalendarMetadata();
     TestUmAlQuraAlternateDates();
     TestUmAlQuraCalendarMetadata();
     TestFulaHijriMetadata();
