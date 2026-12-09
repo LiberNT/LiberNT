@@ -24,6 +24,7 @@ extern void func_stdio_position(void);
 extern void func_stdio_block_transfer(void);
 extern void func_stdio_character_transfer(void);
 extern void func_stdio_gets(void);
+extern void func_stdio_gets_secure(void);
 extern void func_stdio_wide_transfer(void);
 extern void func_stdio_buffering(void);
 extern void func_stdio_file_reopen(void);
@@ -969,6 +970,7 @@ const struct test winetest_testlist[] =
     { "stdio_block_transfer", func_stdio_block_transfer },
     { "stdio_character_transfer", func_stdio_character_transfer },
     { "stdio_gets", func_stdio_gets },
+    { "stdio_gets_secure", func_stdio_gets_secure },
     { "stdio_wide_transfer", func_stdio_wide_transfer },
     { "stdio_buffering", func_stdio_buffering },
     { "stdio_file_reopen", func_stdio_file_reopen },
