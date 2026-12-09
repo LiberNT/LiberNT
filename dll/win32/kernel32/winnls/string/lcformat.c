@@ -979,6 +979,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
                       ++format;
                       if (!IsLiteralMarker(*format)) break;
                     }
+                    ++format;
                   }
                 }
                 if (*format != ' ') break;

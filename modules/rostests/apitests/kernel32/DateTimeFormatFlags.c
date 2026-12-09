@@ -3521,6 +3521,69 @@ static void TestUmAlQuraAlternateDates(void)
                "Um Al Qura range case %u returned %d, error %lu.\n", i, Size, GetLastError());
     }
 }
+static struct
+{
+    const WCHAR *Locale;
+    DWORD Flags;
+    const WCHAR *Picture;
+    const WCHAR *Expected;
+    INT Size;
+    WCHAR Text[96];
+} QuotedMonthCases[] =
+{
+    {L"pl-PL", 0, L"MMMM 'on' d, yyyy", L"stycznia on 1, 1601"},
+    {L"pl-PL", 0, L"MMMM 'year' yyyy", L"stycze\x0144 year 1601"},
+    {L"pl-PL", 0, L"MMMM 'month ''on''' d yyyy", L"stycznia month 'on' 1 1601"},
+    {L"pl-PL", 0, L"MMMM 'month ' dddd yyyy", L"stycze\x0144 month  poniedzia\x0142" L"ek 1601"},
+    {L"ru-RU", 0, L"MMMM 'on' d, yyyy", L"\x044f\x043d\x0432\x0430\x0440\x044f on 1, 1601"},
+    {L"en-US", 0, L"MMMM 'year' yyyy", L"January year 1601"},
+    {L"vi-VN", DATE_YEARMONTH, NULL, NULL},
+};
+
+static DWORD WINAPI FormatQuotedMonths(void *Unused)
+{
+    static const SYSTEMTIME Date = {1601, 1, 0, 1};
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(QuotedMonthCases); ++i)
+        QuotedMonthCases[i].Size = GetDateFormatEx(QuotedMonthCases[i].Locale,
+            QuotedMonthCases[i].Flags, &Date, QuotedMonthCases[i].Picture, QuotedMonthCases[i].Text,
+            ARRAYSIZE(QuotedMonthCases[i].Text), NULL);
+    return 0;
+}
+
+static void TestQuotedMonthLookahead(void)
+{
+    HANDLE Thread;
+    DWORD Wait;
+    unsigned int i;
+    BOOL Matches;
+
+    Thread = CreateThread(NULL, 0, FormatQuotedMonths, NULL, 0, NULL);
+    ok(Thread != NULL, "Could not start the date test thread, error %lu.\n", GetLastError());
+    if (!Thread)
+        return;
+    Wait = WaitForSingleObject(Thread, 10000);
+    CloseHandle(Thread);
+    ok(Wait == WAIT_OBJECT_0, "Quoted month formatting wait returned %lu.\n", Wait);
+    if (Wait != WAIT_OBJECT_0)
+        return;
+
+    for (i = 0; i < ARRAYSIZE(QuotedMonthCases); ++i)
+    {
+        const WCHAR *Expected = QuotedMonthCases[i].Expected;
+        const WCHAR *Text = QuotedMonthCases[i].Text;
+        INT Size = QuotedMonthCases[i].Size;
+
+        if (Expected)
+            Matches = Size == lstrlenW(Expected) + 1 && !lstrcmpW(Text, Expected);
+        else
+            Matches = Size > 5 && !lstrcmpW(Text + Size - 5, L"1601");
+        ok(Matches, "Quoted month case %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -3646,6 +3709,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseOptionalCalendars();
     TestJapaneseEraPictures();
     TestJapaneseGregorianPictures();
+    TestQuotedMonthLookahead();
 }
 
 static void TestDateFormatBufferSize(void)
