@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     IoGetDeviceInterfaces lists the present interfaces of a class in the order they were registered, an unchanged state is reported, the instances of a device share the link named without their reference strings, an alias keeps the reference string, the Linked value is written with APCs enabled, and IoUnregisterPlugPlayNotificationEx waits for a running notification
+ * PURPOSE:     IoGetDeviceInterfaces lists the present interfaces of a class in the order they were registered, an unchanged state is reported, the instances of a device share the link named without their reference strings, an alias keeps the reference string, enabling an interface writes no Linked value, and IoUnregisterPlugPlayNotificationEx waits for a running notification
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -68,7 +68,6 @@ typedef struct _LINKED_WRITES
 {
     PETHREAD Thread;
     ULONG Writes;
-    BOOLEAN ApcsDisabled;
 } LINKED_WRITES, *PLINKED_WRITES;
 
 static
@@ -90,11 +89,10 @@ LinkedWritten(
     }
 
     Writes->Writes++;
-    if (KeAreAllApcsDisabled()) Writes->ApcsDisabled = TRUE;
     return STATUS_SUCCESS;
 }
 
-/* A registry filter sees the Linked value written where it may wait for I/O or call back into the PnP manager */
+/* Enabling and disabling an interface writes no Linked value: the PnP manager keeps the state */
 static
 VOID
 CheckLinkedWrite(
@@ -120,8 +118,7 @@ CheckLinkedWrite(
         ok_once(IoSetDeviceInterfaceState(&Link, TRUE), STATUS_SUCCESS);
         ok_once(IoSetDeviceInterfaceState(&Link, FALSE), STATUS_SUCCESS);
         ok_once(CmUnRegisterCallback(Cookie), STATUS_SUCCESS);
-        ok_eq_ulong(Writes.Writes, 2UL);
-        ok(!Writes.ApcsDisabled, "the Linked value was written with APCs disabled\n");
+        ok_eq_ulong(Writes.Writes, 0UL);
     }
 
     RtlFreeUnicodeString(&Link);

@@ -614,6 +614,39 @@ LSTATUS open_device_interface_key( const struct device_interface *iface, REGSAM 
     return open_device_classes_key( HKEY_LOCAL_MACHINE, path, access, open, hkey );
 }
 
+#ifdef __REACTOS__
+static ULONG device_interface_path( const WCHAR *instance, const struct device_interface *iface, WCHAR *path, ULONG size )
+{
+    return (iface->refstr[0] == '#' && iface->refstr[1]) ?
+        swprintf( path, size, L"\\\\?\\%s#%s\\%s", instance, iface->class, iface->refstr + 1 ) :
+        swprintf( path, size, L"\\\\?\\%s#%s", instance, iface->class );
+}
+
+/* The kernel lists the \\??\\ form of the paths, so the prefix is not compared */
+static BOOL interface_path_in_list( const WCHAR *list, const WCHAR *path )
+{
+    if (wcslen( path ) <= 4) return FALSE;
+    for (; list && *list; list += wcslen( list ) + 1)
+        if (wcslen( list ) > 4 && !wcsicmp( list + 4, path + 4 )) return TRUE;
+    return FALSE;
+}
+
+/* An interface is enabled while the kernel lists it as present */
+static DEVPROP_BOOLEAN device_interface_enabled( HKEY hkey, const struct device_interface *iface )
+{
+    WCHAR instance[MAX_PATH], path[MAX_PATH], *tmp, *present;
+    DEVPROP_BOOLEAN ret;
+
+    if (query_value( hkey, L"DeviceInstance", instance, ARRAY_SIZE(instance) )) return DEVPROP_FALSE;
+    for (tmp = wcschr( instance, '\\' ); tmp; tmp = wcschr( tmp, '\\' )) *tmp = '#';
+    device_interface_path( instance, iface, path, ARRAY_SIZE(path) );
+
+    present = CfgmgrGetPresentInterfaceList( (GUID *)&iface->class_guid );
+    ret = interface_path_in_list( present, path ) ? DEVPROP_TRUE : DEVPROP_FALSE;
+    HeapFree( GetProcessHeap(), 0, present );
+    return ret;
+}
+#else
 static DEVPROP_BOOLEAN device_interface_enabled( HKEY hkey, const struct device_interface *iface )
 {
     DWORD linked, linked_size = sizeof(linked);
@@ -623,12 +656,16 @@ static DEVPROP_BOOLEAN device_interface_enabled( HKEY hkey, const struct device_
     if (RegGetValueW( hkey, control, L"Linked", RRF_RT_DWORD, NULL, &linked, &linked_size )) return DEVPROP_FALSE;
     return linked ? DEVPROP_TRUE : DEVPROP_FALSE;
 }
+#endif
 
 static LSTATUS enum_class_device_interfaces( HKEY root, struct device_interface *iface, DEVINSTID_W instance_id, BOOL all,
                                              enum_objects_cb callback, void *context )
 {
     LSTATUS err = ERROR_SUCCESS;
     HKEY iface_key;
+#ifdef __REACTOS__
+    WCHAR *present = all ? NULL : CfgmgrGetPresentInterfaceList( &iface->class_guid );
+#endif
 
     for (UINT i = 0; !err && !(err = RegEnumKeyW( root, i, iface->name, ARRAY_SIZE(iface->name) )); i++)
     {
@@ -645,13 +682,12 @@ static LSTATUS enum_class_device_interfaces( HKEY root, struct device_interface 
             {
                 if (iface->refstr[0] != '#') continue;
 #ifdef __REACTOS__
-                ULONG len = (iface->refstr[0] == '#' && iface->refstr[1]) ?
-                    swprintf( path, ARRAY_SIZE(path), L"\\\\?\\%s#%s\\%s", instance, iface->class, iface->refstr + 1 ) :
-                    swprintf( path, ARRAY_SIZE(path), L"\\\\?\\%s#%s", instance, iface->class );
+                ULONG len = device_interface_path( instance, iface, path, ARRAY_SIZE(path) );
+                if (all || interface_path_in_list( present, path )) err = callback( iface_key, iface, path, len + 1, context );
 #else
                 ULONG len = swprintf( path, ARRAY_SIZE(path), L"\\\\?\\%s%s%s", instance, iface->refstr, iface->class );
-#endif
                 if (all || device_interface_enabled( iface_key, iface )) err = callback( iface_key, iface, path, len + 1, context );
+#endif
             }
             if (err == ERROR_NO_MORE_ITEMS) err = ERROR_SUCCESS;
         }
@@ -659,6 +695,9 @@ static LSTATUS enum_class_device_interfaces( HKEY root, struct device_interface 
         RegCloseKey( iface_key );
     }
     if (err == ERROR_NO_MORE_ITEMS) err = ERROR_SUCCESS;
+#ifdef __REACTOS__
+    HeapFree( GetProcessHeap(), 0, present );
+#endif
 
     return err;
 }
@@ -793,6 +832,7 @@ static LSTATUS enum_device_interface_list( GUID *class, DEVINSTID_W instance_id,
 
     guid_string( class, iface.class, ARRAY_SIZE(iface.class) );
 #ifdef __REACTOS__
+    iface.class_guid = *class;
     err = open_device_classes_key( HKEY_LOCAL_MACHINE, iface.class, KEY_ENUMERATE_SUB_KEYS, TRUE, &class_key );
     if (err == ERROR_FILE_NOT_FOUND)
     {

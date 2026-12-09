@@ -5321,9 +5321,10 @@ AddOpenedDeviceInterface(
 {
     struct DeviceInfo *deviceInfo;
     struct DeviceInterface *deviceInterface;
-    DWORD Linked = 0, LinkedSize = sizeof(Linked);
+    PWSTR Present = SETUP_GetPresentInterfaces(ClassId);
+    BOOL Linked = SETUP_IsInterfacePresent(Present, SymbolicLink);
 
-    RegGetValueW(hSymKey, L"Control", L"Linked", RRF_RT_REG_DWORD, NULL, &Linked, &LinkedSize);
+    HeapFree(GetProcessHeap(), 0, Present);
     if (!CreateDeviceInfo(list, InstancePath, ClassId, &deviceInfo))
         return FALSE;
 

@@ -16,7 +16,6 @@
 LIST_ENTRY IopDeviceInterfaceListHead;
 PDEVICE_NODE IopDeviceNodeAddingDrivers;
 KGUARDED_MUTEX IopDeviceInterfaceLock;
-KMUTEX IopInterfaceLinkedLock;
 
 /* PRIVATE DATA ***************************************************************/
 
@@ -475,88 +474,6 @@ IopForgetDeviceInterfaces(
     }
 }
 
-static
-VOID
-IopSetInterfaceLinked(
-    _In_ PIOP_DEVICE_INTERFACE Interface,
-    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
-    _In_ BOOLEAN Linked)
-{
-    UNICODE_STRING LinkedName = RTL_CONSTANT_STRING(L"Linked");
-    UNICODE_STRING RegistryName;
-    UNICODE_STRING ControlName;
-    UNICODE_STRING Reference;
-    PDEVICE_NODE DeviceNode;
-    ULONG Value = Linked;
-    HANDLE InstanceKey;
-    HANDLE ControlKey;
-    HANDLE ClassKey;
-    NTSTATUS Status;
-
-    PAGED_CODE();
-
-    DeviceNode = IopGetDeviceNode(PhysicalDeviceObject);
-    if (DeviceNode == NULL) return;
-
-    Status = IopBuildInterfaceName(&DeviceNode->InstancePath,
-                                   &Interface->ClassGuid,
-                                   NULL,
-                                   TRUE,
-                                   &RegistryName);
-    if (!NT_SUCCESS(Status)) return;
-
-    Status = IopOpenInterfaceClassKey(&Interface->ClassGuid, FALSE, &ClassKey);
-    if (NT_SUCCESS(Status))
-    {
-        Status = IopOpenRegistryKeyEx(&InstanceKey, ClassKey, &RegistryName, KEY_READ);
-        ZwClose(ClassKey);
-    }
-    ExFreePoolWithTag(RegistryName.Buffer, TAG_IO_NAME);
-    if (!NT_SUCCESS(Status)) return;
-
-    IopReferenceFromLinkName(&Interface->SymbolicLinkName, &Reference);
-
-    Status = IopBuildReferenceKeyName(&Reference, L"\\Control", &ControlName);
-    if (NT_SUCCESS(Status))
-    {
-        Status = IopCreateRegistryKeyEx(&ControlKey,
-                                        InstanceKey,
-                                        &ControlName,
-                                        KEY_SET_VALUE,
-                                        REG_OPTION_VOLATILE,
-                                        NULL);
-        ExFreePoolWithTag(ControlName.Buffer, TAG_IO_NAME);
-    }
-    ZwClose(InstanceKey);
-    if (!NT_SUCCESS(Status)) return;
-
-    ZwSetValueKey(ControlKey, &LinkedName, 0, REG_DWORD, &Value, sizeof(Value));
-    ZwClose(ControlKey);
-}
-
-/* The registry is written outside the interface lock, where registry filters may call back into the PnP manager;
- * of changes written out of order, the one made last stays */
-VOID
-IopWriteInterfaceLinked(
-    _In_ PIOP_DEVICE_INTERFACE Interface,
-    _In_ PDEVICE_OBJECT PhysicalDeviceObject,
-    _In_ BOOLEAN Linked,
-    _In_ ULONG Toggle)
-{
-    PAGED_CODE();
-    ASSERT(IopDeviceInterfaceLock.Owner != KeGetCurrentThread());
-
-    KeWaitForSingleObject(&IopInterfaceLinkedLock, Executive, KernelMode, FALSE, NULL);
-
-    if ((LONG)(Toggle - Interface->LinkedToggle) > 0)
-    {
-        IopSetInterfaceLinked(Interface, PhysicalDeviceObject, Linked);
-        Interface->LinkedToggle = Toggle;
-    }
-
-    KeReleaseMutex(&IopInterfaceLinkedLock, FALSE);
-}
-
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 NTSTATUS
@@ -796,7 +713,6 @@ IopSetInterfaceState(
     PIOP_DEVICE_INTERFACE Interface;
     PDEVICE_OBJECT PhysicalDeviceObject;
     NTSTATUS Status = STATUS_SUCCESS;
-    ULONG Toggle;
 
     PAGED_CODE();
 
@@ -848,7 +764,6 @@ IopSetInterfaceState(
 
     Interface->Enabled = Enable;
     Interface->Unannounced++;
-    Toggle = ++Interface->Toggles;
     if (!Enable) IopDropInterfaceLink(Interface);
 
     PhysicalDeviceObject = Interface->PhysicalDeviceObject;
@@ -856,7 +771,6 @@ IopSetInterfaceState(
 
     KeReleaseGuardedMutex(&IopDeviceInterfaceLock);
 
-    IopWriteInterfaceLinked(Interface, PhysicalDeviceObject, Enable, Toggle);
     IopAnnounceInterface(Interface);
 
     ObDereferenceObject(PhysicalDeviceObject);
