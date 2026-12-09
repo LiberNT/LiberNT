@@ -41,7 +41,7 @@ FAST_MUTEX ExpWorkerSwapinMutex;
 #define EXP_HYPERCRITICAL_WORKERS 1
 
 /* The most threads one queue may grow to */
-#define EXP_MAXIMUM_DYNAMIC_WORKERS 16
+#define EXP_MAXIMUM_DYNAMIC_WORKERS 0x1000
 
 /* How often the balance manager looks at the queues */
 #define EXP_BALANCE_INTERVAL (-1 * 10 * 1000 * 1000)
@@ -66,6 +66,7 @@ typedef struct _EXP_WORKER_THREAD_CONTEXT
 {
     WORK_QUEUE_TYPE QueueType;
     BOOLEAN Dynamic;
+    BOOLEAN OnDemand;
 } EXP_WORKER_THREAD_CONTEXT, *PEXP_WORKER_THREAD_CONTEXT;
 
 /*
@@ -94,6 +95,9 @@ static KSPIN_LOCK ExpWorkerListLock;
  * field for it.
  */
 static ULONG ExpWorkerStuckPasses[MaximumWorkQueue];
+
+/* Dynamic threads created for each queue that have not yet gone to wait on it */
+static volatile LONG ExpWorkerStarting[MaximumWorkQueue];
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
@@ -219,6 +223,23 @@ ExpDeregisterWorkerThread(
     ExFreePoolWithTag(Worker, EXP_WORKER_TAG);
 }
 
+/* Work is waiting, no thread is waiting for work and none is on its way, and the queue may still grow */
+static
+BOOLEAN
+ExpWorkQueueNeedsThread(
+    _In_ WORK_QUEUE_TYPE QueueType)
+{
+    PEX_WORK_QUEUE Queue = &ExWorkerQueue[QueueType];
+    LONG Starting = ReadAcquire(&ExpWorkerStarting[QueueType]);
+
+    ASSERT(Starting >= 0);
+
+    if (!Queue->Info.MakeThreadsAsNecessary) return FALSE;
+    if (ReadAcquire(&Queue->DynamicThreadCount) >= EXP_MAXIMUM_DYNAMIC_WORKERS) return FALSE;
+    if (KeReadStateQueue(&Queue->WorkerQueue) <= Starting) return FALSE;
+    return IsListEmpty(&Queue->WorkerQueue.Header.WaitListHead);
+}
+
 VOID
 NTAPI
 ExpWorkerThreadEntryPoint(
@@ -241,6 +262,14 @@ ExpWorkerThreadEntryPoint(
 
     Worker = ExpRegisterWorkerThread(Parameters.QueueType,
                                      Parameters.Dynamic);
+
+    if (Parameters.OnDemand)
+    {
+        LONG Starting = InterlockedDecrement(&ExpWorkerStarting[Parameters.QueueType]);
+
+        ASSERT(Parameters.Dynamic);
+        ASSERT(Starting >= 0);
+    }
 
     Timeout.QuadPart = EXP_DEADLOCK_INTERVAL;
 
@@ -267,6 +296,10 @@ ExpWorkerThreadEntryPoint(
         WorkItem = CONTAINING_RECORD(Entry, WORK_QUEUE_ITEM, List);
 
         Queue->WorkItemsProcessed++;
+
+        /* Work queued behind this item gets a thread of its own if this one is the last that was free */
+        if (ExpWorkQueueNeedsThread(Parameters.QueueType))
+            KeSetEvent(&ExpThreadSetManagerEvent, IO_NO_INCREMENT, FALSE);
 
         /*
          * The item is handed back to whoever queued it before it runs, because
@@ -309,7 +342,8 @@ static
 NTSTATUS
 ExpCreateWorkerThreadWorker(
     _In_ WORK_QUEUE_TYPE QueueType,
-    _In_ BOOLEAN Dynamic)
+    _In_ BOOLEAN Dynamic,
+    _In_ BOOLEAN OnDemand)
 {
     PEXP_WORKER_THREAD_CONTEXT Context;
     HANDLE Handle;
@@ -325,6 +359,7 @@ ExpCreateWorkerThreadWorker(
 
     Context->QueueType = QueueType;
     Context->Dynamic = Dynamic;
+    Context->OnDemand = OnDemand;
 
     Status = PsCreateSystemThread(&Handle,
                                   THREAD_ALL_ACCESS,
@@ -355,7 +390,32 @@ ExpCreateWorkerThread(
     _In_ WORK_QUEUE_TYPE QueueType,
     _In_ BOOLEAN Dynamic)
 {
-    ExpCreateWorkerThreadWorker(QueueType, Dynamic);
+    ExpCreateWorkerThreadWorker(QueueType, Dynamic, FALSE);
+}
+
+/* A queue whose work no thread can take gets one at once, not on the next balance pass */
+static
+VOID
+ExpCreateNecessaryWorkerThreads(VOID)
+{
+    ULONG Index;
+    LONG Starting;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    for (Index = 0; Index < MaximumWorkQueue; Index++)
+    {
+        if (!ExpWorkQueueNeedsThread((WORK_QUEUE_TYPE)Index)) continue;
+
+        Starting = InterlockedIncrement(&ExpWorkerStarting[Index]);
+        ASSERT(Starting > 0);
+
+        if (!NT_SUCCESS(ExpCreateWorkerThreadWorker((WORK_QUEUE_TYPE)Index, TRUE, TRUE)))
+        {
+            Starting = InterlockedDecrement(&ExpWorkerStarting[Index]);
+            ASSERT(Starting >= 0);
+        }
+    }
 }
 
 /*
@@ -484,9 +544,12 @@ ExpWorkerThreadBalanceManager(
         {
             ExpDetectWorkerThreadDeadlock();
             ExAdjustLookasideDepth();
+            ExpCheckDynamicThreadCount();
         }
-
-        ExpCheckDynamicThreadCount();
+        else
+        {
+            ExpCreateNecessaryWorkerThreads();
+        }
     }
 
     ExpWorkerThreadBalanceManagerPtr = NULL;
@@ -644,6 +707,9 @@ ExQueueWorkItem(
     }
 
     KeInsertQueue(&ExWorkerQueue[QueueType].WorkerQueue, &WorkItem->List);
+
+    if (ExpWorkQueueNeedsThread(QueueType))
+        KeSetEvent(&ExpThreadSetManagerEvent, IO_NO_INCREMENT, FALSE);
 }
 
 /*
