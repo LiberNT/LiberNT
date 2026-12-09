@@ -221,11 +221,12 @@ Rect SVGRectElement::updateShape(Path& path)
     auto rx = lengthContext.valueForLength(m_rx);
     auto ry = lengthContext.valueForLength(m_ry);
 
-    if(rx <= 0.f) rx = ry;
-    if(ry <= 0.f) ry = rx;
+    if(!hasAttribute(PropertyID::Rx)) rx = ry;
+    if(!hasAttribute(PropertyID::Ry)) ry = rx;
 
     rx = std::min(rx, width / 2.f);
     ry = std::min(ry, height / 2.f);
+    if(rx <= 0.f || ry <= 0.f) rx = ry = 0.f;
 
     path.addRoundRect(x, y, width, height, rx, ry);
     return Rect(x, y, width, height);

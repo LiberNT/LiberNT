@@ -194,8 +194,8 @@ SampleBilinear(const Pixels &Source, double X, double Y)
 static void
 DrawPixmap(Pixels &Target, const Pixels &Source, const Section &Area, PaintMode Mode)
 {
-    INT Left = (INT)ceil(Area.X - 0.5), Top = (INT)ceil(Area.Y - 0.5);
-    INT Right = (INT)ceil(Area.X + Area.Width - 0.5), Bottom = (INT)ceil(Area.Y + Area.Height - 0.5);
+    INT Left = (INT)floor(Area.X + 0.5), Top = (INT)floor(Area.Y + 0.5);
+    INT Right = (INT)floor(Area.X + Area.Width + 0.5), Bottom = (INT)floor(Area.Y + Area.Height + 0.5);
     bool Exact = Area.X == Left && Area.Y == Top && Area.Width == Source.Width && Area.Height == Source.Height;
 
     if (!Source.Width || !Source.Height || Area.Width <= 0.0 || Area.Height <= 0.0)

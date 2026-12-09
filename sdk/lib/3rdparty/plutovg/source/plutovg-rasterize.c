@@ -252,12 +252,144 @@ static void ft_outline_end(PVG_FT_Outline* ft)
 
 static PVG_FT_Outline* ft_outline_convert_stroke(const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_stroke_data_t* stroke_data);
 
+typedef struct {
+    double x[4];
+    double y[4];
+    int depth;
+} user_cubic_t;
+
+static double flatten_scale(const plutovg_matrix_t* m)
+{
+    if(m->b == 0.f && m->c == 0.f) {
+        if(m->a == 1.f && m->d == 1.f)
+            return 1.0;
+        return fmax(fabs(m->a), fabs(m->d));
+    }
+
+    double columns_x = (double)m->a * m->a + (double)m->c * m->c;
+    double columns_y = (double)m->b * m->b + (double)m->d * m->d;
+    double rows_x = (double)m->a * m->a + (double)m->b * m->b;
+    double rows_y = (double)m->c * m->c + (double)m->d * m->d;
+    if(fabs(columns_x - columns_y) > fabs(rows_x - rows_y))
+        return sqrt(fmax(columns_x, columns_y));
+    return sqrt(fmax(rows_x, rows_y));
+}
+
+static void flatten_user_cubic(plutovg_path_t* out, const plutovg_matrix_t* matrix, double tolerance, const plutovg_point_t* start, const plutovg_point_t* points)
+{
+    user_cubic_t stack[10];
+    int top = 0;
+
+    stack[0].x[0] = start->x;
+    stack[0].y[0] = start->y;
+    for(int i = 0; i < 3; i++) {
+        stack[0].x[i + 1] = points[i].x;
+        stack[0].y[i + 1] = points[i].y;
+    }
+
+    stack[0].depth = 9;
+    while(top >= 0) {
+        user_cubic_t* c = &stack[top];
+        double cx = c->x[3] - c->x[0];
+        double cy = c->y[3] - c->y[0];
+        double chord = fabs(cx) + fabs(cy);
+        double deviation;
+        if(chord > 1.0) {
+            deviation = fabs(cx * (c->y[0] - c->y[1]) - cy * (c->x[0] - c->x[1]))
+                + fabs(cx * (c->y[0] - c->y[2]) - cy * (c->x[0] - c->x[2]));
+        } else {
+            deviation = fabs(c->x[0] - c->x[1]) + fabs(c->y[0] - c->y[1])
+                + fabs(c->x[0] - c->x[2]) + fabs(c->y[0] - c->y[2]);
+            chord = 1.0;
+        }
+
+        if(deviation < tolerance * chord || c->depth == 0) {
+            plutovg_point_t end = {(float)c->x[3], (float)c->y[3]};
+            plutovg_matrix_map_points(matrix, &end, &end, 1);
+            plutovg_path_line_to(out, end.x, end.y);
+            top--;
+            continue;
+        }
+
+        user_cubic_t* first = &stack[top + 1];
+        for(int axis = 0; axis < 2; axis++) {
+            double* v = axis ? c->y : c->x;
+            double* f = axis ? first->y : first->x;
+            double ab = (v[0] + v[1]) / 2.0, bc = (v[1] + v[2]) / 2.0, cd = (v[2] + v[3]) / 2.0;
+            double abc = (ab + bc) / 2.0, bcd = (bc + cd) / 2.0, mid = (abc + bcd) / 2.0;
+            f[0] = v[0];
+            f[1] = ab;
+            f[2] = abc;
+            f[3] = mid;
+            v[0] = mid;
+            v[1] = bcd;
+            v[2] = cd;
+        }
+
+        first->depth = --c->depth;
+        top++;
+    }
+}
+
+static plutovg_path_t* flatten_device_path(const plutovg_path_t* path, const plutovg_matrix_t* matrix)
+{
+    plutovg_path_iterator_t it;
+    plutovg_point_t points[3];
+    plutovg_point_t current = {0, 0};
+    plutovg_point_t mapped;
+    double scale = flatten_scale(matrix);
+    double tolerance = scale == 0.0 ? 0.25 : 0.25 / scale;
+    plutovg_path_t* out = plutovg_path_create();
+    plutovg_path_reserve(out, path->elements.size + path->num_curves * 32);
+    plutovg_path_iterator_init(&it, path);
+    while(plutovg_path_iterator_has_next(&it)) {
+        switch(plutovg_path_iterator_next(&it, points)) {
+        case PLUTOVG_PATH_COMMAND_MOVE_TO:
+            current = points[0];
+            plutovg_matrix_map_points(matrix, points, &mapped, 1);
+            plutovg_path_move_to(out, mapped.x, mapped.y);
+            break;
+        case PLUTOVG_PATH_COMMAND_LINE_TO:
+            current = points[0];
+            plutovg_matrix_map_points(matrix, points, &mapped, 1);
+            plutovg_path_line_to(out, mapped.x, mapped.y);
+            break;
+        case PLUTOVG_PATH_COMMAND_CUBIC_TO:
+            flatten_user_cubic(out, matrix, tolerance, &current, points);
+            current = points[2];
+            break;
+        case PLUTOVG_PATH_COMMAND_CLOSE:
+            plutovg_path_close(out);
+            current = points[0];
+            break;
+        }
+    }
+
+    return out;
+}
+
+static PVG_FT_Outline* ft_outline_convert_lines(const plutovg_path_t* path, const plutovg_matrix_t* matrix);
+
 static PVG_FT_Outline* ft_outline_convert(const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_stroke_data_t* stroke_data)
 {
     if(stroke_data) {
         return ft_outline_convert_stroke(path, matrix, stroke_data);
     }
 
+    if(path->num_curves) {
+        plutovg_matrix_t identity;
+        plutovg_path_t* flat = flatten_device_path(path, matrix);
+        plutovg_matrix_init_identity(&identity);
+        PVG_FT_Outline* outline = ft_outline_convert_lines(flat, &identity);
+        plutovg_path_destroy(flat);
+        return outline;
+    }
+
+    return ft_outline_convert_lines(path, matrix);
+}
+
+static PVG_FT_Outline* ft_outline_convert_lines(const plutovg_path_t* path, const plutovg_matrix_t* matrix)
+{
     plutovg_path_iterator_t it;
     plutovg_path_iterator_init(&it, path);
 
