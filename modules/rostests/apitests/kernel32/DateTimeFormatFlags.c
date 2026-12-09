@@ -6620,6 +6620,38 @@ static void TestArabicGregorianFullEraNames(void)
     }
 }
 
+static void TestRegionalCalendarDisplayNames(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        CALID Calendar;
+        const WCHAR *Name;
+    } Cases[] =
+    {
+        {L"\x0061\x0061", CAL_GREGORIAN, L"\x0047\x0072\x0065\x0067\x006f\x0072\x0069\x0061\x006e\x0020\x0043\x0061\x006c\x0065\x006e\x0064\x0061\x0072"},
+        {L"\x0061\x0067\x0071", CAL_GREGORIAN, L"\x0047\x0072\x0065\x0067\x006f\x0072\x0069\x0061\x006e\x0020\x0043\x0061\x006c\x0065\x006e\x0064\x0061\x0072"},
+        {L"\x0061\x0072\x006e", CAL_GREGORIAN, L"\x0063\x0061\x006c\x0065\x006e\x0064\x0061\x0072\x0069\x006f\x0020\x0067\x0072\x0065\x0067\x006f\x0072\x0069\x0061\x006e\x006f"},
+        {L"\x0061\x0073\x0061", CAL_GREGORIAN, L"\x0047\x0072\x0065\x0067\x006f\x0072\x0069\x0061\x006e\x0020\x0043\x0061\x006c\x0065\x006e\x0064\x0061\x0072"},
+        {L"\x0061\x007a\x002d\x0043\x0079\x0072\x006c", CAL_GREGORIAN, L"\x0413\x0440\x0438\x0443\x043e\x0440\x0438\x0430\x043d"},
+        {L"\x0062\x0061\x0073", CAL_GREGORIAN, L"\x0047\x0072\x0065\x0067\x006f\x0072\x0069\x0061\x006e\x0020\x0043\x0061\x006c\x0065\x006e\x0064\x0061\x0072"},
+    };
+    WCHAR Text[96];
+    unsigned int Index;
+    INT Length;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Length = GetCalendarInfoEx(Cases[Index].Locale, Cases[Index].Calendar, NULL,
+                                   CAL_SCALNAME | CAL_NOUSEROVERRIDE,
+                                   Text, ARRAYSIZE(Text), NULL);
+        ok(Length == wcslen(Cases[Index].Name) + 1 && !wcscmp(Text, Cases[Index].Name),
+           "Calendar name for %ls and calendar %lu returned %d and %s.\n",
+           Cases[Index].Locale, Cases[Index].Calendar, Length,
+           Length > 0 ? wine_dbgstr_w(Text) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6682,6 +6714,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalCalendarDisplayNames();
     TestArabicGregorianFullEraNames();
     TestArabicGregorianEraAbbreviations();
     TestNeutralThaiDatePictures();
