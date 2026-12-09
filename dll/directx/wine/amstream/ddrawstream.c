@@ -779,6 +779,15 @@ static HRESULT WINAPI ddraw_IDirectDrawMediaStream_SetFormat(IDirectDrawMediaStr
         {
             AM_MEDIA_TYPE old_mt;
 
+            if (stream->state != State_Stopped)
+            {
+                WARN("Cannot reconnect while not stopped, returning DDERR_INVALIDSURFACETYPE.\n");
+                stream->format = old_format;
+                FreeMediaType(&new_mt);
+                LeaveCriticalSection(&stream->cs);
+                return DDERR_INVALIDSURFACETYPE;
+            }
+
             /* Reconnect. */
             old_peer = stream->peer;
             IPin_AddRef(old_peer);
