@@ -86,6 +86,7 @@ extern void func_memory_memcpy(void);
 extern void func_memory_memmove(void);
 extern void func_memory_memmove_overlap(void);
 extern void func_memory_swab(void);
+extern void func_runtime_app_type(void);
 extern void func_runtime_fmode(void);
 extern void func_runtime_maxstdio(void);
 extern void func_runtime_printf_count(void);
@@ -517,6 +518,7 @@ const struct test winetest_testlist[] =
     { "memory_memmove", func_memory_memmove },
     { "memory_memmove_overlap", func_memory_memmove_overlap },
     { "memory_swab", func_memory_swab },
+    { "runtime_app_type", func_runtime_app_type },
     { "runtime_fmode", func_runtime_fmode },
     { "runtime_maxstdio", func_runtime_maxstdio },
     { "runtime_printf_count", func_runtime_printf_count },
