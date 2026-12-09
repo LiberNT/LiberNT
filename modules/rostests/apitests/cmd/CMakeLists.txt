@@ -6,6 +6,7 @@ list(APPEND SOURCE
     dir.c
     fc.c
     script.c
+    title.c
     tree.c
     where.c
     testlist.c)
