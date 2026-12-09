@@ -102,6 +102,10 @@ UINT ShellPlasmaPanelEdge(HWND hwndPanel);
 double ShellPlasmaSlideValue(ULONGLONG Elapsed, BOOL bOut);
 VOID ShellPlasmaSlideFrame(HWND hwnd, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen, double Value);
 VOID ShellPlasmaSlideOut(HBITMAP hbmFrame, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen);
+VOID ShellPlasmaSlideLayered(HWND hwnd, HBITMAP hbm, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen,
+                             double Value);
+VOID ShellPlasmaSlideOutLayered(HBITMAP hbmComposed, HLNTSTYLE Style, UINT Dpi, DWORD Borders, HWND hwndPanel,
+                                UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen);
 #include <libernt/colorscheme.h>
 
 #include "tmschema.h"
