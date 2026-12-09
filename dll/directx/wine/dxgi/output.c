@@ -479,6 +479,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_SetGammaControl(IDXGIOutput6 *iface
         SetDeviceGammaRamp(dc, ramp);
         DeleteDC(dc);
     }
+    output->gamma_set = TRUE;
     return S_OK;
 }
 
@@ -493,7 +494,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_GetGammaControl(IDXGIOutput6 *iface
 
     if (!gamma_control)
         return E_INVALIDARG;
-    if (!output->owned)
+    if (!output->owned || !output->gamma_set)
         return DXGI_ERROR_INVALID_CALL;
 
     dc = CreateDCW(NULL, output->device_name, NULL, NULL);

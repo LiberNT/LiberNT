@@ -7778,7 +7778,7 @@ public:
             RestoreWindow(&windowed_rect);
             fullscreen_desc.Windowed = TRUE;
         }
-        if (target) { target->Release(); target = NULL; }
+        if (target) { target->ReleaseOwnership(); target->Release(); target = NULL; }
         if (factory) { factory->Release(); factory = NULL; }
     }
     HRESULT AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested);
@@ -7896,8 +7896,9 @@ public:
         else
         {
             if (!fullscreen) { output->Release(); output = NULL; }
-            if (target) target->Release();
+            if (target) { target->ReleaseOwnership(); target->Release(); }
             target = output;
+            if (target) target->TakeOwnership(static_cast<IDXGIDevice4 *>(device), TRUE);
         }
         InterlockedExchange(&in_set_fullscreen_state, 0);
         return hr;
