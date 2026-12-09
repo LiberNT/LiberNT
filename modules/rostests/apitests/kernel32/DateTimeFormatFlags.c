@@ -5050,7 +5050,7 @@ static void TestRegionalShortTimeSequences(void)
     }
 }
 
-struct gregorian_short_date_sequence
+struct gregorian_date_picture_sequence
 {
     const WCHAR *const *Pictures;
     unsigned int Count;
@@ -5058,9 +5058,9 @@ struct gregorian_short_date_sequence
     BOOL Match;
 };
 
-static BOOL CALLBACK CaptureRegionalShortDatePicture(WCHAR *Picture, CALID Calendar, LPARAM Parameter)
+static BOOL CALLBACK CaptureRegionalDatePicture(WCHAR *Picture, CALID Calendar, LPARAM Parameter)
 {
-    struct gregorian_short_date_sequence *Sequence = (struct gregorian_short_date_sequence *)Parameter;
+    struct gregorian_date_picture_sequence *Sequence = (struct gregorian_date_picture_sequence *)Parameter;
 
     if (Calendar != CAL_GREGORIAN)
         return TRUE;
@@ -5104,7 +5104,7 @@ static void TestRegionalGregorianShortDates(void)
 
     for (i = 0; i < ARRAYSIZE(Cases); ++i)
     {
-        struct gregorian_short_date_sequence Sequence = {Cases[i].Pictures, Cases[i].Count, 0, TRUE};
+        struct gregorian_date_picture_sequence Sequence = {Cases[i].Pictures, Cases[i].Count, 0, TRUE};
 
         Size = GetLocaleInfoEx(Cases[i].Locale, LOCALE_SSHORTDATE | LOCALE_NOUSEROVERRIDE,
                                Output, ARRAYSIZE(Output));
@@ -5116,10 +5116,49 @@ static void TestRegionalGregorianShortDates(void)
         ok(Size == wcslen(Cases[i].ExpectedDate) + 1 && !wcscmp(Output, Cases[i].ExpectedDate),
            "Locale %ls formatted short date as %s.\n",
            Cases[i].Locale, Size > 0 ? wine_dbgstr_w(Output) : "(none)");
-        Result = EnumDateFormatsExEx(CaptureRegionalShortDatePicture, Cases[i].Locale,
+        Result = EnumDateFormatsExEx(CaptureRegionalDatePicture, Cases[i].Locale,
                                      DATE_SHORTDATE, (LPARAM)&Sequence);
         ok(Result && Sequence.Match && Sequence.Index == Sequence.Count,
            "Locale %ls returned %d with %u Gregorian short date pictures and match %d.\n",
+           Cases[i].Locale, Result, Sequence.Index, Sequence.Match);
+    }
+}
+
+static void TestRegionalGregorianLongDateOrder(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        unsigned int Count;
+        const WCHAR *Pictures[4];
+    } Cases[] =
+    {
+        {L"de-DE", 3, {L"dddd, d. MMMM yyyy", L"d. MMMM yyyy", L"d. MMM. yyyy"}},
+        {L"fr-FR", 3, {L"dddd d MMMM yyyy", L"d MMMM yyyy", L"d MMM yy"}},
+        {L"it-IT", 3, {L"dddd d MMMM yyyy", L"d-MMM-yy", L"d MMMM yyyy"}},
+        {L"nl-BE", 4, {L"dddd d MMMM yyyy", L"dd-MMM-yy", L"d MMMM yyyy", L"dd MMM yy"}},
+        {L"om", 2, {L"dddd, MMMM d, yyyy", L"dd MMMM yyyy"}},
+        {L"quz-PE", 1, {L"dddd, d MMMM, yyyy"}},
+        {L"ti-ET", 2, {L"dddd\x1363 d MMMM yyyy", L"d MMMM yyyy"}},
+    };
+    WCHAR Output[80];
+    unsigned int i;
+    INT Size;
+    BOOL Result;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        struct gregorian_date_picture_sequence Sequence = {Cases[i].Pictures, Cases[i].Count, 0, TRUE};
+
+        Size = GetLocaleInfoEx(Cases[i].Locale, LOCALE_SLONGDATE | LOCALE_NOUSEROVERRIDE,
+                               Output, ARRAYSIZE(Output));
+        ok(Size == wcslen(Cases[i].Pictures[0]) + 1 && !wcscmp(Output, Cases[i].Pictures[0]),
+           "Locale %ls returned long date picture %s.\n",
+           Cases[i].Locale, Size > 0 ? wine_dbgstr_w(Output) : "(none)");
+        Result = EnumDateFormatsExEx(CaptureRegionalDatePicture, Cases[i].Locale,
+                                     DATE_LONGDATE, (LPARAM)&Sequence);
+        ok(Result && Sequence.Match && Sequence.Index == Sequence.Count,
+           "Locale %ls returned %d with %u Gregorian long date pictures and match %d.\n",
            Cases[i].Locale, Result, Sequence.Index, Sequence.Match);
     }
 }
@@ -5186,6 +5225,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestRegionalGregorianLongDateOrder();
     TestRegionalGregorianShortDates();
     TestRegionalShortTimeSequences();
     TestRegionalLongTimeSequences();
