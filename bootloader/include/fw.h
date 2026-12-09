@@ -226,6 +226,15 @@ BOOLEAN
 FwArchDebugPutChar(
     _In_ UCHAR Character);
 
+/*
+ * TRUE when the architecture has a direct serial port write mechanism at
+ * all (x86 COM port I/O), FALSE where FwArchDebugPutChar can never write
+ * (the stub architectures, which rely on firmware serial during boot
+ * services).
+ */
+BOOLEAN
+FwArchHasDirectSerial(VOID);
+
 BOOLEAN
 FwArchMemoryUsable(
     _In_ ULONGLONG Address,

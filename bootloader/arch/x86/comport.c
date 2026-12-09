@@ -45,3 +45,9 @@ FwArchDebugPutChar(
     CpPutByte(&FwDebugPort, Character);
     return TRUE;
 }
+
+BOOLEAN
+FwArchHasDirectSerial(VOID)
+{
+    return TRUE;
+}

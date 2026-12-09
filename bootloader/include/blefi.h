@@ -48,6 +48,16 @@ VOID
 UefiSerialPutChar(
     _In_ UCHAR Character);
 
+/*
+ * Opts the boot log into writes through the firmware SerialIo protocol.
+ * Off by default where a direct architecture port write exists: a firmware
+ * write polls inside the firmware serial driver and can crawl for seconds
+ * per character on a phantom UART. Architectures without a direct write
+ * mechanism enable it automatically in the serial probe.
+ */
+VOID
+UefiSerialEnableFirmwareWrites(VOID);
+
 ULONG
 UdpLogOpen(VOID);
 
