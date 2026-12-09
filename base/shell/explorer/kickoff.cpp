@@ -2373,6 +2373,7 @@ public:
 
         ShellClearBackdrop(m_hWnd);
         SetWindowPos(HWND_TOPMOST, x, y, m_Size.cx, m_Size.cy, SWP_NOACTIVATE);
+        ShellPlasmaShadow(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders);
         m_SlideValue = ShellPlasmaAnimations() ? 0.0 : 1.0;
         Redraw();
         ShellPlasmaBlurBehind(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders);

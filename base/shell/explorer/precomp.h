@@ -101,6 +101,7 @@ BOOL ShellPresentLayered(HWND hwnd, HBITMAP hbm, INT Width, INT Height);
 UINT ShellPlasmaPanelEdge(HWND hwndPanel);
 BOOL ShellPlasmaAnimations(VOID);
 double ShellPlasmaSlideValue(ULONGLONG Elapsed, BOOL bOut);
+VOID ShellPlasmaShadow(HWND hwnd, HLNTSTYLE Style, INT Width, INT Height, UINT Dpi, DWORD Borders);
 BOOL ShellPlasmaAttachChild(HWND hwndChild, HWND hwndHost);
 VOID ShellPlasmaPrintChildren(HWND hwndHost, HDC hdc, COLORREF Caret);
 VOID ShellPlasmaSlideLayered(HWND hwnd, HBITMAP hbm, HWND hwndPanel, UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen,

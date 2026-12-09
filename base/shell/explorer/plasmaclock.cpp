@@ -919,6 +919,7 @@ public:
         m_AnimT0 = GetTickCount64();
         ShellClearBackdrop(m_hWnd);
         SetWindowPos(HWND_TOPMOST, m_ptFinal.x, m_ptFinal.y, m_Size.cx, m_Size.cy, SWP_NOACTIVATE);
+        ShellPlasmaShadow(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders);
         m_SlideValue = ShellPlasmaAnimations() ? 0.0 : 1.0;
         Redraw();
         ShellPlasmaBlurBehind(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders);

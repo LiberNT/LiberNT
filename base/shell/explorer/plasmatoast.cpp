@@ -224,6 +224,7 @@ public:
         Measure();
         SetWindowPos(NULL, 0, 0, m_Size.cx, m_Size.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         ShellPlasmaBlurBehind(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, LNT_FRAME_BORDER_ALL);
+        ShellPlasmaShadow(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, LNT_FRAME_BORDER_ALL);
         if (m_bRunning)
             StartTimer();
         Present();
@@ -510,6 +511,7 @@ public:
             {
                 ShellPresentLayered(pGhost->m_hWnd, hbm, m_Size.cx, m_Size.cy);
                 ShellPlasmaBlurBehind(pGhost->m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, LNT_FRAME_BORDER_ALL);
+                ShellPlasmaShadow(pGhost->m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, LNT_FRAME_BORDER_ALL);
                 PtsTransition(pGhost->m_hWnd, rcWindow, 255, 0);
                 pGhost->SetWindowPos(HWND_TOPMOST, m_rcSlide.left, m_rcSlide.top, 0, 0,
                                      SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
