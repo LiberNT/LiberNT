@@ -6,6 +6,7 @@ include_directories(
 #
 # subdirectories containing special-purpose drivers
 #
+add_subdirectory(directx)
 add_subdirectory(example)
 add_subdirectory(fltmgr)
 add_subdirectory(hidparse)
@@ -748,6 +749,7 @@ list(APPEND KMTEST_SOURCE
     ntos_cc/CcSetFileSizes_user.c
     ntos_io/IoAddDeviceUnload_user.c
     ntos_io/IoStartStateOrder_user.c
+    directx/DxgkAsyncStart_user.c
     ntos_ke/KeWaitTerminate_user.c
     ntos_io/IoFilterRequirements_user.c
     ntos_io/IoRemoveChild_user.c
@@ -829,6 +831,8 @@ configure_file(ntos_io/kmtest_addfail.inf kmtest_addfail.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_addfail.inf")
 configure_file(ntos_io/kmtest_startstate.inf kmtest_startstate.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_startstate.inf")
+configure_file(directx/kmtest_dxgkasyncstart.inf kmtest_dxgkasyncstart.inf COPYONLY)
+add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_dxgkasyncstart.inf")
 configure_file(ntos_io/kmtest_filterreq.inf kmtest_filterreq.inf COPYONLY)
 add_rostests_file(FILE "${CMAKE_CURRENT_BINARY_DIR}/kmtest_filterreq.inf")
 configure_file(ntos_io/kmtest_remchild.inf kmtest_remchild.inf COPYONLY)
@@ -859,6 +863,8 @@ add_dependencies(kmtest_drivers
     hidp_drv
     ioadddeviceunload_drv
     iostartstate_drv
+    dxgkasyncstart_mp
+    dxgkasyncstart_filter
     iofilterrequirements_drv
     iocreatefile_drv
     iodeviceobject_drv
