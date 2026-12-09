@@ -317,8 +317,9 @@ DxgkVidPnCoreSharedShadowAction(
     _In_ BOOLEAN SizeMatches,
     _In_ BOOLEAN Resident)
 {
-    UNREFERENCED_PARAMETER(Resident);
-    return Exists && SizeMatches ? DxgkSharedShadowReuse : DxgkSharedShadowCreate;
+    if (!Exists || !SizeMatches)
+        return DxgkSharedShadowCreate;
+    return Resident ? DxgkSharedShadowReuse : DxgkSharedShadowMakeResident;
 }
 
 D3DKMDT_VIDPN_PRESENT_PATH_ROTATION
