@@ -220,9 +220,10 @@ int wmain(int argc, WCHAR *argv[])
         /* Abort the delayed system shutdown specified. */
         if (!AbortSystemShutdownW(opts.remote_system))
         {
+            error = GetLastError();
             ConResPuts(StdErr, IDS_ERROR_ABORT);
-            DisplayError(GetLastError());
-            return EXIT_FAILURE;
+            DisplayError(error);
+            return error;
         }
         else
         {
@@ -249,9 +250,10 @@ int wmain(int argc, WCHAR *argv[])
 
             if (!SetSuspendState(TRUE, FALSE, FALSE))
             {
+                error = GetLastError();
                 ConResPuts(StdErr, IDS_ERROR_HIBERNATE);
-                DisplayError(GetLastError());
-                return EXIT_FAILURE;
+                DisplayError(error);
+                return error;
             }
             else
             {
@@ -306,9 +308,10 @@ int wmain(int argc, WCHAR *argv[])
             }
             else
             {
+                error = GetLastError();
                 ConResPuts(StdErr, IDS_ERROR_LOGOFF);
-                DisplayError(GetLastError());
-                return EXIT_FAILURE;
+                DisplayError(error);
+                return error;
             }
         }
     }
@@ -325,9 +328,10 @@ int wmain(int argc, WCHAR *argv[])
 
         if (!ExitWindowsEx(EWX_POWEROFF | (opts.force ? EWX_FORCE : 0), opts.reason))
         {
+            error = GetLastError();
             ConResPuts(StdErr, IDS_ERROR_SHUTDOWN);
-            DisplayError(GetLastError());
-            return EXIT_FAILURE;
+            DisplayError(error);
+            return error;
         }
 
         return EXIT_SUCCESS;
@@ -366,13 +370,14 @@ int wmain(int argc, WCHAR *argv[])
              * If there is an error, give the proper output depending
              * on whether the user wanted to shutdown or restart.
              */
+            error = GetLastError();
             if (opts.restart)
                 ConResPuts(StdErr, IDS_ERROR_RESTART);
             else
                 ConResPuts(StdErr, IDS_ERROR_SHUTDOWN);
 
-            DisplayError(GetLastError());
-            return EXIT_FAILURE;
+            DisplayError(error);
+            return error;
         }
         else
         {
