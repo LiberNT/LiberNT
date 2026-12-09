@@ -366,6 +366,7 @@ public:
     int IndexFromCommand(int idCommand);
     int InsertIndex(INT Kind);
     VOID GetIcons(PTRAYICONLIST pList);
+    LONG GetPanelRow(INT Kind);
     BOOL ForwardIconEvent(CONST TRAYICONEVENT *pEvent);
     BOOL SetPromoted(HWND hWnd, UINT uID, BOOL bPromoted);
     POINT GetIconAnchor(INT iBtn);
@@ -382,11 +383,13 @@ private:
     LRESULT OnCtxMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     VOID SendMouseEvent(IN WORD wIndex, IN UINT uMsg, IN WPARAM wParam);
     LRESULT OnMouseEvent(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnMouseActivate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnTooltipShow(INT uCode, LPNMHDR hdr, BOOL& bHandled);
 
 public:
     BEGIN_MSG_MAP(CNotifyToolbar)
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
+        MESSAGE_HANDLER(WM_MOUSEACTIVATE, OnMouseActivate)
         MESSAGE_HANDLER(WM_CONTEXTMENU, OnCtxMenu)
         MESSAGE_RANGE_HANDLER(WM_MOUSEFIRST, WM_MOUSELAST, OnMouseEvent)
         NOTIFY_CODE_HANDLER(TTN_SHOW, OnTooltipShow)
@@ -541,6 +544,7 @@ public:
     LRESULT OnSettingChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnGetMinimumSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnGetTrayIcons(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
+    LRESULT OnGetPanelRow(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnTrayIconEvent(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnSetPromoted(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
     LRESULT OnForwardNotify(INT uCode, LPNMHDR hdr, BOOL& bHandled);
@@ -587,6 +591,7 @@ public:
         MESSAGE_HANDLER(WM_SETTINGCHANGE, OnSettingChanged)
         MESSAGE_HANDLER(TNWM_GETMINIMUMSIZE, OnGetMinimumSize)
         MESSAGE_HANDLER(TNWM_GETTRAYICONS, OnGetTrayIcons)
+        MESSAGE_HANDLER(TNWM_GETPANELROW, OnGetPanelRow)
         MESSAGE_HANDLER(TNWM_TRAYICONEVENT, OnTrayIconEvent)
         MESSAGE_HANDLER(TNWM_SETPROMOTED, OnSetPromoted)
         NOTIFY_CODE_HANDLER(NTNWM_REALIGN, OnForwardNotify)
@@ -1557,6 +1562,26 @@ VOID CNotifyToolbar::GetIcons(PTRAYICONLIST pList)
     }
 }
 
+LONG CNotifyToolbar::GetPanelRow(INT Kind)
+{
+    int count = GetButtonCount();
+    LONG Row = 0;
+
+    if (Kind == TRAYICON_APP)
+        return -1;
+    for (int i = 0; i < count; i++)
+    {
+        InternalIconData *pItem = GetItemData(i);
+
+        if (!IsItemVisible(pItem))
+            continue;
+        if (pItem->Kind == Kind)
+            return Row;
+        Row++;
+    }
+    return -1;
+}
+
 BOOL CNotifyToolbar::ForwardIconEvent(CONST TRAYICONEVENT *pEvent)
 {
     InternalIconData *pItem;
@@ -1829,6 +1854,14 @@ VOID CNotifyToolbar::SendMouseEvent(IN WORD wIndex, IN UINT uMsg, IN WPARAM wPar
     }
 
     SendNotifyCallback(notifyItem, uMsg);
+}
+
+LRESULT CNotifyToolbar::OnMouseActivate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    if (PlasmaTray_IsOpen())
+        return MA_NOACTIVATE;
+    bHandled = FALSE;
+    return 0;
 }
 
 LRESULT CNotifyToolbar::OnMouseEvent(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
@@ -2241,6 +2274,11 @@ LRESULT CSysPagerWnd::OnGetTrayIcons(UINT uMsg, WPARAM wParam, LPARAM lParam, BO
         return FALSE;
     Toolbar.GetIcons(pList);
     return TRUE;
+}
+
+LRESULT CSysPagerWnd::OnGetPanelRow(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+{
+    return Toolbar.GetPanelRow((INT)wParam);
 }
 
 LRESULT CSysPagerWnd::OnTrayIconEvent(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
