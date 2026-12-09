@@ -9359,6 +9359,18 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
 #endif
     }
 
+#ifdef __REACTOS__
+    if (settings->vertex_fog != WINED3D_FFP_PS_FOG_OFF)
+    {
+        shader_addline(buffer, "struct ffp_fog_t\n{\n");
+        shader_addline(buffer, "    vec4 color;\n");
+        shader_addline(buffer, "    float density;\n");
+        shader_addline(buffer, "    float end;\n");
+        shader_addline(buffer, "    float scale;\n");
+        shader_addline(buffer, "};\nuniform ffp_fog_t ffp_fog;\n");
+    }
+#endif
+
     if (legacy_syntax)
     {
         shader_addline(buffer, "vec4 ffp_varying_diffuse;\n");
@@ -9581,6 +9593,13 @@ static GLuint shader_glsl_generate_ffp_vertex_shader(struct shader_glsl_priv *pr
             ERR("Unhandled fog mode %#x.\n", settings->fog_mode);
             break;
     }
+#ifdef __REACTOS__
+    if (settings->vertex_fog == WINED3D_FFP_PS_FOG_EXP)
+        shader_addline(buffer, "ffp_varying_fogcoord = exp(-ffp_fog.density * ffp_varying_fogcoord);\n");
+    else if (settings->vertex_fog == WINED3D_FFP_PS_FOG_EXP2)
+        shader_addline(buffer, "ffp_varying_fogcoord = exp(-ffp_fog.density * ffp_fog.density"
+                " * ffp_varying_fogcoord * ffp_varying_fogcoord);\n");
+#endif
     if (output_legacy_fogcoord)
         shader_addline(buffer, "gl_FogFragCoord = ffp_varying_fogcoord;\n");
 
@@ -10968,7 +10987,11 @@ static void set_glsl_shader_program(const struct wined3d_context_gl *context_gl,
             }
         }
 
+#ifdef __REACTOS__
+        if (entry->ps.fog_color_location != -1 || entry->ps.fog_density_location != -1)
+#else
         if (entry->ps.fog_color_location != -1)
+#endif
             entry->constant_update_mask |= WINED3D_SHADER_CONST_PS_FOG;
         if (entry->ps.alpha_test_ref_location != -1)
             entry->constant_update_mask |= WINED3D_SHADER_CONST_PS_ALPHA_TEST;

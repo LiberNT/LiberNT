@@ -2756,12 +2756,13 @@ struct wined3d_ffp_vs_settings
     DWORD ortho_fog       : 1;
 #ifdef __REACTOS__
     DWORD pixel_fog       : 1;
+    DWORD vertex_fog      : 2; /* enum wined3d_ffp_ps_fog_mode */
 #endif
     DWORD flatshading     : 1;
     DWORD specular_enable : 1;
     DWORD diffuse         : 1;
 #ifdef __REACTOS__
-    DWORD padding         : 15;
+    DWORD padding         : 13;
 #else
     DWORD padding         : 16;
 #endif

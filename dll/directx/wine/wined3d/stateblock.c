@@ -4065,8 +4065,13 @@ void CDECL wined3d_device_apply_stateblock(struct wined3d_device *device,
         wined3d_color_from_d3dcolor(&fog.colour, state->rs[WINED3D_RS_FOGCOLOR]);
         fog.density = int_to_float(state->rs[WINED3D_RS_FOGDENSITY]);
 
+#ifdef __REACTOS__
+        if (state->rs[WINED3D_RS_FOGTABLEMODE] != WINED3D_FOG_NONE
+                || (state->rs[WINED3D_RS_FOGVERTEXMODE] == WINED3D_FOG_LINEAR && !state->vs && !rhw))
+#else
         if (state->rs[WINED3D_RS_FOGTABLEMODE] != WINED3D_FOG_NONE
                 || (state->rs[WINED3D_RS_FOGVERTEXMODE] != WINED3D_FOG_NONE && !state->vs && !rhw))
+#endif
         {
             float start = int_to_float(state->rs[WINED3D_RS_FOGSTART]);
             float end = int_to_float(state->rs[WINED3D_RS_FOGEND]);
