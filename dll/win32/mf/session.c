@@ -394,7 +394,8 @@ static HRESULT session_begin_get_event(struct media_session *session, IMFMediaEv
 
     subscription->IUnknown_iface.lpVtbl = &event_subscription_vtbl;
     subscription->refcount = 1;
-    IUnknown_AddRef((subscription->object = object));
+    subscription->object = object;
+    IUnknown_AddRef(subscription->object);
 
     EnterCriticalSection(&session->cs);
     list_add_tail(&session->subscriptions, &subscription->entry);
