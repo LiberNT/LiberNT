@@ -21,8 +21,6 @@ typedef struct _NTFSCASE_REPORT
 } NTFSCASE_REPORT, *PNTFSCASE_REPORT;
 
 static PFLT_FILTER NtfsCaseFilter;
-static ULONG ZeroStreamCount;
-static ULONG ZeroStreamNonNullCount;
 
 typedef struct _NTFSCASE_RESULT
 {
@@ -602,14 +600,6 @@ ReportFltName(
         ReportChar(Report, '\n');
         if (NT_SUCCESS(ParseStatus))
         {
-            if (NameInfo->Stream.Length == 0)
-            {
-                ZeroStreamCount++;
-                if (NameInfo->Stream.Buffer != NULL)
-                {
-                    ZeroStreamNonNullCount++;
-                }
-            }
             ReportUnicodeLine(Report, "  FLTPART volume", &NameInfo->Volume);
             ReportUnicodeLine(Report, "  FLTPART parent", &NameInfo->ParentDir);
             ReportUnicodeLine(Report, "  FLTPART final", &NameInfo->FinalComponent);
