@@ -119,4 +119,7 @@ AppendBootTimeOptions(
                              StartupProfiles[Startup->Profile].Options,
                              StartupProfiles[Startup->Profile].Remove);
     }
+
+    if (Startup->LastStartFailed)
+        StartupUpdateOptions(BootOptions, BootOptionsSize, "LASTSTARTFAILED", "/LASTSTARTFAILED");
 }
