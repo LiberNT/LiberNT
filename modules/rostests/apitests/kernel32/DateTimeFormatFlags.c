@@ -5087,6 +5087,13 @@ static void TestRegionalGregorianShortDates(void)
         {L"wa-BE", L"04/17/2026", 2, {L"MM/dd/yyyy", L"yyyy-MM-dd"}},
         {L"bem-ZM", L"17/04/2026", 2, {L"dd/MM/yyyy", L"d MMM yyyy"}},
         {L"de-DE", L"17.04.2026", 4, {L"dd.MM.yyyy", L"dd.MM.yy", L"yyyy-MM-dd", L"dd. MMM. yyyy"}},
+        {L"af-ZA", L"2026-04-17", 2, {L"yyyy-MM-dd", L"dd MMM yyyy"}},
+        {L"fr-FR", L"17/04/2026", 5, {L"dd/MM/yyyy", L"dd/MM/yy", L"dd.MM.yy", L"dd-MM-yy", L"yyyy-MM-dd"}},
+        {L"ast-ES", L"17/4/2026", 3, {L"d/M/yyyy", L"d/M/yy", L"d MMM yyyy"}},
+        {L"agq-CM", L"17/4/2026", 2, {L"d/M/yyyy", L"d MMM, yyyy"}},
+        {L"as-IN", L"17-04-2026", 1, {L"dd-MM-yyyy"}},
+        {L"ee-GH", L"4/17/2026", 3, {L"M/d/yyyy", L"M/d/yy", L"MMM d 'lia', yyyy"}},
+        {L"pt-AO", L"17/04/2026", 2, {L"dd/MM/yyyy", L"dd/MM/yy"}},
         {L"en-US", L"4/17/2026", 7, {L"M/d/yyyy", L"M/d/yy", L"MM/dd/yy", L"MM/dd/yyyy", L"yy/MM/dd", L"yyyy-MM-dd", L"dd-MMM-yy"}},
     };
     const SYSTEMTIME Date = {2026, 4, 0, 17};
