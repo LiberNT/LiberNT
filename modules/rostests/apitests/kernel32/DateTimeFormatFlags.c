@@ -4308,6 +4308,38 @@ static void TestUserTimeMarkers(void)
     ok(SetLocaleInfoW(LOCALE_USER_DEFAULT, LOCALE_S2359, SavedPM), "Could not restore the PM marker.\n");
 }
 
+static void TestShortestTimeMetadata(void)
+{
+    static const struct
+    {
+        const WCHAR *Locale;
+        LCTYPE Field;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"fr-FR", LOCALE_SSHORTESTAM, L"AM"},
+        {L"ja-JP", LOCALE_SSHORTESTPM, L"\x5348\x5f8c"},
+        {L"ko-KR", LOCALE_SSHORTESTPM, L"\xc624\xd6c4"},
+        {L"ar-SA", LOCALE_SSHORTESTAM, L"\x0635"},
+        {L"zh-CN", LOCALE_SSHORTESTPM, L"\x4e0b\x5348"},
+        {L"hi-IN", LOCALE_SSHORTESTAM, L"am"},
+        {L"ru-RU", LOCALE_SSHORTESTPM, L"PM"},
+        {L"es-MX", LOCALE_SSHORTESTPM, L"p"},
+    };
+    WCHAR Value[32];
+    unsigned int i;
+    INT Size;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        Size = GetLocaleInfoEx(Cases[i].Locale, Cases[i].Field | LOCALE_NOUSEROVERRIDE,
+                               Value, ARRAYSIZE(Value));
+        ok(Size == wcslen(Cases[i].Expected) + 1 && !wcscmp(Value, Cases[i].Expected),
+           "Shortest time marker field %u returned %d and %s.\n",
+           i, Size, Size > 0 ? wine_dbgstr_w(Value) : "(none)");
+    }
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -4370,6 +4402,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestShortestTimeMetadata();
     TestUserTimeMarkers();
     TestUserTimePicture();
     TestRegionalTimeMetadata();
