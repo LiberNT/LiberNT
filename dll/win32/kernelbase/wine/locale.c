@@ -1960,10 +1960,10 @@ static BOOL get_japanese_era( struct japanese_era *era, UINT before )
     return best != 0;
 }
 
-static BOOL get_two_digit_year_max_override( CALID id, unsigned int *value )
+static BOOL get_two_digit_year_max_override( CALID id, unsigned int *value, WCHAR *data, DWORD capacity )
 {
-    WCHAR name[11], data[11];
-    DWORD size = sizeof(data) - sizeof(WCHAR), type;
+    WCHAR name[11];
+    DWORD size = (capacity - 1) * sizeof(WCHAR), type;
     unsigned int val = 0;
     const WCHAR *p;
     LSTATUS res;
@@ -2127,8 +2127,16 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
 
     case CAL_ITWODIGITYEARMAX:
 #ifdef __REACTOS__
-        if (!(type & CAL_NOUSEROVERRIDE) && get_two_digit_year_max_override( id, &val ))
+    {
+        WCHAR override[11];
+        if (!(type & CAL_NOUSEROVERRIDE) &&
+            get_two_digit_year_max_override( id, &val, override, ARRAY_SIZE(override) ))
+        {
+            if (id == CAL_GREGORIAN && !(type & CAL_RETURN_NUMBER))
+                return locale_return_data( override, wcslen(override) + 1, type, buffer, len );
             return cal_return_number( val, type, buffer, len, value );
+        }
+    }
 #endif
         return cal_return_number( cal->itwodigityearmax, type, buffer, len, value );
 

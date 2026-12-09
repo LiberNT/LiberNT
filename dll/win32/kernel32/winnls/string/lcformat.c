@@ -2275,7 +2275,7 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
 {
 #ifdef __REACTOS__
     WCHAR ValueNameBuffer[11];
-    WCHAR DataBuffer[11];
+    WCHAR DataBuffer[11], YearText[5];
     UNICODE_STRING ValueName;
     UNICODE_STRING Data;
     HANDLE Key;
@@ -2296,6 +2296,16 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
         return 0;
     }
 
+    if (Calendar == CAL_GREGORIAN)
+    {
+        if (!NT_SUCCESS(RtlStringCchCopyW(YearText, ARRAYSIZE(YearText), lpCalData)))
+        {
+            SetLastError(ERROR_INVALID_PARAMETER);
+            return 0;
+        }
+        lpCalData = YearText;
+    }
+
     for (i = 0; lpCalData[i]; i++)
     {
         if (lpCalData[i] < L'0' || lpCalData[i] > L'9' ||
@@ -2307,16 +2317,27 @@ int WINAPI	SetCalendarInfoW(LCID Locale, CALID Calendar, CALTYPE CalType, LPCWST
         Value = Value * 10 + (ULONG)(lpCalData[i] - L'0');
     }
 
+    if (Calendar == CAL_GREGORIAN && Value < 99)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
     RtlInitEmptyUnicodeString(&ValueName, ValueNameBuffer, sizeof(ValueNameBuffer));
     RtlInitEmptyUnicodeString(&Data, DataBuffer, sizeof(DataBuffer));
     Status = RtlIntegerToUnicodeString(Calendar, 10, &ValueName);
     if (NT_SUCCESS(Status))
-        Status = RtlIntegerToUnicodeString(Value, 10, &Data);
+    {
+        if (Calendar == CAL_GREGORIAN)
+            RtlInitUnicodeString(&Data, YearText);
+        else
+            Status = RtlIntegerToUnicodeString(Value, 10, &Data);
+    }
     if (NT_SUCCESS(Status))
         Status = NLS_CreateTwoDigitYearMaxKey(&Key);
     if (NT_SUCCESS(Status))
     {
-        Status = NtSetValueKey(Key, &ValueName, 0, REG_SZ, DataBuffer, Data.Length + sizeof(WCHAR));
+        Status = NtSetValueKey(Key, &ValueName, 0, REG_SZ, Data.Buffer, Data.Length + sizeof(WCHAR));
         NtClose(Key);
     }
     if (!NT_SUCCESS(Status))

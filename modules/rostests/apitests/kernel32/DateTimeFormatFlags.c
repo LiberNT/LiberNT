@@ -6664,6 +6664,69 @@ static void TestRegionalCalendarDisplayNames(void)
     }
 }
 
+static void TestGregorianYearOverrideBounds(void)
+{
+    static const struct
+    {
+        const WCHAR *Wide;
+        const char *Ansi;
+        const WCHAR *Expected;
+    } Cases[] =
+    {
+        {L"98", "98", NULL},
+        {L"99", "99", L"99"},
+        {L"0099", "0099", L"0099"},
+        {L"00099", "00099", NULL},
+        {L"9999", "9999", L"9999"},
+        {L"10000", "10000", NULL},
+    };
+    WCHAR Saved[32], Value[32];
+    const WCHAR *Expected;
+    DWORD Error, Year;
+    INT Length;
+    int Set;
+    unsigned int Index, Ansi;
+    BOOL Restored = TRUE;
+
+    Length = GetCalendarInfoW(LOCALE_USER_DEFAULT, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX,
+                              Saved, ARRAYSIZE(Saved), NULL);
+    ok(Length > 0, "Reading the original Gregorian year override failed.\n");
+    if (Length <= 0)
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        Expected = Cases[Index].Expected ? Cases[Index].Expected : Saved;
+        for (Ansi = 0; Ansi < 2; ++Ansi)
+        {
+            SetLastError(0xdeadbeef);
+            Set = Ansi
+                ? SetCalendarInfoA(LOCALE_USER_DEFAULT, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX, Cases[Index].Ansi)
+                : SetCalendarInfoW(LOCALE_USER_DEFAULT, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX, Cases[Index].Wide);
+            Error = GetLastError();
+            ok(Cases[Index].Expected ? Set != 0 : Set == 0 && Error == ERROR_INVALID_PARAMETER,
+               "Gregorian override %ls mode %u returned %d, error %lu.\n", Cases[Index].Wide, Ansi, Set, Error);
+            Length = GetCalendarInfoW(LOCALE_USER_DEFAULT, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX,
+                                      Value, ARRAYSIZE(Value), NULL);
+            ok(Length == wcslen(Expected) + 1 && !wcscmp(Value, Expected),
+               "Reading the Gregorian override %ls mode %u returned %d and %s.\n",
+               Cases[Index].Wide, Ansi, Length, Length > 0 ? wine_dbgstr_w(Value) : "(none)");
+            if (Cases[Index].Expected)
+            {
+                Year = 0;
+                Length = GetCalendarInfoW(LOCALE_USER_DEFAULT, CAL_GREGORIAN,
+                                          CAL_ITWODIGITYEARMAX | CAL_RETURN_NUMBER, NULL, 0, &Year);
+                ok(Length == 2 && Year == wcstoul(Expected, NULL, 10),
+                   "Numeric Gregorian override %ls mode %u returned %lu (%d).\n",
+                   Cases[Index].Wide, Ansi, Year, Length);
+            }
+            if (Set && !SetCalendarInfoW(LOCALE_USER_DEFAULT, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX, Saved))
+                Restored = FALSE;
+        }
+    }
+    ok(Restored, "Restoring the original Gregorian year override failed.\n");
+}
+
 START_TEST(DateJapaneseAlternate)
 {
     static const struct
@@ -6726,6 +6789,7 @@ START_TEST(DateJapaneseAlternate)
     TestJapaneseAlternatePictures();
     TestJapaneseUserDefault();
     TestJapaneseCalendarMetadata();
+    TestGregorianYearOverrideBounds();
     TestRegionalCalendarDisplayNames();
     TestArabicGregorianFullEraNames();
     TestArabicGregorianEraAbbreviations();
